@@ -8,7 +8,7 @@
 namespace derivean::sim {
 
 // Shallow limit of the deep compaction approximation (Ahrens & Schubert 1975).
-inline constexpr double MaficReactionOnsetPa = 15'000.0 * BasaltDensity * Gravity;
+inline constexpr double MaficReactionOnsetPa = 15'000.0 * BasaltDensity * physics::Gravity;
 // Mass-conserving volume ratio of compacted eclogite relative to shallow basalt.
 inline constexpr double EclogiteThicknessRatio = BasaltDensity / ResidualDensity;
 

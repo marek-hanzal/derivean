@@ -20,7 +20,7 @@
 namespace derivean {
 namespace {
 
-Position toPos(sim::Vec3 v) { return {v.x, v.y, v.z}; }
+Position toPos(geometry::Vec3 v) { return {v.x, v.y, v.z}; }
 
 // Samples cached mesoscale cloud/rain/snow at the player's current ENU feet every frame (DREV-050).
 void sampleMesoCloudsAt(Game& game, Position feet) {
@@ -93,7 +93,7 @@ void prepareClouds(Game& game, Frame& frame, bool recentered) {
         ++game.cloudJobs.tickets;
         game.cloudJobs.inFlight = false;
         game.cloudsClock = game.clock;
-        sim::Workers* fastPool = game.nature.crew ? &*game.nature.crew : nullptr;
+        core::Workers* fastPool = game.nature.crew ? &*game.nature.crew : nullptr;
         applyCloudProjection(
             game, frame,
             projectSphereClouds(game.nature.sphere, game.anchor, feetNow[0], feetNow[2], game.calendar.seconds, fastPool),
@@ -122,7 +122,7 @@ void prepareClouds(Game& game, Frame& frame, bool recentered) {
             if (game.cloudsEpoch == game.anchorEpoch) sampleMesoCloudsAt(game, feetNow);
         } else {
             ++game.cloudJobs.tickets;
-            sim::Workers* fastPool = game.nature.crew ? &*game.nature.crew : nullptr;
+            core::Workers* fastPool = game.nature.crew ? &*game.nature.crew : nullptr;
             applyCloudProjection(
                 game, frame,
                 projectSphereClouds(game.nature.sphere, game.anchor, feetNow[0], feetNow[2], game.calendar.seconds, fastPool),
@@ -165,22 +165,22 @@ GlobalWeatherMap packGlobalWeatherSnapshot(const sim::SpectralAir& air) {
 
 void projectSky(Game& game, Frame& frame, std::optional<double> standing, bool recentered,
                 const sim::SphereTerrainColumn* groundColumn, bool teleported) {
-    const sim::Calendar& calendar = game.calendar;
+    const chronology::Calendar& calendar = game.calendar;
     frame.calendar = calendar;
-    frame.dayOfYear = sim::dayOfYear(calendar);
-    frame.hour = sim::hourOfDay(calendar);
+    frame.dayOfYear = chronology::dayOfYear(calendar);
+    frame.hour = chronology::hourOfDay(calendar);
     const sim::SphereWorld& sw = game.nature.sphere;
     frame.calendarEpoch = sw.instant.epoch;
-    frame.utcHour = sim::meanSolarTime(sw.sky, {1.0, 0.0, 0.0});
-    frame.equationOfTime = sim::equationOfTime(sw.sky);
-    frame.solarDay = sim::solarDay(sw.sky.deep.siderealDay);
+    frame.utcHour = astronomy::meanSolarTime(sw.sky, {1.0, 0.0, 0.0});
+    frame.equationOfTime = astronomy::equationOfTime(sw.sky);
+    frame.solarDay = astronomy::solarDay(sw.sky.deep.siderealDay);
 
     const double groundY = standing.value_or(frame.eye[1] - PlayerEyeHeight);
-    const sim::Vec3 ecefEye = sim::localToEcef(game.anchor, frame.eye[0], frame.eye[1], frame.eye[2]);
-    const sim::Vec3 ecefGround = sim::localToEcef(game.anchor, frame.eye[0], groundY, frame.eye[2]);
+    const geometry::Vec3 ecefEye = sim::localToEcef(game.anchor, frame.eye[0], frame.eye[1], frame.eye[2]);
+    const geometry::Vec3 ecefGround = sim::localToEcef(game.anchor, frame.eye[0], groundY, frame.eye[2]);
     const sim::SphereSample sample = sim::sampleSphere(game.nature.sphere, ecefGround, &game.terrainCellHint, groundColumn);
-    const double eyeAlt = sim::length(ecefEye) - sim::PlanetRadius;
-    const sim::Vec3 uEye = sim::normalized(ecefEye);
+    const double eyeAlt = geometry::length(ecefEye) - geometry::PlanetRadius;
+    const geometry::Vec3 uEye = geometry::normalized(ecefEye);
     const auto atEye = game.flying
         ? std::optional{sim::sampleSpectralAirAt(sw.air, uEye, eyeAlt - sim::weatherDatum(sw.planet),
                                                 sw.activeEvents, sw.instant.seconds)}
@@ -191,11 +191,11 @@ void projectSky(Game& game, Frame& frame, std::optional<double> standing, bool r
     const double localDust = atEye ? atEye->dust : sample.dust;
 
     // Topocentric directions from ecefEye match nightSkyAt() / sunCoverage() eclipse geometry exactly (DREV-030).
-    const sim::Vec3 eyeSunDir = sim::normalized(sw.sky.sun - ecefEye);
-    const sim::Vec3 eyeMoonDir = sim::moonDirection(sw.sky, ecefEye);
-    const sim::Vec3 sunLocal = sim::ecefVectorToLocal(game.anchor, eyeSunDir);
-    const sim::Vec3 moonLocal = sim::ecefVectorToLocal(game.anchor, eyeMoonDir);
-    const sim::Vec3 windLocal = sim::ecefVectorToLocal(game.anchor, atEye ? atEye->wind : sample.wind);
+    const geometry::Vec3 eyeSunDir = geometry::normalized(sw.sky.sun - ecefEye);
+    const geometry::Vec3 eyeMoonDir = astronomy::moonDirection(sw.sky, ecefEye);
+    const geometry::Vec3 sunLocal = sim::ecefVectorToLocal(game.anchor, eyeSunDir);
+    const geometry::Vec3 moonLocal = sim::ecefVectorToLocal(game.anchor, eyeMoonDir);
+    const geometry::Vec3 windLocal = sim::ecefVectorToLocal(game.anchor, atEye ? atEye->wind : sample.wind);
 
     frame.sun = toPos(sunLocal);
     frame.moon = toPos(moonLocal);
@@ -237,7 +237,7 @@ void projectSky(Game& game, Frame& frame, std::optional<double> standing, bool r
     };
 
     frame.sphere = {
-        sim::PlanetRadius,
+        geometry::PlanetRadius,
         sample.seaLevel,
         toPos(ecefEye),
         sample.latitude,
@@ -253,8 +253,8 @@ void projectSky(Game& game, Frame& frame, std::optional<double> standing, bool r
     };
 
     // Authoritative S2 night-sky projection (J2000 vault, planets, comets, IMO meteor showers, Moon eclipses, OVATION aurora).
-    const sim::NightSkyState ns = sim::nightSkyAt(
-        game.nature.sphere.instant, game.nature.sphere.sky, ecefEye, sim::PlanetRadius, game.nature.sphere.planet.seed);
+    const astronomy::NightSkyState ns = astronomy::nightSkyAt(
+        game.nature.sphere.instant, game.nature.sphere.sky, ecefEye, geometry::PlanetRadius, game.nature.sphere.planet.seed);
     CelestialFrame& c = frame.celestial;
     c.j2000X = toPos(sim::ecefVectorToLocal(game.anchor, ns.j2000X));
     c.j2000Y = toPos(sim::ecefVectorToLocal(game.anchor, ns.j2000Y));
@@ -329,8 +329,8 @@ void projectSky(Game& game, Frame& frame, std::optional<double> standing, bool r
 
         int32_t probeHint = game.terrainCellHint;
         const auto sampleColAt = [&](double dx, double dz) {
-            const sim::Vec3 pEcef = sim::localToEcef(game.anchor, frame.eye[0] + dx, frame.eye[1], frame.eye[2] + dz);
-            return sim::sampleSphereTerrain(game.nature.sphere.planet, sim::normalized(pEcef), &probeHint);
+            const geometry::Vec3 pEcef = sim::localToEcef(game.anchor, frame.eye[0] + dx, frame.eye[1], frame.eye[2] + dz);
+            return sim::sampleSphereTerrain(game.nature.sphere.planet, geometry::normalized(pEcef), &probeHint);
         };
         const auto isOceanCol = [&](const sim::SphereTerrainColumn& col) {
             return hasOcean && col.oceanConnected && col.ground < col.seaLevel + game.waves.tideHeight + 0.15;
@@ -506,8 +506,8 @@ void projectSky(Game& game, Frame& frame, std::optional<double> standing, bool r
     double bestDist = 1e9;
     for (const auto& sc : storms) {
         if (sc.intensity < 0.08) continue;
-        const double ang = std::acos(std::clamp(sim::dot(uEye, sc.center), -1.0, 1.0));
-        const double dist = ang * sim::PlanetRadius;
+        const double ang = std::acos(std::clamp(geometry::dot(uEye, sc.center), -1.0, 1.0));
+        const double dist = ang * geometry::PlanetRadius;
         const double ratio = dist / std::max(sc.radiusOuter, 1.0);
         if (ratio < 1.25 && ratio < bestRatio) {
             bestRatio = ratio;
@@ -545,7 +545,7 @@ void projectSky(Game& game, Frame& frame, std::optional<double> standing, bool r
         if (sc.kind != sim::StormKind::Supercell) continue;
         const sim::SupercellTornado cand = sim::sampleSupercellTornado(sc, game.calendar.seconds);
         if (!cand.active) continue;
-        const double torDist = std::acos(std::clamp(sim::dot(uEye, cand.unitPos), -1.0, 1.0)) * sim::PlanetRadius;
+        const double torDist = std::acos(std::clamp(geometry::dot(uEye, cand.unitPos), -1.0, 1.0)) * geometry::PlanetRadius;
         if (torDist < bestTorDist) {
             bestTorDist = torDist;
             bestTor = cand;
@@ -554,7 +554,7 @@ void projectSky(Game& game, Frame& frame, std::optional<double> standing, bool r
     if (bestTor.active) {
         const sim::SphereTerrainColumn tCol = sim::sampleSphereTerrain(game.nature.sphere.planet, bestTor.unitPos);
         const double tFloor = std::max(tCol.ground, sim::sphereWaterSurface(tCol));
-        const sim::Vec3 localTor = sim::ecefToLocal(game.anchor, bestTor.unitPos * (sim::PlanetRadius + tFloor));
+        const geometry::Vec3 localTor = sim::ecefToLocal(game.anchor, bestTor.unitPos * (geometry::PlanetRadius + tFloor));
         sf.tornadoStrength = bestTor.strength;
         sf.tornadoPos = {localTor.x, localTor.y, localTor.z};
         sf.tornadoRadius = bestTor.radius;

@@ -59,7 +59,7 @@ double exposedLoss(const SpherePlanet& planet, size_t cell, std::span<const doub
     if (temperature <= 0.0f) return 0.0;
     // Runoff includes part of the same rain. A lake receives the balance directly.
     const double rain = runoff.empty() ? 0.0 : planet.precipitation[cell];
-    return (double(evaporativeDemand(temperature)) - rain) * planet.grid->area[cell]
+    return (double(hydrology::evaporativeDemand(temperature)) - rain) * planet.grid->area[cell]
         + (runoff.empty() ? 0.0 : runoff[cell]);
 }
 

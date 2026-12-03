@@ -59,7 +59,7 @@ ArcMelt arcMelt(ArcSupply arc, double potentialKelvin, double surfaceKelvin, dou
                 double basaltFraction, double& wedgeVolumeOut) {
     wedgeVolumeOut = 0.0;
     if (arc.water <= 0.0) return {};
-    const double waterMassKg = arc.water * LiquidEquivalentDensity;
+    const double waterMassKg = arc.water * physics::LiquidEquivalentDensity;
     if (arc.sweptAreaM2 > 0.0 && arc.activeLengthMYears > 0.0) {
         // McKenzie (1969), England & Wilkins (2004), Cagnioncle et al. (2007), and
         // Wada & Wang (2009), credits/planet.md: analytic corner flow between the overriding
@@ -73,11 +73,11 @@ ArcMelt arcMelt(ArcSupply arc, double potentialKelvin, double surfaceKelvin, dou
         if (apertureM <= 0.0) return {};
         const ArcCornerFlow flow = arcCornerFlow(apertureM, arc.sweptAreaM2, arc.activeLengthMYears);
         if (flow.solidM3 <= 0.0) return {};
-        const double sourceKg = MantleDensity * flow.solidM3;
+        const double sourceKg = mantle::MantleDensity * flow.solidM3;
         const double coreDepthM = roofM + flow.coreDepthM;
         const double pressurePa = surfaceOverburdenPa
-            + Gravity * (crustLoadKgM2 + MantleDensity * std::max(0.0, coreDepthM - crustM));
-        const double adiabaticFactor = exact::exp(SilicateExpansion * Gravity * coreDepthM / SilicateHeatCapacity);
+            + physics::Gravity * (crustLoadKgM2 + mantle::MantleDensity * std::max(0.0, coreDepthM - crustM));
+        const double adiabaticFactor = core::exact::exp(SilicateExpansion * physics::Gravity * coreDepthM / SilicateHeatCapacity);
         const double coreAdiabatK = potentialKelvin * adiabaticFactor;
         const double kelvin = std::fma(flow.thermalShare, coreAdiabatK - surfaceKelvin, surfaceKelvin);
         const double waterFraction = waterMassKg / (sourceKg + waterMassKg);
@@ -97,11 +97,11 @@ ArcMelt arcMelt(ArcSupply arc, double potentialKelvin, double surfaceKelvin, dou
     if (apertureM <= 0.0) return {};
     const double coreDepthM = std::max(ArcSourceDepthM, roofM + 0.5 * apertureM);
     const double pressurePa = surfaceOverburdenPa
-        + Gravity * (crustLoadKgM2 + MantleDensity * std::max(0.0, coreDepthM - crustM));
-    const double adiabaticFactor = exact::exp(SilicateExpansion * Gravity * coreDepthM / SilicateHeatCapacity);
+        + physics::Gravity * (crustLoadKgM2 + mantle::MantleDensity * std::max(0.0, coreDepthM - crustM));
+    const double adiabaticFactor = core::exact::exp(SilicateExpansion * physics::Gravity * coreDepthM / SilicateHeatCapacity);
     const double kelvin = potentialKelvin * adiabaticFactor;
     const double sweptAreaM2 = arc.basalt / StandardOceanicCrustM;
-    const double sourceKg = MantleDensity * sweptAreaM2 * apertureM;
+    const double sourceKg = mantle::MantleDensity * sweptAreaM2 * apertureM;
     if (sourceKg <= 0.0) return {};
     const double wedgeVolume = sourceKg / BasaltDensity;
     wedgeVolumeOut = wedgeVolume;
@@ -120,7 +120,7 @@ double mantleBasaltFraction(const SpherePlanet& planet) {
     if (!(planet.ledger.interiorBasalt > 0.0)) return 0.0;
     const double extractedBasalt = std::max(0.0, planet.ledger.initialBasalt - planet.ledger.interiorBasalt);
     const double solidMantleMass = mantleSolidMassKgM2(planet.state.mantlePotentialKelvin)
-        * 4.0 * std::numbers::pi * PlanetRadius * PlanetRadius;
+        * 4.0 * std::numbers::pi * geometry::PlanetRadius * geometry::PlanetRadius;
     return solidMantleMass > 0.0
         ? std::max(0.0, PrimordialBasaltFraction - (extractedBasalt * BasaltDensity) / solidMantleMass)
         : PrimordialBasaltFraction;
@@ -156,15 +156,15 @@ MeltSupply mantleMeltSupply(const SpherePlanet& planet, int cell, ArcSupply arc,
     // Radial source volumes are in metres per unit divergence. Convert the
     // mass through each source column to basalt-equivalent volume.
     const double area = planet.grid->area[cell];
-    const double sweptArea = area * dtYears * (MantleDensity / BasaltDensity);
+    const double sweptArea = area * dtYears * (mantle::MantleDensity / BasaltDensity);
     const double felsicM = planet.felsic[cell] / area;
     const double basaltM = planet.basalt[cell] / area;
     const double sedM = sedimentVolume(planet, size_t(cell)) / area;
     const double crustM = felsicM + basaltM + sedM;
     const double crustLoadKgM2 = felsicM * FelsicDensity + basaltM * BasaltDensity + sedM * SedimentDensity;
     const double surfaceOverburdenPa = sphereSurfaceOverburden(planet, size_t(cell));
-    const double surfaceOverburdenM = surfaceOverburdenPa / (Gravity * MantleDensity);
-    const double mohoDepthM = surfaceOverburdenM + crustLoadKgM2 / MantleDensity;
+    const double surfaceOverburdenM = surfaceOverburdenPa / (physics::Gravity * mantle::MantleDensity);
+    const double mohoDepthM = surfaceOverburdenM + crustLoadKgM2 / mantle::MantleDensity;
     // Localized plate-boundary rifting (damage) opens a spreading or continental-rift
     // strip where passive upwelling competes with downward thermal conduction and actual
     // crustal Moho load (White & McKenzie 1989; Bown & White 1994; Montési & Behn 2007).
@@ -172,18 +172,18 @@ MeltSupply mantleMeltSupply(const SpherePlanet& planet, int cell, ArcSupply arc,
     // magma from elastic/viscous interior divergence noise (Hirschmann 2010).
     const double riftShare = planet.tectonics.damage.empty()
         ? 1.0 : std::clamp(double(planet.tectonics.damage[cell]), 0.0, 1.0);
-    constexpr double ThermalDiffusivity = SilicateConductivity / (MantleDensity * SilicateHeatCapacity);
+    constexpr double ThermalDiffusivity = SilicateConductivity / (mantle::MantleDensity * SilicateHeatCapacity);
     // Mesh-independent half-spreading speed from actual edge opening velocity jumps when
     // velocity is available (falling back to passive * sqrt(area) for standalone unit tests).
     double openingSpeedMPerYr = passive * std::sqrt(area);
     if (passive > 0.0 && planet.velocity.size() == size_t(planet.grid->cells)) {
         const auto& grid = *planet.grid;
-        const Vec3 vi = planet.velocity[size_t(cell)];
-        const Vec3 ci = grid.centre[size_t(cell)];
+        const geometry::Vec3 vi = planet.velocity[size_t(cell)];
+        const geometry::Vec3 ci = grid.centre[size_t(cell)];
         double maxJump = 0.0;
         for (uint8_t k = 0; k < grid.degree[size_t(cell)]; ++k) {
             const int nb = grid.neighbors[size_t(cell)][k];
-            const Vec3 d = grid.centre[size_t(nb)] - ci;
+            const geometry::Vec3 d = grid.centre[size_t(nb)] - ci;
             const double len = length(d);
             if (len > 0.0) {
                 const double jump = dot(planet.velocity[size_t(nb)] - vi, d) / len;
@@ -192,7 +192,7 @@ MeltSupply mantleMeltSupply(const SpherePlanet& planet, int cell, ArcSupply arc,
         }
         if (maxJump > 0.0) openingSpeedMPerYr = std::max(openingSpeedMPerYr, maxJump);
     }
-    const double halfSpreadingMps = 0.5 * openingSpeedMPerYr / JulianYear;
+    const double halfSpreadingMps = 0.5 * openingSpeedMPerYr / astronomy::JulianYear;
     const double conductiveRoofM = halfSpreadingMps > 0.0
         ? (2.0 * ThermalDiffusivity) / halfSpreadingMps
         : lid;
@@ -203,9 +203,9 @@ MeltSupply mantleMeltSupply(const SpherePlanet& planet, int cell, ArcSupply arc,
     MantleWaterSliceLookup localWaterLookup;
     if (!externalWaterLookup) {
         const double solidMantleMass = mantleSolidMassKgM2(planet.state.mantlePotentialKelvin)
-            * 4.0 * std::numbers::pi * PlanetRadius * PlanetRadius;
+            * 4.0 * std::numbers::pi * geometry::PlanetRadius * geometry::PlanetRadius;
         const double mantleWaterFraction = solidMantleMass > 0.0
-            ? std::clamp(planet.ledger.trappedWater * LiquidEquivalentDensity / solidMantleMass, 0.0, 0.05)
+            ? std::clamp(planet.ledger.trappedWater * physics::LiquidEquivalentDensity / solidMantleMass, 0.0, 0.05)
             : 0.0;
         localWaterLookup = prepareMantleWaterLookup(mantleWaterFraction);
     }
@@ -229,7 +229,7 @@ MeltSupply mantleMeltSupply(const SpherePlanet& planet, int cell, ArcSupply arc,
     // passive area within one melting step cannot exceed 100% of the cell's own area (McKenzie &
     // Bickle 1988; White & McKenzie 1989; Katz et al. 2003), preserving exact linearity for all
     // normal spreading rates (passive * dt <= 1) while bounding transient divergence spikes.
-    const double passiveOpenArea = area * std::min(1.0, passive * dtYears) * (MantleDensity / BasaltDensity) * riftShare;
+    const double passiveOpenArea = area * std::min(1.0, passive * dtYears) * (mantle::MantleDensity / BasaltDensity) * riftShare;
     const auto riftRidge = riftShare > 0.0
         ? decompressionSupply(passiveOpenArea, ridgePotential, surface, riftRoofM, 0.0, waterLookup, basaltFraction)
         : MeltSupply{};
@@ -251,7 +251,7 @@ MeltSupply mantleMeltSupply(const SpherePlanet& planet, int cell, ArcSupply arc,
     const double wedgeFraction = wedgeThroughput > 0.0 ? std::min(1.0, wedge.volume / wedgeThroughput) : 0.0;
     // Slab-derived H2O partitioned into primary hydrous arc basalt (Grove et al. 2012),
     // capped at the 4.2 wt% Almeev et al. (2007) calibration range for dike buoyancy/liquidus.
-    constexpr double MaxArcWaterVolRatio = 0.042 * BasaltDensity / LiquidEquivalentDensity;
+    constexpr double MaxArcWaterVolRatio = 0.042 * BasaltDensity / physics::LiquidEquivalentDensity;
     const double arcDissolvedWater = wedge.volume > 0.0
         ? std::min(arc.water * batchMeltWaterFraction(wedgeFraction), wedge.volume * MaxArcWaterVolRatio)
         : 0.0;

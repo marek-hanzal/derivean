@@ -12,7 +12,7 @@
 namespace derivean::sim {
 
 struct VolcanicAshPuff {
-    Vec3 unitDir;
+    geometry::Vec3 unitDir;
     double altitudeM{};
     double sigmaM{};      // horizontal Gaussian standard deviation
     double massKg{};
@@ -45,7 +45,7 @@ struct VolcanicAir {
 };
 
 struct VolcanicCloud {
-    Vec3 unitDir;
+    geometry::Vec3 unitDir;
     double altitudeM{};
     double radiusM{};
     double thicknessM{};

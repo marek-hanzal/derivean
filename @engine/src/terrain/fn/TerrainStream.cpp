@@ -23,7 +23,7 @@ Cell columnOf(Cell chunk) { return {chunk.x, 0, chunk.z}; }
 
 double groundAtColumn(const sim::SpherePlanet& planet, const sim::TangentAnchor& anchor, Cell column, int32_t& hint) {
     const double lx = (column.x + 0.5) * ChunkMeters, lz = (column.z + 0.5) * ChunkMeters;
-    const sim::Vec3 u = sim::normalized(anchor.up * anchor.radius + anchor.east * lx + anchor.south * lz);
+    const geometry::Vec3 u = geometry::normalized(anchor.up * anchor.radius + anchor.east * lx + anchor.south * lz);
     return sim::sampleSphereTerrain(planet, u, &hint).ground;
 }
 

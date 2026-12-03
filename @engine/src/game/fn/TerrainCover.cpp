@@ -14,7 +14,7 @@ constexpr Cell Up{0, 1, 0};
 
 bool supportsCover(Material material) {
     const Matter phase = materialInfo(material).matter;
-    return phase == Matter::Solid || phase == Matter::Granular || sim::voxelIsMolten(material);
+    return phase == Matter::Solid || phase == Matter::Granular || material::voxelIsMolten(material);
 }
 
 bool openForCover(const Game& game, Cell p) {
@@ -38,12 +38,12 @@ auto primaryLayer(auto& layers) {
     });
 }
 
-std::optional<sim::Vec3> consumeProjection(TerrainCoverProjection& projection, Cell surface, Material material) {
+std::optional<geometry::Vec3> consumeProjection(TerrainCoverProjection& projection, Cell surface, Material material) {
     const auto found = projection.projected.find(surface);
     if (found == projection.projected.end() || found->second.front().layer.material != material) return std::nullopt;
     auto& layers = found->second;
     const auto winner = primaryLayer(layers);
-    const sim::Vec3 origin = winner->ecef;
+    const geometry::Vec3 origin = winner->ecef;
     for (auto entry = layers.begin(); entry != layers.end(); ++entry) {
         if (entry != winner) projection.distant.push_back(std::move(*entry));
     }
@@ -65,7 +65,7 @@ int apply(Game& game, CoverDeposit deposit, Material material, DepositChanges& c
     if (previous.steps && !coverSupportedBy(materialAt(game.world, surface), material)) return 0;
     int accepted = 0;
     SurfaceCover resident = previous;
-    std::optional<sim::Vec3> origin;
+    std::optional<geometry::Vec3> origin;
     const auto setLayer = [&](SurfaceCover layer) {
         layer = normalizeCover(layer);
         setCover(game.world.cover, surface, layer);
@@ -96,7 +96,7 @@ int apply(Game& game, CoverDeposit deposit, Material material, DepositChanges& c
         setVoxel(game.world, surface, combined.material);
         changes.solids.push_back(surface);
         if (origin) {
-            *origin = *origin + sim::normalized(*origin) * double(VoxelSize);
+            *origin = *origin + geometry::normalized(*origin) * double(VoxelSize);
             changes.origins.insert_or_assign(surface, *origin);
         }
         accepted += add;
@@ -111,8 +111,8 @@ void publishCoverMeshes(Game& game, const std::unordered_set<Cell, CellHash>& di
     }
 }
 
-Cell projectedCell(const sim::TangentAnchor& anchor, sim::Vec3 ecef) {
-    const sim::Vec3 local = sim::ecefToLocal(anchor, ecef);
+Cell projectedCell(const sim::TangentAnchor& anchor, geometry::Vec3 ecef) {
+    const geometry::Vec3 local = sim::ecefToLocal(anchor, ecef);
     return cellAt({local.x, local.y, local.z});
 }
 
@@ -132,7 +132,7 @@ std::optional<Cell> coverSurface(const Game& game, int x, int z) {
     return highest;
 }
 
-std::optional<sim::Vec3> projectedCoverOrigin(const Game& game, Cell surface) {
+std::optional<geometry::Vec3> projectedCoverOrigin(const Game& game, Cell surface) {
     const auto found = game.coverProjection.projected.find(surface);
     if (found == game.coverProjection.projected.end() || found->second.empty()) return std::nullopt;
     const SurfaceCover cover = coverAt(game.world.cover, surface);
@@ -228,7 +228,7 @@ void restoreTerrainCover(Game& game) {
                 dirtyCover(dirty, *surface);
                 if (materialInfo(entry.layer.material).matter != Matter::Liquid)
                     game.dirtyColliders.insert(chunkOf(*surface));
-                if (sim::voxelIsMolten(entry.layer.material) || entry.layer.thermal > 0)
+                if (material::voxelIsMolten(entry.layer.material) || entry.layer.thermal > 0)
                     wakeLavaCell(game.viscousLava, *surface);
             }
             projection.projected[*surface].push_back(entry);

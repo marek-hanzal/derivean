@@ -104,7 +104,7 @@ bool CheckpointStore::save(const sim::SpherePlanet& planet) {
 }
 
 std::shared_ptr<const sim::SpherePlanet> CheckpointStore::loadNearest(
-    uint64_t seed, int icoLevel, double maxAgeYears, sim::Workers* workers, double minAgeYears) {
+    uint64_t seed, int icoLevel, double maxAgeYears, core::Workers* workers, double minAgeYears) {
     if (isCheckpointCacheDisabledByEnv()) {
         std::fprintf(stderr,
                      "[checkpoint] Disk checkpoint cache disabled via DERIVEAN_DISABLE_CHECKPOINT_CACHE; bypassing load\n");

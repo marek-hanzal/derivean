@@ -46,8 +46,8 @@ struct CraterScaling {
 struct PrimordialImpactor {
     uint64_t id{};
     double arrivalYears{};
-    Vec3 direction;
-    Vec3 downrange;
+    geometry::Vec3 direction;
+    geometry::Vec3 downrange;
     double diameterM{};
     double velocityKmS{};
     double angleDeg{};
@@ -57,8 +57,8 @@ struct PrimordialImpactor {
 // Preserved planetary impact crater or multi-ring basin formed during deep-time evolution.
 struct ImpactCrater {
     uint64_t id{};
-    Vec3 unitDir;             // Current ECEF position, advected by solid crust
-    Vec3 impactDirTangent;    // Current ECEF unit tangent vector pointing downrange
+    geometry::Vec3 unitDir;             // Current ECEF position, advected by solid crust
+    geometry::Vec3 impactDirTangent;    // Current ECEF unit tangent vector pointing downrange
     ImpactorKind kind{ImpactorKind::Stony};
     double formedAtYears{};   // Planetary age at impact (yr)
     double impactAngleDeg{45.0}; // Entry angle from local horizontal (deg, Shoemaker 1962)
@@ -81,7 +81,7 @@ struct ImpactCrater {
 // High-resolution analytic crater relief, shock-lithology, and cooling thermal anomaly at a point on S^2.
 struct ImpactRelief {
     double offset{};        // m continuous surface height delta
-    Vec3 grad;              // m/m exact tangent-plane gradient
+    geometry::Vec3 grad;              // m/m exact tangent-plane gradient
     double meltSheet{};     // 0..1 impact melt / shock-metamorphosed floor intensity
     double ejecta{};        // 0..1 fresh impact-breccia ejecta blanket intensity
     double residualHeatK{}; // K surface temperature anomaly from cooling melt sheet (Carslaw & Jaeger 1959)
@@ -93,8 +93,8 @@ struct ImpactRelief {
 // Deterministic live calendar-time atmospheric bolide, airburst, or ground/ocean impactor.
 struct ImpactEvent {
     uint64_t id{};
-    Vec3 unitDir;          // Nadir / ground strike unit direction on S^2 (ECEF)
-    Vec3 entryDir;         // Unit vector pointing back along incoming radiant trajectory (ECEF)
+    geometry::Vec3 unitDir;          // Nadir / ground strike unit direction on S^2 (ECEF)
+    geometry::Vec3 entryDir;         // Unit vector pointing back along incoming radiant trajectory (ECEF)
     double startSeconds{}; // World calendar time of peak airburst / ground strike (s)
     double durationSec{};  // Active tracking window (s)
     ImpactorKind kind{ImpactorKind::Stony};
@@ -123,7 +123,7 @@ struct ImpactEvent {
 // Local observer optical flash, fireball thermal pulse, wind-borne dust plume, and delayed acoustic shockwave.
 struct ImpactLocalEffect {
     double flashIntensity{};      // 0..1 peak optical flash across sky & terrain
-    Vec3 flashDirEcef;            // Unit direction from observer toward flash in ECEF
+    geometry::Vec3 flashDirEcef;            // Unit direction from observer toward flash in ECEF
     double blastOverpressurePa{}; // Collins et al. (2005) / Glasstone-Dolan (1977) blast overpressure (Pa)
     double boomPeakPa{};          // Peak shockwave overpressure (Pa) for ramp-independent boom loudness
     double shakeIntensity{};      // 0..1 local shockwave shake amplitude

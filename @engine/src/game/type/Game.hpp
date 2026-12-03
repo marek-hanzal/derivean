@@ -52,7 +52,7 @@ struct EcefVoxelKeyHash {
 };
 
 struct WorldVoxelEdit {
-    sim::Vec3 ecef;
+    geometry::Vec3 ecef;
     Material material;
     uint64_t seq{};
     float priorContact{};
@@ -65,29 +65,29 @@ struct ThermalPlacement {
 };
 
 struct StashedWaterCell {
-    sim::Vec3 ecef;
+    geometry::Vec3 ecef;
     int amount{};
 };
 
 struct StashedWaterParcel {
-    sim::Vec3 ecefPos;
-    sim::Vec3 ecefVel;
+    geometry::Vec3 ecefPos;
+    geometry::Vec3 ecefVel;
     int amount{};
 };
 
 struct StashedSandGrain {
-    sim::Vec3 ecefPos;
-    sim::Vec3 ecefVel;
+    geometry::Vec3 ecefPos;
+    geometry::Vec3 ecefVel;
     Material material{Material::Sand};
     uint8_t sixteenths{CoverSteps};
 };
 
 struct StashedDebris {
-    sim::Vec3 ecefPos;
-    sim::Vec3 ecefAxisX{1.0, 0.0, 0.0};
-    sim::Vec3 ecefAxisY{0.0, 1.0, 0.0};
-    sim::Vec3 ecefLinVel{};
-    sim::Vec3 ecefAngVel{};
+    geometry::Vec3 ecefPos;
+    geometry::Vec3 ecefAxisX{1.0, 0.0, 0.0};
+    geometry::Vec3 ecefAxisY{0.0, 1.0, 0.0};
+    geometry::Vec3 ecefLinVel{};
+    geometry::Vec3 ecefAngVel{};
     VoxelPiece piece;
 };
 
@@ -199,7 +199,7 @@ struct Game {
     sim::TangentAnchor anchor;   // local orthonormal right-handed ENU tangent frame on S²
     uint64_t anchorEpoch{1};
     Position spawn{};
-    sim::Calendar calendar;
+    chronology::Calendar calendar;
     double clock{};
     bool flying{};
     bool held{};
@@ -210,7 +210,7 @@ struct Game {
     EditStore edits;
     TerrainCoverProjection coverProjection;
     CollapseQueue supportQueue;
-    std::vector<sim::Vec3> stashedSupportSeeds;
+    std::vector<geometry::Vec3> stashedSupportSeeds;
     std::unordered_map<EcefVoxelKey, WorldVoxelEdit, EcefVoxelKeyHash> worldEdits;
     std::deque<ThermalPlacement> thermalPlacements;
     // Active anchor-local cell -> ECEF edit keys projected onto that cell so re-editing a shifted voxel

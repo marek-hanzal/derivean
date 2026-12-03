@@ -41,7 +41,7 @@ inline double flerp(double a, double b, double t) { return std::fma(t, b - a, a)
 
 double slopeFactor(double distance) {
     const double squared = distance * distance;
-    return squared * distance * exact::pow(distance, Exponent - 4.0);
+    return squared * distance * core::exact::pow(distance, Exponent - 4.0);
 }
 
 double stressZero(std::span<const ShearNode> nodes) {
@@ -104,7 +104,7 @@ Flow solveFlow(double hotK, const Profile& temperature, double transition) {
         for (std::size_t i = 0; i < GaussX.size(); ++i) {
             const double depth = from + span * GaussX[i];
             const double kelvin = std::min(temperature(depth), hotK);
-            const double relative = kelvin > 0.0 ? exact::exp((ActivationK / hotK) * ((kelvin - hotK) / kelvin)) : 0.0;
+            const double relative = kelvin > 0.0 ? core::exact::exp((ActivationK / hotK) * ((kelvin - hotK) / kelvin)) : 0.0;
             storage[written++] = {depth, GaussW[i] * span * relative};
         }
     }
@@ -140,7 +140,7 @@ Flow solveFlow(double hotK, const Profile& temperature, double transition) {
     integrate(leftDepth, centre, leftVelocity);
     integrate(centre, rightDepth, rightVelocity);
     if (!(flux > 0.0)) return {-std::numeric_limits<double>::infinity(), 0.5, 0.0, 0.0};
-    const double logScale = exact::log(flux) + (Exponent + 1.0) * std::numbers::ln2 + exact::log(Exponent + 2.0);
+    const double logScale = core::exact::log(flux) + (Exponent + 1.0) * std::numbers::ln2 + core::exact::log(Exponent + 2.0);
     return {std::min(logScale, 0.0), depthMoment / flux,
             std::min(1.0, flux / std::max(leftVelocity, rightVelocity)), heatMoment / flux};
 }

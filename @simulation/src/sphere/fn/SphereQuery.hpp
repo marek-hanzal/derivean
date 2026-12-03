@@ -4,9 +4,9 @@
 #include "core/service/Workers.hpp"
 #include "sphere/type/SphereWorld.hpp"
 
-namespace derivean::sim {
+namespace derivean::core { class Workers; }
 
-class Workers;
+namespace derivean::sim {
 
 // Thread-safe terrain column summary evaluated purely from the immutable SpherePlanet.
 struct SphereTerrainColumn {
@@ -16,8 +16,8 @@ struct SphereTerrainColumn {
     double seaLevel{};
     double geotherm{};
     double digFloor{};
-    Material surface{Material::Bedrock};
-    Basement basement{Basement::Oceanic};
+    material::Material surface{material::Material::Bedrock};
+    petrology::Basement basement{petrology::Basement::Oceanic};
     double felsicM{};  // solid felsic rock over mafic basement
     double basaltM{};
     double felsicIntrusionM{}; // molten intrusive felsic rock beneath the solid crust
@@ -32,11 +32,11 @@ struct SphereTerrainColumn {
     double precipitation{0.8};   // local annual precipitation (m/yr) driving soil weathering & karst dissolution
     double freshwaterLevel{DryWaterLevel}; // inland standing water surface elevation (m)
     double riverLevel{DryWaterLevel};      // running channel surface elevation (m)
-    Vec3 riverVelocity{};                  // m/s tangent channel velocity in ECEF
+    geometry::Vec3 riverVelocity{};                  // m/s tangent channel velocity in ECEF
     double riverDischarge{};      // persisted fluvial drainage discharge Q (m³/yr; DREV-014)
     bool marinePool{};           // inland water retained from a marine spill
     VolcanicDepositSample volcanicDeposit;
-    Material preVolcanicSurface{Material::Air};
+    material::Material preVolcanicSurface{material::Material::Air};
     double preVolcanicCoverM{};
     double primordialSilicaMassFraction{};
     double primordialMeltFraction{};
@@ -46,7 +46,7 @@ struct SphereTerrainColumn {
 };
 
 // Applies contact alteration to the original floor material, including an edited substrate.
-Material volcanicContactMaterial(Material material, double altitude, const SphereTerrainColumn& column);
+material::Material volcanicContactMaterial(material::Material material, double altitude, const SphereTerrainColumn& column);
 
 // Height of the liquid boundary below the air, or DryWaterLevel for a dry column.
 double sphereWaterSurface(const SphereTerrainColumn& column);
@@ -58,10 +58,10 @@ double sphereMarineSurface(const SphereTerrainColumn& column);
 double sphereSnowCover(double tempK, double aboveSea, double slope, double precip);
 
 // Evolves the sphere planet, initialises the spectral atmosphere and steps it to warm spin-up.
-SphereWorld makeSphereWorld(uint64_t seed, double ageYears, int icoLevel = AuthoritativeGlobeLevel, int spectralT = 42, Workers* workers = nullptr);
+SphereWorld makeSphereWorld(uint64_t seed, double ageYears, int icoLevel = AuthoritativeGlobeLevel, int spectralT = 42, core::Workers* workers = nullptr);
 
 // Starts the same atmosphere and gameplay over pre-evolved geology.
-SphereWorld makeSphereWorld(SpherePlanet geology, double ageYears, int spectralT, Workers* workers = nullptr);
+SphereWorld makeSphereWorld(SpherePlanet geology, double ageYears, int spectralT, core::Workers* workers = nullptr);
 
 // Fixed quarter-hour weather advection/convection substep interval.
 inline constexpr double WeatherStepSeconds = 15.0 * 60.0;
@@ -72,44 +72,44 @@ inline constexpr double WeatherStepSeconds = 15.0 * 60.0;
 bool advanceSphereWorld(SphereWorld& world, double calendarSeconds, int maxAirSteps = 8);
 
 // Picks a habitable coastal/land spawn direction on S² for a given seed.
-Vec3 findSphereSpawn(const SphereWorld& world, Workers* workers = nullptr);
+geometry::Vec3 findSphereSpawn(const SphereWorld& world, core::Workers* workers = nullptr);
 
 struct TriangleSample;
 
 // Lock-free terrain column evaluation on S² (reads immutable SpherePlanet only).
 // `filterMeters` > 0 applies smooth analytic Nyquist low-pass filtering for coarse LOD grids.
-SphereTerrainColumn sampleSphereTerrain(const SpherePlanet& planet, Vec3 unitDir, int32_t* cellHint = nullptr,
+SphereTerrainColumn sampleSphereTerrain(const SpherePlanet& planet, geometry::Vec3 unitDir, int32_t* cellHint = nullptr,
                                         double filterMeters = 0.0);
-SphereTerrainColumn sampleSphereTerrain(const SpherePlanet& planet, const TriangleSample& tri, Vec3 unitDir,
+SphereTerrainColumn sampleSphereTerrain(const SpherePlanet& planet, const TriangleSample& tri, geometry::Vec3 unitDir,
                                         double filterMeters = 0.0, int32_t coarseFace = -1);
 
 // Solid terrain material at `(unitDir, altitude)` from a pre-evaluated terrain column (Air above ground).
-Material sphereSolidAt(const SpherePlanet& planet, const SphereTerrainColumn& col, Vec3 unitDir, double altitude);
+material::Material sphereSolidAt(const SpherePlanet& planet, const SphereTerrainColumn& col, geometry::Vec3 unitDir, double altitude);
 
 // Underlying solid bedrock material beneath surface cover for charts/stratigraphy (never Air or soil cover; DREV-032).
-Material sphereBedrockAt(const SpherePlanet& planet, const SphereTerrainColumn& col, Vec3 unitDir);
+material::Material sphereBedrockAt(const SpherePlanet& planet, const SphereTerrainColumn& col, geometry::Vec3 unitDir);
 
 // Pure 3D ECEF query: answers geology, material (incl. ocean Water), wind, temperature, pressure,
 // humidity, precipitation, dust/chemistry, gravity and Sun/Moon at any 3D point `ecefPos` (m from centre).
 // Pass `precomputedCol` when the caller already evaluated `sampleSphereTerrain` at the same horizontal direction.
-SphereSample sampleSphere(const SphereWorld& world, Vec3 ecefPos, int32_t* cellHint = nullptr,
+SphereSample sampleSphere(const SphereWorld& world, geometry::Vec3 ecefPos, int32_t* cellHint = nullptr,
                           const SphereTerrainColumn* precomputedCol = nullptr);
 
 // Fast surface-only query at unit direction `unitDir` (returns groundHeight, rockHeight, surface material, etc.).
-SphereSample sampleSphereSurface(const SphereWorld& world, Vec3 unitDir, int32_t* cellHint = nullptr);
+SphereSample sampleSphereSurface(const SphereWorld& world, geometry::Vec3 unitDir, int32_t* cellHint = nullptr);
 
 // Batched terrain voxel block sampler in a local orthonormal tangent frame (X=east, Y=up, Z=south).
 // Thread-safe: reads only immutable `planet`. Returns Air above ground (ocean is represented via `seaLevel`).
 void sampleSphereBlock(const SpherePlanet& planet, const TangentAnchor& anchor,
                        double originX, double originY, double originZ, double step,
-                       int countX, int countY, int countZ, Material* out);
+                       int countX, int countY, int countZ, material::Material* out);
 void sampleSphereBlock(const SphereWorld& world, const TangentAnchor& anchor,
                        double originX, double originY, double originZ, double step,
-                       int countX, int countY, int countZ, Material* out);
+                       int countX, int countY, int countZ, material::Material* out);
 
 // Builds the full 3D planet globe mesh from the icosahedral triangulation (optionally parallelized across `workers`).
 // Set `subdivide = false` for fast live-evolution previews directly on the simulation mesh.
-GlobeMeshData buildGlobeMesh(const SpherePlanet& planet, Workers* workers = nullptr, bool subdivide = true);
-GlobeMeshData buildGlobeMesh(const SphereWorld& world, Workers* workers = nullptr);
+GlobeMeshData buildGlobeMesh(const SpherePlanet& planet, core::Workers* workers = nullptr, bool subdivide = true);
+GlobeMeshData buildGlobeMesh(const SphereWorld& world, core::Workers* workers = nullptr);
 
 } // namespace derivean::sim

@@ -23,16 +23,16 @@ constexpr double AshStepMass = materialInfo(Material::VolcanicAsh).density * Cov
 
 Cell horizontal(Cell p) { return {p.x, 0, p.z}; }
 
-sim::Vec3 directionAt(const Game& game, double x, double z) {
-    return sim::normalized(game.anchor.up * game.anchor.radius + game.anchor.east * x + game.anchor.south * z);
+geometry::Vec3 directionAt(const Game& game, double x, double z) {
+    return geometry::normalized(game.anchor.up * game.anchor.radius + game.anchor.east * x + game.anchor.south * z);
 }
 
-int doseAt(const sim::SpectralAir& air, sim::Vec3 direction) {
+int doseAt(const sim::SpectralAir& air, geometry::Vec3 direction) {
     const double mass = sim::volcanicAshFallAt(air, direction);
     return int(std::min(mass / AshStepMass, double(std::numeric_limits<int>::max())));
 }
 
-sim::Vec3 chunkMidpoint(const Game& game, Cell key) {
+geometry::Vec3 chunkMidpoint(const Game& game, Cell key) {
     return directionAt(game, (key.x + 0.5) * ChunkMeters, (key.z + 0.5) * ChunkMeters);
 }
 
@@ -84,10 +84,10 @@ size_t sourceStamp(const Game& game, Cell surface, size_t fallback) {
         }
     }
     if (!origin) return fallback;
-    const auto dir = sim::normalized(*origin);
+    const auto dir = geometry::normalized(*origin);
     const auto distance = [&](size_t index) {
-        const auto offset = sim::normalized(ash.world[index].position) - dir;
-        return sim::dot(offset, offset);
+        const auto offset = geometry::normalized(ash.world[index].position) - dir;
+        return geometry::dot(offset, offset);
     };
     // In a rotated chart, count any fresh dose for the original layer that will receive it.
     return *std::min_element(aliases->second.begin(), aliases->second.end(),

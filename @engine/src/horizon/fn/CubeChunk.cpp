@@ -22,7 +22,7 @@ constexpr float HeldSlope = 1.0f;
 
 struct CubeColumnSample {
     sim::SphereTerrainColumn col;
-    sim::Vec3 dir;
+    geometry::Vec3 dir;
     Material topMaterial{};
     int top{};
     double riverStage{sim::DryWaterLevel};
@@ -75,7 +75,7 @@ CubeColumn buildCubes(const sim::SpherePlanet& planet, const sim::TangentAnchor&
         for (int i = -Halo; i < CubeSide + Halo; ++i) {
             const double lx = originX + (i + 0.5) * edge;
             CubeColumnSample& cell = at(i, j);
-            cell.dir = sim::normalized(anchor.up * anchor.radius + anchor.east * lx + anchor.south * lz);
+            cell.dir = geometry::normalized(anchor.up * anchor.radius + anchor.east * lx + anchor.south * lz);
             cell.col = sim::sampleSphereTerrain(planet, cell.dir, &hint, edge);
             cell.wet = cell.col.oceanConnected && cell.col.ground < sea - WetDepth;
             cell.top = int(std::floor(cell.col.ground / yEdge + 0.5));
@@ -88,7 +88,7 @@ CubeColumn buildCubes(const sim::SpherePlanet& planet, const sim::TangentAnchor&
                 cell.top = cell.wet ? std::min(cell.top, seaAbove - 1) : std::max(cell.top, seaAbove);
             }
             cell.topMaterial = cell.col.surface;
-            if (cell.col.geologicalLavaM > 0.0 && sim::voxelIsMolten(cell.topMaterial)
+            if (cell.col.geologicalLavaM > 0.0 && material::voxelIsMolten(cell.topMaterial)
                 && cell.col.volcanicDeposit.lavaM + cell.col.volcanicDeposit.pyroclastM <= 0.0) {
                 // Use the middle of the occupied interval of the quantized top cube.
                 // A coastal height adjustment can move that interval above the true bed.
@@ -97,12 +97,12 @@ CubeColumn buildCubes(const sim::SpherePlanet& planet, const sim::TangentAnchor&
                 const double altitude = low < high ? 0.5 * (low + high) : cell.col.ground - 0.5 * yEdge;
                 cell.topMaterial = sim::sphereSolidAt(planet, cell.col, cell.dir, altitude);
             }
-            if (sim::voxelIsMolten(cell.topMaterial)) {
-                const sim::Vec3 ecef = cell.dir * (anchor.radius + cell.col.ground);
+            if (material::voxelIsMolten(cell.topMaterial)) {
+                const geometry::Vec3 ecef = cell.dir * (anchor.radius + cell.col.ground);
                 cell.thermal = encodeThermal(convectiveLavaKelvin(
                     ecef.x, ecef.y, ecef.z, bulkLavaK, moltenSolidusKelvin(cell.topMaterial), edge, 1, cell.col.primordialExposure));
             } else if (cell.col.primordialMeltFraction > 0.35) {
-                const sim::Vec3 ecef = cell.dir * (anchor.radius + cell.col.ground);
+                const geometry::Vec3 ecef = cell.dir * (anchor.radius + cell.col.ground);
                 cell.thermal = encodeThermal(thinCrustOverLavaKelvin(
                     ecef.x, ecef.y, ecef.z, bulkLavaK, moltenSolidusKelvin(cell.topMaterial), edge, 1, cell.col.primordialExposure));
             } else if (cell.col.impactHeatK > 300.0) {
@@ -113,7 +113,7 @@ CubeColumn buildCubes(const sim::SpherePlanet& planet, const sim::TangentAnchor&
 
     // Warm the solid Hadean crust bordering exposed primordial magma.
     const auto primordialLava = [](const CubeColumnSample& neighbor) {
-        return neighbor.col.primordialMeltFraction > 0.35 && sim::voxelIsMolten(neighbor.topMaterial);
+        return neighbor.col.primordialMeltFraction > 0.35 && material::voxelIsMolten(neighbor.topMaterial);
     };
     for (int j = 0; j < CubeSide; ++j) {
         for (int i = 0; i < CubeSide; ++i) {
@@ -121,7 +121,7 @@ CubeColumn buildCubes(const sim::SpherePlanet& planet, const sim::TangentAnchor&
             if (cell.thermal != 0 || cell.wet) continue;
             if (primordialLava(at(i - 1, j)) || primordialLava(at(i + 1, j))
                 || primordialLava(at(i, j - 1)) || primordialLava(at(i, j + 1))) {
-                const sim::Vec3 ecef = cell.dir * (anchor.radius + cell.col.ground);
+                const geometry::Vec3 ecef = cell.dir * (anchor.radius + cell.col.ground);
                 cell.thermal = encodeThermal(thinCrustOverLavaKelvin(
                     ecef.x, ecef.y, ecef.z, bulkLavaK, moltenSolidusKelvin(cell.topMaterial), edge, 1,
                     std::max(cell.col.primordialExposure, 0.38)));
@@ -194,7 +194,7 @@ CubeColumn buildCubes(const sim::SpherePlanet& planet, const sim::TangentAnchor&
             const double dz = at(i, j + 1).col.ground - at(i, j - 1).col.ground;
             const float slope = float(std::hypot(dx, dz) / (2.0 * edge));
             // The loose-cover approximation must not extend a molten skin into deeper solid rock.
-            const bool covered = slope <= HeldSlope && cell.col.cover > 0.25 && !sim::voxelIsMolten(cell.col.surface);
+            const bool covered = slope <= HeldSlope && cell.col.cover > 0.25 && !material::voxelIsMolten(cell.col.surface);
 
             const auto matAt = [&](int y) {
                 if (y == cell.top - 1) return cell.topMaterial;
@@ -205,9 +205,9 @@ CubeColumn buildCubes(const sim::SpherePlanet& planet, const sim::TangentAnchor&
             };
             const auto thermAt = [&](int y, Material m) -> uint8_t {
                 if (y == cell.top - 1) return cell.thermal;
-                if (!sim::voxelIsMolten(m)) return 0;
+                if (!material::voxelIsMolten(m)) return 0;
                 const double alt = (double(y) + 0.5) * yEdge;
-                const sim::Vec3 ecef = cell.dir * (anchor.radius + alt);
+                const geometry::Vec3 ecef = cell.dir * (anchor.radius + alt);
                 return encodeThermal(convectiveLavaKelvin(ecef.x, ecef.y, ecef.z, bulkLavaK, moltenSolidusKelvin(m), edge, 2, cell.col.primordialExposure));
             };
             const auto emitWall = [&](int axis, int sign, int plane, int fixedCoord, int yStart, int yEnd) {

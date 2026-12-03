@@ -13,7 +13,7 @@ enum class GeoEventKind : uint8_t {
 
 // Active tectonic fault or volcanic vent extracted deterministically from SpherePlanet geology.
 struct GeoSite {
-    Vec3 unitDir;
+    geometry::Vec3 unitDir;
     int32_t cell{};
     GeoEventKind kind{GeoEventKind::Earthquake};
     bool submarine{};  // strictly ocean-covered
@@ -31,7 +31,7 @@ struct GeoSite {
 struct GeoEvent {
     uint64_t id{};         // unique deterministic ID (kind + site cell + cadence window)
     GeoEventKind kind{GeoEventKind::Earthquake};
-    Vec3 unitDir;          // epicenter / vent unit direction on S²
+    geometry::Vec3 unitDir;          // epicenter / vent unit direction on S²
     double startSeconds{}; // calendar time when event began (s)
     double durationSec{};  // active duration (s)
     double magnitude{};    // Moment magnitude Mw (5.5..9.0) for Earthquake; VEI (2..6) for Eruption
@@ -81,8 +81,8 @@ struct PlinianColumn {
     double ashAloftKg{};      // mass retained in the young umbrella before it is sheared away
     double heatWatts{};
     double ventTemperatureK{};
-    Vec3 wind;                // ECEF tangent air velocity at the umbrella height (m/s)
-    Vec3 umbrellaCentre;      // unit direction; wind bends the rising column toward it
+    geometry::Vec3 wind;                // ECEF tangent air velocity at the umbrella height (m/s)
+    geometry::Vec3 umbrellaCentre;      // unit direction; wind bends the rising column toward it
     double feedFraction{};    // transient optical weight of the remaining column after cutoff
     double riseBaseM{};       // bottom of the detached stem above the stopped vent
 };

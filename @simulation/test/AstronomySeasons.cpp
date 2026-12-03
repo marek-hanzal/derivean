@@ -10,7 +10,8 @@
 #include <iostream>
 #include <vector>
 
-using namespace derivean::sim;
+using namespace derivean;
+using namespace derivean::astronomy;
 using namespace derivean::sim::astronomytest;
 
 namespace {
@@ -27,7 +28,7 @@ struct DaySpan {
 };
 
 DaySpan measureDay(double jdUtMidnight, double latitude) {
-    const Vec3 up = upAt(latitude, 0.0);
+    const geometry::Vec3 up = upAt(latitude, 0.0);
     // Convert UT midnight to TT seconds offset from `jdUtMidnight` (skyOn takes TT Julian date).
     const auto heightAtUtSec = [&](double utSec) {
         return sunElevation(skyOn(jdUtMidnight, utSec + DeltaT), up) / Degree;
@@ -141,9 +142,9 @@ void testSolsticeSunriseSunsetShift() {
 // Analemma photographed every day at 12:00:00 mean solar time (UTC) from 50° N, 0° E.
 void testAnalemma() {
     constexpr double Jan1NoonUt = 2460310.5 + 0.5;   // 2024-01-01 12:00:00 UT
-    const Vec3 up = upAt(50.0, 0.0);
-    const Vec3 east = {0.0, 1.0, 0.0};
-    const Vec3 south = {std::sin(50.0 * Degree), 0.0, -std::cos(50.0 * Degree)};
+    const geometry::Vec3 up = upAt(50.0, 0.0);
+    const geometry::Vec3 east = {0.0, 1.0, 0.0};
+    const geometry::Vec3 south = {std::sin(50.0 * Degree), 0.0, -std::cos(50.0 * Degree)};
 
     double minAlt = 1e9, maxAlt = -1e9;
     double upperEastMax = -1e9, upperWestMin = 1e9;
@@ -152,11 +153,11 @@ void testAnalemma() {
     int zeroCrossings = 0;
     double prevAz = 0.0;
     double maxStepDeg = 0.0;
-    Vec3 prevDir{}, firstDir{};
+    geometry::Vec3 prevDir{}, firstDir{};
 
     for (int d = 0; d < 366; ++d) {
         const Sky sky = skyOn(Jan1NoonUt + d, DeltaT);
-        const Vec3 s = sunDirection(sky);
+        const geometry::Vec3 s = sunDirection(sky);
         const double alt = std::asin(std::clamp(dot(s, up), -1.0, 1.0)) / Degree;
         // Signed azimuth offset from due South: positive when Sun is East of meridian (apparent noon later than 12:00,
         // i.e. EoT < 0), negative when Sun is West of meridian (EoT > 0).
@@ -206,8 +207,8 @@ void testAnalemma() {
     // Smooth daily progression and closed curve at 12:00 UT: 365 days later differs by 0.2422 d of orbital motion
     // (< 0.2°), and 1461 days later (3 common + 1 leap year) returns to within 0.03°!
     expect(maxStepDeg < 0.5, "Analemma has a discontinuous daily jump (deg)", maxStepDeg);
-    const Vec3 afterOneYear = sunDirection(skyOn(Jan1NoonUt + 365, DeltaT));
-    const Vec3 afterFourYears = sunDirection(skyOn(Jan1NoonUt + 1461, DeltaT));
+    const geometry::Vec3 afterOneYear = sunDirection(skyOn(Jan1NoonUt + 365, DeltaT));
+    const geometry::Vec3 afterFourYears = sunDirection(skyOn(Jan1NoonUt + 1461, DeltaT));
     expect(degreesBetween(firstDir, afterOneYear) < 0.25, "Analemma does not close after 365 days (deg)", degreesBetween(firstDir, afterOneYear));
     expect(degreesBetween(firstDir, afterFourYears) < 0.05, "Analemma does not close after a 4-year leap cycle (deg)", degreesBetween(firstDir, afterFourYears));
 }

@@ -23,7 +23,7 @@
 
 namespace {
 
-using namespace derivean::sim;
+using namespace derivean::core;
 
 // How a kernel's polynomial stands for its function f on [low, high]:
 //   Plain   f(x) ≈ p(x)
@@ -165,7 +165,7 @@ int approxCommand(const Arguments& arguments) {
     std::printf("// polynomials of core/fn/Approx.hpp, ApproxAngle.hpp and ApproxErf.hpp, lowest power first, as\n");
     std::printf("// hexadecimal doubles so that they are read back exactly. The error is the largest relative error\n");
     std::printf("// measured against CORE-MATH.\n\n");
-    std::printf("namespace derivean::sim::approx::coefficients {\n");
+    std::printf("namespace derivean::core::approx::coefficients {\n");
     for (const Kernel& k : kernels()) {
         Polynomial p;
         double error = 0;
@@ -181,6 +181,6 @@ int approxCommand(const Arguments& arguments) {
         std::printf("};\n");
         if (error > k.bound) std::fprintf(stderr, "terra approx: %s has relative error %.3g over its bound %.3g\n", k.name, error, k.bound);
     }
-    std::printf("\n} // namespace derivean::sim::approx::coefficients\n");
+    std::printf("\n} // namespace derivean::core::approx::coefficients\n");
     return fine ? 0 : 1;
 }

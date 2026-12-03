@@ -33,7 +33,7 @@ void testVolcanicAsh() {
     waitFor(game, [&] { return surface().has_value(); }, "the initial dry voxel column must stream");
     const Cell original = *surface();
     const Cell key = chunkOf(original);
-    const auto direction = sim::normalized(sim::localToEcef(
+    const auto direction = geometry::normalized(sim::localToEcef(
         initial, (key.x + 0.5) * ChunkMeters, 0.0, (key.z + 0.5) * ChunkMeters));
     constexpr double sigma = 2000.0;
     const double stepMass = materialInfo(Material::VolcanicAsh).density * CoverStepHeight;
@@ -62,7 +62,7 @@ void testVolcanicAsh() {
     expect(stepsAt(promoted) == 1, "fallout above sixteen sixteenths promotes one voxel and retains the remainder");
 
     Command teleport{};
-    teleport.teleportSphere = sim::normalized(initial.up + initial.east * 0.1);
+    teleport.teleportSphere = geometry::normalized(initial.up + initial.east * 0.1);
     advance(game, teleport);
     teleport.teleportSphere = initial.up;
     advance(game, teleport);

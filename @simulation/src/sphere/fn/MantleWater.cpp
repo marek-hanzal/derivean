@@ -69,7 +69,7 @@ double dissolvedWaterCapacity(double meltKgM2) {
 }
 
 MantleWaterPartition mantleWaterAt(const SpherePlanet& planet, double potentialKelvin) {
-    constexpr double toColumnMass = LiquidEquivalentDensity / (4.0 * std::numbers::pi * PlanetRadius * PlanetRadius);
+    constexpr double toColumnMass = physics::LiquidEquivalentDensity / (4.0 * std::numbers::pi * geometry::PlanetRadius * geometry::PlanetRadius);
     const double melt = mantleMeltMassKgM2(potentialKelvin);
     const double previous = planet.state.equilibratingMeltKgM2;
     const double crystallized = previous - melt;
@@ -79,7 +79,7 @@ MantleWaterPartition mantleWaterAt(const SpherePlanet& planet, double potentialK
     double isolated = 0.0;
     const auto confiningCapacityPerKg = [&] {
         const double confiningPa = std::clamp(
-            planet.state.surfacePressurePa + MantleDensity * Gravity * std::max(0.0, planet.state.lithosphereM),
+            planet.state.surfacePressurePa + mantle::MantleDensity * physics::Gravity * std::max(0.0, planet.state.lithosphereM),
             1.0e5, 2.0e9);
         return dissolvedWaterCapacity(1.0) * std::sqrt(confiningPa);
     };
@@ -102,14 +102,14 @@ MantleWaterPartition mantleWaterAt(const SpherePlanet& planet, double potentialK
             const double capPrev = previous * capPerKgMelt;
             const double capCurr = melt * capPerKgMelt;
             const double rayleigh = (melt > 0.0 && dissolved <= capPrev)
-                ? dissolved * exact::pow(melt / previous, retention)
+                ? dissolved * core::exact::pow(melt / previous, retention)
                 : 0.0;
             if (melt > 0.0 && dissolved <= capPrev && rayleigh <= capCurr) {
                 retained = dissolved - rayleigh;
                 isolated = rayleigh;
             } else {
                 const double satMelt = (dissolved < capPrev && capPrev > 0.0)
-                    ? std::clamp(previous * exact::pow(dissolved / capPrev, 1.0 / (1.0 - retention)), melt, previous)
+                    ? std::clamp(previous * core::exact::pow(dissolved / capPrev, 1.0 / (1.0 - retention)), melt, previous)
                     : previous;
                 const double trappedInRayleigh = (dissolved < capPrev) ? (dissolved - satMelt * capPerKgMelt) : 0.0;
                 retained = trappedInRayleigh + retention * capPerKgMelt * (satMelt - melt);

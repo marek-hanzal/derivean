@@ -144,13 +144,13 @@ inline double effectiveExtensionRatio(const LidStrengthMeta& meta, double extens
 // Axial-to-second-invariant viscosity prefactor at ReferenceStrain (Ranalli 1995 Eq. 4.24;
 // Gerya 2010 Eq. 6.13): eta = (1/2) * (2 / (3^((n+1)/2) * A_Pa))^(1/n) * eps_ref^(1/n - 1).
 double dislocationPrefactorPaS(double aMpa, double n, double fugacityFactor = 1.0) {
-    const double aPa = aMpa * exact::pow(1.0e-6, n) * fugacityFactor;
-    const double tensorFactor = 2.0 / (exact::pow(3.0, 0.5 * (n + 1.0)) * aPa);
-    return 0.5 * exact::pow(tensorFactor, 1.0 / n) * exact::pow(ReferenceStrain, 1.0 / n - 1.0);
+    const double aPa = aMpa * core::exact::pow(1.0e-6, n) * fugacityFactor;
+    const double tensorFactor = 2.0 / (core::exact::pow(3.0, 0.5 * (n + 1.0)) * aPa);
+    return 0.5 * core::exact::pow(tensorFactor, 1.0 / n) * core::exact::pow(ReferenceStrain, 1.0 / n - 1.0);
 }
 
 double logGrainSpan() {
-    static const double value = exact::log(IntactGrainDiamM / MyloniteGrainDiamM);
+    static const double value = core::exact::log(IntactGrainDiamM / MyloniteGrainDiamM);
     return value;
 }
 
@@ -170,13 +170,13 @@ double computePeierlsYieldPa(double kelvin) {
     // Solving g(x) = 2 ln(x) - alpha (1 - x)^2 + ln(A_P / eps_ref) = 0 for x = sigma / sigma_P0 in (0, 1)
     // yields a unique, C^inf-smooth, strictly positive yield stress for all T > 0.
     constexpr double SigmaP0 = 8.5e9;
-    constexpr double EpOverR = 540'000.0 / MolarGasConstant;
-    static const double LogRateRatio = exact::log(5.7e11 / ReferenceStrain);
+    constexpr double EpOverR = 540'000.0 / physics::MolarGasConstant;
+    static const double LogRateRatio = core::exact::log(5.7e11 / ReferenceStrain);
     const double alpha = EpOverR / std::max(150.0, kelvin);
     double x = alpha > LogRateRatio ? std::max(0.05, 1.0 - std::sqrt(LogRateRatio / alpha)) : 0.05;
     for (int it = 0; it < 12; ++it) {
         const double omx = 1.0 - x;
-        const double g = 2.0 * exact::log(x) - alpha * omx * omx + LogRateRatio;
+        const double g = 2.0 * core::exact::log(x) - alpha * omx * omx + LogRateRatio;
         const double dg = 2.0 / x + 2.0 * alpha * omx;
         const double next = std::clamp(x - g / dg, 1.0e-12, 0.999999);
         if (std::abs(next - x) <= 1.0e-10 * x) { x = next; break; }
@@ -193,27 +193,27 @@ TempStrengthRow tempStrengthAt(double kelvin) {
     constexpr size_t Count = size_t((HotK - ColdK) / StepK + 1);
     static const auto table = [] {
         const double dryDislPref = dislocationPrefactorPaS(1.1e5, StressExponent);
-        const double wetDislPref = dislocationPrefactorPaS(90.0, StressExponent, exact::pow(1000.0, 1.2));
+        const double wetDislPref = dislocationPrefactorPaS(90.0, StressExponent, core::exact::pow(1000.0, 1.2));
         const double quartzPref = dislocationPrefactorPaS(1.1e-4, QuartzStressExponent);
         // Diffusion creep (n = 1, p = 3): axial-to-tensor conversion eta = d^3 / (3 A_Pa) * exp(H / R T).
         constexpr double D0CubeUm3 = IntactGrainDiamUm * IntactGrainDiamUm * IntactGrainDiamUm;
         constexpr double DryDiffPref = D0CubeUm3 / (3.0 * 1.5e9 * 1.0e-6);
         constexpr double WetDiffPref = D0CubeUm3 / (3.0 * 1.0e6 * 1.0e-6 * 1000.0);
-        constexpr double DryDislActK = 530'000.0 / (StressExponent * MolarGasConstant);
-        constexpr double WetDislActK = 480'000.0 / (StressExponent * MolarGasConstant);
-        constexpr double DryDiffActK = 375'000.0 / MolarGasConstant;
-        constexpr double WetDiffActK = 335'000.0 / MolarGasConstant;
-        constexpr double QuartzActK = 223'000.0 / (QuartzStressExponent * MolarGasConstant);
+        constexpr double DryDislActK = 530'000.0 / (StressExponent * physics::MolarGasConstant);
+        constexpr double WetDislActK = 480'000.0 / (StressExponent * physics::MolarGasConstant);
+        constexpr double DryDiffActK = 375'000.0 / physics::MolarGasConstant;
+        constexpr double WetDiffActK = 335'000.0 / physics::MolarGasConstant;
+        constexpr double QuartzActK = 223'000.0 / (QuartzStressExponent * physics::MolarGasConstant);
         std::array<TempStrengthRow, Count> result{};
         for (size_t i = 0; i < Count; ++i) {
             const double t = ColdK + double(i) * StepK;
             const double tFloor = std::max(250.0, t);
             result[i] = {
-                std::min(MaxProfileEta, dryDislPref * exact::exp(DryDislActK / t)),
-                std::min(MaxProfileEta, wetDislPref * exact::exp(WetDislActK / t)),
-                std::min(MaxProfileEta, DryDiffPref * exact::exp(DryDiffActK / tFloor)),
-                std::min(MaxProfileEta, WetDiffPref * exact::exp(WetDiffActK / tFloor)),
-                std::min(MaxProfileEta, quartzPref * exact::exp(QuartzActK / tFloor)),
+                std::min(MaxProfileEta, dryDislPref * core::exact::exp(DryDislActK / t)),
+                std::min(MaxProfileEta, wetDislPref * core::exact::exp(WetDislActK / t)),
+                std::min(MaxProfileEta, DryDiffPref * core::exact::exp(DryDiffActK / tFloor)),
+                std::min(MaxProfileEta, WetDiffPref * core::exact::exp(WetDiffActK / tFloor)),
+                std::min(MaxProfileEta, quartzPref * core::exact::exp(QuartzActK / tFloor)),
                 computePeierlsYieldPa(t),
             };
         }
@@ -237,7 +237,7 @@ double strainFactor(double rate) {
     constexpr int Intervals = 32;
     constexpr double tableRange = double(1u << Octaves);
     const double reduced = rate / MinimumStrain;
-    if (reduced >= tableRange) return exact::pow(rate / ReferenceStrain, StrainExponent);
+    if (reduced >= tableRange) return core::exact::pow(rate / ReferenceStrain, StrainExponent);
     struct Table {
         std::array<double, Octaves> exponent;
         std::array<double, Intervals + 1> mantissa;
@@ -245,9 +245,9 @@ double strainFactor(double rate) {
     static const Table table = [] {
         Table result;
         for (int i = 0; i < Octaves; ++i)
-            result.exponent[i] = exact::pow(std::ldexp(MinimumStrain / ReferenceStrain, i), StrainExponent);
+            result.exponent[i] = core::exact::pow(std::ldexp(MinimumStrain / ReferenceStrain, i), StrainExponent);
         for (int i = 0; i <= Intervals; ++i)
-            result.mantissa[i] = exact::pow(1.0 + double(i) / Intervals, StrainExponent);
+            result.mantissa[i] = core::exact::pow(1.0 + double(i) / Intervals, StrainExponent);
         return result;
     }();
     const uint64_t bits = std::bit_cast<uint64_t>(reduced);
@@ -261,7 +261,7 @@ double strainFactor(double rate) {
 inline double blendOlivineEta(double wetEta, double dryEta, double craton) {
     if (craton <= 0.0) return wetEta;
     if (craton >= 1.0) return dryEta;
-    return approx::exp(flerp(approx::log(wetEta), approx::log(dryEta), craton));
+    return core::approx::exp(flerp(core::approx::log(wetEta), core::approx::log(dryEta), craton));
 }
 
 struct DuctileCreepRates {
@@ -388,7 +388,7 @@ void prepareLidStrengthProfileInto(double surfaceKelvin, double thicknessM, doub
 
     // Physical grain-size reduction (d / d_0)^3 = exp(-3 * dmg * ln(d_0 / d_min)) entering
     // Hirth & Kohlstedt (2003) Table 1 Coble diffusion creep (p = 3; Bercovici & Ricard 2014).
-    const double grainCubeScale = dmg > 0.0 ? approx::exp(-3.0 * logGrainSpan() * dmg) : 1.0;
+    const double grainCubeScale = dmg > 0.0 ? core::approx::exp(-3.0 * logGrainSpan() * dmg) : 1.0;
 
     // Unified brittle weakening from intact Byerlee (1978) strength down to physical fault-gouge
     // friction MinFaultFriction = 0.04 (Saffer & Tobin 2011; Gao & Wang 2014; Li & Gurnis 2024).
@@ -402,9 +402,9 @@ void prepareLidStrengthProfileInto(double surfaceKelvin, double thicknessM, doub
         ? (brittleKeep - frictionFloorShare) / (1.0 - frictionFloorShare)
         : 1.0;
     const double crustDepth = std::max(0.0, felsicM);
-    constexpr double LithoGradPaPerM = MantleDensity * Gravity;
-    constexpr double InvDislDenom = 1.0 / (StressExponent * MolarGasConstant);
-    constexpr double InvGasConst = 1.0 / MolarGasConstant;
+    constexpr double LithoGradPaPerM = mantle::MantleDensity * physics::Gravity;
+    constexpr double InvDislDenom = 1.0 / (StressExponent * physics::MolarGasConstant);
+    constexpr double InvGasConst = 1.0 / physics::MolarGasConstant;
     const double sqrtKpGouge = std::sqrt(1.0 + MinFaultFriction * MinFaultFriction) + MinFaultFriction;
     float minEtaDisl = std::numeric_limits<float>::infinity();
     float minEtaDiff = std::numeric_limits<float>::infinity();
@@ -422,16 +422,16 @@ void prepareLidStrengthProfileInto(double surfaceKelvin, double thicknessM, doub
         double etaDisl = 0.0;
         double etaDiff = 0.0;
         if (craton <= 0.0) {
-            etaDisl = std::min(MaxProfileEta, row.wetDislEta0 * approx::exp(pressurePa * WetOlivineActVol * InvDislDenom / tFloor));
-            etaDiff = std::min(MaxProfileEta, row.wetDiffEta0 * grainCubeScale * approx::exp(pressurePa * WetDiffActVol * InvGasConst / tFloor));
+            etaDisl = std::min(MaxProfileEta, row.wetDislEta0 * core::approx::exp(pressurePa * WetOlivineActVol * InvDislDenom / tFloor));
+            etaDiff = std::min(MaxProfileEta, row.wetDiffEta0 * grainCubeScale * core::approx::exp(pressurePa * WetDiffActVol * InvGasConst / tFloor));
         } else if (craton >= 1.0) {
-            etaDisl = std::min(MaxProfileEta, row.dryDislEta0 * approx::exp(pressurePa * DryOlivineActVol * InvDislDenom / tFloor));
-            etaDiff = std::min(MaxProfileEta, row.dryDiffEta0 * grainCubeScale * approx::exp(pressurePa * DryDiffActVol * InvGasConst / tFloor));
+            etaDisl = std::min(MaxProfileEta, row.dryDislEta0 * core::approx::exp(pressurePa * DryOlivineActVol * InvDislDenom / tFloor));
+            etaDiff = std::min(MaxProfileEta, row.dryDiffEta0 * grainCubeScale * core::approx::exp(pressurePa * DryDiffActVol * InvGasConst / tFloor));
         } else {
-            const double wDisl = std::min(MaxProfileEta, row.wetDislEta0 * approx::exp(pressurePa * WetOlivineActVol * InvDislDenom / tFloor));
-            const double dDisl = std::min(MaxProfileEta, row.dryDislEta0 * approx::exp(pressurePa * DryOlivineActVol * InvDislDenom / tFloor));
-            const double wDiff = std::min(MaxProfileEta, row.wetDiffEta0 * grainCubeScale * approx::exp(pressurePa * WetDiffActVol * InvGasConst / tFloor));
-            const double dDiff = std::min(MaxProfileEta, row.dryDiffEta0 * grainCubeScale * approx::exp(pressurePa * DryDiffActVol * InvGasConst / tFloor));
+            const double wDisl = std::min(MaxProfileEta, row.wetDislEta0 * core::approx::exp(pressurePa * WetOlivineActVol * InvDislDenom / tFloor));
+            const double dDisl = std::min(MaxProfileEta, row.dryDislEta0 * core::approx::exp(pressurePa * DryOlivineActVol * InvDislDenom / tFloor));
+            const double wDiff = std::min(MaxProfileEta, row.wetDiffEta0 * grainCubeScale * core::approx::exp(pressurePa * WetDiffActVol * InvGasConst / tFloor));
+            const double dDiff = std::min(MaxProfileEta, row.dryDiffEta0 * grainCubeScale * core::approx::exp(pressurePa * DryDiffActVol * InvGasConst / tFloor));
             etaDisl = blendOlivineEta(wDisl, dDisl, craton);
             etaDiff = blendOlivineEta(wDiff, dDiff, craton);
         }
@@ -464,8 +464,8 @@ void prepareLidStrengthProfileInto(double surfaceKelvin, double thicknessM, doub
     // cutting continental crust of thickness crustDepth.
     const double effAnomalyK = std::max(plumeAnomalyK, std::max(0.0, baseKelvin - PrimordialSolidusK));
     double magmaAssist = 0.0;
-    if (crustDepth > 0.0 && effAnomalyK > MantlePlumeExcessK) {
-        const double meltColumnM = (effAnomalyK - MantlePlumeExcessK) / SilicateSolidusDepthSlope;
+    if (crustDepth > 0.0 && effAnomalyK > mantle::MantlePlumeExcessK) {
+        const double meltColumnM = (effAnomalyK - mantle::MantlePlumeExcessK) / SilicateSolidusDepthSlope;
         magmaAssist = std::clamp(meltColumnM / crustDepth, 0.0, 1.0);
     }
     meta.minEtaDisl = minEtaDisl;
@@ -534,7 +534,7 @@ double lidViscosityForStrain(const LidStrengthProfile& profile, double strainPer
 void computeLidLengthSquaredBatch(int begin, int end, const double* cachedLid,
                                   const LidStrain* rates, const LidStrengthMeta* metas,
                                   const LidStrengthLayers* layers, double* outLengthSquared) {
-    constexpr double InvJulianYear = 1.0 / JulianYear;
+    constexpr double InvJulianYear = 1.0 / astronomy::JulianYear;
     constexpr double InvBasalDrag = 1.0 / BasalDrag;
     for (int i = begin; i < end; ++i) {
         const double thickness = cachedLid[size_t(i)];
@@ -614,16 +614,16 @@ LidDamageEvolution lidDamageEvolution(const LidStrengthMeta& meta, const LidStre
     const double workScaleJm3 = (GrainSurfaceFactor * GrainBoundaryEnergyJm2 * logGrainSpan())
         / (DamageWorkPartitionF * IntactGrainDiamM);
     const double recoveryRate = lidDamageRecoveryPerYear(surfaceKelvin, baseKelvin);
-    const double workFloorWm3 = (recoveryRate / JulianYear) * workScaleJm3 * magmaWorkScale * (1.0 - old);
+    const double workFloorWm3 = (recoveryRate / astronomy::JulianYear) * workScaleJm3 * magmaWorkScale * (1.0 - old);
     const double netWorkWm3 = std::max(0.0, resp.plasticWorkWm3 - workFloorWm3);
     if (old == 0.0 && netWorkWm3 == 0.0)
         return {resp.plasticStrainPerSecond, resp.plasticWorkWm3, 0.0, 0.0, 0.0, 0.0};
-    const double damageRate = (netWorkWm3 * JulianYear / (workScaleJm3 * magmaWorkScale))
+    const double damageRate = (netWorkWm3 * astronomy::JulianYear / (workScaleJm3 * magmaWorkScale))
         * std::clamp(1.0 - magmaShare, 0.0, 1.0);
     const double totalRate = damageRate + recoveryRate;
     const double equilibrium = totalRate > 0.0 ? damageRate / totalRate : 0.0;
     const double next = dtYears > 0.0
-        ? equilibrium + (old - equilibrium) * approx::exp(-totalRate * dtYears)
+        ? equilibrium + (old - equilibrium) * core::approx::exp(-totalRate * dtYears)
         : old;
     return {resp.plasticStrainPerSecond, resp.plasticWorkWm3, damageRate, recoveryRate, equilibrium, next};
 }
@@ -649,25 +649,25 @@ LidStrength conductiveLidStrength(double surfaceKelvin, double thicknessM, doubl
 double basalLidViscosity() {
     // Wet olivine dislocation creep at the base of a representative 95 km oceanic plate
     // (Hirth & Kohlstedt 2003 Table 1; Stein & Stein 1992 GDH1).
-    constexpr double BasePressurePa = MantleDensity * Gravity * ReferencePlateDepthM;
+    constexpr double BasePressurePa = mantle::MantleDensity * physics::Gravity * ReferencePlateDepthM;
     const auto row = tempStrengthAt(PrimordialSolidusK);
     return std::min(MaxProfileEta,
-                    row.wetDislEta0 * exact::exp(BasePressurePa * WetOlivineActVol
-                                                 / (StressExponent * MolarGasConstant * PrimordialSolidusK)));
+                    row.wetDislEta0 * core::exact::exp(BasePressurePa * WetOlivineActVol
+                                                 / (StressExponent * physics::MolarGasConstant * PrimordialSolidusK)));
 }
 
 double lidRootViscosity(double cratonShare) {
     // Lower-lid midpoint temperature (1350 K; Conrad & Molnar 1997 §3.2) with natural
     // Hirth & Kohlstedt (1996, 2003) wet-to-dry olivine dehydration stiffening on cratonic keels.
     constexpr double MidRootKelvin = 1350.0;
-    constexpr double RootPressurePa = MantleDensity * Gravity * ReferencePlateDepthM;
+    constexpr double RootPressurePa = mantle::MantleDensity * physics::Gravity * ReferencePlateDepthM;
     const auto row = tempStrengthAt(MidRootKelvin);
     const double wetEta = std::min(MaxProfileEta,
-                                   row.wetDislEta0 * exact::exp(RootPressurePa * WetOlivineActVol
-                                                                / (StressExponent * MolarGasConstant * MidRootKelvin)));
+                                   row.wetDislEta0 * core::exact::exp(RootPressurePa * WetOlivineActVol
+                                                                / (StressExponent * physics::MolarGasConstant * MidRootKelvin)));
     const double dryEta = std::min(MaxProfileEta,
-                                   row.dryDislEta0 * exact::exp(RootPressurePa * DryOlivineActVol
-                                                                / (StressExponent * MolarGasConstant * MidRootKelvin)));
+                                   row.dryDislEta0 * core::exact::exp(RootPressurePa * DryOlivineActVol
+                                                                / (StressExponent * physics::MolarGasConstant * MidRootKelvin)));
     return blendOlivineEta(wetEta, dryEta, std::clamp(cratonShare, 0.0, 1.0));
 }
 
@@ -675,13 +675,13 @@ double lidDamageRecoveryPerYear(double surfaceKelvin, double baseKelvin) {
     // Bercovici & Ricard (2014) Methods; Hiraga et al. (2010): Zener-pinned two-phase olivine-pyroxene
     // grain growth d(R^q)/dt = G_I0 * exp(-E_g / (R_gas * T_mid)), q = 4, E_g = 300 kJ/mol,
     // G_I0 = 3e-9 m^4/s, giving log-grain-size healing rate G_I / (q * d_0^q * ln(d_0 / d_min)).
-    constexpr double ActivationK = GrainGrowthActJ / MolarGasConstant;
+    constexpr double ActivationK = GrainGrowthActJ / physics::MolarGasConstant;
     constexpr double D0PowQ = IntactGrainDiamM * IntactGrainDiamM * IntactGrainDiamM * IntactGrainDiamM;
-    const double prefactorPerYear = (GrainGrowthG0M4S * JulianYear)
+    const double prefactorPerYear = (GrainGrowthG0M4S * astronomy::JulianYear)
         / (GrainGrowthExponent * D0PowQ * logGrainSpan());
     const double lidBaseK = std::min(PrimordialSolidusK, std::max({baseKelvin, surfaceKelvin, 150.0}));
     const double midpointK = std::max(150.0, 0.5 * (std::max(surfaceKelvin, 0.0) + lidBaseK));
-    return prefactorPerYear * approx::exp(-ActivationK / midpointK);
+    return prefactorPerYear * core::approx::exp(-ActivationK / midpointK);
 }
 
 } // namespace derivean::sim

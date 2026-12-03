@@ -16,8 +16,8 @@
 namespace derivean::sim {
 namespace {
 
-constexpr double SurfaceAreaM2 = 4.0 * std::numbers::pi * PlanetRadius * PlanetRadius;
-constexpr double CarbonWeightPaPerMol = CarbonDioxideMolarKg * Gravity / SurfaceAreaM2;
+constexpr double SurfaceAreaM2 = 4.0 * std::numbers::pi * geometry::PlanetRadius * geometry::PlanetRadius;
+constexpr double CarbonWeightPaPerMol = CarbonDioxideMolarKg * physics::Gravity / SurfaceAreaM2;
 constexpr double WaterMolarKg = 0.018015;
 constexpr double WaterTripleK = 273.16;
 constexpr double WaterCriticalK = 647.096;
@@ -27,15 +27,15 @@ double co2SolubilityPerPa(double kelvin, double salinity) {
     // in Pa. The background gas model treats partial pressure as fugacity.
     const double reduced = kelvin / WaterCriticalK;
     const double tau = 1.0 - reduced;
-    const double logHenryRatio = (-8.55445 + 4.01195 * approx::pow(tau, 0.355)) / reduced
-        + 9.52345 * approx::pow(reduced, -0.41) * approx::exp(tau);
+    const double logHenryRatio = (-8.55445 + 4.01195 * core::approx::pow(tau, 0.355)) / reduced
+        + 9.52345 * core::approx::pow(reduced, -0.41) * core::approx::exp(tau);
     const double saturationPa = waterPhaseAt(kelvin, std::numeric_limits<double>::infinity()).vaporPa;
     // Weiss (1974), Eq. 12 and Table I. Apply the saline/fresh ratio, held at
     // the warm end of the 0–40 °C seawater fit for hotter water.
     const double scaled = std::min(kelvin, 313.15) / 100.0;
     const double salting = std::min(salinity, 40.0)
         * (0.023517 + scaled * (-0.023656 + scaled * 0.0047036));
-    return approx::exp(salting - logHenryRatio) / (saturationPa * WaterMolarKg);
+    return core::approx::exp(salting - logHenryRatio) / (saturationPa * WaterMolarKg);
 }
 
 double waterIonization(double kelvin, double salinity) {
@@ -43,17 +43,17 @@ double waterIonization(double kelvin, double salinity) {
     // plus Millero (1995) Eq. 63 seawater-scale salinity shift (consistent with Millero et al. 2006 pK1/pK2).
     const double rho = saturatedLiquidWaterDensity(kelvin) / 1000.0;
     const double invT = 1.0 / kelvin;
-    const double rho23 = approx::cbrt(rho * rho);
-    const double z = rho * approx::exp(-0.702132 + invT * (8681.05 - 24145.1 * invT * rho23));
-    const double hydration = approx::log1p(z) / std::numbers::ln10
+    const double rho23 = core::approx::cbrt(rho * rho);
+    const double z = rho * core::approx::exp(-0.702132 + invT * (8681.05 - 24145.1 * invT * rho23));
+    const double hydration = core::approx::log1p(z) / std::numbers::ln10
         - z / (z + 1.0) * rho * (0.813876 - 51.4471 * invT - 0.469920 * rho);
     const double gasPK = 0.61415 + invT * (48251.33 + invT * (-67707.93 + 10102100.0 * invT));
-    const double pKwPure = gasPK - 12.0 * hydration + 2.0 * approx::log10(WaterMolarKg);
+    const double pKwPure = gasPK - 12.0 * hydration + 2.0 * core::approx::log10(WaterMolarKg);
     const double seaT = std::clamp(kelvin, 273.15, 323.15);
     const double s = std::clamp(salinity, 0.0, 50.0);
-    const double lnKwShift = std::sqrt(s) * (118.67 / seaT - 5.977 + 1.0495 * approx::log(seaT)) - 0.01615 * s;
+    const double lnKwShift = std::sqrt(s) * (118.67 / seaT - 5.977 + 1.0495 * core::approx::log(seaT)) - 0.01615 * s;
     const double pKw = pKwPure - lnKwShift / std::numbers::ln10;
-    return approx::exp10(-pKw);
+    return core::approx::exp10(-pKw);
 }
 
 double calciteSolubility(double kelvin, double salinity) {
@@ -62,7 +62,7 @@ double calciteSolubility(double kelvin, double salinity) {
     // instead of freezing Ksp artificially at 90 °C.
     constexpr double TMaxFit = 363.15;
     const double t = std::min(kelvin, TMaxFit);
-    double logFresh = -171.9065 - 0.077993 * t + 2839.319 / t + 71.595 * approx::log10(t);
+    double logFresh = -171.9065 - 0.077993 * t + 2839.319 / t + 71.595 * core::approx::log10(t);
     if (kelvin > TMaxFit) {
         const double dLogDt = -0.077993 - 2839.319 / (TMaxFit * TMaxFit) + 71.595 / (TMaxFit * std::numbers::ln10);
         logFresh += dLogDt * std::min(kelvin - TMaxFit, 210.0); // retrograde down through 300 °C
@@ -73,14 +73,14 @@ double calciteSolubility(double kelvin, double salinity) {
     const double rootS = std::sqrt(s);
     const double salting = rootS * (-0.77712 + 0.0028426 * seaT + 178.34 / seaT)
         + s * (-0.07711 + 0.0041249 * rootS);
-    return approx::exp10(logFresh + salting);
+    return core::approx::exp10(logFresh + salting);
 }
 
 double hydrogenFromWaterCharge(double alkalinity, double kw) {
     // Positive root of Kw/H - H = alkalinity, using either side of the quadratic
     // according to the sign so strongly buffered and strongly acid water both resolve.
     const double half = 0.5 * alkalinity;
-    const double root = exact::hypot(half, std::sqrt(kw));
+    const double root = core::exact::hypot(half, std::sqrt(kw));
     return half >= 0.0 ? kw / (root + half) : root - half;
 }
 
@@ -129,7 +129,7 @@ OceanCarbonEquilibrium oceanCarbonEquilibrium(double waterKg, double kelvin, dou
                                              double oxygenWeightPa, double vaporKgM2) {
     if (waterKg <= 0.0 || kelvin >= WaterCriticalK) return {};
     const double t = std::max(kelvin, WaterTripleK);
-    const double massRatio = std::max(0.0, salinityKgM3) / LiquidEquivalentDensity;
+    const double massRatio = std::max(0.0, salinityKgM3) / physics::LiquidEquivalentDensity;
     const double solutionKg = waterKg * (1.0 + massRatio);
     const double s = 1000.0 * (massRatio / (1.0 + massRatio)); // g salt / kg solution
     const double bgWeight = gasPressures({0.0, oxygenWeightPa}, vaporKgM2).totalPa;
@@ -139,7 +139,7 @@ OceanCarbonEquilibrium oceanCarbonEquilibrium(double waterKg, double kelvin, dou
 
     // Plummer & Busenberg (1982), the pure-water K1 and K2 fit through 250 °C.
     const double freshT = std::min(t, 523.15);
-    const double logT = approx::log10(freshT);
+    const double logT = core::approx::log10(freshT);
     const double invT = 1.0 / freshT;
     const double logFresh1 = -356.3094 - 0.06091964 * freshT + 126.8339 * logT
         + invT * (21834.37 - 1684915.0 * invT);
@@ -152,13 +152,13 @@ OceanCarbonEquilibrium oceanCarbonEquilibrium(double waterKg, double kelvin, dou
     const double seaT = std::min(t, 323.15);
     const double seaS = std::min(s, 50.0);
     const double rootS = std::sqrt(seaS);
-    const double seaLogT = approx::log(seaT);
+    const double seaLogT = core::approx::log(seaT);
     const double pKShift1 = rootS * (13.4191 - 530.1228 / seaT - 2.06950 * seaLogT)
         + seaS * (0.0331 - 6.103 / seaT - 5.33e-5 * seaS);
     const double pKShift2 = rootS * (21.0894 - 772.483 / seaT - 3.3336 * seaLogT)
         + seaS * (0.1248 - 20.051 / seaT - 0.0003687 * seaS);
     return {solutionKg, bgWeight, bgMolarWeight, co2SolubilityPerPa(t, s) * solutionKg * CarbonWeightPaPerMol,
-            approx::exp10(logFresh1 - pKShift1), approx::exp10(logFresh2 - pKShift2),
+            core::approx::exp10(logFresh1 - pKShift1), core::approx::exp10(logFresh2 - pKShift2),
             waterIonization(t, s), calciteSolubility(t, s)};
 }
 
@@ -170,7 +170,7 @@ CarbonSolution equilibrateOceanCarbon(const OceanCarbonEquilibrium& ocean, doubl
     const double kw = ocean.waterIonization;
     const double waterH = hydrogenFromWaterCharge(alk, kw);
     if (totalMol == 0.0 || ocean.henryColumn == 0.0)
-        return {totalMol, 0.0, -approx::log10(waterH), 0.0};
+        return {totalMol, 0.0, -core::approx::log10(waterH), 0.0};
 
     // For every H the fixed carbon balance gives the DIC. Its contribution to
     // alkalinity grows monotonically with pH and lies between zero and 2*C.
@@ -179,20 +179,20 @@ CarbonSolution equilibrateOceanCarbon(const OceanCarbonEquilibrium& ocean, doubl
     double h = lowH;
     if (lowH < highH) {
         const auto residual = [&](double logH) {
-            const double hv = approx::exp(logH);
+            const double hv = core::approx::exp(logH);
             const auto c = speciate(ocean, totalMol, hv);
             const double charge = (c.dissolvedMol / ocean.solutionKg)
                 * (c.bicarbonateShare + 2.0 * c.carbonateShare);
             return charge + kw / hv - hv - alk;
         };
-        const double lo = approx::log(lowH);
-        const double hi = approx::log(highH);
-        h = approx::exp(illinoisRoot(lo, hi, residual(lo), residual(hi), residual, 48, 1.0e-12));
+        const double lo = core::approx::log(lowH);
+        const double hi = core::approx::log(highH);
+        h = core::approx::exp(core::illinoisRoot(lo, hi, residual(lo), residual(hi), residual, 48, 1.0e-12));
     }
     const auto carbon = speciate(ocean, totalMol, h);
     const double carbonate = (carbon.dissolvedMol / ocean.solutionKg) * carbon.carbonateShare;
     const double calcium = std::max(0.0, calciumMol) / ocean.solutionKg;
-    return {carbon.gasMol, carbon.dissolvedMol, -approx::log10(h),
+    return {carbon.gasMol, carbon.dissolvedMol, -core::approx::log10(h),
             calcium * carbonate / ocean.calciteSolubility, carbon.dissolvedMol * carbon.co2Share};
 }
 

@@ -2,7 +2,7 @@
 
 #include <cstdint>
 
-namespace derivean::sim {
+namespace derivean::weather {
 
 // Three tropospheric cloud bands: low boundary layer, mid-level altoclouds, high ice cirrus.
 inline constexpr int AirBands = 3;
@@ -18,4 +18,4 @@ inline constexpr int Genera = 10;
 // Entries per cell of CloudField::hazeColour.
 inline constexpr int HazeColours = 5;
 
-} // namespace derivean::sim
+} // namespace derivean::weather

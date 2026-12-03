@@ -42,9 +42,9 @@ struct SphereRheologyWorkspace {
     std::vector<double> surfaceKelvin;
     std::vector<double> localMantleK;
     std::vector<LidStrain> rates;
-    std::vector<Vec3> basalTarget;
+    std::vector<geometry::Vec3> basalTarget;
     std::vector<LidColumnStress> columnStress;
-    std::vector<Vec3> slabPull;
+    std::vector<geometry::Vec3> slabPull;
     std::vector<double> basalDragScale;
     std::vector<double> passiveDragScale;
     std::vector<double> triCompliance;
@@ -85,14 +85,14 @@ inline double flerp(double a, double b, double t) { return std::fma(t, b - a, a)
 
 LidColumnStress columnStressFromLoad(const SpherePlanet& planet, int cell, const SphereColumnLoad& load,
                                      double dtYears) {
-    const double potential = load.potential * JulianYear / BasalDrag;
+    const double potential = load.potential * astronomy::JulianYear / BasalDrag;
     // Linearized crustal thickening restoring stiffness dG/dln(h_c) (England & McKenzie 1982;
     // Ghosh et al. 2009; Hughes 2000 §4.2, credits/planet.md): gravitational/isostatic mass
     // conservation does not relax on the elastic Maxwell timescale tau_M = eta / G, so exact
     // Crank-Nicolson midpoint linearization integrates over 0.5 * dtYears (giving 0.5 * dt * 2G = dt * G,
     // guaranteeing |div(u)| * dt <= 1 without P1 volumetric over-stiffening on long steps).
     const double mobile = 1.0 - planet.magmaShare[size_t(cell)];
-    const double restoring = load.restoringPotential * JulianYear / BasalDrag;
+    const double restoring = load.restoringPotential * astronomy::JulianYear / BasalDrag;
     const double horizonYears = std::max(0.0, dtYears);
     return {potential, horizonYears * mobile * std::max(0.0, restoring)};
 }
@@ -103,8 +103,8 @@ LidColumnStress columnStressFromLoad(const SpherePlanet& planet, int cell, const
 double effectiveColumnFriction(const SpherePlanet& planet, size_t cell,
                                bool planetHasOcean, bool hasElevation, bool hasAltered) {
     constexpr double SaturatedHydratedWaterM = CrustHydrationDepthM * BasaltDensity
-        * HydratedBasaltWaterFraction / LiquidEquivalentDensity;
-    constexpr double HydrostaticPoreRatio = SeawaterDensity / MantleDensity;
+        * HydratedBasaltWaterFraction / physics::LiquidEquivalentDensity;
+    constexpr double HydrostaticPoreRatio = physics::SeawaterDensity / mantle::MantleDensity;
     const double marineSat = (planetHasOcean && hasElevation && marineLevelAt(planet, cell) != DryWaterLevel)
         ? 1.0 : 0.0;
     const double hydratedM = hasAltered
@@ -115,7 +115,7 @@ double effectiveColumnFriction(const SpherePlanet& planet, size_t cell,
     return ByerleeHighFriction * (1.0 - saturation * HydrostaticPoreRatio);
 }
 
-Vec3 parallelTransport(Vec3 v, Vec3 from, Vec3 to) {
+geometry::Vec3 parallelTransport(geometry::Vec3 v, geometry::Vec3 from, geometry::Vec3 to) {
     return v - (from + to) * (dot(v, to) / (1.0 + dot(from, to)));
 }
 
@@ -132,25 +132,25 @@ SlabDynamics slabDynamicsForContact(const SpherePlanet& planet, const LidFlow& f
     const IcoGrid& grid = *planet.grid;
     const double intactTe = effectiveElasticThicknessM(planet, size_t(donor), false);
     const double excessKgM2 = flow.columnLoads[size_t(donor)].sinking.excessKgM2;
-    const Vec3 towardOver = edge.normal * (edge.left == donor ? 1.0 : -1.0);
-    const Vec3 trenchMid = normalized(grid.centre[size_t(edge.left)] + grid.centre[size_t(edge.right)]);
+    const geometry::Vec3 towardOver = edge.normal * (edge.left == donor ? 1.0 : -1.0);
+    const geometry::Vec3 trenchMid = normalized(grid.centre[size_t(edge.left)] + grid.centre[size_t(edge.right)]);
     const bool hasVel = planet.velocity.size() == size_t(grid.cells);
     double overTrenchwardSum = 0.0;
     int overInteriorCount = 0;
     if (hasVel) {
-        const Vec3 overPos = grid.centre[size_t(overriding)];
+        const geometry::Vec3 overPos = grid.centre[size_t(overriding)];
         const uint8_t deg = grid.degree[size_t(overriding)];
         for (uint8_t k = 0; k < deg; ++k) {
             const int nb = grid.neighbors[size_t(overriding)][k];
             if (nb == donor || lithosphereDepthAt(planet, size_t(nb)) <= 0.0) continue;
             if (dot(grid.centre[size_t(nb)] - overPos, towardOver) <= 0.0) continue;
-            const Vec3 rel = parallelTransport(planet.velocity[size_t(nb)] - ws.basalTarget[size_t(nb)],
+            const geometry::Vec3 rel = parallelTransport(planet.velocity[size_t(nb)] - ws.basalTarget[size_t(nb)],
                                                grid.centre[size_t(nb)], trenchMid);
             overTrenchwardSum += dot(rel, towardOver * -1.0);
             ++overInteriorCount;
         }
         if (overInteriorCount == 0 && lithosphereDepthAt(planet, size_t(overriding)) > 0.0) {
-            const Vec3 rel = parallelTransport(planet.velocity[size_t(overriding)] - ws.basalTarget[size_t(overriding)],
+            const geometry::Vec3 rel = parallelTransport(planet.velocity[size_t(overriding)] - ws.basalTarget[size_t(overriding)],
                                                overPos, trenchMid);
             overTrenchwardSum = dot(rel, towardOver * -1.0);
             overInteriorCount = 1;
@@ -159,8 +159,8 @@ SlabDynamics slabDynamicsForContact(const SpherePlanet& planet, const LidFlow& f
     const double overTrenchwardMPerYr = overInteriorCount > 0 ? (overTrenchwardSum / double(overInteriorCount)) : 0.0;
     double convMPerYr = 0.0;
     if (hasVel) {
-        const Vec3 vDonor = parallelTransport(planet.velocity[size_t(donor)], grid.centre[size_t(donor)], trenchMid);
-        const Vec3 vOver = parallelTransport(planet.velocity[size_t(overriding)], grid.centre[size_t(overriding)], trenchMid);
+        const geometry::Vec3 vDonor = parallelTransport(planet.velocity[size_t(donor)], grid.centre[size_t(donor)], trenchMid);
+        const geometry::Vec3 vOver = parallelTransport(planet.velocity[size_t(overriding)], grid.centre[size_t(overriding)], trenchMid);
         convMPerYr = std::max(0.0, dot(vDonor - vOver, towardOver));
     }
     const double viscRatio = std::max(1.0e-6, mantleSolidViscosityRatio(ws.localMantleK[size_t(donor)]));
@@ -203,13 +203,13 @@ bool solveSmallLeastSquares(int m, std::array<std::array<double, N>, N> A,
 }
 
 template <class Work>
-void forCells(int n, Workers* workers, const Work& fn) {
+void forCells(int n, core::Workers* workers, const Work& fn) {
     if (workers && n >= 2048) workers->parallelFor(n, fn, 512);
     else fn(0, n);
 }
 
 void prepareColumnsAndProfiles(SpherePlanet& planet, double dtYears, LidHeat lidHeat,
-                               Workers* workers, LidFlow& flow, SphereRheologyWorkspace& ws) {
+                               core::Workers* workers, LidFlow& flow, SphereRheologyWorkspace& ws) {
     const IcoGrid& grid = *planet.grid;
     const int n = grid.cells;
     const size_t nSize = size_t(n);
@@ -222,7 +222,7 @@ void prepareColumnsAndProfiles(SpherePlanet& planet, double dtYears, LidHeat lid
     const bool hasDeepPull = !planet.tectonics.slabPullMass.empty();
     const bool hasPull = hasDeepPull || hasUnderthrust;
     if (hasPull) {
-        ws.slabPull.assign(nSize, Vec3{});
+        ws.slabPull.assign(nSize, geometry::Vec3{});
         flow.openedCells.assign(nSize, 0);
     } else {
         ws.slabPull.clear();
@@ -231,7 +231,7 @@ void prepareColumnsAndProfiles(SpherePlanet& planet, double dtYears, LidHeat lid
     flow.columnLoads.resize(nSize);
     ws.cachedLid.resize(nSize);
 
-    const double seconds = dtYears * JulianYear;
+    const double seconds = dtYears * astronomy::JulianYear;
     double lidEnergy = 0.0;
     if (lidHeat.meanEnergy != 0.0 && lidHeat.boundaryM > 0.0) {
         double conductance = 0.0, area = 0.0;
@@ -275,7 +275,7 @@ void prepareColumnsAndProfiles(SpherePlanet& planet, double dtYears, LidHeat lid
             } else {
                 const auto load = sphereColumnLoadAt(planet, size_t(i));
                 flow.columnLoads[size_t(i)] = load;
-                ws.rates[size_t(i)].strain = priorThickness > 0.0 ? double(planet.strainRate[size_t(i)]) : 1.0e-15 * JulianYear;
+                ws.rates[size_t(i)].strain = priorThickness > 0.0 ? double(planet.strainRate[size_t(i)]) : 1.0e-15 * astronomy::JulianYear;
                 ws.rates[size_t(i)].divergence = priorThickness > 0.0 ? double(planet.divergence[size_t(i)]) : 0.0;
             }
         }
@@ -315,7 +315,7 @@ void prepareColumnsAndProfiles(SpherePlanet& planet, double dtYears, LidHeat lid
     // et al. 2008; Conrad & Hager 1999) so slab pull drives the trailing oceanic stress guide rather
     // than tearing a 1-cell back-trench dipole (Conrad & Lithgow-Bertelloni 2002; Schellart 2004).
     constexpr double MegathrustCompliance = MegathrustViscosityPaS / MaximumLithosphereViscosity;
-    const double logMegathrustCompliance = exact::log(MegathrustCompliance);
+    const double logMegathrustCompliance = core::exact::log(MegathrustCompliance);
     const auto applyMegathrust = [&](int donor, const IcoEdge& edge, double pullKg) {
         if (donor < 0 || !(edge.length > 0.0) || !(pullKg > 0.0)) return;
         const int overriding = edge.left == donor ? edge.right : edge.left;
@@ -325,7 +325,7 @@ void prepareColumnsAndProfiles(SpherePlanet& planet, double dtYears, LidHeat lid
         const double hingeForceNPerM = slabHingeResistanceNPerM(
             effectiveElasticThicknessM(planet, size_t(donor), false), donorLid, dyn.dipRad);
         if (!(hingeForceNPerM > 0.0)) return;
-        const double pullForceNPerM = (pullKg / edge.length) * Gravity * slabDescent(dyn.dipRad);
+        const double pullForceNPerM = (pullKg / edge.length) * physics::Gravity * slabDescent(dyn.dipRad);
         const double onsetForceNPerM = MinFaultFriction * hingeForceNPerM;
         if (pullForceNPerM <= onsetForceNPerM) return;
         const double ramp = std::clamp((pullForceNPerM - onsetForceNPerM) / ((1.0 - MinFaultFriction) * hingeForceNPerM), 0.0, 1.0);
@@ -333,7 +333,7 @@ void prepareColumnsAndProfiles(SpherePlanet& planet, double dtYears, LidHeat lid
         // smoothly without a low-pull cliff, while synchronizing donorStressGuide = 1 - c so slab pull
         // drives the trailing oceanic plate rather than tearing a 1-cell back-trench dipole
         // (Zhong & Gurnis 1996; Gao & Wang 2014; Ruff & Kanamori 1980).
-        const double c = exact::exp(ramp * logMegathrustCompliance);
+        const double c = core::exact::exp(ramp * logMegathrustCompliance);
         ws.triCompliance[size_t(edge.triA)] = std::min(ws.triCompliance[size_t(edge.triA)], c);
         ws.triCompliance[size_t(edge.triB)] = std::min(ws.triCompliance[size_t(edge.triB)], c);
         ws.donorStressGuide[size_t(donor)] = std::max(ws.donorStressGuide[size_t(donor)], 1.0 - c);
@@ -353,7 +353,7 @@ void prepareColumnsAndProfiles(SpherePlanet& planet, double dtYears, LidHeat lid
 
     const bool planetHasOcean = planet.surfaceWater > 0.0;
     const double refMantleViscRatio = std::max(1.0e-6, mantleSolidViscosityRatio(planet.state.mantlePotentialKelvin));
-    const double minLidMaxVisc = 100.0 * (BulkMantleRefViscosity * refMantleViscRatio);
+    const double minLidMaxVisc = 100.0 * (mantle::BulkMantleRefViscosity * refMantleViscRatio);
     // Poiseuille-Couette asthenospheric channel traction (Hoink & Lenardic 2010 §4.1 Eqs. 11-12;
     // Conrad & Lithgow-Bertelloni 2006; Paulson & Richards 2009; Mitrovica & Forte 2004;
     // Dziewonski & Anderson 1981 PREM; Stein & Stein 1992 GDH1; Hirth & Kohlstedt 2003 Table 1;
@@ -367,15 +367,15 @@ void prepareColumnsAndProfiles(SpherePlanet& planet, double dtYears, LidHeat lid
     //    <= 1, matching SphereMantleSample.cpp) contracts the shear channel in hot Archean mantles
     //    while cratonic keels compress the geometric 410 km channel down to 110 km (2.86x keel drag).
     constexpr double PoiseuilleCouetteFactor = 4.0;
-    constexpr double WetOlivineEffActK = 480'000.0 / (3.5 * MolarGasConstant);
-    constexpr double ReferenceDeltaT = ReferenceMantleKelvin - 288.0;
+    constexpr double WetOlivineEffActK = 480'000.0 / (3.5 * physics::MolarGasConstant);
+    constexpr double ReferenceDeltaT = mantle::ReferenceMantleKelvin - 288.0;
     constexpr double RefOceanPlateM = 95'000.0; // Stein & Stein (1992) GDH1 equilibrium oceanic plate
-    constexpr double RefOceanChannelM = AsthenosphereBaseM - RefOceanPlateM;
-    constexpr double MinAsthChannelM = AsthenosphereBaseM - MaxLithosphereDepthM;
-    constexpr double AsthUpperMantleRatio = UpperMantleRefViscosity / AsthenosphereViscosity;
+    constexpr double RefOceanChannelM = mantle::AsthenosphereBaseM - RefOceanPlateM;
+    constexpr double MinAsthChannelM = mantle::AsthenosphereBaseM - MaxLithosphereDepthM;
+    constexpr double AsthUpperMantleRatio = mantle::UpperMantleRefViscosity / AsthenosphereViscosity;
     const double deltaTRatio = std::max(0.05, std::max(0.0, planet.state.mantlePotentialKelvin - planet.surfaceKelvin) / ReferenceDeltaT);
-    const double blDepthRatio = std::min(1.0, exact::cbrt(refMantleViscRatio / deltaTRatio));
-    const double refAsthViscRatio = exact::exp(WetOlivineEffActK * (1.0 / std::max(500.0, planet.state.mantlePotentialKelvin) - 1.0 / ReferenceMantleKelvin));
+    const double blDepthRatio = std::min(1.0, core::exact::cbrt(refMantleViscRatio / deltaTRatio));
+    const double refAsthViscRatio = core::exact::exp(WetOlivineEffActK * (1.0 / std::max(500.0, planet.state.mantlePotentialKelvin) - 1.0 / mantle::ReferenceMantleKelvin));
     const double minLocalViscRatio = refAsthViscRatio / AsthUpperMantleRatio;
     const double maxLocalViscRatio = refAsthViscRatio * AsthUpperMantleRatio;
     const bool hasDamage = planet.tectonics.damage.size() == nSize;
@@ -387,9 +387,9 @@ void prepareColumnsAndProfiles(SpherePlanet& planet, double dtYears, LidHeat lid
             const double craton = cratonShareAt(planet, size_t(i));
             const double ambientK = ws.localMantleK[size_t(i)];
             const double thickness = ws.cachedLid[size_t(i)];
-            const double rawAsthRatio = approx::exp(WetOlivineEffActK * (1.0 / std::max(500.0, ambientK) - 1.0 / ReferenceMantleKelvin));
+            const double rawAsthRatio = core::approx::exp(WetOlivineEffActK * (1.0 / std::max(500.0, ambientK) - 1.0 / mantle::ReferenceMantleKelvin));
             const double localViscRatio = std::clamp(rawAsthRatio, minLocalViscRatio, maxLocalViscRatio);
-            const double geomChannelM = std::max(MinAsthChannelM, AsthenosphereBaseM - thickness);
+            const double geomChannelM = std::max(MinAsthChannelM, mantle::AsthenosphereBaseM - thickness);
             const double shearChannelM = std::max(MinAsthChannelM, geomChannelM * blDepthRatio);
             ws.basalDragScale[size_t(i)] = PoiseuilleCouetteFactor * localViscRatio * (RefOceanChannelM / shearChannelM);
             if (thickness > 0.0) {
@@ -416,7 +416,7 @@ void prepareColumnsAndProfiles(SpherePlanet& planet, double dtYears, LidHeat lid
     });
 }
 
-void computeSlabPull(const SpherePlanet& planet, const LidFlow& flow, Workers* workers, SphereRheologyWorkspace& ws) {
+void computeSlabPull(const SpherePlanet& planet, const LidFlow& flow, core::Workers* workers, SphereRheologyWorkspace& ws) {
     if (ws.slabPull.empty()) return;
     const IcoGrid& grid = *planet.grid;
     const int n = grid.cells;
@@ -430,12 +430,12 @@ void computeSlabPull(const SpherePlanet& planet, const LidFlow& flow, Workers* w
     // (Goes et al. 2008 Fig. 2, v_ref = 15 cm/yr at modern Tp; Foley & Bercovici 2014 §3.1).
     constexpr double ReferenceTerminalSlabSpeedMYr = 0.15;
     const double bulkViscRatio = std::max(1.0e-12, mantleSolidViscosityRatio(planet.state.mantlePotentialKelvin));
-    const double invBulkViscTwoThirds = 1.0 / approx::cbrt(bulkViscRatio * bulkViscRatio);
+    const double invBulkViscTwoThirds = 1.0 / core::approx::cbrt(bulkViscRatio * bulkViscRatio);
     const double terminalSlabSpeed = ReferenceTerminalSlabSpeedMYr * invBulkViscTwoThirds;
-    const double refRollbackFloorSpeed = ReferenceMantleSpeedMPerYear * invBulkViscTwoThirds;
+    const double refRollbackFloorSpeed = mantle::ReferenceMantleSpeedMPerYear * invBulkViscTwoThirds;
     // Net horizontal slab-pull ceiling (MaxNetSlabPullNPerM = 5.3 TN/m from SphereSlabPath.hpp;
     // Forsyth & Uyeda 1975; Conrad & Lithgow-Bertelloni 2002; Schellart 2004; Turcotte & Schubert 2014).
-    constexpr double forcePerMass = SlabStressGuideEfficiency * Gravity;
+    constexpr double forcePerMass = SlabStressGuideEfficiency * physics::Gravity;
     const bool hasMass = !mass.empty();
 
     const auto contactDisconnected = [&](int a, int b) {
@@ -475,15 +475,15 @@ void computeSlabPull(const SpherePlanet& planet, const LidFlow& flow, Workers* w
                 }
             }
             if (!anyAttached) continue;
-            const Vec3 centre = grid.centre[size_t(i)];
-            Vec3 pull{};
+            const geometry::Vec3 centre = grid.centre[size_t(i)];
+            geometry::Vec3 pull{};
             double totalPullMagN = 0.0;
             for (int k = 0; k < grid.degree[size_t(i)]; ++k) {
                 if (attached[k] == 0.0) continue;
                 const int neighbor = grid.neighbors[size_t(i)][k];
                 if (contactDisconnected(i, neighbor)) continue;
                 const double edgeLen = grid.edges[size_t(grid.cellEdges[size_t(i)][k])].length;
-                const Vec3 toward = grid.centre[size_t(neighbor)] - centre * dot(grid.centre[size_t(neighbor)], centre);
+                const geometry::Vec3 toward = grid.centre[size_t(neighbor)] - centre * dot(grid.centre[size_t(neighbor)], centre);
                 const double span = length(toward);
                 if (span > 0.0) {
                     const double rawPullN = attached[k] * forcePerMass;
@@ -494,7 +494,7 @@ void computeSlabPull(const SpherePlanet& planet, const LidFlow& flow, Workers* w
             }
             if (totalPullMagN > 0.0) {
                 ws.hasOutgoingSlab[size_t(i)] = 1;
-                const double slabDrag = (totalPullMagN * JulianYear) / (terminalSlabSpeed * grid.area[size_t(i)] * BasalDrag);
+                const double slabDrag = (totalPullMagN * astronomy::JulianYear) / (terminalSlabSpeed * grid.area[size_t(i)] * BasalDrag);
                 ws.passiveDragScale[size_t(i)] = slabDrag;
             }
             ws.slabPull[size_t(i)] = pull;
@@ -510,8 +510,8 @@ void computeSlabPull(const SpherePlanet& planet, const LidFlow& flow, Workers* w
         for (int j = begin; j < end; ++j) {
             if (ws.cachedLid[size_t(j)] <= 0.0 || (!flow.openedCells.empty() && flow.openedCells[size_t(j)])) continue;
             const uint8_t deg = grid.degree[size_t(j)];
-            const Vec3 centreJ = grid.centre[size_t(j)];
-            Vec3 suction{};
+            const geometry::Vec3 centreJ = grid.centre[size_t(j)];
+            geometry::Vec3 suction{};
             double suctionDrag = 0.0;
             for (uint8_t k = 0; k < deg; ++k) {
                 const int donor = grid.neighbors[size_t(j)][k];
@@ -541,13 +541,13 @@ void computeSlabPull(const SpherePlanet& planet, const LidFlow& flow, Workers* w
                 const double suctionNPerM = slabTrenchSuctionNPerM(cappedPullN / edge.length,
                                                                    dyn.dipRad, dyn.rollbackPropensity);
                 if (!(suctionNPerM > 0.0)) continue;
-                const Vec3 towardDonor = grid.centre[size_t(donor)] - centreJ * dot(grid.centre[size_t(donor)], centreJ);
+                const geometry::Vec3 towardDonor = grid.centre[size_t(donor)] - centreJ * dot(grid.centre[size_t(donor)], centreJ);
                 const double span = length(towardDonor);
                 if (span > 0.0) {
                     const double suctionN = suctionNPerM * edge.length;
                     suction = suction + towardDonor * (suctionN / span);
                     const double vCap = std::max(dyn.rollbackSpeedMPerYr, refRollbackFloorSpeed);
-                    suctionDrag += (suctionN * JulianYear) / (vCap * grid.area[size_t(j)] * BasalDrag);
+                    suctionDrag += (suctionN * astronomy::JulianYear) / (vCap * grid.area[size_t(j)] * BasalDrag);
                 }
             }
             if (suctionDrag > 0.0) {
@@ -560,7 +560,7 @@ void computeSlabPull(const SpherePlanet& planet, const LidFlow& flow, Workers* w
 
 // Returns true when ws.lidWs->tangentVelocity and triStrain match the final committed velocity.
 bool runAndersonPicard(SpherePlanet& planet, const LidMomentumGeometry& geometry,
-                       const LidMomentumForcing& forcing, Workers* workers, SphereRheologyWorkspace& ws) {
+                       const LidMomentumForcing& forcing, core::Workers* workers, SphereRheologyWorkspace& ws) {
     const IcoGrid& grid = *planet.grid;
     const int n = grid.cells;
     const size_t nSize = size_t(n);
@@ -579,7 +579,7 @@ bool runAndersonPicard(SpherePlanet& planet, const LidMomentumGeometry& geometry
     const int blocks = lidBlockCount(n);
     ws.gramBlocks.resize(size_t(blocks));
     ws.deltaSqBlocks.resize(size_t(blocks));
-    Workers* workPool = n >= 2048 ? workers : nullptr;
+    core::Workers* workPool = n >= 2048 ? workers : nullptr;
 
     int aaCount = 0;
     std::array<int, AndersonM> aaOrder{};
@@ -671,7 +671,7 @@ bool runAndersonPicard(SpherePlanet& planet, const LidMomentumGeometry& geometry
                         double fp = 0.0;
                         if (valid) {
                             const double xk = ws.aaLogX[size_t(i)];
-                            fp = !moved ? 0.0 : (approx::log(ws.updated[size_t(i)]) - xk);
+                            fp = !moved ? 0.0 : (core::approx::log(ws.updated[size_t(i)]) - xk);
                             xRow[size_t(slot)] = float(xk - ws.aaPrevX[size_t(i)]);
                             fVec[size_t(slot)] = float(fp - ws.aaPrevF[size_t(i)]);
                             ws.aaPrevX[size_t(i)] = xk;
@@ -726,7 +726,7 @@ bool runAndersonPicard(SpherePlanet& planet, const LidMomentumGeometry& geometry
                             ws.aaX[size_t(i)] = {};
                             ws.aaF[size_t(i)] = {};
                             ws.aaPrevX[size_t(i)] = xk;
-                            ws.aaPrevF[size_t(i)] = approx::log(ws.updated[size_t(i)]) - xk;
+                            ws.aaPrevF[size_t(i)] = core::approx::log(ws.updated[size_t(i)]) - xk;
                         }
                     }
                 });
@@ -754,7 +754,7 @@ bool runAndersonPicard(SpherePlanet& planet, const LidMomentumGeometry& geometry
                             const double hi = std::max(prevLog, prevLog + ws.aaPrevF[size_t(i)]) + stepBound;
                             nextLog = std::clamp(nextLog, lo, hi);
                             ws.aaLogX[size_t(i)] = nextLog;
-                            ws.updated[size_t(i)] = (nextLog == prevLog) ? ws.lengthSquared[size_t(i)] : approx::exp(nextLog);
+                            ws.updated[size_t(i)] = (nextLog == prevLog) ? ws.lengthSquared[size_t(i)] : core::approx::exp(nextLog);
                             const double d = nextLog - prevLog;
                             sumSq += d * d;
                         }
@@ -778,7 +778,7 @@ bool runAndersonPicard(SpherePlanet& planet, const LidMomentumGeometry& geometry
                             } else {
                                 const double nextLog = prevLog + beta * fVal;
                                 ws.aaLogX[size_t(i)] = nextLog;
-                                ws.updated[size_t(i)] = approx::exp(nextLog);
+                                ws.updated[size_t(i)] = core::approx::exp(nextLog);
                                 const double d = nextLog - prevLog;
                                 sumSq += d * d;
                             }
@@ -794,7 +794,7 @@ bool runAndersonPicard(SpherePlanet& planet, const LidMomentumGeometry& geometry
         } else {
             forCells(n, workers, [&](int begin, int end) {
                 for (int i = begin; i < end; ++i)
-                    ws.aaLogX[size_t(i)] = ws.updated[size_t(i)] > 0.0 ? approx::log(ws.updated[size_t(i)]) : 0.0;
+                    ws.aaLogX[size_t(i)] = ws.updated[size_t(i)] > 0.0 ? core::approx::log(ws.updated[size_t(i)]) : 0.0;
             });
         }
 
@@ -822,7 +822,7 @@ bool runAndersonPicard(SpherePlanet& planet, const LidMomentumGeometry& geometry
     return stateMatchesBest;
 }
 
-void updateDamageAndRates(SpherePlanet& planet, double dtYears, Workers* workers, SphereRheologyWorkspace& ws) {
+void updateDamageAndRates(SpherePlanet& planet, double dtYears, core::Workers* workers, SphereRheologyWorkspace& ws) {
     const IcoGrid& grid = *planet.grid;
     const int n = grid.cells;
     const bool hasDamage = planet.tectonics.damage.size() == size_t(n);
@@ -855,17 +855,17 @@ void updateDamageAndRates(SpherePlanet& planet, double dtYears, Workers* workers
                 nbrStrainSum += ws.rates[size_t(nb)].strain;
                 ++nbrSolid;
             }
-            const double gaussWeight = approx::exp(-4.0 * h2 / (thickness * thickness));
+            const double gaussWeight = core::approx::exp(-4.0 * h2 / (thickness * thickness));
             const double effStrain = nbrSolid > 0
                 ? (r.strain + gaussWeight * nbrStrainSum) / (1.0 + double(nbrSolid) * gaussWeight)
                 : r.strain;
             const double extShare = extensionShareFor(r);
             const double old = hasDamage ? std::clamp(double(planet.tectonics.damage[size_t(i)]), 0.0, 1.0) : 0.0;
             const auto evo = lidDamageEvolution(ws.strengthMeta[size_t(i)], ws.strengthLayers[size_t(i)],
-                                                effStrain / JulianYear, extShare,
+                                                effStrain / astronomy::JulianYear, extShare,
                                                 ws.surfaceKelvin[size_t(i)], ws.localMantleK[size_t(i)],
                                                 old, dtYears, double(planet.magmaShare[size_t(i)]));
-            ws.plasticFrac[size_t(i)] = r.strain > 0.0 ? std::clamp(evo.plasticStrainPerSecond * JulianYear / r.strain, 0.0, 1.0) : 0.0;
+            ws.plasticFrac[size_t(i)] = r.strain > 0.0 ? std::clamp(evo.plasticStrainPerSecond * astronomy::JulianYear / r.strain, 0.0, 1.0) : 0.0;
             if (hasDamage) {
                 ws.damageScratch[size_t(i)] = float(evo.nextDamage);
                 ws.damageActive[size_t(i)] = (evo.plasticStrainPerSecond > 0.0) ? 1 : 0;
@@ -919,7 +919,7 @@ void updateDamageAndRates(SpherePlanet& planet, double dtYears, Workers* workers
 }
 
 void projectEdgeFluxAndContact(const SpherePlanet& planet, const LidMomentumGeometry& geometry,
-                               Workers* workers, SphereRheologyWorkspace& ws, LidFlow& flow,
+                               core::Workers* workers, SphereRheologyWorkspace& ws, LidFlow& flow,
                                bool reuseCachedState) {
     const IcoGrid& grid = *planet.grid;
     const int edgeCount = int(grid.edges.size());
@@ -930,9 +930,9 @@ void projectEdgeFluxAndContact(const SpherePlanet& planet, const LidMomentumGeom
                 flow.flux[size_t(e)] = 0.0;
                 continue;
             }
-            const Vec3 mid = normalized(grid.centre[size_t(edge.left)] + grid.centre[size_t(edge.right)]);
-            const Vec3 left = parallelTransport(planet.velocity[size_t(edge.left)], grid.centre[size_t(edge.left)], mid);
-            const Vec3 right = parallelTransport(planet.velocity[size_t(edge.right)], grid.centre[size_t(edge.right)], mid);
+            const geometry::Vec3 mid = normalized(grid.centre[size_t(edge.left)] + grid.centre[size_t(edge.right)]);
+            const geometry::Vec3 left = parallelTransport(planet.velocity[size_t(edge.left)], grid.centre[size_t(edge.left)], mid);
+            const geometry::Vec3 right = parallelTransport(planet.velocity[size_t(edge.right)], grid.centre[size_t(edge.right)], mid);
             flow.flux[size_t(e)] = 0.5 * dot(left + right, edge.normal) * edge.length;
         }
     };
@@ -957,8 +957,8 @@ void projectEdgeFluxAndContact(const SpherePlanet& planet, const LidMomentumGeom
     const bool hasAltered = !planet.alteredCrust.empty();
     const bool planetHasOcean = planet.surfaceWater > 0.0;
     const double refMantleViscRatio = std::max(1.0e-6, mantleSolidViscosityRatio(planet.state.mantlePotentialKelvin));
-    const double minLidMaxVisc = 100.0 * (BulkMantleRefViscosity * refMantleViscRatio);
-    constexpr double InvJulianYear = 1.0 / JulianYear;
+    const double minLidMaxVisc = 100.0 * (mantle::BulkMantleRefViscosity * refMantleViscRatio);
+    constexpr double InvJulianYear = 1.0 / astronomy::JulianYear;
     constexpr double InvBasalDrag = 1.0 / BasalDrag;
     forCells(nCells, workers, [&](int begin, int end) {
         for (int i = begin; i < end; ++i) {
@@ -993,7 +993,7 @@ void projectEdgeFluxAndContact(const SpherePlanet& planet, const LidMomentumGeom
 
 } // namespace
 
-void solveSphereRheology(SpherePlanet& planet, double dtYears, LidHeat lidHeat, Workers* workers,
+void solveSphereRheology(SpherePlanet& planet, double dtYears, LidHeat lidHeat, core::Workers* workers,
                          LidFlow& flow, SphereRheologyWorkspace* externalWs) {
     const IcoGrid& grid = *planet.grid;
     const int n = grid.cells;
@@ -1036,7 +1036,7 @@ void solveSphereRheology(SpherePlanet& planet, double dtYears, LidHeat lidHeat, 
     projectEdgeFluxAndContact(planet, *geometry, workers, ws, flow, reuseCachedState);
 }
 
-LidFlow solveSphereRheology(SpherePlanet& planet, double dtYears, LidHeat lidHeat, Workers* workers) {
+LidFlow solveSphereRheology(SpherePlanet& planet, double dtYears, LidHeat lidHeat, core::Workers* workers) {
     LidFlow flow;
     solveSphereRheology(planet, dtYears, lidHeat, workers, flow, nullptr);
     return flow;

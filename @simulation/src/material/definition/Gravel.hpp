@@ -2,7 +2,7 @@
 
 #include "material/type/MaterialDefinition.hpp"
 
-namespace derivean::sim::definition {
+namespace derivean::material::definition {
 
 inline constexpr MaterialDefinition Gravel{
     .name = "Gravel",
@@ -29,4 +29,4 @@ inline constexpr MaterialDefinition Gravel{
     .massFriction = 36.0f,
 };
 
-} // namespace derivean::sim::definition
+} // namespace derivean::material::definition

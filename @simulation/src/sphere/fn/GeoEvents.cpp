@@ -16,7 +16,7 @@ constexpr double QuakeWindowSec = 6.0 * 3600.0;    // 6-hour cadence window per 
 
 // Deterministic uniform double in (0, 1) from 64-bit hash.
 double unitHash(uint64_t h) {
-    const uint64_t m = scramble(h);
+    const uint64_t m = core::scramble(h);
     return (double(m >> 11) + 0.5) * (1.0 / 9007199254740992.0);
 }
 
@@ -51,7 +51,7 @@ std::vector<GeoEvent> geoEvents(const SpherePlanet& planet, const std::vector<Ge
             const double uMag = unitHash(key ^ 0x33ULL);
 
             GeoEvent ev{};
-            ev.id = scramble(key);
+            ev.id = core::scramble(key);
             ev.kind = site.kind;
             ev.unitDir = site.unitDir;
             ev.startSeconds = startSec;
@@ -59,10 +59,10 @@ std::vector<GeoEvent> geoEvents(const SpherePlanet& planet, const std::vector<Ge
             ev.cell = site.cell;
 
             // Gutenberg & Richter (1944): b = 1.0 exponential tail, Mw in [5.5, 9.0].
-            const double mw = std::clamp(5.5 - exact::log10(std::max(1.0e-4, uMag)), 5.5, 9.0);
+            const double mw = std::clamp(5.5 - core::exact::log10(std::max(1.0e-4, uMag)), 5.5, 9.0);
             ev.magnitude = mw;
             // Kanamori (1977): log10(E_s [J]) = 1.5 * Mw + 4.8.
-            ev.energyJoules = exact::pow(10.0, 1.5 * mw + 4.8);
+            ev.energyJoules = core::exact::pow(10.0, 1.5 * mw + 4.8);
             ev.durationSec = 900.0 + 900.0 * (mw - 5.5);
             // Sub-grid weak sources are omitted from the long-wave model (credits/planet.md).
             ev.tsunamiSource = site.submarine && site.thrust && mw >= 6.5;
@@ -91,11 +91,11 @@ std::vector<GeoEvent> recentTsunamiSources(const SpherePlanet& planet, const std
     return geoEvents(planet, sites, calendarSeconds, historySeconds);
 }
 
-GeoEventSummary summarizeGeoEvents(const std::vector<GeoEvent>& events, Vec3 unitDir) {
+GeoEventSummary summarizeGeoEvents(const std::vector<GeoEvent>& events, geometry::Vec3 unitDir) {
     GeoEventSummary sum{};
-    const Vec3 u = normalized(unitDir);
+    const geometry::Vec3 u = normalized(unitDir);
     for (const GeoEvent& ev : events) {
-        const double distKm = exact::acos(std::clamp(dot(u, ev.unitDir), -1.0, 1.0)) * PlanetRadius * 0.001;
+        const double distKm = core::exact::acos(std::clamp(dot(u, ev.unitDir), -1.0, 1.0)) * geometry::PlanetRadius * 0.001;
         if (ev.kind == GeoEventKind::Earthquake) {
             ++sum.activeQuakes;
             if (distKm < sum.nearestQuakeKm) {
@@ -113,35 +113,35 @@ GeoEventSummary summarizeGeoEvents(const std::vector<GeoEvent>& events, Vec3 uni
     return sum;
 }
 
-SeismicShaking seismicShakingAt(const std::vector<GeoEvent>& events, Vec3 unitDir, double calendarSeconds) {
+SeismicShaking seismicShakingAt(const std::vector<GeoEvent>& events, geometry::Vec3 unitDir, double calendarSeconds) {
     SeismicShaking out{};
     if (events.empty() || !std::isfinite(calendarSeconds)) return out;
-    const Vec3 u = normalized(unitDir);
+    const geometry::Vec3 u = normalized(unitDir);
     constexpr double ShearWaveKmS = 3.5;     // crustal S-wave arrival speed (km/s)
     constexpr double FocalDepthKm = 7.3;     // Joyner & Boore (1981) effective shallow fault depth h = 7.3 km
     constexpr double MaxFeltDistKm = 650.0;
 
     for (const GeoEvent& ev : events) {
         if (ev.kind != GeoEventKind::Earthquake) continue;
-        const double distKm = exact::acos(std::clamp(dot(u, ev.unitDir), -1.0, 1.0)) * PlanetRadius * 0.001;
+        const double distKm = core::exact::acos(std::clamp(dot(u, ev.unitDir), -1.0, 1.0)) * geometry::PlanetRadius * 0.001;
         if (distKm > MaxFeltDistKm) continue;
         const double tau = calendarSeconds - (ev.startSeconds + distKm / ShearWaveKmS);
         if (tau < 0.0 || calendarSeconds > ev.startSeconds + ev.durationSec) continue;
 
         // Joyner & Boore (1981): log10(PGA/g) = -1.02 + 0.249*Mw - log10(R) - 0.00255*R, R = sqrt(d^2 + h^2).
         const double r = std::sqrt(distKm * distKm + FocalDepthKm * FocalDepthKm);
-        const double logPga = -1.02 + 0.249 * ev.magnitude - exact::log10(r) - 0.00255 * r;
-        const double peakPga = std::clamp(exact::pow(10.0, logPga), 0.0, 2.5);
+        const double logPga = -1.02 + 0.249 * ev.magnitude - core::exact::log10(r) - 0.00255 * r;
+        const double peakPga = std::clamp(core::exact::pow(10.0, logPga), 0.0, 2.5);
 
         const double mainDur = 24.0 + 28.0 * std::max(0.0, ev.magnitude - 5.5);
         double env = 0.0;
         if (tau <= mainDur) {
             const double attack = std::clamp(tau / 2.5, 0.0, 1.0);
-            env = attack * exact::exp(-tau / (mainDur * 0.45));
+            env = attack * core::exact::exp(-tau / (mainDur * 0.45));
         } else if (distKm < 160.0) {
             // Intermittent near-field aftershock tremor while the rupture sequence stays active.
-            const double pulse = 0.5 + 0.5 * exact::sin(tau * 0.17 + double(ev.id & 0xFFu));
-            env = 0.22 * pulse * pulse * exact::exp(-distKm / 90.0);
+            const double pulse = 0.5 + 0.5 * core::exact::sin(tau * 0.17 + double(ev.id & 0xFFu));
+            env = 0.22 * pulse * pulse * core::exact::exp(-distKm / 90.0);
         }
         const double pga = peakPga * env;
         if (pga > out.pgaG) {

@@ -2,7 +2,7 @@
 
 #include "material/type/MaterialDefinition.hpp"
 
-namespace derivean::sim::definition {
+namespace derivean::material::definition {
 
 // The deposit of a hot pumice-and-ash current whose shards welded as it settled: it stands in cliffs and sets columns.
 inline constexpr MaterialDefinition Ignimbrite{
@@ -34,4 +34,4 @@ inline constexpr MaterialDefinition Ignimbrite{
     .massFriction = 32.0f,
 };
 
-} // namespace derivean::sim::definition
+} // namespace derivean::material::definition

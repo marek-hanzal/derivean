@@ -9,7 +9,7 @@ double volcanicLavaSolidus(double silicaMassFraction) {
 }
 
 void heatVolcanicFloor(VolcanicDepositRegion& deposits, VolcanicFlowEdits& edits, uint32_t cell,
-                       double kelvin, double dt, double substrateTop, double ambientKelvin, Material substrate) {
+                       double kelvin, double dt, double substrateTop, double ambientKelvin, material::Material substrate) {
     if (kelvin < 710.0) return;
     const auto previous = volcanicDepositCell(deposits, cell);
     auto warmed = previous;
@@ -22,7 +22,7 @@ void heatVolcanicFloor(VolcanicDepositRegion& deposits, VolcanicFlowEdits& edits
         // Avoid re-streaming unchanged collision/meshes for each new second of contact.
         // The band is finer than a voxel and tracks the diffusive length and entry temperature.
         if (thermal.contactSeconds < 600.0f || thermal.peakContactK < 710.0f) return 0;
-        const auto& mat = definitionOf(thermal.substrateMaterial == Material::Air ? Material::Soil : thermal.substrateMaterial);
+        const auto& mat = material::definitionOf(thermal.substrateMaterial == material::Material::Air ? material::Material::Soil : thermal.substrateMaterial);
         const double diff = std::max(1.0e-8, double(mat.thermalConductivity) / (double(mat.heatCapacity) * double(mat.density)));
         const int span = int(4.0 * std::sqrt(diff * thermal.contactSeconds) / 0.015);
         const int regime = (thermal.peakContactK > 925.0f && thermal.contactSeconds >= 21'600.0f ? 1 : 0)

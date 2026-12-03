@@ -21,7 +21,7 @@ int saffirSimpsonCat(double windMs) {
     return 0;
 }
 
-double unitDot(const derivean::sim::Vec3& a, const derivean::sim::Vec3& b) {
+double unitDot(const derivean::geometry::Vec3& a, const derivean::geometry::Vec3& b) {
     return std::clamp(a.x * b.x + a.y * b.y + a.z * b.z, -1.0, 1.0);
 }
 
@@ -41,7 +41,7 @@ int kindPriority(WeatherMarkerKind k) {
     return 10;
 }
 
-void pushStormMarker(GlobalWeatherDigest& out, int kindCode, const derivean::sim::Vec3& center,
+void pushStormMarker(GlobalWeatherDigest& out, int kindCode, const derivean::geometry::Vec3& center,
                      double intensity, double maxWind, double rMaxKm, double rOuterKm,
                      const derivean::sim::SupercellTornado* tornado) {
     char pbuf[48], dbuf[64];
@@ -102,7 +102,7 @@ void pushStormMarker(GlobalWeatherDigest& out, int kindCode, const derivean::sim
 
 struct HotspotCand {
     WeatherMarkerKind kind;
-    derivean::sim::Vec3 center;
+    derivean::geometry::Vec3 center;
     float score;
     float precipMmH;
     float windMs;
@@ -111,7 +111,7 @@ struct HotspotCand {
 
 } // namespace
 
-DecodedWeatherPoint sampleGlobalWeatherPoint(const derivean::GlobalWeatherMap& wx, derivean::sim::Vec3 dir) {
+DecodedWeatherPoint sampleGlobalWeatherPoint(const derivean::GlobalWeatherMap& wx, derivean::geometry::Vec3 dir) {
     DecodedWeatherPoint out{};
     if (!std::isfinite(dir.x) || !std::isfinite(dir.y) || !std::isfinite(dir.z)) return out;
     if (wx.width <= 0 || wx.height <= 0 || wx.data.size() < size_t(wx.width) * size_t(wx.height) * 4u) return out;
@@ -266,7 +266,7 @@ GlobalWeatherDigest analyzeGlobalWeather(const derivean::GlobalWeatherMap& wx,
                 if ((x & 3) == 1 && (y & 3) == 1) {
                     const double u = (double(x) + 0.5) / double(w);
                     const double lon = u * 2.0 * kPi - kPi;
-                    const derivean::sim::Vec3 pos{cosLat * std::cos(lon), cosLat * std::sin(lon), sinLat};
+                    const derivean::geometry::Vec3 pos{cosLat * std::cos(lon), cosLat * std::sin(lon), sinLat};
                     if ((precip >= 3.8f && tempC >= 3.0f) || (precip >= 2.6f && wind >= 11.0f && tempC >= 4.0f)) {
                         cands.push_back({WeatherMarkerKind::Thunderstorm, pos, precip + wind * 0.15f, precip, wind, tempC});
                     } else if (precip >= 0.45f && freezing) {
@@ -342,7 +342,7 @@ GlobalWeatherDigest analyzeGlobalWeather(const derivean::GlobalWeatherMap& wx,
 
 const char* classifyWeatherPhenomenon(const DecodedWeatherPoint& pt,
                                       const GlobalWeatherDigest& digest,
-                                      const derivean::sim::Vec3& dir,
+                                      const derivean::geometry::Vec3& dir,
                                       double radiusKm,
                                       const WeatherMarker** outNearest,
                                       double* outNearestKm) {

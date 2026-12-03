@@ -10,7 +10,8 @@
 
 namespace {
 
-using namespace derivean::sim;
+using namespace derivean;
+using namespace derivean::astronomy;
 
 void require(bool ok, const char* message) {
     if (!ok) {
@@ -19,7 +20,7 @@ void require(bool ok, const char* message) {
     }
 }
 
-void checkUnit(Vec3 v, const char* name) {
+void checkUnit(geometry::Vec3 v, const char* name) {
     const double len = length(v);
     require(std::isfinite(len) && std::abs(len - 1.0) < 1e-6, name);
 }
@@ -27,12 +28,12 @@ void checkUnit(Vec3 v, const char* name) {
 } // namespace
 
 void testNightSky() {
-    const Vec3 observer{PlanetRadius, 0.0, 0.0};
+    const geometry::Vec3 observer{geometry::PlanetRadius, 0.0, 0.0};
 
     // 1. J2000 instant: orthonormal J2000 basis, planet directions and Mallama & Hilton magnitudes.
     const Instant j2000{J2000, 0.0, PresentAge};
     const Sky sky0 = skyAt(j2000);
-    const NightSkyState ns0 = nightSkyAt(j2000, sky0, observer, PlanetRadius);
+    const NightSkyState ns0 = nightSkyAt(j2000, sky0, observer, geometry::PlanetRadius);
 
     checkUnit(ns0.j2000X, "j2000X unit");
     checkUnit(ns0.j2000Y, "j2000Y unit");
@@ -55,14 +56,14 @@ void testNightSky() {
     // 2. Axial precession shifts the J2000 pole star by ~46.9° over half a precession cycle (~12 886 yr).
     const Instant halfPrec{J2000, 12886.0 * JulianYear, PresentAge};
     const Sky skyHalf = skyAt(halfPrec);
-    const NightSkyState nsHalf = nightSkyAt(halfPrec, skyHalf, observer, PlanetRadius);
+    const NightSkyState nsHalf = nightSkyAt(halfPrec, skyHalf, observer, geometry::PlanetRadius);
     const double poleTiltDeg = std::acos(std::clamp(nsHalf.j2000Z.z, -1.0, 1.0)) * 180.0 / std::numbers::pi;
     require(poleTiltDeg > 44.0 && poleTiltDeg < 48.0, "precession shifts J2000 NCP by ~2*obliquity over 12.9 kyr");
 
     // 3. IMO Perseids peak around August 12 (solar longitude ~140 deg) and vanish in January.
     const Instant aug12{J2000 + 224.0, 0.0, PresentAge}; // ~Aug 12, 2000
     const Sky skyAug = skyAt(aug12);
-    const NightSkyState nsAug = nightSkyAt(aug12, skyAug, observer, PlanetRadius);
+    const NightSkyState nsAug = nightSkyAt(aug12, skyAug, observer, geometry::PlanetRadius);
     bool foundPerseids = false;
     for (const auto& sh : nsAug.showers) {
         if (sh.id == 4 && sh.zhr > 50.0) {
@@ -75,7 +76,7 @@ void testNightSky() {
     // 4. Periodic comet 1P/Halley near its 1986 perihelion is visible with anti-solar ion tail.
     const Instant halley1986{2446471.0, 0.0, PresentAge};
     const Sky skyHalley = skyAt(halley1986);
-    const NightSkyState nsHalley = nightSkyAt(halley1986, skyHalley, observer, PlanetRadius);
+    const NightSkyState nsHalley = nightSkyAt(halley1986, skyHalley, observer, geometry::PlanetRadius);
     bool foundHalley = false;
     for (const auto& c : nsHalley.comets) {
         if (c.id == 0) {
@@ -97,16 +98,16 @@ void testNightSky() {
 
     const Instant archean{J2000, 0.0, 1.2e9};
     const Sky skyArch = skyAt(archean);
-    const NightSkyState nsArch = nightSkyAt(archean, skyArch, observer, PlanetRadius, 42);
+    const NightSkyState nsArch = nightSkyAt(archean, skyArch, observer, geometry::PlanetRadius, 42);
     require(nsArch.aurora.oxygenShare < 0.12 && nsArch.aurora.nitrogenShare > 0.85, "Archean 1.2 Ga atmosphere is anoxic (blue-violet N2 aurora)");
 
     // Auroral oval overhead intensity at 65° geomagnetic latitude must exceed magnetic equator.
-    const Vec3 dipole = ns0.aurora.dipoleNorthEcef;
-    const Vec3 perp = normalized(cross(dipole, std::abs(dipole.z) < 0.9 ? Vec3{0, 0, 1} : Vec3{1, 0, 0}));
-    const Vec3 ovalObs = (dipole * std::sin(ns0.aurora.ovalLatRad) + perp * std::cos(ns0.aurora.ovalLatRad)) * PlanetRadius;
-    const Vec3 eqObs = perp * PlanetRadius;
-    const NightSkyState nsOval = nightSkyAt(j2000, sky0, ovalObs, PlanetRadius, 42);
-    const NightSkyState nsEq = nightSkyAt(j2000, sky0, eqObs, PlanetRadius, 42);
+    const geometry::Vec3 dipole = ns0.aurora.dipoleNorthEcef;
+    const geometry::Vec3 perp = normalized(cross(dipole, std::abs(dipole.z) < 0.9 ? geometry::Vec3{0, 0, 1} : geometry::Vec3{1, 0, 0}));
+    const geometry::Vec3 ovalObs = (dipole * std::sin(ns0.aurora.ovalLatRad) + perp * std::cos(ns0.aurora.ovalLatRad)) * geometry::PlanetRadius;
+    const geometry::Vec3 eqObs = perp * geometry::PlanetRadius;
+    const NightSkyState nsOval = nightSkyAt(j2000, sky0, ovalObs, geometry::PlanetRadius, 42);
+    const NightSkyState nsEq = nightSkyAt(j2000, sky0, eqObs, geometry::PlanetRadius, 42);
     require(nsOval.aurora.localIntensity > nsEq.aurora.localIntensity * 5.0, "aurora peaks inside magnetic oval");
 
     std::cout << "PASS [NightSky]: J2000 frame, 7 Standish planets, 12.9 kyr precession ("

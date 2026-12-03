@@ -111,37 +111,37 @@ bool constrain(SphereChannel& reach, const BedCapacity& stock) {
     return true;
 }
 
-Vec3 velocityAt(const SpherePlanet& planet, Vec3 point, int32_t& hint) {
+geometry::Vec3 velocityAt(const SpherePlanet& planet, geometry::Vec3 point, int32_t& hint) {
     const auto tri = locateTriangleUnit(*planet.grid, point, hint);
     hint = tri.v[0];
-    Vec3 velocity;
+    geometry::Vec3 velocity;
     for (size_t i = 0; i < tri.v.size(); ++i)
         velocity = velocity + planet.velocity[size_t(tri.v[i])] * tri.w[i];
     return velocity - point * dot(point, velocity);
 }
 
-Vec3 rotationRate(const SpherePlanet& planet, const SphereChannel& reach, int32_t& hint) {
-    const Vec3 center = normalized(reach.rim[0] + reach.rim[1]);
-    const Vec3 translation = cross(center, velocityAt(planet, center, hint)) * (1.0 / PlanetRadius);
+geometry::Vec3 rotationRate(const SpherePlanet& planet, const SphereChannel& reach, int32_t& hint) {
+    const geometry::Vec3 center = normalized(reach.rim[0] + reach.rim[1]);
+    const geometry::Vec3 translation = cross(center, velocityAt(planet, center, hint)) * (1.0 / geometry::PlanetRadius);
     // Fit the remaining spin to the material velocities at the two ends of
     // the centreline. A patch at a rotation pole can spin in place.
     double spin = 0.0, support = 0.0;
-    for (const Vec3 point : {reach.rim[0], reach.rim[1]}) {
-        const Vec3 tangent = cross(center, point);
-        const Vec3 residual = velocityAt(planet, point, hint) * (1.0 / PlanetRadius) - cross(translation, point);
+    for (const geometry::Vec3 point : {reach.rim[0], reach.rim[1]}) {
+        const geometry::Vec3 tangent = cross(center, point);
+        const geometry::Vec3 residual = velocityAt(planet, point, hint) * (1.0 / geometry::PlanetRadius) - cross(translation, point);
         spin += dot(tangent, residual);
         support += dot(tangent, tangent);
     }
     return support > 0.0 ? translation + center * (spin / support) : translation;
 }
 
-void rotateChannel(SphereChannel& reach, Vec3 rate, double years) {
+void rotateChannel(SphereChannel& reach, geometry::Vec3 rate, double years) {
     const double speed = length(rate);
     if (speed <= 0.0) return;
-    const Vec3 axis = rate * (1.0 / speed);
-    const double cosine = exact::cos(speed * years), sine = exact::sin(speed * years);
+    const geometry::Vec3 axis = rate * (1.0 / speed);
+    const double cosine = core::exact::cos(speed * years), sine = core::exact::sin(speed * years);
     // Rigid local rotation preserves the paired cut and restoration areas.
-    for (Vec3& corner : reach.rim)
+    for (geometry::Vec3& corner : reach.rim)
         corner = normalized(corner * cosine + cross(axis, corner) * sine +
                             axis * (dot(axis, corner) * (1.0 - cosine)));
 }
@@ -161,12 +161,12 @@ struct ChannelCandidate {
 
 ChannelCandidate makeCandidate(const SphereDetailGrid& detail, const LandformDrainage& drain, int32_t a) {
     const int32_t b = drain.reach[size_t(a)].downstream;
-    const double discharge = drain.reach[size_t(a)].dischargeM3Yr / JulianYear;
+    const double discharge = drain.reach[size_t(a)].dischargeM3Yr / astronomy::JulianYear;
     const double halfWidth = 0.5 * sphereChannelWidth(discharge);
-    const Vec3 from = detail.centre[size_t(a)], to = detail.centre[size_t(b)];
-    const Vec3 axis = cross(from, to), chord = to - from;
+    const geometry::Vec3 from = detail.centre[size_t(a)], to = detail.centre[size_t(b)];
+    const geometry::Vec3 axis = cross(from, to), chord = to - from;
     const double chordSq = dot(chord, chord);
-    const double lengthM = std::sqrt(chordSq) * PlanetRadius;
+    const double lengthM = std::sqrt(chordSq) * geometry::PlanetRadius;
     const double fall = double(drain.elevation[size_t(a)]) - drain.elevation[size_t(b)];
     if (halfWidth <= 0.0 || !(chordSq > 0.0) || lengthM <= 0.0 || fall <= 0.0) return {};
     std::array<int32_t, 2> banks{-1, -1};
@@ -183,14 +183,14 @@ ChannelCandidate makeCandidate(const SphereDetailGrid& detail, const LandformDra
     candidate.reach.rim = {from, to, detail.centre[size_t(banks[0])], detail.centre[size_t(banks[1])]};
     std::array<double, 2> rise;
     for (size_t side = 0; side < banks.size(); ++side) {
-        const Vec3 opposite = detail.centre[size_t(banks[side])];
+        const geometry::Vec3 opposite = detail.centre[size_t(banks[side])];
         const double t = dot(opposite - from, chord) / chordSq;
-        const double run = length(opposite - (from + chord * t)) * PlanetRadius;
+        const double run = length(opposite - (from + chord * t)) * geometry::PlanetRadius;
         if (!(run > 0.0)) return {};
         const double fraction = halfWidth / run;
         if (!(fraction > 0.0 && fraction <= ChannelMaxBankShare)) return {};
         candidate.reach.fraction[side] = fraction;
-        candidate.cutAreaM2 += PlanetRadius * PlanetRadius * sphericalExcess(from, to, opposite) * channelCutShare(fraction);
+        candidate.cutAreaM2 += geometry::PlanetRadius * geometry::PlanetRadius * geometry::sphericalExcess(from, to, opposite) * channelCutShare(fraction);
         const double axisZ = std::fma(t, double(drain.elevation[size_t(b)]) - double(drain.elevation[size_t(a)]),
                                       double(drain.elevation[size_t(a)]));
         rise[side] = fraction * (double(drain.elevation[size_t(banks[side])]) - axisZ);

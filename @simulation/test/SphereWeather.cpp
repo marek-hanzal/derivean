@@ -14,6 +14,7 @@
 #include <numbers>
 #include <numeric>
 
+using namespace derivean;
 using namespace derivean::sim;
 
 namespace {
@@ -43,18 +44,18 @@ void checkPoles(const SphereWorld& world) {
     // must both converge in the physical ECEF frame.
     StormCell storm{};
     storm.kind = StormKind::Extratropical;
-    storm.center = normalized(Vec3{0.043, 0.0, 1.0});
+    storm.center = normalized(geometry::Vec3{0.043, 0.0, 1.0});
     storm.intensity = 0.8;
     storm.radiusMax = 300000.0;
     storm.radiusOuter = 1800000.0;
     storm.maxWind = 28.0;
     storm.coreDropPa = 3500.0;
     air.storms.push_back(storm);
-    constexpr double metre = 1.0 / PlanetRadius;
+    constexpr double metre = 1.0 / geometry::PlanetRadius;
     for (const double hemisphere : {-1.0, 1.0}) {
         const auto pole = sampleSpectralAir(air, {0.0, 0.0, hemisphere}, 0.0);
-        for (const Vec3 dir : {Vec3{metre, 0.0, hemisphere}, Vec3{0.0, metre, hemisphere},
-                              Vec3{-metre, 0.0, hemisphere}, Vec3{0.0, -metre, hemisphere}}) {
+        for (const geometry::Vec3 dir : {geometry::Vec3{metre, 0.0, hemisphere}, geometry::Vec3{0.0, metre, hemisphere},
+                              geometry::Vec3{-metre, 0.0, hemisphere}, geometry::Vec3{0.0, -metre, hemisphere}}) {
             const auto near = sampleSpectralAir(air, dir, 0.0);
             expect(std::abs(near.temperature - pole.temperature) < 1e-3, "polar temperatures converge toward one point",
                    near.temperature - pole.temperature);
@@ -67,13 +68,13 @@ void checkPoles(const SphereWorld& world) {
 }
 
 void checkSignedAltitude(const SphereWorld& world) {
-    const Vec3 u{1.0, 0.0, 0.0};
+    const geometry::Vec3 u{1.0, 0.0, 0.0};
     const double datum = weatherDatum(world.planet);
     SphereTerrainColumn col{};
     col.seaLevel = datum;
     col.ground = datum - 500.0;
     col.oceanConnected = false;
-    const Vec3 feet = u * (PlanetRadius + col.ground);
+    const geometry::Vec3 feet = u * (geometry::PlanetRadius + col.ground);
     const auto dry = sampleSphere(world, feet, nullptr, &col);
     const auto expected = sampleSpectralAir(world.air, u, -500.0);
     expect(std::abs(dry.pressure - expected.pressure) < 1e-5 && dry.pressure > dry.seaLevelPressure,
@@ -137,7 +138,7 @@ void checkLakeExchange(const SphereWorld& world) {
     air.waterLedger.surfaceMassKg = 0.0;
     auto rainy = air;
     const double area = air.basis.weight[idx / size_t(air.basis.nLon)]
-        * (2.0 * std::numbers::pi * PlanetRadius * PlanetRadius / air.basis.nLon);
+        * (2.0 * std::numbers::pi * geometry::PlanetRadius * geometry::PlanetRadius / air.basis.nLon);
     rainy.moisture[idx] = 30.0;
     rainy.waterLedger.vapourMassKg = rainy.moisture[idx] * area;
     const double rainBudget = rainy.waterLedger.totalMassKg();
@@ -207,7 +208,7 @@ void checkLocalTransport() {
     air.stream.resize(cells);
     for (size_t i = 0; i < cells; ++i) {
         const double lon = 2.0 * std::numbers::pi * (i % nLon) / nLon;
-        air.stream[i] = -30.0 * PlanetRadius * b.cosLat[i / nLon] * std::cos(lon);
+        air.stream[i] = -30.0 * geometry::PlanetRadius * b.cosLat[i / nLon] * std::cos(lon);
     }
     const auto uniform = transportVapour(air, 7200.0);
     for (double q : uniform) expect(std::abs(q - 0.5) < 1e-12, "divergence-free polar transport maintains a uniform tracer", q);
@@ -225,7 +226,7 @@ void checkLocalTransport() {
     }
     expect(std::abs(after / before - 1.0) < 1e-12, "closed spherical transport preserves total tracer mass", after / before);
     fill(air.moisture, 0.0);
-    for (size_t i = 0; i < cells; ++i) air.stream[i] = -20.0 * PlanetRadius * b.mu[i / nLon];
+    for (size_t i = 0; i < cells; ++i) air.stream[i] = -20.0 * geometry::PlanetRadius * b.mu[i / nLon];
     const size_t equator = size_t(b.nLat / 2) * nLon;
     air.moisture[equator + nLon - 1] = 1.0;
     expect(transportVapour(air, 900.0)[equator] > 0.0, "eastward transport wraps the longitude seam");
@@ -262,7 +263,7 @@ void checkW6LavaSteamPlumeAndEndorheicRunoff(const SphereWorld& world) {
     fill(dryAir.surfaceWater, 20.0);
     fill(dryAir.soilMoisture, 80.0);
     dryAir.waterLedger.oceanMassKg = 0.0;
-    const double areaScale = (2.0 * std::numbers::pi * PlanetRadius * PlanetRadius) / double(nLon);
+    const double areaScale = (2.0 * std::numbers::pi * geometry::PlanetRadius * geometry::PlanetRadius) / double(nLon);
     double sSum = 0.0, soilSum = 0.0;
     for (size_t j = 0; j < nLat; ++j) {
         const double cellA = dryAir.basis.weight[j] * areaScale;

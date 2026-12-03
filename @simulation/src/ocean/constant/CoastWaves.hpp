@@ -2,7 +2,7 @@
 
 #include "chronology/type/Calendar.hpp"
 
-namespace derivean::sim {
+namespace derivean::ocean {
 
 // Baseline background swell wind floor in m/s when local wind is calm.
 inline constexpr float StormCalm = 2.0f;       // m/s
@@ -18,7 +18,7 @@ inline constexpr float Breaker = 0.5f;         // significant height a depth of 
 inline constexpr float BedFriction = 0.0106f;
 
 // Half the spring-tide waterline excursion on an open marine coast.
-inline constexpr float SeaSwing = float(SpringTide);
+inline constexpr float SeaSwing = float(chronology::SpringTide);
 
 // Rock withstands waves lower than Hc = Withstand·(compressive strength in MPa, as jointed and
 // crushed at the cell): the force of a breaking wave, ρgH, against the strength it must overcome
@@ -29,4 +29,4 @@ inline constexpr float Quarry = 0.02f;
 inline constexpr float LeastWithstand = 0.03f;   // m, threshold for loose or crushed material
 inline constexpr float CrushedStrength = 0.15f;  // share of its strength rock keeps where a cell is all joint corridor
 
-} // namespace derivean::sim
+} // namespace derivean::ocean

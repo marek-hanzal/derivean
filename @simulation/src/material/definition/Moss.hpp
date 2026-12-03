@@ -2,7 +2,7 @@
 
 #include "material/type/MaterialDefinition.hpp"
 
-namespace derivean::sim::definition {
+namespace derivean::material::definition {
 
 inline constexpr MaterialDefinition Moss{
     .name = "Moss",
@@ -26,4 +26,4 @@ inline constexpr MaterialDefinition Moss{
     .massFriction = 28.0f,
 };
 
-} // namespace derivean::sim::definition
+} // namespace derivean::material::definition

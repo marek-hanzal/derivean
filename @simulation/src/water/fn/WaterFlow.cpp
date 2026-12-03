@@ -31,7 +31,7 @@ double smoothstepD(double a, double b, double x) {
 }
 
 // Projects a world-space point (x, z) in local ENU onto the unit sphere S^2.
-Vec3 localUnitDir(const TangentAnchor& anchor, double x, double z) {
+geometry::Vec3 localUnitDir(const TangentAnchor& anchor, double x, double z) {
     return normalized(anchor.up * anchor.radius + anchor.east * x + anchor.south * z);
 }
 
@@ -124,23 +124,23 @@ WaterFlowTerrain::Column terrainAt(const SpherePlanet& planet, const TangentAnch
 
 // Manning bed stress and a Shields onset (credits/coasts.md). A small,
 // bounded optical share represents fine material stirred off loose beds.
-double bedSediment(Material material, double depth, double speed) {
+double bedSediment(material::Material material, double depth, double speed) {
     double diameter, share;
     switch (material) {
-    case Material::Silt: diameter = 0.055e-3; share = 0.28; break;
-    case Material::Soil: diameter = 0.075e-3; share = 0.20; break;
-    case Material::Sand: diameter = 0.25e-3; share = 0.08; break;
+    case material::Material::Silt: diameter = 0.055e-3; share = 0.28; break;
+    case material::Material::Soil: diameter = 0.075e-3; share = 0.20; break;
+    case material::Material::Sand: diameter = 0.25e-3; share = 0.08; break;
     default: return 0.0;
     }
     const double n = kManningN;
-    const double stress = 1000.0 * kGravity * n * n * speed * speed / exact::cbrt(std::max(depth, 0.10));
+    const double stress = 1000.0 * kGravity * n * n * speed * speed / core::exact::cbrt(std::max(depth, 0.10));
     const double threshold = 0.045 * 1650.0 * kGravity * diameter;
     return share * smoothstepD(2.0 * threshold, 6.0 * threshold, stress)
         * (1.0 - smoothstepD(3.0, 15.0, depth));
 }
 
 bool sameAnchor(const TangentAnchor& a, const TangentAnchor& b) {
-    const auto same = [](Vec3 u, Vec3 v) { return u.x == v.x && u.y == v.y && u.z == v.z; };
+    const auto same = [](geometry::Vec3 u, geometry::Vec3 v) { return u.x == v.x && u.y == v.y && u.z == v.z; };
     return a.radius == b.radius && same(a.up, b.up) && same(a.east, b.east) && same(a.south, b.south);
 }
 
@@ -235,7 +235,7 @@ void limitPointFlow(const WaterFlowGrid& grid, FlowCell cell, double x, double z
 
 WaterFlowGrid buildWaterFlowGrid(
     const SpherePlanet& planet,
-    Vec3 moonDir,
+    geometry::Vec3 moonDir,
     const TangentAnchor& anchor,
     double centerX,
     double centerZ,
@@ -246,7 +246,7 @@ WaterFlowGrid buildWaterFlowGrid(
     double windZ,
     double calendarSeconds,
     WaterFlowTerrain* terrain,
-    Workers* pool,
+    core::Workers* pool,
     double refAirTempC,
     double refElevM) {
     WaterFlowGrid g{};
@@ -312,7 +312,7 @@ WaterFlowGrid buildWaterFlowGrid(
     g.iceCover.assign(cells, 0.0f);
 
     const double baseSea = seaLevel + tideHeight;
-    const Vec3 centerDir = localUnitDir(anchor, centerX, centerZ);
+    const geometry::Vec3 centerDir = localUnitDir(anchor, centerX, centerZ);
     double centerMeanC = refAirTempC;
     double centerMacroElev = refElevM;
     if (planet.grid && planet.temperature.size() == size_t(planet.grid->cells)) {
@@ -333,16 +333,16 @@ WaterFlowGrid buildWaterFlowGrid(
     const double ekmanZ = (windZ + windX * coriolisDrag) * ekmanGain;
 
     // Force the semidiurnal approximation with the Moon's local hour angle, not play time.
-    const SurfaceFrame frame = geographicFrame(centerDir);
-    const Vec3 equator = normalized(Vec3{centerDir.x, centerDir.y, 0.0});
+    const geometry::SurfaceFrame frame = geometry::geographicFrame(centerDir);
+    const geometry::Vec3 equator = normalized(geometry::Vec3{centerDir.x, centerDir.y, 0.0});
     const double moonEast = dot(moonDir, frame.first);
     const double moonMeridian = dot(moonDir, equator);
-    const double phase = exact::hypot(moonEast, moonMeridian) > 1.0
-        ? 2.0 * exact::atan2(-moonEast, moonMeridian)
+    const double phase = core::exact::hypot(moonEast, moonMeridian) > 1.0
+        ? 2.0 * core::exact::atan2(-moonEast, moonMeridian)
         : kTwoPi * std::remainder(calendarSeconds, 44714.0) / 44714.0;
-    const double tideAmp = hasOcean ? (0.28 + 0.42 * clamp01(springNeap)) * exact::hypot(centerDir.x, centerDir.y) : 0.0;
-    const Vec3 tide = frame.first * (exact::cos(phase) * tideAmp)
-        - frame.second * (exact::sin(phase) * tideAmp * 0.72 * std::clamp(2.0 * sinLat, -1.0, 1.0));
+    const double tideAmp = hasOcean ? (0.28 + 0.42 * clamp01(springNeap)) * core::exact::hypot(centerDir.x, centerDir.y) : 0.0;
+    const geometry::Vec3 tide = frame.first * (core::exact::cos(phase) * tideAmp)
+        - frame.second * (core::exact::sin(phase) * tideAmp * 0.72 * std::clamp(2.0 * sinLat, -1.0, 1.0));
     const double tideUx = dot(tide, anchor.east), tideUz = dot(tide, anchor.south);
 
     std::vector<double> ground(cells, baseSea - 40.0);
@@ -448,7 +448,7 @@ WaterFlowGrid buildWaterFlowGrid(
             g.slopeZ[idx] = float(gz);
 
             const double depth = double(g.bedDepth[idx]);
-            const double slopeMag = exact::hypot(gx, gz);
+            const double slopeMag = core::exact::hypot(gx, gz);
             double vx = 0.0, vz = 0.0;
             double plume = 0.0;
 
@@ -456,7 +456,7 @@ WaterFlowGrid buildWaterFlowGrid(
             const bool river = owner[idx] == WetOwner::River;
             const bool retainedSea = owner[idx] == WetOwner::RetainedSea;
             if (river) {
-                const Vec3 velocity = ecefVectorToLocal(anchor, cached.centers[idx].riverVelocity);
+                const geometry::Vec3 velocity = ecefVectorToLocal(anchor, cached.centers[idx].riverVelocity);
                 vx = velocity.x;
                 vz = velocity.z;
             } else if (medium == WaterMedium::Marine) {
@@ -491,28 +491,28 @@ WaterFlowGrid buildWaterFlowGrid(
                     return 0.0;
                 };
                 const double sx = slope(West, East, 1), sz = slope(North, South, size_t(n));
-                const double energySlope = exact::hypot(sx, sz);
+                const double energySlope = core::exact::hypot(sx, sz);
                 if (energySlope > 1e-8) {
                     const double wetDepth = g.waterDepth[idx];
-                    const double manning = exact::pow(wetDepth, 2.0 / 3.0) * std::sqrt(energySlope) / kManningN;
+                    const double manning = core::exact::pow(wetDepth, 2.0 / 3.0) * std::sqrt(energySlope) / kManningN;
                     const double speed = std::min({manning, qM3s / (g.cell * wetDepth), 6.5});
                     vx = -sx * speed / energySlope;
                     vz = -sz * speed / energySlope;
-                    plume = clamp01(exact::log10(1.0 + qM3s * 0.25) * 0.42);
+                    plume = clamp01(core::exact::log10(1.0 + qM3s * 0.25) * 0.42);
                 }
             }
             if (retainedSea && hasMarineCurrent) {
                 // A retained sea uses its own circulation and keeps inland
                 // fetch and ice. Only the connected ocean carries the tide.
-                const Vec3 direction = localUnitDir(anchor, g.originX + (x + 0.5) * g.cell,
+                const geometry::Vec3 direction = localUnitDir(anchor, g.originX + (x + 0.5) * g.cell,
                                                    g.originZ + (z + 0.5) * g.cell);
                 auto tri = locateTriangle(*planet.grid, direction, currentHint);
                 currentHint = tri.v[0];
                 if (restrictMarineTriangle(planet, surface[idx], tri)) {
-                    Vec3 current{};
+                    geometry::Vec3 current{};
                     for (size_t k = 0; k < tri.v.size(); ++k)
                         current = current + planet.oceanCurrent[size_t(tri.v[k])] * tri.w[k];
-                    const Vec3 local = ecefVectorToLocal(anchor, current - direction * dot(current, direction));
+                    const geometry::Vec3 local = ecefVectorToLocal(anchor, current - direction * dot(current, direction));
                     vx += local.x;
                     vz += local.z;
                 }
@@ -522,7 +522,7 @@ WaterFlowGrid buildWaterFlowGrid(
 
             g.velX[idx] = float(river ? vx : std::clamp(vx, -7.0, 7.0));
             g.velZ[idx] = float(river ? vz : std::clamp(vz, -7.0, 7.0));
-            const double speed = exact::hypot(g.velX[idx], g.velZ[idx]);
+            const double speed = core::exact::hypot(g.velX[idx], g.velZ[idx]);
             if (medium == WaterMedium::Fresh) {
                 const double gravitySpeed = std::sqrt(kGravity * g.waterDepth[idx]);
                 const double froude = speed / gravitySpeed;
@@ -530,7 +530,7 @@ WaterFlowGrid buildWaterFlowGrid(
                 // Air entrainment proxy from impinging flow at resolved dry/blocked
                 // faces (Chanson 2009, credits/coasts.md). Use the blocked normal
                 // component, before projection removes it from actual transport.
-                const double impact = exact::hypot(incomingX - vx, incomingZ - vz);
+                const double impact = core::exact::hypot(incomingX - vx, incomingZ - vz);
                 g.bankFoam[idx] = float(smoothstepD(0.35, 1.5, impact)
                     * smoothstepD(0.25, 0.95, impact / gravitySpeed));
 
@@ -620,7 +620,7 @@ WaterFlowGrid buildWaterFlowGrid(
     double windZ,
     double calendarSeconds,
     WaterFlowTerrain* terrain,
-    Workers* pool,
+    core::Workers* pool,
     double refAirTempC,
     double refElevM) {
     return buildWaterFlowGrid(
@@ -645,13 +645,13 @@ void addVortex(WaterVortexSample& value, const WaterVortex& vortex, double x, do
     const double den = 1.0 + kCoreShape * u;
     const double depth = std::max(0.0, vortex.depression);
     value.funnelDrop += depth * taper / den;
-    value.downPull += vortex.suction * 0.85 * exact::exp(-u * 1.2) * taper;
+    value.downPull += vortex.suction * 0.85 * core::exact::exp(-u * 1.2) * taper;
     if (r <= 1e-8) return;
 
     const double ux = dx / r, uz = dz / r;
     const double slope = depth * ((2.0 * kCoreShape * r * taper / (rc * rc * den * den)) + taperSlope / den);
     const double swirl = vortex.circulation != 0.0 ? std::copysign(std::sqrt(kGravity * r * slope), vortex.circulation) : 0.0;
-    const double intake = vortex.suction * exact::exp(-u * 0.35) * smoothstepD(0.0, 0.35, r / rc) * taper;
+    const double intake = vortex.suction * core::exact::exp(-u * 0.35) * smoothstepD(0.0, 0.35, r / rc) * taper;
     value.slopeX += ux * slope;
     value.slopeZ += uz * slope;
     value.velX += -uz * swirl - ux * intake;
@@ -668,7 +668,7 @@ void evalVorticesAt(
     double& outVx,
     double& outVz,
     double& outDownPull,
-    Vec2* outSlope,
+    core::Vec2* outSlope,
     uint16_t expectedBody) {
     WaterVortexSample value{};
     for (const auto& vortex : vortices) {

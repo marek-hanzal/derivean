@@ -23,7 +23,7 @@ constexpr double MaxSigmaM = 150'000.0;
 constexpr double FallWetCoefficient = 600.0; // (m water)⁻¹; wet aggregation parameterization
 constexpr double MinimumAirborneKg = 0.01;
 
-double surfaceOf(const SpherePlanet& planet, Vec3 dir) {
+double surfaceOf(const SpherePlanet& planet, geometry::Vec3 dir) {
     const auto terrain = sampleSphereTerrain(planet, dir, nullptr, 150.0);
     return std::max(terrain.ground, sphereWaterSurface(terrain));
 }
@@ -34,7 +34,7 @@ void transportPuff(SpectralAir& air, const SpherePlanet& planet, VolcanicAshPuff
     // The trajectory intersects the sampled ground or water surface. Coarse material can land
     // within one weather interval, so use its actual travel time to impact for the wind drift.
     const double settling = grain.settlingMS;
-    const auto directionAt = [&](double time) { return normalized(puff.unitDir + ambient.wind * (time / PlanetRadius)); };
+    const auto directionAt = [&](double time) { return normalized(puff.unitDir + ambient.wind * (time / geometry::PlanetRadius)); };
     const auto clearance = [&](double time) {
         return puff.altitudeM - settling * time - GroundClearanceM - surfaceOf(planet, directionAt(time));
     };
@@ -58,16 +58,16 @@ void transportPuff(SpectralAir& air, const SpherePlanet& planet, VolcanicAshPuff
             travel = 0.5 * (lo + hi);
         }
     }
-    const Vec3 destination = directionAt(travel);
+    const geometry::Vec3 destination = directionAt(travel);
     const bool impact = travel < dt;
     const double newSigmaM = std::min(MaxSigmaM, std::sqrt(puff.sigmaM * puff.sigmaM + 2.0 * grain.diffusivityM2S * travel));
     // Rain removes fine suspended ash as it falls and speeds the clearance of proximal particles.
     const double troposphere = std::clamp((14'000.0 - (puff.altitudeM - air.volcanic.datumM)) / 7000.0, 0.0, 1.0);
-    const double wetRemainder = impact ? 0.0 : puff.massKg * exact::exp(-FallWetCoefficient * ambient.precipitation * travel * troposphere);
+    const double wetRemainder = impact ? 0.0 : puff.massKg * core::exact::exp(-FallWetCoefficient * ambient.precipitation * travel * troposphere);
     const double remaining = wetRemainder > MinimumAirborneKg ? wetRemainder : 0.0;
     const double fallen = puff.massKg - remaining;
     if (fallen > 0.0) {
-        const Vec3 deposit = impact ? destination : directionAt(0.5 * travel);
+        const geometry::Vec3 deposit = impact ? destination : directionAt(0.5 * travel);
         recordVolcanicFall(air.volcanic, deposit, newSigmaM, fallen);
     }
     puff.unitDir = destination;
@@ -89,7 +89,7 @@ void emit(SpectralAir& air, const SpherePlanet& planet, const GeoEvent& source, 
         const AshGrainClass& grain = AshGrains[i];
         const double h = std::max(12.0, grain.injectionShare * column.heightM);
         const double radius = 180.0 + h * 0.13 + grain.injectionShare * column.umbrellaRadiusM * 0.55;
-        const Vec3 drift = column.wind * (h / (60.0 * PlanetRadius));
+        const geometry::Vec3 drift = column.wind * (h / (60.0 * geometry::PlanetRadius));
         VolcanicAshPuff puff{normalized(source.unitDir + drift), source.ventElevationM + h,
                             radius, mass * grain.share, source.id, uint8_t(i)};
         transportPuff(air, planet, puff, to - mid);
@@ -102,13 +102,13 @@ void projectOpticalDepth(SpectralAir& air) {
     auto& grid = air.volcanic.gridOpticalDepth;
     if (air.volcanic.puffs.empty()) { grid.clear(); return; }
     grid.assign(size_t(basis.nLon) * size_t(basis.nLat), 0.0);
-    const double areaScale = 2.0 * std::numbers::pi * PlanetRadius * PlanetRadius / basis.nLon;
+    const double areaScale = 2.0 * std::numbers::pi * geometry::PlanetRadius * geometry::PlanetRadius / basis.nLon;
     for (const VolcanicAshPuff& puff : air.volcanic.puffs) {
         // Deposit column-integrated extinction onto nearby Gaussian nodes by area. This
         // footprint is only for weather energetics; local optics retain the real puff sizes.
         const double ext = AshGrains[puff.grain].extinctionM2Kg * puff.massKg;
-        const auto rows = weatherRows(basis, exact::asin(std::clamp(puff.unitDir.z, -1.0, 1.0)));
-        const auto columns = weatherColumns(basis, exact::atan2(puff.unitDir.y, puff.unitDir.x));
+        const auto rows = weatherRows(basis, core::exact::asin(std::clamp(puff.unitDir.z, -1.0, 1.0)));
+        const auto columns = weatherColumns(basis, core::exact::atan2(puff.unitDir.y, puff.unitDir.x));
         const auto accumulate = [&](size_t row, size_t col, double fraction) {
             grid[row * size_t(basis.nLon) + col] += ext * fraction / (areaScale * basis.weight[row]);
         };

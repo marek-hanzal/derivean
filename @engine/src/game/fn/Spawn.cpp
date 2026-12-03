@@ -12,11 +12,11 @@ constexpr double StandOff = 0.1;
 } // namespace
 
 SphereStart findSphereStart(const sim::SphereWorld& sphere, const std::optional<std::array<double, 2>>& wish,
-                            double floorMeters, sim::Workers* workers,
-                            const std::optional<sim::Vec3>& landingSphere) {
-    sim::Vec3 startDir{};
-    if (landingSphere && sim::length(*landingSphere) > 1e-6) {
-        startDir = sim::normalized(*landingSphere);
+                            double floorMeters, core::Workers* workers,
+                            const std::optional<geometry::Vec3>& landingSphere) {
+    geometry::Vec3 startDir{};
+    if (landingSphere && geometry::length(*landingSphere) > 1e-6) {
+        startDir = geometry::normalized(*landingSphere);
     } else {
         startDir = sim::findSphereSpawn(sphere, workers);
     }
@@ -25,7 +25,7 @@ SphereStart findSphereStart(const sim::SphereWorld& sphere, const std::optional<
     if (wish) {
         lx = (*wish)[0];
         lz = (*wish)[1];
-        const sim::Vec3 u = sim::normalized(anchor.up * anchor.radius + anchor.east * lx + anchor.south * lz);
+        const geometry::Vec3 u = geometry::normalized(anchor.up * anchor.radius + anchor.east * lx + anchor.south * lz);
         anchor = sim::anchorAt(u);
         lx = lz = 0;
     }

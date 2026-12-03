@@ -8,7 +8,8 @@
 #include <stdexcept>
 #include <vector>
 
-using namespace derivean::sim;
+using namespace derivean;
+using namespace derivean::astronomy;
 using namespace derivean::sim::astronomytest;
 
 namespace {
@@ -24,20 +25,20 @@ void testTide() {
         for (int i = 0; i < Points; ++i) {
             // Fibonacci points cover the sphere evenly (González 2010).
             const double z = 1 - (2 * i + 1.0) / Points, around = i * std::numbers::pi * (3 - std::sqrt(5.0));
-            const Vec3 at = Vec3{std::sqrt(1 - z * z) * std::cos(around), std::sqrt(1 - z * z) * std::sin(around), z} * PlanetRadius;
+            const geometry::Vec3 at = geometry::Vec3{std::sqrt(1 - z * z) * std::cos(around), std::sqrt(1 - z * z) * std::sin(around), z} * geometry::PlanetRadius;
             const double height = equilibriumTide(sky, at);
             sum += height, low = std::min(low, height), high = std::max(high, height);
         }
         expect(std::abs(sum / Points) < 1e-4, "the tide has a net height (m)", sum / Points);
         return high - low;
     };
-    const auto bulge = [](double gm, Vec3 body) { return gm / EarthGM * std::pow(PlanetRadius, 4) / std::pow(length(body), 3); };
+    const auto bulge = [](double gm, geometry::Vec3 body) { return gm / EarthGM * std::pow(geometry::PlanetRadius, 4) / std::pow(length(body), 3); };
     const Sky spring = skyOn(2460409.26), neap = skyOn(2460416.5);   // new moon 8 Apr 2024, first quarter 15 Apr
     const double springRange = range(spring), neapRange = range(neap);
     const double springExpected = 1.5 * (bulge(MoonGM, spring.moon) + bulge(SunGM, spring.sun)), neapExpected = 1.5 * bulge(MoonGM, neap.moon);
     expect(std::abs(springRange / springExpected - 1) < 0.03, "the spring tide's range is off its bulges", springRange / springExpected);
     expect(std::abs(neapRange / neapExpected - 1) < 0.03, "the neap tide's range is off its bulges", neapRange / neapExpected);
-    expect(std::abs(bulge(MoonGM, Vec3{MoonOrbitAxis, 0, 0}) - 0.357) < 0.002, "the Moon's equilibrium bulge is not 0.357 m");
+    expect(std::abs(bulge(MoonGM, geometry::Vec3{MoonOrbitAxis, 0, 0}) - 0.357) < 0.002, "the Moon's equilibrium bulge is not 0.357 m");
 }
 
 // A sea on part of the planet: cells of 2° in latitude and longitude with their true areas. The cap
@@ -48,7 +49,7 @@ void testTide() {
 // one connected body: two cut-off lakes called together trade water, called apart keep it.
 void testWetTide() {
     struct Cell {
-        Vec3 at;
+        geometry::Vec3 at;
         double area, latitude, longitude;
     };
     std::vector<Cell> cells;
@@ -56,12 +57,12 @@ void testWetTide() {
         const double south = (-90 + 2.0 * row) * Degree, north = south + 2 * Degree;
         for (int column = 0; column < 180; ++column) {
             const double latitude = (-89 + 2.0 * row), longitude = (-179 + 2.0 * column);
-            cells.push_back({observerAt(latitude, longitude), PlanetRadius * PlanetRadius * 2 * Degree * (std::sin(north) - std::sin(south)),
+            cells.push_back({observerAt(latitude, longitude), geometry::PlanetRadius * geometry::PlanetRadius * 2 * Degree * (std::sin(north) - std::sin(south)),
                              latitude, longitude});
         }
     }
     const auto sea = [&](const Sky& sky, auto wet, double& mean, double& volume, double& shape) {
-        std::vector<Vec3> at;
+        std::vector<geometry::Vec3> at;
         std::vector<double> areas, raw;
         for (const Cell& cell : cells) {
             if (!wet(cell)) continue;
@@ -82,7 +83,7 @@ void testWetTide() {
     overhead.moon = {0, 0, MoonOrbitAxis};
     overhead.sun = {0, 0, AstronomicalUnit};
     double mean, volume, shape;
-    sea(overhead, [](const Cell& cell) { return cell.at.z >= 0.5 * PlanetRadius; }, mean, volume, shape);
+    sea(overhead, [](const Cell& cell) { return cell.at.z >= 0.5 * geometry::PlanetRadius; }, mean, volume, shape);
     expect(std::abs(mean - 0.1955) < 0.002, "the cap's mean of the planet-wide tide is off Codex's (m)", mean);
     expect(std::abs(volume) < 1e-12 && shape < 1e-12, "the cap's tide changes the water's volume or its shape", volume);
 
@@ -101,7 +102,7 @@ void testWetTide() {
     // Two lakes not joined by water, of 2 and 5 km², one at the pole and one on the equator (Codex,
     // DREV-CLAUDE-002-04). Called together, the common correction moves about 1.1 × 10⁶ m³ from one to
     // the other; called once per lake, each keeps its water.
-    const std::vector<Vec3> lakes{observerAt(90, 0), observerAt(0, 0)};
+    const std::vector<geometry::Vec3> lakes{observerAt(90, 0), observerAt(0, 0)};
     const std::vector<double> lakeAreas{2e6, 5e6};
     std::vector<double> together(2), pole(1), equator(1);
     wetTide(overhead, lakes, lakeAreas, together);
@@ -115,7 +116,7 @@ void testWetTide() {
     std::vector<double> one(1);
     bool threw = false;
     try {
-        wetTide(overhead, std::vector<Vec3>{cells[0].at}, std::vector<double>{}, one);
+        wetTide(overhead, std::vector<geometry::Vec3>{cells[0].at}, std::vector<double>{}, one);
     } catch (const std::invalid_argument&) {
         threw = true;
     }

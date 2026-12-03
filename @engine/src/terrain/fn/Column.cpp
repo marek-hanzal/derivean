@@ -123,7 +123,7 @@ FaceMesh mesh(const sim::SpherePlanet& planet, const sim::TangentAnchor& anchor,
     }
     bool hasMolten = false;
     for (Material m : padded.cells) {
-        if (sim::voxelIsMolten(m)) {
+        if (material::voxelIsMolten(m)) {
             hasMolten = true;
             break;
         }
@@ -142,7 +142,7 @@ FaceMesh mesh(const sim::SpherePlanet& planet, const sim::TangentAnchor& anchor,
             const double cz = (double(area.min.z + lz) + 0.5) * double(VoxelSize);
             for (int lx = 0; lx < ChunkSide; ++lx) {
                 const double cx = (double(area.min.x + lx) + 0.5) * double(VoxelSize);
-                const sim::Vec3 u = sim::normalized(anchor.up * anchor.radius + anchor.east * cx + anchor.south * cz);
+                const geometry::Vec3 u = geometry::normalized(anchor.up * anchor.radius + anchor.east * cx + anchor.south * cz);
                 const sim::SphereTerrainColumn c = sim::sampleSphereTerrain(planet, u, &hint);
                 colExposure[size_t(lz * ChunkSide + lx)] = c.primordialExposure;
                 const bool p = c.primordialMeltFraction > 0.35;
@@ -164,17 +164,17 @@ FaceMesh mesh(const sim::SpherePlanet& planet, const sim::TangentAnchor& anchor,
                 for (Cell dir : Neighbors) {
                     const Material nb = padded[p + dir];
                     if (nb == Material::Air) ++exposed;
-                    else if (sim::voxelIsMolten(nb)) touchesMolten = true;
+                    else if (material::voxelIsMolten(nb)) touchesMolten = true;
                 }
                 if (exposed == 0) continue;
-                const bool molten = sim::voxelIsMolten(m);
+                const bool molten = material::voxelIsMolten(m);
                 const size_t colIdx = size_t((z - area.min.z) * ChunkSide + (x - area.min.x));
                 if (!molten && !touchesMolten && !colPrimordial[colIdx]) continue;
                 const double cx = (double(p.x) + 0.5) * double(VoxelSize);
                 const double cy = (double(p.y) + 0.5) * double(VoxelSize);
                 const double cz = (double(p.z) + 0.5) * double(VoxelSize);
-                const sim::Vec3 dir = sim::normalized(anchor.up * anchor.radius + anchor.east * cx + anchor.south * cz);
-                const sim::Vec3 ecef = dir * (anchor.radius + cy);
+                const geometry::Vec3 dir = geometry::normalized(anchor.up * anchor.radius + anchor.east * cx + anchor.south * cz);
+                const geometry::Vec3 ecef = dir * (anchor.radius + cy);
                 const double solidusK = moltenSolidusKelvin(m);
                 const double exp01 = colExposure[colIdx];
                 const double k = molten
@@ -214,7 +214,7 @@ ColumnResult generateColumn(const sim::SpherePlanet& planet, const ColumnRequest
         for (int j = 0; j < ChunkSide; j += 4)
             for (int i = 0; i < ChunkSide; i += 4) {
                 const double lx = x0 + (i + 0.5) * VoxelSize, lz = z0 + (j + 0.5) * VoxelSize;
-                const sim::Vec3 u = sim::normalized(request.anchor.up * request.anchor.radius + request.anchor.east * lx + request.anchor.south * lz);
+                const geometry::Vec3 u = geometry::normalized(request.anchor.up * request.anchor.radius + request.anchor.east * lx + request.anchor.south * lz);
                 const double ground = sim::sampleSphereTerrain(planet, u, &hint).ground;
                 lowest = std::min(lowest, ground);
                 highest = std::max(highest, ground);
@@ -259,7 +259,7 @@ ColumnResult generateColumn(const sim::SpherePlanet& planet, const ColumnRequest
                     const double x = x0 + (double(column % ChunkSide) + 0.5) * VoxelSize;
                     const double z = z0 + (double(column / ChunkSide) + 0.5) * VoxelSize;
                     const auto& a = request.anchor;
-                    terrain = sim::sampleSphereTerrain(planet, sim::normalized(a.up * a.radius + a.east * x + a.south * z));
+                    terrain = sim::sampleSphereTerrain(planet, geometry::normalized(a.up * a.radius + a.east * x + a.south * z));
                 }
                 const auto& deposit = terrain->volcanicDeposit;
                 const double floor = terrain->ground - deposit.lavaM - deposit.pyroclastM;

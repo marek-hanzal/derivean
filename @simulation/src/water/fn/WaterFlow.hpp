@@ -19,10 +19,10 @@ struct WaterFlowTerrain {
         double freshwaterLevel;
         double riverDischarge;
         bool oceanConnected;
-        Material material{Material::Bedrock};
+        material::Material material{material::Material::Bedrock};
         bool marinePool{false};
         double riverLevel{DryWaterLevel};
-        Vec3 riverVelocity{};
+        geometry::Vec3 riverVelocity{};
     };
 
     uint64_t planetSeed{};
@@ -64,7 +64,7 @@ WaveForcing computeWaveForcing(
 // Builds a local 64x64 bathymetry and connected current map at the world calendar time.
 WaterFlowGrid buildWaterFlowGrid(
     const SpherePlanet& planet,
-    Vec3 moonDir,
+    geometry::Vec3 moonDir,
     const TangentAnchor& anchor,
     double centerX,
     double centerZ,
@@ -75,7 +75,7 @@ WaterFlowGrid buildWaterFlowGrid(
     double windZ,
     double calendarSeconds,
     WaterFlowTerrain* terrain = nullptr,
-    Workers* pool = nullptr,
+    core::Workers* pool = nullptr,
     double refAirTempC = 15.0,
     double refElevM = 0.0);
 
@@ -91,7 +91,7 @@ WaterFlowGrid buildWaterFlowGrid(
     double windZ,
     double calendarSeconds,
     WaterFlowTerrain* terrain = nullptr,
-    Workers* pool = nullptr,
+    core::Workers* pool = nullptr,
     double refAirTempC = 15.0,
     double refElevM = 0.0);
 
@@ -104,7 +104,7 @@ void evalVorticesAt(
     double& outVx,
     double& outVz,
     double& outDownPull,
-    Vec2* outSlope = nullptr,
+    core::Vec2* outSlope = nullptr,
     uint16_t expectedBody = std::numeric_limits<uint16_t>::max());
 
 WaterVortexSample sampleWaterVortices(const WaterFlowGrid& grid, double x, double z,

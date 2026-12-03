@@ -39,7 +39,7 @@ struct Reach {
     std::array<BankSide, 2> banks;
     RiverSection section;
     RiverSectionFlow water;
-    Vec3 axis;
+    geometry::Vec3 axis;
     double lengthM{};
     double quadratic{}, cubic{};
     int32_t channel{-1};
@@ -77,21 +77,21 @@ int32_t receivingCell(const SpherePlanet& planet, int32_t outlet, float head) {
 BankSide readBank(const SphereDetailGrid& detail, BankSlot slot, std::span<const float> z) {
     const auto v = sphereDetailFaceAt(detail, slot.face);
     const int32_t a = v[(slot.bankCorner + 1) % 3], b = v[(slot.bankCorner + 2) % 3], c = v[slot.bankCorner];
-    const Vec3 u = detail.centre[size_t(a)], w = detail.centre[size_t(b)], side = detail.centre[size_t(c)];
-    const Vec3 chord = w - u;
+    const geometry::Vec3 u = detail.centre[size_t(a)], w = detail.centre[size_t(b)], side = detail.centre[size_t(c)];
+    const geometry::Vec3 chord = w - u;
     const double chordSq = dot(chord, chord);
     if (!(chordSq > 0.0)) return {};
     const double along = dot(side - u, chord) / chordSq;
     const double axisZ = std::fma(along, double(z[size_t(b)]) - double(z[size_t(a)]), double(z[size_t(a)]));
     const double rise = double(z[size_t(c)]) - axisZ;
     if (rise <= 0.0) return {};
-    const double run = length(side - (u + chord * along)) * PlanetRadius;
-    const double area = PlanetRadius * PlanetRadius * sphericalExcess(u, w, side);
+    const double run = length(side - (u + chord * along)) * geometry::PlanetRadius;
+    const double area = geometry::PlanetRadius * geometry::PlanetRadius * geometry::sphericalExcess(u, w, side);
     return {slot.face, slot.bankCorner, run, rise, area};
 }
 
 bool overlapsIncision(const SphereChannels& cuts, const SphereDetailGrid& detail, const Reach& reach,
-                      Vec3 from, Vec3 to) {
+                      geometry::Vec3 from, geometry::Vec3 to) {
     if (cuts.faceOffsets.empty()) return false;
     const auto& left = reach.banks[0];
     const auto& right = reach.banks[1];
@@ -107,7 +107,7 @@ bool overlapsIncision(const SphereChannels& cuts, const SphereDetailGrid& detail
     return false;
 }
 
-std::vector<Reach> resolveReaches(const SpherePlanet& planet, double seconds, Workers* workers) {
+std::vector<Reach> resolveReaches(const SpherePlanet& planet, double seconds, core::Workers* workers) {
     const auto& detail = *planet.landform->grid;
     const auto columns = readSphereRiverTerrain(planet, workers);
     const auto drainage = routeLandformChannels(detail, columns, planet.landform->relief, workers);
@@ -145,8 +145,8 @@ std::vector<Reach> resolveReaches(const SpherePlanet& planet, double seconds, Wo
         const int32_t outlet = receivingCell(planet, drain.outlet, columns[size_t(drain.outlet)].head);
         if (outlet < 0) continue;
         const int32_t j = drain.downstream;
-        const Vec3 a = detail.centre[i], b = detail.centre[size_t(j)];
-        const double lengthM = length(a - b) * PlanetRadius;
+        const geometry::Vec3 a = detail.centre[i], b = detail.centre[size_t(j)];
+        const double lengthM = length(a - b) * geometry::PlanetRadius;
         if (!(lengthM > 0.0)) continue;
         Reach reach{{left, right}, {left.runM, right.runM, left.riseM, right.riseM, (double(z[i]) - z[size_t(j)]) / lengthM},
                     {}, normalized(cross(a, b)), lengthM};
@@ -154,7 +154,7 @@ std::vector<Reach> resolveReaches(const SpherePlanet& planet, double seconds, Wo
             reach.quadratic += bank.areaM2 / bank.riseM;
             reach.cubic -= bank.areaM2 / (3.0 * bank.riseM * bank.riseM);
         }
-        reach.water = solveRiverSection(reach.section, drain.dischargeM3Yr / JulianYear);
+        reach.water = solveRiverSection(reach.section, drain.dischargeM3Yr / astronomy::JulianYear);
         const double volume = reachVolume(reach, reach.water.depthM);
         if (fitsReach(reach, reach.water, volume, seconds) && (!cuts || !overlapsIncision(*cuts, detail, reach, a, b)))
             reaches.push_back(reach);
@@ -231,7 +231,7 @@ void drainSphereRivers(SpherePlanet& planet) {
     planet.marineSourceCell = river->priorMarineSourceCell;
 }
 
-void fillSphereRivers(SpherePlanet& planet, const SphereRiverFunding& funding, double years, Workers* workers) {
+void fillSphereRivers(SpherePlanet& planet, const SphereRiverFunding& funding, double years, core::Workers* workers) {
     if (!planet.landform || planet.riverWater || !(funding.availableM3 > 0.0) || !(years > 0.0)) return;
     const auto& allowance = funding.marineAllowanceM3;
     if (allowance.size() != planet.marineCellM3.size()) return;
@@ -239,7 +239,7 @@ void fillSphereRivers(SpherePlanet& planet, const SphereRiverFunding& funding, d
     double exposed = 0.0;
     for (size_t i = 0; i < beforeMarine.size(); ++i) exposed += std::min(allowance[i], beforeMarine[i]);
     if (exposed <= 0.0) return;
-    const double seconds = years * JulianYear;
+    const double seconds = years * astronomy::JulianYear;
     auto reaches = resolveReaches(planet, seconds, workers);
     const double initialScale = depthScale(reaches, std::min(funding.availableM3, exposed));
     for (Reach& reach : reaches)
@@ -335,7 +335,7 @@ void fillSphereRivers(SpherePlanet& planet, const SphereRiverFunding& funding, d
 }
 
 RiverWaterSample sampleSphereRiver(const SpherePlanet& planet, const TriangleSample& coarse,
-                                  Vec3 direction, double footprintM, int32_t coarseFace) {
+                                  geometry::Vec3 direction, double footprintM, int32_t coarseFace) {
     if (!planet.riverWater || !planet.landform) return {};
     const auto& storage = *planet.riverWater;
     const auto& cuts = planet.landform->channels;

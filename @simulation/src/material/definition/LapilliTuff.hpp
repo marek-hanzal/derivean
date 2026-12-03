@@ -2,7 +2,7 @@
 
 #include "material/type/MaterialDefinition.hpp"
 
-namespace derivean::sim::definition {
+namespace derivean::material::definition {
 
 // Cinders and pumice the size of peas to walnuts that fell around a vent and were bonded by later burial.
 inline constexpr MaterialDefinition LapilliTuff{
@@ -34,4 +34,4 @@ inline constexpr MaterialDefinition LapilliTuff{
     .massFriction = 33.0f,
 };
 
-} // namespace derivean::sim::definition
+} // namespace derivean::material::definition

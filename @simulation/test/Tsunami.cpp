@@ -9,6 +9,7 @@
 
 namespace {
 
+using namespace derivean;
 using namespace derivean::sim;
 
 void expect(bool condition, const char* message) {
@@ -44,9 +45,9 @@ void wetRoutesAndSources() {
            "Uniform 4000-m water must give the shallow-water travel time, including in the near field");
     world.tsunamis.routes.push_back(deep);
     world.tsunamis.sources.push_back({1, 0, 0.0, 300.0, 1.0, 4000.0, 25000.0});
-    const Vec3 origin = grid.centre[0], neighbor = grid.centre[size_t(next)];
-    const Vec3 bearing = normalized(neighbor - origin * dot(origin, neighbor));
-    const double angle = 100000.0 / PlanetRadius;
+    const geometry::Vec3 origin = grid.centre[0], neighbor = grid.centre[size_t(next)];
+    const geometry::Vec3 bearing = normalized(neighbor - origin * dot(origin, neighbor));
+    const double angle = 100000.0 / geometry::PlanetRadius;
     const auto nearField = origin * std::cos(angle) + bearing * std::sin(angle);
     const double nearTime = 100000.0 / std::sqrt(9.81 * 4000.0);
     expect(sampleTsunami(world, nearField, 4000.0, 0.0).height == 0.0,

@@ -23,16 +23,16 @@ double computeMantleStokesScale(double potentialKelvin, double surfaceKelvin) {
     // Physical Stokes buoyancy scaling coupled to thermal boundary-layer thickness
     // δ/δ_ref = (Ra/Ra_ref)^(-1/3) (Turcotte & Schubert 2014; Foley & Bercovici 2014;
     // Mitrovica & Forte 2004: η_upper_ref = 3.5e20 Pa s, η_lower/η_upper = 20).
-    constexpr double ReferenceDeltaT = ReferenceMantleKelvin - 288.0;
+    constexpr double ReferenceDeltaT = mantle::ReferenceMantleKelvin - 288.0;
     constexpr double ReferenceBoundaryM = 70'000.0;
-    constexpr double MaxBlDepthRatio = MantleShellDepthM / ReferenceBoundaryM;
+    constexpr double MaxBlDepthRatio = mantle::MantleShellDepthM / ReferenceBoundaryM;
     const double viscRatio = std::max(1.0e-6, mantleSolidViscosityRatio(potentialKelvin));
     const double deltaTRatio = std::max(0.05, std::max(0.0, potentialKelvin - surfaceKelvin) / ReferenceDeltaT);
-    const double blDepthRatio = std::min(MaxBlDepthRatio, exact::cbrt(viscRatio / deltaTRatio));
+    const double blDepthRatio = std::min(MaxBlDepthRatio, core::exact::cbrt(viscRatio / deltaTRatio));
     return solidFraction
-        * (UpperMantleDensity * Gravity * SilicateExpansion * PlanetRadius * PlanetRadius
-           * blDepthRatio / (UpperMantleRefViscosity * viscRatio))
-        * JulianYear;
+        * (mantle::UpperMantleDensity * physics::Gravity * SilicateExpansion * geometry::PlanetRadius * geometry::PlanetRadius
+           * blDepthRatio / (mantle::UpperMantleRefViscosity * viscRatio))
+        * astronomy::JulianYear;
 }
 
 void zeroMantleFlow(SphereMantle& m) {
@@ -82,7 +82,7 @@ void solveStokesFromSpectral(SphereMantle& m, const std::vector<double>& tRe,
     for (int mOrd = 0; mOrd <= b.truncation; ++mOrd) {
         for (int l = std::max(1, mOrd); l <= b.truncation; ++l) {
             const int k = spectralMode(b.truncation, l, mOrd);
-            const double potentialGain = stokesScale * PlanetRadius * stokesGain[size_t(l)];
+            const double potentialGain = stokesScale * geometry::PlanetRadius * stokesGain[size_t(l)];
             const double divergenceGain = potentialGain / b.lapInv[size_t(k)];
             phiRe[size_t(k)] = tRe[size_t(k)] * potentialGain;
             phiIm[size_t(k)] = tIm[size_t(k)] * potentialGain;
@@ -170,14 +170,14 @@ MantleInterpolation mantleInterpolationLatLon(const SpectralBasis& b, double lat
     return {{j0 * nLon + i0, j0 * nLon + i1, j1 * nLon + i0, j1 * nLon + i1}, wi, wj};
 }
 
-Vec3 nodeVelocityEcef(const SpectralBasis& b, std::span<const double> eastField,
+geometry::Vec3 nodeVelocityEcef(const SpectralBasis& b, std::span<const double> eastField,
                       std::span<const double> northField, int idx) {
     const int j = idx / b.nLon;
     const int i = idx - j * b.nLon;
     const double sinLat = b.mu[size_t(j)], cosLat = b.cosLat[size_t(j)];
     const double sinLon = b.sinLon[size_t(i)], cosLon = b.cosLon[size_t(i)];
-    const Vec3 east{-sinLon, cosLon, 0.0};
-    const Vec3 north{-sinLat * cosLon, -sinLat * sinLon, cosLat};
+    const geometry::Vec3 east{-sinLon, cosLon, 0.0};
+    const geometry::Vec3 north{-sinLat * cosLon, -sinLat * sinLon, cosLat};
     return east * eastField[size_t(idx)] + north * northField[size_t(idx)];
 }
 
@@ -192,8 +192,8 @@ MantleSampleCache prepareMantleSampleCache(const SphereMantle& m) {
         for (int i = 0; i < nLon; ++i) {
             const size_t idx = size_t(j) * size_t(nLon) + size_t(i);
             const double sinLon = b.sinLon[size_t(i)], cosLon = b.cosLon[size_t(i)];
-            const Vec3 east{-sinLon, cosLon, 0.0};
-            const Vec3 north{-sinLat * cosLon, -sinLat * sinLon, cosLat};
+            const geometry::Vec3 east{-sinLon, cosLon, 0.0};
+            const geometry::Vec3 north{-sinLat * cosLon, -sinLat * sinLon, cosLat};
             cache.velEcef[idx] = east * m.velEast[idx] + north * m.velNorth[idx];
         }
     }
@@ -212,10 +212,10 @@ MantleSampleCache prepareMantleSampleCache(const SphereMantle& m) {
     return cache;
 }
 
-MantleInterpolation mantleInterpolation(const SpectralBasis& b, Vec3 unitDir) {
-    const Vec3 u = normalized(unitDir);
-    const double lat = exact::asin(std::clamp(u.z, -1.0, 1.0));
-    const double lon = exact::atan2(u.y, u.x);
+MantleInterpolation mantleInterpolation(const SpectralBasis& b, geometry::Vec3 unitDir) {
+    const geometry::Vec3 u = normalized(unitDir);
+    const double lat = core::exact::asin(std::clamp(u.z, -1.0, 1.0));
+    const double lon = core::exact::atan2(u.y, u.x);
     return mantleInterpolationLatLon(b, lat, lon);
 }
 
@@ -227,13 +227,13 @@ double interpolateMantle(const MantleInterpolation& sample, std::span<const doub
     return north * (1.0 - y) + south * y;
 }
 
-MantleSample sampleMantleAt(const SphereMantle& m, Vec3 unitDir, const MantleInterpolation& sample,
+MantleSample sampleMantleAt(const SphereMantle& m, geometry::Vec3 unitDir, const MantleInterpolation& sample,
                             const MantleSampleCache& cache) {
-    const Vec3 u = normalized(unitDir);
+    const geometry::Vec3 u = normalized(unitDir);
     const SpectralBasis& b = m.spectralBasis();
     const auto [na, nb, nc, nd] = sample.nodes;
     const double x = sample.longitude, y = sample.latitude;
-    Vec3 vel3 = (cache.velEcef[size_t(na)] * (1.0 - x) + cache.velEcef[size_t(nb)] * x) * (1.0 - y)
+    geometry::Vec3 vel3 = (cache.velEcef[size_t(na)] * (1.0 - x) + cache.velEcef[size_t(nb)] * x) * (1.0 - y)
               + (cache.velEcef[size_t(nc)] * (1.0 - x) + cache.velEcef[size_t(nd)] * x) * y;
     double temp = interpolateMantle(sample, m.temp);
     double div = interpolateMantle(sample, m.divergence);
@@ -252,16 +252,16 @@ MantleSample sampleMantleAt(const SphereMantle& m, Vec3 unitDir, const MantleInt
     return {temp, vel3 - u * dot(vel3, u), div};
 }
 
-MantleSample sampleMantleAt(const SphereMantle& m, Vec3 unitDir, const MantleInterpolation& sample) {
-    const Vec3 u = normalized(unitDir);
+MantleSample sampleMantleAt(const SphereMantle& m, geometry::Vec3 unitDir, const MantleInterpolation& sample) {
+    const geometry::Vec3 u = normalized(unitDir);
     const SpectralBasis& b = m.spectralBasis();
     const auto [na, nb, nc, nd] = sample.nodes;
     const double x = sample.longitude, y = sample.latitude;
-    const Vec3 va = nodeVelocityEcef(b, m.velEast, m.velNorth, na);
-    const Vec3 vb = nodeVelocityEcef(b, m.velEast, m.velNorth, nb);
-    const Vec3 vc = nodeVelocityEcef(b, m.velEast, m.velNorth, nc);
-    const Vec3 vd = nodeVelocityEcef(b, m.velEast, m.velNorth, nd);
-    Vec3 vel3 = (va * (1.0 - x) + vb * x) * (1.0 - y) + (vc * (1.0 - x) + vd * x) * y;
+    const geometry::Vec3 va = nodeVelocityEcef(b, m.velEast, m.velNorth, na);
+    const geometry::Vec3 vb = nodeVelocityEcef(b, m.velEast, m.velNorth, nb);
+    const geometry::Vec3 vc = nodeVelocityEcef(b, m.velEast, m.velNorth, nc);
+    const geometry::Vec3 vd = nodeVelocityEcef(b, m.velEast, m.velNorth, nd);
+    geometry::Vec3 vel3 = (va * (1.0 - x) + vb * x) * (1.0 - y) + (vc * (1.0 - x) + vd * x) * y;
     double temp = interpolateMantle(sample, m.temp);
     double div = interpolateMantle(sample, m.divergence);
 
@@ -272,7 +272,7 @@ MantleSample sampleMantleAt(const SphereMantle& m, Vec3 unitDir, const MantleInt
         const double poleWeight = cosRing > 0.0 ? std::clamp(1.0 - cosU / cosRing, 0.0, 1.0) : 1.0;
         if (poleWeight > 0.0) {
             double ringTemp = 0.0, ringDiv = 0.0;
-            Vec3 ringVel{};
+            geometry::Vec3 ringVel{};
             const int base = ring * b.nLon;
             for (int i = 0; i < b.nLon; ++i) {
                 const int idx = base + i;
@@ -289,7 +289,7 @@ MantleSample sampleMantleAt(const SphereMantle& m, Vec3 unitDir, const MantleInt
     return {temp, vel3 - u * dot(vel3, u), div};
 }
 
-MantleSample sampleMantleAt(const SphereMantle& m, Vec3 unitDir) {
+MantleSample sampleMantleAt(const SphereMantle& m, geometry::Vec3 unitDir) {
     return sampleMantleAt(m, unitDir, mantleInterpolation(m.spectralBasis(), unitDir));
 }
 

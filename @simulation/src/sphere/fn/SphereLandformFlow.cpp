@@ -24,7 +24,7 @@ double exposedRock(double cover) {
     static const auto exposure = [] {
         std::array<double, Samples + 1> value{};
         for (int i = 0; i <= Samples; ++i)
-            value[i] = exact::exp(-double(i) / SamplesPerShieldingDepth);
+            value[i] = core::exact::exp(-double(i) / SamplesPerShieldingDepth);
         return value;
     }();
     const double index = cover * (SamplesPerShieldingDepth / FluvialCoverShieldingM);
@@ -54,7 +54,7 @@ struct FlowGraph {
 };
 
 template<class Fn>
-void forLandformVertices(Workers* workers, int count, const Fn& fn) {
+void forLandformVertices(core::Workers* workers, int count, const Fn& fn) {
     if (workers && count >= 4096) workers->parallelFor(count, fn, 1024);
     else fn(0, count);
 }
@@ -214,7 +214,7 @@ void runPriorityFlood(FlowGraph& graph, const SphereDetailGrid& grid, std::span<
 }
 
 void routeLandformInto(FlowGraph& graph, const SphereDetailGrid& grid, std::span<const LandformColumn> column,
-                       std::span<const LandformLayers> relief, Workers* workers) {
+                       std::span<const LandformLayers> relief, core::Workers* workers) {
     const int n = int(column.size());
     auto& discharge = graph.discharge;
     auto& z = graph.elevation;
@@ -356,7 +356,7 @@ FlowGraph& sharedFlowGraph() {
 std::vector<LandformFlow> routeLandformRunoff(const SphereDetailGrid& grid,
                                             std::span<const LandformColumn> column,
                                             std::span<const LandformLayers> advected,
-                                            Workers* workers,
+                                            core::Workers* workers,
                                             LandformDrainage* drainageOut) {
     auto& tlsGraph = sharedFlowGraph();
     routeLandformInto(tlsGraph, grid, column, advected, workers);
@@ -387,7 +387,7 @@ std::vector<LandformFlow> routeLandformRunoff(const SphereDetailGrid& grid,
 }
 
 LandformDrainage routeLandformChannels(const SphereDetailGrid& grid, std::span<const LandformColumn> column,
-                                      std::span<const LandformLayers> relief, Workers* workers) {
+                                      std::span<const LandformLayers> relief, core::Workers* workers) {
     auto& tlsGraph = sharedFlowGraph();
     routeLandformInto(tlsGraph, grid, column, relief, workers);
     return collectDrainage(grid, column, tlsGraph);

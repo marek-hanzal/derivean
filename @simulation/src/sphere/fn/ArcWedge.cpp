@@ -19,7 +19,7 @@ struct CornerShape {
 };
 
 CornerShape computeCornerShape(double dip, double arcPathM) {
-    const double sinDip = exact::sin(dip), cosDip = exact::cos(dip);
+    const double sinDip = core::exact::sin(dip), cosDip = core::exact::cos(dip);
     const double tanDip = sinDip / cosDip;
     // McKenzie (1969) and England & Wilkins (2004), Eq. 4,
     // credits/planet.md. For ψ = U r f(θ), the fixed roof has f=f'=0,
@@ -28,7 +28,7 @@ CornerShape computeCornerShape(double dip, double arcPathM) {
     const double ratio = cosDip / sinDip - 1.0 / dip;
     const double scale = 1.0 / (dip * sinDip + ratio * (sinDip + dip * cosDip));
     const auto incoming = [&](double theta) {
-        const double tangent = exact::sin(theta) / exact::cos(theta);
+        const double tangent = core::exact::sin(theta) / core::exact::cos(theta);
         return -scale * ((tangent - theta) + ratio * theta * tangent) / tanDip;
     };
     // Across the vertical section x = aperture / tan(dip), the largest
@@ -45,15 +45,15 @@ CornerShape computeCornerShape(double dip, double arcPathM) {
     // slab from the trench (arcPathM = H_arc / sin(dip), Syracuse & Abers 2006), the
     // advection-diffusion distance r in Eq. A47 is the full trench-to-arc path length.
     const double core = (2.0 / 3.0) * dip;
-    const double coreCos = exact::cos(core);
-    constexpr double Diffusivity = SilicateConductivity / (MantleDensity * SilicateHeatCapacity);
-    return CornerShape{incoming(std::midpoint(low, high)), exact::sin(core) / (tanDip * coreCos),
-                       400.0 * Diffusivity * JulianYear / (dip * dip * arcPathM)};
+    const double coreCos = core::exact::cos(core);
+    constexpr double Diffusivity = SilicateConductivity / (mantle::MantleDensity * SilicateHeatCapacity);
+    return CornerShape{incoming(std::midpoint(low, high)), core::exact::sin(core) / (tanDip * coreCos),
+                       400.0 * Diffusivity * astronomy::JulianYear / (dip * dip * arcPathM)};
 }
 
 const CornerShape& defaultCornerShape() {
     static const CornerShape shape = computeCornerShape(
-        2.0 * exact::atan2(ArcDepthM, SlabArcOffsetM), SlabArcPathM);
+        2.0 * core::exact::atan2(ArcDepthM, SlabArcOffsetM), SlabArcPathM);
     return shape;
 }
 
@@ -73,7 +73,7 @@ ArcCornerFlow arcCornerFlow(double apertureM, double sweptAreaM2, double activeL
     // depends on advection vs. diffusion along the trench-to-arc slab length (ratio = v_c / v).
     const double ratio = shape.criticalSpeedMPerYr / speedMPerYear;
     // Above the critical slab speed the wedge core reaches the incoming adiabat.
-    const double thermalShare = ratio > 1.0 ? exact::exp(0.5 * (1.0 - exact::cbrt(ratio))) : 1.0;
+    const double thermalShare = ratio > 1.0 ? core::exact::exp(0.5 * (1.0 - core::exact::cbrt(ratio))) : 1.0;
     return {shape.volumePerAperture * apertureM * sweptAreaM2, shape.coreDepthShare * apertureM, thermalShare};
 }
 

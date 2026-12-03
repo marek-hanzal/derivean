@@ -3,7 +3,7 @@
 #include <algorithm>
 #include <cmath>
 
-namespace derivean::sim {
+namespace derivean::geometry {
 
 // The one 3-vector of the simulation. In geometry it is the planet-centred Earth-fixed frame (ECEF):
 // metres for positions, unit length for directions; Z points to the north pole, X to latitude 0
@@ -24,4 +24,4 @@ inline double length(Vec3 a) { return std::sqrt(dot(a, a)); }
 // A zero vector stays zero instead of turning into NaN; anything longer than 1e-15 comes out unit.
 inline Vec3 normalized(Vec3 a) { return a * (1.0 / std::sqrt(std::max(1e-30, dot(a, a)))); }
 
-} // namespace derivean::sim
+} // namespace derivean::geometry

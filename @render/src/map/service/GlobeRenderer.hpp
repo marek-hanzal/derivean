@@ -57,10 +57,10 @@ public:
     [[nodiscard]] static glm::vec2 flatMapScale(float aspect, const GlobeView& view);
 
     // Raycasts normalized screen coordinates [0..1] onto the unit ECEF planet sphere (works in both 3D globe & flat map modes).
-    [[nodiscard]] static std::optional<derivean::sim::Vec3> raycast(float normX, float normY, float aspect, const GlobeView& view);
+    [[nodiscard]] static std::optional<derivean::geometry::Vec3> raycast(float normX, float normY, float aspect, const GlobeView& view);
 
     // Projects a unit ECEF point on the planet onto normalized screen coordinates [0..1] (culls far hemisphere on 3D globe).
-    [[nodiscard]] static GlobeScreenPin project(const derivean::sim::Vec3& unitEcef, float aspect, const GlobeView& view);
+    [[nodiscard]] static GlobeScreenPin project(const derivean::geometry::Vec3& unitEcef, float aspect, const GlobeView& view);
 
     void draw(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* swapchain, const GpuContext& gpu,
               SDL_GPUTexture* sharedMilkyWay, const derivean::Frame* frame,

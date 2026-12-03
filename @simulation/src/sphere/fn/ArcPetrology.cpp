@@ -14,7 +14,7 @@ namespace derivean::sim {
 
 double hydrousPeridotiteWaterSatWtPercent(double pressurePa) {
     const double pSatGPa = std::min(3.0, std::max(0.0, pressurePa) * 1e-9);
-    return 12.0 * exact::pow(pSatGPa, 0.60) + pSatGPa;
+    return 12.0 * core::exact::pow(pSatGPa, 0.60) + pSatGPa;
 }
 
 double hydrousPeridotiteSolidusShiftK(double meltWaterWtPercent) {
@@ -59,7 +59,7 @@ PeridotiteMeltingCurve dryPeridotiteCurve(double pressurePa) {
         liquidus = std::max(lherzolite + 80.0, liqJoin + liqSlope * dp / (1.0 + 0.04 * dp));
     }
     const double cpxOutFraction = ModalCpx / (0.50 + 0.08 * p);
-    const double cpxOut = solidus + (lherzolite - solidus) * exact::cbrt(cpxOutFraction * cpxOutFraction);
+    const double cpxOut = solidus + (lherzolite - solidus) * core::exact::cbrt(cpxOutFraction * cpxOutFraction);
     return {solidus, lherzolite - solidus, cpxOut, liquidus, cpxOutFraction};
 }
 
@@ -81,7 +81,7 @@ HydrousMantleMelt hydrousMantleMelting(double pressurePa, double kelvin, double 
 
     // Cache the common constant wedge pressure curve and water saturation to
     // avoid recomputing cbrt and pow on every arc cell.
-    constexpr double DefaultWedgePressurePa = MantleDensity * Gravity * ArcSourceDepthM;
+    constexpr double DefaultWedgePressurePa = mantle::MantleDensity * physics::Gravity * ArcSourceDepthM;
     static const PeridotiteMeltingCurve defaultCurve = dryPeridotiteCurve(DefaultWedgePressurePa);
     static const double defaultSaturation = hydrousPeridotiteWaterSatWtPercent(DefaultWedgePressurePa);
 
@@ -110,7 +110,7 @@ HydrousMantleMelt hydrousMantleMelting(double pressurePa, double kelvin, double 
     if (lo == hi) return {dry, hi};
     // Safeguarded Illinois-bisection on f(m) = predictedMelt(m) - m (strictly decreasing).
     const auto residual = [&](double melt) { return predictedMelt(melt) - melt; };
-    return {dry, illinoisRoot(lo, hi, residual(lo), residual(hi), residual, 24, 1.0e-8)};
+    return {dry, core::illinoisRoot(lo, hi, residual(lo), residual(hi), residual, 24, 1.0e-8)};
 }
 
 double hydrousMantleMeltEnhancement(double pressurePa, double kelvin, double bulkWaterMassFraction,

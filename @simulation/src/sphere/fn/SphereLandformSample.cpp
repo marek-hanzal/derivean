@@ -32,7 +32,7 @@ LandformLayers sampleSphereLandformLayers(const SphereLandform& landform, const 
 }
 
 LandformSample sampleSphereLandform(const SphereLandform& landform, const TriangleSample& coarse,
-                                   Vec3 direction, double footprintM, int32_t coarseFace) {
+                                   geometry::Vec3 direction, double footprintM, int32_t coarseFace) {
     const auto& grid = *landform.grid;
     LandformSample sample;
     if (landform.channels)
@@ -51,18 +51,18 @@ LandformSample sampleSphereLandform(const SphereLandform& landform, const Triang
     const std::array normals{cross(grid.centre[b], grid.centre[c]),
                              cross(grid.centre[c], grid.centre[a]),
                              cross(grid.centre[a], grid.centre[b])};
-    const Vec3 normalSum = normals[0] + normals[1] + normals[2];
+    const geometry::Vec3 normalSum = normals[0] + normals[1] + normals[2];
     double height = 0.0;
     for (size_t layer = 0; layer < broad.size(); ++layer) {
         height += broad[layer];
         sample.layers[layer] += float(broad[layer] * resolved);
     }
-    Vec3 broadGradient;
+    geometry::Vec3 broadGradient;
     for (size_t k = 0; k < fine.v.size(); ++k) {
         const auto& h = landform.relief[fine.v[k]];
         broadGradient = broadGradient + normals[k] * (double(h[0]) + h[1] + h[2] + h[3] - height);
     }
-    sample.gradient = sample.gradient + broadGradient * (resolved / (PlanetRadius * dot(direction, normalSum)));
+    sample.gradient = sample.gradient + broadGradient * (resolved / (geometry::PlanetRadius * dot(direction, normalSum)));
     return sample;
 }
 

@@ -4,7 +4,7 @@
 
 #include <cmath>
 
-namespace derivean::sim {
+namespace derivean::petrology {
 namespace {
 
 constexpr double Pi = 3.14159265358979323846;
@@ -22,8 +22,8 @@ FallLaw fallLaw(const Fall& fall) {
     return law;
 }
 
-double fallThickness(const Fall& fall, const FallLaw& law, Vec2 at) {
-    const Vec2 offset = at - fall.vent;
+double fallThickness(const Fall& fall, const FallLaw& law, core::Vec2 at) {
+    const core::Vec2 offset = at - fall.vent;
     const double distance = length(offset);
     // An ellipse of equal thickness has the vent at one focus; without wind it is a circle.
     const double blanket = law.peak * std::exp(-(distance - dot(fall.stretch, offset)) / fall.length);
@@ -32,9 +32,9 @@ double fallThickness(const Fall& fall, const FallLaw& law, Vec2 at) {
     return fall.volume * blanket * (1.0 - std::exp(-distance / fall.hole)) * fall.length * fall.length / law.whole;
 }
 
-double fallThickness(const Fall& fall, Vec2 at) { return fallThickness(fall, fallLaw(fall), at); }
+double fallThickness(const Fall& fall, core::Vec2 at) { return fallThickness(fall, fallLaw(fall), at); }
 
-Fall coneFall(Vec2 vent, double volume) {
+Fall coneFall(core::Vec2 vent, double volume) {
     Fall fall;
     fall.vent = vent;
     fall.volume = volume;
@@ -43,4 +43,4 @@ Fall coneFall(Vec2 vent, double volume) {
     return fall;
 }
 
-} // namespace derivean::sim
+} // namespace derivean::petrology

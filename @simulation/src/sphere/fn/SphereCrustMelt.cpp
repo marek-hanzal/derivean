@@ -23,7 +23,7 @@ double fastErfc(double x) {
     constexpr double Scale = Steps / 6.0;
     static const auto table = [] {
         std::array<double, Steps + 1> t{};
-        for (int i = 0; i <= Steps; ++i) t[size_t(i)] = exact::erfc(double(i) * (6.0 / Steps));
+        for (int i = 0; i <= Steps; ++i) t[size_t(i)] = core::exact::erfc(double(i) * (6.0 / Steps));
         return t;
     }();
     const double pos = x * Scale;
@@ -45,7 +45,7 @@ CrustMeltTransfer meltHydratedCrust(SpherePlanet& planet, size_t i, const Magmat
     if (altered.buriedWater <= 0.0 || reach <= 0.0) return {};
 
     const double contactPressure = contact.surfacePressurePa
-        + Gravity * (contact.overburdenKgM2 + BasaltDensity * (contact.depthM - contact.topM));
+        + physics::Gravity * (contact.overburdenKgM2 + BasaltDensity * (contact.depthM - contact.topM));
     if (contactPressure < 0.72e9) return {};
 
     // Start from the lithosphere's conductive profile. Resolve the contact
@@ -62,7 +62,7 @@ CrustMeltTransfer meltHydratedCrust(SpherePlanet& planet, size_t i, const Magmat
         surfaceK, 2200.0);
     // Treat the coarse host as a mix of hydrated and dry basalt parcels.
     // Only the rock supplied by the bound-water inventory enters the reaction.
-    const double waterPerM3 = BasaltDensity * HydratedBasaltWaterFraction / LiquidEquivalentDensity;
+    const double waterPerM3 = BasaltDensity * HydratedBasaltWaterFraction / physics::LiquidEquivalentDensity;
     const double buriedHost = std::max(0.0, basalt - CrustHydrationDepthM * area);
     if (buriedHost <= 0.0) return {};
     const double hydrated = std::min(1.0, altered.buriedWater / (waterPerM3 * buriedHost));
@@ -82,7 +82,7 @@ CrustMeltTransfer meltHydratedCrust(SpherePlanet& planet, size_t i, const Magmat
         const double distance = slice * sliceDepth + 0.5 * depthBelowCirculation;
         const double hostK = std::lerp(surfaceK, rootKelvin, std::clamp((contact.depthM - distance) / depth, 0.0, 1.0));
         if (intrusionKelvin <= hostK) continue;
-        const double slicePressure = contactPressure - Gravity * BasaltDensity * distance;
+        const double slicePressure = contactPressure - physics::Gravity * BasaltDensity * distance;
         if (slicePressure < 0.72e9) continue;
         // Two semi-infinite half-spaces in thermal contact equilibrate at the midpoint
         // temperature T_host + 0.5*(T_intrusion - T_host)*erfc(x / 2*sqrt(kappa*t))

@@ -5,7 +5,7 @@
 namespace derivean {
 
 struct Footing {
-    sim::Vec3 tsunamiVelocity; // local ENU, m/s
+    geometry::Vec3 tsunamiVelocity; // local ENU, m/s
     std::optional<double> ground;
     std::optional<double> water;
     bool overOcean{};
@@ -28,7 +28,7 @@ PlayerMove playerMove(const Game& game, const Command& command, double scale, co
 bool awaitsGround(const Game& game);
 void resolveOverlap(Game& game);
 SphereStart findSphereStart(const sim::SphereWorld& sphere, const std::optional<std::array<double, 2>>& wish,
-                            double floorMeters = WorldFloor, sim::Workers* workers = nullptr,
-                            const std::optional<sim::Vec3>& landingSphere = std::nullopt);
+                            double floorMeters = WorldFloor, core::Workers* workers = nullptr,
+                            const std::optional<geometry::Vec3>& landingSphere = std::nullopt);
 
 } // namespace derivean

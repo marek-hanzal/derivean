@@ -7,13 +7,13 @@
 #include <cstdint>
 #include <vector>
 
-namespace derivean::sim {
+namespace derivean::astronomy {
 
 // Decorative Solar System planet (Mercury through Neptune) at one instant.
 // Directions are geocentric unit vectors in Earth's ECEF frame.
 struct PlanetBody {
     uint8_t id{};              // 0=Mercury, 1=Venus, 2=Mars, 3=Jupiter, 4=Saturn, 5=Uranus, 6=Neptune
-    Vec3 dir;                  // unit vector from Earth toward planet (ECEF)
+    geometry::Vec3 dir;                  // unit vector from Earth toward planet (ECEF)
     double distanceAu{};       // geocentric distance (AU)
     double magnitude{};        // apparent visual magnitude V (Mallama & Hilton 2018)
     double bv{};               // Johnson B-V colour index
@@ -22,9 +22,9 @@ struct PlanetBody {
 // Decorative comet (known periodic or statistical long-period) at one instant.
 struct CometBody {
     uint8_t id{};              // 0..3 periodic, >= 100 statistical long-period
-    Vec3 dir;                  // unit vector from Earth toward coma (ECEF)
-    Vec3 ionTailDir;           // unit vector along straight anti-solar ion tail (ECEF)
-    Vec3 dustTailDir;          // unit vector along curved dust tail lagging orbit (ECEF)
+    geometry::Vec3 dir;                  // unit vector from Earth toward coma (ECEF)
+    geometry::Vec3 ionTailDir;           // unit vector along straight anti-solar ion tail (ECEF)
+    geometry::Vec3 dustTailDir;          // unit vector along curved dust tail lagging orbit (ECEF)
     double magnitude{};        // apparent total visual magnitude
     double tailRad{};          // apparent angular tail scale (rad)
 };
@@ -32,7 +32,7 @@ struct CometBody {
 // Active annual meteor shower from the IMO calendar at Earth's current solar longitude.
 struct MeteorShowerState {
     uint8_t id{};              // index into IMO shower table
-    Vec3 radiantDir;           // unit vector toward radiant (ECEF)
+    geometry::Vec3 radiantDir;           // unit vector toward radiant (ECEF)
     double zhr{};              // current zenithal hourly rate (meteors/hr at zenith, lm=6.5)
     double speedKmS{};         // atmospheric entry speed (km/s)
     double popIndex{};         // IMO magnitude population index r
@@ -42,11 +42,11 @@ struct MeteorShowerState {
 struct NightSkyState {
     // J2000 equatorial axes (+X vernal equinox, +Y RA=6h, +Z north celestial pole) expressed in ECEF.
     // Includes both S2 sidereal rotation and axial precession so the pole star drifts over deep time.
-    Vec3 j2000X, j2000Y, j2000Z;
+    geometry::Vec3 j2000X, j2000Y, j2000Z;
     // Direction of Earth's orbital motion (antapex/apex) in ECEF: sporadic meteors peak near apex after midnight.
-    Vec3 earthApex;
+    geometry::Vec3 earthApex;
     // Moon physical lighting & eclipse state (from S2 Sky).
-    Vec3 moonSunward;          // unit direction from Moon toward Sun (ECEF)
+    geometry::Vec3 moonSunward;          // unit direction from Moon toward Sun (ECEF)
     double moonIllumination{}; // [0, 1] illuminated disc fraction
     double moonAngularRadius{};// rad
     double lunarEclipsePenumbra{};
@@ -60,4 +60,4 @@ struct NightSkyState {
     AuroraState aurora;
 };
 
-} // namespace derivean::sim
+} // namespace derivean::astronomy

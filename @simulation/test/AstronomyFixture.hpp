@@ -25,25 +25,25 @@ inline void expect(bool passed, const char* message, double value = 0) {
     std::exit(1);
 }
 
-inline Vec3 upAt(double latitude, double longitude) {
+inline geometry::Vec3 upAt(double latitude, double longitude) {
     return {std::cos(latitude * Degree) * std::cos(longitude * Degree), std::cos(latitude * Degree) * std::sin(longitude * Degree),
             std::sin(latitude * Degree)};
 }
 
-inline Vec3 observerAt(double latitude, double longitude) { return upAt(latitude, longitude) * PlanetRadius; }
+inline geometry::Vec3 observerAt(double latitude, double longitude) { return upAt(latitude, longitude) * geometry::PlanetRadius; }
 
 // Today's sky at a Julian date in TT.
-inline Instant at(double julianDate, double seconds = 0) { return {julianDate, seconds, PresentAge}; }
+inline astronomy::Instant at(double julianDate, double seconds = 0) { return {julianDate, seconds, astronomy::PresentAge}; }
 
-inline Sky skyOn(double julianDate, double seconds = 0) { return skyAt(at(julianDate, seconds)); }
+inline astronomy::Sky skyOn(double julianDate, double seconds = 0) { return astronomy::skyAt(at(julianDate, seconds)); }
 
 // Unit vector of a right ascension and declination in degrees.
-inline Vec3 equatorial(double rightAscension, double declination) {
+inline geometry::Vec3 equatorial(double rightAscension, double declination) {
     return {std::cos(declination * Degree) * std::cos(rightAscension * Degree), std::cos(declination * Degree) * std::sin(rightAscension * Degree),
             std::sin(declination * Degree)};
 }
 
-inline double degreesBetween(Vec3 a, Vec3 b) { return std::atan2(length(cross(a, b)), dot(a, b)) / Degree; }
+inline double degreesBetween(geometry::Vec3 a, geometry::Vec3 b) { return std::atan2(length(cross(a, b)), dot(a, b)) / Degree; }
 
 // Seconds after `from` where `f` crosses `level` upwards, by bisection inside [from, from + span].
 template <class F>

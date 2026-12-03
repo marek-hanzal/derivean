@@ -38,7 +38,7 @@ constexpr int16_t packMaterialSurface(Material material, uint8_t moisture3, uint
 
 // Selects thermal vs cold moisture+mixture packing for a 1/16 SurfaceCover layer.
 constexpr int16_t packCoverMaterialWord(SurfaceCover deposit) {
-    if (deposit.thermal > 0 || sim::voxelIsMolten(deposit.material)) {
+    if (deposit.thermal > 0 || material::voxelIsMolten(deposit.material)) {
         return packMaterialThermal(deposit.material, deposit.thermal);
     }
     const uint8_t m3 = uint8_t(deposit.moisture >> 5);

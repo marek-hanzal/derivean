@@ -5,16 +5,16 @@
 #include "astronomy/fn/Frame.hpp"
 #include "astronomy/fn/Orbit.hpp"
 
-namespace derivean::sim {
+namespace derivean::astronomy {
 
 Sky skyAt(const Instant& instant) {
     Sky sky;
     sky.deep = deepTimeAt(instant.age);
     const MeanElements elements = meanElementsAt(instant, sky.deep);
-    const Vec3 moon = moonFromEarth(elements, sky.deep);
+    const geometry::Vec3 moon = moonFromEarth(elements, sky.deep);
     // The Earth swings about the pair's barycentre by 1/82 of the Moon's distance (4 700 km),
     // which moves the Sun by up to 6".
-    const Vec3 sun = sunFromBarycentre(elements) + moon * (MoonGM / (EarthGM + MoonGM));
+    const geometry::Vec3 sun = sunFromBarycentre(elements) + moon * (MoonGM / (EarthGM + MoonGM));
 
     sky.precession = elements.precession;
     sky.rotation = rotationAt(instant, sky.deep);
@@ -26,4 +26,4 @@ Sky skyAt(const Instant& instant) {
     return sky;
 }
 
-} // namespace derivean::sim
+} // namespace derivean::astronomy

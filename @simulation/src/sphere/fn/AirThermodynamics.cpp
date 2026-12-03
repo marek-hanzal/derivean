@@ -11,7 +11,7 @@
 #include <limits>
 
 namespace derivean::sim {
-const double AirColumnGas::StandardDryColumnKgM2 = StandardColumnPressurePa / Gravity;
+const double AirColumnGas::StandardDryColumnKgM2 = StandardColumnPressurePa / physics::Gravity;
 
 namespace {
 
@@ -84,11 +84,11 @@ struct Saturation {
 SaturationSample iceSaturation(double kelvin) {
     constexpr std::array coefficients{-21.2144006, 27.3203819, -6.10598130};
     constexpr std::array exponents{0.00333333333, 1.20666667, 1.70333333};
-    double logPressure = exact::log(TriplePressurePa), slope = 0.0;
+    double logPressure = core::exact::log(TriplePressurePa), slope = 0.0;
     const double reduced = kelvin / TripleKelvin;
     for (size_t i = 0; i < coefficients.size(); ++i) {
         const double exponent = exponents[i] - 1.0;
-        const double term = coefficients[i] * exact::pow(reduced, exponent);
+        const double term = coefficients[i] * core::exact::pow(reduced, exponent);
         logPressure += term;
         slope += exponent * term;
     }
@@ -98,7 +98,7 @@ SaturationSample iceSaturation(double kelvin) {
 double logLiquidPressure(double kelvin) {
     const double pressure = kelvin < WaterCriticalKelvin
         ? waterPhaseAt(kelvin, WaterCriticalPressurePa).vaporPa : WaterCriticalPressurePa;
-    return exact::log(pressure);
+    return core::exact::log(pressure);
 }
 
 SaturationSample liquidSaturation(double kelvin) {
@@ -136,7 +136,7 @@ Saturation saturationAt(const std::array<SaturationSample, Size>& values,
     const double logPressure = a.logPressure + (share / samplesPerKelvin) *
         (a.logPressurePerKelvin + share * (quadratic + share * cubic));
     const double slope = a.logPressurePerKelvin + share * (2.0 * quadratic + 3.0 * share * cubic);
-    return {exact::exp(logPressure), kelvin * slope,
+    return {core::exact::exp(logPressure), kelvin * slope,
             std::fma(share, b.latentJkg - a.latentJkg, a.latentJkg)};
 }
 
@@ -200,7 +200,7 @@ double waterSaturationLogSlope(double kelvin) {
 AirColumnGas airColumnGas(DryGasColumn dry) {
     const auto pressure = gasPressures(dry, 0.0);
     AirColumnGas gas{
-        pressure.totalPa / Gravity,
+        pressure.totalPa / physics::Gravity,
         SteamR / pressure.waterWeightToPartial,
         dry.carbonWeightPa / pressure.totalPa,
         dry.oxygenWeightPa / pressure.totalPa,
@@ -258,7 +258,7 @@ AirPointThermodynamics airPointThermodynamicsAt(const AirColumnGas& gas, const A
     const double gasConstant = std::fma(q, SteamR - gas.dryGasConstantJkgK, gas.dryGasConstantJkgK);
     const double vaporPressure = pressurePa * (q * SteamR / gasConstant);
     const double heatCapacity = std::fma(q, basis.vaporCpJkgK - basis.dryCpJkgK, basis.dryCpJkgK);
-    const double dryLapse = Gravity / heatCapacity;
+    const double dryLapse = physics::Gravity / heatCapacity;
 
     double saturatedLapse = dryLapse;
     if (basis.saturationPressurePa < pressurePa) {
@@ -274,7 +274,7 @@ AirPointThermodynamics airPointThermodynamicsAt(const AirColumnGas& gas, const A
         const double latentSlope = basis.saturationLatentJkg * qs / kelvin;
         const double logPressureSlope = (rs * dryMoles + latentSlope) /
                                        (cps * dryMoles + latentSlope * basis.saturationLogTemperatureSlope);
-        saturatedLapse = Gravity * logPressureSlope / rs;
+        saturatedLapse = physics::Gravity * logPressureSlope / rs;
     }
     return {pressurePa / (gasConstant * kelvin), gasConstant, heatCapacity, vaporPressure,
             airVaporAtPartialPressureKgM2(gas, pressurePa, basis.saturationPressurePa),
@@ -290,7 +290,7 @@ AirPointThermodynamics airPointThermodynamics(const AirColumnGas& gas, double pr
 double diluteSurfaceVapourFromSlope(const AirColumnGas& gas, double logTemperatureSlope,
                                     double lapse, double activeVapourKgM2) {
     if (activeVapourKgM2 <= 0.0 || lapse <= 0.0 || logTemperatureSlope <= 0.0) return activeVapourKgM2;
-    const double heightRatio = gas.dryGasConstantJkgK * lapse * (logTemperatureSlope - 1.0) / Gravity;
+    const double heightRatio = gas.dryGasConstantJkgK * lapse * (logTemperatureSlope - 1.0) / physics::Gravity;
     return activeVapourKgM2 * std::max(1.0, heightRatio);
 }
 
@@ -311,15 +311,15 @@ double airPressureAtHeight(double groundPressurePa, double groundKelvin, double 
         const double floorKelvin = std::min(groundKelvin, tropopauseKelvin);
         const double transitionM = (groundKelvin - floorKelvin) / lapseKelvinPerM;
         lapseHeightM = std::min(heightM, transitionM);
-        isothermalLogPressure = -Gravity * (heightM - lapseHeightM) / (gasConstantJkgK * floorKelvin);
+        isothermalLogPressure = -physics::Gravity * (heightM - lapseHeightM) / (gasConstantJkgK * floorKelvin);
     }
 
     const double delta = -lapseKelvinPerM * lapseHeightM / groundKelvin;
     if (delta <= -1.0) return 0.0;
     // Integrate dp/p = -g dz/(R T). The log1p ratio has an isothermal
     // limit of one and avoids cancellation for very small lapse or height.
-    const double integral = delta == 0.0 ? lapseHeightM : lapseHeightM * (exact::log1p(delta) / delta);
-    return groundPressurePa * exact::exp(isothermalLogPressure - Gravity * integral / (gasConstantJkgK * groundKelvin));
+    const double integral = delta == 0.0 ? lapseHeightM : lapseHeightM * (core::exact::log1p(delta) / delta);
+    return groundPressurePa * core::exact::exp(isothermalLogPressure - physics::Gravity * integral / (gasConstantJkgK * groundKelvin));
 }
 
 double airTemperatureAtHeight(double groundKelvin, double lapseKelvinPerM,

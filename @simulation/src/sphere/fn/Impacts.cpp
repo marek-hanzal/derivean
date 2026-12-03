@@ -29,8 +29,8 @@ namespace {
 
 constexpr double kTntJPerKt = 4.184e12;       // J per kiloton TNT
 constexpr double kDragCd = 2.0;               // hypersonic blunt-body drag coefficient
-constexpr double kSecondsPerYear = JulianYear;
-constexpr double kRockThermalDiff = SilicateThermalDiffusivity;
+constexpr double kSecondsPerYear = astronomy::JulianYear;
+constexpr double kRockThermalDiff = mantle::SilicateThermalDiffusivity;
 constexpr double kTargetStrengthPa = 5.0e7;   // 50 MPa competent rock Poncelet resistance
 
 double smooth01(double e0, double e1, double x) {
@@ -46,10 +46,10 @@ double dSmooth01(double e0, double e1, double x) {
     return 6.0 * t * (1.0 - t) / (e1 - e0);
 }
 
-Vec3 projectTangent(Vec3 v, Vec3 u) {
-    const Vec3 t = v - u * dot(v, u);
+geometry::Vec3 projectTangent(geometry::Vec3 v, geometry::Vec3 u) {
+    const geometry::Vec3 t = v - u * dot(v, u);
     const double l = length(t);
-    return l > 1e-12 ? (t * (1.0 / l)) : Vec3{};
+    return l > 1e-12 ? (t * (1.0 / l)) : geometry::Vec3{};
 }
 
 double impactorDensity(ImpactorKind kind) {
@@ -87,9 +87,9 @@ ImpactEnvironment sphereImpactEnvironment(const SpherePlanet& planet, size_t cel
     const double pH2o = std::max(0.0, pTotalBar - pCo2 - pO2 - pN2);
     const double pSum = std::max(1.0e-9, pN2 + pCo2 + pO2 + pH2o);
     const double molarMass = (pN2 * 0.028013 + pCo2 * 0.044010 + pO2 * 0.031999 + pH2o * 0.018015) / pSum;
-    const double scaleHeight = std::clamp((GasConstant * tempK) / (molarMass * Gravity), 1000.0, 60000.0);
+    const double scaleHeight = std::clamp((GasConstant * tempK) / (molarMass * physics::Gravity), 1000.0, 60000.0);
     const double pressure = planet.state.surfacePressurePa *
-        exact::exp((weatherDatum(planet) - height) / scaleHeight);
+        core::exact::exp((weatherDatum(planet) - height) / scaleHeight);
 
     // Sample exposed upper-crust rock density (top ~15 km excavation column: sediment / felsic / basalt).
     double rockDensity = 2700.0;
@@ -107,10 +107,10 @@ ImpactEnvironment sphereImpactEnvironment(const SpherePlanet& planet, size_t cel
             rockDensity = (useSed * SedimentDensity + useFel * FelsicDensity + useBas * BasaltDensity) / tot;
     }
     return {
-        .airDensityKgM3 = pressure / (Gravity * scaleHeight),
+        .airDensityKgM3 = pressure / (physics::Gravity * scaleHeight),
         .scaleHeightM = scaleHeight,
         .rockDensityKgM3 = rockDensity,
-        .gravityMs2 = Gravity,
+        .gravityMs2 = physics::Gravity,
         .waterDepthM = height - planet.elevation[cell],
     };
 }
@@ -130,8 +130,8 @@ CraterScaling computeImpactScaling(
     const double v0 = std::clamp(velocityKmS, 1.0, 75.0) * 1000.0;
     const double clampedAngle = std::clamp(angleDeg, 5.0, 90.0);
     const double thetaRad = clampedAngle * (std::numbers::pi / 180.0);
-    const double sinTheta = std::max(0.087, exact::sin(thetaRad));
-    const double cosTheta = std::max(0.0, exact::cos(thetaRad));
+    const double sinTheta = std::max(0.087, core::exact::sin(thetaRad));
+    const double cosTheta = std::max(0.0, core::exact::cos(thetaRad));
     const double rhoI = impactorDensity(kind);
     const double rhoT = std::max(500.0, environment.rockDensityKgM3);
     const double g = std::max(0.5, environment.gravityMs2);
@@ -142,7 +142,7 @@ CraterScaling computeImpactScaling(
     out.energyJoules = 0.5 * mass * v0 * v0;
     out.tntKilotons = out.energyJoules / kTntJPerKt;
     // Collins et al. (2005) eq. 32 thermal fireball radius & luminous efficiency (eta ~ 3e-3).
-    out.fireballRadiusM = 0.002 * exact::cbrt(out.energyJoules);
+    out.fireballRadiusM = 0.002 * core::exact::cbrt(out.energyJoules);
     out.peakThermalJ = 3.0e-3 * out.energyJoules;
 
     // 1. Atmospheric entry, aerodynamic ram-pressure breakup & pancake airburst (Chyba et al. 1993; Collins et al. 2005).
@@ -153,17 +153,17 @@ CraterScaling computeImpactScaling(
         const double yi = impactorStrengthPa(kind);
         // Atmospheric deceleration prior to breakup (exponential slab column).
         const double dragParam = (0.75 * kDragCd * rho0 * scaleHeight) / (rhoI * L * sinTheta);
-        const double vGroundIntact = v0 * exact::exp(-std::min(12.0, dragParam));
+        const double vGroundIntact = v0 * core::exact::exp(-std::min(12.0, dragParam));
 
         // Breakup altitude z* where ram pressure rho_air(z*) * v^2 = Y_i (Collins et al. 2005 eq. 10).
         const double pGroundRam = rho0 * v0 * v0;
         if (pGroundRam > yi) {
-            const double zStar = scaleHeight * exact::log(pGroundRam / yi);
-            const double rhoStar = rho0 * exact::exp(-zStar / scaleHeight);
+            const double zStar = scaleHeight * core::exact::log(pGroundRam / yi);
+            const double rhoStar = rho0 * core::exact::exp(-zStar / scaleHeight);
             // Pancake dispersion scale height l_disp (Chyba et al. 1993; Collins et al. 2005 eq. 12).
             const double dispScale = L * sinTheta * std::sqrt(rhoI / std::max(1e-6, kDragCd * rhoStar));
             const double fpRatio = 7.0; // pancake factor ~7 before catastrophic energy deposition
-            const double burstDrop = 2.0 * scaleHeight * exact::log1p(
+            const double burstDrop = 2.0 * scaleHeight * core::exact::log1p(
                 dispScale / (2.0 * scaleHeight) * std::sqrt(fpRatio * fpRatio - 1.0));
             const double zBurst = zStar - burstDrop;
             if (zBurst > 0.0) {
@@ -176,14 +176,14 @@ CraterScaling computeImpactScaling(
             }
             // Survived breakup to reach ground: Collins et al. (2005) Eq. 17 pancake atmospheric
             // deceleration integrating L(z)^2 * rho(z) from breakup altitude z* to surface.
-            const double vStar = v0 * exact::exp(-std::min(12.0, (0.75 * kDragCd * rhoStar * scaleHeight) / (rhoI * L * sinTheta)));
+            const double vStar = v0 * core::exact::exp(-std::min(12.0, (0.75 * kDragCd * rhoStar * scaleHeight) / (rhoI * L * sinTheta)));
             const double halfArg = std::min(12.0, zStar / (2.0 * scaleHeight));
-            const double e = exact::expm1(halfArg);
+            const double e = core::exact::expm1(halfArg);
             const double gamma = (2.0 * scaleHeight) / std::max(1.0, dispScale);
-            const double pancakeIntegral = scaleHeight * (exact::expm1(2.0 * halfArg)
+            const double pancakeIntegral = scaleHeight * (core::exact::expm1(2.0 * halfArg)
                 + 2.0 * gamma * gamma * e * e * e * (1.0 / 3.0 + 0.25 * e));
             const double pancakeDrag = (0.75 * kDragCd * rhoStar * pancakeIntegral) / (rhoI * L * sinTheta);
-            vSurf = std::min(vGroundIntact, vStar * exact::exp(-std::min(12.0, pancakeDrag)));
+            vSurf = std::min(vGroundIntact, vStar * core::exact::exp(-std::min(12.0, pancakeDrag)));
         } else {
             vSurf = vGroundIntact;
         }
@@ -198,28 +198,28 @@ CraterScaling computeImpactScaling(
     out.surfaceVelocityMs = vSurf;
 
     // 2. Holsapple (1993) / Collins et al. (2005) gravity-regime transient cavity diameter (competent rock).
-    const double sizeFactor = exact::pow(L, 0.78) * exact::pow(g, -0.22) * exact::cbrt(sinTheta);
+    const double sizeFactor = core::exact::pow(L, 0.78) * core::exact::pow(g, -0.22) * core::exact::cbrt(sinTheta);
     double vRock = vSurf;
     if (environment.waterDepthM > 0.0) {
         // Rigid-projectile drag in water, Wünnemann et al. (2010), eqs. 1–2.
         // Estimate the water cavity from the energy coupled into that layer
         // using the water-target scaling in Collins et al. (2005).
         constexpr double waterDrag = 0.877;
-        const double drag = (0.75 * waterDrag * LiquidEquivalentDensity * environment.waterDepthM)
+        const double drag = (0.75 * waterDrag * physics::LiquidEquivalentDensity * environment.waterDepthM)
                           / (rhoI * L * sinTheta);
-        const double waterFraction = -exact::expm1(-2.0 * drag);
-        vRock *= exact::exp(-drag);
+        const double waterFraction = -core::exact::expm1(-2.0 * drag);
+        vRock *= core::exact::exp(-drag);
         out.rockVelocityMs = vRock;
         out.waterEnergyJoules = 0.5 * mass * vSurf * vSurf * waterFraction;
         const double waterVelocity = vSurf * std::sqrt(waterFraction);
-        out.waterCavityM = 1.365 * sizeFactor * exact::cbrt(rhoI / LiquidEquivalentDensity)
-                         * exact::pow(waterVelocity, 0.44);
+        out.waterCavityM = 1.365 * sizeFactor * core::exact::cbrt(rhoI / physics::LiquidEquivalentDensity)
+                         * core::exact::pow(waterVelocity, 0.44);
         // Separate penetration from shock transfer through the water. A
         // projectile below the basement strength cannot open a cavity here.
         if (rhoI * vRock * vRock < kTargetStrengthPa) return out;
     }
     out.rockVelocityMs = vRock;
-    const double dtc = 1.161 * sizeFactor * exact::cbrt(rhoI / rhoT) * exact::pow(vRock, 0.44);
+    const double dtc = 1.161 * sizeFactor * core::exact::cbrt(rhoI / rhoT) * core::exact::pow(vRock, 0.44);
     out.transientDiameterM = dtc;
 
     // 3. Oblique ellipticity (Schultz & Gault 1990; Elbeshausen et al. 2013): circular for theta >= 15 deg,
@@ -232,7 +232,7 @@ CraterScaling computeImpactScaling(
     const double area = 0.25 * std::numbers::pi * L * L;
     constexpr double kRockCd = 1.0;
     const double ponceletPath = (mass / std::max(1.0, kRockCd * rhoT * area))
-                              * exact::log1p((kRockCd * rhoT * vRock * vRock) / (2.0 * kTargetStrengthPa));
+                              * core::exact::log1p((kRockCd * rhoT * vRock * vRock) / (2.0 * kTargetStrengthPa));
     const double hydroDepth = L * std::sqrt(rhoI / rhoT);
     const double hyperBlend = smooth01(2500.0, 7500.0, vRock);
     const double pathM = ponceletPath * (1.0 - hyperBlend) + hydroDepth * hyperBlend;
@@ -259,11 +259,11 @@ CraterScaling computeImpactScaling(
         out.centralPeakM = 0.0;
         out.peakRingM = 0.0;
     } else {
-        out.finalDiameterM = 1.17 * exact::pow(dtc, 1.13) * exact::pow(dc, -0.13);
+        out.finalDiameterM = 1.17 * core::exact::pow(dtc, 1.13) * core::exact::pow(dc, -0.13);
         const double dKm = out.finalDiameterM * 0.001;
         // Complex crater depth d_fr (km) = 0.40 * D_km^0.30 (Melosh 1989 / Grieve & Pesonen 1992).
-        out.depthM = std::min(out.finalDiameterM * 0.16, 400.0 * exact::pow(std::max(dKm, 0.1), 0.30));
-        out.rimHeightM = std::clamp(0.022 * out.finalDiameterM * exact::pow(std::max(1.0, dKm / 3.2), -0.35), 40.0, 2600.0);
+        out.depthM = std::min(out.finalDiameterM * 0.16, 400.0 * core::exact::pow(std::max(dKm, 0.1), 0.30));
+        out.rimHeightM = std::clamp(0.022 * out.finalDiameterM * core::exact::pow(std::max(1.0, dKm / 3.2), -0.35), 40.0, 2600.0);
         if (out.finalDiameterM < 25000.0) {
             out.centralPeakM = std::clamp(out.depthM * 0.34 * smooth01(dc, dc * 2.5, out.finalDiameterM), 0.0, out.depthM * 0.45);
         } else {
@@ -278,7 +278,7 @@ CraterScaling computeImpactScaling(
     // Housen et al. (1983) / Melosh (1989) continuous ejecta blanket reach (~3.1 * aSemi),
     // bounded physically by the planetary antipode pi * R_p so lo <= hi always holds even
     // for giant Late Veneer basin-forming impacts (R >= 1,400 km).
-    constexpr double MaxSphericalReachM = std::numbers::pi * PlanetRadius;
+    constexpr double MaxSphericalReachM = std::numbers::pi * geometry::PlanetRadius;
     const double minReachM = std::min(aSemi + 500.0, MaxSphericalReachM);
     out.ejectaRadiusM = std::clamp(aSemi * 3.1, minReachM, MaxSphericalReachM);
     // Impact melt sheet thickness proxy (Grieve & Cintala 1992): scales super-linearly with diameter above ~5 km.
@@ -322,16 +322,16 @@ bool applyCratersToPlanet(SpherePlanet& planet) {
         const double ell = std::clamp(c.ellipticity, 1.0, 2.4);
         const double aSemi = R * std::sqrt(ell);
         const double bSemi = R / std::sqrt(ell);
-        const double outerR = std::min({c.ejectaRadiusM, 2.6 * aSemi, std::numbers::pi * PlanetRadius});
-        const double cosOuter = exact::cos(std::min(std::numbers::pi, outerR / PlanetRadius));
+        const double outerR = std::min({c.ejectaRadiusM, 2.6 * aSemi, std::numbers::pi * geometry::PlanetRadius});
+        const double cosOuter = core::exact::cos(std::min(std::numbers::pi, outerR / geometry::PlanetRadius));
         const int32_t seedCell = locateCell(grid, c.unitDir);
         const auto envCenter = sphereImpactEnvironment(planet, size_t(seedCell));
         // Scale transient cavity excavation depth by local Airy rebound factor 1/(1 - rho_c/rho_m)
         // so post-Airy-rebound giant basins match c.depthM instead of rebounding to ~450 m (W4-C3).
-        const double airyFactor = 1.0 / (1.0 - std::clamp(envCenter.rockDensityKgM3 / MantleDensity, 0.5, 0.92));
+        const double airyFactor = 1.0 / (1.0 - std::clamp(envCenter.rockDensityKgM3 / mantle::MantleDensity, 0.5, 0.92));
         const double maxExcDepth = std::min({c.depthM * airyFactor * c.freshness, 0.28 * (2.0 * R), 25'000.0});
-        const Vec3 fwd = length(c.impactDirTangent) > 0.5 ? projectTangent(c.impactDirTangent, c.unitDir) : Vec3{};
-        const Vec3 side = length(fwd) > 0.5 ? cross(c.unitDir, fwd) : Vec3{};
+        const geometry::Vec3 fwd = length(c.impactDirTangent) > 0.5 ? projectTangent(c.impactDirTangent, c.unitDir) : geometry::Vec3{};
+        const geometry::Vec3 side = length(fwd) > 0.5 ? cross(c.unitDir, fwd) : geometry::Vec3{};
         const double obliq = smooth01(35.0, 10.0, c.impactAngleDeg);
 
         // Local BFS outward from seedCell visits only cells inside outerR (~10-500 cells)
@@ -360,11 +360,11 @@ bool applyCratersToPlanet(SpherePlanet& planet) {
                 }
             }
             if (cd < cosOuter) continue;
-            const double r = exact::acos(std::clamp(cd, -1.0, 1.0)) * PlanetRadius;
+            const double r = core::exact::acos(std::clamp(cd, -1.0, 1.0)) * geometry::PlanetRadius;
             double rho = r / R;
             double azimuthW = 1.0;
             if (length(fwd) > 0.5 && r > 1.0) {
-                const Vec3 radDir = projectTangent(grid.centre[i] - c.unitDir * cd, c.unitDir);
+                const geometry::Vec3 radDir = projectTangent(grid.centre[i] - c.unitDir * cd, c.unitDir);
                 const double cosPhi = std::clamp(dot(radDir, fwd), -1.0, 1.0);
                 const double sinPhi = std::clamp(dot(radDir, side), -1.0, 1.0);
                 const double xPar = r * cosPhi;
@@ -380,7 +380,7 @@ bool applyCratersToPlanet(SpherePlanet& planet) {
                 ws.cavity.emplace_back(i, bowlFrac);
             } else if (r <= outerR) {
                 // Housen et al. (1983) / Schultz & Gault (1990) asymmetric ejecta blanket weight ~ azimuthW * rho^-3 * area.
-                const double w = grid.area[i] * azimuthW / exact::pow(std::max(0.90, rho), 3.0);
+                const double w = grid.area[i] * azimuthW / core::exact::pow(std::max(0.90, rho), 3.0);
                 ws.collar.emplace_back(i, w);
                 collarWeightSum += w;
             }
@@ -400,7 +400,7 @@ bool applyCratersToPlanet(SpherePlanet& planet) {
         // punch uncoupled holes through mature plates while giant basins still nucleate weak zones.
         const bool damageLithosphere = c.energyJoules >= 1.0e22 && planet.tectonics.damage.size() == n;
         const double impactDamageScale = damageLithosphere
-            ? (0.25 + 0.75 * std::clamp((exact::log10(c.energyJoules) - 22.0) / 2.0, 0.0, 1.0))
+            ? (0.25 + 0.75 * std::clamp((core::exact::log10(c.energyJoules) - 22.0) / 2.0, 0.0, 1.0))
             : 0.0;
         const bool hasMantleTemp = planet.mantleTemp.size() == n;
         for (const auto& [i, bowlFrac] : ws.cavity) {
@@ -461,7 +461,7 @@ bool applyCratersToPlanet(SpherePlanet& planet) {
             constexpr double LiquidWaterHeatCapacityJkgK = 4184.0;
             constexpr double WaterVaporizationJkg = 2.257e6;
             const double dT = std::max(0.0, planet.state.boilingKelvin - planet.surfaceKelvin);
-            const double jPerM3 = LiquidEquivalentDensity * (LiquidWaterHeatCapacityJkgK * dT + WaterVaporizationJkg);
+            const double jPerM3 = physics::LiquidEquivalentDensity * (LiquidWaterHeatCapacityJkgK * dT + WaterVaporizationJkg);
             double remainingBoil = std::min(planet.surfaceWater, (OceanHeatCoupling * c.energyJoules) / jPerM3);
             for (const auto& [i, bowlFrac] : ws.cavity) {
                 if (remainingBoil <= 0.0) break;
@@ -496,11 +496,11 @@ bool applyCratersToPlanet(SpherePlanet& planet) {
     return excavatedAny;
 }
 
-ImpactRelief evaluateImpactRelief(const std::vector<ImpactCrater>& craters, Vec3 unitDir,
+ImpactRelief evaluateImpactRelief(const std::vector<ImpactCrater>& craters, geometry::Vec3 unitDir,
                                   double filterMeters, double planetAgeYears) {
     ImpactRelief out{};
     if (craters.empty()) return out;
-    const Vec3 u = normalized(unitDir);
+    const geometry::Vec3 u = normalized(unitDir);
     double bestScore = 0.0;
 
     for (const ImpactCrater& c : craters) {
@@ -512,8 +512,8 @@ ImpactRelief evaluateImpactRelief(const std::vector<ImpactCrater>& craters, Vec3
         const double mip = filterMeters > 0.0 ? smooth01(0.45 * filterMeters, 1.80 * filterMeters, c.radiusM) : 1.0;
         if (mip <= 0.002) continue;
 
-        const double ang = exact::acos(std::clamp(cd, -1.0, 1.0));
-        const double r = ang * PlanetRadius;
+        const double ang = core::exact::acos(std::clamp(cd, -1.0, 1.0));
+        const double r = ang * geometry::PlanetRadius;
         const double R = c.radiusM;
         const double ell = std::clamp(c.ellipticity, 1.0, 2.4);
         const double aSemi = R * std::sqrt(ell);
@@ -528,17 +528,17 @@ ImpactRelief evaluateImpactRelief(const std::vector<ImpactCrater>& craters, Vec3
         const double dReachDr = -dSmooth01(reachStart, reachEnd, r);
 
         // Tangent unit radial vector pointing away from crater center along S^2.
-        const Vec3 rawTang = u - c.unitDir * cd;
+        const geometry::Vec3 rawTang = u - c.unitDir * cd;
         const double tangLen = length(rawTang);
-        const Vec3 radDir = tangLen > 1e-12 ? (rawTang * (1.0 / tangLen)) : Vec3{};
+        const geometry::Vec3 radDir = tangLen > 1e-12 ? (rawTang * (1.0 / tangLen)) : geometry::Vec3{};
 
         // Oblique impact tangent frame: fwd points downrange along projectile flight, side is crossrange.
-        const Vec3 fwd = length(c.impactDirTangent) > 0.5 ? projectTangent(c.impactDirTangent, c.unitDir) : Vec3{};
+        const geometry::Vec3 fwd = length(c.impactDirTangent) > 0.5 ? projectTangent(c.impactDirTangent, c.unitDir) : geometry::Vec3{};
         const bool hasFlightAxis = length(fwd) > 0.5;
-        const Vec3 side = hasFlightAxis ? cross(c.unitDir, fwd) : Vec3{};
+        const geometry::Vec3 side = hasFlightAxis ? cross(c.unitDir, fwd) : geometry::Vec3{};
 
         double rho = r / R;
-        Vec3 gradRho = radDir * (1.0 / R);
+        geometry::Vec3 gradRho = radDir * (1.0 / R);
         double cosPhi = 0.0;
         double sinPhi = 0.0;
         double xPar = 0.0;
@@ -573,7 +573,7 @@ ImpactRelief evaluateImpactRelief(const std::vector<ImpactCrater>& craters, Vec3
                 dButterflyDphi = obliq * (0.90 * sinPhi * cosPhi - 0.35 * sinPhi + 0.55 * dForbDCos * sinPhi);
             }
         }
-        const Vec3 azimDir = (hasFlightAxis && tangLen > 1e-12) ? (side * cosPhi - fwd * sinPhi) : Vec3{};
+        const geometry::Vec3 azimDir = (hasFlightAxis && tangLen > 1e-12) ? (side * cosPhi - fwd * sinPhi) : geometry::Vec3{};
 
         // For giant craters already excavated onto IcoGrid, omit the macro bowl depression and
         // macro ejecta blanket (both are already conservatively represented on the L5 mesh)
@@ -628,9 +628,9 @@ ImpactRelief evaluateImpactRelief(const std::vector<ImpactCrater>& craters, Vec3
                 const double dTerrFall = -dSmooth01(0.92, 1.0, rhoEff);
                 const double terrEnv = terrRise * terrFall;
                 const double dTerrEnv = dTerrRise * terrFall + terrRise * dTerrFall;
-                const double terrace = 0.06 * terrDepth * (exact::sin(terrArg) - TerrMeanBias);
+                const double terrace = 0.06 * terrDepth * (core::exact::sin(terrArg) - TerrMeanBias);
                 const double dTerrace = (rhoEff > 0.65 && rhoEff < 1.0)
-                    ? (0.06 * terrDepth * exact::cos(terrArg) * (2.0 * std::numbers::pi / 0.35))
+                    ? (0.06 * terrDepth * core::exact::cos(terrArg) * (2.0 * std::numbers::pi / 0.35))
                     : 0.0;
                 h += terrace * terrEnv;
                 dhdrho += dTerrace * terrEnv + terrace * dTerrEnv;
@@ -638,12 +638,12 @@ ImpactRelief evaluateImpactRelief(const std::vector<ImpactCrater>& craters, Vec3
                 // Central rebound peak inside rho < 0.50 (zero-mean DoG when already excavated on L5).
                 if (peakH > 1.0 && rhoEff < 0.50) {
                     const double s = rhoEff / 0.14;
-                    const double e1 = exact::exp(-s * s);
+                    const double e1 = core::exact::exp(-s * s);
                     if (!excavated) {
                         h += peakH * e1;
                         dhdrho += peakH * e1 * (-2.0 * s / 0.14);
                     } else {
-                        const double e2 = exact::exp(-0.25 * s * s);
+                        const double e2 = core::exact::exp(-0.25 * s * s);
                         const double cut = 1.0 - smooth01(0.38, 0.50, rhoEff);
                         const double dCut = -dSmooth01(0.38, 0.50, rhoEff);
                         const double invNorm = 1.0 / (1.0 - ExcPeakBeta);
@@ -656,12 +656,12 @@ ImpactRelief evaluateImpactRelief(const std::vector<ImpactCrater>& craters, Vec3
                 // Inner peak-ring ridge at rho ~ 0.48 for multi-ring basins (D >= 25 km).
                 if (ringH > 1.0 && rhoEff > 0.18 && rhoEff < 0.78) {
                     const double s = (rhoEff - 0.48) / 0.085;
-                    const double e1 = exact::exp(-s * s);
+                    const double e1 = core::exact::exp(-s * s);
                     if (!excavated) {
                         h += ringH * e1;
                         dhdrho += ringH * e1 * (-2.0 * s / 0.085);
                     } else {
-                        const double e2 = exact::exp(-0.25 * s * s);
+                        const double e2 = core::exact::exp(-0.25 * s * s);
                         const double rRise = smooth01(0.18, 0.28, rhoEff);
                         const double dRRise = dSmooth01(0.18, 0.28, rhoEff);
                         const double rFall = 1.0 - smooth01(0.68, 0.78, rhoEff);
@@ -684,7 +684,7 @@ ImpactRelief evaluateImpactRelief(const std::vector<ImpactCrater>& craters, Vec3
             if (planetAgeYears >= c.formedAtYears && c.meltThicknessM > 1.0 && floorMelt > 0.02) {
                 const double ageSec = std::max(60.0, (planetAgeYears - c.formedAtYears) * kSecondsPerYear);
                 const double uDiff = c.meltThicknessM / (2.0 * std::sqrt(kRockThermalDiff * ageSec));
-                const double coolFrac = exact::erf(uDiff) * (1.0 - exact::exp(-std::min(40.0, uDiff * uDiff)));
+                const double coolFrac = core::exact::erf(uDiff) * (1.0 - core::exact::exp(-std::min(40.0, uDiff * uDiff)));
                 out.residualHeatK = std::max(out.residualHeatK, 350.0 * coolFrac * floorMelt);
             }
 
@@ -734,8 +734,8 @@ ImpactRelief evaluateImpactRelief(const std::vector<ImpactCrater>& craters, Vec3
                         double bSum = 0.0;
                         for (int k = 0; k < NAz; ++k) {
                             const double a = (double(k) + 0.5) * (2.0 * std::numbers::pi / double(NAz));
-                            const double cA = exact::cos(a);
-                            const double sA = exact::sin(a);
+                            const double cA = core::exact::cos(a);
+                            const double sA = core::exact::sin(a);
                             const double rb = 1.0 + obliq * (0.45 * (sA * sA - 0.5) + 0.35 * cA
                                                              - 0.55 * smooth01(-0.35, -0.95, cA));
                             bSum += std::max(0.12, rb);
@@ -802,7 +802,7 @@ ImpactRelief evaluateImpactRelief(const std::vector<ImpactCrater>& craters, Vec3
         }
 
         // Oblique uprange entry gouge / trench for shallow impacts (theta < 25 deg, xPar < 0), C^1-ramped at xPar == 0.
-        Vec3 gougeGrad{};
+        geometry::Vec3 gougeGrad{};
         if (hasFlightAxis && c.impactAngleDeg < 25.0 && xPar < 0.0 && rhoEff > 0.70 && rhoEff < 1.85) {
             const double gougeW = smooth01(25.0, 8.0, c.impactAngleDeg);
             const double upRamp = smooth01(0.0, -0.25 * aSemi, xPar);
@@ -810,7 +810,7 @@ ImpactRelief evaluateImpactRelief(const std::vector<ImpactCrater>& craters, Vec3
             const double alongEnv = smooth01(0.70, 0.95, rhoEff) * (1.0 - smooth01(1.30, 1.85, rhoEff));
             const double crossScale = std::max(1.0, 0.34 * bSemi);
             const double crossS = xPerp / crossScale;
-            const double crossEnv = exact::exp(-crossS * crossS);
+            const double crossEnv = core::exact::exp(-crossS * crossS);
             const double gougeDepth = 0.22 * depth * gougeW;
             const double gVal = -gougeDepth * alongEnv * crossEnv * upRamp;
             h += gVal;
@@ -822,7 +822,7 @@ ImpactRelief evaluateImpactRelief(const std::vector<ImpactCrater>& craters, Vec3
         }
 
         const double hEnv = h * reachEnv;
-        Vec3 totalGrad = (gradRho * (dhdrho) + gougeGrad) * reachEnv;
+        geometry::Vec3 totalGrad = (gradRho * (dhdrho) + gougeGrad) * reachEnv;
         if (r > 1e-6 && std::abs(dhdphi) > 1e-12) {
             totalGrad = totalGrad + azimDir * ((dhdphi / r) * reachEnv);
         }
@@ -842,14 +842,14 @@ ImpactRelief evaluateImpactRelief(const std::vector<ImpactCrater>& craters, Vec3
     return out;
 }
 
-ImpactSummary summarizeImpacts(const SpherePlanet& planet, const std::vector<ImpactEvent>& events, Vec3 unitDir) {
+ImpactSummary summarizeImpacts(const SpherePlanet& planet, const std::vector<ImpactEvent>& events, geometry::Vec3 unitDir) {
     ImpactSummary sum{};
     sum.preservedCraters = int(planet.craters.size());
     sum.activeBolides = int(events.size());
-    const Vec3 u = normalized(unitDir);
+    const geometry::Vec3 u = normalized(unitDir);
     for (const ImpactCrater& c : planet.craters) {
         const double cd = std::clamp(dot(u, c.unitDir), -1.0, 1.0);
-        const double r = exact::acos(cd) * PlanetRadius;
+        const double r = core::exact::acos(cd) * geometry::PlanetRadius;
         const double distKm = r * 0.001;
         if (distKm < sum.nearestCraterKm) {
             sum.nearestCraterKm = distKm;
@@ -859,10 +859,10 @@ ImpactSummary summarizeImpacts(const SpherePlanet& planet, const std::vector<Imp
             sum.nearestCraterAngleDeg = c.impactAngleDeg;
             sum.nearestCraterEllipticity = c.ellipticity;
             double rhoEll = c.radiusM > 1.0 ? (r / c.radiusM) : 1e9;
-            const Vec3 fwd = length(c.impactDirTangent) > 0.5 ? projectTangent(c.impactDirTangent, c.unitDir) : Vec3{};
+            const geometry::Vec3 fwd = length(c.impactDirTangent) > 0.5 ? projectTangent(c.impactDirTangent, c.unitDir) : geometry::Vec3{};
             if (c.radiusM > 1.0 && length(fwd) > 0.5 && r > 1.0) {
-                const Vec3 side = cross(c.unitDir, fwd);
-                const Vec3 radDir = projectTangent(u - c.unitDir * cd, c.unitDir);
+                const geometry::Vec3 side = cross(c.unitDir, fwd);
+                const geometry::Vec3 radDir = projectTangent(u - c.unitDir * cd, c.unitDir);
                 const double ell = std::clamp(c.ellipticity, 1.0, 2.4);
                 const double aSemi = c.radiusM * std::sqrt(ell);
                 const double bSemi = c.radiusM / std::sqrt(ell);

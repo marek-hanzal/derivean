@@ -58,7 +58,7 @@ inline double vaporPressureSlope(double tau) {
 
 // Liquid density exponents: {1/3, 2/3, 5/3, 16/3, 43/3, 110/3}.
 inline double liquidDensitySum(double tau) {
-    const double u1 = approx::cbrt(tau);
+    const double u1 = core::approx::cbrt(tau);
     const double u2 = u1 * u1;
     const double u4 = u2 * u2;
     const double u5 = u4 * u1;
@@ -78,7 +78,7 @@ inline double liquidDensitySum(double tau) {
 
 // Vapor density exponents: {2/6, 4/6, 8/6, 18/6, 37/6, 71/6}.
 inline double vaporDensitySum(double tau) {
-    const double v1 = std::sqrt(approx::cbrt(tau)); // tau^(1/6)
+    const double v1 = std::sqrt(core::approx::cbrt(tau)); // tau^(1/6)
     const double v2 = v1 * v1;
     const double v4 = v2 * v2;
     const double v8 = v4 * v4;
@@ -100,14 +100,14 @@ double saturatedPressure(double kelvin) {
     if (t < TripleKelvin) {
         // Murphy & Koop (2005), Eq. 7: hexagonal ice sublimation vapor pressure (Pa),
         // joining IAPWS Wagner-Pruss continuously at 273.16 K (611.657 Pa).
-        return approx::exp(9.550426 - 5723.265 / t + 3.53068 * approx::log(t) - 0.00728332 * t);
+        return core::approx::exp(9.550426 - 5723.265 / t + 3.53068 * core::approx::log(t) - 0.00728332 * t);
     }
     if (t >= WaterCriticalKelvin) {
         // Supercritical continuation along critical-point Clausius-Clapeyron slope.
-        return WaterCriticalPressurePa * approx::exp(7.85951783 * (1.0 - WaterCriticalKelvin / t));
+        return WaterCriticalPressurePa * core::approx::exp(7.85951783 * (1.0 - WaterCriticalKelvin / t));
     }
     const double reduced = t / WaterCriticalKelvin;
-    return WaterCriticalPressurePa * approx::exp(vaporPressureSum(1.0 - reduced) / reduced);
+    return WaterCriticalPressurePa * core::approx::exp(vaporPressureSum(1.0 - reduced) / reduced);
 }
 
 double dryWeight(DryGasColumn dry) {
@@ -127,13 +127,13 @@ double vaporMassAt(DryGasColumn dry, double vaporPa) {
     const double c = vaporPa * dryMolesScaledToWater(dry);
     const double discriminant = std::sqrt(b * b + 4.0 * c);
     const double weight = b >= 0.0 ? 2.0 * c / (b + discriminant) : (discriminant - b) / 2.0;
-    return weight / Gravity;
+    return weight / physics::Gravity;
 }
 
 } // namespace
 
 GasPressures gasPressures(DryGasColumn dry, double vaporKgM2) {
-    const double vaporWeight = vaporKgM2 * Gravity;
+    const double vaporWeight = vaporKgM2 * physics::Gravity;
     const double total = dryWeight(dry) + vaporWeight;
     const double denom = dryMolesScaledToWater(dry) + vaporWeight;
     const double ratio = denom > 0.0 ? total / denom : 1.0;
@@ -161,9 +161,9 @@ double waterVaporisationHeat(double kelvin) {
     const double vpSum = vaporPressureSum(tau);
     const double slope = vaporPressureSlope(tau);
     // Clapeyron: h_v - h_l = T (1/rho_v - 1/rho_l) dp_sat/dT.
-    const double pressure = WaterCriticalPressurePa * approx::exp(vpSum / reduced);
+    const double pressure = WaterCriticalPressurePa * core::approx::exp(vpSum / reduced);
     const double liquidDensity = CriticalDensityKgM3 * (1.0 + liquidDensitySum(tau));
-    const double vaporDensity = CriticalDensityKgM3 * approx::exp(vaporDensitySum(tau));
+    const double vaporDensity = CriticalDensityKgM3 * core::approx::exp(vaporDensitySum(tau));
     return -pressure * (slope + vpSum / reduced)
                      * (1.0 / vaporDensity - 1.0 / liquidDensity);
 }
@@ -185,11 +185,11 @@ WaterPartition partitionWater(DryGasColumn dry, double kelvin, double availableK
     const double weight = dryWeight(dry);
     const double moles = dryMolesScaledToWater(dry);
     const auto residual = [&](double vapor) {
-        const double q = vapor * Gravity;
+        const double q = vapor * physics::Gravity;
         const double partial = q * (weight + q) / (moles + q);
         return availableKgM2 - (vapor + dissolvedPerRootPa * std::sqrt(partial));
     };
-    const double vapor = illinoisRoot(0.0, maxVapor, availableKgM2, residual(maxVapor),
+    const double vapor = core::illinoisRoot(0.0, maxVapor, availableKgM2, residual(maxVapor),
                                       residual, 48, std::max(1.0e-13 * maxVapor, 1.0e-15));
     return {vapor, availableKgM2 - vapor, 0.0};
 }
@@ -201,18 +201,18 @@ MagmaVolatilePartition partitionMagmaVolatiles(double oxygenWeightPa, double kel
     waterPerRootPa = std::max(0.0, waterPerRootPa);
     carbonKgM2 = std::max(0.0, carbonKgM2);
     if (carbonKgM2 <= 0.0 || carbonPerPa <= 0.0)
-        return {partitionWater({carbonKgM2 * Gravity, oxygenWeightPa}, kelvin, waterKgM2, waterPerRootPa),
+        return {partitionWater({carbonKgM2 * physics::Gravity, oxygenWeightPa}, kelvin, waterKgM2, waterPerRootPa),
                 carbonKgM2, 0.0};
 
     const DryGasColumn background{0.0, oxygenWeightPa};
-    const double dryMass = dryWeight(background) / Gravity;
-    const double dryEquivalentMoles = dryMolesScaledToWater(background) / Gravity;
+    const double dryMass = dryWeight(background) / physics::Gravity;
+    const double dryEquivalentMoles = dryMolesScaledToWater(background) / physics::Gravity;
     constexpr double CarbonMolarRatio = WaterMolarMass / CarbonMolarMass;
     const bool subcritical = kelvin < WaterCriticalKelvin;
     const double saturation = subcritical ? saturatedPressure(kelvin) : 0.0;
     const double saturatedDissolved = waterPerRootPa * std::sqrt(saturation);
     const auto partitionAt = [&](double ratio) {
-        const double pressurePerMass = Gravity * ratio;
+        const double pressurePerMass = physics::Gravity * ratio;
         const double carbon = carbonKgM2 / (1.0 + carbonPerPa * pressurePerMass * CarbonMolarRatio);
         const double saturatedVapor = saturation / pressurePerMass;
         WaterPartition water{waterKgM2, 0.0, 0.0};
@@ -243,7 +243,7 @@ MagmaVolatilePartition partitionMagmaVolatiles(double oxygenWeightPa, double kel
         const double equivalentMoles = dryEquivalentMoles + vapor + carbon * CarbonMolarRatio;
         return totalMass - ratio * equivalentMoles;
     };
-    const double ratio = illinoisRoot(Lo, Hi, residual(Lo), residual(Hi), residual, 48, 1.0e-13);
+    const double ratio = core::illinoisRoot(Lo, Hi, residual(Lo), residual(Hi), residual, 48, 1.0e-13);
     return partitionAt(ratio);
 }
 
@@ -263,7 +263,7 @@ const std::array<PsatKnot, PsatBins + 1>& psatTable() {
             const double r = k / WaterCriticalKelvin;
             const double tau = std::max(0.0, 1.0 - r);
             const double s = vaporPressureSum(tau);
-            const double p = WaterCriticalPressurePa * approx::exp(s / r);
+            const double p = WaterCriticalPressurePa * core::approx::exp(s / r);
             const double ds = vaporPressureSlope(tau);
             const double dpdk = -p * (ds + s / r) / k;
             t[size_t(i)] = {p, dpdk * PsatBinWidthK};
@@ -302,9 +302,9 @@ double boilingPointK(double totalPressurePa) {
     if (totalPressurePa <= 0.0) return 50.0;
     if (totalPressurePa >= WaterCriticalPressurePa) return WaterCriticalKelvin;
     if (totalPressurePa < TriplePressurePa) {
-        const double logTarget = approx::log(totalPressurePa);
-        const auto logResidual = [&](double k) { return logTarget - approx::log(saturatedPressure(k)); };
-        return illinoisRoot(50.0, TripleKelvin, logResidual(50.0), logTarget - approx::log(TriplePressurePa),
+        const double logTarget = core::approx::log(totalPressurePa);
+        const auto logResidual = [&](double k) { return logTarget - core::approx::log(saturatedPressure(k)); };
+        return core::illinoisRoot(50.0, TripleKelvin, logResidual(50.0), logTarget - core::approx::log(TriplePressurePa),
                             logResidual, 48, 1.0e-9);
     }
     // Binary search the 513-knot saturation table (9 comparisons -> 0.73 K bracket),
@@ -318,7 +318,7 @@ double boilingPointK(double totalPressurePa) {
     }
     const double lo = std::lerp(TripleKelvin, WaterCriticalKelvin, double(loIdx) / double(PsatBins));
     const double hi = std::lerp(TripleKelvin, WaterCriticalKelvin, double(hiIdx) / double(PsatBins));
-    return illinoisRoot(lo, hi, totalPressurePa - table[loIdx].p, totalPressurePa - table[hiIdx].p,
+    return core::illinoisRoot(lo, hi, totalPressurePa - table[loIdx].p, totalPressurePa - table[hiIdx].p,
                         [&](double k) { return totalPressurePa - saturatedPressure(k); }, 32, 1.0e-9);
 }
 

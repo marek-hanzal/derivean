@@ -2,7 +2,7 @@
 
 #include "material/definition/Dacite.hpp"
 
-namespace derivean::sim::definition {
+namespace derivean::material::definition {
 
 inline constexpr MaterialDefinition Rhyolite = [] {
     auto rock = Dacite;
@@ -14,4 +14,4 @@ inline constexpr MaterialDefinition Rhyolite = [] {
     return rock;
 }();
 
-} // namespace derivean::sim::definition
+} // namespace derivean::material::definition

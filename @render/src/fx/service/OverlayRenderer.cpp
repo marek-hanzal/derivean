@@ -27,7 +27,7 @@ float srgbToLin(float c) {
 }
 
 glm::vec3 materialColor(uint32_t matId) {
-    matId &= ~uint32_t(sim::MoltenPhase);
+    matId &= ~uint32_t(material::MoltenPhase);
     if (matId >= derivean::Materials.size()) return glm::vec3(0.45f);
     const uint32_t hex = derivean::Materials[matId].color;
     return glm::vec3(

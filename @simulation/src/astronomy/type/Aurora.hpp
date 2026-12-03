@@ -2,13 +2,13 @@
 
 #include "geometry/type/Vec3.hpp"
 
-namespace derivean::sim {
+namespace derivean::astronomy {
 
 // Authoritative OVATION Prime (Newell et al. 2009) geomagnetic aurora state at one instant.
 // Driven deterministically by planet seed (magnetic dipole orientation & solar-cycle phase),
 // S2 solar position, and deep-time planet age (atmospheric O2/N2 composition across geological eras).
 struct AuroraState {
-    Vec3 dipoleNorthEcef;      // unit vector of planet's magnetic north dipole pole in ECEF
+    geometry::Vec3 dipoleNorthEcef;      // unit vector of planet's magnetic north dipole pole in ECEF
     double solarWindKmS{};     // v_sw (km/s, ~320 quiet .. ~1250 G5 CME storm)
     double imfBtNt{};          // transverse interplanetary magnetic field B_T (nT)
     double clockAngleRad{};    // IMF clock angle theta_c (rad; pi = purely southward B_z < 0)
@@ -23,4 +23,4 @@ struct AuroraState {
     double localIntensity{};   // [0 .. 3+] auroral intensity overhead at observer's geomagnetic lat & MLT
 };
 
-} // namespace derivean::sim
+} // namespace derivean::astronomy

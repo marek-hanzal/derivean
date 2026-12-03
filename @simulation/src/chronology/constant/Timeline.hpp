@@ -1,6 +1,6 @@
 #pragma once
 
-namespace derivean::sim {
+namespace derivean::chronology {
 
 // The era counts years since the hot initial body. Every level steps on a grid anchored at
 // absolute multiples of its step, so jumping to a date and running up to it visit the same states.
@@ -21,4 +21,4 @@ inline constexpr double SiteStep = 20e3;               // L3, 4 m cells
 
 inline constexpr double GlacialCycle = 100e3;          // years between glacial terminations
 
-} // namespace derivean::sim
+} // namespace derivean::chronology

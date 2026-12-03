@@ -35,7 +35,7 @@ constexpr uint8_t FlagSaline = 4u;
 constexpr uint8_t FlagDeepFloor = 8u;           // bedY clamped to static virtual Airy floor (meanSurfaceY - VirtualFloorDepth)
 
 template <typename Fn>
-void runParallel(sim::Workers* crew, int count, int grain, Fn&& fn) {
+void runParallel(core::Workers* crew, int count, int grain, Fn&& fn) {
     if (crew && count > grain) {
         crew->parallelFor(count, std::forward<Fn>(fn), grain);
     } else if (count > 0) {
@@ -154,7 +154,7 @@ BoundaryForcing sampleBoundaryForcing(const Game& game, CellCache<const TerrainC
                                       bool sampleSubVoxels) {
     BoundaryForcing out{};
     const sim::SpherePlanet& planet = game.nature.sphere.planet;
-    const sim::Vec3 dir = sim::normalized(game.anchor.up * game.anchor.radius + game.anchor.east * wx + game.anchor.south * wz);
+    const geometry::Vec3 dir = geometry::normalized(game.anchor.up * game.anchor.radius + game.anchor.east * wx + game.anchor.south * wz);
     const sim::SphereTerrainColumn col = sim::sampleSphereTerrain(planet, dir, &hint);
     const bool hasOcean = planet.surfaceWater > 0.0 && planet.seaLevel > -50000.0;
     // Skip expensive 2x2x25 voxel bed walks on the coarse 1.25 m outer ring or in deep open ocean.
@@ -176,7 +176,7 @@ BoundaryForcing sampleBoundaryForcing(const Game& game, CellCache<const TerrainC
             out.saline = true;
             out.wet = true;
             const sim::WaterFlowSample flow = sim::sampleWaterFlow(game.waterFlow, wx, wz, sim::WaterMedium::Marine);
-            const sim::Vec3 tsVel = sim::ecefVectorToLocal(game.anchor, tsunami.velocity);
+            const geometry::Vec3 tsVel = sim::ecefVectorToLocal(game.anchor, tsunami.velocity);
             // Linear shallow-layer orbital surge velocity u = (c / h_eff) * eta_wave using the static Airy layer depth.
             const double effDepth = std::clamp(bedDepth, 0.35, VirtualFloorDepth);
             const double celerity = std::sqrt(double(Gravity) * effDepth);
@@ -221,7 +221,7 @@ BoundaryForcing sampleBoundaryForcing(const Game& game, CellCache<const TerrainC
         }
     }
     if (col.riverLevel != sim::DryWaterLevel && col.riverLevel > out.bedY + DryEps) {
-        const sim::Vec3 riverVel = sim::ecefVectorToLocal(game.anchor, col.riverVelocity);
+        const geometry::Vec3 riverVel = sim::ecefVectorToLocal(game.anchor, col.riverVelocity);
         if (!out.wet || col.riverLevel >= out.surfaceY) {
             out.meanSurfaceY = col.riverLevel;
             out.surfaceY = col.riverLevel;
@@ -305,7 +305,7 @@ void scrollOrInitGrid(Game& game, VoxelWaveState& st, double calendarSeconds) {
     const int targetOriginX = int(std::floor(feet[0] / st.cellEdge)) - N / 2;
     const int targetOriginZ = int(std::floor(feet[2] / st.cellEdge)) - N / 2;
     const bool sampleSubVoxels = st.enableBarrelsAndErosion;
-    sim::Workers* crew = game.nature.crew ? &*game.nature.crew : nullptr;
+    core::Workers* crew = game.nature.crew ? &*game.nature.crew : nullptr;
 
     if (!st.initialized || st.cells.size() != size_t(N * N)) {
         st.cells.assign(size_t(N * N), VoxelWaveCell{});
@@ -375,7 +375,7 @@ void scrollOrInitGrid(Game& game, VoxelWaveState& st, double calendarSeconds) {
 
 // Single conservative 2.5D shallow-water substep with Audusse et al. (2004) well-balanced hydrostatic
 // reconstruction, Kurganov & Petrova (2007) Rusanov fluxes, wetting/drying, and Manning drag.
-void stepShallowWaterSubstep(VoxelWaveState& st, float subDt, sim::Workers* crew,
+void stepShallowWaterSubstep(VoxelWaveState& st, float subDt, core::Workers* crew,
                              std::vector<VoxelWaveBarrel>& outSplashdowns) {
     const float g = float(Gravity);
     const float invDx = float(1.0 / st.cellEdge);
@@ -654,7 +654,7 @@ void stepVoxelWaveRing(Game& game, VoxelWaveState& st, double dt, double calenda
     const auto stepStart = std::chrono::steady_clock::now();
     const bool wasWet = st.hasWater;
     const bool sampleSubVoxels = st.enableBarrelsAndErosion;
-    sim::Workers* crew = game.nature.crew ? &*game.nature.crew : nullptr;
+    core::Workers* crew = game.nature.crew ? &*game.nature.crew : nullptr;
 
     scrollOrInitGrid(game, st, calendarSeconds);
 
@@ -795,7 +795,7 @@ void stepVoxelWaveRing(Game& game, VoxelWaveState& st, double dt, double calenda
         if (!known(game.world, chunkOf(bedCell + Cell{0, 1, 0}))) continue;
         SurfaceCover cov = coverAt(game.world.cover, bedCell);
         // Physical wave wetting: water in contact with 1/16 porous cover saturates its pores directly.
-        if (cov.steps > 0 && cov.thermal == 0 && !sim::voxelIsMolten(cov.material) && cov.moisture < 245) {
+        if (cov.steps > 0 && cov.thermal == 0 && !material::voxelIsMolten(cov.material) && cov.moisture < 245) {
             const uint8_t prevBucket = uint8_t(cov.moisture >> 5);
             cov.moisture = 248;
             setCover(game.world.cover, bedCell, cov);

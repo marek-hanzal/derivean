@@ -27,37 +27,37 @@ double thickness(const IcoGrid& grid, const std::vector<double>& amount, const T
     return total;
 }
 
-Material rockAtDepth(const SphereTerrainColumn& column, double depth) {
-    if (column.basement == Basement::Primordial) {
-        const Material rock = volcanicRock(column.primordialSilicaMassFraction);
-        return depth >= column.primordialCrustM && column.primordialMeltFraction > 0.35 ? moltenMaterial(rock) : rock;
+material::Material rockAtDepth(const SphereTerrainColumn& column, double depth) {
+    if (column.basement == petrology::Basement::Primordial) {
+        const material::Material rock = volcanicRock(column.primordialSilicaMassFraction);
+        return depth >= column.primordialCrustM && column.primordialMeltFraction > 0.35 ? material::moltenMaterial(rock) : rock;
     }
     double bedDepth = std::max(0.0, depth - column.preVolcanicCoverM);
     if (bedDepth < column.felsicM)
-        return column.basement == Basement::Orogen ? Material::Gneiss : Material::Granite;
+        return column.basement == petrology::Basement::Orogen ? material::Material::Gneiss : material::Material::Granite;
     bedDepth -= column.felsicM;
-    if (bedDepth < column.basaltM) return Material::Basalt;
+    if (bedDepth < column.basaltM) return material::Material::Basalt;
     bedDepth -= column.basaltM;
-    if (bedDepth < column.felsicIntrusionM) return moltenMaterial(Material::Granite);
+    if (bedDepth < column.felsicIntrusionM) return material::moltenMaterial(material::Material::Granite);
     bedDepth -= column.felsicIntrusionM;
-    if (bedDepth < column.maficIntrusionM) return moltenMaterial(Material::Basalt);
+    if (bedDepth < column.maficIntrusionM) return material::moltenMaterial(material::Material::Basalt);
     bedDepth -= column.maficIntrusionM;
-    if (bedDepth < column.residueM) return Material::Eclogite;
-    return Material::Peridotite;
+    if (bedDepth < column.residueM) return material::Material::Eclogite;
+    return material::Material::Peridotite;
 }
 
-Material depositMaterialAt(const VolcanicDepositSample& deposit, double depth) {
+material::Material depositMaterialAt(const VolcanicDepositSample& deposit, double depth) {
     if (deposit.surfaceMaterial == deposit.lavaMaterial)
         return depth < deposit.lavaM ? deposit.lavaMaterial : deposit.pyroclastMaterial;
     return depth < deposit.pyroclastM ? deposit.pyroclastMaterial : deposit.lavaMaterial;
 }
 
-void applyVolcanicDeposit(SphereTerrainColumn& column, const SpherePlanet& planet, Vec3 u,
-                          double filterMeters, Vec3& gradient) {
+void applyVolcanicDeposit(SphereTerrainColumn& column, const SpherePlanet& planet, geometry::Vec3 u,
+                          double filterMeters, geometry::Vec3& gradient) {
     if (!planet.volcanicDeposits) return;
     column.volcanicDeposit = volcanicFlowDepositAt(planet, u, filterMeters);
     auto& deposit = column.volcanicDeposit;
-    const bool hadIce = column.surface == Material::Snow || column.surface == Material::Ice;
+    const bool hadIce = column.surface == material::Material::Snow || column.surface == material::Material::Ice;
     const double iceBefore = hadIce ? column.cover : 0.0;
     if (hadIce && deposit.iceMeltM > 0.0) {
         deposit.iceMeltM = std::min(deposit.iceMeltM, column.cover);
@@ -77,9 +77,9 @@ void applyVolcanicDeposit(SphereTerrainColumn& column, const SpherePlanet& plane
     }
     if (deposited > 0.0 || (hadIce && column.cover != iceBefore)) {
         const double stepM = std::max(filterMeters, VolcanicFlowCellM);
-        const double stepRad = stepM / PlanetRadius;
-        const auto frame = geographicFrame(u);
-        const auto netOffset = [&](Vec3 dir) {
+        const double stepRad = stepM / geometry::PlanetRadius;
+        const auto frame = geometry::geographicFrame(u);
+        const auto netOffset = [&](geometry::Vec3 dir) {
             const auto s = volcanicFlowDepositAt(planet, normalized(dir), filterMeters);
             return s.lavaM + s.pyroclastM - (hadIce ? std::min(s.iceMeltM, iceBefore) : 0.0);
         };
@@ -89,9 +89,9 @@ void applyVolcanicDeposit(SphereTerrainColumn& column, const SpherePlanet& plane
         column.slope = length(gradient - u * dot(gradient, u));
     }
     if (deposit.contactSeconds > 0.0) {
-        const Material contact = deposit.contactBaseM > 0.005 && deposit.pyroclastMaterial != Material::Air
+        const material::Material contact = deposit.contactBaseM > 0.005 && deposit.pyroclastMaterial != material::Material::Air
             ? deposit.pyroclastMaterial
-            : column.geologicalLavaM > 0.0 ? moltenMaterial(Material::Basalt) : column.preVolcanicSurface;
+            : column.geologicalLavaM > 0.0 ? material::moltenMaterial(material::Material::Basalt) : column.preVolcanicSurface;
         deposit.alterationDepthM = volcanicContactDepth(contact, deposit.contactSeconds,
                                                         deposit.contactTemperatureK, deposit.ambientKelvin);
     }
@@ -112,8 +112,8 @@ double sphereSnowCover(double tempK, double aboveSea, double slope, double preci
     return std::max(coldSnow, highSnow) * dryLimit * slopeShed;
 }
 
-SphereTerrainColumn sampleSphereTerrain(const SpherePlanet& planet, Vec3 unitDir, int32_t* cellHint, double filterMeters) {
-    const Vec3 u = normalized(unitDir);
+SphereTerrainColumn sampleSphereTerrain(const SpherePlanet& planet, geometry::Vec3 unitDir, int32_t* cellHint, double filterMeters) {
+    const geometry::Vec3 u = normalized(unitDir);
     const IcoGrid& grid = *planet.grid;
     int32_t coarseFace = -1;
     const TriangleSample tri = locateTriangleUnit(grid, u, cellHint ? *cellHint : -1, &coarseFace);
@@ -121,9 +121,9 @@ SphereTerrainColumn sampleSphereTerrain(const SpherePlanet& planet, Vec3 unitDir
     return sampleSphereTerrain(planet, tri, u, filterMeters, coarseFace);
 }
 
-SphereTerrainColumn sampleSphereTerrain(const SpherePlanet& planet, const TriangleSample& tri, Vec3 unitDir,
+SphereTerrainColumn sampleSphereTerrain(const SpherePlanet& planet, const TriangleSample& tri, geometry::Vec3 unitDir,
                                         double filterMeters, int32_t coarseFace) {
-    const Vec3 u = normalized(unitDir);
+    const geometry::Vec3 u = normalized(unitDir);
     const IcoGrid& grid = *planet.grid;
     const int vertex = int(std::max_element(tri.w.begin(), tri.w.end()) - tri.w.begin());
     const int cell = tri.v[vertex];
@@ -136,8 +136,8 @@ SphereTerrainColumn sampleSphereTerrain(const SpherePlanet& planet, const Triang
     column.seaLevel = planet.seaLevel;
     column.geotherm = sampleField(planet.geotherm, tri);
     column.digFloor = sampleField(planet.digFloor, tri);
-    column.basement = primordial ? Basement::Primordial : planet.basement[cell];
-    if (!primordial && column.basement == Basement::Primordial) column.basement = Basement::Oceanic;
+    column.basement = primordial ? petrology::Basement::Primordial : planet.basement[cell];
+    if (!primordial && column.basement == petrology::Basement::Primordial) column.basement = petrology::Basement::Oceanic;
     column.felsicM = thickness(grid, planet.felsic, tri);
     // Match SphereColumnLoad mechanical basalt thickness under metamorphic P-T densification
     // (compressedBasaltVol = basalt * BasaltDensity / effBasaltDensity) so sampled crust base
@@ -163,7 +163,7 @@ SphereTerrainColumn sampleSphereTerrain(const SpherePlanet& planet, const Triang
     column.temperatureK = sampleField(planet.temperature, tri);
     column.precipitation = sampleField(planet.precipitation, tri);
 
-    Vec3 gradient;
+    geometry::Vec3 gradient;
     if (!planet.macroGrad.empty())
         for (int k = 0; k < 3; ++k) gradient = gradient + planet.macroGrad[tri.v[k]] * tri.w[k];
     if (!primordial) {
@@ -230,7 +230,7 @@ SphereTerrainColumn sampleSphereTerrain(const SpherePlanet& planet, const Triang
     if (!planet.curvature.empty()) {
         // Evaluate physical Laplacian curvature (m^-1) against a fixed 1 deg great-circle reference span
         // (~111.2 km, 1300 m characteristic relief -> |laplacian z| ~ 1.05e-7 m^-1) independent of grid spacing.
-        constexpr double RefCurvatureSpanM = PlanetRadius * (std::numbers::pi / 180.0);
+        constexpr double RefCurvatureSpanM = geometry::PlanetRadius * (std::numbers::pi / 180.0);
         const double relief = sampleField(planet.curvature, tri) * (RefCurvatureSpanM * RefCurvatureSpanM);
         column.valley = std::clamp(relief / 1300.0, 0.0, 1.0);
         column.ridge = std::clamp(-relief / 1300.0, 0.0, 1.0);
@@ -239,7 +239,7 @@ SphereTerrainColumn sampleSphereTerrain(const SpherePlanet& planet, const Triang
     if (wetShare > 0.5 && level > column.ground) column.freshwaterLevel = level;
     if (!planet.riverDischarge.empty()) column.riverDischarge = sampleField(planet.riverDischarge, tri);
 
-    if (column.basement == Basement::Primordial) {
+    if (column.basement == petrology::Basement::Primordial) {
         column.primordialSilicaMassFraction = primordialMeltSilica(planet.primitiveSilicaMassFraction, melt);
         column.primordialMeltFraction = melt;
         column.primordialExposure = primordialMeltExposure(melt);
@@ -252,12 +252,12 @@ SphereTerrainColumn sampleSphereTerrain(const SpherePlanet& planet, const Triang
     // basin vs continental/arc/steep clastic cover) rather than instantaneous sea-level
     // flooding, so submerging an existing column never rewrites its subsurface rock/density.
     if (column.cover > 0.0)
-        column.surface = (column.basement == Basement::Oceanic && column.slope < 0.04) ? Material::Silt : Material::Gravel;
+        column.surface = (column.basement == petrology::Basement::Oceanic && column.slope < 0.04) ? material::Material::Silt : material::Material::Gravel;
     column.preVolcanicSurface = column.surface;
     column.preVolcanicCoverM = column.cover;
     if (column.geologicalLavaM > 0.0) {
         column.rock = column.ground;
-        column.surface = moltenMaterial(Material::Basalt);
+        column.surface = material::moltenMaterial(material::Material::Basalt);
     }
     const double naturalBed = column.ground;
     applyVolcanicDeposit(column, planet, u, filterMeters, gradient);
@@ -271,15 +271,15 @@ SphereTerrainColumn sampleSphereTerrain(const SpherePlanet& planet, const Triang
     return column;
 }
 
-Material volcanicContactMaterial(Material material, double altitude, const SphereTerrainColumn& column) {
+material::Material volcanicContactMaterial(material::Material material, double altitude, const SphereTerrainColumn& column) {
     const auto& deposit = column.volcanicDeposit;
     const double depth = column.ground - (deposit.lavaM + deposit.pyroclastM) + deposit.contactBaseM - altitude;
     return volcanicContactAt(material, depth, deposit.contactSeconds,
                              deposit.contactTemperatureK, deposit.ambientKelvin);
 }
 
-Material sphereSolidAt(const SpherePlanet&, const SphereTerrainColumn& column, Vec3, double altitude) {
-    if (altitude > column.ground) return Material::Air;
+material::Material sphereSolidAt(const SpherePlanet&, const SphereTerrainColumn& column, geometry::Vec3, double altitude) {
+    if (altitude > column.ground) return material::Material::Air;
     const auto& deposit = column.volcanicDeposit;
     const double depth = column.ground - deposit.lavaM - deposit.pyroclastM - altitude;
     const double rockDepth = depth - column.geologicalLavaM;
@@ -287,21 +287,21 @@ Material sphereSolidAt(const SpherePlanet&, const SphereTerrainColumn& column, V
     // lithified sedimentary rock determined strictly by provenance & burial depth
     // (Sclater & Christie 1980, credits/planet.md), never by instantaneous surface flooding.
     constexpr double UnconsolidatedCoverM = 4.0;
-    const auto sedimentAtDepth = [&]() -> Material {
+    const auto sedimentAtDepth = [&]() -> material::Material {
         if (rockDepth < UnconsolidatedCoverM) return column.preVolcanicSurface;
-        return column.preVolcanicSurface == Material::Silt ? Material::Mudstone : Material::Sandstone;
+        return column.preVolcanicSurface == material::Material::Silt ? material::Material::Mudstone : material::Material::Sandstone;
     };
-    const Material material = depth < 0.0 ? depositMaterialAt(deposit, column.ground - altitude)
-        : rockDepth < 0.0 ? moltenMaterial(Material::Basalt)
+    const material::Material material = depth < 0.0 ? depositMaterialAt(deposit, column.ground - altitude)
+        : rockDepth < 0.0 ? material::moltenMaterial(material::Material::Basalt)
         : rockDepth < column.preVolcanicCoverM ? sedimentAtDepth() : rockAtDepth(column, rockDepth);
     return volcanicContactMaterial(material, altitude, column);
 }
 
-Material sphereBedrockAt(const SpherePlanet&, const SphereTerrainColumn& column, Vec3) {
+material::Material sphereBedrockAt(const SpherePlanet&, const SphereTerrainColumn& column, geometry::Vec3) {
     if (column.volcanicDeposit.lavaM + column.volcanicDeposit.pyroclastM > 0.0) return column.surface;
     const double depth = column.preVolcanicCoverM;
     const double altitude = column.ground - column.geologicalLavaM - depth;
-    return voxelLithology(volcanicContactMaterial(rockAtDepth(column, depth), altitude, column));
+    return material::voxelLithology(volcanicContactMaterial(rockAtDepth(column, depth), altitude, column));
 }
 
 } // namespace derivean::sim

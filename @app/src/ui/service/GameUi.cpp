@@ -691,14 +691,14 @@ void GameUi::update(const derivean::Frame* frame, const derivean::sim::SpherePla
             }
 
             const float aspect = float(std::max(pxW, 1u)) / float(std::max(pxH, 1u));
-            std::optional<derivean::sim::Vec3> hit;
+            std::optional<derivean::geometry::Vec3> hit;
             if (input.globeMouseX >= 0.0f && input.globeMouseX <= 1.0f
                 && input.globeMouseY >= 0.0f && input.globeMouseY <= 1.0f) {
                 hit = derivean::render::GlobeRenderer::raycast(input.globeMouseX, input.globeMouseY, aspect, input.globeView);
             }
             if (hit && spherePlanet) {
                 setText("globe-subject", "CURSOR");
-                const derivean::sim::Vec3 dir = *hit;
+                const derivean::geometry::Vec3 dir = *hit;
                 const double gLat = std::asin(std::clamp(dir.z, -1.0, 1.0)) * kRadToDeg;
                 const double gLon = std::atan2(dir.y, dir.x) * kRadToDeg;
                 const double dirDiff = std::abs(dir.x - lastHoverDir_.x)
@@ -907,14 +907,14 @@ void GameUi::update(const derivean::Frame* frame, const derivean::sim::SpherePla
                 lastDigestSec_ = now;
             }
 
-            const derivean::sim::Vec3 playerDir{frame->sphere.up[0], frame->sphere.up[1], frame->sphere.up[2]};
+            const derivean::geometry::Vec3 playerDir{frame->sphere.up[0], frame->sphere.up[1], frame->sphere.up[2]};
             updateVolcanoInspector(*frame, spherePlanet, input, aspect, dpW, dpH);
-            std::optional<derivean::sim::Vec3> hit;
+            std::optional<derivean::geometry::Vec3> hit;
             if (input.globeMouseX >= 0.0f && input.globeMouseX <= 1.0f && input.globeMouseY >= 0.0f && input.globeMouseY <= 1.0f) {
                 hit = derivean::render::GlobeRenderer::raycast(input.globeMouseX, input.globeMouseY, aspect, input.globeView);
             }
             const bool hovered = hit.has_value();
-            const derivean::sim::Vec3 dir = hovered ? *hit : playerDir;
+            const derivean::geometry::Vec3 dir = hovered ? *hit : playerDir;
             setText("globe-subject", hovered ? "CURSOR" : "PLAYER");
 
             const double gLat = std::asin(std::clamp(dir.z, -1.0, 1.0)) * kRadToDeg;

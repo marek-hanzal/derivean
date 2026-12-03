@@ -10,7 +10,7 @@
 // Sine, cosine, tangent and arcs for the simulation's hot calls, built and bounded as
 // core/fn/Approx.hpp says: double 1e-10 relative, float 1 ulp, the same bits on macOS and Windows.
 
-namespace derivean::sim::approx {
+namespace derivean::core::approx {
 
 namespace detail {
 
@@ -152,4 +152,4 @@ template<typename T> void acos(T) = delete;
 template<typename A, typename B> void atan2(A, B) = delete;
 template<typename T, typename S> void sincos(T, S&, S&) = delete;
 
-} // namespace derivean::sim::approx
+} // namespace derivean::core::approx

@@ -19,13 +19,13 @@ RiverSectionFlow riverSectionAtDepth(const RiverSection& section, double depthM)
     const double left = section.leftRun * (depth / section.leftRise);
     const double right = section.rightRun * (depth / section.rightRise);
     const double area = depth * (0.5 * left + 0.5 * right);
-    const double perimeter = exact::hypot(depth, left) + exact::hypot(depth, right);
+    const double perimeter = core::exact::hypot(depth, left) + core::exact::hypot(depth, right);
     if (!(area > 0.0) || !std::isfinite(area) || !std::isfinite(perimeter)) return {};
 
     // Dalrymple & Benson (1967), USGS TWRI 3-A2, Eq. 1; Manning (1891), credits/hydrology.md.
     // Use SI units and the wetted bed perimeter of the two sloping banks.
-    const double radiusRoot = exact::cbrt(area / perimeter);
-    const double speed = radiusRoot * radiusRoot * std::sqrt(std::max(0.0, section.slope)) / BedRoughness;
+    const double radiusRoot = core::exact::cbrt(area / perimeter);
+    const double speed = radiusRoot * radiusRoot * std::sqrt(std::max(0.0, section.slope)) / hydrology::BedRoughness;
     const double discharge = area * speed;
     if (!std::isfinite(discharge)) return {};
     return {depth, speed, discharge};

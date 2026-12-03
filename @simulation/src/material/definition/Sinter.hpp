@@ -2,7 +2,7 @@
 
 #include "material/type/MaterialDefinition.hpp"
 
-namespace derivean::sim::definition {
+namespace derivean::material::definition {
 
 // Opaline silica that hot spring water lays down as it cools: rims, terraces and geyser cones.
 inline constexpr MaterialDefinition Sinter{
@@ -35,4 +35,4 @@ inline constexpr MaterialDefinition Sinter{
     .massFriction = 28.0f,
 };
 
-} // namespace derivean::sim::definition
+} // namespace derivean::material::definition

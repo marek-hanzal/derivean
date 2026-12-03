@@ -14,7 +14,7 @@ namespace derivean::sim {
 // (Richards, Duncan & Courtillot 1989; Campbell & Griffiths 1990; Sleep 1990; Steinberger & O'Connell 1998).
 struct MantlePlume {
     uint64_t id{};              // deterministic monotonic conduit id
-    Vec3 position{};            // unit ECEF position on S²
+    geometry::Vec3 position{};            // unit ECEF position on S²
     double excessKelvin{};      // K peak thermal excess above ambient mantle (150–300 K)
     double radiusRad{};         // rad Gaussian conduit half-width on S² (head ~750 km -> tail ~200 km)
     double ageYears{};          // yr elapsed since plume head arrival
@@ -61,7 +61,7 @@ struct SphereMantle {
 
 struct MantleSample {
     double temp{};        // K anomaly
-    Vec3 velocity;        // m/yr ECEF tangent vector
+    geometry::Vec3 velocity;        // m/yr ECEF tangent vector
     double divergence{};  // 1/yr
 };
 
@@ -73,10 +73,10 @@ struct MantleInterpolation {
 
 // Precomputed per-node ECEF velocity and polar-ring averages for O(1) cell sampling on the crust grid.
 struct MantleSampleCache {
-    std::vector<Vec3> velEcef;
+    std::vector<geometry::Vec3> velEcef;
     double northTemp{}, southTemp{};
     double northDiv{}, southDiv{};
-    Vec3 northVel{}, southVel{};
+    geometry::Vec3 northVel{}, southVel{};
 };
 
 } // namespace derivean::sim

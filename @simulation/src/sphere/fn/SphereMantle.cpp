@@ -37,18 +37,18 @@ double boundaryLayerRmsKelvin(double potentialKelvin, double surfaceKelvin) {
     const double deltaT = std::max(0.0, potentialKelvin - surfaceKelvin);
     if (!(deltaT > 0.0)) return 0.0;
     const double boundaryM = mantleBoundaryDepth(potentialKelvin, surfaceKelvin, 1.0);
-    const double blShare = std::clamp(boundaryM / MantleShellDepthM, 0.0, 1.0);
+    const double blShare = std::clamp(boundaryM / mantle::MantleShellDepthM, 0.0, 1.0);
     constexpr double ErfcVarianceCoeff = (2.0 - std::numbers::sqrt2) / (2.0 * std::numbers::pi);
     return deltaT * std::sqrt(ErfcVarianceCoeff * blShare);
 }
 
-Vec3 sampleCachedVelocityEcef(const SpectralBasis& b, std::span<const Vec3> velEcef,
-                              Vec3 northPoleVel, Vec3 southPoleVel, Vec3 unitDir) {
-    const Vec3 u = normalized(unitDir);
+geometry::Vec3 sampleCachedVelocityEcef(const SpectralBasis& b, std::span<const geometry::Vec3> velEcef,
+                              geometry::Vec3 northPoleVel, geometry::Vec3 southPoleVel, geometry::Vec3 unitDir) {
+    const geometry::Vec3 u = normalized(unitDir);
     const MantleInterpolation sample = mantleInterpolation(b, u);
     const auto [na, nb, nc, nd] = sample.nodes;
     const double x = sample.longitude, y = sample.latitude;
-    Vec3 vel3 = (velEcef[size_t(na)] * (1.0 - x) + velEcef[size_t(nb)] * x) * (1.0 - y)
+    geometry::Vec3 vel3 = (velEcef[size_t(na)] * (1.0 - x) + velEcef[size_t(nb)] * x) * (1.0 - y)
               + (velEcef[size_t(nc)] * (1.0 - x) + velEcef[size_t(nd)] * x) * y;
     if (!b.mu.empty() && (u.z > b.mu.front() || u.z < b.mu.back())) {
         const bool north = u.z > 0.0;
@@ -150,8 +150,8 @@ double interpolateMantleCubic(const SpectralBasis& b, double lat, double lon, st
 }
 
 void updateDeepTimeState(SphereMantle& m, double timeYears) {
-    const double siderealSec = std::max(14400.0, deepTimeAt(timeYears).siderealDay);
-    const double solarSec = std::max(14400.0, solarDay(siderealSec));
+    const double siderealSec = std::max(14400.0, astronomy::deepTimeAt(timeYears).siderealDay);
+    const double solarSec = std::max(14400.0, astronomy::solarDay(siderealSec));
     m.dayHours = solarSec / 3600.0;
     m.omega = 2.0 * std::numbers::pi / siderealSec;
     m.radiogenicHeat = radiogenicHeatAt(timeYears);
@@ -164,8 +164,8 @@ void exchangeLidHeat(const SpectralBasis& basis, std::span<double> anomaly, Mant
     if (hasCrustalFlux && cooling.crustalHeatFlux.size() != anomaly.size())
         throw std::invalid_argument("crustal radiogenic flux must cover the mantle grid");
 
-    constexpr double heatCapacity = MantleDensity * SilicateHeatCapacity * MantleBlanketingDepthM;
-    const double scale = dtYears * JulianYear / heatCapacity;
+    constexpr double heatCapacity = mantle::MantleDensity * SilicateHeatCapacity * mantle::MantleBlanketingDepthM;
+    const double scale = dtYears * astronomy::JulianYear / heatCapacity;
     const auto localFluxAt = [&](size_t idx) {
         return cooling.conductance[idx] * cooling.contrastKelvin
              - (hasCrustalFlux ? cooling.crustalHeatFlux[idx] : 0.0);
@@ -209,9 +209,9 @@ bool limitMantleAnomalies(const SpectralBasis& basis, std::span<double> anomaly,
 // Herzberg et al. 2007; Bryan & Ernst 2008 §2; Courtillot et al. 2003, credits/planet.md).
 constexpr double PlumeHeadRadiusM = 750'000.0;        // ~1500 km flattened plume-head diameter
 constexpr double PlumeTailRadiusM = 200'000.0;        // ~400 km narrow plume-tail conduit diameter
-constexpr double PlumeHeadRadiusRad = PlumeHeadRadiusM / PlanetRadius;
-constexpr double PlumeTailRadiusRad = PlumeTailRadiusM / PlanetRadius;
-constexpr double PlumeHeadDurationYr = 3.0 * Myr;     // 1–5 Myr main LIP surge pulse
+constexpr double PlumeHeadRadiusRad = PlumeHeadRadiusM / geometry::PlanetRadius;
+constexpr double PlumeTailRadiusRad = PlumeTailRadiusM / geometry::PlanetRadius;
+constexpr double PlumeHeadDurationYr = 3.0 * chronology::Myr;     // 1–5 Myr main LIP surge pulse
 constexpr double PlumeLowerMantleDriftShare = 0.10;   // lower-mantle drift ~0.5–1 cm/yr vs ~5–10 cm/yr plates
 constexpr double PlumeRefTailBuoyancyKgS = 1.5e3;     // 1.5 Mg/s median major hotspot tail flux (Sleep 1990 Table 1)
 constexpr double PlumeHeadFluxMultiplier = 5.0;       // ~5x elevated plume-head impingement flux (Richards et al. 1989)
@@ -231,7 +231,7 @@ void computeDynamicTopographyFromSpectral(const SpectralBasis& b,
     //   h_dyn,lm = (UpperMantleDensity / AsthenosphereDensity) * H_l * SilicateExpansion * D_layer * T_lm
     // Degree l = 0 is zeroed so global dynamic topography has exact zero mean.
     const auto kernels = mantleStokesDynamicTopographyKernels();
-    const double baseScale = (UpperMantleDensity / AsthenosphereDensity)
+    const double baseScale = (mantle::UpperMantleDensity / AsthenosphereDensity)
         * SilicateExpansion * mantleStokesBuoyancyLayerDepthM();
     std::vector<double> hRe(size_t(b.modes), 0.0), hIm(size_t(b.modes), 0.0);
     for (int mOrd = 0; mOrd <= b.truncation; ++mOrd) {
@@ -246,18 +246,18 @@ void computeDynamicTopographyFromSpectral(const SpectralBasis& b,
 }
 
 double plumeTargetBuoyancyKgS(const MantlePlume& p, double uConvMPerYr) {
-    const double life = p.lifetimeYears > 0.0 ? p.lifetimeYears : 100.0 * Myr;
+    const double life = p.lifetimeYears > 0.0 ? p.lifetimeYears : 100.0 * chronology::Myr;
     if (p.ageYears >= life || !(p.excessKelvin > 0.0)) return 0.0;
     const double headDur = std::max(1.0, p.headDurationYears);
     const double headBoost = p.ageYears < headDur
         ? 1.0
-        : exact::exp(-(p.ageYears - headDur) / headDur);
+        : core::exact::exp(-(p.ageYears - headDur) / headDur);
     const double headFactor = 1.0 + (PlumeHeadFluxMultiplier - 1.0) * headBoost;
     const double lifeTaper = p.ageYears > 0.8 * life
         ? std::max(0.0, (life - p.ageYears) / (0.2 * life))
         : 1.0;
     // Plume buoyancy flux scales with boundary-layer Ra^(1/3) ∝ u_conv^(1/2) (Sleep 1990; Foley & Bercovici 2014).
-    const double speedScale = std::sqrt(std::clamp(uConvMPerYr / ReferenceMantleSpeedMPerYear, 0.0625, 16.0));
+    const double speedScale = std::sqrt(std::clamp(uConvMPerYr / mantle::ReferenceMantleSpeedMPerYear, 0.0625, 16.0));
     return PlumeRefTailBuoyancyKgS * (p.excessKelvin / PlumeRefExcessK) * speedScale * headFactor * lifeTaper;
 }
 
@@ -267,7 +267,7 @@ void stepMantlePlumes(SphereMantle& m, const MantleLidCooling& cooling, double d
         return;
     }
     const double deltaT = std::max(0.0, cooling.potentialKelvin - cooling.surfaceKelvin);
-    constexpr double planetArea = 4.0 * std::numbers::pi * PlanetRadius * PlanetRadius;
+    constexpr double planetArea = 4.0 * std::numbers::pi * geometry::PlanetRadius * geometry::PlanetRadius;
     // Cap total plume heat flux strictly by the CMB thermal boundary layer heat budget
     // (Sleep 1990 Eq. 1: Q_plume = (c_p / alpha) * B <= q_cmb * A_planet).
     // When caller omits cmbHeatFluxWm2, fall back to Davies (1988) / Sleep (1990) ~20% CMB bottom-heating share.
@@ -289,20 +289,20 @@ void stepMantlePlumes(SphereMantle& m, const MantleLidCooling& cooling, double d
     const SpectralBasis& b = m.spectralBasis();
     for (auto& p : m.plumes) {
         p.ageYears += dtYears;
-        const Vec3 vMantle = sampleMantleAt(m, p.position, mantleInterpolation(b, p.position), cache).velocity;
-        const Vec3 vDrift = vMantle * PlumeLowerMantleDriftShare;
-        p.position = normalized(p.position + vDrift * (dtYears / PlanetRadius));
+        const geometry::Vec3 vMantle = sampleMantleAt(m, p.position, mantleInterpolation(b, p.position), cache).velocity;
+        const geometry::Vec3 vDrift = vMantle * PlumeLowerMantleDriftShare;
+        p.position = normalized(p.position + vDrift * (dtYears / geometry::PlanetRadius));
         const double headDur = std::max(1.0, p.headDurationYears);
         if (p.ageYears < headDur) {
             p.radiusRad = PlumeHeadRadiusRad;
         } else {
-            const double tailBlend = -exact::expm1(-(p.ageYears - headDur) / headDur);
+            const double tailBlend = -core::exact::expm1(-(p.ageYears - headDur) / headDur);
             p.radiusRad = std::lerp(PlumeHeadRadiusRad, PlumeTailRadiusRad, tailBlend);
         }
         p.buoyancyFluxKgS = plumeTargetBuoyancyKgS(p, uConvMPerYr);
     }
     m.plumes.erase(std::remove_if(m.plumes.begin(), m.plumes.end(), [](const MantlePlume& p) {
-        const double life = p.lifetimeYears > 0.0 ? p.lifetimeYears : 100.0 * Myr;
+        const double life = p.lifetimeYears > 0.0 ? p.lifetimeYears : 100.0 * chronology::Myr;
         return p.ageYears >= life || !(p.buoyancyFluxKgS > 0.0);
     }), m.plumes.end());
 
@@ -317,17 +317,17 @@ void stepMantlePlumes(SphereMantle& m, const MantleLidCooling& cooling, double d
 
     // 3. Deterministic plume-head nucleation from sustained hot mantle upwellings (> MantlePlumeExcessK)
     //    paced at one quarter of the mantle convective overturn time (~18 Myr at Earth; Coffin & Eldholm 1994).
-    const double nucleationIntervalYr = MantleShellDepthM / (4.0 * std::max(0.01, uConvMPerYr));
+    const double nucleationIntervalYr = mantle::MantleShellDepthM / (4.0 * std::max(0.01, uConvMPerYr));
     double youngestAgeYr = nucleationIntervalYr;
     if (!m.plumes.empty()) {
         youngestAgeYr = m.plumes.front().ageYears;
         for (const auto& p : m.plumes) youngestAgeYr = std::min(youngestAgeYr, p.ageYears);
     }
     if (m.plumes.size() < MaxActivePlumes && youngestAgeYr >= nucleationIntervalYr && totalBuoyancy < maxTotalBuoyancyKgS) {
-        const double cosMinSep = exact::cos(2.0 * PlumeHeadRadiusRad);
+        const double cosMinSep = core::exact::cos(2.0 * PlumeHeadRadiusRad);
         const int nLat = b.nLat, nLon = b.nLon;
-        double bestTemp = MantlePlumeExcessK;
-        Vec3 bestPos{};
+        double bestTemp = mantle::MantlePlumeExcessK;
+        geometry::Vec3 bestPos{};
         bool found = false;
         for (int j = 0; j < nLat; ++j) {
             const double sinL = b.mu[size_t(j)], cosL = b.cosLat[size_t(j)];
@@ -344,7 +344,7 @@ void stepMantlePlumes(SphereMantle& m, const MantleLidCooling& cooling, double d
                 if (j > 0 && t < m.temp[size_t(j - 1) * size_t(nLon) + size_t(i)]) continue;
                 if (j + 1 < nLat && t < m.temp[size_t(j + 1) * size_t(nLon) + size_t(i)]) continue;
 
-                const Vec3 pos{cosL * b.cosLon[size_t(i)], cosL * b.sinLon[size_t(i)], sinL};
+                const geometry::Vec3 pos{cosL * b.cosLon[size_t(i)], cosL * b.sinLon[size_t(i)], sinL};
                 bool tooClose = false;
                 for (const auto& p : m.plumes) {
                     if (dot(pos, p.position) > cosMinSep) { tooClose = true; break; }
@@ -359,11 +359,11 @@ void stepMantlePlumes(SphereMantle& m, const MantleLidCooling& cooling, double d
             MantlePlume np;
             np.id = m.nextPlumeId++;
             np.position = normalized(bestPos);
-            np.excessKelvin = std::clamp(bestTemp + MantlePlumeExcessK, PlumeMinExcessK, PlumeMaxExcessK);
+            np.excessKelvin = std::clamp(bestTemp + mantle::MantlePlumeExcessK, PlumeMinExcessK, PlumeMaxExcessK);
             np.radiusRad = PlumeHeadRadiusRad;
             np.ageYears = 0.0;
             np.headDurationYears = PlumeHeadDurationYr;
-            np.lifetimeYears = std::clamp(MantleShellDepthM / std::max(0.01, uConvMPerYr), 40.0 * Myr, 200.0 * Myr);
+            np.lifetimeYears = std::clamp(mantle::MantleShellDepthM / std::max(0.01, uConvMPerYr), 40.0 * chronology::Myr, 200.0 * chronology::Myr);
             const double headB = plumeTargetBuoyancyKgS(np, uConvMPerYr);
             const double remainingB = maxTotalBuoyancyKgS - totalBuoyancy;
             if (remainingB >= 0.5 * headB) {
@@ -377,11 +377,11 @@ void stepMantlePlumes(SphereMantle& m, const MantleLidCooling& cooling, double d
 } // namespace
 
 double radiogenicHeatAt(double timeYears) {
-    const double beforeGyr = (PresentAge - std::max(0.0, timeYears)) * 1.0e-9;
-    return 0.382 * exact::exp2(beforeGyr / 4.468)
-         + 0.017 * exact::exp2(beforeGyr / 0.7038)
-         + 0.405 * exact::exp2(beforeGyr / 14.05)
-         + 0.196 * exact::exp2(beforeGyr / 1.248);
+    const double beforeGyr = (astronomy::PresentAge - std::max(0.0, timeYears)) * 1.0e-9;
+    return 0.382 * core::exact::exp2(beforeGyr / 4.468)
+         + 0.017 * core::exact::exp2(beforeGyr / 0.7038)
+         + 0.405 * core::exact::exp2(beforeGyr / 14.05)
+         + 0.196 * core::exact::exp2(beforeGyr / 1.248);
 }
 
 SphereMantle makeSphereMantle(uint64_t seed, int truncation) {
@@ -396,9 +396,9 @@ SphereMantle makeSphereMantle(uint64_t seed, int truncation) {
     // convective harmonic degree l_c = pi * R_mid / (sqrt(2) * D_mantle) (~3.77) and scaled
     // to the Turcotte & Schubert (2014) erfc boundary-layer RMS (~56.4 K at reference Earth).
     constexpr double ReferenceSurfaceK = 288.0;
-    constexpr double MidRadiusM = PlanetRadius - 0.5 * MantleShellDepthM;
-    constexpr double CriticalDegree = std::numbers::pi * MidRadiusM / (std::numbers::sqrt2 * MantleShellDepthM);
-    const double targetRmsK = boundaryLayerRmsKelvin(ReferenceMantleKelvin, ReferenceSurfaceK);
+    constexpr double MidRadiusM = geometry::PlanetRadius - 0.5 * mantle::MantleShellDepthM;
+    constexpr double CriticalDegree = std::numbers::pi * MidRadiusM / (std::numbers::sqrt2 * mantle::MantleShellDepthM);
+    const double targetRmsK = boundaryLayerRmsKelvin(mantle::ReferenceMantleKelvin, ReferenceSurfaceK);
     const auto shapeAt = [](int l) {
         const double x = double(l) / CriticalDegree;
         const double s = 1.0 + x * x;
@@ -412,18 +412,18 @@ SphereMantle makeSphereMantle(uint64_t seed, int truncation) {
     const double normScale = unitVariance > 0.0 ? targetRmsK / std::sqrt(unitVariance) : 0.0;
 
     std::vector<double> tRe(size_t(b.modes), 0.0), tIm(size_t(b.modes), 0.0);
-    const uint64_t tSeed = stream(seed, 0x4d414e54); // "MANT"
+    const uint64_t tSeed = core::stream(seed, 0x4d414e54); // "MANT"
     for (int mOrd = 0; mOrd <= b.truncation; ++mOrd) {
         for (int l = std::max(1, mOrd); l <= b.truncation; ++l) {
             const int k = spectralMode(b.truncation, l, mOrd);
             const double amp = normScale * shapeAt(l);
             const double modeAmp = mOrd > 0 ? (amp / std::numbers::sqrt2) : amp;
-            tRe[size_t(k)] = ranged(hash(tSeed, uint64_t(k) * 2), -modeAmp, modeAmp);
-            tIm[size_t(k)] = mOrd > 0 ? ranged(hash(tSeed, uint64_t(k) * 2 + 1), -modeAmp, modeAmp) : 0.0;
+            tRe[size_t(k)] = core::ranged(core::hash(tSeed, uint64_t(k) * 2), -modeAmp, modeAmp);
+            tIm[size_t(k)] = mOrd > 0 ? core::ranged(core::hash(tSeed, uint64_t(k) * 2 + 1), -modeAmp, modeAmp) : 0.0;
         }
     }
     toGrid(b, tRe, tIm, m.temp);
-    limitMantleAnomalies(b, m.temp, 0.5 * (ReferenceMantleKelvin - ReferenceSurfaceK));
+    limitMantleAnomalies(b, m.temp, 0.5 * (mantle::ReferenceMantleKelvin - ReferenceSurfaceK));
     zeroMantleFlow(m);
     return m;
 }
@@ -433,7 +433,7 @@ void stepSphereMantle(SphereMantle& m, MantleLidCooling cooling, const std::vect
                       std::span<const double> plateVelEast,
                       std::span<const double> plateVelNorth,
                       SpectralWorkspace* externalWs,
-                      Workers* workers) {
+                      core::Workers* workers) {
     if (dtYears <= 0.0) return;
     const SpectralBasis& b = m.spectralBasis();
     const int nLat = b.nLat, nLon = b.nLon;
@@ -441,7 +441,7 @@ void stepSphereMantle(SphereMantle& m, MantleLidCooling cooling, const std::vect
     struct MantleStepScratch {
         SpectralWorkspace spectral;
         std::vector<double> torEast, torNorth, nextTemp, tRe, tIm;
-        std::vector<Vec3> torEcef;
+        std::vector<geometry::Vec3> torEcef;
     };
     static thread_local MantleStepScratch tlsScratch;
     SpectralWorkspace* ws = externalWs ? externalWs : &tlsScratch.spectral;
@@ -452,7 +452,7 @@ void stepSphereMantle(SphereMantle& m, MantleLidCooling cooling, const std::vect
     auto& torEast = tlsScratch.torEast;
     auto& torNorth = tlsScratch.torNorth;
     auto& torEcef = tlsScratch.torEcef;
-    Vec3 torNorthPole{}, torSouthPole{};
+    geometry::Vec3 torNorthPole{}, torSouthPole{};
     bool hasToroidalPlate = false;
     if (hasPlateInput) {
         helmholtzToroidal(b, plateVelEast, plateVelNorth, torEast, torNorth, ws);
@@ -465,8 +465,8 @@ void stepSphereMantle(SphereMantle& m, MantleLidCooling cooling, const std::vect
                 for (int i = 0; i < nLon; ++i) {
                     const size_t idx = size_t(j) * size_t(nLon) + size_t(i);
                     const double sinP = b.sinLon[size_t(i)], cosP = b.cosLon[size_t(i)];
-                    const Vec3 east{-sinP, cosP, 0.0};
-                    const Vec3 north{-sinL * cosP, -sinL * sinP, cosL};
+                    const geometry::Vec3 east{-sinP, cosP, 0.0};
+                    const geometry::Vec3 north{-sinL * cosP, -sinL * sinP, cosL};
                     torEcef[idx] = east * torEast[idx] + north * torNorth[idx];
                 }
             }
@@ -483,8 +483,8 @@ void stepSphereMantle(SphereMantle& m, MantleLidCooling cooling, const std::vect
 
     auto& nextTemp = tlsScratch.nextTemp;
     nextTemp.resize(total);
-    constexpr double heatCapacity = MantleDensity * SilicateHeatCapacity * MantleBlanketingDepthM;
-    const double slabScale = dtYears * JulianYear / heatCapacity;
+    constexpr double heatCapacity = mantle::MantleDensity * SilicateHeatCapacity * mantle::MantleBlanketingDepthM;
+    const double slabScale = dtYears * astronomy::JulianYear / heatCapacity;
     const auto advectRows = [&](int jBegin, int jEnd) {
         for (int j = jBegin; j < jEnd; ++j) {
             const double sinL = b.mu[size_t(j)], cosL = b.cosLat[size_t(j)];
@@ -493,13 +493,13 @@ void stepSphereMantle(SphereMantle& m, MantleLidCooling cooling, const std::vect
                 double theta = m.temp[idx];
                 if (hasToroidalPlate) {
                     const double sinP = b.sinLon[size_t(i)], cosP = b.cosLon[size_t(i)];
-                    const Vec3 pos{cosL * cosP, cosL * sinP, sinL};
-                    const Vec3 vel0 = torEcef[idx] * 0.5;
-                    const Vec3 midPos = normalized(pos - vel0 * (0.5 * dtYears / PlanetRadius));
-                    const Vec3 velMid = sampleCachedVelocityEcef(b, torEcef, torNorthPole, torSouthPole, midPos) * 0.5;
-                    const Vec3 dep = normalized(pos - velMid * (dtYears / PlanetRadius));
-                    const double dLat = approx::asin(std::clamp(dep.z, -1.0, 1.0));
-                    const double dLon = approx::atan2(dep.y, dep.x);
+                    const geometry::Vec3 pos{cosL * cosP, cosL * sinP, sinL};
+                    const geometry::Vec3 vel0 = torEcef[idx] * 0.5;
+                    const geometry::Vec3 midPos = normalized(pos - vel0 * (0.5 * dtYears / geometry::PlanetRadius));
+                    const geometry::Vec3 velMid = sampleCachedVelocityEcef(b, torEcef, torNorthPole, torSouthPole, midPos) * 0.5;
+                    const geometry::Vec3 dep = normalized(pos - velMid * (dtYears / geometry::PlanetRadius));
+                    const double dLat = core::approx::asin(std::clamp(dep.z, -1.0, 1.0));
+                    const double dLon = core::approx::atan2(dep.y, dep.x);
                     theta = interpolateMantleCubic(b, dLat, dLon, m.temp);
                 }
                 const double slab = idx < slabCooling.size() ? slabCooling[idx] : 0.0;
@@ -533,7 +533,7 @@ void stepSphereMantle(SphereMantle& m, MantleLidCooling cooling, const std::vect
         || !cooling.conductance.empty() || !slabCooling.empty();
     const double uConv = mantleConvectionSpeed(cooling.potentialKelvin, cooling.surfaceKelvin);
     const double activeSpeed = (!openMagma && thermallyCoupled) ? std::max(m.rmsSpeed, uConv) : m.rmsSpeed;
-    const double overturns = dtYears * activeSpeed / MantleShellDepthM;
+    const double overturns = dtYears * activeSpeed / mantle::MantleShellDepthM;
 
     auto& tRe = tlsScratch.tRe;
     auto& tIm = tlsScratch.tIm;
@@ -559,15 +559,15 @@ void stepSphereMantle(SphereMantle& m, MantleLidCooling cooling, const std::vect
         // equilibrium thermal fluctuation dT_fluct = kappa * deltaT * Nu / (D * u_magma).
         const double rmsT = std::sqrt(totalPower);
         if (rmsT > 0.0 && deltaT > 0.0) {
-            const double nuMagma = MantleShellDepthM
+            const double nuMagma = mantle::MantleShellDepthM
                 / std::max(1.0, mantleBoundaryDepth(cooling.potentialKelvin, cooling.surfaceKelvin, 1.0));
-            const double uMagma = exact::cbrt(SilicateExpansion * Gravity * SilicateThermalDiffusivity * deltaT * nuMagma);
+            const double uMagma = core::exact::cbrt(SilicateExpansion * physics::Gravity * mantle::SilicateThermalDiffusivity * deltaT * nuMagma);
             if (uMagma > 0.0) {
-                const double tauMagmaYears = (MantleShellDepthM / uMagma) / JulianYear;
-                const double fluctRmsK = (SilicateThermalDiffusivity * deltaT * nuMagma) / (MantleShellDepthM * uMagma);
+                const double tauMagmaYears = (mantle::MantleShellDepthM / uMagma) / astronomy::JulianYear;
+                const double fluctRmsK = (mantle::SilicateThermalDiffusivity * deltaT * nuMagma) / (mantle::MantleShellDepthM * uMagma);
                 if (rmsT > fluctRmsK && tauMagmaYears > 0.0) {
                     const double targetRms = fluctRmsK
-                        + (rmsT - fluctRmsK) * exact::exp(-dtYears / tauMagmaYears);
+                        + (rmsT - fluctRmsK) * core::exact::exp(-dtYears / tauMagmaYears);
                     const double relax = targetRms / rmsT;
                     for (size_t k = 1; k < tRe.size(); ++k) { tRe[k] *= relax; tIm[k] *= relax; }
                 }
@@ -583,29 +583,29 @@ void stepSphereMantle(SphereMantle& m, MantleLidCooling cooling, const std::vect
         // governs kappa_eff = kappa * (1 + Pe_mix) consistently in both supercriticality and diffusion.
         constexpr double SphericalFreeSlipRaC = 711.9;
         constexpr double LowerViscosityRatio = 20.0;
-        constexpr double UpperDepthShare = MantleUpperLayerDepthM / MantleShellDepthM;
+        constexpr double UpperDepthShare = mantle::MantleUpperLayerDepthM / mantle::MantleShellDepthM;
         constexpr double TwoLayerMeanRefViscosity =
-            UpperDepthShare * UpperMantleRefViscosity
-          + (1.0 - UpperDepthShare) * (LowerViscosityRatio * UpperMantleRefViscosity);
-        constexpr double BulkRayleighCoeff = SilicateDensity * Gravity * SilicateExpansion
-            * MantleShellDepthM * MantleShellDepthM * MantleShellDepthM / SilicateThermalDiffusivity;
+            UpperDepthShare * mantle::UpperMantleRefViscosity
+          + (1.0 - UpperDepthShare) * (LowerViscosityRatio * mantle::UpperMantleRefViscosity);
+        constexpr double BulkRayleighCoeff = SilicateDensity * physics::Gravity * SilicateExpansion
+            * mantle::MantleShellDepthM * mantle::MantleShellDepthM * mantle::MantleShellDepthM / mantle::SilicateThermalDiffusivity;
         const double etaBulk = TwoLayerMeanRefViscosity * std::max(1.0e-6, mantleSolidViscosityRatio(cooling.potentialKelvin));
         const double rayleigh = BulkRayleighCoeff * deltaT / etaBulk;
-        const double uConvMps = uConv / JulianYear;
-        constexpr double MixingLengthM = 0.5 * MantleShellDepthM;
-        const double pecletMix = uConvMps * MixingLengthM / SilicateThermalDiffusivity;
+        const double uConvMps = uConv / astronomy::JulianYear;
+        constexpr double MixingLengthM = 0.5 * mantle::MantleShellDepthM;
+        const double pecletMix = uConvMps * MixingLengthM / mantle::SilicateThermalDiffusivity;
         const double supercriticality = (rayleigh / (1.0 + pecletMix)) / SphericalFreeSlipRaC;
         // Fundamental vertical mode k_z = pi / D_mantle with unified kappa_eff = kappa * (1 + Pe_mix):
         // decay per overturn (D_mantle / u_conv) is kappa_eff * k_z^2 * (D / u_conv)
         //   = pi^2 * (l_mix / D_mantle) * (1 + 1 / Pe_mix).
-        constexpr double DiffPrefactor = std::numbers::pi * std::numbers::pi * (MixingLengthM / MantleShellDepthM);
+        constexpr double DiffPrefactor = std::numbers::pi * std::numbers::pi * (MixingLengthM / mantle::MantleShellDepthM);
         const double diffPerOverturn = pecletMix > 0.0
             ? DiffPrefactor * (1.0 + 1.0 / pecletMix)
             : DiffPrefactor;
 
         const auto modalWork = mantleStokesModalWork();
-        constexpr double MidRadiusM = PlanetRadius - 0.5 * MantleShellDepthM;
-        constexpr double Kz = std::numbers::pi * MidRadiusM / MantleShellDepthM;
+        constexpr double MidRadiusM = geometry::PlanetRadius - 0.5 * mantle::MantleShellDepthM;
+        constexpr double Kz = std::numbers::pi * MidRadiusM / mantle::MantleShellDepthM;
         constexpr double Kz2 = Kz * Kz;
         static const auto modalEfficiency = [&] {
             std::array<double, 129> eff{};
@@ -637,12 +637,12 @@ void stepSphereMantle(SphereMantle& m, MantleLidCooling cooling, const std::vect
             const double r = rate[size_t(l)];
             if (r > 0.0 && degreePower[size_t(l)] > 0.0 && sumPositiveRate > 0.0 && totalSatEnergy > 0.0) {
                 const double eSat = totalSatEnergy * (r / sumPositiveRate);
-                const double expNeg2 = exact::exp(-2.0 * r * overturns);
+                const double expNeg2 = core::exact::exp(-2.0 * r * overturns);
                 const double ratio = degreePower[size_t(l)] / eSat;
                 const double denom = expNeg2 + ratio * (1.0 - expNeg2);
                 gainByL[size_t(l)] = 1.0 / std::sqrt(std::max(1.0e-30, denom));
             } else {
-                gainByL[size_t(l)] = exact::exp(r * overturns);
+                gainByL[size_t(l)] = core::exact::exp(r * overturns);
             }
         }
         for (int mOrd = 0; mOrd <= b.truncation; ++mOrd) {
@@ -685,10 +685,10 @@ void refreshMantleDynamicTopography(SphereMantle& m, SpectralWorkspace* ws) {
     computeMantleDynamicTopography(m, m.dynamicTopographyM, ws);
 }
 
-double sampleMantleDynamicTopographyM(const SphereMantle& m, Vec3 unitDir, const MantleInterpolation& sample) {
+double sampleMantleDynamicTopographyM(const SphereMantle& m, geometry::Vec3 unitDir, const MantleInterpolation& sample) {
     if (!m.basis || m.dynamicTopographyM.size() != m.temp.size() || m.dynamicTopographyM.empty())
         return 0.0;
-    const Vec3 u = normalized(unitDir);
+    const geometry::Vec3 u = normalized(unitDir);
     const SpectralBasis& b = m.spectralBasis();
     double h = interpolateMantle(sample, m.dynamicTopographyM);
     if (!b.mu.empty() && (u.z > b.mu.front() || u.z < b.mu.back())) {
@@ -706,15 +706,15 @@ double sampleMantleDynamicTopographyM(const SphereMantle& m, Vec3 unitDir, const
     return h;
 }
 
-double sampleMantleDynamicTopographyM(const SphereMantle& m, Vec3 unitDir) {
+double sampleMantleDynamicTopographyM(const SphereMantle& m, geometry::Vec3 unitDir) {
     if (!m.basis || m.dynamicTopographyM.size() != m.temp.size() || m.dynamicTopographyM.empty())
         return 0.0;
     return sampleMantleDynamicTopographyM(m, unitDir, mantleInterpolation(m.spectralBasis(), unitDir));
 }
 
-PlumeSample samplePlumeAt(const SphereMantle& m, Vec3 unitDir) {
+PlumeSample samplePlumeAt(const SphereMantle& m, geometry::Vec3 unitDir) {
     if (m.plumes.empty()) return {};
-    const Vec3 u = normalized(unitDir);
+    const geometry::Vec3 u = normalized(unitDir);
     PlumeSample result{};
     double bestExcess = 0.0;
     for (const auto& p : m.plumes) {
@@ -725,13 +725,13 @@ PlumeSample samplePlumeAt(const SphereMantle& m, Vec3 unitDir) {
         const double chordSq = std::max(0.0, 2.0 * (1.0 - cosTheta));
         const double r2 = p.radiusRad * p.radiusRad;
         if (chordSq > 16.0 * r2) continue;
-        const double weight = exact::exp(-chordSq / r2);
+        const double weight = core::exact::exp(-chordSq / r2);
         const double localExcess = p.excessKelvin * weight;
         // Sleep (1990) Eq. 1: Q_vol = B / (rho_m * alpha * dT) distributed over Gaussian
         // footprint pi * (r_p * R_p)² and asthenospheric shear layer AsthenosphereShearDepthM.
-        const double qVolM3s = p.buoyancyFluxKgS / (MantleDensity * LithosphereExpansion * p.excessKelvin);
-        const double footprintM2 = std::numbers::pi * (p.radiusRad * PlanetRadius) * (p.radiusRad * PlanetRadius);
-        const double axisSpeedMPerYr = (qVolM3s * JulianYear) / footprintM2;
+        const double qVolM3s = p.buoyancyFluxKgS / (mantle::MantleDensity * LithosphereExpansion * p.excessKelvin);
+        const double footprintM2 = std::numbers::pi * (p.radiusRad * geometry::PlanetRadius) * (p.radiusRad * geometry::PlanetRadius);
+        const double axisSpeedMPerYr = (qVolM3s * astronomy::JulianYear) / footprintM2;
         const double localDiv = (axisSpeedMPerYr / AsthenosphereShearDepthM) * weight;
         result.excessKelvin += localExcess;
         result.upwellingRatePerYr += localDiv;
@@ -745,7 +745,7 @@ PlumeSample samplePlumeAt(const SphereMantle& m, Vec3 unitDir) {
     return result;
 }
 
-double samplePlumeAnomalyK(const SphereMantle& m, Vec3 unitDir, bool* isPlumeHead) {
+double samplePlumeAnomalyK(const SphereMantle& m, geometry::Vec3 unitDir, bool* isPlumeHead) {
     const PlumeSample s = samplePlumeAt(m, unitDir);
     if (isPlumeHead) *isPlumeHead = s.isPlumeHead;
     return s.excessKelvin;

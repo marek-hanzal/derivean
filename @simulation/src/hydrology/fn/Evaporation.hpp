@@ -4,7 +4,7 @@
 
 #include <algorithm>
 
-namespace derivean::sim {
+namespace derivean::hydrology {
 
 inline constexpr float StormShare = 0.06f;
 
@@ -20,7 +20,7 @@ inline constexpr float evaporationDemand(float celsius) {
 inline float evaporativeDemand(float temperature) {
     const double tc = std::clamp(double(temperature), -40.0, 95.0);
     const double denom = tc + 237.3;
-    const double esPa = 610.8 * exact::exp((17.27 * tc) / denom);
+    const double esPa = 610.8 * core::exact::exp((17.27 * tc) / denom);
     const double delta = (4098.0 * esPa) / (denom * denom); // d(e_s)/dT in Pa/K
     constexpr double Gamma = 66.0;                          // Pa/K psychrometric constant
     constexpr double AlphaPT = 1.26;                        // Priestley & Taylor (1972)
@@ -37,7 +37,7 @@ inline float evaporativeDemand(float temperature) {
 inline float runoffOf(float rain, float temperature) {
     if (rain <= 1e-4f) return 0;
     const float demand = evaporativeDemand(temperature);
-    return rain * (StormShare + (1.0f - StormShare) * float(exact::exp(-double(demand) / double(rain))));
+    return rain * (StormShare + (1.0f - StormShare) * float(core::exact::exp(-double(demand) / double(rain))));
 }
 
 // 0..1: the share of evaporative demand that precipitation leaves unmet; 0 where rain keeps up.
@@ -45,4 +45,4 @@ inline float aridityOf(float rain, float celsius) {
     return std::clamp(1.0f - std::max(0.0f, rain) / evaporationDemand(celsius), 0.0f, 1.0f);
 }
 
-} // namespace derivean::sim
+} // namespace derivean::hydrology

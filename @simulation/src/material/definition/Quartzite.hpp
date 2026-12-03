@@ -2,7 +2,7 @@
 
 #include "material/type/MaterialDefinition.hpp"
 
-namespace derivean::sim::definition {
+namespace derivean::material::definition {
 
 inline constexpr MaterialDefinition Quartzite{
     .name = "Quartzite",
@@ -33,4 +33,4 @@ inline constexpr MaterialDefinition Quartzite{
     .massFriction = 35.0f,
 };
 
-} // namespace derivean::sim::definition
+} // namespace derivean::material::definition

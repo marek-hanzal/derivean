@@ -1,6 +1,6 @@
 #pragma once
 
-namespace derivean::sim {
+namespace derivean::mantle {
 
 inline constexpr double MantleDensity = 3300.0;              // kg/m³, shallow lithospheric mantle reference density
 inline constexpr double ReferenceMantleKelvin = 1600.0;      // Present-Earth reference potential temperature
@@ -25,4 +25,4 @@ inline constexpr double MantleActivationEnergyJmol = 240'000.0; // J/mol
 // (Davies 1988; Sleep 1990; Herzberg et al. 2007; Dalton et al. 2014, credits/planet.md).
 inline constexpr double MantlePlumeExcessK = 80.0;
 
-} // namespace derivean::sim
+} // namespace derivean::mantle

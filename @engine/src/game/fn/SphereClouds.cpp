@@ -26,7 +26,7 @@ constexpr double CellMetres = 12000.0;
 constexpr double GridSpan = double(GridCells) * CellMetres; // 384 km x 384 km
 constexpr double LapseRate = 0.0065; // K/m standard tropospheric lapse rate
 
-sim::Vec2 rotate2D(double x, double z, double rad) {
+core::Vec2 rotate2D(double x, double z, double rad) {
     const double c = std::cos(rad);
     const double s = std::sin(rad);
     return {x * c - z * s, x * s + z * c};
@@ -38,9 +38,9 @@ double smoothstep(double edge0, double edge1, double x) {
 }
 
 struct CellSample {
-    sim::Vec3 uDir{};
+    geometry::Vec3 uDir{};
     sim::AirSample air{};
-    sim::Vec3 wind{};
+    geometry::Vec3 wind{};
     double ground{};
     double macroElev{};
     double climateT{};
@@ -62,7 +62,7 @@ CloudProjection projectSphereClouds(
     double centerX,
     double centerZ,
     double calendarSeconds,
-    sim::Workers* pool,
+    core::Workers* pool,
     std::span<const sim::GeoEvent> events) {
     CloudProjection proj;
     // Snap projection center to the player's current 12 km cell so the 384 km domain stays centered without jitter.
@@ -71,7 +71,7 @@ CloudProjection projectSphereClouds(
     proj.origin = {snapX - 0.5 * GridSpan, snapZ - 0.5 * GridSpan};
     proj.time = calendarSeconds;
 
-    sim::CloudField& field = proj.field;
+    weather::CloudField& field = proj.field;
     const size_t total = size_t(GridCells) * GridCells;
     const bool hasOcean = planet.surfaceWater > 0.0 && planet.seaLevel > -50000.0;
     const double sea = sim::weatherDatum(planet);
@@ -97,11 +97,11 @@ CloudProjection projectSphereClouds(
     field.snow.assign(total, 0.0f);
     proj.snowpack.assign(total, 0.0f);
     field.snowLine.assign(total, 0.0f);
-    field.snowLadder.assign(total * sim::SnowRungs, 0.0f);
+    field.snowLadder.assign(total * weather::SnowRungs, 0.0f);
     field.aerosolDepth.assign(total, 0.0f);
     field.hazeDepth.assign(total, 0.0f);
     field.hazeTop.assign(total, 0.0f);
-    field.hazeColour.assign(total * sim::HazeColours, 0.0f);
+    field.hazeColour.assign(total * weather::HazeColours, 0.0f);
     field.ashAloft.assign(total, 0.0f);
     field.ashLevel.assign(total, 0.0f);
     if (airState.volcanic.fallRevision != 0) {
@@ -111,7 +111,7 @@ CloudProjection projectSphereClouds(
         proj.ashGround.resize(total);
         for (int z = 0; z < GridCells; ++z) {
             for (int x = 0; x < GridCells; ++x) {
-                const auto dir = sim::normalized(sim::localToEcef(
+                const auto dir = geometry::normalized(sim::localToEcef(
                     anchor, ashX + (x + 0.5) * ashCell, 0.0, ashZ + (z + 0.5) * ashCell));
                 proj.ashGround[size_t(z) * GridCells + size_t(x)] = float(sim::volcanicAshFallAt(airState, dir));
             }
@@ -130,12 +130,12 @@ CloudProjection projectSphereClouds(
             for (int x = 0; x < GridCells; ++x) {
                 const double lx = proj.origin[0] + (double(x) + 0.5) * CellMetres;
                 const size_t idx = size_t(z) * GridCells + size_t(x);
-                const sim::Vec3 ecef = sim::localToEcef(anchor, lx, sea, lz);
-                const sim::Vec3 uDir = sim::normalized(ecef);
+                const geometry::Vec3 ecef = sim::localToEcef(anchor, lx, sea, lz);
+                const geometry::Vec3 uDir = geometry::normalized(ecef);
                 const sim::SphereTerrainColumn col = sim::sampleSphereTerrain(planet, uDir, &rowHint, CellMetres);
                 const double localGround = std::max(sim::sphereWaterSurface(col), col.ground);
                 const sim::AirSample air = sim::sampleSpectralAirAt(airState, uDir, localGround - sea, events, calendarSeconds);
-                const sim::Vec3 wind = sim::ecefVectorToLocal(anchor, air.wind);
+                const geometry::Vec3 wind = sim::ecefVectorToLocal(anchor, air.wind);
                 const sim::TriangleSample tri = sim::locateTriangle(*planet.grid, uDir, rowHint);
                 const double macroElev = sim::sampleField(planet.elevation, tri);
                 const double climateT = sim::sampleField(planet.temperature, tri) - LapseRate * (localGround - macroElev);
@@ -151,7 +151,7 @@ CloudProjection projectSphereClouds(
 
     // C-infinity continuous planetary wave drift (rigid rotation around S² polar axis at ~8.5 m/s synoptic speed)
     // eliminates the v(t)*t phase-jump bug where changing local wind velocity teleported the entire sky!
-    const double driftAng = calendarSeconds * (8.5 / sim::PlanetRadius);
+    const double driftAng = calendarSeconds * (8.5 / geometry::PlanetRadius);
     const double cosD = std::cos(driftAng), sinD = std::sin(driftAng);
     const double upperAng = driftAng * 1.65;
     const double cosU = std::cos(upperAng), sinU = std::sin(upperAng);
@@ -173,7 +173,7 @@ CloudProjection projectSphereClouds(
             const size_t idx = size_t(z) * GridCells + size_t(x);
             const CellSample& cs = cells[idx];
             const sim::AirSample& air = cs.air;
-            const sim::Vec3& wind = cs.wind;
+            const geometry::Vec3& wind = cs.wind;
 
             // Local terrain slope along wind vector -> real windward ascent & leeward foehn clearing!
             const double dhDx = (cells[size_t(z) * GridCells + size_t(xp)].ground - cells[size_t(z) * GridCells + size_t(xm)].ground) * invDx;
@@ -183,26 +183,26 @@ CloudProjection projectSphereClouds(
             const double reliefAgl = std::max(0.0, cs.ground - sea);
 
             // Smoothly advected S² coordinates for mesoscale fronts (~130 km), convective cells (~36 km), and upper cirrus (~160 km).
-            const sim::Vec3 pAdv{
+            const geometry::Vec3 pAdv{
                 cs.uDir.x * cosD + cs.uDir.y * sinD,
                 -cs.uDir.x * sinD + cs.uDir.y * cosD,
                 cs.uDir.z,
             };
-            const sim::Vec3 pUpper{
+            const geometry::Vec3 pUpper{
                 cs.uDir.x * cosU + cs.uDir.y * sinU,
                 -cs.uDir.x * sinU + cs.uDir.y * cosU,
                 cs.uDir.z,
             };
             const double mesoFront =
-                0.68 * sim::gradientNoise3(seed ^ 0x4D45534FULL, pAdv.x * 46.0, pAdv.y * 46.0, pAdv.z * 46.0)
-              + 0.32 * sim::gradientNoise3(seed ^ 0x4D455350ULL, pAdv.x * 112.0, pAdv.y * 112.0, pAdv.z * 112.0);
+                0.68 * core::gradientNoise3(seed ^ 0x4D45534FULL, pAdv.x * 46.0, pAdv.y * 46.0, pAdv.z * 46.0)
+              + 0.32 * core::gradientNoise3(seed ^ 0x4D455350ULL, pAdv.x * 112.0, pAdv.y * 112.0, pAdv.z * 112.0);
             const double rawCell =
-                0.65 * sim::gradientNoise3(seed ^ 0x43454C4CULL, pAdv.x * 165.0 + cellLifecycle * 0.14, pAdv.y * 165.0 - cellLifecycle * 0.11, pAdv.z * 165.0 + cellLifecycle * 0.09)
-              + 0.35 * sim::gradientNoise3(seed ^ 0x43454C4DULL, pAdv.x * 310.0 - cellLifecycle * 0.16, pAdv.y * 310.0 + cellLifecycle * 0.14, pAdv.z * 310.0);
+                0.65 * core::gradientNoise3(seed ^ 0x43454C4CULL, pAdv.x * 165.0 + cellLifecycle * 0.14, pAdv.y * 165.0 - cellLifecycle * 0.11, pAdv.z * 165.0 + cellLifecycle * 0.09)
+              + 0.35 * core::gradientNoise3(seed ^ 0x43454C4DULL, pAdv.x * 310.0 - cellLifecycle * 0.16, pAdv.y * 310.0 + cellLifecycle * 0.14, pAdv.z * 310.0);
             const double mesoCell = smoothstep(0.10, 0.72, rawCell);
             const double upperWave =
-                0.70 * sim::gradientNoise3(seed ^ 0x43495252ULL, pUpper.x * 38.0, pUpper.y * 38.0, pUpper.z * 38.0)
-              + 0.30 * sim::gradientNoise3(seed ^ 0x43495253ULL, pUpper.x * 92.0, pUpper.y * 92.0, pUpper.z * 92.0);
+                0.70 * core::gradientNoise3(seed ^ 0x43495252ULL, pUpper.x * 38.0, pUpper.y * 38.0, pUpper.z * 38.0)
+              + 0.30 * core::gradientNoise3(seed ^ 0x43495253ULL, pUpper.x * 92.0, pUpper.y * 92.0, pUpper.z * 92.0);
 
             const double tempC = air.temperature - 273.15;
             const double rhBase = std::clamp(air.humidity, 0.0, 1.0);
@@ -233,8 +233,8 @@ CloudProjection projectSphereClouds(
             if (hasOcean) {
                 for (const auto& sc : airState.storms) {
                     if (sc.intensity < 0.22) continue;
-                    const double ang = std::acos(std::clamp(sim::dot(cs.uDir, sc.center), -1.0, 1.0));
-                    const double dist = ang * sim::PlanetRadius;
+                    const double ang = std::acos(std::clamp(geometry::dot(cs.uDir, sc.center), -1.0, 1.0));
+                    const double dist = ang * geometry::PlanetRadius;
                     const double outer = std::max(sc.radiusOuter, 1.0);
                     if (dist >= outer * 1.05) continue;
                     if (sc.kind == sim::StormKind::Supercell) {
@@ -291,12 +291,12 @@ CloudProjection projectSphereClouds(
             const double fairDepth = 4.2 + 7.2 * heaping + 4.8 * lowPress;
             const double frontDepth = 13.0 + 11.0 * lowPress;
             const double lowDepth = lowCover * (fairDepth * (1.0 - frontWeight) + frontDepth * frontWeight + 24.0 * stormStrength);
-            const sim::Genus lowGenus =
-                stormCb ? sim::Genus::Cumulonimbus
-                : frontRain ? sim::Genus::Nimbostratus
-                : (lowCover > 0.72 && heaping < 0.25) ? sim::Genus::Stratus
-                : (lowCover > 0.44 && heaping < 0.52) ? sim::Genus::Stratocumulus
-                                                       : sim::Genus::Cumulus;
+            const weather::Genus lowGenus =
+                stormCb ? weather::Genus::Cumulonimbus
+                : frontRain ? weather::Genus::Nimbostratus
+                : (lowCover > 0.72 && heaping < 0.25) ? weather::Genus::Stratus
+                : (lowCover > 0.44 && heaping < 0.52) ? weather::Genus::Stratocumulus
+                                                       : weather::Genus::Cumulus;
 
             field.band[0].cover[idx] = float(lowCover);
             field.band[0].base[idx] = float(lowBase);
@@ -330,12 +330,12 @@ CloudProjection projectSphereClouds(
             const double midTop = midBase + midThick;
             const double midTempC = tempC - LapseRate * (0.5 * (midBase + midTop) - cs.ground);
             const double midIce = std::clamp((-4.0 - midTempC) / 16.0, 0.0, 1.0);
-            const sim::Vec2 midWind = rotate2D(wind.x * 1.38, wind.z * 1.38, 0.22);
-            const sim::Genus midGenus =
-                stormCb ? sim::Genus::Cumulonimbus
-                : leeWave ? sim::Genus::Altocumulus
-                : (midCover > 0.56 || lowPress > 0.48) ? sim::Genus::Altostratus
-                                                       : sim::Genus::Altocumulus;
+            const core::Vec2 midWind = rotate2D(wind.x * 1.38, wind.z * 1.38, 0.22);
+            const weather::Genus midGenus =
+                stormCb ? weather::Genus::Cumulonimbus
+                : leeWave ? weather::Genus::Altocumulus
+                : (midCover > 0.56 || lowPress > 0.48) ? weather::Genus::Altostratus
+                                                       : weather::Genus::Altocumulus;
 
             field.band[1].cover[idx] = float(midCover);
             field.band[1].base[idx] = float(midBase);
@@ -347,7 +347,7 @@ CloudProjection projectSphereClouds(
             field.band[1].genus[idx] = uint8_t(midGenus);
 
             // Band 2 (High tropospheric Cirrus / Cirrostratus / Cumulonimbus feathered ice anvil):
-            const sim::Vec2 highWind = rotate2D(wind.x * 1.85, wind.z * 1.85, 0.36);
+            const core::Vec2 highWind = rotate2D(wind.x * 1.85, wind.z * 1.85, 0.36);
             double highCover = 0.0;
             if (hasOcean) {
                 const double jetCirrus = smoothstep(-0.08, 0.68, upperWave + 0.28 * lowPress - 0.18 * highPress);
@@ -359,11 +359,11 @@ CloudProjection projectSphereClouds(
             const double stormHighBase = midTop - 550.0;
             const double highBase = normalHighBase * (1.0 - stormStrength) + stormHighBase * stormStrength;
             const double highTop = highBase + 1150.0 + 700.0 * lowPress + 1100.0 * stormStrength;
-            const sim::Genus highGenus =
-                stormCb ? sim::Genus::Cumulonimbus
-                : (highCover > 0.56 && lowPress > 0.42) ? sim::Genus::Cirrostratus
-                : (heaping > 0.50 && highCover > 0.26) ? sim::Genus::Cirrocumulus
-                                                       : sim::Genus::Cirrus;
+            const weather::Genus highGenus =
+                stormCb ? weather::Genus::Cumulonimbus
+                : (highCover > 0.56 && lowPress > 0.42) ? weather::Genus::Cirrostratus
+                : (heaping > 0.50 && highCover > 0.26) ? weather::Genus::Cirrocumulus
+                                                       : weather::Genus::Cirrus;
 
             field.band[2].cover[idx] = float(highCover);
             field.band[2].base[idx] = float(highBase);
@@ -390,12 +390,12 @@ CloudProjection projectSphereClouds(
             field.snowLine[idx] = float(snowLine);
             const double authPack = std::clamp(air.snowpack, 0.0, 160.0);
             proj.snowpack[idx] = float(authPack);
-            for (int r = 0; r < sim::SnowRungs; ++r) {
-                const double rung = sim::SnowLadder[size_t(r)];
+            for (int r = 0; r < weather::SnowRungs; ++r) {
+                const double rung = weather::SnowLadder[size_t(r)];
                 const double above = std::max(0.0, rung - snowLine);
                 // Smooth 300 m transition prevents 400 m elevation bands from flashing when snowLine crosses a rung.
                 const double packHere = smoothstep(snowLine - 150.0, snowLine + 150.0, rung) * authPack;
-                field.snowLadder[idx * sim::SnowRungs + size_t(r)] = float(std::clamp(above * 0.08 + packHere, 0.0, 160.0));
+                field.snowLadder[idx * weather::SnowRungs + size_t(r)] = float(std::clamp(above * 0.08 + packHere, 0.0, 160.0));
             }
 
             // Boundary-layer atmospheric haze from humidity + S2 dust/sea-salt load.
@@ -404,7 +404,7 @@ CloudProjection projectSphereClouds(
             field.aerosolDepth[idx] = float(dustDepth * 0.35);
             field.hazeDepth[idx] = float(moistHaze + dustDepth);
             field.hazeTop[idx] = float(2200.0);
-            float* hc = &field.hazeColour[idx * sim::HazeColours];
+            float* hc = &field.hazeColour[idx * weather::HazeColours];
             hc[0] = float(0.84 + 0.14 * dustDepth);
             hc[1] = float(1.18 - 0.14 * dustDepth);
             hc[2] = 0.94f;
@@ -448,7 +448,7 @@ CloudProjection projectSphereClouds(
                 field.band[2].top[tidx] = float(dstTop * (1.0 - wBlend) + targetTop * wBlend);
                 field.band[2].opticalDepth[tidx] = float(anvilCov * (4.2 + 4.8 * falloff));
                 field.band[2].iceShare[tidx] = 1.0f;
-                field.band[2].genus[tidx] = uint8_t(sim::Genus::Cumulonimbus);
+                field.band[2].genus[tidx] = uint8_t(weather::Genus::Cumulonimbus);
             }
         }
     }
@@ -462,7 +462,7 @@ CloudProjection projectSphereClouds(
     double centerX,
     double centerZ,
     double calendarSeconds,
-    sim::Workers* pool) {
+    core::Workers* pool) {
     return projectSphereClouds(sphere.planet, sphere.air, anchor, centerX, centerZ, calendarSeconds, pool, sphere.activeEvents);
 }
 

@@ -36,9 +36,9 @@ double boundary(double& h, double mass, double solidus, double ambient, double h
     if (kelvin <= ambient || htc <= 0.0 || maxJ <= 0.0) return 0.0;
     const double available = mass * (h - enthalpy(ambient, solidus));
     const double rate = htc * (kelvin - ambient) / available;
-    const double limit = available * (1.0 - exact::exp(-dt * rate));
+    const double limit = available * (1.0 - core::exact::exp(-dt * rate));
     const double transfer = std::min(maxJ, limit);
-    if (usedSeconds) *usedSeconds = transfer < limit ? -exact::log1p(-transfer / available) / rate : dt;
+    if (usedSeconds) *usedSeconds = transfer < limit ? -core::exact::log1p(-transfer / available) / rate : dt;
     h -= transfer / mass;
     return transfer;
 }
@@ -48,7 +48,7 @@ void conduct(double& a, double& b, double ma, double mb, double solidus, double 
     if (std::abs(deltaK) < 1e-8) return;
     const double equalizingJ = (a - b) * (ma * mb / (ma + mb));
     const double rate = htc * deltaK / equalizingJ;
-    const double transfer = equalizingJ * (1.0 - exact::exp(-dt * rate));
+    const double transfer = equalizingJ * (1.0 - core::exact::exp(-dt * rate));
     a -= transfer / ma;
     b += transfer / mb;
 }

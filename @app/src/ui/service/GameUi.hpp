@@ -45,8 +45,8 @@ struct UiCallbacks {
     std::function<void()> onToggleGlobeVolcanoes;
     std::function<void(double)> onJumpToEruption;
     std::function<void()> onGlobeCentre;
-    std::function<void(derivean::sim::Vec3)> onFocusGlobeTarget;
-    std::function<void(derivean::sim::Vec3)> onTeleportGlobeTarget;
+    std::function<void(derivean::geometry::Vec3)> onFocusGlobeTarget;
+    std::function<void(derivean::geometry::Vec3)> onTeleportGlobeTarget;
     std::function<void()> onStopEvolution;
     std::function<void()> onResumeEvolution;
     std::function<void(double)> onStepEvolutionAge;
@@ -119,7 +119,7 @@ private:
     bool hasHoverTerrain_{false};
     uint64_t lastHoverSeed_{0};
     double lastHoverTime_{-1.0};
-    derivean::sim::Vec3 lastHoverDir_{0.0, 0.0, 1.0};
+    derivean::geometry::Vec3 lastHoverDir_{0.0, 0.0, 1.0};
     int32_t globeHoverHint_{-1};
     double lastHoverElevAsl_{0.0};
     const char* lastHoverSurfName_{"Terrain"};
@@ -129,13 +129,13 @@ private:
     double lastDigestSec_{-1e9};
     int wxFilter_{0}; // 0=All, 1=Severe, 2=Precip
     int lastLegendLens_{-1};
-    std::array<derivean::sim::Vec3, 6> trackerTargets_{};
+    std::array<derivean::geometry::Vec3, 6> trackerTargets_{};
     std::array<bool, 6> trackerHasTarget_{};
-    std::array<derivean::sim::Vec3, 6> eventTargets_{};
+    std::array<derivean::geometry::Vec3, 6> eventTargets_{};
     std::array<bool, 6> eventHasTarget_{};
     std::array<double, 10> evoStepYears_{};
     std::vector<derivean::sim::VolcanicForecast> volcanoes_;
-    std::optional<derivean::sim::Vec3> selectedVent_;
+    std::optional<derivean::geometry::Vec3> selectedVent_;
     std::optional<double> selectedEruptionStart_;
     int32_t selectedVentCell_{-1};
     uint64_t volcanoSeed_{};

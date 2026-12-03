@@ -5,7 +5,7 @@
 // hexadecimal doubles so that they are read back exactly. The error is the largest relative error
 // measured against CORE-MATH.
 
-namespace derivean::sim::approx::coefficients {
+namespace derivean::core::approx::coefficients {
 
 // e^x - 1 on [-0.34657359027997264, 0.34657359027997264], degree 8: relative error 9e-14 (bound 1e-13)
 inline constexpr double ExpRest[] = {0x1.0000000000003p+0, 0x1.fffffffff7283p-2, 0x1.555555555259ep-3, 0x1.55555574183d6p-5, 0x1.1111111ff92a6p-7, 0x1.6c164e0f3c8f1p-10, 0x1.a019a116223fap-13, 0x1.a15a3578761d7p-16, 0x1.72d462cda9d85p-19};
@@ -40,4 +40,4 @@ inline constexpr double ErfMiddle[] = {0x1.ffe514bbdc19ap-1, 0x1.2ce8987eee336p-
 // erf(4.625 + t) on [-1.375, 1.375], degree 17: relative error 5e-14 (bound 1e-13)
 inline constexpr double ErfFar[] = {0x1.ffffffff79785p-1, 0x1.3e4540e356a93p-31, -0x1.7074dea066c96p-29, 0x1.150be3ef88e16p-27, -0x1.302ead227a865p-26, 0x1.054696d186fecp-25, -0x1.6c69b5d1c1a2ep-25, 0x1.a0d35de78f821p-25, -0x1.8df6b60a04809p-25, 0x1.4cf80dc25203ep-25, -0x1.ec87b65fed64ap-26, 0x1.257b087af2a4fp-26, -0x1.0ed35753e8983p-27, 0x1.fa32122c2b587p-29, -0x1.035236fe8ec44p-29, 0x1.14e8673981513p-31, 0x1.2a9cb44defe15p-34, -0x1.91072ef14701ep-35};
 
-} // namespace derivean::sim::approx::coefficients
+} // namespace derivean::core::approx::coefficients

@@ -32,15 +32,15 @@ void advanceUntil(Game& game, Condition condition, const char* message) {
 }
 
 void moltenRockKeepsItsLithology() {
-    const Material moltenBasalt = sim::moltenMaterial(Material::Basalt);
-    const Material moltenPeridotite = sim::moltenMaterial(Material::Peridotite);
+    const Material moltenBasalt = material::moltenMaterial(Material::Basalt);
+    const Material moltenPeridotite = material::moltenMaterial(Material::Peridotite);
     const Bounds inner{{0, 0, 0}, {3, 1, 1}};
     Voxels samples(inner.padded(1));
     samples[{0, 0, 0}] = moltenBasalt;
     samples[{1, 0, 0}] = moltenPeridotite;
     samples[{2, 0, 0}] = Material::Peridotite;
     const FaceMesh faces = meshFaces(samples, inner);
-    expect(moltenBasalt != moltenPeridotite && sim::voxelLithology(moltenPeridotite) == Material::Peridotite &&
+    expect(moltenBasalt != moltenPeridotite && material::voxelLithology(moltenPeridotite) == Material::Peridotite &&
                materialInfo(moltenPeridotite).matter == Matter::Liquid,
            "Melting changes the voxel phase and retains its source lithology");
     expect(hasMaterial(faces, moltenBasalt) && hasMaterial(faces, moltenPeridotite),
@@ -51,9 +51,9 @@ void moltenRockKeepsItsLithology() {
 
     const auto primordial = sim::evolveSpherePlanet(42, 0.0, 2);
     bool visible = false;
-    for (const sim::Vec3 dir : primordial.grid->centre) {
+    for (const geometry::Vec3 dir : primordial.grid->centre) {
         const Material surface = sim::sampleSphereTerrain(primordial, dir).surface;
-        if (!sim::voxelIsMolten(surface)) continue;
+        if (!material::voxelIsMolten(surface)) continue;
         const auto horizon = buildCubes(primordial, sim::anchorAt(dir), {FinestCubes, 0, 0});
         for (const CubeChunk& chunk : horizon.chunks) {
             for (size_t i = 0; i < chunk.faces.size(); i += FaceWords) {
@@ -74,7 +74,7 @@ void horizonSamplesGeologicalLavaThickness() {
     planet.seaLevel = sim::DryWaterLevel;
     std::fill(planet.elevation.begin(), planet.elevation.end(), 0.0f);
     std::fill(planet.temperature.begin(), planet.temperature.end(), 250.0f);
-    std::fill(planet.basement.begin(), planet.basement.end(), sim::Basement::Oceanic);
+    std::fill(planet.basement.begin(), planet.basement.end(), petrology::Basement::Oceanic);
     std::fill(planet.magmaShare.begin(), planet.magmaShare.end(), 0.0f);
     planet.magmaticCrust.resize(size_t(grid.cells));
     for (int i = 0; i < grid.cells; ++i) planet.basalt[i] = 1000.0 * grid.area[i];
@@ -85,7 +85,7 @@ void horizonSamplesGeologicalLavaThickness() {
     const auto setLava = [&](double metres) {
         for (int i = 0; i < grid.cells; ++i) planet.magmaticCrust[i].lava.volume = metres * grid.area[i];
     };
-    const Material lava = sim::moltenMaterial(Material::Basalt);
+    const Material lava = material::moltenMaterial(Material::Basalt);
     const auto checkHorizon = [&](bool mixed) {
         bool coldBasalt = false, exposedLava = false;
         const auto horizon = buildCubes(planet, anchor, {level, 0, 0});
@@ -117,7 +117,7 @@ void horizonSamplesGeologicalLavaThickness() {
 
     setLava(0.5 * footprint);
     const double ramp = 2.0 * footprint * anchor.radius / (CubeSide * edgeOf(level));
-    for (int i = 0; i < grid.cells; ++i) planet.elevation[i] = float(ramp * sim::dot(grid.centre[i], anchor.east));
+    for (int i = 0; i < grid.cells; ++i) planet.elevation[i] = float(ramp * geometry::dot(grid.centre[i], anchor.east));
     checkHorizon(true);
 }
 
@@ -253,7 +253,7 @@ void depositedGroundRefreshesPhysics() {
     advanceUntil(game, [&](const Frame&) { return game.worldEdits.at(clayKey).priorContact == 32000.0f; },
                  "Catching up samples the existing thermal history at the placement waypoint");
     Command reload;
-    reload.teleportSphere = sim::normalized(anchor.up + anchor.east * 0.075);
+    reload.teleportSphere = geometry::normalized(anchor.up + anchor.east * 0.075);
     advance(game, reload);
     reload.teleportSphere = anchor.up;
     advance(game, reload);
@@ -263,7 +263,7 @@ void depositedGroundRefreshesPhysics() {
     }, "Reload after lava cools preserves fresh clay, baked earlier blocks and excavation across reanchor");
 
     const double x = sim::VolcanicFlowCellM;
-    const auto target = sim::normalized(sim::localToEcef(anchor, x, 0.0, 0.0));
+    const auto target = geometry::normalized(sim::localToEcef(anchor, x, 0.0, 0.0));
     const auto ground = sim::sampleSphereTerrain(game.nature.sphere.planet, target);
     Command teleport;
     teleport.teleport = Position{x, ground.ground + 2.0, 0.0};

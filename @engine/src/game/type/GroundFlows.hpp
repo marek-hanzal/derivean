@@ -18,7 +18,7 @@ struct GroundFlows {
 };
 
 void advanceGroundFlows(Game& game);
-float placementContact(const Game& game, sim::Vec3 ecef);
+float placementContact(const Game& game, geometry::Vec3 ecef);
 void projectGroundFlows(const Game& game, Frame& frame);
 
 } // namespace derivean

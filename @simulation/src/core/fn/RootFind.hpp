@@ -4,7 +4,7 @@
 #include <cmath>
 #include <numeric>
 
-namespace derivean::sim {
+namespace derivean::core {
 
 // Safeguarded Illinois modified regula falsi with bisection fallback for a strictly decreasing
 // bracket residual(lo) > 0 > residual(hi) (Dowell & Jarratt 1971, credits/planet.md).
@@ -60,4 +60,4 @@ double illinoisRoot(double lo, double hi, double fLo, double fHi, Residual&& res
     return std::midpoint(lo, hi);
 }
 
-} // namespace derivean::sim
+} // namespace derivean::core

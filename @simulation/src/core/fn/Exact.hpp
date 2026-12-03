@@ -26,7 +26,7 @@ void cr_sincos(double, double*, double*);
 void cr_sincosf(float, float*, float*);
 }
 
-namespace derivean::sim::exact {
+namespace derivean::core::exact {
 
 #define DERIVEAN_DEFINE_UNARY(name) \
     inline double name(double x) noexcept { return cr_##name(x); } \
@@ -46,7 +46,7 @@ inline void sincos(double x, double& sine, double& cosine) noexcept { cr_sincos(
 inline void sincos(float x, float& sine, float& cosine) noexcept { cr_sincosf(x, &sine, &cosine); }
 template<typename T, typename S> void sincos(T, S&, S&) = delete;
 
-} // namespace derivean::sim::exact
+} // namespace derivean::core::exact
 
 #undef DERIVEAN_EXACT_UNARY
 #undef DERIVEAN_EXACT_BINARY

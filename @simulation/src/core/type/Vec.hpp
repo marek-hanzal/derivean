@@ -3,7 +3,7 @@
 #include <algorithm>
 #include <cmath>
 
-namespace derivean::sim {
+namespace derivean::core {
 
 // Horizontal world vector in metres. X grows east, Z grows south; Y is always elevation.
 struct Vec2 {
@@ -43,4 +43,4 @@ inline int wrapIndex(int index, int count) {
 
 inline int floorToInt(double value) { return int(std::floor(value)); }
 
-} // namespace derivean::sim
+} // namespace derivean::core

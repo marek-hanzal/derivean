@@ -2,7 +2,7 @@
 
 #include "material/type/MaterialDefinition.hpp"
 
-namespace derivean::sim::definition {
+namespace derivean::material::definition {
 
 inline constexpr MaterialDefinition Snow{
     .name = "Snow",
@@ -28,4 +28,4 @@ inline constexpr MaterialDefinition Snow{
     .massFriction = 38.0f,
 };
 
-} // namespace derivean::sim::definition
+} // namespace derivean::material::definition

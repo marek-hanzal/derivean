@@ -18,7 +18,7 @@ constexpr double RecenterDistance = 3500.0;
 std::optional<AimDestination> resolveAimTeleport(const Game& game, Position direction) {
     const double len = std::sqrt(direction[0] * direction[0] + direction[1] * direction[1] + direction[2] * direction[2]);
     if (len < 1e-6) return std::nullopt;
-    const sim::Vec3 dir{direction[0] / len, direction[1] / len, direction[2] / len};
+    const geometry::Vec3 dir{direction[0] / len, direction[1] / len, direction[2] / len};
 
     // 1. Near exact voxel / debris contact (caves, tunnels, bridges, close terrain).
     if (const auto contact = game.physics.aimContact({dir.x, dir.y, dir.z}, NearVoxelReach)) {
@@ -37,12 +37,12 @@ std::optional<AimDestination> resolveAimTeleport(const Game& game, Position dire
     const sim::TangentAnchor& anchor = game.anchor;
     int32_t hint = -1;
 
-    auto sampleAt = [&](double t, double filterMeters, sim::Vec3& outU) -> double {
+    auto sampleAt = [&](double t, double filterMeters, geometry::Vec3& outU) -> double {
         const double px = eye[0] + dir.x * t;
         const double pz = eye[2] + dir.z * t;
         const double horiz = std::hypot(dir.x * t, dir.z * t);
         const double rayAlt = (eye[1] + dir.y * t) + sim::horizonDrop(horiz, anchor.radius);
-        outU = sim::normalized(anchor.up * anchor.radius + anchor.east * px + anchor.south * pz);
+        outU = geometry::normalized(anchor.up * anchor.radius + anchor.east * px + anchor.south * pz);
         const sim::SphereTerrainColumn col = sim::sampleSphereTerrain(planet, outU, &hint, filterMeters);
         const double surface = std::max(col.ground, sim::sphereWaterSurface(col));
         return rayAlt - surface;
@@ -50,7 +50,7 @@ std::optional<AimDestination> resolveAimTeleport(const Game& game, Position dire
 
     double tPrev = 0.0;
     double t = 4.0;
-    sim::Vec3 hitU{};
+    geometry::Vec3 hitU{};
     bool hit = false;
     for (int step = 0; step < 340 && t <= FarTerrainReach; ++step) {
         const double filterMeters = std::min(120.0, t * 0.0025);
@@ -75,7 +75,7 @@ std::optional<AimDestination> resolveAimTeleport(const Game& game, Position dire
 
     const double hitX = eye[0] + dir.x * hi;
     const double hitZ = eye[2] + dir.z * hi;
-    hitU = sim::normalized(anchor.up * anchor.radius + anchor.east * hitX + anchor.south * hitZ);
+    hitU = geometry::normalized(anchor.up * anchor.radius + anchor.east * hitX + anchor.south * hitZ);
     const sim::SphereTerrainColumn col = sim::sampleSphereTerrain(planet, hitU, &hint, 0.0);
     const double surface = std::max(col.ground, sim::sphereWaterSurface(col));
     const double pad = game.flying ? 6.0 : 1.5;

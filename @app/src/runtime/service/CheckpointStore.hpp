@@ -24,7 +24,7 @@ public:
     // Returns the newest valid checkpoint for `(seed, icoLevel)` with `minAgeYears < committedAgeYears <= maxAgeYears`,
     // automatically skipping corrupted or incompatible files and avoiding disk decompression when no file beats `minAgeYears`.
     [[nodiscard]] std::shared_ptr<const sim::SpherePlanet> loadNearest(
-        uint64_t seed, int icoLevel, double maxAgeYears, sim::Workers* workers = nullptr,
+        uint64_t seed, int icoLevel, double maxAgeYears, core::Workers* workers = nullptr,
         double minAgeYears = -1.0);
 
 private:

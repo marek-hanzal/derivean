@@ -41,6 +41,7 @@
 #include <cstring>
 #include <numbers>
 
+using namespace derivean;
 using namespace derivean::sim;
 
 namespace {
@@ -68,14 +69,14 @@ void checkIcoGrid() {
             totalArea += grid.area[size_t(i)];
         }
         expect(pentagons == 12, "exactly 12 pentagons", pentagons);
-        const double sphereArea = 4.0 * std::numbers::pi * PlanetRadius * PlanetRadius;
+        const double sphereArea = 4.0 * std::numbers::pi * geometry::PlanetRadius * geometry::PlanetRadius;
         expect(std::abs(totalArea - sphereArea) / sphereArea < 1e-10, "Voronoi areas sum to 4piR^2", totalArea / sphereArea);
 
         // Strict orthogonality: dual Voronoi edge (triB - triA) is perpendicular to primal chord (right - left).
         double maxOrtho = 0;
         for (const IcoEdge& e : grid.edges) {
-            const Vec3 primal = normalized(grid.centre[size_t(e.right)] - grid.centre[size_t(e.left)]);
-            const Vec3 dual = normalized(grid.triangles[size_t(e.triB)].circumcentre - grid.triangles[size_t(e.triA)].circumcentre);
+            const geometry::Vec3 primal = normalized(grid.centre[size_t(e.right)] - grid.centre[size_t(e.left)]);
+            const geometry::Vec3 dual = normalized(grid.triangles[size_t(e.triB)].circumcentre - grid.triangles[size_t(e.triA)].circumcentre);
             maxOrtho = std::max(maxOrtho, std::abs(dot(primal, dual)));
             expect(e.weight > 0, "positive edge conductance");
         }
@@ -85,10 +86,10 @@ void checkIcoGrid() {
     // locateCell & locateTriangle exactness on 500 pseudo-random directions on S² at level 4 (2,562 cells).
     const IcoGrid grid = makeIcoGrid(4);
     for (int s = 0; s < 500; ++s) {
-        const double z = 2.0 * unit(hash(0x1234ULL, s, 1)) - 1.0;
-        const double phi = 2.0 * std::numbers::pi * unit(hash(0x1234ULL, s, 2));
+        const double z = 2.0 * core::unit(core::hash(0x1234ULL, s, 1)) - 1.0;
+        const double phi = 2.0 * std::numbers::pi * core::unit(core::hash(0x1234ULL, s, 2));
         const double r = std::sqrt(std::max(0.0, 1.0 - z * z));
-        const Vec3 dir{r * std::cos(phi), r * std::sin(phi), z};
+        const geometry::Vec3 dir{r * std::cos(phi), r * std::sin(phi), z};
         const int32_t got = locateCell(grid, dir);
         int32_t brute = 0;
         double best = dot(dir, grid.centre[0]);
@@ -102,7 +103,7 @@ void checkIcoGrid() {
         const double wSum = tri.w[0] + tri.w[1] + tri.w[2];
         expect(std::abs(wSum - 1.0) < 1e-12, "barycentric sum = 1", wSum);
         expect(tri.w[0] >= 0 && tri.w[1] >= 0 && tri.w[2] >= 0, "barycentric non-negative");
-        const Vec3 recon = normalized(grid.centre[size_t(tri.v[0])] * tri.w[0] +
+        const geometry::Vec3 recon = normalized(grid.centre[size_t(tri.v[0])] * tri.w[0] +
                                       grid.centre[size_t(tri.v[1])] * tri.w[1] +
                                       grid.centre[size_t(tri.v[2])] * tri.w[2]);
         expect(length(recon - dir) < 1e-10, "triangle barycentric reconstruction exact", length(recon - dir));
@@ -136,7 +137,7 @@ void checkSpectralBasis() {
 
     // Analytic curl check: ψ = -√3 * sin(lat) (mode l=1, m=0 with coeff -1.0) → u = +√3/R * cos(lat), v = 0.
     std::vector<double> psiRe(size_t(b.modes), 0.0), psiIm(size_t(b.modes), 0.0);
-    psiRe[size_t(spectralMode(21, 1, 0))] = -1.0 * PlanetRadius;   // scale by R so u = √3 * cos(lat)
+    psiRe[size_t(spectralMode(21, 1, 0))] = -1.0 * geometry::PlanetRadius;   // scale by R so u = √3 * cos(lat)
     std::vector<double> u, v;
     windFromStream(b, psiRe, psiIm, u, v);
     double maxWindErr = 0;
@@ -209,7 +210,7 @@ void checkSphereWorld() {
     const SpherePlanet yearZero = evolveSpherePlanet(42, 0.0, 4);
     double maxZeroSlope = 0.0;
     for (int i = 0; i < 64; ++i) {
-        const Vec3 dir = yearZero.grid->centre[size_t(i * (yearZero.grid->cells / 64))];
+        const geometry::Vec3 dir = yearZero.grid->centre[size_t(i * (yearZero.grid->cells / 64))];
         const SphereTerrainColumn col = sampleSphereTerrain(yearZero, dir);
         maxZeroSlope = std::max(maxZeroSlope, col.slope);
     }
@@ -262,7 +263,7 @@ void checkSphereWorld() {
     expect(hadean.mantle.dayHours < 18.0, "early Hadean Earth spins faster than present (<18 h/day)", hadean.mantle.dayHours);
     expect(hadean.surfaceWater == 0.0, "early Hadean has no condensed liquid ocean yet", hadean.surfaceWater);
     double hadeanMaxCur = 0.0;
-    for (const Vec3& v : hadean.oceanCurrent) hadeanMaxCur = std::max(hadeanMaxCur, length(v));
+    for (const geometry::Vec3& v : hadean.oceanCurrent) hadeanMaxCur = std::max(hadeanMaxCur, length(v));
     expect(hadeanMaxCur == 0.0, "Hadean ocean-free planet has zero ocean currents", hadeanMaxCur);
     double meanMagma = 0;
     for (float m : hadean.magmaShare) meanMagma += m;
@@ -274,14 +275,14 @@ void checkSphereWorld() {
     expect(primordialMeltSilica(hadean.primitiveSilicaMassFraction, 1.0) == hadean.primitiveSilicaMassFraction &&
            primordialMeltSilica(hadean.primitiveSilicaMassFraction, 0.5) > hadean.primitiveSilicaMassFraction,
            "full melting preserves the bulk composition while residual melt gains silica");
-    const Vec3 primordialDirection = hadean.grid->centre.front();
+    const geometry::Vec3 primordialDirection = hadean.grid->centre.front();
     const auto primordial = sampleSphereTerrain(hadean, primordialDirection);
-    const Material primordialSurface = sphereSolidAt(hadean, primordial, primordialDirection, primordial.ground - 0.1);
-    const Material primordialDepth = sphereSolidAt(hadean, primordial, primordialDirection, primordial.ground - 6.0);
-    expect(voxelLithology(primordialSurface) == voxelLithology(primordialDepth) && voxelIsMolten(primordialDepth),
+    const material::Material primordialSurface = sphereSolidAt(hadean, primordial, primordialDirection, primordial.ground - 0.1);
+    const material::Material primordialDepth = sphereSolidAt(hadean, primordial, primordialDirection, primordial.ground - 6.0);
+    expect(material::voxelLithology(primordialSurface) == material::voxelLithology(primordialDepth) && material::voxelIsMolten(primordialDepth),
            "surface and connected molten rock below retain the same primordial lithology");
-    expect(volcanicRock(chamberMeltSilica(0.45, 10'000.0, 0.0, 0.0, true)) == Material::Basalt &&
-           volcanicRock(chamberMeltSilica(0.45, 10'000.0, 24'000.0, 0.0, true)) == Material::Andesite,
+    expect(volcanicRock(chamberMeltSilica(0.45, 10'000.0, 0.0, 0.0, true)) == material::Material::Basalt &&
+           volcanicRock(chamberMeltSilica(0.45, 10'000.0, 24'000.0, 0.0, true)) == material::Material::Andesite,
            "crustal melt mixed into mafic recharge shifts the extrusive product to andesite");
     expect(budgetError(hadean) < 1e-12, "Hadean mass budget closed", budgetError(hadean));
 
@@ -299,7 +300,7 @@ void checkSphereWorld() {
            world.planet.state.oxygenBar, world.planet.surfaceKelvin);
     expect(world.planet.mantle.dayHours > 20.0 && world.planet.mantle.dayHours < 28.0, "tidal braking slowed Earth to ~24h/day", world.planet.mantle.dayHours);
     double meanSpeed = 0;
-    for (const Vec3& v : world.planet.velocity) meanSpeed += length(v);
+    for (const geometry::Vec3& v : world.planet.velocity) meanSpeed += length(v);
     meanSpeed /= double(world.planet.velocity.size());
     expect(meanSpeed > 0.005 && meanSpeed < 0.25, "emergent viscoplastic plate speeds are Earth-like (0.5..25 cm/yr)", meanSpeed * 100.0);
 
@@ -313,7 +314,7 @@ void checkSphereWorld() {
     for (int32_t c = 0; c < liveCopy.grid->cells; ++c) {
         if (double(liveCopy.elevation[size_t(c)]) >= liveCopy.seaLevel) liveLandArea += liveCopy.grid->area[size_t(c)];
     }
-    const double liveLandShare = liveLandArea / (4.0 * std::numbers::pi * PlanetRadius * PlanetRadius);
+    const double liveLandShare = liveLandArea / (4.0 * std::numbers::pi * geometry::PlanetRadius * geometry::PlanetRadius);
     expect(allStepped && liveCopy.time > world.planet.time + 150.0e6 && budgetError(liveCopy) < 1e-12
                && world.planet.felsic == originalCrust && liveCopy.felsic != originalCrust,
            "multi-step stepSpherePlanet preserves immutable copy isolation, closed budget and stable land share",
@@ -333,20 +334,20 @@ void checkSphereWorld() {
     const double volErr = std::abs(oceanVol + world.planet.freshwaterVolume + running - world.planet.surfaceWater) / world.planet.surfaceWater;
     expect(volErr < 1e-11, "connected sea, lakes and running rivers close the condensed water inventory", volErr);
     expect(world.planet.riverWater && !world.planet.riverWater->banks.empty(), "mature wet planet has resolved flowing river channels");
-    const double landShare = landArea / (4.0 * std::numbers::pi * PlanetRadius * PlanetRadius);
+    const double landShare = landArea / (4.0 * std::numbers::pi * geometry::PlanetRadius * geometry::PlanetRadius);
     expect(landShare > 0.0 && landShare < 1.0, "wet ocean basins and emergent land", landShare);
 
     // Check analytic 3D gradient noise derivative matches central finite differences.
     for (int s = 0; s < 32; ++s) {
-        const double px = (unit(hash(0x9a11ULL, s, 1)) - 0.5) * 18.0;
-        const double py = (unit(hash(0x9a11ULL, s, 2)) - 0.5) * 18.0;
-        const double pz = (unit(hash(0x9a11ULL, s, 3)) - 0.5) * 18.0;
-        const Noise3Grad ng = gradientNoise3Grad(0x42ULL, px, py, pz);
+        const double px = (core::unit(core::hash(0x9a11ULL, s, 1)) - 0.5) * 18.0;
+        const double py = (core::unit(core::hash(0x9a11ULL, s, 2)) - 0.5) * 18.0;
+        const double pz = (core::unit(core::hash(0x9a11ULL, s, 3)) - 0.5) * 18.0;
+        const core::Noise3Grad ng = core::gradientNoise3Grad(0x42ULL, px, py, pz);
         constexpr double Eps = 1e-6;
-        const double fx = (gradientNoise3(0x42ULL, px + Eps, py, pz) - gradientNoise3(0x42ULL, px - Eps, py, pz)) / (2.0 * Eps);
-        const double fy = (gradientNoise3(0x42ULL, px, py + Eps, pz) - gradientNoise3(0x42ULL, px, py - Eps, pz)) / (2.0 * Eps);
-        const double fz = (gradientNoise3(0x42ULL, px, py, pz + Eps) - gradientNoise3(0x42ULL, px, py, pz - Eps)) / (2.0 * Eps);
-        expect(std::abs(ng.value - gradientNoise3(0x42ULL, px, py, pz)) < 1e-12, "gradientNoise3Grad value exact");
+        const double fx = (core::gradientNoise3(0x42ULL, px + Eps, py, pz) - core::gradientNoise3(0x42ULL, px - Eps, py, pz)) / (2.0 * Eps);
+        const double fy = (core::gradientNoise3(0x42ULL, px, py + Eps, pz) - core::gradientNoise3(0x42ULL, px, py - Eps, pz)) / (2.0 * Eps);
+        const double fz = (core::gradientNoise3(0x42ULL, px, py, pz + Eps) - core::gradientNoise3(0x42ULL, px, py, pz - Eps)) / (2.0 * Eps);
+        expect(std::abs(ng.value - core::gradientNoise3(0x42ULL, px, py, pz)) < 1e-12, "gradientNoise3Grad value exact");
         expect(std::abs(ng.dx - fx) < 1e-6 && std::abs(ng.dy - fy) < 1e-6 && std::abs(ng.dz - fz) < 1e-6,
                "gradientNoise3Grad derivatives match central differences", ng.dx - fx, ng.dy - fy, ng.dz - fz);
     }
@@ -386,7 +387,7 @@ void checkSphereWorld() {
     expect(dot(cross(defAnchor.east, defAnchor.up), defAnchor.south) > 0.999999, "default TangentAnchor is right-handed");
 
     // Verify pure 3D ECEF query + TangentAnchor + batched sampleSphereBlock exact consistency!
-    const Vec3 spawnDir = findSphereSpawn(world);
+    const geometry::Vec3 spawnDir = findSphereSpawn(world);
     const TangentAnchor anchor = anchorAt(spawnDir);
     const SphereSample surf = sampleSphereSurface(world, spawnDir);
     expect(std::isfinite(surf.groundHeight) && std::isfinite(surf.temperature), "finite sphere sample");
@@ -401,17 +402,17 @@ void checkSphereWorld() {
            length(surf.oceanCurrent), surf.oceanUpwelling);
 
     // DREV-028/029/030: canonical Instant{J2000, sec, age}, physical W/m² irradiance & topocentric Moon direction.
-    expect(std::abs(world.instant.epoch - J2000) < 1e-6 && std::abs(world.instant.age - 4.6e9) < 1.0,
+    expect(std::abs(world.instant.epoch - astronomy::J2000) < 1e-6 && std::abs(world.instant.age - 4.6e9) < 1.0,
            "world.instant keeps J2000 epoch and planet age separate", world.instant.epoch, world.instant.age);
-    const Vec3 subsolar = sunDirection(world.sky);
-    const SphereSample noonSample = sampleSphere(world, subsolar * PlanetRadius);
-    const SphereSample nightSample = sampleSphere(world, subsolar * (-PlanetRadius));
+    const geometry::Vec3 subsolar = astronomy::sunDirection(world.sky);
+    const SphereSample noonSample = sampleSphere(world, subsolar * geometry::PlanetRadius);
+    const SphereSample nightSample = sampleSphere(world, subsolar * (-geometry::PlanetRadius));
     const double authIrr = irradiance(world.sky);
     expect(std::abs(noonSample.solarIrradiance - authIrr) < 1e-6 && authIrr > 1200.0 && authIrr < 1500.0,
            "subsolar irradiance matches authority W/m²", noonSample.solarIrradiance, authIrr);
     expect(nightSample.solarIrradiance == 0.0, "antisolar irradiance is zero", nightSample.solarIrradiance);
-    const Vec3 ecefSurf = surf.unitDir * (PlanetRadius + surf.groundHeight);
-    const Vec3 wantMoon = moonDirection(world.sky, ecefSurf);
+    const geometry::Vec3 ecefSurf = surf.unitDir * (geometry::PlanetRadius + surf.groundHeight);
+    const geometry::Vec3 wantMoon = astronomy::moonDirection(world.sky, ecefSurf);
     expect(length(surf.moonDir - wantMoon) < 1e-12, "sampleSphere returns topocentric Moon direction", length(surf.moonDir - wantMoon));
 
     // DREV-015: coupled Priority-Flood sea level conserves volume exactly across sill overflow & excludes dry basins.
@@ -449,12 +450,12 @@ void checkSphereWorld() {
 
     // DREV-041: wet-mask zero-mean tide conserves global ocean volume across multiple lunar phases.
     for (int phase = 0; phase < 4; ++phase) {
-        const Sky phSky = skyAt({J2000, 86400.0 * (175.0 + phase * 7.25), PresentAge});
-        const double meanEq = wetTideMean(phSky, world.planet.tideMoments);
+        const astronomy::Sky phSky = astronomy::skyAt({astronomy::J2000, 86400.0 * (175.0 + phase * 7.25), astronomy::PresentAge});
+        const double meanEq = astronomy::wetTideMean(phSky, world.planet.tideMoments);
         double tideVol = 0.0;
         for (int32_t c = 0; c < grid.cells; ++c) {
             if (!world.planet.oceanWet[size_t(c)]) continue;
-            const Vec3 pos = grid.centre[size_t(c)] * (PlanetRadius + world.planet.seaLevel);
+            const geometry::Vec3 pos = grid.centre[size_t(c)] * (geometry::PlanetRadius + world.planet.seaLevel);
             const WaveField wf = computeWaveField(phSky, pos, world.planet.seaLevel, 0, 0, 0, 1.0, 0.0, 0.0, {}, meanEq);
             tideVol += wf.tideHeight * grid.area[size_t(c)];
         }
@@ -463,8 +464,8 @@ void checkSphereWorld() {
     }
 
     // DREV-020: seaLevelPressure is invariant with altitude while local station pressure drops exponentially.
-    const SphereSample lowP = sampleSphere(world, surf.unitDir * (PlanetRadius + world.planet.seaLevel));
-    const SphereSample highP = sampleSphere(world, surf.unitDir * (PlanetRadius + world.planet.seaLevel + 1500.0));
+    const SphereSample lowP = sampleSphere(world, surf.unitDir * (geometry::PlanetRadius + world.planet.seaLevel));
+    const SphereSample highP = sampleSphere(world, surf.unitDir * (geometry::PlanetRadius + world.planet.seaLevel + 1500.0));
     expect(std::abs(lowP.seaLevelPressure - highP.seaLevelPressure) < 1e-6,
            "seaLevelPressure is invariant with altitude", lowP.seaLevelPressure, highP.seaLevelPressure);
     expect(highP.pressure < lowP.pressure * 0.86, "station pressure drops physically with altitude", lowP.pressure, highP.pressure);
@@ -732,7 +733,7 @@ void checkSphereWorld() {
     {
         StormCell sc{};
         sc.kind = StormKind::Supercell;
-        sc.center = normalized(Vec3{0.6, 0.4, 0.7});
+        sc.center = normalized(geometry::Vec3{0.6, 0.4, 0.7});
         sc.radiusMax = 35000.0;
         sc.radiusOuter = 120000.0;
         sc.intensity = 0.9;
@@ -756,14 +757,14 @@ void checkSphereWorld() {
     constexpr int side = 8;
     const double step = 0.5;
     const double originY = surf.groundHeight - 2.0;
-    std::vector<Material> block(side * side * side);
+    std::vector<material::Material> block(side * side * side);
     sampleSphereBlock(world, anchor, -2.0, originY, -2.0, step, side, side, side, block.data());
     for (int y = 0; y < side; ++y)
         for (int z = 0; z < side; ++z)
             for (int x = 0; x < side; ++x) {
-                const Vec3 ecef = localToEcef(anchor, -2.0 + (x + 0.5) * step, originY + (y + 0.5) * step, -2.0 + (z + 0.5) * step);
-                const Material one = sampleSphere(world, ecef).material;
-                const Material got = block[(size_t(y) * side + size_t(z)) * side + size_t(x)];
+                const geometry::Vec3 ecef = localToEcef(anchor, -2.0 + (x + 0.5) * step, originY + (y + 0.5) * step, -2.0 + (z + 0.5) * step);
+                const material::Material one = sampleSphere(world, ecef).material;
+                const material::Material got = block[(size_t(y) * side + size_t(z)) * side + size_t(x)];
                 expect(got == one, "sampleSphereBlock matches sampleSphere voxel-for-voxel");
             }
 
@@ -829,7 +830,7 @@ void checkSphereWorld() {
 
 void checkSphereBitDeterminism() {
     // CORE-MATH exact:: + thread-order-independent loops must make 1-thread and 4-thread worlds bit-identical.
-    Workers pool(4);
+    core::Workers pool(4);
     const SphereWorld single = makeSphereWorld(77, 4.6e9, 4, 21, nullptr);
     const SphereWorld multi = makeSphereWorld(77, 4.6e9, 4, 21, &pool);
 
@@ -922,7 +923,7 @@ void checkOceanGyresAndUpwelling() {
     double maxSpeed = 0.0;
 
     for (size_t i = 0; i < n; ++i) {
-        const Vec3 u = g.centre[i];
+        const geometry::Vec3 u = g.centre[i];
         const double spd = length(basin.oceanCurrent[i]);
         if (!basin.oceanWet[i]) {
             expect(spd == 0.0 && basin.oceanUpwelling[i] == 0.0f, "dry land has zero ocean current and upwelling");
@@ -941,7 +942,7 @@ void checkOceanGyresAndUpwelling() {
         }
         const double lat = std::asin(std::clamp(u.z, -1.0, 1.0));
         const double lon = std::atan2(u.y, u.x);
-        const SurfaceFrame f = geographicFrame(u);
+        const geometry::SurfaceFrame f = geometry::geographicFrame(u);
         const double vNorth = dot(basin.oceanCurrent[i], f.second);
 
         if (lat > 0.35 && lat < 0.80) { // 20..46 deg N subtropical/mid-latitude gyre
@@ -1009,9 +1010,9 @@ void checkOceanGyresAndUpwelling() {
 
 void checkLithology() {
     const SpherePlanet planet = evolveSpherePlanet(77, 300.0e6, 2);
-    const Vec3 direction = planet.grid->centre.front();
+    const geometry::Vec3 direction = planet.grid->centre.front();
     SphereTerrainColumn column = sampleSphereTerrain(planet, direction);
-    column.basement = Basement::Craton;
+    column.basement = petrology::Basement::Craton;
     column.felsicM = 20.0;
     column.basaltM = 50.0;
     column.geologicalLavaM = 0.0;
@@ -1020,22 +1021,22 @@ void checkLithology() {
     column.residueM = 4.0;
     column.digFloor = 200.0;
     column.preVolcanicCoverM = 3.0;
-    column.preVolcanicSurface = Material::Gravel;
-    expect(sphereSolidAt(planet, column, direction, column.ground - 1.0) == Material::Gravel,
+    column.preVolcanicSurface = material::Material::Gravel;
+    expect(sphereSolidAt(planet, column, direction, column.ground - 1.0) == material::Material::Gravel,
            "sediment thickness caps the rock column");
-    expect(sphereSolidAt(planet, column, direction, column.ground - 10.0) == Material::Granite
-               && sphereSolidAt(planet, column, direction, column.ground - 35.0) == Material::Basalt,
+    expect(sphereSolidAt(planet, column, direction, column.ground - 10.0) == material::Material::Granite
+               && sphereSolidAt(planet, column, direction, column.ground - 35.0) == material::Material::Basalt,
            "rock samples read the conserved felsic and mafic thicknesses");
-    expect(sphereSolidAt(planet, column, direction, column.ground - 75.0) == moltenMaterial(Material::Granite)
-               && sphereSolidAt(planet, column, direction, column.ground - 80.0) == moltenMaterial(Material::Basalt)
-               && sphereSolidAt(planet, column, direction, column.ground - 85.0) == Material::Eclogite,
+    expect(sphereSolidAt(planet, column, direction, column.ground - 75.0) == material::moltenMaterial(material::Material::Granite)
+               && sphereSolidAt(planet, column, direction, column.ground - 80.0) == material::moltenMaterial(material::Material::Basalt)
+               && sphereSolidAt(planet, column, direction, column.ground - 85.0) == material::Material::Eclogite,
            "the felsic melt, mafic melt and residue lie below the solid basalt in order");
-    expect(sphereSolidAt(planet, column, direction, column.ground + 0.1) == Material::Air
-               && sphereSolidAt(planet, column, direction, column.ground - 90.0) == Material::Peridotite,
+    expect(sphereSolidAt(planet, column, direction, column.ground + 0.1) == material::Material::Air
+               && sphereSolidAt(planet, column, direction, column.ground - 90.0) == material::Material::Peridotite,
            "material column has one exposed surface and a mantle floor");
 
     // 3. Whipple & Tucker (1999) lithology-coupled incision: unconsolidated sediment/arc erodes faster than crystalline craton.
-    auto makeSlopePlanet = [&](Basement bm, bool withSedCover) {
+    auto makeSlopePlanet = [&](petrology::Basement bm, bool withSedCover) {
         SpherePlanet sp;
         sp.seed = 77;
         sp.grid = std::make_shared<const IcoGrid>(makeIcoGrid(2));
@@ -1069,8 +1070,8 @@ void checkLithology() {
         }
         return sp;
     };
-    SpherePlanet hardCraton = makeSlopePlanet(Basement::Craton, false);
-    SpherePlanet softSed = makeSlopePlanet(Basement::Arc, true);
+    SpherePlanet hardCraton = makeSlopePlanet(petrology::Basement::Craton, false);
+    SpherePlanet softSed = makeSlopePlanet(petrology::Basement::Arc, true);
     erodeSphereSurface(hardCraton, 2.0e6);
     erodeSphereSurface(softSed, 2.0e6);
     expect(softSed.ledger.eroded > hardCraton.ledger.eroded * 1.25,
@@ -1086,7 +1087,7 @@ void checkGeoEvents() {
         const size_t n = size_t(dead.grid->cells);
         dead.divergence.assign(n, 0.0f);
         dead.strainRate.assign(n, 0.0f);
-        dead.basement.assign(n, Basement::Craton);
+        dead.basement.assign(n, petrology::Basement::Craton);
         dead.magmaShare.assign(n, 0.0f);
         dead.oceanWet.assign(n, 0);
         const auto sites = extractGeoSites(dead);
@@ -1097,7 +1098,7 @@ void checkGeoEvents() {
         fed.tectonics.nucleated = true;
         fed.solidLid.assign(n, 1000.0f);
         fed.divergence[0] = 1e-7f;
-        fed.basement[0] = Basement::Arc;
+        fed.basement[0] = petrology::Basement::Arc;
         expect(extractGeoSites(fed).empty(), "an active rift or old arc cannot feed a chamber on its own");
         fed.divergence[0] = 0.0f;
         fed.felsic.resize(n);
@@ -1145,7 +1146,7 @@ void checkGeoEvents() {
                "hydrous melt is part of the paid extrusive volume rate");
         extrusionM3S += feed.extrusiveM3S;
     }
-    const double sphereArea = 4.0 * std::numbers::pi * PlanetRadius * PlanetRadius;
+    const double sphereArea = 4.0 * std::numbers::pi * geometry::PlanetRadius * geometry::PlanetRadius;
     const double extrusionKgM2s = extrusionM3S * BasaltDensity / sphereArea;
     expect(std::abs(extrusionKgM2s - w.planet.state.volcanicExtrusionKgM2s) <= 1e-12 * extrusionKgM2s,
            "per-cell extrusion rates sum to the paid planetary extrusion rate", extrusionKgM2s,
@@ -1190,14 +1191,14 @@ void checkGeoEvents() {
         GeoEvent eq{};
         eq.id = 0x777ULL;
         eq.kind = GeoEventKind::Earthquake;
-        eq.unitDir = Vec3{1.0, 0.0, 0.0};
+        eq.unitDir = geometry::Vec3{1.0, 0.0, 0.0};
         eq.startSeconds = 1000.0;
         eq.durationSec = 3600.0;
         eq.magnitude = 7.2;
         const std::vector<GeoEvent> evs{eq};
-        const Vec3 dirNear = normalized(Vec3{1.0, 10.0 / (PlanetRadius * 0.001), 0.0});   // ~10 km away
-        const Vec3 dirMid = normalized(Vec3{1.0, 80.0 / (PlanetRadius * 0.001), 0.0});    // ~80 km away
-        const Vec3 dirFar = normalized(Vec3{0.0, 1.0, 0.0});                              // ~10,000 km away
+        const geometry::Vec3 dirNear = normalized(geometry::Vec3{1.0, 10.0 / (geometry::PlanetRadius * 0.001), 0.0});   // ~10 km away
+        const geometry::Vec3 dirMid = normalized(geometry::Vec3{1.0, 80.0 / (geometry::PlanetRadius * 0.001), 0.0});    // ~80 km away
+        const geometry::Vec3 dirFar = normalized(geometry::Vec3{0.0, 1.0, 0.0});                              // ~10,000 km away
         const SeismicShaking preArrive = seismicShakingAt(evs, dirMid, 1005.0);           // S-wave needs ~22.9 s
         const SeismicShaking nearShake = seismicShakingAt(evs, dirNear, 1006.0);
         const SeismicShaking midShake = seismicShakingAt(evs, dirMid, 1026.0);
@@ -1219,7 +1220,7 @@ void checkMagmaDrainageFlexureAndShelves() {
         SpherePlanet p = evolveSpherePlanet(42, 0.0, 2);
         const auto& g = *p.grid;
         const size_t n = size_t(g.cells);
-        constexpr double planetArea = 4.0 * std::numbers::pi * PlanetRadius * PlanetRadius;
+        constexpr double planetArea = 4.0 * std::numbers::pi * geometry::PlanetRadius * geometry::PlanetRadius;
         p.time = 200.0e6;
         p.surfaceKelvin = 300.0;
         p.state.surfaceThermalResponse = 0.0;
@@ -1268,7 +1269,7 @@ void checkMagmaDrainageFlexureAndShelves() {
         double storedAfter = 0.0;
         for (const auto& m : p.magmaticCrust)
             storedAfter += m.intrusion.enthalpy + m.lava.enthalpy + m.felsic.enthalpy;
-        const double heatBudget = storedAfter + planetArea * (dtYears * JulianYear)
+        const double heatBudget = storedAfter + planetArea * (dtYears * astronomy::JulianYear)
             * (p.state.heatPipeFlux - p.state.magmaExtractionFlux);
         expect(maficMagmaM <= double(p.solidLid[0]) + 1.0 && magmaM < 15'000.0 &&
                    p.ledger.interiorBasalt > interiorBasaltBefore + 15'000.0 * area0 &&
@@ -1284,7 +1285,7 @@ void checkMagmaDrainageFlexureAndShelves() {
     {
         SpherePlanet flex = evolveSpherePlanet(42, 0.0, 2);
         const size_t n = size_t(flex.grid->cells);
-        flex.time = PresentAge;
+        flex.time = astronomy::PresentAge;
         flex.surfaceKelvin = 288.0;
         flex.state.surfaceThermalResponse = 0.0;
         flex.state.mantlePotentialKelvin = 1600.0;
@@ -1296,7 +1297,7 @@ void checkMagmaDrainageFlexureAndShelves() {
         flex.tectonics.damage.assign(n, 1.0f);
         const double intactTe = effectiveElasticThicknessM(flex, 0, false);
         const double damagedTe = effectiveElasticThicknessM(flex, 0, true);
-        const double intactMu = ByerleeHighFriction * (1.0 - LiquidEquivalentDensity / FelsicDensity);
+        const double intactMu = ByerleeHighFriction * (1.0 - physics::LiquidEquivalentDensity / FelsicDensity);
         const double expectedDamagedRatio = std::cbrt(MinFaultFriction / intactMu);
         expect(intactTe > 10'000.0 && std::abs(damagedTe / intactTe - expectedDamagedRatio) < 1.0e-5,
                "damaged lithosphere retains physical (MinFaultFriction / intactMu)^(1/3) effective elastic thickness",
@@ -1310,7 +1311,7 @@ void checkMagmaDrainageFlexureAndShelves() {
         SpherePlanet shelf = evolveSpherePlanet(42, 0.0, 2);
         const auto& g = *shelf.grid;
         const size_t n = size_t(g.cells);
-        shelf.time = PresentAge;
+        shelf.time = astronomy::PresentAge;
         shelf.surfaceKelvin = 300.0;
         shelf.state.surfaceThermalResponse = 0.0;
         shelf.state.mantlePotentialKelvin = 1650.0;
@@ -1362,11 +1363,11 @@ void checkMagmaDrainageFlexureAndShelves() {
         adv.ledger.initialFelsic = totalFelsicBefore;
         adv.ledger.interiorBasalt = adv.ledger.initialBasalt;
         std::vector<double> rotFlux(ga.edges.size(), 0.0);
-        const Vec3 omega{0.0, 0.0, 0.05 / PlanetRadius};
+        const geometry::Vec3 omega{0.0, 0.0, 0.05 / geometry::PlanetRadius};
         for (size_t e = 0; e < ga.edges.size(); ++e) {
             const auto& edge = ga.edges[e];
-            const Vec3 mid = normalized(ga.centre[size_t(edge.left)] + ga.centre[size_t(edge.right)]);
-            rotFlux[e] = dot(cross(omega, mid) * PlanetRadius, edge.normal) * edge.length;
+            const geometry::Vec3 mid = normalized(ga.centre[size_t(edge.left)] + ga.centre[size_t(edge.right)]);
+            rotFlux[e] = dot(cross(omega, mid) * geometry::PlanetRadius, edge.normal) * edge.length;
         }
         for (int s = 0; s < 25; ++s) moveSphereCrust(adv, rotFlux, 1.0e6, nullptr);
         int shelfCells = 0, cleanAbyssCells = 0;

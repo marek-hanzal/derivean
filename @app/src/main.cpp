@@ -154,7 +154,7 @@ int main(int argc, char** argv) {
     if (hasStartTeleport) {
         const double lat = startLatDeg * 0.017453292519943295;
         const double lon = startLonDeg * 0.017453292519943295;
-        input.queuedTeleportSphere = derivean::sim::Vec3{
+        input.queuedTeleportSphere = derivean::geometry::Vec3{
             std::cos(lat) * std::cos(lon), std::cos(lat) * std::sin(lon), std::sin(lat)
         };
     }
@@ -173,7 +173,7 @@ int main(int argc, char** argv) {
     derivean::app::SimThread simThread;
     std::shared_ptr<const derivean::sim::SpherePlanet> livePlanet;
     bool simFlying = false;
-    derivean::sim::Vec3 lastAnchorUp{0.0, 0.0, 1.0};
+    derivean::geometry::Vec3 lastAnchorUp{0.0, 0.0, 1.0};
     double lastDayOfYear = 172.0;
 
     derivean::audio::AudioEngine audio;
@@ -271,7 +271,7 @@ int main(int argc, char** argv) {
         input.queuedCalendarTarget = seconds;
     };
     uiCb.onGlobeCentre = [&] { input.globeCentreRequested = true; };
-    uiCb.onFocusGlobeTarget = [&](derivean::sim::Vec3 dir) {
+    uiCb.onFocusGlobeTarget = [&](derivean::geometry::Vec3 dir) {
         const float lon = float(std::atan2(dir.y, dir.x));
         const float lat = std::clamp(float(std::asin(std::clamp(dir.z, -1.0, 1.0))), -1.48f, 1.48f);
         input.globeView.yaw = lon;
@@ -285,7 +285,7 @@ int main(int argc, char** argv) {
             input.globeView.flatCenterLat = std::clamp(lat, -maxLat, maxLat);
         }
     };
-    uiCb.onTeleportGlobeTarget = [&](derivean::sim::Vec3 dir) {
+    uiCb.onTeleportGlobeTarget = [&](derivean::geometry::Vec3 dir) {
         input.queuedTeleportSphere = dir;
         input.globeOpen = false;
         input.globeDragging = false;

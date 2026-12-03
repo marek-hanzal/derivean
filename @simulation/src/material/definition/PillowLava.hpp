@@ -2,7 +2,7 @@
 
 #include "material/type/MaterialDefinition.hpp"
 
-namespace derivean::sim::definition {
+namespace derivean::material::definition {
 
 // Basalt that set under water as stacked pillows, each with a glassy rind and open space between.
 inline constexpr MaterialDefinition PillowLava{
@@ -34,4 +34,4 @@ inline constexpr MaterialDefinition PillowLava{
     .massFriction = 34.0f,
 };
 
-} // namespace derivean::sim::definition
+} // namespace derivean::material::definition

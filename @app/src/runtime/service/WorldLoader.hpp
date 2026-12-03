@@ -78,7 +78,7 @@ public:
     void stepAge(double deltaYears);
 
     // Lands from `PausedOnGlobe` at an explicit unit ECEF direction (or automatic spawn if nullopt).
-    bool landAt(std::optional<sim::Vec3> landingDir);
+    bool landAt(std::optional<geometry::Vec3> landingDir);
 
     void cancel();
     void discard();
@@ -99,7 +99,7 @@ private:
     void launchEvolutionLocked(Request request, std::shared_ptr<const sim::SpherePlanet> resumeFrom);
     void launchLandingLocked(std::shared_ptr<const sim::SpherePlanet> planet,
                              sim::GlobeMeshData fullMesh,
-                             std::optional<sim::Vec3> landingDir);
+                             std::optional<geometry::Vec3> landingDir);
     void rememberCheckpointLocked(std::shared_ptr<const sim::SpherePlanet> saved);
 
     CheckpointStore store_;

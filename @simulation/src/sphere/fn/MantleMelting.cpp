@@ -24,11 +24,11 @@ namespace {
 // Katz et al. (2003), Table 3 and Herzberg et al. (2000) / Hirschmann (2000) high-pressure
 // peridotite continuation to 10 GPa (~309 km), credits/planet.md.
 constexpr double MaximumPressure = 10.0e9;
-constexpr double PressurePerMetre = MantleDensity * Gravity;
+constexpr double PressurePerMetre = mantle::MantleDensity * physics::Gravity;
 constexpr double MaximumDepth = MaximumPressure / PressurePerMetre;
 
 // Katz et al. (2003), Eq. 23 and Table 2.
-constexpr double Adiabat = 40.0e-6 / (MantleDensity * SilicateHeatCapacity);
+constexpr double Adiabat = 40.0e-6 / (mantle::MantleDensity * SilicateHeatCapacity);
 constexpr double EntropyRatio = 300.0 / SilicateHeatCapacity;
 
 // Compact L3-resident float tables (~0.53 MB dry + ~3.0 MB hydrous across slices 1..24).
@@ -95,7 +95,7 @@ inline MeltMomentF toFloat(const MeltMoment& m) {
 }
 
 double thermalMoment(double meltFraction) {
-    return -exact::expm1(-EntropyRatio * meltFraction) / EntropyRatio;
+    return -core::exact::expm1(-EntropyRatio * meltFraction) / EntropyRatio;
 }
 
 MeltMoment momentForMelt(double meltFraction) {
@@ -240,7 +240,7 @@ void populateSlice(MeltingSlice<DepthSegs>& slice, int potentialSegs, OnsetFn&& 
 
 double dryOnsetPressure(double potentialK) {
     const auto solidusPotential = [](double pressure) {
-        return dryPeridotiteCurve(pressure).solidus * exact::exp(-Adiabat * pressure);
+        return dryPeridotiteCurve(pressure).solidus * core::exact::exp(-Adiabat * pressure);
     };
     static const double baseSolidus = solidusPotential(MaximumPressure);
     if (potentialK >= baseSolidus) return MaximumPressure;
@@ -255,15 +255,15 @@ double dryOnsetPressure(double potentialK) {
 
 MeltMoment dryAdiabaticMelt(double potentialK, double pressure) {
     const auto curve = dryPeridotiteCurve(pressure);
-    const double unmeltedK = potentialK * exact::exp(Adiabat * pressure);
+    const double unmeltedK = potentialK * core::exact::exp(Adiabat * pressure);
     if (unmeltedK <= curve.solidus) return {};
-    static const double fullMeltCooling = exact::exp(-EntropyRatio);
+    static const double fullMeltCooling = core::exact::exp(-EntropyRatio);
     static const double fullThermalMoment = thermalMoment(1.0);
     if (unmeltedK * fullMeltCooling >= curve.liquidus) return {1.0, fullThermalMoment, 1.0, 1.0};
     double low = 0.0, high = equilibriumPeridotiteMeltFraction(curve, unmeltedK);
     for (int i = 0; i < 22; ++i) {
         const double middle = std::midpoint(low, high);
-        const double cooledK = unmeltedK * exact::exp(-EntropyRatio * middle);
+        const double cooledK = unmeltedK * core::exact::exp(-EntropyRatio * middle);
         if (equilibriumPeridotiteMeltFraction(curve, cooledK) > middle) low = middle;
         else high = middle;
     }
@@ -273,7 +273,7 @@ MeltMoment dryAdiabaticMelt(double potentialK, double pressure) {
 const MeltingSlice<DryDepthSegments>& dryMeltingSlice() {
     static const MeltingSlice<DryDepthSegments> slice = [] {
         const double liquidusPotential = dryPeridotiteCurve(MaximumPressure).liquidus *
-                                         exact::exp(EntropyRatio - Adiabat * MaximumPressure);
+                                         core::exact::exp(EntropyRatio - Adiabat * MaximumPressure);
         MeltingSlice<DryDepthSegments> result{dryPeridotiteCurve(0.0).solidus, liquidusPotential, {}};
         populateSlice(result, DryPotentialSegments, dryOnsetPressure, dryAdiabaticMelt);
         return result;
@@ -284,7 +284,7 @@ const MeltingSlice<DryDepthSegments>& dryMeltingSlice() {
 double hydrousSolidusPotentialK(double pressurePa, double bulkWaterReq) {
     const double w0 = std::min(hydrousPeridotiteWaterSatWtPercent(pressurePa), bulkWaterReq);
     const double shift = hydrousPeridotiteSolidusShiftK(w0);
-    return (dryPeridotiteCurve(pressurePa).solidus - shift) * exact::exp(-Adiabat * pressurePa);
+    return (dryPeridotiteCurve(pressurePa).solidus - shift) * core::exact::exp(-Adiabat * pressurePa);
 }
 
 // Golden-section minimization of the strictly unimodal hydrous solidus potential temperature
@@ -331,7 +331,7 @@ double bisectHydrousOnset(double potentialK, double pStart, double bulkWaterReq)
 
 double hydrousMeltAt(double potentialK, double pressurePa, double waterMassFraction) {
     const auto curve = dryPeridotiteCurve(pressurePa);
-    const double unmeltedK = potentialK * exact::exp(Adiabat * pressurePa);
+    const double unmeltedK = potentialK * core::exact::exp(Adiabat * pressurePa);
     const double bulkWtPercent = 100.0 * std::min(1.0, waterMassFraction);
     const double saturation = hydrousPeridotiteWaterSatWtPercent(pressurePa);
     const double w0 = std::min(saturation, bulkWtPercent / PeridotiteWaterPartition);
@@ -340,10 +340,10 @@ double hydrousMeltAt(double potentialK, double pressurePa, double waterMassFract
     const auto residual = [&](double f) {
         const double water = std::min(saturation, bulkWtPercent / (PeridotiteWaterPartition + (1.0 - PeridotiteWaterPartition) * f));
         const double shift = hydrousPeridotiteSolidusShiftK(water);
-        return equilibriumPeridotiteMeltFraction(curve, unmeltedK * exact::exp(-EntropyRatio * f) + shift) - f;
+        return equilibriumPeridotiteMeltFraction(curve, unmeltedK * core::exact::exp(-EntropyRatio * f) + shift) - f;
     };
     const double hi = equilibriumPeridotiteMeltFraction(curve, unmeltedK + maxShift);
-    return illinoisRoot(0.0, hi, hi, residual(hi), residual, 24, 1.0e-5);
+    return core::illinoisRoot(0.0, hi, hi, residual(hi), residual, 24, 1.0e-5);
 }
 
 DecompressionMelting hydrousDecompressionMelting(double potentialK, double lidM, double share, double waterMassFraction) {
@@ -390,7 +390,7 @@ const HydrousMeltingGrid& hydrousMeltingGrid() {
     static const HydrousMeltingGrid grid = [] {
         HydrousMeltingGrid result;
         const double liquidusPotential = dryPeridotiteCurve(MaximumPressure).liquidus
-            * exact::exp(EntropyRatio - Adiabat * MaximumPressure);
+            * core::exact::exp(EntropyRatio - Adiabat * MaximumPressure);
         for (int s = 1; s <= HydrousWaterSlices; ++s) {
             const double u = double(s) / HydrousWaterSlices;
             const double water = MaxTabulatedWater * u * u;

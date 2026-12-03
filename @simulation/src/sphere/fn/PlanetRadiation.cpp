@@ -17,8 +17,8 @@ constexpr double CarbonRadiationLimit = 64.0; // W/m²
 constexpr double MeltModelMinimumKelvin = 500.0;
 
 // Carone et al. (2025), Appendix B, Eqs. 38–50 and Fig. 14 (credits/planet.md).
-const double WaterOpticalDepthPerBar = Bar * std::sqrt(0.75 * 0.25 / (Gravity * ReferencePressure));
-const double CarbonOpticalDepthPerBar = Bar * std::sqrt(0.75 * 0.0008 / (Gravity * ReferencePressure));
+const double WaterOpticalDepthPerBar = Bar * std::sqrt(0.75 * 0.25 / (physics::Gravity * ReferencePressure));
+const double CarbonOpticalDepthPerBar = Bar * std::sqrt(0.75 * 0.0008 / (physics::Gravity * ReferencePressure));
 
 inline double pow075(double x) {
     const double s = std::sqrt(x);
@@ -50,20 +50,20 @@ double steamLongwave(double surfaceKelvin, double waterPartialPa, double carbonP
         // thermal source intensity continues to follow the actual temperature.
         // Clamp exponent >= -3.5 so T^4 * windowCorrection remains strictly increasing in T.
         const double fitKelvin = std::max(MeltModelMinimumKelvin, kelvin);
-        const double carbonExp = std::max(-3.5, approx::log10(std::max(1.0e-6, carbonBar + waterFraction)));
-        const double waterExp = std::max(-3.5, approx::log10(std::max(1.0e-6, waterBar + carbonFraction)));
-        const double carbonWindow = approx::pow(fitKelvin / 1200.0, carbonExp);
-        const double waterWindow = approx::pow(fitKelvin / 1500.0, waterExp);
+        const double carbonExp = std::max(-3.5, core::approx::log10(std::max(1.0e-6, carbonBar + waterFraction)));
+        const double waterExp = std::max(-3.5, core::approx::log10(std::max(1.0e-6, waterBar + carbonFraction)));
+        const double carbonWindow = core::approx::pow(fitKelvin / 1200.0, carbonExp);
+        const double waterWindow = core::approx::pow(fitKelvin / 1500.0, waterExp);
         windowCorrection = carbonFraction * carbonWindow + waterFraction * waterWindow;
     }
     const double windowFlux = blackbody * emissivity * windowCorrection;
 
     // The optically thick limit approaches the pure-CO₂ limit at trace H₂O.
     // Weight its emission by the fraction absorbed in the column.
-    const double logWater = approx::log10(std::max(1.0e-6, waterFraction));
+    const double logWater = core::approx::log10(std::max(1.0e-6, waterFraction));
     const double radiationLimit = std::max(CarbonRadiationLimit,
                                            282.0 + logWater * (66.9 + 4.9 * logWater));
-    const double atmosphericFlux = radiationLimit * -approx::expm1(-depth);
+    const double atmosphericFlux = radiationLimit * -core::approx::expm1(-depth);
     return std::min(blackbody, std::max(windowFlux, atmosphericFlux));
 }
 
@@ -93,7 +93,7 @@ double planetLongwave(double surfaceKelvin, double waterPartialPa, double carbon
         // Account for 1 bar N₂ broadening present in KT21 at 500 K; factor = (f0/s0)^(500/T)
         // matches KT21 exactly at 500 K and relaxes monotonically toward 1 as Planck emission
         // shifts into short-IR transparent windows at magma-ocean temperatures.
-        flux = sT * approx::pow(f0 / s0, MeltModelMinimumKelvin / surfaceKelvin);
+        flux = sT * core::approx::pow(f0 / s0, MeltModelMinimumKelvin / surfaceKelvin);
     } else {
         // When Carone's optically thick 64 W/m² floor lies below KT21 at 500 K (e.g. dry 40 bar CO₂),
         // continue smoothly upward from f0 until Carone's thermal window flux overtakes it.

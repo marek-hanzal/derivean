@@ -2,7 +2,7 @@
 
 #include <cstdint>
 
-namespace derivean::sim {
+namespace derivean::core {
 
 // Every seeded decision in the simulation goes through these integer hashes, so a result depends
 // only on the seed and the coordinates that were hashed, never on evaluation order.
@@ -38,4 +38,4 @@ inline constexpr uint64_t stream(uint64_t seed, uint64_t purpose) {
     return scramble(seed * 0x2545f4914f6cdd1dULL + purpose);
 }
 
-} // namespace derivean::sim
+} // namespace derivean::core

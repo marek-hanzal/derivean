@@ -2,7 +2,7 @@
 
 #include "material/type/MaterialDefinition.hpp"
 
-namespace derivean::sim::definition {
+namespace derivean::material::definition {
 
 inline constexpr MaterialDefinition Water{
     .name = "Water",
@@ -19,4 +19,4 @@ inline constexpr MaterialDefinition Water{
     .surfaceTension = 0.0728f,
 };
 
-} // namespace derivean::sim::definition
+} // namespace derivean::material::definition

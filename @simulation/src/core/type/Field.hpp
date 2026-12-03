@@ -5,7 +5,7 @@
 #include <cstddef>
 #include <vector>
 
-namespace derivean::sim {
+namespace derivean::core {
 
 // Dense row-major grid. Index (x, z) addresses the cell whose centre lies half a cell in.
 template<typename T>
@@ -74,4 +74,4 @@ double sample(const Field<T>& field, double x, double z, Kernel kernel = Kernel:
     return sum;
 }
 
-} // namespace derivean::sim
+} // namespace derivean::core

@@ -2,14 +2,15 @@
 
 #include "sphere/type/SphereTectonics.hpp"
 
+namespace derivean::core { class Workers; }
+
 namespace derivean::sim {
 
-class Workers;
 struct CrustAlteration;
 struct SpherePlanet;
 
 // Bind water from the solved marine inventory into reachable solid basalt.
-void stepSphereCrustWater(SpherePlanet& planet, double dtYears, Workers* workers = nullptr);
+void stepSphereCrustWater(SpherePlanet& planet, double dtYears, core::Workers* workers = nullptr);
 
 enum class CrustWaterDestination { Surface, Vapor, Mantle, MantleMelt, Slab, Magma };
 

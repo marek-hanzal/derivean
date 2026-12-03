@@ -17,7 +17,7 @@ namespace {
 constexpr double TripleKelvin = WaterTripleKelvin;
 constexpr double LiquidWaterHeatCapacityJkgK = 4184.0; // UNESCO (1981), credits/planet.md
 constexpr double IceHeatCapacityJkgK = 2100.0;
-constexpr double WaterGasConstantJkgK = MolarGasConstant / 0.01801528;
+constexpr double WaterGasConstantJkgK = physics::MolarGasConstant / 0.01801528;
 
 double smooth01(double x) {
     const double t = std::clamp(x, 0.0, 1.0);
@@ -33,11 +33,11 @@ double troposphericVaporKgM2(DryGasColumn dry, double wellMixedVaporKgM2, double
     if (!(wellMixedVaporKgM2 > 0.0) || !(surfaceKelvin > 0.0) || surfaceKelvin >= WaterCriticalKelvin)
         return std::max(0.0, wellMixedVaporKgM2);
     const auto gas = airColumnGas(dry);
-    const double pTotal = Gravity * (gas.dryKgM2 + wellMixedVaporKgM2);
+    const double pTotal = physics::Gravity * (gas.dryKgM2 + wellMixedVaporKgM2);
     if (!(pTotal > 0.0) || !std::isfinite(pTotal)) return std::max(0.0, wellMixedVaporKgM2);
     const auto air = airPointThermodynamics(gas, pTotal, surfaceKelvin, wellMixedVaporKgM2);
     const double fDry = std::clamp(1.0 - air.vaporPartialPa / pTotal, 0.0, 1.0);
-    const double dlnT_dlnP = std::max(0.0, air.pseudoadiabatKelvinPerM * air.gasConstantJkgK / Gravity);
+    const double dlnT_dlnP = std::max(0.0, air.pseudoadiabatKelvinPerM * air.gasConstantJkgK / physics::Gravity);
     const double ccRatio = (air.phaseLatentJkg / (WaterGasConstantJkgK * surfaceKelvin)) * dlnT_dlnP;
     return wellMixedVaporKgM2 / (1.0 + fDry * ccRatio);
 }
@@ -51,7 +51,7 @@ double troposphericVaporKgM2(DryGasColumn dry, double wellMixedVaporKgM2, double
 double equilibriumLatentShare(DryGasColumn dry, double vaporKgM2, double surfaceKelvin) {
     if (!(surfaceKelvin > 0.0) || !(vaporKgM2 > 0.0)) return 0.0;
     const auto gas = airColumnGas(dry);
-    const double pTotal = Gravity * (gas.dryKgM2 + vaporKgM2);
+    const double pTotal = physics::Gravity * (gas.dryKgM2 + vaporKgM2);
     if (!(pTotal > 0.0) || !std::isfinite(pTotal)) return 0.0;
     const auto basis = airThermalBasisAt(gas, surfaceKelvin);
     const auto air = airPointThermodynamicsAt(gas, basis, pTotal, surfaceKelvin, vaporKgM2);
@@ -67,9 +67,9 @@ double equilibriumLatentShare(DryGasColumn dry, double vaporKgM2, double surface
 }
 
 ShortwaveGasColumn shortwaveGasColumn(DryGasColumn dry, double vaporKgM2) {
-    static const double nitrogenKgM2 = gasPressures({}, 0.0).totalPa / Gravity;
-    return {std::max(0.0, vaporKgM2), std::max(0.0, dry.carbonWeightPa) / Gravity,
-            nitrogenKgM2, std::max(0.0, dry.oxygenWeightPa) / Gravity};
+    static const double nitrogenKgM2 = gasPressures({}, 0.0).totalPa / physics::Gravity;
+    return {std::max(0.0, vaporKgM2), std::max(0.0, dry.carbonWeightPa) / physics::Gravity,
+            nitrogenKgM2, std::max(0.0, dry.oxygenWeightPa) / physics::Gravity};
 }
 
 struct BandSurface {
@@ -359,7 +359,7 @@ PlanetRadiativeState evaluatePlanetRadiationBlended(const PlanetHeatContext& con
     const double skinK = radiativeSkinKelvin(absorbedWm2);
 
     const GasPressures pressure = gasPressures(dry, vaporKgM2);
-    const double waterColumnPa = Gravity * (vaporKgM2 + liquidKgM2) * pressure.waterWeightToPartial;
+    const double waterColumnPa = physics::Gravity * (vaporKgM2 + liquidKgM2) * pressure.waterWeightToPartial;
     const double clearOlr = planetLongwave(surfaceKelvin, pressure.vaporPa, pressure.carbonPa, waterColumnPa, skinK);
 
     const auto cloudLwFor = [&](const PlanetClouds& clouds) {

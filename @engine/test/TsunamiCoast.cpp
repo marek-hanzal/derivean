@@ -24,7 +24,7 @@ sim::SphereWorld incidentWave(sim::TangentAnchor& anchor) {
     int32_t source = grid.neighbors[0][0];
     for (int k = 1; k < grid.degree[0]; ++k) {
         const auto candidate = grid.neighbors[0][k];
-        if (sim::dot(anchor.east, grid.centre[size_t(candidate)]) < sim::dot(anchor.east, grid.centre[size_t(source)]))
+        if (geometry::dot(anchor.east, grid.centre[size_t(candidate)]) < geometry::dot(anchor.east, grid.centre[size_t(source)]))
             source = candidate;
     }
     sphere.tsunamis.routes.push_back(sim::routeTsunami(planet, source));

@@ -25,10 +25,10 @@ struct WeatherColumns {
 
 inline WeatherRows weatherRows(const SpectralBasis& b, double lat) {
     if (lat > b.lat.front())
-        return {0, 0, 0.0, std::clamp(1.0 - exact::cos(lat) / b.cosLat.front(), 0.0, 1.0)};
+        return {0, 0, 0.0, std::clamp(1.0 - core::exact::cos(lat) / b.cosLat.front(), 0.0, 1.0)};
     const size_t last = size_t(b.nLat - 1);
     if (lat < b.lat.back())
-        return {last, last, 0.0, std::clamp(1.0 - exact::cos(lat) / b.cosLat.back(), 0.0, 1.0)};
+        return {last, last, 0.0, std::clamp(1.0 - core::exact::cos(lat) / b.cosLat.back(), 0.0, 1.0)};
     const auto south = std::lower_bound(b.lat.begin() + 1, b.lat.end(), lat, std::greater<double>{});
     const size_t j = size_t(south - b.lat.begin());
     return {j - 1, j, (b.lat[j - 1] - lat) / (b.lat[j - 1] - b.lat[j]), 0.0};

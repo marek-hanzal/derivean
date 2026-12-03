@@ -6,9 +6,10 @@
 #include <memory>
 #include <vector>
 
+namespace derivean::core { class Workers; }
+
 namespace derivean::sim {
 
-class Workers;
 struct SpherePlanet;
 struct LidHeat;
 struct SphereRheologyWorkspace;
@@ -31,8 +32,8 @@ struct LidFlow {
 SphereRheologyWorkspacePtr makeSphereRheologyWorkspace();
 
 // Diagnostic motion, transport and contact compression from the same force balance.
-void solveSphereRheology(SpherePlanet& planet, double dtYears, LidHeat lidHeat, Workers* workers,
+void solveSphereRheology(SpherePlanet& planet, double dtYears, LidHeat lidHeat, core::Workers* workers,
                          LidFlow& flow, SphereRheologyWorkspace* ws = nullptr);
-LidFlow solveSphereRheology(SpherePlanet& planet, double dtYears, LidHeat lidHeat, Workers* workers);
+LidFlow solveSphereRheology(SpherePlanet& planet, double dtYears, LidHeat lidHeat, core::Workers* workers);
 
 } // namespace derivean::sim

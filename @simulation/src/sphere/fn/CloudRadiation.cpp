@@ -66,8 +66,8 @@ CloudScatteringLayer cloudLayer(double area, double absorption, double scatterin
     const double reflection = scattering / (total * total * (1.0 + ratio) * (1.0 + ratio));
     const double loss = 2.0 * ratio / (1.0 + ratio);
     const double exponent = -2.0 * root * total * area;
-    const double decayLoss = -exact::expm1(exponent);
-    const double decay = exact::exp(exponent);
+    const double decayLoss = -core::exact::expm1(exponent);
+    const double decay = core::exact::exp(exponent);
     const double returning = 1.0 + reflection * decay;
     const double denominator = (decayLoss + decay * loss) * returning;
     return {reflection * decayLoss * (1.0 + decay) / denominator,
@@ -91,7 +91,7 @@ double addCloudReflection(const CloudScatteringLayer& cloud, double lower) {
 double geometricArea(double liquidKgM2, double iceKgM2, double liquidRadiusM, double iceRadiusM) {
     double area = 0.0;
     if (liquidKgM2 > 0.0 && liquidRadiusM > 0.0)
-        area += (0.75 / LiquidEquivalentDensity) * (liquidKgM2 / liquidRadiusM);
+        area += (0.75 / physics::LiquidEquivalentDensity) * (liquidKgM2 / liquidRadiusM);
     if (iceKgM2 > 0.0 && iceRadiusM > 0.0)
         area += (0.75 / IceDensityKgM3) * (iceKgM2 / iceRadiusM);
     return area;
@@ -117,7 +117,7 @@ PreparedCloudOptics prepareCloudOptics(ShortwaveGasColumn aboveGas, double cloud
         prepared.solarLayers[b] = cloudLayer(area, SolarCloud[b][0], SolarCloud[b][1]);
     // Stephens (1978) broadband IR cloud emissivity with hemispheric diffusivity D = 2
     // and thermal-IR absorption efficiency Q_abs ~ 0.6 per geometric cross-section.
-    prepared.irEmissivity = std::clamp(-exact::expm1(-1.2 * area), 0.0, 1.0);
+    prepared.irEmissivity = std::clamp(-core::exact::expm1(-1.2 * area), 0.0, 1.0);
     return prepared;
 }
 
@@ -173,7 +173,7 @@ double cloudLongwaveDeltaWm2(const PreparedCloudOptics& prepared, double clearLo
     if (surfaceVaporPa > 0.0) {
         // Carone et al. (2025) Eq. 38-50 Eddington IR window transmission 2 / (2 + tau_v):
         // closes smoothly as tropospheric H₂O continuum becomes optically thick above clouds.
-        static const double waterOpticalDepthPerPa = std::sqrt(0.75 * 0.25 / (Gravity * 1.013e5));
+        static const double waterOpticalDepthPerPa = std::sqrt(0.75 * 0.25 / (physics::Gravity * 1.013e5));
         windowTransmission = 2.0 / (2.0 + waterOpticalDepthPerPa * surfaceVaporPa);
     }
     return -prepared.irEmissivity * windowTransmission * std::max(0.0, clearLongwaveWm2 - cloudTopFlux);

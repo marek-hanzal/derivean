@@ -2,7 +2,7 @@
 
 #include "material/type/MaterialDefinition.hpp"
 
-namespace derivean::sim::definition {
+namespace derivean::material::definition {
 
 inline constexpr MaterialDefinition Regolith{
     .name = "Regolith",
@@ -29,4 +29,4 @@ inline constexpr MaterialDefinition Regolith{
     .massFriction = 35.0f,
 };
 
-} // namespace derivean::sim::definition
+} // namespace derivean::material::definition

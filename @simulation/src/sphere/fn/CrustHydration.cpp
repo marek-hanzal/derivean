@@ -37,12 +37,12 @@ CrustHydration crustHydration(double contactPressurePa, double surfaceKelvin, do
     // to a cubic for the representative upper column.
     const double depthKm = depth / 1000.0;
     const double permeability = NearSurfacePermeability / (1.0 + 0.25 * depthKm * depthKm * depthKm);
-    const double buoyantHeadGradient = LiquidEquivalentDensity * Gravity * WaterExpansion * gradient * depth;
+    const double buoyantHeadGradient = physics::LiquidEquivalentDensity * physics::Gravity * WaterExpansion * gradient * depth;
     const double darcyFlux = permeability * buoyantHeadGradient / ColdWaterViscosity;
-    const double circulatedKgM2 = LiquidEquivalentDensity * darcyFlux * std::max(0.0, wettedYears) * JulianYear;
+    const double circulatedKgM2 = physics::LiquidEquivalentDensity * darcyFlux * std::max(0.0, wettedYears) * astronomy::JulianYear;
     // The instantaneous uptake rate is the circulating water mass rate times
     // the fraction of hydrated mineral sites still available.
-    const double reacted = -approx::expm1(-circulatedKgM2 / capacityKgM2);
+    const double reacted = -core::approx::expm1(-circulatedKgM2 / capacityKgM2);
     return {capacityKgM2 * areaM2, reacted};
 }
 

@@ -80,7 +80,7 @@ LocalImpactOutcome applyLocalImpactStrike(Game& game, Frame& frame, const sim::I
         strikePos = *overrideLocalPos;
     } else {
         const sim::SphereTerrainColumn col = sim::sampleSphereTerrain(game.nature.sphere.planet, ev.unitDir);
-        const sim::Vec3 local = sim::ecefToLocal(game.anchor, ev.unitDir * (sim::PlanetRadius + col.ground));
+        const geometry::Vec3 local = sim::ecefToLocal(game.anchor, ev.unitDir * (geometry::PlanetRadius + col.ground));
         const Position eye = game.physics.eye();
         if (std::hypot(local.x - eye[0], local.z - eye[2]) > 88.0) return out;
         strikePos = {local.x, local.y, local.z};
@@ -92,7 +92,7 @@ LocalImpactOutcome applyLocalImpactStrike(Game& game, Frame& frame, const sim::I
     const Cell center{centerApprox.x, *surfYOpt, centerApprox.z};
 
     // Derive horizontal downrange flight axis in local ENU from incoming radiant `ev.entryDir`.
-    const sim::Vec3 entryLocal = sim::ecefVectorToLocal(game.anchor, ev.entryDir);
+    const geometry::Vec3 entryLocal = sim::ecefVectorToLocal(game.anchor, ev.entryDir);
     double fwdX = -entryLocal.x;
     double fwdZ = -entryLocal.z;
     const double fwdLen = std::hypot(fwdX, fwdZ);
@@ -123,7 +123,7 @@ LocalImpactOutcome applyLocalImpactStrike(Game& game, Frame& frame, const sim::I
     const double cxM = (center.x + 0.5) * double(VoxelSize);
     const double cyM = (center.y + 0.5) * double(VoxelSize);
     const double czM = (center.z + 0.5) * double(VoxelSize);
-    const sim::Vec3 cu = sim::normalized(game.anchor.up * game.anchor.radius + game.anchor.east * cxM + game.anchor.south * czM);
+    const geometry::Vec3 cu = geometry::normalized(game.anchor.up * game.anchor.radius + game.anchor.east * cxM + game.anchor.south * czM);
     const sim::SphereTerrainColumn ccol = sim::sampleSphereTerrain(game.nature.sphere.planet, cu);
     const bool nearFloor = (ccol.ground - cyM) + depthM + 16.0 >= ccol.digFloor;
 
@@ -167,7 +167,7 @@ LocalImpactOutcome applyLocalImpactStrike(Game& game, Frame& frame, const sim::I
                 if (nearFloor) {
                     const double lx = (cx + 0.5) * double(VoxelSize);
                     const double lz = (cz + 0.5) * double(VoxelSize);
-                    const sim::Vec3 uCol = sim::normalized(game.anchor.up * game.anchor.radius
+                    const geometry::Vec3 uCol = geometry::normalized(game.anchor.up * game.anchor.radius
                                                            + game.anchor.east * lx + game.anchor.south * lz);
                     const sim::SphereTerrainColumn sCol = sim::sampleSphereTerrain(game.nature.sphere.planet, uCol);
                     colDigLimitY = sCol.ground - sCol.digFloor;

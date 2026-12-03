@@ -47,7 +47,7 @@ public:
 
     // Background E-core/UTILITY pool for periodic throughput work (far cubes, clouds, weather, water flow).
     // Falls back to `crew` when only a single explicit pool was requested.
-    [[nodiscard]] sim::Workers* bgCrew() noexcept {
+    [[nodiscard]] core::Workers* bgCrew() noexcept {
         return background ? &*background : (crew ? &*crew : nullptr);
     }
 
@@ -56,8 +56,8 @@ public:
     sim::SphereWorld sphere;
     std::shared_ptr<const sim::SpherePlanet> planetSnapshot;
     std::shared_ptr<const sim::SpectralAir> airSnapshot;
-    std::optional<sim::Workers> crew;
-    std::optional<sim::Workers> background;
+    std::optional<core::Workers> crew;
+    std::optional<core::Workers> background;
 };
 
 } // namespace derivean

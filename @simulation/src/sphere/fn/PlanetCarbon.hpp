@@ -4,9 +4,10 @@
 
 #include <span>
 
+namespace derivean::core { class Workers; }
+
 namespace derivean::sim {
 
-class Workers;
 struct SpherePlanet;
 
 struct MagmaCarbonPartition {
@@ -27,7 +28,7 @@ double basaltCarbonCapacityMolPerKg(double pressurePa);
 void emitMantleCarbon(SpherePlanet& planet, double emittedMol);
 void stepSlabCarbon(SpherePlanet& planet, double sinkingFraction, double drainedFraction,
                     double arcDissolvedMol = 0.0, bool useFallbackReturn = true);
-void stepPlanetCarbon(SpherePlanet& planet, double dtYears, Workers* workers,
+void stepPlanetCarbon(SpherePlanet& planet, double dtYears, core::Workers* workers,
                       std::span<const SphereRiverExchange> stepExchange = {});
 
 } // namespace derivean::sim

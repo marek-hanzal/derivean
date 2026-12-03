@@ -41,7 +41,7 @@ struct WaveComponent {
 // Radial dispersive wave packet emitted by discrete geophysical or gameplay events (splashes,
 // landslides, earthquakes, volcanic eruptions). Propagates identically across oceans and lakes.
 struct WaveImpulse {
-    Vec3 origin{};            // local ENU metres (x, y, z)
+    geometry::Vec3 origin{};            // local ENU metres (x, y, z)
     double startTime{};       // s (game wave clock)
     double amplitude{};       // m initial crest height at reference radius
     double wavelength{10.0};  // m carrier wavelength

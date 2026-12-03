@@ -2,7 +2,7 @@
 
 #include "material/definition/Andesite.hpp"
 
-namespace derivean::sim::definition {
+namespace derivean::material::definition {
 
 inline constexpr MaterialDefinition Dacite = [] {
     auto rock = Andesite;
@@ -14,4 +14,4 @@ inline constexpr MaterialDefinition Dacite = [] {
     return rock;
 }();
 
-} // namespace derivean::sim::definition
+} // namespace derivean::material::definition

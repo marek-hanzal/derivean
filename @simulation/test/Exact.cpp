@@ -11,7 +11,7 @@
 
 namespace {
 
-using namespace derivean::sim;
+using namespace derivean::core;
 
 void expect(bool passed, const char* message) {
     if (passed) return;

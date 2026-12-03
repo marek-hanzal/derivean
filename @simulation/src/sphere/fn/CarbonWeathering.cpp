@@ -22,7 +22,7 @@
 namespace derivean::sim {
 namespace {
 
-constexpr double PlanetArea = 4.0 * std::numbers::pi * PlanetRadius * PlanetRadius;
+constexpr double PlanetArea = 4.0 * std::numbers::pi * geometry::PlanetRadius * geometry::PlanetRadius;
 constexpr double LandReactionDepth = 20.0; // m, Rempe & Dietrich (2018)
 constexpr double ReferenceLandArea = 0.29 * PlanetArea;
 constexpr double ReferenceOceanArea = PlanetArea - ReferenceLandArea;
@@ -35,7 +35,7 @@ constexpr double ContinentalTemperatureScale = 25.0;
 constexpr double ContinentalCarbonExponent = 0.30;
 constexpr double AbioticLandShare = 0.30;
 constexpr double SeaPorePHExponent = 0.25;
-constexpr double BasaltActivationOverR = 80'000.0 / MolarGasConstant;
+constexpr double BasaltActivationOverR = 80'000.0 / physics::MolarGasConstant;
 constexpr double ReferenceOceanPH = 8.2;
 constexpr double ReferenceDeepK = 275.5;
 constexpr double PoreWarmingK = 9.0;
@@ -53,7 +53,7 @@ constexpr double OrogenicMacroSlope = 0.01;        // m/m (~3 km relief over ~30
 // completely invariant to step size dtYears (eliminating the 7-40x static-column substep bug).
 double weatheredRateMolM2Yr(double supplyRate, double kineticRate) {
     if (supplyRate <= 0.0 || kineticRate <= 0.0) return 0.0;
-    return supplyRate * -approx::expm1(-kineticRate / supplyRate);
+    return supplyRate * -core::approx::expm1(-kineticRate / supplyRate);
 }
 
 struct LandWeatheringSupply {
@@ -99,7 +99,7 @@ LandWeatheringSupply landSupplyRateMolM2Yr(double lid, double felsicM, double ba
 
 } // namespace
 
-CarbonWeatheringCache prepareCarbonWeathering(const SpherePlanet& planet, Workers* workers,
+CarbonWeatheringCache prepareCarbonWeathering(const SpherePlanet& planet, core::Workers* workers,
                                               std::span<const SphereRiverExchange> stepExchange,
                                               double exchangeDtYears) {
     CarbonWeatheringCache cache;
@@ -176,9 +176,9 @@ CarbonWeatheringCache prepareCarbonWeathering(const SpherePlanet& planet, Worker
                     const double poreK = bottom + PoreWarmingK;
                     if (poreK <= 0.0) continue;
                     localMarineBase += area * solidShare * (basaltReach / CrustHydrationDepthM)
-                        * approx::exp(BasaltActivationOverR * (1.0 / ReferencePoreK - 1.0 / poreK));
+                        * core::approx::exp(BasaltActivationOverR * (1.0 / ReferencePoreK - 1.0 / poreK));
                 } else if (fresh <= ground && hasRain && kelvin > 273.15 && kelvin <= planet.state.boilingKelvin) {
-                    const double runoff = runoffOf(planet.precipitation[size_t(i)], float(kelvin - 273.15));
+                    const double runoff = hydrology::runoffOf(planet.precipitation[size_t(i)], float(kelvin - 273.15));
                     if (runoff <= 0.0) continue;
                     const double slope = hasSlope ? length(planet.macroGrad[size_t(i)]) : 0.0;
                     const auto [supplyRate, caConc] = landSupplyRateMolM2Yr(
@@ -186,7 +186,7 @@ CarbonWeatheringCache prepareCarbonWeathering(const SpherePlanet& planet, Worker
                         area, hasStepExchange ? &stepExchange[size_t(i)] : nullptr, exchangeDtYears);
                     if (supplyRate <= 0.0 || caConc <= 0.0) continue;
                     const double kineticBase = (caConc / FelsicReferenceMolM3) * (runoff / ReferenceRunoff)
-                        * approx::exp((kelvin - ReferenceSurfaceK) / ContinentalTemperatureScale);
+                        * core::approx::exp((kelvin - ReferenceSurfaceK) / ContinentalTemperatureScale);
                     if (kineticBase > 0.0)
                         localLand.push_back({area * solidShare, supplyRate, kineticBase});
                 }
@@ -221,9 +221,9 @@ CarbonWeatheringStep stepCarbonWeathering(const CarbonWeatheringCache& cache, do
     if (!cache.valid || !(dtYears > 0.0) || !std::isfinite(dtYears)) return out;
 
     const double tempScale = (tempDriftK != 0.0 && std::isfinite(tempDriftK))
-        ? approx::exp(std::clamp(tempDriftK / ContinentalTemperatureScale, -4.0, 4.0)) : 1.0;
+        ? core::approx::exp(std::clamp(tempDriftK / ContinentalTemperatureScale, -4.0, 4.0)) : 1.0;
     const double landRate = std::isfinite(carbonPa) ? cache.landShare * LandDissolution / ReferenceLandArea
-        * approx::pow(std::max(0.0, carbonPa) / ReferenceCarbonPa, ContinentalCarbonExponent) * tempScale : 0.0;
+        * core::approx::pow(std::max(0.0, carbonPa) / ReferenceCarbonPa, ContinentalCarbonExponent) * tempScale : 0.0;
     if (landRate > 0.0 && !cache.landCells.empty()) {
         for (const auto& c : cache.landCells)
             out.landMol += c.areaSolid * weatheredRateMolM2Yr(c.supplyRate, landRate * c.kineticBase) * dtYears;
@@ -231,7 +231,7 @@ CarbonWeatheringStep stepCarbonWeathering(const CarbonWeatheringCache& cache, do
 
     if (!(cap > 0.0)) return out;
     const double marineRate = std::isfinite(oceanPH) ? MarineDissolution / ReferenceOceanArea
-        * approx::exp10(SeaPorePHExponent * (ReferenceOceanPH - oceanPH)) : 0.0;
+        * core::approx::exp10(SeaPorePHExponent * (ReferenceOceanPH - oceanPH)) : 0.0;
     const double kKin = std::max(0.0, marineRate * cache.marineBaseTotal);
     const double supply = std::max(0.0, cache.marineRidgeSupplyMolYr);
 
@@ -249,8 +249,8 @@ CarbonWeatheringStep stepCarbonWeathering(const CarbonWeatheringCache& cache, do
     const double alpha = kKin / cap; // 1/yr
     const auto integrateUnbounded = [&](double dur) -> std::pair<double, double> {
         const double x = alpha * dur;
-        const double oneMinusExp = -exact::expm1(-x);
-        const double expNegX = exact::exp(-x);
+        const double oneMinusExp = -core::exact::expm1(-x);
+        const double expNegX = core::exact::exp(-x);
         // phi(x) = 1 - (1 - e^-x)/x >= 0, psi(x) = (1 - e^-x)/x in (0, 1], cancellation-free for small x.
         const double phi = (x < 1.0e-4)
             ? x * (0.5 - x * ((1.0 / 6.0) - x * ((1.0 / 24.0) - x * (1.0 / 120.0))))
@@ -268,7 +268,7 @@ CarbonWeatheringStep stepCarbonWeathering(const CarbonWeatheringCache& cache, do
         out.marineReplenishedMol = std::max(0.0, nextR - r0 + weathered);
     } else {
         const double ratio = (kKin * (1.0 - r0 / cap)) / (supply - kKin);
-        const double tHit = (r0 < cap && ratio > 0.0) ? exact::log1p(ratio) / alpha : 0.0;
+        const double tHit = (r0 < cap && ratio > 0.0) ? core::exact::log1p(ratio) / alpha : 0.0;
         if (dtYears <= tHit) {
             const auto [weathered, nextR] = integrateUnbounded(dtYears);
             out.marineMol = weathered;
@@ -294,7 +294,7 @@ double weatherableCationsMol(const CarbonWeatheringCache& cache, double carbonPa
 }
 
 double weatherableCationsMol(const SpherePlanet& planet, double carbonPa, double oceanPH,
-                             double dtYears, Workers* workers) {
+                             double dtYears, core::Workers* workers) {
     if (planet.surfaceWater <= 0.0 || !(dtYears > 0.0) || !std::isfinite(dtYears)) return 0.0;
     return weatherableCationsMol(prepareCarbonWeathering(planet, workers), carbonPa, oceanPH, dtYears);
 }

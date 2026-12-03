@@ -2,7 +2,7 @@
 
 #include <array>
 
-namespace derivean::sim {
+namespace derivean::weather {
 
 // Snow is kept per weather cell at a ladder of elevations, so that a cell with mountains in it has
 // a snow line instead of one pack for plain and summit alike. Rung r of every per-cell ladder
@@ -12,4 +12,4 @@ inline constexpr std::array<double, SnowRungs> SnowLadder = {
     0, 400, 800, 1200, 1600, 2000, 2500, 3000, 4000, 5000, 6500, 9000
 }; // m above the sea
 
-} // namespace derivean::sim
+} // namespace derivean::weather

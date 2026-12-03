@@ -29,9 +29,9 @@ inline TangentVector operator*(TangentVector a, double k) { return {a.x * k, a.y
 inline double dot(TangentVector a, TangentVector b) { return a.x * b.x + a.y * b.y; }
 
 struct TangentFrame {
-    Vec3 x, y;
-    TangentVector coordinates(Vec3 v) const { return {dot(v, x), dot(v, y)}; }
-    Vec3 vector(TangentVector v) const { return x * v.x + y * v.y; }
+    geometry::Vec3 x, y;
+    TangentVector coordinates(geometry::Vec3 v) const { return {dot(v, x), dot(v, y)}; }
+    geometry::Vec3 vector(TangentVector v) const { return x * v.x + y * v.y; }
 };
 
 struct Block2x2 {
@@ -336,7 +336,7 @@ inline int lidBlockCount(int items) {
 }
 
 template<class Work>
-inline void forLidBlocks(int count, Workers* workers, const Work& work) {
+inline void forLidBlocks(int count, core::Workers* workers, const Work& work) {
     const int bs = lidBlockSize(count);
     const int blocks = (count + bs - 1) / bs;
     const auto range = [&](int begin, int end) {
@@ -365,12 +365,12 @@ inline void forLidBlocksTeam(int count, int tid, int teamSize, const Work& work)
 
 inline void buildLidRows4F32(const IcoGrid& grid, std::span<const Block2x2> diag,
                              std::span<const Block2x2> edges, std::vector<LidRow4F32>& rows4,
-                             std::vector<ColBlock2x2F32>& invDiag, Workers* workers) {
+                             std::vector<ColBlock2x2F32>& invDiag, core::Workers* workers) {
     const size_t groups = size_t((grid.cells + 3) / 4);
     rows4.resize(groups);
     if (groups > 0 && (grid.cells & 3) != 0) rows4.back() = {};
     invDiag.resize(size_t(grid.cells));
-    Workers* rowWorkers = grid.cells >= 2048 ? workers : nullptr;
+    core::Workers* rowWorkers = grid.cells >= 2048 ? workers : nullptr;
     forLidBlocks(grid.cells, rowWorkers, [&](int, int first, int last) {
         for (int i = first; i < last; ++i) {
             LidRow4F32& grp = rows4[size_t(i >> 2)];

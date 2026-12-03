@@ -2,7 +2,7 @@
 
 #include "material/type/MaterialDefinition.hpp"
 
-namespace derivean::sim::definition {
+namespace derivean::material::definition {
 
 inline constexpr MaterialDefinition Sandstone{
     .name = "Sandstone",
@@ -34,4 +34,4 @@ inline constexpr MaterialDefinition Sandstone{
     .massFriction = 32.0f,
 };
 
-} // namespace derivean::sim::definition
+} // namespace derivean::material::definition

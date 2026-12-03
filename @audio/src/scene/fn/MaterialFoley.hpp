@@ -23,12 +23,12 @@ struct MaterialFoleySpec {
 };
 
 [[nodiscard]] inline MaterialFoleySpec foleySpecForMaterial(Material mat) noexcept {
-    const size_t idx = static_cast<size_t>(sim::voxelLithology(mat));
-    if (idx >= sim::MaterialCount || mat == Material::Air) {
+    const size_t idx = static_cast<size_t>(material::voxelLithology(mat));
+    if (idx >= material::MaterialCount || mat == Material::Air) {
         return {FoleySurface::Dirt, 0.95f, 7500.0f, 0.85f};
     }
-    const sim::MaterialDefinition& def = *sim::MaterialDefinitions[idx];
-    if (sim::voxelIsMolten(mat) || def.phase == sim::Phase::Liquid || def.phase == sim::Phase::Gas) {
+    const material::MaterialDefinition& def = *material::MaterialDefinitions[idx];
+    if (material::voxelIsMolten(mat) || def.phase == material::Phase::Liquid || def.phase == material::Phase::Gas) {
         return {FoleySurface::Liquid, 1.0f, 14000.0f, 1.0f};
     }
     if (mat == Material::Snow) {
@@ -37,7 +37,7 @@ struct MaterialFoleySpec {
     if (mat == Material::Ice) {
         return {FoleySurface::Rock, 1.15f, 15500.0f, 1.05f};
     }
-    if (def.phase == sim::Phase::Granular || def.origin == sim::Origin::Unconsolidated
+    if (def.phase == material::Phase::Granular || def.origin == material::Origin::Unconsolidated
         || mat == Material::Moss || mat == Material::Leaf) {
         if (mat == Material::Gravel) return {FoleySurface::Dirt, 1.06f, 11500.0f, 1.05f};
         if (mat == Material::Sand)   return {FoleySurface::Dirt, 0.96f, 7600.0f, 0.90f};

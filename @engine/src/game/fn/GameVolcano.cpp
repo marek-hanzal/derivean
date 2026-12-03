@@ -22,16 +22,16 @@ constexpr double EdificeDensity = 2500.0;
 constexpr double GravityMs2 = 9.81;
 
 double chordLimitSq(double radius) {
-    const double halfAngle = radius / (2.0 * sim::PlanetRadius);
+    const double halfAngle = radius / (2.0 * geometry::PlanetRadius);
     const double halfChord = std::sin(halfAngle);
     return 4.0 * halfChord * halfChord;
 }
 
 double arcDistance(double chordSq) {
-    return 2.0 * sim::PlanetRadius * std::asin(std::min(1.0, 0.5 * std::sqrt(chordSq)));
+    return 2.0 * geometry::PlanetRadius * std::asin(std::min(1.0, 0.5 * std::sqrt(chordSq)));
 }
 
-Position project(const sim::TangentAnchor& anchor, sim::Vec3 direction, double altitude) {
+Position project(const sim::TangentAnchor& anchor, geometry::Vec3 direction, double altitude) {
     const auto point = sim::ecefToLocal(anchor, direction * (anchor.radius + altitude));
     return {point.x, point.y, point.z};
 }
@@ -69,7 +69,7 @@ VolcanoWave volcanoWave(const sim::GeoEvent& event, double groundDistanceM, doub
     };
 }
 
-double projectVolcano(Game& game, Frame& frame, sim::Vec3 observer, double temperatureK,
+double projectVolcano(Game& game, Frame& frame, geometry::Vec3 observer, double temperatureK,
                       double pressurePa, bool discontinuity) {
     const auto& sphere = game.nature.sphere;
     const double now = sphere.instant.seconds;
@@ -91,7 +91,7 @@ double projectVolcano(Game& game, Frame& frame, sim::Vec3 observer, double tempe
     for (const auto& event : sphere.visibleEruptions) {
         if (event.submarine) continue;
         const auto offset = observer - event.unitDir;
-        const double chordSq = sim::dot(offset, offset);
+        const double chordSq = geometry::dot(offset, offset);
         if (chordSq >= bestSq) continue;
         nearest = &event;
         bestSq = chordSq;
@@ -99,7 +99,7 @@ double projectVolcano(Game& game, Frame& frame, sim::Vec3 observer, double tempe
     for (const auto& event : sphere.activeEvents) {
         if (event.kind != sim::GeoEventKind::Eruption || event.submarine) continue;
         const auto offset = observer - event.unitDir;
-        const double chordSq = sim::dot(offset, offset);
+        const double chordSq = geometry::dot(offset, offset);
         const double age = now - event.startSeconds;
         if (chordSq > waveSq || age < 0.0 || age > 155.0) continue;
         const auto source = project(game.anchor, event.unitDir, event.ventElevationM);
@@ -115,7 +115,7 @@ double projectVolcano(Game& game, Frame& frame, sim::Vec3 observer, double tempe
             || airDistance > WaveDistanceM || !(wave.peakOverpressurePa > 0.0)
             || age < wave.airTravelSeconds) continue;
         const auto previousOffset = previous.direction - event.unitDir;
-        const double previousGroundDistance = arcDistance(sim::dot(previousOffset, previousOffset));
+        const double previousGroundDistance = arcDistance(geometry::dot(previousOffset, previousOffset));
         const double previousAirDistance = std::hypot(previousGroundDistance, previous.altitude - source[1]);
         if (previous.calendar - event.startSeconds >= previousAirDistance / wave.soundSpeedMs) continue;
         if (!frame.volcanicBlast || frame.volcanicBlast->overpressurePa < wave.peakOverpressurePa) {

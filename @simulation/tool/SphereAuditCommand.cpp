@@ -34,6 +34,7 @@
 #include <string>
 #include <vector>
 
+using namespace derivean;
 using namespace derivean::sim;
 
 namespace {
@@ -48,7 +49,7 @@ void renderMap(const SpherePlanet& planet, const std::string& path, int mode) {
         const double cl = std::cos(lat), sl = std::sin(lat);
         for (int x = 0; x < W; ++x) {
             const double lon = ((x + 0.5) / W - 0.5) * 2.0 * std::numbers::pi;
-            const Vec3 u{cl * std::cos(lon), cl * std::sin(lon), sl};
+            const geometry::Vec3 u{cl * std::cos(lon), cl * std::sin(lon), sl};
             const auto tri = locateTriangle(grid, u, hint);
             hint = tri.v[0];
             const int cell = tri.v[tri.w[1] > tri.w[0] ? (tri.w[2] > tri.w[1] ? 2 : 1) : (tri.w[2] > tri.w[0] ? 2 : 0)];
@@ -71,7 +72,7 @@ void renderMap(const SpherePlanet& planet, const std::string& path, int mode) {
                 const double t = std::clamp(fKm / 40.0, 0.0, 1.0);
                 r = uint8_t(20 + 235 * t); g = uint8_t(25 + 180 * std::sqrt(t)); b = uint8_t(45 + 60 * (1.0 - t));
             } else if (mode == 2) {
-                const double s = std::clamp(std::log10(std::max(1.0e-18, double(planet.strainRate[cell]) / JulianYear) + 1e-19) + 18.0, 0.0, 4.0) / 4.0;
+                const double s = std::clamp(std::log10(std::max(1.0e-18, double(planet.strainRate[cell]) / astronomy::JulianYear) + 1e-19) + 18.0, 0.0, 4.0) / 4.0;
                 r = uint8_t(255 * s); g = uint8_t(220 * s * (1.0 - 0.5 * s)); b = uint8_t(120 * (1.0 - s));
             }
             const size_t idx = (size_t(y) * W + size_t(x)) * 3;
@@ -205,14 +206,14 @@ void printRow(const SpherePlanet& p, double wallSec, double* outULidCmYr = nullp
         }
         const double v2 = dot(p.velocity[i], p.velocity[i]);
         u2 += a * v2;
-        if (double(p.strainRate[i]) / JulianYear > 1.0e-15) deformArea += a;
+        if (double(p.strainRate[i]) / astronomy::JulianYear > 1.0e-15) deformArea += a;
         const auto load = sphereColumnLoadAt(p, size_t(i));
         if (!load.sinking.continental && load.sinking.eclogiteExcessKgM2 > 0.0) subArea += a;
         slabVol += slabVolumeAt(p, size_t(i));
-        const Vec3 pull = slabPullForceAt(p, size_t(i));
+        const geometry::Vec3 pull = slabPullForceAt(p, size_t(i));
         pullSum += length(pull);
         const auto ms = sampleMantleAt(p.mantle, grid.centre[i], (*p.mantleCellSamples)[i]);
-        dragSum += a * BasalDrag * length(ms.velocity - p.velocity[i]) / JulianYear;
+        dragSum += a * BasalDrag * length(ms.velocity - p.velocity[i]) / astronomy::JulianYear;
         meanF += a * fM;
         meanD += a * (-ms.divergence);
     }
@@ -263,8 +264,8 @@ int sphereAuditCommand(const Arguments& arguments) {
     const bool failFast = arguments.number("fail-fast", 0) != 0;
     SphereProfile profile{};
     if (enableProfile) setActiveSphereProfile(&profile);
-    Workers::setCurrentThreadHints(WorkerQos::Interactive, "terra-main");
-    Workers workers(threads, WorkerQos::Interactive, "terra");
+    core::Workers::setCurrentThreadHints(core::WorkerQos::Interactive, "terra-main");
+    core::Workers workers(threads, core::WorkerQos::Interactive, "terra");
 
     std::vector<double> ages{0.0, 1e6, 2e6, 5e6, 10e6, 25e6, 50e6, 100e6, 200e6, 500e6,
                              1000e6, 1500e6, 2000e6, 2500e6, 3000e6, 3500e6, 4000e6, 4600e6};
@@ -362,13 +363,13 @@ int sphereAuditCommand(const Arguments& arguments) {
         }
         // Voronoi divergence & radial curl (Helmholtz toroidal/poloidal ratio; Hager & O'Connell 1981).
         double divFlux = 0.0, curlFlux = 0.0;
-        const Vec3 rHat = g.centre[i];
+        const geometry::Vec3 rHat = g.centre[i];
         for (int k = 0; k < g.degree[i]; ++k) {
             const IcoEdge& e = g.edges[g.cellEdges[i][k]];
             const int j = g.neighbors[i][k];
-            const Vec3 vMid = (planet.velocity[i] + planet.velocity[j]) * 0.5;
-            const Vec3 nOut = e.left == i ? e.normal : e.normal * -1.0;
-            const Vec3 tCCW = cross(rHat, nOut);
+            const geometry::Vec3 vMid = (planet.velocity[i] + planet.velocity[j]) * 0.5;
+            const geometry::Vec3 nOut = e.left == i ? e.normal : e.normal * -1.0;
+            const geometry::Vec3 tCCW = cross(rHat, nOut);
             divFlux += dot(vMid, nOut) * e.length;
             curlFlux += dot(vMid, tCCW) * e.length;
         }

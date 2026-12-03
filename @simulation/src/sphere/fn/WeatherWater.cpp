@@ -70,7 +70,7 @@ void projectWeatherSurface(SpectralAir& air, const SpherePlanet& planet) {
     for (int j = 0; j < b.nLat; ++j) {
         for (int i = 0; i < b.nLon; ++i) {
             const double lon = 2.0 * std::numbers::pi * double(i) / b.nLon;
-            const Vec3 u{b.cosLat[j] * exact::cos(lon), b.cosLat[j] * exact::sin(lon), b.mu[j]};
+            const geometry::Vec3 u{b.cosLat[j] * core::exact::cos(lon), b.cosLat[j] * core::exact::sin(lon), b.mu[j]};
             const auto tri = locateTriangle(grid, u, hint);
             hint = tri.v[0];
             double marineShare = 0.0, surface = 0.0, marineSst = 0.0, marineIce = 0.0;
@@ -123,7 +123,7 @@ WeatherLakes projectWeatherLakes(const SpectralAir& air, const SpherePlanet& pla
     if (planet.freshwaterVolume <= 0.0 || planet.freshwaterLevel.empty()) return out;
 
     const auto edges = weatherBandEdges(b);
-    const double stripArea = 2.0 * std::numbers::pi * PlanetRadius * PlanetRadius / b.nLon;
+    const double stripArea = 2.0 * std::numbers::pi * geometry::PlanetRadius * geometry::PlanetRadius / b.nLon;
     const auto& grid = *planet.grid;
     const bool hasStock = planet.freshwaterCellM3.size() == size_t(grid.cells);
     // Assign each flooded Voronoi cell to one atmospheric band cell by its centre. This keeps
@@ -133,15 +133,15 @@ WeatherLakes projectWeatherLakes(const SpectralAir& air, const SpherePlanet& pla
         const double depth = head - planet.elevation[cell];
         const double volume = hasStock ? planet.freshwaterCellM3[cell] : std::max(0.0, depth) * grid.area[cell];
         if (volume <= 0.0) continue;
-        const Vec3 u = grid.centre[cell];
+        const geometry::Vec3 u = grid.centre[cell];
         const auto edge = std::upper_bound(edges.begin() + 1, edges.end() - 1, u.z, std::greater<double>{});
         const size_t row = size_t(edge - edges.begin() - 1);
-        const auto columns = weatherColumns(b, exact::atan2(u.y, u.x));
+        const auto columns = weatherColumns(b, core::exact::atan2(u.y, u.x));
         const size_t col = columns.eastWeight < 0.5 ? columns.west : columns.east;
         const size_t idx = row * nLon + col;
         // A salt pool can cover a reserved freshwater layer in this cell.
         if (depth > 0.0 && head >= marineLevelAt(planet, cell)) out.cover[idx] += grid.area[cell] / (b.weight[row] * stripArea);
-        out.targetMassKg[idx] += volume * LiquidEquivalentDensity;
+        out.targetMassKg[idx] += volume * physics::LiquidEquivalentDensity;
     }
     for (double& cover : out.cover) cover = std::min(1.0, cover);
     return out;

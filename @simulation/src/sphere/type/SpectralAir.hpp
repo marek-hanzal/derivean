@@ -13,7 +13,7 @@ namespace derivean::sim {
 
 // Point sample of the global atmosphere at any 3D point (unitDir, altitude) in ECEF ℝ³.
 struct AirSample {
-    Vec3 wind;             // m/s tangent vector in ECEF ℝ³
+    geometry::Vec3 wind;             // m/s tangent vector in ECEF ℝ³
     double temperature{};  // K
     double pressure{};     // Pa (local station pressure at altitude)
     double seaLevelPressure{101325.0}; // Pa (MSL synoptic pressure, DREV-020)

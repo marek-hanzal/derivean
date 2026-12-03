@@ -20,7 +20,7 @@
 namespace derivean::sim {
 namespace {
 
-constexpr double PlanetArea = 4.0 * std::numbers::pi * PlanetRadius * PlanetRadius;
+constexpr double PlanetArea = 4.0 * std::numbers::pi * geometry::PlanetRadius * geometry::PlanetRadius;
 
 double mantleAnomaly(const SpherePlanet& planet, size_t cell) {
     if (planet.mantleCellSamples && !planet.mantle.temp.empty())
@@ -188,11 +188,11 @@ double withdrawSphereLiquid(std::span<double> stock, std::span<const double> wei
 SurfacePhaseBoundary sphereSurfacePhaseBoundary(const SpherePlanet& planet) {
     constexpr double PaPerBar = 100'000.0;
     const auto dry = DryGasColumn{planet.state.co2Bar * PaPerBar, planet.state.oxygenBar * PaPerBar};
-    const double vaporPa = gasPressures(dry, vaporWaterVolume(planet) * (LiquidEquivalentDensity / PlanetArea)).vaporPa;
+    const double vaporPa = gasPressures(dry, vaporWaterVolume(planet) * (physics::LiquidEquivalentDensity / PlanetArea)).vaporPa;
     return {planet.surfaceWater, vaporPa, planet.surfaceKelvin, planet.state.surfaceThermalResponse};
 }
 
-void exchangeSphereSurfacePhase(SpherePlanet& planet, SurfacePhaseBoundary before, Workers* workers) {
+void exchangeSphereSurfacePhase(SpherePlanet& planet, SurfacePhaseBoundary before, core::Workers* workers) {
     const auto after = sphereSurfacePhaseBoundary(planet);
     const double liquidAfter = after.liquidM3;
     if (liquidAfter <= 0.0) {

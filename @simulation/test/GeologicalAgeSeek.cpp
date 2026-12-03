@@ -72,6 +72,7 @@
 #include <stdexcept>
 #include <utility>
 
+using namespace derivean;
 using namespace derivean::sim;
 
 namespace {
@@ -94,7 +95,7 @@ void equalGeology(const SpherePlanet& actual, const SpherePlanet& expected) {
             "carbon and calcium reconcile and follow the same committed history when seeking");
     require(actual.strainRate == expected.strainRate && actual.viscosity == expected.viscosity &&
             std::equal(actual.velocity.begin(), actual.velocity.end(),
-                       expected.velocity.begin(), expected.velocity.end(), [](Vec3 a, Vec3 b) {
+                       expected.velocity.begin(), expected.velocity.end(), [](geometry::Vec3 a, geometry::Vec3 b) {
                            return a.x == b.x && a.y == b.y && a.z == b.z;
                        }),
             "warm-started plate velocities and strain follow the same committed history when seeking");
@@ -255,7 +256,7 @@ void checkParallelLidConductance() {
     const double actual = lidConductance(planet).inverseMetres(boundary);
     require(sameBudget(actual, exact / area) && actual > 1.0 / std::max(boundary, thickness / area),
             "open and thick parallel columns preserve more heat flow than the mean lid");
-    constexpr double seconds = 1.0e4 * JulianYear;
+    constexpr double seconds = 1.0e4 * astronomy::JulianYear;
     double before = planet.solidLid[1];
     stepSphereLid(planet, 1, PrimordialSolidusK, -1.0e13, seconds);
     stepSphereLid(planet, 0, PrimordialSolidusK + 10.0, -1.0e13, seconds);
@@ -292,9 +293,9 @@ void checkLidForceBalance() {
     const IcoGrid& grid = *planet.grid;
     constexpr double LengthSquared = 2.0e12;
     std::vector<double> lengthSquared(size_t(grid.cells), LengthSquared);
-    std::vector<Vec3> target(size_t(grid.cells));
+    std::vector<geometry::Vec3> target(size_t(grid.cells));
     for (size_t i = 0; i < target.size(); ++i)
-        target[i] = cross(Vec3{0.071, -0.042, 0.035}, grid.centre[i]);
+        target[i] = cross(geometry::Vec3{0.071, -0.042, 0.035}, grid.centre[i]);
 
     auto velocity = target;
     std::vector<LidStrain> strain(target.size());
@@ -305,7 +306,7 @@ void checkLidForceBalance() {
                 "a uniform gravitational column leaves rigid rotation free of internal force");
         require(strain[i].strain < 1.0e-20 && strain[i].shear < 1.0e-20, "rigid rotation creates no strain");
     }
-    std::fill(velocity.begin(), velocity.end(), Vec3{});
+    std::fill(velocity.begin(), velocity.end(), geometry::Vec3{});
     auto cachedVelocity = velocity;
     const auto geometry = prepareLidMomentumGeometry(grid, nullptr);
     require(lidMomentumForceError(grid, lengthSquared, target, velocity, nullptr, uniformPressure, {}, *geometry) > 1.0,
@@ -323,13 +324,13 @@ void checkLidForceBalance() {
     lengthSquared[contact.left] = lengthSquared[contact.right] = LengthSquared;
     solveLidMomentum(grid, lengthSquared, target, velocity, nullptr, strain);
     for (size_t i = 0; i < velocity.size(); ++i) {
-        const Vec3 result = lengthSquared[i] > 0.0 ? target[i] : Vec3{};
+        const geometry::Vec3 result = lengthSquared[i] > 0.0 ? target[i] : geometry::Vec3{};
         require(length(velocity[i] - result) < 4.0e-16 && strain[i].strain == 0.0,
                 "an isolated solid edge follows basal drag without tractions from open melt");
     }
     std::fill(lengthSquared.begin(), lengthSquared.end(), LengthSquared);
-    std::fill(velocity.begin(), velocity.end(), Vec3{});
-    const Vec3 left = grid.centre[contact.left], right = grid.centre[contact.right];
+    std::fill(velocity.begin(), velocity.end(), geometry::Vec3{});
+    const geometry::Vec3 left = grid.centre[contact.left], right = grid.centre[contact.right];
     velocity[contact.left] = (contact.normal - left * dot(contact.normal, left)) * 0.05;
     velocity[contact.right] = (right * dot(contact.normal, right) - contact.normal) * 0.05;
     std::vector<double> compression(grid.edges.size());
@@ -344,13 +345,13 @@ void checkLidForceBalance() {
         const IcoGrid mgGrid = makeIcoGrid(3);
         std::vector<TangentFrame> frames(size_t(mgGrid.cells));
         for (int i = 0; i < mgGrid.cells; ++i) {
-            const Vec3 u = mgGrid.centre[size_t(i)];
-            const Vec3 axis = std::abs(u.z) < 0.9 ? Vec3{0, 0, 1} : Vec3{1, 0, 0};
-            const Vec3 x = normalized(cross(axis, u));
+            const geometry::Vec3 u = mgGrid.centre[size_t(i)];
+            const geometry::Vec3 axis = std::abs(u.z) < 0.9 ? geometry::Vec3{0, 0, 1} : geometry::Vec3{1, 0, 0};
+            const geometry::Vec3 x = normalized(cross(axis, u));
             frames[size_t(i)] = {x, cross(u, x)};
         }
         const LidMultigridHierarchy mg = buildLidMultigridHierarchy(mgGrid, frames);
-        const Vec3 omega{0.071, -0.042, 0.035};
+        const geometry::Vec3 omega{0.071, -0.042, 0.035};
         // 1. Rigid-rotation prolongation exactness across all levels L0 -> L3 (exact double MG operator).
         for (int l = 0; l < mg.topLevel(); ++l) {
             const IcoGrid& cGrid = mg.gridAt(l);
@@ -423,14 +424,14 @@ void checkLidForceBalance() {
         const IcoGrid l4 = makeIcoGrid(4);
         const auto l4Geom = prepareLidMomentumGeometry(l4, nullptr);
         std::vector<double> l4Len(size_t(l4.cells));
-        std::vector<Vec3> l4Target(size_t(l4.cells));
+        std::vector<geometry::Vec3> l4Target(size_t(l4.cells));
         for (int i = 0; i < l4.cells; ++i) {
-            const Vec3 c = l4.centre[size_t(i)];
+            const geometry::Vec3 c = l4.centre[size_t(i)];
             l4Len[size_t(i)] = 1.0e11 * (1.0 + 4.0 * c.z * c.z);
-            l4Target[size_t(i)] = cross(Vec3{0.05, -0.03, 0.02 * c.x}, c);
+            l4Target[size_t(i)] = cross(geometry::Vec3{0.05, -0.03, 0.02 * c.x}, c);
         }
-        std::vector<Vec3> vSerial(size_t(l4.cells)), vParallel(size_t(l4.cells));
-        Workers pool(4);
+        std::vector<geometry::Vec3> vSerial(size_t(l4.cells)), vParallel(size_t(l4.cells));
+        core::Workers pool(4);
         solveLidMomentum(l4, l4Len, l4Target, vSerial, nullptr, {}, {}, {}, l4Geom.get());
         solveLidMomentum(l4, l4Len, l4Target, vParallel, &pool, {}, {}, {}, l4Geom.get());
         for (size_t i = 0; i < vSerial.size(); ++i)
@@ -476,9 +477,9 @@ void checkLidDisplacementClock(const SpherePlanet& checkpoint) {
     const auto firstSolid = std::ranges::find_if(fast.solidLid, [](float depth) { return depth > 0.0f; });
     require(firstSolid != fast.solidLid.end(), "mature lid clock fixture has a solid plate");
     const size_t cell = size_t(firstSolid - fast.solidLid.begin());
-    const Vec3 up = fast.grid->centre[cell];
-    const Vec3 tangent = normalized(cross(up, std::abs(up.z) < 0.9 ? Vec3{0.0, 0.0, 1.0} : Vec3{1.0, 0.0, 0.0}));
-    const double span = std::min(std::numbers::pi * PlanetRadius / (fast.mantle.spectralBasis().truncation + 1),
+    const geometry::Vec3 up = fast.grid->centre[cell];
+    const geometry::Vec3 tangent = normalized(cross(up, std::abs(up.z) < 0.9 ? geometry::Vec3{0.0, 0.0, 1.0} : geometry::Vec3{1.0, 0.0, 0.0}));
+    const double span = std::min(std::numbers::pi * geometry::PlanetRadius / (fast.mantle.spectralBasis().truncation + 1),
                                  2.0 * SlabArcOffsetM);
     const double speed = std::max({2.0 * fast.peakLidSpeedMPerYear, 2.0 * fast.mantle.peakSpeed, span / 2.0e6});
     fast.velocity[cell] = tangent * speed;
@@ -527,8 +528,8 @@ void checkEarlyThermalReplay(const SpherePlanet& molten) {
 }
 
 void checkMagmaGasEquilibrium(const SpherePlanet& planet) {
-    constexpr double area = 4.0 * std::numbers::pi * PlanetRadius * PlanetRadius;
-    const double steam = vaporWaterVolume(planet) * LiquidEquivalentDensity / area;
+    constexpr double area = 4.0 * std::numbers::pi * geometry::PlanetRadius * geometry::PlanetRadius;
+    const double steam = vaporWaterVolume(planet) * physics::LiquidEquivalentDensity / area;
     const auto pressure = gasPressures({planet.state.co2Bar * 1.0e5, planet.state.oxygenBar * 1.0e5}, steam);
     const double melt = planet.state.equilibratingMeltKgM2;
     const double dissolved = planet.carbon.equilibratingMol * CarbonDioxideMolarKg / area;
@@ -605,13 +606,13 @@ void checkConductiveColumnLoad() {
     planet.surfaceKelvin -= contrast;
     const auto cold = sphereColumnLoadAt(planet, 0);
     const double extra = AsthenosphereDensity * LithosphereExpansion * contrast * root * root / (2.0 * lid);
-    const double sinkingExtra = MantleDensity * LithosphereExpansion * contrast * root * root / (2.0 * lid);
-    const double warmPressure = 0.5 * Gravity * BasaltDensity * (1.0 - BasaltDensity / AsthenosphereDensity) * crust * crust;
+    const double sinkingExtra = mantle::MantleDensity * LithosphereExpansion * contrast * root * root / (2.0 * lid);
+    const double warmPressure = 0.5 * physics::Gravity * BasaltDensity * (1.0 - BasaltDensity / AsthenosphereDensity) * crust * crust;
     const double coldPressure = warmPressure -
-        Gravity * extra * (root / 3.0 + (BasaltDensity * crust + 0.5 * extra) / AsthenosphereDensity);
+        physics::Gravity * extra * (root / 3.0 + (BasaltDensity * crust + 0.5 * extra) / AsthenosphereDensity);
     require(sameBudget(warm.crustM, crust) && warm.crustM == cold.crustM &&
             sameBudget(warm.airyM - cold.airyM, extra / AsthenosphereDensity) && warm.airyM > 0.0 && cold.airyM < 0.0 &&
-            sameBudget(cold.sinking.excessKgM2, sinkingExtra + (BasaltDensity - MantleDensity) * crust),
+            sameBudget(cold.sinking.excessKgM2, sinkingExtra + (BasaltDensity - mantle::MantleDensity) * crust),
             "a cold plate reaches negative buoyancy through the mantle root with its rock volume conserved");
     require(sameBudget(warm.potential, warmPressure) && sameBudget(cold.potential, coldPressure),
             "the same compensated mass and depth moment set gravitational pressure");
@@ -645,7 +646,7 @@ void checkTrack1ContinentalStructure() {
     require(sameBudget(oceanicThick.crustM, 35'000.0),
             "unburied oceanic basalt stays at reference BasaltDensity below 1.15 GPa onset");
 
-    const double onsetFelsicM = 0.90e9 / (Gravity * FelsicDensity);
+    const double onsetFelsicM = 0.90e9 / (physics::Gravity * FelsicDensity);
     planet.felsic[0] = onsetFelsicM * area0;
     planet.basalt[0] = 10'000.0 * area0;
     planet.cratonKeel.assign(size_t(grid.cells), 0.0f);
@@ -653,11 +654,11 @@ void checkTrack1ContinentalStructure() {
     require(std::abs(buriedOnset.crustM - (onsetFelsicM + 10'000.0)) < 1.0,
             "mafic basement below the 1.15 GPa garnet-granulite onset stays uncompressed at BasaltDensity");
 
-    const double eclogiteFelsicM = 1.95e9 / (Gravity * FelsicDensity);
+    const double eclogiteFelsicM = 1.95e9 / (physics::Gravity * FelsicDensity);
     planet.felsic[0] = eclogiteFelsicM * area0;
     const auto buriedEclogite = sphereColumnLoadAt(planet, 0);
     const double expectedEclogiteBasaltM = 10'000.0 * (BasaltDensity / buriedEclogite.basaltDensityKgM3);
-    require(buriedEclogite.basaltDensityKgM3 > MantleDensity &&
+    require(buriedEclogite.basaltDensityKgM3 > mantle::MantleDensity &&
             buriedEclogite.basaltDensityKgM3 <= ResidualDensity &&
             std::abs(buriedEclogite.crustM - (eclogiteFelsicM + expectedEclogiteBasaltM)) < 1.0,
             "mafic basement buried at 1.95 GPa densifies mass-conservingly above MantleDensity via Perple_X MaficReaction");
@@ -798,10 +799,10 @@ void checkBalik1PhysicsKernels() {
     const double hydroStock = CrustFluidPorosity * hostRock;
     const CrustFluidPath shallowPath{5'000.0, 1.0e10, hostRock, 50.0e6, 145.0e6};
     const CrustFluidPath deepPath{30'000.0, 1.0e10, hostRock, 300.0e6, 870.0e6};
-    require(crustFluidDischargeM3(shallowPath, hydroStock, 1.0e3 * JulianYear) == 0.0 &&
-            crustFluidDischargeM3(shallowPath, hydroStock + 1.0e12, 1.0e3 * JulianYear) >
-            crustFluidDischargeM3(deepPath, hydroStock + 1.0e12, 1.0e3 * JulianYear) &&
-            crustFluidDischargeM3(deepPath, hydroStock + 1.0e12, 1.0e3 * JulianYear) > 0.0,
+    require(crustFluidDischargeM3(shallowPath, hydroStock, 1.0e3 * astronomy::JulianYear) == 0.0 &&
+            crustFluidDischargeM3(shallowPath, hydroStock + 1.0e12, 1.0e3 * astronomy::JulianYear) >
+            crustFluidDischargeM3(deepPath, hydroStock + 1.0e12, 1.0e3 * astronomy::JulianYear) &&
+            crustFluidDischargeM3(deepPath, hydroStock + 1.0e12, 1.0e3 * astronomy::JulianYear) > 0.0,
             "CrustFluidDarcy holds hydrostatic pore stock and drains shallow crust faster than deep crust");
 }
 
@@ -887,7 +888,7 @@ void checkFlexuralLoad() {
 
     const auto serialElevation = planet.elevation;
     const auto serialCurvature = planet.curvature;
-    Workers workers(4);
+    core::Workers workers(4);
     updateSphereElevation(parallelPlanet, &workers);
     require(serialElevation == parallelPlanet.elevation && serialCurvature == parallelPlanet.curvature,
             "parallel flexure preserves the exact serial elevation and curvature");
@@ -910,8 +911,8 @@ void checkFlexuralLoad() {
         const double seaFloor = sea.elevation[0];
         const double airyDry = sphereColumnLoadAt(sea, 0).airyM;
         const double testRefDatum = sphereReferenceDatumM();
-        const double expectedSubElev = testRefDatum + (airyDry - (SeawaterDensity / AsthenosphereDensity) * (0.0 - testRefDatum))
-            / ((AsthenosphereDensity - SeawaterDensity) / AsthenosphereDensity);
+        const double expectedSubElev = testRefDatum + (airyDry - (physics::SeawaterDensity / AsthenosphereDensity) * (0.0 - testRefDatum))
+            / ((AsthenosphereDensity - physics::SeawaterDensity) / AsthenosphereDensity);
         require(std::abs(seaFloor - expectedSubElev) < 0.05,
                 "submarine uniform floor reaches exact 1-shot Watts submarine Airy elevation without kNorm^2 bias");
         // Huge slab pull saturates at <= MaxTrenchDrawdownM (6500 m), never inflated 1.45x to 9428 m.
@@ -924,7 +925,7 @@ void checkFlexuralLoad() {
 
         // Cold craton (high Te) supports a localized sediment load more rigidly than a warm decoupled orogen.
         auto craton = planet;
-        craton.time = PresentAge;
+        craton.time = astronomy::PresentAge;
         craton.tectonics.slabPullMass.clear();
         std::fill(craton.felsic.begin(), craton.felsic.end(), 35'000.0 * grid.area[0]);
         craton.cratonKeel.assign(size_t(grid.cells), 1.0f);
@@ -960,7 +961,7 @@ void checkSlabContact() {
     planet.ledger.trappedWater = 0.0;
     planet.solidLid[0] = sourceLid;
     planet.solidLid[neighbors[0]] = peerLid;
-    constexpr double area = 4.0 * std::numbers::pi * PlanetRadius * PlanetRadius;
+    constexpr double area = 4.0 * std::numbers::pi * geometry::PlanetRadius * geometry::PlanetRadius;
     const double startingMeanLid = (sourceLid * grid.area[0] + peerLid * grid.area[neighbors[0]]) / area;
     planet.state.lithosphereM = startingMeanLid;
     planet.magmaShare[0] = planet.magmaShare[neighbors[0]] = 0.0f;
@@ -998,24 +999,24 @@ void checkSlabContact() {
     const double queuedMass = planet.tectonics.slabPullMass[0][0];
     require(sameBudget(queuedMass, (1.0 - basaltRemaining) * grid.area[0] * massExcess) &&
             planet.tectonics.slabPullMass[0][1] == 0.0, "only the admitted column's negative buoyancy joins the contact");
-    const Vec3 up = grid.centre[0];
-    const Vec3 towardFace = wetFace.normal * (wetFace.left == 0 ? 1.0 : -1.0);
-    const Vec3 towardTrench = normalized(towardFace - up * dot(towardFace, up));
-    const Vec3 pull = slabPullForceAt(planet, 0);
-    const double wantedForce = queuedMass * Gravity * 0.14;
+    const geometry::Vec3 up = grid.centre[0];
+    const geometry::Vec3 towardFace = wetFace.normal * (wetFace.left == 0 ? 1.0 : -1.0);
+    const geometry::Vec3 towardTrench = normalized(towardFace - up * dot(towardFace, up));
+    const geometry::Vec3 pull = slabPullForceAt(planet, 0);
+    const double wantedForce = queuedMass * physics::Gravity * 0.14;
     require(length(pull - towardTrench * wantedForce) <= 1.0e-12 * wantedForce &&
             length(slabPullForceAt(planet, neighbors[0])) == 0.0,
             "the downgoing host takes the tangential pull toward its contact");
-    std::vector<Vec3> forces(size_t(grid.cells)), target(size_t(grid.cells)), response(size_t(grid.cells));
+    std::vector<geometry::Vec3> forces(size_t(grid.cells)), target(size_t(grid.cells)), response(size_t(grid.cells));
     std::vector<double> screening(size_t(grid.cells));
     screening[0] = screening[neighbors[0]] = 2.0e12;
     forces[0] = pull;
     solveLidMomentum(grid, screening, target, response, nullptr, {}, {}, forces);
-    const Vec3 expected = pull * (JulianYear / (grid.area[0] * BasalDrag));
+    const geometry::Vec3 expected = pull * (astronomy::JulianYear / (grid.area[0] * BasalDrag));
     require(length(response[0] - expected) <= 1.0e-12 * length(expected) && length(response[neighbors[0]]) == 0.0,
             "force assembly converts the integrated Newtons into basal-drag velocity once");
     std::vector<double> halfDrag(size_t(grid.cells), 0.5);
-    std::vector<Vec3> scaledResponse(size_t(grid.cells));
+    std::vector<geometry::Vec3> scaledResponse(size_t(grid.cells));
     solveLidMomentum(grid, screening, target, scaledResponse, nullptr, {}, {}, forces, nullptr, halfDrag);
     require(length(scaledResponse[0] - expected * 2.0) <= 1.0e-12 * length(expected * 2.0),
             "differential basal drag scales force-driven plate speed inversely");
@@ -1203,7 +1204,7 @@ void checkArcProjection() {
     auto planet = evolveSpherePlanet(42, 0.0, 6);
     const auto& grid = *planet.grid;
     const auto& edge = grid.edges[grid.cellEdges[0][0]];
-    const Vec3 toward = edge.normal * (edge.left == 0 ? 1.0 : -1.0);
+    const geometry::Vec3 toward = edge.normal * (edge.left == 0 ? 1.0 : -1.0);
     constexpr double basalt = 6.0e12, shallow = 4.0e10, buried = 1.0e10;
     constexpr double years = 2.0e6;
     planet.tectonics.slabWater.resize(size_t(grid.cells));
@@ -1215,7 +1216,7 @@ void checkArcProjection() {
     const auto arc = subductSphereCrust(planet, years);
     const double fraction = -std::expm1(-years / 24.0e6);
     double rock = 0.0, water = 0.0;
-    Vec3 centre{};
+    geometry::Vec3 centre{};
     for (size_t i = 0; i < arc.size(); ++i) {
         if (arc[i].basalt > 0.0)
             require(dot(grid.centre[i], toward) > 0.0, "arc supply remains on the overriding side");
@@ -1225,7 +1226,7 @@ void checkArcProjection() {
         require(arc[i].water == planet.freshwaterCellM3[i],
                 "the returned fluid enters actual surface water in the wedge footprint");
     }
-    const double offset = PlanetRadius * std::asin(dot(normalized(centre), toward));
+    const double offset = geometry::PlanetRadius * std::asin(dot(normalized(centre), toward));
     require(std::abs(offset - 227'500.0) < 1000.0 && offset > 0.5 * edge.distance &&
             sameBudget(rock, fraction * basalt) && sameBudget(water, fraction * (0.96 * shallow + 0.92 * buried)),
             "material reaches the wedge at the physical trench offset and closes both balances");
@@ -1269,7 +1270,7 @@ void checkMantleFeedback() {
     auto planet = evolveSpherePlanet(42, 0.0, 2);
     const auto& crust = *planet.grid;
     const auto& mantle = planet.mantle.spectralBasis();
-    const Vec3 gradient = normalized(Vec3{1.0, 1.0, 1.0});
+    const geometry::Vec3 gradient = normalized(geometry::Vec3{1.0, 1.0, 1.0});
     constexpr double boundary = 30'000.0;
     constexpr double nominalLid = 60'000.0;
     constexpr double nominal = SilicateConductivity / std::max(boundary, nominalLid);
@@ -1287,7 +1288,7 @@ void checkMantleFeedback() {
     for (int j = 0; j < mantle.nLat; ++j) {
         for (int i = 0; i < mantle.nLon; ++i) {
             const size_t node = size_t(j * mantle.nLon + i);
-            const Vec3 sample{mantle.cosLat[j] * mantle.cosLon[i], mantle.cosLat[j] * mantle.sinLon[i], mantle.mu[j]};
+            const geometry::Vec3 sample{mantle.cosLat[j] * mantle.cosLon[i], mantle.cosLat[j] * mantle.sinLon[i], mantle.mu[j]};
             require(std::abs(conductance[node] / nominal - (1.0 + 0.25 * dot(gradient, sample))) < 0.006,
                     "the conductance from the actual lid maps to the same geographic mantle point");
             require(cooling[node] >= 0.0,
@@ -1417,7 +1418,7 @@ void checkHydratedArcMelting() {
     const double slab = 100.0 * dry.grid->area[overriding];
     dry.tectonics.arcSupply[overriding].basalt = slab;
     auto wet = dry;
-    wet.tectonics.arcSupply[overriding].water = 0.01 * slab * BasaltDensity / LiquidEquivalentDensity;
+    wet.tectonics.arcSupply[overriding].water = 0.01 * slab * BasaltDensity / physics::LiquidEquivalentDensity;
 
     const double basaltBefore = dry.ledger.interiorBasalt;
     const double felsicBefore = dry.ledger.interiorFelsic;
@@ -1429,7 +1430,7 @@ void checkHydratedArcMelting() {
             "with no decompression, only the hydrated contact draws rock and heat from the mantle");
     const auto& magma = wet.magmaticCrust[overriding];
     const double acquired = magma.intrusion.volume + magma.lava.volume + wet.basalt[overriding];
-    constexpr double areaTime = 4.0 * std::numbers::pi * PlanetRadius * PlanetRadius * years * JulianYear;
+    constexpr double areaTime = 4.0 * std::numbers::pi * geometry::PlanetRadius * geometry::PlanetRadius * years * astronomy::JulianYear;
     require(acquired > 0.0 && sameBudget(wet.ledger.interiorBasalt + acquired, basaltBefore) &&
             sameBudget(storedMagmaticHeat(wet) + areaTime * wet.state.heatPipeFlux, areaTime * wet.state.magmaExtractionFlux) &&
             wet.ledger.interiorFelsic == felsicBefore && wet.felsic[overriding] == 0.0 && magma.felsic.volume == 0.0 &&
@@ -1447,11 +1448,11 @@ void checkCrustFaceTransport() {
     const int to = grid.neighbors[from][0];
     const int contact = grid.cellEdges[from][0];
     const IcoEdge& edge = grid.edges[contact];
-    const Vec3 radial = grid.centre[from];
+    const geometry::Vec3 radial = grid.centre[from];
     const double direction = edge.left == from ? 1.0 : -1.0;
-    const Vec3 normal = edge.normal * direction;
-    const Vec3 tangent = normalized(normal - radial * dot(normal, radial));
-    const auto felsicThickness = [&](Vec3 point) { return 6000.0 + 1000.0 * dot(tangent, point - radial); };
+    const geometry::Vec3 normal = edge.normal * direction;
+    const geometry::Vec3 tangent = normalized(normal - radial * dot(normal, radial));
+    const auto felsicThickness = [&](geometry::Vec3 point) { return 6000.0 + 1000.0 * dot(tangent, point - radial); };
     std::vector<double> integratedNormal(grid.cells);
     for (const auto& face : grid.edges) {
         const double integral = face.length * dot(tangent, face.normal);
@@ -1469,7 +1470,7 @@ void checkCrustFaceTransport() {
     for (int i = 0; i < grid.cells; ++i) {
         // The cell mean of a Cartesian linear profile follows from its
         // boundary flux because each Cartesian coordinate is a degree-one harmonic.
-        planet.felsic[i] = felsicThickness({}) * grid.area[i] - 500.0 * PlanetRadius * integratedNormal[i];
+        planet.felsic[i] = felsicThickness({}) * grid.area[i] - 500.0 * geometry::PlanetRadius * integratedNormal[i];
         planet.basalt[i] = 3500.0 * grid.area[i];
     }
     const double water = 40.0 * grid.area[from];
@@ -1478,8 +1479,8 @@ void checkCrustFaceTransport() {
     const double initialFrom = planet.felsic[from], initialTo = planet.felsic[to];
     constexpr double years = 1.0e6;
     const double sweptArea = 0.15 * grid.area[from];
-    const Vec3 face = normalized(grid.triangles[edge.triA].circumcentre + grid.triangles[edge.triB].circumcentre);
-    const Vec3 centre = face - normal * (sweptArea / (2.0 * edge.length * PlanetRadius));
+    const geometry::Vec3 face = normalized(grid.triangles[edge.triA].circumcentre + grid.triangles[edge.triB].circumcentre);
+    const geometry::Vec3 centre = face - normal * (sweptArea / (2.0 * edge.length * geometry::PlanetRadius));
     const double movedFelsic = sweptArea * felsicThickness(centre);
     const double movedSolid = movedFelsic + 3500.0 * sweptArea;
     std::vector<double> flux(grid.edges.size());
@@ -1522,11 +1523,11 @@ void checkLidDamageCarrier() {
             std::abs(planet.tectonics.damage[receiver] - 0.5 * swept / (grid.area[receiver] + swept)) < 1.0e-7,
             "a swept solid lid carries its damage even when no basalt can move");
     const double before = planet.solidLid[source];
-    const double fusion = MantleDensity * SilicateFusionJkg;
-    stepSphereLid(planet, source, PrimordialSolidusK, -fusion * before, years * JulianYear);
+    const double fusion = mantle::MantleDensity * SilicateFusionJkg;
+    stepSphereLid(planet, source, PrimordialSolidusK, -fusion * before, years * astronomy::JulianYear);
     require(planet.solidLid[source] == 2.0 * before && planet.tectonics.damage[source] == 0.5f,
             "basal conductive thickening preserves shallow brittle fault damage");
-    stepSphereLid(planet, source, PrimordialSolidusK, 2.0 * fusion * before, years * JulianYear);
+    stepSphereLid(planet, source, PrimordialSolidusK, 2.0 * fusion * before, years * astronomy::JulianYear);
     require(planet.solidLid[source] == 0.0f && planet.tectonics.damage[source] == 0.0f,
             "loss of the solid material removes its mechanical memory");
 }
@@ -1586,7 +1587,7 @@ void checkSteadyMeltDegassing() {
             sameBudget(planet.ledger.dissolvedWater, held) && waterBudgetError(planet) < 1.0e-12,
             "water in magma returned through an open column stays in the geologic inventory");
     const auto partition = mantleWaterAt(planet, potential);
-    constexpr double columnMass = LiquidEquivalentDensity / (4.0 * std::numbers::pi * PlanetRadius * PlanetRadius);
+    constexpr double columnMass = physics::LiquidEquivalentDensity / (4.0 * std::numbers::pi * geometry::PlanetRadius * geometry::PlanetRadius);
     require(partition.meltKgM2 == 0.0 && partition.isolatedKgM2 == 0.0 &&
             sameBudget(partition.trappedKgM2, mantleWaterVolume(planet) * columnMass),
             "a sealed mantle with zero bulk melt retains recycled water in its solid stock");
@@ -1635,7 +1636,7 @@ void checkPassiveRidgeMelting() {
     planet.tectonics.damage[ridge] = 1.0f;
     const auto supply = mantleMeltSupply(planet, ridge, {}, years);
     const auto riftColumn = decompressionMelting(planet.state.mantlePotentialKelvin, supply.ridgeOpenRoofM, 0.0, 0.0, planetBasaltFrac);
-    const auto expected = planet.grid->area[ridge] * years * committedOpening * (MantleDensity / BasaltDensity)
+    const auto expected = planet.grid->area[ridge] * years * committedOpening * (mantle::MantleDensity / BasaltDensity)
                         * riftColumn.meltColumnM;
     require(supply.ridgeOpenRoofM > 0.0 && supply.ridgeOpenRoofM <= planet.solidLid[ridge] &&
             sameBudget(supply.magma.volume, expected) && supply.magma.enthalpy > 0.0 && supply.waterSourceVolume > 0.0 &&
@@ -1679,7 +1680,7 @@ void checkPassiveRidgeMelting() {
 
     ridgeGrid.divergence[0] = float(0.04 / std::sqrt(cellArea));
     const auto fastSupply = mantleMeltSupply(ridgeGrid, 0, {}, years);
-    const double expectedMoho = (sphereSurfaceOverburden(ridgeGrid, 0) / Gravity + 7'000.0 * BasaltDensity) / MantleDensity;
+    const double expectedMoho = (sphereSurfaceOverburden(ridgeGrid, 0) / physics::Gravity + 7'000.0 * BasaltDensity) / mantle::MantleDensity;
     require(fastSupply.ridgeOpenVolume > 0.0 && fastSupply.ridgeDikeRoofM >= CrustHydrationDepthM &&
             std::abs(fastSupply.ridgeOpenRoofM - expectedMoho) < 1.0,
             "fast localized spreading caps axial decompression at the local Moho pressure depth");
@@ -1696,13 +1697,13 @@ void checkPassiveRidgeMelting() {
     // Dike ascent freezes weak flux through a cold 100 km lid, erupts through a thin hot ridge,
     // and stalls dry basalt beneath a thick low-density sediment blanket (Taisne & Jaupart 2009).
     const std::array coldTall{DikeRoofLayer{6'000.0, BasaltDensity, 400.0},
-                              DikeRoofLayer{94'000.0, MantleDensity, 900.0}};
+                              DikeRoofLayer{94'000.0, mantle::MantleDensity, 900.0}};
     const std::array hotThin{DikeRoofLayer{6'000.0, BasaltDensity, 900.0}};
     const std::array thickSed{DikeRoofLayer{4'000.0, SedimentDensity, 400.0},
                               DikeRoofLayer{6'000.0, BasaltDensity, 950.0}};
-    const double tallShare = dikeExtrusiveShare({1.0e10, 5.0e11, 0.0, 1550.0, years * JulianYear, MantleDensity}, coldTall);
-    const double thinShare = dikeExtrusiveShare({1.0e9, 6.0e12, 0.0, 1550.0, years * JulianYear, MantleDensity}, hotThin);
-    const double sedShare = dikeExtrusiveShare({1.0e9, 6.0e12, 0.0, 1550.0, years * JulianYear, MantleDensity}, thickSed);
+    const double tallShare = dikeExtrusiveShare({1.0e10, 5.0e11, 0.0, 1550.0, years * astronomy::JulianYear, mantle::MantleDensity}, coldTall);
+    const double thinShare = dikeExtrusiveShare({1.0e9, 6.0e12, 0.0, 1550.0, years * astronomy::JulianYear, mantle::MantleDensity}, hotThin);
+    const double sedShare = dikeExtrusiveShare({1.0e9, 6.0e12, 0.0, 1550.0, years * astronomy::JulianYear, mantle::MantleDensity}, thickSed);
     require(tallShare == 0.0 && thinShare > 0.0 && thinShare < 1.0 && sedShare == 0.0,
             "dike ascent freezes weak flux through thick cold lids, erupts at thin ridges, and arrests under thick sediment");
     auto closed = planet;
@@ -1721,7 +1722,7 @@ void checkPassiveRidgeMelting() {
     const auto activeColumn = decompressionMelting(closed.state.mantlePotentialKelvin + plumeAnomaly,
                                                    closed.solidLid[ridge], 1.0, 0.0, closedBasaltFrac);
     const double sourceM = closed.grid->area[ridge] * years * opening * activeColumn.sourceFluxDepthM;
-    const double heat = sourceM * MantleDensity * SilicateHeatCapacity * plumeAnomaly;
+    const double heat = sourceM * mantle::MantleDensity * SilicateHeatCapacity * plumeAnomaly;
     require(active.magma.volume > 0.0 && active.magma.volume == active.buoyantVolume && active.waterSourceVolume > 0.0 &&
             sameBudget(active.magma.enthalpy, heat) &&
             sameBudget(active.waterSourceVolume / active.magma.volume, activeColumn.waterEquivalentColumnM / activeColumn.meltColumnM),
@@ -1752,7 +1753,7 @@ void checkPassiveRidgeMelting() {
             "ridge and active melt share the mantle flow without paying twice for the same ascent");
 
     const double interior = planet.ledger.interiorBasalt;
-    constexpr double areaTime = 4.0 * std::numbers::pi * PlanetRadius * PlanetRadius * years * JulianYear;
+    constexpr double areaTime = 4.0 * std::numbers::pi * geometry::PlanetRadius * geometry::PlanetRadius * years * astronomy::JulianYear;
     stepSphereHeatPipes(planet, years);
     exchangeSphereCrust(planet, years);
     require(planet.ledger.interiorBasalt == interior - supply.magma.volume &&
@@ -1764,7 +1765,7 @@ void checkPassiveRidgeMelting() {
 void checkUnstableLid() {
     constexpr double crust = 35'000.0;
     constexpr double thick = 800'000.0;
-    constexpr double duration = 8.0e6 * JulianYear;
+    constexpr double duration = 8.0e6 * astronomy::JulianYear;
     constexpr double contrast = 1200.0;
     const double basal = basalLidViscosity();
     const double first = unstableLidAfter(thick, crust, contrast, basal, duration);
@@ -1777,8 +1778,8 @@ void checkUnstableLid() {
     constexpr double softRootViscosity = 1.0e20;
     const double thinned = unstableLidAfter(400'000.0, deepCrust, contrast, softRootViscosity, duration);
     const double mantleRoot = thinned - deepCrust;
-    const double densitySpan = MantleDensity * LithosphereExpansion * contrast * mantleRoot / thinned;
-    const double rayleigh = densitySpan * Gravity * mantleRoot * mantleRoot * mantleRoot / (softRootViscosity * 1e-6);
+    const double densitySpan = mantle::MantleDensity * LithosphereExpansion * contrast * mantleRoot / thinned;
+    const double rayleigh = densitySpan * physics::Gravity * mantleRoot * mantleRoot * mantleRoot / (softRootViscosity * 1e-6);
     require(thinned < 400'000.0 && rayleigh >= 100.0,
             "an unstable root approaches its neutral depth without crossing it under thick crust");
 
@@ -1787,7 +1788,7 @@ void checkUnstableLid() {
     auto planet = evolveSpherePlanet(42, 0.0, 1);
     planet.surfaceKelvin = PrimordialSolidusK - contrast;
     planet.state.surfaceThermalResponse = 0.0;
-    planet.state.mantlePotentialKelvin = ReferenceMantleKelvin;
+    planet.state.mantlePotentialKelvin = mantle::ReferenceMantleKelvin;
     planet.mantleTemp[0] = 0.0f;
     planet.viscosity[0] = 9.0f;
     planet.solidLid[0] = float(cratonThick);
@@ -1795,14 +1796,14 @@ void checkUnstableLid() {
     planet.cratonKeel[0] = 1.0f;
     planet.ledger.initialFelsic += planet.felsic[0];
     const double crustBefore = planet.felsic[0];
-    const double rootMidPressurePa = Gravity * (crust * FelsicDensity + 0.5 * MantleDensity * (cratonThick - crust));
+    const double rootMidPressurePa = physics::Gravity * (crust * FelsicDensity + 0.5 * mantle::MantleDensity * (cratonThick - crust));
     const double cratonChem = 0.5 * mantleRootDensityAnomalyKgM3(30.0, rootMidPressurePa);
     const double cratonFirst = unstableLidAfter(cratonThick, crust, contrast, lidRootViscosity(1.0), duration, cratonChem);
     auto hotter = planet;
     hotter.state.mantlePotentialKelvin += 100.0;
-    exchangeSphereCrust(planet, duration / JulianYear);
-    exchangeSphereCrust(hotter, duration / JulianYear);
-    constexpr double area = 4.0 * std::numbers::pi * PlanetRadius * PlanetRadius;
+    exchangeSphereCrust(planet, duration / astronomy::JulianYear);
+    exchangeSphereCrust(hotter, duration / astronomy::JulianYear);
+    constexpr double area = 4.0 * std::numbers::pi * geometry::PlanetRadius * geometry::PlanetRadius;
     require(planet.solidLid[0] == float(cratonFirst) && planet.solidLid[0] > float(fertileAtCraton) &&
             hotter.solidLid[0] < planet.solidLid[0] &&
             planet.felsic[0] == crustBefore && hotter.felsic[0] == crustBefore &&
@@ -1818,7 +1819,7 @@ void checkMaficFoundering() {
     constexpr double felsic = 65'000.0, basalt = 5000.0;
     planet.surfaceKelvin = 350.0;
     planet.state.surfaceThermalResponse = 0.0;
-    planet.state.mantlePotentialKelvin = ReferenceMantleKelvin;
+    planet.state.mantlePotentialKelvin = mantle::ReferenceMantleKelvin;
     planet.mantleTemp[0] = planet.mantleTemp[1] = 0.0f;
     planet.solidLid[0] = planet.solidLid[1] = 150'000.0f;
     planet.felsic[0] = felsic * grid.area[0];
@@ -1830,7 +1831,7 @@ void checkMaficFoundering() {
     const double depth = 2000.0;
     wet.surfaceWater = wet.marineCellM3[1] = depth * grid.area[1];
     require(sameBudget(sphereSurfaceOverburden(wet, 1) - wet.state.surfacePressurePa,
-                       Gravity * LiquidEquivalentDensity * depth) &&
+                       physics::Gravity * physics::LiquidEquivalentDensity * depth) &&
             sphereSurfaceOverburden(wet, 0) == wet.state.surfacePressurePa,
             "water pressure comes from the loaded column's stored volume");
 
@@ -1884,7 +1885,7 @@ void checkUniformMagmaEmplacement() {
 void checkGravitationalSpreading() {
     auto planet = evolveSpherePlanet(42, 0.0, 2);
     const auto& grid = *planet.grid;
-    const Vec3 pole = normalized(Vec3{0.47, 0.12, -0.68});
+    const geometry::Vec3 pole = normalized(geometry::Vec3{0.47, 0.12, -0.68});
     double initialMoment = 0.0, rock = 0.0;
     for (int i = 0; i < grid.cells; ++i) {
         const double latitude = dot(pole, grid.centre[i]);
@@ -1895,7 +1896,7 @@ void checkGravitationalSpreading() {
     planet.ledger.initialFelsic += rock;
     planet.surfaceKelvin = PrimordialSolidusK;
     planet.state.surfaceThermalResponse = 0.0;
-    planet.state.mantlePotentialKelvin = ReferenceMantleKelvin;
+    planet.state.mantlePotentialKelvin = mantle::ReferenceMantleKelvin;
     std::fill(planet.solidLid.begin(), planet.solidLid.end(), 90'000.0f);
     std::fill(planet.mantle.temp.begin(), planet.mantle.temp.end(), 0.0f);
     std::fill(planet.mantle.velEast.begin(), planet.mantle.velEast.end(), 0.0f);
@@ -1925,7 +1926,7 @@ void checkHydratedCrustMelt() {
     warm.state.mantlePotentialKelvin = 1030.0;
     std::fill(warm.mantle.temp.begin(), warm.mantle.temp.end(), 0.0);
     warm.solidLid[0] = 40'000.0f;
-    constexpr double planetArea = 4.0 * std::numbers::pi * PlanetRadius * PlanetRadius;
+    constexpr double planetArea = 4.0 * std::numbers::pi * geometry::PlanetRadius * geometry::PlanetRadius;
     const double area = warm.grid->area[0];
     warm.state.lithosphereM = warm.solidLid[0] * area / planetArea;
     const double basalt = 38'000.0 * area;
@@ -1944,7 +1945,7 @@ void checkHydratedCrustMelt() {
     // A sparse hydrated component sits in the mostly dry basalt at depth.
     constexpr double hydratedVolumeFraction = 0.001;
     const double hydratedBasalt = basalt * hydratedVolumeFraction;
-    constexpr double waterPerM3 = BasaltDensity * HydratedBasaltWaterFraction / LiquidEquivalentDensity;
+    constexpr double waterPerM3 = BasaltDensity * HydratedBasaltWaterFraction / physics::LiquidEquivalentDensity;
     const double water = hydratedBasalt * waterPerM3;
     warm.alteredCrust[0].buriedWater = water;
     warm.ledger.boundWater = water;
@@ -1977,7 +1978,7 @@ void checkHydratedCrustMelt() {
             warm.ledger.boundWater == warm.alteredCrust[0].buriedWater &&
             budgetError(warm) < 1.0e-12 && budgetError(dry) < 1.0e-12 && budgetError(cold) < 1.0e-12,
             "felsic melt, basalt residue and released bound water close the rock and water balances");
-    constexpr double areaTime = planetArea * years * JulianYear;
+    constexpr double areaTime = planetArea * years * astronomy::JulianYear;
     const double heat = storedMagmaticHeat(warm) + areaTime * (warm.state.heatPipeFlux - warm.state.magmaExtractionFlux);
     require(warm.state.heatPipeFlux < dry.state.heatPipeFlux && sameBudget(heat, intrusionHeat),
             "felsic melt uses the cooling intrusion's heat and leaves only the remainder for the surface");
@@ -1996,7 +1997,7 @@ void checkPostTheiaYearZeroAndEnergyBalance(const SpherePlanet& molten) {
     // End-to-end coupled energy audit across open magma ocean, surface solidification,
     // and heat-pipe emplacement: mantle + surface + stored magmatic enthalpy must
     // balance absorbed shortwave + radiogenic heating - outgoing longwave radiation.
-    constexpr double planetArea = 4.0 * std::numbers::pi * PlanetRadius * PlanetRadius;
+    constexpr double planetArea = 4.0 * std::numbers::pi * geometry::PlanetRadius * geometry::PlanetRadius;
     SpherePlanet p = molten;
     auto auditWindow = [&](int steps, double dtYears, const char* label, bool requireHeatPipes = false) {
         double cumDelta = 0.0, cumExpected = 0.0, maxStepRelErr = 0.0;
@@ -2004,7 +2005,7 @@ void checkPostTheiaYearZeroAndEnergyBalance(const SpherePlanet& molten) {
         const double e0 = mantleEnthalpyJm2(p.state.mantlePotentialKelvin) + surfaceEnthalpyJm2(p)
                         + storedMagmaticHeat(p) / planetArea;
         for (int i = 0; i < steps; ++i) {
-            const double dtSec = dtYears * JulianYear;
+            const double dtSec = dtYears * astronomy::JulianYear;
             const double eBefore = mantleEnthalpyJm2(p.state.mantlePotentialKelvin) + surfaceEnthalpyJm2(p)
                                  + storedMagmaticHeat(p) / planetArea;
             stepSphereHeatPipes(p, dtYears);
@@ -2032,7 +2033,7 @@ void checkPostTheiaYearZeroAndEnergyBalance(const SpherePlanet& molten) {
 
     // Full geological evolution seals the magma ocean within a few Myr (not tens of Myr)
     // while outgassing the bulk of the planetary water inventory to the Hadean ocean.
-    const SpherePlanet hadean = seekSpherePlanet(molten, 5.0 * Myr);
+    const SpherePlanet hadean = seekSpherePlanet(molten, 5.0 * chronology::Myr);
     require(hadean.state.magmaOceanClosed &&
             hadean.surfaceWater > 0.70 * hadean.ledger.waterInventory &&
             waterBudgetError(hadean) < 1.0e-12 && carbonBudgetError(hadean) < 1.0e-12,
@@ -2056,7 +2057,7 @@ void checkAuthoritativeLidMechanics() {
     std::fill(rigid.basalt.begin(), rigid.basalt.end(), 0.0);
     std::fill(rigid.primordialMafic.begin(), rigid.primordialMafic.end(), 0.0);
     std::fill(rigid.felsic.begin(), rigid.felsic.end(), 0.0);
-    const Vec3 omega{0.015, -0.025, 0.010};
+    const geometry::Vec3 omega{0.015, -0.025, 0.010};
     const SpectralBasis& rb = rigid.mantle.spectralBasis();
     const int nLat = rb.nLat, nLon = rb.nLon;
     for (int j = 0; j < nLat; ++j) {
@@ -2065,10 +2066,10 @@ void checkAuthoritativeLidMechanics() {
         for (int i = 0; i < nLon; ++i) {
             const double cosLon = rb.cosLon[size_t(i)];
             const double sinLon = rb.sinLon[size_t(i)];
-            const Vec3 u{cosLat * cosLon, cosLat * sinLon, sinLat};
-            const Vec3 east{-sinLon, cosLon, 0.0};
-            const Vec3 north{-sinLat * cosLon, -sinLat * sinLon, cosLat};
-            const Vec3 v = cross(omega, u);
+            const geometry::Vec3 u{cosLat * cosLon, cosLat * sinLon, sinLat};
+            const geometry::Vec3 east{-sinLon, cosLon, 0.0};
+            const geometry::Vec3 north{-sinLat * cosLon, -sinLat * sinLon, cosLat};
+            const geometry::Vec3 v = cross(omega, u);
             const size_t idx = size_t(j * nLon + i);
             rigid.mantle.velEast[idx] = dot(v, east);
             rigid.mantle.velNorth[idx] = dot(v, north);
@@ -2078,7 +2079,7 @@ void checkAuthoritativeLidMechanics() {
     solveSphereRheology(rigid, 0.0, {}, nullptr);
     double maxVelErr = 0.0, maxStrain = 0.0;
     for (int i = 0; i < rigid.grid->cells; ++i) {
-        const Vec3 expected = cross(omega, rigid.grid->centre[size_t(i)]);
+        const geometry::Vec3 expected = cross(omega, rigid.grid->centre[size_t(i)]);
         maxVelErr = std::max(maxVelErr, length(rigid.velocity[size_t(i)] - expected));
         maxStrain = std::max(maxStrain, double(rigid.strainRate[size_t(i)]));
     }
@@ -2100,7 +2101,7 @@ void checkAuthoritativeLidMechanics() {
     SpherePlanet isolated = rigid;
     std::fill(isolated.solidLid.begin(), isolated.solidLid.end(), 0.0f);
     isolated.solidLid[0] = 30'000.0f;
-    std::fill(isolated.velocity.begin(), isolated.velocity.end(), Vec3{});
+    std::fill(isolated.velocity.begin(), isolated.velocity.end(), geometry::Vec3{});
     // Zero mantle velocity at the cell-0 sample corners, strong nonzero flow elsewhere.
     const auto& s0 = (*isolated.mantleCellSamples)[0];
     std::fill(isolated.mantle.velEast.begin(), isolated.mantle.velEast.end(), 0.10);
@@ -2111,7 +2112,7 @@ void checkAuthoritativeLidMechanics() {
             "isolated solid L5 cell with zero local basal traction does not move from open-magma neighbors");
 
     // 5. Bit-exact 1 vs 4 worker determinism on authoritative L5 evolution.
-    Workers pool(4);
+    core::Workers pool(4);
     const SpherePlanet serial = evolveSpherePlanet(42, 6.0e6, AuthoritativeGlobeLevel, nullptr);
     const SpherePlanet parallel = evolveSpherePlanet(42, 6.0e6, AuthoritativeGlobeLevel, &pool);
     bool sameVel = serial.velocity.size() == parallel.velocity.size();
@@ -2142,8 +2143,8 @@ void checkBalik2PhysicsKernels() {
         const auto geo = prepareLidMomentumGeometry(grid, nullptr);
         std::vector<double> lenSq(size_t(grid.cells), 1.0e11);
         std::vector<double> plastic(size_t(grid.cells), 1.0);
-        std::vector<Vec3> rotVel(size_t(grid.cells));
-        const Vec3 omega{0.02, -0.01, 0.015};
+        std::vector<geometry::Vec3> rotVel(size_t(grid.cells));
+        const geometry::Vec3 omega{0.02, -0.01, 0.015};
         for (int i = 0; i < grid.cells; ++i) rotVel[size_t(i)] = cross(omega, grid.centre[size_t(i)]);
         std::vector<double> comp(grid.edges.size()), locClose(grid.edges.size()), locOpen(grid.edges.size());
         lidContactCompression(grid, lenSq, rotVel, comp, *geo, nullptr, plastic, locClose, nullptr, false, locOpen);
@@ -2163,11 +2164,11 @@ void checkBalik2PhysicsKernels() {
         SlabPath path;
         SlabPathIntake intake{};
         intake.material.basalt = 7.0e12;
-        intake.material.shallowWater = 2.0e12 * (BasaltDensity / LiquidEquivalentDensity) * 0.015;
-        intake.material.buriedWater = 5.0e12 * (BasaltDensity / LiquidEquivalentDensity) * 0.010;
+        intake.material.shallowWater = 2.0e12 * (BasaltDensity / physics::LiquidEquivalentDensity) * 0.015;
+        intake.material.buriedWater = 5.0e12 * (BasaltDensity / physics::LiquidEquivalentDensity) * 0.010;
         intake.material.carbonateMol = 1.0e14;
         intake.basaltTopPressurePa = 0.05e9;
-        intake.basaltBasePressurePa = 0.05e9 + Gravity * BasaltDensity * 7'000.0;
+        intake.basaltBasePressurePa = 0.05e9 + physics::Gravity * BasaltDensity * 7'000.0;
         intake.basaltKelvin = 400.0;
         intake.basaltTemperatureSpanK = 150.0;
         intake.shallowBasaltShare = 2.0 / 7.0;
@@ -2228,7 +2229,7 @@ void checkTrack2OrogenyFlexureAndRelamination() {
     //    2015 Table 4) and supracrustal thrust-wedge foreland flexural moats (Beaumont 1981; Jordan 1981).
     {
         auto planet = evolveSpherePlanet(42, 0.0, 5);
-        planet.time = PresentAge;
+        planet.time = astronomy::PresentAge;
         const auto& grid = *planet.grid;
         const size_t n = size_t(grid.cells);
         planet.state.surfaceThermalResponse = 0.0;
@@ -2256,7 +2257,7 @@ void checkTrack2OrogenyFlexureAndRelamination() {
         // Passive flat craton (>41.5 km, Basement::Craton, divergence == 0) must NOT dig a fake
         // foreland moat, while uniform active orogen preserves exact Airy equilibrium and a
         // localized active convergent orogen (Basement::Orogen) bends adjacent foreland downward.
-        planet.basement.assign(n, Basement::Craton);
+        planet.basement.assign(n, petrology::Basement::Craton);
         planet.divergence.assign(n, 0.0f);
         updateSphereElevation(planet);
         const double platformElev = double(planet.elevation[0]);
@@ -2268,7 +2269,7 @@ void checkTrack2OrogenyFlexureAndRelamination() {
                 "passive thick craton does not induce a fake foreland flexural moat");
 
         auto uniform = planet;
-        uniform.basement.assign(n, Basement::Orogen);
+        uniform.basement.assign(n, petrology::Basement::Orogen);
         for (size_t i = 0; i < n; ++i) uniform.felsic[i] = 55'000.0 * grid.area[i];
         updateSphereElevation(uniform);
         const double expectedUniformElev = sphereReferenceDatumM() + sphereColumnLoadAt(uniform, 0).airyM;
@@ -2278,7 +2279,7 @@ void checkTrack2OrogenyFlexureAndRelamination() {
         auto activeOrogen = planet;
         activeOrogen.cratonKeel[0] = 0.0f;
         activeOrogen.solidLid[0] = 110'000.0f;
-        activeOrogen.basement[0] = Basement::Orogen;
+        activeOrogen.basement[0] = petrology::Basement::Orogen;
         activeOrogen.divergence[0] = -2.0e-8f;
         activeOrogen.felsic[0] = 60'000.0 * grid.area[0];
         updateSphereElevation(activeOrogen);
@@ -2292,18 +2293,18 @@ void checkTrack2OrogenyFlexureAndRelamination() {
     //    foundering viscosity (Jull & Kelemen 2001 §3.3), and C0-continuous restoringPotential.
     {
         const double deepRho = maficEquilibriumDensityKgM3(2.5e9, 1100.0);
-        require(deepRho > MantleDensity && deepRho <= ResidualDensity + 100.0,
+        require(deepRho > mantle::MantleDensity && deepRho <= ResidualDensity + 100.0,
                 "maficEquilibriumDensityKgM3 returns negatively buoyant Perple_X eclogite at 2.5 GPa");
         // Buoyant low-kinetics dry gabbro (2.0 GPa, 800 K) and wet amphibolite (1.6 GPa, 823 K,
         // shifted by Petersen et al. 2021) stay <= MantleDensity.
-        require(maficEffectiveDensityKgM3(2.0e9, 800.0, 0.0, false) <= MantleDensity &&
-                maficEffectiveDensityKgM3(1.6e9, 823.15, 1.0, false) <= MantleDensity &&
-                maficEffectiveDensityKgM3(2.5e9, 1150.0, 1.0, false) > MantleDensity,
+        require(maficEffectiveDensityKgM3(2.0e9, 800.0, 0.0, false) <= mantle::MantleDensity &&
+                maficEffectiveDensityKgM3(1.6e9, 823.15, 1.0, false) <= mantle::MantleDensity &&
+                maficEffectiveDensityKgM3(2.5e9, 1150.0, 1.0, false) > mantle::MantleDensity,
                 "maficEffectiveDensityKgM3 keeps buoyant gabbro and wet amphibolite <= MantleDensity");
 
         auto makeRootPlanet = [&](double lidM, double cratonKeelVal, double felsicM, double basaltM, double waterFrac) {
             auto p = evolveSpherePlanet(42, 0.0, 1);
-            p.time = PresentAge;
+            p.time = astronomy::PresentAge;
             const auto& g = *p.grid;
             const double area0 = g.area[0];
             p.surfaceKelvin = 300.0;
@@ -2318,7 +2319,7 @@ void checkTrack2OrogenyFlexureAndRelamination() {
             p.ledger.interiorBasalt -= p.basalt[0];
             p.alteredCrust.assign(size_t(g.cells), {});
             if (waterFrac > 0.0) {
-                const double w = p.basalt[0] * (BasaltDensity / LiquidEquivalentDensity) * waterFrac;
+                const double w = p.basalt[0] * (BasaltDensity / physics::LiquidEquivalentDensity) * waterFrac;
                 p.alteredCrust[0].buriedWater = w;
                 p.ledger.boundWater += w;
                 p.ledger.waterInventory += w;
@@ -2338,7 +2339,7 @@ void checkTrack2OrogenyFlexureAndRelamination() {
         auto hotArc = makeRootPlanet(90'000.0, 0.0, 48'000.0, 20'000.0, 0.002);
         const double hotColRho = sphereColumnLoadAt(hotArc, 0).basaltDensityKgM3;
         const double hotRestoring = sphereColumnLoadAt(hotArc, 0).restoringPotential;
-        require(hotColRho > MantleDensity && hotRestoring > 0.0,
+        require(hotColRho > mantle::MantleDensity && hotRestoring > 0.0,
                 "buoyant-only restoringPotential stays positive even over dense basal eclogite");
         const double hotBefore = hotArc.basalt[0];
         exchangeSphereCrust(hotArc, 5.0e6);
@@ -2397,7 +2398,7 @@ void checkTrack2OrogenyFlexureAndRelamination() {
         planet.sediment[0] = sed0;
         planet.ledger.initialFelsic += sed0;
         planet.alteredCrust.assign(size_t(grid.cells), {});
-        const double water0 = basalt0 * (BasaltDensity / LiquidEquivalentDensity) * 0.015;
+        const double water0 = basalt0 * (BasaltDensity / physics::LiquidEquivalentDensity) * 0.015;
         planet.alteredCrust[0].shallowWater = water0;
         planet.ledger.boundWater += water0;
         planet.ledger.waterInventory += water0;
@@ -2533,10 +2534,10 @@ void testGeologicalAgeSeek() {
         const double beforeEscaped = hot.ledger.escapedWater;
         const double beforeEnergy = mantleEnthalpyJm2(hot.state.mantlePotentialKelvin) + surfaceEnthalpyJm2(hot);
         const double dtYears = 10.0e6;
-        const auto balance = stepPlanetHeat(hot, hot.time + 0.5 * dtYears, dtYears * JulianYear, lidConductance(hot));
+        const auto balance = stepPlanetHeat(hot, hot.time + 0.5 * dtYears, dtYears * astronomy::JulianYear, lidConductance(hot));
         const double afterEnergy = mantleEnthalpyJm2(hot.state.mantlePotentialKelvin) + surfaceEnthalpyJm2(hot);
         const double expectedDelta = (balance.absorbed + balance.radiogenic - balance.outgoing)
-            * dtYears * JulianYear;
+            * dtYears * astronomy::JulianYear;
         const double relEnergyErr = std::abs((afterEnergy - beforeEnergy) - expectedDelta)
             / std::max(1.0, std::abs(beforeEnergy));
         require(hot.ledger.escapedWater > beforeEscaped && hot.ledger.waterInventory == beforeWater &&
@@ -2553,18 +2554,18 @@ void testGeologicalAgeSeek() {
         coreTest.state.innerCoreRadiusM = innerCoreRadiusForKelvin(4155.0);
         const double coreE0 = coreEnthalpyJm2(coreTest.state.coreKelvin);
         const double ic0 = coreTest.state.innerCoreRadiusM;
-        const auto coreFlux = stepPlanetHeat(coreTest, 4.5e9, 100.0e6 * JulianYear, lidConductance(coreTest));
+        const auto coreFlux = stepPlanetHeat(coreTest, 4.5e9, 100.0e6 * astronomy::JulianYear, lidConductance(coreTest));
         const double coreE1 = coreEnthalpyJm2(coreTest.state.coreKelvin);
         require(coreTest.state.coreKelvin < 4155.0 && coreTest.state.innerCoreRadiusM > ic0 &&
                 coreTest.state.cmbHeatFlux > 0.0 &&
-                std::abs((coreE0 - coreE1) - coreTest.state.cmbHeatFlux * 100.0e6 * JulianYear) < 1.0e-6 * coreE0 &&
+                std::abs((coreE0 - coreE1) - coreTest.state.cmbHeatFlux * 100.0e6 * astronomy::JulianYear) < 1.0e-6 * coreE0 &&
                 coreFlux.radiogenic > coreTest.state.cmbHeatFlux,
                 "explicit finite core reservoir cools, grows inner core, and conserves CMB enthalpy");
         // Thick 270-bar solid-lid steam plateau (dOLR/dT ~ 0) must NOT spike surfaceThermalResponse to 1.0.
         SpherePlanet steamPlateau = hot;
         steamPlateau.state.magmaOceanClosed = true;
         steamPlateau.surfaceKelvin = 520.0;
-        stepPlanetHeat(steamPlateau, 7.5e9, 1.0e5 * JulianYear, lidConductance(steamPlateau));
+        stepPlanetHeat(steamPlateau, 7.5e9, 1.0e5 * astronomy::JulianYear, lidConductance(steamPlateau));
         require(steamPlateau.state.surfaceThermalResponse < 0.25,
                 "atmospheric horizontal heat-transport conductance bounds steam-plateau thermal response");
         // Reversible magmaOceanClosed: Red Giant insolation (12.17 Gyr) remelts surface,
@@ -2580,20 +2581,20 @@ void testGeologicalAgeSeek() {
         rgb.ledger.iceSheetWater = 1.0e16;
         rgb.ledger.waterInventory += 1.0e16;
         const double tpBeforeRgb = rgb.state.mantlePotentialKelvin;
-        const auto rgbFlux = stepPlanetHeat(rgb, PresentAge + 12.17e9 - 4.57e9, 1.0e6 * JulianYear, lidConductance(rgb));
+        const auto rgbFlux = stepPlanetHeat(rgb, astronomy::PresentAge + 12.17e9 - 4.57e9, 1.0e6 * astronomy::JulianYear, lidConductance(rgb));
         require(!rgb.state.magmaOceanClosed && rgb.surfaceKelvin >= PrimordialLiquidusK &&
                 rgbFlux.conductive < 0.0 && rgb.state.mantlePotentialKelvin > tpBeforeRgb &&
                 rgb.state.oxygenBar < 0.05,
                 "Red Giant insolation remelts surface, conducts heat downward into mantle, reopens magma ocean, and scrubs O2");
-        rgb.time = PresentAge + 12.17e9 - 4.57e9;
+        rgb.time = astronomy::PresentAge + 12.17e9 - 4.57e9;
         stepPlanetaryState(rgb, 0.1e6);
         require(rgb.ledger.iceSheetWater == 0.0 && waterBudgetError(rgb) < 1.0e-12,
                 "reopening the magma ocean during Red Giant remelting conservatively melts any stranded continental ice");
 
         // W5 review regression checks: PresentAge alignment for radiogenics & impact flux,
         // and KT21 PAV isotonic regression + RGB optically thick stratospheric emission.
-        require(std::abs(radiogenicHeatAt(PresentAge) - 1.0) < 1.0e-3 &&
-                std::abs(planetaryImpactFlux(PresentAge) - 1.0) < 1.0e-6,
+        require(std::abs(radiogenicHeatAt(astronomy::PresentAge) - 1.0) < 1.0e-3 &&
+                std::abs(planetaryImpactFlux(astronomy::PresentAge) - 1.0) < 1.0e-6,
                 "radiogenicHeatAt and planetaryImpactFlux both normalize to 1.0 at PresentAge");
         require(temperateLongwave(450.0, 180.0, 201.0e5, 81.9) < 300.0 &&
                 temperateLongwave(500.0, 1200.0, 270.0e5, 100.0e5) > 10'000.0,
@@ -2689,8 +2690,8 @@ void testGeologicalAgeSeek() {
                 std::abs(invCapped.flowCentre - (1.0 - cappedProf.flowCentre)) < 1.0e-6,
                 "FelsicChannelProfile handles solidus fast-path and inverted geotherm symmetry cleanly");
         const double drop = 1.0e-7;
-        const double posFlow = advanceFelsicFaceM3(5.0e7, drop, 2.0e5, 3.0e5, 4.0e4, 1050.0, 1050.0, 1.0e6 * JulianYear);
-        const double negFlow = advanceFelsicFaceM3(-5.0e7, drop, 2.0e5, 3.0e5, 4.0e4, 1050.0, 1050.0, 1.0e6 * JulianYear);
+        const double posFlow = advanceFelsicFaceM3(5.0e7, drop, 2.0e5, 3.0e5, 4.0e4, 1050.0, 1050.0, 1.0e6 * astronomy::JulianYear);
+        const double negFlow = advanceFelsicFaceM3(-5.0e7, drop, 2.0e5, 3.0e5, 4.0e4, 1050.0, 1050.0, 1.0e6 * astronomy::JulianYear);
         require(posFlow > 0.0 && posFlow <= 5.0e7 / drop && std::abs(posFlow + negFlow) < 1.0e-6 * posFlow,
                 "FelsicCreep pressure relaxation is antisymmetric and bounded by exact head equilibrium");
 
@@ -2715,12 +2716,12 @@ void testGeologicalAgeSeek() {
         require(std::abs(vac.reflected(0.25) - 0.25) < 1.0e-12 &&
                 std::abs(vac.groundAbsorbed(0.25) - 0.75) < 1.0e-12,
                 "ShortwaveAtmosphere recovers exact vacuum ground reflection and absorption");
-        const auto steam = shortwaveAtmosphere({27.0e6 / Gravity, 0.0, 0.0, 0.0}, 1438.0);
+        const auto steam = shortwaveAtmosphere({27.0e6 / physics::Gravity, 0.0, 0.0, 0.0}, 1438.0);
         const double steamAbsDark = 340.0 * (1.0 - steam.reflected(0.0));
         const double steamAbsBright = 340.0 * (1.0 - steam.reflected(1.0));
         require(steamAbsDark > 280.0 && steamAbsDark < 305.0 && std::abs(steamAbsDark - steamAbsBright) < 1.0,
                 "ShortwaveAtmosphere reproduces Goldblatt 27 MPa pure-steam absorption independent of ground albedo");
-        const auto co2Thick = shortwaveAtmosphere({0.0, 40.0e5 / Gravity, 1.0e5 / Gravity, 0.0}, 288.0);
+        const auto co2Thick = shortwaveAtmosphere({0.0, 40.0e5 / physics::Gravity, 1.0e5 / physics::Gravity, 0.0}, 288.0);
         require(co2Thick.reflected(0.10) > 0.30,
                 "ShortwaveAtmosphere raises clear-sky Rayleigh reflectance under dense CO2");
 
@@ -2745,7 +2746,7 @@ void testGeologicalAgeSeek() {
                 "MarineCloud forms capped shallow stratocumulus under tropical-subtropical inversion");
 
         // 4. CloudRadiation (Heng et al. 2014; Pluriel et al. 2019; Stephens 1978; Carone et al. 2025).
-        const ShortwaveGasColumn earthTotal{25.0, 40.0 / Gravity, gasPressures({}, 0.0).totalPa / Gravity, 21'000.0 / Gravity};
+        const ShortwaveGasColumn earthTotal{25.0, 40.0 / physics::Gravity, gasPressures({}, 0.0).totalPa / physics::Gravity, 21'000.0 / physics::Gravity};
         const auto earthClear = shortwaveAtmosphere(earthTotal, 288.0);
         const auto clDelta = cloudRadiation({earthCol.above, earthTotal, earthClear, 256.0,
                                              earthCol.topKelvin, 210.0, 0.08, 0.07, 10.0e-6, 30.0e-6});
@@ -2818,11 +2819,11 @@ void testGeologicalAgeSeek() {
                 coreEnthalpyJm2(4200.0) > coreEnthalpyJm2(4000.0) &&
                 coreEnthalpyJm2(4000.0) > coreEnthalpyJm2(3500.0),
                 "CoreHeat Barnes exponential inner-core radius and core enthalpy are smooth and monotonic");
-        const double modernCmbTw = cmbHeatFluxSurfaceWm2(4000.0, 1600.0) * (4.0 * std::numbers::pi * PlanetRadius * PlanetRadius) * 1.0e-12;
+        const double modernCmbTw = cmbHeatFluxSurfaceWm2(4000.0, 1600.0) * (4.0 * std::numbers::pi * geometry::PlanetRadius * geometry::PlanetRadius) * 1.0e-12;
         require(modernCmbTw > 5.0 && modernCmbTw < 25.0,
                 "CoreHeat preserves bridgmanite lower-mantle CMB heat flux (~10-15 TW at modern Earth)");
-        const auto coolEx = exchangeCoreHeat(4200.0, 1600.0, 50.0e6 * JulianYear);
-        const auto heatEx = exchangeCoreHeat(3000.0, 2200.0, 50.0e6 * JulianYear);
+        const auto coolEx = exchangeCoreHeat(4200.0, 1600.0, 50.0e6 * astronomy::JulianYear);
+        const auto heatEx = exchangeCoreHeat(3000.0, 2200.0, 50.0e6 * astronomy::JulianYear);
         require(coolEx.boundaryKelvin < 4200.0 && coolEx.toMantleJm2 > 0.0 &&
                 std::abs((coreEnthalpyJm2(4200.0) - coreEnthalpyJm2(coolEx.boundaryKelvin)) - coolEx.toMantleJm2) < 1.0e-12 * coreEnthalpyJm2(4200.0) &&
                 heatEx.boundaryKelvin > 3000.0 && heatEx.toMantleJm2 < 0.0 &&

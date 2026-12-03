@@ -8,9 +8,10 @@
 #include <cstddef>
 #include <vector>
 
+namespace derivean::core { class Workers; }
+
 namespace derivean::sim {
 
-class Workers;
 struct SpherePlanet;
 
 // Caller-owned scratch buffers for stepSphereTectonics (reused across advanceGeology steps,
@@ -31,8 +32,8 @@ void projectTectonicFeedbackToMantle(const SpherePlanet& planet, double boundary
                                     std::vector<double>* plateVelEast = nullptr,
                                     std::vector<double>* plateVelNorth = nullptr,
                                     std::vector<double>* crustalHeatFlux = nullptr,
-                                    Workers* workers = nullptr);
-void stepSphereTectonics(SpherePlanet& planet, double dtYears, LidHeat lidHeat, Workers* workers,
+                                    core::Workers* workers = nullptr);
+void stepSphereTectonics(SpherePlanet& planet, double dtYears, LidHeat lidHeat, core::Workers* workers,
                          SphereTectonicsScratch* scratch = nullptr);
 
 } // namespace derivean::sim

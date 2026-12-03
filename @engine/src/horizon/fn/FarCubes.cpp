@@ -81,7 +81,7 @@ void receive(FarCubes& far) {
 }
 
 void build(FarCubes& far, Nature& nature, const sim::TangentAnchor& anchor) {
-    sim::Workers* pool = nature.bgCrew();
+    core::Workers* pool = nature.bgCrew();
     if (!pool) return;
     const size_t capacity = 2 * size_t(pool->threads());
     for (int index = CoarsestCubes; index >= FinestCubes && far.flying < capacity; --index) {

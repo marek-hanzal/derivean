@@ -3,7 +3,7 @@
 #include <cstdint>
 #include <string_view>
 
-namespace derivean::sim {
+namespace derivean::material {
 
 enum class Phase : uint8_t { Gas, Solid, Granular, Liquid };
 
@@ -77,4 +77,4 @@ struct MaterialDefinition {
     float massFriction{};           // degrees: the angle a slope of any height holds
 };
 
-} // namespace derivean::sim
+} // namespace derivean::material

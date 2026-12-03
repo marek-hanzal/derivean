@@ -24,19 +24,19 @@ struct VolcanicDepositSample {
     double alterationDepthM{};  // filled for the original material by sampleSphereTerrain
     double contactSeconds{}, contactTemperatureK{}, contactBaseM{}, ambientKelvin{288.0};
     double iceMeltM{};
-    Material surfaceMaterial{Material::Air};
-    Material lavaMaterial{Material::Air};
-    Material pyroclastMaterial{Material::Air};
+    material::Material surfaceMaterial{material::Material::Air};
+    material::Material lavaMaterial{material::Material::Air};
+    material::Material pyroclastMaterial{material::Material::Air};
     double lavaSilicaMassFraction{};
 };
 
 struct VolcanicDepositCell {
     float lavaM{}, pyroclastM{}, contactSeconds{}, heatingSeconds{}, peakContactK{}, contactBaseM{};
     float ambientKelvin{288.0f};
-    Material surfaceMaterial{Material::Air};
-    Material lavaMaterial{Material::Air};
-    Material pyroclastMaterial{Material::Air};
-    Material substrateMaterial{Material::Soil};
+    material::Material surfaceMaterial{material::Material::Air};
+    material::Material lavaMaterial{material::Material::Air};
+    material::Material pyroclastMaterial{material::Material::Air};
+    material::Material substrateMaterial{material::Material::Soil};
     float lavaSilicaMassFraction{};
     double lastLayerSeconds{};
     float iceMeltM{};
@@ -57,14 +57,14 @@ struct VolcanicDepositSnapshot {
 };
 
 struct VolcanicFlowPatch {
-    Vec3 unitDir;
+    geometry::Vec3 unitDir;
     double radiusM{};
 };
 
 struct VolcanicFlowSample {
-    Vec3 unitDir;
+    geometry::Vec3 unitDir;
     double floorAltitudeM{}, depthM{}, radiusM{}, temperatureK{}, opticalDepth{};
-    Vec3 velocity;
+    geometry::Vec3 velocity;
     VolcanicFlowKind kind{VolcanicFlowKind::Lava};
     uint64_t source{};
     double coreTemperatureK{}, baseTemperatureK{};
@@ -95,7 +95,7 @@ struct VolcanicFlowWeather {
 struct VolcanicFlowGround {
     double altitudeM{}, waterM{-1e5};
     double groundTemperatureK{288.0}, iceM{};
-    Material substrate{Material::Soil};
+    material::Material substrate{material::Material::Soil};
 };
 
 struct VolcanicFlowRegion {

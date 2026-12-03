@@ -1,6 +1,6 @@
 #pragma once
 
-namespace derivean::sim {
+namespace derivean::astronomy {
 
 // The planet's post-Theia age at which the sky is today's: Earth's Moon-forming impact occurred
 // ~70 Myr after solar ZAMS (SunAgeToday = 4.57 Gyr, CAI/solar formation; Kleine et al. 2009;
@@ -26,4 +26,4 @@ inline constexpr double MoonRecessionToday = 0.0382;        // m/yr
 inline constexpr double SunAgeToday = 4.57e9;               // yr, t☉
 inline constexpr double GoughSlope = 0.4;
 
-} // namespace derivean::sim
+} // namespace derivean::astronomy

@@ -7,14 +7,14 @@
 #include <span>
 #include <vector>
 
-namespace derivean::sim {
+namespace derivean::core { class Workers; }
 
-class Workers;
+namespace derivean::sim {
 
 struct MantleLidCooling {
     std::span<const double> conductance;           // W/(m² K), inverse series thermal resistance of crust + lithospheric lid
     double contrastKelvin{};                       // K, bulk mantle minus surface temperature
-    double potentialKelvin{ReferenceMantleKelvin}; // K, bulk mantle potential temperature
+    double potentialKelvin{mantle::ReferenceMantleKelvin}; // K, bulk mantle potential temperature
     double surfaceKelvin{288.0};                   // K, global surface temperature
     bool magmaOceanClosed{true};                   // true once surface lid / shallow mantle locks up
     std::span<const double> crustalHeatFlux{};     // W/m², crustal radiogenic heat retained above mantle
@@ -44,18 +44,18 @@ void stepSphereMantle(SphereMantle& mantle, MantleLidCooling cooling, const std:
                       std::span<const double> plateVelEast = {},
                       std::span<const double> plateVelNorth = {},
                       SpectralWorkspace* ws = nullptr,
-                      Workers* workers = nullptr);
+                      core::Workers* workers = nullptr);
 
 // Prepares cached ECEF velocities and polar-ring averages once per step for O(1) cell sampling.
 MantleSampleCache prepareMantleSampleCache(const SphereMantle& mantle);
 
 // Samples mantle temperature anomaly, ECEF basal flow velocity and divergence on S².
-MantleSample sampleMantleAt(const SphereMantle& mantle, Vec3 unitDir);
-MantleSample sampleMantleAt(const SphereMantle& mantle, Vec3 unitDir, const MantleInterpolation& sample);
-MantleSample sampleMantleAt(const SphereMantle& mantle, Vec3 unitDir, const MantleInterpolation& sample,
+MantleSample sampleMantleAt(const SphereMantle& mantle, geometry::Vec3 unitDir);
+MantleSample sampleMantleAt(const SphereMantle& mantle, geometry::Vec3 unitDir, const MantleInterpolation& sample);
+MantleSample sampleMantleAt(const SphereMantle& mantle, geometry::Vec3 unitDir, const MantleInterpolation& sample,
                             const MantleSampleCache& cache);
 
-MantleInterpolation mantleInterpolation(const SpectralBasis& basis, Vec3 unitDir);
+MantleInterpolation mantleInterpolation(const SpectralBasis& basis, geometry::Vec3 unitDir);
 double interpolateMantle(const MantleInterpolation& sample, std::span<const double> field);
 
 // Computes zero-mean air-loaded Stokes surface dynamic topography (-tau_rr(1)/(rho_asth*g))
@@ -65,12 +65,12 @@ void computeMantleDynamicTopography(const SphereMantle& mantle, std::vector<doub
                                     SpectralWorkspace* ws = nullptr);
 
 // Samples air-loaded Stokes surface dynamic topography (m) at unit direction on S².
-double sampleMantleDynamicTopographyM(const SphereMantle& mantle, Vec3 unitDir);
-double sampleMantleDynamicTopographyM(const SphereMantle& mantle, Vec3 unitDir, const MantleInterpolation& sample);
+double sampleMantleDynamicTopographyM(const SphereMantle& mantle, geometry::Vec3 unitDir);
+double sampleMantleDynamicTopographyM(const SphereMantle& mantle, geometry::Vec3 unitDir, const MantleInterpolation& sample);
 
 // Queries discrete deep-mantle plume conduit excess temperature (K) and upwelling flux on S²
 // (Richards, Duncan & Courtillot 1989; Campbell & Griffiths 1990; Sleep 1990).
-double samplePlumeAnomalyK(const SphereMantle& mantle, Vec3 unitDir, bool* isPlumeHead = nullptr);
-PlumeSample samplePlumeAt(const SphereMantle& mantle, Vec3 unitDir);
+double samplePlumeAnomalyK(const SphereMantle& mantle, geometry::Vec3 unitDir, bool* isPlumeHead = nullptr);
+PlumeSample samplePlumeAt(const SphereMantle& mantle, geometry::Vec3 unitDir);
 
 } // namespace derivean::sim

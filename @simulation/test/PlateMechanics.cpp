@@ -35,6 +35,7 @@
 #include <numeric>
 #include <vector>
 
+using namespace derivean;
 using namespace derivean::sim;
 
 namespace {
@@ -50,7 +51,7 @@ void checkRheologyLawsAndContinuity() {
     const auto prof = prepareLidStrengthProfile(300.0, 80'000.0, 0.06, 0.0, 0.0, 1500.0, 0.0, 1.2e24);
     double prev = 0.0;
     for (int k = 0; k <= 200; ++k) {
-        const double rate = 1.0e-18 * exact::pow(10.0, 5.0 * double(k) / 200.0);
+        const double rate = 1.0e-18 * core::exact::pow(10.0, 5.0 * double(k) / 200.0);
         const double p = lidPlasticResponse(prof, rate, 0.0).plasticStrainPerSecond;
         require(p >= prev - 1.0e-22 && p <= rate + 1.0e-22,
                 "lidPlasticResponse plastic strain is monotonically increasing and bounded by strain rate");
@@ -128,7 +129,7 @@ void checkNarrowFaultLocalizationAndPlateness() {
     SpherePlanet p = evolveSpherePlanet(42, 0.0, 4);
     const IcoGrid& grid = *p.grid;
     p.state.magmaOceanClosed = true;
-    p.state.mantlePotentialKelvin = ReferenceMantleKelvin;
+    p.state.mantlePotentialKelvin = mantle::ReferenceMantleKelvin;
     p.surfaceKelvin = 288.0;
     p.state.surfaceThermalResponse = 0.0;
     p.surfaceWater = 0.8 * p.ledger.waterInventory;
@@ -177,7 +178,7 @@ void checkNarrowFaultLocalizationAndPlateness() {
         totalArea += grid.area[size_t(i)];
         totalDeform += grid.area[size_t(i)] * double(p.strainRate[size_t(i)]);
         if (std::abs(grid.centre[size_t(i)].z) > 0.25) {
-            interiorStrainSum += double(p.strainRate[size_t(i)]) / JulianYear;
+            interiorStrainSum += double(p.strainRate[size_t(i)]) / astronomy::JulianYear;
             maxInteriorDmg = std::max(maxInteriorDmg, double(p.tectonics.damage[size_t(i)]));
             ++interiorCount;
         }
@@ -199,7 +200,7 @@ void checkNarrowFaultLocalizationAndPlateness() {
     SpherePlanet l5 = evolveSpherePlanet(42, 0.0, AuthoritativeGlobeLevel);
     const IcoGrid& g5 = *l5.grid;
     l5.state.magmaOceanClosed = true;
-    l5.state.mantlePotentialKelvin = ReferenceMantleKelvin;
+    l5.state.mantlePotentialKelvin = mantle::ReferenceMantleKelvin;
     l5.surfaceKelvin = 288.0;
     l5.state.surfaceThermalResponse = 0.0;
     l5.surfaceWater = 0.8 * l5.ledger.waterInventory;
@@ -240,7 +241,7 @@ void checkNarrowFaultLocalizationAndPlateness() {
         area5 += g5.area[size_t(i)];
         def5 += g5.area[size_t(i)] * double(l5.strainRate[size_t(i)]);
         if (std::abs(g5.centre[size_t(i)].z) > 0.25) {
-            intS5 += double(l5.strainRate[size_t(i)]) / JulianYear;
+            intS5 += double(l5.strainRate[size_t(i)]) / astronomy::JulianYear;
             ++intN5;
         }
     }
@@ -263,7 +264,7 @@ void checkPlumeContinentalRiftingAndCoherentSlabPull() {
     SpherePlanet r = evolveSpherePlanet(42, 0.0, 3);
     const IcoGrid& grid = *r.grid;
     r.state.magmaOceanClosed = true;
-    r.state.mantlePotentialKelvin = ReferenceMantleKelvin;
+    r.state.mantlePotentialKelvin = mantle::ReferenceMantleKelvin;
     r.surfaceKelvin = 288.0;
     r.state.surfaceThermalResponse = 0.0;
     r.surfaceWater = 0.8 * r.ledger.waterInventory;
@@ -274,7 +275,7 @@ void checkPlumeContinentalRiftingAndCoherentSlabPull() {
     r.tectonics.damage.assign(size_t(grid.cells), 0.0f);
     int cratonSampleCell = -1;
     for (int i = 0; i < grid.cells; ++i) {
-        const Vec3 c = grid.centre[size_t(i)];
+        const geometry::Vec3 c = grid.centre[size_t(i)];
         const bool isSupercontinent = (c.x > 0.25 && std::abs(c.z) < 0.70);
         if (isSupercontinent) {
             r.solidLid[size_t(i)] = 180'000.0f;
@@ -301,7 +302,7 @@ void checkPlumeContinentalRiftingAndCoherentSlabPull() {
         for (int i = 0; i < b.nLon; ++i) {
             const size_t idx = size_t(j * b.nLon + i);
             const double dLon = std::atan2(b.sinLon[size_t(i)], b.cosLon[size_t(i)]);
-            const double plume = 220.0 * exact::exp(-(dLon * dLon) / (0.18 * 0.18));
+            const double plume = 220.0 * core::exact::exp(-(dLon * dLon) / (0.18 * 0.18));
             r.mantle.temp[idx] = plume;
             r.mantle.velEast[idx] = 0.10 * std::sin(dLon) * b.cosLat[size_t(j)];
             r.mantle.velNorth[idx] = 0.0;
@@ -319,14 +320,14 @@ void checkPlumeContinentalRiftingAndCoherentSlabPull() {
     double eastSpeedSum = 0.0, westSpeedSum = 0.0;
     int eastCount = 0, westCount = 0;
     for (int i = 0; i < grid.cells; ++i) {
-        const Vec3 c = grid.centre[size_t(i)];
+        const geometry::Vec3 c = grid.centre[size_t(i)];
         if (c.x > 0.85 && std::abs(c.y) < 0.25 && std::abs(c.z) < 0.5) {
             minRiftLid = std::min(minRiftLid, double(r.solidLid[size_t(i)]));
             maxRiftDmg = std::max(maxRiftDmg, double(r.tectonics.damage[size_t(i)]));
             maxRiftDiv = std::max(maxRiftDiv, double(r.divergence[size_t(i)]));
         }
         if (c.x > 0.35 && std::abs(c.z) < 0.5 && std::abs(c.y) > 0.20) {
-            const Vec3 east = normalized(Vec3{-c.y, c.x, 0.0});
+            const geometry::Vec3 east = normalized(geometry::Vec3{-c.y, c.x, 0.0});
             const double vE = dot(r.velocity[size_t(i)], east);
             if (c.y > 0.0) { eastSpeedSum += vE; ++eastCount; }
             else { westSpeedSum += vE; ++westCount; }
@@ -351,7 +352,7 @@ void checkPlumeContinentalRiftingAndCoherentSlabPull() {
     SpherePlanet s = evolveSpherePlanet(42, 0.0, 3);
     const IcoGrid& sGrid = *s.grid;
     s.state.magmaOceanClosed = true;
-    s.state.mantlePotentialKelvin = ReferenceMantleKelvin;
+    s.state.mantlePotentialKelvin = mantle::ReferenceMantleKelvin;
     s.surfaceKelvin = 288.0;
     s.state.surfaceThermalResponse = 0.0;
     s.surfaceWater = 0.8 * s.ledger.waterInventory;
@@ -372,7 +373,7 @@ void checkPlumeContinentalRiftingAndCoherentSlabPull() {
     std::vector<uint8_t> isDonor(size_t(sGrid.cells), 0);
     std::vector<uint8_t> isOverriding(size_t(sGrid.cells), 0);
     for (int i = 0; i < sGrid.cells; ++i) {
-        const Vec3 c = sGrid.centre[size_t(i)];
+        const geometry::Vec3 c = sGrid.centre[size_t(i)];
         const double lon = std::atan2(c.y, c.x);
         if (std::abs(c.z) > 0.78) {
             s.tectonics.damage[size_t(i)] = 0.92f;
@@ -384,11 +385,11 @@ void checkPlumeContinentalRiftingAndCoherentSlabPull() {
         if (lon > 0.0 && lon < RidgeLon - 0.14 && std::abs(c.z) <= 0.75) {
             for (int k = 0; k < sGrid.degree[i]; ++k) {
                 const int nb = sGrid.neighbors[i][k];
-                const Vec3 nc = sGrid.centre[size_t(nb)];
+                const geometry::Vec3 nc = sGrid.centre[size_t(nb)];
                 const double nLon = std::atan2(nc.y, nc.x);
                 if (nLon <= 0.0 && nLon > -0.5) {
                     const double edgeLen = sGrid.edges[size_t(sGrid.cellEdges[i][k])].length;
-                    s.tectonics.slabPullMass[size_t(i)][k] = 3.0e12 * edgeLen / (0.14 * Gravity);
+                    s.tectonics.slabPullMass[size_t(i)][k] = 3.0e12 * edgeLen / (0.14 * physics::Gravity);
                     isDonor[size_t(i)] = 1;
                     isOverriding[size_t(nb)] = 1;
                 }
@@ -405,7 +406,7 @@ void checkPlumeContinentalRiftingAndCoherentSlabPull() {
     double donorSpeed = 0.0, interiorSpeed = 0.0, overridingSpeed = 0.0, maxDonorDmg = 0.0;
     int donorCount = 0, interiorCount = 0, overridingCount = 0;
     for (int i = 0; i < sGrid.cells; ++i) {
-        const Vec3 c = sGrid.centre[size_t(i)];
+        const geometry::Vec3 c = sGrid.centre[size_t(i)];
         const double lon = std::atan2(c.y, c.x);
         const double speed = length(s.velocity[size_t(i)]);
         if (isDonor[size_t(i)]) {
@@ -442,11 +443,11 @@ void checkPlumeContinentalRiftingAndCoherentSlabPull() {
         initWater += tr.alteredCrust[size_t(i)].shallowWater + tr.alteredCrust[size_t(i)].buriedWater;
     }
     std::vector<double> trFlux(gTr.edges.size(), 0.0);
-    const Vec3 rot{0.0, 0.0, 0.03 / PlanetRadius};
+    const geometry::Vec3 rot{0.0, 0.0, 0.03 / geometry::PlanetRadius};
     for (size_t e = 0; e < gTr.edges.size(); ++e) {
         const auto& edge = gTr.edges[e];
-        const Vec3 mid = normalized(gTr.centre[size_t(edge.left)] + gTr.centre[size_t(edge.right)]);
-        trFlux[e] = dot(cross(rot, mid) * PlanetRadius, edge.normal) * edge.length;
+        const geometry::Vec3 mid = normalized(gTr.centre[size_t(edge.left)] + gTr.centre[size_t(edge.right)]);
+        trFlux[e] = dot(cross(rot, mid) * geometry::PlanetRadius, edge.normal) * edge.length;
     }
     for (int step = 0; step < 1000; ++step) moveSphereCrust(tr, trFlux, 2.0e5, nullptr);
     const double finalWater = boundCrustWaterVolume(tr);
@@ -456,12 +457,12 @@ void checkPlumeContinentalRiftingAndCoherentSlabPull() {
     const std::array<DikeRoofLayer, 1> roof{{{10'000.0, BasaltDensity, 900.0}}};
     const double fluxDensity = 1.0e-10; // m/s intensive magma flux
     const double areaL5 = 5.0e10, areaQuarter = 1.25e10;
-    const double shareL5Short = dikeExtrusiveShare({areaL5, fluxDensity * areaL5 * 500.0 * JulianYear,
-        0.02 * fluxDensity * areaL5 * 500.0 * JulianYear, 1520.0, 500.0 * JulianYear, MantleDensity}, roof);
-    const double shareL5Long = dikeExtrusiveShare({areaL5, fluxDensity * areaL5 * 500'000.0 * JulianYear,
-        0.02 * fluxDensity * areaL5 * 500'000.0 * JulianYear, 1520.0, 500'000.0 * JulianYear, MantleDensity}, roof);
-    const double shareQuarterLong = dikeExtrusiveShare({areaQuarter, fluxDensity * areaQuarter * 500'000.0 * JulianYear,
-        0.02 * fluxDensity * areaQuarter * 500'000.0 * JulianYear, 1520.0, 500'000.0 * JulianYear, MantleDensity}, roof);
+    const double shareL5Short = dikeExtrusiveShare({areaL5, fluxDensity * areaL5 * 500.0 * astronomy::JulianYear,
+        0.02 * fluxDensity * areaL5 * 500.0 * astronomy::JulianYear, 1520.0, 500.0 * astronomy::JulianYear, mantle::MantleDensity}, roof);
+    const double shareL5Long = dikeExtrusiveShare({areaL5, fluxDensity * areaL5 * 500'000.0 * astronomy::JulianYear,
+        0.02 * fluxDensity * areaL5 * 500'000.0 * astronomy::JulianYear, 1520.0, 500'000.0 * astronomy::JulianYear, mantle::MantleDensity}, roof);
+    const double shareQuarterLong = dikeExtrusiveShare({areaQuarter, fluxDensity * areaQuarter * 500'000.0 * astronomy::JulianYear,
+        0.02 * fluxDensity * areaQuarter * 500'000.0 * astronomy::JulianYear, 1520.0, 500'000.0 * astronomy::JulianYear, mantle::MantleDensity}, roof);
     require(shareL5Short > 0.0 && std::abs(shareL5Short - shareL5Long) < 1.0e-9 &&
             std::abs(shareL5Long - shareQuarterLong) / std::max(1.0e-6, shareL5Long) < 0.15,
             "steady Lister/Giordano dikeExtrusiveShare is dt-invariant and agrees within < 15% under 4x area refinement");
@@ -469,9 +470,9 @@ void checkPlumeContinentalRiftingAndCoherentSlabPull() {
     // 3. Mature 70 km oceanic slab reaches >= 60% eclogitization by 100 km depth (W3-C1).
     SlabPathIntake intake{};
     intake.material.basalt = 7'000.0 * 1.0e10;
-    intake.material.buriedWater = 0.005 * intake.material.basalt * (BasaltDensity / LiquidEquivalentDensity);
+    intake.material.buriedWater = 0.005 * intake.material.basalt * (BasaltDensity / physics::LiquidEquivalentDensity);
     intake.basaltTopPressurePa = 0.0;
-    intake.basaltBasePressurePa = 7'000.0 * BasaltDensity * Gravity;
+    intake.basaltBasePressurePa = 7'000.0 * BasaltDensity * physics::Gravity;
     intake.basaltKelvin = 350.0;
     intake.thermalThicknessM = 70'000.0;
     intake.thermalExcessKg = 2.0e6 * 1.0e10;
@@ -498,10 +499,10 @@ void checkColdPlanetMultigridBasalDragPreservation() {
     std::vector<double> thickness(n, 220'000.0);
     std::vector<double> lengthSq(n, 0.0);
     std::vector<double> basalDrag(n, basalScale);
-    std::vector<Vec3> target(n, Vec3{});
-    std::vector<Vec3> velocity(n, Vec3{});
+    std::vector<geometry::Vec3> target(n, geometry::Vec3{});
+    std::vector<geometry::Vec3> velocity(n, geometry::Vec3{});
     for (size_t i = 0; i < n; ++i) {
-        const Vec3 c = grid.centre[i];
+        const geometry::Vec3 c = grid.centre[i];
         const double lon = std::atan2(c.y, c.x);
         const LidStrengthProfile p = prepareLidStrengthProfile(
             coldSurfaceK, 220'000.0, 0.25, 1.0, 0.0, coldPotentialK, 30'000.0,
@@ -509,7 +510,7 @@ void checkColdPlanetMultigridBasalDragPreservation() {
         const double eta = lidViscosityForStrain(p, 1.0e-16, 0.0);
         // Screening length squared = eta * H / BasalDrag; verify K/M > 1e7 regime where float32 Galerkin fails.
         lengthSq[i] = std::max(eta * 220'000.0 / BasalDrag, 4.0e19 * basalScale);
-        const Vec3 raw{std::sin(lon) * 0.005, std::cos(lon) * 0.005, 0.002};
+        const geometry::Vec3 raw{std::sin(lon) * 0.005, std::cos(lon) * 0.005, 0.002};
         target[i] = raw - c * dot(raw, c);
     }
     LidMomentumWorkspacePtr ws = makeLidMomentumWorkspace();
@@ -533,14 +534,14 @@ void checkP1BulkRegularizationAndAccordionSuppression() {
     SpherePlanet p = evolveSpherePlanet(42, 0.0, 4);
     const IcoGrid& grid = *p.grid;
     p.state.magmaOceanClosed = true;
-    p.state.mantlePotentialKelvin = ReferenceMantleKelvin;
+    p.state.mantlePotentialKelvin = mantle::ReferenceMantleKelvin;
     p.surfaceKelvin = 288.0;
     p.state.surfaceThermalResponse = 0.0;
     p.surfaceWater = 0.0;
     std::fill(p.magmaShare.begin(), p.magmaShare.end(), 0.0f);
     p.tectonics.damage.assign(size_t(grid.cells), 0.0f);
     for (int i = 0; i < grid.cells; ++i) {
-        const Vec3 c = grid.centre[size_t(i)];
+        const geometry::Vec3 c = grid.centre[size_t(i)];
         const double lon = std::atan2(c.y, c.x);
         const bool isOrogen = std::abs(lon) < 0.12 && std::abs(c.z) < 0.60;
         p.solidLid[size_t(i)] = 120'000.0f;
@@ -566,7 +567,7 @@ void checkP1BulkRegularizationAndAccordionSuppression() {
     double beltDivSum = 0.0, flankDivAbs = 0.0;
     int beltCount = 0, beltPositiveDiv = 0, flankCount = 0;
     for (int i = 0; i < grid.cells; ++i) {
-        const Vec3 c = grid.centre[size_t(i)];
+        const geometry::Vec3 c = grid.centre[size_t(i)];
         const double lon = std::atan2(c.y, c.x);
         if (std::abs(lon) < 0.08 && std::abs(c.z) < 0.45) {
             const double d = double(p.divergence[size_t(i)]);
@@ -587,7 +588,7 @@ void checkP1BulkRegularizationAndAccordionSuppression() {
     // Verify harmonic bulk scaling vs intact plates directly on LidMomentumForcing.
     const auto geomPtr = prepareLidMomentumGeometry(grid, nullptr);
     std::vector<double> thick(size_t(grid.cells), 120'000.0);
-    std::vector<Vec3> target(size_t(grid.cells), Vec3{});
+    std::vector<geometry::Vec3> target(size_t(grid.cells), geometry::Vec3{});
     std::vector<LidColumnStress> intactStress(size_t(grid.cells), {0.0, 4.0e11});
     std::vector<LidColumnStress> damagedStress = intactStress;
     for (int i = 0; i < grid.cells; ++i) {
@@ -675,10 +676,10 @@ void checkExactStressCoupledCompositeCreep() {
         const double sigma = 2.0 * eta * rate;
         const double eDiff = sigma / (2.0 * etaDiff);
         const double eDisl = etaDisl < 0.5e30
-            ? RefStrain * exact::pow(sigma / (2.0 * etaDisl * RefStrain), 3.5)
+            ? RefStrain * core::exact::pow(sigma / (2.0 * etaDisl * RefStrain), 3.5)
             : 0.0;
         const double eQuartz = etaQuartz < 0.5e30
-            ? RefStrain * exact::pow(sigma / (2.0 * etaQuartz * RefStrain), 4.0)
+            ? RefStrain * core::exact::pow(sigma / (2.0 * etaQuartz * RefStrain), 4.0)
             : 0.0;
         return std::abs((eDiff + eDisl + eQuartz) - rate) / rate;
     };
@@ -704,7 +705,7 @@ void checkExactStressCoupledCompositeCreep() {
         const LidStrengthProfile p = makeUniformDuctileProfile(c.etaDiff, c.etaDisl, c.etaQuartz);
         double prevEta = std::numeric_limits<double>::infinity();
         for (int k = 0; k <= 40; ++k) {
-            const double rate = 1.0e-18 * exact::pow(10.0, 8.0 * double(k) / 40.0);
+            const double rate = 1.0e-18 * core::exact::pow(10.0, 8.0 * double(k) / 40.0);
             const double eta = lidViscosityForStrain(p, rate, 0.0);
             const double relErr = evalCompositeResidual(eta, rate, double(c.etaDiff), double(c.etaDisl), double(c.etaQuartz));
             require(eta > 0.0 && std::isfinite(eta) && relErr < 1.0e-10,
@@ -721,7 +722,7 @@ void checkExactStressCoupledCompositeCreep() {
         const LidStrengthProfile cross2 = makeUniformDuctileProfile(1.0e21f, 1.0e21f, 1.0e30f);
         const double eta = lidViscosityForStrain(cross2, RefStrain, 0.0);
         const double x = eta / double(cross2.layers.etaDiff[0]);
-        require(std::abs((x + exact::pow(x, 3.5)) - 1.0) < 1.0e-10 && x > 0.70 && x < 0.71,
+        require(std::abs((x + core::exact::pow(x, 3.5)) - 1.0) < 1.0e-10 && x > 0.70 && x < 0.71,
                 "2-way diffusion+olivine crossover solves x + x^3.5 = 1 (~0.7053, not 0.5 harmonic shortcut)");
     }
 
@@ -730,7 +731,7 @@ void checkExactStressCoupledCompositeCreep() {
     auto logSlope = [](const LidStrengthProfile& p, double r1, double r2) {
         const double e1 = lidViscosityForStrain(p, r1, 0.0);
         const double e2 = lidViscosityForStrain(p, r2, 0.0);
-        return exact::log(e2 / e1) / exact::log(r2 / r1);
+        return core::exact::log(e2 / e1) / core::exact::log(r2 / r1);
     };
     const double slopeDiff = logSlope(makeUniformDuctileProfile(1.0e20f, 1.0e28f, 1.0e30f), 1.0e-17, 1.0e-13);
     const double slopeOliv = logSlope(makeUniformDuctileProfile(1.0e28f, 1.0e20f, 1.0e30f), 1.0e-17, 1.0e-13);
@@ -759,7 +760,7 @@ void checkExactStressCoupledCompositeCreep() {
     const LidStrengthProfile yieldTest = makeUniformDuctileProfile(1.0e22f, 1.0e22f, 1.0e21f, 5.0e6f, 1.0e25f);
     double prevP = 0.0;
     for (int k = 0; k <= 120; ++k) {
-        const double rate = 1.0e-18 * exact::pow(10.0, 6.0 * double(k) / 120.0);
+        const double rate = 1.0e-18 * core::exact::pow(10.0, 6.0 * double(k) / 120.0);
         const double p = lidPlasticResponse(yieldTest, rate, 0.0).plasticStrainPerSecond;
         require(p >= prevP - 1.0e-22 && p <= rate + 1.0e-22,
                 "3-mechanism quartz-bearing lidPlasticResponse is monotonic and bounded by strain rate");
@@ -821,7 +822,7 @@ void checkIssue53TractionDetachedSlabMeltAndCflBounds() {
         }
         return std::pair{100.0 * std::sqrt(u2 / area), maxDmg};
     };
-    const auto [modernCmYr, modernDmg] = runTractionProbe(ReferenceMantleKelvin, 288.0, 0.05);
+    const auto [modernCmYr, modernDmg] = runTractionProbe(mantle::ReferenceMantleKelvin, 288.0, 0.05);
     const auto [archean5CmYr, archean5Dmg] = runTractionProbe(1790.0, 408.0, 0.05);
     const auto [archean9CmYr, archean9Dmg] = runTractionProbe(1790.0, 408.0, 0.09);
     (void)archean5Dmg;
@@ -837,7 +838,7 @@ void checkIssue53TractionDetachedSlabMeltAndCflBounds() {
         SpherePlanet p = evolveSpherePlanet(42, 0.0, 2);
         const IcoGrid& g = *p.grid;
         p.state.magmaOceanClosed = true;
-        p.state.mantlePotentialKelvin = ReferenceMantleKelvin;
+        p.state.mantlePotentialKelvin = mantle::ReferenceMantleKelvin;
         p.surfaceKelvin = refreezeOpened ? 500.0 : 2000.0;
         p.state.surfaceThermalResponse = 0.0;
         std::fill(p.mantle.temp.begin(), p.mantle.temp.end(), 0.0);
@@ -847,7 +848,7 @@ void checkIssue53TractionDetachedSlabMeltAndCflBounds() {
         std::fill(p.felsic.begin(), p.felsic.end(), 0.0);
         std::fill(p.basalt.begin(), p.basalt.end(), 0.0);
         std::fill(p.solidLid.begin(), p.solidLid.end(), 50'000.0f);
-        std::fill(p.velocity.begin(), p.velocity.end(), Vec3{});
+        std::fill(p.velocity.begin(), p.velocity.end(), geometry::Vec3{});
         const int donor = 0;
         const int edgeIdx = g.cellEdges[size_t(donor)][0];
         const int over = g.neighbors[size_t(donor)][0];
@@ -902,7 +903,7 @@ void checkIssue53TractionDetachedSlabMeltAndCflBounds() {
         std::fill(m.mantle.divergence.begin(), m.mantle.divergence.end(), 0.0);
         constexpr double dtYears = 0.5e6;
         m.divergence[0] = float(53.4 / dtYears);
-        const double expectedMohoM = (sphereSurfaceOverburden(m, 0) / Gravity + 1'125.0 * BasaltDensity) / MantleDensity;
+        const double expectedMohoM = (sphereSurfaceOverburden(m, 0) / physics::Gravity + 1'125.0 * BasaltDensity) / mantle::MantleDensity;
         const MeltSupply extreme = mantleMeltSupply(m, 0, {}, dtYears);
         const double meltThicknessKm = (extreme.ridgeOpenVolume / area) * 1.0e-3;
         require(extreme.ridgeOpenRoofM >= expectedMohoM - 1.0e-6
@@ -935,11 +936,11 @@ void checkIssue53TractionDetachedSlabMeltAndCflBounds() {
         }
         // Extreme 500 km/yr synthetic rotation flux -> dt * fastest / 0.7 > 10,000.
         std::vector<double> extremeFlux(g.edges.size(), 0.0);
-        const Vec3 rot{0.0, 0.0, 500'000.0 / PlanetRadius};
+        const geometry::Vec3 rot{0.0, 0.0, 500'000.0 / geometry::PlanetRadius};
         for (size_t e = 0; e < g.edges.size(); ++e) {
             const auto& edge = g.edges[e];
-            const Vec3 mid = normalized(g.centre[size_t(edge.left)] + g.centre[size_t(edge.right)]);
-            extremeFlux[e] = dot(cross(rot, mid) * PlanetRadius, edge.normal) * edge.length;
+            const geometry::Vec3 mid = normalized(g.centre[size_t(edge.left)] + g.centre[size_t(edge.right)]);
+            extremeFlux[e] = dot(cross(rot, mid) * geometry::PlanetRadius, edge.normal) * edge.length;
         }
         SphereProfile prof{};
         setActiveSphereProfile(&prof);

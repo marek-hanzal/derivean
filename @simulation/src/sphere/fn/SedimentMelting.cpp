@@ -15,7 +15,7 @@ namespace {
 constexpr double FirstPressurePa = 2.5e9;
 constexpr double FirstSolidusK = 700.0 + 273.15, LastSolidusK = 725.0 + 273.15;
 constexpr double LatentKelvin = SilicateFusionJkg / SilicateHeatCapacity;
-constexpr double WaterVolumeScale = FelsicDensity / LiquidEquivalentDensity;
+constexpr double WaterVolumeScale = FelsicDensity / physics::LiquidEquivalentDensity;
 
 struct MeltPoint {
     double aboveSolidusK;

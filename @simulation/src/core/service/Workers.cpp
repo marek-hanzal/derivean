@@ -25,7 +25,7 @@
 #include <intrin.h>
 #endif
 
-namespace derivean::sim {
+namespace derivean::core {
 namespace {
 
 thread_local int claimCeiling = INT_MIN;
@@ -486,4 +486,4 @@ void Workers::runTeamRaw(int maxThreads, const void* body,
     teamBusy_.store(false, std::memory_order_release);
 }
 
-} // namespace derivean::sim
+} // namespace derivean::core

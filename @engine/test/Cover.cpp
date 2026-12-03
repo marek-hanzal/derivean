@@ -121,7 +121,7 @@ void promotionKeepsAliasedOrigin() {
            "Fresh fallout can promote a cover after regridding");
     const auto& edits = game.localEditKeys.at(merged + up);
     expect(edits.size() == 1 &&
-               sim::length(game.worldEdits.at(edits.front()).ecef - ecefAt(original, primary + up)) < 1e-7,
+               geometry::length(game.worldEdits.at(edits.front()).ecef - ecefAt(original, primary + up)) < 1e-7,
            "A promoted voxel inherits the consumed cover's original earth position");
 
     reanchorTerrainCover(game, rotated);
@@ -148,7 +148,7 @@ void thermalCoverAndViscousLava() {
            "Ambient temperatures below 500 K encode as 0 (unheated)");
 
     VoxelWorld world;
-    const Material moltenBasalt = sim::moltenMaterial(Material::Basalt);
+    const Material moltenBasalt = material::moltenMaterial(Material::Basalt);
     const Cell a{4, 4, 4}, b{5, 4, 4};
     setVoxel(world, a, Material::Basalt);
     setVoxel(world, b, Material::Basalt);
@@ -405,7 +405,7 @@ void coverMoistureAndMixingPhysics() {
     expect(((coldWord >> 14) & 1u) == 1u && (((coldWord >> 8) & 7u) == (dirty.moisture >> 5))
                && (((coldWord >> 11) & 7u) == coverMixClass(Material::Soil)),
            "Cold mixed/wet cover packs surfaceState flag (bit 14), 3-bit moisture, and 3-bit mix class");
-    const SurfaceCover hotLava = mergeSurfaceCover(dirty, sim::moltenMaterial(Material::Basalt), 3, 45, 200);
+    const SurfaceCover hotLava = mergeSurfaceCover(dirty, material::moltenMaterial(Material::Basalt), 3, 45, 200);
     expect(hotLava.moisture == 0 && hotLava.thermal == 45,
            "Hot molten rock boils off pore moisture on contact while preserving thermal code");
 
@@ -596,15 +596,15 @@ void voxelWaveOpticsRevisionAndConservation() {
     // 1c. Nested outer (15 Hz) -> inner (30 Hz) open-water wave forcing coupling.
     Game nestedGame;
     const auto& nPlanet = nestedGame.nature.sphere.planet;
-    sim::Vec3 offshore{};
-    for (const sim::Vec3 u : nPlanet.grid->centre) {
+    geometry::Vec3 offshore{};
+    for (const geometry::Vec3 u : nPlanet.grid->centre) {
         const auto cand = sim::sampleSphereTerrain(nPlanet, u);
         if (cand.oceanConnected && cand.ground < nPlanet.seaLevel - 100.0) {
             offshore = u;
             break;
         }
     }
-    expect(sim::length(offshore) > 0.0, "Nested SWE coupling test requires an open-ocean column");
+    expect(geometry::length(offshore) > 0.0, "Nested SWE coupling test requires an open-ocean column");
     Command toSea{};
     toSea.teleportSphere = offshore;
     advance(nestedGame, toSea);

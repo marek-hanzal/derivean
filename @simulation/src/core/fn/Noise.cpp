@@ -1,7 +1,7 @@
 #include "core/fn/Noise.hpp"
 #include "core/fn/Hash.hpp"
 
-namespace derivean::sim {
+namespace derivean::core {
 namespace {
 
 double fade(double t) { return t * t * t * (t * (t * 6 - 15) + 10); }
@@ -209,4 +209,4 @@ CellularSite cellularNoise(uint64_t seed, double x, double z, double jitter, int
     return result;
 }
 
-} // namespace derivean::sim
+} // namespace derivean::core

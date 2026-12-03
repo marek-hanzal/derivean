@@ -33,13 +33,13 @@ double lavaSpeed(double slope, double thickness, double kelvin, double silica) {
     // ρ g h sin α. Cooling increases viscosity and the yield threshold of the plug.
     if (slope <= 0.0) return 0.0;
     const double polymerized = std::clamp((silica - 0.49) / 0.17, 0.0, 1.0);
-    const double yieldHot = std::lerp(double(BasaltLava.yieldHot), double(AndesiteLava.yieldHot), polymerized);
-    const double yieldCold = std::lerp(double(BasaltLava.yieldCold), double(AndesiteLava.yieldCold), polymerized);
+    const double yieldHot = std::lerp(double(petrology::BasaltLava.yieldHot), double(petrology::AndesiteLava.yieldHot), polymerized);
+    const double yieldCold = std::lerp(double(petrology::BasaltLava.yieldCold), double(petrology::AndesiteLava.yieldCold), polymerized);
     const double solidus = volcanicLavaSolidus(silica);
     const double crystal = std::clamp((solidus + 145.0 - kelvin) / 145.0, 0.0, 1.0);
     const double ratio = std::lerp(yieldHot, yieldCold, crystal * crystal) / (thickness * slope);
     if (ratio >= 1.0) return 0.0;
-    const double viscosity = 280.0 * exact::exp(3.1 * polymerized + 3.0 * crystal);
+    const double viscosity = 280.0 * core::exact::exp(3.1 * polymerized + 3.0 * crystal);
     const double speed = DenseRock * Gravity * thickness * thickness * slope / (3.0 * viscosity);
     return std::min(4.0, speed * (1.0 - ratio) * (1.0 - ratio) * (1.0 + 0.5 * ratio));
 }
@@ -65,8 +65,8 @@ void settle(VolcanicFlowRegion& region, VolcanicDepositRegion& deposits, Volcani
         if (!wet && load.kelvin > 720.0) mixVolcanicMobile(region.cooling[cell], load, volume, true);
     } else {
         deposit.pyroclastM += float(volcanicMobileHeight(kind, volume));
-        deposit.pyroclastMaterial = !wet && load.kelvin > 860.0 && deposit.pyroclastM >= WeldDepth
-            ? Material::Ignimbrite : Material::LapilliTuff;
+        deposit.pyroclastMaterial = !wet && load.kelvin > 860.0 && deposit.pyroclastM >= petrology::WeldDepth
+            ? material::Material::Ignimbrite : material::Material::LapilliTuff;
         deposit.surfaceMaterial = deposit.pyroclastMaterial;
     }
     edits.touch(cell);
@@ -74,8 +74,8 @@ void settle(VolcanicFlowRegion& region, VolcanicDepositRegion& deposits, Volcani
 
 } // namespace
 
-Material volcanicLavaMaterial(double silicaMassFraction, bool quenched) {
-    if (quenched) return Material::Hyaloclastite;
+material::Material volcanicLavaMaterial(double silicaMassFraction, bool quenched) {
+    if (quenched) return material::Material::Hyaloclastite;
     return volcanicRock(silicaMassFraction);
 }
 
@@ -88,7 +88,7 @@ VolcanicFlowBalance stepVolcanicMedium(VolcanicFlowRegion& region, VolcanicDepos
     struct Resting { uint32_t cell{}; VolcanicMobile load; double volume{}; bool wet{}; };
     std::vector<Resting> resting;
     VolcanicFlowBalance balance;
-    const double drag = exact::exp(-dt / 105.0);
+    const double drag = core::exact::exp(-dt / 105.0);
     for (const auto& [cell, incoming] : old) {
         auto load = incoming;
         const auto [x, z] = volcanicFlowCoordinates(cell);
@@ -104,7 +104,7 @@ VolcanicFlowBalance stepVolcanicMedium(VolcanicFlowRegion& region, VolcanicDepos
                              oldLava + deposit.pyroclastM + externalM, dt);
         } else {
             load.headM *= wet ? drag * 0.25 : drag;
-            load.kelvin = std::lerp(load.kelvin, 288.0, 1.0 - exact::exp(-dt / (wet ? 18.0 : 2100.0)));
+            load.kelvin = std::lerp(load.kelvin, 288.0, 1.0 - core::exact::exp(-dt / (wet ? 18.0 : 2100.0)));
             load.surfaceKelvin = load.baseKelvin = load.kelvin;
         }
         const bool frozen = lava && load.kelvin <= volcanicLavaSolidus(load.silicaMassFraction);
@@ -151,7 +151,7 @@ VolcanicFlowBalance stepVolcanicMedium(VolcanicFlowRegion& region, VolcanicDepos
         // Each donor sends at most one Courant-limited share. All fluxes use the old mobile layer.
         const double moving = std::min(0.85, greatest * dt);
         const double availableSpeed = greatest * VolcanicFlowCellM;
-        const double lodging = lava ? 0.0 : 1.0 - exact::exp(-dt / (wet ? 4.0 : 7.0 + 6.0 * availableSpeed));
+        const double lodging = lava ? 0.0 : 1.0 - core::exact::exp(-dt / (wet ? 4.0 : 7.0 + 6.0 * availableSpeed));
         const double settled = load.volumeM3 * lodging;
         if (settled > 0.0) resting.push_back({cell, load, settled, wet});
         balance.settledM3 += settled;

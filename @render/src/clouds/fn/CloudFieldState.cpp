@@ -87,7 +87,7 @@ float sampleGridBilinear(const float* data, int size, int stride, int channel, d
     return a + (b - a) * tz;
 }
 
-void encodeCloudLayers(const derivean::sim::CloudField& cf, std::vector<float>& out) {
+void encodeCloudLayers(const derivean::weather::CloudField& cf, std::vector<float>& out) {
     const int n = cf.size;
     const size_t cells = size_t(n) * size_t(n);
     out.assign(cells * 4u * size_t(kTotalLayers), 0.0f);

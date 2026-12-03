@@ -375,7 +375,7 @@ glm::vec2 GlobeRenderer::flatMapScale(float aspect, const GlobeView& view) {
     return {scaleX, scaleY};
 }
 
-std::optional<derivean::sim::Vec3> GlobeRenderer::raycast(float normX, float normY, float aspect, const GlobeView& view) {
+std::optional<derivean::geometry::Vec3> GlobeRenderer::raycast(float normX, float normY, float aspect, const GlobeView& view) {
     const float ndcX = normX * 2.0f - 1.0f;
     const float ndcY = 1.0f - normY * 2.0f;
     if (view.flatMap) {
@@ -386,7 +386,7 @@ std::optional<derivean::sim::Vec3> GlobeRenderer::raycast(float normX, float nor
         const double lon = double(wrapPi(relLon + view.flatCenterLon));
         const double dLat = double(lat);
         const double cl = std::cos(dLat);
-        return derivean::sim::Vec3{cl * std::cos(lon), cl * std::sin(lon), std::sin(dLat)};
+        return derivean::geometry::Vec3{cl * std::cos(lon), cl * std::sin(lon), std::sin(dLat)};
     }
     glm::vec3 ro, right, up, fwd;
     globeBasis(view, ro, right, up, fwd);
@@ -399,10 +399,10 @@ std::optional<derivean::sim::Vec3> GlobeRenderer::raycast(float normX, float nor
     const float t = -b - std::sqrt(disc);
     if (t <= 0.0f) return std::nullopt;
     const glm::vec3 hit = glm::normalize(ro + rd * t);
-    return derivean::sim::Vec3{double(hit.x), double(hit.y), double(hit.z)};
+    return derivean::geometry::Vec3{double(hit.x), double(hit.y), double(hit.z)};
 }
 
-GlobeScreenPin GlobeRenderer::project(const derivean::sim::Vec3& unitEcef, float aspect, const GlobeView& view) {
+GlobeScreenPin GlobeRenderer::project(const derivean::geometry::Vec3& unitEcef, float aspect, const GlobeView& view) {
     if (!std::isfinite(aspect)) return {};
     glm::vec3 p(float(unitEcef.x), float(unitEcef.y), float(unitEcef.z));
     const float plen = glm::length(p);

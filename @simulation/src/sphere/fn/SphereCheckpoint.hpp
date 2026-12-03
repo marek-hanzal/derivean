@@ -7,9 +7,9 @@
 #include <span>
 #include <vector>
 
-namespace derivean::sim {
+namespace derivean::core { class Workers; }
 
-class Workers;
+namespace derivean::sim {
 
 // Binary serialization format version (bumped strictly when the wire layout changes).
 inline constexpr uint32_t SphereCheckpointSchemaVersion = 20;
@@ -59,14 +59,14 @@ std::optional<SphereCheckpointHeader> peekSphereCheckpoint(std::span<const uint8
 // matches and returning an explicit status diagnostic on rejection.
 SphereCheckpointLoadResult loadSphereCheckpoint(
     std::span<const uint8_t> bytes,
-    Workers* workers = nullptr,
+    core::Workers* workers = nullptr,
     uint32_t expectedPhysicsModelVersion = SpherePhysicsModelVersion);
 
 // Deserializes and verifies a checkpoint, reconstructing immutable grid/mantle caches.
 // Returns std::nullopt on schema or physicsModelVersion mismatch, truncation, or CRC failure.
 std::optional<SpherePlanet> deserializeSpherePlanet(
     std::span<const uint8_t> bytes,
-    Workers* workers = nullptr,
+    core::Workers* workers = nullptr,
     uint32_t expectedPhysicsModelVersion = SpherePhysicsModelVersion);
 
 } // namespace derivean::sim

@@ -41,6 +41,7 @@
 #include <numeric>
 #include <vector>
 
+using namespace derivean;
 using namespace derivean::sim;
 
 namespace {
@@ -181,14 +182,14 @@ void checkAtmosphericRadiation() {
 }
 
 void checkMantleOverturn() {
-    constexpr double age = 600.0 * Myr;
-    const double reference = mantleConvectionSpeed(ReferenceMantleKelvin, 288.0);
+    constexpr double age = 600.0 * chronology::Myr;
+    const double reference = mantleConvectionSpeed(mantle::ReferenceMantleKelvin, 288.0);
     const double partial = mantleConvectionSpeed(1800.0, 288.0);
     const double molten = mantleConvectionSpeed(2300.0, 1900.0);
-    expect(std::abs(reference - ReferenceMantleSpeedMPerYear) < 1e-15 && partial > 0.0 && molten == 0.0 &&
-               mantleBoundaryDepth(2300.0, 1900.0) < mantleBoundaryDepth(ReferenceMantleKelvin, 288.0),
+    expect(std::abs(reference - mantle::ReferenceMantleSpeedMPerYear) < 1e-15 && partial > 0.0 && molten == 0.0 &&
+               mantleBoundaryDepth(2300.0, 1900.0) < mantleBoundaryDepth(mantle::ReferenceMantleKelvin, 288.0),
            "the shallow liquid shell carries heat while coherent solid circulation vanishes", reference, partial);
-    expect(mantleSolidViscosityRatio(ReferenceMantleKelvin) == 1.0 &&
+    expect(mantleSolidViscosityRatio(mantle::ReferenceMantleKelvin) == 1.0 &&
                mantleSolidViscosityRatio(1500.0) > 1.0 && mantleSolidViscosityRatio(1700.0) < 1.0,
            "ambient solid viscosity is normalized at reference and falls with heating");
 
@@ -196,9 +197,9 @@ void checkMantleOverturn() {
     auto slow = initial, fast = initial, stationary = initial;
     setMantleConvectionSpeed(slow, reference);
     setMantleConvectionSpeed(fast, 2.0 * reference);
-    stepSphereMantle(slow, {}, {}, age, 2.0 * Myr);
-    stepSphereMantle(fast, {}, {}, age, Myr);
-    stepSphereMantle(stationary, {}, {}, age, Myr);
+    stepSphereMantle(slow, {}, {}, age, 2.0 * chronology::Myr);
+    stepSphereMantle(fast, {}, {}, age, chronology::Myr);
+    stepSphereMantle(stationary, {}, {}, age, chronology::Myr);
     expect(slow.temp != initial.temp && slow.temp == fast.temp,
            "equal overturns yield equal anomaly advection and mixing");
     expect(stationary.temp == initial.temp && stationary.peakSpeed == 0.0,
@@ -218,7 +219,7 @@ void checkVaporOverdraw() {
 
 void checkCondensation() {
     // IAPWS SR1-86(1992), Table 1.
-    constexpr double WaterColumnPa = 2.0e6 * Gravity;
+    constexpr double WaterColumnPa = 2.0e6 * physics::Gravity;
     const auto boiling = waterPhaseAt(373.1243, WaterColumnPa);
     expect(std::abs(boiling.vaporPa - 101325.0) < 1.0, "saturation pressure matches the normal boiling point", boiling.vaporPa);
     expect(boilingPointK(50.0e5) > 530.0 && boilingPointK(50.0e5) < 540.0,
@@ -229,7 +230,7 @@ void checkCondensation() {
     auto thermal = evolveSpherePlanet(42, 0.0, 1);
     const auto lid = lidConductance(thermal);
     constexpr double IntervalYears = 1.0e5;
-    constexpr double IntervalSeconds = IntervalYears * JulianYear;
+    constexpr double IntervalSeconds = IntervalYears * astronomy::JulianYear;
     for (int i = 0; i < 40; ++i) {
         const double before = mantleEnthalpyJm2(thermal.state.mantlePotentialKelvin) + surfaceEnthalpyJm2(thermal);
         const auto flux = stepPlanetHeat(thermal, (i + 0.5) * IntervalYears, IntervalSeconds, lid);
@@ -250,21 +251,21 @@ void checkCondensation() {
                && world.planet.surfaceKelvin > world.planet.state.boilingKelvin,
            "the pre-ocean atmosphere carries the primordial steam pressure", world.air.referencePressurePa);
     const auto initial = world.air.waterLedger;
-    const double inventory = world.planet.ledger.waterInventory * LiquidEquivalentDensity;
+    const double inventory = world.planet.ledger.waterInventory * physics::LiquidEquivalentDensity;
     expect(std::abs(initial.totalMassKg() - inventory) / inventory < 1e-12 && initial.interiorMassKg > 0.0,
            "live water starts with the whole planet inventory, including dissolved mantle water", initial.totalMassKg(), inventory);
 
     // Read the first wet state through the live geology-to-weather handoff.
     // Keep the weather's active stores fixed so this isolates phase transfer.
-    constexpr double SearchStepYears = 0.025 * Myr;
-    constexpr double SearchEndYears = 10.0 * Myr;
+    constexpr double SearchStepYears = 0.025 * chronology::Myr;
+    constexpr double SearchEndYears = 10.0 * chronology::Myr;
     const double start = world.instant.seconds;
     bool stepped = false;
     for (double age = SearchStepYears; age <= SearchEndYears && world.planet.surfaceWater == 0.0; age += SearchStepYears)
         stepped = advanceSphereWorld(world, start + age * YearSeconds, 0) || stepped;
 
     const auto& water = world.air.waterLedger;
-    const double liquid = world.planet.surfaceWater * LiquidEquivalentDensity;
+    const double liquid = world.planet.surfaceWater * physics::LiquidEquivalentDensity;
     const double standing = water.oceanMassKg + water.lakeMassKg;
     const double source = (initial.uncondensedMassKg - water.uncondensedMassKg)
                         + (initial.interiorMassKg - water.interiorMassKg)
@@ -273,7 +274,7 @@ void checkCondensation() {
     expect(stepped && liquid > 0.0 && std::abs(standing - liquid) <= phaseTolerance
                && std::abs(source - standing) <= phaseTolerance,
            "live condensation supplies standing water from steam and mantle exchanges", standing, liquid);
-    expect(std::abs(water.interiorMassKg - rockWaterVolume(world.planet) * LiquidEquivalentDensity) / inventory < 1e-12
+    expect(std::abs(water.interiorMassKg - rockWaterVolume(world.planet) * physics::LiquidEquivalentDensity) / inventory < 1e-12
                && std::abs(water.totalMassKg() - inventory) / inventory < 1e-12,
            "weather and condensation preserve the water inventory across all reservoirs", water.totalMassKg(), inventory);
     expect(world.planet.surfaceKelvin > 373.1243 && world.planet.surfaceKelvin < world.planet.state.boilingKelvin,
@@ -363,7 +364,7 @@ void checkBasin() {
     expect(p.freshwaterVolume == 0.0, "a frozen sea cannot supply new lake water in the annual liquid cycle");
     p.temperature[fixture.ocean] = warm;
 
-    const double demand = evaporativeDemand(warm - 273.15f);
+    const double demand = hydrology::evaporativeDemand(warm - 273.15f);
     const double inflow = (2.0 - demand) * g.area[fixture.floor];
     const double supply = demand * g.area[fixture.ocean];
     const double partial = 0.25 * std::min(inflow, supply);
@@ -557,7 +558,7 @@ void checkFreshwaterExhaustion() {
     solveSphereSeaLevel(p);
     expect(p.seaLevel == DryWaterLevel && p.freshwaterVolume == p.surfaceWater,
            "freshwater can temporarily use the full condensed inventory");
-    const double evaporated = 0.25 * evaporativeDemand(290.0f - 273.15f) * g.area[fixture.floor];
+    const double evaporated = 0.25 * hydrology::evaporativeDemand(290.0f - 273.15f) * g.area[fixture.floor];
     erodeSphereSurface(p, 0.25);
     solveSphereSeaLevel(p);
     const double marine = (p.seaLevel - p.elevation[fixture.ocean]) * g.area[fixture.ocean];
@@ -601,7 +602,7 @@ void checkNestedLakeSpill() {
     auto grid = std::make_shared<IcoGrid>();
     grid->cells = 5;
     grid->area.assign(5, 1.0);
-    grid->centre.assign(5, Vec3{1, 0, 0});
+    grid->centre.assign(5, geometry::Vec3{1, 0, 0});
     grid->degree = {1, 2, 2, 2, 1};
     grid->neighbors = {{{1}}, {{0, 2}}, {{1, 3}}, {{2, 4}}, {{3}}};
     SpherePlanet p;
@@ -637,7 +638,7 @@ void checkNestedLakeSpill() {
     loadUpperPond(5.0);
     p.precipitation[2] = 2.0f;
     erodeSphereSurface(p, 2.0);
-    const double evaporation = evaporativeDemand(290.0f - 273.15f);
+    const double evaporation = hydrology::evaporativeDemand(290.0f - 273.15f);
     expect(std::abs(p.freshwaterCellM3[4] - 2.0 * (2.0 - 2.0 * evaporation)) < 1e-12,
            "downstream storage receives upstream runoff after both ponds' evaporation", p.freshwaterCellM3[4]);
 
@@ -700,8 +701,8 @@ void checkCoveredFreshwaterWeather() {
     air.landMask.resize(columns);
     air.magma.resize(columns);
     air.temperature.resize(columns, 288.0);
-    const double totalKg = p.surfaceWater * LiquidEquivalentDensity;
-    const double freshKg = p.freshwaterVolume * LiquidEquivalentDensity;
+    const double totalKg = p.surfaceWater * physics::LiquidEquivalentDensity;
+    const double freshKg = p.freshwaterVolume * physics::LiquidEquivalentDensity;
     air.waterLedger.oceanMassKg = totalKg;
     for (int sync = 0; sync < 2; ++sync) {
         projectWeatherSurface(air, p);
@@ -723,7 +724,7 @@ void checkRetainedSeawaterCirculation() {
     const auto& grid = *split.grid;
     const size_t cells = size_t(grid.cells);
     const int32_t north = int32_t(std::max_element(grid.centre.begin(), grid.centre.end(),
-        [](Vec3 a, Vec3 b) { return a.z < b.z; }) - grid.centre.begin());
+        [](geometry::Vec3 a, geometry::Vec3 b) { return a.z < b.z; }) - grid.centre.begin());
     const int32_t across = grid.neighbors[north][0];
     const std::array<int32_t, 2> primary{north, grid.neighbors[north][1]};
     int32_t retainedNeighbor = -1;
@@ -1116,7 +1117,7 @@ void checkMeshIndependentFluvialErosion() {
 void checkDeepLake() {
     auto p = evolveSpherePlanet(42, 0.0, 1);
     p.surfaceWater = 1e16;
-    const Vec3 centre = p.grid->centre[0];
+    const geometry::Vec3 centre = p.grid->centre[0];
     const double ground = sampleSphereTerrain(p, centre).ground;
     p.freshwaterLevel[0] = float(ground + 150.0);
     const auto sample = sampleSphereTerrain(p, centre);
@@ -1151,12 +1152,12 @@ void checkHyperpycnalThresholdAndHydroClosure() {
     dryWorld.oceanMask[sea] = 1.0f;
     dryWorld.surfaceWater = 100.0 * g.area[sea];
     updateMeanSphereRain(dryWorld);
-    const double availEvap = double(evaporativeDemand(dryWorld.temperature[sea] - 273.15f)) * g.area[sea];
+    const double availEvap = double(hydrology::evaporativeDemand(dryWorld.temperature[sea] - 273.15f)) * g.area[sea];
     double totalRunoff = 0.0;
     for (int i = 0; i < g.cells; ++i) {
         if (i == sea) continue;
         if (dryWorld.temperature[i] > 273.15f)
-            totalRunoff += double(runoffOf(dryWorld.precipitation[i], dryWorld.temperature[i] - 273.15f)) * g.area[i];
+            totalRunoff += double(hydrology::runoffOf(dryWorld.precipitation[i], dryWorld.temperature[i] - 273.15f)) * g.area[i];
     }
     expect(availEvap > 0.0 && totalRunoff <= availEvap * 1.001,
            "global land runoff from a single warm marine cell cannot exceed its open-water potential evaporation");
@@ -1287,8 +1288,8 @@ void checkW6ClimateCarbonOceanAndLavaPlumes() {
         // and above converge to the same warm equilibrium, no 16-bin staircase attractors).
         SpherePlanet pLo = p;
         SpherePlanet pHi = p;
-        pLo.time = PresentAge; pLo.state.co2Bar = 4.0e-4; pLo.surfaceKelvin = 283.0;
-        pHi.time = PresentAge; pHi.state.co2Bar = 4.0e-4; pHi.surfaceKelvin = 295.0;
+        pLo.time = astronomy::PresentAge; pLo.state.co2Bar = 4.0e-4; pLo.surfaceKelvin = 283.0;
+        pHi.time = astronomy::PresentAge; pHi.state.co2Bar = 4.0e-4; pHi.surfaceKelvin = 295.0;
         for (int s = 0; s < 6; ++s) {
             stepPlanetaryState(pLo, 0.5e6);
             stepPlanetaryState(pHi, 0.5e6);
@@ -1316,7 +1317,7 @@ void checkW6ClimateCarbonOceanAndLavaPlumes() {
         w.elevation.assign(n, -2000.0f);
         w.oceanWet.assign(n, 1);
         w.freshwaterLevel.assign(n, DryWaterLevel);
-        w.macroGrad.assign(n, Vec3{0.005, 0.0, 0.0});
+        w.macroGrad.assign(n, geometry::Vec3{0.005, 0.0, 0.0});
         for (size_t i = 0; i < n; ++i) {
             if (w.grid->centre[i].z > 0.0) {
                 w.elevation[i] = 800.0f;
@@ -1331,7 +1332,7 @@ void checkW6ClimateCarbonOceanAndLavaPlumes() {
         double runoff10 = 0.0;
         for (size_t i = 0; i < n; ++i)
             if (!w.oceanWet[i] && w.temperature[i] > 273.15f)
-                runoff10 += double(runoffOf(w.precipitation[i], w.temperature[i] - 273.15f)) * w.grid->area[i];
+                runoff10 += double(hydrology::runoffOf(w.precipitation[i], w.temperature[i] - 273.15f)) * w.grid->area[i];
         const double rate025 = weatherableCationsMol(w, 40.0, 8.1, 0.025e6) / 0.025e6;
         const double rate050 = weatherableCationsMol(w, 40.0, 8.1, 0.5e6) / 0.5e6;
         const double rate350 = weatherableCationsMol(w, 40.0, 8.1, 3.5e6) / 3.5e6;
@@ -1345,7 +1346,7 @@ void checkW6ClimateCarbonOceanAndLavaPlumes() {
         double runoff35 = 0.0;
         for (size_t i = 0; i < n; ++i)
             if (!w.oceanWet[i] && w.temperature[i] > 273.15f)
-                runoff35 += double(runoffOf(w.precipitation[i], w.temperature[i] - 273.15f)) * w.grid->area[i];
+                runoff35 += double(hydrology::runoffOf(w.precipitation[i], w.temperature[i] - 273.15f)) * w.grid->area[i];
         const double rate35C = weatherableCationsMol(w, 40.0, 8.1, 0.5e6) / 0.5e6;
         expect(runoff35 > runoff10 * 1.1 && rate35C > rate050 * 1.3,
                "warming 10 -> 35 C increases global runoff and continental silicate weathering",
@@ -1665,7 +1666,7 @@ void checkGlacialBuzzsawAndHillslopeDiffusion() {
         p.elevation = {-200.0f, 900.0f, 4100.0f};
         p.temperature = {288.0f, 281.0f, 265.0f}; // peak at -8 C (sub-freezing!)
         p.precipitation = {0.0f, 1.0f, 1.5f};
-        p.basement = {Basement::Oceanic, Basement::Orogen, Basement::Orogen};
+        p.basement = {petrology::Basement::Oceanic, petrology::Basement::Orogen, petrology::Basement::Orogen};
         p.felsic = {0.0, 25'000.0 * g->area[1], 40'000.0 * g->area[2]};
         p.basalt = {0.0, 5'000.0 * g->area[1], 5'000.0 * g->area[2]};
         p.sediment = {0.0, 0.0, 0.0};
@@ -1696,7 +1697,7 @@ void checkGlacialBuzzsawAndHillslopeDiffusion() {
         polar.elevation = {-200.0f, 100.0f, 220.0f};
         polar.temperature = {285.0f, 245.0f, 240.0f};
         polar.precipitation = {0.0f, 0.3f, 0.3f};
-        polar.basement = {Basement::Oceanic, Basement::Craton, Basement::Craton};
+        polar.basement = {petrology::Basement::Oceanic, petrology::Basement::Craton, petrology::Basement::Craton};
         polar.felsic = {0.0, 35'000.0 * g->area[1], 35'000.0 * g->area[2]};
         polar.basalt = {0.0, 5'000.0 * g->area[1], 5'000.0 * g->area[2]};
         polar.sediment = {0.0, 0.0, 0.0};
@@ -1886,8 +1887,8 @@ void checkWave2WeatheringAlbedoSaltAndCarbon() {
 
         const auto lidDry = lidConductance(dry);
         const auto lidWet = lidConductance(mantleWet);
-        const auto fDry = stepPlanetHeat(dry, PresentAge, 0.0, lidDry);
-        const auto fWet = stepPlanetHeat(mantleWet, PresentAge, 0.0, lidWet);
+        const auto fDry = stepPlanetHeat(dry, astronomy::PresentAge, 0.0, lidDry);
+        const auto fWet = stepPlanetHeat(mantleWet, astronomy::PresentAge, 0.0, lidWet);
         expect(fDry.absorbed == fWet.absorbed && fDry.outgoing == fWet.outgoing,
                "mantle-only water produces bit-identical radiative fluxes on a bone-dry world",
                fWet.absorbed - fDry.absorbed, fWet.outgoing - fDry.outgoing);

@@ -19,41 +19,41 @@ namespace {
 
 // Geographic wind components rotate around a pole even in a uniform physical wind.
 // Average the polar ring in ECEF before projecting back onto the query's tangent plane.
-Vec3 poleWind(const SpectralAir& air, size_t row) {
+geometry::Vec3 poleWind(const SpectralAir& air, size_t row) {
     const auto& b = air.basis;
     const bool hasLonTrig = b.cosLon.size() == size_t(b.nLon) && b.sinLon.size() == size_t(b.nLon);
-    Vec3 wind{};
+    geometry::Vec3 wind{};
     for (int i = 0; i < b.nLon; ++i) {
         const double lon = double(i) * (2.0 * std::numbers::pi / b.nLon);
-        const double x = hasLonTrig ? b.cosLon[size_t(i)] : exact::cos(lon);
-        const double y = hasLonTrig ? b.sinLon[size_t(i)] : exact::sin(lon);
-        const Vec3 east{-y, x, 0.0}, north{-b.mu[row] * x, -b.mu[row] * y, b.cosLat[row]};
+        const double x = hasLonTrig ? b.cosLon[size_t(i)] : core::exact::cos(lon);
+        const double y = hasLonTrig ? b.sinLon[size_t(i)] : core::exact::sin(lon);
+        const geometry::Vec3 east{-y, x, 0.0}, north{-b.mu[row] * x, -b.mu[row] * y, b.cosLat[row]};
         const size_t idx = row * size_t(b.nLon) + size_t(i);
         wind = wind + east * air.eastWind[idx] + north * air.northWind[idx];
     }
     return wind * (1.0 / b.nLon);
 }
 
-Vec3 sampleWind(const SpectralAir& air, WeatherRows rows, WeatherColumns columns, SurfaceFrame frame, Vec3 pole) {
+geometry::Vec3 sampleWind(const SpectralAir& air, WeatherRows rows, WeatherColumns columns, geometry::SurfaceFrame frame, geometry::Vec3 pole) {
     const double weight = rows.poleWeight;
     rows.poleWeight = 0.0;
     const double u = sampleWeatherGrid(air.basis, air.eastWind, rows, columns, 0.0);
     const double v = sampleWeatherGrid(air.basis, air.northWind, rows, columns, 0.0);
-    const Vec3 tangentPole = frame.first * dot(pole, frame.first) + frame.second * dot(pole, frame.second);
+    const geometry::Vec3 tangentPole = frame.first * dot(pole, frame.first) + frame.second * dot(pole, frame.second);
     return (frame.first * u + frame.second * v) * (1.0 - weight) + tangentPole * weight;
 }
 
 } // namespace
 
-Vec3 sampleSpectralAirWind(const SpectralAir& air, Vec3 unitDir, double altitude) {
-    const Vec3 u = normalized(unitDir);
+geometry::Vec3 sampleSpectralAirWind(const SpectralAir& air, geometry::Vec3 unitDir, double altitude) {
+    const geometry::Vec3 u = normalized(unitDir);
     const SpectralBasis& b = air.basis;
-    const auto rows = weatherRows(b, exact::asin(std::clamp(u.z, -1.0, 1.0)));
-    const auto columns = weatherColumns(b, exact::atan2(u.y, u.x));
-    const SurfaceFrame frame = geographicFrame(u);
+    const auto rows = weatherRows(b, core::exact::asin(std::clamp(u.z, -1.0, 1.0)));
+    const auto columns = weatherColumns(b, core::exact::atan2(u.y, u.x));
+    const geometry::SurfaceFrame frame = geometry::geographicFrame(u);
     const StormContribution storm = sampleStormSystems(air, u);
-    const Vec3 pole = rows.poleWeight > 0.0 ? poleWind(air, rows.north) : Vec3{};
-    const Vec3 wind = sampleWind(air, rows, columns, frame, pole) + frame.first * storm.dEast + frame.second * storm.dNorth;
+    const geometry::Vec3 pole = rows.poleWeight > 0.0 ? poleWind(air, rows.north) : geometry::Vec3{};
+    const geometry::Vec3 wind = sampleWind(air, rows, columns, frame, pole) + frame.first * storm.dEast + frame.second * storm.dNorth;
     const double ground = sampleWeatherGrid(b, air.orography, rows, columns);
     const double agl = std::max(0.0, altitude - ground);
     const double blScale = 0.34 + 0.66 * std::clamp(agl / 1500.0, 0.0, 1.0);
@@ -62,16 +62,16 @@ Vec3 sampleSpectralAirWind(const SpectralAir& air, Vec3 unitDir, double altitude
     return wind * windScale;
 }
 
-AirSample sampleAmbientSpectralAir(const SpectralAir& air, Vec3 unitDir, double altitude) {
-    const Vec3 u = normalized(unitDir);
+AirSample sampleAmbientSpectralAir(const SpectralAir& air, geometry::Vec3 unitDir, double altitude) {
+    const geometry::Vec3 u = normalized(unitDir);
     const SpectralBasis& b = air.basis;
-    const auto rows = weatherRows(b, exact::asin(std::clamp(u.z, -1.0, 1.0)));
-    const auto columns = weatherColumns(b, exact::atan2(u.y, u.x));
+    const auto rows = weatherRows(b, core::exact::asin(std::clamp(u.z, -1.0, 1.0)));
+    const auto columns = weatherColumns(b, core::exact::atan2(u.y, u.x));
     const auto sample = [&](const std::vector<double>& values) { return sampleWeatherGrid(b, values, rows, columns); };
-    const SurfaceFrame frame = geographicFrame(u);
+    const geometry::SurfaceFrame frame = geometry::geographicFrame(u);
     const StormContribution storm = sampleStormSystems(air, u);
-    const Vec3 pole = rows.poleWeight > 0.0 ? poleWind(air, rows.north) : Vec3{};
-    const Vec3 wind = sampleWind(air, rows, columns, frame, pole) + frame.first * storm.dEast + frame.second * storm.dNorth;
+    const geometry::Vec3 pole = rows.poleWeight > 0.0 ? poleWind(air, rows.north) : geometry::Vec3{};
+    const geometry::Vec3 wind = sampleWind(air, rows, columns, frame, pole) + frame.first * storm.dEast + frame.second * storm.dNorth;
     const double ground = sample(air.orography);
     const double dAlt = altitude - ground;
     const double agl = std::max(0.0, dAlt);
@@ -86,7 +86,7 @@ AirSample sampleAmbientSpectralAir(const SpectralAir& air, Vec3 unitDir, double 
                                                   93000.0 * pressureScale, 104800.0 * pressureScale));
     const double floorK = air.tropopauseKelvin > 0.0 ? air.tropopauseKelvin : 185.0;
     const AirThermalBasis basis = airThermalBasisAt(air.gas, surfT);
-    const double dryLapse0 = Gravity / basis.dryCpJkgK;
+    const double dryLapse0 = physics::Gravity / basis.dryCpJkgK;
     const double groundP0 = groundPressureFromDatum(surfP, surfT, air.gas.dryGasConstantJkgK,
                                                     dryLapse0, ground, floorK);
     const double surfVapor0 = diluteSurfaceVapourFromSlope(air.gas, basis.saturationLogTemperatureSlope, dryLapse0, moisture);
@@ -127,14 +127,14 @@ AirSample sampleAmbientSpectralAir(const SpectralAir& air, Vec3 unitDir, double 
     out.precipitation = sample(air.precipitation);
     out.snowShare = snowShare;
     out.cloudCover = cloudCover;
-    out.dust = sample(air.dust) * exact::exp(-std::max(0.0, altitude) / 3000.0);
+    out.dust = sample(air.dust) * core::exact::exp(-std::max(0.0, altitude) / 3000.0);
     out.snowpack = air.snowpack.empty() ? 0.0 : sample(air.snowpack);
     out.soilMoisture = air.soilMoisture.empty() ? 0.0 : sample(air.soilMoisture);
     out.surfaceWater = air.surfaceWater.empty() ? 0.0 : sample(air.surfaceWater);
     return out;
 }
 
-AirSample sampleSpectralAirAt(const SpectralAir& air, Vec3 unitDir, double altitude,
+AirSample sampleSpectralAirAt(const SpectralAir& air, geometry::Vec3 unitDir, double altitude,
                              std::span<const GeoEvent> sources, double calendarSeconds) {
     AirSample out = sampleAmbientSpectralAir(air, unitDir, altitude);
     const double ambientKelvin = out.temperature;
@@ -154,11 +154,11 @@ AirSample sampleSpectralAirAt(const SpectralAir& air, Vec3 unitDir, double altit
     return out;
 }
 
-AirSample sampleSpectralAir(const SpectralAir& air, Vec3 unitDir, double altitude) {
+AirSample sampleSpectralAir(const SpectralAir& air, geometry::Vec3 unitDir, double altitude) {
     return sampleSpectralAirAt(air, unitDir, altitude, air.volcanic.sources, air.timeSeconds);
 }
 
-std::vector<uint8_t> packGlobalWeatherMap(const SpectralAir& air, double temperatureScale, Workers* workers) {
+std::vector<uint8_t> packGlobalWeatherMap(const SpectralAir& air, double temperatureScale, core::Workers* workers) {
     const SpectralBasis& b = air.basis;
     const int W = GlobalWeatherWidth, H = GlobalWeatherLatRows;
     std::vector<uint8_t> out(size_t(W) * size_t(GlobalWeatherHeight) * 4u, 0u);
@@ -173,7 +173,7 @@ std::vector<uint8_t> packGlobalWeatherMap(const SpectralAir& air, double tempera
     std::array<LonEntry, GlobalWeatherWidth> lonTable{};
     for (int i = 0; i < W; ++i) {
         const double lon = -std::numbers::pi + ((double(i) + 0.5) / double(W)) * (2.0 * std::numbers::pi);
-        lonTable[size_t(i)] = {exact::cos(lon), exact::sin(lon), weatherColumns(b, lon)};
+        lonTable[size_t(i)] = {core::exact::cos(lon), core::exact::sin(lon), weatherColumns(b, lon)};
     }
     const std::array fields{&air.cloudCover, &air.precipitation, &air.pressure, &air.temperature, &air.moisture, &air.vorticity};
     const double presNormScale = StandardPressurePa / air.referencePressurePa;
@@ -181,11 +181,11 @@ std::vector<uint8_t> packGlobalWeatherMap(const SpectralAir& air, double tempera
     const auto evalRows = [&](int beginJ, int endJ) {
         for (int j = beginJ; j < endJ; ++j) {
             const double lat = 0.5 * std::numbers::pi - ((double(j) + 0.5) / double(H)) * std::numbers::pi;
-            const double sinL = exact::sin(lat), cosL = exact::cos(lat);
-            const double coriolisSign = exact::tanh(sinL / 0.18);
+            const double sinL = core::exact::sin(lat), cosL = core::exact::cos(lat);
+            const double coriolisSign = core::exact::tanh(sinL / 0.18);
             const auto rows = weatherRows(b, lat);
             std::array<double, fields.size()> poles{};
-            Vec3 windAtPole{};
+            geometry::Vec3 windAtPole{};
             if (rows.poleWeight > 0.0) {
                 for (size_t k = 0; k < fields.size(); ++k) poles[k] = weatherRowMean(b, *fields[k], rows.north);
                 windAtPole = poleWind(air, rows.north);
@@ -193,8 +193,8 @@ std::vector<uint8_t> packGlobalWeatherMap(const SpectralAir& air, double tempera
             for (int i = 0; i < W; ++i) {
                 const auto& le = lonTable[size_t(i)];
                 const double x = le.cosLon, y = le.sinLon;
-                const Vec3 uDir{cosL * x, cosL * y, sinL};
-                const SurfaceFrame frame{{-y, x, 0.0}, {-sinL * x, -sinL * y, cosL}};
+                const geometry::Vec3 uDir{cosL * x, cosL * y, sinL};
+                const geometry::SurfaceFrame frame{{-y, x, 0.0}, {-sinL * x, -sinL * y, cosL}};
                 const auto columns = le.columns;
                 const StormContribution st = sampleStormSystems(air, uDir);
                 const auto sample = [&](size_t k) { return sampleWeatherGrid(b, *fields[k], rows, columns, poles[k]); };
@@ -208,7 +208,7 @@ std::vector<uint8_t> packGlobalWeatherMap(const SpectralAir& air, double tempera
                 const double safeT = std::max(50.0, tempK);
                 const double localPa = std::max(1.0, rawP + st.dPressurePa * stormPresScale);
                 const AirThermalBasis basis = airThermalBasisAt(air.gas, safeT);
-                const double dryLapse = Gravity / basis.dryCpJkgK;
+                const double dryLapse = physics::Gravity / basis.dryCpJkgK;
                 const double mapMoist = std::max(0.0, sample(4));
                 const auto moist0 = airPointThermodynamicsAt(
                     air.gas, basis, localPa, safeT,
@@ -220,7 +220,7 @@ std::vector<uint8_t> packGlobalWeatherMap(const SpectralAir& air, double tempera
                     air.gas, basis, localPa, safeT,
                     diluteSurfaceVapourFromSlope(air.gas, basis.saturationLogTemperatureSlope, mapLapse, mapMoist));
                 const double rh = std::clamp(moist1.relativeHumidity + st.cloudWeight * 0.2, 0.0, 1.0);
-                const Vec3 wind = sampleWind(air, rows, columns, frame, windAtPole);
+                const geometry::Vec3 wind = sampleWind(air, rows, columns, frame, windAtPole);
                 const double uEast = dot(wind, frame.first) + st.dEast;
                 const double vNorth = dot(wind, frame.second) + st.dNorth;
                 const double cycVort = coriolisSign * sample(5) + st.vorticity;

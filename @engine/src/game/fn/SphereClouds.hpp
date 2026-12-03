@@ -18,7 +18,7 @@ CloudProjection projectSphereClouds(
     double centerX,
     double centerZ,
     double calendarSeconds,
-    sim::Workers* pool,
+    core::Workers* pool,
     std::span<const sim::GeoEvent> events);
 
 CloudProjection projectSphereClouds(
@@ -27,6 +27,6 @@ CloudProjection projectSphereClouds(
     double centerX,
     double centerZ,
     double calendarSeconds,
-    sim::Workers* pool = nullptr);
+    core::Workers* pool = nullptr);
 
 } // namespace derivean

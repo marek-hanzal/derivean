@@ -23,8 +23,8 @@ constexpr double PressureStepPa = 0.5e9;
 constexpr double InvPressureStepPa = 1.0 / PressureStepPa;
 constexpr double MinPressurePa = MineralWaterMinPressurePa;
 constexpr double CelsiusZeroK = 273.15;
-constexpr double WaterToBasaltVolumeRatio = BasaltDensity / LiquidEquivalentDensity;
-constexpr double PressurePerPathMetre = Gravity * MantleDensity * SlabDescent;
+constexpr double WaterToBasaltVolumeRatio = BasaltDensity / physics::LiquidEquivalentDensity;
+constexpr double PressurePerPathMetre = physics::Gravity * mantle::MantleDensity * SlabDescent;
 constexpr double GaussOffset = 0.5773502691896258;
 constexpr double AnhydrousEclogiteFraction = 0.0003; // 0.03 wt% (300 ppm) NAMs in eclogite (Hacker 2008 Table 1)
 
@@ -128,7 +128,7 @@ struct HostPath {
             if (fraction == 1.0) return step.thermalRetained;
             if (fraction == 0.5) return std::sqrt(step.thermalRetained);
         }
-        return approx::exp(fraction * step.thermalExponent);
+        return core::approx::exp(fraction * step.thermalExponent);
     }
 
     MineralWaterInterval at(double fraction) const {

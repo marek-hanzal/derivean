@@ -9,10 +9,10 @@ namespace derivean {
 Nature::Nature(NatureOptions options, const sim::SpherePlanet* checkpoint,
                const NatureProgressCallback& onProgress, const std::atomic<bool>* cancel) {
     const unsigned fastCount = options.threads ? options.threads : backgroundThreads();
-    crew.emplace(fastCount, sim::WorkerQos::Interactive, "derivean-fast");
+    crew.emplace(fastCount, core::WorkerQos::Interactive, "derivean-fast");
     if (options.threads != 1) {
         const unsigned bgCount = options.threads ? std::clamp(options.threads, 1u, 2u) : efficiencyThreads();
-        background.emplace(bgCount, sim::WorkerQos::Background, "derivean-bg");
+        background.emplace(bgCount, core::WorkerQos::Background, "derivean-bg");
     }
     const sim::EvolutionProgressCallback evoProgress = onProgress
         ? sim::EvolutionProgressCallback([&](const sim::EvolutionProgress& p) {

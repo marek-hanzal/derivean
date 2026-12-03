@@ -334,8 +334,8 @@ std::vector<uint8_t> serializeSpherePlanet(const SpherePlanet& p, uint32_t physi
     w.vecPod(p.oceanUpwelling);
     w.vecPod(p.seaIce);
 
-    const uint32_t crc = crc32Bytes(w.buf);
-    const std::vector<uint8_t> compressed = compressBlock(w.buf);
+    const uint32_t crc = core::crc32Bytes(w.buf);
+    const std::vector<uint8_t> compressed = core::compressBlock(w.buf);
 
     BinWriter file;
     file.buf.reserve(kHeaderSize + compressed.size());
@@ -376,7 +376,7 @@ std::optional<SphereCheckpointHeader> peekSphereCheckpoint(std::span<const uint8
 
 SphereCheckpointLoadResult loadSphereCheckpoint(
     std::span<const uint8_t> bytes,
-    Workers* /*workers*/,
+    core::Workers* /*workers*/,
     uint32_t expectedPhysicsModelVersion) {
     SphereCheckpointLoadResult out{};
     if (bytes.size() >= 8) {
@@ -405,9 +405,9 @@ SphereCheckpointLoadResult loadSphereCheckpoint(
         return out;
     }
 
-    const auto raw = decompressBlock(bytes.subspan(kHeaderSize, size_t(header->compressedBytes)),
+    const auto raw = core::decompressBlock(bytes.subspan(kHeaderSize, size_t(header->compressedBytes)),
                                      size_t(header->rawPayloadBytes));
-    if (!raw || crc32Bytes(*raw) != header->payloadCrc32) {
+    if (!raw || core::crc32Bytes(*raw) != header->payloadCrc32) {
         out.status = SphereCheckpointStatus::CorruptPayload;
         return out;
     }
@@ -447,7 +447,7 @@ SphereCheckpointLoadResult loadSphereCheckpoint(
         const SpectralBasis& mb = p.mantle.spectralBasis();
         auto samples = std::make_shared<std::vector<MantleInterpolation>>();
         samples->reserve(size_t(grid.cells));
-        for (Vec3 centre : grid.centre) samples->push_back(mantleInterpolation(mb, centre));
+        for (geometry::Vec3 centre : grid.centre) samples->push_back(mantleInterpolation(mb, centre));
         p.mantleCellSamples = std::move(samples);
 
         auto surfSamples = std::make_shared<std::vector<TriangleSample>>();
@@ -456,7 +456,7 @@ SphereCheckpointLoadResult loadSphereCheckpoint(
         for (int j = 0; j < mb.nLat; ++j) {
             const double cosLat = mb.cosLat[size_t(j)];
             for (int i = 0; i < mb.nLon; ++i) {
-                const Vec3 u{cosLat * mb.cosLon[size_t(i)], cosLat * mb.sinLon[size_t(i)], mb.mu[size_t(j)]};
+                const geometry::Vec3 u{cosLat * mb.cosLon[size_t(i)], cosLat * mb.sinLon[size_t(i)], mb.mu[size_t(j)]};
                 const TriangleSample sample = locateTriangle(grid, u, hint);
                 surfSamples->push_back(sample);
                 hint = sample.v[0];
@@ -554,7 +554,7 @@ SphereCheckpointLoadResult loadSphereCheckpoint(
                 r.pod(cut.fraction);
                 r.pod(cut.depthM);
                 if (!r.ok) return std::nullopt;
-                for (const Vec3& v : cut.rim) {
+                for (const geometry::Vec3& v : cut.rim) {
                     const double n2 = dot(v, v);
                     if (!std::isfinite(v.x) || !std::isfinite(v.y) || !std::isfinite(v.z) ||
                         !std::isfinite(n2) || std::abs(n2 - 1.0) > 1.0e-4)
@@ -734,7 +734,7 @@ SphereCheckpointLoadResult loadSphereCheckpoint(
 
 std::optional<SpherePlanet> deserializeSpherePlanet(
     std::span<const uint8_t> bytes,
-    Workers* workers,
+    core::Workers* workers,
     uint32_t expectedPhysicsModelVersion) {
     return loadSphereCheckpoint(bytes, workers, expectedPhysicsModelVersion).planet;
 }

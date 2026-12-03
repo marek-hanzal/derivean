@@ -28,6 +28,7 @@
 #include <numeric>
 #include <vector>
 
+using namespace derivean;
 using namespace derivean::sim;
 
 namespace {
@@ -59,17 +60,17 @@ SpherePlanet slopedDrainage() {
     world.geotherm.assign(grid.cells, 0.04f);
     world.digFloor.assign(grid.cells, 4000.0f);
     world.landformExchange.resize(grid.cells);
-    const Vec3 height{4200.0, 0.0, 900.0};
+    const geometry::Vec3 height{4200.0, 0.0, 900.0};
     for (int i = 0; i < grid.cells; ++i) {
-        const Vec3 u = grid.centre[i];
+        const geometry::Vec3 u = grid.centre[i];
         const double area = grid.area[i];
         world.elevation[i] = float(dot(u, height));
-        world.macroGrad[i] = (height - u * dot(u, height)) * (1.0 / PlanetRadius);
+        world.macroGrad[i] = (height - u * dot(u, height)) * (1.0 / geometry::PlanetRadius);
         world.felsic[i] = u.z > 0.0 ? area * 8000.0 : 0.0;
         world.basalt[i] = area * 9000.0;
         world.sediment[i] = area * 4.0;
         world.basaltSediment[i] = area * 3.0;
-        world.basement[i] = u.z > 0.0 ? Basement::Craton : Basement::Oceanic;
+        world.basement[i] = u.z > 0.0 ? petrology::Basement::Craton : petrology::Basement::Oceanic;
         if (world.elevation[i] < world.seaLevel) {
             world.oceanWet[i] = 1;
             world.oceanMask[i] = 1.0f;
@@ -101,7 +102,7 @@ std::array<double, 4> checkLayerVolumes(const SphereLandform& landform) {
     return totalMoved;
 }
 
-Vec3 directionAt(const std::vector<Vec3>& positions, const TriangleSample& sample) {
+geometry::Vec3 directionAt(const std::vector<geometry::Vec3>& positions, const TriangleSample& sample) {
     return normalized(positions[sample.v[0]] * sample.w[0] + positions[sample.v[1]] * sample.w[1] +
                       positions[sample.v[2]] * sample.w[2]);
 }
@@ -121,7 +122,7 @@ void checkTerrainSampling(const SpherePlanet& regional, const SpherePlanet& deta
     }
     require(best >= 0 && largest > 0.01, "actual river exchange creates measurable dry relief");
 
-    const Vec3 u = fine.centre[best];
+    const geometry::Vec3 u = fine.centre[best];
     const auto anchor = sphereDetailAnchorAt(fine, best);
     const auto coarse = locateTriangle(*regional.grid, u);
     const auto local = locateSphereDetailTriangle(fine, coarse);
@@ -138,8 +139,8 @@ void checkTerrainSampling(const SpherePlanet& regional, const SpherePlanet& deta
             std::abs((refined.ground - original.ground) - std::accumulate(layers.begin(), layers.end(), 0.0)) < ToleranceM,
             "the queried bed and constituent layers use the stored refinement");
     const double contact = std::midpoint(original.ground, refined.ground);
-    require((sphereSolidAt(regional, original, u, contact) == Material::Air) !=
-            (sphereSolidAt(detailed, refined, u, contact) == Material::Air), "solid material follows the refined surface");
+    require((sphereSolidAt(regional, original, u, contact) == material::Material::Air) !=
+            (sphereSolidAt(detailed, refined, u, contact) == material::Material::Air), "solid material follows the refined surface");
 
     const auto horizon = sampleSphereTerrain(detailed, u, nullptr, 0.5 * fine.meanSpacing);
     const auto midLod = sampleSphereTerrain(detailed, u, nullptr, 0.75 * fine.meanSpacing);
@@ -166,7 +167,7 @@ void checkTerrainSampling(const SpherePlanet& regional, const SpherePlanet& deta
     size_t matchIdx = 0;
     double bestDot = -2.0;
     for (size_t i = 0; i < detailedMesh.elevations.size(); ++i) {
-        const Vec3 p{detailedMesh.positions[i * 3 + 0], detailedMesh.positions[i * 3 + 1], detailedMesh.positions[i * 3 + 2]};
+        const geometry::Vec3 p{detailedMesh.positions[i * 3 + 0], detailedMesh.positions[i * 3 + 1], detailedMesh.positions[i * 3 + 2]};
         const double d = dot(p, u);
         if (d > bestDot) { bestDot = d; matchIdx = i; }
     }
@@ -177,7 +178,7 @@ void checkTerrainSampling(const SpherePlanet& regional, const SpherePlanet& deta
             "2x-subdivided globe mesh surfaces SphereLandform relief while unsubdivided preview avoids aliasing");
 }
 
-void checkShoreline(Workers& workers) {
+void checkShoreline(core::Workers& workers) {
     auto regional = slopedDrainage();
     const auto& grid = *regional.grid;
     const auto mixed = std::find_if(grid.triangles.begin(), grid.triangles.end(), [&](const IcoTriangle& face) {
@@ -198,7 +199,7 @@ void checkShoreline(Workers& workers) {
         return !regional.oceanWet[i] && detailed.landform->active[i];
     }), "accepted transfer creates fine relief in the dry part of a coastal column");
 
-    const auto checkPoint = [&](Vec3 u) {
+    const auto checkPoint = [&](geometry::Vec3 u) {
         const auto bed = sampleSphereTerrain(regional, u);
         const auto fineBed = sampleSphereTerrain(detailed, u);
         require(fineBed.ground == bed.ground && fineBed.cover == bed.cover &&
@@ -232,7 +233,7 @@ bool closeRel(double a, double b, double relTol = 1.0e-12) {
 
 // Acceptance #1: L7 Priority-Flood drainage continuity across deliberate local hollows
 // and endorheic L5 lakes, with 100% continental runoff conserved to valid outlets.
-void checkDrainageContinuity(Workers& single, Workers& parallel) {
+void checkDrainageContinuity(core::Workers& single, core::Workers& parallel) {
     auto world = slopedDrainage();
     const auto& grid = *world.grid;
     world.freshwaterLevel.assign(size_t(grid.cells), DryWaterLevel);
@@ -355,7 +356,7 @@ void checkDrainageContinuity(Workers& single, Workers& parallel) {
 
 // Acceptance #2: Immediate geological-step cadence (no 16 Myr lag) & exact coastal/aeolian
 // landformExchange conservation (< 1e-12).
-void checkCoastalAndAeolianExchange(Workers& workers) {
+void checkCoastalAndAeolianExchange(core::Workers& workers) {
     // 2a. Verify advanceSphereLandform runs on a 2 Myr geological step (no 16 Myr lag).
     {
         auto fast = slopedDrainage();
@@ -493,7 +494,7 @@ void checkCoastalAndAeolianExchange(Workers& workers) {
 
 // Acceptance #3: Multi-tributary incision within one L5 cell without artificial raised
 // bank shoulders, plus relaxed gorge incision (> 24% margin) and local non-flattening reconciliation.
-void checkMultiTributaryAndGorgeIncision(Workers& workers) {
+void checkMultiTributaryAndGorgeIncision(core::Workers& workers) {
     // 3a. ChannelProfile has zero positive raised shoulders outside the incised trough.
     constexpr double Frac = 0.18;
     constexpr int GridN = 64;
@@ -552,8 +553,8 @@ void checkMultiTributaryAndGorgeIncision(Workers& workers) {
             ++cutsPerOwner[size_t(owner)];
             for (int side = 0; side < 2; ++side) {
                 geometry += reach.depthM[1] * channelCutShare(reach.fraction[size_t(side)]) *
-                            PlanetRadius * PlanetRadius *
-                            sphericalExcess(reach.rim[0], reach.rim[1], reach.rim[size_t(2 + side)]);
+                            geometry::PlanetRadius * geometry::PlanetRadius *
+                            geometry::sphericalExcess(reach.rim[0], reach.rim[1], reach.rim[size_t(2 + side)]);
             }
         }
         const int maxPerOwner = *std::max_element(cutsPerOwner.begin(), cutsPerOwner.end());
@@ -574,7 +575,7 @@ void checkMultiTributaryAndGorgeIncision(Workers& workers) {
             for (int side = 0; side < 2; ++side) {
                 const double cWeight = std::midpoint(reach.fraction[size_t(side)], 1.0);
                 const double endWeight = 0.5 * (1.0 - cWeight);
-                const Vec3 interfluve = normalized(reach.rim[0] * endWeight + reach.rim[1] * endWeight +
+                const geometry::Vec3 interfluve = normalized(reach.rim[0] * endWeight + reach.rim[1] * endWeight +
                                                    reach.rim[size_t(2 + side)] * cWeight);
                 const auto bareCol = sampleSphereTerrain(world, interfluve);
                 const auto cutCol = sampleSphereTerrain(withChannels, interfluve);
@@ -596,7 +597,7 @@ void checkMultiTributaryAndGorgeIncision(Workers& workers) {
         gorge.oceanWet.assign(size_t(grid.cells), 0);
         gorge.oceanMask.assign(size_t(grid.cells), 1.0f);
         for (int i = 0; i < grid.cells; ++i) {
-            const Vec3 u = grid.centre[size_t(i)];
+            const geometry::Vec3 u = grid.centre[size_t(i)];
             gorge.elevation[size_t(i)] = float(2500.0 * u.x + 2200.0 * std::abs(u.z));
             gorge.felsic[size_t(i)] = 8000.0 * grid.area[size_t(i)];
             gorge.sediment[size_t(i)] = 0.0;
@@ -712,7 +713,7 @@ void checkSubsurfaceLithologyAndMohoAlignment() {
     world.oceanMask.assign(n, 1.0f);
     world.marinePoolLevel.assign(n, DryWaterLevel);
     world.freshwaterLevel.assign(n, DryWaterLevel);
-    world.basement.assign(n, Basement::Craton);
+    world.basement.assign(n, petrology::Basement::Craton);
     world.alteredCrust.resize(n);
 
     // 100 m sediment column over thick continental crust (35 km felsic + 25 km compressed mafic lower crust).
@@ -725,20 +726,20 @@ void checkSubsurfaceLithologyAndMohoAlignment() {
         world.alteredCrust[i].buriedWater = 0.01 * world.basalt[i] * BasaltDensity / 1000.0;
     }
 
-    const Vec3 u0 = grid.centre[0];
+    const geometry::Vec3 u0 = grid.centre[0];
     const auto dryCol = sampleSphereTerrain(world, u0);
-    const Material drySurf = sphereSolidAt(world, dryCol, u0, dryCol.ground - 1.0);
-    const Material dryDeep = sphereSolidAt(world, dryCol, u0, dryCol.ground - 50.0);
-    const float dryDeepDensity = definitionOf(dryDeep).density;
+    const material::Material drySurf = sphereSolidAt(world, dryCol, u0, dryCol.ground - 1.0);
+    const material::Material dryDeep = sphereSolidAt(world, dryCol, u0, dryCol.ground - 50.0);
+    const float dryDeepDensity = material::definitionOf(dryDeep).density;
 
     // Now flood the exact same unchanged rock/sediment column by raising sea level above ground.
     SpherePlanet flooded = world;
     flooded.seaLevel = 500.0;
     std::fill(flooded.oceanWet.begin(), flooded.oceanWet.end(), uint8_t{1});
     const auto wetCol = sampleSphereTerrain(flooded, u0);
-    const Material wetSurf = sphereSolidAt(flooded, wetCol, u0, wetCol.ground - 1.0);
-    const Material wetDeep = sphereSolidAt(flooded, wetCol, u0, wetCol.ground - 50.0);
-    const float wetDeepDensity = definitionOf(wetDeep).density;
+    const material::Material wetSurf = sphereSolidAt(flooded, wetCol, u0, wetCol.ground - 1.0);
+    const material::Material wetDeep = sphereSolidAt(flooded, wetCol, u0, wetCol.ground - 50.0);
+    const float wetDeepDensity = material::definitionOf(wetDeep).density;
     require(sphereMarineSurface(dryCol) == DryWaterLevel && sphereMarineSurface(wetCol) != DryWaterLevel
                 && drySurf == wetSurf && dryDeep == wetDeep && dryDeepDensity == wetDeepDensity,
             "flooding an unchanged 100 m sediment column leaves surface and 50 m subsurface material/density identical");
@@ -753,9 +754,9 @@ void checkSubsurfaceLithologyAndMohoAlignment() {
     require(std::abs(sampledBasaltBase - load.basaltBaseM) < 1.0e-6
                 && std::abs(sampledCrustBase - load.crustM) < 1.0e-6,
             "SphereTerrain sampled compressed mafic crust base and Moho match SphereColumnLoad to 0 m");
-    const Material aboveMoho = sphereSolidAt(world, dryCol, u0, dryCol.ground - (load.crustM - 5.0));
-    const Material belowMoho = sphereSolidAt(world, dryCol, u0, dryCol.ground - (load.crustM + 5.0));
-    require(aboveMoho == Material::Basalt && belowMoho == Material::Peridotite,
+    const material::Material aboveMoho = sphereSolidAt(world, dryCol, u0, dryCol.ground - (load.crustM - 5.0));
+    const material::Material belowMoho = sphereSolidAt(world, dryCol, u0, dryCol.ground - (load.crustM + 5.0));
+    require(aboveMoho == material::Material::Basalt && belowMoho == material::Material::Peridotite,
             "sphereSolidAt transitions from mafic lower crust to mantle Peridotite exactly at SphereColumnLoad Moho");
 }
 
@@ -768,7 +769,7 @@ void testSphereLandform() {
 
     auto one = regional;
     auto many = regional;
-    Workers single(1), parallel(4);
+    core::Workers single(1), parallel(4);
     advanceSphereLandform(one, &single, regional.time);
     advanceSphereLandform(many, &parallel, regional.time);
     require(one.landform && many.landform, "accepted exchange commits a fine state");

@@ -60,10 +60,10 @@ VolcanicFlowRegion& regionFor(VolcanicFlowState& state, const PlannedFlow& flow)
         region.site = flow.event.cell;
         region.anchor = anchorAt(flow.event.unitDir);
         region.silicic = flow.event.silicic;
-        constexpr double overlapChord = 2.0 * VolcanicFlowCellM * (VolcanicFlowHalfCells + 1) * 1.42 / PlanetRadius;
+        constexpr double overlapChord = 2.0 * VolcanicFlowCellM * (VolcanicFlowHalfCells + 1) * 1.42 / geometry::PlanetRadius;
         for (const auto& [otherSite, other] : state.regions) {
             if (otherSite == region.site) continue;
-            const Vec3 separation = region.anchor.up - other.anchor.up;
+            const geometry::Vec3 separation = region.anchor.up - other.anchor.up;
             if (dot(separation, separation) >= overlapChord * overlapChord) continue;
             state.overlappingSites.insert(region.site);
             state.overlappingSites.insert(otherSite);
@@ -98,11 +98,11 @@ void layProximal(VolcanicDepositRegion& deposits, double volume, double totalVol
         cache.cachedTotal = totalVolume;
         cache.cells.clear();
         cache.weightSum = 0.0;
-        const Fall fall = coneFall({}, totalVolume);
-        const FallLaw law = fallLaw(fall);
+        const petrology::Fall fall = petrology::coneFall({}, totalVolume);
+        const petrology::FallLaw law = petrology::fallLaw(fall);
         const int radius = std::min(28, std::max(1, int(std::ceil(5.0 * fall.length / VolcanicFlowCellM))));
         for (int z = -radius; z <= radius; ++z) for (int x = -radius; x <= radius; ++x) {
-            const double weight = fallThickness(fall, law, {x * VolcanicFlowCellM, z * VolcanicFlowCellM});
+            const double weight = petrology::fallThickness(fall, law, {x * VolcanicFlowCellM, z * VolcanicFlowCellM});
             if (weight <= 0.0) continue;
             cache.cells.emplace_back(volcanicFlowCell(x, z), weight);
             cache.weightSum += weight;
@@ -113,7 +113,7 @@ void layProximal(VolcanicDepositRegion& deposits, double volume, double totalVol
     for (const auto& [cell, weight] : cache.cells) {
         auto& deposit = editVolcanicDepositCell(deposits, cell);
         deposit.pyroclastM += float(thickness * weight);
-        deposit.pyroclastMaterial = Material::LapilliTuff;
+        deposit.pyroclastMaterial = material::Material::LapilliTuff;
         deposit.surfaceMaterial = deposit.pyroclastMaterial;
         deposit.lastLayerSeconds = edits.timeSeconds;
         edits.touch(cell);
@@ -314,7 +314,7 @@ VolcanicFlowUpdate advanceVolcanicFlows(VolcanicFlowState& state, SpherePlanet& 
                 region.weather = {ambient.temperature, length(ambient.wind), ambient.precipitation * (1.0 - ambient.snowShare), air->timeSeconds};
             }
             const auto ground = [&](uint32_t cell) {
-                const Vec3 dir = volcanicFlowDirection(region.anchor, cell);
+                const geometry::Vec3 dir = volcanicFlowDirection(region.anchor, cell);
                 const auto terrain = sampleSphereTerrain(planet, dir);
                 const auto& d = terrain.volcanicDeposit;
                 const double base = terrain.ground - d.lavaM - d.pyroclastM + d.iceMeltM;
@@ -322,7 +322,7 @@ VolcanicFlowUpdate advanceVolcanicFlows(VolcanicFlowState& state, SpherePlanet& 
                     terrain.freshwaterLevel, terrain.riverLevel});
                 const auto substrate = d.lavaM + d.pyroclastM > 0.0 ? terrain.preVolcanicSurface : terrain.surface;
                 const double cover = d.lavaM + d.pyroclastM > 0.0 ? terrain.preVolcanicCoverM : terrain.cover;
-                const double ice = substrate == Material::Snow || substrate == Material::Ice ? cover + d.iceMeltM : 0.0;
+                const double ice = substrate == material::Material::Snow || substrate == material::Material::Ice ? cover + d.iceMeltM : 0.0;
                 return VolcanicFlowGround{base, water, terrain.temperatureK, ice, substrate};
             };
             VolcanicExternalHeight otherHeight;

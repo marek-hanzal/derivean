@@ -2,7 +2,7 @@
 
 #include "material/type/MaterialDefinition.hpp"
 
-namespace derivean::sim::definition {
+namespace derivean::material::definition {
 
 inline constexpr MaterialDefinition Tuff{
     .name = "Tuff",
@@ -33,4 +33,4 @@ inline constexpr MaterialDefinition Tuff{
     .massFriction = 28.0f,
 };
 
-} // namespace derivean::sim::definition
+} // namespace derivean::material::definition

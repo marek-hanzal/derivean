@@ -22,8 +22,8 @@ namespace derivean::sim {
 struct SphereWorld {
     SpherePlanet planet;
     SpectralAir air;
-    Instant instant;
-    Sky sky;
+    astronomy::Instant instant;
+    astronomy::Sky sky;
     std::vector<GeoSite> geoSites;
     std::vector<GeoEvent> activeEvents;
     std::vector<ImpactEvent> activeImpacts;
@@ -34,7 +34,7 @@ struct SphereWorld {
 
 // Complete physical answer at any 3D point in planet-centred Earth-fixed space (ECEF, metres).
 struct SphereSample {
-    Vec3 unitDir;            // unit radial direction on S²
+    geometry::Vec3 unitDir;            // unit radial direction on S²
     double altitude{};       // m above PlanetRadius
     double latitude{};       // rad [-π/2, π/2]
     double longitude{};      // rad [-π, π]
@@ -45,15 +45,15 @@ struct SphereSample {
     double seaLevel{};       // m above PlanetRadius
     double freshwaterLevel{DryWaterLevel}; // m above PlanetRadius (> groundHeight in lakes; DREV-014)
     double riverLevel{DryWaterLevel};      // m above PlanetRadius (> groundHeight in running channels)
-    Vec3 riverVelocity{};                  // m/s tangent channel velocity in ECEF
+    geometry::Vec3 riverVelocity{};                  // m/s tangent channel velocity in ECEF
     double riverDischarge{}; // m³/yr persisted fluvial discharge (DREV-014)
     double waterDepth{};     // m (> 0 under ocean or freshwater)
     double geotherm{};       // K/m
     double digFloor{};       // m below groundHeight (physical brittle-ductile limit)
-    Material surface{Material::Bedrock};
-    Material material{Material::Air};
-    Basement basement{Basement::Oceanic};
-    Vec3 plateVelocity;      // m/yr emergent viscoplastic plate motion (ECEF)
+    material::Material surface{material::Material::Bedrock};
+    material::Material material{material::Material::Air};
+    petrology::Basement basement{petrology::Basement::Oceanic};
+    geometry::Vec3 plateVelocity;      // m/yr emergent viscoplastic plate motion (ECEF)
     double divergence{};     // 1/yr (>0 ridge/rift, <0 subduction/orogeny)
     double mantleTemp{};     // K mantle thermal anomaly beneath this column
     double magmaShare{};     // 0..1 surface molten fraction (1.0 in Hadean magma ocean)
@@ -62,7 +62,7 @@ struct SphereSample {
     double dayHours{24.0};   // h current planetary rotation period
 
     // Atmosphere, Weather & Chemistry (directly in ECEF ℝ³)
-    Vec3 wind;               // m/s tangent vector in ECEF
+    geometry::Vec3 wind;               // m/s tangent vector in ECEF
     double temperature{};    // K
     double pressure{};       // Pa (local station pressure at altitude)
     double seaLevelPressure{101325.0}; // Pa (MSL synoptic pressure, DREV-020)
@@ -76,7 +76,7 @@ struct SphereSample {
     double soilMoisture{};   // kg/m² authoritative soil moisture (DREV-014)
     double surfaceWater{};   // kg/m² authoritative land surface water (DREV-014)
     double salinity{};       // kg/m³
-    Vec3 oceanCurrent;       // m/s surface ocean current in ECEF (zero on dry land)
+    geometry::Vec3 oceanCurrent;       // m/s surface ocean current in ECEF (zero on dry land)
     double seaSurfaceTemp{}; // K coupled sea surface temperature
     double oceanUpwelling{}; // m/s Ekman upwelling velocity
     double seaIce{};         // 0..1 polar sea-ice concentration (zero on dry land or warm ocean)
@@ -86,9 +86,9 @@ struct SphereSample {
     ImpactSummary impacts;     // preserved planetary impact craters & active bolides relative to this site
 
     // Space & Gravity
-    Vec3 gravity;            // m/s² radial toward centre
-    Vec3 sunDir;             // unit vector toward Sun (ECEF)
-    Vec3 moonDir;            // unit vector toward Moon (ECEF)
+    geometry::Vec3 gravity;            // m/s² radial toward centre
+    geometry::Vec3 sunDir;             // unit vector toward Sun (ECEF)
+    geometry::Vec3 moonDir;            // unit vector toward Moon (ECEF)
     double solarIrradiance{};// W/m²
 };
 
@@ -105,7 +105,7 @@ struct GlobeMeshData {
     std::vector<float> oceanFlow;    // 4 * N floats: [currentEast m/s, currentNorth m/s, seaIce 0..1, upwelling m/day]
     std::vector<float> colors;       // 3 * N sRGB floats from the sampled material
     std::vector<uint32_t> indices;   // 3 * T triangle indices
-    double radius{PlanetRadius};
+    double radius{geometry::PlanetRadius};
     double seaLevel{};
     double surfaceKelvin{};
 };

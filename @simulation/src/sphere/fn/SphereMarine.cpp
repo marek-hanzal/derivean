@@ -152,7 +152,7 @@ bool settleMarineDrawdownFast(SpherePlanet& planet, bool publishGeometry) {
 }
 
 void settleSphereStandingWater(SpherePlanet& planet, bool calculateTides, bool publishGeometry,
-                               Workers* workers) {
+                               core::Workers* workers) {
     const IcoGrid& grid = *planet.grid;
     const auto n = size_t(grid.cells);
     planet.oceanWet.assign(n, 0);
@@ -278,14 +278,14 @@ void settleSphereStandingWater(SpherePlanet& planet, bool calculateTides, bool p
 void publishSphereMarineGeometry(SpherePlanet& planet, bool calculateTides) {
     const IcoGrid& grid = *planet.grid;
     planet.oceanMask.assign(size_t(grid.cells), 0.0f);
-    WetTideMoments moments{};
-    if (planet.seaLevel != DryWaterLevel) moments.radius = PlanetRadius + planet.seaLevel;
+    astronomy::WetTideMoments moments{};
+    if (planet.seaLevel != DryWaterLevel) moments.radius = geometry::PlanetRadius + planet.seaLevel;
     for (int32_t cell = 0; cell < grid.cells; ++cell) {
         if (planet.oceanWet[cell]) {
             planet.oceanMask[cell] = 1.0f;
             if (!calculateTides) continue;
             const double area = grid.area[cell];
-            const Vec3 u = grid.centre[cell];
+            const geometry::Vec3 u = grid.centre[cell];
             const double axes[]{u.x, u.y, u.z};
             moments.wetArea += area;
             for (int p = 0; p < 3; ++p) {

@@ -55,7 +55,7 @@
 #include <array>
 #include <cstddef>
 
-namespace derivean::sim {
+namespace derivean::material {
 
 // The order is the stored voxel id. Append new materials; never reorder existing ones.
 #define DERIVEAN_MATERIALS(X) \
@@ -102,4 +102,4 @@ inline constexpr const MaterialDefinition& definitionOf(Material material) {
     return *MaterialDefinitions[size_t(voxelLithology(material))];
 }
 
-} // namespace derivean::sim
+} // namespace derivean::material

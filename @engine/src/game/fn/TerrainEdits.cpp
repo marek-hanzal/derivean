@@ -55,7 +55,7 @@ bool belowDigFloor(const Game& game, Cell point) {
     const double lx = (point.x + 0.5) * double(VoxelSize);
     const double ly = (point.y + 0.5) * double(VoxelSize);
     const double lz = (point.z + 0.5) * double(VoxelSize);
-    const sim::Vec3 u = sim::normalized(game.anchor.up * game.anchor.radius + game.anchor.east * lx + game.anchor.south * lz);
+    const geometry::Vec3 u = geometry::normalized(game.anchor.up * game.anchor.radius + game.anchor.east * lx + game.anchor.south * lz);
     const sim::SphereTerrainColumn col = sim::sampleSphereTerrain(game.nature.sphere.planet, u);
     return (col.ground - ly) >= col.digFloor;
 }
@@ -65,7 +65,7 @@ void dig(Game& game, Frame& frame, Cell center, int radius, BrushShape shape) {
     const double cx = (center.x + 0.5) * double(VoxelSize);
     const double cy = (center.y + 0.5) * double(VoxelSize);
     const double cz = (center.z + 0.5) * double(VoxelSize);
-    const sim::Vec3 cu = sim::normalized(game.anchor.up * game.anchor.radius + game.anchor.east * cx + game.anchor.south * cz);
+    const geometry::Vec3 cu = geometry::normalized(game.anchor.up * game.anchor.radius + game.anchor.east * cx + game.anchor.south * cz);
     const sim::SphereTerrainColumn ccol = sim::sampleSphereTerrain(game.nature.sphere.planet, cu);
     const double margin = double(radius) * double(VoxelSize) + 16.0;
     const bool nearFloor = (ccol.ground - cy) + margin >= ccol.digFloor;

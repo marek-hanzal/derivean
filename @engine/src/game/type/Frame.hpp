@@ -61,7 +61,7 @@ struct LocalWeather {
 
 // Spherical pose & physical telemetry of the active local ENU tangent frame.
 struct SphereFrame {
-    double radius{sim::PlanetRadius};
+    double radius{geometry::PlanetRadius};
     double seaLevel{};
     Position ecefEye{};       // m from planet centre in ECEF
     double latitude{};        // rad
@@ -199,7 +199,7 @@ struct MaterialImpact {
 
 struct CloudProjection {
     static constexpr int AshGroundResolution = 4;
-    sim::CloudField field;
+    weather::CloudField field;
     std::array<double, 2> origin{};
     double time{};
     std::vector<float> snowpack;
@@ -339,13 +339,13 @@ struct Frame {
     double generationMs{};
     double streamingMs{};
 
-    sim::Calendar calendar;
+    chronology::Calendar calendar;
     double dayOfYear{}, hour{};
     bool timeJumped{};                  // true only on explicit discrete calendar jumps (> 60 s), never continuous timelapse (DREV-021)
-    double calendarEpoch{sim::J2000};   // Julian Date (TT) of instant.epoch (2451545.0 = 2000-01-01 12:00 TT)
+    double calendarEpoch{astronomy::J2000};   // Julian Date (TT) of instant.epoch (2451545.0 = 2000-01-01 12:00 TT)
     double utcHour{};                   // [0, 24) true mean solar UTC at 0° Prime Meridian
     double equationOfTime{};            // s, apparent − mean solar time (−14.2 min Feb .. +16.4 min Nov)
-    double solarDay{sim::JulianDay};    // s, length of one mean solar day at this planet age (86400 s today)
+    double solarDay{astronomy::JulianDay};    // s, length of one mean solar day at this planet age (86400 s today)
     Position sun{};    // unit vector towards S2 Sun in local ENU frame
     Position moon{};   // unit vector towards S2 Moon in local ENU frame
     LocalWeather weather;

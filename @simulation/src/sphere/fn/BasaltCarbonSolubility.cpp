@@ -42,7 +42,7 @@ double compressibilityExcess(double density) {
     const double r4 = r2 * r2;
     const double x = Gamma * r2;
     return B * density + C * r2 + D * r4 + E * r4 * density +
-        F * r2 * (Beta + x) * exact::exp(-x);
+        F * r2 * (Beta + x) * core::exact::exp(-x);
 }
 
 double logFugacityCoefficient(double pressurePa) {
@@ -62,8 +62,8 @@ double logFugacityCoefficient(double pressurePa) {
     const double zExcess = compressibilityExcess(r);
     // ln(f/P) = Z−1−ln Z + integral of (Z−1) d ln r.
     const double integral = B * r + 0.5 * C * r2 + 0.25 * D * r4 + 0.2 * E * r4 * r +
-        F / (2.0 * Gamma) * (-(Beta + 1.0) * exact::expm1(-x) - x * exact::exp(-x));
-    return zExcess - exact::log1p(zExcess) + integral;
+        F / (2.0 * Gamma) * (-(Beta + 1.0) * core::exact::expm1(-x) - x * core::exact::exp(-x));
+    return zExcess - core::exact::log1p(zExcess) + integral;
 }
 
 constexpr int DixonIntervals = 1000;
@@ -77,7 +77,7 @@ const auto& dixonCapacity() {
             const double pressure = i * ReferencePa;
             const double poynting = ReactionVolumeM3PerMol * (pressure - ReferencePa) / (GasConstant * ReferenceKelvin);
             result[i] = (ReferenceCO2MassFraction / CarbonDioxideMolarKg) * i *
-                exact::exp(logFugacityCoefficient(pressure) - referencePhi - poynting);
+                core::exact::exp(logFugacityCoefficient(pressure) - referencePhi - poynting);
         }
         return result;
     }();

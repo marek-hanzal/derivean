@@ -6,7 +6,7 @@
 #include <cstdint>
 #include <vector>
 
-namespace derivean::sim {
+namespace derivean::weather {
 
 // World-anchored cloud description for a renderer. Channel entry (x, z) of every band belongs to
 // the column centred at ((x + ½), (z + ½)) · cell in world metres, and the whole field repeats
@@ -42,4 +42,4 @@ struct CloudField {
     double seaLevel{};               // m against the datum
 };
 
-} // namespace derivean::sim
+} // namespace derivean::weather

@@ -77,7 +77,7 @@ SurfaceCover mergeSurfaceCover(SurfaceCover prev, Material addMat, int addSteps,
         out.thermal = addThermal;
         out.secondary = addSec > 0 ? addSecondary : Material::Air;
         out.secondarySteps = uint8_t(addSec);
-        out.moisture = (addThermal > 0 || sim::voxelIsMolten(addMat)) ? 0 : addMoisture;
+        out.moisture = (addThermal > 0 || material::voxelIsMolten(addMat)) ? 0 : addMoisture;
         return normalizeCover(out);
     }
 
@@ -107,8 +107,8 @@ SurfaceCover mergeSurfaceCover(SurfaceCover prev, Material addMat, int addSteps,
     const int totalSteps = std::min(255, rawTotal);
     const int secW = count > 1 ? comps[1].second : 0;
 
-    const bool anyMolten = sim::voxelIsMolten(prev.material) || sim::voxelIsMolten(prev.secondary)
-                        || sim::voxelIsMolten(addMat) || sim::voxelIsMolten(addSecondary);
+    const bool anyMolten = material::voxelIsMolten(prev.material) || material::voxelIsMolten(prev.secondary)
+                        || material::voxelIsMolten(addMat) || material::voxelIsMolten(addSecondary);
     const bool hot = (prev.thermal > 0) || (addThermal > 0) || anyMolten;
     const uint8_t thermal = hot ? uint8_t(std::max(prev.thermal, addThermal)) : 0;
     const int moistNum = int(prev.moisture) * int(prev.steps) + int(addMoisture) * addSteps;

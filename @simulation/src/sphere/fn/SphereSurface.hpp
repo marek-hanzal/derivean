@@ -7,11 +7,11 @@
 
 #include <span>
 
+namespace derivean::core { class Workers; }
+
 namespace derivean::sim {
 
-class Workers;
-
-void updateSphereElevation(SpherePlanet& planet, Workers* workers = nullptr);
+void updateSphereElevation(SpherePlanet& planet, core::Workers* workers = nullptr);
 // Lachenbruch & Morgan (1990) Eq. 12 dry asthenospheric freeboard datum (m).
 double sphereReferenceDatumM();
 // Effective elastic thickness Te (Burov & Diament 1995; Watts 2001) and flexural rigidity D(Te).
@@ -21,10 +21,10 @@ double lithosphericFlexuralRigidity(double elasticThicknessM);
 // If provided, exchanges accumulate into one entry per cell across positive steps.
 void erodeSphereSurface(SpherePlanet& planet, double dtYears, std::span<SphereRiverExchange> exchange = {},
                         SphereRiverFunding* riverFunding = nullptr);
-void updateSphereAtmosphericDatum(SpherePlanet& planet, Workers* workers = nullptr);
+void updateSphereAtmosphericDatum(SpherePlanet& planet, core::Workers* workers = nullptr);
 // Geological runoff forcing from the long-term wind, terrain and marine fetch.
-void updateMeanSphereRain(SpherePlanet& planet, Workers* workers = nullptr);
-void finalizeSphereClimate(SpherePlanet& planet, const SpectralAir* air = nullptr, Workers* workers = nullptr);
+void updateMeanSphereRain(SpherePlanet& planet, core::Workers* workers = nullptr);
+void finalizeSphereClimate(SpherePlanet& planet, const SpectralAir* air = nullptr, core::Workers* workers = nullptr);
 struct SurfaceCut {
     double felsic{}; // m³ of source rock, used for transported sediment
     double basalt{};

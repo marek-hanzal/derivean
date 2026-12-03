@@ -18,8 +18,8 @@ double waterSurfacePressureAnomaly(double reducedPressurePa, double referencePre
 
 // Volume-conserving Moon+Sun tide, static inverse barometer, and spring-neap factor.
 TideEstimate computeTideEstimate(
-    const Sky& sky,
-    Vec3 ecefObserver,
+    const astronomy::Sky& sky,
+    geometry::Vec3 ecefObserver,
     double seaScale = 1.0,
     double pressureAnomalyPa = 0.0,
     double eqTideMean = 0.0);
@@ -32,8 +32,8 @@ WaterOptics computeWaterOptics(const WaterChemistry& chemistry, double windSpeed
 // (2 distant-storm ocean swell bands + 4 fetch-limited JONSWAP wind-sea bands) on the positive group
 // velocity branch of finite-depth dispersion with current.
 WaveField computeWaveField(
-    const Sky& sky,
-    Vec3 ecefObserver,
+    const astronomy::Sky& sky,
+    geometry::Vec3 ecefObserver,
     double seaLevel,
     double windX,
     double windZ,
@@ -52,7 +52,7 @@ void rebaseWaveField(WaveField& next, const WaveField& previous,
 
 // Constructs a radial dispersive wave impulse from event energy (Joules) and kind, ready to inject
 // into oceans or inland lakes from splashes, landslides, earthquakes, or volcanic eruptions.
-WaveImpulse makeWaveImpulse(Vec3 origin, double startTime, double energyJoules, WaveImpulseKind kind);
+WaveImpulse makeWaveImpulse(geometry::Vec3 origin, double startTime, double energyJoules, WaveImpulseKind kind);
 
 // Retires radial impulses whose wavefront has decayed below 2 mm amplitude everywhere.
 void pruneWaveImpulses(std::vector<WaveImpulse>& impulses, double waveTime);

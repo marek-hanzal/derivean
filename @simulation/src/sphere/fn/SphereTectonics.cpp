@@ -36,7 +36,7 @@ double slabVolumeAt(const SpherePlanet& planet, std::size_t cell) {
 void projectTectonicFeedbackToMantle(const SpherePlanet& planet, double boundaryM,
                                     std::vector<double>& conductance, std::vector<double>& slabCooling,
                                     std::vector<double>* plateVelEast, std::vector<double>* plateVelNorth,
-                                    std::vector<double>* crustalHeatFlux, Workers* workers) {
+                                    std::vector<double>* crustalHeatFlux, core::Workers* workers) {
     if (!planet.mantleSurfaceSamples || !planet.mantle.basis || !planet.grid) return;
     const auto& samples = *planet.mantleSurfaceSamples;
     const SpectralBasis& mb = planet.mantle.spectralBasis();
@@ -61,7 +61,7 @@ void projectTectonicFeedbackToMantle(const SpherePlanet& planet, double boundary
         std::vector<double> cellCond;
         std::vector<double> cellFlux;
         int cachedNLat{0}, cachedNLon{0};
-        std::vector<Vec3> nodeDirs;
+        std::vector<geometry::Vec3> nodeDirs;
         std::vector<std::pair<size_t, double>> hits;
     };
     static thread_local FeedbackWorkspace tlsFb;
@@ -114,15 +114,15 @@ void projectTectonicFeedbackToMantle(const SpherePlanet& planet, double boundary
                 (*crustalHeatFlux)[i] = ra + sample.w[1] * (rb - ra) + sample.w[2] * (rc - ra);
             }
             if (wantVel) {
-                const Vec3 vel = planet.velocity[size_t(a)] * sample.w[0]
+                const geometry::Vec3 vel = planet.velocity[size_t(a)] * sample.w[0]
                                + planet.velocity[size_t(b)] * sample.w[1]
                                + planet.velocity[size_t(c)] * sample.w[2];
                 const int j = si / mb.nLon;
                 const int lonIdx = si - j * mb.nLon;
                 const double sinLat = mb.mu[size_t(j)], cosLat = mb.cosLat[size_t(j)];
                 const double sinLon = mb.sinLon[size_t(lonIdx)], cosLon = mb.cosLon[size_t(lonIdx)];
-                const Vec3 east{-sinLon, cosLon, 0.0};
-                const Vec3 north{-sinLat * cosLon, -sinLat * sinLon, cosLat};
+                const geometry::Vec3 east{-sinLon, cosLon, 0.0};
+                const geometry::Vec3 north{-sinLat * cosLon, -sinLat * sinLon, cosLat};
                 (*plateVelEast)[i] = dot(vel, east);
                 (*plateVelNorth)[i] = dot(vel, north);
             }
@@ -153,18 +153,18 @@ void projectTectonicFeedbackToMantle(const SpherePlanet& planet, double boundary
             //    computed strictly from the subducted slab's own thermal state, independent of later
             //    mutations to the surface donor cell. Legacy slabBasalt-only fixtures fall back to
             //    the donor column floored at standard 7 km MORB crust.
-            constexpr double SlabDrainSec = DeepSlabResidenceYears * JulianYear;
+            constexpr double SlabDrainSec = DeepSlabResidenceYears * astronomy::JulianYear;
             constexpr double UpperMantleSlabFraction = 0.35;
             constexpr double StandardOceanBasaltM = 7000.0;
-            constexpr double ArcAngle = SlabArcOffsetM / PlanetRadius;
-            static const double cosArc = exact::cos(ArcAngle);
-            static const double sinArc = exact::sin(ArcAngle);
+            constexpr double ArcAngle = SlabArcOffsetM / geometry::PlanetRadius;
+            static const double cosArc = core::exact::cos(ArcAngle);
+            static const double sinArc = core::exact::sin(ArcAngle);
             const double kernelRad = std::max(0.08, 1.15 * std::numbers::pi / double(mb.nLat));
-            const double maxChord = 2.0 * exact::sin(0.5 * kernelRad);
+            const double maxChord = 2.0 * core::exact::sin(0.5 * kernelRad);
             const double invMaxChordSq = 1.0 / (maxChord * maxChord);
             const double dLon = 2.0 * std::numbers::pi / double(mb.nLon);
             const double invDLon = double(mb.nLon) / (2.0 * std::numbers::pi);
-            const double r2 = PlanetRadius * PlanetRadius;
+            const double r2 = geometry::PlanetRadius * geometry::PlanetRadius;
 
             if (tlsFb.cachedNLat != mb.nLat || tlsFb.cachedNLon != mb.nLon || tlsFb.nodeDirs.size() != samples.size()) {
                 tlsFb.cachedNLat = mb.nLat;
@@ -204,7 +204,7 @@ void projectTectonicFeedbackToMantle(const SpherePlanet& planet, double boundary
                     const double area = grid.area[size_t(donor)];
                     const double rawBasaltM = (!planet.basalt.empty() && area > 0.0) ? planet.basalt[size_t(donor)] / area : 0.0;
                     const double hb = std::max(StandardOceanBasaltM, rawBasaltM);
-                    legacyCoeff = UpperMantleSlabFraction * MantleDensity * SilicateHeatCapacity
+                    legacyCoeff = UpperMantleSlabFraction * mantle::MantleDensity * SilicateHeatCapacity
                         * deltaTLid * (lidM / hb) / SlabDrainSec;
                 }
 
@@ -214,18 +214,18 @@ void projectTectonicFeedbackToMantle(const SpherePlanet& planet, double boundary
                         : (legacyCoeff * donorSlabs[k]);
                     if (!(qDotW > 0.0)) continue;
                     const int overriding = grid.neighbors[size_t(donor)][k];
-                    const Vec3 cDonor = grid.centre[size_t(donor)];
-                    const Vec3 cOver = grid.centre[size_t(overriding)];
-                    const Vec3 trenchMid = normalized(cDonor + cOver);
-                    const Vec3 rawToward = cOver - trenchMid * dot(cOver, trenchMid);
+                    const geometry::Vec3 cDonor = grid.centre[size_t(donor)];
+                    const geometry::Vec3 cOver = grid.centre[size_t(overriding)];
+                    const geometry::Vec3 trenchMid = normalized(cDonor + cOver);
+                    const geometry::Vec3 rawToward = cOver - trenchMid * dot(cOver, trenchMid);
                     const double towardLenSq = dot(rawToward, rawToward);
-                    const Vec3 dipCenter = towardLenSq > 0.0
+                    const geometry::Vec3 dipCenter = towardLenSq > 0.0
                         ? normalized(trenchMid * cosArc + rawToward * (sinArc / std::sqrt(towardLenSq)))
                         : cOver;
 
                     // Restrict scan to the angular window [lat +/- kernelRad] x [lon +/- dLonSpan].
                     const double dipHoriz = std::sqrt(std::max(0.0, 1.0 - dipCenter.z * dipCenter.z));
-                    const double dipLon = dipHoriz > 1.0e-12 ? approx::atan2(dipCenter.y, dipCenter.x) : 0.0;
+                    const double dipLon = dipHoriz > 1.0e-12 ? core::approx::atan2(dipCenter.y, dipCenter.x) : 0.0;
                     const double wrappedLon = dipLon < 0.0 ? dipLon + 2.0 * std::numbers::pi : dipLon;
                     const int centerLonIdx = int(std::floor(wrappedLon * invDLon + 0.5)) % mb.nLon;
 
@@ -242,7 +242,7 @@ void projectTectonicFeedbackToMantle(const SpherePlanet& planet, double boundary
                         const double minCos = std::min(cosLat, dipHoriz);
                         int lonHalfSpan = mb.nLon / 2;
                         if (minCos > maxChord) {
-                            const double lonAngle = approx::asin(std::min(1.0, maxChord / minCos));
+                            const double lonAngle = core::approx::asin(std::min(1.0, maxChord / minCos));
                             lonHalfSpan = std::min(mb.nLon / 2, int(std::ceil(lonAngle * invDLon)) + 2);
                         }
                         const size_t rowBase = size_t(j) * size_t(mb.nLon);
@@ -276,7 +276,7 @@ void projectTectonicFeedbackToMantle(const SpherePlanet& planet, double boundary
     }
 }
 
-void stepSphereTectonics(SpherePlanet& planet, double dtYears, LidHeat lidHeat, Workers* workers,
+void stepSphereTectonics(SpherePlanet& planet, double dtYears, LidHeat lidHeat, core::Workers* workers,
                          SphereTectonicsScratch* externalScratch) {
     SphereProfile* prof = activeSphereProfile();
     SphereTectonicsScratch localScratch;
@@ -337,8 +337,8 @@ void stepSphereTectonics(SpherePlanet& planet, double dtYears, LidHeat lidHeat, 
     const double lidBottomK = std::min(PrimordialSolidusK, tp);
     const double deltaTLid = std::max(0.0, tp - 0.5 * (ts + lidBottomK));
     constexpr double StandardOceanBasaltM = 7000.0;
-    const double thermalScale = MantleDensity * SilicateHeatCapacity * deltaTLid;
-    const double subDrained = -exact::expm1(-subDt / DeepSlabResidenceYears);
+    const double thermalScale = mantle::MantleDensity * SilicateHeatCapacity * deltaTLid;
+    const double subDrained = -core::exact::expm1(-subDt / DeepSlabResidenceYears);
     const size_t nCells = size_t(grid.cells);
     if (planet.tectonics.slabBasalt.size() == nCells && planet.tectonics.slabThermalDeficitJ.size() != nCells) {
         planet.tectonics.slabThermalDeficitJ.assign(nCells, {});
@@ -389,7 +389,7 @@ void stepSphereTectonics(SpherePlanet& planet, double dtYears, LidHeat lidHeat, 
                 const auto& front = contact.path.pending.front().intake;
                 if (!(front.thermalThicknessM > 0.0) || !(thermalScale > 0.0)) continue;
                 const double pathBasaltM = (front.basaltBasePressurePa > front.basaltTopPressurePa)
-                    ? (front.basaltBasePressurePa - front.basaltTopPressurePa) / (BasaltDensity * Gravity)
+                    ? (front.basaltBasePressurePa - front.basaltTopPressurePa) / (BasaltDensity * physics::Gravity)
                     : 0.0;
                 const double hb = std::max(StandardOceanBasaltM, pathBasaltM);
                 const double perM3 = thermalScale * (front.thermalThicknessM / hb);
@@ -503,7 +503,7 @@ void stepSphereTectonics(SpherePlanet& planet, double dtYears, LidHeat lidHeat, 
                 const double localSurface = planet.surfaceKelvin + planet.state.surfaceThermalResponse * anomaly;
                 const double ambientK = planet.state.mantlePotentialKelvin + anomaly;
                 const double interval = dtYears * lidDamageRecoveryPerYear(localSurface, ambientK);
-                const double healed = -exact::expm1(-interval);
+                const double healed = -core::exact::expm1(-interval);
                 const double added = rate * dtYears * (interval > 0.0 ? healed / interval : 1.0);
                 const double next = double(history[size_t(i)]) * (1.0 - healed) + added;
                 history[size_t(i)] = float(std::clamp(next, 0.0, SlabFaultWeakeningSlipM));

@@ -32,7 +32,7 @@ struct DecodedWeatherPoint {
 
 struct WeatherMarker {
     WeatherMarkerKind kind{WeatherMarkerKind::HeavyRain};
-    derivean::sim::Vec3 center{};
+    derivean::geometry::Vec3 center{};
     float intensity{};
     float metric{};      // wind (m/s) for storms, or precip (mm/h) for rain/t-storm/snow
     float radiusMaxKm{};
@@ -65,7 +65,7 @@ struct GlobalWeatherDigest {
 
 // Decodes cloud, precipitation, pressure, humidity, wind speed, and temperature at a unit ECEF direction.
 [[nodiscard]] DecodedWeatherPoint sampleGlobalWeatherPoint(const derivean::GlobalWeatherMap& wx,
-                                                           derivean::sim::Vec3 dir);
+                                                           derivean::geometry::Vec3 dir);
 
 // Scans the live GlobalWeatherMap atlas, authoritative storm cells (including active supercell
 // tornadoes), and live tectonic/volcanic GeoEvents to build planet-wide coverage metrics and markers.
@@ -82,7 +82,7 @@ struct GlobalWeatherDigest {
 // Classifies the exact weather phenomenon at `dir` and locates the nearest live storm/weather system.
 [[nodiscard]] const char* classifyWeatherPhenomenon(const DecodedWeatherPoint& pt,
                                                     const GlobalWeatherDigest& digest,
-                                                    const derivean::sim::Vec3& dir,
+                                                    const derivean::geometry::Vec3& dir,
                                                     double radiusKm,
                                                     const WeatherMarker** outNearest,
                                                     double* outNearestKm);

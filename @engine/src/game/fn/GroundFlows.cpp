@@ -21,10 +21,10 @@ constexpr size_t VisibleFlowCells = 2048;
 
 std::optional<TerrainRegion> projectRegion(const sim::TangentAnchor& anchor, sim::VolcanicFlowPatch patch) {
     const double angularRadius = patch.radiusM / anchor.radius;
-    const double minimumCos = sim::dot(anchor.up, patch.unitDir) - angularRadius;
+    const double minimumCos = geometry::dot(anchor.up, patch.unitDir) - angularRadius;
     // Even the outer horizon lies well within this tangent-chart domain.
     if (minimumCos <= 0.5) return std::nullopt;
-    const sim::Vec3 local = sim::ecefToLocal(anchor, patch.unitDir * anchor.radius);
+    const geometry::Vec3 local = sim::ecefToLocal(anchor, patch.unitDir * anchor.radius);
     const double reach = patch.radiusM / (minimumCos * minimumCos);
     return TerrainRegion{local.x - reach, local.x + reach, local.z - reach, local.z + reach};
 }
@@ -94,11 +94,11 @@ void integrate(Game& game) {
 
 } // namespace
 
-float placementContact(const Game& game, sim::Vec3 ecef) {
+float placementContact(const Game& game, geometry::Vec3 ecef) {
     const auto& world = game.nature.sphere;
     // The solver may already have heat that has not reached the geometry publication threshold.
     const auto& snapshot = world.volcanicFlows.deposits ? world.volcanicFlows.deposits : world.planet.volcanicDeposits;
-    return snapshot ? float(sim::sampleVolcanicDeposit(*snapshot, sim::normalized(ecef), 0.0).contactSeconds) : 0.0f;
+    return snapshot ? float(sim::sampleVolcanicDeposit(*snapshot, geometry::normalized(ecef), 0.0).contactSeconds) : 0.0f;
 }
 
 void advanceGroundFlows(Game& game) {
@@ -134,7 +134,7 @@ void projectGroundFlows(const Game& game, Frame& frame) {
                                (game.cubes.pendingRefresh == 0 && refreshedTerrain(game.stream));
     frame.volcanicFlowsReady = state.solverReady && state.pending.empty() && currentTerrain;
     const auto& anchor = game.anchor;
-    const sim::Vec3 observer = sim::normalized(anchor.up * anchor.radius
+    const geometry::Vec3 observer = geometry::normalized(anchor.up * anchor.radius
                               + anchor.east * frame.eye[0] + anchor.south * frame.eye[2]);
     const auto samples = sim::volcanicFlowsNear(game.nature.sphere, observer, VisibleFlowRangeM, VisibleFlowCells);
     frame.volcanicFlows.reserve(samples.size());

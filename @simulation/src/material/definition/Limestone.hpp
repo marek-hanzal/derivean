@@ -2,7 +2,7 @@
 
 #include "material/type/MaterialDefinition.hpp"
 
-namespace derivean::sim::definition {
+namespace derivean::material::definition {
 
 inline constexpr MaterialDefinition Limestone{
     .name = "Limestone",
@@ -34,4 +34,4 @@ inline constexpr MaterialDefinition Limestone{
     .massFriction = 34.0f,
 };
 
-} // namespace derivean::sim::definition
+} // namespace derivean::material::definition

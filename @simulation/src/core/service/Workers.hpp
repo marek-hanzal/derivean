@@ -12,7 +12,7 @@
 #include <thread>
 #include <vector>
 
-namespace derivean::sim {
+namespace derivean::core {
 
 enum class WorkerQos : uint8_t {
     Default = 0,
@@ -203,4 +203,4 @@ private:
     TeamSlot team_{};
 };
 
-} // namespace derivean::sim
+} // namespace derivean::core

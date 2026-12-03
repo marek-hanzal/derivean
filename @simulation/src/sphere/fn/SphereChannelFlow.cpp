@@ -27,14 +27,14 @@ bool hasVertex(int32_t vertex, std::size_t count) {
     return vertex >= 0 && std::size_t(vertex) < count;
 }
 
-double uncutHeight(const SpherePlanet& planet, Vec3 point, int32_t coarseHint) {
+double uncutHeight(const SpherePlanet& planet, geometry::Vec3 point, int32_t coarseHint) {
     int32_t coarseFace = -1;
     const auto tri = locateTriangleUnit(*planet.grid, point, coarseHint, &coarseFace);
     const auto broad = sampleSphereLandformLayers(*planet.landform, tri, coarseFace);
     return std::accumulate(broad.begin(), broad.end(), sampleField(planet.elevation, tri));
 }
 
-bool followsGrade(const SpherePlanet& planet, Vec3 from, Vec3 to, double start, double incision, int32_t hint) {
+bool followsGrade(const SpherePlanet& planet, geometry::Vec3 from, geometry::Vec3 to, double start, double incision, int32_t hint) {
     // Rays across the end ramps and interior catch moved cuts that now
     // cross a sill of the broad terrain. Hydraulic slope is still a reach mean.
     constexpr int Sections = 8;
@@ -57,8 +57,8 @@ struct BankGeometry {
 
 BankGeometry bankGeometry(const SphereChannel& channel, std::size_t side,
                           const std::array<double, 4>& height, double depth) {
-    const Vec3 from = channel.rim[0], to = channel.rim[1], opposite = channel.rim[side + 2];
-    const Vec3 chord = to - from;
+    const geometry::Vec3 from = channel.rim[0], to = channel.rim[1], opposite = channel.rim[side + 2];
+    const geometry::Vec3 chord = to - from;
     const double chordSq = dot(chord, chord);
     if (!(chordSq > 0.0)) return {};
     const double along = dot(opposite - from, chord) / chordSq;
@@ -66,8 +66,8 @@ BankGeometry bankGeometry(const SphereChannel& channel, std::size_t side,
 
     const double fraction = channel.fraction[side];
     const double rise = height[side + 2] - std::fma(along, height[1] - height[0], height[0]);
-    const double run = length(opposite - (from + chord * along)) * PlanetRadius;
-    const double area = PlanetRadius * PlanetRadius * sphericalExcess(from, to, opposite);
+    const double run = length(opposite - (from + chord * along)) * geometry::PlanetRadius;
+    const double area = geometry::PlanetRadius * geometry::PlanetRadius * geometry::sphericalExcess(from, to, opposite);
     return {fraction * run, std::fma(fraction, rise, depth), rise,
             channelWaterSection(area, fraction, depth, rise)};
 }
@@ -111,8 +111,8 @@ std::vector<RoutedSphereChannel> routeSphereChannelWater(const SpherePlanet& pla
         }
         if (*std::min_element(height.begin(), height.end()) < standingHead) continue;
 
-        const Vec3 chord = to - from, axis = normalized(cross(from, chord));
-        const double lengthM = length(chord) * PlanetRadius;
+        const geometry::Vec3 chord = to - from, axis = normalized(cross(from, chord));
+        const double lengthM = length(chord) * geometry::PlanetRadius;
         const double drop = height[0] - height[1];
         // The returning end ramp adds its full height over its share of the
         // longitudinal reach. Recheck the grade after the rim has moved.
@@ -123,7 +123,7 @@ std::vector<RoutedSphereChannel> routeSphereChannelWater(const SpherePlanet& pla
         const auto right = bankGeometry(channel, 1, height, depth);
         if (!(left.volume.quadratic > 0.0 && right.volume.quadratic > 0.0)) continue;
         const RiverSection section{left.runM, right.runM, left.riseM, right.riseM, drop / lengthM};
-        const auto solved = solveRiverSection(section, flow.dischargeM3Yr / JulianYear);
+        const auto solved = solveRiverSection(section, flow.dischargeM3Yr / astronomy::JulianYear);
         const auto water = riverSectionAtDepth(section, std::min(depth, solved.depthM));
         if (!(water.depthM > 0.0 && water.dischargeM3ps > 0.0)) continue;
 

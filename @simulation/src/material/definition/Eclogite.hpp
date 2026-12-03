@@ -3,7 +3,7 @@
 #include "material/definition/Peridotite.hpp"
 #include "sphere/constant/Crust.hpp"
 
-namespace derivean::sim::definition {
+namespace derivean::material::definition {
 
 inline constexpr MaterialDefinition Eclogite = [] {
     // Dense-rock mechanical proxy. Bulk density follows Jain et al. (2019),
@@ -12,8 +12,8 @@ inline constexpr MaterialDefinition Eclogite = [] {
     material.name = "Eclogite";
     material.origin = Origin::Metamorphic;
     material.color = 0x647843;
-    material.density = float(ResidualDensity);
+    material.density = float(sim::ResidualDensity);
     return material;
 }();
 
-} // namespace derivean::sim::definition
+} // namespace derivean::material::definition

@@ -33,6 +33,7 @@
 #include <numbers>
 #include <numeric>
 
+using namespace derivean;
 using namespace derivean::sim;
 
 namespace {
@@ -137,15 +138,15 @@ void checkAsh(const SpherePlanet& planet, GeoSite vent) {
     expect(std::abs(mass(dry) - want) < want * 1e-12 && std::abs(mass(wet) - want) < want * 1e-12,
            "ash mass is conserved through dry settling and wet washout");
     const auto cloud = volcanicAshCloudAt(dry, vent.unitDir);
-    const auto frame = geographicFrame(vent.unitDir);
-    const double drift = dot((cloud.unitDir - vent.unitDir) * PlanetRadius, frame.first);
+    const auto frame = geometry::geographicFrame(vent.unitDir);
+    const double drift = dot((cloud.unitDir - vent.unitDir) * geometry::PlanetRadius, frame.first);
     expect(cloud.source == event.id && drift > 1'000.0, "wind advects ash downwind from its source", drift);
     expect(sampleVolcanicAir(dry, cloud.unitDir, 0.0).opticalDepth > 0.01
            && sampleVolcanicAir(dry, vent.unitDir * -1.0, 0.0).opticalDepth == 0.0,
            "carried ash dims the sun downwind and leaves the antipode clean");
     double fallout = 0.0;
     for (int y = -8; y <= 8; ++y) for (int x = 0; x <= 20; ++x) {
-        const Vec3 loc = normalized(vent.unitDir + (frame.first * x + frame.second * y) * (1000.0 / PlanetRadius));
+        const geometry::Vec3 loc = normalized(vent.unitDir + (frame.first * x + frame.second * y) * (1000.0 / geometry::PlanetRadius));
         fallout = std::max(fallout, volcanicAshFallAt(dry, loc));
     }
     expect(fallout > 1.0 && volcanicAshFallAt(dry, vent.unitDir * -1.0) == 0.0 && dry.volcanic.fallRevision > 0,
@@ -160,7 +161,7 @@ void checkAsh(const SpherePlanet& planet, GeoSite vent) {
 
 void checkFallStorage() {
     SpectralAir deposited;
-    const Vec3 centre{1.0, 0.0, 0.0};
+    const geometry::Vec3 centre{1.0, 0.0, 0.0};
     recordVolcanicFall(deposited.volcanic, centre, 900.0, 2'000.0);
     const SpectralAir oldSnapshot = deposited;
     const double oldDose = volcanicAshFallAt(oldSnapshot, centre);
@@ -177,8 +178,8 @@ void checkFallStorage() {
     expect(pageCount(deposited.volcanic) == pages && volcanicAshFallAt(oldSnapshot, centre) == oldDose
            && std::abs(volcanicAshFallAt(deposited, centre) / oldDose - 513.0) < 1e-10,
            "repeated fallout adds monotonic dose without retaining per-puff history or mutating old snapshots");
-    const auto west = normalized(Vec3{1.0, -0.01 / PlanetRadius, 0.0});
-    const auto east = normalized(Vec3{1.0, 0.01 / PlanetRadius, 0.0});
+    const auto west = normalized(geometry::Vec3{1.0, -0.01 / geometry::PlanetRadius, 0.0});
+    const auto east = normalized(geometry::Vec3{1.0, 0.01 / geometry::PlanetRadius, 0.0});
     expect(std::abs(volcanicAshFallAt(deposited, west) - volcanicAshFallAt(deposited, east)) < 1e-8,
            "fallout is continuous across zero longitude");
     std::printf("  [Volcano] 513 repeated deposits retained the same %zu pages\n", pages);
@@ -250,7 +251,7 @@ void checkSlabRollbackAndBackArc() {
         SpherePlanet p = evolveSpherePlanet(42, 0.0, 4);
         const IcoGrid& g = *p.grid;
         p.state.magmaOceanClosed = true;
-        p.state.mantlePotentialKelvin = ReferenceMantleKelvin;
+        p.state.mantlePotentialKelvin = mantle::ReferenceMantleKelvin;
         p.surfaceKelvin = 288.0;
         p.state.surfaceThermalResponse = 0.0;
         p.surfaceWater = 0.8 * p.ledger.waterInventory;
@@ -266,7 +267,7 @@ void checkSlabRollbackAndBackArc() {
         p.marineCellM3.assign(size_t(g.cells), 3500.0 * g.area[0]);
         constexpr double RidgeLon = 2.0 * std::numbers::pi / 3.0;
         for (int i = 0; i < g.cells; ++i) {
-            const Vec3 c = g.centre[size_t(i)];
+            const geometry::Vec3 c = g.centre[size_t(i)];
             const double lon = std::atan2(c.y, c.x);
             const double area = g.area[size_t(i)];
             if (lon > 0.0 && lon < RidgeLon) {
@@ -297,7 +298,7 @@ void checkSlabRollbackAndBackArc() {
                     const double nLon = std::atan2(g.centre[size_t(nb)].y, g.centre[size_t(nb)].x);
                     if (nLon <= 0.0 && nLon > -0.4) {
                         const double edgeLen = g.edges[size_t(g.cellEdges[i][k])].length;
-                        p.tectonics.slabPullMass[size_t(i)][k] = 4.2e12 * edgeLen / (SlabStressGuideEfficiency * Gravity);
+                        p.tectonics.slabPullMass[size_t(i)][k] = 4.2e12 * edgeLen / (SlabStressGuideEfficiency * physics::Gravity);
                     }
                 }
             }
@@ -324,13 +325,13 @@ void checkSlabRollbackAndBackArc() {
     const IcoGrid& g4 = *rollbackPlanet.grid;
     std::vector<int> backArcCells;
     for (int i = 0; i < g4.cells; ++i) {
-        const Vec3 c = g4.centre[size_t(i)];
+        const geometry::Vec3 c = g4.centre[size_t(i)];
         const double lon = std::atan2(c.y, c.x);
         if (lon < -0.08 && lon > -0.42 && std::abs(c.z) < 0.55) backArcCells.push_back(i);
     }
     expect(backArcCells.size() >= 10, "L4 margin has a well-resolved back-arc strip", double(backArcCells.size()));
 
-    Workers workers(4);
+    core::Workers workers(4);
     double preBackArcFelsic = 0.0;
     for (int i : backArcCells) preBackArcFelsic += rollbackPlanet.felsic[size_t(i)];
     for (int step = 0; step < 3; ++step) {
@@ -340,7 +341,7 @@ void checkSlabRollbackAndBackArc() {
                "Mariana rollback rheology converges strictly", rollbackPlanet.tectonics.lastForceError);
         bool velSame = rollbackPlanet.velocity.size() == rollbackParallel.velocity.size();
         for (size_t vi = 0; velSame && vi < rollbackPlanet.velocity.size(); ++vi) {
-            const Vec3 a = rollbackPlanet.velocity[vi], b = rollbackParallel.velocity[vi];
+            const geometry::Vec3 a = rollbackPlanet.velocity[vi], b = rollbackParallel.velocity[vi];
             velSame = (a.x == b.x && a.y == b.y && a.z == b.z);
         }
         expect(velSame && rollbackPlanet.divergence == rollbackParallel.divergence
@@ -375,10 +376,10 @@ void checkSlabRollbackAndBackArc() {
         const int edgeIndex = g.cellEdges[0][0];
         const int over = g.neighbors[0][0];
         const auto& edge = g.edges[size_t(edgeIndex)];
-        const Vec3 toward = edge.normal * (edge.left == 0 ? 1.0 : -1.0);
+        const geometry::Vec3 toward = edge.normal * (edge.left == 0 ? 1.0 : -1.0);
         p.surfaceKelvin = 288.0;
         p.state.surfaceThermalResponse = 0.0;
-        p.state.mantlePotentialKelvin = ReferenceMantleKelvin;
+        p.state.mantlePotentialKelvin = mantle::ReferenceMantleKelvin;
         p.solidLid[0] = donorLidM;
         p.solidLid[size_t(over)] = 45'000.0f;
         p.magmaShare[0] = p.magmaShare[size_t(over)] = 0.0f;
@@ -421,7 +422,7 @@ void checkSlabRollbackAndBackArc() {
                    "dynamic-dip subduction preserves rock, water, carbon, and calcium budgets to < 1e-12");
         }
         expect(delivered, "slab reaches 100 km arc depth and delivers fluid/corner flow");
-        Vec3 centroid{};
+        geometry::Vec3 centroid{};
         double weightSum = 0.0;
         for (size_t i = 0; i < totalArc.size(); ++i) {
             const double w = totalArc[i].water > 0.0 ? totalArc[i].water : totalArc[i].sweptAreaM2;
@@ -432,7 +433,7 @@ void checkSlabRollbackAndBackArc() {
             }
         }
         expect(weightSum > 0.0, "dynamic arc delivery has positive weight");
-        const double offsetM = PlanetRadius * std::asin(std::clamp(dot(normalized(centroid), toward), -1.0, 1.0));
+        const double offsetM = geometry::PlanetRadius * std::asin(std::clamp(dot(normalized(centroid), toward), -1.0, 1.0));
         return std::array{recordedDip, recordedRollback, offsetM};
     };
 
@@ -481,7 +482,7 @@ void checkArcWaterCarbonAndIntrusionSpecies() {
         p.tectonics.arcSupply.resize(size_t(g.cells));
         const double slab = 500.0 * g.area[0];
         p.tectonics.arcSupply[0].basalt = slab;
-        p.tectonics.arcSupply[0].water = 0.025 * slab * BasaltDensity / LiquidEquivalentDensity;
+        p.tectonics.arcSupply[0].water = 0.025 * slab * BasaltDensity / physics::LiquidEquivalentDensity;
         return p;
     };
 
@@ -622,7 +623,7 @@ void checkMoltenColumnMassAndPressure() {
            && std::abs(lavaSub.basaltBaseLoadKgM2 - solidSub.basaltBaseLoadKgM2)
                / solidSub.basaltBaseLoadKgM2 < 1.0e-12,
            "10 km molten lava conserves 100% of rock mass and lithostatic overburden pressure (0 MPa loss)",
-           (lavaLoad.basaltBaseLoadKgM2 - solidLoad.basaltBaseLoadKgM2) * Gravity * 1.0e-6);
+           (lavaLoad.basaltBaseLoadKgM2 - solidLoad.basaltBaseLoadKgM2) * physics::Gravity * 1.0e-6);
     expect(std::abs((lavaLoad.crustM - solidLoad.crustM) - expectedExpandM) < 1.0e-6
            && std::abs((lavaLoad.airyM - solidLoad.airyM) - expectedExpandM) < 1.0e-6,
            "molten lava expresses exact fusion volume expansion buoyancy", lavaLoad.airyM - solidLoad.airyM);
@@ -638,10 +639,10 @@ void checkMoltenColumnMassAndPressure() {
     expect(std::abs(intrMass - solidMass) / solidMass < 1.0e-12
            && std::abs((intrLoad.airyM - solidLoad.airyM) - expectedExpandM) < 1.0e-6,
            "10 km molten mafic intrusion conserves 100% of rock mass while expressing thermal expansion buoyancy",
-           (intrMass - solidMass) * Gravity * 1.0e-6);
+           (intrMass - solidMass) * physics::Gravity * 1.0e-6);
 
     std::printf("  [MoltenColumn] massDelta=%.2e MPa, fusionBuoyancy=+%.1f m\n",
-                (intrMass - solidMass) * Gravity * 1.0e-6, intrLoad.airyM - solidLoad.airyM);
+                (intrMass - solidMass) * physics::Gravity * 1.0e-6, intrLoad.airyM - solidLoad.airyM);
 }
 
 void checkHydroIsostaticClosureAndPublishReadOnly() {
@@ -649,7 +650,7 @@ void checkHydroIsostaticClosureAndPublishReadOnly() {
     SpherePlanet ocean = evolveSpherePlanet(42, 0.0, 3);
     const IcoGrid& g = *ocean.grid;
     ocean.state.magmaOceanClosed = true;
-    ocean.state.mantlePotentialKelvin = ReferenceMantleKelvin;
+    ocean.state.mantlePotentialKelvin = mantle::ReferenceMantleKelvin;
     ocean.surfaceKelvin = 288.0;
     ocean.state.surfaceThermalResponse = 0.0;
     ocean.state.lithosphereM = 60'000.0;
@@ -735,7 +736,7 @@ void checkSlabThermalStateOwnership() {
     SlabPathIntake intake;
     intake.material.basalt = 7'000.0 * 1.0e10;
     intake.basaltTopPressurePa = 1.0e5;
-    intake.basaltBasePressurePa = 1.0e5 + Gravity * BasaltDensity * 7'000.0;
+    intake.basaltBasePressurePa = 1.0e5 + physics::Gravity * BasaltDensity * 7'000.0;
     intake.basaltKelvin = 450.0;
     intake.basaltTemperatureSpanK = 200.0;
     intake.thermalThicknessM = 75'000.0;
@@ -750,7 +751,7 @@ void checkSlabThermalStateOwnership() {
     SpherePlanet p = evolveSpherePlanet(42, 0.0, 3);
     const IcoGrid& g = *p.grid;
     p.state.magmaOceanClosed = true;
-    p.state.mantlePotentialKelvin = ReferenceMantleKelvin;
+    p.state.mantlePotentialKelvin = mantle::ReferenceMantleKelvin;
     p.surfaceKelvin = 288.0;
     p.state.surfaceThermalResponse = 0.0;
     p.state.lithosphereM = 75'000.0;
@@ -767,7 +768,7 @@ void checkSlabThermalStateOwnership() {
     const auto totalSlabPowerW = [&](const std::vector<double>& cooling) {
         const SpectralBasis& sb = p.mantle.spectralBasis();
         const double dLon = 2.0 * std::numbers::pi / double(sb.nLon);
-        const double r2 = PlanetRadius * PlanetRadius;
+        const double r2 = geometry::PlanetRadius * geometry::PlanetRadius;
         double sumW = 0.0;
         for (int j = 0; j < sb.nLat; ++j) {
             const double nodeArea = sb.weight[size_t(j)] * dLon * r2;

@@ -5,9 +5,9 @@
 #include <atomic>
 #include <functional>
 
-namespace derivean::sim {
+namespace derivean::core { class Workers; }
 
-class Workers;
+namespace derivean::sim {
 
 // Live physical progress reported once per committed geological step during evolution or seek.
 struct EvolutionProgress {
@@ -23,17 +23,17 @@ struct EvolutionProgress {
 using EvolutionProgressCallback = std::function<void(const EvolutionProgress&)>;
 
 // Finalizes derived ocean geometry, climate, rivers, and volcanic vents for a committed planet snapshot.
-void publishSpherePlanetSurface(SpherePlanet& planet, Workers* workers = nullptr);
+void publishSpherePlanetSurface(SpherePlanet& planet, core::Workers* workers = nullptr);
 
 // Evolves the planet from a molten Hadean magma ocean (t = 0) to `time` years using purely physical
 // mantle convection, tidal rotation braking, viscoplastic yield-stress plates and closed budgets.
-SpherePlanet evolveSpherePlanet(uint64_t seed, double time, int icoLevel = AuthoritativeGlobeLevel, Workers* workers = nullptr,
+SpherePlanet evolveSpherePlanet(uint64_t seed, double time, int icoLevel = AuthoritativeGlobeLevel, core::Workers* workers = nullptr,
                                 const EvolutionProgressCallback& onProgress = {},
                                 const std::atomic<bool>* cancel = nullptr);
 
 // Continues an unplayed geological checkpoint to an absolute age. The same
 // committed steps are taken as when building that age from formation.
-SpherePlanet seekSpherePlanet(const SpherePlanet& checkpoint, double time, Workers* workers = nullptr,
+SpherePlanet seekSpherePlanet(const SpherePlanet& checkpoint, double time, core::Workers* workers = nullptr,
                               const EvolutionProgressCallback& onProgress = {},
                               const std::atomic<bool>* cancel = nullptr);
 

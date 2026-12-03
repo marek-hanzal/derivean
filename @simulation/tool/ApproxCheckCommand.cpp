@@ -25,7 +25,7 @@
 
 namespace {
 
-using namespace derivean::sim;
+using namespace derivean::core;
 
 // Floats in order of value, −0 just below +0, and back.
 int64_t order(float v) {

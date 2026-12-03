@@ -2,7 +2,7 @@
 
 #include "geometry/type/Frame.hpp"
 
-namespace derivean::sim {
+namespace derivean::geometry {
 
 Vec3 ecefOf(Vec3 direction, double height);
 double heightOf(Vec3 ecef);
@@ -22,4 +22,4 @@ TangentVector reframe(TangentVector tangent, const SurfaceFrame& from, const Sur
 Vec3 transport(Vec3 vector, Vec3 from, Vec3 to);
 TangentVector turned(TangentVector tangent, FrameRotation rotation);
 
-} // namespace derivean::sim
+} // namespace derivean::geometry

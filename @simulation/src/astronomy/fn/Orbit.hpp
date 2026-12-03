@@ -4,7 +4,7 @@
 #include "astronomy/type/Instant.hpp"
 #include "geometry/type/Vec3.hpp"
 
-namespace derivean::sim {
+namespace derivean::astronomy {
 
 // Mean arguments of the Sun's and the Moon's orbits, in radians. Longitudes are measured in the
 // inertial ecliptic and equinox of J2000.
@@ -24,12 +24,12 @@ MeanElements meanElementsAt(const Instant& instant, const DeepTime& deep);
 double eccentricAnomaly(double meanAnomaly, double eccentricity);
 
 // The Sun from the Earth–Moon barycentre: a Kepler ellipse in the J2000 ecliptic, m.
-Vec3 sunFromBarycentre(const MeanElements& elements);
+geometry::Vec3 sunFromBarycentre(const MeanElements& elements);
 
 // The Moon from the Earth in the J2000 ecliptic, m: a Kepler ellipse of the given axis, eccentricity
 // and inclination, its node and perigee turning, plus the Sun's largest perturbations (evection,
 // variation, annual equation and their kin, Meeus tables 47.A and 47.B down to 0.01°). The
 // perturbations keep today's amplitudes at every age.
-Vec3 moonFromEarth(const MeanElements& elements, const DeepTime& deep);
+geometry::Vec3 moonFromEarth(const MeanElements& elements, const DeepTime& deep);
 
-} // namespace derivean::sim
+} // namespace derivean::astronomy

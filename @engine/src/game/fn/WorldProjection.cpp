@@ -20,7 +20,7 @@ int distance(Cell a, Cell b) {
 
 Position chunkOrigin(Cell chunk) { return {chunk.x * ChunkMeters, chunk.y * ChunkMeters, chunk.z * ChunkMeters}; }
 
-sim::Vec3 terrainEditPosition(const Game& game, Cell point, const TerrainEditOrigins* origins) {
+geometry::Vec3 terrainEditPosition(const Game& game, Cell point, const TerrainEditOrigins* origins) {
     if (origins) {
         const auto origin = origins->find(point);
         if (origin != origins->end()) return origin->second;
@@ -38,7 +38,7 @@ void keepEdits(Game& game, const TerrainEditOrigins* origins = nullptr) {
     std::optional<Cell> noted;
     for (const VoxelChange& change : journal) {
         reconcilePoreWater(game.water, game.world, change.point);
-        const sim::Vec3 ecef = terrainEditPosition(game, change.point, origins);
+        const geometry::Vec3 ecef = terrainEditPosition(game, change.point, origins);
         // Supersede any existing ECEF edit(s) currently projected onto this local cell so digging/replacing a
         // voxel after a sub-voxel anchor shift never resurrects a ghost copy in an adjacent cell (DREV-012).
         if (const auto prev = game.localEditKeys.find(change.point); prev != game.localEditKeys.end()) {
@@ -255,11 +255,11 @@ std::optional<VoxelBox> voxelBox(const Game& game, Cell center) {
 
 } // namespace
 
-bool withinLocalProjection(const sim::TangentAnchor& anchor, sim::Vec3 ecef) {
+bool withinLocalProjection(const sim::TangentAnchor& anchor, geometry::Vec3 ecef) {
     // The same local ENU angular bound applies to every kind of world-space state.
     constexpr double LocalProjectionCos = 0.99985; // cos of about 110 km of Earth arc
-    const double radius = sim::length(ecef);
-    return radius >= 1e-6 && sim::dot(ecef * (1.0 / radius), anchor.up) >= LocalProjectionCos;
+    const double radius = geometry::length(ecef);
+    return radius >= 1e-6 && geometry::dot(ecef * (1.0 / radius), anchor.up) >= LocalProjectionCos;
 }
 
 void flushEdits(Game& game) { keepEdits(game); }

@@ -27,20 +27,20 @@ double tropicalTemperature(const AirColumnGas& gas, double pressure, double kelv
     // The common source prescribes the free-tropospheric thermal reference.
     // Humidity-weighted dry-to-moist lapse integrates over the 1.0 -> 0.7 p_s band.
     constexpr int Steps = 4;
-    static const double width = -exact::log(0.7) / Steps;
-    static const double nextPressure = exact::exp(-width);
-    static const double midPressure = exact::exp(-0.5 * width);
+    static const double width = -core::exact::log(0.7) / Steps;
+    static const double nextPressure = core::exact::exp(-width);
+    static const double midPressure = core::exact::exp(-0.5 * width);
     const auto exponent = [&](double p, double t) {
         const auto air = airPointThermodynamics(gas, p, t, available);
         const double humidity = std::clamp(air.relativeHumidity, 0.0, 1.0);
         const double lapse = std::fma(humidity, air.pseudoadiabatKelvinPerM - air.dryLapseKelvinPerM,
                                       air.dryLapseKelvinPerM);
-        return lapse * air.gasConstantJkgK / Gravity;
+        return lapse * air.gasConstantJkgK / physics::Gravity;
     };
     for (int step = 0; step < Steps && kelvin > skin; ++step) {
         const double first = exponent(pressure, kelvin);
-        const double middle = std::max(skin, kelvin * exact::exp(-0.5 * width * first));
-        kelvin = std::max(skin, kelvin * exact::exp(-width * exponent(pressure * midPressure, middle)));
+        const double middle = std::max(skin, kelvin * core::exact::exp(-0.5 * width * first));
+        kelvin = std::max(skin, kelvin * core::exact::exp(-width * exponent(pressure * midPressure, middle)));
         pressure *= nextPressure;
     }
     return kelvin;
@@ -67,7 +67,7 @@ MarineCloud marineCloud(DryGasColumn dry, double availableWaterKgM2, double seaK
         return {};
 
     const auto gas = airColumnGas(dry);
-    const double pressure = Gravity * (gas.dryKgM2 + availableWaterKgM2);
+    const double pressure = physics::Gravity * (gas.dryKgM2 + availableWaterKgM2);
     if (!std::isfinite(pressure)) return {};
     const auto surfaceVaporAt = [&](double kelvin) {
         if (wetSurfaceShare <= 0.0) return availableWaterKgM2;
@@ -110,11 +110,11 @@ MarineCloud marineCloud(DryGasColumn dry, double availableWaterKgM2, double seaK
     // Wood & Bretherton (2006), Eqs. 4-6, credits/atmosphere.md. Use the
     // near-terrestrial relative pressure levels for the lower-pressure
     // abiotic background. The same potential temperature datum is used at sea level.
-    static const double logPressureRatio = -exact::log(0.7);
+    static const double logPressureRatio = -core::exact::log(0.7);
     const double warmerAloft = tropicalTemperature(gas, pressure, sourceSstKelvin, surfaceVaporAt(sourceSstKelvin), skinKelvin);
     const auto drySurface = airPointThermodynamics(gas, pressure, seaKelvin, 0.0);
-    const double theta700 = warmerAloft * exact::exp(logPressureRatio * gas.dryGasConstantJkgK / drySurface.heatCapacityJkgK);
-    const double height700 = (gas.dryGasConstantJkgK * seaKelvin / Gravity) * logPressureRatio;
+    const double theta700 = warmerAloft * core::exact::exp(logPressureRatio * gas.dryGasConstantJkgK / drySurface.heatCapacityJkgK);
+    const double height700 = (gas.dryGasConstantJkgK * seaKelvin / physics::Gravity) * logPressureRatio;
     const auto layer850 = airPointThermodynamics(gas, 0.85 * pressure, std::midpoint(seaKelvin, warmerAloft), vapor);
     const double moistPotentialLapse = layer850.dryLapseKelvinPerM - layer850.pseudoadiabatKelvinPerM;
     const double inversion = theta700 - seaKelvin - moistPotentialLapse * (height700 - lcl);
@@ -128,7 +128,7 @@ MarineCloud marineCloud(DryGasColumn dry, double availableWaterKgM2, double seaK
     const double topPressure = airPressureAtHeight(base.pressure, base.kelvin, saturated.gasConstantJkgK, lapse, depth);
     const double qBase = massShare(vapor, gas.dryKgM2);
     const double qTop = massShare(std::min(vapor, airSaturationVaporKgM2(gas, topPressure, topKelvin)), gas.dryKgM2);
-    const double moistMass = (base.pressure - topPressure) / Gravity;
+    const double moistMass = (base.pressure - topPressure) / physics::Gravity;
     // A linear saturation deficit integrated over pressure thickness gives
     // the adiabatic liquid-water path. Stop at the observed near-adiabatic
     // envelope or at the available inventory, shortening the layer likewise.
@@ -149,15 +149,15 @@ MarineCloud marineCloud(DryGasColumn dry, double availableWaterKgM2, double seaK
 
     // Integrate gas below the deck, then use the exact column complement
     // above. The liquid path is already part of the same airborne water.
-    const double dryLiftMass = (pressure - base.pressure) / Gravity;
+    const double dryLiftMass = (pressure - base.pressure) / physics::Gravity;
     const double cloudyGas = std::max(0.0, portion * moistMass - liquid);
     const double vaporBelow = qBase * dryLiftMass + std::fma(0.5 * portion, qTop - qBase, qBase) * cloudyGas;
     const double dryBelow = dryLiftMass + cloudyGas - vaporBelow;
     const double dryAbove = std::clamp(1.0 - dryBelow / gas.dryKgM2, 0.0, 1.0);
     const double remainingVapor = availableWaterKgM2 - liquid;
-    static const double nitrogen = gasPressures({}, 0.0).totalPa / Gravity;
-    cloud.above = {std::max(0.0, remainingVapor - vaporBelow), dryAbove * dry.carbonWeightPa / Gravity,
-                   dryAbove * nitrogen, dryAbove * dry.oxygenWeightPa / Gravity};
+    static const double nitrogen = gasPressures({}, 0.0).totalPa / physics::Gravity;
+    cloud.above = {std::max(0.0, remainingVapor - vaporBelow), dryAbove * dry.carbonWeightPa / physics::Gravity,
+                   dryAbove * nitrogen, dryAbove * dry.oxygenWeightPa / physics::Gravity};
     return {cloud, cover};
 }
 

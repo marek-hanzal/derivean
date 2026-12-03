@@ -28,16 +28,16 @@ double unstableLidAfter(double thicknessM, double crustDepthM, double contrastK,
     // crust supplies the root density contrast (Houseman et al. 1981).
     // Compositional buoyancy enters the Conrad & Molnar (1997) Eq. 61 RT growth rate
     // on the same basis as twice the depth-mean thermal density anomaly.
-    const double bareBuoyancy = MantleDensity * LithosphereExpansion * contrastK * Gravity / viscosityPaS;
+    const double bareBuoyancy = mantle::MantleDensity * LithosphereExpansion * contrastK * physics::Gravity / viscosityPaS;
     const double mantleShare = root / thickness;
-    const double chemicalRate = 2.0 * chemicalDensityKgM3 * Gravity / viscosityPaS;
+    const double chemicalRate = 2.0 * chemicalDensityKgM3 * physics::Gravity / viscosityPaS;
     const double buoyancyRate = bareBuoyancy * mantleShare + chemicalRate;
     if (!(buoyancyRate > 0.0)) return thickness;
 
     // Conrad & Molnar (1997), Eq. 61 and Fig. 12, credits/planet.md.
     // Compare thermal diffusion with RT growth using the full density span.
     constexpr double CriticalRayleigh = 100.0;
-    constexpr double NeutralRate = CriticalRayleigh * SilicateThermalDiffusivity;
+    constexpr double NeutralRate = CriticalRayleigh * mantle::SilicateThermalDiffusivity;
     double stableRoot;
     if (chemicalRate == 0.0) {
         const double neutralCube = NeutralRate / bareBuoyancy;
@@ -45,7 +45,7 @@ double unstableLidAfter(double thicknessM, double crustDepthM, double contrastK,
 
         // The span diminishes as the root thins. At neutrality, d⁴/(C+d) is
         // neutralCube. Scale by the neutral thickness a of a crust-free lid.
-        const double bareRoot = approx::cbrt(neutralCube);
+        const double bareRoot = core::approx::cbrt(neutralCube);
         stableRoot = bareRoot;
         if (crust > 0.0 && bareRoot > 0.0) {
             const double cover = crust / bareRoot;
@@ -67,7 +67,7 @@ double unstableLidAfter(double thicknessM, double crustDepthM, double contrastK,
         // safeguarded Newton converges to machine precision in ~5-6 steps vs 32 bisections.
         double low = 0.0, high = root;
         double d = (bareBuoyancy + chemicalRate > 0.0)
-            ? std::clamp(approx::cbrt(NeutralRate / (bareBuoyancy + chemicalRate)), 0.0, root)
+            ? std::clamp(core::approx::cbrt(NeutralRate / (bareBuoyancy + chemicalRate)), 0.0, root)
             : 0.5 * root;
         for (int i = 0; i < 32; ++i) {
             const double invDen = 1.0 / (crust + d);
@@ -113,14 +113,14 @@ void stepSphereLid(SpherePlanet& planet, size_t cell, double surfaceKelvin, doub
     const double baseKelvin = std::min(PrimordialSolidusK, std::max(surfaceKelvin, localMantleKelvin));
     const double deltaK = baseKelvin - surfaceKelvin;
     const double coolingEnergy = planet.state.magmaOceanClosed
-        ? MantleDensity * (0.5 * SilicateHeatCapacity * std::max(50.0, deltaK))
-        : MantleDensity * (SilicateFusionJkg + 0.5 * SilicateHeatCapacity * std::max(0.0, deltaK));
+        ? mantle::MantleDensity * (0.5 * SilicateHeatCapacity * std::max(50.0, deltaK))
+        : mantle::MantleDensity * (SilicateFusionJkg + 0.5 * SilicateHeatCapacity * std::max(0.0, deltaK));
     const double conduction = SilicateConductivity * deltaK;
     const double thickness = planet.solidLid[cell];
     double plumeErosionJm2 = 0.0;
-    if (planet.state.magmaOceanClosed && plumeExcessK > MantlePlumeExcessK && thickness > 0.0) {
-        const double activeExcessK = plumeExcessK - MantlePlumeExcessK;
-        const double viscScale = std::max(0.05, approx::cbrt(mantleSolidViscosityRatio(localMantleKelvin)));
+    if (planet.state.magmaOceanClosed && plumeExcessK > mantle::MantlePlumeExcessK && thickness > 0.0) {
+        const double activeExcessK = plumeExcessK - mantle::MantlePlumeExcessK;
+        const double viscScale = std::max(0.05, core::approx::cbrt(mantleSolidViscosityRatio(localMantleKelvin)));
         constexpr double PlumeBoundaryM = 5'000.0; // Davies (1994); Sleep (1994) impinging plume-head TBL
         const double plumeFluxWm2 = SilicateConductivity * activeExcessK / (PlumeBoundaryM * viscScale);
         plumeErosionJm2 = plumeFluxWm2 * seconds;

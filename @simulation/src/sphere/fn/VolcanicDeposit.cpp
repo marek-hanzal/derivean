@@ -19,24 +19,24 @@ std::array<uint32_t, 2> pageLocation(uint32_t cell) {
 }
 
 struct Alteration {
-    Material result{Material::Air};
+    material::Material result{material::Material::Air};
     double thresholdK{}, minimumSeconds{};
 };
 
-Alteration alteration(Material substrate) {
+Alteration alteration(material::Material substrate) {
     switch (substrate) {
-    case Material::Soil:
-    case Material::Clay:
-    case Material::Silt:
-        return {Material::BakedEarth, 710.0, 600.0};
-    case Material::Mudstone:
-    case Material::Shale:
-        return {Material::Hornfels, 925.0, 6.0 * 3600.0};
-    case Material::Tuff:
-    case Material::LapilliTuff:
-        return {Material::Hornfels, 975.0, 6.0 * 3600.0};
-    case Material::Ignimbrite:
-        return {Material::Hornfels, 1000.0, 24.0 * 3600.0};
+    case material::Material::Soil:
+    case material::Material::Clay:
+    case material::Material::Silt:
+        return {material::Material::BakedEarth, 710.0, 600.0};
+    case material::Material::Mudstone:
+    case material::Material::Shale:
+        return {material::Material::Hornfels, 925.0, 6.0 * 3600.0};
+    case material::Material::Tuff:
+    case material::Material::LapilliTuff:
+        return {material::Material::Hornfels, 975.0, 6.0 * 3600.0};
+    case material::Material::Ignimbrite:
+        return {material::Material::Hornfels, 1000.0, 24.0 * 3600.0};
     default:
         return {};
     }
@@ -44,7 +44,7 @@ Alteration alteration(Material substrate) {
 
 } // namespace
 
-Vec3 volcanicFlowDirection(const TangentAnchor& anchor, uint32_t cell) {
+geometry::Vec3 volcanicFlowDirection(const TangentAnchor& anchor, uint32_t cell) {
     const auto [x, z] = volcanicFlowCoordinates(cell);
     return normalized(anchor.up * anchor.radius + anchor.east * (x * VolcanicFlowCellM) + anchor.south * (z * VolcanicFlowCellM));
 }
@@ -65,16 +65,16 @@ VolcanicDepositCell& editVolcanicDepositCell(VolcanicDepositRegion& region, uint
 }
 
 void conductVolcanicContact(VolcanicDepositCell& cell, double kelvin, double seconds,
-                            double insulation, double ambientKelvin, Material substrate) {
+                            double insulation, double ambientKelvin, material::Material substrate) {
     // Carslaw & Jaeger (1959, credits/planet.md) / Tsang et al. (2019, credits/volcanism.md): two semi-infinite
     // media in contact reach interface temperature weighted by thermal effusivity e = sqrt(k rho c_p).
     // Raw heating exposure `heatingSeconds` advances thermal diffusion length across insulated ticks
     // (avoiding any discrete Zeno trap when insulation >= 0.15 m).
     if (!(seconds > 0.0)) return;
     const double tAmb = std::clamp(ambientKelvin, 100.0, 600.0);
-    const Material sub = substrate == Material::Air ? Material::Soil : substrate;
-    const auto& lavaMat = definitionOf(Material::Basalt);
-    const auto& subMat = definitionOf(sub);
+    const material::Material sub = substrate == material::Material::Air ? material::Material::Soil : substrate;
+    const auto& lavaMat = material::definitionOf(material::Material::Basalt);
+    const auto& subMat = material::definitionOf(sub);
     const double effLava = std::sqrt(std::max(1.0, double(lavaMat.thermalConductivity) * lavaMat.density * lavaMat.heatCapacity));
     const double effSub = std::sqrt(std::max(1.0, double(subMat.thermalConductivity) * subMat.density * subMat.heatCapacity));
     const double effWeight = effLava / (effLava + effSub);
@@ -87,40 +87,40 @@ void conductVolcanicContact(VolcanicDepositCell& cell, double kelvin, double sec
         double(subMat.thermalConductivity) / (double(subMat.heatCapacity) * double(subMat.density)));
     const double diffusionLength = std::sqrt(diffusivity * double(cell.heatingSeconds));
     const double shielding = insulation > 0.0
-        ? exact::erfc(insulation / std::max(0.02, 2.0 * diffusionLength)) : 1.0;
+        ? core::exact::erfc(insulation / std::max(0.02, 2.0 * diffusionLength)) : 1.0;
     cell.contactSeconds += float(seconds * shielding);
     cell.peakContactK = std::max(cell.peakContactK, float(tAmb + (contact - tAmb) * shielding));
 }
 
-double volcanicContactDepth(Material substrate, double seconds, double interfaceK, double ambientKelvin) {
+double volcanicContactDepth(material::Material substrate, double seconds, double interfaceK, double ambientKelvin) {
     const Alteration change = alteration(substrate);
-    if (change.result == Material::Air || seconds < change.minimumSeconds || interfaceK <= change.thresholdK) return 0.0;
+    if (change.result == material::Material::Air || seconds < change.minimumSeconds || interfaceK <= change.thresholdK) return 0.0;
     const double tAmb = std::clamp(ambientKelvin, 100.0, 600.0);
     if (interfaceK <= tAmb) return 0.0;
-    const auto& properties = definitionOf(substrate);
+    const auto& properties = material::definitionOf(substrate);
     const double diffusivity = properties.thermalConductivity / (properties.heatCapacity * properties.density);
     const double argument = (change.thresholdK - tAmb) / (interfaceK - tAmb);
     double lo = 0.0, hi = 2.0;
     for (int i = 0; i < 10; ++i) {
         const double mid = 0.5 * (lo + hi);
-        if (exact::erfc(mid) > argument) lo = mid;
+        if (core::exact::erfc(mid) > argument) lo = mid;
         else hi = mid;
     }
     return 2.0 * std::sqrt(diffusivity * seconds) * (0.5 * (lo + hi));
 }
 
-Material volcanicContactAt(Material substrate, double depth, double seconds, double interfaceK, double ambientKelvin) {
+material::Material volcanicContactAt(material::Material substrate, double depth, double seconds, double interfaceK, double ambientKelvin) {
     if (depth < 0.0) return substrate;
     const Alteration change = alteration(substrate);
-    if (change.result == Material::Air || seconds < change.minimumSeconds || interfaceK <= change.thresholdK) return substrate;
+    if (change.result == material::Material::Air || seconds < change.minimumSeconds || interfaceK <= change.thresholdK) return substrate;
     const double tAmb = std::clamp(ambientKelvin, 100.0, 600.0);
-    const auto& properties = definitionOf(substrate);
+    const auto& properties = material::definitionOf(substrate);
     const double diffusivity = properties.thermalConductivity / (properties.heatCapacity * properties.density);
-    const double localK = tAmb + (interfaceK - tAmb) * exact::erfc(depth / (2.0 * std::sqrt(diffusivity * seconds)));
+    const double localK = tAmb + (interfaceK - tAmb) * core::exact::erfc(depth / (2.0 * std::sqrt(diffusivity * seconds)));
     return localK >= change.thresholdK ? change.result : substrate;
 }
 
-VolcanicDepositSample sampleVolcanicDeposit(const VolcanicDepositSnapshot& snapshot, Vec3 dir, double filter, size_t skipRegion) {
+VolcanicDepositSample sampleVolcanicDeposit(const VolcanicDepositSnapshot& snapshot, geometry::Vec3 dir, double filter, size_t skipRegion) {
     constexpr double Reach = VolcanicFlowCellM * (VolcanicFlowHalfCells + 1) * 1.42;
     const double filterExtent = std::clamp(filter / VolcanicFlowCellM, 0.0, 4.0);
     VolcanicDepositSample total;
@@ -129,8 +129,8 @@ VolcanicDepositSample sampleVolcanicDeposit(const VolcanicDepositSnapshot& snaps
     for (size_t index = 0; index < snapshot.regions.size(); ++index) {
         if (index == skipRegion) continue;
         const auto& region = snapshot.regions[index];
-        if ((1.0 - dot(dir, region->anchor.up)) * (2.0 * PlanetRadius * PlanetRadius) > Reach * Reach) continue;
-        const Vec3 local = ecefToLocal(region->anchor, dir);
+        if ((1.0 - dot(dir, region->anchor.up)) * (2.0 * geometry::PlanetRadius * geometry::PlanetRadius) > Reach * Reach) continue;
+        const geometry::Vec3 local = ecefToLocal(region->anchor, dir);
         const double lx = local.x / VolcanicFlowCellM, lz = local.z / VolcanicFlowCellM;
         if (std::max(std::abs(lx), std::abs(lz)) >= VolcanicFlowHalfCells + 0.5) continue;
         const int cx = int(std::round(lx)), cz = int(std::round(lz));
@@ -151,8 +151,8 @@ VolcanicDepositSample sampleVolcanicDeposit(const VolcanicDepositSnapshot& snaps
                 out.lavaM += weight * at.lavaM;
                 out.pyroclastM += weight * at.pyroclastM;
                 weightSum += weight;
-                if (at.lavaM > 0.0 && out.lavaMaterial == Material::Air) out.lavaMaterial = at.lavaMaterial;
-                if (at.pyroclastM > 0.0 && out.pyroclastMaterial == Material::Air) out.pyroclastMaterial = at.pyroclastMaterial;
+                if (at.lavaM > 0.0 && out.lavaMaterial == material::Material::Air) out.lavaMaterial = at.lavaMaterial;
+                if (at.pyroclastM > 0.0 && out.pyroclastMaterial == material::Material::Air) out.pyroclastMaterial = at.pyroclastMaterial;
             }
             out.lavaM /= weightSum;
             out.pyroclastM /= weightSum;
@@ -164,12 +164,12 @@ VolcanicDepositSample sampleVolcanicDeposit(const VolcanicDepositSnapshot& snaps
         out.iceMeltM = nearest.iceMeltM;
         out.lavaSilicaMassFraction = nearest.lavaSilicaMassFraction;
         out.surfaceMaterial = nearest.surfaceMaterial;
-        if (nearest.lavaMaterial != Material::Air) out.lavaMaterial = nearest.lavaMaterial;
-        if (nearest.pyroclastMaterial != Material::Air) out.pyroclastMaterial = nearest.pyroclastMaterial;
-        if (out.surfaceMaterial == Material::Air)
+        if (nearest.lavaMaterial != material::Material::Air) out.lavaMaterial = nearest.lavaMaterial;
+        if (nearest.pyroclastMaterial != material::Material::Air) out.pyroclastMaterial = nearest.pyroclastMaterial;
+        if (out.surfaceMaterial == material::Material::Air)
             out.surfaceMaterial = out.lavaM >= out.pyroclastM ? out.lavaMaterial : out.pyroclastMaterial;
-        const auto latest = [&](double& time, Material existing, Material incoming) {
-            if (incoming == Material::Air) return false;
+        const auto latest = [&](double& time, material::Material existing, material::Material incoming) {
+            if (incoming == material::Material::Air) return false;
             if (nearest.lastLayerSeconds < time || (nearest.lastLayerSeconds == time && incoming <= existing)) return false;
             time = nearest.lastLayerSeconds;
             return true;
@@ -197,7 +197,7 @@ VolcanicDepositSample sampleVolcanicDeposit(const VolcanicDepositSnapshot& snaps
     return total;
 }
 
-VolcanicDepositSample volcanicFlowDepositAt(const SpherePlanet& planet, Vec3 dir, double filter) {
+VolcanicDepositSample volcanicFlowDepositAt(const SpherePlanet& planet, geometry::Vec3 dir, double filter) {
     return planet.volcanicDeposits ? sampleVolcanicDeposit(*planet.volcanicDeposits, dir, filter) : VolcanicDepositSample{};
 }
 

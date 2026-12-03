@@ -4,9 +4,10 @@
 
 #include <span>
 
+namespace derivean::core { class Workers; }
+
 namespace derivean::sim {
 
-class Workers;
 struct SpherePlanet;
 
 struct SphereWindStep {
@@ -20,7 +21,7 @@ struct SphereWindStep {
 // planet.surfaceKelvin with zero rain.
 // If provided, exchanges accumulate cover deflation and deposition per cell.
 SphereWindStep transportSphereSand(SpherePlanet& planet, double years, bool annualClimate,
-                                   Workers* workers = nullptr,
+                                   core::Workers* workers = nullptr,
                                    std::span<SphereRiverExchange> exchange = {});
 
 } // namespace derivean::sim

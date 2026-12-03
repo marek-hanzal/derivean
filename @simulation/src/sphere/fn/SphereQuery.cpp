@@ -32,7 +32,7 @@
 namespace derivean::sim {
 namespace {
 
-constexpr double GravityAccel = Gravity;
+constexpr double GravityAccel = physics::Gravity;
 
 void refreshGeoEvents(SphereWorld& world) {
     const double now = world.instant.seconds;
@@ -48,18 +48,18 @@ void refreshGeoEvents(SphereWorld& world) {
 
 } // namespace
 
-SphereWorld makeSphereWorld(uint64_t seed, double ageYears, int icoLevel, int spectralT, Workers* workers) {
+SphereWorld makeSphereWorld(uint64_t seed, double ageYears, int icoLevel, int spectralT, core::Workers* workers) {
     return makeSphereWorld(evolveSpherePlanet(seed, ageYears, icoLevel, workers), ageYears, spectralT, workers);
 }
 
-SphereWorld makeSphereWorld(SpherePlanet geology, double ageYears, int spectralT, Workers* workers) {
+SphereWorld makeSphereWorld(SpherePlanet geology, double ageYears, int spectralT, core::Workers* workers) {
     SphereWorld world;
     world.planet = std::move(geology);
     world.geoSites = extractGeoSites(world.planet);
     world.air = makeSpectralAir(world.planet, spectralT);
-    world.instant = Instant{.epoch = J2000, .seconds = 86400.0 * 172.0, .age = ageYears};
+    world.instant = astronomy::Instant{.epoch = astronomy::J2000, .seconds = 86400.0 * 172.0, .age = ageYears};
     world.air.timeSeconds = world.instant.seconds;
-    world.sky = skyAt(world.instant);
+    world.sky = astronomy::skyAt(world.instant);
     world.volcanicFlows.initialized = true;
     world.volcanicFlows.solvedSeconds = world.instant.seconds;
     // 3-day nonlinear T42 spin-up in CFL-safe 2-hour steps rolls moisture & vorticity into organic cyclone spirals.
@@ -77,7 +77,7 @@ SphereWorld makeSphereWorld(SpherePlanet geology, double ageYears, int spectralT
         syncSpectralAirSurface(world.air, world.planet);
     }
     world.air.timeSeconds = world.instant.seconds;
-    world.sky = skyAt(world.instant);
+    world.sky = astronomy::skyAt(world.instant);
     refreshGeoEvents(world);
     world.activeImpacts = activeImpactEvents(world.planet, world.instant.seconds);
     updateTsunamis(world);
@@ -86,11 +86,11 @@ SphereWorld makeSphereWorld(SpherePlanet geology, double ageYears, int spectralT
 
 bool advanceSphereWorld(SphereWorld& world, double calendarSeconds, int maxAirSteps) {
     if (!std::isfinite(calendarSeconds)) return false;
-    constexpr double SecondsPerYear = JulianYear;
+    constexpr double SecondsPerYear = astronomy::JulianYear;
     const double prev = world.instant.seconds;
     const double target = std::max(prev, calendarSeconds);
     world.instant.seconds = target;
-    world.sky = skyAt(world.instant);
+    world.sky = astronomy::skyAt(world.instant);
     bool geologyChanged = false;
     const double dtYears = (target - prev) / SecondsPerYear;
     if (dtYears > 0.0 && stepSpherePlanet(world.planet, dtYears)) {
@@ -102,7 +102,7 @@ bool advanceSphereWorld(SphereWorld& world, double calendarSeconds, int maxAirSt
     // Leave partial intervals and any catch-up beyond this call's budget on the calendar.
     const int limit = std::max(0, maxAirSteps);
     for (int done = 0; done < limit && target - world.air.timeSeconds >= WeatherStepSeconds; ++done) {
-        const Instant sub{.epoch = world.instant.epoch, .seconds = world.air.timeSeconds, .age = world.instant.age};
+        const astronomy::Instant sub{.epoch = world.instant.epoch, .seconds = world.air.timeSeconds, .age = world.instant.age};
         advanceVolcanicForcing(world.air, world.planet, world.geoSites, sub.seconds, WeatherStepSeconds);
         injectImpactEjectaDustForWindow(world.air, world.planet, sub.seconds, WeatherStepSeconds);
         stepSpectralAir(world.air, world.planet, sub, WeatherStepSeconds);
@@ -113,7 +113,7 @@ bool advanceSphereWorld(SphereWorld& world, double calendarSeconds, int maxAirSt
     return geologyChanged;
 }
 
-Vec3 findSphereSpawn(const SphereWorld& world, Workers* workers) {
+geometry::Vec3 findSphereSpawn(const SphereWorld& world, core::Workers* workers) {
     const SpherePlanet& planet = world.planet;
     const IcoGrid& grid = *planet.grid;
     const bool hasOcean = planet.surfaceWater > 0.0;
@@ -155,8 +155,8 @@ Vec3 findSphereSpawn(const SphereWorld& world, Workers* workers) {
             const double prec = double(planet.precipitation[size_t(c)]);
             const double temp = double(planet.temperature[size_t(c)]);
             const double lush = std::clamp((prec - 0.35) / 0.65, 0.0, 1.0);
-            const double mild = exact::exp(-exact::pow((temp - 289.0) / 14.0, 2.0));
-            const double lowBonus = exact::exp(-exact::pow((realH - 75.0) / 120.0, 2.0));
+            const double mild = core::exact::exp(-core::exact::pow((temp - 289.0) / 14.0, 2.0));
+            const double lowBonus = core::exact::exp(-core::exact::pow((realH - 75.0) / 120.0, 2.0));
             const double flatBonus = std::max(0.0, 1.0 - col.slope * 3.0) * 140.0;
             const double score = (nearSea ? 650.0 : 0.0) + std::min(maxDiff, 850.0) * 0.75
                                + lush * 320.0 + mild * 240.0 + lowBonus * 180.0 + flatBonus
@@ -208,17 +208,17 @@ double sphereMarineSurface(const SphereTerrainColumn& column) {
     return head > column.ground ? head : DryWaterLevel;
 }
 
-SphereSample sampleSphereSurface(const SphereWorld& world, Vec3 unitDir, int32_t* cellHint) {
-    const Vec3 u = normalized(unitDir);
+SphereSample sampleSphereSurface(const SphereWorld& world, geometry::Vec3 unitDir, int32_t* cellHint) {
+    const geometry::Vec3 u = normalized(unitDir);
     const SphereTerrainColumn col = sampleSphereTerrain(world.planet, u, cellHint);
-    return sampleSphere(world, u * (PlanetRadius + col.ground), cellHint, &col);
+    return sampleSphere(world, u * (geometry::PlanetRadius + col.ground), cellHint, &col);
 }
 
-SphereSample sampleSphere(const SphereWorld& world, Vec3 ecefPos, int32_t* cellHint,
+SphereSample sampleSphere(const SphereWorld& world, geometry::Vec3 ecefPos, int32_t* cellHint,
                           const SphereTerrainColumn* precomputedCol) {
     const double r = length(ecefPos);
-    const Vec3 u = r > 1e-12 ? ecefPos * (1.0 / r) : Vec3{0, 0, 1};
-    const double altitude = r - PlanetRadius;
+    const geometry::Vec3 u = r > 1e-12 ? ecefPos * (1.0 / r) : geometry::Vec3{0, 0, 1};
+    const double altitude = r - geometry::PlanetRadius;
     const SphereTerrainColumn col = precomputedCol
         ? *precomputedCol
         : sampleSphereTerrain(world.planet, u, cellHint);
@@ -226,14 +226,14 @@ SphereSample sampleSphere(const SphereWorld& world, Vec3 ecefPos, int32_t* cellH
     const AirSample air = sampleSpectralAirAt(world.air, u, airHeight - weatherDatum(world.planet),
                                              world.activeEvents, world.instant.seconds);
     // Topocentric Sun and Moon directions from ecefPos match sunCoverage() and moonAngularRadius() exactly (DREV-030).
-    const Vec3 sunDir = normalized(world.sky.sun - ecefPos);
-    const Vec3 moonDir = moonDirection(world.sky, ecefPos);
+    const geometry::Vec3 sunDir = normalized(world.sky.sun - ecefPos);
+    const geometry::Vec3 moonDir = astronomy::moonDirection(world.sky, ecefPos);
 
     SphereSample s;
     s.unitDir = u;
     s.altitude = altitude;
-    s.latitude = exact::asin(std::clamp(u.z, -1.0, 1.0));
-    s.longitude = exact::atan2(u.y, u.x);
+    s.latitude = core::exact::asin(std::clamp(u.z, -1.0, 1.0));
+    s.longitude = core::exact::atan2(u.y, u.x);
     s.groundHeight = col.ground;
     s.rockHeight = col.rock;
     s.seaLevel = world.planet.seaLevel;
@@ -261,12 +261,12 @@ SphereSample sampleSphere(const SphereWorld& world, Vec3 ecefPos, int32_t* cellH
     const bool inOcean = col.oceanConnected && altitude <= world.planet.seaLevel;
     const bool inFresh = !inOcean && inlandLevel > col.ground && altitude <= inlandLevel;
     s.material = altitude > col.ground
-        ? ((inOcean || inFresh) ? Material::Water : Material::Air)
+        ? ((inOcean || inFresh) ? material::Material::Water : material::Material::Air)
         : sphereSolidAt(world.planet, col, u, altitude);
 
     s.wind = air.wind;
     const double heatFade = col.impactHeatK > 0.0
-        ? exact::exp(-std::max(0.0, altitude - col.ground) / 35.0)
+        ? core::exact::exp(-std::max(0.0, altitude - col.ground) / 35.0)
         : 0.0;
     s.temperature = air.temperature + col.impactHeatK * heatFade;
     s.pressure = air.pressure;
@@ -294,7 +294,7 @@ SphereSample sampleSphere(const SphereWorld& world, Vec3 ecefPos, int32_t* cellH
             ? sampleField(world.planet.oceanSalinity, marine) : world.planet.salinity;
     }
     if (hasOceanFields && hasMarineSample) {
-        const Vec3 cur = world.planet.oceanCurrent[size_t(marine.v[0])] * marine.w[0]
+        const geometry::Vec3 cur = world.planet.oceanCurrent[size_t(marine.v[0])] * marine.w[0]
                        + world.planet.oceanCurrent[size_t(marine.v[1])] * marine.w[1]
                        + world.planet.oceanCurrent[size_t(marine.v[2])] * marine.w[2];
         s.oceanCurrent = cur - u * dot(cur, u);
@@ -333,13 +333,13 @@ SphereSample sampleSphere(const SphereWorld& world, Vec3 ecefPos, int32_t* cellH
 
 void sampleSphereBlock(const SpherePlanet& planet, const TangentAnchor& anchor,
                        double originX, double originY, double originZ, double step,
-                       int countX, int countY, int countZ, Material* out) {
+                       int countX, int countY, int countZ, material::Material* out) {
     int32_t hint = -1;
     for (int z = 0; z < countZ; ++z) {
         const double lz = originZ + (double(z) + 0.5) * step;
         for (int x = 0; x < countX; ++x) {
             const double lx = originX + (double(x) + 0.5) * step;
-            const Vec3 u = normalized(anchor.up * anchor.radius + anchor.east * lx + anchor.south * lz);
+            const geometry::Vec3 u = normalized(anchor.up * anchor.radius + anchor.east * lx + anchor.south * lz);
             const SphereTerrainColumn col = sampleSphereTerrain(planet, u, &hint);
             for (int y = 0; y < countY; ++y) {
                 const double alt = originY + (double(y) + 0.5) * step;
@@ -352,7 +352,7 @@ void sampleSphereBlock(const SpherePlanet& planet, const TangentAnchor& anchor,
 
 void sampleSphereBlock(const SphereWorld& world, const TangentAnchor& anchor,
                        double originX, double originY, double originZ, double step,
-                       int countX, int countY, int countZ, Material* out) {
+                       int countX, int countY, int countZ, material::Material* out) {
     sampleSphereBlock(world.planet, anchor, originX, originY, originZ, step, countX, countY, countZ, out);
 }
 

@@ -2,7 +2,7 @@
 
 #include "geometry/type/Vec3.hpp"
 
-namespace derivean::sim {
+namespace derivean::geometry {
 
 // Geocentric latitude and longitude in radians, east positive. Only for reading and for the user:
 // positions are faces and cells, or ECEF.
@@ -41,4 +41,4 @@ struct LocalFrame {
     SurfaceFrame axes;
 };
 
-} // namespace derivean::sim
+} // namespace derivean::geometry

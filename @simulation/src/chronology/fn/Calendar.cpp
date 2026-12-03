@@ -2,7 +2,7 @@
 
 #include <cmath>
 
-namespace derivean::sim {
+namespace derivean::chronology {
 namespace {
 
 double turns(double value) { return value - std::floor(value); }
@@ -15,4 +15,4 @@ double dayOfYear(const Calendar& calendar) { return yearFraction(calendar) * Yea
 
 double hourOfDay(const Calendar& calendar) { return turns(calendar.seconds / DaySeconds) * 24.0; }
 
-} // namespace derivean::sim
+} // namespace derivean::chronology

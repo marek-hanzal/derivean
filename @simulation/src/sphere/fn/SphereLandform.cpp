@@ -37,7 +37,7 @@ struct RegionalColumn {
 
 struct LandformWorkspace {
     std::vector<RegionalColumn> regional;
-    std::vector<Vec3> departure;
+    std::vector<geometry::Vec3> departure;
     std::vector<int32_t> sourceHint;
     std::vector<uint8_t> trace;
     std::vector<uint8_t> affected;
@@ -52,7 +52,7 @@ LandformWorkspace& landformWorkspace() {
 }
 
 void buildRegionalColumns(const SpherePlanet& planet, const SphereDetailGrid& detail,
-                          bool routing, Workers* workers, std::vector<RegionalColumn>& columns) {
+                          bool routing, core::Workers* workers, std::vector<RegionalColumn>& columns) {
     const auto& grid = *planet.grid;
     columns.resize(size_t(grid.cells));
     const auto build = [&](int begin, int end) {
@@ -73,7 +73,7 @@ void buildRegionalColumns(const SpherePlanet& planet, const SphereDetailGrid& de
             if (!routing) continue;
             const float kelvin = planet.temperature[i];
             if (column.head > planet.elevation[i] || kelvin <= 273.15f || planet.surfaceWater <= 0.0) continue;
-            column.runoff = runoffOf(planet.precipitation[i], kelvin - 273.15f) * detail.runoffAreaScale[i];
+            column.runoff = hydrology::runoffOf(planet.precipitation[i], kelvin - 273.15f) * detail.runoffAreaScale[i];
         }
     };
     if (workers && grid.cells >= 1024) workers->parallelFor(grid.cells, build, 256);
@@ -165,18 +165,18 @@ void limitVertexRelief(const SphereDetailGrid& grid, const LandformColumn& colum
     }
 }
 
-Vec3 interpolateVector(std::span<const Vec3> field, const TriangleSample& point) {
+geometry::Vec3 interpolateVector(std::span<const geometry::Vec3> field, const TriangleSample& point) {
     return field[point.v[0]] * point.w[0] + field[point.v[1]] * point.w[1] + field[point.v[2]] * point.w[2];
 }
 
-Vec3 upstreamPosition(const SpherePlanet& planet, int cell, double yearsPerRadius) {
+geometry::Vec3 upstreamPosition(const SpherePlanet& planet, int cell, double yearsPerRadius) {
     const auto& grid = *planet.grid;
-    const Vec3 u = grid.centre[cell];
-    const Vec3 first = planet.velocity[cell];
-    const Vec3 midpoint = normalized(u - (first - u * dot(u, first)) * (0.5 * yearsPerRadius));
-    const Vec3 midVelocity = interpolateVector(planet.velocity, locateTriangleUnit(grid, midpoint, cell));
-    const Vec3 tangent = midVelocity - midpoint * dot(midpoint, midVelocity);
-    const Vec3 transported = tangent - (midpoint + u) * (dot(tangent, u) / (1.0 + dot(midpoint, u)));
+    const geometry::Vec3 u = grid.centre[cell];
+    const geometry::Vec3 first = planet.velocity[cell];
+    const geometry::Vec3 midpoint = normalized(u - (first - u * dot(u, first)) * (0.5 * yearsPerRadius));
+    const geometry::Vec3 midVelocity = interpolateVector(planet.velocity, locateTriangleUnit(grid, midpoint, cell));
+    const geometry::Vec3 tangent = midVelocity - midpoint * dot(midpoint, midVelocity);
+    const geometry::Vec3 transported = tangent - (midpoint + u) * (dot(tangent, u) / (1.0 + dot(midpoint, u)));
     return normalized(u - transported * yearsPerRadius);
 }
 
@@ -262,7 +262,7 @@ void placeRegionalExchange(const SphereDetailGrid& detail,
     output.active[owner] = nonzero;
 }
 
-void reconcileLandform(SpherePlanet& planet, Workers* workers) {
+void reconcileLandform(SpherePlanet& planet, core::Workers* workers) {
     const auto& previous = planet.landform;
     if (!previous) return;
     const auto& detail = *previous->grid;
@@ -373,7 +373,7 @@ void reconcileLandform(SpherePlanet& planet, Workers* workers) {
 
 } // namespace
 
-std::vector<LandformColumn> readSphereRiverTerrain(const SpherePlanet& planet, Workers* workers) {
+std::vector<LandformColumn> readSphereRiverTerrain(const SpherePlanet& planet, core::Workers* workers) {
     const auto& detail = *planet.landform->grid;
     auto& ws = landformWorkspace();
     buildRegionalColumns(planet, detail, true, workers, ws.regional);
@@ -389,7 +389,7 @@ std::vector<LandformColumn> readSphereRiverTerrain(const SpherePlanet& planet, W
     return columns;
 }
 
-void advanceSphereLandform(SpherePlanet& planet, Workers* workers, double stepYears, bool runoffAvailable) {
+void advanceSphereLandform(SpherePlanet& planet, core::Workers* workers, double stepYears, bool runoffAvailable) {
     const auto& previous = planet.landform;
     // Align L7 drainage & relief updates directly with geological steps whenever
     // authoritative fluvial, coastal, or aeolian exchange is present (no multi-Myr lag).
@@ -400,7 +400,7 @@ void advanceSphereLandform(SpherePlanet& planet, Workers* workers, double stepYe
             });
     const bool moving = previous && stepYears > 0.0
         && std::any_of(previous->active.begin(), previous->active.end(), [](uint8_t active) { return active != 0; })
-        && std::any_of(planet.velocity.begin(), planet.velocity.end(), [](Vec3 v) { return dot(v, v) > 0.0; });
+        && std::any_of(planet.velocity.begin(), planet.velocity.end(), [](geometry::Vec3 v) { return dot(v, v) > 0.0; });
     if (!routing && !moving) {
         reconcileLandform(planet, workers);
         if (planet.landform && planet.landform->channels) {
@@ -455,7 +455,7 @@ void advanceSphereLandform(SpherePlanet& planet, Workers* workers, double stepYe
     }
     if (moving) parallel(coarseCount, 256, [&](int begin, int end) {
         for (int i = begin; i < end; ++i) {
-            const auto p = upstreamPosition(planet, i, stepYears / PlanetRadius);
+            const auto p = upstreamPosition(planet, i, stepYears / geometry::PlanetRadius);
             departure[size_t(i)] = p - planet.grid->centre[size_t(i)];
             const int source = locateCellUnit(*planet.grid, p, i);
             sourceHint[size_t(i)] = source;
@@ -492,7 +492,7 @@ void advanceSphereLandform(SpherePlanet& planet, Workers* workers, double stepYe
         const auto column = readColumn(planet, detail, regional, i, anchor);
         if (!previous || !column.solid || !column.stableBasin) return column;
         if (moving && affected[size_t(owner)]) {
-            const Vec3 depart = normalized(detail.centre[size_t(i)] + interpolateVector(departure, anchor));
+            const geometry::Vec3 depart = normalized(detail.centre[size_t(i)] + interpolateVector(departure, anchor));
             int32_t coarseFace = -1;
             const TriangleSample sample = locateTriangleUnit(*planet.grid, depart, hint, &coarseFace, lastCoarseFace);
             hint = sample.v[0];

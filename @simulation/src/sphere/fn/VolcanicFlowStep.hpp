@@ -35,12 +35,12 @@ void coolVolcanicLava(VolcanicFlowRegion& region, VolcanicDepositRegion& deposit
                      const VolcanicExternalHeight& externalGround = {});
 
 double volcanicLavaSolidus(double silicaMassFraction);
-Material volcanicLavaMaterial(double silicaMassFraction, bool quenched);
+material::Material volcanicLavaMaterial(double silicaMassFraction, bool quenched);
 void coolVolcanicBody(VolcanicMobile& body, VolcanicFlowRegion& region, VolcanicDepositRegion& deposits,
                       VolcanicFlowEdits& edits, uint32_t cell, double thickness, double waterDepthM,
                       double substrateTopM, double dt);
 void heatVolcanicFloor(VolcanicDepositRegion& deposits, VolcanicFlowEdits& edits, uint32_t cell,
                        double kelvin, double dt, double substrateTopM, double ambientKelvin = 288.0,
-                       Material substrate = Material::Soil);
+                       material::Material substrate = material::Material::Soil);
 
 } // namespace derivean::sim

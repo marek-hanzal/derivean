@@ -46,7 +46,7 @@ void debitBoundWater(SpherePlanet& planet, double released) {
 
 } // namespace
 
-void stepSphereCrustWater(SpherePlanet& planet, double dtYears, Workers* workers) {
+void stepSphereCrustWater(SpherePlanet& planet, double dtYears, core::Workers* workers) {
     const double available = planet.surfaceWater - planet.freshwaterVolume;
     if (available <= 0.0 || dtYears <= 0.0) return;
 
@@ -54,7 +54,7 @@ void stepSphereCrustWater(SpherePlanet& planet, double dtYears, Workers* workers
     const bool hasAlteredCrust = !planet.alteredCrust.empty();
     const bool localStock = !planet.marineCellM3.empty();
     const bool hasDamage = !planet.tectonics.damage.empty();
-    const double bendReacted = -approx::expm1(-dtYears / (5.0 * Myr));
+    const double bendReacted = -core::approx::expm1(-dtYears / (5.0 * chronology::Myr));
     struct CrustWaterScratch {
         std::vector<double> shallowDemands, buriedDemands;
     };
@@ -98,9 +98,9 @@ void stepSphereCrustWater(SpherePlanet& planet, double dtYears, Workers* workers
             const double base = top + gradient * basaltDepth;
             const double coverMass = (planet.felsic[i] * FelsicDensity
                                     + sedimentVolume(planet, i) * SedimentDensity) / area;
-            const double pressure = sphereSurfaceOverburden(planet, size_t(i)) + Gravity * coverMass;
+            const double pressure = sphereSurfaceOverburden(planet, size_t(i)) + physics::Gravity * coverMass;
             const auto hydration = crustHydration(pressure, top, base, basaltDepth, dtYears, exposedArea);
-            const double capacity = hydration.capacityKg / LiquidEquivalentDensity;
+            const double capacity = hydration.capacityKg / physics::LiquidEquivalentDensity;
             const double existing = hasAlteredCrust ? planet.alteredCrust[i].shallowWater : 0.0;
             const double shallowReq = std::max(0.0, capacity - existing) * hydration.reactedFraction;
             // Outer-rise bend faulting in mature oceanic lithosphere opens deep seawater
@@ -113,7 +113,7 @@ void stepSphereCrustWater(SpherePlanet& planet, double dtYears, Workers* workers
                     lid, felsicM, basaltM, cover, surface, gradient, dmg, coverSeal);
                 if (bendDepth > 0.0) {
                     const double deepCap = bendDepth * exposedArea
-                        * (MantleDensity * SerpentiniteWaterFraction / LiquidEquivalentDensity);
+                        * (mantle::MantleDensity * SerpentiniteWaterFraction / physics::LiquidEquivalentDensity);
                     const double existingBuried = hasAlteredCrust ? planet.alteredCrust[i].buriedWater : 0.0;
                     buriedReq = std::max(0.0, deepCap - existingBuried) * bendReacted;
                 }
@@ -219,7 +219,7 @@ void buryCrustWater(CrustAlteration& crust, double areaM2, double placedBasaltM3
         if (deepVol <= 0.0) return;
         buriedBasalt = std::min(placedBasaltM3, deepVol);
     }
-    const double share = -approx::expm1(-buriedBasalt / upperVol);
+    const double share = -core::approx::expm1(-buriedBasalt / upperVol);
     const double water = crust.shallowWater * share;
     crust.shallowWater -= water;
     crust.buriedWater += water;

@@ -17,7 +17,7 @@ struct CoverDeposit {
 };
 
 struct StashedTerrainCover {
-    sim::Vec3 ecef;
+    geometry::Vec3 ecef;
     SurfaceCover layer;
 };
 
@@ -29,7 +29,7 @@ struct TerrainCoverProjection {
 
 // Highest exposed and dry solid voxel in an authoritative, resolved stream column.
 std::optional<Cell> coverSurface(const Game& game, int x, int z);
-std::optional<sim::Vec3> projectedCoverOrigin(const Game& game, Cell surface);
+std::optional<geometry::Vec3> projectedCoverOrigin(const Game& game, Cell surface);
 // Deposits on the exposed top, turning each group of 16 sixteenths into a terrain voxel.
 // The return value, or sixteenths field after a batch, is the amount accepted.
 int depositCover(Game& game, Cell surface, Material material, int sixteenths);

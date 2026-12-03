@@ -3,7 +3,7 @@
 #include <array>
 #include <cstdint>
 
-namespace derivean::sim {
+namespace derivean::astronomy {
 
 // Standish (1992) JPL "Approximate Positions of the Major Planets" (Table 1, 1800-2050 AD, J2000 ecliptic).
 // Elements are held fixed in deep time ("the universe is a constant", docs/handoff/README.md).
@@ -65,4 +65,4 @@ inline constexpr std::array<MeteorShowerSpec, 10> ImoShowers{{
     {"Geminids",         262.20, 1.80, 112.0,  33.0, 150.0, 35.0, 2.6},
 }};
 
-} // namespace derivean::sim
+} // namespace derivean::astronomy

@@ -3,7 +3,7 @@
 #include "astronomy/type/Sky.hpp"
 #include "geometry/type/Vec3.hpp"
 
-namespace derivean::sim {
+namespace derivean::astronomy {
 
 // Eclipses follow from the positions of the three bodies; nothing is scheduled. The shadow is described
 // on the fundamental plane as in NASA's canons (Espenak & Meeus 2006, 2009). Discs are uniform
@@ -11,7 +11,7 @@ namespace derivean::sim {
 // canons use the equatorial 6 378 137 m).
 
 // Share [0, 1] of the Sun's disc that the Moon hides from an observer (Earth frame, m).
-double sunCoverage(const Sky& sky, Vec3 observer);
+double sunCoverage(const Sky& sky, geometry::Vec3 observer);
 
 // The Moon's shadow on the fundamental plane, through the Earth's centre across the shadow's axis.
 // Somewhere on the planet sees the Sun eclipsed while `axisDistance` < planetRadius + `penumbraRadius`;
@@ -37,4 +37,4 @@ struct LunarShadow {
 };
 LunarShadow lunarShadow(const Sky& sky, double planetRadius);
 
-} // namespace derivean::sim
+} // namespace derivean::astronomy

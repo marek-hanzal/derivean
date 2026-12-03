@@ -11,7 +11,7 @@
 namespace derivean {
 namespace {
 
-using sim::Vec3;
+using geometry::Vec3;
 using Axes = std::array<Vec3, 3>;
 constexpr Axes WorldAxes{{{1, 0, 0}, {0, 1, 0}, {0, 0, 1}}};
 constexpr double HalfVoxel = double(VoxelSize) / 2;
@@ -30,10 +30,10 @@ Vec3 rotate(const Axes& axes, Vec3 v) {
 Axes rotationAxes(Rotation q) {
     const Vec3 v{q[0], q[1], q[2]};
     const double w = q[3];
-    const double scale = 2.0 / (sim::dot(v, v) + w * w);
+    const double scale = 2.0 / (geometry::dot(v, v) + w * w);
     const auto turn = [&](Vec3 axis) {
-        const Vec3 t = sim::cross(v, axis) * scale;
-        return axis + t * w + sim::cross(v, t);
+        const Vec3 t = geometry::cross(v, axis) * scale;
+        return axis + t * w + geometry::cross(v, t);
     };
     return {turn(WorldAxes[0]), turn(WorldAxes[1]), turn(WorldAxes[2])};
 }
@@ -54,8 +54,8 @@ struct Sweep {
         const double s = std::sin(angle * t);
         const double c = std::cos(angle * t);
         const auto turn = [&](Vec3 a) {
-            const Vec3 along = axis * sim::dot(axis, a);
-            return along + (a - along) * c + sim::cross(axis, a) * s;
+            const Vec3 along = axis * geometry::dot(axis, a);
+            return along + (a - along) * c + geometry::cross(axis, a) * s;
         };
         return {turn(start[0]), turn(start[1]), turn(start[2])};
     }
@@ -72,13 +72,13 @@ Sweep makeSweep(const DebrisBody& body, const Pose& pose) {
     const Vec3 center0 = vector(body.prevPose.position) + rotate(axes, localCenter);
     const Vec3 center1 = vector(pose.position) + rotate(rotationAxes(pose.rotation), localCenter);
     const Cell size = body.piece.voxels.bounds.size();
-    const double radius = sim::length({
+    const double radius = geometry::length({
         std::max(localCenter.x, size.x * double(VoxelSize) - localCenter.x),
         std::max(localCenter.y, size.y * double(VoxelSize) - localCenter.y),
         std::max(localCenter.z, size.z * double(VoxelSize) - localCenter.z),
     });
     return {localCenter, center0, center1 - center0, axes,
-            sine > 5e-7f ? sim::normalized(vector(xyz)) : WorldAxes[0],
+            sine > 5e-7f ? geometry::normalized(vector(xyz)) : WorldAxes[0],
             sine > 5e-7f ? 2.0 * std::atan2(double(sine), double(delta.GetW())) : 0.0, radius};
 }
 
@@ -94,12 +94,12 @@ std::optional<double> sweptBox(Vec3 start, Vec3 end, const Axes& axes, Vec3 targ
     const Vec3 motion = end - start;
     double enter = 0.0, exit = 1.0;
     const auto clip = [&](Vec3 axis) {
-        if (sim::dot(axis, axis) < 1e-12) return true;
+        if (geometry::dot(axis, axis) < 1e-12) return true;
         const double radius = half.x * std::abs(axis.x) + half.y * std::abs(axis.y) + half.z * std::abs(axis.z)
-            + HalfVoxel * (std::abs(sim::dot(axis, axes[0])) + std::abs(sim::dot(axis, axes[1]))
-                           + std::abs(sim::dot(axis, axes[2])));
-        const double from = sim::dot(relative, axis);
-        const double travel = sim::dot(motion, axis);
+            + HalfVoxel * (std::abs(geometry::dot(axis, axes[0])) + std::abs(geometry::dot(axis, axes[1]))
+                           + std::abs(geometry::dot(axis, axes[2])));
+        const double from = geometry::dot(relative, axis);
+        const double travel = geometry::dot(motion, axis);
         if (std::abs(travel) < 1e-12) return std::abs(from) <= radius;
         double a = (-radius - from) / travel, b = (radius - from) / travel;
         if (a > b) std::swap(a, b);
@@ -113,7 +113,7 @@ std::optional<double> sweptBox(Vec3 start, Vec3 end, const Axes& axes, Vec3 targ
         if (!clip(axis)) return std::nullopt;
     for (Vec3 a : WorldAxes)
         for (Vec3 b : axes)
-            if (!clip(sim::cross(a, b))) return std::nullopt;
+            if (!clip(geometry::cross(a, b))) return std::nullopt;
     return enter;
 }
 
@@ -125,7 +125,7 @@ std::optional<double> rotatingHit(const Sweep& sweep, Vec3 cell, Vec3 surface, V
     const double angle = sweep.angle * (last - first);
     // Enclose both the deviation of the centre arc from its chord and the turn of the cube
     // about its own centre. Confirm actual overlap in the final time interval.
-    const double pad = sagitta(sim::length(cell), angle) + 2 * HalfDiagonal * std::sin(angle / 4);
+    const double pad = sagitta(geometry::length(cell), angle) + 2 * HalfDiagonal * std::sin(angle / 4);
     if (!sweptBox(start, end, axes, surface, half + Vec3{pad, pad, pad})) return std::nullopt;
     if (sweptBox(start, start, sweep.axes(first), surface, half)) return first;
     if (depth == 0) {
@@ -153,14 +153,14 @@ std::optional<Vec3> contactPoint(Vec3 cell, const Axes& axes, Vec3 surface) {
     for (Vec3 axis : axes) {
         for (int sign : {-1, 1}) {
             const Vec3 normal = axis * sign;
-            const double limit = HalfVoxel + sim::dot(normal, cell - surface) + 1e-8;
+            const double limit = HalfVoxel + geometry::dot(normal, cell - surface) + 1e-8;
             std::array<Vec3, 10> clipped;
             size_t next = 0;
             Vec3 previous = polygon[count - 1];
-            double before = sim::dot(normal, previous) - limit;
+            double before = geometry::dot(normal, previous) - limit;
             for (size_t i = 0; i < count; ++i) {
                 const Vec3 current = polygon[i];
-                const double after = sim::dot(normal, current) - limit;
+                const double after = geometry::dot(normal, current) - limit;
                 if ((before < 0 && after > 0) || (before > 0 && after < 0))
                     clipped[next++] = previous + (current - previous) * (before / (before - after));
                 if (after <= 0) clipped[next++] = current;
@@ -189,12 +189,12 @@ void testSurface(const DebrisBody& body, const Sweep& sweep, Vec3 surface, doubl
     const double arc = sweep.angle * (last - first);
     // Error bound for interpolating the inverse rotation of a fixed world point.
     // Its second derivative includes both the turn and the body's translation.
-    const double distance = std::max(sim::length(d0), sim::length(d1)) + std::numbers::sqrt2 * HalfVoxel;
-    const double pad = arc * (arc * distance + 2 * sim::length(center1 - center0)) / 8;
+    const double distance = std::max(geometry::length(d0), geometry::length(d1)) + std::numbers::sqrt2 * HalfVoxel;
+    const double pad = arc * (arc * distance + 2 * geometry::length(center1 - center0)) / 8;
     Cell low{}, high{};
     const auto range = [&](size_t axis, double offset, int mn, int mx, int& lo, int& hi) {
         const Vec3 a = firstAxes[axis], b = lastAxes[axis];
-        const double pa = sim::dot(a, d0), pb = sim::dot(b, d1);
+        const double pa = geometry::dot(a, d0), pb = geometry::dot(b, d1);
         const double ha = HalfVoxel * (std::abs(a.x) + std::abs(a.z));
         const double hb = HalfVoxel * (std::abs(b.x) + std::abs(b.z));
         lo = std::max(mn, mn + int(std::floor((std::min(pa - ha, pb - hb) + offset - pad) / VoxelSize)));
@@ -230,7 +230,7 @@ void testSurface(const DebrisBody& body, const Sweep& sweep, Vec3 surface, doubl
                 const auto contact = contactPoint(center + rotate(impactAxes, cell), impactAxes, surface);
                 if (!contact) continue;
                 const Vec3 travel = sweep.centerDelta
-                    + sim::cross(sweep.axis * sweep.angle, *contact - center);
+                    + geometry::cross(sweep.axis * sweep.angle, *contact - center);
                 const double speed = -travel.y / step;
                 const double energy = 0.5 * body.mass * speed * speed;
                 if (speed >= MinImpactSpeed && energy >= MinImpactEnergy)

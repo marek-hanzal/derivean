@@ -9,7 +9,7 @@ namespace derivean {
 
 struct AimDestination {
     bool recenter{};
-    sim::Vec3 sphereDir{};
+    geometry::Vec3 sphereDir{};
     Position localFeet{};
 };
 

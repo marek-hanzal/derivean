@@ -41,29 +41,29 @@ constexpr double MoistureResidenceSec = 9.0 * 86400.0; // s, atmospheric water-v
 constexpr double MoistureTransportSpeedMs = 3.2;    // m/s, net synoptic moisture advection speed (Trenberth 1998 Fig. 6 -> L_q ≈ 2488 km)
 constexpr double MoistureLengthM = MoistureTransportSpeedMs * MoistureResidenceSec;
 constexpr int UpwindSteps = 10;
-constexpr double UpwindStepRad = (MoistureLengthM / double(UpwindSteps)) / PlanetRadius;
+constexpr double UpwindStepRad = (MoistureLengthM / double(UpwindSteps)) / geometry::PlanetRadius;
 
 // Held & Hou (1980), JAS 37(3), Eq. 18 & §3: Hadley cell poleward extent
 // φ_H = sqrt(5 g H Δ_H / (3 Ω² R_p²)), bounded strictly by physical [0, π/2].
 double hadleyLatitudeRad(double omega) {
     constexpr double EquatorPoleDeltaH = 1.0 / 3.0;
     const double w = std::max(1.0e-9, omega);
-    const double arg = (5.0 * Gravity * TroposphereDepthM * EquatorPoleDeltaH) /
-                       (3.0 * w * w * PlanetRadius * PlanetRadius);
+    const double arg = (5.0 * physics::Gravity * TroposphereDepthM * EquatorPoleDeltaH) /
+                       (3.0 * w * w * geometry::PlanetRadius * geometry::PlanetRadius);
     return std::min(0.5 * std::numbers::pi, std::sqrt(arg));
 }
 
 // Three-cell surface wind direction (Peixoto & Oort 1992 Ch. 7; Holton & Hakim 2012 §5.3):
 // Hadley trade easterlies (0..φ_H), mid-latitude westerlies (φ_H..3φ_H), polar easterlies,
 // with ~15° Ekman boundary-layer cross-isobaric meridional convergence/divergence.
-Vec3 beltWindDirection(Vec3 u, double hadleyRad) {
+geometry::Vec3 beltWindDirection(geometry::Vec3 u, double hadleyRad) {
     constexpr double EkmanCrossIsobar = 0.25881904510252074; // sin(15°), Holton & Hakim (2012) §5.3
-    const double lat = approx::asin(std::clamp(u.z, -1.0, 1.0));
+    const double lat = core::approx::asin(std::clamp(u.z, -1.0, 1.0));
     const double cosLat = std::sqrt(std::max(0.0, 1.0 - u.z * u.z));
-    const SurfaceFrame f = geographicFrame(u);
+    const geometry::SurfaceFrame f = geometry::geographicFrame(u);
     const double phase = std::min(2.0 * std::numbers::pi, std::abs(lat) * (0.5 * std::numbers::pi / hadleyRad));
-    const double zonal = -approx::cos(phase);
-    const double merid = -EkmanCrossIsobar * approx::sin(2.0 * phase) * (lat >= 0.0 ? 1.0 : -1.0) * cosLat;
+    const double zonal = -core::approx::cos(phase);
+    const double merid = -EkmanCrossIsobar * core::approx::sin(2.0 * phase) * (lat >= 0.0 ? 1.0 : -1.0) * cosLat;
     return normalized(f.first * zonal + f.second * merid);
 }
 
@@ -72,9 +72,9 @@ Vec3 beltWindDirection(Vec3 u, double hadleyRad) {
 // ITCZ ascent (+1.5 at θ=0), subtropical subsidence (0.5 at θ=π/2), mid-latitude storm-track ascent
 // (+1.5 at θ=π), and polar subsidence (0.5 at θ=3π/2).
 double zonalConvergenceFactor(double absSinLat, double hadleyRad) {
-    const double absLat = approx::asin(std::clamp(absSinLat, 0.0, 1.0));
+    const double absLat = core::approx::asin(std::clamp(absSinLat, 0.0, 1.0));
     const double phase = std::min(2.0 * std::numbers::pi, absLat * (0.5 * std::numbers::pi / hadleyRad));
-    return 1.0 + 0.5 * approx::cos(2.0 * phase);
+    return 1.0 + 0.5 * core::approx::cos(2.0 * phase);
 }
 
 struct UpwindSample {
@@ -84,12 +84,12 @@ struct UpwindSample {
 
 struct StaticClimateTable {
     double hadleyRad = 0.0;
-    std::vector<Vec3> tradeWind;
+    std::vector<geometry::Vec3> tradeWind;
     std::vector<UpwindSample> upwindSamples; // UpwindSteps samples per cell along tradeWind
     std::vector<double> convergence;
 };
 
-std::shared_ptr<const StaticClimateTable> climateTableFor(const IcoGrid& grid, double hadleyRad, Workers* workers) {
+std::shared_ptr<const StaticClimateTable> climateTableFor(const IcoGrid& grid, double hadleyRad, core::Workers* workers) {
     static const double ModernHadleyRad = hadleyLatitudeRad(7.292115e-5);
     constexpr int ModernBucket = 80;
     constexpr double BucketStep = 0.02;
@@ -141,7 +141,7 @@ std::shared_ptr<const StaticClimateTable> climateTableFor(const IcoGrid& grid, d
     const auto buildWinds = [&](int begin, int end) {
         for (int c = begin; c < end; ++c) {
             const size_t i = size_t(c);
-            const Vec3 u = grid.centre[i];
+            const geometry::Vec3 u = grid.centre[i];
             tbl->tradeWind[i] = beltWindDirection(u, tableHadley);
             tbl->convergence[i] = zonalConvergenceFactor(std::abs(u.z), tableHadley);
         }
@@ -151,10 +151,10 @@ std::shared_ptr<const StaticClimateTable> climateTableFor(const IcoGrid& grid, d
 
     const auto traceUpwind = [&](int begin, int end) {
         for (int c = begin; c < end; ++c) {
-            Vec3 pos = grid.centre[size_t(c)];
+            geometry::Vec3 pos = grid.centre[size_t(c)];
             int32_t hint = int32_t(c);
             for (int step = 0; step < UpwindSteps; ++step) {
-                const Vec3 wDir = tbl->tradeWind[size_t(hint)];
+                const geometry::Vec3 wDir = tbl->tradeWind[size_t(hint)];
                 pos = normalized(pos - wDir * UpwindStepRad);
                 const TriangleSample tri = locateTriangleUnit(grid, pos, hint);
                 hint = tri.v[0];
@@ -189,7 +189,7 @@ std::shared_ptr<const StaticClimateTable> climateTableFor(const IcoGrid& grid, d
     return tbl;
 }
 
-double hydrostaticDatum(const SpherePlanet& planet, Workers* workers) {
+double hydrostaticDatum(const SpherePlanet& planet, core::Workers* workers) {
     // The bulk atmospheric pressure is the weight per area at the actual
     // surface. Reduce the exponential profile to the height with that mean.
     // Fitzpatrick (2016), Eq. 13.8, credits/atmosphere.md.
@@ -206,7 +206,7 @@ double hydrostaticDatum(const SpherePlanet& planet, Workers* workers) {
             const int end = std::min(grid.cells, (block + 1) * blockSize);
             for (int cell = block * blockSize; cell < end; ++cell) {
                 const double height = sphereExposedSurfaceAt(planet, size_t(cell));
-                piece.weight += grid.area[cell] * exact::exp(-height / WeatherScaleHeight);
+                piece.weight += grid.area[cell] * core::exact::exp(-height / WeatherScaleHeight);
                 piece.area += grid.area[cell];
             }
         }
@@ -218,11 +218,11 @@ double hydrostaticDatum(const SpherePlanet& planet, Workers* workers) {
         total.weight += piece.weight;
         total.area += piece.area;
     }
-    return total.area > 0.0 ? -WeatherScaleHeight * exact::log(total.weight / total.area) : 0.0;
+    return total.area > 0.0 ? -WeatherScaleHeight * core::exact::log(total.weight / total.area) : 0.0;
 }
 
 void evaluateClimate(SpherePlanet& planet, const SpectralAir* air,
-                     const std::vector<float>* oceanTemperature, Workers* workers) {
+                     const std::vector<float>* oceanTemperature, core::Workers* workers) {
     const IcoGrid& grid = *planet.grid;
     const bool hasWater = planet.surfaceWater > 0.0;
     const bool hasFreshwater = planet.freshwaterVolume > 0.0 && !planet.freshwaterLevel.empty();
@@ -260,9 +260,9 @@ void evaluateClimate(SpherePlanet& planet, const SpectralAir* air,
     // Allen & Ingram 2002) and physical water-vapor scale height H_v = R_v T² / (L_v Γ)
     // (Roe 2005 Eq. 4; Smith & Barstad 2004 Eq. 4; Pierrehumbert 2010 §2.3.5).
     const double thermoPrecipScale = GlobalMeanPrecipMYr *
-        approx::exp(std::clamp(PrecipTempSensitivity * (planet.surfaceKelvin - 288.0), -2.5, 2.2));
+        core::approx::exp(std::clamp(PrecipTempSensitivity * (planet.surfaceKelvin - 288.0), -2.5, 2.2));
     const double tMarineFreeze = seawaterFreezeKelvin(planet.salinity);
-    const double atmScaleHeightM = std::clamp(airThermo.gasConstantJkgK * surfK / Gravity, 2'500.0, 80'000.0);
+    const double atmScaleHeightM = std::clamp(airThermo.gasConstantJkgK * surfK / physics::Gravity, 2'500.0, 80'000.0);
     const double latentJkg = std::max(1.0, airThermo.phaseLatentJkg);
     const double vaporScaleHeightM = std::clamp(
         (WaterVaporGasR * surfK * surfK) / (latentJkg * std::max(1.0e-5, envLapse)),
@@ -275,7 +275,7 @@ void evaluateClimate(SpherePlanet& planet, const SpectralAir* air,
     static const auto stepWeights = [] {
         std::array<double, UpwindSteps> w{};
         for (int s = 0; s < UpwindSteps; ++s)
-            w[size_t(s)] = approx::exp(-(double(s) + 0.5) / double(UpwindSteps));
+            w[size_t(s)] = core::approx::exp(-(double(s) + 0.5) / double(UpwindSteps));
         return w;
     }();
     static const double wTotalConst = [] {
@@ -286,7 +286,7 @@ void evaluateClimate(SpherePlanet& planet, const SpectralAir* air,
     static const auto continentalityTable = [] {
         std::array<double, UpwindSteps + 1> t{};
         for (int s = 0; s <= UpwindSteps; ++s)
-            t[size_t(s)] = approx::exp(-double(s) / double(UpwindSteps));
+            t[size_t(s)] = core::approx::exp(-double(s) / double(UpwindSteps));
         return t;
     }();
 
@@ -296,7 +296,7 @@ void evaluateClimate(SpherePlanet& planet, const SpectralAir* air,
         double area;
     };
     struct ClimateWorkspace {
-        std::vector<Vec3> cellWindDir;
+        std::vector<geometry::Vec3> cellWindDir;
         std::vector<double> cellRefSst;
         std::vector<double> cellMarineHead;
         std::vector<float> smoothTmp;
@@ -315,15 +315,15 @@ void evaluateClimate(SpherePlanet& planet, const SpectralAir* air,
                 const double head = marineLevelAt(planet, i);
                 if (!hasFreshwater || head > planet.freshwaterLevel[i]) ws.cellMarineHead[i] = head;
                 if (oceanTemperature) {
-                    const Vec3 u = grid.centre[i];
+                    const geometry::Vec3 u = grid.centre[i];
                     const double cosLat = std::sqrt(std::max(0.0, 1.0 - u.z * u.z));
                     ws.cellRefSst[i] = equilibriumOceanSst(cosLat, planet.surfaceKelvin, planet.state.boilingKelvin, planet.salinity);
                 }
                 if (!useStaticUpwind) {
-                    const Vec3 u = grid.centre[i];
-                    Vec3 wDir{};
+                    const geometry::Vec3 u = grid.centre[i];
+                    geometry::Vec3 wDir{};
                     if (air) {
-                        const Vec3 w = sampleSpectralAirWind(*air, u, 850.0);
+                        const geometry::Vec3 w = sampleSpectralAirWind(*air, u, 850.0);
                         const double spd = length(w);
                         if (spd > 0.35) wDir = w * (1.0 / spd);
                     }
@@ -342,7 +342,7 @@ void evaluateClimate(SpherePlanet& planet, const SpectralAir* air,
     const auto evalClimate = [&](int begin, int end) {
         for (int c = begin; c < end; ++c) {
             const size_t i = size_t(c);
-            const Vec3 u = grid.centre[i];
+            const geometry::Vec3 u = grid.centre[i];
             const double sinLat = u.z;
             const double cosLat = std::sqrt(std::max(0.0, 1.0 - sinLat * sinLat));
             const double absSin = std::abs(sinLat);
@@ -356,7 +356,7 @@ void evaluateClimate(SpherePlanet& planet, const SpectralAir* air,
             double sourceHead = datum;
             int landSteps = 0;
             if (hasWater) {
-                Vec3 pos = u;
+                geometry::Vec3 pos = u;
                 int32_t hint = int32_t(c);
                 bool hitOcean = false;
                 for (int step = 0; step < UpwindSteps; ++step) {
@@ -364,7 +364,7 @@ void evaluateClimate(SpherePlanet& planet, const SpectralAir* air,
                     if (useStaticUpwind) {
                         sample = staticTable->upwindSamples[i * size_t(UpwindSteps) + size_t(step)];
                     } else {
-                        const Vec3 wDir = ws.cellWindDir[size_t(hint)];
+                        const geometry::Vec3 wDir = ws.cellWindDir[size_t(hint)];
                         pos = normalized(pos - wDir * UpwindStepRad);
                         const TriangleSample tri = locateTriangleUnit(grid, pos, hint);
                         hint = tri.v[0];
@@ -428,20 +428,20 @@ void evaluateClimate(SpherePlanet& planet, const SpectralAir* air,
                     std::clamp(zonalK, 150.0, WaterCriticalKelvin - 1.0)));
                 const double zonalMoistureScale = std::sqrt(localSatPa / meanSatPa);
                 const double sstEvapScale = upwindSstAnom == 0.0 ? 1.0
-                    : approx::exp(0.5 * ccSlopePerK * std::clamp(upwindSstAnom, -10.0, 10.0));
+                    : core::approx::exp(0.5 * ccSlopePerK * std::clamp(upwindSstAnom, -10.0, 10.0));
                 const double continentality = continentalityTable[size_t(landSteps)];
                 const double upwindRelief = std::max(0.0, maxUpwindGround - sourceHead);
                 const double localRelief = isWetMarine ? 0.0 : std::max(0.0, bed - sourceHead);
                 // Exponential column-vapor rainout over upwind barriers and adiabatic condensation on
                 // windward slopes using water-vapor scale height H_v (Roe 2005; Smith & Barstad 2004).
-                const double rainShadow = upwindRelief > 0.0 ? approx::exp(-upwindRelief / vaporScaleHeightM) : 1.0;
+                const double rainShadow = upwindRelief > 0.0 ? core::approx::exp(-upwindRelief / vaporScaleHeightM) : 1.0;
                 const double moistureSupply = isWetMarine
                     ? sstEvapScale
                     : ((1.0 - TerrestrialRecyclingShare) * oceanFetch * sstEvapScale
                        + TerrestrialRecyclingShare * continentality) * rainShadow;
                 const double orographicFactor = isWetMarine
                     ? 1.0
-                    : (1.0 + (-approx::expm1(-localRelief / vaporScaleHeightM)) * oceanFetch);
+                    : (1.0 + (-core::approx::expm1(-localRelief / vaporScaleHeightM)) * oceanFetch);
                 const double rain = thermoPrecipScale * zonalMoistureScale * circFactor
                     * moistureSupply * orographicFactor;
                 planet.precipitation[i] = float(std::max(0.0, rain));
@@ -460,7 +460,7 @@ void evaluateClimate(SpherePlanet& planet, const SpectralAir* air,
         // so L4/L5/L6 integrate identical diffusion time tau = 0.5 sigma^2 without hitting any stencil clamp.
         const double fMid = std::numbers::sqrt2 * omega; // 2 * omega * sin(45°)
         const double rossbyRadiusM = (BruntVaisalaFreqS * TroposphereDepthM) / std::max(1.0e-7, fMid);
-        const double frontalSigmaM = std::min(rossbyRadiusM / (2.0 * std::numbers::pi), 0.04 * PlanetRadius);
+        const double frontalSigmaM = std::min(rossbyRadiusM / (2.0 * std::numbers::pi), 0.04 * geometry::PlanetRadius);
         const double tauTotal = 0.5 * frontalSigmaM * frontalSigmaM;
         double maxDiag = 0.0;
         for (int c = 0; c < grid.cells; ++c) {
@@ -501,7 +501,7 @@ void evaluateClimate(SpherePlanet& planet, const SpectralAir* air,
         ws.dryWarm.clear();
         const auto runoffFromDemand = [](float rain, float demand) -> float {
             if (rain <= 1e-4f) return 0.0f;
-            return rain * (StormShare + (1.0f - StormShare) * float(approx::exp(-double(demand) / double(rain))));
+            return rain * (hydrology::StormShare + (1.0f - hydrology::StormShare) * float(core::approx::exp(-double(demand) / double(rain))));
         };
         for (size_t i = 0; i < nCells; ++i) {
             const double fresh = hasFresh ? planet.freshwaterLevel[i] : DryWaterLevel;
@@ -509,12 +509,12 @@ void evaluateClimate(SpherePlanet& planet, const SpectralAir* air,
             const bool wetMarine = ws.cellMarineHead[i] != DryWaterLevel;
             const bool wetFresh = !wetMarine && fresh > double(planet.elevation[i]);
             if (wetMarine) {
-                if (double(tK) > tMarineFreeze) openEvapM3Yr += double(evaporativeDemand(tK - 273.15f)) * grid.area[i];
+                if (double(tK) > tMarineFreeze) openEvapM3Yr += double(hydrology::evaporativeDemand(tK - 273.15f)) * grid.area[i];
             } else if (wetFresh) {
-                if (tK > 273.15f) openEvapM3Yr += double(evaporativeDemand(tK - 273.15f)) * grid.area[i];
+                if (tK > 273.15f) openEvapM3Yr += double(hydrology::evaporativeDemand(tK - 273.15f)) * grid.area[i];
             } else if (tK > 273.15f) {
                 const float p = planet.precipitation[i];
-                const float demand = evaporativeDemand(tK - 273.15f);
+                const float demand = hydrology::evaporativeDemand(tK - 273.15f);
                 const double a = grid.area[i];
                 landRunoffM3Yr += double(runoffFromDemand(p, demand)) * a;
                 if (p > 0.0f) ws.dryWarm.push_back({p, demand, a});
@@ -533,7 +533,7 @@ void evaluateClimate(SpherePlanet& planet, const SpectralAir* air,
                 if (diff >= 0.0 && s > safeLo) safeLo = s;
                 return diff;
             };
-            const double root = illinoisRoot(0.0, 1.0, openEvapM3Yr, openEvapM3Yr - landRunoffM3Yr,
+            const double root = core::illinoisRoot(0.0, 1.0, openEvapM3Yr, openEvapM3Yr - landRunoffM3Yr,
                                              residual, 48, 1.0e-7);
             float scale = float(root);
             if (residual(double(scale)) < 0.0) scale = float(safeLo);
@@ -544,11 +544,11 @@ void evaluateClimate(SpherePlanet& planet, const SpectralAir* air,
 
 } // namespace
 
-void updateSphereAtmosphericDatum(SpherePlanet& planet, Workers* workers) {
+void updateSphereAtmosphericDatum(SpherePlanet& planet, core::Workers* workers) {
     planet.weatherDatumM = hydrostaticDatum(planet, workers);
 }
 
-void updateMeanSphereRain(SpherePlanet& planet, Workers* workers) {
+void updateMeanSphereRain(SpherePlanet& planet, core::Workers* workers) {
     updateSphereAtmosphericDatum(planet, workers);
     evaluateClimate(planet, nullptr, nullptr, workers);
     if (planet.surfaceWater <= 0.0) return;
@@ -564,7 +564,7 @@ void updateMeanSphereRain(SpherePlanet& planet, Workers* workers) {
     std::fill(planet.precipitation.begin(), planet.precipitation.end(), 0.0f);
 }
 
-void finalizeSphereClimate(SpherePlanet& planet, const SpectralAir* air, Workers* workers) {
+void finalizeSphereClimate(SpherePlanet& planet, const SpectralAir* air, core::Workers* workers) {
     solveSphereOcean(planet, air, workers);
     evaluateClimate(planet, air, &planet.seaSurfaceTemp, workers);
 }

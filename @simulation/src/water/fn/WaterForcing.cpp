@@ -33,7 +33,7 @@ WaveForcing computeWaveForcing(
     const double sea = seaLevel + tideHeight;
     int32_t hint = -1;
     const auto openAt = [&](double dx, double dz, double footprint) {
-        const Vec3 direction = normalized(anchor.up * anchor.radius
+        const geometry::Vec3 direction = normalized(anchor.up * anchor.radius
             + anchor.east * (eyeX + dx) + anchor.south * (eyeZ + dz));
         const auto column = sampleSphereTerrain(planet, direction, &hint, footprint);
         return column.oceanConnected && column.ground < sea - 0.15;
@@ -43,20 +43,20 @@ WaveForcing computeWaveForcing(
     // Prescribed fair-weather incoming swell (Ardhuin et al. 2009, credits/coasts.md).
     // Exposure to basin-scale water gates the boundary. Geographic directions carry
     // a broad eastward bias and stay coherent through changes of local wind or anchor.
-    const Vec3 u = normalized(localToEcef(anchor, eyeX, 0.0, eyeZ));
-    const SurfaceFrame geographic = geographicFrame(u);
+    const geometry::Vec3 u = normalized(localToEcef(anchor, eyeX, 0.0, eyeZ));
+    const geometry::SurfaceFrame geographic = geometry::geographicFrame(u);
     constexpr std::array<double, 6> distances{512.0, 2000.0, 8000.0, 32000.0, 128000.0, 256000.0};
     constexpr double shelterProbe = 256.0;
     constexpr double shelfStep = 8.0;
-    Vec3 incoming{};
+    geometry::Vec3 incoming{};
     double energy = 0.0, total = 0.0;
     for (int i = 0; i < 8; ++i) {
         const double angle = double(i) * 0.7853981633974483;
         double sine, cosine;
-        exact::sincos(angle, sine, cosine);
-        const Vec3 direction = geographic.first * cosine + geographic.second * sine;
+        core::exact::sincos(angle, sine, cosine);
+        const geometry::Vec3 direction = geographic.first * cosine + geographic.second * sine;
         const double x = dot(direction, anchor.east), z = dot(direction, anchor.south);
-        const double weight = 1.0 + 0.62 * exact::cos(angle - 0.38);
+        const double weight = 1.0 + 0.62 * core::exact::cos(angle - 0.38);
         total += weight;
         double reach = 0.0;
         for (double near = shelfStep; near <= shelterProbe; near += shelfStep) {
@@ -93,12 +93,12 @@ WaveForcing computeWaveForcing(
         // Ardhuin et al. (2009) open-ocean fair-weather swell median (~1.8–2.1 m, 8–11 s period).
         f.swellHeight = 2.05 * exposure * coherence * coherence * (3.0 - 2.0 * coherence);
         f.swellPeriod = 8.2 + 2.4 * exposure;
-        const Vec3 axis = resultant > 1e-8 ? incoming * (1.0 / resultant) : geographic.first;
+        const geometry::Vec3 axis = resultant > 1e-8 ? incoming * (1.0 / resultant) : geographic.first;
         f.swellDirX = dot(axis, anchor.east);
         f.swellDirZ = dot(axis, anchor.south);
     }
 
-    const double speed = exact::hypot(windX, windZ);
+    const double speed = core::exact::hypot(windX, windZ);
     if (speed <= 0.15) return f;
     const auto upwind = [&](double distance, double footprint) {
         return openAt(-distance * windX / speed, -distance * windZ / speed, footprint);

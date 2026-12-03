@@ -2,7 +2,7 @@
 
 #include "material/type/MaterialDefinition.hpp"
 
-namespace derivean::sim::definition {
+namespace derivean::material::definition {
 
 inline constexpr MaterialDefinition Magma{
     .name = "Magma",
@@ -19,4 +19,4 @@ inline constexpr MaterialDefinition Magma{
     .surfaceTension = 0.36f,
 };
 
-} // namespace derivean::sim::definition
+} // namespace derivean::material::definition

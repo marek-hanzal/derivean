@@ -30,18 +30,18 @@ constexpr std::array<Cell, 4> Horizontal{{{1, 0, 0}, {-1, 0, 0}, {0, 0, 1}, {0, 
 
 inline Material solidProductOf(Material m) {
     if (m == Material::Magma) return Material::Basalt;
-    return sim::voxelLithology(m);
+    return material::voxelLithology(m);
 }
 
 inline double liquidusOf(Material m) {
     const Material lith = solidProductOf(m);
-    const double l = double(sim::definitionOf(lith).liquidus);
+    const double l = double(material::definitionOf(lith).liquidus);
     return l > 800.0 ? l : 1500.0;
 }
 
-inline sim::Vec3 cellEcefMeters(const sim::TangentAnchor& anchor, Cell p) {
+inline geometry::Vec3 cellEcefMeters(const sim::TangentAnchor& anchor, Cell p) {
     const Position c = cellCenter(p);
-    const sim::Vec3 dir = sim::normalized(anchor.up * anchor.radius + anchor.east * c[0] + anchor.south * c[2]);
+    const geometry::Vec3 dir = geometry::normalized(anchor.up * anchor.radius + anchor.east * c[0] + anchor.south * c[2]);
     return dir * (anchor.radius + c[1]);
 }
 
@@ -112,10 +112,10 @@ void seedChunkLavaThermal(Game& game, Cell chunkKey, bool alreadyMeshed) {
     for (const TerrainTile& tile : chunk.tiles) {
         if (tile.occupied == 0) continue;
         if (!tile.detail) {
-            if (sim::voxelIsMolten(tile.uniform)) { hasMolten = true; break; }
+            if (material::voxelIsMolten(tile.uniform)) { hasMolten = true; break; }
         } else {
             for (Material m : *tile.detail) {
-                if (sim::voxelIsMolten(m)) { hasMolten = true; break; }
+                if (material::voxelIsMolten(m)) { hasMolten = true; break; }
             }
             if (hasMolten) break;
         }
@@ -142,7 +142,7 @@ void seedChunkLavaThermal(Game& game, Cell chunkKey, bool alreadyMeshed) {
             const double cz = (double(box.min.z + lz) + 0.5) * double(VoxelSize);
             for (int lx = 0; lx < ChunkSide; ++lx) {
                 const double cx = (double(box.min.x + lx) + 0.5) * double(VoxelSize);
-                const sim::Vec3 u = sim::normalized(game.anchor.up * game.anchor.radius + game.anchor.east * cx + game.anchor.south * cz);
+                const geometry::Vec3 u = geometry::normalized(game.anchor.up * game.anchor.radius + game.anchor.east * cx + game.anchor.south * cz);
                 colExposure[size_t(lz * ChunkSide + lx)] = sim::sampleSphereTerrain(*game.nature.planetSnapshot, u, &hint).primordialExposure;
             }
         }
@@ -170,13 +170,13 @@ void seedChunkLavaThermal(Game& game, Cell chunkKey, bool alreadyMeshed) {
                                 if (!known(game.world, chunkOf(nb))) continue;
                                 const Material nbMat = materialAt(game.world, nb);
                                 if (nbMat == Material::Air) ++exposed;
-                                else if (sim::voxelIsMolten(nbMat)) touchesMolten = true;
+                                else if (material::voxelIsMolten(nbMat)) touchesMolten = true;
                             }
                             if (exposed == 0) continue;
-                            const bool molten = sim::voxelIsMolten(m);
+                            const bool molten = material::voxelIsMolten(m);
                             if (!molten && !touchesMolten) continue;
                             if (thermalAt(game.world.thermal, p) == 0) {
-                                const sim::Vec3 ecef = cellEcefMeters(game.anchor, p);
+                                const geometry::Vec3 ecef = cellEcefMeters(game.anchor, p);
                                 const double solidusK = moltenSolidusKelvin(m);
                                 const double exp01 = colExposure[size_t((p.z - box.min.z) * ChunkSide + (p.x - box.min.x))];
                                 const double initK = molten
@@ -213,9 +213,9 @@ void wakeLavaAround(Game& game, Cell center, int radius) {
                 if (!known(game.world, chunkOf(p))) continue;
                 const Material m = materialAt(game.world, p);
                 const SurfaceCover cov = coverAt(game.world.cover, p);
-                if (sim::voxelIsMolten(m) || (cov.steps > 0 && (sim::voxelIsMolten(cov.material) || cov.thermal > 0))
+                if (material::voxelIsMolten(m) || (cov.steps > 0 && (material::voxelIsMolten(cov.material) || cov.thermal > 0))
                     || thermalAt(game.world.thermal, p) > 0) {
-                    if (sim::voxelIsMolten(m) && thermalAt(game.world.thermal, p) == 0) {
+                    if (material::voxelIsMolten(m) && thermalAt(game.world.thermal, p) == 0) {
                         setThermal(game.world.thermal, p, encodeThermal(bulkK));
                     }
                     wakeLavaCell(game.viscousLava, p);
@@ -265,9 +265,9 @@ void stepViscousLava(Game& game, double dt, double airKelvin) {
         }
         const Material mat = materialAt(game.world, p);
         SurfaceCover cov = coverAt(game.world.cover, p);
-        const bool hasMoltenCover = cov.steps > 0 && sim::voxelIsMolten(cov.material);
+        const bool hasMoltenCover = cov.steps > 0 && material::voxelIsMolten(cov.material);
         const bool hasThermalCover = cov.steps > 0 && (hasMoltenCover || cov.thermal > 0);
-        const bool isMoltenVoxel = sim::voxelIsMolten(mat);
+        const bool isMoltenVoxel = material::voxelIsMolten(mat);
         uint8_t voxelCode = thermalAt(game.world.thermal, p);
 
         if (!isMoltenVoxel && !hasThermalCover && voxelCode == 0) {
@@ -316,12 +316,12 @@ void stepViscousLava(Game& game, double dt, double airKelvin) {
                         const Material belowMat = materialAt(game.world, below);
                         if (!coverSupportedBy(belowMat, cov.material)) continue;
                         const SurfaceCover belowCov = coverAt(game.world.cover, below);
-                        if (belowCov.steps && !sim::voxelIsMolten(belowCov.material)) continue;
+                        if (belowCov.steps && !material::voxelIsMolten(belowCov.material)) continue;
                         dst = below;
                         dstLevel = below.y * CoverSteps + int(belowCov.steps);
                     } else if (coverSupportedBy(nbMat, cov.material) && cellDryOpenAir(game, nb + Up)) {
                         const SurfaceCover nbCov = coverAt(game.world.cover, nb);
-                        if (nbCov.steps && !sim::voxelIsMolten(nbCov.material)) continue;
+                        if (nbCov.steps && !material::voxelIsMolten(nbCov.material)) continue;
                         dst = nb;
                         dstLevel = nb.y * CoverSteps + int(nbCov.steps);
                     } else {
@@ -380,7 +380,7 @@ void stepViscousLava(Game& game, double dt, double airKelvin) {
                     setCover(game.world.cover, p, cov);
                     markChunkVisualDirty(dirtyChunks, p);
                 }
-                coverStillActive = sim::voxelIsMolten(cov.material) || cov.thermal > 0;
+                coverStillActive = material::voxelIsMolten(cov.material) || cov.thermal > 0;
             }
         }
 
@@ -403,7 +403,7 @@ void stepViscousLava(Game& game, double dt, double airKelvin) {
                     ++exposedAir;
                 } else {
                     const uint8_t nbCode = thermalAt(game.world.thermal, nb);
-                    const bool nbMolten = sim::voxelIsMolten(nbMat);
+                    const bool nbMolten = material::voxelIsMolten(nbMat);
                     const double nbK = nbCode ? decodeThermal(nbCode) : (nbMolten ? liquidusOf(nbMat) : envK);
                     const double weight = (dir == Down && nbMolten) ? 2.4 : 1.0;
                     nbSumK += nbK * weight;
@@ -457,7 +457,7 @@ void stepViscousLava(Game& game, double dt, double airKelvin) {
                         const Material nbBelowMat = materialAt(game.world, nbBelow);
                         if (!coverSupportedBy(nbBelowMat, mat)) continue;
                         const SurfaceCover nbCov = coverAt(game.world.cover, nbBelow);
-                        if (nbCov.steps && !sim::voxelIsMolten(nbCov.material)) continue;
+                        if (nbCov.steps && !material::voxelIsMolten(nbCov.material)) continue;
                         const int drop = (myLevel + CoverSteps) - (nbBelow.y * CoverSteps + int(nbCov.steps));
                         if (drop > bestDrop) {
                             bestDrop = drop;

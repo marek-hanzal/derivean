@@ -6,17 +6,17 @@
 #include <algorithm>
 #include <cmath>
 
-namespace derivean::sim {
+namespace derivean::geometry {
 
 Vec3 ecefOf(Vec3 direction, double height) { return normalized(direction) * (PlanetRadius + height); }
 
 double heightOf(Vec3 ecef) { return length(ecef) - PlanetRadius; }
 
-LatLon latLonOf(Vec3 d) { return {exact::atan2(d.z, exact::hypot(d.x, d.y)), exact::atan2(d.y, d.x)}; }
+LatLon latLonOf(Vec3 d) { return {core::exact::atan2(d.z, core::exact::hypot(d.x, d.y)), core::exact::atan2(d.y, d.x)}; }
 
 Vec3 directionFromLatLon(LatLon place) {
-    const double c = exact::cos(place.latitude);
-    return {c * exact::cos(place.longitude), c * exact::sin(place.longitude), exact::sin(place.latitude)};
+    const double c = core::exact::cos(place.latitude);
+    return {c * core::exact::cos(place.longitude), c * core::exact::sin(place.longitude), core::exact::sin(place.latitude)};
 }
 
 SurfaceFrame geographicFrame(Vec3 direction) {
@@ -66,4 +66,4 @@ TangentVector turned(TangentVector t, FrameRotation r) {
     return {r.cosine * t.first - r.sine * t.second, r.sine * t.first + r.cosine * t.second};
 }
 
-} // namespace derivean::sim
+} // namespace derivean::geometry

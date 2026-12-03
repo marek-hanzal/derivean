@@ -1,6 +1,6 @@
 #pragma once
 
-namespace derivean::sim {
+namespace derivean::petrology {
 
 // Bingham rheology for lava emplacement: yield strength expressed as length (τ / ρg).
 // Lava stiffens as it cools along its flow path, stalling the flow and thickening its front.
@@ -33,4 +33,4 @@ inline constexpr Style AndesiteStyle{0.40f, 0.20f, 0.20f, 0.20f};
 inline constexpr double ConeLength = 0.38;
 inline constexpr double VentShare = 0.4;
 
-} // namespace derivean::sim
+} // namespace derivean::petrology

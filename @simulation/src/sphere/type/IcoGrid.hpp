@@ -19,13 +19,13 @@ struct IcoEdge {
     double length{};     // m, arc length of the Voronoi edge (between triA and triB circumcentres)
     double distance{};   // m, geodesic distance between centre[left] and centre[right]
     double weight{};     // length / distance, orthogonal finite-volume conductance
-    Vec3 normal;         // unit tangent at midpoint pointing from left to right
+    geometry::Vec3 normal;         // unit tangent at midpoint pointing from left to right
 };
 
 // Primal spherical triangle (CCW seen from outside the sphere). Its circumcentre is a Voronoi vertex.
 struct IcoTriangle {
     std::array<int32_t, 3> v{};
-    Vec3 circumcentre;   // unit Vec3 on S²
+    geometry::Vec3 circumcentre;   // unit Vec3 on S²
 };
 
 // Barycentric sample on the primal triangulation: C⁰ continuous across the entire sphere with no seams.
@@ -41,7 +41,7 @@ struct IcoGrid {
     int level{};
     int32_t cells{};
     double meanSpacing{};                              // m, sqrt(4πR² / cells)
-    std::vector<Vec3> centre;                          // unit Vec3 per cell
+    std::vector<geometry::Vec3> centre;                          // unit Vec3 per cell
     std::vector<double> area;                          // m², exact spherical Voronoi area (Σ = 4πR²)
     std::vector<double> radius;                        // m, sqrt(area / π)
     std::vector<uint8_t> degree;                       // 5 (indices 0..11) or 6
@@ -49,7 +49,7 @@ struct IcoGrid {
     std::vector<std::array<int32_t, 6>> cellEdges;     // matching edge index into `edges`
     std::vector<IcoEdge> edges;
     std::vector<IcoTriangle> triangles;
-    std::vector<std::array<Vec3, 6>> slopeWeights;      // tangent slope per metre of relative elevation, in neighbour order
+    std::vector<std::array<geometry::Vec3, 6>> slopeWeights;      // tangent slope per metre of relative elevation, in neighbour order
 };
 
 } // namespace derivean::sim

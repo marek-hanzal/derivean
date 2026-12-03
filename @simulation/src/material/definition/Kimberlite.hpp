@@ -2,7 +2,7 @@
 
 #include "material/type/MaterialDefinition.hpp"
 
-namespace derivean::sim::definition {
+namespace derivean::material::definition {
 
 inline constexpr MaterialDefinition Kimberlite{
     .name = "Kimberlite",
@@ -33,4 +33,4 @@ inline constexpr MaterialDefinition Kimberlite{
     .massFriction = 30.0f,
 };
 
-} // namespace derivean::sim::definition
+} // namespace derivean::material::definition

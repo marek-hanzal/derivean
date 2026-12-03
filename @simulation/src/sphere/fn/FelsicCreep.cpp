@@ -31,30 +31,30 @@ double logMobility(FelsicFaceSection section) {
     if (!std::isfinite(coldActivation)) return Immobile;
     const double warmActivation = ActivationK / std::max(leftKelvin, rightKelvin);
     const double logResistance = coldActivation +
-        (exact::log1p(exact::exp(warmActivation - coldActivation)) - std::numbers::ln2);
-    return exact::log(widthM) + (Exponent + 2.0) * exact::log(thicknessM) - Exponent * logResistance;
+        (core::exact::log1p(core::exact::exp(warmActivation - coldActivation)) - std::numbers::ln2);
+    return core::exact::log(widthM) + (Exponent + 2.0) * core::exact::log(thicknessM) - Exponent * logResistance;
 }
 
 double relaxPressure(double drivePa, double pressureDropPaPerM3, double logDrive, double logInitialVolume) {
     // Parallel strips experience the same drive, so their summed mobility
     // C obeys dx/dt = C (drive - k x)^n. The integrated volume approaches
     // drive/k even when the initial flow rate is very high.
-    static const double logExponent = exact::log(Exponent - 1.0);
-    static const double logResolution = exact::log(std::numeric_limits<double>::epsilon() / 2.0);
-    const double logEquilibrium = logDrive - exact::log(pressureDropPaPerM3);
+    static const double logExponent = core::exact::log(Exponent - 1.0);
+    static const double logResolution = core::exact::log(std::numeric_limits<double>::epsilon() / 2.0);
+    const double logEquilibrium = logDrive - core::exact::log(pressureDropPaPerM3);
     const double logRelaxation = logExponent + logInitialVolume - logEquilibrium;
     const double equilibrium = drivePa / pressureDropPaPerM3;
     double volume = 0.0;
     if (logRelaxation <= logResolution) {
         // The pressure change is below roundoff. Avoid underflow of the ratio
         // to equilibrium when the volume moved itself is still representable.
-        volume = exact::exp(logInitialVolume);
+        volume = core::exact::exp(logInitialVolume);
     } else {
         const double logOnePlusRelaxation = std::max(0.0, logRelaxation) +
-                                           exact::log1p(exact::exp(-std::abs(logRelaxation)));
-        const double fraction = -exact::expm1(-logOnePlusRelaxation / (Exponent - 1.0));
+                                           core::exact::log1p(core::exact::exp(-std::abs(logRelaxation)));
+        const double fraction = -core::exact::expm1(-logOnePlusRelaxation / (Exponent - 1.0));
         volume = std::isfinite(equilibrium) ? equilibrium * fraction
-                                          : exact::exp(logEquilibrium + exact::log(fraction));
+                                          : core::exact::exp(logEquilibrium + core::exact::log(fraction));
     }
     volume = std::min({volume, equilibrium, std::numeric_limits<double>::max()});
     // A quotient rounded up by an ulp can still cross the exact pressure balance.
@@ -76,13 +76,13 @@ double advanceFelsicFaceM3(double pressureDifferencePa, double pressureDropPaPer
     // Wen et al. (2021), credits/planet.md. The axial lab strain rate is
     // |du/dz|/√3 in simple shear and the lab stress is √3 times shear stress.
     constexpr double SqrtThree = std::numbers::sqrt3;
-    static const double logShearCoefficient = exact::log(SqrtThree * FelsicLabPrefactor) +
-                                              Exponent * exact::log(SqrtThree * 1.0e-6);
-    static const double logSectionScale = -(Exponent + 1.0) * std::numbers::ln2 - exact::log(Exponent + 2.0);
+    static const double logShearCoefficient = core::exact::log(SqrtThree * FelsicLabPrefactor) +
+                                              Exponent * core::exact::log(SqrtThree * 1.0e-6);
+    static const double logSectionScale = -(Exponent + 1.0) * std::numbers::ln2 - core::exact::log(Exponent + 2.0);
     const double drive = std::abs(pressureDifferencePa);
-    const double logDrive = exact::log(drive);
-    const double shared = exact::log(seconds) + logShearCoefficient + logSectionScale +
-                          Exponent * (logDrive - exact::log(distanceM));
+    const double logDrive = core::exact::log(drive);
+    const double shared = core::exact::log(seconds) + logShearCoefficient + logSectionScale +
+                          Exponent * (logDrive - core::exact::log(distanceM));
 
     if (sections.size() == 1) {
         const double mobility = logMobility(sections.front());
@@ -104,10 +104,10 @@ double advanceFelsicFaceM3(double pressureDifferencePa, double pressureDropPaPer
     }
     double total = 0.0;
     for (double& share : shares) {
-        share = exact::exp(share - largest);
+        share = core::exact::exp(share - largest);
         total += share;
     }
-    const double volume = relaxPressure(drive, pressureDropPaPerM3, logDrive, shared + largest + exact::log(total));
+    const double volume = relaxPressure(drive, pressureDropPaPerM3, logDrive, shared + largest + core::exact::log(total));
     if (volume > 0.0) {
         const double inverse = 1.0 / total;
         for (double& share : shares) share *= inverse;

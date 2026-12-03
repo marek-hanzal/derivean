@@ -1,6 +1,6 @@
 #pragma once
 
-namespace derivean::sim {
+namespace derivean::astronomy {
 
 // Today's Sun, Earth and Moon. Earth is the reference: values are measured ones, rounded only where
 // the model is coarser than the rounding. Sources (docs/handoff/astronomy.md, Sources): the IAU 2015
@@ -60,4 +60,4 @@ inline constexpr double MoonMeanLongitudeJ2000 = 218.3164477;
 inline constexpr double MoonMeanAnomalyJ2000 = 134.9633964;
 inline constexpr double MoonArgumentOfLatitudeJ2000 = 93.2720950;
 
-} // namespace derivean::sim
+} // namespace derivean::astronomy

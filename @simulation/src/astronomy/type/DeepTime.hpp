@@ -1,6 +1,6 @@
 #pragma once
 
-namespace derivean::sim {
+namespace derivean::astronomy {
 
 // The slow state of the sky at one planet age: the Moon's distance, the day and month it sets, and
 // the Sun's brightness. Every value is today's at `PresentAge`.
@@ -29,4 +29,4 @@ struct DeepTime {
     bool calibrated{};          // inside the range the record constrains
 };
 
-} // namespace derivean::sim
+} // namespace derivean::astronomy

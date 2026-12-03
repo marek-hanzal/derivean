@@ -9,6 +9,7 @@
 #include <cstdlib>
 #include <numeric>
 
+using namespace derivean;
 using namespace derivean::sim;
 
 namespace {
@@ -50,7 +51,7 @@ void testSphereCoast() {
     original.basalt.assign(grid.cells, 0.0);
     original.alteredCrust.resize(grid.cells);
 
-    const Vec3 wind = prevailingSphereWind(grid.centre[sea], original.mantle.omega);
+    const geometry::Vec3 wind = prevailingSphereWind(grid.centre[sea], original.mantle.omega);
     int windward = grid.neighbors[sea][0], leeward = windward;
     for (int k = 0; k < grid.degree[sea]; ++k) {
         const int j = grid.neighbors[sea][k];
@@ -73,7 +74,7 @@ void testSphereCoast() {
            close(open.ledger.boundWater + open.surfaceWater, original.ledger.boundWater + original.surfaceWater),
            "cutting hydrated rock returns its water to the surface");
 
-    Workers workers(4);
+    core::Workers workers(4);
     auto threaded = original;
     erodeSphereCoasts(threaded, Years, &workers);
     expect(threaded.basalt == open.basalt && threaded.basaltSediment == open.basaltSediment &&

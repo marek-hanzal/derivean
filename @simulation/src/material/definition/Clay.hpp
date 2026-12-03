@@ -2,7 +2,7 @@
 
 #include "material/type/MaterialDefinition.hpp"
 
-namespace derivean::sim::definition {
+namespace derivean::material::definition {
 
 inline constexpr MaterialDefinition Clay{
     .name = "Clay",
@@ -29,4 +29,4 @@ inline constexpr MaterialDefinition Clay{
     .massFriction = 18.0f,
 };
 
-} // namespace derivean::sim::definition
+} // namespace derivean::material::definition

@@ -20,13 +20,13 @@ uint64_t edgeKey(int32_t a, int32_t b) {
 
 // Spherical circumcentre of an oriented CCW triangle (a, b, c) on the unit sphere:
 // the unit vector along (b - a) × (c - a) is equidistant from a, b and c on S².
-Vec3 circumcentreOf(Vec3 a, Vec3 b, Vec3 c) {
-    Vec3 n = cross(b - a, c - a);
+geometry::Vec3 circumcentreOf(geometry::Vec3 a, geometry::Vec3 b, geometry::Vec3 c) {
+    geometry::Vec3 n = cross(b - a, c - a);
     if (dot(n, a) < 0) n = -n;
     return normalized(n);
 }
 
-void buildBaseIcosahedron(std::vector<Vec3>& vertices, std::vector<std::array<int32_t, 3>>& faces) {
+void buildBaseIcosahedron(std::vector<geometry::Vec3>& vertices, std::vector<std::array<int32_t, 3>>& faces) {
     const double phi = 0.5 * (1.0 + std::sqrt(5.0));
     const double raw[12][3] = {
         {-1,  phi,  0}, { 1,  phi,  0}, {-1, -phi,  0}, { 1, -phi,  0},
@@ -34,7 +34,7 @@ void buildBaseIcosahedron(std::vector<Vec3>& vertices, std::vector<std::array<in
         { phi,  0, -1}, { phi,  0,  1}, {-phi,  0, -1}, {-phi,  0,  1},
     };
     vertices.resize(12);
-    for (int i = 0; i < 12; ++i) vertices[size_t(i)] = normalized({raw[i][0], raw[i][1], raw[i][2]});
+    for (int i = 0; i < 12; ++i) vertices[size_t(i)] = geometry::normalized({raw[i][0], raw[i][1], raw[i][2]});
 
     const int32_t rawFaces[20][3] = {
         {0, 11, 5},  {0, 5, 1},   {0, 1, 7},   {0, 7, 10},  {0, 10, 11},
@@ -46,13 +46,13 @@ void buildBaseIcosahedron(std::vector<Vec3>& vertices, std::vector<std::array<in
     for (int f = 0; f < 20; ++f) {
         std::array<int32_t, 3> tri{rawFaces[f][0], rawFaces[f][1], rawFaces[f][2]};
         // Ensure strictly outward CCW winding: dot(cross(v1 - v0, v2 - v0), v0) > 0.
-        const Vec3 a = vertices[size_t(tri[0])], b = vertices[size_t(tri[1])], c = vertices[size_t(tri[2])];
+        const geometry::Vec3 a = vertices[size_t(tri[0])], b = vertices[size_t(tri[1])], c = vertices[size_t(tri[2])];
         if (dot(cross(b - a, c - a), a) < 0) std::swap(tri[1], tri[2]);
         faces[size_t(f)] = tri;
     }
 }
 
-void subdivideOnce(std::vector<Vec3>& vertices, std::vector<std::array<int32_t, 3>>& faces) {
+void subdivideOnce(std::vector<geometry::Vec3>& vertices, std::vector<std::array<int32_t, 3>>& faces) {
     std::unordered_map<uint64_t, int32_t> midpoint;
     midpoint.reserve(faces.size() * 2);
     const auto split = [&](int32_t a, int32_t b) -> int32_t {
@@ -77,7 +77,7 @@ void subdivideOnce(std::vector<Vec3>& vertices, std::vector<std::array<int32_t, 
 
 // Barycentric coordinates of unit direction `dir` on spherical triangle (a, b, c) via signed
 // determinants det(dir, v_{i+1}, v_{i+2}) = dot(dir, cross(v_{i+1}, v_{i+2})).
-std::array<double, 3> triWeights(Vec3 dir, Vec3 a, Vec3 b, Vec3 c) {
+std::array<double, 3> triWeights(geometry::Vec3 dir, geometry::Vec3 a, geometry::Vec3 b, geometry::Vec3 c) {
     return {dot(dir, cross(b, c)), dot(dir, cross(c, a)), dot(dir, cross(a, b))};
 }
 
@@ -86,16 +86,16 @@ void buildSlopeWeights(IcoGrid& grid) {
     std::vector<double> triangleArea(size_t(grid.cells), 0.0);
     for (const auto& triangle : grid.triangles) {
         const auto [a, b, c] = triangle.v;
-        const Vec3 ab = grid.centre[b] - grid.centre[a];
-        const Vec3 ac = grid.centre[c] - grid.centre[a];
-        const Vec3 normal = cross(ab, ac);
+        const geometry::Vec3 ab = grid.centre[b] - grid.centre[a];
+        const geometry::Vec3 ac = grid.centre[c] - grid.centre[a];
+        const geometry::Vec3 normal = cross(ab, ac);
         const double areaSquared = dot(normal, normal);
         if (areaSquared < 1.0e-18) continue;
         const double area = std::sqrt(areaSquared);
-        const double scale = area / (areaSquared * PlanetRadius);
-        const Vec3 slopeB = cross(ac, normal) * scale;
-        const Vec3 slopeC = cross(normal, ab) * scale;
-        const std::array<Vec3, 3> basis{-slopeB - slopeC, slopeB, slopeC};
+        const double scale = area / (areaSquared * geometry::PlanetRadius);
+        const geometry::Vec3 slopeB = cross(ac, normal) * scale;
+        const geometry::Vec3 slopeC = cross(normal, ab) * scale;
+        const std::array<geometry::Vec3, 3> basis{-slopeB - slopeC, slopeB, slopeC};
 
         // The triangle shape gradients sum to zero. Store only the two
         // neighbours at each vertex and multiply them by relative heights.
@@ -115,9 +115,9 @@ void buildSlopeWeights(IcoGrid& grid) {
     for (int i = 0; i < grid.cells; ++i) {
         if (triangleArea[i] <= 0.0) continue;
         const double inverseArea = 1.0 / triangleArea[i];
-        const Vec3 radial = grid.centre[i];
-        for (Vec3& basis : grid.slopeWeights[i]) {
-            const Vec3 weight = basis * inverseArea;
+        const geometry::Vec3 radial = grid.centre[i];
+        for (geometry::Vec3& basis : grid.slopeWeights[i]) {
+            const geometry::Vec3 weight = basis * inverseArea;
             basis = weight - radial * dot(weight, radial);
         }
     }
@@ -136,7 +136,7 @@ IcoGrid makeIcoGrid(int level) {
 
     const int32_t n = int32_t(grid.centre.size());
     grid.cells = n;
-    grid.meanSpacing = std::sqrt(4.0 * std::numbers::pi * PlanetRadius * PlanetRadius / double(n));
+    grid.meanSpacing = std::sqrt(4.0 * std::numbers::pi * geometry::PlanetRadius * geometry::PlanetRadius / double(n));
 
     // Build primal triangles and circumcentres.
     grid.triangles.resize(faces.size());
@@ -178,13 +178,13 @@ IcoGrid makeIcoGrid(int level) {
     for (size_t e = 0; e < rawEdges.size(); ++e) {
         const HalfAdj& h = rawEdges[e];
         assert(h.triA >= 0 && h.triB >= 0);
-        const Vec3 ca = grid.centre[size_t(h.left)], cb = grid.centre[size_t(h.right)];
-        const Vec3 va = grid.triangles[size_t(h.triA)].circumcentre;
-        const Vec3 vb = grid.triangles[size_t(h.triB)].circumcentre;
-        const double dist = distanceBetween(ca, cb);
-        const double len = distanceBetween(va, vb);
-        const Vec3 mid = normalized(ca + cb);
-        const Vec3 tangent = normalized((cb - ca) - mid * dot(cb - ca, mid));
+        const geometry::Vec3 ca = grid.centre[size_t(h.left)], cb = grid.centre[size_t(h.right)];
+        const geometry::Vec3 va = grid.triangles[size_t(h.triA)].circumcentre;
+        const geometry::Vec3 vb = grid.triangles[size_t(h.triB)].circumcentre;
+        const double dist = geometry::distanceBetween(ca, cb);
+        const double len = geometry::distanceBetween(va, vb);
+        const geometry::Vec3 mid = normalized(ca + cb);
+        const geometry::Vec3 tangent = normalized((cb - ca) - mid * dot(cb - ca, mid));
         grid.edges[e] = {h.left, h.right, h.triA, h.triB, len, dist, len / dist, tangent};
     }
 
@@ -196,7 +196,7 @@ IcoGrid makeIcoGrid(int level) {
     grid.area.assign(size_t(n), 0.0);
     grid.radius.assign(size_t(n), 0.0);
 
-    const double r2 = PlanetRadius * PlanetRadius;
+    const double r2 = geometry::PlanetRadius * geometry::PlanetRadius;
     for (int32_t i = 0; i < n; ++i) {
         const uint8_t deg = incCount[size_t(i)];
         assert(deg == 5 || deg == 6);
@@ -205,7 +205,7 @@ IcoGrid makeIcoGrid(int level) {
         // Walk CCW around vertex i using primal triangle winding:
         // In each CCW triangle (i, next, prev), `next` follows `i` and `prev` precedes `i`.
         int32_t curTri = incTris[size_t(i)][0];
-        std::array<Vec3, 6> voronoiVerts{};
+        std::array<geometry::Vec3, 6> voronoiVerts{};
         for (uint8_t step = 0; step < deg; ++step) {
             const auto& f = faces[size_t(curTri)];
             int pos = f[0] == i ? 0 : (f[1] == i ? 1 : 2);
@@ -230,10 +230,10 @@ IcoGrid makeIcoGrid(int level) {
             curTri = nextTri;
         }
         // Exact spherical area of the Voronoi polygon around centre[i] = Σ sphericalExcess(centre[i], v_k, v_{k+1}) * R².
-        const Vec3 c = grid.centre[size_t(i)];
+        const geometry::Vec3 c = grid.centre[size_t(i)];
         double steradians = 0;
         for (uint8_t k = 0; k < deg; ++k) {
-            steradians += sphericalExcess(c, voronoiVerts[k], voronoiVerts[(k + 1) % deg]);
+            steradians += geometry::sphericalExcess(c, voronoiVerts[k], voronoiVerts[(k + 1) % deg]);
         }
         grid.area[size_t(i)] = steradians * r2;
         grid.radius[size_t(i)] = std::sqrt(grid.area[size_t(i)] / std::numbers::pi);
@@ -242,7 +242,7 @@ IcoGrid makeIcoGrid(int level) {
     return grid;
 }
 
-int32_t locateCellUnit(const IcoGrid& grid, Vec3 u, int32_t hint) {
+int32_t locateCellUnit(const IcoGrid& grid, geometry::Vec3 u, int32_t hint) {
     int32_t cur = hint;
     double best = -2.0;
     if (cur >= 0 && cur < grid.cells) {
@@ -271,11 +271,11 @@ int32_t locateCellUnit(const IcoGrid& grid, Vec3 u, int32_t hint) {
     }
 }
 
-int32_t locateCell(const IcoGrid& grid, Vec3 dir, int32_t hint) {
+int32_t locateCell(const IcoGrid& grid, geometry::Vec3 dir, int32_t hint) {
     return locateCellUnit(grid, normalized(dir), hint);
 }
 
-TriangleSample locateTriangleUnit(const IcoGrid& grid, Vec3 u, int32_t hint,
+TriangleSample locateTriangleUnit(const IcoGrid& grid, geometry::Vec3 u, int32_t hint,
                                   int32_t* faceOut, int32_t lastCoarseFace) {
     if (lastCoarseFace >= 0 && size_t(lastCoarseFace) < grid.triangles.size()) {
         const auto& f = grid.triangles[size_t(lastCoarseFace)].v;
@@ -289,7 +289,7 @@ TriangleSample locateTriangleUnit(const IcoGrid& grid, Vec3 u, int32_t hint,
     const int32_t c = locateCellUnit(grid, u, hint);
     const uint8_t deg = grid.degree[size_t(c)];
     const auto& nbs = grid.neighbors[size_t(c)];
-    const Vec3 vc = grid.centre[size_t(c)];
+    const geometry::Vec3 vc = grid.centre[size_t(c)];
 
     // Check the `deg` CCW primal triangles around `c`: (c, nbs[k], nbs[(k+1)%deg]).
     // Pick the one with largest minimum signed weight (early-exit on strict interior containment).
@@ -299,7 +299,7 @@ TriangleSample locateTriangleUnit(const IcoGrid& grid, Vec3 u, int32_t hint,
     for (uint8_t k = 0; k < deg; ++k) {
         const int32_t b = nbs[k], a = nbs[(k + 1) % deg];
         // Note: neighbors are stored CCW around c, so (c, b, a) has outward CCW winding!
-        const Vec3 vb = grid.centre[size_t(b)], va = grid.centre[size_t(a)];
+        const geometry::Vec3 vb = grid.centre[size_t(b)], va = grid.centre[size_t(a)];
         const auto w = triWeights(u, vc, vb, va);
         const double m = std::min({w[0], w[1], w[2]});
         if (m > bestMin) {
@@ -321,7 +321,7 @@ TriangleSample locateTriangleUnit(const IcoGrid& grid, Vec3 u, int32_t hint,
     return {{c, b, a}, {w0 / sum, w1 / sum, w2 / sum}};
 }
 
-TriangleSample locateTriangle(const IcoGrid& grid, Vec3 dir, int32_t hint, int32_t* faceOut) {
+TriangleSample locateTriangle(const IcoGrid& grid, geometry::Vec3 dir, int32_t hint, int32_t* faceOut) {
     return locateTriangleUnit(grid, normalized(dir), hint, faceOut, -1);
 }
 

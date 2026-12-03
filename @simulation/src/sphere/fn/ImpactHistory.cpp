@@ -18,29 +18,29 @@
 namespace derivean::sim {
 namespace {
 
-constexpr double WindowYears = 10.0 * Myr;
+constexpr double WindowYears = 10.0 * chronology::Myr;
 constexpr double HistoryYears = 20.0e9;
 constexpr size_t MaxPreservedCraters = 96;
 
 double unitHash(uint64_t h) {
-    return (double(scramble(h) >> 11) + 0.5) * (1.0 / 9007199254740992.0);
+    return (double(core::scramble(h) >> 11) + 0.5) * (1.0 / 9007199254740992.0);
 }
 
-Vec3 isotropicDirection(uint64_t key) {
+geometry::Vec3 isotropicDirection(uint64_t key) {
     const double z = 2.0 * unitHash(key ^ 0x101ULL) - 1.0;
     const double phi = 2.0 * std::numbers::pi * unitHash(key ^ 0x202ULL);
     const double r = std::sqrt(std::max(0.0, 1.0 - z * z));
-    return {r * exact::cos(phi), r * exact::sin(phi), z};
+    return {r * core::exact::cos(phi), r * core::exact::sin(phi), z};
 }
 
-Vec3 arrivalAzimuth(Vec3 u, uint64_t key) {
-    const Vec3 ref = std::abs(u.z) < 0.9 ? Vec3{0.0, 0.0, 1.0} : Vec3{1.0, 0.0, 0.0};
-    const Vec3 x = normalized(cross(ref, u));
+geometry::Vec3 arrivalAzimuth(geometry::Vec3 u, uint64_t key) {
+    const geometry::Vec3 ref = std::abs(u.z) < 0.9 ? geometry::Vec3{0.0, 0.0, 1.0} : geometry::Vec3{1.0, 0.0, 0.0};
+    const geometry::Vec3 x = normalized(cross(ref, u));
     const double az = 2.0 * std::numbers::pi * unitHash(key ^ 0x303ULL);
-    return x * exact::cos(az) + cross(u, x) * exact::sin(az);
+    return x * core::exact::cos(az) + cross(u, x) * core::exact::sin(az);
 }
 
-Vec3 velocityAt(const SpherePlanet& planet, Vec3 at) {
+geometry::Vec3 velocityAt(const SpherePlanet& planet, geometry::Vec3 at) {
     const TriangleSample tri = locateTriangle(*planet.grid, at);
     return planet.velocity[tri.v[0]] * tri.w[0] + planet.velocity[tri.v[1]] * tri.w[1]
          + planet.velocity[tri.v[2]] * tri.w[2];
@@ -50,12 +50,12 @@ Vec3 velocityAt(const SpherePlanet& planet, Vec3 at) {
 int samplePoisson(double lambda, uint64_t key) {
     if (!(lambda > 0.0)) return 0;
     if (lambda <= 25.0) {
-        const double expNegLambda = exact::exp(-lambda);
+        const double expNegLambda = core::exact::exp(-lambda);
         double prod = 1.0;
         int count = 0;
         const int limit = int(lambda * 6.0) + 64;
         for (int draw = 0; draw < limit; ++draw) {
-            prod *= std::max(1.0e-15, unitHash(key ^ hash(uint64_t(draw), 0x7777ULL)));
+            prod *= std::max(1.0e-15, unitHash(key ^ core::hash(uint64_t(draw), 0x7777ULL)));
             if (prod <= expNegLambda) break;
             ++count;
         }
@@ -63,17 +63,17 @@ int samplePoisson(double lambda, uint64_t key) {
     }
     const double u1 = std::clamp(unitHash(key ^ 0x1111ULL), 1.0e-12, 1.0 - 1.0e-12);
     const double u2 = unitHash(key ^ 0x2222ULL);
-    const double z = std::sqrt(-2.0 * exact::log(u1)) * exact::cos(2.0 * std::numbers::pi * u2);
+    const double z = std::sqrt(-2.0 * core::exact::log(u1)) * core::exact::cos(2.0 * std::numbers::pi * u2);
     return std::max(0, int(std::llround(lambda + std::sqrt(lambda) * z)));
 }
 
 void advanceCrater(const SpherePlanet& planet, ImpactCrater& crater, double dt) {
     if (!(dt > 0.0)) return;
     const IcoGrid& grid = *planet.grid;
-    const Vec3 before = crater.unitDir;
-    const double distance = dt / PlanetRadius;
-    const Vec3 midpoint = normalized(before + velocityAt(planet, before) * (0.5 * distance));
-    const Vec3 after = normalized(before + velocityAt(planet, midpoint) * distance);
+    const geometry::Vec3 before = crater.unitDir;
+    const double distance = dt / geometry::PlanetRadius;
+    const geometry::Vec3 midpoint = normalized(before + velocityAt(planet, before) * (0.5 * distance));
+    const geometry::Vec3 after = normalized(before + velocityAt(planet, midpoint) * distance);
     crater.unitDir = after;
     crater.impactDirTangent = crater.impactDirTangent - (before + after)
         * (dot(crater.impactDirTangent, after) / (1.0 + dot(before, after)));
@@ -96,11 +96,11 @@ void advanceCrater(const SpherePlanet& planet, ImpactCrater& crater, double dt) 
     const double tectonicShear = planet.strainRate.size() == size_t(grid.cells)
         ? 0.25 * std::max(0.0, double(planet.strainRate[ci])) : 0.0;
     const double lidKm = planet.solidLid.size() == size_t(grid.cells) ? double(planet.solidLid[ci]) * 0.001 : 60.0;
-    const double thermalRelax = lidKm < 25.0 ? ((25.0 - lidKm) / 25.0) / (45.0 * Myr) : 0.0;
+    const double thermalRelax = lidKm < 25.0 ? ((25.0 - lidKm) / 25.0) / (45.0 * chronology::Myr) : 0.0;
     const double gardening = 1.0 / (2.5e9 * radiusKm);
-    const double viscous = melt * melt / (8.0 * Myr) + thermalRelax;
-    const double erased = slabVolumeAt(planet, ci) / (grid.area[ci] * 7100.0) / (28.0 * Myr);
-    crater.freshness *= exact::exp(-dt * (gardening + erosion + tectonicShear + viscous + erased));
+    const double viscous = melt * melt / (8.0 * chronology::Myr) + thermalRelax;
+    const double erased = slabVolumeAt(planet, ci) / (grid.area[ci] * 7100.0) / (28.0 * chronology::Myr);
+    crater.freshness *= core::exact::exp(-dt * (gardening + erosion + tectonicShear + viscous + erased));
 }
 
 } // namespace
@@ -110,8 +110,8 @@ double planetaryImpactFlux(double planetAgeYears) {
     // Neukum & Ivanov (1994) / Neukum et al. (2001) exponential cratering chronology
     // dN/dt / (dN/dt)_0 = 1 + 4.50e-10 * exp(6.93 * T_Ga), smoothly capped at the
     // Hadean Late Veneer accretion ceiling (~2500x; Marchi et al. 2014).
-    const double ageBeforePresentGyr = std::max(0.0, PresentAge * 1.0e-9 - tGyr);
-    const double raw = 4.50e-10 * exact::exp(6.93 * ageBeforePresentGyr);
+    const double ageBeforePresentGyr = std::max(0.0, astronomy::PresentAge * 1.0e-9 - tGyr);
+    const double raw = 4.50e-10 * core::exact::exp(6.93 * ageBeforePresentGyr);
     constexpr double LateVeneerCap = 2500.0;
     return 1.0 + raw / (1.0 + raw / LateVeneerCap);
 }
@@ -132,35 +132,35 @@ std::vector<PrimordialImpactor> seedPrimordialImpactors(uint64_t seed) {
         const double flux = planetaryImpactFlux(start + 0.5 * WindowYears);
         // Cap catalog D_min at 10 km so 100% of Chicxulub-class (>= 10 km) impactors are
         // sampled even during the Hadean/LHB peak (W4-C3).
-        const double dMinM = std::clamp(1'600.0 * exact::pow(flux, 1.0 / SfdSlope), 1'600.0, 10'000.0);
+        const double dMinM = std::clamp(1'600.0 * core::exact::pow(flux, 1.0 / SfdSlope), 1'600.0, 10'000.0);
         const double rateAboveMin = flux * PresentChicxulubRatePerYr
-            * exact::pow(ReferenceDiamM / dMinM, SfdSlope);
+            * core::exact::pow(ReferenceDiamM / dMinM, SfdSlope);
         const double lambda = rateAboveMin * WindowYears;
-        const uint64_t winKey = stream(seed, 0x494d5041435453ULL) ^ hash(uint64_t(w), 0x504f4953ULL);
+        const uint64_t winKey = core::stream(seed, 0x494d5041435453ULL) ^ core::hash(uint64_t(w), 0x504f4953ULL);
         const int count = samplePoisson(lambda, winKey);
-        const double minTerm = exact::pow(dMinM, -SfdSlope);
-        const double maxTerm = exact::pow(MaxImpactorDiamM, -SfdSlope);
+        const double minTerm = core::exact::pow(dMinM, -SfdSlope);
+        const double maxTerm = core::exact::pow(MaxImpactorDiamM, -SfdSlope);
         for (int s = 0; s < count; ++s) {
-            const uint64_t key = stream(seed, 0x494d5041435453ULL) ^ hash(uint64_t(w), uint64_t(s));
+            const uint64_t key = core::stream(seed, 0x494d5041435453ULL) ^ core::hash(uint64_t(w), uint64_t(s));
             const double arrival = start + unitHash(key ^ 0x02ULL) * WindowYears;
             const double u = std::clamp(unitHash(key ^ 0x03ULL), 1.0e-9, 1.0 - 1.0e-9);
-            const double diameter = exact::pow(minTerm - u * (minTerm - maxTerm), -1.0 / SfdSlope);
+            const double diameter = core::exact::pow(minTerm - u * (minTerm - maxTerm), -1.0 / SfdSlope);
             const double speed = 14.0 + 16.0 * unitHash(key ^ 0x04ULL);
             const double sinSq = std::clamp(unitHash(key ^ 0x05ULL), 0.011, 1.0);
-            const double angle = exact::asin(std::sqrt(sinSq)) * (180.0 / std::numbers::pi);
+            const double angle = core::exact::asin(std::sqrt(sinSq)) * (180.0 / std::numbers::pi);
             const double mixture = unitHash(key ^ 0x06ULL);
             const ImpactorKind kind = mixture < 0.80 ? ImpactorKind::Stony
                 : (mixture < 0.92 ? ImpactorKind::Iron : ImpactorKind::Comet);
-            const Vec3 direction = isotropicDirection(key ^ 0x07ULL);
-            const Vec3 downrange = arrivalAzimuth(direction, key ^ 0x08ULL);
-            bodies.push_back({scramble(key), arrival, direction, downrange, diameter, speed, angle, kind});
+            const geometry::Vec3 direction = isotropicDirection(key ^ 0x07ULL);
+            const geometry::Vec3 downrange = arrivalAzimuth(direction, key ^ 0x08ULL);
+            bodies.push_back({core::scramble(key), arrival, direction, downrange, diameter, speed, angle, kind});
         }
     }
     std::sort(bodies.begin(), bodies.end(), [](const auto& a, const auto& b) { return a.arrivalYears < b.arrivalYears; });
     return bodies;
 }
 
-bool stepPlanetaryImpacts(SpherePlanet& planet, double fromYears, double toYears, Workers* workers) {
+bool stepPlanetaryImpacts(SpherePlanet& planet, double fromYears, double toYears, core::Workers* workers) {
     if (!planet.grid || toYears <= fromYears) return false;
     const IcoGrid& grid = *planet.grid;
     const double dt = toYears - fromYears;
@@ -176,7 +176,7 @@ bool stepPlanetaryImpacts(SpherePlanet& planet, double fromYears, double toYears
     if (first == bodies.end() || first->arrivalYears > toYears) return false;
     bool datumUpdated = false;
     const size_t newStart = planet.craters.size();
-    constexpr double SphereAreaM2 = 4.0 * std::numbers::pi * PlanetRadius * PlanetRadius;
+    constexpr double SphereAreaM2 = 4.0 * std::numbers::pi * geometry::PlanetRadius * geometry::PlanetRadius;
     // Senshu et al. (2002) Eq. 11 / Marchi et al. (2014) shock-heating retention into
     // magma ocean / mantle (~30% of kinetic energy on molten targets; 15% deep mantle
     // share on solid giant impacts where melt sheets & ocean vaporization are separate).
@@ -226,7 +226,7 @@ bool stepPlanetaryImpacts(SpherePlanet& planet, double fromYears, double toYears
             .ejectaRadiusM = sc.ejectaRadiusM,
             .meltThicknessM = sc.meltThicknessM,
             .survivingMassKg = sc.survivingMassKg,
-            .cosReach = exact::cos(std::min(std::numbers::pi, sc.ejectaRadiusM / PlanetRadius)),
+            .cosReach = core::exact::cos(std::min(std::numbers::pi, sc.ejectaRadiusM / geometry::PlanetRadius)),
             .energyJoules = sc.energyJoules,
         });
     }

@@ -6,30 +6,30 @@
 
 namespace derivean::sim {
 
-std::vector<VolcanicFlowSample> volcanicFlowsNear(const SphereWorld& world, Vec3 observer,
+std::vector<VolcanicFlowSample> volcanicFlowsNear(const SphereWorld& world, geometry::Vec3 observer,
                                                 double maxRangeM, size_t limit) {
     std::vector<VolcanicFlowSample> samples;
     const auto& state = world.volcanicFlows;
     if (!state.deposits || limit == 0 || maxRangeM <= 0.0) return samples;
-    const double arc = maxRangeM / PlanetRadius;
+    const double arc = maxRangeM / geometry::PlanetRadius;
     const double cellReach = VolcanicFlowCellM * VolcanicFlowHalfCells * 1.42;
     const double range = 2.0 * std::sin(arc * 0.5);
-    const double nearRegion = (maxRangeM + cellReach) / PlanetRadius;
+    const double nearRegion = (maxRangeM + cellReach) / geometry::PlanetRadius;
     for (const auto& [site, region] : state.regions) {
         (void)site;
-        const Vec3 delta = observer - region.anchor.up;
+        const geometry::Vec3 delta = observer - region.anchor.up;
         if (dot(delta, delta) > nearRegion * nearRegion) continue;
         const auto& deposit = *state.deposits->regions[region.depositIndex];
         const auto append = [&](VolcanicFlowKind kind, const auto& field, bool cooling) {
             for (const auto& [cell, body] : field) {
                 const double depth = volcanicMobileHeight(kind, body.volumeM3);
                 if (depth < 0.001 || body.kelvin < 300.0) continue;
-                const Vec3 dir = volcanicFlowDirection(region.anchor, cell);
-                const Vec3 offset = observer - dir;
+                const geometry::Vec3 dir = volcanicFlowDirection(region.anchor, cell);
+                const geometry::Vec3 offset = observer - dir;
                 if (dot(offset, offset) > range * range) continue;
                 const auto floor = region.ground.at(cell);
                 const auto stamp = volcanicDepositCell(deposit, cell);
-                const Vec3 velocity = region.anchor.east * body.velocityX + region.anchor.south * body.velocityZ;
+                const geometry::Vec3 velocity = region.anchor.east * body.velocityX + region.anchor.south * body.velocityZ;
                 const double speed = length(velocity);
                 // Mobile fine fraction of the dense current, separate from the source's already
                 // budgeted airborne ash. Convert exposed solids per area to optical depth.
@@ -42,7 +42,7 @@ std::vector<VolcanicFlowSample> volcanicFlowsNear(const SphereWorld& world, Vec3
                 const double surface = body.surfaceKelvin > 0.0 ? body.surfaceKelvin : body.kelvin;
                 const double base = body.baseKelvin > 0.0 ? body.baseKelvin : body.kelvin;
                 samples.push_back({dir, altitude, depth, VolcanicFlowCellM * 0.5, surface,
-                                   suspended * 5.0, cooling ? Vec3{} : velocity, kind, region.source, body.kelvin, base});
+                                   suspended * 5.0, cooling ? geometry::Vec3{} : velocity, kind, region.source, body.kelvin, base});
             }
         };
         append(VolcanicFlowKind::Lava, region.mobile[0], false);

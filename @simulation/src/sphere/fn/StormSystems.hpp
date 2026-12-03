@@ -12,7 +12,7 @@ namespace derivean::sim {
 // Observer-independent deterministic tornado state anchored strictly to its parent supercell on S² (DREV-017).
 struct SupercellTornado {
     bool active{};
-    Vec3 unitPos{};
+    geometry::Vec3 unitPos{};
     double strength{};
     double radius{};
     double touchdown{};
@@ -32,7 +32,7 @@ void stepStormSystems(SpectralAir& air, const SpherePlanet& planet, double dt,
 
 // Evaluates exact analytic Holland hurricane vortex + spiral rainbands + pinhole eye, extratropical comma head
 // + cold front + dry slot, and supercell mesocyclone + downwind anvil at any unit ECEF direction `u`.
-StormContribution sampleStormSystems(const SpectralAir& air, Vec3 u);
+StormContribution sampleStormSystems(const SpectralAir& air, geometry::Vec3 u);
 
 // Pure deterministic supercell tornado lifecycle & ground track on S² (independent of observer position/path; DREV-017).
 SupercellTornado sampleSupercellTornado(const StormCell& sc, double timeSeconds);

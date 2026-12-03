@@ -11,7 +11,7 @@ namespace derivean {
 
 // The simulation module owns every material and its physical definition. The engine keeps only
 // the per-voxel view its support, grain and liquid systems read, indexed by the same voxel id.
-using Material = sim::Material;
+using Material = material::Material;
 
 enum class Matter { Gas, Solid, Granular, Liquid };
 
@@ -30,17 +30,17 @@ struct MaterialInfo {
     float conductivity{};        // m/s saturated hydraulic conductivity
 };
 
-constexpr Matter matterOf(sim::Phase phase) {
+constexpr Matter matterOf(material::Phase phase) {
     switch (phase) {
-        case sim::Phase::Gas: return Matter::Gas;
-        case sim::Phase::Granular: return Matter::Granular;
-        case sim::Phase::Liquid: return Matter::Liquid;
-        case sim::Phase::Solid: break;
+        case material::Phase::Gas: return Matter::Gas;
+        case material::Phase::Granular: return Matter::Granular;
+        case material::Phase::Liquid: return Matter::Liquid;
+        case material::Phase::Solid: break;
     }
     return Matter::Solid;
 }
 
-constexpr MaterialInfo materialInfoOf(const sim::MaterialDefinition& definition) {
+constexpr MaterialInfo materialInfoOf(const material::MaterialDefinition& definition) {
     const Matter matter = matterOf(definition.phase);
     return {
         definition.name,
@@ -59,9 +59,9 @@ constexpr MaterialInfo materialInfoOf(const sim::MaterialDefinition& definition)
     };
 }
 
-inline constexpr std::array<MaterialInfo, sim::MaterialCount> Materials = [] {
-    std::array<MaterialInfo, sim::MaterialCount> materials{};
-    for (size_t id = 0; id < materials.size(); ++id) materials[id] = materialInfoOf(*sim::MaterialDefinitions[id]);
+inline constexpr std::array<MaterialInfo, material::MaterialCount> Materials = [] {
+    std::array<MaterialInfo, material::MaterialCount> materials{};
+    for (size_t id = 0; id < materials.size(); ++id) materials[id] = materialInfoOf(*material::MaterialDefinitions[id]);
     return materials;
 }();
 
@@ -79,7 +79,7 @@ inline constexpr auto MoltenMaterials = [] {
 }();
 
 inline constexpr const MaterialInfo& materialInfo(Material material) {
-    if (uint8_t(material) & sim::MoltenPhase) return MoltenMaterials[size_t(sim::voxelLithology(material))];
+    if (uint8_t(material) & material::MoltenPhase) return MoltenMaterials[size_t(material::voxelLithology(material))];
     return Materials[static_cast<size_t>(material)];
 }
 

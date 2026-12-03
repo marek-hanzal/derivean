@@ -129,7 +129,7 @@ void testPackAndShiftFaces() {
     expect(((packed[0].w3 >> 18) & 255u) == (fraction >> 8), "cover lip keeps the two sixteenth-height fields");
     expect(((packed[0].w2 >> 24) & 255u) == 0x3Au, "cover height leaves corner occlusion intact");
 
-    const auto melt = derivean::sim::moltenMaterial(derivean::Material::Peridotite);
+    const auto melt = derivean::material::moltenMaterial(derivean::Material::Peridotite);
     raw = {1, 1, 1, 0, 0, 1, 1, int16_t(melt), 0};
     packed.clear();
     derivean::render::packEngineFaces(raw, 0, {}, 0, packed);
@@ -164,7 +164,7 @@ void testGlobeRaycast() {
     flatView.flatCenterLon = 2.6f; // near antimeridian
     flatView.flatCenterLat = 0.25f;
     flatView.flatZoom = 2.0f;
-    const derivean::sim::Vec3 wrapDir{std::cos(0.3) * std::cos(-3.0), std::cos(0.3) * std::sin(-3.0), std::sin(0.3)};
+    const derivean::geometry::Vec3 wrapDir{std::cos(0.3) * std::cos(-3.0), std::cos(0.3) * std::sin(-3.0), std::sin(0.3)};
     const auto flatProj = derivean::render::GlobeRenderer::project(wrapDir, 16.0f / 9.0f, flatView);
     expect(flatProj.visible, "antimeridian point projects visibly when flat map pans near +150E");
     const auto flatBack = derivean::render::GlobeRenderer::raycast(flatProj.normX, flatProj.normY, 16.0f / 9.0f, flatView);

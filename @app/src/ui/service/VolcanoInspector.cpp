@@ -113,7 +113,7 @@ void GameUi::updateVolcanoInspector(const derivean::Frame& frame, const derivean
     const bool feeding = forecast.previous && lavaFeeding(*forecast.previous, now);
     const char* status = forecast.ongoing ? "Erupting" : feeding ? "Lava effusing" : "Recharging";
     const auto clock = formatWorldClock(event.startSeconds, frame.calendarEpoch, frame.solarDay, lon);
-    const auto rock = derivean::sim::definitionOf(derivean::sim::volcanicRock(event.silicaMassFraction)).name;
+    const auto rock = derivean::material::definitionOf(derivean::sim::volcanicRock(event.silicaMassFraction)).name;
     char index[32], summary[360];
     std::snprintf(index, sizeof(index), "%zu / %zu", size_t(selected - volcanoes_.begin()) + 1, volcanoes_.size());
     std::snprintf(summary, sizeof(summary),

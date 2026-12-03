@@ -3,7 +3,7 @@
 #include "astronomy/constant/DeepTime.hpp"
 #include "astronomy/constant/Sky.hpp"
 
-namespace derivean::sim {
+namespace derivean::astronomy {
 
 // The sky's one time input (S0 review, Q8). `epoch` places second zero on today's ephemeris, which
 // fixes the phases of the Earth's turn, the orbit and the Moon there; from it, `seconds` run at the
@@ -15,4 +15,4 @@ struct Instant {
     double age{PresentAge};     // yr since the hot initial body at second zero, as `Calendar::era`
 };
 
-} // namespace derivean::sim
+} // namespace derivean::astronomy

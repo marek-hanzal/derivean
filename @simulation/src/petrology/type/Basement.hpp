@@ -2,7 +2,7 @@
 
 #include <cstdint>
 
-namespace derivean::sim {
+namespace derivean::petrology {
 
 // Crustal basement classification derived from tectonic and magmatic origin.
 enum class Basement : uint8_t {
@@ -13,4 +13,4 @@ enum class Basement : uint8_t {
     Orogen,       // rocks squeezed and heated in a collision
 };
 
-} // namespace derivean::sim
+} // namespace derivean::petrology

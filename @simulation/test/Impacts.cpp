@@ -24,6 +24,7 @@
 #include <numbers>
 #include <numeric>
 
+using namespace derivean;
 using namespace derivean::sim;
 
 namespace {
@@ -99,7 +100,7 @@ void testImpacts() {
     impactColumn.state.surfacePressurePa = 2.0e5;
     const auto column = sphereImpactEnvironment(impactColumn, 0);
     require(column.waterDepthM == 1250.0 &&
-                std::abs(column.airDensityKgM3 * column.scaleHeightM * Gravity - 2.0e5) < 1e-10,
+                std::abs(column.airDensityKgM3 * column.scaleHeightM * physics::Gravity - 2.0e5) < 1e-10,
             "impact samples atmosphere and depth at the local lake interface");
 
     auto sumReservoirs = [&](const SpherePlanet& p) -> std::pair<double, double> {
@@ -127,7 +128,7 @@ void testImpacts() {
     synthetic.centralPeakM = 350.0;
     synthetic.peakRingM = 620.0;
     synthetic.ejectaRadiusM = 960000.0;
-    synthetic.cosReach = std::cos(synthetic.ejectaRadiusM / PlanetRadius);
+    synthetic.cosReach = std::cos(synthetic.ejectaRadiusM / geometry::PlanetRadius);
     synthetic.freshness = 1.0;
     synthetic.excavatedOnGrid = false;
     SpherePlanet layered = planet;
@@ -164,7 +165,7 @@ void testImpacts() {
     crowded.surfaceWater = 0.0;
     crowded.state.surfacePressurePa = 101325.0;
     std::fill(crowded.magmaShare.begin(), crowded.magmaShare.end(), 0.0f);
-    std::fill(crowded.velocity.begin(), crowded.velocity.end(), Vec3{});
+    std::fill(crowded.velocity.begin(), crowded.velocity.end(), geometry::Vec3{});
     ImpactCrater older = layered.craters.front();
     older.radiusM = 1.0e6;
     crowded.craters.assign(96, older);
@@ -198,13 +199,13 @@ void testImpacts() {
     simple.depthM = 240.0;
     simple.rimHeightM = 45.0;
     simple.ejectaRadiusM = 1860.0;
-    simple.cosReach = std::cos(simple.ejectaRadiusM / PlanetRadius);
+    simple.cosReach = std::cos(simple.ejectaRadiusM / geometry::PlanetRadius);
     simple.freshness = 1.0;
     simpleList.push_back(simple);
 
     auto dirAtDist = [](double distM) {
-        const double ang = distM / PlanetRadius;
-        return Vec3{std::sin(ang), 0.0, std::cos(ang)};
+        const double ang = distM / geometry::PlanetRadius;
+        return geometry::Vec3{std::sin(ang), 0.0, std::cos(ang)};
     };
     const ImpactRelief sCenter = evaluateImpactRelief(simpleList, dirAtDist(0.0), 0.0);
     const ImpactRelief sRim = evaluateImpactRelief(simpleList, dirAtDist(600.0), 0.0);
@@ -226,7 +227,7 @@ void testImpacts() {
     tinyBasin.depthM = 1200.0;
     tinyBasin.rimHeightM = 350.0;
     tinyBasin.ejectaRadiusM = 65000.0;
-    tinyBasin.cosReach = std::cos(tinyBasin.ejectaRadiusM / PlanetRadius);
+    tinyBasin.cosReach = std::cos(tinyBasin.ejectaRadiusM / geometry::PlanetRadius);
     tinyBasin.freshness = 1.0;
     tinyBasin.excavatedOnGrid = false;
     subGridPlanet.craters.push_back(tinyBasin);
@@ -238,7 +239,7 @@ void testImpacts() {
     SpherePlanet drift = planet;
     drift.impactors.reset();
     drift.craters = {tinyBasin};
-    std::fill(drift.velocity.begin(), drift.velocity.end(), Vec3{0.03, 0.0, 0.0});
+    std::fill(drift.velocity.begin(), drift.velocity.end(), geometry::Vec3{0.03, 0.0, 0.0});
     stepPlanetaryImpacts(drift, drift.time, drift.time + 1.0e5);
     require(drift.craters.size() == 1 && drift.craters.front().unitDir.x > 0.0,
             "crater follows the velocity of its material");
@@ -254,7 +255,7 @@ void testImpacts() {
     complex.rimHeightM = 240.0;
     complex.centralPeakM = 320.0;
     complex.ejectaRadiusM = 24800.0;
-    complex.cosReach = std::cos(complex.ejectaRadiusM / PlanetRadius);
+    complex.cosReach = std::cos(complex.ejectaRadiusM / geometry::PlanetRadius);
     complex.freshness = 1.0;
     complexList.push_back(complex);
     const ImpactRelief cPeak = evaluateImpactRelief(complexList, dirAtDist(0.0), 0.0);
@@ -271,7 +272,7 @@ void testImpacts() {
     live.durationSec = 2400.0;
     live.tntKilotons = 450.0;
     live.airburstAltM = 24000.0;
-    const Vec3 obs30km = dirAtDist(30000.0);
+    const geometry::Vec3 obs30km = dirAtDist(30000.0);
     const double slantM = std::hypot(30000.0, 24000.0);
     const ImpactLocalEffect atFlash = impactEffectAt({live}, obs30km, 1000.8);
     const ImpactLocalEffect atBoom = impactEffectAt({live}, obs30km, 1000.0 + slantM / 340.0 + 0.4);
@@ -292,7 +293,7 @@ void testImpacts() {
     // Compare the same scar under solid and molten surroundings. Ongoing
     // bombardment and lithospheric recycling can change snapshot counts.
     SpherePlanet solid = drift;
-    std::fill(solid.velocity.begin(), solid.velocity.end(), Vec3{});
+    std::fill(solid.velocity.begin(), solid.velocity.end(), geometry::Vec3{});
     std::fill(solid.strainRate.begin(), solid.strainRate.end(), 0.0f);
     std::fill(solid.solidLid.begin(), solid.solidLid.end(), 60'000.0f);
     std::fill(solid.riverDischarge.begin(), solid.riverDischarge.end(), 0.0f);
@@ -331,13 +332,13 @@ void testImpacts() {
     obCrater.meltThicknessM = 240.0;
     obCrater.survivingMassKg = 5.0e7;
     obCrater.ejectaRadiusM = 20000.0;
-    obCrater.cosReach = std::cos(obCrater.ejectaRadiusM / PlanetRadius);
+    obCrater.cosReach = std::cos(obCrater.ejectaRadiusM / geometry::PlanetRadius);
     obCrater.freshness = 1.0;
 
     auto dirXY = [](double dxM, double dyM) {
         const double r = std::hypot(dxM, dyM);
-        const double ang = r / PlanetRadius;
-        return r > 1e-9 ? Vec3{(dxM / r) * std::sin(ang), (dyM / r) * std::sin(ang), std::cos(ang)} : Vec3{0.0, 0.0, 1.0};
+        const double ang = r / geometry::PlanetRadius;
+        return r > 1e-9 ? geometry::Vec3{(dxM / r) * std::sin(ang), (dyM / r) * std::sin(ang), std::cos(ang)} : geometry::Vec3{0.0, 0.0, 1.0};
     };
     const ImpactRelief ejDown = evaluateImpactRelief({obCrater}, dirXY(+9000.0, 0.0), 0.0, 4.6e9);
     const ImpactRelief ejSide = evaluateImpactRelief({obCrater}, dirXY(0.0, +7000.0), 0.0, 4.6e9);
@@ -419,10 +420,10 @@ void testImpacts() {
             "fireball heats nearby observers while Earth curvature occludes distant observers beyond horizon");
 
     // Observer at +12 km East vs -12 km West on equator under 20 m/s eastward ECEF wind ({0, +20, 0}) at t = +600 s.
-    const Vec3 eqCenter{1.0, 0.0, 0.0};
-    const double dAng = 12000.0 / PlanetRadius;
-    const Vec3 eqEast = {std::cos(dAng), std::sin(dAng), 0.0};
-    const Vec3 eqWest = {std::cos(dAng), -std::sin(dAng), 0.0};
+    const geometry::Vec3 eqCenter{1.0, 0.0, 0.0};
+    const double dAng = 12000.0 / geometry::PlanetRadius;
+    const geometry::Vec3 eqEast = {std::cos(dAng), std::sin(dAng), 0.0};
+    const geometry::Vec3 eqWest = {std::cos(dAng), -std::sin(dAng), 0.0};
     dustStrike.unitDir = eqCenter;
     dustStrike.ejectaDustKg = 5.0e8;
     const ImpactLocalEffect downWind = impactEffectAt({dustStrike}, eqEast, 2600.0, {0.0, 20.0, 0.0});
@@ -446,9 +447,9 @@ void testImpacts() {
     SpectralAir cleanAir = makeSpectralAir(drySurface, 16);
     SpectralAir dustyAir = cleanAir;
     dustStrike.ejectaDustKg = 5.0e14; // Chicxulub-scale aerosol cloud
-    const Instant noon{.epoch = J2000, .seconds = 86400.0 * 172.0, .age = planet.time};
+    const astronomy::Instant noon{.epoch = astronomy::J2000, .seconds = 86400.0 * 172.0, .age = planet.time};
     // Place strike right on the sunlit subsolar point so Beer-Lambert shortwave dimming cools strongly.
-    const Vec3 sunDir = normalized(skyAt(noon).sun);
+    const geometry::Vec3 sunDir = normalized(astronomy::skyAt(noon).sun);
     dustStrike.unitDir = sunDir;
     injectImpactEjectaDust(dustyAir, drySurface, {dustStrike}, 14400.0);
     stepSpectralAir(cleanAir, drySurface, noon, 14400.0);
@@ -574,7 +575,7 @@ void testImpacts() {
         const double giantR = 0.5 * giantImpact.finalDiameterM;
         const double giantASemi = giantR * std::sqrt(giantImpact.ellipticity);
         require(giantR >= 1'400'000.0 && giantImpact.ejectaRadiusM >= giantASemi * 3.0
-                    && giantImpact.ejectaRadiusM <= std::numbers::pi * PlanetRadius,
+                    && giantImpact.ejectaRadiusM <= std::numbers::pi * geometry::PlanetRadius,
                 "giant basin-forming impact (R >= 1,400 km) keeps ejectaRadiusM >= 3*aSemi without inverted clamp UB");
 
         // Even an extreme planetary-scale synthetic input must stay strictly finite and <= pi * R_p.
@@ -582,7 +583,7 @@ void testImpacts() {
                                                                  {.airDensityKgM3 = 0.0});
         require(std::isfinite(extremeImpact.ejectaRadiusM)
                     && extremeImpact.ejectaRadiusM > 0.0
-                    && extremeImpact.ejectaRadiusM <= std::numbers::pi * PlanetRadius,
+                    && extremeImpact.ejectaRadiusM <= std::numbers::pi * geometry::PlanetRadius,
                 "planetary-scale impact ejecta reach stays strictly clamped to <= pi * PlanetRadius");
 
         SpherePlanet giantWorld = unexcavatedPlanet;
@@ -599,8 +600,8 @@ void testImpacts() {
         huge.radiusM = 1'440'000.0;
         huge.depthM = 4'400.0;
         huge.rimHeightM = 2'600.0;
-        huge.ejectaRadiusM = std::min(std::numbers::pi * PlanetRadius, huge.radiusM * 3.1);
-        huge.cosReach = std::cos(std::min(std::numbers::pi, huge.ejectaRadiusM / PlanetRadius));
+        huge.ejectaRadiusM = std::min(std::numbers::pi * geometry::PlanetRadius, huge.radiusM * 3.1);
+        huge.cosReach = std::cos(std::min(std::numbers::pi, huge.ejectaRadiusM / geometry::PlanetRadius));
         huge.freshness = 1.0;
         giantWorld.craters.push_back(huge);
         const auto [fgBefore, bgBefore] = sumReservoirs(giantWorld);
@@ -688,7 +689,7 @@ void testImpacts() {
             subCrater.depthM = 250.0;
             subCrater.rimHeightM = 48.0;
             subCrater.ejectaRadiusM = subCrater.radiusM * 3.1;
-            subCrater.cosReach = std::cos(subCrater.ejectaRadiusM / PlanetRadius);
+            subCrater.cosReach = std::cos(subCrater.ejectaRadiusM / geometry::PlanetRadius);
             subCrater.excavatedOnGrid = false;
             seaWorld.craters = {subCrater};
             constexpr int N = 600;
@@ -717,8 +718,8 @@ void testImpacts() {
                 const double hPlus = evaluateImpactRelief({terr}, dirAtDist(r + epsM), 0.0).offset;
                 const double hMinus = evaluateImpactRelief({terr}, dirAtDist(r - epsM), 0.0).offset;
                 const double fdSlope = (hPlus - hMinus) / (2.0 * epsM);
-                const Vec3 u = dirAtDist(r);
-                const Vec3 radialTan = normalized(Vec3{std::cos(r / PlanetRadius), 0.0, -std::sin(r / PlanetRadius)});
+                const geometry::Vec3 u = dirAtDist(r);
+                const geometry::Vec3 radialTan = normalized(geometry::Vec3{std::cos(r / geometry::PlanetRadius), 0.0, -std::sin(r / geometry::PlanetRadius)});
                 const double anaSlope = dot(mid.grad - u * dot(mid.grad, u), radialTan);
                 const double scale = std::max(1.0e-3, std::abs(fdSlope));
                 require(std::abs(anaSlope - fdSlope) < 2.0e-4 * scale,
@@ -751,7 +752,7 @@ void testImpacts() {
         const double hAfter = mantleEnthalpyJm2(molten.state.mantlePotentialKelvin);
         const double expectedMass = (std::numbers::pi / 6.0) * 3000.0 * std::pow(300'000.0, 3.0);
         const double expectedE = 0.5 * expectedMass * 20'000.0 * 20'000.0;
-        const double sphereArea = 4.0 * std::numbers::pi * PlanetRadius * PlanetRadius;
+        const double sphereArea = 4.0 * std::numbers::pi * geometry::PlanetRadius * geometry::PlanetRadius;
         const double expectedDH = 0.30 * expectedE / sphereArea;
         require(molten.state.mantlePotentialKelvin > tpBefore
                     && std::abs((hAfter - hBefore) - expectedDH) < 0.02 * expectedDH
@@ -765,7 +766,7 @@ void testImpacts() {
         batched.craters.clear();
         std::fill(batched.magmaShare.begin(), batched.magmaShare.end(), 0.25f);
         std::fill(batched.solidLid.begin(), batched.solidLid.end(), 15'000.0f);
-        std::fill(batched.velocity.begin(), batched.velocity.end(), Vec3{});
+        std::fill(batched.velocity.begin(), batched.velocity.end(), geometry::Vec3{});
         const double t0 = batched.time;
         const PrimordialImpactor testBody{
             .id = 0xBA7C4101ULL, .arrivalYears = t0 + 1.0e6,

@@ -11,7 +11,7 @@ namespace derivean {
 
 struct Game;
 struct AshFallStamp {
-    sim::Vec3 position;
+    geometry::Vec3 position;
     int sixteenths{};
 };
 

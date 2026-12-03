@@ -19,7 +19,7 @@ struct RoutedSphereChannel {
     int32_t fineOutlet{-1};
     RiverSection section;
     RiverSectionFlow water;
-    Vec3 axis;
+    geometry::Vec3 axis;
     double lengthM{}, quadraticM{}, cubic{};
     std::array<double, 2> uncutRiseM{};
 };

@@ -5,7 +5,7 @@
 #include <array>
 #include <cstring>
 
-namespace derivean::sim {
+namespace derivean::core {
 namespace {
 
 constexpr uint32_t HashBits = 15;
@@ -155,4 +155,4 @@ std::optional<std::vector<uint8_t>> decompressBlock(std::span<const uint8_t> com
     return out;
 }
 
-} // namespace derivean::sim
+} // namespace derivean::core

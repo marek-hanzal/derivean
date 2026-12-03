@@ -24,12 +24,12 @@ public:
         jobs_.Init(maxJobs, maxJobs);
     }
 
-    void bind(sim::Workers* workers) noexcept {
+    void bind(core::Workers* workers) noexcept {
         workers_.store(workers, std::memory_order_release);
     }
 
     int GetMaxConcurrency() const override {
-        const sim::Workers* pool = workers_.load(std::memory_order_acquire);
+        const core::Workers* pool = workers_.load(std::memory_order_acquire);
         return pool ? int(pool->threads()) + 1 : 1;
     }
 
@@ -85,7 +85,7 @@ protected:
 
     void QueueJobs(Job** jobs, JPH::uint numJobs) override {
         if (numJobs == 0) return;
-        sim::Workers* pool = workers_.load(std::memory_order_acquire);
+        core::Workers* pool = workers_.load(std::memory_order_acquire);
         if (numJobs == 1 || !pool) {
             for (JPH::uint i = 0; i < numJobs; ++i) {
                 JobHandle handle(jobs[i]);
@@ -96,9 +96,9 @@ protected:
         for (JPH::uint i = 1; i < numJobs; ++i) {
             JobHandle handle(jobs[i]);
             pool->submit([handle = std::move(handle)] {
-                const sim::Workers::Claim claim(sim::Workers::Leaf);
+                const core::Workers::Claim claim(core::Workers::Leaf);
                 handle.GetPtr()->Execute();
-            }, sim::Workers::Leaf);
+            }, core::Workers::Leaf);
         }
         JobHandle first(jobs[0]);
         first.GetPtr()->Execute();
@@ -198,7 +198,7 @@ private:
     JPH::FixedSizeFreeList<Job> jobs_;
     JPH::uint maxBarriers_{0};
     std::unique_ptr<BarrierImpl[]> barriers_;
-    std::atomic<sim::Workers*> workers_{nullptr};
+    std::atomic<core::Workers*> workers_{nullptr};
 };
 
 } // namespace derivean

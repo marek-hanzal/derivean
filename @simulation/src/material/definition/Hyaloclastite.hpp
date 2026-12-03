@@ -2,7 +2,7 @@
 
 #include "material/type/MaterialDefinition.hpp"
 
-namespace derivean::sim::definition {
+namespace derivean::material::definition {
 
 // Glass that lava shattered into as water quenched it, cemented as it altered to palagonite.
 inline constexpr MaterialDefinition Hyaloclastite{
@@ -34,4 +34,4 @@ inline constexpr MaterialDefinition Hyaloclastite{
     .massFriction = 32.0f,
 };
 
-} // namespace derivean::sim::definition
+} // namespace derivean::material::definition

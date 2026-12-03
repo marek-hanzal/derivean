@@ -41,7 +41,7 @@ Block2x2 divOuterBlock(TangentVector a, TangentVector b) {
     return {a.x * b.x, a.x * b.y, a.y * b.x, a.y * b.y};
 }
 
-LidMomentumGeometry buildGeometry(const IcoGrid& grid, Workers* workers) {
+LidMomentumGeometry buildGeometry(const IcoGrid& grid, core::Workers* workers) {
     LidMomentumGeometry geometry{.grid = &grid};
     const size_t nCells = size_t(grid.cells);
     const size_t nTris = grid.triangles.size();
@@ -65,12 +65,12 @@ LidMomentumGeometry buildGeometry(const IcoGrid& grid, Workers* workers) {
     geometry.contactFlanks.resize(nEdges);
     geometry.contactSecondRing.resize(nEdges);
 
-    Workers* prepWorkers = grid.cells >= 2048 ? workers : nullptr;
+    core::Workers* prepWorkers = grid.cells >= 2048 ? workers : nullptr;
     forLidBlocks(grid.cells, prepWorkers, [&](int, int first, int last) {
         for (int i = first; i < last; ++i) {
-            const Vec3 u = grid.centre[size_t(i)];
-            const Vec3 axis = std::abs(u.z) < 0.9 ? Vec3{0, 0, 1} : Vec3{1, 0, 0};
-            const Vec3 x = normalized(cross(axis, u));
+            const geometry::Vec3 u = grid.centre[size_t(i)];
+            const geometry::Vec3 axis = std::abs(u.z) < 0.9 ? geometry::Vec3{0, 0, 1} : geometry::Vec3{1, 0, 0};
+            const geometry::Vec3 x = normalized(cross(axis, u));
             geometry.frame[size_t(i)] = {x, cross(u, x)};
             geometry.cellFaceIdx[size_t(i)].fill(0);
             for (int side = 0; side < grid.degree[size_t(i)]; ++side) {
@@ -87,9 +87,9 @@ LidMomentumGeometry buildGeometry(const IcoGrid& grid, Workers* workers) {
             const auto& face = grid.triangles[size_t(i)];
             geometry.triVerts[size_t(i)] = face.v;
             const auto [a, b, c] = face.v;
-            const Vec3 ab = (grid.centre[size_t(b)] - grid.centre[size_t(a)]) * PlanetRadius;
-            const Vec3 ac = (grid.centre[size_t(c)] - grid.centre[size_t(a)]) * PlanetRadius;
-            const Vec3 normal = cross(ab, ac);
+            const geometry::Vec3 ab = (grid.centre[size_t(b)] - grid.centre[size_t(a)]) * geometry::PlanetRadius;
+            const geometry::Vec3 ac = (grid.centre[size_t(c)] - grid.centre[size_t(a)]) * geometry::PlanetRadius;
+            const geometry::Vec3 normal = cross(ab, ac);
             const double twiceArea = length(normal);
             const double width = length(ab);
             const TangentFrame plane{ab * (1.0 / width), cross(normal * (1.0 / twiceArea), ab * (1.0 / width))};
@@ -167,7 +167,7 @@ LidMomentumGeometry buildGeometry(const IcoGrid& grid, Workers* workers) {
                 const int cell = endpoints[side];
                 const int other = endpoints[1 - side];
                 const double sideSign = side == 0 ? -1.0 : 1.0;
-                const Vec3 outward = e.normal * sideSign;
+                const geometry::Vec3 outward = e.normal * sideSign;
                 uint8_t mask = 0;
                 for (int bit = 0; bit < grid.degree[size_t(cell)]; ++bit) {
                     const auto& face = grid.triangles[size_t(geometry.cellFaces[size_t(cell)][bit].face)];
@@ -185,7 +185,7 @@ LidMomentumGeometry buildGeometry(const IcoGrid& grid, Workers* workers) {
                 for (int k = 0; k < grid.degree[size_t(cell)]; ++k) {
                     const int nb = grid.neighbors[size_t(cell)][k];
                     if (nb == other) continue;
-                    const Vec3 rel = grid.centre[size_t(nb)] - grid.centre[size_t(cell)];
+                    const geometry::Vec3 rel = grid.centre[size_t(nb)] - grid.centre[size_t(cell)];
                     if (dot(rel, e.normal) * sideSign <= 0.0) continue;
                     for (int fk = 0; fk < grid.degree[size_t(nb)]; ++fk) {
                         const int32_t fIdx = geometry.cellFaces[size_t(nb)][fk].face;
@@ -213,7 +213,7 @@ LidMomentumGeometry buildGeometry(const IcoGrid& grid, Workers* workers) {
 
 } // namespace
 
-std::shared_ptr<const LidMomentumGeometry> prepareLidMomentumGeometry(const IcoGrid& grid, Workers* workers) {
+std::shared_ptr<const LidMomentumGeometry> prepareLidMomentumGeometry(const IcoGrid& grid, core::Workers* workers) {
     // Solve viscoplastic plate mechanics natively on authoritative L5 (and any diagnostic grid level)
     // using the exact O(N) geometric multigrid V-cycle PCG hierarchy without coarsening bypasses.
     return std::make_shared<const LidMomentumGeometry>(buildGeometry(grid, workers));

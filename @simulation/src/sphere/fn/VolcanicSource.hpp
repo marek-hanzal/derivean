@@ -33,7 +33,7 @@ void appendEruptions(std::span<const GeoSite> sites, double from, double to, std
 
 PlinianColumn plinianColumnOf(const GeoEvent& eruption);
 PlinianColumn volcanicPlumeAt(const SpectralAir& air, const GeoEvent& eruption, double calendarSeconds);
-VolcanicEffects volcanicEffectsAt(const SpectralAir& air, const GeoEvent& eruption, Vec3 unitDir,
+VolcanicEffects volcanicEffectsAt(const SpectralAir& air, const GeoEvent& eruption, geometry::Vec3 unitDir,
                                  double altitude, double calendarSeconds);
 
 } // namespace derivean::sim

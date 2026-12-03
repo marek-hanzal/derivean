@@ -15,6 +15,7 @@
 #include <numeric>
 #include <vector>
 
+using namespace derivean;
 using namespace derivean::sim;
 
 namespace {
@@ -44,7 +45,7 @@ SpherePlanet dryWorld() {
     planet.magmaShare.assign(n, 0.0f);
     planet.geotherm.assign(n, 0.03f);
     planet.digFloor.assign(n, 10'000.0f);
-    planet.basement.assign(n, Basement::Oceanic);
+    planet.basement.assign(n, petrology::Basement::Oceanic);
     planet.macroGrad.resize(n);
     planet.oceanWet.assign(n, uint8_t(0));
     planet.marineCellM3.assign(n, 0.0);
@@ -72,7 +73,7 @@ double normalWind(const SpherePlanet& planet, int cell, unsigned slot) {
 void testSphereWind() {
     auto base = dryWorld();
     const auto& grid = *base.grid;
-    const auto equator = std::ranges::min_element(grid.centre, {}, [](Vec3 u) { return std::abs(u.z); });
+    const auto equator = std::ranges::min_element(grid.centre, {}, [](geometry::Vec3 u) { return std::abs(u.z); });
     const int donor = int(equator - grid.centre.begin());
     const double area = grid.area[size_t(donor)];
     base.sediment[size_t(donor)] = 2.0 * area;
@@ -188,7 +189,7 @@ void testSphereWind() {
     }
     auto bigSerial = big;
     auto bigParallel = big;
-    Workers workers(4);
+    core::Workers workers(4);
     require(transportSphereSand(bigSerial, 1.0e4, true, nullptr).moved &&
             transportSphereSand(bigParallel, 1.0e4, true, &workers).moved &&
             bigSerial.sediment == bigParallel.sediment &&

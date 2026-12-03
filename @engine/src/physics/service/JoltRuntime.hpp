@@ -11,7 +11,7 @@
 #include <memory>
 #include <optional>
 
-namespace derivean::sim { class Workers; }
+namespace derivean::core { class Workers; }
 
 namespace derivean {
 
@@ -59,7 +59,7 @@ public:
     JoltRuntime& operator=(const JoltRuntime&) = delete;
 
     // Binds Jolt physics jobs to the shared engine worker pool (pass nullptr before destroying the pool).
-    void bindWorkers(sim::Workers* workers);
+    void bindWorkers(core::Workers* workers);
 
     JPH::BodyID addTerrain(const Voxels& voxels, const ChunkCover* cover = nullptr);
     JPH::BodyID addTerrain(const TerrainShape& shape, Cell origin);

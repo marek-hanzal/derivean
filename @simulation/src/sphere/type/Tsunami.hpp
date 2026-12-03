@@ -39,12 +39,12 @@ struct TsunamiSignal {
     double period{};       // s, duration of the single signed pulse
     double amplitude{};    // m, attenuation applied at reference depth
     double depth{};        // m, depth at which amplitude is defined
-    Vec3 slowness;         // ECEF tangent vector (s/m), points in travel direction
+    geometry::Vec3 slowness;         // ECEF tangent vector (s/m), points in travel direction
 };
 
 struct TsunamiSample {
     double height{};       // m above still water, signed
-    Vec3 velocity;         // m/s, depth-averaged horizontal velocity on the sphere
+    geometry::Vec3 velocity;         // m/s, depth-averaged horizontal velocity on the sphere
 };
 
 } // namespace derivean::sim

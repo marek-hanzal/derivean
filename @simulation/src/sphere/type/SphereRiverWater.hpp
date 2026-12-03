@@ -20,7 +20,7 @@ struct SphereRiverBank {
     double riseM{};
     double depthM{};
     double runM{};
-    Vec3 flowAxis; // Unit normal of the directed reach, scaled by depth-averaged speed.
+    geometry::Vec3 flowAxis; // Unit normal of the directed reach, scaled by depth-averaged speed.
 };
 
 struct SphereRiverReceipt {
@@ -44,7 +44,7 @@ struct SphereRiverChannel {
     std::array<double, 2> uncutRiseM{};
     std::array<double, 2> wettedRunM{};
     double depthM{};
-    Vec3 flowAxis;
+    geometry::Vec3 flowAxis;
 };
 
 struct SphereRiverWater {

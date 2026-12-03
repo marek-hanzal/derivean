@@ -48,8 +48,8 @@ double hadleyLatitudeRad(double omega) {
     constexpr double TroposphereDepthM = 10'000.0;
     constexpr double EquatorPoleDeltaH = 1.0 / 3.0;
     const double w = std::max(1.0e-9, omega);
-    const double arg = (5.0 * Gravity * TroposphereDepthM * EquatorPoleDeltaH) /
-                       (3.0 * w * w * PlanetRadius * PlanetRadius);
+    const double arg = (5.0 * physics::Gravity * TroposphereDepthM * EquatorPoleDeltaH) /
+                       (3.0 * w * w * geometry::PlanetRadius * geometry::PlanetRadius);
     return std::min(0.5 * std::numbers::pi, std::sqrt(arg));
 }
 
@@ -82,14 +82,14 @@ struct OceanWorkspace {
     std::vector<int32_t> frontier;
     int32_t basinCount{};
 
-    std::vector<Vec3> tau, ekman, eastDir, northDir;
+    std::vector<geometry::Vec3> tau, ekman, eastDir, northDir;
     std::vector<double> cosLatV, sinLatV, curlRhs;
     std::vector<int32_t> wetOrder;
     std::vector<double> lonV, psi, gyreDiagonal;
     std::vector<std::array<double, 6>> gyreNeighbor;
     std::vector<double> sst, sal, eqSst, targetSal, tUnclamped, lavaPlumeHeat;
     std::vector<double> bSalArea, bSalSum;
-    std::vector<Vec3> totalVel;
+    std::vector<geometry::Vec3> totalVel;
     std::vector<double> ice, basinMeanSst, basinArea, iceCool, basinIceCoolMean;
     std::vector<std::array<PolarSinking, 2>> overturning;
     std::vector<SweepRow> sweepRows;
@@ -146,11 +146,11 @@ void prepareOcean(const SpherePlanet& planet, OceanWorkspace& ws) {
 }
 
 // Reconstructs cell-centered tangent velocity u = r_hat x grad(psi) from streamfunction psi on IcoGrid.
-Vec3 streamVelocityAt(const IcoGrid& grid, const std::vector<double>& psi, const MarineCell& cell, int32_t c) {
+geometry::Vec3 streamVelocityAt(const IcoGrid& grid, const std::vector<double>& psi, const MarineCell& cell, int32_t c) {
     const size_t i = size_t(c);
-    const Vec3 u = grid.centre[i];
+    const geometry::Vec3 u = grid.centre[i];
     const uint8_t deg = grid.degree[i];
-    Vec3 gradPsi{};
+    geometry::Vec3 gradPsi{};
     double wSum = 0.0;
     for (uint8_t k = 0; k < deg; ++k) {
         const IcoEdge& e = grid.edges[size_t(grid.cellEdges[i][k])];
@@ -170,17 +170,17 @@ Vec3 streamVelocityAt(const IcoGrid& grid, const std::vector<double>& psi, const
 // Analytic three-cell wind (m/s, ECEF tangent): Held & Hou (1980) Eq. 18 Hadley boundary φ_H,
 // Peixoto & Oort (1992) Ch. 7 / Young (1999) mean marine wind speed (~9.0 m/s), and Holton &
 // Hakim (2012) §5.3 ~15° Ekman cross-isobaric deflection.
-Vec3 prevailingSphereWind(Vec3 u, double angularSpeed) {
+geometry::Vec3 prevailingSphereWind(geometry::Vec3 u, double angularSpeed) {
     constexpr double ReferenceMarineWindMs = 9.0;            // Peixoto & Oort (1992) Ch. 7; Young (1999)
     constexpr double EkmanCrossIsobar = 0.25881904510252074; // sin(15°), Holton & Hakim (2012) §5.3
     const double hadleyRad = std::max(0.02, hadleyLatitudeRad(angularSpeed));
-    const double lat = approx::asin(std::clamp(u.z, -1.0, 1.0));
+    const double lat = core::approx::asin(std::clamp(u.z, -1.0, 1.0));
     const double cosLat = std::sqrt(std::max(0.0, 1.0 - u.z * u.z));
-    const SurfaceFrame f = geographicFrame(u);
+    const geometry::SurfaceFrame f = geometry::geographicFrame(u);
     const double phase = std::min(2.0 * std::numbers::pi, std::abs(lat) * (0.5 * std::numbers::pi / hadleyRad));
-    const double uEast = -ReferenceMarineWindMs * approx::cos(phase);
+    const double uEast = -ReferenceMarineWindMs * core::approx::cos(phase);
     const double vNorth = -ReferenceMarineWindMs * EkmanCrossIsobar
-        * approx::sin(2.0 * phase) * (lat >= 0.0 ? 1.0 : -1.0) * cosLat;
+        * core::approx::sin(2.0 * phase) * (lat >= 0.0 ? 1.0 : -1.0) * cosLat;
     return f.first * uEast + f.second * vNorth;
 }
 
@@ -239,10 +239,10 @@ double equilibriumOceanSst(double cosLat, double surfaceKelvin, double boilingKe
     return std::clamp(oceanTemperatureForInsolation(cosLat, surfaceKelvin), freezing, hi);
 }
 
-void solveSphereOcean(SpherePlanet& planet, const SpectralAir* air, Workers* workers) {
+void solveSphereOcean(SpherePlanet& planet, const SpectralAir* air, core::Workers* workers) {
     const IcoGrid& grid = *planet.grid;
     const size_t n = size_t(grid.cells);
-    planet.oceanCurrent.assign(n, Vec3{});
+    planet.oceanCurrent.assign(n, geometry::Vec3{});
     planet.seaSurfaceTemp.assign(n, float(FreezeTemp));
     planet.oceanSalinity.assign(n, float(planet.salinity));
     planet.oceanUpwelling.assign(n, 0.0f);
@@ -267,7 +267,7 @@ void solveSphereOcean(SpherePlanet& planet, const SpectralAir* air, Workers* wor
     const double rhoWater = std::clamp(1000.0 + 0.78 * meanSal - 0.20 * (planet.surfaceKelvin - 277.15), 900.0, 1300.0);
     // Stommel (1948) Eq. 14 / Vallis (2017) §19.1: western boundary layer width L_S = 100 km
     // sets bottom drag r = L_S * β_mid, strictly independent of mesh spacing grid.meanSpacing.
-    const double betaMid = 2.0 * omega * (0.5 * std::numbers::sqrt2) / PlanetRadius;
+    const double betaMid = 2.0 * omega * (0.5 * std::numbers::sqrt2) / geometry::PlanetRadius;
     const double rStommel = StommelBoundaryWidthM * betaMid;
     // Ekman (1905) / Gill (1982) §9.3: Ekman layer depth D_E = sqrt(2 A_z / |f|) meets the
     // mixed-layer base H_m at |f| = 2 A_z / H_m², setting the equatorial viscous friction rate r_E.
@@ -275,8 +275,8 @@ void solveSphereOcean(SpherePlanet& planet, const SpectralAir* air, Workers* wor
     constexpr double MaxEkmanUpwell = MixedDepth * EkmanFriction;
 
     // 1. Surface wind stress tau (Large & Pond 1981; Powell et al. 2003) and Ekman volume transport U_E (Ekman 1905).
-    ws.tau.assign(n, Vec3{});
-    ws.ekman.assign(n, Vec3{});
+    ws.tau.assign(n, geometry::Vec3{});
+    ws.ekman.assign(n, geometry::Vec3{});
     ws.eastDir.resize(n);
     ws.northDir.resize(n);
     ws.cosLatV.resize(n);
@@ -285,22 +285,22 @@ void solveSphereOcean(SpherePlanet& planet, const SpectralAir* air, Workers* wor
     const auto evalStress = [&](int begin, int end) {
         for (int c = begin; c < end; ++c) {
             const size_t i = size_t(c);
-            const Vec3 u = grid.centre[i];
+            const geometry::Vec3 u = grid.centre[i];
             ws.sinLatV[i] = u.z;
             ws.cosLatV[i] = std::sqrt(std::max(0.0, 1.0 - u.z * u.z));
-            const SurfaceFrame f = geographicFrame(u);
+            const geometry::SurfaceFrame f = geometry::geographicFrame(u);
             ws.eastDir[i] = f.first;
             ws.northDir[i] = f.second;
             if (ws.cells[i].depth <= 0.0) continue;
 
             // Open-ocean marine 10 m wind retains ~0.65 of geostrophic flow (low sea-surface roughness z0 ~ 2e-4 m),
             // matching SpectralAir's boundary-layer profile at 850 m AGL rather than rough-land damping at 0 m.
-            const Vec3 rawWind = air ? sampleSpectralAirWind(*air, u, 850.0) : prevailingSphereWind(u, omega);
+            const geometry::Vec3 rawWind = air ? sampleSpectralAirWind(*air, u, 850.0) : prevailingSphereWind(u, omega);
             const double rawSpd = length(rawWind);
             // Large & Pond (1981) Eq. 14 neutral drag C_D(U_10), capped at Powell et al. (2003) drag saturation (33 m/s).
             const double spd = std::min(rawSpd, DragSaturationWindMs);
             const double cd = spd <= 11.0 ? 1.2e-3 : (0.49 + 0.065 * std::min(spd, 25.0)) * 1.0e-3;
-            const Vec3 wind = rawSpd > DragSaturationWindMs ? rawWind * (DragSaturationWindMs / rawSpd) : rawWind;
+            const geometry::Vec3 wind = rawSpd > DragSaturationWindMs ? rawWind * (DragSaturationWindMs / rawSpd) : rawWind;
             ws.tau[i] = wind * (rhoAir * cd * spd);
 
             // Regularized Ekman volume transport U_E = (f / (ρ_w (f² + r_E²))) (τ × r̂) [m²/s]
@@ -327,10 +327,10 @@ void solveSphereOcean(SpherePlanet& planet, const SpectralAir* air, Workers* wor
                 const int32_t j = cell.across[k];
                 const IcoEdge& e = grid.edges[size_t(grid.cellEdges[i][k])];
                 const double sign = (e.left == c) ? 1.0 : -1.0;
-                const Vec3 nOut = e.normal * sign;
-                const Vec3 tCcw = cross(grid.centre[i], nOut);
+                const geometry::Vec3 nOut = e.normal * sign;
+                const geometry::Vec3 tCcw = cross(grid.centre[i], nOut);
                 // Neumann extrapolation tau[i] on dry coastal edges preserves zero curl under uniform wind stress.
-                const Vec3 tauEdge = j == grid.cells ? ws.tau[i] : (ws.tau[i] + ws.tau[size_t(j)]) * 0.5;
+                const geometry::Vec3 tauEdge = j == grid.cells ? ws.tau[i] : (ws.tau[i] + ws.tau[size_t(j)]) * 0.5;
                 curlSum += dot(tauEdge, tCcw) * e.length;
                 if (j != grid.cells) {
                     ekDivSum += dot((ws.ekman[i] + ws.ekman[size_t(j)]) * 0.5, nOut) * e.length;
@@ -349,7 +349,7 @@ void solveSphereOcean(SpherePlanet& planet, const SpectralAir* air, Workers* wor
     //    Residual-checked convergence up to 96 sweeps guarantees full basin-wide Sverdrup integration.
     ws.wetOrder.assign(ws.wet.begin(), ws.wet.end());
     ws.lonV.resize(n);
-    for (int32_t c : ws.wetOrder) ws.lonV[size_t(c)] = approx::atan2(grid.centre[size_t(c)].y, grid.centre[size_t(c)].x);
+    for (int32_t c : ws.wetOrder) ws.lonV[size_t(c)] = core::approx::atan2(grid.centre[size_t(c)].y, grid.centre[size_t(c)].x);
     std::sort(ws.wetOrder.begin(), ws.wetOrder.end(), [&](int32_t a, int32_t b) {
         return ws.lonV[size_t(a)] != ws.lonV[size_t(b)] ? (ws.lonV[size_t(a)] > ws.lonV[size_t(b)]) : (a < b);
     });
@@ -359,7 +359,7 @@ void solveSphereOcean(SpherePlanet& planet, const SpectralAir* air, Workers* wor
     ws.gyreDiagonal.assign(n, 0.0);
     for (int32_t c : ws.wetOrder) {
         const size_t ci = size_t(c);
-        const double beta = 2.0 * omega * ws.cosLatV[ci] / PlanetRadius;
+        const double beta = 2.0 * omega * ws.cosLatV[ci] / geometry::PlanetRadius;
         const double invA = 1.0 / grid.area[ci];
         double diag = 0.0;
         for (uint8_t k = 0; k < grid.degree[ci]; ++k) {
@@ -439,7 +439,7 @@ void solveSphereOcean(SpherePlanet& planet, const SpectralAir* air, Workers* wor
             ws.sst[i] = std::clamp(ws.eqSst[i], meanFreeze, safeMaxSst);
             const double absSin = std::abs(ws.sinLatV[i]);
             const double evapArg = (absSin - 0.42) / 0.20;
-            const double subtropEvap = approx::exp(-evapArg * evapArg);
+            const double subtropEvap = core::approx::exp(-evapArg * evapArg);
             const double precipNorm = planet.precipitation.size() == n ? double(planet.precipitation[i]) : 1.0;
             ws.targetSal[i] = meanSal > 0.0
                 ? std::clamp(meanSal + salScale * (2.2 * subtropEvap - 1.1 * (precipNorm - 0.8)), salLo, salHi)
@@ -447,7 +447,7 @@ void solveSphereOcean(SpherePlanet& planet, const SpectralAir* air, Workers* wor
             ws.sal[i] = ws.targetSal[i];
             if (ws.cells[i].depth <= 0.0) continue;
 
-            Vec3 vel = streamVelocityAt(grid, ws.psi, ws.cells[i], int32_t(c)) * SurfaceModeGain;
+            geometry::Vec3 vel = streamVelocityAt(grid, ws.psi, ws.cells[i], int32_t(c)) * SurfaceModeGain;
             const double spd = length(vel);
             if (spd > 2.0) vel = vel * (2.0 / spd);
             planet.oceanCurrent[i] = vel;
@@ -501,8 +501,8 @@ void solveSphereOcean(SpherePlanet& planet, const SpectralAir* air, Workers* wor
     ws.iceCool.assign(n, 0.0);
     ws.basinIceCoolMean.resize(size_t(ws.basinCount));
     ws.sweepRows.resize(ws.wet.size());
-    const DeepTime sky = deepTimeAt(planet.time);
-    const double orbit = sky.earthOrbitAxis > 0.0 ? sky.earthOrbitAxis : EarthOrbitAxis;
+    const astronomy::DeepTime sky = astronomy::deepTimeAt(planet.time);
+    const double orbit = sky.earthOrbitAxis > 0.0 ? sky.earthOrbitAxis : astronomy::EarthOrbitAxis;
     const double meanToaSw = sky.luminosity / (16.0 * std::numbers::pi * orbit * orbit);
     constexpr double AlbedoDiff = 0.64 - 0.07; // sea-ice vs open-ocean albedo contrast (Budyko 1969; Stephens et al. 2015)
     constexpr double EffectiveEmissivity = 0.614; // (255 K / 288 K)^4 effective OLR emissivity (Stephens et al. 2012)
@@ -543,7 +543,7 @@ void solveSphereOcean(SpherePlanet& planet, const SpectralAir* air, Workers* wor
             const bool south = ws.sinLatV[ci] < 0.0;
             const double speed = ws.overturning[size_t(ws.cells[ci].basin)][south].speed;
             const double hemiAmoc = south ? -speed : speed;
-            const double poleMod = approx::sin(std::abs(ws.sinLatV[ci]) * std::numbers::pi);
+            const double poleMod = core::approx::sin(std::abs(ws.sinLatV[ci]) * std::numbers::pi);
             ws.totalVel[ci] = planet.oceanCurrent[ci] + ws.northDir[ci] * (hemiAmoc * poleMod);
         }
 

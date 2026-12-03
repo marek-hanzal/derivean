@@ -22,7 +22,7 @@ double partialMeltSilica(double sourceSilica, double meltFraction) {
 double seedPrimitiveSilica(uint64_t seed) {
     // The 45 wt% bulk-silicate Earth reference is McDonough and Sun (1995), Table 4.
     // The small interplanet variation is applied once to the well-mixed primordial ocean.
-    return ranged(hash(stream(seed, 0x53494c494341ULL), 1), 0.445, 0.455);
+    return core::ranged(core::hash(core::stream(seed, 0x53494c494341ULL), 1), 0.445, 0.455);
 }
 
 double primordialMeltFraction(double surfaceKelvin) {
@@ -51,22 +51,22 @@ double chamberMeltSilica(double primitiveSilica, double basaltM3, double felsicM
     // Rooyakkers et al. (2022), credits/volcanism.md: recharge mixes mafic melt with evolved
     // crustal melt (both active hot felsic melt stock and fertile solid felsic host).
     constexpr double crustalMelt = 0.705;
-    const double maficMass = basaltM3 * definition::Basalt.density * 0.24;
-    const double felsicMass = (volcanicArc ? felsicM3 * 0.14 : 0.0) * definition::Granite.density
-                            + std::max(0.0, activeFelsicMeltM3) * definition::Granite.density;
+    const double maficMass = basaltM3 * material::definition::Basalt.density * 0.24;
+    const double felsicMass = (volcanicArc ? felsicM3 * 0.14 : 0.0) * material::definition::Granite.density
+                            + std::max(0.0, activeFelsicMeltM3) * material::definition::Granite.density;
     const double mass = maficMass + felsicMass;
     return mass > 0.0 ? (maficMass * mafic + felsicMass * crustalMelt) / mass : mafic;
 }
 
-Material volcanicRock(double silicaMassFraction) {
+material::Material volcanicRock(double silicaMassFraction) {
     // Subalkaline line of the Le Bas et al. (1986) total alkali-silica diagram.
     // The primordial end member is Mg-rich and uses an ultramafic extrusive lithology.
-    if (silicaMassFraction < 0.46) return Material::Komatiite;
-    if (silicaMassFraction < 0.52) return Material::Basalt;
-    if (silicaMassFraction < 0.57) return Material::BasalticAndesite;
-    if (silicaMassFraction < 0.63) return Material::Andesite;
-    if (silicaMassFraction < 0.69) return Material::Dacite;
-    return Material::Rhyolite;
+    if (silicaMassFraction < 0.46) return material::Material::Komatiite;
+    if (silicaMassFraction < 0.52) return material::Material::Basalt;
+    if (silicaMassFraction < 0.57) return material::Material::BasalticAndesite;
+    if (silicaMassFraction < 0.63) return material::Material::Andesite;
+    if (silicaMassFraction < 0.69) return material::Material::Dacite;
+    return material::Material::Rhyolite;
 }
 
 } // namespace derivean::sim

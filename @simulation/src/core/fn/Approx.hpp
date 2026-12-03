@@ -32,7 +32,7 @@
 //
 // Overloads exist for float and double only. Any other argument type, or a mix, is a compile error.
 
-namespace derivean::sim::approx {
+namespace derivean::core::approx {
 
 namespace detail {
 
@@ -303,4 +303,4 @@ DERIVEAN_APPROX_ONLY_FLOATS(cbrt)
 #undef DERIVEAN_APPROX_ONLY_FLOATS
 template<typename A, typename B> void pow(A, B) = delete;
 
-} // namespace derivean::sim::approx
+} // namespace derivean::core::approx

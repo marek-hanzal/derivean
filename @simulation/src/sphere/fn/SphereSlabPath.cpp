@@ -26,7 +26,7 @@ namespace derivean::sim {
 namespace {
 
 static_assert(SlabArcDepthM == ArcDepthM);
-constexpr double ArcDepthPressurePa = Gravity * MantleDensity * SlabArcDepthM;
+constexpr double ArcDepthPressurePa = physics::Gravity * mantle::MantleDensity * SlabArcDepthM;
 
 double clampDipRad(double dipRad) {
     if (!std::isfinite(dipRad)) return SlabDefaultDipRad;
@@ -120,9 +120,9 @@ bool evolveSlabWaterAndHeat(SlabPathIntake& intake, double years, double ambient
     // interface skin depth L = 2 * H_hyd <= 14 km (matching Syracuse et al. 2010 D80
     // slab-top temperatures of ~650-950 C at 100 km depth without inflating tau on thick
     // 25-40 km Archean basalt plateaus).
-    constexpr double diffusivity = SilicateConductivity / (MantleDensity * SilicateHeatCapacity);
-    constexpr double cooling = 0.25 * std::numbers::pi * std::numbers::pi * diffusivity * JulianYear;
-    constexpr double InvBasaltDensityGravity = 1.0 / (BasaltDensity * Gravity);
+    constexpr double diffusivity = SilicateConductivity / (mantle::MantleDensity * SilicateHeatCapacity);
+    constexpr double cooling = 0.25 * std::numbers::pi * std::numbers::pi * diffusivity * astronomy::JulianYear;
+    constexpr double InvBasaltDensityGravity = 1.0 / (BasaltDensity * physics::Gravity);
     constexpr double MaxHydratedCrustM = CrustHydrationDepthM + BendFaultHydrationDepthM;
     const double rootDepth = intake.thermalThicknessM;
     const double crustSpanM = (intake.basaltBasePressurePa > intake.basaltTopPressurePa)
@@ -136,9 +136,9 @@ bool evolveSlabWaterAndHeat(SlabPathIntake& intake, double years, double ambient
         && (intake.material.shallowWater > 0.0 || intake.material.buriedWater > 0.0);
     const bool needRootExp = intake.thermalExcessKg != 0.0
         || (interfaceDepth == rootDepth && (!thermalAtEq || needDehydrate));
-    const double rootRetained = needRootExp ? approx::exp(negCoolingYears / (rootDepth * rootDepth)) : 1.0;
+    const double rootRetained = needRootExp ? core::approx::exp(negCoolingYears / (rootDepth * rootDepth)) : 1.0;
     const double crustRetained = (!thermalAtEq || needDehydrate)
-        ? ((interfaceDepth == rootDepth) ? rootRetained : approx::exp(crustExponent))
+        ? ((interfaceDepth == rootDepth) ? rootRetained : core::approx::exp(crustExponent))
         : 1.0;
 
     if (needDehydrate) {
@@ -186,13 +186,13 @@ double eclogiteShare(const SlabPathIntake& intake, double nearM, double farM, do
     const double neutral = flerp(2.5e9, 2.0e9, warm);
     constexpr double Width = 0.8e9;
     constexpr double InvWidth = 1.0 / Width;
-    constexpr double NeutralShare = (MantleDensity - BasaltDensity)
-                                  / (MantleDensity * (1.0 - BasaltDensity / ResidualDensity));
+    constexpr double NeutralShare = (mantle::MantleDensity - BasaltDensity)
+                                  / (mantle::MantleDensity * (1.0 - BasaltDensity / ResidualDensity));
     const double onset = neutral - Width * NeutralShare;
     const double end = onset + Width;
     const double top = intake.basaltTopPressurePa;
     const double base = intake.basaltBasePressurePa;
-    const double pressurePerPathMetre = Gravity * MantleDensity * descent;
+    const double pressurePerPathMetre = physics::Gravity * mantle::MantleDensity * descent;
     const double near = nearM * pressurePerPathMetre, far = farM * pressurePerPathMetre;
     if (base + far <= onset) return 0.0;
 
@@ -200,7 +200,7 @@ double eclogiteShare(const SlabPathIntake& intake, double nearM, double farM, do
     // Prograde metamorphic fluid (~0.15 wt% bulk H2O, unified via EclogiteCatalyticWaterFraction
     // in MaficReaction.hpp) permeates grain boundaries and catalyzes gabbro-to-eclogite conversion;
     // truly dry crust requires higher temperatures (> 873 K).
-    const double wetMass = LiquidEquivalentDensity
+    const double wetMass = physics::LiquidEquivalentDensity
         * (rock.shallowWater + rock.buriedWater + rock.shallowFluidWater + rock.buriedFluidWater);
     const double threshold = BasaltDensity * rock.basalt * EclogiteCatalyticWaterFraction;
     double qualified;
@@ -250,11 +250,11 @@ double attachedExcess(const SlabPathIntake& intake, double nearM, double farM, d
     const double eclogite = eclogiteShare(intake, nearM, farM, descent);
     // Phase change reduces the displaced volume at fixed original mafic
     // mass. The ledger always carries original lithology equivalents.
-    const double basaltExcess = rock.basalt * (BasaltDensity - MantleDensity + eclogite * MantleDensity
+    const double basaltExcess = rock.basalt * (BasaltDensity - mantle::MantleDensity + eclogite * mantle::MantleDensity
                                                * (1.0 - BasaltDensity / ResidualDensity));
     const double sedimentMass = rock.basaltSediment * BasaltDensity + rock.felsicSediment * FelsicDensity;
-    const double sedimentExcess = sedimentMass * (1.0 - MantleDensity / SedimentDensity);
-    const double residueExcess = rock.residue * BasaltDensity * (1.0 - MantleDensity / ResidualDensity);
+    const double sedimentExcess = sedimentMass * (1.0 - mantle::MantleDensity / SedimentDensity);
+    const double residueExcess = rock.residue * BasaltDensity * (1.0 - mantle::MantleDensity / ResidualDensity);
     return basaltExcess + sedimentExcess + residueExcess + intake.thermalExcessKg;
 }
 
@@ -262,22 +262,22 @@ double attachedExcess(const SlabPathIntake& intake, double nearM, double farM, d
 
 double slabDescent(double dipRad) {
     if (dipRad == SlabDefaultDipRad) return SlabDescent;
-    return exact::sin(clampDipRad(dipRad));
+    return core::exact::sin(clampDipRad(dipRad));
 }
 
 double slabArcOffsetM(double dipRad) {
     if (dipRad == SlabDefaultDipRad) return SlabArcOffsetM;
-    return SlabArcDepthM / exact::tan(clampDipRad(dipRad));
+    return SlabArcDepthM / core::exact::tan(clampDipRad(dipRad));
 }
 
 double slabArcPathM(double dipRad) {
     if (dipRad == SlabDefaultDipRad) return SlabArcPathM;
-    return SlabArcDepthM / exact::sin(clampDipRad(dipRad));
+    return SlabArcDepthM / core::exact::sin(clampDipRad(dipRad));
 }
 
 double slabBendRadiusM(double dipRad) {
     const double d = clampDipRad(dipRad);
-    return SlabArcDepthM / (1.0 - exact::cos(d));
+    return SlabArcDepthM / (1.0 - core::exact::cos(d));
 }
 
 double slabPathBurialM(double acceptedDistanceM, double dipRad) {
@@ -293,13 +293,13 @@ SlabDynamics computeSlabDynamics(const SlabDynamicsInput& input) {
     const double viscRatio = std::isfinite(input.mantleViscRatio)
         ? std::max(1.0e-6, input.mantleViscRatio)
         : 1.0;
-    const double etaUm = UpperMantleRefViscosity * viscRatio;
-    const double etaBulk = BulkMantleRefViscosity * viscRatio;
+    const double etaUm = mantle::UpperMantleRefViscosity * viscRatio;
+    const double etaBulk = mantle::BulkMantleRefViscosity * viscRatio;
     // Upper-mantle negative slab buoyancy per trench metre (Dziewonski & Anderson 1981
     // 660 km upper mantle; Cloos 1993; Schellart et al. 2007, 2008) minus flexural bending
     // resistance (Lallemand et al. 2008; Buffett & Rowley 2006).
     const double buoyForceNPerM = (input.donorExcessKgM2 > 0.0 && std::isfinite(input.donorExcessKgM2))
-        ? Gravity * input.donorExcessKgM2 * MantleUpperLayerDepthM
+        ? physics::Gravity * input.donorExcessKgM2 * mantle::MantleUpperLayerDepthM
         : 0.0;
     const double bendForceNPerM = slabBendingForceNPerM(input.donorIntactTeM, input.donorLidM);
     const double netSinkForceNPerM = std::max(0.0, buoyForceNPerM - bendForceNPerM);
@@ -307,13 +307,13 @@ SlabDynamics computeSlabDynamics(const SlabDynamicsInput& input) {
     // 2D Stokes upper-mantle sinking speed v_z = F_net / (4 pi eta_um) and 660-km anchored
     // trench-retreat speed v_rb,free = F_net / (4 pi sqrt(eta_um eta_bulk)) (Schellart et al.
     // 2007, 2008; Funiciello et al. 2008 Eqs. 4-6; Turcotte & Schubert 2014).
-    const double verticalSinkMPerYr = (netSinkForceNPerM * JulianYear) / (4.0 * std::numbers::pi * etaUm);
+    const double verticalSinkMPerYr = (netSinkForceNPerM * astronomy::JulianYear) / (4.0 * std::numbers::pi * etaUm);
     const double etaRollback = std::sqrt(etaUm * etaBulk);
-    const double freeRollbackMPerYr = (netSinkForceNPerM * JulianYear) / (4.0 * std::numbers::pi * etaRollback);
+    const double freeRollbackMPerYr = (netSinkForceNPerM * astronomy::JulianYear) / (4.0 * std::numbers::pi * etaRollback);
 
     // Mobile-lid plate-speed reference scale v_ref = ReferenceMantleSpeedMPerYear / eta_ratio^(2/3)
     // (Zahirovic et al. 2015; Foley & Bercovici 2014 §3.1).
-    const double refSpeedMPerYr = ReferenceMantleSpeedMPerYear / exact::cbrt(viscRatio * viscRatio);
+    const double refSpeedMPerYr = mantle::ReferenceMantleSpeedMPerYear / core::exact::cbrt(viscRatio * viscRatio);
     const double overAdvance = std::isfinite(input.overridingTrenchwardMPerYr)
         ? input.overridingTrenchwardMPerYr : 0.0;
     const double convSpeed = (std::isfinite(input.convergenceMPerYr) && input.convergenceMPerYr > 0.0)
@@ -324,7 +324,7 @@ SlabDynamics computeSlabDynamics(const SlabDynamicsInput& input) {
     // opposes rollback; landward retreat (<0) steepens dip and facilitates trench retreat.
     const double horizSpeedMPerYr = std::max(0.5 * refSpeedMPerYr,
                                              std::max(refSpeedMPerYr, convSpeed) + overAdvance);
-    const double dipRad = std::clamp(exact::atan2(verticalSinkMPerYr, horizSpeedMPerYr),
+    const double dipRad = std::clamp(core::exact::atan2(verticalSinkMPerYr, horizSpeedMPerYr),
                                      SlabMinDipRad, SlabMaxDipRad);
     const double rollbackSpeedMPerYr = freeRollbackMPerYr > 0.0
         ? std::clamp(freeRollbackMPerYr - overAdvance, 0.0, 2.0 * freeRollbackMPerYr)
@@ -378,7 +378,7 @@ SlabPathAdvance advanceSlabPath(SlabPath& path, double acceptedDistanceM, SlabPa
                 // carbonate at arc depth dissolves carbon up to P-T saturation.
                 const double dissolved = std::min(
                     moved.material.carbonateMol,
-                    waterM3 * LiquidEquivalentDensity * slabCarbonateMolPerKgWater(arcTopPa, arcTopK));
+                    waterM3 * physics::LiquidEquivalentDensity * slabCarbonateMolPerKgWater(arcTopPa, arcTopK));
                 moved.material.carbonateMol -= dissolved;
                 result.dissolvedCarbonateMol += dissolved;
             }
@@ -529,16 +529,16 @@ double slabBendingForceNPerM(double intactElasticThicknessM, double donorLidM, d
     // M_e = E T_e,bend^3 / (12 (1 - nu^2) R_bend) to the force-balanced Byerlee-Anderson plastic
     // hinge moment M_p = (1/4) sigma_y_mean H^2 with hydrostatic pore pressure (Brace & Kohlstedt 1980).
     static const double baseBendRatio = [] {
-        const double muHyd = ByerleeHighFriction * (1.0 - SeawaterDensity / MantleDensity);
+        const double muHyd = ByerleeHighFriction * (1.0 - physics::SeawaterDensity / mantle::MantleDensity);
         const double sinPhi = ByerleeHighFriction / std::sqrt(1.0 + ByerleeHighFriction * ByerleeHighFriction);
         const double extRatio = (1.0 - sinPhi) / (1.0 + sinPhi);
         const double coupleFactor = (2.0 * extRatio) / (1.0 + extRatio);
         const double muCouple = coupleFactor * muHyd;
         const double oneMinusNu2 = 1.0 - LithospherePoissonRatio * LithospherePoissonRatio;
-        return exact::cbrt((3.0 * oneMinusNu2 * BaseRadius * muCouple * MantleDensity * Gravity)
+        return core::exact::cbrt((3.0 * oneMinusNu2 * BaseRadius * muCouple * mantle::MantleDensity * physics::Gravity)
                            / (2.0 * LithosphereYoungsModulusPa));
     }();
-    const double bendRatio = (dipRad > 0.0) ? baseBendRatio * exact::cbrt(r / BaseRadius) : baseBendRatio;
+    const double bendRatio = (dipRad > 0.0) ? baseBendRatio * core::exact::cbrt(r / BaseRadius) : baseBendRatio;
     const double bendTe = std::min(te, bendRatio * h);
     if (!(bendTe > 0.0)) return 0.0;
     const double rigidity = LithosphereYoungsModulusPa * (bendTe * bendTe * bendTe)
@@ -561,7 +561,7 @@ double activeSlabPullThresholdKgPerM(double intactElasticThicknessM, double dono
     // Down-dip gravitational force at the trench hinge is (pullKg / L) * g * sin(dip);
     // a slab becomes self-sustaining once pull overcomes the weakened megathrust hinge
     // MinFaultFriction * hinge (Conrad & Hager 1999; Lallemand et al. 2008; Gao & Wang 2014).
-    return hinge > 0.0 ? (MinFaultFriction * hinge) / (Gravity * descent) : 0.0;
+    return hinge > 0.0 ? (MinFaultFriction * hinge) / (physics::Gravity * descent) : 0.0;
 }
 
 double outerRiseFlexuralHalfWaveM(double intactElasticThicknessM) {
@@ -569,7 +569,7 @@ double outerRiseFlexuralHalfWaveM(double intactElasticThicknessM) {
     if (!(te > 0.0)) return 0.0;
     const double rigidity = LithosphereYoungsModulusPa * (te * te * te)
         / (12.0 * (1.0 - LithospherePoissonRatio * LithospherePoissonRatio));
-    const double restoring = (MantleDensity - SeawaterDensity) * Gravity;
+    const double restoring = (mantle::MantleDensity - physics::SeawaterDensity) * physics::Gravity;
     return std::numbers::pi * std::sqrt(std::sqrt((4.0 * rigidity) / restoring));
 }
 

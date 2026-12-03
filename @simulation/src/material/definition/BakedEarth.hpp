@@ -2,7 +2,7 @@
 
 #include "material/definition/Clay.hpp"
 
-namespace derivean::sim::definition {
+namespace derivean::material::definition {
 
 inline constexpr MaterialDefinition BakedEarth = [] {
     auto material = Clay;
@@ -15,4 +15,4 @@ inline constexpr MaterialDefinition BakedEarth = [] {
     return material;
 }();
 
-} // namespace derivean::sim::definition
+} // namespace derivean::material::definition

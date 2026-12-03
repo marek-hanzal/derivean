@@ -15,6 +15,7 @@
 #include <cstdio>
 #include <cstdlib>
 
+using namespace derivean;
 using namespace derivean::sim;
 
 namespace {
@@ -134,9 +135,9 @@ void checkLava() {
     for (const auto& [key, ground] : region.ground) {
         if (volcanicFlowCoordinates(key)[0] <= 0 || ground.waterM <= ground.altitudeM) continue;
         const auto& stamp = volcanicDepositCell(deposits, key);
-        if (stamp.lavaMaterial == Material::Hyaloclastite && stamp.lavaM > inWater.lavaM) inWater = stamp;
+        if (stamp.lavaMaterial == material::Material::Hyaloclastite && stamp.lavaM > inWater.lavaM) inWater = stamp;
     }
-    require(quenchedSkin && inWater.lavaM > 0.05 && inWater.lavaMaterial == Material::Hyaloclastite && inWater.contactSeconds == 0.0,
+    require(quenchedSkin && inWater.lavaM > 0.05 && inWater.lavaMaterial == material::Material::Hyaloclastite && inWater.contactSeconds == 0.0,
             "water quenches entering lava without baking the wet floor", inWater.lavaM);
     require(inWater.lavaSilicaMassFraction > 0.53 && inWater.lavaSilicaMassFraction < 0.55,
             "quenched lava retains the composition of the material that made it", inWater.lavaSilicaMassFraction);
@@ -151,26 +152,26 @@ void checkContact() {
     column.volcanicDeposit.lavaM = 3.0;
     column.volcanicDeposit.contactSeconds = 36'000.0;
     column.volcanicDeposit.contactTemperatureK = 1105.0;
-    require(volcanicContactMaterial(Material::Clay, 9.98, column) == Material::BakedEarth,
+    require(volcanicContactMaterial(material::Material::Clay, 9.98, column) == material::Material::BakedEarth,
             "contact-metamorphic change occurs below the pre-flow soil surface");
-    require(volcanicContactMaterial(Material::Shale, 9.99, column) == Material::Hornfels,
+    require(volcanicContactMaterial(material::Material::Shale, 9.99, column) == material::Material::Hornfels,
             "sustained hot contact changes a suitable shale substrate into hornfels");
-    require(volcanicContactMaterial(Material::Sand, 9.98, column) == Material::Sand,
+    require(volcanicContactMaterial(material::Material::Sand, 9.98, column) == material::Material::Sand,
             "insufficient temperature for glass leaves quartz sand intact");
-    require(volcanicContactMaterial(Material::Clay, 10.01, column) == Material::Clay
-        && volcanicContactMaterial(Material::Clay, 8.0, column) == Material::Clay
-        && volcanicContactMaterial(Material::Clay, 9.98, {}) == Material::Clay,
+    require(volcanicContactMaterial(material::Material::Clay, 10.01, column) == material::Material::Clay
+        && volcanicContactMaterial(material::Material::Clay, 8.0, column) == material::Material::Clay
+        && volcanicContactMaterial(material::Material::Clay, 9.98, {}) == material::Material::Clay,
             "no alteration above the original ground, deep below contact, or outside the heated footprint");
     // W4-C4: Conductive contact never inflates contactSeconds beyond physical elapsed duration,
     // and multi-tick heating through >= 0.25 m tuff diffuses without a discrete Zeno trap.
     VolcanicDepositCell hot;
-    conductVolcanicContact(hot, 1450.0, 1200.0, 0.0, 288.0, Material::Soil);
+    conductVolcanicContact(hot, 1450.0, 1200.0, 0.0, 288.0, material::Material::Soil);
     require(hot.contactSeconds > 0.0f && hot.contactSeconds <= 1200.01f && hot.peakContactK > 710.0f,
             "analytical effusivity contact heats the floor without inflating physical contact duration",
             hot.contactSeconds);
     VolcanicDepositCell insulated;
     for (int tick = 0; tick < 6000; ++tick)
-        conductVolcanicContact(insulated, 1450.0, 12.0, 0.25, 288.0, Material::Tuff);
+        conductVolcanicContact(insulated, 1450.0, 12.0, 0.25, 288.0, material::Material::Tuff);
     require(insulated.heatingSeconds > 70'000.0f && insulated.contactSeconds > 100.0f,
             "multi-tick conductive heating penetrates 0.25 m insulating tuff without a Zeno trap",
             insulated.contactSeconds);
@@ -185,19 +186,19 @@ void checkOverlap() {
     east->anchor = anchorAt(dir);
     auto& mud = editVolcanicDepositCell(*east, volcanicFlowCell(0, 0));
     mud.pyroclastM = 6.0f;
-    mud.pyroclastMaterial = mud.surfaceMaterial = Material::LapilliTuff;
+    mud.pyroclastMaterial = mud.surfaceMaterial = material::Material::LapilliTuff;
     mud.lastLayerSeconds = 40.0;
     VolcanicDepositSnapshot snapshot{{west, east}};
     require(sampleVolcanicDeposit(snapshot, dir, 0.0).pyroclastM == 6.0,
             "an empty overlapping chart does not hide another source's deposit");
     auto& lava = editVolcanicDepositCell(*west, offset);
     lava.lavaM = 3.0f;
-    lava.lavaMaterial = lava.surfaceMaterial = Material::Basalt;
+    lava.lavaMaterial = lava.surfaceMaterial = material::Material::Basalt;
     lava.lastLayerSeconds = 60.0;
     const auto combined = sampleVolcanicDeposit(snapshot, dir, 0.0);
     std::reverse(snapshot.regions.begin(), snapshot.regions.end());
     const auto reversed = sampleVolcanicDeposit(snapshot, dir, 0.0);
-    require(combined.lavaM == 3.0 && combined.pyroclastM == 6.0 && reversed.surfaceMaterial == Material::Basalt
+    require(combined.lavaM == 3.0 && combined.pyroclastM == 6.0 && reversed.surfaceMaterial == material::Material::Basalt
         && reversed.lavaM == combined.lavaM && reversed.pyroclastM == combined.pyroclastM,
         "overlapping source fields add thickness and preserve the newest exposed lithology independently of region order");
     require(sampleVolcanicDeposit(snapshot, dir, 0.0, 1).lavaM == 0.0,

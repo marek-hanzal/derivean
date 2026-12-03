@@ -7,10 +7,10 @@
 
 #include <cstdint>
 
-namespace derivean::sim {
+namespace derivean::astronomy {
 
 // Computes deterministic solar wind, Newell et al. (2009) OVATION Prime coupling, geomagnetic oval
 // geometry, deep-time atmospheric emission shares (O2/N2), and local overhead intensity at `observerEcef`.
-AuroraState auroraAt(uint64_t seed, const Instant& instant, const Sky& sky, Vec3 observerEcef);
+AuroraState auroraAt(uint64_t seed, const Instant& instant, const Sky& sky, geometry::Vec3 observerEcef);
 
-} // namespace derivean::sim
+} // namespace derivean::astronomy

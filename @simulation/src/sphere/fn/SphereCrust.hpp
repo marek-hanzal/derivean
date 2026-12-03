@@ -7,9 +7,10 @@
 #include <span>
 #include <vector>
 
+namespace derivean::core { class Workers; }
+
 namespace derivean::sim {
 
-class Workers;
 struct SpherePlanet;
 struct SphereSubductionScratch;
 
@@ -27,14 +28,14 @@ struct MegathrustPeak {
 };
 
 void remeltOpenCrust(SpherePlanet& planet);
-void moveSphereCrust(SpherePlanet& planet, std::span<const double> flux, double dtYears, Workers* workers,
+void moveSphereCrust(SpherePlanet& planet, std::span<const double> flux, double dtYears, core::Workers* workers,
                      bool writeDivergence = true);
-std::vector<ArcSupply> subductSphereCrust(SpherePlanet& planet, double dtYears, Workers* workers = nullptr,
+std::vector<ArcSupply> subductSphereCrust(SpherePlanet& planet, double dtYears, core::Workers* workers = nullptr,
                                         std::span<const double> compression = {}, std::span<const uint8_t> openedCells = {},
                                         std::span<double> edgeFlux = {}, std::span<const double> localizedClosing = {},
                                         std::vector<double>* edgeSlipAccumM = nullptr);
 void subductSphereCrustInto(SpherePlanet& planet, double dtYears, std::vector<ArcSupply>& arcSupply,
-                            Workers* workers = nullptr,
+                            core::Workers* workers = nullptr,
                             std::span<const double> compression = {}, std::span<const uint8_t> openedCells = {},
                             std::span<double> edgeFlux = {}, std::span<const double> localizedClosing = {},
                             std::vector<double>* edgeSlipAccumM = nullptr,
@@ -44,8 +45,8 @@ void subductSphereCrustInto(SpherePlanet& planet, double dtYears, std::vector<Ar
                             std::span<const double> precomputedEdgeClosing = {},
                             bool isFirstSubstep = true,
                             bool accumulateArc = false);
-void recordStepMegathrustQuake(SpherePlanet& planet, std::span<const double> edgeSlipM, Workers* workers = nullptr);
-void exchangeSphereCrust(SpherePlanet& planet, double dtYears, Workers* workers = nullptr);
-void updateSphereCrustGeotherm(SpherePlanet& planet, Workers* workers = nullptr);
+void recordStepMegathrustQuake(SpherePlanet& planet, std::span<const double> edgeSlipM, core::Workers* workers = nullptr);
+void exchangeSphereCrust(SpherePlanet& planet, double dtYears, core::Workers* workers = nullptr);
+void updateSphereCrustGeotherm(SpherePlanet& planet, core::Workers* workers = nullptr);
 
 } // namespace derivean::sim

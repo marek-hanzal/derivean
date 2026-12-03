@@ -10,7 +10,7 @@
 #include <numbers>
 #include <tuple>
 
-namespace derivean::sim {
+namespace derivean::astronomy {
 namespace {
 
 // Evaluate a C¹ Fritsch-Carlson monotone cubic Hermite (PCHIP) spline at t.
@@ -39,16 +39,16 @@ double moonAxisAt(double age) {
     constexpr double r0 = 6.5 * MoonRecessionToday / MoonOrbitAxis; // dy/dt at PresentAge (1/yr)
     if (age >= PresentAge) {
         const double y = 1.0 + r0 * (age - PresentAge);
-        return MoonOrbitAxis * exact::pow(y, 2.0 / 13.0);
+        return MoonOrbitAxis * core::exact::pow(y, 2.0 / 13.0);
     }
     static const auto spline = [] {
         const double aElatina = ElatinaMoonShare * MoonOrbitAxis;
         const double aWeeli = aElatina - ProterozoicRecession * (OldestRhythmite - ElatinaAge);
         std::array<double, 4> x{0.0, PresentAge - OldestRhythmite, PresentAge - ElatinaAge, PresentAge};
         std::array<double, 4> y{
-            exact::pow(InitialMoonAxis / MoonOrbitAxis, 6.5),
-            exact::pow(aWeeli / MoonOrbitAxis, 6.5),
-            exact::pow(aElatina / MoonOrbitAxis, 6.5),
+            core::exact::pow(InitialMoonAxis / MoonOrbitAxis, 6.5),
+            core::exact::pow(aWeeli / MoonOrbitAxis, 6.5),
+            core::exact::pow(aElatina / MoonOrbitAxis, 6.5),
             1.0,
         };
         std::array<double, 3> h{}, d{};
@@ -69,7 +69,7 @@ double moonAxisAt(double age) {
     }();
     const auto& [x, y, m] = spline;
     const double yVal = std::max(y.front(), evalHermite(x, y, m, std::max(0.0, age)));
-    return MoonOrbitAxis * exact::pow(yVal, 2.0 / 13.0);
+    return MoonOrbitAxis * core::exact::pow(yVal, 2.0 / 13.0);
 }
 
 // Angular momentum of the Moon's orbit about the pair's barycentre.
@@ -96,8 +96,8 @@ double solarLuminosityAt(double sunAge) {
         const double dLogLJoin = (GoughSlope / SunAgeToday) / denom;
         std::array<double, 8> x{tJoin, 10.00e9, 10.90e9, 11.50e9, 11.90e9, 12.05e9, 12.13e9, 12.17e9};
         std::array<double, 8> y{
-            exact::log(lJoin), exact::log(1.84), exact::log(2.73), exact::log(5.50),
-            exact::log(34.0), exact::log(160.0), exact::log(850.0), exact::log(2730.0),
+            core::exact::log(lJoin), core::exact::log(1.84), core::exact::log(2.73), core::exact::log(5.50),
+            core::exact::log(34.0), core::exact::log(160.0), core::exact::log(850.0), core::exact::log(2730.0),
         };
         std::array<double, 7> h{}, d{};
         for (size_t i = 0; i < 7; ++i) {
@@ -126,8 +126,8 @@ double solarLuminosityAt(double sunAge) {
         return std::tuple{x, y, m};
     }();
     const auto& [x, y, m] = rgbSpline;
-    if (t >= x.back()) return SolarLuminosity * exact::exp(y.back());
-    return SolarLuminosity * exact::exp(evalHermite(x, y, m, t));
+    if (t >= x.back()) return SolarLuminosity * core::exact::exp(y.back());
+    return SolarLuminosity * core::exact::exp(evalHermite(x, y, m, t));
 }
 
 // Reimers RGB solar wind mass loss (Schröder & Connon Smith 2008, Table 1):
@@ -176,11 +176,11 @@ DeepTime deepTimeAt(double age) {
     DeepTime state;
     state.moonAxis = moonAxisAt(age);
     const double ratio = state.moonAxis / MoonOrbitAxis;
-    state.siderealMonth = SiderealMonth * exact::pow(ratio, 1.5);
+    state.siderealMonth = SiderealMonth * core::exact::pow(ratio, 1.5);
     // The Sun drives both precessions at a rate of n☉² / n☾ (Murray & Dermott 1999), so their periods
     // shorten as the Moon recedes.
-    state.nodalPeriod = NodalPeriod * exact::pow(ratio, -1.5);
-    state.apsidalPeriod = ApsidalPeriod * exact::pow(ratio, -1.5);
+    state.nodalPeriod = NodalPeriod * core::exact::pow(ratio, -1.5);
+    state.apsidalPeriod = ApsidalPeriod * core::exact::pow(ratio, -1.5);
 
     // The Moon's orbit gains what the Earth's spin loses (the spin's moment of inertia from Yoder 1995);
     // the spin cannot fall below the month (lock).
@@ -199,4 +199,4 @@ DeepTime deepTimeAt(double age) {
 
 double solarDay(double siderealDay) { return siderealDay / (1 - siderealDay / TropicalYear); }
 
-} // namespace derivean::sim
+} // namespace derivean::astronomy

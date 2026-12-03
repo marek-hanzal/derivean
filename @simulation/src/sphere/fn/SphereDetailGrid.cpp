@@ -35,8 +35,8 @@ uint64_t edgeKey(int32_t a, int32_t b) {
     return (uint64_t(std::min(a, b)) << 32) | uint32_t(std::max(a, b));
 }
 
-int32_t nearestVertex(std::span<const Vec3> centres, std::span<const std::array<int32_t, 6>> neighbors,
-                      Vec3 direction, int32_t hint) {
+int32_t nearestVertex(std::span<const geometry::Vec3> centres, std::span<const std::array<int32_t, 6>> neighbors,
+                      geometry::Vec3 direction, int32_t hint) {
     double bestDot = dot(direction, centres[hint]);
     for (;;) {
         int32_t best = hint;
@@ -75,9 +75,9 @@ Vertices splitFace(SphereDetailGrid& grid, std::vector<double>& coefficientSum, 
         const int32_t a = face[k], b = face[(k + 1) % 3];
         const auto [entry, inserted] = known.try_emplace(edgeKey(a, b), int32_t(grid.centre.size()));
         if (inserted) {
-            const Vec3 chord = grid.centre[a] + grid.centre[b];
+            const geometry::Vec3 chord = grid.centre[a] + grid.centre[b];
             const double norm = length(chord);
-            const Vec3 direction = chord * (1.0 / norm);
+            const geometry::Vec3 direction = chord * (1.0 / norm);
             grid.centre.push_back(direction);
             grid.chordLengths.push_back(norm);
 
@@ -147,14 +147,14 @@ void buildSplits(SphereDetailGrid& grid) {
 
 void buildGeometry(SphereDetailGrid& grid) {
     const size_t vertices = grid.centre.size();
-    constexpr double areaFactor = PlanetRadius * PlanetRadius / 3.0;
+    constexpr double areaFactor = geometry::PlanetRadius * geometry::PlanetRadius / 3.0;
     grid.area.resize(vertices);
     grid.neighbors.assign(vertices, {-1, -1, -1, -1, -1, -1});
     grid.inverseDistance.resize(vertices);
     std::vector<uint8_t> degree(vertices);
     for (int32_t i = 0; i < int32_t(grid.splits.size()) * Descendants; ++i) {
         const auto face = sphereDetailFaceAt(grid, i);
-        const double area = areaFactor * sphericalExcess(grid.centre[face[0]], grid.centre[face[1]], grid.centre[face[2]]);
+        const double area = areaFactor * geometry::sphericalExcess(grid.centre[face[0]], grid.centre[face[1]], grid.centre[face[2]]);
         // A consistently oriented closed mesh visits each directed edge once.
         for (int j = 0; j < 3; ++j) {
             const int32_t v = face[j];
@@ -167,14 +167,14 @@ void buildGeometry(SphereDetailGrid& grid) {
         for (uint8_t k = 0; k < degree[i]; ++k) {
             const int32_t j = grid.neighbors[i][k];
             if (j <= i) continue;
-            const float inverse = float(1.0 / distanceBetween(grid.centre[i], grid.centre[j]));
+            const float inverse = float(1.0 / geometry::distanceBetween(grid.centre[i], grid.centre[j]));
             const auto& other = grid.neighbors[j];
             const auto slot = std::find(other.begin(), other.end(), i);
             assert(slot != other.end());
             grid.inverseDistance[i][k] = grid.inverseDistance[j][slot - other.begin()] = inverse;
         }
     }
-    grid.meanSpacing = PlanetRadius * std::sqrt(4.0 * std::numbers::pi / double(vertices));
+    grid.meanSpacing = geometry::PlanetRadius * std::sqrt(4.0 * std::numbers::pi / double(vertices));
 }
 
 void groupOwners(SphereDetailGrid& grid) {
@@ -280,7 +280,7 @@ TriangleSample locateSphereDetailTriangle(const SphereDetailGrid& grid, const Tr
     return {childFace(parent, split.childMidpoints[first], second), weights};
 }
 
-int32_t locateSphereDetailVertex(const SphereDetailGrid& grid, Vec3 direction, int32_t hint) {
+int32_t locateSphereDetailVertex(const SphereDetailGrid& grid, geometry::Vec3 direction, int32_t hint) {
     if (hint < 0 || hint >= int32_t(grid.centre.size())) hint = locateCell(*grid.coarse, direction);
     return nearestVertex(grid.centre, grid.neighbors, normalized(direction), hint);
 }

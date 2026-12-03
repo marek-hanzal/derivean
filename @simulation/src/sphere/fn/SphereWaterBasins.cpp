@@ -302,7 +302,7 @@ template <class FloorT>
 int32_t buildCatchmentsAndTree(const IcoGrid& grid, std::span<const FloorT> floor,
                                std::span<const int32_t> ordered, bool isAllFloat,
                                std::span<const double> marine, std::span<const double> fresh,
-                               BasinWorkspace& ws, Workers* workers) {
+                               BasinWorkspace& ws, core::Workers* workers) {
     const int n = int(ordered.size());
     ws.downhill.resize(size_t(n));
     ws.catchment.resize(size_t(n));
@@ -626,7 +626,7 @@ void writeSurface(const IcoGrid& grid, std::span<const FloorT> floor, std::span<
 template <class FloorT>
 void settleSphereWaterBasinsImpl(const IcoGrid& grid, std::span<const FloorT> floor,
                                  std::span<double> marine, std::span<double> fresh, std::span<double> head,
-                                 Workers* workers) {
+                                 core::Workers* workers) {
     const size_t cells = size_t(grid.cells);
     if (floor.size() != cells || marine.size() != cells || fresh.size() != cells || head.size() != cells)
         throw std::invalid_argument("standing-water fields must match the grid");
@@ -667,13 +667,13 @@ void settleSphereWaterBasinsImpl(const IcoGrid& grid, std::span<const FloorT> fl
 
 void settleSphereWaterBasins(const IcoGrid& grid, std::span<const double> floor,
                              std::span<double> marine, std::span<double> fresh, std::span<double> head,
-                             Workers* workers) {
+                             core::Workers* workers) {
     settleSphereWaterBasinsImpl(grid, floor, marine, fresh, head, workers);
 }
 
 void settleSphereWaterBasins(const IcoGrid& grid, std::span<const float> floor,
                              std::span<double> marine, std::span<double> fresh, std::span<double> head,
-                             Workers* workers) {
+                             core::Workers* workers) {
     settleSphereWaterBasinsImpl(grid, floor, marine, fresh, head, workers);
 }
 

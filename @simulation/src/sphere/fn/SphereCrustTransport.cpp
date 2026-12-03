@@ -113,7 +113,7 @@ CrustTransportWorkspace& transportWorkspace() {
 }
 
 template<class Work>
-void forCells(const IcoGrid& grid, Workers* workers, const Work& work) {
+void forCells(const IcoGrid& grid, core::Workers* workers, const Work& work) {
     if (workers && grid.cells >= 2048) {
         const int grain = grid.cells <= 8192 ? 256 : 512;
         workers->parallelFor(grid.cells, work, grain);
@@ -238,7 +238,7 @@ inline void computeStencilGradients8(const CellStencil& meanS,
 #endif
 }
 
-std::shared_ptr<const CrustTransportGeometry> makeGeometry(std::shared_ptr<const IcoGrid> grid, Workers* workers) {
+std::shared_ptr<const CrustTransportGeometry> makeGeometry(std::shared_ptr<const IcoGrid> grid, core::Workers* workers) {
     auto geometry = std::make_shared<CrustTransportGeometry>();
     geometry->grid = std::move(grid);
     const auto& mesh = *geometry->grid;
@@ -247,11 +247,11 @@ std::shared_ptr<const CrustTransportGeometry> makeGeometry(std::shared_ptr<const
     geometry->leftMask.resize(size_t(mesh.cells));
     for (int i = 0; i < mesh.cells; ++i) geometry->invArea[size_t(i)] = 1.0 / mesh.area[size_t(i)];
     const double inverseSpacing = 1.0 / mesh.meanSpacing;
-    const double project = PlanetRadius * inverseSpacing;
-    std::vector<Vec3> centroids(size_t(mesh.cells));
+    const double project = geometry::PlanetRadius * inverseSpacing;
+    std::vector<geometry::Vec3> centroids(size_t(mesh.cells));
     forCells(mesh, workers, [&](int begin, int end) {
         for (int i = begin; i < end; ++i) {
-            Vec3 boundary{};
+            geometry::Vec3 boundary{};
             uint8_t mask = 0;
             for (int k = 0; k < mesh.degree[i]; ++k) {
                 const auto& edge = mesh.edges[mesh.cellEdges[i][k]];
@@ -260,16 +260,16 @@ std::shared_ptr<const CrustTransportGeometry> makeGeometry(std::shared_ptr<const
                 boundary = boundary + edge.normal * (isLeft ? edge.length : -edge.length);
             }
             geometry->leftMask[size_t(i)] = mask;
-            centroids[i] = boundary * (-PlanetRadius / (2.0 * mesh.area[i]));
+            centroids[i] = boundary * (-geometry::PlanetRadius / (2.0 * mesh.area[i]));
         }
     });
     forCells(mesh, workers, [&](int begin, int end) {
         for (int i = begin; i < end; ++i) {
-            const Vec3 radial = mesh.centre[i];
-            const Vec3 axis = std::abs(radial.z) < 0.9 ? Vec3{0, 0, 1} : Vec3{1, 0, 0};
-            const Vec3 x = normalized(cross(axis, radial));
-            const Vec3 y = cross(radial, x);
-            const auto tangent = [&](Vec3 v, double scale) -> std::pair<double, double> {
+            const geometry::Vec3 radial = mesh.centre[i];
+            const geometry::Vec3 axis = std::abs(radial.z) < 0.9 ? geometry::Vec3{0, 0, 1} : geometry::Vec3{1, 0, 0};
+            const geometry::Vec3 x = normalized(cross(axis, radial));
+            const geometry::Vec3 y = cross(radial, x);
+            const auto tangent = [&](geometry::Vec3 v, double scale) -> std::pair<double, double> {
                 return {dot(v, x) * scale, dot(v, y) * scale};
             };
             std::array<std::pair<double, double>, 6> neighbor{};
@@ -284,7 +284,7 @@ std::shared_ptr<const CrustTransportGeometry> makeGeometry(std::shared_ptr<const
             const double determinant = xx * yy - xy * xy;
             for (int k = 0; k < mesh.degree[i]; ++k) {
                 const IcoEdge& edge = mesh.edges[mesh.cellEdges[i][k]];
-                const Vec3 mid = normalized(mesh.triangles[edge.triA].circumcentre + mesh.triangles[edge.triB].circumcentre);
+                const geometry::Vec3 mid = normalized(mesh.triangles[edge.triA].circumcentre + mesh.triangles[edge.triB].circumcentre);
                 const auto [dx, dy] = neighbor[k];
                 const auto [cx, cy] = tangent(mid - centroids[i], project);
                 const auto [ox, oy] = tangent(edge.normal, edge.left == i ? inverseSpacing : -inverseSpacing);
@@ -592,7 +592,7 @@ void shipColumn(const IcoGrid& mesh, const CrustTransportGeometry& geometry, int
 
 } // namespace
 
-void moveSphereCrust(SpherePlanet& planet, std::span<const double> flux, double dtYears, Workers* workers,
+void moveSphereCrust(SpherePlanet& planet, std::span<const double> flux, double dtYears, core::Workers* workers,
                      bool writeDivergence) {
     const IcoGrid& mesh = *planet.grid;
     const size_t count = size_t(mesh.cells);

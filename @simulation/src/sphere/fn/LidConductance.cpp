@@ -58,7 +58,7 @@ double LidConductance::inverseMetres(double boundaryDepthM) const {
     return result;
 }
 
-LidConductance lidConductance(const SpherePlanet& planet, Workers* workers) {
+LidConductance lidConductance(const SpherePlanet& planet, core::Workers* workers) {
     const auto fallback = [&] {
         return LidConductance{{{std::max(0.0, planet.state.lithosphereM), 1.0}}};
     };

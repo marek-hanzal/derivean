@@ -34,7 +34,7 @@ namespace {
 constexpr double MidOceanRidgeDepthM = -2500.0;
 constexpr double NormalOceanicBasaltM = 7'100.0;
 constexpr double ReferenceDatum =
-    MidOceanRidgeDepthM * (1.0 - SeawaterDensity / AsthenosphereDensity)
+    MidOceanRidgeDepthM * (1.0 - physics::SeawaterDensity / AsthenosphereDensity)
     - NormalOceanicBasaltM * (1.0 - BasaltDensity / AsthenosphereDensity);
 constexpr double QuartzElasticK = 600.0;  // wet-quartz brittle-ductile isotherm (Burov & Diament 1995)
 constexpr double OlivineElasticK = 800.0; // olivine elastic core isotherm (Burov & Diament 1995; Watts 2001)
@@ -84,7 +84,7 @@ double effectiveElasticThicknessAt(const SpherePlanet& planet, size_t i, bool in
             const double zQuartz = std::min(
                 felsicM, crustalIsothermDepthM(QuartzElasticK, localLid, felsicM, surfaceK, lidBaseK, radProdWm3));
             const double hMantle = std::max(0.0, zOlivine - felsicM);
-            const double teDecoupled = approx::cbrt(zQuartz * zQuartz * zQuartz + hMantle * hMantle * hMantle);
+            const double teDecoupled = core::approx::cbrt(zQuartz * zQuartz * zQuartz + hMantle * hMantle * hMantle);
             te = std::fma(decouple, teDecoupled - te, te);
         }
     }
@@ -96,10 +96,10 @@ double effectiveElasticThicknessAt(const SpherePlanet& planet, size_t i, bool in
     // Saffer & Tobin 2011; Gao & Wang 2014), giving Te_damaged / Te_intact = (mu_eff / mu_intact)^(1/3).
     constexpr double ByerleeInternalFriction = 0.60;
     constexpr double HydrostaticIntactFriction =
-        ByerleeInternalFriction * (1.0 - LiquidEquivalentDensity / FelsicDensity);
+        ByerleeInternalFriction * (1.0 - physics::LiquidEquivalentDensity / FelsicDensity);
     constexpr double FrictionRigidityFloor = MinFaultFriction / HydrostaticIntactFriction;
     const double damageRigidityRatio = std::fma(damage, FrictionRigidityFloor - 1.0, 1.0);
-    te *= approx::cbrt(damageRigidityRatio) * solid;
+    te *= core::approx::cbrt(damageRigidityRatio) * solid;
     return std::clamp(te, 0.0, localLid);
 }
 
@@ -154,7 +154,7 @@ void flexSphereSystem(const IcoGrid& grid, FlexWorkspace& ws,
                       std::span<const double> rigidityNorm,
                       std::span<const uint8_t> brokenEdge,
                       bool anyBroken,
-                      Workers* workers) {
+                      core::Workers* workers) {
     const int n = grid.cells;
     if (rigidityNorm.size() != size_t(n) || kNorm.size() != size_t(n) || rhsIn.size() != size_t(n)) return;
     if (ws.cachedLevel != grid.level || ws.baseWeights.size() != size_t(n)) {
@@ -216,7 +216,7 @@ void flexSphereSystem(const IcoGrid& grid, FlexWorkspace& ws,
     // Persistent-team PCG eliminates per-iteration thread-pool wakeups while fixed ascending
     // block reductions keep 1-vs-N thread outputs bit-identical. Cap at 8 threads on L6
     // (10 blocks/thread) and 4 threads on L4 to avoid OS barrier-preemption convoys.
-    auto runBody = [&](int tid, int teamSize, Workers::TeamBarrier& barrier) noexcept {
+    auto runBody = [&](int tid, int teamSize, core::Workers::TeamBarrier& barrier) noexcept {
         const int bBegin = (blocks * tid) / teamSize;
         const int bEnd = (blocks * (tid + 1)) / teamSize;
 
@@ -392,7 +392,7 @@ void flexSphereSystem(const IcoGrid& grid, FlexWorkspace& ws,
         const int maxTeam = std::min(n >= 8192 ? 8 : 4, blocks);
         workers->runTeam(maxTeam, runBody);
     } else {
-        Workers::TeamBarrier dummy;
+        core::Workers::TeamBarrier dummy;
         runBody(0, 1, dummy);
     }
 }
@@ -447,7 +447,7 @@ SurfaceCut cutSphereSurface(SpherePlanet& planet, size_t cell, double volume) {
     return {cover.felsic + rock.felsic, cover.basalt + rock.basalt, rock.water, cover.volume + rock.volume};
 }
 
-void updateSphereElevation(SpherePlanet& planet, Workers* workers) {
+void updateSphereElevation(SpherePlanet& planet, core::Workers* workers) {
     const IcoGrid& grid = *planet.grid;
     const int32_t n = grid.cells;
     const size_t nSize = size_t(n);
@@ -549,14 +549,14 @@ void updateSphereElevation(SpherePlanet& planet, Workers* workers) {
 
             const double te = effectiveElasticThicknessAt(planet, idx, true, radScale);
             const double dFlex = FlexRigidityPerTe3 * te * te * te;
-            rigidityNorm[idx] = dFlex / (AsthenosphereDensity * Gravity);
+            rigidityNorm[idx] = dFlex / (AsthenosphereDensity * physics::Gravity);
 
             // Exact 1-shot submarine restoring buoyancy (Watts 2001, Eq. 3.16):
             // submarine cells absorb seawater displacement into kNorm * w on the LHS
             // rather than lagging waterLoad, avoiding kNorm^2 double-counting and 1.45x
             // trench drawdown inflation.
             const bool submarine = hasOcean && planet.oceanWet[idx] != 0;
-            const double fillDensity = submarine ? SeawaterDensity : 0.0;
+            const double fillDensity = submarine ? physics::SeawaterDensity : 0.0;
             const double restoringDensity = AsthenosphereDensity - fillDensity;
             kNorm[idx] = restoringDensity / AsthenosphereDensity;
 
@@ -567,26 +567,26 @@ void updateSphereElevation(SpherePlanet& planet, Workers* workers) {
             if (attachedExcessKg <= 0.0 && planet.tectonics.underthrust.empty() && planet.tectonics.slabPullMass.empty()) {
                 const double slabVol = slabVolumeAt(planet, idx);
                 if (slabVol > 0.0)
-                    attachedExcessKg = slabVol * (BasaltDensity / ResidualDensity) * (ResidualDensity - MantleDensity);
+                    attachedExcessKg = slabVol * (BasaltDensity / ResidualDensity) * (ResidualDensity - mantle::MantleDensity);
             }
             double slabStressOverRhoM = 0.0;
             if (attachedExcessKg > 0.0) {
                 const double alphaM = dFlex > 0.0
-                    ? std::sqrt(std::sqrt(4.0 * dFlex / (restoringDensity * Gravity)))
+                    ? std::sqrt(std::sqrt(4.0 * dFlex / (restoringDensity * physics::Gravity)))
                     : 0.0;
                 const double trenchWidthM = std::numbers::pi * alphaM;
                 const double slabFootprint = std::max(area, std::sqrt(area) * trenchWidthM);
                 constexpr double MaxTrenchDrawdownM = 6'500.0;
                 const double rawSlabNorm = (SlabStressGuideEfficiency * attachedExcessKg / slabFootprint) / AsthenosphereDensity;
                 const double maxSlabNorm = MaxTrenchDrawdownM * kNorm[idx];
-                slabStressOverRhoM = maxSlabNorm * approx::tanh(rawSlabNorm / maxSlabNorm);
+                slabStressOverRhoM = maxSlabNorm * core::approx::tanh(rawSlabNorm / maxSlabNorm);
             }
 
             double thermal = 0.0;
             if (!dynTopoField.empty()) {
                 const SpectralBasis& mb = planet.mantle.spectralBasis();
                 thermal = interpolateMantle((*planet.mantleCellSamples)[idx], dynTopoField);
-                const Vec3 u = grid.centre[idx];
+                const geometry::Vec3 u = grid.centre[idx];
                 if (!mb.mu.empty() && (u.z > mb.mu.front() || u.z < mb.mu.back())) {
                     const bool north = u.z > 0.0;
                     const double cosRing = mb.cosLat[size_t(north ? 0 : mb.nLat - 1)];
@@ -607,7 +607,7 @@ void updateSphereElevation(SpherePlanet& planet, Workers* workers) {
             // of the conserved lava mass onto the elastic plate.
             const double lavaM = hasMagma ? (planet.magmaticCrust[idx].lava.volume / area) / MoltenDensityFactor : 0.0;
             constexpr double PlatformFelsicM = 41'500.0; // Christensen & Mooney (1995) Table 3 shield/platform
-            constexpr double TectonicRefStrainPerYear = 1.0e-15 * JulianYear; // Kohlstedt et al. (1995)
+            constexpr double TectonicRefStrainPerYear = 1.0e-15 * astronomy::JulianYear; // Kohlstedt et al. (1995)
             const double felsicM = planet.felsic.size() == nSize ? planet.felsic[idx] / area : 0.0;
             // Smooth convergent strain weight (C0 continuous across divergence == 0; falls
             // back to Basement::Orogen only when divergence is unavailable in synthetic tests).
@@ -615,7 +615,7 @@ void updateSphereElevation(SpherePlanet& planet, Workers* workers) {
             if (hasDivergence) {
                 if (planet.divergence[idx] < 0.0f)
                     orogenWeight = std::clamp(-double(planet.divergence[idx]) / TectonicRefStrainPerYear, 0.0, 1.0);
-            } else if (hasBasement && planet.basement[idx] == Basement::Orogen) {
+            } else if (hasBasement && planet.basement[idx] == petrology::Basement::Orogen) {
                 orogenWeight = 1.0;
             }
             double thrustLoadM = 0.0;
@@ -641,10 +641,10 @@ void updateSphereElevation(SpherePlanet& planet, Workers* workers) {
                 double seaHead = marineLevelAt(planet, idx);
                 if (seaHead == DryWaterLevel) seaHead = planet.seaLevel;
                 rhs[idx] = (load.airyM + thermal) - kNorm[idx] * hExt - slabStressOverRhoM
-                    - (SeawaterDensity / AsthenosphereDensity) * (seaHead - ReferenceDatum);
+                    - (physics::SeawaterDensity / AsthenosphereDensity) * (seaHead - ReferenceDatum);
             } else {
                 const double waterDepth = sphereSurfaceWaterDepth(planet, idx);
-                const double waterLoad = (LiquidEquivalentDensity / AsthenosphereDensity) * waterDepth;
+                const double waterLoad = (physics::LiquidEquivalentDensity / AsthenosphereDensity) * waterDepth;
                 rhs[idx] = (load.airyM - hExt) - slabStressOverRhoM + thermal - waterLoad;
             }
             const double airyGuess = rhs[idx] / kNorm[idx];
@@ -678,7 +678,7 @@ void updateSphereElevation(SpherePlanet& planet, Workers* workers) {
         for (int i = begin; i < end; ++i) {
             const double elevation = planet.elevation[i];
             double curvature = 0.0;
-            Vec3 slope{};
+            geometry::Vec3 slope{};
             for (int k = 0; k < grid.degree[i]; ++k) {
                 const int neighbor = grid.neighbors[i][k];
                 curvature += grid.edges[grid.cellEdges[i][k]].weight * (height[neighbor] - height[i]);

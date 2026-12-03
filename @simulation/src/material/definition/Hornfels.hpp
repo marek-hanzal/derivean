@@ -2,7 +2,7 @@
 
 #include "material/definition/Shale.hpp"
 
-namespace derivean::sim::definition {
+namespace derivean::material::definition {
 
 inline constexpr MaterialDefinition Hornfels = [] {
     auto material = Shale;
@@ -16,4 +16,4 @@ inline constexpr MaterialDefinition Hornfels = [] {
     return material;
 }();
 
-} // namespace derivean::sim::definition
+} // namespace derivean::material::definition

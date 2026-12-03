@@ -26,9 +26,9 @@ struct GlobeTopology {
     int32_t coarseCells{};
     size_t coarseTris{};
     size_t coarseEdges{};
-    Vec3 firstCentre{};
-    Vec3 lastCentre{};
-    std::vector<Vec3> verts;
+    geometry::Vec3 firstCentre{};
+    geometry::Vec3 lastCentre{};
+    std::vector<geometry::Vec3> verts;
     std::vector<std::array<uint32_t, 3>> tris;
     std::vector<uint32_t> indices;
     std::vector<TriangleSample> samples;
@@ -100,7 +100,7 @@ std::shared_ptr<const GlobeTopology> buildGlobeTopology(const IcoGrid& grid, int
         for (size_t ei = 0; ei < edgeCount; ++ei) {
             const IcoEdge& e = grid.edges[ei];
             const size_t mv = baseVerts + ei;
-            const Vec3 chord = grid.centre[size_t(e.left)] + grid.centre[size_t(e.right)];
+            const geometry::Vec3 chord = grid.centre[size_t(e.left)] + grid.centre[size_t(e.right)];
             const double norm = length(chord);
             topo->verts[mv] = chord * (1.0 / norm);
             coeffSum[mv] = 2.0 / norm;
@@ -147,7 +147,7 @@ std::shared_ptr<const GlobeTopology> buildGlobeTopology(const IcoGrid& grid, int
             const uint32_t a = uint32_t(t.v[ia]), b = uint32_t(t.v[ib]);
             const auto [it, inserted] = mid.emplace(edgePairKey(a, b), uint32_t(topo->verts.size()));
             if (inserted) {
-                const Vec3 chord = topo->verts[a] + topo->verts[b];
+                const geometry::Vec3 chord = topo->verts[a] + topo->verts[b];
                 const double norm = length(chord);
                 topo->verts.push_back(chord * (1.0 / norm));
                 coeffSum.push_back(2.0 / norm);
@@ -204,7 +204,7 @@ std::shared_ptr<const GlobeTopology> buildGlobeTopology(const IcoGrid& grid, int
         const auto split2 = [&](uint32_t a, uint32_t b, int32_t cf) -> uint32_t {
             const auto [it, inserted] = mid.emplace(edgePairKey(a, b), uint32_t(topo->verts.size()));
             if (inserted) {
-                const Vec3 chord = topo->verts[a] + topo->verts[b];
+                const geometry::Vec3 chord = topo->verts[a] + topo->verts[b];
                 const double norm = length(chord);
                 topo->verts.push_back(chord * (1.0 / norm));
                 const auto& orig = grid.triangles[size_t(cf)].v;
@@ -279,10 +279,10 @@ std::shared_ptr<const GlobeTopology> buildGlobeTopology(const IcoGrid& grid, int
         }
         topo->nbVert[i] = nbs;
         topo->nbDeg[i] = deg;
-        const Vec3 vi = topo->verts[i];
+        const geometry::Vec3 vi = topo->verts[i];
         std::array<float, 6> invD{};
         for (uint8_t j = 0; j < deg; ++j) {
-            const double dist = std::max(1000.0, length(vi - topo->verts[nbs[j]]) * PlanetRadius);
+            const double dist = std::max(1000.0, length(vi - topo->verts[nbs[j]]) * geometry::PlanetRadius);
             invD[j] = float(1.0 / dist);
         }
         topo->nbInvDist[i] = invD;
@@ -322,7 +322,7 @@ std::shared_ptr<const GlobeTopology> cachedGlobeTopology(const IcoGrid& grid, in
 
 } // namespace
 
-GlobeMeshData buildGlobeMesh(const SpherePlanet& planet, Workers* workers, bool subdivide) {
+GlobeMeshData buildGlobeMesh(const SpherePlanet& planet, core::Workers* workers, bool subdivide) {
     const IcoGrid& grid = *planet.grid;
 
     // Authoritative L5 (~223 km) subdivides 2x -> ~55.8 km (1:1 vertex-aligned with SphereDetailGrid),
@@ -336,7 +336,7 @@ GlobeMeshData buildGlobeMesh(const SpherePlanet& planet, Workers* workers, bool 
 
     const size_t n = verts.size();
     GlobeMeshData mesh;
-    mesh.radius = PlanetRadius;
+    mesh.radius = geometry::PlanetRadius;
     mesh.seaLevel = planet.seaLevel;
     mesh.surfaceKelvin = planet.surfaceKelvin;
     mesh.positions.resize(n * 3);
@@ -369,7 +369,7 @@ GlobeMeshData buildGlobeMesh(const SpherePlanet& planet, Workers* workers, bool 
     parallel(int(n), [&](int begin, int end) {
         for (int idx = begin; idx < end; ++idx) {
             const size_t i = size_t(idx);
-            const Vec3 u = verts[i];
+            const geometry::Vec3 u = verts[i];
             const TriangleSample& tri = samples[i];
             const SphereTerrainColumn col = sampleSphereTerrain(planet, tri, u, globeFilter, topo.coarseFace[i]);
             const double elev = col.ground;
@@ -400,7 +400,7 @@ GlobeMeshData buildGlobeMesh(const SpherePlanet& planet, Workers* workers, bool 
             const double prec = col.precipitation;
             const double relief = std::max(1.0, col.slope * meshSpacing);
             double lavaCover = 0.0;
-            const bool lavaSurface = col.geologicalLavaM > 0.0 && voxelIsMolten(col.surface);
+            const bool lavaSurface = col.geologicalLavaM > 0.0 && material::voxelIsMolten(col.surface);
             if (lavaSurface) {
                 for (int k = 0; k < 3; ++k) {
                     const size_t cell = size_t(tri.v[k]);
@@ -414,26 +414,26 @@ GlobeMeshData buildGlobeMesh(const SpherePlanet& planet, Workers* workers, bool 
             }
             const float magma = float(std::clamp(std::max(lavaCover, sampleField(planet.magmaShare, tri)), 0.0, 1.0));
             mesh.meltShare[i] = magma;
-            const Material surface = lavaSurface ? col.preVolcanicSurface : col.surface;
-            const auto& material = definitionOf(surface);
+            const material::Material surface = lavaSurface ? col.preVolcanicSurface : col.surface;
+            const auto& material = material::definitionOf(surface);
             uint32_t substrate = material.color;
             float coverage = 1.0f;
-            if ((surface == Material::Gravel || surface == Material::Silt) && col.preVolcanicCoverM > 0.0) {
+            if ((surface == material::Material::Gravel || surface == material::Material::Silt) && col.preVolcanicCoverM > 0.0) {
                 // Vertical projected area of opaque grains (Johnson et al. 2006, Eq. 5, credits/rendering.md),
                 // attenuated on steep mountain/canyon slopes where bedrock outcrops shed loose talus.
                 constexpr double filling = SedimentDensity / (0.5 * (BasaltDensity + FelsicDensity));
                 const double thickness = 1.5 * filling * col.preVolcanicCoverM / material.grainSize;
-                const double slopeExpose = approx::exp(-col.slope / 0.030);
-                coverage = float(-approx::expm1(-thickness) * slopeExpose);
-                if (coverage < 1.0f) substrate = definitionOf(sphereBedrockAt(planet, col, u)).color;
+                const double slopeExpose = core::approx::exp(-col.slope / 0.030);
+                coverage = float(-core::approx::expm1(-thickness) * slopeExpose);
+                if (coverage < 1.0f) substrate = material::definitionOf(sphereBedrockAt(planet, col, u)).color;
             }
             const double aboveSea = (planet.surfaceWater > 0.0 && planet.seaLevel > -50000.0)
                 ? (col.ground - planet.seaLevel) : 0.0;
             const float snow = (!marineSample && magma < 0.1f)
                 ? float(sphereSnowCover(col.temperatureK, aboveSea, col.slope, col.precipitation))
                 : 0.0f;
-            const uint32_t snowRgb = definitionOf(Material::Snow).color;
-            const uint32_t melt = definitionOf(Material::Magma).color;
+            const uint32_t snowRgb = material::definitionOf(material::Material::Snow).color;
+            const uint32_t melt = material::definitionOf(material::Material::Magma).color;
             for (int channel = 0; channel < 3; ++channel) {
                 const int shift = 16 - 8 * channel;
                 const float rockColor = float((substrate >> shift) & 0xff) / 255.0f;
@@ -448,12 +448,12 @@ GlobeMeshData buildGlobeMesh(const SpherePlanet& planet, Workers* workers, bool 
             mesh.diagnostics[i * 4 + 2] = float(temp - 273.15);
             mesh.diagnostics[i * 4 + 3] = float(prec);
             if (marineSample) {
-                const SurfaceFrame frame = geographicFrame(u);
-                const Vec3 cur = (planet.oceanCurrent.size() == size_t(grid.cells))
+                const geometry::SurfaceFrame frame = geometry::geographicFrame(u);
+                const geometry::Vec3 cur = (planet.oceanCurrent.size() == size_t(grid.cells))
                     ? (planet.oceanCurrent[size_t(marine.v[0])] * marine.w[0]
                      + planet.oceanCurrent[size_t(marine.v[1])] * marine.w[1]
                      + planet.oceanCurrent[size_t(marine.v[2])] * marine.w[2])
-                    : Vec3{};
+                    : geometry::Vec3{};
                 const double ice = (planet.seaIce.size() == size_t(grid.cells))
                     ? std::clamp(sampleField(planet.seaIce, marine), 0.0, 1.0) : 0.0;
                 const double upw = (planet.oceanUpwelling.size() == size_t(grid.cells))
@@ -471,32 +471,32 @@ GlobeMeshData buildGlobeMesh(const SpherePlanet& planet, Workers* workers, bool 
     // Compute smooth area-weighted displaced surface normals AND multi-ring Topographic Position Index
     // (TPI = elev - 4-pass smoothed regional reference) so the globe inspector exposes every real hole,
     // canyon, rift graben, trench, and mountain crest without artificial 1-ring coarse midpoint hexagons.
-    std::vector<Vec3> disp(n);
+    std::vector<geometry::Vec3> disp(n);
     parallel(int(n), [&](int begin, int end) {
         for (int idx = begin; idx < end; ++idx) {
             const size_t i = size_t(idx);
             const double elev = double(mesh.elevations[i]);
             // Match the exaggerated globe projection used by GlobeMesh.vert.slang.
             const double relElev = std::max(elev, double(mesh.waterLevel[i])) + 4000.0;
-            const double r = 1.0 + std::clamp(relElev / PlanetRadius, -0.002, 0.0028) * 5.0;
+            const double r = 1.0 + std::clamp(relElev / geometry::PlanetRadius, -0.002, 0.0028) * 5.0;
             disp[i] = verts[i] * r;
         }
     }, 2048);
 
     const size_t faceCount = tris.size();
-    std::vector<Vec3> faceNorm(faceCount);
+    std::vector<geometry::Vec3> faceNorm(faceCount);
     parallel(int(faceCount), [&](int begin, int end) {
         for (int fi = begin; fi < end; ++fi) {
             const size_t f = size_t(fi);
             const auto& t = tris[f];
-            const Vec3 a = disp[t[0]], b = disp[t[1]], c = disp[t[2]];
-            Vec3 fn = cross(b - a, c - a);
+            const geometry::Vec3 a = disp[t[0]], b = disp[t[1]], c = disp[t[2]];
+            geometry::Vec3 fn = cross(b - a, c - a);
             if (dot(fn, a) < 0.0) fn = fn * -1.0;
             faceNorm[f] = fn;
         }
     }, 2048);
 
-    std::vector<Vec3> normAcc(n);
+    std::vector<geometry::Vec3> normAcc(n);
     std::vector<float> nbSlopeMax(n, 0.0f);
     std::vector<float> refElev(n);
     parallel(int(n), [&](int begin, int end) {
@@ -504,7 +504,7 @@ GlobeMeshData buildGlobeMesh(const SpherePlanet& planet, Workers* workers, bool 
             const size_t i = size_t(idx);
             const float hi = mesh.elevations[i];
             refElev[i] = hi;
-            Vec3 na{};
+            geometry::Vec3 na{};
             const uint32_t tb = topo.triHead[i], te = topo.triHead[i + 1];
             for (uint32_t p = tb; p < te; ++p) na = na + faceNorm[topo.triList[p]];
             normAcc[i] = na;
@@ -553,7 +553,7 @@ GlobeMeshData buildGlobeMesh(const SpherePlanet& planet, Workers* workers, bool 
     parallel(int(n), [&](int begin, int end) {
         for (int idx = begin; idx < end; ++idx) {
             const size_t i = size_t(idx);
-            const Vec3 sn = length(normAcc[i]) > 1e-12 ? normalized(normAcc[i]) : verts[i];
+            const geometry::Vec3 sn = length(normAcc[i]) > 1e-12 ? normalized(normAcc[i]) : verts[i];
             mesh.normals[i * 3 + 0] = float(sn.x);
             mesh.normals[i * 3 + 1] = float(sn.y);
             mesh.normals[i * 3 + 2] = float(sn.z);
@@ -575,7 +575,7 @@ GlobeMeshData buildGlobeMesh(const SpherePlanet& planet, Workers* workers, bool 
     return mesh;
 }
 
-GlobeMeshData buildGlobeMesh(const SphereWorld& world, Workers* workers) {
+GlobeMeshData buildGlobeMesh(const SphereWorld& world, core::Workers* workers) {
     return buildGlobeMesh(world.planet, workers, true);
 }
 

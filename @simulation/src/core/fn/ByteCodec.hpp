@@ -5,7 +5,7 @@
 #include <span>
 #include <vector>
 
-namespace derivean::sim {
+namespace derivean::core {
 
 // IEEE 802.3 CRC-32 checksum over an arbitrary byte span.
 uint32_t crc32Bytes(std::span<const uint8_t> data);
@@ -17,4 +17,4 @@ std::vector<uint8_t> compressBlock(std::span<const uint8_t> raw);
 // Returns std::nullopt if the stream is truncated, malformed, or exceeds `expectedSize`.
 std::optional<std::vector<uint8_t>> decompressBlock(std::span<const uint8_t> compressed, size_t expectedSize);
 
-} // namespace derivean::sim
+} // namespace derivean::core

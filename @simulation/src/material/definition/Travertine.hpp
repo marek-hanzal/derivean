@@ -2,7 +2,7 @@
 
 #include "material/type/MaterialDefinition.hpp"
 
-namespace derivean::sim::definition {
+namespace derivean::material::definition {
 
 // Carbonate that spring water drops as it loses its carbon dioxide: rimmed pools and terraces.
 inline constexpr MaterialDefinition Travertine{
@@ -35,4 +35,4 @@ inline constexpr MaterialDefinition Travertine{
     .massFriction = 30.0f,
 };
 
-} // namespace derivean::sim::definition
+} // namespace derivean::material::definition

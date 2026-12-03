@@ -2,7 +2,7 @@
 
 #include "material/definition/Peridotite.hpp"
 
-namespace derivean::sim::definition {
+namespace derivean::material::definition {
 
 inline constexpr MaterialDefinition Komatiite = [] {
     auto rock = Peridotite;
@@ -14,4 +14,4 @@ inline constexpr MaterialDefinition Komatiite = [] {
     return rock;
 }();
 
-} // namespace derivean::sim::definition
+} // namespace derivean::material::definition

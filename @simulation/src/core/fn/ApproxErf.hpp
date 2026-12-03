@@ -11,7 +11,7 @@
 // double 1e-10 relative, float 1 ulp, the same bits on macOS and Windows. Its four polynomials are
 // interpolated by `terra approx` (Trefethen, docs/credits/numerics.md).
 
-namespace derivean::sim::approx {
+namespace derivean::core::approx {
 
 // Error function. Odd, increasing to within the bound, |erf| ≤ 1, erf(0) = 0, and ±1 from ±6 on,
 // where erf rounds to ±1 in double. x · p(x²) up to 1, then one polynomial in |x| − c on each of
@@ -42,4 +42,4 @@ inline float erfc(float x) { return float(erfc(double(x))); }
 template<typename T> void erf(T) = delete;
 template<typename T> void erfc(T) = delete;
 
-} // namespace derivean::sim::approx
+} // namespace derivean::core::approx

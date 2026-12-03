@@ -121,7 +121,7 @@ JoltRuntime::JoltRuntime() {
 
 JoltRuntime::~JoltRuntime() = default;
 
-void JoltRuntime::bindWorkers(sim::Workers* workers) {
+void JoltRuntime::bindWorkers(core::Workers* workers) {
     if (resources_) resources_->jobs.bind(workers);
 }
 

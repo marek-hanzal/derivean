@@ -21,26 +21,26 @@ double waterDepth(const SpherePlanet& planet, int32_t cell) {
     return std::max(0.0, planet.seaLevel - double(planet.elevation[size_t(cell)]));
 }
 
-Vec3 incomingDirection(const IcoGrid& grid, const TsunamiArrival& arrival, int32_t cell) {
+geometry::Vec3 incomingDirection(const IcoGrid& grid, const TsunamiArrival& arrival, int32_t cell) {
     if (arrival.upstream < 0 || arrival.upstream == cell) return {};
-    const Vec3 up = grid.centre[size_t(cell)], from = grid.centre[size_t(arrival.upstream)];
+    const geometry::Vec3 up = grid.centre[size_t(cell)], from = grid.centre[size_t(arrival.upstream)];
     return normalized(up * dot(from, up) - from);
 }
 
 TsunamiSignal signalAt(const SphereWorld& world, const TsunamiSource& source, const TsunamiRoute& route,
-                       Vec3 u, const TriangleSample& triangle, double calendarSeconds) {
+                       geometry::Vec3 u, const TriangleSample& triangle, double calendarSeconds) {
     const auto& planet = world.planet;
     const auto& grid = *planet.grid;
     double weight = 0.0, travel = 0.0, range = 0.0, depth = 0.0;
-    Vec3 slowness{};
+    geometry::Vec3 slowness{};
     for (size_t i = 0; i < triangle.v.size(); ++i) {
         const int32_t cell = triangle.v[i];
         const auto& a = route.arrival[size_t(cell)];
         if (a.upstream < 0 || triangle.w[i] <= 0.0) continue;
         const double h = waterDepth(planet, cell);
         const double c = std::sqrt(Gravity * std::max(1.0, h));
-        const Vec3 delta = (u - grid.centre[size_t(cell)]) * PlanetRadius;
-        const Vec3 dir = a.upstream == cell ? normalized(delta) : incomingDirection(grid, a, cell);
+        const geometry::Vec3 delta = (u - grid.centre[size_t(cell)]) * geometry::PlanetRadius;
+        const geometry::Vec3 dir = a.upstream == cell ? normalized(delta) : incomingDirection(grid, a, cell);
         const double along = dot(dir, delta);
         const double w = triangle.w[i];
         weight += w;
@@ -65,11 +65,11 @@ TsunamiSource sourceFrom(const SpherePlanet& planet, const GeoEvent& event, size
     // Wells & Coppersmith (reverse rupture area) and scalar moment M0 = mu*A*slip.
     // Use an idealized 15-degree thrust and split the initial vertical slip into outgoing waves.
     // All source and propagation approximations are recorded in docs/credits/planet.md.
-    const double area = 1.0e6 * exact::pow(10.0, -3.99 + 0.98 * event.magnitude);
-    const double moment = exact::pow(10.0, 1.5 * event.magnitude + 9.1);
+    const double area = 1.0e6 * core::exact::pow(10.0, -3.99 + 0.98 * event.magnitude);
+    const double moment = core::exact::pow(10.0, 1.5 * event.magnitude + 9.1);
     const double depth = waterDepth(planet, event.cell);
     const double radius = std::sqrt(area / std::numbers::pi);
-    const double amplitude = 0.5 * (moment / (30.0e9 * area)) * exact::sin(std::numbers::pi / 12.0);
+    const double amplitude = 0.5 * (moment / (30.0e9 * area)) * core::exact::sin(std::numbers::pi / 12.0);
     const double period = 2.0 * radius / std::sqrt(Gravity * std::max(1.0, depth));
     return {event.id, route, event.startSeconds, period, amplitude, depth, radius};
 }
@@ -136,10 +136,10 @@ void updateTsunamis(SphereWorld& world, bool bathymetryChanged) {
     }
 }
 
-std::vector<TsunamiSignal> tsunamiSignals(const SphereWorld& world, Vec3 unitDir, double calendarSeconds, double marginMeters) {
+std::vector<TsunamiSignal> tsunamiSignals(const SphereWorld& world, geometry::Vec3 unitDir, double calendarSeconds, double marginMeters) {
     std::vector<TsunamiSignal> signals;
     if (world.tsunamis.sources.empty() || !world.planet.grid) return signals;
-    const Vec3 u = normalized(unitDir);
+    const geometry::Vec3 u = normalized(unitDir);
     const auto triangle = locateTriangle(*world.planet.grid, u);
     for (const auto& source : world.tsunamis.sources) {
         const auto signal = signalAt(world, source, world.tsunamis.routes[source.route], u, triangle, calendarSeconds);
@@ -150,7 +150,7 @@ std::vector<TsunamiSignal> tsunamiSignals(const SphereWorld& world, Vec3 unitDir
     return signals;
 }
 
-TsunamiSample sampleTsunami(const SphereWorld& world, Vec3 unitDir, double depth, double calendarSeconds) {
+TsunamiSample sampleTsunami(const SphereWorld& world, geometry::Vec3 unitDir, double depth, double calendarSeconds) {
     TsunamiSample sample{};
     if (depth <= 0.0) return sample;
     double envelope = 0.0;
@@ -160,8 +160,8 @@ TsunamiSample sampleTsunami(const SphereWorld& world, Vec3 unitDir, double depth
         // Green's law, capped before linear theory would leave no wet column.
         const double shoaling = std::sqrt(std::sqrt(signal.depth / std::max(0.1, depth)));
         const double amplitude = std::min(signal.amplitude * shoaling, 0.44 * depth) * PulseNormalization;
-        const double s = exact::sin(0.5 * TwoPi * q);
-        const double carrier = exact::sin(TwoPi * q);
+        const double s = core::exact::sin(0.5 * TwoPi * q);
+        const double carrier = core::exact::sin(TwoPi * q);
         const double height = -amplitude * carrier * s * s;
         envelope += std::abs(height);
         sample.height += height;

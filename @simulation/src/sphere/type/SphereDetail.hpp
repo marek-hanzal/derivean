@@ -27,7 +27,7 @@ struct SphereDetailGrid {
     std::shared_ptr<const IcoGrid> coarse;
     double meanSpacing{};                    // m, sqrt(4πR² / vertex count)
     double layerGuard{};                    // lower bound on coarse/fine interpolation weight ratios
-    std::vector<Vec3> centre;
+    std::vector<geometry::Vec3> centre;
     std::vector<double> area;                 // m², one third of the area of each incident fine triangle
     std::vector<std::array<int32_t, 6>> neighbors; // -1 in the unused pentagon slot
     std::vector<std::array<float, 6>> inverseDistance; // 1/m, in neighbor order

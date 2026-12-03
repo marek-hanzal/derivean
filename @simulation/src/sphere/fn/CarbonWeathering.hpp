@@ -6,9 +6,10 @@
 #include <span>
 #include <vector>
 
+namespace derivean::core { class Workers; }
+
 namespace derivean::sim {
 
-class Workers;
 struct SpherePlanet;
 
 inline constexpr double CalciumOxideMolarMass = 0.056077; // kg/mol
@@ -47,7 +48,7 @@ struct CarbonWeatheringStep {
     double nextReactiveSeafloorCaMol{};
 };
 
-CarbonWeatheringCache prepareCarbonWeathering(const SpherePlanet& planet, Workers* workers = nullptr,
+CarbonWeatheringCache prepareCarbonWeathering(const SpherePlanet& planet, core::Workers* workers = nullptr,
                                               std::span<const SphereRiverExchange> stepExchange = {},
                                               double exchangeDtYears = 0.0);
 CarbonWeatheringStep stepCarbonWeathering(const CarbonWeatheringCache& cache, double reactiveSeafloorCaMol,
@@ -59,6 +60,6 @@ double weatherableCationsMol(const CarbonWeatheringCache& cache, double carbonPa
 // Potential moles of divalent cations released from the committed surface
 // during this interval. The carbon cycle debits the finite mineral inventory.
 double weatherableCationsMol(const SpherePlanet& planet, double carbonPa, double oceanPH,
-                             double dtYears, Workers* workers = nullptr);
+                             double dtYears, core::Workers* workers = nullptr);
 
 } // namespace derivean::sim

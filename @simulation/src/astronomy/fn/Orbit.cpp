@@ -6,7 +6,7 @@
 #include <cmath>
 #include <numbers>
 
-namespace derivean::sim {
+namespace derivean::astronomy {
 namespace {
 
 constexpr double Turn = 2 * std::numbers::pi;
@@ -56,13 +56,13 @@ double series(const Term (&terms)[N], double d, double m, double moon, double f,
     double sum = 0;
     for (const Term& term : terms) {
         const double angle = term.d * d + term.m * m + term.moon * moon + term.f * f;
-        sum += term.value * (cosine ? exact::cos(angle) : exact::sin(angle));
+        sum += term.value * (cosine ? core::exact::cos(angle) : core::exact::sin(angle));
     }
     return sum;
 }
 
-Vec3 spherical(double longitude, double latitude, double distance) {
-    return Vec3{exact::cos(latitude) * exact::cos(longitude), exact::cos(latitude) * exact::sin(longitude), exact::sin(latitude)} * distance;
+geometry::Vec3 spherical(double longitude, double latitude, double distance) {
+    return geometry::Vec3{core::exact::cos(latitude) * core::exact::cos(longitude), core::exact::cos(latitude) * core::exact::sin(longitude), core::exact::sin(latitude)} * distance;
 }
 
 } // namespace
@@ -87,8 +87,8 @@ MeanElements meanElementsAt(const Instant& instant, const DeepTime& deep) {
 
 double eccentricAnomaly(double meanAnomaly, double eccentricity) {
     const double m = std::remainder(meanAnomaly, Turn);
-    double e = m + eccentricity * exact::sin(m);
-    for (int i = 0; i < 8; ++i) e -= (e - eccentricity * exact::sin(e) - m) / (1 - eccentricity * exact::cos(e));
+    double e = m + eccentricity * core::exact::sin(m);
+    for (int i = 0; i < 8; ++i) e -= (e - eccentricity * core::exact::sin(e) - m) / (1 - eccentricity * core::exact::cos(e));
     return e;
 }
 
@@ -101,26 +101,26 @@ struct Ellipse {
 
 Ellipse ellipse(double meanAnomaly, double eccentricity) {
     const double e = eccentricAnomaly(meanAnomaly, eccentricity);
-    const double anomaly = 2 * exact::atan2(std::sqrt(1 + eccentricity) * exact::sin(e / 2), std::sqrt(1 - eccentricity) * exact::cos(e / 2));
-    return {anomaly, 1 - eccentricity * exact::cos(e)};
+    const double anomaly = 2 * core::exact::atan2(std::sqrt(1 + eccentricity) * core::exact::sin(e / 2), std::sqrt(1 - eccentricity) * core::exact::cos(e / 2));
+    return {anomaly, 1 - eccentricity * core::exact::cos(e)};
 }
 
 } // namespace
 
-Vec3 sunFromBarycentre(const MeanElements& elements) {
+geometry::Vec3 sunFromBarycentre(const MeanElements& elements) {
     const Ellipse orbit = ellipse(elements.sunAnomaly, EarthOrbitEccentricity);
     const double perigee = elements.sunLongitude - elements.sunAnomaly;
     return spherical(perigee + orbit.anomaly, 0, EarthOrbitAxis * orbit.radius);
 }
 
-Vec3 moonFromEarth(const MeanElements& elements, const DeepTime& deep) {
+geometry::Vec3 moonFromEarth(const MeanElements& elements, const DeepTime& deep) {
     const Ellipse orbit = ellipse(elements.moonAnomaly, MoonEccentricity);
     const double perigee = elements.moonLongitude - elements.moonAnomaly;
     const double inclination = MoonInclination * Degree;
     // Argument of latitude: from the ascending node along the inclined plane.
     const double u = perigee + orbit.anomaly - elements.moonNode;
-    double longitude = elements.moonNode + exact::atan2(exact::cos(inclination) * exact::sin(u), exact::cos(u));
-    double latitude = exact::asin(exact::sin(inclination) * exact::sin(u));
+    double longitude = elements.moonNode + core::exact::atan2(core::exact::cos(inclination) * core::exact::sin(u), core::exact::cos(u));
+    double latitude = core::exact::asin(core::exact::sin(inclination) * core::exact::sin(u));
 
     const double d = elements.moonLongitude - elements.sunLongitude, m = elements.sunAnomaly;
     const double moon = elements.moonAnomaly, f = elements.moonLongitude - elements.moonNode;
@@ -130,4 +130,4 @@ Vec3 moonFromEarth(const MeanElements& elements, const DeepTime& deep) {
     return spherical(longitude, latitude, distance);
 }
 
-} // namespace derivean::sim
+} // namespace derivean::astronomy

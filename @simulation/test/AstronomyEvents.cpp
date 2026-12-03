@@ -13,7 +13,8 @@
 #include <algorithm>
 #include <vector>
 
-using namespace derivean::sim;
+using namespace derivean;
+using namespace derivean::astronomy;
 using namespace derivean::sim::astronomytest;
 
 namespace {
@@ -54,10 +55,10 @@ std::vector<Event> eventsOf(Inside inside, Measure measure) {
 }
 
 // The point on the sphere where the shadow's axis comes down, if it does.
-Vec3 underAxis(const Sky& sky) {
-    const Vec3 along = normalized(sky.moon - sky.sun);
+geometry::Vec3 underAxis(const Sky& sky) {
+    const geometry::Vec3 along = normalized(sky.moon - sky.sun);
     const double reach = -dot(sky.moon, along), miss = length(sky.moon + along * reach);
-    return sky.moon + along * (reach - std::sqrt(PlanetRadius * PlanetRadius - miss * miss));
+    return sky.moon + along * (reach - std::sqrt(geometry::PlanetRadius * geometry::PlanetRadius - miss * miss));
 }
 
 // 2024–2025, greatest eclipse in TD (EclipseWise and NASA; the lunar ones of 2024 and of 14 Mar 2025
@@ -87,7 +88,7 @@ void testEclipses() {
         const double gamma = (shadow.north ? 1 : -1) * shadow.axisDistance / EquatorialRadius;
         expect(std::abs(solar[i].at - Solars[i].date) < Late, "a solar eclipse's greatest phase is off NASA's (min)", (solar[i].at - Solars[i].date) * 1440);
         expect(std::abs(gamma - Solars[i].gamma) < 0.06, "a solar eclipse's gamma is off NASA's", gamma);
-        const int kind = shadow.axisDistance > PlanetRadius ? 0 : shadow.umbraRadius > 0 ? 1 : 2;
+        const int kind = shadow.axisDistance > geometry::PlanetRadius ? 0 : shadow.umbraRadius > 0 ? 1 : 2;
         expect(kind == Solars[i].kind, "a solar eclipse is of the wrong kind", kind);
         if (kind == 0) continue;
         // Under the axis the local view agrees: the whole Sun hidden, or a ring of it left.
@@ -136,7 +137,7 @@ void testMonths() {
 
     // Phase: the full moon of 7 Sep 2025 lit wholly for Mexico City, the new moon of 8 Apr 2024 dark
     // (its parallax tilts the view by up to 1°, so a sliver of 10⁻⁴ may show).
-    const Vec3 site = observerAt(19.4, -99.1);
+    const geometry::Vec3 site = observerAt(19.4, -99.1);
     expect(moonIllumination(skyOn(2460926.259), site) > 0.999, "the eclipsed full moon is not wholly lit");
     expect(moonIllumination(skyOn(2460409.2628), site) < 1e-3, "the new moon is lit", moonIllumination(skyOn(2460409.2628), site));
 }
@@ -163,22 +164,22 @@ void testDeepTime() {
     expect(!deepTimeAt(PresentAge - 3e9).calibrated && !deepTimeAt(PresentAge + 1e6).calibrated, "the stated range is not flagged");
 
     expect(std::abs(deepTimeAt(PresentAge - SunAgeToday).luminosity / SolarLuminosity - 1 / 1.4) < 1e-12, "the young Sun is not 1/1.4 as bright");
-    // Gough (1981) holds through 9.5 Gyr solar age; Schröder & Connon Smith (2008) joins continuously onto the subgiant/RGB track.
+    // Gough (1981) holds through 9.5 chronology::Gyr solar age; Schröder & Connon Smith (2008) joins continuously onto the subgiant/RGB track.
     const double goughAt95 = 1.0 / (1.0 + 0.4 * (1.0 - 9.5e9 / SunAgeToday));
     expect(std::abs(deepTimeAt(PresentAge + 9.5e9 - SunAgeToday).luminosity / SolarLuminosity - goughAt95) < 1e-12,
-           "main-sequence luminosity matches Gough (1981) at 9.5 Gyr solar age");
+           "main-sequence luminosity matches Gough (1981) at 9.5 chronology::Gyr solar age");
     const double rgbTipRatio = deepTimeAt(PresentAge + 12.17e9 - SunAgeToday).luminosity / SolarLuminosity;
     expect(std::abs(rgbTipRatio - 2730.0) < 1.0, "RGB tip luminosity matches Schröder & Connon Smith (2008)", rgbTipRatio);
-    // Across the world's ages (0 to 12.2 Gyr) everything moves one way and stays finite.
+    // Across the world's ages (0 to 12.2 chronology::Gyr) everything moves one way and stays finite.
     DeepTime previous = deepTimeAt(0);
     // W5-C3: Post-Theia Year 0 has Moon near fluid Roche limit (~3-5 R⊕), ~4-6 h sidereal day,
-    // and Sun strictly predating Earth (~60-100 Myr older than post-Theia Year 0).
-    expect(previous.moonAxis > 3.0 * PlanetRadius && previous.moonAxis < 5.0 * PlanetRadius,
-           "post-Theia Year 0 Moon starts near 3-5 R⊕", previous.moonAxis / PlanetRadius);
+    // and Sun strictly predating Earth (~60-100 chronology::Myr older than post-Theia Year 0).
+    expect(previous.moonAxis > 3.0 * geometry::PlanetRadius && previous.moonAxis < 5.0 * geometry::PlanetRadius,
+           "post-Theia Year 0 Moon starts near 3-5 R⊕", previous.moonAxis / geometry::PlanetRadius);
     expect(previous.siderealDay > 4.0 * Hour && previous.siderealDay < 6.0 * Hour,
            "post-Theia Year 0 sidereal day is ~4-6 h", previous.siderealDay / Hour);
     expect(previous.sunAge >= 60e6 && previous.sunAge <= 100e6,
-           "Sun predates post-Theia Earth Year 0 by ~60-100 Myr", previous.sunAge / 1e6);
+           "Sun predates post-Theia Earth Year 0 by ~60-100 chronology::Myr", previous.sunAge / 1e6);
     for (double age = 1e8; age <= 12.2e9; age += 1e8) {
         const DeepTime next = deepTimeAt(age);
         expect(next.moonAxis > previous.moonAxis && next.siderealDay > previous.siderealDay && next.luminosity >= previous.luminosity,
@@ -186,7 +187,7 @@ void testDeepTime() {
         expect(next.siderealDay < next.siderealMonth && std::isfinite(next.siderealDay), "the day outgrows the month", age);
         previous = next;
     }
-    // C¹ derivative continuity at tidal rhythmite, PresentAge, and 9.5 Gyr RGB join knots.
+    // C¹ derivative continuity at tidal rhythmite, PresentAge, and 9.5 chronology::Gyr RGB join knots.
     for (const double knot : {PresentAge - OldestRhythmite, PresentAge - ElatinaAge, PresentAge}) {
         const double eps = 1e4;
         const double dl = (deepTimeAt(knot).moonAxis - deepTimeAt(knot - eps).moonAxis) / eps;
@@ -200,7 +201,7 @@ void testDeepTime() {
         const double dl = (deepTimeAt(joinAge).luminosity - deepTimeAt(joinAge - eps).luminosity) / eps;
         const double dr = (deepTimeAt(joinAge + eps).luminosity - deepTimeAt(joinAge).luminosity) / eps;
         expect(std::abs(dl - dr) / std::max(1.0, std::abs(dr)) < 1e-3,
-               "solar luminosity joins C¹ continuously at 9.5 Gyr into the RGB track", dl / dr);
+               "solar luminosity joins C¹ continuously at 9.5 chronology::Gyr into the RGB track", dl / dr);
     }
     const DeepTime rgbTip = deepTimeAt(PresentAge + 12.17e9 - SunAgeToday);
     expect(rgbTip.solarMassRatio < 0.70 && rgbTip.earthOrbitAxis > 1.45 * EarthOrbitAxis,
@@ -208,7 +209,7 @@ void testDeepTime() {
 
     // The sky of 620 Ma turns at that age's rates: mean noon to mean noon is its 22.1 h solar day (the
     // apparent day would add the equation of time's change, up to 30 s).
-    const Vec3 up = upAt(0, 0);
+    const geometry::Vec3 up = upAt(0, 0);
     const auto noon = [&](double s) { return std::remainder(meanSolarTime(skyAt({J2000, s, PresentAge - ElatinaAge}), up) - 12, 24); };
     const double first = rising(noon, -2 * Hour, 4 * Hour, 0), second = rising(noon, first + day - 2 * Hour, 4 * Hour, 0);
     expect(std::abs(second - first - day) < 1, "the sky of 620 Ma does not keep its day (s)", second - first - day);

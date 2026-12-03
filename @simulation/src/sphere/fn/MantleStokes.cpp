@@ -16,9 +16,9 @@ namespace derivean::sim {
 namespace {
 
 constexpr int MaxDegree = 128; // maximum supported by SpectralBasis
-constexpr double InnerRadius = (PlanetRadius - MantleShellDepthM) / PlanetRadius;
-constexpr double ViscosityInterface = (PlanetRadius - MantleUpperLayerDepthM) / PlanetRadius;
-constexpr double ChannelBase = (PlanetRadius - AsthenosphereShearDepthM) / PlanetRadius;
+constexpr double InnerRadius = (geometry::PlanetRadius - mantle::MantleShellDepthM) / geometry::PlanetRadius;
+constexpr double ViscosityInterface = (geometry::PlanetRadius - mantle::MantleUpperLayerDepthM) / geometry::PlanetRadius;
+constexpr double ChannelBase = (geometry::PlanetRadius - AsthenosphereShearDepthM) / geometry::PlanetRadius;
 constexpr double LowerViscosityRatio = 20.0; // Hager (1984); Bunge et al. (1996); Mitrovica & Forte (2004)
 // Radial thermal-buoyancy weighting derived from compressed lower-mantle bridgmanite thermal
 // expansivity (alpha_lower = 1.0e-5 K^-1; Chopelas & Boehler 1992; Katsura et al. 2010; CoreHeat.cpp)
@@ -42,7 +42,7 @@ struct RadialSample {
 };
 
 RadialSample powerSample(double x, double exponent, double reference) {
-    const double value = exact::pow(x / reference, exponent);
+    const double value = core::exact::pow(x / reference, exponent);
     const double slope = exponent * value / x;
     const double curvature = (exponent - 1.0) * slope / x;
     return {value, slope, curvature, (exponent - 2.0) * curvature / x};
@@ -62,7 +62,7 @@ RadialSample particularModeSample(double x, double eigenvalue, double baseRadius
         auto term = powerSample(x, n, 1.0);
         if (denominator == 0.0) {
             denominator = (2.0 * n + 1.0) * b + (2.0 * n - 3.0) * a;
-            const double logX = exact::log(x);
+            const double logX = core::exact::log(x);
             const double v = term.value, s = term.slope, c = term.curvature, j = term.jerk;
             term = {
                 v * logX,
@@ -311,7 +311,7 @@ std::span<const double> mantleStokesDynamicTopographyKernels() {
 }
 
 double mantleStokesBuoyancyLayerDepthM() {
-    return BuoyancyColumnIntegral * PlanetRadius;
+    return BuoyancyColumnIntegral * geometry::PlanetRadius;
 }
 
 double mantleStokesShellDynamicKernel(int degree, double lowerViscosityRatio, double baseRadius) {

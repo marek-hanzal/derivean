@@ -94,11 +94,11 @@ LidMultigridHierarchy buildLidMultigridHierarchy(const IcoGrid& fineGrid, std::s
 void setupLidMultigrid(const LidMultigridHierarchy& mg,
                        std::span<const LidRow> fineRows,
                        std::span<const Block2x2> fineEdges,
-                       LidMultigridWorkspace& ws, Workers* workers);
+                       LidMultigridWorkspace& ws, core::Workers* workers);
 void setupLidMultigrid(const LidMultigridHierarchy& mg,
                        std::span<const Block2x2> fineDiag,
                        std::span<const Block2x2> fineEdges,
-                       LidMultigridWorkspace& ws, Workers* workers);
+                       LidMultigridWorkspace& ws, core::Workers* workers);
 
 // Smoother weights exported so solvePcg can fuse fine-level float32 RHS conversion and
 // step-1 pre-smoothing into the residual update sweep without an extra barrier.
@@ -117,7 +117,7 @@ void applyLidMultigridVcycleTeam(const LidMultigridHierarchy& mg,
                                  LidMultigridWorkspace& ws,
                                  std::span<const TangentVector> rhs,
                                  std::span<TangentVector> out,
-                                 int tid, int teamSize, Workers::TeamBarrier& barrier,
+                                 int tid, int teamSize, core::Workers::TeamBarrier& barrier,
                                  double& outDot,
                                  bool finePreStep1Ready = false);
 
@@ -128,7 +128,7 @@ double applyLidMultigridVcycle(const LidMultigridHierarchy& mg,
                                LidMultigridWorkspace& ws,
                                std::span<const TangentVector> rhs,
                                std::span<TangentVector> out,
-                               Workers* workers,
+                               core::Workers* workers,
                                bool finePreStep1Ready = false);
 
 } // namespace derivean::sim

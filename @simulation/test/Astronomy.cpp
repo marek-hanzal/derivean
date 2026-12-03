@@ -10,7 +10,8 @@
 
 void testAstronomyEvents();   // AstronomyEvents.cpp
 
-using namespace derivean::sim;
+using namespace derivean;
+using namespace derivean::astronomy;
 using namespace derivean::sim::astronomytest;
 
 namespace {
@@ -95,7 +96,7 @@ void testSunrise() {
         {2461369.5, 35.6812, 139.7671, 21 * 60 + 28.21},   // Tokyo, 2026-11-25 (06:28 JST on the 26th)
     };
     for (const Rise& rise : Rises) {
-        const Vec3 up = upAt(rise.latitude, rise.longitude);
+        const geometry::Vec3 up = upAt(rise.latitude, rise.longitude);
         const auto height = [&](double s) { return sunElevation(skyOn(rise.date, s), up) / Degree; };
         const double guess = rise.minutes * Minute;
         const double found = rising(height, guess - Hour, 2 * Hour, -0.8333) / Minute;
@@ -104,7 +105,7 @@ void testSunrise() {
     }
 }
 
-double highestOfDay(double date, Vec3 up, double sign) {
+double highestOfDay(double date, geometry::Vec3 up, double sign) {
     double best = -1e9;
     for (int m = 0; m < 24 * 60; m += 5) best = std::max(best, sign * sunElevation(skyOn(date, m * Minute), up) / Degree);
     return sign * best;
@@ -113,7 +114,7 @@ double highestOfDay(double date, Vec3 up, double sign) {
 // 70° N sees no sunrise while the declination is below −20.8° (late November to mid January) and no
 // sunset around midsummer; the equator keeps twelve hours.
 void testPolarNight() {
-    const Vec3 north = upAt(70, 19), equator = upAt(0, 19);
+    const geometry::Vec3 north = upAt(70, 19), equator = upAt(0, 19);
     expect(highestOfDay(2460664.5, north, 1) < -0.8333, "70° N sees the Sun on 20 Dec 2024", highestOfDay(2460664.5, north, 1));
     expect(highestOfDay(2460654.5, north, 1) < -0.8333, "70° N sees the Sun on 10 Dec 2024");
     expect(highestOfDay(2460629.5, north, 1) > -0.8333, "70° N has polar night already on 15 Nov 2024");
@@ -163,7 +164,7 @@ void testYear() {
     expect(std::abs(atUnit - 1361) < 1, "irradiance at 1 AU is not 1361 W/m²", atUnit);
     const double perihelion = irradiance(skyOn(nearestAt)) / atUnit, aphelion = irradiance(skyOn(farthestAt)) / atUnit;
     expect(std::abs(perihelion - 1.0343) < 2e-4 && std::abs(aphelion - 0.9674) < 2e-4, "1/r² does not give +3.4 % and −3.3 %", perihelion);
-    const Vec3 up = upAt(48, 15);
+    const geometry::Vec3 up = upAt(48, 15);
     const double level = insolation(mean, up), across = irradiance(mean) * std::sin(sunElevation(mean, up));
     expect(std::abs(level - std::max(0.0, across)) < 1e-9, "level insolation is not irradiance by the Sun's height", level);
 }
@@ -201,7 +202,7 @@ void testDailyInsolation() {
         for (int row = 0; row <= 16; ++row) {
             constexpr double Circle[] = {-66.7, -66.4, 66.4, 66.7};
             const double latitude = row < 13 ? -90 + 15 * row : Circle[row - 13];
-            const Vec3 up = upAt(latitude, 15);
+            const geometry::Vec3 up = upAt(latitude, 15);
             double sampled = 0;
             for (int m = 0; m < 24 * 60; ++m) sampled += insolation(skyOn(date, (m + 0.5 - 12 * 60) * Minute), up);
             sampled /= 24 * 60;

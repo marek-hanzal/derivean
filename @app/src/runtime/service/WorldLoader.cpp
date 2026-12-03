@@ -118,7 +118,7 @@ std::shared_ptr<const sim::SpherePlanet> makeGlobePreviewSnapshot(const sim::Sph
 }
 
 void syncRotationClock(sim::SpherePlanet& planet) {
-    const double secondsPerDay = std::max(14400.0, sim::solarDay(sim::deepTimeAt(planet.time).siderealDay));
+    const double secondsPerDay = std::max(14400.0, astronomy::solarDay(astronomy::deepTimeAt(planet.time).siderealDay));
     planet.mantle.dayHours = secondsPerDay / 3600.0;
     planet.mantle.omega = 2.0 * std::numbers::pi / secondsPerDay;
 }
@@ -234,7 +234,7 @@ void WorldLoader::launchEvolutionLocked(Request request, std::shared_ptr<const s
             lastProgressAt_ = now;
         };
 
-        auto publishGlobe = [&](const sim::SpherePlanet& pl, sim::Workers* pool, bool fullDetail) {
+        auto publishGlobe = [&](const sim::SpherePlanet& pl, core::Workers* pool, bool fullDetail) {
             sim::GlobeMeshData mesh = sim::buildGlobeMesh(pl, pool, fullDetail);
             auto snap = fullDetail
                 ? std::make_shared<const sim::SpherePlanet>(pl)
@@ -252,12 +252,12 @@ void WorldLoader::launchEvolutionLocked(Request request, std::shared_ptr<const s
 
         try {
             // Match coordinator thread QoS to Interactive pool workers so tid=0 stays on P-cores.
-            sim::Workers::setCurrentThreadHints(sim::WorkerQos::Interactive, "derivean-ldr");
+            core::Workers::setCurrentThreadHints(core::WorkerQos::Interactive, "derivean-ldr");
             // Workers participates on the calling thread, so spawn P-1 helpers (total P threads = P-cores)
             // instead of P+1 to prevent an E-core straggler from stalling every multigrid/CG barrier.
             const unsigned threads = backgroundThreads();
             const unsigned workerThreads = threads > 1 ? threads - 1 : 0;
-            sim::Workers pool(workerThreads, sim::WorkerQos::Interactive, "derivean-evo");
+            core::Workers pool(workerThreads, core::WorkerQos::Interactive, "derivean-evo");
 
             // Check on-disk checkpoint store only when disk cache reads are enabled and strictly newer than
             // `ramCheckpoint` (header-only filter skips ~400 ms disk decompression when RAM is already ahead).
@@ -428,7 +428,7 @@ void WorldLoader::launchEvolutionLocked(Request request, std::shared_ptr<const s
 
 void WorldLoader::launchLandingLocked(std::shared_ptr<const sim::SpherePlanet> planet,
                                       sim::GlobeMeshData fullMesh,
-                                      std::optional<sim::Vec3> landingDir) {
+                                      std::optional<geometry::Vec3> landingDir) {
     join();
     built_.reset();
     phase_ = LoaderPhase::Landing;
@@ -565,7 +565,7 @@ void WorldLoader::stepAge(double deltaYears) {
     launchEvolutionLocked({pausedSeed_, nextAge, /*autoLand=*/false}, std::move(resume));
 }
 
-bool WorldLoader::landAt(std::optional<sim::Vec3> landingDir) {
+bool WorldLoader::landAt(std::optional<geometry::Vec3> landingDir) {
     std::lock_guard lock(mutex_);
     if (loading_ || phase_ != LoaderPhase::PausedOnGlobe || !pausedPlanet_) return false;
     auto planet = pausedPlanet_;

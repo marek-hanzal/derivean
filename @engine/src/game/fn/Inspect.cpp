@@ -7,13 +7,13 @@
 namespace derivean {
 namespace {
 
-const char* basementName(sim::Basement b) {
+const char* basementName(petrology::Basement b) {
     switch (b) {
-        case sim::Basement::Primordial: return "primordial";
-        case sim::Basement::Oceanic: return "oceanic";
-        case sim::Basement::Craton: return "craton";
-        case sim::Basement::Orogen: return "orogen";
-        case sim::Basement::Arc: return "arc";
+        case petrology::Basement::Primordial: return "primordial";
+        case petrology::Basement::Oceanic: return "oceanic";
+        case petrology::Basement::Craton: return "craton";
+        case petrology::Basement::Orogen: return "orogen";
+        case petrology::Basement::Arc: return "arc";
     }
     return "oceanic";
 }
@@ -21,9 +21,9 @@ const char* basementName(sim::Basement b) {
 } // namespace
 
 Inspection inspect(Game& game, double x, double z) {
-    const sim::Vec3 u = sim::normalized(game.anchor.up * game.anchor.radius + game.anchor.east * x + game.anchor.south * z);
+    const geometry::Vec3 u = geometry::normalized(game.anchor.up * game.anchor.radius + game.anchor.east * x + game.anchor.south * z);
     const sim::SphereSample s = sim::sampleSphereSurface(game.nature.sphere, u);
-    const sim::Vec3 windLocal = sim::ecefVectorToLocal(game.anchor, s.wind);
+    const geometry::Vec3 windLocal = sim::ecefVectorToLocal(game.anchor, s.wind);
     const double radToDeg = 180.0 / std::numbers::pi;
     const double precipMmH = s.precipitation * 3.6e6;
 
@@ -37,11 +37,11 @@ Inspection inspect(Game& game, double x, double z) {
     record.emplace_back("seaLevel", s.seaLevel);
     record.emplace_back("bedrock", std::string(basementName(s.basement)));
     std::string surface(materialInfo(s.surface).name);
-    if (sim::voxelIsMolten(s.surface)) surface += " (molten)";
+    if (material::voxelIsMolten(s.surface)) surface += " (molten)";
     record.emplace_back("surface", std::move(surface));
     record.emplace_back("geotherm °C/km", s.geotherm * 1000.0);
     record.emplace_back("digFloor m", s.digFloor);
-    record.emplace_back("Tectonic speed cm/yr", sim::length(s.plateVelocity) * 100.0);
+    record.emplace_back("Tectonic speed cm/yr", geometry::length(s.plateVelocity) * 100.0);
     record.emplace_back("Tectonic regime", std::string(s.divergence > 5e-10 ? "ridge / rift" : s.divergence < -5e-10 ? "subduction / orogeny" : "plate interior"));
     record.emplace_back("Mantle anomaly K", s.mantleTemp);
     record.emplace_back("Magma fraction", s.magmaShare);
@@ -57,7 +57,7 @@ Inspection inspect(Game& game, double x, double z) {
     record.emplace_back("Weather / Wind south m/s", windLocal.z);
     record.emplace_back("Weather / Cloud cover", s.cloudCover);
     record.emplace_back("Weather / Dust kg/m³", s.dust);
-    record.emplace_back("Ocean / Current speed m/s", sim::length(s.oceanCurrent));
+    record.emplace_back("Ocean / Current speed m/s", geometry::length(s.oceanCurrent));
     record.emplace_back("Ocean / Sea surface temp °C", s.seaSurfaceTemp - 273.15);
     record.emplace_back("Ocean / Upwelling m/day", s.oceanUpwelling * 86400.0);
     record.emplace_back("Ocean / Salinity kg/m³", s.salinity);
@@ -88,7 +88,7 @@ Inspection inspect(Game& game, double x, double z) {
     record.emplace_back("Impacts / Nearest crater ellipticity", s.impacts.nearestCraterEllipticity);
     record.emplace_back("Impacts / Inside crater", s.impacts.insideCrater ? 1.0 : 0.0);
     record.emplace_back("Solar irradiance W/m²", s.solarIrradiance);
-    record.emplace_back("Gravity m/s²", sim::length(s.gravity));
+    record.emplace_back("Gravity m/s²", geometry::length(s.gravity));
     // Local 12.5 cm voxel, 1/16 SurfaceCover & quantized per-voxel temperature directly under player.
     const Position feet = game.physics.feet();
     Cell localCell = cellAt({feet[0], feet[1] - 0.05, feet[2]});

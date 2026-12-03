@@ -4,9 +4,10 @@
 
 #include <span>
 
+namespace derivean::core { class Workers; }
+
 namespace derivean::sim {
 
-class Workers;
 struct SphereDetailGrid;
 struct SpherePlanet;
 
@@ -39,12 +40,12 @@ struct LandformDrainage {
 std::vector<LandformFlow> routeLandformRunoff(const SphereDetailGrid& grid,
                                             std::span<const LandformColumn> column,
                                             std::span<const LandformLayers> advected,
-                                            Workers* workers,
+                                            core::Workers* workers,
                                             LandformDrainage* drainageOut = nullptr);
 
-std::vector<LandformColumn> readSphereRiverTerrain(const SpherePlanet& planet, Workers* workers);
+std::vector<LandformColumn> readSphereRiverTerrain(const SpherePlanet& planet, core::Workers* workers);
 
 LandformDrainage routeLandformChannels(const SphereDetailGrid& grid, std::span<const LandformColumn> column,
-                                      std::span<const LandformLayers> relief, Workers* workers);
+                                      std::span<const LandformLayers> relief, core::Workers* workers);
 
 } // namespace derivean::sim

@@ -5,17 +5,17 @@
 #include <cmath>
 #include <stdexcept>
 
-namespace derivean::sim {
+namespace derivean::astronomy {
 namespace {
 
-double bodyPotential(double gm, Vec3 body, Vec3 observer) {
+double bodyPotential(double gm, geometry::Vec3 body, geometry::Vec3 observer) {
     const double distance = length(body), radius = length(observer);
     const double c = dot(body, observer) / (distance * radius), ratio = radius / distance;
     const double second = (3 * c * c - 1) / 2, third = (5 * c * c * c - 3 * c) / 2;
     return gm / distance * ratio * ratio * (second + ratio * third);
 }
 
-double bodyPotentialMean(double gm, Vec3 body, const WetTideMoments& m) {
+double bodyPotentialMean(double gm, geometry::Vec3 body, const WetTideMoments& m) {
     const double distance = length(body);
     if (distance <= 0.0 || m.wetArea <= 0.0 || m.radius <= 0.0) return 0.0;
     const double invD = 1.0 / distance;
@@ -39,11 +39,11 @@ double bodyPotentialMean(double gm, Vec3 body, const WetTideMoments& m) {
 
 } // namespace
 
-double tidePotential(const Sky& sky, Vec3 observer) {
+double tidePotential(const Sky& sky, geometry::Vec3 observer) {
     return bodyPotential(MoonGM, sky.moon, observer) + bodyPotential(SunGM, sky.sun, observer);
 }
 
-double equilibriumTide(const Sky& sky, Vec3 observer) {
+double equilibriumTide(const Sky& sky, geometry::Vec3 observer) {
     const double radius = length(observer);
     return tidePotential(sky, observer) * radius * radius / EarthGM;
 }
@@ -54,7 +54,7 @@ double wetTideMean(const Sky& sky, const WetTideMoments& m) {
     return potMean * m.radius * m.radius / EarthGM;
 }
 
-void wetTide(const Sky& sky, std::span<const Vec3> wet, std::span<const double> areas, std::span<double> heights) {
+void wetTide(const Sky& sky, std::span<const geometry::Vec3> wet, std::span<const double> areas, std::span<double> heights) {
     if (wet.size() != areas.size() || wet.size() != heights.size()) throw std::invalid_argument("wetTide: wet, areas and heights differ in size");
     double volume = 0, area = 0;
     for (std::size_t i = 0; i < wet.size(); ++i) {
@@ -66,4 +66,4 @@ void wetTide(const Sky& sky, std::span<const Vec3> wet, std::span<const double> 
     for (double& height : heights) height -= level;
 }
 
-} // namespace derivean::sim
+} // namespace derivean::astronomy

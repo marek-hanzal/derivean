@@ -19,9 +19,9 @@ std::vector<GeoEvent> recentTsunamiSources(const SpherePlanet& planet, const std
                                            double calendarSeconds, double historySeconds);
 
 // Computes active global counts and nearest earthquake / volcanic eruption distance (km) relative to `unitDir`.
-GeoEventSummary summarizeGeoEvents(const std::vector<GeoEvent>& events, Vec3 unitDir);
+GeoEventSummary summarizeGeoEvents(const std::vector<GeoEvent>& events, geometry::Vec3 unitDir);
 
 // Computes local peak ground acceleration (Joyner & Boore 1981 GMPE) and normalized shake intensity at `unitDir`.
-SeismicShaking seismicShakingAt(const std::vector<GeoEvent>& events, Vec3 unitDir, double calendarSeconds);
+SeismicShaking seismicShakingAt(const std::vector<GeoEvent>& events, geometry::Vec3 unitDir, double calendarSeconds);
 
 } // namespace derivean::sim

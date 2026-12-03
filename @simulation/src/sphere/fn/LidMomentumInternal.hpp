@@ -62,7 +62,7 @@ struct TriangleStress {
 struct LidMomentumForcing {
     const IcoGrid* grid{};
     std::vector<double> triBulkWeight;
-    std::vector<Vec3> triPressureForce;
+    std::vector<geometry::Vec3> triPressureForce;
     std::vector<double> triCompliance;
     std::vector<uint8_t> triActive;
     std::vector<double> dragArea;
@@ -159,7 +159,7 @@ void recoverLidMomentumStrain(const IcoGrid& grid, const LidMomentumGeometry& ge
                               std::span<const TangentVector> velocity, std::span<LidStrain> strain,
                               std::vector<PlanarStrain>& triStrain, std::vector<LidStrain>& squared,
                               std::vector<TangentVector>& squaredNoShear,
-                              Workers* workers, std::span<const double> invLengthSquared,
+                              core::Workers* workers, std::span<const double> invLengthSquared,
                               bool computeShear = true);
 
 } // namespace derivean::sim

@@ -42,7 +42,7 @@ double windThresholdMs(Material m, float moisture) {
 }
 
 double dryBearingStrengthPa(Material m) {
-    if (sim::voxelIsMolten(m)) return 4500.0;
+    if (material::voxelIsMolten(m)) return 4500.0;
     switch (m) {
         case Material::Snow:        return 9000.0;
         case Material::VolcanicAsh: return 12000.0;
@@ -67,7 +67,7 @@ bool isCohesionlessSandLike(Material m) {
 // (Fredlund & Rahardjo 1993), softens saturated mud/slush, and freezes wet ground below -1 °C.
 double bearingStrengthPa(SurfaceCover sc, Material fallbackMat, bool ambientWet, double airTempC) {
     const Material m1 = sc.steps ? sc.material : fallbackMat;
-    if (sim::voxelIsMolten(m1)) return 4500.0;
+    if (material::voxelIsMolten(m1)) return 4500.0;
     double dry = dryBearingStrengthPa(m1);
     if (dry > 1e8) return 1e9;
     if (sc.steps > 0 && sc.secondarySteps > 0 && sc.secondary != Material::Air) {
@@ -142,7 +142,7 @@ bool stripDeformableSixteenths(Game& game, Cell top, int amount, bool allowMolte
 
     const SurfaceCover cov = coverAt(game.world.cover, top);
     if (cov.steps > 0) {
-        const bool ok = isLooseCoverMaterial(cov.material) || (allowMolten && sim::voxelIsMolten(cov.material));
+        const bool ok = isLooseCoverMaterial(cov.material) || (allowMolten && material::voxelIsMolten(cov.material));
         if (!ok) return false;
         const SurfaceCover rem = stripSurfaceCover(cov, amount, outTaken);
         if (outTaken.steps == 0) return false;
@@ -154,7 +154,7 @@ bool stripDeformableSixteenths(Game& game, Cell top, int amount, bool allowMolte
     }
 
     const Material mat = materialAt(game.world, top);
-    const bool ok = isLooseCoverMaterial(mat) || (allowMolten && sim::voxelIsMolten(mat));
+    const bool ok = isLooseCoverMaterial(mat) || (allowMolten && material::voxelIsMolten(mat));
     if (!ok) return false;
     const Cell below = top + Down;
     if (!known(game.world, chunkOf(below))) return false;
@@ -164,14 +164,14 @@ bool stripDeformableSixteenths(Game& game, Cell top, int amount, bool allowMolte
 
     const int taken = std::min(amount, CoverSteps - 1);
     const uint8_t therm = thermalAt(game.world.thermal, top);
-    const bool ambientWet = !sim::voxelIsMolten(mat) && therm == 0
+    const bool ambientWet = !material::voxelIsMolten(mat) && therm == 0
         && (waterAt(game.water, top) > 0 || game.waterEnv.rainRateMs > 1e-7);
     const uint8_t initMoist = ambientWet ? 140 : 0;
     outTaken = {mat, uint8_t(taken), therm, Material::Air, 0, initMoist};
     setVoxel(game.world, top, Material::Air);
     setCover(game.world.cover, below, {mat, uint8_t(CoverSteps - taken), therm, Material::Air, 0, initMoist});
     game.coverProjection.projected.erase(below);
-    if (sim::voxelIsMolten(mat)) wakeLavaCell(game.viscousLava, below);
+    if (material::voxelIsMolten(mat)) wakeLavaCell(game.viscousLava, below);
     removedVoxels.push_back(top);
     dirtyCoverNeighborhood(dirty, below);
     if (materialInfo(mat).matter != Matter::Liquid) game.dirtyColliders.insert(chunkOf(below));
@@ -191,7 +191,7 @@ int displaceToRim(Game& game, Cell center, SurfaceCover& parcel, int maxSteps, u
         if (!coverSupportedBy(rimMat, parcel.material)) continue;
         if (materialAt(game.world, rim + Up) != Material::Air || waterAt(game.water, rim + Up) > 0) continue;
         const SurfaceCover prev = coverAt(game.world.cover, rim);
-        if (prev.steps && !isLooseCoverMaterial(prev.material) && !sim::voxelIsMolten(prev.material)) continue;
+        if (prev.steps && !isLooseCoverMaterial(prev.material) && !material::voxelIsMolten(prev.material)) continue;
         const int room = (CoverSteps - 1) - int(prev.steps);
         if (room <= 0) continue;
         const int add = std::min({room, int(parcel.steps), std::max(1, (maxSteps - placed + 1) / 2)});
@@ -202,7 +202,7 @@ int displaceToRim(Game& game, Cell center, SurfaceCover& parcel, int maxSteps, u
             slice.secondary, int(slice.secondarySteps));
         setCover(game.world.cover, rim, merged);
         game.coverProjection.projected.erase(rim);
-        if (sim::voxelIsMolten(merged.material)) wakeLavaCell(game.viscousLava, rim);
+        if (material::voxelIsMolten(merged.material)) wakeLavaCell(game.viscousLava, rim);
         dirtyCoverNeighborhood(dirty, rim);
         if (materialInfo(merged.material).matter != Matter::Liquid) game.dirtyColliders.insert(chunkOf(rim));
         placed += add;
@@ -293,7 +293,7 @@ void disturbLooseCoverByPlayer(Game& game, Position feet, Position velocity, Pos
 
     const SurfaceCover curCov = coverAt(game.world.cover, center);
     const Material surfMat = curCov.steps ? curCov.material : materialAt(game.world, center);
-    const bool molten = sim::voxelIsMolten(surfMat);
+    const bool molten = material::voxelIsMolten(surfMat);
     if (!isLooseCoverMaterial(surfMat) && !molten) return;
 
     const bool rainingHere = game.waterEnv.rainRateMs > 1e-7
@@ -356,7 +356,7 @@ void disturbCoverByDebris(Game& game, Position impactCenter, double massKg, doub
 
     const SurfaceCover curCov = coverAt(game.world.cover, center);
     const Material surfMat = curCov.steps ? curCov.material : materialAt(game.world, center);
-    const bool molten = sim::voxelIsMolten(surfMat);
+    const bool molten = material::voxelIsMolten(surfMat);
     if (!isLooseCoverMaterial(surfMat) && !molten) return;
     const double impactStress = (massKg * speedMs) / (0.08 * 0.06);
     if (impactStress < bearingStrengthPa(curCov, surfMat, false, airTempC) * (curCov.steps > 0 ? 1.0 : 2.5)) return;
@@ -518,7 +518,7 @@ void stepCoverMoistureAndPhase(Game& game, Position feet, double airTempC, Posit
         if (it == game.world.cover.end() || it->second.empty()) continue;
         int chunkPicked = 0;
         for (const auto& [idx, sc] : it->second) {
-            if (sc.thermal > 0 || sim::voxelIsMolten(sc.material)) continue;
+            if (sc.thermal > 0 || material::voxelIsMolten(sc.material)) continue;
             if (it->second.size() > size_t(perChunkCap * 2) && ((uint64_t(idx) + st.windCursor) & 3u) != 0u) continue;
             cells.push_back(ck * ChunkSide + coverOffset(idx));
             if (++chunkPicked >= perChunkCap || int(cells.size()) >= MaxCellsPerStep) break;
@@ -529,7 +529,7 @@ void stepCoverMoistureAndPhase(Game& game, Position feet, double airTempC, Posit
     std::unordered_set<Cell, CellHash> dirty;
     for (const Cell surface : cells) {
         SurfaceCover sc = coverAt(game.world.cover, surface);
-        if (sc.steps == 0 || sc.thermal > 0 || sim::voxelIsMolten(sc.material)) continue;
+        if (sc.steps == 0 || sc.thermal > 0 || material::voxelIsMolten(sc.material)) continue;
         const SurfaceCover before = sc;
         const uint8_t prevMoistBucket = uint8_t(sc.moisture >> 5);
 
@@ -580,7 +580,7 @@ void stepCoverMoistureAndPhase(Game& game, Position feet, double airTempC, Posit
             const Cell nb = surface + side;
             if (known(game.world, chunkOf(nb))) {
                 SurfaceCover nbCov = coverAt(game.world.cover, nb);
-                if (nbCov.steps > 0 && nbCov.thermal == 0 && !sim::voxelIsMolten(nbCov.material)
+                if (nbCov.steps > 0 && nbCov.thermal == 0 && !material::voxelIsMolten(nbCov.material)
                     && int(sc.moisture) > int(nbCov.moisture) + 28) {
                     const int sSrc = int(sc.steps);
                     const int sDst = int(nbCov.steps);

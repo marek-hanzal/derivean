@@ -16,7 +16,7 @@
 namespace derivean::sim {
 namespace {
 
-constexpr double PlanetSurfaceArea = 4.0 * std::numbers::pi * PlanetRadius * PlanetRadius;
+constexpr double PlanetSurfaceArea = 4.0 * std::numbers::pi * geometry::PlanetRadius * geometry::PlanetRadius;
 constexpr double CoreCmbArea = 4.0 * std::numbers::pi * CoreRadiusM * CoreRadiusM;
 
 // Barnes et al. (2020), Appendix K and Table 10 (credits/planet.md):
@@ -32,9 +32,9 @@ constexpr double CentralSolidusK = 5600.0;
 constexpr double IronSlopeM2 = 2.0 * (1.0 - 1.0 / (3.0 * CoreGruneisen)) / (IronSolidusM * IronSolidusM);
 constexpr double AdiabaticSlopeM2 = 1.0 / (CoreAdiabatM * CoreAdiabatM);
 constexpr double PhaseSpan = (IronSlopeM2 - AdiabaticSlopeM2) * CoreRadiusM * CoreRadiusM;
-const double PhaseOnsetKelvin = CentralSolidusK * exact::exp(-AdiabaticSlopeM2 * CoreRadiusM * CoreRadiusM);
+const double PhaseOnsetKelvin = CentralSolidusK * core::exact::exp(-AdiabaticSlopeM2 * CoreRadiusM * CoreRadiusM);
 const double MantleBaseKelvinPerPotential =
-    exact::exp(SilicateExpansion * Gravity * MantleShellDepthM / SilicateHeatCapacity);
+    core::exact::exp(SilicateExpansion * physics::Gravity * mantle::MantleShellDepthM / SilicateHeatCapacity);
 
 // Lower-mantle bridgmanite CMB boundary-layer conductance per planet surface area
 // (Lay et al. 2008; Mitrovica & Forte 2004; Tackley 2012; Ohta et al. 2012; Nimmo 2015).
@@ -42,7 +42,7 @@ double cmbConductanceWm2K(double boundaryKelvin, double mantleBaseKelvin) {
     const double absDt = std::abs(boundaryKelvin - mantleBaseKelvin);
     if (absDt < 1.0e-6) return 0.0;
     const double tBl = std::max(1200.0, 0.5 * (mantleBaseKelvin + boundaryKelvin));
-    const double etaCmb = 3.2e21 * approx::exp((200'000.0 / 8.314462618) * (1.0 / tBl - 1.0 / 3250.0));
+    const double etaCmb = 3.2e21 * core::approx::exp((200'000.0 / 8.314462618) * (1.0 / tBl - 1.0 / 3250.0));
     constexpr double KappaLm = 2.0e-6; // m²/s lower-mantle thermal diffusivity (Ohta et al. 2012)
     constexpr double RaCritCmb = 1000.0;
     constexpr double RhoLm = 5500.0;
@@ -50,7 +50,7 @@ double cmbConductanceWm2K(double boundaryKelvin, double mantleBaseKelvin) {
     constexpr double AlphaLm = 1.0e-5;
     constexpr double CondLm = 10.0;    // W/(m K) lower-mantle thermal conductivity
     const double delta = std::clamp(
-        approx::cbrt(KappaLm * etaCmb * RaCritCmb / (RhoLm * GravityCmb * AlphaLm * absDt)),
+        core::approx::cbrt(KappaLm * etaCmb * RaCritCmb / (RhoLm * GravityCmb * AlphaLm * absDt)),
         40'000.0, 1.5e6);
     return (CondLm / delta) * (CoreCmbArea / PlanetSurfaceArea);
 }
@@ -62,7 +62,7 @@ double innerCoreRadiusM(double boundaryKelvin) {
     if (boundaryKelvin <= 0.0) return CoreRadiusM;
     // The core adiabat and iron solidus are both exponential in r²; their
     // intersection moves continuously as the core exchanges heat.
-    const double squared = std::clamp((-exact::log(boundaryKelvin / PhaseOnsetKelvin)) / PhaseSpan, 0.0, 1.0);
+    const double squared = std::clamp((-core::exact::log(boundaryKelvin / PhaseOnsetKelvin)) / PhaseSpan, 0.0, 1.0);
     return CoreRadiusM * std::sqrt(squared);
 }
 
@@ -103,7 +103,7 @@ CoreHeatExchange exchangeCoreHeat(double boundaryKelvin, double mantlePotentialK
     const double fLow = residual(low);
     const double fHigh = residual(high);
     const double next = (fLow >= 0.0 && fHigh <= 0.0)
-        ? illinoisRoot(low, high, fLow, fHigh, residual, 60, 1.0e-12)
+        ? core::illinoisRoot(low, high, fLow, fHigh, residual, 60, 1.0e-12)
         : std::midpoint(low, high);
     return {next, coreBefore - coreEnthalpyJm2(next)};
 }

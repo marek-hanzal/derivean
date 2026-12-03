@@ -136,7 +136,7 @@ CloudNoiseVolumes createCloudNoiseVolumes(SDL_GPUDevice* device) {
     std::vector<uint8_t> shapeBytes(size_t(kShapeSize) * kShapeSize * kShapeSize * 4u);
     std::vector<uint8_t> detailBytes(size_t(kDetailSize) * kDetailSize * kDetailSize * 4u);
 
-    derivean::sim::Workers pool(derivean::backgroundThreads(), derivean::sim::WorkerQos::Interactive, "derivean-noise");
+    derivean::core::Workers pool(derivean::backgroundThreads(), derivean::core::WorkerQos::Interactive, "derivean-noise");
     pool.parallelFor(int(kShapeSize), [&](int beginZ, int endZ) {
         for (int z = beginZ; z < endZ; ++z) {
             const float pz = (float(z) + 0.5f) / float(kShapeSize);

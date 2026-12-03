@@ -15,6 +15,7 @@
 #include <memory>
 #include <numbers>
 
+using namespace derivean;
 using namespace derivean::sim;
 
 namespace {
@@ -31,7 +32,7 @@ void checkRetainedSeaCurrent() {
     const auto& grid = *planet.grid;
     const size_t cells = size_t(grid.cells);
     const auto [basin, other, dry] = grid.triangles.front().v;
-    const Vec3 direction = normalized(0.72 * grid.centre[basin] + 0.18 * grid.centre[other] + 0.10 * grid.centre[dry]);
+    const geometry::Vec3 direction = normalized(0.72 * grid.centre[basin] + 0.18 * grid.centre[other] + 0.10 * grid.centre[dry]);
     const TangentAnchor anchor = anchorAt(direction);
     planet.surfaceWater = 100.0 * grid.area[basin];
     planet.seaLevel = DryWaterLevel;
@@ -44,7 +45,7 @@ void checkRetainedSeaCurrent() {
     planet.precipitation.assign(cells, 0.0f);
     planet.geotherm.assign(cells, 0.03f);
     planet.digFloor.assign(cells, 1000.0f);
-    planet.basement.assign(cells, Basement::Oceanic);
+    planet.basement.assign(cells, petrology::Basement::Oceanic);
     planet.oceanMask.assign(cells, 0.0f);
     planet.oceanWet.assign(cells, 0);
     planet.marinePoolLevel.assign(cells, DryWaterLevel);
@@ -52,11 +53,11 @@ void checkRetainedSeaCurrent() {
     constexpr double BasinHead = -8.0, OtherHead = -5.0;
     planet.marinePoolLevel[basin] = BasinHead;
     planet.marinePoolLevel[other] = OtherHead;
-    const Vec3 tangent = anchor.east - grid.centre[basin] * dot(anchor.east, grid.centre[basin]);
+    const geometry::Vec3 tangent = anchor.east - grid.centre[basin] * dot(anchor.east, grid.centre[basin]);
     planet.oceanCurrent[basin] = 0.8 * tangent;
     planet.oceanCurrent[other] = -4.0 * anchor.east;
     planet.oceanCurrent[dry] = -8.0 * anchor.east;
-    const Vec3 moon = anchor.up * 3.844e8;
+    const geometry::Vec3 moon = anchor.up * 3.844e8;
     const auto calm = buildWaterFlowGrid(planet, moon, anchor, 0.0, 0.0, planet.seaLevel,
                                          0.0, 0.0, 0.0, 0.0, 0.0);
     const auto current = sampleWaterFlow(calm, 0.0, 0.0, WaterMedium::Fresh);
@@ -106,14 +107,14 @@ void checkRetainedSeaCurrent() {
 } // namespace
 
 void testWaves() {
-    const Vec3 observer{PlanetRadius, 0.0, 0.0};
+    const geometry::Vec3 observer{geometry::PlanetRadius, 0.0, 0.0};
 
     // 1. Astronomical spring vs neap tide & wind energy scaling.
-    Sky springSky{};
+    astronomy::Sky springSky{};
     springSky.sun = {1.496e11, 0.0, 0.0};
     springSky.moon = {3.844e8, 0.0, 0.0}; // New Moon syzygy right overhead!
 
-    Sky neapSky = springSky;
+    astronomy::Sky neapSky = springSky;
     neapSky.moon = {0.0, 3.844e8, 0.0};   // First Quarter quadrature!
 
     const WaveField springCalm = computeWaveField(springSky, observer, 0.0, 1.0, 0.0, 10.0);
@@ -399,7 +400,7 @@ void testWaves() {
 
     // 8. End-to-end SphereWorld WaterFlowGrid & WaveForcing build + bilinear sampling.
     const SphereWorld world = makeSphereWorld(42, 4.54e9, 4, 21);
-    const Vec3 uProbe = normalized(Vec3{1.0, 0.25, 0.4});
+    const geometry::Vec3 uProbe = normalized(geometry::Vec3{1.0, 0.25, 0.4});
     const TangentAnchor anchor = anchorAt(uProbe);
     const WaterFlowGrid grid = buildWaterFlowGrid(
         world, anchor, 0.0, 0.0, world.planet.seaLevel, 0.2, 0.7, 9.0, 3.0, 12.0);
@@ -445,7 +446,7 @@ void testWaves() {
     for (int z = 30; z <= 33; ++z) {
         for (int x = 24; x <= 34; ++x) {
             const double stage = 8.0 - 0.20 * (x - 24);
-            const Material bed = z >= 32 ? Material::Silt : Material::Bedrock;
+            const material::Material bed = z >= 32 ? material::Material::Silt : material::Material::Bedrock;
             river.centers[index(x, z)] = {stage - 0.4, stage, 80.0 * 31557600.0, false, bed};
         }
     }

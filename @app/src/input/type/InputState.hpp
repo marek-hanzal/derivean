@@ -49,8 +49,8 @@ struct InputState {
     double timeRate{1.0};
     double queuedTimeJump{0.0};
     std::optional<double> queuedCalendarTarget;
-    std::optional<derivean::sim::Vec3> queuedTeleportSphere;
-    std::optional<derivean::sim::Vec3> queuedLandingSphere;
+    std::optional<derivean::geometry::Vec3> queuedTeleportSphere;
+    std::optional<derivean::geometry::Vec3> queuedLandingSphere;
     bool queuedFlyToggle{false};
     bool queuedJump{false};
     bool queuedDig{false};

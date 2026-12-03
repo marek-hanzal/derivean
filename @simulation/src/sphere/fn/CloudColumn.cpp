@@ -49,17 +49,17 @@ double massShare(double ratio) { return std::isinf(ratio) ? 1.0 : ratio / (1.0 +
 double ascent(const AirPointThermodynamics& air, bool saturated) {
     // d ln(T) / d ln(p) from hydrostatic balance and the actual gas lapse.
     const double lapse = saturated ? air.pseudoadiabatKelvinPerM : air.dryLapseKelvinPerM;
-    return lapse * air.gasConstantJkgK / Gravity;
+    return lapse * air.gasConstantJkgK / physics::Gravity;
 }
 
 Level higher(Level from, const AirPointThermodynamics& air, double& width, double slope, double skinK) {
-    double kelvin = from.kelvin * exact::exp(-width * slope);
+    double kelvin = from.kelvin * core::exact::exp(-width * slope);
     if (kelvin < skinK) {
-        width = exact::log(from.kelvin / skinK) / slope;
+        width = core::exact::log(from.kelvin / skinK) / slope;
         kelvin = skinK;
     }
-    const double height = from.height + width * (air.gasConstantJkgK / Gravity) * std::midpoint(from.kelvin, kelvin);
-    const double pressureFactor = width == LogPressureStep ? PressureStepFactor : exact::exp(-width);
+    const double height = from.height + width * (air.gasConstantJkgK / physics::Gravity) * std::midpoint(from.kelvin, kelvin);
+    const double pressureFactor = width == LogPressureStep ? PressureStepFactor : core::exact::exp(-width);
     return {from.pressure * pressureFactor, kelvin, height};
 }
 
@@ -81,17 +81,17 @@ double fallSpeed(const AirPointThermodynamics& air, double mu, double meanFreePa
     // sigma = 2. Stokes speed is proportional to squared radius. Its mass
     // moment has r_fall² / r_eff² = exp(3 ln²(sigma)). See credits/atmosphere.md.
     static const double radiusRatio = [] {
-        const double logSigma = exact::log(2.0);
-        return exact::exp(1.5 * logSigma * logSigma);
+        const double logSigma = core::exact::log(2.0);
+        return core::exact::exp(1.5 * logSigma * logSigma);
     }();
     const double radius = effectiveRadiusM * radiusRatio;
-    const double buoyancy = Gravity * std::max(0.0, particleDensity - air.densityKgM3);
+    const double buoyancy = physics::Gravity * std::max(0.0, particleDensity - air.densityKgM3);
     if (buoyancy == 0.0) return 0.0;
     // Their B1 and B3 viscous and inertial limits act as additive drag.
     const double slip = 1.0 + 1.26 * meanFreePathM / radius;
     const double stokes = (2.0 / 9.0) * buoyancy * radius * radius * slip / mu;
     const double inertial = std::sqrt((8.0 / (3.0 * 0.45)) * buoyancy * radius / air.densityKgM3);
-    return 2.0 * stokes / (1.0 + exact::hypot(1.0, 2.0 * stokes / inertial));
+    return 2.0 * stokes / (1.0 + core::exact::hypot(1.0, 2.0 * stokes / inertial));
 }
 
 double iceShare(Level low, Level high) {
@@ -107,18 +107,18 @@ std::pair<double, double> settlingMoments(double decay) {
     if (decay < 1.0e-3) {
         return {1.0 - decay * (0.5 - decay / 6.0), 0.5 - decay * (1.0 / 6.0 - decay / 24.0)};
     }
-    const double average = -exact::expm1(-decay) / decay;
+    const double average = -core::exact::expm1(-decay) / decay;
     return {average, (1.0 - average) / decay};
 }
 
 Layer layerAt(Level low, Level high, double vapor, double cloud = 0.0, double iceFraction = 0.0) {
-    const double dry = ((low.pressure - high.pressure) / Gravity) / (1.0 + vapor + cloud);
+    const double dry = ((low.pressure - high.pressure) / physics::Gravity) / (1.0 + vapor + cloud);
     return {low, high, dry, dry * vapor, dry * cloud * (1.0 - iceFraction), dry * cloud * iceFraction};
 }
 
 double extinction(const Layer& layer) {
     // Ackerman & Marley (2001) Eq. 16, extinction efficiency 2 for geometric scatterers.
-    return 1.5 * (layer.liquid / (LiquidEquivalentDensity * LiquidRadiusM) + layer.ice / (IceDensityKgM3 * IceRadiusM));
+    return 1.5 * (layer.liquid / (physics::LiquidEquivalentDensity * LiquidRadiusM) + layer.ice / (IceDensityKgM3 * IceRadiusM));
 }
 
 double wetBoundaryVaporPa(DryGasColumn dry, double availableWaterKgM2, double saturationPa, double wetShare) {
@@ -139,7 +139,7 @@ CloudColumn cloudColumn(DryGasColumn dry, double availableWaterKgM2, double grou
 
     const auto gas = airColumnGas(dry);
     double totalWater = availableWaterKgM2 / gas.dryKgM2;
-    Level level{Gravity * (gas.dryKgM2 + availableWaterKgM2), groundKelvin, 0.0};
+    Level level{physics::Gravity * (gas.dryKgM2 + availableWaterKgM2), groundKelvin, 0.0};
     if (!std::isfinite(level.pressure)) return {};
     if (wetSurfaceShare > 0.0) {
         const double satPa = wetSaturationPa > 0.0
@@ -233,18 +233,18 @@ CloudColumn cloudColumn(DryGasColumn dry, double availableWaterKgM2, double grou
             // Kinetic mean free path from dilute viscosity and mean thermal speed.
             const double meanFreePath = (mu / middle.pressure) *
                 std::sqrt(std::numbers::pi * 0.5 * air.gasConstantJkgK * middle.kelvin);
-            const double liquidFall = ice < 1.0 ? fallSpeed(air, mu, meanFreePath, LiquidRadiusM, LiquidEquivalentDensity) : 0.0;
+            const double liquidFall = ice < 1.0 ? fallSpeed(air, mu, meanFreePath, LiquidRadiusM, physics::LiquidEquivalentDensity) : 0.0;
             const double iceFall = ice > 0.0 ? fallSpeed(air, mu, meanFreePath, IceRadiusM, IceDensityKgM3) : 0.0;
             const double settling = std::fma(ice, iceFall - liquidFall, liquidFall);
             // Ackerman & Marley (2001) Eq. 5 with L = H for the convecting column.
-            const double w = exact::cbrt(air.gasConstantJkgK * (convectiveWm2 / air.densityKgM3) / air.heatCapacityJkgK) / 3.0;
+            const double w = core::exact::cbrt(air.gasConstantJkgK * (convectiveWm2 / air.densityKgM3) / air.heatCapacityJkgK) / 3.0;
             // Solve Eq. 4 over this layer at its midpoint fall speed.
             // In log-pressure coordinates dz/H = -d ln(p).
             if (w > 0.0) {
                 const double decay = width * settling / w;
                 const auto [survival, source] = settlingMoments(decay);
                 retained = std::clamp(excess * survival + condensed * source, 0.0, totalWater - vapor);
-                const double endCloud = std::max(0.0, excess * exact::exp(-decay) + condensed * survival);
+                const double endCloud = std::max(0.0, excess * core::exact::exp(-decay) + condensed * survival);
                 totalWater = std::min(totalWater, endSaturation + endCloud);
             } else totalWater = endSaturation;
             const double dryDensity = air.densityKgM3 / (1.0 + transportVapor);
@@ -282,13 +282,13 @@ CloudColumn cloudColumn(DryGasColumn dry, double availableWaterKgM2, double grou
     // Above the convective cold trap the residual atmosphere retains its gas
     // mix. Weight the optical height by the same extinction as the local mass.
     const double trappedRatio = std::min(totalWater, airSaturationVaporKgM2(gas, level.pressure, level.kelvin) / gas.dryKgM2);
-    double dryAbove = (level.pressure / Gravity) / (1.0 + trappedRatio), vaporAbove = dryAbove * trappedRatio;
+    double dryAbove = (level.pressure / physics::Gravity) / (1.0 + trappedRatio), vaporAbove = dryAbove * trappedRatio;
     double transmission = 1.0, weightSum = 0.0, dryMoment = 0.0, vaporMoment = 0.0;
     for (int i = count - 1; i >= 0; --i) {
         const auto& layer = layers[i];
         const double depth = extinction(layer);
         if (depth > 0.0 && transmission > 0.0) {
-            const double loss = -exact::expm1(-depth);
+            const double loss = -core::exact::expm1(-depth);
             const double weight = transmission * loss;
             const double within = depth < 1.0e-3 ? 0.5 - depth / 12.0 : 1.0 / depth - (1.0 - loss) / loss;
             cloud.topKelvin += weight * std::fma(within, layer.low.kelvin - layer.high.kelvin, layer.high.kelvin);
@@ -312,10 +312,10 @@ CloudColumn cloudColumn(DryGasColumn dry, double availableWaterKgM2, double grou
     // in the lower optical column. Neither phase adds atmospheric inventory.
     const double dryFraction = std::clamp(dryMoment / weightSum / dryAbove, 0.0, 1.0);
     const double vaporBudget = std::max(0.0, (availableWaterKgM2 - cloud.liquidKgM2) - cloud.iceKgM2);
-    static const double nitrogenKgM2 = gasPressures({}, 0.0).totalPa / Gravity;
+    static const double nitrogenKgM2 = gasPressures({}, 0.0).totalPa / physics::Gravity;
     cloud.above = {std::min(vaporBudget, vaporMoment / weightSum),
-                   (dry.carbonWeightPa / Gravity) * dryFraction,
-                   nitrogenKgM2 * dryFraction, (dry.oxygenWeightPa / Gravity) * dryFraction};
+                   (dry.carbonWeightPa / physics::Gravity) * dryFraction,
+                   nitrogenKgM2 * dryFraction, (dry.oxygenWeightPa / physics::Gravity) * dryFraction};
     return cloud;
 }
 

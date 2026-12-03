@@ -2,7 +2,7 @@
 
 #include "material/type/MaterialDefinition.hpp"
 
-namespace derivean::sim::definition {
+namespace derivean::material::definition {
 
 inline constexpr MaterialDefinition Scree{
     .name = "Scree",
@@ -29,4 +29,4 @@ inline constexpr MaterialDefinition Scree{
     .massFriction = 38.0f,
 };
 
-} // namespace derivean::sim::definition
+} // namespace derivean::material::definition

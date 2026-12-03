@@ -9,7 +9,7 @@
 namespace derivean::sim {
 
 struct SphereChannel {
-    std::array<Vec3, 4> rim;           // unit ECEF: upstream, downstream, left bank, right bank
+    std::array<geometry::Vec3, 4> rim;           // unit ECEF: upstream, downstream, left bank, right bank
     std::array<double, 2> fraction{};  // transverse half-width divided by each bank run
     std::array<double, 4> depthM{};    // signed-profile amplitudes for the four fine material layers
 

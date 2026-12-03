@@ -2,7 +2,7 @@
 
 #include <cstdint>
 
-namespace derivean::sim {
+namespace derivean::geometry {
 
 // The planet is a sphere of Earth's mean radius in real metres (Moritz 2000, GRS 80: R1 = 6 371 008.8 m,
 // rounded). Shrinking it would break the atmosphere's scale height, the Rossby radius, the plates and
@@ -36,4 +36,4 @@ inline constexpr int GroundCellLevel = GroundLevel + TileLevels;
 //   zero. The ordering is not S2's Hilbert order, so keys are not S2CellIds.
 inline constexpr std::uint32_t GeometryVersion = 1;
 
-} // namespace derivean::sim
+} // namespace derivean::geometry

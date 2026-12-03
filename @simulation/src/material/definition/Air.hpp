@@ -2,7 +2,7 @@
 
 #include "material/type/MaterialDefinition.hpp"
 
-namespace derivean::sim::definition {
+namespace derivean::material::definition {
 
 inline constexpr MaterialDefinition Air{
     .name = "Air",
@@ -14,4 +14,4 @@ inline constexpr MaterialDefinition Air{
     .heatCapacity = 1005.0f,
 };
 
-} // namespace derivean::sim::definition
+} // namespace derivean::material::definition

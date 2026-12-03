@@ -23,7 +23,7 @@
 
 namespace {
 
-using namespace derivean::sim;
+using namespace derivean::core;
 
 constexpr double DoubleBound = 1e-10;
 constexpr int FloatUlps = 1;

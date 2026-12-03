@@ -4,7 +4,7 @@
 
 #include <cstdint>
 
-namespace derivean::sim {
+namespace derivean::core {
 
 // Noise only supplies seeded heterogeneity (initial roughness, rock quality, facies boundaries).
 // A positive period makes the lattice wrap after that many lattice cells on both axes.
@@ -45,4 +45,4 @@ struct CellularSite {
 
 CellularSite cellularNoise(uint64_t seed, double x, double z, double jitter = 0.9, int period = 0);
 
-} // namespace derivean::sim
+} // namespace derivean::core

@@ -22,12 +22,12 @@ constexpr std::size_t SwellBands = 2;
 constexpr double WaveHeightPerAmplitude = 2.8284271247461901;
 
 double intrinsicFrequency(double k, double depth) {
-    return std::sqrt(Gravity * k * exact::tanh(k * depth));
+    return std::sqrt(Gravity * k * core::exact::tanh(k * depth));
 }
 
 double intrinsicGroupSpeed(double k, double depth) {
     const double kd = k * depth;
-    const double t = exact::tanh(kd);
+    const double t = core::exact::tanh(kd);
     return Gravity * (t + kd * (1.0 - t * t)) / (2.0 * std::sqrt(Gravity * k * t));
 }
 
@@ -69,17 +69,17 @@ constexpr std::array<double, WaveComponentCount> PhaseSeeds{0.41, 1.93, 3.17, 4.
 } // namespace
 
 double waterSurfacePressureAnomaly(double reducedPressurePa, double referencePressurePa, double heightAboveDatumM) {
-    return (reducedPressurePa - referencePressurePa) * exact::exp(-heightAboveDatumM / WeatherScaleHeight);
+    return (reducedPressurePa - referencePressurePa) * core::exact::exp(-heightAboveDatumM / WeatherScaleHeight);
 }
 
 TideEstimate computeTideEstimate(
-    const Sky& sky,
-    Vec3 ecefObserver,
+    const astronomy::Sky& sky,
+    geometry::Vec3 ecefObserver,
     double seaScale,
     double pressureAnomalyPa,
     double eqTideMean) {
     TideEstimate est{};
-    const double eqTide = equilibriumTide(sky, ecefObserver) - eqTideMean;
+    const double eqTide = astronomy::equilibriumTide(sky, ecefObserver) - eqTideMean;
     const double astroTide = std::clamp(eqTide * LoveFactor * ShelfAmplification * seaScale, -2.2, 2.2);
     // Bounded static inverse-barometer response. The weather reference substitutes for
     // the instantaneous wet-area mean pressure in Gaspar & Ponte (1997, docs/credits/coasts.md).
@@ -124,8 +124,8 @@ WaterOptics computeWaterOptics(const WaterChemistry& chemistry, double windSpeed
 }
 
 WaveField computeWaveField(
-    const Sky& sky,
-    Vec3 ecefObserver,
+    const astronomy::Sky& sky,
+    geometry::Vec3 ecefObserver,
     double seaLevel,
     double windX,
     double windZ,
@@ -141,7 +141,7 @@ WaveField computeWaveField(
     out.time = waveTime;
     out.phasesInitialized = true;
 
-    const double speed = exact::hypot(windX, windZ);
+    const double speed = core::exact::hypot(windX, windZ);
     const WaterOptics optics = computeWaterOptics(chemistry, speed);
     out.absorption = optics.absorption;
     out.scatter = optics.scatter;
@@ -176,7 +176,7 @@ WaveField computeWaveField(
         const double hsJonswap = 0.0016 * (u10 * u10 / Gravity) * std::sqrt(xTilde);
         hsWind = std::min(hsJonswap, hsPm);
         const double tpPm = 8.13 * (u10 / Gravity);
-        const double tpJonswap = 0.286 * (u10 / Gravity) * exact::pow(xTilde, 0.33);
+        const double tpJonswap = 0.286 * (u10 / Gravity) * core::exact::pow(xTilde, 0.33);
         tpWind = std::clamp(std::min(tpJonswap, tpPm), 2.2, 16.0);
     }
 
@@ -188,10 +188,10 @@ WaveField computeWaveField(
     //    - Bands 2..5: local JONSWAP fetch-limited wind-sea (Mitsuyasu cos^(2s) directional spreading).
     //    Square-root weights preserve variance in each spectrum partition.
     //    Energy density is ρ g Hs² / 16 (EPRI 2011).
-    const double windAngle = exact::atan2(out.windDirZ, out.windDirX);
-    const double swellLen = exact::hypot(forcing.swellDirX, forcing.swellDirZ);
+    const double windAngle = core::exact::atan2(out.windDirZ, out.windDirX);
+    const double swellLen = core::exact::hypot(forcing.swellDirX, forcing.swellDirZ);
     const double swellAngle = (swellLen > 0.1)
-        ? exact::atan2(forcing.swellDirZ / swellLen, forcing.swellDirX / swellLen)
+        ? core::exact::atan2(forcing.swellDirZ / swellLen, forcing.swellDirX / swellLen)
         : windAngle;
     const double localDepth = std::max(0.5, forcing.localBedDepth);
 
@@ -209,7 +209,7 @@ WaveField computeWaveField(
     for (std::size_t i = 0; i < WaveComponentCount; ++i) {
         const bool isSwell = i < SwellBands;
         const double ang = isSwell ? swellAngle + kSwellSpread[i] : windAngle + kWindSpread[i - SwellBands];
-        const double dirX = exact::cos(ang), dirZ = exact::sin(ang);
+        const double dirX = core::exact::cos(ang), dirZ = core::exact::sin(ang);
         const double deepWavelength = isSwell
             ? std::clamp(lpSwell * kSwellLenMul[i], 28.0, 185.0)
             : std::clamp(lpWind * kWindLenMul[i - SwellBands], 3.8, 72.0);
@@ -265,9 +265,9 @@ void rebaseWaveField(WaveField& next, const WaveField& previous,
     }
 }
 
-WaveImpulse makeWaveImpulse(Vec3 origin, double startTime, double energyJoules, WaveImpulseKind kind) {
+WaveImpulse makeWaveImpulse(geometry::Vec3 origin, double startTime, double energyJoules, WaveImpulseKind kind) {
     const double e = std::max(100.0, energyJoules);
-    const double logE = exact::log10(e);
+    const double logE = core::exact::log10(e);
     WaveImpulse imp;
     imp.origin = origin;
     imp.startTime = startTime;
@@ -314,7 +314,7 @@ void pruneWaveImpulses(std::vector<WaveImpulse>& impulses, double waveTime) {
         if (age < 0.0) return false;
         const double r = imp.speed * age;
         const double refRadius = std::max(3.0, imp.wavelength * 0.5);
-        const double peak = imp.amplitude * exact::exp(-imp.damping * r) / std::sqrt(1.0 + r / refRadius);
+        const double peak = imp.amplitude * core::exact::exp(-imp.damping * r) / std::sqrt(1.0 + r / refRadius);
         return peak < 0.004 || age > 180.0;
     });
 }
@@ -332,7 +332,7 @@ WaveSample sampleWaveField(
     if (localFlow) {
         vortex = sampleWaterVortices(*localFlow, x, z, isOcean ? WaterMedium::Marine : WaterMedium::Fresh);
     } else if (!field.vortices.empty()) {
-        Vec2 slope{};
+        core::Vec2 slope{};
         evalVorticesAt(field.vortices, x, z, vortex.funnelDrop, vortex.velX, vortex.velZ, vortex.downPull, &slope, 0);
         vortex.slopeX = slope.x;
         vortex.slopeZ = slope.z;
@@ -353,31 +353,31 @@ WaveSample sampleWaveField(
     double envelopeBound = 0.0;
 
     // Radial packets are local to the disturbance. Both seas and lakes retain them.
-    const double impShoal = 1.0 + 0.45 * exact::exp(-depth * 0.35);
+    const double impShoal = 1.0 + 0.45 * core::exact::exp(-depth * 0.35);
     for (const auto& imp : field.impulses) {
         const double age = field.time - imp.startTime;
         if (age < 0.0) continue;
         const double dx = x - imp.origin.x;
         const double dz = z - imp.origin.z;
-        const double r = exact::hypot(dx, dz);
+        const double r = core::exact::hypot(dx, dz);
         const double front = imp.speed * age;
         const double sigma = std::max(imp.wavelength * 0.85, 3.0 + 0.14 * front);
         const double delta = r - front;
         if (std::abs(delta) > 3.5 * sigma) continue;
 
         const double refRadius = std::max(3.0, imp.wavelength * 0.5);
-        const double env = imp.amplitude * impShoal * exact::exp(-imp.damping * r)
+        const double env = imp.amplitude * impShoal * core::exact::exp(-imp.damping * r)
                          / std::sqrt(1.0 + r / refRadius)
-                         * exact::exp(-(delta * delta) / (2.0 * sigma * sigma));
+                         * core::exact::exp(-(delta * delta) / (2.0 * sigma * sigma));
         envelopeBound += std::abs(env);
         const double k = TwoPi / std::max(1.0, imp.wavelength);
         const double arg = k * delta;
-        const double eta = env * exact::cos(arg);
+        const double eta = env * core::exact::cos(arg);
         oscillation += eta;
 
         if (r > 1e-3) {
             const double dEtaDr = eta * (-delta / (sigma * sigma) - imp.damping - 0.5 / (refRadius + r))
-                                - env * k * exact::sin(arg);
+                                - env * k * core::exact::sin(arg);
             const double ux = dx / r;
             const double uz = dz / r;
             dhdx += dEtaDr * ux;
@@ -414,8 +414,8 @@ WaveSample sampleWaveField(
         const double k = TwoPi / band.wavelength;
         const double theta = std::remainder(carrierPhase(band, x, z, field.time) + band.phase, TwoPi);
         const double amp = band.amplitude * bandScale;
-        const double eta = amp * exact::sin(theta);
-        const double slope = k * amp * exact::cos(theta);
+        const double eta = amp * core::exact::sin(theta);
+        const double slope = k * amp * core::exact::cos(theta);
         oscillation += eta;
         dhdx += band.dirX * slope;
         dhdz += band.dirZ * slope;
@@ -446,7 +446,7 @@ WaveSample sampleWaveField(
     s.normalZ = -dhdz * invN;
     s.vx = vx;
     s.vz = vz;
-    s.steepness = exact::hypot(dhdx, dhdz);
+    s.steepness = core::exact::hypot(dhdx, dhdz);
 
     // Breaking intensity combines:
     // 1) Shoreline depth-limited surf breaking (McCowan H/d -> 0.78 as water shallows onto beach)

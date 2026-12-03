@@ -21,7 +21,7 @@ namespace {
 // Margin for roundoff on unit great-circle plane normals.
 constexpr double PlaneRoundoff = 64.0 * std::numeric_limits<double>::epsilon();
 
-using Triangle = std::array<Vec3, 3>;
+using Triangle = std::array<geometry::Vec3, 3>;
 
 Triangle bankVertices(const SphereChannel& channel, int side) {
     assert(side == 0 || side == 1);
@@ -31,13 +31,13 @@ Triangle bankVertices(const SphereChannel& channel, int side) {
 Triangle edgePlanes(const Triangle& triangle) {
     Triangle planes;
     for (size_t i = 0; i < planes.size(); ++i) {
-        const Vec3 a = triangle[(i + 1) % 3];
+        const geometry::Vec3 a = triangle[(i + 1) % 3];
         planes[i] = cross(a, triangle[(i + 2) % 3] - a);
     }
     return planes;
 }
 
-Vec3 faceNormal(const Triangle& triangle) {
+geometry::Vec3 faceNormal(const Triangle& triangle) {
     return cross(triangle[1] - triangle[0], triangle[2] - triangle[0]);
 }
 
@@ -53,7 +53,7 @@ TriangleFootprint footprint(const Triangle& triangle) {
     if (orientation == 0.0 || !std::isfinite(orientation)) return result;
     result.inward = edgePlanes(triangle);
     const double sign = std::copysign(1.0, orientation);
-    for (Vec3& plane : result.inward) {
+    for (geometry::Vec3& plane : result.inward) {
         const double norm = length(plane);
         if (!(norm > 0.0)) return result;
         plane = plane * (sign / norm);
@@ -62,13 +62,13 @@ TriangleFootprint footprint(const Triangle& triangle) {
     return result;
 }
 
-double minPlaneDistance(const TriangleFootprint& triangle, Vec3 direction) {
+double minPlaneDistance(const TriangleFootprint& triangle, geometry::Vec3 direction) {
     return std::min({dot(triangle.inward[0], direction), dot(triangle.inward[1], direction),
                      dot(triangle.inward[2], direction)});
 }
 
 bool outsideEdge(const TriangleFootprint& a, const TriangleFootprint& b, double threshold) {
-    for (Vec3 plane : a.inward) {
+    for (geometry::Vec3 plane : a.inward) {
         const auto& v = b.vertices;
         if (std::max({dot(plane, v[0]), dot(plane, v[1]), dot(plane, v[2])}) < threshold) return true;
     }
@@ -81,54 +81,54 @@ bool mayIntersect(const TriangleFootprint& a, const TriangleFootprint& b, double
 
 bool interiorsIntersect(const TriangleFootprint& a, const TriangleFootprint& b) {
     if (!mayIntersect(a, b, PlaneRoundoff)) return false;
-    Vec3 interior{};
-    for (Vec3 vertex : a.vertices) {
+    geometry::Vec3 interior{};
+    for (geometry::Vec3 vertex : a.vertices) {
         const double margin = minPlaneDistance(b, vertex);
         if (margin > PlaneRoundoff) return true;
         if (margin >= -PlaneRoundoff) interior = interior + vertex;
     }
-    for (Vec3 vertex : b.vertices) {
+    for (geometry::Vec3 vertex : b.vertices) {
         const double margin = minPlaneDistance(a, vertex);
         if (margin > PlaneRoundoff) return true;
         if (margin >= -PlaneRoundoff) interior = interior + vertex;
     }
     // The closed intersection's vertices are admitted corners and edge
     // crossings. Their sum is strictly inside both cones iff they have area.
-    for (Vec3 edgeA : a.inward) {
-        for (Vec3 edgeB : b.inward) {
-            const Vec3 direction = cross(edgeA, edgeB);
+    for (geometry::Vec3 edgeA : a.inward) {
+        for (geometry::Vec3 edgeB : b.inward) {
+            const geometry::Vec3 direction = cross(edgeA, edgeB);
             const double norm = length(direction);
             if (norm <= PlaneRoundoff) continue;
-            const Vec3 vertex = direction * (1.0 / norm);
-            for (Vec3 candidate : {vertex, -vertex})
+            const geometry::Vec3 vertex = direction * (1.0 / norm);
+            for (geometry::Vec3 candidate : {vertex, -vertex})
                 if (minPlaneDistance(a, candidate) >= -PlaneRoundoff &&
                     minPlaneDistance(b, candidate) >= -PlaneRoundoff)
                     interior = interior + candidate;
         }
     }
-    const Vec3 witness = normalized(interior);
+    const geometry::Vec3 witness = normalized(interior);
     return minPlaneDistance(a, witness) > PlaneRoundoff && minPlaneDistance(b, witness) > PlaneRoundoff;
 }
 
 double channelWidth(const SphereChannel& channel) {
-    const Vec3 origin = channel.rim[0];
-    const Vec3 axis = normalized(cross(origin, channel.rim[1] - origin));
-    const Vec3 midpoint = (origin + channel.rim[1]) * 0.5;
+    const geometry::Vec3 origin = channel.rim[0];
+    const geometry::Vec3 axis = normalized(cross(origin, channel.rim[1] - origin));
+    const geometry::Vec3 midpoint = (origin + channel.rim[1]) * 0.5;
     double width = 0.0;
     for (size_t side = 0; side < channel.fraction.size(); ++side) {
         const double fraction = channel.fraction[side];
-        const Vec3 bank = midpoint * (1.0 - fraction) + channel.rim[side + 2] * fraction;
+        const geometry::Vec3 bank = midpoint * (1.0 - fraction) + channel.rim[side + 2] * fraction;
         const double across = dot(axis, bank);
-        width += PlanetRadius * exact::atan2(std::abs(across), length(bank - axis * across));
+        width += geometry::PlanetRadius * core::exact::atan2(std::abs(across), length(bank - axis * across));
     }
     return width;
 }
 
 } // namespace
 
-ChannelWeights sphereChannelWeights(const SphereChannel& channel, int side, Vec3 direction) {
+ChannelWeights sphereChannelWeights(const SphereChannel& channel, int side, geometry::Vec3 direction) {
     const Triangle vertices = bankVertices(channel, side);
-    const Vec3 normal = faceNormal(vertices);
+    const geometry::Vec3 normal = faceNormal(vertices);
     const double orientation = dot(normal, vertices[0]);
     const double denominator = dot(normal, direction);
     if (orientation == 0.0 || denominator * std::copysign(1.0, orientation) <= 0.0) return {};
@@ -141,9 +141,9 @@ ChannelWeights sphereChannelWeights(const SphereChannel& channel, int side, Vec3
         const double margin = PlaneRoundoff * length(edges[i]);
         if (coordinate * std::copysign(1.0, denominator) < -margin) return {};
         result.bary[i] = std::max(0.0, weight);
-        const Vec3 derivative = edges[i] - normal * weight;
+        const geometry::Vec3 derivative = edges[i] - normal * weight;
         result.gradient[i] = (derivative - direction * dot(derivative, direction))
-            * (1.0 / (PlanetRadius * denominator));
+            * (1.0 / (geometry::PlanetRadius * denominator));
     }
     const double sum = std::accumulate(result.bary.begin(), result.bary.end(), 0.0);
     if (!(sum > 0.0)) return {};
@@ -158,7 +158,7 @@ void sphereChannelCoarseFaces(const IcoGrid& grid, const SphereChannel& channel,
     found.clear();
     for (const auto& bank : banks) {
         if (!bank.valid) continue;
-        const Vec3 centre = bank.vertices[0] + bank.vertices[1] + bank.vertices[2];
+        const geometry::Vec3 centre = bank.vertices[0] + bank.vertices[1] + bank.vertices[2];
         int32_t seed = -1;
         const auto sample = locateTriangle(grid, centre, hint, &seed);
         hint = sample.v[0];
@@ -229,7 +229,7 @@ bool sphereChannelsOverlap(const SphereChannel& a, const SphereChannel& b) {
 }
 
 LandformSample sampleSphereChannelTerrain(const SphereChannels& channels, const IcoGrid& grid,
-                                         const TriangleSample& coarse, Vec3 direction, double footprintM,
+                                         const TriangleSample& coarse, geometry::Vec3 direction, double footprintM,
                                          int32_t coarseFace) {
     LandformSample result;
     if (channels.supported.empty() || !channels.supported[size_t(coarse.v[0])] ||

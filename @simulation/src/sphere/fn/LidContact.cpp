@@ -19,11 +19,11 @@ void recoverLidMomentumStrain(const IcoGrid& grid, const LidMomentumGeometry& ge
                               std::span<const TangentVector> velocity, std::span<LidStrain> strain,
                               std::vector<PlanarStrain>& triStrain, std::vector<LidStrain>& squared,
                               std::vector<TangentVector>& squaredNoShear,
-                              Workers* workers, std::span<const double> invLengthSquared,
+                              core::Workers* workers, std::span<const double> invLengthSquared,
                               bool computeShear) {
     const size_t triCount = triangles.size();
     triStrain.resize(triCount);
-    Workers* workPool = grid.cells >= 2048 ? workers : nullptr;
+    core::Workers* workPool = grid.cells >= 2048 ? workers : nullptr;
     const bool useReuss = invLengthSquared.size() == size_t(grid.cells);
     if (computeShear) {
         squared.resize(triCount);
@@ -122,9 +122,9 @@ void recoverLidMomentumStrain(const IcoGrid& grid, const LidMomentumGeometry& ge
 void recoverLidShearRates(const IcoGrid& grid, const LidMomentumGeometry& geometry,
                           const LidMomentumForcing& forcing, LidMomentumWorkspace& ws,
                           std::span<const double> lengthSquared, std::span<LidStrain> strain,
-                          bool reuseCachedState, Workers* workers) {
+                          bool reuseCachedState, core::Workers* workers) {
     const size_t triCount = grid.triangles.size();
-    Workers* workPool = grid.cells >= 2048 ? workers : nullptr;
+    core::Workers* workPool = grid.cells >= 2048 ? workers : nullptr;
     const bool haveCached = reuseCachedState
         && ws.triStrain.size() == triCount
         && ws.triangles.size() == triCount
@@ -188,8 +188,8 @@ void recoverLidShearRates(const IcoGrid& grid, const LidMomentumGeometry& geomet
 }
 
 void lidContactCompression(const IcoGrid& grid, std::span<const double> lengthSquared,
-                           std::span<const Vec3> velocity, std::span<double> compression,
-                           const LidMomentumGeometry& geometry, Workers* workers,
+                           std::span<const geometry::Vec3> velocity, std::span<double> compression,
+                           const LidMomentumGeometry& geometry, core::Workers* workers,
                            std::span<const double> nodalPlasticFraction,
                            std::span<double> localizedClosing,
                            LidMomentumWorkspace* externalWs,
@@ -213,7 +213,7 @@ void lidContactCompression(const IcoGrid& grid, std::span<const double> lengthSq
     std::optional<LidMomentumWorkspace> localWs;
     if (!externalWs) localWs.emplace();
     LidMomentumWorkspace& ws = externalWs ? *externalWs : *localWs;
-    Workers* workPool = grid.cells >= 2048 ? workers : nullptr;
+    core::Workers* workPool = grid.cells >= 2048 ? workers : nullptr;
     const bool canReuse = externalWs && reuseCachedState
         && ws.tangentVelocity.size() == size_t(grid.cells)
         && ws.triStrain.size() == grid.triangles.size();
@@ -242,7 +242,7 @@ void lidContactCompression(const IcoGrid& grid, std::span<const double> lengthSq
             invLenPtr[i] = lengthSquared[size_t(i)] > 0.0 ? 1.0 / lengthSquared[size_t(i)] : 0.0;
     });
     const auto* __restrict triVertsPtr = geometry.triVerts.data();
-    constexpr double CoeffScale = 2.0 * BasalDrag / JulianYear;
+    constexpr double CoeffScale = 2.0 * BasalDrag / astronomy::JulianYear;
     forLidBlocks(int(traction.size()), workPool, [&](int, int first, int last) {
         for (int i = first; i < last; ++i) {
             const auto [a, b, c] = triVertsPtr[i];
@@ -382,7 +382,7 @@ void lidContactCompression(const IcoGrid& grid, std::span<const double> lengthSq
                 bothFlanksSupported &= supported;
             }
             if (!bothFlanksSupported) continue;
-            const double chordM = PlanetRadius * length(grid.centre[size_t(edge.right)] - grid.centre[size_t(edge.left)]);
+            const double chordM = geometry::PlanetRadius * length(grid.centre[size_t(edge.right)] - grid.centre[size_t(edge.left)]);
             if (wantClosing && bridgeClosePlastic > 0.0) {
                 // Symmetric central-versus-flanking localization contrast (Li & Gurnis 2024;
                 // Buck et al. 2005, credits/planet.md).

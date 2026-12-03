@@ -171,12 +171,12 @@ struct SpherePlanet {
     std::vector<float> meltTime;      // yr of last magmatic event
     std::vector<float> magmaShare;    // 0..1 surface molten fraction (1.0 in Hadean magma ocean)
     std::vector<float> viscosity;     // dimensionless effective viscoplastic viscosity η_eff
-    std::vector<Vec3> velocity;       // m/yr emergent plate velocity in ECEF ℝ³
+    std::vector<geometry::Vec3> velocity;       // m/yr emergent plate velocity in ECEF ℝ³
     std::vector<float> divergence;    // 1/yr emergent surface divergence (>0 ridge, <0 subduction)
     std::vector<float> shearRate;     // 1/yr deviatoric horizontal strain invariant
     std::vector<float> strainRate;    // 1/yr second strain-rate invariant ε̇_II
     std::vector<float> mantleTemp;    // K cached mantle thermal anomaly per cell
-    std::vector<Basement> basement;
+    std::vector<petrology::Basement> basement;
 
     // Local volumes carried across changes in basin geometry.
     std::vector<double> marineCellM3; // m³ of primary and detached marine liquid per Voronoi cell
@@ -187,9 +187,9 @@ struct SpherePlanet {
     std::vector<uint8_t> oceanWet;    // 1 = strictly flooded connected ocean cell (no shoreline dilation; DREV-015/041)
     std::vector<float> oceanMask;     // 1.0 = hydrologically ocean-connected (or 1-ring shoreline), 0.0 = landlocked interior
     std::vector<double> marinePoolLevel; // retained overflow below its sill, excluded from oceanWet
-    WetTideMoments tideMoments;       // exact degree-1/2/3 moments of `oceanWet` for O(1) volume-conserving tide mean
+    astronomy::WetTideMoments tideMoments;       // exact degree-1/2/3 moments of `oceanWet` for O(1) volume-conserving tide mean
     std::vector<float> curvature;    // m/m² local Laplacian of the published elevation
-    std::vector<Vec3> macroGrad;      // m/m smooth per-vertex tangent-plane elevation gradient (zero triangle seams)
+    std::vector<geometry::Vec3> macroGrad;      // m/m smooth per-vertex tangent-plane elevation gradient (zero triangle seams)
     std::vector<float> crust;         // m total crust thickness (felsic + basalt + sediment) / area
     std::vector<float> temperature;   // K annual mean surface temperature
     std::vector<float> precipitation; // m/yr baseline precipitation
@@ -200,7 +200,7 @@ struct SpherePlanet {
     std::vector<float> riverLevel;    // m above PlanetRadius, channel stage only
 
     // Coupled ocean circulation fields per Voronoi cell (Stommel gyres, Ekman upwelling, thermohaline SST/salinity).
-    std::vector<Vec3> oceanCurrent;   // m/s surface ocean velocity in ECEF ℝ³ (zero on dry land)
+    std::vector<geometry::Vec3> oceanCurrent;   // m/s surface ocean velocity in ECEF ℝ³ (zero on dry land)
     std::vector<float> seaSurfaceTemp;// K coupled sea surface temperature
     std::vector<float> oceanSalinity; // kg/m³ surface salinity
     std::vector<float> oceanUpwelling;// m/s Ekman vertical upwelling (>0 cold deep water rising)

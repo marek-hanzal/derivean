@@ -33,7 +33,7 @@ Interval intervalAt(const std::array<double, Count>& axis, double value, bool lo
     const double lo = axis[lower];
     const double hi = axis[lower + 1];
     const double fraction = logPressure && lo > 0.0
-        ? exact::log(query / lo) / exact::log(hi / lo)
+        ? core::exact::log(query / lo) / core::exact::log(hi / lo)
         : (query - lo) / (hi - lo);
     return {lower, {1.0 - fraction, fraction}};
 }
@@ -56,8 +56,8 @@ double ShortwaveOptics::groundAbsorbed(double groundAlbedo) const {
 }
 
 ShortwaveOptics shortwaveAtmosphere(ShortwaveGasColumn gas, double surfaceKelvin) {
-    const double waterWeight = Gravity * std::max(0.0, gas.waterKgM2);
-    const double carbonWeight = Gravity * std::max(0.0, gas.carbonDioxideKgM2);
+    const double waterWeight = physics::Gravity * std::max(0.0, gas.waterKgM2);
+    const double carbonWeight = physics::Gravity * std::max(0.0, gas.carbonDioxideKgM2);
     const double nitrogen = std::max(0.0, gas.nitrogenKgM2);
     const double oxygen = std::max(0.0, gas.oxygenKgM2);
     const double dryMass = nitrogen + oxygen;
@@ -70,7 +70,7 @@ ShortwaveOptics shortwaveAtmosphere(ShortwaveGasColumn gas, double surfaceKelvin
         intervalAt(Temperatures, std::max(0.0, surfaceKelvin)),
         intervalAt(WaterWeightPa, waterWeight, true),
         intervalAt(CarbonWeightPa, carbonWeight, true),
-        intervalAt(DryWeightPa, Gravity * dryMass, true),
+        intervalAt(DryWeightPa, physics::Gravity * dryMass, true),
         intervalAt(OxygenShare, dryMass > 0.0 ? oxygen / dryMass : 0.0),
     };
     std::array<double, 4> optics{};

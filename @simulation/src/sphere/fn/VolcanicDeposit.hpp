@@ -18,18 +18,18 @@ inline std::array<int, 2> volcanicFlowCoordinates(uint32_t cell) {
     return {int(cell % VolcanicFlowSide) - VolcanicFlowHalfCells, int(cell / VolcanicFlowSide) - VolcanicFlowHalfCells};
 }
 
-Vec3 volcanicFlowDirection(const TangentAnchor& anchor, uint32_t cell);
+geometry::Vec3 volcanicFlowDirection(const TangentAnchor& anchor, uint32_t cell);
 const VolcanicDepositCell& volcanicDepositCell(const VolcanicDepositRegion& region, uint32_t cell);
 VolcanicDepositCell& editVolcanicDepositCell(VolcanicDepositRegion& region, uint32_t cell);
-VolcanicDepositSample sampleVolcanicDeposit(const VolcanicDepositSnapshot& snapshot, Vec3 direction, double filterMeters,
+VolcanicDepositSample sampleVolcanicDeposit(const VolcanicDepositSnapshot& snapshot, geometry::Vec3 direction, double filterMeters,
                                            size_t skipRegion = size_t(-1));
 
 // Thermal pulse from the hotter body into the original floor. Buried beneath previously laid
 // volcanic products, the original floor is insulated from a later short, thin lava pass.
 void conductVolcanicContact(VolcanicDepositCell& cell, double kelvin, double seconds,
                             double insulationM = 0.0, double ambientKelvin = 288.0,
-                            Material substrate = Material::Soil);
-double volcanicContactDepth(Material substrate, double seconds, double interfaceK, double ambientKelvin = 288.0);
-Material volcanicContactAt(Material substrate, double depth, double seconds, double interfaceK, double ambientKelvin = 288.0);
+                            material::Material substrate = material::Material::Soil);
+double volcanicContactDepth(material::Material substrate, double seconds, double interfaceK, double ambientKelvin = 288.0);
+material::Material volcanicContactAt(material::Material substrate, double depth, double seconds, double interfaceK, double ambientKelvin = 288.0);
 
 } // namespace derivean::sim

@@ -46,7 +46,7 @@ FreshwaterIce freshwaterIceState(
     // Turbulent river discharge and local channel velocity delay freeze-up via bed/water mixing
     // (Ashton 1986): stagnant lakes freeze at 0 C, while fast rapids stay open until deeper cold.
     const double qM3S = std::max(0.0, std::isfinite(riverDischargeM3Yr) ? riverDischargeM3Yr : 0.0) / kSecondsPerYear;
-    const double flowThreshQ = 1.6 * exact::log1p(qM3S / 8.0);
+    const double flowThreshQ = 1.6 * core::exact::log1p(qM3S / 8.0);
     const double flowThreshV = (std::isfinite(flowSpeedMs) && flowSpeedMs > 0.0)
         ? (3.2 * std::min(flowSpeedMs, 3.0))
         : 0.0;

@@ -3,8 +3,8 @@
 #include "astronomy/type/Instant.hpp"
 #include "astronomy/type/Sky.hpp"
 
-namespace derivean::sim {
+namespace derivean::astronomy {
 
 Sky skyAt(const Instant& instant);
 
-} // namespace derivean::sim
+} // namespace derivean::astronomy

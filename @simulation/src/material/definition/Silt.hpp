@@ -2,7 +2,7 @@
 
 #include "material/type/MaterialDefinition.hpp"
 
-namespace derivean::sim::definition {
+namespace derivean::material::definition {
 
 inline constexpr MaterialDefinition Silt{
     .name = "Silt",
@@ -28,4 +28,4 @@ inline constexpr MaterialDefinition Silt{
     .massFriction = 30.0f,
 };
 
-} // namespace derivean::sim::definition
+} // namespace derivean::material::definition

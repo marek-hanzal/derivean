@@ -21,7 +21,7 @@ double verticalResistance(double depthM) {
     constexpr double ReferencePermeability = 1e-14; // m² at 1 km
     constexpr double IntegratedExponent = 4.2;      // 1 + 3.2
     const double equivalentM = depthM <= ReferenceDepthM ? depthM : ReferenceDepthM *
-        (1.0 + exact::expm1(IntegratedExponent * exact::log(depthM / ReferenceDepthM)) / IntegratedExponent);
+        (1.0 + core::exact::expm1(IntegratedExponent * core::exact::log(depthM / ReferenceDepthM)) / IntegratedExponent);
     return (FluidViscosity / ReferencePermeability) * equivalentM;
 }
 
@@ -54,7 +54,7 @@ double crustFluidDischargeM3(const CrustFluidPath& path, double stockM3, double 
         seconds -= drawdownS;
     }
     if (compressedM3 <= 0.0) return overfilledM3;
-    const double drawdownShare = -exact::expm1(-seconds * (conductanceM3PerPaS / storageM3PerPa));
+    const double drawdownShare = -core::exact::expm1(-seconds * (conductanceM3PerPaS / storageM3PerPa));
     return std::min(excessM3, overfilledM3 + compressedM3 * drawdownShare);
 }
 

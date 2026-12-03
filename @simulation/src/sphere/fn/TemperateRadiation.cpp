@@ -83,7 +83,7 @@ template<std::size_t Count>
 std::array<double, Count> pressures(double finalLogPa) {
     std::array<double, Count> values{};
     for (std::size_t i = 0; i < Count; ++i)
-        values[i] = approx::exp10(std::lerp(1.0, finalLogPa, double(i) / double(Count - 1)));
+        values[i] = core::approx::exp10(std::lerp(1.0, finalLogPa, double(i) / double(Count - 1)));
     return values;
 }
 
@@ -130,7 +130,7 @@ double rawTemperateLongwave(double surfaceKelvin, double stratosphereKelvin,
     // authors' optional cold continuation.
     const double coldRatio = std::clamp(surfaceKelvin / MinSurfaceK, 0.0, 1.0);
     const double squared = coldRatio * coldRatio;
-    return approx::exp10(interpolated) * squared * squared;
+    return core::approx::exp10(interpolated) * squared * squared;
 }
 
 } // namespace
@@ -152,13 +152,13 @@ double temperateLongwave(double surfaceKelvin, double stratosphereKelvin,
                                                   waterColumnPa, carbonPartialPa);
         const double fTop = rawTemperateLongwave(500.0, topStratK, waterColumnPa, carbonPartialPa);
         const double slope = std::clamp(
-            approx::log(std::max(fTop, 1.0e-6) / std::max(fPrev, 1.0e-6))
-                / approx::log(topStratK / StratosphereK[StratosphereCount - 2]),
+            core::approx::log(std::max(fTop, 1.0e-6) / std::max(fPrev, 1.0e-6))
+                / core::approx::log(topStratK / StratosphereK[StratosphereCount - 2]),
             0.0, 4.0);
-        const double powerFlux = flux * approx::pow(stratosphereKelvin / topStratK, slope);
+        const double powerFlux = flux * core::approx::pow(stratosphereKelvin / topStratK, slope);
         const double tRadTop = std::sqrt(std::sqrt(std::max(1.0, fTop) / StefanBoltzmann));
         const double optDepth = std::clamp(
-            (approx::log10(std::max(10.0, waterColumnPa + carbonPartialPa)) - 3.0) / 3.0, 0.0, 1.0);
+            (core::approx::log10(std::max(10.0, waterColumnPa + carbonPartialPa)) - 3.0) / 3.0, 0.0, 1.0);
         const double stratWeight = std::clamp((stratosphereKelvin - tRadTop) / std::max(50.0, 0.5 * tRadTop), 0.0, 1.0);
         const double s2 = stratosphereKelvin * stratosphereKelvin;
         // Retain a tiny surface-temperature sensitivity (1 + 1e-3 * T_surf/500) so dF/dT_surf > 0 strictly.

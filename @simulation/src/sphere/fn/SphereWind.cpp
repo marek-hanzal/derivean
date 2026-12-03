@@ -29,7 +29,7 @@
 namespace derivean::sim {
 namespace {
 
-constexpr double PlanetArea = 4.0 * std::numbers::pi * PlanetRadius * PlanetRadius;
+constexpr double PlanetArea = 4.0 * std::numbers::pi * geometry::PlanetRadius * geometry::PlanetRadius;
 constexpr double Bar = 1.0e5;
 
 struct SandRequest {
@@ -39,14 +39,14 @@ struct SandRequest {
 };
 
 double sandMassFlux(double speed, double airDensity, double grainDensity) {
-    constexpr double GrainM = definition::Sand.grainSize;
+    constexpr double GrainM = material::definition::Sand.grainSize;
     // Shao & Lu (2000), Eqs. 22 & 24, dry initiation stress; Martin & Kok (2017, Eq. 16;
     // 2018, Table 1) impact threshold ratio 0.84 and excess-stress law. See credits/aeolian.md.
-    const double fluidStress = 0.0123 * (grainDensity * Gravity * GrainM + 3.0e-4 / GrainM);
+    const double fluidStress = 0.0123 * (grainDensity * physics::Gravity * GrainM + 3.0e-4 / GrainM);
     constexpr double ImpactRatio = 0.84;
     const double impactStress = ImpactRatio * ImpactRatio * fluidStress;
     const double impactSpeed = std::sqrt(impactStress / airDensity);
-    static const double frictionPerWind = 0.4 / exact::log(WindHeight / SandRoughness);
+    static const double frictionPerWind = 0.4 / core::exact::log(geomorphology::WindHeight / geomorphology::SandRoughness);
 
     // Reuse the annual wind model's half-deviation samples and gust scale.
     // The local resultant sets direction; resolve its along-wind gusts.
@@ -55,7 +55,7 @@ double sandMassFlux(double speed, double airDensity, double grainDensity) {
         std::array<double, 2 * Reach + 1> result{};
         double sum = 0.0;
         for (int j = -Reach; j <= Reach; ++j) {
-            result[size_t(j + Reach)] = exact::exp(-0.125 * (j * j));
+            result[size_t(j + Reach)] = core::exact::exp(-0.125 * (j * j));
             sum += result[size_t(j + Reach)];
         }
         for (double& weight : result) weight /= sum;
@@ -63,16 +63,16 @@ double sandMassFlux(double speed, double airDensity, double grainDensity) {
     }();
     double stress = 0.0;
     for (int j = -Reach; j <= Reach; ++j) {
-        const double friction = std::max(0.0, speed + 0.5 * Gustiness * j) * frictionPerWind;
+        const double friction = std::max(0.0, speed + 0.5 * geomorphology::Gustiness * j) * frictionPerWind;
         const double applied = airDensity * friction * friction;
         if (applied > fluidStress) stress += (applied - impactStress) * weights[size_t(j + Reach)];
     }
-    return (6.1 * impactSpeed / Gravity) * stress; // kg per metre of front per second
+    return (6.1 * impactSpeed / physics::Gravity) * stress; // kg per metre of front per second
 }
 
 } // namespace
 
-SphereWindStep transportSphereSand(SpherePlanet& planet, double years, bool annualClimate, Workers* workers,
+SphereWindStep transportSphereSand(SpherePlanet& planet, double years, bool annualClimate, core::Workers* workers,
                                    std::span<SphereRiverExchange> exchange) {
     if (!(years > 0.0 && std::isfinite(years) && planet.state.surfacePressurePa > 0.0 &&
           std::isfinite(planet.state.surfacePressurePa)) || !planet.grid || planet.sediment.empty())
@@ -100,12 +100,12 @@ SphereWindStep transportSphereSand(SpherePlanet& planet, double years, bool annu
     if (!annualClimate) updateSphereAtmosphericDatum(planet, workers);
     const double datum = weatherDatum(planet);
     const auto gas = airColumnGas({planet.state.co2Bar * Bar, planet.state.oxygenBar * Bar});
-    const double vaporKgM2 = std::max(0.0, vaporWaterVolume(planet) * LiquidEquivalentDensity / PlanetArea);
+    const double vaporKgM2 = std::max(0.0, vaporWaterVolume(planet) * physics::LiquidEquivalentDensity / PlanetArea);
     const double refKelvin = std::max(50.0, planet.surfaceKelvin);
     const auto datumThermo = airPointThermodynamics(gas, planet.state.surfacePressurePa, refKelvin, vaporKgM2);
     const double envLapse = datumThermo.dryLapseKelvinPerM;
     const double tropopauseK = planetTropopauseKelvin(planet);
-    const double seconds = years * JulianYear;
+    const double seconds = years * astronomy::JulianYear;
     const bool hasLakes = planet.freshwaterLevel.size() == count;
     const bool hasMagma = planet.magmaShare.size() == count;
     const bool hasTemp = annualClimate && planet.temperature.size() == count;
@@ -136,10 +136,10 @@ SphereWindStep transportSphereSand(SpherePlanet& planet, double years, bool annu
             const double kelvin = hasTemp ? double(planet.temperature[idx]) : planet.surfaceKelvin;
             if (!(kelvin > 0.0 && std::isfinite(kelvin))) continue;
             const float rain = hasRain ? planet.precipitation[idx] : 0.0f;
-            const double dry = kelvin <= 273.15 && rain > 0.0f ? 0.0 : double(aridityOf(rain, float(kelvin - 273.15)));
+            const double dry = kelvin <= 273.15 && rain > 0.0f ? 0.0 : double(hydrology::aridityOf(rain, float(kelvin - 273.15)));
             if (dry <= 0.0) continue;
 
-            const Vec3 wind = prevailingSphereWind(grid.centre[idx], planet.mantle.omega);
+            const geometry::Vec3 wind = prevailingSphereWind(grid.centre[idx], planet.mantle.omega);
             const double speed = length(wind);
             if (speed <= 0.0) continue;
             const double groundPa = groundPressureFromDatum(
@@ -155,7 +155,7 @@ SphereWindStep transportSphereSand(SpherePlanet& planet, double years, bool annu
             const double flux = sandMassFlux(speed, air, grains);
             if (flux <= 0.0) continue;
 
-            const Vec3 heading = wind * (1.0 / speed);
+            const geometry::Vec3 heading = wind * (1.0 / speed);
             auto& request = requests[idx];
             double width = 0.0;
             for (unsigned k = 0; k < grid.degree[idx]; ++k) {
@@ -175,7 +175,7 @@ SphereWindStep transportSphereSand(SpherePlanet& planet, double years, bool annu
             const double dose = flux * width * seconds * dry / massKg;
             // Freeze the reference stock for this interval and exhaust the
             // exposed bare cover exponentially at that transport capacity.
-            request.share = std::clamp((exposed * bare) * -exact::expm1(-dose), 0.0, 1.0);
+            request.share = std::clamp((exposed * bare) * -core::exact::expm1(-dose), 0.0, 1.0);
             for (unsigned k = 0; k < grid.degree[idx]; ++k) request.width[k] /= width;
         }
     };

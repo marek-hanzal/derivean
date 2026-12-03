@@ -2,7 +2,7 @@
 
 #include "material/definition/Silt.hpp"
 
-namespace derivean::sim::definition {
+namespace derivean::material::definition {
 
 // Fine, unconsolidated tephra uses the granular silt mechanics until it is compacted into rock.
 // Bulk density and fine particle size follow Mastin, Van Eaton & Schwaiger (2020), docs/credits/volcanism.md.
@@ -15,4 +15,4 @@ inline constexpr MaterialDefinition VolcanicAsh = [] {
     return material;
 }();
 
-} // namespace derivean::sim::definition
+} // namespace derivean::material::definition

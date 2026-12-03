@@ -2,7 +2,7 @@
 
 #include "material/type/MaterialDefinition.hpp"
 
-namespace derivean::sim::definition {
+namespace derivean::material::definition {
 
 inline constexpr MaterialDefinition Conglomerate{
     .name = "Conglomerate",
@@ -33,4 +33,4 @@ inline constexpr MaterialDefinition Conglomerate{
     .massFriction = 33.0f,
 };
 
-} // namespace derivean::sim::definition
+} // namespace derivean::material::definition

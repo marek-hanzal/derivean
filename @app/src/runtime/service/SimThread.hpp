@@ -27,7 +27,7 @@ struct SimStepResult {
     GlobeUiSnapshot globe;
     std::optional<derivean::Inspection> inspection;
     bool flying{};
-    derivean::sim::Vec3 anchorUp{0.0, 0.0, 1.0};
+    derivean::geometry::Vec3 anchorUp{0.0, 0.0, 1.0};
 };
 
 // Dedicated high-priority simulation thread owning `derivean::Game` exclusively for 1-frame Sim/Render pipelining.

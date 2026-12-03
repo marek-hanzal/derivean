@@ -25,6 +25,7 @@
 #include <cstdlib>
 #include <numeric>
 
+using namespace derivean;
 using namespace derivean::sim;
 
 namespace {
@@ -40,7 +41,7 @@ void checkSection() {
     constexpr double h = 1.5;
     const double area = h * (2.25 + 3.0) * 0.5;
     const double perimeter = std::hypot(h, 2.25) + std::hypot(h, 3.0);
-    const double q = area * std::pow(area / perimeter, 2.0 / 3.0) * std::sqrt(bank.slope) / BedRoughness;
+    const double q = area * std::pow(area / perimeter, 2.0 / 3.0) * std::sqrt(bank.slope) / hydrology::BedRoughness;
     const auto section = solveRiverSection(bank, q);
     require(std::abs(section.depthM - h) < 1e-12 && std::abs(section.speedMps * area - q) < 1e-12,
             "inverted Manning flow uses the actual asymmetric wetted perimeter");
@@ -64,11 +65,11 @@ SpherePlanet valley() {
     planet.magmaShare.resize(n);
     planet.geotherm.resize(n);
     planet.digFloor.resize(n);
-    planet.basement.assign(n, Basement::Oceanic);
+    planet.basement.assign(n, petrology::Basement::Oceanic);
     planet.temperature.assign(n, 292.0f);
     planet.precipitation.assign(n, 2.0f);
     planet.marineCellM3.resize(n);
-    const auto bed = [](Vec3 u) { return 4000.0 * u.x + 3000.0 * std::abs(u.z); };
+    const auto bed = [](geometry::Vec3 u) { return 4000.0 * u.x + 3000.0 * std::abs(u.z); };
     for (size_t i = 0; i < n; ++i) {
         planet.elevation[i] = float(bed(grid.centre[i]));
         planet.basalt[i] = 9000.0 * grid.area[i];
@@ -124,7 +125,7 @@ void checkRiverStorage() {
         require(bank.face > previous, "a bank face is assigned to only one reach");
         previous = bank.face;
         const auto v = sphereDetailFaceAt(detail, bank.face);
-        const double area = PlanetRadius * PlanetRadius * sphericalExcess(
+        const double area = geometry::PlanetRadius * geometry::PlanetRadius * geometry::sphericalExcess(
             detail.centre[v[0]], detail.centre[v[1]], detail.centre[v[2]]);
         geometryM3 += riverBankVolume(area, bank.riseM, bank.depthM);
     }
@@ -134,12 +135,12 @@ void checkRiverStorage() {
 
     const auto& bank = river.banks.front();
     const auto v = sphereDetailFaceAt(detail, bank.face);
-    const Vec3 a = detail.centre[v[(bank.bankCorner + 1) % 3]];
-    const Vec3 b = detail.centre[v[(bank.bankCorner + 2) % 3]];
-    const Vec3 c = detail.centre[v[bank.bankCorner]];
+    const geometry::Vec3 a = detail.centre[v[(bank.bankCorner + 1) % 3]];
+    const geometry::Vec3 b = detail.centre[v[(bank.bankCorner + 2) % 3]];
+    const geometry::Vec3 c = detail.centre[v[bank.bankCorner]];
     const auto point = [&](double t) { return normalized((a + b) * (0.5 * (1.0 - t)) + c * t); };
     const double widthShare = bank.depthM / bank.riseM;
-    const Vec3 channel = point(0.25 * widthShare);
+    const geometry::Vec3 channel = point(0.25 * widthShare);
     const auto wet = sampleSphereTerrain(capped, channel);
     const auto outside = sampleSphereTerrain(capped, point(std::midpoint(widthShare, 1.0)));
     const auto coarse = sampleSphereTerrain(capped, channel, nullptr, bank.runM * widthShare * 2.0);
@@ -151,10 +152,10 @@ void checkRiverStorage() {
 
     // Local water-flow grid reads resolved river depth and velocity directly.
     const TangentAnchor anchor = anchorAt(channel);
-    const WaterFlowGrid flowGrid = buildWaterFlowGrid(capped, Vec3{1, 0, 0}, anchor, 0.0, 0.0,
+    const WaterFlowGrid flowGrid = buildWaterFlowGrid(capped, geometry::Vec3{1, 0, 0}, anchor, 0.0, 0.0,
                                                       capped.seaLevel, 0.0, 0.0, 0.0, 0.0, 0.0);
     const WaterFlowSample flow = sampleWaterFlow(flowGrid, 0.0, 0.0, WaterMedium::Fresh);
-    const Vec3 expectedLocal = ecefVectorToLocal(anchor, wet.riverVelocity);
+    const geometry::Vec3 expectedLocal = ecefVectorToLocal(anchor, wet.riverVelocity);
     require(flow.valid && flow.medium == WaterMedium::Fresh &&
             std::hypot(flow.velX, flow.velZ) > 0.0 &&
             (flow.velX * expectedLocal.x + flow.velZ * expectedLocal.z) > 0.0,
@@ -269,8 +270,8 @@ void checkIncision() {
         require(reach.depthM[0] == 0.0 && reach.depthM[2] == 0.0 && reach.depthM[3] == 0.0,
                 "a basalt debit cannot cut another material");
         for (int side = 0; side < 2; ++side)
-            geometry += reach.depthM[1] * channelCutShare(reach.fraction[size_t(side)]) * PlanetRadius * PlanetRadius *
-                        sphericalExcess(reach.rim[0], reach.rim[1], reach.rim[size_t(2 + side)]);
+            geometry += reach.depthM[1] * channelCutShare(reach.fraction[size_t(side)]) * geometry::PlanetRadius * geometry::PlanetRadius *
+                        geometry::sphericalExcess(reach.rim[0], reach.rim[1], reach.rim[size_t(2 + side)]);
     }
     require(used > 0.0 && std::abs(geometry / used - 1.0) < 1e-10 && planet.basalt == bare.basalt,
             "each cut consumes its share of the accepted exchange without another stock debit");
@@ -278,7 +279,7 @@ void checkIncision() {
     bed->channels = shapes;
     planet.landform = bed;
     const auto& original = shapes->cuts.front();
-    const Vec3 center = normalized(original.rim[0] + original.rim[1]);
+    const geometry::Vec3 center = normalized(original.rim[0] + original.rim[1]);
     const auto reference = sampleSphereTerrain(bare, center);
     const auto dry = sampleSphereTerrain(planet, center);
     require(std::abs(reference.ground - dry.ground - original.depthM[1]) < 1e-5 &&
@@ -296,11 +297,11 @@ void checkIncision() {
     SpherePlanet moving = bare;
     moving.velocity.resize(size_t(moving.grid->cells));
     for (size_t i = 0; i < moving.velocity.size(); ++i)
-        moving.velocity[i] = cross(center, moving.grid->centre[i]) * (PlanetRadius * 1.0e-8);
+        moving.velocity[i] = cross(center, moving.grid->centre[i]) * (geometry::PlanetRadius * 1.0e-8);
     const auto moved = evolveSphereChannels(moving, *bed, &one, {}, nullptr, 1.0e6);
     require(moved && moved->cuts[0].depthM == original.depthM &&
-            length(moved->cuts[0].rim[0] - original.rim[0]) * PlanetRadius > 100.0 &&
-            length(normalized(moved->cuts[0].rim[0] + moved->cuts[0].rim[1]) - center) * PlanetRadius < 1.0,
+            length(moved->cuts[0].rim[0] - original.rim[0]) * geometry::PlanetRadius > 100.0 &&
+            length(normalized(moved->cuts[0].rim[0] + moved->cuts[0].rim[1]) - center) * geometry::PlanetRadius < 1.0,
             "a dry cut spins with its rock even at the plate's rotation pole");
 
     // Coastal still-water margin constrains cut depth so no unbooked seawater appears.
@@ -332,7 +333,7 @@ void checkIncision() {
     const auto current = size_t(std::find_if(planet.riverWater->channels.begin(), planet.riverWater->channels.end(),
         [](const SphereRiverChannel& water) { return water.depthM > 0.0; }) - planet.riverWater->channels.begin());
     const auto& wetReach = shapes->cuts[current];
-    const Vec3 wetAxis = normalized(wetReach.rim[0] + wetReach.rim[1]);
+    const geometry::Vec3 wetAxis = normalized(wetReach.rim[0] + wetReach.rim[1]);
     const auto wet = sampleSphereTerrain(planet, wetAxis);
     require(std::abs(wet.riverLevel - wet.ground - planet.riverWater->channels[current].depthM) < 1e-6,
             "the flooded profile matches its paid axis depth");

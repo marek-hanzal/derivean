@@ -5,7 +5,7 @@
 
 #include <span>
 
-namespace derivean::sim {
+namespace derivean::astronomy {
 
 // The equilibrium tide of the Moon and the Sun at their real positions (degrees 2 and 3 of the
 // tide-generating potential, Cartwright & Tayler 1971). The tide is a force that moves water; it
@@ -15,13 +15,13 @@ namespace derivean::sim {
 // fixed mask, or drives its own flow with the potential. The ocean's dynamic response is later work.
 
 // m²/s² at an observer (Earth frame, m).
-double tidePotential(const Sky& sky, Vec3 observer);
+double tidePotential(const Sky& sky, geometry::Vec3 observer);
 
 // m: the potential over gravity, the planet-wide shape of the equilibrium surface on a rigid planet
 // (the Moon alone raises 0.357 m under it at its mean distance). Against the yielding sea floor, the
 // observed equilibrium tide is (1 + k₂ − h₂) = 0.69 of this (Love numbers of the IERS Conventions,
 // Petit & Luzum 2010). Not a height to add: see above.
-double equilibriumTide(const Sky& sky, Vec3 observer);
+double equilibriumTide(const Sky& sky, geometry::Vec3 observer);
 
 // Area-weighted degree-1/2/3 unit-normal moments of a connected wet ocean mask at radius `radius` (m).
 // Lets any local ocean point evaluate the exact wet-mask mean equilibrium tide in O(1) so volume is conserved.
@@ -47,6 +47,6 @@ double wetTideMean(const Sky& sky, const WetTideMoments& moments);
 // - The mask is one hydraulically connected body of water. Called once for lakes that are cut off
 //   from each other, it closes the planet's sum but moves water between them; call it once per body.
 // - The sizes must match, or it throws std::invalid_argument.
-void wetTide(const Sky& sky, std::span<const Vec3> wet, std::span<const double> areas, std::span<double> heights);
+void wetTide(const Sky& sky, std::span<const geometry::Vec3> wet, std::span<const double> areas, std::span<double> heights);
 
-} // namespace derivean::sim
+} // namespace derivean::astronomy

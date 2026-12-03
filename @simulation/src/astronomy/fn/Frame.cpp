@@ -6,28 +6,28 @@
 #include <cmath>
 #include <numbers>
 
-namespace derivean::sim {
+namespace derivean::astronomy {
 namespace {
 
 constexpr double Degree = std::numbers::pi / 180;
 
-Vec3 aboutX(Vec3 v, double angle) {
-    const double c = exact::cos(angle), s = exact::sin(angle);
+geometry::Vec3 aboutX(geometry::Vec3 v, double angle) {
+    const double c = core::exact::cos(angle), s = core::exact::sin(angle);
     return {v.x, v.y * c - v.z * s, v.y * s + v.z * c};
 }
 
-Vec3 aboutZ(Vec3 v, double angle) {
-    const double c = exact::cos(angle), s = exact::sin(angle);
+geometry::Vec3 aboutZ(geometry::Vec3 v, double angle) {
+    const double c = core::exact::cos(angle), s = core::exact::sin(angle);
     return {v.x * c - v.y * s, v.x * s + v.y * c, v.z};
 }
 
 } // namespace
 
-Vec3 eclipticToInertial(Vec3 ecliptic) { return aboutX(ecliptic, Obliquity * Degree); }
+geometry::Vec3 eclipticToInertial(geometry::Vec3 ecliptic) { return aboutX(ecliptic, Obliquity * Degree); }
 
-Vec3 inertialToEcliptic(Vec3 inertial) { return aboutX(inertial, -Obliquity * Degree); }
+geometry::Vec3 inertialToEcliptic(geometry::Vec3 inertial) { return aboutX(inertial, -Obliquity * Degree); }
 
-Vec3 eclipticToEarth(Vec3 ecliptic, double precession, double rotation) {
+geometry::Vec3 eclipticToEarth(geometry::Vec3 ecliptic, double precession, double rotation) {
     // Longitudes of date exceed J2000 ones by the precession; the Earth frame turns east with the sky
     // fixed, so the sky turns west in it.
     return aboutZ(aboutX(aboutZ(ecliptic, precession), Obliquity * Degree), -rotation);
@@ -43,4 +43,4 @@ double rotationAt(const Instant& instant, const DeepTime& deep) {
     return angle < 0 ? std::fmod(angle + 2 * std::numbers::pi, 2 * std::numbers::pi) : angle;
 }
 
-} // namespace derivean::sim
+} // namespace derivean::astronomy

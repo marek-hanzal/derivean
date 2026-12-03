@@ -2,9 +2,10 @@
 
 #include <vector>
 
+namespace derivean::core { class Workers; }
+
 namespace derivean::sim {
 
-class Workers;
 struct SpherePlanet;
 
 struct LidConductance {
@@ -18,6 +19,6 @@ struct LidConductance {
     double inverseMetres(double boundaryDepthM) const;
 };
 
-LidConductance lidConductance(const SpherePlanet& planet, Workers* workers = nullptr);
+LidConductance lidConductance(const SpherePlanet& planet, core::Workers* workers = nullptr);
 
 } // namespace derivean::sim

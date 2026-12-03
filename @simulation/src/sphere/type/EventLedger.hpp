@@ -21,7 +21,7 @@ struct PlanetaryEvent {
     uint64_t id{};
     PlanetaryEventKind kind{PlanetaryEventKind::LargeImpact};
     double ageYears{};       // Planetary age when the shock occurred (yr)
-    Vec3 unitDir{};          // ECEF unit direction on S²
+    geometry::Vec3 unitDir{};          // ECEF unit direction on S²
     double energyJoules{};   // Total kinetic, thermal, or seismic energy (J)
     double emittedMassKg{};  // Ejecta, volcanic mass, or ruptured mass (kg)
     double magnitude{};      // Kind-specific scale: crater km (Impact), erupted km³ (Volcanic/LIP), Mw (Quake)
@@ -39,7 +39,7 @@ struct EventLedger {
     std::vector<PlanetaryEvent> events;
     uint64_t nextId{1};
 
-    void record(PlanetaryEventKind kind, double ageYears, Vec3 unitDir,
+    void record(PlanetaryEventKind kind, double ageYears, geometry::Vec3 unitDir,
                 double energyJoules, double emittedMassKg, double magnitude) {
         events.push_back(PlanetaryEvent{
             .id = nextId++,
@@ -58,7 +58,7 @@ struct EventLedger {
     // Spatial & temporal continuity clustering for multi-step volcanic provinces / LIPs / super-eruptions:
     // merges actual integrated energy, mass, and erupted volume (magnitude) into an existing event of the
     // same kind within (minCosSeparation, maxTimeGapYears), or records a new event when magnitude >= minNewMagnitude.
-    bool recordOrMerge(PlanetaryEventKind kind, double ageYears, Vec3 unitDir,
+    bool recordOrMerge(PlanetaryEventKind kind, double ageYears, geometry::Vec3 unitDir,
                        double energyJoules, double emittedMassKg, double magnitude,
                        double minCosSeparation, double maxTimeGapYears, double minNewMagnitude) {
         for (auto it = events.rbegin(); it != events.rend(); ++it) {
@@ -68,7 +68,7 @@ struct EventLedger {
             if (dot(it->unitDir, unitDir) >= minCosSeparation) {
                 const double totalMass = it->emittedMassKg + emittedMassKg;
                 if (totalMass > 0.0) {
-                    const Vec3 blended = it->unitDir * it->emittedMassKg + unitDir * emittedMassKg;
+                    const geometry::Vec3 blended = it->unitDir * it->emittedMassKg + unitDir * emittedMassKg;
                     const double len = length(blended);
                     if (len > 0.0) it->unitDir = blended * (1.0 / len);
                 }

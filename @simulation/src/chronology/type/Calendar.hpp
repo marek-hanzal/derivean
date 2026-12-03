@@ -1,6 +1,6 @@
 #pragma once
 
-namespace derivean::sim {
+namespace derivean::chronology {
 
 // A session's clock. `era` is the geological date at which the session started (years since the
 // hot initial body) and `seconds` is the calendar time that has passed since then. Second zero is
@@ -21,4 +21,4 @@ double yearFraction(const Calendar& calendar);   // [0, 1)
 double dayOfYear(const Calendar& calendar);      // [0, 365), with the fraction of the running day
 double hourOfDay(const Calendar& calendar);      // [0, 24)
 
-} // namespace derivean::sim
+} // namespace derivean::chronology

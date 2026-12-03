@@ -88,7 +88,7 @@ void launchSandGrain(SandState& sand, Position position, Position velocity, Mate
     const uint8_t s = std::clamp<uint8_t>(sixteenths, 1, CoverSteps);
     const uint8_t sec = (secondary != Material::Air && secondary != material)
         ? uint8_t(std::min<int>(secondarySteps, int(s) - 1)) : 0;
-    const uint8_t moist = (thermal > 0 || sim::voxelIsMolten(material)) ? 0 : moisture;
+    const uint8_t moist = (thermal > 0 || material::voxelIsMolten(material)) ? 0 : moisture;
     sand.grains.push_back({position, velocity, material, s, moist, sec > 0 ? secondary : Material::Air, sec, thermal});
 }
 
@@ -204,7 +204,7 @@ void projectSand(ParticleProjection& output, const SandState& sand, Bounds visib
         ParticleKind kind = ParticleKind::Sand;
         if (grain.material == Material::Snow) kind = ParticleKind::Snow;
         else if (grain.material == Material::VolcanicAsh) kind = ParticleKind::Ash;
-        else if (sim::voxelIsMolten(grain.material)) kind = ParticleKind::Lava;
+        else if (material::voxelIsMolten(grain.material)) kind = ParticleKind::Lava;
         else if (grain.material == Material::Soil || grain.material == Material::Clay
                  || grain.material == Material::Silt || grain.material == Material::Moss) kind = ParticleKind::Soil;
         appendParticle(output, float(grain.position[0] - origin[0]), float(grain.position[1] - origin[1]),

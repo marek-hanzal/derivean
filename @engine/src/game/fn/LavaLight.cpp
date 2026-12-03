@@ -24,12 +24,12 @@ void projectPrimordialLight(Game& game, Frame& frame) {
         int32_t hint = -1;
         const auto& anchor = game.anchor;
         const auto sample = [&](double x, double z, float radius) {
-            const auto u = sim::normalized(anchor.up * anchor.radius + anchor.east * x + anchor.south * z);
+            const auto u = geometry::normalized(anchor.up * anchor.radius + anchor.east * x + anchor.south * z);
             const auto col = sim::sampleSphereTerrain(planet, u, &hint);
-            if (!sim::voxelIsMolten(col.surface)) return;
+            if (!material::voxelIsMolten(col.surface)) return;
             // At full melt the absolute temperature can exceed the upper phase boundary.
             const float kelvin = col.primordialMeltFraction < 1.0
-                ? float(std::lerp(double(sim::definition::Basalt.solidus), double(sim::definition::Komatiite.liquidus),
+                ? float(std::lerp(double(material::definition::Basalt.solidus), double(material::definition::Komatiite.liquidus),
                                   col.primordialMeltFraction))
                 : light.localKelvin;
             light.samples[light.count++] = {{x, col.ground + 0.16, z}, radius, kelvin};

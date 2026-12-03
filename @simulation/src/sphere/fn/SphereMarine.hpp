@@ -7,11 +7,11 @@
 #include <algorithm>
 #include <cstddef>
 
+namespace derivean::core { class Workers; }
+
 namespace derivean::sim {
 
 inline constexpr double SphereOceanMaskCutoff = 0.30;
-
-class Workers;
 
 // A physical source has already paid this volume into surfaceWater. Record
 // its position in the liquid inventory before the next hydraulic equilibrium.
@@ -29,7 +29,7 @@ inline void placeSphereSurfaceWater(SpherePlanet& planet, size_t cell, double vo
 // Remap the stored liquid after bed or inventory changes, then publish its
 // exact wet cells and, optionally, the reference basin's tide integrals.
 void settleSphereStandingWater(SpherePlanet& planet, bool calculateTides, bool publishGeometry = true,
-                               Workers* workers = nullptr);
+                               core::Workers* workers = nullptr);
 // Fast O(N) exact drawdown when marine water was only subtracted from already-wet ocean
 // cells without uncovering any sill or draining detached marine pools. Returns false if
 // full basin settling is required.
@@ -71,7 +71,7 @@ inline double sphereSurfaceWaterDepth(const SpherePlanet& planet, size_t cell) {
 // Lithology receives the pressure from the atmosphere and the water
 // actually stored above the column. Published sea geometry may be stale.
 inline double sphereSurfaceOverburden(const SpherePlanet& planet, size_t cell) {
-    return planet.state.surfacePressurePa + Gravity * LiquidEquivalentDensity * sphereSurfaceWaterDepth(planet, cell);
+    return planet.state.surfacePressurePa + physics::Gravity * physics::LiquidEquivalentDensity * sphereSurfaceWaterDepth(planet, cell);
 }
 
 // Keep only contributors from the sampled water body. Two nearby flooded

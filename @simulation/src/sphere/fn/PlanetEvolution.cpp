@@ -26,7 +26,7 @@ namespace derivean::sim {
 namespace {
 
 constexpr double ModernOceanVolumeM3 = 1.335e18; // Eakins & Sharman (2010) / ETOPO1 (cf. 1.332e18 in Charette & Smith 2010)
-constexpr double TargetOceanSaltKg = MatureSalinity * ModernOceanVolumeM3; // ~4.67e19 kg dissolved ocean salts
+constexpr double TargetOceanSaltKg = ocean::MatureSalinity * ModernOceanVolumeM3; // ~4.67e19 kg dissolved ocean salts
 constexpr double HaliteSaturationKgM3 = 350.0;   // NaCl brine saturation ceiling (~350 kg/m³)
 constexpr double ReferenceFelsicM3 = 7.0e18;     // ~35 km x 40% continental crust
 constexpr double ReferenceLandFraction = 0.292;  // Eakins & Sharman (2010) / ETOPO1 modern Earth subaerial land fraction
@@ -81,9 +81,9 @@ double updateContinentalIceSheets(SpherePlanet& planet, double dtMyr, bool local
     // Paterson (1994) / Cuffey & Paterson (2010, §8.10.2, Eq. 8.80) perfectly plastic basal-yield
     // glacier profile: H_max = sqrt(2 * tau_0 * L / (rho_ice * g)) with circular-cap area-mean
     // thickness H_mean = (8 / 15) * H_max and half-width L = min(pi/2 * R_p, sqrt(A / pi)).
-    constexpr double PlasticCoeff = (2.0 * IceBasalYieldStressPa) / (IceDensityKgM3 * Gravity);
-    constexpr double MaxHalfWidthM = 0.5 * std::numbers::pi * PlanetRadius;
-    constexpr double IceToWater = IceDensityKgM3 / LiquidEquivalentDensity;
+    constexpr double PlasticCoeff = (2.0 * IceBasalYieldStressPa) / (IceDensityKgM3 * physics::Gravity);
+    constexpr double MaxHalfWidthM = 0.5 * std::numbers::pi * geometry::PlanetRadius;
+    constexpr double IceToWater = IceDensityKgM3 / physics::LiquidEquivalentDensity;
     const auto capProfile = [&](double areaM2) -> std::pair<double, double> {
         if (!(areaM2 > 0.0)) return {0.0, 0.0};
         const double halfWidthM = std::min(MaxHalfWidthM, std::sqrt(areaM2 / std::numbers::pi));
@@ -100,7 +100,7 @@ double updateContinentalIceSheets(SpherePlanet& planet, double dtMyr, bool local
     double hScaleM = std::max(hMaxN, hMaxS);
     if (planet.ledger.iceSheetWater > 0.0) {
         const double existIceM3 = planet.ledger.iceSheetWater / IceToWater;
-        const double lExistM = exact::pow(
+        const double lExistM = core::exact::pow(
             (15.0 * existIceM3) / (8.0 * std::numbers::pi * std::sqrt(PlasticCoeff)), 0.4);
         hScaleM = std::max(hScaleM, std::sqrt(PlasticCoeff * std::min(MaxHalfWidthM, lExistM)));
     }
@@ -116,12 +116,12 @@ double updateContinentalIceSheets(SpherePlanet& planet, double dtMyr, bool local
     double massBalanceMYr = precipMYr;
     if (maxIceM3 < planet.ledger.iceSheetWater && surfK > WaterTripleKelvin) {
         constexpr double RadSlopeWm2K = 4.0 * StefanBoltzmann * WaterTripleKelvin * WaterTripleKelvin * WaterTripleKelvin;
-        const double meltMYr = (RadSlopeWm2K * (surfK - WaterTripleKelvin) * JulianYear)
+        const double meltMYr = (RadSlopeWm2K * (surfK - WaterTripleKelvin) * astronomy::JulianYear)
             / (IceDensityKgM3 * IceFusionJkg);
         massBalanceMYr = std::max(precipMYr, meltMYr);
     }
     const double tauMyr = (hScaleM / massBalanceMYr) / 1.0e6;
-    const double relax = tauMyr > 0.0 ? -exact::expm1(-dtMyr / tauMyr) : 1.0;
+    const double relax = tauMyr > 0.0 ? -core::exact::expm1(-dtMyr / tauMyr) : 1.0;
     const double desiredDelta = (maxIceM3 - planet.ledger.iceSheetWater) * relax;
     const double marineAvail = std::max(0.0, planet.surfaceWater - planet.freshwaterVolume);
     const double delta = desiredDelta > 0.0
@@ -181,7 +181,7 @@ double updateContinentalIceSheets(SpherePlanet& planet, double dtMyr, bool local
 } // namespace
 
 void seedInitialPlanetaryState(SpherePlanet& planet) {
-    const uint64_t s = stream(planet.seed, 0x45564f4cULL); // "EVOL"
+    const uint64_t s = core::stream(planet.seed, 0x45564f4cULL); // "EVOL"
     planet.salinity = 0.0;
     planet.ledger.oceanSaltKg = 0.0;
     planet.ledger.iceSheetWater = 0.0;
@@ -190,9 +190,9 @@ void seedInitialPlanetaryState(SpherePlanet& planet) {
     // Earth with a ~96–99% molten silicate mantle down to the core-mantle boundary
     // (Lebrun et al. 2013; CHILI Protocol v1.0, Lichtenberg et al. 2026).
     PlanetaryState& st = planet.state;
-    st.co2Bar = ranged(hash(s, 2), 10.0, 22.0); // initial atmospheric CO₂ before shallow magma-ocean outgassing (~35–47 bar post-solidification; Sleep & Zahnle 2001)
-    st.mantlePotentialKelvin = ranged(hash(s, 1), 3900.0, 4100.0);
-    st.coreKelvin = ranged(hash(s, 3), 5150.0, 5350.0); // post-Theia superheated liquid Fe-Ni core at CMB (Nimmo 2015)
+    st.co2Bar = core::ranged(core::hash(s, 2), 10.0, 22.0); // initial atmospheric CO₂ before shallow magma-ocean outgassing (~35–47 bar post-solidification; Sleep & Zahnle 2001)
+    st.mantlePotentialKelvin = core::ranged(core::hash(s, 1), 3900.0, 4100.0);
+    st.coreKelvin = core::ranged(core::hash(s, 3), 5150.0, 5350.0); // post-Theia superheated liquid Fe-Ni core at CMB (Nimmo 2015)
     st.innerCoreRadiusM = innerCoreRadiusForKelvin(st.coreKelvin);
     st.magneticFieldMicroT = 0.0;
     st.cmbHeatFlux = 0.0;
@@ -208,7 +208,7 @@ void seedInitialPlanetaryState(SpherePlanet& planet) {
     initializePlanetHeat(planet);
 }
 
-LidHeat stepPlanetaryState(SpherePlanet& planet, double dtYears, Workers* workers) {
+LidHeat stepPlanetaryState(SpherePlanet& planet, double dtYears, core::Workers* workers) {
     if (dtYears <= 0.0) return {};
     const auto conductance = lidConductance(planet, workers);
     LidHeat heat;
@@ -235,15 +235,15 @@ LidHeat stepPlanetaryState(SpherePlanet& planet, double dtYears, Workers* worker
     PlanetHeatContext heatCtx = planetHeatContext(planet);
     bool prevClosed = planet.state.magmaOceanClosed;
     bool prevWet = planet.surfaceWater > 0.0;
-    constexpr double MaxSubstepYears = 1.0 * Myr;
+    constexpr double MaxSubstepYears = 1.0 * chronology::Myr;
     double curTime = planet.time;
     double remaining = dtYears;
 
     while (remaining > 0.0) {
         const double dtYr = std::min(MaxSubstepYears, remaining);
         remaining -= dtYr;
-        const double dtMyr = dtYr / Myr;
-        const double dtSec = dtYr * JulianYear;
+        const double dtMyr = dtYr / chronology::Myr;
+        const double dtSec = dtYr * astronomy::JulianYear;
         const double midTime = curTime + 0.5 * dtYr;
         if (planet.state.magmaOceanClosed != prevClosed || (planet.surfaceWater > 0.0) != prevWet) {
             heatCtx = planetHeatContext(planet);
@@ -303,13 +303,13 @@ LidHeat stepPlanetaryState(SpherePlanet& planet, double dtYears, Workers* worker
             }
             // Held & Soden (2006) radiative-convective hydrological runoff scaling (~2.3%/K = (e_s/e_s0)^(1/3)).
             static const double refSatPa = saturatedWaterPressurePa(288.0);
-            const double runoffScale = exact::cbrt(
+            const double runoffScale = core::exact::cbrt(
                 std::max(0.0, saturatedWaterPressurePa(std::clamp(planet.surfaceKelvin, 180.0, 373.15)) / refSatPa));
-            const double seafloorRatePerMyr = (1.0 - landFrac) / (SalinityTime / Myr);
+            const double seafloorRatePerMyr = (1.0 - landFrac) / (ocean::SalinityTime / chronology::Myr);
             const double shelfRatePerMyr = (landFrac / ReferenceLandFraction) * runoffScale / MarineSaltResidenceMyr;
             const double saltDeficit = std::max(0.0, TargetOceanSaltKg - planet.ledger.oceanSaltKg);
             planet.ledger.oceanSaltKg += saltDeficit
-                * -exact::expm1(-(seafloorRatePerMyr + shelfRatePerMyr) * condFrac * dtMyr);
+                * -core::exact::expm1(-(seafloorRatePerMyr + shelfRatePerMyr) * condFrac * dtMyr);
         }
         planet.salinity = marineM3 > 0.0
             ? std::min(HaliteSaturationKgM3, planet.ledger.oceanSaltKg / marineM3)

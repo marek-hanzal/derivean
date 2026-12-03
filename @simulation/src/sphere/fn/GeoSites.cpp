@@ -13,7 +13,7 @@ namespace derivean::sim {
 namespace {
 
 constexpr double MinSiteCosSep = 0.9948; // ~5.8 degrees between distinct source sites
-constexpr double YearSeconds = JulianYear;
+constexpr double YearSeconds = astronomy::JulianYear;
 
 struct CandidateSite {
     int32_t cell{};
@@ -34,16 +34,16 @@ void pickSpacedSites(const IcoGrid& grid, std::vector<CandidateSite>& cands, Geo
     });
     double maxScore = 1e-18;
     for (const auto& c : cands) maxScore = std::max(maxScore, c.score);
-    std::vector<Vec3> picked;
+    std::vector<geometry::Vec3> picked;
     picked.reserve(maxCount);
     const size_t first = out.size();
     for (const GeoSite& site : out)
         if (site.kind == kind) picked.push_back(site.unitDir);
     for (const auto& c : cands) {
         if (out.size() - first >= maxCount) break;
-        const Vec3 u = grid.centre[size_t(c.cell)];
+        const geometry::Vec3 u = grid.centre[size_t(c.cell)];
         bool tooClose = false;
-        for (const Vec3& p : picked) {
+        for (const geometry::Vec3& p : picked) {
             if (dot(u, p) > MinSiteCosSep) {
                 tooClose = true;
                 break;
@@ -114,8 +114,8 @@ std::vector<GeoSite> extractGeoSites(const SpherePlanet& planet) {
                                 mantleAnomaly, true, solvedF, activeFelsicMelt)
             : maficSilica;
         const double silica = std::lerp(maficSilica, arcSilica, arcShare);
-        const Material rock = volcanicRock(silica);
-        const bool silicic = rock == Material::Andesite || rock == Material::Dacite || rock == Material::Rhyolite;
+        const material::Material rock = volcanicRock(silica);
+        const bool silicic = rock == material::Material::Andesite || rock == material::Material::Dacite || rock == material::Material::Rhyolite;
         const bool arcProvince = arcShare > 0.0 && felsic > 7000.0 && div < 1.0e-8;
         const bool inundated = planet.elevation.size() == n
             ? sphereExposedSurfaceAt(planet, i) > planet.elevation[i] : wet;

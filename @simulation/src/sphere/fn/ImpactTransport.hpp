@@ -31,7 +31,7 @@ void injectImpactEjectaDustForWindow(SpectralAir& air, const SpherePlanet& plane
 // Evaluates local optical flash, Collins et al. (2005) fireball thermal pulse & cooling heat anomaly,
 // downwind advected local dust plume (using ECEF wind vector `localWindEcef` projected onto S^2 tangent),
 // and delayed acoustic shockwave at the given direction and altitude.
-ImpactLocalEffect impactEffectAt(const std::vector<ImpactEvent>& events, Vec3 observerUnitDir,
-                                 double calendarSeconds, Vec3 localWindEcef = {}, double observerAltitudeM = 0.0);
+ImpactLocalEffect impactEffectAt(const std::vector<ImpactEvent>& events, geometry::Vec3 observerUnitDir,
+                                 double calendarSeconds, geometry::Vec3 localWindEcef = {}, double observerAltitudeM = 0.0);
 
 } // namespace derivean::sim

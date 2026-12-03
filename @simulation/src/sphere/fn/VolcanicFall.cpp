@@ -14,7 +14,7 @@ namespace {
 constexpr double Pi = std::numbers::pi;
 constexpr double Circle = 2.0 * Pi;
 constexpr double FinestSpacing = 128.0;
-constexpr double RadiusSq = PlanetRadius * PlanetRadius;
+constexpr double RadiusSq = geometry::PlanetRadius * geometry::PlanetRadius;
 constexpr int PageWidth = int(VolcanicFallPageWidth);
 
 struct Ring {
@@ -29,15 +29,15 @@ double positiveLon(double radians) {
 Ring ring(int row, double latitudeStep) {
     const double latitude = (double(row) + 0.5) * latitudeStep - 0.5 * Pi;
     double sinLat, cosLat;
-    exact::sincos(latitude, sinLat, cosLat);
+    core::exact::sincos(latitude, sinLat, cosLat);
     const int columns = std::max(1, int(std::ceil(Circle * cosLat / latitudeStep)));
     const double longitudeStep = Circle / columns;
-    const double area = RadiusSq * longitudeStep * cosLat * (2.0 * exact::sin(0.5 * latitudeStep));
+    const double area = RadiusSq * longitudeStep * cosLat * (2.0 * core::exact::sin(0.5 * latitudeStep));
     return {columns, longitudeStep, cosLat, sinLat, area};
 }
 
 int rowsOn(size_t level) {
-    return int(std::ceil(Pi * PlanetRadius / (FinestSpacing * double(size_t{1} << level))));
+    return int(std::ceil(Pi * geometry::PlanetRadius / (FinestSpacing * double(size_t{1} << level))));
 }
 
 uint64_t pageKey(int row, int col) {
@@ -67,18 +67,18 @@ void add(VolcanicFallLevel& field, int row, int col, double load) {
 
 } // namespace
 
-void recordVolcanicFall(VolcanicAir& volcanic, Vec3 dir, double sigma, double mass) {
+void recordVolcanicFall(VolcanicAir& volcanic, geometry::Vec3 dir, double sigma, double mass) {
     if (!(mass > 0.0) || !(sigma >= FinestSpacing)) return;
     size_t level = 0;
     while (level + 1 < VolcanicFallLevels && FinestSpacing * double(size_t{2} << level) <= 0.75 * sigma) ++level;
     const int rows = rowsOn(level);
     const double latitudeStep = Pi / rows;
     const double chord = AshKernelExtent * sigma;
-    const double cap = 2.0 * exact::asin(std::min(1.0, chord / (2.0 * PlanetRadius)));
+    const double cap = 2.0 * core::exact::asin(std::min(1.0, chord / (2.0 * geometry::PlanetRadius)));
     const double cosCap = 1.0 - chord * chord / (2.0 * RadiusSq);
-    const double lat = exact::asin(std::clamp(dir.z, -1.0, 1.0));
+    const double lat = core::exact::asin(std::clamp(dir.z, -1.0, 1.0));
     const double cosLat = std::sqrt(std::max(0.0, 1.0 - dir.z * dir.z));
-    const double lon = positiveLon(exact::atan2(dir.y, dir.x));
+    const double lon = positiveLon(core::exact::atan2(dir.y, dir.x));
     const int south = std::max(0, int(std::ceil((lat - cap + Pi * 0.5) / latitudeStep - 0.5)));
     const int north = std::min(rows - 1, int(std::floor((lat + cap + Pi * 0.5) / latitudeStep - 0.5)));
 
@@ -93,14 +93,14 @@ void recordVolcanicFall(VolcanicAir& volcanic, Vec3 dir, double sigma, double ma
         const double horizontal = r.cosLatitude * cosLat;
         const double vertical = r.sinLatitude * dir.z;
         const double lonSpan = horizontal > 1e-14
-            ? exact::acos(std::clamp((cosCap - vertical) / horizontal, -1.0, 1.0)) : Pi;
+            ? core::exact::acos(std::clamp((cosCap - vertical) / horizontal, -1.0, 1.0)) : Pi;
         const int left = int(std::ceil((lon - lonSpan) / r.longitudeStep - 0.5));
         const int right = std::min(left + r.columns - 1, int(std::floor((lon + lonSpan) / r.longitudeStep - 0.5)));
         for (int x = left; x <= right; ++x) {
             const double lonDifference = (double(x) + 0.5) * r.longitudeStep - lon;
-            const double cosDistance = horizontal * exact::cos(lonDifference) + vertical;
+            const double cosDistance = horizontal * core::exact::cos(lonDifference) + vertical;
             if (cosDistance < cosCap) continue;
-            const double weight = exact::exp(-std::max(0.0, 1.0 - cosDistance) * RadiusSq / (sigma * sigma));
+            const double weight = core::exact::exp(-std::max(0.0, 1.0 - cosDistance) * RadiusSq / (sigma * sigma));
             areaSum += weight * r.area;
             cells.push_back({y, (x + r.columns) % r.columns, weight});
         }
@@ -114,10 +114,10 @@ void recordVolcanicFall(VolcanicAir& volcanic, Vec3 dir, double sigma, double ma
     volcanic.fallenKg += mass;
 }
 
-double volcanicAshFallAt(const SpectralAir& air, Vec3 dir) {
+double volcanicAshFallAt(const SpectralAir& air, geometry::Vec3 dir) {
     if (!(air.volcanic.fallenKg > 0.0)) return 0.0;
-    const double lat = exact::asin(std::clamp(dir.z, -1.0, 1.0));
-    const double lon = positiveLon(exact::atan2(dir.y, dir.x));
+    const double lat = core::exact::asin(std::clamp(dir.z, -1.0, 1.0));
+    const double lon = positiveLon(core::exact::atan2(dir.y, dir.x));
     double load = 0.0;
     for (size_t level = 0; level < VolcanicFallLevels; ++level) {
         const auto& field = air.volcanic.fall[level];
@@ -131,7 +131,7 @@ double volcanicAshFallAt(const SpectralAir& air, Vec3 dir) {
         if (lat < -0.5 * Pi + 0.5 * step || lat > 0.5 * Pi - 0.5 * step) {
             double pole = 0.0;
             for (int i = 0; i < lower.columns; ++i) pole += at(*field, south, i);
-            const double weight = std::clamp(exact::cos(lat) / lower.cosLatitude, 0.0, 1.0);
+            const double weight = std::clamp(core::exact::cos(lat) / lower.cosLatitude, 0.0, 1.0);
             load += std::lerp(pole / lower.columns, a, weight);
             continue;
         }

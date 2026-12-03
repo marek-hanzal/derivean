@@ -339,7 +339,7 @@ LidMultigridHierarchy buildLidMultigridHierarchy(const IcoGrid& fineGrid, std::s
 void setupLidMultigrid(const LidMultigridHierarchy& mg,
                        std::span<const LidRow> fineRows,
                        std::span<const Block2x2> fineEdges,
-                       LidMultigridWorkspace& ws, Workers* workers) {
+                       LidMultigridWorkspace& ws, core::Workers* workers) {
     ws.ensure(mg);
     const int L = mg.topLevel();
     for (int l = L - 1; l >= 0; --l) {
@@ -352,8 +352,8 @@ void setupLidMultigrid(const LidMultigridHierarchy& mg,
             return fromFine ? colToBlock(fineRows[size_t(idx)].diag) : fDiag[size_t(idx)];
         };
         auto& cData = ws.levels[size_t(l)];
-        Workers* cellWorkers = cGrid.cells >= MgSetupParallelCells ? workers : nullptr;
-        Workers* edgeWorkers = int(cGrid.edges.size()) >= MgSetupParallelEdges ? workers : nullptr;
+        core::Workers* cellWorkers = cGrid.cells >= MgSetupParallelCells ? workers : nullptr;
+        core::Workers* edgeWorkers = int(cGrid.edges.size()) >= MgSetupParallelEdges ? workers : nullptr;
 
         forLidBlocks(cGrid.cells, cellWorkers, [&](int, int first, int last) {
             for (int u = first; u < last; ++u) {
@@ -409,7 +409,7 @@ void setupLidMultigrid(const LidMultigridHierarchy& mg,
 void setupLidMultigrid(const LidMultigridHierarchy& mg,
                        std::span<const Block2x2> fineDiag,
                        std::span<const Block2x2> fineEdges,
-                       LidMultigridWorkspace& ws, Workers* workers) {
+                       LidMultigridWorkspace& ws, core::Workers* workers) {
     std::vector<LidRow> rows(fineDiag.size());
     for (size_t i = 0; i < fineDiag.size(); ++i) rows[i].diag = ColBlock2x2::fromNormal(fineDiag[i]);
     setupLidMultigrid(mg, rows, fineEdges, ws, workers);
@@ -421,7 +421,7 @@ void applyLidMultigridVcycleTeam(const LidMultigridHierarchy& mg,
                                  LidMultigridWorkspace& ws,
                                  std::span<const TangentVector> rhs,
                                  std::span<TangentVector> out,
-                                 int tid, int teamSize, Workers::TeamBarrier& barrier,
+                                 int tid, int teamSize, core::Workers::TeamBarrier& barrier,
                                  double& outDot,
                                  bool finePreStep1Ready) {
     const int L = mg.topLevel();
@@ -642,18 +642,18 @@ double applyLidMultigridVcycle(const LidMultigridHierarchy& mg,
                                LidMultigridWorkspace& ws,
                                std::span<const TangentVector> rhs,
                                std::span<TangentVector> out,
-                               Workers* workers,
+                               core::Workers* workers,
                                bool finePreStep1Ready) {
     double rz = 0.0;
     const int n = mg.gridAt(mg.topLevel()).cells;
     if (workers && n >= MgTeamParallelCells) {
         const int maxP = std::min(8, int(workers->threads()) + 1);
-        workers->runTeam(maxP, [&](int tid, int teamSize, Workers::TeamBarrier& barrier) {
+        workers->runTeam(maxP, [&](int tid, int teamSize, core::Workers::TeamBarrier& barrier) {
             applyLidMultigridVcycleTeam(mg, fineRows4, fineInvDiag, ws, rhs, out,
                                         tid, teamSize, barrier, rz, finePreStep1Ready);
         });
     } else {
-        Workers::TeamBarrier local;
+        core::Workers::TeamBarrier local;
         applyLidMultigridVcycleTeam(mg, fineRows4, fineInvDiag, ws, rhs, out,
                                     0, 1, local, rz, finePreStep1Ready);
     }

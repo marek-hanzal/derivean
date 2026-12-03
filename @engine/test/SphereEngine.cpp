@@ -47,9 +47,9 @@ void testSphereBootAndStreaming() {
 #elif !defined(__SANITIZE_ADDRESS__) && !defined(__SANITIZE_THREAD__)
     expect(bootMs < 5000.0, "Sphere-first Game must boot in < 5 s");
 #endif
-    expect(std::abs(sim::length(game.anchor.up) - 1.0) < 1e-12, "Tangent anchor up must be unit");
-    expect(std::abs(sim::dot(game.anchor.east, game.anchor.up)) < 1e-12, "Tangent anchor east ⊥ up");
-    expect(std::abs(sim::dot(game.anchor.south, game.anchor.up)) < 1e-12, "Tangent anchor south ⊥ up");
+    expect(std::abs(geometry::length(game.anchor.up) - 1.0) < 1e-12, "Tangent anchor up must be unit");
+    expect(std::abs(geometry::dot(game.anchor.east, game.anchor.up)) < 1e-12, "Tangent anchor east ⊥ up");
+    expect(std::abs(geometry::dot(game.anchor.south, game.anchor.up)) < 1e-12, "Tangent anchor south ⊥ up");
 
     Frame frame{};
     for (int step = 0; step < 60; ++step) {
@@ -61,7 +61,7 @@ void testSphereBootAndStreaming() {
     expect(frame.ground.has_value(), "Frame must report simulated spherical ground height");
     expect(std::abs(std::hypot(frame.sun[0], frame.sun[1], frame.sun[2]) - 1.0) < 1e-6, "S2 Sun vector must be unit");
     expect(std::abs(std::hypot(frame.moon[0], frame.moon[1], frame.moon[2]) - 1.0) < 1e-6, "S2 Moon vector must be unit");
-    expect(frame.sphere.radius == sim::PlanetRadius, "Frame must report Earth radius");
+    expect(frame.sphere.radius == geometry::PlanetRadius, "Frame must report Earth radius");
     expect(frame.sphere.digFloor >= 2500.0, "Frame must report physical brittle-ductile dig floor");
     expect(frame.weather.pressure > 30000.0 && frame.weather.pressure < 120000.0, "Spectral pressure must be Earth-like");
 
@@ -76,7 +76,7 @@ void testSphereBootAndStreaming() {
         sim::ImpactEvent ironStrike{};
         ironStrike.id = 0x120A0001ULL;
         ironStrike.unitDir = game.anchor.up;
-        ironStrike.entryDir = sim::normalized(game.anchor.up * 0.21 - game.anchor.east * 0.978); // shallow ~12 deg
+        ironStrike.entryDir = geometry::normalized(game.anchor.up * 0.21 - game.anchor.east * 0.978); // shallow ~12 deg
         ironStrike.startSeconds = game.nature.sphere.instant.seconds;
         ironStrike.durationSec = 1800.0;
         ironStrike.kind = sim::ImpactorKind::Iron;
@@ -149,7 +149,7 @@ void testSphereBootAndStreaming() {
     }
 
     // Verify floating-origin ENU recentering when teleporting > 98.3 km across the sphere!
-    const sim::Vec3 upBefore = game.anchor.up;
+    const geometry::Vec3 upBefore = game.anchor.up;
     const uint64_t epochBefore = game.anchorEpoch;
     Command jump = idleCommand();
     jump.teleport = Position{105000.0, frame.eye[1] + 200.0, 10000.0};
@@ -157,27 +157,27 @@ void testSphereBootAndStreaming() {
     expect(recentered.sphere.recentered, "Moving > 98304 m must recenter floating-origin ENU anchor");
     expect(game.anchorEpoch == epochBefore + 1, "Recentering must increment anchor epoch");
     expect(std::hypot(recentered.eye[0], recentered.eye[2]) < 1.0, "Eye must snap back near local (0, *, 0) after recenter");
-    expect(sim::dot(upBefore, game.anchor.up) < 0.9999999, "Anchor radial normal must tilt along sphere curvature");
+    expect(geometry::dot(upBefore, game.anchor.up) < 0.9999999, "Anchor radial normal must tilt along sphere curvature");
 
     // Verify global spherical teleport to the antipode and near the north pole re-anchors cleanly on the surface.
-    const sim::Vec3 antipode{-game.anchor.up.x, -game.anchor.up.y, -game.anchor.up.z};
+    const geometry::Vec3 antipode{-game.anchor.up.x, -game.anchor.up.y, -game.anchor.up.z};
     Command globeJump = idleCommand();
     globeJump.teleportSphere = antipode;
     const Frame antipodeFrame = advance(game, globeJump);
     expect(antipodeFrame.sphere.recentered, "Global sphere teleport must mark recentered");
-    expect(sim::dot(antipode, game.anchor.up) > 0.999999, "Global sphere teleport must re-anchor ENU to exact target direction");
+    expect(geometry::dot(antipode, game.anchor.up) > 0.999999, "Global sphere teleport must re-anchor ENU to exact target direction");
     expect(std::hypot(antipodeFrame.eye[0], antipodeFrame.eye[2]) < 1.0, "Global sphere teleport must place player at local (0, *, 0)");
     expect(antipodeFrame.ground.has_value(), "Global sphere teleport must report surface ground height");
 
     // Verify epoch/age Instant alignment & seasonal pole illumination: Day ~175 must be Northern Summer Solstice
     // (North Pole +Z in 24h polar day, South Pole -Z in polar night) regardless of planet age (e.g., 4.6 or 5.0 Gyr)!
-    expect(game.nature.sphere.instant.epoch == sim::J2000, "Instant epoch must stay anchored at J2000 (not planet age)");
+    expect(game.nature.sphere.instant.epoch == astronomy::J2000, "Instant epoch must stay anchored at J2000 (not planet age)");
     expect(game.nature.sphere.instant.age == opts.age, "Instant age must match planet age for deep-time physics");
-    expect(frame.calendarEpoch == sim::J2000, "Frame calendarEpoch must report J2000");
+    expect(frame.calendarEpoch == astronomy::J2000, "Frame calendarEpoch must report J2000");
     expect(frame.utcHour >= 0.0 && frame.utcHour < 24.0, "Frame utcHour must be valid mean solar UTC [0, 24)");
     expect(std::abs(frame.equationOfTime) < 1200.0, "Frame equationOfTime must be within ±20 min");
-    expect(std::abs(frame.solarDay - sim::JulianDay) < 1.0, "Present-age solarDay must be ~86400 s");
-    const sim::Vec3 summerSun = sim::normalized(game.nature.sphere.sky.sun);
+    expect(std::abs(frame.solarDay - astronomy::JulianDay) < 1.0, "Present-age solarDay must be ~86400 s");
+    const geometry::Vec3 summerSun = geometry::normalized(game.nature.sphere.sky.sun);
     expect(summerSun.z > 0.35, "Mid-year (~Day 175) Sun must sit over Northern Hemisphere (+23° N, North Pole polar day)");
 
     // Verify time jump steps S2 Sun/Moon and spectral atmosphere without lag, and +182.6 days flips to Northern Winter.
@@ -189,15 +189,15 @@ void testSphereBootAndStreaming() {
     expect(sunMove > 0.3, "6-hour time jump must move S2 Sun across the sky");
 
     const auto& planet = game.nature.sphere.planet;
-    sim::Vec3 offshore{};
-    for (const sim::Vec3 u : planet.grid->centre) {
+    geometry::Vec3 offshore{};
+    for (const geometry::Vec3 u : planet.grid->centre) {
         const auto candidate = sim::sampleSphereTerrain(planet, u);
         if (candidate.oceanConnected && candidate.ground < planet.seaLevel - 100.0) {
             offshore = u;
             break;
         }
     }
-    expect(sim::length(offshore) > 0.0, "Water publication fixture requires an open-ocean column");
+    expect(geometry::length(offshore) > 0.0, "Water publication fixture requires an open-ocean column");
     Command toSea{};
     toSea.teleportSphere = offshore;
     advance(game, toSea);
@@ -255,7 +255,7 @@ void testSphereBootAndStreaming() {
         sim::GeoEvent localQuake{};
         localQuake.id = 0x5348414b4501ULL;
         localQuake.kind = sim::GeoEventKind::Earthquake;
-        localQuake.unitDir = sim::normalized(game.anchor.up + game.anchor.east * (8000.0 / sim::PlanetRadius));
+        localQuake.unitDir = geometry::normalized(game.anchor.up + game.anchor.east * (8000.0 / geometry::PlanetRadius));
         localQuake.startSeconds = game.nature.sphere.instant.seconds - 6.0;
         localQuake.durationSec = 1800.0;
         localQuake.magnitude = 7.4;
@@ -274,7 +274,7 @@ void testSphereBootAndStreaming() {
         sim::GeoEvent erupt{};
         erupt.id = 0x564f4c4301ULL;
         erupt.kind = sim::GeoEventKind::Eruption;
-        erupt.unitDir = sim::normalized(game.anchor.up + game.anchor.east * (18000.0 / sim::PlanetRadius));
+        erupt.unitDir = geometry::normalized(game.anchor.up + game.anchor.east * (18000.0 / geometry::PlanetRadius));
         erupt.startSeconds = game.nature.sphere.instant.seconds - 600.0;
         erupt.durationSec = 18000.0;
         erupt.magnitude = 4.5;
@@ -310,7 +310,7 @@ void testSphereBootAndStreaming() {
 
         const double now = game.nature.sphere.instant.seconds;
         erupt.startSeconds = now;
-        erupt.unitDir = sim::normalized(game.anchor.up + game.anchor.east * (1000.0 / sim::PlanetRadius));
+        erupt.unitDir = geometry::normalized(game.anchor.up + game.anchor.east * (1000.0 / geometry::PlanetRadius));
         erupt.ventElevationM = game.physics.eye()[1];
         game.nature.sphere.activeEvents = {erupt};
         game.nature.sphere.visibleEruptions = {erupt};
@@ -384,7 +384,7 @@ void testSphereBootAndStreaming() {
         // Nearby live bolide airburst drives optical flash first, then delayed acoustic shockwave collapse rumble.
         sim::ImpactEvent bolide{};
         bolide.id = 0xB011DE77ULL;
-        bolide.unitDir = sim::normalized(game.anchor.up + game.anchor.east * (25000.0 / sim::PlanetRadius));
+        bolide.unitDir = geometry::normalized(game.anchor.up + game.anchor.east * (25000.0 / geometry::PlanetRadius));
         bolide.entryDir = game.anchor.up;
         bolide.startSeconds = game.nature.sphere.instant.seconds - 0.8;
         bolide.durationSec = 2400.0;
@@ -397,7 +397,7 @@ void testSphereBootAndStreaming() {
         expect(flashFrame.geodynamics.impactFlash > 0.25 && flashFrame.geodynamics.impactBlastPa == 0.0,
                "live bolide projects immediate optical sky flash before acoustic arrival");
         const auto eye = sim::localToEcef(game.anchor, flashFrame.eye[0], flashFrame.eye[1], flashFrame.eye[2]);
-        const double slantM = sim::length(bolide.unitDir * (sim::PlanetRadius + bolide.airburstAltM) - eye);
+        const double slantM = geometry::length(bolide.unitDir * (geometry::PlanetRadius + bolide.airburstAltM) - eye);
         game.nature.sphere.activeImpacts[0].startSeconds = game.nature.sphere.instant.seconds - (slantM / 340.0 + 0.4);
         game.emittedImpactBooms.clear();
         Frame boomFrame{};
@@ -412,7 +412,7 @@ void testSphereBootAndStreaming() {
         game.emittedOceanImpacts.clear();
         sim::ImpactEvent seaHitA{};
         seaHitA.id = 0x5EA10001ULL;
-        seaHitA.unitDir = sim::normalized(game.anchor.up + game.anchor.east * (9000.0 / sim::PlanetRadius));
+        seaHitA.unitDir = geometry::normalized(game.anchor.up + game.anchor.east * (9000.0 / geometry::PlanetRadius));
         seaHitA.entryDir = game.anchor.up;
         seaHitA.startSeconds = game.nature.sphere.instant.seconds - 5.0; // too early (arrival ~194 s)
         seaHitA.durationSec = 2400.0;
@@ -446,14 +446,14 @@ void testSphereBootAndStreaming() {
     Command halfYear = idleCommand();
     halfYear.timeJump = 182.62 * 86400.0;
     advance(game, halfYear);
-    const sim::Vec3 winterSun = sim::normalized(game.nature.sphere.sky.sun);
+    const geometry::Vec3 winterSun = geometry::normalized(game.nature.sphere.sky.sun);
     expect(winterSun.z < -0.35, "Half-year later (~Day 358) Sun must sit over Southern Hemisphere (-23° S, North Pole polar night)");
 
     // Verify a 5.0 Gyr deep-time sphere world ALSO keeps Instant.epoch = J2000 & North Pole in polar day at mid-year!
     const sim::SphereWorld future = sim::makeSphereWorld(1995, 5.0e9, 2, 16);
-    expect(future.instant.epoch == sim::J2000, "5 Gyr world Instant.epoch must remain J2000");
+    expect(future.instant.epoch == astronomy::J2000, "5 Gyr world Instant.epoch must remain J2000");
     expect(future.instant.age == 5.0e9, "5 Gyr world Instant.age must preserve 5.0e9");
-    expect(sim::normalized(future.sky.sun).z > 0.35, "5 Gyr world mid-year Sun must illuminate North Pole (not inverted)");
+    expect(geometry::normalized(future.sky.sun).z > 0.35, "5 Gyr world mid-year Sun must illuminate North Pole (not inverted)");
 
     // Put the fixture away from the camera and test the actual Game::advance retry after arrival.
     const Cell chunk{1000, 1000, 1000};
@@ -515,23 +515,23 @@ void testColumnDeterminism() {
     const sim::IcoGrid& grid = *nature.sphere.planet.grid;
     int32_t cellA = 0, cellB = grid.neighbors[0][0];
     for (int32_t c = 0; c < grid.cells; ++c) {
-        const sim::Basement ba = nature.sphere.planet.basement[size_t(c)];
+        const petrology::Basement ba = nature.sphere.planet.basement[size_t(c)];
         for (uint8_t k = 0; k < grid.degree[size_t(c)]; ++k) {
             const int32_t nb = grid.neighbors[size_t(c)][k];
-            const sim::Basement bb = nature.sphere.planet.basement[size_t(nb)];
-            if ((ba == sim::Basement::Orogen) != (bb == sim::Basement::Orogen)) {
+            const petrology::Basement bb = nature.sphere.planet.basement[size_t(nb)];
+            if ((ba == petrology::Basement::Orogen) != (bb == petrology::Basement::Orogen)) {
                 cellA = c;
                 cellB = nb;
                 break;
             }
         }
     }
-    const sim::Vec3 mid = sim::normalized(grid.centre[size_t(cellA)] + grid.centre[size_t(cellB)]);
-    const sim::Vec3 dir = sim::normalized(grid.centre[size_t(cellB)] - grid.centre[size_t(cellA)]);
-    double prevH = sim::sampleSphereTerrain(nature.sphere.planet, sim::normalized(mid - dir * (200.0 / sim::PlanetRadius))).ground;
+    const geometry::Vec3 mid = geometry::normalized(grid.centre[size_t(cellA)] + grid.centre[size_t(cellB)]);
+    const geometry::Vec3 dir = geometry::normalized(grid.centre[size_t(cellB)] - grid.centre[size_t(cellA)]);
+    double prevH = sim::sampleSphereTerrain(nature.sphere.planet, geometry::normalized(mid - dir * (200.0 / geometry::PlanetRadius))).ground;
     double maxStep = 0.0;
     for (int i = -199; i <= 200; ++i) {
-        const sim::Vec3 p = sim::normalized(mid + dir * (double(i) / sim::PlanetRadius));
+        const geometry::Vec3 p = geometry::normalized(mid + dir * (double(i) / geometry::PlanetRadius));
         const double h = sim::sampleSphereTerrain(nature.sphere.planet, p).ground;
         maxStep = std::max(maxStep, std::abs(h - prevH));
         prevH = h;
@@ -541,13 +541,13 @@ void testColumnDeterminism() {
 
 void testPolarTransportAndEditPersistence() {
     // DREV-034: minimal-arc geodesic parallel transport stays smooth across |up.z| > 0.999 and directly over the pole.
-    sim::TangentAnchor cur = sim::anchorAt(sim::normalized(sim::Vec3{0.0, 0.06, 0.9982}));
+    sim::TangentAnchor cur = sim::anchorAt(geometry::normalized(geometry::Vec3{0.0, 0.06, 0.9982}));
     for (int step = 1; step <= 12; ++step) {
         const double y = 0.06 - double(step) * 0.01;
-        const sim::Vec3 nextDir = sim::normalized(sim::Vec3{0.0, y, std::sqrt(std::max(0.0, 1.0 - y * y))});
+        const geometry::Vec3 nextDir = geometry::normalized(geometry::Vec3{0.0, y, std::sqrt(std::max(0.0, 1.0 - y * y))});
         const sim::TangentAnchor next = sim::transportAnchor(cur, nextDir);
-        const double eastCont = sim::dot(cur.east, next.east);
-        const double det = sim::dot(sim::cross(next.east, next.up), next.south);
+        const double eastCont = geometry::dot(cur.east, next.east);
+        const double det = geometry::dot(geometry::cross(next.east, next.up), next.south);
         expect(eastCont > 0.99, "Parallel transport must keep East continuous across North Pole (no 90 deg jump)");
         expect(std::abs(det - 1.0) < 1e-12, "Parallel-transported TangentAnchor must stay right-handed orthonormal");
         cur = next;
@@ -559,7 +559,7 @@ void testPolarTransportAndEditPersistence() {
     opts.age = 4.6e9;
     opts.cubeReach = 64;
     Game game(opts);
-    const sim::Vec3 originUp = game.anchor.up;
+    const geometry::Vec3 originUp = game.anchor.up;
     const auto streamUntilReady = [&](bool active = true) {
         Frame f{};
         Command idle = idleCommand();
@@ -623,7 +623,7 @@ void testPolarTransportAndEditPersistence() {
 
     // 1. Teleport to the antipode and confirm journal, stashed water accounting & zero fake debris loss.
     Command toAntipode = idleCommand();
-    toAntipode.teleportSphere = sim::Vec3{-originUp.x, -originUp.y, -originUp.z};
+    toAntipode.teleportSphere = geometry::Vec3{-originUp.x, -originUp.y, -originUp.z};
     advance(game, toAntipode);
     expect(!game.edits.log.empty(), "Edit journal must survive antipodal teleportSphere");
     expect(game.water.budget.initial == waterInitialBefore, "Water budget initial must survive antipodal teleportSphere");
@@ -683,7 +683,7 @@ void testPolarTransportAndEditPersistence() {
     // 2b. DREV-051: 1 m wide falling slab whose EDGE (not center!) intersects a local voxel water pool must emit Splash!
     {
         auto clearAirHeight = [&](double x, double z) {
-            const sim::Vec3 u = sim::normalized(sim::localToEcef(game.anchor, x, 0.0, z));
+            const geometry::Vec3 u = geometry::normalized(sim::localToEcef(game.anchor, x, 0.0, z));
             return std::max(*ready.ground, sim::sampleSphereTerrain(game.nature.sphere.planet, u).ground) + 12.0;
         };
         const Cell poolOrigin = cellAt({feet[0] - 4.0, clearAirHeight(feet[0] - 4.0, feet[2] - 4.0), feet[2] - 4.0});
@@ -848,12 +848,12 @@ void testPolarTransportAndEditPersistence() {
 
     // 2d. DREV-012 sub-voxel anchor shift + dig & silent reanchor water loop (0 -> 0.05 -> 0.08 -> 0 m).
     {
-        const sim::Vec3 baseUp = game.anchor.up;
-        const sim::Vec3 east = game.anchor.east;
+        const geometry::Vec3 baseUp = game.anchor.up;
+        const geometry::Vec3 east = game.anchor.east;
         const auto shiftUp = [&](double metersEast) {
-            return sim::normalized(baseUp * sim::PlanetRadius + east * metersEast);
+            return geometry::normalized(baseUp * geometry::PlanetRadius + east * metersEast);
         };
-        const sim::Vec3 uEdit = sim::normalized(sim::localToEcef(game.anchor, feet[0] + 2.0, 0.0, feet[2] + 2.0));
+        const geometry::Vec3 uEdit = geometry::normalized(sim::localToEcef(game.anchor, feet[0] + 2.0, 0.0, feet[2] + 2.0));
         const double editAirY = std::max(*ready.ground, sim::sampleSphereTerrain(game.nature.sphere.planet, uEdit).ground) + 10.0;
         const Cell editCell = cellAt({feet[0] + 2.0, editAirY, feet[2] + 2.0});
         const Cell waterLoopCell = editCell + Cell{-1, 0, 0};
@@ -866,12 +866,12 @@ void testPolarTransportAndEditPersistence() {
         s1.teleportSphere = shiftUp(0.05);
         advance(game, s1);
         streamUntilReady();
-        const sim::Vec3 origEcef = sim::localToEcef(
+        const geometry::Vec3 origEcef = sim::localToEcef(
             sim::anchorAt(baseUp),
             (editCell.x + 0.5) * double(VoxelSize),
             (editCell.y + 0.5) * double(VoxelSize),
             (editCell.z + 0.5) * double(VoxelSize));
-        const sim::Vec3 loc1 = sim::ecefToLocal(game.anchor, origEcef);
+        const geometry::Vec3 loc1 = sim::ecefToLocal(game.anchor, origEcef);
         const Cell cell1 = cellAt({loc1.x, loc1.y, loc1.z});
         setVoxel(game.world, cell1, Material::Air);
         markTerrainChanged(game, std::array{cell1});

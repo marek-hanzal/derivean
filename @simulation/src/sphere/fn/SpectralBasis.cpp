@@ -58,7 +58,7 @@ void gaussLegendre(int n, std::vector<double>& mu, std::vector<double>& weight) 
     weight.resize(size_t(n));
     const int half = (n + 1) / 2;
     for (int i = 0; i < half; ++i) {
-        double x = exact::cos(std::numbers::pi * (double(i) + 0.75) / (double(n) + 0.5));
+        double x = core::exact::cos(std::numbers::pi * (double(i) + 0.75) / (double(n) + 0.5));
         double dp = 0.0;
         for (int iter = 0; iter < 16; ++iter) {
             double p0 = 1.0, p1 = x;
@@ -102,15 +102,15 @@ SpectralBasis makeSpectralBasis(int truncation) {
     b.lat.resize(size_t(b.nLat));
     b.cosLat.resize(size_t(b.nLat));
     for (int j = 0; j < b.nLat; ++j) {
-        b.lat[size_t(j)] = exact::asin(std::clamp(b.mu[size_t(j)], -1.0, 1.0));
+        b.lat[size_t(j)] = core::exact::asin(std::clamp(b.mu[size_t(j)], -1.0, 1.0));
         b.cosLat[size_t(j)] = std::sqrt(std::max(0.0, 1.0 - b.mu[size_t(j)] * b.mu[size_t(j)]));
     }
     b.cosLon.resize(size_t(b.nLon));
     b.sinLon.resize(size_t(b.nLon));
     for (int i = 0; i < b.nLon; ++i) {
         const double lon = 2.0 * std::numbers::pi * double(i) / double(b.nLon);
-        b.cosLon[size_t(i)] = exact::cos(lon);
-        b.sinLon[size_t(i)] = exact::sin(lon);
+        b.cosLon[size_t(i)] = core::exact::cos(lon);
+        b.sinLon[size_t(i)] = core::exact::sin(lon);
     }
 
     // Precompute exact FFT bit-reversal permutation and stage twiddle tables.
@@ -127,8 +127,8 @@ SpectralBasis makeSpectralBasis(int truncation) {
         const int half = len >> 1;
         for (int j = 0; j < half; ++j) {
             const double ang = 2.0 * std::numbers::pi * double(j) / double(len);
-            b.fftTwiddleRe[size_t(half + j)] = exact::cos(ang);
-            b.fftTwiddleIm[size_t(half + j)] = exact::sin(ang);
+            b.fftTwiddleRe[size_t(half + j)] = core::exact::cos(ang);
+            b.fftTwiddleIm[size_t(half + j)] = core::exact::sin(ang);
         }
     }
 
@@ -139,7 +139,7 @@ SpectralBasis makeSpectralBasis(int truncation) {
     b.modeL.resize(size_t(b.modes));
     b.modeM.resize(size_t(b.modes));
 
-    const double r2 = PlanetRadius * PlanetRadius;
+    const double r2 = geometry::PlanetRadius * geometry::PlanetRadius;
     for (int m = 0; m <= truncation; ++m) {
         for (int l = m; l <= truncation; ++l) {
             const int idx = spectralMode(truncation, l, m);
@@ -415,7 +415,7 @@ void windFromStream(const SpectralBasis& b, const std::vector<double>& psiRe, co
         std::copy_n(ws.bufIm.data(), nLon, northWind.data() + size_t(latIdx) * size_t(nLon));
     };
     for (int j = 0; j < halfLat; ++j) {
-        const double invRCos = 1.0 / (PlanetRadius * b.cosLat[size_t(j)]);
+        const double invRCos = 1.0 / (geometry::PlanetRadius * b.cosLat[size_t(j)]);
         synthPair(j, invRCos, 1.0, j);
         synthPair(nLat - 1 - j, invRCos, -1.0, j);
     }
@@ -449,7 +449,7 @@ void curlToSpectral(const SpectralBasis& b, std::span<const double> east, std::s
         std::copy_n(east.data() + size_t(latIdx) * size_t(nLon), nLon, ws.bufRe.data());
         std::copy_n(north.data() + size_t(latIdx) * size_t(nLon), nLon, ws.bufIm.data());
         fftRadix2(b, ws.bufRe.data(), ws.bufIm.data(), false);
-        const double s = 0.5 * b.weight[size_t(latIdx)] / (PlanetRadius * b.cosLat[size_t(latIdx)]);
+        const double s = 0.5 * b.weight[size_t(latIdx)] / (geometry::PlanetRadius * b.cosLat[size_t(latIdx)]);
         uReOut[0] = s * ws.bufRe[0]; uImOut[0] = 0.0;
         vReOut[0] = s * ws.bufIm[0]; vImOut[0] = 0.0;
         for (int m = 1; m <= T; ++m) {

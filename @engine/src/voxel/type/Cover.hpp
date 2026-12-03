@@ -91,7 +91,7 @@ constexpr SurfaceCover normalizeCover(SurfaceCover c) {
         c.secondary = oldPrimary;
         c.secondarySteps = oldPrimarySteps;
     }
-    if (c.thermal > 0 || sim::voxelIsMolten(c.material)) c.moisture = 0;
+    if (c.thermal > 0 || material::voxelIsMolten(c.material)) c.moisture = 0;
     return c;
 }
 
@@ -142,14 +142,14 @@ inline uint8_t thermalAt(const ChunkThermal& thermal, Cell local) {
 inline bool coverSupportedBy(Material support, Material deposit) {
     if (support == Material::Air || support == Material::Water) return false;
     if (materialInfo(support).matter != Matter::Liquid) return true;
-    return sim::voxelIsMolten(support)
-        && (sim::voxelIsMolten(deposit) || deposit == (support == Material::Magma ? Material::Basalt : sim::voxelLithology(support)));
+    return material::voxelIsMolten(support)
+        && (material::voxelIsMolten(deposit) || deposit == (support == Material::Magma ? Material::Basalt : material::voxelLithology(support)));
 }
 
 // Solidus temperature (K) for a molten or solid volcanic material (defaults to basaltic 1220 K).
 inline double moltenSolidusKelvin(Material m) {
-    const Material lith = m == Material::Magma ? Material::Basalt : sim::voxelLithology(m);
-    const double s = double(sim::definitionOf(lith).solidus);
+    const Material lith = m == Material::Magma ? Material::Basalt : material::voxelLithology(m);
+    const double s = double(material::definitionOf(lith).solidus);
     return s > 600.0 ? s : 1220.0;
 }
 
