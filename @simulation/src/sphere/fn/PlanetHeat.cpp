@@ -138,8 +138,6 @@ double shallowMeltFraction(double potentialKelvin) {
 // Evaluates 1 - F(varphi, xi, gamma) = xi + (1 - xi) * erfc(sqrt(pi)/(2*(1-xi)) * vp * (1 + vp^gamma))
 // without cancellation in the locked solid tail.
 constexpr double CostaPhiStar = 1.0 - CriticalMeltFraction; // 0.65
-constexpr double CostaDelta = 7.0;
-constexpr double CostaGamma = 5.0;
 constexpr double CostaXi = 0.0005;
 constexpr double CostaEinsteinB = 2.5;
 

@@ -293,6 +293,9 @@ void testImpacts() {
     // bombardment and lithospheric recycling can change snapshot counts.
     SpherePlanet solid = drift;
     std::fill(solid.velocity.begin(), solid.velocity.end(), Vec3{});
+    std::fill(solid.strainRate.begin(), solid.strainRate.end(), 0.0f);
+    std::fill(solid.solidLid.begin(), solid.solidLid.end(), 60'000.0f);
+    std::fill(solid.riverDischarge.begin(), solid.riverDischarge.end(), 0.0f);
     std::fill(solid.magmaShare.begin(), solid.magmaShare.end(), 0.0f);
     solid.tectonics.slabBasalt.clear();
     SpherePlanet relaxed = solid;

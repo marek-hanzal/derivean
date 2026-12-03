@@ -12,6 +12,7 @@
 #include "sphere/fn/CarbonWeathering.hpp"
 #include "sphere/fn/MantleWater.hpp"
 #include "sphere/fn/PlanetHeat.hpp"
+#include "sphere/fn/SphereHeatPipes.hpp"
 #include "sphere/fn/SphereOcean.hpp"
 #include "sphere/fn/WaterPhase.hpp"
 
@@ -147,7 +148,7 @@ double carbonBudgetError(const SpherePlanet& planet) {
     const auto& c = planet.carbon;
     const double total = atmosphericCarbonMol(planet) + c.mantleMol + c.dissolvedMol
                        + c.carbonateMol + c.buriedCarbonateMol + c.slabMol
-                       + shallowSlabCarbonMol(planet);
+                       + shallowSlabCarbonMol(planet) + magmaticCrustCarbonMol(planet);
     return std::abs(total - c.inventoryMol) / std::max(1.0, c.inventoryMol);
 }
 

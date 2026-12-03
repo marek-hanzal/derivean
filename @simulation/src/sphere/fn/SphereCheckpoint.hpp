@@ -12,10 +12,10 @@ namespace derivean::sim {
 class Workers;
 
 // Binary serialization format version (bumped strictly when the wire layout changes).
-inline constexpr uint32_t SphereCheckpointSchemaVersion = 19;
+inline constexpr uint32_t SphereCheckpointSchemaVersion = 20;
 // Planetary physics model version (bumped whenever planetary physics equations, constants,
 // or order-of-operations change so stale disk checkpoints are never silently resumed).
-inline constexpr uint32_t SpherePhysicsModelVersion = 2;
+inline constexpr uint32_t SpherePhysicsModelVersion = 3;
 
 struct SphereCheckpointHeader {
     uint32_t schemaVersion{};

@@ -435,49 +435,8 @@ void stepSphereTectonics(SpherePlanet& planet, double dtYears, LidHeat lidHeat, 
             }
         }
         {
-            // Preserve and conservatively advect dissolved magmatic carbon (MagmaticStock::carbonMol)
-            // across moveSphereCrust using the same CFL <= 0.5 plate flux until SphereCrustTransport
-            // carries carbonMol natively in MeltState.
-            static thread_local std::vector<std::array<double, 3>> savedMagmaC;
-            bool hasMagmaCarbon = false;
-            if (planet.magmaticCrust.size() == nCells) {
-                savedMagmaC.resize(nCells);
-                for (size_t i = 0; i < nCells; ++i) {
-                    const auto& mc = planet.magmaticCrust[i];
-                    savedMagmaC[i] = {mc.intrusion.carbonMol, mc.lava.carbonMol, mc.felsic.carbonMol};
-                    if (mc.intrusion.carbonMol > 0.0 || mc.lava.carbonMol > 0.0 || mc.felsic.carbonMol > 0.0)
-                        hasMagmaCarbon = true;
-                }
-            }
-            {
-                ScopedSphereTimer timer(prof ? &prof->crustTransportUs : nullptr);
-                moveSphereCrust(planet, sc.flux, subDt, workers, false);
-            }
-            if (hasMagmaCarbon && planet.magmaticCrust.size() == nCells) {
-                static thread_local std::vector<std::array<double, 3>> nextMagmaC;
-                nextMagmaC = savedMagmaC;
-                for (int e = 0; e < edgeCount; ++e) {
-                    const double f = sc.flux[size_t(e)];
-                    if (f == 0.0) continue;
-                    const auto& edge = grid.edges[size_t(e)];
-                    const size_t donor = size_t(f > 0.0 ? edge.left : edge.right);
-                    const size_t recv = size_t(f > 0.0 ? edge.right : edge.left);
-                    const auto& src = savedMagmaC[donor];
-                    if (src[0] <= 0.0 && src[1] <= 0.0 && src[2] <= 0.0) continue;
-                    const double share = std::min(1.0, std::abs(f) * subDt / grid.area[donor]);
-                    for (size_t sp = 0; sp < 3; ++sp) {
-                        const double moved = std::min(nextMagmaC[donor][sp], src[sp] * share);
-                        nextMagmaC[donor][sp] -= moved;
-                        nextMagmaC[recv][sp] += moved;
-                    }
-                }
-                for (size_t i = 0; i < nCells; ++i) {
-                    auto& mc = planet.magmaticCrust[i];
-                    mc.intrusion.carbonMol = nextMagmaC[i][0];
-                    mc.lava.carbonMol = nextMagmaC[i][1];
-                    mc.felsic.carbonMol = nextMagmaC[i][2];
-                }
-            }
+            ScopedSphereTimer timer(prof ? &prof->crustTransportUs : nullptr);
+            moveSphereCrust(planet, sc.flux, subDt, workers, false);
         }
     }
     // Restore true kinematic surface divergence from the undeducted plate flux:

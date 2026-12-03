@@ -80,8 +80,9 @@ struct ColumnMelt {
     std::array<double, 3> volume{};
     std::array<double, 3> enthalpy{};
     std::array<double, 3> water{};
+    std::array<double, 3> carbonMol{};
 };
-static_assert(sizeof(ColumnMelt) == 72);
+static_assert(sizeof(ColumnMelt) == 96);
 
 struct Sweep {
     int32_t donor{};
@@ -560,17 +561,22 @@ void shipColumn(const IcoGrid& mesh, const CrustTransportGeometry& geometry, int
                     const double frac = std::min(1.0, pm * invMelt);
                     const double ePart = std::min(remM.enthalpy[m], meltCol.enthalpy[m] * frac);
                     const double wPart = std::min(remM.water[m], meltCol.water[m] * frac);
+                    const double cPart = std::min(remM.carbonMol[m], meltCol.carbonMol[m] * frac);
                     outMelt[o].enthalpy[m] = ePart;
                     outMelt[o].water[m] = wPart;
+                    outMelt[o].carbonMol[m] = cPart;
                     remM.enthalpy[m] -= ePart;
                     remM.water[m] -= wPart;
+                    remM.carbonMol[m] -= cPart;
                 }
-                // Flush any 1-ULP enthalpy/water remainder when 100% of melt volume evacuated.
+                // Flush any 1-ULP enthalpy/water/carbon remainder when 100% of melt volume evacuated.
                 if (remM.volume[m] == 0.0 && lastOut >= 0) {
                     outMelt[lastOut].enthalpy[m] += remM.enthalpy[m];
                     outMelt[lastOut].water[m] += remM.water[m];
+                    outMelt[lastOut].carbonMol[m] += remM.carbonMol[m];
                     remM.enthalpy[m] = 0.0;
                     remM.water[m] = 0.0;
+                    remM.carbonMol[m] = 0.0;
                 }
             }
             ws.remMelt[idx] = remM;
@@ -767,13 +773,15 @@ void moveSphereCrust(SpherePlanet& planet, std::span<const double> flux, double 
                 const double v0 = magma.intrusion.volume, v1 = magma.lava.volume, v2 = magma.felsic.volume;
                 const bool present = v0 > 0.0 || v1 > 0.0 || v2 > 0.0
                     || magma.intrusion.enthalpy != 0.0 || magma.lava.enthalpy != 0.0 || magma.felsic.enthalpy != 0.0
-                    || magma.intrusion.water > 0.0 || magma.lava.water > 0.0 || magma.felsic.water > 0.0;
+                    || magma.intrusion.water > 0.0 || magma.lava.water > 0.0 || magma.felsic.water > 0.0
+                    || magma.intrusion.carbonMol > 0.0 || magma.lava.carbonMol > 0.0 || magma.felsic.carbonMol > 0.0;
                 ws.cellHasMelt[idx] = present ? 1 : 0;
                 if (present) {
                     ws.stateMelt[idx] = {
                         {v0, v1, v2},
                         {magma.intrusion.enthalpy, magma.lava.enthalpy, magma.felsic.enthalpy},
-                        {magma.intrusion.water, magma.lava.water, magma.felsic.water}
+                        {magma.intrusion.water, magma.lava.water, magma.felsic.water},
+                        {magma.intrusion.carbonMol, magma.lava.carbonMol, magma.felsic.carbonMol}
                     };
                     ws.meltDens[idx] = {v0 * invA, v1 * invA, v2 * invA};
                 } else {
@@ -870,6 +878,7 @@ void moveSphereCrust(SpherePlanet& planet, std::span<const double> flux, double 
                                 accMelt.volume[m] += sm.volume[m];
                                 accMelt.enthalpy[m] += sm.enthalpy[m];
                                 accMelt.water[m] += sm.water[m];
+                                accMelt.carbonMol[m] += sm.carbonMol[m];
                             }
                             anyMelt = true;
                         }
@@ -915,9 +924,9 @@ void moveSphereCrust(SpherePlanet& planet, std::span<const double> flux, double 
                     if (hasMelt) {
                         auto& magma = planet.magmaticCrust[idx];
                         if (anyMelt) {
-                            magma.intrusion = {accMelt.volume[0], accMelt.enthalpy[0], accMelt.water[0]};
-                            magma.lava = {accMelt.volume[1], accMelt.enthalpy[1], accMelt.water[1]};
-                            magma.felsic = {accMelt.volume[2], accMelt.enthalpy[2], accMelt.water[2]};
+                            magma.intrusion = {accMelt.volume[0], accMelt.enthalpy[0], accMelt.water[0], accMelt.carbonMol[0]};
+                            magma.lava = {accMelt.volume[1], accMelt.enthalpy[1], accMelt.water[1], accMelt.carbonMol[1]};
+                            magma.felsic = {accMelt.volume[2], accMelt.enthalpy[2], accMelt.water[2], accMelt.carbonMol[2]};
                         } else {
                             magma = {};
                         }
@@ -942,7 +951,8 @@ void moveSphereCrust(SpherePlanet& planet, std::span<const double> flux, double 
                         const bool meltAlive = anyMelt && (
                             accMelt.volume[0] > 0.0 || accMelt.volume[1] > 0.0 || accMelt.volume[2] > 0.0 ||
                             accMelt.enthalpy[0] != 0.0 || accMelt.enthalpy[1] != 0.0 || accMelt.enthalpy[2] != 0.0 ||
-                            accMelt.water[0] > 0.0 || accMelt.water[1] > 0.0 || accMelt.water[2] > 0.0);
+                            accMelt.water[0] > 0.0 || accMelt.water[1] > 0.0 || accMelt.water[2] > 0.0 ||
+                            accMelt.carbonMol[0] > 0.0 || accMelt.carbonMol[1] > 0.0 || accMelt.carbonMol[2] > 0.0);
                         ws.nextCellHasMelt[idx] = meltAlive ? 1 : 0;
                         if (meltAlive) {
                             ws.nextStateMelt[idx] = accMelt;

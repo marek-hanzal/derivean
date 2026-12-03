@@ -207,6 +207,7 @@ std::vector<uint8_t> serializeSpherePlanet(const SpherePlanet& p, uint32_t physi
     w.vecPod(p.tectonics.faultPlasticSlipM);
     w.vecPod(p.tectonics.slabBasalt);
     w.vecPod(p.tectonics.slabPullMass);
+    w.vecPod(p.tectonics.slabThermalDeficitJ);
     w.vecPod(p.tectonics.slabWater);
     w.vecPod(p.tectonics.arcSupply);
     w.pod(uint64_t(p.tectonics.underthrust.size()));
@@ -485,6 +486,7 @@ SphereCheckpointLoadResult loadSphereCheckpoint(
     r.vecPod(p.tectonics.faultPlasticSlipM);
     r.vecPod(p.tectonics.slabBasalt);
     r.vecPod(p.tectonics.slabPullMass);
+    r.vecPod(p.tectonics.slabThermalDeficitJ);
     r.vecPod(p.tectonics.slabWater);
     r.vecPod(p.tectonics.arcSupply);
     uint64_t underthrustCount = 0;
