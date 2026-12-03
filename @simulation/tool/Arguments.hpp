@@ -32,30 +32,7 @@ struct Arguments {
     }
 };
 
-int planetCommand(const Arguments& arguments);
 int approxCommand(const Arguments& arguments);
 int approxCheckCommand(const Arguments& arguments);
-int mapCommand(const Arguments& arguments);
-int chartCommand(const Arguments& arguments);
-int probeCommand(const Arguments& arguments);
-int sliceCommand(const Arguments& arguments);
-int findCommand(const Arguments& arguments);
-int groundCommand(const Arguments& arguments);
-int graphCommand(const Arguments& arguments);
-int atmosphereCommand(const Arguments& arguments);
-int hazeCommand(const Arguments& arguments);
-int snowCommand(const Arguments& arguments);
-int measureCommand(const std::string& what, const Arguments& arguments);
-int inspectCommand(const Arguments& arguments);
-int scoutCommand(const Arguments& arguments);
-int viewCommand(const Arguments& arguments);
-int reliefCommand(const Arguments& arguments);
-int blockCommand(const Arguments& arguments);
-int aeolianCommand(const Arguments& arguments);
-int coastCommand(const Arguments& arguments);
-int groundwaterCommand(const Arguments& arguments);
-int volcanicCommand(const Arguments& arguments);
-int iceSheetCommand(const Arguments& arguments);
-int interventionCommand(const std::string& scenario, const Arguments& arguments);
 int sphereAuditCommand(const Arguments& arguments);
 int initialAuditCommand(const Arguments& arguments);
