@@ -355,9 +355,9 @@ void stepSphereTectonics(SpherePlanet& planet, double dtYears, LidHeat lidHeat, 
     }
     recordStepMegathrustQuake(planet, sc.stepEdgeSlip, workers);
     // Accumulate and thermally heal localized plastic fault slip (Li & Gurnis 2024;
-    // Buck et al. 2005, credits/planet.md): convergent shear zones on coherent plates (>= 22 km)
-    // and localized extensional rifts on thick continental crust (>= 14 km felsic) retain brittle
-    // weakening across tectonic cycles once plastic damage has nucleated.
+    // Buck et al. 2005, credits/planet.md): convergent shear zones (weighted smoothly by
+    // lidM / 25 km) and localized extensional rifts on continental crust (>= 8 km felsic)
+    // retain brittle weakening across tectonic cycles once plastic damage has nucleated.
     if (!sc.flow.localizedClosing.empty() || !sc.flow.localizedOpening.empty()) {
         auto& history = planet.tectonics.faultPlasticSlipM;
         if (history.size() != size_t(grid.cells)) history.assign(size_t(grid.cells), 0.0f);

@@ -534,12 +534,14 @@ void updateSphereElevation(SpherePlanet& planet, Workers* workers) {
                 ? std::clamp((planet.seaLevel - ReferenceDatum) / AiryFelsicBuoyancy, 25'000.0, 45'000.0)
                 : 38'000.0;
             const double felsicM = planet.felsic.size() == nSize ? planet.felsic[idx] / area : 0.0;
-            // Smooth convergent strain weight (no binary Basement::Orogen cliff).
+            // Smooth convergent strain weight (C0 continuous across divergence == 0; falls
+            // back to Basement::Orogen only when divergence is unavailable in synthetic tests).
             double orogenWeight = 0.0;
-            if (hasDivergence && planet.divergence[idx] < 0.0f) {
-                orogenWeight = std::clamp(-double(planet.divergence[idx]) / 1.0e-8, 0.0, 1.0);
+            if (hasDivergence) {
+                if (planet.divergence[idx] < 0.0f)
+                    orogenWeight = std::clamp(-double(planet.divergence[idx]) / 1.0e-8, 0.0, 1.0);
             } else if (hasBasement && planet.basement[idx] == Basement::Orogen) {
-                orogenWeight = 0.5;
+                orogenWeight = 1.0;
             }
             double thrustLoadM = 0.0;
             if (orogenWeight > 0.0 && felsicM > refPlatformFelsicM && te > 0.0) {

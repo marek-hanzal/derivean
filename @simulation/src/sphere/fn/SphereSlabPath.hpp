@@ -188,9 +188,11 @@ inline constexpr double SlabArcDepthM = 100'000.0;
 inline constexpr double SlabArcPathM = 0x1.e55e062a166b0p+17;
 inline constexpr double SlabDescent = SlabArcDepthM / SlabArcPathM;
 // Net horizontal slab-pull transmission efficiency (~14% of negative buoyancy weight;
-// Schellart 2004; Conrad & Lithgow-Bertelloni 2002, credits/planet.md), active trench
-// pull threshold (~0.05% of active slab pull), and upper-mantle deep-slab residence time.
+// Schellart 2004; Conrad & Lithgow-Bertelloni 2002; Forsyth & Uyeda 1975; Turcotte & Schubert
+// 2014, credits/planet.md), horizontal slab-pull ceiling (5.3 TN/m), active trench pull
+// threshold (~0.05% of active slab pull), and upper-mantle deep-slab residence time.
 inline constexpr double SlabStressGuideEfficiency = 0.14;
+inline constexpr double MaxNetSlabPullNPerM = 5.3e12;
 inline constexpr double ActiveSlabPullKgPerM = 1.0e10;
 inline constexpr double DeepSlabResidenceYears = 24.0e6;
 // Li & Gurnis (2024), credits/planet.md: characteristic shear-zone weakening slip (~6 km).

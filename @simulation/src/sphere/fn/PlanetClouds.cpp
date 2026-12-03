@@ -3,6 +3,7 @@
 #include "sphere/fn/PlanetClouds.hpp"
 
 #include "hydrology/constant/Water.hpp"
+#include "sphere/constant/Mantle.hpp"
 #include "sphere/fn/AirThermodynamics.hpp"
 #include "sphere/fn/PlanetRadiation.hpp"
 
@@ -16,7 +17,7 @@ namespace {
 constexpr double TripleKelvin = WaterTripleKelvin;
 constexpr double LiquidWaterHeatCapacityJkgK = 4184.0; // UNESCO (1981), credits/planet.md
 constexpr double IceHeatCapacityJkgK = 2100.0;
-constexpr double WaterGasConstantJkgK = 8.31446261815324 / 0.01801528;
+constexpr double WaterGasConstantJkgK = MolarGasConstant / 0.01801528;
 
 double smooth01(double x) {
     const double t = std::clamp(x, 0.0, 1.0);

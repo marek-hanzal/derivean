@@ -533,9 +533,10 @@ void stepSphereHeatPipes(SpherePlanet& planet, double dtYears, Workers* workers)
                 lavaQuench = 4.0;
             }
             // Crustal magma-chamber cooling uses the actual solid conductive roof bounded by
-            // the local thermal diffusion halo (sqrt(kappa * t) floored at 15 km and <= depth)
-            // plus internal convective circulation (Marsh 1989; Annen et al. 2006).
-            const double coolingHaloM = std::min(depth, std::max(diffusionDepth * 2.0, 15'000.0));
+            // a dt-independent physical host-rock cooling halo (<= 35 km; Marsh 1989; Annen
+            // et al. 2006) plus internal convective circulation.
+            constexpr double MaxChamberCoolingHaloM = 35'000.0;
+            const double coolingHaloM = std::min(depth, MaxChamberCoolingHaloM);
             const double solidRoofM = std::min(depth, (sedimentCover + felsicCover + planet.basalt[i]) / area);
             const double intrusionRoofM = std::clamp(
                 solidRoofM > 0.0 ? solidRoofM : depth, std::min(1'000.0, depth), std::max(1'000.0, coolingHaloM));

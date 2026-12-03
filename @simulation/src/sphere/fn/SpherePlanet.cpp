@@ -349,9 +349,10 @@ bool advanceGeology(SpherePlanet& planet, double targetYears, Workers* workers,
             const bool steamReservoir = vaporWaterVolume(planet) > 0.01 * planet.ledger.waterInventory;
             const double qMantle = std::max(0.0, planet.state.mantleHeatFlux);
             const bool rapidlyCooling = qMantle > 1.0;
-            // Smooth thermal step transition across rapid magma-ocean cooling (no 40x step cliff at 1 W/m²).
-            const double thermalStep = qMantle > 0.25
-                ? std::clamp(CoolingStepYears / (4.0 * qMantle), RapidCoolingStepYears, CoolingStepYears)
+            // Continuous thermal step transition from rapid magma-ocean cooling (0.025 Myr)
+            // through early Hadean cooling (1 Myr) to solid-mantle evolution (3.5 Myr) with no cliff.
+            const double thermalStep = qMantle > 0.0
+                ? std::clamp(CoolingStepYears / (4.0 * qMantle), RapidCoolingStepYears, SolidStepYears)
                 : SolidStepYears;
             double nominal = std::min(steamReservoir ? CoolingStepYears : SolidStepYears, thermalStep);
             // Bound the outer mechanical clock by characteristic plate speed (capped at 3x RMS

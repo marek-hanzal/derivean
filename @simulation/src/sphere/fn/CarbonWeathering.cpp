@@ -4,6 +4,7 @@
 #include "core/service/Workers.hpp"
 #include "geometry/constant/Sphere.hpp"
 #include "landscape/fn/Forcing.hpp"
+#include "sphere/constant/Mantle.hpp"
 #include "sphere/fn/CrustHydration.hpp"
 #include "sphere/fn/SphereLid.hpp"
 #include "sphere/fn/SphereMarine.hpp"
@@ -32,7 +33,7 @@ constexpr double ContinentalTemperatureScale = 25.0;
 constexpr double ContinentalCarbonExponent = 0.30;
 constexpr double AbioticLandShare = 0.30;
 constexpr double SeaPorePHExponent = 0.25;
-constexpr double BasaltActivationOverR = 80'000.0 / 8.314462618;
+constexpr double BasaltActivationOverR = 80'000.0 / MolarGasConstant;
 constexpr double ReferenceOceanPH = 8.2;
 constexpr double ReferenceDeepK = 275.5;
 constexpr double PoreWarmingK = 9.0;
@@ -65,10 +66,10 @@ struct LandWeatheringSupply {
 
 // Exhumation-limited fresh silicate Ca supply rate (mol/(m² yr)) from rock composition
 // and actual mechanical erosion rate E_dot (Foley 2015 Eq. 11; West 2012, credits/planet.md).
-// When stepExchange from erodeSphereSurface is provided, fresh mineral supply uses the exact
-// mesh-independent bedrock exhumation plus net freshly deposited glacial/fluvial/talus rock flour
-// (zero double-counting and zero mesh-dependent macroGrad threshold). Falls back to macro-slope
-// scaling only in standalone callers without a preceding erosion pass.
+// When stepExchange from erodeSphereSurface is provided, fresh mineral supply uses the
+// mesh-independent bedrock exhumation plus freshly deposited glacial/fluvial/talus rock flour
+// (bulk Ca mass conservation remains closed via PlanetCarbon's finite calcium reserve).
+// Falls back to macro-slope scaling only in standalone callers without a preceding erosion pass.
 LandWeatheringSupply landSupplyRateMolM2Yr(double lid, double felsicM, double basaltM,
                                            double felsicSedimentM, double basaltSedimentM, double coverM,
                                            double slope, double runoff, double area,

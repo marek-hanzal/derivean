@@ -229,10 +229,10 @@ void lidContactCompression(const IcoGrid& grid, std::span<const double> lengthSq
     traction.assign(grid.triangles.size(), PlanarStrain{});
     if (wantLocalized) ws.triPlastic.assign(grid.triangles.size(), -1.0);
 
-    // Use the uncomplied harmonicTriLength (without MegathrustCompliance = 0.008): triCompliance
+    // Use the uncomplied harmonicTriLength (without MegathrustCompliance = 0.001): triCompliance
     // decouples continuous P1 nodes so plates can slip across an active megathrust, whereas
     // contact compression measures the intact plate-convergence load driving trench closure and
-    // opposing shallow buoyant slab retraction (applying triCompliance here drops normal load 125x
+    // opposing shallow buoyant slab retraction (applying triCompliance here drops normal load 1000x
     // and prematurely ejects newly subducting basalt before eclogite transformation).
     // Precompute 1/lengthSquared once per cell (N divisions instead of 3*2N = 6N in harmonicTriLength).
     ws.evalInvLenSq.resize(size_t(grid.cells));

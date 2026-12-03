@@ -67,8 +67,6 @@ LidStrengthProfile prepareLidStrengthProfile(double surfaceKelvin, double thickn
                                              double cratonShare = 0.0, double damage = 0.0, double baseKelvin = 1500.0,
                                              double felsicM = 0.0, double minMaxViscosity = 0.0,
                                              double inheritedFaultYieldShare = 1.0, double plumeAnomalyK = 0.0);
-// Depth-integrated intact extensional yield force (N/m) for slab stress-guide capacity.
-double lidExtensionalYieldForceNPerM(const LidStrengthMeta& meta, const LidStrengthLayers& layers, double thicknessM);
 double lidViscosityForStrain(const LidStrengthMeta& meta, const LidStrengthLayers& layers,
                              double strainPerSecond, double extensionShare = 0.0);
 double lidViscosityForStrain(const LidStrengthProfile& profile, double strainPerSecond, double extensionShare = 0.0);

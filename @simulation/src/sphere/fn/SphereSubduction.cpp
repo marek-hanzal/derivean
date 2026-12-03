@@ -197,7 +197,7 @@ double forcedSlideM(const IcoEdge& edge, double compression, double donorLid, do
     return addedResistancePerM > 0.0 ? std::min(wantedM, spare / addedResistancePerM) : wantedM;
 }
 
-double retractingSlideM(const IcoEdge& edge, double compression, double /*damage*/, double deepExcessKg,
+double retractingSlideM(const IcoEdge& edge, double compression, double deepExcessKg,
                         const SlabPath& path, double dtYears) {
     if (path.pending.empty() || !(dtYears > 0.0)) return 0.0;
     // A buoyant shallow slab rises back up the dipping interface at finite Stokes
@@ -240,8 +240,7 @@ Vec3 slabPullForceAt(const SpherePlanet& planet, std::size_t cell, std::span<con
     Vec3 pull{};
     // The stress guide transmits a net horizontal fraction of the weight
     // along the descending contact (Schellart 2004, credits/planet.md), capped
-    // consistently with SphereRheology.cpp.
-    constexpr double MaxNetSlabPullNPerM = 5.3e12;
+    // via shared MaxNetSlabPullNPerM from SphereSlabPath.hpp.
     constexpr double forcePerMass = SlabStressGuideEfficiency * Gravity;
     for (int k = 0; k < grid.degree[cell]; ++k) {
         if (attached[k] <= 0.0) continue;
@@ -339,6 +338,12 @@ struct StalledBlockOut {
     }
 };
 
+struct ShadowWaveNode {
+    int32_t cell{};
+    int32_t src{};
+    double strength{};
+};
+
 struct SphereSubductionScratch {
     std::vector<SubductionColumn> columns;
     std::vector<uint8_t> blockHasOpen;
@@ -355,10 +360,8 @@ struct SphereSubductionScratch {
     std::vector<uint8_t> hasDeepSlab;
     std::vector<Vec3> shadowDir;
     std::vector<int32_t> activeDonorList;
-    std::vector<int32_t> shadowFrontier;
-    std::vector<int32_t> nextFrontier;
-    std::vector<double> frontierStrength;
-    std::vector<uint8_t> waveAdded;
+    std::vector<ShadowWaveNode> waveFrontier;
+    std::vector<ShadowWaveNode> nextWaveFrontier;
     std::vector<SubductionBlockOut> blockOuts;
     std::vector<std::vector<PathShadowHit>> pathShadowBlocks;
     std::vector<SubductionStagedJob> allStaged;
@@ -646,12 +649,10 @@ void subductSphereCrustInto(SpherePlanet& planet, double dtYears, std::vector<Ar
     const double effectiveShadowM = std::max(OuterRiseShadowM, 1.05 * grid.meanSpacing);
     const double maxShadowChord = effectiveShadowM / PlanetRadius;
     const int maxShadowHops = std::clamp(int(std::ceil(effectiveShadowM / std::max(1.0, grid.meanSpacing))), 1, 8);
-    struct ShadowWaveNode {
-        int32_t cell{};
-        int32_t src{};
-        double strength{};
-    };
-    std::vector<ShadowWaveNode> waveFrontier, nextWaveFrontier;
+    auto& waveFrontier = sc.waveFrontier;
+    auto& nextWaveFrontier = sc.nextWaveFrontier;
+    waveFrontier.clear();
+    nextWaveFrontier.clear();
     if (!activeDonorList.empty()) {
         std::sort(activeDonorList.begin(), activeDonorList.end());
         waveFrontier.reserve(activeDonorList.size() * 2);
@@ -1283,7 +1284,7 @@ void subductSphereCrustInto(SpherePlanet& planet, double dtYears, std::vector<Ar
                                                    double(planet.tectonics.damage[size_t(edge.right)]));
                             }
                         }
-                        retractM = retractingSlideM(edge, effComp, edgeDmg, deepExcessKg, path, dtYears);
+                        retractM = retractingSlideM(edge, effComp, deepExcessKg, path, dtYears);
                     }
                     if (retractM > 0.0) {
                         auto ret = retreatSlabPath(path, retractM, edgeLen, dtYears, ambientK);

@@ -28,10 +28,6 @@ constexpr double MinimumStrain = 1.0e-18;
 // Rigid plate interiors (~1.5e24 Pa s oceanic, up to ~4.5e24 Pa s intact cratons;
 // Flesch et al. 2000; Rudi et al. 2020) give 10^3-10^4x plate-to-fault viscosity contrast.
 constexpr double MaximumViscosity = 1.5e24;
-// Anderson (1951) exact Coulomb normal-vs-thrust faulting ratio:
-// σ_ext / σ_comp = (1 - sin φ) / (1 + sin φ) with sin φ = μ / sqrt(1 + μ²).
-// For dry continents (μ = 0.55) -> 0.35; for intact hydrated ocean (μ = 0.25) -> 0.61
-// (preventing artificial 2x tensile weakening of oceanic plates under slab pull).
 // Under hot sub-continental plumes/blanketing (Buck 2004; Bialas et al. 2010),
 // basaltic dike intrusion lowers effective extensional yield toward MagmaAssistedExtensionRatio.
 constexpr double MagmaAssistedExtensionRatio = 0.065;
@@ -42,6 +38,11 @@ constexpr double MagmaRiftSpanK = 100.0;
 // so Anderson (1951) / Turcotte & Schubert (2014) Eq. 8.33 gives exact normal/thrust ratio
 // (1 - sin φ)/(1 + sin φ) ≈ 0.3203 independent of pore pressure.
 constexpr double ByerleeInternalFriction = 0.60;
+// Bažant & Oh (1983) crack-band fracture energy regularization for already-localized faults:
+// intact nucleation (damage == 0) uses local continuum work density, while localized 1-cell
+// shear bands (damage -> 1, strain ~ Δv/h) scale by RefFaultCellM / h for mesh-invariant G_c.
+constexpr double FaultZoneWidthM = 20'000.0;
+constexpr double RefFaultCellM = 400'000.0;
 
 inline double flerp(double a, double b, double t) { return std::fma(t, b - a, a); }
 
@@ -245,20 +246,6 @@ LidStrengthProfile prepareLidStrengthProfile(double surfaceKelvin, double thickn
     return profile;
 }
 
-double lidExtensionalYieldForceNPerM(const LidStrengthMeta& meta, const LidStrengthLayers& layers, double thicknessM) {
-    if (!meta.valid || !(thicknessM > 0.0)) return 0.0;
-    const double anderson = effectiveExtensionRatio(meta, 1.0);
-    const double dz = thicknessM * (1.0 / 8.0);
-    // Depth-integrated tensile strength at characteristic plate-margin strain rate (1e-15 s^-1).
-    double force = 0.0;
-    for (int layer = 0; layer < 8; ++layer) {
-        const double ductileStress = 2.0 * double(layers.eta[size_t(layer)]) * ReferenceStrain;
-        const double plasticStress = double(layers.yield[size_t(layer)]) * anderson;
-        force += std::min(ductileStress, plasticStress) * dz;
-    }
-    return force;
-}
-
 double lidViscosityForStrain(const LidStrengthMeta& meta, const LidStrengthLayers& layers,
                              double strainPerSecond, double extensionShare) {
     if (!meta.valid) return 0.0;
@@ -350,10 +337,14 @@ LidDamageEvolution lidDamageEvolution(const LidStrengthMeta& meta, const LidStre
     const double baseExt = std::max(0.15, decodeAndersonExt(meta.valid));
     const double extRatio = effectiveExtensionRatio(meta, extensionShare);
     const double magmaWorkScale = std::min(1.0, extRatio / baseExt);
-    // Continuum Bercovici & Ricard (2014) plastic-work damage evolution: intact and diffuse
-    // deformation use local continuum work density Ψ = τ_y ε̇_p without artificially penalizing
-    // fine-grid fault nucleation (L5/L6), while already-localized narrow bands scale gently.
-    const double workMeshScale = 1.0;
+    // Continuum Bercovici & Ricard (2014) plastic-work damage with Bažant & Oh (1983)
+    // crack-band regularization: intact/diffuse nucleation (old == 0) uses local continuum
+    // work density without penalizing fine-grid initiation, while localized 1-cell shear bands
+    // (old -> 1, where ε̇ ~ Δv / h) scale fracture work by RefFaultCellM / h for mesh-invariant G_c.
+    const double bandScale = cellSpacingM > 0.0
+        ? std::max(1.0, RefFaultCellM / std::max(FaultZoneWidthM, cellSpacingM))
+        : 1.0;
+    const double workMeshScale = flerp(1.0, bandScale, old);
     const double workFloorWm3 = IntactDamageWorkFloorWm3 * magmaWorkScale * (1.0 - DamageYieldDrop * old);
     const double netWorkWm3 = std::max(0.0, resp.plasticWorkWm3 - workFloorWm3);
     if (old == 0.0 && netWorkWm3 == 0.0)

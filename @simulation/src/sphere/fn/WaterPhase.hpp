@@ -12,7 +12,8 @@ inline constexpr double WaterTripleKelvin = 273.16;
 inline constexpr double IceFusionJkg = 333'550.0;              // J/kg latent heat of fusion of ice at 273.15 K
 inline constexpr double StefanBoltzmann = 5.670374419e-8;      // W/(m² K⁴), CODATA 2018 exact
 
-// Linear seawater freezing-point depression (UNESCO 1983, -0.054 K per kg/m³ salinity, floored at eutectic ~252 K).
+// Linear seawater freezing-point depression (Millero 1978, UNESCO Tech. Papers in Marine Science 28,
+// -0.054 K per kg/m³ salinity, floored at eutectic ~252 K; docs/credits/ice.md).
 inline constexpr double seawaterFreezeKelvin(double salinityKgM3) {
     return std::clamp(273.15 - 0.054 * std::max(0.0, salinityKgM3), 252.0, 273.15);
 }

@@ -305,7 +305,7 @@ void prepareColumnsAndProfiles(SpherePlanet& planet, double dtYears, LidHeat lid
                 const double localHydration = std::max(coastalWet, alteredHydration);
                 // Effective compressional Byerlee friction: dry continental interiors ~0.55
                 // (Byerlee 1978; Kohlstedt et al. 1995) vs intact hydrated oceanic interiors ~0.25
-                // under hydrostatic pore pressure (exact Anderson 1951 ratio gives ~0.61 in extension),
+                // under hydrostatic pore pressure (exact Byerlee-Anderson ratio ~0.320 in extension),
                 // while active plate-boundary faults weaken down to MinFaultFriction = 0.04.
                 const double localFriction = flerp(0.55, 0.25, localHydration);
                 const double felsicM = planet.felsic[size_t(i)] / grid.area[size_t(i)];
@@ -344,20 +344,14 @@ void computeSlabPull(const SpherePlanet& planet, const LidFlow& flow, Workers* w
     const double terminalSlabSpeed = std::clamp(0.15 / approx::cbrt(bulkViscRatio * bulkViscRatio), 0.005, 0.21);
 
     forCells(n, workers, [&](int begin, int end) {
-        // Net horizontal slab-pull ceiling (~5.3 TN/m; Forsyth & Uyeda 1975; Conrad & Lithgow-Bertelloni 2002;
-        // Schellart 2004; Turcotte & Schubert 2014, credits/planet.md), further bounded by the
-        // local subducting plate's tensile stress-guide capacity so a hanging slab cannot transmit
-        // more tension than the slab itself can carry without tearing behind the trench (necking/break-off).
-        constexpr double MaxNetSlabPullNPerM = 5.3e12;
+        // Net horizontal slab-pull ceiling (MaxNetSlabPullNPerM = 5.3 TN/m from SphereSlabPath.hpp;
+        // Forsyth & Uyeda 1975; Conrad & Lithgow-Bertelloni 2002; Schellart 2004; Turcotte & Schubert 2014).
         constexpr double forcePerMass = SlabStressGuideEfficiency * Gravity;
         const bool hasMass = !mass.empty();
         for (int i = begin; i < end; ++i) {
             const uint32_t pBegin = ws.pathStart[size_t(i)], pEnd = ws.pathStart[size_t(i + 1)];
             if ((!hasMass && pBegin == pEnd) || ws.cachedLid[size_t(i)] <= 0.0
                 || (!flow.openedCells.empty() && flow.openedCells[size_t(i)])) continue;
-            // Net horizontal slab pull bounded by Forsyth & Uyeda (1975) / Schellart (2004)
-            // ceiling (5.3 TN/m) while intact oceanic plates carry the load via exact Anderson (1951)
-            // tensile strength without tearing behind the trench.
             const double localPullCapNPerM = MaxNetSlabPullNPerM;
             std::array<double, 6> attached{};
             bool anyAttached = false;
@@ -795,6 +789,7 @@ void projectEdgeFluxAndContact(const SpherePlanet& planet, const LidMomentumGeom
     const int nCells = grid.cells;
     ws.updated.resize(size_t(nCells));
     const bool hasDamage = planet.tectonics.damage.size() == size_t(nCells);
+    const bool hasFaultSlip = planet.tectonics.faultPlasticSlipM.size() == size_t(nCells);
     const bool hasElevation = !planet.elevation.empty();
     const bool hasAltered = !planet.alteredCrust.empty();
     const bool planetHasOcean = planet.surfaceWater > 0.0;
@@ -811,8 +806,9 @@ void projectEdgeFluxAndContact(const SpherePlanet& planet, const LidMomentumGeom
                 ws.updated[size_t(i)] = 0.0;
                 continue;
             }
-            const bool damaged = hasDamage && planet.tectonics.damage[size_t(i)] > 1.0e-4f;
-            if (!damaged) {
+            const bool weakened = (hasDamage && planet.tectonics.damage[size_t(i)] > 1.0e-4f)
+                || (hasFaultSlip && planet.tectonics.faultPlasticSlipM[size_t(i)] > 1.0f);
+            if (!weakened) {
                 ws.updated[size_t(i)] = ws.lengthSquared[size_t(i)];
                 continue;
             }
