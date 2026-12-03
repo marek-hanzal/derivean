@@ -213,6 +213,7 @@ struct SlabPathAdvance {
     double dissolvedCarbonateMol{}; // carbonate dissolved by slab pore fluid at arc depth (Lan et al. 2023)
     double arcTopPressurePa{};      // felsic-sediment-weighted slab top pressure at arc exit
     double arcTopKelvin{};          // felsic-sediment-weighted slab top temperature at arc exit
+    double deliveredThermalDeficitJ{}; // J thermal enthalpy deficit carried into deep slab stock
 };
 
 struct SlabPathReturn {

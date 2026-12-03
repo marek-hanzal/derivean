@@ -47,6 +47,10 @@ struct SphereTectonics {
     // kg of signed mass anomaly in mechanically attached deep slabs on those faces.
     // Rock mass remains accounted by the slab and mantle material ledgers.
     std::vector<std::array<double, 6>> slabPullMass;
+    // J of cold-slab thermal enthalpy deficit carried by mechanically attached deep slabs
+    // (McKenzie 1969; Stein & Stein 1996; Syracuse et al. 2010), owned by the slab itself
+    // so upper-mantle cooling stays independent of later surface donor-cell changes.
+    std::vector<std::array<double, 6>> slabThermalDeficitJ;
     std::vector<std::array<SlabWater, 6>> slabWater; // same contacts, allocated on hydration
     std::vector<SlabPathContact> underthrust; // sparse directed shallow paths in donor order
     std::vector<ArcSupply> arcSupply; // previous interval's throughput at the wedge columns

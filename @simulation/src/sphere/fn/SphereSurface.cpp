@@ -1,4 +1,4 @@
-// Isostatic elevation, Stokes dynamic topography, lithospheric flexure CG and slope projection share one owner (720 lines).
+// Isostatic elevation, Stokes dynamic topography, lithospheric flexure CG and slope projection share one owner (723 lines).
 #include "sphere/fn/SphereSurface.hpp"
 #include "astronomy/constant/Sky.hpp"
 #include "core/fn/Approx.hpp"
@@ -601,7 +601,10 @@ void updateSphereElevation(SpherePlanet& planet, Workers* workers) {
             // the 41.5 km continental shield/platform thickness, Christensen & Mooney 1995 Table 3;
             // Beaumont 1981; Jordan 1981; Burov & Diament 1995; Watts 2001) from subsurface Moho loads.
             const double sedM = sedimentVolume(planet, idx) / area;
-            const double lavaM = hasMagma ? planet.magmaticCrust[idx].lava.volume / area : 0.0;
+            // Thermally expanded molten lava column thickness (matching SphereColumnLoad.cpp;
+            // Stolper et al. 1981; Lange & Carmichael 1987) so load.airyM - lavaM loads 100%
+            // of the conserved lava mass onto the elastic plate.
+            const double lavaM = hasMagma ? (planet.magmaticCrust[idx].lava.volume / area) / MoltenDensityFactor : 0.0;
             constexpr double PlatformFelsicM = 41'500.0; // Christensen & Mooney (1995) Table 3 shield/platform
             constexpr double TectonicRefStrainPerYear = 1.0e-15 * JulianYear; // Kohlstedt et al. (1995)
             const double felsicM = planet.felsic.size() == nSize ? planet.felsic[idx] / area : 0.0;

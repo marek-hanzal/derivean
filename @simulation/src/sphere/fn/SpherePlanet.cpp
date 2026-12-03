@@ -1,4 +1,4 @@
-// Planet construction and geological clock (510 lines). Startup and live
+// Planet construction and geological clock (577 lines). Startup and live
 // advancement share the same committed step and thermal limits.
 #include "sphere/fn/SpherePlanet.hpp"
 #include "sphere/fn/VolcanicTerrain.hpp"
@@ -8,7 +8,9 @@
 #include "core/fn/Hash.hpp"
 #include "core/service/Workers.hpp"
 #include "geometry/constant/Sphere.hpp"
+#include "hydrology/constant/Water.hpp"
 #include "planet/constant/Scale.hpp"
+#include "sphere/constant/Crust.hpp"
 #include "sphere/fn/IcoGrid.hpp"
 #include "sphere/fn/Impacts.hpp"
 #include "sphere/fn/LidConductance.hpp"
@@ -60,14 +62,59 @@ void publishSurface(SpherePlanet& planet, Workers* workers) {
     updateMeanSphereRain(planet, workers);
     erodeSphereSurface(planet, 0.0);
     // Circulation and mapped climate use the same heads that the player reads.
+    // Authoritative crustal geotherm/digFloor are owned exclusively by runGeologicalStep
+    // so publishSurface never mutates geological state read by future evolution steps.
     finalizeSphereClimate(planet, nullptr, workers);
-    updateSphereCrustGeotherm(planet, workers);
     locateVolcanicVents(planet);
     if (planet.surfaceWater > 0.0 && planet.landform && !planet.marineCellM3.empty()) {
         SphereRiverFunding riverFunding;
         erodeSphereSurface(planet, 0.0, {}, &riverFunding);
         fillSphereRivers(planet, riverFunding, 1.0, workers);
         if (planet.riverWater) publishSphereMarineGeometry(planet, true);
+    }
+}
+
+// Coupled hydro-isostatic flexure <-> standing-water fixed-point closure (Watts 2001):
+// Under fixed ocean volume V, raising the seabed by dz shifts sea level by dS ~ dz, so
+// uncoupled flexure at stale seaLevel oscillates with contraction factor -rho_w / (rho_a - rho_w)
+// (~ -0.471). Damping seaLevel with omega = (rho_a - rho_w) / rho_a cancels the linear mode
+// and converges max(|dS|, |delev|) < 0.5 m in 2-4 passes while always ending on settleWater
+// to preserve exact (< 1e-12) water volume conservation.
+template <typename SettleFn>
+void equilibrateElevationAndWater(SpherePlanet& planet, SphereProfile* prof, Workers* workers,
+                                  bool settleNeeded, bool fastDrawdownFirst,
+                                  const SettleFn& settleWater, bool skipFirstElevation = false) {
+    const auto runElevation = [&] {
+        ScopedSphereTimer timer(prof ? &prof->elevationUs : nullptr);
+        updateSphereElevation(planet, workers);
+    };
+    if (!settleNeeded || planet.surfaceWater <= 0.0) {
+        if (!skipFirstElevation) runElevation();
+        if (settleNeeded) settleWater(fastDrawdownFirst);
+        return;
+    }
+    constexpr int MaxHydroIsostaticIters = 4;
+    constexpr double HydroTolM = 0.5;
+    constexpr double RelaxationOmega = (AsthenosphereDensity - SeawaterDensity) / AsthenosphereDensity;
+    static thread_local std::vector<uint8_t> prevWet;
+    for (int iter = 0; iter < MaxHydroIsostaticIters; ++iter) {
+        const double seaIn = planet.seaLevel;
+        const bool hadOcean = seaIn != DryWaterLevel && planet.oceanWet.size() == planet.elevation.size();
+        prevWet.assign(planet.oceanWet.begin(), planet.oceanWet.end());
+        if (iter > 0 || !skipFirstElevation) runElevation();
+        settleWater(iter == 0 && fastDrawdownFirst);
+        const double seaOut = planet.seaLevel;
+        if (seaOut == DryWaterLevel) break;
+        const bool wetSame = (prevWet.size() == planet.oceanWet.size())
+            && std::equal(prevWet.begin(), prevWet.end(), planet.oceanWet.begin());
+        const double seaDelta = hadOcean ? std::abs(seaOut - seaIn) : (HydroTolM + 1.0);
+        // When oceanWet is unchanged and |seaOut - seaIn| < HydroTolM, linearity of the
+        // flexural operator bounds the remaining elevation residual by (rho_w/(rho_a-rho_w))*seaDelta
+        // <= 0.471 * HydroTolM < 0.24 m without comparing against the previous geological step's bed.
+        if (hadOcean && wetSame && seaDelta < HydroTolM) break;
+        if (iter + 1 < MaxHydroIsostaticIters && hadOcean && seaDelta >= HydroTolM) {
+            planet.seaLevel = std::fma(RelaxationOmega, seaOut - seaIn, seaIn);
+        }
     }
 }
 
@@ -128,10 +175,6 @@ void runGeologicalStep(SpherePlanet& planet, double dtYears, Workers* workers,
     }
     planet.peakLidSpeedMPerYear = std::sqrt(peakLidSpeedSquared);
     planet.rmsLidSpeedMPerYear = lidAreaSum > 0.0 ? std::sqrt(rmsLidSpeedSum / lidAreaSum) : 0.0;
-    {
-        ScopedSphereTimer timer(prof ? &prof->elevationUs : nullptr);
-        updateSphereElevation(planet, workers);
-    }
     const bool hasMarineAfter = std::any_of(planet.marineCellM3.begin(), planet.marineCellM3.end(),
                                             [](double v) { return v > 0.0; });
     if (planet.surfaceWater > 0.0 && (!wasWet || (!hasMarineAfter && planet.ledger.oceanSaltKg > 0.0))) {
@@ -150,15 +193,17 @@ void runGeologicalStep(SpherePlanet& planet, double dtYears, Workers* workers,
             solveSphereSeaLevel(planet, false);
         }
     };
-    if (planet.surfaceWater > 0.0 || wasWet) settleWater(false);
+    equilibrateElevationAndWater(planet, prof, workers, planet.surfaceWater > 0.0 || wasWet, false, settleWater);
+    {
+        ScopedSphereTimer timer(prof ? &prof->climateUs : nullptr);
+        updateMeanSphereRain(planet, workers);
+    }
+    updateSphereCrustGeotherm(planet, workers);
     const bool weathered = wasWet && planet.surfaceWater > 0.0;
     thread_local std::vector<SphereRiverExchange> stepRiverExchange;
     bool hasStepRiverExchange = false;
+    bool postGeomChanged = false;
     if (weathered) {
-        {
-            ScopedSphereTimer timer(prof ? &prof->climateUs : nullptr);
-            updateMeanSphereRain(planet, workers);
-        }
         planet.landformExchange.resize(size_t(planet.grid->cells));
         // On a fully submerged ocean world (no dry land and no standing freshwater),
         // rivers and coastal wave erosion have no subaerial cells to act on, so avoid
@@ -204,17 +249,21 @@ void runGeologicalStep(SpherePlanet& planet, double dtYears, Workers* workers,
             if (eroded) {
                 ScopedSphereTimer timer(prof ? &prof->elevationUs : nullptr);
                 updateSphereElevation(planet, workers);
+                postGeomChanged = true;
             }
-            // Run seafloor hydrothermal hydration before the post-erosion basin settle so
-            // both surface-water changes share one Fill-Spill-Merge pass instead of two.
+            // Run seafloor hydrothermal hydration before the post-erosion hydro-isostatic
+            // closure so both crust mass redistribution and ocean drawdown share one loop.
             const double beforeHydration = planet.surfaceWater;
             {
                 ScopedSphereTimer timer(prof ? &prof->crustWaterUs : nullptr);
                 stepSphereCrustWater(planet, dtYears, workers);
             }
             if (eroded || priorFresh > 0.0 || planet.freshwaterVolume != priorFresh
-                || planet.surfaceWater != priorSurf || planet.surfaceWater != beforeHydration)
-                settleWater(!eroded && priorFresh == 0.0 && planet.freshwaterVolume == 0.0);
+                || planet.surfaceWater != priorSurf || planet.surfaceWater != beforeHydration) {
+                equilibrateElevationAndWater(planet, prof, workers, true,
+                                             !eroded && priorFresh == 0.0 && planet.freshwaterVolume == 0.0,
+                                             settleWater, true);
+            }
         } else {
             std::fill(planet.riverDischarge.begin(), planet.riverDischarge.end(), 0.0f);
             std::fill(planet.riverLevel.begin(), planet.riverLevel.end(), DryWaterLevel);
@@ -223,7 +272,8 @@ void runGeologicalStep(SpherePlanet& planet, double dtYears, Workers* workers,
                 ScopedSphereTimer timer(prof ? &prof->crustWaterUs : nullptr);
                 stepSphereCrustWater(planet, dtYears, workers);
             }
-            if (planet.surfaceWater != beforeHydration) settleWater(true);
+            if (planet.surfaceWater != beforeHydration)
+                equilibrateElevationAndWater(planet, prof, workers, true, true, settleWater, true);
         }
     } else {
         std::fill(planet.riverDischarge.begin(), planet.riverDischarge.end(), 0.0f);
@@ -234,17 +284,18 @@ void runGeologicalStep(SpherePlanet& planet, double dtYears, Workers* workers,
             wind = transportSphereSand(planet, dtYears, false, workers, planet.landformExchange);
         }
         if (wind.moved) {
-            {
-                ScopedSphereTimer timer(prof ? &prof->elevationUs : nullptr);
-                updateSphereElevation(planet, workers);
-            }
-            if (planet.surfaceWater > 0.0 || wasWet) settleWater(false);
+            equilibrateElevationAndWater(planet, prof, workers, planet.surfaceWater > 0.0 || wasWet, false, settleWater);
+            postGeomChanged = true;
         }
     }
-    // The first wet endpoint can dissolve CO₂ without past wet weathering.
+    // Pass dtYears on both weathered intervals and dry intervals (so hot dry Urey thermal
+    // decarbonation > 900 K executes while PlanetCarbon skips ocean chemistry when water == 0);
+    // the first wet condensation endpoint (!wasWet && surfaceWater > 0) still passes 0.0 so
+    // CO2 dissolves without fabricating past wet weathering during the dry interval.
+    const double carbonDtYears = (weathered || planet.surfaceWater <= 0.0) ? dtYears : 0.0;
     {
         ScopedSphereTimer timer(prof ? &prof->carbonUs : nullptr);
-        stepPlanetCarbon(planet, weathered ? dtYears : 0.0, workers,
+        stepPlanetCarbon(planet, carbonDtYears, workers,
                          hasStepRiverExchange ? std::span<const SphereRiverExchange>(stepRiverExchange)
                                               : std::span<const SphereRiverExchange>{});
     }
@@ -255,16 +306,14 @@ void runGeologicalStep(SpherePlanet& planet, double dtYears, Workers* workers,
         impacted = stepPlanetaryImpacts(planet, previous, planet.time, workers);
     }
     if (impacted) {
-        {
-            ScopedSphereTimer timer(prof ? &prof->elevationUs : nullptr);
-            updateSphereElevation(planet, workers);
-        }
-        settleWater(false);
+        equilibrateElevationAndWater(planet, prof, workers, planet.surfaceWater > 0.0 || wasWet, false, settleWater);
+        postGeomChanged = true;
         {
             ScopedSphereTimer timer(prof ? &prof->carbonUs : nullptr);
             stepPlanetCarbon(planet, 0.0, workers);
         }
     }
+    if (postGeomChanged) updateSphereCrustGeotherm(planet, workers);
     if (!planet.marineCellM3.empty() && (planet.surfaceWater > 0.0 || wasWet)) {
         ScopedSphereTimer timer(prof ? &prof->publishMarineUs : nullptr);
         publishSphereMarineGeometry(planet, false);
@@ -506,6 +555,8 @@ SpherePlanet evolveSpherePlanet(uint64_t seed, double time, int icoLevel, Worker
     stepSphereTectonics(planet, 0.0, {}, workers);
     updateSphereElevation(planet, workers);
     solveSphereSeaLevel(planet, false);
+    updateMeanSphereRain(planet, workers);
+    updateSphereCrustGeotherm(planet, workers);
     advanceGeology(planet, std::isfinite(time) ? std::max(0.0, time) : 0.0, workers, onProgress, cancel);
     if (!cancel || !cancel->load(std::memory_order_relaxed)) publishSurface(planet, workers);
     return planet;

@@ -1,5 +1,5 @@
 // Shallow slab parcel advection, dynamic dip/rollback kinematics, conductive heating, P-T MORB dehydration,
-// carbonate dissolution, eclogite phase buoyancy, hinge bending, and buoyant exhumation share one owner (567 lines).
+// carbonate dissolution, eclogite phase buoyancy, hinge bending, and buoyant exhumation share one owner (576 lines).
 #include "sphere/fn/SphereSlabPath.hpp"
 
 #include "astronomy/constant/Sky.hpp"
@@ -389,6 +389,15 @@ SlabPathAdvance advanceSlabPath(SlabPath& path, double acceptedDistanceM, SlabPa
         }
         addMaterial(result.delivered, moved.material);
         result.deliveredExcessKg += attachedExcess(moved, arcPathM, arcPathM, descent);
+        // McKenzie (1969); Stein & Stein (1996); Syracuse et al. (2010), credits/planet.md:
+        // subducted slab thermal enthalpy deficit carried by the cold lithospheric mantle root
+        // (c_p / alpha * thermalExcessKg) plus subducted mafic crust below ambient mantle temperature.
+        const double rootDeficitJ = std::max(0.0, moved.thermalExcessKg)
+            * (SilicateHeatCapacity / LithosphereExpansion);
+        const double maficVol = moved.material.basalt + moved.material.basaltSediment + moved.material.residue;
+        const double crustDeficitJ = maficVol * BasaltDensity * SilicateHeatCapacity
+            * std::max(0.0, ambientKelvin - moved.basaltKelvin);
+        result.deliveredThermalDeficitJ += rootDeficitJ + crustDeficitJ;
     };
 
     for (auto& parcel : path.pending) {

@@ -1,4 +1,4 @@
-// Cohesive tectonic substep coordinator (407 lines): mantle-lid feedback projection,
+// Cohesive tectonic substep coordinator (563 lines): mantle-lid feedback projection,
 // sparse down-dip slab deposition, CFL-bounded rheology, subduction and crust transport.
 #include "sphere/fn/SphereTectonics.hpp"
 
@@ -7,6 +7,7 @@
 #include "core/fn/Exact.hpp"
 #include "core/service/Workers.hpp"
 #include "geometry/constant/Sphere.hpp"
+#include "hydrology/constant/Water.hpp"
 #include "planet/constant/Scale.hpp"
 #include "sphere/constant/Crust.hpp"
 #include "sphere/fn/LidStrength.hpp"
@@ -134,11 +135,12 @@ void projectTectonicFeedbackToMantle(const SpherePlanet& planet, double boundary
     // under the overriding plate, normalized conservatively on Gauss-Legendre node areas.
     if (basisMatches && planet.grid && !planet.tectonics.slabBasalt.empty()) {
         const IcoGrid& grid = *planet.grid;
+        const bool hasSlabThermal = planet.tectonics.slabThermalDeficitJ.size() == size_t(grid.cells);
         const double tp = planet.state.mantlePotentialKelvin;
         const double ts = planet.surfaceKelvin;
         const double lidBottomK = std::min(PrimordialSolidusK, tp);
         const double deltaTLid = std::max(0.0, tp - 0.5 * (ts + lidBottomK));
-        if (deltaTLid > 0.0) {
+        if (hasSlabThermal || deltaTLid > 0.0) {
             // Exact thermal energy conservation for subducted slabs (McKenzie 1969; Stein & Stein 1996;
             // Syracuse et al. 2010; White, McKenzie & O'Nions 1992, credits/planet.md):
             // 1. Drain timescale matches the exact 24 Myr residence time of slabBasalt in SphereSubduction.cpp
@@ -147,8 +149,10 @@ void projectTectonicFeedbackToMantle(const SpherePlanet& planet, double boundary
             //    the cold slab core sinks into the lower mantle (McKenzie 1969; Stein & Stein 1996;
             //    Syracuse et al. 2010), preventing sub-continental freezing while keeping trench
             //    downwellings active for continental arc accretion.
-            // 3. Oceanic crust thickness is floored at standard 7 km MORB crust so depleted donor cells
-            //    cannot fabricate phantom slab lithosphere volume.
+            // 3. When slabThermalDeficitJ is populated (all active subduction runs), slab cooling is
+            //    computed strictly from the subducted slab's own thermal state, independent of later
+            //    mutations to the surface donor cell. Legacy slabBasalt-only fixtures fall back to
+            //    the donor column floored at standard 7 km MORB crust.
             constexpr double SlabDrainSec = DeepSlabResidenceYears * JulianYear;
             constexpr double UpperMantleSlabFraction = 0.35;
             constexpr double StandardOceanBasaltM = 7000.0;
@@ -181,22 +185,34 @@ void projectTectonicFeedbackToMantle(const SpherePlanet& planet, double boundary
                 const uint8_t deg = grid.degree[size_t(donor)];
                 const auto& donorSlabs = planet.tectonics.slabBasalt[size_t(donor)];
                 bool anySlab = false;
-                for (uint8_t k = 0; k < deg; ++k) {
-                    if (donorSlabs[k] > 0.0) { anySlab = true; break; }
+                if (hasSlabThermal) {
+                    const auto& donorDeficits = planet.tectonics.slabThermalDeficitJ[size_t(donor)];
+                    for (uint8_t k = 0; k < deg; ++k) {
+                        if (donorDeficits[k] > 0.0) { anySlab = true; break; }
+                    }
+                } else {
+                    for (uint8_t k = 0; k < deg; ++k) {
+                        if (donorSlabs[k] > 0.0) { anySlab = true; break; }
+                    }
                 }
                 if (!anySlab) continue;
-                const double lidM = lithosphereDepthAt(planet, size_t(donor));
-                if (!(lidM > 0.0)) continue;
 
-                const double area = grid.area[size_t(donor)];
-                const double rawBasaltM = (!planet.basalt.empty() && area > 0.0) ? planet.basalt[size_t(donor)] / area : 0.0;
-                const double hb = std::max(StandardOceanBasaltM, rawBasaltM);
-                const double coeff = UpperMantleSlabFraction * MantleDensity * SilicateHeatCapacity
-                    * deltaTLid * (lidM / hb) / SlabDrainSec;
+                double legacyCoeff = 0.0;
+                if (!hasSlabThermal) {
+                    const double lidM = lithosphereDepthAt(planet, size_t(donor));
+                    if (!(lidM > 0.0)) continue;
+                    const double area = grid.area[size_t(donor)];
+                    const double rawBasaltM = (!planet.basalt.empty() && area > 0.0) ? planet.basalt[size_t(donor)] / area : 0.0;
+                    const double hb = std::max(StandardOceanBasaltM, rawBasaltM);
+                    legacyCoeff = UpperMantleSlabFraction * MantleDensity * SilicateHeatCapacity
+                        * deltaTLid * (lidM / hb) / SlabDrainSec;
+                }
 
                 for (uint8_t k = 0; k < deg; ++k) {
-                    const double slabVol = donorSlabs[k];
-                    if (!(slabVol > 0.0)) continue;
+                    const double qDotW = hasSlabThermal
+                        ? (UpperMantleSlabFraction * planet.tectonics.slabThermalDeficitJ[size_t(donor)][k] / SlabDrainSec)
+                        : (legacyCoeff * donorSlabs[k]);
+                    if (!(qDotW > 0.0)) continue;
                     const int overriding = grid.neighbors[size_t(donor)][k];
                     const Vec3 cDonor = grid.centre[size_t(donor)];
                     const Vec3 cOver = grid.centre[size_t(overriding)];
@@ -206,7 +222,6 @@ void projectTectonicFeedbackToMantle(const SpherePlanet& planet, double boundary
                     const Vec3 dipCenter = towardLenSq > 0.0
                         ? normalized(trenchMid * cosArc + rawToward * (sinArc / std::sqrt(towardLenSq)))
                         : cOver;
-                    const double qDotW = coeff * slabVol;
 
                     // Restrict scan to the angular window [lat +/- kernelRad] x [lon +/- dLonSpan].
                     const double dipHoriz = std::sqrt(std::max(0.0, 1.0 - dipCenter.z * dipCenter.z));
@@ -278,6 +293,7 @@ void stepSphereTectonics(SpherePlanet& planet, double dtYears, LidHeat lidHeat, 
     remeltOpenCrust(planet);
     if (!planet.tectonics.nucleated) {
         planet.tectonics.slabPullMass.clear();
+        planet.tectonics.slabThermalDeficitJ.clear();
         if (!planet.tectonics.underthrust.empty()) {
             ScopedSphereTimer timer(prof ? &prof->subductionUs : nullptr);
             subductSphereCrustInto(planet, dtYears, planet.tectonics.arcSupply, workers, {}, sc.flow.openedCells,
@@ -316,8 +332,76 @@ void stepSphereTectonics(SpherePlanet& planet, double dtYears, LidHeat lidHeat, 
     };
     if (workers && edgeCount >= 8192) workers->parallelFor(edgeCount, computeClosing, 4096);
     else computeClosing(0, edgeCount);
+    const double tp = planet.state.mantlePotentialKelvin;
+    const double ts = planet.surfaceKelvin;
+    const double lidBottomK = std::min(PrimordialSolidusK, tp);
+    const double deltaTLid = std::max(0.0, tp - 0.5 * (ts + lidBottomK));
+    constexpr double StandardOceanBasaltM = 7000.0;
+    const double thermalScale = MantleDensity * SilicateHeatCapacity * deltaTLid;
+    const double subDrained = -exact::expm1(-subDt / DeepSlabResidenceYears);
+    const size_t nCells = size_t(grid.cells);
+    if (planet.tectonics.slabBasalt.size() == nCells && planet.tectonics.slabThermalDeficitJ.size() != nCells) {
+        planet.tectonics.slabThermalDeficitJ.assign(nCells, {});
+        for (int i = 0; i < grid.cells; ++i) {
+            const uint8_t deg = grid.degree[size_t(i)];
+            const auto& slabs = planet.tectonics.slabBasalt[size_t(i)];
+            bool any = false;
+            for (uint8_t k = 0; k < deg; ++k) any |= slabs[k] > 0.0;
+            if (!any) continue;
+            const double lidM = lithosphereDepthAt(planet, size_t(i));
+            if (!(lidM > 0.0) || !(thermalScale > 0.0)) continue;
+            const double area = grid.area[size_t(i)];
+            const double rawBasaltM = (!planet.basalt.empty() && area > 0.0) ? planet.basalt[size_t(i)] / area : 0.0;
+            const double hb = std::max(StandardOceanBasaltM, rawBasaltM);
+            const double perM3 = thermalScale * (lidM / hb);
+            for (uint8_t k = 0; k < deg; ++k) {
+                if (slabs[k] > 0.0) planet.tectonics.slabThermalDeficitJ[size_t(i)][k] = perM3 * slabs[k];
+            }
+        }
+    }
+    struct SlabThermalScratch {
+        std::vector<std::array<double, 6>> prevBasalt;
+        std::vector<std::array<double, 6>> pathPerM3;
+        std::vector<double> cellPerM3;
+    };
+    static thread_local SlabThermalScratch tlsSlab;
+    const bool trackSlabThermal = planet.tectonics.slabBasalt.size() == nCells
+        && planet.tectonics.slabThermalDeficitJ.size() == nCells;
+    if (trackSlabThermal) {
+        tlsSlab.prevBasalt.resize(nCells);
+        tlsSlab.pathPerM3.resize(nCells);
+        tlsSlab.cellPerM3.resize(nCells);
+    }
     for (int s = 0; s < substeps; ++s) {
         std::copy(sc.flow.flux.begin(), sc.flow.flux.end(), sc.flux.begin());
+        if (trackSlabThermal) {
+            std::copy(planet.tectonics.slabBasalt.begin(), planet.tectonics.slabBasalt.end(), tlsSlab.prevBasalt.begin());
+            for (size_t i = 0; i < nCells; ++i) {
+                tlsSlab.pathPerM3[i] = {};
+                const double lidM = lithosphereDepthAt(planet, i);
+                const double area = grid.area[i];
+                const double rawBasaltM = (!planet.basalt.empty() && area > 0.0) ? planet.basalt[i] / area : 0.0;
+                const double hb = std::max(StandardOceanBasaltM, rawBasaltM);
+                tlsSlab.cellPerM3[i] = (lidM > 0.0 && thermalScale > 0.0) ? thermalScale * (lidM / hb) : 0.0;
+            }
+            for (const auto& contact : planet.tectonics.underthrust) {
+                if (contact.path.pending.empty() || contact.donor < 0 || contact.donor >= grid.cells) continue;
+                const auto& front = contact.path.pending.front().intake;
+                if (!(front.thermalThicknessM > 0.0) || !(thermalScale > 0.0)) continue;
+                const double pathBasaltM = (front.basaltBasePressurePa > front.basaltTopPressurePa)
+                    ? (front.basaltBasePressurePa - front.basaltTopPressurePa) / (BasaltDensity * Gravity)
+                    : 0.0;
+                const double hb = std::max(StandardOceanBasaltM, pathBasaltM);
+                const double perM3 = thermalScale * (front.thermalThicknessM / hb);
+                const uint8_t deg = grid.degree[size_t(contact.donor)];
+                for (uint8_t k = 0; k < deg; ++k) {
+                    if (grid.cellEdges[size_t(contact.donor)][k] == contact.edge) {
+                        tlsSlab.pathPerM3[size_t(contact.donor)][k] = perM3;
+                        break;
+                    }
+                }
+            }
+        }
         {
             ScopedSphereTimer timer(prof ? &prof->subductionUs : nullptr);
             subductSphereCrustInto(planet, subDt, sc.totalArc, workers, sc.flow.compression, sc.flow.openedCells,
@@ -329,9 +413,71 @@ void stepSphereTectonics(SpherePlanet& planet, double dtYears, LidHeat lidHeat, 
                                    s == 0,
                                    s > 0);
         }
+        if (trackSlabThermal) {
+            const double keep = 1.0 - subDrained;
+            for (size_t i = 0; i < nCells; ++i) {
+                const uint8_t deg = grid.degree[i];
+                const auto& oldSlabs = tlsSlab.prevBasalt[i];
+                const auto& newSlabs = planet.tectonics.slabBasalt[i];
+                auto& deficits = planet.tectonics.slabThermalDeficitJ[i];
+                const auto& pathRate = tlsSlab.pathPerM3[i];
+                const double cellRate = tlsSlab.cellPerM3[i];
+                for (uint8_t k = 0; k < deg; ++k) {
+                    const double newVol = newSlabs[k];
+                    if (!(newVol > 0.0)) {
+                        deficits[k] = 0.0;
+                        continue;
+                    }
+                    const double deliveredVol = std::max(0.0, newVol - oldSlabs[k] * keep);
+                    const double perM3 = pathRate[k] > 0.0 ? pathRate[k] : cellRate;
+                    deficits[k] = deficits[k] * keep + deliveredVol * perM3;
+                }
+            }
+        }
         {
-            ScopedSphereTimer timer(prof ? &prof->crustTransportUs : nullptr);
-            moveSphereCrust(planet, sc.flux, subDt, workers, false);
+            // Preserve and conservatively advect dissolved magmatic carbon (MagmaticStock::carbonMol)
+            // across moveSphereCrust using the same CFL <= 0.5 plate flux until SphereCrustTransport
+            // carries carbonMol natively in MeltState.
+            static thread_local std::vector<std::array<double, 3>> savedMagmaC;
+            bool hasMagmaCarbon = false;
+            if (planet.magmaticCrust.size() == nCells) {
+                savedMagmaC.resize(nCells);
+                for (size_t i = 0; i < nCells; ++i) {
+                    const auto& mc = planet.magmaticCrust[i];
+                    savedMagmaC[i] = {mc.intrusion.carbonMol, mc.lava.carbonMol, mc.felsic.carbonMol};
+                    if (mc.intrusion.carbonMol > 0.0 || mc.lava.carbonMol > 0.0 || mc.felsic.carbonMol > 0.0)
+                        hasMagmaCarbon = true;
+                }
+            }
+            {
+                ScopedSphereTimer timer(prof ? &prof->crustTransportUs : nullptr);
+                moveSphereCrust(planet, sc.flux, subDt, workers, false);
+            }
+            if (hasMagmaCarbon && planet.magmaticCrust.size() == nCells) {
+                static thread_local std::vector<std::array<double, 3>> nextMagmaC;
+                nextMagmaC = savedMagmaC;
+                for (int e = 0; e < edgeCount; ++e) {
+                    const double f = sc.flux[size_t(e)];
+                    if (f == 0.0) continue;
+                    const auto& edge = grid.edges[size_t(e)];
+                    const size_t donor = size_t(f > 0.0 ? edge.left : edge.right);
+                    const size_t recv = size_t(f > 0.0 ? edge.right : edge.left);
+                    const auto& src = savedMagmaC[donor];
+                    if (src[0] <= 0.0 && src[1] <= 0.0 && src[2] <= 0.0) continue;
+                    const double share = std::min(1.0, std::abs(f) * subDt / grid.area[donor]);
+                    for (size_t sp = 0; sp < 3; ++sp) {
+                        const double moved = std::min(nextMagmaC[donor][sp], src[sp] * share);
+                        nextMagmaC[donor][sp] -= moved;
+                        nextMagmaC[recv][sp] += moved;
+                    }
+                }
+                for (size_t i = 0; i < nCells; ++i) {
+                    auto& mc = planet.magmaticCrust[i];
+                    mc.intrusion.carbonMol = nextMagmaC[i][0];
+                    mc.lava.carbonMol = nextMagmaC[i][1];
+                    mc.felsic.carbonMol = nextMagmaC[i][2];
+                }
+            }
         }
     }
     // Restore true kinematic surface divergence from the undeducted plate flux:

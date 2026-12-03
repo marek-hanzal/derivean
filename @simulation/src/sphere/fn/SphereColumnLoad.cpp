@@ -1,4 +1,4 @@
-// Cohesive lithospheric column load, Airy buoyancy, GPE and subduction sinking package (333 lines).
+// Cohesive lithospheric column load, Airy buoyancy, GPE and subduction sinking package (338 lines).
 #include "sphere/fn/SphereColumnLoad.hpp"
 
 #include "hydrology/constant/Water.hpp"
@@ -168,9 +168,13 @@ SphereColumnLoad sphereColumnLoadAt(const SpherePlanet& planet, std::size_t cell
     static constexpr MagmaticCrust EmptyMagma{};
     const auto& magma = planet.magmaticCrust.empty() ? EmptyMagma : planet.magmaticCrust[cell];
     // Follow the terrain and emplacement stack from the exposed surface.
-    // Molten silicate stocks are ~10% less dense than solid rock (Stolper et al. 1981).
+    // Stored magma volume is solid-rock equivalent V_solid; molten silicate expands to
+    // V_melt = V_solid / MoltenDensityFactor at density rho_solid * MoltenDensityFactor
+    // (Stolper et al. 1981; Lange & Carmichael 1987, credits/planet.md), conserving 100%
+    // of rock mass and lithostatic overburden pressure while expressing fusion buoyancy.
     // Only the part of a sinking layer above the Stefan front carries lid.
-    addLayer(magma.lava.volume, BasaltDensity * MoltenDensityFactor, false);
+    constexpr double InvMoltenDensityFactor = 1.0 / MoltenDensityFactor;
+    addLayer(magma.lava.volume * InvMoltenDensityFactor, BasaltDensity * MoltenDensityFactor, false);
     sinking.sedimentShare = addLayer(sedimentVolume(planet, cell), SedimentDensity, true);
     const double surface = planet.surfaceKelvin + planet.state.surfaceThermalResponse * planet.mantleTemp[cell];
     const double localMantleK = std::min(PrimordialSolidusK,
@@ -196,8 +200,8 @@ SphereColumnLoad sphereColumnLoadAt(const SpherePlanet& planet, std::size_t cell
     sinking.basaltShare = addLayer(compressedBasaltVol, effBasaltDensity, true);
     const double attachedBasaltM = sinking.basaltShare * basaltRefM;
     const double basaltBaseM = crust, basaltBaseLoad = mass;
-    addLayer(magma.felsic.volume, FelsicDensity * MoltenDensityFactor, false);
-    addLayer(magma.intrusion.volume, BasaltDensity * MoltenDensityFactor, false);
+    addLayer(magma.felsic.volume * InvMoltenDensityFactor, FelsicDensity * MoltenDensityFactor, false);
+    addLayer(magma.intrusion.volume * InvMoltenDensityFactor, BasaltDensity * MoltenDensityFactor, false);
     if (!planet.alteredCrust.empty())
         sinking.residueShare = addLayer(residueVolume(planet.alteredCrust[cell].residue), ResidualDensity, true);
 
@@ -276,7 +280,8 @@ SphereColumnLoad sphereSubductionColumnAt(const SpherePlanet& planet, std::size_
     };
     static constexpr MagmaticCrust EmptyMagma{};
     const auto& magma = planet.magmaticCrust.empty() ? EmptyMagma : planet.magmaticCrust[cell];
-    addLayer(magma.lava.volume, BasaltDensity * MoltenDensityFactor, false);
+    constexpr double InvMoltenDensityFactor = 1.0 / MoltenDensityFactor;
+    addLayer(magma.lava.volume * InvMoltenDensityFactor, BasaltDensity * MoltenDensityFactor, false);
     sinking.sedimentShare = addLayer(sedimentVolume(planet, cell), SedimentDensity, true);
     const double surface = planet.surfaceKelvin + planet.state.surfaceThermalResponse * planet.mantleTemp[cell];
     const double localMantleK = std::min(PrimordialSolidusK,
@@ -302,8 +307,8 @@ SphereColumnLoad sphereSubductionColumnAt(const SpherePlanet& planet, std::size_
     sinking.basaltShare = addLayer(compressedBasaltVol, effBasaltDensity, true);
     const double attachedBasaltM = sinking.basaltShare * basaltRefM;
     const double basaltBaseM = crust, basaltBaseLoad = mass;
-    addLayer(magma.felsic.volume, FelsicDensity * MoltenDensityFactor, false);
-    addLayer(magma.intrusion.volume, BasaltDensity * MoltenDensityFactor, false);
+    addLayer(magma.felsic.volume * InvMoltenDensityFactor, FelsicDensity * MoltenDensityFactor, false);
+    addLayer(magma.intrusion.volume * InvMoltenDensityFactor, BasaltDensity * MoltenDensityFactor, false);
     if (!planet.alteredCrust.empty())
         sinking.residueShare = addLayer(residueVolume(planet.alteredCrust[cell].residue), ResidualDensity, true);
 

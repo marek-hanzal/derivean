@@ -9,4 +9,7 @@ class Workers;
 // the mantle and the surface over the interval.
 void stepSphereHeatPipes(SpherePlanet& planet, double dtYears, Workers* workers = nullptr);
 
+// Total dissolved CO₂ currently stored across all crustal magmatic stocks (mol).
+double magmaticCrustCarbonMol(const SpherePlanet& planet);
+
 } // namespace derivean::sim
