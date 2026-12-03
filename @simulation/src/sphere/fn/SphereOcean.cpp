@@ -9,8 +9,10 @@
 #include "core/service/Workers.hpp"
 #include "geometry/constant/Sphere.hpp"
 #include "geometry/fn/Frame.hpp"
+#include "sphere/fn/AirThermodynamics.hpp"
 #include "sphere/fn/SpectralAir.hpp"
 #include "sphere/fn/SphereMarine.hpp"
+#include "sphere/fn/WaterPhase.hpp"
 
 #include <algorithm>
 #include <array>
@@ -23,18 +25,13 @@ namespace {
 constexpr double DragCoeff = 1.3e-3;       // Large & Pond (1981) neutral ocean wind drag coefficient
 constexpr double ThermoclineDepth = 600.0; // m, main pycnocline depth H (Pedlosky 1996)
 constexpr double SurfaceModeGain = 5.5;    // 1st-baroclinic-mode surface intensification over 600 m pycnocline
-constexpr double MixedDepth = 60.0;        // m, surface mixed-layer depth for upwelling heat exchange
+constexpr double MixedDepth = OceanMixedLayerDepthM; // m, surface mixed-layer depth for upwelling heat exchange
 constexpr double DeepTemp = 275.5;         // K, abyssal cold water temperature (~2.3 °C)
 constexpr double FreezeTemp = 271.35;      // K, seawater freezing point (~-1.8 °C)
 constexpr double AlphaT = 2.0e-4;          // 1/K thermal expansion coefficient
 constexpr double BetaS = 7.6e-4;           // m³/kg haline contraction coefficient
 constexpr double ThermalRelaxSec = 110.0 * 86400.0;  // bulk air-sea heat damping (~35 W/m²/K over upper layer)
 constexpr double SalinityRelaxSec = 180.0 * 86400.0; // E-P freshwater restoring timescale
-
-double seawaterFreezeKelvin(double salinity) {
-    // Millero (1978) seawater freezing point depression down to NaCl eutectic (~-21 °C).
-    return std::clamp(273.15 - 0.054 * std::max(0.0, salinity), 252.0, 273.15);
-}
 
 struct MarineCell {
     double depth{};
@@ -165,6 +162,15 @@ Vec3 prevailingSphereWind(Vec3 u, double angularSpeed) {
     return f.first * uEast + f.second * vNorth;
 }
 
+double abyssalOceanKelvin(double surfaceKelvin, double boilingKelvin, double salinity) {
+    const double sal = std::max(0.0, salinity);
+    const double meanFreeze = seawaterFreezeKelvin(sal);
+    const double tMaxDensity = std::clamp(277.13 - 0.215 * sal, meanFreeze, 277.15);
+    const double safeMax = std::max(meanFreeze, boilingKelvin);
+    const double deepFloor = std::min(safeMax, std::max(meanFreeze + 0.5, tMaxDensity));
+    return std::clamp(DeepTemp + 0.85 * (surfaceKelvin - 288.0), deepFloor, safeMax);
+}
+
 double oceanIceCover(double salinity, double surfaceKelvin) {
     // Millero (1978) seawater freezing point depression T_f(S): strictly 0 above T_f
     // and reaches 1.0 (100% closure) at T <= T_f (no freezing above 0 °C / T_f).
@@ -205,10 +211,13 @@ void solveSphereOcean(SpherePlanet& planet, const SpectralAir* air, Workers* wor
     const double omega = std::max(1.0e-6, planet.mantle.omega);
     const double omegaRatio = omega / 7.292115e-5;
     const double dx = std::max(grid.meanSpacing, 50000.0);
-    // Actual state-dependent air and seawater densities (ideal gas + linear EOS ρ_w(T, S)).
+    // Actual state-dependent gas-mixture air density and seawater EOS ρ_w(T, S).
     const double meanSal = std::max(0.0, planet.salinity);
     const double surfP = planet.state.surfacePressurePa > 0.0 ? planet.state.surfacePressurePa : 101325.0;
-    const double rhoAir = std::clamp(surfP / (287.05 * std::max(180.0, planet.surfaceKelvin)), 0.05, 200.0);
+    const AirColumnGas airGas = airColumnGas({planet.state.co2Bar * 1.0e5, planet.state.oxygenBar * 1.0e5});
+    const double refT = std::max(180.0, planet.surfaceKelvin);
+    const auto airThermo = airPointThermodynamics(airGas, surfP, refT, 0.0);
+    const double rhoAir = std::clamp(airThermo.densityKgM3, 0.05, 200.0);
     const double rhoWater = std::clamp(1000.0 + 0.78 * meanSal - 0.20 * (planet.surfaceKelvin - 277.15), 900.0, 1300.0);
     // Stommel (1948) bottom friction r chosen so western boundary layer delta_S = r / beta_mid ~ 0.85 * dx is sharp & resolved.
     const double betaMid = 2.0 * omega * 0.70710678 / PlanetRadius;
@@ -344,15 +353,13 @@ void solveSphereOcean(SpherePlanet& planet, const SpectralAir* air, Workers* wor
     const double salHi = std::min(350.0, meanSal * 1.26);
     const double maxSst = planet.state.boilingKelvin;
     const double meanFreeze = seawaterFreezeKelvin(meanSal);
-    const double tMaxDensity = std::clamp(277.13 - 0.215 * meanSal, meanFreeze, 277.15);
     const double safeMaxSst = std::max(meanFreeze, maxSst);
-    const double deepFloor = std::min(safeMaxSst, std::max(meanFreeze + 0.5, tMaxDensity));
-    const double deepTemp = std::clamp(DeepTemp + 0.85 * (planet.surfaceKelvin - 288.0), deepFloor, safeMaxSst);
+    const double deepTemp = abyssalOceanKelvin(planet.surfaceKelvin, maxSst, meanSal);
     const bool hasMagmaShare = planet.magmaShare.size() == n;
     const bool hasLavaStock = planet.magmaticCrust.size() == n;
 
-    // Precompute local hydrothermal lava-pool ocean plume heating factor [0..1] for submarine
-    // and coastal ocean cells contacting active lava pools (Lister 1974; Hardee 1980).
+    // Local hydrothermal lava-pool ocean plume heating factor [0..1] strictly on wet
+    // lava cells (Lister 1974; Hardee 1980; zero mesh-spacing-dependent neighbor bleed).
     ws.lavaPlumeHeat.assign(n, 0.0);
     if (hasLavaStock || hasMagmaShare) {
         for (int32_t c : ws.wet) {
@@ -363,16 +370,6 @@ void solveSphereOcean(SpherePlanet& planet, const SpectralAir* air, Workers* wor
             if (hasLavaStock) {
                 const double localLavaM = planet.magmaticCrust[i].lava.volume / std::max(grid.area[i], 1.0);
                 heat = std::max(heat, std::clamp(localLavaM / 12.0, 0.0, 1.0));
-                if (heat < 1.0) {
-                    const uint8_t deg = grid.degree[i];
-                    double nbrLava = 0.0;
-                    for (uint8_t k = 0; k < deg; ++k) {
-                        const size_t nb = size_t(grid.neighbors[i][k]);
-                        const double nbM = planet.magmaticCrust[nb].lava.volume / std::max(grid.area[nb], 1.0);
-                        if (nbM > 0.0) nbrLava += std::clamp(nbM / 18.0, 0.0, 1.0);
-                    }
-                    if (deg > 0) heat = std::max(heat, 0.60 * (nbrLava / double(deg)));
-                }
             }
             ws.lavaPlumeHeat[i] = heat;
         }
@@ -545,7 +542,10 @@ void solveSphereOcean(SpherePlanet& planet, const SpectralAir* air, Workers* wor
             row.sInvDiag = 1.0 / (cSum + InvTauS);
         }
 
-        for (int sweep = 0; sweep < 10; ++sweep) {
+        // Residual-driven Gauss-Seidel sweeps ensure consistent SST/salinity advection-diffusion
+        // convergence across L4/L5/L6 regardless of mesh spacing.
+        for (int sweep = 0; sweep < 40; ++sweep) {
+            double maxDelta = 0.0;
             for (size_t wi = 0; wi < wetCount; ++wi) {
                 const size_t i = size_t(ws.wet[wi]);
                 const auto& cell = ws.cells[i];
@@ -561,10 +561,17 @@ void solveSphereOcean(SpherePlanet& planet, const SpectralAir* air, Workers* wor
                 }
                 const double upwell = ws.sst[i] > deepTemp ? std::max(0.0, double(planet.oceanUpwelling[i])) / MixedDepth : 0.0;
                 const double rawT = (tRhs + upwell * deepTemp) / (row.tBaseDiag + upwell);
-                ws.tUnclamped[i] = std::min(rawT, safeMaxSst);
+                const double nextT = std::min(rawT, safeMaxSst);
+                maxDelta = std::max(maxDelta, std::abs(nextT - ws.tUnclamped[i]));
+                ws.tUnclamped[i] = nextT;
                 ws.sst[i] = std::clamp(rawT, tFreeze, safeMaxSst);
-                if (meanSal > 0.0) ws.sal[i] = std::clamp(sRhs * row.sInvDiag, salLo, salHi);
+                if (meanSal > 0.0) {
+                    const double nextS = std::clamp(sRhs * row.sInvDiag, salLo, salHi);
+                    maxDelta = std::max(maxDelta, std::abs(nextS - ws.sal[i]));
+                    ws.sal[i] = nextS;
+                }
             }
+            if (maxDelta < 1.0e-3) break;
         }
     }
 

@@ -37,7 +37,7 @@ constexpr double ReferenceOceanPH = 8.2;
 constexpr double ReferenceDeepK = 275.5;
 constexpr double PoreWarmingK = 9.0;
 constexpr double ReferencePoreK = ReferenceDeepK + PoreWarmingK;
-constexpr double MixedDepth = 60.0; // m, the mixed-layer scale in SphereOcean.cpp
+constexpr double MixedDepth = OceanMixedLayerDepthM; // shared mixed-layer scale from SphereOcean.hpp
 constexpr double MarineDissolution = 0.45e12; // mol/yr, modern basalt dissolution
 // Stoichiometric Ca supply ceiling of off-axis hydrothermal basalt carbonation
 // scales with fresh oceanic crust production: ~3 km²/yr modern seafloor × ~600 m
@@ -122,7 +122,7 @@ CarbonWeatheringCache prepareCarbonWeathering(const SpherePlanet& planet, Worker
     // tectonic death (ridgeMagmaKm3Yr == 0), never floored at an immortal 0.20 baseline.
     const double spreadScale = std::clamp(planet.state.ridgeMagmaKm3Yr / ReferenceRidgeMagmaKm3Yr, 0.0, 20.0);
     cache.marineCap = MarineSupplyMaxMolYr * spreadScale;
-    const double deepK = std::max(271.15, ReferenceDeepK + planet.surfaceKelvin - ReferenceSurfaceK);
+    const double deepK = abyssalOceanKelvin(planet.surfaceKelvin, planet.state.boilingKelvin, planet.salinity);
     constexpr double FelsicReferenceMolM3 = FelsicCaMolM3;
     const int cellsPerBlock = grid.cells <= 8192 ? 256 : 1024;
     const int blocks = (grid.cells + cellsPerBlock - 1) / cellsPerBlock;
@@ -196,10 +196,13 @@ CarbonWeatheringCache prepareCarbonWeathering(const SpherePlanet& planet, Worker
     return cache;
 }
 
-double weatherableCationsMol(const CarbonWeatheringCache& cache, double carbonPa, double oceanPH, double dtYears) {
+double weatherableCationsMol(const CarbonWeatheringCache& cache, double carbonPa, double oceanPH,
+                             double dtYears, double tempDriftK) {
     if (!cache.valid || !(dtYears > 0.0) || !std::isfinite(dtYears)) return 0.0;
+    const double tempScale = (tempDriftK != 0.0 && std::isfinite(tempDriftK))
+        ? approx::exp(std::clamp(tempDriftK / ContinentalTemperatureScale, -4.0, 4.0)) : 1.0;
     const double landRate = std::isfinite(carbonPa) ? cache.landShare * LandDissolution / ReferenceLandArea
-        * approx::pow(std::max(0.0, carbonPa) / ReferenceCarbonPa, ContinentalCarbonExponent) : 0.0;
+        * approx::pow(std::max(0.0, carbonPa) / ReferenceCarbonPa, ContinentalCarbonExponent) * tempScale : 0.0;
     const double marineRate = std::isfinite(oceanPH) ? MarineDissolution / ReferenceOceanArea
         * approx::exp10(SeaPorePHExponent * (ReferenceOceanPH - oceanPH)) : 0.0;
     double landMol = 0.0;

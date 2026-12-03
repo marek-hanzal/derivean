@@ -220,8 +220,8 @@ void stepPlanetCarbon(SpherePlanet& planet, double dtYears, Workers* workers,
     double seaIceFrac = 0.0;
     if (waterKg > 0.0) {
         const double tFreeze = seawaterFreezeKelvin(planet.salinity);
-        const double spanT = std::clamp((planet.surfaceKelvin - 270.0) / 100.0, 0.0, 1.0);
-        const double span = std::lerp(36.0, 20.0, spanT * spanT * (3.0 - 2.0 * spanT));
+        const double spanT = std::clamp((planet.surfaceKelvin - 288.0) / 80.0, 0.0, 1.0);
+        const double span = std::lerp(32.0, 20.0, spanT);
         const auto smoothIce = [](double u) {
             const double t = std::clamp(u, 0.0, 1.0);
             return t * t * (3.0 - 2.0 * t);
@@ -296,7 +296,8 @@ void stepPlanetCarbon(SpherePlanet& planet, double dtYears, Workers* workers,
             }
             if (mobile > 0.0 && carbon.silicateCalciumMol > 0.0) {
                 const auto pressures = gasPressures({solution.atmosphereMol * PaPerBar / CarbonMolPerBar, oxygenWeight}, steam);
-                const double cations = weatherableCationsMol(weatheringCache, pressures.carbonPa, solution.pH, effSubDt);
+                const double cations = weatherableCationsMol(weatheringCache, pressures.carbonPa, solution.pH,
+                                                             effSubDt, stepTempK - planet.surfaceKelvin);
                 // Carbonic weathering converts two CO₂ into bicarbonate per Ca (Kojima et al. 1997).
                 const double acidCapacity = 0.5 * (solution.atmosphereMol + solution.aqueousCo2Mol);
                 const double weathered = std::min({cations, carbon.silicateCalciumMol, acidCapacity});

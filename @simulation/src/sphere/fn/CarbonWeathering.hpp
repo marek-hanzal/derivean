@@ -36,7 +36,7 @@ CarbonWeatheringCache prepareCarbonWeathering(const SpherePlanet& planet, Worker
                                               std::span<const SphereRiverExchange> stepExchange = {},
                                               double exchangeDtYears = 0.0);
 double weatherableCationsMol(const CarbonWeatheringCache& cache, double carbonPa, double oceanPH,
-                             double dtYears);
+                             double dtYears, double tempDriftK = 0.0);
 
 // Potential moles of divalent cations released from the committed surface
 // during this interval. The carbon cycle debits the finite mineral inventory.

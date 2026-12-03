@@ -14,6 +14,7 @@
 #include "geometry/fn/Frame.hpp"
 #include "hydrology/constant/Water.hpp"
 #include "sphere/constant/Weather.hpp"
+#include "sphere/fn/IcoGrid.hpp"
 #include "sphere/fn/AirThermodynamics.hpp"
 #include "sphere/fn/PlanetHeat.hpp"
 #include "sphere/fn/SpectralBasis.hpp"
@@ -33,7 +34,8 @@ namespace {
 constexpr double AirDensity = 1.225;       // kg/m³
 constexpr double AlbedoOcean = 0.08;
 constexpr double AlbedoLand = 0.25;
-constexpr double HyperViscosity = 6.0e15;  // m⁴/s biharmonic damping (analytic exp(-ν k⁴ dt))
+// Truncation-independent biharmonic damping time at the shortest resolved wave (~8 hours).
+constexpr double ShortestWaveDampSec = 8.0 * 3600.0;
 // First-order tangent-plane departure projected back onto S². Reuses precomputed trig to avoid 4 calls/cell.
 void departureLatLon(double sinL, double cosL, double sinO, double cosO,
                      double u, double v, double dt, double& outLat, double& outLon) {
@@ -95,7 +97,8 @@ SpectralAir makeSpectralAir(const SpherePlanet& planet, int truncation) {
     projectWeatherSurface(air, planet);
     WeatherLakes lakes = projectWeatherLakes(air, planet);
     for (size_t i = 0; i < total; ++i) air.landMask[i] = std::max(air.landMask[i], lakes.cover[i]);
-    const double surfaceOffset = planet.surfaceKelvin - 288.0;
+    const bool hasClimateTemp = planet.grid && planet.temperature.size() == size_t(planet.grid->cells);
+    int32_t climateHint = -1;
     for (int j = 0; j < b.nLat; ++j) {
         const double sinL = b.mu[size_t(j)], cosL = b.cosLat[size_t(j)];
         for (int i = 0; i < b.nLon; ++i) {
@@ -104,8 +107,14 @@ SpectralAir makeSpectralAir(const SpherePlanet& planet, int truncation) {
             const size_t idx = size_t(j) * size_t(b.nLon) + size_t(i);
             const double above = air.orography[idx];
             const double land = air.landMask[idx] - lakes.cover[idx];
-            const double defaultT = std::clamp(250.0 + 52.0 * cosL - WeatherLapseRate * above, 220.0, 315.0)
-                                  + surfaceOffset;
+            double defaultT = 0.0;
+            if (hasClimateTemp) {
+                climateHint = locateCell(*planet.grid, dir, climateHint);
+                defaultT = double(planet.temperature[size_t(climateHint)]);
+            } else {
+                const double span = std::fma(std::clamp((planet.surfaceKelvin - 288.0) / 80.0, 0.0, 1.0), -12.0, 32.0);
+                defaultT = planet.surfaceKelvin + span * (cosL * cosL - 2.0 / 3.0) - WeatherLapseRate * above;
+            }
             const double oceanW = (planet.surfaceWater > 0.0 && air.seaSurfaceTemp.size() == total)
                 ? std::clamp(1.0 - air.landMask[idx], 0.0, 1.0)
                 : 0.0;
@@ -130,7 +139,7 @@ SpectralAir makeSpectralAir(const SpherePlanet& planet, int truncation) {
             const double baseRh = (land > 0.5 ? 0.44 : 0.62) - 0.14 * subtropDry + 0.12 * itczMoist + 0.26 * eddyMix;
             air.moisture[idx] = std::clamp(baseRh, 0.16, 0.88) * vapourCapacity(t);
             if (planet.surfaceWater > 0.0 && land > 0.0) {
-                air.snowpack[idx] = t < 272.0 ? land * std::clamp((272.0 - t) * 4.0, 0.0, 80.0) : 0.0;
+                air.snowpack[idx] = t < 273.15 ? land * std::clamp((273.15 - t) * 4.0, 0.0, 80.0) : 0.0;
                 air.soilMoisture[idx] = land * std::clamp(baseRh * 90.0, 8.0, 120.0);
             }
             air.cloudCover[idx] = std::clamp(0.32 + 0.48 * eddyMix + 0.22 * itczMoist - 0.20 * subtropDry, 0.0, 1.0);
@@ -286,7 +295,6 @@ void stepSpectralAir(SpectralAir& air, const SpherePlanet& planet, const Instant
     const double airCpJkgK = std::clamp(refThermo.heatCapacityJkgK, 600.0, 3000.0);
     // Effective grey greenhouse emissivity calibrated to the committed global thermal balance
     // (Stefan-Boltzmann radiative equilibrium: ε_eff σ T_surf^4 = (1 - α_B) S / 4 + q_geo).
-    constexpr double StefanBoltzmann = 5.670374419e-8;
     const double qGlobalSw = 0.25 * toaFlux * (1.0 - std::clamp(planet.state.bondAlbedo, 0.05, 0.90));
     const double qGeo = std::max(0.0, planet.state.mantleHeatFlux);
     const double tSurf2 = std::max(100.0, planet.surfaceKelvin) * std::max(100.0, planet.surfaceKelvin);
@@ -671,10 +679,12 @@ void stepSpectralAir(SpectralAir& air, const SpherePlanet& planet, const Instant
         aws.modeDamp.resize(size_t(b.modes));
         aws.modeCos.resize(size_t(b.modes));
         aws.modeSin.resize(size_t(b.modes));
+        const double maxLapSq = !b.lapSq.empty() ? b.lapSq.back() : 1.0;
+        const double hyperVisc = maxLapSq > 0.0 ? 1.0 / (ShortestWaveDampSec * maxLapSq) : 0.0;
         for (int k = 1; k < b.modes; ++k) {
             const int l = b.modeL[size_t(k)];
             const int m = b.modeM[size_t(k)];
-            aws.modeDamp[size_t(k)] = exact::exp(-HyperViscosity * b.lapSq[size_t(k)] * dt);
+            aws.modeDamp[size_t(k)] = exact::exp(-hyperVisc * b.lapSq[size_t(k)] * dt);
             if (m > 0 && l > 0) {
                 const double theta = (2.0 * air.rotation * double(m) / double(l * (l + 1))) * dt;
                 aws.modeCos[size_t(k)] = exact::cos(theta);

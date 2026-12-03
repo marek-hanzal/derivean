@@ -8,6 +8,11 @@ namespace derivean::sim {
 
 class Workers;
 
+inline constexpr double OceanMixedLayerDepthM = 60.0; // m, surface mixed-layer depth for air-sea / upwelling exchange
+
+// Abyssal deep-ocean temperature (K) coupled to surface temperature and salinity-dependent freezing/density.
+double abyssalOceanKelvin(double surfaceKelvin, double boilingKelvin, double salinity = MatureSalinity);
+
 // Radiative equilibrium sea surface temperature (K) before and after liquid limits.
 double oceanTemperatureForInsolation(double cosLat, double surfaceKelvin);
 double equilibriumOceanSst(double cosLat, double surfaceKelvin, double boilingKelvin,

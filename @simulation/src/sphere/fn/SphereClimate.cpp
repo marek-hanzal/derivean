@@ -182,6 +182,13 @@ double hydrostaticDatum(const SpherePlanet& planet, Workers* workers) {
     const IcoGrid& grid = *planet.grid;
     const int blockSize = grid.cells <= 8192 ? 256 : 1024;
     const int blocks = (grid.cells + blockSize - 1) / blockSize;
+    // State-dependent atmospheric scale height H = R_air * T / g from actual gas composition
+    // instead of hardcoded modern Earth 8400 m (McBride et al. 2002; Ding & Pierrehumbert 2016).
+    const AirColumnGas datumGas = airColumnGas({planet.state.co2Bar * 1.0e5, planet.state.oxygenBar * 1.0e5});
+    const double datumSurfP = std::max(1.0, planet.state.surfacePressurePa);
+    const double datumSurfK = std::max(150.0, planet.surfaceKelvin);
+    const auto datumThermo = airPointThermodynamics(datumGas, datumSurfP, datumSurfK, 0.0);
+    const double scaleHeightM = std::clamp(datumThermo.gasConstantJkgK * datumSurfK / Gravity, 2'500.0, 80'000.0);
     struct Integral { double weight{}, area{}; };
     std::vector<Integral> integrals(size_t(blocks), Integral{});
     const auto integrate = [&](int first, int last) {
@@ -190,7 +197,7 @@ double hydrostaticDatum(const SpherePlanet& planet, Workers* workers) {
             const int end = std::min(grid.cells, (block + 1) * blockSize);
             for (int cell = block * blockSize; cell < end; ++cell) {
                 const double height = sphereExposedSurfaceAt(planet, size_t(cell));
-                piece.weight += grid.area[cell] * approx::exp(-height / WeatherScaleHeight);
+                piece.weight += grid.area[cell] * approx::exp(-height / scaleHeightM);
                 piece.area += grid.area[cell];
             }
         }
@@ -202,7 +209,7 @@ double hydrostaticDatum(const SpherePlanet& planet, Workers* workers) {
         total.weight += piece.weight;
         total.area += piece.area;
     }
-    return total.area > 0.0 ? -WeatherScaleHeight * approx::log(total.weight / total.area) : 0.0;
+    return total.area > 0.0 ? -scaleHeightM * approx::log(total.weight / total.area) : 0.0;
 }
 
 void evaluateClimate(SpherePlanet& planet, const SpectralAir* air,
@@ -239,8 +246,11 @@ void evaluateClimate(SpherePlanet& planet, const SpectralAir* air,
     // Clausius-Clapeyron / radiative-convective hydrological intensity scaling (~+3.2%/K;
     // Held & Soden 2006; Allen & Ingram 2002), restoring positive runoff-temperature feedback.
     const double thermoPrecipScale = approx::exp(std::clamp(0.032 * (planet.surfaceKelvin - 288.0), -2.5, 2.2));
-    const double tMarineFreeze = std::clamp(273.15 - 0.054 * std::max(0.0, planet.salinity), 252.0, 273.15);
+    const double tMarineFreeze = seawaterFreezeKelvin(planet.salinity);
     const double meridSpan = std::fma(std::clamp((planet.surfaceKelvin - 288.0) / 80.0, 0.0, 1.0), -12.0, 32.0);
+    // Scale orographic barrier/condensation heights with local atmospheric scale height H / H_Earth.
+    const double atmScaleHeightM = std::clamp(airThermo.gasConstantJkgK * surfK / Gravity, 2'500.0, 80'000.0);
+    const double orographicScale = std::clamp(atmScaleHeightM / WeatherScaleHeight, 0.40, 3.0);
 
     static const auto stepWeights = [] {
         std::array<double, 10> w{};
@@ -411,9 +421,12 @@ void evaluateClimate(SpherePlanet& planet, const SpectralAir* air,
                 const double continentality = continentalityTable[size_t(landSteps)];
                 const double upwindRelief = maxUpwindGround - sourceHead;
                 const double localRelief = isWetMarine ? 0.0 : std::max(0.0, bed - sourceHead);
-                const double rainShadow = upwindRelief > 850.0 ? approx::exp(-(upwindRelief - 850.0) / 1250.0) : 1.0;
+                const double shadowOnsetM = 850.0 * orographicScale;
+                const double shadowDecayM = 1250.0 * orographicScale;
+                const double liftSatM = 1800.0 * orographicScale;
+                const double rainShadow = upwindRelief > shadowOnsetM ? approx::exp(-(upwindRelief - shadowOnsetM) / shadowDecayM) : 1.0;
                 const double moistureSupply = (0.28 + 0.86 * oceanFetch * sstEvapScale * (0.45 + 0.55 * continentality)) * rainShadow;
-                const double orographicLift = 0.46 * std::clamp(localRelief / 1800.0, 0.0, 1.0) * rainShadow * oceanFetch;
+                const double orographicLift = 0.46 * std::clamp(localRelief / liftSatM, 0.0, 1.0) * rainShadow * oceanFetch;
                 const double dryPenalty = subtropSubside * (0.08 + 0.62 * (1.0 - oceanFetch * continentality));
                 const double baseRain = std::max(0.0, (0.50 + itcz + stormTrack + orographicLift) * moistureSupply - dryPenalty);
                 const double rain = baseRain * thermoPrecipScale;
@@ -427,6 +440,13 @@ void evaluateClimate(SpherePlanet& planet, const SpectralAir* air,
     else evalClimate(0, grid.cells);
 
     if (hasWater) {
+        // Mesh-independent physical precipitation smoothing (L_smooth ~ 220 km): weight scales
+        // with (L_smooth / h)² so L4/L5/L6 smooth over the same physical synoptic length.
+        constexpr double PrecipSmoothLengthM = 220'000.0;
+        const double h = std::max(1.0, grid.meanSpacing);
+        const double smoothWeight = std::clamp(
+            0.5 * (PrecipSmoothLengthM * PrecipSmoothLengthM) / (h * h), 0.05, 0.42);
+        const double selfWeight = 1.0 - smoothWeight;
         ws.smoothTmp.resize(nCells);
         for (int pass = 0; pass < 2; ++pass) {
             const auto smoothPass = [&](int begin, int end) {
@@ -434,7 +454,7 @@ void evaluateClimate(SpherePlanet& planet, const SpectralAir* air,
                     const uint8_t deg = grid.degree[size_t(c)];
                     double sum = 0.0;
                     for (uint8_t k = 0; k < deg; ++k) sum += double(planet.precipitation[size_t(grid.neighbors[size_t(c)][k])]);
-                    ws.smoothTmp[size_t(c)] = float(0.58 * double(planet.precipitation[size_t(c)]) + 0.42 * (sum / double(deg)));
+                    ws.smoothTmp[size_t(c)] = float(selfWeight * double(planet.precipitation[size_t(c)]) + smoothWeight * (sum / double(deg)));
                 }
             };
             if (workers && grid.cells >= 1024) workers->parallelFor(grid.cells, smoothPass, 512);

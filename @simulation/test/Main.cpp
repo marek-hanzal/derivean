@@ -5,6 +5,7 @@
 // and `--groups` lists the groups.
 #include <algorithm>
 #include <cctype>
+#include <chrono>
 #include <cstring>
 #include <iostream>
 #include <string>
@@ -74,6 +75,8 @@ std::string lower(std::string text) {
 } // namespace
 
 int main(int argc, char** argv) {
+    std::cout << std::unitbuf;
+    std::cerr << std::unitbuf;
     std::vector<std::string> words, skipped;
     const char* group = nullptr;
     for (int a = 1; a < argc; ++a) {
@@ -103,6 +106,12 @@ int main(int argc, char** argv) {
         std::cerr << "no test in group " << group << '\n';
         return 2;
     }
-    for (const Test* test : chosen) test->run();
+    for (const Test* test : chosen) {
+        const auto t0 = std::chrono::steady_clock::now();
+        std::cout << "RUN  " << test->name << '\n';
+        test->run();
+        const double sec = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+        std::cout << "PASS " << test->name << " (" << sec << " s)\n";
+    }
     return 0;
 }

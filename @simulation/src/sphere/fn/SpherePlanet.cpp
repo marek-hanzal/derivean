@@ -347,9 +347,13 @@ bool advanceGeology(SpherePlanet& planet, double targetYears, Workers* workers,
         const double remaining = targetYears - planet.time;
         if (planet.nextStepYears <= 0.0) {
             const bool steamReservoir = vaporWaterVolume(planet) > 0.01 * planet.ledger.waterInventory;
-            const bool rapidlyCooling = planet.state.mantleHeatFlux > 1.0;
-            double nominal = rapidlyCooling ? RapidCoolingStepYears
-                : steamReservoir ? CoolingStepYears : SolidStepYears;
+            const double qMantle = std::max(0.0, planet.state.mantleHeatFlux);
+            const bool rapidlyCooling = qMantle > 1.0;
+            // Smooth thermal step transition across rapid magma-ocean cooling (no 40x step cliff at 1 W/m²).
+            const double thermalStep = qMantle > 0.25
+                ? std::clamp(CoolingStepYears / (4.0 * qMantle), RapidCoolingStepYears, CoolingStepYears)
+                : SolidStepYears;
+            double nominal = std::min(steamReservoir ? CoolingStepYears : SolidStepYears, thermalStep);
             // Bound the outer mechanical clock by characteristic plate speed (capped at 3x RMS
             // and 0.75 m/yr) so a single transient trench/rift spike never collapses global dt;
             // local advection and subduction already substep up to CFL <= 0.5 in stepSphereTectonics.
