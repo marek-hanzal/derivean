@@ -291,8 +291,12 @@ Trenhaile, A. S. (2000). Modeling the development of wave-cut shore platforms. *
 - **Model:** wave energy attenuates across an equilibrium shallow rock shore platform (~75% steady bed-friction shelter factor over geological intervals), keeping rocky cliff retreat step-size-invariant while unconsolidated sediment remains freely mobile.
 - **Used in:** `@simulation/src/sphere/fn/SphereCoast.cpp` (`volumeAfter`).
 
-### Mulder and Syvitski 1995; Mulder et al. 2003; Harris and Whiteway 2011: hyperpycnal turbidity currents and submarine canyons
+### Mulder and Syvitski 1995; Mulder et al. 2003; Meiburg and Kneller 2010; Harris and Whiteway 2011: hyperpycnal turbidity currents and submarine canyons
 Mulder, T., Syvitski, J. P. M. (1995). Turbidity currents generated at river mouths during exceptional discharges to the world oceans. *The Journal of Geology* 103(3), 285–299. [doi:10.1086/629747](https://doi.org/10.1086/629747)
+
+Ferguson, R. I. (1986). River loads underestimated by rating curves. *Water Resources Research* 22(1), 74–76. [doi:10.1029/WR022i001p00074](https://doi.org/10.1029/WR022i001p00074)
+
+Syvitski, J. P. M., Morehead, M. D., Bahr, D. B., Mulder, T. (2000). Estimating fluvial sediment transport: The rating parameters. *Water Resources Research* 36(9), 2747–2760. [doi:10.1029/2000WR900133](https://doi.org/10.1029/2000WR900133)
 
 Mulder, T., Syvitski, J. P. M., Migeon, S., Faugères, J.-C., Savoye, B. (2003). Marine hyperpycnal flows: initiation, behavior and related deposits. A review. *Marine and Petroleum Geology* 20(6–8), 861–882. doi:10.1016/j.marpetgeo.2003.01.003
 
@@ -300,12 +304,16 @@ Bagnold, R. A. (1962). Auto-suspension of transported sediment; turbidity curren
 
 Mulder, T., Alexander, J. (2001). The physical character of subaqueous sedimentary density flows and their deposits. *Sedimentology* 48(2), 269–299. [doi:10.1046/j.1365-3091.2001.00360.x](https://doi.org/10.1046/j.1365-3091.2001.00360.x)
 
+Akiyama, J., Stefan, H. G. (1984). Plunging flow into a reservoir: Theory. *Journal of Hydraulic Engineering* 110(4), 484–499. [doi:10.1061/(ASCE)0733-9429(1984)110:4(484)](https://doi.org/10.1061/(ASCE)0733-9429(1984)110:4(484))
+
+Meiburg, E., Kneller, B. (2010). Turbidity currents and their deposits. *Annual Review of Fluid Mechanics* 42, 135–156. [doi:10.1146/annurev-fluid-121108-145618](https://doi.org/10.1146/annurev-fluid-121108-145618)
+
 Harris, P. T., Whiteway, T. (2011). Global distribution of large submarine canyons: Geomorphic differences between active and passive continental margins. *Marine Geology* 285(1–4), 69–86. doi:10.1016/j.margeo.2011.05.008
 
 Parker, G., Fukushima, Y., Pantin, H. M. (1986). Self-accelerating turbidity currents. *Journal of Fluid Mechanics* 171, 145–181. [doi:10.1017/S0022112086001404](https://doi.org/10.1017/S0022112086001404)
 
 Pirmez, C., Imran, J. (2003). Reconstruction of turbidity currents in Amazon Channel. *Marine and Petroleum Geology* 20(6–8), 823–849. doi:10.1016/j.marpetgeo.2003.03.005
-- **Model:** river-fed hyperpycnal turbidity currents plunge when suspended sediment concentration (~35–42 kg/m³ critical threshold at modern salinity, capped at Bagnold's ~9% volume auto-suspension limit `~250 kg/m³`, Mulder & Alexander 2001) overcomes the freshwater-to-seawater density deficit (~26–27 kg/m³). Following Mulder & Syvitski (1995, Table 1 & §5), permanently dirty rivers whose annual-mean concentration exceeds the critical threshold plunge 100% hyperpycnally; for rivers that cross the threshold only during rare 10× flood peaks, DeRivean applies a continuous cubic flood-exceedance duty curve joining `0` at `meanConc = critConc / 10` to `1` at `meanConc = critConc` (avoiding a step discontinuity while keeping the bulk of load hypopycnal on coastal deltas/shelves). Hyperpycnal currents run before hypopycnal delta placement with duty-scaled canyon incision (`dt * hyperShare`) at Parker equilibrium speed `U = sqrt(g' H S / C_D)` over distance-integrated runouts (<= 1,500 km), distinguishing soft marine mud from hard bedrock erodibility and settling continuously onto turbidite fans.
+- **Model:** river-fed hyperpycnal turbidity currents plunge when daily suspended sediment concentration exceeds the critical threshold $C_{\text{crit}}$ overcoming the freshwater-to-seawater density deficit (capped at Bagnold's ~9% volume auto-suspension ceiling `~250 kg/m³`, Mulder & Alexander 2001). Exact log-normal daily concentration statistics (Ferguson 1986 Table 1 $\sigma = 0.75$; Syvitski et al. 2000) compute flood time duty $P(C \ge C_{\text{crit}})$, hyperpycnal sediment-mass share $f_{\text{hyper}}$, and conditional flood concentration $E[C \mid C \ge C_{\text{crit}}]$ continuously without any heuristic power curve. Critical densimetric Froude plunge depth $H = (Q_s / (W_c \sqrt{g'}))^{2/3}$ (Akiyama & Stefan 1984; Meiburg & Kneller 2010), Parker et al. (1986) equilibrium velocity $U = \sqrt{g' H S / C_D}$ and Eq. 12 Bagnold auto-suspension criterion $U S / w_s > 1$ alongside Shields (1936) critical shear stress, unified Stock & Montgomery (1999) stream-power incision efficiency with Sklar & Dietrich (2001) mudstone-to-bedrock tensile-strength ratio, and Ferguson & Church (2004) $25\,\mu\text{m}$ fine-silt settling velocity govern canyon incision and turbidite fan deposition (<= 1,500 km).
 - **Used in:** `@simulation/src/sphere/fn/SphereRivers.cpp` (`erodeSphereSurface`).
 
 ### Young 1999; Pierson and Moskowitz 1964; Shannon 1949; Holthuijsen 2007: global ocean swell fetch and Nyquist ray sampling

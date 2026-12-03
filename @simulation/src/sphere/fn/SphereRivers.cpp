@@ -1,4 +1,5 @@
-// Cohesive Priority-Flood routing, lake settlement, fluvial/glacial/hillslope erosion and sediment sweeps sharing one graph (1159 lines).
+// Cohesive Priority-Flood routing, lake settlement, fluvial/glacial/hillslope erosion and sediment sweeps sharing one graph (1345 lines).
+#include "sphere/constant/Crust.hpp"
 #include "sphere/constant/Mantle.hpp"
 #include "sphere/fn/SphereSurface.hpp"
 #include "sphere/fn/WaterPhase.hpp"
@@ -19,6 +20,7 @@
 #include <array>
 #include <cmath>
 #include <limits>
+#include <numbers>
 #include <numeric>
 #include <queue>
 #include <stdexcept>
@@ -409,7 +411,6 @@ RiverNetwork& routeWater(SpherePlanet& planet, double dtYears, bool settling = f
     return flow;
 }
 
-constexpr double ReferenceDischarge = 1.0e11; // m³/yr
 // Leopold & Maddock (1953) hydraulic channel width W_c = 4 * sqrt(Q_s) (m).
 // Keeps unit discharge q_ch = Q / W_c and channel bed area W_c * reach strictly
 // mesh-independent across L4/L5/L6/L7 (credits/landscape.md).
@@ -419,36 +420,112 @@ double riverChannelWidthM(double dischargeM3Yr, double maxWidthM) {
     return maxWidthM > 0.0 ? std::min(width, maxWidthM) : width;
 }
 
-// Reference channel unit discharge Q_ref / W_c(Q_ref) at 1e11 m³/yr (≈ 3169 m³/s, W_c ≈ 225.2 m).
-constexpr double ReferenceChannelUnitQ = 4.4408e8; // m²/yr
-// Effective net in-channel/floodplain settling speed calibrated to ~1200 km trunk suspended
-// transport length at Q_ref = 1e11 m³/yr (W_c ≈ 225 m; Milliman & Syvitski 1992; Syvitski &
-// Milliman 2007, credits/landscape.md): v_s,ch * W_c * L / Q_ref = 1 at L ≈ 1230 km.
-constexpr double ChannelSettlingMPerYear = 360.0;  // m/yr
-// Bedrock stream-power rock-incision scale calibrated from Stock & Montgomery (1999)
-// (K ~ 0.7-1.5e-6 m^(0.1)/yr bedrock erodibility at A_ref ~ 3.3e11 m², giving ~50 Myr
-// Airy-rebounded post-orogenic topographic e-folding; Baldwin et al. 2003; Ahnert 1970,
-// credits/landscape.md).
-constexpr double ErosionScale = 115'000.0;    // m/Myr of rock per unit slope at reference unit discharge
+// Ferguson & Church (2004) Eq. 4 & Table 2 universal grain settling velocity (m/s)
+// for natural mineral grains (C_1 = 18, C_2 = 1.0, water kinematic viscosity nu = 1.004e-6 m²/s
+// at 20 °C; credits/coasts.md, credits/landscape.md). Uses IEEE-754 exact std::sqrt only.
+double fergusonChurchSettlingMs(double grainDiameterM, double grainDensityKgM3, double fluidDensityKgM3) {
+    constexpr double C1 = 18.0;
+    constexpr double C2 = 1.0;
+    constexpr double WaterKinematicViscosityM2s = 1.004e-6;
+    if (!(grainDiameterM > 0.0) || !(grainDensityKgM3 > fluidDensityKgM3) || !(fluidDensityKgM3 > 0.0)) return 0.0;
+    const double rSub = (grainDensityKgM3 - fluidDensityKgM3) / fluidDensityKgM3;
+    const double d2 = grainDiameterM * grainDiameterM;
+    const double d3 = d2 * grainDiameterM;
+    return (rSub * Gravity * d2) / (C1 * WaterKinematicViscosityM2s + std::sqrt(0.75 * C2 * rSub * Gravity * d3));
+}
+
+// Sklar & Dietrich (2001) Table 1 & Eq. 1 rock abrasion erodibility scaling K ~ sigma_T^(-2)
+// relative to reference basaltic bedrock (sigma_T = 9.0 MPa; granite craton 10.0 MPa,
+// metamorphic orogen 9.5 MPa, volcanic arc tuff/andesite 8.5 MPa, sedimentary cover 5.5 MPa,
+// weak marine mudstone 2.0 MPa; credits/landscape.md).
+constexpr double BasaltTensileMpa = 9.0;
+constexpr double CratonGraniteTensileMpa = 10.0;
+constexpr double OrogenMetamorphicTensileMpa = 9.5;
+constexpr double ArcVolcanicTensileMpa = 8.5;
+constexpr double SedimentCoverTensileMpa = 5.5;
+constexpr double MarineMudTensileMpa = 2.0;
+
+constexpr double CoverRelativeErodibility =
+    (BasaltTensileMpa / SedimentCoverTensileMpa) * (BasaltTensileMpa / SedimentCoverTensileMpa);
+constexpr double MarineMudOverRockErodibility =
+    (BasaltTensileMpa / MarineMudTensileMpa) * (BasaltTensileMpa / MarineMudTensileMpa);
+
+double rockErodibilityRelative(Basement basement) {
+    const double sigmaT = basement == Basement::Craton ? CratonGraniteTensileMpa
+                        : basement == Basement::Orogen ? OrogenMetamorphicTensileMpa
+                        : basement == Basement::Arc ? ArcVolcanicTensileMpa
+                        : BasaltTensileMpa;
+    const double ratio = BasaltTensileMpa / sigmaT;
+    return ratio * ratio;
+}
+
+// Whipple & Tucker (1999) / Howard (1994) / Stock & Montgomery (1999, Table 2) stream-power
+// bedrock incision law E = K * A^m * S^n (m = 0.45, n = 1.0, K_basalt = 0.70e-6 m^(0.1)/yr,
+// ice-free mean continental runoff r_bar = 0.30 m/yr, Trenberth et al. 2007; credits/landscape.md).
+constexpr double StreamPowerAreaExp = 0.45;
+constexpr double StockMontgomeryBasaltK = 0.70e-6; // m^(1 - 2m)/yr at m = 0.45, n = 1
+constexpr double MeanContinentalRunoffMYr = 0.30; // Trenberth et al. (2007) Fig. 1 ice-free land runoff
+
+// Mesh-independent stream-power bedrock incision coefficient K * A_eff^0.45 (m/yr per unit slope)
+// using hydraulic unit discharge q_ch = Q / W_c(Q) so W_c = 4 sqrt(Q_s) reduces A_eff to Q / r_bar
+// on unconstrained channels and scales consistently when channel width is cell-bounded.
+double streamPowerRateMYr(double dischargeM3Yr, double maxWidthM) {
+    if (!(dischargeM3Yr > 0.0)) return 0.0;
+    const double widthM = riverChannelWidthM(dischargeM3Yr, maxWidthM);
+    if (!(widthM > 0.0)) return 0.0;
+    const double unitDischarge = dischargeM3Yr / widthM;
+    const double equivQ = (FluvialChannelWidthCoeff * unitDischarge) * (FluvialChannelWidthCoeff * unitDischarge) / JulianYear;
+    const double effAreaM2 = equivQ / MeanContinentalRunoffMYr;
+    return StockMontgomeryBasaltK * approx::pow(effAreaM2, StreamPowerAreaExp);
+}
+
+// Unified bedrock incision efficiency per unit stream power k_omega = E / omega (m / (yr * W/m²))
+// anchored at Q_ref = 1e11 m³/yr via Stock & Montgomery (1999) and Whipple & Tucker (1999),
+// shared by subaerial rivers and submarine turbidity canyons.
+double unifiedStreamPowerEfficiency() {
+    static const double value = [] {
+        constexpr double RefQ = 1.0e11; // m³/yr
+        const double qS = RefQ / JulianYear;
+        const double widthM = FluvialChannelWidthCoeff * std::sqrt(qS);
+        const double unitQs = qS / widthM;
+        const double ratePerSlopeMYr = StockMontgomeryBasaltK * exact::pow(RefQ / MeanContinentalRunoffMYr, StreamPowerAreaExp);
+        return ratePerSlopeMYr / (LiquidEquivalentDensity * Gravity * unitQs);
+    }();
+    return value;
+}
+
+// Effective net in-channel suspended settling velocity (m/yr) combining Ferguson & Church (2004)
+// Stokes settling for Wentworth (1922) medium silt (D = 1/32 mm = 31.25 um) with Rouse (1937) /
+// Davy & Lague (2009) Eq. 9 turbulent suspension ratio P = w_s / (kappa * u_*), where u_* = sqrt(g h S)
+// from Manning's equation (Manning 1890; Chow 1959; credits/landscape.md).
+double channelEffectiveSettlingMYr(double dischargeM3Yr, double widthM, double slope) {
+    constexpr double VonKarman = 0.41;
+    constexpr double MediumSiltDiameterM = 1.0 / 32'000.0; // Wentworth (1922) 1/32 mm medium silt
+    static const double WsSiltMs = fergusonChurchSettlingMs(MediumSiltDiameterM, FelsicDensity, LiquidEquivalentDensity);
+    if (!(dischargeM3Yr > 0.0) || !(widthM > 0.0)) return WsSiltMs * JulianYear;
+    if (!(slope > 0.0)) return WsSiltMs * JulianYear;
+    const double qS = dischargeM3Yr / JulianYear;
+    const double depthM = approx::pow(BedRoughness * qS / (widthM * std::sqrt(slope)), 0.6);
+    const double uStarMs = std::sqrt(Gravity * depthM * slope);
+    const double rouseFactor = uStarMs > 0.0 ? std::min(1.0, WsSiltMs / (VonKarman * uStarMs)) : 1.0;
+    return WsSiltMs * rouseFactor * JulianYear;
+}
 
 SurfaceCut entrainRiverBed(SpherePlanet& planet, size_t cell, double drop, double reach,
-                          double discharge, double incomingDepositDepthM, double dtMyr,
+                          double discharge, double incomingDepositDepthM, double dtYears,
                           SphereRiverExchange* exchange) {
     const double area = planet.grid->area[cell];
     const double cover = sedimentVolume(planet, cell);
     const double coverSolid = planet.sediment[cell] + planet.basaltSediment[cell];
     const double coverExpansion = coverSolid > 0.0 ? cover / coverSolid : 1.0;
     const Basement basement = planet.basement.empty() ? Basement::Oceanic : planet.basement[cell];
-    const double rockK = basement == Basement::Craton ? 0.84
-                       : basement == Basement::Orogen ? 0.90
-                       : basement == Basement::Arc ? 1.04
-                       : 1.0;
-    // SPACE (Shobe et al. 2017, Eqs. 7–8): existing plus in-step deposited alluvial cover
-    // shelters bedrock and supplies more-erodible loose solids (2.8x vs crystalline rock).
+    const double rockK = rockErodibilityRelative(basement);
+    // SPACE (Shobe et al. 2017, Eqs. 7–8; Sklar & Dietrich 2001, 2004): existing plus equilibrium
+    // active alluvial cover shelters bedrock and supplies weaker unconsolidated solids.
     const double effectiveCoverM = cover / area + 0.5 * std::max(0.0, incomingDepositDepthM);
     const double exposure = approx::exp(-effectiveCoverM / FluvialCoverShieldingM);
     const double rockWeight = rockK * exposure;
-    const double coverWeight = 2.80 * (1.0 - exposure) * coverExpansion;
+    const double coverWeight = CoverRelativeErodibility * (1.0 - exposure) * coverExpansion;
     const double weight = rockWeight + coverWeight;
     // Exact Airy-rebounded surface-lowering fraction f_iso = 1 - rho / AsthenosphereDensity
     // (Baldwin et al. 2003): removing 1 m of rock lowers compensated topography by f_iso m.
@@ -457,13 +534,8 @@ SurfaceCut entrainRiverBed(SpherePlanet& planet, size_t cell, double drop, doubl
     const double fIsoCover = std::max(0.05, 1.0 - SedimentDensity / AsthenosphereDensity);
     const double rockShare = weight > 0.0 ? rockWeight / weight : 1.0;
     const double fIso = rockShare * fIsoRock + (1.0 - rockShare) * fIsoCover;
-    // Mesh-independent hydraulic unit discharge q_ch = Q / W_c(Q) with Whipple & Tucker (1999)
-    // stream-power exponent 0.90 on q_ch (equivalent to Q^0.45 * S, concavity theta = 0.45).
-    const double widthM = riverChannelWidthM(discharge, area / std::max(reach, 1.0));
-    const double unitDischarge = widthM > 0.0 ? discharge / widthM : 0.0;
-    const double power = unitDischarge > 0.0
-        ? ErosionScale * approx::pow(unitDischarge / ReferenceChannelUnitQ, 0.90) : 0.0;
-    const double deltaZ = drop * -approx::expm1(-fIso * weight * power * dtMyr / std::max(reach, 1.0));
+    const double powerMYr = streamPowerRateMYr(discharge, area / std::max(reach, 1.0));
+    const double deltaZ = drop * -approx::expm1(-fIso * weight * powerMYr * dtYears / std::max(reach, 1.0));
     // Bound explicit per-step rock cut to <= 2.0 * drop so Airy-rebounded incision stays
     // monotonic without overshooting downstream accommodation space in a single multi-Myr step.
     const double removed = area * std::min(deltaZ / fIso, 2.0 * drop);
@@ -485,7 +557,7 @@ SurfaceCut entrainRiverBed(SpherePlanet& planet, size_t cell, double drop, doubl
         const double postExposure = approx::exp(-0.5 * std::max(0.0, incomingDepositDepthM) / FluvialCoverShieldingM);
         const double gainedExposure = std::max(0.0, postExposure - exposure);
         const double extraDeltaZ = remDrop
-            * -approx::expm1(-fIsoRock * rockK * gainedExposure * power * (remFrac * dtMyr) / std::max(reach, 1.0));
+            * -approx::expm1(-fIsoRock * rockK * gainedExposure * powerMYr * (remFrac * dtYears) / std::max(reach, 1.0));
         const double maxExtraWanted = std::max(0.0, area * 2.0 * drop - (coverCut.volume + rockCut.volume));
         const double extraWanted = std::min(area * (extraDeltaZ / fIsoRock), maxExtraWanted);
         if (extraWanted > 0.0) {
@@ -504,30 +576,74 @@ SurfaceCut entrainRiverBed(SpherePlanet& planet, size_t cell, double drop, doubl
             coverCut.volume + rockCut.volume};
 }
 
-// Alpine glacial quarrying/abrasion & periglacial frost-shattering ("glacial buzzsaw";
-// Hallet et al. 1996; Egholm et al. 2009; Koppes & Montgomery 2009, credits/planet.md).
-// Scales with accumulated ice flux, temperate-vs-cold basal thermal regime, and basal
-// driving-stress slope factor so steep alpine peaks above 0 °C erode (~0.2-2 mm/yr)
-// while flat cold polar cratons remain protected (< 0.01 mm/yr).
-constexpr double GlacialErosionScale = 140'000.0; // m/Myr of rock per unit slope at reference unit flux
+// Physical glacial basal sliding, thermal regime & abrasion state (Weertman 1957; Robin 1955;
+// Hallet 1979; Paterson 1994; Cuffey & Paterson 2010; Herman et al. 2015; Koppes et al. 2015;
+// Alley et al. 1997, credits/landscape.md).
+struct GlacialBasalState {
+    double slideSpeedMYr{};
+    double iceThicknessM{};
+    double basalMeltMYr{};
+};
 
-SurfaceCut entrainGlacialBed(SpherePlanet& planet, size_t cell, double drop, double reach,
-                             double iceFluxM3Yr, double regimeWeight, double dtMyr,
+GlacialBasalState evaluateGlacialBasalState(const SpherePlanet& planet, size_t cell,
+                                            double iceFluxM3Yr, double slope, double reach,
+                                            double surfaceK, double netAccumMYr) {
+    if (!(iceFluxM3Yr > 0.0) || !(slope > 0.0)) return {};
+    constexpr double IceDensityKgM3 = 917.0;                // Paterson (1994)
+    constexpr double IceConductivityWmK = 2.1;              // Paterson (1994) Table 10.1
+    constexpr double IceDiffusivityM2Yr = 1.09e-6 * JulianYear; // Paterson (1994) Table 10.1
+    constexpr double IceLatentHeatJkg = 3.34e5;             // Paterson (1994)
+    constexpr double ClausiusClapeyronKPerPa = 7.42e-8;     // Paterson (1994) Ch. 10
+    constexpr double WeertmanSlidingCoeff = 1.0e-8;         // m/(yr Pa²), u_s = 100 m/yr at tau_b = 1 bar (Paterson 1994)
+    constexpr double WarmIceActivationJMol = 115'000.0;     // Cuffey & Paterson (2010) Ch. 3 near PMP
+    const double area = planet.grid->area[cell];
+    const double cellWidthM = std::max(1.0, area / std::max(reach, 1.0));
+    const double unitIceFluxM2Yr = iceFluxM3Yr / cellWidthM;
+    const double rhoIceG = IceDensityKgM3 * Gravity;
+    // Steady shallow-ice balance q_ice = H * u_s with Weertman sliding u_s = c_s * (rho g H S)^2:
+    //   u_{s,temp} = (c_s (rho g)^2)^(1/3) * (q_ice * S)^(2/3),  H = q_ice / u_{s,temp}.
+    const double cbrtQs = approx::cbrt(unitIceFluxM2Yr * slope);
+    const double uTempMYr = approx::cbrt(WeertmanSlidingCoeff * rhoIceG * rhoIceG) * cbrtQs * cbrtQs;
+    if (!(uTempMYr > 0.0)) return {};
+    const double hIceM = unitIceFluxM2Yr / uTempMYr;
+    const double tauBPa = rhoIceG * hIceM * slope;
+    const double fricFluxWm2 = tauBPa * (uTempMYr / JulianYear);
+    // Geothermal heat flux from local geotherm or Jaupart & Mareschal (2015) Table 1 fallback.
+    double qGeoWm2 = 0.065;
+    if (cell < planet.geotherm.size() && planet.geotherm[cell] > 0.0f) {
+        qGeoWm2 = FelsicConductivity * double(planet.geotherm[cell]);
+    } else if (cell < planet.basement.size() && planet.basement[cell] == Basement::Craton) {
+        qGeoWm2 = 0.045;
+    }
+    // Robin (1955) / Paterson (1994) Ch. 10 vertical snow-advection thermal boundary layer
+    // thickness h_th = H / sqrt(1 + (2/pi) Pe) comparing basal temperature T_b to pressure-melting point.
+    const double peclet = netAccumMYr > 0.0 ? (netAccumMYr * hIceM / IceDiffusivityM2Yr) : 0.0;
+    const double hThermalM = hIceM / std::sqrt(1.0 + (2.0 / std::numbers::pi) * peclet);
+    const double tPmpK = 273.15 - ClausiusClapeyronKPerPa * rhoIceG * hIceM;
+    const double tBasalK = std::min(tPmpK, surfaceK + ((qGeoWm2 + fricFluxWm2) * hThermalM) / IceConductivityWmK);
+    const double thermalSlidingFactor = tBasalK < tPmpK
+        ? approx::exp(std::max(-30.0, (WarmIceActivationJMol / MolarGasConstant)
+                                       * (1.0 / tPmpK - 1.0 / std::max(100.0, tBasalK))))
+        : 1.0;
+    const double uSlideMYr = uTempMYr * thermalSlidingFactor;
+    const double basalMeltMYr = ((qGeoWm2 + fricFluxWm2 * thermalSlidingFactor) / (IceDensityKgM3 * IceLatentHeatJkg)) * JulianYear;
+    return {uSlideMYr, hIceM, basalMeltMYr};
+}
+
+SurfaceCut entrainGlacialBed(SpherePlanet& planet, size_t cell, double drop,
+                             double slideSpeedMYr, double dtYears,
                              SphereRiverExchange* exchange) {
-    if (!(drop > 0.0) || !(iceFluxM3Yr > 0.0) || !(regimeWeight > 0.0) || !(dtMyr > 0.0)) return {};
+    if (!(drop > 0.0) || !(slideSpeedMYr > 0.0) || !(dtYears > 0.0)) return {};
+    // Hallet (1979) / Herman et al. (2015) / Koppes et al. (2015) sliding-velocity abrasion law
+    // E_g = K_g * u_s^2 with K_g = 2.7e-7 yr/m (Herman et al. 2015 Science, l ≈ 2.02).
+    constexpr double HermanGlacialAbrasionCoeff = 2.7e-7; // yr/m
     const double area = planet.grid->area[cell];
     const Basement basement = planet.basement.empty() ? Basement::Oceanic : planet.basement[cell];
-    const double rockK = basement == Basement::Craton ? 0.84
-                       : basement == Basement::Orogen ? 0.90
-                       : basement == Basement::Arc ? 1.04
-                       : 1.0;
+    const double rockK = rockErodibilityRelative(basement);
     const double rockDensity = planet.felsic[cell] > 0.0 ? FelsicDensity : BasaltDensity;
     const double fIso = std::max(0.05, 1.0 - rockDensity / AsthenosphereDensity);
-    const double widthM = riverChannelWidthM(iceFluxM3Yr, area / std::max(reach, 1.0));
-    const double unitFlux = widthM > 0.0 ? iceFluxM3Yr / widthM : 0.0;
-    const double power = unitFlux > 0.0
-        ? GlacialErosionScale * regimeWeight * approx::pow(unitFlux / ReferenceChannelUnitQ, 0.90) : 0.0;
-    const double deltaZ = drop * -approx::expm1(-fIso * rockK * power * dtMyr / std::max(reach, 1.0));
+    const double erosionRateMYr = HermanGlacialAbrasionCoeff * rockK * slideSpeedMYr * slideSpeedMYr;
+    const double deltaZ = drop * -approx::expm1(-fIso * erosionRateMYr * dtYears / drop);
     const double removed = area * std::min(deltaZ / fIso, 2.0 * drop);
     if (!(removed > 0.0)) return {};
     const auto stocks = [&] {
@@ -586,6 +702,17 @@ void erodeSphereSurface(SpherePlanet& planet, double dtYears, std::span<SphereRi
     const auto temperatureAt = [&](size_t cell) {
         return planet.temperature.empty() ? 288.15f : planet.temperature[cell];
     };
+    // Clausius-Clapeyron ice sublimation scaled from Priestley-Taylor 0 °C evaporation over
+    // snow albedo (0.80 vs open water 0.06) and latent heat of sublimation vs vaporization
+    // (L_s = 2.834 MJ/kg, L_v = 2.45 MJ/kg, R_v = 461.52 J/(kg K); Murphy & Koop 2005).
+    const auto snowSublimationMYr = [](double kelvin) {
+        constexpr double SnowAlbedoFactor = (1.0 - 0.80) / (1.0 - 0.06);
+        constexpr double LatentRatio = 2.45e6 / 2.834e6;
+        constexpr double LsOverRvK = 2.834e6 / 461.52;
+        const double sub0C = double(evaporativeDemand(0.0f)) * SnowAlbedoFactor * LatentRatio;
+        const double t = std::clamp(kelvin, 100.0, 273.15);
+        return sub0C * approx::exp(LsOverRvK * (1.0 / 273.15 - 1.0 / t));
+    };
     if (flow.rains && !planet.precipitation.empty()) {
         for (size_t i = 0; i < n; ++i) {
             const float kelvin = temperatureAt(i);
@@ -593,15 +720,11 @@ void erodeSphereSurface(SpherePlanet& planet, double dtYears, std::span<SphereRi
             if (std::max(planet.freshwaterLevel[i], marineLevelAt(planet, i)) > double(planet.elevation[i])) continue;
             if (!planet.magmaShare.empty() && planet.magmaShare[i] >= float(CriticalMeltFraction)) continue;
             if (planet.precipitation[i] > 0.0f) {
-                // Sub-freezing net snow/ice accumulation: subtract cold-air sublimation (vanishing
-                // exponentially with temperature below 0 C) rather than liquid PET.
-                const double sublimationMYr = 0.05 * approx::exp((double(kelvin) - 273.15) / 15.0);
-                const double netSnowMYr = std::max(0.0, double(planet.precipitation[i]) - sublimationMYr);
+                const double netSnowMYr = std::max(0.0, double(planet.precipitation[i]) - snowSublimationMYr(double(kelvin)));
                 iceFlux[i] = netSnowMYr * grid.area[i];
             }
         }
     }
-    const double dtMyr = dtYears / Myr;
     for (auto it = flow.order.rbegin(); it != flow.order.rend(); ++it) {
         const size_t i = size_t(*it);
         const int32_t below = flow.downstream[i];
@@ -619,24 +742,28 @@ void erodeSphereSurface(SpherePlanet& planet, double dtYears, std::span<SphereRi
             const double drop = submerged ? 0.0 : std::max(0.0, double(planet.elevation[i]) - base);
             const double widthM = riverChannelWidthM(flow.discharge[i], grid.area[i] / std::max(reach, 1.0));
             const double slope = drop / std::max(reach, 1.0);
-            // Smooth slope-dependent settling capacity across steep mountain gorges (>4e-3)
-            // down to gentle lowland floodplains (1e-4 .. 1e-3).
-            const double slopeFactor = std::clamp(0.001 / std::max(slope, 1.0e-4), 0.25, 4.0);
-            const double effArea = widthM * std::max(reach, 1.0) * (ChannelSettlingMPerYear / FluvialSettlingMPerYear) * slopeFactor;
+            // Rouse (1937) + Ferguson & Church (2004) suspended medium-silt settling speed
+            // across Manning open-channel shear velocity u_* = sqrt(g h S).
+            const double vSettleMYr = channelEffectiveSettlingMYr(flow.discharge[i], widthM, slope);
+            const double effArea = widthM * std::max(reach, 1.0) * (vSettleMYr / FluvialSettlingMPerYear);
             const auto passage = sphereSedimentPassage(flow.discharge[i], effArea);
             if (drop > 0.0) {
-                // Equilibrium active alluvial cover from incoming sediment flux rate (SPACE,
-                // Shobe et al. 2017): scale by channel alluvial residence time (~1 kyr) rather
-                // than the full multi-Myr step dtYears so bedrock exposure stays strictly
-                // dt-invariant and downstream coastal plains are not artificially frozen solid.
+                // Steady-state SPACE active alluvial cover (Shobe et al. 2017, Eqs. 2, 7 & 8):
+                // balance incoming deposition flux D = (1 - P_in) (Q_sed / dt) / A against alluvial
+                // entrainment capacity E_s,max = K_s A^m S, solving 1 - exp(-H_eq / H*) = D / E_s,max
+                // so bedrock exposure stays strictly dt-invariant without an invented residence clock.
                 const double incomingVol = sedimentVolume(incoming.felsic, incoming.basalt);
-                const double valleyWidthM = std::clamp(40.0 * widthM, 500.0, 40'000.0);
-                const double beltArea = std::max(1.0, std::min(grid.area[i], valleyWidthM * std::max(reach, 1.0)));
-                constexpr double AlluvialResidenceYr = 1'000.0;
-                const double depRateMPerYr = dtYears > 0.0
-                    ? (1.0 - passage.incoming) * (incomingVol / dtYears) / beltArea : 0.0;
-                const double activeIncomingCoverM = depRateMPerYr * AlluvialResidenceYr;
-                entrained = entrainRiverBed(planet, i, drop, reach, flow.discharge[i], activeIncomingCoverM, dtMyr, transfers);
+                const double depRateMYr = dtYears > 0.0
+                    ? (1.0 - passage.incoming) * (incomingVol / dtYears) / grid.area[i] : 0.0;
+                const double maxCoverEntrainMYr = CoverRelativeErodibility
+                    * streamPowerRateMYr(flow.discharge[i], grid.area[i] / std::max(reach, 1.0)) * slope;
+                double activeIncomingCoverM = 0.0;
+                if (depRateMYr > 0.0) {
+                    const double loadRatio = maxCoverEntrainMYr > 0.0
+                        ? std::min(0.99, depRateMYr / maxCoverEntrainMYr) : 0.99;
+                    activeIncomingCoverM = -FluvialCoverShieldingM * exact::log(1.0 - loadRatio);
+                }
+                entrained = entrainRiverBed(planet, i, drop, reach, flow.discharge[i], activeIncomingCoverM, dtYears, transfers);
                 releasedWater += entrained.water;
                 placeSphereSurfaceWater(planet, i, entrained.water);
                 planet.ledger.eroded += entrained.volume;
@@ -697,13 +824,15 @@ void erodeSphereSurface(SpherePlanet& planet, double dtYears, std::span<SphereRi
             const double base = std::max({double(planet.elevation[j]), planet.freshwaterLevel[j], marineLevelAt(planet, j)});
             const double drop = submerged ? 0.0 : std::max(0.0, double(planet.elevation[i]) - base);
             const double slope = drop / std::max(reach, 1.0);
+            const double surfK = double(temperatureAt(i));
+            const double localAccumMYr = !planet.precipitation.empty()
+                ? std::max(0.0, double(planet.precipitation[i]) - snowSublimationMYr(surfK)) : 0.0;
+            GlacialBasalState glac{};
             if (!submerged && drop > 0.0) {
-                // Temperate alpine glaciers near 0 °C erode strongly ("glacial buzzsaw"; Hallet et al. 1996;
-                // Egholm et al. 2009; Koppes & Montgomery 2009), tapering toward cold-based polar ice sheets
-                // below -20 °C and zeroing smoothly on flat polar cratons (slope -> 0).
-                const double thermalRegime = 0.08 + 0.92 * std::clamp((double(temperatureAt(i)) - 238.15) / 30.0, 0.0, 1.0);
-                const double slopeEff = std::clamp(slope / 0.005, 0.0, 1.0);
-                entrained = entrainGlacialBed(planet, i, drop, reach, iceFlux[i], thermalRegime * slopeEff, dtMyr, transfers);
+                // Weertman (1957) / Robin (1955) / Paterson (1994) basal sliding & thermal regime
+                // driving Hallet (1979) / Herman et al. (2015) / Koppes et al. (2015) abrasion E_g = K_g u_s^2.
+                glac = evaluateGlacialBasalState(planet, i, iceFlux[i], slope, reach, surfK, localAccumMYr);
+                entrained = entrainGlacialBed(planet, i, drop, glac.slideSpeedMYr, dtYears, transfers);
                 releasedWater += entrained.water;
                 placeSphereSurfaceWater(planet, i, entrained.water);
                 planet.ledger.eroded += entrained.volume;
@@ -713,8 +842,12 @@ void erodeSphereSurface(SpherePlanet& planet, double dtYears, std::span<SphereRi
                 && std::max(planet.freshwaterLevel[j], marineLevelAt(planet, j)) <= double(planet.elevation[j])) {
                 iceFlux[j] += iceFlux[i];
             }
-            // Steep glaciers convey subglacial till/moraine downslope to proglacial meltwater valleys or coasts.
-            const double glacPass = drop > 0.0 ? std::clamp(0.15 + 0.80 * std::clamp(slope / 0.005, 0.0, 1.0), 0.15, 0.95) : 0.0;
+            // Subglacial debris advection vs basal meltout lodgement (Alley et al. 1997; Paterson 1994):
+            // passage = exp(-reach * m_basal / (u_s * H_ice)).
+            const double slidingFluxM2Yr = glac.slideSpeedMYr * glac.iceThicknessM;
+            const double glacPass = (drop > 0.0 && slidingFluxM2Yr > 0.0)
+                ? approx::exp(-std::min(50.0, std::max(reach, 1.0) * glac.basalMeltMYr / slidingFluxM2Yr))
+                : 0.0;
             outgoing.felsic = glacPass * (incoming.felsic + entrained.felsic);
             outgoing.basalt = glacPass * (incoming.basalt + entrained.basalt);
             if (marineLevelAt(planet, i) <= planet.elevation[i] && marineLevelAt(planet, j) > planet.elevation[j]
@@ -852,14 +985,15 @@ void erodeSphereSurface(SpherePlanet& planet, double dtYears, std::span<SphereRi
     }
 
     // River-fed hyperpycnal turbidity currents plunge and incise submarine canyons
-    // only when flood-peak suspended sediment concentration (~35-42 kg/m^3 critical
-    // concentration at modern salinity) overcomes the freshwater-to-seawater density
-    // deficit (~26-27 kg/m^3; Mulder & Syvitski 1995; Mulder et al. 2003; Parker et al.
-    // 1986; Harris & Whiteway 2011, credits/coasts.md). Hypopycnal plumes settle passively.
-    constexpr double FloodPeakConcentrationFactor = 10.0; // Mulder & Syvitski (1995) flood/mean ratio
+    // when suspended sediment concentration overcomes the freshwater-to-seawater density
+    // deficit (~26-27 kg/m³ at modern salinity; Mulder & Syvitski 1995; Mulder et al. 2003;
+    // Parker et al. 1986; Meiburg & Kneller 2010; Harris & Whiteway 2011, credits/coasts.md).
+    // Hypopycnal plumes settle passively on coastal deltas and shelves.
     constexpr double BottomDragCoeff = 0.004;             // Parker et al. (1986) C_D
     constexpr double MaxTurbidityRunoutM = 1'500'000.0;   // 1500 km submarine fan runout (Pirmez & Imran 2003)
-    constexpr double BedrockTurbidityFactor = 0.05;       // Hard rock erodes ~20x slower than loose marine mud
+    constexpr double ShieldsCritical = 0.045;             // Shields (1936) critical dimensionless bed shear
+    constexpr double TurbiditeSiltDiameterM = 25.0e-6;    // Wentworth (1922) fine-medium silt (Pirmez & Imran 2003)
+    const double kOmegaRock = unifiedStreamPowerEfficiency();
     const double seawaterDeficitKgM3 = std::max(1.0, 0.76 * std::max(0.0, planet.salinity));
     std::sort(activeMouths.begin(), activeMouths.end());
     for (uint32_t mouthIdx : activeMouths) {
@@ -870,45 +1004,54 @@ void erodeSphereSurface(SpherePlanet& planet, double dtYears, std::span<SphereRi
         const double sedMassKg = totalLoad.felsic * FelsicDensity + totalLoad.basalt * BasaltDensity;
         const double sedDensity = sedMassKg / carriedVol;
         // Cap turbulent turbidity suspension concentration at Bagnold's ~9% volume auto-suspension
-        // limit (~250 kg/m^3; Mulder & Alexander 2001; Parker et al. 1986, credits/coasts.md).
+        // limit (~250 kg/m³; Bagnold 1962; Mulder & Alexander 2001; Parker et al. 1986, credits/coasts.md).
         constexpr double MaxTurbidityConcKgM3 = 250.0;
         const double meanConcKgM3 = (dtYears > 0.0 && marineMouthQ[mouth] > 0.0)
             ? (sedMassKg / dtYears) / marineMouthQ[mouth] : 0.0;
-        const double cappedMeanConcKgM3 = std::min(MaxTurbidityConcKgM3, meanConcKgM3);
-        const double concKgM3 = std::min(MaxTurbidityConcKgM3, FloodPeakConcentrationFactor * meanConcKgM3);
         const double buoyancyFactor = std::max(0.0, 1.0 - LiquidEquivalentDensity / sedDensity);
-        const double meanExcess = cappedMeanConcKgM3 * buoyancyFactor - seawaterDeficitKgM3;
-        const double excessDensity = concKgM3 * buoyancyFactor - seawaterDeficitKgM3;
-        // Mulder & Syvitski (1995), Table 1 & §5 (credits/coasts.md): permanently dirty rivers
-        // whose annual-mean concentration exceeds critical (~35-42 kg/m^3, subject to Bagnold's
-        // auto-suspension cap so hypersaline brines with excessDensity <= 0 stay hypopycnal)
-        // plunge 100% hyperpycnally; ordinary rivers that cross the threshold only during rare
-        // 10x flood peaks follow a continuous power-law flood-exceedance duty curve from 0 at
-        // meanConc = critConc/10 to 1 at meanConc = critConc (no step discontinuity), keeping
-        // the bulk of load hypopycnal on coastal deltas/shelves.
+        const double critConcKgM3 = buoyancyFactor > 0.0 ? (seawaterDeficitKgM3 / buoyancyFactor) : MaxTurbidityConcKgM3;
+        // Log-normal daily suspended-sediment concentration distribution (Ferguson 1986 Table 1
+        // s ≈ 0.75; Mulder & Syvitski 1995; Syvitski et al. 2000, credits/coasts.md):
+        // for ln(C) ~ N(mu, sigma^2) with mean C_bar = exp(mu + sigma^2/2), the time fraction
+        // exceeding C_crit is P(C >= C_crit) = 0.5 erfc((ln(C_crit/C_bar) + sigma^2/2)/(sqrt(2) sigma)),
+        // the hyperpycnal sediment-mass fraction is 0.5 erfc((ln(C_crit/C_bar) - sigma^2/2)/(sqrt(2) sigma)),
+        // and the conditional flood concentration is E[C | C >= C_crit] = C_bar * f_hyper / P.
+        // Hypersaline brines where C_crit >= C_max cannot auto-suspend and remain 100% hypopycnal.
+        constexpr double DailyConcLogSigma = 0.75; // Ferguson (1986) Table 1
+        constexpr double HalfSigmaSq = 0.5 * DailyConcLogSigma * DailyConcLogSigma;
+        const double invSqrt2Sigma = 1.0 / (std::numbers::sqrt2 * DailyConcLogSigma);
+        double hyperTimeDuty = 0.0;
         double hyperShare = 0.0;
-        if (excessDensity > 0.0 && buoyancyFactor > 0.0) {
-            if (meanExcess > 0.0) {
-                hyperShare = 1.0;
-            } else {
-                const double critConcKgM3 = seawaterDeficitKgM3 / buoyancyFactor;
-                const double minMeanRatio = 1.0 / FloodPeakConcentrationFactor;
-                const double meanRatio = cappedMeanConcKgM3 / critConcKgM3;
-                const double exceedance = std::clamp((meanRatio - minMeanRatio) / (1.0 - minMeanRatio), 0.0, 1.0);
-                hyperShare = exceedance * exceedance * exceedance;
+        double excessDensity = 0.0;
+        if (meanConcKgM3 > 0.0 && buoyancyFactor > 0.0 && critConcKgM3 < MaxTurbidityConcKgM3) {
+            const double logRatio = exact::log(critConcKgM3 / meanConcKgM3);
+            hyperTimeDuty = 0.5 * exact::erfc((logRatio + HalfSigmaSq) * invSqrt2Sigma);
+            hyperShare = std::clamp(0.5 * exact::erfc((logRatio - HalfSigmaSq) * invSqrt2Sigma), 0.0, 1.0);
+            if (hyperShare > 0.0) {
+                const double condConc = hyperTimeDuty > 0.0
+                    ? meanConcKgM3 * (hyperShare / hyperTimeDuty) : MaxTurbidityConcKgM3;
+                const double floodConcKgM3 = std::clamp(condConc, critConcKgM3, MaxTurbidityConcKgM3);
+                excessDensity = std::max(0.0, floodConcKgM3 * buoyancyFactor - seawaterDeficitKgM3);
             }
         }
         Load carried{totalLoad.felsic * hyperShare, totalLoad.basalt * hyperShare};
         Load hypo{totalLoad.felsic - carried.felsic, totalLoad.basalt - carried.basalt};
         // Run hyperpycnal turbidity currents BEFORE hypopycnal delta placement and scale canyon
-        // incision duration by the intermittent flood-duty fraction (dtMyr * hyperShare) so
+        // incision duration by the flood-exceedance time duty (dtYears * hyperTimeDuty) so
         // flood-only currents never cannibalize freshly deposited hypopycnal shelf mud at the
         // river mouth while preserving mesh-independent slope incision for permanent canyons.
         if (carried.felsic + carried.basalt > 0.0 && excessDensity > 0.0) {
-            const double qS = marineMouthQ[mouth] / JulianYear;
-            const double currentDepthM = std::clamp(5.0 * approx::pow(std::max(qS, 1.0) / 1000.0, 0.30), 5.0, 80.0);
+            const double qS = std::max(1.0, marineMouthQ[mouth] / JulianYear);
             const double reducedG = Gravity * (excessDensity / SeawaterDensity);
-            const double hyperDtMyr = dtMyr * hyperShare;
+            // Critical densimetric Froude plunge depth Fr_d = U / sqrt(g' H) = 1 with river mouth
+            // width W_c = 4 sqrt(Q_s) (Akiyama & Stefan 1984; Parker et al. 1986; Meiburg & Kneller 2010):
+            // Q_s = W_c * H * sqrt(g' H) => H = (Q_s / (W_c sqrt(g')))^(2/3).
+            const double mouthWidthM = std::max(1.0, FluvialChannelWidthCoeff * std::sqrt(qS));
+            const double plungeArg = qS / (mouthWidthM * std::sqrt(reducedG));
+            const double currentDepthM = approx::cbrt(plungeArg * plungeArg);
+            const double wSettleMs = fergusonChurchSettlingMs(TurbiditeSiltDiameterM, sedDensity, SeawaterDensity);
+            const double tauCritPa = ShieldsCritical * std::max(0.0, sedDensity - SeawaterDensity) * Gravity * TurbiditeSiltDiameterM;
+            const double hyperDtYears = dtYears * hyperTimeDuty;
             double runoutM = 0.0;
             size_t cur = mouth;
             for (int guard = 0; guard < 64; ++guard) {
@@ -946,16 +1089,21 @@ void erodeSphereSurface(SpherePlanet& planet, double dtYears, std::span<SphereRi
                     planet.ledger.deposited += sedimentVolume(carried.felsic, carried.basalt);
                     break;
                 }
-                // Parker et al. (1986) equilibrium turbidity current velocity U = sqrt(g' H S / C_D).
+                // Parker et al. (1986) equilibrium turbidity current velocity U = sqrt(g' H S / C_D),
+                // shear velocity u_* = sqrt(C_D) U = sqrt(g' H S), and Bagnold (1962) / Parker et al.
+                // (1986) Eq. 12 auto-suspension criterion U S / w_s > 1 alongside Shields (1936)
+                // critical shear stress tau_b > tau_c (credits/coasts.md).
                 const double speedMs = std::sqrt(reducedG * currentDepthM * bestSlope / BottomDragCoeff);
-                // Smooth critical shear stress onset for submarine canyon incision (no binary cliff).
-                const double shearExcess = std::max(0.0, speedMs * speedMs - 0.25) / 3.75;
-                if (shearExcess > 0.0 && hyperDtMyr > 0.0
+                const double tauBedPa = SeawaterDensity * reducedG * currentDepthM * bestSlope;
+                const bool autoSuspended = (wSettleMs > 0.0) && (speedMs * bestSlope > wSettleMs);
+                if (autoSuspended && tauBedPa > tauCritPa && hyperDtYears > 0.0
                     && (planet.magmaShare.empty() || planet.magmaShare[cur] < float(CriticalMeltFraction))) {
                     const double area = grid.area[cur];
-                    const double stressScale = shearExcess;
-                    constexpr double TurbidityErosionScale = 4400.0;      // m/Myr per unit slope at reference shear
-                    const double wantedMud = area * bestDrop * -approx::expm1(-TurbidityErosionScale * stressScale * hyperDtMyr / std::max(bestReach, 1.0));
+                    const double excessPowerWm2 = (tauBedPa - tauCritPa) * speedMs;
+                    const double rockRateMYr = kOmegaRock * excessPowerWm2;
+                    const double mudRateMYr = MarineMudOverRockErodibility * rockRateMYr;
+                    const double wantedMud = area * bestDrop
+                        * -approx::expm1(-mudRateMYr * hyperDtYears / std::max(bestDrop, 1.0));
                     if (wantedMud > 0.0) {
                         const double priorRes = planet.alteredCrust.empty() ? 0.0 : planet.alteredCrust[cur].residue;
                         const auto priorStocks = std::array{planet.felsic[cur], planet.basalt[cur] + priorRes,
@@ -963,8 +1111,9 @@ void erodeSphereSurface(SpherePlanet& planet, double dtYears, std::span<SphereRi
                         const auto coverCut = cutSphereCover(planet, cur, wantedMud);
                         const double remFrac = std::clamp((wantedMud - coverCut.volume) / wantedMud, 0.0, 1.0);
                         const double remDrop = std::max(0.0, bestDrop - coverCut.volume / area);
-                        const double wantedRock = area * remDrop
-                            * -approx::expm1(-BedrockTurbidityFactor * TurbidityErosionScale * stressScale * (remFrac * hyperDtMyr) / std::max(bestReach, 1.0));
+                        const double wantedRock = remDrop > 0.0
+                            ? area * remDrop * -approx::expm1(-rockRateMYr * (remFrac * hyperDtYears) / remDrop)
+                            : 0.0;
                         const auto rockCut = wantedRock > 0.0 ? cutSphereBedrock(planet, cur, wantedRock) : SurfaceCut{};
                         if (!exchange.empty()) {
                             const double afterRes = planet.alteredCrust.empty() ? 0.0 : planet.alteredCrust[cur].residue;
@@ -980,9 +1129,9 @@ void erodeSphereSurface(SpherePlanet& planet, double dtYears, std::span<SphereRi
                         planet.ledger.eroded += coverCut.volume + rockCut.volume;
                     }
                 }
-                // Advective Rouse settling length L_s = U * H / v_s (fine silt/mud v_s ~ 0.6 mm/s).
-                constexpr double FineTurbiditeSettlingMs = 6.0e-4;
-                const double settleLengthM = std::clamp(speedMs * currentDepthM / FineTurbiditeSettlingMs, 40'000.0, 2'000'000.0);
+                // Advective Rouse settling length L_s = U * H / w_s using Ferguson & Church (2004)
+                // fine-medium silt fall velocity (Meiburg & Kneller 2010; credits/coasts.md).
+                const double settleLengthM = wSettleMs > 0.0 ? std::max(1.0, speedMs * currentDepthM / wSettleMs) : MaxTurbidityRunoutM;
                 const double settleShare = -approx::expm1(-std::max(bestReach, 1.0) / settleLengthM);
                 const double depF = carried.felsic * settleShare;
                 const double depB = carried.basalt * settleShare;
@@ -1046,13 +1195,22 @@ void erodeSphereSurface(SpherePlanet& planet, double dtYears, std::span<SphereRi
         }
     }
     } // end if (!flow.order.empty())
-    // Mass-conserving nonlinear hillslope creep & bedrock landsliding diffusion
-    // (Culling 1960; Roering et al. 1999; Montgomery & Brandon 2002; Avouac & Burov 1996,
-    // credits/planet.md). Purely dimensionless slope onset (no mesh-dependent meter floor).
+    // Mass-conserving nonlinear hillslope creep & regional threshold bedrock landsliding
+    // (Culling 1960; Fernandes & Dietrich 1997; Schmidt & Montgomery 1995 Eq. 1; Roering et al.
+    // 1999 Eq. 5; Montgomery & Brandon 2002 §2 & Eq. 5; Avouac & Burov 1996 Table 1,
+    // credits/landscape.md). Soil creep (K_soil = 0.01 m²/yr) diffuses loose cover at any slope,
+    // while bare bedrock fails via threshold landsliding (K_ls = 2500 m²/yr) only where relief
+    // exceeds the Culmann critical cohesive rock-slope height H_c = (4 c / (rho g)) tan(pi/4 + phi/2)
+    // (rock-mass cohesion c = 1 MPa, internal friction mu = 0.60 => phi ≈ 31°).
     {
-        constexpr double HillslopeOnsetSlope = 0.003;
-        constexpr double HillslopeCriticalSlope = 0.055;
-        constexpr double HillslopeDiffusivityM2Yr = 2'500.0;
+        constexpr double SoilCreepDiffusivityM2Yr = 0.01;          // Fernandes & Dietrich (1997) Table 1
+        constexpr double RegionalLandslideDiffusivityM2Yr = 2'500.0; // Avouac & Burov (1996) Table 1 mid-range (500-5000 m²/yr)
+        constexpr double HillslopeCriticalSlope = 0.60;            // Montgomery & Brandon (2002) tan(31°)
+        constexpr double LocalReliefWindowM = 10'000.0;            // Montgomery & Brandon (2002) 10 km relief window
+        constexpr double RockMassCohesionPa = 1.0e6;               // Schmidt & Montgomery (1995) Table 1
+        constexpr double ByerleeMu = 0.60;                         // Byerlee (1978) tan(phi) = 0.60
+        const double secPlusTanPhi = std::sqrt(1.0 + ByerleeMu * ByerleeMu) + ByerleeMu; // tan(pi/4 + phi/2)
+        constexpr double SupercriticalDenomFloor = SoilCreepDiffusivityM2Yr / RegionalLandslideDiffusivityM2Yr;
         auto& hillDep = ws.hillDep;
         hillDep.assign(n, Load{});
         const bool hasCellEdges = grid.cellEdges.size() == n;
@@ -1071,9 +1229,10 @@ void erodeSphereSurface(SpherePlanet& planet, double dtYears, std::span<SphereRi
             if (deg == 0) continue;
             const double rockDensity = planet.felsic[i] > 0.0 ? FelsicDensity : BasaltDensity;
             const double fIso = std::max(0.05, 1.0 - rockDensity / AsthenosphereDensity);
+            const double culmannHeightM = (4.0 * RockMassCohesionPa / (rockDensity * Gravity)) * secPlusTanPhi;
             const double areaI = grid.area[i];
             std::array<double, 6> edgeRate{};
-            double sumRate = 0.0, sumLambda = 0.0, maxDrop = 0.0, maxExDrop = 0.0;
+            double sumRate = 0.0, sumRockRate = 0.0, sumLambda = 0.0, maxDrop = 0.0, maxExDrop = 0.0;
             int lastIdx = -1;
             for (uint8_t k = 0; k < deg; ++k) {
                 const size_t nb = size_t(grid.neighbors[i][k]);
@@ -1089,24 +1248,37 @@ void erodeSphereSurface(SpherePlanet& planet, double dtYears, std::span<SphereRi
                     ? grid.edges[size_t(eIdx)].length : (areaI / reach);
                 if (!(width > 0.0)) continue;
                 const double slope = drop / reach;
-                if (slope <= HillslopeOnsetSlope) continue;
-                const double exSlope = slope - HillslopeOnsetSlope;
-                const double ratio = slope / HillslopeCriticalSlope;
-                const double dEff = HillslopeDiffusivityM2Yr / (1.0 - std::min(0.92, ratio * ratio));
-                const double rate = width * dEff * exSlope;
+                const double exDrop = std::max(0.0, drop - culmannHeightM);
+                double dRock = 0.0;
+                if (exDrop > 0.0) {
+                    const double localSlope = exDrop / std::min(reach, LocalReliefWindowM);
+                    const double ratio = localSlope / HillslopeCriticalSlope;
+                    const double r2 = ratio * ratio;
+                    const double denom = std::max(SupercriticalDenomFloor, 1.0 - r2);
+                    dRock = RegionalLandslideDiffusivityM2Yr * (r2 / denom);
+                }
+                const double dCover = preCover[i] > 0.0 ? SoilCreepDiffusivityM2Yr : 0.0;
+                const double coverFlux = width * dCover * slope;
+                const double rockFlux = width * dRock * (exDrop / reach);
+                const double rate = coverFlux + rockFlux;
+                if (!(rate > 0.0)) continue;
                 edgeRate[k] = rate;
                 sumRate += rate;
-                sumLambda += fIso * width * dEff * (1.0 / reach) * (1.0 / areaI + 1.0 / grid.area[nb]);
+                sumRockRate += rockFlux;
+                sumLambda += fIso * width * (dCover + dRock) * (1.0 / reach) * (1.0 / areaI + 1.0 / grid.area[nb]);
                 maxDrop = std::max(maxDrop, drop);
-                maxExDrop = std::max(maxExDrop, exSlope * reach);
+                maxExDrop = std::max(maxExDrop, exDrop);
                 lastIdx = int(k);
             }
             if (!(sumRate > 0.0) || lastIdx < 0) continue;
             const double lambdaDt = sumLambda * dtYears;
             const double damp = lambdaDt > 1.0e-9 ? (-approx::expm1(-lambdaDt)) / lambdaDt : 1.0;
-            const double eqCap = areaI * std::min(0.45 * maxExDrop / fIso, 1.5 * maxDrop);
+            const double eqCap = areaI * std::min(0.45 * std::max(maxExDrop, preCover[i] > 0.0 ? maxDrop : 0.0) / fIso,
+                                                  1.5 * maxDrop);
             const double cutRequest = std::min(sumRate * dtYears * damp, eqCap);
             if (!(cutRequest > 0.0)) continue;
+            const double rockShareMax = sumRockRate / sumRate;
+            const double maxRockRequest = cutRequest * rockShareMax;
 
             const auto stocks = [&] {
                 const double res = hasAltered ? planet.alteredCrust[i].residue : 0.0;
@@ -1116,7 +1288,8 @@ void erodeSphereSurface(SpherePlanet& planet, double dtYears, std::span<SphereRi
             const auto prior = !exchange.empty() ? stocks() : std::array<double, 4>{};
             const auto coverCut = preCover[i] > 0.0
                 ? cutSphereCover(planet, i, std::min(cutRequest, preCover[i])) : SurfaceCut{};
-            const auto rockCut = cutSphereBedrock(planet, i, std::max(0.0, cutRequest - coverCut.volume));
+            const double rockWanted = std::min(maxRockRequest, std::max(0.0, cutRequest - coverCut.volume));
+            const auto rockCut = rockWanted > 0.0 ? cutSphereBedrock(planet, i, rockWanted) : SurfaceCut{};
             if (!exchange.empty()) {
                 const auto after = stocks();
                 for (size_t part = 0; part < 4; ++part)

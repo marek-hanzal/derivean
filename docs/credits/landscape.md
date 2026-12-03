@@ -40,11 +40,23 @@ Kruskal, J. B. (1956). On the shortest spanning subtree of a graph and the trave
 - **Used in** `@simulation/src/sphere/fn/SphereWaterBasins.cpp` to construct the Barnes et al. (2020, 2021) Fill–Spill–Merge depression hierarchy without per-basin event heaps.
 
 ### Spherical stream power and sediment transport
+Howard, A. D. (1994). A detachment-limited model of drainage basin evolution. *Water Resources Research* 30(7), 2261–2285. doi:10.1029/94WR00757
+
 Whipple, K. X., Tucker, G. E. (1999). Dynamics of the stream-power river incision model: Implications for height limits of mountain ranges, landscape response timescales, and research needs. *Journal of Geophysical Research* 104(B8), 17661–17674. doi:10.1029/1999JB900120
 
 Davy, P., Lague, D. (2009). Fluvial erosion/transport equation of landscape evolution models revisited. *Journal of Geophysical Research: Earth Surface* 114, F03007. doi:10.1029/2008JF001146
 
 Stock, J. D., Montgomery, D. R. (1999). Geologic constraints on bedrock river incision using the stream power law. *Journal of Geophysical Research: Solid Earth* 104(B3), 4983–4993. doi:10.1029/98JB02139
+
+Sklar, L. S., Dietrich, W. E. (2001). Sediment and rock strength controls on river incision into bedrock. *Geology* 29(12), 1087–1090. doi:10.1130/0091-7613(2001)029<1087:SARSCO>2.0.CO;2
+
+Sklar, L. S., Dietrich, W. E. (2004). A mechanistic model for river incision into bedrock by saltating bed load. *Water Resources Research* 40(6), W06301. doi:10.1029/2003WR002496
+
+Trenberth, K. E., Smith, L., Qian, T., Dai, A., Fasullo, J. (2007). Estimates of the global water budget and its annual cycle using observational and model data. *Journal of Hydrometeorology* 8(4), 758–769. doi:10.1175/JHM600.1
+
+Wentworth, C. K. (1922). A scale of grade and class terms for clastic sediments. *The Journal of Geology* 30(5), 377–392. doi:10.1086/622910
+
+Blum, M. D., Törnqvist, T. E. (2000). Fluvial responses to climate and sea-level change: a review and look forward. *Sedimentology* 47(s1), 2–48. doi:10.1046/j.1365-3091.2000.00008.x
 
 Baldwin, J. A., Whipple, K. X., Tucker, G. E. (2003). Implications of the shear stress river incision model for the timescale of postorogenic decay of topography. *Journal of Geophysical Research: Solid Earth* 108(B3), 2158. doi:10.1029/2001JB000550
 
@@ -53,8 +65,8 @@ Ahnert, F. (1970). Functional relationships between denudation, relief, and upli
 Milliman, J. D., Syvitski, J. P. M. (1992). Geomorphic/tectonic control of sediment discharge to the ocean: The importance of small mountainous rivers. *The Journal of Geology* 100(5), 525–544. doi:10.1086/629606
 
 Syvitski, J. P. M., Milliman, J. D. (2007). Geology, geography, and humans battle for dominance over the delivery of fluvial sediment to the coastal ocean. *The Journal of Geology* 115(1), 1–19. doi:10.1086/509246
-- **Model:** incision increases with unit discharge and slope, with bedrock rock-incision scale (`ErosionScale = 115 000 m/Myr`, corresponding to $K \approx 0.7\text{--}1.5 \times 10^{-6}\text{ m}^{0.1}/\text{yr}$) accounting for Airy isostatic rebound ($1 / (1 - \rho/\rho_a) \approx 7\text{--}9\times$) to match ~50 Myr post-orogenic topographic decay, `dt`-invariant equilibrium active alluvial cover shielding (`FluvialCoverShieldingM = 100 m`), and basin/delta accommodation-space spreading. A finite slope-dependent suspended-trunk settling length (`ChannelSettlingMPerYear = 360 m/yr`, ~1 230 km transport length at $Q_{\text{ref}} = 10^{11}\text{ m}^3/\text{yr}$) exports eroded highland rock to coastal plains and continental shelves, with separate bulk volume and solid mass when porosity changes.
-- **Used in:** `@simulation/src/sphere/fn/SphereRivers.cpp` and `SphereSurface.cpp`. The [spherical surface contract](../simulation/sphere-surface.md#erosion-and-isostasy) gives the game's coefficients and approximations.
+- **Model:** stream-power bedrock incision $E = K A_{\text{eff}}^{m} S^{n}$ ($m = 0.45$, $n = 1.0$, Stock & Montgomery 1999 Table 2 $K_{\text{basalt}} = 0.70 \times 10^{-6}\text{ m}^{0.1}/\text{yr}$, Trenberth et al. 2007 ice-free mean continental runoff $\bar{r} = 0.30\text{ m/yr}$), lithologic abrasion ratios $K \propto \sigma_T^{-2}$ (Sklar & Dietrich 2001 Table 1 across granite 10 MPa, metamorphic 9.5 MPa, basalt 9.0 MPa, volcanic arc 8.5 MPa, sedimentary cover 5.5 MPa, marine mudstone 2.0 MPa), Airy isostatic rebound ($f_{\text{iso}} = 1 - \rho/\rho_a$), steady-state SPACE equilibrium active alluvial cover shielding (Shobe et al. 2017 Eqs. 2, 7–8; `FluvialCoverShieldingM = 100 m` macro-grid alluvial valley-fill thickness, Blum & Törnqvist 2000; cell-averaged `FluvialSettlingMPerYear = 1.85 m/yr` from Davy & Lague 2009 Table 1), and Ferguson & Church (2004) + Rouse (1937) suspended channel settling for Wentworth (1922) $1/32\text{ mm}$ medium silt over Manning bed shear velocity $u_* = \sqrt{g h S}$.
+- **Used in:** `@simulation/src/sphere/constant/Fluvial.hpp`, `@simulation/src/sphere/fn/SphereRivers.cpp`, `@simulation/src/sphere/fn/SphereLandformFlow.cpp`, and `@simulation/src/sphere/fn/SphereSurface.cpp`. The [spherical surface contract](../simulation/sphere-surface.md#erosion-and-isostasy) gives the game's coefficients and approximations.
 
 ### Shobe, Tucker and Barnhart 2017 — SPACE
 

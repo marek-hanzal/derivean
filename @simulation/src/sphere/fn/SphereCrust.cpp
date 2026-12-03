@@ -1,5 +1,5 @@
 // Cohesive crustal column budget, craton keel maturation, burial diagenesis, mafic foundering,
-// lower-crustal non-Newtonian channel flow and conductive geotherm/brittle-ductile floor (540 lines).
+// lower-crustal non-Newtonian channel flow and conductive geotherm/brittle-ductile floor (638 lines).
 #include "sphere/fn/SphereCrust.hpp"
 
 #include "astronomy/constant/Sky.hpp"
@@ -8,6 +8,7 @@
 #include "core/service/Workers.hpp"
 #include "hydrology/constant/Water.hpp"
 #include "sphere/constant/Crust.hpp"
+#include "sphere/constant/Mantle.hpp"
 #include "sphere/fn/CrustFluidDarcy.hpp"
 #include "sphere/fn/CrustHydration.hpp"
 #include "sphere/fn/FelsicChannelProfile.hpp"
@@ -25,10 +26,33 @@
 
 #include <algorithm>
 #include <cmath>
+#include <numbers>
 #include <utility>
 #include <vector>
 
 namespace derivean::sim {
+namespace {
+
+// Cloos (1993) Fig. 6 & Table 1 collisional-jam felsic thickness against mature oceanic plate
+// (H_eq = 95 km, Stein & Stein 1992; h_bas = 7.1 km, White et al. 1992; credits/planet.md).
+constexpr double OceanicEquilibriumLidM = 95'000.0;
+constexpr double NormalOceanicBasaltM = 7'100.0;
+// Christensen & Mooney (1995) Table 3 mean continental shield thickness and Jordan (1978) /
+// Lee et al. (2011) Archean cratonic tectosphere depth (credits/planet.md).
+constexpr double ContinentalShieldCrustM = 41'500.0;
+constexpr double CratonTectosphereDepthM = 250'000.0;
+// Wet-quartz brittle-ductile transition isotherm (Beaumont et al. 2004; Burov & Diament 1995).
+constexpr double WetQuartzDuctileK = 600.0;
+
+double continentalJamThicknessM(double contrastK) {
+    constexpr double RefOceanRootM = OceanicEquilibriumLidM - NormalOceanicBasaltM;
+    const double refThermalExcess = 0.5 * MantleDensity * LithosphereExpansion
+        * std::max(0.0, contrastK) * (RefOceanRootM / OceanicEquilibriumLidM) * RefOceanRootM;
+    const double refEclogiteExcess = NormalOceanicBasaltM * (ResidualDensity - MantleDensity);
+    return (refThermalExcess + refEclogiteExcess) / (MantleDensity - FelsicDensity);
+}
+
+} // namespace
 
 void remeltOpenCrust(SpherePlanet& planet) {
     double dissolvedWater = 0.0;
@@ -69,10 +93,10 @@ void exchangeSphereCrust(SpherePlanet& planet, double dtYears, Workers* workers)
     // of bound crustal H2O upward before basalt reaches basal remelting or foundering
     // temperatures (Hacker et al. 2003; van Keken et al. 2011).
     constexpr double DewaterSurfaceShare = 0.94;
-    constexpr double heatDiffusivity = 1.0e-6;
-    constexpr double basalLayer = 8000.0;
-    constexpr double meltRate = heatDiffusivity * JulianYear / (basalLayer * basalLayer);
-    const double meltFraction = -approx::expm1(-dtYears * meltRate);
+    // Conductive thermal diffusion penetration squared (2 * kappa * dt; Turcotte & Schubert 2014,
+    // §4.15, credits/planet.md): solving dh/dt = -kappa / h gives step-size-invariant basal root
+    // remelting bounded by crustal thickness.
+    const double basalDiffSqM2 = 2.0 * SilicateThermalDiffusivity * std::max(0.0, seconds);
 
     const int blockSize = n <= 8192 ? 256 : 1024;
     const int blockCount = (n + blockSize - 1) / blockSize;
@@ -100,10 +124,16 @@ void exchangeSphereCrust(SpherePlanet& planet, double dtYears, Workers* workers)
                 const double rigidDepth = lithosphereDepthAt(planet, idx);
                 const double basaltM = planet.basalt[idx] / area;
                 // Convert compressed mafic thickness below the Stefan front back to reference volume
-                // using the same P-T densified basalt density computed in sphereColumnLoadAt.
+                // using the same P-T densified basalt density computed in sphereColumnLoadAt, then
+                // remelt along the conductive diffusion length sqrt(2 * kappa * dt) bounded by crust.
                 const double hotRoot = std::clamp((column.basaltBaseM - rigidDepth)
-                    * (column.basaltDensityKgM3 / BasaltDensity), 0.0, basaltM);
-                const double remelted = std::min(planet.basalt[idx], area * hotRoot * meltFraction);
+                    * (column.basaltDensityKgM3 / BasaltDensity), 0.0, std::min(basaltM, column.crustM));
+                double remeltM = 0.0;
+                if (hotRoot > 0.0 && basalDiffSqM2 > 0.0) {
+                    const double remSq = hotRoot * hotRoot - basalDiffSqM2;
+                    remeltM = remSq > 0.0 ? basalDiffSqM2 / (hotRoot + std::sqrt(remSq)) : hotRoot;
+                }
+                const double remelted = std::min(planet.basalt[idx], area * remeltM);
                 auto* altered = hasAltered ? &planet.alteredCrust[idx] : nullptr;
                 double localSurfaceWater = 0.0;
                 if (altered && remelted > 0.0) {
@@ -120,7 +150,7 @@ void exchangeSphereCrust(SpherePlanet& planet, double dtYears, Workers* workers)
                 // Jull & Kelemen (2001 §3.3) Rayleigh-Taylor prefactor 0.20 for negatively buoyant
                 // eclogite root foundering governed by local sub-Moho olivine viscosity.
                 constexpr double RayleighTaylorPrefactor = 0.20;
-                constexpr double WetOlivineEffActK = 480'000.0 / (3.5 * 8.314462618);
+                constexpr double WetOlivineEffActK = 480'000.0 / (3.5 * MolarGasConstant);
                 const double residue = altered ? altered->residue : 0.0;
                 const double mTemp = hasMantleTemp ? double(planet.mantleTemp[idx]) : 0.0;
                 const double ambientK = planet.state.mantlePotentialKelvin + mTemp;
@@ -188,7 +218,15 @@ void exchangeSphereCrust(SpherePlanet& planet, double dtYears, Workers* workers)
                     const double mohoThermalFactor = mohoK < HotMohoRefK
                         ? approx::exp(std::min(30.0, WetOlivineEffActK * (1.0 / mohoK - 1.0 / HotMohoRefK)))
                         : 1.0;
-                    const double cratonDryFactor = std::fma(cratonShare, 2.0, 1.0);
+                    // Hirth & Kohlstedt (1996 Fig. 6; 2003 Table 1, credits/planet.md): melt-extraction
+                    // dehydration from fertile wet mantle (1000 H/10^6 Si) to dry cratonic harzburgite
+                    // (50 H/10^6 Si; r = 1.2, n = 3.5, E_dry - E_wet = 530 - 480 = 50 kJ/mol) stiffens
+                    // sub-Moho olivine dislocation creep by (C_wet/C_dry)^(r/n) * exp(DeltaE/(n R T)).
+                    static const double LogDehydrationFugacity = (1.2 / 3.5) * exact::log(1000.0 / 50.0);
+                    constexpr double DryWetDeltaActK = (530'000.0 - 480'000.0) / (3.5 * MolarGasConstant);
+                    const double cratonDryFactor = cratonShare > 0.0
+                        ? approx::exp(std::min(15.0, cratonShare * (LogDehydrationFugacity + DryWetDeltaActK / mohoK)))
+                        : 1.0;
                     const double localRootViscosity = asthenoVisc * mohoThermalFactor * cratonDryFactor;
                     const double rootRate = RayleighTaylorPrefactor * (ResidualDensity - MantleDensity)
                         * Gravity * unstableRoot * JulianYear / localRootViscosity;
@@ -214,12 +252,16 @@ void exchangeSphereCrust(SpherePlanet& planet, double dtYears, Workers* workers)
                         double maxBuriedWater = buriedBasaltM * area
                             * (BasaltDensity * HydratedBasaltWaterFraction / LiquidEquivalentDensity);
                         const double dmg = hasDamage ? std::clamp(double(planet.tectonics.damage[idx]), 0.0, 1.0) : 0.0;
-                        if (dmg > 0.35) {
+                        if (dmg > 0.0) {
+                            // Continuous bend-fault serpentinization retention below the 2 km sheeted-dike
+                            // section weighted smoothly by fault damage (Ranero et al. 2003; Faccenda et al.
+                            // 2009; van Keken et al. 2011, credits/planet.md).
                             const double coverSeal = hydrothermalCoverAttenuation(coverM);
                             const double gradientKm = spanK / rigidDepth;
-                            const double bendRoom = bendFaultSerpentiniteDepthM(
+                            const double fullBendRoom = bendFaultSerpentiniteDepthM(
                                 rigidDepth, planet.felsic[idx] / area, planet.basalt[idx] / area,
-                                coverM, surfaceK, gradientKm, dmg, coverSeal);
+                                coverM, surfaceK, gradientKm, 1.0, coverSeal);
+                            const double bendRoom = dmg * fullBendRoom;
                             maxBuriedWater = std::max(maxBuriedWater,
                                 bendRoom * area * (MantleDensity * SerpentiniteWaterFraction / LiquidEquivalentDensity));
                         }
@@ -252,17 +294,24 @@ void exchangeSphereCrust(SpherePlanet& planet, double dtYears, Workers* workers)
                 planet.basalt[idx] -= founderedBasalt;
                 res.returnedBasalt += founderedBasalt + founderedResidue;
 
-                // Burial diagenesis / greenschist compaction (Allen & Allen 2013, credits/planet.md):
-                // sediment buried deeper than ~4 km compacts and lithifies into crystalline felsic/
-                // mafic crust with exact rock-mass conservation (planet.sediment is already stored in
-                // felsic-equivalent solid volume, planet.basaltSediment in basalt-equivalent volume).
+                // Burial compaction and diagenesis (Sclater & Christie 1980 Table 1a; Allen & Allen 2013
+                // §9.2.1 Eq. 9.1; Turcotte & Schubert 2014, credits/planet.md): clastic shale-sandstone
+                // porosity decays exponentially over z_c = 1 / (0.51 km^-1) ≈ 1961 m. Sediment buried
+                // deeper than 2 * z_c (1 - e^-2 = 86.5% porosity loss) lithifies into crystalline felsic/
+                // mafic crust over the basin conductive thermal equilibration timescale z_sed^2 / kappa
+                // weighted by its Sclater & Christie compaction completion 1 - exp(-(z - 2 z_c)/z_c).
                 if (dtYears > 0.0) {
-                    constexpr double DiagenesisDepthM = 4'000.0;
+                    constexpr double CompactionDecayPerM = 0.51e-3; // Sclater & Christie (1980) Table 1a shale
+                    constexpr double CompactionDepthM = 1.0 / CompactionDecayPerM;
+                    constexpr double DiagenesisDepthM = 2.0 * CompactionDepthM;
                     const double sedVol = sedimentVolume(planet, idx);
                     const double sedM = sedVol / area;
                     if (sedM > DiagenesisDepthM && sedVol > 0.0) {
-                        const double excessShare = (sedM - DiagenesisDepthM) / sedM;
-                        const double lithifiedShare = excessShare * (-approx::expm1(-dtYears / (20.0 * Myr)));
+                        const double excessM = sedM - DiagenesisDepthM;
+                        const double excessShare = excessM / sedM;
+                        const double compactionProgress = -approx::expm1(-excessM / CompactionDepthM);
+                        const double condRatePerSec = SilicateThermalDiffusivity / (sedM * sedM);
+                        const double lithifiedShare = excessShare * (-approx::expm1(-compactionProgress * condRatePerSec * seconds));
                         const double fLith = planet.sediment[idx] * lithifiedShare;
                         planet.sediment[idx] -= fLith;
                         planet.felsic[idx] += fLith;
@@ -275,21 +324,56 @@ void exchangeSphereCrust(SpherePlanet& planet, double dtYears, Workers* workers)
                 }
 
                 const double felsicM = planet.felsic[idx] / area;
+                const double contrastK = std::max(0.0, lidBaseK - surfaceK);
                 if (!planet.cratonKeel.empty()) {
-                    // Advected cratonization / depleted harzburgite keel (Jordan 1978;
-                    // Poudjom Djomani et al. 2001; Lenardic et al. 2003; Lee et al. 2011):
-                    // forms beneath genuinely thick, cold continental shield cores (>16 km felsic, >55 km lid)
-                    // so passive margins, shelves, and thin platforms stay fertile/keel-free,
-                    // and erodes thermally over hot plumes (>140 K) or thinned/rifted margins.
-                    const double coreFactor = std::clamp((felsicM - 16'000.0) / 18'000.0, 0.0, 1.0);
-                    const double coldFactor = std::clamp((rigidDepth - 55'000.0) / 65'000.0, 0.0, 1.0);
+                    // Physical thermal-compositional craton keel maturation & convective/plume erosion
+                    // (Jordan 1978; Cloos 1993; Stein & Stein 1992; Christensen & Mooney 1995;
+                    // Lee et al. 2011; Turcotte & Schubert 2014; Davies 1994; Sleep 1994;
+                    // Houseman & Molnar 1997, credits/planet.md).
+                    // Keel forms only where felsic crust exceeds Cloos collisional jam thickness toward
+                    // 41.5 km shields and conductive lid exceeds the 95 km oceanic equilibrium plate
+                    // toward the 250 km tectosphere on the conductive diffusion time H_lid^2 / (pi^2 kappa).
+                    const double jamM = continentalJamThicknessM(contrastK);
+                    const double coreFactor = std::clamp(
+                        (felsicM - jamM) / std::max(1.0, ContinentalShieldCrustM - jamM), 0.0, 1.0);
+                    const double coldFactor = std::clamp(
+                        (rigidDepth - OceanicEquilibriumLidM) / (CratonTectosphereDepthM - OceanicEquilibriumLidM), 0.0, 1.0);
                     const double targetKeel = coreFactor * coldFactor;
                     double keel = std::clamp(double(planet.cratonKeel[idx]), 0.0, 1.0);
-                    if (targetKeel > keel) {
-                        keel += (targetKeel - keel) * (-approx::expm1(-dtYears / (320.0 * Myr)));
-                    } else if (rigidDepth < 48'000.0 || mTemp > 140.0 || felsicM < 14'000.0) {
-                        const double erodeTau = mTemp > 140.0 ? 80.0 * Myr : 200.0 * Myr;
-                        keel += (targetKeel - keel) * (-approx::expm1(-dtYears / erodeTau));
+                    if (targetKeel > keel && rigidDepth > 0.0) {
+                        const double condTauSec = (rigidDepth * rigidDepth)
+                            / (std::numbers::pi * std::numbers::pi * SilicateThermalDiffusivity);
+                        keel += (targetKeel - keel) * (-approx::expm1(-seconds / std::max(1.0, condTauSec)));
+                    } else if (targetKeel < keel) {
+                        double erodeRateSec = 0.0;
+                        // Basal thermal erosion by impinging hot plumes (> MantlePlumeExcessK = 80 K)
+                        // or asthenospheric temperature reaching solidus (Davies 1994; Sleep 1994; Lee et al. 2011).
+                        const double thermalExcessK = std::max(mTemp - MantlePlumeExcessK, ambientK - PrimordialSolidusK);
+                        if (thermalExcessK > 0.0) {
+                            constexpr double PlumeBoundaryM = 5'000.0; // Davies (1994); Sleep (1994) TBL
+                            const double viscScale = std::max(0.05, approx::cbrt(mantleSolidViscosityRatio(ambientK)));
+                            erodeRateSec += (2.0 * SilicateThermalDiffusivity * thermalExcessK)
+                                / (PlumeBoundaryM * viscScale * std::max(50.0, contrastK)
+                                   * std::max(OceanicEquilibriumLidM, rigidDepth));
+                        }
+                        // Convective Rayleigh-Taylor / conductive thinning where the lid thins below
+                        // the 95 km oceanic equilibrium plate or rifted crust drops below jamM
+                        // (Houseman & Molnar 1997; Lee et al. 2011).
+                        if (rigidDepth < OceanicEquilibriumLidM || felsicM < jamM) {
+                            const double rootM = std::max(0.0, rigidDepth - column.crustM);
+                            if (rootM > 0.0) {
+                                constexpr double ViscousRtPrefactor = 0.15; // Houseman & Molnar (1997)
+                                const double keelVisc = lidRootViscosity(keel) * mantleSolidViscosityRatio(ambientK);
+                                erodeRateSec += ViscousRtPrefactor * MantleDensity * LithosphereExpansion
+                                    * contrastK * Gravity * rootM / std::max(1.0, keelVisc);
+                            } else {
+                                const double thinH = std::max(1'000.0, rigidDepth);
+                                erodeRateSec += (std::numbers::pi * std::numbers::pi * SilicateThermalDiffusivity)
+                                    / (thinH * thinH);
+                            }
+                        }
+                        if (erodeRateSec > 0.0)
+                            keel += (targetKeel - keel) * (-approx::expm1(-seconds * erodeRateSec));
                     }
                     planet.cratonKeel[idx] = float(std::clamp(keel, 0.0, 1.0));
                 }
@@ -299,15 +383,18 @@ void exchangeSphereCrust(SpherePlanet& planet, double dtYears, Workers* workers)
                         * (BasaltDensity / column.basaltDensityKgM3)) / area;
                     const double crustM = std::max(0.0, column.crustM - compressedRemovedBasaltM
                         - residueVolume(founderedResidue) / area);
-                    // Depleted cratonic harzburgite stabilizes keels up to ~250 km via Schutt & Lesher
-                    // (2006) pressure-dependent compositional buoyancy inside Conrad & Molnar (1997)
-                    // Eq. 61 Rayleigh-Taylor stability; pass half the peak sub-Moho contrast to match
-                    // the tapered (1 - d/root) profile used in SphereColumnLoad.cpp.
-                    const double deepCraton = postCratonShare * std::clamp((260'000.0 - rigidDepth) / 60'000.0, 0.0, 1.0);
+                    // Depleted cratonic harzburgite spans the Jordan (1978) / Lee et al. (2011)
+                    // 250 km tectosphere; deeper conductive cooling freezes fertile asthenosphere,
+                    // diluting bulk root depletion geometrically by (CratonTectosphereDepthM - crustM) / rootM.
+                    // Pass half the peak sub-Moho contrast to match the tapered (1 - d/root) profile
+                    // used in SphereColumnLoad.cpp inside Conrad & Molnar (1997) Eq. 61 RT stability.
                     const double rootM = std::max(0.0, rigidDepth - crustM);
+                    const double depletedRootShare = rootM > 0.0
+                        ? std::clamp((CratonTectosphereDepthM - crustM) / rootM, 0.0, 1.0)
+                        : 1.0;
+                    const double deepCraton = postCratonShare * depletedRootShare;
                     const double rootMidPressurePa = Gravity * (crustM * FelsicDensity + 0.5 * MantleDensity * rootM);
                     const double chemicalDensityKgM3 = 0.5 * mantleRootDensityAnomalyKgM3(CratonMaxDepletionPercent * deepCraton, rootMidPressurePa);
-                    const double contrastK = std::max(0.0, lidBaseK - surfaceK);
                     const double lidVisc = lidRootViscosity(deepCraton) * mantleSolidViscosityRatio(ambientK);
                     // Lithospheric roots pushed deeper than MaxLithosphereDepthM (~300 km;
                     // Jordan 1978; Lee et al. 2011) detach into convecting mantle.
@@ -324,7 +411,7 @@ void exchangeSphereCrust(SpherePlanet& planet, double dtYears, Workers* workers)
                         planet.tectonics.faultPlasticSlipM[idx] = 0.0f;
                     if (!planet.cratonKeel.empty()) planet.cratonKeel[idx] = 0.0f;
                 }
-                if (planet.magmaShare[idx] > 0.35) planet.basement[idx] = Basement::Primordial;
+                if (planet.magmaShare[idx] > float(CriticalMeltFraction)) planet.basement[idx] = Basement::Primordial;
                 else if (planet.basement[idx] == Basement::Arc && planet.meltTime[idx] == float(planet.time)) continue;
                 else if (felsicM > 8000.0 && planet.divergence[idx] < -1.0e-8) planet.basement[idx] = Basement::Orogen;
                 else planet.basement[idx] = (felsicM > 8000.0 || postCratonShare > 0.25) ? Basement::Craton : Basement::Oceanic;
@@ -411,12 +498,17 @@ void exchangeSphereCrust(SpherePlanet& planet, double dtYears, Workers* workers)
                     // Exact two-layer steady conductive + craton-depleted radiogenic geotherm
                     // (Jaupart & Mareschal 2015, credits/planet.md): stays bounded by lidBaseK <=
                     // PrimordialSolidusK so all cells hit the 33x129 LUT in FelsicChannelProfile.
-                    const double topK = conductiveGeothermAt(coverM, lid, coverM + solidM, surfaceK, lidBaseK, cellRadProd);
-                    const double botK = conductiveGeothermAt(coverM + solidM, lid, coverM + solidM, surfaceK, lidBaseK, cellRadProd);
-                    if (botK < 650.0) {
+                    // Beaumont et al. (2004): lower-crustal ductile channel flow occurs only where
+                    // the felsic crust extends below the ~600 K wet-quartz brittle-ductile isotherm.
+                    const double totalFelsicColM = coverM + solidM;
+                    const double zQuartz = crustalIsothermDepthM(
+                        WetQuartzDuctileK, lid, totalFelsicColM, surfaceK, lidBaseK, cellRadProd);
+                    if (!(zQuartz < totalFelsicColM)) {
                         ch.cells[idx] = {solidM, 0.0, 0.0};
                         continue;
                     }
+                    const double topK = conductiveGeothermAt(coverM, lid, totalFelsicColM, surfaceK, lidBaseK, cellRadProd);
+                    const double botK = conductiveGeothermAt(totalFelsicColM, lid, totalFelsicColM, surfaceK, lidBaseK, cellRadProd);
                     const FelsicChannelProfile prof = felsicChannelProfile(topK, botK);
                     ch.cells[idx] = {solidM, prof.mobilityKelvin, prof.sweptShare};
                 }
@@ -443,23 +535,13 @@ void exchangeSphereCrust(SpherePlanet& planet, double dtYears, Workers* workers)
                         const size_t a = size_t(edge.left), bIdx = size_t(edge.right);
                         const auto& ca = ch.cells[a];
                         const auto& cb = ch.cells[bIdx];
-                        // Both half-channels must be mobile (series resistance of cold foreland,
-                        // Beaumont et al. 2004 §9) and have solid felsic thickness.
+                        // Both half-channels must extend below the 600 K wet-quartz ductile isotherm
+                        // (series resistance of cold foreland/oceanic crust, Beaumont et al. 2004 §9);
+                        // zero-felsic or cold thin passive-margin crust naturally has mobilityK == 0.
                         if (ca.mobilityK <= 0.0 || cb.mobilityK <= 0.0) continue;
                         const double ha = planet.felsic[a] / grid.area[a];
                         const double hb = planet.felsic[bIdx] / grid.area[bIdx];
                         if (ha == hb) continue;
-                        const bool leftDonor = ha > hb;
-                        const double hRecv = leftDonor ? hb : ha;
-                        // Smooth passive-margin taper across thin continental shelf crust (800 m .. 4 km)
-                        // so ductile lower-crustal channel flow builds graded shelves rather than 35 km
-                        // vertical walls while keeping zero-felsic abyssal seafloor (< 800 m) un-smeared
-                        // (Christensen & Mooney 1995; Beaumont et al. 2004; Rey et al. 2001).
-                        constexpr double ShelfToeFelsicM = 800.0;
-                        constexpr double ShelfFullFelsicM = 4'000.0;
-                        if (hRecv <= ShelfToeFelsicM) continue;
-                        const double marginTaper = std::clamp(
-                            (hRecv - ShelfToeFelsicM) / (ShelfFullFelsicM - ShelfToeFelsicM), 0.0, 1.0);
                         const double thickness = std::min(ca.solidM, cb.solidM);
                         if (!(thickness > 0.0)) continue;
                         const double headPa = BuoyancyFactor * (ha - hb);
@@ -467,9 +549,9 @@ void exchangeSphereCrust(SpherePlanet& planet, double dtYears, Workers* workers)
                         const double reliefM = AiryShare * (ha - hb);
                         const double pathM = std::sqrt(edge.distance * edge.distance + reliefM * reliefM);
                         const double normalThicknessM = thickness * (edge.distance / pathM);
-                        const double request = marginTaper * advanceFelsicFaceM3(headPa, pressureDropPaPerM3,
-                                                                                 edge.length, pathM, normalThicknessM,
-                                                                                 ca.mobilityK, cb.mobilityK, subSeconds);
+                        const double request = advanceFelsicFaceM3(headPa, pressureDropPaPerM3,
+                                                                   edge.length, pathM, normalThicknessM,
+                                                                   ca.mobilityK, cb.mobilityK, subSeconds);
                         if (request == 0.0) continue;
                         const bool leftToRight = request > 0.0;
                         const size_t donor = leftToRight ? a : bIdx;

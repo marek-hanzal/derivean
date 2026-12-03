@@ -1,5 +1,6 @@
-// Isostatic elevation, lithospheric flexure CG and slope projection share one owner (659 lines).
+// Isostatic elevation, lithospheric flexure CG and slope projection share one owner (675 lines).
 #include "sphere/fn/SphereSurface.hpp"
+#include "astronomy/constant/Sky.hpp"
 #include "core/fn/Approx.hpp"
 #include "core/service/Workers.hpp"
 #include "hydrology/constant/Water.hpp"
@@ -25,7 +26,17 @@
 namespace derivean::sim {
 namespace {
 
-constexpr double ReferenceDatum = -5800.0;    // m baseline reference depth
+// Lachenbruch & Morgan (1990) Eq. 12 dry asthenospheric freeboard datum derived from
+// Parsons & Sclater (1977) Eq. 11 mid-ocean ridge depth (-2500 m below sea level) and
+// White et al. (1992) normal oceanic basalt thickness (7.1 km): a zero-age ridge column
+// with 7.1 km basalt floats at exactly -2500 m beneath z_sea = 0 (credits/planet.md).
+constexpr double MidOceanRidgeDepthM = -2500.0;
+constexpr double NormalOceanicBasaltM = 7'100.0;
+constexpr double ReferenceDatum =
+    MidOceanRidgeDepthM * (1.0 - SeawaterDensity / AsthenosphereDensity)
+    - NormalOceanicBasaltM * (1.0 - BasaltDensity / AsthenosphereDensity);
+constexpr double QuartzElasticK = 600.0;  // wet-quartz brittle-ductile isotherm (Burov & Diament 1995)
+constexpr double OlivineElasticK = 800.0; // olivine elastic core isotherm (Burov & Diament 1995; Watts 2001)
 constexpr double FlexRigidityPerTe3 = LithosphereYoungsModulusPa / (12.0 * (1.0 - LithospherePoissonRatio * LithospherePoissonRatio));
 
 double removeRockStock(double& stock, double volume) {
@@ -54,18 +65,23 @@ double effectiveElasticThicknessAt(const SpherePlanet& planet, size_t i, bool in
     // Smooth two-layer steady conductive + radiogenic geotherm across all felsic thicknesses
     // (no C0 cliff at 4 km; Jaupart & Mareschal 2015; Burov & Diament 1995; Watts 2001).
     const double radProdWm3 = felsicM > 0.0 ? crustalRadiogenicProductionWm3(radScale, craton) : 0.0;
-    // 800 K (~525 C) olivine elastic core isotherm (Watts 2001).
+    // 800 K (~525 C) olivine elastic core isotherm (Burov & Diament 1995; Watts 2001).
+    // Depleted cratons naturally obtain deeper zOlivine from their 0.42 uW/m³ radiogenic
+    // production (Jaupart & Mareschal 2015 Table 4) without any artificial Te multiplier.
     const double zOlivine = felsicM > 0.0
-        ? crustalIsothermDepthM(800.0, localLid, felsicM, surfaceK, lidBaseK, radProdWm3)
-        : localLid * std::clamp((800.0 - surfaceK) / spanK, 0.0, 1.0);
-    double te = std::min(localLid, std::fma(craton, 0.15 * zOlivine, zOlivine));
+        ? crustalIsothermDepthM(OlivineElasticK, localLid, felsicM, surfaceK, lidBaseK, radProdWm3)
+        : localLid * std::clamp((OlivineElasticK - surfaceK) / spanK, 0.0, 1.0);
+    double te = std::min(localLid, zOlivine);
     if (felsicM > 0.0) {
+        // Burov & Diament (1995) Eqs. 6-8: crust-mantle mechanical decoupling initiates once
+        // the Moho exceeds the 600 K wet-quartz ductile threshold and completes across the
+        // 600-800 K quartz-to-olivine ductile transition span.
         const double mohoK = conductiveGeothermAt(felsicM, localLid, felsicM, surfaceK, lidBaseK, radProdWm3);
-        const double decouple = std::clamp((mohoK - 650.0) / 150.0, 0.0, 1.0) * (1.0 - 0.65 * craton);
+        const double decouple = std::clamp(
+            (mohoK - QuartzElasticK) / (OlivineElasticK - QuartzElasticK), 0.0, 1.0);
         if (decouple > 0.0) {
-            // Upper-crustal quartz-feldspar elastic thickness (~600 K isotherm, Burov & Diament 1995).
             const double zQuartz = std::min(
-                felsicM, crustalIsothermDepthM(600.0, localLid, felsicM, surfaceK, lidBaseK, radProdWm3));
+                felsicM, crustalIsothermDepthM(QuartzElasticK, localLid, felsicM, surfaceK, lidBaseK, radProdWm3));
             const double hMantle = std::max(0.0, zOlivine - felsicM);
             const double teDecoupled = approx::cbrt(zQuartz * zQuartz * zQuartz + hMantle * hMantle * hMantle);
             te = std::fma(decouple, teDecoupled - te, te);
@@ -73,9 +89,16 @@ double effectiveElasticThicknessAt(const SpherePlanet& planet, size_t i, bool in
     }
     const double damage = (includeDamage && planet.tectonics.damage.size() == size_t(planet.grid->cells))
         ? std::clamp(double(planet.tectonics.damage[i]), 0.0, 1.0) : 0.0;
-    // Intensely faulted/damaged orogens retain ~45% of intact effective elastic thickness
-    // (~11x flexural rigidity drop rather than 296x collapse; Burov & Diament 1995; Watts 2001).
-    te *= (1.0 - 0.55 * damage) * solid;
+    // Burov & Diament (1995) §3: flexural rigidity D ~ Te^3 scales with brittle frictional
+    // yield from intact hydrostatic Byerlee friction mu_intact = 0.60 * (1 - rho_w / rho_c)
+    // (Byerlee 1978; Brace & Kohlstedt 1980) down to mature fault-gouge MinFaultFriction (0.04;
+    // Saffer & Tobin 2011; Gao & Wang 2014), giving Te_damaged / Te_intact = (mu_eff / mu_intact)^(1/3).
+    constexpr double ByerleeInternalFriction = 0.60;
+    constexpr double HydrostaticIntactFriction =
+        ByerleeInternalFriction * (1.0 - LiquidEquivalentDensity / FelsicDensity);
+    constexpr double FrictionRigidityFloor = MinFaultFriction / HydrostaticIntactFriction;
+    const double damageRigidityRatio = std::fma(damage, FrictionRigidityFloor - 1.0, 1.0);
+    te *= approx::cbrt(damageRigidityRatio) * solid;
     return std::clamp(te, 0.0, localLid);
 }
 
@@ -530,26 +553,24 @@ void updateSphereElevation(SpherePlanet& planet, Workers* workers) {
 
             // Separate external surface loads resting atop the elastic plate (unconsolidated
             // sediment, extrusive lava, and active orogenic supracrustal thrust wedges above
-            // the planet's neutral sea-level Airy platform thickness; Beaumont 1981; Jordan 1981;
-            // Watts 2001) from subsurface Moho buoyancy loads.
+            // the 41.5 km continental shield/platform thickness, Christensen & Mooney 1995 Table 3;
+            // Beaumont 1981; Jordan 1981; Burov & Diament 1995; Watts 2001) from subsurface Moho loads.
             const double sedM = sedimentVolume(planet, idx) / area;
             const double lavaM = hasMagma ? planet.magmaticCrust[idx].lava.volume / area : 0.0;
-            constexpr double AiryFelsicBuoyancy = 1.0 - FelsicDensity / AsthenosphereDensity;
-            const double refPlatformFelsicM = hasOcean
-                ? std::clamp((planet.seaLevel - ReferenceDatum) / AiryFelsicBuoyancy, 25'000.0, 45'000.0)
-                : 38'000.0;
+            constexpr double PlatformFelsicM = 41'500.0; // Christensen & Mooney (1995) Table 3 shield/platform
+            constexpr double TectonicRefStrainPerYear = 1.0e-15 * JulianYear; // Kohlstedt et al. (1995)
             const double felsicM = planet.felsic.size() == nSize ? planet.felsic[idx] / area : 0.0;
             // Smooth convergent strain weight (C0 continuous across divergence == 0; falls
             // back to Basement::Orogen only when divergence is unavailable in synthetic tests).
             double orogenWeight = 0.0;
             if (hasDivergence) {
                 if (planet.divergence[idx] < 0.0f)
-                    orogenWeight = std::clamp(-double(planet.divergence[idx]) / 1.0e-8, 0.0, 1.0);
+                    orogenWeight = std::clamp(-double(planet.divergence[idx]) / TectonicRefStrainPerYear, 0.0, 1.0);
             } else if (hasBasement && planet.basement[idx] == Basement::Orogen) {
                 orogenWeight = 1.0;
             }
             double thrustLoadM = 0.0;
-            if (orogenWeight > 0.0 && felsicM > refPlatformFelsicM && te > 0.0) {
+            if (orogenWeight > 0.0 && felsicM > PlatformFelsicM && te > 0.0) {
                 const double localLid = planet.solidLid.empty() ? planet.state.lithosphereM : double(planet.solidLid[idx]);
                 const double mTemp = planet.mantleTemp.size() == nSize ? double(planet.mantleTemp[idx]) : 0.0;
                 const double surfaceK = planet.surfaceKelvin + planet.state.surfaceThermalResponse * mTemp;
@@ -557,10 +578,13 @@ void updateSphereElevation(SpherePlanet& planet, Workers* workers) {
                                                  planet.state.mantlePotentialKelvin + mTemp));
                 const double craton = cratonShareAt(planet, idx);
                 const double radProdWm3 = crustalRadiogenicProductionWm3(radScale, craton);
-                constexpr double SupracrustalWedgeShare = 0.35;
+                // Partition excess crustal thickening into supracrustal brittle thrust sheets
+                // in exact proportion to the upper-crustal brittle fraction above the 600 K
+                // wet-quartz décollement isotherm (Beaumont 1981; Burov & Diament 1995).
                 const double upperCrustCapM = std::min(
-                    felsicM, crustalIsothermDepthM(600.0, localLid, felsicM, surfaceK, lidBaseK, radProdWm3));
-                thrustLoadM = orogenWeight * std::min(SupracrustalWedgeShare * (felsicM - refPlatformFelsicM), upperCrustCapM);
+                    felsicM, crustalIsothermDepthM(QuartzElasticK, localLid, felsicM, surfaceK, lidBaseK, radProdWm3));
+                const double brittleCrustShare = upperCrustCapM / felsicM;
+                thrustLoadM = orogenWeight * brittleCrustShare * (felsicM - PlatformFelsicM);
             }
             const double hExt = sedM + lavaM + thrustLoadM;
             externalM[idx] = hExt;

@@ -1,4 +1,4 @@
-// Cohesive lithospheric column load, Airy buoyancy, GPE and subduction sinking package (312 lines).
+// Cohesive lithospheric column load, Airy buoyancy, GPE and subduction sinking package (333 lines).
 #include "sphere/fn/SphereColumnLoad.hpp"
 
 #include "hydrology/constant/Water.hpp"
@@ -61,15 +61,17 @@ double continentalJamThicknessM(double contrastK) {
 } // namespace
 
 double cratonShareAt(const SpherePlanet& planet, std::size_t cell) {
-    if (!planet.cratonKeel.empty())
-        return std::clamp(double(planet.cratonKeel[cell]), 0.0, 1.0);
-    if (!planet.grid || planet.felsic.empty()) return 0.0;
-    const double felsicM = planet.felsic[cell] / planet.grid->area[cell];
-    return std::clamp((felsicM - 16'000.0) / 18'000.0, 0.0, 1.0);
+    if (cell >= planet.cratonKeel.size()) return 0.0;
+    return std::clamp(double(planet.cratonKeel[cell]), 0.0, 1.0);
 }
 
 double crustalRadiogenicProductionWm3(double radScale, double cratonShare) {
-    return CrustalRadiogenicProductionWm3 * radScale * (1.0 - 0.60 * std::clamp(cratonShare, 0.0, 1.0));
+    // Jaupart & Mareschal (2015), Table 4 (credits/planet.md): bulk Archean cratonic shield
+    // radiogenic heat production (0.42 uW/m³) vs non-cratonic continental crust (1.05 uW/m³).
+    constexpr double ArcheanCratonRadiogenicWm3 = 0.42e-6;
+    const double share = std::clamp(cratonShare, 0.0, 1.0);
+    const double cratonRatio = ArcheanCratonRadiogenicWm3 / CrustalRadiogenicProductionWm3;
+    return CrustalRadiogenicProductionWm3 * radScale * std::fma(share, cratonRatio - 1.0, 1.0);
 }
 
 double conductiveGeothermAt(double depthM, double lidM, double felsicM,
@@ -208,7 +210,7 @@ SphereColumnLoad sphereColumnLoadAt(const SpherePlanet& planet, std::size_t cell
     // and tapers with the thermal anomaly (1 - d/root) so it offsets cold-root density without
     // inverted stratigraphy, keeping rootMoment <= 0 for isopycnic keels (Fleitout & Froidevaux 1982).
     const double rootMidPressurePa = Gravity * (mass + 0.5 * MantleDensity * root);
-    const double depletionKgM3 = -mantleRootDensityAnomalyKgM3(30.0 * cratonDepletionShare, rootMidPressurePa);
+    const double depletionKgM3 = -mantleRootDensityAnomalyKgM3(CratonMaxDepletionPercent * cratonDepletionShare, rootMidPressurePa);
     // Airy compensation and GPE compare thermal contraction against hot AsthenosphereDensity (3200 kg/m³;
     // Lachenbruch & Morgan 1990), whereas sinking slab buoyancy compares all layers uniformly against
     // MantleDensity (3300 kg/m³; matching addLayer, SphereLid.cpp, and SphereSlabPath.cpp).
@@ -235,8 +237,11 @@ SphereColumnLoad sphereColumnLoadAt(const SpherePlanet& planet, std::size_t cell
     const double eclogiteGain = attachedBasaltM * BasaltDensity * MantleDensity
         * (1.0 / effBasaltDensity - 1.0 / ResidualDensity);
     sinking.eclogiteExcessKgM2 = sinking.excessKgM2 + eclogiteGain;
+    // Cloos (1993) Fig. 6 collisional-jam buoyancy balance, plus buoyant depleted cratonic
+    // columns whose whole-column mass excess remains non-positive even after basalt eclogitization
+    // (Jordan 1978; Lee et al. 2011, credits/planet.md).
     sinking.continental = (felsicM >= continentalJamThicknessM(contrast))
-                        || cratonDepletionShare > 0.35;
+                        || (cratonDepletionShare > 0.0 && (sinking.wholeColumnExcessKgM2 + eclogiteGain) <= 0.0);
 
     // Under Airy compensation on hot asthenosphere (3200 kg/m³; Lachenbruch & Morgan 1990),
     // the uniform mantle contribution cancels. Both thermal excess and matching tapered
@@ -317,8 +322,11 @@ SphereColumnLoad sphereSubductionColumnAt(const SpherePlanet& planet, std::size_
     const double eclogiteGain = attachedBasaltM * BasaltDensity * MantleDensity
         * (1.0 / effBasaltDensity - 1.0 / ResidualDensity);
     sinking.eclogiteExcessKgM2 = sinking.excessKgM2 + eclogiteGain;
+    // Cloos (1993) Fig. 6 collisional-jam buoyancy balance, plus buoyant depleted cratonic
+    // columns whose whole-column mass excess remains non-positive even after basalt eclogitization
+    // (Jordan 1978; Lee et al. 2011, credits/planet.md).
     sinking.continental = (felsicM >= continentalJamThicknessM(contrast))
-                        || cratonDepletionShare > 0.35;
+                        || (cratonDepletionShare > 0.0 && (sinking.wholeColumnExcessKgM2 + eclogiteGain) <= 0.0);
     return {crust, 0.0, 0.0, 0.0, sinkingLid + root, basaltBaseM, basaltBaseLoad, effBasaltDensity, sinking};
 }
 
