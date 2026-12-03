@@ -2,7 +2,7 @@
 #include "sphere/fn/PlanetEvolution.hpp"
 
 #include "radiation/type/HeatContext.hpp"
-#include "sphere/fn/CoreHeat.hpp"
+#include "mantle/fn/CoreHeat.hpp"
 #include "astronomy/constant/Sky.hpp"
 #include "core/fn/Exact.hpp"
 #include "core/fn/Hash.hpp"
@@ -195,7 +195,7 @@ void seedInitialPlanetaryState(SpherePlanet& planet) {
     st.co2Bar = core::ranged(core::hash(s, 2), 10.0, 22.0); // initial atmospheric CO₂ before shallow magma-ocean outgassing (~35–47 bar post-solidification; Sleep & Zahnle 2001)
     st.mantlePotentialKelvin = core::ranged(core::hash(s, 1), 3900.0, 4100.0);
     st.coreKelvin = core::ranged(core::hash(s, 3), 5150.0, 5350.0); // post-Theia superheated liquid Fe-Ni core at CMB (Nimmo 2015)
-    st.innerCoreRadiusM = innerCoreRadiusM(st.coreKelvin);
+    st.innerCoreRadiusM = mantle::innerCoreRadiusM(st.coreKelvin);
     st.magneticFieldMicroT = 0.0;
     st.cmbHeatFlux = 0.0;
     st.bondAlbedo = 0.10; // CHILI Protocol v1.0 molten magma ocean baseline before initializePlanetHeat

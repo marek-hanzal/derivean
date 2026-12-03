@@ -11,11 +11,11 @@
 #include "petrology/constant/Crust.hpp"
 #include "petrology/fn/ArcPetrology.hpp"
 #include "petrology/fn/ArcWedge.hpp"
+#include "petrology/fn/BasaltCarbonSolubility.hpp"
 #include "petrology/fn/CrustHydration.hpp"
 #include "petrology/fn/MagmaticWater.hpp"
-#include "sphere/fn/MantleMelting.hpp"
-#include "sphere/fn/PlanetCarbon.hpp"
-#include "sphere/fn/SphereMantle.hpp"
+#include "mantle/fn/Mantle.hpp"
+#include "mantle/fn/MantleMelting.hpp"
 #include "sphere/fn/SphereMarine.hpp"
 #include "sphere/fn/SphereSurface.hpp"
 
@@ -32,11 +32,11 @@ struct ArcMelt {
 };
 
 MeltSupply decompressionSupply(double sweptArea, double potentialKelvin, double surfaceKelvin,
-                                double lidM, double plumeExcessK, const MantleWaterSliceLookup& water,
+                                double lidM, double plumeExcessK, const mantle::MantleWaterSliceLookup& water,
                                 double basaltFraction) {
     if (sweptArea <= 0.0) return {};
     const bool active = plumeExcessK > 0.0;
-    const auto column = decompressionMelting(potentialKelvin, lidM, active ? 1.0 : 0.0, water, basaltFraction);
+    const auto column = mantle::decompressionMelting(potentialKelvin, lidM, active ? 1.0 : 0.0, water, basaltFraction);
     if (column.meltColumnM <= 0.0) return {};
     const double sensible = mantle::SilicateHeatCapacity * std::max(0.0, column.meltPotentialK - surfaceKelvin);
     const double magmaHeat = petrology::BasaltDensity * column.meltColumnM * (mantle::SilicateFusionJkg + sensible);
@@ -127,13 +127,13 @@ double mantleBasaltFraction(const SpherePlanet& planet) {
 }
 
 MeltSupply mantleMeltSupply(const SpherePlanet& planet, int cell, ArcSupply arc, double dtYears,
-                            const MantleWaterSliceLookup* externalWaterLookup,
+                            const mantle::MantleWaterSliceLookup* externalWaterLookup,
                             double externalBasaltFraction) {
     const double lid = planet.solidLid[cell];
     if (!(lid > 0.0) || !(dtYears > 0.0)) return {};
     const auto& mantle = planet.mantle;
     const auto& sample = (*planet.mantleCellSamples)[cell];
-    const double mantleDivergence = interpolateMantle(sample, mantle.divergence);
+    const double mantleDivergence = mantle::interpolateMantle(sample, mantle.divergence);
     // Passive ridge decompression is driven directly by lithospheric separation
     // (McKenzie & Bickle 1988, credits/planet.md). Continuity requires asthenosphere
     // to rise to fill the opening gap even if deep mantle flow is neutral.
@@ -144,8 +144,8 @@ MeltSupply mantleMeltSupply(const SpherePlanet& planet, int cell, ArcSupply arc,
     // Sleep 1990 Eqs. 1 & 4–5; Richards et al. 1989; Campbell & Griffiths 1990): combine broad
     // convective mantle anomaly with any focused discrete deep-mantle plume conduit beneath this
     // cell without double-counting overlapping thermal excess or upwelling divergence.
-    const double bgAnomaly = interpolateMantle(sample, mantle.temp);
-    const PlumeSample plumeHit = samplePlumeAt(mantle, planet.grid->centre[size_t(cell)]);
+    const double bgAnomaly = mantle::interpolateMantle(sample, mantle.temp);
+    const mantle::PlumeSample plumeHit = mantle::samplePlumeAt(mantle, planet.grid->centre[size_t(cell)]);
     const double anomaly = std::max(bgAnomaly, plumeHit.excessKelvin);
     const double bgBuoyant = bgAnomaly > 0.0 ? std::max(0.0, mantleDivergence - opening) : 0.0;
     const double buoyant = std::max(bgBuoyant, plumeHit.upwellingRatePerYr);
@@ -200,22 +200,22 @@ MeltSupply mantleMeltSupply(const SpherePlanet& planet, int cell, ArcSupply arc,
     // at or below the base of the newly generated oceanic crust (self-consistent
     // Moho load z >= surfaceOverburdenM + meltColumnM, preventing thin-crust cells
     // from over-melting all the way to the seafloor).
-    MantleWaterSliceLookup localWaterLookup;
+    mantle::MantleWaterSliceLookup localWaterLookup;
     if (!externalWaterLookup) {
         const double solidMantleMass = mantle::mantleSolidMassKgM2(planet.state.mantlePotentialKelvin)
             * 4.0 * std::numbers::pi * geometry::PlanetRadius * geometry::PlanetRadius;
         const double mantleWaterFraction = solidMantleMass > 0.0
             ? std::clamp(planet.ledger.trappedWater * physics::LiquidEquivalentDensity / solidMantleMass, 0.0, 0.05)
             : 0.0;
-        localWaterLookup = prepareMantleWaterLookup(mantleWaterFraction);
+        localWaterLookup = mantle::prepareMantleWaterLookup(mantleWaterFraction);
     }
     const double basaltFraction = externalBasaltFraction >= 0.0
         ? externalBasaltFraction : mantleBasaltFraction(planet);
-    const MantleWaterSliceLookup& waterLookup = externalWaterLookup ? *externalWaterLookup : localWaterLookup;
+    const mantle::MantleWaterSliceLookup& waterLookup = externalWaterLookup ? *externalWaterLookup : localWaterLookup;
     double axialRoofM = std::max(mohoDepthM, conductiveRoofM);
     if (riftShare > 0.0 && passive > 0.0 && axialRoofM < lid)
-        axialRoofM = solveSelfConsistentMeltRoofM(ridgePotential, axialRoofM, lid, surfaceOverburdenM,
-                                                  waterLookup, basaltFraction);
+        axialRoofM = mantle::solveSelfConsistentMeltRoofM(ridgePotential, axialRoofM, lid, surfaceOverburdenM,
+                                                          waterLookup, basaltFraction);
     // Passive mantle decompression can never rise above the actual overlying crustal Moho load
     // (mohoDepthM, matching plumeRoofM; White & McKenzie 1989; McKenzie & Bickle 1988 §4), even
     // when a transient near-zero residual solidLid sits beneath pre-existing crust.
@@ -261,7 +261,7 @@ MeltSupply mantleMeltSupply(const SpherePlanet& planet, int cell, ArcSupply arc,
             .waterSourceVolume = riftRidge.waterSourceVolume + plume.waterSourceVolume
                                + wedgeThroughput * petrology::batchMeltWaterFraction(wedgeFraction),
             .carbonSourceVolume = riftRidge.carbonSourceVolume + plume.carbonSourceVolume
-                                + wedgeThroughput * batchMeltCarbonFraction(wedgeFraction),
+                                + wedgeThroughput * petrology::batchMeltCarbonFraction(wedgeFraction),
             .buoyantVolume = plume.magma.volume,
             .buoyantEnthalpy = plume.magma.enthalpy,
             .buoyantWaterSource = plume.waterSourceVolume,

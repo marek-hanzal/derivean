@@ -1,7 +1,7 @@
 #include "astronomy/constant/Sky.hpp"
 #include "sphere/fn/GeoEvents.hpp"
 #include "petrology/fn/MagmaComposition.hpp"
-#include "sphere/fn/MantleMelting.hpp"
+#include "mantle/fn/MantleMelting.hpp"
 #include "sphere/fn/SphereLid.hpp"
 #include "sphere/fn/SphereMarine.hpp"
 
@@ -102,7 +102,7 @@ std::vector<GeoSite> extractGeoSites(const SpherePlanet& planet) {
             ? planet.magmaticCrust[i].felsic.volume / grid.area[i] : 0.0;
         const double mantleAnomaly = planet.mantleTemp.size() == n ? double(planet.mantleTemp[i]) : 0.0;
         const double lidM = lithosphereDepthAt(planet, i);
-        const auto meltCol = decompressionMelting(planet.state.mantlePotentialKelvin + mantleAnomaly,
+        const auto meltCol = mantle::decompressionMelting(planet.state.mantlePotentialKelvin + mantleAnomaly,
                                                   std::max(7'000.0, 0.25 * lidM));
         const double solvedF = meltCol.sourceFluxDepthM > 0.0
             ? std::clamp(meltCol.meltColumnM / meltCol.sourceFluxDepthM, 0.03, 0.40) : -1.0;

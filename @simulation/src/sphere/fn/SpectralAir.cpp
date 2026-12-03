@@ -1,6 +1,6 @@
 // Cohesive spectral atmosphere integrator and coupling of the air column to its ocean/water stores (713 lines).
 #include "sphere/fn/SpectralAir.hpp"
-#include "sphere/fn/MantleWater.hpp"
+#include "sphere/fn/PlanetWater.hpp"
 #include "core/fn/Approx.hpp"
 #include "core/fn/ApproxAngle.hpp"
 #include "core/fn/Exact.hpp"

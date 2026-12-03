@@ -11,12 +11,12 @@
 #include "petrology/constant/Crust.hpp"
 #include "sphere/fn/CarbonWeathering.hpp"
 #include "grid/fn/IcoGrid.hpp"
-#include "sphere/fn/MantleWater.hpp"
+#include "sphere/fn/PlanetWater.hpp"
 #include "sphere/fn/PlanetCarbon.hpp"
 #include "sphere/fn/SphereColumnLoad.hpp"
 #include "sphere/fn/SphereHypsometry.hpp"
 #include "sphere/fn/SphereLid.hpp"
-#include "sphere/fn/SphereMantle.hpp"
+#include "mantle/fn/Mantle.hpp"
 #include "sphere/fn/SphereMarine.hpp"
 #include "sphere/fn/SphereMeltSupply.hpp"
 #include "sphere/fn/SpherePlanet.hpp"
@@ -212,7 +212,7 @@ void printRow(const SpherePlanet& p, double wallSec, double* outULidCmYr = nullp
         slabVol += slabVolumeAt(p, size_t(i));
         const geometry::Vec3 pull = slabPullForceAt(p, size_t(i));
         pullSum += length(pull);
-        const auto ms = sampleMantleAt(p.mantle, grid.centre[i], (*p.mantleCellSamples)[i]);
+        const auto ms = mantle::sampleMantleAt(p.mantle, grid.centre[i], (*p.mantleCellSamples)[i]);
         dragSum += a * petrology::BasalDrag * length(ms.velocity - p.velocity[i]) / astronomy::JulianYear;
         meanF += a * fM;
         meanD += a * (-ms.divergence);
@@ -222,7 +222,7 @@ void printRow(const SpherePlanet& p, double wallSec, double* outULidCmYr = nullp
     for (int i = 0; i < n; ++i) {
         const double a = grid.area[i];
         const double df = p.felsic[i] / a - meanF;
-        const auto ms = sampleMantleAt(p.mantle, grid.centre[i], (*p.mantleCellSamples)[i]);
+        const auto ms = mantle::sampleMantleAt(p.mantle, grid.centre[i], (*p.mantleCellSamples)[i]);
         const double dd = -ms.divergence - meanD;
         cov += a * df * dd; vf += a * df * df; vd += a * dd * dd;
     }
@@ -429,7 +429,7 @@ int sphereAuditCommand(const Arguments& arguments) {
         const double solidMass = totalAreaSum * mantle::mantleSolidMassKgM2(pot);
         const double wFrac = solidMass > 0.0
             ? std::clamp(planet.ledger.trappedWater * 1000.0 / solidMass, 0.0, 0.05) : 0.0;
-        const auto wLookup = prepareMantleWaterLookup(wFrac);
+        const auto wLookup = mantle::prepareMantleWaterLookup(wFrac);
         for (int i = 0; i < g.cells; ++i) {
             const double a = g.area[size_t(i)];
             const double posDiv = std::max(0.0, double(planet.divergence[size_t(i)]));

@@ -18,7 +18,7 @@
 #include "sphere/fn/Impacts.hpp"
 #include "sphere/fn/LidConductance.hpp"
 #include "petrology/fn/MagmaComposition.hpp"
-#include "sphere/fn/MantleWater.hpp"
+#include "sphere/fn/PlanetWater.hpp"
 #include "sphere/fn/PlanetCarbon.hpp"
 #include "radiation/fn/PlanetClouds.hpp"
 #include "sphere/fn/PlanetEvolution.hpp"
@@ -27,7 +27,7 @@
 #include "sphere/fn/SphereCrust.hpp"
 #include "sphere/fn/SphereCrustWater.hpp"
 #include "sphere/fn/SphereLandform.hpp"
-#include "sphere/fn/SphereMantle.hpp"
+#include "mantle/fn/Mantle.hpp"
 #include "sphere/fn/SphereMarine.hpp"
 #include "sphere/fn/SphereHeatPipes.hpp"
 #include "profile/fn/StepProfile.hpp"
@@ -143,14 +143,14 @@ void runGeologicalStep(SpherePlanet& planet, double dtYears, core::Workers* work
                                         &feedback.crustalHeatFlux, workers);
         // Lateral insulation of the solid lid starts when the magma ocean
         // has sealed. The liquid convection branch retains its own heat closure.
-        MantleLidCooling cooling{{}, 0.0, potential, surface, planet.state.magmaOceanClosed, {}};
+        mantle::MantleLidCooling cooling{{}, 0.0, potential, surface, planet.state.magmaOceanClosed, {}};
         if (planet.state.magmaOceanClosed) {
             cooling.conductance = feedback.conductance;
             cooling.contrastKelvin = potential - surface;
             cooling.crustalHeatFlux = feedback.crustalHeatFlux;
         }
-        stepSphereMantle(planet.mantle, cooling, feedback.slabCooling, previous, dtYears,
-                         feedback.plateVelEast, feedback.plateVelNorth, spectralWs, workers);
+        mantle::stepMantle(planet.mantle, cooling, feedback.slabCooling, previous, dtYears,
+                           feedback.plateVelEast, feedback.plateVelNorth, spectralWs, workers);
     }
     {
         profile::ScopedTimer timer(prof ? &prof->heatPipesUs : nullptr);
@@ -161,7 +161,7 @@ void runGeologicalStep(SpherePlanet& planet, double dtYears, core::Workers* work
         profile::ScopedTimer timer(prof ? &prof->planetHeatUs : nullptr);
         lidHeat = stepPlanetaryState(planet, dtYears, workers);
     }
-    rescaleMantleStokesVelocity(planet.mantle, planet.state.mantlePotentialKelvin, planet.surfaceKelvin);
+    mantle::rescaleMantleStokesVelocity(planet.mantle, planet.state.mantlePotentialKelvin, planet.surfaceKelvin);
     planet.time += dtYears;
     stepSphereTectonics(planet, dtYears, lidHeat, workers, tectonicsScratch);
     // Measure once per geological commit. Live weather ticks only read the summary.
@@ -480,12 +480,12 @@ SpherePlanet evolveSpherePlanet(uint64_t seed, double time, int icoLevel, core::
     const size_t n = size_t(grid.cells);
 
     // The molten surface has a uniform mafic inventory and no rigid continents.
-    planet.mantle = makeSphereMantle(seed);
+    planet.mantle = mantle::makeMantle(seed);
     {
         const spectral::SpectralBasis& mb = planet.mantle.spectralBasis();
-        auto samples = std::make_shared<std::vector<MantleInterpolation>>();
+        auto samples = std::make_shared<std::vector<mantle::MantleInterpolation>>();
         samples->reserve(n);
-        for (geometry::Vec3 centre : grid.centre) samples->push_back(mantleInterpolation(mb, centre));
+        for (geometry::Vec3 centre : grid.centre) samples->push_back(mantle::mantleInterpolation(mb, centre));
         planet.mantleCellSamples = std::move(samples);
 
         auto surfSamples = std::make_shared<std::vector<grid::TriangleSample>>();
@@ -554,7 +554,7 @@ SpherePlanet evolveSpherePlanet(uint64_t seed, double time, int icoLevel, core::
     planet.ledger.interiorBasalt = TotalBasaltInventory - primordialMafic;
 
     seedInitialPlanetaryState(planet);
-    refreshMantleStokesVelocity(planet.mantle, planet.state.mantlePotentialKelvin, planet.surfaceKelvin);
+    mantle::refreshMantleStokesVelocity(planet.mantle, planet.state.mantlePotentialKelvin, planet.surfaceKelvin);
     stepSphereTectonics(planet, 0.0, {}, workers);
     updateSphereElevation(planet, workers);
     solveSphereSeaLevel(planet, false);

@@ -9,7 +9,7 @@
 #include "sphere/fn/Impacts.hpp"
 #include "sphere/fn/SphereChannelMesh.hpp"
 #include "grid/fn/DetailGrid.hpp"
-#include "sphere/fn/SphereMantle.hpp"
+#include "mantle/fn/Mantle.hpp"
 #include "sphere/type/SphereChannels.hpp"
 #include "sphere/type/SphereLandform.hpp"
 #include "sphere/type/SphereRiverWater.hpp"
@@ -441,13 +441,13 @@ SphereCheckpointLoadResult loadSphereCheckpoint(
     // Reconstruct deterministic immutable geometry and mantle basis
     p.grid = std::make_shared<const grid::IcoGrid>(grid::makeIcoGrid(icoLevel));
     p.impactors = std::make_shared<const std::vector<PrimordialImpactor>>(seedPrimordialImpactors(p.seed));
-    p.mantle = makeSphereMantle(p.seed);
+    p.mantle = mantle::makeMantle(p.seed);
     {
         const grid::IcoGrid& grid = *p.grid;
         const spectral::SpectralBasis& mb = p.mantle.spectralBasis();
-        auto samples = std::make_shared<std::vector<MantleInterpolation>>();
+        auto samples = std::make_shared<std::vector<mantle::MantleInterpolation>>();
         samples->reserve(size_t(grid.cells));
-        for (geometry::Vec3 centre : grid.centre) samples->push_back(mantleInterpolation(mb, centre));
+        for (geometry::Vec3 centre : grid.centre) samples->push_back(mantle::mantleInterpolation(mb, centre));
         p.mantleCellSamples = std::move(samples);
 
         auto surfSamples = std::make_shared<std::vector<grid::TriangleSample>>();

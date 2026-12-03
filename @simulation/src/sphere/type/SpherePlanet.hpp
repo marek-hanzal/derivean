@@ -6,7 +6,8 @@
 #include "sphere/type/EventLedger.hpp"
 #include "grid/type/IcoGrid.hpp"
 #include "sphere/type/Impacts.hpp"
-#include "sphere/type/SphereMantle.hpp"
+#include "mantle/type/MantleSample.hpp"
+#include "mantle/type/MantleState.hpp"
 #include "sphere/type/SphereRiverExchange.hpp"
 #include "sphere/type/SphereTectonics.hpp"
 #include "sphere/type/VolcanicTerrain.hpp"
@@ -145,7 +146,7 @@ struct SpherePlanet {
     double salinity{};             // kg/m³ ocean salinity
     std::shared_ptr<const grid::IcoGrid> grid;
     std::shared_ptr<const CrustTransportGeometry> crustTransport; // immutable geometry shared across checkpoints
-    SphereMantle mantle;
+    mantle::MantleState mantle;
     SphereLedger ledger;
     SphereCarbon carbon;
     PlanetaryState state;          // physically integrated thermal, tectonic-lid, redox & biosphere state
@@ -208,7 +209,7 @@ struct SpherePlanet {
 
     // Static per-cell cached factors (derived purely from seed/grid/mantle basis; immutable after init).
     std::shared_ptr<const std::vector<grid::TriangleSample>> mantleSurfaceSamples; // crust interpolation at each mantle grid node
-    std::shared_ptr<const std::vector<MantleInterpolation>> mantleCellSamples; // mantle stencil at each crust cell
+    std::shared_ptr<const std::vector<mantle::MantleInterpolation>> mantleCellSamples; // mantle stencil at each crust cell
 
     // Preserved geological impact craters & multi-ring basins accumulated across deep time (Holsapple 1993; Neukum & Ivanov 1994).
     std::shared_ptr<const std::vector<PrimordialImpactor>> impactors;

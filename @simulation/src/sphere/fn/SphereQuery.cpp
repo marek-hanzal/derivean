@@ -15,7 +15,7 @@
 #include "petrology/fn/MagmaComposition.hpp"
 #include "sphere/fn/SpectralAir.hpp"
 #include "sphere/fn/SphereCrust.hpp"
-#include "sphere/fn/SphereMantle.hpp"
+#include "mantle/fn/Mantle.hpp"
 #include "sphere/fn/SphereMarine.hpp"
 #include "sphere/fn/SpherePlanet.hpp"
 #include "sphere/fn/SphereSurface.hpp"
@@ -253,7 +253,7 @@ SphereSample sampleSphere(const SphereWorld& world, geometry::Vec3 ecefPos, int3
     const int32_t cell = tri.v[0];
     s.plateVelocity = world.planet.velocity[size_t(cell)];
     s.divergence = grid::sampleField(world.planet.divergence, tri);
-    s.mantleTemp = sampleMantleAt(world.planet.mantle, u).temp;
+    s.mantleTemp = mantle::sampleMantleAt(world.planet.mantle, u).temp;
     s.magmaShare = grid::sampleField(world.planet.magmaShare, tri);
     s.primordialSilicaMassFraction = col.primordialSilicaMassFraction;
     s.volcanicDeposit = col.volcanicDeposit;

@@ -2,7 +2,7 @@
 
 #include <span>
 
-namespace derivean::sim {
+namespace derivean::mantle {
 
 // Dimensionless coefficient of the unit-sphere gradient for each spherical-harmonic degree
 // in a 2-layer mantle (η_lower / η_upper = 20 at 660 km; Hager 1984; Kramer, Davies & Wilson 2021).
@@ -28,4 +28,4 @@ double mantleStokesBuoyancyLayerDepthM();
 // with viscosity ratio lowerViscosityRatio = η_lower / η_upper (Hager & Richards 1989 Fig. 2).
 double mantleStokesShellDynamicKernel(int degree, double lowerViscosityRatio, double baseRadius);
 
-} // namespace derivean::sim
+} // namespace derivean::mantle

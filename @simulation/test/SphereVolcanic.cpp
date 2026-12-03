@@ -7,7 +7,7 @@
 #include "petrology/constant/Crust.hpp"
 #include "petrology/fn/ArcWedge.hpp"
 #include "sphere/fn/GeoEvents.hpp"
-#include "sphere/fn/MantleWater.hpp"
+#include "sphere/fn/PlanetWater.hpp"
 #include "sphere/fn/PlanetCarbon.hpp"
 #include "sphere/fn/SpectralAir.hpp"
 #include "sphere/fn/SphereColumnLoad.hpp"

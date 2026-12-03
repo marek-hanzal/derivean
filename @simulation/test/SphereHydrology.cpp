@@ -13,7 +13,7 @@
 #include "sphere/fn/CarbonWeathering.hpp"
 #include "grid/fn/IcoGrid.hpp"
 #include "sphere/fn/LidConductance.hpp"
-#include "sphere/fn/MantleWater.hpp"
+#include "sphere/fn/PlanetWater.hpp"
 #include "petrology/fn/BasaltCarbonSolubility.hpp"
 #include "petrology/fn/MeltHeat.hpp"
 #include "sphere/fn/PlanetCarbon.hpp"
@@ -26,7 +26,7 @@
 #include "sphere/fn/SphereOcean.hpp"
 #include "sphere/fn/SphereLake.hpp"
 #include "sphere/fn/SphereMarine.hpp"
-#include "sphere/fn/SphereMantle.hpp"
+#include "mantle/fn/Mantle.hpp"
 #include "sphere/fn/SpherePlanet.hpp"
 #include "sphere/fn/SphereQuery.hpp"
 #include "sphere/fn/SphereSurface.hpp"
@@ -195,13 +195,13 @@ void checkMantleOverturn() {
                mantle::mantleSolidViscosityRatio(1500.0) > 1.0 && mantle::mantleSolidViscosityRatio(1700.0) < 1.0,
            "ambient solid viscosity is normalized at reference and falls with heating");
 
-    const auto initial = makeSphereMantle(42, 6);
+    const auto initial = mantle::makeMantle(42, 6);
     auto slow = initial, fast = initial, stationary = initial;
-    setMantleConvectionSpeed(slow, reference);
-    setMantleConvectionSpeed(fast, 2.0 * reference);
-    stepSphereMantle(slow, {}, {}, age, 2.0 * chronology::Myr);
-    stepSphereMantle(fast, {}, {}, age, chronology::Myr);
-    stepSphereMantle(stationary, {}, {}, age, chronology::Myr);
+    mantle::setMantleConvectionSpeed(slow, reference);
+    mantle::setMantleConvectionSpeed(fast, 2.0 * reference);
+    mantle::stepMantle(slow, {}, {}, age, 2.0 * chronology::Myr);
+    mantle::stepMantle(fast, {}, {}, age, chronology::Myr);
+    mantle::stepMantle(stationary, {}, {}, age, chronology::Myr);
     expect(slow.temp != initial.temp && slow.temp == fast.temp,
            "equal overturns yield equal anomaly advection and mixing");
     expect(stationary.temp == initial.temp && stationary.peakSpeed == 0.0,

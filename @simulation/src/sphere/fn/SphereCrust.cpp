@@ -21,7 +21,7 @@
 #include "sphere/fn/SphereColumnLoad.hpp"
 #include "sphere/fn/SphereCrustWater.hpp"
 #include "sphere/fn/SphereLid.hpp"
-#include "sphere/fn/SphereMantle.hpp"
+#include "mantle/fn/Mantle.hpp"
 #include "sphere/fn/SphereMarine.hpp"
 #include "sphere/fn/SphereSurface.hpp"
 #include "sphere/type/SpherePlanet.hpp"
@@ -104,7 +104,7 @@ void exchangeSphereCrust(SpherePlanet& planet, double dtYears, core::Workers* wo
     };
     std::vector<BlockResult> results(static_cast<size_t>(blockCount));
 
-    const double radScale = radiogenicHeatAt(planet.time);
+    const double radScale = mantle::radiogenicHeatAt(planet.time);
     const auto processBlocks = [&](int bBegin, int bEnd) {
         for (int b = bBegin; b < bEnd; ++b) {
             auto& res = results[size_t(b)];

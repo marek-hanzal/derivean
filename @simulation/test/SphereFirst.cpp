@@ -15,7 +15,7 @@
 #include "physics/constant/Water.hpp"
 #include "sphere/fn/GeoEvents.hpp"
 #include "grid/fn/IcoGrid.hpp"
-#include "sphere/fn/MantleWater.hpp"
+#include "sphere/fn/PlanetWater.hpp"
 #include "sphere/fn/SpectralAir.hpp"
 #include "spectral/fn/SpectralBasis.hpp"
 #include "sphere/fn/SphereCrust.hpp"

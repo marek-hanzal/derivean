@@ -1,6 +1,6 @@
 // Cohesive near-field verification (313 lines): timing, transport, thermal contact,
 // overlapping deposits and immutable terrain are exercised by the same eruption contract.
-#include "sphere/fn/MantleWater.hpp"
+#include "sphere/fn/PlanetWater.hpp"
 #include "petrology/fn/MeltHeat.hpp"
 #include "sphere/fn/SpherePlanet.hpp"
 #include "sphere/fn/SphereQuery.hpp"

@@ -19,7 +19,7 @@
 #include "petrology/fn/MagmaComposition.hpp"
 #include "sphere/fn/SphereColumnLoad.hpp"
 #include "sphere/fn/SphereLid.hpp"
-#include "sphere/fn/SphereMantle.hpp"
+#include "mantle/fn/Mantle.hpp"
 #include "sphere/fn/SphereMarine.hpp"
 #include "profile/fn/StepProfile.hpp"
 #include "sphere/fn/SphereSubduction.hpp"
@@ -242,11 +242,11 @@ void prepareColumnsAndProfiles(SpherePlanet& planet, double dtYears, LidHeat lid
         lidEnergy = lidHeat.meanEnergy * area / conductance;
     }
 
-    const MantleSampleCache mantleCache = prepareMantleSampleCache(planet.mantle);
+    const mantle::MantleSampleCache mantleCache = mantle::prepareMantleSampleCache(planet.mantle);
     forCells(n, workers, [&](int begin, int end) {
         for (int i = begin; i < end; ++i) {
-            const MantleSample mantle = sampleMantleAt(planet.mantle, grid.centre[size_t(i)],
-                                                       (*planet.mantleCellSamples)[size_t(i)], mantleCache);
+            const mantle::MantleSample mantle = mantle::sampleMantleAt(planet.mantle, grid.centre[size_t(i)],
+                                                                       (*planet.mantleCellSamples)[size_t(i)], mantleCache);
             const double localSurface = planet.surfaceKelvin + planet.state.surfaceThermalResponse * mantle.temp;
             const double ambientK = planet.state.mantlePotentialKelvin + mantle.temp;
             ws.surfaceKelvin[size_t(i)] = localSurface;
@@ -364,7 +364,7 @@ void prepareColumnsAndProfiles(SpherePlanet& planet, double dtYears, LidHeat lid
     // 2. Asthenospheric wet-olivine dislocation creep (n = 3.5, E* = 480 kJ/mol) sets the effective
     //    temperature sensitivity exp((E*/(n*R)) * (1/T - 1/T_ref)), bounded by AsthUpperMantleRatio.
     // 3. High-Rayleigh convective shear-layer thinning (blDepthRatio = cbrt(viscRatio / deltaTRatio)
-    //    <= 1, matching SphereMantleSample.cpp) contracts the shear channel in hot Archean mantles
+    //    <= 1, matching MantleVelocity.cpp) contracts the shear channel in hot Archean mantles
     //    while cratonic keels compress the geometric 410 km channel down to 110 km (2.86x keel drag).
     constexpr double PoiseuilleCouetteFactor = 4.0;
     constexpr double WetOlivineEffActK = 480'000.0 / (3.5 * physics::MolarGasConstant);

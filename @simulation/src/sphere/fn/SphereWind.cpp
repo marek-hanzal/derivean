@@ -12,7 +12,7 @@
 #include "petrology/constant/Crust.hpp"
 #include "sphere/constant/Weather.hpp"
 #include "radiation/fn/AirThermodynamics.hpp"
-#include "sphere/fn/MantleWater.hpp"
+#include "sphere/fn/PlanetWater.hpp"
 #include "sphere/fn/PlanetHeat.hpp"
 #include "sphere/fn/SphereLid.hpp"
 #include "sphere/fn/SphereMarine.hpp"

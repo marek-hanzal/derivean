@@ -11,7 +11,7 @@
 #include "physics/constant/Water.hpp"
 #include "sphere/fn/CarbonChemistry.hpp"
 #include "sphere/fn/CarbonWeathering.hpp"
-#include "sphere/fn/MantleWater.hpp"
+#include "sphere/fn/PlanetWater.hpp"
 #include "sphere/fn/PlanetHeat.hpp"
 #include "sphere/fn/SphereHeatPipes.hpp"
 #include "sphere/fn/SphereOcean.hpp"
@@ -159,12 +159,6 @@ double calciumBudgetError(const SpherePlanet& planet) {
                        + c.carbonateMol + c.buriedCarbonateMol + c.slabMol
                        + shallowSlabCarbonMol(planet);
     return std::abs(total - c.calciumInventoryMol) / std::max(1.0, c.calciumInventoryMol);
-}
-
-double batchMeltCarbonFraction(double melt) {
-    // The bulk partition coefficient for carbon in peridotite (Rosenthal et al. 2015, credits/planet.md).
-    constexpr double Partition = 0.00055;
-    return melt / (Partition + (1.0 - Partition) * melt);
 }
 
 void emitMantleCarbon(SpherePlanet& planet, double emittedMol) {

@@ -11,14 +11,14 @@
 #include "mantle/fn/SilicateThermal.hpp"
 #include "petrology/constant/Crust.hpp"
 #include "sphere/fn/LidConductance.hpp"
-#include "sphere/fn/MantleWater.hpp"
+#include "sphere/fn/PlanetWater.hpp"
 #include "sphere/fn/PlanetCarbon.hpp"
 #include "radiation/fn/PlanetClouds.hpp"
 #include "sphere/fn/PlanetEvolution.hpp"
 #include "sphere/fn/PlanetHeat.hpp"
 #include "sphere/fn/SphereHeatPipes.hpp"
 #include "sphere/fn/SphereLid.hpp"
-#include "sphere/fn/SphereMantle.hpp"
+#include "mantle/fn/Mantle.hpp"
 #include "sphere/fn/SphereMarine.hpp"
 #include "sphere/fn/SpherePlanet.hpp"
 #include "sphere/fn/SphereSurface.hpp"
@@ -88,7 +88,7 @@ SpherePlanet makeCustomStart(uint64_t seed, int level, double tpK, double waterM
         p.carbon.inventoryMol = atmosphericCarbonMol(p) + p.carbon.mantleMol;
     }
     initializePlanetHeat(p);
-    refreshMantleStokesVelocity(p.mantle, p.state.mantlePotentialKelvin, p.surfaceKelvin);
+    mantle::refreshMantleStokesVelocity(p.mantle, p.state.mantlePotentialKelvin, p.surfaceKelvin);
     stepSphereTectonics(p, 0.0, {}, workers);
     updateSphereElevation(p, workers);
     solveSphereSeaLevel(p, false);

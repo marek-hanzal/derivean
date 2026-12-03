@@ -19,7 +19,7 @@
 #include "sphere/fn/CarbonChemistry.hpp"
 #include "radiation/fn/CloudColumn.hpp"
 #include "radiation/fn/CloudRadiation.hpp"
-#include "sphere/fn/CoreHeat.hpp"
+#include "mantle/fn/CoreHeat.hpp"
 #include "petrology/fn/CrustFluidDarcy.hpp"
 #include "petrology/fn/CrustHydration.hpp"
 #include "petrology/fn/CrustPetrology.hpp"
@@ -33,8 +33,10 @@
 #include "sphere/fn/LidMultigrid.hpp"
 #include "sphere/fn/LidStrength.hpp"
 #include "petrology/fn/MaficReaction.hpp"
-#include "sphere/fn/MantleWater.hpp"
-#include "sphere/fn/MantleMelting.hpp"
+#include "mantle/fn/Mantle.hpp"
+#include "mantle/fn/MantleMelting.hpp"
+#include "mantle/fn/MantleWater.hpp"
+#include "sphere/fn/PlanetWater.hpp"
 #include "radiation/fn/MarineCloud.hpp"
 #include "sphere/fn/PlanetCarbon.hpp"
 #include "radiation/fn/PlanetClouds.hpp"
@@ -52,7 +54,6 @@
 #include "sphere/fn/SphereHeatPipes.hpp"
 #include "sphere/fn/SphereHypsometry.hpp"
 #include "sphere/fn/SphereLid.hpp"
-#include "sphere/fn/SphereMantle.hpp"
 #include "sphere/fn/SphereMarine.hpp"
 #include "sphere/fn/SphereMeltSupply.hpp"
 #include "sphere/type/SphereRiverWater.hpp"
@@ -776,9 +777,9 @@ void checkBalik1PhysicsKernels() {
     require(petrology::peridotiteDepletionShiftK(petrology::PrimordialBasaltFraction) == 0.0 &&
             petrology::peridotiteDepletionShiftK(0.12) > 20.0 && petrology::peridotiteDepletionShiftK(0.0) > 85.0,
             "peridotiteDepletionShiftK increases monotonically with extracted basalt fraction");
-    const auto fertileMelt = decompressionMelting(1650.0, 30'000.0, 0.0, 0.0, petrology::PrimordialBasaltFraction);
-    const auto depletedMelt = decompressionMelting(1650.0, 30'000.0, 0.0, 0.0, 0.10);
-    const auto barrenMelt = decompressionMelting(1650.0, 30'000.0, 0.0, 0.0, 0.0);
+    const auto fertileMelt = mantle::decompressionMelting(1650.0, 30'000.0, 0.0, 0.0, petrology::PrimordialBasaltFraction);
+    const auto depletedMelt = mantle::decompressionMelting(1650.0, 30'000.0, 0.0, 0.0, 0.10);
+    const auto barrenMelt = mantle::decompressionMelting(1650.0, 30'000.0, 0.0, 0.0, 0.0);
     require(fertileMelt.meltColumnM > depletedMelt.meltColumnM && depletedMelt.meltColumnM > 0.0 &&
             barrenMelt.meltColumnM == 0.0,
             "mantle basalt depletion reduces decompression melting and stops at barren peridotite");
@@ -1306,12 +1307,12 @@ void checkMantleFeedback() {
     auto uniform = planet.mantle;
     auto withoutLid = planet.mantle;
     const std::vector<double> equivalent(conductance.size(), nominal);
-    stepSphereMantle(uniform, {equivalent, 1300.0}, {}, planet.time, 1.0e6);
-    stepSphereMantle(withoutLid, {}, {}, planet.time, 1.0e6);
+    mantle::stepMantle(uniform, {equivalent, 1300.0}, {}, planet.time, 1.0e6);
+    mantle::stepMantle(withoutLid, {}, {}, planet.time, 1.0e6);
     require(uniform.temp == withoutLid.temp,
             "uniform conductive loss preserves the evolution of existing thermal anomalies");
     std::fill(planet.mantle.temp.begin(), planet.mantle.temp.end(), 0.0);
-    stepSphereMantle(planet.mantle, {conductance, 1300.0}, {}, planet.time, 1.0e6);
+    mantle::stepMantle(planet.mantle, {conductance, 1300.0}, {}, planet.time, 1.0e6);
     const auto outlets = std::ranges::minmax_element(conductance);
     const auto insulated = size_t(outlets.min - conductance.begin());
     const auto exposed = size_t(outlets.max - conductance.begin());
@@ -1589,7 +1590,7 @@ void checkSteadyMeltDegassing() {
     require(planet.magmaticCrust.empty() && planet.ledger.magmaticWater == 0.0 &&
             sameBudget(planet.ledger.dissolvedWater, held) && waterBudgetError(planet) < 1.0e-12,
             "water in magma returned through an open column stays in the geologic inventory");
-    const auto partition = mantleWaterAt(planet, potential);
+    const auto partition = mantle::mantleWaterAt(planetMantleWaterInput(planet), potential);
     constexpr double columnMass = physics::LiquidEquivalentDensity / (4.0 * std::numbers::pi * geometry::PlanetRadius * geometry::PlanetRadius);
     require(partition.meltKgM2 == 0.0 && partition.isolatedKgM2 == 0.0 &&
             sameBudget(partition.trappedKgM2, mantleWaterVolume(planet) * columnMass),
@@ -1622,9 +1623,9 @@ void checkPassiveRidgeMelting() {
             "opening a cold column below the peridotite solidus produces zero basalt");
 
     const double planetBasaltFrac = mantleBasaltFraction(planet);
-    const auto column = decompressionMelting(planet.state.mantlePotentialKelvin, planet.solidLid[ridge], 0.0, 0.0, planetBasaltFrac);
-    const auto erodedLid = decompressionMelting(planet.state.mantlePotentialKelvin, 5'000.0, 0.0, 0.0, planetBasaltFrac);
-    const auto warmer = decompressionMelting(planet.state.mantlePotentialKelvin + 80.0, planet.solidLid[ridge], 0.0, 0.0, planetBasaltFrac);
+    const auto column = mantle::decompressionMelting(planet.state.mantlePotentialKelvin, planet.solidLid[ridge], 0.0, 0.0, planetBasaltFrac);
+    const auto erodedLid = mantle::decompressionMelting(planet.state.mantlePotentialKelvin, 5'000.0, 0.0, 0.0, planetBasaltFrac);
+    const auto warmer = mantle::decompressionMelting(planet.state.mantlePotentialKelvin + 80.0, planet.solidLid[ridge], 0.0, 0.0, planetBasaltFrac);
     require(column.meltColumnM > 0.0 && column.waterEquivalentColumnM > column.meltColumnM &&
             column.waterEquivalentColumnM <= column.sourceDepthM &&
             column.meltPotentialK < planet.state.mantlePotentialKelvin &&
@@ -1638,7 +1639,7 @@ void checkPassiveRidgeMelting() {
             "undamaged intact plate produces zero phantom passive ridge melt");
     planet.tectonics.damage[ridge] = 1.0f;
     const auto supply = mantleMeltSupply(planet, ridge, {}, years);
-    const auto riftColumn = decompressionMelting(planet.state.mantlePotentialKelvin, supply.ridgeOpenRoofM, 0.0, 0.0, planetBasaltFrac);
+    const auto riftColumn = mantle::decompressionMelting(planet.state.mantlePotentialKelvin, supply.ridgeOpenRoofM, 0.0, 0.0, planetBasaltFrac);
     const auto expected = planet.grid->area[ridge] * years * committedOpening * (mantle::MantleDensity / petrology::BasaltDensity)
                         * riftColumn.meltColumnM;
     require(supply.ridgeOpenRoofM > 0.0 && supply.ridgeOpenRoofM <= planet.solidLid[ridge] &&
@@ -1722,7 +1723,7 @@ void checkPassiveRidgeMelting() {
     std::fill(closed.mantle.temp.begin(), closed.mantle.temp.end(), plumeAnomaly);
     const auto active = mantleMeltSupply(closed, ridge, {}, years);
     const double closedBasaltFrac = mantleBasaltFraction(closed);
-    const auto activeColumn = decompressionMelting(closed.state.mantlePotentialKelvin + plumeAnomaly,
+    const auto activeColumn = mantle::decompressionMelting(closed.state.mantlePotentialKelvin + plumeAnomaly,
                                                    closed.solidLid[ridge], 1.0, 0.0, closedBasaltFrac);
     const double sourceM = closed.grid->area[ridge] * years * opening * activeColumn.sourceFluxDepthM;
     const double heat = sourceM * mantle::MantleDensity * mantle::SilicateHeatCapacity * plumeAnomaly;
@@ -2013,7 +2014,7 @@ void checkPostTheiaYearZeroAndEnergyBalance(const SpherePlanet& molten) {
                                  + storedMagmaticHeat(p) / planetArea;
             stepSphereHeatPipes(p, dtYears);
             const auto flux = stepPlanetHeat(p, p.time + 0.5 * dtYears, dtSec, lidConductance(p));
-            rescaleMantleStokesVelocity(p.mantle, p.state.mantlePotentialKelvin, p.surfaceKelvin);
+            mantle::rescaleMantleStokesVelocity(p.mantle, p.state.mantlePotentialKelvin, p.surfaceKelvin);
             p.time += dtYears;
             stepSphereTectonics(p, dtYears, {flux.conductive * dtSec, flux.mantleBoundaryM}, nullptr);
             if (p.state.heatPipeFlux > 0.0 || storedMagmaticHeat(p) > 0.0) sawHeatPipes = true;
@@ -2091,9 +2092,9 @@ void checkAuthoritativeLidMechanics() {
 
     // 3. Spatially uniform mantle temperature produces exact zero convective flow
     //    (floating-point transform roundoff must never be normalized into 6 cm/yr motion).
-    SphereMantle uniformMantle = makeSphereMantle(42, 21);
+    mantle::MantleState uniformMantle = mantle::makeMantle(42, 21);
     std::fill(uniformMantle.temp.begin(), uniformMantle.temp.end(), 1.0);
-    setMantleConvectionSpeed(uniformMantle, 0.06);
+    mantle::setMantleConvectionSpeed(uniformMantle, 0.06);
     require(uniformMantle.rmsSpeed == 0.0 && uniformMantle.peakSpeed == 0.0 &&
             std::all_of(uniformMantle.velEast.begin(), uniformMantle.velEast.end(), [](double v) { return v == 0.0; }) &&
             std::all_of(uniformMantle.velNorth.begin(), uniformMantle.velNorth.end(), [](double v) { return v == 0.0; }),
@@ -2554,11 +2555,11 @@ void testGeologicalAgeSeek() {
                 "stagnant-lid convection thickens the thermal boundary layer relative to mobile-lid scaling");
         SpherePlanet coreTest = hot;
         coreTest.state.coreKelvin = 4155.0;
-        coreTest.state.innerCoreRadiusM = innerCoreRadiusM(4155.0);
-        const double coreE0 = coreEnthalpyJm2(coreTest.state.coreKelvin);
+        coreTest.state.innerCoreRadiusM = mantle::innerCoreRadiusM(4155.0);
+        const double coreE0 = mantle::coreEnthalpyJm2(coreTest.state.coreKelvin);
         const double ic0 = coreTest.state.innerCoreRadiusM;
         const auto coreFlux = stepPlanetHeat(coreTest, 4.5e9, 100.0e6 * astronomy::JulianYear, lidConductance(coreTest));
-        const double coreE1 = coreEnthalpyJm2(coreTest.state.coreKelvin);
+        const double coreE1 = mantle::coreEnthalpyJm2(coreTest.state.coreKelvin);
         require(coreTest.state.coreKelvin < 4155.0 && coreTest.state.innerCoreRadiusM > ic0 &&
                 coreTest.state.cmbHeatFlux > 0.0 &&
                 std::abs((coreE0 - coreE1) - coreTest.state.cmbHeatFlux * 100.0e6 * astronomy::JulianYear) < 1.0e-6 * coreE0 &&
@@ -2596,7 +2597,7 @@ void testGeologicalAgeSeek() {
 
         // W5 review regression checks: PresentAge alignment for radiogenics & impact flux,
         // and KT21 PAV isotonic regression + RGB optically thick stratospheric emission.
-        require(std::abs(radiogenicHeatAt(astronomy::PresentAge) - 1.0) < 1.0e-3 &&
+        require(std::abs(mantle::radiogenicHeatAt(astronomy::PresentAge) - 1.0) < 1.0e-3 &&
                 std::abs(planetaryImpactFlux(astronomy::PresentAge) - 1.0) < 1.0e-6,
                 "radiogenicHeatAt and planetaryImpactFlux both normalize to 1.0 at PresentAge");
         require(radiation::temperateLongwave(450.0, 180.0, 201.0e5, 81.9) < 300.0 &&
@@ -2817,20 +2818,20 @@ void testGeologicalAgeSeek() {
                 "stepPlanetHeat handles zero-duration calls without NaN");
 
         // 6. CoreHeat hybrid (Barnes et al. 2020 exponential inner core + bridgmanite CMB + implicit exchange).
-        require(innerCoreRadiusM(4200.0) == 0.0 && innerCoreRadiusM(4000.0) > 5.0e5 &&
-                innerCoreRadiusM(3500.0) > innerCoreRadiusM(4000.0) &&
-                coreEnthalpyJm2(4200.0) > coreEnthalpyJm2(4000.0) &&
-                coreEnthalpyJm2(4000.0) > coreEnthalpyJm2(3500.0),
+        require(mantle::innerCoreRadiusM(4200.0) == 0.0 && mantle::innerCoreRadiusM(4000.0) > 5.0e5 &&
+                mantle::innerCoreRadiusM(3500.0) > mantle::innerCoreRadiusM(4000.0) &&
+                mantle::coreEnthalpyJm2(4200.0) > mantle::coreEnthalpyJm2(4000.0) &&
+                mantle::coreEnthalpyJm2(4000.0) > mantle::coreEnthalpyJm2(3500.0),
                 "CoreHeat Barnes exponential inner-core radius and core enthalpy are smooth and monotonic");
-        const double modernCmbTw = cmbHeatFluxSurfaceWm2(4000.0, 1600.0) * (4.0 * std::numbers::pi * geometry::PlanetRadius * geometry::PlanetRadius) * 1.0e-12;
+        const double modernCmbTw = mantle::cmbHeatFluxSurfaceWm2(4000.0, 1600.0) * (4.0 * std::numbers::pi * geometry::PlanetRadius * geometry::PlanetRadius) * 1.0e-12;
         require(modernCmbTw > 5.0 && modernCmbTw < 25.0,
                 "CoreHeat preserves bridgmanite lower-mantle CMB heat flux (~10-15 TW at modern Earth)");
-        const auto coolEx = exchangeCoreHeat(4200.0, 1600.0, 50.0e6 * astronomy::JulianYear);
-        const auto heatEx = exchangeCoreHeat(3000.0, 2200.0, 50.0e6 * astronomy::JulianYear);
+        const auto coolEx = mantle::exchangeCoreHeat(4200.0, 1600.0, 50.0e6 * astronomy::JulianYear);
+        const auto heatEx = mantle::exchangeCoreHeat(3000.0, 2200.0, 50.0e6 * astronomy::JulianYear);
         require(coolEx.boundaryKelvin < 4200.0 && coolEx.toMantleJm2 > 0.0 &&
-                std::abs((coreEnthalpyJm2(4200.0) - coreEnthalpyJm2(coolEx.boundaryKelvin)) - coolEx.toMantleJm2) < 1.0e-12 * coreEnthalpyJm2(4200.0) &&
+                std::abs((mantle::coreEnthalpyJm2(4200.0) - mantle::coreEnthalpyJm2(coolEx.boundaryKelvin)) - coolEx.toMantleJm2) < 1.0e-12 * mantle::coreEnthalpyJm2(4200.0) &&
                 heatEx.boundaryKelvin > 3000.0 && heatEx.toMantleJm2 < 0.0 &&
-                std::abs((coreEnthalpyJm2(3000.0) - coreEnthalpyJm2(heatEx.boundaryKelvin)) - heatEx.toMantleJm2) < 1.0e-12 * coreEnthalpyJm2(3000.0),
+                std::abs((mantle::coreEnthalpyJm2(3000.0) - mantle::coreEnthalpyJm2(heatEx.boundaryKelvin)) - heatEx.toMantleJm2) < 1.0e-12 * mantle::coreEnthalpyJm2(3000.0),
                 "CoreHeat simultaneous implicit core-mantle exchange conserves enthalpy in both cooling and heating");
     }
 }

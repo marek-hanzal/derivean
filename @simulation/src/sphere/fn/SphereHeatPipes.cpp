@@ -25,7 +25,7 @@
 #include "sphere/fn/PlanetHeat.hpp"
 #include "sphere/fn/SphereCrustMelt.hpp"
 #include "sphere/fn/SphereCrustWater.hpp"
-#include "sphere/fn/SphereMantle.hpp"
+#include "mantle/fn/Mantle.hpp"
 #include "sphere/fn/SphereMarine.hpp"
 #include "sphere/fn/SphereMeltSupply.hpp"
 #include "sphere/fn/SphereSurface.hpp"
@@ -236,7 +236,7 @@ void stepSphereHeatPipes(SpherePlanet& planet, double dtYears, core::Workers* wo
         const double mantleWaterFraction = solidMantleMass > 0.0
             ? std::clamp(planet.ledger.trappedWater * physics::LiquidEquivalentDensity / solidMantleMass, 0.0, 0.05)
             : 0.0;
-        const auto waterLookup = prepareMantleWaterLookup(mantleWaterFraction);
+        const auto waterLookup = mantle::prepareMantleWaterLookup(mantleWaterFraction);
         const double basaltFraction = mantleBasaltFraction(planet);
         forBlocks([&](int block, int begin, int end) {
             auto& total = demand[block];
@@ -519,7 +519,7 @@ void stepSphereHeatPipes(SpherePlanet& planet, double dtYears, core::Workers* wo
             if (volume <= 0.0 && hot.intrusion.volume <= 0.0 && hot.lava.volume <= 0.0 && hot.felsic.volume <= 0.0
                 && hot.intrusion.carbonMol <= 0.0 && hot.lava.carbonMol <= 0.0 && hot.felsic.carbonMol <= 0.0) continue;
             const double surfacePressure = sphereSurfaceOverburden(planet, size_t(i));
-            const double anomaly = interpolateMantle(samples[i], mantle.temp);
+            const double anomaly = mantle::interpolateMantle(samples[i], mantle.temp);
             const double localSurface = planet.surfaceKelvin + planet.state.surfaceThermalResponse * anomaly;
             const double felsicCover = planet.felsic[i];
             const double felsicMeltDepth = hot.felsic.volume / area;
@@ -542,8 +542,8 @@ void stepSphereHeatPipes(SpherePlanet& planet, double dtYears, core::Workers* wo
             const double arcMantleWater = volume > 0.0 ? mantleWater * (arcPart / volume) : 0.0;
             const double bgMantleWater = std::max(0.0, mantleWater - ridgeMantleWater - arcMantleWater);
             const double arcTotalWater = arcMantleWater + arcSlabWater;
-            const PlumeSample plumeHit = volume > 0.0
-                ? samplePlumeAt(mantle, grid.centre[size_t(i)]) : PlumeSample{};
+            const mantle::PlumeSample plumeHit = volume > 0.0
+                ? mantle::samplePlumeAt(mantle, grid.centre[size_t(i)]) : mantle::PlumeSample{};
             double ridgeExtrusiveVol = 0.0;
             double arcExtrusiveVol = 0.0;
             double bgExtrusiveVol = 0.0;

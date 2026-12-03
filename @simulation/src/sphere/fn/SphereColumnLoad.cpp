@@ -8,7 +8,7 @@
 #include "petrology/fn/CrustHydration.hpp"
 #include "petrology/fn/MaficReaction.hpp"
 #include "sphere/fn/SphereLid.hpp"
-#include "sphere/fn/SphereMantle.hpp"
+#include "mantle/fn/Mantle.hpp"
 #include "sphere/fn/SphereMarine.hpp"
 #include "sphere/fn/SphereSurface.hpp"
 #include "sphere/type/SpherePlanet.hpp"
@@ -191,7 +191,7 @@ SphereColumnLoad sphereColumnLoadAt(const SpherePlanet& planet, std::size_t cell
         bool shallowHydration = false;
         const double hydratedFraction = basaltHydratedFraction(planet, cell, planet.basalt[cell], shallowHydration);
         const double radProdWm3 = felsicM > 0.0
-            ? crustalRadiogenicProductionWm3(radiogenicHeatAt(planet.time), cratonDepletionShare) : 0.0;
+            ? crustalRadiogenicProductionWm3(mantle::radiogenicHeatAt(planet.time), cratonDepletionShare) : 0.0;
         const double midBasaltK = conductiveGeothermAt(crust + 0.5 * basaltRefM, lid, felsicM,
                                                        surface, localMantleK, radProdWm3);
         effBasaltDensity = buriedBasaltDensity(midBasaltPressurePa, midBasaltK, hydratedFraction, shallowHydration);
@@ -298,7 +298,7 @@ SphereColumnLoad sphereSubductionColumnAt(const SpherePlanet& planet, std::size_
         bool shallowHydration = false;
         const double hydratedFraction = basaltHydratedFraction(planet, cell, planet.basalt[cell], shallowHydration);
         const double radProdWm3 = felsicM > 0.0
-            ? crustalRadiogenicProductionWm3(radiogenicHeatAt(planet.time), cratonDepletionShare) : 0.0;
+            ? crustalRadiogenicProductionWm3(mantle::radiogenicHeatAt(planet.time), cratonDepletionShare) : 0.0;
         const double midBasaltK = conductiveGeothermAt(crust + 0.5 * basaltRefM, lid, felsicM,
                                                        surface, localMantleK, radProdWm3);
         effBasaltDensity = buriedBasaltDensity(midBasaltPressurePa, midBasaltK, hydratedFraction, shallowHydration);

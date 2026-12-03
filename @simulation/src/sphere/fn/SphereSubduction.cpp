@@ -19,7 +19,7 @@
 #include "sphere/fn/SphereColumnLoad.hpp"
 #include "sphere/fn/SphereCrustWater.hpp"
 #include "sphere/fn/SphereLid.hpp"
-#include "sphere/fn/SphereMantle.hpp"
+#include "mantle/fn/Mantle.hpp"
 #include "sphere/fn/SphereMarine.hpp"
 #include "profile/fn/StepProfile.hpp"
 #include "sphere/fn/SphereSurface.hpp"
@@ -770,14 +770,14 @@ void subductSphereCrustInto(SpherePlanet& planet, double dtYears, std::vector<Ar
     const bool hasMantleSamples = planet.mantleCellSamples
         && planet.mantleCellSamples->size() == size_t(n)
         && planet.mantle.basis != nullptr;
-    const MantleSampleCache mantleCache = hasMantleSamples
-        ? prepareMantleSampleCache(planet.mantle) : MantleSampleCache{};
+    const mantle::MantleSampleCache mantleCache = hasMantleSamples
+        ? mantle::prepareMantleSampleCache(planet.mantle) : mantle::MantleSampleCache{};
     const bool hasVel = planet.velocity.size() == size_t(n);
     const bool hasMantleTemp = planet.mantleTemp.size() == size_t(n);
     const auto mantleVelAt = [&](int cell) -> geometry::Vec3 {
         if (!hasMantleSamples) return {};
-        return sampleMantleAt(planet.mantle, grid.centre[size_t(cell)],
-                              (*planet.mantleCellSamples)[size_t(cell)], mantleCache).velocity;
+        return mantle::sampleMantleAt(planet.mantle, grid.centre[size_t(cell)],
+                                      (*planet.mantleCellSamples)[size_t(cell)], mantleCache).velocity;
     };
     const auto slabDynamicsForEdge = [&](int donor, int overriding, const grid::IcoEdge& edge) -> SlabDynamics {
         const Column& col = columns[size_t(donor)];

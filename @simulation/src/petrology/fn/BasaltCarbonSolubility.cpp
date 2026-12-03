@@ -120,4 +120,10 @@ double basaltCarbonCapacityMolPerKg(double pressurePa) {
     return scale * std::lerp(below.massFraction, above->massFraction, share);
 }
 
+double batchMeltCarbonFraction(double melt) {
+    // The bulk partition coefficient for carbon in peridotite (Rosenthal et al. 2015, credits/planet.md).
+    constexpr double Partition = 0.00055;
+    return melt / (Partition + (1.0 - Partition) * melt);
+}
+
 } // namespace derivean::petrology

@@ -13,7 +13,7 @@
 #include "sphere/fn/LidStrength.hpp"
 #include "spectral/fn/SpectralBasis.hpp"
 #include "sphere/fn/SphereCrust.hpp"
-#include "sphere/fn/SphereMantle.hpp"
+#include "mantle/fn/Mantle.hpp"
 #include "profile/fn/StepProfile.hpp"
 #include "sphere/fn/SphereRheology.hpp"
 #include "sphere/fn/SphereSlabPath.hpp"
@@ -69,7 +69,7 @@ void projectTectonicFeedbackToMantle(const SpherePlanet& planet, double boundary
     // Precompute per-cell conductance and crustal radiogenic flux once per grid cell
     // instead of recomputing 3x per mantle sample (~10x fewer evaluations on L4).
     const size_t nCells = size_t(planet.grid->cells);
-    const double radFactor = radiogenicHeatAt(planet.time);
+    const double radFactor = mantle::radiogenicHeatAt(planet.time);
     const bool hasFelsic = !planet.felsic.empty();
     const bool hasSed = !planet.sediment.empty();
     fb.cellCond.resize(nCells);

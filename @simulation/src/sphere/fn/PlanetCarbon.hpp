@@ -23,7 +23,6 @@ double atmosphericCarbonMol(const SpherePlanet& planet);
 double carbonBudgetError(const SpherePlanet& planet);
 double calciumBudgetError(const SpherePlanet& planet);
 
-double batchMeltCarbonFraction(double melt);
 void emitMantleCarbon(SpherePlanet& planet, double emittedMol);
 void stepSlabCarbon(SpherePlanet& planet, double sinkingFraction, double drainedFraction,
                     double arcDissolvedMol = 0.0, bool useFallbackReturn = true);

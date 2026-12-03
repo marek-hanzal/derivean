@@ -1,6 +1,6 @@
 #pragma once
 
-namespace derivean::sim {
+namespace derivean::mantle {
 
 // PREM / Barnes et al. (2020) Table 10 core physical constants (credits/planet.md).
 inline constexpr double CoreRadiusM = 3.480e6;
@@ -16,4 +16,4 @@ double coreEnthalpyJm2(double boundaryKelvin);
 double cmbHeatFluxSurfaceWm2(double boundaryKelvin, double mantlePotentialKelvin);
 CoreHeatExchange exchangeCoreHeat(double boundaryKelvin, double mantlePotentialKelvin, double seconds);
 
-} // namespace derivean::sim
+} // namespace derivean::mantle

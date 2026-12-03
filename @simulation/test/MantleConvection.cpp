@@ -6,16 +6,17 @@
 #include "chronology/constant/Timeline.hpp"
 #include "mantle/constant/Mantle.hpp"
 #include "physics/constant/Water.hpp"
+#include "mantle/fn/Mantle.hpp"
+#include "mantle/fn/MantleMelting.hpp"
+#include "mantle/fn/MantleStokes.hpp"
+#include "mantle/fn/MantleWater.hpp"
 #include "mantle/fn/SilicateThermal.hpp"
 #include "petrology/constant/Crust.hpp"
 #include "sphere/fn/LidConductance.hpp"
-#include "sphere/fn/MantleMelting.hpp"
-#include "sphere/fn/MantleStokes.hpp"
-#include "sphere/fn/MantleWater.hpp"
 #include "sphere/fn/PlanetHeat.hpp"
+#include "sphere/fn/PlanetWater.hpp"
 #include "spectral/fn/SpectralBasis.hpp"
 #include "sphere/fn/SphereHeatPipes.hpp"
-#include "sphere/fn/SphereMantle.hpp"
 #include "sphere/fn/SphereMeltSupply.hpp"
 #include "sphere/fn/SpherePlanet.hpp"
 #include "sphere/fn/SphereSurface.hpp"
@@ -59,7 +60,7 @@ void checkHelmholtzAndPolarAdvection() {
     }
     require(maxErr <= 1.0e-12 * scale, "helmholtzToroidal recovers toroidal field and rejects pure gradient");
 
-    SphereMantle pole = makeSphereMantle(7, 21);
+    mantle::MantleState pole = mantle::makeMantle(7, 21);
     const spectral::SpectralBasis& pb = pole.spectralBasis();
     const int nLat = pb.nLat, nLon = pb.nLon;
     double mean0 = 0.0, area0 = 0.0;
@@ -81,11 +82,11 @@ void checkHelmholtzAndPolarAdvection() {
     std::vector<double> pRe(size_t(b.modes), 0.0), pIm(size_t(b.modes), 0.0), vE, vN;
     pRe[size_t(spectral::spectralMode(21, 1, 1))] = 5.0e6;
     spectral::windFromStream(b, pRe, pIm, vE, vN);
-    stepSphereMantle(pole, {}, {}, 0.0, 5.0e6, vE, vN);
+    mantle::stepMantle(pole, {}, {}, 0.0, 5.0e6, vE, vN);
     const auto [minT, maxT] = std::ranges::minmax_element(pole.temp);
     require(*minT >= initMin - 2.0 && *maxT >= 0.80 * initPeak, "transpolar bicubic advection is quasi-monotone");
 
-    SphereMantle polarVec = makeSphereMantle(9, 21);
+    mantle::MantleState polarVec = mantle::makeMantle(9, 21);
     const spectral::SpectralBasis& pvb = polarVec.spectralBasis();
     const geometry::Vec3 V{1.0, 0.0, 0.0};
     for (int j = 0; j < nLat; ++j) {
@@ -98,23 +99,23 @@ void checkHelmholtzAndPolarAdvection() {
         }
     }
     const geometry::Vec3 nearPole = normalized(geometry::Vec3{0.008, 0.0, 1.0});
-    const auto sPole = sampleMantleAt(polarVec, geometry::Vec3{0.0, 0.0, 1.0});
-    const auto sNear = sampleMantleAt(polarVec, nearPole);
+    const auto sPole = mantle::sampleMantleAt(polarVec, geometry::Vec3{0.0, 0.0, 1.0});
+    const auto sNear = mantle::sampleMantleAt(polarVec, nearPole);
     require(length(sPole.velocity - V) < 0.02 && length(sNear.velocity - (V - nearPole * dot(V, nearPole))) < 0.02,
             "ECEF velocity interpolation stays continuous across the polar cap");
-    setMantleConvectionSpeed(polarVec, -0.05);
+    mantle::setMantleConvectionSpeed(polarVec, -0.05);
     require(polarVec.rmsSpeed == 0.0 && polarVec.peakSpeed == 0.0, "negative speed zeroes mantle flow");
 }
 
 void checkStokesScalingAndMagmaDecay() {
-    const auto gains = mantleStokesTangentialGains();
-    const auto work = mantleStokesModalWork();
+    const auto gains = mantle::mantleStokesTangentialGains();
+    const auto work = mantle::mantleStokesModalWork();
     require(gains[1] < 0.0 && work[4] > work[1] && std::sqrt(6.0) * std::abs(gains[2]) > std::sqrt(2.0) * std::abs(gains[1]),
             "2-layer Stokes kernel suppresses degree-1 work relative to broadband convection");
 
-    SphereMantle open = makeSphereMantle(42, 21);
+    mantle::MantleState open = mantle::makeMantle(42, 21);
     const spectral::SpectralBasis& ob = open.spectralBasis();
-    stepSphereMantle(open, {{}, 0.0, 2400.0, 1800.0, false, {}}, {}, 0.0, 30'000.0);
+    mantle::stepMantle(open, {{}, 0.0, 2400.0, 1800.0, false, {}}, {}, 0.0, 30'000.0);
     double sumSq = 0.0, wSum = 0.0;
     for (int j = 0; j < ob.nLat; ++j) {
         const double w = ob.weight[size_t(j)];
@@ -127,12 +128,12 @@ void checkStokesScalingAndMagmaDecay() {
     require(std::sqrt(sumSq / wSum) < 10.0 && open.rmsSpeed == 0.0,
             "open magma ocean relaxes lateral anomalies with zero solid velocity");
 
-    SphereMantle m1 = makeSphereMantle(42, 21);
-    refreshMantleStokesVelocity(m1, mantle::ReferenceMantleKelvin, 288.0);
-    SphereMantle mHalf = m1, mCool = m1;
+    mantle::MantleState m1 = mantle::makeMantle(42, 21);
+    mantle::refreshMantleStokesVelocity(m1, mantle::ReferenceMantleKelvin, 288.0);
+    mantle::MantleState mHalf = m1, mCool = m1;
     for (double& t : mHalf.temp) t *= 0.5;
-    refreshMantleStokesVelocity(mHalf, mantle::ReferenceMantleKelvin, 288.0);
-    refreshMantleStokesVelocity(mCool, 1450.0, 288.0);
+    mantle::refreshMantleStokesVelocity(mHalf, mantle::ReferenceMantleKelvin, 288.0);
+    mantle::refreshMantleStokesVelocity(mCool, 1450.0, 288.0);
     const double expectedCoolScale = core::exact::cbrt(mantle::mantleSolidViscosityRatio(1450.0) / ((1450.0 - 288.0) / (mantle::ReferenceMantleKelvin - 288.0)))
         / mantle::mantleSolidViscosityRatio(1450.0);
     require(m1.rmsSpeed > 0.01 && std::abs(mHalf.rmsSpeed - 0.5 * m1.rmsSpeed) < 1.0e-12 * m1.rmsSpeed &&
@@ -147,7 +148,7 @@ void checkSupercontinentNoDipoleCollapse() {
     planet.surfaceKelvin = 288.0;
     planet.state.surfaceThermalResponse = 0.0;
     for (double& t : planet.mantle.temp) t *= 4.0 / 75.0;
-    refreshMantleStokesVelocity(planet.mantle, mantle::ReferenceMantleKelvin, 288.0);
+    mantle::refreshMantleStokesVelocity(planet.mantle, mantle::ReferenceMantleKelvin, 288.0);
 
     const grid::IcoGrid& grid = *planet.grid;
     const geometry::Vec3 omega = normalized(geometry::Vec3{1.0, 0.3, 0.0}) * (0.025 / geometry::PlanetRadius);
@@ -164,7 +165,7 @@ void checkSupercontinentNoDipoleCollapse() {
     for (int step = 0; step < 200; ++step) {
         std::vector<double> cond, slab, velE, velN, rad;
         projectTectonicFeedbackToMantle(planet, boundaryM, cond, slab, &velE, &velN, &rad);
-        stepSphereMantle(planet.mantle, {cond, mantle::ReferenceMantleKelvin - 288.0, mantle::ReferenceMantleKelvin, 288.0, true, rad},
+        mantle::stepMantle(planet.mantle, {cond, mantle::ReferenceMantleKelvin - 288.0, mantle::ReferenceMantleKelvin, 288.0, true, rad},
                          slab, double(step) * 2.5e6, 2.5e6, velE, velN);
     }
 
@@ -203,7 +204,7 @@ void checkSupercontinentNoDipoleCollapse() {
     for (int step = 0; step < 120; ++step) {
         std::vector<double> cond, slab, rad;
         projectTectonicFeedbackToMantle(statPlanet, boundaryM, cond, slab, nullptr, nullptr, &rad);
-        stepSphereMantle(statPlanet.mantle, {cond, mantle::ReferenceMantleKelvin - 288.0, mantle::ReferenceMantleKelvin, 288.0, true, rad},
+        mantle::stepMantle(statPlanet.mantle, {cond, mantle::ReferenceMantleKelvin - 288.0, mantle::ReferenceMantleKelvin, 288.0, true, rad},
                          slab, double(step) * 2.5e6, 2.5e6);
     }
     spectral::toSpectral(b, statPlanet.mantle.temp, tRe, tIm);
@@ -226,13 +227,13 @@ void checkSupercontinentNoDipoleCollapse() {
     potRe[size_t(spectral::spectralMode(b.truncation, 2, 1))] = 1.0e5;
     std::vector<double> polE, polN;
     spectral::gradFromScalar(b, potRe, potIm, polE, polN);
-    SphereMantle mZero = makeSphereMantle(99);
-    SphereMantle mPol = mZero;
-    refreshMantleStokesVelocity(mZero, mantle::ReferenceMantleKelvin, 288.0);
-    refreshMantleStokesVelocity(mPol, mantle::ReferenceMantleKelvin, 288.0);
+    mantle::MantleState mZero = mantle::makeMantle(99);
+    mantle::MantleState mPol = mZero;
+    mantle::refreshMantleStokesVelocity(mZero, mantle::ReferenceMantleKelvin, 288.0);
+    mantle::refreshMantleStokesVelocity(mPol, mantle::ReferenceMantleKelvin, 288.0);
     std::vector<double> zeroSlab(mZero.temp.size(), 0.0);
-    stepSphereMantle(mZero, {{}, 0.0, mantle::ReferenceMantleKelvin, 288.0, true, {}}, zeroSlab, 0.0, 2.0e6);
-    stepSphereMantle(mPol, {{}, 0.0, mantle::ReferenceMantleKelvin, 288.0, true, {}}, zeroSlab, 0.0, 2.0e6, polE, polN);
+    mantle::stepMantle(mZero, {{}, 0.0, mantle::ReferenceMantleKelvin, 288.0, true, {}}, zeroSlab, 0.0, 2.0e6);
+    mantle::stepMantle(mPol, {{}, 0.0, mantle::ReferenceMantleKelvin, 288.0, true, {}}, zeroSlab, 0.0, 2.0e6, polE, polN);
     double maxPolDiff = 0.0;
     for (size_t i = 0; i < mZero.temp.size(); ++i)
         maxPolDiff = std::max(maxPolDiff, std::abs(mZero.temp[i] - mPol.temp[i]));
@@ -242,7 +243,7 @@ void checkSupercontinentNoDipoleCollapse() {
     double rmsMean = 0.0, zonalPowSum = 0.0, nonZonalPowSum = 0.0;
     int zonalModes = 0, nonZonalModes = 0;
     for (uint64_t s = 1; s <= 12; ++s) {
-        const SphereMantle sm = makeSphereMantle(1000 + s);
+        const mantle::MantleState sm = mantle::makeMantle(1000 + s);
         std::vector<double> sr, si;
         const spectral::SpectralBasis& smb = sm.spectralBasis();
         spectral::toSpectral(smb, sm.temp, sr, si);
@@ -267,10 +268,10 @@ void checkSupercontinentNoDipoleCollapse() {
 
     // Verify at present-Earth Tp = 1600 K that degree l = 2 is strictly supercritical and carries
     // meaningful saturation power alongside l = 3..6 while l = 1 decays.
-    SphereMantle mSpec = makeSphereMantle(77);
-    refreshMantleStokesVelocity(mSpec, mantle::ReferenceMantleKelvin, 288.0);
+    mantle::MantleState mSpec = mantle::makeMantle(77);
+    mantle::refreshMantleStokesVelocity(mSpec, mantle::ReferenceMantleKelvin, 288.0);
     for (int step = 0; step < 60; ++step) {
-        stepSphereMantle(mSpec, {{}, 0.0, mantle::ReferenceMantleKelvin, 288.0, true, {}}, zeroSlab,
+        mantle::stepMantle(mSpec, {{}, 0.0, mantle::ReferenceMantleKelvin, 288.0, true, {}}, zeroSlab,
                          double(step) * 5.0e6, 5.0e6);
     }
     spectral::toSpectral(b, mSpec.temp, tRe, tIm);
@@ -290,21 +291,21 @@ void checkSupercontinentNoDipoleCollapse() {
             "present-Earth Tp = 1600 K keeps l=1 damped while sustaining supercritical l=2 and l=2..6 convection");
 }
 void checkSubCratonicPlumeMelting() {
-    const auto sub = decompressionMelting(1600.0, 180'000.0, 1.0, 2.0e-4);
-    const auto hydrousPlume = decompressionMelting(1750.0, 180'000.0, 1.0, 2.0e-4);
-    const auto dryPlume = decompressionMelting(1850.0, 180'000.0, 1.0, 0.0);
-    const auto below4GPa = decompressionMelting(1750.0, 120'000.0, 1.0, 0.0);
-    const auto above4GPa = decompressionMelting(1750.0, 130'000.0, 1.0, 0.0);
+    const auto sub = mantle::decompressionMelting(1600.0, 180'000.0, 1.0, 2.0e-4);
+    const auto hydrousPlume = mantle::decompressionMelting(1750.0, 180'000.0, 1.0, 2.0e-4);
+    const auto dryPlume = mantle::decompressionMelting(1850.0, 180'000.0, 1.0, 0.0);
+    const auto below4GPa = mantle::decompressionMelting(1750.0, 120'000.0, 1.0, 0.0);
+    const auto above4GPa = mantle::decompressionMelting(1750.0, 130'000.0, 1.0, 0.0);
     require(sub.meltColumnM == 0.0 && hydrousPlume.meltColumnM > 0.0 && dryPlume.meltColumnM > 0.0 &&
             below4GPa.meltColumnM >= above4GPa.meltColumnM && above4GPa.meltColumnM > 0.0,
             "hot plumes melt beneath 180 km cratons while 1600 K ambient mantle remains subsolidus");
 
     // Shallow hydrous melting pockets at Earth-like mantle water (80-500 ppmw) just above the
     // hydrous solidus must never be skipped by coarse pressure stepping.
-    const auto pocket80 = decompressionMelting(1350.0, 0.0, 0.0, 80.0e-6);
-    const auto pocket140 = decompressionMelting(1335.0, 0.0, 0.0, 140.0e-6);
-    const auto pocket220 = decompressionMelting(1320.0, 0.0, 0.0, 220.0e-6);
-    const auto pocket500 = decompressionMelting(1250.0, 0.0, 0.0, 500.0e-6);
+    const auto pocket80 = mantle::decompressionMelting(1350.0, 0.0, 0.0, 80.0e-6);
+    const auto pocket140 = mantle::decompressionMelting(1335.0, 0.0, 0.0, 140.0e-6);
+    const auto pocket220 = mantle::decompressionMelting(1320.0, 0.0, 0.0, 220.0e-6);
+    const auto pocket500 = mantle::decompressionMelting(1250.0, 0.0, 0.0, 500.0e-6);
     require(pocket80.meltColumnM > 0.0 && pocket140.meltColumnM > 0.0 &&
             pocket220.meltColumnM > 0.0 && pocket500.meltColumnM > 0.0,
             "dense shallow hydrous scan resolves melting pockets across 80-500 ppmw mantle water");
@@ -363,7 +364,7 @@ void checkMagmaOceanWaterConvergenceAndSlabSink() {
 
     // Verify exact down-dip spatial placement of slabCooling beneath the overriding plate
     // (centroid on overriding side > 0.5 * SlabArcOffsetM and within 3 degrees of dipCenter)
-    // and confirm stepSphereMantle treats slabCooling as zero-mean lateral redistribution.
+    // and confirm stepMantle treats slabCooling as zero-mean lateral redistribution.
     SpherePlanet slabTest = evolveSpherePlanet(42, 0.0, 2);
     slabTest.state.magmaOceanClosed = true;
     slabTest.state.mantlePotentialKelvin = 1600.0;
@@ -454,7 +455,7 @@ void checkSlabEnthalpyConservationAndContinentalBlanketing() {
     blank.surfaceKelvin = 288.0;
     blank.state.surfaceThermalResponse = 0.0;
     std::fill(blank.mantle.temp.begin(), blank.mantle.temp.end(), 0.0);
-    refreshMantleStokesVelocity(blank.mantle, mantle::ReferenceMantleKelvin, 288.0);
+    mantle::refreshMantleStokesVelocity(blank.mantle, mantle::ReferenceMantleKelvin, 288.0);
     const grid::IcoGrid& g = *blank.grid;
     for (int i = 0; i < g.cells; ++i) {
         const double area = g.area[size_t(i)];
@@ -478,7 +479,7 @@ void checkSlabEnthalpyConservationAndContinentalBlanketing() {
     for (int step = 0; step < 80; ++step) {
         std::vector<double> cFlux, sFlux, rFlux;
         projectTectonicFeedbackToMantle(blank, boundaryM, cFlux, sFlux, nullptr, nullptr, &rFlux);
-        stepSphereMantle(blank.mantle, {cFlux, mantle::ReferenceMantleKelvin - 288.0, mantle::ReferenceMantleKelvin, 288.0, true, rFlux},
+        mantle::stepMantle(blank.mantle, {cFlux, mantle::ReferenceMantleKelvin - 288.0, mantle::ReferenceMantleKelvin, 288.0, true, rFlux},
                          sFlux, double(step) * 2.5e6, 2.5e6);
     }
     double capInteriorSum = 0.0, capInteriorWeight = 0.0;
@@ -504,7 +505,7 @@ void checkMagmaSolidificationPerturbationGrowth() {
     require(uMush > 0.01 && uMush < 1.0 && uLockup > 0.05 && uLockup < 1.0,
             "solid-state mantleConvectionSpeed stays bounded (O(10 cm/yr)) across magma-ocean mush lockup");
 
-    SphereMantle m = makeSphereMantle(42, 21);
+    mantle::MantleState m = mantle::makeMantle(42, 21);
     const spectral::SpectralBasis& b = m.spectralBasis();
     const auto fieldRms = [&](const std::vector<double>& f) {
         double sumSq = 0.0, wSum = 0.0;
@@ -521,19 +522,19 @@ void checkMagmaSolidificationPerturbationGrowth() {
 
     // Relax down to small ~1e-3 K perturbations during open magma ocean, then step across mush
     // transition (1825 K, open lid) into solid-state lockup (1795 K, closed lid).
-    stepSphereMantle(m, {{}, 0.0, 2400.0, 1800.0, false, {}}, {}, 0.0, 100'000.0);
+    mantle::stepMantle(m, {{}, 0.0, 2400.0, 1800.0, false, {}}, {}, 0.0, 100'000.0);
     const double initRms = fieldRms(m.temp);
     require(initRms > 0.0 && initRms < 1.0,
             "open magma ocean relaxes initial thermal field to sub-kelvin fluctuations");
     // Scale down to 1e-3 K (testing small post-lockup perturbation growth without any floor hack).
     const double scaleToMilliK = 1.0e-3 / initRms;
     for (double& t : m.temp) t *= scaleToMilliK;
-    refreshMantleStokesVelocity(m, 1825.0, 420.0);
+    mantle::refreshMantleStokesVelocity(m, 1825.0, 420.0);
 
     // Mush-transition steps (!magmaOceanClosed, liquidWeight < 0.5) must amplify rather than underflow.
     double prevRms = fieldRms(m.temp);
     for (int s = 0; s < 4; ++s) {
-        stepSphereMantle(m, {{}, 0.0, 1825.0, 420.0, false, {}}, {}, 2.0e5 + double(s) * 5.0e4, 5.0e4);
+        mantle::stepMantle(m, {{}, 0.0, 1825.0, 420.0, false, {}}, {}, 2.0e5 + double(s) * 5.0e4, 5.0e4);
         const double curRms = fieldRms(m.temp);
         require(curRms >= 0.9 * prevRms && curRms > 5.0e-4,
                 "mush transition does not over-diffuse or underflow tiny thermal perturbations");
@@ -543,7 +544,7 @@ void checkMagmaSolidificationPerturbationGrowth() {
     // Closed-lid solid-state steps must grow perturbations cleanly to O(20-60 K) and ignite uMnt > 5 cm/yr.
     const std::vector<double> zeroSlab(m.temp.size(), 0.0);
     for (int s = 0; s < 18; ++s) {
-        stepSphereMantle(m, {{}, 0.0, 1795.0, 410.0, true, {}}, zeroSlab, 1.0e6 + double(s) * 1.0e6, 1.0e6);
+        mantle::stepMantle(m, {{}, 0.0, 1795.0, 410.0, true, {}}, zeroSlab, 1.0e6 + double(s) * 1.0e6, 1.0e6);
     }
     const double finalRms = fieldRms(m.temp);
     require(finalRms > 20.0 && finalRms < 120.0 && m.rmsSpeed > 0.05 && m.rmsSpeed < 0.50,
@@ -557,11 +558,11 @@ void checkStokesDynamicTopographyKernel() {
     //    - Stiffening the lower mantle (eta_lower / eta_upper = 20 vs 1) increases H_2 for upper-mantle loads.
     constexpr double innerR = (geometry::PlanetRadius - mantle::MantleShellDepthM) / geometry::PlanetRadius;
     constexpr double ifaceR = (geometry::PlanetRadius - mantle::MantleUpperLayerDepthM) / geometry::PlanetRadius;
-    const double hShallow2 = mantleStokesShellDynamicKernel(2, 1.0, 0.98);
-    const double hWhole2 = mantleStokesShellDynamicKernel(2, 1.0, innerR);
-    const double hWhole4 = mantleStokesShellDynamicKernel(4, 1.0, innerR);
-    const double hWhole8 = mantleStokesShellDynamicKernel(8, 1.0, innerR);
-    const double hWhole16 = mantleStokesShellDynamicKernel(16, 1.0, innerR);
+    const double hShallow2 = mantle::mantleStokesShellDynamicKernel(2, 1.0, 0.98);
+    const double hWhole2 = mantle::mantleStokesShellDynamicKernel(2, 1.0, innerR);
+    const double hWhole4 = mantle::mantleStokesShellDynamicKernel(4, 1.0, innerR);
+    const double hWhole8 = mantle::mantleStokesShellDynamicKernel(8, 1.0, innerR);
+    const double hWhole16 = mantle::mantleStokesShellDynamicKernel(16, 1.0, innerR);
     require(hShallow2 > 0.90 && hShallow2 <= 1.0,
             "shallow constant-viscosity buoyancy shell approaches full isostatic compensation (H_2 -> 1)");
     require(hWhole2 > 0.30 && hWhole2 < 1.0 && hWhole2 > hWhole4 && hWhole4 > hWhole8 && hWhole8 > hWhole16 && hWhole16 > 0.0,
@@ -569,18 +570,18 @@ void checkStokesDynamicTopographyKernel() {
 
     // Hager (1984) & Hager & Richards (1989) Fig. 2: a 20x stiffer lower mantle supports more of an
     // upper-mantle load from below across 660 km, reducing surface admittance H_l relative to uniform viscosity.
-    const double hUpperConst2 = mantleStokesShellDynamicKernel(2, 1.0, ifaceR);
-    const double hUpperStiff2 = mantleStokesShellDynamicKernel(2, 20.0, ifaceR);
+    const double hUpperConst2 = mantle::mantleStokesShellDynamicKernel(2, 1.0, ifaceR);
+    const double hUpperStiff2 = mantle::mantleStokesShellDynamicKernel(2, 20.0, ifaceR);
     require(hUpperStiff2 > 0.50 && hUpperStiff2 < hUpperConst2 && hUpperConst2 < 1.0,
             "20x lower-mantle viscosity jump reduces surface admittance of upper-mantle loads (Hager 1984; Hager & Richards 1989)");
 
     // 2. Earth 2-layer admittance table H_l and zero-mean spherical-harmonic field transform.
-    const auto kernels = mantleStokesDynamicTopographyKernels();
+    const auto kernels = mantle::mantleStokesDynamicTopographyKernels();
     require(kernels[0] == 0.0 && kernels[2] > 0.35 && kernels[2] < 1.0
             && kernels[2] > kernels[4] && kernels[4] > kernels[8] && kernels[8] > kernels[16] && kernels[16] > 0.0,
             "2-layer Stokes dynamic topography kernels H_l stay in (0, 1) with smooth degree-l rolloff");
 
-    SphereMantle m = makeSphereMantle(42, 21);
+    mantle::MantleState m = mantle::makeMantle(42, 21);
     const spectral::SpectralBasis& b = m.spectralBasis();
     constexpr double PoleAnomalyK = 150.0;
     // Pure degree-2 zonal harmonic P_2(mu) = 0.5 * (3 * mu^2 - 1): +150 K at poles, -75 K at equator.
@@ -589,7 +590,7 @@ void checkStokesDynamicTopographyKernel() {
         const double val = PoleAnomalyK * 0.5 * (3.0 * mu * mu - 1.0);
         for (int i = 0; i < b.nLon; ++i) m.temp[size_t(j * b.nLon + i)] = val;
     }
-    refreshMantleDynamicTopography(m);
+    mantle::refreshMantleDynamicTopography(m);
     double meanH = 0.0, wSum = 0.0;
     for (int j = 0; j < b.nLat; ++j) {
         for (int i = 0; i < b.nLon; ++i) {
@@ -598,10 +599,10 @@ void checkStokesDynamicTopographyKernel() {
         }
     }
     meanH /= wSum;
-    const double hPole = sampleMantleDynamicTopographyM(m, geometry::Vec3{0.0, 0.0, 1.0});
-    const double hEq = sampleMantleDynamicTopographyM(m, geometry::Vec3{1.0, 0.0, 0.0});
+    const double hPole = mantle::sampleMantleDynamicTopographyM(m, geometry::Vec3{0.0, 0.0, 1.0});
+    const double hEq = mantle::sampleMantleDynamicTopographyM(m, geometry::Vec3{1.0, 0.0, 0.0});
     const double expectedPole = (mantle::UpperMantleDensity / petrology::AsthenosphereDensity)
-        * kernels[2] * mantle::SilicateExpansion * mantleStokesBuoyancyLayerDepthM() * PoleAnomalyK;
+        * kernels[2] * mantle::SilicateExpansion * mantle::mantleStokesBuoyancyLayerDepthM() * PoleAnomalyK;
     require(std::abs(meanH) < 1.0e-10 && hPole > 500.0 && hPole < 2000.0 && hEq < -250.0
             && std::abs(hPole - expectedPole) < 25.0 && std::abs(hEq + 0.5 * expectedPole) < 25.0,
             "Stokes dynamic topography field is zero-mean, uplifts hot upwellings (~1 km), and matches exact H_2 mode");
@@ -625,7 +626,7 @@ void checkStokesDynamicTopographyKernel() {
     }
     dry.mantle = m;
     for (size_t i = 0; i < n; ++i)
-        dry.mantleTemp[i] = float(sampleMantleAt(dry.mantle, g.centre[i], (*dry.mantleCellSamples)[i]).temp);
+        dry.mantleTemp[i] = float(mantle::sampleMantleAt(dry.mantle, g.centre[i], (*dry.mantleCellSamples)[i]).temp);
     updateSphereElevation(dry);
 
     SpherePlanet flat = dry;
@@ -661,7 +662,7 @@ void checkStokesDynamicTopographyKernel() {
 
 void checkDiscretePlumesHotspotTrackAndEventLedger() {
     // 1. Deterministic CMB-budgeted plume nucleation, head->tail narrowing, and slow lower-mantle drift.
-    SphereMantle m = makeSphereMantle(42, 21);
+    mantle::MantleState m = mantle::makeMantle(42, 21);
     const spectral::SpectralBasis& b = m.spectralBasis();
     const geometry::Vec3 hotAxis = normalized(geometry::Vec3{1.0, 0.0, 0.0});
     for (int j = 0; j < b.nLat; ++j) {
@@ -671,16 +672,16 @@ void checkDiscretePlumesHotspotTrackAndEventLedger() {
             m.temp[size_t(j * b.nLon + i)] = 160.0 * dot(pos, hotAxis);
         }
     }
-    refreshMantleStokesVelocity(m, mantle::ReferenceMantleKelvin, 288.0);
+    mantle::refreshMantleStokesVelocity(m, mantle::ReferenceMantleKelvin, 288.0);
     const std::vector<double> zeroSlab(m.temp.size(), 0.0);
     constexpr double CmbCapWm2 = 0.025; // ~12.8 TW Earth-like CMB heat flux
-    stepSphereMantle(m, {{}, 0.0, mantle::ReferenceMantleKelvin, 288.0, true, {}, CmbCapWm2}, zeroSlab, 0.0, 1.0e6);
+    mantle::stepMantle(m, {{}, 0.0, mantle::ReferenceMantleKelvin, 288.0, true, {}, CmbCapWm2}, zeroSlab, 0.0, 1.0e6);
     require(m.plumes.size() == 1 && m.plumes[0].isHeadActive(),
             "sustained hot mantle upwelling deterministically nucleates an active plume head");
     const double headRadiusRad = m.plumes[0].radiusRad;
     const double headBuoyancy = m.plumes[0].buoyancyFluxKgS;
     bool isHead = false;
-    const double axisExcess = samplePlumeAnomalyK(m, m.plumes[0].position, &isHead);
+    const double axisExcess = mantle::samplePlumeAnomalyK(m, m.plumes[0].position, &isHead);
     require(isHead && axisExcess >= 150.0 && axisExcess <= 300.0,
             "samplePlumeAnomalyK reports plume-head thermal excess and active head flag");
     constexpr double PlanetArea = 4.0 * std::numbers::pi * geometry::PlanetRadius * geometry::PlanetRadius;
@@ -690,7 +691,7 @@ void checkDiscretePlumesHotspotTrackAndEventLedger() {
 
     // Advance past headDurationYears (3 Myr) -> transitions to narrow steady plume tail.
     for (int s = 0; s < 5; ++s) {
-        stepSphereMantle(m, {{}, 0.0, mantle::ReferenceMantleKelvin, 288.0, true, {}, CmbCapWm2},
+        mantle::stepMantle(m, {{}, 0.0, mantle::ReferenceMantleKelvin, 288.0, true, {}, CmbCapWm2},
                          zeroSlab, (1.0 + double(s)) * 2.0e6, 2.0e6);
     }
     require(!m.plumes.empty() && !m.plumes[0].isHeadActive()
@@ -726,7 +727,7 @@ void checkDiscretePlumesHotspotTrackAndEventLedger() {
         if (tg.centre[size_t(i)].x > tg.centre[size_t(plumeCell)].x) plumeCell = i;
     }
     const geometry::Vec3 plumePos = tg.centre[size_t(plumeCell)];
-    track.mantle.plumes.push_back(MantlePlume{
+    track.mantle.plumes.push_back(mantle::MantlePlume{
         .id = 1,
         .position = plumePos,
         .excessKelvin = 240.0,
@@ -813,10 +814,10 @@ void checkDiscretePlumesHotspotTrackAndEventLedger() {
     std::fill(lip.divergence.begin(), lip.divergence.end(), 0.0f);
     lip.eventLedger.events.clear();
     lip.mantle.plumes = {
-        MantlePlume{.id = 10, .position = geometry::Vec3{1.0, 0.0, 0.0}, .excessKelvin = 260.0,
+        mantle::MantlePlume{.id = 10, .position = geometry::Vec3{1.0, 0.0, 0.0}, .excessKelvin = 260.0,
                     .radiusRad = 750'000.0 / geometry::PlanetRadius, .ageYears = 0.0,
                     .headDurationYears = 3.0 * chronology::Myr, .lifetimeYears = 100.0 * chronology::Myr, .buoyancyFluxKgS = 1.2e4},
-        MantlePlume{.id = 11, .position = geometry::Vec3{-1.0, 0.0, 0.0}, .excessKelvin = 260.0,
+        mantle::MantlePlume{.id = 11, .position = geometry::Vec3{-1.0, 0.0, 0.0}, .excessKelvin = 260.0,
                     .radiusRad = 750'000.0 / geometry::PlanetRadius, .ageYears = 0.0,
                     .headDurationYears = 3.0 * chronology::Myr, .lifetimeYears = 100.0 * chronology::Myr, .buoyancyFluxKgS = 1.2e4},
     };

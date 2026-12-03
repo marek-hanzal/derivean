@@ -2,15 +2,15 @@
 
 #include "petrology/constant/Crust.hpp"
 
-namespace derivean::sim {
+namespace derivean::mantle {
 
 struct DecompressionMelting {
-    double sourceDepthM{};    // available source thickness below the lid
-    double meltColumnM{};     // integral of melt fraction through that thickness
-    double meltPotentialK{};  // effective extraction temperature at surface pressure
-    double waterEquivalentColumnM{}; // integral of the extracted fraction of source water
-    double carbonEquivalentColumnM{}; // integral of the extracted fraction of source carbon
-    double sourceFluxDepthM{}; // effective incoming width for radial speed per unit divergence
+    double sourceDepthM{};             // available source thickness below the lid
+    double meltColumnM{};              // integral of melt fraction through that thickness
+    double meltPotentialK{};           // effective extraction temperature at surface pressure
+    double waterEquivalentColumnM{};   // integral of the extracted fraction of source water
+    double carbonEquivalentColumnM{};  // integral of the extracted fraction of source carbon
+    double sourceFluxDepthM{};         // effective incoming width for radial speed per unit divergence
 };
 
 // Precomputed mantle water-slice interpolation coordinates (hoisted outside per-cell loops).
@@ -40,4 +40,4 @@ double solveSelfConsistentMeltRoofM(double potentialK, double baseRoofM, double 
                                     double overburdenM, const MantleWaterSliceLookup& water,
                                     double basaltFraction = petrology::PrimordialBasaltFraction);
 
-} // namespace derivean::sim
+} // namespace derivean::mantle

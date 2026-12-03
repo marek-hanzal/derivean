@@ -13,7 +13,7 @@
 #include "sphere/fn/SphereColumnLoad.hpp"
 #include "sphere/fn/SphereCrustWater.hpp"
 #include "sphere/fn/SphereLid.hpp"
-#include "sphere/fn/SphereMantle.hpp"
+#include "mantle/fn/Mantle.hpp"
 #include "sphere/fn/SphereMarine.hpp"
 #include "profile/fn/StepProfile.hpp"
 #include "sphere/fn/SphereTectonics.hpp"
@@ -109,7 +109,7 @@ double effectiveElasticThicknessAt(const SpherePlanet& planet, size_t i, bool in
 // (h_uc^3 + h_ml^3)^(1/3) (12-25 km) across warm radiogenic quartz-feldspar lower crust
 // in hot orogens, and weakens smoothly with fault damage and partial melt.
 double effectiveElasticThicknessM(const SpherePlanet& planet, size_t i, bool includeDamage) {
-    return effectiveElasticThicknessAt(planet, i, includeDamage, radiogenicHeatAt(planet.time));
+    return effectiveElasticThicknessAt(planet, i, includeDamage, mantle::radiogenicHeatAt(planet.time));
 }
 
 double sphereReferenceDatumM() {
@@ -508,7 +508,7 @@ void updateSphereElevation(SpherePlanet& planet, core::Workers* workers) {
     rhs.resize(nSize);
     flexed.resize(nSize);
 
-    const double radScale = radiogenicHeatAt(planet.time);
+    const double radScale = mantle::radiogenicHeatAt(planet.time);
     const bool hasBasement = planet.basement.size() == nSize;
     const bool hasDivergence = planet.divergence.size() == nSize;
     // Exact wavelength-dependent spherical-shell Stokes surface dynamic topography (-tau_rr(1)/(rho_asth*g);
@@ -524,7 +524,7 @@ void updateSphereElevation(SpherePlanet& planet, core::Workers* workers) {
         if (planet.mantle.dynamicTopographyM.size() == planet.mantle.temp.size()) {
             dynTopoField = planet.mantle.dynamicTopographyM;
         } else {
-            computeMantleDynamicTopography(planet.mantle, ws.dynTopo);
+            mantle::computeMantleDynamicTopography(planet.mantle, ws.dynTopo);
             if (ws.dynTopo.size() == planet.mantle.temp.size()) dynTopoField = ws.dynTopo;
         }
         if (!dynTopoField.empty()) {
@@ -584,7 +584,7 @@ void updateSphereElevation(SpherePlanet& planet, core::Workers* workers) {
             double thermal = 0.0;
             if (!dynTopoField.empty()) {
                 const spectral::SpectralBasis& mb = planet.mantle.spectralBasis();
-                thermal = interpolateMantle((*planet.mantleCellSamples)[idx], dynTopoField);
+                thermal = mantle::interpolateMantle((*planet.mantleCellSamples)[idx], dynTopoField);
                 const geometry::Vec3 u = grid.centre[idx];
                 if (!mb.mu.empty() && (u.z > mb.mu.front() || u.z < mb.mu.back())) {
                     const bool north = u.z > 0.0;

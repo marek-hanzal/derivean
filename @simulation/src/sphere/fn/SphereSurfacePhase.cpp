@@ -4,8 +4,8 @@
 #include "core/service/Workers.hpp"
 #include "geometry/constant/Sphere.hpp"
 #include "physics/constant/Water.hpp"
-#include "sphere/fn/MantleWater.hpp"
-#include "sphere/fn/SphereMantle.hpp"
+#include "mantle/fn/Mantle.hpp"
+#include "sphere/fn/PlanetWater.hpp"
 #include "radiation/fn/WaterPhase.hpp"
 #include "sphere/type/SpherePlanet.hpp"
 
@@ -24,7 +24,7 @@ constexpr double PlanetArea = 4.0 * std::numbers::pi * geometry::PlanetRadius * 
 
 double mantleAnomaly(const SpherePlanet& planet, size_t cell) {
     if (planet.mantleCellSamples && !planet.mantle.temp.empty())
-        return interpolateMantle((*planet.mantleCellSamples)[cell], planet.mantle.temp);
+        return mantle::interpolateMantle((*planet.mantleCellSamples)[cell], planet.mantle.temp);
     return planet.mantleTemp.empty() ? 0.0 : planet.mantleTemp[cell];
 }
 
