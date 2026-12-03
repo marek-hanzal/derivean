@@ -1,4 +1,4 @@
-// Cohesive mantle decompression, plume excess-heat and hydrous arc-wedge melt supply (267 lines).
+// Cohesive mantle decompression, plume excess-heat and hydrous arc-wedge melt supply (275 lines).
 #include "sphere/fn/SphereMeltSupply.hpp"
 
 #include "astronomy/constant/Sky.hpp"
@@ -216,14 +216,22 @@ MeltSupply mantleMeltSupply(const SpherePlanet& planet, int cell, ArcSupply arc,
     if (riftShare > 0.0 && passive > 0.0 && axialRoofM < lid)
         axialRoofM = solveSelfConsistentMeltRoofM(ridgePotential, axialRoofM, lid, surfaceOverburdenM,
                                                   waterLookup, basaltFraction);
-    const double riftRoofM = std::min(lid, axialRoofM);
+    // Passive mantle decompression can never rise above the actual overlying crustal Moho load
+    // (mohoDepthM, matching plumeRoofM; White & McKenzie 1989; McKenzie & Bickle 1988 §4), even
+    // when a transient near-zero residual solidLid sits beneath pre-existing crust.
+    const double riftRoofM = std::max(mohoDepthM, std::min(lid, axialRoofM));
     // Above the axial magma lens, hydrothermal cooling maintains a brittle dike
     // lid at least CrustHydrationDepthM (~2 km; Alt et al. 1996) thick, thickening
     // with the mean axial conductive boundary layer (0.5 * conductiveRoofM) at slow
     // and ultraslow ridges (Bown & White 1994; Montési & Behn 2007).
     const double ridgeDikeRoofM = std::min(riftRoofM, std::max(CrustHydrationDepthM, 0.5 * conductiveRoofM));
+    // A single Eulerian cell of area A holds one finite upper-mantle source column: newly opened
+    // passive area within one melting step cannot exceed 100% of the cell's own area (McKenzie &
+    // Bickle 1988; White & McKenzie 1989; Katz et al. 2003), preserving exact linearity for all
+    // normal spreading rates (passive * dt <= 1) while bounding transient divergence spikes.
+    const double passiveOpenArea = area * std::min(1.0, passive * dtYears) * (MantleDensity / BasaltDensity) * riftShare;
     const auto riftRidge = riftShare > 0.0
-        ? decompressionSupply(sweptArea * passive * riftShare, ridgePotential, surface, riftRoofM, 0.0, waterLookup, basaltFraction)
+        ? decompressionSupply(passiveOpenArea, ridgePotential, surface, riftRoofM, 0.0, waterLookup, basaltFraction)
         : MeltSupply{};
     // McKenzie & Bickle (1988); White & McKenzie (1989): active plume decompression stops at
     // whichever is deeper — the conductive thermal lithosphere base or the overlying crustal Moho load —

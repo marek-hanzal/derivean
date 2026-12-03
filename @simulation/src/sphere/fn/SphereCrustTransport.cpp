@@ -1,5 +1,5 @@
 // Finite-volume reconstruction, face transfer and host inventories share one
-// owner (978 lines) so every tracer follows its accepted material parcel.
+// owner (993 lines) so every tracer follows its accepted material parcel.
 // Uses 64 B cache-line-aligned double CellStencil SIMD neighbor pass (NEON/AVX2),
 // split 96 B ShippedEdgeCore + sparse 72 B ShippedEdgeMelt, zero-copy stationary
 // cells, and exact double remainder conservation.
@@ -681,7 +681,10 @@ void moveSphereCrust(SpherePlanet& planet, std::span<const double> flux, double 
     if (hasLid) activeCoreHosts[activeCoreCount++] = Lid;
 
     constexpr double MaxOutflow = 0.7;
-    const int steps = std::max(1, int(std::ceil(dtYears * fastest / MaxOutflow)));
+    constexpr int MaxTransportSubsteps = 64;
+    const double neededSteps = std::isfinite(fastest) ? std::ceil(dtYears * fastest / MaxOutflow) : double(MaxTransportSubsteps);
+    const int steps = int(std::clamp(neededSteps, 1.0, double(MaxTransportSubsteps)));
+    const bool limitOutflow = !std::isfinite(fastest) || (dtYears * fastest > double(steps) * MaxOutflow);
     SphereProfile* prof = activeSphereProfile();
     if (prof) prof->crustSubsteps.fetch_add(uint64_t(steps), std::memory_order_relaxed);
     const double step = dtYears / steps;
@@ -789,14 +792,26 @@ void moveSphereCrust(SpherePlanet& planet, std::span<const double> flux, double 
             const auto& edge = mesh.edges[size_t(e)];
             const double f = flux[size_t(e)];
             const int32_t donor = f >= 0.0 ? edge.left : edge.right;
+            const double rawOut = ws.outflow[size_t(donor)];
             // Enforce strict invariant: sw.area > 0 ==> ws.outflow[donor] > 0 so gather never reads
-            // stale thread_local edge buffers when out * invArea underflows to 0.0.
-            const double area = ws.outflow[size_t(donor)] > 0.0 ? std::abs(f) * step : 0.0;
+            // stale thread_local edge buffers when out * invArea underflows to 0.0. When the inner
+            // substep budget cap is active on extreme transient fluxes, proportionally limit donor
+            // sweeps to MaxOutflow so Barth-Jespersen monotonicity and exact <1e-12 mass conservation
+            // hold simultaneously without unbounded substep loops.
+            const double limitScale = (limitOutflow && rawOut > MaxOutflow) ? (MaxOutflow / rawOut) : 1.0;
+            const double area = (rawOut > 0.0 && std::isfinite(f)) ? std::abs(f) * step * limitScale : 0.0;
             ws.sweeps[size_t(e)] = {donor, area, area * geometry.invArea[size_t(donor)], area / (2.0 * edge.length)};
         }
     };
     if (workers && edgeCount >= 4096) workers->parallelFor(int(edgeCount), buildSweeps, 2048);
     else buildSweeps(0, int(edgeCount));
+    if (limitOutflow) {
+        forCells(mesh, workers, [&](int begin, int end) {
+            for (int i = begin; i < end; ++i) {
+                if (ws.outflow[size_t(i)] > MaxOutflow) ws.outflow[size_t(i)] = MaxOutflow;
+            }
+        });
+    }
     }
 
     if (hasExchange) ws.nextExchange.resize(count);

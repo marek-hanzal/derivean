@@ -1,6 +1,6 @@
 // Cohesive P1 thin-sheet membrane assembly (sequential shear + step-invariant bulk, fused row
 // build), mixed-precision GMG-PCG solve with lazy V-cycle reuse and Eisenstat-Walker tolerance
-// scaling, and delta-only cached-strain force-residual evaluation (985 lines).
+// scaling, and delta-only cached-strain force-residual evaluation (984 lines).
 #include "sphere/fn/LidMomentumInternal.hpp"
 
 #include "astronomy/constant/Sky.hpp"
@@ -440,8 +440,17 @@ const LidMomentumForcing& prepareLidMomentumForcing(const IcoGrid& grid, std::sp
                 f.triPressureForce[size_t(i)] = geometry.triPlane[size_t(i)].vector(gradient) * (-area / 3.0);
                 // Reuss (1929) harmonic (series-compliance) bulk averaging matches harmonicTriLength
                 // shear so damaged fault rows relax bulk stiffness without hitting the Voigt 3:1
-                // floor or locking P1 triangles (Hughes 2000 §4.2, credits/planet.md).
-                const double triBulk = harmonicTriLength(bulkA, bulkB, bulkC);
+                // floor or locking P1 triangles (Hughes 2000 §4.2, credits/planet.md). Across steep
+                // crustal-thickness cliffs bordering thin/bare-mantle cells (bulk -> 0 while |grad G|
+                // is large), preserve backward-Euler GPE stabilization via the cliff-weighted P1
+                // mean restoring stiffness so bare neighbors cannot zero implicit GPE stability.
+                const double hBulk = harmonicTriLength(bulkA, bulkB, bulkC);
+                const double maxPot = std::max({potentialA, potentialB, potentialC});
+                const double minPot = std::min({potentialA, potentialB, potentialC});
+                const double potScale = std::max({std::abs(potentialA), std::abs(potentialB), std::abs(potentialC)});
+                const double cliffShare = potScale > 0.0 ? std::clamp((maxPot - minPot) / potScale, 0.0, 1.0) : 0.0;
+                const double meanBulk = (bulkA + bulkB + bulkC) * (1.0 / 3.0);
+                const double triBulk = std::max(hBulk, cliffShare * meanBulk);
                 f.triBulkWeight[size_t(i)] = area * triBulk;
             } else {
                 f.triPressureForce[size_t(i)] = {};

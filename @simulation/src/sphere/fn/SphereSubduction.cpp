@@ -1,5 +1,5 @@
 // Contact motion, dynamic slab dip/rollback, attached rock and water all use the same swept area.
-// Transit and dip-dependent arc projection stay in that contact's owner (1721 lines).
+// Transit and dip-dependent arc projection stay in that contact's owner (1735 lines).
 #include "sphere/fn/SphereCrust.hpp"
 #include "sphere/fn/SphereSubduction.hpp"
 
@@ -254,8 +254,11 @@ Vec3 slabPullForceAt(const SpherePlanet& planet, std::size_t cell, std::span<con
     constexpr double forcePerMass = SlabStressGuideEfficiency * Gravity;
     for (int k = 0; k < grid.degree[cell]; ++k) {
         if (attached[k] <= 0.0) continue;
+        const int neighbor = grid.neighbors[cell][k];
+        if (lithosphereDepthAt(planet, size_t(neighbor)) <= 0.0
+            || (!openedCells.empty() && openedCells[size_t(neighbor)])) continue;
         const double edgeLen = grid.edges[size_t(grid.cellEdges[cell][k])].length;
-        const Vec3 across = grid.centre[grid.neighbors[cell][k]];
+        const Vec3 across = grid.centre[size_t(neighbor)];
         const Vec3 toward = normalized(across - up * dot(up, across));
         pull = pull + toward * std::min(attached[k] * forcePerMass, MaxNetSlabPullNPerM * edgeLen);
     }
@@ -569,14 +572,16 @@ void subductSphereCrustInto(SpherePlanet& planet, double dtYears, std::vector<Ar
                                                  || slabWater[size_t(i)][k].buried != 0.0))) {
                         deepFlag = 1;
                     }
-                    const bool pullActive = pullMass > 0.0
+                    const int over = grid.neighbors[size_t(i)][k];
+                    const bool disconnected = columns[size_t(i)].lidM <= 0.0 || columns[size_t(over)].lidM <= 0.0
+                        || (!openedCells.empty() && (openedCells[size_t(i)] || openedCells[size_t(over)]));
+                    const bool pullActive = !disconnected && pullMass > 0.0
                         && pullMass > columns[size_t(i)].activePullKgPerM * grid.edges[size_t(grid.cellEdges[size_t(i)][k])].length;
-                    const bool est = hasCompressionInit
+                    const bool est = !disconnected && (hasCompressionInit
                         ? (pullActive && slabBas > 0.0)
-                        : (slabBas > 0.0);
+                        : (slabBas > 0.0));
                     if (est) mask |= uint8_t(1u << k);
                     if (pullActive) {
-                        const int over = grid.neighbors[size_t(i)][k];
                         donor = 1;
                         dirSum = dirSum + (grid.centre[size_t(over)] - grid.centre[size_t(i)]);
                         hits.push_back(over);
@@ -630,11 +635,14 @@ void subductSphereCrustInto(SpherePlanet& planet, double dtYears, std::vector<Ar
                     const double farM = contact.path.pending.front().farM;
                     const auto& e = grid.edges[size_t(contact.edge)];
                     const int donor = contact.donor;
+                    const int over = e.left == donor ? e.right : e.left;
+                    if (columns[size_t(donor)].lidM <= 0.0 || columns[size_t(over)].lidM <= 0.0
+                        || (!openedCells.empty() && (openedCells[size_t(donor)] || openedCells[size_t(over)])))
+                        continue;
                     const bool pulling = contact.path.signedAttachedKg > 0.0
                         && contact.path.signedAttachedKg > columns[size_t(donor)].activePullKgPerM * e.length;
                     const double strength = pulling ? PullingStrengthBaseM : farM;
                     if (!(strength > 0.0)) continue;
-                    const int over = e.left == donor ? e.right : e.left;
                     hits.push_back({donor, over, strength});
                 }
             }
@@ -1131,7 +1139,10 @@ void subductSphereCrustInto(SpherePlanet& planet, double dtYears, std::vector<Ar
                             if (hasSlabPull) {
                                 double& mass = slabPullMass[size_t(i)][k];
                                 if (mass != 0.0) {
-                                    mass = column.lidM > 0.0 ? std::max(0.0, mass * (1.0 - drained)) : 0.0;
+                                    const int other = grid.neighbors[size_t(i)][k];
+                                    const bool connected = column.lidM > 0.0 && columns[size_t(other)].lidM > 0.0
+                                        && (openedCells.empty() || (!openedCells[size_t(i)] && !openedCells[size_t(other)]));
+                                    mass = connected ? std::max(0.0, mass * (1.0 - drained)) : 0.0;
                                 }
                             }
                             double released = 0.0;
@@ -1177,7 +1188,10 @@ void subductSphereCrustInto(SpherePlanet& planet, double dtYears, std::vector<Ar
                         out.sinkingFelsic += material.felsicSediment;
                         if (hasSlabPull) {
                             double& mass = slabPullMass[size_t(i)][k];
-                            mass = column.lidM > 0.0 ? std::max(0.0, mass * (1.0 - drained) + deliveredExcessKg) : 0.0;
+                            const int other = grid.neighbors[size_t(i)][k];
+                            const bool connected = column.lidM > 0.0 && columns[size_t(other)].lidM > 0.0
+                                && (openedCells.empty() || (!openedCells[size_t(i)] && !openedCells[size_t(other)]));
+                            mass = connected ? std::max(0.0, mass * (1.0 - drained) + deliveredExcessKg) : 0.0;
                         } else if (deliveredExcessKg != 0.0 && column.lidM > 0.0) {
                             out.pullInits.push_back({i, k, deliveredExcessKg});
                         }

@@ -1,4 +1,4 @@
-// Cohesive W2 thin-sheet plate mechanics, Reuss localization, damage kinetics and authoritative L5 GMG suite (777 lines).
+// Cohesive W2 thin-sheet plate mechanics, Reuss localization, damage kinetics and authoritative L5 GMG suite (980 lines).
 #include "astronomy/constant/Sky.hpp"
 #include "chronology/constant/Timeline.hpp"
 #include "core/fn/Exact.hpp"
@@ -16,9 +16,14 @@
 #include "sphere/fn/SphereCrust.hpp"
 #include "sphere/fn/SphereCrustWater.hpp"
 #include "sphere/fn/SphereLid.hpp"
+#include "sphere/fn/SphereMarine.hpp"
+#include "sphere/fn/SphereMeltSupply.hpp"
 #include "sphere/fn/SpherePlanet.hpp"
+#include "sphere/fn/SphereProfile.hpp"
 #include "sphere/fn/SphereRheology.hpp"
 #include "sphere/fn/SphereSlabPath.hpp"
+#include "sphere/fn/SphereSubduction.hpp"
+#include "sphere/fn/SphereSurface.hpp"
 #include "sphere/fn/SphereTectonics.hpp"
 
 #include <algorithm>
@@ -764,6 +769,203 @@ void checkExactStressCoupledCompositeCreep() {
     require(prevP > 0.0, "3-mechanism yield test reaches brittle plastic regime at high strain rate");
 }
 
+void checkIssue53TractionDetachedSlabMeltAndCflBounds() {
+    // 1. Basal traction coupling probe: an intact 16 km young oceanic lithosphere over 5 cm/yr
+    //    convective mantle flow achieves realistic plate coupling (>> 0.1%, >= 1 cm/yr) and
+    //    initiates yielding/plate motion across both modern (Tp = 1600 K) and hot Archean (Tp = 1790 K) states.
+    auto runTractionProbe = [](double potentialK, double surfaceK, double mantleRmsMPerYr) {
+        SpherePlanet p = evolveSpherePlanet(42, 0.0, 3);
+        const IcoGrid& g = *p.grid;
+        p.state.magmaOceanClosed = true;
+        p.state.mantlePotentialKelvin = potentialK;
+        p.surfaceKelvin = surfaceK;
+        p.state.surfaceThermalResponse = 0.0;
+        p.surfaceWater = 0.8 * p.ledger.waterInventory;
+        p.seaLevel = 0.0;
+        std::fill(p.solidLid.begin(), p.solidLid.end(), 16'000.0f);
+        std::fill(p.magmaShare.begin(), p.magmaShare.end(), 0.0f);
+        std::fill(p.felsic.begin(), p.felsic.end(), 0.0);
+        for (int i = 0; i < g.cells; ++i) p.basalt[size_t(i)] = 7'000.0 * g.area[size_t(i)];
+        std::fill(p.elevation.begin(), p.elevation.end(), -3000.0f);
+        p.oceanWet.assign(size_t(g.cells), 1);
+        p.marineCellM3.assign(size_t(g.cells), 3000.0 * g.area[0]);
+        p.tectonics.damage.assign(size_t(g.cells), 0.0f);
+        // Pure degree-2 poloidal diverging/converging convective mantle flow at target RMS speed.
+        const SpectralBasis& b = p.mantle.spectralBasis();
+        double velSqArea = 0.0, areaSum = 0.0;
+        for (int j = 0; j < b.nLat; ++j) {
+            const double w = b.weight[size_t(j)];
+            const double cLat = b.cosLat[size_t(j)];
+            for (int i = 0; i < b.nLon; ++i) {
+                const size_t idx = size_t(j * b.nLon + i);
+                const double lon = std::atan2(b.sinLon[size_t(i)], b.cosLon[size_t(i)]);
+                const double ve = std::sin(2.0 * lon) * cLat;
+                p.mantle.temp[idx] = 0.0;
+                p.mantle.velEast[idx] = ve;
+                p.mantle.velNorth[idx] = 0.0;
+                velSqArea += w * ve * ve;
+                areaSum += w;
+            }
+        }
+        const double scale = mantleRmsMPerYr / std::sqrt(velSqArea / areaSum);
+        for (double& ve : p.mantle.velEast) ve *= scale;
+        solveSphereRheology(p, 0.5e6, {}, nullptr);
+        require(p.tectonics.lastSolveConverged && p.tectonics.lastForceError <= 1.0,
+                "16 km traction coupling probe converges strictly");
+        double u2 = 0.0, area = 0.0, maxDmg = 0.0;
+        for (int i = 0; i < g.cells; ++i) {
+            u2 += g.area[size_t(i)] * dot(p.velocity[size_t(i)], p.velocity[size_t(i)]);
+            area += g.area[size_t(i)];
+            maxDmg = std::max(maxDmg, double(p.tectonics.damage[size_t(i)]));
+        }
+        return std::pair{100.0 * std::sqrt(u2 / area), maxDmg};
+    };
+    const auto [modernCmYr, modernDmg] = runTractionProbe(ReferenceMantleKelvin, 288.0, 0.05);
+    const auto [archean5CmYr, archean5Dmg] = runTractionProbe(1790.0, 408.0, 0.05);
+    const auto [archean9CmYr, archean9Dmg] = runTractionProbe(1790.0, 408.0, 0.09);
+    (void)archean5Dmg;
+    require(modernCmYr >= 1.0 && modernCmYr <= 5.5 && modernDmg > 0.0
+            && archean5CmYr >= 0.5 && archean5CmYr <= 5.5
+            && archean9CmYr >= 2.0 && archean9CmYr <= 9.5 && archean9Dmg > 0.0,
+            "16 km young oceanic lithosphere over 5-9 cm/yr mantle flow achieves strong coupling and initiates yielding");
+
+    // 2. Detached-slab zero-force probe: opening either host cell (donor or overriding) of an
+    //    existing shallow underthrust (positive or negative buoyancy) or deep slabPullMass contact
+    //    must immediately yield exact 0 slab pull, 0 trench suction, and 0 spurious drift in solveSphereRheology.
+    auto checkDetachedZeroDrift = [](double signedShallowKg, double deepKg, bool openOverriding, bool refreezeOpened) {
+        SpherePlanet p = evolveSpherePlanet(42, 0.0, 2);
+        const IcoGrid& g = *p.grid;
+        p.state.magmaOceanClosed = true;
+        p.state.mantlePotentialKelvin = ReferenceMantleKelvin;
+        p.surfaceKelvin = refreezeOpened ? 500.0 : 2000.0;
+        p.state.surfaceThermalResponse = 0.0;
+        std::fill(p.mantle.temp.begin(), p.mantle.temp.end(), 0.0);
+        std::fill(p.mantle.velEast.begin(), p.mantle.velEast.end(), 0.0);
+        std::fill(p.mantle.velNorth.begin(), p.mantle.velNorth.end(), 0.0);
+        std::fill(p.magmaShare.begin(), p.magmaShare.end(), 0.0f);
+        std::fill(p.felsic.begin(), p.felsic.end(), 0.0);
+        std::fill(p.basalt.begin(), p.basalt.end(), 0.0);
+        std::fill(p.solidLid.begin(), p.solidLid.end(), 50'000.0f);
+        std::fill(p.velocity.begin(), p.velocity.end(), Vec3{});
+        const int donor = 0;
+        const int edgeIdx = g.cellEdges[size_t(donor)][0];
+        const int over = g.neighbors[size_t(donor)][0];
+        // Open either overriding neighbor or donor before solveSphereRheology.
+        p.solidLid[size_t(openOverriding ? over : donor)] = 0.0f;
+        SpherePlanet baseline = p; // identical open/refreezing geometry with zero slab contacts
+        if (signedShallowKg != 0.0) {
+            SlabPathContact c{donor, edgeIdx, {}};
+            c.path.pending.push_back({0.0, 50'000.0, {}});
+            c.path.signedAttachedKg = signedShallowKg;
+            p.tectonics.underthrust.push_back(c);
+        }
+        if (deepKg != 0.0) {
+            p.tectonics.slabPullMass.assign(size_t(g.cells), {});
+            p.tectonics.slabPullMass[size_t(donor)][0] = deepKg;
+        }
+        const double stepDt = refreezeOpened ? 1.0e5 : 0.0;
+        const LidFlow flow = solveSphereRheology(p, stepDt, {}, nullptr);
+        solveSphereRheology(baseline, stepDt, {}, nullptr);
+        double maxSpeed = 0.0, maxDiff = 0.0;
+        for (int i = 0; i < g.cells; ++i) {
+            maxSpeed = std::max(maxSpeed, length(p.velocity[size_t(i)]));
+            maxDiff = std::max(maxDiff, length(p.velocity[size_t(i)] - baseline.velocity[size_t(i)]));
+        }
+        require((refreezeOpened || maxSpeed == 0.0) && maxDiff == 0.0
+                && length(slabPullForceAt(p, size_t(donor), flow.openedCells)) == 0.0
+                && length(slabPullForceAt(p, size_t(over), flow.openedCells)) == 0.0,
+                "detached slab contact with open or refrozen donor/overriding host produces exact zero force and zero drift");
+    };
+    checkDetachedZeroDrift(+2.0e17, 0.0, true, false);   // positive shallow pull, open overriding
+    checkDetachedZeroDrift(-2.0e17, 0.0, true, false);   // negative shallow buoyancy, open overriding
+    checkDetachedZeroDrift(0.0, +2.0e17, true, false);   // deep pull + suction, open overriding
+    checkDetachedZeroDrift(+2.0e17, +2.0e17, true, true);  // both, overriding refreezes during step
+    checkDetachedZeroDrift(+2.0e17, +2.0e17, false, true); // both, donor refreezes during step
+
+    // 3. Bounded passive ridge melt probe: extreme transient divergence * dt = 53.4 over a cell
+    //    with 1.125 km basalt overburden and near-zero residual lid respects mohoDepthM and produces
+    //    bounded realistic basaltic melt (<< 50 km, never ~1,600 km).
+    {
+        SpherePlanet m = evolveSpherePlanet(42, 0.0, AuthoritativeGlobeLevel);
+        const IcoGrid& g = *m.grid;
+        const double area = g.area[0];
+        m.state.magmaOceanClosed = true;
+        m.state.mantlePotentialKelvin = 1790.0;
+        m.surfaceKelvin = 410.0;
+        m.state.surfaceThermalResponse = 0.0;
+        m.solidLid[0] = 5.0f; // near-zero residual lid under 1.125 km basalt overburden
+        m.basalt[0] = 1'125.0 * area;
+        m.felsic[0] = 0.0;
+        m.tectonics.damage.assign(size_t(g.cells), 1.0f);
+        std::fill(m.mantle.temp.begin(), m.mantle.temp.end(), 0.0);
+        std::fill(m.mantle.divergence.begin(), m.mantle.divergence.end(), 0.0);
+        constexpr double dtYears = 0.5e6;
+        m.divergence[0] = float(53.4 / dtYears);
+        const double expectedMohoM = (sphereSurfaceOverburden(m, 0) / Gravity + 1'125.0 * BasaltDensity) / MantleDensity;
+        const MeltSupply extreme = mantleMeltSupply(m, 0, {}, dtYears);
+        const double meltThicknessKm = (extreme.ridgeOpenVolume / area) * 1.0e-3;
+        require(extreme.ridgeOpenRoofM >= expectedMohoM - 1.0e-6
+                && meltThicknessKm > 5.0 && meltThicknessKm < 50.0,
+                "extreme transient passive divergence respects Moho overburden and stays bounded << 50 km");
+    }
+
+    // 4. Bounded CFL transport substep probe: extreme synthetic flux (dt * fastest / 0.7 > 10,000)
+    //    caps inner transport substeps strictly (<= 64) and conserves rock, lid, water, and magma to < 1e-12.
+    {
+        SpherePlanet tr = evolveSpherePlanet(42, 0.0, 2);
+        const IcoGrid& g = *tr.grid;
+        tr.alteredCrust.assign(size_t(g.cells), {});
+        tr.magmaticCrust.assign(size_t(g.cells), {});
+        double initBasalt = 0.0, initFelsic = 0.0, initLid = 0.0, initWater = 0.0, initEnthalpy = 0.0;
+        for (int i = 0; i < g.cells; ++i) {
+            const double a = g.area[size_t(i)];
+            tr.solidLid[size_t(i)] = (i % 2 == 0) ? 40'000.0f : 15'000.0f;
+            tr.basalt[size_t(i)] = ((i % 3 == 0) ? 12'000.0 : 5'000.0) * a;
+            tr.felsic[size_t(i)] = ((i % 4 == 0) ? 20'000.0 : 0.0) * a;
+            tr.alteredCrust[size_t(i)].shallowWater = 15.0 * a;
+            tr.alteredCrust[size_t(i)].buriedWater = 8.0 * a;
+            tr.magmaticCrust[size_t(i)].intrusion = {500.0 * a, 1.0e12 * a, 2.0 * a};
+            initBasalt += tr.basalt[size_t(i)];
+            initFelsic += tr.felsic[size_t(i)];
+            initLid += double(tr.solidLid[size_t(i)]) * a;
+            initWater += tr.alteredCrust[size_t(i)].shallowWater + tr.alteredCrust[size_t(i)].buriedWater
+                       + tr.magmaticCrust[size_t(i)].intrusion.water;
+            initEnthalpy += tr.magmaticCrust[size_t(i)].intrusion.enthalpy;
+        }
+        // Extreme 500 km/yr synthetic rotation flux -> dt * fastest / 0.7 > 10,000.
+        std::vector<double> extremeFlux(g.edges.size(), 0.0);
+        const Vec3 rot{0.0, 0.0, 500'000.0 / PlanetRadius};
+        for (size_t e = 0; e < g.edges.size(); ++e) {
+            const auto& edge = g.edges[e];
+            const Vec3 mid = normalized(g.centre[size_t(edge.left)] + g.centre[size_t(edge.right)]);
+            extremeFlux[e] = dot(cross(rot, mid) * PlanetRadius, edge.normal) * edge.length;
+        }
+        SphereProfile prof{};
+        setActiveSphereProfile(&prof);
+        moveSphereCrust(tr, extremeFlux, 1.0e5, nullptr);
+        setActiveSphereProfile(nullptr);
+        double finBasalt = 0.0, finFelsic = 0.0, finLid = 0.0, finWater = 0.0, finEnthalpy = 0.0;
+        for (int i = 0; i < g.cells; ++i) {
+            const double a = g.area[size_t(i)];
+            require(tr.basalt[size_t(i)] >= 0.0 && tr.felsic[size_t(i)] >= 0.0 && tr.solidLid[size_t(i)] >= 0.0f,
+                    "bounded CFL transport preserves non-negativity");
+            finBasalt += tr.basalt[size_t(i)];
+            finFelsic += tr.felsic[size_t(i)];
+            finLid += double(tr.solidLid[size_t(i)]) * a;
+            finWater += tr.alteredCrust[size_t(i)].shallowWater + tr.alteredCrust[size_t(i)].buriedWater
+                      + tr.magmaticCrust[size_t(i)].intrusion.water;
+            finEnthalpy += tr.magmaticCrust[size_t(i)].intrusion.enthalpy;
+        }
+        require(prof.crustSubsteps.load() > 0 && prof.crustSubsteps.load() <= 64
+                && std::abs(finBasalt - initBasalt) / initBasalt < 1.0e-12
+                && std::abs(finFelsic - initFelsic) / initFelsic < 1.0e-12
+                && std::abs(finLid - initLid) / initLid < 1.0e-6 // float32 solidLid storage
+                && std::abs(finWater - initWater) / initWater < 1.0e-12
+                && std::abs(finEnthalpy - initEnthalpy) / initEnthalpy < 1.0e-12,
+                "bounded CFL transport caps inner substeps <= 64 and conserves all rock, water, and enthalpy to < 1e-12");
+    }
+}
+
 } // namespace
 
 void testPlateMechanics() {
@@ -774,4 +976,5 @@ void testPlateMechanics() {
     checkColdPlanetMultigridBasalDragPreservation();
     checkP1BulkRegularizationAndAccordionSuppression();
     checkRigidOceanicInteriorsAndMagmaAssistedRifting();
+    checkIssue53TractionDetachedSlabMeltAndCflBounds();
 }
