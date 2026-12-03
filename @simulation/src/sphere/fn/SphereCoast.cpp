@@ -59,7 +59,8 @@ const std::vector<FetchSegment>& cachedFetchSegments(const IcoGrid& grid) {
     const size_t lvl = size_t(std::clamp(grid.level, 0, 7));
     std::call_once(flags[lvl], [&] {
         const double halfCircle = std::numbers::pi * PlanetRadius;
-        const double step = 0.5 * grid.meanSpacing;
+        // Fixed physical ray step <= 40 km so narrow islands/straits are resolved consistently on L4-L6.
+        const double step = std::min(0.5 * grid.meanSpacing, 40'000.0);
         auto& segments = table[lvl];
         segments.reserve(size_t(halfCircle / step) + 1);
         for (double distance = 0.0; distance < halfCircle;) {
@@ -100,12 +101,15 @@ double traceSwellFetch(const IcoGrid& grid, const std::vector<MarineSurface>& se
     const Vec3 start = grid.centre[offshoreCell];
     const double head = sea[offshoreCell].head;
     const double reach = 12.0 * windScaleSquared * FullSea * FullSea / FetchGrowth;
+    constexpr double MinSwellOffsetM = 100'000.0;
+    double traveled = 0.0;
     double fetch = 0.0;
     int32_t hint = offshoreCell;
     for (const auto& segment : segments) {
+        traveled += segment.length;
         hint = locateCell(grid, start * segment.cosine - onshoreNormal * segment.sine, hint);
         if (sea[hint].head != head || sea[hint].open <= 0.0) break;
-        if (hint != offshoreCell) {
+        if (traveled >= MinSwellOffsetM && hint != offshoreCell) {
             fetch += sea[hint].open * segment.length;
             if (fetch >= reach) break;
         }

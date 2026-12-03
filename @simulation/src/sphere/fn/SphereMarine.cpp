@@ -296,12 +296,6 @@ void publishSphereMarineGeometry(SpherePlanet& planet, bool calculateTides) {
                     for (int r = 0; r < 3; ++r) moments.m3[p][q][r] += weight * axes[r];
                 }
             }
-        } else if (planet.marinePoolLevel[cell] == DryWaterLevel && planet.elevation[cell] <= planet.seaLevel + 180.0) {
-            for (int k = 0; k < grid.degree[cell]; ++k) {
-                if (!planet.oceanWet[grid.neighbors[cell][k]]) continue;
-                planet.oceanMask[cell] = 1.0f;
-                break;
-            }
         }
     }
     if (moments.wetArea > 0.0) {

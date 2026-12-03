@@ -1,4 +1,5 @@
 // Cohesive Priority-Flood routing, lake settlement, fluvial/glacial/hillslope erosion and sediment sweeps sharing one graph (1159 lines).
+#include "sphere/constant/Mantle.hpp"
 #include "sphere/fn/SphereSurface.hpp"
 #include "sphere/fn/WaterPhase.hpp"
 #include "core/fn/Approx.hpp"
@@ -590,9 +591,14 @@ void erodeSphereSurface(SpherePlanet& planet, double dtYears, std::span<SphereRi
             const float kelvin = temperatureAt(i);
             if (kelvin > 273.15f) continue;
             if (std::max(planet.freshwaterLevel[i], marineLevelAt(planet, i)) > double(planet.elevation[i])) continue;
-            if (!planet.magmaShare.empty() && planet.magmaShare[i] >= 0.35f) continue;
-            if (planet.precipitation[i] > 0.0f)
-                iceFlux[i] = double(runoffOf(planet.precipitation[i], kelvin - 273.15f)) * grid.area[i];
+            if (!planet.magmaShare.empty() && planet.magmaShare[i] >= float(CriticalMeltFraction)) continue;
+            if (planet.precipitation[i] > 0.0f) {
+                // Sub-freezing net snow/ice accumulation: subtract cold-air sublimation (vanishing
+                // exponentially with temperature below 0 C) rather than liquid PET.
+                const double sublimationMYr = 0.05 * approx::exp((double(kelvin) - 273.15) / 15.0);
+                const double netSnowMYr = std::max(0.0, double(planet.precipitation[i]) - sublimationMYr);
+                iceFlux[i] = netSnowMYr * grid.area[i];
+            }
         }
     }
     const double dtMyr = dtYears / Myr;
@@ -648,7 +654,7 @@ void erodeSphereSurface(SpherePlanet& planet, double dtYears, std::span<SphereRi
                 outgoing.felsic = passFrac * incoming.felsic;
                 outgoing.basalt = passFrac * incoming.basalt;
                 const double trapVol = sedimentVolume(incoming.felsic - outgoing.felsic, incoming.basalt - outgoing.basalt);
-                const double lakeCapVol = std::max(lakeVol, 200.0 * grid.area[i]);
+                const double lakeCapVol = lakeVol;
                 if (trapVol > lakeCapVol && trapVol > 0.0) {
                     const double keep = lakeCapVol / trapVol;
                     outgoing.felsic = incoming.felsic - (incoming.felsic - outgoing.felsic) * keep;
@@ -665,7 +671,7 @@ void erodeSphereSurface(SpherePlanet& planet, double dtYears, std::span<SphereRi
                 const double laidF = (incoming.felsic + entrained.felsic) - outgoing.felsic;
                 const double laidB = (incoming.basalt + entrained.basalt) - outgoing.basalt;
                 const double laidVol = sedimentVolume(laidF, laidB);
-                const double maxLayVol = grid.area[i] * std::max(250.0, 1.5 * drop);
+                const double maxLayVol = grid.area[i] * std::max(1.0, 1.5 * drop);
                 if (laidVol > maxLayVol && laidVol > 0.0) {
                     const double keep = maxLayVol / laidVol;
                     outgoing.felsic = (incoming.felsic + entrained.felsic) - laidF * keep;
@@ -942,13 +948,12 @@ void erodeSphereSurface(SpherePlanet& planet, double dtYears, std::span<SphereRi
                 }
                 // Parker et al. (1986) equilibrium turbidity current velocity U = sqrt(g' H S / C_D).
                 const double speedMs = std::sqrt(reducedG * currentDepthM * bestSlope / BottomDragCoeff);
-                // Active canyon incision on continental slopes (>0.25% macro gradient), dividing
-                // by bestReach so incision depth (m/Myr) is mesh-independent across L4-L7, and
-                // distinguishing soft marine mud cover (1.0x) from hard bedrock (0.05x).
-                if (bestSlope > 0.0025 && speedMs > 0.5 && hyperDtMyr > 0.0
-                    && (planet.magmaShare.empty() || planet.magmaShare[cur] < 0.35f)) {
+                // Smooth critical shear stress onset for submarine canyon incision (no binary cliff).
+                const double shearExcess = std::max(0.0, speedMs * speedMs - 0.25) / 3.75;
+                if (shearExcess > 0.0 && hyperDtMyr > 0.0
+                    && (planet.magmaShare.empty() || planet.magmaShare[cur] < float(CriticalMeltFraction))) {
                     const double area = grid.area[cur];
-                    const double stressScale = (speedMs * speedMs) / 4.0; // relative to ~2 m/s canyon current
+                    const double stressScale = shearExcess;
                     constexpr double TurbidityErosionScale = 4400.0;      // m/Myr per unit slope at reference shear
                     const double wantedMud = area * bestDrop * -approx::expm1(-TurbidityErosionScale * stressScale * hyperDtMyr / std::max(bestReach, 1.0));
                     if (wantedMud > 0.0) {
@@ -975,8 +980,9 @@ void erodeSphereSurface(SpherePlanet& planet, double dtYears, std::span<SphereRi
                         planet.ledger.eroded += coverCut.volume + rockCut.volume;
                     }
                 }
-                // Mesh-independent continuous distance-based settling onto turbidite fans.
-                const double settleLengthM = std::clamp(180'000.0 * (speedMs / 1.5) * (speedMs / 1.5), 40'000.0, 2'000'000.0);
+                // Advective Rouse settling length L_s = U * H / v_s (fine silt/mud v_s ~ 0.6 mm/s).
+                constexpr double FineTurbiditeSettlingMs = 6.0e-4;
+                const double settleLengthM = std::clamp(speedMs * currentDepthM / FineTurbiditeSettlingMs, 40'000.0, 2'000'000.0);
                 const double settleShare = -approx::expm1(-std::max(bestReach, 1.0) / settleLengthM);
                 const double depF = carried.felsic * settleShare;
                 const double depB = carried.basalt * settleShare;
@@ -995,14 +1001,17 @@ void erodeSphereSurface(SpherePlanet& planet, double dtYears, std::span<SphereRi
             }
         }
         if (hypo.felsic + hypo.basalt > 0.0) {
-            // Hypopycnal plume: buoyant river water settles at the mouth up to local submarine
-            // accommodation space, prograding excess deltaic sediment seaward onto the adjacent
-            // shelf/slope so single coastal mouths build shelves instead of mud towers.
+            // Hypopycnal plume: buoyant river water settles at the mouth up to true submarine
+            // accommodation space (<= depthM, never building above sea level) and progrades
+            // seaward up to a physical MaxDeltaProgradeM distance independent of cell spacing.
+            constexpr double MaxDeltaProgradeM = 1'200'000.0;
             size_t cur = mouth;
-            for (int step = 0; step < 8 && (hypo.felsic + hypo.basalt) > 0.0; ++step) {
+            double progradeM = 0.0;
+            for (int guard = 0; guard < 32 && (hypo.felsic + hypo.basalt) > 0.0; ++guard) {
                 const double depthM = std::max(0.0, marineLevelAt(planet, cur) - double(planet.elevation[cur]));
                 const double bulkVol = sedimentVolume(hypo.felsic, hypo.basalt);
                 int32_t nextSea = -1;
+                double nextDist = grid.meanSpacing;
                 double deepestElev = double(planet.elevation[cur]);
                 const uint8_t deg = grid.degree[cur];
                 for (uint8_t k = 0; k < deg; ++k) {
@@ -1012,11 +1021,11 @@ void erodeSphereSurface(SpherePlanet& planet, double dtYears, std::span<SphereRi
                     if (nbElev < deepestElev || (nbElev == deepestElev && (nextSea < 0 || nb < nextSea))) {
                         deepestElev = nbElev;
                         nextSea = nb;
+                        nextDist = grid.edges[size_t(grid.cellEdges[cur][k])].distance;
                     }
                 }
-                const double roomVol = (nextSea >= 0 && step < 7)
-                    ? grid.area[cur] * std::max(150.0, 1.2 * depthM)
-                    : bulkVol;
+                const bool canPrograde = nextSea >= 0 && (progradeM + nextDist) <= MaxDeltaProgradeM && guard < 31;
+                const double roomVol = canPrograde ? (grid.area[cur] * depthM) : bulkVol;
                 const double share = bulkVol > 0.0 ? std::min(1.0, roomVol / bulkVol) : 1.0;
                 const double depF = hypo.felsic * share;
                 const double depB = hypo.basalt * share;
@@ -1030,7 +1039,8 @@ void erodeSphereSurface(SpherePlanet& planet, double dtYears, std::span<SphereRi
                 planet.ledger.deposited += sedimentVolume(depF, depB);
                 hypo.felsic -= depF;
                 hypo.basalt -= depB;
-                if (nextSea < 0) break;
+                if (!canPrograde) break;
+                progradeM += nextDist;
                 cur = size_t(nextSea);
             }
         }
@@ -1038,12 +1048,9 @@ void erodeSphereSurface(SpherePlanet& planet, double dtYears, std::span<SphereRi
     } // end if (!flow.order.empty())
     // Mass-conserving nonlinear hillslope creep & bedrock landsliding diffusion
     // (Culling 1960; Roering et al. 1999; Montgomery & Brandon 2002; Avouac & Burov 1996,
-    // credits/planet.md). Flat plains/cratons below the macro-relief threshold remain
-    // undisturbed while steep mountain flanks and 1-cell Nyquist spires shed talus downslope
-    // with exact solid-rock and bound-water conservation and analytical exponential stability.
+    // credits/planet.md). Purely dimensionless slope onset (no mesh-dependent meter floor).
     {
         constexpr double HillslopeOnsetSlope = 0.003;
-        constexpr double HillslopeMinDropM = 300.0;
         constexpr double HillslopeCriticalSlope = 0.055;
         constexpr double HillslopeDiffusivityM2Yr = 2'500.0;
         auto& hillDep = ws.hillDep;
@@ -1053,7 +1060,7 @@ void erodeSphereSurface(SpherePlanet& planet, double dtYears, std::span<SphereRi
         const bool hasAltered = !planet.alteredCrust.empty();
         const bool hasFreshwater = planet.freshwaterLevel.size() == n;
         for (size_t i = 0; i < n; ++i) {
-            if (hasMagma && planet.magmaShare[i] >= 0.35f) continue;
+            if (hasMagma && planet.magmaShare[i] >= float(CriticalMeltFraction)) continue;
             const double elevI = double(planet.elevation[i]);
             const double freshI = hasFreshwater ? planet.freshwaterLevel[i] : DryWaterLevel;
             if (std::max(freshI, marineLevelAt(planet, i)) > elevI) continue;
@@ -1073,7 +1080,7 @@ void erodeSphereSurface(SpherePlanet& planet, double dtYears, std::span<SphereRi
                 const double freshNb = hasFreshwater ? planet.freshwaterLevel[nb] : DryWaterLevel;
                 const double baseNb = std::max({double(planet.elevation[nb]), freshNb, marineLevelAt(planet, nb)});
                 const double drop = elevI - baseNb;
-                if (drop <= HillslopeMinDropM) continue;
+                if (drop <= 0.0) continue;
                 const int32_t eIdx = hasCellEdges ? grid.cellEdges[i][k] : -1;
                 const double reach = (eIdx >= 0 && grid.edges[size_t(eIdx)].distance > 0.0)
                     ? grid.edges[size_t(eIdx)].distance : grid.meanSpacing;
