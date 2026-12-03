@@ -23,7 +23,6 @@ constexpr int MgSetupParallelEdges = 4096;
 // Every P1 element stiffness K_T >= 0 couples 3 vertices, so Cauchy-Schwarz guarantees
 // lambda_max(D^-1 A) <= 3.0 unconditionally on the fine grid and every Galerkin coarse grid.
 // With omega1, omega2 in symmetric order pre/post, M_V^-1 is strictly SPD.
-constexpr float ChebLambda1 = float(1.70 + 1.35 * 0.70710678118654752440);
 constexpr float ChebLambda2 = float(1.70 - 1.35 * 0.70710678118654752440);
 constexpr float ChebOmega1 = LidChebOmega1;
 constexpr float ChebOmega2 = 1.0f / ChebLambda2;

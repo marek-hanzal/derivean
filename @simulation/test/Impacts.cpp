@@ -2,6 +2,8 @@
 #include "sphere/fn/Impacts.hpp"
 #include "sphere/fn/ImpactTransport.hpp"
 #include "sphere/fn/MantleWater.hpp"
+#include "sphere/fn/PlanetClouds.hpp"
+#include "sphere/fn/PlanetHeat.hpp"
 #include "sphere/fn/SpectralAir.hpp"
 #include "sphere/fn/SphereCrustWater.hpp"
 #include "sphere/fn/SpherePlanet.hpp"
@@ -80,8 +82,11 @@ void testImpacts() {
             "deep-time planetary impact flux peaks in Hadean/LHB and settles to ~1.0x at 4.6 Gyr");
 
     // 3. Conservative finite-volume crustal excavation on IcoGrid preserves exact felsic & basalt ledgers.
-    SpherePlanet planet = evolveSpherePlanet(42, 4.6e9, 4);
-    require(!planet.craters.empty(), "evolved 4.6 Gyr planet preserves deep-time impact craters");
+    // Verify 4.6 Gyr deep-time crater retention on L2 and use a fast 200 Myr L4 evolved globe for spatial L4 checks.
+    const SpherePlanet ancient = evolveSpherePlanet(42, 4.6e9, 2);
+    require(!ancient.craters.empty(), "evolved 4.6 Gyr planet preserves deep-time impact craters");
+    SpherePlanet planet = evolveSpherePlanet(42, 200.0e6, 4);
+    require(!planet.craters.empty(), "evolved L4 planet preserves deep-time impact craters");
     SpherePlanet impactColumn = planet;
     impactColumn.surfaceWater = 1.0;
     impactColumn.elevation[0] = -1000.0f;
@@ -423,10 +428,18 @@ void testImpacts() {
             "impact ejecta dust puff advects downwind with local ECEF wind vector");
 
     // Global T16 SpectralAir ejecta dust injection cools sunlit impact column via Beer-Lambert attenuation.
+    // Normalize the dry surface fixture to a 1-bar temperate atmosphere so radiative relaxation
+    // timescale tau = c_p P / (4 g eps sigma T^3) reflects modern Earth rather than a multi-bar CO2 world.
     SpherePlanet drySurface = planet;
     drySurface.surfaceWater = 0.0;
+    drySurface.surfaceKelvin = 288.0;
+    drySurface.state.surfacePressurePa = 101325.0;
+    drySurface.state.co2Bar = 0.0004;
+    drySurface.state.bondAlbedo = 0.30;
     std::fill(drySurface.oceanWet.begin(), drySurface.oceanWet.end(), uint8_t{0});
     std::fill(drySurface.oceanMask.begin(), drySurface.oceanMask.end(), 0.0f);
+    std::fill(drySurface.magmaShare.begin(), drySurface.magmaShare.end(), 0.0f);
+    std::fill(drySurface.temperature.begin(), drySurface.temperature.end(), 288.0f);
     SpectralAir cleanAir = makeSpectralAir(drySurface, 16);
     SpectralAir dustyAir = cleanAir;
     dustStrike.ejectaDustKg = 5.0e14; // Chicxulub-scale aerosol cloud
@@ -548,6 +561,287 @@ void testImpacts() {
             const double jPerKg = mc0.lava.enthalpy / (mc0.lava.volume * 2950.0);
             require(jPerKg > 1.2e6, "impact basalt melt sheet carries surface-referenced solidus+superheat enthalpy");
         }
+    }
+
+    // 10. #53 P0: Giant impact ejecta collar bounds (R >= 1,440 km) strictly preserve lo <= hi
+    //     and spread ejecta smoothly over a wide Housen collar instead of a narrow high-pileup ring.
+    {
+        const CraterScaling giantImpact = computeImpactScaling(340'000.0, 26.0, 60.0, ImpactorKind::Stony,
+                                                               {.airDensityKgM3 = 0.0});
+        const double giantR = 0.5 * giantImpact.finalDiameterM;
+        const double giantASemi = giantR * std::sqrt(giantImpact.ellipticity);
+        require(giantR >= 1'400'000.0 && giantImpact.ejectaRadiusM >= giantASemi * 3.0
+                    && giantImpact.ejectaRadiusM <= std::numbers::pi * PlanetRadius,
+                "giant basin-forming impact (R >= 1,400 km) keeps ejectaRadiusM >= 3*aSemi without inverted clamp UB");
+
+        // Even an extreme planetary-scale synthetic input must stay strictly finite and <= pi * R_p.
+        const CraterScaling extremeImpact = computeImpactScaling(4'000'000.0, 30.0, 10.0, ImpactorKind::Iron,
+                                                                 {.airDensityKgM3 = 0.0});
+        require(std::isfinite(extremeImpact.ejectaRadiusM)
+                    && extremeImpact.ejectaRadiusM > 0.0
+                    && extremeImpact.ejectaRadiusM <= std::numbers::pi * PlanetRadius,
+                "planetary-scale impact ejecta reach stays strictly clamped to <= pi * PlanetRadius");
+
+        SpherePlanet giantWorld = unexcavatedPlanet;
+        giantWorld.craters.clear();
+        for (size_t i = 0; i < giantWorld.felsic.size(); ++i) {
+            giantWorld.felsic[i] = 20'000.0 * giantWorld.grid->area[i];
+            giantWorld.sediment[i] = 0.0;
+            giantWorld.basaltSediment[i] = 0.0;
+        }
+        ImpactCrater huge{};
+        huge.id = 0x61A47B53ULL;
+        huge.unitDir = giantWorld.grid->centre[0];
+        huge.formedAtYears = giantWorld.time;
+        huge.radiusM = 1'440'000.0;
+        huge.depthM = 4'400.0;
+        huge.rimHeightM = 2'600.0;
+        huge.ejectaRadiusM = std::min(std::numbers::pi * PlanetRadius, huge.radiusM * 3.1);
+        huge.cosReach = std::cos(std::min(std::numbers::pi, huge.ejectaRadiusM / PlanetRadius));
+        huge.freshness = 1.0;
+        giantWorld.craters.push_back(huge);
+        const auto [fgBefore, bgBefore] = sumReservoirs(giantWorld);
+        require(applyCratersToPlanet(giantWorld) && giantWorld.craters[0].excavatedOnGrid,
+                "1,440 km radius giant basin excavates cleanly onto grid");
+        int collarCells = 0;
+        double maxDepositM = 0.0;
+        for (size_t i = 0; i < giantWorld.sediment.size(); ++i) {
+            const double depM = (giantWorld.sediment[i] + giantWorld.basaltSediment[i]) / giantWorld.grid->area[i];
+            if (depM > 1.0) {
+                ++collarCells;
+                maxDepositM = std::max(maxDepositM, depM);
+            }
+        }
+        const auto [fgAfter, bgAfter] = sumReservoirs(giantWorld);
+        require(collarCells > 100 && maxDepositM < 12'000.0
+                    && std::abs(fgAfter - fgBefore) / std::max(1.0, fgBefore) < 1e-12
+                    && std::abs(bgAfter - bgBefore) / std::max(1.0, bgBefore) < 1e-12,
+                "1,440 km giant basin spreads ejecta smoothly over wide collar without narrow-ring pileup");
+    }
+
+    // 11. #59 Item 1: Zero double-excavation on L5-excavated craters, exact zero-net-volume
+    //     sub-L5 crater projection (zero off-ledger water), and exact terrace slope derivative.
+    {
+        // 11a. L5-excavated giant crater adds ZERO macro cavity depression and has zero net volume.
+        ImpactCrater resolved = synthetic;
+        resolved.excavatedOnGrid = true;
+        resolved.unitDir = {0.0, 0.0, 1.0};
+        resolved.centralPeakM = 350.0;
+        resolved.peakRingM = 620.0;
+        const ImpactRelief resCenter = evaluateImpactRelief({resolved}, dirAtDist(0.0), 0.0);
+        const ImpactRelief resCollar = evaluateImpactRelief({resolved}, dirAtDist(resolved.radiusM * 1.4), 0.0);
+        require(resCenter.offset >= 0.0 && resCollar.offset == 0.0,
+                "already-excavated L5 crater never double-excavates cavity or double-deposits collar");
+
+        ImpactCrater resolvedFlat = resolved;
+        resolvedFlat.centralPeakM = 0.0;
+        resolvedFlat.peakRingM = 0.0;
+        const ImpactRelief flatCenter = evaluateImpactRelief({resolvedFlat}, dirAtDist(0.0), 0.0);
+        require(std::abs(flatCenter.offset) < 1e-12,
+                "already-excavated basin without central peak has exact zero floor depression");
+
+        // Verify zero net 2D area integral for both excavated and non-excavated craters.
+        auto radialNetVolume = [&](const ImpactCrater& cr) {
+            constexpr int N = 4000;
+            const double rMax = cr.ejectaRadiusM;
+            const double dr = rMax / double(N);
+            double integral = 0.0;
+            for (int k = 0; k < N; ++k) {
+                const double r = (double(k) + 0.5) * dr;
+                const double h = evaluateImpactRelief({cr}, dirAtDist(r), 0.0).offset;
+                integral += h * 2.0 * std::numbers::pi * r * dr;
+            }
+            return integral;
+        };
+        const double simpleNetVol = radialNetVolume(simple);
+        const double simpleCavVol = 0.5 * std::numbers::pi * simple.radiusM * simple.radiusM * simple.depthM;
+        const double complexNetVol = radialNetVolume(complex);
+        const double complexCavVol = 0.66 * std::numbers::pi * complex.radiusM * complex.radiusM * complex.depthM;
+        const double resolvedNetVol = radialNetVolume(resolved);
+        const double resolvedScale = std::numbers::pi * resolved.radiusM * resolved.radiusM * resolved.depthM;
+        require(std::abs(simpleNetVol) < 1e-3 * simpleCavVol
+                    && std::abs(complexNetVol) < 1e-3 * complexCavVol
+                    && std::abs(resolvedNetVol) < 1e-3 * resolvedScale,
+                "simple, complex, and L5-excavated crater profiles all conserve zero net displaced volume");
+
+        // 11b. Submarine 1.2 km crater at fixed sea level creates zero off-ledger water volume
+        //      (both deep submarine and shallow shelf where an unclamped rim would breach sea level).
+        SpherePlanet seaWorld = unexcavatedPlanet;
+        seaWorld.craters.clear();
+        seaWorld.landform.reset();
+        seaWorld.volcanicDeposits.reset();
+        seaWorld.seaLevel = 0.0;
+        seaWorld.surfaceWater = 1.0e18;
+        std::fill(seaWorld.magmaShare.begin(), seaWorld.magmaShare.end(), 0.0f);
+        std::fill(seaWorld.oceanWet.begin(), seaWorld.oceanWet.end(), uint8_t{1});
+        std::fill(seaWorld.oceanMask.begin(), seaWorld.oceanMask.end(), 1.0f);
+        std::fill(seaWorld.marinePoolLevel.begin(), seaWorld.marinePoolLevel.end(), DryWaterLevel);
+        std::fill(seaWorld.freshwaterLevel.begin(), seaWorld.freshwaterLevel.end(), DryWaterLevel);
+        for (double bedDepth : {-500.0, -15.0}) {
+            std::fill(seaWorld.elevation.begin(), seaWorld.elevation.end(), float(bedDepth));
+            ImpactCrater subCrater = simple;
+            subCrater.unitDir = {0.0, 0.0, 1.0};
+            subCrater.radiusM = 1200.0;
+            subCrater.depthM = 250.0;
+            subCrater.rimHeightM = 48.0;
+            subCrater.ejectaRadiusM = subCrater.radiusM * 3.1;
+            subCrater.cosReach = std::cos(subCrater.ejectaRadiusM / PlanetRadius);
+            subCrater.excavatedOnGrid = false;
+            seaWorld.craters = {subCrater};
+            constexpr int N = 600;
+            const double dr = subCrater.ejectaRadiusM / double(N);
+            double waterBefore = 0.0, waterAfter = 0.0;
+            for (int k = 0; k < N; ++k) {
+                const double r = (double(k) + 0.5) * dr;
+                const double ringArea = 2.0 * std::numbers::pi * r * dr;
+                const auto col = sampleSphereTerrain(seaWorld, dirAtDist(r));
+                waterBefore += std::max(0.0, seaWorld.seaLevel - bedDepth) * ringArea;
+                waterAfter += std::max(0.0, seaWorld.seaLevel - col.ground) * ringArea;
+            }
+            const double cavRef = 0.5 * std::numbers::pi * subCrater.radiusM * subCrater.radiusM * subCrater.depthM;
+            require(std::abs(waterAfter - waterBefore) < 2e-3 * cavRef,
+                    "submarine 1.2 km crater creates zero off-ledger water volume at fixed sea level");
+        }
+
+        // 11c. Exact analytical vs finite-difference terrace slope derivative across rho in [0.65, 1.0].
+        for (bool isExc : {false, true}) {
+            ImpactCrater terr = complex;
+            terr.excavatedOnGrid = isExc;
+            const double epsM = 1.0;
+            for (double rho : {0.68, 0.72, 0.76, 0.82, 0.88, 0.94, 0.97}) {
+                const double r = rho * terr.radiusM;
+                const ImpactRelief mid = evaluateImpactRelief({terr}, dirAtDist(r), 0.0);
+                const double hPlus = evaluateImpactRelief({terr}, dirAtDist(r + epsM), 0.0).offset;
+                const double hMinus = evaluateImpactRelief({terr}, dirAtDist(r - epsM), 0.0).offset;
+                const double fdSlope = (hPlus - hMinus) / (2.0 * epsM);
+                const Vec3 u = dirAtDist(r);
+                const Vec3 radialTan = normalized(Vec3{std::cos(r / PlanetRadius), 0.0, -std::sin(r / PlanetRadius)});
+                const double anaSlope = dot(mid.grad - u * dot(mid.grad, u), radialTan);
+                const double scale = std::max(1.0e-3, std::abs(fdSlope));
+                require(std::abs(anaSlope - fdSlope) < 2.0e-4 * scale,
+                        "complex crater terrace analytical slope matches finite-difference profile derivative");
+            }
+        }
+    }
+
+    // 12. #59 Item 3: Molten-surface giant impacts deposit heat + EventLedger record (Marchi et al. 2014),
+    //     crater freshness is batch-invariant, and 2-hour init cadence drops zero dust events.
+    {
+        // 12a. Fully molten surface (magmaShare = 1, lid = 0) hit by 300 km impactor (E ~ 8.48e27 J).
+        SpherePlanet molten = unexcavatedPlanet;
+        molten.craters.clear();
+        molten.eventLedger.events.clear();
+        molten.surfaceWater = 0.0;
+        molten.state.mantlePotentialKelvin = 2800.0;
+        molten.surfaceKelvin = 2200.0;
+        std::fill(molten.magmaShare.begin(), molten.magmaShare.end(), 1.0f);
+        std::fill(molten.solidLid.begin(), molten.solidLid.end(), 0.0f);
+        const double hBefore = mantleEnthalpyJm2(molten.state.mantlePotentialKelvin);
+        const double tpBefore = molten.state.mantlePotentialKelvin;
+        const PrimordialImpactor giantMolten{
+            .id = 0x3004A7E0ULL, .arrivalYears = molten.time + 1.0e5,
+            .direction = molten.grid->centre[0], .downrange = {0.0, 1.0, 0.0},
+            .diameterM = 300'000.0, .velocityKmS = 20.0, .angleDeg = 45.0, .kind = ImpactorKind::Stony
+        };
+        molten.impactors = std::make_shared<const std::vector<PrimordialImpactor>>(std::vector{giantMolten});
+        stepPlanetaryImpacts(molten, molten.time, molten.time + 2.0e5);
+        const double hAfter = mantleEnthalpyJm2(molten.state.mantlePotentialKelvin);
+        const double expectedMass = (std::numbers::pi / 6.0) * 3000.0 * std::pow(300'000.0, 3.0);
+        const double expectedE = 0.5 * expectedMass * 20'000.0 * 20'000.0;
+        const double sphereArea = 4.0 * std::numbers::pi * PlanetRadius * PlanetRadius;
+        const double expectedDH = 0.30 * expectedE / sphereArea;
+        require(molten.state.mantlePotentialKelvin > tpBefore
+                    && std::abs((hAfter - hBefore) - expectedDH) < 0.02 * expectedDH
+                    && molten.eventLedger.events.size() == 1
+                    && molten.eventLedger.events.front().kind == PlanetaryEventKind::LargeImpact
+                    && molten.eventLedger.events.front().energyJoules > 8.0e27,
+                "300 km impactor on fully molten surface deposits conserved kinetic heat and records EventLedger entry");
+
+        // 12b. Step-batching invariance of crater freshness: [t0, t0+4Myr] == [t0, t0+1Myr] + [t0+1Myr, t0+4Myr].
+        SpherePlanet batched = unexcavatedPlanet;
+        batched.craters.clear();
+        std::fill(batched.magmaShare.begin(), batched.magmaShare.end(), 0.25f);
+        std::fill(batched.solidLid.begin(), batched.solidLid.end(), 15'000.0f);
+        std::fill(batched.velocity.begin(), batched.velocity.end(), Vec3{});
+        const double t0 = batched.time;
+        const PrimordialImpactor testBody{
+            .id = 0xBA7C4101ULL, .arrivalYears = t0 + 1.0e6,
+            .direction = batched.grid->centre[0], .downrange = {0.0, 1.0, 0.0},
+            .diameterM = 5'000.0, .velocityKmS = 20.0, .angleDeg = 45.0, .kind = ImpactorKind::Stony
+        };
+        batched.impactors = std::make_shared<const std::vector<PrimordialImpactor>>(std::vector{testBody});
+        SpherePlanet splitAtImpact = batched;
+        SpherePlanet splitMid = batched;
+        stepPlanetaryImpacts(batched, t0, t0 + 4.0e6);
+        stepPlanetaryImpacts(splitAtImpact, t0, t0 + 1.0e6);
+        stepPlanetaryImpacts(splitAtImpact, t0 + 1.0e6, t0 + 4.0e6);
+        stepPlanetaryImpacts(splitMid, t0, t0 + 2.5e6);
+        stepPlanetaryImpacts(splitMid, t0 + 2.5e6, t0 + 4.0e6);
+        require(batched.craters.size() == 1 && splitAtImpact.craters.size() == 1 && splitMid.craters.size() == 1
+                    && batched.craters[0].freshness < 0.99
+                    && std::abs(batched.craters[0].freshness - splitAtImpact.craters[0].freshness) < 1e-12
+                    && std::abs(batched.craters[0].freshness - splitMid.craters[0].freshness) < 1e-12,
+                "crater freshness is strictly invariant to step batching");
+
+        // 12c. Window-integrated dust injection drops ZERO events across 2-hour init cadence and
+        //      conserves total injected dust identically between 2-hour and 15-minute steps.
+        SpherePlanet hadeanDust = unexcavatedPlanet;
+        hadeanDust.time = 0.1e9;
+        const double tWin0 = 86400.0 * 172.0;
+        const double tWinEnd = tWin0 + 36.0 * 7200.0; // 3-day init window
+        const auto allWindowEv = impactEventsInWindow(hadeanDust, tWin0, tWinEnd);
+        std::vector<uint64_t> fullIds;
+        for (const auto& ev : allWindowEv) fullIds.push_back(ev.id);
+        std::sort(fullIds.begin(), fullIds.end());
+        fullIds.erase(std::unique(fullIds.begin(), fullIds.end()), fullIds.end());
+
+        std::vector<uint64_t> step2hIds;
+        for (int s = 0; s < 36; ++s) {
+            const double a = tWin0 + double(s) * 7200.0;
+            for (const auto& ev : impactEventsInWindow(hadeanDust, a, a + 7200.0))
+                step2hIds.push_back(ev.id);
+        }
+        std::sort(step2hIds.begin(), step2hIds.end());
+        step2hIds.erase(std::unique(step2hIds.begin(), step2hIds.end()), step2hIds.end());
+        require(!fullIds.empty() && step2hIds == fullIds,
+                "2-hour atmosphere init cadence captures 100% of dust events in the 3-day control window");
+
+        SpectralAir air2h = makeSpectralAir(drySurface, 16);
+        std::fill(air2h.dust.begin(), air2h.dust.end(), 0.0);
+        SpectralAir air15m = air2h;
+        for (int s = 0; s < 12; ++s)
+            injectImpactEjectaDustForWindow(air2h, hadeanDust, tWin0 + double(s) * 7200.0, 7200.0);
+        for (int s = 0; s < 96; ++s)
+            injectImpactEjectaDustForWindow(air15m, hadeanDust, tWin0 + double(s) * 900.0, 900.0);
+        double dust2hSum = 0.0, dust15mSum = 0.0;
+        for (size_t i = 0; i < air2h.dust.size(); ++i) {
+            dust2hSum += air2h.dust[i];
+            dust15mSum += air15m.dust[i];
+        }
+        require(dust2hSum > 0.0 && std::abs(dust2hSum - dust15mSum) <= 1e-11 * std::max(1.0, dust15mSum),
+                "window-integrated dust injection conserves total aerosol mass identically across 2h vs 15m steps");
+    }
+
+    // 13. #57-3: CHILI radiative benchmark override enforces fixed Bond albedo (0.10 vs 0.30) and clouds=OFF.
+    {
+        const PlanetHeatContext ctx = planetHeatContext(drySurface);
+        const DryGasColumn dry{.carbonWeightPa = 1.96e7, .oxygenWeightPa = 0.0};
+        PlanetRadiativeState rad010{}, rad030{};
+        {
+            const ScopedRadiativeOverride guard(RadiativeBenchmarkOverride{.fixedBondAlbedo = 0.10, .disableClouds = true});
+            const PlanetClouds cl = preparePlanetClouds(ctx, dry, 1.0e4, 1500.0, 238.0, 100.0, true);
+            require(cl.stock.massKgM2() == 0.0, "CHILI override disables cloud deck formation");
+            rad010 = evaluatePlanetRadiation(ctx, cl, dry, 1.0e4, 0.0, 1500.0, 238.0, true);
+        }
+        {
+            const ScopedRadiativeOverride guard(RadiativeBenchmarkOverride{.fixedBondAlbedo = 0.30, .disableClouds = true});
+            const PlanetClouds cl = preparePlanetClouds(ctx, dry, 1.0e4, 1500.0, 238.0, 100.0, true);
+            rad030 = evaluatePlanetRadiation(ctx, cl, dry, 1.0e4, 0.0, 1500.0, 238.0, true);
+        }
+        require(std::abs(rad010.bondAlbedo - 0.10) < 1e-12 && std::abs(rad030.bondAlbedo - 0.30) < 1e-12
+                    && rad010.cloudLongwaveWm2 == 0.0 && rad030.cloudLongwaveWm2 == 0.0
+                    && rad010.absorbedWm2 > rad030.absorbedWm2 + 40.0,
+                "CHILI radiative override strictly respects 0.10 vs 0.30 Bond albedo with clouds disabled");
     }
 
     std::cout << "PASS [Impacts] chelyabinsk=" << chelyabinsk.airburstAltM * 0.001

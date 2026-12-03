@@ -34,9 +34,8 @@ namespace derivean::sim {
 namespace {
 
 // Cloos (1993) Fig. 6 & Table 1 collisional-jam felsic thickness against mature oceanic plate
-// (H_eq = 95 km, Stein & Stein 1992; h_bas = 7.1 km, White et al. 1992; credits/planet.md).
+// (H_eq = 95 km, Stein & Stein 1992; credits/planet.md).
 constexpr double OceanicEquilibriumLidM = 95'000.0;
-constexpr double NormalOceanicBasaltM = 7'100.0;
 // Christensen & Mooney (1995) Table 3 mean continental shield thickness and Jordan (1978) /
 // Lee et al. (2011) Archean cratonic tectosphere depth (credits/planet.md).
 constexpr double ContinentalShieldCrustM = 41'500.0;
@@ -266,8 +265,8 @@ void exchangeSphereCrust(SpherePlanet& planet, double dtYears, Workers* workers)
                             const double excess = altered->buriedWater - maxBuriedWater;
                             // Darcy dewatering along the Ingebritsen & Manning (1999) permeability-depth
                             // curve with Lyubetskaya & Ague (2010) pore storage (credits/planet.md).
-                            const double remBasaltM = planet.basalt[idx] / area;
-                            const double deepBasaltM = std::max(100.0, remBasaltM - CrustHydrationDepthM);
+                            const double dewaterBasaltM = planet.basalt[idx] / area;
+                            const double deepBasaltM = std::max(100.0, dewaterBasaltM - CrustHydrationDepthM);
                             const double donorDepthM = std::max({1000.0, amphDepth,
                                 coverM + CrustHydrationDepthM + 0.5 * deepBasaltM});
                             const double surfPa = sphereSurfaceOverburden(planet, idx);

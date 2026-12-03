@@ -395,6 +395,8 @@ L'Ecuyer, T. S., Beaudoing, H. K., Rodell, M., et al. (2015). The Observed State
 
 Pierrehumbert, R. T. (2010). *Principles of Planetary Climate*. Cambridge University Press, §2.3.5. Hydrostatic Clausius–Clapeyron water-vapor scale-height reduction along the moist adiabat informs `troposphericVaporKgM2` in `@simulation/src/sphere/fn/PlanetClouds.cpp` and `vaporScaleHeightM` in `@simulation/src/sphere/fn/SphereClimate.cpp`. [DOI](https://doi.org/10.1017/CBO9780511780783)
 
+Lichtenberg, T., Schaefer, L., Krissansen-Totton, J., Miguel, Y., Sergeev, D. E., et al. (2026). Coupled atmospHere Interior modeL Intercomparison (CHILI)—Protocol Version 1.0: A CUISINES Intercomparison Project of Magma Ocean Models. *The Planetary Science Journal* 7(5), 108. Prescribes constant planetary Bond albedo (`0.10`) with cloud radiative effects disabled (clear-sky OLR only), supported via `ScopedRadiativeOverride` in `@simulation/src/sphere/fn/PlanetClouds.cpp` and exercised by `@simulation/tool/InitialAuditCommand.cpp` (`terra initial-audit`). [DOI](https://doi.org/10.3847/PSJ/ae593b)
+
 ### Planetary moisture budget, meridional heat transport, and orographic precipitation
 
 Bolton, D. (1980). The computation of equivalent potential temperature. *Monthly Weather Review* 108(7), 1046–1053. [DOI](https://doi.org/10.1175/1520-0493(1980)108<1046:TCOEPT>2.0.CO;2); and Emanuel, K. A. (1994). *Atmospheric Convection*. Oxford University Press, §4.7, ISBN 978-0-19-506630-2. Moist adiabatic lapse rate $\Gamma_m(T, p)$ (implemented in nondilute form via Ding & Pierrehumbert 2016) sets the wet-world tropospheric lapse rate in `@simulation/src/sphere/fn/SphereClimate.cpp`.

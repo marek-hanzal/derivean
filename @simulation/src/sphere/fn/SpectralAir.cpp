@@ -31,7 +31,6 @@
 namespace derivean::sim {
 namespace {
 
-constexpr double AirDensity = 1.225;       // kg/m³
 constexpr double AlbedoOcean = 0.08;
 constexpr double AlbedoLand = 0.25;
 // Truncation-independent biharmonic damping time at the shortest resolved wave (~8 hours).

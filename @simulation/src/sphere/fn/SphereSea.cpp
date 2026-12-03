@@ -157,8 +157,8 @@ void solveSphereSeaLevel(SpherePlanet& planet, bool calculateTides) {
         }
         reserved = 0.0;
         for (size_t c = 0; c < n; ++c) {
-            const double volume = std::max(0.0, freshAt(c) - drawdown * grid.area[c]);
-            const double held = std::min(volume, planet.surfaceWater - reserved);
+            const double cellVolume = std::max(0.0, freshAt(c) - drawdown * grid.area[c]);
+            const double held = std::min(cellVolume, planet.surfaceWater - reserved);
             storeFresh(c, held, std::max(double(planet.elevation[c]), baseFloor[c] - drawdown));
             reserved += held;
         }

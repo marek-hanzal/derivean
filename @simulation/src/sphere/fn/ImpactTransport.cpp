@@ -47,13 +47,16 @@ Vec3 projectTangent(Vec3 v, Vec3 u) {
     return l > 1e-12 ? (t * (1.0 / l)) : Vec3{};
 }
 
-} // namespace
+constexpr double kMaxEventDurationSec = 5400.0;
 
-std::vector<ImpactEvent> activeImpactEvents(const SpherePlanet& planet, double calendarSeconds) {
+std::vector<ImpactEvent> collectImpactEvents(const SpherePlanet& planet, double fromSeconds, double toSeconds) {
     std::vector<ImpactEvent> events;
     if (!planet.grid || planet.elevation.size() != size_t(planet.grid->cells)
-        || !std::isfinite(calendarSeconds) || std::abs(calendarSeconds) > 1.0e15) return events;
+        || !std::isfinite(fromSeconds) || !std::isfinite(toSeconds)
+        || toSeconds < fromSeconds
+        || std::abs(fromSeconds) > 1.0e15 || std::abs(toSeconds) > 1.0e15) return events;
 
+    const bool pointQuery = (toSeconds == fromSeconds);
     const IcoGrid& grid = *planet.grid;
     const size_t n = size_t(grid.cells);
     const double flux = planetaryImpactFlux(planet.time);
@@ -65,8 +68,9 @@ std::vector<ImpactEvent> activeImpactEvents(const SpherePlanet& planet, double c
     constexpr double BrownSlope = 2.70; // Brown et al. (2002) N(>D) ~ D^-2.70
     const double lambda = flux * (PresentBolidesPerYear / WindowsPerYear);
 
-    const int64_t baseWin = int64_t(std::floor(calendarSeconds / kLiveWindowSec));
-    for (int64_t w = baseWin - 1; w <= baseWin; ++w) {
+    const int64_t firstWin = int64_t(std::floor((fromSeconds - kMaxEventDurationSec) / kLiveWindowSec));
+    const int64_t lastWin = int64_t(std::floor(toSeconds / kLiveWindowSec));
+    for (int64_t w = firstWin; w <= lastWin; ++w) {
         const uint64_t winKey = planet.seed ^ (uint64_t(w) * 0x517cc1b727220a95ULL) ^ 0x424f4c494445ULL;
         int count = 0;
         if (lambda <= 20.0) {
@@ -101,15 +105,24 @@ std::vector<ImpactEvent> activeImpactEvents(const SpherePlanet& planet, double c
             const double uKind = unitHash(key ^ 0x66ULL);
             const ImpactorKind kind = uKind < 0.78 ? ImpactorKind::Stony : (uKind < 0.90 ? ImpactorKind::Iron : ImpactorKind::Comet);
 
-            const double age = calendarSeconds - startSec;
-            if (age < 0.0 || age > 5400.0) continue;
+            if (pointQuery) {
+                const double age = fromSeconds - startSec;
+                if (age < 0.0 || age > kMaxEventDurationSec) continue;
+            } else {
+                if (startSec >= toSeconds || startSec + kMaxEventDurationSec <= fromSeconds) continue;
+            }
 
             const Vec3 dir = randomSphereDir(key ^ 0x77ULL);
             const size_t cell = size_t(locateCell(grid, dir));
             const auto environment = sphereImpactEnvironment(planet, cell);
             const auto sc = computeImpactScaling(diamM, velKmS, angleDeg, kind, environment);
-            const double durSec = std::clamp(1800.0 + 900.0 * exact::log10(std::max(1.0, sc.tntKilotons + 1.0)), 1800.0, 5400.0);
-            if (age > durSec) continue;
+            const double durSec = std::clamp(1800.0 + 900.0 * exact::log10(std::max(1.0, sc.tntKilotons + 1.0)),
+                                             1800.0, kMaxEventDurationSec);
+            if (pointQuery) {
+                if (fromSeconds - startSec > durSec) continue;
+            } else {
+                if (startSec + durSec <= fromSeconds) continue;
+            }
             const Vec3 ref = std::abs(dir.z) < 0.9 ? Vec3{0.0, 0.0, 1.0} : Vec3{1.0, 0.0, 0.0};
             const Vec3 t1 = normalized(cross(ref, dir));
             const Vec3 t2 = cross(dir, t1);
@@ -155,6 +168,54 @@ std::vector<ImpactEvent> activeImpactEvents(const SpherePlanet& planet, double c
     return events;
 }
 
+void injectSingleEventDust(SpectralAir& air, const ImpactEvent& ev, double effectiveDt) {
+    if (ev.ejectaDustKg <= 1.0e3 || !(effectiveDt > 0.0)) return;
+    const SpectralBasis& b = air.basis;
+    const int nLat = b.nLat, nLon = b.nLon;
+    const double invTwoSigmaSq = 1.0 / (2.0 * kPlumeSigmaRad * kPlumeSigmaRad);
+    const double cosCutoff = exact::cos(kPlumeSigmaRad * 3.5);
+    const double plumeAreaM2 = 2.0 * std::numbers::pi * (kPlumeSigmaRad * PlanetRadius) * (kPlumeSigmaRad * PlanetRadius);
+    const double plumeVolM3 = plumeAreaM2 * kDustScaleHeightM;
+
+    const double releaseSec = std::max(1800.0, ev.durationSec);
+    const double peakRateKgM3S = (ev.ejectaDustKg / plumeVolM3) / releaseSec;
+    if (peakRateKgM3S <= 1.0e-14) return;
+
+    // Shift source slightly downrange along oblique entry trajectory.
+    const Vec3 downrange = projectTangent(ev.entryDir * -1.0, ev.unitDir);
+    const double shiftRad = (ev.angleDeg < 30.0 && length(downrange) > 0.5) ? (0.015 * smooth01(30.0, 8.0, ev.angleDeg)) : 0.0;
+    const Vec3 center = shiftRad > 0.0 ? normalized(ev.unitDir + downrange * shiftRad) : ev.unitDir;
+    const double centerZ = center.z;
+
+    for (int j = 0; j < nLat; ++j) {
+        const double sinL = b.mu[size_t(j)];
+        if (std::abs(sinL - centerZ) > 0.35) continue;
+        const double cosL = b.cosLat[size_t(j)];
+        for (int i = 0; i < nLon; ++i) {
+            const double lon = 2.0 * std::numbers::pi * double(i) / double(nLon);
+            const double cosAng = cosL * exact::cos(lon) * center.x
+                                + cosL * exact::sin(lon) * center.y
+                                + sinL * centerZ;
+            if (cosAng < cosCutoff) continue;
+            const double ang = exact::acos(std::clamp(cosAng, -1.0, 1.0));
+            const double w = exact::exp(-(ang * ang) * invTwoSigmaSq);
+            const size_t idx = size_t(j) * size_t(nLon) + size_t(i);
+            air.dust[idx] = std::min(kMaxAirDustKgM3, air.dust[idx] + peakRateKgM3S * w * effectiveDt);
+        }
+    }
+}
+
+} // namespace
+
+std::vector<ImpactEvent> activeImpactEvents(const SpherePlanet& planet, double calendarSeconds) {
+    return collectImpactEvents(planet, calendarSeconds, calendarSeconds);
+}
+
+std::vector<ImpactEvent> impactEventsInWindow(const SpherePlanet& planet,
+                                              double fromSeconds, double toSeconds) {
+    return collectImpactEvents(planet, fromSeconds, toSeconds);
+}
+
 void injectImpactEjectaDust(SpectralAir& air, const SpherePlanet& planet,
                             const std::vector<ImpactEvent>& events, double dt) {
     if (events.empty() || !(dt > 0.0) || !std::isfinite(dt) || air.dust.empty()) return;
@@ -164,41 +225,25 @@ void injectImpactEjectaDust(SpectralAir& air, const SpherePlanet& planet,
     if (nLat <= 0 || nLon <= 0 || air.dust.size() != size_t(nLat) * size_t(nLon)
         || b.mu.size() != size_t(nLat) || b.cosLat.size() != size_t(nLat)) return;
 
-    const double invTwoSigmaSq = 1.0 / (2.0 * kPlumeSigmaRad * kPlumeSigmaRad);
-    const double cosCutoff = exact::cos(kPlumeSigmaRad * 3.5);
-    const double plumeAreaM2 = 2.0 * std::numbers::pi * (kPlumeSigmaRad * PlanetRadius) * (kPlumeSigmaRad * PlanetRadius);
-    const double plumeVolM3 = plumeAreaM2 * kDustScaleHeightM;
-
     for (const ImpactEvent& ev : events) {
-        if (ev.ejectaDustKg <= 1.0e3) continue;
-        const double dustMassKg = ev.ejectaDustKg;
-        // Inject across the event's active plume window so step-size changes conserve total injected aerosol mass.
-        const double releaseSec = std::max(1800.0, ev.durationSec);
-        const double peakRateKgM3S = (dustMassKg / plumeVolM3) / releaseSec;
-        if (peakRateKgM3S <= 1.0e-14) continue;
+        injectSingleEventDust(air, ev, dt);
+    }
+}
 
-        // Shift source slightly downrange along oblique entry trajectory.
-        const Vec3 downrange = projectTangent(ev.entryDir * -1.0, ev.unitDir);
-        const double shiftRad = (ev.angleDeg < 30.0 && length(downrange) > 0.5) ? (0.015 * smooth01(30.0, 8.0, ev.angleDeg)) : 0.0;
-        const Vec3 center = shiftRad > 0.0 ? normalized(ev.unitDir + downrange * shiftRad) : ev.unitDir;
-        const double centerZ = center.z;
+void injectImpactEjectaDustForWindow(SpectralAir& air, const SpherePlanet& planet,
+                                     double fromSeconds, double dt) {
+    if (!(dt > 0.0) || !std::isfinite(dt) || !std::isfinite(fromSeconds) || air.dust.empty()) return;
+    const SpectralBasis& b = air.basis;
+    const int nLat = b.nLat, nLon = b.nLon;
+    if (nLat <= 0 || nLon <= 0 || air.dust.size() != size_t(nLat) * size_t(nLon)
+        || b.mu.size() != size_t(nLat) || b.cosLat.size() != size_t(nLat)) return;
 
-        for (int j = 0; j < nLat; ++j) {
-            const double sinL = b.mu[size_t(j)];
-            if (std::abs(sinL - centerZ) > 0.35) continue;
-            const double cosL = b.cosLat[size_t(j)];
-            for (int i = 0; i < nLon; ++i) {
-                const double lon = 2.0 * std::numbers::pi * double(i) / double(nLon);
-                const double cosAng = cosL * exact::cos(lon) * center.x
-                                    + cosL * exact::sin(lon) * center.y
-                                    + sinL * centerZ;
-                if (cosAng < cosCutoff) continue;
-                const double ang = exact::acos(std::clamp(cosAng, -1.0, 1.0));
-                const double w = exact::exp(-(ang * ang) * invTwoSigmaSq);
-                const size_t idx = size_t(j) * size_t(nLon) + size_t(i);
-                air.dust[idx] = std::min(kMaxAirDustKgM3, air.dust[idx] + peakRateKgM3S * w * dt);
-            }
-        }
+    const double toSeconds = fromSeconds + dt;
+    const std::vector<ImpactEvent> events = collectImpactEvents(planet, fromSeconds, toSeconds);
+    for (const ImpactEvent& ev : events) {
+        const double overlap = std::max(0.0, std::min(toSeconds, ev.startSeconds + ev.durationSec)
+                                           - std::max(fromSeconds, ev.startSeconds));
+        if (overlap > 0.0) injectSingleEventDust(air, ev, overlap);
     }
 }
 

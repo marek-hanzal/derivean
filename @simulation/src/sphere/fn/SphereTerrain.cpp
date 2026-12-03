@@ -7,6 +7,7 @@
 #include "sphere/fn/IcoGrid.hpp"
 #include "sphere/fn/Impacts.hpp"
 #include "sphere/fn/MagmaComposition.hpp"
+#include "sphere/fn/SphereColumnLoad.hpp"
 #include "sphere/fn/SphereLandform.hpp"
 #include "sphere/fn/SphereMarine.hpp"
 #include "sphere/fn/SphereRiverWater.hpp"
@@ -138,10 +139,19 @@ SphereTerrainColumn sampleSphereTerrain(const SpherePlanet& planet, const Triang
     column.basement = primordial ? Basement::Primordial : planet.basement[cell];
     if (!primordial && column.basement == Basement::Primordial) column.basement = Basement::Oceanic;
     column.felsicM = thickness(grid, planet.felsic, tri);
-    column.basaltM = thickness(grid, planet.basalt, tri);
+    // Match SphereColumnLoad mechanical basalt thickness under metamorphic P-T densification
+    // (compressedBasaltVol = basalt * BasaltDensity / effBasaltDensity) so sampled crust base
+    // and Moho align identically with mechanical column load (0 m mismatch).
+    const bool canEvalLoad = !primordial && planet.mantleTemp.size() == size_t(grid.cells)
+                          && planet.elevation.size() == size_t(grid.cells);
+    column.basaltM = 0.0;
     for (int k = 0; k < 3; ++k) {
         const size_t i = size_t(tri.v[k]);
         const double weight = tri.w[k] / grid.area[i];
+        const double basaltScale = (canEvalLoad && planet.basalt[i] > 0.0)
+            ? (BasaltDensity / sphereColumnLoadAt(planet, i).basaltDensityKgM3)
+            : 1.0;
+        column.basaltM += weight * planet.basalt[i] * basaltScale;
         if (!planet.magmaticCrust.empty()) {
             const auto& magma = planet.magmaticCrust[i];
             column.geologicalLavaM += weight * magma.lava.volume;
@@ -173,24 +183,6 @@ SphereTerrainColumn sampleSphereTerrain(const SpherePlanet& planet, const Triang
             gradient = gradient + detail.gradient;
         }
     }
-    if (!primordial && !planet.craters.empty()) {
-        const ImpactRelief impact = evaluateImpactRelief(planet.craters, u, filterMeters, planet.time);
-        if (impact.offset != 0.0 || impact.residualHeatK > 0.0) {
-            column.ground += impact.offset;
-            gradient = gradient + impact.grad;
-            column.impactHeatK = impact.residualHeatK;
-        }
-    }
-    column.slope = length(gradient - u * dot(gradient, u));
-    if (!planet.curvature.empty()) {
-        // Evaluate physical Laplacian curvature (m^-1) against a fixed 1 deg great-circle reference span
-        // (~111.2 km, 1300 m characteristic relief -> |laplacian z| ~ 1.05e-7 m^-1) independent of grid spacing.
-        constexpr double RefCurvatureSpanM = PlanetRadius * (std::numbers::pi / 180.0);
-        const double relief = sampleField(planet.curvature, tri) * (RefCurvatureSpanM * RefCurvatureSpanM);
-        column.valley = std::clamp(relief / 1300.0, 0.0, 1.0);
-        column.ridge = std::clamp(-relief / 1300.0, 0.0, 1.0);
-    }
-
     const bool hasPools = !planet.marinePoolLevel.empty();
     const double pool = hasPools ? planet.marinePoolLevel[cell] : DryWaterLevel;
     const bool marine = pool != DryWaterLevel;
@@ -205,6 +197,45 @@ SphereTerrainColumn sampleSphereTerrain(const SpherePlanet& planet, const Triang
     column.oceanConnected = planet.surfaceWater > 0.0 && wetShare <= 0.5
         && (planet.oceanMask.empty() || sampleField(planet.oceanMask, tri) > SphereOceanMaskCutoff);
     column.marinePool = marine && wetShare > 0.5;
+
+    if (!primordial && !planet.craters.empty()) {
+        ImpactRelief impact = evaluateImpactRelief(planet.craters, u, filterMeters, planet.time);
+        if (impact.offset != 0.0 || impact.residualHeatK > 0.0) {
+            // Keep sub-L5 zero-net-volume craters strictly on their side of the local water
+            // surface so shallow submarine rims or coastal cavities never cross sea level and
+            // create off-ledger water volume; scale uniformly per crater so grad stays exact.
+            double craterScale = 1.0;
+            const double waterHead = wetShare > 0.5 ? level
+                : (column.oceanConnected ? column.seaLevel : DryWaterLevel);
+            if (planet.surfaceWater > 0.0 && waterHead != DryWaterLevel
+                && impact.dominant != nullptr && !impact.dominant->excavatedOnGrid) {
+                const ImpactCrater& dom = *impact.dominant;
+                const double bedCenter = sampleField(planet.elevation, locateTriangleUnit(grid, dom.unitDir, cell));
+                const double maxRim = std::max(1.0, dom.rimHeightM * dom.freshness * 1.4);
+                const double maxDepth = std::max(1.0, dom.depthM * dom.freshness);
+                if (bedCenter < waterHead) {
+                    if (bedCenter + maxRim > waterHead)
+                        craterScale = std::clamp((waterHead - bedCenter) / maxRim, 0.0, 1.0);
+                } else {
+                    if (bedCenter - maxDepth < waterHead)
+                        craterScale = std::clamp((bedCenter - waterHead) / maxDepth, 0.0, 1.0);
+                }
+            }
+            column.ground += impact.offset * craterScale;
+            gradient = gradient + impact.grad * craterScale;
+            column.impactHeatK = impact.residualHeatK;
+        }
+    }
+    column.slope = length(gradient - u * dot(gradient, u));
+    if (!planet.curvature.empty()) {
+        // Evaluate physical Laplacian curvature (m^-1) against a fixed 1 deg great-circle reference span
+        // (~111.2 km, 1300 m characteristic relief -> |laplacian z| ~ 1.05e-7 m^-1) independent of grid spacing.
+        constexpr double RefCurvatureSpanM = PlanetRadius * (std::numbers::pi / 180.0);
+        const double relief = sampleField(planet.curvature, tri) * (RefCurvatureSpanM * RefCurvatureSpanM);
+        column.valley = std::clamp(relief / 1300.0, 0.0, 1.0);
+        column.ridge = std::clamp(-relief / 1300.0, 0.0, 1.0);
+    }
+
     if (wetShare > 0.5 && level > column.ground) column.freshwaterLevel = level;
     if (!planet.riverDischarge.empty()) column.riverDischarge = sampleField(planet.riverDischarge, tri);
 
@@ -217,8 +248,11 @@ SphereTerrainColumn sampleSphereTerrain(const SpherePlanet& planet, const Triang
 
     column.rock = column.ground - column.cover;
     column.surface = rockAtDepth(column, 0.0);
+    // Determine surficial sediment lithology from depositional provenance (abyssal oceanic
+    // basin vs continental/arc/steep clastic cover) rather than instantaneous sea-level
+    // flooding, so submerging an existing column never rewrites its subsurface rock/density.
     if (column.cover > 0.0)
-        column.surface = sphereMarineSurface(column) != DryWaterLevel ? Material::Silt : Material::Gravel;
+        column.surface = (column.basement == Basement::Oceanic && column.slope < 0.04) ? Material::Silt : Material::Gravel;
     column.preVolcanicSurface = column.surface;
     column.preVolcanicCoverM = column.cover;
     if (column.geologicalLavaM > 0.0) {
@@ -249,9 +283,17 @@ Material sphereSolidAt(const SpherePlanet&, const SphereTerrainColumn& column, V
     const auto& deposit = column.volcanicDeposit;
     const double depth = column.ground - deposit.lavaM - deposit.pyroclastM - altitude;
     const double rockDepth = depth - column.geologicalLavaM;
+    // Below a shallow unconsolidated surficial veneer (~4 m), buried sediment compacts into
+    // lithified sedimentary rock determined strictly by provenance & burial depth
+    // (Sclater & Christie 1980, credits/planet.md), never by instantaneous surface flooding.
+    constexpr double UnconsolidatedCoverM = 4.0;
+    const auto sedimentAtDepth = [&]() -> Material {
+        if (rockDepth < UnconsolidatedCoverM) return column.preVolcanicSurface;
+        return column.preVolcanicSurface == Material::Silt ? Material::Mudstone : Material::Sandstone;
+    };
     const Material material = depth < 0.0 ? depositMaterialAt(deposit, column.ground - altitude)
         : rockDepth < 0.0 ? moltenMaterial(Material::Basalt)
-        : rockDepth < column.preVolcanicCoverM ? column.preVolcanicSurface : rockAtDepth(column, rockDepth);
+        : rockDepth < column.preVolcanicCoverM ? sedimentAtDepth() : rockAtDepth(column, rockDepth);
     return volcanicContactMaterial(material, altitude, column);
 }
 

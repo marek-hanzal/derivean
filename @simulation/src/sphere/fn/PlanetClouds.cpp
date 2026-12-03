@@ -159,13 +159,25 @@ void addCloudStock(GeologicalCloud& stock, std::size_t band, const CloudColumn& 
                IceHeatCapacityJkgK * (cloud.iceMeanKelvin - TripleKelvin));
 }
 
+thread_local RadiativeBenchmarkOverride tlsRadiativeOverride{};
+
 } // namespace
+
+ScopedRadiativeOverride::ScopedRadiativeOverride(RadiativeBenchmarkOverride next)
+    : previous_(tlsRadiativeOverride) {
+    tlsRadiativeOverride = next;
+}
+
+ScopedRadiativeOverride::~ScopedRadiativeOverride() {
+    tlsRadiativeOverride = previous_;
+}
 
 PlanetClouds preparePlanetClouds(const PlanetHeatContext& context, DryGasColumn dry,
                                  double vaporKgM2, double surfaceKelvin,
                                  double incidentWm2, double interiorWm2,
                                  bool hasCondensableWater) {
     PlanetClouds result;
+    if (tlsRadiativeOverride.disableClouds) return result;
     if (!hasCondensableWater || !(vaporKgM2 > 0.0) || !(surfaceKelvin > 0.0) || !std::isfinite(vaporKgM2 + surfaceKelvin))
         return result;
 
@@ -333,12 +345,15 @@ PlanetRadiativeState evaluatePlanetRadiationBlended(const PlanetHeatContext& con
         return deltaAbs;
     };
 
+    const RadiativeBenchmarkOverride overrideCfg = tlsRadiativeOverride;
     const double w = std::clamp(blendWeight, 0.0, 1.0);
-    const bool hasLo = hasCondensableWater && cloudsLo.stock.massKgM2() > 0.0;
-    const bool hasHi = hasCondensableWater && w > 0.0 && cloudsHi.stock.massKgM2() > 0.0;
+    const bool hasLo = hasCondensableWater && !overrideCfg.disableClouds && cloudsLo.stock.massKgM2() > 0.0;
+    const bool hasHi = hasCondensableWater && !overrideCfg.disableClouds && w > 0.0 && cloudsHi.stock.massKgM2() > 0.0;
     const double swDeltaLo = hasLo ? cloudSwDeltaFor(cloudsLo) : 0.0;
     const double swDelta = w > 0.0 ? std::fma(w, (hasHi ? cloudSwDeltaFor(cloudsHi) : 0.0) - swDeltaLo, swDeltaLo) : swDeltaLo;
-    const double bondAlbedo = std::clamp(1.0 - (clearAbsorbedFrac + swDelta), 0.04, 0.90);
+    const double bondAlbedo = overrideCfg.fixedBondAlbedo >= 0.0
+        ? std::clamp(overrideCfg.fixedBondAlbedo, 0.0, 1.0)
+        : std::clamp(1.0 - (clearAbsorbedFrac + swDelta), 0.04, 0.90);
     const double acceptedAbsorbedFrac = 1.0 - bondAlbedo;
     const double absorbedWm2 = incidentWm2 * acceptedAbsorbedFrac;
     const double skinK = radiativeSkinKelvin(absorbedWm2);

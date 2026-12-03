@@ -528,8 +528,8 @@ void solveSphereOcean(SpherePlanet& planet, const SpectralAir* air, Workers* wor
             ws.ice[ci] = seaIceAt(ci);
             if (std::abs(ws.sinLatV[ci]) <= 0.70) continue;
             // Basin-relative thermal buoyancy (no hardcoded 285 K threshold across hot/cold eras).
-            const double refT = ws.basinMeanSst[size_t(ws.cells[ci].basin)];
-            const double rhoAnom = std::max(0.0, -AlphaT * (ws.sst[ci] - refT) + BetaS * (ws.sal[ci] - meanSal));
+            const double basinRefT = ws.basinMeanSst[size_t(ws.cells[ci].basin)];
+            const double rhoAnom = std::max(0.0, -AlphaT * (ws.sst[ci] - basinRefT) + BetaS * (ws.sal[ci] - meanSal));
             auto& sink = ws.overturning[size_t(ws.cells[ci].basin)][ws.sinLatV[ci] < 0.0];
             sink.excessDensity += rhoAnom * grid.area[ci];
             sink.area += grid.area[ci];

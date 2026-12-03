@@ -66,8 +66,7 @@ SphereWorld makeSphereWorld(SpherePlanet geology, double ageYears, int spectralT
     for (int s = 0; s < 36; ++s) {
         advanceVolcanicForcing(world.air, world.planet, world.geoSites, world.instant.seconds, 2.0 * 3600.0);
         advanceVolcanicFlows(world, world.instant.seconds + 2.0 * 3600.0, 4096);
-        const auto stepImp = activeImpactEvents(world.planet, world.instant.seconds);
-        injectImpactEjectaDust(world.air, world.planet, stepImp, 2.0 * 3600.0);
+        injectImpactEjectaDustForWindow(world.air, world.planet, world.instant.seconds, 2.0 * 3600.0);
         stepSpectralAir(world.air, world.planet, world.instant, 2.0 * 3600.0, workers);
         world.instant.seconds += 2.0 * 3600.0;
     }
@@ -105,8 +104,7 @@ bool advanceSphereWorld(SphereWorld& world, double calendarSeconds, int maxAirSt
     for (int done = 0; done < limit && target - world.air.timeSeconds >= WeatherStepSeconds; ++done) {
         const Instant sub{.epoch = world.instant.epoch, .seconds = world.air.timeSeconds, .age = world.instant.age};
         advanceVolcanicForcing(world.air, world.planet, world.geoSites, sub.seconds, WeatherStepSeconds);
-        const auto stepImp = activeImpactEvents(world.planet, sub.seconds);
-        injectImpactEjectaDust(world.air, world.planet, stepImp, WeatherStepSeconds);
+        injectImpactEjectaDustForWindow(world.air, world.planet, sub.seconds, WeatherStepSeconds);
         stepSpectralAir(world.air, world.planet, sub, WeatherStepSeconds);
     }
     refreshGeoEvents(world);

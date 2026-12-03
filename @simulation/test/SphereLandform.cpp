@@ -3,11 +3,13 @@
 #include "core/service/Workers.hpp"
 #include "geometry/constant/Sphere.hpp"
 #include "geometry/fn/Metric.hpp"
+#include "sphere/constant/Crust.hpp"
 #include "sphere/fn/ChannelProfile.hpp"
 #include "sphere/fn/IcoGrid.hpp"
 #include "sphere/fn/SphereChannelEvolution.hpp"
 #include "sphere/fn/SphereChannelMesh.hpp"
 #include "sphere/fn/SphereCoast.hpp"
+#include "sphere/fn/SphereColumnLoad.hpp"
 #include "sphere/fn/SphereDetailGrid.hpp"
 #include "sphere/fn/SphereLandform.hpp"
 #include "sphere/fn/SphereLandformFlow.hpp"
@@ -678,6 +680,85 @@ void checkMultiTributaryAndGorgeIncision(Workers& workers) {
     }
 }
 
+// Acceptance #4 (#59 Item 2): Flooding an unchanged 100 m sediment column never alters
+// subsurface voxel material/density (0 t/m² mass loss), and sampled compressed mafic crust
+// base matches SphereColumnLoad mechanical crust base to 0 m.
+void checkSubsurfaceLithologyAndMohoAlignment() {
+    SpherePlanet world;
+    world.grid = std::make_shared<const IcoGrid>(makeIcoGrid(2));
+    const auto& grid = *world.grid;
+    const size_t n = size_t(grid.cells);
+    world.time = 4.6e9;
+    world.surfaceKelvin = 288.0;
+    world.state.mantlePotentialKelvin = 1600.0;
+    world.state.surfaceThermalResponse = 0.0;
+    world.state.surfacePressurePa = 101325.0;
+    world.state.lithosphereM = 120'000.0;
+    world.seaLevel = -500.0;
+    world.surfaceWater = 1.0e18;
+    world.elevation.assign(n, 200.0f);
+    world.felsic.resize(n);
+    world.basalt.resize(n);
+    world.sediment.resize(n);
+    world.basaltSediment.assign(n, 0.0);
+    world.solidLid.assign(n, 120'000.0f);
+    world.mantleTemp.assign(n, 0.0f);
+    world.magmaShare.assign(n, 0.0f);
+    world.temperature.assign(n, 288.0f);
+    world.precipitation.assign(n, 1.0f);
+    world.geotherm.assign(n, 0.02f);
+    world.digFloor.assign(n, 5000.0f);
+    world.oceanWet.assign(n, 0);
+    world.oceanMask.assign(n, 1.0f);
+    world.marinePoolLevel.assign(n, DryWaterLevel);
+    world.freshwaterLevel.assign(n, DryWaterLevel);
+    world.basement.assign(n, Basement::Craton);
+    world.alteredCrust.resize(n);
+
+    // 100 m sediment column over thick continental crust (35 km felsic + 25 km compressed mafic lower crust).
+    for (size_t i = 0; i < n; ++i) {
+        const double area = grid.area[i];
+        world.sediment[i] = 100.0 * (SedimentDensity / FelsicDensity) * area;
+        world.felsic[i] = 35'000.0 * area;
+        world.basalt[i] = 25'000.0 * area;
+        // Hydrate basalt above catalytic eclogitization threshold so P-T densification strongly compresses it.
+        world.alteredCrust[i].buriedWater = 0.01 * world.basalt[i] * BasaltDensity / 1000.0;
+    }
+
+    const Vec3 u0 = grid.centre[0];
+    const auto dryCol = sampleSphereTerrain(world, u0);
+    const Material drySurf = sphereSolidAt(world, dryCol, u0, dryCol.ground - 1.0);
+    const Material dryDeep = sphereSolidAt(world, dryCol, u0, dryCol.ground - 50.0);
+    const float dryDeepDensity = definitionOf(dryDeep).density;
+
+    // Now flood the exact same unchanged rock/sediment column by raising sea level above ground.
+    SpherePlanet flooded = world;
+    flooded.seaLevel = 500.0;
+    std::fill(flooded.oceanWet.begin(), flooded.oceanWet.end(), uint8_t{1});
+    const auto wetCol = sampleSphereTerrain(flooded, u0);
+    const Material wetSurf = sphereSolidAt(flooded, wetCol, u0, wetCol.ground - 1.0);
+    const Material wetDeep = sphereSolidAt(flooded, wetCol, u0, wetCol.ground - 50.0);
+    const float wetDeepDensity = definitionOf(wetDeep).density;
+    require(sphereMarineSurface(dryCol) == DryWaterLevel && sphereMarineSurface(wetCol) != DryWaterLevel
+                && drySurf == wetSurf && dryDeep == wetDeep && dryDeepDensity == wetDeepDensity,
+            "flooding an unchanged 100 m sediment column leaves surface and 50 m subsurface material/density identical");
+
+    // Verify compressed mafic crust base and Moho match SphereColumnLoad to 0 m (< 1e-6 m).
+    const SphereColumnLoad load = sphereColumnLoadAt(world, 0);
+    require(load.basaltDensityKgM3 > BasaltDensity + 100.0,
+            "deeply buried mafic lower crust compresses under P-T metamorphic densification");
+    const double sampledBasaltBase = dryCol.geologicalLavaM + dryCol.cover + dryCol.felsicM + dryCol.basaltM;
+    const double sampledCrustBase = sampledBasaltBase + dryCol.felsicIntrusionM
+                                  + dryCol.maficIntrusionM + dryCol.residueM;
+    require(std::abs(sampledBasaltBase - load.basaltBaseM) < 1.0e-6
+                && std::abs(sampledCrustBase - load.crustM) < 1.0e-6,
+            "SphereTerrain sampled compressed mafic crust base and Moho match SphereColumnLoad to 0 m");
+    const Material aboveMoho = sphereSolidAt(world, dryCol, u0, dryCol.ground - (load.crustM - 5.0));
+    const Material belowMoho = sphereSolidAt(world, dryCol, u0, dryCol.ground - (load.crustM + 5.0));
+    require(aboveMoho == Material::Basalt && belowMoho == Material::Peridotite,
+            "sphereSolidAt transitions from mafic lower crust to mantle Peridotite exactly at SphereColumnLoad Moho");
+}
+
 } // namespace
 
 void testSphereLandform() {
@@ -748,6 +829,7 @@ void testSphereLandform() {
     checkDrainageContinuity(single, parallel);
     checkCoastalAndAeolianExchange(parallel);
     checkMultiTributaryAndGorgeIncision(parallel);
+    checkSubsurfaceLithologyAndMohoAlignment();
 
-    std::puts("PASS [SphereLandform] material conservation, Priority-Flood continuity, coastal/aeolian exchange, multi-tributary incision, sampling, shoreline, worker determinism and spent host");
+    std::puts("PASS [SphereLandform] material conservation, Priority-Flood continuity, coastal/aeolian exchange, multi-tributary incision, sampling, shoreline, worker determinism, spent host, subsurface lithology and Moho alignment");
 }

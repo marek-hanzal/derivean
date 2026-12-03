@@ -11,6 +11,7 @@
 #include "sphere/fn/LidConductance.hpp"
 #include "sphere/fn/MantleWater.hpp"
 #include "sphere/fn/PlanetCarbon.hpp"
+#include "sphere/fn/PlanetClouds.hpp"
 #include "sphere/fn/PlanetEvolution.hpp"
 #include "sphere/fn/PlanetHeat.hpp"
 #include "sphere/fn/SphereHeatPipes.hpp"
@@ -124,18 +125,25 @@ Summary summarize(const SpherePlanet& p) {
 }
 
 void runChiliBenchmark(uint64_t seed, Workers* workers) {
-    std::printf("\n=== EXP 1: CHILI EARTH BENCHMARK (Tp0=4000 K, melt=%.1f%%, CO2=%.1f bar) ===\n",
+    // CHILI Protocol v1.0 (Lichtenberg et al. 2026, PSJ 7(5):108, DOI 10.3847/PSJ/ae593b):
+    // constant Bond albedo A = 0.10 with cloud radiative effects disabled (clear-sky OLR only),
+    // paired with fixed-albedo 0.30 sensitivity cases so caller-supplied albedo diverges cleanly.
+    std::printf("\n=== EXP 1: CHILI EARTH BENCHMARK (Tp0=4000 K, melt=%.1f%%, CO2=%.1f bar, clouds=OFF) ===\n",
                 100.0 * meltFractionOf(4000.0), ChiliCo2Bar);
     std::printf("  case               albedo   tSolid_kyr  tOcean_kyr  Tp_5Myr  Ts_5Myr  CO2_bar  surf%%  trap%%  wErr      cErr\n");
-    struct Case { const char* name; double oceans; double albedo; };
+    struct Case { const char* name; double oceans; double albedo; bool disableClouds; };
     const Case cases[] = {
-        {"1_EO_alb0.10", 1.0, 0.10},
-        {"3_EO_alb0.10", 3.0, 0.10},
-        {"5_EO_alb0.10", 5.0, 0.10},
-        {"1_EO_alb0.30", 1.0, 0.30},
-        {"3_EO_alb0.30", 3.0, 0.30},
+        {"1_EO_chili_0.10", 1.0, 0.10, true},
+        {"3_EO_chili_0.10", 3.0, 0.10, true},
+        {"5_EO_chili_0.10", 5.0, 0.10, true},
+        {"1_EO_alb0.30",    1.0, 0.30, true},
+        {"3_EO_alb0.30",    3.0, 0.30, true},
     };
     for (const auto& c : cases) {
+        const ScopedRadiativeOverride radOverride(RadiativeBenchmarkOverride{
+            .fixedBondAlbedo = c.albedo,
+            .disableClouds = c.disableClouds,
+        });
         SpherePlanet p = makeCustomStart(seed, BulkThermalAuditLevel, 4000.0, c.oceans * EarthOceanM3, ChiliCo2Bar, c.albedo, 1.0, workers, true);
         double tSolid = -1.0, tOcean = -1.0;
         const auto cb = [&](const EvolutionProgress& ep) {
@@ -146,7 +154,7 @@ void runChiliBenchmark(uint64_t seed, Workers* workers) {
         const double surfPct = 100.0 * p.surfaceWater / p.ledger.waterInventory;
         const double trapPct = 100.0 * mantleWaterVolume(p) / p.ledger.waterInventory;
         std::printf("  %-18s  %4.2f   %10.1f  %10.1f  %7.1f  %7.1f  %7.2f  %5.1f  %5.1f  %.2e  %.2e\n",
-                    c.name, c.albedo, tSolid / 1e3, tOcean / 1e3,
+                    c.name, p.state.bondAlbedo, tSolid / 1e3, tOcean / 1e3,
                     p.state.mantlePotentialKelvin, p.surfaceKelvin, p.state.co2Bar,
                     surfPct, trapPct, waterBudgetError(p), carbonBudgetError(p));
     }
@@ -294,11 +302,12 @@ void runPerturbationSensitivity(uint64_t seed, int level, Workers* workers) {
 int initialAuditCommand(const Arguments& arguments) {
     const uint64_t seed = arguments.seed();
     const int spatialLevel = std::clamp(int(arguments.number("level", AuthoritativeGlobeLevel)), 2, 6);
+    const std::string only = arguments.text("only", "");
     Workers workers;
-    runChiliBenchmark(seed, &workers);
-    runEnergyBalanceAudit(seed, &workers);
-    runStepConvergence(seed, &workers);
-    runMeltFractionComparison(seed, spatialLevel, &workers);
-    runPerturbationSensitivity(seed, spatialLevel, &workers);
+    if (only.empty() || only == "chili") runChiliBenchmark(seed, &workers);
+    if (only.empty() || only == "energy") runEnergyBalanceAudit(seed, &workers);
+    if (only.empty() || only == "steps") runStepConvergence(seed, &workers);
+    if (only.empty() || only == "melt") runMeltFractionComparison(seed, spatialLevel, &workers);
+    if (only.empty() || only == "perturb") runPerturbationSensitivity(seed, spatialLevel, &workers);
     return 0;
 }

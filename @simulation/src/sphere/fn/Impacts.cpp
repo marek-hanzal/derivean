@@ -276,7 +276,12 @@ CraterScaling computeImpactScaling(
 
     const double R = 0.5 * out.finalDiameterM;
     const double aSemi = R * std::sqrt(out.ellipticity);
-    out.ejectaRadiusM = std::clamp(aSemi * 3.1, aSemi + 500.0, PlanetRadius * 0.22);
+    // Housen et al. (1983) / Melosh (1989) continuous ejecta blanket reach (~3.1 * aSemi),
+    // bounded physically by the planetary antipode pi * R_p so lo <= hi always holds even
+    // for giant Late Veneer basin-forming impacts (R >= 1,400 km).
+    constexpr double MaxSphericalReachM = std::numbers::pi * PlanetRadius;
+    const double minReachM = std::min(aSemi + 500.0, MaxSphericalReachM);
+    out.ejectaRadiusM = std::clamp(aSemi * 3.1, minReachM, MaxSphericalReachM);
     // Impact melt sheet thickness proxy (Grieve & Cintala 1992): scales super-linearly with diameter above ~5 km.
     out.meltThicknessM = complex ? std::clamp(0.015 * out.finalDiameterM * smooth01(3200.0, 20000.0, out.finalDiameterM), 0.0, 1800.0) : 0.0;
 
@@ -318,7 +323,7 @@ bool applyCratersToPlanet(SpherePlanet& planet) {
         const double ell = std::clamp(c.ellipticity, 1.0, 2.4);
         const double aSemi = R * std::sqrt(ell);
         const double bSemi = R / std::sqrt(ell);
-        const double outerR = std::min(c.ejectaRadiusM, 2.6 * aSemi);
+        const double outerR = std::min({c.ejectaRadiusM, 2.6 * aSemi, std::numbers::pi * PlanetRadius});
         const double cosOuter = exact::cos(std::min(std::numbers::pi, outerR / PlanetRadius));
         const int32_t seedCell = locateCell(grid, c.unitDir);
         const auto envCenter = sphereImpactEnvironment(planet, size_t(seedCell));
@@ -571,13 +576,25 @@ ImpactRelief evaluateImpactRelief(const std::vector<ImpactCrater>& craters, Vec3
         }
         const Vec3 azimDir = (hasFlightAxis && tangLen > 1e-12) ? (side * cosPhi - fwd * sinPhi) : Vec3{};
 
-        // For giant craters already excavated onto IcoGrid, scale down macro bowl depth to avoid double-excavating
-        // while keeping crisp sub-cell terraced rims, central peaks, and peak rings!
-        const double bowlScale = c.excavatedOnGrid ? 0.35 : 1.0;
+        // For giant craters already excavated onto IcoGrid, omit the macro bowl depression and
+        // macro ejecta blanket (both are already conservatively represented on the L5 mesh)
+        // and apply only strictly zero-net-volume sub-cell detail (terraced inner wall,
+        // central peak, peak ring). For sub-L5 craters, add a smooth continuous ejecta
+        // balancing apron on rho in [1, 3.1] so every crater has exact zero net displaced
+        // volume (zero rock creation and zero off-ledger water creation at fixed sea level).
+        constexpr double TerrMeanBias = -0.14609186220737017;
+        constexpr double ComplexWallCavInt = 0.33165999916666561;
+        constexpr double CentralPeakInt = 0.0097999714936583583;
+        constexpr double PeakRingInt = 0.072316073755222282;
+        constexpr double ExcPeakBeta = 0.27400460794354503;
+        constexpr double ExcRingBeta = 0.52126484957024877;
+
         const double f = c.freshness * mip;
-        const double depth = c.depthM * f * bowlScale;
-        const double rimH = c.rimHeightM * f * (0.75 + 0.25 * butterfly);
-        const double dRimDphi = c.rimHeightM * f * 0.25 * dButterflyDphi;
+        const bool excavated = c.excavatedOnGrid;
+        const double depth = excavated ? 0.0 : (c.depthM * f);
+        const double terrDepth = c.depthM * f;
+        const double rimH = excavated ? 0.0 : (c.rimHeightM * f * (0.75 + 0.25 * butterfly));
+        const double dRimDphi = excavated ? 0.0 : (c.rimHeightM * f * 0.25 * dButterflyDphi);
         const double peakH = c.centralPeakM * f;
         const double ringH = c.peakRingM * f;
 
@@ -588,35 +605,76 @@ ImpactRelief evaluateImpactRelief(const std::vector<ImpactCrater>& craters, Vec3
         if (rhoEff < 1.0) {
             const bool complex = (2.0 * R) >= 3200.0;
             if (!complex) {
-                // Simple bowl crater: smooth parabolic cavity rising to asymmetric rimH at rho = 1.
-                const double t = rhoEff * rhoEff;
-                h = -depth * (1.0 - t) + rimH * t * t;
-                dhdrho = 2.0 * depth * rhoEff + 4.0 * rimH * t * rhoEff;
-                dhdphi = dRimDphi * t * t;
+                if (!excavated) {
+                    // Simple bowl crater: smooth parabolic cavity rising to asymmetric rimH at rho = 1.
+                    const double t = rhoEff * rhoEff;
+                    h = -depth * (1.0 - t) + rimH * t * t;
+                    dhdrho = 2.0 * depth * rhoEff + 4.0 * rimH * t * rhoEff;
+                    dhdphi = dRimDphi * t * t;
+                }
             } else {
                 // Complex terraced crater: flat melt-sheet floor, steep slumped inner wall, raised rim.
-                const double wallT = smooth01(0.62, 1.0, rhoEff);
-                const double dWall = dSmooth01(0.62, 1.0, rhoEff);
+                if (!excavated) {
+                    const double wallT = smooth01(0.62, 1.0, rhoEff);
+                    const double dWall = dSmooth01(0.62, 1.0, rhoEff);
+                    h = -depth * (1.0 - wallT) + rimH * wallT;
+                    dhdrho = (depth + rimH) * dWall;
+                    dhdphi = dRimDphi * wallT;
+                }
+                // Zero-net-volume slumped inner-wall terraces with exact product-rule slope derivative.
                 const double terrArg = std::clamp((rhoEff - 0.65) / 0.35, 0.0, 1.0) * 2.0 * std::numbers::pi;
-                const double terrEnv = smooth01(0.65, 0.78, rhoEff) * (1.0 - smooth01(0.92, 1.0, rhoEff));
-                const double terrace = 0.06 * depth * exact::sin(terrArg);
-                h = -depth * (1.0 - wallT) + rimH * wallT + terrace * terrEnv;
-                dhdrho = (depth + rimH) * dWall + 0.06 * depth * exact::cos(terrArg) * (2.0 * std::numbers::pi / 0.35) * terrEnv;
-                dhdphi = dRimDphi * wallT;
+                const double terrRise = smooth01(0.65, 0.78, rhoEff);
+                const double dTerrRise = dSmooth01(0.65, 0.78, rhoEff);
+                const double terrFall = 1.0 - smooth01(0.92, 1.0, rhoEff);
+                const double dTerrFall = -dSmooth01(0.92, 1.0, rhoEff);
+                const double terrEnv = terrRise * terrFall;
+                const double dTerrEnv = dTerrRise * terrFall + terrRise * dTerrFall;
+                const double terrace = 0.06 * terrDepth * (exact::sin(terrArg) - TerrMeanBias);
+                const double dTerrace = (rhoEff > 0.65 && rhoEff < 1.0)
+                    ? (0.06 * terrDepth * exact::cos(terrArg) * (2.0 * std::numbers::pi / 0.35))
+                    : 0.0;
+                h += terrace * terrEnv;
+                dhdrho += dTerrace * terrEnv + terrace * dTerrEnv;
 
-                // Central rebound peak inside rho < 0.50 (Gaussian decays below 1e-5 at cutoff).
+                // Central rebound peak inside rho < 0.50 (zero-mean DoG when already excavated on L5).
                 if (peakH > 1.0 && rhoEff < 0.50) {
                     const double s = rhoEff / 0.14;
-                    const double e = exact::exp(-s * s);
-                    h += peakH * e;
-                    dhdrho += peakH * e * (-2.0 * s / 0.14);
+                    const double e1 = exact::exp(-s * s);
+                    if (!excavated) {
+                        h += peakH * e1;
+                        dhdrho += peakH * e1 * (-2.0 * s / 0.14);
+                    } else {
+                        const double e2 = exact::exp(-0.25 * s * s);
+                        const double cut = 1.0 - smooth01(0.38, 0.50, rhoEff);
+                        const double dCut = -dSmooth01(0.38, 0.50, rhoEff);
+                        const double invNorm = 1.0 / (1.0 - ExcPeakBeta);
+                        const double gVal = (e1 - ExcPeakBeta * e2) * invNorm;
+                        const double dGDrho = (e1 * (-2.0 * s) - ExcPeakBeta * e2 * (-0.5 * s)) * (invNorm / 0.14);
+                        h += peakH * gVal * cut;
+                        dhdrho += peakH * (dGDrho * cut + gVal * dCut);
+                    }
                 }
                 // Inner peak-ring ridge at rho ~ 0.48 for multi-ring basins (D >= 25 km).
                 if (ringH > 1.0 && rhoEff > 0.18 && rhoEff < 0.78) {
                     const double s = (rhoEff - 0.48) / 0.085;
-                    const double e = exact::exp(-s * s);
-                    h += ringH * e;
-                    dhdrho += ringH * e * (-2.0 * s / 0.085);
+                    const double e1 = exact::exp(-s * s);
+                    if (!excavated) {
+                        h += ringH * e1;
+                        dhdrho += ringH * e1 * (-2.0 * s / 0.085);
+                    } else {
+                        const double e2 = exact::exp(-0.25 * s * s);
+                        const double rRise = smooth01(0.18, 0.28, rhoEff);
+                        const double dRRise = dSmooth01(0.18, 0.28, rhoEff);
+                        const double rFall = 1.0 - smooth01(0.68, 0.78, rhoEff);
+                        const double dRFall = -dSmooth01(0.68, 0.78, rhoEff);
+                        const double cut = rRise * rFall;
+                        const double dCut = dRRise * rFall + rRise * dRFall;
+                        const double invNorm = 1.0 / (1.0 - ExcRingBeta);
+                        const double gVal = (e1 - ExcRingBeta * e2) * invNorm;
+                        const double dGDrho = (e1 * (-2.0 * s) - ExcRingBeta * e2 * (-0.5 * s)) * (invNorm / 0.085);
+                        h += ringH * gVal * cut;
+                        dhdrho += ringH * (dGDrho * cut + gVal * dCut);
+                    }
                 }
             }
             const double floorMelt = (1.0 - smooth01(0.55, 0.88, rhoEff)) * c.freshness * reachEnv;
@@ -647,17 +705,100 @@ ImpactRelief evaluateImpactRelief(const std::vector<ImpactCrater>& craters, Vec3
             const double taper = 1.0 - smooth01(2.2, 3.1, rhoEff);
             const double dTaper = -dSmooth01(2.2, 3.1, rhoEff);
             const double invRho3 = 1.0 / (rhoEff * rhoEff * rhoEff);
-            const double outBlend = smooth01(1.0, 1.45, rhoEff);
-            const double dOutBlend = dSmooth01(1.0, 1.45, rhoEff);
-            const double rimFactor = 0.75 + 0.25 * butterfly;
-            const double outFactor = rimFactor + outBlend * 0.75 * (butterfly - 1.0);
-            const double dOutFactorDrho = dOutBlend * 0.75 * (butterfly - 1.0);
-            const double dOutFactorDphi = (0.25 + 0.75 * outBlend) * dButterflyDphi;
-            const double rimScale = c.rimHeightM * f;
-            h = rimScale * outFactor * invRho3 * taper;
-            dhdrho = rimScale * (dOutFactorDrho * invRho3 * taper
-                                 + outFactor * ((-3.0 * invRho3 / rhoEff) * taper + invRho3 * dTaper));
-            dhdphi = rimScale * dOutFactorDphi * invRho3 * taper;
+            if (!excavated) {
+                const double outBlend = smooth01(1.0, 1.45, rhoEff);
+                const double dOutBlend = dSmooth01(1.0, 1.45, rhoEff);
+                const double rimFactor = 0.75 + 0.25 * butterfly;
+                const double outFactor = rimFactor + outBlend * 0.75 * (butterfly - 1.0);
+                const double dOutFactorDrho = dOutBlend * 0.75 * (butterfly - 1.0);
+                const double dOutFactorDphi = (0.25 + 0.75 * outBlend) * dButterflyDphi;
+                const double rimScale = c.rimHeightM * f;
+                h = rimScale * outFactor * invRho3 * taper;
+                dhdrho = rimScale * (dOutFactorDrho * invRho3 * taper
+                                     + outFactor * ((-3.0 * invRho3 / rhoEff) * taper + invRho3 * dTaper));
+                dhdphi = rimScale * dOutFactorDphi * invRho3 * taper;
+
+                // Volume-conserving continuous ejecta balancing apron psi(rho) = rise * taper / rho^2
+                // on [1.0, 3.1]: decays smoothly outward like distal ejecta, vanishes with zero slope
+                // at rho = 1.0 and rho = 3.1 so rim crest continuity is exact while total displaced
+                // volume integral over the crater footprint equals zero.
+                const double psiRise = smooth01(1.0, 1.35, rhoEff);
+                const double dPsiRise = dSmooth01(1.0, 1.35, rhoEff);
+                const double invRho2 = 1.0 / (rhoEff * rhoEff);
+                const double psi = psiRise * taper * invRho2;
+                const double dPsi = (dPsiRise * taper + psiRise * dTaper) * invRho2 - 2.0 * psi / rhoEff;
+                if (psi > 0.0 || dPsi != 0.0) {
+                    const bool complex = (2.0 * R) >= 3200.0;
+                    double meanB = 1.0;
+                    if (obliq > 1e-4) {
+                        constexpr int NAz = 12;
+                        double bSum = 0.0;
+                        for (int k = 0; k < NAz; ++k) {
+                            const double a = (double(k) + 0.5) * (2.0 * std::numbers::pi / double(NAz));
+                            const double cA = exact::cos(a);
+                            const double sA = exact::sin(a);
+                            const double rb = 1.0 + obliq * (0.45 * (sA * sA - 0.5) + 0.35 * cA
+                                                             - 0.55 * smooth01(-0.35, -0.95, cA));
+                            bSum += std::max(0.12, rb);
+                        }
+                        meanB = bSum / double(NAz);
+                    }
+                    const double meanRimFactor = 0.75 + 0.25 * meanB;
+                    double iIn = 0.0;
+                    if (!complex) {
+                        iIn = -0.25 * depth + (1.0 / 6.0) * rimScale * meanRimFactor;
+                    } else {
+                        iIn = -ComplexWallCavInt * depth + (0.5 - ComplexWallCavInt) * rimScale * meanRimFactor
+                            + (peakH > 1.0 ? CentralPeakInt * peakH : 0.0)
+                            + (ringH > 1.0 ? PeakRingInt * ringH : 0.0);
+                    }
+                    // Piecewise 4-point Gauss-Legendre quadrature across smooth01 knots on [1.0, rMax].
+                    const double reachRatio = c.ejectaRadiusM / R;
+                    const double rMax = std::min(3.1, 0.99 * reachRatio);
+                    double kEj = 0.0;
+                    double kPsi = 0.0;
+                    if (rMax > 1.0) {
+                        double knots[6];
+                        int nKnots = 0;
+                        knots[nKnots++] = 1.0;
+                        for (double kVal : {1.35, 1.45, 2.2, 0.82 * reachRatio}) {
+                            if (kVal > 1.0 + 1e-9 && kVal < rMax - 1e-9) knots[nKnots++] = kVal;
+                        }
+                        knots[nKnots++] = rMax;
+                        std::sort(knots, knots + nKnots);
+                        static constexpr double GlX[4] = {
+                            -0.86113631159405257, -0.33998104358485626,
+                             0.33998104358485626,  0.86113631159405257
+                        };
+                        static constexpr double GlW[4] = {
+                             0.34785484513745386,  0.65214515486254614,
+                             0.65214515486254614,  0.34785484513745386
+                        };
+                        for (int seg = 0; seg + 1 < nKnots; ++seg) {
+                            const double a = knots[seg];
+                            const double b = knots[seg + 1];
+                            if (b - a <= 1e-12) continue;
+                            const double mid = 0.5 * (a + b);
+                            const double half = 0.5 * (b - a);
+                            for (int q = 0; q < 4; ++q) {
+                                const double rq = mid + half * GlX[q];
+                                const double wq = half * GlW[q];
+                                const double reQ = 1.0 - smooth01(0.82 * reachRatio, 0.99 * reachRatio, rq);
+                                const double tapQ = 1.0 - smooth01(2.2, 3.1, rq);
+                                const double obQ = smooth01(1.0, 1.45, rq);
+                                const double ofQ = meanRimFactor + obQ * 0.75 * (meanB - 1.0);
+                                kEj += wq * ofQ * (1.0 / (rq * rq)) * tapQ * reQ;
+                                kPsi += wq * smooth01(1.0, 1.35, rq) * tapQ * reQ / rq;
+                            }
+                        }
+                    }
+                    if (kPsi > 1e-9) {
+                        const double hBal = -(iIn + rimScale * kEj) / kPsi;
+                        h += hBal * psi;
+                        dhdrho += hBal * dPsi;
+                    }
+                }
+            }
             out.ejecta = std::max(out.ejecta, std::min(1.0, invRho3 * taper * butterfly * c.freshness * reachEnv));
         }
 

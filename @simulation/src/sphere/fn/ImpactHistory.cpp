@@ -6,6 +6,7 @@
 #include "geometry/constant/Sphere.hpp"
 #include "planet/constant/Scale.hpp"
 #include "sphere/fn/IcoGrid.hpp"
+#include "sphere/fn/PlanetHeat.hpp"
 #include "sphere/fn/SphereMarine.hpp"
 #include "sphere/fn/SphereSurface.hpp"
 #include "sphere/fn/SphereTectonics.hpp"
@@ -64,6 +65,42 @@ int samplePoisson(double lambda, uint64_t key) {
     const double u2 = unitHash(key ^ 0x2222ULL);
     const double z = std::sqrt(-2.0 * exact::log(u1)) * exact::cos(2.0 * std::numbers::pi * u2);
     return std::max(0, int(std::llround(lambda + std::sqrt(lambda) * z)));
+}
+
+void advanceCrater(const SpherePlanet& planet, ImpactCrater& crater, double dt) {
+    if (!(dt > 0.0)) return;
+    const IcoGrid& grid = *planet.grid;
+    const Vec3 before = crater.unitDir;
+    const double distance = dt / PlanetRadius;
+    const Vec3 midpoint = normalized(before + velocityAt(planet, before) * (0.5 * distance));
+    const Vec3 after = normalized(before + velocityAt(planet, midpoint) * distance);
+    crater.unitDir = after;
+    crater.impactDirTangent = crater.impactDirTangent - (before + after)
+        * (dot(crater.impactDirTangent, after) / (1.0 + dot(before, after)));
+
+    const int cell = locateCell(grid, after);
+    const size_t ci = size_t(cell);
+    const double melt = planet.magmaShare[ci];
+    const double radiusKm = std::max(0.2, crater.radiusM / 1000.0);
+    const double depthM = std::max(50.0, crater.depthM);
+    // Couple crater erasure to subaerial fluvial runoff (gated by !submerged so abyssal
+    // seafloor craters are not eroded by rain, using committed riverDischarge rather than
+    // publishSurface-only precipitation for bit-exact seek determinism), tectonic strain
+    // rate, subduction recycling, and warm/molten viscous relaxation (W4-C3).
+    const bool submerged = sphereExposedSurfaceAt(planet, ci) > planet.elevation[ci];
+    const double runoffMPerYr = (!submerged && planet.surfaceWater > 0.0 && planet.riverDischarge.size() == size_t(grid.cells))
+        ? std::min(5.0, std::max(0.0, double(planet.riverDischarge[ci]) / grid.area[ci])) : 0.0;
+    const double slope = planet.macroGrad.size() == size_t(grid.cells) ? length(planet.macroGrad[ci]) : 0.0;
+    const double erosiveRateMPerYr = 5.0e-6 * runoffMPerYr * (1.0 + 15.0 * slope);
+    const double erosion = erosiveRateMPerYr / depthM;
+    const double tectonicShear = planet.strainRate.size() == size_t(grid.cells)
+        ? 0.25 * std::max(0.0, double(planet.strainRate[ci])) : 0.0;
+    const double lidKm = planet.solidLid.size() == size_t(grid.cells) ? double(planet.solidLid[ci]) * 0.001 : 60.0;
+    const double thermalRelax = lidKm < 25.0 ? ((25.0 - lidKm) / 25.0) / (45.0 * Myr) : 0.0;
+    const double gardening = 1.0 / (2.5e9 * radiusKm);
+    const double viscous = melt * melt / (8.0 * Myr) + thermalRelax;
+    const double erased = slabVolumeAt(planet, ci) / (grid.area[ci] * 7100.0) / (28.0 * Myr);
+    crater.freshness *= exact::exp(-dt * (gardening + erosion + tectonicShear + viscous + erased));
 }
 
 } // namespace
@@ -128,37 +165,7 @@ bool stepPlanetaryImpacts(SpherePlanet& planet, double fromYears, double toYears
     const IcoGrid& grid = *planet.grid;
     const double dt = toYears - fromYears;
     for (ImpactCrater& crater : planet.craters) {
-        const Vec3 before = crater.unitDir;
-        const double distance = dt / PlanetRadius;
-        const Vec3 midpoint = normalized(before + velocityAt(planet, before) * (0.5 * distance));
-        const Vec3 after = normalized(before + velocityAt(planet, midpoint) * distance);
-        crater.unitDir = after;
-        crater.impactDirTangent = crater.impactDirTangent - (before + after)
-            * (dot(crater.impactDirTangent, after) / (1.0 + dot(before, after)));
-
-        const int cell = locateCell(grid, after);
-        const size_t ci = size_t(cell);
-        const double melt = planet.magmaShare[ci];
-        const double radiusKm = std::max(0.2, crater.radiusM / 1000.0);
-        const double depthM = std::max(50.0, crater.depthM);
-        // Couple crater erasure to subaerial fluvial runoff (gated by !submerged so abyssal
-        // seafloor craters are not eroded by rain, using committed riverDischarge rather than
-        // publishSurface-only precipitation for bit-exact seek determinism), tectonic strain
-        // rate, subduction recycling, and warm/molten viscous relaxation (W4-C3).
-        const bool submerged = sphereExposedSurfaceAt(planet, ci) > planet.elevation[ci];
-        const double runoffMPerYr = (!submerged && planet.surfaceWater > 0.0 && planet.riverDischarge.size() == size_t(grid.cells))
-            ? std::min(5.0, std::max(0.0, double(planet.riverDischarge[ci]) / grid.area[ci])) : 0.0;
-        const double slope = planet.macroGrad.size() == size_t(grid.cells) ? length(planet.macroGrad[ci]) : 0.0;
-        const double erosiveRateMPerYr = 5.0e-6 * runoffMPerYr * (1.0 + 15.0 * slope);
-        const double erosion = erosiveRateMPerYr / depthM;
-        const double tectonicShear = planet.strainRate.size() == size_t(grid.cells)
-            ? 0.25 * std::max(0.0, double(planet.strainRate[ci])) : 0.0;
-        const double lidKm = planet.solidLid.size() == size_t(grid.cells) ? double(planet.solidLid[ci]) * 0.001 : 60.0;
-        const double thermalRelax = lidKm < 25.0 ? ((25.0 - lidKm) / 25.0) / (45.0 * Myr) : 0.0;
-        const double gardening = 1.0 / (2.5e9 * radiusKm);
-        const double viscous = melt * melt / (8.0 * Myr) + thermalRelax;
-        const double erased = slabVolumeAt(planet, ci) / (grid.area[ci] * 7100.0) / (28.0 * Myr);
-        crater.freshness *= exact::exp(-dt * (gardening + erosion + tectonicShear + viscous + erased));
+        advanceCrater(planet, crater, dt);
     }
     std::erase_if(planet.craters, [](const ImpactCrater& crater) { return crater.freshness < 0.06; });
 
@@ -168,18 +175,40 @@ bool stepPlanetaryImpacts(SpherePlanet& planet, double fromYears, double toYears
         [](double time, const PrimordialImpactor& body) { return time < body.arrivalYears; });
     if (first == bodies.end() || first->arrivalYears > toYears) return false;
     bool datumUpdated = false;
+    const size_t newStart = planet.craters.size();
+    constexpr double SphereAreaM2 = 4.0 * std::numbers::pi * PlanetRadius * PlanetRadius;
+    // Senshu et al. (2002) Eq. 11 / Marchi et al. (2014) shock-heating retention into
+    // magma ocean / mantle (~30% of kinetic energy on molten targets; 15% deep mantle
+    // share on solid giant impacts where melt sheets & ocean vaporization are separate).
+    constexpr double MoltenImpactHeatFraction = 0.30;
+    constexpr double SolidGiantMantleHeatFraction = 0.15;
     for (auto it = first; it != bodies.end() && it->arrivalYears <= toYears; ++it) {
         const auto& body = *it;
         const size_t cell = size_t(locateCell(grid, body.direction));
         const double melt = planet.magmaShare[cell];
-        if (melt >= 1.0) continue;
         if (!datumUpdated) {
             updateSphereAtmosphericDatum(planet, workers);
             datumUpdated = true;
         }
         const auto environment = sphereImpactEnvironment(planet, cell);
         const auto sc = computeImpactScaling(body.diameterM, body.velocityKmS, body.angleDeg, body.kind, environment);
-        if (sc.airburst || sc.finalDiameterM < 2000.0) continue;
+        if (sc.airburst) continue;
+
+        // Inject conserved shock-heating enthalpy into mantle/magma ocean even when the
+        // target surface is fully molten (Marchi et al. 2014, Nature 511, 578-582).
+        const double strikeEnergyJ = 0.5 * sc.impactorMassKg * sc.surfaceVelocityMs * sc.surfaceVelocityMs;
+        if (strikeEnergyJ > 0.0 && (melt >= 1.0 || strikeEnergyJ >= 1.0e22)) {
+            const double heatShare = (melt >= 1.0) ? MoltenImpactHeatFraction : SolidGiantMantleHeatFraction;
+            const double dEnthalpyJm2 = (heatShare * strikeEnergyJ) / SphereAreaM2;
+            const double beforeH = mantleEnthalpyJm2(planet.state.mantlePotentialKelvin);
+            planet.state.mantlePotentialKelvin = mantlePotentialFromEnthalpy(beforeH + dEnthalpyJm2);
+        }
+        if (sc.finalDiameterM >= 20'000.0 || sc.energyJoules >= 1.0e20) {
+            planet.eventLedger.record(PlanetaryEventKind::LargeImpact, body.arrivalYears, body.direction,
+                                      sc.energyJoules, sc.impactorMassKg + sc.ejectaDustKg,
+                                      sc.finalDiameterM * 0.001);
+        }
+        if (melt >= 1.0 || sc.finalDiameterM < 2000.0) continue;
         if (melt > 0.78 && sc.finalDiameterM < 60'000.0) continue;
         planet.craters.push_back(ImpactCrater{
             .id = body.id,
@@ -200,16 +229,17 @@ bool stepPlanetaryImpacts(SpherePlanet& planet, double fromYears, double toYears
             .cosReach = exact::cos(std::min(std::numbers::pi, sc.ejectaRadiusM / PlanetRadius)),
             .energyJoules = sc.energyJoules,
         });
-        if (sc.finalDiameterM >= 20'000.0 || sc.energyJoules >= 1.0e20) {
-            planet.eventLedger.record(PlanetaryEventKind::LargeImpact, body.arrivalYears, body.direction,
-                                      sc.energyJoules, sc.impactorMassKg + sc.ejectaDustKg,
-                                      sc.finalDiameterM * 0.001);
-        }
     }
 
-    // The inspection limit applies only after each arrival has had its
-    // one chance to excavate the committed rock surface.
+    // Excavate freshly arrived craters at arrival freshness (1.0), then advance them over
+    // the exact remaining interval (toYears - formedAtYears) so crater freshness and drift
+    // are strictly invariant to geological step batching.
     const bool excavated = applyCratersToPlanet(planet);
+    for (size_t i = newStart; i < planet.craters.size(); ++i) {
+        const double elapsed = toYears - planet.craters[i].formedAtYears;
+        if (elapsed > 0.0) advanceCrater(planet, planet.craters[i], elapsed);
+    }
+    std::erase_if(planet.craters, [](const ImpactCrater& crater) { return crater.freshness < 0.06; });
     if (planet.craters.size() > MaxPreservedCraters) {
         std::sort(planet.craters.begin(), planet.craters.end(), [](const auto& a, const auto& b) {
             const double scoreA = a.radiusM * a.freshness;
