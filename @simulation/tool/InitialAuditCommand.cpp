@@ -1,4 +1,4 @@
-// Phase 0.0 initial-condition audit CLI (297 lines): CHILI magma-ocean benchmark,
+// Phase 0.0 initial-condition audit CLI (304 lines): CHILI magma-ocean benchmark,
 // melt-fraction comparison (20/50/100%), end-to-end geological energy balance,
 // solidification time-step convergence, and initial thermal-perturbation sensitivity.
 #include "Arguments.hpp"
@@ -34,6 +34,10 @@ namespace {
 constexpr double SphereArea = 4.0 * std::numbers::pi * PlanetRadius * PlanetRadius;
 constexpr double EarthOceanM3 = 1.335e18; // Charette & Smith (2010)
 constexpr double ChiliCo2Bar = 1.0e21 * Gravity / (SphereArea * 1.0e5); // 1e21 kg CO2 (~196 bar)
+// Bulk 0D thermal/volatile audits (CHILI magma-ocean cooling, energy balance, solidification dt convergence)
+// intentionally use coarse icosahedral meshes because they verify global column conservation rather than spatial plates.
+constexpr int BulkThermalAuditLevel = 2;
+constexpr int EnergyBalanceAuditLevel = 3;
 
 double meltFractionOf(double tpK) {
     const double melt = mantleMeltMassKgM2(tpK);
@@ -132,7 +136,7 @@ void runChiliBenchmark(uint64_t seed, Workers* workers) {
         {"3_EO_alb0.30", 3.0, 0.30},
     };
     for (const auto& c : cases) {
-        SpherePlanet p = makeCustomStart(seed, 2, 4000.0, c.oceans * EarthOceanM3, ChiliCo2Bar, c.albedo, 1.0, workers, true);
+        SpherePlanet p = makeCustomStart(seed, BulkThermalAuditLevel, 4000.0, c.oceans * EarthOceanM3, ChiliCo2Bar, c.albedo, 1.0, workers, true);
         double tSolid = -1.0, tOcean = -1.0;
         const auto cb = [&](const EvolutionProgress& ep) {
             if (tSolid < 0.0 && ep.magmaOceanClosed) tSolid = ep.currentYears;
@@ -148,15 +152,15 @@ void runChiliBenchmark(uint64_t seed, Workers* workers) {
     }
 }
 
-void runMeltFractionComparison(uint64_t seed, Workers* workers) {
-    std::printf("\n=== EXP 2: INITIAL MELT FRACTION (seed=%llu, L=4, 1.45e18 m3 H2O, alb=0.30) ===\n",
-                (unsigned long long)seed);
+void runMeltFractionComparison(uint64_t seed, int level, Workers* workers) {
+    std::printf("\n=== EXP 2: INITIAL MELT FRACTION (seed=%llu, L=%d, 1.45e18 m3 H2O, alb=0.30) ===\n",
+                (unsigned long long)seed, level);
     const double temps[] = {2300.0, 3000.0, 4000.0};
     const double ages[] = {1e3, 1e4, 1e5, 5e5, 1e6, 10e6, 100e6, 1e9, 4.6e9};
     for (double tp0 : temps) {
         std::printf("\n  --- Tp0 = %.0f K (initial melt = %.1f%%) ---\n", tp0, 100.0 * meltFractionOf(tp0));
         std::printf("  ageMyr      TpK     TsK   co2Bar  surf%%  trap%%  lidKm  felKm  cnt%%  lnd%%  lndMax  ocnMed\n");
-        SpherePlanet p = makeCustomStart(seed, 4, tp0, 1.45e18, 60.0, 0.30, 1.0, workers);
+        SpherePlanet p = makeCustomStart(seed, level, tp0, 1.45e18, 60.0, 0.30, 1.0, workers);
         double tSolid = -1.0, tOcean = -1.0;
         const auto cb = [&](const EvolutionProgress& ep) {
             if (tSolid < 0.0 && ep.magmaOceanClosed) tSolid = ep.currentYears;
@@ -177,8 +181,9 @@ void runMeltFractionComparison(uint64_t seed, Workers* workers) {
 }
 
 void runEnergyBalanceAudit(uint64_t seed, Workers* workers) {
-    std::printf("\n=== EXP 3: END-TO-END ENERGY BALANCE AUDIT (Tp0=4000 K, L=3) ===\n");
-    SpherePlanet p = makeCustomStart(seed, 3, 4000.0, 1.45e18, 60.0, 0.30, 1.0, workers);
+    std::printf("\n=== EXP 3: END-TO-END ENERGY BALANCE AUDIT (Tp0=4000 K, L=%d coarse diagnostic) ===\n",
+                EnergyBalanceAuditLevel);
+    SpherePlanet p = makeCustomStart(seed, EnergyBalanceAuditLevel, 4000.0, 1.45e18, 60.0, 0.30, 1.0, workers);
     // Walk through open magma ocean, lid quenching, ocean condensation, and heat-pipe volcanism.
     struct Phase { const char* label; double dtYr; int steps; };
     const Phase phases[] = {
@@ -224,11 +229,12 @@ void runEnergyBalanceAudit(uint64_t seed, Workers* workers) {
 }
 
 void runStepConvergence(uint64_t seed, Workers* workers) {
-    std::printf("\n=== EXP 4: SOLIDIFICATION TIME-STEP CONVERGENCE (Tp0=4000 K, 0->3 Myr, L=2) ===\n");
+    std::printf("\n=== EXP 4: SOLIDIFICATION TIME-STEP CONVERGENCE (Tp0=4000 K, 0->3 Myr, L=%d coarse diagnostic) ===\n",
+                BulkThermalAuditLevel);
     std::printf("  mode             steps   tSolid_kyr  Tp_3Myr  Ts_3Myr  surf%%   co2Bar\n");
     const double dts[] = {25e3, 5e3, 1e3};
     for (double dt : dts) {
-        SpherePlanet p = makeCustomStart(seed, 2, 4000.0, 1.45e18, 60.0, 0.30, 1.0, workers);
+        SpherePlanet p = makeCustomStart(seed, BulkThermalAuditLevel, 4000.0, 1.45e18, 60.0, 0.30, 1.0, workers);
         double tSolid = -1.0;
         const int nSteps = int(std::round(3.0e6 / dt));
         for (int s = 0; s < nSteps; ++s) {
@@ -241,7 +247,7 @@ void runStepConvergence(uint64_t seed, Workers* workers) {
                     dt, nSteps, tSolid / 1e3, p.state.mantlePotentialKelvin, p.surfaceKelvin,
                     100.0 * p.surfaceWater / p.ledger.waterInventory, p.state.co2Bar);
     }
-    SpherePlanet p = makeCustomStart(seed, 2, 4000.0, 1.45e18, 60.0, 0.30, 1.0, workers);
+    SpherePlanet p = makeCustomStart(seed, BulkThermalAuditLevel, 4000.0, 1.45e18, 60.0, 0.30, 1.0, workers);
     double tSolid = -1.0;
     int steps = 0;
     p = seekSpherePlanet(p, 3.0 * Myr, workers, [&](const EvolutionProgress& ep) {
@@ -253,13 +259,13 @@ void runStepConvergence(uint64_t seed, Workers* workers) {
                 100.0 * p.surfaceWater / p.ledger.waterInventory, p.state.co2Bar);
 }
 
-void runPerturbationSensitivity(uint64_t seed, Workers* workers) {
-    std::printf("\n=== EXP 5: INITIAL THERMAL PERTURBATION SENSITIVITY (seed=%llu, L=4, Tp0=4000 K) ===\n",
-                (unsigned long long)seed);
+void runPerturbationSensitivity(uint64_t seed, int level, Workers* workers) {
+    std::printf("\n=== EXP 5: INITIAL THERMAL PERTURBATION SENSITIVITY (seed=%llu, L=%d, Tp0=4000 K) ===\n",
+                (unsigned long long)seed, level);
     std::vector<std::vector<double>> fel46;
     const double scales[] = {0.25, 1.0, 2.0};
     for (double sc : scales) {
-        SpherePlanet p = makeCustomStart(seed, 4, 4000.0, 1.45e18, 60.0, 0.30, sc, workers);
+        SpherePlanet p = makeCustomStart(seed, level, 4000.0, 1.45e18, 60.0, 0.30, sc, workers);
         p = seekSpherePlanet(p, 1.0e9, workers);
         const auto s1 = summarize(p);
         p = seekSpherePlanet(p, 4.6e9, workers);
@@ -287,11 +293,12 @@ void runPerturbationSensitivity(uint64_t seed, Workers* workers) {
 
 int initialAuditCommand(const Arguments& arguments) {
     const uint64_t seed = arguments.seed();
+    const int spatialLevel = std::clamp(int(arguments.number("level", AuthoritativeGlobeLevel)), 2, 6);
     Workers workers;
     runChiliBenchmark(seed, &workers);
     runEnergyBalanceAudit(seed, &workers);
     runStepConvergence(seed, &workers);
-    runMeltFractionComparison(seed, &workers);
-    runPerturbationSensitivity(seed, &workers);
+    runMeltFractionComparison(seed, spatialLevel, &workers);
+    runPerturbationSensitivity(seed, spatialLevel, &workers);
     return 0;
 }

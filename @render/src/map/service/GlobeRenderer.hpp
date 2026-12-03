@@ -43,7 +43,7 @@ public:
     void reset(SDL_GPUDevice* device);
     void destroy(SDL_GPUDevice* device);
 
-    // Builds and uploads the subdivided ~55 km relief-displaced icosahedral mesh directly from `SphereWorld`.
+    // Builds and uploads the 2x-subdivided ~55 km relief-displaced icosahedral mesh directly from `SphereWorld`.
     void bakePlanet(SDL_GPUDevice* device, const derivean::sim::SphereWorld& world);
 
     // Uploads a pre-built `GlobeMeshData` (baked off-thread during world load) with zero main-thread CPU cost.

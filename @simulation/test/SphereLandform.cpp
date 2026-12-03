@@ -1,4 +1,4 @@
-// Cohesive SphereLandform conservation, sampling, LOD fade and worker-determinism suite (261 lines).
+// Cohesive SphereLandform conservation, sampling, LOD fade and worker-determinism suite (283 lines).
 #include "core/service/Workers.hpp"
 #include "geometry/constant/Sphere.hpp"
 #include "sphere/fn/IcoGrid.hpp"
@@ -139,6 +139,28 @@ void checkTerrainSampling(const SpherePlanet& regional, const SpherePlanet& deta
             coarseLod.ground == original.ground && coarseLod.cover == original.cover &&
             coarseLod.felsicM == original.felsicM && coarseLod.basaltM == original.basaltM,
             "fine footprints share the same material surface, Nyquist window fades cleanly over [0.5, 1.0] spacing, and coarse globe footprints avoid sub-Nyquist aliasing");
+
+    // 2x-subdivided GlobeMesh aligns 1:1 with SphereDetailGrid and surfaces landform relief without aliasing,
+    // while unsubdivided preview GlobeMesh stays at the regional balance.
+    const GlobeMeshData regionalMesh = buildGlobeMesh(regional, nullptr, true);
+    const GlobeMeshData detailedMesh = buildGlobeMesh(detailed, nullptr, true);
+    const GlobeMeshData previewReg = buildGlobeMesh(regional, nullptr, false);
+    const GlobeMeshData previewDet = buildGlobeMesh(detailed, nullptr, false);
+    require(detailedMesh.indices.size() == regional.grid->triangles.size() * 16 * 3 &&
+            detailedMesh.elevations.size() == fine.centre.size(),
+            "2x-subdivided globe mesh matches SphereDetailGrid vertex and triangle counts");
+    size_t matchIdx = 0;
+    double bestDot = -2.0;
+    for (size_t i = 0; i < detailedMesh.elevations.size(); ++i) {
+        const Vec3 p{detailedMesh.positions[i * 3 + 0], detailedMesh.positions[i * 3 + 1], detailedMesh.positions[i * 3 + 2]};
+        const double d = dot(p, u);
+        if (d > bestDot) { bestDot = d; matchIdx = i; }
+    }
+    const double globeDelta = double(detailedMesh.elevations[matchIdx]) - double(regionalMesh.elevations[matchIdx]);
+    require(bestDot > 1.0 - 1.0e-6 &&
+            std::abs(globeDelta - fullDelta) <= 1.0e-3 * std::max(1.0, std::abs(fullDelta)) &&
+            previewDet.elevations == previewReg.elevations,
+            "2x-subdivided globe mesh surfaces SphereLandform relief while unsubdivided preview avoids aliasing");
 }
 
 void checkShoreline(Workers& workers) {

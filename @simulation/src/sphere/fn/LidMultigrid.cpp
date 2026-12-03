@@ -1,7 +1,7 @@
 // Mixed-precision geometric multigrid V-cycle preconditioner on the nested icosahedral hierarchy
-// (674 lines): exact double Galerkin coarsening A_c = P^T A_f P and L0 (24x24) Cholesky preserve
+// (664 lines): exact double Galerkin coarsening A_c = P^T A_f P and L0 (24x24) Cholesky preserve
 // basal drag M even at K/M > 1e7 (cold planets, Tp <= 1050 K), while the persistent-team V-cycle
-// streams AoSoA-4 float32 LidRow4F32 + invDiag with hybrid nu(L6)=1 smoothing. Brandt (1977), Trottenberg et al. (2001).
+// streams AoSoA-4 float32 LidRow4F32 + invDiag with symmetric 2-step Chebyshev smoothing. Brandt (1977), Trottenberg et al. (2001).
 #include "sphere/fn/LidMultigrid.hpp"
 
 #include "sphere/fn/IcoGrid.hpp"
@@ -13,8 +13,8 @@
 namespace derivean::sim {
 namespace {
 
-// Inside a persistent team (sub-microsecond barriers), L4 (2562 cells), L5 (10242) and L6 (40962)
-// all parallelize cleanly; L3..L0 (<= 642 cells) execute serially on tid=0 with zero barriers.
+// Inside a persistent team (sub-microsecond barriers), L4 (2,562 cells) and authoritative L5 (10,242 cells)
+// parallelize cleanly; L3..L0 (<= 642 cells) execute serially on tid=0 with zero barriers.
 constexpr int MgTeamParallelCells = 2048;
 constexpr int MgSetupParallelCells = 4096;
 constexpr int MgSetupParallelEdges = 4096;
@@ -499,27 +499,22 @@ void applyLidMultigridVcycleTeam(const LidMultigridHierarchy& mg,
         auto& u = ws.levels[size_t(l)].u;
         auto& tmp = ws.levels[size_t(l)].tmp;
         auto& res = ws.levels[size_t(l)].res;
-        const bool singleSmooth = (l == L) && lidUseSingleFineSmooth(g.cells);
 
         if (l == L && !finePreStep1Ready) {
-            auto* __restrict dst1 = singleSmooth ? u.data() : tmp.data();
-            const float omega1 = singleSmooth ? LidSingleStepOmega : ChebOmega1;
             forLidBlocksTeam(g.cells, tid, teamSize, [&](int, int first, int last) {
                 for (int i = first; i < last; ++i) {
                     const TangentVectorF32 bi{float(rhs[size_t(i)].x), float(rhs[size_t(i)].y)};
                     b[size_t(i)] = bi;
-                    dst1[i] = invDiag[size_t(i)].apply(bi) * omega1;
+                    tmp[size_t(i)] = invDiag[size_t(i)].apply(bi) * ChebOmega1;
                 }
             });
             barrier.sync(teamSize);
         }
-        if (!singleSmooth) {
-            forLidBlocksTeam(g.cells, tid, teamSize, [&](int, int first, int last) {
-                spmvSmoothStepF32Range(first, last, rows4.data(), invDiag.data(), nbr4.data(),
-                                       b.data(), tmp.data(), u.data(), ChebOmega2);
-            });
-            barrier.sync(teamSize);
-        }
+        forLidBlocksTeam(g.cells, tid, teamSize, [&](int, int first, int last) {
+            spmvSmoothStepF32Range(first, last, rows4.data(), invDiag.data(), nbr4.data(),
+                                   b.data(), tmp.data(), u.data(), ChebOmega2);
+        });
+        barrier.sync(teamSize);
         forLidBlocksTeam(g.cells, tid, teamSize, [&](int, int first, int last) {
             spmvResidualF32Range(first, last, rows4.data(), nbr4.data(), b.data(), u.data(), res.data());
         });
@@ -602,7 +597,6 @@ void applyLidMultigridVcycleTeam(const LidMultigridHierarchy& mg,
         const auto& b = ws.levels[size_t(l)].b;
         auto& u = ws.levels[size_t(l)].u;
         auto& tmp = ws.levels[size_t(l)].tmp;
-        const bool singleSmooth = (l == L) && lidUseSingleFineSmooth(g.cells);
 
         forLidBlocksTeam(g.cells, tid, teamSize, [&](int, int first, int last) {
             prolongLevel(l, first, last);
@@ -610,19 +604,15 @@ void applyLidMultigridVcycleTeam(const LidMultigridHierarchy& mg,
         barrier.sync(teamSize);
 
         if (l == L) {
-            if (!singleSmooth) {
-                forLidBlocksTeam(g.cells, tid, teamSize, [&](int, int first, int last) {
-                    spmvSmoothStepF32Range(first, last, rows4.data(), invDiag.data(), nbr4.data(),
-                                           b.data(), u.data(), tmp.data(), ChebOmega2);
-                });
-                barrier.sync(teamSize);
-            }
-            const auto* __restrict postIn = singleSmooth ? u.data() : tmp.data();
-            const float postOmega = singleSmooth ? LidSingleStepOmega : ChebOmega1;
+            forLidBlocksTeam(g.cells, tid, teamSize, [&](int, int first, int last) {
+                spmvSmoothStepF32Range(first, last, rows4.data(), invDiag.data(), nbr4.data(),
+                                       b.data(), u.data(), tmp.data(), ChebOmega2);
+            });
+            barrier.sync(teamSize);
             forLidBlocksTeam(g.cells, tid, teamSize, [&](int block, int first, int last) {
                 ws.blockDot[size_t(block)] = spmvSmoothStepToDoubleDotRange(
                     first, last, rows4.data(), invDiag.data(), nbr4.data(),
-                    b.data(), rhs.data(), postIn, out.data(), postOmega);
+                    b.data(), rhs.data(), tmp.data(), out.data(), ChebOmega1);
             });
             barrier.sync(teamSize);
             if (tid == 0) {

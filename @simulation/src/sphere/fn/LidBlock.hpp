@@ -325,8 +325,8 @@ inline ColBlock2x2F32 invertBlockToColF32(Block2x2 d) {
 inline constexpr int LidItemsPerBlock = 512;
 static_assert(LidItemsPerBlock % 4 == 0);
 
-// Use 256-item blocks on L5 (10,242 cells -> 41 blocks instead of 21) to eliminate the 2:1 tail
-// across 16 cores while keeping 512-item blocks (80 blocks = 5 x 16) on L6 (40,962 cells).
+// Use 256-item blocks on authoritative L5 (10,242 cells -> 41 blocks instead of 21) to eliminate the 2:1 tail
+// across 16 cores, scaling up to 512-item blocks for larger diagnostic meshes (>16,384 cells).
 // Both block sizes are multiples of 4 so AoSoA-4 LidRow4F32 groups never span block boundaries.
 inline int lidBlockSize(int items) { return items <= 16384 ? 256 : LidItemsPerBlock; }
 

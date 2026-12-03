@@ -38,7 +38,7 @@ struct MantleInterpolation {
     double latitude{};
 };
 
-// Precomputed per-node ECEF velocity and polar-ring averages for O(1) cell sampling on L6.
+// Precomputed per-node ECEF velocity and polar-ring averages for O(1) cell sampling on the crust grid.
 struct MantleSampleCache {
     std::vector<Vec3> velEcef;
     double northTemp{}, southTemp{};

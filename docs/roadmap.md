@@ -1,6 +1,6 @@
 # DeRivean Simulation & World Roadmap
 
-Master roadmap for evolving DeRivean from its material-first global planetary core (`0 → 12.2 Gyr`) into a fully coupled, multi-scale physical world: interactive planetary genesis, sub-28 km landforms and volcanism, natural caves and groundwater, live global-to-voxel weather and disaster materialization, and evolving skeletal flora.
+Master roadmap for evolving DeRivean from its material-first global planetary core (`0 → 12.2 Gyr`) into a fully coupled, multi-scale physical world: interactive planetary genesis, sub-55 km landforms and volcanism, natural caves and groundwater, live global-to-voxel weather and disaster materialization, and evolving skeletal flora.
 
 > **Scope & ownership:** Cross-module architectural contract spanning `@simulation`, `@engine`, `@render`, `@audio`, and `@app`. Detailed physics and reference targets remain with their existing owners: [Architecture](architecture.md), [Spherical Surface](simulation/sphere-surface.md), [Reference Landscapes](reference-landscapes.md), and [Life Brief](handoff/brief/life.md).
 
@@ -33,7 +33,7 @@ Every phase below must uphold six non-negotiable invariants:
 Each phase is independently playable, verifiable against real Earth references, and establishes clean coupling seams for the next phase without requiring rewrites of earlier layers.
 
 ### Phase 0 — Global Planetary Core *(implemented on `main`)*
-- Material-first planetary evolution (`0 → 12.2 Gyr`): coupled thermal/radiative/volatile ODE with explicit Fe–Ni core reservoir and dynamo, continuum viscoplastic mobile-lid tectonics (`LidMomentum` + `LidMultigrid`), subduction, MASH/TTG crust differentiation, elastic flexure, abiotic carbon cycle, dynamic ice-albedo / Snowball bistability, Fill–Spill–Merge oceans/lakes, `SpectralAir` weather, and `SphereLandform` (`~28 km` fine mesh).
+- Material-first planetary evolution (`0 → 12.2 Gyr`): coupled thermal/radiative/volatile ODE with explicit Fe–Ni core reservoir and dynamo, continuum viscoplastic mobile-lid tectonics (`LidMomentum` + `LidMultigrid` on authoritative `L5`, 10,242 cells, ~223 km spacing), subduction, MASH/TTG crust differentiation, elastic flexure, abiotic carbon cycle, dynamic ice-albedo / Snowball bistability, Fill–Spill–Merge oceans/lakes, `SpectralAir` weather, and `SphereLandform` (`~55 km` fine mesh, 2× subdivided from L5).
 
 ---
 
@@ -62,12 +62,12 @@ Each phase is independently playable, verifiable against real Earth references, 
 - **Linear Mountain Belts, Continental Faulting & Foreland / Sub-Zero Basins (`SphereRheology`, `LidStrength`, `SphereSurface`, `SphereSubduction`):**
   - Enable brittle-plastic fault damage nucleation along hydrated continental margins, collision sutures, and extensional rifts (resolving the intact continental strength ceiling where `F_int >> driving force`) so shortening localizes into narrow cordilleras and collision belts rather than diffuse central domes.
   - Couple orogenic thrust loading as downward flexural load on adjacent foreland lithosphere with realistic weakened orogenic `Te` (`~15–25 km`), creating sharp linear ranges, deep foreland flexural moats, and dry sub-sea-level (`< 0 m`) rift/endorheic basins.
-  - Surface `SphereLandform` (`~28 km`) valley networks on the globe/flat map (removing the `GlobeMesh` `globeFilter = 2× detail.meanSpacing` zero-out and avoiding hard-zeroing coastal/lake-margin landform relief).
+  - Surface `SphereLandform` (`~55 km`) valley networks on the 2×-subdivided authoritative L5 globe/flat map (vertex-aligned 1:1 with `SphereDetailGrid` at Nyquist half-spacing without sub-Nyquist aliasing, and avoiding hard-zeroing coastal/lake-margin landform relief).
 
 ---
 
-### Phase 2 — The Sub-28 km Bridge: Multi-Scale Cascade, Strata, Landforms & Volcanism
-*Goal: Close the resolution gap between the `~28 km` global sphere and `0.125 m` voxels — eliminating flat barycentric ground facets — with background E-core computation and disk caching.*
+### Phase 2 — The Sub-55 km Bridge: Multi-Scale Cascade, Strata, Landforms & Volcanism
+*Goal: Close the resolution gap between the `~55 km` global detail sphere and `0.125 m` voxels — eliminating flat barycentric ground facets — with background E-core computation and disk caching.*
 
 - **On-Demand Hierarchical Cascade (`@simulation`, `@engine`):**
   - Lazily simulate a deterministic 4-level cascade (`~1 km` Region → `~64 m` Local → `~4 m` Site → `0.25 m` Ground + volumetric `Form`) over the trailing geologically active window (e.g., last 10–30 Myr) around the landing/teleport zone, and wire it directly into `@engine`'s `Column` voxel generator and `FarCubes` horizon LODs.

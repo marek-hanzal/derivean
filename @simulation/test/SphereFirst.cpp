@@ -811,7 +811,8 @@ void checkSphereWorld() {
     }
 
     const GlobeMeshData mesh = buildGlobeMesh(world);
-    const size_t expectedTris = grid.level <= 6 ? grid.triangles.size() * 4 : grid.triangles.size();
+    const size_t expectedTris = grid.level <= 5 ? grid.triangles.size() * 16
+                              : (grid.level == 6 ? grid.triangles.size() * 4 : grid.triangles.size());
     expect(mesh.indices.size() == expectedTris * 3, "globe mesh index count");
     expect(mesh.oceanFlow.size() == (mesh.positions.size() / 3) * 4, "globe mesh oceanFlow vertex stream sized");
     double maxMeshCur = 0.0, maxMeshIce = 0.0;

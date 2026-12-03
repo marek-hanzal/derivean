@@ -723,7 +723,7 @@ void checkTrack1ContinentalStructure() {
     // 4. Hypsometry measurement and gate contract check.
     SphereHypsometry ideal{};
     ideal.hasOcean = true;
-    ideal.icoLevel = 4;
+    ideal.icoLevel = AuthoritativeGlobeLevel;
     ideal.landShare = 0.28;
     ideal.bands[0] = 0.26;
     ideal.bands[1] = 0.14;
@@ -1657,25 +1657,25 @@ void checkPassiveRidgeMelting() {
     require(thickSupply.magma.volume == 0.0 && thickProbe.ledger.erupted == 0.0,
             "weak divergence beneath an intact 100 km lid produces zero melt and zero lava");
 
-    // Ultraslow localized spreading (~1.1 mm/yr on L6) is shut off by axial conductive cooling
+    // Ultraslow localized spreading (~1.0 mm/yr on authoritative L5) is shut off by axial conductive cooling
     // (2*kappa/U0 > 100 km; Bown & White 1994; Montési & Behn 2007), whereas fast localized
     // spreading (~4 cm/yr) opens a Moho-limited axial rift that delivers finite dike lava.
-    auto ridgeGrid = evolveSpherePlanet(42, 0.0, 6);
-    const double l6Area = ridgeGrid.grid->area[0];
+    auto ridgeGrid = evolveSpherePlanet(42, 0.0, AuthoritativeGlobeLevel);
+    const double cellArea = ridgeGrid.grid->area[0];
     ridgeGrid.state.lithosphereM = 100'000.0;
     ridgeGrid.state.mantlePotentialKelvin = 1605.0;
     ridgeGrid.state.surfaceThermalResponse = 0.0;
     ridgeGrid.surfaceKelvin = 288.0;
     ridgeGrid.solidLid[0] = 100'000.0f;
-    ridgeGrid.basalt[0] = l6Area * 7'000.0;
+    ridgeGrid.basalt[0] = cellArea * 7'000.0;
     ridgeGrid.tectonics.damage[0] = 1.0f;
-    ridgeGrid.divergence[0] = 1.0e-8f;
+    ridgeGrid.divergence[0] = float(0.001 / std::sqrt(cellArea));
     std::fill(ridgeGrid.mantle.temp.begin(), ridgeGrid.mantle.temp.end(), 0.0);
     std::fill(ridgeGrid.mantle.divergence.begin(), ridgeGrid.mantle.divergence.end(), 0.0);
     require(mantleMeltSupply(ridgeGrid, 0, {}, years).magma.volume == 0.0,
             "ultraslow localized spreading freezes its axial upwelling zone conductively");
 
-    ridgeGrid.divergence[0] = float(0.04 / std::sqrt(l6Area));
+    ridgeGrid.divergence[0] = float(0.04 / std::sqrt(cellArea));
     const auto fastSupply = mantleMeltSupply(ridgeGrid, 0, {}, years);
     const double expectedMoho = (sphereSurfaceOverburden(ridgeGrid, 0) / Gravity + 7'000.0 * BasaltDensity) / MantleDensity;
     require(fastSupply.ridgeOpenVolume > 0.0 && fastSupply.ridgeDikeRoofM >= CrustHydrationDepthM &&
@@ -2037,17 +2037,15 @@ void checkPostTheiaYearZeroAndEnergyBalance(const SpherePlanet& molten) {
             "full Hadean cooling seals the magma ocean within 5 Myr with an Earth-like ocean inventory");
 }
 
-void checkMultiResolutionLidMechanics() {
-    // 1. Both L5 and L6 solve plate mechanics natively via GMG-PCG (no L5 coarse bypass).
-    const IcoGrid grid5 = makeIcoGrid(5);
-    const IcoGrid grid6 = makeIcoGrid(6);
+void checkAuthoritativeLidMechanics() {
+    // 1. Authoritative L5 solves plate mechanics natively via exact O(N) GMG-PCG.
+    const IcoGrid grid5 = makeIcoGrid(AuthoritativeGlobeLevel);
     const auto geo5 = prepareLidMomentumGeometry(grid5, nullptr);
-    const auto geo6 = prepareLidMomentumGeometry(grid6, nullptr);
-    require(geo5 != nullptr && geo6 != nullptr, "L5 and L6 mechanics prepare native GMG-PCG hierarchies");
+    require(geo5 != nullptr, "authoritative L5 mechanics prepares native GMG-PCG hierarchy");
 
-    // 2. Rigid-rotation invariance across L6 -> L5 restriction, solve, and L5 -> L6 prolongation:
+    // 2. Rigid-rotation invariance on authoritative L5 GMG-PCG:
     // uniform solid lid forced by omega x x must reproduce omega x x with zero strain.
-    SpherePlanet rigid = evolveSpherePlanet(42, 0.0, 6);
+    SpherePlanet rigid = evolveSpherePlanet(42, 0.0, AuthoritativeGlobeLevel);
     rigid.surfaceKelvin = 300.0;
     rigid.state.surfaceThermalResponse = 0.0;
     rigid.state.mantlePotentialKelvin = 1600.0;
@@ -2083,7 +2081,7 @@ void checkMultiResolutionLidMechanics() {
         maxStrain = std::max(maxStrain, double(rigid.strainRate[size_t(i)]));
     }
     require(maxVelErr < 1.0e-4 && maxStrain < 1.0e-10,
-            "multi-resolution L5->L6 mechanics preserves rigid-body plate rotations without spurious strain");
+            "authoritative L5 GMG-PCG mechanics preserves rigid-body plate rotations without spurious strain");
 
     // 3. Spatially uniform mantle temperature produces exact zero convective flow
     //    (floating-point transform roundoff must never be normalized into 6 cm/yr motion).
@@ -2095,8 +2093,8 @@ void checkMultiResolutionLidMechanics() {
             std::all_of(uniformMantle.velNorth.begin(), uniformMantle.velNorth.end(), [](double v) { return v == 0.0; }),
             "uniform mantle temperature yields exact zero lateral flow");
 
-    // 4. Isolated solid L6 cell with zero local traction stays at rest when surrounding
-    //    cells are open magma (coarse restriction must neither bridge melt nor leak open-magma drag).
+    // 4. Isolated solid L5 cell with zero local traction stays at rest when surrounding
+    //    cells are open magma (solver must neither bridge melt nor leak open-magma drag).
     SpherePlanet isolated = rigid;
     std::fill(isolated.solidLid.begin(), isolated.solidLid.end(), 0.0f);
     isolated.solidLid[0] = 30'000.0f;
@@ -2108,12 +2106,12 @@ void checkMultiResolutionLidMechanics() {
     for (int idx : s0.nodes) isolated.mantle.velEast[size_t(idx)] = 0.0;
     solveSphereRheology(isolated, 0.0, {}, nullptr);
     require(length(isolated.velocity[0]) == 0.0,
-            "isolated solid L6 cell with zero local basal traction does not move from open-magma neighbors");
+            "isolated solid L5 cell with zero local basal traction does not move from open-magma neighbors");
 
-    // 5. Bit-exact 1 vs 4 worker determinism on L6 multi-resolution evolution.
+    // 5. Bit-exact 1 vs 4 worker determinism on authoritative L5 evolution.
     Workers pool(4);
-    const SpherePlanet serial = evolveSpherePlanet(42, 6.0e6, 6, nullptr);
-    const SpherePlanet parallel = evolveSpherePlanet(42, 6.0e6, 6, &pool);
+    const SpherePlanet serial = evolveSpherePlanet(42, 6.0e6, AuthoritativeGlobeLevel, nullptr);
+    const SpherePlanet parallel = evolveSpherePlanet(42, 6.0e6, AuthoritativeGlobeLevel, &pool);
     bool sameVel = serial.velocity.size() == parallel.velocity.size();
     for (size_t i = 0; sameVel && i < serial.velocity.size(); ++i)
         sameVel = serial.velocity[i].x == parallel.velocity[i].x &&
@@ -2123,7 +2121,7 @@ void checkMultiResolutionLidMechanics() {
             serial.felsic == parallel.felsic && serial.basalt == parallel.basalt &&
             serial.elevation == parallel.elevation &&
             serial.tectonics.underthrust == parallel.tectonics.underthrust,
-            "L6 multi-resolution mechanics is bit-identical across 1 and 4 workers");
+            "authoritative L5 mechanics is bit-identical across 1 and 4 workers");
 }
 
 void checkBalik2PhysicsKernels() {
@@ -2518,7 +2516,7 @@ void testGeologicalAgeSeek() {
     checkArcProjection();
     checkSlabWaterExhaustion();
     checkMantleFeedback();
-    checkMultiResolutionLidMechanics();
+    checkAuthoritativeLidMechanics();
 
     // Post-main-sequence moist/runaway greenhouse: stratospheric H escape (Hunten 1973; Kasting 1988)
     // permanently removes atmospheric water while closing both water and surface+mantle energy budgets.

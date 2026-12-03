@@ -331,7 +331,7 @@ bool applyCratersToPlanet(SpherePlanet& planet) {
         const double obliq = smooth01(35.0, 10.0, c.impactAngleDeg);
 
         // Local BFS outward from seedCell visits only cells inside outerR (~10-500 cells)
-        // rather than scanning all 40,962 cells per crater on L6.
+        // rather than scanning the entire planetary grid per crater.
         ws.cavity.clear();
         ws.collar.clear();
         ws.queue.clear();
@@ -572,7 +572,7 @@ ImpactRelief evaluateImpactRelief(const std::vector<ImpactCrater>& craters, Vec3
         const Vec3 azimDir = (hasFlightAxis && tangLen > 1e-12) ? (side * cosPhi - fwd * sinPhi) : Vec3{};
 
         // For giant craters already excavated onto IcoGrid, scale down macro bowl depth to avoid double-excavating
-        // while keeping crisp sub-111 km terraced rims, central peaks, and peak rings!
+        // while keeping crisp sub-cell terraced rims, central peaks, and peak rings!
         const double bowlScale = c.excavatedOnGrid ? 0.35 : 1.0;
         const double f = c.freshness * mip;
         const double depth = c.depthM * f * bowlScale;

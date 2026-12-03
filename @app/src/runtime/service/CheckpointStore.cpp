@@ -1,6 +1,7 @@
 #include "runtime/service/CheckpointStore.hpp"
 
 #include "sphere/fn/SphereCheckpoint.hpp"
+#include "sphere/type/SpherePlanet.hpp"
 
 #include <SDL3/SDL.h>
 
@@ -27,7 +28,7 @@ std::filesystem::path resolveDefaultCheckpointDir() {
 
 std::string makeCheckpointFilename(const sim::SpherePlanet& planet) {
     const uint64_t ageYears = planet.time > 0.0 ? static_cast<uint64_t>(std::llround(planet.time)) : 0ULL;
-    const int level = planet.grid ? planet.grid->level : 6;
+    const int level = planet.grid ? planet.grid->level : sim::AuthoritativeGlobeLevel;
     char buf[96];
     std::snprintf(buf, sizeof(buf), "s%llu_l%d_y%llu.drvc",
                   static_cast<unsigned long long>(planet.seed), level,

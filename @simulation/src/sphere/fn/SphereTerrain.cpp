@@ -1,4 +1,4 @@
-// Cohesive terrain column sampler, crater/volcanic overlay and lithology lookup (261 lines).
+// Cohesive terrain column sampler, crater/volcanic overlay and lithology lookup (265 lines).
 #include "sphere/fn/SphereQuery.hpp"
 
 #include "sphere/constant/Crust.hpp"
@@ -15,6 +15,7 @@
 #include "sphere/fn/VolcanicFlow.hpp"
 
 #include <algorithm>
+#include <numbers>
 
 namespace derivean::sim {
 namespace {
@@ -182,7 +183,10 @@ SphereTerrainColumn sampleSphereTerrain(const SpherePlanet& planet, const Triang
     }
     column.slope = length(gradient - u * dot(gradient, u));
     if (!planet.curvature.empty()) {
-        const double relief = sampleField(planet.curvature, tri) * grid.meanSpacing * grid.meanSpacing;
+        // Evaluate physical Laplacian curvature (m^-1) against a fixed 1 deg great-circle reference span
+        // (~111.2 km, 1300 m characteristic relief -> |laplacian z| ~ 1.05e-7 m^-1) independent of grid spacing.
+        constexpr double RefCurvatureSpanM = PlanetRadius * (std::numbers::pi / 180.0);
+        const double relief = sampleField(planet.curvature, tri) * (RefCurvatureSpanM * RefCurvatureSpanM);
         column.valley = std::clamp(relief / 1300.0, 0.0, 1.0);
         column.ridge = std::clamp(-relief / 1300.0, 0.0, 1.0);
     }

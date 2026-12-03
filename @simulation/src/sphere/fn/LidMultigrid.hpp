@@ -102,13 +102,11 @@ void setupLidMultigrid(const LidMultigridHierarchy& mg,
 
 // Smoother weights exported so solvePcg can fuse fine-level float32 RHS conversion and
 // step-1 pre-smoothing into the residual update sweep without an extra barrier.
-// On L6 (>= 20,000 cells), a single symmetric damped-Jacobi pre/post step (nu = 1, omega = 0.58 < 2/3)
-// cuts fine-level SpMV count in half while remaining strictly SPD (lambda_max(D^-1 A) <= 3.0).
+// Every grid level uses symmetric 2-step Chebyshev smoothing unconditionally.
 inline constexpr float LidChebOmega1 = float(1.0 / (1.70 + 1.35 * 0.70710678118654752440));
-inline constexpr float LidSingleStepOmega = 0.58f;
-inline constexpr int LidSingleSmoothMinCells = 20000;
+inline constexpr float LidSingleStepOmega = LidChebOmega1;
 
-inline bool lidUseSingleFineSmooth(int cells) { return cells >= LidSingleSmoothMinCells; }
+inline constexpr bool lidUseSingleFineSmooth(int) { return false; }
 
 // Persistent-team V-cycle preconditioner called from inside `Workers::runTeam`.
 // Writes exact double dot(rhs, out) into `outDot` before the final team barrier so every

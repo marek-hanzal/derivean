@@ -214,7 +214,7 @@ LidMomentumGeometry buildGeometry(const IcoGrid& grid, Workers* workers) {
 } // namespace
 
 std::shared_ptr<const LidMomentumGeometry> prepareLidMomentumGeometry(const IcoGrid& grid, Workers* workers) {
-    // Solve viscoplastic plate mechanics natively on every grid level (including L6)
+    // Solve viscoplastic plate mechanics natively on authoritative L5 (and any diagnostic grid level)
     // using the exact O(N) geometric multigrid V-cycle PCG hierarchy without coarsening bypasses.
     return std::make_shared<const LidMomentumGeometry>(buildGeometry(grid, workers));
 }

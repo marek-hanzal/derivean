@@ -137,7 +137,8 @@ SphereHypsometry measureSphereHypsometry(const SpherePlanet& planet) {
             while (band < 6 && rel >= ElevBands[band]) ++band;
             h.bands[band] += a;
 
-            // Meybeck et al. (2001) relief roughness: range over 1-ring divided by half-diameter (~meanSpacing).
+            // Meybeck et al. (2001) relief roughness: 1-ring elevation range divided by 1-ring half-diameter
+            // (~meanSpacing, ~223 km on authoritative L5 vs Meybeck's 0.5 deg ~55 km regional window).
             double lo = double(planet.elevation[idx]), hi = lo;
             const uint8_t deg = grid.degree[idx];
             for (uint8_t k = 0; k < deg; ++k) {
@@ -234,8 +235,7 @@ SphereHypsometryGate checkSphereHypsometry(const SphereHypsometry& h) {
             "peak land elevation exceeds 12000 m (runaway crustal or sediment spike)");
     require(h.shelfShareOfOcean >= 0.015, "continental shelf (0 to -200 m) below 1.5% of ocean (Earth ~7.5%)");
     require(h.plains + h.lowlands + h.hills >= 0.30, "plains/lowlands/hills share below 30% (Earth ~62%)");
-    const double minHighRelief = h.icoLevel <= 4 ? 0.03 : 0.12;
-    require(h.plateaus + h.mountains >= minHighRelief, "plateaus/mountains share below minimum threshold (Earth ~38%)");
+    require(h.plateaus + h.mountains >= 0.12, "plateaus/mountains share below 12% of land (Earth ~38%)");
     return gate;
 }
 

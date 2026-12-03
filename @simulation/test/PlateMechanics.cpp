@@ -1,4 +1,4 @@
-// Cohesive W2 thin-sheet plate mechanics, Reuss localization, damage kinetics and L6 GMG suite (519 lines).
+// Cohesive W2 thin-sheet plate mechanics, Reuss localization, damage kinetics and authoritative L5 GMG suite (654 lines).
 #include "astronomy/constant/Sky.hpp"
 #include "chronology/constant/Timeline.hpp"
 #include "core/fn/Exact.hpp"
@@ -187,65 +187,65 @@ void checkNarrowFaultLocalizationAndPlateness() {
     require(plateness >= 0.80 && meanInteriorStrain < 1.0e-16 && maxInteriorDmg < 0.05,
             "multi-step Reuss localization maintains P1 >= 0.80, interior strain < 1e-16 s^-1, and undamaged interiors");
 
-    // Native L6 emergent localization WITHOUT pre-seeding damage = 0.95: a narrow thermally
-    // thinned equatorial band (22 km vs 85 km plates) under opposite hemisphere forcing must
-    // converge natively on L6 (error <= 1.0) and emerge with P1 >= 0.80 and rigid interiors.
-    SpherePlanet l6 = evolveSpherePlanet(42, 0.0, 6);
-    const IcoGrid& g6 = *l6.grid;
-    l6.state.magmaOceanClosed = true;
-    l6.state.mantlePotentialKelvin = ReferenceMantleKelvin;
-    l6.surfaceKelvin = 288.0;
-    l6.state.surfaceThermalResponse = 0.0;
-    l6.surfaceWater = 0.8 * l6.ledger.waterInventory;
-    l6.seaLevel = 0.0;
-    l6.oceanWet.assign(size_t(g6.cells), 1);
-    l6.marineCellM3.assign(size_t(g6.cells), 3000.0 * g6.area[0]);
-    l6.tectonics.damage.assign(size_t(g6.cells), 0.0f);
-    std::fill(l6.magmaShare.begin(), l6.magmaShare.end(), 0.0f);
-    std::fill(l6.felsic.begin(), l6.felsic.end(), 0.0);
-    std::fill(l6.basalt.begin(), l6.basalt.end(), 7'000.0 * g6.area[0]);
-    std::fill(l6.elevation.begin(), l6.elevation.end(), -3000.0f);
-    for (int i = 0; i < g6.cells; ++i) {
-        l6.solidLid[size_t(i)] = std::abs(g6.centre[size_t(i)].z) < 0.03 ? 20'000.0f : 85'000.0f;
+    // Native authoritative L5 emergent localization WITHOUT pre-seeding damage = 0.95: a narrow thermally
+    // thinned equatorial band (20 km vs 85 km plates) under opposite hemisphere forcing must
+    // converge natively on L5 (error <= 1.0) and emerge with P1 >= 0.80 and rigid interiors.
+    SpherePlanet l5 = evolveSpherePlanet(42, 0.0, AuthoritativeGlobeLevel);
+    const IcoGrid& g5 = *l5.grid;
+    l5.state.magmaOceanClosed = true;
+    l5.state.mantlePotentialKelvin = ReferenceMantleKelvin;
+    l5.surfaceKelvin = 288.0;
+    l5.state.surfaceThermalResponse = 0.0;
+    l5.surfaceWater = 0.8 * l5.ledger.waterInventory;
+    l5.seaLevel = 0.0;
+    l5.oceanWet.assign(size_t(g5.cells), 1);
+    l5.marineCellM3.assign(size_t(g5.cells), 3000.0 * g5.area[0]);
+    l5.tectonics.damage.assign(size_t(g5.cells), 0.0f);
+    std::fill(l5.magmaShare.begin(), l5.magmaShare.end(), 0.0f);
+    std::fill(l5.felsic.begin(), l5.felsic.end(), 0.0);
+    std::fill(l5.basalt.begin(), l5.basalt.end(), 7'000.0 * g5.area[0]);
+    std::fill(l5.elevation.begin(), l5.elevation.end(), -3000.0f);
+    for (int i = 0; i < g5.cells; ++i) {
+        l5.solidLid[size_t(i)] = std::abs(g5.centre[size_t(i)].z) < 0.05 ? 20'000.0f : 85'000.0f;
     }
-    const SpectralBasis& b6 = l6.mantle.spectralBasis();
-    for (int j = 0; j < b6.nLat; ++j) {
-        const double sign = b6.mu[size_t(j)] >= 0.0 ? 1.0 : -1.0;
-        for (int i = 0; i < b6.nLon; ++i) {
-            const size_t idx = size_t(j * b6.nLon + i);
-            l6.mantle.temp[idx] = 0.0;
-            l6.mantle.velEast[idx] = sign * 0.08 * b6.cosLat[size_t(j)];
-            l6.mantle.velNorth[idx] = 0.0;
+    const SpectralBasis& b5 = l5.mantle.spectralBasis();
+    for (int j = 0; j < b5.nLat; ++j) {
+        const double sign = b5.mu[size_t(j)] >= 0.0 ? 1.0 : -1.0;
+        for (int i = 0; i < b5.nLon; ++i) {
+            const size_t idx = size_t(j * b5.nLon + i);
+            l5.mantle.temp[idx] = 0.0;
+            l5.mantle.velEast[idx] = sign * 0.08 * b5.cosLat[size_t(j)];
+            l5.mantle.velNorth[idx] = 0.0;
         }
     }
     for (int step = 0; step < 3; ++step) {
-        solveSphereRheology(l6, 2.0e6, {}, nullptr);
-        require(l6.tectonics.lastSolveConverged && l6.tectonics.lastForceError <= 1.0,
-                "native L6 GMG-PCG Anderson-Picard converges strictly to error <= 1.0 every step");
+        solveSphereRheology(l5, 2.0e6, {}, nullptr);
+        require(l5.tectonics.lastSolveConverged && l5.tectonics.lastForceError <= 1.0,
+                "native authoritative L5 GMG-PCG Anderson-Picard converges strictly to error <= 1.0 every step");
     }
-    std::vector<int> ord6(size_t(g6.cells));
-    std::iota(ord6.begin(), ord6.end(), 0);
-    std::sort(ord6.begin(), ord6.end(), [&](int a, int b) {
-        return l6.strainRate[size_t(a)] > l6.strainRate[size_t(b)];
+    std::vector<int> ord5(size_t(g5.cells));
+    std::iota(ord5.begin(), ord5.end(), 0);
+    std::sort(ord5.begin(), ord5.end(), [&](int a, int b) {
+        return l5.strainRate[size_t(a)] > l5.strainRate[size_t(b)];
     });
-    double area6 = 0.0, def6 = 0.0, topA6 = 0.0, topD6 = 0.0, intS6 = 0.0;
-    int intN6 = 0;
-    for (int i = 0; i < g6.cells; ++i) {
-        area6 += g6.area[size_t(i)];
-        def6 += g6.area[size_t(i)] * double(l6.strainRate[size_t(i)]);
-        if (std::abs(g6.centre[size_t(i)].z) > 0.25) {
-            intS6 += double(l6.strainRate[size_t(i)]) / JulianYear;
-            ++intN6;
+    double area5 = 0.0, def5 = 0.0, topA5 = 0.0, topD5 = 0.0, intS5 = 0.0;
+    int intN5 = 0;
+    for (int i = 0; i < g5.cells; ++i) {
+        area5 += g5.area[size_t(i)];
+        def5 += g5.area[size_t(i)] * double(l5.strainRate[size_t(i)]);
+        if (std::abs(g5.centre[size_t(i)].z) > 0.25) {
+            intS5 += double(l5.strainRate[size_t(i)]) / JulianYear;
+            ++intN5;
         }
     }
-    for (int idx : ord6) {
-        if (topA6 >= 0.15 * area6) break;
-        topA6 += g6.area[size_t(idx)];
-        topD6 += g6.area[size_t(idx)] * double(l6.strainRate[size_t(idx)]);
+    for (int idx : ord5) {
+        if (topA5 >= 0.15 * area5) break;
+        topA5 += g5.area[size_t(idx)];
+        topD5 += g5.area[size_t(idx)] * double(l5.strainRate[size_t(idx)]);
     }
-    const double p1L6 = def6 > 0.0 ? topD6 / def6 : 0.0;
-    require(p1L6 >= 0.80 && (intS6 / std::max(1, intN6)) < 1.0e-16,
-            "native L6 emerges with plateness P1 >= 0.80 and rigid interiors (<1e-16 s^-1) without pre-seeded damage");
+    const double p1L5 = def5 > 0.0 ? topD5 / def5 : 0.0;
+    require(p1L5 >= 0.80 && (intS5 / std::max(1, intN5)) < 1.0e-16,
+            "native authoritative L5 emerges with plateness P1 >= 0.80 and rigid interiors (<1e-16 s^-1) without pre-seeded damage");
 }
 
 void checkPlumeContinentalRiftingAndCoherentSlabPull() {
@@ -445,16 +445,16 @@ void checkPlumeContinentalRiftingAndCoherentSlabPull() {
 
     const std::array<DikeRoofLayer, 1> roof{{{10'000.0, BasaltDensity, 900.0}}};
     const double fluxDensity = 1.0e-10; // m/s intensive magma flux
-    const double areaL5 = 5.0e10, areaL6 = 1.25e10;
+    const double areaL5 = 5.0e10, areaQuarter = 1.25e10;
     const double shareL5Short = dikeExtrusiveShare({areaL5, fluxDensity * areaL5 * 500.0 * JulianYear,
         0.02 * fluxDensity * areaL5 * 500.0 * JulianYear, 1520.0, 500.0 * JulianYear, MantleDensity}, roof);
     const double shareL5Long = dikeExtrusiveShare({areaL5, fluxDensity * areaL5 * 500'000.0 * JulianYear,
         0.02 * fluxDensity * areaL5 * 500'000.0 * JulianYear, 1520.0, 500'000.0 * JulianYear, MantleDensity}, roof);
-    const double shareL6Long = dikeExtrusiveShare({areaL6, fluxDensity * areaL6 * 500'000.0 * JulianYear,
-        0.02 * fluxDensity * areaL6 * 500'000.0 * JulianYear, 1520.0, 500'000.0 * JulianYear, MantleDensity}, roof);
+    const double shareQuarterLong = dikeExtrusiveShare({areaQuarter, fluxDensity * areaQuarter * 500'000.0 * JulianYear,
+        0.02 * fluxDensity * areaQuarter * 500'000.0 * JulianYear, 1520.0, 500'000.0 * JulianYear, MantleDensity}, roof);
     require(shareL5Short > 0.0 && std::abs(shareL5Short - shareL5Long) < 1.0e-9 &&
-            std::abs(shareL5Long - shareL6Long) / std::max(1.0e-6, shareL5Long) < 0.15,
-            "steady Lister/Giordano dikeExtrusiveShare is dt-invariant and agrees within < 15% across L5 vs L6");
+            std::abs(shareL5Long - shareQuarterLong) / std::max(1.0e-6, shareL5Long) < 0.15,
+            "steady Lister/Giordano dikeExtrusiveShare is dt-invariant and agrees within < 15% under 4x area refinement");
 
     // 3. Mature 70 km oceanic slab reaches >= 60% eclogitization by 100 km depth (W3-C1).
     SlabPathIntake intake{};
