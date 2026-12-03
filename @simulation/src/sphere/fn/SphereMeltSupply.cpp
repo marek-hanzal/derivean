@@ -7,6 +7,7 @@
 #include "planet/constant/Scale.hpp"
 #include "sphere/constant/Crust.hpp"
 #include "sphere/fn/ArcPetrology.hpp"
+#include "sphere/fn/ArcWedge.hpp"
 #include "sphere/fn/CrustHydration.hpp"
 #include "sphere/fn/MagmaticWater.hpp"
 #include "sphere/fn/MantleMelting.hpp"
@@ -52,25 +53,49 @@ MeltSupply decompressionSupply(double sweptArea, double potentialKelvin, double 
 }
 
 ArcMelt arcMelt(ArcSupply arc, double potentialKelvin, double surfaceKelvin, double lidM,
+                double crustM, double crustLoadKgM2, double surfaceOverburdenPa,
                 double basaltFraction, double& wedgeVolumeOut) {
     wedgeVolumeOut = 0.0;
-    if (arc.water <= 0.0 || arc.basalt <= 0.0) return {};
-    // Slab fluids released at ~100 km (Syracuse & Abers 2006) rise as buoyant
-    // channels into the hot sub-arc mantle wedge core (~55 km, ~1.78 GPa;
-    // Grove et al. 2012), fluxing a reactive peridotite column at ~0.18 wt% H2O
-    // (capped at 10x the slab basalt volume) to produce hydrous arc basalt.
+    if (arc.water <= 0.0) return {};
+    const double waterMassKg = arc.water * LiquidEquivalentDensity;
+    if (arc.sweptAreaM2 > 0.0 && arc.activeLengthMYears > 0.0) {
+        // McKenzie (1969), England & Wilkins (2004), Cagnioncle et al. (2007), and
+        // Wada & Wang (2009), credits/planet.md: analytic corner flow between the overriding
+        // wedge roof and the descending slab sets reactive peridotite throughflow and core
+        // thermal contrast. Cap the overriding thermal lid at the global 70 km slab-mantle
+        // decoupling depth (Wada & Wang 2009 §4.1, 5.2) so deep cratonic keels inside a
+        // coarse cell do not extinguish active continental (Andean) arcs, while thick crust
+        // (>100 km) still closes the wedge aperture.
+        constexpr double ArcDecouplingDepthM = 70'000.0;
+        const double roofM = std::max(std::min(lidM, ArcDecouplingDepthM), crustM);
+        const double apertureM = ArcDepthM - roofM;
+        if (apertureM <= 0.0) return {};
+        const ArcCornerFlow flow = arcCornerFlow(apertureM, arc.sweptAreaM2, arc.activeLengthMYears);
+        if (flow.solidM3 <= 0.0) return {};
+        const double sourceKg = MantleDensity * flow.solidM3;
+        const double coreDepthM = roofM + flow.coreDepthM;
+        const double pressurePa = surfaceOverburdenPa
+            + Gravity * (crustLoadKgM2 + MantleDensity * std::max(0.0, coreDepthM - crustM));
+        const double adiabaticFactor = exact::exp(SilicateExpansion * Gravity * coreDepthM / SilicateHeatCapacity);
+        const double coreAdiabatK = potentialKelvin * adiabaticFactor;
+        const double kelvin = std::fma(flow.thermalShare, coreAdiabatK - surfaceKelvin, surfaceKelvin);
+        const double waterFraction = waterMassKg / (sourceKg + waterMassKg);
+        const double wedgeVolume = sourceKg / BasaltDensity;
+        wedgeVolumeOut = wedgeVolume;
+        return {wedgeVolume * hydrousMantleMeltEnhancement(pressurePa, kelvin, waterFraction, basaltFraction),
+                kelvin / adiabaticFactor};
+    }
+    if (arc.basalt <= 0.0) return {};
+    // Fallback for synthetic tests providing legacy ArcSupply{basalt, water} without sweptAreaM2.
     constexpr double WedgeCoreDepthM = 55'000.0;
     constexpr double pressure = MantleDensity * Gravity * WedgeCoreDepthM;
     static const double adiabaticFactor = exact::exp(SilicateExpansion * Gravity * WedgeCoreDepthM / SilicateHeatCapacity);
     const double wedgeAdiabatK = potentialKelvin * adiabaticFactor;
     const double conductK = std::fma(std::min(1.0, WedgeCoreDepthM / lidM), wedgeAdiabatK - surfaceKelvin, surfaceKelvin);
-    // Sub-arc corner flow warms the mantle wedge beneath normal (<120 km) overriding plates
-    // (Grove et al. 2012), while a thick cold cratonic keel (>140 km) suppresses shallow wedge heating.
     const double cornerFlowShare = std::clamp((140'000.0 - lidM) / 80'000.0, 0.0, 1.0);
     const double targetK = std::max(conductK, 0.99 * wedgeAdiabatK);
     const double kelvin = std::fma(cornerFlowShare, targetK - conductK, conductK);
-    constexpr double TargetWedgeWaterFraction = 0.0018; // 0.18 wt% bulk H2O in reactive wedge column (Grove et al. 2012)
-    const double waterMassKg = arc.water * LiquidEquivalentDensity;
+    constexpr double TargetWedgeWaterFraction = 0.0018;
     const double fluidFluxedVolume = waterMassKg / (BasaltDensity * TargetWedgeWaterFraction);
     const double wedgeVolume = std::min(10.0 * arc.basalt, fluidFluxedVolume);
     if (wedgeVolume <= 0.0) return {};
@@ -132,8 +157,10 @@ MeltSupply mantleMeltSupply(const SpherePlanet& planet, int cell, ArcSupply arc,
     const double felsicM = planet.felsic[cell] / area;
     const double basaltM = planet.basalt[cell] / area;
     const double sedM = sedimentVolume(planet, size_t(cell)) / area;
+    const double crustM = felsicM + basaltM + sedM;
     const double crustLoadKgM2 = felsicM * FelsicDensity + basaltM * BasaltDensity + sedM * SedimentDensity;
-    const double surfaceOverburdenM = sphereSurfaceOverburden(planet, size_t(cell)) / (Gravity * MantleDensity);
+    const double surfaceOverburdenPa = sphereSurfaceOverburden(planet, size_t(cell));
+    const double surfaceOverburdenM = surfaceOverburdenPa / (Gravity * MantleDensity);
     const double mohoDepthM = surfaceOverburdenM + crustLoadKgM2 / MantleDensity;
     // Localized plate-boundary rifting (damage) opens a spreading or continental-rift
     // strip where passive upwelling competes with downward thermal conduction and actual
@@ -183,7 +210,8 @@ MeltSupply mantleMeltSupply(const SpherePlanet& planet, int cell, ArcSupply arc,
     // (Syracuse et al. 2010; Grove et al. 2012).
     const double wedgePotential = std::max(potential, planet.state.mantlePotentialKelvin);
     double wedgeThroughput = 0.0;
-    const auto wedge = arcMelt(arc, wedgePotential, surface, lid, basaltFraction, wedgeThroughput);
+    const auto wedge = arcMelt(arc, wedgePotential, surface, lid, crustM, crustLoadKgM2,
+                               surfaceOverburdenPa, basaltFraction, wedgeThroughput);
     const double wedgeSensible = SilicateHeatCapacity * std::max(0.0, wedge.potentialK - surface);
     const double wedgeHeat = BasaltDensity * wedge.volume * (SilicateFusionJkg + wedgeSensible);
     const double wedgeFraction = wedgeThroughput > 0.0 ? std::min(1.0, wedge.volume / wedgeThroughput) : 0.0;

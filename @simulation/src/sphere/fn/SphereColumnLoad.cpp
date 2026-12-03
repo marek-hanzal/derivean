@@ -1,29 +1,49 @@
+// Cohesive lithospheric column load, Airy buoyancy, GPE and subduction sinking package (273 lines).
 #include "sphere/fn/SphereColumnLoad.hpp"
 
 #include "hydrology/constant/Water.hpp"
 #include "planet/constant/Scale.hpp"
 #include "sphere/constant/Crust.hpp"
+#include "sphere/fn/CrustHydration.hpp"
+#include "sphere/fn/MaficReaction.hpp"
 #include "sphere/fn/PlanetHeat.hpp"
 #include "sphere/fn/SphereLid.hpp"
+#include "sphere/fn/SphereMantle.hpp"
+#include "sphere/fn/SphereMarine.hpp"
 #include "sphere/fn/SphereSurface.hpp"
 #include "sphere/type/SpherePlanet.hpp"
 
 #include <algorithm>
+#include <cmath>
 
 namespace derivean::sim {
 namespace {
 
-// Pressure-dependent garnet-granulite to eclogite densification of buried mafic crust
-// aligned with SphereCrust.cpp (1.15-1.95 GPa; Green & Ringwood 1967; Ito & Kennedy 1971;
-// Jull & Kelemen 2001, credits/planet.md). Unburied oceanic and normal continental basalt
-// (<1.15 GPa, ~39 km) remains at BasaltDensity (2990 kg/m³), transitioning smoothly to
-// ResidualDensity (3490 kg/m³).
-double buriedBasaltDensity(double midPressurePa) {
-    constexpr double EclogiteOnsetPa = 1.15e9;
-    constexpr double EclogiteFullPa = 1.95e9;
-    if (midPressurePa <= EclogiteOnsetPa) return BasaltDensity;
-    const double t = std::min(1.0, (midPressurePa - EclogiteOnsetPa) / (EclogiteFullPa - EclogiteOnsetPa));
-    return BasaltDensity + t * (ResidualDensity - BasaltDensity);
+double basaltHydratedFraction(const SpherePlanet& planet, std::size_t cell,
+                              double basaltVolM3, bool& shallowHydration) {
+    shallowHydration = false;
+    if (planet.alteredCrust.empty() || !(basaltVolM3 > 0.0)) return 0.0;
+    const auto& alt = planet.alteredCrust[cell];
+    const double waterVol = alt.shallowWater + alt.buriedWater;
+    if (!(waterVol > 0.0)) return 0.0;
+    shallowHydration = alt.shallowWater > alt.buriedWater;
+    const double satMassKg = basaltVolM3 * BasaltDensity * HydratedBasaltWaterFraction;
+    return satMassKg > 0.0 ? std::clamp((waterVol * LiquidEquivalentDensity) / satMassKg, 0.0, 1.0) : 0.0;
+}
+
+// Perple_X MORB gabbro-to-eclogite P-T densification (Davies et al. 2024; Morgan et al. 2025;
+// Petersen et al. 2021; Ahrens & Schubert 1975, credits/planet.md) above the 1.15 GPa
+// garnet-granulite/eclogite transition (Green & Ringwood 1967; Jull & Kelemen 2001), keeping
+// unburied gabbro below 1.15 GPa at reference BasaltDensity (2990 kg/m³).
+double buriedBasaltDensity(double midPressurePa, double midKelvin,
+                           double hydratedFraction, bool shallowHydration) {
+    constexpr double GarnetOnsetPa = 1.15e9;
+    constexpr double GarnetRampPa = 0.30e9;
+    if (midPressurePa <= GarnetOnsetPa) return BasaltDensity;
+    const double reaction = maficReactionFraction(midPressurePa, midKelvin, hydratedFraction, shallowHydration);
+    if (!(reaction > 0.0)) return BasaltDensity;
+    const double blend = std::min(1.0, (midPressurePa - GarnetOnsetPa) / GarnetRampPa);
+    return BasaltDensity / std::fma(reaction * blend, EclogiteThicknessRatio - 1.0, 1.0);
 }
 
 } // namespace
@@ -34,6 +54,30 @@ double cratonShareAt(const SpherePlanet& planet, std::size_t cell) {
     if (!planet.grid || planet.felsic.empty()) return 0.0;
     const double felsicM = planet.felsic[cell] / planet.grid->area[cell];
     return std::clamp((felsicM - 18'000.0) / 16'000.0, 0.0, 1.0);
+}
+
+double conductiveGeothermAt(double depthM, double lidM, double felsicM,
+                            double surfaceK, double lidBaseK, double radProdWm3) {
+    if (!(lidM > 0.0) || depthM >= lidM || !(lidBaseK > surfaceK)) return lidBaseK;
+    if (!(depthM > 0.0)) return surfaceK;
+    const double spanK = lidBaseK - surfaceK;
+    if (!(felsicM > 0.0)) return std::fma(depthM / lidM, spanK, surfaceK);
+    // Exact 1-D steady two-layer conduction (-k_f T'' = A on [0, h], -k_m T'' = 0 on [h, L];
+    // Jaupart & Mareschal 2015, credits/planet.md) bounded above by the mantle adiabat lidBaseK.
+    const double h = std::min(felsicM, lidM);
+    const double rF = h / FelsicConductivity;
+    const double rM = (lidM - h) / SilicateConductivity;
+    const double rTot = rF + rM;
+    const double radDeltaK = (radProdWm3 * h * h) / (2.0 * FelsicConductivity);
+    if (depthM <= h) {
+        const double qM = (spanK - radDeltaK) / rTot;
+        const double t = surfaceK + (qM * depthM + radProdWm3 * (h * depthM - 0.5 * depthM * depthM)) / FelsicConductivity;
+        return std::clamp(t, surfaceK, lidBaseK);
+    }
+    const double interfaceK = std::clamp(surfaceK + spanK * (rF / rTot) + radDeltaK * (rM / rTot),
+                                         surfaceK, lidBaseK);
+    const double share = (depthM - h) / (lidM - h);
+    return std::fma(share, lidBaseK - interfaceK, interfaceK);
 }
 
 double mantleRootDensityAnomalyKgM3(double meltDepletionPercent, double pressurePa) {
@@ -82,7 +126,17 @@ SphereColumnLoad sphereColumnLoadAt(const SpherePlanet& planet, std::size_t cell
     const double felsicM = planet.felsic[cell] * inverseArea;
     addLayer(planet.felsic[cell], FelsicDensity, false);
     const double basaltRefM = planet.basalt[cell] * inverseArea;
-    const double effBasaltDensity = buriedBasaltDensity(Gravity * (mass + 0.5 * basaltRefM * BasaltDensity));
+    const double midBasaltPressurePa = sphereSurfaceOverburden(planet, cell)
+        + Gravity * (mass + 0.5 * basaltRefM * BasaltDensity);
+    double effBasaltDensity = BasaltDensity;
+    if (midBasaltPressurePa > 1.15e9 && basaltRefM > 0.0) {
+        bool shallowHydration = false;
+        const double hydratedFraction = basaltHydratedFraction(planet, cell, planet.basalt[cell], shallowHydration);
+        const double radProdWm3 = felsicM > 0.0 ? (CrustalRadiogenicProductionWm3 * radiogenicHeatAt(planet.time)) : 0.0;
+        const double midBasaltK = conductiveGeothermAt(crust + 0.5 * basaltRefM, lid, felsicM,
+                                                       surface, localMantleK, radProdWm3);
+        effBasaltDensity = buriedBasaltDensity(midBasaltPressurePa, midBasaltK, hydratedFraction, shallowHydration);
+    }
     const double compressedBasaltVol = planet.basalt[cell] * (BasaltDensity / effBasaltDensity);
     sinking.basaltShare = addLayer(compressedBasaltVol, effBasaltDensity, true);
     const double attachedBasaltM = sinking.basaltShare * basaltRefM;
@@ -176,7 +230,17 @@ SphereColumnLoad sphereSubductionColumnAt(const SpherePlanet& planet, std::size_
     const double felsicM = planet.felsic[cell] * inverseArea;
     addLayer(planet.felsic[cell], FelsicDensity, false);
     const double basaltRefM = planet.basalt[cell] * inverseArea;
-    const double effBasaltDensity = buriedBasaltDensity(Gravity * (mass + 0.5 * basaltRefM * BasaltDensity));
+    const double midBasaltPressurePa = sphereSurfaceOverburden(planet, cell)
+        + Gravity * (mass + 0.5 * basaltRefM * BasaltDensity);
+    double effBasaltDensity = BasaltDensity;
+    if (midBasaltPressurePa > 1.15e9 && basaltRefM > 0.0) {
+        bool shallowHydration = false;
+        const double hydratedFraction = basaltHydratedFraction(planet, cell, planet.basalt[cell], shallowHydration);
+        const double radProdWm3 = felsicM > 0.0 ? (CrustalRadiogenicProductionWm3 * radiogenicHeatAt(planet.time)) : 0.0;
+        const double midBasaltK = conductiveGeothermAt(crust + 0.5 * basaltRefM, lid, felsicM,
+                                                       surface, localMantleK, radProdWm3);
+        effBasaltDensity = buriedBasaltDensity(midBasaltPressurePa, midBasaltK, hydratedFraction, shallowHydration);
+    }
     const double compressedBasaltVol = planet.basalt[cell] * (BasaltDensity / effBasaltDensity);
     sinking.basaltShare = addLayer(compressedBasaltVol, effBasaltDensity, true);
     const double attachedBasaltM = sinking.basaltShare * basaltRefM;

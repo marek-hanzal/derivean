@@ -59,12 +59,12 @@ double peridotiteDepletionShiftK(double basaltFraction) {
     return SolidusDerivativeK * extracted / (1.0 - extracted);
 }
 
-double hydrousMantleMeltEnhancement(double pressurePa, double kelvin, double bulkWaterMassFraction,
-                                    double basaltFraction) {
-    if (!(pressurePa > 0.0 && kelvin > 0.0 && bulkWaterMassFraction > 0.0 && basaltFraction > 0.0)
+HydrousMantleMelt hydrousMantleMelting(double pressurePa, double kelvin, double bulkWaterMassFraction,
+                                       double basaltFraction) {
+    if (!(pressurePa > 0.0 && kelvin > 0.0 && basaltFraction > 0.0)
         || !std::isfinite(pressurePa) || !std::isfinite(kelvin) || !std::isfinite(bulkWaterMassFraction)
         || !std::isfinite(basaltFraction))
-        return 0.0;
+        return {};
 
     // Cache the common constant wedge pressure curve and water saturation to
     // avoid recomputing cbrt and pow on every arc cell.
@@ -76,14 +76,14 @@ double hydrousMantleMeltEnhancement(double pressurePa, double kelvin, double bul
     const bool useDefault = (pressurePa == DefaultWedgePressurePa);
     const double pressureGPa = pressurePa * 1e-9;
     const PeridotiteMeltingCurve curve = useDefault ? defaultCurve : dryPeridotiteCurve(pressurePa);
-    if (!(curve.solidus > 0.0 && curve.cpxOut > curve.solidus && curve.liquidus > curve.cpxOut)) return 0.0;
+    if (!(curve.solidus > 0.0 && curve.cpxOut > curve.solidus && curve.liquidus > curve.cpxOut)) return {};
     // Xie & Tackley (2004), §2.3.1, credits/planet.md: scale remaining fertility cap
     // smoothly to zero as extractable basalt is depleted, and shift the solidus by
     // peridotiteDepletionShiftK (Nielsen & Hopper 2004).
     const double capacity = std::min(1.0, basaltFraction / PrimordialBasaltFraction);
     const double phaseKelvin = kelvin - peridotiteDepletionShiftK(basaltFraction);
     const double dry = std::min(capacity, equilibriumPeridotiteMeltFraction(curve, phaseKelvin));
-    if (dry >= capacity) return 0.0;
+    if (dry >= capacity || !(bulkWaterMassFraction > 0.0)) return {dry, dry};
 
     constexpr double WaterPartition = 0.01;
     const double bulkWtPercent = 100.0 * std::min(1.0, bulkWaterMassFraction);
@@ -95,12 +95,19 @@ double hydrousMantleMeltEnhancement(double pressurePa, double kelvin, double bul
     };
 
     double hi = predictedMelt(dry);
-    if (hi <= dry) return 0.0;
+    if (hi <= dry) return {dry, dry};
     double lo = predictedMelt(hi);
-    if (lo == hi) return hi - dry;
+    if (lo == hi) return {dry, hi};
     // Safeguarded Illinois-bisection on f(m) = predictedMelt(m) - m (strictly decreasing).
     const auto residual = [&](double melt) { return predictedMelt(melt) - melt; };
-    return illinoisRoot(lo, hi, residual(lo), residual(hi), residual, 24, 1.0e-8) - dry;
+    return {dry, illinoisRoot(lo, hi, residual(lo), residual(hi), residual, 24, 1.0e-8)};
+}
+
+double hydrousMantleMeltEnhancement(double pressurePa, double kelvin, double bulkWaterMassFraction,
+                                    double basaltFraction) {
+    if (!(bulkWaterMassFraction > 0.0)) return 0.0;
+    const auto melt = hydrousMantleMelting(pressurePa, kelvin, bulkWaterMassFraction, basaltFraction);
+    return std::max(0.0, melt.wet - melt.dry);
 }
 
 } // namespace derivean::sim

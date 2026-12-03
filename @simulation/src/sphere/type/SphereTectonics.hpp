@@ -19,8 +19,10 @@ struct SlabWater {
 };
 
 struct ArcSupply {
-    double basalt{}; // m³ basalt equivalent recycled during the preceding interval
-    double water{};  // m³ liquid equivalent released during the same interval
+    double basalt{};             // m³ basalt equivalent recycled during the preceding interval
+    double water{};              // m³ liquid equivalent released during the same interval
+    double sweptAreaM2{};        // m² attached slab travel beyond the arc times contact length (McKenzie 1969)
+    double activeLengthMYears{}; // m·yr contact length times interval actively advancing beyond the arc
     bool operator==(const ArcSupply&) const = default;
 };
 

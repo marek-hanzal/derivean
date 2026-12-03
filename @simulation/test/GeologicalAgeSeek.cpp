@@ -1,4 +1,4 @@
-// Cohesive geological replay and material-budget suite (2408 lines). The
+// Cohesive geological replay and material-budget suite (2467 lines). The
 // reaction fixtures exercise the same evolving inventories as the seek test.
 #include "astronomy/constant/DeepTime.hpp"
 #include "astronomy/constant/Sky.hpp"
@@ -8,18 +8,23 @@
 #include "planet/constant/Scale.hpp"
 #include "sphere/constant/Crust.hpp"
 #include "sphere/fn/AirThermodynamics.hpp"
+#include "sphere/fn/ArcFractionation.hpp"
 #include "sphere/fn/ArcPetrology.hpp"
+#include "sphere/fn/ArcWedge.hpp"
 #include "sphere/fn/CarbonChemistry.hpp"
 #include "sphere/fn/CrustFluidDarcy.hpp"
 #include "sphere/fn/CrustHydration.hpp"
 #include "sphere/fn/CrustPetrology.hpp"
 #include "sphere/fn/DikeAscent.hpp"
+#include "sphere/fn/FelsicChannelProfile.hpp"
+#include "sphere/fn/FelsicCreep.hpp"
 #include "sphere/fn/IcoGrid.hpp"
 #include "sphere/fn/Impacts.hpp"
 #include "sphere/fn/LidConductance.hpp"
 #include "sphere/fn/LidMomentum.hpp"
 #include "sphere/fn/LidMultigrid.hpp"
 #include "sphere/fn/LidStrength.hpp"
+#include "sphere/fn/MaficReaction.hpp"
 #include "sphere/fn/MantleWater.hpp"
 #include "sphere/fn/MantleMelting.hpp"
 #include "sphere/fn/PlanetCarbon.hpp"
@@ -643,9 +648,11 @@ void checkTrack1ContinentalStructure() {
     const double eclogiteFelsicM = 1.95e9 / (Gravity * FelsicDensity);
     planet.felsic[0] = eclogiteFelsicM * area0;
     const auto buriedEclogite = sphereColumnLoadAt(planet, 0);
-    const double expectedEclogiteBasaltM = 10'000.0 * (BasaltDensity / ResidualDensity);
-    require(std::abs(buriedEclogite.crustM - (eclogiteFelsicM + expectedEclogiteBasaltM)) < 1.0,
-            "mafic basement buried at 1.95 GPa densifies mass-conservingly to ResidualDensity");
+    const double expectedEclogiteBasaltM = 10'000.0 * (BasaltDensity / buriedEclogite.basaltDensityKgM3);
+    require(buriedEclogite.basaltDensityKgM3 > MantleDensity &&
+            buriedEclogite.basaltDensityKgM3 <= ResidualDensity &&
+            std::abs(buriedEclogite.crustM - (eclogiteFelsicM + expectedEclogiteBasaltM)) < 1.0,
+            "mafic basement buried at 1.95 GPa densifies mass-conservingly above MantleDensity via Perple_X MaficReaction");
 
     // 2. Tapered subcrustal cratonic depletion (Jordan 1978; Schutt & Lesher 2006; Fleitout &
     //    Froidevaux 1982): offsets cold-root density across the full subcrustal root with non-inverted
@@ -2404,5 +2411,57 @@ void testGeologicalAgeSeek() {
                 resumedFromDisk.eventLedger == direct.eventLedger,
                 "seeking from a deserialized checkpoint matches direct evolution bit-for-bit");
         require(!direct.eventLedger.events.empty(), "deep-time evolution populates the global EventLedger");
+    }
+
+    // Balik 3 physics kernels: ArcWedge, ArcFractionation, FelsicCreep, FelsicChannelProfile, MaficReaction.
+    {
+        // 1. ArcWedge (McKenzie 1969; England & Wilkins 2004).
+        const auto zeroWedge = arcCornerFlow(0.0, 1.0e10, 1.0e11);
+        require(zeroWedge.solidM3 == 0.0 && zeroWedge.thermalShare == 0.0,
+                "ArcWedge returns zero flow when mantle aperture is closed");
+        const auto slowWedge = arcCornerFlow(50'000.0, 1.0e9, 1.0e11);   // 0.01 m/yr
+        const auto fastWedge = arcCornerFlow(50'000.0, 8.0e9, 1.0e11);   // 0.08 m/yr
+        require(slowWedge.solidM3 > 0.0 && fastWedge.solidM3 > 7.5 * slowWedge.solidM3 &&
+                slowWedge.thermalShare > 0.5 && slowWedge.thermalShare < 0.85 &&
+                fastWedge.thermalShare == 1.0,
+                "ArcWedge corner throughput scales with slab advance and thermal contrast rises to adiabat at high speed");
+
+        // 2. ArcFractionation (Nandedkar 2014; Nandedkar et al. 2014; Ulmer et al. 2018; Müntener & Ulmer 2006).
+        require(arcFractionation(0.35e9).liquidShare == 0.0 && arcFractionation(1.05e9).liquidShare == 0.0,
+                "ArcFractionation stays zero outside experimental 0.4-1.0 GPa bounds");
+        const auto f04 = arcFractionation(0.4e9);
+        const auto f07 = arcFractionation(0.7e9);
+        const auto f10 = arcFractionation(1.0e9);
+        require(f04.liquidShare > 0.19 && f04.liquidShare < 0.23 && f04.deepCumulateShare == 0.0 &&
+                f07.liquidShare > 0.30 && f07.liquidShare < 0.35 && f07.deepCumulateShare == 0.0 &&
+                f10.liquidShare > 0.24 && f10.liquidShare < 0.29 && f10.deepCumulateShare > 0.50,
+                "ArcFractionation reproduces experimental 0.4, 0.7 and 1.0 GPa dacite yields and deep cumulates");
+
+        // 3. FelsicChannelProfile & FelsicCreep (Jones & Maclennan 2005; Wen et al. 2021; Beaumont et al. 2004).
+        const auto coolProf = felsicChannelProfile(300.0, 700.0);
+        const auto hotProf = felsicChannelProfile(300.0, 1200.0);
+        const auto cappedProf = felsicChannelProfile(300.0, 2200.0);
+        require(hotProf.mobilityKelvin > coolProf.mobilityKelvin + 250.0 &&
+                cappedProf.mobilityKelvin > hotProf.mobilityKelvin &&
+                cappedProf.sweptShare > hotProf.sweptShare && cappedProf.sweptShare <= 1.0,
+                "FelsicChannelProfile raises mobility with bottom temperature and widens swept zone when capped");
+        const double drop = 1.0e-7;
+        const double posFlow = advanceFelsicFaceM3(5.0e7, drop, 2.0e5, 3.0e5, 4.0e4, 1050.0, 1050.0, 1.0e6 * JulianYear);
+        const double negFlow = advanceFelsicFaceM3(-5.0e7, drop, 2.0e5, 3.0e5, 4.0e4, 1050.0, 1050.0, 1.0e6 * JulianYear);
+        require(posFlow > 0.0 && posFlow <= 5.0e7 / drop && std::abs(posFlow + negFlow) < 1.0e-6 * posFlow,
+                "FelsicCreep pressure relaxation is antisymmetric and bounded by exact head equilibrium");
+
+        // 4. MaficReaction (Davies et al. 2024; Morgan et al. 2025; Petersen et al. 2021; Ahrens & Schubert 1975).
+        require(maficReactionFraction(0.3e9, 1000.0, 0.0, false) == 0.0 &&
+                maficReactionFraction(2.0e9, 500.0, 0.0, false) == 0.0,
+                "MaficReaction enforces shallow confinement onset and dry kinetic inhibition below 600 C");
+        const double dryEcl = maficReactionFraction(2.5e9, 1100.0, 0.0, false);
+        const double wetShallow = maficReactionFraction(2.5e9, 600.0, 1.0, true);
+        require(dryEcl > 0.75 && dryEcl <= 1.0 && wetShallow >= 0.0 && wetShallow <= 1.0,
+                "MaficReaction approaches dense Perple_X eclogite at high P-T and stays bounded when hydrated");
+        std::array<double, 3> avg{0.0, 0.0, 0.0};
+        blendHydratedMaficDepth(0.5e9, 1.5e9, 500.0, 1000.0, 0.5, true, 0.5e9, 0.5e9, avg);
+        require(avg[0] >= 0.0 && avg[1] >= avg[0] && avg[2] >= avg[1] && avg[2] <= 1.0,
+                "blendHydratedMaficDepth integrates monotonically with burial pressure");
     }
 }

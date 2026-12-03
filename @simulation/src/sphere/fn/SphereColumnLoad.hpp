@@ -25,11 +25,15 @@ struct SphereColumnLoad {
     double sinkingLidM;        // m of conductive lid attached to sinking layers
     double basaltBaseM;        // depth to the base of the solid basalt layer
     double basaltBaseLoadKgM2; // rock above that base, excluding air and water
-    double basaltDensityKgM3;  // metamorphic effective density of buried basalt (Ito & Kennedy 1971)
+    double basaltDensityKgM3;  // P-T metamorphic effective density of buried basalt (MaficReaction)
     SphereSinkingLoad sinking;
 };
 
 double cratonShareAt(const SpherePlanet& planet, std::size_t cell);
+// Two-layer steady conductive + felsic radiogenic geotherm (Jaupart & Mareschal 2015,
+// credits/planet.md): reduces identically to the linear oceanic geotherm when felsicM <= 0.
+double conductiveGeothermAt(double depthM, double lidM, double felsicM,
+                            double surfaceK, double lidBaseK, double radProdWm3);
 // Pressure-dependent compositional density anomaly (negative = buoyant, kg/m³) of melt-depleted
 // cratonic lithospheric mantle (Schutt & Lesher 2006 §5.1 [20], credits/planet.md).
 double mantleRootDensityAnomalyKgM3(double meltDepletionPercent, double pressurePa);

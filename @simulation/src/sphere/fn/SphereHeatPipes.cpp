@@ -11,6 +11,7 @@
 #include "planet/constant/Scale.hpp"
 #include "sphere/constant/Crust.hpp"
 #include "sphere/constant/Mantle.hpp"
+#include "sphere/fn/ArcFractionation.hpp"
 #include "sphere/fn/CrustHydration.hpp"
 #include "sphere/fn/DikeAscent.hpp"
 #include "sphere/fn/MagmaticWater.hpp"
@@ -440,52 +441,51 @@ void stepSphereHeatPipes(SpherePlanet& planet, double dtYears, Workers* workers)
                                          + std::max(0.0, intrusiveCarbon - intrusiveCap);
             }
             auto* alteration = planet.alteredCrust.empty() ? nullptr : &planet.alteredCrust[i];
-            // Mature arc columns (>10 km crust) differentiate hydrous mantle-wedge
-            // basaltic magma by fractional crystallization into buoyant felsic/andesitic
-            // magma plus dense garnet-pyroxenite cumulate residue (Jagoutz & Kelemen 2015).
+            // Hydrous arc magma fractionation (Nandedkar 2014; Nandedkar et al. 2014;
+            // Ulmer et al. 2018; Müntener & Ulmer 2006, credits/planet.md): experimental
+            // 0.4–1.0 GPa liquid line of descent to 64 wt% dry SiO2 dacite plus dense
+            // ultramafic cumulate residue. Clamp high Moho pressures to 1.0 GPa so >35 km
+            // Andean arcs continue differentiating along the deep experimental curve.
             MagmaticStock maficIntrusive = intrusive;
             MagmaticStock arcFelsicIncoming{};
             double arcCumulate = 0.0;
             if (arrival[i].arcVolume > 0.0 && intrusive.volume > 0.0) {
-                const double felsicDepthM = planet.felsic[i] / area;
-                const double crustDepthM = (planet.felsic[i] + planet.basalt[i] + sedimentCover) / area;
-                // Thick Archean/oceanic plateaus (>18 km Moho depth) nucleate tonalitic
-                // proto-continents via deep amphibole/garnet MASH, while normal thin oceanic
-                // arcs remain mostly basaltic and mature continental-margin (Andean) arcs
-                // differentiate up to ~28% felsic + dense garnet-pyroxenite cumulate residue
-                // (Hildreth & Moorbath 1988; Annen et al. 2006; Jagoutz & Kelemen 2015).
-                const double edifice = std::clamp((crustDepthM - 8'000.0) / 10'000.0, 0.0, 1.0);
-                const double mohoMash = std::clamp((crustDepthM - 18'000.0) / 12'000.0, 0.0, 1.0);
-                const double felsicMash = std::clamp((felsicDepthM - 4'000.0) / 14'000.0, 0.0, 1.0);
-                const double mashMaturity = std::max(0.55 * mohoMash, felsicMash);
-                const double arcIntrusiveShare = std::clamp(arrival[i].arcVolume / arrival[i].magma.volume, 0.0, 1.0);
-                const double diffFrac = std::fma(mashMaturity, 0.25, 0.03) * edifice * arcIntrusiveShare;
-                if (diffFrac > 0.0) {
-                    const double reactedBasalt = intrusive.volume * diffFrac;
-                    const double felsicVol = reactedBasalt * (BasaltDensity / FelsicDensity);
-                    const double felsicEnthalpy = intrusive.enthalpy * diffFrac;
-                    const double felsicWater = intrusive.water * diffFrac;
-                    maficIntrusive.volume -= reactedBasalt;
-                    maficIntrusive.enthalpy -= felsicEnthalpy;
-                    maficIntrusive.water -= felsicWater;
-                    arcFelsicIncoming = {felsicVol, felsicEnthalpy, felsicWater};
-                    transfer.felsicMade += felsicVol;
-                    if (alteration) {
-                        // Hydrous fractional crystallization of primary arc basalt yields
-                        // ~1.2:1 ultramafic cumulate per unit felsic melt (Jagoutz & Kelemen 2015),
-                        // which is dense garnet-pyroxenite (3490 kg/m³) only above the garnet-in
-                        // pressure boundary (0.85-1.15 GPa; Green & Ringwood 1967; Alonso-Perez et al. 2009).
-                        const double mohoPressure = surfacePressure
-                            + Gravity * (coverMass + BasaltDensity * (planet.basalt[i] / area));
-                        const double garnetShare = std::clamp((mohoPressure - 0.85e9) / 0.30e9, 0.0, 1.0);
-                        const double remainingArcBasalt = std::max(0.0, intrusive.volume * arcIntrusiveShare - reactedBasalt);
-                        arcCumulate = std::min({maficIntrusive.volume, remainingArcBasalt, 1.2 * reactedBasalt * garnetShare});
-                        const double cumulateHeat = maficIntrusive.volume > 0.0
-                            ? maficIntrusive.enthalpy * (arcCumulate / maficIntrusive.volume) : 0.0;
-                        maficIntrusive.volume -= arcCumulate;
-                        maficIntrusive.enthalpy -= cumulateHeat;
-                        transfer.heatAtSurface += cumulateHeat;
-                        alteration->residue += arcCumulate;
+                const double mohoPressure = surfacePressure
+                    + Gravity * (coverMass + BasaltDensity * (planet.basalt[i] / area));
+                constexpr double MaxArcFractionationPa = 1.0e9;
+                const ArcFractionation phase = arcFractionation(std::min(mohoPressure, MaxArcFractionationPa));
+                if (phase.liquidShare > 0.0) {
+                    const double arcIntrusiveShare = std::clamp(arrival[i].arcVolume / arrival[i].magma.volume, 0.0, 1.0);
+                    const double arcIntrusiveVol = intrusive.volume * arcIntrusiveShare;
+                    const double arcSourceWater = std::max(arcWaterAbsorbed[size_t(i)], fraction * arrival[i].arcDissolvedWaterM3);
+                    const double arcWaterVol = std::min(intrusive.water,
+                        std::max(arcSourceWater * intrusiveShare, intrusive.water * arcIntrusiveShare));
+                    const double arcWaterPerDry = arcIntrusiveVol > 0.0
+                        ? (arcWaterVol * LiquidEquivalentDensity) / (arcIntrusiveVol * BasaltDensity) : 0.0;
+                    const double waterEligibility = phase.waterPerDryMass > 0.0
+                        ? std::clamp(arcWaterPerDry / phase.waterPerDryMass, 0.0, 1.0) : 0.0;
+                    const double diffFrac = phase.liquidShare * waterEligibility * arcIntrusiveShare;
+                    if (diffFrac > 0.0) {
+                        const double reactedBasalt = intrusive.volume * diffFrac;
+                        const double felsicVol = reactedBasalt * (BasaltDensity / FelsicDensity);
+                        const double felsicEnthalpy = intrusive.enthalpy * diffFrac;
+                        const double felsicWater = intrusive.water * diffFrac;
+                        maficIntrusive.volume -= reactedBasalt;
+                        maficIntrusive.enthalpy -= felsicEnthalpy;
+                        maficIntrusive.water -= felsicWater;
+                        arcFelsicIncoming = {felsicVol, felsicEnthalpy, felsicWater};
+                        transfer.felsicMade += felsicVol;
+                        if (alteration && phase.deepCumulateShare > 0.0) {
+                            const double remainingArcBasalt = std::max(0.0, arcIntrusiveVol - reactedBasalt);
+                            arcCumulate = std::min({maficIntrusive.volume, remainingArcBasalt,
+                                                    arcIntrusiveVol * phase.deepCumulateShare * waterEligibility});
+                            const double cumulateHeat = maficIntrusive.volume > 0.0
+                                ? maficIntrusive.enthalpy * (arcCumulate / maficIntrusive.volume) : 0.0;
+                            maficIntrusive.volume -= arcCumulate;
+                            maficIntrusive.enthalpy -= cumulateHeat;
+                            transfer.heatAtSurface += cumulateHeat;
+                            alteration->residue += arcCumulate;
+                        }
                     }
                 }
             }

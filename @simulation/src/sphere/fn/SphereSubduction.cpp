@@ -1,5 +1,5 @@
 // Contact motion, attached rock and water all use the same swept area.
-// Transit and arc projection stay in that contact's owner (1550 lines).
+// Transit and arc projection stay in that contact's owner (1569 lines).
 #include "sphere/fn/SphereCrust.hpp"
 #include "sphere/fn/SphereSubduction.hpp"
 
@@ -80,9 +80,12 @@ std::shared_ptr<const ArcGeometry> buildArcGeometry(std::shared_ptr<const IcoGri
 void supplyWedge(std::span<ArcSupply> arc, const TriangleSample& wedge, ArcSupply released,
                  std::vector<int32_t>* touchedCells = nullptr,
                  std::vector<double>* stepArcWater = nullptr) {
-    const auto addCell = [&](int32_t cell, double basalt, double water) {
-        arc[size_t(cell)].basalt += basalt;
-        arc[size_t(cell)].water += water;
+    const auto addCell = [&](int32_t cell, double basalt, double water, double sweptAreaM2, double activeLengthMYears) {
+        auto& dst = arc[size_t(cell)];
+        dst.basalt += basalt;
+        dst.water += water;
+        dst.sweptAreaM2 += sweptAreaM2;
+        dst.activeLengthMYears += activeLengthMYears;
         if (stepArcWater && water > 0.0) {
             if ((*stepArcWater)[size_t(cell)] == 0.0 && touchedCells) touchedCells->push_back(cell);
             (*stepArcWater)[size_t(cell)] += water;
@@ -94,11 +97,15 @@ void supplyWedge(std::span<ArcSupply> arc, const TriangleSample& wedge, ArcSuppl
         if (k == largest || wedge.w[k] <= 0.0) continue;
         const double basalt = released.basalt * wedge.w[k];
         const double water = released.water * wedge.w[k];
-        addCell(wedge.v[k], basalt, water);
+        const double area = released.sweptAreaM2 * wedge.w[k];
+        const double lengthTime = released.activeLengthMYears * wedge.w[k];
+        addCell(wedge.v[k], basalt, water, area, lengthTime);
         remainder.basalt -= basalt;
         remainder.water -= water;
+        remainder.sweptAreaM2 -= area;
+        remainder.activeLengthMYears -= lengthTime;
     }
-    addCell(wedge.v[largest], remainder.basalt, remainder.water);
+    addCell(wedge.v[largest], remainder.basalt, remainder.water, remainder.sweptAreaM2, remainder.activeLengthMYears);
 }
 
 void supplySedimentMelt(std::span<MagmaticCrust> magma, const TriangleSample& wedge, MagmaticStock melt) {
@@ -1394,12 +1401,24 @@ void subductSphereCrustInto(SpherePlanet& planet, double dtYears, std::vector<Ar
         }
         sinkingFelsic += material.felsicSediment - meltedSediment;
         returnedWater += released;
-        if (job.recycled > 0.0 || released > 0.0) {
+        // Cagnioncle et al. (2007); Wada & Wang (2009); McKenzie (1969); England & Wilkins (2004),
+        // credits/planet.md: only connected slabs reaching arc depth (SlabArcPathM) drive sub-arc
+        // corner flow in proportion to swept slab area and convergence rate beneath a solid plate.
+        const auto& edge = grid.edges[size_t(job.edgeIndex)];
+        const int other = edge.left == i ? edge.right : edge.left;
+        const auto& pathPending = paths[size_t(job.slot)].path.pending;
+        const bool reachesArc = (material != SlabPathMaterial{})
+            || (!pathPending.empty() && pathPending.front().farM >= SlabArcPathM - 1.0);
+        const bool drivesWedge = job.depth > 0.0 && dtYears > 0.0 && reachesArc && columns[size_t(other)].lidM > 0.0;
+        if (job.recycled > 0.0 || released > 0.0 || drivesWedge) {
             anyArcEvents = true;
             if (!arcGeometry || arcGeometry->grid != planet.grid)
                 arcGeometry = buildArcGeometry(planet.grid, workers);
-            const int side = grid.edges[size_t(job.edgeIndex)].left == i ? 0 : 1;
-            supplyWedge(arcSupply, arcGeometry->wedge[size_t(job.edgeIndex)][side], {job.recycled, released},
+            const int side = edge.left == i ? 0 : 1;
+            supplyWedge(arcSupply, arcGeometry->wedge[size_t(job.edgeIndex)][side],
+                        {job.recycled, released,
+                         drivesWedge ? job.depth * edge.length : 0.0,
+                         drivesWedge ? dtYears * edge.length : 0.0},
                         touchedPtr, stepWaterPtr);
         }
     }

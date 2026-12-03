@@ -19,6 +19,15 @@ double equilibriumPeridotiteMeltFraction(const PeridotiteMeltingCurve& curve, do
 // Refractory solidus shift from mantle basalt depletion (Nielsen & Hopper 2004, credits/planet.md).
 double peridotiteDepletionShiftK(double basaltFraction);
 
+struct HydrousMantleMelt {
+    double dry{};
+    double wet{};
+};
+
+// Equilibrium dry and hydrous peridotite melt mass fractions (Katz et al. 2003).
+HydrousMantleMelt hydrousMantleMelting(double pressurePa, double kelvin, double bulkWaterMassFraction,
+                                       double basaltFraction = PrimordialBasaltFraction);
+
 // Increase in equilibrium peridotite melt mass fraction from local wedge water.
 double hydrousMantleMeltEnhancement(double pressurePa, double kelvin, double bulkWaterMassFraction,
                                     double basaltFraction = PrimordialBasaltFraction);
