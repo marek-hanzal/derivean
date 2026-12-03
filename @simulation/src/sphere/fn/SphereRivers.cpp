@@ -603,18 +603,15 @@ GlacialBasalState evaluateGlacialBasalState(const SpherePlanet& planet, size_t c
     const double unitIceFluxM2Yr = iceFluxM3Yr / cellWidthM;
     const double rhoIceG = IceDensityKgM3 * Gravity;
     // Paterson (1994) plastic basal-yield glacier profile bounds ice thickness H <= sqrt(2 tau_0 L / (rho g))
-    // and minimum ice-surface slope S_eff >= tau_0 / (rho g H_max), preventing flat polar cratons from
-    // diverging to unphysical ice thicknesses or sub-triple-point pressure-melting temperatures.
+    // without inflating flat-bed slopes. Steady shallow-ice balance q_ice = H * u_s with Weertman sliding
+    // u_s = c_s * (rho g H S)^2 gives u_{s,temp} = (c_s (rho g)^2)^(1/3) * (q_ice * S)^(2/3).
     const double hPlasticCapM = std::sqrt((2.0 * IceBasalYieldStressPa * std::max(reach, 1.0)) / rhoIceG);
-    const double effSlope = std::max(slope, IceBasalYieldStressPa / (rhoIceG * std::max(hPlasticCapM, 1.0)));
-    // Steady shallow-ice balance q_ice = H * u_s with Weertman sliding u_s = c_s * (rho g H S)^2:
-    //   u_{s,temp} = (c_s (rho g)^2)^(1/3) * (q_ice * S)^(2/3),  H = min(q_ice / u_{s,temp}, H_plastic).
-    const double cbrtQs = approx::cbrt(unitIceFluxM2Yr * effSlope);
-    const double uTempMYr = approx::cbrt(WeertmanSlidingCoeff * rhoIceG * rhoIceG) * cbrtQs * cbrtQs;
+    const double cbrtQs = approx::cbrt(unitIceFluxM2Yr * slope);
+    double uTempMYr = approx::cbrt(WeertmanSlidingCoeff * rhoIceG * rhoIceG) * cbrtQs * cbrtQs;
     if (!(uTempMYr > 0.0)) return {};
     const double hIceM = std::min(unitIceFluxM2Yr / uTempMYr, hPlasticCapM);
-    const double tauBPa = std::min(IceBasalYieldStressPa, rhoIceG * hIceM * effSlope);
-    const double fricFluxWm2 = tauBPa * (uTempMYr / JulianYear);
+    const double tauBPa = std::min(IceBasalYieldStressPa, rhoIceG * hIceM * slope);
+    uTempMYr = std::min(uTempMYr, WeertmanSlidingCoeff * tauBPa * tauBPa);
     // Geothermal heat flux from local geotherm or Jaupart & Mareschal (2015) Table 1 fallback.
     double qGeoWm2 = 0.065;
     if (cell < planet.geotherm.size() && planet.geotherm[cell] > 0.0f) {
@@ -624,16 +621,23 @@ GlacialBasalState evaluateGlacialBasalState(const SpherePlanet& planet, size_t c
     }
     // Robin (1955) / Paterson (1994) Ch. 10 vertical snow-advection thermal boundary layer
     // thickness h_th = H / sqrt(1 + (2/pi) Pe) comparing basal temperature T_b to pressure-melting point.
+    // Evaluate geothermal basal regime first so frozen beds never self-ignite via fictitious temperate friction.
     const double peclet = netAccumMYr > 0.0 ? (netAccumMYr * hIceM / IceDiffusivityM2Yr) : 0.0;
     const double hThermalM = hIceM / std::sqrt(1.0 + (2.0 / std::numbers::pi) * peclet);
     const double tPmpK = std::max(IceTriplePointMinK, 273.15 - ClausiusClapeyronKPerPa * rhoIceG * hIceM);
+    const auto coldSlidingFactor = [&](double tBedK) {
+        return tBedK < tPmpK
+            ? approx::exp(std::clamp((WarmIceActivationJMol / MolarGasConstant)
+                                     * (1.0 / tPmpK - 1.0 / std::max(100.0, tBedK)), -30.0, 0.0))
+            : 1.0;
+    };
+    const double tBasalGeoK = std::min(tPmpK, surfaceK + (qGeoWm2 * hThermalM) / IceConductivityWmK);
+    const double tfGeo = coldSlidingFactor(tBasalGeoK);
+    const double fricFluxWm2 = tauBPa * ((uTempMYr * tfGeo) / JulianYear);
     const double tBasalK = std::min(tPmpK, surfaceK + ((qGeoWm2 + fricFluxWm2) * hThermalM) / IceConductivityWmK);
-    const double thermalSlidingFactor = tBasalK < tPmpK
-        ? approx::exp(std::clamp((WarmIceActivationJMol / MolarGasConstant)
-                                 * (1.0 / tPmpK - 1.0 / std::max(100.0, tBasalK)), -30.0, 0.0))
-        : 1.0;
+    const double thermalSlidingFactor = coldSlidingFactor(tBasalK);
     const double uSlideMYr = uTempMYr * thermalSlidingFactor;
-    const double basalMeltMYr = ((qGeoWm2 + fricFluxWm2 * thermalSlidingFactor) / (IceDensityKgM3 * IceLatentHeatJkg)) * JulianYear;
+    const double basalMeltMYr = ((qGeoWm2 + tauBPa * (uSlideMYr / JulianYear)) / (IceDensityKgM3 * IceLatentHeatJkg)) * JulianYear;
     return {uSlideMYr, hIceM, basalMeltMYr};
 }
 
