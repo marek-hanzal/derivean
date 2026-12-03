@@ -1,5 +1,5 @@
 // Contact motion, attached rock and water all use the same swept area.
-// Transit and arc projection stay in that contact's owner (1569 lines).
+// Transit and arc projection stay in that contact's owner (1604 lines).
 #include "sphere/fn/SphereCrust.hpp"
 #include "sphere/fn/SphereSubduction.hpp"
 
@@ -128,6 +128,19 @@ void supplySedimentMelt(std::span<MagmaticCrust> magma, const TriangleSample& we
     dst.volume += remainder.volume;
     dst.enthalpy += remainder.enthalpy;
     dst.water += remainder.water;
+}
+
+void relaminateFelsic(std::span<double> felsic, const TriangleSample& wedge, double volume) {
+    if (felsic.empty() || !(volume > 0.0)) return;
+    const size_t largest = size_t(std::max_element(wedge.w.begin(), wedge.w.end()) - wedge.w.begin());
+    double remainder = volume;
+    for (size_t k = 0; k < wedge.v.size(); ++k) {
+        if (k == largest || wedge.w[k] <= 0.0) continue;
+        const double vol = volume * wedge.w[k];
+        felsic[size_t(wedge.v[k])] += vol;
+        remainder -= vol;
+    }
+    felsic[size_t(wedge.v[largest])] += remainder;
 }
 
 SlabWater withdrawSlabHydration(CrustAlteration& crust, double area, double basalt, double attached, double swept) {
@@ -1381,9 +1394,16 @@ void subductSphereCrustInto(SpherePlanet& planet, double dtYears, std::vector<Ar
         }
         // Wet pelitic sediment melting at sub-arc depths (Hermann & Spandler 2008, credits/planet.md):
         // melted felsic sediment and its absorbed water enter overriding arc magmaticCrust.felsic.
+        // As partial melting weakens the buoyant pelitic metasediment smoothly across the melt-
+        // connectivity to solid-to-liquid transition (0 -> 25%; Rosenberg & Handy 2005), the
+        // remaining buoyant metasedimentary restite detaches diapirically and relaminates to the
+        // base of overriding arc crust (Hacker, Kelemen & Behn 2011; Behn et al. 2011,
+        // credits/planet.md); cold/unmelted sediment still recycles into deep mantle interiorFelsic.
         double meltedSediment = 0.0;
-        if (material.felsicSediment > 0.0 && released > 0.0 && delivery.arcTopPressurePa > 0.0) {
-            const SedimentMelt sm = sedimentMelt(delivery.arcTopPressurePa, delivery.arcTopKelvin,
+        double relaminatedSediment = 0.0;
+        if (material.felsicSediment > 0.0 && released > 0.0 && delivery.arcTopPressurePa >= 2.5e9) {
+            const double meltPa = std::min(delivery.arcTopPressurePa, WetPeliteMaximumPressurePa);
+            const SedimentMelt sm = sedimentMelt(meltPa, delivery.arcTopKelvin,
                                                  material.felsicSediment, released);
             if (sm.volumeM3 > 0.0) {
                 meltedSediment = sm.volumeM3;
@@ -1393,13 +1413,28 @@ void subductSphereCrustInto(SpherePlanet& planet, double dtYears, std::vector<Ar
                 if (!arcGeometry || arcGeometry->grid != planet.grid)
                     arcGeometry = buildArcGeometry(planet.grid, workers);
                 const int side = grid.edges[size_t(job.edgeIndex)].left == i ? 0 : 1;
+                const auto& wedge = arcGeometry->wedge[size_t(job.edgeIndex)][side];
                 const double meltEnthalpy = sm.volumeM3 * FelsicDensity
                     * (SilicateFusionJkg + SilicateHeatCapacity * std::max(0.0, sm.kelvin - planet.surfaceKelvin));
-                supplySedimentMelt(planet.magmaticCrust, arcGeometry->wedge[size_t(job.edgeIndex)][side],
-                                   {sm.volumeM3, meltEnthalpy, sm.waterM3});
+                supplySedimentMelt(planet.magmaticCrust, wedge, {sm.volumeM3, meltEnthalpy, sm.waterM3});
+                const double meltFrac = meltedSediment / material.felsicSediment;
+                const double residualSed = std::max(0.0, material.felsicSediment - meltedSediment);
+                // Behn et al. (2011) Fig. 3; Hacker, Kelemen & Behn (2011) §3.3 & Fig. 6: warm,
+                // partially molten buoyant metasediment detaches diapirically (~75-85% above melt
+                // connectivity) to relaminate the overriding arc while cold/unmelted sediment
+                // recycles into the deep mantle.
+                constexpr double RelaminationMeltThreshold = 0.25;
+                constexpr double MaxDiapirDetachmentShare = 0.80;
+                const double relamShare = MaxDiapirDetachmentShare
+                    * std::clamp(meltFrac / RelaminationMeltThreshold, 0.0, 1.0);
+                if (relamShare > 0.0 && residualSed > 0.0) {
+                    if (planet.felsic.empty()) planet.felsic.resize(size_t(n), 0.0);
+                    relaminatedSediment = residualSed * relamShare;
+                    relaminateFelsic(planet.felsic, wedge, relaminatedSediment);
+                }
             }
         }
-        sinkingFelsic += material.felsicSediment - meltedSediment;
+        sinkingFelsic += material.felsicSediment - meltedSediment - relaminatedSediment;
         returnedWater += released;
         // Cagnioncle et al. (2007); Wada & Wang (2009); McKenzie (1969); England & Wilkins (2004),
         // credits/planet.md: only connected slabs reaching arc depth (SlabArcPathM) drive sub-arc

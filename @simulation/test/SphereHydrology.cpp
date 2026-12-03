@@ -1,4 +1,4 @@
-// Cohesive hydrology and atmospheric radiation coverage (1582 lines), from water phase and basin
+// Cohesive hydrology and atmospheric radiation coverage (1636 lines), from water phase and basin
 // storage through circulation, drainage and its material transport.
 #include "astronomy/constant/Sky.hpp"
 #include "sphere/constant/Fluvial.hpp"
@@ -1551,6 +1551,60 @@ void checkTrack1FluvialLowlandsAndDeltas() {
                    std::abs(depSum - remSum) <= 1.0e-11 * std::max(1.0, remSum) && budgetError(p) < 1e-12,
                "hypopycnal coastal delta progrades excess sediment seaward with exact mass conservation",
                p.sediment[1] / 1.0e10, p.sediment[0] / 1.0e10);
+    }
+
+    // 4. Mulder & Syvitski (1995) Table 1 & §5 hypopycnal vs flood-peak hyperpycnal partition:
+    //    rivers whose annual-mean concentration is below critical (~41 kg/m³) but whose 10x flood
+    //    peaks exceed it deposit the bulk (>85%) hypopycnally onto the coastal shelf while sending
+    //    only the flood-peak share down the submarine slope into deep-sea turbidite fans.
+    {
+        auto g = std::make_shared<IcoGrid>();
+        g->cells = 4; // 0 = abyssal (-2500 m), 1 = slope (-1600 m), 2 = deep shelf mouth (-900 m), 3 = highland (3500 m)
+        g->area = {1.0e10, 1.0e10, 1.0e10, 1.0e10};
+        g->degree = {1, 2, 2, 1};
+        g->neighbors = {{{1}}, {{0, 2}}, {{1, 3}}, {{2}}};
+        g->cellEdges = {{{0}}, {{0, 1}}, {{1, 2}}, {{2}}};
+        g->edges = {{.left = 0, .right = 1, .distance = 100'000.0},
+                    {.left = 1, .right = 2, .distance = 100'000.0},
+                    {.left = 2, .right = 3, .distance = 100'000.0}};
+        SpherePlanet p;
+        p.grid = g;
+        p.seaLevel = 0.0;
+        p.surfaceWater = 1.0e16;
+        p.salinity = 35.0;
+        p.oceanWet = {1, 1, 1, 0};
+        p.elevation = {-2500.0f, -1600.0f, -900.0f, 3500.0f};
+        p.temperature = {290.0f, 290.0f, 290.0f, 285.0f};
+        p.precipitation = {0.0f, 0.0f, 0.0f, 1.1f};
+        p.felsic = {0.0, 0.0, 0.0, 40'000.0 * 1.0e10};
+        p.basalt = {0.0, 0.0, 0.0, 0.0};
+        p.sediment = {0.0, 0.0, 0.0, 0.0};
+        p.basaltSediment = {0.0, 0.0, 0.0, 0.0};
+        p.ledger.initialFelsic = p.felsic[3];
+        erodeSphereSurface(p, 1.0e6);
+        const double marineDep = p.sediment[0] + p.sediment[1] + p.sediment[2];
+        const double deepDep = p.sediment[0] + p.sediment[1];
+        expect(marineDep > 0.0 && p.sediment[2] > 0.85 * marineDep && deepDep > 0.0 && deepDep < 0.15 * marineDep &&
+                   budgetError(p) < 1e-12,
+               "flood-only-hyperpycnal rivers deposit >85% hypopycnally on the shelf and route only the flood share to deep fans",
+               p.sediment[2] / std::max(1.0, marineDep), deepDep / std::max(1.0, marineDep));
+
+        // 5. Hypersaline brine mouth (>213 g/kg salinity where seawater deficit exceeds Bagnold's
+        //    250 kg/m³ auto-suspension cap): high-load rivers must stay hypopycnal and conserve
+        //    100% of rock mass rather than silently dropping sediment when excessDensity <= 0.
+        auto brine = p;
+        brine.salinity = 260.0;
+        brine.elevation = {-2500.0f, -1600.0f, -900.0f, 3500.0f};
+        brine.precipitation = {0.0f, 0.0f, 0.0f, 0.65f};
+        brine.felsic = {0.0, 0.0, 0.0, 40'000.0 * 1.0e10};
+        brine.sediment = {0.0, 0.0, 0.0, 0.0};
+        brine.basaltSediment = {0.0, 0.0, 0.0, 0.0};
+        brine.ledger.initialFelsic = brine.felsic[3];
+        erodeSphereSurface(brine, 1.0e6);
+        const double brineDep = brine.sediment[0] + brine.sediment[1] + brine.sediment[2];
+        expect(brineDep > 0.0 && brine.sediment[2] > 0.0 && budgetError(brine) < 1e-12,
+               "hypersaline brine river mouths stay hypopycnal and conserve 100% of rock mass",
+               brineDep, budgetError(brine));
     }
 }
 

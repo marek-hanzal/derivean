@@ -34,6 +34,9 @@ double cratonShareAt(const SpherePlanet& planet, std::size_t cell);
 // credits/planet.md): reduces identically to the linear oceanic geotherm when felsicM <= 0.
 double conductiveGeothermAt(double depthM, double lidM, double felsicM,
                             double surfaceK, double lidBaseK, double radProdWm3);
+// Exact inverse depth of a target isotherm on the same two-layer steady radiogenic geotherm.
+double crustalIsothermDepthM(double targetK, double lidM, double felsicM,
+                             double surfaceK, double lidBaseK, double radProdWm3);
 // Pressure-dependent compositional density anomaly (negative = buoyant, kg/m³) of melt-depleted
 // cratonic lithospheric mantle (Schutt & Lesher 2006 §5.1 [20], credits/planet.md).
 double mantleRootDensityAnomalyKgM3(double meltDepletionPercent, double pressurePa);

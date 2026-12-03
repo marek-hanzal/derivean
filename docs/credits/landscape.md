@@ -47,7 +47,13 @@ Davy, P., Lague, D. (2009). Fluvial erosion/transport equation of landscape evol
 Stock, J. D., Montgomery, D. R. (1999). Geologic constraints on bedrock river incision using the stream power law. *Journal of Geophysical Research: Solid Earth* 104(B3), 4983–4993. doi:10.1029/98JB02139
 
 Baldwin, J. A., Whipple, K. X., Tucker, G. E. (2003). Implications of the shear stress river incision model for the timescale of postorogenic decay of topography. *Journal of Geophysical Research: Solid Earth* 108(B3), 2158. doi:10.1029/2001JB000550
-- **Model:** incision increases with unit discharge and slope, with bedrock rock-incision scale (`ErosionScale = 55 000 m/Myr`) accounting for Airy isostatic rebound (`1 / (1 - ρ/ρ_a) ≈ 7–9×`) to match multi-tens-of-Myr post-orogenic topographic decay, `dt`-invariant equilibrium active alluvial cover shielding (`FluvialCoverShieldingM = 100 m`), and basin/delta accommodation-space spreading. A finite settling length relates loss of sediment in transport to distance travelled, with separate bulk volume and solid mass when porosity changes.
+
+Ahnert, F. (1970). Functional relationships between denudation, relief, and uplift in large mid-latitude drainage basins. *American Journal of Science* 268(3), 243–263. doi:10.2475/ajs.268.3.243
+
+Milliman, J. D., Syvitski, J. P. M. (1992). Geomorphic/tectonic control of sediment discharge to the ocean: The importance of small mountainous rivers. *The Journal of Geology* 100(5), 525–544. doi:10.1086/629606
+
+Syvitski, J. P. M., Milliman, J. D. (2007). Geology, geography, and humans battle for dominance over the delivery of fluvial sediment to the coastal ocean. *The Journal of Geology* 115(1), 1–19. doi:10.1086/509246
+- **Model:** incision increases with unit discharge and slope, with bedrock rock-incision scale (`ErosionScale = 115 000 m/Myr`, corresponding to $K \approx 0.7\text{--}1.5 \times 10^{-6}\text{ m}^{0.1}/\text{yr}$) accounting for Airy isostatic rebound ($1 / (1 - \rho/\rho_a) \approx 7\text{--}9\times$) to match ~50 Myr post-orogenic topographic decay, `dt`-invariant equilibrium active alluvial cover shielding (`FluvialCoverShieldingM = 100 m`), and basin/delta accommodation-space spreading. A finite slope-dependent suspended-trunk settling length (`ChannelSettlingMPerYear = 360 m/yr`, ~1 230 km transport length at $Q_{\text{ref}} = 10^{11}\text{ m}^3/\text{yr}$) exports eroded highland rock to coastal plains and continental shelves, with separate bulk volume and solid mass when porosity changes.
 - **Used in:** `@simulation/src/sphere/fn/SphereRivers.cpp` and `SphereSurface.cpp`. The [spherical surface contract](../simulation/sphere-surface.md#erosion-and-isostasy) gives the game's coefficients and approximations.
 
 ### Shobe, Tucker and Barnhart 2017 — SPACE

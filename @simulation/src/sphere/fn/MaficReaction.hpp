@@ -26,6 +26,17 @@ double maficReactionFraction(double pressurePa, const MaficReactionCurve& curve)
 // mineral-bound end members. Shallow hydration selects the chlorite window.
 double maficReactionFraction(double pressurePa, double kelvin, double hydratedFraction, bool shallowHydration);
 
+// Garnet-granulite to eclogite pressure ramp (Green & Ringwood 1967; Ito & Kennedy 1971;
+// Jull & Kelemen 2001) and grain-boundary fluid catalysis threshold (~0.15 wt% bulk H2O;
+// Austrheim 1987; Rubie 1990; Ahrens & Schubert 1975, credits/planet.md).
+inline constexpr double MaficGarnetOnsetPa = 1.15e9;
+inline constexpr double MaficGarnetRampPa = 0.30e9;
+inline constexpr double EclogiteCatalyticWaterFraction = 0.0015;
+
+// Equilibrium Perple_X MORB density (kg/m³) at (pressurePa, kelvin) on the MantleDensity datum
+// (Davies et al. 2024; Morgan et al. 2025, credits/planet.md).
+double maficEquilibriumDensityKgM3(double pressurePa, double kelvin);
+
 // Original basalt mass coordinates are linear between the profile endpoints.
 // Blend the saturated depth average into each entering dry average on the burial grid.
 void blendHydratedMaficDepth(double topPa, double basePa, double topK, double baseK,

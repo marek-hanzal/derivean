@@ -1,4 +1,4 @@
-// Cohesive Priority-Flood routing, lake settlement and sediment sweeps sharing one graph (911 lines).
+// Cohesive Priority-Flood routing, lake settlement and sediment sweeps sharing one graph (934 lines).
 #include "sphere/fn/SphereSurface.hpp"
 #include "core/fn/Approx.hpp"
 #include "core/fn/Exact.hpp"
@@ -416,13 +416,15 @@ double riverChannelWidthM(double dischargeM3Yr, double maxWidthM) {
 
 // Reference channel unit discharge Q_ref / W_c(Q_ref) at 1e11 m³/yr (≈ 3169 m³/s, W_c ≈ 225.2 m).
 constexpr double ReferenceChannelUnitQ = 4.4408e8; // m²/yr
-// Effective net in-channel/floodplain settling speed calibrated to ~500 km trunk transport
-// length at Q_ref = 1e11 m³/yr (W_c ≈ 225 m): v_s,ch * W_c * L / Q_ref = 1 at L ≈ 500 km.
-constexpr double ChannelSettlingMPerYear = 890.0;  // m/yr
+// Effective net in-channel/floodplain settling speed calibrated to ~1200 km trunk suspended
+// transport length at Q_ref = 1e11 m³/yr (W_c ≈ 225 m; Milliman & Syvitski 1992; Syvitski &
+// Milliman 2007, credits/landscape.md): v_s,ch * W_c * L / Q_ref = 1 at L ≈ 1230 km.
+constexpr double ChannelSettlingMPerYear = 360.0;  // m/yr
 // Bedrock stream-power rock-incision scale calibrated from Stock & Montgomery (1999)
-// (K ~ 0.5-1.0e-6 m^(0.1)/yr at A_ref ~ 3.3e11 m², giving ~70 Myr Airy-rebounded
-// post-orogenic topographic e-folding; Baldwin et al. 2003, credits/landscape.md).
-constexpr double ErosionScale = 55'000.0;     // m/Myr of rock per unit slope at reference unit discharge
+// (K ~ 0.7-1.5e-6 m^(0.1)/yr bedrock erodibility at A_ref ~ 3.3e11 m², giving ~50 Myr
+// Airy-rebounded post-orogenic topographic e-folding; Baldwin et al. 2003; Ahnert 1970,
+// credits/landscape.md).
+constexpr double ErosionScale = 115'000.0;    // m/Myr of rock per unit slope at reference unit discharge
 
 SurfaceCut entrainRiverBed(SpherePlanet& planet, size_t cell, double drop, double reach,
                           double discharge, double incomingDepositDepthM, double dtMyr,
@@ -750,25 +752,46 @@ void erodeSphereSurface(SpherePlanet& planet, double dtYears, std::span<SphereRi
     std::sort(activeMouths.begin(), activeMouths.end());
     for (uint32_t mouthIdx : activeMouths) {
         const size_t mouth = size_t(mouthIdx);
-        Load carried = marineMouthLoad[mouth];
-        const double carriedVol = carried.felsic + carried.basalt;
+        const Load totalLoad = marineMouthLoad[mouth];
+        const double carriedVol = totalLoad.felsic + totalLoad.basalt;
         if (carriedVol <= 0.0) continue;
-        const double sedMassKg = carried.felsic * FelsicDensity + carried.basalt * BasaltDensity;
+        const double sedMassKg = totalLoad.felsic * FelsicDensity + totalLoad.basalt * BasaltDensity;
         const double sedDensity = sedMassKg / carriedVol;
         // Cap turbulent turbidity suspension concentration at Bagnold's ~9% volume auto-suspension
         // limit (~250 kg/m^3; Mulder & Alexander 2001; Parker et al. 1986, credits/coasts.md).
         constexpr double MaxTurbidityConcKgM3 = 250.0;
-        const double concKgM3 = (dtYears > 0.0 && marineMouthQ[mouth] > 0.0)
-            ? std::min(MaxTurbidityConcKgM3, FloodPeakConcentrationFactor * (sedMassKg / dtYears) / marineMouthQ[mouth]) : 0.0;
-        const double excessDensity = concKgM3 * (1.0 - LiquidEquivalentDensity / sedDensity) - seawaterDeficitKgM3;
-        if (excessDensity <= 0.0) {
+        const double meanConcKgM3 = (dtYears > 0.0 && marineMouthQ[mouth] > 0.0)
+            ? (sedMassKg / dtYears) / marineMouthQ[mouth] : 0.0;
+        const double cappedMeanConcKgM3 = std::min(MaxTurbidityConcKgM3, meanConcKgM3);
+        const double concKgM3 = std::min(MaxTurbidityConcKgM3, FloodPeakConcentrationFactor * meanConcKgM3);
+        const double buoyancyFactor = std::max(0.0, 1.0 - LiquidEquivalentDensity / sedDensity);
+        const double meanExcess = cappedMeanConcKgM3 * buoyancyFactor - seawaterDeficitKgM3;
+        const double excessDensity = concKgM3 * buoyancyFactor - seawaterDeficitKgM3;
+        // Mulder & Syvitski (1995), Table 1 & §5 (credits/coasts.md): permanently dirty rivers
+        // (annual-mean concentration above critical ~35-42 kg/m^3, subject to Bagnold's auto-
+        // suspension cap so hypersaline brines with excessDensity <= 0 stay strictly hypopycnal)
+        // plunge 100% hyperpycnally; ordinary rivers that only cross the threshold during rare
+        // 10x flood peaks deliver the bulk (~90%+) of their load hypopycnally onto coastal
+        // deltas/shelves and send only the flood-peak share down submarine canyons.
+        double hyperShare = 0.0;
+        if (excessDensity > 0.0 && buoyancyFactor > 0.0) {
+            if (meanExcess > 0.0) {
+                hyperShare = 1.0;
+            } else {
+                const double critConcKgM3 = seawaterDeficitKgM3 / buoyancyFactor;
+                hyperShare = std::clamp(0.10 * (meanConcKgM3 / critConcKgM3), 0.0, 1.0);
+            }
+        }
+        Load carried{totalLoad.felsic * hyperShare, totalLoad.basalt * hyperShare};
+        Load hypo{totalLoad.felsic - carried.felsic, totalLoad.basalt - carried.basalt};
+        if (hypo.felsic + hypo.basalt > 0.0) {
             // Hypopycnal plume: buoyant river water settles at the mouth up to local submarine
             // accommodation space, prograding excess deltaic sediment seaward onto the adjacent
-            // shelf/slope so single coastal mouths never build inverted mud towers above sea level.
+            // shelf/slope so single coastal mouths build shelves instead of mud towers.
             size_t cur = mouth;
-            for (int step = 0; step < 8 && (carried.felsic + carried.basalt) > 0.0; ++step) {
+            for (int step = 0; step < 8 && (hypo.felsic + hypo.basalt) > 0.0; ++step) {
                 const double depthM = std::max(0.0, marineLevelAt(planet, cur) - double(planet.elevation[cur]));
-                const double bulkVol = sedimentVolume(carried.felsic, carried.basalt);
+                const double bulkVol = sedimentVolume(hypo.felsic, hypo.basalt);
                 int32_t nextSea = -1;
                 double deepestElev = double(planet.elevation[cur]);
                 const uint8_t deg = grid.degree[cur];
@@ -785,8 +808,8 @@ void erodeSphereSurface(SpherePlanet& planet, double dtYears, std::span<SphereRi
                     ? grid.area[cur] * std::max(150.0, 1.2 * depthM)
                     : bulkVol;
                 const double share = bulkVol > 0.0 ? std::min(1.0, roomVol / bulkVol) : 1.0;
-                const double depF = carried.felsic * share;
-                const double depB = carried.basalt * share;
+                const double depF = hypo.felsic * share;
+                const double depB = hypo.basalt * share;
                 const double priorF = planet.sediment[cur], priorB = planet.basaltSediment[cur];
                 planet.sediment[cur] = priorF + depF;
                 planet.basaltSediment[cur] = priorB + depB;
@@ -795,13 +818,13 @@ void erodeSphereSurface(SpherePlanet& planet, double dtYears, std::span<SphereRi
                     exchange[cur].depositedM3[1] += planet.basaltSediment[cur] - priorB;
                 }
                 planet.ledger.deposited += sedimentVolume(depF, depB);
-                carried.felsic -= depF;
-                carried.basalt -= depB;
+                hypo.felsic -= depF;
+                hypo.basalt -= depB;
                 if (nextSea < 0) break;
                 cur = size_t(nextSea);
             }
-            continue;
         }
+        if (!(carried.felsic + carried.basalt > 0.0) || excessDensity <= 0.0) continue;
         const double qS = marineMouthQ[mouth] / JulianYear;
         const double currentDepthM = std::clamp(5.0 * approx::pow(std::max(qS, 1.0) / 1000.0, 0.30), 5.0, 80.0);
         const double reducedG = Gravity * (excessDensity / SeawaterDensity);

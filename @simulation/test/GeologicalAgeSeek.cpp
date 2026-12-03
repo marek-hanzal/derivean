@@ -1,4 +1,4 @@
-// Cohesive geological replay and material-budget suite (2577 lines). The
+// Cohesive geological replay and material-budget suite (2720 lines). The
 // reaction fixtures exercise the same evolving inventories as the seek test.
 #include "astronomy/constant/DeepTime.hpp"
 #include "astronomy/constant/Sky.hpp"
@@ -920,8 +920,9 @@ void checkFlexuralLoad() {
         require(maxSubTrench > 1000.0 && maxSubTrench <= 6550.0,
                 "submarine trench drawdown saturates at <= 6500 m without 1.45x inflation");
 
-        // Cold craton (high Te) spreads a localized sediment load wider (lower central peak) than a warm decoupled orogen.
+        // Cold craton (high Te) supports a localized sediment load more rigidly than a warm decoupled orogen.
         auto craton = planet;
+        craton.time = PresentAge;
         craton.tectonics.slabPullMass.clear();
         std::fill(craton.felsic.begin(), craton.felsic.end(), 35'000.0 * grid.area[0]);
         craton.cratonKeel.assign(size_t(grid.cells), 1.0f);
@@ -2195,6 +2196,147 @@ void checkBalik2PhysicsKernels() {
             "slabBendRadiusM, flexural rigidity, and slabPathDistanceM are self-consistent");
 }
 
+void checkTrack2OrogenyFlexureAndRelamination() {
+    // 1. Two-layer steady radiogenic geotherm inverse (Jaupart & Mareschal 2015) across qM > 0,
+    //    qM < 0 (thick radiogenic orogen), zero radiogenics, and oceanic (felsicM == 0) columns.
+    for (const double rad : {0.0, 0.42e-6, CrustalRadiogenicProductionWm3, 2.5e-6}) {
+        for (const double felsicM : {0.0, 35'000.0, 65'000.0}) {
+            const double lidM = 140'000.0, surfaceK = 288.0, lidBaseK = 1500.0;
+            for (const double targetK : {600.0, 800.0, 1100.0}) {
+                const double z = crustalIsothermDepthM(targetK, lidM, felsicM, surfaceK, lidBaseK, rad);
+                const double recoveredK = conductiveGeothermAt(z, lidM, felsicM, surfaceK, lidBaseK, rad);
+                require(z > 0.0 && z <= lidM && std::abs(recoveredK - targetK) < 1.0e-5,
+                        "crustalIsothermDepthM is the exact inverse of conductiveGeothermAt");
+            }
+        }
+    }
+    require(crustalIsothermDepthM(std::numeric_limits<double>::quiet_NaN(), 140'000.0, 35'000.0, 288.0, 1500.0, 1.0e-6) == 0.0 &&
+            crustalIsothermDepthM(1700.0, 140'000.0, 65'000.0, 288.0, 1500.0, 2.5e-6) == 140'000.0,
+            "crustalIsothermDepthM handles NaN and unreachable targetK > lidBaseK cleanly");
+
+    // 2. Radiogenic craton-vs-orogen elastic thickness (Burov & Diament 1995; Jaupart & Mareschal
+    //    2015 Table 4) and supracrustal thrust-wedge foreland flexural moats (Beaumont 1981; Jordan 1981).
+    {
+        auto planet = evolveSpherePlanet(42, 0.0, 5);
+        planet.time = PresentAge;
+        const auto& grid = *planet.grid;
+        const size_t n = size_t(grid.cells);
+        planet.state.surfaceThermalResponse = 0.0;
+        planet.state.mantlePotentialKelvin = 1600.0;
+        planet.surfaceKelvin = 288.0;
+        planet.surfaceWater = 0.0;
+        planet.oceanWet.assign(n, 0);
+        std::fill(planet.magmaShare.begin(), planet.magmaShare.end(), 0.0f);
+        std::fill(planet.mantleTemp.begin(), planet.mantleTemp.end(), 0.0f);
+        planet.alteredCrust.assign(n, {});
+        planet.cratonKeel.assign(n, 1.0f);
+        std::fill(planet.solidLid.begin(), planet.solidLid.end(), 220'000.0f);
+        for (size_t i = 0; i < n; ++i) planet.felsic[i] = 35'000.0 * grid.area[i];
+        const double cratonTe = effectiveElasticThicknessM(planet, 0, false);
+
+        auto warm = planet;
+        warm.cratonKeel.assign(n, 0.0f);
+        std::fill(warm.solidLid.begin(), warm.solidLid.end(), 110'000.0f);
+        warm.felsic[0] = 65'000.0 * grid.area[0];
+        const double orogenTe = effectiveElasticThicknessM(warm, 0, false);
+        require(cratonTe >= 50'000.0 && cratonTe <= 100'000.0 &&
+                orogenTe >= 10'000.0 && orogenTe <= 30'000.0 && cratonTe > 2.0 * orogenTe,
+                "craton-depleted shields stay elastically coupled while warm thick orogens decouple");
+
+        // Uniform 55 km crust still reaches exact Airy equilibrium; localized 60 km thrust wedge
+        // atop a 35 km platform bends adjacent foreland below the far-field platform datum.
+        auto uniform = planet;
+        for (size_t i = 0; i < n; ++i) uniform.felsic[i] = 55'000.0 * grid.area[i];
+        updateSphereElevation(uniform);
+        const double expectedUniformElev = -5800.0 + sphereColumnLoadAt(uniform, 0).airyM;
+        require(std::abs(double(uniform.elevation[0]) - expectedUniformElev) < 0.05,
+                "uniform supracrustal thrust load preserves exact long-wavelength Airy equilibrium");
+
+        updateSphereElevation(planet);
+        const double platformElev = double(planet.elevation[0]);
+        planet.felsic[0] = 60'000.0 * grid.area[0];
+        updateSphereElevation(planet);
+        const double ridgeElev = double(planet.elevation[0]);
+        const double forelandElev = double(planet.elevation[size_t(grid.neighbors[0][0])]);
+        require(ridgeElev > platformElev + 500.0 && forelandElev < platformElev - 5.0,
+                "localized orogenic thrust wedge forms a crisp range and downward foreland flexural moat");
+    }
+
+    // 3. Perple_X equilibrium MORB density (Davies et al. 2024; Morgan et al. 2025), 0.15 wt%
+    //    catalytic hydration (Austrheim 1987; Rubie 1990), and buoyant-only restoringPotential.
+    {
+        const double deepRho = maficEquilibriumDensityKgM3(2.5e9, 1100.0);
+        require(deepRho > MantleDensity && deepRho <= ResidualDensity + 100.0,
+                "maficEquilibriumDensityKgM3 returns negatively buoyant Perple_X eclogite at 2.5 GPa");
+
+        auto planet = evolveSpherePlanet(42, 0.0, 1);
+        const auto& grid = *planet.grid;
+        const double area0 = grid.area[0];
+        planet.surfaceKelvin = 300.0;
+        planet.state.surfaceThermalResponse = 0.0;
+        planet.state.mantlePotentialKelvin = 1600.0;
+        planet.mantleTemp[0] = 0.0f;
+        planet.solidLid[0] = 160'000.0f;
+        planet.felsic[0] = 50'000.0 * area0;
+        planet.basalt[0] = 25'000.0 * area0;
+        planet.ledger.initialFelsic += planet.felsic[0];
+        planet.ledger.interiorBasalt -= planet.basalt[0];
+        planet.alteredCrust.assign(size_t(grid.cells), {});
+        const double catWater = planet.basalt[0] * (BasaltDensity / LiquidEquivalentDensity) * 0.002;
+        planet.alteredCrust[0].buriedWater = catWater;
+        planet.ledger.boundWater += catWater;
+        planet.ledger.waterInventory += catWater;
+        const auto col = sphereColumnLoadAt(planet, 0);
+        require(col.basaltDensityKgM3 > MantleDensity && col.restoringPotential > 0.0,
+                "buoyant-only restoringPotential stays positive even over dense basal eclogite");
+        const double basaltBefore = planet.basalt[0];
+        exchangeSphereCrust(planet, 5.0e6);
+        require(planet.basalt[0] < basaltBefore && budgetError(planet) < 1.0e-12 &&
+                waterBudgetError(planet) < 1.0e-12,
+                "Perple_X equilibrium eclogite roots founder conservatively over asthenospheric viscosity");
+    }
+
+    // 4. Sub-arc pelitic sediment melting + buoyant metasediment relamination (Hacker, Kelemen &
+    //    Behn 2011; Behn et al. 2011; Hermann & Spandler 2008) conserves rock and water exactly.
+    {
+        auto planet = evolveSpherePlanet(42, 0.0, 1);
+        const auto& grid = *planet.grid;
+        const int edgeIndex = grid.cellEdges[0][0];
+        const int peer = grid.neighbors[0][0];
+        const auto& edge = grid.edges[size_t(edgeIndex)];
+        planet.surfaceKelvin = 300.0;
+        planet.state.surfaceThermalResponse = 0.0;
+        planet.state.mantlePotentialKelvin = 1600.0;
+        planet.solidLid[0] = 60'000.0f;
+        planet.solidLid[size_t(peer)] = 60'000.0f;
+        planet.magmaShare[0] = planet.magmaShare[size_t(peer)] = 0.0f;
+        const double basalt0 = 15'000.0 * grid.area[0];
+        const double sed0 = 400.0 * grid.area[0];
+        planet.basalt[0] = basalt0;
+        planet.basalt[size_t(peer)] = 20'000.0 * grid.area[size_t(peer)];
+        planet.ledger.interiorBasalt -= basalt0 + planet.basalt[size_t(peer)];
+        planet.sediment[0] = sed0;
+        planet.ledger.initialFelsic += sed0;
+        planet.alteredCrust.assign(size_t(grid.cells), {});
+        const double water0 = basalt0 * (BasaltDensity / LiquidEquivalentDensity) * 0.015;
+        planet.alteredCrust[0].shallowWater = water0;
+        planet.ledger.boundWater += water0;
+        planet.ledger.waterInventory += water0;
+        planet.velocity[0] = edge.normal * (edge.left == 0 ? 0.04 : -0.04);
+        std::vector<double> compression(grid.edges.size(), 0.0);
+        compression[size_t(edgeIndex)] = 1.0e14;
+        // Advance long enough for subducted sediment + pore water to reach sub-arc depth (>= 2.5 GPa).
+        for (int step = 0; step < 12; ++step)
+            subductSphereCrust(planet, 2.0e6, nullptr, compression);
+        const double relaminatedTotal = std::accumulate(planet.felsic.begin(), planet.felsic.end(), 0.0);
+        double magFelsicTotal = 0.0;
+        for (const auto& m : planet.magmaticCrust) magFelsicTotal += m.felsic.volume;
+        require(relaminatedTotal > 0.0 && magFelsicTotal > 0.0 &&
+                budgetError(planet) < 1.0e-12 && waterBudgetError(planet) < 1.0e-12,
+                "warm sub-arc metasediment both melts into arc magma and relaminates into overriding felsic crust conservatively");
+    }
+}
+
 } // namespace
 
 void testGeologicalAgeSeek() {
@@ -2211,6 +2353,7 @@ void testGeologicalAgeSeek() {
     checkTrack1ContinentalStructure();
     checkBalik1PhysicsKernels();
     checkBalik2PhysicsKernels();
+    checkTrack2OrogenyFlexureAndRelamination();
     checkFlexuralLoad();
     checkMagmaGasEquilibrium(molten);
     checkEarlyThermalReplay(molten);

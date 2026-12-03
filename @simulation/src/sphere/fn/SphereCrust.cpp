@@ -1,5 +1,5 @@
 // Cohesive crustal column budget, craton keel maturation, burial diagenesis, mafic foundering,
-// lower-crustal non-Newtonian channel flow and conductive geotherm/brittle-ductile floor (498 lines).
+// lower-crustal non-Newtonian channel flow and conductive geotherm/brittle-ductile floor (502 lines).
 #include "sphere/fn/SphereCrust.hpp"
 
 #include "astronomy/constant/Sky.hpp"
@@ -62,7 +62,11 @@ void exchangeSphereCrust(SpherePlanet& planet, double dtYears, Workers* workers)
     const bool hasMantleTemp = !planet.mantleTemp.empty();
     const bool hasDamage = !planet.tectonics.damage.empty();
     const double seconds = dtYears * JulianYear;
-    const double basalViscosity = basalLidViscosity();
+    // Ambient asthenospheric upper-mantle viscosity governing Rayleigh-Taylor eclogite
+    // root detachment (AsthenosphereViscosity = 1e20 Pa s at Tp = 1600 K, Crust.hpp;
+    // Houseman & Molnar 1997; Jull & Kelemen 2001 §3.3, credits/planet.md).
+    const double eclogiteRootViscosity = AsthenosphereViscosity
+        * mantleSolidViscosityRatio(planet.state.mantlePotentialKelvin);
     const bool hasLocalWater = !planet.marineCellM3.empty();
     const bool liquidSurface = planet.surfaceWater > 0.0 && planet.surfaceKelvin < planet.state.boilingKelvin;
     const bool placeWater = liquidSurface && hasLocalWater;
@@ -119,7 +123,6 @@ void exchangeSphereCrust(SpherePlanet& planet, double dtYears, Workers* workers)
                 // kinetic inhibition (Davies et al. 2024; Morgan et al. 2025; Petersen et al. 2021;
                 // Ahrens & Schubert 1975, credits/planet.md) and Houseman & Molnar (1997)
                 // Rayleigh-Taylor prefactor 0.20 for negatively buoyant eclogite root foundering.
-                constexpr double GarnetOnsetPa = 1.15e9;
                 constexpr double RayleighTaylorPrefactor = 0.20;
                 const double residue = altered ? altered->residue : 0.0;
                 const double mTemp = hasMantleTemp ? double(planet.mantleTemp[idx]) : 0.0;
@@ -131,10 +134,12 @@ void exchangeSphereCrust(SpherePlanet& planet, double dtYears, Workers* workers)
                     + Gravity * (column.basaltBaseLoadKgM2 - BasaltDensity * remelted / area);
                 const double basaltTopPressure = basaltBasePressure - Gravity * BasaltDensity * remBasaltM;
                 double denseBasalt = 0.0;
-                if (basaltBasePressure > GarnetOnsetPa && planet.basalt[idx] > 0.0) {
+                if (basaltBasePressure > MaficGarnetOnsetPa && planet.basalt[idx] > 0.0) {
                     const double waterVol = altered ? (altered->shallowWater + altered->buriedWater) : 0.0;
                     const bool shallowHyd = altered && altered->shallowWater > altered->buriedWater;
-                    const double satMassKg = planet.basalt[idx] * BasaltDensity * HydratedBasaltWaterFraction;
+                    // Grain-boundary fluid catalysis threshold (~0.15 wt% bulk H2O; Austrheim 1987;
+                    // Rubie 1990; Ahrens & Schubert 1975), shared via MaficReaction.hpp.
+                    const double satMassKg = planet.basalt[idx] * BasaltDensity * EclogiteCatalyticWaterFraction;
                     const double hydFrac = (waterVol > 0.0 && satMassKg > 0.0)
                         ? std::clamp((waterVol * LiquidEquivalentDensity) / satMassKg, 0.0, 1.0) : 0.0;
                     const double felsicM = planet.felsic[idx] / area;
@@ -143,35 +148,39 @@ void exchangeSphereCrust(SpherePlanet& planet, double dtYears, Workers* workers)
                     const double basaltBotM = basaltTopM + remBasaltM * (BasaltDensity / column.basaltDensityKgM3);
                     const double topK = conductiveGeothermAt(basaltTopM, rigidDepth, felsicM, surfaceK, lidBaseK, radProdWm3);
                     const double botK = conductiveGeothermAt(basaltBotM, rigidDepth, felsicM, surfaceK, lidBaseK, radProdWm3);
-                    // Two-point Gauss-Legendre integration across the active >= 1.15 GPa sub-interval
-                    // of the basalt layer (Temme, credits/numerics.md), sharing GarnetRampPa = 0.30 GPa
-                    // with SphereColumnLoad.cpp. Only negatively buoyant eclogite (effRho > MantleDensity
-                    // = 3300 kg/m³; Jull & Kelemen 2001) founders into the mantle.
-                    constexpr double GarnetRampPa = 0.30e9;
-                    constexpr double GaussLo = 0.5 - 0.2886751345948129;
-                    constexpr double GaussHi = 0.5 + 0.2886751345948129;
+                    // Three-point Gauss-Legendre integration across the active >= 1.15 GPa sub-interval
+                    // of the basalt layer (Temme, credits/numerics.md), sharing MaficGarnetOnsetPa and
+                    // MaficGarnetRampPa with SphereColumnLoad.cpp. Whenever the Perple_X equilibrium phase
+                    // is denser than mantle (eqRho > MantleDensity = 3300 kg/m³; Jull & Kelemen 2001),
+                    // the kinetically reacted eclogite mass share r*blend founders proportionally.
+                    constexpr double GaussOff = 0.3872983346207417; // 0.5 * sqrt(3/5)
+                    constexpr double GaussWEnd = 5.0 / 18.0;
+                    constexpr double GaussWMid = 8.0 / 18.0;
                     const double dp = basaltBasePressure - basaltTopPressure;
                     const double tStart = dp > 0.0
-                        ? std::clamp((GarnetOnsetPa - basaltTopPressure) / dp, 0.0, 1.0) : 0.0;
+                        ? std::clamp((MaficGarnetOnsetPa - basaltTopPressure) / dp, 0.0, 1.0) : 0.0;
                     const double activeSpan = 1.0 - tStart;
                     const auto unstableShareAt = [&](double u) {
                         const double t = std::fma(u, activeSpan, tStart);
                         const double p = std::fma(t, dp, basaltTopPressure);
-                        const double r = maficReactionFraction(p, std::fma(t, botK - topK, topK), hydFrac, shallowHyd);
+                        const double tempK = std::fma(t, botK - topK, topK);
+                        const double eqRho = maficEquilibriumDensityKgM3(p, tempK);
+                        if (eqRho <= MantleDensity) return 0.0;
+                        const double r = maficReactionFraction(p, tempK, hydFrac, shallowHyd);
                         if (!(r > 0.0)) return 0.0;
-                        const double blend = std::min(1.0, (p - GarnetOnsetPa) / GarnetRampPa);
-                        const double effRho = BasaltDensity / std::fma(r * blend, EclogiteThicknessRatio - 1.0, 1.0);
-                        return std::clamp((effRho - MantleDensity) / (ResidualDensity - MantleDensity), 0.0, 1.0);
+                        const double blend = std::min(1.0, (p - MaficGarnetOnsetPa) / MaficGarnetRampPa);
+                        return std::clamp(r * blend * ((eqRho - MantleDensity) / (ResidualDensity - MantleDensity)), 0.0, 1.0);
                     };
-                    denseBasalt = remBasaltM * activeSpan * (0.5 * (unstableShareAt(GaussLo) + unstableShareAt(GaussHi)));
+                    denseBasalt = remBasaltM * activeSpan
+                        * (GaussWEnd * (unstableShareAt(0.5 - GaussOff) + unstableShareAt(0.5 + GaussOff))
+                           + GaussWMid * unstableShareAt(0.5));
                 }
                 const double unstableRoot = residueVolume(residue + denseBasalt * area) / area;
-                const double rootViscosity = basalViscosity * mantleSolidViscosityRatio(ambientK);
                 const double rootRate = RayleighTaylorPrefactor * (ResidualDensity - MantleDensity)
-                    * Gravity * unstableRoot * JulianYear / rootViscosity;
+                    * Gravity * unstableRoot * JulianYear / eclogiteRootViscosity;
                 const double detached = unstableRoot > 0.0 ? -approx::expm1(-dtYears * rootRate) : 0.0;
                 const double founderedResidue = residue * detached;
-                const double founderedBasalt = denseBasalt * area * detached;
+                const double founderedBasalt = std::min(planet.basalt[idx], denseBasalt * area * detached);
                 if (altered) {
                     altered->residue -= founderedResidue;
                     if (founderedBasalt > 0.0) {
@@ -370,11 +379,9 @@ void exchangeSphereCrust(SpherePlanet& planet, double dtYears, Workers* workers)
                     const double lid = lithosphereDepthAt(planet, idx);
                     const double lavaM = hasMagma ? (planet.magmaticCrust[idx].lava.volume / area) : 0.0;
                     const double coverM = sedimentVolume(planet, idx) / area + lavaM;
-                    const double solidM = std::min(hf, std::max(0.0, lid - coverM));
-                    if (!(solidM > 0.0)) {
-                        ch.cells[idx] = {};
-                        continue;
-                    }
+                    // Include the entire felsic crust column (even roots pushed below the thermal lid
+                    // base, which sit at lidBaseK and flow rapidly outward rather than freezing in place).
+                    const double solidM = hf;
                     const double mTemp = hasMantleTemp ? double(planet.mantleTemp[idx]) : 0.0;
                     const double ambientK = planet.state.mantlePotentialKelvin + mTemp;
                     const double surfaceK = planet.surfaceKelvin + planet.state.surfaceThermalResponse * mTemp;
@@ -420,14 +427,11 @@ void exchangeSphereCrust(SpherePlanet& planet, double dtYears, Workers* workers)
                 const bool leftDonor = ha > hb;
                 const auto& cDonor = leftDonor ? ca : cb;
                 const auto& cRecv = leftDonor ? cb : ca;
-                const double hDonor = leftDonor ? ha : hb;
                 const double hRecv = leftDonor ? hb : ha;
                 if (cDonor.mobilityK <= 0.0) continue;
-                // Preserve sharp passive continental margins (< 75 km) against oceanic slopes
-                // (< 4 km felsic); within continental interiors or above extreme orogen height
-                // (>= 75 km), hot lower-crustal channel rock extrudes smoothly and monotonically
-                // into cooler foreland (Beaumont et al. 2004 §9; Wen et al. 2021).
-                if (hRecv < 4'000.0 && hDonor < 75'000.0) continue;
+                // Keep sharp continental/oceanic margins rather than smearing felsic rock
+                // across zero-felsic abyssal seafloor (Christensen & Mooney 1995; Beaumont et al. 2004).
+                if (hRecv < 4'000.0) continue;
                 const double thickness = 0.5 * (cDonor.solidM + cRecv.solidM);
                 if (!(thickness > 0.0)) continue;
                 const double recvMobK = std::max(cRecv.mobilityK, cDonor.mobilityK);
