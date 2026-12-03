@@ -1,7 +1,8 @@
-// Lithospheric yield-strength envelope (546 lines): unified 2 K L1 lookup for Hirth & Kohlstedt (2003)
-// dry/wet olivine dislocation & diffusion creep, Gleason & Tullis (1995) wet quartzite creep,
-// exact Mei et al. (2010) Peierls plasticity, Byerlee (1978) friction, Buck (2004) magma-dike tension,
-// and Bercovici & Ricard (2014) grain-size damage kinetics.
+// Lithospheric yield-strength envelope (686 lines): unified 2 K L1 lookup for Hirth & Kohlstedt (2003)
+// dry/wet olivine dislocation (n = 3.5) & diffusion (n = 1) creep, Gleason & Tullis (1995) wet quartzite
+// creep (n = 4.0) with exact shared-stress composite Newton-Raphson solving, exact Mei et al. (2010)
+// Peierls plasticity, Byerlee (1978) friction, Buck (2004) magma-dike tension, and Bercovici & Ricard (2014)
+// grain-size damage kinetics.
 #include "sphere/fn/LidStrength.hpp"
 
 #include "astronomy/constant/Sky.hpp"
@@ -70,6 +71,9 @@ constexpr double GrainGrowthExponent = 4.0;
 constexpr double GrainGrowthActJ = 300'000.0;
 constexpr double GrainGrowthG0M4S = 3.0e-9;
 constexpr double MaxProfileEta = 1.0e30;
+// Inactive-mechanism threshold below float(MaxProfileEta) = 1.0e30f (~1.000000015e30 in double);
+// active crustal wet quartzite viscosities at T >= 250 K stay <= 8e28 Pa s.
+constexpr double ActiveMechanismCeiling = 0.5 * MaxProfileEta;
 
 inline double flerp(double a, double b, double t) { return std::fma(t, b - a, a); }
 
@@ -259,6 +263,102 @@ inline double blendOlivineEta(double wetEta, double dryEta, double craton) {
     return approx::exp(flerp(approx::log(wetEta), approx::log(dryEta), craton));
 }
 
+struct DuctileCreepRates {
+    double diff{};
+    double disl{};
+    double quartz{};
+    double total() const { return diff + disl + quartz; }
+    // Exact stress-weighted derivative: sigma * d(eps_total)/d(sigma) = 1*e_diff + 3.5*e_disl + 4.0*e_quartz.
+    double stressWeightedDeriv() const {
+        return diff + StressExponent * disl + QuartzStressExponent * quartz;
+    }
+};
+
+// Exact shared-stress parallel composite creep strain rate (Ranalli 1995 §4.2; Hirth & Kohlstedt 2003
+// Table 1; Gleason & Tullis 1995):
+//   eps_ductile(sigma) = sigma / (2 * eta_diff)
+//                      + eps_0 * (sigma / (2 * eta_disl,0 * eps_0))^3.5
+//                      + eps_0 * (sigma / (2 * eta_quartz,0 * eps_0))^4.0
+// Uses only multiplications and IEEE-754 exact std::sqrt (zero transcendentals, bit-deterministic).
+inline DuctileCreepRates evalDuctileCreepRates(double stressPa, double etaDiff,
+                                               double etaDislRef, double etaQuartzRef) {
+    DuctileCreepRates r{};
+    if (!(stressPa > 0.0)) return r;
+    r.diff = etaDiff > 0.0 ? (stressPa / (2.0 * etaDiff)) : std::numeric_limits<double>::infinity();
+    if (etaDislRef > 0.0 && etaDislRef < ActiveMechanismCeiling) {
+        const double u = stressPa / (2.0 * etaDislRef * ReferenceStrain);
+        // u^3.5 overflows double near u ~ 1e88; u >= 1e40 already exceeds 1e125 s^-1.
+        r.disl = u < 1.0e40
+            ? ReferenceStrain * (u * u * u * std::sqrt(u))
+            : std::numeric_limits<double>::infinity();
+    } else if (!(etaDislRef > 0.0)) {
+        r.disl = std::numeric_limits<double>::infinity();
+    }
+    if (etaQuartzRef > 0.0 && etaQuartzRef < ActiveMechanismCeiling) {
+        const double v = stressPa / (2.0 * etaQuartzRef * ReferenceStrain);
+        const double v2 = v * v;
+        r.quartz = v < 1.0e40
+            ? ReferenceStrain * (v2 * v2)
+            : std::numeric_limits<double>::infinity();
+    } else if (!(etaQuartzRef > 0.0)) {
+        r.quartz = std::numeric_limits<double>::infinity();
+    }
+    return r;
+}
+
+// Solves the exact strictly-increasing, strictly-convex shared-stress composite creep equation
+//   f(sigma) = eps_diff(sigma) + eps_disl(sigma) + eps_quartz(sigma) - rate = 0
+// on (0, sigmaLimit) via safeguarded Newton-Raphson (typically 2-5 iterations to < 1e-12 residual).
+// Fast-paths brittle-yielding and rigid-capped layers without running Newton.
+inline double solveCappedDuctileViscosity(double rate, double inverseRate, double cap, double yield,
+                                          double etaDiff, double etaDislRef, double etaQuartzRef,
+                                          double dislStrainFactor, double quartzRoot4) {
+    const double sigmaCap = 2.0 * cap * rate;
+    const double sigmaLimit = std::min(yield, sigmaCap);
+    if (!(sigmaLimit > 0.0)) return 0.0;
+
+    // Exact fast-path: if ductile creep at sigmaLimit produces strain rate <= rate, then
+    // sigma_ductile* >= sigmaLimit strictly and the layer is capped/yielding without Newton.
+    if (evalDuctileCreepRates(sigmaLimit, etaDiff, etaDislRef, etaQuartzRef).total() <= rate) {
+        return std::min(yield * inverseRate, cap);
+    }
+
+    double hi = sigmaLimit;
+    if (etaDiff > 0.0) hi = std::min(hi, 2.0 * etaDiff * rate);
+    if (etaQuartzRef > 0.0 && etaQuartzRef < ActiveMechanismCeiling) {
+        hi = std::min(hi, (2.0 * etaQuartzRef * ReferenceStrain * quartzRoot4) * (1.0 + 1.0e-12));
+    }
+    double sigma = hi;
+    if (etaDislRef > 0.0 && etaDislRef < ActiveMechanismCeiling) {
+        const double sigmaDisl = 2.0 * etaDislRef * dislStrainFactor * rate;
+        if (sigmaDisl < sigma) sigma = sigmaDisl;
+    }
+
+    double lo = 0.0;
+    constexpr int MaxIters = 16;
+    for (int it = 0; it < MaxIters; ++it) {
+        const DuctileCreepRates r = evalDuctileCreepRates(sigma, etaDiff, etaDislRef, etaQuartzRef);
+        const double res = r.total() - rate;
+        if (std::abs(res) <= 1.0e-12 * rate) break;
+        if (res > 0.0) {
+            if (sigma < hi) hi = sigma;
+        } else {
+            if (sigma > lo) lo = sigma;
+        }
+        const double denom = r.stressWeightedDeriv();
+        double next = (denom > 0.0 && std::isfinite(res) && std::isfinite(denom))
+            ? sigma - sigma * (res / denom)
+            : 0.5 * (lo + hi);
+        if (!(next > lo && next < hi)) next = 0.5 * (lo + hi);
+        if (std::abs(next - sigma) <= 1.0e-13 * sigma) {
+            sigma = next;
+            break;
+        }
+        sigma = next;
+    }
+    return std::min(sigma * inverseRate, cap);
+}
+
 } // namespace
 
 void prepareLidStrengthProfileInto(double surfaceKelvin, double thicknessM, double friction,
@@ -307,6 +407,7 @@ void prepareLidStrengthProfileInto(double surfaceKelvin, double thicknessM, doub
     const double sqrtKpGouge = std::sqrt(1.0 + MinFaultFriction * MinFaultFriction) + MinFaultFriction;
     float minEtaDisl = std::numeric_limits<float>::infinity();
     float minEtaDiff = std::numeric_limits<float>::infinity();
+    float minEtaQuartz = std::numeric_limits<float>::infinity();
     float minYield = std::numeric_limits<float>::infinity();
     for (int layer = 0; layer < Layers; ++layer) {
         const double depthShare = (layer + 0.5) / Layers;
@@ -333,22 +434,26 @@ void prepareLidStrengthProfileInto(double surfaceKelvin, double thicknessM, doub
             etaDisl = blendOlivineEta(wDisl, dDisl, craton);
             etaDiff = blendOlivineEta(wDiff, dDiff, craton);
         }
-        // Keep non-Newtonian dislocation creep (n = 3.5..4.0) separate from Newtonian Coble
-        // diffusion creep (n = 1; Hirth & Kohlstedt 2003) so strain-rate thinning acts only on
-        // dislocation creep, and keep intact Byerlee yield separate from fault-gouge friction.
-        if (z < crustDepth) etaDisl = std::min(etaDisl, row.quartzEta);
+        // Keep olivine dislocation creep (n = 3.5; Hirth & Kohlstedt 2003), Newtonian Coble
+        // diffusion creep (n = 1; Hirth & Kohlstedt 2003), and wet quartzite dislocation creep
+        // (n = 4.0; Gleason & Tullis 1995) separate for exact shared-stress composite solving,
+        // and keep intact Byerlee yield separate from fault-gouge friction.
+        const double etaQuartz = (z < crustDepth) ? std::min(MaxProfileEta, row.quartzEta) : MaxProfileEta;
         const double tauIntact = std::min(byerleeThrustShearStressPa(poreFactor * pressurePa), row.peierlsYield);
         const double tauGouge = std::min(tauIntact, std::min(MinFaultFriction * pressurePa * sqrtKpGouge, row.peierlsYield * brittleKeep));
         const float fDisl = float(std::min(MaxProfileEta, etaDisl));
         const float fDiff = float(std::min(MaxProfileEta, etaDiff));
+        const float fQuartz = float(std::min(MaxProfileEta, etaQuartz));
         const float fIntact = float(std::max(0.0, tauIntact));
         const float fGouge = float(std::max(0.0, tauGouge));
         layers.etaDisl[size_t(layer)] = fDisl;
         layers.etaDiff[size_t(layer)] = fDiff;
+        layers.etaQuartz[size_t(layer)] = fQuartz;
         layers.yieldIntact[size_t(layer)] = fIntact;
         layers.yieldGouge[size_t(layer)] = fGouge;
         if (fDisl < minEtaDisl) minEtaDisl = fDisl;
         if (fDiff < minEtaDiff) minEtaDiff = fDiff;
+        if (fQuartz < minEtaQuartz) minEtaQuartz = fQuartz;
         const float fYieldBound = float(flerp(double(fGouge), double(fIntact), intactBlend));
         if (fYieldBound < minYield) minYield = fYieldBound;
     }
@@ -364,6 +469,7 @@ void prepareLidStrengthProfileInto(double surfaceKelvin, double thicknessM, doub
     }
     meta.minEtaDisl = minEtaDisl;
     meta.minEtaDiff = minEtaDiff;
+    meta.minEtaQuartz = minEtaQuartz;
     meta.minYield = minYield;
     meta.intactBlend = float(intactBlend);
     meta.valid = encodeMetaValid(magmaAssist, andersonExtensionRatioFor(ByerleeHighFriction), dmg > 0.0);
@@ -384,9 +490,9 @@ double lidViscosityForStrain(const LidStrengthMeta& meta, const LidStrengthLayer
                              double strainPerSecond, double extensionShare) {
     if (!meta.valid) return 0.0;
     const double rate = std::max(MinimumStrain, strainPerSecond);
-    const double factor = strainFactor(rate);
     const double inverseRate = 0.5 / rate;
     const double cap = double(meta.localMaxViscosity);
+    const double sigmaCap = 2.0 * cap * rate;
     const double anderson = effectiveExtensionRatio(meta, extensionShare);
     // Gouge friction (MinFaultFriction = 0.04) uses its own Mohr-Coulomb Anderson ratio (~0.923
     // in extension) rather than over-weakening by the intact mu = 0.60 ratio (~0.321).
@@ -397,20 +503,25 @@ double lidViscosityForStrain(const LidStrengthMeta& meta, const LidStrengthLayer
         ? flerp(1.0, gougeStrike, 2.0 * extClamped)
         : flerp(gougeStrike, gougeExt, 2.0 * (extClamped - 0.5));
     const double intactBlend = double(meta.intactBlend);
-    // Bit-identical cap fast-path: conservative lower bound across all 8 layers.
-    const double minDuctile = 1.0 / (1.0 / (double(meta.minEtaDisl) * factor) + 1.0 / double(meta.minEtaDiff));
+    // Bit-identical cap fast-path: conservative lower bound across all 8 layers without touching cold arrays.
     const double minYieldRatio = std::min(anderson, gougeAnderson);
-    if (minDuctile >= cap && (double(meta.minYield) * minYieldRatio) * inverseRate >= cap)
+    if (double(meta.minYield) * minYieldRatio >= sigmaCap
+        && evalDuctileCreepRates(sigmaCap, double(meta.minEtaDiff),
+                                 double(meta.minEtaDisl), double(meta.minEtaQuartz)).total() <= rate) {
         return cap;
+    }
+    const double factor = strainFactor(rate);
+    const double quartzRoot4 = std::sqrt(std::sqrt(rate / ReferenceStrain));
     double sum = 0.0;
     for (int layer = 0; layer < 8; ++layer) {
-        const double eDisl = double(layers.etaDisl[size_t(layer)]) * factor;
-        const double eDiff = double(layers.etaDiff[size_t(layer)]);
-        const double ductile = 1.0 / (1.0 / eDisl + 1.0 / eDiff);
         const double yield = flerp(double(layers.yieldGouge[size_t(layer)]) * gougeAnderson,
                                    double(layers.yieldIntact[size_t(layer)]) * anderson, intactBlend);
-        const double plastic = yield * inverseRate;
-        sum += std::min({ductile, plastic, cap});
+        sum += solveCappedDuctileViscosity(
+            rate, inverseRate, cap, yield,
+            double(layers.etaDiff[size_t(layer)]),
+            double(layers.etaDisl[size_t(layer)]),
+            double(layers.etaQuartz[size_t(layer)]),
+            factor, quartzRoot4);
     }
     return sum * (1.0 / 8.0);
 }
@@ -444,8 +555,8 @@ LidPlasticResponse lidPlasticResponse(const LidStrengthMeta& meta, const LidStre
                                       double strainPerSecond, double extensionShare) {
     if (!meta.valid || !(strainPerSecond > 0.0)) return {};
     const double rate = std::max(MinimumStrain, strainPerSecond);
-    const double inverseRate = 0.5 / rate;
     const double cap = double(meta.localMaxViscosity);
+    const double sigmaCap = 2.0 * cap * rate;
     const double anderson = effectiveExtensionRatio(meta, extensionShare);
     const double gougeStrike = andersonStrikeSlipRatioFor(MinFaultFriction);
     const double gougeExt = andersonExtensionRatioFor(MinFaultFriction);
@@ -456,28 +567,23 @@ LidPlasticResponse lidPlasticResponse(const LidStrengthMeta& meta, const LidStre
     const double intactBlend = double(meta.intactBlend);
     const bool damaged = decodeMetaDamaged(meta.valid);
     // Bit-identical cap fast-path on intact rock: conservative lower bound across all 8 layers.
-    if (!damaged && (double(meta.minYield) * std::min(anderson, gougeAnderson)) * inverseRate >= cap) return {};
-    const double factor = strainFactor(rate);
+    if (!damaged && double(meta.minYield) * std::min(anderson, gougeAnderson) >= sigmaCap) return {};
     double strainSum = 0.0;
     double workSum = 0.0;
     for (int layer = 0; layer < 8; ++layer) {
-        const double etaDislRef = double(layers.etaDisl[size_t(layer)]);
-        const double etaDiff = double(layers.etaDiff[size_t(layer)]);
-        const double ductile = 1.0 / (1.0 / (etaDislRef * factor) + 1.0 / etaDiff);
         const double yield = flerp(double(layers.yieldGouge[size_t(layer)]) * gougeAnderson,
                                    double(layers.yieldIntact[size_t(layer)]) * anderson, intactBlend);
-        const double plastic = yield * inverseRate;
-        const double shearEff = damaged ? std::min(plastic, cap) : plastic;
-        const double limit = damaged ? ductile : std::min(ductile, cap);
-        if (shearEff < limit) {
-            const double effStress = damaged ? std::min(yield, 2.0 * cap * rate) : yield;
-            const double atCap = (!damaged && cap > 0.0) ? yield / (2.0 * cap) : 0.0;
-            const double ratio = effStress / (2.0 * etaDislRef * ReferenceStrain);
-            const double atDisl = ratio < 1.0e6
-                ? ReferenceStrain * ratio * ratio * ratio * std::sqrt(ratio)
-                : std::numeric_limits<double>::infinity();
-            const double atDiff = etaDiff > 0.0 ? (effStress / (2.0 * etaDiff)) : std::numeric_limits<double>::infinity();
-            const double atDuctile = atDisl + atDiff;
+        if (!damaged && yield >= sigmaCap) continue;
+        // Exact shared-stress yield check: effStress < sigma_ductile*(rate) iff
+        // evalDuctileCreepRates(effStress).total() < rate (matches lidViscosityForStrain exactly).
+        const double effStress = damaged ? std::min(yield, sigmaCap) : yield;
+        const double atDuctile = evalDuctileCreepRates(
+            effStress,
+            double(layers.etaDiff[size_t(layer)]),
+            double(layers.etaDisl[size_t(layer)]),
+            double(layers.etaQuartz[size_t(layer)])).total();
+        if (atDuctile < rate) {
+            const double atCap = (!damaged && cap > 0.0) ? (yield / (2.0 * cap)) : 0.0;
             const double excessRate = std::max(0.0, strainPerSecond - std::max(atCap, atDuctile));
             strainSum += excessRate;
             workSum += effStress * excessRate;

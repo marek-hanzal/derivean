@@ -28,27 +28,30 @@ struct LidDamageEvolution {
     double nextDamage{};
 };
 
-// Hot 24-byte header for rigid-plate cap fast-path (avoids streaming cold layer arrays on ~80% of cells).
+// Hot 28-byte header for rigid-plate cap fast-path (avoids streaming cold layer arrays on ~80% of cells).
 struct LidStrengthMeta {
     float localMaxViscosity{};
     float minEtaDisl{};
     float minEtaDiff{};
+    float minEtaQuartz{};
     float minYield{};
     float intactBlend{1.0f};
     uint32_t valid{0};
 };
-static_assert(sizeof(LidStrengthMeta) == 24);
+static_assert(sizeof(LidStrengthMeta) == 28);
 
-// Cold 128-byte depth-layer viscosity and yield arrays (2 cache lines, fetched only on yielding cells):
-// keeps non-Newtonian dislocation creep (n = 3.5) separate from Newtonian Coble diffusion creep (n = 1)
-// and intact Byerlee yield separate from fault-gouge friction floor (MinFaultFriction).
+// Cold 192-byte depth-layer viscosity and yield arrays (3 cache lines, fetched only on yielding cells):
+// separates Newtonian Coble diffusion creep (n = 1; Hirth & Kohlstedt 2003), olivine dislocation creep
+// (n = 3.5; Hirth & Kohlstedt 2003), wet quartzite dislocation creep (n = 4.0; Gleason & Tullis 1995),
+// intact Byerlee yield, and fault-gouge friction floor (MinFaultFriction) for exact shared-stress coupling.
 struct alignas(64) LidStrengthLayers {
     std::array<float, 8> etaDisl{};
     std::array<float, 8> etaDiff{};
+    std::array<float, 8> etaQuartz{};
     std::array<float, 8> yieldIntact{};
     std::array<float, 8> yieldGouge{};
 };
-static_assert(sizeof(LidStrengthLayers) == 128);
+static_assert(sizeof(LidStrengthLayers) == 192);
 
 // Combined profile convenience struct for standalone callers/tests.
 struct LidStrengthProfile {

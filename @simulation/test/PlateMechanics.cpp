@@ -1,4 +1,4 @@
-// Cohesive W2 thin-sheet plate mechanics, Reuss localization, damage kinetics and authoritative L5 GMG suite (654 lines).
+// Cohesive W2 thin-sheet plate mechanics, Reuss localization, damage kinetics and authoritative L5 GMG suite (777 lines).
 #include "astronomy/constant/Sky.hpp"
 #include "chronology/constant/Timeline.hpp"
 #include "core/fn/Exact.hpp"
@@ -646,10 +646,129 @@ void checkRigidOceanicInteriorsAndMagmaAssistedRifting() {
             "magma-assisted rifting lowers warm continental extensional yield >3x while preserving compression & ocean");
 }
 
+void checkExactStressCoupledCompositeCreep() {
+    constexpr double RefStrain = 1.0e-15;
+    auto makeUniformDuctileProfile = [](float etaDiff, float etaDisl, float etaQuartz,
+                                        float yieldPa = 1.0e15f, float capPaS = 1.0e28f) {
+        LidStrengthProfile p{};
+        p.meta.localMaxViscosity = capPaS;
+        p.meta.minEtaDiff = etaDiff;
+        p.meta.minEtaDisl = etaDisl;
+        p.meta.minEtaQuartz = etaQuartz;
+        p.meta.minYield = yieldPa;
+        p.meta.intactBlend = 1.0f;
+        p.meta.valid = 1u;
+        p.layers.etaDiff.fill(etaDiff);
+        p.layers.etaDisl.fill(etaDisl);
+        p.layers.etaQuartz.fill(etaQuartz);
+        p.layers.yieldIntact.fill(yieldPa);
+        p.layers.yieldGouge.fill(yieldPa);
+        return p;
+    };
+    auto evalCompositeResidual = [&](double eta, double rate, double etaDiff, double etaDisl, double etaQuartz) {
+        const double sigma = 2.0 * eta * rate;
+        const double eDiff = sigma / (2.0 * etaDiff);
+        const double eDisl = etaDisl < 0.5e30
+            ? RefStrain * exact::pow(sigma / (2.0 * etaDisl * RefStrain), 3.5)
+            : 0.0;
+        const double eQuartz = etaQuartz < 0.5e30
+            ? RefStrain * exact::pow(sigma / (2.0 * etaQuartz * RefStrain), 4.0)
+            : 0.0;
+        return std::abs((eDiff + eDisl + eQuartz) - rate) / rate;
+    };
+
+    // 1. Exact shared-stress constitutive residual < 1e-10 across diffusion-dominated (n = 1),
+    //    diffusion-dislocation crossover, olivine-dislocation (n = 3.5), quartz-dislocation (n = 4.0),
+    //    and 3-mechanism triple crossover regimes.
+    struct RegimeCase {
+        float etaDiff;
+        float etaDisl;
+        float etaQuartz;
+        const char* label;
+    };
+    constexpr RegimeCase cases[] = {
+        {1.0e20f, 1.0e25f, 1.0e30f, "diffusion-dominated (n=1)"},
+        {1.0e21f, 1.0e21f, 1.0e30f, "2-way diffusion+olivine crossover"},
+        {1.0e26f, 1.0e20f, 1.0e30f, "olivine dislocation-dominated (n=3.5)"},
+        {1.0e26f, 1.0e26f, 1.0e20f, "quartz dislocation-dominated (n=4.0)"},
+        {1.0e21f, 1.0e21f, 1.0e21f, "3-way diffusion+olivine+quartz crossover"},
+        {1.0e22f, 2.0e21f, 5.0e20f, "crustal mixed diffusion+olivine+quartz"},
+    };
+    for (const auto& c : cases) {
+        const LidStrengthProfile p = makeUniformDuctileProfile(c.etaDiff, c.etaDisl, c.etaQuartz);
+        double prevEta = std::numeric_limits<double>::infinity();
+        for (int k = 0; k <= 40; ++k) {
+            const double rate = 1.0e-18 * exact::pow(10.0, 8.0 * double(k) / 40.0);
+            const double eta = lidViscosityForStrain(p, rate, 0.0);
+            const double relErr = evalCompositeResidual(eta, rate, double(c.etaDiff), double(c.etaDisl), double(c.etaQuartz));
+            require(eta > 0.0 && std::isfinite(eta) && relErr < 1.0e-10,
+                    "shared-stress composite creep satisfies constitutive equation to < 1e-10 relative residual");
+            require(eta <= prevEta * (1.0 + 1.0e-12),
+                    "composite creep effective viscosity eta(eps_dot) is monotonically non-increasing");
+            prevEta = eta;
+        }
+    }
+
+    // 2. Quantitative check at the 2-way diffusion/olivine crossover (etaDiff == etaDisl at eps_0):
+    //    exact shared-stress root satisfies x + x^3.5 = 1 => x = 0.70532... (+41% stiffer than 0.5 harmonic shortcut).
+    {
+        const LidStrengthProfile cross2 = makeUniformDuctileProfile(1.0e21f, 1.0e21f, 1.0e30f);
+        const double eta = lidViscosityForStrain(cross2, RefStrain, 0.0);
+        const double x = eta / double(cross2.layers.etaDiff[0]);
+        require(std::abs((x + exact::pow(x, 3.5)) - 1.0) < 1.0e-10 && x > 0.70 && x < 0.71,
+                "2-way diffusion+olivine crossover solves x + x^3.5 = 1 (~0.7053, not 0.5 harmonic shortcut)");
+    }
+
+    // 3. Exact limiting log-log slopes d(ln eta)/d(ln eps_dot):
+    //    0 for Newtonian diffusion (n = 1), -5/7 for olivine (n = 3.5), -3/4 for quartz (n = 4.0).
+    auto logSlope = [](const LidStrengthProfile& p, double r1, double r2) {
+        const double e1 = lidViscosityForStrain(p, r1, 0.0);
+        const double e2 = lidViscosityForStrain(p, r2, 0.0);
+        return exact::log(e2 / e1) / exact::log(r2 / r1);
+    };
+    const double slopeDiff = logSlope(makeUniformDuctileProfile(1.0e20f, 1.0e28f, 1.0e30f), 1.0e-17, 1.0e-13);
+    const double slopeOliv = logSlope(makeUniformDuctileProfile(1.0e28f, 1.0e20f, 1.0e30f), 1.0e-17, 1.0e-13);
+    const double slopeQtz  = logSlope(makeUniformDuctileProfile(1.0e28f, 1.0e28f, 1.0e20f), 1.0e-17, 1.0e-13);
+    require(std::abs(slopeDiff - 0.0) < 1.0e-4,
+            "diffusion-dominated creep has exact Newtonian log-slope 0");
+    require(std::abs(slopeOliv - (-5.0 / 7.0)) < 1.0e-4,
+            "olivine dislocation creep has exact n = 3.5 log-slope -5/7");
+    require(std::abs(slopeQtz - (-3.0 / 4.0)) < 1.0e-4,
+            "wet quartzite dislocation creep has exact n = 4.0 log-slope -3/4");
+
+    // 4. Physical crustal profile (Gleason & Tullis 1995): felsic layers store quartz separately
+    //    (etaQuartz < 1e30 below crustDepth, == 1e30 in mantle) and follow exact n = 4.0 (-3/4 slope).
+    const auto warmCrust = prepareLidStrengthProfile(750.0, 40'000.0, 0.60, 0.0, 0.0, 750.0, 40'000.0, 1.5e24);
+    const auto halfCrust = prepareLidStrengthProfile(300.0, 80'000.0, 0.60, 0.0, 0.0, 1500.0, 40'000.0, 1.5e24);
+    for (int l = 0; l < 4; ++l)
+        require(halfCrust.layers.etaQuartz[size_t(l)] < 0.5e30f, "crustal layers (z < crustDepth) carry active wet quartzite");
+    for (int l = 4; l < 8; ++l)
+        require(halfCrust.layers.etaQuartz[size_t(l)] >= 0.5e30f, "mantle layers (z >= crustDepth) disable wet quartzite");
+    const double crustSlope = logSlope(warmCrust, 1.0e-16, 1.0e-14);
+    require(std::abs(crustSlope - (-3.0 / 4.0)) < 1.0e-3,
+            "physical 750 K felsic crust profile exhibits exact Gleason & Tullis (1995) n = 4.0 (-3/4) slope");
+
+    // 5. Ductile-to-plastic transition consistency on a 3-mechanism quartz-bearing profile:
+    //    lidPlasticResponse turns on continuously without a jump at exact shared-stress yield.
+    const LidStrengthProfile yieldTest = makeUniformDuctileProfile(1.0e22f, 1.0e22f, 1.0e21f, 5.0e6f, 1.0e25f);
+    double prevP = 0.0;
+    for (int k = 0; k <= 120; ++k) {
+        const double rate = 1.0e-18 * exact::pow(10.0, 6.0 * double(k) / 120.0);
+        const double p = lidPlasticResponse(yieldTest, rate, 0.0).plasticStrainPerSecond;
+        require(p >= prevP - 1.0e-22 && p <= rate + 1.0e-22,
+                "3-mechanism quartz-bearing lidPlasticResponse is monotonic and bounded by strain rate");
+        if (prevP == 0.0 && p > 0.0)
+            require(p < 0.25 * rate, "3-mechanism plastic onset is continuous with zero step jump");
+        prevP = p;
+    }
+    require(prevP > 0.0, "3-mechanism yield test reaches brittle plastic regime at high strain rate");
+}
+
 } // namespace
 
 void testPlateMechanics() {
     checkRheologyLawsAndContinuity();
+    checkExactStressCoupledCompositeCreep();
     checkNarrowFaultLocalizationAndPlateness();
     checkPlumeContinentalRiftingAndCoherentSlabPull();
     checkColdPlanetMultigridBasalDragPreservation();
