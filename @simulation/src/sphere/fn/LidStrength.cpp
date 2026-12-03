@@ -8,6 +8,7 @@
 #include "core/fn/Exact.hpp"
 #include "hydrology/constant/Water.hpp"
 #include "sphere/constant/Crust.hpp"
+#include "sphere/constant/Mantle.hpp"
 #include "sphere/fn/LidMomentum.hpp"
 #include "sphere/fn/PlanetHeat.hpp"
 
@@ -27,36 +28,51 @@ constexpr double MinimumStrain = 1.0e-18;
 // Rigid plate interiors (~1.5e24 Pa s oceanic, up to ~4.5e24 Pa s intact cratons;
 // Flesch et al. 2000; Rudi et al. 2020) give 10^3-10^4x plate-to-fault viscosity contrast.
 constexpr double MaximumViscosity = 1.5e24;
-// Anderson (1951) normal-vs-thrust faulting ratio: dry/cold extensional yield is ~0.30x
-// compressional yield ((1 - sin phi)/(1 + sin phi)). Under horizontal extension (ext > 0.5),
-// basaltic dike intrusion above strongly blanketed or plume-warmed sub-continental asthenosphere
-// (+95 to +195 K excess encoded above PrimordialSolidusK; Buck 2004; Bialas et al. 2010;
-// White & McKenzie 1989, credits/planet.md) lowers effective extensional yield by ~4.5x
-// toward 0.065x (~3.2-4.2 TN/m — above 35 km continental self-weight GPE ~3 TN/m so normal continents
-// do not pancake, while plume-impinged cratons and blanketed supercontinents rift under pull).
-constexpr double AndersonExtensionRatio = 0.30;
+// Anderson (1951) exact Coulomb normal-vs-thrust faulting ratio:
+// σ_ext / σ_comp = (1 - sin φ) / (1 + sin φ) with sin φ = μ / sqrt(1 + μ²).
+// For dry continents (μ = 0.55) -> 0.35; for intact hydrated ocean (μ = 0.25) -> 0.61
+// (preventing artificial 2x tensile weakening of oceanic plates under slab pull).
+// Under hot sub-continental plumes/blanketing (Buck 2004; Bialas et al. 2010),
+// basaltic dike intrusion lowers effective extensional yield toward MagmaAssistedExtensionRatio.
 constexpr double MagmaAssistedExtensionRatio = 0.065;
-constexpr double MagmaRiftOnsetK = PrimordialSolidusK + 95.0;
+constexpr double MagmaRiftOnsetAnomalyK = MantlePlumeExcessK + 15.0; // +95 K thermal excess
 constexpr double MagmaRiftSpanK = 100.0;
+// Fault-zone bandwidth regularization: shear-zone strain rate scales as Δv / h, so normalizing
+// volumetric plastic work by RefFaultCellM / max(FaultZoneWidthM, h) enforces mesh invariance
+// across L4/L5/L6 (constant fracture energy per unit fault area G_c).
+constexpr double FaultZoneWidthM = 20'000.0;
+constexpr double RefFaultCellM = 400'000.0;
 
 inline double flerp(double a, double b, double t) { return std::fma(t, b - a, a); }
 
-inline uint32_t encodeMetaValid(double magmaAssist) {
-    const uint32_t q = uint32_t(std::lround(std::clamp(magmaAssist, 0.0, 1.0) * 65535.0));
-    return 1u | (q << 1);
+inline double andersonExtensionRatioFor(double friction) {
+    const double mu = std::max(0.0, friction);
+    const double sinPhi = mu / std::sqrt(1.0 + mu * mu);
+    return std::clamp((1.0 - sinPhi) / (1.0 + sinPhi), 0.15, 1.0);
+}
+
+inline uint32_t encodeMetaValid(double magmaAssist, double andersonExt) {
+    const uint32_t qAssist = uint32_t(std::lround(std::clamp(magmaAssist, 0.0, 1.0) * 32767.0));
+    const uint32_t qExt = uint32_t(std::lround(std::clamp(andersonExt, 0.0, 1.0) * 32767.0));
+    return 1u | (qAssist << 1) | (qExt << 16);
 }
 
 inline double decodeMagmaAssist(uint32_t valid) {
-    return double(valid >> 1) * (1.0 / 65535.0);
+    return double((valid >> 1) & 0x7FFFu) * (1.0 / 32767.0);
+}
+
+inline double decodeAndersonExt(uint32_t valid) {
+    return double((valid >> 16) & 0x7FFFu) * (1.0 / 32767.0);
 }
 
 inline double effectiveExtensionRatio(const LidStrengthMeta& meta, double extensionShare) {
     const double ext = std::clamp(extensionShare, 0.0, 1.0);
-    const double baseRatio = flerp(1.0, AndersonExtensionRatio, ext);
+    const double baseExt = decodeAndersonExt(meta.valid);
+    const double baseRatio = flerp(1.0, baseExt, ext);
     const double assist = decodeMagmaAssist(meta.valid);
     if (!(assist > 0.0) || ext <= 0.5) return baseRatio;
     const double extOnly = 2.0 * (ext - 0.5);
-    const double magmaTarget = flerp(AndersonExtensionRatio, MagmaAssistedExtensionRatio, assist);
+    const double magmaTarget = flerp(baseExt, std::min(baseExt, MagmaAssistedExtensionRatio), assist);
     return flerp(baseRatio, magmaTarget, extOnly);
 }
 constexpr double DamageYieldDrop = 0.985;
@@ -165,7 +181,7 @@ void prepareLidStrengthProfileInto(double surfaceKelvin, double thicknessM, doub
                                    LidStrengthMeta& meta, LidStrengthLayers& layers,
                                    double cratonShare, double damage, double baseKelvin,
                                    double felsicM, double minMaxViscosity,
-                                   double inheritedFaultYieldShare) {
+                                   double inheritedFaultYieldShare, double plumeAnomalyK) {
     if (thicknessM <= 0.0) {
         meta = {};
         return;
@@ -175,16 +191,21 @@ void prepareLidStrengthProfileInto(double surfaceKelvin, double thicknessM, doub
     const double dmg = std::clamp(damage, 0.0, 1.0);
     const double lidBaseK = std::min(PrimordialSolidusK, std::max({baseKelvin, surfaceKelvin, 150.0}));
     // Intact cratonic shields have higher dry-olivine creep viscosity and friction
-    // (Hirth & Kohlstedt 1996; Lenardic et al. 2003), with no unbreakable damage floor
-    // (Bercovici & Ricard 2014; Gao & Wang 2014). Inherited localized plastic fault slip
-    // weakens brittle/plastic yield without softening intact ductile interiors (Li & Gurnis 2024).
+    // (Hirth & Kohlstedt 1996; Lenardic et al. 2003). Both scalar damage and inherited
+    // localized fault slip respect the physical fault-gouge friction floor (MinFaultFriction = 0.04;
+    // Saffer & Tobin 2011; Gao & Wang 2014; Li & Gurnis 2024) rather than dropping oceanic yield
+    // to 0.00375 and tearing back-trench cells.
+    const double frictionFloorShare = std::min(1.0, MinFaultFriction / std::max(MinFaultFriction, friction));
     const double damageWeakening = 1.0 - DamageYieldDrop * dmg;
-    const double brittleWeakening = std::min(damageWeakening, std::clamp(inheritedFaultYieldShare, 0.04, 1.0));
+    const double brittleDamageWeakening = flerp(1.0, frictionFloorShare, dmg);
+    const double brittleWeakening = std::min(brittleDamageWeakening,
+                                             std::clamp(inheritedFaultYieldShare, frictionFloorShare, 1.0));
     const double creepBoost = (1.0 + 10.0 * craton) / (1.0 + 999.0 * dmg);
     const double yieldBoost = (1.0 + 0.35 * craton) * brittleWeakening;
     const double quartzScale = (1.0 + 4.0 * craton) * damageWeakening;
     const double baseCap = std::max(MaximumViscosity, minMaxViscosity);
     meta.localMaxViscosity = float(std::min(MaxProfileEta, baseCap * (1.0 + 2.0 * craton) / (1.0 + 99.0 * dmg)));
+    const double effFriction = friction * brittleWeakening;
     const double frictionGradient = friction * yieldBoost * MantleDensity * Gravity;
     const double cohesion = CohesionPa * yieldBoost;
     const double crustDepth = std::max(0.0, felsicM);
@@ -207,21 +228,36 @@ void prepareLidStrengthProfileInto(double surfaceKelvin, double thicknessM, doub
         if (fYield < minYield) minYield = fYield;
     }
     const double felsicShare = std::clamp((crustDepth - 8'000.0) / 12'000.0, 0.0, 1.0);
-    const double magmaAssist = felsicShare * std::clamp((baseKelvin - MagmaRiftOnsetK) / MagmaRiftSpanK, 0.0, 1.0);
+    const double effAnomalyK = std::max(plumeAnomalyK, std::max(0.0, baseKelvin - PrimordialSolidusK));
+    const double magmaAssist = felsicShare * std::clamp((effAnomalyK - MagmaRiftOnsetAnomalyK) / MagmaRiftSpanK, 0.0, 1.0);
     meta.minEta = minEta;
     meta.minYield = minYield;
-    meta.valid = encodeMetaValid(magmaAssist);
+    meta.valid = encodeMetaValid(magmaAssist, andersonExtensionRatioFor(effFriction));
 }
 
 LidStrengthProfile prepareLidStrengthProfile(double surfaceKelvin, double thicknessM, double friction,
                                              double cratonShare, double damage, double baseKelvin,
                                              double felsicM, double minMaxViscosity,
-                                             double inheritedFaultYieldShare) {
+                                             double inheritedFaultYieldShare, double plumeAnomalyK) {
     LidStrengthProfile profile;
     prepareLidStrengthProfileInto(surfaceKelvin, thicknessM, friction, profile.meta, profile.layers,
                                   cratonShare, damage, baseKelvin, felsicM, minMaxViscosity,
-                                  inheritedFaultYieldShare);
+                                  inheritedFaultYieldShare, plumeAnomalyK);
     return profile;
+}
+
+double lidExtensionalYieldForceNPerM(const LidStrengthMeta& meta, const LidStrengthLayers& layers, double thicknessM) {
+    if (!meta.valid || !(thicknessM > 0.0)) return 0.0;
+    const double anderson = effectiveExtensionRatio(meta, 1.0);
+    const double dz = thicknessM * (1.0 / 8.0);
+    // Depth-integrated tensile strength at characteristic plate-margin strain rate (1e-15 s^-1).
+    double force = 0.0;
+    for (int layer = 0; layer < 8; ++layer) {
+        const double ductileStress = 2.0 * double(layers.eta[size_t(layer)]) * ReferenceStrain;
+        const double plasticStress = double(layers.yield[size_t(layer)]) * anderson;
+        force += std::min(ductileStress, plasticStress) * dz;
+    }
+    return force;
 }
 
 double lidViscosityForStrain(const LidStrengthMeta& meta, const LidStrengthLayers& layers,
@@ -309,12 +345,19 @@ LidPlasticResponse lidPlasticResponse(const LidStrengthProfile& profile, double 
 LidDamageEvolution lidDamageEvolution(const LidStrengthMeta& meta, const LidStrengthLayers& layers,
                                       double strainPerSecond, double extensionShare,
                                       double surfaceKelvin, double baseKelvin, double currentDamage,
-                                      double dtYears, double magmaShare) {
+                                      double dtYears, double magmaShare, double cellSpacingM) {
     const double old = std::clamp(currentDamage, 0.0, 1.0);
     const auto resp = lidPlasticResponse(meta, layers, strainPerSecond, extensionShare);
+    const double baseExt = std::max(0.15, decodeAndersonExt(meta.valid));
     const double extRatio = effectiveExtensionRatio(meta, extensionShare);
-    const double magmaWorkScale = std::min(1.0, extRatio / AndersonExtensionRatio);
-    const double workFloorWm3 = IntactDamageWorkFloorWm3 * magmaWorkScale * (1.0 - DamageYieldDrop * old);
+    const double magmaWorkScale = std::min(1.0, extRatio / baseExt);
+    // Mesh-invariant fault-zone bandwidth normalization: for fixed slip speed Δv across a
+    // 1-cell fault band, volumetric dissipation Ψ ~ τ_y (Δv/h) scales as 1/h, so normalizing
+    // thresholds by RefFaultCellM / max(FaultZoneWidthM, h) enforces constant fracture energy
+    // per unit fault area G_c across L4/L5/L6.
+    const double workMeshScale = cellSpacingM > 0.0
+        ? RefFaultCellM / std::max(FaultZoneWidthM, cellSpacingM) : 1.0;
+    const double workFloorWm3 = IntactDamageWorkFloorWm3 * workMeshScale * magmaWorkScale * (1.0 - DamageYieldDrop * old);
     const double netWorkWm3 = std::max(0.0, resp.plasticWorkWm3 - workFloorWm3);
     if (old == 0.0 && netWorkWm3 == 0.0)
         return {resp.plasticStrainPerSecond, resp.plasticWorkWm3, 0.0, 0.0, 0.0, 0.0};
@@ -324,7 +367,7 @@ LidDamageEvolution lidDamageEvolution(const LidStrengthMeta& meta, const LidStre
     const double assist = decodeMagmaAssist(meta.valid);
     const double extOnly = std::clamp(2.0 * (std::clamp(extensionShare, 0.0, 1.0) - 0.5), 0.0, 1.0);
     const double dikeRuptureScale = flerp(1.0, 0.5, assist * extOnly);
-    const double damageRate = (netWorkWm3 * JulianYear / (DamageWorkScaleJm3 * magmaWorkScale * dikeRuptureScale))
+    const double damageRate = (netWorkWm3 * JulianYear / (DamageWorkScaleJm3 * workMeshScale * magmaWorkScale * dikeRuptureScale))
         * std::clamp(1.0 - magmaShare, 0.0, 1.0);
     const double recoveryRate = lidDamageRecoveryPerYear(surfaceKelvin, baseKelvin);
     const double totalRate = damageRate + recoveryRate;
@@ -337,17 +380,17 @@ LidDamageEvolution lidDamageEvolution(const LidStrengthMeta& meta, const LidStre
 
 LidDamageEvolution lidDamageEvolution(const LidStrengthProfile& profile, double strainPerSecond, double extensionShare,
                                       double surfaceKelvin, double baseKelvin, double currentDamage,
-                                      double dtYears, double magmaShare) {
+                                      double dtYears, double magmaShare, double cellSpacingM) {
     return lidDamageEvolution(profile.meta, profile.layers, strainPerSecond, extensionShare,
-                              surfaceKelvin, baseKelvin, currentDamage, dtYears, magmaShare);
+                              surfaceKelvin, baseKelvin, currentDamage, dtYears, magmaShare, cellSpacingM);
 }
 
 LidStrength conductiveLidStrength(double surfaceKelvin, double thicknessM, double friction, double strainPerSecond,
                                   double cratonShare, double damage, double baseKelvin,
                                   double felsicM, double minMaxViscosity, double extensionShare,
-                                  double inheritedFaultYieldShare) {
+                                  double inheritedFaultYieldShare, double plumeAnomalyK) {
     const auto profile = prepareLidStrengthProfile(surfaceKelvin, thicknessM, friction, cratonShare, damage,
-                                                   baseKelvin, felsicM, minMaxViscosity, inheritedFaultYieldShare);
+                                                   baseKelvin, felsicM, minMaxViscosity, inheritedFaultYieldShare, plumeAnomalyK);
     if (!profile.meta.valid) return {};
     return {lidViscosityForStrain(profile, strainPerSecond, extensionShare),
             lidPlasticResponse(profile, strainPerSecond, extensionShare).plasticStrainPerSecond};
@@ -363,7 +406,7 @@ double lidRootViscosity(double cratonShare) {
 }
 
 double lidDamageRecoveryPerYear(double surfaceKelvin, double baseKelvin) {
-    constexpr double activationKelvin = 300'000.0 / 8.314462618;
+    constexpr double activationKelvin = 300'000.0 / MolarGasConstant;
     constexpr double referenceMidpointK = 0.5 * (288.0 + PrimordialSolidusK);
     constexpr double referenceTimeYears = 160.0 * Myr;
     const double lidBaseK = std::min(PrimordialSolidusK, std::max({baseKelvin, surfaceKelvin, 150.0}));

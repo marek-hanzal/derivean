@@ -57,16 +57,18 @@ struct LidStrengthProfile {
 LidStrength conductiveLidStrength(double surfaceKelvin, double thicknessM, double friction, double strainPerSecond,
                                   double cratonShare = 0.0, double damage = 0.0, double baseKelvin = 1500.0,
                                   double felsicM = 0.0, double minMaxViscosity = 0.0, double extensionShare = 0.0,
-                                  double inheritedFaultYieldShare = 1.0);
+                                  double inheritedFaultYieldShare = 1.0, double plumeAnomalyK = 0.0);
 void prepareLidStrengthProfileInto(double surfaceKelvin, double thicknessM, double friction,
                                    LidStrengthMeta& meta, LidStrengthLayers& layers,
                                    double cratonShare = 0.0, double damage = 0.0, double baseKelvin = 1500.0,
                                    double felsicM = 0.0, double minMaxViscosity = 0.0,
-                                   double inheritedFaultYieldShare = 1.0);
+                                   double inheritedFaultYieldShare = 1.0, double plumeAnomalyK = 0.0);
 LidStrengthProfile prepareLidStrengthProfile(double surfaceKelvin, double thicknessM, double friction,
                                              double cratonShare = 0.0, double damage = 0.0, double baseKelvin = 1500.0,
                                              double felsicM = 0.0, double minMaxViscosity = 0.0,
-                                             double inheritedFaultYieldShare = 1.0);
+                                             double inheritedFaultYieldShare = 1.0, double plumeAnomalyK = 0.0);
+// Depth-integrated intact extensional yield force (N/m) for slab stress-guide capacity.
+double lidExtensionalYieldForceNPerM(const LidStrengthMeta& meta, const LidStrengthLayers& layers, double thicknessM);
 double lidViscosityForStrain(const LidStrengthMeta& meta, const LidStrengthLayers& layers,
                              double strainPerSecond, double extensionShare = 0.0);
 double lidViscosityForStrain(const LidStrengthProfile& profile, double strainPerSecond, double extensionShare = 0.0);
@@ -81,13 +83,14 @@ LidPlasticResponse lidPlasticResponse(const LidStrengthMeta& meta, const LidStre
                                       double strainPerSecond, double extensionShare = 0.0);
 LidPlasticResponse lidPlasticResponse(const LidStrengthProfile& profile, double strainPerSecond, double extensionShare = 0.0);
 // Authoritative Bercovici & Ricard (2014) plastic-work damage evolution over dtYears.
+// When cellSpacingM > 0, volumetric work scales by fault-zone bandwidth so damage is mesh-invariant.
 LidDamageEvolution lidDamageEvolution(const LidStrengthMeta& meta, const LidStrengthLayers& layers,
                                       double strainPerSecond, double extensionShare,
                                       double surfaceKelvin, double baseKelvin, double currentDamage,
-                                      double dtYears, double magmaShare = 0.0);
+                                      double dtYears, double magmaShare = 0.0, double cellSpacingM = 0.0);
 LidDamageEvolution lidDamageEvolution(const LidStrengthProfile& profile, double strainPerSecond, double extensionShare,
                                       double surfaceKelvin, double baseKelvin, double currentDamage,
-                                      double dtYears, double magmaShare = 0.0);
+                                      double dtYears, double magmaShare = 0.0, double cellSpacingM = 0.0);
 double basalLidViscosity();
 double lidRootViscosity(double cratonShare = 0.0);
 

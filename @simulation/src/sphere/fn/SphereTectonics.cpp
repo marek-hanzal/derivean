@@ -373,8 +373,9 @@ void stepSphereTectonics(SpherePlanet& planet, double dtYears, LidHeat lidHeat, 
                     continue;
                 }
                 double rate = 0.0;
-                if (lidM >= 22'000.0 && hasDamage && planet.tectonics.damage[size_t(i)] > 0.0f) {
-                    const bool continentalRift = hasOpening && (planet.felsic[size_t(i)] / grid.area[size_t(i)]) >= 14'000.0;
+                const double lidGate = std::clamp(lidM / 25'000.0, 0.0, 1.0);
+                if (lidGate > 0.0 && hasDamage && planet.tectonics.damage[size_t(i)] > 0.0f) {
+                    const bool continentalRift = hasOpening && (planet.felsic[size_t(i)] / grid.area[size_t(i)]) >= 8'000.0;
                     const uint8_t deg = grid.degree[size_t(i)];
                     const auto& cEdges = grid.cellEdges[size_t(i)];
                     for (uint8_t k = 0; k < deg; ++k) {
@@ -392,6 +393,7 @@ void stepSphereTectonics(SpherePlanet& planet, double dtYears, LidHeat lidHeat, 
                             if (locOpen > rate) rate = locOpen;
                         }
                     }
+                    rate *= lidGate;
                 }
                 if (history[size_t(i)] == 0.0f && rate == 0.0) continue;
                 const double anomaly = hasMantleTemp ? double(planet.mantleTemp[size_t(i)]) : 0.0;

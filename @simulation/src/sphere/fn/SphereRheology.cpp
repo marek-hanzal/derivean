@@ -8,6 +8,8 @@
 #include "hydrology/constant/Water.hpp"
 #include "planet/constant/Scale.hpp"
 #include "sphere/constant/Crust.hpp"
+#include "sphere/constant/Mantle.hpp"
+#include "sphere/fn/CrustHydration.hpp"
 #include "sphere/fn/LidBlock.hpp"
 #include "sphere/fn/LidMomentum.hpp"
 #include "sphere/fn/LidStrength.hpp"
@@ -77,28 +79,28 @@ namespace {
 inline double flerp(double a, double b, double t) { return std::fma(t, b - a, a); }
 
 LidColumnStress columnStressFromLoad(const SpherePlanet& planet, int cell, const SphereColumnLoad& load,
-                                     double dtYears, double thicknessM) {
+                                     double thicknessM) {
     const double potential = load.potential * JulianYear / BasalDrag;
     // Linearized crustal thickening restoring stiffness dG/dln(h_c) (England & McKenzie 1982;
-    // Ghosh et al. 2009; Hughes 2000 §4.2, credits/planet.md): evaluated at the step horizon
-    // dtYears clamped to [0.10, 1.0] Myr. On coherent solid lithosphere (>= 22 km) without a
-    // thick molten lava load, brittle-plastic fault damage relaxes elastic bulk resistance by
-    // up to 4x (eliminating P1 volumetric locking and 2-cell Nyquist accordion stripes) while
-    // keeping intact plates and thin Hadean lava ridges at 100%.
-    const double compressionYears = dtYears > 0.0 ? std::clamp(dtYears, 0.10 * Myr, 1.0 * Myr) : 0.25 * Myr;
+    // Ghosh et al. 2009; Hughes 2000 §4.2, credits/planet.md): evaluated at a fixed physical
+    // isostatic relaxation horizon (0.5 Myr, strictly independent of dtYears and mesh CFL).
+    // Brittle-plastic fault damage smoothly relaxes bulk resistance on solid lithosphere
+    // without a discontinuous 22 km cliff, mitigating P1 volumetric locking while preserving
+    // monotone explicit-GPE stability on thin lava ridges.
+    constexpr double ReferenceCompressionYears = 0.50 * Myr;
     const double mobile = 1.0 - planet.magmaShare[size_t(cell)];
     const double restoring = load.restoringPotential * JulianYear / BasalDrag;
     double faultBulkCompliance = 1.0;
-    if (thicknessM >= 22'000.0 && planet.tectonics.damage.size() == size_t(planet.grid->cells)) {
+    if (thicknessM > 0.0 && planet.tectonics.damage.size() == size_t(planet.grid->cells)) {
         const double area = planet.grid->area[size_t(cell)];
         const double lavaM = (!planet.magmaticCrust.empty() && area > 0.0)
             ? planet.magmaticCrust[size_t(cell)].lava.volume / area : 0.0;
-        const double solidGate = std::clamp((thicknessM - 22'000.0) / 18'000.0, 0.0, 1.0)
+        const double solidGate = std::clamp(thicknessM / 40'000.0, 0.0, 1.0)
                                * std::clamp(1.0 - lavaM / 2'000.0, 0.0, 1.0);
         const double dmg = std::clamp(double(planet.tectonics.damage[size_t(cell)]), 0.0, 1.0);
         faultBulkCompliance = 1.0 / (1.0 + 3.0 * solidGate * dmg);
     }
-    return {potential, compressionYears * mobile * faultBulkCompliance * std::max(0.0, restoring)};
+    return {potential, ReferenceCompressionYears * mobile * faultBulkCompliance * std::max(0.0, restoring)};
 }
 
 Vec3 parallelTransport(Vec3 v, Vec3 from, Vec3 to) {
@@ -208,7 +210,7 @@ void prepareColumnsAndProfiles(SpherePlanet& planet, double dtYears, LidHeat lid
             } else {
                 const auto load = sphereColumnLoadAt(planet, size_t(i));
                 flow.columnLoads[size_t(i)] = load;
-                ws.columnStress[size_t(i)] = columnStressFromLoad(planet, i, load, dtYears, thickness);
+                ws.columnStress[size_t(i)] = columnStressFromLoad(planet, i, load, thickness);
                 ws.rates[size_t(i)].strain = priorThickness > 0.0 ? double(planet.strainRate[size_t(i)]) : 1.0e-15 * JulianYear;
                 ws.rates[size_t(i)].divergence = priorThickness > 0.0 ? double(planet.divergence[size_t(i)]) : 0.0;
             }
@@ -222,37 +224,40 @@ void prepareColumnsAndProfiles(SpherePlanet& planet, double dtYears, LidHeat lid
     ws.strengthMeta.resize(nSize);
     ws.strengthLayers.resize(nSize);
 
-    // Inter-plate megathrust interface compliance (effective megathrust friction ~0.01-0.03,
-    // Gao & Wang 2014; Bercovici & Ricard 2014, credits/planet.md): decouples the subducting
-    // slab shear from the overriding plate across the trench at low oceanic asthenosphere drag.
-    constexpr double ActivePullKgPerM = 1.0e10;
-    constexpr double MegathrustCompliance = 0.008;
+    // Smooth inter-plate megathrust interface compliance (effective friction ~0.025,
+    // Gao & Wang 2014; Bercovici & Ricard 2014, credits/planet.md): ramps smoothly with
+    // active slab load above ActiveSlabPullKgPerM instead of dropping 125x discontinuously
+    // at 0.05% load (which triggered 1-cell back-trench divergence dipoles).
+    constexpr double MegathrustCompliance = 0.025;
+    constexpr double FullMegathrustPullKgPerM = 2.5e11;
+    const auto applyMegathrust = [&](const IcoEdge& edge, double pullKg) {
+        if (!(edge.length > 0.0)) return;
+        const double pullPerM = pullKg / edge.length;
+        if (pullPerM <= ActiveSlabPullKgPerM) return;
+        const double ramp = std::clamp((pullPerM - ActiveSlabPullKgPerM) / FullMegathrustPullKgPerM, 0.0, 1.0);
+        const double c = flerp(1.0, MegathrustCompliance, ramp);
+        ws.triCompliance[size_t(edge.triA)] = std::min(ws.triCompliance[size_t(edge.triA)], c);
+        ws.triCompliance[size_t(edge.triB)] = std::min(ws.triCompliance[size_t(edge.triB)], c);
+    };
     if (hasUnderthrust) {
-        for (const auto& p : planet.tectonics.underthrust) {
-            const auto& edge = grid.edges[size_t(p.edge)];
-            if (p.path.signedAttachedKg > ActivePullKgPerM * edge.length) {
-                ws.triCompliance[size_t(edge.triA)] = std::min(ws.triCompliance[size_t(edge.triA)], MegathrustCompliance);
-                ws.triCompliance[size_t(edge.triB)] = std::min(ws.triCompliance[size_t(edge.triB)], MegathrustCompliance);
-            }
-        }
+        for (const auto& p : planet.tectonics.underthrust)
+            applyMegathrust(grid.edges[size_t(p.edge)], p.path.signedAttachedKg);
     }
     if (hasDeepPull) {
         for (int i = 0; i < n; ++i) {
             const uint8_t deg = grid.degree[size_t(i)];
-            for (uint8_t k = 0; k < deg; ++k) {
-                const auto& edge = grid.edges[size_t(grid.cellEdges[size_t(i)][k])];
-                if (planet.tectonics.slabPullMass[size_t(i)][k] > ActivePullKgPerM * edge.length) {
-                    ws.triCompliance[size_t(edge.triA)] = std::min(ws.triCompliance[size_t(edge.triA)], MegathrustCompliance);
-                    ws.triCompliance[size_t(edge.triB)] = std::min(ws.triCompliance[size_t(edge.triB)], MegathrustCompliance);
-                }
-            }
+            for (uint8_t k = 0; k < deg; ++k)
+                applyMegathrust(grid.edges[size_t(grid.cellEdges[size_t(i)][k])],
+                                planet.tectonics.slabPullMass[size_t(i)][k]);
         }
     }
 
     const bool planetHasOcean = planet.surfaceWater > 0.0;
     const double refMantleViscRatio = std::max(1.0e-6, mantleSolidViscosityRatio(planet.state.mantlePotentialKelvin));
     const double globalTempDrag = std::clamp(approx::cbrt(refMantleViscRatio), 0.35, 3.0);
-    const double minLidMaxVisc = 100.0 * (1.5e21 * refMantleViscRatio);
+    const double minLidMaxVisc = 100.0 * (BulkMantleRefViscosity * refMantleViscRatio);
+    constexpr double SaturatedHydratedWaterM = CrustHydrationDepthM * BasaltDensity
+        * HydratedBasaltWaterFraction / LiquidEquivalentDensity;
     const bool hasDamage = planet.tectonics.damage.size() == nSize;
     const bool hasFaultSlip = planet.tectonics.faultPlasticSlipM.size() == nSize;
     const bool hasAltered = !planet.alteredCrust.empty();
@@ -264,19 +269,17 @@ void prepareColumnsAndProfiles(SpherePlanet& planet, double dtYears, LidHeat lid
             const double thickness = lithosphereDepthAt(planet, size_t(i));
             // Lateral thermal + cratonic keel drag contrast bounded to ~2-3x Earth continental keel
             // coupling (Paulson & Richards 2009; Conrad & Lithgow-Bertelloni 2006, credits/planet.md),
-            // with global thermal viscosity trend scaled separately.
+            // using AsthenosphereBaseM (410 km > MaxLithosphereDepthM = 300 km) so deep cratons stay valid.
             const double lateralRatio = mantleSolidViscosityRatio(ambientK) / refMantleViscRatio;
             const double boundedLateralDrag = std::clamp(approx::cbrt(lateralRatio), 0.45, 1.8);
-            constexpr double AsthBaseM = 280'000.0, RefAsthThicknessM = 200'000.0, MinAsthThicknessM = 60'000.0;
-            const double channelScale = std::clamp(RefAsthThicknessM / std::max(MinAsthThicknessM, AsthBaseM - thickness), 0.75, 2.8);
+            const double channelScale = std::clamp(
+                (AsthenosphereBaseM - 80'000.0) / std::max(AsthenosphereBaseM - MaxLithosphereDepthM, AsthenosphereBaseM - thickness),
+                0.75, 2.8);
             ws.basalDragScale[size_t(i)] = globalTempDrag * std::clamp(boundedLateralDrag * channelScale, 0.35, 3.2);
             ws.cachedLid[size_t(i)] = thickness;
             if (thickness > 0.0) {
                 const double cellDamage = hasDamage ? std::clamp(double(planet.tectonics.damage[size_t(i)]), 0.0, 1.0) : 0.0;
                 const double localMarine = (planetHasOcean && hasElevation) ? marineLevelAt(planet, size_t(i)) : DryWaterLevel;
-                // Smooth continental-shelf / coastal pore-pressure ramp over +-400 m around sea level
-                // prevents an artificial single-cell friction cliff along shorelines while
-                // leaving dry inland endorheic depressions below sea level unhydrated.
                 double coastalWet = 0.0;
                 if (planetHasOcean && hasElevation) {
                     if (localMarine != DryWaterLevel) {
@@ -291,31 +294,23 @@ void prepareColumnsAndProfiles(SpherePlanet& planet, double dtYears, LidHeat lid
                     ? (planet.alteredCrust[size_t(i)].shallowWater + planet.alteredCrust[size_t(i)].buriedWater) / grid.area[size_t(i)]
                     : 0.0;
                 const double alteredHydration = planetHasOcean
-                    ? std::clamp(hydratedM / 80.0, 0.25 * (1.0 - craton), 1.0) : 0.0;
+                    ? std::clamp(hydratedM / SaturatedHydratedWaterM, 0.25 * (1.0 - craton), 1.0) : 0.0;
                 const double localHydration = std::max(coastalWet, alteredHydration);
-                // Effective compressional Byerlee friction (Anderson 1951 extensional yield is
-                // 0.30x this value): dry continental interiors ~0.55 (Byerlee 1978; Kohlstedt et al. 1995)
-                // vs intact hydrated oceanic interiors ~0.25 under hydrostatic pore pressure (keeping
-                // oceanic plate interiors rigid, lambda >= 5000 km; Zhong & Gurnis 1996; Tackley 2000),
-                // while active plate-boundary faults weaken via damage & inheritedFault down to ~0.04
-                // (Saffer & Tobin 2011; Gao & Wang 2014).
+                // Effective compressional Byerlee friction: dry continental interiors ~0.55
+                // (Byerlee 1978; Kohlstedt et al. 1995) vs intact hydrated oceanic interiors ~0.25
+                // under hydrostatic pore pressure (exact Anderson 1951 ratio gives ~0.61 in extension),
+                // while active plate-boundary faults weaken down to MinFaultFriction = 0.04.
                 const double localFriction = flerp(0.55, 0.25, localHydration);
                 const double felsicM = planet.felsic[size_t(i)] / grid.area[size_t(i)];
-                // Inherited localized shear-zone slip weakens brittle yield down to the
-                // physical fault-gouge friction floor (~0.04; Li & Gurnis 2024; Gao & Wang 2014).
-                const double faultFloor = std::min(1.0, 0.04 / std::max(0.04, localFriction));
+                const double faultFloor = std::min(1.0, MinFaultFriction / std::max(MinFaultFriction, localFriction));
                 const double inheritedFault = hasFaultSlip
                     ? std::max(faultFloor, inheritedFaultStrengthShare(double(planet.tectonics.faultPlasticSlipM[size_t(i)])))
                     : 1.0;
-                // Encode positive sub-continental mantle warming (mantleTemp > 0) above PrimordialSolidusK
-                // so magma-assisted rifting (Buck 2004; Bialas et al. 2010) responds to local blanketing/plumes
-                // across all epochs while keeping the conductive geotherm cap at PrimordialSolidusK exact.
-                const double localAnomalyK = double(planet.mantleTemp[size_t(i)]);
-                const double strengthBaseK = std::min(ambientK, PrimordialSolidusK + std::max(0.0, localAnomalyK));
+                const double localAnomalyK = std::max(0.0, double(planet.mantleTemp[size_t(i)]));
                 prepareLidStrengthProfileInto(
                     ws.surfaceKelvin[size_t(i)], thickness, localFriction,
                     ws.strengthMeta[size_t(i)], ws.strengthLayers[size_t(i)],
-                    craton, cellDamage, strengthBaseK, felsicM, minLidMaxVisc, inheritedFault);
+                    craton, cellDamage, ambientK, felsicM, minLidMaxVisc, inheritedFault, localAnomalyK);
             } else {
                 ws.strengthMeta[size_t(i)] = {};
             }
@@ -340,14 +335,28 @@ void computeSlabPull(const SpherePlanet& planet, const LidFlow& flow, Workers* w
 
     forCells(n, workers, [&](int begin, int end) {
         // Net horizontal slab-pull ceiling (~5.3 TN/m; Forsyth & Uyeda 1975; Conrad & Lithgow-Bertelloni 2002;
-        // Schellart 2004; Turcotte & Schubert 2014, credits/planet.md).
+        // Schellart 2004; Turcotte & Schubert 2014, credits/planet.md), further bounded by the
+        // local subducting plate's tensile stress-guide capacity so a hanging slab cannot transmit
+        // more tension than the slab itself can carry without tearing behind the trench (necking/break-off).
         constexpr double MaxNetSlabPullNPerM = 5.3e12;
-        constexpr double forcePerMass = 0.14 * Gravity;
+        constexpr double forcePerMass = SlabStressGuideEfficiency * Gravity;
         const bool hasMass = !mass.empty();
         for (int i = begin; i < end; ++i) {
             const uint32_t pBegin = ws.pathStart[size_t(i)], pEnd = ws.pathStart[size_t(i + 1)];
             if ((!hasMass && pBegin == pEnd) || ws.cachedLid[size_t(i)] <= 0.0
                 || (!flow.openedCells.empty() && flow.openedCells[size_t(i)])) continue;
+            // Estimate intact tensile stress-guide capacity of the subducting plate from the
+            // strongest solid neighbor (the trailing oceanic plate behind the trench hinge).
+            double plateTensileNPerM = lidExtensionalYieldForceNPerM(
+                ws.strengthMeta[size_t(i)], ws.strengthLayers[size_t(i)], ws.cachedLid[size_t(i)]);
+            for (uint8_t k = 0; k < grid.degree[size_t(i)]; ++k) {
+                const int nb = grid.neighbors[size_t(i)][k];
+                if (ws.cachedLid[size_t(nb)] > 0.0) {
+                    plateTensileNPerM = std::max(plateTensileNPerM, lidExtensionalYieldForceNPerM(
+                        ws.strengthMeta[size_t(nb)], ws.strengthLayers[size_t(nb)], ws.cachedLid[size_t(nb)]));
+                }
+            }
+            const double localPullCapNPerM = std::min(MaxNetSlabPullNPerM, std::max(0.5e12, plateTensileNPerM));
             std::array<double, 6> attached{};
             bool anyAttached = false;
             if (hasMass) {
@@ -378,7 +387,7 @@ void computeSlabPull(const SpherePlanet& planet, const LidFlow& flow, Workers* w
                 const double span = length(toward);
                 if (span > 0.0) {
                     const double rawPullN = attached[k] * forcePerMass;
-                    const double cappedPullN = std::clamp(rawPullN, -MaxNetSlabPullNPerM * edgeLen, MaxNetSlabPullNPerM * edgeLen);
+                    const double cappedPullN = std::clamp(rawPullN, -localPullCapNPerM * edgeLen, localPullCapNPerM * edgeLen);
                     pull = pull + toward * (cappedPullN / span);
                     if (cappedPullN > 0.0) totalPullMagN += cappedPullN;
                 }
@@ -663,13 +672,14 @@ void updateDamageAndRates(SpherePlanet& planet, double dtYears, Workers* workers
         ws.damageScratch.assign(size_t(n), 0.0f);
         ws.damageActive.assign(size_t(n), 0);
     }
-    // Nonlocal integral strain regularization over a physical ~120 km fault-zone length scale
-    // (Bazant & Jirasek 2002; Bercovici & Ricard 2014, credits/planet.md): lifts Reuss-shielded
-    // cells trapped inside 2-cell checkerboard bands on fine grids (L5/L6) without reducing
-    // peak strain on narrow 1-cell continental rifts or leaking damage into rigid plate interiors.
+    // Symmetric mesh-independent nonlocal strain regularization over a physical ~120 km
+    // fault-zone length scale (Bazant & Jirasek 2002; Bercovici & Ricard 2014, credits/planet.md):
+    // uses true Laplacian smoothing weight (L_f / h)² capped for explicit stability, without
+    // one-way std::max strain amplification into intact back-trench neighbors.
     constexpr double FaultNonlocalLengthM = 120'000.0;
-    const double gridNonlocal = std::clamp(FaultNonlocalLengthM / std::max(1.0, grid.meanSpacing), 0.0, 1.0);
-    const double nonlocalNbrWeight = 0.35 * gridNonlocal;
+    const double hSpacing = std::max(1.0, grid.meanSpacing);
+    const double nonlocalNbrWeight = std::clamp(
+        0.5 * (FaultNonlocalLengthM * FaultNonlocalLengthM) / (hSpacing * hSpacing), 0.0, 0.35);
     constexpr double ActiveStrainRateFloor = 1.0e-16 * JulianYear;
     forCells(n, workers, [&](int begin, int end) {
         for (int i = begin; i < end; ++i) {
@@ -690,13 +700,14 @@ void updateDamageAndRates(SpherePlanet& planet, double dtYears, Workers* workers
                 ++nbrSolid;
             }
             const double nbrMeanStrain = nbrSolid > 0 ? (nbrStrainSum / double(nbrSolid)) : r.strain;
-            const double effStrain = std::max(r.strain, flerp(r.strain, nbrMeanStrain, nonlocalNbrWeight));
+            const double effStrain = flerp(r.strain, nbrMeanStrain, nonlocalNbrWeight);
             const double extShare = extensionShareFor(r);
             const double old = hasDamage ? std::clamp(double(planet.tectonics.damage[size_t(i)]), 0.0, 1.0) : 0.0;
             const auto evo = lidDamageEvolution(ws.strengthMeta[size_t(i)], ws.strengthLayers[size_t(i)],
                                                 effStrain / JulianYear, extShare,
                                                 ws.surfaceKelvin[size_t(i)], ws.localMantleK[size_t(i)],
-                                                old, dtYears, double(planet.magmaShare[size_t(i)]));
+                                                old, dtYears, double(planet.magmaShare[size_t(i)]),
+                                                hSpacing);
             ws.plasticFrac[size_t(i)] = r.strain > 0.0 ? std::clamp(evo.plasticStrainPerSecond * JulianYear / r.strain, 0.0, 1.0) : 0.0;
             if (hasDamage) {
                 ws.damageScratch[size_t(i)] = float(evo.nextDamage);
@@ -706,14 +717,11 @@ void updateDamageAndRates(SpherePlanet& planet, double dtYears, Workers* workers
     });
     ws.anyContinentalRiftCandidate = false;
     {
-        // Transport-safe continental-crust gate (>= 10 km felsic anywhere on the planet):
-        // skips localizedOpening across pre-continental oceanic epochs while staying conservative
-        // against moveSphereCrust advecting damage or thickening margins across 14 km / 22 km.
         const int blocks = lidBlockCount(n);
         ws.deltaSqBlocks.assign(size_t(blocks), 0.0);
         forLidBlocks(n, n >= 2048 ? workers : nullptr, [&](int block, int first, int last) {
             for (int i = first; i < last; ++i) {
-                if (planet.felsic[size_t(i)] >= 10'000.0 * grid.area[size_t(i)]) {
+                if (planet.felsic[size_t(i)] >= 8'000.0 * grid.area[size_t(i)]) {
                     ws.deltaSqBlocks[size_t(block)] = 1.0;
                     break;
                 }
@@ -724,7 +732,11 @@ void updateDamageAndRates(SpherePlanet& planet, double dtYears, Workers* workers
         }
     }
     if (hasDamage) {
-        const double regWeight = dtYears > 0.0 ? std::clamp(dtYears / 12.0e6, 0.0, 0.12) * gridNonlocal : 0.0;
+        // Physical damage diffusivity D = L_f² / tau_diff yields mesh-invariant diffusion length
+        // sqrt(D * t) across L4/L5/L6 (CFL-capped at 0.15 per step).
+        constexpr double DamageDiffusivityM2Yr = (FaultNonlocalLengthM * FaultNonlocalLengthM) / (160.0 * Myr);
+        const double regWeight = dtYears > 0.0
+            ? std::clamp(DamageDiffusivityM2Yr * dtYears / (hSpacing * hSpacing), 0.0, 0.15) : 0.0;
         forCells(n, workers, [&](int begin, int end) {
             for (int i = begin; i < end; ++i) {
                 if (ws.cachedLid[size_t(i)] <= 0.0) continue;

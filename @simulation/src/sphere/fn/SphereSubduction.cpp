@@ -174,20 +174,16 @@ double forcedSlideM(const IcoEdge& edge, double compression, double donorLid, do
     const double bendTe = std::min(std::max(0.0, intactElasticThicknessM), 0.26 * donorLid);
     const double rawBendingForce = 0.5 * lithosphericFlexuralRigidity(bendTe) / (bendRadius * bendRadius);
     const double dmgClamped = std::clamp(damage, 0.0, 1.0);
-    const double damageFactor = 1.0 - 0.96 * dmgClamped;
+    const double damageFactor = 1.0 - (1.0 - MinFaultFriction) * dmgClamped;
     const double bendingForce = damageFactor * rawBendingForce;
-    const double faultWeakening = std::min(1.0 - 0.97 * dmgClamped,
-                                           inheritedFaultStrengthShare(faultPlasticM));
+    const double faultWeakening = std::min(damageFactor, inheritedFaultStrengthShare(faultPlasticM));
     const double intactResistance = contactStressPa * (0.25 * donorLid);
     const double faultForce = std::max(0.0, intactResistance - rawBendingForce) * faultWeakening;
     const double hinge = bendingForce + faultForce;
     const double slope = slabPathBurialM(1.0);
-    // In an isotropic viscoplastic membrane, scalar fault damage weakens both shear and
-    // normal traction on the fault cell, whereas rock-on-rock normal compression across a
-    // closed converging thrust transmits the flanking plate-interior pushing load even on
-    // a low-friction gouge interface (Gurnis et al. 2004; Gao & Wang 2014). Recover up to
-    // 5x of the isotropic damage attenuation on active compression (exact 1x at damage = 0).
-    const double normalPush = compression / std::max(0.20, 1.0 - 0.985 * std::clamp(damage, 0.0, 1.0));
+    // LidContact already samples intact flanking plate-interior compression without
+    // megathrust compliance reduction; use it directly without artificial 5x inflation.
+    const double normalPush = compression;
     // Exact down-dip gravitational force balance at the trench hinge (Conrad & Hager 1999;
     // Schellart 2004): a buoyant shallow attachment (attachedExcess < 0) resists sinking,
     // while a dense eclogitized slab (attachedExcess > 0) pulls itself through the bending
@@ -201,7 +197,7 @@ double forcedSlideM(const IcoEdge& edge, double compression, double donorLid, do
     return addedResistancePerM > 0.0 ? std::min(wantedM, spare / addedResistancePerM) : wantedM;
 }
 
-double retractingSlideM(const IcoEdge& edge, double compression, double damage, double deepExcessKg,
+double retractingSlideM(const IcoEdge& edge, double compression, double /*damage*/, double deepExcessKg,
                         const SlabPath& path, double dtYears) {
     if (path.pending.empty() || !(dtYears > 0.0)) return 0.0;
     // A buoyant shallow slab rises back up the dipping interface at finite Stokes
@@ -209,8 +205,7 @@ double retractingSlideM(const IcoEdge& edge, double compression, double damage, 
     // pull (Gurnis et al. 2004; Stern 2002; Lallemand et al. 2008, credits/planet.md).
     const double slope = slabPathBurialM(1.0);
     const double buoyLoad = Gravity * slope * std::max(0.0, -path.signedAttachedKg) / edge.length;
-    const double normalPush = std::max(0.0, compression)
-        / std::max(0.20, 1.0 - 0.985 * std::clamp(damage, 0.0, 1.0));
+    const double normalPush = std::max(0.0, compression);
     const double opposing = normalPush
         + Gravity * slope * std::max(0.0, deepExcessKg) / edge.length;
     if (buoyLoad <= opposing) return 0.0;
@@ -244,13 +239,16 @@ Vec3 slabPullForceAt(const SpherePlanet& planet, std::size_t cell, std::span<con
     }
     Vec3 pull{};
     // The stress guide transmits a net horizontal fraction of the weight
-    // along the descending contact (Schellart 2004, credits/planet.md).
-    constexpr double forcePerMass = 0.14 * Gravity;
+    // along the descending contact (Schellart 2004, credits/planet.md), capped
+    // consistently with SphereRheology.cpp.
+    constexpr double MaxNetSlabPullNPerM = 5.3e12;
+    constexpr double forcePerMass = SlabStressGuideEfficiency * Gravity;
     for (int k = 0; k < grid.degree[cell]; ++k) {
         if (attached[k] <= 0.0) continue;
+        const double edgeLen = grid.edges[size_t(grid.cellEdges[cell][k])].length;
         const Vec3 across = grid.centre[grid.neighbors[cell][k]];
         const Vec3 toward = normalized(across - up * dot(up, across));
-        pull = pull + toward * (attached[k] * forcePerMass);
+        pull = pull + toward * std::min(attached[k] * forcePerMass, MaxNetSlabPullNPerM * edgeLen);
     }
     return pull;
 }
@@ -469,7 +467,7 @@ void subductSphereCrustInto(SpherePlanet& planet, double dtYears, std::vector<Ar
         anyDisconnectedCell |= (sc.blockHasOpen[size_t(b)] != 0);
         maficHost += sc.blockMaficHost[size_t(b)];
     }
-    const double drained = -exact::expm1(-dtYears / (24.0 * Myr));
+    const double drained = -exact::expm1(-dtYears / DeepSlabResidenceYears);
     double sinkingFelsic = 0.0, recycledBasalt = 0.0, sinkingWater = 0.0;
     double remainingWater = 0.0, returnedWater = 0.0, retainedWater = 0.0, reattachedWater = 0.0, magmaticSedimentWater = 0.0;
     double remainingLid = 0.0, surfaceArea = 0.0;
@@ -490,7 +488,7 @@ void subductSphereCrustInto(SpherePlanet& planet, double dtYears, std::vector<Ar
     // strictly from actively pulling slabs (> 1e10 kg/m, ~0.05% of active slab pull;
     // Turcotte & Schubert 2014 §6.22), preventing expired exponential tails from
     // acting as eternal fossil trenches (Stern 2002).
-    constexpr double ActivePullKgPerM = 1.0e10;
+    constexpr double ActivePullKgPerM = ActiveSlabPullKgPerM;
     constexpr double PrunePullKgPerM = 1.0e9;
     constexpr double PullingShadowStrengthM = 1.0e9;
     constexpr double DeepShadowFarM = 80'000.0;
@@ -640,17 +638,23 @@ void subductSphereCrustInto(SpherePlanet& planet, double dtYears, std::vector<Ar
             }
         }
     }
-    // Extend back-trench flexural outer-rise shadow across a physical ~220 km
-    // bending wavelength (Watts 2001; Turcotte & Schubert 2014): 1 hop on L0-L5
-    // (>=223 km spacing), 2 hops on L6 (~112 km spacing) to prevent parallel
-    // ocean-ocean trench rows behind an active pulling or deeper nucleating slab.
-    const int shadowHops = std::max(1, int(std::lround(220'000.0 / std::max(1.0, grid.meanSpacing))));
-    auto& shadowFrontier = sc.shadowFrontier;
-    auto& nextFrontier = sc.nextFrontier;
-    auto& waveAdded = sc.waveAdded;
-    shadowFrontier.clear();
+    // Extend back-trench flexural outer-rise shadow across a physical ~280 km
+    // bending half-wavelength (pi * alpha for mature oceanic Te ~ 35 km; Watts 2001;
+    // Turcotte & Schubert 2014) using actual geodesic chord distance from each trench
+    // donor cell rather than integer hop counts, keeping shadow width mesh-invariant.
+    constexpr double OuterRiseShadowM = 280'000.0;
+    const double effectiveShadowM = std::max(OuterRiseShadowM, 1.05 * grid.meanSpacing);
+    const double maxShadowChord = effectiveShadowM / PlanetRadius;
+    const int maxShadowHops = std::clamp(int(std::ceil(effectiveShadowM / std::max(1.0, grid.meanSpacing))), 1, 8);
+    struct ShadowWaveNode {
+        int32_t cell{};
+        int32_t src{};
+        double strength{};
+    };
+    std::vector<ShadowWaveNode> waveFrontier, nextWaveFrontier;
     if (!activeDonorList.empty()) {
         std::sort(activeDonorList.begin(), activeDonorList.end());
+        waveFrontier.reserve(activeDonorList.size() * 2);
         for (int32_t i : activeDonorList) {
             const double dLen = length(donorDir[size_t(i)]);
             if (dLen <= 0.0) continue;
@@ -660,52 +664,43 @@ void subductSphereCrustInto(SpherePlanet& planet, double dtYears, std::vector<Ar
                 const int nb = grid.neighbors[size_t(i)][k];
                 const Vec3 step = grid.centre[size_t(nb)] - grid.centre[size_t(i)];
                 const double sLen = length(step);
-                if (sLen <= 0.0) continue;
+                if (sLen <= 0.0 || sLen > maxShadowChord) continue;
                 const double align = dot(step, dir) / sLen;
                 if (align < -0.35) {
-                    if (!shadowed[size_t(nb)]) {
+                    if (!shadowed[size_t(nb)] || srcStrength > shadowStrength[size_t(nb)]) {
                         shadowed[size_t(nb)] = 1;
-                        shadowFrontier.push_back(nb);
+                        shadowStrength[size_t(nb)] = std::max(shadowStrength[size_t(nb)], srcStrength);
+                        waveFrontier.push_back({nb, i, srcStrength});
                     }
-                    shadowStrength[size_t(nb)] = std::max(shadowStrength[size_t(nb)], srcStrength);
                     shadowDir[size_t(nb)] = shadowDir[size_t(nb)] + dir;
                 }
             }
         }
     }
-    if (shadowHops > 1 && !shadowFrontier.empty() && waveAdded.size() != size_t(n))
-        waveAdded.assign(size_t(n), 0);
-    for (int hop = 1; hop < shadowHops && !shadowFrontier.empty(); ++hop) {
-        nextFrontier.clear();
-        sc.frontierStrength.resize(shadowFrontier.size());
-        for (size_t fi = 0; fi < shadowFrontier.size(); ++fi)
-            sc.frontierStrength[fi] = shadowStrength[size_t(shadowFrontier[fi])];
-        for (size_t fi = 0; fi < shadowFrontier.size(); ++fi) {
-            const int32_t i = shadowFrontier[fi];
-            const double dLen = length(shadowDir[size_t(i)]);
+    for (int hop = 1; hop < maxShadowHops && !waveFrontier.empty(); ++hop) {
+        nextWaveFrontier.clear();
+        for (const auto& node : waveFrontier) {
+            const int32_t src = node.src;
+            const double dLen = length(donorDir[size_t(src)]);
             if (dLen <= 0.0) continue;
-            const Vec3 dir = shadowDir[size_t(i)] * (1.0 / dLen);
-            const double srcStrength = sc.frontierStrength[fi];
-            for (uint8_t k = 0; k < grid.degree[size_t(i)]; ++k) {
-                const int nb = grid.neighbors[size_t(i)][k];
-                const Vec3 step = grid.centre[size_t(nb)] - grid.centre[size_t(i)];
-                const double sLen = length(step);
-                if (sLen <= 0.0 || dot(step, dir) / sLen >= -0.35) continue;
-                if (shadowed[size_t(nb)] && !waveAdded[size_t(nb)]) {
-                    shadowStrength[size_t(nb)] = std::max(shadowStrength[size_t(nb)], srcStrength);
-                    continue;
-                }
-                if (!shadowed[size_t(nb)]) {
+            const Vec3 dir = donorDir[size_t(src)] * (1.0 / dLen);
+            const Vec3 srcPos = grid.centre[size_t(src)];
+            const int32_t cur = node.cell;
+            for (uint8_t k = 0; k < grid.degree[size_t(cur)]; ++k) {
+                const int nb = grid.neighbors[size_t(cur)][k];
+                const Vec3 fromSrc = grid.centre[size_t(nb)] - srcPos;
+                const double distChord = length(fromSrc);
+                if (distChord <= 0.0 || distChord > maxShadowChord) continue;
+                if (dot(fromSrc, dir) / distChord >= -0.35) continue;
+                if (!shadowed[size_t(nb)] || node.strength > shadowStrength[size_t(nb)]) {
                     shadowed[size_t(nb)] = 1;
-                    waveAdded[size_t(nb)] = 1;
-                    nextFrontier.push_back(nb);
+                    shadowStrength[size_t(nb)] = std::max(shadowStrength[size_t(nb)], node.strength);
+                    nextWaveFrontier.push_back({nb, src, node.strength});
                 }
-                shadowStrength[size_t(nb)] = std::max(shadowStrength[size_t(nb)], srcStrength);
                 shadowDir[size_t(nb)] = shadowDir[size_t(nb)] + dir;
             }
         }
-        for (int32_t nb : nextFrontier) waveAdded[size_t(nb)] = 0;
-        shadowFrontier.swap(nextFrontier);
+        waveFrontier.swap(nextWaveFrontier);
     }
 
     if (anyDisconnectedCell) {
@@ -755,9 +750,9 @@ void subductSphereCrustInto(SpherePlanet& planet, double dtYears, std::vector<Ar
     const bool hasEdgeFlux = !edgeFlux.empty();
     const bool hasEdgeClosing = !precomputedEdgeClosing.empty();
     const bool hasFaultSlip = planet.tectonics.faultPlasticSlipM.size() == size_t(n);
-    // Minimum physical opening slip (0.5 mm/yr * dt, capped at 500 m) prevents sub-millimeter
-    // numerical noise from spawning permanent shallow underthrust slots.
-    const double minOpenSlideM = std::min(500.0, 5.0e-4 * dtYears);
+    // Minimum physical opening convergence speed (0.5 mm/yr, strictly independent of dtYears/substeps)
+    // prevents sub-millimeter numerical noise from spawning permanent shallow underthrust slots.
+    constexpr double MinOpenClosingSpeedMYr = 5.0e-4;
 
     const auto phase1 = [&](int bBegin, int bEnd) {
         for (int b = bBegin; b < bEnd; ++b) {
@@ -893,7 +888,7 @@ void subductSphereCrustInto(SpherePlanet& planet, double dtYears, std::vector<Ar
                                 slide = forcedSlideM(edge, compression[size_t(edgeIndex)], column.lidM, cellElasticM,
                                                      damage, faultSlip, entryExcessKgM2, attached,
                                                      closing * dtYears * solid);
-                                if (!staged[k] && slide < minOpenSlideM) slide = 0.0;
+                                if (!staged[k] && (closing * solid < MinOpenClosingSpeedMYr || slide <= 0.0)) slide = 0.0;
                                 candidateSlide[k] = slide;
                                 candidateStaged[k] = staged[k] || (canOpenNewSlot && slide > 0.0);
                             }
@@ -1557,13 +1552,17 @@ void recordStepMegathrustQuake(SpherePlanet& planet, std::span<const double> edg
                 const auto& edge = grid.edges[size_t(e)];
                 const int32_t cell = edge.left;
                 const double lidM = lithosphereDepthAt(planet, size_t(cell));
-                const double lockWidth = std::clamp(lidM, 15'000.0, 180'000.0);
+                // Physical megathrust rupture dimensions (Hanks & Kanamori 1979; Heuret et al. 2011):
+                // evaluate characteristic rupture length (200 km) and down-dip seismogenic width
+                // independent of mesh edge.length so Mw does not drift across L4/L5/L6.
+                constexpr double RefRuptureLengthM = 200'000.0;
+                const double lockWidth = std::clamp(0.5 * lidM, 15'000.0, 120'000.0);
                 const double slipM = std::min(35.0, 0.002 * totalDepth);
-                const double moment = RigidityPa * edge.length * lockWidth * slipM;
+                const double moment = RigidityPa * RefRuptureLengthM * lockWidth * slipM;
                 if (moment > best.moment) {
                     best.moment = moment;
                     best.cell = cell;
-                    best.massKg = edge.length * lockWidth * slipM * BasaltDensity;
+                    best.massKg = RefRuptureLengthM * lockWidth * slipM * BasaltDensity;
                 }
             }
             blockBest[size_t(b)] = best;
