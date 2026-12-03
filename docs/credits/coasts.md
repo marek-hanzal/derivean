@@ -215,10 +215,28 @@ Gaspar, P., Ponte, R. M. (1997). Relation between sea level and barometric press
 - **Model:** Eq. 1 gives the equilibrium displacement `−(p − p̄)/(ρg)`. The local live-water model substitutes the bulk atmospheric reference for the instantaneous ocean-area mean and projects the anomaly to the standing water interface with the weather scale height. It bounds the displacement and omits time-dependent storm surge and ocean-basin redistribution.
 - **Used in:** `@simulation/src/water/fn/Waves.cpp`, `@engine/src/game/fn/GameWater.cpp`, `@engine/src/water/fn/CoastalWaves.cpp`.
 
-### Ekman 1905: wind-driven surface drift
+### Ekman 1905; Gill 1982: wind-driven surface drift and Ekman upwelling
 Ekman, V. W. (1905). On the influence of the Earth's rotation on ocean-currents. *Arkiv för Matematik, Astronomi och Fysik* 2(11), 1–52.
-- **Model:** idealized wind-driven surface current with opposite deflection in the two hemispheres. The model fades out the deflection close to the equator and respects impermeable coastal faces.
-- **Used in:** `@simulation/src/water/fn/WaterFlow.cpp`.
+
+Gill, A. E. (1982). *Atmosphere–Ocean Dynamics*. Academic Press, International Geophysics Series Vol. 30, §9.3, ISBN 978-0-12-283522-3.
+- **Model:** idealized wind-driven surface current with opposite deflection in the two hemispheres (`WaterFlow.cpp`), and upper-ocean vertical eddy viscosity $A_z = 0.01\text{ m}^2/\text{s}$ setting Ekman depth $D_E = \sqrt{2 A_z / |f|}$ and equatorial mixed-layer viscous friction $r_E = 2 A_z / H_m^2$ for regularized Ekman transport and upwelling (`SphereOcean.cpp`).
+- **Used in:** `@simulation/src/water/fn/WaterFlow.cpp`, `@simulation/src/sphere/fn/SphereOcean.cpp`.
+
+### Large and Pond 1981; Powell, Vickery and Reinhold 2003: sea-surface wind stress and hurricane drag saturation
+Large, W. G., Pond, S. (1981). Open ocean momentum flux measurements in moderate to strong winds. *Journal of Physical Oceanography* 11(3), 324–336. [doi:10.1175/1520-0485(1981)011<0324:OOMFMI>2.0.CO;2](https://doi.org/10.1175/1520-0485(1981)011<0324:OOMFMI>2.0.CO;2)
+
+Powell, M. D., Vickery, P. J., Reinhold, T. A. (2003). Reduced drag coefficient for high wind speeds in tropical cyclones. *Nature* 422, 279–283. [doi:10.1038/nature01481](https://doi.org/10.1038/nature01481)
+- **Model:** piecewise neutral ocean drag coefficient $C_D(U_{10}) = 1.2\times 10^{-3}$ ($U_{10} \le 11\text{ m/s}$), $(0.49 + 0.065\,U_{10})\times 10^{-3}$ ($11 < U_{10} \le 25\text{ m/s}$; Large & Pond Eq. 14), capped at the Category-1 hurricane drag-saturation speed $U_{\text{sat}} = 33\text{ m/s}$ (Powell et al. 2003).
+- **Used in:** `@simulation/src/sphere/fn/SphereOcean.cpp`.
+
+### Stommel 1948, 1961; Vallis 2017: westward intensification and thermohaline overturning
+Stommel, H. (1948). The westward intensification of wind-driven ocean currents. *Transactions, American Geophysical Union* 29(2), 202–206. [doi:10.1029/TR029i002p00202](https://doi.org/10.1029/TR029i002p00202)
+
+Stommel, H. (1961). Thermohaline convection with two stable regimes of flow. *Tellus* 13(2), 224–230. [doi:10.3402/tellusa.v13i2.9491](https://doi.org/10.3402/tellusa.v13i2.9491)
+
+Vallis, G. K. (2017). *Atmospheric and Oceanic Fluid Dynamics* (2nd ed.). Cambridge University Press, §19.1, ISBN 978-1-107-06550-5.
+- **Model:** barotropic vorticity balance $-r\nabla^2\psi - \beta\partial\psi/\partial x = -(\nabla\times\boldsymbol{\tau})_r / (\rho_0 H)$ with physical mesh-independent western boundary layer width $L_S = 100\text{ km}$ ($r = L_S \beta_{\text{mid}}$), coupled with thermal-haline buoyancy overturning.
+- **Used in:** `@simulation/src/sphere/fn/SphereOcean.cpp`.
 
 ### Manning 1890; Chow 1959: open-channel river flow
 Manning, R. (1890). On the flow of water in open channels and pipes. *Transactions of the Institution of Civil Engineers of Ireland* 20, 161–207.
@@ -290,9 +308,13 @@ Pirmez, C., Imran, J. (2003). Reconstruction of turbidity currents in Amazon Cha
 - **Model:** river-fed hyperpycnal turbidity currents plunge when suspended sediment concentration (~35–42 kg/m³ critical threshold at modern salinity, capped at Bagnold's ~9% volume auto-suspension limit `~250 kg/m³`, Mulder & Alexander 2001) overcomes the freshwater-to-seawater density deficit (~26–27 kg/m³). Following Mulder & Syvitski (1995, Table 1 & §5), permanently dirty rivers whose annual-mean concentration exceeds the critical threshold plunge 100% hyperpycnally; for rivers that cross the threshold only during rare 10× flood peaks, DeRivean applies a continuous cubic flood-exceedance duty curve joining `0` at `meanConc = critConc / 10` to `1` at `meanConc = critConc` (avoiding a step discontinuity while keeping the bulk of load hypopycnal on coastal deltas/shelves). Hyperpycnal currents run before hypopycnal delta placement with duty-scaled canyon incision (`dt * hyperShare`) at Parker equilibrium speed `U = sqrt(g' H S / C_D)` over distance-integrated runouts (<= 1,500 km), distinguishing soft marine mud from hard bedrock erodibility and settling continuously onto turbidite fans.
 - **Used in:** `@simulation/src/sphere/fn/SphereRivers.cpp` (`erodeSphereSurface`).
 
-### Young 1999; Holthuijsen 2007: global ocean swell wave climate
+### Young 1999; Pierson and Moskowitz 1964; Shannon 1949; Holthuijsen 2007: global ocean swell fetch and Nyquist ray sampling
 Young, I. R. (1999). Seasonal variability of the global ocean wind and wave climate. *International Journal of Climatology* 19(9), 931–950. [doi:10.1002/(SICI)1097-0088(199907)19:9<931::AID-JOC412>3.0.CO;2-O](https://doi.org/10.1002/(SICI)1097-0088(199907)19:9<931::AID-JOC412>3.0.CO;2-O)
-- **Model:** distant storm tracks radiate background ocean swell (see also Holthuijsen 2007 above) onto leeward open-ocean coastlines whenever open-basin fetch extends beyond the immediate coastal cell.
-- **Used in:** `@simulation/src/sphere/fn/SphereCoast.cpp` (`traceSwellFetch`, `erodeSphereCoasts`).
+
+Pierson, W. J., Jr., Moskowitz, L. (1964). A proposed spectral form for fully developed wind seas based on the similarity theory of S. A. Kitaigorodskii. *Journal of Geophysical Research* 69(24), 5181–5190. [doi:10.1029/JZ069i024p05181](https://doi.org/10.1029/JZ069i024p05181)
+
+Shannon, C. E. (1949). Communication in the presence of noise. *Proceedings of the IRE* 37(1), 10–21. [doi:10.1109/JRPROC.1949.232969](https://doi.org/10.1109/JRPROC.1949.232969)
+- **Model:** distant storm tracks radiate background ocean swell (see also Holthuijsen 2007 and Hasselmann et al. 1973 above) onto leeward open-ocean coastlines whenever open-basin fetch exceeds the Pierson–Moskowitz / JONSWAP fully developed wind-sea fetch $F_{\text{PM}} = U^2\,\text{FullSea}^2/\text{FetchGrowth}$ beyond the immediate coastal cell. Great-circle fetch rays sample the Voronoi mesh at the Nyquist step $\Delta s = 0.5\,h$.
+- **Used in:** `@simulation/src/sphere/fn/SphereCoast.cpp` (`cachedFetchSegments`, `traceSwellFetch`, `erodeSphereCoasts`).
 
 The critical Shields stress the mouth uses is credited under [landscape](landscape.md).

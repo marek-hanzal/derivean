@@ -1,4 +1,8 @@
-// Local atmosphere, terrain and ocean exchange share the same climate pass (522 lines).
+// Local atmosphere, terrain and ocean exchange share the same climate pass (572 lines):
+// Held & Hou (1980) Hadley cell, North (1975) P_2 temperature balance, Bolton (1980) / Emanuel (1994) /
+// Ding & Pierrehumbert (2016) moist adiabat, Held & Soden (2006) / Trenberth (1998, 1999) / van der Ent
+// et al. (2010) moisture budget, Roe (2005) / Smith & Barstad (2004) orographic condensation, and
+// Rossby-radius finite-volume synoptic diffusion (Eady 1949; Holton & Hakim 2012).
 #include "sphere/constant/Weather.hpp"
 #include "sphere/fn/SphereSurface.hpp"
 #include "core/fn/Approx.hpp"
@@ -31,25 +35,46 @@
 namespace derivean::sim {
 namespace {
 
-// Held & Hou (1980) Hadley cell meridional boundary latitude scales as φ_H ∝ Ω^(-1/2),
-// narrowing tropical trade belts during Earth's fast-spinning 5–12 h early days.
+constexpr double TroposphereDepthM = 10'000.0;        // m, troposphere scale depth H (Held & Hou 1980 §3; Holton & Hakim 2012)
+constexpr double BruntVaisalaFreqS = 0.01;          // 1/s, standard tropospheric buoyancy frequency N (Holton & Hakim 2012 §2.7.2)
+constexpr double MoistureResidenceSec = 9.0 * 86400.0; // s, atmospheric water-vapor residence time τ_q ≈ 9 days (Trenberth 1998 §3)
+constexpr double MoistureTransportSpeedMs = 3.2;    // m/s, net synoptic moisture advection speed (Trenberth 1998 Fig. 6 -> L_q ≈ 2488 km)
+constexpr double MoistureLengthM = MoistureTransportSpeedMs * MoistureResidenceSec;
+constexpr int UpwindSteps = 10;
+constexpr double UpwindStepRad = (MoistureLengthM / double(UpwindSteps)) / PlanetRadius;
+
+// Held & Hou (1980), JAS 37(3), Eq. 18 & §3: Hadley cell poleward extent
+// φ_H = sqrt(5 g H Δ_H / (3 Ω² R_p²)), bounded strictly by physical [0, π/2].
 double hadleyLatitudeRad(double omega) {
-    constexpr double ModernOmega = 7.292115e-5;
-    constexpr double ModernHadleyRad = std::numbers::pi / 6.0; // 30°
-    const double ratio = ModernOmega / std::max(1.0e-6, omega);
-    return std::clamp(ModernHadleyRad * std::sqrt(ratio), 0.21, 1.25); // ~12° .. 72°
+    constexpr double EquatorPoleDeltaH = 1.0 / 3.0;
+    const double w = std::max(1.0e-9, omega);
+    const double arg = (5.0 * Gravity * TroposphereDepthM * EquatorPoleDeltaH) /
+                       (3.0 * w * w * PlanetRadius * PlanetRadius);
+    return std::min(0.5 * std::numbers::pi, std::sqrt(arg));
 }
 
+// Three-cell surface wind direction (Peixoto & Oort 1992 Ch. 7; Holton & Hakim 2012 §5.3):
+// Hadley trade easterlies (0..φ_H), mid-latitude westerlies (φ_H..3φ_H), polar easterlies,
+// with ~15° Ekman boundary-layer cross-isobaric meridional convergence/divergence.
 Vec3 beltWindDirection(Vec3 u, double hadleyRad) {
+    constexpr double EkmanCrossIsobar = 0.25881904510252074; // sin(15°), Holton & Hakim (2012) §5.3
     const double lat = approx::asin(std::clamp(u.z, -1.0, 1.0));
     const double cosLat = std::sqrt(std::max(0.0, 1.0 - u.z * u.z));
     const SurfaceFrame f = geographicFrame(u);
-    // Align trade-easterlies (|lat| < φ_H) and mid-latitude westerlies (φ_H .. 3 φ_H),
-    // transitioning smoothly to polar easterlies on rapidly rotating worlds (small φ_H).
-    const double phase = std::min(1.85 * std::numbers::pi, std::abs(lat) * (0.5 * std::numbers::pi / hadleyRad));
+    const double phase = std::min(2.0 * std::numbers::pi, std::abs(lat) * (0.5 * std::numbers::pi / hadleyRad));
     const double zonal = -approx::cos(phase);
-    const double merid = -0.32 * approx::sin(phase * 1.5) * (lat >= 0.0 ? 1.0 : -1.0) * cosLat;
+    const double merid = -EkmanCrossIsobar * approx::sin(2.0 * phase) * (lat >= 0.0 ? 1.0 : -1.0) * cosLat;
     return normalized(f.first * zonal + f.second * merid);
+}
+
+// Meridional vertical-convergence modulation (1 + 0.5 cos(2θ)) derived directly from the
+// divergence of the three-cell meridional circulation (Held & Hou 1980; Peixoto & Oort 1992 Fig. 7.21):
+// ITCZ ascent (+1.5 at θ=0), subtropical subsidence (0.5 at θ=π/2), mid-latitude storm-track ascent
+// (+1.5 at θ=π), and polar subsidence (0.5 at θ=3π/2).
+double zonalConvergenceFactor(double absSinLat, double hadleyRad) {
+    const double absLat = approx::asin(std::clamp(absSinLat, 0.0, 1.0));
+    const double phase = std::min(2.0 * std::numbers::pi, absLat * (0.5 * std::numbers::pi / hadleyRad));
+    return 1.0 + 0.5 * approx::cos(2.0 * phase);
 }
 
 struct UpwindSample {
@@ -60,23 +85,24 @@ struct UpwindSample {
 struct StaticClimateTable {
     double hadleyRad = 0.0;
     std::vector<Vec3> tradeWind;
-    std::vector<UpwindSample> upwindSamples; // 10 samples per cell along tradeWind (24 B/sample)
-    std::vector<double> itcz;
-    std::vector<double> stormTrack;
-    std::vector<double> subtropSubside;
+    std::vector<UpwindSample> upwindSamples; // UpwindSteps samples per cell along tradeWind
+    std::vector<double> convergence;
 };
 
 std::shared_ptr<const StaticClimateTable> climateTableFor(const IcoGrid& grid, double hadleyRad, Workers* workers) {
-    constexpr int ModernBucket = 63;
+    static const double ModernHadleyRad = hadleyLatitudeRad(7.292115e-5);
+    constexpr int ModernBucket = 80;
     constexpr double BucketStep = 0.02;
-    const bool nearModern = std::abs(hadleyRad - std::numbers::pi / 6.0) < 0.03;
+    const double safeHadley = std::clamp(hadleyRad, BucketStep, 0.5 * std::numbers::pi);
+    const bool nearModern = std::abs(safeHadley - ModernHadleyRad) < 0.015;
     const int bucket = nearModern
         ? ModernBucket
-        : std::clamp(int(std::lround((hadleyRad - 0.21) / BucketStep)), 0, 52);
-    const double tableHadley = nearModern ? (std::numbers::pi / 6.0) : (0.21 + BucketStep * double(bucket));
+        : std::clamp(int(std::lround(safeHadley / BucketStep)), 1, 79);
+    const double tableHadley = nearModern
+        ? ModernHadleyRad
+        : std::min(0.5 * std::numbers::pi, BucketStep * double(bucket));
 
-    // Bounded per-level cache: 1 pinned modern slot + 3-slot LRU for historical spin buckets
-    // (~47 MB worst-case at L6 instead of >1 GB for an unbounded 64-bucket table).
+    // Bounded per-level cache: 1 pinned modern slot + 3-slot LRU for historical spin buckets.
     constexpr size_t MaxDynamicSlots = 3;
     struct LevelCache {
         std::shared_ptr<const StaticClimateTable> modern;
@@ -110,42 +136,29 @@ std::shared_ptr<const StaticClimateTable> climateTableFor(const IcoGrid& grid, d
     tbl->hadleyRad = tableHadley;
     const size_t n = size_t(grid.cells);
     tbl->tradeWind.resize(n);
-    tbl->upwindSamples.resize(n * 10);
-    tbl->itcz.resize(n);
-    tbl->stormTrack.resize(n);
-    tbl->subtropSubside.resize(n);
-    const double sinH = approx::sin(tableHadley);
-    const double sinStorm = approx::sin(std::min(1.36, tableHadley + 0.38));
-    const double invItcz = 1.0 / std::max(0.10, 0.46 * sinH);
-    const double invSubtrop = 1.0 / std::max(0.08, 0.34 * sinH);
+    tbl->upwindSamples.resize(n * size_t(UpwindSteps));
+    tbl->convergence.resize(n);
     const auto buildWinds = [&](int begin, int end) {
         for (int c = begin; c < end; ++c) {
             const size_t i = size_t(c);
             const Vec3 u = grid.centre[i];
             tbl->tradeWind[i] = beltWindDirection(u, tableHadley);
-            const double absSin = std::abs(u.z);
-            const double a = absSin * invItcz;
-            const double b = (absSin - sinStorm) * (1.0 / 0.21);
-            const double cc = (absSin - sinH) * invSubtrop;
-            tbl->itcz[i] = 1.45 * approx::exp(-(a * a));
-            tbl->stormTrack[i] = 0.72 * approx::exp(-(b * b));
-            tbl->subtropSubside[i] = approx::exp(-(cc * cc));
+            tbl->convergence[i] = zonalConvergenceFactor(std::abs(u.z), tableHadley);
         }
     };
     if (workers && grid.cells >= 1024) workers->parallelFor(grid.cells, buildWinds, 256);
     else buildWinds(0, grid.cells);
 
-    constexpr double StepRad = 240000.0 / PlanetRadius;
     const auto traceUpwind = [&](int begin, int end) {
         for (int c = begin; c < end; ++c) {
             Vec3 pos = grid.centre[size_t(c)];
             int32_t hint = int32_t(c);
-            for (int step = 0; step < 10; ++step) {
+            for (int step = 0; step < UpwindSteps; ++step) {
                 const Vec3 wDir = tbl->tradeWind[size_t(hint)];
-                pos = normalized(pos - wDir * StepRad);
+                pos = normalized(pos - wDir * UpwindStepRad);
                 const TriangleSample tri = locateTriangleUnit(grid, pos, hint);
                 hint = tri.v[0];
-                tbl->upwindSamples[size_t(c) * 10 + size_t(step)] = {
+                tbl->upwindSamples[size_t(c) * size_t(UpwindSteps) + size_t(step)] = {
                     tri.v, {float(tri.w[0]), float(tri.w[1]), float(tri.w[2])}
                 };
             }
@@ -214,43 +227,55 @@ void evaluateClimate(SpherePlanet& planet, const SpectralAir* air,
     const bool hasWater = planet.surfaceWater > 0.0;
     const bool hasFreshwater = planet.freshwaterVolume > 0.0 && !planet.freshwaterLevel.empty();
     const double datum = weatherDatum(planet);
-    // Atmospheric mixture thermodynamics (McBride et al. 2002; Ding & Pierrehumbert 2016, credits/atmosphere.md).
+    // Atmospheric mixture thermodynamics (McBride et al. 2002; Bolton 1980; Emanuel 1994 §4.7;
+    // Ding & Pierrehumbert 2016 Eq. 12, credits/atmosphere.md). Use global mean near-surface
+    // relative humidity (0.77, Peixoto & Oort 1992 Table 12.1) and the physical moist adiabatic
+    // lapse rate Γ_m(T, p) on wet worlds (dry adiabat Γ_d = g / c_p on dry worlds).
+    constexpr double MeanSurfaceRH = 0.77; // Peixoto & Oort (1992) Table 12.1
+    constexpr double WaterVaporGasR = 461.52; // J/(kg·K)
+    constexpr double GlobalMeanPrecipMYr = 1.0; // m/yr (Trenberth 1998; Peixoto & Oort 1992 Table 7.2)
+    constexpr double PrecipTempSensitivity = 0.032; // 1/K (+3.2%/K radiative-convective limit, Held & Soden 2006)
+    constexpr double TerrestrialRecyclingShare = 0.40; // van der Ent et al. (2010), WRR 46, W09525
     const AirColumnGas airGas = airColumnGas({planet.state.co2Bar * 1.0e5, planet.state.oxygenBar * 1.0e5});
     const double surfPa = std::max(1.0, planet.state.surfacePressurePa);
     const double surfK = std::max(150.0, planet.surfaceKelvin);
-    const double vaporKgM2 = hasWater ? 0.65 * airSaturationVaporKgM2(airGas, surfPa, surfK) : 0.0;
+    const double vaporKgM2 = hasWater ? MeanSurfaceRH * airSaturationVaporKgM2(airGas, surfPa, surfK) : 0.0;
     const auto airThermo = airPointThermodynamics(airGas, surfPa, surfK, std::isfinite(vaporKgM2) ? vaporKgM2 : 0.0);
-    const double envLapse = hasWater
-        ? std::fma(0.70, airThermo.pseudoadiabatKelvinPerM - airThermo.dryLapseKelvinPerM, airThermo.dryLapseKelvinPerM)
-        : airThermo.dryLapseKelvinPerM;
+    const double envLapse = hasWater ? airThermo.pseudoadiabatKelvinPerM : airThermo.dryLapseKelvinPerM;
     const double tropopauseK = planetTropopauseKelvin(planet);
 
     const size_t nCells = size_t(grid.cells);
     const double omega = planet.mantle.omega > 0.0 ? planet.mantle.omega : 7.292115e-5;
-    const double hadleyRad = hadleyLatitudeRad(omega);
+    const double hadleyRad = std::max(0.02, hadleyLatitudeRad(omega));
     const std::shared_ptr<const StaticClimateTable> climateTablePtr =
         (grid.level >= 0 && grid.level <= 7) ? climateTableFor(grid, hadleyRad, workers) : nullptr;
     const StaticClimateTable* staticTable = climateTablePtr.get();
     const double effHadleyRad = staticTable ? staticTable->hadleyRad : hadleyRad;
-    const double sinHadley = approx::sin(effHadleyRad);
-    const double sinStorm = approx::sin(std::min(1.36, effHadleyRad + 0.38));
     const bool useStaticUpwind = (air == nullptr) && (staticTable != nullptr);
     if (!useStaticUpwind) {
         if (SphereProfile* prof = activeSphereProfile())
             prof->dynamicUpwindSteps.fetch_add(1, std::memory_order_relaxed);
     }
-    // Clausius-Clapeyron / radiative-convective hydrological intensity scaling (~+3.2%/K;
-    // Held & Soden 2006; Allen & Ingram 2002), restoring positive runoff-temperature feedback.
-    const double thermoPrecipScale = approx::exp(std::clamp(0.032 * (planet.surfaceKelvin - 288.0), -2.5, 2.2));
+    // Clausius-Clapeyron radiative-convective hydrological intensity scaling (Held & Soden 2006;
+    // Allen & Ingram 2002) and physical water-vapor scale height H_v = R_v T² / (L_v Γ)
+    // (Roe 2005 Eq. 4; Smith & Barstad 2004 Eq. 4; Pierrehumbert 2010 §2.3.5).
+    const double thermoPrecipScale = GlobalMeanPrecipMYr *
+        approx::exp(std::clamp(PrecipTempSensitivity * (planet.surfaceKelvin - 288.0), -2.5, 2.2));
     const double tMarineFreeze = seawaterFreezeKelvin(planet.salinity);
-    const double meridSpan = std::fma(std::clamp((planet.surfaceKelvin - 288.0) / 80.0, 0.0, 1.0), -12.0, 32.0);
-    // Scale orographic barrier/condensation heights with local atmospheric scale height H / H_Earth.
     const double atmScaleHeightM = std::clamp(airThermo.gasConstantJkgK * surfK / Gravity, 2'500.0, 80'000.0);
-    const double orographicScale = std::clamp(atmScaleHeightM / WeatherScaleHeight, 0.40, 3.0);
+    const double latentJkg = std::max(1.0, airThermo.phaseLatentJkg);
+    const double vaporScaleHeightM = std::clamp(
+        (WaterVaporGasR * surfK * surfK) / (latentJkg * std::max(1.0e-5, envLapse)),
+        500.0, atmScaleHeightM);
+    const double meanSatPa = std::max(1.0e-3, saturatedWaterPressurePa(std::clamp(surfK, 150.0, WaterCriticalKelvin - 1.0)));
+    const double ccSlopePerK = std::clamp(latentJkg / (WaterVaporGasR * surfK * surfK), 0.0, 0.15);
 
+    // Exponential moisture-survival kernel exp(-s / L_q) along the upwind trajectory of total
+    // length L_q = U_q * τ_q (Trenberth 1998, 1999).
     static const auto stepWeights = [] {
-        std::array<double, 10> w{};
-        for (int s = 0; s < 10; ++s) w[size_t(s)] = approx::exp(-double(s + 1) * 0.22);
+        std::array<double, UpwindSteps> w{};
+        for (int s = 0; s < UpwindSteps; ++s)
+            w[size_t(s)] = approx::exp(-(double(s) + 0.5) / double(UpwindSteps));
         return w;
     }();
     static const double wTotalConst = [] {
@@ -259,8 +284,9 @@ void evaluateClimate(SpherePlanet& planet, const SpectralAir* air,
         return s;
     }();
     static const auto continentalityTable = [] {
-        std::array<double, 11> t{};
-        for (int s = 0; s <= 10; ++s) t[size_t(s)] = approx::exp(-double(s) * 240.0 / 1850.0);
+        std::array<double, UpwindSteps + 1> t{};
+        for (int s = 0; s <= UpwindSteps; ++s)
+            t[size_t(s)] = approx::exp(-double(s) / double(UpwindSteps));
         return t;
     }();
 
@@ -333,14 +359,13 @@ void evaluateClimate(SpherePlanet& planet, const SpectralAir* air,
                 Vec3 pos = u;
                 int32_t hint = int32_t(c);
                 bool hitOcean = false;
-                constexpr double StepRad = 240000.0 / PlanetRadius;
-                for (int step = 0; step < 10; ++step) {
+                for (int step = 0; step < UpwindSteps; ++step) {
                     UpwindSample sample;
                     if (useStaticUpwind) {
-                        sample = staticTable->upwindSamples[i * 10 + size_t(step)];
+                        sample = staticTable->upwindSamples[i * size_t(UpwindSteps) + size_t(step)];
                     } else {
                         const Vec3 wDir = ws.cellWindDir[size_t(hint)];
-                        pos = normalized(pos - wDir * StepRad);
+                        pos = normalized(pos - wDir * UpwindStepRad);
                         const TriangleSample tri = locateTriangleUnit(grid, pos, hint);
                         hint = tri.v[0];
                         sample = {tri.v, {float(tri.w[0]), float(tri.w[1]), float(tri.w[2])}};
@@ -382,51 +407,44 @@ void evaluateClimate(SpherePlanet& planet, const SpectralAir* air,
                 ? std::clamp(sstAnomSum / (oceanFetch * wTotalConst), -10.0, 10.0)
                 : 0.0;
 
+            // North (1975) P_2(sin phi) meridional temperature profile (zero area-weighted global mean).
+            const double zonalK = oceanTemperatureForInsolation(cosLat, planet.surfaceKelvin);
             if (isWetMarine) {
                 planet.temperature[i] = oceanTemperature ? (*oceanTemperature)[i]
                     : float(equilibriumOceanSst(cosLat, planet.surfaceKelvin, planet.state.boilingKelvin, planet.salinity));
             } else {
-                const double maritimeShift = hasWater ? (oceanFetch - 0.45) * (9.5 * absSin - 2.5) : 0.0;
-                const double oceanAdvect = hasWater ? (upwindSstAnom * (0.25 + 0.75 * oceanFetch)) : 0.0;
-                // Harmonized meridional temperature profile with ocean span (continental contrast ~1.15x ocean).
-                const double zonal = 1.15 * meridSpan * (cosLat * cosLat - 2.0 / 3.0);
-                const double localHeat = planet.surfaceKelvin + planet.state.surfaceThermalResponse * planet.mantleTemp[i];
-                const double refK = localHeat + zonal + maritimeShift + oceanAdvect;
+                const double oceanAdvect = hasWater ? (oceanFetch * upwindSstAnom) : 0.0;
+                const double refK = zonalK + planet.state.surfaceThermalResponse * planet.mantleTemp[i] + oceanAdvect;
                 planet.temperature[i] = float(airTemperatureAtHeight(refK, envLapse, alt, tropopauseK));
             }
 
             if (hasWater) {
-                double itcz, stormTrack, subtropSubside, sstEvapScale;
-                if (upwindSstAnom == 0.0 && staticTable) {
-                    itcz = staticTable->itcz[i];
-                    stormTrack = staticTable->stormTrack[i];
-                    subtropSubside = staticTable->subtropSubside[i];
-                    sstEvapScale = 1.0;
-                } else {
-                    const double latWarp = 0.015 * std::clamp(upwindSstAnom, -6.0, 6.0);
-                    const double effAbsSin = std::clamp(absSin + latWarp, 0.0, 1.0);
-                    const double a = effAbsSin / std::max(0.10, 0.46 * sinHadley);
-                    const double b = (effAbsSin - sinStorm) / 0.21;
-                    const double cc = (effAbsSin - sinHadley) / std::max(0.08, 0.34 * sinHadley);
-                    itcz = 1.45 * approx::exp(-(a * a));
-                    stormTrack = 0.72 * approx::exp(-(b * b));
-                    subtropSubside = approx::exp(-(cc * cc));
-                    sstEvapScale = upwindSstAnom == 0.0 ? 1.0
-                        : approx::exp(std::clamp(upwindSstAnom, -8.0, 8.0) * 0.055);
-                }
+                // Atmospheric moisture-budget precipitation (Held & Soden 2006; Trenberth 1998, 1999;
+                // van der Ent et al. 2010; Roe 2005; Smith & Barstad 2004):
+                //   P = P_mean(T) * sqrt(e_s(T_zonal) / e_s(T_mean)) * C_cell(phi) * M_supply * F_orog
+                const double circFactor = staticTable ? staticTable->convergence[i]
+                                                      : zonalConvergenceFactor(absSin, effHadleyRad);
+                const double localSatPa = std::max(1.0e-3, saturatedWaterPressurePa(
+                    std::clamp(zonalK, 150.0, WaterCriticalKelvin - 1.0)));
+                const double zonalMoistureScale = std::sqrt(localSatPa / meanSatPa);
+                const double sstEvapScale = upwindSstAnom == 0.0 ? 1.0
+                    : approx::exp(0.5 * ccSlopePerK * std::clamp(upwindSstAnom, -10.0, 10.0));
                 const double continentality = continentalityTable[size_t(landSteps)];
-                const double upwindRelief = maxUpwindGround - sourceHead;
+                const double upwindRelief = std::max(0.0, maxUpwindGround - sourceHead);
                 const double localRelief = isWetMarine ? 0.0 : std::max(0.0, bed - sourceHead);
-                const double shadowOnsetM = 850.0 * orographicScale;
-                const double shadowDecayM = 1250.0 * orographicScale;
-                const double liftSatM = 1800.0 * orographicScale;
-                const double rainShadow = upwindRelief > shadowOnsetM ? approx::exp(-(upwindRelief - shadowOnsetM) / shadowDecayM) : 1.0;
-                const double moistureSupply = (0.28 + 0.86 * oceanFetch * sstEvapScale * (0.45 + 0.55 * continentality)) * rainShadow;
-                const double orographicLift = 0.46 * std::clamp(localRelief / liftSatM, 0.0, 1.0) * rainShadow * oceanFetch;
-                const double dryPenalty = subtropSubside * (0.08 + 0.62 * (1.0 - oceanFetch * continentality));
-                const double baseRain = std::max(0.0, (0.50 + itcz + stormTrack + orographicLift) * moistureSupply - dryPenalty);
-                const double rain = baseRain * thermoPrecipScale;
-                planet.precipitation[i] = float(std::clamp(rain, 0.02 * thermoPrecipScale, 12.0));
+                // Exponential column-vapor rainout over upwind barriers and adiabatic condensation on
+                // windward slopes using water-vapor scale height H_v (Roe 2005; Smith & Barstad 2004).
+                const double rainShadow = upwindRelief > 0.0 ? approx::exp(-upwindRelief / vaporScaleHeightM) : 1.0;
+                const double moistureSupply = isWetMarine
+                    ? sstEvapScale
+                    : ((1.0 - TerrestrialRecyclingShare) * oceanFetch * sstEvapScale
+                       + TerrestrialRecyclingShare * continentality) * rainShadow;
+                const double orographicFactor = isWetMarine
+                    ? 1.0
+                    : (1.0 + (-approx::expm1(-localRelief / vaporScaleHeightM)) * oceanFetch);
+                const double rain = thermoPrecipScale * zonalMoistureScale * circFactor
+                    * moistureSupply * orographicFactor;
+                planet.precipitation[i] = float(std::max(0.0, rain));
             } else {
                 planet.precipitation[i] = 0.0f;
             }
@@ -436,21 +454,37 @@ void evaluateClimate(SpherePlanet& planet, const SpectralAir* air,
     else evalClimate(0, grid.cells);
 
     if (hasWater) {
-        // Mesh-independent physical precipitation smoothing (L_smooth ~ 220 km): weight scales
-        // with (L_smooth / h)² so L4/L5/L6 smooth over the same physical synoptic length.
-        constexpr double PrecipSmoothLengthM = 220'000.0;
-        const double h = std::max(1.0, grid.meanSpacing);
-        const double smoothWeight = std::clamp(
-            0.5 * (PrecipSmoothLengthM * PrecipSmoothLengthM) / (h * h), 0.05, 0.42);
-        const double selfWeight = 1.0 - smoothWeight;
+        // Mesh-independent area-conservative finite-volume synoptic diffusion over frontal scale
+        // sigma = L_R / (2 pi) from the first baroclinic Rossby deformation radius L_R = N H / f_45
+        // (Eady 1949; Holton & Hakim 2012 §2.7.2 & §6.4). Substepped by exact CFL (dtau * diag <= 0.40)
+        // so L4/L5/L6 integrate identical diffusion time tau = 0.5 sigma^2 without hitting any stencil clamp.
+        const double fMid = std::numbers::sqrt2 * omega; // 2 * omega * sin(45°)
+        const double rossbyRadiusM = (BruntVaisalaFreqS * TroposphereDepthM) / std::max(1.0e-7, fMid);
+        const double frontalSigmaM = std::min(rossbyRadiusM / (2.0 * std::numbers::pi), 0.04 * PlanetRadius);
+        const double tauTotal = 0.5 * frontalSigmaM * frontalSigmaM;
+        double maxDiag = 0.0;
+        for (int c = 0; c < grid.cells; ++c) {
+            const size_t i = size_t(c);
+            double wSum = 0.0;
+            for (uint8_t k = 0; k < grid.degree[i]; ++k)
+                wSum += grid.edges[size_t(grid.cellEdges[i][k])].weight;
+            maxDiag = std::max(maxDiag, wSum / std::max(grid.area[i], 1.0));
+        }
+        const int nPasses = maxDiag > 0.0 ? std::clamp(int(std::ceil(2.5 * tauTotal * maxDiag)), 1, 16) : 1;
+        const double dtau = maxDiag > 0.0 ? std::min(tauTotal / double(nPasses), 0.45 / maxDiag) : 0.0;
         ws.smoothTmp.resize(nCells);
-        for (int pass = 0; pass < 2; ++pass) {
+        for (int pass = 0; pass < nPasses; ++pass) {
             const auto smoothPass = [&](int begin, int end) {
                 for (int c = begin; c < end; ++c) {
-                    const uint8_t deg = grid.degree[size_t(c)];
-                    double sum = 0.0;
-                    for (uint8_t k = 0; k < deg; ++k) sum += double(planet.precipitation[size_t(grid.neighbors[size_t(c)][k])]);
-                    ws.smoothTmp[size_t(c)] = float(selfWeight * double(planet.precipitation[size_t(c)]) + smoothWeight * (sum / double(deg)));
+                    const size_t i = size_t(c);
+                    const double pSelf = double(planet.precipitation[i]);
+                    double fluxSum = 0.0;
+                    for (uint8_t k = 0; k < grid.degree[i]; ++k) {
+                        const size_t nb = size_t(grid.neighbors[i][k]);
+                        const double w = grid.edges[size_t(grid.cellEdges[i][k])].weight;
+                        fluxSum += w * (double(planet.precipitation[nb]) - pSelf);
+                    }
+                    ws.smoothTmp[i] = float(std::max(0.0, pSelf + (dtau / std::max(grid.area[i], 1.0)) * fluxSum));
                 }
             };
             if (workers && grid.cells >= 1024) workers->parallelFor(grid.cells, smoothPass, 512);
@@ -519,7 +553,7 @@ void updateMeanSphereRain(SpherePlanet& planet, Workers* workers) {
     evaluateClimate(planet, nullptr, nullptr, workers);
     if (planet.surfaceWater <= 0.0) return;
     const bool hasFreshwater = planet.freshwaterLevel.size() == planet.elevation.size();
-    const double tMarineFreeze = std::clamp(273.15 - 0.054 * std::max(0.0, planet.salinity), 252.0, 273.15);
+    const double tMarineFreeze = seawaterFreezeKelvin(planet.salinity);
     for (size_t i = 0; i < planet.elevation.size(); ++i) {
         const double fresh = hasFreshwater ? planet.freshwaterLevel[i] : DryWaterLevel;
         const double sea = marineLevelAt(planet, i);

@@ -49,8 +49,11 @@ constexpr double MarineDissolution = 0.45e12; // mol/yr, modern basalt dissoluti
 constexpr double MarineSupplyMaxMolYr = 8.0e12;
 constexpr double ReferenceRidgeMagmaKm3Yr = 21.0; // modern mid-ocean ridge magma production (~21 km³/yr, Crisp 1984)
 constexpr double LandDissolution = 8.0e12 - MarineDissolution; // modern steady balance with outgassing
-constexpr double BackgroundExhumationMYr = 3.5e-5; // m/yr cratonic shield denudation (West 2012; Foley 2015)
-constexpr double OrogenicExhumationMYr = 2.8e-4;   // m/yr active mountain-belt exhumation scale
+// West (2012) Fig. 2 & Foley (2015) Table 1 continental denudation rates:
+// low-relief cratonic shields (~0.03 mm/yr) vs active orogenic belts (~0.30 mm/yr).
+constexpr double BackgroundExhumationMYr = 3.0e-5; // m/yr (0.03 mm/yr, West 2012; Foley 2015 Table 1)
+constexpr double OrogenicExhumationMYr = 3.0e-4;   // m/yr (0.30 mm/yr, West 2012; Foley 2015 Table 1)
+constexpr double OrogenicMacroSlope = 0.01;        // m/m (~3 km relief over ~300 km range width, Montgomery & Brandon 2002)
 
 // Rate-based Foley (2015) Eq. 11 supply/kinetic limit (mol/(m² yr)):
 // completely invariant to step size dtYears (eliminating the 7-40x static-column substep bug).
@@ -91,8 +94,11 @@ LandWeatheringSupply landSupplyRateMolM2Yr(double lid, double felsicM, double ba
         const double erodedCaRate = (bedCa + depCa) / (area * exchangeDtYears);
         return {meanCaMolM3 * BackgroundExhumationMYr + erodedCaRate, meanCaMolM3};
     }
-    const double slopeFactor = std::min(1.0, slope / 0.012);
-    const double runoffFactor = std::min(2.5, std::max(0.0, runoff) / ReferenceRunoff);
+    // Standalone fallback when no preceding erosion stepExchange is supplied:
+    // stream-power exhumation E ∝ q^(1/2) S (Whipple & Tucker 1999, m = 0.5, n = 1)
+    // anchored to West (2012) / Foley (2015) Table 1 denudation rates (0.03–0.30 mm/yr).
+    const double slopeFactor = std::min(1.0, slope / OrogenicMacroSlope);
+    const double runoffFactor = std::sqrt(std::max(0.0, runoff) / ReferenceRunoff);
     const double exhumationMYr = BackgroundExhumationMYr + OrogenicExhumationMYr * slopeFactor * runoffFactor;
     return {meanCaMolM3 * exhumationMYr, meanCaMolM3};
 }
@@ -142,9 +148,9 @@ CarbonWeatheringCache prepareCarbonWeathering(const SpherePlanet& planet, Worker
                 double solidShare = hasMagmaShare ? 1.0 - double(planet.magmaShare[size_t(i)]) : 1.0;
                 if (hasLava && planet.magmaticCrust[size_t(i)].lava.volume > 0.0) {
                     const double lava = planet.magmaticCrust[size_t(i)].lava.volume / area;
-                    // Mesh-independent sub-grid lava blanket sealing scale (~50 m solidifying flow sheet).
-                    constexpr double LavaSealScaleM = 50.0;
-                    solidShare *= LavaSealScaleM / (lava + LavaSealScaleM);
+                    // Active molten lava seals the underlying critical weathering zone over its
+                    // characteristic thickness LandReactionDepth (20 m, Rempe & Dietrich 2018).
+                    solidShare *= LandReactionDepth / (lava + LandReactionDepth);
                 }
                 if (solidShare <= 0.0) continue;
                 const double basalt = planet.basalt[size_t(i)] / area;

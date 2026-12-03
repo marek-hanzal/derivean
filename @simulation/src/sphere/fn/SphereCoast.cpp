@@ -1,4 +1,4 @@
-// Geological wave growth, retreat and conservative deposition at marine faces (347 lines).
+// Geological wave growth, retreat and conservative deposition at marine faces (353 lines).
 #include "sphere/fn/SphereCoast.hpp"
 
 #include "coast/constant/Waves.hpp"
@@ -59,8 +59,9 @@ const std::vector<FetchSegment>& cachedFetchSegments(const IcoGrid& grid) {
     const size_t lvl = size_t(std::clamp(grid.level, 0, 7));
     std::call_once(flags[lvl], [&] {
         const double halfCircle = std::numbers::pi * PlanetRadius;
-        // Fixed physical ray step <= 40 km so narrow islands/straits are resolved consistently on L4-L6.
-        const double step = std::min(0.5 * grid.meanSpacing, 40'000.0);
+        // Nyquist sampling of the Voronoi grid (Δs = 0.5 h; Shannon 1949) resolves every
+        // discrete island and strait represented on the mesh without arbitrary fixed cutoffs.
+        const double step = 0.5 * grid.meanSpacing;
         auto& segments = table[lvl];
         segments.reserve(size_t(halfCircle / step) + 1);
         for (double distance = 0.0; distance < halfCircle;) {
@@ -93,15 +94,16 @@ double traceFetch(const IcoGrid& grid, const std::vector<MarineSurface>& sea,
 }
 
 // Distant-basin ocean swell fetch traced away from a leeward shore face (Young 1999;
-// Holthuijsen 2007). Counts only open-ocean cells beyond the immediate coastal cell so
-// enclosed 1-cell bays without distant storm fetch do not generate synthetic swell.
+// Holthuijsen 2007). Requires open ocean beyond the Pierson & Moskowitz (1964) / JONSWAP
+// (Hasselmann et al. 1973) fully developed wind-sea fetch F_PM = U² FullSea² / FetchGrowth
+// and beyond the immediate coastal cell so enclosed bays do not generate synthetic swell.
 double traceSwellFetch(const IcoGrid& grid, const std::vector<MarineSurface>& sea,
                        const std::vector<FetchSegment>& segments, int offshoreCell,
                        const Vec3& onshoreNormal, double windScaleSquared) {
     const Vec3 start = grid.centre[offshoreCell];
     const double head = sea[offshoreCell].head;
-    const double reach = 12.0 * windScaleSquared * FullSea * FullSea / FetchGrowth;
-    constexpr double MinSwellOffsetM = 100'000.0;
+    const double fullSeaFetch = windScaleSquared * FullSea * FullSea / FetchGrowth;
+    const double reach = 12.0 * fullSeaFetch;
     double traveled = 0.0;
     double fetch = 0.0;
     int32_t hint = offshoreCell;
@@ -109,7 +111,7 @@ double traceSwellFetch(const IcoGrid& grid, const std::vector<MarineSurface>& se
         traveled += segment.length;
         hint = locateCell(grid, start * segment.cosine - onshoreNormal * segment.sine, hint);
         if (sea[hint].head != head || sea[hint].open <= 0.0) break;
-        if (traveled >= MinSwellOffsetM && hint != offshoreCell) {
+        if (traveled >= fullSeaFetch && hint != offshoreCell) {
             fetch += sea[hint].open * segment.length;
             if (fetch >= reach) break;
         }

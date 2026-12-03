@@ -1,4 +1,4 @@
-// Cohesive global carbon-calcium cycle (363 lines): magma-ocean CO2 degassing,
+// Cohesive global carbon-calcium cycle (399 lines): magma-ocean CO2 degassing,
 // kinetic marine carbonate precipitation/burial, ice-lid gating and Urey decarbonation.
 #include "sphere/fn/PlanetCarbon.hpp"
 
@@ -7,10 +7,12 @@
 #include "geometry/constant/Sphere.hpp"
 #include "hydrology/constant/Water.hpp"
 #include "planet/constant/Scale.hpp"
+#include "sphere/constant/Mantle.hpp"
 #include "sphere/fn/CarbonChemistry.hpp"
 #include "sphere/fn/CarbonWeathering.hpp"
 #include "sphere/fn/MantleWater.hpp"
 #include "sphere/fn/PlanetHeat.hpp"
+#include "sphere/fn/SphereOcean.hpp"
 #include "sphere/fn/WaterPhase.hpp"
 
 #include <algorithm>
@@ -190,14 +192,25 @@ void stepPlanetCarbon(SpherePlanet& planet, double dtYears, Workers* workers,
     auto& carbon = planet.carbon;
     if (carbon.inventoryMol <= 0.0) return;
 
-    // High-temperature Urey thermal decarbonation (CaCO₃ + SiO₂ -> CaSiO₃ + CO₂) above 900 K
-    // during runaway Venus / Red Giant heating returns buried and surface carbonate to the air.
-    if (dtYears > 0.0 && planet.surfaceKelvin > 900.0) {
+    // High-temperature Urey metamorphic decarbonation (CaCO₃ + SiO₂ -> CaSiO₃ + CO₂; Urey 1952;
+    // Kerrick & Connolly 2001, Fig. 1: shallow crustal equilibrium T_dec ≈ 900 K). Rate follows
+    // published calcite decarbonation Arrhenius kinetics (E_a = 190 kJ/mol, L'vov 2002) scaled
+    // by the upper-crustal conductive heating timescale H_meta² / κ (H_meta = 15 km, κ = 10⁻⁶ m²/s;
+    // Kerrick & Connolly 2001; Turcotte & Schubert 2014) and thermodynamic driving affinity (1 - T_dec / T).
+    constexpr double DecarbonationOnsetK = 900.0;
+    if (dtYears > 0.0 && planet.surfaceKelvin > DecarbonationOnsetK) {
         const double totalCarb = carbon.carbonateMol + carbon.buriedCarbonateMol;
         if (totalCarb > 0.0) {
-            const double excessK = std::min(planet.surfaceKelvin - 900.0, 600.0);
-            const double tauYr = 2.0e7 * exact::exp(-excessK / 75.0);
-            const double frac = -exact::expm1(-dtYears / std::max(1.0e4, tauYr));
+            constexpr double DecarbonationActivationJ = 190'000.0; // J/mol, calcite decarbonation (L'vov 2002)
+            constexpr double DecarbonationActivationOverR = DecarbonationActivationJ / MolarGasConstant;
+            constexpr double MetamorphicColumnM = 15'000.0;        // m, upper-crustal carbonate column (Kerrick & Connolly 2001)
+            constexpr double CrustDiffusivityM2Yr = 1.0e-6 * 31'557'600.0; // m²/yr (Turcotte & Schubert 2014)
+            constexpr double ConductiveTauYr = (MetamorphicColumnM * MetamorphicColumnM) / CrustDiffusivityM2Yr;
+            const double tK = planet.surfaceKelvin;
+            const double affinity = 1.0 - DecarbonationOnsetK / tK;
+            const double arrheniusExp = std::min(40.0, DecarbonationActivationOverR * (1.0 / DecarbonationOnsetK - 1.0 / tK));
+            const double kDecPerYr = (affinity / ConductiveTauYr) * exact::exp(arrheniusExp);
+            const double frac = -exact::expm1(-dtYears * kDecPerYr);
             const double fromSurf = carbon.carbonateMol * frac;
             const double fromBuried = carbon.buriedCarbonateMol * frac;
             const double released = fromSurf + fromBuried;
@@ -215,13 +228,14 @@ void stepPlanetCarbon(SpherePlanet& planet, double dtYears, Workers* workers,
     const double waterKg = marineWater * LiquidEquivalentDensity;
 
     // Estimate sea-ice cover fraction gating air-sea CO₂ exchange (Snowball Earth ice lid)
-    // strictly from committed geometry & climate state (never publish-only planet.seaIce)
+    // using the shared North (1975) P₂(sin φ) temperature profile (matching SphereClimate.cpp)
+    // and Budyko (1969) / Sellers (1969) 10 K seasonal-to-perennial sea-ice transition width.
+    // Computed strictly from committed geometry & climate state (never publish-only planet.seaIce)
     // to preserve bit-exact seek determinism.
     double seaIceFrac = 0.0;
     if (waterKg > 0.0) {
+        constexpr double SeaIceTransitionWidthK = 10.0; // K, Budyko (1969); Sellers (1969)
         const double tFreeze = seawaterFreezeKelvin(planet.salinity);
-        const double spanT = std::clamp((planet.surfaceKelvin - 288.0) / 80.0, 0.0, 1.0);
-        const double span = std::lerp(32.0, 20.0, spanT);
         const auto smoothIce = [](double u) {
             const double t = std::clamp(u, 0.0, 1.0);
             return t * t * (3.0 - 2.0 * t);
@@ -233,24 +247,29 @@ void stepPlanetCarbon(SpherePlanet& planet, double dtYears, Workers* workers,
                 if (!planet.oceanWet[i]) continue;
                 const double a = grid.area[i];
                 const double z = std::clamp(std::abs(grid.centre[i].z), 0.0, 1.0);
-                const double cosLatSq = std::max(0.0, 1.0 - z * z);
-                const double tBin = planet.surfaceKelvin + span * (cosLatSq - 2.0 / 3.0);
+                const double cosLat = std::sqrt(std::max(0.0, 1.0 - z * z));
+                const double tBin = oceanTemperatureForInsolation(cosLat, planet.surfaceKelvin);
                 wetA += a;
-                iceA += a * smoothIce((tFreeze - tBin) / 10.0);
+                iceA += a * smoothIce((tFreeze - tBin) / SeaIceTransitionWidthK);
             }
             if (wetA > 0.0) seaIceFrac = std::clamp(iceA / wetA, 0.0, 1.0);
         } else {
             double iceSum = 0.0;
             for (int b = 0; b < 16; ++b) {
                 const double s = (double(b) + 0.5) / 16.0;
-                const double tBin = planet.surfaceKelvin + span * ((1.0 - s * s) - 2.0 / 3.0);
-                iceSum += smoothIce((tFreeze - tBin) / 10.0);
+                const double cosLat = std::sqrt(std::max(0.0, 1.0 - s * s));
+                const double tBin = oceanTemperatureForInsolation(cosLat, planet.surfaceKelvin);
+                iceSum += smoothIce((tFreeze - tBin) / SeaIceTransitionWidthK);
             }
             seaIceFrac = iceSum / 16.0;
         }
     }
+    // Hard Snowball pack-ice lead fraction (~1% open leads; Maykut 1982; Pierrehumbert 2004)
+    // ramping C¹-smoothly across a 5% open-waterbelt band (Abbot et al. 2011) to open-ocean exchange.
+    constexpr double SnowballLeadFraction = 0.01;
+    constexpr double WaterbeltTransitionBand = 0.05;
     const double openSeaFrac = std::max(0.0, 1.0 - seaIceFrac);
-    const double lidT = std::clamp((openSeaFrac - 0.01) / 0.05, 0.0, 1.0);
+    const double lidT = std::clamp((openSeaFrac - SnowballLeadFraction) / WaterbeltTransitionBand, 0.0, 1.0);
     const double lidOpen = lidT * lidT * (3.0 - 2.0 * lidT);
 
     // Under a sealed Snowball ice lid (openSeaFrac <= 0.01) during geological time evolution,
@@ -287,9 +306,15 @@ void stepPlanetCarbon(SpherePlanet& planet, double dtYears, Workers* workers,
             ? prepareCarbonWeathering(planet, workers, stepExchange, dtYears) : CarbonWeatheringCache{};
         for (int step = 0; step < substeps; ++step) {
             if (step > 0 && mobile > 0.0) {
-                // Track CO₂ greenhouse temperature drift across carbon substeps (~3.5 K per e-folding).
+                // CO₂ radiative forcing ΔF = 5.35 ln(C / C₀) W/m² (Myhre et al. 1998, Table 3)
+                // times equilibrium climate sensitivity parameter λ₀ = 0.8 K/(W/m²) (Charney et al. 1979 / IPCC)
+                // -> ΔT = 4.28 ln(C / C₀) (~3.0 K per CO₂ doubling).
+                constexpr double Co2ForcingCoeffWm2 = 5.35;
+                constexpr double ClimateSensitivityKPerWm2 = 0.8;
                 const double curCo2Bar = std::max(1.0e-7, solution.atmosphereMol / CarbonMolPerBar);
-                const double dT = std::clamp(3.5 * exact::log(curCo2Bar / initialCo2Bar), -40.0, 40.0);
+                const double dT = std::clamp(
+                    Co2ForcingCoeffWm2 * ClimateSensitivityKPerWm2 * exact::log(curCo2Bar / initialCo2Bar),
+                    -40.0, 40.0);
                 stepTempK = std::clamp(planet.surfaceKelvin + dT, 200.0, std::max(280.0, planet.state.boilingKelvin));
                 ocean = makeOcean(stepTempK);
                 solution = equilibrate(carbon.dissolvedCalciumMol);
@@ -305,18 +330,23 @@ void stepPlanetCarbon(SpherePlanet& planet, double dtYears, Workers* workers,
                 carbon.dissolvedCalciumMol += weathered;
                 if (weathered > 0.0) solution = equilibrate(carbon.dissolvedCalciumMol);
             }
-            // Kinetic carbonate precipitation P = k_p (Ω - 1)^n (Zhong & Mucci 1989; Zeebe & Westbroek 2003)
-            // bounded by equilibrium calciteExtent; dissolution acts ONLY on reactive marine carbonateMol
-            // (never buriedCarbonateMol) and scales with openSeaFrac.
+            // Kinetic seawater calcite precipitation P = k_p (Ω - 1)^n with reaction order n = 1.9
+            // (Zhong & Mucci 1989, Table 2 at S = 35; Zeebe & Westbroek 2003, Eq. 2) and oceanic
+            // carbonate-alkalinity residence time τ_carb = 100 kyr (Broecker & Peng 1982; Zeebe &
+            // Westbroek 2003), bounded by equilibrium calciteExtent; dissolution acts ONLY on
+            // reactive marine carbonateMol (never buriedCarbonateMol) and scales with openSeaFrac.
+            constexpr double CalcitePrecipOrder = 1.9;        // Zhong & Mucci (1989) Table 2; Zeebe & Westbroek (2003)
+            constexpr double OceanCarbonateResidenceYr = 1.0e5; // Broecker & Peng (1982); Zeebe & Westbroek (2003)
+            constexpr double InvOceanCarbonateTau = 1.0 / OceanCarbonateResidenceYr;
             const double eqExtent = calciteExtent(ocean, solution, mobile, carbon.dissolvedCalciumMol, carbon.carbonateMol);
             double extent = 0.0;
             if (eqExtent > 0.0) {
                 const double excessOmega = std::max(0.0, solution.calciteSaturation - 1.0);
-                const double rateFrac = -exact::expm1(-effSubDt * 2.0e-5 * exact::pow(excessOmega, 0.7));
+                const double rateFrac = -exact::expm1(-effSubDt * InvOceanCarbonateTau * exact::pow(excessOmega, CalcitePrecipOrder));
                 extent = eqExtent * std::clamp(rateFrac, 0.0, 1.0);
             } else if (eqExtent < 0.0 && openSeaFrac > 0.0) {
                 const double undersat = std::max(0.0, 1.0 - solution.calciteSaturation);
-                const double rateFrac = -exact::expm1(-effSubDt * 5.0e-6 * undersat * openSeaFrac);
+                const double rateFrac = -exact::expm1(-effSubDt * InvOceanCarbonateTau * undersat * openSeaFrac);
                 extent = eqExtent * std::clamp(rateFrac, 0.0, 1.0);
             }
             if (extent != 0.0) {
@@ -325,14 +355,18 @@ void stepPlanetCarbon(SpherePlanet& planet, double dtYears, Workers* workers,
                 carbon.carbonateMol += extent;
                 solution = equilibrate(carbon.dissolvedCalciumMol);
             }
-            // Reversible two-compartment diagenetic burial (tau ~ 80 Myr / felsicMaturity) balanced
-            // against tectonic uplift & sedimentary exhumation (tau ~ 320 Myr / felsicMaturity;
-            // Veizer & Jansen 1985; Berner 2004). Conserves carbonateMol + buriedCarbonateMol exactly
-            // while preventing a one-way carbon trap over 4.6 Gyr.
+            // Reversible two-compartment diagenetic burial vs tectonic uplift & sedimentary carbonate
+            // exhumation (Veizer & Jansen 1985, Table 1: sedimentary carbonate half-mass recycling age
+            // t_{1/2} = 150 Myr [range 130–200 Myr] -> mean lifetime τ_exhume = t_{1/2} / ln 2 ≈ 216 Myr;
+            // Berner 2004: ~80% crustal limestone / ~20% reactive marine carbonate steady partition ->
+            // τ_bury = 0.25 τ_exhume ≈ 54 Myr). Conserves carbonateMol + buriedCarbonateMol exactly.
+            constexpr double CarbonateHalfMassAgeYr = 150.0e6; // Veizer & Jansen (1985), Table 1
+            constexpr double ExhumationTauYr = CarbonateHalfMassAgeYr / std::numbers::ln2;
+            constexpr double BurialTauYr = 0.25 * ExhumationTauYr; // Berner (2004) 4:1 buried:reactive steady partition
             const double totalCarbPool = carbon.carbonateMol + carbon.buriedCarbonateMol;
             if (totalCarbPool > 0.0 && planet.state.felsicMaturity > 0.0) {
-                const double kBury = (0.5 * planet.state.felsicMaturity) / 40.0e6;
-                const double kExhume = (0.5 * planet.state.felsicMaturity) / 160.0e6;
+                const double kBury = planet.state.felsicMaturity / BurialTauYr;
+                const double kExhume = planet.state.felsicMaturity / ExhumationTauYr;
                 const double kSum = kBury + kExhume;
                 const double eqBuried = totalCarbPool * (kBury / kSum);
                 const double nextBuried = eqBuried + (carbon.buriedCarbonateMol - eqBuried) * exact::exp(-effSubDt * kSum);

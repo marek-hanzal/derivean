@@ -1,5 +1,6 @@
-// Cohesive coupled spherical ocean & sea-ice solver on IcoGrid (599 lines): Large & Pond (1981) wind stress, Ekman (1905)
-// upwelling, Stommel (1948) barotropic gyres, Stommel (1961) thermohaline SST/salinity & Millero (1978) sea-ice feedback.
+// Cohesive coupled spherical ocean & sea-ice solver on IcoGrid (660 lines): Large & Pond (1981) / Powell et al. (2003)
+// wind stress, Ekman (1905) / Gill (1982) upwelling, Stommel (1948) barotropic gyres, North (1975) / Flannery (1984)
+// insolation balance, Lister (1974) hydrothermal lava plumes, Stommel (1961) overturning & Millero (1978) sea ice.
 #include "sphere/fn/SphereOcean.hpp"
 #include "astronomy/constant/Sky.hpp"
 #include "astronomy/fn/DeepTime.hpp"
@@ -22,16 +23,35 @@
 namespace derivean::sim {
 namespace {
 
-constexpr double DragCoeff = 1.3e-3;       // Large & Pond (1981) neutral ocean wind drag coefficient
-constexpr double ThermoclineDepth = 600.0; // m, main pycnocline depth H (Pedlosky 1996)
-constexpr double SurfaceModeGain = 5.5;    // 1st-baroclinic-mode surface intensification over 600 m pycnocline
-constexpr double MixedDepth = OceanMixedLayerDepthM; // m, surface mixed-layer depth for upwelling heat exchange
+constexpr double StommelBoundaryWidthM = 100'000.0; // m, Stommel (1948) / Vallis (2017) §19.1 western boundary layer width L_S
+constexpr double VerticalEddyViscosity = 0.01;    // m²/s, upper-ocean vertical eddy viscosity A_z (Ekman 1905; Gill 1982 §9.3)
+constexpr double DragSaturationWindMs = 33.0;     // m/s, Category-1 hurricane drag saturation speed (Powell et al. 2003)
+constexpr double ThermoclineDepth = 600.0;        // m, main pycnocline depth H (Pedlosky 1996)
+constexpr double SurfaceModeGain = 5.5;           // 1st-baroclinic-mode surface intensification over 600 m pycnocline
+constexpr double MixedDepth = OceanMixedLayerDepthM; // m, surface mixed-layer depth for upwelling & hydrothermal heat exchange
+constexpr double LiquidWaterHeatCapacityJkgK = 4184.0; // J/(kg·K), UNESCO (1981)
+// Lister (1974), Geophys. J. R. Astron. Soc. 39(3), §5–6: hydrothermal cracking-front heat flux
+// Q = ρ_b (c_b ΔT + L_b) v_c for seawater quenching submarine basaltic lava (v_c = 2e-6 m/s -> 9280 W/m²,
+// matching Hardee 1980 water-quenched basaltic lava flux ~10 kW/m²).
+constexpr double HydrothermalLavaFluxWm2 = 2900.0 * (1200.0 * 1000.0 + 4.0e5) * 2.0e-6;
+constexpr double LavaQuenchSkinM = 10.0;               // m, active hydrothermal quench crust thickness (Hardee 1980, Fig. 2)
 constexpr double DeepTemp = 275.5;         // K, abyssal cold water temperature (~2.3 °C)
 constexpr double FreezeTemp = 271.35;      // K, seawater freezing point (~-1.8 °C)
 constexpr double AlphaT = 2.0e-4;          // 1/K thermal expansion coefficient
 constexpr double BetaS = 7.6e-4;           // m³/kg haline contraction coefficient
 constexpr double ThermalRelaxSec = 110.0 * 86400.0;  // bulk air-sea heat damping (~35 W/m²/K over upper layer)
 constexpr double SalinityRelaxSec = 180.0 * 86400.0; // E-P freshwater restoring timescale
+
+// Held & Hou (1980), JAS 37(3), Eq. 18 & §3: Hadley cell meridional extent
+// φ_H = sqrt(5 g H Δ_H / (3 Ω² R_p²)), bounded strictly by physical [0, π/2].
+double hadleyLatitudeRad(double omega) {
+    constexpr double TroposphereDepthM = 10'000.0;
+    constexpr double EquatorPoleDeltaH = 1.0 / 3.0;
+    const double w = std::max(1.0e-9, omega);
+    const double arg = (5.0 * Gravity * TroposphereDepthM * EquatorPoleDeltaH) /
+                       (3.0 * w * w * PlanetRadius * PlanetRadius);
+    return std::min(0.5 * std::numbers::pi, std::sqrt(arg));
+}
 
 struct MarineCell {
     double depth{};
@@ -147,18 +167,20 @@ Vec3 streamVelocityAt(const IcoGrid& grid, const std::vector<double>& psi, const
 
 } // namespace
 
-// Analytic three-cell wind (m/s, ECEF tangent) scaled by Held & Hou (1980) Hadley latitude φ_H ∝ Ω^(-1/2).
+// Analytic three-cell wind (m/s, ECEF tangent): Held & Hou (1980) Eq. 18 Hadley boundary φ_H,
+// Peixoto & Oort (1992) Ch. 7 / Young (1999) mean marine wind speed (~9.0 m/s), and Holton &
+// Hakim (2012) §5.3 ~15° Ekman cross-isobaric deflection.
 Vec3 prevailingSphereWind(Vec3 u, double angularSpeed) {
-    const double omega = std::max(1.0e-6, angularSpeed);
-    const double omegaRatio = omega / 7.292115e-5;
-    const double hadleyRad = std::clamp((std::numbers::pi / 6.0) / std::sqrt(omegaRatio), 0.21, 1.25);
+    constexpr double ReferenceMarineWindMs = 9.0;            // Peixoto & Oort (1992) Ch. 7; Young (1999)
+    constexpr double EkmanCrossIsobar = 0.25881904510252074; // sin(15°), Holton & Hakim (2012) §5.3
+    const double hadleyRad = std::max(0.02, hadleyLatitudeRad(angularSpeed));
     const double lat = approx::asin(std::clamp(u.z, -1.0, 1.0));
     const double cosLat = std::sqrt(std::max(0.0, 1.0 - u.z * u.z));
     const SurfaceFrame f = geographicFrame(u);
-    const double speedScale = std::clamp(0.75 + 0.25 * omegaRatio, 0.5, 1.6);
-    const double phase = std::min(1.85 * std::numbers::pi, std::abs(lat) * (0.5 * std::numbers::pi / hadleyRad));
-    const double uEast = -9.5 * approx::cos(phase) * speedScale;
-    const double vNorth = -2.4 * approx::sin(phase * 1.5) * (lat >= 0.0 ? 1.0 : -1.0) * cosLat * speedScale;
+    const double phase = std::min(2.0 * std::numbers::pi, std::abs(lat) * (0.5 * std::numbers::pi / hadleyRad));
+    const double uEast = -ReferenceMarineWindMs * approx::cos(phase);
+    const double vNorth = -ReferenceMarineWindMs * EkmanCrossIsobar
+        * approx::sin(2.0 * phase) * (lat >= 0.0 ? 1.0 : -1.0) * cosLat;
     return f.first * uEast + f.second * vNorth;
 }
 
@@ -179,10 +201,36 @@ double oceanIceCover(double salinity, double surfaceKelvin) {
 }
 
 double oceanTemperatureForInsolation(double cosLat, double surfaceKelvin) {
-    // Insolation redistributes the mean temperature without adding heat globally.
-    const double span = std::fma(std::clamp((surfaceKelvin - 288.0) / 80.0, 0.0, 1.0), -12.0, 32.0);
-    const double zonal = span * (cosLat * cosLat - 2.0 / 3.0);
-    return surfaceKelvin + zonal;
+    // North (1975) Table 1 two-mode diffusive EBM: T(φ) = T̄ + T₂ P₂(sin φ), where
+    // P₂(sin φ) = ½(3 sin²φ - 1) = 1 - 1.5 cos²φ has identically zero spherical area mean.
+    // Meridional diffusivity D(T) = D_dry (1 + RH (L_v / c_p) dq_s/dT) captures moist static
+    // energy transport (Flannery 1984; Frierson et al. 2007), anchored to North (1975) Table 1
+    // (S₂ = -0.482, B = 1.90 W/(m² K), D(288 K) / B = 0.31) and Stephens et al. (2012) Q(1-α) = 238.2 W/m².
+    constexpr double InsolationS2 = -0.482;
+    constexpr double AbsorbedSolarWm2 = 238.2;
+    constexpr double OlrSlopeB = 1.90;
+    constexpr double RefDiffusivity = 0.31 * OlrSlopeB;
+    constexpr double RefSurfaceK = 288.0;
+    constexpr double RefPressurePa = 101325.0;
+    constexpr double RefBoilK = 373.15;
+    constexpr double DryAirCp = 1004.6;
+    constexpr double VaporGasR = 461.52;
+    constexpr double MolarRatioEps = 0.62198;
+    constexpr double MeanMarineRH = 0.80; // Peixoto & Oort (1992) Table 12.1
+
+    const auto moistFactor = [=](double tK) {
+        const double t = std::clamp(tK, 150.0, RefBoilK);
+        const double es = saturatedWaterPressurePa(t);
+        const double lv = waterVaporisationHeat(t);
+        const double qs = (MolarRatioEps * es) / (RefPressurePa + MolarRatioEps * es);
+        const double dqsDt = qs * (1.0 - qs) * lv / (VaporGasR * t * t);
+        return 1.0 + MeanMarineRH * (lv / DryAirCp) * dqsDt;
+    };
+    static const double refDryD = RefDiffusivity / moistFactor(RefSurfaceK);
+    const double diffD = refDryD * moistFactor(surfaceKelvin);
+    const double t2 = (AbsorbedSolarWm2 * InsolationS2) / (6.0 * diffD + OlrSlopeB);
+    const double p2 = 1.0 - 1.5 * cosLat * cosLat;
+    return surfaceKelvin + t2 * p2;
 }
 
 double equilibriumOceanSst(double cosLat, double surfaceKelvin, double boilingKelvin, double salinity) {
@@ -209,8 +257,6 @@ void solveSphereOcean(SpherePlanet& planet, const SpectralAir* air, Workers* wor
     prepareOcean(planet, ws);
 
     const double omega = std::max(1.0e-6, planet.mantle.omega);
-    const double omegaRatio = omega / 7.292115e-5;
-    const double dx = std::max(grid.meanSpacing, 50000.0);
     // Actual state-dependent gas-mixture air density and seawater EOS ρ_w(T, S).
     const double meanSal = std::max(0.0, planet.salinity);
     const double surfP = planet.state.surfacePressurePa > 0.0 ? planet.state.surfacePressurePa : 101325.0;
@@ -219,12 +265,16 @@ void solveSphereOcean(SpherePlanet& planet, const SpectralAir* air, Workers* wor
     const auto airThermo = airPointThermodynamics(airGas, surfP, refT, 0.0);
     const double rhoAir = std::clamp(airThermo.densityKgM3, 0.05, 200.0);
     const double rhoWater = std::clamp(1000.0 + 0.78 * meanSal - 0.20 * (planet.surfaceKelvin - 277.15), 900.0, 1300.0);
-    // Stommel (1948) bottom friction r chosen so western boundary layer delta_S = r / beta_mid ~ 0.85 * dx is sharp & resolved.
-    const double betaMid = 2.0 * omega * 0.70710678 / PlanetRadius;
-    const double rStommel = 0.85 * dx * betaMid;
-    const double ekmanFriction = 1.6e-5 * omegaRatio;
+    // Stommel (1948) Eq. 14 / Vallis (2017) §19.1: western boundary layer width L_S = 100 km
+    // sets bottom drag r = L_S * β_mid, strictly independent of mesh spacing grid.meanSpacing.
+    const double betaMid = 2.0 * omega * (0.5 * std::numbers::sqrt2) / PlanetRadius;
+    const double rStommel = StommelBoundaryWidthM * betaMid;
+    // Ekman (1905) / Gill (1982) §9.3: Ekman layer depth D_E = sqrt(2 A_z / |f|) meets the
+    // mixed-layer base H_m at |f| = 2 A_z / H_m², setting the equatorial viscous friction rate r_E.
+    constexpr double EkmanFriction = 2.0 * VerticalEddyViscosity / (MixedDepth * MixedDepth);
+    constexpr double MaxEkmanUpwell = MixedDepth * EkmanFriction;
 
-    // 1. Surface wind stress tau (Large & Pond 1981) and Ekman volume transport U_E (Ekman 1905) on every wet cell.
+    // 1. Surface wind stress tau (Large & Pond 1981; Powell et al. 2003) and Ekman volume transport U_E (Ekman 1905).
     ws.tau.assign(n, Vec3{});
     ws.ekman.assign(n, Vec3{});
     ws.eastDir.resize(n);
@@ -247,13 +297,16 @@ void solveSphereOcean(SpherePlanet& planet, const SpectralAir* air, Workers* wor
             // matching SpectralAir's boundary-layer profile at 850 m AGL rather than rough-land damping at 0 m.
             const Vec3 rawWind = air ? sampleSpectralAirWind(*air, u, 850.0) : prevailingSphereWind(u, omega);
             const double rawSpd = length(rawWind);
-            const Vec3 wind = rawSpd > 35.0 ? rawWind * (35.0 / rawSpd) : rawWind;
-            const double spd = std::min(rawSpd, 35.0);
-            ws.tau[i] = wind * (rhoAir * DragCoeff * spd);
+            // Large & Pond (1981) Eq. 14 neutral drag C_D(U_10), capped at Powell et al. (2003) drag saturation (33 m/s).
+            const double spd = std::min(rawSpd, DragSaturationWindMs);
+            const double cd = spd <= 11.0 ? 1.2e-3 : (0.49 + 0.065 * std::min(spd, 25.0)) * 1.0e-3;
+            const Vec3 wind = rawSpd > DragSaturationWindMs ? rawWind * (DragSaturationWindMs / rawSpd) : rawWind;
+            ws.tau[i] = wind * (rhoAir * cd * spd);
 
-            // Regularized Ekman volume transport per unit width U_E = (f / (rho0 * (f^2 + r_E^2))) * (tau x r_hat) [m^2/s].
+            // Regularized Ekman volume transport U_E = (f / (ρ_w (f² + r_E²))) (τ × r̂) [m²/s]
+            // where D_E = sqrt(2 A_z / max(|f|, r_E)) <= MixedDepth (Ekman 1905; Gill 1982 §9.3).
             const double cor = 2.0 * omega * u.z;
-            const double ekCoef = cor / (rhoWater * (cor * cor + ekmanFriction * ekmanFriction));
+            const double ekCoef = cor / (rhoWater * (cor * cor + EkmanFriction * EkmanFriction));
             ws.ekman[i] = cross(ws.tau[i], u) * ekCoef;
         }
     };
@@ -285,7 +338,7 @@ void solveSphereOcean(SpherePlanet& planet, const SpectralAir* air, Workers* wor
             }
             ws.curlRhs[i] = (curlSum / grid.area[i]) / (rhoWater * ThermoclineDepth);
             const double wEk = ekDivSum / grid.area[i];
-            planet.oceanUpwelling[i] = float(std::clamp(wEk, -8.0e-5, 8.0e-5));
+            planet.oceanUpwelling[i] = float(std::clamp(wEk, -MaxEkmanUpwell, MaxEkmanUpwell));
         }
     };
     if (workers && grid.cells >= 1024) workers->parallelFor(grid.cells, evalCurl, 256);
@@ -369,7 +422,7 @@ void solveSphereOcean(SpherePlanet& planet, const SpectralAir* air, Workers* wor
                 heat = std::max(heat, std::clamp(double(planet.magmaShare[i]), 0.0, 1.0));
             if (hasLavaStock) {
                 const double localLavaM = planet.magmaticCrust[i].lava.volume / std::max(grid.area[i], 1.0);
-                heat = std::max(heat, std::clamp(localLavaM / 12.0, 0.0, 1.0));
+                heat = std::max(heat, std::clamp(localLavaM / LavaQuenchSkinM, 0.0, 1.0));
             }
             ws.lavaPlumeHeat[i] = heat;
         }
@@ -451,9 +504,11 @@ void solveSphereOcean(SpherePlanet& planet, const SpectralAir* air, Workers* wor
     const DeepTime sky = deepTimeAt(planet.time);
     const double orbit = sky.earthOrbitAxis > 0.0 ? sky.earthOrbitAxis : EarthOrbitAxis;
     const double meanToaSw = sky.luminosity / (16.0 * std::numbers::pi * orbit * orbit);
-    constexpr double AlbedoDiff = 0.64 - 0.07;
+    constexpr double AlbedoDiff = 0.64 - 0.07; // sea-ice vs open-ocean albedo contrast (Budyko 1969; Stephens et al. 2015)
+    constexpr double EffectiveEmissivity = 0.614; // (255 K / 288 K)^4 effective OLR emissivity (Stephens et al. 2012)
     const double tRef = std::max(220.0, std::min(320.0, planet.surfaceKelvin));
-    const double radSens = std::max(1.5, 4.0 * 0.62 * 5.670374419e-8 * tRef * tRef * tRef);
+    const double radSens = std::max(1.5, 4.0 * EffectiveEmissivity * StefanBoltzmann * tRef * tRef * tRef);
+    const double mixedLayerHeatCapJm2K = rhoWater * LiquidWaterHeatCapacityJkgK * MixedDepth;
     const size_t wetCount = ws.wet.size();
     for (int outer = 0; outer < 3; ++outer) {
         std::fill(ws.basinMeanSst.begin(), ws.basinMeanSst.end(), 0.0);
@@ -498,7 +553,9 @@ void solveSphereOcean(SpherePlanet& planet, const SpectralAir* air, Workers* wor
         std::fill(ws.basinIceCoolMean.begin(), ws.basinIceCoolMean.end(), 0.0);
         for (int32_t c : ws.wet) {
             const size_t i = size_t(c);
-            const double localSw = meanToaSw * (0.45 + 0.70 * ws.cosLatV[i]);
+            // Annual-mean insolation weighting s(φ) = 1 - 0.482 P₂(sin φ) (North 1975).
+            const double p2 = 1.5 * ws.sinLatV[i] * ws.sinLatV[i] - 0.5;
+            const double localSw = meanToaSw * (1.0 - 0.482 * p2);
             const double cool = std::min(22.0, (AlbedoDiff * ws.ice[i] * localSw) / radSens);
             ws.iceCool[i] = cool;
             ws.basinIceCoolMean[size_t(ws.cells[i].basin)] += cool * grid.area[i];
@@ -507,7 +564,7 @@ void solveSphereOcean(SpherePlanet& planet, const SpectralAir* air, Workers* wor
             ws.basinIceCoolMean[b] = ws.basinArea[b] > 0.0 ? (ws.basinIceCoolMean[b] / ws.basinArea[b]) : 0.0;
 
         // Hoist sweep-invariant transport conductances & base RHS/diagonals once per outer iteration
-        // instead of recomputing them identically across all 10 Gauss-Seidel sweeps.
+        // instead of recomputing them identically across all Gauss-Seidel sweeps.
         for (size_t wi = 0; wi < wetCount; ++wi) {
             const int32_t c = ws.wet[wi];
             const size_t i = size_t(c);
@@ -516,14 +573,11 @@ void solveSphereOcean(SpherePlanet& planet, const SpectralAir* air, Workers* wor
             const double invA = 1.0 / grid.area[i];
             double cSum = 0.0;
             double tBaseRhs = effEqSst * InvTauT;
-            double lavaCond = 0.0;
-            // Localized hydrothermal lava-pool ocean plume conductance (Lister 1974; Hardee 1980):
-            // direct lava-water contact heats the mixed layer ~30x faster than radiative air-sea
-            // relaxation, creating a genuine warm SST plume that advects downstream.
+            // Localized hydrothermal submarine-lava heat-flux balance (Lister 1974; Hardee 1980):
+            // convective boiling flux Q_hydro over OceanMixedLayerDepthM heats the mixed layer at
+            // dT/dt = f_lava * Q_hydro / (ρ_w c_p H_m), bounded at safeMaxSst (boiling limit).
             if (ws.lavaPlumeHeat[i] > 0.0 && safeMaxSst > effEqSst) {
-                const double plumeTarget = std::min(safeMaxSst, std::max(effEqSst, safeMaxSst - 6.0));
-                lavaCond = ws.lavaPlumeHeat[i] * (30.0 * InvTauT);
-                tBaseRhs += lavaCond * plumeTarget;
+                tBaseRhs += (ws.lavaPlumeHeat[i] * HydrothermalLavaFluxWm2) / mixedLayerHeatCapJm2K;
             }
             auto& row = ws.sweepRows[wi];
             for (uint8_t f = 0; f < cell.openCount; ++f) {
@@ -537,7 +591,7 @@ void solveSphereOcean(SpherePlanet& planet, const SpectralAir* air, Workers* wor
                 cSum += cij;
             }
             row.tBaseRhs = tBaseRhs;
-            row.tBaseDiag = cSum + InvTauT + lavaCond;
+            row.tBaseDiag = cSum + InvTauT;
             row.sBaseRhs = ws.targetSal[i] * InvTauS;
             row.sInvDiag = 1.0 / (cSum + InvTauS);
         }
