@@ -3,6 +3,7 @@
 #include "sphere/fn/SphereSurface.hpp"
 #include "core/fn/Approx.hpp"
 #include "core/fn/ApproxAngle.hpp"
+#include "core/fn/Exact.hpp"
 #include "core/fn/RootFind.hpp"
 
 #include "core/service/Workers.hpp"
@@ -182,13 +183,8 @@ double hydrostaticDatum(const SpherePlanet& planet, Workers* workers) {
     const IcoGrid& grid = *planet.grid;
     const int blockSize = grid.cells <= 8192 ? 256 : 1024;
     const int blocks = (grid.cells + blockSize - 1) / blockSize;
-    // State-dependent atmospheric scale height H = R_air * T / g from actual gas composition
-    // instead of hardcoded modern Earth 8400 m (McBride et al. 2002; Ding & Pierrehumbert 2016).
-    const AirColumnGas datumGas = airColumnGas({planet.state.co2Bar * 1.0e5, planet.state.oxygenBar * 1.0e5});
-    const double datumSurfP = std::max(1.0, planet.state.surfacePressurePa);
-    const double datumSurfK = std::max(150.0, planet.surfaceKelvin);
-    const auto datumThermo = airPointThermodynamics(datumGas, datumSurfP, datumSurfK, 0.0);
-    const double scaleHeightM = std::clamp(datumThermo.gasConstantJkgK * datumSurfK / Gravity, 2'500.0, 80'000.0);
+    // Use the same WeatherScaleHeight as hydrostatic station-pressure reduction (SphereQuery / Waves)
+    // with exact::exp/exact::log so the area-weighted column pressure closes bulk mass to <1e-12.
     struct Integral { double weight{}, area{}; };
     std::vector<Integral> integrals(size_t(blocks), Integral{});
     const auto integrate = [&](int first, int last) {
@@ -197,7 +193,7 @@ double hydrostaticDatum(const SpherePlanet& planet, Workers* workers) {
             const int end = std::min(grid.cells, (block + 1) * blockSize);
             for (int cell = block * blockSize; cell < end; ++cell) {
                 const double height = sphereExposedSurfaceAt(planet, size_t(cell));
-                piece.weight += grid.area[cell] * approx::exp(-height / scaleHeightM);
+                piece.weight += grid.area[cell] * exact::exp(-height / WeatherScaleHeight);
                 piece.area += grid.area[cell];
             }
         }
@@ -209,7 +205,7 @@ double hydrostaticDatum(const SpherePlanet& planet, Workers* workers) {
         total.weight += piece.weight;
         total.area += piece.area;
     }
-    return total.area > 0.0 ? -scaleHeightM * approx::log(total.weight / total.area) : 0.0;
+    return total.area > 0.0 ? -WeatherScaleHeight * exact::log(total.weight / total.area) : 0.0;
 }
 
 void evaluateClimate(SpherePlanet& planet, const SpectralAir* air,

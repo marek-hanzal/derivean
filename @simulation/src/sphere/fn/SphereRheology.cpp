@@ -1,4 +1,4 @@
-// Cohesive viscoplastic sheet rheology (833 lines): column prep, slab pull, Eisenstat-Walker
+// Cohesive viscoplastic sheet rheology (904 lines): column prep, slab pull, Eisenstat-Walker
 // Anderson-accelerated Picard with lazy GMG reuse, Bercovici-Ricard damage and face-flux projection.
 #include "sphere/fn/SphereRheology.hpp"
 
@@ -45,6 +45,7 @@ struct SphereRheologyWorkspace {
     std::vector<double> basalDragScale;
     std::vector<double> passiveDragScale;
     std::vector<double> triCompliance;
+    std::vector<double> donorStressGuide;
     std::vector<double> cachedLid;
     std::vector<LidStrengthMeta> strengthMeta;
     std::vector<LidStrengthLayers> strengthLayers;
@@ -220,17 +221,21 @@ void prepareColumnsAndProfiles(SpherePlanet& planet, double dtYears, LidHeat lid
     ws.basalDragScale.resize(nSize);
     ws.passiveDragScale.assign(nSize, 0.0);
     ws.triCompliance.assign(grid.triangles.size(), 1.0);
+    ws.donorStressGuide.assign(nSize, 0.0);
     ws.cachedLid.resize(nSize);
     ws.strengthMeta.resize(nSize);
     ws.strengthLayers.resize(nSize);
 
-    // Smooth inter-plate megathrust interface compliance (effective friction ~0.025,
-    // Gao & Wang 2014; Bercovici & Ricard 2014, credits/planet.md): ramps smoothly with
-    // active slab load above ActiveSlabPullKgPerM instead of dropping 125x discontinuously
-    // at 0.05% load (which triggered 1-cell back-trench divergence dipoles).
-    constexpr double MegathrustCompliance = 0.015;
+    // Smooth inter-plate megathrust interface compliance (effective shear stress ~15-20 MPa
+    // / η_mega ~ 1e21 Pa·s against intact 1e24 Pa·s oceanic plate; Gao & Wang 2014;
+    // Zhong & Gurnis 1996, credits/planet.md): ramps smoothly with active slab load above
+    // ActiveSlabPullKgPerM. Once the megathrust triangles decouple the plate interface
+    // explicitly, the subducting donor node retains intact tensile stress-guide continuity
+    // with its trailing oceanic plate (Conrad & Lithgow-Bertelloni 2002; Schellart 2004)
+    // so slab pull drives the plate rather than tearing a 1-cell divergence dipole behind the trench.
+    constexpr double MegathrustCompliance = 0.001;
     constexpr double FullMegathrustPullKgPerM = 5.0e10;
-    const auto applyMegathrust = [&](const IcoEdge& edge, double pullKg) {
+    const auto applyMegathrust = [&](int donor, const IcoEdge& edge, double pullKg) {
         if (!(edge.length > 0.0)) return;
         const double pullPerM = pullKg / edge.length;
         if (pullPerM <= ActiveSlabPullKgPerM) return;
@@ -238,16 +243,18 @@ void prepareColumnsAndProfiles(SpherePlanet& planet, double dtYears, LidHeat lid
         const double c = flerp(1.0, MegathrustCompliance, ramp);
         ws.triCompliance[size_t(edge.triA)] = std::min(ws.triCompliance[size_t(edge.triA)], c);
         ws.triCompliance[size_t(edge.triB)] = std::min(ws.triCompliance[size_t(edge.triB)], c);
+        if (donor >= 0)
+            ws.donorStressGuide[size_t(donor)] = std::max(ws.donorStressGuide[size_t(donor)], ramp);
     };
     if (hasUnderthrust) {
         for (const auto& p : planet.tectonics.underthrust)
-            applyMegathrust(grid.edges[size_t(p.edge)], p.path.signedAttachedKg);
+            applyMegathrust(p.donor, grid.edges[size_t(p.edge)], p.path.signedAttachedKg);
     }
     if (hasDeepPull) {
         for (int i = 0; i < n; ++i) {
             const uint8_t deg = grid.degree[size_t(i)];
             for (uint8_t k = 0; k < deg; ++k)
-                applyMegathrust(grid.edges[size_t(grid.cellEdges[size_t(i)][k])],
+                applyMegathrust(i, grid.edges[size_t(grid.cellEdges[size_t(i)][k])],
                                 planet.tectonics.slabPullMass[size_t(i)][k]);
         }
     }
@@ -302,15 +309,18 @@ void prepareColumnsAndProfiles(SpherePlanet& planet, double dtYears, LidHeat lid
                 // while active plate-boundary faults weaken down to MinFaultFriction = 0.04.
                 const double localFriction = flerp(0.55, 0.25, localHydration);
                 const double felsicM = planet.felsic[size_t(i)] / grid.area[size_t(i)];
+                const double guideScale = 1.0 - ws.donorStressGuide[size_t(i)];
+                const double effDamage = cellDamage * guideScale;
                 const double faultFloor = std::min(1.0, MinFaultFriction / std::max(MinFaultFriction, localFriction));
-                const double inheritedFault = hasFaultSlip
+                const double rawInherited = hasFaultSlip
                     ? std::max(faultFloor, inheritedFaultStrengthShare(double(planet.tectonics.faultPlasticSlipM[size_t(i)])))
                     : 1.0;
-                const double localAnomalyK = std::max(0.0, double(planet.mantleTemp[size_t(i)]));
+                const double inheritedFault = flerp(1.0, rawInherited, guideScale);
+                const double localAnomalyK = std::max(0.0, ws.localMantleK[size_t(i)] - planet.state.mantlePotentialKelvin);
                 prepareLidStrengthProfileInto(
                     ws.surfaceKelvin[size_t(i)], thickness, localFriction,
                     ws.strengthMeta[size_t(i)], ws.strengthLayers[size_t(i)],
-                    craton, cellDamage, ambientK, felsicM, minLidMaxVisc, inheritedFault, localAnomalyK);
+                    craton, effDamage, ambientK, felsicM, minLidMaxVisc, inheritedFault, localAnomalyK);
             } else {
                 ws.strengthMeta[size_t(i)] = {};
             }

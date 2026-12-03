@@ -548,7 +548,12 @@ void stepSphereHeatPipes(SpherePlanet& planet, double dtYears, Workers* workers)
             const double lavaConvect = lavaQuench * (1.0 + std::min(10.0, lavaDepth / 1'000.0));
             auto crystallizedIntrusion = coolStock(hot.intrusion, maficIntrusive, intrusionRoofM, localSurface, seconds,
                                                    PrimordialSolidusK, intrusionConvect);
-            auto crystallizedLava = coolStock(hot.lava, extrusive, lavaDepth, localSurface, seconds,
+            // Exposed lava piles are emplaced as incremental flows and cool through a finite
+            // surface crust/hydrothermal boundary (Hardee 1980; Lister 1974), not across a
+            // monolithic >1 km stagnant slab whose 1/H² timescale stalls on fine meshes.
+            constexpr double MaxLavaCoolingCrustM = 1'000.0;
+            const double lavaCoolingM = std::min(lavaDepth, MaxLavaCoolingCrustM);
+            auto crystallizedLava = coolStock(hot.lava, extrusive, lavaCoolingM, localSurface, seconds,
                                               PrimordialSolidusK, lavaConvect);
             auto crystallizedFelsic = coolStock(hot.felsic, arcFelsicIncoming,
                                                 felsicRoofM,

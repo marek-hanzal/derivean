@@ -1,4 +1,4 @@
-// Planetary geology audit CLI (472 lines): runs deep-time evolution, prints
+// Planetary geology audit CLI (534 lines): runs deep-time evolution, prints
 // physical Earth-reference diagnostics, honeycomb/Nyquist terrain sensors,
 // optional --fail-fast guardrails, and renders equirectangular PNG maps.
 #include "Arguments.hpp"

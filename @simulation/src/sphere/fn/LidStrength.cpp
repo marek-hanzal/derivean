@@ -1,4 +1,4 @@
-// Lithospheric yield-strength envelope (374 lines): unified 2 K L1 lookup for olivine creep,
+// Lithospheric yield-strength envelope (414 lines): unified 2 K L1 lookup for olivine creep,
 // wet-quartz lower-crustal creep, and smooth Mei/Evans-Goetze Peierls plasticity plus damage kinetics.
 #include "sphere/fn/LidStrength.hpp"
 
@@ -37,16 +37,16 @@ constexpr double MaximumViscosity = 1.5e24;
 constexpr double MagmaAssistedExtensionRatio = 0.065;
 constexpr double MagmaRiftOnsetAnomalyK = MantlePlumeExcessK + 15.0; // +95 K thermal excess
 constexpr double MagmaRiftSpanK = 100.0;
-// Fault-zone bandwidth regularization: shear-zone strain rate scales as Δv / h, so normalizing
-// volumetric plastic work by RefFaultCellM / max(FaultZoneWidthM, h) enforces mesh invariance
-// across L4/L5/L6 (constant fracture energy per unit fault area G_c).
-constexpr double FaultZoneWidthM = 20'000.0;
-constexpr double RefFaultCellM = 400'000.0;
+// Byerlee (1978) rock internal friction μ_i = 0.60 (φ ≈ 31°): pore-fluid pressure (1 - λ)
+// reduces effective normal stress equally in thrust and normal faulting without changing φ,
+// so Anderson (1951) / Turcotte & Schubert (2014) Eq. 8.33 gives exact normal/thrust ratio
+// (1 - sin φ)/(1 + sin φ) ≈ 0.3203 independent of pore pressure.
+constexpr double ByerleeInternalFriction = 0.60;
 
 inline double flerp(double a, double b, double t) { return std::fma(t, b - a, a); }
 
-inline double andersonExtensionRatioFor(double friction) {
-    const double mu = std::max(0.0, friction);
+inline double andersonExtensionRatioFor(double internalFriction) {
+    const double mu = std::max(0.0, internalFriction);
     const double sinPhi = mu / std::sqrt(1.0 + mu * mu);
     return std::clamp((1.0 - sinPhi) / (1.0 + sinPhi), 0.15, 1.0);
 }
@@ -231,7 +231,7 @@ void prepareLidStrengthProfileInto(double surfaceKelvin, double thicknessM, doub
     const double magmaAssist = felsicShare * std::clamp((effAnomalyK - MagmaRiftOnsetAnomalyK) / MagmaRiftSpanK, 0.0, 1.0);
     meta.minEta = minEta;
     meta.minYield = minYield;
-    meta.valid = encodeMetaValid(magmaAssist, andersonExtensionRatioFor(friction));
+    meta.valid = encodeMetaValid(magmaAssist, andersonExtensionRatioFor(ByerleeInternalFriction));
 }
 
 LidStrengthProfile prepareLidStrengthProfile(double surfaceKelvin, double thicknessM, double friction,

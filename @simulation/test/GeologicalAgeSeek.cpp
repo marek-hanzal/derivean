@@ -1624,12 +1624,21 @@ void checkPassiveRidgeMelting() {
             column.meltPotentialK < planet.state.mantlePotentialKelvin &&
             warmer.meltColumnM > column.meltColumnM && erodedLid.meltColumnM > column.meltColumnM,
             "the dry adiabat responds to heat, available melt depth and latent cooling");
+    // Intact undamaged lithosphere (damage == 0) produces zero phantom ridge melt (Hirschmann 2010),
+    // while an active localized rift (damage == 1) decompresses using the actual lid/roof and carries melt, heat and water.
+    if (planet.tectonics.damage.empty()) planet.tectonics.damage.assign(size_t(planet.grid->cells), 0.0f);
+    const auto intactSupply = mantleMeltSupply(planet, ridge, {}, years);
+    require(intactSupply.magma.volume == 0.0 && intactSupply.ridgeOpenVolume == 0.0,
+            "undamaged intact plate produces zero phantom passive ridge melt");
+    planet.tectonics.damage[ridge] = 1.0f;
     const auto supply = mantleMeltSupply(planet, ridge, {}, years);
+    const auto riftColumn = decompressionMelting(planet.state.mantlePotentialKelvin, supply.ridgeOpenRoofM, 0.0, 0.0, planetBasaltFrac);
     const auto expected = planet.grid->area[ridge] * years * committedOpening * (MantleDensity / BasaltDensity)
-                        * column.meltColumnM;
-    require(sameBudget(supply.magma.volume, expected) && supply.magma.enthalpy > 0.0 && supply.waterSourceVolume > 0.0 &&
-            supply.ridgeOpenVolume == 0.0,
-            "undamaged passive stretching uses the actual solid lid depth and carries melt, heat and water");
+                        * riftColumn.meltColumnM;
+    require(supply.ridgeOpenRoofM > 0.0 && supply.ridgeOpenRoofM <= planet.solidLid[ridge] &&
+            sameBudget(supply.magma.volume, expected) && supply.magma.enthalpy > 0.0 && supply.waterSourceVolume > 0.0 &&
+            sameBudget(supply.ridgeOpenVolume, expected),
+            "localized passive rifting uses the self-consistent axial roof and carries melt, heat and water");
 
     // External-audit ridge probe: an intact 100 km lid with 6 km basalt and weak
     // positive divergence produces zero melt and zero lava.
@@ -1845,6 +1854,7 @@ void checkUniformMagmaEmplacement() {
     std::fill(planet.mantle.temp.begin(), planet.mantle.temp.end(), 0.0);
     std::fill(planet.mantle.divergence.begin(), planet.mantle.divergence.end(), 1.0e-8);
     std::fill(planet.divergence.begin(), planet.divergence.end(), 1.0e-8f);
+    planet.tectonics.damage.assign(size_t(planet.grid->cells), 1.0f);
 
     const double initialMantle = planet.ledger.interiorBasalt;
     stepSphereHeatPipes(planet, 1.0e5);
@@ -2269,6 +2279,7 @@ void checkTrack2OrogenyFlexureAndRelamination() {
         activeOrogen.cratonKeel[0] = 0.0f;
         activeOrogen.solidLid[0] = 110'000.0f;
         activeOrogen.basement[0] = Basement::Orogen;
+        activeOrogen.divergence[0] = -2.0e-8f;
         activeOrogen.felsic[0] = 60'000.0 * grid.area[0];
         updateSphereElevation(activeOrogen);
         const double ridgeElev = double(activeOrogen.elevation[0]);

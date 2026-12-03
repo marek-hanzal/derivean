@@ -175,8 +175,8 @@ double forcedSlideM(const IcoEdge& edge, double compression, double donorLid, do
     const double rawBendingForce = 0.5 * lithosphericFlexuralRigidity(bendTe) / (bendRadius * bendRadius);
     const double dmgClamped = std::clamp(damage, 0.0, 1.0);
     const double damageFactor = 1.0 - (1.0 - MinFaultFriction) * dmgClamped;
-    const double bendingForce = damageFactor * rawBendingForce;
     const double faultWeakening = std::min(damageFactor, inheritedFaultStrengthShare(faultPlasticM));
+    const double bendingForce = faultWeakening * rawBendingForce;
     const double intactResistance = contactStressPa * (0.25 * donorLid);
     const double faultForce = std::max(0.0, intactResistance - rawBendingForce) * faultWeakening;
     const double hinge = bendingForce + faultForce;

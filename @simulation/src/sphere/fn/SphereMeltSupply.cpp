@@ -1,3 +1,4 @@
+// Cohesive mantle decompression, plume excess-heat and hydrous arc-wedge melt supply (268 lines).
 #include "sphere/fn/SphereMeltSupply.hpp"
 
 #include "astronomy/constant/Sky.hpp"
@@ -141,7 +142,7 @@ MeltSupply mantleMeltSupply(const SpherePlanet& planet, int cell, ArcSupply arc,
     // thermal plume anomaly (> MantlePlumeExcessK above ambient upper-mantle convection;
     // Davies 1988; Sleep 1990; Crisp 1984; Herzberg et al. 2007, credits/planet.md).
     const double anomaly = interpolateMantle(sample, mantle.temp);
-    const double plumeFocus = std::clamp((anomaly - MantlePlumeExcessK) / 110.0, 0.0, 1.0);
+    const double plumeFocus = std::clamp((anomaly - MantlePlumeExcessK) / 100.0, 0.0, 1.0);
     const double buoyant = std::max(0.0, mantleDivergence - opening) * plumeFocus;
     if (passive <= 0.0 && buoyant <= 0.0 && arc.water <= 0.0) return {};
     const double potential = planet.state.mantlePotentialKelvin + anomaly;
