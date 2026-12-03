@@ -2,6 +2,7 @@
 // kinetic marine carbonate precipitation/burial, ice-lid gating and Urey decarbonation.
 #include "sphere/fn/PlanetCarbon.hpp"
 
+#include "mantle/fn/SilicateThermal.hpp"
 #include "core/fn/Exact.hpp"
 #include "core/fn/RootFind.hpp"
 #include "geometry/constant/Sphere.hpp"
@@ -14,7 +15,7 @@
 #include "sphere/fn/PlanetHeat.hpp"
 #include "sphere/fn/SphereHeatPipes.hpp"
 #include "sphere/fn/SphereOcean.hpp"
-#include "sphere/fn/WaterPhase.hpp"
+#include "radiation/fn/WaterPhase.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -82,8 +83,8 @@ void seedPlanetCarbon(SpherePlanet& planet) {
     auto& carbon = planet.carbon;
     carbon = {};
     const double potential = planet.state.mantlePotentialKelvin;
-    const double melt = mantleMeltMassKgM2(potential);
-    const double mantleMass = Area * (melt + mantleSolidMassKgM2(potential));
+    const double melt = mantle::mantleMeltMassKgM2(potential);
+    const double mantleMass = Area * (melt + mantle::mantleSolidMassKgM2(potential));
     carbon.mantleMol = mantleMass * MantleCarbonDioxideMassFraction / CarbonDioxideMolarKg;
     carbon.equilibratingMol = MagmaDegassingMantleShare * melt * MantleCarbonDioxideMassFraction / CarbonToColumnMass;
     carbon.inventoryMol = atmosphericCarbonMol(planet) + carbon.mantleMol;
@@ -111,7 +112,7 @@ MagmaCarbonPartition magmaCarbonAt(const SpherePlanet& planet, double meltKgM2) 
     double accessible = carbon.equilibratingMol;
     if (change > 0.0) {
         // Remelting draws the same fraction of the formerly solid mixed stock.
-        const double oldSolid = MagmaDegassingMantleShare * mantleSolidMassKgM2(planet.state.mantlePotentialKelvin);
+        const double oldSolid = MagmaDegassingMantleShare * mantle::mantleSolidMassKgM2(planet.state.mantlePotentialKelvin);
         if (oldSolid > 0.0)
             accessible += (carbon.mantleMol - accessible) * std::min(1.0, change / oldSolid);
     }
@@ -245,7 +246,7 @@ void stepPlanetCarbon(SpherePlanet& planet, double dtYears, core::Workers* worke
     double seaIceFrac = 0.0;
     if (waterKg > 0.0) {
         constexpr double SeaIceTransitionWidthK = 10.0; // K, Budyko (1969); Sellers (1969)
-        const double tFreeze = seawaterFreezeKelvin(planet.salinity);
+        const double tFreeze = radiation::seawaterFreezeKelvin(planet.salinity);
         const auto smoothIce = [](double u) {
             const double t = std::clamp(u, 0.0, 1.0);
             return t * t * (3.0 - 2.0 * t);
@@ -336,8 +337,8 @@ void stepPlanetCarbon(SpherePlanet& planet, double dtYears, core::Workers* worke
             }
             if (weatheringCache.valid && carbon.silicateCalciumMol > 0.0) {
                 const auto pressures = mobile > 0.0
-                    ? gasPressures({solution.atmosphereMol * PaPerBar / CarbonMolPerBar, oxygenWeight}, steam)
-                    : GasPressures{};
+                    ? radiation::gasPressures({solution.atmosphereMol * PaPerBar / CarbonMolPerBar, oxygenWeight}, steam)
+                    : radiation::GasPressures{};
                 const double stepCarbonPa = mobile > 0.0 ? pressures.carbonPa : 0.0;
                 const double stepPH = mobile > 0.0 ? solution.pH : std::numeric_limits<double>::quiet_NaN();
                 const CarbonWeatheringStep wStep = stepCarbonWeathering(

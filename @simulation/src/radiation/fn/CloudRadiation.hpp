@@ -1,11 +1,11 @@
 #pragma once
 
-#include "sphere/fn/ShortwaveAtmosphere.hpp"
+#include "radiation/fn/ShortwaveAtmosphere.hpp"
 
 #include <array>
 #include <cstddef>
 
-namespace derivean::sim {
+namespace derivean::radiation {
 
 // Insolation-weighted ground albedo classes:
 //   [0] open ocean   0.10      (Gilbert-Janizek et al. 2026, §3.7)
@@ -73,4 +73,4 @@ double cloudLongwaveDeltaWm2(const PreparedCloudOptics& prepared, double clearLo
 // One covered column, before any area or insolation weighting by the caller.
 CloudRadiationDelta cloudRadiation(const CloudRadiationInputs& inputs);
 
-} // namespace derivean::sim
+} // namespace derivean::radiation

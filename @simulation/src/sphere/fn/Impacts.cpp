@@ -430,10 +430,10 @@ bool applyCratersToPlanet(SpherePlanet& planet) {
                 constexpr double FelsicSolidusK = 1050.0;
                 const double localSurface = planet.surfaceKelvin
                     + (hasMantleTemp ? planet.state.surfaceThermalResponse * double(planet.mantleTemp[i]) : 0.0);
-                const double basaltEnthalpy = SilicateFusionJkg
-                    + SilicateHeatCapacity * (std::max(0.0, PrimordialSolidusK - localSurface) + ImpactSuperheatK);
-                const double felsicEnthalpy = SilicateFusionJkg
-                    + SilicateHeatCapacity * (std::max(0.0, FelsicSolidusK - localSurface) + ImpactSuperheatK);
+                const double basaltEnthalpy = mantle::SilicateFusionJkg
+                    + mantle::SilicateHeatCapacity * (std::max(0.0, mantle::PrimordialSolidusK - localSurface) + ImpactSuperheatK);
+                const double felsicEnthalpy = mantle::SilicateFusionJkg
+                    + mantle::SilicateHeatCapacity * (std::max(0.0, FelsicSolidusK - localSurface) + ImpactSuperheatK);
                 planet.magmaticCrust[i].lava.volume += meltBasalt;
                 planet.magmaticCrust[i].lava.enthalpy += meltBasalt * BasaltDensity * basaltEnthalpy;
                 planet.magmaticCrust[i].felsic.volume += meltFelsic;

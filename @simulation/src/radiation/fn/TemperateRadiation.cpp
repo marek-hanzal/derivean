@@ -1,4 +1,4 @@
-#include "sphere/fn/TemperateRadiation.hpp"
+#include "radiation/fn/TemperateRadiation.hpp"
 
 #include "core/fn/Approx.hpp"
 
@@ -7,7 +7,7 @@
 #include <cmath>
 #include <cstddef>
 
-namespace derivean::sim {
+namespace derivean::radiation {
 namespace {
 
 constexpr std::size_t SurfaceCount = 17;
@@ -172,4 +172,4 @@ double temperateLongwave(double surfaceKelvin, double stratosphereKelvin,
     return flux;
 }
 
-} // namespace derivean::sim
+} // namespace derivean::radiation

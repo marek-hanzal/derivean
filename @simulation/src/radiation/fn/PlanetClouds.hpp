@@ -1,14 +1,14 @@
 #pragma once
 
-#include "sphere/fn/CloudColumn.hpp"
-#include "sphere/fn/CloudRadiation.hpp"
-#include "sphere/fn/MarineCloud.hpp"
-#include "sphere/fn/PlanetHeat.hpp"
-#include "sphere/type/GeologicalCloud.hpp"
+#include "radiation/fn/CloudColumn.hpp"
+#include "radiation/fn/CloudRadiation.hpp"
+#include "radiation/fn/MarineCloud.hpp"
+#include "radiation/type/GeologicalCloud.hpp"
+#include "radiation/type/HeatContext.hpp"
 
 #include <array>
 
-namespace derivean::sim {
+namespace derivean::radiation {
 
 struct PlanetClouds {
     struct Band {
@@ -54,7 +54,7 @@ private:
 // Prepare deep convective (Ackerman & Marley 2001) and marine stratocumulus
 // (Wood & Bretherton 2006) cloud decks once per thermal step, outside the
 // surface-temperature root solver.
-PlanetClouds preparePlanetClouds(const PlanetHeatContext& context, DryGasColumn dry,
+PlanetClouds preparePlanetClouds(const HeatContext& context, DryGasColumn dry,
                                  double vaporKgM2, double surfaceKelvin,
                                  double incidentWm2, double interiorWm2,
                                  bool hasCondensableWater);
@@ -62,18 +62,43 @@ PlanetClouds preparePlanetClouds(const PlanetHeatContext& context, DryGasColumn 
 // Evaluate coupled shortwave absorption (ShortwaveAtmosphere + Heng 37-band SW cloud
 // reflection) and longwave emission (clear-sky OLR + Stephens broadband IR cloud delta)
 // for a candidate surface temperature inside the thermal solver.
-PlanetRadiativeState evaluatePlanetRadiation(const PlanetHeatContext& context, const PlanetClouds& clouds,
+PlanetRadiativeState evaluatePlanetRadiation(const HeatContext& context, const PlanetClouds& clouds,
                                              DryGasColumn dry, double vaporKgM2, double liquidKgM2,
                                              double surfaceKelvin, double incidentWm2,
                                              bool hasCondensableWater);
 
 // Blend two bracket-endpoint cloud decks continuously while evaluating clear-sky
 // shortwaveAtmosphere and planetLongwave strictly once per root-solver iteration.
-PlanetRadiativeState evaluatePlanetRadiationBlended(const PlanetHeatContext& context,
+PlanetRadiativeState evaluatePlanetRadiationBlended(const HeatContext& context,
                                                     const PlanetClouds& cloudsLo,
                                                     const PlanetClouds& cloudsHi, double blendWeight,
                                                     DryGasColumn dry, double vaporKgM2, double liquidKgM2,
                                                     double surfaceKelvin, double incidentWm2,
                                                     bool hasCondensableWater);
 
-} // namespace derivean::sim
+namespace detail {
+
+struct BandSurface {
+    double areaShare{};
+    double solarWeight{}; // sum of insolW * areaShare over this latitude band
+    ShortwaveCover solar{}; // insolation-weighted cover per global m²
+    double openSeaArea{};
+    double openSeaSolar{};
+    double meanSeaKelvin{};
+};
+
+struct GlobalSurface {
+    std::array<BandSurface, CloudLatitudeBands> bands{};
+    ShortwaveCover totalSolar{};
+    double totalSolarWeight{};
+};
+
+ShortwaveGasColumn shortwaveGasColumn(DryGasColumn dry, double vaporKgM2);
+GlobalSurface surfaceCoverAt(const HeatContext& prof, double surfaceKelvin, bool hasCondensableWater);
+double troposphericVaporKgM2(DryGasColumn dry, double wellMixedVaporKgM2, double surfaceKelvin);
+double equilibriumLatentShare(DryGasColumn dry, double vaporKgM2, double surfaceKelvin);
+double dotCover(const ShortwaveCover& a, const ShortwaveCover& b);
+void addCloudStock(GeologicalCloud& stock, std::size_t band, const CloudColumn& cloud, double areaShare);
+
+} // namespace detail
+} // namespace derivean::radiation

@@ -6,6 +6,7 @@
 #include "chronology/constant/Timeline.hpp"
 #include "mantle/constant/Mantle.hpp"
 #include "physics/constant/Water.hpp"
+#include "mantle/fn/SilicateThermal.hpp"
 #include "sphere/constant/Crust.hpp"
 #include "sphere/fn/LidConductance.hpp"
 #include "sphere/fn/MantleMelting.hpp"
@@ -132,8 +133,8 @@ void checkStokesScalingAndMagmaDecay() {
     for (double& t : mHalf.temp) t *= 0.5;
     refreshMantleStokesVelocity(mHalf, mantle::ReferenceMantleKelvin, 288.0);
     refreshMantleStokesVelocity(mCool, 1450.0, 288.0);
-    const double expectedCoolScale = core::exact::cbrt(mantleSolidViscosityRatio(1450.0) / ((1450.0 - 288.0) / (mantle::ReferenceMantleKelvin - 288.0)))
-        / mantleSolidViscosityRatio(1450.0);
+    const double expectedCoolScale = core::exact::cbrt(mantle::mantleSolidViscosityRatio(1450.0) / ((1450.0 - 288.0) / (mantle::ReferenceMantleKelvin - 288.0)))
+        / mantle::mantleSolidViscosityRatio(1450.0);
     require(m1.rmsSpeed > 0.01 && std::abs(mHalf.rmsSpeed - 0.5 * m1.rmsSpeed) < 1.0e-12 * m1.rmsSpeed &&
             std::abs(mCool.rmsSpeed - expectedCoolScale * m1.rmsSpeed) < 1.0e-12 * m1.rmsSpeed,
             "Stokes buoyancy velocity scales linearly with thermal anomaly and boundary-layer Ra^(2/3) viscosity");
@@ -159,7 +160,7 @@ void checkSupercontinentNoDipoleCollapse() {
         planet.velocity[size_t(i)] = cross(omega, grid.centre[size_t(i)]) * geometry::PlanetRadius;
     }
 
-    const double boundaryM = mantleBoundaryDepth(mantle::ReferenceMantleKelvin, 288.0);
+    const double boundaryM = mantle::mantleBoundaryDepth(mantle::ReferenceMantleKelvin, 288.0);
     for (int step = 0; step < 200; ++step) {
         std::vector<double> cond, slab, velE, velN, rad;
         projectTectonicFeedbackToMantle(planet, boundaryM, cond, slab, &velE, &velN, &rad);
@@ -327,7 +328,7 @@ void checkMagmaOceanWaterConvergenceAndSlabSink() {
     base.time = 4.5e9;
     base.state.magmaOceanClosed = true;
     base.state.mantlePotentialKelvin = 1585.0;
-    base.state.equilibratingMeltKgM2 = mantleMeltMassKgM2(1585.0);
+    base.state.equilibratingMeltKgM2 = mantle::mantleMeltMassKgM2(1585.0);
     base.state.lithosphereM = 20'000.0;
     base.state.magmaExtractionFlux = 3.0;
     base.surfaceKelvin = 350.0;
@@ -401,9 +402,9 @@ void checkMagmaOceanWaterConvergenceAndSlabSink() {
             "slabCooling centroid lies down-dip on overriding side (>0.5*SlabArcOffsetM, within 3 deg of dipCenter)");
 
     // Global thermal step conserves total planetary energy to < 1e-9 without artificial slab heating.
-    const double e0 = mantleEnthalpyJm2(slabTest.state.mantlePotentialKelvin) + surfaceEnthalpyJm2(slabTest);
+    const double e0 = mantle::mantleEnthalpyJm2(slabTest.state.mantlePotentialKelvin) + surfaceEnthalpyJm2(slabTest);
     const auto flux = stepPlanetHeat(slabTest, 1.0e6, 1.0e6 * astronomy::JulianYear, lidConductance(slabTest));
-    const double e1 = mantleEnthalpyJm2(slabTest.state.mantlePotentialKelvin) + surfaceEnthalpyJm2(slabTest);
+    const double e1 = mantle::mantleEnthalpyJm2(slabTest.state.mantlePotentialKelvin) + surfaceEnthalpyJm2(slabTest);
     const double expectedDE = (flux.absorbed + flux.radiogenic - flux.outgoing) * (1.0e6 * astronomy::JulianYear);
     require(std::abs((e1 - e0) - expectedDE) / std::abs(e0) < 1.0e-9,
             "global planetary thermal step conserves energy to < 1e-9");
@@ -438,8 +439,8 @@ void checkSlabEnthalpyConservationAndContinentalBlanketing() {
             powerThinW += slabThin[idx] * nodeArea;
         }
     }
-    const double deltaTLid = 1600.0 - 0.5 * (300.0 + std::min(PrimordialSolidusK, 1600.0));
-    const double expectedPowerW = 0.35 * mantle::MantleDensity * SilicateHeatCapacity * deltaTLid
+    const double deltaTLid = 1600.0 - 0.5 * (300.0 + std::min(mantle::PrimordialSolidusK, 1600.0));
+    const double expectedPowerW = 0.35 * mantle::MantleDensity * mantle::SilicateHeatCapacity * deltaTLid
         * (60'000.0 / 7'000.0) * p.tectonics.slabBasalt[0][0] / (24.0 * chronology::Myr * astronomy::JulianYear);
     require(std::abs(powerStdW - expectedPowerW) / expectedPowerW < 1.0e-6
             && std::abs(powerThinW - powerStdW) / powerStdW < 1.0e-12,
@@ -473,7 +474,7 @@ void checkSlabEnthalpyConservationAndContinentalBlanketing() {
             }
         }
     }
-    const double boundaryM = mantleBoundaryDepth(mantle::ReferenceMantleKelvin, 288.0);
+    const double boundaryM = mantle::mantleBoundaryDepth(mantle::ReferenceMantleKelvin, 288.0);
     for (int step = 0; step < 80; ++step) {
         std::vector<double> cFlux, sFlux, rFlux;
         projectTectonicFeedbackToMantle(blank, boundaryM, cFlux, sFlux, nullptr, nullptr, &rFlux);
@@ -498,8 +499,8 @@ void checkMagmaSolidificationPerturbationGrowth() {
     // Issue #52: solid-state convection velocity stays physically bounded through the magma-ocean
     // mush transition (no 232 km/yr mush-viscosity velocity spike), and tiny thermal perturbations
     // grow monotonically across solidification without underflowing to 1e-45 K.
-    const double uMush = mantleConvectionSpeed(1825.0, 420.0);
-    const double uLockup = mantleConvectionSpeed(1800.0, 410.0);
+    const double uMush = mantle::mantleConvectionSpeed(1825.0, 420.0);
+    const double uLockup = mantle::mantleConvectionSpeed(1800.0, 410.0);
     require(uMush > 0.01 && uMush < 1.0 && uLockup > 0.05 && uLockup < 1.0,
             "solid-state mantleConvectionSpeed stays bounded (O(10 cm/yr)) across magma-ocean mush lockup");
 
@@ -600,7 +601,7 @@ void checkStokesDynamicTopographyKernel() {
     const double hPole = sampleMantleDynamicTopographyM(m, geometry::Vec3{0.0, 0.0, 1.0});
     const double hEq = sampleMantleDynamicTopographyM(m, geometry::Vec3{1.0, 0.0, 0.0});
     const double expectedPole = (mantle::UpperMantleDensity / AsthenosphereDensity)
-        * kernels[2] * SilicateExpansion * mantleStokesBuoyancyLayerDepthM() * PoleAnomalyK;
+        * kernels[2] * mantle::SilicateExpansion * mantleStokesBuoyancyLayerDepthM() * PoleAnomalyK;
     require(std::abs(meanH) < 1.0e-10 && hPole > 500.0 && hPole < 2000.0 && hEq < -250.0
             && std::abs(hPole - expectedPole) < 25.0 && std::abs(hEq + 0.5 * expectedPole) < 25.0,
             "Stokes dynamic topography field is zero-mean, uplifts hot upwellings (~1 km), and matches exact H_2 mode");
@@ -683,7 +684,7 @@ void checkDiscretePlumesHotspotTrackAndEventLedger() {
     require(isHead && axisExcess >= 150.0 && axisExcess <= 300.0,
             "samplePlumeAnomalyK reports plume-head thermal excess and active head flag");
     constexpr double PlanetArea = 4.0 * std::numbers::pi * geometry::PlanetRadius * geometry::PlanetRadius;
-    const double plumeHeatWm2 = (m.plumes[0].buoyancyFluxKgS * (SilicateHeatCapacity / LithosphereExpansion)) / PlanetArea;
+    const double plumeHeatWm2 = (m.plumes[0].buoyancyFluxKgS * (mantle::SilicateHeatCapacity / LithosphereExpansion)) / PlanetArea;
     require(plumeHeatWm2 <= CmbCapWm2 + 1.0e-12,
             "active plume heat flux never exceeds physical CMB thermal boundary layer budget");
 

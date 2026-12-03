@@ -1,12 +1,12 @@
 #include "sphere/fn/CoreHeat.hpp"
 
+#include "mantle/fn/SilicateThermal.hpp"
 #include "core/fn/Approx.hpp"
 #include "core/fn/Exact.hpp"
 #include "core/fn/RootFind.hpp"
 #include "geometry/constant/Sphere.hpp"
 #include "mantle/constant/Mantle.hpp"
 #include "physics/constant/Earth.hpp"
-#include "sphere/fn/PlanetHeat.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -34,7 +34,7 @@ constexpr double AdiabaticSlopeM2 = 1.0 / (CoreAdiabatM * CoreAdiabatM);
 constexpr double PhaseSpan = (IronSlopeM2 - AdiabaticSlopeM2) * CoreRadiusM * CoreRadiusM;
 const double PhaseOnsetKelvin = CentralSolidusK * core::exact::exp(-AdiabaticSlopeM2 * CoreRadiusM * CoreRadiusM);
 const double MantleBaseKelvinPerPotential =
-    core::exact::exp(SilicateExpansion * physics::Gravity * mantle::MantleShellDepthM / SilicateHeatCapacity);
+    core::exact::exp(mantle::SilicateExpansion * physics::Gravity * mantle::MantleShellDepthM / mantle::SilicateHeatCapacity);
 
 // Lower-mantle bridgmanite CMB boundary-layer conductance per planet surface area
 // (Lay et al. 2008; Mitrovica & Forte 2004; Tackley 2012; Ohta et al. 2012; Nimmo 2015).
@@ -87,7 +87,7 @@ CoreHeatExchange exchangeCoreHeat(double boundaryKelvin, double mantlePotentialK
     if (!(conductance > 0.0)) return {boundaryKelvin, 0.0};
     const double conductanceTime = seconds * conductance;
     const double coreBefore = coreEnthalpyJm2(boundaryKelvin);
-    const double mantleBefore = mantleEnthalpyJm2(mantlePotentialKelvin);
+    const double mantleBefore = mantle::mantleEnthalpyJm2(mantlePotentialKelvin);
     const double low = std::min(boundaryKelvin, baseKelvin);
     const double high = std::max(boundaryKelvin, baseKelvin);
     if (high - low <= 1.0e-12) return {boundaryKelvin, 0.0};
@@ -97,7 +97,7 @@ CoreHeatExchange exchangeCoreHeat(double boundaryKelvin, double mantlePotentialK
     // residual(T) = paid(T) - conductanceTime * (T - baseAfter(T)) is strictly decreasing.
     const auto residual = [&](double kelvin) {
         const double paid = coreBefore - coreEnthalpyJm2(kelvin);
-        const double baseAfter = MantleBaseKelvinPerPotential * mantlePotentialFromEnthalpy(mantleBefore + paid);
+        const double baseAfter = MantleBaseKelvinPerPotential * mantle::mantlePotentialFromEnthalpy(mantleBefore + paid);
         return paid - conductanceTime * (kelvin - baseAfter);
     };
     const double fLow = residual(low);

@@ -1,13 +1,13 @@
-#include "sphere/fn/PlanetRadiation.hpp"
+#include "radiation/fn/PlanetRadiation.hpp"
 
 #include "core/fn/Approx.hpp"
 #include "physics/constant/Earth.hpp"
-#include "sphere/fn/TemperateRadiation.hpp"
+#include "radiation/fn/TemperateRadiation.hpp"
 
 #include <algorithm>
 #include <cmath>
 
-namespace derivean::sim {
+namespace derivean::radiation {
 namespace {
 
 constexpr double Bar = 1.0e5;
@@ -105,4 +105,4 @@ double planetLongwave(double surfaceKelvin, double waterPartialPa, double carbon
     return std::min(blackbody, std::max(flux, f0 * (1.0 + 1.0e-4 * (surfaceKelvin - MeltModelMinimumKelvin))));
 }
 
-} // namespace derivean::sim
+} // namespace derivean::radiation

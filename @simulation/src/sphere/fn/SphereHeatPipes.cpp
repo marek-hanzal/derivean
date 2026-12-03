@@ -2,6 +2,7 @@
 // column update and share its deterministic reductions.
 #include "sphere/fn/SphereHeatPipes.hpp"
 
+#include "mantle/fn/SilicateThermal.hpp"
 #include "astronomy/constant/Sky.hpp"
 #include "core/fn/Approx.hpp"
 #include "core/fn/Exact.hpp"
@@ -88,7 +89,7 @@ size_t buildColumnRoof(double roofM, double sedM, double felsicM, double basaltM
 
 MagmaticStock coolStock(MagmaticStock& stock, const MagmaticStock& incoming,
                         double depth, double surfaceKelvin, double seconds,
-                        double solidus = PrimordialSolidusK, double quenchFactor = 1.0) {
+                        double solidus = mantle::PrimordialSolidusK, double quenchFactor = 1.0) {
     if (stock.volume <= 0.0 && incoming.volume <= 0.0) {
         stock.water += incoming.water;
         stock.carbonMol += incoming.carbonMol;
@@ -97,8 +98,8 @@ MagmaticStock coolStock(MagmaticStock& stock, const MagmaticStock& incoming,
     // First conductive mode of a layer cooled through its upper face. The
     // Stefan number reduces the rate to pay the silicate latent heat.
     // Submarine / ocean-edge hydrothermal cracking accelerates lava quenching (Lister 1974).
-    const double sensible = SilicateHeatCapacity * std::max(0.0, solidus - surfaceKelvin);
-    const double stefan = sensible / (sensible + SilicateFusionJkg);
+    const double sensible = mantle::SilicateHeatCapacity * std::max(0.0, solidus - surfaceKelvin);
+    const double stefan = sensible / (sensible + mantle::SilicateFusionJkg);
     const double mode = std::numbers::pi / (2.0 * depth);
     const double interval = stefan > 0.0
         ? seconds * mantle::SilicateThermalDiffusivity * std::max(1.0, quenchFactor) * stefan * mode * mode
@@ -143,8 +144,8 @@ MagmaticStock remeltBasalt(const MagmaticStock& cooling, double layerVolume, dou
     // Heat below the solidus leaves through the lid. Superheat above it can
     // melt the neighbouring host. Charge the new melt's full enthalpy above
     // the same surface reference as the arriving magma.
-    const double rockEnthalpy = BasaltDensity * (SilicateFusionJkg
-        + SilicateHeatCapacity * std::max(0.0, PrimordialSolidusK - surfaceKelvin));
+    const double rockEnthalpy = BasaltDensity * (mantle::SilicateFusionJkg
+        + mantle::SilicateHeatCapacity * std::max(0.0, mantle::PrimordialSolidusK - surfaceKelvin));
     const double superheat = std::max(0.0, cooling.enthalpy - cooling.volume * rockEnthalpy);
     const double melted = std::min(layerVolume, superheat / rockEnthalpy);
     return {melted, melted * rockEnthalpy};
@@ -230,7 +231,7 @@ void stepSphereHeatPipes(SpherePlanet& planet, double dtYears, core::Workers* wo
     arrival.assign(size_t(cells), MeltSupply{});
     demand.assign(size_t(blocks), MeltSupply{});
     if (canExtract) {
-        const double solidMantleMass = mantleSolidMassKgM2(planet.state.mantlePotentialKelvin) * planetArea;
+        const double solidMantleMass = mantle::mantleSolidMassKgM2(planet.state.mantlePotentialKelvin) * planetArea;
         const double mantleWaterFraction = solidMantleMass > 0.0
             ? std::clamp(planet.ledger.trappedWater * physics::LiquidEquivalentDensity / solidMantleMass, 0.0, 0.05)
             : 0.0;
@@ -331,7 +332,7 @@ void stepSphereHeatPipes(SpherePlanet& planet, double dtYears, core::Workers* wo
     // both the volume of incoming rock and the transported heat.
     const double extracted = std::min(planet.ledger.interiorBasalt, requested.magma.volume);
     const double fraction = requested.magma.volume > 0.0 ? extracted / requested.magma.volume : 0.0;
-    const double mantleMass = planetArea * (mantleSolidMassKgM2(potential) + mantleMeltMassKgM2(potential));
+    const double mantleMass = planetArea * (mantle::mantleSolidMassKgM2(potential) + mantle::mantleMeltMassKgM2(potential));
     const double mantleCarbonShare = mantleMass > 0.0
         ? std::min(1.0, fraction * requested.carbonSourceVolume * BasaltDensity / mantleMass) : 0.0;
     const double drawnCarbon = planet.carbon.mantleMol * mantleCarbonShare;
@@ -547,10 +548,10 @@ void stepSphereHeatPipes(SpherePlanet& planet, double dtYears, core::Workers* wo
             double bgExtrusiveVol = 0.0;
             if (volume > 0.0) {
                 const double magmaK = localSurface
-                    + std::max(0.0, enthalpy / (volume * BasaltDensity) - SilicateFusionJkg) / SilicateHeatCapacity;
+                    + std::max(0.0, enthalpy / (volume * BasaltDensity) - mantle::SilicateFusionJkg) / mantle::SilicateHeatCapacity;
                 const double localMantleK = planet.state.mantlePotentialKelvin
                     + std::max(double(planet.mantleTemp[i]), plumeHit.excessKelvin);
-                const double lidBaseK = std::min(PrimordialSolidusK, std::max(localSurface, localMantleK));
+                const double lidBaseK = std::min(mantle::PrimordialSolidusK, std::max(localSurface, localMantleK));
                 const auto streamExtrusive = [&](double partVol, double partWater, double streamArea, double roofM,
                                                  double rSed, double rFel, double rBas,
                                                  double liquidDensityKgM3 = BasaltLiquidDensityKgM3) {
@@ -676,7 +677,7 @@ void stepSphereHeatPipes(SpherePlanet& planet, double dtYears, core::Workers* wo
                         const double felsicVol = reactedBasalt * (BasaltDensity / FelsicDensity);
                         const double reactedEnthalpy = maficIntrusive.enthalpy * volFrac;
                         const double daciteEnthalpy = felsicVol * FelsicDensity
-                            * (SilicateFusionJkg + SilicateHeatCapacity * std::max(0.0, phase.extractKelvin - localSurface));
+                            * (mantle::SilicateFusionJkg + mantle::SilicateHeatCapacity * std::max(0.0, phase.extractKelvin - localSurface));
                         const double felsicEnthalpy = std::min(reactedEnthalpy, daciteEnthalpy);
                         const double felsicWater = std::min(maficIntrusive.water,
                             arcIntrusiveWater * std::clamp(reactedBasalt / arcIntrusiveVol, 0.0, 1.0));
@@ -739,7 +740,7 @@ void stepSphereHeatPipes(SpherePlanet& planet, double dtYears, core::Workers* wo
             const double felsicConvect = magmaChamberNusselt(
                 SilicicLiquidDensityKgM3, FelsicMeltSpanK, felsicThickM, FelsicMushViscosityPaS);
             auto crystallizedIntrusion = coolStock(hot.intrusion, maficIntrusive, intrusionRoofM, localSurface, seconds,
-                                                   PrimordialSolidusK, intrusionConvect);
+                                                   mantle::PrimordialSolidusK, intrusionConvect);
             // Exposed extrusive lava cools through its actual lava column via Rayleigh-Bénard
             // internal mush convection (Hardee 1980; Priestley 1959) plus submarine hydrothermal
             // fracture-penetration quenching (Lister 1974: Nu_hydro = u_crack * H / kappa) on
@@ -752,7 +753,7 @@ void stepSphereHeatPipes(SpherePlanet& planet, double dtYears, core::Workers* wo
                 ? (HydrothermalCrackSpeedMps * lavaDepth) / mantle::SilicateThermalDiffusivity
                 : 0.0;
             auto crystallizedLava = coolStock(hot.lava, extrusive, lavaDepth, localSurface, seconds,
-                                              PrimordialSolidusK, lavaRbNu + lavaHydroNu);
+                                              mantle::PrimordialSolidusK, lavaRbNu + lavaHydroNu);
             auto crystallizedFelsic = coolStock(hot.felsic, arcFelsicIncoming,
                                                 felsicRoofM,
                                                 localSurface, seconds, material::definition::Granite.solidus, felsicConvect);

@@ -10,10 +10,10 @@
 #include "core/service/Workers.hpp"
 #include "geometry/constant/Sphere.hpp"
 #include "geometry/fn/Frame.hpp"
-#include "sphere/fn/AirThermodynamics.hpp"
+#include "radiation/fn/AirThermodynamics.hpp"
 #include "sphere/fn/SpectralAir.hpp"
 #include "sphere/fn/SphereMarine.hpp"
-#include "sphere/fn/WaterPhase.hpp"
+#include "radiation/fn/WaterPhase.hpp"
 
 #include <algorithm>
 #include <array>
@@ -186,7 +186,7 @@ geometry::Vec3 prevailingSphereWind(geometry::Vec3 u, double angularSpeed) {
 
 double abyssalOceanKelvin(double surfaceKelvin, double boilingKelvin, double salinity) {
     const double sal = std::max(0.0, salinity);
-    const double meanFreeze = seawaterFreezeKelvin(sal);
+    const double meanFreeze = radiation::seawaterFreezeKelvin(sal);
     const double tMaxDensity = std::clamp(277.13 - 0.215 * sal, meanFreeze, 277.15);
     const double safeMax = std::max(meanFreeze, boilingKelvin);
     const double deepFloor = std::min(safeMax, std::max(meanFreeze + 0.5, tMaxDensity));
@@ -196,7 +196,7 @@ double abyssalOceanKelvin(double surfaceKelvin, double boilingKelvin, double sal
 double oceanIceCover(double salinity, double surfaceKelvin) {
     // Millero (1978) seawater freezing point depression T_f(S): strictly 0 above T_f
     // and reaches 1.0 (100% closure) at T <= T_f (no freezing above 0 °C / T_f).
-    const double freezing = seawaterFreezeKelvin(salinity);
+    const double freezing = radiation::seawaterFreezeKelvin(salinity);
     return surfaceKelvin <= freezing ? 1.0 : 0.0;
 }
 
@@ -220,8 +220,8 @@ double oceanTemperatureForInsolation(double cosLat, double surfaceKelvin) {
 
     const auto moistFactor = [=](double tK) {
         const double t = std::clamp(tK, 150.0, RefBoilK);
-        const double es = saturatedWaterPressurePa(t);
-        const double lv = waterVaporisationHeat(t);
+        const double es = radiation::saturatedWaterPressurePa(t);
+        const double lv = radiation::waterVaporisationHeat(t);
         const double qs = (MolarRatioEps * es) / (RefPressurePa + MolarRatioEps * es);
         const double dqsDt = qs * (1.0 - qs) * lv / (VaporGasR * t * t);
         return 1.0 + MeanMarineRH * (lv / DryAirCp) * dqsDt;
@@ -234,7 +234,7 @@ double oceanTemperatureForInsolation(double cosLat, double surfaceKelvin) {
 }
 
 double equilibriumOceanSst(double cosLat, double surfaceKelvin, double boilingKelvin, double salinity) {
-    const double freezing = seawaterFreezeKelvin(salinity);
+    const double freezing = radiation::seawaterFreezeKelvin(salinity);
     const double hi = std::max(freezing, boilingKelvin);
     return std::clamp(oceanTemperatureForInsolation(cosLat, surfaceKelvin), freezing, hi);
 }
@@ -260,9 +260,9 @@ void solveSphereOcean(SpherePlanet& planet, const SpectralAir* air, core::Worker
     // Actual state-dependent gas-mixture air density and seawater EOS ρ_w(T, S).
     const double meanSal = std::max(0.0, planet.salinity);
     const double surfP = planet.state.surfacePressurePa > 0.0 ? planet.state.surfacePressurePa : 101325.0;
-    const AirColumnGas airGas = airColumnGas({planet.state.co2Bar * 1.0e5, planet.state.oxygenBar * 1.0e5});
+    const radiation::AirColumnGas airGas = radiation::airColumnGas({planet.state.co2Bar * 1.0e5, planet.state.oxygenBar * 1.0e5});
     const double refT = std::max(180.0, planet.surfaceKelvin);
-    const auto airThermo = airPointThermodynamics(airGas, surfP, refT, 0.0);
+    const auto airThermo = radiation::airPointThermodynamics(airGas, surfP, refT, 0.0);
     const double rhoAir = std::clamp(airThermo.densityKgM3, 0.05, 200.0);
     const double rhoWater = std::clamp(1000.0 + 0.78 * meanSal - 0.20 * (planet.surfaceKelvin - 277.15), 900.0, 1300.0);
     // Stommel (1948) Eq. 14 / Vallis (2017) §19.1: western boundary layer width L_S = 100 km
@@ -405,7 +405,7 @@ void solveSphereOcean(SpherePlanet& planet, const SpectralAir* air, core::Worker
     const double salLo = std::max(0.0, meanSal * 0.70);
     const double salHi = std::min(350.0, meanSal * 1.26);
     const double maxSst = planet.state.boilingKelvin;
-    const double meanFreeze = seawaterFreezeKelvin(meanSal);
+    const double meanFreeze = radiation::seawaterFreezeKelvin(meanSal);
     const double safeMaxSst = std::max(meanFreeze, maxSst);
     const double deepTemp = abyssalOceanKelvin(planet.surfaceKelvin, maxSst, meanSal);
     const bool hasMagmaShare = planet.magmaShare.size() == n;
@@ -488,7 +488,7 @@ void solveSphereOcean(SpherePlanet& planet, const SpectralAir* air, core::Worker
 
     auto seaIceAt = [&](size_t i) -> double {
         if (ws.cells[i].depth <= 0.0 || ws.lavaPlumeHeat[i] >= 0.05) return 0.0;
-        const double tFreeze = seawaterFreezeKelvin(ws.sal[i]);
+        const double tFreeze = radiation::seawaterFreezeKelvin(ws.sal[i]);
         // Surface heat deficit below seawater freezing point: 0 strictly above T_f,
         // smoothly reaching 1.0 (100% ice closure) when surface heat deficit >= 2.0 K.
         if (ws.tUnclamped[i] >= tFreeze) return 0.0;
@@ -507,7 +507,7 @@ void solveSphereOcean(SpherePlanet& planet, const SpectralAir* air, core::Worker
     constexpr double AlbedoDiff = 0.64 - 0.07; // sea-ice vs open-ocean albedo contrast (Budyko 1969; Stephens et al. 2015)
     constexpr double EffectiveEmissivity = 0.614; // (255 K / 288 K)^4 effective OLR emissivity (Stephens et al. 2012)
     const double tRef = std::max(220.0, std::min(320.0, planet.surfaceKelvin));
-    const double radSens = std::max(1.5, 4.0 * EffectiveEmissivity * StefanBoltzmann * tRef * tRef * tRef);
+    const double radSens = std::max(1.5, 4.0 * EffectiveEmissivity * radiation::StefanBoltzmann * tRef * tRef * tRef);
     const double mixedLayerHeatCapJm2K = rhoWater * LiquidWaterHeatCapacityJkgK * MixedDepth;
     const size_t wetCount = ws.wet.size();
     for (int outer = 0; outer < 3; ++outer) {
@@ -604,7 +604,7 @@ void solveSphereOcean(SpherePlanet& planet, const SpectralAir* air, core::Worker
                 const size_t i = size_t(ws.wet[wi]);
                 const auto& cell = ws.cells[i];
                 const auto& row = ws.sweepRows[wi];
-                const double tFreeze = seawaterFreezeKelvin(ws.sal[i]);
+                const double tFreeze = radiation::seawaterFreezeKelvin(ws.sal[i]);
                 double tRhs = row.tBaseRhs;
                 double sRhs = row.sBaseRhs;
                 for (uint8_t f = 0; f < cell.openCount; ++f) {

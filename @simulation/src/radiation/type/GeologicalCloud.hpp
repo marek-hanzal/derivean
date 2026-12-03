@@ -4,7 +4,7 @@
 #include <cstddef>
 #include <numeric>
 
-namespace derivean::sim {
+namespace derivean::radiation {
 
 inline constexpr std::size_t CloudLatitudeBands = 4;
 
@@ -22,4 +22,4 @@ struct GeologicalCloud {
     bool operator==(const GeologicalCloud&) const = default;
 };
 
-} // namespace derivean::sim
+} // namespace derivean::radiation

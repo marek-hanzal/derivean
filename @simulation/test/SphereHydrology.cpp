@@ -1,6 +1,7 @@
 // Cohesive hydrology and atmospheric radiation coverage (2058 lines), from water phase and basin
 // storage through circulation, drainage and its material transport.
 #include "astronomy/constant/Sky.hpp"
+#include "mantle/fn/SilicateThermal.hpp"
 #include "sphere/constant/Fluvial.hpp"
 #include "chronology/constant/Timeline.hpp"
 #include "hydrology/fn/Evaporation.hpp"
@@ -17,7 +18,7 @@
 #include "sphere/fn/PlanetCarbon.hpp"
 #include "sphere/fn/PlanetEvolution.hpp"
 #include "sphere/fn/PlanetHeat.hpp"
-#include "sphere/fn/PlanetRadiation.hpp"
+#include "radiation/fn/PlanetRadiation.hpp"
 #include "sphere/fn/SphereSurfacePhase.hpp"
 #include "sphere/fn/SpectralAir.hpp"
 #include "spectral/fn/SpectralBasis.hpp"
@@ -28,8 +29,8 @@
 #include "sphere/fn/SpherePlanet.hpp"
 #include "sphere/fn/SphereQuery.hpp"
 #include "sphere/fn/SphereSurface.hpp"
-#include "sphere/fn/TemperateRadiation.hpp"
-#include "sphere/fn/WaterPhase.hpp"
+#include "radiation/fn/TemperateRadiation.hpp"
+#include "radiation/fn/WaterPhase.hpp"
 #include "sphere/fn/WeatherWater.hpp"
 
 #include <algorithm>
@@ -70,14 +71,14 @@ void checkAtmosphericRadiation() {
     constexpr double surface = 250.0 + 2.0 * 3750.0 / 199.0;
     constexpr double skin = 180.0 + 2.0 * 170.0 / 9.0;
     constexpr double water = 11'497'569.953977356;
-    const double lowCarbon = temperateLongwave(surface, skin, water, 1'350.3140378698736);
-    const double highCarbon = temperateLongwave(surface, skin, water, 5'484.416576121021);
+    const double lowCarbon = radiation::temperateLongwave(surface, skin, water, 1'350.3140378698736);
+    const double highCarbon = radiation::temperateLongwave(surface, skin, water, 5'484.416576121021);
     expect(std::abs(lowCarbon - 241.35400381457532) < 0.001 &&
            std::abs(highCarbon - 231.04596814139114) < 0.001 && highCarbon < lowCarbon,
            "the cool radiative closure matches source fluxes and responds to CO₂", lowCarbon, highCarbon);
     for (const double edge : {500.0, 550.0}) {
-        const double below = planetLongwave(edge - 1.0e-5, 1.0e6, 1.0e6, water, skin);
-        const double above = planetLongwave(edge + 1.0e-5, 1.0e6, 1.0e6, water, skin);
+        const double below = radiation::planetLongwave(edge - 1.0e-5, 1.0e6, 1.0e6, water, skin);
+        const double above = radiation::planetLongwave(edge + 1.0e-5, 1.0e6, 1.0e6, water, skin);
         expect(std::isfinite(below) && std::isfinite(above) && std::abs(below - above) < 0.01,
                "the overlapping radiative models join without a flux jump", below, above);
     }
@@ -88,7 +89,7 @@ void checkAtmosphericRadiation() {
             for (const double wBar : {0.0, 1.0, 270.0, 300.0}) {
                 double prev = -1.0;
                 for (int t = 100; t <= 2500; t += 25) {
-                    const double f = planetLongwave(double(t), wBar * 1.0e5, cBar * 1.0e5, wBar * 1.0e5, tStrat);
+                    const double f = radiation::planetLongwave(double(t), wBar * 1.0e5, cBar * 1.0e5, wBar * 1.0e5, tStrat);
                     expect(std::isfinite(f) && f > prev,
                            "planetLongwave is strictly monotonic across 100..2500 K including RGB T_strat", double(t), f - prev);
                     prev = f;
@@ -97,18 +98,18 @@ void checkAtmosphericRadiation() {
         }
     }
     // Stagnant-lid convection must never outpace mobile-lid convection even at small theta (hot surface).
-    expect(mantleBoundaryDepth(1600.0, 1400.0, 0.0) >= mantleBoundaryDepth(1600.0, 1400.0, 1.0) - 1.0e-9,
+    expect(mantle::mantleBoundaryDepth(1600.0, 1400.0, 0.0) >= mantle::mantleBoundaryDepth(1600.0, 1400.0, 1.0) - 1.0e-9,
            "stagnant-lid boundary layer is never thinner than mobile-lid at small theta");
     // High-stratosphere continuation above 236.67 K (RGB era) increases emission smoothly.
-    const double s236 = temperateLongwave(450.0, 236.67, 270.0e5, 40.0);
-    const double s300 = temperateLongwave(450.0, 300.0, 270.0e5, 40.0);
+    const double s236 = radiation::temperateLongwave(450.0, 236.67, 270.0e5, 40.0);
+    const double s300 = radiation::temperateLongwave(450.0, 300.0, 270.0e5, 40.0);
     expect(s300 > s236, "stratospheric emission continues smoothly above 236.67 K", s236, s300);
 
     // W5-H1: Murphy & Koop (2005) ice sublimation below 273.16 K & sub-triple boiling point.
-    const double p200 = saturatedWaterPressurePa(200.0);
+    const double p200 = radiation::saturatedWaterPressurePa(200.0);
     expect(p200 > 0.14 && p200 < 0.19, "ice sublimation vapor pressure at 200 K matches Murphy & Koop (~0.163 Pa)", p200);
-    expect(boilingPointK(100.0) < 260.0 && boilingPointK(100.0) > 240.0,
-           "low-pressure sublimation temperature falls physically below 273.16 K", boilingPointK(100.0));
+    expect(radiation::boilingPointK(100.0) < 260.0 && radiation::boilingPointK(100.0) > 240.0,
+           "low-pressure sublimation temperature falls physically below 273.16 K", radiation::boilingPointK(100.0));
 
     // W5-H3: MeltHeat caps liquid rain heating at 373.15 K and conducts into sub-freezing ice.
     {
@@ -183,14 +184,14 @@ void checkAtmosphericRadiation() {
 
 void checkMantleOverturn() {
     constexpr double age = 600.0 * chronology::Myr;
-    const double reference = mantleConvectionSpeed(mantle::ReferenceMantleKelvin, 288.0);
-    const double partial = mantleConvectionSpeed(1800.0, 288.0);
-    const double molten = mantleConvectionSpeed(2300.0, 1900.0);
+    const double reference = mantle::mantleConvectionSpeed(mantle::ReferenceMantleKelvin, 288.0);
+    const double partial = mantle::mantleConvectionSpeed(1800.0, 288.0);
+    const double molten = mantle::mantleConvectionSpeed(2300.0, 1900.0);
     expect(std::abs(reference - mantle::ReferenceMantleSpeedMPerYear) < 1e-15 && partial > 0.0 && molten == 0.0 &&
-               mantleBoundaryDepth(2300.0, 1900.0) < mantleBoundaryDepth(mantle::ReferenceMantleKelvin, 288.0),
+               mantle::mantleBoundaryDepth(2300.0, 1900.0) < mantle::mantleBoundaryDepth(mantle::ReferenceMantleKelvin, 288.0),
            "the shallow liquid shell carries heat while coherent solid circulation vanishes", reference, partial);
-    expect(mantleSolidViscosityRatio(mantle::ReferenceMantleKelvin) == 1.0 &&
-               mantleSolidViscosityRatio(1500.0) > 1.0 && mantleSolidViscosityRatio(1700.0) < 1.0,
+    expect(mantle::mantleSolidViscosityRatio(mantle::ReferenceMantleKelvin) == 1.0 &&
+               mantle::mantleSolidViscosityRatio(1500.0) > 1.0 && mantle::mantleSolidViscosityRatio(1700.0) < 1.0,
            "ambient solid viscosity is normalized at reference and falls with heating");
 
     const auto initial = makeSphereMantle(42, 6);
@@ -220,21 +221,21 @@ void checkVaporOverdraw() {
 void checkCondensation() {
     // IAPWS SR1-86(1992), Table 1.
     constexpr double WaterColumnPa = 2.0e6 * physics::Gravity;
-    const auto boiling = waterPhaseAt(373.1243, WaterColumnPa);
+    const auto boiling = radiation::waterPhaseAt(373.1243, WaterColumnPa);
     expect(std::abs(boiling.vaporPa - 101325.0) < 1.0, "saturation pressure matches the normal boiling point", boiling.vaporPa);
-    expect(boilingPointK(50.0e5) > 530.0 && boilingPointK(50.0e5) < 540.0,
-           "pressure raises the boiling point", boilingPointK(50.0e5));
-    expect(waterVaporisationHeat(550.0) > 1.5e6 && waterVaporisationHeat(550.0) < 1.8e6,
-           "condensation includes the IAPWS latent heat", waterVaporisationHeat(550.0));
+    expect(radiation::boilingPointK(50.0e5) > 530.0 && radiation::boilingPointK(50.0e5) < 540.0,
+           "pressure raises the boiling point", radiation::boilingPointK(50.0e5));
+    expect(radiation::waterVaporisationHeat(550.0) > 1.5e6 && radiation::waterVaporisationHeat(550.0) < 1.8e6,
+           "condensation includes the IAPWS latent heat", radiation::waterVaporisationHeat(550.0));
 
     auto thermal = evolveSpherePlanet(42, 0.0, 1);
     const auto lid = lidConductance(thermal);
     constexpr double IntervalYears = 1.0e5;
     constexpr double IntervalSeconds = IntervalYears * astronomy::JulianYear;
     for (int i = 0; i < 40; ++i) {
-        const double before = mantleEnthalpyJm2(thermal.state.mantlePotentialKelvin) + surfaceEnthalpyJm2(thermal);
+        const double before = mantle::mantleEnthalpyJm2(thermal.state.mantlePotentialKelvin) + surfaceEnthalpyJm2(thermal);
         const auto flux = stepPlanetHeat(thermal, (i + 0.5) * IntervalYears, IntervalSeconds, lid);
-        const double after = mantleEnthalpyJm2(thermal.state.mantlePotentialKelvin) + surfaceEnthalpyJm2(thermal);
+        const double after = mantle::mantleEnthalpyJm2(thermal.state.mantlePotentialKelvin) + surfaceEnthalpyJm2(thermal);
         const double expected = IntervalSeconds * (flux.absorbed + flux.radiogenic - flux.outgoing);
         expect(std::abs(after - before - expected) < 1.0e-7 * std::max(1.0e9, std::abs(expected)),
                "radiation and radiogenic heat account for both reservoirs", after - before, expected);

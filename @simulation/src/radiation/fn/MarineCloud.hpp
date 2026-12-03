@@ -1,8 +1,8 @@
 #pragma once
 
-#include "sphere/fn/CloudColumn.hpp"
+#include "radiation/fn/CloudColumn.hpp"
 
-namespace derivean::sim {
+namespace derivean::radiation {
 
 struct MarineCloud {
     CloudColumn column;
@@ -12,4 +12,4 @@ struct MarineCloud {
 MarineCloud marineCloud(DryGasColumn dry, double availableWaterKgM2, double seaKelvin,
                         double sourceSstKelvin, double skinKelvin, double wetSurfaceShare = 0.0);
 
-} // namespace derivean::sim
+} // namespace derivean::radiation

@@ -1,6 +1,6 @@
 #pragma once
 
-namespace derivean::sim {
+namespace derivean::radiation {
 
 struct ShortwaveGasColumn {
     double waterKgM2{};
@@ -25,4 +25,4 @@ struct ShortwaveOptics {
 // Component masses are vertical kg/m² columns, independent of gas molar mass.
 ShortwaveOptics shortwaveAtmosphere(ShortwaveGasColumn gas, double surfaceKelvin);
 
-} // namespace derivean::sim
+} // namespace derivean::radiation

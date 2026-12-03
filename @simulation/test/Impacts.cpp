@@ -1,8 +1,10 @@
 // Impact scaling, material transfer and live-effects checks share controlled strikes (559 lines).
+#include "mantle/fn/SilicateThermal.hpp"
+#include "radiation/type/HeatContext.hpp"
 #include "sphere/fn/Impacts.hpp"
 #include "sphere/fn/ImpactTransport.hpp"
 #include "sphere/fn/MantleWater.hpp"
-#include "sphere/fn/PlanetClouds.hpp"
+#include "radiation/fn/PlanetClouds.hpp"
 #include "sphere/fn/PlanetHeat.hpp"
 #include "sphere/fn/SpectralAir.hpp"
 #include "sphere/fn/SphereCrustWater.hpp"
@@ -740,7 +742,7 @@ void testImpacts() {
         molten.surfaceKelvin = 2200.0;
         std::fill(molten.magmaShare.begin(), molten.magmaShare.end(), 1.0f);
         std::fill(molten.solidLid.begin(), molten.solidLid.end(), 0.0f);
-        const double hBefore = mantleEnthalpyJm2(molten.state.mantlePotentialKelvin);
+        const double hBefore = mantle::mantleEnthalpyJm2(molten.state.mantlePotentialKelvin);
         const double tpBefore = molten.state.mantlePotentialKelvin;
         const PrimordialImpactor giantMolten{
             .id = 0x3004A7E0ULL, .arrivalYears = molten.time + 1.0e5,
@@ -749,7 +751,7 @@ void testImpacts() {
         };
         molten.impactors = std::make_shared<const std::vector<PrimordialImpactor>>(std::vector{giantMolten});
         stepPlanetaryImpacts(molten, molten.time, molten.time + 2.0e5);
-        const double hAfter = mantleEnthalpyJm2(molten.state.mantlePotentialKelvin);
+        const double hAfter = mantle::mantleEnthalpyJm2(molten.state.mantlePotentialKelvin);
         const double expectedMass = (std::numbers::pi / 6.0) * 3000.0 * std::pow(300'000.0, 3.0);
         const double expectedE = 0.5 * expectedMass * 20'000.0 * 20'000.0;
         const double sphereArea = 4.0 * std::numbers::pi * geometry::PlanetRadius * geometry::PlanetRadius;
@@ -828,19 +830,19 @@ void testImpacts() {
 
     // 13. #57-3: CHILI radiative benchmark override enforces fixed Bond albedo (0.10 vs 0.30) and clouds=OFF.
     {
-        const PlanetHeatContext ctx = planetHeatContext(drySurface);
-        const DryGasColumn dry{.carbonWeightPa = 1.96e7, .oxygenWeightPa = 0.0};
-        PlanetRadiativeState rad010{}, rad030{};
+        const radiation::HeatContext ctx = planetHeatContext(drySurface);
+        const radiation::DryGasColumn dry{.carbonWeightPa = 1.96e7, .oxygenWeightPa = 0.0};
+        radiation::PlanetRadiativeState rad010{}, rad030{};
         {
-            const ScopedRadiativeOverride guard(RadiativeBenchmarkOverride{.fixedBondAlbedo = 0.10, .disableClouds = true});
-            const PlanetClouds cl = preparePlanetClouds(ctx, dry, 1.0e4, 1500.0, 238.0, 100.0, true);
+            const radiation::ScopedRadiativeOverride guard(radiation::RadiativeBenchmarkOverride{.fixedBondAlbedo = 0.10, .disableClouds = true});
+            const radiation::PlanetClouds cl = radiation::preparePlanetClouds(ctx, dry, 1.0e4, 1500.0, 238.0, 100.0, true);
             require(cl.stock.massKgM2() == 0.0, "CHILI override disables cloud deck formation");
-            rad010 = evaluatePlanetRadiation(ctx, cl, dry, 1.0e4, 0.0, 1500.0, 238.0, true);
+            rad010 = radiation::evaluatePlanetRadiation(ctx, cl, dry, 1.0e4, 0.0, 1500.0, 238.0, true);
         }
         {
-            const ScopedRadiativeOverride guard(RadiativeBenchmarkOverride{.fixedBondAlbedo = 0.30, .disableClouds = true});
-            const PlanetClouds cl = preparePlanetClouds(ctx, dry, 1.0e4, 1500.0, 238.0, 100.0, true);
-            rad030 = evaluatePlanetRadiation(ctx, cl, dry, 1.0e4, 0.0, 1500.0, 238.0, true);
+            const radiation::ScopedRadiativeOverride guard(radiation::RadiativeBenchmarkOverride{.fixedBondAlbedo = 0.30, .disableClouds = true});
+            const radiation::PlanetClouds cl = radiation::preparePlanetClouds(ctx, dry, 1.0e4, 1500.0, 238.0, 100.0, true);
+            rad030 = radiation::evaluatePlanetRadiation(ctx, cl, dry, 1.0e4, 0.0, 1500.0, 238.0, true);
         }
         require(std::abs(rad010.bondAlbedo - 0.10) < 1e-12 && std::abs(rad030.bondAlbedo - 0.30) < 1e-12
                     && rad010.cloudLongwaveWm2 == 0.0 && rad030.cloudLongwaveWm2 == 0.0

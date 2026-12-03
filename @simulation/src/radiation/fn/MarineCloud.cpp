@@ -1,14 +1,14 @@
-#include "sphere/fn/MarineCloud.hpp"
+#include "radiation/fn/MarineCloud.hpp"
 
 #include "core/fn/Exact.hpp"
 #include "physics/constant/Earth.hpp"
-#include "sphere/fn/AirThermodynamics.hpp"
+#include "radiation/fn/AirThermodynamics.hpp"
 
 #include <algorithm>
 #include <cmath>
 #include <numeric>
 
-namespace derivean::sim {
+namespace derivean::radiation {
 namespace {
 
 constexpr double TripleKelvin = 273.16;
@@ -161,4 +161,4 @@ MarineCloud marineCloud(DryGasColumn dry, double availableWaterKgM2, double seaK
     return {cloud, cover};
 }
 
-} // namespace derivean::sim
+} // namespace derivean::radiation

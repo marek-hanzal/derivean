@@ -1,3 +1,4 @@
+#include "mantle/fn/SilicateThermal.hpp"
 #include "sphere/fn/Impacts.hpp"
 
 #include "astronomy/constant/DeepTime.hpp"
@@ -6,7 +7,6 @@
 #include "geometry/constant/Sphere.hpp"
 #include "chronology/constant/Timeline.hpp"
 #include "grid/fn/IcoGrid.hpp"
-#include "sphere/fn/PlanetHeat.hpp"
 #include "sphere/fn/SphereMarine.hpp"
 #include "sphere/fn/SphereSurface.hpp"
 #include "sphere/fn/SphereTectonics.hpp"
@@ -200,8 +200,8 @@ bool stepPlanetaryImpacts(SpherePlanet& planet, double fromYears, double toYears
         if (strikeEnergyJ > 0.0 && (melt >= 1.0 || strikeEnergyJ >= 1.0e22)) {
             const double heatShare = (melt >= 1.0) ? MoltenImpactHeatFraction : SolidGiantMantleHeatFraction;
             const double dEnthalpyJm2 = (heatShare * strikeEnergyJ) / SphereAreaM2;
-            const double beforeH = mantleEnthalpyJm2(planet.state.mantlePotentialKelvin);
-            planet.state.mantlePotentialKelvin = mantlePotentialFromEnthalpy(beforeH + dEnthalpyJm2);
+            const double beforeH = mantle::mantleEnthalpyJm2(planet.state.mantlePotentialKelvin);
+            planet.state.mantlePotentialKelvin = mantle::mantlePotentialFromEnthalpy(beforeH + dEnthalpyJm2);
         }
         if (sc.finalDiameterM >= 20'000.0 || sc.energyJoules >= 1.0e20) {
             planet.eventLedger.record(PlanetaryEventKind::LargeImpact, body.arrivalYears, body.direction,

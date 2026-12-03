@@ -16,7 +16,7 @@
 #include "physics/constant/Water.hpp"
 #include "sphere/constant/Weather.hpp"
 #include "grid/fn/IcoGrid.hpp"
-#include "sphere/fn/AirThermodynamics.hpp"
+#include "radiation/fn/AirThermodynamics.hpp"
 #include "sphere/fn/PlanetHeat.hpp"
 #include "spectral/fn/SpectralBasis.hpp"
 #include "sphere/fn/StormSystems.hpp"
@@ -87,7 +87,7 @@ SpectralAir makeSpectralAir(const SpherePlanet& planet, int truncation) {
     air.soilMoisture.assign(total, 0.0);
     air.surfaceWater.assign(total, 0.0);
     air.referencePressurePa = planet.state.surfacePressurePa;
-    air.gas = airColumnGas({planet.state.co2Bar * 1.0e5, planet.state.oxygenBar * 1.0e5});
+    air.gas = radiation::airColumnGas({planet.state.co2Bar * 1.0e5, planet.state.oxygenBar * 1.0e5});
     air.tropopauseKelvin = planetTropopauseKelvin(planet);
     air.pressure.assign(total, air.referencePressurePa);
     air.precipitation.assign(total, 0.0);
@@ -211,7 +211,7 @@ void syncSpectralAirSurface(SpectralAir& air, const SpherePlanet& planet) {
     const double pressureRatio = planet.state.surfacePressurePa / air.referencePressurePa;
     for (double& pressure : air.pressure) pressure *= pressureRatio;
     air.referencePressurePa = planet.state.surfacePressurePa;
-    air.gas = airColumnGas({planet.state.co2Bar * 1.0e5, planet.state.oxygenBar * 1.0e5});
+    air.gas = radiation::airColumnGas({planet.state.co2Bar * 1.0e5, planet.state.oxygenBar * 1.0e5});
     air.tropopauseKelvin = planetTropopauseKelvin(planet);
     projectWeatherSurface(air, planet);
     const GeologicalWaterTargets targets{
@@ -287,7 +287,7 @@ void stepSpectralAir(SpectralAir& air, const SpherePlanet& planet, const astrono
     const double eddyForceRate = 1.0 / (2.2 * 86400.0);
     const double pressureScale = air.referencePressurePa / StandardPressurePa;
     const double meanVaporKgM2 = air.waterLedger.vapourMassKg / (4.0 * std::numbers::pi * geometry::PlanetRadius * geometry::PlanetRadius);
-    const auto refThermo = airPointThermodynamics(air.gas, std::max(1.0, air.referencePressurePa),
+    const auto refThermo = radiation::airPointThermodynamics(air.gas, std::max(1.0, air.referencePressurePa),
                                                   std::max(180.0, planet.surfaceKelvin), std::max(0.0, meanVaporKgM2));
     const double scaleHeightM = std::clamp(refThermo.gasConstantJkgK * std::max(180.0, planet.surfaceKelvin) / physics::Gravity,
                                            2500.0, 80'000.0);
@@ -298,7 +298,7 @@ void stepSpectralAir(SpectralAir& air, const SpherePlanet& planet, const astrono
     const double qGlobalSw = 0.25 * toaFlux * (1.0 - std::clamp(planet.state.bondAlbedo, 0.05, 0.90));
     const double qGeo = std::max(0.0, planet.state.mantleHeatFlux);
     const double tSurf2 = std::max(100.0, planet.surfaceKelvin) * std::max(100.0, planet.surfaceKelvin);
-    const double epsEff = std::clamp((qGlobalSw + qGeo) / (StefanBoltzmann * tSurf2 * tSurf2), 0.015, 0.98);
+    const double epsEff = std::clamp((qGlobalSw + qGeo) / (radiation::StefanBoltzmann * tSurf2 * tSurf2), 0.015, 0.98);
     // Held & Hou (1980) Hadley latitude scaling with planetary rotation rate Ω.
     const double omegaRatio = std::max(1.0e-6, air.rotation) / 7.292115e-5;
     const double sinHadley = core::exact::sin(std::clamp((std::numbers::pi / 6.0) / std::sqrt(omegaRatio), 0.21, 1.25));
@@ -430,7 +430,7 @@ void stepSpectralAir(SpectralAir& air, const SpherePlanet& planet, const astrono
                                      * ((1.0 - localBondAlbedo) / std::max(0.15, 1.0 - planet.state.bondAlbedo))
                                      * volcanicRedistTrans * dustTrans;
                 const double qLocal = std::fma(meridionalShare, qRedist - absorbed, absorbed) + qGeo;
-                double radEq = std::sqrt(std::sqrt(std::max(1.0, qLocal / (epsEff * StefanBoltzmann))))
+                double radEq = std::sqrt(std::sqrt(std::max(1.0, qLocal / (epsEff * radiation::StefanBoltzmann))))
                              - WeatherLapseRate * air.orography[idx];
                 // Active lava pools & magma-ocean fractures heat the overlying boundary layer.
                 const double magmaHere = air.magma.size() == total ? std::clamp(air.magma[idx], 0.0, 1.0) : 0.0;
@@ -447,7 +447,7 @@ void stepSpectralAir(SpectralAir& air, const SpherePlanet& planet, const astrono
                 // Pressure-dependent atmospheric radiative relaxation timescale τ = c_p P / (g * 4 ε σ T³).
                 const double tRef = std::max(180.0, air.temperature[idx]);
                 const double atmRadTau = std::clamp(
-                    (airCpJkgK * air.referencePressurePa) / (physics::Gravity * 4.0 * epsEff * StefanBoltzmann * tRef * tRef * tRef),
+                    (airCpJkgK * air.referencePressurePa) / (physics::Gravity * 4.0 * epsEff * radiation::StefanBoltzmann * tRef * tRef * tRef),
                     1.5 * 86400.0, 400.0 * 86400.0);
                 const double oceanTau = std::max(atmRadTau, 25.0 * 86400.0);
                 const double thermalTau = std::fma(clampedLand, atmRadTau - oceanTau, oceanTau);

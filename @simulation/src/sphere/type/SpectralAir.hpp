@@ -1,7 +1,7 @@
 #pragma once
 
 #include "geometry/type/Vec3.hpp"
-#include "sphere/type/AirColumnGas.hpp"
+#include "radiation/type/AirColumnGas.hpp"
 #include "spectral/type/SpectralBasis.hpp"
 #include "sphere/type/StormCell.hpp"
 #include "sphere/type/VolcanicAir.hpp"
@@ -52,7 +52,7 @@ struct SpectralAir {
     double rotation{};     // rad/s planetary spin Ω
     double timeSeconds{};  // calendar seconds elapsed
     double referencePressurePa{101325.0}; // planetary mean before synoptic perturbations
-    AirColumnGas gas;
+    radiation::AirColumnGas gas;
     double tropopauseKelvin{185.0};
 
     // Spectral vorticity ζ_lm (real and imaginary parts, size == basis.modes).

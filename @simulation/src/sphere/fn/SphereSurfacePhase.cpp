@@ -6,7 +6,7 @@
 #include "physics/constant/Water.hpp"
 #include "sphere/fn/MantleWater.hpp"
 #include "sphere/fn/SphereMantle.hpp"
-#include "sphere/fn/WaterPhase.hpp"
+#include "radiation/fn/WaterPhase.hpp"
 #include "sphere/type/SpherePlanet.hpp"
 
 #include <algorithm>
@@ -37,9 +37,9 @@ double meanPositive(double a, double b) {
 }
 
 double saturationPressure(double kelvin) {
-    return kelvin >= WaterCriticalKelvin
-        ? saturatedWaterPressurePa(kelvin)
-        : waterPhaseAt(kelvin, std::numeric_limits<double>::infinity()).vaporPa;
+    return kelvin >= radiation::WaterCriticalKelvin
+        ? radiation::saturatedWaterPressurePa(kelvin)
+        : radiation::waterPhaseAt(kelvin, std::numeric_limits<double>::infinity()).vaporPa;
 }
 
 double condensationDrive(double t0, double t1, double p0, double p1) {
@@ -47,13 +47,13 @@ double condensationDrive(double t0, double t1, double p0, double p1) {
         std::swap(t0, t1);
         std::swap(p0, p1);
     }
-    if (t0 >= WaterCriticalKelvin) return 0.0;
+    if (t0 >= radiation::WaterCriticalKelvin) return 0.0;
     const double atCold = p0 - saturationPressure(t0);
-    if (t1 <= WaterCriticalKelvin) return meanPositive(atCold, p1 - saturationPressure(t1));
+    if (t1 <= radiation::WaterCriticalKelvin) return meanPositive(atCold, p1 - saturationPressure(t1));
 
     // Only the subcritical part of the interval supports a liquid phase.
-    const double fraction = (WaterCriticalKelvin - t0) / (t1 - t0);
-    const double atCritical = std::fma(fraction, p1 - p0, p0) - WaterCriticalPressurePa;
+    const double fraction = (radiation::WaterCriticalKelvin - t0) / (t1 - t0);
+    const double atCritical = std::fma(fraction, p1 - p0, p0) - radiation::WaterCriticalPressurePa;
     return fraction * meanPositive(atCold, atCritical);
 }
 
@@ -187,8 +187,8 @@ double withdrawSphereLiquid(std::span<double> stock, std::span<const double> wei
 
 SurfacePhaseBoundary sphereSurfacePhaseBoundary(const SpherePlanet& planet) {
     constexpr double PaPerBar = 100'000.0;
-    const auto dry = DryGasColumn{planet.state.co2Bar * PaPerBar, planet.state.oxygenBar * PaPerBar};
-    const double vaporPa = gasPressures(dry, vaporWaterVolume(planet) * (physics::LiquidEquivalentDensity / PlanetArea)).vaporPa;
+    const auto dry = radiation::DryGasColumn{planet.state.co2Bar * PaPerBar, planet.state.oxygenBar * PaPerBar};
+    const double vaporPa = radiation::gasPressures(dry, vaporWaterVolume(planet) * (physics::LiquidEquivalentDensity / PlanetArea)).vaporPa;
     return {planet.surfaceWater, vaporPa, planet.surfaceKelvin, planet.state.surfaceThermalResponse};
 }
 
@@ -216,7 +216,7 @@ void exchangeSphereSurfacePhase(SpherePlanet& planet, SurfacePhaseBoundary befor
     // seeds cool polar/high-latitude basins and evaporation preferentially draws from warm
     // tropical seas without depending on publishSurface-only climate caches (seek-deterministic).
     const double pBar = std::max(0.05, planet.state.surfacePressurePa * 1.0e-5);
-    const double poleEquatorSpanK = planet.surfaceKelvin < WaterCriticalKelvin
+    const double poleEquatorSpanK = planet.surfaceKelvin < radiation::WaterCriticalKelvin
         ? 45.0 / (1.0 + 0.35 * std::sqrt(pBar))
         : 0.0;
     constexpr double ClimateLapseKPerM = 0.0065;

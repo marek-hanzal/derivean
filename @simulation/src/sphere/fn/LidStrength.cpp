@@ -14,7 +14,6 @@
 #include "physics/constant/Earth.hpp"
 #include "sphere/constant/Crust.hpp"
 #include "sphere/fn/LidMomentum.hpp"
-#include "sphere/fn/PlanetHeat.hpp"
 #include "sphere/fn/SphereSlabPath.hpp"
 
 #include <algorithm>
@@ -374,7 +373,7 @@ void prepareLidStrengthProfileInto(double surfaceKelvin, double thicknessM, doub
     constexpr int Layers = 8;
     const double craton = std::clamp(cratonShare, 0.0, 1.0);
     const double dmg = std::clamp(damage, 0.0, 1.0);
-    const double lidBaseK = std::min(PrimordialSolidusK, std::max({baseKelvin, surfaceKelvin, 150.0}));
+    const double lidBaseK = std::min(mantle::PrimordialSolidusK, std::max({baseKelvin, surfaceKelvin, 150.0}));
     // Reuss (1929) series compliance cap between intact plate interior (MaximumLithosphereViscosity,
     // scaled on dehydrated cratons by the exact Hirth & Kohlstedt 2003 dry/wet olivine contrast)
     // and mature fault zone evaluated at ReferenceStrain (Gao & Wang 2014: 15 MPa / (2 * 1e-15 s^-1) = 7.5e21 Pa s).
@@ -462,10 +461,10 @@ void prepareLidStrengthProfileInto(double surfaceKelvin, double thicknessM, doub
     // (Davies 1988; Sleep 1990) generates a buoyant basaltic magma column of height
     // (effAnomalyK - MantlePlumeExcessK) / SilicateSolidusDepthSlope (Nikolaou et al. 2019 Eq. A6)
     // cutting continental crust of thickness crustDepth.
-    const double effAnomalyK = std::max(plumeAnomalyK, std::max(0.0, baseKelvin - PrimordialSolidusK));
+    const double effAnomalyK = std::max(plumeAnomalyK, std::max(0.0, baseKelvin - mantle::PrimordialSolidusK));
     double magmaAssist = 0.0;
     if (crustDepth > 0.0 && effAnomalyK > mantle::MantlePlumeExcessK) {
-        const double meltColumnM = (effAnomalyK - mantle::MantlePlumeExcessK) / SilicateSolidusDepthSlope;
+        const double meltColumnM = (effAnomalyK - mantle::MantlePlumeExcessK) / mantle::SilicateSolidusDepthSlope;
         magmaAssist = std::clamp(meltColumnM / crustDepth, 0.0, 1.0);
     }
     meta.minEtaDisl = minEtaDisl;
@@ -650,10 +649,10 @@ double basalLidViscosity() {
     // Wet olivine dislocation creep at the base of a representative 95 km oceanic plate
     // (Hirth & Kohlstedt 2003 Table 1; Stein & Stein 1992 GDH1).
     constexpr double BasePressurePa = mantle::MantleDensity * physics::Gravity * ReferencePlateDepthM;
-    const auto row = tempStrengthAt(PrimordialSolidusK);
+    const auto row = tempStrengthAt(mantle::PrimordialSolidusK);
     return std::min(MaxProfileEta,
                     row.wetDislEta0 * core::exact::exp(BasePressurePa * WetOlivineActVol
-                                                 / (StressExponent * physics::MolarGasConstant * PrimordialSolidusK)));
+                                                 / (StressExponent * physics::MolarGasConstant * mantle::PrimordialSolidusK)));
 }
 
 double lidRootViscosity(double cratonShare) {
@@ -679,7 +678,7 @@ double lidDamageRecoveryPerYear(double surfaceKelvin, double baseKelvin) {
     constexpr double D0PowQ = IntactGrainDiamM * IntactGrainDiamM * IntactGrainDiamM * IntactGrainDiamM;
     const double prefactorPerYear = (GrainGrowthG0M4S * astronomy::JulianYear)
         / (GrainGrowthExponent * D0PowQ * logGrainSpan());
-    const double lidBaseK = std::min(PrimordialSolidusK, std::max({baseKelvin, surfaceKelvin, 150.0}));
+    const double lidBaseK = std::min(mantle::PrimordialSolidusK, std::max({baseKelvin, surfaceKelvin, 150.0}));
     const double midpointK = std::max(150.0, 0.5 * (std::max(surfaceKelvin, 0.0) + lidBaseK));
     return prefactorPerYear * core::approx::exp(-ActivationK / midpointK);
 }

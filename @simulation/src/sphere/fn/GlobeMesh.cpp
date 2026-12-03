@@ -1,5 +1,6 @@
 // Globe mesh assembly (582 lines). The mesh samples authoritative terrain and
 // water before deriving diagnostics on the same render geometry.
+#include "mantle/constant/Mantle.hpp"
 #include "sphere/fn/SphereQuery.hpp"
 
 #include "core/fn/Approx.hpp"
@@ -8,7 +9,6 @@
 #include "material/constant/Materials.hpp"
 #include "sphere/constant/Crust.hpp"
 #include "grid/fn/IcoGrid.hpp"
-#include "sphere/fn/PlanetHeat.hpp"
 #include "sphere/fn/SphereMarine.hpp"
 
 #include <algorithm>
@@ -405,7 +405,7 @@ GlobeMeshData buildGlobeMesh(const SpherePlanet& planet, core::Workers* workers,
                 for (int k = 0; k < 3; ++k) {
                     const size_t cell = size_t(tri.v[k]);
                     const auto& lava = planet.magmaticCrust[cell].lava;
-                    const double moltenVolume = std::min(lava.volume, lava.enthalpy / (BasaltDensity * SilicateFusionJkg));
+                    const double moltenVolume = std::min(lava.volume, lava.enthalpy / (BasaltDensity * mantle::SilicateFusionJkg));
                     // Bound each cell's footprint before blending so a deep local lava pool
                     // cannot bleed 100% glow across cold neighbouring cells.
                     const double cover = std::clamp(moltenVolume / (grid.area[cell] * relief), 0.0, 1.0);

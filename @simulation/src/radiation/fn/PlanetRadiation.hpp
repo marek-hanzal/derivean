@@ -1,6 +1,6 @@
 #pragma once
 
-namespace derivean::sim {
+namespace derivean::radiation {
 
 double radiativeSkinKelvin(double absorbedShortwave);
 
@@ -9,4 +9,4 @@ double radiativeSkinKelvin(double absorbedShortwave);
 double planetLongwave(double surfaceKelvin, double waterPartialPa, double carbonPartialPa,
                       double waterColumnPa, double stratosphereKelvin);
 
-} // namespace derivean::sim
+} // namespace derivean::radiation

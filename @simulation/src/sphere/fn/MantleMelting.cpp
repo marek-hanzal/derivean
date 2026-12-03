@@ -10,7 +10,6 @@
 #include "sphere/fn/ArcPetrology.hpp"
 #include "sphere/fn/MagmaticWater.hpp"
 #include "sphere/fn/PlanetCarbon.hpp"
-#include "sphere/fn/PlanetHeat.hpp"
 
 #include <algorithm>
 #include <array>
@@ -28,8 +27,8 @@ constexpr double PressurePerMetre = mantle::MantleDensity * physics::Gravity;
 constexpr double MaximumDepth = MaximumPressure / PressurePerMetre;
 
 // Katz et al. (2003), Eq. 23 and Table 2.
-constexpr double Adiabat = 40.0e-6 / (mantle::MantleDensity * SilicateHeatCapacity);
-constexpr double EntropyRatio = 300.0 / SilicateHeatCapacity;
+constexpr double Adiabat = 40.0e-6 / (mantle::MantleDensity * mantle::SilicateHeatCapacity);
+constexpr double EntropyRatio = 300.0 / mantle::SilicateHeatCapacity;
 
 // Compact L3-resident float tables (~0.53 MB dry + ~3.0 MB hydrous across slices 1..24).
 constexpr int DryPotentialSegments = 256;

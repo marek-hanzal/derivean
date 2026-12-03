@@ -1,8 +1,8 @@
 #include "sphere/fn/SedimentMelting.hpp"
 
+#include "mantle/constant/Mantle.hpp"
 #include "physics/constant/Water.hpp"
 #include "sphere/constant/Crust.hpp"
-#include "sphere/fn/PlanetHeat.hpp"
 
 #include <algorithm>
 #include <array>
@@ -14,7 +14,7 @@ namespace {
 
 constexpr double FirstPressurePa = 2.5e9;
 constexpr double FirstSolidusK = 700.0 + 273.15, LastSolidusK = 725.0 + 273.15;
-constexpr double LatentKelvin = SilicateFusionJkg / SilicateHeatCapacity;
+constexpr double LatentKelvin = mantle::SilicateFusionJkg / mantle::SilicateHeatCapacity;
 constexpr double WaterVolumeScale = FelsicDensity / physics::LiquidEquivalentDensity;
 
 struct MeltPoint {

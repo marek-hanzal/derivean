@@ -1,9 +1,9 @@
 #pragma once
 
-#include "sphere/fn/WaterPhase.hpp"
-#include "sphere/type/AirColumnGas.hpp"
+#include "radiation/fn/WaterPhase.hpp"
+#include "radiation/type/AirColumnGas.hpp"
 
-namespace derivean::sim {
+namespace derivean::radiation {
 
 struct AirPointThermodynamics {
     double densityKgM3{};
@@ -25,8 +25,16 @@ struct AirThermalBasis {
     double saturationLatentJkg{};
 };
 
+struct AirGasHeatCapacities {
+    double dryCpJkgK{};
+    double vaporCpJkgK{};
+};
+
 // Dry component weights share the same column and molar masses as WaterPhase.
 AirColumnGas airColumnGas(DryGasColumn dry);
+
+// NASA Glenn polynomial dry-air and water-vapour specific heat capacities at temperature.
+AirGasHeatCapacities airGasHeatCapacities(const AirColumnGas& gas, double kelvin);
 
 // Precomputes temperature-only dry/vapour heat capacities and water saturation state
 // once so repeated pressure/moisture refinements at the same temperature avoid redundant
@@ -65,4 +73,4 @@ double airTemperatureAtHeight(double groundKelvin, double lapseKelvinPerM,
 double groundPressureFromDatum(double datumPressurePa, double groundKelvin, double gasConstantJkgK,
                                double lapseKelvinPerM, double groundAboveDatumM, double tropopauseKelvin);
 
-} // namespace derivean::sim
+} // namespace derivean::radiation

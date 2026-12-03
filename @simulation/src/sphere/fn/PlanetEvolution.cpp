@@ -1,6 +1,8 @@
 // Cohesive planetary thermal, ice-sheet and marine-salinity evolution step (315 lines).
 #include "sphere/fn/PlanetEvolution.hpp"
 
+#include "radiation/type/HeatContext.hpp"
+#include "sphere/fn/CoreHeat.hpp"
 #include "astronomy/constant/Sky.hpp"
 #include "core/fn/Exact.hpp"
 #include "core/fn/Hash.hpp"
@@ -9,13 +11,13 @@
 #include "ocean/constant/Salinity.hpp"
 #include "physics/constant/Earth.hpp"
 #include "physics/constant/Water.hpp"
-#include "sphere/fn/AirThermodynamics.hpp"
+#include "radiation/fn/AirThermodynamics.hpp"
 #include "sphere/fn/LidConductance.hpp"
 #include "sphere/fn/PlanetCarbon.hpp"
 #include "sphere/fn/PlanetHeat.hpp"
 #include "sphere/fn/SphereOcean.hpp"
 #include "sphere/fn/SphereSurfacePhase.hpp"
-#include "sphere/fn/WaterPhase.hpp"
+#include "radiation/fn/WaterPhase.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -48,16 +50,16 @@ double updateContinentalIceSheets(SpherePlanet& planet, double dtMyr, bool local
     constexpr double MeanSurfaceRH = 0.77;
     const double tropopauseK = planetTropopauseKelvin(planet);
     const double polarRefK = oceanTemperatureForInsolation(0.0, planet.surfaceKelvin);
-    if (planet.ledger.iceSheetWater == 0.0 && tropopauseK >= WaterTripleKelvin
-        && polarRefK >= WaterTripleKelvin) return 0.0;
+    if (planet.ledger.iceSheetWater == 0.0 && tropopauseK >= radiation::WaterTripleKelvin
+        && polarRefK >= radiation::WaterTripleKelvin) return 0.0;
     const bool hasOcean = planet.surfaceWater > 0.0 && planet.seaLevel != DryWaterLevel
                        && planet.oceanWet.size() == n;
     const double refElev = hasOcean ? planet.seaLevel : 0.0;
-    const AirColumnGas airGas = airColumnGas({planet.state.co2Bar * 1.0e5, planet.state.oxygenBar * 1.0e5});
+    const radiation::AirColumnGas airGas = radiation::airColumnGas({planet.state.co2Bar * 1.0e5, planet.state.oxygenBar * 1.0e5});
     const double surfPa = std::max(1.0, planet.state.surfacePressurePa);
     const double surfK = std::max(150.0, planet.surfaceKelvin);
-    const double vaporKgM2 = hasOcean ? MeanSurfaceRH * airSaturationVaporKgM2(airGas, surfPa, surfK) : 0.0;
-    const auto airThermo = airPointThermodynamics(airGas, surfPa, surfK, std::isfinite(vaporKgM2) ? vaporKgM2 : 0.0);
+    const double vaporKgM2 = hasOcean ? MeanSurfaceRH * radiation::airSaturationVaporKgM2(airGas, surfPa, surfK) : 0.0;
+    const auto airThermo = radiation::airPointThermodynamics(airGas, surfPa, surfK, std::isfinite(vaporKgM2) ? vaporKgM2 : 0.0);
     const double lapseKPerM = hasOcean
         ? airThermo.pseudoadiabatKelvinPerM
         : airThermo.dryLapseKelvinPerM;
@@ -69,8 +71,8 @@ double updateContinentalIceSheets(SpherePlanet& planet, double dtMyr, bool local
         const double cosLat = std::sqrt(std::max(0.0, 1.0 - z * z));
         const double elevAbove = std::max(0.0, double(planet.elevation[i]) - refElev);
         const double refK = oceanTemperatureForInsolation(cosLat, planet.surfaceKelvin);
-        const double localT = airTemperatureAtHeight(refK, lapseKPerM, elevAbove, tropopauseK);
-        if (localT < WaterTripleKelvin) {
+        const double localT = radiation::airTemperatureAtHeight(refK, lapseKPerM, elevAbove, tropopauseK);
+        if (localT < radiation::WaterTripleKelvin) {
             const double area = grid.area[i];
             if (grid.centre[i].z >= 0.0) coldNorthAreaM2 += area;
             else coldSouthAreaM2 += area;
@@ -109,15 +111,15 @@ double updateContinentalIceSheets(SpherePlanet& planet, double dtMyr, bool local
     // Mass-balance relaxation timescale tau = H_max / rate (Cuffey & Paterson 2010; Held & Soden 2006):
     // growth uses Clausius-Clapeyron snowfall accumulation; ablation uses linearized radiative/sensible
     // melt flux 4 * sigma * T0^3 * (T - T0) / (rho_ice * L_f) above freezing.
-    static const double refSatPa = saturatedWaterPressurePa(288.0);
+    static const double refSatPa = radiation::saturatedWaterPressurePa(288.0);
     const double meanColdK = coldAreaM2 > 0.0 ? (coldTempAreaSum / coldAreaM2) : surfK;
     const double precipMYr = ModernGlobalPrecipMPerYr
-        * std::clamp(saturatedWaterPressurePa(std::clamp(meanColdK, 150.0, 288.0)) / refSatPa, 1.0e-5, 1.0);
+        * std::clamp(radiation::saturatedWaterPressurePa(std::clamp(meanColdK, 150.0, 288.0)) / refSatPa, 1.0e-5, 1.0);
     double massBalanceMYr = precipMYr;
-    if (maxIceM3 < planet.ledger.iceSheetWater && surfK > WaterTripleKelvin) {
-        constexpr double RadSlopeWm2K = 4.0 * StefanBoltzmann * WaterTripleKelvin * WaterTripleKelvin * WaterTripleKelvin;
-        const double meltMYr = (RadSlopeWm2K * (surfK - WaterTripleKelvin) * astronomy::JulianYear)
-            / (IceDensityKgM3 * IceFusionJkg);
+    if (maxIceM3 < planet.ledger.iceSheetWater && surfK > radiation::WaterTripleKelvin) {
+        constexpr double RadSlopeWm2K = 4.0 * radiation::StefanBoltzmann * radiation::WaterTripleKelvin * radiation::WaterTripleKelvin * radiation::WaterTripleKelvin;
+        const double meltMYr = (RadSlopeWm2K * (surfK - radiation::WaterTripleKelvin) * astronomy::JulianYear)
+            / (IceDensityKgM3 * radiation::IceFusionJkg);
         massBalanceMYr = std::max(precipMYr, meltMYr);
     }
     const double tauMyr = (hScaleM / massBalanceMYr) / 1.0e6;
@@ -193,7 +195,7 @@ void seedInitialPlanetaryState(SpherePlanet& planet) {
     st.co2Bar = core::ranged(core::hash(s, 2), 10.0, 22.0); // initial atmospheric CO₂ before shallow magma-ocean outgassing (~35–47 bar post-solidification; Sleep & Zahnle 2001)
     st.mantlePotentialKelvin = core::ranged(core::hash(s, 1), 3900.0, 4100.0);
     st.coreKelvin = core::ranged(core::hash(s, 3), 5150.0, 5350.0); // post-Theia superheated liquid Fe-Ni core at CMB (Nimmo 2015)
-    st.innerCoreRadiusM = innerCoreRadiusForKelvin(st.coreKelvin);
+    st.innerCoreRadiusM = innerCoreRadiusM(st.coreKelvin);
     st.magneticFieldMicroT = 0.0;
     st.cmbHeatFlux = 0.0;
     st.bondAlbedo = 0.10; // CHILI Protocol v1.0 molten magma ocean baseline before initializePlanetHeat
@@ -232,7 +234,7 @@ LidHeat stepPlanetaryState(SpherePlanet& planet, double dtYears, core::Workers* 
     // Fixed 1 Myr substep chunks plus a shorter remainder preserve exact prefix consistency across ages.
     // Precompute spatial heat context once outside the substep loop, refreshing if ocean wetness
     // or magma-ocean closure flips mid-step so multi-Myr steps stay prefix-consistent.
-    PlanetHeatContext heatCtx = planetHeatContext(planet);
+    radiation::HeatContext heatCtx = planetHeatContext(planet);
     bool prevClosed = planet.state.magmaOceanClosed;
     bool prevWet = planet.surfaceWater > 0.0;
     constexpr double MaxSubstepYears = 1.0 * chronology::Myr;
@@ -260,7 +262,7 @@ LidHeat stepPlanetaryState(SpherePlanet& planet, double dtYears, core::Workers* 
         if (planet.state.magmaOceanClosed) {
             updateContinentalIceSheets(planet, dtMyr, localSurface);
         } else if (planet.ledger.iceSheetWater > 0.0) {
-            if (planet.surfaceKelvin >= WaterCriticalKelvin) {
+            if (planet.surfaceKelvin >= radiation::WaterCriticalKelvin) {
                 // Above T_crit (L_v = 0), release stranded ice directly into supercritical steam
                 // without creating transient liquid water on a >1800 K magma ocean.
                 planet.ledger.iceSheetWater = 0.0;
@@ -302,9 +304,9 @@ LidHeat stepPlanetaryState(SpherePlanet& planet, double dtYears, core::Workers* 
                 if (totalA > 0.0) landFrac = std::clamp(landA / totalA, 0.0, 1.0);
             }
             // Held & Soden (2006) radiative-convective hydrological runoff scaling (~2.3%/K = (e_s/e_s0)^(1/3)).
-            static const double refSatPa = saturatedWaterPressurePa(288.0);
+            static const double refSatPa = radiation::saturatedWaterPressurePa(288.0);
             const double runoffScale = core::exact::cbrt(
-                std::max(0.0, saturatedWaterPressurePa(std::clamp(planet.surfaceKelvin, 180.0, 373.15)) / refSatPa));
+                std::max(0.0, radiation::saturatedWaterPressurePa(std::clamp(planet.surfaceKelvin, 180.0, 373.15)) / refSatPa));
             const double seafloorRatePerMyr = (1.0 - landFrac) / (ocean::SalinityTime / chronology::Myr);
             const double shelfRatePerMyr = (landFrac / ReferenceLandFraction) * runoffScale / MarineSaltResidenceMyr;
             const double saltDeficit = std::max(0.0, TargetOceanSaltKg - planet.ledger.oceanSaltKg);

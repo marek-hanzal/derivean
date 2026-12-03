@@ -10,7 +10,6 @@
 #include "grid/fn/IcoGrid.hpp"
 #include "sphere/fn/LidBlock.hpp"
 #include "sphere/fn/PlanetEvolution.hpp"
-#include "sphere/fn/PlanetHeat.hpp"
 #include "sphere/fn/SphereColumnLoad.hpp"
 #include "sphere/fn/SphereCrustWater.hpp"
 #include "sphere/fn/SphereLid.hpp"
@@ -57,7 +56,7 @@ double effectiveElasticThicknessAt(const SpherePlanet& planet, size_t i, bool in
     const double mTemp = planet.mantleTemp.size() == size_t(planet.grid->cells) ? double(planet.mantleTemp[i]) : 0.0;
     const double surfaceK = planet.surfaceKelvin + planet.state.surfaceThermalResponse * mTemp;
     const double ambientK = planet.state.mantlePotentialKelvin + mTemp;
-    const double lidBaseK = std::min(PrimordialSolidusK, std::max(surfaceK + 100.0, ambientK));
+    const double lidBaseK = std::min(mantle::PrimordialSolidusK, std::max(surfaceK + 100.0, ambientK));
     const double spanK = std::max(100.0, lidBaseK - surfaceK);
 
     const double felsicM = planet.felsic.size() == size_t(planet.grid->cells)
@@ -623,7 +622,7 @@ void updateSphereElevation(SpherePlanet& planet, core::Workers* workers) {
                 const double localLid = planet.solidLid.empty() ? planet.state.lithosphereM : double(planet.solidLid[idx]);
                 const double mTemp = planet.mantleTemp.size() == nSize ? double(planet.mantleTemp[idx]) : 0.0;
                 const double surfaceK = planet.surfaceKelvin + planet.state.surfaceThermalResponse * mTemp;
-                const double lidBaseK = std::min(PrimordialSolidusK, std::max(surfaceK + 100.0,
+                const double lidBaseK = std::min(mantle::PrimordialSolidusK, std::max(surfaceK + 100.0,
                                                  planet.state.mantlePotentialKelvin + mTemp));
                 const double craton = cratonShareAt(planet, idx);
                 const double radProdWm3 = crustalRadiogenicProductionWm3(radScale, craton);

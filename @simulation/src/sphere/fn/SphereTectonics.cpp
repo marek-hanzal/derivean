@@ -11,7 +11,6 @@
 #include "physics/constant/Earth.hpp"
 #include "sphere/constant/Crust.hpp"
 #include "sphere/fn/LidStrength.hpp"
-#include "sphere/fn/PlanetHeat.hpp"
 #include "spectral/fn/SpectralBasis.hpp"
 #include "sphere/fn/SphereCrust.hpp"
 #include "sphere/fn/SphereMantle.hpp"
@@ -87,7 +86,7 @@ void projectTectonicFeedbackToMantle(const SpherePlanet& planet, double boundary
                                    + (hasSed ? planet.sediment[cell] : 0.0);
             const double felsicM = area > 0.0 ? std::clamp(felsicVol / area, 0.0, lidM) : 0.0;
             const double rf = felsicM / FelsicConductivity;
-            const double rm = (lidM - felsicM) / SilicateConductivity;
+            const double rm = (lidM - felsicM) / mantle::SilicateConductivity;
             const double rLid = rf + rm;
             condPtr[cell] = rLid > 0.0 ? 1.0 / rLid : 0.0;
             if (fluxPtr) {
@@ -138,7 +137,7 @@ void projectTectonicFeedbackToMantle(const SpherePlanet& planet, double boundary
         const bool hasSlabThermal = planet.tectonics.slabThermalDeficitJ.size() == size_t(grid.cells);
         const double tp = planet.state.mantlePotentialKelvin;
         const double ts = planet.surfaceKelvin;
-        const double lidBottomK = std::min(PrimordialSolidusK, tp);
+        const double lidBottomK = std::min(mantle::PrimordialSolidusK, tp);
         const double deltaTLid = std::max(0.0, tp - 0.5 * (ts + lidBottomK));
         if (hasSlabThermal || deltaTLid > 0.0) {
             // Exact thermal energy conservation for subducted slabs (McKenzie 1969; Stein & Stein 1996;
@@ -204,7 +203,7 @@ void projectTectonicFeedbackToMantle(const SpherePlanet& planet, double boundary
                     const double area = grid.area[size_t(donor)];
                     const double rawBasaltM = (!planet.basalt.empty() && area > 0.0) ? planet.basalt[size_t(donor)] / area : 0.0;
                     const double hb = std::max(StandardOceanBasaltM, rawBasaltM);
-                    legacyCoeff = UpperMantleSlabFraction * mantle::MantleDensity * SilicateHeatCapacity
+                    legacyCoeff = UpperMantleSlabFraction * mantle::MantleDensity * mantle::SilicateHeatCapacity
                         * deltaTLid * (lidM / hb) / SlabDrainSec;
                 }
 
@@ -334,10 +333,10 @@ void stepSphereTectonics(SpherePlanet& planet, double dtYears, LidHeat lidHeat, 
     else computeClosing(0, edgeCount);
     const double tp = planet.state.mantlePotentialKelvin;
     const double ts = planet.surfaceKelvin;
-    const double lidBottomK = std::min(PrimordialSolidusK, tp);
+    const double lidBottomK = std::min(mantle::PrimordialSolidusK, tp);
     const double deltaTLid = std::max(0.0, tp - 0.5 * (ts + lidBottomK));
     constexpr double StandardOceanBasaltM = 7000.0;
-    const double thermalScale = mantle::MantleDensity * SilicateHeatCapacity * deltaTLid;
+    const double thermalScale = mantle::MantleDensity * mantle::SilicateHeatCapacity * deltaTLid;
     const double subDrained = -core::exact::expm1(-subDt / DeepSlabResidenceYears);
     const size_t nCells = size_t(grid.cells);
     if (planet.tectonics.slabBasalt.size() == nCells && planet.tectonics.slabThermalDeficitJ.size() != nCells) {

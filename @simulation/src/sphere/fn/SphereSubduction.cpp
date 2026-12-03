@@ -1,8 +1,9 @@
 // Contact motion, dynamic slab dip/rollback, attached rock and water all use the same swept area.
 // Transit and dip-dependent arc projection stay in that contact's owner (1735 lines).
-#include "sphere/fn/SphereCrust.hpp"
 #include "sphere/fn/SphereSubduction.hpp"
 
+#include "mantle/fn/SilicateThermal.hpp"
+#include "sphere/fn/SphereCrust.hpp"
 #include "astronomy/constant/Sky.hpp"
 #include "core/fn/Approx.hpp"
 #include "core/fn/Exact.hpp"
@@ -14,7 +15,6 @@
 #include "sphere/fn/CrustHydration.hpp"
 #include "grid/fn/IcoGrid.hpp"
 #include "sphere/fn/PlanetCarbon.hpp"
-#include "sphere/fn/PlanetHeat.hpp"
 #include "sphere/fn/SedimentMelting.hpp"
 #include "sphere/fn/SphereColumnLoad.hpp"
 #include "sphere/fn/SphereCrustWater.hpp"
@@ -814,7 +814,7 @@ void subductSphereCrustInto(SpherePlanet& planet, double dtYears, std::vector<Ar
         }
         const double ambientK = planet.state.mantlePotentialKelvin
             + (hasMantleTemp ? double(planet.mantleTemp[size_t(donor)]) : 0.0);
-        const double viscRatio = std::max(1.0e-6, mantleSolidViscosityRatio(ambientK));
+        const double viscRatio = std::max(1.0e-6, mantle::mantleSolidViscosityRatio(ambientK));
         return computeSlabDynamics({col.lidM, col.intactTeM, col.sinking.excessKgM2,
                                     overTrenchwardMPerYr, convMPerYr, viscRatio});
     };
@@ -1106,7 +1106,7 @@ void subductSphereCrustInto(SpherePlanet& planet, double dtYears, std::vector<Ar
                             const double solidBasaltM = attachedBasalt / area;
                             const double overburdenMass = lavaM * (BasaltDensity * 0.90) + preSedM * SedimentDensity + preFelsicM * FelsicDensity;
                             const double topPressure = sphereSurfaceOverburden(planet, size_t(i)) + physics::Gravity * overburdenMass;
-                            const double lidBaseK = std::min(PrimordialSolidusK, std::max(localSurface, localMantleK));
+                            const double lidBaseK = std::min(mantle::PrimordialSolidusK, std::max(localSurface, localMantleK));
                             const double topShare = column.lidM > 0.0 ? std::clamp(basaltTop / column.lidM, 0.0, 1.0) : 0.0;
                             const double baseShare = column.lidM > 0.0 ? std::clamp((basaltTop + solidBasaltM) / column.lidM, 0.0, 1.0) : 0.0;
                             const double basaltTopK = std::fma(topShare, lidBaseK - localSurface, localSurface);
@@ -1523,7 +1523,7 @@ void subductSphereCrustInto(SpherePlanet& planet, double dtYears, std::vector<Ar
                 const int side = grid.edges[size_t(job.edgeIndex)].left == i ? 0 : 1;
                 const grid::TriangleSample wedge = arcWedgeFor(job.edgeIndex, side, activeDipRad);
                 const double meltEnthalpy = sm.volumeM3 * FelsicDensity
-                    * (SilicateFusionJkg + SilicateHeatCapacity * std::max(0.0, sm.kelvin - planet.surfaceKelvin));
+                    * (mantle::SilicateFusionJkg + mantle::SilicateHeatCapacity * std::max(0.0, sm.kelvin - planet.surfaceKelvin));
                 supplySedimentMelt(planet.magmaticCrust, wedge, {sm.volumeM3, meltEnthalpy, sm.waterM3});
                 const double meltFrac = meltedSediment / material.felsicSediment;
                 const double residualSed = std::max(0.0, material.felsicSediment - meltedSediment);

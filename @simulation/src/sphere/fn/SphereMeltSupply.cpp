@@ -1,6 +1,7 @@
 // Cohesive mantle decompression, plume excess-heat and hydrous arc-wedge melt supply (275 lines).
 #include "sphere/fn/SphereMeltSupply.hpp"
 
+#include "mantle/fn/SilicateThermal.hpp"
 #include "astronomy/constant/Sky.hpp"
 #include "core/fn/Exact.hpp"
 #include "geometry/constant/Sphere.hpp"
@@ -14,7 +15,6 @@
 #include "sphere/fn/MagmaticWater.hpp"
 #include "sphere/fn/MantleMelting.hpp"
 #include "sphere/fn/PlanetCarbon.hpp"
-#include "sphere/fn/PlanetHeat.hpp"
 #include "sphere/fn/SphereMantle.hpp"
 #include "sphere/fn/SphereMarine.hpp"
 #include "sphere/fn/SphereSurface.hpp"
@@ -38,14 +38,14 @@ MeltSupply decompressionSupply(double sweptArea, double potentialKelvin, double 
     const bool active = plumeExcessK > 0.0;
     const auto column = decompressionMelting(potentialKelvin, lidM, active ? 1.0 : 0.0, water, basaltFraction);
     if (column.meltColumnM <= 0.0) return {};
-    const double sensible = SilicateHeatCapacity * std::max(0.0, column.meltPotentialK - surfaceKelvin);
-    const double magmaHeat = BasaltDensity * column.meltColumnM * (SilicateFusionJkg + sensible);
+    const double sensible = mantle::SilicateHeatCapacity * std::max(0.0, column.meltPotentialK - surfaceKelvin);
+    const double magmaHeat = BasaltDensity * column.meltColumnM * (mantle::SilicateFusionJkg + sensible);
     if (active) {
         // Sleep (1990), Eqs. 4–5, credits/planet.md. The incoming hot
         // mantle flux carries its excess sensible heat over the ambient
         // adiabat. Bound the heat attributed to active magma by this flux.
         // One accepted share carries its rock and both incompatible tracers.
-        const double excessHeat = BasaltDensity * column.sourceFluxDepthM * SilicateHeatCapacity * plumeExcessK;
+        const double excessHeat = BasaltDensity * column.sourceFluxDepthM * mantle::SilicateHeatCapacity * plumeExcessK;
         sweptArea *= std::min(1.0, excessHeat / magmaHeat);
     }
     const double volume = sweptArea * column.meltColumnM;
@@ -77,7 +77,7 @@ ArcMelt arcMelt(ArcSupply arc, double potentialKelvin, double surfaceKelvin, dou
         const double coreDepthM = roofM + flow.coreDepthM;
         const double pressurePa = surfaceOverburdenPa
             + physics::Gravity * (crustLoadKgM2 + mantle::MantleDensity * std::max(0.0, coreDepthM - crustM));
-        const double adiabaticFactor = core::exact::exp(SilicateExpansion * physics::Gravity * coreDepthM / SilicateHeatCapacity);
+        const double adiabaticFactor = core::exact::exp(mantle::SilicateExpansion * physics::Gravity * coreDepthM / mantle::SilicateHeatCapacity);
         const double coreAdiabatK = potentialKelvin * adiabaticFactor;
         const double kelvin = std::fma(flow.thermalShare, coreAdiabatK - surfaceKelvin, surfaceKelvin);
         const double waterFraction = waterMassKg / (sourceKg + waterMassKg);
@@ -98,7 +98,7 @@ ArcMelt arcMelt(ArcSupply arc, double potentialKelvin, double surfaceKelvin, dou
     const double coreDepthM = std::max(ArcSourceDepthM, roofM + 0.5 * apertureM);
     const double pressurePa = surfaceOverburdenPa
         + physics::Gravity * (crustLoadKgM2 + mantle::MantleDensity * std::max(0.0, coreDepthM - crustM));
-    const double adiabaticFactor = core::exact::exp(SilicateExpansion * physics::Gravity * coreDepthM / SilicateHeatCapacity);
+    const double adiabaticFactor = core::exact::exp(mantle::SilicateExpansion * physics::Gravity * coreDepthM / mantle::SilicateHeatCapacity);
     const double kelvin = potentialKelvin * adiabaticFactor;
     const double sweptAreaM2 = arc.basalt / StandardOceanicCrustM;
     const double sourceKg = mantle::MantleDensity * sweptAreaM2 * apertureM;
@@ -119,7 +119,7 @@ double mantleBasaltFraction(const SpherePlanet& planet) {
     if (!(planet.ledger.initialBasalt > 0.0)) return PrimordialBasaltFraction;
     if (!(planet.ledger.interiorBasalt > 0.0)) return 0.0;
     const double extractedBasalt = std::max(0.0, planet.ledger.initialBasalt - planet.ledger.interiorBasalt);
-    const double solidMantleMass = mantleSolidMassKgM2(planet.state.mantlePotentialKelvin)
+    const double solidMantleMass = mantle::mantleSolidMassKgM2(planet.state.mantlePotentialKelvin)
         * 4.0 * std::numbers::pi * geometry::PlanetRadius * geometry::PlanetRadius;
     return solidMantleMass > 0.0
         ? std::max(0.0, PrimordialBasaltFraction - (extractedBasalt * BasaltDensity) / solidMantleMass)
@@ -172,7 +172,7 @@ MeltSupply mantleMeltSupply(const SpherePlanet& planet, int cell, ArcSupply arc,
     // magma from elastic/viscous interior divergence noise (Hirschmann 2010).
     const double riftShare = planet.tectonics.damage.empty()
         ? 1.0 : std::clamp(double(planet.tectonics.damage[cell]), 0.0, 1.0);
-    constexpr double ThermalDiffusivity = SilicateConductivity / (mantle::MantleDensity * SilicateHeatCapacity);
+    constexpr double ThermalDiffusivity = mantle::SilicateConductivity / (mantle::MantleDensity * mantle::SilicateHeatCapacity);
     // Mesh-independent half-spreading speed from actual edge opening velocity jumps when
     // velocity is available (falling back to passive * sqrt(area) for standalone unit tests).
     double openingSpeedMPerYr = passive * std::sqrt(area);
@@ -202,7 +202,7 @@ MeltSupply mantleMeltSupply(const SpherePlanet& planet, int cell, ArcSupply arc,
     // from over-melting all the way to the seafloor).
     MantleWaterSliceLookup localWaterLookup;
     if (!externalWaterLookup) {
-        const double solidMantleMass = mantleSolidMassKgM2(planet.state.mantlePotentialKelvin)
+        const double solidMantleMass = mantle::mantleSolidMassKgM2(planet.state.mantlePotentialKelvin)
             * 4.0 * std::numbers::pi * geometry::PlanetRadius * geometry::PlanetRadius;
         const double mantleWaterFraction = solidMantleMass > 0.0
             ? std::clamp(planet.ledger.trappedWater * physics::LiquidEquivalentDensity / solidMantleMass, 0.0, 0.05)
@@ -246,8 +246,8 @@ MeltSupply mantleMeltSupply(const SpherePlanet& planet, int cell, ArcSupply arc,
     double wedgeThroughput = 0.0;
     const auto wedge = arcMelt(arc, wedgePotential, surface, lid, crustM, crustLoadKgM2,
                                surfaceOverburdenPa, basaltFraction, wedgeThroughput);
-    const double wedgeSensible = SilicateHeatCapacity * std::max(0.0, wedge.potentialK - surface);
-    const double wedgeHeat = BasaltDensity * wedge.volume * (SilicateFusionJkg + wedgeSensible);
+    const double wedgeSensible = mantle::SilicateHeatCapacity * std::max(0.0, wedge.potentialK - surface);
+    const double wedgeHeat = BasaltDensity * wedge.volume * (mantle::SilicateFusionJkg + wedgeSensible);
     const double wedgeFraction = wedgeThroughput > 0.0 ? std::min(1.0, wedge.volume / wedgeThroughput) : 0.0;
     // Slab-derived H2O partitioned into primary hydrous arc basalt (Grove et al. 2012),
     // capped at the 4.2 wt% Almeev et al. (2007) calibration range for dike buoyancy/liquidus.

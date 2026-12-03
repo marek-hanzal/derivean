@@ -1,12 +1,12 @@
 #include "sphere/fn/DikeAscent.hpp"
 
+#include "mantle/constant/Mantle.hpp"
 #include "core/fn/Approx.hpp"
 #include "core/fn/Exact.hpp"
 #include "physics/constant/Earth.hpp"
 #include "physics/constant/Water.hpp"
 #include "material/definition/Basalt.hpp"
 #include "sphere/constant/Crust.hpp"
-#include "sphere/fn/PlanetHeat.hpp"
 
 #include <algorithm>
 #include <array>
@@ -37,11 +37,11 @@ constexpr double CollectionSeconds = 1.0e11;
 // at dike scale matched to lithospheric elastic moduli.
 constexpr double FractureToughnessPaSqrtM = 100.0e6;
 constexpr double ShearModulusPa = LithosphereYoungsModulusPa / (2.0 * (1.0 + LithospherePoissonRatio));
-constexpr double DiffusivityM2s = SilicateConductivity / (BasaltDensity * SilicateHeatCapacity);
+constexpr double DiffusivityM2s = mantle::SilicateConductivity / (BasaltDensity * mantle::SilicateHeatCapacity);
 
 constexpr int CoolingIntervals = 128;
 constexpr double CoolingStepK = double(material::definition::Basalt.liquidus) / CoolingIntervals;
-constexpr double StefanScale = SilicateHeatCapacity * std::numbers::inv_sqrtpi / SilicateFusionJkg;
+constexpr double StefanScale = mantle::SilicateHeatCapacity * std::numbers::inv_sqrtpi / mantle::SilicateFusionJkg;
 
 struct ChillSample {
     double lambda{};

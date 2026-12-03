@@ -1,7 +1,7 @@
 #pragma once
 
 #include "core/fn/Exact.hpp"
-#include "sphere/fn/WaterPhase.hpp"
+#include "radiation/fn/WaterPhase.hpp"
 #include "sphere/type/SpherePlanet.hpp"
 
 #include <algorithm>
@@ -30,7 +30,7 @@ inline double vapourCapacity(double kelvin) {
     constexpr double Rv = 461.52;
     constexpr double VapourScaleHeightM = 2250.0;
     const double t = std::max(180.0, kelvin);
-    const double esPa = saturatedWaterPressurePa(t);
+    const double esPa = radiation::saturatedWaterPressurePa(t);
     const double rhoSat = esPa / (Rv * t);
     return std::max(1.0e-4, rhoSat * VapourScaleHeightM);
 }

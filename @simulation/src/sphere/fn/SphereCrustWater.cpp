@@ -10,11 +10,10 @@
 #include "physics/constant/Water.hpp"
 #include "sphere/constant/Crust.hpp"
 #include "sphere/fn/CrustHydration.hpp"
-#include "sphere/fn/PlanetHeat.hpp"
 #include "sphere/fn/SphereLid.hpp"
 #include "sphere/fn/SphereMarine.hpp"
 #include "sphere/fn/SphereSurface.hpp"
-#include "sphere/fn/WaterPhase.hpp"
+#include "radiation/fn/WaterPhase.hpp"
 #include "sphere/type/SpherePlanet.hpp"
 
 #include <algorithm>
@@ -92,7 +91,7 @@ void stepSphereCrustWater(SpherePlanet& planet, double dtYears, core::Workers* w
             // weather and sea-temperature caches can differ after a seek.
             const double surface = planet.surfaceKelvin + planet.state.surfaceThermalResponse * planet.mantleTemp[i];
             const double localMantleK = planet.state.mantlePotentialKelvin + planet.mantleTemp[i];
-            const double lidBaseK = std::min(PrimordialSolidusK, std::max(surface, localMantleK));
+            const double lidBaseK = std::min(mantle::PrimordialSolidusK, std::max(surface, localMantleK));
             const double gradient = std::max(0.0, lidBaseK - surface) / lid;
             const double top = surface + gradient * cover;
             const double base = top + gradient * basaltDepth;
@@ -108,7 +107,7 @@ void stepSphereCrustWater(SpherePlanet& planet, double dtYears, core::Workers* w
             // (Ranero et al. 2003; Faccenda et al. 2009; van Keken et al. 2011).
             double buriedReq = 0.0;
             const double dmg = hasDamage ? std::clamp(double(planet.tectonics.damage[i]), 0.0, 1.0) : 0.0;
-            if (dmg > 0.35 && waterPhaseAt(top, pressure).liquidShare > 0.0) {
+            if (dmg > 0.35 && radiation::waterPhaseAt(top, pressure).liquidShare > 0.0) {
                 const double bendDepth = bendFaultSerpentiniteDepthM(
                     lid, felsicM, basaltM, cover, surface, gradient, dmg, coverSeal);
                 if (bendDepth > 0.0) {

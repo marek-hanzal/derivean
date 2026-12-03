@@ -8,11 +8,12 @@
 #include "geometry/constant/Sphere.hpp"
 #include "chronology/constant/Timeline.hpp"
 #include "physics/constant/Earth.hpp"
+#include "mantle/fn/SilicateThermal.hpp"
 #include "sphere/constant/Crust.hpp"
 #include "sphere/fn/LidConductance.hpp"
 #include "sphere/fn/MantleWater.hpp"
 #include "sphere/fn/PlanetCarbon.hpp"
-#include "sphere/fn/PlanetClouds.hpp"
+#include "radiation/fn/PlanetClouds.hpp"
 #include "sphere/fn/PlanetEvolution.hpp"
 #include "sphere/fn/PlanetHeat.hpp"
 #include "sphere/fn/SphereHeatPipes.hpp"
@@ -43,8 +44,8 @@ constexpr int BulkThermalAuditLevel = 2;
 constexpr int EnergyBalanceAuditLevel = 3;
 
 double meltFractionOf(double tpK) {
-    const double melt = mantleMeltMassKgM2(tpK);
-    const double total = melt + mantleSolidMassKgM2(tpK);
+    const double melt = mantle::mantleMeltMassKgM2(tpK);
+    const double total = melt + mantle::mantleSolidMassKgM2(tpK);
     return total > 0.0 ? melt / total : 0.0;
 }
 
@@ -142,7 +143,7 @@ void runChiliBenchmark(uint64_t seed, core::Workers* workers) {
         {"3_EO_alb0.30",    3.0, 0.30, true},
     };
     for (const auto& c : cases) {
-        const ScopedRadiativeOverride radOverride(RadiativeBenchmarkOverride{
+        const radiation::ScopedRadiativeOverride radOverride(radiation::RadiativeBenchmarkOverride{
             .fixedBondAlbedo = c.albedo,
             .disableClouds = c.disableClouds,
         });
@@ -206,7 +207,7 @@ void runEnergyBalanceAudit(uint64_t seed, core::Workers* workers) {
         double maxHpDiff = 0.0;
         for (int s = 0; s < ph.steps; ++s) {
             const double dtSec = ph.dtYr * astronomy::JulianYear;
-            const double eMantle0 = mantleEnthalpyJm2(p.state.mantlePotentialKelvin);
+            const double eMantle0 = mantle::mantleEnthalpyJm2(p.state.mantlePotentialKelvin);
             const double eSurf0 = surfaceEnthalpyJm2(p);
             const double eMag0 = magmaticEnthalpyJm2(p);
 
@@ -221,7 +222,7 @@ void runEnergyBalanceAudit(uint64_t seed, core::Workers* workers) {
             p.time += ph.dtYr;
             stepSphereTectonics(p, ph.dtYr, {flux.conductive * dtSec, flux.mantleBoundaryM}, workers);
 
-            const double eMantle1 = mantleEnthalpyJm2(p.state.mantlePotentialKelvin);
+            const double eMantle1 = mantle::mantleEnthalpyJm2(p.state.mantlePotentialKelvin);
             const double eSurf1 = surfaceEnthalpyJm2(p);
             const double eMag2 = magmaticEnthalpyJm2(p);
             const double dE = (eMantle1 - eMantle0) + (eSurf1 - eSurf0) + (eMag2 - eMag0);

@@ -2,9 +2,10 @@
 
 #include "core/fn/Approx.hpp"
 #include "mantle/constant/Mantle.hpp"
+#include "mantle/fn/SilicateThermal.hpp"
 #include "physics/constant/Earth.hpp"
 #include "sphere/constant/Crust.hpp"
-#include "sphere/fn/PlanetHeat.hpp"
+#include "sphere/type/SpherePlanet.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -110,19 +111,19 @@ void stepSphereLid(SpherePlanet& planet, size_t cell, double surfaceKelvin, doub
     // actual local mantle base temperature capped at PrimordialSolidusK, while genuine
     // hot mantle plumes (lateral excess > +80 K above ambient Tp) thermally erode the
     // lithospheric root from below (Davies 1994; Sleep 1994), enabling continental rifting.
-    const double baseKelvin = std::min(PrimordialSolidusK, std::max(surfaceKelvin, localMantleKelvin));
+    const double baseKelvin = std::min(mantle::PrimordialSolidusK, std::max(surfaceKelvin, localMantleKelvin));
     const double deltaK = baseKelvin - surfaceKelvin;
     const double coolingEnergy = planet.state.magmaOceanClosed
-        ? mantle::MantleDensity * (0.5 * SilicateHeatCapacity * std::max(50.0, deltaK))
-        : mantle::MantleDensity * (SilicateFusionJkg + 0.5 * SilicateHeatCapacity * std::max(0.0, deltaK));
-    const double conduction = SilicateConductivity * deltaK;
+        ? mantle::MantleDensity * (0.5 * mantle::SilicateHeatCapacity * std::max(50.0, deltaK))
+        : mantle::MantleDensity * (mantle::SilicateFusionJkg + 0.5 * mantle::SilicateHeatCapacity * std::max(0.0, deltaK));
+    const double conduction = mantle::SilicateConductivity * deltaK;
     const double thickness = planet.solidLid[cell];
     double plumeErosionJm2 = 0.0;
     if (planet.state.magmaOceanClosed && plumeExcessK > mantle::MantlePlumeExcessK && thickness > 0.0) {
         const double activeExcessK = plumeExcessK - mantle::MantlePlumeExcessK;
-        const double viscScale = std::max(0.05, core::approx::cbrt(mantleSolidViscosityRatio(localMantleKelvin)));
+        const double viscScale = std::max(0.05, core::approx::cbrt(mantle::mantleSolidViscosityRatio(localMantleKelvin)));
         constexpr double PlumeBoundaryM = 5'000.0; // Davies (1994); Sleep (1994) impinging plume-head TBL
-        const double plumeFluxWm2 = SilicateConductivity * activeExcessK / (PlumeBoundaryM * viscScale);
+        const double plumeFluxWm2 = mantle::SilicateConductivity * activeExcessK / (PlumeBoundaryM * viscScale);
         plumeErosionJm2 = plumeFluxWm2 * seconds;
     }
     // Magmatic emplacement already heats and remelts its local host stock.

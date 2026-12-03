@@ -1,11 +1,11 @@
 #include "sphere/fn/MantleWater.hpp"
 
+#include "mantle/fn/SilicateThermal.hpp"
 #include "core/fn/Exact.hpp"
 #include "geometry/constant/Sphere.hpp"
 #include "mantle/constant/Mantle.hpp"
 #include "physics/constant/Earth.hpp"
 #include "physics/constant/Water.hpp"
-#include "sphere/fn/PlanetHeat.hpp"
 #include "sphere/fn/SphereCrustWater.hpp"
 #include "sphere/type/SpherePlanet.hpp"
 
@@ -70,7 +70,7 @@ double dissolvedWaterCapacity(double meltKgM2) {
 
 MantleWaterPartition mantleWaterAt(const SpherePlanet& planet, double potentialKelvin) {
     constexpr double toColumnMass = physics::LiquidEquivalentDensity / (4.0 * std::numbers::pi * geometry::PlanetRadius * geometry::PlanetRadius);
-    const double melt = mantleMeltMassKgM2(potentialKelvin);
+    const double melt = mantle::mantleMeltMassKgM2(potentialKelvin);
     const double previous = planet.state.equilibratingMeltKgM2;
     const double crystallized = previous - melt;
     const double dissolved = planet.ledger.dissolvedWater * toColumnMass;
@@ -117,7 +117,7 @@ MantleWaterPartition mantleWaterAt(const SpherePlanet& planet, double potentialK
             }
         }
     } else if (crystallized < 0.0) {
-        const double previousSolid = mantleSolidMassKgM2(potentialKelvin) - crystallized;
+        const double previousSolid = mantle::mantleSolidMassKgM2(potentialKelvin) - crystallized;
         if (previousSolid > 0.0)
             retained = trapped * std::max(-1.0, crystallized / previousSolid);
     }

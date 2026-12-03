@@ -1,4 +1,4 @@
-#include "sphere/fn/CloudRadiation.hpp"
+#include "radiation/fn/CloudRadiation.hpp"
 
 #include "core/fn/Exact.hpp"
 #include "physics/constant/Earth.hpp"
@@ -8,7 +8,7 @@
 #include <array>
 #include <cmath>
 
-namespace derivean::sim {
+namespace derivean::radiation {
 namespace {
 
 constexpr double StefanBoltzmann = 5.670374419e-8;
@@ -194,4 +194,4 @@ CloudRadiationDelta cloudRadiation(const CloudRadiationInputs& inputs) {
             cloudLongwaveDeltaWm2(prepared, inputs.clearLongwaveWm2, inputs.skinKelvin)};
 }
 
-} // namespace derivean::sim
+} // namespace derivean::radiation

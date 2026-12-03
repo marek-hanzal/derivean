@@ -7,7 +7,6 @@
 #include "sphere/constant/Crust.hpp"
 #include "sphere/fn/CrustHydration.hpp"
 #include "sphere/fn/MaficReaction.hpp"
-#include "sphere/fn/PlanetHeat.hpp"
 #include "sphere/fn/SphereLid.hpp"
 #include "sphere/fn/SphereMantle.hpp"
 #include "sphere/fn/SphereMarine.hpp"
@@ -85,7 +84,7 @@ double conductiveGeothermAt(double depthM, double lidM, double felsicM,
     // Jaupart & Mareschal 2015, credits/planet.md) bounded above by the mantle adiabat lidBaseK.
     const double h = std::min(felsicM, lidM);
     const double rF = h / FelsicConductivity;
-    const double rM = (lidM - h) / SilicateConductivity;
+    const double rM = (lidM - h) / mantle::SilicateConductivity;
     const double rTot = rF + rM;
     const double radDeltaK = (radProdWm3 * h * h) / (2.0 * FelsicConductivity);
     if (depthM <= h) {
@@ -108,7 +107,7 @@ double crustalIsothermDepthM(double targetK, double lidM, double felsicM,
     if (!(h > 0.0)) return lidM * std::clamp((targetK - surfaceK) / (lidBaseK - surfaceK), 0.0, 1.0);
     const double spanK = lidBaseK - surfaceK;
     const double rF = h / FelsicConductivity;
-    const double rM = (lidM - h) / SilicateConductivity;
+    const double rM = (lidM - h) / mantle::SilicateConductivity;
     const double rTot = rF + rM;
     const double radDeltaK = (radProdWm3 * h * h) / (2.0 * FelsicConductivity);
     const double qM = (spanK - radDeltaK) / rTot;
@@ -178,7 +177,7 @@ SphereColumnLoad sphereColumnLoadAt(const SpherePlanet& planet, std::size_t cell
     addLayer(magma.lava.volume * InvMoltenDensityFactor, BasaltDensity * MoltenDensityFactor, false);
     sinking.sedimentShare = addLayer(sedimentVolume(planet, cell), SedimentDensity, true);
     const double surface = planet.surfaceKelvin + planet.state.surfaceThermalResponse * planet.mantleTemp[cell];
-    const double localMantleK = std::min(PrimordialSolidusK,
+    const double localMantleK = std::min(mantle::PrimordialSolidusK,
         planet.state.mantlePotentialKelvin + double(planet.mantleTemp[cell]));
     const double contrast = std::max(0.0, localMantleK - surface);
     const double felsicM = planet.felsic[cell] * inverseArea;
@@ -285,7 +284,7 @@ SphereColumnLoad sphereSubductionColumnAt(const SpherePlanet& planet, std::size_
     addLayer(magma.lava.volume * InvMoltenDensityFactor, BasaltDensity * MoltenDensityFactor, false);
     sinking.sedimentShare = addLayer(sedimentVolume(planet, cell), SedimentDensity, true);
     const double surface = planet.surfaceKelvin + planet.state.surfaceThermalResponse * planet.mantleTemp[cell];
-    const double localMantleK = std::min(PrimordialSolidusK,
+    const double localMantleK = std::min(mantle::PrimordialSolidusK,
         planet.state.mantlePotentialKelvin + double(planet.mantleTemp[cell]));
     const double contrast = std::max(0.0, localMantleK - surface);
     const double felsicM = planet.felsic[cell] * inverseArea;

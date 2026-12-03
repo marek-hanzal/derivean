@@ -6,13 +6,13 @@
 #include "mantle/constant/Mantle.hpp"
 #include "physics/constant/Earth.hpp"
 #include "physics/constant/Water.hpp"
+#include "mantle/fn/SilicateThermal.hpp"
 #include "sphere/constant/Crust.hpp"
 #include "sphere/fn/DikeAscent.hpp"
 #include "grid/fn/IcoGrid.hpp"
 #include "sphere/fn/LidMomentum.hpp"
 #include "sphere/fn/LidMomentumInternal.hpp"
 #include "sphere/fn/LidStrength.hpp"
-#include "sphere/fn/PlanetHeat.hpp"
 #include "sphere/fn/SphereColumnLoad.hpp"
 #include "sphere/fn/SphereCrust.hpp"
 #include "sphere/fn/SphereCrustWater.hpp"
@@ -74,7 +74,7 @@ void checkRheologyLawsAndContinuity() {
             "thick felsic crust introduces lower-crustal quartz/feldspar ductile weakness");
 
     // 4. Mature damaged craton weakens fully (no 45% craton damage floor) and stays >= 100x mantle viscosity when intact.
-    const double coolMantleVisc = 1.5e21 * mantleSolidViscosityRatio(1250.0);
+    const double coolMantleVisc = 1.5e21 * mantle::mantleSolidViscosityRatio(1250.0);
     const auto intactCraton = prepareLidStrengthProfile(288.0, 160'000.0, 0.26, 1.0, 0.0, 1250.0, 35'000.0, 100.0 * coolMantleVisc);
     const auto riftedCraton = prepareLidStrengthProfile(288.0, 160'000.0, 0.26, 1.0, 1.0, 1500.0, 35'000.0, 1.5e24);
     require(lidViscosityForStrain(intactCraton, 1.0e-17, 0.0) >= 100.0 * coolMantleVisc,
@@ -495,7 +495,7 @@ void checkColdPlanetMultigridBasalDragPreservation() {
     const size_t n = size_t(grid.cells);
     const double coldPotentialK = 1000.0;
     const double coldSurfaceK = 260.0;
-    const double basalScale = mantleSolidViscosityRatio(coldPotentialK);
+    const double basalScale = mantle::mantleSolidViscosityRatio(coldPotentialK);
     std::vector<double> thickness(n, 220'000.0);
     std::vector<double> lengthSq(n, 0.0);
     std::vector<double> basalDrag(n, basalScale);
@@ -620,9 +620,9 @@ void checkRigidOceanicInteriorsAndMagmaAssistedRifting() {
     // 1. Intact hydrated oceanic lithosphere at localFriction = 0.25 and oceanic BasalDrag = 1.25e14
     //    must have a rigid plate screening length lambda >= 5,000 km while damaged boundaries drop >100x.
     const LidStrengthProfile intactOcean = prepareLidStrengthProfile(
-        288.0, 75'000.0, 0.25, 0.0, 0.0, PrimordialSolidusK, 0.0, 0.0, 1.0);
+        288.0, 75'000.0, 0.25, 0.0, 0.0, mantle::PrimordialSolidusK, 0.0, 0.0, 1.0);
     const LidStrengthProfile faultOcean = prepareLidStrengthProfile(
-        288.0, 75'000.0, 0.25, 0.0, 0.90, PrimordialSolidusK, 0.0, 0.0, 1.0);
+        288.0, 75'000.0, 0.25, 0.0, 0.90, mantle::PrimordialSolidusK, 0.0, 0.0, 1.0);
     const double intactEta = lidViscosityForStrain(intactOcean, 1.0e-16, 0.5);
     const double faultEta = lidViscosityForStrain(faultOcean, 1.0e-15, 0.5);
     const double fastFaultEta = lidViscosityForStrain(faultOcean, 1.0e-14, 0.5);
@@ -635,19 +635,19 @@ void checkRigidOceanicInteriorsAndMagmaAssistedRifting() {
     //    warm sub-continental asthenosphere (+185 K above solidus) lowers extensional viscosity by >3x
     //    and accelerates extensional rift damage while leaving compressional and oceanic strength unchanged.
     const LidStrengthProfile coldCont = prepareLidStrengthProfile(
-        288.0, 120'000.0, 0.55, 0.5, 0.0, PrimordialSolidusK, 35'000.0, 0.0, 1.0);
+        288.0, 120'000.0, 0.55, 0.5, 0.0, mantle::PrimordialSolidusK, 35'000.0, 0.0, 1.0);
     const LidStrengthProfile warmCont = prepareLidStrengthProfile(
-        288.0, 120'000.0, 0.55, 0.5, 0.0, PrimordialSolidusK + 185.0, 35'000.0, 0.0, 1.0);
+        288.0, 120'000.0, 0.55, 0.5, 0.0, mantle::PrimordialSolidusK + 185.0, 35'000.0, 0.0, 1.0);
     const LidStrengthProfile warmOcean = prepareLidStrengthProfile(
-        288.0, 75'000.0, 0.25, 0.0, 0.0, PrimordialSolidusK + 185.0, 0.0, 0.0, 1.0);
+        288.0, 75'000.0, 0.25, 0.0, 0.0, mantle::PrimordialSolidusK + 185.0, 0.0, 0.0, 1.0);
     const double coldCompEta = lidViscosityForStrain(coldCont, 1.0e-15, 0.0);
     const double warmCompEta = lidViscosityForStrain(warmCont, 1.0e-15, 0.0);
     const double coldExtEta = lidViscosityForStrain(coldCont, 1.0e-15, 1.0);
     const double warmExtEta = lidViscosityForStrain(warmCont, 1.0e-15, 1.0);
     const double oceanExtCold = lidViscosityForStrain(intactOcean, 1.0e-15, 1.0);
     const double oceanExtWarm = lidViscosityForStrain(warmOcean, 1.0e-15, 1.0);
-    const auto coldDmg = lidDamageEvolution(coldCont, 2.0e-15, 1.0, 288.0, PrimordialSolidusK, 0.0, 5.0e6, 0.0);
-    const auto warmDmg = lidDamageEvolution(warmCont, 2.0e-15, 1.0, 288.0, PrimordialSolidusK + 185.0, 0.0, 5.0e6, 0.0);
+    const auto coldDmg = lidDamageEvolution(coldCont, 2.0e-15, 1.0, 288.0, mantle::PrimordialSolidusK, 0.0, 5.0e6, 0.0);
+    const auto warmDmg = lidDamageEvolution(warmCont, 2.0e-15, 1.0, 288.0, mantle::PrimordialSolidusK + 185.0, 0.0, 5.0e6, 0.0);
     require(coldCompEta == warmCompEta && oceanExtCold == oceanExtWarm
             && warmExtEta < coldExtEta / 3.0 && warmDmg.damageRatePerYear > coldDmg.damageRatePerYear,
             "magma-assisted rifting lowers warm continental extensional yield >3x while preserving compression & ocean");

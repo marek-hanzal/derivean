@@ -1,6 +1,7 @@
 // Cohesive mantle thermal evolution (754 lines): isotropic seeding, Couette toroidal transpolar
 // bicubic advection, lid thermal blanketing, Chandrasekhar-Stokes modal growth, Stokes surface
 // dynamic topography (-tau_rr(1)), and CMB-budgeted discrete plume conduits.
+#include "mantle/fn/SilicateThermal.hpp"
 #include "sphere/fn/SphereMantleInternal.hpp"
 
 #include "astronomy/constant/DeepTime.hpp"
@@ -17,7 +18,6 @@
 #include "physics/constant/Earth.hpp"
 #include "sphere/constant/Crust.hpp"
 #include "sphere/fn/MantleStokes.hpp"
-#include "sphere/fn/PlanetHeat.hpp"
 #include "spectral/fn/SpectralBasis.hpp"
 
 #include <algorithm>
@@ -36,7 +36,7 @@ namespace {
 double boundaryLayerRmsKelvin(double potentialKelvin, double surfaceKelvin) {
     const double deltaT = std::max(0.0, potentialKelvin - surfaceKelvin);
     if (!(deltaT > 0.0)) return 0.0;
-    const double boundaryM = mantleBoundaryDepth(potentialKelvin, surfaceKelvin, 1.0);
+    const double boundaryM = mantle::mantleBoundaryDepth(potentialKelvin, surfaceKelvin, 1.0);
     const double blShare = std::clamp(boundaryM / mantle::MantleShellDepthM, 0.0, 1.0);
     constexpr double ErfcVarianceCoeff = (2.0 - std::numbers::sqrt2) / (2.0 * std::numbers::pi);
     return deltaT * std::sqrt(ErfcVarianceCoeff * blShare);
@@ -164,7 +164,7 @@ void exchangeLidHeat(const spectral::SpectralBasis& basis, std::span<double> ano
     if (hasCrustalFlux && cooling.crustalHeatFlux.size() != anomaly.size())
         throw std::invalid_argument("crustal radiogenic flux must cover the mantle grid");
 
-    constexpr double heatCapacity = mantle::MantleDensity * SilicateHeatCapacity * mantle::MantleBlanketingDepthM;
+    constexpr double heatCapacity = mantle::MantleDensity * mantle::SilicateHeatCapacity * mantle::MantleBlanketingDepthM;
     const double scale = dtYears * astronomy::JulianYear / heatCapacity;
     const auto localFluxAt = [&](size_t idx) {
         return cooling.conductance[idx] * cooling.contrastKelvin
@@ -218,7 +218,7 @@ constexpr double PlumeHeadFluxMultiplier = 5.0;       // ~5x elevated plume-head
 constexpr double PlumeRefExcessK = 200.0;             // K reference plume core excess temperature
 constexpr double PlumeMinExcessK = 150.0;             // K minimum deep-plume excess (Herzberg et al. 2007)
 constexpr double PlumeMaxExcessK = 300.0;             // K maximum deep-plume excess (Herzberg et al. 2007)
-constexpr double PlumeHeatPerBuoyancyJKg = SilicateHeatCapacity / LithosphereExpansion; // c_p / alpha (Sleep 1990 Eq. 1)
+constexpr double PlumeHeatPerBuoyancyJKg = mantle::SilicateHeatCapacity / LithosphereExpansion; // c_p / alpha (Sleep 1990 Eq. 1)
 constexpr size_t MaxActivePlumes = 16;                // primary deep lower-mantle plumes (Courtillot et al. 2003)
 
 void computeDynamicTopographyFromSpectral(const spectral::SpectralBasis& b,
@@ -232,7 +232,7 @@ void computeDynamicTopographyFromSpectral(const spectral::SpectralBasis& b,
     // Degree l = 0 is zeroed so global dynamic topography has exact zero mean.
     const auto kernels = mantleStokesDynamicTopographyKernels();
     const double baseScale = (mantle::UpperMantleDensity / AsthenosphereDensity)
-        * SilicateExpansion * mantleStokesBuoyancyLayerDepthM();
+        * mantle::SilicateExpansion * mantleStokesBuoyancyLayerDepthM();
     std::vector<double> hRe(size_t(b.modes), 0.0), hIm(size_t(b.modes), 0.0);
     for (int mOrd = 0; mOrd <= b.truncation; ++mOrd) {
         for (int l = std::max(1, mOrd); l <= b.truncation; ++l) {
@@ -273,8 +273,8 @@ void stepMantlePlumes(SphereMantle& m, const MantleLidCooling& cooling, double d
     // When caller omits cmbHeatFluxWm2, fall back to Davies (1988) / Sleep (1990) ~20% CMB bottom-heating share.
     double cmbFluxWm2 = cooling.cmbHeatFluxWm2;
     if (!(cmbFluxWm2 > 0.0) && deltaT > 0.0) {
-        const double boundaryM = std::max(1.0, mantleBoundaryDepth(cooling.potentialKelvin, cooling.surfaceKelvin, 1.0));
-        cmbFluxWm2 = 0.20 * SilicateConductivity * deltaT / boundaryM;
+        const double boundaryM = std::max(1.0, mantle::mantleBoundaryDepth(cooling.potentialKelvin, cooling.surfaceKelvin, 1.0));
+        cmbFluxWm2 = 0.20 * mantle::SilicateConductivity * deltaT / boundaryM;
     }
     const double maxTotalBuoyancyKgS = cmbFluxWm2 > 0.0
         ? (cmbFluxWm2 * planetArea) / PlumeHeatPerBuoyancyJKg
@@ -483,7 +483,7 @@ void stepSphereMantle(SphereMantle& m, MantleLidCooling cooling, const std::vect
 
     auto& nextTemp = tlsScratch.nextTemp;
     nextTemp.resize(total);
-    constexpr double heatCapacity = mantle::MantleDensity * SilicateHeatCapacity * mantle::MantleBlanketingDepthM;
+    constexpr double heatCapacity = mantle::MantleDensity * mantle::SilicateHeatCapacity * mantle::MantleBlanketingDepthM;
     const double slabScale = dtYears * astronomy::JulianYear / heatCapacity;
     const auto advectRows = [&](int jBegin, int jEnd) {
         for (int j = jBegin; j < jEnd; ++j) {
@@ -512,7 +512,7 @@ void stepSphereMantle(SphereMantle& m, MantleLidCooling cooling, const std::vect
     exchangeLidHeat(b, nextTemp, cooling, dtYears);
     updateDeepTimeState(m, timeYears + dtYears);
 
-    const double liquidWeight = 1.0 - mantleSolidFraction(cooling.potentialKelvin);
+    const double liquidWeight = 1.0 - mantle::mantleSolidFraction(cooling.potentialKelvin);
     const bool openMagma = !cooling.magmaOceanClosed && liquidWeight > 0.5;
     const double stokesScale = computeMantleStokesScale(cooling.potentialKelvin, cooling.surfaceKelvin);
     // Preserve uncoupled stationary kinematic test fixtures (no prior Stokes solve, zero speed,
@@ -531,7 +531,7 @@ void stepSphereMantle(SphereMantle& m, MantleLidCooling cooling, const std::vect
     // keep activeSpeed = 0 so toroidal transport is tested without modal growth/diffusion.
     const bool thermallyCoupled = !cooling.magmaOceanClosed || m.rmsSpeed > 0.0 || m.lastStokesScale > 0.0
         || !cooling.conductance.empty() || !slabCooling.empty();
-    const double uConv = mantleConvectionSpeed(cooling.potentialKelvin, cooling.surfaceKelvin);
+    const double uConv = mantle::mantleConvectionSpeed(cooling.potentialKelvin, cooling.surfaceKelvin);
     const double activeSpeed = (!openMagma && thermallyCoupled) ? std::max(m.rmsSpeed, uConv) : m.rmsSpeed;
     const double overturns = dtYears * activeSpeed / mantle::MantleShellDepthM;
 
@@ -560,8 +560,8 @@ void stepSphereMantle(SphereMantle& m, MantleLidCooling cooling, const std::vect
         const double rmsT = std::sqrt(totalPower);
         if (rmsT > 0.0 && deltaT > 0.0) {
             const double nuMagma = mantle::MantleShellDepthM
-                / std::max(1.0, mantleBoundaryDepth(cooling.potentialKelvin, cooling.surfaceKelvin, 1.0));
-            const double uMagma = core::exact::cbrt(SilicateExpansion * physics::Gravity * mantle::SilicateThermalDiffusivity * deltaT * nuMagma);
+                / std::max(1.0, mantle::mantleBoundaryDepth(cooling.potentialKelvin, cooling.surfaceKelvin, 1.0));
+            const double uMagma = core::exact::cbrt(mantle::SilicateExpansion * physics::Gravity * mantle::SilicateThermalDiffusivity * deltaT * nuMagma);
             if (uMagma > 0.0) {
                 const double tauMagmaYears = (mantle::MantleShellDepthM / uMagma) / astronomy::JulianYear;
                 const double fluctRmsK = (mantle::SilicateThermalDiffusivity * deltaT * nuMagma) / (mantle::MantleShellDepthM * uMagma);
@@ -587,9 +587,9 @@ void stepSphereMantle(SphereMantle& m, MantleLidCooling cooling, const std::vect
         constexpr double TwoLayerMeanRefViscosity =
             UpperDepthShare * mantle::UpperMantleRefViscosity
           + (1.0 - UpperDepthShare) * (LowerViscosityRatio * mantle::UpperMantleRefViscosity);
-        constexpr double BulkRayleighCoeff = SilicateDensity * physics::Gravity * SilicateExpansion
+        constexpr double BulkRayleighCoeff = mantle::SilicateDensity * physics::Gravity * mantle::SilicateExpansion
             * mantle::MantleShellDepthM * mantle::MantleShellDepthM * mantle::MantleShellDepthM / mantle::SilicateThermalDiffusivity;
-        const double etaBulk = TwoLayerMeanRefViscosity * std::max(1.0e-6, mantleSolidViscosityRatio(cooling.potentialKelvin));
+        const double etaBulk = TwoLayerMeanRefViscosity * std::max(1.0e-6, mantle::mantleSolidViscosityRatio(cooling.potentialKelvin));
         const double rayleigh = BulkRayleighCoeff * deltaT / etaBulk;
         const double uConvMps = uConv / astronomy::JulianYear;
         constexpr double MixingLengthM = 0.5 * mantle::MantleShellDepthM;

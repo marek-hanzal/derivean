@@ -6,7 +6,7 @@
 #include "geometry/constant/Sphere.hpp"
 #include "physics/constant/Earth.hpp"
 #include "physics/constant/Water.hpp"
-#include "sphere/fn/WaterPhase.hpp"
+#include "radiation/fn/WaterPhase.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -29,7 +29,7 @@ double co2SolubilityPerPa(double kelvin, double salinity) {
     const double tau = 1.0 - reduced;
     const double logHenryRatio = (-8.55445 + 4.01195 * core::approx::pow(tau, 0.355)) / reduced
         + 9.52345 * core::approx::pow(reduced, -0.41) * core::approx::exp(tau);
-    const double saturationPa = waterPhaseAt(kelvin, std::numeric_limits<double>::infinity()).vaporPa;
+    const double saturationPa = radiation::waterPhaseAt(kelvin, std::numeric_limits<double>::infinity()).vaporPa;
     // Weiss (1974), Eq. 12 and Table I. Apply the saline/fresh ratio, held at
     // the warm end of the 0–40 °C seawater fit for hotter water.
     const double scaled = std::min(kelvin, 313.15) / 100.0;
@@ -41,7 +41,7 @@ double co2SolubilityPerPa(double kelvin, double salinity) {
 double waterIonization(double kelvin, double salinity) {
     // IAPWS R11-24, Eqs. 2–4 and Table 1 pure-water ionization product along saturation,
     // plus Millero (1995) Eq. 63 seawater-scale salinity shift (consistent with Millero et al. 2006 pK1/pK2).
-    const double rho = saturatedLiquidWaterDensity(kelvin) / 1000.0;
+    const double rho = radiation::saturatedLiquidWaterDensity(kelvin) / 1000.0;
     const double invT = 1.0 / kelvin;
     const double rho23 = core::approx::cbrt(rho * rho);
     const double z = rho * core::approx::exp(-0.702132 + invT * (8681.05 - 24145.1 * invT * rho23));
@@ -132,8 +132,8 @@ OceanCarbonEquilibrium oceanCarbonEquilibrium(double waterKg, double kelvin, dou
     const double massRatio = std::max(0.0, salinityKgM3) / physics::LiquidEquivalentDensity;
     const double solutionKg = waterKg * (1.0 + massRatio);
     const double s = 1000.0 * (massRatio / (1.0 + massRatio)); // g salt / kg solution
-    const double bgWeight = gasPressures({0.0, oxygenWeightPa}, vaporKgM2).totalPa;
-    const double equalWeightPartial = gasPressures({bgWeight, oxygenWeightPa}, vaporKgM2).carbonPa;
+    const double bgWeight = radiation::gasPressures({0.0, oxygenWeightPa}, vaporKgM2).totalPa;
+    const double equalWeightPartial = radiation::gasPressures({bgWeight, oxygenWeightPa}, vaporKgM2).carbonPa;
     // At q=A (the background column weight), pCO2=2*A²/(B+A).
     const double bgMolarWeight = bgWeight * (2.0 * bgWeight / equalWeightPartial - 1.0);
 

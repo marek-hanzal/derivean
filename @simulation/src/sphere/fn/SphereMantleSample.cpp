@@ -1,4 +1,5 @@
 // Stokes velocity refresh/rescaling, cached ECEF sampling and pole interpolation for SphereMantle (298 lines).
+#include "mantle/fn/SilicateThermal.hpp"
 #include "sphere/fn/SphereMantleInternal.hpp"
 
 #include "astronomy/constant/Sky.hpp"
@@ -7,7 +8,6 @@
 #include "mantle/constant/Mantle.hpp"
 #include "physics/constant/Earth.hpp"
 #include "sphere/fn/MantleStokes.hpp"
-#include "sphere/fn/PlanetHeat.hpp"
 #include "spectral/fn/SpectralBasis.hpp"
 
 #include <algorithm>
@@ -17,7 +17,7 @@
 namespace derivean::sim {
 
 double computeMantleStokesScale(double potentialKelvin, double surfaceKelvin) {
-    const double solidFraction = mantleSolidFraction(potentialKelvin);
+    const double solidFraction = mantle::mantleSolidFraction(potentialKelvin);
     if (!(solidFraction > 0.0) || !std::isfinite(potentialKelvin) || !std::isfinite(surfaceKelvin))
         return 0.0;
     // Physical Stokes buoyancy scaling coupled to thermal boundary-layer thickness
@@ -26,11 +26,11 @@ double computeMantleStokesScale(double potentialKelvin, double surfaceKelvin) {
     constexpr double ReferenceDeltaT = mantle::ReferenceMantleKelvin - 288.0;
     constexpr double ReferenceBoundaryM = 70'000.0;
     constexpr double MaxBlDepthRatio = mantle::MantleShellDepthM / ReferenceBoundaryM;
-    const double viscRatio = std::max(1.0e-6, mantleSolidViscosityRatio(potentialKelvin));
+    const double viscRatio = std::max(1.0e-6, mantle::mantleSolidViscosityRatio(potentialKelvin));
     const double deltaTRatio = std::max(0.05, std::max(0.0, potentialKelvin - surfaceKelvin) / ReferenceDeltaT);
     const double blDepthRatio = std::min(MaxBlDepthRatio, core::exact::cbrt(viscRatio / deltaTRatio));
     return solidFraction
-        * (mantle::UpperMantleDensity * physics::Gravity * SilicateExpansion * geometry::PlanetRadius * geometry::PlanetRadius
+        * (mantle::UpperMantleDensity * physics::Gravity * mantle::SilicateExpansion * geometry::PlanetRadius * geometry::PlanetRadius
            * blDepthRatio / (mantle::UpperMantleRefViscosity * viscRatio))
         * astronomy::JulianYear;
 }

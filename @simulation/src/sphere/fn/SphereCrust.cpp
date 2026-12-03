@@ -2,6 +2,7 @@
 // lower-crustal non-Newtonian channel flow and conductive geotherm/brittle-ductile floor (638 lines).
 #include "sphere/fn/SphereCrust.hpp"
 
+#include "mantle/fn/SilicateThermal.hpp"
 #include "astronomy/constant/Sky.hpp"
 #include "core/fn/Approx.hpp"
 #include "core/fn/Exact.hpp"
@@ -17,7 +18,6 @@
 #include "sphere/fn/FelsicCreep.hpp"
 #include "sphere/fn/LidStrength.hpp"
 #include "sphere/fn/MaficReaction.hpp"
-#include "sphere/fn/PlanetHeat.hpp"
 #include "sphere/fn/SphereColumnLoad.hpp"
 #include "sphere/fn/SphereCrustWater.hpp"
 #include "sphere/fn/SphereLid.hpp"
@@ -148,7 +148,7 @@ void exchangeSphereCrust(SpherePlanet& planet, double dtYears, core::Workers* wo
                 const double mTemp = hasMantleTemp ? double(planet.mantleTemp[idx]) : 0.0;
                 const double ambientK = planet.state.mantlePotentialKelvin + mTemp;
                 const double surfaceK = planet.surfaceKelvin + planet.state.surfaceThermalResponse * mTemp;
-                const double lidBaseK = std::min(PrimordialSolidusK, std::max(surfaceK, ambientK));
+                const double lidBaseK = std::min(mantle::PrimordialSolidusK, std::max(surfaceK, ambientK));
                 const double cratonShare = cratonShareAt(planet, idx);
                 const double felsicM0 = planet.felsic[idx] / area;
                 const double cellRadProd = felsicM0 > 0.0
@@ -207,7 +207,7 @@ void exchangeSphereCrust(SpherePlanet& planet, double dtYears, core::Workers* wo
                     // cratons (T_Moho < 600 C).
                     constexpr double HotMohoRefK = 1123.15;
                     const double mohoK = std::max(300.0, botK);
-                    const double asthenoVisc = mantle::SubMohoRefViscosity * mantleSolidViscosityRatio(ambientK);
+                    const double asthenoVisc = mantle::SubMohoRefViscosity * mantle::mantleSolidViscosityRatio(ambientK);
                     const double mohoThermalFactor = mohoK < HotMohoRefK
                         ? core::approx::exp(std::min(30.0, WetOlivineEffActK * (1.0 / mohoK - 1.0 / HotMohoRefK)))
                         : 1.0;
@@ -346,10 +346,10 @@ void exchangeSphereCrust(SpherePlanet& planet, double dtYears, core::Workers* wo
                         double erodeRateSec = 0.0;
                         // Basal thermal erosion by impinging hot plumes (> MantlePlumeExcessK = 80 K)
                         // or asthenospheric temperature reaching solidus (Davies 1994; Sleep 1994; Lee et al. 2011).
-                        const double thermalExcessK = std::max(mTemp - mantle::MantlePlumeExcessK, ambientK - PrimordialSolidusK);
+                        const double thermalExcessK = std::max(mTemp - mantle::MantlePlumeExcessK, ambientK - mantle::PrimordialSolidusK);
                         if (thermalExcessK > 0.0) {
                             constexpr double PlumeBoundaryM = 5'000.0; // Davies (1994); Sleep (1994) TBL
-                            const double viscScale = std::max(0.05, core::approx::cbrt(mantleSolidViscosityRatio(ambientK)));
+                            const double viscScale = std::max(0.05, core::approx::cbrt(mantle::mantleSolidViscosityRatio(ambientK)));
                             erodeRateSec += (2.0 * mantle::SilicateThermalDiffusivity * thermalExcessK)
                                 / (PlumeBoundaryM * viscScale * std::max(50.0, contrastK)
                                    * std::max(OceanicEquilibriumLidM, rigidDepth));
@@ -361,7 +361,7 @@ void exchangeSphereCrust(SpherePlanet& planet, double dtYears, core::Workers* wo
                             const double rootM = std::max(0.0, rigidDepth - column.crustM);
                             if (rootM > 0.0) {
                                 constexpr double ViscousRtPrefactor = 0.15; // Houseman & Molnar (1997)
-                                const double keelVisc = lidRootViscosity(keel) * mantleSolidViscosityRatio(ambientK);
+                                const double keelVisc = lidRootViscosity(keel) * mantle::mantleSolidViscosityRatio(ambientK);
                                 erodeRateSec += ViscousRtPrefactor * mantle::MantleDensity * LithosphereExpansion
                                     * contrastK * physics::Gravity * rootM / std::max(1.0, keelVisc);
                             } else {
@@ -393,7 +393,7 @@ void exchangeSphereCrust(SpherePlanet& planet, double dtYears, core::Workers* wo
                     const double deepCraton = postCratonShare * depletedRootShare;
                     const double rootMidPressurePa = physics::Gravity * (crustM * FelsicDensity + 0.5 * mantle::MantleDensity * rootM);
                     const double chemicalDensityKgM3 = 0.5 * mantleRootDensityAnomalyKgM3(CratonMaxDepletionPercent * deepCraton, rootMidPressurePa);
-                    const double lidVisc = lidRootViscosity(deepCraton) * mantleSolidViscosityRatio(ambientK);
+                    const double lidVisc = lidRootViscosity(deepCraton) * mantle::mantleSolidViscosityRatio(ambientK);
                     // Lithospheric roots pushed deeper than MaxLithosphereDepthM (~300 km;
                     // Jordan 1978; Lee et al. 2011) detach into convecting mantle.
                     const double drippedLid = unstableLidAfter(rigidDepth, crustM, contrastK, lidVisc, seconds,
@@ -497,7 +497,7 @@ void exchangeSphereCrust(SpherePlanet& planet, double dtYears, core::Workers* wo
                     const double mTemp = hasMantleTemp ? double(planet.mantleTemp[idx]) : 0.0;
                     const double ambientK = planet.state.mantlePotentialKelvin + mTemp;
                     const double surfaceK = planet.surfaceKelvin + planet.state.surfaceThermalResponse * mTemp;
-                    const double lidBaseK = std::min(PrimordialSolidusK, std::max(surfaceK, ambientK));
+                    const double lidBaseK = std::min(mantle::PrimordialSolidusK, std::max(surfaceK, ambientK));
                     const double craton = cratonShareAt(planet, idx);
                     const double cellRadProd = crustalRadiogenicProductionWm3(radScale, craton);
                     // Exact two-layer steady conductive + craton-depleted radiogenic geotherm
@@ -615,7 +615,7 @@ void updateSphereCrustGeotherm(SpherePlanet& planet, core::Workers* workers) {
             const double surfT = hasTemp ? double(planet.temperature[i]) : planet.surfaceKelvin;
             const double ambientK = planet.state.mantlePotentialKelvin
                 + (hasMantleTemp ? double(planet.mantleTemp[i]) : 0.0);
-            const double lidBaseK = std::min(PrimordialSolidusK, std::max(surfT, ambientK));
+            const double lidBaseK = std::min(mantle::PrimordialSolidusK, std::max(surfT, ambientK));
             if (!(lid > 0.0) || !(lidBaseK > surfT)) {
                 planet.geotherm[i] = 0.05f;
                 planet.digFloor[i] = 500.0f;

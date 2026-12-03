@@ -15,7 +15,7 @@
 #include "geometry/fn/Frame.hpp"
 #include "hydrology/fn/Evaporation.hpp"
 #include "physics/constant/Earth.hpp"
-#include "sphere/fn/AirThermodynamics.hpp"
+#include "radiation/fn/AirThermodynamics.hpp"
 #include "grid/fn/IcoGrid.hpp"
 #include "sphere/fn/PlanetHeat.hpp"
 #include "sphere/fn/SpectralAir.hpp"
@@ -236,11 +236,11 @@ void evaluateClimate(SpherePlanet& planet, const SpectralAir* air,
     constexpr double GlobalMeanPrecipMYr = 1.0; // m/yr (Trenberth 1998; Peixoto & Oort 1992 Table 7.2)
     constexpr double PrecipTempSensitivity = 0.032; // 1/K (+3.2%/K radiative-convective limit, Held & Soden 2006)
     constexpr double TerrestrialRecyclingShare = 0.40; // van der Ent et al. (2010), WRR 46, W09525
-    const AirColumnGas airGas = airColumnGas({planet.state.co2Bar * 1.0e5, planet.state.oxygenBar * 1.0e5});
+    const radiation::AirColumnGas airGas = radiation::airColumnGas({planet.state.co2Bar * 1.0e5, planet.state.oxygenBar * 1.0e5});
     const double surfPa = std::max(1.0, planet.state.surfacePressurePa);
     const double surfK = std::max(150.0, planet.surfaceKelvin);
-    const double vaporKgM2 = hasWater ? MeanSurfaceRH * airSaturationVaporKgM2(airGas, surfPa, surfK) : 0.0;
-    const auto airThermo = airPointThermodynamics(airGas, surfPa, surfK, std::isfinite(vaporKgM2) ? vaporKgM2 : 0.0);
+    const double vaporKgM2 = hasWater ? MeanSurfaceRH * radiation::airSaturationVaporKgM2(airGas, surfPa, surfK) : 0.0;
+    const auto airThermo = radiation::airPointThermodynamics(airGas, surfPa, surfK, std::isfinite(vaporKgM2) ? vaporKgM2 : 0.0);
     const double envLapse = hasWater ? airThermo.pseudoadiabatKelvinPerM : airThermo.dryLapseKelvinPerM;
     const double tropopauseK = planetTropopauseKelvin(planet);
 
@@ -261,13 +261,13 @@ void evaluateClimate(SpherePlanet& planet, const SpectralAir* air,
     // (Roe 2005 Eq. 4; Smith & Barstad 2004 Eq. 4; Pierrehumbert 2010 §2.3.5).
     const double thermoPrecipScale = GlobalMeanPrecipMYr *
         core::approx::exp(std::clamp(PrecipTempSensitivity * (planet.surfaceKelvin - 288.0), -2.5, 2.2));
-    const double tMarineFreeze = seawaterFreezeKelvin(planet.salinity);
+    const double tMarineFreeze = radiation::seawaterFreezeKelvin(planet.salinity);
     const double atmScaleHeightM = std::clamp(airThermo.gasConstantJkgK * surfK / physics::Gravity, 2'500.0, 80'000.0);
     const double latentJkg = std::max(1.0, airThermo.phaseLatentJkg);
     const double vaporScaleHeightM = std::clamp(
         (WaterVaporGasR * surfK * surfK) / (latentJkg * std::max(1.0e-5, envLapse)),
         500.0, atmScaleHeightM);
-    const double meanSatPa = std::max(1.0e-3, saturatedWaterPressurePa(std::clamp(surfK, 150.0, WaterCriticalKelvin - 1.0)));
+    const double meanSatPa = std::max(1.0e-3, radiation::saturatedWaterPressurePa(std::clamp(surfK, 150.0, radiation::WaterCriticalKelvin - 1.0)));
     const double ccSlopePerK = std::clamp(latentJkg / (WaterVaporGasR * surfK * surfK), 0.0, 0.15);
 
     // Exponential moisture-survival kernel exp(-s / L_q) along the upwind trajectory of total
@@ -415,7 +415,7 @@ void evaluateClimate(SpherePlanet& planet, const SpectralAir* air,
             } else {
                 const double oceanAdvect = hasWater ? (oceanFetch * upwindSstAnom) : 0.0;
                 const double refK = zonalK + planet.state.surfaceThermalResponse * planet.mantleTemp[i] + oceanAdvect;
-                planet.temperature[i] = float(airTemperatureAtHeight(refK, envLapse, alt, tropopauseK));
+                planet.temperature[i] = float(radiation::airTemperatureAtHeight(refK, envLapse, alt, tropopauseK));
             }
 
             if (hasWater) {
@@ -424,8 +424,8 @@ void evaluateClimate(SpherePlanet& planet, const SpectralAir* air,
                 //   P = P_mean(T) * sqrt(e_s(T_zonal) / e_s(T_mean)) * C_cell(phi) * M_supply * F_orog
                 const double circFactor = staticTable ? staticTable->convergence[i]
                                                       : zonalConvergenceFactor(absSin, effHadleyRad);
-                const double localSatPa = std::max(1.0e-3, saturatedWaterPressurePa(
-                    std::clamp(zonalK, 150.0, WaterCriticalKelvin - 1.0)));
+                const double localSatPa = std::max(1.0e-3, radiation::saturatedWaterPressurePa(
+                    std::clamp(zonalK, 150.0, radiation::WaterCriticalKelvin - 1.0)));
                 const double zonalMoistureScale = std::sqrt(localSatPa / meanSatPa);
                 const double sstEvapScale = upwindSstAnom == 0.0 ? 1.0
                     : core::approx::exp(0.5 * ccSlopePerK * std::clamp(upwindSstAnom, -10.0, 10.0));
@@ -553,7 +553,7 @@ void updateMeanSphereRain(SpherePlanet& planet, core::Workers* workers) {
     evaluateClimate(planet, nullptr, nullptr, workers);
     if (planet.surfaceWater <= 0.0) return;
     const bool hasFreshwater = planet.freshwaterLevel.size() == planet.elevation.size();
-    const double tMarineFreeze = seawaterFreezeKelvin(planet.salinity);
+    const double tMarineFreeze = radiation::seawaterFreezeKelvin(planet.salinity);
     for (size_t i = 0; i < planet.elevation.size(); ++i) {
         const double fresh = hasFreshwater ? planet.freshwaterLevel[i] : DryWaterLevel;
         const double sea = marineLevelAt(planet, i);

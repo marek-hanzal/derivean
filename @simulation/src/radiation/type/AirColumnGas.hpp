@@ -2,7 +2,7 @@
 
 #include <array>
 
-namespace derivean::sim {
+namespace derivean::radiation {
 
 struct AirColumnGas {
     // Standard-pressure N₂–O₂ column for a manually constructed atmosphere.
@@ -25,4 +25,4 @@ struct AirColumnGas {
     bool hasDryCpCoeffs{false};
 };
 
-} // namespace derivean::sim
+} // namespace derivean::radiation

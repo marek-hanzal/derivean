@@ -4,7 +4,6 @@
 #include "core/fn/Exact.hpp"
 #include "mantle/constant/Mantle.hpp"
 #include "sphere/constant/Crust.hpp"
-#include "sphere/fn/PlanetHeat.hpp"
 #include "sphere/fn/SphereSlabPath.hpp"
 
 #include <algorithm>
@@ -46,7 +45,7 @@ CornerShape computeCornerShape(double dip, double arcPathM) {
     // advection-diffusion distance r in Eq. A47 is the full trench-to-arc path length.
     const double core = (2.0 / 3.0) * dip;
     const double coreCos = core::exact::cos(core);
-    constexpr double Diffusivity = SilicateConductivity / (mantle::MantleDensity * SilicateHeatCapacity);
+    constexpr double Diffusivity = mantle::SilicateConductivity / (mantle::MantleDensity * mantle::SilicateHeatCapacity);
     return CornerShape{incoming(std::midpoint(low, high)), core::exact::sin(core) / (tanDip * coreCos),
                        400.0 * Diffusivity * astronomy::JulianYear / (dip * dip * arcPathM)};
 }

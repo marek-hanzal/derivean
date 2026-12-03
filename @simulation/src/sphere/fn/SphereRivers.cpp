@@ -7,7 +7,7 @@
 #include "physics/constant/Earth.hpp"
 #include "physics/constant/Water.hpp"
 #include "sphere/fn/SphereSurface.hpp"
-#include "sphere/fn/WaterPhase.hpp"
+#include "radiation/fn/WaterPhase.hpp"
 #include "core/fn/Approx.hpp"
 #include "core/fn/Exact.hpp"
 
@@ -217,7 +217,7 @@ RiverNetwork& routeWater(SpherePlanet& planet, double dtYears, bool settling = f
             marineHead[i] = head;
             filled[i] = head;
             // Open seawater supplies moisture even if a fresh layer lies below it.
-            if (!settling && head > planet.freshwaterLevel[i] && kelvin > float(seawaterFreezeKelvin(planet.salinity))) {
+            if (!settling && head > planet.freshwaterLevel[i] && kelvin > float(radiation::seawaterFreezeKelvin(planet.salinity))) {
                 const double demand = double(hydrology::evaporativeDemand(kelvin - 273.15f)) * grid.area[i];
                 marineEvaporation += demand;
                 if (hasMarineStock && demand > 0.0) {

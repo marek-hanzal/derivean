@@ -8,7 +8,7 @@
 #include "sphere/constant/VolcanicAsh.hpp"
 #include "sphere/constant/Weather.hpp"
 #include "sphere/fn/SpectralAir.hpp"
-#include "sphere/fn/WaterPhase.hpp"
+#include "radiation/fn/WaterPhase.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -232,7 +232,7 @@ VolcanicEffects volcanicEffectsAt(const SpectralAir& air, const GeoEvent& erupti
     const double thermal = eruption.heatWatts / (airflow * AirHeatCapacity);
     const double eSat = ambT < 273.16
         ? core::exact::exp(9.550426 - 5723.265 / ambT + 3.53068 * core::exact::log(ambT) - 0.00728332 * ambT)
-        : waterPhaseAt(ambT, 1.0e8).vaporPa;
+        : radiation::waterPhaseAt(ambT, 1.0e8).vaporPa;
     const double qSat = std::max(1.0e-7, 0.622 * eSat / std::max(100.0, ambP - 0.378 * eSat));
     const double humidity = std::clamp((eruption.vapourKgS / airflow) / qSat, 0.0, 4.0);
     const double condense = std::clamp((273.15 - ambT) / 25.0, 0.0, 1.0) * std::clamp(humidity * 4.0, 0.0, 1.0);

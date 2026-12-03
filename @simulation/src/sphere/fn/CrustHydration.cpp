@@ -5,7 +5,7 @@
 #include "physics/constant/Earth.hpp"
 #include "physics/constant/Water.hpp"
 #include "sphere/constant/Crust.hpp"
-#include "sphere/fn/WaterPhase.hpp"
+#include "radiation/fn/WaterPhase.hpp"
 
 #include <algorithm>
 
@@ -24,7 +24,7 @@ constexpr double WaterExpansion = 4.0e-4;          // K⁻¹, representative liq
 CrustHydration crustHydration(double contactPressurePa, double surfaceKelvin, double basalKelvin,
                               double basaltThicknessM, double wettedYears, double areaM2) {
     if (basaltThicknessM <= 0.0 || areaM2 <= 0.0 || surfaceKelvin >= HydrothermalKelvin ||
-        waterPhaseAt(surfaceKelvin, contactPressurePa).liquidShare <= 0.0) return {};
+        radiation::waterPhaseAt(surfaceKelvin, contactPressurePa).liquidShare <= 0.0) return {};
 
     const double gradient = std::max(0.0, basalKelvin - surfaceKelvin) / basaltThicknessM;
     double depth = std::min(basaltThicknessM, CrustHydrationDepthM);

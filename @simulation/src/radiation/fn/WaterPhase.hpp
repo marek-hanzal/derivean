@@ -3,7 +3,7 @@
 #include <algorithm>
 #include <array>
 
-namespace derivean::sim {
+namespace derivean::radiation {
 
 // Critical point of water (IAPWS SR1-86, docs/credits/planet.md) and shared thermodynamic constants.
 inline constexpr double WaterCriticalKelvin = 647.096;
@@ -58,4 +58,4 @@ double saturatedLiquidWaterDensity(double kelvin); // kg/m³
 double waterVaporisationHeat(double kelvin);
 double boilingPointK(double totalPressurePa);
 
-} // namespace derivean::sim
+} // namespace derivean::radiation

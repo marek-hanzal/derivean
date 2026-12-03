@@ -10,6 +10,7 @@
 #include "water/fn/Waves.hpp"
 #include "geometry/constant/Sphere.hpp"
 #include "geometry/fn/Frame.hpp"
+#include "mantle/constant/Mantle.hpp"
 #include "sphere/constant/Crust.hpp"
 #include "physics/constant/Water.hpp"
 #include "sphere/fn/GeoEvents.hpp"
@@ -1243,8 +1244,8 @@ void checkMagmaDrainageFlexureAndShelves() {
         const double fel0 = 5'000.0 * area0;
         const double intrVol = 50'000.0 * area0;
         const double felMagVol = 5'000.0 * area0;
-        const double intrH = intrVol * BasaltDensity * (SilicateFusionJkg + SilicateHeatCapacity * (1500.0 - 300.0));
-        const double felMagH = felMagVol * FelsicDensity * (SilicateFusionJkg + SilicateHeatCapacity * (1100.0 - 300.0));
+        const double intrH = intrVol * BasaltDensity * (mantle::SilicateFusionJkg + mantle::SilicateHeatCapacity * (1500.0 - 300.0));
+        const double felMagH = felMagVol * FelsicDensity * (mantle::SilicateFusionJkg + mantle::SilicateHeatCapacity * (1100.0 - 300.0));
         const double intrW = intrVol * 0.01;
         const double felMagW = felMagVol * 0.02;
         p.basalt[0] = bas0;

@@ -11,7 +11,6 @@
 #include "sphere/constant/Crust.hpp"
 #include "sphere/fn/CrustHydration.hpp"
 #include "sphere/fn/MaficReaction.hpp"
-#include "sphere/fn/PlanetHeat.hpp"
 #include "sphere/fn/SlabCarbonate.hpp"
 #include "sphere/fn/SlabDehydration.hpp"
 
@@ -120,7 +119,7 @@ bool evolveSlabWaterAndHeat(SlabPathIntake& intake, double years, double ambient
     // interface skin depth L = 2 * H_hyd <= 14 km (matching Syracuse et al. 2010 D80
     // slab-top temperatures of ~650-950 C at 100 km depth without inflating tau on thick
     // 25-40 km Archean basalt plateaus).
-    constexpr double diffusivity = SilicateConductivity / (mantle::MantleDensity * SilicateHeatCapacity);
+    constexpr double diffusivity = mantle::SilicateConductivity / (mantle::MantleDensity * mantle::SilicateHeatCapacity);
     constexpr double cooling = 0.25 * std::numbers::pi * std::numbers::pi * diffusivity * astronomy::JulianYear;
     constexpr double InvBasaltDensityGravity = 1.0 / (BasaltDensity * physics::Gravity);
     constexpr double MaxHydratedCrustM = CrustHydrationDepthM + BendFaultHydrationDepthM;
@@ -393,9 +392,9 @@ SlabPathAdvance advanceSlabPath(SlabPath& path, double acceptedDistanceM, SlabPa
         // subducted slab thermal enthalpy deficit carried by the cold lithospheric mantle root
         // (c_p / alpha * thermalExcessKg) plus subducted mafic crust below ambient mantle temperature.
         const double rootDeficitJ = std::max(0.0, moved.thermalExcessKg)
-            * (SilicateHeatCapacity / LithosphereExpansion);
+            * (mantle::SilicateHeatCapacity / LithosphereExpansion);
         const double maficVol = moved.material.basalt + moved.material.basaltSediment + moved.material.residue;
-        const double crustDeficitJ = maficVol * BasaltDensity * SilicateHeatCapacity
+        const double crustDeficitJ = maficVol * BasaltDensity * mantle::SilicateHeatCapacity
             * std::max(0.0, ambientKelvin - moved.basaltKelvin);
         result.deliveredThermalDeficitJ += rootDeficitJ + crustDeficitJ;
     };

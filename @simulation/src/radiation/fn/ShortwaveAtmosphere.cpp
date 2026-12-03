@@ -1,14 +1,15 @@
-#include "sphere/fn/ShortwaveAtmosphere.hpp"
+#include "radiation/fn/ShortwaveAtmosphere.hpp"
 
 #include "core/fn/Exact.hpp"
 #include "physics/constant/Earth.hpp"
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstddef>
 #include <iterator>
 
-namespace derivean::sim {
+namespace derivean::radiation {
 namespace {
 
 // Clear-sky spectral transport from Dayspring/48 (Nicholls & Soucasse 2025;
@@ -96,4 +97,4 @@ ShortwaveOptics shortwaveAtmosphere(ShortwaveGasColumn gas, double surfaceKelvin
             std::clamp(optics[3], blackTransmission, 1.0)};
 }
 
-} // namespace derivean::sim
+} // namespace derivean::radiation

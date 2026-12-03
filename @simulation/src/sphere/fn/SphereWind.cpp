@@ -11,7 +11,7 @@
 #include "material/definition/Sand.hpp"
 #include "sphere/constant/Crust.hpp"
 #include "sphere/constant/Weather.hpp"
-#include "sphere/fn/AirThermodynamics.hpp"
+#include "radiation/fn/AirThermodynamics.hpp"
 #include "sphere/fn/MantleWater.hpp"
 #include "sphere/fn/PlanetHeat.hpp"
 #include "sphere/fn/SphereLid.hpp"
@@ -99,10 +99,10 @@ SphereWindStep transportSphereSand(SpherePlanet& planet, double years, bool annu
     // this bed even when no globe view has published the hydrostatic datum.
     if (!annualClimate) updateSphereAtmosphericDatum(planet, workers);
     const double datum = weatherDatum(planet);
-    const auto gas = airColumnGas({planet.state.co2Bar * Bar, planet.state.oxygenBar * Bar});
+    const auto gas = radiation::airColumnGas({planet.state.co2Bar * Bar, planet.state.oxygenBar * Bar});
     const double vaporKgM2 = std::max(0.0, vaporWaterVolume(planet) * physics::LiquidEquivalentDensity / PlanetArea);
     const double refKelvin = std::max(50.0, planet.surfaceKelvin);
-    const auto datumThermo = airPointThermodynamics(gas, planet.state.surfacePressurePa, refKelvin, vaporKgM2);
+    const auto datumThermo = radiation::airPointThermodynamics(gas, planet.state.surfacePressurePa, refKelvin, vaporKgM2);
     const double envLapse = datumThermo.dryLapseKelvinPerM;
     const double tropopauseK = planetTropopauseKelvin(planet);
     const double seconds = years * astronomy::JulianYear;
@@ -142,13 +142,13 @@ SphereWindStep transportSphereSand(SpherePlanet& planet, double years, bool annu
             const geometry::Vec3 wind = prevailingSphereWind(grid.centre[idx], planet.mantle.omega);
             const double speed = length(wind);
             if (speed <= 0.0) continue;
-            const double groundPa = groundPressureFromDatum(
+            const double groundPa = radiation::groundPressureFromDatum(
                 planet.state.surfacePressurePa, std::max(50.0, kelvin),
                 datumThermo.gasConstantJkgK, envLapse, height - datum, tropopauseK);
             if (!(groundPa > 0.0 && std::isfinite(groundPa))) continue;
             const double localVapor = vaporKgM2 > 0.0
-                ? std::min(vaporKgM2, airSaturationVaporKgM2(gas, groundPa, kelvin)) : 0.0;
-            const double air = airDensityKgM3(gas, groundPa, kelvin, localVapor);
+                ? std::min(vaporKgM2, radiation::airSaturationVaporKgM2(gas, groundPa, kelvin)) : 0.0;
+            const double air = radiation::airDensityKgM3(gas, groundPa, kelvin, localVapor);
             if (!(air > 0.0 && std::isfinite(air))) continue;
 
             const double grains = (FelsicDensity * felsicSed + BasaltDensity * basaltSed) / totalSolid;

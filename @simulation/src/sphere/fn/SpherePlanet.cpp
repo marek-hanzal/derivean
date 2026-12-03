@@ -1,6 +1,9 @@
 // Planet construction and geological clock (577 lines). Startup and live
 // advancement share the same committed step and thermal limits.
 #include "sphere/fn/SpherePlanet.hpp"
+
+#include "mantle/fn/SilicateThermal.hpp"
+#include "radiation/type/HeatContext.hpp"
 #include "sphere/fn/VolcanicTerrain.hpp"
 
 #include "astronomy/constant/Sky.hpp"
@@ -17,7 +20,7 @@
 #include "sphere/fn/MagmaComposition.hpp"
 #include "sphere/fn/MantleWater.hpp"
 #include "sphere/fn/PlanetCarbon.hpp"
-#include "sphere/fn/PlanetClouds.hpp"
+#include "radiation/fn/PlanetClouds.hpp"
 #include "sphere/fn/PlanetEvolution.hpp"
 #include "sphere/fn/PlanetHeat.hpp"
 #include "sphere/fn/SphereCoast.hpp"
@@ -134,7 +137,7 @@ void runGeologicalStep(SpherePlanet& planet, double dtYears, core::Workers* work
     const double surface = planet.surfaceKelvin;
     {
         profile::ScopedTimer timer(prof ? &prof->mantleUs : nullptr);
-        projectTectonicFeedbackToMantle(planet, mantleBoundaryDepth(potential, surface, mobileLidShareFor(planet)),
+        projectTectonicFeedbackToMantle(planet, mantle::mantleBoundaryDepth(potential, surface, mobileLidShareFor(planet)),
                                         feedback.conductance, feedback.slabCooling,
                                         &feedback.plateVelEast, &feedback.plateVelNorth,
                                         &feedback.crustalHeatFlux, workers);
@@ -337,14 +340,14 @@ double condensationStepYears(const SpherePlanet& planet, double maxYears, core::
     const double meltBefore = planet.state.equilibratingMeltKgM2;
     const double meltBudget = std::max(0.08 * meltBefore, 1.0e5);
     const auto lid = lidConductance(planet, workers);
-    const PlanetHeatContext heatCtx = planetHeatContext(planet);
+    const radiation::HeatContext heatCtx = planetHeatContext(planet);
     // Build the halving ladder maxYears * 2^(-k) > MinCondensationStepYears once and
     // binary-search k when maxYears exceeds budgets, reusing the initial cloud deck.
     std::array<double, 48> ladder{};
     int count = 0;
     for (double y = maxYears; y > MinCondensationStepYears && count < int(ladder.size()); y *= 0.5)
         ladder[size_t(count++)] = y;
-    PlanetClouds cachedClouds;
+    radiation::PlanetClouds cachedClouds;
     bool hasCachedClouds = false;
     SpherePlanet thermal;
     const auto withinBudget = [&](double years) {

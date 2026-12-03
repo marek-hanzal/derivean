@@ -7,12 +7,12 @@
 #include "core/service/Workers.hpp"
 #include "Png.hpp"
 #include "geometry/constant/Sphere.hpp"
+#include "mantle/fn/SilicateThermal.hpp"
 #include "sphere/constant/Crust.hpp"
 #include "sphere/fn/CarbonWeathering.hpp"
 #include "grid/fn/IcoGrid.hpp"
 #include "sphere/fn/MantleWater.hpp"
 #include "sphere/fn/PlanetCarbon.hpp"
-#include "sphere/fn/PlanetHeat.hpp"
 #include "sphere/fn/SphereColumnLoad.hpp"
 #include "sphere/fn/SphereHypsometry.hpp"
 #include "sphere/fn/SphereLid.hpp"
@@ -425,8 +425,8 @@ int sphereAuditCommand(const Arguments& arguments) {
         }
         const double basaltFrac = mantleBasaltFraction(planet);
         const double pot = planet.state.mantlePotentialKelvin;
-        const double mantleMass = totalAreaSum * (mantleSolidMassKgM2(pot) + mantleMeltMassKgM2(pot));
-        const double solidMass = totalAreaSum * mantleSolidMassKgM2(pot);
+        const double mantleMass = totalAreaSum * (mantle::mantleSolidMassKgM2(pot) + mantle::mantleMeltMassKgM2(pot));
+        const double solidMass = totalAreaSum * mantle::mantleSolidMassKgM2(pot);
         const double wFrac = solidMass > 0.0
             ? std::clamp(planet.ledger.trappedWater * 1000.0 / solidMass, 0.0, 0.05) : 0.0;
         const auto wLookup = prepareMantleWaterLookup(wFrac);

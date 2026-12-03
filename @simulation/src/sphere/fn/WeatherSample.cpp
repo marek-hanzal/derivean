@@ -5,7 +5,7 @@
 #include "geometry/fn/Frame.hpp"
 #include "physics/constant/Earth.hpp"
 #include "sphere/constant/Weather.hpp"
-#include "sphere/fn/AirThermodynamics.hpp"
+#include "radiation/fn/AirThermodynamics.hpp"
 #include "sphere/fn/StormSystems.hpp"
 #include "sphere/fn/VolcanicAsh.hpp"
 #include "sphere/fn/VolcanicSource.hpp"
@@ -85,33 +85,33 @@ AirSample sampleAmbientSpectralAir(const SpectralAir& air, geometry::Vec3 unitDi
     const double surfP = std::max(1.0, std::clamp(sample(air.pressure) + storm.dPressurePa * pressureScale,
                                                   93000.0 * pressureScale, 104800.0 * pressureScale));
     const double floorK = air.tropopauseKelvin > 0.0 ? air.tropopauseKelvin : 185.0;
-    const AirThermalBasis basis = airThermalBasisAt(air.gas, surfT);
+    const radiation::AirThermalBasis basis = radiation::airThermalBasisAt(air.gas, surfT);
     const double dryLapse0 = physics::Gravity / basis.dryCpJkgK;
-    const double groundP0 = groundPressureFromDatum(surfP, surfT, air.gas.dryGasConstantJkgK,
+    const double groundP0 = radiation::groundPressureFromDatum(surfP, surfT, air.gas.dryGasConstantJkgK,
                                                     dryLapse0, ground, floorK);
-    const double surfVapor0 = diluteSurfaceVapourFromSlope(air.gas, basis.saturationLogTemperatureSlope, dryLapse0, moisture);
-    const auto station0 = airPointThermodynamicsAt(air.gas, basis, groundP0, surfT, surfVapor0);
+    const double surfVapor0 = radiation::diluteSurfaceVapourFromSlope(air.gas, basis.saturationLogTemperatureSlope, dryLapse0, moisture);
+    const auto station0 = radiation::airPointThermodynamicsAt(air.gas, basis, groundP0, surfT, surfVapor0);
     const double stormRhDelta = storm.cloudWeight * (storm.cloudTarget > 0.5 ? 0.28 : -0.18);
     const double rh0 = std::clamp(std::clamp(station0.relativeHumidity, 0.0, 1.0) + stormRhDelta, 0.05, 1.0);
     // Refine lapse rate and surface vapour once with the moist environmental lapse rate
     // (Ding & Pierrehumbert 2016) so RH and density reflect the actual column lapse rather than dryLapse.
     const double lapse0 = std::max(1.0e-6, std::fma(rh0, station0.pseudoadiabatKelvinPerM - station0.dryLapseKelvinPerM,
                                                     station0.dryLapseKelvinPerM));
-    const double groundP1 = groundPressureFromDatum(surfP, surfT, station0.gasConstantJkgK, lapse0, ground, floorK);
-    const auto station1 = airPointThermodynamicsAt(
+    const double groundP1 = radiation::groundPressureFromDatum(surfP, surfT, station0.gasConstantJkgK, lapse0, ground, floorK);
+    const auto station1 = radiation::airPointThermodynamicsAt(
         air.gas, basis, groundP1, surfT,
-        diluteSurfaceVapourFromSlope(air.gas, basis.saturationLogTemperatureSlope, lapse0, moisture));
+        radiation::diluteSurfaceVapourFromSlope(air.gas, basis.saturationLogTemperatureSlope, lapse0, moisture));
     const double rh = std::clamp(std::clamp(station1.relativeHumidity, 0.0, 1.0) + stormRhDelta, 0.05, 1.0);
     const double lapse = std::max(1.0e-6, std::fma(rh, station1.pseudoadiabatKelvinPerM - station1.dryLapseKelvinPerM,
                                                    station1.dryLapseKelvinPerM));
-    const double groundPressurePa = groundPressureFromDatum(surfP, surfT, station1.gasConstantJkgK, lapse, ground, floorK);
-    const auto station = airPointThermodynamicsAt(
+    const double groundPressurePa = radiation::groundPressureFromDatum(surfP, surfT, station1.gasConstantJkgK, lapse, ground, floorK);
+    const auto station = radiation::airPointThermodynamicsAt(
         air.gas, basis, groundPressurePa, surfT,
-        diluteSurfaceVapourFromSlope(air.gas, basis.saturationLogTemperatureSlope, lapse, moisture));
-    const double temp = airTemperatureAtHeight(surfT, lapse, dAlt, floorK);
+        radiation::diluteSurfaceVapourFromSlope(air.gas, basis.saturationLogTemperatureSlope, lapse, moisture));
+    const double temp = radiation::airTemperatureAtHeight(surfT, lapse, dAlt, floorK);
     const double pressure = altitude == 0.0
         ? surfP
-        : airPressureAtHeight(groundPressurePa, surfT, station.gasConstantJkgK, lapse, dAlt, floorK);
+        : radiation::airPressureAtHeight(groundPressurePa, surfT, station.gasConstantJkgK, lapse, dAlt, floorK);
     const double snowShare = std::clamp((275.15 - temp) / 4.0, 0.0, 1.0);
     const double baseCloud = sample(air.cloudCover);
     const double cloudCover = std::clamp(baseCloud + (storm.cloudTarget - baseCloud) * storm.cloudWeight, 0.0, 1.0);
@@ -207,18 +207,18 @@ std::vector<uint8_t> packGlobalWeatherMap(const SpectralAir& air, double tempera
                 const double tempK = sample(3);
                 const double safeT = std::max(50.0, tempK);
                 const double localPa = std::max(1.0, rawP + st.dPressurePa * stormPresScale);
-                const AirThermalBasis basis = airThermalBasisAt(air.gas, safeT);
+                const radiation::AirThermalBasis basis = radiation::airThermalBasisAt(air.gas, safeT);
                 const double dryLapse = physics::Gravity / basis.dryCpJkgK;
                 const double mapMoist = std::max(0.0, sample(4));
-                const auto moist0 = airPointThermodynamicsAt(
+                const auto moist0 = radiation::airPointThermodynamicsAt(
                     air.gas, basis, localPa, safeT,
-                    diluteSurfaceVapourFromSlope(air.gas, basis.saturationLogTemperatureSlope, dryLapse, mapMoist));
+                    radiation::diluteSurfaceVapourFromSlope(air.gas, basis.saturationLogTemperatureSlope, dryLapse, mapMoist));
                 const double mapRh0 = std::clamp(moist0.relativeHumidity, 0.0, 1.0);
                 const double mapLapse = std::max(1.0e-6, std::fma(mapRh0, moist0.pseudoadiabatKelvinPerM - moist0.dryLapseKelvinPerM,
                                                                   moist0.dryLapseKelvinPerM));
-                const auto moist1 = airPointThermodynamicsAt(
+                const auto moist1 = radiation::airPointThermodynamicsAt(
                     air.gas, basis, localPa, safeT,
-                    diluteSurfaceVapourFromSlope(air.gas, basis.saturationLogTemperatureSlope, mapLapse, mapMoist));
+                    radiation::diluteSurfaceVapourFromSlope(air.gas, basis.saturationLogTemperatureSlope, mapLapse, mapMoist));
                 const double rh = std::clamp(moist1.relativeHumidity + st.cloudWeight * 0.2, 0.0, 1.0);
                 const geometry::Vec3 wind = sampleWind(air, rows, columns, frame, windAtPole);
                 const double uEast = dot(wind, frame.first) + st.dEast;

@@ -2,6 +2,7 @@
 // Eisenstat-Walker Anderson-accelerated Picard with lazy GMG reuse, Bercovici-Ricard damage and face-flux projection.
 #include "sphere/fn/SphereRheology.hpp"
 
+#include "mantle/fn/SilicateThermal.hpp"
 #include "astronomy/constant/Sky.hpp"
 #include "core/fn/Approx.hpp"
 #include "core/fn/Exact.hpp"
@@ -16,7 +17,6 @@
 #include "sphere/fn/LidMomentum.hpp"
 #include "sphere/fn/LidStrength.hpp"
 #include "sphere/fn/MagmaComposition.hpp"
-#include "sphere/fn/PlanetHeat.hpp"
 #include "sphere/fn/SphereColumnLoad.hpp"
 #include "sphere/fn/SphereLid.hpp"
 #include "sphere/fn/SphereMantle.hpp"
@@ -163,7 +163,7 @@ SlabDynamics slabDynamicsForContact(const SpherePlanet& planet, const LidFlow& f
         const geometry::Vec3 vOver = parallelTransport(planet.velocity[size_t(overriding)], grid.centre[size_t(overriding)], trenchMid);
         convMPerYr = std::max(0.0, dot(vDonor - vOver, towardOver));
     }
-    const double viscRatio = std::max(1.0e-6, mantleSolidViscosityRatio(ws.localMantleK[size_t(donor)]));
+    const double viscRatio = std::max(1.0e-6, mantle::mantleSolidViscosityRatio(ws.localMantleK[size_t(donor)]));
     return computeSlabDynamics({donorLid, intactTe, excessKgM2, overTrenchwardMPerYr, convMPerYr, viscRatio});
 }
 
@@ -352,7 +352,7 @@ void prepareColumnsAndProfiles(SpherePlanet& planet, double dtYears, LidHeat lid
     }
 
     const bool planetHasOcean = planet.surfaceWater > 0.0;
-    const double refMantleViscRatio = std::max(1.0e-6, mantleSolidViscosityRatio(planet.state.mantlePotentialKelvin));
+    const double refMantleViscRatio = std::max(1.0e-6, mantle::mantleSolidViscosityRatio(planet.state.mantlePotentialKelvin));
     const double minLidMaxVisc = 100.0 * (mantle::BulkMantleRefViscosity * refMantleViscRatio);
     // Poiseuille-Couette asthenospheric channel traction (Hoink & Lenardic 2010 §4.1 Eqs. 11-12;
     // Conrad & Lithgow-Bertelloni 2006; Paulson & Richards 2009; Mitrovica & Forte 2004;
@@ -429,7 +429,7 @@ void computeSlabPull(const SpherePlanet& planet, const LidFlow& flow, core::Work
     // Stokes boundary-layer terminal slab sinking velocity scaling v_term = v_ref / eta_ratio^(2/3)
     // (Goes et al. 2008 Fig. 2, v_ref = 15 cm/yr at modern Tp; Foley & Bercovici 2014 §3.1).
     constexpr double ReferenceTerminalSlabSpeedMYr = 0.15;
-    const double bulkViscRatio = std::max(1.0e-12, mantleSolidViscosityRatio(planet.state.mantlePotentialKelvin));
+    const double bulkViscRatio = std::max(1.0e-12, mantle::mantleSolidViscosityRatio(planet.state.mantlePotentialKelvin));
     const double invBulkViscTwoThirds = 1.0 / core::approx::cbrt(bulkViscRatio * bulkViscRatio);
     const double terminalSlabSpeed = ReferenceTerminalSlabSpeedMYr * invBulkViscTwoThirds;
     const double refRollbackFloorSpeed = mantle::ReferenceMantleSpeedMPerYear * invBulkViscTwoThirds;
@@ -956,7 +956,7 @@ void projectEdgeFluxAndContact(const SpherePlanet& planet, const LidMomentumGeom
     const bool hasElevation = !planet.elevation.empty();
     const bool hasAltered = !planet.alteredCrust.empty();
     const bool planetHasOcean = planet.surfaceWater > 0.0;
-    const double refMantleViscRatio = std::max(1.0e-6, mantleSolidViscosityRatio(planet.state.mantlePotentialKelvin));
+    const double refMantleViscRatio = std::max(1.0e-6, mantle::mantleSolidViscosityRatio(planet.state.mantlePotentialKelvin));
     const double minLidMaxVisc = 100.0 * (mantle::BulkMantleRefViscosity * refMantleViscRatio);
     constexpr double InvJulianYear = 1.0 / astronomy::JulianYear;
     constexpr double InvBasalDrag = 1.0 / BasalDrag;

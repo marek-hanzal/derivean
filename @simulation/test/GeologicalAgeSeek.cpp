@@ -8,14 +8,16 @@
 #include "mantle/constant/Mantle.hpp"
 #include "physics/constant/Earth.hpp"
 #include "physics/constant/Water.hpp"
+#include "mantle/fn/SilicateThermal.hpp"
+#include "radiation/type/HeatContext.hpp"
 #include "sphere/constant/Crust.hpp"
-#include "sphere/fn/AirThermodynamics.hpp"
+#include "radiation/fn/AirThermodynamics.hpp"
 #include "sphere/fn/ArcFractionation.hpp"
 #include "sphere/fn/ArcPetrology.hpp"
 #include "sphere/fn/ArcWedge.hpp"
 #include "sphere/fn/CarbonChemistry.hpp"
-#include "sphere/fn/CloudColumn.hpp"
-#include "sphere/fn/CloudRadiation.hpp"
+#include "radiation/fn/CloudColumn.hpp"
+#include "radiation/fn/CloudRadiation.hpp"
 #include "sphere/fn/CoreHeat.hpp"
 #include "sphere/fn/CrustFluidDarcy.hpp"
 #include "sphere/fn/CrustHydration.hpp"
@@ -32,16 +34,16 @@
 #include "sphere/fn/MaficReaction.hpp"
 #include "sphere/fn/MantleWater.hpp"
 #include "sphere/fn/MantleMelting.hpp"
-#include "sphere/fn/MarineCloud.hpp"
+#include "radiation/fn/MarineCloud.hpp"
 #include "sphere/fn/PlanetCarbon.hpp"
-#include "sphere/fn/PlanetClouds.hpp"
+#include "radiation/fn/PlanetClouds.hpp"
 #include "sphere/fn/PlanetEvolution.hpp"
 #include "sphere/fn/PlanetHeat.hpp"
 #include "sphere/fn/SedimentMelting.hpp"
-#include "sphere/fn/ShortwaveAtmosphere.hpp"
+#include "radiation/fn/ShortwaveAtmosphere.hpp"
 #include "sphere/fn/SlabCarbonate.hpp"
 #include "sphere/fn/SlabDehydration.hpp"
-#include "sphere/fn/TemperateRadiation.hpp"
+#include "radiation/fn/TemperateRadiation.hpp"
 #include "sphere/fn/SphereCheckpoint.hpp"
 #include "sphere/fn/SphereColumnLoad.hpp"
 #include "sphere/fn/SphereCrust.hpp"
@@ -59,7 +61,7 @@
 #include "sphere/fn/SphereSubduction.hpp"
 #include "sphere/fn/SphereSurface.hpp"
 #include "sphere/fn/SphereTectonics.hpp"
-#include "sphere/fn/WaterPhase.hpp"
+#include "radiation/fn/WaterPhase.hpp"
 #include "sphere/type/SphereLandform.hpp"
 
 #include <algorithm>
@@ -258,8 +260,8 @@ void checkParallelLidConductance() {
             "open and thick parallel columns preserve more heat flow than the mean lid");
     constexpr double seconds = 1.0e4 * astronomy::JulianYear;
     double before = planet.solidLid[1];
-    stepSphereLid(planet, 1, PrimordialSolidusK, -1.0e13, seconds);
-    stepSphereLid(planet, 0, PrimordialSolidusK + 10.0, -1.0e13, seconds);
+    stepSphereLid(planet, 1, mantle::PrimordialSolidusK, -1.0e13, seconds);
+    stepSphereLid(planet, 0, mantle::PrimordialSolidusK + 10.0, -1.0e13, seconds);
     require(planet.solidLid[1] > before && planet.solidLid[0] == 0.0f,
             "reverse heat flow grows an existing front without putting a lid over a hot open column");
 }
@@ -530,7 +532,7 @@ void checkEarlyThermalReplay(const SpherePlanet& molten) {
 void checkMagmaGasEquilibrium(const SpherePlanet& planet) {
     constexpr double area = 4.0 * std::numbers::pi * geometry::PlanetRadius * geometry::PlanetRadius;
     const double steam = vaporWaterVolume(planet) * physics::LiquidEquivalentDensity / area;
-    const auto pressure = gasPressures({planet.state.co2Bar * 1.0e5, planet.state.oxygenBar * 1.0e5}, steam);
+    const auto pressure = radiation::gasPressures({planet.state.co2Bar * 1.0e5, planet.state.oxygenBar * 1.0e5}, steam);
     const double melt = planet.state.equilibratingMeltKgM2;
     const double dissolved = planet.carbon.equilibratingMol * CarbonDioxideMolarKg / area;
     constexpr double OxidizedUpperMantleShare = 0.166; // above ~410 km diamond-saturation redox boundary (Hirschmann 2012)
@@ -549,13 +551,13 @@ void checkMagmaGasEquilibrium(const SpherePlanet& planet) {
 }
 
 void checkMantleConvectionSpeed() {
-    const double reference = mantleConvectionSpeed(1600.0, 288.0);
+    const double reference = mantle::mantleConvectionSpeed(1600.0, 288.0);
     require(sameBudget(reference, 0.04), "the reference mantle convection scale is 4 cm per year");
-    require(mantleConvectionSpeed(1800.0, 288.0) > reference &&
-            mantleConvectionSpeed(1600.0, 1300.0) < reference,
+    require(mantle::mantleConvectionSpeed(1800.0, 288.0) > reference &&
+            mantle::mantleConvectionSpeed(1600.0, 1300.0) < reference,
             "mantle convection responds to mantle and boundary temperature");
-    require(mantleConvectionSpeed(1600.0, 1600.0) == 0.0 &&
-            mantleConvectionSpeed(1600.0, 1700.0) == 0.0,
+    require(mantle::mantleConvectionSpeed(1600.0, 1600.0) == 0.0 &&
+            mantle::mantleConvectionSpeed(1600.0, 1700.0) == 0.0,
             "an isothermal or stably stratified column supplies no convective motion");
 }
 
@@ -601,7 +603,7 @@ void checkConductiveColumnLoad() {
     planet.basalt[0] = crust * planet.grid->area[0];
     planet.solidLid[0] = lid;
     planet.state.surfaceThermalResponse = 0.0;
-    planet.surfaceKelvin = PrimordialSolidusK;
+    planet.surfaceKelvin = mantle::PrimordialSolidusK;
     const auto warm = sphereColumnLoadAt(planet, 0);
     planet.surfaceKelvin -= contrast;
     const auto cold = sphereColumnLoadAt(planet, 0);
@@ -756,17 +758,17 @@ void checkTrack1ContinentalStructure() {
 
 void checkBalik1PhysicsKernels() {
     // 1.1 AirThermodynamics (McBride 2002; IAPWS R14-08/SR1-86; Ding & Pierrehumbert 2016)
-    const AirColumnGas earthAir = airColumnGas({40.0, 21'000.0});
-    const auto ptEarth = airPointThermodynamics(earthAir, 101'325.0, 288.15, 20.0);
+    const radiation::AirColumnGas earthAir = radiation::airColumnGas({40.0, 21'000.0});
+    const auto ptEarth = radiation::airPointThermodynamics(earthAir, 101'325.0, 288.15, 20.0);
     require(ptEarth.heatCapacityJkgK > 995.0 && ptEarth.heatCapacityJkgK < 1020.0 &&
             ptEarth.densityKgM3 > 1.18 && ptEarth.densityKgM3 < 1.26 &&
             ptEarth.pseudoadiabatKelvinPerM > 0.0035 && ptEarth.pseudoadiabatKelvinPerM < ptEarth.dryLapseKelvinPerM,
             "AirThermodynamics recovers Earth Cp, density, and moist pseudoadiabat < dry adiabat");
-    const AirColumnGas co2Air = airColumnGas({10.0e5, 0.0});
-    const auto ptCo2 = airPointThermodynamics(co2Air, 10.0e5, 288.15, 0.0);
+    const radiation::AirColumnGas co2Air = radiation::airColumnGas({10.0e5, 0.0});
+    const auto ptCo2 = radiation::airPointThermodynamics(co2Air, 10.0e5, 288.15, 0.0);
     require(ptCo2.heatCapacityJkgK < ptEarth.heatCapacityJkgK - 100.0 &&
-            airPressureAtHeight(101'325.0, 288.15, ptEarth.gasConstantJkgK, 0.0065, 5000.0, 216.0) < 60'000.0 &&
-            airTemperatureAtHeight(288.15, 0.0065, 20'000.0, 216.0) == 216.0,
+            radiation::airPressureAtHeight(101'325.0, 288.15, ptEarth.gasConstantJkgK, 0.0065, 5000.0, 216.0) < 60'000.0 &&
+            radiation::airTemperatureAtHeight(288.15, 0.0065, 20'000.0, 216.0) == 216.0,
             "AirThermodynamics tracks CO2 heat capacity, hydrostatic pressure decay, and tropopause floor");
 
     // 1.2 Mantle depletion shift & basaltic capacity cap (Nielsen & Hopper 2004; Xie & Tackley 2004)
@@ -1273,10 +1275,10 @@ void checkMantleFeedback() {
     const geometry::Vec3 gradient = normalized(geometry::Vec3{1.0, 1.0, 1.0});
     constexpr double boundary = 30'000.0;
     constexpr double nominalLid = 60'000.0;
-    constexpr double nominal = SilicateConductivity / std::max(boundary, nominalLid);
+    constexpr double nominal = mantle::SilicateConductivity / std::max(boundary, nominalLid);
     for (int cell = 0; cell < crust.cells; ++cell) {
         const double conductivity = nominal * (1.0 + 0.25 * dot(gradient, crust.centre[cell]));
-        planet.solidLid[cell] = float(SilicateConductivity / conductivity);
+        planet.solidLid[cell] = float(mantle::SilicateConductivity / conductivity);
         planet.tectonics.slabBasalt[cell][0] = 6'000.0 * crust.area[cell];
     }
     std::vector<double> conductance, cooling;
@@ -1523,11 +1525,11 @@ void checkLidDamageCarrier() {
             std::abs(planet.tectonics.damage[receiver] - 0.5 * swept / (grid.area[receiver] + swept)) < 1.0e-7,
             "a swept solid lid carries its damage even when no basalt can move");
     const double before = planet.solidLid[source];
-    const double fusion = mantle::MantleDensity * SilicateFusionJkg;
-    stepSphereLid(planet, source, PrimordialSolidusK, -fusion * before, years * astronomy::JulianYear);
+    const double fusion = mantle::MantleDensity * mantle::SilicateFusionJkg;
+    stepSphereLid(planet, source, mantle::PrimordialSolidusK, -fusion * before, years * astronomy::JulianYear);
     require(planet.solidLid[source] == 2.0 * before && planet.tectonics.damage[source] == 0.5f,
             "basal conductive thickening preserves shallow brittle fault damage");
-    stepSphereLid(planet, source, PrimordialSolidusK, 2.0 * fusion * before, years * astronomy::JulianYear);
+    stepSphereLid(planet, source, mantle::PrimordialSolidusK, 2.0 * fusion * before, years * astronomy::JulianYear);
     require(planet.solidLid[source] == 0.0f && planet.tectonics.damage[source] == 0.0f,
             "loss of the solid material removes its mechanical memory");
 }
@@ -1541,7 +1543,7 @@ void checkSteadyMeltDegassing() {
     planet.state.surfacePressurePa = 1013.25;
     planet.state.surfaceThermalResponse = 0.0;
     planet.state.mantlePotentialKelvin = potential;
-    planet.state.equilibratingMeltKgM2 = mantleMeltMassKgM2(potential);
+    planet.state.equilibratingMeltKgM2 = mantle::mantleMeltMassKgM2(potential);
     planet.state.magmaOceanClosed = true;
     planet.state.lithosphereM = 20'000.0;
     planet.solidLid[vent] = 20'000.0f;
@@ -1722,7 +1724,7 @@ void checkPassiveRidgeMelting() {
     const auto activeColumn = decompressionMelting(closed.state.mantlePotentialKelvin + plumeAnomaly,
                                                    closed.solidLid[ridge], 1.0, 0.0, closedBasaltFrac);
     const double sourceM = closed.grid->area[ridge] * years * opening * activeColumn.sourceFluxDepthM;
-    const double heat = sourceM * mantle::MantleDensity * SilicateHeatCapacity * plumeAnomaly;
+    const double heat = sourceM * mantle::MantleDensity * mantle::SilicateHeatCapacity * plumeAnomaly;
     require(active.magma.volume > 0.0 && active.magma.volume == active.buoyantVolume && active.waterSourceVolume > 0.0 &&
             sameBudget(active.magma.enthalpy, heat) &&
             sameBudget(active.waterSourceVolume / active.magma.volume, activeColumn.waterEquivalentColumnM / activeColumn.meltColumnM),
@@ -1786,7 +1788,7 @@ void checkUnstableLid() {
     constexpr double cratonThick = 200'000.0;
     const double fertileAtCraton = unstableLidAfter(cratonThick, crust, contrast, basal, duration);
     auto planet = evolveSpherePlanet(42, 0.0, 1);
-    planet.surfaceKelvin = PrimordialSolidusK - contrast;
+    planet.surfaceKelvin = mantle::PrimordialSolidusK - contrast;
     planet.state.surfaceThermalResponse = 0.0;
     planet.state.mantlePotentialKelvin = mantle::ReferenceMantleKelvin;
     planet.mantleTemp[0] = 0.0f;
@@ -1894,7 +1896,7 @@ void checkGravitationalSpreading() {
         initialMoment += latitude * planet.felsic[i];
     }
     planet.ledger.initialFelsic += rock;
-    planet.surfaceKelvin = PrimordialSolidusK;
+    planet.surfaceKelvin = mantle::PrimordialSolidusK;
     planet.state.surfaceThermalResponse = 0.0;
     planet.state.mantlePotentialKelvin = mantle::ReferenceMantleKelvin;
     std::fill(planet.solidLid.begin(), planet.solidLid.end(), 90'000.0f);
@@ -1935,8 +1937,8 @@ void checkHydratedCrustMelt() {
     warm.ledger.interiorBasalt -= basalt + intrusion;
     warm.magmaticCrust.resize(size_t(warm.grid->cells));
     warm.alteredCrust.resize(size_t(warm.grid->cells));
-    const double intrusionHeat = intrusion * BasaltDensity * (SilicateFusionJkg
-        + SilicateHeatCapacity * (1450.0 - warm.surfaceKelvin));
+    const double intrusionHeat = intrusion * BasaltDensity * (mantle::SilicateFusionJkg
+        + mantle::SilicateHeatCapacity * (1450.0 - warm.surfaceKelvin));
     warm.magmaticCrust[0].intrusion = {intrusion, intrusionHeat};
     warm.ledger.dissolvedWater = 0.0;
     warm.ledger.trappedWater = 0.0;
@@ -1954,8 +1956,8 @@ void checkHydratedCrustMelt() {
     cold.ledger.interiorBasalt += intrusion;
     auto coolerIntrusion = warm;
     coolerIntrusion.state.mantlePotentialKelvin = 1160.0;
-    coolerIntrusion.magmaticCrust[0].intrusion.enthalpy = intrusion * BasaltDensity * (SilicateFusionJkg
-        + SilicateHeatCapacity * (1000.0 - coolerIntrusion.surfaceKelvin));
+    coolerIntrusion.magmaticCrust[0].intrusion.enthalpy = intrusion * BasaltDensity * (mantle::SilicateFusionJkg
+        + mantle::SilicateHeatCapacity * (1000.0 - coolerIntrusion.surfaceKelvin));
 
     constexpr double years = 1.0e6;
     stepSphereHeatPipes(warm, years);
@@ -1985,8 +1987,8 @@ void checkHydratedCrustMelt() {
 }
 
 void checkPostTheiaYearZeroAndEnergyBalance(const SpherePlanet& molten) {
-    const double melt = mantleMeltMassKgM2(molten.state.mantlePotentialKelvin);
-    const double solid = mantleSolidMassKgM2(molten.state.mantlePotentialKelvin);
+    const double melt = mantle::mantleMeltMassKgM2(molten.state.mantlePotentialKelvin);
+    const double solid = mantle::mantleSolidMassKgM2(molten.state.mantlePotentialKelvin);
     const double meltFrac = melt / (melt + solid);
     require(molten.state.mantlePotentialKelvin >= 3900.0 && molten.state.mantlePotentialKelvin <= 4100.0 &&
             meltFrac >= 0.94 && molten.ledger.initialFelsic == 0.0 && molten.ledger.interiorFelsic == 0.0 &&
@@ -2002,11 +2004,11 @@ void checkPostTheiaYearZeroAndEnergyBalance(const SpherePlanet& molten) {
     auto auditWindow = [&](int steps, double dtYears, const char* label, bool requireHeatPipes = false) {
         double cumDelta = 0.0, cumExpected = 0.0, maxStepRelErr = 0.0;
         bool sawHeatPipes = false;
-        const double e0 = mantleEnthalpyJm2(p.state.mantlePotentialKelvin) + surfaceEnthalpyJm2(p)
+        const double e0 = mantle::mantleEnthalpyJm2(p.state.mantlePotentialKelvin) + surfaceEnthalpyJm2(p)
                         + storedMagmaticHeat(p) / planetArea;
         for (int i = 0; i < steps; ++i) {
             const double dtSec = dtYears * astronomy::JulianYear;
-            const double eBefore = mantleEnthalpyJm2(p.state.mantlePotentialKelvin) + surfaceEnthalpyJm2(p)
+            const double eBefore = mantle::mantleEnthalpyJm2(p.state.mantlePotentialKelvin) + surfaceEnthalpyJm2(p)
                                  + storedMagmaticHeat(p) / planetArea;
             stepSphereHeatPipes(p, dtYears);
             const auto flux = stepPlanetHeat(p, p.time + 0.5 * dtYears, dtSec, lidConductance(p));
@@ -2014,7 +2016,7 @@ void checkPostTheiaYearZeroAndEnergyBalance(const SpherePlanet& molten) {
             p.time += dtYears;
             stepSphereTectonics(p, dtYears, {flux.conductive * dtSec, flux.mantleBoundaryM}, nullptr);
             if (p.state.heatPipeFlux > 0.0 || storedMagmaticHeat(p) > 0.0) sawHeatPipes = true;
-            const double eAfter = mantleEnthalpyJm2(p.state.mantlePotentialKelvin) + surfaceEnthalpyJm2(p)
+            const double eAfter = mantle::mantleEnthalpyJm2(p.state.mantlePotentialKelvin) + surfaceEnthalpyJm2(p)
                                 + storedMagmaticHeat(p) / planetArea;
             const double dE = eAfter - eBefore;
             const double expected = (flux.absorbed + flux.radiogenic - flux.outgoing) * dtSec;
@@ -2532,10 +2534,10 @@ void testGeologicalAgeSeek() {
         hot.state.volcanicExtrusionKgM2s = 0.0;
         const double beforeWater = hot.ledger.waterInventory;
         const double beforeEscaped = hot.ledger.escapedWater;
-        const double beforeEnergy = mantleEnthalpyJm2(hot.state.mantlePotentialKelvin) + surfaceEnthalpyJm2(hot);
+        const double beforeEnergy = mantle::mantleEnthalpyJm2(hot.state.mantlePotentialKelvin) + surfaceEnthalpyJm2(hot);
         const double dtYears = 10.0e6;
         const auto balance = stepPlanetHeat(hot, hot.time + 0.5 * dtYears, dtYears * astronomy::JulianYear, lidConductance(hot));
-        const double afterEnergy = mantleEnthalpyJm2(hot.state.mantlePotentialKelvin) + surfaceEnthalpyJm2(hot);
+        const double afterEnergy = mantle::mantleEnthalpyJm2(hot.state.mantlePotentialKelvin) + surfaceEnthalpyJm2(hot);
         const double expectedDelta = (balance.absorbed + balance.radiogenic - balance.outgoing)
             * dtYears * astronomy::JulianYear;
         const double relEnergyErr = std::abs((afterEnergy - beforeEnergy) - expectedDelta)
@@ -2547,11 +2549,11 @@ void testGeologicalAgeSeek() {
         // W5-C1/C2/H1: Explicit core cooling & inner-core growth, Solomatov stagnant-lid heat-flow
         // transition, atmospheric horizontal conductance bounding steam-plateau thermal response,
         // and reversible magmaOceanClosed reopening under Red Giant surface remelting.
-        require(mantleBoundaryDepth(1500.0, 290.0, 0.0) > mantleBoundaryDepth(1500.0, 290.0, 1.0) * 1.5,
+        require(mantle::mantleBoundaryDepth(1500.0, 290.0, 0.0) > mantle::mantleBoundaryDepth(1500.0, 290.0, 1.0) * 1.5,
                 "stagnant-lid convection thickens the thermal boundary layer relative to mobile-lid scaling");
         SpherePlanet coreTest = hot;
         coreTest.state.coreKelvin = 4155.0;
-        coreTest.state.innerCoreRadiusM = innerCoreRadiusForKelvin(4155.0);
+        coreTest.state.innerCoreRadiusM = innerCoreRadiusM(4155.0);
         const double coreE0 = coreEnthalpyJm2(coreTest.state.coreKelvin);
         const double ic0 = coreTest.state.innerCoreRadiusM;
         const auto coreFlux = stepPlanetHeat(coreTest, 4.5e9, 100.0e6 * astronomy::JulianYear, lidConductance(coreTest));
@@ -2582,7 +2584,7 @@ void testGeologicalAgeSeek() {
         rgb.ledger.waterInventory += 1.0e16;
         const double tpBeforeRgb = rgb.state.mantlePotentialKelvin;
         const auto rgbFlux = stepPlanetHeat(rgb, astronomy::PresentAge + 12.17e9 - 4.57e9, 1.0e6 * astronomy::JulianYear, lidConductance(rgb));
-        require(!rgb.state.magmaOceanClosed && rgb.surfaceKelvin >= PrimordialLiquidusK &&
+        require(!rgb.state.magmaOceanClosed && rgb.surfaceKelvin >= mantle::PrimordialLiquidusK &&
                 rgbFlux.conductive < 0.0 && rgb.state.mantlePotentialKelvin > tpBeforeRgb &&
                 rgb.state.oxygenBar < 0.05,
                 "Red Giant insolation remelts surface, conducts heat downward into mantle, reopens magma ocean, and scrubs O2");
@@ -2596,8 +2598,8 @@ void testGeologicalAgeSeek() {
         require(std::abs(radiogenicHeatAt(astronomy::PresentAge) - 1.0) < 1.0e-3 &&
                 std::abs(planetaryImpactFlux(astronomy::PresentAge) - 1.0) < 1.0e-6,
                 "radiogenicHeatAt and planetaryImpactFlux both normalize to 1.0 at PresentAge");
-        require(temperateLongwave(450.0, 180.0, 201.0e5, 81.9) < 300.0 &&
-                temperateLongwave(500.0, 1200.0, 270.0e5, 100.0e5) > 10'000.0,
+        require(radiation::temperateLongwave(450.0, 180.0, 201.0e5, 81.9) < 300.0 &&
+                radiation::temperateLongwave(500.0, 1200.0, 270.0e5, 100.0e5) > 10'000.0,
                 "KT21 PAV regression removes the 433 W/m2 steam outlier and RGB optically thick stratosphere radiates physically");
     }
 
@@ -2679,12 +2681,12 @@ void testGeologicalAgeSeek() {
         const auto coolProf = felsicChannelProfile(300.0, 700.0);
         const auto hotProf = felsicChannelProfile(300.0, 1200.0);
         const auto cappedProf = felsicChannelProfile(300.0, 2200.0);
-        const auto bothHot = felsicChannelProfile(PrimordialSolidusK + 100.0, PrimordialSolidusK + 300.0);
+        const auto bothHot = felsicChannelProfile(mantle::PrimordialSolidusK + 100.0, mantle::PrimordialSolidusK + 300.0);
         const auto invCapped = felsicChannelProfile(2200.0, 300.0);
         require(hotProf.mobilityKelvin > coolProf.mobilityKelvin + 250.0 &&
                 cappedProf.mobilityKelvin > hotProf.mobilityKelvin &&
                 cappedProf.sweptShare > hotProf.sweptShare && cappedProf.sweptShare <= 1.0 &&
-                std::abs(bothHot.mobilityKelvin - PrimordialSolidusK) < 1.0e-9 &&
+                std::abs(bothHot.mobilityKelvin - mantle::PrimordialSolidusK) < 1.0e-9 &&
                 std::abs(bothHot.flowCentre - 0.5) < 1.0e-9 &&
                 std::abs(invCapped.mobilityKelvin - cappedProf.mobilityKelvin) < 1.0e-6 &&
                 std::abs(invCapped.flowCentre - (1.0 - cappedProf.flowCentre)) < 1.0e-6,
@@ -2712,70 +2714,70 @@ void testGeologicalAgeSeek() {
     // Balik 4 physics kernels: ShortwaveAtmosphere, CloudColumn, MarineCloud, CloudRadiation, PlanetClouds, CoreHeat.
     {
         // 1. ShortwaveAtmosphere (Dayspring/48; Goldblatt et al. 2013/2014).
-        const auto vac = shortwaveAtmosphere({}, 288.0);
+        const auto vac = radiation::shortwaveAtmosphere({}, 288.0);
         require(std::abs(vac.reflected(0.25) - 0.25) < 1.0e-12 &&
                 std::abs(vac.groundAbsorbed(0.25) - 0.75) < 1.0e-12,
                 "ShortwaveAtmosphere recovers exact vacuum ground reflection and absorption");
-        const auto steam = shortwaveAtmosphere({27.0e6 / physics::Gravity, 0.0, 0.0, 0.0}, 1438.0);
+        const auto steam = radiation::shortwaveAtmosphere({27.0e6 / physics::Gravity, 0.0, 0.0, 0.0}, 1438.0);
         const double steamAbsDark = 340.0 * (1.0 - steam.reflected(0.0));
         const double steamAbsBright = 340.0 * (1.0 - steam.reflected(1.0));
         require(steamAbsDark > 280.0 && steamAbsDark < 305.0 && std::abs(steamAbsDark - steamAbsBright) < 1.0,
                 "ShortwaveAtmosphere reproduces Goldblatt 27 MPa pure-steam absorption independent of ground albedo");
-        const auto co2Thick = shortwaveAtmosphere({0.0, 40.0e5 / physics::Gravity, 1.0e5 / physics::Gravity, 0.0}, 288.0);
+        const auto co2Thick = radiation::shortwaveAtmosphere({0.0, 40.0e5 / physics::Gravity, 1.0e5 / physics::Gravity, 0.0}, 288.0);
         require(co2Thick.reflected(0.10) > 0.30,
                 "ShortwaveAtmosphere raises clear-sky Rayleigh reflectance under dense CO2");
 
         // 2. CloudColumn (Ackerman & Marley 2001).
-        const DryGasColumn earthDry{40.0, 21'000.0};
-        const auto dryCol = cloudColumn(earthDry, 0.0, 288.0, 210.0, 180.0);
+        const radiation::DryGasColumn earthDry{40.0, 21'000.0};
+        const auto dryCol = radiation::cloudColumn(earthDry, 0.0, 288.0, 210.0, 180.0);
         require(dryCol.liquidKgM2 == 0.0 && dryCol.iceKgM2 == 0.0,
                 "CloudColumn stays empty without atmospheric water");
-        const auto earthCol = cloudColumn(earthDry, 25.0, 288.0, 210.0, 180.0, 0.7, saturatedWaterPressurePa(288.0));
+        const auto earthCol = radiation::cloudColumn(earthDry, 25.0, 288.0, 210.0, 180.0, 0.7, radiation::saturatedWaterPressurePa(288.0));
         require(earthCol.liquidKgM2 > 0.0 && earthCol.iceKgM2 > 0.0 &&
                 earthCol.topKelvin >= 210.0 && earthCol.topKelvin < 273.16 &&
                 earthCol.above.waterKgM2 < 25.0 && earthCol.peakSettlingKgM2s > 0.0,
                 "CloudColumn condenses mixed-phase liquid/ice cloud with optical top below freezing");
 
         // 3. MarineCloud (Wood & Bretherton 2006; Wyant et al. 1997; Zuidema et al. 2005).
-        const auto coldMarine = marineCloud(earthDry, 1.0, 265.0, 270.0, 200.0, 1.0);
+        const auto coldMarine = radiation::marineCloud(earthDry, 1.0, 265.0, 270.0, 200.0, 1.0);
         require(coldMarine.cover == 0.0, "MarineCloud stays absent over frozen sea");
-        const auto subtropMarine = marineCloud(earthDry, 25.0, 286.0, 300.0, 210.0, 1.0);
+        const auto subtropMarine = radiation::marineCloud(earthDry, 25.0, 286.0, 300.0, 210.0, 1.0);
         require(subtropMarine.cover > 0.10 && subtropMarine.cover <= 0.60 &&
                 subtropMarine.column.liquidKgM2 > 0.0 && subtropMarine.column.liquidKgM2 <= 0.15 + 1.0e-12 &&
                 subtropMarine.column.topHeightM <= 700.0 + 1.0e-9,
                 "MarineCloud forms capped shallow stratocumulus under tropical-subtropical inversion");
 
         // 4. CloudRadiation (Heng et al. 2014; Pluriel et al. 2019; Stephens 1978; Carone et al. 2025).
-        const ShortwaveGasColumn earthTotal{25.0, 40.0 / physics::Gravity, gasPressures({}, 0.0).totalPa / physics::Gravity, 21'000.0 / physics::Gravity};
-        const auto earthClear = shortwaveAtmosphere(earthTotal, 288.0);
-        const auto clDelta = cloudRadiation({earthCol.above, earthTotal, earthClear, 256.0,
+        const radiation::ShortwaveGasColumn earthTotal{25.0, 40.0 / physics::Gravity, radiation::gasPressures({}, 0.0).totalPa / physics::Gravity, 21'000.0 / physics::Gravity};
+        const auto earthClear = radiation::shortwaveAtmosphere(earthTotal, 288.0);
+        const auto clDelta = radiation::cloudRadiation({earthCol.above, earthTotal, earthClear, 256.0,
                                              earthCol.topKelvin, 210.0, 0.08, 0.07, 10.0e-6, 30.0e-6});
-        require(clDelta.reflected[ShortwaveOceanIndex] > 0.20 &&
-                clDelta.reflected[ShortwaveSnowIndex] < clDelta.reflected[ShortwaveOceanIndex] &&
+        require(clDelta.reflected[radiation::ShortwaveOceanIndex] > 0.20 &&
+                clDelta.reflected[radiation::ShortwaveSnowIndex] < clDelta.reflected[radiation::ShortwaveOceanIndex] &&
                 clDelta.longwaveWm2 < -20.0,
                 "CloudRadiation strongly reflects SW over dark ocean and traps LW relative to clear sky");
-        const auto prepOpt = prepareCloudOptics(earthCol.above, earthCol.topKelvin, 0.08, 0.07, 10.0e-6, 30.0e-6);
-        const double lwCool = cloudLongwaveDeltaWm2(prepOpt, 256.0, 210.0, 1700.0);
-        const double lwMoist = cloudLongwaveDeltaWm2(prepOpt, 278.0, 210.0, 30'000.0);
+        const auto prepOpt = radiation::prepareCloudOptics(earthCol.above, earthCol.topKelvin, 0.08, 0.07, 10.0e-6, 30.0e-6);
+        const double lwCool = radiation::cloudLongwaveDeltaWm2(prepOpt, 256.0, 210.0, 1700.0);
+        const double lwMoist = radiation::cloudLongwaveDeltaWm2(prepOpt, 278.0, 210.0, 30'000.0);
         require(lwCool < lwMoist && lwMoist < 0.0,
                 "Carone Eddington IR window transmission attenuates cloud LW forcing in optically thick moist air");
 
         // 5. PlanetClouds (modern Earth, Snowball, monotonic OLR).
-        PlanetHeatContext earthCtx;
-        for (size_t b = 0; b < PlanetHeatContext::AlbedoBins; ++b) {
-            earthCtx.oceanShare[b] = 0.70 / double(PlanetHeatContext::AlbedoBins);
-            earthCtx.felsicShare[b] = 0.25 / double(PlanetHeatContext::AlbedoBins);
-            earthCtx.basaltShare[b] = 0.05 / double(PlanetHeatContext::AlbedoBins);
+        radiation::HeatContext earthCtx;
+        for (size_t b = 0; b < radiation::HeatContext::AlbedoBins; ++b) {
+            earthCtx.oceanShare[b] = 0.70 / double(radiation::HeatContext::AlbedoBins);
+            earthCtx.felsicShare[b] = 0.25 / double(radiation::HeatContext::AlbedoBins);
+            earthCtx.basaltShare[b] = 0.05 / double(radiation::HeatContext::AlbedoBins);
         }
-        const auto wp288 = partitionWater(earthDry, 288.0, 2.7e6, 0.0);
-        const auto cl288 = preparePlanetClouds(earthCtx, earthDry, wp288.vaporKgM2, 288.0, 340.3, 0.08, true);
-        const auto rad288 = evaluatePlanetRadiation(earthCtx, cl288, earthDry, wp288.vaporKgM2, wp288.liquidKgM2, 288.0, 340.3, true);
-        const auto wp230 = partitionWater(earthDry, 230.0, 2.7e6, 0.0);
-        const auto cl230 = preparePlanetClouds(earthCtx, earthDry, wp230.vaporKgM2, 230.0, 340.3, 0.08, true);
-        const auto rad230 = evaluatePlanetRadiation(earthCtx, cl230, earthDry, wp230.vaporKgM2, wp230.liquidKgM2, 230.0, 340.3, true);
-        const auto rad292 = evaluatePlanetRadiation(earthCtx, cl288, earthDry,
-                                                    partitionWater(earthDry, 292.0, 2.7e6, 0.0).vaporKgM2,
-                                                    partitionWater(earthDry, 292.0, 2.7e6, 0.0).liquidKgM2, 292.0, 340.3, true);
+        const auto wp288 = radiation::partitionWater(earthDry, 288.0, 2.7e6, 0.0);
+        const auto cl288 = radiation::preparePlanetClouds(earthCtx, earthDry, wp288.vaporKgM2, 288.0, 340.3, 0.08, true);
+        const auto rad288 = radiation::evaluatePlanetRadiation(earthCtx, cl288, earthDry, wp288.vaporKgM2, wp288.liquidKgM2, 288.0, 340.3, true);
+        const auto wp230 = radiation::partitionWater(earthDry, 230.0, 2.7e6, 0.0);
+        const auto cl230 = radiation::preparePlanetClouds(earthCtx, earthDry, wp230.vaporKgM2, 230.0, 340.3, 0.08, true);
+        const auto rad230 = radiation::evaluatePlanetRadiation(earthCtx, cl230, earthDry, wp230.vaporKgM2, wp230.liquidKgM2, 230.0, 340.3, true);
+        const auto rad292 = radiation::evaluatePlanetRadiation(earthCtx, cl288, earthDry,
+                                                    radiation::partitionWater(earthDry, 292.0, 2.7e6, 0.0).vaporKgM2,
+                                                    radiation::partitionWater(earthDry, 292.0, 2.7e6, 0.0).liquidKgM2, 292.0, 340.3, true);
         require(rad288.bondAlbedo >= 0.27 && rad288.bondAlbedo <= 0.34 &&
                 std::abs(rad288.absorbedWm2 - rad288.outgoingWm2) < 10.0 &&
                 rad230.bondAlbedo >= 0.60 && rad230.bondAlbedo <= 0.67 &&
@@ -2783,13 +2785,13 @@ void testGeologicalAgeSeek() {
                 "PlanetClouds reproduces modern Earth albedo/balance, Snowball albedo, and d(OLR)/dT > 0");
         // Steam clouds remain continuous across WaterCriticalKelvin (647.096 K) with upper-tropospheric
         // condensation aloft (no albedo/OLR cliff), and evaluatePlanetRadiationBlended matches endpoints.
-        const auto clSub = preparePlanetClouds(earthCtx, earthDry, 2.7e6, 646.0, 340.3, 10.0, true);
-        const auto clSuper = preparePlanetClouds(earthCtx, earthDry, 2.7e6, 648.0, 340.3, 10.0, true);
-        const auto radSub = evaluatePlanetRadiation(earthCtx, clSub, earthDry, 2.7e6, 0.0, 646.0, 340.3, true);
-        const auto radSuper = evaluatePlanetRadiation(earthCtx, clSuper, earthDry, 2.7e6, 0.0, 648.0, 340.3, true);
-        const auto radBlend0 = evaluatePlanetRadiationBlended(earthCtx, cl288, cl230, 0.0, earthDry,
+        const auto clSub = radiation::preparePlanetClouds(earthCtx, earthDry, 2.7e6, 646.0, 340.3, 10.0, true);
+        const auto clSuper = radiation::preparePlanetClouds(earthCtx, earthDry, 2.7e6, 648.0, 340.3, 10.0, true);
+        const auto radSub = radiation::evaluatePlanetRadiation(earthCtx, clSub, earthDry, 2.7e6, 0.0, 646.0, 340.3, true);
+        const auto radSuper = radiation::evaluatePlanetRadiation(earthCtx, clSuper, earthDry, 2.7e6, 0.0, 648.0, 340.3, true);
+        const auto radBlend0 = radiation::evaluatePlanetRadiationBlended(earthCtx, cl288, cl230, 0.0, earthDry,
                                                               wp288.vaporKgM2, wp288.liquidKgM2, 288.0, 340.3, true);
-        const auto radBlend1 = evaluatePlanetRadiationBlended(earthCtx, cl230, cl288, 1.0, earthDry,
+        const auto radBlend1 = radiation::evaluatePlanetRadiationBlended(earthCtx, cl230, cl288, 1.0, earthDry,
                                                               wp288.vaporKgM2, wp288.liquidKgM2, 288.0, 340.3, true);
         require(clSub.stock.massKgM2() > 0.0 && clSuper.stock.massKgM2() > 0.0 &&
                 std::abs(radSuper.bondAlbedo - radSub.bondAlbedo) < 0.05 &&
@@ -2804,9 +2806,9 @@ void testGeologicalAgeSeek() {
         gridFree.state.magmaOceanClosed = false;
         const auto gfCtx = planetHeatContext(gridFree);
         double gfSum = 0.0;
-        for (size_t b = 0; b < PlanetHeatContext::AlbedoBins; ++b)
+        for (size_t b = 0; b < radiation::HeatContext::AlbedoBins; ++b)
             gfSum += gfCtx.oceanShare[b] + gfCtx.basaltShare[b] + gfCtx.felsicShare[b] + gfCtx.magmaShare[b];
-        require(std::abs(gfSum - 1.0) < 1.0e-12, "grid-free open magma PlanetHeatContext conserves unit area");
+        require(std::abs(gfSum - 1.0) < 1.0e-12, "grid-free open magma radiation::HeatContext conserves unit area");
         // Zero-duration stepPlanetHeat returns finite diagnostic fluxes without division by zero.
         SpherePlanet zeroDt = direct;
         const auto zeroFlux = stepPlanetHeat(zeroDt, zeroDt.time, 0.0, lidConductance(zeroDt));

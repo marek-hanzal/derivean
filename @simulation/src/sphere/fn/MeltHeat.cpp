@@ -1,7 +1,7 @@
 #include "sphere/fn/MeltHeat.hpp"
 
 #include "core/fn/Exact.hpp"
-#include "sphere/fn/WaterPhase.hpp"
+#include "radiation/fn/WaterPhase.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -15,7 +15,7 @@ constexpr double SpecificHeat = 1100.0;
 constexpr double Conductivity = 2.0;
 constexpr double LatentCrystallization = 360'000.0;
 constexpr double CrystallizationInterval = 190.0;
-constexpr double MeltingHeatOfIce = IceFusionJkg;
+constexpr double MeltingHeatOfIce = radiation::IceFusionJkg;
 constexpr double IceDensity = 917.0;
 
 double enthalpy(double kelvin, double solidus) {
@@ -95,7 +95,7 @@ MeltHeatResult coolMelt(MeltHeat heat, double depth, double solidus, const MeltC
         constexpr double unbounded = 1e30;
         for (int sub = 0; sub < substeps; ++sub) {
             const double topK = temperature(top, solidus);
-            const double radiation = 0.98 * StefanBoltzmann * (topK + air) * (topK * topK + air * air);
+            const double radiation = 0.98 * radiation::StefanBoltzmann * (topK + air) * (topK * topK + air * air);
             const double convection = 5.0 + 13.0 * std::sqrt(std::max(0.0, contact.windMps));
             const double rainKgM2S = std::max(0.0, contact.rainMps) * 1000.0;
             const double boiling = std::clamp((topK - 373.15) / 120.0, 0.0, 1.0);

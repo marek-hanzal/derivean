@@ -1,8 +1,8 @@
 #include "sphere/fn/FelsicChannelProfile.hpp"
 
+#include "mantle/constant/Mantle.hpp"
 #include "core/fn/Exact.hpp"
 #include "sphere/fn/FelsicCreep.hpp"
-#include "sphere/fn/PlanetHeat.hpp"
 
 #include <algorithm>
 #include <array>
@@ -151,7 +151,7 @@ Flow interpolate(const Flow& a, const Flow& b, double x) {
 
 Flow linearFlow(double coldK, double hotK) {
     constexpr int TemperatureSteps = 32, ContrastSteps = 128;
-    constexpr double LowActivation = ActivationK / PrimordialSolidusK, HighActivation = ActivationK / 200.0;
+    constexpr double LowActivation = ActivationK / mantle::PrimordialSolidusK, HighActivation = ActivationK / 200.0;
     const double activation = ActivationK / hotK;
     if (activation > HighActivation)
         return solveFlow(hotK, [&](double depth) { return flerp(coldK, hotK, depth); }, 1.0);
@@ -187,19 +187,19 @@ FelsicChannelProfile felsicChannelProfile(double topKelvin, double bottomKelvin)
     if (!std::isfinite(topKelvin) || !std::isfinite(bottomKelvin)) return {};
     const double topK = std::max(0.0, topKelvin);
     const double bottomK = std::max(0.0, bottomKelvin);
-    const double hotK = std::min(PrimordialSolidusK, std::max(topK, bottomK));
+    const double hotK = std::min(mantle::PrimordialSolidusK, std::max(topK, bottomK));
     if (!(hotK > 0.0)) return {};
-    if (topK == bottomK || std::min(topK, bottomK) >= PrimordialSolidusK)
-        return {hotK, std::min(topK, PrimordialSolidusK), 0.5, UniformSweep};
+    if (topK == bottomK || std::min(topK, bottomK) >= mantle::PrimordialSolidusK)
+        return {hotK, std::min(topK, mantle::PrimordialSolidusK), 0.5, UniformSweep};
     Flow flow;
-    if (std::max(topK, bottomK) <= PrimordialSolidusK) {
+    if (std::max(topK, bottomK) <= mantle::PrimordialSolidusK) {
         flow = linearFlow(std::min(topK, bottomK), hotK);
         if (topK > bottomK) flow.centre = 1.0 - flow.centre;
     } else {
         const auto kelvinAt = [&](double depth) {
-            return std::min(PrimordialSolidusK, flerp(topK, bottomK, depth));
+            return std::min(mantle::PrimordialSolidusK, flerp(topK, bottomK, depth));
         };
-        const double transition = std::clamp((PrimordialSolidusK - topK) / (bottomK - topK), 0.0, 1.0);
+        const double transition = std::clamp((mantle::PrimordialSolidusK - topK) / (bottomK - topK), 0.0, 1.0);
         flow = solveFlow(hotK, kelvinAt, transition);
     }
     return {ActivationK / (ActivationK / hotK - flow.logScale), flow.kelvin, flow.centre, flow.sweep};
