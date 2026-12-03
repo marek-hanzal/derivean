@@ -1,7 +1,7 @@
 #include "geometry/constant/Sphere.hpp"
 #include "sphere/fn/GeoEvents.hpp"
 #include "grid/fn/IcoGrid.hpp"
-#include "sphere/fn/Tsunami.hpp"
+#include "ocean/fn/Tsunami.hpp"
 
 #include <cmath>
 #include <cstdlib>
@@ -40,7 +40,7 @@ void wetRoutesAndSources() {
     const auto& grid = *planet.grid;
     const int32_t source = 0, next = grid.neighbors[0][0];
     const double length = grid.edges[size_t(grid.cellEdges[0][0])].distance;
-    const auto deep = routeTsunami(planet, source);
+    const auto deep = ocean::routeTsunami(planet, source);
     expect(std::abs(deep.arrival[size_t(next)].seconds - length / std::sqrt(9.81 * 4000.0)) < 1e-9,
            "Uniform 4000-m water must give the shallow-water travel time, including in the near field");
     world.tsunamis.routes.push_back(deep);
@@ -50,19 +50,19 @@ void wetRoutesAndSources() {
     const double angle = 100000.0 / geometry::PlanetRadius;
     const auto nearField = origin * std::cos(angle) + bearing * std::sin(angle);
     const double nearTime = 100000.0 / std::sqrt(9.81 * 4000.0);
-    expect(sampleTsunami(world, nearField, 4000.0, 0.0).height == 0.0,
+    expect(ocean::sampleTsunami(world, nearField, 4000.0, 0.0).height == 0.0,
            "100 km cannot be reached at the time of rupture");
-    const auto signals = tsunamiSignals(world, nearField, nearTime + 100.0);
+    const auto signals = ocean::tsunamiSignals(world, nearField, nearTime + 100.0);
     expect(signals.size() == 1 && std::abs(signals[0].age - 100.0) < 1.0,
            "The 100-km point sees the deep-water arrival at about 505 seconds");
 
     planet.topography.elevation[size_t(next)] = -10.0f;
-    const auto shelf = routeTsunami(planet, source);
+    const auto shelf = ocean::routeTsunami(planet, source);
     expect(std::abs(shelf.arrival[size_t(next)].seconds
                     - 2.0 * length / (std::sqrt(9.81 * 4000.0) + std::sqrt(9.81 * 10.0))) < 1e-9,
            "An abrupt change of depth along an edge changes its integrated travel time");
     for (int k = 0; k < grid.degree[0]; ++k) planet.ocean.oceanWet[size_t(grid.neighbors[0][k])] = 0;
-    expect(routeTsunami(planet, source).arrival[size_t(next)].upstream == -1,
+    expect(ocean::routeTsunami(planet, source).arrival[size_t(next)].upstream == -1,
            "A route must never cross land even immediately adjacent to the source");
 
     planet.ocean.oceanWet[0] = 0;
@@ -100,7 +100,7 @@ void calendarAndPulse() {
     world.instant.seconds = quake.startSeconds + quake.durationSec + 1.0;
     expect(activeGeoEvents(world.planet, world.geoSites, world.instant.seconds).empty(),
            "The earthquake marker must have expired in the selected fixture");
-    updateTsunamis(world);
+    ocean::updateTsunamis(world);
     const auto source = std::find_if(world.tsunamis.sources.begin(), world.tsunamis.sources.end(),
                                      [&](auto& s) { return s.id == quake.id; });
     expect(source != world.tsunamis.sources.end(), "The wave remains alive after earthquake expiry");
@@ -114,11 +114,11 @@ void calendarAndPulse() {
     const double arrival = source->start + route.arrival[size_t(receiver)].seconds;
     const double period = source->period;
     world.instant.seconds = arrival - 1.0;
-    expect(sampleTsunami(world, u, 10.0, world.instant.seconds).height == 0.0, "The wave cannot act before wet-path arrival");
+    expect(ocean::sampleTsunami(world, u, 10.0, world.instant.seconds).height == 0.0, "The wave cannot act before wet-path arrival");
     world.instant.seconds = arrival + period / 3.0;
-    const auto trough = sampleTsunami(world, u, 10.0, world.instant.seconds);
+    const auto trough = ocean::sampleTsunami(world, u, 10.0, world.instant.seconds);
     world.instant.seconds = arrival + period * 2.0 / 3.0;
-    const auto crest = sampleTsunami(world, u, 10.0, world.instant.seconds);
+    const auto crest = ocean::sampleTsunami(world, u, 10.0, world.instant.seconds);
     expect(trough.height < 0.0 && crest.height > 0.0 && std::abs(trough.height + crest.height) < 1e-9,
            "The packet has an equal leading trough and following crest");
     expect(std::abs(length(crest.velocity) * 10.0 / crest.height - std::sqrt(9.81 * 10.0)) < 1e-8,
@@ -126,12 +126,12 @@ void calendarAndPulse() {
     auto jumped = basin();
     jumped.geoSites = world.geoSites;
     jumped.instant.seconds = world.instant.seconds;
-    updateTsunamis(jumped);
-    updateTsunamis(world);
-    expect(sampleTsunami(jumped, u, 10.0, jumped.instant.seconds).height == sampleTsunami(world, u, 10.0, world.instant.seconds).height,
+    ocean::updateTsunamis(jumped);
+    ocean::updateTsunamis(world);
+    expect(ocean::sampleTsunami(jumped, u, 10.0, jumped.instant.seconds).height == ocean::sampleTsunami(world, u, 10.0, world.instant.seconds).height,
            "A headless calendar jump and an already-running world produce the same incident wave");
     world.instant.seconds += period;
-    expect(sampleTsunami(world, u, 10.0, world.instant.seconds).height == 0.0, "Visiting after passage cannot replay the wave");
+    expect(ocean::sampleTsunami(world, u, 10.0, world.instant.seconds).height == 0.0, "Visiting after passage cannot replay the wave");
 }
 
 } // namespace

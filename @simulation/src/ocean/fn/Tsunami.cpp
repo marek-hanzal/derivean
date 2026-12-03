@@ -1,14 +1,17 @@
-#include "sphere/fn/Tsunami.hpp"
+#include "ocean/fn/Tsunami.hpp"
 
 #include "core/fn/Exact.hpp"
-#include "sphere/fn/GeoEvents.hpp"
+#include "geometry/constant/Sphere.hpp"
 #include "grid/fn/IcoGrid.hpp"
+#include "sphere/fn/GeoEvents.hpp"
 
+#include <algorithm>
+#include <cmath>
 #include <limits>
 #include <numbers>
 #include <queue>
 
-namespace derivean::sim {
+namespace derivean::ocean {
 namespace {
 
 constexpr double Gravity = 9.81;
@@ -27,7 +30,7 @@ geometry::Vec3 incomingDirection(const grid::IcoGrid& grid, const TsunamiArrival
     return normalized(up * dot(from, up) - from);
 }
 
-TsunamiSignal signalAt(const SphereWorld& world, const TsunamiSource& source, const TsunamiRoute& route,
+TsunamiSignal signalAt(const sim::SphereWorld& world, const TsunamiSource& source, const TsunamiRoute& route,
                        geometry::Vec3 u, const grid::TriangleSample& triangle, double calendarSeconds) {
     const auto& planet = world.planet;
     const auto& grid = *planet.grid;
@@ -110,14 +113,14 @@ TsunamiRoute routeTsunami(const planet::Planet& planet, int32_t source) {
     return route;
 }
 
-void updateTsunamis(SphereWorld& world, bool bathymetryChanged) {
+void updateTsunamis(sim::SphereWorld& world, bool bathymetryChanged) {
     auto& state = world.tsunamis;
     if (!bathymetryChanged && state.initialized && world.instant.seconds < state.nextCatalogueCheck) return;
     if (bathymetryChanged) state.routes.clear();
     state.initialized = true;
     // Refresh against the exact next onset, including between arbitrary calendar jumps.
     const double now = world.instant.seconds;
-    auto catalog = recentTsunamiSources(world.planet, world.geoSites, now + 60.0, HistorySeconds + 60.0);
+    auto catalog = sim::recentTsunamiSources(world.planet, world.geoSites, now + 60.0, HistorySeconds + 60.0);
     state.sources.clear();
     state.nextCatalogueCheck = now + 60.0;
     for (const auto& event : catalog) {
@@ -136,7 +139,8 @@ void updateTsunamis(SphereWorld& world, bool bathymetryChanged) {
     }
 }
 
-std::vector<TsunamiSignal> tsunamiSignals(const SphereWorld& world, geometry::Vec3 unitDir, double calendarSeconds, double marginMeters) {
+std::vector<TsunamiSignal> tsunamiSignals(const sim::SphereWorld& world, geometry::Vec3 unitDir,
+                                          double calendarSeconds, double marginMeters) {
     std::vector<TsunamiSignal> signals;
     if (world.tsunamis.sources.empty() || !world.planet.grid) return signals;
     const geometry::Vec3 u = normalized(unitDir);
@@ -150,7 +154,8 @@ std::vector<TsunamiSignal> tsunamiSignals(const SphereWorld& world, geometry::Ve
     return signals;
 }
 
-TsunamiSample sampleTsunami(const SphereWorld& world, geometry::Vec3 unitDir, double depth, double calendarSeconds) {
+TsunamiSample sampleTsunami(const sim::SphereWorld& world, geometry::Vec3 unitDir,
+                            double depth, double calendarSeconds) {
     TsunamiSample sample{};
     if (depth <= 0.0) return sample;
     double envelope = 0.0;
@@ -177,4 +182,4 @@ TsunamiSample sampleTsunami(const SphereWorld& world, geometry::Vec3 unitDir, do
     return sample;
 }
 
-} // namespace derivean::sim
+} // namespace derivean::ocean

@@ -16,8 +16,8 @@
 #include "petrology/fn/MagmaticWater.hpp"
 #include "mantle/fn/Mantle.hpp"
 #include "mantle/fn/MantleMelting.hpp"
-#include "sphere/fn/SphereMarine.hpp"
-#include "sphere/fn/SphereSurface.hpp"
+#include "ocean/fn/Marine.hpp"
+#include "isostasy/fn/SurfaceCut.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -159,10 +159,10 @@ MeltSupply mantleMeltSupply(const planet::Planet& planet, int cell, tectonics::A
     const double sweptArea = area * dtYears * (mantle::MantleDensity / petrology::BasaltDensity);
     const double felsicM = planet.crust.felsic[cell] / area;
     const double basaltM = planet.crust.basalt[cell] / area;
-    const double sedM = sedimentVolume(planet, size_t(cell)) / area;
+    const double sedM = isostasy::sedimentVolume(planet, size_t(cell)) / area;
     const double crustM = felsicM + basaltM + sedM;
     const double crustLoadKgM2 = felsicM * petrology::FelsicDensity + basaltM * petrology::BasaltDensity + sedM * petrology::SedimentDensity;
-    const double surfaceOverburdenPa = sphereSurfaceOverburden(planet, size_t(cell));
+    const double surfaceOverburdenPa = ocean::surfaceOverburden(planet, size_t(cell));
     const double surfaceOverburdenM = surfaceOverburdenPa / (physics::Gravity * mantle::MantleDensity);
     const double mohoDepthM = surfaceOverburdenM + crustLoadKgM2 / mantle::MantleDensity;
     // Localized plate-boundary rifting (damage) opens a spreading or continental-rift

@@ -6,7 +6,7 @@
 
 #include "geometry/fn/Frame.hpp"
 #include "grid/fn/IcoGrid.hpp"
-#include "sphere/fn/SphereMarine.hpp"
+#include "ocean/fn/Marine.hpp"
 #include "sphere/fn/SphereQuery.hpp"
 #include "water/fn/FreshwaterIce.hpp"
 
@@ -509,7 +509,7 @@ WaterFlowGrid buildWaterFlowGrid(
                                                    g.originZ + (z + 0.5) * g.cell);
                 auto tri = grid::locateTriangle(*planet.grid, direction, currentHint);
                 currentHint = tri.v[0];
-                if (restrictMarineTriangle(planet, surface[idx], tri)) {
+                if (ocean::restrictMarineTriangle(planet, surface[idx], tri)) {
                     geometry::Vec3 current{};
                     for (size_t k = 0; k < tri.v.size(); ++k)
                         current = current + planet.ocean.oceanCurrent[size_t(tri.v[k])] * tri.w[k];

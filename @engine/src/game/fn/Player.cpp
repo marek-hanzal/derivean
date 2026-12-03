@@ -4,7 +4,7 @@
 #include "grid/fn/IcoGrid.hpp"
 #include "sphere/fn/SpectralAir.hpp"
 #include "sphere/fn/StormSystems.hpp"
-#include "sphere/fn/Tsunami.hpp"
+#include "ocean/fn/Tsunami.hpp"
 #include "water/fn/FreshwaterIce.hpp"
 #include "water/fn/WaterFlow.hpp"
 #include "water/fn/Waves.hpp"
@@ -89,7 +89,7 @@ Footing footingAt(Game& game, Position point, const sim::SphereTerrainColumn* ca
         const sim::WaveSample ws = sim::sampleWaveField(game.waves, point[0], point[2], bedDepth, true, 0.34, &game.waterFlow);
         const auto& world = game.nature.sphere;
         const auto dir = geometry::normalized(geometry::localToEcef(game.anchor, point[0], 0.0, point[2]));
-        const auto tsunami = sim::sampleTsunami(world, dir, bedDepth, world.instant.seconds);
+        const auto tsunami = ocean::sampleTsunami(world, dir, bedDepth, world.instant.seconds);
         const double surfaceY = col.seaLevel + ws.height + tsunami.height;
         if (surfaceY > col.ground) {
             footing.water = surfaceY;

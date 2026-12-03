@@ -14,7 +14,7 @@
 #include "sphere/fn/SphereChannelMesh.hpp"
 #include "grid/fn/DetailGrid.hpp"
 #include "sphere/fn/SphereLandformFlow.hpp"
-#include "sphere/fn/SphereMarine.hpp"
+#include "ocean/fn/Marine.hpp"
 #include "sphere/type/SphereChannels.hpp"
 
 #include "ocean/constant/SeaLevel.hpp"
@@ -41,7 +41,7 @@ struct BedCapacity {
 
 double headAt(const planet::Planet& planet, int32_t i) {
     const double fresh = planet.hydrology.freshwaterLevel.empty() ? ocean::DryWaterLevel : planet.hydrology.freshwaterLevel[size_t(i)];
-    return std::max(marineLevelAt(planet, size_t(i)), fresh);
+    return std::max(ocean::marineLevelAt(planet, size_t(i)), fresh);
 }
 
 BedCapacity capacity(const planet::Planet& planet, const SphereLandform& bed, std::span<const int32_t> faces) {
@@ -66,7 +66,7 @@ BedCapacity capacity(const planet::Planet& planet, const SphereLandform& bed, st
             }
             high = std::max(high, double(planet.topography.elevation[size_t(i)]));
             low = std::min(low, double(planet.topography.elevation[size_t(i)]));
-            seaCanReach |= !planet.ocean.oceanMask.empty() && planet.ocean.oceanMask[size_t(i)] > SphereOceanMaskCutoff;
+            seaCanReach |= !planet.ocean.oceanMask.empty() && planet.ocean.oceanMask[size_t(i)] > ocean::OceanMaskCutoff;
         }
         // Always scan all 15 detail vertices of this coarse triangle via splits[face]:
         // evolveSphereChannels runs before placeRegionalExchange populates bed.active on

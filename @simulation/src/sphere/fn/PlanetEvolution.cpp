@@ -15,7 +15,7 @@
 #include "rheology/fn/LidConductance.hpp"
 #include "sphere/fn/PlanetCarbon.hpp"
 #include "sphere/fn/PlanetHeat.hpp"
-#include "sphere/fn/SphereOcean.hpp"
+#include "ocean/fn/Ocean.hpp"
 #include "sphere/fn/SphereSurfacePhase.hpp"
 #include "radiation/fn/WaterPhase.hpp"
 
@@ -50,7 +50,7 @@ double updateContinentalIceSheets(planet::Planet& planet, double dtMyr, bool loc
     // (Bolton 1980; Emanuel 1994), matching SphereClimate.cpp and PlanetCarbon.cpp.
     constexpr double MeanSurfaceRH = 0.77;
     const double tropopauseK = planetTropopauseKelvin(planet);
-    const double polarRefK = oceanTemperatureForInsolation(0.0, planet.climate.surfaceKelvin);
+    const double polarRefK = ocean::oceanTemperatureForInsolation(0.0, planet.climate.surfaceKelvin);
     if (planet.ledger.iceSheetWater == 0.0 && tropopauseK >= radiation::WaterTripleKelvin
         && polarRefK >= radiation::WaterTripleKelvin) return 0.0;
     const bool hasOcean = planet.ocean.surfaceWater > 0.0 && planet.ocean.seaLevel != ocean::DryWaterLevel
@@ -71,7 +71,7 @@ double updateContinentalIceSheets(planet::Planet& planet, double dtMyr, bool loc
         const double z = std::clamp(std::abs(grid.centre[i].z), 0.0, 1.0);
         const double cosLat = std::sqrt(std::max(0.0, 1.0 - z * z));
         const double elevAbove = std::max(0.0, double(planet.topography.elevation[i]) - refElev);
-        const double refK = oceanTemperatureForInsolation(cosLat, planet.climate.surfaceKelvin);
+        const double refK = ocean::oceanTemperatureForInsolation(cosLat, planet.climate.surfaceKelvin);
         const double localT = radiation::airTemperatureAtHeight(refK, lapseKPerM, elevAbove, tropopauseK);
         if (localT < radiation::WaterTripleKelvin) {
             const double area = grid.area[i];

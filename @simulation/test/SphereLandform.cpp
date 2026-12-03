@@ -8,13 +8,13 @@
 #include "grid/fn/IcoGrid.hpp"
 #include "sphere/fn/SphereChannelEvolution.hpp"
 #include "sphere/fn/SphereChannelMesh.hpp"
-#include "sphere/fn/SphereCoast.hpp"
+#include "ocean/fn/CoastErosion.hpp"
 #include "sphere/fn/SphereColumnLoad.hpp"
 #include "grid/fn/DetailGrid.hpp"
 #include "sphere/fn/SphereLandform.hpp"
 #include "sphere/fn/SphereLandformFlow.hpp"
-#include "sphere/fn/SphereMarine.hpp"
-#include "sphere/fn/SphereOcean.hpp"
+#include "ocean/fn/Marine.hpp"
+#include "ocean/fn/Ocean.hpp"
 #include "sphere/fn/SphereQuery.hpp"
 #include "sphere/fn/SphereSurface.hpp"
 #include "sphere/fn/SphereWind.hpp"
@@ -410,7 +410,7 @@ void checkCoastalAndAeolianExchange(core::Workers& workers) {
         const auto beforeSed = coast.crust.sediment;
         const auto beforeBasSed = coast.crust.basaltSediment;
 
-        erodeSphereCoasts(coast, 10.0e6, &workers, coast.hydrology.landformExchange);
+        ocean::erodeCoasts(coast, 10.0e6, &workers, coast.hydrology.landformExchange);
 
         double removedFelsic = 0.0, removedBasalt = 0.0;
         double depositedFelsic = 0.0, depositedBasalt = 0.0;

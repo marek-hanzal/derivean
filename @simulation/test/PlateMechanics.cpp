@@ -17,14 +17,13 @@
 #include "sphere/fn/SphereCrust.hpp"
 #include "sphere/fn/SphereCrustWater.hpp"
 #include "sphere/fn/SphereLid.hpp"
-#include "sphere/fn/SphereMarine.hpp"
+#include "ocean/fn/Marine.hpp"
 #include "sphere/fn/SphereMeltSupply.hpp"
 #include "sphere/fn/SpherePlanet.hpp"
 #include "profile/fn/StepProfile.hpp"
 #include "sphere/fn/SphereRheology.hpp"
 #include "sphere/fn/SphereSlabPath.hpp"
 #include "sphere/fn/SphereSubduction.hpp"
-#include "sphere/fn/SphereSurface.hpp"
 #include "sphere/fn/SphereTectonics.hpp"
 
 #include <algorithm>
@@ -903,7 +902,7 @@ void checkIssue53TractionDetachedSlabMeltAndCflBounds() {
         std::fill(m.mantle.divergence.begin(), m.mantle.divergence.end(), 0.0);
         constexpr double dtYears = 0.5e6;
         m.lid.divergence[0] = float(53.4 / dtYears);
-        const double expectedMohoM = (sphereSurfaceOverburden(m, 0) / physics::Gravity + 1'125.0 * petrology::BasaltDensity) / mantle::MantleDensity;
+        const double expectedMohoM = (ocean::surfaceOverburden(m, 0) / physics::Gravity + 1'125.0 * petrology::BasaltDensity) / mantle::MantleDensity;
         const MeltSupply extreme = mantleMeltSupply(m, 0, {}, dtYears);
         const double meltThicknessKm = (extreme.ridgeOpenVolume / area) * 1.0e-3;
         require(extreme.ridgeOpenRoofM >= expectedMohoM - 1.0e-6

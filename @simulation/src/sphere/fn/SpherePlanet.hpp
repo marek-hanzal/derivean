@@ -41,11 +41,4 @@ planet::Planet seekSpherePlanet(const planet::Planet& checkpoint, double time, c
 // Returns true if surface elevation / sea level were updated.
 bool stepSpherePlanet(planet::Planet& planet, double dtYears);
 
-// Conserves the shared liquid inventory across the ocean, marine pools and standing lakes.
-// The intermediate geological stages need water heads without the live astronomical tide moments.
-void solveSphereSeaLevel(planet::Planet& planet, bool calculateTides = true);
-
-// Returns relative mass conservation error across felsic + sediment + basalt + mantle reservoirs.
-double budgetError(const planet::Planet& planet);
-
 } // namespace derivean::sim

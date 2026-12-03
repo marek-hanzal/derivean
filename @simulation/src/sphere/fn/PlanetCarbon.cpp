@@ -15,7 +15,7 @@
 #include "sphere/fn/PlanetWater.hpp"
 #include "sphere/fn/PlanetHeat.hpp"
 #include "sphere/fn/SphereHeatPipes.hpp"
-#include "sphere/fn/SphereOcean.hpp"
+#include "ocean/fn/Ocean.hpp"
 #include "radiation/fn/WaterPhase.hpp"
 
 #include <algorithm>
@@ -254,7 +254,7 @@ void stepPlanetCarbon(planet::Planet& planet, double dtYears, core::Workers* wor
                 const double a = grid.area[i];
                 const double z = std::clamp(std::abs(grid.centre[i].z), 0.0, 1.0);
                 const double cosLat = std::sqrt(std::max(0.0, 1.0 - z * z));
-                const double tBin = oceanTemperatureForInsolation(cosLat, planet.climate.surfaceKelvin);
+                const double tBin = ocean::oceanTemperatureForInsolation(cosLat, planet.climate.surfaceKelvin);
                 wetA += a;
                 iceA += a * smoothIce((tFreeze - tBin) / SeaIceTransitionWidthK);
             }
@@ -264,7 +264,7 @@ void stepPlanetCarbon(planet::Planet& planet, double dtYears, core::Workers* wor
             for (int b = 0; b < 16; ++b) {
                 const double s = (double(b) + 0.5) / 16.0;
                 const double cosLat = std::sqrt(std::max(0.0, 1.0 - s * s));
-                const double tBin = oceanTemperatureForInsolation(cosLat, planet.climate.surfaceKelvin);
+                const double tBin = ocean::oceanTemperatureForInsolation(cosLat, planet.climate.surfaceKelvin);
                 iceSum += smoothIce((tFreeze - tBin) / SeaIceTransitionWidthK);
             }
             seaIceFrac = iceSum / 16.0;

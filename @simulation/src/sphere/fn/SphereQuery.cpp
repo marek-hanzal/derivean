@@ -1,5 +1,5 @@
 // ECEF world sampling and lifecycle (361 lines). Both share the spherical calendar and weather.
-#include "sphere/fn/Tsunami.hpp"
+#include "ocean/fn/Tsunami.hpp"
 #include "sphere/fn/SphereQuery.hpp"
 #include "core/fn/Exact.hpp"
 
@@ -16,7 +16,7 @@
 #include "sphere/fn/SpectralAir.hpp"
 #include "sphere/fn/SphereCrust.hpp"
 #include "mantle/fn/Mantle.hpp"
-#include "sphere/fn/SphereMarine.hpp"
+#include "ocean/fn/Marine.hpp"
 #include "sphere/fn/SpherePlanet.hpp"
 #include "sphere/fn/SphereSurface.hpp"
 #include "sphere/fn/VolcanicAsh.hpp"
@@ -81,7 +81,7 @@ SphereWorld makeSphereWorld(planet::Planet geology, double ageYears, int spectra
     world.sky = astronomy::skyAt(world.instant);
     refreshGeoEvents(world);
     world.activeImpacts = activeImpactEvents(world.planet, world.instant.seconds);
-    updateTsunamis(world);
+    ocean::updateTsunamis(world);
     return world;
 }
 
@@ -110,7 +110,7 @@ bool advanceSphereWorld(SphereWorld& world, double calendarSeconds, int maxAirSt
     }
     refreshGeoEvents(world);
     world.activeImpacts = activeImpactEvents(world.planet, world.instant.seconds);
-    updateTsunamis(world, geologyChanged);
+    ocean::updateTsunamis(world, geologyChanged);
     return geologyChanged;
 }
 
@@ -133,14 +133,14 @@ geometry::Vec3 findSphereSpawn(const SphereWorld& world, core::Workers* workers)
                 continue;
             }
             const double bed = planet.topography.elevation[size_t(c)];
-            if (marineWetAt(planet, size_t(c))) continue;
+            if (ocean::marineWetAt(planet, size_t(c))) continue;
             double datum = planet.ocean.seaLevel;
             bool nearSea = false;
             double maxDiff = 0;
             const uint8_t deg = grid.degree[size_t(c)];
             for (uint8_t k = 0; k < deg; ++k) {
                 const int32_t nb = grid.neighbors[size_t(c)][k];
-                const double head = marineLevelAt(planet, size_t(nb));
+                const double head = ocean::marineLevelAt(planet, size_t(nb));
                 if (head != ocean::DryWaterLevel && head < bed && (!nearSea || head > datum)) {
                     datum = head;
                     nearSea = true;
@@ -289,7 +289,7 @@ SphereSample sampleSphere(const SphereWorld& world, geometry::Vec3 ecefPos, int3
     const double marineHead = sphereMarineSurface(col);
     const bool overMarine = marineHead != ocean::DryWaterLevel;
     auto marine = tri;
-    const bool hasMarineSample = overMarine && restrictMarineTriangle(world.planet, marineHead, marine);
+    const bool hasMarineSample = overMarine && ocean::restrictMarineTriangle(world.planet, marineHead, marine);
     if (overMarine && altitude <= marineHead) {
         s.salinity = hasMarineSample && world.planet.ocean.oceanSalinity.size() == nCells
             ? grid::sampleField(world.planet.ocean.oceanSalinity, marine) : world.planet.ocean.salinity;

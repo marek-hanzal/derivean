@@ -15,15 +15,17 @@
 #include "sphere/fn/SphereCrustWater.hpp"
 #include "sphere/fn/SphereHeatPipes.hpp"
 #include "sphere/fn/SphereLid.hpp"
-#include "sphere/fn/SphereMarine.hpp"
+#include "ocean/fn/Marine.hpp"
 #include "sphere/fn/SpherePlanet.hpp"
 #include "sphere/fn/SphereQuery.hpp"
 #include "sphere/fn/SphereRheology.hpp"
 #include "sphere/fn/SphereSlabPath.hpp"
-#include "sphere/fn/SphereSurface.hpp"
 #include "sphere/fn/SphereTectonics.hpp"
 #include "sphere/fn/VolcanicAsh.hpp"
 #include "sphere/fn/VolcanicSource.hpp"
+#include "isostasy/fn/SurfaceElevation.hpp"
+#include "isostasy/fn/SurfaceCut.hpp"
+#include "ocean/fn/SeaLevel.hpp"
 
 #include <algorithm>
 #include <array>
@@ -196,7 +198,7 @@ void checkTerrainIntercept(const planet::Planet& planet, const seismology::GeoSi
     auto lowerRock = planet;
     for (auto& height : lowerRock.topography.elevation) height -= 1000.0f;
     lowerRock.ocean.surfaceWater = 0.0;
-    solveSphereSeaLevel(lowerRock, false);
+    ocean::solveSeaLevel(lowerRock, false);
     advanceVolcanicForcing(overCrater, planet, {}, 0.0, 10.0);
     advanceVolcanicForcing(flatAir, lowerRock, {}, 0.0, 10.0);
     expect(overCrater.volcanic.puffs.empty() && overCrater.volcanic.fallenKg == 2000.0
@@ -417,7 +419,7 @@ void checkSlabRollbackAndBackArc() {
                 totalArc[i].sweptAreaM2 += arc[i].sweptAreaM2;
                 if (arc[i].water > 0.0 || arc[i].sweptAreaM2 > 0.0) delivered = true;
             }
-            expect(budgetError(p) < 1.0e-12 && waterBudgetError(p) < 1.0e-12
+            expect(isostasy::rockBudgetError(p) < 1.0e-12 && waterBudgetError(p) < 1.0e-12
                    && carbonBudgetError(p) < 1.0e-12 && calciumBudgetError(p) < 1.0e-12,
                    "dynamic-dip subduction preserves rock, water, carbon, and calcium budgets to < 1e-12");
         }
@@ -504,10 +506,10 @@ void checkArcWaterCarbonAndIntrusionSpecies() {
     expect(dryArc.ledger.felsicFromBasalt == 0.0 && dryFelsic == 0.0,
            "dry arc with zero actual supplied water yields 0 hydrous-fractionated felsic rock", dryFelsic);
     expect(wetArc.ledger.felsicFromBasalt > 0.0 && wetFelsic > 0.0
-           && budgetError(wetArc) < 1.0e-12 && waterBudgetError(wetArc) < 1.0e-12,
+           && isostasy::rockBudgetError(wetArc) < 1.0e-12 && waterBudgetError(wetArc) < 1.0e-12,
            "hydrated arc yields positive felsic rock and closes rock/water ledgers to < 1e-12", wetFelsic);
     expect(mixedFelsic > 0.0 && mixedFelsic <= wetFelsic * 1.05
-           && budgetError(mixedArc) < 1.0e-12 && waterBudgetError(mixedArc) < 1.0e-12,
+           && isostasy::rockBudgetError(mixedArc) < 1.0e-12 && waterBudgetError(mixedArc) < 1.0e-12,
            "co-located ridge opening does not fabricate extra arc felsic yield and conserves all species", mixedFelsic);
 
     // 2. Undegassed dissolved magmatic carbon transport & exact (< 1e-12) conservation (#58 Item 4).
@@ -671,8 +673,8 @@ void checkHydroIsostaticClosureAndPublishReadOnly() {
     ocean.ledger.waterInventory = oceanVol;
     ocean.ocean.seaLevel = 0.0;
     ocean.ocean.oceanWet.assign(size_t(g.cells), 1);
-    updateSphereElevation(ocean);
-    settleSphereStandingWater(ocean, false, false);
+    isostasy::updateElevation(ocean);
+    ocean::settleStandingWater(ocean, false, false);
     // Perturb oceanic crust uniformly by +3 km (triggers ~453 m / -213 m oscillation without closure).
     for (int i = 0; i < g.cells; ++i) ocean.crust.basalt[size_t(i)] += 3'000.0 * g.area[size_t(i)];
     ocean.ledger.initialBasalt = std::accumulate(ocean.crust.basalt.begin(), ocean.crust.basalt.end(), 0.0)
@@ -681,8 +683,8 @@ void checkHydroIsostaticClosureAndPublishReadOnly() {
     expect(stepSpherePlanet(ocean, 1.0e5), "oceanic hydro-isostatic probe advances one step");
     const double seaAfterStep = ocean.ocean.seaLevel;
     const std::vector<float> elevAfterStep = ocean.topography.elevation;
-    updateSphereElevation(ocean);
-    settleSphereStandingWater(ocean, false, false);
+    isostasy::updateElevation(ocean);
+    ocean::settleStandingWater(ocean, false, false);
     const double residualSeaM = std::abs(ocean.ocean.seaLevel - seaAfterStep);
     double residualElevM = 0.0;
     for (size_t i = 0; i < elevAfterStep.size(); ++i)

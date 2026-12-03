@@ -20,12 +20,13 @@
 #include "sphere/fn/SphereCrustWater.hpp"
 #include "sphere/fn/SphereLid.hpp"
 #include "mantle/fn/Mantle.hpp"
-#include "sphere/fn/SphereMarine.hpp"
+#include "ocean/fn/Marine.hpp"
 #include "profile/fn/StepProfile.hpp"
-#include "sphere/fn/SphereSurface.hpp"
 #include "sphere/fn/SphereSlabPath.hpp"
 #include "sphere/fn/SphereTectonics.hpp"
 #include "planet/type/Planet.hpp"
+#include "isostasy/fn/ElasticThickness.hpp"
+#include "isostasy/fn/SurfaceCut.hpp"
 
 #include <algorithm>
 #include <iterator>
@@ -472,7 +473,7 @@ void subductSphereCrustInto(planet::Planet& planet, double dtYears, std::vector<
                     const SphereColumnLoad& load = hasCachedLoads
                         ? cachedColumnLoads[size_t(i)]
                         : sphereSubductionColumnAt(planet, size_t(i), lid);
-                    const double intactTe = effectiveElasticThicknessM(planet, size_t(i), false);
+                    const double intactTe = isostasy::effectiveElasticThicknessM(planet, size_t(i), false);
                     const double activePull = activeSlabPullThresholdKgPerM(intactTe, lid);
                     columns[size_t(i)] = {lid, load.sinkingLidM, intactTe, activePull, load.sinking};
                     if (!openedCells.empty() && openedCells[size_t(i)]) hasOpen = 1;
@@ -872,7 +873,7 @@ void subductSphereCrustInto(planet::Planet& planet, double dtYears, std::vector<
                 const double entryScrapedShare = (hasEdgeFlux && solidSedM > petrology::TrenchSedimentCapacityM)
                     ? (1.0 - petrology::TrenchSedimentCapacityM / solidSedM) : 0.0;
                 const double scrapedSedExcessKgM2 = entryScrapedShare
-                    * (sedimentVolume(planet, size_t(i)) * rock.sedimentShare / cellArea)
+                    * (isostasy::sedimentVolume(planet, size_t(i)) * rock.sedimentShare / cellArea)
                     * (petrology::SedimentDensity - mantle::MantleDensity);
                 const double entryExcessKgM2 = rock.excessKgM2 - scrapedSedExcessKgM2;
                 const double entryEclogiteExcessKgM2 = rock.eclogiteExcessKgM2 - scrapedSedExcessKgM2;
@@ -1049,7 +1050,7 @@ void subductSphereCrustInto(planet::Planet& planet, double dtYears, std::vector<
                         out.surfaceArea += area;
                     }
                     preFelsicM = planet.crust.felsic[size_t(i)] / area;
-                    preSedM = sedimentVolume(planet, size_t(i)) / area;
+                    preSedM = isostasy::sedimentVolume(planet, size_t(i)) / area;
                     fullBasaltM = planet.crust.basalt[size_t(i)] / area;
                     attachedBasalt = planet.crust.basalt[size_t(i)] * rock.basaltShare;
                     basalt = attachedBasalt * sinking;
@@ -1106,7 +1107,7 @@ void subductSphereCrustInto(planet::Planet& planet, double dtYears, std::vector<
                             const double basaltTop = lavaM + preSedM + preFelsicM;
                             const double solidBasaltM = attachedBasalt / area;
                             const double overburdenMass = lavaM * (petrology::BasaltDensity * 0.90) + preSedM * petrology::SedimentDensity + preFelsicM * petrology::FelsicDensity;
-                            const double topPressure = sphereSurfaceOverburden(planet, size_t(i)) + physics::Gravity * overburdenMass;
+                            const double topPressure = ocean::surfaceOverburden(planet, size_t(i)) + physics::Gravity * overburdenMass;
                             const double lidBaseK = std::min(mantle::PrimordialSolidusK, std::max(localSurface, localMantleK));
                             const double topShare = column.lidM > 0.0 ? std::clamp(basaltTop / column.lidM, 0.0, 1.0) : 0.0;
                             const double baseShare = column.lidM > 0.0 ? std::clamp((basaltTop + solidBasaltM) / column.lidM, 0.0, 1.0) : 0.0;
@@ -1436,7 +1437,7 @@ void subductSphereCrustInto(planet::Planet& planet, double dtYears, std::vector<
                 reattachedWater += retBoundWater;
                 if (retFluidWater > 0.0) {
                     returnedWater += retFluidWater;
-                    if (!planet.ocean.marineCellM3.empty()) placeSphereSurfaceWater(planet, size_t(i), retFluidWater);
+                    if (!planet.ocean.marineCellM3.empty()) ocean::placeSurfaceWater(planet, size_t(i), retFluidWater);
                 }
                 reattachedCarbon += rm.carbonateMol;
                 if (hasLid && ret.lidVolumeM3 > 0.0) {
@@ -1610,7 +1611,7 @@ void subductSphereCrustInto(planet::Planet& planet, double dtYears, std::vector<
         for (int32_t cell : sc.touchedArcCells) {
             const double w = sc.stepArcWater[size_t(cell)];
             sc.stepArcWater[size_t(cell)] = 0.0;
-            placeSphereSurfaceWater(planet, size_t(cell), w);
+            ocean::placeSurfaceWater(planet, size_t(cell), w);
         }
     }
     // Bulk marine carbonate follows the turnover of its mafic substrate without any silent clamp:

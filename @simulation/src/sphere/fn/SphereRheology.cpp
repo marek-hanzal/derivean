@@ -21,13 +21,13 @@
 #include "sphere/fn/SphereColumnLoad.hpp"
 #include "sphere/fn/SphereLid.hpp"
 #include "mantle/fn/Mantle.hpp"
-#include "sphere/fn/SphereMarine.hpp"
+#include "ocean/fn/Marine.hpp"
 #include "profile/fn/StepProfile.hpp"
 #include "sphere/fn/SphereSubduction.hpp"
-#include "sphere/fn/SphereSurface.hpp"
 #include "planet/type/Planet.hpp"
 
 #include "ocean/constant/SeaLevel.hpp"
+#include "isostasy/fn/ElasticThickness.hpp"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -107,7 +107,7 @@ double effectiveColumnFriction(const planet::Planet& planet, size_t cell,
     constexpr double SaturatedHydratedWaterM = petrology::CrustHydrationDepthM * petrology::BasaltDensity
         * petrology::HydratedBasaltWaterFraction / physics::LiquidEquivalentDensity;
     constexpr double HydrostaticPoreRatio = physics::SeawaterDensity / mantle::MantleDensity;
-    const double marineSat = (planetHasOcean && hasElevation && marineLevelAt(planet, cell) != ocean::DryWaterLevel)
+    const double marineSat = (planetHasOcean && hasElevation && ocean::marineLevelAt(planet, cell) != ocean::DryWaterLevel)
         ? 1.0 : 0.0;
     const double hydratedM = hasAltered
         ? (planet.crust.alteredCrust[cell].shallowWater + planet.crust.alteredCrust[cell].buriedWater) / planet.grid->area[cell]
@@ -132,7 +132,7 @@ SlabDynamics slabDynamicsForContact(const planet::Planet& planet, const LidFlow&
     const double donorLid = lithosphereDepthAt(planet, size_t(donor));
     if (!(donorLid > 0.0)) return {};
     const grid::IcoGrid& grid = *planet.grid;
-    const double intactTe = effectiveElasticThicknessM(planet, size_t(donor), false);
+    const double intactTe = isostasy::effectiveElasticThicknessM(planet, size_t(donor), false);
     const double excessKgM2 = flow.columnLoads[size_t(donor)].sinking.excessKgM2;
     const geometry::Vec3 towardOver = edge.normal * (edge.left == donor ? 1.0 : -1.0);
     const geometry::Vec3 trenchMid = normalized(grid.centre[size_t(edge.left)] + grid.centre[size_t(edge.right)]);
@@ -325,7 +325,7 @@ void prepareColumnsAndProfiles(planet::Planet& planet, double dtYears, LidHeat l
         const double donorLid = ws.cachedLid[size_t(donor)];
         const SlabDynamics dyn = slabDynamicsForContact(planet, flow, ws, donor, overriding, edge);
         const double hingeForceNPerM = slabHingeResistanceNPerM(
-            effectiveElasticThicknessM(planet, size_t(donor), false), donorLid, dyn.dipRad);
+            isostasy::effectiveElasticThicknessM(planet, size_t(donor), false), donorLid, dyn.dipRad);
         if (!(hingeForceNPerM > 0.0)) return;
         const double pullForceNPerM = (pullKg / edge.length) * physics::Gravity * slabDescent(dyn.dipRad);
         const double onsetForceNPerM = petrology::MinFaultFriction * hingeForceNPerM;

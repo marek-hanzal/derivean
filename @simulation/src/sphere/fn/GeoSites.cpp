@@ -3,7 +3,7 @@
 #include "petrology/fn/MagmaComposition.hpp"
 #include "mantle/fn/MantleMelting.hpp"
 #include "sphere/fn/SphereLid.hpp"
-#include "sphere/fn/SphereMarine.hpp"
+#include "ocean/fn/Marine.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -118,7 +118,7 @@ std::vector<seismology::GeoSite> extractGeoSites(const planet::Planet& planet) {
         const bool silicic = rock == material::Material::Andesite || rock == material::Material::Dacite || rock == material::Material::Rhyolite;
         const bool arcProvince = arcShare > 0.0 && felsic > 7000.0 && div < 1.0e-8;
         const bool inundated = planet.topography.elevation.size() == n
-            ? sphereExposedSurfaceAt(planet, i) > planet.topography.elevation[i] : wet;
+            ? ocean::exposedSurfaceAt(planet, i) > planet.topography.elevation[i] : wet;
         const double score = feed.extrusiveM3S * (inundated ? 0.08 : 1.0);
         (arcProvince ? arcCands : maficCands).push_back({c, score, inundated, false, silicic, feed.extrusiveM3S, silica});
     }

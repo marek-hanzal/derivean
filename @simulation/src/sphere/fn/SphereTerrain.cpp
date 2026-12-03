@@ -9,13 +9,13 @@
 #include "petrology/fn/MagmaComposition.hpp"
 #include "sphere/fn/SphereColumnLoad.hpp"
 #include "sphere/fn/SphereLandform.hpp"
-#include "sphere/fn/SphereMarine.hpp"
+#include "ocean/fn/Marine.hpp"
 #include "sphere/fn/SphereRiverWater.hpp"
-#include "sphere/fn/SphereSurface.hpp"
 #include "sphere/fn/VolcanicDeposit.hpp"
 #include "sphere/fn/VolcanicFlow.hpp"
 
 #include "ocean/constant/SeaLevel.hpp"
+#include "isostasy/fn/SurfaceCut.hpp"
 #include <algorithm>
 #include <numbers>
 
@@ -159,7 +159,7 @@ SphereTerrainColumn sampleSphereTerrain(const planet::Planet& planet, const grid
             column.felsicIntrusionM += weight * magma.felsic.volume;
             column.maficIntrusionM += weight * magma.intrusion.volume;
         }
-        if (!planet.crust.alteredCrust.empty()) column.residueM += weight * residueVolume(planet.crust.alteredCrust[i].residue);
+        if (!planet.crust.alteredCrust.empty()) column.residueM += weight * isostasy::residueVolume(planet.crust.alteredCrust[i].residue);
     }
     column.temperatureK = grid::sampleField(planet.climate.temperature, tri);
     column.precipitation = grid::sampleField(planet.climate.precipitation, tri);
@@ -196,7 +196,7 @@ SphereTerrainColumn sampleSphereTerrain(const planet::Planet& planet, const grid
     if (level != ocean::DryWaterLevel)
         for (int k = 0; k < 3; ++k) if (stillWaterAt(tri.v[k]) == level) wetShare += tri.w[k];
     column.oceanConnected = planet.ocean.surfaceWater > 0.0 && wetShare <= 0.5
-        && (planet.ocean.oceanMask.empty() || grid::sampleField(planet.ocean.oceanMask, tri) > SphereOceanMaskCutoff);
+        && (planet.ocean.oceanMask.empty() || grid::sampleField(planet.ocean.oceanMask, tri) > ocean::OceanMaskCutoff);
     column.marinePool = marine && wetShare > 0.5;
 
     if (!primordial && !planet.impacts.craters.empty()) {

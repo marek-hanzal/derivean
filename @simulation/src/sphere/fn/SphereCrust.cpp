@@ -22,9 +22,9 @@
 #include "sphere/fn/SphereCrustWater.hpp"
 #include "sphere/fn/SphereLid.hpp"
 #include "mantle/fn/Mantle.hpp"
-#include "sphere/fn/SphereMarine.hpp"
-#include "sphere/fn/SphereSurface.hpp"
+#include "ocean/fn/Marine.hpp"
 #include "planet/type/Planet.hpp"
+#include "isostasy/fn/SurfaceCut.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -154,7 +154,7 @@ void exchangeSphereCrust(planet::Planet& planet, double dtYears, core::Workers* 
                 const double cellRadProd = felsicM0 > 0.0
                     ? crustalRadiogenicProductionWm3(radScale, cratonShare) : 0.0;
                 const double remBasaltM = planet.crust.basalt[idx] / area;
-                const double basaltBasePressure = sphereSurfaceOverburden(planet, idx)
+                const double basaltBasePressure = ocean::surfaceOverburden(planet, idx)
                     + physics::Gravity * (column.basaltBaseLoadKgM2 - petrology::BasaltDensity * remelted / area);
                 const double basaltTopPressure = basaltBasePressure - physics::Gravity * petrology::BasaltDensity * remBasaltM;
                 const double basaltTopM = std::max(0.0, column.basaltBaseM
@@ -197,7 +197,7 @@ void exchangeSphereCrust(planet::Planet& planet, double dtYears, core::Workers* 
                 } else if (residue > 0.0) {
                     botK = conductiveGeothermAt(basaltBotM, rigidDepth, felsicM0, surfaceK, lidBaseK, cellRadProd);
                 }
-                const double unstableRoot = residueVolume(residue + denseBasalt * area) / area;
+                const double unstableRoot = isostasy::residueVolume(residue + denseBasalt * area) / area;
                 double detached = 0.0;
                 if (unstableRoot > 0.0) {
                     // Local sub-Moho viscosity (Jull & Kelemen 2001 §3.3; Hirth & Kohlstedt 1996):
@@ -241,7 +241,7 @@ void exchangeSphereCrust(planet::Planet& planet, double dtYears, core::Workers* 
                     }
                     if (altered->buriedWater > 0.0 && rigidDepth > 0.0) {
                         const double spanK = std::max(1.0, lidBaseK - surfaceK);
-                        const double coverM = (planet.crust.felsic[idx] + sedimentVolume(planet, idx)) / area;
+                        const double coverM = (planet.crust.felsic[idx] + isostasy::sedimentVolume(planet, idx)) / area;
                         // Upper amphibolite stability reaches ~800 °C (1073.15 K; Rapp & Watson
                         // 1995; Palin et al. 2016) with unified HydratedBasaltWaterFraction (1.5 wt%).
                         const double amphDepth = rigidDepth * std::clamp((1073.15 - surfaceK) / spanK, 0.0, 1.0);
@@ -271,7 +271,7 @@ void exchangeSphereCrust(planet::Planet& planet, double dtYears, core::Workers* 
                             const double deepBasaltM = std::max(100.0, dewaterBasaltM - petrology::CrustHydrationDepthM);
                             const double donorDepthM = std::max({1000.0, amphDepth,
                                 coverM + petrology::CrustHydrationDepthM + 0.5 * deepBasaltM});
-                            const double surfPa = sphereSurfaceOverburden(planet, idx);
+                            const double surfPa = ocean::surfaceOverburden(planet, idx);
                             const double lithoPa = surfPa + physics::Gravity * (coverM * petrology::FelsicDensity
                                 + std::max(0.0, donorDepthM - coverM) * petrology::BasaltDensity);
                             const double hydroPa = surfPa + physics::Gravity * physics::LiquidEquivalentDensity * donorDepthM;
@@ -302,7 +302,7 @@ void exchangeSphereCrust(planet::Planet& planet, double dtYears, core::Workers* 
                     constexpr double CompactionDecayPerM = 0.51e-3; // Sclater & Christie (1980) Table 1a shale
                     constexpr double CompactionDepthM = 1.0 / CompactionDecayPerM;
                     constexpr double DiagenesisDepthM = 2.0 * CompactionDepthM;
-                    const double sedVol = sedimentVolume(planet, idx);
+                    const double sedVol = isostasy::sedimentVolume(planet, idx);
                     const double sedM = sedVol / area;
                     if (sedM > DiagenesisDepthM && sedVol > 0.0) {
                         const double excessM = sedM - DiagenesisDepthM;
@@ -380,7 +380,7 @@ void exchangeSphereCrust(planet::Planet& planet, double dtYears, core::Workers* 
                     const double compressedRemovedBasaltM = ((remelted + founderedBasalt)
                         * (petrology::BasaltDensity / column.basaltDensityKgM3)) / area;
                     const double crustM = std::max(0.0, column.crustM - compressedRemovedBasaltM
-                        - residueVolume(founderedResidue) / area);
+                        - isostasy::residueVolume(founderedResidue) / area);
                     // Depleted cratonic harzburgite spans the Jordan (1978) / Lee et al. (2011)
                     // 250 km tectosphere; deeper conductive cooling freezes fertile asthenosphere,
                     // diluting bulk root depletion geometrically by (CratonTectosphereDepthM - crustM) / rootM.
@@ -435,7 +435,7 @@ void exchangeSphereCrust(planet::Planet& planet, double dtYears, core::Workers* 
         returnedBasalt += res.returnedBasalt;
         lidVolume += res.lidVolume;
         surfaceArea += res.surfaceArea;
-        for (const auto& [cell, w] : res.surfaceWater) placeSphereSurfaceWater(planet, cell, w);
+        for (const auto& [cell, w] : res.surfaceWater) ocean::placeSurfaceWater(planet, cell, w);
     }
     if (hasLid) planet.state.lithosphereM = lidVolume / surfaceArea;
     planet.ledger.interiorBasalt += returnedBasalt;
@@ -488,7 +488,7 @@ void exchangeSphereCrust(planet::Planet& planet, double dtYears, core::Workers* 
                     }
                     const double lid = lithosphereDepthAt(planet, idx);
                     const double lavaM = hasMagma ? (planet.crust.magmaticCrust[idx].lava.volume / area) : 0.0;
-                    const double coverM = sedimentVolume(planet, idx) / area + lavaM;
+                    const double coverM = isostasy::sedimentVolume(planet, idx) / area + lavaM;
                     const double solidM = std::min(hf, std::max(0.0, lid - coverM));
                     if (!(solidM > 0.0)) {
                         ch.cells[idx] = {};

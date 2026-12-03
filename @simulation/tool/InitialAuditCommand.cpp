@@ -19,12 +19,14 @@
 #include "sphere/fn/SphereHeatPipes.hpp"
 #include "sphere/fn/SphereLid.hpp"
 #include "mantle/fn/Mantle.hpp"
-#include "sphere/fn/SphereMarine.hpp"
+#include "ocean/fn/Marine.hpp"
 #include "sphere/fn/SpherePlanet.hpp"
-#include "sphere/fn/SphereSurface.hpp"
 #include "sphere/fn/SphereTectonics.hpp"
 
 #include "ocean/constant/SeaLevel.hpp"
+#include "isostasy/fn/SurfaceElevation.hpp"
+#include "isostasy/fn/SurfaceCut.hpp"
+#include "ocean/fn/SeaLevel.hpp"
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -91,8 +93,8 @@ planet::Planet makeCustomStart(uint64_t seed, int level, double tpK, double wate
     initializePlanetHeat(p);
     mantle::refreshMantleStokesVelocity(p.mantle, p.state.mantlePotentialKelvin, p.climate.surfaceKelvin);
     stepSphereTectonics(p, 0.0, {}, workers);
-    updateSphereElevation(p, workers);
-    solveSphereSeaLevel(p, false);
+    isostasy::updateElevation(p, workers);
+    ocean::solveSeaLevel(p, false);
     return p;
 }
 
@@ -188,7 +190,7 @@ void runMeltFractionComparison(uint64_t seed, int level, core::Workers* workers)
                         p.state.lithosphereM / 1000.0, s.felKm, s.cntPct, s.lndPct, s.lndMax, s.ocnMed);
         }
         std::printf("  tSolid=%.1f kyr | tOcean=%.1f kyr | rockErr=%.2e waterErr=%.2e carbonErr=%.2e\n",
-                    tSolid / 1e3, tOcean / 1e3, budgetError(p), waterBudgetError(p), carbonBudgetError(p));
+                    tSolid / 1e3, tOcean / 1e3, isostasy::rockBudgetError(p), waterBudgetError(p), carbonBudgetError(p));
     }
 }
 

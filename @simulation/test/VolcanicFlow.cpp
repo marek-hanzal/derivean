@@ -4,11 +4,11 @@
 #include "petrology/fn/MeltHeat.hpp"
 #include "sphere/fn/SpherePlanet.hpp"
 #include "sphere/fn/SphereQuery.hpp"
-#include "sphere/fn/SphereSurface.hpp"
 #include "sphere/fn/VolcanicFlow.hpp"
 #include "sphere/fn/VolcanicFlowStep.hpp"
 #include "sphere/fn/VolcanicSource.hpp"
 #include "sphere/fn/VolcanicTerrain.hpp"
+#include "isostasy/fn/SurfaceCut.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -280,9 +280,9 @@ void checkFirstJump() {
     require(vent != vents.end() && std::abs(vent->site.ventElevationM + column.volcanicDeposit.lavaM +
            column.volcanicDeposit.pyroclastM - column.volcanicDeposit.iceMeltM - column.ground) < 1e-6,
            "geology refresh keeps the vent datum beneath live deposits without double counting them");
-    require(budgetError(world.planet) < 1e-12 && waterBudgetError(world.planet) < 1e-12,
+    require(isostasy::rockBudgetError(world.planet) < 1e-12 && waterBudgetError(world.planet) < 1e-12,
            "live volcanic flow emission strictly conserves planetary rock and water ledgers",
-           budgetError(world.planet));
+           isostasy::rockBudgetError(world.planet));
     const double debitedLive = world.planet.ledger.liveVolcanicFelsic + world.planet.ledger.liveVolcanicBasalt;
     const double emittedSurface = world.volcanicFlows.emittedM3[0] + world.volcanicFlows.emittedM3[1];
     require(debitedLive > emittedSurface && world.planet.crust.felsic == old.crust.felsic && world.planet.crust.basalt == old.crust.basalt,

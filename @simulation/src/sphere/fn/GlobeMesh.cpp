@@ -9,7 +9,7 @@
 #include "material/constant/Materials.hpp"
 #include "petrology/constant/Crust.hpp"
 #include "grid/fn/IcoGrid.hpp"
-#include "sphere/fn/SphereMarine.hpp"
+#include "ocean/fn/Marine.hpp"
 
 #include "ocean/constant/SeaLevel.hpp"
 #include <algorithm>
@@ -383,7 +383,7 @@ GlobeMeshData buildGlobeMesh(const planet::Planet& planet, core::Workers* worker
             mesh.waterLevel[i] = float(water);
             const double marineHead = sphereMarineSurface(col);
             auto marine = tri;
-            const bool marineSample = marineHead != ocean::DryWaterLevel && restrictMarineTriangle(planet, marineHead, marine);
+            const bool marineSample = marineHead != ocean::DryWaterLevel && ocean::restrictMarineTriangle(planet, marineHead, marine);
             const double hf = tri.w[0] * (planet.crust.felsic[size_t(tri.v[0])] / grid.area[size_t(tri.v[0])])
                             + tri.w[1] * (planet.crust.felsic[size_t(tri.v[1])] / grid.area[size_t(tri.v[1])])
                             + tri.w[2] * (planet.crust.felsic[size_t(tri.v[2])] / grid.area[size_t(tri.v[2])]);

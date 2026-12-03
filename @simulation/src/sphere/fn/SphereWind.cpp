@@ -15,8 +15,8 @@
 #include "sphere/fn/PlanetWater.hpp"
 #include "sphere/fn/PlanetHeat.hpp"
 #include "sphere/fn/SphereLid.hpp"
-#include "sphere/fn/SphereMarine.hpp"
-#include "sphere/fn/SphereOcean.hpp"
+#include "ocean/fn/Marine.hpp"
+#include "ocean/fn/Ocean.hpp"
 #include "sphere/fn/SphereSurface.hpp"
 
 #include <algorithm>
@@ -127,7 +127,7 @@ SphereWindStep transportSphereSand(planet::Planet& planet, double years, bool an
             const double totalSolid = felsicSed + basaltSed;
             if (!(totalSolid > 0.0) || lithosphereDepthAt(planet, idx) <= 0.0) continue;
             const double height = planet.topography.elevation[idx];
-            if (marineLevelAt(planet, idx) > height || (hasLakes && planet.hydrology.freshwaterLevel[idx] > height)) continue;
+            if (ocean::marineLevelAt(planet, idx) > height || (hasLakes && planet.hydrology.freshwaterLevel[idx] > height)) continue;
             const float magma = hasMagma ? planet.crust.magmaShare[idx] : 0.0f;
             if (magma >= 0.35f) continue;
             const double exposed = std::clamp(1.0 - double(magma), 0.0, 1.0);
@@ -139,7 +139,7 @@ SphereWindStep transportSphereSand(planet::Planet& planet, double years, bool an
             const double dry = kelvin <= 273.15 && rain > 0.0f ? 0.0 : double(hydrology::aridityOf(rain, float(kelvin - 273.15)));
             if (dry <= 0.0) continue;
 
-            const geometry::Vec3 wind = prevailingSphereWind(grid.centre[idx], planet.mantle.omega);
+            const geometry::Vec3 wind = ocean::prevailingWind(grid.centre[idx], planet.mantle.omega);
             const double speed = length(wind);
             if (speed <= 0.0) continue;
             const double groundPa = radiation::groundPressureFromDatum(

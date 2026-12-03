@@ -21,8 +21,8 @@
 #include "sphere/fn/SphereCrust.hpp"
 #include "sphere/fn/SphereHeatPipes.hpp"
 #include "sphere/fn/SpherePlanet.hpp"
-#include "sphere/fn/SphereMarine.hpp"
-#include "sphere/fn/SphereOcean.hpp"
+#include "ocean/fn/Marine.hpp"
+#include "ocean/fn/Ocean.hpp"
 #include "sphere/fn/SphereQuery.hpp"
 #include "petrology/fn/MagmaComposition.hpp"
 #include "petrology/fn/MeltHeat.hpp"
@@ -36,6 +36,9 @@
 #include "sphere/type/SphereRiverWater.hpp"
 
 #include "ocean/constant/SeaLevel.hpp"
+#include "isostasy/fn/ElasticThickness.hpp"
+#include "isostasy/fn/SurfaceCut.hpp"
+#include "ocean/fn/SeaLevel.hpp"
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -216,9 +219,9 @@ void checkSphereWorld() {
         const SphereTerrainColumn col = sampleSphereTerrain(yearZero, dir);
         maxZeroSlope = std::max(maxZeroSlope, col.slope);
     }
-    expect(maxZeroSlope < 0.02 && !yearZero.tectonics.nucleated && budgetError(yearZero) < 1e-12,
+    expect(maxZeroSlope < 0.02 && !yearZero.tectonics.nucleated && isostasy::rockBudgetError(yearZero) < 1e-12,
            "Year 0 liquid magma ocean is a smooth equipotential sphere without rigid mountains or canyons",
-           maxZeroSlope, budgetError(yearZero));
+           maxZeroSlope, isostasy::rockBudgetError(yearZero));
 
     // The early planet has a solid lid and a settled ocean. Its climate can
     // vary with gas transfer, ocean basins and the radiative energy balance.
@@ -234,7 +237,7 @@ void checkSphereWorld() {
     }
     expect(earlyOcean.tectonics.nucleated && earlyOcean.ocean.surfaceWater > 0.0 && wetEarly
                && earlyOcean.state.landFlora == 0.0 && earlyOcean.state.oxygenBar < 0.01
-               && budgetError(earlyOcean) < 1e-12,
+               && isostasy::rockBudgetError(earlyOcean) < 1e-12,
            "100 Myr Hadean world has a solid lid, connected liquid ocean and abiotic atmosphere",
            earlyOcean.ocean.surfaceWater, earlyOcean.state.lithosphereM);
 
@@ -257,7 +260,7 @@ void checkSphereWorld() {
     // Verify 1.5 Gyr Proterozoic world: thick lithosphere ignited tectonics, still anoxic & barren of land plants!
     const planet::Planet protero = evolveSpherePlanet(42, 1.5e9, 4);
     expect(protero.tectonics.nucleated && protero.ledger.differentiated > 0.0
-               && protero.state.landFlora < 0.05 && budgetError(protero) < 1e-12,
+               && protero.state.landFlora < 0.05 && isostasy::rockBudgetError(protero) < 1e-12,
            "1.5 Gyr world has active plate tectonics and continents while remaining barren of terrestrial flora",
            protero.state.oxygenBar, protero.state.landFlora);
 
@@ -286,14 +289,14 @@ void checkSphereWorld() {
     expect(petrology::volcanicRock(petrology::chamberMeltSilica(0.45, 10'000.0, 0.0, 0.0, true)) == material::Material::Basalt &&
            petrology::volcanicRock(petrology::chamberMeltSilica(0.45, 10'000.0, 24'000.0, 0.0, true)) == material::Material::Andesite,
            "crustal melt mixed into mafic recharge shifts the extrusive product to andesite");
-    expect(budgetError(hadean) < 1e-12, "Hadean mass budget closed", budgetError(hadean));
+    expect(isostasy::rockBudgetError(hadean) < 1e-12, "Hadean mass budget closed", isostasy::rockBudgetError(hadean));
 
     // 2. Evolve continuously from molten Hadean (0 Ga) to present Earth (4.6 Ga) with ZERO Voronoi!
     const auto t0 = std::chrono::steady_clock::now();
     SphereWorld world = makeSphereWorld(42, 4.6e9, 5, 42);
     const double buildMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
 
-    const double err = budgetError(world.planet);
+    const double err = isostasy::rockBudgetError(world.planet);
     expect(err < 1e-12, "closed felsic/basalt/sediment finite mass budget holds", err);
     expect(world.planet.ledger.differentiated > 0.0, "continents emerged via hydrated subduction from 0 initial felsic", world.planet.ledger.differentiated);
     expect(world.planet.state.oxygenBar == 0.0 && world.planet.state.landFlora == 0.0
@@ -317,10 +320,10 @@ void checkSphereWorld() {
         if (double(liveCopy.topography.elevation[size_t(c)]) >= liveCopy.ocean.seaLevel) liveLandArea += liveCopy.grid->area[size_t(c)];
     }
     const double liveLandShare = liveLandArea / (4.0 * std::numbers::pi * geometry::PlanetRadius * geometry::PlanetRadius);
-    expect(allStepped && liveCopy.time > world.planet.time + 150.0e6 && budgetError(liveCopy) < 1e-12
+    expect(allStepped && liveCopy.time > world.planet.time + 150.0e6 && isostasy::rockBudgetError(liveCopy) < 1e-12
                && world.planet.crust.felsic == originalCrust && liveCopy.crust.felsic != originalCrust,
            "multi-step stepSpherePlanet preserves immutable copy isolation, closed budget and stable land share",
-           liveLandShare, budgetError(liveCopy));
+           liveLandShare, isostasy::rockBudgetError(liveCopy));
 
     // Check ocean volume closure.
     const grid::IcoGrid& grid = *world.planet.grid;
@@ -328,7 +331,7 @@ void checkSphereWorld() {
     for (size_t c = 0; c < size_t(grid.cells); ++c) {
         const double bed = world.planet.topography.elevation[c];
         const double fresh = world.planet.hydrology.freshwaterLevel[c];
-        const double sea = marineLevelAt(world.planet, c);
+        const double sea = ocean::marineLevelAt(world.planet, c);
         oceanVol += std::max(0.0, sea - std::max(bed, fresh)) * grid.area[c];
         if (std::max(sea, fresh) <= bed) landArea += grid.area[c];
     }
@@ -441,7 +444,7 @@ void checkSphereWorld() {
         p.topography.elevation[size_t(saddle)] = 0.0f;
         p.topography.elevation[size_t(trapped)] = -5.0f;
         p.ocean.surfaceWater = 11.0 * g.area[size_t(ocean)];
-        solveSphereSeaLevel(p);
+        ocean::solveSeaLevel(p);
         double wetVol = 0.0;
         for (int i = 0; i < g.cells; ++i) {
             if (p.ocean.oceanWet[size_t(i)]) wetVol += (p.ocean.seaLevel - double(p.topography.elevation[size_t(i)])) * g.area[size_t(i)];
@@ -533,7 +536,7 @@ void checkSphereWorld() {
         sillPlanet.topography.elevation[size_t(isolated)] = -5.0f;
         // Water falls strictly inside the [10a, 15a] sill-jump interval: must conserve volume to 1e-12 & keep isolated dry!
         sillPlanet.ocean.surfaceWater = 11.0 * g1.area[size_t(ocean)];
-        solveSphereSeaLevel(sillPlanet);
+        ocean::solveSeaLevel(sillPlanet);
         double wetVol = 0.0;
         for (int32_t c = 0; c < g1.cells; ++c) {
             if (sillPlanet.ocean.oceanWet[size_t(c)]) {
@@ -550,7 +553,7 @@ void checkSphereWorld() {
                "partial overflow conserves volume while the dry saddle excludes the pool from tides", jumpErr, sillPlanet.ocean.seaLevel, pool);
         const double crestVolume = 10.0 * g1.area[size_t(ocean)] + 5.0 * g1.area[size_t(subBasin)];
         sillPlanet.ocean.surfaceWater = crestVolume + g1.area[size_t(ocean)];
-        solveSphereSeaLevel(sillPlanet);
+        ocean::solveSeaLevel(sillPlanet);
         expect(sillPlanet.ocean.seaLevel > 0 && sillPlanet.ocean.oceanWet[size_t(saddle)] && sillPlanet.ocean.oceanWet[size_t(subBasin)]
                    && sillPlanet.ocean.marinePoolLevel[size_t(subBasin)] == ocean::DryWaterLevel,
                "marine pool joins the ocean after the sill becomes submerged", sillPlanet.ocean.seaLevel);
@@ -582,13 +585,13 @@ void checkSphereWorld() {
         sillPlanet.hydrology.freshwaterLevel[size_t(subBasin)] = -4.5f;
         const double retainedLakeVol = 0.5 * g1.area[size_t(subBasin)];
         sillPlanet.ocean.surfaceWater = 11.0 * g1.area[size_t(ocean)] + retainedLakeVol;
-        solveSphereSeaLevel(sillPlanet);
+        ocean::solveSeaLevel(sillPlanet);
         const double expectedRise45 = -4.5 + g1.area[size_t(ocean)] / g1.area[size_t(subBasin)];
         expect(std::abs(sillPlanet.ocean.marinePoolLevel[size_t(subBasin)] - expectedRise45) < 1e-3,
                "overflow adds full +1a volume on top of preexisting -4.5 m lake",
                sillPlanet.ocean.marinePoolLevel[size_t(subBasin)], expectedRise45);
         sillPlanet.ocean.surfaceWater = 8.0 * g1.area[size_t(ocean)] + retainedLakeVol;
-        solveSphereSeaLevel(sillPlanet);
+        ocean::solveSeaLevel(sillPlanet);
         expect(sillPlanet.ocean.marinePoolLevel[size_t(subBasin)] == ocean::DryWaterLevel
                    && std::abs(sillPlanet.hydrology.freshwaterLevel[size_t(subBasin)] - (-4.5f)) < 1e-4f,
                "re-solve restores preexisting lower fluvial lake (-4.5 m)",
@@ -602,7 +605,7 @@ void checkSphereWorld() {
         sillPlanet.hydrology.freshwaterLevel[size_t(subBasin)] = 1.0f;
         const double preRainVol = 6.0 * g1.area[size_t(subBasin)];
         sillPlanet.ocean.surfaceWater = 11.0 * g1.area[size_t(ocean)] + preRainVol;
-        solveSphereSeaLevel(sillPlanet);
+        ocean::solveSeaLevel(sillPlanet);
         const double commonTotal = sumModeled(sillPlanet);
         const double commonLevel = sillPlanet.ocean.seaLevel;
         expect(sillPlanet.ocean.oceanWet[size_t(saddle)] == 1 && sillPlanet.ocean.oceanWet[size_t(subBasin)] == 1
@@ -611,14 +614,14 @@ void checkSphereWorld() {
                    && std::abs(commonTotal - sillPlanet.ocean.surfaceWater) / commonTotal < 1e-12,
                "lowered sill below +1.0 m rain lake merges basin with ocean at exact conserved common stage",
                commonLevel, commonTotal / sillPlanet.ocean.surfaceWater);
-        solveSphereSeaLevel(sillPlanet);
+        ocean::solveSeaLevel(sillPlanet);
         expect(std::abs(sillPlanet.ocean.seaLevel - commonLevel) < 1e-12
                    && std::abs(sumModeled(sillPlanet) - commonTotal) / commonTotal < 1e-12,
                "re-solving the merged lake preserves the total volume and common stage");
 
         sillPlanet.hydrology.freshwaterLevel[size_t(subBasin)] = 1.0f;
         sillPlanet.ocean.surfaceWater = 8.0 * g1.area[size_t(ocean)] + preRainVol;
-        solveSphereSeaLevel(sillPlanet);
+        ocean::solveSeaLevel(sillPlanet);
         const double expectedBelowSill = -2.0 + g1.area[size_t(subBasin)] / g1.area[size_t(ocean)];
         expect(std::abs(sillPlanet.ocean.seaLevel - expectedBelowSill) < 1e-12
                    && !sillPlanet.ocean.oceanWet[size_t(saddle)] && sillPlanet.hydrology.freshwaterLevel[size_t(subBasin)] == 0.0f
@@ -666,7 +669,7 @@ void checkSphereWorld() {
             l2.topography.elevation[size_t(S2b)] = -1.0f;
             l2.topography.elevation[size_t(D)] = -4.0f;
             l2.ocean.surfaceWater = 10.0 * g2.area[size_t(O)] + 2.0 * g2.area[size_t(A)] + 1.0 * g2.area[size_t(B)];
-            solveSphereSeaLevel(l2);
+            ocean::solveSeaLevel(l2);
             const double levelB = l2.ocean.marinePoolLevel[size_t(B)];
             const double levelD = l2.ocean.marinePoolLevel[size_t(D)];
             expect(std::abs(levelB - levelD) < 1e-3 && levelB > -3.8
@@ -679,7 +682,7 @@ void checkSphereWorld() {
                         rotatedGrid.neighbors[size_t(A)].begin() + degA);
             planet::Planet l2Rot = l2;
             l2Rot.grid = std::make_shared<const grid::IcoGrid>(std::move(rotatedGrid));
-            solveSphereSeaLevel(l2Rot);
+            ocean::solveSeaLevel(l2Rot);
             expect(std::abs(l2Rot.ocean.marinePoolLevel[size_t(B)] - levelB) < 1e-5
                        && std::abs(l2Rot.ocean.marinePoolLevel[size_t(D)] - levelD) < 1e-5,
                    "symmetric Y-fork is invariant to cyclic permutation of neighbor order",
@@ -696,7 +699,7 @@ void checkSphereWorld() {
             l2.hydrology.freshwaterLevel[size_t(A)] = 1.0f;
             const double preLakeA = 6.0 * g2.area[size_t(A)];
             l2.ocean.surfaceWater = 10.5 * g2.area[size_t(O)] + preLakeA;
-            solveSphereSeaLevel(l2);
+            ocean::solveSeaLevel(l2);
             const double drainTotal = sumModeled(l2);
             const double expectedB = -10.0 + (0.5 * g2.area[size_t(O)] + 1.0 * g2.area[size_t(A)]) / g2.area[size_t(B)];
             expect(l2.ocean.marinePoolLevel[size_t(A)] == ocean::DryWaterLevel && l2.hydrology.freshwaterLevel[size_t(A)] == 0.0f
@@ -705,7 +708,7 @@ void checkSphereWorld() {
                        && std::abs(drainTotal - l2.ocean.surfaceWater) / l2.ocean.surfaceWater < 1e-12,
                    "drained preexisting lake above breached sill keeps only the freshwater below it",
                    drainTotal / l2.ocean.surfaceWater, l2.ocean.marinePoolLevel[size_t(B)]);
-            solveSphereSeaLevel(l2);
+            ocean::solveSeaLevel(l2);
             expect(std::abs(l2.ocean.marinePoolLevel[size_t(B)] - expectedB) < 1e-12
                        && std::abs(sumModeled(l2) - drainTotal) / drainTotal < 1e-12,
                    "partial overflow retains its reservoirs on a second solve");
@@ -778,7 +781,7 @@ void checkSphereWorld() {
         for (int32_t c = 0; c < grid.cells; ++c) {
             const size_t i = size_t(c);
             const double spd = length(world.planet.ocean.oceanCurrent[i]);
-            if (!marineWetAt(world.planet, i)) {
+            if (!ocean::marineWetAt(world.planet, i)) {
                 expect(spd == 0.0 && world.planet.ocean.oceanUpwelling[i] == 0.0f && world.planet.ocean.seaIce[i] == 0.0f,
                        "mature planet dry land has zero ocean current, upwelling, and sea ice");
                 continue;
@@ -914,7 +917,7 @@ void checkOceanGyresAndUpwelling() {
         }
     }
 
-    solveSphereOcean(basin, nullptr);
+    ocean::solveOcean(basin);
 
     double westVNorth = 0.0, eastVNorth = 0.0;
     double westSst = 0.0, eastSst = 0.0;
@@ -994,7 +997,7 @@ void checkOceanGyresAndUpwelling() {
     young.ledger.waterInventory = basin.ocean.surfaceWater * 1.01;
     updateSurfaceBoilingPoint(young);
     young.ocean.salinity = 1.5;
-    solveSphereOcean(young, nullptr);
+    ocean::solveOcean(young);
     double youngMeanSst = 0.0, youngMaxSal = 0.0, youngMaxIce = 0.0;
     int youngWetN = 0;
     for (size_t i = 0; i < n; ++i) {
@@ -1277,7 +1280,7 @@ void checkMagmaDrainageFlexureAndShelves() {
                    p.ledger.interiorBasalt > interiorBasaltBefore + 15'000.0 * area0 &&
                    p.crust.felsic[0] > fel0 + 1'000.0 * area0 && p.ledger.interiorFelsic == 0.0 &&
                    std::abs(heatBudget - storedBefore) <= 1.0e-12 * storedBefore &&
-                   budgetError(p) < 1.0e-13 && waterBudgetError(p) < 1.0e-13,
+                   isostasy::rockBudgetError(p) < 1.0e-13 && waterBudgetError(p) < 1.0e-13,
                "excess sub-lid mafic magma drains conservatively while buoyant felsic melt crystallizes in crust",
                magmaM, std::abs(heatBudget - storedBefore) / storedBefore);
     }
@@ -1297,8 +1300,8 @@ void checkMagmaDrainageFlexureAndShelves() {
         flex.crust.cratonKeel.assign(n, 0.0f);
         flex.crust.felsic.assign(n, 45'000.0 * flex.grid->area[0]);
         flex.tectonics.damage.assign(n, 1.0f);
-        const double intactTe = effectiveElasticThicknessM(flex, 0, false);
-        const double damagedTe = effectiveElasticThicknessM(flex, 0, true);
+        const double intactTe = isostasy::effectiveElasticThicknessM(flex, 0, false);
+        const double damagedTe = isostasy::effectiveElasticThicknessM(flex, 0, true);
         const double intactMu = petrology::ByerleeHighFriction * (1.0 - physics::LiquidEquivalentDensity / petrology::FelsicDensity);
         const double expectedDamagedRatio = std::cbrt(petrology::MinFaultFriction / intactMu);
         expect(intactTe > 10'000.0 && std::abs(damagedTe / intactTe - expectedDamagedRatio) < 1.0e-5,
@@ -1338,7 +1341,7 @@ void checkMagmaDrainageFlexureAndShelves() {
         const double marginBefore = shelf.crust.felsic[margin];
         exchangeSphereCrust(shelf, 5.0e6);
         expect(shelf.crust.felsic[margin] > marginBefore + 1.0 && shelf.crust.felsic[abyss] == 0.0 &&
-                   budgetError(shelf) < 1.0e-13,
+                   isostasy::rockBudgetError(shelf) < 1.0e-13,
                "passive-margin shelf taper spreads into thin warm shelf crust without smearing into abyssal ocean",
                shelf.crust.felsic[margin] / g.area[margin], shelf.crust.felsic[abyss]);
 
@@ -1382,7 +1385,7 @@ void checkMagmaDrainageFlexureAndShelves() {
         }
         expect(shelfCells >= 20 && cleanAbyssCells >= int(na / 2) &&
                    std::abs(totalFelsicAfter - totalFelsicBefore) <= 1.0e-13 * totalFelsicBefore &&
-                   budgetError(adv) < 1.0e-13,
+                   isostasy::rockBudgetError(adv) < 1.0e-13,
                "continental shelf advection preserves graded shelf cells and clean zero-felsic abyssal plains",
                double(shelfCells), double(cleanAbyssCells));
     }

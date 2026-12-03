@@ -23,12 +23,12 @@
 #include "radiation/fn/PlanetClouds.hpp"
 #include "sphere/fn/PlanetEvolution.hpp"
 #include "sphere/fn/PlanetHeat.hpp"
-#include "sphere/fn/SphereCoast.hpp"
+#include "ocean/fn/CoastErosion.hpp"
 #include "sphere/fn/SphereCrust.hpp"
 #include "sphere/fn/SphereCrustWater.hpp"
 #include "sphere/fn/SphereLandform.hpp"
 #include "mantle/fn/Mantle.hpp"
-#include "sphere/fn/SphereMarine.hpp"
+#include "ocean/fn/Marine.hpp"
 #include "sphere/fn/SphereHeatPipes.hpp"
 #include "profile/fn/StepProfile.hpp"
 #include "sphere/fn/SphereRiverWater.hpp"
@@ -38,6 +38,8 @@
 #include "sphere/fn/SphereWind.hpp"
 
 #include "ocean/constant/SeaLevel.hpp"
+#include "isostasy/fn/SurfaceElevation.hpp"
+#include "ocean/fn/SeaLevel.hpp"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -61,8 +63,8 @@ constexpr double TotalBasaltInventory = 4.5e19;      // m³ finite mafic crust +
 
 void publishSurface(planet::Planet& planet, core::Workers* workers) {
     drainSphereRivers(planet);
-    if (planet.ocean.marineCellM3.empty()) solveSphereSeaLevel(planet);
-    else publishSphereMarineGeometry(planet);
+    if (planet.ocean.marineCellM3.empty()) ocean::solveSeaLevel(planet);
+    else ocean::publishMarineGeometry(planet);
     updateMeanSphereRain(planet, workers);
     erodeSphereSurface(planet, 0.0);
     // Circulation and mapped climate use the same heads that the player reads.
@@ -74,7 +76,7 @@ void publishSurface(planet::Planet& planet, core::Workers* workers) {
         SphereRiverFunding riverFunding;
         erodeSphereSurface(planet, 0.0, {}, &riverFunding);
         fillSphereRivers(planet, riverFunding, 1.0, workers);
-        if (planet.riverWater) publishSphereMarineGeometry(planet, true);
+        if (planet.riverWater) ocean::publishMarineGeometry(planet, true);
     }
 }
 
@@ -90,7 +92,7 @@ void equilibrateElevationAndWater(planet::Planet& planet, profile::StepProfile* 
                                   const SettleFn& settleWater, bool skipFirstElevation = false) {
     const auto runElevation = [&] {
         profile::ScopedTimer timer(prof ? &prof->elevationUs : nullptr);
-        updateSphereElevation(planet, workers);
+        isostasy::updateElevation(planet, workers);
     };
     if (!settleNeeded || planet.ocean.surfaceWater <= 0.0) {
         if (!skipFirstElevation) runElevation();
@@ -191,10 +193,10 @@ void runGeologicalStep(planet::Planet& planet, double dtYears, core::Workers* wo
         profile::ScopedTimer timer(prof ? &prof->seaLevelUs : nullptr);
         if (prof) prof->seaLevelCalls.fetch_add(1, std::memory_order_relaxed);
         if (!planet.ocean.marineCellM3.empty()) {
-            if (fastDrawdown && settleMarineDrawdownFast(planet, false)) return;
-            settleSphereStandingWater(planet, false, false, workers);
+            if (fastDrawdown && ocean::settleMarineDrawdownFast(planet, false)) return;
+            ocean::settleStandingWater(planet, false, false, workers);
         } else {
-            solveSphereSeaLevel(planet, false);
+            ocean::solveSeaLevel(planet, false);
         }
     };
     equilibrateElevationAndWater(planet, prof, workers, planet.ocean.surfaceWater > 0.0 || wasWet, false, settleWater);
@@ -215,7 +217,7 @@ void runGeologicalStep(planet::Planet& planet, double dtYears, core::Workers* wo
         bool hasDryOrFresh = planet.hydrology.freshwaterVolume > 0.0;
         if (!hasDryOrFresh) {
             for (size_t i = 0; i < planet.topography.elevation.size(); ++i) {
-                const double head = marineLevelAt(planet, i);
+                const double head = ocean::marineLevelAt(planet, i);
                 if (head == ocean::DryWaterLevel || planet.topography.elevation[i] >= head) {
                     hasDryOrFresh = true;
                     break;
@@ -242,7 +244,7 @@ void runGeologicalStep(planet::Planet& planet, double dtYears, core::Workers* wo
             hasStepRiverExchange = true;
             {
                 profile::ScopedTimer timer(prof ? &prof->coastsUs : nullptr);
-                erodeSphereCoasts(planet, dtYears, workers, planet.hydrology.landformExchange);
+                ocean::erodeCoasts(planet, dtYears, workers, planet.hydrology.landformExchange);
             }
             SphereWindStep wind{};
             {
@@ -252,7 +254,7 @@ void runGeologicalStep(planet::Planet& planet, double dtYears, core::Workers* wo
             const bool eroded = (planet.ledger.eroded != priorEroded) || wind.moved;
             if (eroded) {
                 profile::ScopedTimer timer(prof ? &prof->elevationUs : nullptr);
-                updateSphereElevation(planet, workers);
+                isostasy::updateElevation(planet, workers);
                 postGeomChanged = true;
             }
             // Run seafloor hydrothermal hydration before the post-erosion hydro-isostatic
@@ -320,7 +322,7 @@ void runGeologicalStep(planet::Planet& planet, double dtYears, core::Workers* wo
     if (postGeomChanged) updateSphereCrustGeotherm(planet, workers);
     if (!planet.ocean.marineCellM3.empty() && (planet.ocean.surfaceWater > 0.0 || wasWet)) {
         profile::ScopedTimer timer(prof ? &prof->publishMarineUs : nullptr);
-        publishSphereMarineGeometry(planet, false);
+        ocean::publishMarineGeometry(planet, false);
     }
     {
         profile::ScopedTimer timer(prof ? &prof->landformUs : nullptr);
@@ -557,8 +559,8 @@ planet::Planet evolveSpherePlanet(uint64_t seed, double time, int icoLevel, core
     seedInitialPlanetaryState(planet);
     mantle::refreshMantleStokesVelocity(planet.mantle, planet.state.mantlePotentialKelvin, planet.climate.surfaceKelvin);
     stepSphereTectonics(planet, 0.0, {}, workers);
-    updateSphereElevation(planet, workers);
-    solveSphereSeaLevel(planet, false);
+    isostasy::updateElevation(planet, workers);
+    ocean::solveSeaLevel(planet, false);
     updateMeanSphereRain(planet, workers);
     updateSphereCrustGeotherm(planet, workers);
     advanceGeology(planet, std::isfinite(time) ? std::max(0.0, time) : 0.0, workers, onProgress, cancel);

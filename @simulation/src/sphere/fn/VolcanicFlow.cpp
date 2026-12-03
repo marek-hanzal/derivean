@@ -3,7 +3,7 @@
 #include "sphere/fn/VolcanicFlow.hpp"
 
 #include "sphere/fn/SphereQuery.hpp"
-#include "sphere/fn/SphereMarine.hpp"
+#include "ocean/fn/Marine.hpp"
 #include "sphere/fn/SpectralAir.hpp"
 #include "sphere/constant/Weather.hpp"
 #include "sphere/fn/VolcanicFlowStep.hpp"

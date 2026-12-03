@@ -4,10 +4,10 @@
 #include "grid/fn/IcoGrid.hpp"
 #include "sphere/fn/SphereColumnLoad.hpp"
 #include "sphere/fn/SphereLid.hpp"
-#include "sphere/fn/SphereSurface.hpp"
 #include "planet/type/Planet.hpp"
 
 #include "ocean/constant/SeaLevel.hpp"
+#include "isostasy/fn/SurfaceCut.hpp"
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -103,7 +103,7 @@ SphereHypsometry measureSphereHypsometry(const planet::Planet& planet) {
         const double rel = h.hasOcean ? double(planet.topography.elevation[idx]) - planet.ocean.seaLevel : double(planet.topography.elevation[idx]);
         const double fKm = (!planet.crust.felsic.empty() ? planet.crust.felsic[idx] / a : 0.0) / 1000.0;
         const double bKm = (!planet.crust.basalt.empty() ? planet.crust.basalt[idx] / a : 0.0) / 1000.0;
-        const double sKm = (!planet.crust.sediment.empty() ? sedimentVolume(planet, idx) / a : 0.0) / 1000.0;
+        const double sKm = (!planet.crust.sediment.empty() ? isostasy::sedimentVolume(planet, idx) / a : 0.0) / 1000.0;
         const double lidKm = lithosphereDepthAt(planet, idx) / 1000.0;
         const double keel = cratonShareAt(planet, idx);
 
@@ -187,7 +187,7 @@ SphereHypsometry measureSphereHypsometry(const planet::Planet& planet) {
             const double ma = grid.area[mi];
             h.maxCellFelKm = (!planet.crust.felsic.empty() ? planet.crust.felsic[mi] / ma : 0.0) / 1000.0;
             h.maxCellBasKm = (!planet.crust.basalt.empty() ? planet.crust.basalt[mi] / ma : 0.0) / 1000.0;
-            h.maxCellSedKm = (!planet.crust.sediment.empty() ? sedimentVolume(planet, mi) / ma : 0.0) / 1000.0;
+            h.maxCellSedKm = (!planet.crust.sediment.empty() ? isostasy::sedimentVolume(planet, mi) / ma : 0.0) / 1000.0;
             h.maxCellMagmaKm = (!planet.crust.magmaticCrust.empty()
                 ? (planet.crust.magmaticCrust[mi].lava.volume + planet.crust.magmaticCrust[mi].intrusion.volume
                    + planet.crust.magmaticCrust[mi].felsic.volume) / ma

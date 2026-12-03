@@ -11,13 +11,13 @@
 #include "petrology/constant/Crust.hpp"
 #include "petrology/fn/CrustHydration.hpp"
 #include "sphere/fn/SphereLid.hpp"
-#include "sphere/fn/SphereMarine.hpp"
-#include "sphere/fn/SphereSurface.hpp"
+#include "ocean/fn/Marine.hpp"
 #include "radiation/fn/WaterPhase.hpp"
 #include "planet/type/Planet.hpp"
 #include "sphere/fn/SphereSlabPath.hpp"
 
 #include "ocean/constant/SeaLevel.hpp"
+#include "isostasy/fn/SurfaceCut.hpp"
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -66,7 +66,7 @@ void stepSphereCrustWater(planet::Planet& planet, double dtYears, core::Workers*
     buriedDemands.assign(size_t(grid.cells), 0.0);
     const auto request = [&](int begin, int end) {
         for (int i = begin; i < end; ++i) {
-            const double level = marineLevelAt(planet, size_t(i));
+            const double level = ocean::marineLevelAt(planet, size_t(i));
             const double waterDepth = level - planet.topography.elevation[i];
             if (level == ocean::DryWaterLevel || waterDepth <= 0.0 || planet.crust.basalt[i] <= 0.0) continue;
 
@@ -81,7 +81,7 @@ void stepSphereCrustWater(planet::Planet& planet, double dtYears, core::Workers*
             if (exposedArea <= 0.0) continue;
             const double felsicM = planet.crust.felsic[i] / area;
             const double basaltM = planet.crust.basalt[i] / area;
-            const double cover = (planet.crust.felsic[i] + sedimentVolume(planet, i)) / area;
+            const double cover = (planet.crust.felsic[i] + isostasy::sedimentVolume(planet, i)) / area;
             const double lid = lithosphereDepthAt(planet, size_t(i));
             // Smooth Ingebritsen & Manning (1999) permeability attenuation through overlying cover.
             const double coverSeal = petrology::hydrothermalCoverAttenuation(cover);
@@ -98,8 +98,8 @@ void stepSphereCrustWater(planet::Planet& planet, double dtYears, core::Workers*
             const double top = surface + gradient * cover;
             const double base = top + gradient * basaltDepth;
             const double coverMass = (planet.crust.felsic[i] * petrology::FelsicDensity
-                                    + sedimentVolume(planet, i) * petrology::SedimentDensity) / area;
-            const double pressure = sphereSurfaceOverburden(planet, size_t(i)) + physics::Gravity * coverMass;
+                                    + isostasy::sedimentVolume(planet, i) * petrology::SedimentDensity) / area;
+            const double pressure = ocean::surfaceOverburden(planet, size_t(i)) + physics::Gravity * coverMass;
             const auto hydration = petrology::crustHydration(pressure, top, base, basaltDepth, dtYears, exposedArea);
             const double capacity = hydration.capacityKg / physics::LiquidEquivalentDensity;
             const double existing = hasAlteredCrust ? planet.crust.alteredCrust[i].shallowWater : 0.0;

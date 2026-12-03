@@ -6,7 +6,7 @@
 #include <cstdint>
 #include <vector>
 
-namespace derivean::sim {
+namespace derivean::ocean {
 
 struct TsunamiArrival {
     double seconds{};
@@ -35,16 +35,16 @@ struct TsunamiState {
 };
 
 struct TsunamiSignal {
-    double age{};          // s after first arrival at this reference point
-    double period{};       // s, duration of the single signed pulse
-    double amplitude{};    // m, attenuation applied at reference depth
-    double depth{};        // m, depth at which amplitude is defined
-    geometry::Vec3 slowness;         // ECEF tangent vector (s/m), points in travel direction
+    double age{};            // s after first arrival at this reference point
+    double period{};         // s, duration of the single signed pulse
+    double amplitude{};      // m, attenuation applied at reference depth
+    double depth{};          // m, depth at which amplitude is defined
+    geometry::Vec3 slowness; // ECEF tangent vector (s/m), points in travel direction
 };
 
 struct TsunamiSample {
-    double height{};       // m above still water, signed
-    geometry::Vec3 velocity;         // m/s, depth-averaged horizontal velocity on the sphere
+    double height{};         // m above still water, signed
+    geometry::Vec3 velocity; // m/s, depth-averaged horizontal velocity on the sphere
 };
 
-} // namespace derivean::sim
+} // namespace derivean::ocean

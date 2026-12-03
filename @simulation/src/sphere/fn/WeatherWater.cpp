@@ -6,7 +6,7 @@
 #include "sphere/constant/Weather.hpp"
 #include "radiation/fn/AirThermodynamics.hpp"
 #include "grid/fn/IcoGrid.hpp"
-#include "sphere/fn/SphereMarine.hpp"
+#include "ocean/fn/Marine.hpp"
 #include "sphere/fn/WeatherGrid.hpp"
 
 #include "ocean/constant/SeaLevel.hpp"
@@ -79,7 +79,7 @@ void projectWeatherSurface(SpectralAir& air, const planet::Planet& planet) {
                 const size_t cell = size_t(tri.v[k]);
                 double height = planet.topography.elevation[cell];
                 if (hasWater) {
-                    const double head = marineLevelAt(planet, cell);
+                    const double head = ocean::marineLevelAt(planet, cell);
                     const double freshwater = hasFreshwater ? double(planet.hydrology.freshwaterLevel[cell]) : ocean::DryWaterLevel;
                     if (head != ocean::DryWaterLevel && head > freshwater) {
                         marineShare += tri.w[k];
@@ -141,7 +141,7 @@ WeatherLakes projectWeatherLakes(const SpectralAir& air, const planet::Planet& p
         const size_t col = columns.eastWeight < 0.5 ? columns.west : columns.east;
         const size_t idx = row * nLon + col;
         // A salt pool can cover a reserved freshwater layer in this cell.
-        if (depth > 0.0 && head >= marineLevelAt(planet, cell)) out.cover[idx] += grid.area[cell] / (b.weight[row] * stripArea);
+        if (depth > 0.0 && head >= ocean::marineLevelAt(planet, cell)) out.cover[idx] += grid.area[cell] / (b.weight[row] * stripArea);
         out.targetMassKg[idx] += volume * physics::LiquidEquivalentDensity;
     }
     for (double& cover : out.cover) cover = std::min(1.0, cover);

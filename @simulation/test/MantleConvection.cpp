@@ -22,10 +22,11 @@
 #include "sphere/fn/SphereHeatPipes.hpp"
 #include "sphere/fn/SphereMeltSupply.hpp"
 #include "sphere/fn/SpherePlanet.hpp"
-#include "sphere/fn/SphereSurface.hpp"
 #include "sphere/fn/SphereTectonics.hpp"
 
 #include "ocean/constant/SeaLevel.hpp"
+#include "isostasy/fn/SurfaceElevation.hpp"
+#include "isostasy/fn/SurfaceCut.hpp"
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
@@ -632,11 +633,11 @@ void checkStokesDynamicTopographyKernel() {
     dry.mantle = m;
     for (size_t i = 0; i < n; ++i)
         dry.mantleTemp[i] = float(mantle::sampleMantleAt(dry.mantle, g.centre[i], (*dry.mantleCellSamples)[i]).temp);
-    updateSphereElevation(dry);
+    isostasy::updateElevation(dry);
 
     planet::Planet flat = dry;
     std::fill(flat.mantleTemp.begin(), flat.mantleTemp.end(), 0.0f);
-    updateSphereElevation(flat);
+    isostasy::updateElevation(flat);
 
     int poleCell = 0, eqCell = 0;
     for (int i = 1; i < g.cells; ++i) {
@@ -653,12 +654,12 @@ void checkStokesDynamicTopographyKernel() {
     wet.ocean.surfaceWater = 1.0e18;
     wet.ocean.seaLevel = 0.0;
     wet.ocean.oceanWet.assign(n, 1);
-    updateSphereElevation(wet);
+    isostasy::updateElevation(wet);
     planet::Planet wetFlat = flat;
     wetFlat.ocean.surfaceWater = 1.0e18;
     wetFlat.ocean.seaLevel = 0.0;
     wetFlat.ocean.oceanWet.assign(n, 1);
-    updateSphereElevation(wetFlat);
+    isostasy::updateElevation(wetFlat);
     const double wetPoleDelta = double(wet.topography.elevation[size_t(poleCell)]) - double(wetFlat.topography.elevation[size_t(poleCell)]);
     const double expectedSubRatio = petrology::AsthenosphereDensity / (petrology::AsthenosphereDensity - physics::SeawaterDensity);
     require(wetPoleDelta > 1.30 * dryPoleDelta && std::abs(wetPoleDelta / dryPoleDelta - expectedSubRatio) < 0.12,
@@ -790,7 +791,7 @@ void checkDiscretePlumesHotspotTrackAndEventLedger() {
     const double upAvg = upstreamCount > 0.0 ? upstreamThickM / upstreamCount : 0.0;
     require(plumeAxisThickM > 7'200.0 && downstreamCount > 0.0 && upstreamCount > 0.0
             && downAvg > upAvg + 50.0
-            && budgetError(track) < 1.0e-12 && waterBudgetError(track) < 1.0e-12,
+            && isostasy::rockBudgetError(track) < 1.0e-12 && waterBudgetError(track) < 1.0e-12,
             "stationary plume tail carves an asymmetric downstream hotspot track across a moving plate with < 1e-12 conservation");
 
     // 3. Simultaneous opposite-hemisphere plume-head LIP surges & authoritative EventLedger integrity:
@@ -847,7 +848,7 @@ void checkDiscretePlumesHotspotTrackAndEventLedger() {
             && std::abs(sumVol1M3 - lip.ledger.erupted) <= 1.0e-9 * std::max(1.0, lip.ledger.erupted)
             && std::abs(e0.emittedMassKg - e0.magnitude * 1.0e9 * petrology::BasaltDensity) <= 1.0e-9 * e0.emittedMassKg
             && e0.energyJoules > 0.0 && e1.energyJoules > 0.0
-            && budgetError(lip) < 1.0e-12 && waterBudgetError(lip) < 1.0e-12,
+            && isostasy::rockBudgetError(lip) < 1.0e-12 && waterBudgetError(lip) < 1.0e-12,
             "EventLedger records exact actual integrated erupted volume, mass, and energy (zero extrapolation)");
 
     // Step 2 on the same two active plume heads merges into the same 2 province entries.
@@ -858,7 +859,7 @@ void checkDiscretePlumesHotspotTrackAndEventLedger() {
             && lip.events.events[0].magnitude > e0.magnitude
             && lip.events.events[1].magnitude > e1.magnitude
             && std::abs(sumVol2M3 - lip.ledger.erupted) <= 1.0e-9 * std::max(1.0, lip.ledger.erupted)
-            && budgetError(lip) < 1.0e-12 && waterBudgetError(lip) < 1.0e-12,
+            && isostasy::rockBudgetError(lip) < 1.0e-12 && waterBudgetError(lip) < 1.0e-12,
             "consecutive steps of active LIP provinces merge actual integrated inventory into the same EventLedger entries");
 }
 } // namespace

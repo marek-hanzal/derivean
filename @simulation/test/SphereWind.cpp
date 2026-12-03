@@ -2,13 +2,14 @@
 #include "geometry/constant/Sphere.hpp"
 #include "petrology/constant/Crust.hpp"
 #include "grid/fn/IcoGrid.hpp"
-#include "sphere/fn/SphereMarine.hpp"
-#include "sphere/fn/SphereOcean.hpp"
+#include "ocean/fn/Marine.hpp"
+#include "ocean/fn/Ocean.hpp"
 #include "sphere/fn/SpherePlanet.hpp"
 #include "sphere/fn/SphereSurface.hpp"
 #include "sphere/fn/SphereWind.hpp"
 
 #include "ocean/constant/SeaLevel.hpp"
+#include "isostasy/fn/SurfaceCut.hpp"
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -65,7 +66,7 @@ planet::Planet dryWorld() {
 double normalWind(const planet::Planet& planet, int cell, unsigned slot) {
     const auto& grid = *planet.grid;
     const auto& face = grid.edges[size_t(grid.cellEdges[size_t(cell)][slot])];
-    return dot(prevailingSphereWind(grid.centre[size_t(cell)], planet.mantle.omega), face.normal) *
+    return dot(ocean::prevailingWind(grid.centre[size_t(cell)], planet.mantle.omega), face.normal) *
            (face.left == cell ? 1.0 : -1.0);
 }
 
@@ -159,7 +160,7 @@ void testSphereWind() {
     require(downwindHit &&
             close(felsicSum, base.crust.sediment[size_t(donor)]) &&
             close(basaltSum, base.crust.basaltSediment[size_t(donor)]) &&
-            budgetError(serial) < 1.0e-14,
+            isostasy::rockBudgetError(serial) < 1.0e-14,
             "wind moves sand strictly downwind while conserving felsic and basaltic sediment");
 
     // Worker-count determinism on a grid >= 4096 cells (L5 has 10242 cells).

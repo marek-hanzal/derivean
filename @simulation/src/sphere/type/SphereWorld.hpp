@@ -9,7 +9,7 @@
 #include "impacts/type/Impacts.hpp"
 #include "sphere/type/SpectralAir.hpp"
 #include "planet/type/Planet.hpp"
-#include "sphere/type/Tsunami.hpp"
+#include "ocean/type/Tsunami.hpp"
 #include "sphere/type/VolcanicFlow.hpp"
 
 #include "ocean/constant/SeaLevel.hpp"
@@ -30,7 +30,7 @@ struct SphereWorld {
     std::vector<impacts::ImpactEvent> activeImpacts;
     std::vector<seismology::GeoEvent> visibleEruptions; // active columns and their short post-cutoff tails
     VolcanicFlowState volcanicFlows;
-    TsunamiState tsunamis;
+    ocean::TsunamiState tsunamis;
 };
 
 // Complete physical answer at any 3D point in planet-centred Earth-fixed space (ECEF, metres).

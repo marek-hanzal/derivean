@@ -26,10 +26,10 @@
 #include "sphere/fn/SphereCrustMelt.hpp"
 #include "sphere/fn/SphereCrustWater.hpp"
 #include "mantle/fn/Mantle.hpp"
-#include "sphere/fn/SphereMarine.hpp"
+#include "ocean/fn/Marine.hpp"
 #include "sphere/fn/SphereMeltSupply.hpp"
-#include "sphere/fn/SphereSurface.hpp"
 #include "planet/type/Planet.hpp"
+#include "isostasy/fn/SurfaceCut.hpp"
 
 #include <algorithm>
 #include <array>
@@ -518,12 +518,12 @@ void stepSphereHeatPipes(planet::Planet& planet, double dtYears, core::Workers* 
             const double water = mantleWater + arcSlabWater;
             if (volume <= 0.0 && hot.intrusion.volume <= 0.0 && hot.lava.volume <= 0.0 && hot.felsic.volume <= 0.0
                 && hot.intrusion.carbonMol <= 0.0 && hot.lava.carbonMol <= 0.0 && hot.felsic.carbonMol <= 0.0) continue;
-            const double surfacePressure = sphereSurfaceOverburden(planet, size_t(i));
+            const double surfacePressure = ocean::surfaceOverburden(planet, size_t(i));
             const double anomaly = mantle::interpolateMantle(samples[i], mantle.temp);
             const double localSurface = planet.climate.surfaceKelvin + planet.state.surfaceThermalResponse * anomaly;
             const double felsicCover = planet.crust.felsic[i];
             const double felsicMeltDepth = hot.felsic.volume / area;
-            const double sedimentCover = sedimentVolume(planet, i);
+            const double sedimentCover = isostasy::sedimentVolume(planet, i);
             const double sedM = sedimentCover / area;
             const double felsicM = felsicCover / area;
             const double basaltM = planet.crust.basalt[i] / area;
@@ -925,7 +925,7 @@ void stepSphereHeatPipes(planet::Planet& planet, double dtYears, core::Workers* 
     planet.ocean.surfaceWater += waterExsolved;
     if (waterExsolved > 0.0)
         for (size_t cell = 0; cell < waterAtVent.size(); ++cell)
-            placeSphereSurfaceWater(planet, cell, waterAtVent[cell]);
+            ocean::placeSurfaceWater(planet, cell, waterAtVent[cell]);
     const double carbonAvailable = carbonBeforeMagma + drawnCarbon;
     const double carbonAccounted = carbonInMagma + carbonExsolved + carbonToMantle;
     if (!std::isfinite(carbonAccounted)

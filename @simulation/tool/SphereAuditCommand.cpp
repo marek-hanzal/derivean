@@ -17,15 +17,15 @@
 #include "sphere/fn/SphereHypsometry.hpp"
 #include "sphere/fn/SphereLid.hpp"
 #include "mantle/fn/Mantle.hpp"
-#include "sphere/fn/SphereMarine.hpp"
+#include "ocean/fn/Marine.hpp"
 #include "sphere/fn/SphereMeltSupply.hpp"
 #include "sphere/fn/SpherePlanet.hpp"
 #include "profile/fn/StepProfile.hpp"
 #include "sphere/fn/SphereSubduction.hpp"
-#include "sphere/fn/SphereSurface.hpp"
 #include "sphere/fn/SphereTectonics.hpp"
 
 #include "ocean/constant/SeaLevel.hpp"
+#include "isostasy/fn/SurfaceCut.hpp"
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -149,7 +149,7 @@ TerrainArtifactDiag measureTerrainArtifacts(const planet::Planet& p) {
 }
 
 std::string checkFailFastGuardrails(const planet::Planet& p, const TerrainArtifactDiag& td, double uLidCmYr, double felKm, double basMeanKm) {
-    const double rErr = budgetError(p), wErr = waterBudgetError(p);
+    const double rErr = isostasy::rockBudgetError(p), wErr = waterBudgetError(p);
     const double cErr = carbonBudgetError(p), caErr = calciumBudgetError(p);
     if (!std::isfinite(p.state.mantlePotentialKelvin) || !std::isfinite(p.climate.surfaceKelvin) || !std::isfinite(uLidCmYr))
         return "non-finite state detected";
@@ -387,7 +387,7 @@ int sphereAuditCommand(const Arguments& arguments) {
     size_t nVents = planet.volcanism.vents.size(), nDryVents = 0;
     for (const auto& v : planet.volcanism.vents) if (!v.site.submarine) ++nDryVents;
     std::printf("Final budgets: rock=%.3e water=%.3e carbon=%.3e calcium=%.3e underthrust=%zu vents=%zu(dry=%zu)\n",
-        budgetError(planet), waterBudgetError(planet), carbonBudgetError(planet), calciumBudgetError(planet),
+        isostasy::rockBudgetError(planet), waterBudgetError(planet), carbonBudgetError(planet), calciumBudgetError(planet),
         planet.tectonics.underthrust.size(), nVents, nDryVents);
     std::printf("Water split %%: surf=%.1f ice=%.1f vap=%.1f esc=%.1f mantle=%.1f bound=%.1f slab=%.1f magma=%.1f\n",
         planet.ocean.surfaceWater * invW, planet.ledger.iceSheetWater * invW, vaporWaterVolume(planet) * invW,

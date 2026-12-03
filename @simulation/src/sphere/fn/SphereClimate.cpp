@@ -19,8 +19,8 @@
 #include "grid/fn/IcoGrid.hpp"
 #include "sphere/fn/PlanetHeat.hpp"
 #include "sphere/fn/SpectralAir.hpp"
-#include "sphere/fn/SphereMarine.hpp"
-#include "sphere/fn/SphereOcean.hpp"
+#include "ocean/fn/Marine.hpp"
+#include "ocean/fn/Ocean.hpp"
 #include "profile/fn/StepProfile.hpp"
 
 #include "ocean/constant/SeaLevel.hpp"
@@ -206,7 +206,7 @@ double hydrostaticDatum(const planet::Planet& planet, core::Workers* workers) {
             auto& piece = integrals[block];
             const int end = std::min(grid.cells, (block + 1) * blockSize);
             for (int cell = block * blockSize; cell < end; ++cell) {
-                const double height = sphereExposedSurfaceAt(planet, size_t(cell));
+                const double height = ocean::exposedSurfaceAt(planet, size_t(cell));
                 piece.weight += grid.area[cell] * core::exact::exp(-height / WeatherScaleHeight);
                 piece.area += grid.area[cell];
             }
@@ -313,12 +313,12 @@ void evaluateClimate(planet::Planet& planet, const SpectralAir* air,
         const auto buildWind = [&](int begin, int end) {
             for (int c = begin; c < end; ++c) {
                 const size_t i = size_t(c);
-                const double head = marineLevelAt(planet, i);
+                const double head = ocean::marineLevelAt(planet, i);
                 if (!hasFreshwater || head > planet.hydrology.freshwaterLevel[i]) ws.cellMarineHead[i] = head;
                 if (oceanTemperature) {
                     const geometry::Vec3 u = grid.centre[i];
                     const double cosLat = std::sqrt(std::max(0.0, 1.0 - u.z * u.z));
-                    ws.cellRefSst[i] = equilibriumOceanSst(cosLat, planet.climate.surfaceKelvin, planet.state.boilingKelvin, planet.ocean.salinity);
+                    ws.cellRefSst[i] = ocean::equilibriumOceanSst(cosLat, planet.climate.surfaceKelvin, planet.state.boilingKelvin, planet.ocean.salinity);
                 }
                 if (!useStaticUpwind) {
                     const geometry::Vec3 u = grid.centre[i];
@@ -409,10 +409,10 @@ void evaluateClimate(planet::Planet& planet, const SpectralAir* air,
                 : 0.0;
 
             // North (1975) P_2(sin phi) meridional temperature profile (zero area-weighted global mean).
-            const double zonalK = oceanTemperatureForInsolation(cosLat, planet.climate.surfaceKelvin);
+            const double zonalK = ocean::oceanTemperatureForInsolation(cosLat, planet.climate.surfaceKelvin);
             if (isWetMarine) {
                 planet.climate.temperature[i] = oceanTemperature ? (*oceanTemperature)[i]
-                    : float(equilibriumOceanSst(cosLat, planet.climate.surfaceKelvin, planet.state.boilingKelvin, planet.ocean.salinity));
+                    : float(ocean::equilibriumOceanSst(cosLat, planet.climate.surfaceKelvin, planet.state.boilingKelvin, planet.ocean.salinity));
             } else {
                 const double oceanAdvect = hasWater ? (oceanFetch * upwindSstAnom) : 0.0;
                 const double refK = zonalK + planet.state.surfaceThermalResponse * planet.mantleTemp[i] + oceanAdvect;
@@ -557,7 +557,7 @@ void updateMeanSphereRain(planet::Planet& planet, core::Workers* workers) {
     const double tMarineFreeze = radiation::seawaterFreezeKelvin(planet.ocean.salinity);
     for (size_t i = 0; i < planet.topography.elevation.size(); ++i) {
         const double fresh = hasFreshwater ? planet.hydrology.freshwaterLevel[i] : ocean::DryWaterLevel;
-        const double sea = marineLevelAt(planet, i);
+        const double sea = ocean::marineLevelAt(planet, i);
         const double temperature = planet.climate.temperature[i];
         if ((sea > fresh && temperature > tMarineFreeze) ||
             (fresh >= sea && fresh > planet.topography.elevation[i] && temperature > 273.15)) return;
@@ -566,7 +566,21 @@ void updateMeanSphereRain(planet::Planet& planet, core::Workers* workers) {
 }
 
 void finalizeSphereClimate(planet::Planet& planet, const SpectralAir* air, core::Workers* workers) {
-    solveSphereOcean(planet, air, workers);
+    std::vector<geometry::Vec3> wind850;
+    if (air && planet.grid && planet.topography.elevation.size() == size_t(planet.grid->cells)) {
+        const auto& grid = *planet.grid;
+        const size_t n = size_t(grid.cells);
+        wind850.resize(n);
+        const auto sampleWind = [&](int begin, int end) {
+            for (int c = begin; c < end; ++c) {
+                if (ocean::marineWetAt(planet, size_t(c)))
+                    wind850[size_t(c)] = sampleSpectralAirWind(*air, grid.centre[size_t(c)], 850.0);
+            }
+        };
+        if (workers && grid.cells >= 1024) workers->parallelFor(grid.cells, sampleWind, 256);
+        else sampleWind(0, grid.cells);
+    }
+    ocean::solveOcean(planet, wind850, workers);
     evaluateClimate(planet, air, &planet.ocean.seaSurfaceTemp, workers);
 }
 

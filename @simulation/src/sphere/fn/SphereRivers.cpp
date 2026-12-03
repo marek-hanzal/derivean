@@ -15,10 +15,11 @@
 #include "sphere/constant/Fluvial.hpp"
 #include "sphere/fn/SphereCrustWater.hpp"
 #include "sphere/fn/SphereLake.hpp"
-#include "sphere/fn/SphereMarine.hpp"
+#include "ocean/fn/Marine.hpp"
 #include "sphere/fn/SphereSurfacePhase.hpp"
 
 #include "ocean/constant/SeaLevel.hpp"
+#include "isostasy/fn/SurfaceCut.hpp"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -210,7 +211,7 @@ RiverNetwork& routeWater(planet::Planet& planet, double dtYears, bool settling =
     marineHead.assign(n, ocean::DryWaterLevel);
     for (int32_t c = 0; c < grid.cells; ++c) {
         const size_t i = size_t(c);
-        const double head = marineLevelAt(planet, i);
+        const double head = ocean::marineLevelAt(planet, i);
         const float kelvin = temperatureAt(i);
         if (head != ocean::DryWaterLevel) {
             hasAnyMarine = true;
@@ -514,11 +515,11 @@ double channelEffectiveSettlingMYr(double dischargeM3Yr, double widthM, double s
     return WsSiltMs * rouseFactor * astronomy::JulianYear;
 }
 
-SurfaceCut entrainRiverBed(planet::Planet& planet, size_t cell, double drop, double reach,
+isostasy::SurfaceCut entrainRiverBed(planet::Planet& planet, size_t cell, double drop, double reach,
                           double discharge, double incomingDepositDepthM, double dtYears,
                           hydrology::RiverExchange* exchange) {
     const double area = planet.grid->area[cell];
-    const double cover = sedimentVolume(planet, cell);
+    const double cover = isostasy::sedimentVolume(planet, cell);
     const double coverSolid = planet.crust.sediment[cell] + planet.crust.basaltSediment[cell];
     const double coverExpansion = coverSolid > 0.0 ? cover / coverSolid : 1.0;
     const petrology::Basement basement = planet.crust.basement.empty() ? petrology::Basement::Oceanic : planet.crust.basement[cell];
@@ -550,8 +551,8 @@ SurfaceCut entrainRiverBed(planet::Planet& planet, size_t cell, double drop, dou
     const auto prior = exchange ? stocks() : std::array<double, 4>{};
     const double coverRequest = weight > 0.0 ? removed * (coverWeight / weight) : 0.0;
     const double rockRequest = weight > 0.0 ? removed * (rockWeight / weight) : 0.0;
-    const auto coverCut = cutSphereCover(planet, cell, coverRequest);
-    auto rockCut = cutSphereBedrock(planet, cell, rockRequest);
+    const auto coverCut = isostasy::cutCover(planet, cell, coverRequest);
+    auto rockCut = isostasy::cutBedrock(planet, cell, rockRequest);
     // If thin alluvial cover strips mid-step, reallocate only the newly gained bedrock
     // exposure over the remaining step fraction (never double-counting rockCut).
     if (cover > 0.0 && coverRequest > coverCut.volume && coverCut.volume >= 0.999999 * cover) {
@@ -564,7 +565,7 @@ SurfaceCut entrainRiverBed(planet::Planet& planet, size_t cell, double drop, dou
         const double maxExtraWanted = std::max(0.0, area * 2.0 * drop - (coverCut.volume + rockCut.volume));
         const double extraWanted = std::min(area * (extraDeltaZ / fIsoRock), maxExtraWanted);
         if (extraWanted > 0.0) {
-            const auto extraCut = cutSphereBedrock(planet, cell, extraWanted);
+            const auto extraCut = isostasy::cutBedrock(planet, cell, extraWanted);
             rockCut.felsic += extraCut.felsic;
             rockCut.basalt += extraCut.basalt;
             rockCut.water += extraCut.water;
@@ -644,7 +645,7 @@ GlacialBasalState evaluateGlacialBasalState(const planet::Planet& planet, size_t
     return {uSlideMYr, hIceM, basalMeltMYr};
 }
 
-SurfaceCut entrainGlacialBed(planet::Planet& planet, size_t cell, double drop,
+isostasy::SurfaceCut entrainGlacialBed(planet::Planet& planet, size_t cell, double drop,
                              double slideSpeedMYr, double dtYears,
                              hydrology::RiverExchange* exchange) {
     if (!(drop > 0.0) || !(slideSpeedMYr > 0.0) || !(dtYears > 0.0)) return {};
@@ -666,8 +667,8 @@ SurfaceCut entrainGlacialBed(planet::Planet& planet, size_t cell, double drop,
                           planet.crust.sediment[cell], planet.crust.basaltSediment[cell]};
     };
     const auto prior = exchange ? stocks() : std::array<double, 4>{};
-    const auto coverCut = cutSphereCover(planet, cell, removed);
-    const auto rockCut = cutSphereBedrock(planet, cell, std::max(0.0, removed - coverCut.volume));
+    const auto coverCut = isostasy::cutCover(planet, cell, removed);
+    const auto rockCut = isostasy::cutBedrock(planet, cell, std::max(0.0, removed - coverCut.volume));
     if (exchange) {
         const auto after = stocks();
         for (size_t part = 0; part < prior.size(); ++part) exchange->removedM3[part] += prior[part] - after[part];
@@ -681,7 +682,7 @@ SurfaceCut entrainGlacialBed(planet::Planet& planet, size_t cell, double drop,
 void settleSphereLakes(planet::Planet& planet) {
     if (planet.hydrology.freshwaterVolume <= 0.0) return;
     if (planet.ocean.marineCellM3.empty()) routeWater(planet, 0.0, true);
-    else settleSphereStandingWater(planet, false);
+    else ocean::settleStandingWater(planet, false);
 }
 
 void erodeSphereSurface(planet::Planet& planet, double dtYears, std::span<hydrology::RiverExchange> exchange,
@@ -697,7 +698,7 @@ void erodeSphereSurface(planet::Planet& planet, double dtYears, std::span<hydrol
     double releasedWater = 0.0;
     auto& preCover = ws.filled; // reuse scratch vector (no longer needed after routeWater)
     preCover.resize(n);
-    for (size_t i = 0; i < n; ++i) preCover[i] = sedimentVolume(planet, i);
+    for (size_t i = 0; i < n; ++i) preCover[i] = isostasy::sedimentVolume(planet, i);
     if (!flow.order.empty()) {
     auto& load = ws.load;
     auto& marineMouthQ = ws.marineMouthQ;
@@ -731,7 +732,7 @@ void erodeSphereSurface(planet::Planet& planet, double dtYears, std::span<hydrol
         for (size_t i = 0; i < n; ++i) {
             const float kelvin = temperatureAt(i);
             if (kelvin > 273.15f) continue;
-            if (std::max(planet.hydrology.freshwaterLevel[i], marineLevelAt(planet, i)) > double(planet.topography.elevation[i])) continue;
+            if (std::max(planet.hydrology.freshwaterLevel[i], ocean::marineLevelAt(planet, i)) > double(planet.topography.elevation[i])) continue;
             if (!planet.crust.magmaShare.empty() && planet.crust.magmaShare[i] >= float(mantle::CriticalMeltFraction)) continue;
             if (planet.climate.precipitation[i] > 0.0f) {
                 const double netSnowMYr = std::max(0.0, double(planet.climate.precipitation[i]) - snowSublimationMYr(double(kelvin)));
@@ -744,15 +745,15 @@ void erodeSphereSurface(planet::Planet& planet, double dtYears, std::span<hydrol
         const int32_t below = flow.downstream[i];
         auto* transfers = exchange.empty() ? nullptr : &exchange[i];
         const Load incoming = load[i];
-        SurfaceCut entrained;
+        isostasy::SurfaceCut entrained;
         Load outgoing;
         if (below >= 0 && flow.discharge[i] > 0.0) {
             const size_t j = size_t(below);
             const int32_t edgeIdx = flow.downstreamEdge[i];
             const double reach = edgeIdx >= 0 ? grid.edges[size_t(edgeIdx)].distance : grid.meanSpacing;
             const bool isLake = planet.hydrology.freshwaterLevel[i] > planet.topography.elevation[i];
-            const bool submerged = std::max(planet.hydrology.freshwaterLevel[i], marineLevelAt(planet, i)) > planet.topography.elevation[i];
-            const double base = std::max({double(planet.topography.elevation[j]), planet.hydrology.freshwaterLevel[j], marineLevelAt(planet, j)});
+            const bool submerged = std::max(planet.hydrology.freshwaterLevel[i], ocean::marineLevelAt(planet, i)) > planet.topography.elevation[i];
+            const double base = std::max({double(planet.topography.elevation[j]), planet.hydrology.freshwaterLevel[j], ocean::marineLevelAt(planet, j)});
             const double drop = submerged ? 0.0 : std::max(0.0, double(planet.topography.elevation[i]) - base);
             const double widthM = riverChannelWidthM(flow.discharge[i], grid.area[i] / std::max(reach, 1.0));
             const double slope = drop / std::max(reach, 1.0);
@@ -766,7 +767,7 @@ void erodeSphereSurface(planet::Planet& planet, double dtYears, std::span<hydrol
                 // balance incoming deposition flux D = (1 - P_in) (Q_sed / dt) / A against alluvial
                 // entrainment capacity E_s,max = K_s A^m S, solving 1 - exp(-H_eq / H*) = D / E_s,max
                 // so bedrock exposure stays strictly dt-invariant without an invented residence clock.
-                const double incomingVol = sedimentVolume(incoming.felsic, incoming.basalt);
+                const double incomingVol = isostasy::sedimentVolume(incoming.felsic, incoming.basalt);
                 const double depRateMYr = dtYears > 0.0
                     ? (1.0 - passage.incoming) * (incomingVol / dtYears) / grid.area[i] : 0.0;
                 const double maxCoverEntrainMYr = CoverRelativeErodibility
@@ -779,7 +780,7 @@ void erodeSphereSurface(planet::Planet& planet, double dtYears, std::span<hydrol
                 }
                 entrained = entrainRiverBed(planet, i, drop, reach, flow.discharge[i], activeIncomingCoverM, dtYears, transfers);
                 releasedWater += entrained.water;
-                placeSphereSurfaceWater(planet, i, entrained.water);
+                ocean::placeSurfaceWater(planet, i, entrained.water);
                 planet.ledger.eroded += entrained.volume;
             }
 
@@ -794,7 +795,7 @@ void erodeSphereSurface(planet::Planet& planet, double dtYears, std::span<hydrol
                 const double passFrac = 0.012 / (tauYr + 0.012);
                 outgoing.felsic = passFrac * incoming.felsic;
                 outgoing.basalt = passFrac * incoming.basalt;
-                const double trapVol = sedimentVolume(incoming.felsic - outgoing.felsic, incoming.basalt - outgoing.basalt);
+                const double trapVol = isostasy::sedimentVolume(incoming.felsic - outgoing.felsic, incoming.basalt - outgoing.basalt);
                 const double lakeCapVol = lakeVol;
                 if (trapVol > lakeCapVol && trapVol > 0.0) {
                     const double keep = lakeCapVol / trapVol;
@@ -811,7 +812,7 @@ void erodeSphereSurface(planet::Planet& planet, double dtYears, std::span<hydrol
                 // building inverted sediment spires above their own feeder slopes.
                 const double laidF = (incoming.felsic + entrained.felsic) - outgoing.felsic;
                 const double laidB = (incoming.basalt + entrained.basalt) - outgoing.basalt;
-                const double laidVol = sedimentVolume(laidF, laidB);
+                const double laidVol = isostasy::sedimentVolume(laidF, laidB);
                 const double maxLayVol = grid.area[i] * std::max(1.0, 1.5 * drop);
                 if (laidVol > maxLayVol && laidVol > 0.0) {
                     const double keep = maxLayVol / laidVol;
@@ -819,7 +820,7 @@ void erodeSphereSurface(planet::Planet& planet, double dtYears, std::span<hydrol
                     outgoing.basalt = (incoming.basalt + entrained.basalt) - laidB * keep;
                 }
             }
-            if (marineLevelAt(planet, i) <= planet.topography.elevation[i] && marineLevelAt(planet, j) > planet.topography.elevation[j]
+            if (ocean::marineLevelAt(planet, i) <= planet.topography.elevation[i] && ocean::marineLevelAt(planet, j) > planet.topography.elevation[j]
                 && (outgoing.felsic + outgoing.basalt) > 0.0) {
                 if (marineMouthLoad[j].felsic == 0.0 && marineMouthLoad[j].basalt == 0.0)
                     activeMouths.push_back(uint32_t(j));
@@ -834,8 +835,8 @@ void erodeSphereSurface(planet::Planet& planet, double dtYears, std::span<hydrol
             const size_t j = size_t(below);
             const int32_t edgeIdx = flow.downstreamEdge[i];
             const double reach = edgeIdx >= 0 ? grid.edges[size_t(edgeIdx)].distance : grid.meanSpacing;
-            const bool submerged = std::max(planet.hydrology.freshwaterLevel[i], marineLevelAt(planet, i)) > double(planet.topography.elevation[i]);
-            const double base = std::max({double(planet.topography.elevation[j]), planet.hydrology.freshwaterLevel[j], marineLevelAt(planet, j)});
+            const bool submerged = std::max(planet.hydrology.freshwaterLevel[i], ocean::marineLevelAt(planet, i)) > double(planet.topography.elevation[i]);
+            const double base = std::max({double(planet.topography.elevation[j]), planet.hydrology.freshwaterLevel[j], ocean::marineLevelAt(planet, j)});
             const double drop = submerged ? 0.0 : std::max(0.0, double(planet.topography.elevation[i]) - base);
             const double slope = drop / std::max(reach, 1.0);
             const double surfK = double(temperatureAt(i));
@@ -848,12 +849,12 @@ void erodeSphereSurface(planet::Planet& planet, double dtYears, std::span<hydrol
                 glac = evaluateGlacialBasalState(planet, i, iceFlux[i], slope, reach, surfK, localAccumMYr);
                 entrained = entrainGlacialBed(planet, i, drop, glac.slideSpeedMYr, dtYears, transfers);
                 releasedWater += entrained.water;
-                placeSphereSurfaceWater(planet, i, entrained.water);
+                ocean::placeSurfaceWater(planet, i, entrained.water);
                 planet.ledger.eroded += entrained.volume;
             }
             // Accumulate glacial ice downslope until entering the warm ablation zone or standing water.
             if (temperatureAt(j) <= 273.15f
-                && std::max(planet.hydrology.freshwaterLevel[j], marineLevelAt(planet, j)) <= double(planet.topography.elevation[j])) {
+                && std::max(planet.hydrology.freshwaterLevel[j], ocean::marineLevelAt(planet, j)) <= double(planet.topography.elevation[j])) {
                 iceFlux[j] += iceFlux[i];
             }
             // Subglacial debris advection vs basal meltout lodgement (Alley et al. 1997; Paterson 1994):
@@ -864,7 +865,7 @@ void erodeSphereSurface(planet::Planet& planet, double dtYears, std::span<hydrol
                 : 0.0;
             outgoing.felsic = glacPass * (incoming.felsic + entrained.felsic);
             outgoing.basalt = glacPass * (incoming.basalt + entrained.basalt);
-            if (marineLevelAt(planet, i) <= planet.topography.elevation[i] && marineLevelAt(planet, j) > planet.topography.elevation[j]
+            if (ocean::marineLevelAt(planet, i) <= planet.topography.elevation[i] && ocean::marineLevelAt(planet, j) > planet.topography.elevation[j]
                 && (outgoing.felsic + outgoing.basalt) > 0.0) {
                 if (marineMouthLoad[j].felsic == 0.0 && marineMouthLoad[j].basalt == 0.0)
                     activeMouths.push_back(uint32_t(j));
@@ -877,16 +878,16 @@ void erodeSphereSurface(planet::Planet& planet, double dtYears, std::span<hydrol
         }
         // Record remaining pre-existing cover before in-step deposition so the subsequent
         // hillslope pass never cannibalizes freshly deposited same-step fluvial sediment.
-        preCover[i] = sedimentVolume(planet, i);
+        preCover[i] = isostasy::sedimentVolume(planet, i);
         const double laidFelsic = (incoming.felsic + entrained.felsic) - outgoing.felsic;
         const double laidBasalt = (incoming.basalt + entrained.basalt) - outgoing.basalt;
         // If an endorheic land sink (below < 0, non-marine) receives more sediment in one step than
         // fits in a single basin floor cell, progressively fill {i} and its adjacent lower neighbors
         // to a common horizontal alluvial plain level H (never inverted and never uphill onto rims
         // above H), buffered in sinkRingSpill for strict visit-order invariance.
-        const double laidVol = sedimentVolume(laidFelsic, laidBasalt);
+        const double laidVol = isostasy::sedimentVolume(laidFelsic, laidBasalt);
         const double sinkCapVol = 300.0 * grid.area[i];
-        if (below < 0 && marineLevelAt(planet, i) <= planet.topography.elevation[i] && grid.degree[i] > 0
+        if (below < 0 && ocean::marineLevelAt(planet, i) <= planet.topography.elevation[i] && grid.degree[i] > 0
             && laidVol > sinkCapVol && laidVol > 0.0) {
             const uint8_t deg = grid.degree[i];
             struct PoolCell {
@@ -981,7 +982,7 @@ void erodeSphereSurface(planet::Planet& planet, double dtYears, std::span<hydrol
                 transfers->depositedM3[0] += planet.crust.sediment[i] - priorFelsic;
                 transfers->depositedM3[1] += planet.crust.basaltSediment[i] - priorBasalt;
             }
-            planet.ledger.deposited += sedimentVolume(laidFelsic, laidBasalt);
+            planet.ledger.deposited += isostasy::sedimentVolume(laidFelsic, laidBasalt);
         }
     }
     for (uint32_t idx : dirtySpillCells) {
@@ -1070,7 +1071,7 @@ void erodeSphereSurface(planet::Planet& planet, double dtYears, std::span<hydrol
             size_t cur = mouth;
             for (int guard = 0; guard < 64; ++guard) {
                 const double curElev = planet.topography.elevation[cur];
-                const double curSea = marineLevelAt(planet, cur);
+                const double curSea = ocean::marineLevelAt(planet, cur);
                 int32_t steepest = -1;
                 double bestSlope = 0.0;
                 double bestDrop = 0.0;
@@ -1079,7 +1080,7 @@ void erodeSphereSurface(planet::Planet& planet, double dtYears, std::span<hydrol
                     const uint8_t deg = grid.degree[cur];
                     for (uint8_t k = 0; k < deg; ++k) {
                         const int32_t nb = grid.neighbors[cur][k];
-                        if (marineLevelAt(planet, size_t(nb)) <= planet.topography.elevation[size_t(nb)]) continue;
+                        if (ocean::marineLevelAt(planet, size_t(nb)) <= planet.topography.elevation[size_t(nb)]) continue;
                         const double drop = curElev - double(planet.topography.elevation[size_t(nb)]);
                         if (drop <= 0.0) continue;
                         const double reach = grid.edges[size_t(grid.cellEdges[cur][k])].distance;
@@ -1100,7 +1101,7 @@ void erodeSphereSurface(planet::Planet& planet, double dtYears, std::span<hydrol
                         exchange[cur].depositedM3[0] += planet.crust.sediment[cur] - priorF;
                         exchange[cur].depositedM3[1] += planet.crust.basaltSediment[cur] - priorB;
                     }
-                    planet.ledger.deposited += sedimentVolume(carried.felsic, carried.basalt);
+                    planet.ledger.deposited += isostasy::sedimentVolume(carried.felsic, carried.basalt);
                     break;
                 }
                 // Parker et al. (1986) equilibrium turbidity current velocity U = sqrt(g' H S / C_D),
@@ -1122,13 +1123,13 @@ void erodeSphereSurface(planet::Planet& planet, double dtYears, std::span<hydrol
                         const double priorRes = planet.crust.alteredCrust.empty() ? 0.0 : planet.crust.alteredCrust[cur].residue;
                         const auto priorStocks = std::array{planet.crust.felsic[cur], planet.crust.basalt[cur] + priorRes,
                                                             planet.crust.sediment[cur], planet.crust.basaltSediment[cur]};
-                        const auto coverCut = cutSphereCover(planet, cur, wantedMud);
+                        const auto coverCut = isostasy::cutCover(planet, cur, wantedMud);
                         const double remFrac = std::clamp((wantedMud - coverCut.volume) / wantedMud, 0.0, 1.0);
                         const double remDrop = std::max(0.0, bestDrop - coverCut.volume / area);
                         const double wantedRock = remDrop > 0.0
                             ? area * remDrop * -core::approx::expm1(-rockRateMYr * (remFrac * hyperDtYears) / remDrop)
                             : 0.0;
-                        const auto rockCut = wantedRock > 0.0 ? cutSphereBedrock(planet, cur, wantedRock) : SurfaceCut{};
+                        const auto rockCut = wantedRock > 0.0 ? isostasy::cutBedrock(planet, cur, wantedRock) : isostasy::SurfaceCut{};
                         if (!exchange.empty()) {
                             const double afterRes = planet.crust.alteredCrust.empty() ? 0.0 : planet.crust.alteredCrust[cur].residue;
                             const auto afterStocks = std::array{planet.crust.felsic[cur], planet.crust.basalt[cur] + afterRes,
@@ -1139,7 +1140,7 @@ void erodeSphereSurface(planet::Planet& planet, double dtYears, std::span<hydrol
                         carried.felsic += coverCut.felsic + rockCut.felsic;
                         carried.basalt += coverCut.basalt + rockCut.basalt;
                         releasedWater += rockCut.water;
-                        placeSphereSurfaceWater(planet, cur, rockCut.water);
+                        ocean::placeSurfaceWater(planet, cur, rockCut.water);
                         planet.ledger.eroded += coverCut.volume + rockCut.volume;
                     }
                 }
@@ -1158,7 +1159,7 @@ void erodeSphereSurface(planet::Planet& planet, double dtYears, std::span<hydrol
                     exchange[cur].depositedM3[0] += planet.crust.sediment[cur] - priorF;
                     exchange[cur].depositedM3[1] += planet.crust.basaltSediment[cur] - priorB;
                 }
-                planet.ledger.deposited += sedimentVolume(depF, depB);
+                planet.ledger.deposited += isostasy::sedimentVolume(depF, depB);
                 runoutM += bestReach;
                 cur = size_t(steepest);
             }
@@ -1171,15 +1172,15 @@ void erodeSphereSurface(planet::Planet& planet, double dtYears, std::span<hydrol
             size_t cur = mouth;
             double progradeM = 0.0;
             for (int guard = 0; guard < 32 && (hypo.felsic + hypo.basalt) > 0.0; ++guard) {
-                const double depthM = std::max(0.0, marineLevelAt(planet, cur) - double(planet.topography.elevation[cur]));
-                const double bulkVol = sedimentVolume(hypo.felsic, hypo.basalt);
+                const double depthM = std::max(0.0, ocean::marineLevelAt(planet, cur) - double(planet.topography.elevation[cur]));
+                const double bulkVol = isostasy::sedimentVolume(hypo.felsic, hypo.basalt);
                 int32_t nextSea = -1;
                 double nextDist = grid.meanSpacing;
                 double deepestElev = double(planet.topography.elevation[cur]);
                 const uint8_t deg = grid.degree[cur];
                 for (uint8_t k = 0; k < deg; ++k) {
                     const int32_t nb = grid.neighbors[cur][k];
-                    if (marineLevelAt(planet, size_t(nb)) <= planet.topography.elevation[size_t(nb)]) continue;
+                    if (ocean::marineLevelAt(planet, size_t(nb)) <= planet.topography.elevation[size_t(nb)]) continue;
                     const double nbElev = double(planet.topography.elevation[size_t(nb)]);
                     if (nbElev < deepestElev || (nbElev == deepestElev && (nextSea < 0 || nb < nextSea))) {
                         deepestElev = nbElev;
@@ -1199,7 +1200,7 @@ void erodeSphereSurface(planet::Planet& planet, double dtYears, std::span<hydrol
                     exchange[cur].depositedM3[0] += planet.crust.sediment[cur] - priorF;
                     exchange[cur].depositedM3[1] += planet.crust.basaltSediment[cur] - priorB;
                 }
-                planet.ledger.deposited += sedimentVolume(depF, depB);
+                planet.ledger.deposited += isostasy::sedimentVolume(depF, depB);
                 hypo.felsic -= depF;
                 hypo.basalt -= depB;
                 if (!canPrograde) break;
@@ -1235,7 +1236,7 @@ void erodeSphereSurface(planet::Planet& planet, double dtYears, std::span<hydrol
             if (hasMagma && planet.crust.magmaShare[i] >= float(mantle::CriticalMeltFraction)) continue;
             const double elevI = double(planet.topography.elevation[i]);
             const double freshI = hasFreshwater ? planet.hydrology.freshwaterLevel[i] : ocean::DryWaterLevel;
-            if (std::max(freshI, marineLevelAt(planet, i)) > elevI) continue;
+            if (std::max(freshI, ocean::marineLevelAt(planet, i)) > elevI) continue;
             const double availCheck = planet.crust.felsic[i] + planet.crust.basalt[i] + preCover[i]
                 + (hasAltered ? planet.crust.alteredCrust[i].residue : 0.0);
             if (!(availCheck > 0.0)) continue;
@@ -1251,7 +1252,7 @@ void erodeSphereSurface(planet::Planet& planet, double dtYears, std::span<hydrol
             for (uint8_t k = 0; k < deg; ++k) {
                 const size_t nb = size_t(grid.neighbors[i][k]);
                 const double freshNb = hasFreshwater ? planet.hydrology.freshwaterLevel[nb] : ocean::DryWaterLevel;
-                const double baseNb = std::max({double(planet.topography.elevation[nb]), freshNb, marineLevelAt(planet, nb)});
+                const double baseNb = std::max({double(planet.topography.elevation[nb]), freshNb, ocean::marineLevelAt(planet, nb)});
                 const double drop = elevI - baseNb;
                 if (drop <= 0.0) continue;
                 const int32_t eIdx = hasCellEdges ? grid.cellEdges[i][k] : -1;
@@ -1301,9 +1302,9 @@ void erodeSphereSurface(planet::Planet& planet, double dtYears, std::span<hydrol
             };
             const auto prior = !exchange.empty() ? stocks() : std::array<double, 4>{};
             const auto coverCut = preCover[i] > 0.0
-                ? cutSphereCover(planet, i, std::min(cutRequest, preCover[i])) : SurfaceCut{};
+                ? isostasy::cutCover(planet, i, std::min(cutRequest, preCover[i])) : isostasy::SurfaceCut{};
             const double rockWanted = std::min(maxRockRequest, std::max(0.0, cutRequest - coverCut.volume));
-            const auto rockCut = rockWanted > 0.0 ? cutSphereBedrock(planet, i, rockWanted) : SurfaceCut{};
+            const auto rockCut = rockWanted > 0.0 ? isostasy::cutBedrock(planet, i, rockWanted) : isostasy::SurfaceCut{};
             if (!exchange.empty()) {
                 const auto after = stocks();
                 for (size_t part = 0; part < 4; ++part)
@@ -1314,7 +1315,7 @@ void erodeSphereSurface(planet::Planet& planet, double dtYears, std::span<hydrol
             const double cutVol = coverCut.volume + rockCut.volume;
             if (!(cutVol > 0.0)) continue;
             releasedWater += rockCut.water;
-            placeSphereSurfaceWater(planet, i, rockCut.water);
+            ocean::placeSurfaceWater(planet, i, rockCut.water);
             planet.ledger.eroded += cutVol;
 
             double remF = cutF, remB = cutB;
@@ -1340,7 +1341,7 @@ void erodeSphereSurface(planet::Planet& planet, double dtYears, std::span<hydrol
                 exchange[i].depositedM3[0] += planet.crust.sediment[i] - pF;
                 exchange[i].depositedM3[1] += planet.crust.basaltSediment[i] - pB;
             }
-            planet.ledger.deposited += sedimentVolume(hillDep[i].felsic, hillDep[i].basalt);
+            planet.ledger.deposited += isostasy::sedimentVolume(hillDep[i].felsic, hillDep[i].basalt);
         }
     }
     releaseBoundWater(planet, releasedWater, CrustWaterDestination::Surface);

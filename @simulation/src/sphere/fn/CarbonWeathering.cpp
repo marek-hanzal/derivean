@@ -9,11 +9,12 @@
 #include "physics/constant/Codata.hpp"
 #include "petrology/fn/CrustHydration.hpp"
 #include "sphere/fn/SphereLid.hpp"
-#include "sphere/fn/SphereMarine.hpp"
-#include "sphere/fn/SphereOcean.hpp"
+#include "ocean/fn/Marine.hpp"
+#include "ocean/fn/Ocean.hpp"
 #include "sphere/fn/SphereSurface.hpp"
 
 #include "ocean/constant/SeaLevel.hpp"
+#include "isostasy/fn/SurfaceCut.hpp"
 #include <algorithm>
 #include <cmath>
 #include <numbers>
@@ -41,7 +42,7 @@ constexpr double ReferenceOceanPH = 8.2;
 constexpr double ReferenceDeepK = 275.5;
 constexpr double PoreWarmingK = 9.0;
 constexpr double ReferencePoreK = ReferenceDeepK + PoreWarmingK;
-constexpr double MixedDepth = OceanMixedLayerDepthM; // shared mixed-layer scale from SphereOcean.hpp
+constexpr double MixedDepth = ocean::OceanMixedLayerDepthM; // shared mixed-layer scale from SphereOcean.hpp
 constexpr double MarineDissolution = 0.45e12; // mol/yr, modern basalt dissolution
 constexpr double LandDissolution = 8.0e12 - MarineDissolution; // modern steady balance with outgassing
 // West (2012) Fig. 2 & Foley (2015) Table 1 continental denudation rates:
@@ -126,7 +127,7 @@ CarbonWeatheringCache prepareCarbonWeathering(const planet::Planet& planet, core
     cache.marineRidgeSupplyMolYr = std::max(0.0, planet.state.ridgeMagmaKm3Yr) * 1.0e9
         * (SeafloorReactionDepthM / ReferenceOceanicCrustM)
         * MaficCaMolM3 * SeafloorAlterationEfficiency;
-    const double deepK = abyssalOceanKelvin(planet.climate.surfaceKelvin, planet.state.boilingKelvin, planet.ocean.salinity);
+    const double deepK = ocean::abyssalOceanKelvin(planet.climate.surfaceKelvin, planet.state.boilingKelvin, planet.ocean.salinity);
     constexpr double FelsicReferenceMolM3 = FelsicCaMolM3;
     const int cellsPerBlock = grid.cells <= 8192 ? 256 : 1024;
     const int blocks = (grid.cells + cellsPerBlock - 1) / cellsPerBlock;
@@ -156,10 +157,10 @@ CarbonWeatheringCache prepareCarbonWeathering(const planet::Planet& planet, core
                 const double felsic = planet.crust.felsic[size_t(i)] / area;
                 const double felsicSediment = planet.crust.sediment[size_t(i)] / area;
                 const double basaltSediment = hasBasaltSediment ? planet.crust.basaltSediment[size_t(i)] / area : 0.0;
-                const double cover = sedimentVolume(felsicSediment, basaltSediment);
+                const double cover = isostasy::sedimentVolume(felsicSediment, basaltSediment);
                 const double ground = planet.topography.elevation[size_t(i)];
                 const double fresh = hasFreshwater ? planet.hydrology.freshwaterLevel[size_t(i)] : ocean::DryWaterLevel;
-                const double head = marineLevelAt(planet, size_t(i));
+                const double head = ocean::marineLevelAt(planet, size_t(i));
                 const double saltDepth = head - std::max(ground, fresh);
                 const double kelvin = hasTemperature ? planet.climate.temperature[size_t(i)] : planet.climate.surfaceKelvin;
                 if (head != ocean::DryWaterLevel && saltDepth > 0.0) {

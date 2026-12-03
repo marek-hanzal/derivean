@@ -7,7 +7,7 @@
 #include "geometry/constant/Sphere.hpp"
 #include "chronology/constant/Timeline.hpp"
 #include "grid/fn/IcoGrid.hpp"
-#include "sphere/fn/SphereMarine.hpp"
+#include "ocean/fn/Marine.hpp"
 #include "sphere/fn/SphereSurface.hpp"
 #include "sphere/fn/SphereTectonics.hpp"
 
@@ -87,7 +87,7 @@ void advanceCrater(const planet::Planet& planet, impacts::ImpactCrater& crater, 
     // seafloor craters are not eroded by rain, using committed riverDischarge rather than
     // publishSurface-only precipitation for bit-exact seek determinism), tectonic strain
     // rate, subduction recycling, and warm/molten viscous relaxation (W4-C3).
-    const bool submerged = sphereExposedSurfaceAt(planet, ci) > planet.topography.elevation[ci];
+    const bool submerged = ocean::exposedSurfaceAt(planet, ci) > planet.topography.elevation[ci];
     const double runoffMPerYr = (!submerged && planet.ocean.surfaceWater > 0.0 && planet.hydrology.riverDischarge.size() == size_t(grid.cells))
         ? std::min(5.0, std::max(0.0, double(planet.hydrology.riverDischarge[ci]) / grid.area[ci])) : 0.0;
     const double slope = planet.topography.macroGrad.size() == size_t(grid.cells) ? length(planet.topography.macroGrad[ci]) : 0.0;

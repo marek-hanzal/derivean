@@ -12,7 +12,7 @@
 #include "sphere/fn/SphereChannelMesh.hpp"
 #include "grid/fn/DetailGrid.hpp"
 #include "sphere/fn/SphereLandformFlow.hpp"
-#include "sphere/fn/SphereMarine.hpp"
+#include "ocean/fn/Marine.hpp"
 #include "sphere/type/SphereChannels.hpp"
 
 #include "ocean/constant/SeaLevel.hpp"
@@ -67,7 +67,7 @@ int32_t receivingCell(const planet::Planet& planet, int32_t outlet, float head) 
     for (size_t k = 0; k < anchor.v.size(); ++k) {
         const int32_t c = anchor.v[k];
         const double fresh = planet.hydrology.freshwaterLevel.empty() ? ocean::DryWaterLevel : planet.hydrology.freshwaterLevel[size_t(c)];
-        const double water = std::max(marineLevelAt(planet, size_t(c)), fresh);
+        const double water = std::max(ocean::marineLevelAt(planet, size_t(c)), fresh);
         if (float(water) != head || water <= planet.topography.elevation[size_t(c)] || anchor.w[k] <= bestWeight) continue;
         best = c;
         bestWeight = anchor.w[k];
@@ -314,8 +314,8 @@ void fillSphereRivers(planet::Planet& planet, const SphereRiverFunding& funding,
     std::partial_sum(storage->coarseFaces.begin(), storage->coarseFaces.end(), storage->coarseFaces.begin());
     planet.ocean.marineCellM3 = std::move(marine);
     planet.riverWater = storage;
-    if (!settleMarineDrawdownFast(planet, false))
-        settleSphereStandingWater(planet, false, false);
+    if (!ocean::settleMarineDrawdownFast(planet, false))
+        ocean::settleStandingWater(planet, false, false);
     // Record exact pre-river values for every modified cell so drainSphereRivers restores
     // the pre-river standing equilibrium bit-for-bit without pumping ocean water into lakes.
     for (size_t i = 0; i < savedMarine.size(); ++i) {

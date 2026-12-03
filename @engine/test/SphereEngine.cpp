@@ -3,7 +3,7 @@
 #include "game/fn/ImpactExcavation.hpp"
 #include "sphere/constant/Weather.hpp"
 #include "sphere/fn/SpectralAir.hpp"
-#include "sphere/fn/Tsunami.hpp"
+#include "ocean/fn/Tsunami.hpp"
 #include "grid/fn/IcoGrid.hpp"
 #include "game/type/Game.hpp"
 #include "game/type/GameVolcano.hpp"
@@ -220,7 +220,7 @@ void testSphereBootAndStreaming() {
             if (planet.ocean.oceanWet[size_t(neighbor)]) { source = neighbor; break; }
         }
         expect(source >= 0, "source must be in the same wet region as the receiver");
-        const auto route = sim::routeTsunami(planet, source);
+        const auto route = ocean::routeTsunami(planet, source);
         const double arrival = route.arrival[size_t(receiver)].seconds;
         constexpr double period = 300.0;
         sphere.tsunamis.routes.push_back(route);
@@ -228,7 +228,7 @@ void testSphereBootAndStreaming() {
                                          period, 1.0, 4000.0, 25000.0});
         const auto col = sim::sampleSphereTerrain(planet, game.anchor.up);
         const auto dir = game.anchor.up;
-        const auto before = sim::sampleTsunami(sphere, dir, 10.0, sphere.instant.seconds);
+        const auto before = ocean::sampleTsunami(sphere, dir, 10.0, sphere.instant.seconds);
         const auto surface = footingAt(game, originalFeet, &col);
         auto lake = col;
         lake.oceanConnected = false;
@@ -238,7 +238,7 @@ void testSphereBootAndStreaming() {
         game.physics.returnPlayer(shifted);
         Frame tmp{};
         projectWaterState(game, tmp);
-        const auto after = sim::sampleTsunami(sphere, dir, 10.0, sphere.instant.seconds);
+        const auto after = ocean::sampleTsunami(sphere, dir, 10.0, sphere.instant.seconds);
         expect(before.height > 0.0 && before.height == after.height && !tmp.waves.tsunamis.empty(),
                "Moving the eye does not move or relaunch the world tsunami; it updates its render projection");
         expect(game.waveImpulses.empty(), "The world tsunami must not consume a local mechanical impulse slot");

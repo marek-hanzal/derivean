@@ -16,9 +16,9 @@
 #include "grid/fn/IcoGrid.hpp"
 #include "sphere/fn/PlanetHeat.hpp"
 #include "sphere/fn/SphereCrustWater.hpp"
-#include "sphere/fn/SphereMarine.hpp"
+#include "ocean/fn/Marine.hpp"
 #include "astronomy/constant/Sky.hpp"
-#include "sphere/fn/SphereSurface.hpp"
+#include "isostasy/fn/SurfaceCut.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -73,7 +73,7 @@ double impactorStrengthPa(impacts::ImpactorKind kind) {
 } // namespace
 
 ImpactEnvironment sphereImpactEnvironment(const planet::Planet& planet, size_t cell) {
-    const double height = sphereExposedSurfaceAt(planet, cell);
+    const double height = ocean::exposedSurfaceAt(planet, cell);
     const size_t n = planet.grid ? size_t(planet.grid->cells) : 0;
     const double mTemp = planet.mantleTemp.size() == n ? double(planet.mantleTemp[cell]) : 0.0;
     const double tempK = std::max(100.0, planet.climate.surfaceKelvin + planet.state.surfaceThermalResponse * mTemp);
@@ -95,7 +95,7 @@ ImpactEnvironment sphereImpactEnvironment(const planet::Planet& planet, size_t c
     double rockDensity = 2700.0;
     if (planet.grid && cell < n && planet.crust.felsic.size() == n && planet.crust.basalt.size() == n) {
         const double area = planet.grid->area[cell];
-        const double sedM = planet.crust.sediment.size() == n ? sedimentVolume(planet, cell) / area : 0.0;
+        const double sedM = planet.crust.sediment.size() == n ? isostasy::sedimentVolume(planet, cell) / area : 0.0;
         const double felM = planet.crust.felsic[cell] / area;
         const double basM = planet.crust.basalt[cell] / area;
         constexpr double SampleDepthM = 15'000.0;
@@ -411,9 +411,9 @@ bool applyCratersToPlanet(planet::Planet& planet) {
                 // The excavation solver transports solid sediment. It stops
                 // at an intrusion instead of taking the residue under it.
                 if (magma.intrusion.volume + magma.felsic.volume > 0.0)
-                    rockVolume = std::min(rockVolume, sedimentVolume(planet, i) + planet.crust.felsic[i] + planet.crust.basalt[i]);
+                    rockVolume = std::min(rockVolume, isostasy::sedimentVolume(planet, i) + planet.crust.felsic[i] + planet.crust.basalt[i]);
             }
-            const auto cut = cutSphereSurface(planet, i, rockVolume);
+            const auto cut = isostasy::cutSurface(planet, i, rockVolume);
             double ejectFelsic = cut.felsic;
             double ejectBasalt = cut.basalt;
             // Authoritative impact melt sheet emplacement into magmaticCrust (Grieve & Cintala 1992):
@@ -449,7 +449,7 @@ bool applyCratersToPlanet(planet::Planet& planet) {
             totalFelsicExc += ejectFelsic;
             totalBasaltExc += ejectBasalt;
             releasedWater += cut.water;
-            placeSphereSurfaceWater(planet, i, cut.water);
+            ocean::placeSurfaceWater(planet, i, cut.water);
         }
         releaseBoundWater(planet, releasedWater, CrustWaterDestination::Surface);
         // Giant impact ocean vaporization (Sleep et al. 1989; Zahnle & Sleep 2006):

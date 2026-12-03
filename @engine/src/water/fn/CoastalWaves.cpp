@@ -5,7 +5,7 @@
 #include "sphere/constant/Weather.hpp"
 #include "sphere/fn/SpectralAir.hpp"
 #include "sphere/fn/SphereQuery.hpp"
-#include "sphere/fn/Tsunami.hpp"
+#include "ocean/fn/Tsunami.hpp"
 #include "terrain/type/TerrainStream.hpp"
 #include "water/type/WaterTransfer.hpp"
 
@@ -337,7 +337,7 @@ void stepTsunamiCoast(WaterState& water, const VoxelWorld& world, const sim::Sph
         const auto dir = geometry::normalized(geometry::localToEcef(anchor, (baseX + ChunkSide / 2) * VoxelSize,
                                                          0.0, (baseZ + ChunkSide / 2) * VoxelSize));
         // Look a chunk either side of the front before taking any voxel samples.
-        if (sim::tsunamiSignals(sphere, dir, calendarSeconds, 6.0).empty()) continue;
+        if (ocean::tsunamiSignals(sphere, dir, calendarSeconds, 6.0).empty()) continue;
         // The pressure and astronomical tide are evaluated at this coast, never
         // at a player. Hold them constant over a four-metre chunk.
         const double pressureAnomalyPa = sphere.air.pressure.empty() ? 0.0 : sim::waterSurfacePressureAnomaly(
@@ -379,7 +379,7 @@ void stepTsunamiCoast(WaterState& water, const VoxelWorld& world, const sim::Sph
                     const double h = sea - (bottom ? *bottom + 1 : bedMin) * VoxelSize;
                     const auto u = geometry::normalized(geometry::localToEcef(anchor, (donor.x + 0.5) * VoxelSize,
                                                                     0.0, (donor.z + 0.5) * VoxelSize));
-                    const auto wave = sim::sampleTsunami(sphere, u, h, calendarSeconds);
+                    const auto wave = ocean::sampleTsunami(sphere, u, h, calendarSeconds);
                     const auto flow = geometry::ecefVectorToLocal(anchor, wave.velocity);
                     if (wave.height <= 0.0 || flow.x * off.x + flow.z * off.z >= 0.0) continue;
                     const double surface = sea + wave.height;
