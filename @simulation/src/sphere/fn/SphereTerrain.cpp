@@ -8,9 +8,10 @@
 #include "sphere/fn/Impacts.hpp"
 #include "petrology/fn/MagmaComposition.hpp"
 #include "sphere/fn/SphereColumnLoad.hpp"
-#include "sphere/fn/SphereLandform.hpp"
+#include "geomorphology/fn/Landform.hpp"
+#include "hydrology/fn/RiverWater.hpp"
 #include "ocean/fn/Marine.hpp"
-#include "sphere/fn/SphereRiverWater.hpp"
+#include "sphere/fn/SphereSurface.hpp"
 #include "sphere/fn/VolcanicDeposit.hpp"
 #include "sphere/fn/VolcanicFlow.hpp"
 
@@ -173,7 +174,7 @@ SphereTerrainColumn sampleSphereTerrain(const planet::Planet& planet, const grid
             : thickness(grid, planet.crust.basaltSediment, tri) * (petrology::BasaltDensity / petrology::SedimentDensity);
         column.cover = felsicCover + basaltCover;
         if (planet.landform) {
-            const auto detail = sampleSphereLandform(*planet.landform, tri, u, filterMeters, coarseFace);
+            const auto detail = geomorphology::sampleLandform(*planet.landform, tri, u, filterMeters, coarseFace);
             const double dFelsic = std::max(-column.felsicM, double(detail.layers[0]));
             const double dBasalt = std::max(-column.basaltM, double(detail.layers[1]));
             const double dCover = std::max(-column.cover, double(detail.layers[2]) + double(detail.layers[3]));
@@ -263,7 +264,7 @@ SphereTerrainColumn sampleSphereTerrain(const planet::Planet& planet, const grid
     const double naturalBed = column.ground;
     applyVolcanicDeposit(column, planet, u, filterMeters, gradient);
     if (!primordial && sphereWaterSurface(column) == ocean::DryWaterLevel && planet.riverWater) {
-        const auto channel = sampleSphereRiver(planet, tri, u, filterMeters, coarseFace);
+        const auto channel = hydrology::sampleRiver(planet, tri, u, filterMeters, coarseFace);
         if (channel.depthM > 0.0 && naturalBed + channel.depthM > column.ground) {
             column.riverLevel = naturalBed + channel.depthM;
             column.riverVelocity = channel.velocity;

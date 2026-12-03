@@ -52,21 +52,21 @@
 #include "sphere/fn/SphereCrust.hpp"
 #include "sphere/fn/SphereCrustWater.hpp"
 #include "sphere/fn/SphereHeatPipes.hpp"
-#include "sphere/fn/SphereHypsometry.hpp"
+#include "geomorphology/fn/Hypsometry.hpp"
 #include "sphere/fn/SphereLid.hpp"
 #include "ocean/fn/Marine.hpp"
 #include "sphere/fn/SphereMeltSupply.hpp"
-#include "sphere/type/SphereRiverWater.hpp"
+#include "hydrology/type/RiverWater.hpp"
 #include "sphere/fn/SpherePlanet.hpp"
 #include "sphere/fn/SphereRheology.hpp"
 #include "sphere/fn/SphereSlabPath.hpp"
 #include "sphere/fn/SphereSubduction.hpp"
 #include "sphere/fn/SphereTectonics.hpp"
 #include "radiation/fn/WaterPhase.hpp"
-#include "sphere/type/SphereLandform.hpp"
+#include "geomorphology/type/Landform.hpp"
 #include "isostasy/fn/ElasticThickness.hpp"
-#include "isostasy/fn/SurfaceElevation.hpp"
 #include "isostasy/fn/SurfaceCut.hpp"
+#include "isostasy/fn/SurfaceElevation.hpp"
 #include "ocean/fn/SeaLevel.hpp"
 
 #include <algorithm>
@@ -731,7 +731,7 @@ void checkTrack1ContinentalStructure() {
             "burial diagenesis and lower-crustal channel flow compact deep sediment and spread overthickened orogens conservatively");
 
     // 4. Hypsometry measurement and gate contract check.
-    SphereHypsometry ideal{};
+    geomorphology::Hypsometry ideal{};
     ideal.hasOcean = true;
     ideal.icoLevel = planet::DefaultGridLevel;
     ideal.landShare = 0.28;
@@ -756,9 +756,9 @@ void checkTrack1ContinentalStructure() {
     ideal.hills = 0.20;
     ideal.plateaus = 0.20;
     ideal.mountains = 0.15;
-    require(checkSphereHypsometry(ideal).passed, "Earth-like hypsometry satisfies checkSphereHypsometry");
+    require(geomorphology::checkHypsometry(ideal).passed, "Earth-like hypsometry satisfies checkHypsometry");
     ideal.landQuartilesM[1] = 2600.0;
-    require(!checkSphereHypsometry(ideal).passed, "plateau-world median land height (2600 m) fails checkSphereHypsometry");
+    require(!geomorphology::checkHypsometry(ideal).passed, "plateau-world median land height (2600 m) fails checkHypsometry");
 }
 
 void checkBalik1PhysicsKernels() {

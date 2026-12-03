@@ -5,7 +5,7 @@
 #include "ocean/constant/SeaLevel.hpp"
 #include "ocean/fn/MarineInternal.hpp"
 #include "ocean/fn/WaterBasins.hpp"
-#include "sphere/type/SphereRiverWater.hpp"
+#include "hydrology/type/RiverWater.hpp"
 
 #include <algorithm>
 #include <cmath>

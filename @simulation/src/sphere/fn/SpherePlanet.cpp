@@ -26,16 +26,17 @@
 #include "ocean/fn/CoastErosion.hpp"
 #include "sphere/fn/SphereCrust.hpp"
 #include "sphere/fn/SphereCrustWater.hpp"
-#include "sphere/fn/SphereLandform.hpp"
+#include "geomorphology/fn/Landform.hpp"
+#include "geomorphology/fn/AeolianWind.hpp"
 #include "mantle/fn/Mantle.hpp"
 #include "ocean/fn/Marine.hpp"
 #include "sphere/fn/SphereHeatPipes.hpp"
 #include "profile/fn/StepProfile.hpp"
-#include "sphere/fn/SphereRiverWater.hpp"
+#include "hydrology/fn/Rivers.hpp"
+#include "hydrology/fn/RiverWater.hpp"
 #include "sphere/fn/SphereSlabPath.hpp"
 #include "sphere/fn/SphereSurface.hpp"
 #include "sphere/fn/SphereTectonics.hpp"
-#include "sphere/fn/SphereWind.hpp"
 
 #include "ocean/constant/SeaLevel.hpp"
 #include "isostasy/fn/SurfaceElevation.hpp"
@@ -62,20 +63,20 @@ constexpr double PrimordialMaficDepth = 4500.0;      // m basalt-equivalent shal
 constexpr double TotalBasaltInventory = 4.5e19;      // m³ finite mafic crust + upper mantle reservoir
 
 void publishSurface(planet::Planet& planet, core::Workers* workers) {
-    drainSphereRivers(planet);
+    hydrology::drainRivers(planet);
     if (planet.ocean.marineCellM3.empty()) ocean::solveSeaLevel(planet);
     else ocean::publishMarineGeometry(planet);
     updateMeanSphereRain(planet, workers);
-    erodeSphereSurface(planet, 0.0);
+    hydrology::erodeSurface(planet, 0.0);
     // Circulation and mapped climate use the same heads that the player reads.
     // Authoritative crustal geotherm/digFloor are owned exclusively by runGeologicalStep
     // so publishSurface never mutates geological state read by future evolution steps.
     finalizeSphereClimate(planet, nullptr, workers);
     locateVolcanicVents(planet);
     if (planet.ocean.surfaceWater > 0.0 && planet.landform && !planet.ocean.marineCellM3.empty()) {
-        SphereRiverFunding riverFunding;
-        erodeSphereSurface(planet, 0.0, {}, &riverFunding);
-        fillSphereRivers(planet, riverFunding, 1.0, workers);
+        hydrology::RiverFunding riverFunding;
+        hydrology::erodeSurface(planet, 0.0, {}, &riverFunding);
+        hydrology::fillRivers(planet, riverFunding, 1.0, workers);
         if (planet.riverWater) ocean::publishMarineGeometry(planet, true);
     }
 }
@@ -133,7 +134,7 @@ void runGeologicalStep(planet::Planet& planet, double dtYears, core::Workers* wo
                        MantleFeedbackScratch& feedback) {
     profile::StepProfile* prof = profile::activeProfile();
     if (prof) prof->steps.fetch_add(1, std::memory_order_relaxed);
-    drainSphereRivers(planet);
+    hydrology::drainRivers(planet);
     const double previous = planet.time;
     const bool wasWet = planet.ocean.surfaceWater > 0.0;
     const double potential = planet.state.mantlePotentialKelvin;
@@ -235,7 +236,7 @@ void runGeologicalStep(planet::Planet& planet, double dtYears, core::Workers* wo
             stepRiverExchange.assign(size_t(planet.grid->cells), hydrology::RiverExchange{});
             {
                 profile::ScopedTimer timer(prof ? &prof->riversUs : nullptr);
-                erodeSphereSurface(planet, dtYears, stepRiverExchange);
+                hydrology::erodeSurface(planet, dtYears, stepRiverExchange);
             }
             for (size_t i = 0; i < stepRiverExchange.size(); ++i) {
                 for (size_t k = 0; k < 4; ++k) planet.hydrology.landformExchange[i].removedM3[k] += stepRiverExchange[i].removedM3[k];
@@ -246,10 +247,10 @@ void runGeologicalStep(planet::Planet& planet, double dtYears, core::Workers* wo
                 profile::ScopedTimer timer(prof ? &prof->coastsUs : nullptr);
                 ocean::erodeCoasts(planet, dtYears, workers, planet.hydrology.landformExchange);
             }
-            SphereWindStep wind{};
+            geomorphology::AeolianWindStep wind{};
             {
                 profile::ScopedTimer timer(prof ? &prof->windUs : nullptr);
-                wind = transportSphereSand(planet, dtYears, true, workers, planet.hydrology.landformExchange);
+                wind = geomorphology::transportSand(planet, dtYears, true, workers, planet.hydrology.landformExchange);
             }
             const bool eroded = (planet.ledger.eroded != priorEroded) || wind.moved;
             if (eroded) {
@@ -284,10 +285,10 @@ void runGeologicalStep(planet::Planet& planet, double dtYears, core::Workers* wo
     } else {
         std::fill(planet.hydrology.riverDischarge.begin(), planet.hydrology.riverDischarge.end(), 0.0f);
         planet.hydrology.landformExchange.resize(size_t(planet.grid->cells));
-        SphereWindStep wind{};
+        geomorphology::AeolianWindStep wind{};
         {
             profile::ScopedTimer timer(prof ? &prof->windUs : nullptr);
-            wind = transportSphereSand(planet, dtYears, false, workers, planet.hydrology.landformExchange);
+            wind = geomorphology::transportSand(planet, dtYears, false, workers, planet.hydrology.landformExchange);
         }
         if (wind.moved) {
             equilibrateElevationAndWater(planet, prof, workers, planet.ocean.surfaceWater > 0.0 || wasWet, false, settleWater);
@@ -326,7 +327,7 @@ void runGeologicalStep(planet::Planet& planet, double dtYears, core::Workers* wo
     }
     {
         profile::ScopedTimer timer(prof ? &prof->landformUs : nullptr);
-        advanceSphereLandform(planet, workers, dtYears, weathered);
+        geomorphology::advanceLandform(planet, workers, dtYears, weathered);
     }
 }
 

@@ -4,21 +4,25 @@
 #include "geometry/constant/Sphere.hpp"
 #include "geometry/fn/Metric.hpp"
 #include "petrology/constant/Crust.hpp"
-#include "sphere/fn/ChannelProfile.hpp"
-#include "grid/fn/IcoGrid.hpp"
-#include "sphere/fn/SphereChannelEvolution.hpp"
-#include "sphere/fn/SphereChannelMesh.hpp"
-#include "ocean/fn/CoastErosion.hpp"
-#include "sphere/fn/SphereColumnLoad.hpp"
+#include "geomorphology/fn/AeolianWind.hpp"
+#include "geomorphology/fn/Landform.hpp"
+#include "geomorphology/fn/LandformFlow.hpp"
 #include "grid/fn/DetailGrid.hpp"
-#include "sphere/fn/SphereLandform.hpp"
-#include "sphere/fn/SphereLandformFlow.hpp"
+#include "grid/fn/IcoGrid.hpp"
+#include "geomorphology/fn/Landform.hpp"
+#include "geomorphology/fn/LandformFlow.hpp"
+#include "grid/fn/DetailGrid.hpp"
+#include "hydrology/fn/ChannelEvolution.hpp"
+#include "hydrology/fn/ChannelMesh.hpp"
+#include "hydrology/fn/ChannelProfile.hpp"
+#include "hydrology/fn/Rivers.hpp"
+#include "hydrology/type/Channels.hpp"
+#include "ocean/fn/CoastErosion.hpp"
 #include "ocean/fn/Marine.hpp"
 #include "ocean/fn/Ocean.hpp"
+#include "sphere/fn/SphereColumnLoad.hpp"
 #include "sphere/fn/SphereQuery.hpp"
 #include "sphere/fn/SphereSurface.hpp"
-#include "sphere/fn/SphereWind.hpp"
-#include "sphere/type/SphereChannels.hpp"
 
 #include "ocean/constant/SeaLevel.hpp"
 #include <algorithm>
@@ -31,6 +35,8 @@
 
 using namespace derivean;
 using namespace derivean::sim;
+using namespace derivean::hydrology;
+using namespace derivean::geomorphology;
 
 namespace {
 
@@ -81,7 +87,7 @@ planet::Planet slopedDrainage() {
     return world;
 }
 
-std::array<double, 4> checkLayerVolumes(const SphereLandform& landform) {
+std::array<double, 4> checkLayerVolumes(const Landform& landform) {
     const auto& grid = *landform.grid;
     const double tolerance = 8.0 * std::numeric_limits<float>::epsilon();
     std::array<double, 4> totalMoved{};
@@ -193,9 +199,9 @@ void checkShoreline(core::Workers& workers) {
         regional.topography.elevation[i] = elevation;
     }
 
-    erodeSphereSurface(regional, regional.time, regional.hydrology.landformExchange);
+    erodeSurface(regional, regional.time, regional.hydrology.landformExchange);
     auto detailed = regional;
-    advanceSphereLandform(detailed, &workers, regional.time);
+    advanceLandform(detailed, &workers, regional.time);
     require(detailed.landform && std::any_of(mixed->v.begin(), mixed->v.end(), [&](int i) {
         return !regional.ocean.oceanWet[i] && detailed.landform->active[i];
     }), "accepted transfer creates fine relief in the dry part of a coastal column");
@@ -256,13 +262,13 @@ void checkDrainageContinuity(core::Workers& single, core::Workers& parallel) {
     world.hydrology.freshwaterLevel[size_t(lakeCell)] = double(world.topography.elevation[size_t(lakeCell)]) + 250.0;
 
     auto detail = grid::makeDetailGrid(world.grid);
-    auto landform = std::make_shared<SphereLandform>();
+    auto landform = std::make_shared<Landform>();
     landform->grid = detail;
     landform->relief.assign(detail->centre.size(), LandformLayers{});
     landform->active.assign(size_t(grid.cells), 0);
     world.landform = landform;
 
-    const auto columns = readSphereRiverTerrain(world, &parallel);
+    const auto columns = readRiverTerrain(world, &parallel);
     const size_t n = columns.size();
 
     // Punch deliberate deep local depressions (isolated single-vertex pits and a 2-vertex basin)
@@ -362,8 +368,8 @@ void checkCoastalAndAeolianExchange(core::Workers& workers) {
     {
         auto fast = slopedDrainage();
         fast.time = 2.0e6;
-        erodeSphereSurface(fast, 2.0e6, fast.hydrology.landformExchange);
-        advanceSphereLandform(fast, &workers, 2.0e6);
+        erodeSurface(fast, 2.0e6, fast.hydrology.landformExchange);
+        advanceLandform(fast, &workers, 2.0e6);
         require(fast.landform && fast.landform->years == fast.time &&
                 std::any_of(fast.landform->active.begin(), fast.landform->active.end(),
                             [](uint8_t a) { return a != 0; }),
@@ -471,7 +477,7 @@ void checkCoastalAndAeolianExchange(core::Workers& workers) {
         const auto beforeSed = wind.crust.sediment;
         const auto beforeBasSed = wind.crust.basaltSediment;
 
-        const auto step = transportSphereSand(wind, 1.0e4, true, &workers, wind.hydrology.landformExchange);
+        const auto step = transportSand(wind, 1.0e4, true, &workers, wind.hydrology.landformExchange);
         require(step.moved, "aeolian fixture transports equatorial sand");
 
         double remF = 0.0, remB = 0.0, depF = 0.0, depB = 0.0;
@@ -527,13 +533,13 @@ void checkMultiTributaryAndGorgeIncision(core::Workers& workers) {
     {
         auto world = slopedDrainage();
         const auto& grid = *world.grid;
-        auto bed = std::make_shared<SphereLandform>();
+        auto bed = std::make_shared<Landform>();
         bed->grid = grid::makeDetailGrid(world.grid);
         bed->relief.assign(bed->grid->centre.size(), LandformLayers{});
         bed->active.assign(size_t(grid.cells), 0);
         world.landform = bed;
 
-        const auto columns = readSphereRiverTerrain(world, &workers);
+        const auto columns = readRiverTerrain(world, &workers);
         const auto flow = routeLandformChannels(*bed->grid, columns, bed->relief, &workers);
         std::vector<hydrology::RiverExchange> paid(size_t(grid.cells));
         double budget = 0.0;
@@ -543,9 +549,9 @@ void checkMultiTributaryAndGorgeIncision(core::Workers& workers) {
                 budget += paid[i].removedM3[1];
             }
         }
-        auto shapes = evolveSphereChannels(world, *bed, nullptr, paid, &flow, 0.0);
+        auto shapes = evolveChannels(world, *bed, nullptr, paid, &flow, 0.0);
         require(shapes && !shapes->cuts.empty(), "accepted basalt erosion incises channels");
-        indexSphereChannels(grid, *shapes);
+        indexChannels(grid, *shapes);
 
         std::vector<int> cutsPerOwner(size_t(grid.cells), 0);
         double geometry = 0.0;
@@ -569,7 +575,7 @@ void checkMultiTributaryAndGorgeIncision(core::Workers& workers) {
 
         // Sample the outer interfluve on every bank triangle of every channel: never raised above bare bed!
         auto withChannels = world;
-        auto withBed = std::make_shared<SphereLandform>(*bed);
+        auto withBed = std::make_shared<Landform>(*bed);
         withBed->channels = shapes;
         withChannels.landform = withBed;
         for (const auto& reach : shapes->cuts) {
@@ -623,7 +629,7 @@ void checkMultiTributaryAndGorgeIncision(core::Workers& workers) {
         require(target >= 0, "gorge fixture finds a dry V-valley axis coarse cell");
         const double approxMargin = double(gorge.topography.elevation[size_t(target)]) - gorge.ocean.seaLevel;
         gorge.hydrology.landformExchange[size_t(target)].removedM3[0] = 3.0 * approxMargin * grid.area[size_t(target)];
-        advanceSphereLandform(gorge, &workers, 1.0e6);
+        advanceLandform(gorge, &workers, 1.0e6);
         require(gorge.landform && gorge.landform->active[size_t(target)], "gorge erosion produces active fine relief");
         const auto& detail = *gorge.landform->grid;
         double deepestCut = 0.0;
@@ -647,7 +653,7 @@ void checkMultiTributaryAndGorgeIncision(core::Workers& workers) {
         // the deepest gorge vertices violate their new dryOrWetMargin; verify reconcileLandform
         // trims them locally without flattening adjacent interfluves.
         auto rec = gorge;
-        auto pre = std::make_shared<SphereLandform>(*gorge.landform);
+        auto pre = std::make_shared<Landform>(*gorge.landform);
         const double priorDeepest = -double(pre->relief[size_t(deepestVertex)][0]);
         const double deepestGround = grid::sampleField(rec.topography.elevation, grid::detailAnchorAt(detail, deepestVertex));
         double minRingElev = double(rec.topography.elevation[size_t(target)]);
@@ -667,7 +673,7 @@ void checkMultiTributaryAndGorgeIncision(core::Workers& workers) {
             maxBeforePos = std::max(maxBeforePos, double(pre->relief[size_t(v)][0]));
         }
         rec.landform = pre;
-        advanceSphereLandform(rec, &workers, 0.0, false);
+        advanceLandform(rec, &workers, 0.0, false);
         const double afterDeepest = -double(rec.landform->relief[size_t(deepestVertex)][0]);
         const double newMargin = deepestGround - newSeaLevel;
         double maxAfterPos = 0.0;
@@ -765,14 +771,14 @@ void checkSubsurfaceLithologyAndMohoAlignment() {
 
 void testSphereLandform() {
     auto regional = slopedDrainage();
-    erodeSphereSurface(regional, regional.time, regional.hydrology.landformExchange);
+    erodeSurface(regional, regional.time, regional.hydrology.landformExchange);
     require(regional.ledger.eroded > 0.0 && regional.ledger.deposited > 0.0, "coarse river produces accepted cuts and deposits");
 
     auto one = regional;
     auto many = regional;
     core::Workers single(1), parallel(4);
-    advanceSphereLandform(one, &single, regional.time);
-    advanceSphereLandform(many, &parallel, regional.time);
+    advanceLandform(one, &single, regional.time);
+    advanceLandform(many, &parallel, regional.time);
     require(one.landform && many.landform, "accepted exchange commits a fine state");
     require(one.landform->relief == many.landform->relief && one.landform->active == many.landform->active,
             "fine routing and placement are identical with one and four workers");
@@ -792,7 +798,7 @@ void testSphereLandform() {
     std::fill(one.crust.felsic.begin(), one.crust.felsic.end(), 0.0);
     constexpr double PendingYears = 1e6;
     one.time += PendingYears;
-    advanceSphereLandform(one, &parallel, PendingYears);
+    advanceLandform(one, &parallel, PendingYears);
     require(one.landform->years == prior->years, "host exhaustion is settled inside a pending terrain interval");
     for (size_t i = 0; i < prior->relief.size(); ++i) {
         const auto& before = prior->relief[i];
@@ -823,7 +829,7 @@ void testSphereLandform() {
         local.lid.shearRate.assign(local.grid->cells, 0.0f);
         local.lid.divergence[size_t(dryCell)] = -5.0e-8f;
         local.hydrology.landformExchange[size_t(remoteCell)].depositedM3[0] = 1.0;
-        advanceSphereLandform(local, &parallel, local.time);
+        advanceLandform(local, &parallel, local.time);
         require(local.landform && !local.landform->active[size_t(dryCell)],
                 "remote sediment exchange does not synthesize tectonic relief on an untouched cell");
     }

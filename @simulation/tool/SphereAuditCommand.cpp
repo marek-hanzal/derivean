@@ -14,7 +14,7 @@
 #include "sphere/fn/PlanetWater.hpp"
 #include "sphere/fn/PlanetCarbon.hpp"
 #include "sphere/fn/SphereColumnLoad.hpp"
-#include "sphere/fn/SphereHypsometry.hpp"
+#include "geomorphology/fn/Hypsometry.hpp"
 #include "sphere/fn/SphereLid.hpp"
 #include "mantle/fn/Mantle.hpp"
 #include "ocean/fn/Marine.hpp"
@@ -407,9 +407,9 @@ int sphereAuditCommand(const Arguments& arguments) {
         qAt(landHeights, 0.25), qAt(landHeights, 0.50), qAt(landHeights, 0.75),
         qAt(landHeights, 0.95), qAt(landHeights, 1.0),
         qAt(oceanDepths, 0.0), qAt(oceanDepths, 0.50));
-    const SphereHypsometry hypso = measureSphereHypsometry(planet);
-    const SphereHypsometryGate hypsoGate = checkSphereHypsometry(hypso);
-    printSphereHypsometry(hypso, checkHypso ? &hypsoGate : nullptr);
+    const geomorphology::Hypsometry hypso = geomorphology::measureHypsometry(planet);
+    const geomorphology::HypsometryGate hypsoGate = geomorphology::checkHypsometry(hypso);
+    geomorphology::printHypsometry(hypso, checkHypso ? &hypsoGate : nullptr);
     const TerrainArtifactDiag td = measureTerrainArtifacts(planet);
     std::printf("Terrain diag: max1CellSpike=%.0f m (p95=%.0f m) | nyquist2Cell=%.1f%% | maxMagma=%.2f km (landCells=%d)\n",
         td.maxSpikeM, td.p95SpikeM, td.nyquistPct, td.maxMagmaKm, td.landCells);

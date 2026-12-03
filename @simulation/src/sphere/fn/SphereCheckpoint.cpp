@@ -4,15 +4,15 @@
 #include "sphere/fn/SphereCheckpoint.hpp"
 
 #include "core/fn/ByteCodec.hpp"
-#include "sphere/fn/ChannelProfile.hpp"
-#include "grid/fn/IcoGrid.hpp"
-#include "sphere/fn/Impacts.hpp"
-#include "sphere/fn/SphereChannelMesh.hpp"
+#include "geomorphology/type/Landform.hpp"
 #include "grid/fn/DetailGrid.hpp"
+#include "grid/fn/IcoGrid.hpp"
+#include "hydrology/fn/ChannelMesh.hpp"
+#include "hydrology/fn/ChannelProfile.hpp"
+#include "hydrology/type/Channels.hpp"
+#include "hydrology/type/RiverWater.hpp"
 #include "mantle/fn/Mantle.hpp"
-#include "sphere/type/SphereChannels.hpp"
-#include "sphere/type/SphereLandform.hpp"
-#include "sphere/type/SphereRiverWater.hpp"
+#include "sphere/fn/Impacts.hpp"
 
 #include <array>
 #include <cmath>
@@ -535,7 +535,7 @@ SphereCheckpointLoadResult loadSphereCheckpoint(
     bool hasLandform = false;
     r.flag(hasLandform);
     if (hasLandform) {
-        auto lf = std::make_shared<SphereLandform>();
+        auto lf = std::make_shared<geomorphology::Landform>();
         lf->grid = grid::makeDetailGrid(p.grid);
         r.pod(lf->years);
         r.vecPod(lf->relief);
@@ -547,7 +547,7 @@ SphereCheckpointLoadResult loadSphereCheckpoint(
             r.pod(cutCount);
             if (!r.ok || cutCount == 0 || cutCount > uint64_t(p.grid->triangles.size()) * 16ULL)
                 return std::nullopt;
-            auto ch = std::make_shared<SphereChannels>();
+            auto ch = std::make_shared<hydrology::Channels>();
             ch->cuts.resize(size_t(cutCount));
             for (auto& cut : ch->cuts) {
                 r.pod(cut.rim);
@@ -561,14 +561,14 @@ SphereCheckpointLoadResult loadSphereCheckpoint(
                         return std::nullopt;
                 }
                 for (double f : cut.fraction) {
-                    if (!std::isfinite(f) || !(f > 0.0 && f <= ChannelMaxBankShare))
+                    if (!std::isfinite(f) || !(f > 0.0 && f <= hydrology::ChannelMaxBankShare))
                         return std::nullopt;
                 }
                 for (double d : cut.depthM) {
                     if (!std::isfinite(d) || d < 0.0) return std::nullopt;
                 }
             }
-            indexSphereChannels(*p.grid, *ch);
+            hydrology::indexChannels(*p.grid, *ch);
             lf->channels = std::move(ch);
         }
         p.landform = std::move(lf);
@@ -577,7 +577,7 @@ SphereCheckpointLoadResult loadSphereCheckpoint(
     bool hasRiverWater = false;
     r.flag(hasRiverWater);
     if (hasRiverWater) {
-        auto rw = std::make_shared<SphereRiverWater>();
+        auto rw = std::make_shared<hydrology::RiverWater>();
         r.pod(rw->volumeM3);
         r.pod(rw->priorSurfaceWater);
         r.pod(rw->priorSeaLevel);

@@ -23,7 +23,7 @@
 #include "sphere/fn/WeatherGrid.hpp"
 #include "sphere/fn/WeatherTransport.hpp"
 #include "sphere/fn/WeatherWater.hpp"
-#include "sphere/type/SphereRiverWater.hpp"
+#include "hydrology/type/RiverWater.hpp"
 #include <algorithm>
 #include <utility>
 #include <cmath>

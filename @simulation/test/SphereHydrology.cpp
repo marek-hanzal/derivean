@@ -2,9 +2,11 @@
 // storage through circulation, drainage and its material transport.
 #include "astronomy/constant/Sky.hpp"
 #include "mantle/fn/SilicateThermal.hpp"
-#include "sphere/constant/Fluvial.hpp"
+#include "hydrology/constant/Fluvial.hpp"
 #include "chronology/constant/Timeline.hpp"
 #include "hydrology/fn/Evaporation.hpp"
+#include "hydrology/fn/Lake.hpp"
+#include "hydrology/fn/Rivers.hpp"
 #include "mantle/constant/Mantle.hpp"
 #include "physics/constant/Earth.hpp"
 #include "physics/constant/Water.hpp"
@@ -23,9 +25,9 @@
 #include "sphere/fn/SphereSurfacePhase.hpp"
 #include "sphere/fn/SpectralAir.hpp"
 #include "spectral/fn/SpectralBasis.hpp"
-#include "ocean/fn/Ocean.hpp"
-#include "sphere/fn/SphereLake.hpp"
+#include "hydrology/fn/Lake.hpp"
 #include "ocean/fn/Marine.hpp"
+#include "ocean/fn/Ocean.hpp"
 #include "mantle/fn/Mantle.hpp"
 #include "sphere/fn/SpherePlanet.hpp"
 #include "sphere/fn/SphereQuery.hpp"
@@ -350,22 +352,22 @@ void checkBasin() {
     auto& p = fixture.planet;
     const auto& g = *p.grid;
     expect(p.ocean.seaLevel > p.topography.elevation[fixture.floor] && !p.ocean.oceanWet[fixture.floor], "fixture floor is below the ocean datum on dry land");
-    erodeSphereSurface(p, 0.0);
+    hydrology::erodeSurface(p, 0.0);
     expect(p.hydrology.riverDischarge[fixture.ocean] == 0.0 && p.hydrology.freshwaterVolume == 0.0, "zero rain supplies no flow or lake");
 
     p.climate.precipitation[fixture.floor] = 0.01f;
-    erodeSphereSurface(p, 0.25);
+    hydrology::erodeSurface(p, 0.25);
     expect(p.hydrology.riverDischarge[fixture.ocean] == 0.0 && p.hydrology.freshwaterVolume == 0.0,
            "rain below evaporative demand cannot fill this lake terrace");
 
     p.climate.precipitation[fixture.floor] = 2.0f;
-    erodeSphereSurface(p, 0.0);
+    hydrology::erodeSurface(p, 0.0);
     expect(p.hydrology.riverDischarge[fixture.ocean] == 0.0 && p.hydrology.freshwaterVolume == 0.0,
            "computing river diagnostics cannot fill a dry basin");
 
     const float warm = p.climate.temperature[fixture.ocean];
     p.climate.temperature[fixture.ocean] = 270.0f;
-    erodeSphereSurface(p, 0.25);
+    hydrology::erodeSurface(p, 0.25);
     expect(p.hydrology.freshwaterVolume == 0.0, "a frozen sea cannot supply new lake water in the annual liquid cycle");
     p.climate.temperature[fixture.ocean] = warm;
 
@@ -373,19 +375,19 @@ void checkBasin() {
     const double inflow = (2.0 - demand) * g.area[fixture.floor];
     const double supply = demand * g.area[fixture.ocean];
     const double partial = 0.25 * std::min(inflow, supply);
-    erodeSphereSurface(p, 0.25);
+    hydrology::erodeSurface(p, 0.25);
     expect(p.hydrology.riverDischarge[fixture.ocean] == 0.0 && p.hydrology.freshwaterVolume == partial &&
                p.hydrology.freshwaterCellM3[fixture.floor] == partial,
            "a short interval stores only the delivered water and does not yet spill", p.hydrology.freshwaterVolume, partial);
     const double stage = p.hydrology.freshwaterLevel[fixture.floor];
     p.topography.elevation[fixture.floor] -= 0.25f;
     ocean::solveSeaLevel(p);
-    erodeSphereSurface(p, 0.0);
+    hydrology::erodeSurface(p, 0.0);
     expect(p.hydrology.freshwaterVolume == partial && p.hydrology.freshwaterLevel[fixture.floor] == stage - 0.25,
            "the bed can move under the lake without changing its stored volume", p.hydrology.freshwaterVolume, partial);
     p.topography.elevation[fixture.floor] += 0.25f;
 
-    erodeSphereSurface(p, 20.0);
+    hydrology::erodeSurface(p, 20.0);
     const double volume = -p.topography.elevation[fixture.floor] * g.area[fixture.floor];
     expect(p.hydrology.riverDischarge[fixture.ocean] > 0.0 && p.hydrology.freshwaterLevel[fixture.floor] == 0.0f
                && p.hydrology.freshwaterVolume == volume, "rain below marine datum fills and spills the inland basin", p.hydrology.freshwaterVolume, volume);
@@ -398,7 +400,7 @@ void checkBasin() {
     expect(std::abs(marine + volume - p.ocean.surfaceWater) / p.ocean.surfaceWater < 1e-12, "freshwater storage is held out of the marine volume");
 
     p.climate.precipitation[fixture.floor] = 0.0f;
-    erodeSphereSurface(p, 0.25);
+    hydrology::erodeSurface(p, 0.25);
     expect(p.hydrology.riverDischarge[fixture.ocean] == 0.0 &&
                p.hydrology.freshwaterVolume == volume - 0.25 * demand * g.area[fixture.floor],
            "evaporation lowers the stored lake without making it spill", p.hydrology.freshwaterVolume, volume);
@@ -543,7 +545,7 @@ void checkRetainedStage() {
     ocean::solveSeaLevel(p);
     const float formerBed = p.topography.elevation[shelf];
     p.topography.elevation[shelf] += 0.75f;
-    settleSphereLakes(p);
+    hydrology::settleLakes(p);
     ocean::solveSeaLevel(p);
     const double newLevel = priorLevel + (p.topography.elevation[shelf] - formerBed) * g.area[shelf] /
         (g.area[fixture.floor] + g.area[shelf]);
@@ -564,7 +566,7 @@ void checkFreshwaterExhaustion() {
     expect(p.ocean.seaLevel == ocean::DryWaterLevel && p.hydrology.freshwaterVolume == p.ocean.surfaceWater,
            "freshwater can temporarily use the full condensed inventory");
     const double evaporated = 0.25 * hydrology::evaporativeDemand(290.0f - 273.15f) * g.area[fixture.floor];
-    erodeSphereSurface(p, 0.25);
+    hydrology::erodeSurface(p, 0.25);
     ocean::solveSeaLevel(p);
     const double marine = (p.ocean.seaLevel - p.topography.elevation[fixture.ocean]) * g.area[fixture.ocean];
     expect(p.ocean.oceanWet[fixture.ocean] && !p.ocean.oceanWet[fixture.floor] &&
@@ -581,7 +583,7 @@ void checkFreshwaterExhaustion() {
     p.hydrology.freshwaterCellM3[fixture.sill] = g.area[fixture.sill];
     p.ocean.surfaceWater = p.hydrology.freshwaterCellM3[fixture.ocean] + p.hydrology.freshwaterCellM3[fixture.sill];
     ocean::solveSeaLevel(p);
-    settleSphereLakes(p);
+    hydrology::settleLakes(p);
     ocean::solveSeaLevel(p);
     expect(p.ocean.seaLevel == ocean::DryWaterLevel && p.hydrology.freshwaterVolume == p.ocean.surfaceWater &&
                p.hydrology.freshwaterLevel[fixture.ocean] == 2.0 && p.hydrology.freshwaterLevel[fixture.sill] == 2.0,
@@ -596,7 +598,7 @@ void checkFreshwaterExhaustion() {
     p.ocean.surfaceWater = 253'633'702.41237113;
     p.hydrology.freshwaterCellM3[fixture.ocean] = p.ocean.surfaceWater;
     ocean::solveSeaLevel(p);
-    settleSphereLakes(p);
+    hydrology::settleLakes(p);
     ocean::solveSeaLevel(p);
     expect(p.ocean.seaLevel == ocean::DryWaterLevel && p.hydrology.freshwaterVolume == p.ocean.surfaceWater,
            "a rounded terminal depth beneath the datum cannot release the lake into a false sea",
@@ -627,22 +629,22 @@ void checkNestedLakeSpill() {
     };
 
     loadUpperPond(1.0);
-    settleSphereLakes(p);
+    hydrology::settleLakes(p);
     expect(p.hydrology.freshwaterCellM3[2] == 1.0 && p.hydrology.freshwaterCellM3[4] == 0.0,
            "water cannot shift into a lower inner pocket below its separating saddle");
     p.climate.precipitation[2] = 2.0f;
-    erodeSphereSurface(p, 0.25);
+    hydrology::erodeSurface(p, 0.25);
     expect(p.hydrology.freshwaterCellM3[2] > 1.0 && p.hydrology.freshwaterCellM3[2] < 5.0 && p.hydrology.freshwaterCellM3[4] == 0.0,
            "rain first fills the same local pond without crossing its saddle early");
 
     loadUpperPond(5.0);
     p.climate.precipitation[2] = 1.0f;
-    erodeSphereSurface(p, 2.0);
+    hydrology::erodeSurface(p, 2.0);
     expect(p.hydrology.freshwaterCellM3[2] == 5.0 && p.hydrology.freshwaterCellM3[4] == 0.0,
            "incoming overflow below local evaporation does not raise a downstream pond");
     loadUpperPond(5.0);
     p.climate.precipitation[2] = 2.0f;
-    erodeSphereSurface(p, 2.0);
+    hydrology::erodeSurface(p, 2.0);
     const double evaporation = hydrology::evaporativeDemand(290.0f - 273.15f);
     expect(std::abs(p.hydrology.freshwaterCellM3[4] - 2.0 * (2.0 - 2.0 * evaporation)) < 1e-12,
            "downstream storage receives upstream runoff after both ponds' evaporation", p.hydrology.freshwaterCellM3[4]);
@@ -652,18 +654,18 @@ void checkNestedLakeSpill() {
     p.ocean.surfaceWater += 1.5;
     ocean::solveSeaLevel(p);
     p.climate.precipitation[2] = float(evaporation) + 0.5f;
-    erodeSphereSurface(p, 2.0);
+    hydrology::erodeSurface(p, 2.0);
     const double preserved = 1.5 + 2.0 * (p.climate.precipitation[2] - 2.0 * evaporation);
     expect(std::abs(p.hydrology.freshwaterCellM3[4] - preserved) < 1e-12,
            "continuous inflow offsets ongoing evaporation in an existing receiving lake",
            p.hydrology.freshwaterCellM3[4], preserved);
 
     loadUpperPond(6.0);
-    settleSphereLakes(p);
+    hydrology::settleLakes(p);
     expect(p.hydrology.freshwaterCellM3[2] == 5.0 && p.hydrology.freshwaterCellM3[4] == 1.0 && p.hydrology.freshwaterVolume == 6.0,
            "one cubic metre above the verified saddle flows into the adjoining lower pocket");
     loadUpperPond(14.0);
-    settleSphereLakes(p);
+    hydrology::settleLakes(p);
     ocean::solveSeaLevel(p);
     expect(p.hydrology.freshwaterLevel[2] == p.hydrology.freshwaterLevel[3] && p.hydrology.freshwaterLevel[3] == p.hydrology.freshwaterLevel[4] &&
                std::abs(p.hydrology.freshwaterLevel[2] - (5.0 + 2.0 / 3.0)) < 1e-12 &&
@@ -672,15 +674,15 @@ void checkNestedLakeSpill() {
            p.hydrology.freshwaterLevel[2], p.hydrology.freshwaterVolume);
     p.climate.precipitation[2] = 0.0f;
     p.climate.temperature[4] = 270.0f;
-    erodeSphereSurface(p, 100.0);
+    hydrology::erodeSurface(p, 100.0);
     expect(p.hydrology.freshwaterCellM3[2] == 0.0 && p.hydrology.freshwaterCellM3[4] == 7.0 && p.hydrology.freshwaterVolume == 7.0 &&
                p.hydrology.freshwaterLevel[4] == 5.0,
            "the colder pond keeps its own column once drawdown exposes the saddle", p.hydrology.freshwaterVolume);
 
     loadUpperPond(14.0);
-    settleSphereLakes(p);
+    hydrology::settleLakes(p);
     p.climate.temperature[4] = 290.0f;
-    erodeSphereSurface(p, 100.0);
+    hydrology::erodeSurface(p, 100.0);
     expect(p.hydrology.freshwaterVolume == 0.0 && p.hydrology.freshwaterLevel[2] == ocean::DryWaterLevel &&
                p.hydrology.freshwaterLevel[4] == ocean::DryWaterLevel,
            "all tiers of an already merged lake evaporate during a long dry interval", p.hydrology.freshwaterVolume);
@@ -832,15 +834,15 @@ void checkDryMarineSeed() {
 
 void checkSediment() {
     constexpr double discharge = 1e11, reachArea = 110000.0 * 110000.0;
-    const auto pass = sphereSedimentPassage(discharge, reachArea);
-    const auto half = sphereSedimentPassage(discharge, 0.5 * reachArea);
-    const double expectedIncoming = std::exp(-FluvialSettlingMPerYear * (reachArea / discharge));
+    const auto pass = hydrology::sedimentPassage(discharge, reachArea);
+    const auto half = hydrology::sedimentPassage(discharge, 0.5 * reachArea);
+    const double expectedIncoming = std::exp(-hydrology::FluvialSettlingMPerYear * (reachArea / discharge));
     expect(std::abs(pass.incoming - expectedIncoming) < 1e-12 && pass.incoming > 0.70 && pass.local > pass.incoming,
            "the reference reach settles local supply over only its remaining path", pass.incoming, pass.local);
     expect(std::abs(pass.incoming - half.incoming * half.incoming) < 1e-15 &&
                std::abs(pass.local - 0.5 * half.local * (1.0 + half.incoming)) < 1e-15,
            "incoming and distributed sediment passage are invariant under subdividing a uniform reach");
-    const auto stopped = sphereSedimentPassage(0.0, reachArea);
+    const auto stopped = hydrology::sedimentPassage(0.0, reachArea);
     expect(stopped.incoming == 0.0 && stopped.local == 0.0, "a reach without discharge retains its sediment");
     expect(std::abs(isostasy::sedimentVolume(1.0, 1.0) * 2550.0 - 5825.0) < 1e-10, "bulk sediment volume follows source mass");
 
@@ -854,7 +856,7 @@ void checkSediment() {
     p.ledger.initialBasalt = source;
     expect(isostasy::cutBedrock(p, src, 1.0).basalt == 0.0 && p.crust.basalt[src] == source,
            "cuts below stock precision cannot add rock to the transported load");
-    erodeSphereSurface(p, 1e5);
+    hydrology::erodeSurface(p, 1e5);
     expect(p.ocean.surfaceWater > 0.0 && p.crust.basalt[src] == source && p.ledger.eroded == 0.0,
            "the existence of a separate ocean cannot make a dry reach carry sediment");
     p.climate.precipitation[src] = 2.0f;
@@ -862,14 +864,14 @@ void checkSediment() {
     const double cover = 150.0 * p.grid->area[src];
     sheltered.crust.sediment[src] = cover;
     sheltered.ledger.initialFelsic += cover;
-    erodeSphereSurface(p, 1e5);
+    hydrology::erodeSurface(p, 1e5);
     expect(p.crust.basalt[src] < source && p.crust.basaltSediment[src] > 0.0 && isostasy::rockBudgetError(p) < 1e-12,
            "bare basalt can erode and stays in the basalt inventory after deposition", p.crust.basalt[src], source);
     std::vector<hydrology::RiverExchange> exchange(p.crust.felsic.size());
-    erodeSphereSurface(sheltered, 1e5, exchange);
+    hydrology::erodeSurface(sheltered, 1e5, exchange);
     expect(sheltered.crust.basalt[src] > p.crust.basalt[src] && sheltered.crust.sediment[src] < cover && isostasy::rockBudgetError(sheltered) < 1e-12,
            "alluvial cover shields basalt while the same reach carries mixed-source load");
-    erodeSphereSurface(sheltered, 1e5, exchange);
+    hydrology::erodeSurface(sheltered, 1e5, exchange);
     const auto& window = exchange[src];
     expect(std::abs(window.removedM3[1] - (source - sheltered.crust.basalt[src])) < 1e-15 * source &&
                std::abs(window.depositedM3[0] - window.removedM3[2] - (sheltered.crust.sediment[src] - cover)) < 1e-15 * cover,
@@ -917,7 +919,7 @@ void checkLakeSedimentOutlet() {
     closed.climate.precipitation[OtherInlet] = 4.0f;
     planet::Planet spilling = closed;
 
-    erodeSphereSurface(closed, 0.05);
+    hydrology::erodeSurface(closed, 0.05);
     expect(closed.hydrology.riverDischarge[OtherFloor] > 0.0 && closed.hydrology.riverDischarge[Outlet] == 0.0 &&
                closed.hydrology.riverDischarge[OtherSill] == 0.0 && closed.hydrology.freshwaterLevel[OtherFloor] > 0.0 &&
                closed.crust.sediment[OtherFloor] > 0.0 && closed.crust.sediment[OtherSill] == 0.0 && isostasy::rockBudgetError(closed) < 1e-12,
@@ -926,7 +928,7 @@ void checkLakeSedimentOutlet() {
     spilling.ocean.surfaceWater += 10.0;
     spilling.hydrology.freshwaterCellM3 = {0, 0, 0, 5, 5, 0, 0};
     spilling.climate.precipitation[OutletInlet] = 4.0f;
-    erodeSphereSurface(spilling, 1.0);
+    hydrology::erodeSurface(spilling, 1.0);
     expect(spilling.hydrology.riverDischarge[Outlet] > 0.0 && spilling.hydrology.riverDischarge[OtherSill] == 0.0 &&
                spilling.crust.basaltSediment[Outlet] > 0.0 &&
                spilling.crust.basaltSediment[OutletFloor] > 20.0 * spilling.crust.basaltSediment[Outlet] &&
@@ -983,7 +985,7 @@ void checkMeshIndependentFluvialErosion() {
             initialBasalt += p.crust.basalt[size_t(i)];
         }
         p.ledger.initialBasalt = initialBasalt;
-        erodeSphereSurface(p, 1.0e6);
+        hydrology::erodeSurface(p, 1.0e6);
         expect(isostasy::rockBudgetError(p) < 1e-12, "mesh-independent fluvial erosion conserves rock budget");
         double meanCutM = 0.0;
         for (int i = 1; i <= landCells; ++i)
@@ -1031,8 +1033,8 @@ void checkMeshIndependentFluvialErosion() {
         };
         auto bare = makeReach(0.0, false);
         auto thin = makeReach(1.0, false);
-        erodeSphereSurface(bare, 1.0e6);
-        erodeSphereSurface(thin, 1.0e6);
+        hydrology::erodeSurface(bare, 1.0e6);
+        hydrology::erodeSurface(thin, 1.0e6);
         const double bareCut = 5000.0 * 1.0e10 - bare.crust.basalt[1];
         const double thinCut = 5000.0 * 1.0e10 - thin.crust.basalt[1];
         expect(bareCut > 0.0 && thinCut <= bareCut && isostasy::rockBudgetError(thin) < 1e-12,
@@ -1040,7 +1042,7 @@ void checkMeshIndependentFluvialErosion() {
 
         auto res = makeReach(0.0, true);
         std::vector<hydrology::RiverExchange> ex(2);
-        erodeSphereSurface(res, 1.0e6, ex);
+        hydrology::erodeSurface(res, 1.0e6, ex);
         const double resCut = 5000.0 * 1.0e10 - res.crust.alteredCrust[1].residue;
         expect(resCut > 0.0 && std::abs(ex[1].removedM3[1] - resCut) < 1e-12 * resCut && isostasy::rockBudgetError(res) < 1e-12,
                "fluvial exchange tracks removed alteredCrust residue in removedM3[1]", ex[1].removedM3[1], resCut);
@@ -1100,7 +1102,7 @@ void checkMeshIndependentFluvialErosion() {
             p.ledger.initialFelsic = p.crust.sediment[0];
             p.ledger.initialBasalt = p.crust.basalt[0] + initRock;
             std::vector<hydrology::RiverExchange> ex(static_cast<size_t>(count));
-            erodeSphereSurface(p, 1.0e6, ex);
+            hydrology::erodeSurface(p, 1.0e6, ex);
             expect(isostasy::rockBudgetError(p) < 1e-12, "hyperpycnal turbidity incision conserves rock mass");
             double slopeCutM = 0.0;
             for (int i = 1; i <= slopeCells; ++i) {
@@ -1202,7 +1204,7 @@ void checkHyperpycnalThresholdAndHydroClosure() {
     margin.crust.sediment[land] = 1.0e8;
     margin.ocean.surfaceWater = 1.0e16;
     const double mouthBasaltBefore = margin.crust.basalt[mouth];
-    erodeSphereSurface(margin, 1.0e6);
+    hydrology::erodeSurface(margin, 1.0e6);
     expect(margin.crust.sediment[mouth] > 0.0 && margin.crust.basalt[mouth] == mouthBasaltBefore,
            "hypopycnal sediment plume below density threshold settles at the mouth without carving the submarine slope");
 }
@@ -1471,8 +1473,8 @@ void checkTrack1FluvialLowlandsAndDeltas() {
         };
         auto pShort = makeChain();
         auto pLong = makeChain();
-        erodeSphereSurface(pShort, 1.0e6);
-        erodeSphereSurface(pLong, 10.0e6);
+        hydrology::erodeSurface(pShort, 1.0e6);
+        hydrology::erodeSurface(pLong, 10.0e6);
         const double cutShortM = (25'000.0 * 1.0e11 - pShort.crust.felsic[1]) / 1.0e11;
         const double cutLongM = (25'000.0 * 1.0e11 - pLong.crust.felsic[1]) / 1.0e11;
         expect(cutShortM > 1.0 && cutLongM > 2.0 * cutShortM && cutLongM <= 2.0 * 500.0 + 1.0e-6 &&
@@ -1514,7 +1516,7 @@ void checkTrack1FluvialLowlandsAndDeltas() {
         p.crust.basaltSediment = {0.0, 0.0, 0.0, 0.0, 0.0};
         p.ledger.initialFelsic = std::accumulate(p.crust.felsic.begin(), p.crust.felsic.end(), 0.0);
         std::vector<hydrology::RiverExchange> ex(5);
-        erodeSphereSurface(p, 5.0e6, ex);
+        hydrology::erodeSurface(p, 5.0e6, ex);
         double depSum = 0.0, remSum = 0.0;
         for (const auto& cellEx : ex) {
             depSum += cellEx.depositedM3[0];
@@ -1553,7 +1555,7 @@ void checkTrack1FluvialLowlandsAndDeltas() {
         p.crust.basaltSediment = {0.0, 0.0, 0.0};
         p.ledger.initialFelsic = p.crust.felsic[2];
         std::vector<hydrology::RiverExchange> ex(3);
-        erodeSphereSurface(p, 5.0e6, ex);
+        hydrology::erodeSurface(p, 5.0e6, ex);
         double depSum = 0.0, remSum = 0.0;
         for (const auto& cellEx : ex) {
             depSum += cellEx.depositedM3[0];
@@ -1593,7 +1595,7 @@ void checkTrack1FluvialLowlandsAndDeltas() {
         p.crust.sediment = {0.0, 0.0, 0.0, 0.0};
         p.crust.basaltSediment = {0.0, 0.0, 0.0, 0.0};
         p.ledger.initialFelsic = p.crust.felsic[3];
-        erodeSphereSurface(p, 1.0e6);
+        hydrology::erodeSurface(p, 1.0e6);
         const double marineDep = p.crust.sediment[0] + p.crust.sediment[1] + p.crust.sediment[2];
         const double deepDep = p.crust.sediment[0] + p.crust.sediment[1];
         expect(marineDep > 0.0 && p.crust.sediment[2] > 0.85 * marineDep && deepDep > 0.0 && deepDep < 0.15 * marineDep &&
@@ -1612,7 +1614,7 @@ void checkTrack1FluvialLowlandsAndDeltas() {
         brine.crust.sediment = {0.0, 0.0, 0.0, 0.0};
         brine.crust.basaltSediment = {0.0, 0.0, 0.0, 0.0};
         brine.ledger.initialFelsic = brine.crust.felsic[3];
-        erodeSphereSurface(brine, 1.0e6);
+        hydrology::erodeSurface(brine, 1.0e6);
         const double brineDep = brine.crust.sediment[0] + brine.crust.sediment[1] + brine.crust.sediment[2];
         expect(brineDep > 0.0 && brine.crust.sediment[2] > 0.0 && isostasy::rockBudgetError(brine) < 1e-12,
                "hypersaline brine river mouths stay hypopycnal and conserve 100% of rock mass",
@@ -1629,7 +1631,7 @@ void checkTrack1FluvialLowlandsAndDeltas() {
             c.crust.sediment = {0.0, 0.0, 0.0, 0.0};
             c.crust.basaltSediment = {0.0, 0.0, 0.0, 0.0};
             c.ledger.initialFelsic = c.crust.felsic[3];
-            erodeSphereSurface(c, 1.0e6);
+            hydrology::erodeSurface(c, 1.0e6);
             const double tot = c.crust.sediment[0] + c.crust.sediment[1] + c.crust.sediment[2];
             return tot > 0.0 ? (c.crust.sediment[0] + c.crust.sediment[1]) / tot : 0.0;
         };
@@ -1683,7 +1685,7 @@ void checkGlacialBuzzsawAndHillslopeDiffusion() {
         p.ledger.initialFelsic = p.crust.felsic[1] + p.crust.felsic[2];
         p.ledger.initialBasalt = p.crust.basalt[1] + p.crust.basalt[2];
         std::vector<hydrology::RiverExchange> ex(3);
-        erodeSphereSurface(p, 2.0e6, ex);
+        hydrology::erodeSurface(p, 2.0e6, ex);
         const double peakCutM = (40'000.0 * g->area[2] - p.crust.felsic[2]) / g->area[2];
         const double downslopeSed = p.crust.sediment[0] + p.crust.sediment[1];
         double depSum = 0.0, remSum = 0.0;
@@ -1712,7 +1714,7 @@ void checkGlacialBuzzsawAndHillslopeDiffusion() {
         polar.ledger.waterInventory = polar.ocean.surfaceWater;
         polar.ledger.initialFelsic = polar.crust.felsic[1] + polar.crust.felsic[2];
         polar.ledger.initialBasalt = polar.crust.basalt[1] + polar.crust.basalt[2];
-        erodeSphereSurface(polar, 10.0e6);
+        hydrology::erodeSurface(polar, 10.0e6);
         const double polarCutM = (35'000.0 * g->area[2] - polar.crust.felsic[2]) / g->area[2];
         expect(polarCutM < 50.0 && (peakCutM / 2.0) > 20.0 * (polarCutM / 10.0) &&
                    isostasy::rockBudgetError(polar) < 1.0e-13,
@@ -1739,7 +1741,7 @@ void checkGlacialBuzzsawAndHillslopeDiffusion() {
         drySpire.ledger.waterInventory = drySpire.ocean.surfaceWater + drySpire.ledger.boundWater;
         drySpire.ledger.initialFelsic = 0.0;
         drySpire.ledger.initialBasalt = drySpire.crust.basalt[1] + drySpire.crust.basalt[2];
-        erodeSphereSurface(drySpire, 5.0e6);
+        hydrology::erodeSurface(drySpire, 5.0e6);
         const double spireCutM = (20'000.0 * g->area[2] - drySpire.crust.basalt[2]) / g->area[2];
         expect(spireCutM > 500.0 && drySpire.crust.basaltSediment[1] > 0.0 &&
                    drySpire.crust.alteredCrust[2].shallowWater < 20.0 * g->area[2] &&

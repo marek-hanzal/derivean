@@ -33,7 +33,8 @@
 #include "sphere/fn/StormSystems.hpp"
 #include "geometry/fn/TangentAnchor.hpp"
 #include "sphere/fn/VolcanicTerrain.hpp"
-#include "sphere/type/SphereRiverWater.hpp"
+#include "hydrology/fn/Rivers.hpp"
+#include "hydrology/type/RiverWater.hpp"
 
 #include "ocean/constant/SeaLevel.hpp"
 #include "isostasy/fn/ElasticThickness.hpp"
@@ -1077,8 +1078,8 @@ void checkLithology() {
     };
     planet::Planet hardCraton = makeSlopePlanet(petrology::Basement::Craton, false);
     planet::Planet softSed = makeSlopePlanet(petrology::Basement::Arc, true);
-    erodeSphereSurface(hardCraton, 2.0e6);
-    erodeSphereSurface(softSed, 2.0e6);
+    hydrology::erodeSurface(hardCraton, 2.0e6);
+    hydrology::erodeSurface(softSed, 2.0e6);
     expect(softSed.ledger.eroded > hardCraton.ledger.eroded * 1.25,
            "unconsolidated sediment/arc erodes faster than hard crystalline craton bedrock",
            softSed.ledger.eroded, hardCraton.ledger.eroded);

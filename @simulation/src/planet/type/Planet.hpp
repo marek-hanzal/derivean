@@ -21,11 +21,17 @@
 #include <memory>
 #include <vector>
 
+namespace derivean::geomorphology {
+struct Landform;
+} // namespace derivean::geomorphology
+
+namespace derivean::hydrology {
+struct RiverWater;
+} // namespace derivean::hydrology
+
 namespace derivean::sim {
 struct CrustTransportGeometry;
 struct VolcanicDepositSnapshot;
-struct SphereLandform;
-struct SphereRiverWater;
 } // namespace derivean::sim
 
 namespace derivean::planet {
@@ -70,8 +76,8 @@ struct Planet {
 
     // Remaining W4 opaque refinement snapshots.
     std::shared_ptr<const sim::VolcanicDepositSnapshot> volcanicDeposits;
-    std::shared_ptr<const sim::SphereLandform> landform;
-    std::shared_ptr<const sim::SphereRiverWater> riverWater;
+    std::shared_ptr<const geomorphology::Landform> landform;
+    std::shared_ptr<const hydrology::RiverWater> riverWater;
 };
 
 } // namespace derivean::planet

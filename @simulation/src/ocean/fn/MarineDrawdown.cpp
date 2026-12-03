@@ -3,7 +3,7 @@
 #include "grid/type/IcoGrid.hpp"
 #include "ocean/constant/SeaLevel.hpp"
 #include "ocean/fn/MarineInternal.hpp"
-#include "sphere/type/SphereRiverWater.hpp"
+#include "hydrology/type/RiverWater.hpp"
 
 #include <algorithm>
 #include <cmath>
