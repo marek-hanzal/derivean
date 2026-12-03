@@ -1,4 +1,4 @@
-// Isostatic elevation, lithospheric flexure CG and slope projection share one owner (675 lines).
+// Isostatic elevation, Stokes dynamic topography, lithospheric flexure CG and slope projection share one owner (720 lines).
 #include "sphere/fn/SphereSurface.hpp"
 #include "astronomy/constant/Sky.hpp"
 #include "core/fn/Approx.hpp"
@@ -131,7 +131,7 @@ struct FlexWorkspace {
     std::vector<double> invArea;
     std::vector<double> invDiag, scratch, applied, residual, precond, direction, partialA, partialB;
     std::vector<std::array<double, 4>> partial4;
-    std::vector<double> slabMassKg, externalM, kNorm, rigidityNorm, rhs, flexed, height;
+    std::vector<double> slabMassKg, externalM, kNorm, rigidityNorm, rhs, flexed, height, dynTopo;
     std::vector<uint8_t> brokenEdge;
 };
 
@@ -511,6 +511,34 @@ void updateSphereElevation(SpherePlanet& planet, Workers* workers) {
     const double radScale = radiogenicHeatAt(planet.time);
     const bool hasBasement = planet.basement.size() == nSize;
     const bool hasDivergence = planet.divergence.size() == nSize;
+    // Exact wavelength-dependent spherical-shell Stokes surface dynamic topography (-tau_rr(1)/(rho_asth*g);
+    // Hager & Richards 1989; Forte & Peltier 1987; Kramer et al. 2021). Entering `rhs` in air-loaded
+    // asthenosphere-compensated metres automatically applies submarine seawater amplification via kNorm
+    // and elastic-plate flexural filtering via rigidityNorm. Skip when synthetic fixtures zero mantleTemp.
+    const bool hasMantleThermal = planet.mantleTemp.size() == nSize
+        && std::any_of(planet.mantleTemp.begin(), planet.mantleTemp.end(), [](float t) { return t != 0.0f; });
+    std::span<const double> dynTopoField;
+    double northDynTopo = 0.0, southDynTopo = 0.0;
+    if (hasMantleThermal && planet.mantle.basis && planet.mantleCellSamples
+        && planet.mantleCellSamples->size() == nSize && !planet.mantle.temp.empty()) {
+        if (planet.mantle.dynamicTopographyM.size() == planet.mantle.temp.size()) {
+            dynTopoField = planet.mantle.dynamicTopographyM;
+        } else {
+            computeMantleDynamicTopography(planet.mantle, ws.dynTopo);
+            if (ws.dynTopo.size() == planet.mantle.temp.size()) dynTopoField = ws.dynTopo;
+        }
+        if (!dynTopoField.empty()) {
+            const SpectralBasis& mb = planet.mantle.spectralBasis();
+            const double invLon = mb.nLon > 0 ? 1.0 / double(mb.nLon) : 0.0;
+            const int southBase = (mb.nLat - 1) * mb.nLon;
+            for (int i = 0; i < mb.nLon; ++i) {
+                northDynTopo += dynTopoField[size_t(i)];
+                southDynTopo += dynTopoField[size_t(southBase + i)];
+            }
+            northDynTopo *= invLon;
+            southDynTopo *= invLon;
+        }
+    }
     const auto evalElev = [&](int begin, int end) {
         for (int i = begin; i < end; ++i) {
             const size_t idx = size_t(i);
@@ -553,7 +581,20 @@ void updateSphereElevation(SpherePlanet& planet, Workers* workers) {
                 slabStressOverRhoM = maxSlabNorm * approx::tanh(rawSlabNorm / maxSlabNorm);
             }
 
-            const double thermal = LithosphereExpansion * MantleAnomalyLayerM * double(planet.mantleTemp[idx]);
+            double thermal = 0.0;
+            if (!dynTopoField.empty()) {
+                const SpectralBasis& mb = planet.mantle.spectralBasis();
+                thermal = interpolateMantle((*planet.mantleCellSamples)[idx], dynTopoField);
+                const Vec3 u = grid.centre[idx];
+                if (!mb.mu.empty() && (u.z > mb.mu.front() || u.z < mb.mu.back())) {
+                    const bool north = u.z > 0.0;
+                    const double cosRing = mb.cosLat[size_t(north ? 0 : mb.nLat - 1)];
+                    const double cosU = std::sqrt(std::max(0.0, 1.0 - u.z * u.z));
+                    const double poleWeight = cosRing > 0.0 ? std::clamp(1.0 - cosU / cosRing, 0.0, 1.0) : 1.0;
+                    if (poleWeight > 0.0)
+                        thermal = std::lerp(thermal, north ? northDynTopo : southDynTopo, poleWeight);
+                }
+            }
 
             // Separate external surface loads resting atop the elastic plate (unconsolidated
             // sediment, extrusive lava, and active orogenic supracrustal thrust wedges above

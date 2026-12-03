@@ -18,6 +18,7 @@ struct MantleLidCooling {
     double surfaceKelvin{288.0};                   // K, global surface temperature
     bool magmaOceanClosed{true};                   // true once surface lid / shallow mantle locks up
     std::span<const double> crustalHeatFlux{};     // W/m², crustal radiogenic heat retained above mantle
+    double cmbHeatFluxWm2{};                       // W/m², optional CMB heat flux cap for discrete plume budget (0 = derive from TBL)
 };
 
 // Radiogenic + primordial mantle internal heat relative to present (~4x early Hadean -> ~1x at 4.6 Ga).
@@ -56,5 +57,20 @@ MantleSample sampleMantleAt(const SphereMantle& mantle, Vec3 unitDir, const Mant
 
 MantleInterpolation mantleInterpolation(const SpectralBasis& basis, Vec3 unitDir);
 double interpolateMantle(const MantleInterpolation& sample, std::span<const double> field);
+
+// Computes zero-mean air-loaded Stokes surface dynamic topography (-tau_rr(1)/(rho_asth*g))
+// from mantle.temp onto mantle.dynamicTopographyM (Hager & Richards 1989; Forte & Peltier 1987).
+void refreshMantleDynamicTopography(SphereMantle& mantle, SpectralWorkspace* ws = nullptr);
+void computeMantleDynamicTopography(const SphereMantle& mantle, std::vector<double>& outGrid,
+                                    SpectralWorkspace* ws = nullptr);
+
+// Samples air-loaded Stokes surface dynamic topography (m) at unit direction on S².
+double sampleMantleDynamicTopographyM(const SphereMantle& mantle, Vec3 unitDir);
+double sampleMantleDynamicTopographyM(const SphereMantle& mantle, Vec3 unitDir, const MantleInterpolation& sample);
+
+// Queries discrete deep-mantle plume conduit excess temperature (K) and upwelling flux on S²
+// (Richards, Duncan & Courtillot 1989; Campbell & Griffiths 1990; Sleep 1990).
+double samplePlumeAnomalyK(const SphereMantle& mantle, Vec3 unitDir, bool* isPlumeHead = nullptr);
+PlumeSample samplePlumeAt(const SphereMantle& mantle, Vec3 unitDir);
 
 } // namespace derivean::sim

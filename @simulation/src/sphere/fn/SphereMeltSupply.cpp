@@ -1,4 +1,4 @@
-// Cohesive mantle decompression, plume excess-heat and hydrous arc-wedge melt supply (260 lines).
+// Cohesive mantle decompression, plume excess-heat and hydrous arc-wedge melt supply (267 lines).
 #include "sphere/fn/SphereMeltSupply.hpp"
 
 #include "astronomy/constant/Sky.hpp"
@@ -141,15 +141,18 @@ MeltSupply mantleMeltSupply(const SpherePlanet& planet, int cell, ArcSupply arc,
     const double opening = std::max(0.0, lidRate);
     const double passive = opening;
     // Exact adiabatic solidus-crossing decompression (Katz et al. 2003; White & McKenzie 1989;
-    // Sleep 1990 Eqs. 4–5): both passive ridges and active plumes sample the actual local sub-lid
-    // potential temperature Tp + ΔT_mantle, and active plume ascent beneath a non-opening lid
-    // draws its excess buoyancy heat directly from the positive local thermal anomaly above ambient.
-    const double anomaly = interpolateMantle(sample, mantle.temp);
-    const double buoyant = anomaly > 0.0 ? std::max(0.0, mantleDivergence - opening) : 0.0;
+    // Sleep 1990 Eqs. 1 & 4–5; Richards et al. 1989; Campbell & Griffiths 1990): combine broad
+    // convective mantle anomaly with any focused discrete deep-mantle plume conduit beneath this
+    // cell without double-counting overlapping thermal excess or upwelling divergence.
+    const double bgAnomaly = interpolateMantle(sample, mantle.temp);
+    const PlumeSample plumeHit = samplePlumeAt(mantle, planet.grid->centre[size_t(cell)]);
+    const double anomaly = std::max(bgAnomaly, plumeHit.excessKelvin);
+    const double bgBuoyant = bgAnomaly > 0.0 ? std::max(0.0, mantleDivergence - opening) : 0.0;
+    const double buoyant = std::max(bgBuoyant, plumeHit.upwellingRatePerYr);
     if (passive <= 0.0 && buoyant <= 0.0 && arc.water <= 0.0) return {};
     const double potential = planet.state.mantlePotentialKelvin + anomaly;
     const double ridgePotential = potential;
-    const double surface = planet.surfaceKelvin + planet.state.surfaceThermalResponse * anomaly;
+    const double surface = planet.surfaceKelvin + planet.state.surfaceThermalResponse * bgAnomaly;
     // Radial source volumes are in metres per unit divergence. Convert the
     // mass through each source column to basalt-equivalent volume.
     const double area = planet.grid->area[cell];
@@ -222,8 +225,12 @@ MeltSupply mantleMeltSupply(const SpherePlanet& planet, int cell, ArcSupply arc,
     const auto riftRidge = riftShare > 0.0
         ? decompressionSupply(sweptArea * passive * riftShare, ridgePotential, surface, riftRoofM, 0.0, waterLookup, basaltFraction)
         : MeltSupply{};
+    // McKenzie & Bickle (1988); White & McKenzie (1989): active plume decompression stops at
+    // whichever is deeper — the conductive thermal lithosphere base or the overlying crustal Moho load —
+    // preventing stationary plumes from decompressing mantle peridotite inside thickened basalt plateaus.
+    const double plumeRoofM = std::max(lid, mohoDepthM);
     const auto plume = (buoyant > 0.0 && anomaly > 0.0)
-        ? decompressionSupply(sweptArea * buoyant, potential, surface, lid, anomaly, waterLookup, basaltFraction) : MeltSupply{};
+        ? decompressionSupply(sweptArea * buoyant, potential, surface, plumeRoofM, anomaly, waterLookup, basaltFraction) : MeltSupply{};
     // Corner flow in the sub-arc mantle wedge draws ambient asthenosphere from
     // the back-arc side rather than the cold deep-slab anomaly beneath the trench
     // (Syracuse et al. 2010; Grove et al. 2012).

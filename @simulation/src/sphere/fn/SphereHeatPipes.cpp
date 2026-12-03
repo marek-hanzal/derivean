@@ -1,9 +1,10 @@
-// Magmatic emplacement (771 lines). Mass, enthalpy and volatiles use the same
+// Magmatic emplacement (845 lines). Mass, enthalpy and volatiles use the same
 // column update and share its deterministic reductions.
 #include "sphere/fn/SphereHeatPipes.hpp"
 
 #include "astronomy/constant/Sky.hpp"
 #include "core/fn/Approx.hpp"
+#include "core/fn/Exact.hpp"
 #include "core/service/Workers.hpp"
 #include "geometry/constant/Sphere.hpp"
 #include "hydrology/constant/Water.hpp"
@@ -181,17 +182,19 @@ void stepSphereHeatPipes(SpherePlanet& planet, double dtYears, Workers* workers)
         if (workers && blocks > 1) workers->parallelFor(blocks, range);
         else range(0, blocks);
     };
-    struct PeakVolcanic {
-        double volume{};
-        double enthalpy{};
+    struct ActiveVolcanicCell {
         int32_t cell{-1};
-        bool silicic{};
+        uint64_t plumeId{};
+        double plumeVolumeM3{};
+        double plumeEnthalpyJ{};
+        double silicicVolumeM3{};
+        double silicicEnthalpyJ{};
     };
     struct HeatPipesWorkspace {
         std::vector<MeltSupply> arrival, demand;
         std::vector<double> arcWaterAbsorbed, waterAtVent, blockErupted;
         std::vector<MeltTransfer> transfers;
-        std::vector<PeakVolcanic> blockPeak;
+        std::vector<std::vector<ActiveVolcanicCell>> blockActive;
     };
     static thread_local HeatPipesWorkspace tlsHp;
     auto& arrival = tlsHp.arrival;
@@ -343,15 +346,16 @@ void stepSphereHeatPipes(SpherePlanet& planet, double dtYears, Workers* workers)
     auto& transfers = tlsHp.transfers;
     auto& waterAtVent = tlsHp.waterAtVent;
     auto& blockErupted = tlsHp.blockErupted;
-    auto& blockPeak = tlsHp.blockPeak;
+    auto& blockActive = tlsHp.blockActive;
     transfers.assign(size_t(blocks), MeltTransfer{});
     waterAtVent.assign(planet.marineCellM3.size(), 0.0);
     blockErupted.assign(size_t(blocks), 0.0);
-    blockPeak.assign(size_t(blocks), PeakVolcanic{});
+    blockActive.resize(size_t(blocks));
+    for (auto& v : blockActive) v.clear();
     forBlocks([&](int block, int begin, int end) {
         auto& transfer = transfers[block];
         double localErupted = 0.0;
-        PeakVolcanic localPeak{};
+        auto& localActive = blockActive[size_t(block)];
         for (int i = begin; i < end; ++i) {
             auto& hot = planet.magmaticCrust[i];
             const double depth = planet.solidLid[i];
@@ -420,12 +424,17 @@ void stepSphereHeatPipes(SpherePlanet& planet, double dtYears, Workers* workers)
             const double ridgeOpenPart = volume > 0.0
                 ? std::min(ridgePart, fraction * arrival[i].ridgeOpenVolume) : 0.0;
             const double bgPart = std::max(0.0, volume - ridgeOpenPart - arcPart);
+            const PlumeSample plumeHit = volume > 0.0
+                ? samplePlumeAt(mantle, grid.centre[size_t(i)]) : PlumeSample{};
             double extrusiveVol = 0.0;
+            double ridgeExtrusiveVol = 0.0;
             double arcExtrusiveVol = 0.0;
+            double bgExtrusiveVol = 0.0;
             if (volume > 0.0) {
                 const double magmaK = localSurface
                     + std::max(0.0, enthalpy / (volume * BasaltDensity) - SilicateFusionJkg) / SilicateHeatCapacity;
-                const double localMantleK = planet.state.mantlePotentialKelvin + planet.mantleTemp[i];
+                const double localMantleK = planet.state.mantlePotentialKelvin
+                    + std::max(double(planet.mantleTemp[i]), plumeHit.excessKelvin);
                 const double lidBaseK = std::min(PrimordialSolidusK, std::max(localSurface, localMantleK));
                 const auto streamExtrusive = [&](double partVol, double streamArea, double roofM,
                                                  double rSed, double rFel, double rBas,
@@ -446,8 +455,9 @@ void stepSphereHeatPipes(SpherePlanet& planet, double dtYears, Workers* workers)
                     // gabbroic section intrusively (Alt et al. 1996); only the upper-crustal share
                     // ascends through dikeRoof to feed seafloor dikes and pillow lavas.
                     const double upperShare = meltRoof > 0.0 ? std::clamp(dikeRoof / meltRoof, 0.0, 1.0) : 1.0;
-                    extrusiveVol += streamExtrusive(ridgeOpenPart * upperShare, beltArea,
-                                                    dikeRoof, 0.0, 0.0, basaltM);
+                    ridgeExtrusiveVol = streamExtrusive(ridgeOpenPart * upperShare, beltArea,
+                                                        dikeRoof, 0.0, 0.0, basaltM);
+                    extrusiveVol += ridgeExtrusiveVol;
                 }
                 if (arcPart > 0.0) {
                     const double arcColumnM = std::min(depth, ArcSourceDepthM);
@@ -471,8 +481,14 @@ void stepSphereHeatPipes(SpherePlanet& planet, double dtYears, Workers* workers)
                                                       sedM, felsicM, basaltM, arcUpperWater, arcMeltDensity);
                     extrusiveVol += arcExtrusiveVol;
                 }
-                if (bgPart > 0.0)
-                    extrusiveVol += streamExtrusive(bgPart, area, depth, sedM, felsicM, basaltM);
+                if (bgPart > 0.0) {
+                    // Discrete deep-mantle plumes ascend through localized volcanic rift / radiating
+                    // dike-swarm feeder zones rather than uniformly across a 50,000 km² Voronoi cell
+                    // (Richards et al. 1989; White et al. 2006; Macdonald 1982).
+                    const double bgArea = plumeHit.plumeId > 0 ? beltArea : area;
+                    bgExtrusiveVol = streamExtrusive(bgPart, bgArea, depth, sedM, felsicM, basaltM);
+                    extrusiveVol += bgExtrusiveVol;
+                }
             }
             const double extrusiveShare = volume > 0.0 ? std::clamp(extrusiveVol / volume, 0.0, 1.0) : 0.0;
             const double intrusiveShare = 1.0 - extrusiveShare;
@@ -656,9 +672,9 @@ void stepSphereHeatPipes(SpherePlanet& planet, double dtYears, Workers* workers)
             transfer.waterInMagma += hot.intrusion.water + hot.lava.water + hot.felsic.water;
             transfer.molten |= hot.intrusion.volume > 0.0 || hot.lava.volume > 0.0 || hot.felsic.volume > 0.0;
             // Active surface volcanism (dike breached surface via Davis et al. 2020 fracture
-            // threshold) updates meltTime/Basement::Arc and tracks province-scale LIP/VEI-8 pulses
-            // (Bryan & Ernst 2008 §2: >= 1e5 km² area, >= 1e5 km³ volume over a 1–5 Myr main pulse;
-            // Mason et al. 2004: >= 1e3 km³ VEI-8 silicic super-eruption).
+            // threshold) updates meltTime/Basement::Arc and collects actual integrated erupted
+            // volume & enthalpy per active volcanic cell for province-scale clustering (no
+            // extrapolated pulse scaling; Bryan & Ernst 2008 §2; Mason et al. 2004).
             if (extrusive.volume > 0.0) {
                 planet.meltTime[i] = float(planet.time + dtYears);
                 const bool arcDominated = arcExtrusiveVol > 0.5 * extrusive.volume;
@@ -667,26 +683,30 @@ void stepSphereHeatPipes(SpherePlanet& planet, double dtYears, Workers* workers)
                 } else if (planet.basement[i] == Basement::Arc) {
                     planet.basement[i] = Basement::Oceanic;
                 }
-                constexpr double LipMinAreaM2 = 1.0e11;      // 1e5 km², Bryan & Ernst (2008) §2
-                constexpr double LipPulseDurationYr = 5.0e6; // 5 Myr main pulse, Bryan & Ernst (2008) §2
-                const double pulseScale = (LipPulseDurationYr / dtYears) * (LipMinAreaM2 / area);
-                const double pulseVolumeM3 = extrusive.volume * pulseScale;
-                if (pulseVolumeM3 > localPeak.volume) {
-                    localPeak = {pulseVolumeM3,
-                                 extrusive.enthalpy * pulseScale,
-                                 int32_t(i),
-                                 arcDominated || reaction.felsic.volume > 0.25 * extrusive.volume};
+                const double totalRawExtr = ridgeExtrusiveVol + arcExtrusiveVol + bgExtrusiveVol;
+                const double extrRatio = totalRawExtr > 0.0 ? extrusive.volume / totalRawExtr : 0.0;
+                const double hPerVol = extrusive.enthalpy / extrusive.volume;
+                const bool silicicEvent = arcDominated || reaction.felsic.volume > 0.25 * extrusive.volume;
+                double plumeVolActual = 0.0;
+                if (!silicicEvent && bgExtrusiveVol > 0.0 && bgPart > 0.0 && plumePart > 0.0) {
+                    plumeVolActual = (bgExtrusiveVol * extrRatio) * std::min(1.0, plumePart / bgPart);
+                }
+                const double silicicVolActual = silicicEvent ? extrusive.volume : 0.0;
+                if (plumeVolActual > 0.0 || silicicVolActual > 0.0) {
+                    localActive.push_back(ActiveVolcanicCell{
+                        .cell = int32_t(i),
+                        .plumeId = plumeHit.plumeId,
+                        .plumeVolumeM3 = plumeVolActual,
+                        .plumeEnthalpyJ = plumeVolActual * hPerVol,
+                        .silicicVolumeM3 = silicicVolActual,
+                        .silicicEnthalpyJ = silicicVolActual * hPerVol,
+                    });
                 }
             }
         }
         blockErupted[block] = localErupted;
-        blockPeak[block] = localPeak;
     });
     const double erupted = std::accumulate(blockErupted.begin(), blockErupted.end(), 0.0);
-    PeakVolcanic globalPeak{};
-    for (const auto& bp : blockPeak) {
-        if (bp.volume > globalPeak.volume) globalPeak = bp;
-    }
 
     double surfaceRelease = 0.0, recycledHeat = 0.0, recycledVolume = 0.0, recycledFelsic = 0.0;
     double meltedLidVolume = 0.0, felsicMade = 0.0;
@@ -742,28 +762,82 @@ void stepSphereHeatPipes(SpherePlanet& planet, double dtYears, Workers* workers)
     planet.state.ridgeMagmaKm3Yr = ridgeVol / km3PerYear;
     planet.state.arcMagmaKm3Yr = arcVol / km3PerYear;
     planet.state.plumeMagmaKm3Yr = plumeVol / km3PerYear;
-    // Bryan & Ernst (2008, §2 & Table 1): LIP threshold >= 1e5 km³ (1e14 m³) over a 1–5 Myr pulse,
-    // with >= 15 Myr separation between independent provinces; Mason et al. (2004): VEI 8 silicic
-    // super-eruption threshold >= 1e3 km³ (1e12 m³).
-    constexpr double LipMinVolumeM3 = 1.0e14;
-    constexpr double SuperEruptionMinVolumeM3 = 1.0e12;
-    constexpr double LipDistinctProvinceSpacingYr = 15.0 * Myr;
-    const double peakThresholdM3 = globalPeak.silicic ? SuperEruptionMinVolumeM3 : LipMinVolumeM3;
-    if (planet.state.magmaOceanClosed && globalPeak.cell >= 0 && globalPeak.volume >= peakThresholdM3) {
-        double lastVolcAge = -1e30;
-        for (auto it = planet.eventLedger.events.rbegin(); it != planet.eventLedger.events.rend(); ++it) {
-            if (it->kind == PlanetaryEventKind::SuperEruption || it->kind == PlanetaryEventKind::LargeIgneousProvince) {
-                lastVolcAge = it->ageYears;
-                break;
+    // Authoritative spatial & physical continuity volcanic clustering (Bryan & Ernst 2008 §2 & Table 1;
+    // Richards et al. 1989; Mason et al. 2004): integrate ACTUAL erupted volume, mass, and enthalpy
+    // per independent volcanic province / plume conduit (zero pulse extrapolation, zero global cooldown),
+    // allowing simultaneous independent LIPs or VEI-8 super-eruptions on opposite hemispheres while
+    // merging consecutive steps of the same active province within its spatial radius & pulse window.
+    if (planet.state.magmaOceanClosed) {
+        constexpr double LipMinVolumeKm3 = 1.0e5;             // >= 1e5 km³ actual erupted LIP volume (Bryan & Ernst 2008 §2)
+        constexpr double SuperEruptionMinVolumeKm3 = 1.0e3;   // >= 1e3 km³ actual VEI-8 silicic volume (Mason et al. 2004)
+        constexpr double LipPulseWindowYr = 5.0 * Myr;        // 1–5 Myr main LIP pulse continuity (Bryan & Ernst 2008 §2)
+        constexpr double SuperEruptionWindowYr = 2.0 * Myr;   // caldera flare-up continuity window (Mason et al. 2004)
+        constexpr double LipProvinceRadiusM = 1'500'000.0;    // flattened plume-head diameter (~1500 km, Campbell & Griffiths 1990)
+        constexpr double SilicicClusterRadiusM = 500'000.0;   // volcanic arc / caldera complex scale
+        const double cosLipSep = exact::cos(LipProvinceRadiusM / PlanetRadius);
+        const double cosSilicicSep = exact::cos(SilicicClusterRadiusM / PlanetRadius);
+        const double eventAge = planet.time + dtYears;
+
+        struct ProvinceCluster {
+            uint64_t plumeId{};
+            Vec3 weightedDir{};
+            double volumeM3{};
+            double enthalpyJ{};
+            Vec3 unitDir() const { return normalized(weightedDir); }
+        };
+        std::vector<ProvinceCluster> lipClusters;
+        std::vector<ProvinceCluster> silicicClusters;
+
+        for (const auto& blockVec : blockActive) {
+            for (const auto& cell : blockVec) {
+                const Vec3 pos = grid.centre[size_t(cell.cell)];
+                if (cell.plumeVolumeM3 > 0.0) {
+                    ProvinceCluster* match = nullptr;
+                    if (cell.plumeId > 0) {
+                        for (auto& c : lipClusters) {
+                            if (c.plumeId == cell.plumeId) { match = &c; break; }
+                        }
+                    } else {
+                        for (auto& c : lipClusters) {
+                            if (c.plumeId == 0 && dot(c.unitDir(), pos) >= cosLipSep) { match = &c; break; }
+                        }
+                    }
+                    if (!match) {
+                        lipClusters.push_back({cell.plumeId, pos * cell.plumeVolumeM3, cell.plumeVolumeM3, cell.plumeEnthalpyJ});
+                    } else {
+                        match->weightedDir = match->weightedDir + pos * cell.plumeVolumeM3;
+                        match->volumeM3 += cell.plumeVolumeM3;
+                        match->enthalpyJ += cell.plumeEnthalpyJ;
+                    }
+                }
+                if (cell.silicicVolumeM3 > 0.0) {
+                    ProvinceCluster* match = nullptr;
+                    for (auto& c : silicicClusters) {
+                        if (dot(c.unitDir(), pos) >= cosSilicicSep) { match = &c; break; }
+                    }
+                    if (!match) {
+                        silicicClusters.push_back({0, pos * cell.silicicVolumeM3, cell.silicicVolumeM3, cell.silicicEnthalpyJ});
+                    } else {
+                        match->weightedDir = match->weightedDir + pos * cell.silicicVolumeM3;
+                        match->volumeM3 += cell.silicicVolumeM3;
+                        match->enthalpyJ += cell.silicicEnthalpyJ;
+                    }
+                }
             }
         }
-        const double eventAge = planet.time + dtYears;
-        if (eventAge - lastVolcAge >= LipDistinctProvinceSpacingYr) {
-            const auto kind = globalPeak.silicic ? PlanetaryEventKind::SuperEruption
-                                                 : PlanetaryEventKind::LargeIgneousProvince;
-            planet.eventLedger.record(kind, eventAge, grid.centre[size_t(globalPeak.cell)],
-                                      std::max(0.0, globalPeak.enthalpy),
-                                      globalPeak.volume * BasaltDensity, globalPeak.volume * 1.0e-9);
+
+        for (const auto& c : lipClusters) {
+            if (!(c.volumeM3 > 0.0)) continue;
+            planet.eventLedger.recordOrMerge(PlanetaryEventKind::LargeIgneousProvince, eventAge, c.unitDir(),
+                                             std::max(0.0, c.enthalpyJ), c.volumeM3 * BasaltDensity,
+                                             c.volumeM3 * 1.0e-9, cosLipSep, LipPulseWindowYr, LipMinVolumeKm3);
+        }
+        for (const auto& c : silicicClusters) {
+            if (!(c.volumeM3 > 0.0)) continue;
+            planet.eventLedger.recordOrMerge(PlanetaryEventKind::SuperEruption, eventAge, c.unitDir(),
+                                             std::max(0.0, c.enthalpyJ), c.volumeM3 * BasaltDensity,
+                                             c.volumeM3 * 1.0e-9, cosSilicicSep, SuperEruptionWindowYr,
+                                             SuperEruptionMinVolumeKm3);
         }
     }
 }

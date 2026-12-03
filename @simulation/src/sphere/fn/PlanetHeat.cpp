@@ -212,6 +212,17 @@ double mantleNusselt(double potentialKelvin, double surfaceKelvin, double mobile
     return std::lerp(nuStagnant, nuMobile, effMob);
 }
 
+// Solid-state mobile-lid Nusselt number using solid creep viscosity alone (Turcotte & Schubert 2014 §6.21;
+// Foley & Bercovici 2014 §3.1), decoupling coherent solid-mantle velocity from liquid/mush heat transport.
+double solidMantleNusselt(double potentialKelvin, double surfaceKelvin) {
+    const double deltaK = std::max(0.0, potentialKelvin - surfaceKelvin);
+    if (!(deltaK > 0.0)) return 1.0;
+    constexpr double RayleighFactor = SilicateDensity * Gravity * SilicateExpansion
+        * MantleShellDepthM * MantleShellDepthM * MantleShellDepthM / Diffusivity;
+    const double rayleigh = RayleighFactor * deltaK / approx::exp(mantleSolidLogViscosity(potentialKelvin));
+    return std::max(1.0, 0.20 * approx::cbrt(rayleigh));
+}
+
 double interiorFlux(double potentialKelvin, double surfaceKelvin, const LidConductance& lid, double mobileShare) {
     const double boundary = mantleBoundaryDepth(potentialKelvin, surfaceKelvin, mobileShare);
     // Conductive lid and convective TBL use the thicker controlling layer within each column,
@@ -535,15 +546,15 @@ double mantleBoundaryDepth(double potentialKelvin, double surfaceKelvin, double 
 }
 
 double mantleConvectionSpeed(double potentialKelvin, double surfaceKelvin) {
-    // Solid-framework motion drives the geological field. The same shallow
-    // melt transition that increases heat transport limits this coupling.
+    // Coherent solid-framework motion scales with the solid-state Rayleigh number
+    // (U ∝ Ra_solid^(2/3) ≡ Nu_solid²; Foley & Bercovici 2014 §3.1; Turcotte & Schubert 2014 §6.21),
+    // weighted by Costa et al. (2009) crystal-skeleton lock-up so mush-viscosity heat transport
+    // never inflates solid-state advection or eddy diffusion across magma-ocean solidification.
     const double solidWeight = solidFrameworkWeight(potentialKelvin);
     if (solidWeight <= 1.0e-6) return 0.0;
-    // The mobile-lid U ∝ Ra^(2/3) scaling is equivalent to Nu² in the
-    // convecting branch (Foley & Bercovici 2014, credits/planet.md).
     constexpr double ReferenceSurfaceKelvin = 288.0;
-    static const double referenceNu = mantleNusselt(ReferenceMantleKelvin, ReferenceSurfaceKelvin, 1.0);
-    const double nu = mantleNusselt(potentialKelvin, surfaceKelvin, 1.0);
+    static const double referenceNu = solidMantleNusselt(ReferenceMantleKelvin, ReferenceSurfaceKelvin);
+    const double nu = solidMantleNusselt(potentialKelvin, surfaceKelvin);
     return solidWeight * ReferenceMantleSpeedMPerYear * (nu * nu - 1.0) / (referenceNu * referenceNu - 1.0);
 }
 

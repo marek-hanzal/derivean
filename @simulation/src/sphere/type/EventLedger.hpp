@@ -55,6 +55,35 @@ struct EventLedger {
         }
     }
 
+    // Spatial & temporal continuity clustering for multi-step volcanic provinces / LIPs / super-eruptions:
+    // merges actual integrated energy, mass, and erupted volume (magnitude) into an existing event of the
+    // same kind within (minCosSeparation, maxTimeGapYears), or records a new event when magnitude >= minNewMagnitude.
+    bool recordOrMerge(PlanetaryEventKind kind, double ageYears, Vec3 unitDir,
+                       double energyJoules, double emittedMassKg, double magnitude,
+                       double minCosSeparation, double maxTimeGapYears, double minNewMagnitude) {
+        for (auto it = events.rbegin(); it != events.rend(); ++it) {
+            if (it->kind != kind) continue;
+            const double dt = ageYears - it->ageYears;
+            if (dt < 0.0 || dt > maxTimeGapYears) continue;
+            if (dot(it->unitDir, unitDir) >= minCosSeparation) {
+                const double totalMass = it->emittedMassKg + emittedMassKg;
+                if (totalMass > 0.0) {
+                    const Vec3 blended = it->unitDir * it->emittedMassKg + unitDir * emittedMassKg;
+                    const double len = length(blended);
+                    if (len > 0.0) it->unitDir = blended * (1.0 / len);
+                }
+                it->ageYears = ageYears;
+                it->energyJoules += energyJoules;
+                it->emittedMassKg = totalMass;
+                it->magnitude += magnitude;
+                return true;
+            }
+        }
+        if (magnitude < minNewMagnitude) return false;
+        record(kind, ageYears, unitDir, energyJoules, emittedMassKg, magnitude);
+        return true;
+    }
+
     bool operator==(const EventLedger&) const = default;
 };
 

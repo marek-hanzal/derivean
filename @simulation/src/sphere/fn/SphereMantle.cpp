@@ -1,5 +1,6 @@
-// Cohesive mantle thermal evolution (475 lines): isotropic seeding, Couette toroidal transpolar
-// bicubic advection, lid thermal blanketing, Chandrasekhar-Stokes modal growth and direct Stokes update.
+// Cohesive mantle thermal evolution (754 lines): isotropic seeding, Couette toroidal transpolar
+// bicubic advection, lid thermal blanketing, Chandrasekhar-Stokes modal growth, Stokes surface
+// dynamic topography (-tau_rr(1)), and CMB-budgeted discrete plume conduits.
 #include "sphere/fn/SphereMantleInternal.hpp"
 
 #include "astronomy/constant/DeepTime.hpp"
@@ -13,6 +14,7 @@
 #include "geometry/constant/Sphere.hpp"
 #include "hydrology/constant/Water.hpp"
 #include "planet/constant/Scale.hpp"
+#include "sphere/constant/Crust.hpp"
 #include "sphere/constant/Mantle.hpp"
 #include "sphere/fn/MantleStokes.hpp"
 #include "sphere/fn/PlanetHeat.hpp"
@@ -202,6 +204,176 @@ bool limitMantleAnomalies(const SpectralBasis& basis, std::span<double> anomaly,
     return true;
 }
 
+// Discrete deep-mantle plume conduit scales (Richards, Duncan & Courtillot 1989;
+// Campbell & Griffiths 1990; Sleep 1990 Table 1 & Eq. 1; Steinberger & O'Connell 1998;
+// Herzberg et al. 2007; Bryan & Ernst 2008 §2; Courtillot et al. 2003, credits/planet.md).
+constexpr double PlumeHeadRadiusM = 750'000.0;        // ~1500 km flattened plume-head diameter
+constexpr double PlumeTailRadiusM = 200'000.0;        // ~400 km narrow plume-tail conduit diameter
+constexpr double PlumeHeadRadiusRad = PlumeHeadRadiusM / PlanetRadius;
+constexpr double PlumeTailRadiusRad = PlumeTailRadiusM / PlanetRadius;
+constexpr double PlumeHeadDurationYr = 3.0 * Myr;     // 1–5 Myr main LIP surge pulse
+constexpr double PlumeLowerMantleDriftShare = 0.10;   // lower-mantle drift ~0.5–1 cm/yr vs ~5–10 cm/yr plates
+constexpr double PlumeRefTailBuoyancyKgS = 1.5e3;     // 1.5 Mg/s median major hotspot tail flux (Sleep 1990 Table 1)
+constexpr double PlumeHeadFluxMultiplier = 5.0;       // ~5x elevated plume-head impingement flux (Richards et al. 1989)
+constexpr double PlumeRefExcessK = 200.0;             // K reference plume core excess temperature
+constexpr double PlumeMinExcessK = 150.0;             // K minimum deep-plume excess (Herzberg et al. 2007)
+constexpr double PlumeMaxExcessK = 300.0;             // K maximum deep-plume excess (Herzberg et al. 2007)
+constexpr double PlumeHeatPerBuoyancyJKg = SilicateHeatCapacity / LithosphereExpansion; // c_p / alpha (Sleep 1990 Eq. 1)
+constexpr size_t MaxActivePlumes = 16;                // primary deep lower-mantle plumes (Courtillot et al. 2003)
+
+void computeDynamicTopographyFromSpectral(const SpectralBasis& b,
+                                          const std::vector<double>& tRe,
+                                          const std::vector<double>& tIm,
+                                          std::vector<double>& outGrid,
+                                          SpectralWorkspace* ws) {
+    // Air-loaded Stokes dynamic topography per spherical-harmonic mode (Hager & Richards 1989 Eq. 11;
+    // Forte & Peltier 1987; Kramer, Davies & Wilson 2021 §2.3):
+    //   h_dyn,lm = (UpperMantleDensity / AsthenosphereDensity) * H_l * SilicateExpansion * D_layer * T_lm
+    // Degree l = 0 is zeroed so global dynamic topography has exact zero mean.
+    const auto kernels = mantleStokesDynamicTopographyKernels();
+    const double baseScale = (UpperMantleDensity / AsthenosphereDensity)
+        * SilicateExpansion * mantleStokesBuoyancyLayerDepthM();
+    std::vector<double> hRe(size_t(b.modes), 0.0), hIm(size_t(b.modes), 0.0);
+    for (int mOrd = 0; mOrd <= b.truncation; ++mOrd) {
+        for (int l = std::max(1, mOrd); l <= b.truncation; ++l) {
+            const int k = spectralMode(b.truncation, l, mOrd);
+            const double gain = baseScale * kernels[size_t(l)];
+            hRe[size_t(k)] = tRe[size_t(k)] * gain;
+            hIm[size_t(k)] = tIm[size_t(k)] * gain;
+        }
+    }
+    toGrid(b, hRe, hIm, outGrid, ws);
+}
+
+double plumeTargetBuoyancyKgS(const MantlePlume& p, double uConvMPerYr) {
+    const double life = p.lifetimeYears > 0.0 ? p.lifetimeYears : 100.0 * Myr;
+    if (p.ageYears >= life || !(p.excessKelvin > 0.0)) return 0.0;
+    const double headDur = std::max(1.0, p.headDurationYears);
+    const double headBoost = p.ageYears < headDur
+        ? 1.0
+        : exact::exp(-(p.ageYears - headDur) / headDur);
+    const double headFactor = 1.0 + (PlumeHeadFluxMultiplier - 1.0) * headBoost;
+    const double lifeTaper = p.ageYears > 0.8 * life
+        ? std::max(0.0, (life - p.ageYears) / (0.2 * life))
+        : 1.0;
+    // Plume buoyancy flux scales with boundary-layer Ra^(1/3) ∝ u_conv^(1/2) (Sleep 1990; Foley & Bercovici 2014).
+    const double speedScale = std::sqrt(std::clamp(uConvMPerYr / ReferenceMantleSpeedMPerYear, 0.0625, 16.0));
+    return PlumeRefTailBuoyancyKgS * (p.excessKelvin / PlumeRefExcessK) * speedScale * headFactor * lifeTaper;
+}
+
+void stepMantlePlumes(SphereMantle& m, const MantleLidCooling& cooling, double dtYears, double uConvMPerYr) {
+    if (!cooling.magmaOceanClosed || !(dtYears > 0.0) || !(uConvMPerYr > 0.0)) {
+        if (!cooling.magmaOceanClosed) m.plumes.clear();
+        return;
+    }
+    const double deltaT = std::max(0.0, cooling.potentialKelvin - cooling.surfaceKelvin);
+    constexpr double planetArea = 4.0 * std::numbers::pi * PlanetRadius * PlanetRadius;
+    // Cap total plume heat flux strictly by the CMB thermal boundary layer heat budget
+    // (Sleep 1990 Eq. 1: Q_plume = (c_p / alpha) * B <= q_cmb * A_planet).
+    // When caller omits cmbHeatFluxWm2, fall back to Davies (1988) / Sleep (1990) ~20% CMB bottom-heating share.
+    double cmbFluxWm2 = cooling.cmbHeatFluxWm2;
+    if (!(cmbFluxWm2 > 0.0) && deltaT > 0.0) {
+        const double boundaryM = std::max(1.0, mantleBoundaryDepth(cooling.potentialKelvin, cooling.surfaceKelvin, 1.0));
+        cmbFluxWm2 = 0.20 * SilicateConductivity * deltaT / boundaryM;
+    }
+    const double maxTotalBuoyancyKgS = cmbFluxWm2 > 0.0
+        ? (cmbFluxWm2 * planetArea) / PlumeHeatPerBuoyancyJKg
+        : 0.0;
+    if (!(maxTotalBuoyancyKgS > 0.0)) {
+        m.plumes.clear();
+        return;
+    }
+
+    // 1. Advance existing discrete plume conduits (lower-mantle drift, head->tail narrowing, aging).
+    const MantleSampleCache cache = prepareMantleSampleCache(m);
+    const SpectralBasis& b = m.spectralBasis();
+    for (auto& p : m.plumes) {
+        p.ageYears += dtYears;
+        const Vec3 vMantle = sampleMantleAt(m, p.position, mantleInterpolation(b, p.position), cache).velocity;
+        const Vec3 vDrift = vMantle * PlumeLowerMantleDriftShare;
+        p.position = normalized(p.position + vDrift * (dtYears / PlanetRadius));
+        const double headDur = std::max(1.0, p.headDurationYears);
+        if (p.ageYears < headDur) {
+            p.radiusRad = PlumeHeadRadiusRad;
+        } else {
+            const double tailBlend = -exact::expm1(-(p.ageYears - headDur) / headDur);
+            p.radiusRad = std::lerp(PlumeHeadRadiusRad, PlumeTailRadiusRad, tailBlend);
+        }
+        p.buoyancyFluxKgS = plumeTargetBuoyancyKgS(p, uConvMPerYr);
+    }
+    m.plumes.erase(std::remove_if(m.plumes.begin(), m.plumes.end(), [](const MantlePlume& p) {
+        const double life = p.lifetimeYears > 0.0 ? p.lifetimeYears : 100.0 * Myr;
+        return p.ageYears >= life || !(p.buoyancyFluxKgS > 0.0);
+    }), m.plumes.end());
+
+    // 2. Enforce strict CMB heat-budget cap across all active conduits.
+    double totalBuoyancy = 0.0;
+    for (const auto& p : m.plumes) totalBuoyancy += p.buoyancyFluxKgS;
+    if (totalBuoyancy > maxTotalBuoyancyKgS) {
+        const double scale = maxTotalBuoyancyKgS / totalBuoyancy;
+        for (auto& p : m.plumes) p.buoyancyFluxKgS *= scale;
+        totalBuoyancy = maxTotalBuoyancyKgS;
+    }
+
+    // 3. Deterministic plume-head nucleation from sustained hot mantle upwellings (> MantlePlumeExcessK)
+    //    paced at one quarter of the mantle convective overturn time (~18 Myr at Earth; Coffin & Eldholm 1994).
+    const double nucleationIntervalYr = MantleShellDepthM / (4.0 * std::max(0.01, uConvMPerYr));
+    double youngestAgeYr = nucleationIntervalYr;
+    if (!m.plumes.empty()) {
+        youngestAgeYr = m.plumes.front().ageYears;
+        for (const auto& p : m.plumes) youngestAgeYr = std::min(youngestAgeYr, p.ageYears);
+    }
+    if (m.plumes.size() < MaxActivePlumes && youngestAgeYr >= nucleationIntervalYr && totalBuoyancy < maxTotalBuoyancyKgS) {
+        const double cosMinSep = exact::cos(2.0 * PlumeHeadRadiusRad);
+        const int nLat = b.nLat, nLon = b.nLon;
+        double bestTemp = MantlePlumeExcessK;
+        Vec3 bestPos{};
+        bool found = false;
+        for (int j = 0; j < nLat; ++j) {
+            const double sinL = b.mu[size_t(j)], cosL = b.cosLat[size_t(j)];
+            for (int i = 0; i < nLon; ++i) {
+                const size_t idx = size_t(j) * size_t(nLon) + size_t(i);
+                const double t = m.temp[idx];
+                if (!(t > bestTemp)) continue;
+                // Require strict local maximum over 4-connected Gauss-Legendre neighbors.
+                const int iL = (i + nLon - 1) % nLon;
+                const int iR = (i + 1) % nLon;
+                if (t < m.temp[size_t(j) * size_t(nLon) + size_t(iL)]
+                    || t < m.temp[size_t(j) * size_t(nLon) + size_t(iR)])
+                    continue;
+                if (j > 0 && t < m.temp[size_t(j - 1) * size_t(nLon) + size_t(i)]) continue;
+                if (j + 1 < nLat && t < m.temp[size_t(j + 1) * size_t(nLon) + size_t(i)]) continue;
+
+                const Vec3 pos{cosL * b.cosLon[size_t(i)], cosL * b.sinLon[size_t(i)], sinL};
+                bool tooClose = false;
+                for (const auto& p : m.plumes) {
+                    if (dot(pos, p.position) > cosMinSep) { tooClose = true; break; }
+                }
+                if (tooClose) continue;
+                bestTemp = t;
+                bestPos = pos;
+                found = true;
+            }
+        }
+        if (found) {
+            MantlePlume np;
+            np.id = m.nextPlumeId++;
+            np.position = normalized(bestPos);
+            np.excessKelvin = std::clamp(bestTemp + MantlePlumeExcessK, PlumeMinExcessK, PlumeMaxExcessK);
+            np.radiusRad = PlumeHeadRadiusRad;
+            np.ageYears = 0.0;
+            np.headDurationYears = PlumeHeadDurationYr;
+            np.lifetimeYears = std::clamp(MantleShellDepthM / std::max(0.01, uConvMPerYr), 40.0 * Myr, 200.0 * Myr);
+            const double headB = plumeTargetBuoyancyKgS(np, uConvMPerYr);
+            const double remainingB = maxTotalBuoyancyKgS - totalBuoyancy;
+            if (remainingB >= 0.5 * headB) {
+                np.buoyancyFluxKgS = std::min(headB, remainingB);
+                m.plumes.push_back(np);
+            }
+        }
+    }
+}
+
 } // namespace
 
 double radiogenicHeatAt(double timeYears) {
@@ -342,19 +514,26 @@ void stepSphereMantle(SphereMantle& m, MantleLidCooling cooling, const std::vect
 
     const double liquidWeight = 1.0 - mantleSolidFraction(cooling.potentialKelvin);
     const bool openMagma = !cooling.magmaOceanClosed && liquidWeight > 0.5;
-    const double activeSpeed = (!cooling.magmaOceanClosed && !openMagma)
-        ? std::max(m.rmsSpeed, mantleConvectionSpeed(cooling.potentialKelvin, cooling.surfaceKelvin))
-        : m.rmsSpeed;
-    const double overturns = dtYears * activeSpeed / MantleShellDepthM;
     const double stokesScale = computeMantleStokesScale(cooling.potentialKelvin, cooling.surfaceKelvin);
-    if (cooling.magmaOceanClosed && overturns == 0.0 && !hasToroidalPlate && nextTemp == m.temp) {
-        if (m.lastStokesScale > 0.0 && m.lastStokesScale != stokesScale)
-            rescaleMantleStokesVelocity(m, cooling.potentialKelvin, cooling.surfaceKelvin);
-        else if (m.lastStokesScale <= 0.0 && stokesScale > 0.0
-                 && (!cooling.conductance.empty() || !slabCooling.empty() || m.rmsSpeed > 0.0))
+    // Preserve uncoupled stationary kinematic test fixtures (no prior Stokes solve, zero speed,
+    // no lateral forcing) without blocking post-magma-ocean solid-state Rayleigh-Bénard ignition.
+    const bool uncoupledStationary = cooling.magmaOceanClosed && m.rmsSpeed == 0.0 && m.lastStokesScale == 0.0
+        && !hasToroidalPlate && nextTemp == m.temp;
+    if (uncoupledStationary) {
+        if (stokesScale > 0.0 && (!cooling.conductance.empty() || !slabCooling.empty()))
             solveStokesVelocityField(m, stokesScale, ws);
         return;
     }
+    // Chandrasekhar (1961) linear Rayleigh-Bénard stability: modal growth rate scales with the
+    // convective turnover speed u_conv = mantleConvectionSpeed(Tp, Ts) independent of current
+    // perturbation amplitude rmsT, so solid-state convection ignites cleanly after magma-ocean lockup.
+    // Pure kinematic advection tests (closed lid, no prior Stokes solve, no lid/slab forcing, speed 0)
+    // keep activeSpeed = 0 so toroidal transport is tested without modal growth/diffusion.
+    const bool thermallyCoupled = !cooling.magmaOceanClosed || m.rmsSpeed > 0.0 || m.lastStokesScale > 0.0
+        || !cooling.conductance.empty() || !slabCooling.empty();
+    const double uConv = mantleConvectionSpeed(cooling.potentialKelvin, cooling.surfaceKelvin);
+    const double activeSpeed = (!openMagma && thermallyCoupled) ? std::max(m.rmsSpeed, uConv) : m.rmsSpeed;
+    const double overturns = dtYears * activeSpeed / MantleShellDepthM;
 
     auto& tRe = tlsScratch.tRe;
     auto& tIm = tlsScratch.tIm;
@@ -395,23 +574,34 @@ void stepSphereMantle(SphereMantle& m, MantleLidCooling cooling, const std::vect
             }
         }
     } else if (overturns > 0.0) {
-        // Chandrasekhar (1961) Ch. II Table III & Ch. VI / Bunge et al. (1996) / Turcotte & Schubert (2014)
-        // §6.19–6.21: spherical-shell Rayleigh-Bénard modal stability with convective eddy diffusivity
-        // kappa_eff = kappa * (1 + Pe) where Pe = u_conv * D / kappa.
-        constexpr double ChandrasekharRigidRaC = 1707.762;
+        // Chandrasekhar (1961) Ch. VI Table XXI / Zebib, Schubert & Straus (1980) Table 1 /
+        // Schubert, Turcotte & Olson (2001) §7.2.2 Table 7.1: free-slip spherical-shell critical
+        // Rayleigh number for Earth's core-to-mantle radius ratio eta = r_cmb / R_p ≈ 0.545 (Ra_c = 711.9).
+        // Viscosity matches the 2-layer depth-averaged Stokes mantle (660 km at UpperMantleRefViscosity,
+        // 2240 km at 20x lower-mantle viscosity; Hager 1984; Mitrovica & Forte 2004), and a single
+        // half-shell convective mixing length l_mix = D_mantle / 2 (Vitense 1953; Schubert et al. 2001)
+        // governs kappa_eff = kappa * (1 + Pe_mix) consistently in both supercriticality and diffusion.
+        constexpr double SphericalFreeSlipRaC = 711.9;
+        constexpr double LowerViscosityRatio = 20.0;
+        constexpr double UpperDepthShare = MantleUpperLayerDepthM / MantleShellDepthM;
+        constexpr double TwoLayerMeanRefViscosity =
+            UpperDepthShare * UpperMantleRefViscosity
+          + (1.0 - UpperDepthShare) * (LowerViscosityRatio * UpperMantleRefViscosity);
         constexpr double BulkRayleighCoeff = SilicateDensity * Gravity * SilicateExpansion
             * MantleShellDepthM * MantleShellDepthM * MantleShellDepthM / SilicateThermalDiffusivity;
-        const double etaBulk = BulkMantleRefViscosity * std::max(1.0e-6, mantleSolidViscosityRatio(cooling.potentialKelvin));
+        const double etaBulk = TwoLayerMeanRefViscosity * std::max(1.0e-6, mantleSolidViscosityRatio(cooling.potentialKelvin));
         const double rayleigh = BulkRayleighCoeff * deltaT / etaBulk;
-        const double uConvMps = mantleConvectionSpeed(cooling.potentialKelvin, cooling.surfaceKelvin) / JulianYear;
-        const double peclet = uConvMps * MantleShellDepthM / SilicateThermalDiffusivity;
-        const double supercriticality = (rayleigh / (1.0 + peclet)) / ChandrasekharRigidRaC;
-        // Fundamental vertical mode k_z = pi / D_mantle with half-wavelength mixing length
-        // l_mix = 1 / (2 * k_z) = D_mantle / (2 * pi): convective eddy decay rate per overturn is
-        // (kappa + u_conv / (2 * k_z)) * k_z^2 * (D_mantle / u_conv) = (pi / 2) * (1 + 2 * pi / Pe).
-        const double diffPerOverturn = peclet > 0.0
-            ? (0.5 * std::numbers::pi) * (1.0 + (2.0 * std::numbers::pi) / peclet)
-            : (0.5 * std::numbers::pi);
+        const double uConvMps = uConv / JulianYear;
+        constexpr double MixingLengthM = 0.5 * MantleShellDepthM;
+        const double pecletMix = uConvMps * MixingLengthM / SilicateThermalDiffusivity;
+        const double supercriticality = (rayleigh / (1.0 + pecletMix)) / SphericalFreeSlipRaC;
+        // Fundamental vertical mode k_z = pi / D_mantle with unified kappa_eff = kappa * (1 + Pe_mix):
+        // decay per overturn (D_mantle / u_conv) is kappa_eff * k_z^2 * (D / u_conv)
+        //   = pi^2 * (l_mix / D_mantle) * (1 + 1 / Pe_mix).
+        constexpr double DiffPrefactor = std::numbers::pi * std::numbers::pi * (MixingLengthM / MantleShellDepthM);
+        const double diffPerOverturn = pecletMix > 0.0
+            ? DiffPrefactor * (1.0 + 1.0 / pecletMix)
+            : DiffPrefactor;
 
         const auto modalWork = mantleStokesModalWork();
         constexpr double MidRadiusM = PlanetRadius - 0.5 * MantleShellDepthM;
@@ -468,8 +658,97 @@ void stepSphereMantle(SphereMantle& m, MantleLidCooling cooling, const std::vect
     toGrid(b, tRe, tIm, m.temp, ws);
     const bool clipped = limitMantleAnomalies(b, m.temp, 0.5 * std::max(1.0, deltaT));
     // Avoid redundant forward SHT whenever temperature stayed within symmetric TBL contrast.
-    if (clipped) solveStokesVelocityField(m, stokesScale, ws);
-    else solveStokesFromSpectral(m, tRe, tIm, stokesScale, ws);
+    if (clipped) {
+        toSpectral(b, m.temp, tRe, tIm, ws);
+        tRe[0] = tIm[0] = 0.0;
+    }
+    solveStokesFromSpectral(m, tRe, tIm, stokesScale, ws);
+    if (openMagma || !(stokesScale > 0.0)) m.dynamicTopographyM.assign(total, 0.0);
+    else computeDynamicTopographyFromSpectral(b, tRe, tIm, m.dynamicTopographyM, ws);
+    stepMantlePlumes(m, cooling, dtYears, uConv);
+}
+
+void computeMantleDynamicTopography(const SphereMantle& m, std::vector<double>& outGrid,
+                                    SpectralWorkspace* ws) {
+    if (!m.basis || m.temp.empty()) {
+        outGrid.clear();
+        return;
+    }
+    const SpectralBasis& b = m.spectralBasis();
+    std::vector<double> tRe, tIm;
+    toSpectral(b, m.temp, tRe, tIm, ws);
+    tRe[0] = tIm[0] = 0.0;
+    computeDynamicTopographyFromSpectral(b, tRe, tIm, outGrid, ws);
+}
+
+void refreshMantleDynamicTopography(SphereMantle& m, SpectralWorkspace* ws) {
+    computeMantleDynamicTopography(m, m.dynamicTopographyM, ws);
+}
+
+double sampleMantleDynamicTopographyM(const SphereMantle& m, Vec3 unitDir, const MantleInterpolation& sample) {
+    if (!m.basis || m.dynamicTopographyM.size() != m.temp.size() || m.dynamicTopographyM.empty())
+        return 0.0;
+    const Vec3 u = normalized(unitDir);
+    const SpectralBasis& b = m.spectralBasis();
+    double h = interpolateMantle(sample, m.dynamicTopographyM);
+    if (!b.mu.empty() && (u.z > b.mu.front() || u.z < b.mu.back())) {
+        const int ring = u.z > 0.0 ? 0 : b.nLat - 1;
+        const double cosRing = b.cosLat[size_t(ring)];
+        const double cosU = std::sqrt(std::max(0.0, 1.0 - u.z * u.z));
+        const double poleWeight = cosRing > 0.0 ? std::clamp(1.0 - cosU / cosRing, 0.0, 1.0) : 1.0;
+        if (poleWeight > 0.0) {
+            double ringSum = 0.0;
+            const int base = ring * b.nLon;
+            for (int i = 0; i < b.nLon; ++i) ringSum += m.dynamicTopographyM[size_t(base + i)];
+            h = std::lerp(h, ringSum / double(b.nLon), poleWeight);
+        }
+    }
+    return h;
+}
+
+double sampleMantleDynamicTopographyM(const SphereMantle& m, Vec3 unitDir) {
+    if (!m.basis || m.dynamicTopographyM.size() != m.temp.size() || m.dynamicTopographyM.empty())
+        return 0.0;
+    return sampleMantleDynamicTopographyM(m, unitDir, mantleInterpolation(m.spectralBasis(), unitDir));
+}
+
+PlumeSample samplePlumeAt(const SphereMantle& m, Vec3 unitDir) {
+    if (m.plumes.empty()) return {};
+    const Vec3 u = normalized(unitDir);
+    PlumeSample result{};
+    double bestExcess = 0.0;
+    for (const auto& p : m.plumes) {
+        if (!(p.excessKelvin > 0.0) || !(p.radiusRad > 0.0) || !(p.buoyancyFluxKgS > 0.0)) continue;
+        const double cosTheta = std::clamp(dot(u, p.position), -1.0, 1.0);
+        // Chord distance squared 2*(1 - cos theta) = 4 sin²(theta/2) matches theta² smoothly
+        // on S² without trigonometric calls (exact von Mises-Fisher kernel).
+        const double chordSq = std::max(0.0, 2.0 * (1.0 - cosTheta));
+        const double r2 = p.radiusRad * p.radiusRad;
+        if (chordSq > 16.0 * r2) continue;
+        const double weight = exact::exp(-chordSq / r2);
+        const double localExcess = p.excessKelvin * weight;
+        // Sleep (1990) Eq. 1: Q_vol = B / (rho_m * alpha * dT) distributed over Gaussian
+        // footprint pi * (r_p * R_p)² and asthenospheric shear layer AsthenosphereShearDepthM.
+        const double qVolM3s = p.buoyancyFluxKgS / (MantleDensity * LithosphereExpansion * p.excessKelvin);
+        const double footprintM2 = std::numbers::pi * (p.radiusRad * PlanetRadius) * (p.radiusRad * PlanetRadius);
+        const double axisSpeedMPerYr = (qVolM3s * JulianYear) / footprintM2;
+        const double localDiv = (axisSpeedMPerYr / AsthenosphereShearDepthM) * weight;
+        result.excessKelvin += localExcess;
+        result.upwellingRatePerYr += localDiv;
+        if (localExcess > bestExcess) {
+            bestExcess = localExcess;
+            result.plumeId = p.id;
+            result.isPlumeHead = p.isHeadActive();
+        }
+    }
+    result.excessKelvin = std::min(350.0, result.excessKelvin);
+    return result;
+}
+
+double samplePlumeAnomalyK(const SphereMantle& m, Vec3 unitDir, bool* isPlumeHead) {
+    const PlumeSample s = samplePlumeAt(m, unitDir);
+    if (isPlumeHead) *isPlumeHead = s.isPlumeHead;
+    return s.excessKelvin;
 }
 
 } // namespace derivean::sim

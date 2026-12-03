@@ -1,4 +1,5 @@
-// Cohesive 2-layer free-slip spherical-shell Stokes solver (257 lines).
+// Cohesive 2-layer free-slip spherical-shell Stokes solver with tangential gain, convective work,
+// and surface radial normal stress dynamic-topography admittance kernels (336 lines).
 #include "sphere/fn/MantleStokes.hpp"
 
 #include "core/fn/Exact.hpp"
@@ -19,8 +20,18 @@ constexpr double InnerRadius = (PlanetRadius - MantleShellDepthM) / PlanetRadius
 constexpr double ViscosityInterface = (PlanetRadius - MantleUpperLayerDepthM) / PlanetRadius;
 constexpr double ChannelBase = (PlanetRadius - AsthenosphereShearDepthM) / PlanetRadius;
 constexpr double LowerViscosityRatio = 20.0; // Hager (1984); Bunge et al. (1996); Mitrovica & Forte (2004)
-constexpr double WholeBuoyancyWeight = 0.15;
-constexpr double UpperBuoyancyWeight = 0.85;
+// Radial thermal-buoyancy weighting derived from compressed lower-mantle bridgmanite thermal
+// expansivity (alpha_lower = 1.0e-5 K^-1; Chopelas & Boehler 1992; Katsura et al. 2010; CoreHeat.cpp)
+// relative to upper-mantle olivine thermal expansivity (alpha_upper = 3.0e-5 K^-1; Parsons & Sclater 1977;
+// LithosphereExpansion). The 660 km / 2240 km depth-weighted mean is 1.455e-5 K^-1 ≈ SilicateExpansion.
+constexpr double LowerMantleThermalExpansion = 1.0e-5;
+constexpr double WholeBuoyancyWeight = LowerMantleThermalExpansion / LithosphereExpansion;
+constexpr double UpperBuoyancyWeight = 1.0 - WholeBuoyancyWeight;
+// Exact column integral ∫_a^1 f_b(x) dx = (2/3) * (w_whole*(1 - a) + w_upper*(1 - x_i))
+// for the two parabolic buoyancy shells in buoyancyProfile(x).
+constexpr double BuoyancyColumnIntegral =
+    WholeBuoyancyWeight * (2.0 / 3.0) * (1.0 - InnerRadius)
+  + UpperBuoyancyWeight * (2.0 / 3.0) * (1.0 - ViscosityInterface);
 static_assert(0.0 < InnerRadius && InnerRadius < ViscosityInterface && ViscosityInterface < ChannelBase && ChannelBase < 1.0);
 
 struct RadialSample {
@@ -116,22 +127,26 @@ std::array<double, 8> solveInterfaceSystem(InterfaceSystem equations) {
 struct DegreeStokes {
     double gain{};
     double work{};
+    double topoKernel{}; // H_l = -tau_rr(1) / ∫ f_b(x) dx (Hager & Richards 1989; Forte & Peltier 1987)
 };
 
-DegreeStokes solveDegreeStokes(int degree) {
-    // Two-layer free-slip spherical-shell Stokes solver (Hager 1984; Kramer, Davies & Wilson 2021):
-    // lower mantle [a, x_i] has viscosity gamma * eta_upper, upper mantle [x_i, 1] has eta_upper.
+// Solves the 2-layer free-slip spherical-shell poloidal Stokes BVP (Hager 1984; Hager & Richards 1989;
+// Kramer, Davies & Wilson 2021 §2.3) for arbitrary viscosity jump `viscRatio` across `interfaceRadius`
+// and layer particular solutions `part1Fn`, `part2Fn`. Returns the 8 homogeneous coefficients.
+template <typename Part1Fn, typename Part2Fn>
+std::array<double, 8> solveTwoLayerCoefficients(int degree, double viscRatio, double interfaceRadius,
+                                                const Part1Fn& part1Fn, const Part2Fn& part2Fn) {
     const double l = degree;
     const double eigenvalue = l * (l + 1.0);
     const std::array powers{l, -l - 1.0, l + 2.0, 1.0 - l};
-    constexpr std::array ref1{ViscosityInterface, InnerRadius, ViscosityInterface, InnerRadius};
-    constexpr std::array ref2{1.0, ViscosityInterface, 1.0, ViscosityInterface};
+    const std::array ref1{interfaceRadius, InnerRadius, interfaceRadius, InnerRadius};
+    const std::array ref2{1.0, interfaceRadius, 1.0, interfaceRadius};
 
     InterfaceSystem equations{};
     // Rows 0..1: impermeable free-slip CMB (p1(a) = 0, p1''(a) = 0)
     {
         const double curvScale = InnerRadius * InnerRadius / (1.0 + eigenvalue);
-        const auto part = particularLayer1(InnerRadius, eigenvalue);
+        const auto part = part1Fn(InnerRadius, eigenvalue);
         for (int i = 0; i < 4; ++i) {
             const auto term = powerSample(InnerRadius, powers[i], ref1[i]);
             equations[0][i] = term.value;
@@ -143,7 +158,7 @@ DegreeStokes solveDegreeStokes(int degree) {
     // Rows 2..3: impermeable free-slip top (p2(1) = 0, p2''(1) = 0)
     {
         const double curvScale = 1.0 / (1.0 + eigenvalue);
-        const auto part = particularLayer2(1.0, eigenvalue);
+        const auto part = part2Fn(1.0, eigenvalue);
         for (int i = 0; i < 4; ++i) {
             const auto term = powerSample(1.0, powers[i], ref2[i]);
             equations[2][4 + i] = term.value;
@@ -152,14 +167,14 @@ DegreeStokes solveDegreeStokes(int degree) {
         equations[2][8] = -part.value;
         equations[3][8] = -part.curvature * curvScale;
     }
-    // Rows 4..7: continuity of u_r, u_t, tau_{r,theta}, and tau_{rr} at x_i
+    // Rows 4..7: continuity of u_r, u_t, tau_{r,theta}, and tau_{rr} at interfaceRadius
     {
-        const double x = ViscosityInterface;
+        const double x = interfaceRadius;
         const double invX = 1.0 / x;
         const double invX2 = invX * invX;
         const double curvScale = x * x / (1.0 + eigenvalue);
-        const auto p1 = particularLayer1(x, eigenvalue);
-        const auto p2 = particularLayer2(x, eigenvalue);
+        const auto p1 = part1Fn(x, eigenvalue);
+        const auto p2 = part2Fn(x, eigenvalue);
         const auto shearStress = [&](const RadialSample& s) {
             return -s.curvature + (2.0 - eigenvalue) * invX2 * s.value;
         };
@@ -174,17 +189,48 @@ DegreeStokes solveDegreeStokes(int degree) {
             equations[4][4 + i] = -t2.value;
             equations[5][i] = x * t1.slope;
             equations[5][4 + i] = -x * t2.slope;
-            equations[6][i] = LowerViscosityRatio * shearStress(t1) * curvScale;
+            equations[6][i] = viscRatio * shearStress(t1) * curvScale;
             equations[6][4 + i] = -shearStress(t2) * curvScale;
-            equations[7][i] = LowerViscosityRatio * normalStress(t1) * curvScale;
+            equations[7][i] = viscRatio * normalStress(t1) * curvScale;
             equations[7][4 + i] = -normalStress(t2) * curvScale;
         }
         equations[4][8] = p2.value - p1.value;
         equations[5][8] = x * (p2.slope - p1.slope);
-        equations[6][8] = (shearStress(p2) - LowerViscosityRatio * shearStress(p1)) * curvScale;
-        equations[7][8] = (normalStress(p2) - LowerViscosityRatio * normalStress(p1)) * curvScale;
+        equations[6][8] = (shearStress(p2) - viscRatio * shearStress(p1)) * curvScale;
+        equations[7][8] = (normalStress(p2) - viscRatio * normalStress(p1)) * curvScale;
     }
-    const auto c = solveInterfaceSystem(equations);
+    return solveInterfaceSystem(equations);
+}
+
+// Dimensionless outer-boundary radial normal stress tau_rr(1) = -p(1) + 2 * eta_upper * du_r/dr|_{r=1}
+// in the poloidal convention u_r = -l(l+1) p / x (Kramer et al. 2021 §2.3; Hager & Richards 1989).
+template <typename Part2Fn>
+double evaluateTopNormalStress(int degree, double interfaceRadius, const std::array<double, 8>& c,
+                               const Part2Fn& part2Fn) {
+    const double l = degree;
+    const double eigenvalue = l * (l + 1.0);
+    const std::array powers{l, -l - 1.0, l + 2.0, 1.0 - l};
+    const std::array ref2{1.0, interfaceRadius, 1.0, interfaceRadius};
+    auto top = part2Fn(1.0, eigenvalue);
+    for (int i = 0; i < 4; ++i) {
+        const auto term = powerSample(1.0, powers[i], ref2[i]);
+        top.value += c[4 + i] * term.value;
+        top.slope += c[4 + i] * term.slope;
+        top.curvature += c[4 + i] * term.curvature;
+        top.jerk += c[4 + i] * term.jerk;
+    }
+    return top.jerk + 3.0 * top.curvature - 3.0 * eigenvalue * top.slope + 3.0 * eigenvalue * top.value;
+}
+
+DegreeStokes solveDegreeStokes(int degree) {
+    const double l = degree;
+    const double eigenvalue = l * (l + 1.0);
+    const std::array powers{l, -l - 1.0, l + 2.0, 1.0 - l};
+    constexpr std::array ref1{ViscosityInterface, InnerRadius, ViscosityInterface, InnerRadius};
+    constexpr std::array ref2{1.0, ViscosityInterface, 1.0, ViscosityInterface};
+
+    const auto c = solveTwoLayerCoefficients(degree, LowerViscosityRatio, ViscosityInterface,
+                                             particularLayer1, particularLayer2);
 
     // Tangential velocity gain -(p/x + p') at ChannelBase (in upper layer 2).
     auto channelSample = particularLayer2(ChannelBase, eigenvalue);
@@ -194,6 +240,10 @@ DegreeStokes solveDegreeStokes(int degree) {
         channelSample.slope += c[4 + i] * term.slope;
     }
     const double gain = -(channelSample.value / ChannelBase + channelSample.slope);
+
+    // Dimensionless surface dynamic topography admittance H_l = -tau_rr(1) / B_col.
+    const double tauRRTop = evaluateTopNormalStress(degree, ViscosityInterface, c, particularLayer2);
+    const double topoKernel = -tauRRTop / BuoyancyColumnIntegral;
 
     // 16-point Gauss-Legendre quadrature per layer for dimensionless convective work W_l.
     constexpr std::array<double, 16> glX{
@@ -223,12 +273,13 @@ DegreeStokes solveDegreeStokes(int degree) {
             work += 0.5 * (1.0 - ViscosityInterface) * glW[q] * buoyancyProfile(x) * (-eigenvalue * p / x);
         }
     }
-    return {gain, work / (1.0 - InnerRadius)};
+    return {gain, work / (1.0 - InnerRadius), topoKernel};
 }
 
 struct StokesTables {
     std::array<double, MaxDegree + 1> gains{};
     std::array<double, MaxDegree + 1> work{};
+    std::array<double, MaxDegree + 1> topoKernels{};
 };
 
 const StokesTables& stokesTables() {
@@ -238,6 +289,7 @@ const StokesTables& stokesTables() {
             const auto solved = solveDegreeStokes(l);
             t.gains[size_t(l)] = solved.gain;
             t.work[size_t(l)] = solved.work;
+            t.topoKernels[size_t(l)] = solved.topoKernel;
         }
         return t;
     }();
@@ -252,6 +304,33 @@ std::span<const double> mantleStokesTangentialGains() {
 
 std::span<const double> mantleStokesModalWork() {
     return stokesTables().work;
+}
+
+std::span<const double> mantleStokesDynamicTopographyKernels() {
+    return stokesTables().topoKernels;
+}
+
+double mantleStokesBuoyancyLayerDepthM() {
+    return BuoyancyColumnIntegral * PlanetRadius;
+}
+
+double mantleStokesShellDynamicKernel(int degree, double lowerViscosityRatio, double baseRadius) {
+    if (degree < 1 || degree > MaxDegree || !(lowerViscosityRatio > 0.0)
+        || !(baseRadius >= InnerRadius && baseRadius < 1.0))
+        return 0.0;
+    const bool shallowInConstant = baseRadius > ViscosityInterface && lowerViscosityRatio == 1.0;
+    const double iface = shallowInConstant ? baseRadius : ViscosityInterface;
+    const bool hasLayer1Buoyancy = baseRadius < iface;
+    const auto p1 = [&](double x, double ev) -> RadialSample {
+        return hasLayer1Buoyancy ? particularModeSample(x, ev, baseRadius, 1.0 / lowerViscosityRatio) : RadialSample{};
+    };
+    const auto p2 = [&](double x, double ev) -> RadialSample {
+        return particularModeSample(x, ev, baseRadius, 1.0);
+    };
+    const auto c = solveTwoLayerCoefficients(degree, lowerViscosityRatio, iface, p1, p2);
+    const double tauRRTop = evaluateTopNormalStress(degree, iface, c, p2);
+    const double colIntegral = (2.0 / 3.0) * (1.0 - baseRadius);
+    return -tauRRTop / colIntegral;
 }
 
 } // namespace derivean::sim
