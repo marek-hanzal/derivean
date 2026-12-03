@@ -252,7 +252,7 @@ void printRow(const SpherePlanet& p, double wallSec, double* outULidCmYr = nullp
 
 int sphereAuditCommand(const Arguments& arguments) {
     const uint64_t seed = arguments.seed();
-    const int level = int(arguments.number("level", 4));
+    const int level = int(arguments.number("level", AuthoritativeGlobeLevel));
     const double maxAge = arguments.number("max-age", 4.6e9);
     const std::string out = arguments.text("out", "");
     if (!out.empty()) std::filesystem::create_directories(out);

@@ -1,6 +1,6 @@
 # Spherical surface and water
 
-The native game starts at `makeSphereWorld`. Planetary surface and water use a dual Voronoi mesh, normally L6 with 40,962 cells. The climate and water budget resolve catchments at that scale. Bedrock and sediment also have a two-level finer surface representation. Voxels and the nearby horizon sample the same geological layers. At coarse footprints the material query reads the regional balance.
+The native game starts at `makeSphereWorld`. Planetary tectonics and geology evolve on a single authoritative dual Voronoi mesh (`AuthoritativeGlobeLevel = 5`, 10,242 cells, ~223 km mean spacing — matching the physical thin-sheet validity regime $h \gtrsim H_{\text{lith}}$; England & McKenzie 1982; Bird 1998). Finer bedrock, sediment, river channels, and globe display meshes project directly from this single authoritative state onto a two-level finer surface representation (~55 km) and smooth subdivided display triangles. Voxels and the nearby horizon sample the same geological layers. At coarse footprints the material query reads the regional balance.
 
 ## Geological time
 

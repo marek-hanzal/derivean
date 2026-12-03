@@ -17,6 +17,12 @@
 
 namespace derivean::sim {
 
+// Single authoritative tectonic & geological simulation level: L5 = 10,242 Voronoi cells
+// (~223 km mean spacing, matching the physical validity regime h >= H_lith of 2D thin-sheet
+// lithospheric mechanics; England & McKenzie 1982; Bird 1998, docs/credits/planet.md).
+// Finer surface relief, river channels, globe display meshes, and local voxel horizons project
+// directly from this single authoritative planetary truth.
+inline constexpr int AuthoritativeGlobeLevel = 5;
 inline constexpr double DryWaterLevel = -1e5;
 struct VolcanicDepositSnapshot;
 struct SphereLandform;

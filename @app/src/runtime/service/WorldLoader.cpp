@@ -18,7 +18,7 @@
 namespace derivean::app {
 namespace {
 
-constexpr int kDefaultIcoLevel = 6;
+constexpr int kDefaultIcoLevel = sim::AuthoritativeGlobeLevel;
 constexpr double kLiveGlobeIntervalSec = 0.28;
 constexpr double kCheckpointIntervalYears = 500.0e6;
 

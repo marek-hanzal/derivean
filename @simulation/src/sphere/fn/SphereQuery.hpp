@@ -58,7 +58,7 @@ double sphereMarineSurface(const SphereTerrainColumn& column);
 double sphereSnowCover(double tempK, double aboveSea, double slope, double precip);
 
 // Evolves the sphere planet, initialises the spectral atmosphere and steps it to warm spin-up.
-SphereWorld makeSphereWorld(uint64_t seed, double ageYears, int icoLevel = 6, int spectralT = 42, Workers* workers = nullptr);
+SphereWorld makeSphereWorld(uint64_t seed, double ageYears, int icoLevel = AuthoritativeGlobeLevel, int spectralT = 42, Workers* workers = nullptr);
 
 // Starts the same atmosphere and gameplay over pre-evolved geology.
 SphereWorld makeSphereWorld(SpherePlanet geology, double ageYears, int spectralT, Workers* workers = nullptr);

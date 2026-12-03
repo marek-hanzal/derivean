@@ -27,7 +27,7 @@ void publishSpherePlanetSurface(SpherePlanet& planet, Workers* workers = nullptr
 
 // Evolves the planet from a molten Hadean magma ocean (t = 0) to `time` years using purely physical
 // mantle convection, tidal rotation braking, viscoplastic yield-stress plates and closed budgets.
-SpherePlanet evolveSpherePlanet(uint64_t seed, double time, int icoLevel = 6, Workers* workers = nullptr,
+SpherePlanet evolveSpherePlanet(uint64_t seed, double time, int icoLevel = AuthoritativeGlobeLevel, Workers* workers = nullptr,
                                 const EvolutionProgressCallback& onProgress = {},
                                 const std::atomic<bool>* cancel = nullptr);
 

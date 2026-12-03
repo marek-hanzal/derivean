@@ -134,6 +134,8 @@ Conrad, C. P., and Molnar, P. (1997). The growth of Rayleigh–Taylor-type insta
 ### England and McKenzie 1982; Tackley 2000: thin-sheet mobility and yielding
 England, P., McKenzie, D. (1982). A thin viscous sheet model for continental deformation. *Geophysical Journal of the Royal Astronomical Society* 70(2), 295–321. [DOI](https://doi.org/10.1111/j.1365-246X.1982.tb04969.x)
 
+Bird, P. (1998). Testing hypotheses on plate-driving mechanisms with global lithosphere models including topography, thermal structure, and faults. *Journal of Geophysical Research: Solid Earth* 103(B5), 10115–10129. Together with England & McKenzie (1982), establishes the ~200–250 km horizontal element scale ($h \gtrsim H_{\text{lith}}$) where spherical 2D thin-sheet lithospheric mechanics is physically valid, informing `AuthoritativeGlobeLevel = 5` (10,242 Voronoi cells, ~223 km spacing) in `SpherePlanet.hpp`. [DOI](https://doi.org/10.1029/98JB00198)
+
 England, P., McKenzie, D. (1983). Correction to: a thin viscous sheet model for continental deformation. *Geophysical Journal of the Royal Astronomical Society* 73(2), 523–532. Equations 2–6 describe the incompressible strain and the depth-integrated force. [DOI](https://doi.org/10.1111/j.1365-246X.1983.tb03328.x)
 
 Tackley, P. J. (2000). Self-consistent generation of tectonic plates in time-dependent, three-dimensional mantle convection simulations. Part 1. Pseudoplastic yielding. *Geochemistry, Geophysics, Geosystems* 1(8), 1021. [DOI](https://doi.org/10.1029/2000GC000036)
