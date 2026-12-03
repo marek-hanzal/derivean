@@ -1,4 +1,4 @@
-// Cohesive global carbon-calcium cycle (399 lines): magma-ocean CO2 degassing,
+// Cohesive global carbon-calcium cycle (428 lines): magma-ocean CO2 degassing,
 // kinetic marine carbonate precipitation/burial, ice-lid gating and Urey decarbonation.
 #include "sphere/fn/PlanetCarbon.hpp"
 
@@ -89,6 +89,11 @@ void seedPlanetCarbon(SpherePlanet& planet) {
     carbon.silicateCalciumMol = MaficCaMolM3 * planet.ledger.initialBasalt
         + FelsicCaMolM3 * planet.ledger.initialFelsic;
     carbon.calciumInventoryMol = carbon.silicateCalciumMol;
+    // Exposed upper ~600 m reactive submarine basalt layer (Alt & Teagle 1999; Coogan & Gillis 2013;
+    // Krissansen-Totton et al. 2018, Table S1; Foley 2015, Eq. 11), tracked as a subset of silicateCalciumMol.
+    const double initialSeafloorCap = Area * SeafloorReactionDepthM * MaficCaMolM3 * SeafloorAlterationEfficiency;
+    const double basaltCaCap = MaficCaMolM3 * planet.ledger.initialBasalt * SeafloorAlterationEfficiency;
+    carbon.reactiveSeafloorCaMol = std::min({carbon.silicateCalciumMol, basaltCaCap, initialSeafloorCap});
 }
 
 MagmaCarbonPartition magmaCarbonAt(const SpherePlanet& planet, double meltKgM2) {
@@ -172,10 +177,14 @@ void emitMantleCarbon(SpherePlanet& planet, double emittedMol) {
 void stepSlabCarbon(SpherePlanet& planet, double sinkingFraction, double drainedFraction,
                     double arcDissolvedMol, bool useFallbackReturn) {
     auto& carbon = planet.carbon;
+    const double sinkFrac = std::clamp(sinkingFraction, 0.0, 1.0);
     const double drained = carbon.slabMol * drainedFraction;
-    const double sinking = carbon.carbonateMol * sinkingFraction;
+    const double sinking = carbon.carbonateMol * sinkFrac;
     carbon.carbonateMol -= sinking;
     carbon.slabMol += sinking - drained;
+    // Subducting oceanic crust recycles its uncarbonated upper-basalt reactive Ca back into
+    // the bulk interior silicate pool (subset of silicateCalciumMol; zero bulk Ca change).
+    carbon.reactiveSeafloorCaMol *= 1.0 - sinkFrac;
     // When P-T slab-fluid carbonate dissolution (Lan et al. 2023) runs along SlabPath,
     // arcDissolvedMol degasses directly to the atmosphere while undissolved carbonate
     // in slabMol returns to the deep mantle (Kelemen & Manning 2015, credits/planet.md).
@@ -272,11 +281,11 @@ void stepPlanetCarbon(SpherePlanet& planet, double dtYears, Workers* workers,
     const double lidT = std::clamp((openSeaFrac - SnowballLeadFraction) / WaterbeltTransitionBand, 0.0, 1.0);
     const double lidOpen = lidT * lidT * (3.0 - 2.0 * lidT);
 
-    // Under a sealed Snowball ice lid (openSeaFrac <= 0.01) during geological time evolution,
-    // air-sea gas exchange is blocked so volcanic CO₂ accumulates in the atmosphere and
-    // buried continental limestone cannot neutralize it. Across 0.01..0.06 openSeaFrac,
-    // lidOpen ramps C¹-smoothly from 0 to 1 without a discontinuous step.
-    if (dtYears > 0.0 && waterKg > 0.0 && lidOpen <= 0.0) {
+    // Under a sealed Snowball ice lid (openSeaFrac <= 0.01), air-sea gas exchange is blocked
+    // consistently for both dtYears > 0 and instantaneous dtYears == 0 post-event calls so
+    // volcanic CO₂ accumulates in the atmosphere and cannot equilibrate through solid sea ice.
+    // Across 0.01..0.06 openSeaFrac, lidOpen ramps C¹-smoothly from 0 to 1 without a cliff.
+    if (waterKg > 0.0 && lidOpen <= 0.0) {
         updateSurfaceBoilingPoint(planet);
         return;
     }
@@ -302,8 +311,13 @@ void stepPlanetCarbon(SpherePlanet& planet, double dtYears, Workers* workers,
         const double subDt = dtYears / double(substeps);
         const double effSubDt = subDt * lidOpen;
         const double initialCo2Bar = std::max(1.0e-7, planet.state.co2Bar);
-        const CarbonWeatheringCache weatheringCache = carbon.silicateCalciumMol > 0.0 && mobile > 0.0
+        const CarbonWeatheringCache weatheringCache = carbon.silicateCalciumMol > 0.0
+            && (mobile > 0.0 || planet.state.ridgeMagmaKm3Yr > 0.0)
             ? prepareCarbonWeathering(planet, workers, stepExchange, dtYears) : CarbonWeatheringCache{};
+        double reactiveSeafloorCa = weatheringCache.valid
+            ? std::clamp(carbon.reactiveSeafloorCaMol, 0.0,
+                         std::min(weatheringCache.marineReactiveCapacityMol, carbon.silicateCalciumMol))
+            : std::min(carbon.reactiveSeafloorCaMol, carbon.silicateCalciumMol);
         for (int step = 0; step < substeps; ++step) {
             if (step > 0 && mobile > 0.0) {
                 // CO₂ radiative forcing ΔF = 5.35 ln(C / C₀) W/m² (Myhre et al. 1998, Table 3)
@@ -319,15 +333,30 @@ void stepPlanetCarbon(SpherePlanet& planet, double dtYears, Workers* workers,
                 ocean = makeOcean(stepTempK);
                 solution = equilibrate(carbon.dissolvedCalciumMol);
             }
-            if (mobile > 0.0 && carbon.silicateCalciumMol > 0.0) {
-                const auto pressures = gasPressures({solution.atmosphereMol * PaPerBar / CarbonMolPerBar, oxygenWeight}, steam);
-                const double cations = weatherableCationsMol(weatheringCache, pressures.carbonPa, solution.pH,
-                                                             effSubDt, stepTempK - planet.surfaceKelvin);
+            if (weatheringCache.valid && carbon.silicateCalciumMol > 0.0) {
+                const auto pressures = mobile > 0.0
+                    ? gasPressures({solution.atmosphereMol * PaPerBar / CarbonMolPerBar, oxygenWeight}, steam)
+                    : GasPressures{};
+                const double stepCarbonPa = mobile > 0.0 ? pressures.carbonPa : 0.0;
+                const double stepPH = mobile > 0.0 ? solution.pH : std::numeric_limits<double>::quiet_NaN();
+                const CarbonWeatheringStep wStep = stepCarbonWeathering(
+                    weatheringCache, reactiveSeafloorCa, stepCarbonPa, stepPH,
+                    effSubDt, stepTempK - planet.surfaceKelvin);
+                const double cations = wStep.landMol + wStep.marineMol;
                 // Carbonic weathering converts two CO₂ into bicarbonate per Ca (Kojima et al. 1997).
-                const double acidCapacity = 0.5 * (solution.atmosphereMol + solution.aqueousCo2Mol);
+                const double acidCapacity = mobile > 0.0
+                    ? 0.5 * (solution.atmosphereMol + solution.aqueousCo2Mol) : 0.0;
                 const double weathered = std::min({cations, carbon.silicateCalciumMol, acidCapacity});
+                const double marineWeathered = cations > 0.0 ? wStep.marineMol * (weathered / cations) : 0.0;
                 carbon.silicateCalciumMol -= weathered;
                 carbon.dissolvedCalciumMol += weathered;
+                const double maxReactive = std::min(weatheringCache.marineReactiveCapacityMol,
+                                                    carbon.silicateCalciumMol);
+                reactiveSeafloorCa = (weathered == cations)
+                    ? std::min(wStep.nextReactiveSeafloorCaMol, maxReactive)
+                    : std::clamp(reactiveSeafloorCa + wStep.marineReplenishedMol - marineWeathered,
+                                 0.0, maxReactive);
+                carbon.reactiveSeafloorCaMol = reactiveSeafloorCa;
                 if (weathered > 0.0) solution = equilibrate(carbon.dissolvedCalciumMol);
             }
             // Kinetic seawater calcite precipitation P = k_p (Ω - 1)^n with reaction order n = 1.9
@@ -383,7 +412,7 @@ void stepPlanetCarbon(SpherePlanet& planet, double dtYears, Workers* workers,
             solution = equilibrate(carbon.dissolvedCalciumMol);
         }
     }
-    if (dtYears > 0.0 && waterKg > 0.0 && lidOpen < 1.0) {
+    if (waterKg > 0.0 && lidOpen < 1.0) {
         const double finalDissMol = std::clamp(std::lerp(oldDissMol, solution.dissolvedMol, lidOpen), 0.0, mobile);
         planet.state.co2Bar = std::max(0.0, mobile - finalDissMol) / CarbonMolPerBar;
         carbon.dissolvedMol = finalDissMol;

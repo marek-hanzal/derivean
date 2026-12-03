@@ -1,4 +1,4 @@
-// Closed-basin descent, Kruskal merge-tree Fill-Spill-Merge and terrace geometry (668 lines).
+// Closed-basin descent, Kruskal merge-tree Fill-Spill-Merge and terrace geometry (680 lines).
 // Barnes, Callaghan & Wickert (2020, 2021) and Kruskal (1956), docs/credits/landscape.md.
 // Builds the depression hierarchy via stable LSD radix-sorted Kruskal MST merges,
 // an O(N + B) two-pointer capacity sweep, and O(B) active-tree Fill-Spill-Merge routing.
@@ -50,7 +50,6 @@ struct MergeNode {
     double capacity{};              // total volume capacity of this node up to sillHeight
     double volume{};                // liquid volume (m^3)
     double saltVolume{};            // conserved saline water volume (m^3)
-    bool seawater{};                // true once saline fraction exceeds brackish threshold
 };
 
 struct Surface {
@@ -58,6 +57,9 @@ struct Surface {
     double level = DryWaterLevel;
     double area{};
     double remaining{};
+    double saltRemaining{};
+    double saltFraction{};
+    bool marineDominated{};
     bool settled{};
 };
 
@@ -347,9 +349,7 @@ int32_t buildCatchmentsAndTree(const IcoGrid& grid, std::span<const FloorT> floo
     const int32_t leafCount = int32_t(ws.nodes.size());
     for (int32_t b = 0; b < leafCount; ++b) {
         auto& node = ws.nodes[size_t(b)];
-        const double total = node.volume + node.saltVolume;
-        node.volume = total;
-        node.seawater = total > 0.0 && node.saltVolume > 1.0e-3 * total;
+        node.volume += node.saltVolume;
     }
     if (leafCount <= 1) return leafCount;
 
@@ -501,7 +501,6 @@ void spillBasins(BasinWorkspace& ws, int32_t leafCount) {
             basin.saltVolume -= saltOut;
             peer.saltVolume += saltOut;
             basin.volume = basin.capacity;
-            basin.seawater = basin.volume > 0.0 && basin.saltVolume > 1.0e-3 * basin.volume;
             const int32_t beyond = outletOf(receiver);
             const double room = std::max(0.0, peer.capacity - peer.volume);
             if (beyond == id && received - peer.capacity > 1.0e-12 * received) {
@@ -513,12 +512,10 @@ void spillBasins(BasinWorkspace& ws, int32_t leafCount) {
                 auto& merged = ws.nodes[size_t(p)];
                 merged.saltVolume = basin.saltVolume + peer.saltVolume;
                 merged.volume = merged.entryCapacity + surplus;
-                merged.seawater = merged.volume > 0.0 && merged.saltVolume > 1.0e-3 * merged.volume;
                 id = p;
                 ++route;
             } else {
                 peer.volume = beyond != None && excess == room ? peer.capacity : received;
-                peer.seawater = peer.volume > 0.0 && peer.saltVolume > 1.0e-3 * peer.volume;
                 id = receiver;
             }
         }
@@ -531,27 +528,18 @@ void writeSurface(const IcoGrid& grid, std::span<const FloorT> floor, std::span<
     const size_t totalNodes = ws.nodes.size();
     int32_t* __restrict active = ws.ufParent.data();
     ws.surface.assign(totalNodes, Surface{});
-    bool anySeawater = false;
-    int32_t maxSaltBasin = None;
-    double maxSaltVol = 0.0;
     for (int32_t i = 0; i < int32_t(totalNodes); ++i) {
         active[i] = ufFind(active, i);
         const auto& node = ws.nodes[size_t(i)];
         if (active[i] != i || node.volume == 0.0) continue;
-        if (node.seawater) anySeawater = true;
-        if (node.saltVolume > maxSaltVol) {
-            maxSaltVol = node.saltVolume;
-            maxSaltBasin = i;
-        }
-    }
-    // Preserve the global marine reservoir if extreme dilution lowered every basin below
-    // the brackish threshold while saline water is still present.
-    if (!anySeawater && maxSaltBasin != None) ws.nodes[size_t(maxSaltBasin)].seawater = true;
-    for (int32_t i = 0; i < int32_t(totalNodes); ++i) {
-        const auto& node = ws.nodes[size_t(i)];
-        if (active[i] != i || node.volume == 0.0) continue;
         auto& water = ws.surface[size_t(i)];
         water.remaining = node.volume;
+        water.saltRemaining = std::clamp(node.saltVolume, 0.0, node.volume);
+        water.saltFraction = std::clamp(water.saltRemaining / node.volume, 0.0, 1.0);
+        // Seawater-majority basins (>50% saline) publish as marine bodies; freshwater-majority
+        // and brackish lakes retain their freshwater identity while carrying strictly proportional
+        // saline volume (zero binary-threshold salt teleportation or disconnected-basin dilution).
+        water.marineDominated = water.saltRemaining > 0.5 * node.volume;
         if (node.parent != None && node.volume == node.capacity) {
             // Keep the exact sill height so rounding cannot wet a dry outlet.
             water.level = node.sillHeight;
@@ -597,17 +585,41 @@ void writeSurface(const IcoGrid& grid, std::span<const FloorT> floor, std::span<
         const double z = double(floorPtr[cell]);
         if (water.remaining <= 0.0 || z >= water.level) continue;
         const double placed = std::min(water.remaining, (water.level - z) * cellArea[cell]);
-        auto stock = ws.nodes[size_t(owner)].seawater ? marine : fresh;
-        stock[size_t(cell)] = placed;
+        if (water.marineDominated) {
+            marine[size_t(cell)] = placed;
+        } else if (water.saltRemaining > 0.0) {
+            const double saltPlaced = std::min({placed, water.saltRemaining, placed * water.saltFraction});
+            marine[size_t(cell)] = saltPlaced;
+            fresh[size_t(cell)] = placed - saltPlaced;
+            water.saltRemaining -= saltPlaced;
+        } else {
+            fresh[size_t(cell)] = placed;
+        }
         head[size_t(cell)] = water.level;
         water.remaining -= placed;
     }
-    for (const auto& water : ws.surface) {
-        if (water.lowest == None || water.remaining <= 0.0) continue;
-        const int32_t owner = catchPtr[water.lowest];
-        auto stock = ws.nodes[size_t(owner)].seawater ? marine : fresh;
-        stock[size_t(water.lowest)] += water.remaining;
-        if (water.level > double(floorPtr[water.lowest])) head[size_t(water.lowest)] = water.level;
+    for (auto& water : ws.surface) {
+        if (water.lowest == None) continue;
+        const size_t low = size_t(water.lowest);
+        if (water.remaining > 0.0) {
+            if (water.marineDominated) {
+                marine[low] += water.remaining;
+            } else if (water.saltRemaining > 0.0) {
+                const double saltPlaced = std::min(water.remaining, water.saltRemaining);
+                marine[low] += saltPlaced;
+                fresh[low] += water.remaining - saltPlaced;
+                water.saltRemaining -= saltPlaced;
+            } else {
+                fresh[low] += water.remaining;
+            }
+            if (water.level > double(floorPtr[low])) head[low] = water.level;
+        }
+        if (!water.marineDominated && water.saltRemaining > 0.0 && fresh[low] > 0.0) {
+            const double adj = std::min(fresh[low], water.saltRemaining);
+            marine[low] += adj;
+            fresh[low] -= adj;
+            water.saltRemaining -= adj;
+        }
     }
 }
 

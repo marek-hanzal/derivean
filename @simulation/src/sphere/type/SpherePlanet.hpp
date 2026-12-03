@@ -60,9 +60,10 @@ struct SphereCarbon {
     double buriedCarbonateMol{}; // buried continental/shelf limestone isolated from ocean dissolution
     double slabMol{};            // solid CaCO₃ in sinking crust
     double calciumInventoryMol{};
-    double silicateCalciumMol{}; // reactive Ca bound in silicate rock
-    double dissolvedCalciumMol{}; // weathered Ca, including the nonvolatile stock during dry intervals
-    double oceanPH{};            // zero without a liquid solvent
+    double silicateCalciumMol{};    // reactive Ca bound in silicate rock
+    double dissolvedCalciumMol{};   // weathered Ca, including the nonvolatile stock during dry intervals
+    double reactiveSeafloorCaMol{}; // uncarbonated Ca in upper ~600 m submarine basalt (subset of silicateCalciumMol)
+    double oceanPH{};               // zero without a liquid solvent
     double calciteSaturation{};
     double equilibratingMol{};   // part of mantleMol in melt connected to the atmosphere
 

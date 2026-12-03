@@ -1,5 +1,5 @@
 // Global latitude-banded cloud preparation and coupled SW+LW radiative evaluation
-// share one 4-band surface geometry and hydrostatic column state (379 lines).
+// share one 4-band surface geometry and hydrostatic column state (382 lines).
 #include "sphere/fn/PlanetClouds.hpp"
 
 #include "hydrology/constant/Water.hpp"
@@ -87,6 +87,9 @@ struct GlobalSurface {
     double totalSolarWeight{};
 };
 
+// Compute insolation-weighted surface cover across 16 latitude bins.
+// Surface snow and sea-ice albedo are gated strictly on hasCondensableWater, which
+// callers populate solely from actual surface + atmospheric water (never mantle/bound water).
 GlobalSurface surfaceCoverAt(const PlanetHeatContext& prof, double surfaceKelvin, bool hasCondensableWater) {
     GlobalSurface surf;
     const double meltMagma = smooth01((surfaceKelvin - PrimordialSolidusK) / 300.0);
@@ -331,8 +334,8 @@ PlanetRadiativeState evaluatePlanetRadiationBlended(const PlanetHeatContext& con
     };
 
     const double w = std::clamp(blendWeight, 0.0, 1.0);
-    const bool hasLo = cloudsLo.stock.massKgM2() > 0.0;
-    const bool hasHi = w > 0.0 && cloudsHi.stock.massKgM2() > 0.0;
+    const bool hasLo = hasCondensableWater && cloudsLo.stock.massKgM2() > 0.0;
+    const bool hasHi = hasCondensableWater && w > 0.0 && cloudsHi.stock.massKgM2() > 0.0;
     const double swDeltaLo = hasLo ? cloudSwDeltaFor(cloudsLo) : 0.0;
     const double swDelta = w > 0.0 ? std::fma(w, (hasHi ? cloudSwDeltaFor(cloudsHi) : 0.0) - swDeltaLo, swDeltaLo) : swDeltaLo;
     const double bondAlbedo = std::clamp(1.0 - (clearAbsorbedFrac + swDelta), 0.04, 0.90);

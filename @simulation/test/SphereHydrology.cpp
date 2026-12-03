@@ -1,4 +1,4 @@
-// Cohesive hydrology and atmospheric radiation coverage (1766 lines), from water phase and basin
+// Cohesive hydrology and atmospheric radiation coverage (2058 lines), from water phase and basin
 // storage through circulation, drainage and its material transport.
 #include "astronomy/constant/Sky.hpp"
 #include "sphere/constant/Fluvial.hpp"
@@ -1349,17 +1349,21 @@ void checkW6ClimateCarbonOceanAndLavaPlumes() {
                "warming 10 -> 35 C increases global runoff and continental silicate weathering",
                runoff35 / std::max(1.0, runoff10), rate35C / std::max(1.0, rate050));
 
-        // Pure ocean world at tectonic death (ridgeMagmaKm3Yr == 0): seafloor carbonation == 0.0!
+        // Pure ocean world (#55): fresh seafloor basalt continues carbonating when ridge spreading
+        // pauses (ridgeMagmaKm3Yr == 0), drops to 0.0 only once reactiveSeafloorCaMol is depleted,
+        // and restarts when active spreading replenishes fresh basalt.
         w.oceanWet.assign(n, 1);
         w.elevation.assign(n, -2500.0f);
         w.basalt.assign(n, 7000.0 * w.grid->area[0]);
         w.felsic.assign(n, 0.0);
-        const double deadSeafloor = weatherableCationsMol(w, 40.0, 7.5, 1.0e6);
+        const double freshPausedSeafloor = weatherableCationsMol(w, 40.0, 7.5, 1.0e6);
+        w.carbon.reactiveSeafloorCaMol = 0.0;
+        const double exhaustedSeafloor = weatherableCationsMol(w, 40.0, 7.5, 1.0e6);
         w.state.ridgeMagmaKm3Yr = 21.0;
-        const double activeSeafloor = weatherableCationsMol(w, 40.0, 7.5, 1.0e6);
-        expect(deadSeafloor == 0.0 && activeSeafloor > 1.0e17,
-               "seafloor basalt carbonation drops to 0.0 at tectonic death and is active with spreading ridges",
-               deadSeafloor, activeSeafloor);
+        const double replenishedSeafloor = weatherableCationsMol(w, 40.0, 7.5, 1.0e6);
+        expect(freshPausedSeafloor > 1.0e17 && exhaustedSeafloor == 0.0 && replenishedSeafloor > 0.0,
+               "fresh seafloor basalt carbonates when spreading pauses, stops when depleted, and restarts with spreading",
+               freshPausedSeafloor, replenishedSeafloor);
 
         // Real-gas CO2 basalt solubility stays strictly monotonic past 0.53 GPa, and calcite Ksp
         // continues retrograde above 90 C.
@@ -1737,6 +1741,292 @@ void checkGlacialBuzzsawAndHillslopeDiffusion() {
     }
 }
 
+void checkWave2WeatheringAlbedoSaltAndCarbon() {
+    // 1. Issue #55: Reactive seafloor basalt reservoir decouples marine CO₂ drawdown from
+    //    instantaneous ridgeMagmaKm3Yr, saturates smoothly as reactive stock depletes,
+    //    replenishes with spreading, recycles on subduction, and conserves C/Ca < 1e-12.
+    {
+        SpherePlanet p = evolveSpherePlanet(42, 0.0, 2);
+        const size_t n = size_t(p.grid->cells);
+        p.time = 4.5e9;
+        p.state.magmaOceanClosed = true;
+        p.state.boilingKelvin = 373.15;
+        p.state.ridgeMagmaKm3Yr = 0.0; // spreading paused!
+        p.state.felsicMaturity = 0.0;
+        p.surfaceKelvin = 305.0;
+        p.salinity = 35.0;
+        p.seaLevel = 0.0;
+        p.surfaceWater = 1.3e18;
+        p.freshwaterVolume = 0.0;
+        p.ledger.waterInventory = p.surfaceWater;
+        p.ledger.dissolvedWater = p.ledger.trappedWater = p.ledger.boundWater =
+            p.ledger.slabWater = p.ledger.magmaticWater = p.ledger.iceSheetWater = p.ledger.escapedWater = 0.0;
+        p.solidLid.assign(n, 70'000.0f);
+        p.magmaShare.assign(n, 0.0f);
+        p.elevation.assign(n, -2500.0f);
+        p.oceanWet.assign(n, 1);
+        p.freshwaterLevel.assign(n, DryWaterLevel);
+        p.marinePoolLevel.assign(n, DryWaterLevel);
+        p.temperature.assign(n, 305.0f);
+        p.precipitation.assign(n, 0.0f);
+        p.felsic.assign(n, 0.0);
+        p.sediment.assign(n, 0.0);
+        p.basaltSediment.assign(n, 0.0);
+        p.basalt.resize(n);
+        for (size_t i = 0; i < n; ++i) p.basalt[i] = 7000.0 * p.grid->area[i];
+        p.state.co2Bar = 5.0;
+        p.carbon.dissolvedMol = 0.0;
+        p.carbon.carbonateMol = 0.0;
+        p.carbon.buriedCarbonateMol = 0.0;
+        p.carbon.slabMol = 0.0;
+        p.carbon.dissolvedCalciumMol = 0.0;
+        p.carbon.mantleMol = 1.0e22;
+        p.carbon.inventoryMol = atmosphericCarbonMol(p) + p.carbon.mantleMol;
+        p.carbon.silicateCalciumMol = 1.0e23;
+        p.carbon.calciumInventoryMol = p.carbon.silicateCalciumMol;
+        // Start with a modest finite reactive basalt layer (2.0e20 mol) to verify smooth saturation.
+        p.carbon.reactiveSeafloorCaMol = 2.0e20;
+
+        // First equilibrate air-sea CO2 at dt = 0, then step with ridgeMagmaKm3Yr == 0.
+        stepPlanetCarbon(p, 0.0, nullptr);
+        const double co2Start = p.state.co2Bar;
+        const double reactiveStart = p.carbon.reactiveSeafloorCaMol;
+        stepPlanetCarbon(p, 10.0e6, nullptr);
+        const double drawdown1 = co2Start - p.state.co2Bar;
+        const double reactiveAfter1 = p.carbon.reactiveSeafloorCaMol;
+        expect(drawdown1 > 0.05 && reactiveAfter1 < reactiveStart && reactiveAfter1 > 0.0
+                   && carbonBudgetError(p) < 1e-12 && calciumBudgetError(p) < 1e-12,
+               "fresh basaltic seafloor draws down CO2 even with ridgeMagmaKm3Yr == 0",
+               drawdown1, reactiveAfter1);
+
+        // Repeated steps smoothly saturate without jumping abruptly to zero.
+        const double co2Mid = p.state.co2Bar;
+        stepPlanetCarbon(p, 10.0e6, nullptr);
+        const double drawdown2 = co2Mid - p.state.co2Bar;
+        expect(drawdown2 > 0.0 && drawdown2 < drawdown1 && p.carbon.reactiveSeafloorCaMol < reactiveAfter1
+                   && carbonBudgetError(p) < 1e-12 && calciumBudgetError(p) < 1e-12,
+               "seafloor carbonation saturates smoothly as reactive basalt stock depletes",
+               drawdown1, drawdown2);
+
+        // Verify analytical saturation limit on a small stock: never exceeds reactiveSeafloorCaMol.
+        SpherePlanet sat = p;
+        sat.carbon.reactiveSeafloorCaMol = 1.0e18;
+        const double wHuge = weatherableCationsMol(sat, 400.0, 6.5, 1.0e9);
+        expect(wHuge > 0.99e18 && wHuge <= 1.0e18 + 1.0e6,
+               "paused-ridge seafloor weathering smoothly saturates at the finite reactive basalt stock",
+               wHuge, 1.0e18);
+
+        // Resuming ridge spreading replenishes reactiveSeafloorCaMol and subduction recycles it conservatively.
+        p.carbon.reactiveSeafloorCaMol = 0.0;
+        p.state.ridgeMagmaKm3Yr = 21.0;
+        stepPlanetCarbon(p, 5.0e6, nullptr);
+        const double replenished = p.carbon.reactiveSeafloorCaMol;
+        expect(replenished > 0.0 && carbonBudgetError(p) < 1e-12 && calciumBudgetError(p) < 1e-12,
+               "active ridge spreading replenishes depleted reactive seafloor basalt stock",
+               replenished, calciumBudgetError(p));
+        stepSlabCarbon(p, 0.25, 0.5);
+        expect(std::abs(p.carbon.reactiveSeafloorCaMol - 0.75 * replenished) <= 1.0e-12 * replenished
+                   && carbonBudgetError(p) < 1e-12 && calciumBudgetError(p) < 1e-12,
+               "subduction recycles reactive seafloor basalt proportionally while conserving C and Ca",
+               p.carbon.reactiveSeafloorCaMol, 0.75 * replenished);
+    }
+
+    // 2. Issue #58-1: Adding water exclusively to the solid mantle (or bound crust) on a bone-dry
+    //    world leaves planetary albedo and surface temperature bit-identically unchanged.
+    {
+        auto makeDryWorld = [] {
+            SpherePlanet d = evolveSpherePlanet(42, 0.0, 1);
+            const size_t n = size_t(d.grid->cells);
+            d.time = 4.5e9;
+            d.state.magmaOceanClosed = true;
+            d.state.mantlePotentialKelvin = 1600.0;
+            d.state.equilibratingMeltKgM2 = 0.0;
+            d.state.lithosphereM = 85'000.0;
+            d.state.co2Bar = 4.0e-4;
+            d.state.oxygenBar = 0.0;
+            d.state.heatPipeFlux = 0.0;
+            d.state.magmaExtractionFlux = 0.0;
+            d.state.volcanicExtrusionKgM2s = 0.0;
+            d.solidLid.assign(n, 85'000.0f);
+            d.magmaShare.assign(n, 0.0f);
+            d.elevation.assign(n, 0.0f);
+            d.oceanWet.assign(n, 0);
+            d.felsic.assign(n, 0.0);
+            d.sediment.assign(n, 0.0);
+            d.basalt.assign(n, 7000.0 * d.grid->area[0]);
+            d.surfaceWater = 0.0;
+            d.freshwaterVolume = 0.0;
+            d.ledger.waterInventory = 0.0;
+            d.ledger.dissolvedWater = 0.0;
+            d.ledger.trappedWater = 0.0;
+            d.ledger.boundWater = 0.0;
+            d.ledger.slabWater = 0.0;
+            d.ledger.magmaticWater = 0.0;
+            d.ledger.iceSheetWater = 0.0;
+            d.ledger.escapedWater = 0.0;
+            return d;
+        };
+        SpherePlanet dry = makeDryWorld();
+        SpherePlanet mantleWet = makeDryWorld();
+        // Add 1 Earth ocean exclusively to solid-mantle trappedWater + crustal boundWater (0 surface/vapor/ice).
+        mantleWet.ledger.trappedWater = 1.0e18;
+        mantleWet.ledger.boundWater = 0.4e18;
+        mantleWet.ledger.waterInventory = mantleWet.ledger.trappedWater + mantleWet.ledger.boundWater;
+
+        initializePlanetHeat(dry);
+        initializePlanetHeat(mantleWet);
+        expect(dry.state.bondAlbedo == mantleWet.state.bondAlbedo
+                   && dry.surfaceKelvin == mantleWet.surfaceKelvin
+                   && dry.state.bondAlbedo < 0.35 && dry.surfaceKelvin > 240.0,
+               "adding mantle-only water to a bone-dry world leaves initializePlanetHeat albedo and T bit-identical",
+               mantleWet.state.bondAlbedo - dry.state.bondAlbedo,
+               mantleWet.surfaceKelvin - dry.surfaceKelvin);
+
+        const auto lidDry = lidConductance(dry);
+        const auto lidWet = lidConductance(mantleWet);
+        const auto fDry = stepPlanetHeat(dry, PresentAge, 0.0, lidDry);
+        const auto fWet = stepPlanetHeat(mantleWet, PresentAge, 0.0, lidWet);
+        expect(fDry.absorbed == fWet.absorbed && fDry.outgoing == fWet.outgoing,
+               "mantle-only water produces bit-identical radiative fluxes on a bone-dry world",
+               fWet.absorbed - fDry.absorbed, fWet.outgoing - fDry.outgoing);
+
+        stepPlanetaryState(dry, 1.0e6);
+        stepPlanetaryState(mantleWet, 1.0e6);
+        expect(std::abs(dry.state.bondAlbedo - mantleWet.state.bondAlbedo) < 1.0e-6
+                   && std::abs(dry.surfaceKelvin - mantleWet.surfaceKelvin) < 0.05
+                   && mantleWet.state.bondAlbedo < 0.30 && mantleWet.surfaceKelvin > 270.0,
+               "mantle-only water never triggers snow albedo or phantom cooling during stepPlanetaryState",
+               mantleWet.state.bondAlbedo - dry.state.bondAlbedo,
+               mantleWet.surfaceKelvin - dry.surfaceKelvin);
+        stepPlanetaryState(dry, 1.0e6);
+        stepPlanetaryState(mantleWet, 1.0e6);
+        expect(std::abs(dry.state.bondAlbedo - mantleWet.state.bondAlbedo) < 1.0e-9
+                   && std::abs(dry.surfaceKelvin - mantleWet.surfaceKelvin) < 1.0e-4,
+               "steady-state bone-dry temperature and albedo are invariant to mantle-only water",
+               mantleWet.state.bondAlbedo - dry.state.bondAlbedo,
+               mantleWet.surfaceKelvin - dry.surfaceKelvin);
+    }
+
+    // 3. Issue #58-2: Basin receiving 0.101% marine inflow carries strictly 0.101%-proportional salt
+    //    without flipping into the global marine pool or diluting disconnected marine basins.
+    {
+        auto runTwoBasinProbe = [](double marineInflowFrac) {
+            Basin fixture;
+            auto& p = fixture.planet;
+            const auto& g = *p.grid;
+            const size_t n = size_t(g.cells);
+            const size_t seaA = fixture.ocean;
+            const size_t sill = fixture.sill;
+            const size_t lakeB = fixture.floor;
+            p.elevation.assign(n, 100.0f);
+            p.elevation[seaA] = -20.0f;
+            p.elevation[sill] = 50.0f; // high divide keeps Basin A and Basin B strictly disconnected
+            p.elevation[lakeB] = -20.0f;
+            const double volA = 10.0 * g.area[seaA];
+            const double volB = 10.0 * g.area[lakeB];
+            const double inflowM3 = marineInflowFrac * volB;
+            p.marineCellM3.assign(n, 0.0);
+            p.freshwaterCellM3.assign(n, 0.0);
+            p.marineCellM3[seaA] = volA;
+            p.marineCellM3[lakeB] = inflowM3;
+            p.freshwaterCellM3[lakeB] = volB - inflowM3;
+            p.surfaceWater = volA + volB;
+            p.salinity = 35.0;
+            p.ledger.oceanSaltKg = 35.0 * (volA + inflowM3);
+            p.ledger.waterInventory = p.surfaceWater;
+            solveSphereSeaLevel(p);
+            return std::tuple{p, seaA, lakeB, volA, volB, inflowM3};
+        };
+
+        const auto [p099, seaA0, lakeB0, volA0, volB0, in099] = runTwoBasinProbe(0.00099);
+        const auto [p101, seaA1, lakeB1, volA1, volB1, in101] = runTwoBasinProbe(0.00101);
+        const double totalMarine101 = std::accumulate(p101.marineCellM3.begin(), p101.marineCellM3.end(), 0.0);
+        const double totalFresh101 = std::accumulate(p101.freshwaterCellM3.begin(), p101.freshwaterCellM3.end(), 0.0);
+        const double salA101 = p101.ledger.oceanSaltKg / totalMarine101;
+        const double saltMassA = p101.marineCellM3[seaA1] * salA101;
+        const double saltMassB = p101.marineCellM3[lakeB1] * salA101;
+        const double expectedSaltB = 35.0 * in101;
+        const double saltErr = std::abs((saltMassA + saltMassB) - p101.ledger.oceanSaltKg) / p101.ledger.oceanSaltKg;
+
+        expect(!p101.oceanWet[lakeB1] && p101.marinePoolLevel[lakeB1] == DryWaterLevel
+                   && p101.freshwaterLevel[lakeB1] != DryWaterLevel && p101.oceanWet[seaA1],
+               "0.101% marine inflow does not flip a freshwater basin into the global marine pool");
+        expect(std::abs(p101.marineCellM3[lakeB1] - in101) <= 1.0e-12 * volB1
+                   && std::abs(p099.marineCellM3[lakeB0] - in099) <= 1.0e-12 * volB0
+                   && std::abs(saltMassB - expectedSaltB) <= 1.0e-12 * expectedSaltB,
+               "receiving basin retains strictly 0.101%-proportional salt without 496x teleportation",
+               saltMassB / expectedSaltB, p101.marineCellM3[lakeB1] / in101);
+        expect(std::abs(salA101 - 35.0) <= 1.0e-12 * 35.0 && saltErr < 1.0e-12
+                   && std::abs((totalMarine101 + totalFresh101) - (volA1 + volB1)) <= 1.0e-12 * (volA1 + volB1),
+               "disconnected marine basin stays undiluted at 35 kg/m³ with exact salt and water conservation",
+               salA101, saltErr);
+    }
+
+    // 4. Issue #58-3: Hot dry planet (1,838 K, surfaceWater == 0) degasses carbonates on
+    //    stepPlanetCarbon(p, dt), AND sealed Snowball (230 K) strictly blocks air-sea CO₂
+    //    equilibration even when dtYears == 0.0 (Δco2 == 0).
+    {
+        SpherePlanet hotDry;
+        hotDry.surfaceKelvin = 1838.0;
+        hotDry.surfaceWater = 0.0;
+        hotDry.freshwaterVolume = 0.0;
+        hotDry.ledger.waterInventory = 0.0;
+        hotDry.state.co2Bar = 0.1;
+        hotDry.carbon.carbonateMol = 5.0e20;
+        hotDry.carbon.buriedCarbonateMol = 5.0e20;
+        hotDry.carbon.silicateCalciumMol = 1.0e22;
+        hotDry.carbon.mantleMol = 1.0e22;
+        hotDry.carbon.inventoryMol = atmosphericCarbonMol(hotDry) + hotDry.carbon.mantleMol
+            + hotDry.carbon.carbonateMol + hotDry.carbon.buriedCarbonateMol;
+        hotDry.carbon.calciumInventoryMol = hotDry.carbon.silicateCalciumMol
+            + hotDry.carbon.carbonateMol + hotDry.carbon.buriedCarbonateMol;
+        const double co2BeforeHot = hotDry.state.co2Bar;
+        stepPlanetCarbon(hotDry, 1.0e6, nullptr);
+        expect(hotDry.state.co2Bar > co2BeforeHot + 5.0
+                   && hotDry.carbon.carbonateMol + hotDry.carbon.buriedCarbonateMol < 1.0e18
+                   && carbonBudgetError(hotDry) < 1e-12 && calciumBudgetError(hotDry) < 1e-12,
+               "hot dry planet at 1838 K thermally decarbonates carbonates into CO2 with exact conservation",
+               hotDry.state.co2Bar, hotDry.carbon.carbonateMol + hotDry.carbon.buriedCarbonateMol);
+
+        SpherePlanet snowball = evolveSpherePlanet(42, 0.0, 1);
+        const size_t n = size_t(snowball.grid->cells);
+        snowball.surfaceKelvin = 230.0;
+        snowball.salinity = 35.0;
+        snowball.surfaceWater = 1.3e18;
+        snowball.freshwaterVolume = 0.0;
+        snowball.ledger.waterInventory = snowball.surfaceWater;
+        snowball.ledger.dissolvedWater = snowball.ledger.trappedWater = snowball.ledger.boundWater =
+            snowball.ledger.slabWater = snowball.ledger.magmaticWater = snowball.ledger.iceSheetWater =
+            snowball.ledger.escapedWater = 0.0;
+        snowball.oceanWet.assign(n, 1);
+        snowball.state.co2Bar = 1.0;
+        snowball.carbon.dissolvedMol = 1.0e18;
+        snowball.carbon.carbonateMol = 1.0e20;
+        snowball.carbon.buriedCarbonateMol = 0.0;
+        snowball.carbon.slabMol = 0.0;
+        snowball.carbon.mantleMol = 1.0e21;
+        snowball.carbon.silicateCalciumMol = 1.0e22;
+        snowball.carbon.dissolvedCalciumMol = 1.0e18;
+        snowball.carbon.inventoryMol = atmosphericCarbonMol(snowball) + snowball.carbon.dissolvedMol
+            + snowball.carbon.carbonateMol + snowball.carbon.mantleMol;
+        snowball.carbon.calciumInventoryMol = snowball.carbon.silicateCalciumMol
+            + snowball.carbon.dissolvedCalciumMol + snowball.carbon.carbonateMol;
+
+        const double co2BeforeSnow = snowball.state.co2Bar;
+        const double dissBeforeSnow = snowball.carbon.dissolvedMol;
+        stepPlanetCarbon(snowball, 0.0, nullptr);
+        expect(snowball.state.co2Bar == co2BeforeSnow && snowball.carbon.dissolvedMol == dissBeforeSnow
+                   && carbonBudgetError(snowball) < 1e-12 && calciumBudgetError(snowball) < 1e-12,
+               "sealed 230 K Snowball ice lid strictly blocks air-sea CO2 equilibration even at dt = 0",
+               snowball.state.co2Bar - co2BeforeSnow, snowball.carbon.dissolvedMol - dissBeforeSnow);
+        stepPlanetCarbon(snowball, 1.0e6, nullptr);
+        expect(snowball.state.co2Bar == co2BeforeSnow && snowball.carbon.dissolvedMol == dissBeforeSnow
+                   && carbonBudgetError(snowball) < 1e-12 && calciumBudgetError(snowball) < 1e-12,
+               "sealed 230 K Snowball ice lid strictly blocks air-sea CO2 equilibration at dt > 0",
+               snowball.state.co2Bar - co2BeforeSnow, snowball.carbon.dissolvedMol - dissBeforeSnow);
+    }
+}
+
 } // namespace
 
 void testSphereHydrology() {
@@ -1763,4 +2053,5 @@ void testSphereHydrology() {
     checkW6ClimateCarbonOceanAndLavaPlumes();
     checkTrack1FluvialLowlandsAndDeltas();
     checkGlacialBuzzsawAndHillslopeDiffusion();
+    checkWave2WeatheringAlbedoSaltAndCarbon();
 }
