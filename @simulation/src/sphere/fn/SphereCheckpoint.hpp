@@ -1,6 +1,6 @@
 #pragma once
 
-#include "sphere/type/SpherePlanet.hpp"
+#include "planet/type/Planet.hpp"
 
 #include <cstdint>
 #include <optional>
@@ -40,14 +40,14 @@ enum class SphereCheckpointStatus : uint8_t {
 struct SphereCheckpointLoadResult {
     SphereCheckpointStatus status{SphereCheckpointStatus::InvalidHeader};
     std::optional<SphereCheckpointHeader> header;
-    std::optional<SpherePlanet> planet;
+    std::optional<planet::Planet> planet;
 };
 
 // Serializes the complete authoritative physical state of a SpherePlanet into a
 // versioned, CRC32-checked, LZ-compressed binary checkpoint. Immutable mesh/mantle
 // caches are omitted and reconstructed deterministically on load.
 std::vector<uint8_t> serializeSpherePlanet(
-    const SpherePlanet& planet,
+    const planet::Planet& planet,
     uint32_t physicsModelVersion = SpherePhysicsModelVersion);
 
 // Reads and validates the binary header format without decompressing the payload.
@@ -64,7 +64,7 @@ SphereCheckpointLoadResult loadSphereCheckpoint(
 
 // Deserializes and verifies a checkpoint, reconstructing immutable grid/mantle caches.
 // Returns std::nullopt on schema or physicsModelVersion mismatch, truncation, or CRC failure.
-std::optional<SpherePlanet> deserializeSpherePlanet(
+std::optional<planet::Planet> deserializeSpherePlanet(
     std::span<const uint8_t> bytes,
     core::Workers* workers = nullptr,
     uint32_t expectedPhysicsModelVersion = SpherePhysicsModelVersion);

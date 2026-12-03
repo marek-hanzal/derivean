@@ -1,7 +1,7 @@
 #include "sphere/fn/PlanetWater.hpp"
 
 #include "sphere/fn/SphereCrustWater.hpp"
-#include "sphere/type/SpherePlanet.hpp"
+#include "planet/type/Planet.hpp"
 
 #include <algorithm>
 #include <cassert>
@@ -10,29 +10,29 @@
 namespace derivean::sim {
 namespace {
 
-double uncondensedWaterResidual(const SpherePlanet& planet) {
-    return planet.ledger.waterInventory - rockWaterVolume(planet) - planet.surfaceWater
+double uncondensedWaterResidual(const planet::Planet& planet) {
+    return planet.ledger.waterInventory - rockWaterVolume(planet) - planet.ocean.surfaceWater
          - planet.ledger.iceSheetWater - planet.ledger.escapedWater;
 }
 
 } // namespace
 
-double mantleWaterVolume(const SpherePlanet& planet) {
+double mantleWaterVolume(const planet::Planet& planet) {
     return planet.ledger.dissolvedWater + planet.ledger.trappedWater;
 }
 
-double magmaticWaterVolume(const SpherePlanet& planet) {
+double magmaticWaterVolume(const planet::Planet& planet) {
     double water = 0.0;
-    for (const auto& column : planet.magmaticCrust)
+    for (const auto& column : planet.crust.magmaticCrust)
         water += column.intrusion.water + column.lava.water + column.felsic.water;
     return water;
 }
 
-double rockWaterVolume(const SpherePlanet& planet) {
+double rockWaterVolume(const planet::Planet& planet) {
     return mantleWaterVolume(planet) + planet.ledger.boundWater + planet.ledger.slabWater + planet.ledger.magmaticWater;
 }
 
-double vaporWaterVolume(const SpherePlanet& planet) {
+double vaporWaterVolume(const planet::Planet& planet) {
     const double residual = uncondensedWaterResidual(planet);
     // Queries and thermal predictors read complete reservoir ledgers. Some
     // geometry fixtures provide only the condensed stock without a ledger.
@@ -41,20 +41,20 @@ double vaporWaterVolume(const SpherePlanet& planet) {
     return std::max(0.0, residual);
 }
 
-double waterBudgetError(const SpherePlanet& planet) {
+double waterBudgetError(const planet::Planet& planet) {
     const double inventory = planet.ledger.waterInventory;
     const double bound = boundCrustWaterVolume(planet);
     const double slabs = slabWaterVolume(planet);
     const double magma = magmaticWaterVolume(planet);
     const double residual = uncondensedWaterResidual(planet);
-    const double total = mantleWaterVolume(planet) + planet.surfaceWater + planet.ledger.iceSheetWater
+    const double total = mantleWaterVolume(planet) + planet.ocean.surfaceWater + planet.ledger.iceSheetWater
                        + planet.ledger.escapedWater + bound + slabs + magma + std::max(0.0, residual);
     const double error = std::max({std::abs(total - inventory), -residual, std::abs(bound - planet.ledger.boundWater),
                                    std::abs(slabs - planet.ledger.slabWater), std::abs(magma - planet.ledger.magmaticWater)});
     return inventory > 0.0 ? error / inventory : error;
 }
 
-mantle::MantleWaterInput planetMantleWaterInput(const SpherePlanet& planet) {
+mantle::MantleWaterInput planetMantleWaterInput(const planet::Planet& planet) {
     return {
         .equilibratingMeltKgM2 = planet.state.equilibratingMeltKgM2,
         .dissolvedWaterVolume = planet.ledger.dissolvedWater,

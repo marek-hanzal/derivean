@@ -1,17 +1,14 @@
 #pragma once
-
 #include "geometry/type/Vec3.hpp"
-
 #include <cstdint>
 
-namespace derivean::sim {
+namespace derivean::impacts {
 
 enum class ImpactorKind : uint8_t {
     Stony = 0, // Chondritic / silicate asteroid (~3000 kg/m^3, strength ~3 MPa)
     Iron = 1,  // Metallic iron-nickel core fragment (~7800 kg/m^3, strength ~100 MPa)
     Comet = 2, // Porous icy comet nucleus (~1000 kg/m^3, strength ~0.15 MPa)
 };
-
 // Holsapple (1993), Melosh (1989), Chyba et al. (1993), Collins et al. (2005),
 // Schultz & Gault (1990), Pierazzo & Melosh (2000), and Poncelet (1839) / Allen et al. (1957) impact outcome.
 struct CraterScaling {
@@ -20,9 +17,9 @@ struct CraterScaling {
     double energyJoules{};       // Pre-entry kinetic energy (J)
     double tntKilotons{};        // Equivalent yield (1 kt TNT = 4.184e12 J)
     double surfaceVelocityMs{};  // Remaining velocity at ground/ocean impact (0 on airburst)
-    double rockVelocityMs{};    // Velocity at rock contact after any water drag
-    double waterCavityM{};      // Transient cavity diameter in standing water (m)
-    double waterEnergyJoules{}; // Kinetic energy deposited above the bed
+    double rockVelocityMs{};     // Velocity at rock contact after any water drag
+    double waterCavityM{};       // Transient cavity diameter in standing water (m)
+    double waterEnergyJoules{};  // Kinetic energy deposited above the bed
     double airburstAltM{};       // Breakup/burst altitude (m above surface; 0 on ground strike)
     bool airburst{};             // True if atmospheric pancake disruption prevents ground cratering
     double transientDiameterM{}; // Gravity-regime transient cavity diameter D_tc (m)
@@ -57,31 +54,31 @@ struct PrimordialImpactor {
 // Preserved planetary impact crater or multi-ring basin formed during deep-time evolution.
 struct ImpactCrater {
     uint64_t id{};
-    geometry::Vec3 unitDir;             // Current ECEF position, advected by solid crust
-    geometry::Vec3 impactDirTangent;    // Current ECEF unit tangent vector pointing downrange
+    geometry::Vec3 unitDir;          // Current ECEF position, advected by solid crust
+    geometry::Vec3 impactDirTangent; // Current ECEF unit tangent vector pointing downrange
     ImpactorKind kind{ImpactorKind::Stony};
-    double formedAtYears{};   // Planetary age at impact (yr)
+    double formedAtYears{};     // Planetary age at impact (yr)
     double impactAngleDeg{45.0}; // Entry angle from local horizontal (deg, Shoemaker 1962)
-    double ellipticity{1.0};  // Downrange/crossrange axis ratio a/b (Elbeshausen et al. 2013)
-    double radiusM{};         // Final equivalent rim-to-rim radius R = D_fr / 2 (m)
-    double depthM{};          // Un-eroded rim-to-floor depth (m)
-    double rimHeightM{};      // Un-eroded raised rim height above pre-impact surface (m)
-    double centralPeakM{};    // Un-eroded central rebound peak height (m)
-    double peakRingM{};       // Un-eroded inner peak-ring height (m)
-    double ejectaRadiusM{};   // Outer reach of continuous ejecta blanket (m)
-    double meltThicknessM{};  // Impact melt sheet thickness on floor for conductive cooling (m)
-    double survivingMassKg{}; // Arrested unvaporized meteorite mass at downrange floor (kg)
-    double cosReach{1.0};     // cos(maxReach / PlanetRadius) for O(1) dot-product rejection
+    double ellipticity{1.0};    // Downrange/crossrange axis ratio a/b (Elbeshausen et al. 2013)
+    double radiusM{};           // Final equivalent rim-to-rim radius R = D_fr / 2 (m)
+    double depthM{};            // Un-eroded rim-to-floor depth (m)
+    double rimHeightM{};        // Un-eroded raised rim height above pre-impact surface (m)
+    double centralPeakM{};      // Un-eroded central rebound peak height (m)
+    double peakRingM{};         // Un-eroded inner peak-ring height (m)
+    double ejectaRadiusM{};     // Outer reach of continuous ejecta blanket (m)
+    double meltThicknessM{};    // Impact melt sheet thickness on floor for conductive cooling (m)
+    double survivingMassKg{};   // Arrested unvaporized meteorite mass at downrange floor (kg)
+    double cosReach{1.0};       // cos(maxReach / PlanetRadius) for O(1) dot-product rejection
     double energyJoules{};
-    double freshness{1.0};    // 0..1 preservation state after viscous relaxation & fluvial erosion
+    double freshness{1.0};      // 0..1 preservation state after viscous relaxation & fluvial erosion
     bool excavationAttempted{}; // a coarse footprint is considered only when the impact arrives
-    bool excavatedOnGrid{};   // True once conservatively excavated into SpherePlanet crustal reservoirs
+    bool excavatedOnGrid{};     // True once conservatively excavated into planet::Planet crustal reservoirs
 };
 
 // High-resolution analytic crater relief, shock-lithology, and cooling thermal anomaly at a point on S^2.
 struct ImpactRelief {
     double offset{};        // m continuous surface height delta
-    geometry::Vec3 grad;              // m/m exact tangent-plane gradient
+    geometry::Vec3 grad;    // m/m exact tangent-plane gradient
     double meltSheet{};     // 0..1 impact melt / shock-metamorphosed floor intensity
     double ejecta{};        // 0..1 fresh impact-breccia ejecta blanket intensity
     double residualHeatK{}; // K surface temperature anomaly from cooling melt sheet (Carslaw & Jaeger 1959)
@@ -93,10 +90,10 @@ struct ImpactRelief {
 // Deterministic live calendar-time atmospheric bolide, airburst, or ground/ocean impactor.
 struct ImpactEvent {
     uint64_t id{};
-    geometry::Vec3 unitDir;          // Nadir / ground strike unit direction on S^2 (ECEF)
-    geometry::Vec3 entryDir;         // Unit vector pointing back along incoming radiant trajectory (ECEF)
-    double startSeconds{}; // World calendar time of peak airburst / ground strike (s)
-    double durationSec{};  // Active tracking window (s)
+    geometry::Vec3 unitDir;     // Nadir / ground strike unit direction on S^2 (ECEF)
+    geometry::Vec3 entryDir;    // Unit vector pointing back along incoming radiant trajectory (ECEF)
+    double startSeconds{};      // World calendar time of peak airburst / ground strike (s)
+    double durationSec{};       // Active tracking window (s)
     ImpactorKind kind{ImpactorKind::Stony};
     double diameterM{};
     double velocityKmS{};
@@ -123,7 +120,7 @@ struct ImpactEvent {
 // Local observer optical flash, fireball thermal pulse, wind-borne dust plume, and delayed acoustic shockwave.
 struct ImpactLocalEffect {
     double flashIntensity{};      // 0..1 peak optical flash across sky & terrain
-    geometry::Vec3 flashDirEcef;            // Unit direction from observer toward flash in ECEF
+    geometry::Vec3 flashDirEcef;  // Unit direction from observer toward flash in ECEF
     double blastOverpressurePa{}; // Collins et al. (2005) / Glasstone-Dolan (1977) blast overpressure (Pa)
     double boomPeakPa{};          // Peak shockwave overpressure (Pa) for ramp-independent boom loudness
     double shakeIntensity{};      // 0..1 local shockwave shake amplitude
@@ -135,7 +132,6 @@ struct ImpactLocalEffect {
     double nearestKt{};
     uint64_t boomEventId{};       // Non-zero while acoustic blast wave passes the observer
 };
-
 // Site-level impact crater and live bolide telemetry for Field Inspector & queries.
 struct ImpactSummary {
     int preservedCraters{};
@@ -149,4 +145,4 @@ struct ImpactSummary {
     bool insideCrater{};
 };
 
-} // namespace derivean::sim
+} // namespace derivean::impacts

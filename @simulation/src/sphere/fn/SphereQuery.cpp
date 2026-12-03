@@ -24,6 +24,7 @@
 #include "sphere/fn/VolcanicSource.hpp"
 #include "water/fn/FreshwaterIce.hpp"
 
+#include "ocean/constant/SeaLevel.hpp"
 #include <algorithm>
 #include <cmath>
 #include <numbers>
@@ -41,7 +42,7 @@ void refreshGeoEvents(SphereWorld& world) {
     appendEruptions(world.geoSites, now - VolcanicColumnTailSeconds, std::nextafter(now, now + 1.0), world.visibleEruptions);
     if (world.planet.volcanicDeposits) {
         for (auto& event : world.activeEvents)
-            if (event.kind == GeoEventKind::Eruption) event.ventElevationM = volcanicMouthElevation(world.planet, event);
+            if (event.kind == seismology::GeoEventKind::Eruption) event.ventElevationM = volcanicMouthElevation(world.planet, event);
         for (auto& event : world.visibleEruptions) event.ventElevationM = volcanicMouthElevation(world.planet, event);
     }
 }
@@ -52,7 +53,7 @@ SphereWorld makeSphereWorld(uint64_t seed, double ageYears, int icoLevel, int sp
     return makeSphereWorld(evolveSpherePlanet(seed, ageYears, icoLevel, workers), ageYears, spectralT, workers);
 }
 
-SphereWorld makeSphereWorld(SpherePlanet geology, double ageYears, int spectralT, core::Workers* workers) {
+SphereWorld makeSphereWorld(planet::Planet geology, double ageYears, int spectralT, core::Workers* workers) {
     SphereWorld world;
     world.planet = std::move(geology);
     world.geoSites = extractGeoSites(world.planet);
@@ -71,7 +72,7 @@ SphereWorld makeSphereWorld(SpherePlanet geology, double ageYears, int spectralT
         world.instant.seconds += 2.0 * 3600.0;
     }
     // Couple live baroclinic SpectralAir winds directly back into ocean gyres, upwelling, SST & climate precipitation.
-    if (world.planet.surfaceWater > 0.0) {
+    if (world.planet.ocean.surfaceWater > 0.0) {
         finalizeSphereClimate(world.planet, &world.air, workers);
         updateSphereCrustGeotherm(world.planet, workers);
         syncSpectralAirSurface(world.air, world.planet);
@@ -114,9 +115,9 @@ bool advanceSphereWorld(SphereWorld& world, double calendarSeconds, int maxAirSt
 }
 
 geometry::Vec3 findSphereSpawn(const SphereWorld& world, core::Workers* workers) {
-    const SpherePlanet& planet = world.planet;
+    const planet::Planet& planet = world.planet;
     const grid::IcoGrid& grid = *planet.grid;
-    const bool hasOcean = planet.surfaceWater > 0.0;
+    const bool hasOcean = planet.ocean.surfaceWater > 0.0;
 
     auto evalChunk = [&](int32_t begin, int32_t end) -> std::pair<double, int32_t> {
         double chunkBest = -1e30;
@@ -125,26 +126,26 @@ geometry::Vec3 findSphereSpawn(const SphereWorld& world, core::Workers* workers)
             const double lat = std::abs(grid.centre[size_t(c)].z);
             if (!hasOcean) {
                 // Hadean magma ocean: spawn over a hot glowing magma field near the equator/mid-latitudes.
-                const double magma = double(planet.magmaShare[size_t(c)]);
+                const double magma = double(planet.crust.magmaShare[size_t(c)]);
                 const double exposed = 700.0 * petrology::primordialMeltExposure(magma);
                 const double score = magma * 1200.0 - std::abs(lat - 0.35) * 400.0 - exposed;
                 if (score > chunkBest) chunkBest = score, chunkIdx = c;
                 continue;
             }
-            const double bed = planet.elevation[size_t(c)];
+            const double bed = planet.topography.elevation[size_t(c)];
             if (marineWetAt(planet, size_t(c))) continue;
-            double datum = planet.seaLevel;
+            double datum = planet.ocean.seaLevel;
             bool nearSea = false;
             double maxDiff = 0;
             const uint8_t deg = grid.degree[size_t(c)];
             for (uint8_t k = 0; k < deg; ++k) {
                 const int32_t nb = grid.neighbors[size_t(c)][k];
                 const double head = marineLevelAt(planet, size_t(nb));
-                if (head != DryWaterLevel && head < bed && (!nearSea || head > datum)) {
+                if (head != ocean::DryWaterLevel && head < bed && (!nearSea || head > datum)) {
                     datum = head;
                     nearSea = true;
                 }
-                maxDiff = std::max(maxDiff, std::abs(double(planet.elevation[size_t(nb)]) - bed));
+                maxDiff = std::max(maxDiff, std::abs(double(planet.topography.elevation[size_t(nb)]) - bed));
             }
             if (bed - datum < -140.0 || bed - datum > 420.0) continue;
             int32_t hint = c;
@@ -152,8 +153,8 @@ geometry::Vec3 findSphereSpawn(const SphereWorld& world, core::Workers* workers)
             const double realH = col.ground - datum;
             const double minLandH = planet.tectonics.nucleated ? 8.0 : 1.5;
             if (realH < minLandH || realH > 380.0 || col.slope > 0.32 || sphereWaterSurface(col) > col.ground) continue;
-            const double prec = double(planet.precipitation[size_t(c)]);
-            const double temp = double(planet.temperature[size_t(c)]);
+            const double prec = double(planet.climate.precipitation[size_t(c)]);
+            const double temp = double(planet.climate.temperature[size_t(c)]);
             const double lush = std::clamp((prec - 0.35) / 0.65, 0.0, 1.0);
             const double mild = core::exact::exp(-core::exact::pow((temp - 289.0) / 14.0, 2.0));
             const double lowBonus = core::exact::exp(-core::exact::pow((realH - 75.0) / 120.0, 2.0));
@@ -188,7 +189,7 @@ geometry::Vec3 findSphereSpawn(const SphereWorld& world, core::Workers* workers)
     if (bestScore < -1e29 && hasOcean) {
         double bestH = -1e30;
         for (int32_t c = 0; c < grid.cells; ++c) {
-            const double h = double(planet.elevation[size_t(c)]) - planet.seaLevel;
+            const double h = double(planet.topography.elevation[size_t(c)]) - planet.ocean.seaLevel;
             if (h > bestH) bestH = h, best = c;
         }
     }
@@ -196,16 +197,16 @@ geometry::Vec3 findSphereSpawn(const SphereWorld& world, core::Workers* workers)
 }
 
 double sphereWaterSurface(const SphereTerrainColumn& column) {
-    const double ocean = column.oceanConnected && column.seaLevel > column.ground ? column.seaLevel : DryWaterLevel;
-    const double fresh = column.freshwaterLevel > column.ground ? column.freshwaterLevel : DryWaterLevel;
-    const double river = column.riverLevel > column.ground ? column.riverLevel : DryWaterLevel;
+    const double ocean = column.oceanConnected && column.seaLevel > column.ground ? column.seaLevel : ocean::DryWaterLevel;
+    const double fresh = column.freshwaterLevel > column.ground ? column.freshwaterLevel : ocean::DryWaterLevel;
+    const double river = column.riverLevel > column.ground ? column.riverLevel : ocean::DryWaterLevel;
     return std::max({ocean, fresh, river});
 }
 
 double sphereMarineSurface(const SphereTerrainColumn& column) {
     const double head = column.marinePool ? column.freshwaterLevel
-        : column.oceanConnected ? column.seaLevel : DryWaterLevel;
-    return head > column.ground ? head : DryWaterLevel;
+        : column.oceanConnected ? column.seaLevel : ocean::DryWaterLevel;
+    return head > column.ground ? head : ocean::DryWaterLevel;
 }
 
 SphereSample sampleSphereSurface(const SphereWorld& world, geometry::Vec3 unitDir, int32_t* cellHint) {
@@ -236,12 +237,12 @@ SphereSample sampleSphere(const SphereWorld& world, geometry::Vec3 ecefPos, int3
     s.longitude = core::exact::atan2(u.y, u.x);
     s.groundHeight = col.ground;
     s.rockHeight = col.rock;
-    s.seaLevel = world.planet.seaLevel;
+    s.seaLevel = world.planet.ocean.seaLevel;
     s.freshwaterLevel = col.freshwaterLevel;
     s.riverLevel = col.riverLevel;
     s.riverVelocity = col.riverVelocity;
     s.riverDischarge = col.riverDischarge;
-    const double oceanDepth = col.oceanConnected ? std::max(0.0, world.planet.seaLevel - col.ground) : 0.0;
+    const double oceanDepth = col.oceanConnected ? std::max(0.0, world.planet.ocean.seaLevel - col.ground) : 0.0;
     const double inlandLevel = std::max(col.freshwaterLevel, col.riverLevel);
     const double inlandDepth = std::max(0.0, inlandLevel - col.ground);
     s.waterDepth = std::max(oceanDepth, inlandDepth);
@@ -251,14 +252,14 @@ SphereSample sampleSphere(const SphereWorld& world, geometry::Vec3 ecefPos, int3
     s.basement = col.basement;
     const grid::TriangleSample tri = grid::locateTriangle(*world.planet.grid, u, cellHint ? *cellHint : -1);
     const int32_t cell = tri.v[0];
-    s.plateVelocity = world.planet.velocity[size_t(cell)];
-    s.divergence = grid::sampleField(world.planet.divergence, tri);
+    s.plateVelocity = world.planet.lid.velocity[size_t(cell)];
+    s.divergence = grid::sampleField(world.planet.lid.divergence, tri);
     s.mantleTemp = mantle::sampleMantleAt(world.planet.mantle, u).temp;
-    s.magmaShare = grid::sampleField(world.planet.magmaShare, tri);
+    s.magmaShare = grid::sampleField(world.planet.crust.magmaShare, tri);
     s.primordialSilicaMassFraction = col.primordialSilicaMassFraction;
     s.volcanicDeposit = col.volcanicDeposit;
     s.dayHours = world.planet.mantle.dayHours;
-    const bool inOcean = col.oceanConnected && altitude <= world.planet.seaLevel;
+    const bool inOcean = col.oceanConnected && altitude <= world.planet.ocean.seaLevel;
     const bool inFresh = !inOcean && inlandLevel > col.ground && altitude <= inlandLevel;
     s.material = altitude > col.ground
         ? ((inOcean || inFresh) ? material::Material::Water : material::Material::Air)
@@ -281,36 +282,36 @@ SphereSample sampleSphere(const SphereWorld& world, geometry::Vec3 ecefPos, int3
     s.dust = air.dust;
     s.volcanicAshOpticalDepth = air.volcanicAshOpticalDepth;
     const size_t nCells = size_t(world.planet.grid->cells);
-    const bool hasOceanFields = world.planet.surfaceWater > 0.0
-                             && world.planet.seaSurfaceTemp.size() == nCells
-                             && world.planet.oceanCurrent.size() == nCells
-                             && world.planet.oceanUpwelling.size() == nCells;
+    const bool hasOceanFields = world.planet.ocean.surfaceWater > 0.0
+                             && world.planet.ocean.seaSurfaceTemp.size() == nCells
+                             && world.planet.ocean.oceanCurrent.size() == nCells
+                             && world.planet.ocean.oceanUpwelling.size() == nCells;
     const double marineHead = sphereMarineSurface(col);
-    const bool overMarine = marineHead != DryWaterLevel;
+    const bool overMarine = marineHead != ocean::DryWaterLevel;
     auto marine = tri;
     const bool hasMarineSample = overMarine && restrictMarineTriangle(world.planet, marineHead, marine);
     if (overMarine && altitude <= marineHead) {
-        s.salinity = hasMarineSample && world.planet.oceanSalinity.size() == nCells
-            ? grid::sampleField(world.planet.oceanSalinity, marine) : world.planet.salinity;
+        s.salinity = hasMarineSample && world.planet.ocean.oceanSalinity.size() == nCells
+            ? grid::sampleField(world.planet.ocean.oceanSalinity, marine) : world.planet.ocean.salinity;
     }
     if (hasOceanFields && hasMarineSample) {
-        const geometry::Vec3 cur = world.planet.oceanCurrent[size_t(marine.v[0])] * marine.w[0]
-                       + world.planet.oceanCurrent[size_t(marine.v[1])] * marine.w[1]
-                       + world.planet.oceanCurrent[size_t(marine.v[2])] * marine.w[2];
+        const geometry::Vec3 cur = world.planet.ocean.oceanCurrent[size_t(marine.v[0])] * marine.w[0]
+                       + world.planet.ocean.oceanCurrent[size_t(marine.v[1])] * marine.w[1]
+                       + world.planet.ocean.oceanCurrent[size_t(marine.v[2])] * marine.w[2];
         s.oceanCurrent = cur - u * dot(cur, u);
-        s.seaSurfaceTemp = grid::sampleField(world.planet.seaSurfaceTemp, marine);
-        s.oceanUpwelling = grid::sampleField(world.planet.oceanUpwelling, marine);
-        s.seaIce = world.planet.seaIce.size() == nCells ? std::clamp(grid::sampleField(world.planet.seaIce, marine), 0.0, 1.0) : 0.0;
+        s.seaSurfaceTemp = grid::sampleField(world.planet.ocean.seaSurfaceTemp, marine);
+        s.oceanUpwelling = grid::sampleField(world.planet.ocean.oceanUpwelling, marine);
+        s.seaIce = world.planet.ocean.seaIce.size() == nCells ? std::clamp(grid::sampleField(world.planet.ocean.seaIce, marine), 0.0, 1.0) : 0.0;
     } else {
         s.oceanCurrent = {};
-        s.seaSurfaceTemp = hasOceanFields ? grid::sampleField(world.planet.seaSurfaceTemp, tri) : air.temperature;
+        s.seaSurfaceTemp = hasOceanFields ? grid::sampleField(world.planet.ocean.seaSurfaceTemp, tri) : air.temperature;
         s.oceanUpwelling = 0.0;
         s.seaIce = 0.0;
     }
 
     if (oceanDepth <= 0.0 && inlandDepth > 0.05) {
-        const double meanTempC = world.planet.temperature.size() == nCells
-            ? (grid::sampleField(world.planet.temperature, tri) - 273.15)
+        const double meanTempC = world.planet.climate.temperature.size() == nCells
+            ? (grid::sampleField(world.planet.climate.temperature, tri) - 273.15)
             : (air.temperature - 273.15);
         const bool running = col.riverLevel > col.ground && col.riverLevel >= col.freshwaterLevel;
         const double flowSpeed = running ? length(col.riverVelocity) : -1.0;
@@ -331,7 +332,7 @@ SphereSample sampleSphere(const SphereWorld& world, geometry::Vec3 ecefPos, int3
     return s;
 }
 
-void sampleSphereBlock(const SpherePlanet& planet, const geometry::TangentAnchor& anchor,
+void sampleSphereBlock(const planet::Planet& planet, const geometry::TangentAnchor& anchor,
                        double originX, double originY, double originZ, double step,
                        int countX, int countY, int countZ, material::Material* out) {
     int32_t hint = -1;

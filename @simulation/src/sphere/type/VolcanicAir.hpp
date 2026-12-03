@@ -1,7 +1,7 @@
 #pragma once
 
 #include "geometry/type/Vec3.hpp"
-#include "sphere/type/GeoEvents.hpp"
+#include "seismology/type/GeoEvents.hpp"
 
 #include <array>
 #include <cstdint>
@@ -33,7 +33,7 @@ struct VolcanicFallLevel {
 
 struct VolcanicAir {
     double datumM{}; // altitude of the weather grid's datum above the spherical datum
-    std::vector<GeoEvent> sources; // erupting sources at the most recent weather step
+    std::vector<seismology::GeoEvent> sources; // erupting sources at the most recent weather step
     std::vector<VolcanicAshPuff> puffs;
     // Settled mass accumulates once in a sparse grid matched to the cloud footprint. Snapshots
     // share pages. Further runs edit only the pages on which ash actually lands.

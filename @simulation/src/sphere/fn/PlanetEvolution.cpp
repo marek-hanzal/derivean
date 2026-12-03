@@ -19,6 +19,7 @@
 #include "sphere/fn/SphereSurfacePhase.hpp"
 #include "radiation/fn/WaterPhase.hpp"
 
+#include "ocean/constant/SeaLevel.hpp"
 #include <algorithm>
 #include <cmath>
 #include <numbers>
@@ -37,11 +38,11 @@ constexpr double IceBasalYieldStressPa = 100.0e3; // Pa, plastic basal yield str
 constexpr double ModernGlobalPrecipMPerYr = 1.0;  // m/yr, Earth mean precipitation at 288 K (Trenberth et al. 2007; Held & Soden 2006)
 constexpr double MarineSaltResidenceMyr = 150.0;  // Myr, marine NaCl weathering-evaporite residence time (Holland 1978; Hay et al. 2006)
 
-double updateContinentalIceSheets(SpherePlanet& planet, double dtMyr, bool localSurface) {
-    if (!planet.grid || planet.elevation.size() != size_t(planet.grid->cells)) return 0.0;
+double updateContinentalIceSheets(planet::Planet& planet, double dtMyr, bool localSurface) {
+    if (!planet.grid || planet.topography.elevation.size() != size_t(planet.grid->cells)) return 0.0;
     const grid::IcoGrid& grid = *planet.grid;
     const size_t n = size_t(grid.cells);
-    const double totalLiquidAndIce = planet.surfaceWater + planet.ledger.iceSheetWater;
+    const double totalLiquidAndIce = planet.ocean.surfaceWater + planet.ledger.iceSheetWater;
     if (totalLiquidAndIce <= 0.0) return 0.0;
 
     // Unified North (1975) / Flannery (1984) meridional profile (oceanTemperatureForInsolation),
@@ -49,15 +50,15 @@ double updateContinentalIceSheets(SpherePlanet& planet, double dtMyr, bool local
     // (Bolton 1980; Emanuel 1994), matching SphereClimate.cpp and PlanetCarbon.cpp.
     constexpr double MeanSurfaceRH = 0.77;
     const double tropopauseK = planetTropopauseKelvin(planet);
-    const double polarRefK = oceanTemperatureForInsolation(0.0, planet.surfaceKelvin);
+    const double polarRefK = oceanTemperatureForInsolation(0.0, planet.climate.surfaceKelvin);
     if (planet.ledger.iceSheetWater == 0.0 && tropopauseK >= radiation::WaterTripleKelvin
         && polarRefK >= radiation::WaterTripleKelvin) return 0.0;
-    const bool hasOcean = planet.surfaceWater > 0.0 && planet.seaLevel != DryWaterLevel
-                       && planet.oceanWet.size() == n;
-    const double refElev = hasOcean ? planet.seaLevel : 0.0;
+    const bool hasOcean = planet.ocean.surfaceWater > 0.0 && planet.ocean.seaLevel != ocean::DryWaterLevel
+                       && planet.ocean.oceanWet.size() == n;
+    const double refElev = hasOcean ? planet.ocean.seaLevel : 0.0;
     const radiation::AirColumnGas airGas = radiation::airColumnGas({planet.state.co2Bar * 1.0e5, planet.state.oxygenBar * 1.0e5});
     const double surfPa = std::max(1.0, planet.state.surfacePressurePa);
-    const double surfK = std::max(150.0, planet.surfaceKelvin);
+    const double surfK = std::max(150.0, planet.climate.surfaceKelvin);
     const double vaporKgM2 = hasOcean ? MeanSurfaceRH * radiation::airSaturationVaporKgM2(airGas, surfPa, surfK) : 0.0;
     const auto airThermo = radiation::airPointThermodynamics(airGas, surfPa, surfK, std::isfinite(vaporKgM2) ? vaporKgM2 : 0.0);
     const double lapseKPerM = hasOcean
@@ -66,11 +67,11 @@ double updateContinentalIceSheets(SpherePlanet& planet, double dtMyr, bool local
 
     double coldNorthAreaM2 = 0.0, coldSouthAreaM2 = 0.0, coldTempAreaSum = 0.0;
     for (size_t i = 0; i < n; ++i) {
-        if (hasOcean && planet.oceanWet[i] != 0) continue;
+        if (hasOcean && planet.ocean.oceanWet[i] != 0) continue;
         const double z = std::clamp(std::abs(grid.centre[i].z), 0.0, 1.0);
         const double cosLat = std::sqrt(std::max(0.0, 1.0 - z * z));
-        const double elevAbove = std::max(0.0, double(planet.elevation[i]) - refElev);
-        const double refK = oceanTemperatureForInsolation(cosLat, planet.surfaceKelvin);
+        const double elevAbove = std::max(0.0, double(planet.topography.elevation[i]) - refElev);
+        const double refK = oceanTemperatureForInsolation(cosLat, planet.climate.surfaceKelvin);
         const double localT = radiation::airTemperatureAtHeight(refK, lapseKPerM, elevAbove, tropopauseK);
         if (localT < radiation::WaterTripleKelvin) {
             const double area = grid.area[i];
@@ -125,73 +126,73 @@ double updateContinentalIceSheets(SpherePlanet& planet, double dtMyr, bool local
     const double tauMyr = (hScaleM / massBalanceMYr) / 1.0e6;
     const double relax = tauMyr > 0.0 ? -core::exact::expm1(-dtMyr / tauMyr) : 1.0;
     const double desiredDelta = (maxIceM3 - planet.ledger.iceSheetWater) * relax;
-    const double marineAvail = std::max(0.0, planet.surfaceWater - planet.freshwaterVolume);
+    const double marineAvail = std::max(0.0, planet.ocean.surfaceWater - planet.hydrology.freshwaterVolume);
     const double delta = desiredDelta > 0.0
         ? std::min(desiredDelta, marineAvail)
         : -std::min(-desiredDelta, planet.ledger.iceSheetWater);
     if (delta == 0.0) return 0.0;
 
     if (localSurface) {
-        const double marineSum = std::accumulate(planet.marineCellM3.begin(), planet.marineCellM3.end(), 0.0);
+        const double marineSum = std::accumulate(planet.ocean.marineCellM3.begin(), planet.ocean.marineCellM3.end(), 0.0);
         if (delta > 0.0 && marineSum > 0.0) {
             const double scale = std::max(0.0, 1.0 - delta / marineSum);
             double newSum = 0.0;
-            for (double& cell : planet.marineCellM3) {
+            for (double& cell : planet.ocean.marineCellM3) {
                 cell *= scale;
                 newSum += cell;
             }
             const double actual = marineSum - newSum;
             planet.ledger.iceSheetWater += actual;
-            planet.surfaceWater = std::max(0.0, planet.surfaceWater - actual);
+            planet.ocean.surfaceWater = std::max(0.0, planet.ocean.surfaceWater - actual);
             return actual;
         } else if (delta < 0.0) {
             const double melt = -delta;
             if (marineSum > 0.0) {
                 const double scale = 1.0 + melt / marineSum;
                 double newSum = 0.0;
-                for (double& cell : planet.marineCellM3) {
+                for (double& cell : planet.ocean.marineCellM3) {
                     cell *= scale;
                     newSum += cell;
                 }
                 const double actual = std::min(planet.ledger.iceSheetWater, std::max(0.0, newSum - marineSum));
                 planet.ledger.iceSheetWater -= actual;
-                planet.surfaceWater += actual;
+                planet.ocean.surfaceWater += actual;
                 return -actual;
-            } else if (!planet.marineCellM3.empty()) {
-                const double share = melt / double(planet.marineCellM3.size());
+            } else if (!planet.ocean.marineCellM3.empty()) {
+                const double share = melt / double(planet.ocean.marineCellM3.size());
                 double added = 0.0;
-                for (double& cell : planet.marineCellM3) {
+                for (double& cell : planet.ocean.marineCellM3) {
                     cell += share;
                     added += share;
                 }
                 const double actual = std::min(planet.ledger.iceSheetWater, added);
                 planet.ledger.iceSheetWater -= actual;
-                planet.surfaceWater += actual;
+                planet.ocean.surfaceWater += actual;
                 return -actual;
             }
             planet.ledger.iceSheetWater -= melt;
-            planet.surfaceWater += melt;
+            planet.ocean.surfaceWater += melt;
             return -melt;
         }
         return 0.0;
     }
     planet.ledger.iceSheetWater += delta;
-    planet.surfaceWater -= delta;
+    planet.ocean.surfaceWater -= delta;
     return delta;
 }
 
 } // namespace
 
-void seedInitialPlanetaryState(SpherePlanet& planet) {
+void seedInitialPlanetaryState(planet::Planet& planet) {
     const uint64_t s = core::stream(planet.seed, 0x45564f4cULL); // "EVOL"
-    planet.salinity = 0.0;
+    planet.ocean.salinity = 0.0;
     planet.ledger.oceanSaltKg = 0.0;
     planet.ledger.iceSheetWater = 0.0;
 
     // Year Zero represents a freshly differentiated post-giant-impact (post-Theia)
     // Earth with a ~96–99% molten silicate mantle down to the core-mantle boundary
     // (Lebrun et al. 2013; CHILI Protocol v1.0, Lichtenberg et al. 2026).
-    PlanetaryState& st = planet.state;
+    planet::PlanetaryState& st = planet.state;
     st.co2Bar = core::ranged(core::hash(s, 2), 10.0, 22.0); // initial atmospheric CO₂ before shallow magma-ocean outgassing (~35–47 bar post-solidification; Sleep & Zahnle 2001)
     st.mantlePotentialKelvin = core::ranged(core::hash(s, 1), 3900.0, 4100.0);
     st.coreKelvin = core::ranged(core::hash(s, 3), 5150.0, 5350.0); // post-Theia superheated liquid Fe-Ni core at CMB (Nimmo 2015)
@@ -210,33 +211,33 @@ void seedInitialPlanetaryState(SpherePlanet& planet) {
     initializePlanetHeat(planet);
 }
 
-LidHeat stepPlanetaryState(SpherePlanet& planet, double dtYears, core::Workers* workers) {
+LidHeat stepPlanetaryState(planet::Planet& planet, double dtYears, core::Workers* workers) {
     if (dtYears <= 0.0) return {};
-    const auto conductance = rheology::lidConductance(planet.grid.get(), planet.solidLid, planet.state.lithosphereM, workers);
+    const auto conductance = rheology::lidConductance(planet.grid.get(), planet.lid.solidLid, planet.state.lithosphereM, workers);
     LidHeat heat;
-    const bool localSurface = planet.grid && planet.marineCellM3.size() == size_t(planet.grid->cells)
-                           && planet.freshwaterCellM3.size() == size_t(planet.grid->cells);
+    const bool localSurface = planet.grid && planet.ocean.marineCellM3.size() == size_t(planet.grid->cells)
+                           && planet.hydrology.freshwaterCellM3.size() == size_t(planet.grid->cells);
 
     // Update felsic continental maturity from conserved continental felsic rock inventory.
-    if (!planet.felsic.empty()) {
+    if (!planet.crust.felsic.empty()) {
         double felsicM3 = 0.0;
-        for (double v : planet.felsic) felsicM3 += v;
-        if (planet.sediment.size() == planet.felsic.size())
-            for (double v : planet.sediment) felsicM3 += v;
+        for (double v : planet.crust.felsic) felsicM3 += v;
+        if (planet.crust.sediment.size() == planet.crust.felsic.size())
+            for (double v : planet.crust.sediment) felsicM3 += v;
         planet.state.felsicMaturity = std::clamp(felsicM3 / ReferenceFelsicM3, 0.0, 1.0);
     }
 
     // Backward-compatible seed of conserved dissolved salt mass when fixtures preset salinity directly.
-    const double initialMarineM3 = std::max(0.0, planet.surfaceWater - planet.freshwaterVolume);
-    if (planet.ledger.oceanSaltKg <= 0.0 && planet.salinity > 0.0 && initialMarineM3 > 0.0)
-        planet.ledger.oceanSaltKg = planet.salinity * initialMarineM3;
+    const double initialMarineM3 = std::max(0.0, planet.ocean.surfaceWater - planet.hydrology.freshwaterVolume);
+    if (planet.ledger.oceanSaltKg <= 0.0 && planet.ocean.salinity > 0.0 && initialMarineM3 > 0.0)
+        planet.ledger.oceanSaltKg = planet.ocean.salinity * initialMarineM3;
 
     // Fixed 1 Myr substep chunks plus a shorter remainder preserve exact prefix consistency across ages.
     // Precompute spatial heat context once outside the substep loop, refreshing if ocean wetness
     // or magma-ocean closure flips mid-step so multi-Myr steps stay prefix-consistent.
     radiation::HeatContext heatCtx = planetHeatContext(planet);
     bool prevClosed = planet.state.magmaOceanClosed;
-    bool prevWet = planet.surfaceWater > 0.0;
+    bool prevWet = planet.ocean.surfaceWater > 0.0;
     constexpr double MaxSubstepYears = 1.0 * chronology::Myr;
     double curTime = planet.time;
     double remaining = dtYears;
@@ -247,39 +248,39 @@ LidHeat stepPlanetaryState(SpherePlanet& planet, double dtYears, core::Workers* 
         const double dtMyr = dtYr / chronology::Myr;
         const double dtSec = dtYr * astronomy::JulianYear;
         const double midTime = curTime + 0.5 * dtYr;
-        if (planet.state.magmaOceanClosed != prevClosed || (planet.surfaceWater > 0.0) != prevWet) {
+        if (planet.state.magmaOceanClosed != prevClosed || (planet.ocean.surfaceWater > 0.0) != prevWet) {
             heatCtx = planetHeatContext(planet);
             prevClosed = planet.state.magmaOceanClosed;
-            prevWet = planet.surfaceWater > 0.0;
+            prevWet = planet.ocean.surfaceWater > 0.0;
         }
-        heatCtx.freezeK = std::clamp(273.15 - 0.054 * std::max(0.0, planet.salinity), 252.0, 273.15);
+        heatCtx.freezeK = std::clamp(273.15 - 0.054 * std::max(0.0, planet.ocean.salinity), 252.0, 273.15);
         const auto before = localSurface ? sphereSurfacePhaseBoundary(planet) : SurfacePhaseBoundary{};
         const auto flux = stepPlanetHeat(planet, midTime, dtSec, conductance, &heatCtx);
-        if (localSurface && before.liquidM3 != planet.surfaceWater)
+        if (localSurface && before.liquidM3 != planet.ocean.surfaceWater)
             exchangeSphereSurfacePhase(planet, before, workers);
         // Exchange glacial ice-sheet water conservatively with the liquid ocean; if Red Giant
         // remelting reopens the magma ocean, vaporize/melt any remaining continental ice immediately.
         if (planet.state.magmaOceanClosed) {
             updateContinentalIceSheets(planet, dtMyr, localSurface);
         } else if (planet.ledger.iceSheetWater > 0.0) {
-            if (planet.surfaceKelvin >= radiation::WaterCriticalKelvin) {
+            if (planet.climate.surfaceKelvin >= radiation::WaterCriticalKelvin) {
                 // Above T_crit (L_v = 0), release stranded ice directly into supercritical steam
                 // without creating transient liquid water on a >1800 K magma ocean.
                 planet.ledger.iceSheetWater = 0.0;
             } else {
                 const double melt = planet.ledger.iceSheetWater;
-                if (localSurface && !planet.marineCellM3.empty()) {
-                    const double marineSum = std::accumulate(planet.marineCellM3.begin(), planet.marineCellM3.end(), 0.0);
+                if (localSurface && !planet.ocean.marineCellM3.empty()) {
+                    const double marineSum = std::accumulate(planet.ocean.marineCellM3.begin(), planet.ocean.marineCellM3.end(), 0.0);
                     if (marineSum > 0.0) {
                         const double scale = 1.0 + melt / marineSum;
-                        for (double& cell : planet.marineCellM3) cell *= scale;
+                        for (double& cell : planet.ocean.marineCellM3) cell *= scale;
                     } else {
-                        const double share = melt / double(planet.marineCellM3.size());
-                        for (double& cell : planet.marineCellM3) cell += share;
+                        const double share = melt / double(planet.ocean.marineCellM3.size());
+                        for (double& cell : planet.ocean.marineCellM3) cell += share;
                     }
                 }
                 planet.ledger.iceSheetWater = 0.0;
-                planet.surfaceWater += melt;
+                planet.ocean.surfaceWater += melt;
             }
         }
         heat.meanEnergy += flux.conductive * dtSec;
@@ -289,31 +290,31 @@ LidHeat stepPlanetaryState(SpherePlanet& planet, double dtYears, core::Workers* 
         // continental weathering runoff + shelf evaporite cycling (~150 Myr marine NaCl residence time)
         // and seafloor hydrothermal leaching relax ocean salt toward the evaporite-buffered modern
         // inventory (35 g/kg), while evaporation concentrates salinity up to halite saturation (~350 kg/m³).
-        const double marineM3 = std::max(0.0, planet.surfaceWater - planet.freshwaterVolume);
+        const double marineM3 = std::max(0.0, planet.ocean.surfaceWater - planet.hydrology.freshwaterVolume);
         const double condFrac = planet.ledger.waterInventory > 0.0
-            ? planet.surfaceWater / planet.ledger.waterInventory : 0.0;
+            ? planet.ocean.surfaceWater / planet.ledger.waterInventory : 0.0;
         if (condFrac > 1e-4 && marineM3 > 0.0) {
             double landFrac = ReferenceLandFraction * std::clamp(planet.state.felsicMaturity, 0.0, 1.0);
-            if (planet.grid && planet.oceanWet.size() == size_t(planet.grid->cells)) {
+            if (planet.grid && planet.ocean.oceanWet.size() == size_t(planet.grid->cells)) {
                 double landA = 0.0, totalA = 0.0;
                 const auto& g = *planet.grid;
                 for (size_t i = 0; i < size_t(g.cells); ++i) {
                     totalA += g.area[i];
-                    if (planet.oceanWet[i] == 0) landA += g.area[i];
+                    if (planet.ocean.oceanWet[i] == 0) landA += g.area[i];
                 }
                 if (totalA > 0.0) landFrac = std::clamp(landA / totalA, 0.0, 1.0);
             }
             // Held & Soden (2006) radiative-convective hydrological runoff scaling (~2.3%/K = (e_s/e_s0)^(1/3)).
             static const double refSatPa = radiation::saturatedWaterPressurePa(288.0);
             const double runoffScale = core::exact::cbrt(
-                std::max(0.0, radiation::saturatedWaterPressurePa(std::clamp(planet.surfaceKelvin, 180.0, 373.15)) / refSatPa));
+                std::max(0.0, radiation::saturatedWaterPressurePa(std::clamp(planet.climate.surfaceKelvin, 180.0, 373.15)) / refSatPa));
             const double seafloorRatePerMyr = (1.0 - landFrac) / (ocean::SalinityTime / chronology::Myr);
             const double shelfRatePerMyr = (landFrac / ReferenceLandFraction) * runoffScale / MarineSaltResidenceMyr;
             const double saltDeficit = std::max(0.0, TargetOceanSaltKg - planet.ledger.oceanSaltKg);
             planet.ledger.oceanSaltKg += saltDeficit
                 * -core::exact::expm1(-(seafloorRatePerMyr + shelfRatePerMyr) * condFrac * dtMyr);
         }
-        planet.salinity = marineM3 > 0.0
+        planet.ocean.salinity = marineM3 > 0.0
             ? std::min(HaliteSaturationKgM3, planet.ledger.oceanSaltKg / marineM3)
             : 0.0;
 

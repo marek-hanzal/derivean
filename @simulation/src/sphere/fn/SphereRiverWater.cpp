@@ -15,6 +15,7 @@
 #include "sphere/fn/SphereMarine.hpp"
 #include "sphere/type/SphereChannels.hpp"
 
+#include "ocean/constant/SeaLevel.hpp"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -59,15 +60,15 @@ bool fitsReach(const Reach& reach, RiverSectionFlow water, double volume, double
     return water.depthM > 0.0 && width < reach.lengthM && volume <= water.dischargeM3ps * seconds;
 }
 
-int32_t receivingCell(const SpherePlanet& planet, int32_t outlet, float head) {
+int32_t receivingCell(const planet::Planet& planet, int32_t outlet, float head) {
     const auto anchor = grid::detailAnchorAt(*planet.landform->grid, outlet);
     int32_t best = -1;
     double bestWeight = 0.0;
     for (size_t k = 0; k < anchor.v.size(); ++k) {
         const int32_t c = anchor.v[k];
-        const double fresh = planet.freshwaterLevel.empty() ? DryWaterLevel : planet.freshwaterLevel[size_t(c)];
+        const double fresh = planet.hydrology.freshwaterLevel.empty() ? ocean::DryWaterLevel : planet.hydrology.freshwaterLevel[size_t(c)];
         const double water = std::max(marineLevelAt(planet, size_t(c)), fresh);
-        if (float(water) != head || water <= planet.elevation[size_t(c)] || anchor.w[k] <= bestWeight) continue;
+        if (float(water) != head || water <= planet.topography.elevation[size_t(c)] || anchor.w[k] <= bestWeight) continue;
         best = c;
         bestWeight = anchor.w[k];
     }
@@ -107,7 +108,7 @@ bool overlapsIncision(const SphereChannels& cuts, const grid::DetailGrid& detail
     return false;
 }
 
-std::vector<Reach> resolveReaches(const SpherePlanet& planet, double seconds, core::Workers* workers) {
+std::vector<Reach> resolveReaches(const planet::Planet& planet, double seconds, core::Workers* workers) {
     const auto& detail = *planet.landform->grid;
     const auto columns = readSphereRiverTerrain(planet, workers);
     const auto drainage = routeLandformChannels(detail, columns, planet.landform->relief, workers);
@@ -207,35 +208,35 @@ double depthScale(std::span<const Reach> reaches, double inventory) {
 
 } // namespace
 
-void drainSphereRivers(SpherePlanet& planet) {
+void drainSphereRivers(planet::Planet& planet) {
     if (!planet.riverWater) return;
     const auto river = std::exchange(planet.riverWater, {});
-    if (planet.marineCellM3.empty()) return;
+    if (planet.ocean.marineCellM3.empty()) return;
     for (const auto& receipt : river->receipts) {
         const size_t cell = size_t(receipt.cell);
-        if (cell < planet.marineCellM3.size()) planet.marineCellM3[cell] = receipt.priorMarineM3;
+        if (cell < planet.ocean.marineCellM3.size()) planet.ocean.marineCellM3[cell] = receipt.priorMarineM3;
     }
     for (const auto& restore : river->marineRestores) {
         const size_t cell = size_t(restore.cell);
-        if (cell < planet.oceanWet.size()) planet.oceanWet[cell] = restore.priorOceanWet;
-        if (cell < planet.marinePoolLevel.size()) planet.marinePoolLevel[cell] = restore.priorPoolLevel;
+        if (cell < planet.ocean.oceanWet.size()) planet.ocean.oceanWet[cell] = restore.priorOceanWet;
+        if (cell < planet.ocean.marinePoolLevel.size()) planet.ocean.marinePoolLevel[cell] = restore.priorPoolLevel;
     }
     for (const auto& restore : river->freshwaterRestores) {
         const size_t cell = size_t(restore.cell);
-        if (cell < planet.freshwaterCellM3.size()) planet.freshwaterCellM3[cell] = restore.priorFreshM3;
-        if (cell < planet.freshwaterLevel.size()) planet.freshwaterLevel[cell] = restore.priorFreshLevel;
+        if (cell < planet.hydrology.freshwaterCellM3.size()) planet.hydrology.freshwaterCellM3[cell] = restore.priorFreshM3;
+        if (cell < planet.hydrology.freshwaterLevel.size()) planet.hydrology.freshwaterLevel[cell] = restore.priorFreshLevel;
     }
-    planet.surfaceWater = river->priorSurfaceWater;
-    planet.seaLevel = river->priorSeaLevel;
-    planet.freshwaterVolume = river->priorFreshwaterVolume;
-    planet.marineSourceCell = river->priorMarineSourceCell;
+    planet.ocean.surfaceWater = river->priorSurfaceWater;
+    planet.ocean.seaLevel = river->priorSeaLevel;
+    planet.hydrology.freshwaterVolume = river->priorFreshwaterVolume;
+    planet.ocean.marineSourceCell = river->priorMarineSourceCell;
 }
 
-void fillSphereRivers(SpherePlanet& planet, const SphereRiverFunding& funding, double years, core::Workers* workers) {
+void fillSphereRivers(planet::Planet& planet, const SphereRiverFunding& funding, double years, core::Workers* workers) {
     if (!planet.landform || planet.riverWater || !(funding.availableM3 > 0.0) || !(years > 0.0)) return;
     const auto& allowance = funding.marineAllowanceM3;
-    if (allowance.size() != planet.marineCellM3.size()) return;
-    const auto& beforeMarine = planet.marineCellM3;
+    if (allowance.size() != planet.ocean.marineCellM3.size()) return;
+    const auto& beforeMarine = planet.ocean.marineCellM3;
     double exposed = 0.0;
     for (size_t i = 0; i < beforeMarine.size(); ++i) exposed += std::min(allowance[i], beforeMarine[i]);
     if (exposed <= 0.0) return;
@@ -276,16 +277,16 @@ void fillSphereRivers(SpherePlanet& planet, const SphereRiverFunding& funding, d
     if (reaches.empty()) return;
 
     const auto savedMarine = beforeMarine;
-    const auto beforeOceanWet = planet.oceanWet;
-    const auto beforePoolLevel = planet.marinePoolLevel;
-    const auto beforeFreshM3 = planet.freshwaterCellM3;
-    const auto beforeFreshLevel = planet.freshwaterLevel;
+    const auto beforeOceanWet = planet.ocean.oceanWet;
+    const auto beforePoolLevel = planet.ocean.marinePoolLevel;
+    const auto beforeFreshM3 = planet.hydrology.freshwaterCellM3;
+    const auto beforeFreshLevel = planet.hydrology.freshwaterLevel;
     auto storage = std::make_shared<SphereRiverWater>();
     if (planet.landform->channels) storage->channels.resize(planet.landform->channels->cuts.size());
-    storage->priorSurfaceWater = planet.surfaceWater;
-    storage->priorSeaLevel = planet.seaLevel;
-    storage->priorFreshwaterVolume = planet.freshwaterVolume;
-    storage->priorMarineSourceCell = planet.marineSourceCell;
+    storage->priorSurfaceWater = planet.ocean.surfaceWater;
+    storage->priorSeaLevel = planet.ocean.seaLevel;
+    storage->priorFreshwaterVolume = planet.hydrology.freshwaterVolume;
+    storage->priorMarineSourceCell = planet.ocean.marineSourceCell;
     for (const Reach& reach : reaches) {
         const RiverSectionFlow water = riverSectionAtDepth(reach.section, reach.water.depthM * scale);
         if (reach.channel >= 0) {
@@ -311,30 +312,30 @@ void fillSphereRivers(SpherePlanet& planet, const SphereRiverFunding& funding, d
         for (const int32_t corner : planet.grid->triangles[size_t(face)].v) storage->supported[size_t(corner)] = 1;
     }
     std::partial_sum(storage->coarseFaces.begin(), storage->coarseFaces.end(), storage->coarseFaces.begin());
-    planet.marineCellM3 = std::move(marine);
+    planet.ocean.marineCellM3 = std::move(marine);
     planet.riverWater = storage;
     if (!settleMarineDrawdownFast(planet, false))
         settleSphereStandingWater(planet, false, false);
     // Record exact pre-river values for every modified cell so drainSphereRivers restores
     // the pre-river standing equilibrium bit-for-bit without pumping ocean water into lakes.
     for (size_t i = 0; i < savedMarine.size(); ++i) {
-        if (planet.marineCellM3[i] != savedMarine[i]) storage->receipts.push_back({int32_t(i), savedMarine[i]});
+        if (planet.ocean.marineCellM3[i] != savedMarine[i]) storage->receipts.push_back({int32_t(i), savedMarine[i]});
         const uint8_t priorWet = i < beforeOceanWet.size() ? beforeOceanWet[i] : 0;
-        const double priorPool = i < beforePoolLevel.size() ? beforePoolLevel[i] : DryWaterLevel;
-        if ((i < planet.oceanWet.size() && planet.oceanWet[i] != priorWet)
-            || (i < planet.marinePoolLevel.size() && planet.marinePoolLevel[i] != priorPool)) {
+        const double priorPool = i < beforePoolLevel.size() ? beforePoolLevel[i] : ocean::DryWaterLevel;
+        if ((i < planet.ocean.oceanWet.size() && planet.ocean.oceanWet[i] != priorWet)
+            || (i < planet.ocean.marinePoolLevel.size() && planet.ocean.marinePoolLevel[i] != priorPool)) {
             storage->marineRestores.push_back({int32_t(i), priorPool, priorWet});
         }
         const double priorFreshM3 = i < beforeFreshM3.size() ? beforeFreshM3[i] : 0.0;
-        const double priorFreshLvl = i < beforeFreshLevel.size() ? beforeFreshLevel[i] : DryWaterLevel;
-        if ((i < planet.freshwaterCellM3.size() && planet.freshwaterCellM3[i] != priorFreshM3)
-            || (i < planet.freshwaterLevel.size() && planet.freshwaterLevel[i] != priorFreshLvl)) {
+        const double priorFreshLvl = i < beforeFreshLevel.size() ? beforeFreshLevel[i] : ocean::DryWaterLevel;
+        if ((i < planet.hydrology.freshwaterCellM3.size() && planet.hydrology.freshwaterCellM3[i] != priorFreshM3)
+            || (i < planet.hydrology.freshwaterLevel.size() && planet.hydrology.freshwaterLevel[i] != priorFreshLvl)) {
             storage->freshwaterRestores.push_back({int32_t(i), priorFreshM3, priorFreshLvl});
         }
     }
 }
 
-RiverWaterSample sampleSphereRiver(const SpherePlanet& planet, const grid::TriangleSample& coarse,
+RiverWaterSample sampleSphereRiver(const planet::Planet& planet, const grid::TriangleSample& coarse,
                                   geometry::Vec3 direction, double footprintM, int32_t coarseFace) {
     if (!planet.riverWater || !planet.landform) return {};
     const auto& storage = *planet.riverWater;

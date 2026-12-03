@@ -5,7 +5,7 @@
 #include "mantle/fn/SilicateThermal.hpp"
 #include "physics/constant/Earth.hpp"
 #include "petrology/constant/Crust.hpp"
-#include "sphere/type/SpherePlanet.hpp"
+#include "planet/type/Planet.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -13,8 +13,8 @@
 
 namespace derivean::sim {
 
-double lithosphereDepthAt(const SpherePlanet& planet, size_t cell) {
-    return planet.solidLid.empty() ? planet.state.lithosphereM : planet.solidLid[cell];
+double lithosphereDepthAt(const planet::Planet& planet, size_t cell) {
+    return planet.lid.solidLid.empty() ? planet.state.lithosphereM : planet.lid.solidLid[cell];
 }
 
 double unstableLidAfter(double thicknessM, double crustDepthM, double contrastK, double viscosityPaS, double seconds,
@@ -102,9 +102,9 @@ double unstableLidAfter(double thicknessM, double crustDepthM, double contrastK,
     return std::min(thickness, crust + stableRoot + remaining);
 }
 
-void stepSphereLid(SpherePlanet& planet, size_t cell, double surfaceKelvin, double energyJm2,
+void stepSphereLid(planet::Planet& planet, size_t cell, double surfaceKelvin, double energyJm2,
                    double seconds, double localMantleKelvin, double plumeExcessK) {
-    if (seconds <= 0.0 || planet.solidLid.empty()) return;
+    if (seconds <= 0.0 || planet.lid.solidLid.empty()) return;
     // Open magma ocean: Stefan freezing removes both latent heat of fusion and
     // sensible cooling of the newly solidified crust (Turcotte & Schubert 2014, §4.18).
     // Once sealed, lithospheric thickening cools already-solid asthenosphere using the
@@ -117,7 +117,7 @@ void stepSphereLid(SpherePlanet& planet, size_t cell, double surfaceKelvin, doub
         ? mantle::MantleDensity * (0.5 * mantle::SilicateHeatCapacity * std::max(50.0, deltaK))
         : mantle::MantleDensity * (mantle::SilicateFusionJkg + 0.5 * mantle::SilicateHeatCapacity * std::max(0.0, deltaK));
     const double conduction = mantle::SilicateConductivity * deltaK;
-    const double thickness = planet.solidLid[cell];
+    const double thickness = planet.lid.solidLid[cell];
     double plumeErosionJm2 = 0.0;
     if (planet.state.magmaOceanClosed && plumeExcessK > mantle::MantlePlumeExcessK && thickness > 0.0) {
         const double activeExcessK = plumeExcessK - mantle::MantlePlumeExcessK;
@@ -144,8 +144,8 @@ void stepSphereLid(SpherePlanet& planet, size_t cell, double surfaceKelvin, doub
         next = heatedLid > 0.0 ? std::max(0.0, heatedLid - mantleHeat) : 0.0;
     }
 
-    planet.solidLid[cell] = float(next);
-    const double solidDepth = planet.solidLid[cell];
+    planet.lid.solidLid[cell] = float(next);
+    const double solidDepth = planet.lid.solidLid[cell];
     // Total remelting into open magma wipes mechanical fault memory; conductive basal
     // thickening at the bottom of a solid plate preserves shallow brittle rift/ridge damage.
     if (!planet.tectonics.damage.empty() && solidDepth <= 0.0) {
@@ -157,11 +157,11 @@ void stepSphereLid(SpherePlanet& planet, size_t cell, double surfaceKelvin, doub
     // Quench a finite local mafic liquid stock. Only growth of the solid lid
     // can crystallize more of it, and it never supplies later ridge eruptions.
     const double addedM = std::max(0.0, solidDepth - thickness);
-    const double frozen = std::min(planet.primordialMafic[cell], planet.grid->area[cell] * addedM);
-    const double oldBasalt = planet.basalt[cell];
-    planet.primordialMafic[cell] -= frozen;
-    planet.basalt[cell] += frozen;
-    if (frozen > 0.0) planet.crustAge[cell] *= float(oldBasalt / planet.basalt[cell]);
+    const double frozen = std::min(planet.crust.primordialMafic[cell], planet.grid->area[cell] * addedM);
+    const double oldBasalt = planet.crust.basalt[cell];
+    planet.crust.primordialMafic[cell] -= frozen;
+    planet.crust.basalt[cell] += frozen;
+    if (frozen > 0.0) planet.crust.crustAge[cell] *= float(oldBasalt / planet.crust.basalt[cell]);
 }
 
 } // namespace derivean::sim

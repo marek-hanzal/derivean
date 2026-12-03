@@ -11,6 +11,7 @@
 #include "grid/fn/IcoGrid.hpp"
 #include "sphere/fn/SphereMarine.hpp"
 
+#include "ocean/constant/SeaLevel.hpp"
 #include <algorithm>
 #include <array>
 #include <cassert>
@@ -322,7 +323,7 @@ std::shared_ptr<const GlobeTopology> cachedGlobeTopology(const grid::IcoGrid& gr
 
 } // namespace
 
-GlobeMeshData buildGlobeMesh(const SpherePlanet& planet, core::Workers* workers, bool subdivide) {
+GlobeMeshData buildGlobeMesh(const planet::Planet& planet, core::Workers* workers, bool subdivide) {
     const grid::IcoGrid& grid = *planet.grid;
 
     // Authoritative L5 (~223 km) subdivides 2x -> ~55.8 km (1:1 vertex-aligned with SphereDetailGrid),
@@ -337,8 +338,8 @@ GlobeMeshData buildGlobeMesh(const SpherePlanet& planet, core::Workers* workers,
     const size_t n = verts.size();
     GlobeMeshData mesh;
     mesh.radius = geometry::PlanetRadius;
-    mesh.seaLevel = planet.seaLevel;
-    mesh.surfaceKelvin = planet.surfaceKelvin;
+    mesh.seaLevel = planet.ocean.seaLevel;
+    mesh.surfaceKelvin = planet.climate.surfaceKelvin;
     mesh.positions.resize(n * 3);
     mesh.normals.resize(n * 3);
     mesh.elevations.resize(n);
@@ -382,21 +383,21 @@ GlobeMeshData buildGlobeMesh(const SpherePlanet& planet, core::Workers* workers,
             mesh.waterLevel[i] = float(water);
             const double marineHead = sphereMarineSurface(col);
             auto marine = tri;
-            const bool marineSample = marineHead != DryWaterLevel && restrictMarineTriangle(planet, marineHead, marine);
-            const double hf = tri.w[0] * (planet.felsic[size_t(tri.v[0])] / grid.area[size_t(tri.v[0])])
-                            + tri.w[1] * (planet.felsic[size_t(tri.v[1])] / grid.area[size_t(tri.v[1])])
-                            + tri.w[2] * (planet.felsic[size_t(tri.v[2])] / grid.area[size_t(tri.v[2])]);
+            const bool marineSample = marineHead != ocean::DryWaterLevel && restrictMarineTriangle(planet, marineHead, marine);
+            const double hf = tri.w[0] * (planet.crust.felsic[size_t(tri.v[0])] / grid.area[size_t(tri.v[0])])
+                            + tri.w[1] * (planet.crust.felsic[size_t(tri.v[1])] / grid.area[size_t(tri.v[1])])
+                            + tri.w[2] * (planet.crust.felsic[size_t(tri.v[2])] / grid.area[size_t(tri.v[2])]);
             mesh.crust[i] = float(hf);
-            const double divergence = planet.divergence.size() == size_t(grid.cells) ? grid::sampleField(planet.divergence, tri) : 0.0;
-            const double shear = planet.shearRate.size() == size_t(grid.cells) ? grid::sampleField(planet.shearRate, tri) : 0.0;
+            const double divergence = planet.lid.divergence.size() == size_t(grid.cells) ? grid::sampleField(planet.lid.divergence, tri) : 0.0;
+            const double shear = planet.lid.shearRate.size() == size_t(grid.cells) ? grid::sampleField(planet.lid.shearRate, tri) : 0.0;
             // Rates in % per Myr. A zero crossing in volume change alone
             // can't appear as shear. The deviatoric field must dominate.
             mesh.tectonics[i * 3 + 0] = float(std::max(0.0, -divergence) * 1.0e8);
             mesh.tectonics[i * 3 + 1] = float(std::max(0.0, divergence) * 1.0e8);
             mesh.tectonics[i * 3 + 2] = float(std::max(0.0, shear - 0.5 * std::abs(divergence)) * 1.0e8);
 
-            const bool hasSst = marineSample && planet.seaSurfaceTemp.size() == size_t(grid.cells);
-            const double temp = hasSst ? grid::sampleField(planet.seaSurfaceTemp, marine) : col.temperatureK;
+            const bool hasSst = marineSample && planet.ocean.seaSurfaceTemp.size() == size_t(grid.cells);
+            const double temp = hasSst ? grid::sampleField(planet.ocean.seaSurfaceTemp, marine) : col.temperatureK;
             const double prec = col.precipitation;
             const double relief = std::max(1.0, col.slope * meshSpacing);
             double lavaCover = 0.0;
@@ -404,7 +405,7 @@ GlobeMeshData buildGlobeMesh(const SpherePlanet& planet, core::Workers* workers,
             if (lavaSurface) {
                 for (int k = 0; k < 3; ++k) {
                     const size_t cell = size_t(tri.v[k]);
-                    const auto& lava = planet.magmaticCrust[cell].lava;
+                    const auto& lava = planet.crust.magmaticCrust[cell].lava;
                     const double moltenVolume = std::min(lava.volume, lava.enthalpy / (petrology::BasaltDensity * mantle::SilicateFusionJkg));
                     // Bound each cell's footprint before blending so a deep local lava pool
                     // cannot bleed 100% glow across cold neighbouring cells.
@@ -412,7 +413,7 @@ GlobeMeshData buildGlobeMesh(const SpherePlanet& planet, core::Workers* workers,
                     lavaCover += tri.w[k] * cover;
                 }
             }
-            const float magma = float(std::clamp(std::max(lavaCover, grid::sampleField(planet.magmaShare, tri)), 0.0, 1.0));
+            const float magma = float(std::clamp(std::max(lavaCover, grid::sampleField(planet.crust.magmaShare, tri)), 0.0, 1.0));
             mesh.meltShare[i] = magma;
             const material::Material surface = lavaSurface ? col.preVolcanicSurface : col.surface;
             const auto& material = material::definitionOf(surface);
@@ -427,8 +428,8 @@ GlobeMeshData buildGlobeMesh(const SpherePlanet& planet, core::Workers* workers,
                 coverage = float(-core::approx::expm1(-thickness) * slopeExpose);
                 if (coverage < 1.0f) substrate = material::definitionOf(sphereBedrockAt(planet, col, u)).color;
             }
-            const double aboveSea = (planet.surfaceWater > 0.0 && planet.seaLevel > -50000.0)
-                ? (col.ground - planet.seaLevel) : 0.0;
+            const double aboveSea = (planet.ocean.surfaceWater > 0.0 && planet.ocean.seaLevel > -50000.0)
+                ? (col.ground - planet.ocean.seaLevel) : 0.0;
             const float snow = (!marineSample && magma < 0.1f)
                 ? float(sphereSnowCover(col.temperatureK, aboveSea, col.slope, col.precipitation))
                 : 0.0f;
@@ -449,15 +450,15 @@ GlobeMeshData buildGlobeMesh(const SpherePlanet& planet, core::Workers* workers,
             mesh.diagnostics[i * 4 + 3] = float(prec);
             if (marineSample) {
                 const geometry::SurfaceFrame frame = geometry::geographicFrame(u);
-                const geometry::Vec3 cur = (planet.oceanCurrent.size() == size_t(grid.cells))
-                    ? (planet.oceanCurrent[size_t(marine.v[0])] * marine.w[0]
-                     + planet.oceanCurrent[size_t(marine.v[1])] * marine.w[1]
-                     + planet.oceanCurrent[size_t(marine.v[2])] * marine.w[2])
+                const geometry::Vec3 cur = (planet.ocean.oceanCurrent.size() == size_t(grid.cells))
+                    ? (planet.ocean.oceanCurrent[size_t(marine.v[0])] * marine.w[0]
+                     + planet.ocean.oceanCurrent[size_t(marine.v[1])] * marine.w[1]
+                     + planet.ocean.oceanCurrent[size_t(marine.v[2])] * marine.w[2])
                     : geometry::Vec3{};
-                const double ice = (planet.seaIce.size() == size_t(grid.cells))
-                    ? std::clamp(grid::sampleField(planet.seaIce, marine), 0.0, 1.0) : 0.0;
-                const double upw = (planet.oceanUpwelling.size() == size_t(grid.cells))
-                    ? grid::sampleField(planet.oceanUpwelling, marine) * 86400.0 : 0.0;
+                const double ice = (planet.ocean.seaIce.size() == size_t(grid.cells))
+                    ? std::clamp(grid::sampleField(planet.ocean.seaIce, marine), 0.0, 1.0) : 0.0;
+                const double upw = (planet.ocean.oceanUpwelling.size() == size_t(grid.cells))
+                    ? grid::sampleField(planet.ocean.oceanUpwelling, marine) * 86400.0 : 0.0;
                 mesh.oceanFlow[i * 4 + 0] = float(dot(cur, frame.first));
                 mesh.oceanFlow[i * 4 + 1] = float(dot(cur, frame.second));
                 mesh.oceanFlow[i * 4 + 2] = float(ice);

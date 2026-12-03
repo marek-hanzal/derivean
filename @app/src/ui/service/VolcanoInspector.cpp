@@ -2,7 +2,7 @@
 
 #include "calendar/type/Clock.hpp"
 #include "petrology/fn/MagmaComposition.hpp"
-#include "sphere/type/SpherePlanet.hpp"
+#include "planet/type/Planet.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -12,7 +12,7 @@
 namespace derivean::app {
 namespace {
 
-bool lavaFeeding(const derivean::sim::GeoEvent& event, double now) {
+bool lavaFeeding(const derivean::seismology::GeoEvent& event, double now) {
     const auto stages = derivean::sim::volcanicFlowStages(event);
     return now >= stages.lavaStartSeconds && now < stages.lavaStartSeconds + stages.lavaDurationSeconds;
 }
@@ -49,7 +49,7 @@ void GameUi::selectVolcano(int step) {
     if (callbacks_.onFocusGlobeTarget) callbacks_.onFocusGlobeTarget(target.unitDir);
 }
 
-void GameUi::updateVolcanoInspector(const derivean::Frame& frame, const derivean::sim::SpherePlanet* planet,
+void GameUi::updateVolcanoInspector(const derivean::Frame& frame, const derivean::planet::Planet* planet,
                                     const InputState& input, float aspect, double widthDp, double heightDp) {
     const bool inspectorMode = (input.globeMode == GlobeMode::Inspector);
     const bool open = inspectorMode && input.globeVolcanoes;
@@ -71,7 +71,7 @@ void GameUi::updateVolcanoInspector(const derivean::Frame& frame, const derivean
     const double now = frame.calendar.seconds;
     volcanoes_.clear();
     if (planet) {
-        for (const auto& vent : planet->volcanicVents) {
+        for (const auto& vent : planet->volcanism.vents) {
             if (auto forecast = derivean::sim::volcanicForecast(vent.site, now)) volcanoes_.push_back(*forecast);
         }
     }

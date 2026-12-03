@@ -133,7 +133,7 @@ void seedChunkLavaThermal(Game& game, Cell chunkKey, bool alreadyMeshed) {
     // Worker-premeshed chunks outside the active cellular bubble already carry exact per-voxel thermal faces.
     if (alreadyMeshed && !nearPlayer) return;
 
-    const double bulkK = std::clamp(game.nature.planetSnapshot ? game.nature.planetSnapshot->surfaceKelvin : 1620.0, 1320.0, 1780.0);
+    const double bulkK = std::clamp(game.nature.planetSnapshot ? game.nature.planetSnapshot->climate.surfaceKelvin : 1620.0, 1320.0, 1780.0);
     std::array<double, ChunkSide * ChunkSide> colExposure{};
     colExposure.fill(1.0);
     if (game.nature.planetSnapshot) {
@@ -205,7 +205,7 @@ void seedChunkLavaThermal(Game& game, Cell chunkKey, bool alreadyMeshed) {
 }
 
 void wakeLavaAround(Game& game, Cell center, int radius) {
-    const double bulkK = std::clamp(game.nature.planetSnapshot ? game.nature.planetSnapshot->surfaceKelvin : 1520.0, 1280.0, 1760.0);
+    const double bulkK = std::clamp(game.nature.planetSnapshot ? game.nature.planetSnapshot->climate.surfaceKelvin : 1520.0, 1280.0, 1760.0);
     for (int dy = -radius; dy <= radius; ++dy) {
         for (int dz = -radius; dz <= radius; ++dz) {
             for (int dx = -radius; dx <= radius; ++dx) {

@@ -24,7 +24,7 @@
 #include "mantle/fn/Mantle.hpp"
 #include "sphere/fn/SphereMarine.hpp"
 #include "sphere/fn/SphereSurface.hpp"
-#include "sphere/type/SpherePlanet.hpp"
+#include "planet/type/Planet.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -47,40 +47,40 @@ constexpr double WetQuartzDuctileK = 600.0;
 
 } // namespace
 
-void remeltOpenCrust(SpherePlanet& planet) {
+void remeltOpenCrust(planet::Planet& planet) {
     double dissolvedWater = 0.0;
     double returnedBasalt = 0.0, returnedFelsic = 0.0;
     for (int i = 0; i < planet.grid->cells; ++i) {
         if (lithosphereDepthAt(planet, size_t(i)) > 0.0) continue;
-        returnedBasalt += planet.basalt[i] + planet.basaltSediment[i];
-        returnedFelsic += planet.felsic[i] + planet.sediment[i];
-        if (!planet.alteredCrust.empty()) {
-            auto& altered = planet.alteredCrust[i];
+        returnedBasalt += planet.crust.basalt[i] + planet.crust.basaltSediment[i];
+        returnedFelsic += planet.crust.felsic[i] + planet.crust.sediment[i];
+        if (!planet.crust.alteredCrust.empty()) {
+            auto& altered = planet.crust.alteredCrust[i];
             returnedBasalt += altered.residue;
             dissolvedWater += altered.shallowWater + altered.buriedWater;
             altered = {};
         }
-        planet.basalt[i] = planet.basaltSediment[i] = planet.felsic[i] = planet.sediment[i] = 0.0;
-        planet.crustAge[i] = planet.tectonics.damage[i] = 0.0f;
-        if (planet.tectonics.faultPlasticSlipM.size() == planet.basalt.size())
+        planet.crust.basalt[i] = planet.crust.basaltSediment[i] = planet.crust.felsic[i] = planet.crust.sediment[i] = 0.0;
+        planet.crust.crustAge[i] = planet.tectonics.damage[i] = 0.0f;
+        if (planet.tectonics.faultPlasticSlipM.size() == planet.crust.basalt.size())
             planet.tectonics.faultPlasticSlipM[i] = 0.0f;
-        if (!planet.cratonKeel.empty()) planet.cratonKeel[i] = 0.0f;
+        if (!planet.crust.cratonKeel.empty()) planet.crust.cratonKeel[i] = 0.0f;
     }
     planet.ledger.interiorBasalt += returnedBasalt;
     planet.ledger.interiorFelsic += returnedFelsic;
     releaseBoundWater(planet, dissolvedWater, CrustWaterDestination::MantleMelt);
 }
 
-void exchangeSphereCrust(SpherePlanet& planet, double dtYears, core::Workers* workers) {
+void exchangeSphereCrust(planet::Planet& planet, double dtYears, core::Workers* workers) {
     const grid::IcoGrid& grid = *planet.grid;
     const int n = grid.cells;
-    const bool hasLid = !planet.solidLid.empty();
-    const bool hasAltered = !planet.alteredCrust.empty();
+    const bool hasLid = !planet.lid.solidLid.empty();
+    const bool hasAltered = !planet.crust.alteredCrust.empty();
     const bool hasMantleTemp = !planet.mantleTemp.empty();
     const bool hasDamage = !planet.tectonics.damage.empty();
     const double seconds = dtYears * astronomy::JulianYear;
-    const bool hasLocalWater = !planet.marineCellM3.empty();
-    const bool liquidSurface = planet.surfaceWater > 0.0 && planet.surfaceKelvin < planet.state.boilingKelvin;
+    const bool hasLocalWater = !planet.ocean.marineCellM3.empty();
+    const bool liquidSurface = planet.ocean.surfaceWater > 0.0 && planet.climate.surfaceKelvin < planet.state.boilingKelvin;
     const bool placeWater = liquidSurface && hasLocalWater;
     // Metamorphic greenschist->amphibolite->granulite/eclogite dehydration expels ~94%
     // of bound crustal H2O upward before basalt reaches basal remelting or foundering
@@ -115,7 +115,7 @@ void exchangeSphereCrust(SpherePlanet& planet, double dtYears, core::Workers* wo
                 const double area = grid.area[idx];
                 const auto column = sphereColumnLoadAt(planet, idx);
                 const double rigidDepth = lithosphereDepthAt(planet, idx);
-                const double basaltM = planet.basalt[idx] / area;
+                const double basaltM = planet.crust.basalt[idx] / area;
                 // Convert compressed mafic thickness below the Stefan front back to reference volume
                 // using the same P-T densified basalt density computed in sphereColumnLoadAt, then
                 // remelt along the conductive diffusion length sqrt(2 * kappa * dt) bounded by crust.
@@ -126,15 +126,15 @@ void exchangeSphereCrust(SpherePlanet& planet, double dtYears, core::Workers* wo
                     const double remSq = hotRoot * hotRoot - basalDiffSqM2;
                     remeltM = remSq > 0.0 ? basalDiffSqM2 / (hotRoot + std::sqrt(remSq)) : hotRoot;
                 }
-                const double remelted = std::min(planet.basalt[idx], area * remeltM);
-                auto* altered = hasAltered ? &planet.alteredCrust[idx] : nullptr;
+                const double remelted = std::min(planet.crust.basalt[idx], area * remeltM);
+                auto* altered = hasAltered ? &planet.crust.alteredCrust[idx] : nullptr;
                 double localSurfaceWater = 0.0;
                 if (altered && remelted > 0.0) {
-                    const double w = cutCrustWater(*altered, area, planet.basalt[idx], remelted, CrustSide::Base);
+                    const double w = cutCrustWater(*altered, area, planet.crust.basalt[idx], remelted, CrustSide::Base);
                     localSurfaceWater += w * DewaterSurfaceShare;
                     res.remeltedWater += w * (1.0 - DewaterSurfaceShare);
                 }
-                planet.basalt[idx] -= remelted;
+                planet.crust.basalt[idx] -= remelted;
                 res.returnedBasalt += remelted;
 
                 // Perple_X MORB gabbro -> eclogite P-T densification with wet pressure shift and
@@ -147,13 +147,13 @@ void exchangeSphereCrust(SpherePlanet& planet, double dtYears, core::Workers* wo
                 const double residue = altered ? altered->residue : 0.0;
                 const double mTemp = hasMantleTemp ? double(planet.mantleTemp[idx]) : 0.0;
                 const double ambientK = planet.state.mantlePotentialKelvin + mTemp;
-                const double surfaceK = planet.surfaceKelvin + planet.state.surfaceThermalResponse * mTemp;
+                const double surfaceK = planet.climate.surfaceKelvin + planet.state.surfaceThermalResponse * mTemp;
                 const double lidBaseK = std::min(mantle::PrimordialSolidusK, std::max(surfaceK, ambientK));
                 const double cratonShare = cratonShareAt(planet, idx);
-                const double felsicM0 = planet.felsic[idx] / area;
+                const double felsicM0 = planet.crust.felsic[idx] / area;
                 const double cellRadProd = felsicM0 > 0.0
                     ? crustalRadiogenicProductionWm3(radScale, cratonShare) : 0.0;
-                const double remBasaltM = planet.basalt[idx] / area;
+                const double remBasaltM = planet.crust.basalt[idx] / area;
                 const double basaltBasePressure = sphereSurfaceOverburden(planet, idx)
                     + physics::Gravity * (column.basaltBaseLoadKgM2 - petrology::BasaltDensity * remelted / area);
                 const double basaltTopPressure = basaltBasePressure - physics::Gravity * petrology::BasaltDensity * remBasaltM;
@@ -162,12 +162,12 @@ void exchangeSphereCrust(SpherePlanet& planet, double dtYears, core::Workers* wo
                 const double basaltBotM = basaltTopM + remBasaltM * (petrology::BasaltDensity / column.basaltDensityKgM3);
                 double denseBasalt = 0.0;
                 double botK = lidBaseK;
-                if (basaltBasePressure > petrology::MaficGarnetOnsetPa && planet.basalt[idx] > 0.0) {
+                if (basaltBasePressure > petrology::MaficGarnetOnsetPa && planet.crust.basalt[idx] > 0.0) {
                     const double waterVol = altered ? (altered->shallowWater + altered->buriedWater) : 0.0;
                     const bool shallowHyd = altered && altered->shallowWater > altered->buriedWater;
                     // Grain-boundary fluid catalysis threshold (~0.15 wt% bulk H2O; Austrheim 1987;
                     // Rubie 1990; Ahrens & Schubert 1975), shared via MaficReaction.hpp.
-                    const double satMassKg = planet.basalt[idx] * petrology::BasaltDensity * petrology::EclogiteCatalyticWaterFraction;
+                    const double satMassKg = planet.crust.basalt[idx] * petrology::BasaltDensity * petrology::EclogiteCatalyticWaterFraction;
                     const double hydFrac = (waterVol > 0.0 && satMassKg > 0.0)
                         ? std::clamp((waterVol * physics::LiquidEquivalentDensity) / satMassKg, 0.0, 1.0) : 0.0;
                     const double topK = conductiveGeothermAt(basaltTopM, rigidDepth, felsicM0, surfaceK, lidBaseK, cellRadProd);
@@ -231,22 +231,22 @@ void exchangeSphereCrust(SpherePlanet& planet, double dtYears, core::Workers* wo
                     detached = -core::approx::expm1(-dtYears * rootRate);
                 }
                 const double founderedResidue = residue * detached;
-                const double founderedBasalt = std::min(planet.basalt[idx], denseBasalt * area * detached);
+                const double founderedBasalt = std::min(planet.crust.basalt[idx], denseBasalt * area * detached);
                 if (altered) {
                     altered->residue -= founderedResidue;
                     if (founderedBasalt > 0.0) {
-                        const double w = cutCrustWater(*altered, area, planet.basalt[idx], founderedBasalt, CrustSide::Base);
+                        const double w = cutCrustWater(*altered, area, planet.crust.basalt[idx], founderedBasalt, CrustSide::Base);
                         localSurfaceWater += w * DewaterSurfaceShare;
                         res.founderedWater += w * (1.0 - DewaterSurfaceShare);
                     }
                     if (altered->buriedWater > 0.0 && rigidDepth > 0.0) {
                         const double spanK = std::max(1.0, lidBaseK - surfaceK);
-                        const double coverM = (planet.felsic[idx] + sedimentVolume(planet, idx)) / area;
+                        const double coverM = (planet.crust.felsic[idx] + sedimentVolume(planet, idx)) / area;
                         // Upper amphibolite stability reaches ~800 °C (1073.15 K; Rapp & Watson
                         // 1995; Palin et al. 2016) with unified HydratedBasaltWaterFraction (1.5 wt%).
                         const double amphDepth = rigidDepth * std::clamp((1073.15 - surfaceK) / spanK, 0.0, 1.0);
                         const double buriedBasaltM = std::max(0.0,
-                            std::min(planet.basalt[idx] / area, std::max(0.0, amphDepth - coverM)) - petrology::CrustHydrationDepthM);
+                            std::min(planet.crust.basalt[idx] / area, std::max(0.0, amphDepth - coverM)) - petrology::CrustHydrationDepthM);
                         double maxBuriedWater = buriedBasaltM * area
                             * (petrology::BasaltDensity * petrology::HydratedBasaltWaterFraction / physics::LiquidEquivalentDensity);
                         const double dmg = hasDamage ? std::clamp(double(planet.tectonics.damage[idx]), 0.0, 1.0) : 0.0;
@@ -257,7 +257,7 @@ void exchangeSphereCrust(SpherePlanet& planet, double dtYears, core::Workers* wo
                             const double coverSeal = petrology::hydrothermalCoverAttenuation(coverM);
                             const double gradientKm = spanK / rigidDepth;
                             const double fullBendRoom = petrology::bendFaultSerpentiniteDepthM(
-                                rigidDepth, planet.felsic[idx] / area, planet.basalt[idx] / area,
+                                rigidDepth, planet.crust.felsic[idx] / area, planet.crust.basalt[idx] / area,
                                 coverM, surfaceK, gradientKm, 1.0, coverSeal);
                             const double bendRoom = dmg * fullBendRoom;
                             maxBuriedWater = std::max(maxBuriedWater,
@@ -267,7 +267,7 @@ void exchangeSphereCrust(SpherePlanet& planet, double dtYears, core::Workers* wo
                             const double excess = altered->buriedWater - maxBuriedWater;
                             // Darcy dewatering along the Ingebritsen & Manning (1999) permeability-depth
                             // curve with Lyubetskaya & Ague (2010) pore storage (credits/planet.md).
-                            const double dewaterBasaltM = planet.basalt[idx] / area;
+                            const double dewaterBasaltM = planet.crust.basalt[idx] / area;
                             const double deepBasaltM = std::max(100.0, dewaterBasaltM - petrology::CrustHydrationDepthM);
                             const double donorDepthM = std::max({1000.0, amphDepth,
                                 coverM + petrology::CrustHydrationDepthM + 0.5 * deepBasaltM});
@@ -289,7 +289,7 @@ void exchangeSphereCrust(SpherePlanet& planet, double dtYears, core::Workers* wo
                     res.dewateredSurface += localSurfaceWater;
                     if (placeWater) res.surfaceWater.emplace_back(idx, localSurfaceWater);
                 }
-                planet.basalt[idx] -= founderedBasalt;
+                planet.crust.basalt[idx] -= founderedBasalt;
                 res.returnedBasalt += founderedBasalt + founderedResidue;
 
                 // Burial compaction and diagenesis (Sclater & Christie 1980 Table 1a; Allen & Allen 2013
@@ -310,20 +310,20 @@ void exchangeSphereCrust(SpherePlanet& planet, double dtYears, core::Workers* wo
                         const double compactionProgress = -core::approx::expm1(-excessM / CompactionDepthM);
                         const double condRatePerSec = mantle::SilicateThermalDiffusivity / (sedM * sedM);
                         const double lithifiedShare = excessShare * (-core::approx::expm1(-compactionProgress * condRatePerSec * seconds));
-                        const double fLith = planet.sediment[idx] * lithifiedShare;
-                        planet.sediment[idx] -= fLith;
-                        planet.felsic[idx] += fLith;
-                        if (!planet.basaltSediment.empty() && planet.basaltSediment[idx] > 0.0) {
-                            const double bLith = planet.basaltSediment[idx] * lithifiedShare;
-                            planet.basaltSediment[idx] -= bLith;
-                            planet.basalt[idx] += bLith;
+                        const double fLith = planet.crust.sediment[idx] * lithifiedShare;
+                        planet.crust.sediment[idx] -= fLith;
+                        planet.crust.felsic[idx] += fLith;
+                        if (!planet.crust.basaltSediment.empty() && planet.crust.basaltSediment[idx] > 0.0) {
+                            const double bLith = planet.crust.basaltSediment[idx] * lithifiedShare;
+                            planet.crust.basaltSediment[idx] -= bLith;
+                            planet.crust.basalt[idx] += bLith;
                         }
                     }
                 }
 
-                const double felsicM = planet.felsic[idx] / area;
+                const double felsicM = planet.crust.felsic[idx] / area;
                 const double contrastK = std::max(0.0, lidBaseK - surfaceK);
-                if (!planet.cratonKeel.empty()) {
+                if (!planet.crust.cratonKeel.empty()) {
                     // Physical thermal-compositional craton keel maturation & convective/plume erosion
                     // (Jordan 1978; Cloos 1993; Stein & Stein 1992; Christensen & Mooney 1995;
                     // Lee et al. 2011; Turcotte & Schubert 2014; Davies 1994; Sleep 1994;
@@ -337,7 +337,7 @@ void exchangeSphereCrust(SpherePlanet& planet, double dtYears, core::Workers* wo
                     const double coldFactor = std::clamp(
                         (rigidDepth - OceanicEquilibriumLidM) / (CratonTectosphereDepthM - OceanicEquilibriumLidM), 0.0, 1.0);
                     const double targetKeel = coreFactor * coldFactor;
-                    double keel = std::clamp(double(planet.cratonKeel[idx]), 0.0, 1.0);
+                    double keel = std::clamp(double(planet.crust.cratonKeel[idx]), 0.0, 1.0);
                     if (targetKeel > keel && rigidDepth > 0.0) {
                         const double condTauSec = (rigidDepth * rigidDepth)
                             / (std::numbers::pi * std::numbers::pi * mantle::SilicateThermalDiffusivity);
@@ -373,7 +373,7 @@ void exchangeSphereCrust(SpherePlanet& planet, double dtYears, core::Workers* wo
                         if (erodeRateSec > 0.0)
                             keel += (targetKeel - keel) * (-core::approx::expm1(-seconds * erodeRateSec));
                     }
-                    planet.cratonKeel[idx] = float(std::clamp(keel, 0.0, 1.0));
+                    planet.crust.cratonKeel[idx] = float(std::clamp(keel, 0.0, 1.0));
                 }
                 const double postCratonShare = cratonShareAt(planet, idx);
                 if (hasLid) {
@@ -398,27 +398,27 @@ void exchangeSphereCrust(SpherePlanet& planet, double dtYears, core::Workers* wo
                     // Jordan 1978; Lee et al. 2011) detach into convecting mantle.
                     const double drippedLid = unstableLidAfter(rigidDepth, crustM, contrastK, lidVisc, seconds,
                                                                chemicalDensityKgM3);
-                    planet.solidLid[idx] = float(std::min(drippedLid, petrology::MaxLithosphereDepthM));
-                    res.lidVolume += area * planet.solidLid[idx];
+                    planet.lid.solidLid[idx] = float(std::min(drippedLid, petrology::MaxLithosphereDepthM));
+                    res.lidVolume += area * planet.lid.solidLid[idx];
                     res.surfaceArea += area;
                 }
-                const bool hasSupport = hasLid ? planet.solidLid[idx] > 0.0f : planet.basalt[idx] + planet.felsic[idx] > 0.0;
+                const bool hasSupport = hasLid ? planet.lid.solidLid[idx] > 0.0f : planet.crust.basalt[idx] + planet.crust.felsic[idx] > 0.0;
                 if (!hasSupport) {
                     planet.tectonics.damage[idx] = 0.0f;
                     if (planet.tectonics.faultPlasticSlipM.size() == size_t(n))
                         planet.tectonics.faultPlasticSlipM[idx] = 0.0f;
-                    if (!planet.cratonKeel.empty()) planet.cratonKeel[idx] = 0.0f;
+                    if (!planet.crust.cratonKeel.empty()) planet.crust.cratonKeel[idx] = 0.0f;
                 }
                 // Ground basement classification in Cloos (1993) continental jam thickness and
                 // Kohlstedt et al. (1995) tectonic reference strain rate (1e-15 s^-1).
                 constexpr double TectonicRefStrainPerYear = 1.0e-15 * astronomy::JulianYear;
                 const double jamThicknessM = continentalJamThicknessM(std::max(0.0, lidBaseK - surfaceK));
-                if (planet.magmaShare[idx] > float(mantle::CriticalMeltFraction)) planet.basement[idx] = petrology::Basement::Primordial;
-                else if (planet.basement[idx] == petrology::Basement::Arc && planet.meltTime[idx] == float(planet.time)) continue;
-                else if (felsicM >= jamThicknessM && planet.divergence[idx] < -TectonicRefStrainPerYear)
-                    planet.basement[idx] = petrology::Basement::Orogen;
+                if (planet.crust.magmaShare[idx] > float(mantle::CriticalMeltFraction)) planet.crust.basement[idx] = petrology::Basement::Primordial;
+                else if (planet.crust.basement[idx] == petrology::Basement::Arc && planet.crust.meltTime[idx] == float(planet.time)) continue;
+                else if (felsicM >= jamThicknessM && planet.lid.divergence[idx] < -TectonicRefStrainPerYear)
+                    planet.crust.basement[idx] = petrology::Basement::Orogen;
                 else
-                    planet.basement[idx] = (felsicM >= jamThicknessM || postCratonShare > 0.0)
+                    planet.crust.basement[idx] = (felsicM >= jamThicknessM || postCratonShare > 0.0)
                         ? petrology::Basement::Craton : petrology::Basement::Oceanic;
             }
         }
@@ -447,12 +447,12 @@ void exchangeSphereCrust(SpherePlanet& planet, double dtYears, core::Workers* wo
     // Non-Newtonian lower-crustal ductile lateral channel flow (Wen et al. 2021 n=4.2, Q=260 kJ/mol;
     // Jones & Maclennan 2005 variable-viscosity channel profile; Beaumont et al. 2004 §9 exact
     // pressure-relaxation ODE; Jaupart & Mareschal 2015 radiogenic self-heating, credits/planet.md).
-    if (dtYears > 0.0 && !planet.felsic.empty()) {
+    if (dtYears > 0.0 && !planet.crust.felsic.empty()) {
         constexpr double AiryShare = 1.0 - petrology::FelsicDensity / petrology::AsthenosphereDensity;
         constexpr double BuoyancyFactor = petrology::FelsicDensity * physics::Gravity * AiryShare;
         constexpr int FlowSubsteps = 2;
         const double subSeconds = seconds / double(FlowSubsteps);
-        const bool hasMagma = !planet.magmaticCrust.empty();
+        const bool hasMagma = !planet.crust.magmaticCrust.empty();
         struct CellChannel {
             double solidM{};
             double mobilityK{};
@@ -481,13 +481,13 @@ void exchangeSphereCrust(SpherePlanet& planet, double dtYears, core::Workers* wo
                 for (int i = begin; i < end; ++i) {
                     const size_t idx = size_t(i);
                     const double area = grid.area[idx];
-                    const double hf = planet.felsic[idx] / area;
+                    const double hf = planet.crust.felsic[idx] / area;
                     if (!(hf > 0.0)) {
                         ch.cells[idx] = {};
                         continue;
                     }
                     const double lid = lithosphereDepthAt(planet, idx);
-                    const double lavaM = hasMagma ? (planet.magmaticCrust[idx].lava.volume / area) : 0.0;
+                    const double lavaM = hasMagma ? (planet.crust.magmaticCrust[idx].lava.volume / area) : 0.0;
                     const double coverM = sedimentVolume(planet, idx) / area + lavaM;
                     const double solidM = std::min(hf, std::max(0.0, lid - coverM));
                     if (!(solidM > 0.0)) {
@@ -496,7 +496,7 @@ void exchangeSphereCrust(SpherePlanet& planet, double dtYears, core::Workers* wo
                     }
                     const double mTemp = hasMantleTemp ? double(planet.mantleTemp[idx]) : 0.0;
                     const double ambientK = planet.state.mantlePotentialKelvin + mTemp;
-                    const double surfaceK = planet.surfaceKelvin + planet.state.surfaceThermalResponse * mTemp;
+                    const double surfaceK = planet.climate.surfaceKelvin + planet.state.surfaceThermalResponse * mTemp;
                     const double lidBaseK = std::min(mantle::PrimordialSolidusK, std::max(surfaceK, ambientK));
                     const double craton = cratonShareAt(planet, idx);
                     const double cellRadProd = crustalRadiogenicProductionWm3(radScale, craton);
@@ -544,8 +544,8 @@ void exchangeSphereCrust(SpherePlanet& planet, double dtYears, core::Workers* wo
                         // (series resistance of cold foreland/oceanic crust, Beaumont et al. 2004 §9);
                         // zero-felsic or cold thin passive-margin crust naturally has mobilityK == 0.
                         if (ca.mobilityK <= 0.0 || cb.mobilityK <= 0.0) continue;
-                        const double ha = planet.felsic[a] / grid.area[a];
-                        const double hb = planet.felsic[bIdx] / grid.area[bIdx];
+                        const double ha = planet.crust.felsic[a] / grid.area[a];
+                        const double hb = planet.crust.felsic[bIdx] / grid.area[bIdx];
                         if (ha == hb) continue;
                         const double thickness = std::min(ca.solidM, cb.solidM);
                         if (!(thickness > 0.0)) continue;
@@ -562,7 +562,7 @@ void exchangeSphereCrust(SpherePlanet& planet, double dtYears, core::Workers* wo
                         const size_t donor = leftToRight ? a : bIdx;
                         const size_t recv = leftToRight ? bIdx : a;
                         const double sweptCap = grid.area[donor] * thickness * ch.cells[donor].sweptShare;
-                        const double proposed = std::min(std::abs(request), std::min(sweptCap, planet.felsic[donor]));
+                        const double proposed = std::min(std::abs(request), std::min(sweptCap, planet.crust.felsic[donor]));
                         if (proposed > 0.0) out.push_back({donor, recv, proposed});
                     }
                 }
@@ -583,7 +583,7 @@ void exchangeSphereCrust(SpherePlanet& planet, double dtYears, core::Workers* wo
             for (int b = 0; b < edgeBlocks; ++b) {
                 for (const auto& fe : ch.blockEdges[size_t(b)]) {
                     const double maxDonorOut = std::min(
-                        planet.felsic[fe.donor],
+                        planet.crust.felsic[fe.donor],
                         0.5 * grid.area[fe.donor] * ch.cells[fe.donor].solidM * ch.cells[fe.donor].sweptShare);
                     const double scale = ch.proposedOut[fe.donor] > maxDonorOut && ch.proposedOut[fe.donor] > 0.0
                         ? maxDonorOut / ch.proposedOut[fe.donor] : 1.0;
@@ -592,33 +592,33 @@ void exchangeSphereCrust(SpherePlanet& planet, double dtYears, core::Workers* wo
                     ch.deltaFelsic[fe.recv] += transfer;
                 }
             }
-            for (int i = 0; i < n; ++i) planet.felsic[size_t(i)] += ch.deltaFelsic[size_t(i)];
+            for (int i = 0; i < n; ++i) planet.crust.felsic[size_t(i)] += ch.deltaFelsic[size_t(i)];
         }
     }
 }
 
-void updateSphereCrustGeotherm(SpherePlanet& planet, core::Workers* workers) {
+void updateSphereCrustGeotherm(planet::Planet& planet, core::Workers* workers) {
     if (!planet.grid) return;
     const grid::IcoGrid& grid = *planet.grid;
     const size_t n = size_t(grid.cells);
-    planet.geotherm.resize(n);
-    planet.digFloor.resize(n);
-    const bool hasTemp = planet.temperature.size() == n;
+    planet.crust.geotherm.resize(n);
+    planet.crust.digFloor.resize(n);
+    const bool hasTemp = planet.climate.temperature.size() == n;
     const bool hasMantleTemp = planet.mantleTemp.size() == n;
-    const bool hasFelsic = planet.felsic.size() == n;
+    const bool hasFelsic = planet.crust.felsic.size() == n;
     const double radScale = std::max(0.0, planet.mantle.radiogenicHeat);
     const auto compute = [&](int begin, int end) {
         for (int c = begin; c < end; ++c) {
             const size_t i = size_t(c);
-            const double hf = hasFelsic ? (planet.felsic[i] / grid.area[i]) : 0.0;
+            const double hf = hasFelsic ? (planet.crust.felsic[i] / grid.area[i]) : 0.0;
             const double lid = lithosphereDepthAt(planet, i);
-            const double surfT = hasTemp ? double(planet.temperature[i]) : planet.surfaceKelvin;
+            const double surfT = hasTemp ? double(planet.climate.temperature[i]) : planet.climate.surfaceKelvin;
             const double ambientK = planet.state.mantlePotentialKelvin
                 + (hasMantleTemp ? double(planet.mantleTemp[i]) : 0.0);
             const double lidBaseK = std::min(mantle::PrimordialSolidusK, std::max(surfT, ambientK));
             if (!(lid > 0.0) || !(lidBaseK > surfT)) {
-                planet.geotherm[i] = 0.05f;
-                planet.digFloor[i] = 500.0f;
+                planet.crust.geotherm[i] = 0.05f;
+                planet.crust.digFloor[i] = 500.0f;
                 continue;
             }
             const double radProd = crustalRadiogenicProductionWm3(radScale, cratonShareAt(planet, i));
@@ -629,11 +629,11 @@ void updateSphereCrustGeotherm(SpherePlanet& planet, core::Workers* workers) {
             const double probeM = std::min(1'000.0, 0.25 * lid);
             const double tProbe = conductiveGeothermAt(probeM, lid, hf, surfT, lidBaseK, radProd);
             const double g = std::max(1.0e-3, (tProbe - surfT) / probeM);
-            planet.geotherm[i] = float(g);
+            planet.crust.geotherm[i] = float(g);
             const double felsicShare = std::clamp(hf / 12'000.0, 0.0, 1.0);
             const double creepTemp = std::lerp(873.0, 623.0, felsicShare);
             const double bdtM = crustalIsothermDepthM(creepTemp, lid, hf, surfT, lidBaseK, radProd);
-            planet.digFloor[i] = float(std::clamp(bdtM, 500.0, 38'000.0));
+            planet.crust.digFloor[i] = float(std::clamp(bdtM, 500.0, 38'000.0));
         }
     };
     if (workers && grid.cells >= 4096) workers->parallelFor(grid.cells, compute, 2048);

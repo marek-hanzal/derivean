@@ -7,8 +7,9 @@
 #include "core/service/Workers.hpp"
 #include "profile/fn/StepProfile.hpp"
 #include "grid/type/IcoGrid.hpp"
-#include "sphere/type/SpherePlanet.hpp"
+#include "planet/type/Planet.hpp"
 
+#include "ocean/constant/SeaLevel.hpp"
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -54,7 +55,7 @@ struct MergeNode {
 
 struct Surface {
     int32_t lowest = None;
-    double level = DryWaterLevel;
+    double level = ocean::DryWaterLevel;
     double area{};
     double remaining{};
     double saltRemaining{};
@@ -637,7 +638,7 @@ void settleSphereWaterBasinsImpl(const grid::IcoGrid& grid, std::span<const Floo
             throw std::invalid_argument("invalid standing-water cell");
         wet |= marine[i] > 0.0 || fresh[i] > 0.0;
     }
-    std::fill(head.begin(), head.end(), DryWaterLevel);
+    std::fill(head.begin(), head.end(), ocean::DryWaterLevel);
     if (!wet) return;
 
     auto& ws = basinWorkspace();

@@ -56,14 +56,14 @@ struct AnvilSeed {
 } // namespace
 
 CloudProjection projectSphereClouds(
-    const sim::SpherePlanet& planet,
+    const planet::Planet& planet,
     const sim::SpectralAir& airState,
     const geometry::TangentAnchor& anchor,
     double centerX,
     double centerZ,
     double calendarSeconds,
     core::Workers* pool,
-    std::span<const sim::GeoEvent> events) {
+    std::span<const seismology::GeoEvent> events) {
     CloudProjection proj;
     // Snap projection center to the player's current 12 km cell so the 384 km domain stays centered without jitter.
     const double snapX = std::floor(centerX / CellMetres) * CellMetres;
@@ -73,7 +73,7 @@ CloudProjection projectSphereClouds(
 
     weather::CloudField& field = proj.field;
     const size_t total = size_t(GridCells) * GridCells;
-    const bool hasOcean = planet.surfaceWater > 0.0 && planet.seaLevel > -50000.0;
+    const bool hasOcean = planet.ocean.surfaceWater > 0.0 && planet.ocean.seaLevel > -50000.0;
     const double sea = sim::weatherDatum(planet);
 
     field.size = GridCells;
@@ -137,8 +137,8 @@ CloudProjection projectSphereClouds(
                 const sim::AirSample air = sim::sampleSpectralAirAt(airState, uDir, localGround - sea, events, calendarSeconds);
                 const geometry::Vec3 wind = geometry::ecefVectorToLocal(anchor, air.wind);
                 const grid::TriangleSample tri = grid::locateTriangle(*planet.grid, uDir, rowHint);
-                const double macroElev = grid::sampleField(planet.elevation, tri);
-                const double climateT = grid::sampleField(planet.temperature, tri) - LapseRate * (localGround - macroElev);
+                const double macroElev = grid::sampleField(planet.topography.elevation, tri);
+                const double climateT = grid::sampleField(planet.climate.temperature, tri) - LapseRate * (localGround - macroElev);
                 cells[idx] = {uDir, air, wind, localGround, macroElev, climateT};
             }
         }

@@ -15,6 +15,7 @@
 #include "sphere/fn/SphereMarine.hpp"
 #include "radiation/fn/WaterPhase.hpp"
 
+#include "ocean/constant/SeaLevel.hpp"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -95,7 +96,7 @@ struct OceanWorkspace {
     std::vector<SweepRow> sweepRows;
 };
 
-void prepareOcean(const SpherePlanet& planet, OceanWorkspace& ws) {
+void prepareOcean(const planet::Planet& planet, OceanWorkspace& ws) {
     const auto& grid = *planet.grid;
     const size_t n = size_t(grid.cells);
     ws.cells.assign(n, MarineCell{});
@@ -103,14 +104,14 @@ void prepareOcean(const SpherePlanet& planet, OceanWorkspace& ws) {
     ws.wet.reserve(n);
     ws.basinCount = 0;
     ws.heads.resize(n);
-    const bool hasFresh = planet.freshwaterLevel.size() == n;
+    const bool hasFresh = planet.hydrology.freshwaterLevel.size() == n;
     for (int32_t i = 0; i < grid.cells; ++i) {
         ws.heads[size_t(i)] = marineLevelAt(planet, size_t(i));
-        if (ws.heads[size_t(i)] == DryWaterLevel) continue;
-        const double bed = planet.elevation[size_t(i)];
-        const double floor = hasFresh ? std::max(bed, double(planet.freshwaterLevel[size_t(i)])) : bed;
+        if (ws.heads[size_t(i)] == ocean::DryWaterLevel) continue;
+        const double bed = planet.topography.elevation[size_t(i)];
+        const double floor = hasFresh ? std::max(bed, double(planet.hydrology.freshwaterLevel[size_t(i)])) : bed;
         if (ws.heads[size_t(i)] <= floor) {
-            ws.heads[size_t(i)] = DryWaterLevel;
+            ws.heads[size_t(i)] = ocean::DryWaterLevel;
             continue;
         }
         ws.cells[size_t(i)].depth = ws.heads[size_t(i)] - floor;
@@ -239,18 +240,18 @@ double equilibriumOceanSst(double cosLat, double surfaceKelvin, double boilingKe
     return std::clamp(oceanTemperatureForInsolation(cosLat, surfaceKelvin), freezing, hi);
 }
 
-void solveSphereOcean(SpherePlanet& planet, const SpectralAir* air, core::Workers* workers) {
+void solveSphereOcean(planet::Planet& planet, const SpectralAir* air, core::Workers* workers) {
     const grid::IcoGrid& grid = *planet.grid;
     const size_t n = size_t(grid.cells);
-    planet.oceanCurrent.assign(n, geometry::Vec3{});
-    planet.seaSurfaceTemp.assign(n, float(FreezeTemp));
-    planet.oceanSalinity.assign(n, float(planet.salinity));
-    planet.oceanUpwelling.assign(n, 0.0f);
-    planet.seaIce.assign(n, 0.0f);
+    planet.ocean.oceanCurrent.assign(n, geometry::Vec3{});
+    planet.ocean.seaSurfaceTemp.assign(n, float(FreezeTemp));
+    planet.ocean.oceanSalinity.assign(n, float(planet.ocean.salinity));
+    planet.ocean.oceanUpwelling.assign(n, 0.0f);
+    planet.ocean.seaIce.assign(n, 0.0f);
 
-    if (planet.surfaceWater <= 0.0 || planet.elevation.size() != n ||
-        (!planet.oceanWet.empty() && planet.oceanWet.size() != n) ||
-        (!planet.marinePoolLevel.empty() && planet.marinePoolLevel.size() != n)) return;
+    if (planet.ocean.surfaceWater <= 0.0 || planet.topography.elevation.size() != n ||
+        (!planet.ocean.oceanWet.empty() && planet.ocean.oceanWet.size() != n) ||
+        (!planet.ocean.marinePoolLevel.empty() && planet.ocean.marinePoolLevel.size() != n)) return;
 
     static thread_local OceanWorkspace tlsOceanWs;
     auto& ws = tlsOceanWs;
@@ -258,13 +259,13 @@ void solveSphereOcean(SpherePlanet& planet, const SpectralAir* air, core::Worker
 
     const double omega = std::max(1.0e-6, planet.mantle.omega);
     // Actual state-dependent gas-mixture air density and seawater EOS ρ_w(T, S).
-    const double meanSal = std::max(0.0, planet.salinity);
+    const double meanSal = std::max(0.0, planet.ocean.salinity);
     const double surfP = planet.state.surfacePressurePa > 0.0 ? planet.state.surfacePressurePa : 101325.0;
     const radiation::AirColumnGas airGas = radiation::airColumnGas({planet.state.co2Bar * 1.0e5, planet.state.oxygenBar * 1.0e5});
-    const double refT = std::max(180.0, planet.surfaceKelvin);
+    const double refT = std::max(180.0, planet.climate.surfaceKelvin);
     const auto airThermo = radiation::airPointThermodynamics(airGas, surfP, refT, 0.0);
     const double rhoAir = std::clamp(airThermo.densityKgM3, 0.05, 200.0);
-    const double rhoWater = std::clamp(1000.0 + 0.78 * meanSal - 0.20 * (planet.surfaceKelvin - 277.15), 900.0, 1300.0);
+    const double rhoWater = std::clamp(1000.0 + 0.78 * meanSal - 0.20 * (planet.climate.surfaceKelvin - 277.15), 900.0, 1300.0);
     // Stommel (1948) Eq. 14 / Vallis (2017) §19.1: western boundary layer width L_S = 100 km
     // sets bottom drag r = L_S * β_mid, strictly independent of mesh spacing grid.meanSpacing.
     const double betaMid = 2.0 * omega * (0.5 * std::numbers::sqrt2) / geometry::PlanetRadius;
@@ -338,7 +339,7 @@ void solveSphereOcean(SpherePlanet& planet, const SpectralAir* air, core::Worker
             }
             ws.curlRhs[i] = (curlSum / grid.area[i]) / (rhoWater * ThermoclineDepth);
             const double wEk = ekDivSum / grid.area[i];
-            planet.oceanUpwelling[i] = float(std::clamp(wEk, -MaxEkmanUpwell, MaxEkmanUpwell));
+            planet.ocean.oceanUpwelling[i] = float(std::clamp(wEk, -MaxEkmanUpwell, MaxEkmanUpwell));
         }
     };
     if (workers && grid.cells >= 1024) workers->parallelFor(grid.cells, evalCurl, 256);
@@ -407,9 +408,9 @@ void solveSphereOcean(SpherePlanet& planet, const SpectralAir* air, core::Worker
     const double maxSst = planet.state.boilingKelvin;
     const double meanFreeze = radiation::seawaterFreezeKelvin(meanSal);
     const double safeMaxSst = std::max(meanFreeze, maxSst);
-    const double deepTemp = abyssalOceanKelvin(planet.surfaceKelvin, maxSst, meanSal);
-    const bool hasMagmaShare = planet.magmaShare.size() == n;
-    const bool hasLavaStock = planet.magmaticCrust.size() == n;
+    const double deepTemp = abyssalOceanKelvin(planet.climate.surfaceKelvin, maxSst, meanSal);
+    const bool hasMagmaShare = planet.crust.magmaShare.size() == n;
+    const bool hasLavaStock = planet.crust.magmaticCrust.size() == n;
 
     // Local hydrothermal lava-pool ocean plume heating factor [0..1] strictly on wet
     // lava cells (Lister 1974; Hardee 1980; zero mesh-spacing-dependent neighbor bleed).
@@ -418,10 +419,10 @@ void solveSphereOcean(SpherePlanet& planet, const SpectralAir* air, core::Worker
         for (int32_t c : ws.wet) {
             const size_t i = size_t(c);
             double heat = 0.0;
-            if (hasMagmaShare && planet.magmaShare[i] > 0.05f)
-                heat = std::max(heat, std::clamp(double(planet.magmaShare[i]), 0.0, 1.0));
+            if (hasMagmaShare && planet.crust.magmaShare[i] > 0.05f)
+                heat = std::max(heat, std::clamp(double(planet.crust.magmaShare[i]), 0.0, 1.0));
             if (hasLavaStock) {
-                const double localLavaM = planet.magmaticCrust[i].lava.volume / std::max(grid.area[i], 1.0);
+                const double localLavaM = planet.crust.magmaticCrust[i].lava.volume / std::max(grid.area[i], 1.0);
                 heat = std::max(heat, std::clamp(localLavaM / LavaQuenchSkinM, 0.0, 1.0));
             }
             ws.lavaPlumeHeat[i] = heat;
@@ -433,14 +434,14 @@ void solveSphereOcean(SpherePlanet& planet, const SpectralAir* air, core::Worker
             const size_t i = size_t(c);
             // Keep unclamped radiative equilibrium temperature so polar heat deficit drives
             // genuine 100% sea-ice closure without freezing above T_f.
-            const double rawEq = oceanTemperatureForInsolation(ws.cosLatV[i], planet.surfaceKelvin);
+            const double rawEq = oceanTemperatureForInsolation(ws.cosLatV[i], planet.climate.surfaceKelvin);
             ws.eqSst[i] = std::min(rawEq, safeMaxSst);
             ws.tUnclamped[i] = ws.eqSst[i];
             ws.sst[i] = std::clamp(ws.eqSst[i], meanFreeze, safeMaxSst);
             const double absSin = std::abs(ws.sinLatV[i]);
             const double evapArg = (absSin - 0.42) / 0.20;
             const double subtropEvap = core::approx::exp(-evapArg * evapArg);
-            const double precipNorm = planet.precipitation.size() == n ? double(planet.precipitation[i]) : 1.0;
+            const double precipNorm = planet.climate.precipitation.size() == n ? double(planet.climate.precipitation[i]) : 1.0;
             ws.targetSal[i] = meanSal > 0.0
                 ? std::clamp(meanSal + salScale * (2.2 * subtropEvap - 1.1 * (precipNorm - 0.8)), salLo, salHi)
                 : 0.0;
@@ -450,7 +451,7 @@ void solveSphereOcean(SpherePlanet& planet, const SpectralAir* air, core::Worker
             geometry::Vec3 vel = streamVelocityAt(grid, ws.psi, ws.cells[i], int32_t(c)) * SurfaceModeGain;
             const double spd = length(vel);
             if (spd > 2.0) vel = vel * (2.0 / spd);
-            planet.oceanCurrent[i] = vel;
+            planet.ocean.oceanCurrent[i] = vel;
         }
     };
     if (workers && grid.cells >= 1024) workers->parallelFor(grid.cells, evalCurrents, 256);
@@ -506,7 +507,7 @@ void solveSphereOcean(SpherePlanet& planet, const SpectralAir* air, core::Worker
     const double meanToaSw = sky.luminosity / (16.0 * std::numbers::pi * orbit * orbit);
     constexpr double AlbedoDiff = 0.64 - 0.07; // sea-ice vs open-ocean albedo contrast (Budyko 1969; Stephens et al. 2015)
     constexpr double EffectiveEmissivity = 0.614; // (255 K / 288 K)^4 effective OLR emissivity (Stephens et al. 2012)
-    const double tRef = std::max(220.0, std::min(320.0, planet.surfaceKelvin));
+    const double tRef = std::max(220.0, std::min(320.0, planet.climate.surfaceKelvin));
     const double radSens = std::max(1.5, 4.0 * EffectiveEmissivity * radiation::StefanBoltzmann * tRef * tRef * tRef);
     const double mixedLayerHeatCapJm2K = rhoWater * LiquidWaterHeatCapacityJkgK * MixedDepth;
     const size_t wetCount = ws.wet.size();
@@ -520,7 +521,7 @@ void solveSphereOcean(SpherePlanet& planet, const SpectralAir* air, core::Worker
             ws.basinArea[b] += grid.area[ci];
         }
         for (size_t b = 0; b < ws.basinMeanSst.size(); ++b)
-            ws.basinMeanSst[b] = ws.basinArea[b] > 0.0 ? ws.basinMeanSst[b] / ws.basinArea[b] : planet.surfaceKelvin;
+            ws.basinMeanSst[b] = ws.basinArea[b] > 0.0 ? ws.basinMeanSst[b] / ws.basinArea[b] : planet.climate.surfaceKelvin;
 
         std::fill(ws.overturning.begin(), ws.overturning.end(), std::array<PolarSinking, 2>{});
         for (int32_t i : ws.wet) {
@@ -544,7 +545,7 @@ void solveSphereOcean(SpherePlanet& planet, const SpectralAir* air, core::Worker
             const double speed = ws.overturning[size_t(ws.cells[ci].basin)][south].speed;
             const double hemiAmoc = south ? -speed : speed;
             const double poleMod = core::approx::sin(std::abs(ws.sinLatV[ci]) * std::numbers::pi);
-            ws.totalVel[ci] = planet.oceanCurrent[ci] + ws.northDir[ci] * (hemiAmoc * poleMod);
+            ws.totalVel[ci] = planet.ocean.oceanCurrent[ci] + ws.northDir[ci] * (hemiAmoc * poleMod);
         }
 
         // Precompute physical ice-albedo radiative cooling Δα * Q_sw(lat, age) / (4 ε σ T³)
@@ -613,7 +614,7 @@ void solveSphereOcean(SpherePlanet& planet, const SpectralAir* air, core::Worker
                     tRhs += cij * ws.tUnclamped[j];
                     sRhs += cij * ws.sal[j];
                 }
-                const double upwell = ws.sst[i] > deepTemp ? std::max(0.0, double(planet.oceanUpwelling[i])) / MixedDepth : 0.0;
+                const double upwell = ws.sst[i] > deepTemp ? std::max(0.0, double(planet.ocean.oceanUpwelling[i])) / MixedDepth : 0.0;
                 const double rawT = (tRhs + upwell * deepTemp) / (row.tBaseDiag + upwell);
                 const double nextT = std::min(rawT, safeMaxSst);
                 maxDelta = std::max(maxDelta, std::abs(nextT - ws.tUnclamped[i]));
@@ -651,9 +652,9 @@ void solveSphereOcean(SpherePlanet& planet, const SpectralAir* air, core::Worker
     }
 
     for (size_t i = 0; i < n; ++i) {
-        planet.seaSurfaceTemp[i] = float(ws.sst[i]);
-        planet.oceanSalinity[i] = float(ws.sal[i]);
-        planet.seaIce[i] = float(seaIceAt(i));
+        planet.ocean.seaSurfaceTemp[i] = float(ws.sst[i]);
+        planet.ocean.oceanSalinity[i] = float(ws.sal[i]);
+        planet.ocean.seaIce[i] = float(seaIceAt(i));
     }
 }
 

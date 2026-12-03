@@ -3,13 +3,15 @@
 #include "geometry/type/Vec3.hpp"
 #include "sphere/type/SphereLandform.hpp"
 
+namespace derivean::planet {
+struct Planet;
+} // namespace derivean::planet
+
 namespace derivean::core { class Workers; }
 namespace derivean::grid { struct TriangleSample; }
 
 namespace derivean::sim {
-
-struct SpherePlanet;
-void advanceSphereLandform(SpherePlanet& planet, core::Workers* workers = nullptr, double stepYears = 0.0,
+void advanceSphereLandform(planet::Planet& planet, core::Workers* workers = nullptr, double stepYears = 0.0,
                            bool runoffAvailable = true);
 LandformLayers sampleSphereLandformLayers(const SphereLandform& landform, const grid::TriangleSample& coarse,
                                           int32_t coarseFace = -1);

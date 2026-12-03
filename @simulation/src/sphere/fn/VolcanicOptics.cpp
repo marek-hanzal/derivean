@@ -5,6 +5,7 @@
 #include "sphere/constant/VolcanicAsh.hpp"
 #include "sphere/fn/VolcanicSource.hpp"
 
+#include "volcanism/type/PlinianColumn.hpp"
 #include <algorithm>
 #include <cmath>
 #include <numbers>
@@ -25,7 +26,7 @@ geometry::Vec3 scaleRay(geometry::Vec3 v, geometry::Vec3 up, double radius, doub
     return v * (1.0 / radius) + up * (dot(v, up) * (1.0 / height - 1.0 / radius));
 }
 
-double attachedRayTau(geometry::Vec3 origin, geometry::Vec3 sun, const PlinianColumn& plume, double ventAltitude) {
+double attachedRayTau(geometry::Vec3 origin, geometry::Vec3 sun, const volcanism::PlinianColumn& plume, double ventAltitude) {
     // Same compact quadratic density and vertical optical depth as the attached rendering volume.
     const double radius = plume.umbrellaRadiusM;
     const double halfHeight = std::max(1.0, plume.umbrellaThicknessM * 0.5);
@@ -94,18 +95,18 @@ VolcanicCloud volcanicAshCloudAt(const SpectralAir& air, geometry::Vec3 observer
             total / (AshKernelNormalization * sigmaM * sigmaM), strongest->source};
 }
 
-double volcanicSunTransmissionAt(const SpectralAir& air, std::span<const GeoEvent> sources,
+double volcanicSunTransmissionAt(const SpectralAir& air, std::span<const seismology::GeoEvent> sources,
                                  geometry::Vec3 dir, double altitude, geometry::Vec3 sun, double time) {
     if (dot(sun, dir) <= 0.0 || (sources.empty() && air.volcanic.puffs.empty())) return 1.0;
     const geometry::Vec3 origin = dir * (geometry::PlanetRadius + altitude);
     struct YoungUmbrella {
-        PlinianColumn plume;
+        volcanism::PlinianColumn plume;
         double altitude{}, tau{}, transportedTau{};
         uint64_t source{};
     };
     std::vector<YoungUmbrella> attached;
-    for (const GeoEvent& source : sources) {
-        if (source.kind != GeoEventKind::Eruption || source.submarine) continue;
+    for (const seismology::GeoEvent& source : sources) {
+        if (source.kind != seismology::GeoEventKind::Eruption || source.submarine) continue;
         const geometry::Vec3 vent = source.unitDir * (geometry::PlanetRadius + source.ventElevationM);
         const geometry::Vec3 separation = vent - origin;
         const geometry::Vec3 normal = separation - sun * std::max(0.0, dot(separation, sun));

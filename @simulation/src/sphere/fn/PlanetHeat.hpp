@@ -1,7 +1,7 @@
 #pragma once
 
 #include "radiation/type/HeatContext.hpp"
-#include "sphere/type/SpherePlanet.hpp"
+#include "planet/type/Planet.hpp"
 
 namespace derivean::radiation {
 struct PlanetClouds;
@@ -22,15 +22,15 @@ struct PlanetHeatFlux {
     double mantleBoundaryM; // m equivalent thermal boundary-layer thickness below the lid
 };
 
-radiation::HeatContext planetHeatContext(const SpherePlanet& planet);
-double mobileLidShareFor(const SpherePlanet& planet);
-void initializePlanetHeat(SpherePlanet& planet);
-PlanetHeatFlux stepPlanetHeat(SpherePlanet& planet, double midAge, double seconds,
+radiation::HeatContext planetHeatContext(const planet::Planet& planet);
+double mobileLidShareFor(const planet::Planet& planet);
+void initializePlanetHeat(planet::Planet& planet);
+PlanetHeatFlux stepPlanetHeat(planet::Planet& planet, double midAge, double seconds,
                               const rheology::LidConductance& lid, const radiation::HeatContext* context = nullptr,
                               const radiation::PlanetClouds* initialClouds = nullptr,
                               radiation::PlanetClouds* initialCloudsOut = nullptr);
-double surfaceEnthalpyJm2(const SpherePlanet& planet);
-double planetTropopauseKelvin(const SpherePlanet& planet);
-void updateSurfaceBoilingPoint(SpherePlanet& planet);
+double surfaceEnthalpyJm2(const planet::Planet& planet);
+double planetTropopauseKelvin(const planet::Planet& planet);
+void updateSurfaceBoilingPoint(planet::Planet& planet);
 
 } // namespace derivean::sim

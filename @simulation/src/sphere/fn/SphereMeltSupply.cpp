@@ -54,7 +54,7 @@ MeltSupply decompressionSupply(double sweptArea, double potentialKelvin, double 
             .carbonSourceVolume = sweptArea * column.carbonEquivalentColumnM};
 }
 
-ArcMelt arcMelt(ArcSupply arc, double potentialKelvin, double surfaceKelvin, double lidM,
+ArcMelt arcMelt(tectonics::ArcSupply arc, double potentialKelvin, double surfaceKelvin, double lidM,
                 double crustM, double crustLoadKgM2, double surfaceOverburdenPa,
                 double basaltFraction, double& wedgeVolumeOut) {
     wedgeVolumeOut = 0.0;
@@ -112,7 +112,7 @@ ArcMelt arcMelt(ArcSupply arc, double potentialKelvin, double surfaceKelvin, dou
 
 } // namespace
 
-double mantleBasaltFraction(const SpherePlanet& planet) {
+double mantleBasaltFraction(const planet::Planet& planet) {
     // Secular whole-mantle MORB depletion (Nakagawa et al. 2012 Table 1; Nielsen & Hopper 2004;
     // Xie & Tackley 2004; Dziewonski & Anderson 1981 PREM, credits/planet.md): compare extracted
     // crustal/slab basalt mass directly against the whole solid mantle (~4.01e24 kg).
@@ -126,10 +126,10 @@ double mantleBasaltFraction(const SpherePlanet& planet) {
         : petrology::PrimordialBasaltFraction;
 }
 
-MeltSupply mantleMeltSupply(const SpherePlanet& planet, int cell, ArcSupply arc, double dtYears,
+MeltSupply mantleMeltSupply(const planet::Planet& planet, int cell, tectonics::ArcSupply arc, double dtYears,
                             const mantle::MantleWaterSliceLookup* externalWaterLookup,
                             double externalBasaltFraction) {
-    const double lid = planet.solidLid[cell];
+    const double lid = planet.lid.solidLid[cell];
     if (!(lid > 0.0) || !(dtYears > 0.0)) return {};
     const auto& mantle = planet.mantle;
     const auto& sample = (*planet.mantleCellSamples)[cell];
@@ -137,7 +137,7 @@ MeltSupply mantleMeltSupply(const SpherePlanet& planet, int cell, ArcSupply arc,
     // Passive ridge decompression is driven directly by lithospheric separation
     // (McKenzie & Bickle 1988, credits/planet.md). Continuity requires asthenosphere
     // to rise to fill the opening gap even if deep mantle flow is neutral.
-    const double lidRate = planet.divergence[cell];
+    const double lidRate = planet.lid.divergence[cell];
     const double opening = std::max(0.0, lidRate);
     const double passive = opening;
     // Exact adiabatic solidus-crossing decompression (Katz et al. 2003; White & McKenzie 1989;
@@ -152,13 +152,13 @@ MeltSupply mantleMeltSupply(const SpherePlanet& planet, int cell, ArcSupply arc,
     if (passive <= 0.0 && buoyant <= 0.0 && arc.water <= 0.0) return {};
     const double potential = planet.state.mantlePotentialKelvin + anomaly;
     const double ridgePotential = potential;
-    const double surface = planet.surfaceKelvin + planet.state.surfaceThermalResponse * bgAnomaly;
+    const double surface = planet.climate.surfaceKelvin + planet.state.surfaceThermalResponse * bgAnomaly;
     // Radial source volumes are in metres per unit divergence. Convert the
     // mass through each source column to basalt-equivalent volume.
     const double area = planet.grid->area[cell];
     const double sweptArea = area * dtYears * (mantle::MantleDensity / petrology::BasaltDensity);
-    const double felsicM = planet.felsic[cell] / area;
-    const double basaltM = planet.basalt[cell] / area;
+    const double felsicM = planet.crust.felsic[cell] / area;
+    const double basaltM = planet.crust.basalt[cell] / area;
     const double sedM = sedimentVolume(planet, size_t(cell)) / area;
     const double crustM = felsicM + basaltM + sedM;
     const double crustLoadKgM2 = felsicM * petrology::FelsicDensity + basaltM * petrology::BasaltDensity + sedM * petrology::SedimentDensity;
@@ -176,9 +176,9 @@ MeltSupply mantleMeltSupply(const SpherePlanet& planet, int cell, ArcSupply arc,
     // Mesh-independent half-spreading speed from actual edge opening velocity jumps when
     // velocity is available (falling back to passive * sqrt(area) for standalone unit tests).
     double openingSpeedMPerYr = passive * std::sqrt(area);
-    if (passive > 0.0 && planet.velocity.size() == size_t(planet.grid->cells)) {
+    if (passive > 0.0 && planet.lid.velocity.size() == size_t(planet.grid->cells)) {
         const auto& grid = *planet.grid;
-        const geometry::Vec3 vi = planet.velocity[size_t(cell)];
+        const geometry::Vec3 vi = planet.lid.velocity[size_t(cell)];
         const geometry::Vec3 ci = grid.centre[size_t(cell)];
         double maxJump = 0.0;
         for (uint8_t k = 0; k < grid.degree[size_t(cell)]; ++k) {
@@ -186,7 +186,7 @@ MeltSupply mantleMeltSupply(const SpherePlanet& planet, int cell, ArcSupply arc,
             const geometry::Vec3 d = grid.centre[size_t(nb)] - ci;
             const double len = length(d);
             if (len > 0.0) {
-                const double jump = dot(planet.velocity[size_t(nb)] - vi, d) / len;
+                const double jump = dot(planet.lid.velocity[size_t(nb)] - vi, d) / len;
                 if (jump > maxJump) maxJump = jump;
             }
         }

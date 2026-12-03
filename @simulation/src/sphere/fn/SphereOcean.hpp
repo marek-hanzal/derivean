@@ -2,7 +2,7 @@
 
 #include "ocean/constant/Salinity.hpp"
 #include "sphere/type/SpectralAir.hpp"
-#include "sphere/type/SpherePlanet.hpp"
+#include "planet/type/Planet.hpp"
 
 namespace derivean::core { class Workers; }
 
@@ -23,6 +23,6 @@ double oceanIceCover(double salinity, double surfaceKelvin);
 // Solves steady-state wind-driven ocean gyres with westward intensification (Sverdrup 1947; Stommel 1948; Munk 1950),
 // coastal & equatorial Ekman upwelling (Ekman 1905), and thermohaline overturning + coupled SST, salinity & sea ice
 // (Stommel 1961; Millero 1978; Budyko 1969) directly on the planet's wet IcoGrid basins.
-void solveSphereOcean(SpherePlanet& planet, const SpectralAir* air = nullptr, core::Workers* workers = nullptr);
+void solveSphereOcean(planet::Planet& planet, const SpectralAir* air = nullptr, core::Workers* workers = nullptr);
 
 } // namespace derivean::sim

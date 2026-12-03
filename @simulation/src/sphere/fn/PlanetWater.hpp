@@ -2,18 +2,19 @@
 
 #include "mantle/fn/MantleWater.hpp"
 
+namespace derivean::planet {
+struct Planet;
+} // namespace derivean::planet
+
 namespace derivean::sim {
-
-struct SpherePlanet;
-
 // Geologic water reservoirs in m³ of liquid equivalent.
-double mantleWaterVolume(const SpherePlanet& planet);
-double magmaticWaterVolume(const SpherePlanet& planet);
-double rockWaterVolume(const SpherePlanet& planet);
-double vaporWaterVolume(const SpherePlanet& planet);
+double mantleWaterVolume(const planet::Planet& planet);
+double magmaticWaterVolume(const planet::Planet& planet);
+double rockWaterVolume(const planet::Planet& planet);
+double vaporWaterVolume(const planet::Planet& planet);
 // Relative geologic inventory error using the actual water in the spatial stocks.
-double waterBudgetError(const SpherePlanet& planet);
+double waterBudgetError(const planet::Planet& planet);
 
-mantle::MantleWaterInput planetMantleWaterInput(const SpherePlanet& planet);
+mantle::MantleWaterInput planetMantleWaterInput(const planet::Planet& planet);
 
 } // namespace derivean::sim

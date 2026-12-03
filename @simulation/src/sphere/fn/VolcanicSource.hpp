@@ -1,8 +1,9 @@
 #pragma once
 
-#include "sphere/type/GeoEvents.hpp"
+#include "seismology/type/GeoEvents.hpp"
 #include "sphere/type/SpectralAir.hpp"
 
+#include "volcanism/type/PlinianColumn.hpp"
 #include <span>
 #include <optional>
 #include <vector>
@@ -12,8 +13,8 @@ namespace derivean::sim {
 inline constexpr double VolcanicColumnTailSeconds = 240.0;
 
 struct VolcanicForecast {
-    GeoEvent event;
-    std::optional<GeoEvent> previous;
+    seismology::GeoEvent event;
+    std::optional<seismology::GeoEvent> previous;
     bool ongoing{};
     double pressurePa{}, thresholdPa{}, magmaSupplyM3S{};
 };
@@ -24,16 +25,16 @@ struct VolcanicFlowStages {
     double proximalRateM3S{};
 };
 
-std::optional<VolcanicForecast> volcanicForecast(const GeoSite& site, double now);
-VolcanicFlowStages volcanicFlowStages(const GeoEvent& event);
+std::optional<VolcanicForecast> volcanicForecast(const seismology::GeoSite& site, double now);
+VolcanicFlowStages volcanicFlowStages(const seismology::GeoEvent& event);
 
 // Exhausts each overpressured chamber and recharges continuously from its geological supply.
 // Includes eruptions overlapping the half-open interval even when they started earlier.
-void appendEruptions(std::span<const GeoSite> sites, double from, double to, std::vector<GeoEvent>& events);
+void appendEruptions(std::span<const seismology::GeoSite> sites, double from, double to, std::vector<seismology::GeoEvent>& events);
 
-PlinianColumn plinianColumnOf(const GeoEvent& eruption);
-PlinianColumn volcanicPlumeAt(const SpectralAir& air, const GeoEvent& eruption, double calendarSeconds);
-VolcanicEffects volcanicEffectsAt(const SpectralAir& air, const GeoEvent& eruption, geometry::Vec3 unitDir,
+volcanism::PlinianColumn plinianColumnOf(const seismology::GeoEvent& eruption);
+volcanism::PlinianColumn volcanicPlumeAt(const SpectralAir& air, const seismology::GeoEvent& eruption, double calendarSeconds);
+VolcanicEffects volcanicEffectsAt(const SpectralAir& air, const seismology::GeoEvent& eruption, geometry::Vec3 unitDir,
                                  double altitude, double calendarSeconds);
 
 } // namespace derivean::sim

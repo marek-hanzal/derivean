@@ -7,8 +7,9 @@
 #include "mantle/fn/Mantle.hpp"
 #include "sphere/fn/PlanetWater.hpp"
 #include "radiation/fn/WaterPhase.hpp"
-#include "sphere/type/SpherePlanet.hpp"
+#include "planet/type/Planet.hpp"
 
+#include "ocean/constant/SeaLevel.hpp"
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -22,7 +23,7 @@ namespace {
 
 constexpr double PlanetArea = 4.0 * std::numbers::pi * geometry::PlanetRadius * geometry::PlanetRadius;
 
-double mantleAnomaly(const SpherePlanet& planet, size_t cell) {
+double mantleAnomaly(const planet::Planet& planet, size_t cell) {
     if (planet.mantleCellSamples && !planet.mantle.temp.empty())
         return mantle::interpolateMantle((*planet.mantleCellSamples)[cell], planet.mantle.temp);
     return planet.mantleTemp.empty() ? 0.0 : planet.mantleTemp[cell];
@@ -57,7 +58,7 @@ double condensationDrive(double t0, double t1, double p0, double p1) {
     return fraction * meanPositive(atCold, atCritical);
 }
 
-void condense(SpherePlanet& planet, std::span<double> weights, double amount,
+void condense(planet::Planet& planet, std::span<double> weights, double amount,
               double poleEquatorSpanK, double meanRawOffset, double refElev, bool hasElev) {
     double weight = std::accumulate(weights.begin(), weights.end(), 0.0);
     auto anchor = std::max_element(weights.begin(), weights.end());
@@ -73,10 +74,10 @@ void condense(SpherePlanet& planet, std::span<double> weights, double amount,
             if (poleEquatorSpanK > 0.0) {
                 const double z = std::clamp(std::abs(grid.centre[i].z), 0.0, 1.0);
                 const double cosLat = std::sqrt(std::max(0.0, 1.0 - z * z));
-                const double elevAboveSea = hasElev ? std::max(0.0, double(planet.elevation[i]) - refElev) : 0.0;
+                const double elevAboveSea = hasElev ? std::max(0.0, double(planet.topography.elevation[i]) - refElev) : 0.0;
                 climateOffset = (poleEquatorSpanK * cosLat - ClimateLapseKPerM * elevAboveSea) - meanRawOffset;
             }
-            return planet.surfaceKelvin + climateOffset + planet.state.surfaceThermalResponse * mantleAnomaly(planet, i);
+            return planet.climate.surfaceKelvin + climateOffset + planet.state.surfaceThermalResponse * mantleAnomaly(planet, i);
         };
         double coldest = std::numeric_limits<double>::infinity();
         for (size_t i = 0; i < weights.size(); ++i) coldest = std::min(coldest, temperatureAt(i));
@@ -86,9 +87,9 @@ void condense(SpherePlanet& planet, std::span<double> weights, double amount,
         anchor = std::max_element(weights.begin(), weights.end());
     }
     const auto deposit = [&](size_t cell, double volume) {
-        double& marine = planet.marineCellM3[cell];
+        double& marine = planet.ocean.marineCellM3[cell];
         if (marine > 0.0) marine += volume;
-        else planet.freshwaterCellM3[cell] += volume;
+        else planet.hydrology.freshwaterCellM3[cell] += volume;
     };
     const size_t remainderCell = size_t(anchor - weights.begin());
     double placed = 0.0;
@@ -101,7 +102,7 @@ void condense(SpherePlanet& planet, std::span<double> weights, double amount,
     deposit(remainderCell, amount - placed);
 }
 
-void evaporate(SpherePlanet& planet, std::span<double> remaining, std::span<double> weights,
+void evaporate(planet::Planet& planet, std::span<double> remaining, std::span<double> weights,
                double amount, double roundoff) {
     const double taken = withdrawSphereLiquid(remaining, weights, amount);
     if (amount - taken > roundoff) {
@@ -111,8 +112,8 @@ void evaporate(SpherePlanet& planet, std::span<double> remaining, std::span<doub
         withdrawSphereLiquid(remaining, weights, amount - taken);
     }
     for (size_t i = 0; i < remaining.size(); ++i) {
-        double& marine = planet.marineCellM3[i];
-        double& fresh = planet.freshwaterCellM3[i];
+        double& marine = planet.ocean.marineCellM3[i];
+        double& fresh = planet.hydrology.freshwaterCellM3[i];
         const double total = marine + fresh;
         if (remaining[i] == total) continue;
         // Buoyant freshwater (1000 kg/m³) floats atop denser saline marine water (1025 kg/m³),
@@ -185,20 +186,20 @@ double withdrawSphereLiquid(std::span<double> stock, std::span<const double> wei
     return removed;
 }
 
-SurfacePhaseBoundary sphereSurfacePhaseBoundary(const SpherePlanet& planet) {
+SurfacePhaseBoundary sphereSurfacePhaseBoundary(const planet::Planet& planet) {
     constexpr double PaPerBar = 100'000.0;
     const auto dry = radiation::DryGasColumn{planet.state.co2Bar * PaPerBar, planet.state.oxygenBar * PaPerBar};
     const double vaporPa = radiation::gasPressures(dry, vaporWaterVolume(planet) * (physics::LiquidEquivalentDensity / PlanetArea)).vaporPa;
-    return {planet.surfaceWater, vaporPa, planet.surfaceKelvin, planet.state.surfaceThermalResponse};
+    return {planet.ocean.surfaceWater, vaporPa, planet.climate.surfaceKelvin, planet.state.surfaceThermalResponse};
 }
 
-void exchangeSphereSurfacePhase(SpherePlanet& planet, SurfacePhaseBoundary before, core::Workers* workers) {
+void exchangeSphereSurfacePhase(planet::Planet& planet, SurfacePhaseBoundary before, core::Workers* workers) {
     const auto after = sphereSurfacePhaseBoundary(planet);
     const double liquidAfter = after.liquidM3;
     if (liquidAfter <= 0.0) {
-        std::fill(planet.marineCellM3.begin(), planet.marineCellM3.end(), 0.0);
-        std::fill(planet.freshwaterCellM3.begin(), planet.freshwaterCellM3.end(), 0.0);
-        planet.freshwaterVolume = 0.0;
+        std::fill(planet.ocean.marineCellM3.begin(), planet.ocean.marineCellM3.end(), 0.0);
+        std::fill(planet.hydrology.freshwaterCellM3.begin(), planet.hydrology.freshwaterCellM3.end(), 0.0);
+        planet.hydrology.freshwaterVolume = 0.0;
         return;
     }
     const double change = liquidAfter - before.liquidM3;
@@ -210,30 +211,30 @@ void exchangeSphereSurfacePhase(SpherePlanet& planet, SurfacePhaseBoundary befor
     const auto n = size_t(grid.cells);
     if (n == 0) return;
     const bool condensing = change > 0.0;
-    const bool hasElev = planet.elevation.size() == n;
+    const bool hasElev = planet.topography.elevation.size() == n;
     // Derive the local latitudinal + elevation climate temperature offset strictly from
     // committed fields (cos(lat), elevation, surface pressure) so condensation preferentially
     // seeds cool polar/high-latitude basins and evaporation preferentially draws from warm
     // tropical seas without depending on publishSurface-only climate caches (seek-deterministic).
     const double pBar = std::max(0.05, planet.state.surfacePressurePa * 1.0e-5);
-    const double poleEquatorSpanK = planet.surfaceKelvin < radiation::WaterCriticalKelvin
+    const double poleEquatorSpanK = planet.climate.surfaceKelvin < radiation::WaterCriticalKelvin
         ? 45.0 / (1.0 + 0.35 * std::sqrt(pBar))
         : 0.0;
     constexpr double ClimateLapseKPerM = 0.0065;
-    const double refElev = (planet.seaLevel != DryWaterLevel && std::isfinite(planet.seaLevel)) ? planet.seaLevel : 0.0;
+    const double refElev = (planet.ocean.seaLevel != ocean::DryWaterLevel && std::isfinite(planet.ocean.seaLevel)) ? planet.ocean.seaLevel : 0.0;
     double meanRawOffset = 0.0, areaSum = 0.0;
     if (poleEquatorSpanK > 0.0) {
         for (size_t i = 0; i < n; ++i) {
             const double z = std::clamp(std::abs(grid.centre[i].z), 0.0, 1.0);
             const double cosLat = std::sqrt(std::max(0.0, 1.0 - z * z));
-            const double elevAboveSea = hasElev ? std::max(0.0, double(planet.elevation[i]) - refElev) : 0.0;
+            const double elevAboveSea = hasElev ? std::max(0.0, double(planet.topography.elevation[i]) - refElev) : 0.0;
             const double raw = poleEquatorSpanK * cosLat - ClimateLapseKPerM * elevAboveSea;
             meanRawOffset += raw * grid.area[i];
             areaSum += grid.area[i];
         }
         if (areaSum > 0.0) meanRawOffset /= areaSum;
     }
-    const bool hasMagma = planet.magmaticCrust.size() == n;
+    const bool hasMagma = planet.crust.magmaticCrust.size() == n;
     const double boilK = std::max(273.16, planet.state.boilingKelvin);
     struct SurfacePhaseScratch {
         std::vector<double> weights, exposed;
@@ -247,7 +248,7 @@ void exchangeSphereSurfacePhase(SpherePlanet& planet, SurfacePhaseBoundary befor
         for (int i = begin; i < end; ++i) {
             const size_t idx = size_t(i);
             if (!condensing) {
-                exposed[idx] = planet.marineCellM3[idx] + planet.freshwaterCellM3[idx];
+                exposed[idx] = planet.ocean.marineCellM3[idx] + planet.hydrology.freshwaterCellM3[idx];
                 if (exposed[idx] <= 0.0) continue;
             }
             const double anomaly = mantleAnomaly(planet, idx);
@@ -255,7 +256,7 @@ void exchangeSphereSurfacePhase(SpherePlanet& planet, SurfacePhaseBoundary befor
             if (poleEquatorSpanK > 0.0) {
                 const double z = std::clamp(std::abs(grid.centre[idx].z), 0.0, 1.0);
                 const double cosLat = std::sqrt(std::max(0.0, 1.0 - z * z));
-                const double elevAboveSea = hasElev ? std::max(0.0, double(planet.elevation[idx]) - refElev) : 0.0;
+                const double elevAboveSea = hasElev ? std::max(0.0, double(planet.topography.elevation[idx]) - refElev) : 0.0;
                 climateOffset = (poleEquatorSpanK * cosLat - ClimateLapseKPerM * elevAboveSea) - meanRawOffset;
             }
             double t0 = before.kelvin + climateOffset + before.thermalResponse * anomaly;
@@ -265,14 +266,14 @@ void exchangeSphereSurfacePhase(SpherePlanet& planet, SurfacePhaseBoundary befor
             // hydrothermal boiling heat into adjacent ocean water (Lister 1974; Hardee 1980),
             // elevating local evaporation drive right at the lava-ocean contact edge.
             if (!condensing && hasMagma) {
-                const double localLavaM = planet.magmaticCrust[idx].lava.volume / std::max(grid.area[idx], 1.0);
+                const double localLavaM = planet.crust.magmaticCrust[idx].lava.volume / std::max(grid.area[idx], 1.0);
                 double edgeHeat = std::clamp(localLavaM / 10.0, 0.0, 1.0);
                 if (edgeHeat < 1.0) {
                     const uint8_t deg = grid.degree[idx];
                     double nbrLava = 0.0;
                     for (uint8_t k = 0; k < deg; ++k) {
                         const size_t nb = size_t(grid.neighbors[idx][k]);
-                        const double nbLavaM = planet.magmaticCrust[nb].lava.volume / std::max(grid.area[nb], 1.0);
+                        const double nbLavaM = planet.crust.magmaticCrust[nb].lava.volume / std::max(grid.area[nb], 1.0);
                         if (nbLavaM > 0.0) nbrLava += std::clamp(nbLavaM / 15.0, 0.0, 1.0);
                     }
                     if (deg > 0) edgeHeat = std::max(edgeHeat, 0.65 * (nbrLava / double(deg)));
@@ -296,7 +297,7 @@ void exchangeSphereSurfacePhase(SpherePlanet& planet, SurfacePhaseBoundary befor
     else assignWeights(0, grid.cells);
     if (condensing) condense(planet, weights, change, poleEquatorSpanK, meanRawOffset, refElev, hasElev);
     else evaporate(planet, exposed, weights, -change, roundoff);
-    planet.freshwaterVolume = std::accumulate(planet.freshwaterCellM3.begin(), planet.freshwaterCellM3.end(), 0.0);
+    planet.hydrology.freshwaterVolume = std::accumulate(planet.hydrology.freshwaterCellM3.begin(), planet.hydrology.freshwaterCellM3.end(), 0.0);
 }
 
 } // namespace derivean::sim

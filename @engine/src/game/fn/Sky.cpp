@@ -309,7 +309,7 @@ void projectSky(Game& game, Frame& frame, std::optional<double> standing, bool r
         ns.aurora.localIntensity,
     };
 
-    const bool hasOcean = sw.planet.surfaceWater > 0.0 && sample.seaLevel > -50000.0;
+    const bool hasOcean = sw.planet.ocean.surfaceWater > 0.0 && sample.seaLevel > -50000.0;
     const Material bedMat = sample.surface;
     // Continuous local acoustic geometry (cached per 1.5 m step or recenter):
     // 1. Horizontal distance & ENU direction to nearest ocean shoreline (smooth beach/cliff surf transitions).
@@ -599,7 +599,7 @@ void projectSky(Game& game, Frame& frame, std::optional<double> standing, bool r
     // Live seismic ground motion (Joyner & Boore 1981 GMPE), bolide/airburst flash & blast (Collins et al. 2005),
     // and nearest visible Plinian eruption column (Mastin 2009).
     frame.geodynamics = {};
-    const sim::SeismicShaking shake = sim::seismicShakingAt(sw.activeEvents, uEye, sw.instant.seconds);
+    const seismology::SeismicShaking shake = sim::seismicShakingAt(sw.activeEvents, uEye, sw.instant.seconds);
     frame.geodynamics.seismicPgaG = shake.pgaG;
     frame.geodynamics.shakeIntensity = shake.intensity01;
     frame.geodynamics.nearestQuakeMw = shake.nearestMw;
@@ -629,7 +629,7 @@ void projectSky(Game& game, Frame& frame, std::optional<double> standing, bool r
     if (!game.emittedImpactBooms.empty()) {
         std::erase_if(game.emittedImpactBooms, [&](uint64_t id) {
             return std::none_of(sw.activeImpacts.begin(), sw.activeImpacts.end(),
-                                [id](const sim::ImpactEvent& ev) { return ev.id == id; });
+                                [id](const impacts::ImpactEvent& ev) { return ev.id == id; });
         });
     }
     if (impFx.boomEventId != 0 && game.emittedImpactBooms.insert(impFx.boomEventId).second) {

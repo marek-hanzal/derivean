@@ -51,11 +51,11 @@ std::optional<int> findSurfaceY(const VoxelWorld& world, int cx, int seedY, int 
     return std::nullopt;
 }
 
-Material meteoriteMaterial(sim::ImpactorKind kind) {
+Material meteoriteMaterial(impacts::ImpactorKind kind) {
     switch (kind) {
-        case sim::ImpactorKind::Iron:  return Material::IronFormation;
-        case sim::ImpactorKind::Comet: return Material::Ice;
-        case sim::ImpactorKind::Stony:
+        case impacts::ImpactorKind::Iron:  return Material::IronFormation;
+        case impacts::ImpactorKind::Comet: return Material::Ice;
+        case impacts::ImpactorKind::Stony:
         default:                       return Material::Peridotite;
     }
 }
@@ -70,7 +70,7 @@ struct RimCandidate {
 
 } // namespace
 
-LocalImpactOutcome applyLocalImpactStrike(Game& game, Frame& frame, const sim::ImpactEvent& ev,
+LocalImpactOutcome applyLocalImpactStrike(Game& game, Frame& frame, const impacts::ImpactEvent& ev,
                                           std::optional<Position> overrideLocalPos) {
     LocalImpactOutcome out{};
     if (ev.airburstAltM > 0.0 || ev.craterDiameterM <= 0.0) return out;
@@ -342,11 +342,11 @@ bool applyPendingImpactStrikes(Game& game, Frame& frame) {
     if (!game.excavatedImpactStrikes.empty()) {
         std::erase_if(game.excavatedImpactStrikes, [&](uint64_t id) {
             return std::none_of(sw.activeImpacts.begin(), sw.activeImpacts.end(),
-                                [id](const sim::ImpactEvent& ev) { return ev.id == id; });
+                                [id](const impacts::ImpactEvent& ev) { return ev.id == id; });
         });
     }
     bool any = false;
-    for (const sim::ImpactEvent& ev : sw.activeImpacts) {
+    for (const impacts::ImpactEvent& ev : sw.activeImpacts) {
         if (ev.airburstAltM > 0.0 || ev.craterDiameterM <= 0.0 || ev.overOcean) continue;
         const double age = sw.instant.seconds - ev.startSeconds;
         if (age < 0.0 || age > 120.0) continue;

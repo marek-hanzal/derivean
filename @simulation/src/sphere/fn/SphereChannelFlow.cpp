@@ -9,7 +9,7 @@
 #include "sphere/fn/SphereLandform.hpp"
 #include "sphere/fn/SphereLandformFlow.hpp"
 #include "sphere/type/SphereChannels.hpp"
-#include "sphere/type/SpherePlanet.hpp"
+#include "planet/type/Planet.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -27,14 +27,14 @@ bool hasVertex(int32_t vertex, std::size_t count) {
     return vertex >= 0 && std::size_t(vertex) < count;
 }
 
-double uncutHeight(const SpherePlanet& planet, geometry::Vec3 point, int32_t coarseHint) {
+double uncutHeight(const planet::Planet& planet, geometry::Vec3 point, int32_t coarseHint) {
     int32_t coarseFace = -1;
     const auto tri = grid::locateTriangleUnit(*planet.grid, point, coarseHint, &coarseFace);
     const auto broad = sampleSphereLandformLayers(*planet.landform, tri, coarseFace);
-    return std::accumulate(broad.begin(), broad.end(), grid::sampleField(planet.elevation, tri));
+    return std::accumulate(broad.begin(), broad.end(), grid::sampleField(planet.topography.elevation, tri));
 }
 
-bool followsGrade(const SpherePlanet& planet, geometry::Vec3 from, geometry::Vec3 to, double start, double incision, int32_t hint) {
+bool followsGrade(const planet::Planet& planet, geometry::Vec3 from, geometry::Vec3 to, double start, double incision, int32_t hint) {
     // Rays across the end ramps and interior catch moved cuts that now
     // cross a sill of the broad terrain. Hydraulic slope is still a reach mean.
     constexpr int Sections = 8;
@@ -74,7 +74,7 @@ BankGeometry bankGeometry(const SphereChannel& channel, std::size_t side,
 
 } // namespace
 
-std::vector<RoutedSphereChannel> routeSphereChannelWater(const SpherePlanet& planet,
+std::vector<RoutedSphereChannel> routeSphereChannelWater(const planet::Planet& planet,
                                                         std::span<const LandformColumn> columns,
                                                         const LandformDrainage& drainage) {
     std::vector<RoutedSphereChannel> result;

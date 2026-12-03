@@ -10,6 +10,7 @@
 #include "sphere/fn/SpectralAir.hpp"
 #include "radiation/fn/WaterPhase.hpp"
 
+#include "volcanism/type/PlinianColumn.hpp"
 #include <algorithm>
 #include <cmath>
 #include <numbers>
@@ -32,8 +33,8 @@ struct ChamberCycle {
     double volume, recharge, duration, first, period;
 };
 
-std::optional<ChamberCycle> chamberCycle(const GeoSite& site) {
-    if (site.kind != GeoEventKind::Eruption || !(site.magmaSupplyM3S > 0.0) || !(site.chamberM3 > 0.0)) return {};
+std::optional<ChamberCycle> chamberCycle(const seismology::GeoSite& site) {
+    if (site.kind != seismology::GeoEventKind::Eruption || !(site.magmaSupplyM3S > 0.0) || !(site.chamberM3 > 0.0)) return {};
     const double volume = site.chamberM3 * Overpressure * (site.silicic ? CompressibilityAndesite : CompressibilityBasalt);
     const double recharge = volume / site.magmaSupplyM3S;
     const double duration = std::clamp(3600.0 * core::exact::pow(volume / 1e6, 0.32), 1200.0, 36.0 * 3600.0);
@@ -42,13 +43,13 @@ std::optional<ChamberCycle> chamberCycle(const GeoSite& site) {
     return ChamberCycle{volume, recharge, duration, first, recharge + duration};
 }
 
-GeoEvent release(const GeoSite& site, double volume, double duration, double start, int64_t sequence) {
+seismology::GeoEvent release(const seismology::GeoSite& site, double volume, double duration, double start, int64_t sequence) {
     const petrology::Style& style = site.silicic ? petrology::AndesiteStyle : petrology::BasaltStyle;
     const double tephra = (double(style.cone) + style.flows + style.ash) * volume / 0.4;
     const double denseRate = volume / duration * DenseRockKgM3;
-    GeoEvent event;
+    seismology::GeoEvent event;
     event.id = core::hash(0x4552555054494f4eULL, site.cell, sequence);
-    event.kind = GeoEventKind::Eruption;
+    event.kind = seismology::GeoEventKind::Eruption;
     event.unitDir = site.unitDir;
     event.startSeconds = start;
     event.durationSec = duration;
@@ -80,7 +81,7 @@ GeoEvent release(const GeoSite& site, double volume, double duration, double sta
 
 } // namespace
 
-std::optional<VolcanicForecast> volcanicForecast(const GeoSite& site, double now) {
+std::optional<VolcanicForecast> volcanicForecast(const seismology::GeoSite& site, double now) {
     const auto cycle = chamberCycle(site);
     if (!cycle || !(std::abs(now) <= CalendarLimitSeconds) || cycle->first > CalendarLimitSeconds) return {};
     int64_t sequence = int64_t(std::max(0.0, std::floor((now - cycle->first) / cycle->period)));
@@ -96,15 +97,15 @@ std::optional<VolcanicForecast> volcanicForecast(const GeoSite& site, double now
     if (!(std::abs(start) <= CalendarLimitSeconds)) return {};
     const double progress = ongoing ? 1.0 - (now - start) / cycle->duration
                                     : 1.0 - (start - now) / cycle->recharge;
-    std::optional<GeoEvent> previous;
+    std::optional<seismology::GeoEvent> previous;
     if (sequence > 0) previous = release(site, cycle->volume, cycle->duration,
                                         cycle->first + double(sequence - 1) * cycle->period, sequence - 1);
     return VolcanicForecast{release(site, cycle->volume, cycle->duration, start, sequence), std::move(previous), ongoing,
                             Overpressure * std::clamp(progress, 0.0, 1.0), Overpressure, site.magmaSupplyM3S};
 }
 
-VolcanicFlowStages volcanicFlowStages(const GeoEvent& event) {
-    if (event.kind != GeoEventKind::Eruption || event.durationSec <= 0.0) return {};
+VolcanicFlowStages volcanicFlowStages(const seismology::GeoEvent& event) {
+    if (event.kind != seismology::GeoEventKind::Eruption || event.durationSec <= 0.0) return {};
     const petrology::Style& style = event.silicic ? petrology::AndesiteStyle : petrology::BasaltStyle;
     const double lavaM3 = style.lava * event.releasedVolumeM3;
     // Same effusion-rate closure as volcanic/fn/Outbreak.cpp. The explosive column
@@ -116,10 +117,10 @@ VolcanicFlowStages volcanicFlowStages(const GeoEvent& event) {
             style.cone * event.releasedVolumeM3 / event.durationSec};
 }
 
-void appendEruptions(std::span<const GeoSite> sites, double from, double to, std::vector<GeoEvent>& events) {
+void appendEruptions(std::span<const seismology::GeoSite> sites, double from, double to, std::vector<seismology::GeoEvent>& events) {
     if (!std::isfinite(from) || !std::isfinite(to) || !(from < to)
         || std::max(std::abs(from), std::abs(to)) > CalendarLimitSeconds) return;
-    for (const GeoSite& site : sites) {
+    for (const seismology::GeoSite& site : sites) {
         const auto cycle = chamberCycle(site);
         if (!cycle) continue;
         // Chamber walls deform during drainage; loading starts again once pressure has relaxed.
@@ -133,8 +134,8 @@ void appendEruptions(std::span<const GeoSite> sites, double from, double to, std
     }
 }
 
-PlinianColumn plinianColumnOf(const GeoEvent& eruption) {
-    if (eruption.kind != GeoEventKind::Eruption || eruption.submarine || !(eruption.eruptionRateKgS > 0.0)) return {};
+volcanism::PlinianColumn plinianColumnOf(const seismology::GeoEvent& eruption) {
+    if (eruption.kind != seismology::GeoEventKind::Eruption || eruption.submarine || !(eruption.eruptionRateKgS > 0.0)) return {};
     // Mastin et al. (2009): height from dense-rock flux of the explosive phase.
     const double height = std::clamp(2000.0 * core::exact::pow(eruption.eruptionRateKgS / DenseRockKgM3, 0.241), 100.0, 45'000.0);
     const double radius = std::sqrt(eruption.eruptionRateKgS / (std::numbers::pi * SourceVelocity * MixtureDensity));
@@ -144,8 +145,8 @@ PlinianColumn plinianColumnOf(const GeoEvent& eruption) {
             .umbrellaCentre = eruption.unitDir, .feedFraction = 1.0};
 }
 
-PlinianColumn volcanicPlumeAt(const SpectralAir& air, const GeoEvent& eruption, double calendarSeconds) {
-    PlinianColumn column = plinianColumnOf(eruption);
+volcanism::PlinianColumn volcanicPlumeAt(const SpectralAir& air, const seismology::GeoEvent& eruption, double calendarSeconds) {
+    volcanism::PlinianColumn column = plinianColumnOf(eruption);
     const double age = calendarSeconds - eruption.startSeconds;
     if (column.heightM <= 0.0 || age < 0.0 || age >= eruption.durationSec + VolcanicColumnTailSeconds) return {};
     const double feedAge = std::min(age, eruption.durationSec);
@@ -203,14 +204,14 @@ PlinianColumn volcanicPlumeAt(const SpectralAir& air, const GeoEvent& eruption, 
     return column;
 }
 
-VolcanicEffects volcanicEffectsAt(const SpectralAir& air, const GeoEvent& eruption, geometry::Vec3 dir,
+VolcanicEffects volcanicEffectsAt(const SpectralAir& air, const seismology::GeoEvent& eruption, geometry::Vec3 dir,
                                  double altitude, double calendarSeconds) {
-    if (eruption.kind != GeoEventKind::Eruption || eruption.submarine || calendarSeconds < eruption.startSeconds
+    if (eruption.kind != seismology::GeoEventKind::Eruption || eruption.submarine || calendarSeconds < eruption.startSeconds
         || calendarSeconds >= eruption.startSeconds + eruption.durationSec) return {};
     const geometry::Vec3 chord = (dir - eruption.unitDir) * geometry::PlanetRadius;
     const double distance = dot(chord, chord);
     if (distance > 80'000.0 * 80'000.0) return {};
-    const PlinianColumn base = plinianColumnOf(eruption);
+    const volcanism::PlinianColumn base = plinianColumnOf(eruption);
     if (base.heightM <= 0.0) return {};
     const double height = std::max(0.0, altitude - eruption.ventElevationM);
     const double sigma = std::max(30.0, base.ventRadiusM * 3.0) + height * 0.18;

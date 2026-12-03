@@ -2,7 +2,7 @@
 
 #include "core/fn/Exact.hpp"
 #include "radiation/fn/WaterPhase.hpp"
-#include "sphere/type/SpherePlanet.hpp"
+#include "planet/type/Planet.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -13,7 +13,7 @@ inline constexpr double StandardPressurePa = 101325.0;
 inline constexpr double WeatherScaleHeight = 8400.0; // m, reference Earth scale height (U.S. Standard Atmosphere 1976)
 inline constexpr double WeatherLapseRate = 0.0065;   // K/m, reference tropospheric lapse rate
 
-inline double weatherDatum(const SpherePlanet& planet) { return planet.weatherDatumM; }
+inline double weatherDatum(const planet::Planet& planet) { return planet.climate.weatherDatumM; }
 
 // Hydrostatic scale height H = R T / (M g) (m) for arbitrary planetary temperature & mean molar mass.
 inline double atmosphericScaleHeightM(double kelvin, double molarMassKg = 0.028964) {

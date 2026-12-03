@@ -128,11 +128,11 @@ struct SurfacePartition {
     double mantleCarbonKgM2{};
 };
 
-radiation::DryGasColumn dryGases(const SpherePlanet& planet) {
+radiation::DryGasColumn dryGases(const planet::Planet& planet) {
     return {planet.state.co2Bar * Bar, planet.state.oxygenBar * Bar};
 }
 
-SurfaceColumn surfaceColumn(const SpherePlanet& planet) {
+SurfaceColumn surfaceColumn(const planet::Planet& planet) {
     const radiation::DryGasColumn dry = dryGases(planet);
     const double dissolvedCarbonMass = planet.carbon.dissolvedMol * CarbonDioxideMolarKg / Area;
     const double bound = planet.ledger.boundWater * WaterToColumnMass;
@@ -184,27 +184,27 @@ double absorbedShortwave(double age, double albedo) {
 
 // Precompute latitude-binned ocean/basalt/felsic/magma surface fractions and spatial thermal context
 // from committed geometry (strictly seek-deterministic: never reads derived climate fields).
-radiation::HeatContext buildHeatContext(const SpherePlanet& planet) {
+radiation::HeatContext buildHeatContext(const planet::Planet& planet) {
     radiation::HeatContext prof;
-    prof.freezeK = std::clamp(273.15 - 0.054 * std::max(0.0, planet.salinity), 252.0, 273.15);
+    prof.freezeK = std::clamp(273.15 - 0.054 * std::max(0.0, planet.ocean.salinity), 252.0, 273.15);
     prof.mobileLidShare = mobileLidShareFor(planet);
     prof.peakMantleAnomaly = planet.mantle.temp.empty()
         ? 0.0
         : double(*std::max_element(planet.mantle.temp.begin(), planet.mantle.temp.end()));
-    if (!planet.felsic.empty()) {
+    if (!planet.crust.felsic.empty()) {
         double felsicM3 = 0.0;
-        for (double v : planet.felsic) felsicM3 += v;
-        if (planet.sediment.size() == planet.felsic.size()) {
-            for (double v : planet.sediment) felsicM3 += v;
+        for (double v : planet.crust.felsic) felsicM3 += v;
+        if (planet.crust.sediment.size() == planet.crust.felsic.size()) {
+            for (double v : planet.crust.sediment) felsicM3 += v;
         }
         constexpr double ReferenceContinentalFelsicM3 = 7.0e18; // ~35 km x 40% Earth surface
         prof.crustalRadShare = 0.38 * std::clamp(felsicM3 / ReferenceContinentalFelsicM3, 0.0, 1.0);
     } else {
         prof.crustalRadShare = 0.38 * std::clamp(planet.state.felsicMaturity, 0.0, 1.0);
     }
-    const bool hasGrid = planet.grid && !planet.elevation.empty() && planet.elevation.size() == size_t(planet.grid->cells);
+    const bool hasGrid = planet.grid && !planet.topography.elevation.empty() && planet.topography.elevation.size() == size_t(planet.grid->cells);
     if (!hasGrid) {
-        const bool wet = planet.surfaceWater > 0.0 || planet.ledger.iceSheetWater > 0.0;
+        const bool wet = planet.ocean.surfaceWater > 0.0 || planet.ledger.iceSheetWater > 0.0;
         const double m = planet.state.magmaOceanClosed ? 0.0 : 1.0;
         const double bin = 1.0 / double(radiation::HeatContext::AlbedoBins);
         const double solidBin = (1.0 - m) * bin;
@@ -218,26 +218,26 @@ radiation::HeatContext buildHeatContext(const SpherePlanet& planet) {
     }
     const grid::IcoGrid& grid = *planet.grid;
     const size_t n = size_t(grid.cells);
-    const bool hasWet = planet.surfaceWater > 0.0 && planet.oceanWet.size() == n;
-    const bool hasMagma = planet.magmaShare.size() == n;
-    const bool hasFelsic = planet.felsic.size() == n;
-    const bool hasSed = planet.sediment.size() == n;
+    const bool hasWet = planet.ocean.surfaceWater > 0.0 && planet.ocean.oceanWet.size() == n;
+    const bool hasMagma = planet.crust.magmaShare.size() == n;
+    const bool hasFelsic = planet.crust.felsic.size() == n;
+    const bool hasSed = planet.crust.sediment.size() == n;
     double totalArea = 0.0;
     for (size_t i = 0; i < n; ++i) {
         const double a = grid.area[i];
         totalArea += a;
-        const double m = hasMagma ? std::clamp(double(planet.magmaShare[i]), 0.0, 1.0)
+        const double m = hasMagma ? std::clamp(double(planet.crust.magmaShare[i]), 0.0, 1.0)
                                   : (planet.state.magmaOceanClosed ? 0.0 : 1.0);
         const double absZ = std::clamp(std::abs(grid.centre[i].z), 0.0, 0.999999);
         const size_t bin = std::min(radiation::HeatContext::AlbedoBins - 1,
                                     size_t(absZ * double(radiation::HeatContext::AlbedoBins)));
         prof.magmaShare[bin] += a * m;
         const double solidArea = a * (1.0 - m);
-        const bool isOcean = hasWet && planet.oceanWet[i] != 0;
+        const bool isOcean = hasWet && planet.ocean.oceanWet[i] != 0;
         if (isOcean) {
             prof.oceanShare[bin] += solidArea;
         } else {
-            const double fM = ((hasFelsic ? planet.felsic[i] : 0.0) + (hasSed ? planet.sediment[i] : 0.0)) / a;
+            const double fM = ((hasFelsic ? planet.crust.felsic[i] : 0.0) + (hasSed ? planet.crust.sediment[i] : 0.0)) / a;
             const double felsicCover = smooth01((fM - 1.0) / 10.0);
             prof.felsicShare[bin] += solidArea * felsicCover;
             prof.basaltShare[bin] += solidArea * (1.0 - felsicCover);
@@ -292,7 +292,7 @@ double solveSurfaceKelvin(double previous, double maxKelvin, Residual residual) 
     }
 }
 
-void setSurface(SpherePlanet& planet, const SurfaceColumn& column, const rheology::LidConductance& lid,
+void setSurface(planet::Planet& planet, const SurfaceColumn& column, const rheology::LidConductance& lid,
                 const radiation::HeatContext& ctx, const radiation::PlanetClouds& clouds,
                 mantle::MantleWaterPartition mantleWater, MagmaCarbonPartition carbon, double kelvin,
                 double incidentWm2, bool hasIceSheet, double mobileShare, double peakAnomaly) {
@@ -344,11 +344,11 @@ void setSurface(SpherePlanet& planet, const SurfaceColumn& column, const rheolog
     planet.state.surfaceThermalResponse = conduction > 0.0
         ? conduction / (conduction + std::max(0.0, rad) + 2.0 * atmHorizontalConductance)
         : 0.0;
-    planet.surfaceKelvin = kelvin;
+    planet.climate.surfaceKelvin = kelvin;
     planet.state.equilibratingMeltKgM2 = mantleWater.meltKgM2;
     planet.ledger.dissolvedWater = (water.dissolvedKgM2 + mantleWater.isolatedKgM2) / WaterToColumnMass;
     planet.ledger.trappedWater = mantleWater.trappedKgM2 / WaterToColumnMass;
-    planet.surfaceWater = water.liquidKgM2 / WaterToColumnMass;
+    planet.ocean.surfaceWater = water.liquidKgM2 / WaterToColumnMass;
     if (carbon.mobileKgM2 > 0.0)
         commitMagmaCarbon(planet, surface.dry.carbonWeightPa / physics::Gravity, surface.mantleCarbonKgM2);
 
@@ -368,40 +368,40 @@ void setSurface(SpherePlanet& planet, const SurfaceColumn& column, const rheolog
 
 } // namespace
 
-double surfaceEnthalpyJm2(const SpherePlanet& planet) {
+double surfaceEnthalpyJm2(const planet::Planet& planet) {
     const auto column = surfaceColumn(planet);
     const double dissolvedAndTrapped = (planet.ledger.dissolvedWater + planet.ledger.trappedWater) * WaterToColumnMass;
     return atmosphereEnthalpy(column, column.dry, vaporWaterVolume(planet) * WaterToColumnMass,
-                              planet.surfaceWater * WaterToColumnMass, dissolvedAndTrapped,
-                              planet.surfaceKelvin);
+                              planet.ocean.surfaceWater * WaterToColumnMass, dissolvedAndTrapped,
+                              planet.climate.surfaceKelvin);
 }
 
-double planetTropopauseKelvin(const SpherePlanet& planet) {
+double planetTropopauseKelvin(const planet::Planet& planet) {
     return radiation::radiativeSkinKelvin(absorbedShortwave(planet.time, planet.state.bondAlbedo));
 }
 
-void updateSurfaceBoilingPoint(SpherePlanet& planet) {
+void updateSurfaceBoilingPoint(planet::Planet& planet) {
     planet.state.surfacePressurePa = radiation::gasPressures(dryGases(planet), vaporWaterVolume(planet) * WaterToColumnMass).totalPa;
     planet.state.boilingKelvin = radiation::boilingPointK(planet.state.surfacePressurePa);
 }
 
-double mobileLidShareFor(const SpherePlanet& planet) {
+double mobileLidShareFor(const planet::Planet& planet) {
     if (!planet.state.magmaOceanClosed || !planet.grid || !planet.tectonics.nucleated) return 1.0;
     // Area-weighted RMS lid speed governs the global mobile-to-stagnant lid transition
     // (rather than a single outlier cell peak velocity).
-    const double speed = planet.rmsLidSpeedMPerYear > 0.0
-        ? planet.rmsLidSpeedMPerYear
-        : planet.peakLidSpeedMPerYear;
+    const double speed = planet.lid.rmsLidSpeedMPerYear > 0.0
+        ? planet.lid.rmsLidSpeedMPerYear
+        : planet.lid.peakLidSpeedMPerYear;
     return smooth01((speed - 0.001) / 0.009);
 }
 
-radiation::HeatContext planetHeatContext(const SpherePlanet& planet) {
+radiation::HeatContext planetHeatContext(const planet::Planet& planet) {
     return buildHeatContext(planet);
 }
 
-void initializePlanetHeat(SpherePlanet& planet) {
+void initializePlanetHeat(planet::Planet& planet) {
     const SurfaceColumn column = surfaceColumn(planet);
-    const rheology::LidConductance lid = rheology::lidConductance(planet.grid.get(), planet.solidLid, planet.state.lithosphereM);
+    const rheology::LidConductance lid = rheology::lidConductance(planet.grid.get(), planet.lid.solidLid, planet.state.lithosphereM);
     const radiation::HeatContext ctx = buildHeatContext(planet);
     // Gate surface snow, sea-ice, and cloud albedo strictly on actual surface + atmospheric
     // water (vapor + liquid + continental ice sheets), never mantle or crustal bound water.
@@ -451,7 +451,7 @@ void initializePlanetHeat(SpherePlanet& planet) {
     updateSurfaceBoilingPoint(planet);
 }
 
-PlanetHeatFlux stepPlanetHeat(SpherePlanet& planet, double midAge, double seconds,
+PlanetHeatFlux stepPlanetHeat(planet::Planet& planet, double midAge, double seconds,
                               const rheology::LidConductance& lid, const radiation::HeatContext* context,
                               const radiation::PlanetClouds* initialClouds,
                               radiation::PlanetClouds* initialCloudsOut) {
@@ -480,7 +480,7 @@ PlanetHeatFlux stepPlanetHeat(SpherePlanet& planet, double midAge, double second
     };
     radiation::PlanetClouds clouds = initialClouds
         ? *initialClouds
-        : cloudsAt(planet.surfaceKelvin, oldPotential, planet.state.mantleHeatFlux);
+        : cloudsAt(planet.climate.surfaceKelvin, oldPotential, planet.state.mantleHeatFlux);
     if (initialCloudsOut && !initialClouds) *initialCloudsOut = clouds;
 
     // Separate crustal U/Th/K radiogenics (~7-8 TW on mature Earth) from depleted mantle
@@ -495,14 +495,14 @@ PlanetHeatFlux stepPlanetHeat(SpherePlanet& planet, double midAge, double second
         const double cmbFlux0 = mantle::cmbHeatFluxSurfaceWm2(oldCoreK, oldPotential);
         const auto mW = mantle::mantleWaterAt(planetMantleWaterInput(planet), oldPotential);
         const auto mC = magmaCarbonAt(planet, mW.meltKgM2);
-        const auto sP = surfacePartitionAt(column, mW, mC, planet.surfaceKelvin);
+        const auto sP = surfacePartitionAt(column, mW, mC, planet.climate.surfaceKelvin);
         const auto rad = radiation::evaluatePlanetRadiation(localCtx, clouds, sP.dry, sP.water.vaporKgM2,
-                                                            sP.water.liquidKgM2, planet.surfaceKelvin, incidentWm2,
+                                                            sP.water.liquidKgM2, planet.climate.surfaceKelvin, incidentWm2,
                                                             hasSurfaceWater(sP.water));
-        const double qInt = interiorFlux(oldPotential, planet.surfaceKelvin, lid, mobileShare);
+        const double qInt = interiorFlux(oldPotential, planet.climate.surfaceKelvin, lid, mobileShare);
         const double cond = qInt > 0.0 ? std::max(0.0, qInt - 0.5 * crustalRad) : qInt;
         return {rad.absorbedWm2, rad.outgoingWm2, cond + crustalRad + planet.state.heatPipeFlux,
-                bseRad + cmbFlux0, cond, mantle::mantleBoundaryDepth(oldPotential, planet.surfaceKelvin, mobileShare)};
+                bseRad + cmbFlux0, cond, mantle::mantleBoundaryDepth(oldPotential, planet.climate.surfaceKelvin, mobileShare)};
     }
 
     // Advance finite core thermal reservoir via simultaneous implicit core-mantle exchange.
@@ -584,13 +584,13 @@ PlanetHeatFlux stepPlanetHeat(SpherePlanet& planet, double midAge, double second
     };
 
     const double maxSkinK = radiation::radiativeSkinKelvin(absorbedShortwave(midAge, 0.04));
-    const double maxBracketK = std::max({planet.surfaceKelvin, oldPotential, maxSkinK * 2.0}) + 600.0;
+    const double maxBracketK = std::max({planet.climate.surfaceKelvin, oldPotential, maxSkinK * 2.0}) + 600.0;
     constexpr double MinKelvin = 100.0;
 
     // Bracket the root using temperature-consistent clouds at each stepping node
     // (preventing stale clouds from overshooting across climate bifurcations), then
     // converge inside the narrow bracket with smoothly blended endpoint cloud decks.
-    double near = std::clamp(planet.surfaceKelvin, MinKelvin, maxBracketK);
+    double near = std::clamp(planet.climate.surfaceKelvin, MinKelvin, maxBracketK);
     radiation::PlanetClouds cloudsNear = clouds;
     auto exNear = stateWithBlend(near, cloudsNear, cloudsNear, 0.0);
     double kelvin = near;

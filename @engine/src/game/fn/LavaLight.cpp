@@ -9,7 +9,7 @@ namespace derivean {
 
 void projectPrimordialLight(Game& game, Frame& frame) {
     const auto& planet = game.nature.sphere.planet;
-    if (planet.tectonics.nucleated || planet.surfaceKelvin <= 1250.0) return;
+    if (planet.tectonics.nucleated || planet.climate.surfaceKelvin <= 1250.0) return;
     auto& light = game.primordialLight;
     constexpr double Step = 8.0;
     const double x0 = (std::floor(frame.eye[0] / Step) + 0.5) * Step;
@@ -20,7 +20,7 @@ void projectPrimordialLight(Game& game, Frame& frame) {
         light.x = x0;
         light.z = z0;
         light.count = 0;
-        light.localKelvin = float(planet.surfaceKelvin);
+        light.localKelvin = float(planet.climate.surfaceKelvin);
         int32_t hint = -1;
         const auto& anchor = game.anchor;
         const auto sample = [&](double x, double z, float radius) {

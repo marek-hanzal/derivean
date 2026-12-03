@@ -24,13 +24,13 @@ double unitHash(uint64_t h) {
 
 namespace {
 
-std::vector<GeoEvent> geoEvents(const SpherePlanet& planet, const std::vector<GeoSite>& sites,
+std::vector<seismology::GeoEvent> geoEvents(const planet::Planet& planet, const std::vector<seismology::GeoSite>& sites,
                                 double calendarSeconds, double tsunamiHistory) {
-    std::vector<GeoEvent> events;
+    std::vector<seismology::GeoEvent> events;
     if (sites.empty() || !std::isfinite(calendarSeconds) || std::abs(calendarSeconds) > 1.0e15) return events;
 
-    for (const GeoSite& site : sites) {
-        if (site.kind != GeoEventKind::Earthquake) continue;
+    for (const seismology::GeoSite& site : sites) {
+        if (site.kind != seismology::GeoEventKind::Earthquake) continue;
         if (tsunamiHistory > 0.0 && !(site.submarine && site.thrust)) continue;
         constexpr double windowSec = QuakeWindowSec;
         const int64_t baseWin = int64_t(std::floor(calendarSeconds / windowSec));
@@ -50,7 +50,7 @@ std::vector<GeoEvent> geoEvents(const SpherePlanet& planet, const std::vector<Ge
             const double startSec = double(w) * windowSec + offsetSec;
             const double uMag = unitHash(key ^ 0x33ULL);
 
-            GeoEvent ev{};
+            seismology::GeoEvent ev{};
             ev.id = core::scramble(key);
             ev.kind = site.kind;
             ev.unitDir = site.unitDir;
@@ -78,7 +78,7 @@ std::vector<GeoEvent> geoEvents(const SpherePlanet& planet, const std::vector<Ge
 
 } // namespace
 
-std::vector<GeoEvent> activeGeoEvents(const SpherePlanet& planet, const std::vector<GeoSite>& sites,
+std::vector<seismology::GeoEvent> activeGeoEvents(const planet::Planet& planet, const std::vector<seismology::GeoSite>& sites,
                                       double calendarSeconds) {
     auto events = geoEvents(planet, sites, calendarSeconds, 0.0);
     const double after = std::nextafter(calendarSeconds, std::numeric_limits<double>::infinity());
@@ -86,17 +86,17 @@ std::vector<GeoEvent> activeGeoEvents(const SpherePlanet& planet, const std::vec
     return events;
 }
 
-std::vector<GeoEvent> recentTsunamiSources(const SpherePlanet& planet, const std::vector<GeoSite>& sites,
+std::vector<seismology::GeoEvent> recentTsunamiSources(const planet::Planet& planet, const std::vector<seismology::GeoSite>& sites,
                                            double calendarSeconds, double historySeconds) {
     return geoEvents(planet, sites, calendarSeconds, historySeconds);
 }
 
-GeoEventSummary summarizeGeoEvents(const std::vector<GeoEvent>& events, geometry::Vec3 unitDir) {
-    GeoEventSummary sum{};
+seismology::GeoEventSummary summarizeGeoEvents(const std::vector<seismology::GeoEvent>& events, geometry::Vec3 unitDir) {
+    seismology::GeoEventSummary sum{};
     const geometry::Vec3 u = normalized(unitDir);
-    for (const GeoEvent& ev : events) {
+    for (const seismology::GeoEvent& ev : events) {
         const double distKm = core::exact::acos(std::clamp(dot(u, ev.unitDir), -1.0, 1.0)) * geometry::PlanetRadius * 0.001;
-        if (ev.kind == GeoEventKind::Earthquake) {
+        if (ev.kind == seismology::GeoEventKind::Earthquake) {
             ++sum.activeQuakes;
             if (distKm < sum.nearestQuakeKm) {
                 sum.nearestQuakeKm = distKm;
@@ -113,16 +113,16 @@ GeoEventSummary summarizeGeoEvents(const std::vector<GeoEvent>& events, geometry
     return sum;
 }
 
-SeismicShaking seismicShakingAt(const std::vector<GeoEvent>& events, geometry::Vec3 unitDir, double calendarSeconds) {
-    SeismicShaking out{};
+seismology::SeismicShaking seismicShakingAt(const std::vector<seismology::GeoEvent>& events, geometry::Vec3 unitDir, double calendarSeconds) {
+    seismology::SeismicShaking out{};
     if (events.empty() || !std::isfinite(calendarSeconds)) return out;
     const geometry::Vec3 u = normalized(unitDir);
     constexpr double ShearWaveKmS = 3.5;     // crustal S-wave arrival speed (km/s)
     constexpr double FocalDepthKm = 7.3;     // Joyner & Boore (1981) effective shallow fault depth h = 7.3 km
     constexpr double MaxFeltDistKm = 650.0;
 
-    for (const GeoEvent& ev : events) {
-        if (ev.kind != GeoEventKind::Earthquake) continue;
+    for (const seismology::GeoEvent& ev : events) {
+        if (ev.kind != seismology::GeoEventKind::Earthquake) continue;
         const double distKm = core::exact::acos(std::clamp(dot(u, ev.unitDir), -1.0, 1.0)) * geometry::PlanetRadius * 0.001;
         if (distKm > MaxFeltDistKm) continue;
         const double tau = calendarSeconds - (ev.startSeconds + distKm / ShearWaveKmS);
@@ -154,7 +154,7 @@ SeismicShaking seismicShakingAt(const std::vector<GeoEvent>& events, geometry::V
     if (out.pgaG >= 0.004) {
         out.intensity01 = std::clamp(std::sqrt(out.pgaG / 0.45), 0.0, 1.0);
     } else {
-        out = SeismicShaking{};
+        out = seismology::SeismicShaking{};
     }
     return out;
 }

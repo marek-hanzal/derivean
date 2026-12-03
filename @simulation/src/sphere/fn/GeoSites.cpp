@@ -25,11 +25,11 @@ struct CandidateSite {
     double silica{};
 };
 
-void pickSpacedSites(const grid::IcoGrid& grid, std::vector<CandidateSite>& cands, GeoEventKind kind,
-                     size_t maxCount, std::vector<GeoSite>& out) {
+void pickSpacedSites(const grid::IcoGrid& grid, std::vector<CandidateSite>& cands, seismology::GeoEventKind kind,
+                     size_t maxCount, std::vector<seismology::GeoSite>& out) {
     if (cands.empty()) return;
     std::sort(cands.begin(), cands.end(), [&](const CandidateSite& a, const CandidateSite& b) {
-        if (kind == GeoEventKind::Eruption && a.submarine != b.submarine) return !a.submarine;
+        if (kind == seismology::GeoEventKind::Eruption && a.submarine != b.submarine) return !a.submarine;
         return a.score != b.score ? (a.score > b.score) : (a.cell < b.cell);
     });
     double maxScore = 1e-18;
@@ -37,7 +37,7 @@ void pickSpacedSites(const grid::IcoGrid& grid, std::vector<CandidateSite>& cand
     std::vector<geometry::Vec3> picked;
     picked.reserve(maxCount);
     const size_t first = out.size();
-    for (const GeoSite& site : out)
+    for (const seismology::GeoSite& site : out)
         if (site.kind == kind) picked.push_back(site.unitDir);
     for (const auto& c : cands) {
         if (out.size() - first >= maxCount) break;
@@ -51,7 +51,7 @@ void pickSpacedSites(const grid::IcoGrid& grid, std::vector<CandidateSite>& cand
         }
         if (tooClose) continue;
         picked.push_back(u);
-        out.push_back(GeoSite{
+        out.push_back(seismology::GeoSite{
             .unitDir = u,
             .cell = c.cell,
             .kind = kind,
@@ -67,22 +67,22 @@ void pickSpacedSites(const grid::IcoGrid& grid, std::vector<CandidateSite>& cand
 
 } // namespace
 
-std::vector<GeoSite> extractGeoSites(const SpherePlanet& planet) {
-    std::vector<GeoSite> sites;
+std::vector<seismology::GeoSite> extractGeoSites(const planet::Planet& planet) {
+    std::vector<seismology::GeoSite> sites;
     if (!planet.grid) return sites;
     const grid::IcoGrid& grid = *planet.grid;
     const size_t n = size_t(grid.cells);
-    if (planet.divergence.size() != n || planet.strainRate.size() != n || planet.basement.size() != n) return sites;
+    if (planet.lid.divergence.size() != n || planet.lid.strainRate.size() != n || planet.crust.basement.size() != n) return sites;
 
     std::vector<CandidateSite> quakeCands;
     std::vector<CandidateSite> arcCands, maficCands;
-    const bool selectVents = planet.tectonics.nucleated && planet.volcanicVents.empty() && planet.volcanicFeed.size() == n;
+    const bool selectVents = planet.tectonics.nucleated && planet.volcanism.vents.empty() && planet.volcanism.feed.size() == n;
     for (int32_t c = 0; c < grid.cells; ++c) {
         const size_t i = size_t(c);
-        const double div = double(planet.divergence[i]);
-        const double strain = double(planet.strainRate[i]);
-        const double magma = planet.magmaShare.size() == n ? double(planet.magmaShare[i]) : 0.0;
-        const bool wet = planet.surfaceWater > 0.0 && planet.oceanWet.size() == n && planet.oceanWet[i] != 0;
+        const double div = double(planet.lid.divergence[i]);
+        const double strain = double(planet.lid.strainRate[i]);
+        const double magma = planet.crust.magmaShare.size() == n ? double(planet.crust.magmaShare[i]) : 0.0;
+        const bool wet = planet.ocean.surfaceWater > 0.0 && planet.ocean.oceanWet.size() == n && planet.ocean.oceanWet[i] != 0;
 
         // Subduction megathrusts (-div) and high-strain transform/collisional faults require solid brittle lithosphere.
         const double quakeScore = std::max(0.0, -div) * 1.4 + strain * 0.65;
@@ -94,12 +94,12 @@ std::vector<GeoSite> extractGeoSites(const SpherePlanet& planet) {
 
         if (!selectVents || magma >= 1.0 || lithosphereDepthAt(planet, i) <= 0.0) continue;
         // A pressurized conduit requires a lid and replenishment by newly extracted melt.
-        const auto& feed = planet.volcanicFeed[i];
+        const auto& feed = planet.volcanism.feed[i];
         if (!(feed.extrusiveM3S > 0.0) || !std::isfinite(feed.extrusiveM3S)) continue;
-        const double felsic = planet.felsic.size() == n ? planet.felsic[i] / grid.area[i] : 0.0;
-        const double basalt = planet.basalt.size() == n ? planet.basalt[i] / grid.area[i] : 0.0;
-        const double activeFelsicMelt = planet.magmaticCrust.size() == n
-            ? planet.magmaticCrust[i].felsic.volume / grid.area[i] : 0.0;
+        const double felsic = planet.crust.felsic.size() == n ? planet.crust.felsic[i] / grid.area[i] : 0.0;
+        const double basalt = planet.crust.basalt.size() == n ? planet.crust.basalt[i] / grid.area[i] : 0.0;
+        const double activeFelsicMelt = planet.crust.magmaticCrust.size() == n
+            ? planet.crust.magmaticCrust[i].felsic.volume / grid.area[i] : 0.0;
         const double mantleAnomaly = planet.mantleTemp.size() == n ? double(planet.mantleTemp[i]) : 0.0;
         const double lidM = lithosphereDepthAt(planet, i);
         const auto meltCol = mantle::decompressionMelting(planet.state.mantlePotentialKelvin + mantleAnomaly,
@@ -117,26 +117,26 @@ std::vector<GeoSite> extractGeoSites(const SpherePlanet& planet) {
         const material::Material rock = petrology::volcanicRock(silica);
         const bool silicic = rock == material::Material::Andesite || rock == material::Material::Dacite || rock == material::Material::Rhyolite;
         const bool arcProvince = arcShare > 0.0 && felsic > 7000.0 && div < 1.0e-8;
-        const bool inundated = planet.elevation.size() == n
-            ? sphereExposedSurfaceAt(planet, i) > planet.elevation[i] : wet;
+        const bool inundated = planet.topography.elevation.size() == n
+            ? sphereExposedSurfaceAt(planet, i) > planet.topography.elevation[i] : wet;
         const double score = feed.extrusiveM3S * (inundated ? 0.08 : 1.0);
         (arcProvince ? arcCands : maficCands).push_back({c, score, inundated, false, silicic, feed.extrusiveM3S, silica});
     }
 
-    pickSpacedSites(grid, quakeCands, GeoEventKind::Earthquake, 32, sites);
+    pickSpacedSites(grid, quakeCands, seismology::GeoEventKind::Earthquake, 32, sites);
     if (selectVents) {
         const size_t firstVent = sites.size();
-        pickSpacedSites(grid, arcCands, GeoEventKind::Eruption, 14, sites);
-        pickSpacedSites(grid, maficCands, GeoEventKind::Eruption, 10, sites);
+        pickSpacedSites(grid, arcCands, seismology::GeoEventKind::Eruption, 14, sites);
+        pickSpacedSites(grid, maficCands, seismology::GeoEventKind::Eruption, 10, sites);
         for (size_t k = firstVent; k < sites.size(); ++k) {
-            GeoSite& site = sites[k];
+            seismology::GeoSite& site = sites[k];
             const size_t i = size_t(site.cell);
             // Derive eruptible chamber volume from actual local crustal magma stocks when
             // present (Mastin et al. 2009; Huppert & Woods 2002), falling back to crustal
             // space geometry only when an active feeder has no stored magma body yet.
             double chamberM3 = 0.0;
-            if (planet.magmaticCrust.size() == n) {
-                const auto& mc = planet.magmaticCrust[i];
+            if (planet.crust.magmaticCrust.size() == n) {
+                const auto& mc = planet.crust.magmaticCrust[i];
                 const double localMeltM3 = site.silicic
                     ? mc.felsic.volume
                     : (mc.intrusion.volume + mc.lava.volume);
@@ -144,19 +144,19 @@ std::vector<GeoSite> extractGeoSites(const SpherePlanet& planet) {
                     chamberM3 = std::min(localMeltM3, std::clamp(0.05 * localMeltM3, 1.0e8, 2.0e11));
             }
             if (!(chamberM3 > 0.0)) {
-                const double crust = planet.felsic.size() == n ? planet.felsic[i] / grid.area[i] : 0.0;
+                const double crust = planet.crust.felsic.size() == n ? planet.crust.felsic[i] / grid.area[i] : 0.0;
                 const double crustalSpace = std::clamp(crust / 25'000.0, 0.0, 1.0);
-                const double basaltThickness = planet.basalt.size() == n ? planet.basalt[i] / grid.area[i] : 0.0;
+                const double basaltThickness = planet.crust.basalt.size() == n ? planet.crust.basalt[i] / grid.area[i] : 0.0;
                 const double maficSpace = std::min(1.0, std::sqrt(std::max(0.0, basaltThickness) / 19'000.0));
                 const double radius = site.silicic ? 750.0 + 2400.0 * crustalSpace * crustalSpace : 300.0 + 610.0 * maficSpace;
                 chamberM3 = 4.0 * std::numbers::pi / 3.0 * radius * radius * radius;
             }
             site.chamberM3 = chamberM3;
-            site.chamberBirthSeconds = planet.crustAge.size() == n ? -double(planet.crustAge[i]) * YearSeconds : 0.0;
-            site.ventElevationM = planet.elevation.size() == n ? planet.elevation[i] : 0.0;
+            site.chamberBirthSeconds = planet.crust.crustAge.size() == n ? -double(planet.crust.crustAge[i]) * YearSeconds : 0.0;
+            site.ventElevationM = planet.topography.elevation.size() == n ? planet.topography.elevation[i] : 0.0;
         }
     } else if (planet.tectonics.nucleated) {
-        for (const VolcanicVent& vent : planet.volcanicVents) sites.push_back(vent.site);
+        for (const volcanism::VolcanicVent& vent : planet.volcanism.vents) sites.push_back(vent.site);
     }
     return sites;
 }

@@ -11,6 +11,7 @@
 #include "voxel/type/CellCache.hpp"
 #include "water/fn/Waves.hpp"
 
+#include "ocean/constant/SeaLevel.hpp"
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -153,22 +154,22 @@ BoundaryForcing sampleBoundaryForcing(const Game& game, CellCache<const TerrainC
                                       double wx, double wz, double calendarSeconds, int32_t& hint,
                                       bool sampleSubVoxels) {
     BoundaryForcing out{};
-    const sim::SpherePlanet& planet = game.nature.sphere.planet;
+    const planet::Planet& planet = game.nature.sphere.planet;
     const geometry::Vec3 dir = geometry::normalized(game.anchor.up * game.anchor.radius + game.anchor.east * wx + game.anchor.south * wz);
     const sim::SphereTerrainColumn col = sim::sampleSphereTerrain(planet, dir, &hint);
-    const bool hasOcean = planet.surfaceWater > 0.0 && planet.seaLevel > -50000.0;
+    const bool hasOcean = planet.ocean.surfaceWater > 0.0 && planet.ocean.seaLevel > -50000.0;
     // Skip expensive 2x2x25 voxel bed walks on the coarse 1.25 m outer ring or in deep open ocean.
-    out.bedY = (!sampleSubVoxels || (hasOcean && col.oceanConnected && col.ground < planet.seaLevel - 10.0))
+    out.bedY = (!sampleSubVoxels || (hasOcean && col.oceanConnected && col.ground < planet.ocean.seaLevel - 10.0))
         ? col.ground
         : sampleBedElevation(game, chunkCache, wx, wz, col.ground);
 
     if (hasOcean && col.oceanConnected) {
-        const double meanSea = planet.seaLevel + game.waves.tideHeight;
+        const double meanSea = planet.ocean.seaLevel + game.waves.tideHeight;
         const double bedDepth = std::max(0.0, meanSea - out.bedY);
         // Match Water.vert.slang (foot = 0.0) so outer voxel-wave boundary matches level 1+ WaterSheet elevation.
         const sim::WaveSample ws = sim::sampleWaveField(game.waves, wx, wz, bedDepth, true, 0.0, &game.waterFlow);
         const auto tsunami = sim::sampleTsunami(game.nature.sphere, dir, bedDepth, calendarSeconds);
-        const double eta = planet.seaLevel + ws.height + tsunami.height;
+        const double eta = planet.ocean.seaLevel + ws.height + tsunami.height;
         if (eta > out.bedY + DryEps) {
             out.meanSurfaceY = meanSea;
             out.surfaceY = eta;
@@ -220,7 +221,7 @@ BoundaryForcing sampleBoundaryForcing(const Game& game, CellCache<const TerrainC
             out.velZ += fresh.velZ * 0.75;
         }
     }
-    if (col.riverLevel != sim::DryWaterLevel && col.riverLevel > out.bedY + DryEps) {
+    if (col.riverLevel != ocean::DryWaterLevel && col.riverLevel > out.bedY + DryEps) {
         const geometry::Vec3 riverVel = geometry::ecefVectorToLocal(game.anchor, col.riverVelocity);
         if (!out.wet || col.riverLevel >= out.surfaceY) {
             out.meanSurfaceY = col.riverLevel;
@@ -638,8 +639,8 @@ void injectVoxelWaveWake(VoxelWaveState& state, Position pos, Position vel, doub
 
 void stepVoxelWaveRing(Game& game, VoxelWaveState& st, double dt, double calendarSeconds,
                        const VoxelWaveState* parentOuter) {
-    const sim::SpherePlanet& planet = game.nature.sphere.planet;
-    if (planet.surfaceWater <= 0.0 && game.water.bricks.empty()) {
+    const planet::Planet& planet = game.nature.sphere.planet;
+    if (planet.ocean.surfaceWater <= 0.0 && game.water.bricks.empty()) {
         if (st.hasWater) ++st.meshRevision;
         st.hasWater = false;
         st.barrels.clear();

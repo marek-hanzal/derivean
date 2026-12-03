@@ -35,7 +35,7 @@ double clampDipRad(double dipRad) {
 
 inline double flerp(double a, double b, double t) { return std::fma(t, b - a, a); }
 
-void addMaterial(SlabPathMaterial& sum, const SlabPathMaterial& addition) {
+void addMaterial(tectonics::SlabPathMaterial& sum, const tectonics::SlabPathMaterial& addition) {
     sum.basalt += addition.basalt;
     sum.basaltSediment += addition.basaltSediment;
     sum.felsicSediment += addition.felsicSediment;
@@ -47,7 +47,7 @@ void addMaterial(SlabPathMaterial& sum, const SlabPathMaterial& addition) {
     sum.carbonateMol += addition.carbonateMol;
 }
 
-auto materialPresence(const SlabPathMaterial& material) {
+auto materialPresence(const tectonics::SlabPathMaterial& material) {
     // Passive liberated pore fluid sums linearly without affecting prograde dehydration,
     // so do not split coalescing when rear parcels begin liberating fluid.
     return std::array{material.basalt > 0.0, material.basaltSediment > 0.0, material.felsicSediment > 0.0,
@@ -55,13 +55,13 @@ auto materialPresence(const SlabPathMaterial& material) {
                       material.carbonateMol > 0.0};
 }
 
-bool compatibleHydration(const SlabPathIntake& a, const SlabPathIntake& b) {
+bool compatibleHydration(const tectonics::SlabPathIntake& a, const tectonics::SlabPathIntake& b) {
     if (a.shallowBasaltShare < 0.0 || b.shallowBasaltShare < 0.0)
         return a.shallowBasaltShare == b.shallowBasaltShare;
     return (a.shallowBasaltShare == 1.0) == (b.shallowBasaltShare == 1.0);
 }
 
-void appendSlabIntake(SlabPath& path, double lengthM, const SlabPathIntake& intake, double arcPathM) {
+void appendSlabIntake(tectonics::SlabPath& path, double lengthM, const tectonics::SlabPathIntake& intake, double arcPathM) {
     // Coalesce contiguous intervals up to arcPathM/24 (~0.135 GPa vertical burial,
     // finer than Hacker 0.5 GPa and Chapman 0.8 GPa transitions) while keeping fronts sharp.
     const double maxSpanM = arcPathM / 24.0;
@@ -89,13 +89,13 @@ void appendSlabIntake(SlabPath& path, double lengthM, const SlabPathIntake& inta
     rear.nearM = 0.0;
 }
 
-SlabPathIntake takePortion(SlabPathIntake& intake, double share) {
+tectonics::SlabPathIntake takePortion(tectonics::SlabPathIntake& intake, double share) {
     const auto take = [share](double& stock) {
         const double portion = stock * share;
         stock -= portion;
         return portion;
     };
-    SlabPathIntake result = intake;
+    tectonics::SlabPathIntake result = intake;
     auto& rock = intake.material;
     result.material = {take(rock.basalt), take(rock.basaltSediment), take(rock.felsicSediment),
                        take(rock.residue), take(rock.shallowWater), take(rock.buriedWater),
@@ -104,7 +104,7 @@ SlabPathIntake takePortion(SlabPathIntake& intake, double share) {
     return result;
 }
 
-bool evolveSlabWaterAndHeat(SlabPathIntake& intake, double years, double ambientKelvin,
+bool evolveSlabWaterAndHeat(tectonics::SlabPathIntake& intake, double years, double ambientKelvin,
                             double oldNearM, double oldFarM, double newNearM, double newFarM,
                             double descent) {
     if (years <= 0.0 || intake.thermalThicknessM <= 0.0) return false;
@@ -184,7 +184,7 @@ inline double rampMeanFast(double left, double right, double onset, double end, 
     return ((high - low) * mean + std::max(0.0, right - end)) * invSpan;
 }
 
-double eclogiteShare(const SlabPathIntake& intake, double nearM, double farM, double descent) {
+double eclogiteShare(const tectonics::SlabPathIntake& intake, double nearM, double farM, double descent) {
     const auto& rock = intake.material;
     if (rock.basalt <= 0.0) return 0.0;
     // Chapman et al. (2019), Fig. 1, credits/planet.md. Anchor the
@@ -254,7 +254,7 @@ double eclogiteShare(const SlabPathIntake& intake, double nearM, double farM, do
     return qualified * std::clamp(integral / (6.0 * (far - near)), 0.0, 1.0);
 }
 
-double attachedExcess(const SlabPathIntake& intake, double nearM, double farM, double descent) {
+double attachedExcess(const tectonics::SlabPathIntake& intake, double nearM, double farM, double descent) {
     const auto& rock = intake.material;
     const double eclogite = eclogiteShare(intake, nearM, farM, descent);
     // Phase change reduces the displaced volume at fixed original mafic
@@ -357,15 +357,15 @@ double slabTrenchSuctionNPerM(double netSlabPullNPerM, double dipRad, double rol
     return MaxTrenchSuctionShare * prop * slabDescent(dipRad) * cappedPull;
 }
 
-SlabPathMaterial slabPathInventory(const SlabPath& path) {
-    SlabPathMaterial sum;
+tectonics::SlabPathMaterial slabPathInventory(const tectonics::SlabPath& path) {
+    tectonics::SlabPathMaterial sum;
     for (const auto& parcel : path.pending) addMaterial(sum, parcel.intake.material);
     return sum;
 }
 
-SlabPathAdvance advanceSlabPath(SlabPath& path, double acceptedDistanceM, SlabPathIntake intake,
+SlabPathAdvance advanceSlabPath(tectonics::SlabPath& path, double acceptedDistanceM, tectonics::SlabPathIntake intake,
                                 double dtYears, double ambientKelvin) {
-    const bool incoming = intake.material != SlabPathMaterial{} || intake.thermalExcessKg != 0.0;
+    const bool incoming = intake.material != tectonics::SlabPathMaterial{} || intake.thermalExcessKg != 0.0;
     if (!(acceptedDistanceM >= 0.0 && dtYears >= 0.0) || !std::isfinite(acceptedDistanceM) || !std::isfinite(dtYears)
         || !(ambientKelvin > 0.0) || !std::isfinite(ambientKelvin) || (incoming && acceptedDistanceM == 0.0))
         throw std::invalid_argument("invalid slab path advance");
@@ -374,7 +374,7 @@ SlabPathAdvance advanceSlabPath(SlabPath& path, double acceptedDistanceM, SlabPa
     const double arcPathM = slabArcPathM(path.dipRad);
     SlabPathAdvance result;
     double sedPressureSum = 0.0, sedKelvinSum = 0.0;
-    const auto deliver = [&](SlabPathIntake& host, double share, double transitYears,
+    const auto deliver = [&](tectonics::SlabPathIntake& host, double share, double transitYears,
                              double oldNearM, double oldFarM) {
         auto moved = takePortion(host, share);
         evolveSlabWaterAndHeat(moved, transitYears, ambientKelvin, oldNearM, oldFarM, arcPathM, arcPathM, descent);
@@ -456,7 +456,7 @@ SlabPathAdvance advanceSlabPath(SlabPath& path, double acceptedDistanceM, SlabPa
     return result;
 }
 
-double advanceSlabPathStalled(SlabPath& path, double dtYears, double ambientKelvin) {
+double advanceSlabPathStalled(tectonics::SlabPath& path, double dtYears, double ambientKelvin) {
     if (!(dtYears >= 0.0) || !std::isfinite(dtYears) || !(ambientKelvin > 0.0) || !std::isfinite(ambientKelvin))
         throw std::invalid_argument("invalid stalled slab path advance");
     if (path.pending.empty()) {
@@ -484,7 +484,7 @@ double advanceSlabPathStalled(SlabPath& path, double dtYears, double ambientKelv
     return water;
 }
 
-SlabPathReturn retreatSlabPath(SlabPath& path, double distanceM, double trenchLengthM,
+SlabPathReturn retreatSlabPath(tectonics::SlabPath& path, double distanceM, double trenchLengthM,
                                double dtYears, double ambientKelvin) {
     if (!(distanceM > 0.0 && trenchLengthM > 0.0 && dtYears >= 0.0 && ambientKelvin > 0.0) ||
         !std::isfinite(distanceM) || !std::isfinite(trenchLengthM) || !std::isfinite(dtYears) || !std::isfinite(ambientKelvin))

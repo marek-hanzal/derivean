@@ -1,12 +1,12 @@
 #pragma once
 
 #include "mantle/fn/MantleMelting.hpp"
-#include "sphere/type/SpherePlanet.hpp"
+#include "planet/type/Planet.hpp"
 
 namespace derivean::sim {
 
 struct MeltSupply {
-    MagmaticStock magma;
+    tectonics::MagmaticStock magma;
     double arcVolume{};
     double waterSourceVolume{};   // m³ basalt equivalent weighted by batch water extraction
     double carbonSourceVolume{};  // m³ basalt equivalent weighted by batch carbon extraction
@@ -20,8 +20,8 @@ struct MeltSupply {
     double arcDissolvedWaterM3{}; // m³ slab-derived H2O dissolved in primary hydrous arc melt
 };
 
-double mantleBasaltFraction(const SpherePlanet& planet);
-MeltSupply mantleMeltSupply(const SpherePlanet& planet, int cell, ArcSupply arc, double dtYears,
+double mantleBasaltFraction(const planet::Planet& planet);
+MeltSupply mantleMeltSupply(const planet::Planet& planet, int cell, tectonics::ArcSupply arc, double dtYears,
                             const mantle::MantleWaterSliceLookup* waterLookup = nullptr,
                             double externalBasaltFraction = -1.0);
 

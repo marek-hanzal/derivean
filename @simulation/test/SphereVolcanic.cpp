@@ -44,14 +44,14 @@ void expect(bool condition, const char* message, double value = 0.0) {
     std::exit(1);
 }
 
-std::vector<GeoEvent> eruptions(const GeoSite& site, double from, double to) {
-    std::vector<GeoEvent> events;
+std::vector<seismology::GeoEvent> eruptions(const seismology::GeoSite& site, double from, double to) {
+    std::vector<seismology::GeoEvent> events;
     appendEruptions(std::span{&site, 1}, from, to, events);
     return events;
 }
 
 void checkChamber() {
-    GeoSite chamber{.unitDir = {1.0, 0.0, 0.0}, .kind = GeoEventKind::Eruption,
+    seismology::GeoSite chamber{.unitDir = {1.0, 0.0, 0.0}, .kind = seismology::GeoEventKind::Eruption,
                     .chamberM3 = 1e9, .magmaSupplyM3S = 1'000.0};
     expect(eruptions(chamber, 0.0, 1'000.0).empty(), "chamber remains quiet below pressure threshold");
     const auto events = eruptions(chamber, 0.0, 10'000.0);
@@ -88,7 +88,7 @@ void checkChamber() {
                 shortColumn / 1e3, tallColumn / 1e3, first.energyJoules, larger.front().energyJoules);
 }
 
-void checkAsh(const SpherePlanet& planet, GeoSite vent) {
+void checkAsh(const planet::Planet& planet, seismology::GeoSite vent) {
     SpectralAir dry = makeSpectralAir(planet, 8);
     dry.storms.clear();
     std::fill(dry.eastWind.begin(), dry.eastWind.end(), 16.0);
@@ -102,7 +102,7 @@ void checkAsh(const SpherePlanet& planet, GeoSite vent) {
     vent.silicic = true;
     const auto events = eruptions(vent, 0.0, 20'000.0);
     expect(events.size() == 1, "one eruption overlaps the proof interval");
-    const GeoEvent& event = events.front();
+    const seismology::GeoEvent& event = events.front();
     const double onset = event.startSeconds;
     const auto young = volcanicPlumeAt(dry, event, onset + 45.0);
     const auto mature = volcanicPlumeAt(dry, event, onset + 1800.0);
@@ -185,7 +185,7 @@ void checkFallStorage() {
     std::printf("  [Volcano] 513 repeated deposits retained the same %zu pages\n", pages);
 }
 
-void checkTerrainIntercept(const SpherePlanet& planet, const GeoSite& vent) {
+void checkTerrainIntercept(const planet::Planet& planet, const seismology::GeoSite& vent) {
     SpectralAir overCrater = makeSpectralAir(planet, 8);
     overCrater.storms.clear();
     std::fill(overCrater.eastWind.begin(), overCrater.eastWind.end(), 0.0);
@@ -194,8 +194,8 @@ void checkTerrainIntercept(const SpherePlanet& planet, const GeoSite& vent) {
     overCrater.volcanic.puffs.push_back({vent.unitDir, vent.ventElevationM + 30.0, 220.0, 2000.0, 1, 0});
     auto flatAir = overCrater;
     auto lowerRock = planet;
-    for (auto& height : lowerRock.elevation) height -= 1000.0f;
-    lowerRock.surfaceWater = 0.0;
+    for (auto& height : lowerRock.topography.elevation) height -= 1000.0f;
+    lowerRock.ocean.surfaceWater = 0.0;
     solveSphereSeaLevel(lowerRock, false);
     advanceVolcanicForcing(overCrater, planet, {}, 0.0, 10.0);
     advanceVolcanicForcing(flatAir, lowerRock, {}, 0.0, 10.0);
@@ -248,48 +248,48 @@ void checkSlabRollbackAndBackArc() {
     //    drives overriding back-arc extension & crustal thinning vs young buoyant 25 km
     //    slab driving Andean-style overriding compression, with solver error <= 1.0.
     auto makeMarginPlanet = [](float donorLidM, bool addMaturePull, double donorMantlePushEast) {
-        SpherePlanet p = evolveSpherePlanet(42, 0.0, 4);
+        planet::Planet p = evolveSpherePlanet(42, 0.0, 4);
         const grid::IcoGrid& g = *p.grid;
         p.state.magmaOceanClosed = true;
         p.state.mantlePotentialKelvin = mantle::ReferenceMantleKelvin;
-        p.surfaceKelvin = 288.0;
+        p.climate.surfaceKelvin = 288.0;
         p.state.surfaceThermalResponse = 0.0;
-        p.surfaceWater = 0.8 * p.ledger.waterInventory;
-        std::fill(p.magmaShare.begin(), p.magmaShare.end(), 0.0f);
+        p.ocean.surfaceWater = 0.8 * p.ledger.waterInventory;
+        std::fill(p.crust.magmaShare.begin(), p.crust.magmaShare.end(), 0.0f);
         std::fill(p.mantle.temp.begin(), p.mantle.temp.end(), 0.0);
         std::fill(p.mantle.velEast.begin(), p.mantle.velEast.end(), 0.0);
         std::fill(p.mantle.velNorth.begin(), p.mantle.velNorth.end(), 0.0);
         p.tectonics.damage.assign(size_t(g.cells), 0.0f);
         p.tectonics.slabPullMass.assign(size_t(g.cells), {});
-        p.elevation.assign(size_t(g.cells), -3500.0f);
-        p.seaLevel = 0.0;
-        p.oceanWet.assign(size_t(g.cells), 1);
-        p.marineCellM3.assign(size_t(g.cells), 3500.0 * g.area[0]);
+        p.topography.elevation.assign(size_t(g.cells), -3500.0f);
+        p.ocean.seaLevel = 0.0;
+        p.ocean.oceanWet.assign(size_t(g.cells), 1);
+        p.ocean.marineCellM3.assign(size_t(g.cells), 3500.0 * g.area[0]);
         constexpr double RidgeLon = 2.0 * std::numbers::pi / 3.0;
         for (int i = 0; i < g.cells; ++i) {
             const geometry::Vec3 c = g.centre[size_t(i)];
             const double lon = std::atan2(c.y, c.x);
             const double area = g.area[size_t(i)];
             if (lon > 0.0 && lon < RidgeLon) {
-                p.solidLid[size_t(i)] = donorLidM;
-                p.basalt[size_t(i)] = 7'000.0 * area;
-                p.felsic[size_t(i)] = 0.0;
+                p.lid.solidLid[size_t(i)] = donorLidM;
+                p.crust.basalt[size_t(i)] = 7'000.0 * area;
+                p.crust.felsic[size_t(i)] = 0.0;
             } else {
                 // Overriding plate: warm arc/back-arc margin (lon in [-0.45, 0]) backed by
                 // thicker stable continental/oceanic interior behind lon < -0.45.
                 const bool inBackArc = (lon <= 0.0 && lon > -0.45 && std::abs(c.z) <= 0.70);
-                p.solidLid[size_t(i)] = inBackArc ? 40'000.0f : 90'000.0f;
-                p.basalt[size_t(i)] = 7'000.0 * area;
-                p.felsic[size_t(i)] = inBackArc ? 25'000.0 * area : 35'000.0 * area;
+                p.lid.solidLid[size_t(i)] = inBackArc ? 40'000.0f : 90'000.0f;
+                p.crust.basalt[size_t(i)] = 7'000.0 * area;
+                p.crust.felsic[size_t(i)] = inBackArc ? 25'000.0 * area : 35'000.0 * area;
                 if (inBackArc) {
-                    p.elevation[size_t(i)] = 200.0f;
-                    p.oceanWet[size_t(i)] = 0;
-                    p.marineCellM3[size_t(i)] = 0.0;
+                    p.topography.elevation[size_t(i)] = 200.0f;
+                    p.ocean.oceanWet[size_t(i)] = 0;
+                    p.ocean.marineCellM3[size_t(i)] = 0.0;
                 }
             }
             if (std::abs(c.z) > 0.78) p.tectonics.damage[size_t(i)] = 0.92f;
             if (std::abs(lon - RidgeLon) < 0.12 && std::abs(c.z) <= 0.80) {
-                p.solidLid[size_t(i)] = 12'000.0f;
+                p.lid.solidLid[size_t(i)] = 12'000.0f;
                 p.tectonics.damage[size_t(i)] = 0.95f;
             }
             if (addMaturePull && lon > 0.0 && lon < RidgeLon - 0.14 && std::abs(c.z) <= 0.70) {
@@ -314,14 +314,14 @@ void checkSlabRollbackAndBackArc() {
                 }
             }
         }
-        p.ledger.initialFelsic = std::accumulate(p.felsic.begin(), p.felsic.end(), 0.0);
-        p.ledger.initialBasalt = std::accumulate(p.basalt.begin(), p.basalt.end(), 0.0) + p.ledger.interiorBasalt;
+        p.ledger.initialFelsic = std::accumulate(p.crust.felsic.begin(), p.crust.felsic.end(), 0.0);
+        p.ledger.initialBasalt = std::accumulate(p.crust.basalt.begin(), p.crust.basalt.end(), 0.0) + p.ledger.interiorBasalt;
         return p;
     };
 
-    SpherePlanet rollbackPlanet = makeMarginPlanet(90'000.0f, true, 0.0);
-    SpherePlanet rollbackParallel = rollbackPlanet;
-    SpherePlanet andeanPlanet = makeMarginPlanet(25'000.0f, false, -0.08);
+    planet::Planet rollbackPlanet = makeMarginPlanet(90'000.0f, true, 0.0);
+    planet::Planet rollbackParallel = rollbackPlanet;
+    planet::Planet andeanPlanet = makeMarginPlanet(25'000.0f, false, -0.08);
     const grid::IcoGrid& g4 = *rollbackPlanet.grid;
     std::vector<int> backArcCells;
     for (int i = 0; i < g4.cells; ++i) {
@@ -333,18 +333,18 @@ void checkSlabRollbackAndBackArc() {
 
     core::Workers workers(4);
     double preBackArcFelsic = 0.0;
-    for (int i : backArcCells) preBackArcFelsic += rollbackPlanet.felsic[size_t(i)];
+    for (int i : backArcCells) preBackArcFelsic += rollbackPlanet.crust.felsic[size_t(i)];
     for (int step = 0; step < 3; ++step) {
         const LidFlow rbFlow = solveSphereRheology(rollbackPlanet, 1.0e6, {}, nullptr);
         const LidFlow rbParFlow = solveSphereRheology(rollbackParallel, 1.0e6, {}, &workers);
         expect(rollbackPlanet.tectonics.lastSolveConverged && rollbackPlanet.tectonics.lastForceError <= 1.0,
                "Mariana rollback rheology converges strictly", rollbackPlanet.tectonics.lastForceError);
-        bool velSame = rollbackPlanet.velocity.size() == rollbackParallel.velocity.size();
-        for (size_t vi = 0; velSame && vi < rollbackPlanet.velocity.size(); ++vi) {
-            const geometry::Vec3 a = rollbackPlanet.velocity[vi], b = rollbackParallel.velocity[vi];
+        bool velSame = rollbackPlanet.lid.velocity.size() == rollbackParallel.lid.velocity.size();
+        for (size_t vi = 0; velSame && vi < rollbackPlanet.lid.velocity.size(); ++vi) {
+            const geometry::Vec3 a = rollbackPlanet.lid.velocity[vi], b = rollbackParallel.lid.velocity[vi];
             velSame = (a.x == b.x && a.y == b.y && a.z == b.z);
         }
-        expect(velSame && rollbackPlanet.divergence == rollbackParallel.divergence
+        expect(velSame && rollbackPlanet.lid.divergence == rollbackParallel.lid.divergence
                && rbFlow.flux == rbParFlow.flux,
                "trench-suction rheology is bit-identical between serial and parallel execution");
         moveSphereCrust(rollbackPlanet, rbFlow.flux, 1.0e6, nullptr);
@@ -356,9 +356,9 @@ void checkSlabRollbackAndBackArc() {
     }
     double rbMeanDiv = 0.0, andeanMeanDiv = 0.0, postBackArcFelsic = 0.0;
     for (int i : backArcCells) {
-        rbMeanDiv += double(rollbackPlanet.divergence[size_t(i)]);
-        andeanMeanDiv += double(andeanPlanet.divergence[size_t(i)]);
-        postBackArcFelsic += rollbackPlanet.felsic[size_t(i)];
+        rbMeanDiv += double(rollbackPlanet.lid.divergence[size_t(i)]);
+        andeanMeanDiv += double(andeanPlanet.lid.divergence[size_t(i)]);
+        postBackArcFelsic += rollbackPlanet.crust.felsic[size_t(i)];
     }
     rbMeanDiv /= double(backArcCells.size());
     andeanMeanDiv /= double(backArcCells.size());
@@ -371,38 +371,38 @@ void checkSlabRollbackAndBackArc() {
     //    steep 90 km Mariana slab delivers volcanic-arc water/rock strictly closer to the
     //    trench than a shallow 25 km Andean slab, with < 1e-12 rock/water/carbon/calcium drift.
     auto runArcOffsetExperiment = [](float donorLidM) {
-        SpherePlanet p = evolveSpherePlanet(42, 0.0, 5);
+        planet::Planet p = evolveSpherePlanet(42, 0.0, 5);
         const grid::IcoGrid& g = *p.grid;
         const int edgeIndex = g.cellEdges[0][0];
         const int over = g.neighbors[0][0];
         const auto& edge = g.edges[size_t(edgeIndex)];
         const geometry::Vec3 toward = edge.normal * (edge.left == 0 ? 1.0 : -1.0);
-        p.surfaceKelvin = 288.0;
+        p.climate.surfaceKelvin = 288.0;
         p.state.surfaceThermalResponse = 0.0;
         p.state.mantlePotentialKelvin = mantle::ReferenceMantleKelvin;
-        p.solidLid[0] = donorLidM;
-        p.solidLid[size_t(over)] = 45'000.0f;
-        p.magmaShare[0] = p.magmaShare[size_t(over)] = 0.0f;
+        p.lid.solidLid[0] = donorLidM;
+        p.lid.solidLid[size_t(over)] = 45'000.0f;
+        p.crust.magmaShare[0] = p.crust.magmaShare[size_t(over)] = 0.0f;
         const double basalt = 7'000.0 * g.area[0];
-        p.basalt[0] = basalt;
-        p.basalt[size_t(over)] = 7'000.0 * g.area[size_t(over)];
-        p.felsic[size_t(over)] = 25'000.0 * g.area[size_t(over)];
-        p.ledger.interiorBasalt -= basalt + p.basalt[size_t(over)];
-        p.ledger.initialFelsic += p.felsic[size_t(over)];
-        p.alteredCrust.resize(size_t(g.cells));
+        p.crust.basalt[0] = basalt;
+        p.crust.basalt[size_t(over)] = 7'000.0 * g.area[size_t(over)];
+        p.crust.felsic[size_t(over)] = 25'000.0 * g.area[size_t(over)];
+        p.ledger.interiorBasalt -= basalt + p.crust.basalt[size_t(over)];
+        p.ledger.initialFelsic += p.crust.felsic[size_t(over)];
+        p.crust.alteredCrust.resize(size_t(g.cells));
         const double boundWater = 30.0 * g.area[0];
-        p.alteredCrust[0] = {0.5 * boundWater, 0.5 * boundWater, 0.0};
+        p.crust.alteredCrust[0] = {0.5 * boundWater, 0.5 * boundWater, 0.0};
         p.ledger.dissolvedWater = p.ledger.trappedWater = 0.0;
         p.ledger.boundWater = boundWater;
         const double carbonate = 0.01 * std::min(p.carbon.mantleMol, p.carbon.silicateCalciumMol);
         p.carbon.mantleMol -= carbonate;
         p.carbon.silicateCalciumMol -= carbonate;
         p.carbon.carbonateMol = carbonate;
-        p.velocity[0] = toward * 0.04;
+        p.lid.velocity[0] = toward * 0.04;
         std::vector<double> compression(g.edges.size(), 0.0);
         compression[size_t(edgeIndex)] = 5.0e13;
 
-        std::vector<ArcSupply> totalArc(size_t(g.cells));
+        std::vector<tectonics::ArcSupply> totalArc(size_t(g.cells));
         double recordedDip = 0.0, recordedRollback = 0.0;
         bool delivered = false;
         for (int step = 0; step < 16 && !delivered; ++step) {
@@ -454,29 +454,29 @@ void checkSlabRollbackAndBackArc() {
 
 void checkArcWaterCarbonAndIntrusionSpecies() {
     auto makeArcHost = [](double surfaceWaterM3, double divergencePerYr) {
-        SpherePlanet p = evolveSpherePlanet(42, 0.0, 3);
+        planet::Planet p = evolveSpherePlanet(42, 0.0, 3);
         const grid::IcoGrid& g = *p.grid;
         p.state.magmaOceanClosed = true;
         p.state.mantlePotentialKelvin = 1580.0;
-        p.surfaceKelvin = 288.0;
+        p.climate.surfaceKelvin = 288.0;
         p.state.surfaceThermalResponse = 0.0;
         p.state.lithosphereM = 60'000.0;
         p.ledger.dissolvedWater = 0.0;
         p.ledger.trappedWater = 0.0;
-        p.surfaceWater = surfaceWaterM3;
-        p.marineCellM3.clear();
-        p.freshwaterCellM3.clear();
-        std::fill(p.solidLid.begin(), p.solidLid.end(), 60'000.0f);
-        std::fill(p.magmaShare.begin(), p.magmaShare.end(), 0.0f);
+        p.ocean.surfaceWater = surfaceWaterM3;
+        p.ocean.marineCellM3.clear();
+        p.hydrology.freshwaterCellM3.clear();
+        std::fill(p.lid.solidLid.begin(), p.lid.solidLid.end(), 60'000.0f);
+        std::fill(p.crust.magmaShare.begin(), p.crust.magmaShare.end(), 0.0f);
         std::fill(p.mantle.temp.begin(), p.mantle.temp.end(), 0.0);
         std::fill(p.mantle.divergence.begin(), p.mantle.divergence.end(), 0.0);
-        std::fill(p.divergence.begin(), p.divergence.end(), 0.0f);
+        std::fill(p.lid.divergence.begin(), p.lid.divergence.end(), 0.0f);
         p.tectonics.damage.assign(size_t(g.cells), 0.0f);
-        p.basalt[0] = 25'000.0 * g.area[0]; // ~0.73 GPa Moho inside 0.4–1.0 GPa fractionation window
-        p.ledger.interiorBasalt -= p.basalt[0];
-        p.alteredCrust.resize(size_t(g.cells));
+        p.crust.basalt[0] = 25'000.0 * g.area[0]; // ~0.73 GPa Moho inside 0.4–1.0 GPa fractionation window
+        p.ledger.interiorBasalt -= p.crust.basalt[0];
+        p.crust.alteredCrust.resize(size_t(g.cells));
         if (divergencePerYr > 0.0) {
-            p.divergence[0] = float(divergencePerYr);
+            p.lid.divergence[0] = float(divergencePerYr);
             p.tectonics.damage[0] = 1.0f;
         }
         p.tectonics.arcSupply.resize(size_t(g.cells));
@@ -488,19 +488,19 @@ void checkArcWaterCarbonAndIntrusionSpecies() {
 
     // 1. Dry arc (zero actual slab-supplied surface water absorbed) vs hydrated arc,
     //    plus mixed ridge+arc differential extrusion species conservation (#54 Item 1).
-    SpherePlanet dryArc = makeArcHost(0.0, 0.0);
-    SpherePlanet wetArc = makeArcHost(1.0e16, 0.0);
-    SpherePlanet mixedArc = makeArcHost(1.0e16, 2.0e-8);
+    planet::Planet dryArc = makeArcHost(0.0, 0.0);
+    planet::Planet wetArc = makeArcHost(1.0e16, 0.0);
+    planet::Planet mixedArc = makeArcHost(1.0e16, 2.0e-8);
     stepSphereHeatPipes(dryArc, 1.0e6);
     stepSphereHeatPipes(wetArc, 1.0e6);
     stepSphereHeatPipes(mixedArc, 1.0e6);
 
-    const double dryFelsic = dryArc.felsic[0]
-        + (dryArc.magmaticCrust.empty() ? 0.0 : dryArc.magmaticCrust[0].felsic.volume);
-    const double wetFelsic = wetArc.felsic[0]
-        + (wetArc.magmaticCrust.empty() ? 0.0 : wetArc.magmaticCrust[0].felsic.volume);
-    const double mixedFelsic = mixedArc.felsic[0]
-        + (mixedArc.magmaticCrust.empty() ? 0.0 : mixedArc.magmaticCrust[0].felsic.volume);
+    const double dryFelsic = dryArc.crust.felsic[0]
+        + (dryArc.crust.magmaticCrust.empty() ? 0.0 : dryArc.crust.magmaticCrust[0].felsic.volume);
+    const double wetFelsic = wetArc.crust.felsic[0]
+        + (wetArc.crust.magmaticCrust.empty() ? 0.0 : wetArc.crust.magmaticCrust[0].felsic.volume);
+    const double mixedFelsic = mixedArc.crust.felsic[0]
+        + (mixedArc.crust.magmaticCrust.empty() ? 0.0 : mixedArc.crust.magmaticCrust[0].felsic.volume);
     expect(dryArc.ledger.felsicFromBasalt == 0.0 && dryFelsic == 0.0,
            "dry arc with zero actual supplied water yields 0 hydrous-fractionated felsic rock", dryFelsic);
     expect(wetArc.ledger.felsicFromBasalt > 0.0 && wetFelsic > 0.0
@@ -511,25 +511,25 @@ void checkArcWaterCarbonAndIntrusionSpecies() {
            "co-located ridge opening does not fabricate extra arc felsic yield and conserves all species", mixedFelsic);
 
     // 2. Undegassed dissolved magmatic carbon transport & exact (< 1e-12) conservation (#58 Item 4).
-    SpherePlanet carb = evolveSpherePlanet(42, 0.0, 3);
+    planet::Planet carb = evolveSpherePlanet(42, 0.0, 3);
     const grid::IcoGrid& g = *carb.grid;
     carb.state.magmaOceanClosed = true;
     carb.state.mantlePotentialKelvin = 1620.0;
-    carb.surfaceKelvin = 288.0;
+    carb.climate.surfaceKelvin = 288.0;
     carb.state.surfaceThermalResponse = 0.0;
     carb.state.lithosphereM = 60'000.0;
-    std::fill(carb.solidLid.begin(), carb.solidLid.end(), 60'000.0f);
-    std::fill(carb.magmaShare.begin(), carb.magmaShare.end(), 0.0f);
+    std::fill(carb.lid.solidLid.begin(), carb.lid.solidLid.end(), 60'000.0f);
+    std::fill(carb.crust.magmaShare.begin(), carb.crust.magmaShare.end(), 0.0f);
     std::fill(carb.mantle.temp.begin(), carb.mantle.temp.end(), 0.0);
     std::fill(carb.mantle.divergence.begin(), carb.mantle.divergence.end(), 0.0);
-    std::fill(carb.divergence.begin(), carb.divergence.end(), 0.0f);
+    std::fill(carb.lid.divergence.begin(), carb.lid.divergence.end(), 0.0f);
     carb.tectonics.damage.assign(size_t(g.cells), 0.0f);
-    carb.basalt[0] = 20'000.0 * g.area[0]; // ~0.59 GPa confining pressure retains dissolved CO2
-    carb.ledger.interiorBasalt -= carb.basalt[0];
-    carb.divergence[0] = 5.0e-8f;
+    carb.crust.basalt[0] = 20'000.0 * g.area[0]; // ~0.59 GPa confining pressure retains dissolved CO2
+    carb.ledger.interiorBasalt -= carb.crust.basalt[0];
+    carb.lid.divergence[0] = 5.0e-8f;
     carb.tectonics.damage[0] = 1.0f;
 
-    const auto fullCarbonErr = [](const SpherePlanet& p) {
+    const auto fullCarbonErr = [](const planet::Planet& p) {
         const auto& c = p.carbon;
         const double total = atmosphericCarbonMol(p) + c.mantleMol + c.dissolvedMol
             + c.carbonateMol + c.buriedCarbonateMol + c.slabMol + magmaticCrustCarbonMol(p);
@@ -547,9 +547,9 @@ void checkArcWaterCarbonAndIntrusionSpecies() {
            "undegassed extracted mantle carbon is stored in magmaticCrust and conserved to < 1e-12", magmaC);
 
     // Branch A: lid opens -> dissolved magmatic carbon returns cleanly to mantle.
-    SpherePlanet drained = carb;
-    drained.divergence[0] = 0.0f;
-    drained.solidLid[0] = 0.0f;
+    planet::Planet drained = carb;
+    drained.lid.divergence[0] = 0.0f;
+    drained.lid.solidLid[0] = 0.0f;
     const double mantleBeforeDrain = drained.carbon.mantleMol;
     stepSphereHeatPipes(drained, 1.0e6);
     expect(magmaticCrustCarbonMol(drained) == 0.0
@@ -559,10 +559,10 @@ void checkArcWaterCarbonAndIntrusionSpecies() {
 
     // Branch B: deep intrusion (> 2 km) solidifies in-place -> dissolved CO2 returns to mantle
     // while surface lava/felsic CO2 exsolves to atmosphere, conserving total carbon to < 1e-12.
-    SpherePlanet shallow = carb;
-    const double lavaC = carb.magmaticCrust[0].lava.carbonMol + carb.magmaticCrust[0].felsic.carbonMol;
-    const double intrC = carb.magmaticCrust[0].intrusion.carbonMol;
-    carb.divergence[0] = 0.0f;
+    planet::Planet shallow = carb;
+    const double lavaC = carb.crust.magmaticCrust[0].lava.carbonMol + carb.crust.magmaticCrust[0].felsic.carbonMol;
+    const double intrC = carb.crust.magmaticCrust[0].intrusion.carbonMol;
+    carb.lid.divergence[0] = 0.0f;
     const double atmBeforeCool = atmosphericCarbonMol(carb);
     const double mantleBeforeCool = carb.carbon.mantleMol;
     for (int s = 0; s < 5 && magmaticCrustCarbonMol(carb) > 0.0; ++s)
@@ -575,8 +575,8 @@ void checkArcWaterCarbonAndIntrusionSpecies() {
            magmaticCrustCarbonMol(carb));
 
     // Branch C: shallow emplacement (<= CrustHydrationDepthM) vents all dissolved CO2 to atmosphere.
-    shallow.divergence[0] = 0.0f;
-    shallow.basalt[0] = 1'000.0 * g.area[0];
+    shallow.lid.divergence[0] = 0.0f;
+    shallow.crust.basalt[0] = 1'000.0 * g.area[0];
     shallow.ledger.initialBasalt -= 19'000.0 * g.area[0];
     const double atmBeforeShallow = atmosphericCarbonMol(shallow);
     for (int s = 0; s < 5 && magmaticCrustCarbonMol(shallow) > 0.0; ++s)
@@ -592,26 +592,26 @@ void checkArcWaterCarbonAndIntrusionSpecies() {
 }
 
 void checkMoltenColumnMassAndPressure() {
-    SpherePlanet base = evolveSpherePlanet(42, 0.0, 2);
+    planet::Planet base = evolveSpherePlanet(42, 0.0, 2);
     const double area = base.grid->area[0];
     base.state.magmaOceanClosed = true;
     base.state.mantlePotentialKelvin = 1600.0;
-    base.surfaceKelvin = 1600.0; // zero thermal contrast isolates pure rock mass & buoyancy
+    base.climate.surfaceKelvin = 1600.0; // zero thermal contrast isolates pure rock mass & buoyancy
     base.state.surfaceThermalResponse = 0.0;
-    base.surfaceWater = 0.0;
-    std::fill(base.solidLid.begin(), base.solidLid.end(), 80'000.0f);
-    std::fill(base.magmaShare.begin(), base.magmaShare.end(), 0.0f);
+    base.ocean.surfaceWater = 0.0;
+    std::fill(base.lid.solidLid.begin(), base.lid.solidLid.end(), 80'000.0f);
+    std::fill(base.crust.magmaShare.begin(), base.crust.magmaShare.end(), 0.0f);
     std::fill(base.mantleTemp.begin(), base.mantleTemp.end(), 0.0f);
-    std::fill(base.basalt.begin(), base.basalt.end(), 0.0);
-    std::fill(base.felsic.begin(), base.felsic.end(), 0.0);
+    std::fill(base.crust.basalt.begin(), base.crust.basalt.end(), 0.0);
+    std::fill(base.crust.felsic.begin(), base.crust.felsic.end(), 0.0);
 
     // 1. 10 km lava sitting on 10 km solid basalt vs 20 km solid basalt: identical overburden pressure.
-    SpherePlanet solidCol = base;
-    solidCol.basalt[0] = 20'000.0 * area;
-    SpherePlanet lavaCol = base;
-    lavaCol.basalt[0] = 10'000.0 * area;
-    lavaCol.magmaticCrust.resize(size_t(base.grid->cells));
-    lavaCol.magmaticCrust[0].lava.volume = 10'000.0 * area;
+    planet::Planet solidCol = base;
+    solidCol.crust.basalt[0] = 20'000.0 * area;
+    planet::Planet lavaCol = base;
+    lavaCol.crust.basalt[0] = 10'000.0 * area;
+    lavaCol.crust.magmaticCrust.resize(size_t(base.grid->cells));
+    lavaCol.crust.magmaticCrust[0].lava.volume = 10'000.0 * area;
 
     const SphereColumnLoad solidLoad = sphereColumnLoadAt(solidCol, 0);
     const SphereColumnLoad lavaLoad = sphereColumnLoadAt(lavaCol, 0);
@@ -629,10 +629,10 @@ void checkMoltenColumnMassAndPressure() {
            "molten lava expresses exact fusion volume expansion buoyancy", lavaLoad.airyM - solidLoad.airyM);
 
     // 2. 10 km molten mafic intrusion beneath 10 km solid basalt: 0 MPa mass loss + exact expansion buoyancy.
-    SpherePlanet intrCol = base;
-    intrCol.basalt[0] = 10'000.0 * area;
-    intrCol.magmaticCrust.resize(size_t(base.grid->cells));
-    intrCol.magmaticCrust[0].intrusion.volume = 10'000.0 * area;
+    planet::Planet intrCol = base;
+    intrCol.crust.basalt[0] = 10'000.0 * area;
+    intrCol.crust.magmaticCrust.resize(size_t(base.grid->cells));
+    intrCol.crust.magmaticCrust[0].intrusion.volume = 10'000.0 * area;
     const SphereColumnLoad intrLoad = sphereColumnLoadAt(intrCol, 0);
     const double solidMass = (solidLoad.crustM - solidLoad.airyM) * petrology::AsthenosphereDensity;
     const double intrMass = (intrLoad.crustM - intrLoad.airyM) * petrology::AsthenosphereDensity;
@@ -647,75 +647,75 @@ void checkMoltenColumnMassAndPressure() {
 
 void checkHydroIsostaticClosureAndPublishReadOnly() {
     // 1. Oceanic hydro-isostatic flexure <-> sea-level fixed-point convergence (#54 Item 3).
-    SpherePlanet ocean = evolveSpherePlanet(42, 0.0, 3);
+    planet::Planet ocean = evolveSpherePlanet(42, 0.0, 3);
     const grid::IcoGrid& g = *ocean.grid;
     ocean.state.magmaOceanClosed = true;
     ocean.state.mantlePotentialKelvin = mantle::ReferenceMantleKelvin;
-    ocean.surfaceKelvin = 288.0;
+    ocean.climate.surfaceKelvin = 288.0;
     ocean.state.surfaceThermalResponse = 0.0;
     ocean.state.lithosphereM = 60'000.0;
     ocean.state.mantleHeatFlux = 0.06;
     ocean.ledger.dissolvedWater = 0.0;
     ocean.ledger.trappedWater = 0.0;
-    std::fill(ocean.solidLid.begin(), ocean.solidLid.end(), 60'000.0f);
-    std::fill(ocean.magmaShare.begin(), ocean.magmaShare.end(), 0.0f);
+    std::fill(ocean.lid.solidLid.begin(), ocean.lid.solidLid.end(), 60'000.0f);
+    std::fill(ocean.crust.magmaShare.begin(), ocean.crust.magmaShare.end(), 0.0f);
     std::fill(ocean.mantle.temp.begin(), ocean.mantle.temp.end(), 0.0);
     std::fill(ocean.mantleTemp.begin(), ocean.mantleTemp.end(), 0.0f);
     double oceanVol = 0.0;
     for (int i = 0; i < g.cells; ++i) {
-        ocean.basalt[size_t(i)] = 7'000.0 * g.area[size_t(i)];
-        ocean.marineCellM3[size_t(i)] = 3'500.0 * g.area[size_t(i)];
-        oceanVol += ocean.marineCellM3[size_t(i)];
+        ocean.crust.basalt[size_t(i)] = 7'000.0 * g.area[size_t(i)];
+        ocean.ocean.marineCellM3[size_t(i)] = 3'500.0 * g.area[size_t(i)];
+        oceanVol += ocean.ocean.marineCellM3[size_t(i)];
     }
-    ocean.surfaceWater = oceanVol;
+    ocean.ocean.surfaceWater = oceanVol;
     ocean.ledger.waterInventory = oceanVol;
-    ocean.seaLevel = 0.0;
-    ocean.oceanWet.assign(size_t(g.cells), 1);
+    ocean.ocean.seaLevel = 0.0;
+    ocean.ocean.oceanWet.assign(size_t(g.cells), 1);
     updateSphereElevation(ocean);
     settleSphereStandingWater(ocean, false, false);
     // Perturb oceanic crust uniformly by +3 km (triggers ~453 m / -213 m oscillation without closure).
-    for (int i = 0; i < g.cells; ++i) ocean.basalt[size_t(i)] += 3'000.0 * g.area[size_t(i)];
-    ocean.ledger.initialBasalt = std::accumulate(ocean.basalt.begin(), ocean.basalt.end(), 0.0)
+    for (int i = 0; i < g.cells; ++i) ocean.crust.basalt[size_t(i)] += 3'000.0 * g.area[size_t(i)];
+    ocean.ledger.initialBasalt = std::accumulate(ocean.crust.basalt.begin(), ocean.crust.basalt.end(), 0.0)
         + ocean.ledger.interiorBasalt;
     ocean.nextStepYears = 1.0e5;
     expect(stepSpherePlanet(ocean, 1.0e5), "oceanic hydro-isostatic probe advances one step");
-    const double seaAfterStep = ocean.seaLevel;
-    const std::vector<float> elevAfterStep = ocean.elevation;
+    const double seaAfterStep = ocean.ocean.seaLevel;
+    const std::vector<float> elevAfterStep = ocean.topography.elevation;
     updateSphereElevation(ocean);
     settleSphereStandingWater(ocean, false, false);
-    const double residualSeaM = std::abs(ocean.seaLevel - seaAfterStep);
+    const double residualSeaM = std::abs(ocean.ocean.seaLevel - seaAfterStep);
     double residualElevM = 0.0;
     for (size_t i = 0; i < elevAfterStep.size(); ++i)
-        residualElevM = std::max(residualElevM, std::abs(double(ocean.elevation[i]) - double(elevAfterStep[i])));
+        residualElevM = std::max(residualElevM, std::abs(double(ocean.topography.elevation[i]) - double(elevAfterStep[i])));
     expect(residualSeaM < 0.5 && residualElevM < 0.5 && waterBudgetError(ocean) < 1.0e-12,
            "hydro-isostatic flexure-sea-level closure converges to < 0.5 m with exact water conservation",
            std::max(residualSeaM, residualElevM));
 
     // 2. Read-only publishSurface & bit-identical continuous vs interrupted geotherm (#56 Item 1).
-    const SpherePlanet continuous = evolveSpherePlanet(42, 2.0e6, 2);
-    SpherePlanet mid = evolveSpherePlanet(42, 1.0e6, 2);
-    const std::vector<float> geothermBefore = mid.geotherm;
-    const std::vector<float> digFloorBefore = mid.digFloor;
+    const planet::Planet continuous = evolveSpherePlanet(42, 2.0e6, 2);
+    planet::Planet mid = evolveSpherePlanet(42, 1.0e6, 2);
+    const std::vector<float> geothermBefore = mid.crust.geotherm;
+    const std::vector<float> digFloorBefore = mid.crust.digFloor;
     publishSpherePlanetSurface(mid);
-    expect(mid.geotherm == geothermBefore && mid.digFloor == digFloorBefore,
+    expect(mid.crust.geotherm == geothermBefore && mid.crust.digFloor == digFloorBefore,
            "publishSpherePlanetSurface never mutates authoritative geotherm or digFloor");
-    const SpherePlanet resumed = seekSpherePlanet(mid, 2.0e6);
-    expect(resumed.geotherm == continuous.geotherm && resumed.digFloor == continuous.digFloor
-           && resumed.elevation == continuous.elevation && resumed.ledger.eroded == continuous.ledger.eroded,
+    const planet::Planet resumed = seekSpherePlanet(mid, 2.0e6);
+    expect(resumed.crust.geotherm == continuous.crust.geotherm && resumed.crust.digFloor == continuous.crust.digFloor
+           && resumed.topography.elevation == continuous.topography.elevation && resumed.ledger.eroded == continuous.ledger.eroded,
            "continuous vs published/resumed evolution is bit-identical for geotherm, elevation, and erosion");
 
     // 3. Hot dry thermal decarbonation runs during normal evolution when surfaceWater == 0 (#58 Item 3a).
-    SpherePlanet hotDry = evolveSpherePlanet(42, 0.0, 2);
+    planet::Planet hotDry = evolveSpherePlanet(42, 0.0, 2);
     hotDry.state.magmaOceanClosed = true;
     hotDry.state.mantlePotentialKelvin = 1600.0;
-    hotDry.surfaceKelvin = 1150.0;
+    hotDry.climate.surfaceKelvin = 1150.0;
     hotDry.state.surfaceThermalResponse = 0.0;
-    hotDry.surfaceWater = 0.0;
+    hotDry.ocean.surfaceWater = 0.0;
     hotDry.ledger.waterInventory = 0.0;
     hotDry.ledger.dissolvedWater = 0.0;
     hotDry.ledger.trappedWater = 0.0;
-    hotDry.marineCellM3.assign(size_t(hotDry.grid->cells), 0.0);
-    hotDry.freshwaterCellM3.assign(size_t(hotDry.grid->cells), 0.0);
+    hotDry.ocean.marineCellM3.assign(size_t(hotDry.grid->cells), 0.0);
+    hotDry.hydrology.freshwaterCellM3.assign(size_t(hotDry.grid->cells), 0.0);
     const double carbSeed = 1.0e20;
     hotDry.carbon.mantleMol -= carbSeed;
     hotDry.carbon.silicateCalciumMol -= carbSeed;
@@ -732,8 +732,8 @@ void checkHydroIsostaticClosureAndPublishReadOnly() {
 
 void checkSlabThermalStateOwnership() {
     // 1. advanceSlabPath exports positive deliveredThermalDeficitJ directly from slab intake.
-    SlabPath path;
-    SlabPathIntake intake;
+    tectonics::SlabPath path;
+    tectonics::SlabPathIntake intake;
     intake.material.basalt = 7'000.0 * 1.0e10;
     intake.basaltTopPressurePa = 1.0e5;
     intake.basaltBasePressurePa = 1.0e5 + physics::Gravity * petrology::BasaltDensity * 7'000.0;
@@ -748,16 +748,16 @@ void checkSlabThermalStateOwnership() {
 
     // 2. Slab cooling in projectTectonicFeedbackToMantle is owned by the subducted slab
     //    and stays strictly unchanged when the surface donor cell is mutated afterward (#56 Item 2).
-    SpherePlanet p = evolveSpherePlanet(42, 0.0, 3);
+    planet::Planet p = evolveSpherePlanet(42, 0.0, 3);
     const grid::IcoGrid& g = *p.grid;
     p.state.magmaOceanClosed = true;
     p.state.mantlePotentialKelvin = mantle::ReferenceMantleKelvin;
-    p.surfaceKelvin = 288.0;
+    p.climate.surfaceKelvin = 288.0;
     p.state.surfaceThermalResponse = 0.0;
     p.state.lithosphereM = 75'000.0;
-    std::fill(p.solidLid.begin(), p.solidLid.end(), 75'000.0f);
-    std::fill(p.magmaShare.begin(), p.magmaShare.end(), 0.0f);
-    for (int i = 0; i < g.cells; ++i) p.basalt[size_t(i)] = 7'000.0 * g.area[size_t(i)];
+    std::fill(p.lid.solidLid.begin(), p.lid.solidLid.end(), 75'000.0f);
+    std::fill(p.crust.magmaShare.begin(), p.crust.magmaShare.end(), 0.0f);
+    for (int i = 0; i < g.cells; ++i) p.crust.basalt[size_t(i)] = 7'000.0 * g.area[size_t(i)];
     p.tectonics.slabBasalt[0][0] = 6'000.0 * g.area[0];
     // Run one tectonic step so stepSphereTectonics owns and populates slabThermalDeficitJ.
     stepSphereTectonics(p, 1.0e6, {}, nullptr);
@@ -783,8 +783,8 @@ void checkSlabThermalStateOwnership() {
     const double powerBeforeGW = totalSlabPowerW(coolingBefore) * 1.0e-9;
 
     // Mutate the surface donor cell destructively (zero lid and zero basalt).
-    p.solidLid[0] = 0.0f;
-    p.basalt[0] = 0.0;
+    p.lid.solidLid[0] = 0.0f;
+    p.crust.basalt[0] = 0.0;
     projectTectonicFeedbackToMantle(p, 50'000.0, cond, coolingAfter);
     const double powerAfterGW = totalSlabPowerW(coolingAfter) * 1.0e-9;
 
@@ -805,14 +805,14 @@ void testSphereVolcanic() {
     checkSlabRollbackAndBackArc();
     checkChamber();
     checkFallStorage();
-    const SpherePlanet planet = evolveSpherePlanet(42, 4.6e9, 4);
-    const std::vector<GeoSite> sites = extractGeoSites(planet);
-    const auto vent = std::find_if(sites.begin(), sites.end(), [](const GeoSite& site) {
-        return site.kind == GeoEventKind::Eruption && !site.submarine;
+    const planet::Planet planet = evolveSpherePlanet(42, 4.6e9, 4);
+    const std::vector<seismology::GeoSite> sites = extractGeoSites(planet);
+    const auto vent = std::find_if(sites.begin(), sites.end(), [](const seismology::GeoSite& site) {
+        return site.kind == seismology::GeoEventKind::Eruption && !site.submarine;
     });
     expect(vent != sites.end(), "mature planet maps a dry volcanic vent");
     for (const auto& site : sites) {
-        if (site.kind != GeoEventKind::Eruption) continue;
+        if (site.kind != seismology::GeoEventKind::Eruption) continue;
         const auto floor = sampleSphereTerrain(planet, site.unitDir);
         expect(floor.ground == site.ventElevationM
                && (sphereWaterSurface(floor) > floor.ground) == site.submarine,

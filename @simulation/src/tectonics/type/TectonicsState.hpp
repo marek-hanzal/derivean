@@ -1,6 +1,6 @@
 #pragma once
 
-#include "sphere/fn/SphereSlabPath.hpp"
+#include "tectonics/type/SlabPath.hpp"
 
 #include <array>
 #include <cstdint>
@@ -12,8 +12,10 @@ struct LidMomentumGeometry;
 } // namespace derivean::rheology
 
 namespace derivean::sim {
-
 struct ArcGeometry;
+} // namespace derivean::sim
+
+namespace derivean::tectonics {
 
 struct SlabWater {
     double shallow{}; // m³ mineral-bound water from the upper hydrated crust
@@ -29,21 +31,10 @@ struct ArcSupply {
     bool operator==(const ArcSupply&) const = default;
 };
 
-struct SlabPathContact {
-    int32_t donor{};
-    int32_t edge{};
-    // Carries pending parcels, attached buoyancy, dynamic dip angle, and rollback state
-    // (Lallemand et al. 2005; Schellart et al. 2007; Funiciello et al. 2008).
-    SlabPath path;
-
-    double arcOffsetM() const { return slabArcOffsetM(path.dipRad); }
-    bool operator==(const SlabPathContact&) const = default;
-};
-
-struct SphereTectonics {
-    bool nucleated{};             // a conductive solid lid can carry stress
-    std::vector<float> damage;    // 0..1 permanent weakening with slow healing
-    std::vector<float> faultPlasticSlipM; // m advected localized plastic slip with thermal healing (Li & Gurnis 2024)
+struct TectonicsState {
+    bool nucleated{};                       // a conductive solid lid can carry stress
+    std::vector<float> damage;              // 0..1 permanent weakening with slow healing
+    std::vector<float> faultPlasticSlipM;   // m advected localized plastic slip with thermal healing (Li & Gurnis 2024)
     // m³ basalt, including basaltic sediment, in slabs attached to each
     // outgoing face. Slot k dips below the cell's kth neighbor.
     std::vector<std::array<double, 6>> slabBasalt;
@@ -55,12 +46,12 @@ struct SphereTectonics {
     // so upper-mantle cooling stays independent of later surface donor-cell changes.
     std::vector<std::array<double, 6>> slabThermalDeficitJ;
     std::vector<std::array<SlabWater, 6>> slabWater; // same contacts, allocated on hydration
-    std::vector<SlabPathContact> underthrust; // sparse directed shallow paths in donor order
-    std::vector<ArcSupply> arcSupply; // previous interval's throughput at the wedge columns
-    std::shared_ptr<const ArcGeometry> arcGeometry;
+    std::vector<SlabPathContact> underthrust;        // sparse directed shallow paths in donor order
+    std::vector<ArcSupply> arcSupply;                // previous interval's throughput at the wedge columns
+    std::shared_ptr<const sim::ArcGeometry> arcGeometry;
     std::shared_ptr<const rheology::LidMomentumGeometry> lidGeometry;
-    double lastForceError{}; // latest viscoplastic nonlinear force residual (<= 1.0 converged)
+    double lastForceError{};      // latest viscoplastic nonlinear force residual (<= 1.0 converged)
     bool lastSolveConverged{true}; // true when nonlinear solver met force error <= 1.0
 };
 
-} // namespace derivean::sim
+} // namespace derivean::tectonics

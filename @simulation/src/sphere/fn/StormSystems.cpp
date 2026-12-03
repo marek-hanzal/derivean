@@ -109,8 +109,8 @@ std::pair<double, double> computeIntensityDynamics(const SpectralAir& air, const
     return {target, 1.0 / (0.25 * 86400.0)};
 }
 
-bool trySpawnStorm(SpectralAir& air, const SpherePlanet& planet, StormKind kind, bool mature, double spawnTime) {
-    if (planet.surfaceWater <= 0.0) return false;
+bool trySpawnStorm(SpectralAir& air, const planet::Planet& planet, StormKind kind, bool mature, double spawnTime) {
+    if (planet.ocean.surfaceWater <= 0.0) return false;
     const spectral::SpectralBasis& b = air.basis;
     const double minSepKm = kind == StormKind::Extratropical ? 2600.0 : (kind == StormKind::Hurricane ? 2200.0 : 1400.0);
 
@@ -192,17 +192,17 @@ bool trySpawnStorm(SpectralAir& air, const SpherePlanet& planet, StormKind kind,
 
 } // namespace
 
-void initStormSystems(SpectralAir& air, const SpherePlanet& planet) {
+void initStormSystems(SpectralAir& air, const planet::Planet& planet) {
     air.storms.clear();
     air.stormRng = splitMix64(planet.seed ^ 0x485552524943414EULL);
-    if (planet.surfaceWater <= 0.0) return;
+    if (planet.ocean.surfaceWater <= 0.0) return;
     for (int i = 0; i < TargetHurricanes; ++i) trySpawnStorm(air, planet, StormKind::Hurricane, true, air.timeSeconds);
     for (int i = 0; i < TargetExtratropical; ++i) trySpawnStorm(air, planet, StormKind::Extratropical, true, air.timeSeconds);
     for (int i = 0; i < TargetSupercells; ++i) trySpawnStorm(air, planet, StormKind::Supercell, true, air.timeSeconds);
 }
 
-void stepStormSystems(SpectralAir& air, const SpherePlanet& planet, double dt, double stepEndTime) {
-    if (planet.surfaceWater <= 0.0 || dt <= 0.0) return;
+void stepStormSystems(SpectralAir& air, const planet::Planet& planet, double dt, double stepEndTime) {
+    if (planet.ocean.surfaceWater <= 0.0 || dt <= 0.0) return;
     const spectral::SpectralBasis& b = air.basis;
     const bool hasEndTime = std::isfinite(stepEndTime);
 

@@ -20,6 +20,7 @@
 #include "sphere/fn/SphereWind.hpp"
 #include "sphere/type/SphereChannels.hpp"
 
+#include "ocean/constant/SeaLevel.hpp"
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -39,42 +40,42 @@ void require(bool pass, const char* message) {
     std::exit(1);
 }
 
-SpherePlanet slopedDrainage() {
-    SpherePlanet world;
+planet::Planet slopedDrainage() {
+    planet::Planet world;
     world.grid = std::make_shared<const grid::IcoGrid>(grid::makeIcoGrid(3));
     const auto& grid = *world.grid;
     world.time = 16e6;
-    world.seaLevel = -1800.0;
-    world.elevation.resize(grid.cells);
-    world.felsic.resize(grid.cells);
-    world.basalt.resize(grid.cells);
-    world.sediment.resize(grid.cells);
-    world.basaltSediment.resize(grid.cells);
-    world.macroGrad.resize(grid.cells);
-    world.oceanWet.resize(grid.cells);
-    world.oceanMask.resize(grid.cells);
-    world.basement.resize(grid.cells);
-    world.magmaShare.resize(grid.cells);
-    world.temperature.assign(grid.cells, 293.15f);
-    world.precipitation.assign(grid.cells, 2.3f);
-    world.geotherm.assign(grid.cells, 0.04f);
-    world.digFloor.assign(grid.cells, 4000.0f);
-    world.landformExchange.resize(grid.cells);
+    world.ocean.seaLevel = -1800.0;
+    world.topography.elevation.resize(grid.cells);
+    world.crust.felsic.resize(grid.cells);
+    world.crust.basalt.resize(grid.cells);
+    world.crust.sediment.resize(grid.cells);
+    world.crust.basaltSediment.resize(grid.cells);
+    world.topography.macroGrad.resize(grid.cells);
+    world.ocean.oceanWet.resize(grid.cells);
+    world.ocean.oceanMask.resize(grid.cells);
+    world.crust.basement.resize(grid.cells);
+    world.crust.magmaShare.resize(grid.cells);
+    world.climate.temperature.assign(grid.cells, 293.15f);
+    world.climate.precipitation.assign(grid.cells, 2.3f);
+    world.crust.geotherm.assign(grid.cells, 0.04f);
+    world.crust.digFloor.assign(grid.cells, 4000.0f);
+    world.hydrology.landformExchange.resize(grid.cells);
     const geometry::Vec3 height{4200.0, 0.0, 900.0};
     for (int i = 0; i < grid.cells; ++i) {
         const geometry::Vec3 u = grid.centre[i];
         const double area = grid.area[i];
-        world.elevation[i] = float(dot(u, height));
-        world.macroGrad[i] = (height - u * dot(u, height)) * (1.0 / geometry::PlanetRadius);
-        world.felsic[i] = u.z > 0.0 ? area * 8000.0 : 0.0;
-        world.basalt[i] = area * 9000.0;
-        world.sediment[i] = area * 4.0;
-        world.basaltSediment[i] = area * 3.0;
-        world.basement[i] = u.z > 0.0 ? petrology::Basement::Craton : petrology::Basement::Oceanic;
-        if (world.elevation[i] < world.seaLevel) {
-            world.oceanWet[i] = 1;
-            world.oceanMask[i] = 1.0f;
-            world.surfaceWater += (world.seaLevel - world.elevation[i]) * area;
+        world.topography.elevation[i] = float(dot(u, height));
+        world.topography.macroGrad[i] = (height - u * dot(u, height)) * (1.0 / geometry::PlanetRadius);
+        world.crust.felsic[i] = u.z > 0.0 ? area * 8000.0 : 0.0;
+        world.crust.basalt[i] = area * 9000.0;
+        world.crust.sediment[i] = area * 4.0;
+        world.crust.basaltSediment[i] = area * 3.0;
+        world.crust.basement[i] = u.z > 0.0 ? petrology::Basement::Craton : petrology::Basement::Oceanic;
+        if (world.topography.elevation[i] < world.ocean.seaLevel) {
+            world.ocean.oceanWet[i] = 1;
+            world.ocean.oceanMask[i] = 1.0f;
+            world.ocean.surfaceWater += (world.ocean.seaLevel - world.topography.elevation[i]) * area;
         }
     }
     return world;
@@ -107,7 +108,7 @@ geometry::Vec3 directionAt(const std::vector<geometry::Vec3>& positions, const g
                       positions[sample.v[2]] * sample.w[2]);
 }
 
-void checkTerrainSampling(const SpherePlanet& regional, const SpherePlanet& detailed) {
+void checkTerrainSampling(const planet::Planet& regional, const planet::Planet& detailed) {
     const auto& fine = *detailed.landform->grid;
     int best = -1;
     double largest = 0.0;
@@ -182,21 +183,21 @@ void checkShoreline(core::Workers& workers) {
     auto regional = slopedDrainage();
     const auto& grid = *regional.grid;
     const auto mixed = std::find_if(grid.triangles.begin(), grid.triangles.end(), [&](const grid::IcoTriangle& face) {
-        return std::count_if(face.v.begin(), face.v.end(), [&](int i) { return regional.oceanWet[i]; }) == 1;
+        return std::count_if(face.v.begin(), face.v.end(), [&](int i) { return regional.ocean.oceanWet[i]; }) == 1;
     });
     require(mixed != grid.triangles.end(), "the coastal fixture has one wet corner and two dry corners");
     constexpr double WetDepthM = 100.0, DryRiseM = 1000.0;
     for (int i : mixed->v) {
-        const float elevation = float(regional.seaLevel + (regional.oceanWet[i] ? -WetDepthM : DryRiseM));
-        if (regional.oceanWet[i]) regional.surfaceWater += grid.area[i] * (regional.elevation[i] - elevation);
-        regional.elevation[i] = elevation;
+        const float elevation = float(regional.ocean.seaLevel + (regional.ocean.oceanWet[i] ? -WetDepthM : DryRiseM));
+        if (regional.ocean.oceanWet[i]) regional.ocean.surfaceWater += grid.area[i] * (regional.topography.elevation[i] - elevation);
+        regional.topography.elevation[i] = elevation;
     }
 
-    erodeSphereSurface(regional, regional.time, regional.landformExchange);
+    erodeSphereSurface(regional, regional.time, regional.hydrology.landformExchange);
     auto detailed = regional;
     advanceSphereLandform(detailed, &workers, regional.time);
     require(detailed.landform && std::any_of(mixed->v.begin(), mixed->v.end(), [&](int i) {
-        return !regional.oceanWet[i] && detailed.landform->active[i];
+        return !regional.ocean.oceanWet[i] && detailed.landform->active[i];
     }), "accepted transfer creates fine relief in the dry part of a coastal column");
 
     const auto checkPoint = [&](geometry::Vec3 u) {
@@ -210,7 +211,7 @@ void checkShoreline(core::Workers& workers) {
     for (const double wetWeight : {0.80, 0.98}) {
         grid::TriangleSample across{mixed->v, {}};
         for (size_t k = 0; k < across.v.size(); ++k)
-            across.w[k] = regional.oceanWet[across.v[k]] ? wetWeight : 0.5 * (1.0 - wetWeight);
+            across.w[k] = regional.ocean.oceanWet[across.v[k]] ? wetWeight : 0.5 * (1.0 - wetWeight);
         const bool submerged = std::lerp(DryRiseM, -WetDepthM, wetWeight) < 0.0;
         require(checkPoint(directionAt(grid.centre, across)) == submerged,
                 "local sampling crosses the actual water contact within one coarse triangle");
@@ -219,7 +220,7 @@ void checkShoreline(core::Workers& workers) {
     const auto& fine = *detailed.landform->grid;
     for (int coarse = 0; coarse < int(grid.triangles.size()); ++coarse) {
         const auto& corners = grid.triangles[coarse].v;
-        const auto wet = std::count_if(corners.begin(), corners.end(), [&](int i) { return regional.oceanWet[i]; });
+        const auto wet = std::count_if(corners.begin(), corners.end(), [&](int i) { return regional.ocean.oceanWet[i]; });
         if (wet == 0 || wet == 3) continue;
         const int first = 16 * coarse;
         for (int face = first; face < first + 16; ++face)
@@ -236,23 +237,23 @@ bool closeRel(double a, double b, double relTol = 1.0e-12) {
 void checkDrainageContinuity(core::Workers& single, core::Workers& parallel) {
     auto world = slopedDrainage();
     const auto& grid = *world.grid;
-    world.freshwaterLevel.assign(size_t(grid.cells), DryWaterLevel);
+    world.hydrology.freshwaterLevel.assign(size_t(grid.cells), ocean::DryWaterLevel);
 
     // Pick a high dry interior L5 cell as a real endorheic lake (freshwaterLevel > elevation).
     int lakeCell = -1;
     for (int i = 0; i < grid.cells; ++i) {
-        if (world.oceanWet[size_t(i)]) continue;
+        if (world.ocean.oceanWet[size_t(i)]) continue;
         bool interior = true;
         for (int k = 0; k < grid.degree[size_t(i)]; ++k)
-            if (world.oceanWet[size_t(grid.neighbors[size_t(i)][k])]) interior = false;
-        if (interior && world.elevation[size_t(i)] > 1500.0f) {
+            if (world.ocean.oceanWet[size_t(grid.neighbors[size_t(i)][k])]) interior = false;
+        if (interior && world.topography.elevation[size_t(i)] > 1500.0f) {
             lakeCell = i;
             break;
         }
     }
     require(lakeCell >= 0, "slopedDrainage has a high dry interior cell for an endorheic lake");
-    world.elevation[size_t(lakeCell)] -= 600.0f;
-    world.freshwaterLevel[size_t(lakeCell)] = double(world.elevation[size_t(lakeCell)]) + 250.0;
+    world.topography.elevation[size_t(lakeCell)] -= 600.0f;
+    world.hydrology.freshwaterLevel[size_t(lakeCell)] = double(world.topography.elevation[size_t(lakeCell)]) + 250.0;
 
     auto detail = grid::makeDetailGrid(world.grid);
     auto landform = std::make_shared<SphereLandform>();
@@ -361,7 +362,7 @@ void checkCoastalAndAeolianExchange(core::Workers& workers) {
     {
         auto fast = slopedDrainage();
         fast.time = 2.0e6;
-        erodeSphereSurface(fast, 2.0e6, fast.landformExchange);
+        erodeSphereSurface(fast, 2.0e6, fast.hydrology.landformExchange);
         advanceSphereLandform(fast, &workers, 2.0e6);
         require(fast.landform && fast.landform->years == fast.time &&
                 std::any_of(fast.landform->active.begin(), fast.landform->active.end(),
@@ -372,57 +373,57 @@ void checkCoastalAndAeolianExchange(core::Workers& workers) {
 
     // 2b. Coastal cliff retreat & sediment rework exchange conservation (< 1e-12).
     {
-        SpherePlanet coast;
+        planet::Planet coast;
         coast.grid = std::make_shared<const grid::IcoGrid>(grid::makeIcoGrid(4));
         const auto& grid = *coast.grid;
         const size_t n = size_t(grid.cells);
         const int sea = grid::locateCell(grid, {1.0, 0.0, 0.0});
         coast.mantle.omega = 7.292115e-5;
-        coast.seaLevel = 0.0;
-        coast.surfaceKelvin = 290.0;
-        coast.salinity = 35.0;
-        coast.elevation.assign(n, 60.0f);
-        coast.elevation[size_t(sea)] = -120.0f;
-        coast.surfaceWater = 120.0 * grid.area[size_t(sea)];
-        coast.oceanWet.assign(n, 0);
-        coast.oceanWet[size_t(sea)] = 1;
-        coast.oceanMask.assign(n, 0.0f);
-        coast.oceanMask[size_t(sea)] = 1.0f;
-        coast.magmaShare.assign(n, 0.0f);
-        coast.temperature.assign(n, 290.0f);
-        coast.precipitation.assign(n, 1.5f);
-        coast.felsic.assign(n, 0.0);
-        coast.basalt.assign(n, 0.0);
-        coast.sediment.assign(n, 0.0);
-        coast.basaltSediment.assign(n, 0.0);
-        coast.alteredCrust.resize(n);
-        coast.landformExchange.resize(n);
+        coast.ocean.seaLevel = 0.0;
+        coast.climate.surfaceKelvin = 290.0;
+        coast.ocean.salinity = 35.0;
+        coast.topography.elevation.assign(n, 60.0f);
+        coast.topography.elevation[size_t(sea)] = -120.0f;
+        coast.ocean.surfaceWater = 120.0 * grid.area[size_t(sea)];
+        coast.ocean.oceanWet.assign(n, 0);
+        coast.ocean.oceanWet[size_t(sea)] = 1;
+        coast.ocean.oceanMask.assign(n, 0.0f);
+        coast.ocean.oceanMask[size_t(sea)] = 1.0f;
+        coast.crust.magmaShare.assign(n, 0.0f);
+        coast.climate.temperature.assign(n, 290.0f);
+        coast.climate.precipitation.assign(n, 1.5f);
+        coast.crust.felsic.assign(n, 0.0);
+        coast.crust.basalt.assign(n, 0.0);
+        coast.crust.sediment.assign(n, 0.0);
+        coast.crust.basaltSediment.assign(n, 0.0);
+        coast.crust.alteredCrust.resize(n);
+        coast.hydrology.landformExchange.resize(n);
         for (int k = 0; k < grid.degree[size_t(sea)]; ++k) {
             const size_t j = size_t(grid.neighbors[size_t(sea)][k]);
-            coast.felsic[j] = 10.0 * grid.area[j];
-            coast.basalt[j] = 500.0 * grid.area[j];
-            coast.sediment[j] = 0.02 * grid.area[j];
-            coast.basaltSediment[j] = 0.01 * grid.area[j];
+            coast.crust.felsic[j] = 10.0 * grid.area[j];
+            coast.crust.basalt[j] = 500.0 * grid.area[j];
+            coast.crust.sediment[j] = 0.02 * grid.area[j];
+            coast.crust.basaltSediment[j] = 0.01 * grid.area[j];
         }
-        const auto beforeFelsic = coast.felsic;
-        const auto beforeBasalt = coast.basalt;
-        const auto beforeSed = coast.sediment;
-        const auto beforeBasSed = coast.basaltSediment;
+        const auto beforeFelsic = coast.crust.felsic;
+        const auto beforeBasalt = coast.crust.basalt;
+        const auto beforeSed = coast.crust.sediment;
+        const auto beforeBasSed = coast.crust.basaltSediment;
 
-        erodeSphereCoasts(coast, 10.0e6, &workers, coast.landformExchange);
+        erodeSphereCoasts(coast, 10.0e6, &workers, coast.hydrology.landformExchange);
 
         double removedFelsic = 0.0, removedBasalt = 0.0;
         double depositedFelsic = 0.0, depositedBasalt = 0.0;
         for (size_t i = 0; i < n; ++i) {
-            const auto& ex = coast.landformExchange[i];
-            const double res = coast.alteredCrust[i].residue;
-            require(closeRel(beforeFelsic[i] - coast.felsic[i], ex.removedM3[0]),
+            const auto& ex = coast.hydrology.landformExchange[i];
+            const double res = coast.crust.alteredCrust[i].residue;
+            require(closeRel(beforeFelsic[i] - coast.crust.felsic[i], ex.removedM3[0]),
                     "coastal exchange matches per-cell felsic bedrock cut to < 1e-12");
-            require(closeRel(beforeBasalt[i] - (coast.basalt[i] + res), ex.removedM3[1]),
+            require(closeRel(beforeBasalt[i] - (coast.crust.basalt[i] + res), ex.removedM3[1]),
                     "coastal exchange matches per-cell basalt bedrock cut to < 1e-12");
-            require(closeRel(coast.sediment[i] - beforeSed[i], ex.depositedM3[0] - ex.removedM3[2]),
+            require(closeRel(coast.crust.sediment[i] - beforeSed[i], ex.depositedM3[0] - ex.removedM3[2]),
                     "coastal exchange matches per-cell felsic cover balance to < 1e-12");
-            require(closeRel(coast.basaltSediment[i] - beforeBasSed[i], ex.depositedM3[1] - ex.removedM3[3]),
+            require(closeRel(coast.crust.basaltSediment[i] - beforeBasSed[i], ex.depositedM3[1] - ex.removedM3[3]),
                     "coastal exchange matches per-cell basaltic cover balance to < 1e-12");
             removedFelsic += ex.removedM3[0] + ex.removedM3[2];
             removedBasalt += ex.removedM3[1] + ex.removedM3[3];
@@ -437,50 +438,50 @@ void checkCoastalAndAeolianExchange(core::Workers& workers) {
 
     // 2c. Aeolian sand deflation & deposition exchange conservation (< 1e-12).
     {
-        SpherePlanet wind;
+        planet::Planet wind;
         wind.grid = std::make_shared<const grid::IcoGrid>(grid::makeIcoGrid(4));
         const auto& grid = *wind.grid;
         const size_t n = size_t(grid.cells);
-        wind.elevation.assign(n, 100.0f);
-        wind.felsic.assign(n, 0.0);
-        wind.basalt.assign(n, 0.0);
-        wind.sediment.assign(n, 0.0);
-        wind.basaltSediment.assign(n, 0.0);
-        wind.temperature.assign(n, 293.15f);
-        wind.precipitation.assign(n, 0.0f);
-        wind.solidLid.assign(n, 60'000.0f);
-        wind.magmaShare.assign(n, 0.0f);
-        wind.oceanWet.assign(n, 0);
-        wind.freshwaterLevel.assign(n, DryWaterLevel);
-        wind.marinePoolLevel.assign(n, DryWaterLevel);
-        wind.surfaceKelvin = 293.15;
+        wind.topography.elevation.assign(n, 100.0f);
+        wind.crust.felsic.assign(n, 0.0);
+        wind.crust.basalt.assign(n, 0.0);
+        wind.crust.sediment.assign(n, 0.0);
+        wind.crust.basaltSediment.assign(n, 0.0);
+        wind.climate.temperature.assign(n, 293.15f);
+        wind.climate.precipitation.assign(n, 0.0f);
+        wind.lid.solidLid.assign(n, 60'000.0f);
+        wind.crust.magmaShare.assign(n, 0.0f);
+        wind.ocean.oceanWet.assign(n, 0);
+        wind.hydrology.freshwaterLevel.assign(n, ocean::DryWaterLevel);
+        wind.ocean.marinePoolLevel.assign(n, ocean::DryWaterLevel);
+        wind.climate.surfaceKelvin = 293.15;
         wind.mantle.omega = 7.292115e-5;
         wind.state.surfacePressurePa = 101325.0;
         wind.state.co2Bar = 0.0004;
         wind.state.oxygenBar = 0.21;
         wind.state.landFlora = 0.0;
-        wind.landformExchange.resize(n);
+        wind.hydrology.landformExchange.resize(n);
         // Seed a band of equatorial cells so cells both donate and receive in the same step.
         for (size_t i = 0; i < n; ++i) {
             if (std::abs(grid.centre[i].z) < 0.25) {
-                wind.sediment[i] = 2.5 * grid.area[i];
-                wind.basaltSediment[i] = 1.25 * grid.area[i];
+                wind.crust.sediment[i] = 2.5 * grid.area[i];
+                wind.crust.basaltSediment[i] = 1.25 * grid.area[i];
             }
         }
-        const auto beforeSed = wind.sediment;
-        const auto beforeBasSed = wind.basaltSediment;
+        const auto beforeSed = wind.crust.sediment;
+        const auto beforeBasSed = wind.crust.basaltSediment;
 
-        const auto step = transportSphereSand(wind, 1.0e4, true, &workers, wind.landformExchange);
+        const auto step = transportSphereSand(wind, 1.0e4, true, &workers, wind.hydrology.landformExchange);
         require(step.moved, "aeolian fixture transports equatorial sand");
 
         double remF = 0.0, remB = 0.0, depF = 0.0, depB = 0.0;
         for (size_t i = 0; i < n; ++i) {
-            const auto& ex = wind.landformExchange[i];
+            const auto& ex = wind.hydrology.landformExchange[i];
             require(ex.removedM3[0] == 0.0 && ex.removedM3[1] == 0.0,
                     "aeolian saltation does not debit bedrock exchange");
-            require(closeRel(wind.sediment[i] - beforeSed[i], ex.depositedM3[0] - ex.removedM3[2]),
+            require(closeRel(wind.crust.sediment[i] - beforeSed[i], ex.depositedM3[0] - ex.removedM3[2]),
                     "aeolian exchange matches per-cell felsic sediment change to < 1e-12");
-            require(closeRel(wind.basaltSediment[i] - beforeBasSed[i], ex.depositedM3[1] - ex.removedM3[3]),
+            require(closeRel(wind.crust.basaltSediment[i] - beforeBasSed[i], ex.depositedM3[1] - ex.removedM3[3]),
                     "aeolian exchange matches per-cell basaltic sediment change to < 1e-12");
             remF += ex.removedM3[2];
             remB += ex.removedM3[3];
@@ -534,10 +535,10 @@ void checkMultiTributaryAndGorgeIncision(core::Workers& workers) {
 
         const auto columns = readSphereRiverTerrain(world, &workers);
         const auto flow = routeLandformChannels(*bed->grid, columns, bed->relief, &workers);
-        std::vector<SphereRiverExchange> paid(size_t(grid.cells));
+        std::vector<hydrology::RiverExchange> paid(size_t(grid.cells));
         double budget = 0.0;
         for (size_t i = 0; i < paid.size(); ++i) {
-            if (!world.oceanWet[i]) {
+            if (!world.ocean.oceanWet[i]) {
                 paid[i].removedM3[1] = 5.0e12;
                 budget += paid[i].removedM3[1];
             }
@@ -592,36 +593,36 @@ void checkMultiTributaryAndGorgeIncision(core::Workers& workers) {
         const auto& grid = *gorge.grid;
         // Shape a V-valley draining toward -x so runoff concentrates strongly along u.z ~ 0,
         // and enable finite sea-level base-level margin (oceanMask = 1) on dry cells.
-        gorge.seaLevel = -1000.0;
-        gorge.surfaceWater = 0.0;
-        gorge.oceanWet.assign(size_t(grid.cells), 0);
-        gorge.oceanMask.assign(size_t(grid.cells), 1.0f);
+        gorge.ocean.seaLevel = -1000.0;
+        gorge.ocean.surfaceWater = 0.0;
+        gorge.ocean.oceanWet.assign(size_t(grid.cells), 0);
+        gorge.ocean.oceanMask.assign(size_t(grid.cells), 1.0f);
         for (int i = 0; i < grid.cells; ++i) {
             const geometry::Vec3 u = grid.centre[size_t(i)];
-            gorge.elevation[size_t(i)] = float(2500.0 * u.x + 2200.0 * std::abs(u.z));
-            gorge.felsic[size_t(i)] = 8000.0 * grid.area[size_t(i)];
-            gorge.sediment[size_t(i)] = 0.0;
-            gorge.basaltSediment[size_t(i)] = 0.0;
-            if (gorge.elevation[size_t(i)] < gorge.seaLevel) {
-                gorge.oceanWet[size_t(i)] = 1;
-                gorge.surfaceWater += (gorge.seaLevel - gorge.elevation[size_t(i)]) * grid.area[size_t(i)];
+            gorge.topography.elevation[size_t(i)] = float(2500.0 * u.x + 2200.0 * std::abs(u.z));
+            gorge.crust.felsic[size_t(i)] = 8000.0 * grid.area[size_t(i)];
+            gorge.crust.sediment[size_t(i)] = 0.0;
+            gorge.crust.basaltSediment[size_t(i)] = 0.0;
+            if (gorge.topography.elevation[size_t(i)] < gorge.ocean.seaLevel) {
+                gorge.ocean.oceanWet[size_t(i)] = 1;
+                gorge.ocean.surfaceWater += (gorge.ocean.seaLevel - gorge.topography.elevation[size_t(i)]) * grid.area[size_t(i)];
             }
         }
         int target = -1;
         float lowestDryElev = std::numeric_limits<float>::infinity();
         for (int i = 0; i < grid.cells; ++i) {
-            if (gorge.oceanWet[size_t(i)] || std::abs(grid.centre[size_t(i)].z) > 0.25) continue;
+            if (gorge.ocean.oceanWet[size_t(i)] || std::abs(grid.centre[size_t(i)].z) > 0.25) continue;
             bool allDry = true;
             for (int k = 0; k < grid.degree[size_t(i)]; ++k)
-                if (gorge.oceanWet[size_t(grid.neighbors[size_t(i)][k])]) allDry = false;
-            if (allDry && gorge.elevation[size_t(i)] < lowestDryElev) {
-                lowestDryElev = gorge.elevation[size_t(i)];
+                if (gorge.ocean.oceanWet[size_t(grid.neighbors[size_t(i)][k])]) allDry = false;
+            if (allDry && gorge.topography.elevation[size_t(i)] < lowestDryElev) {
+                lowestDryElev = gorge.topography.elevation[size_t(i)];
                 target = i;
             }
         }
         require(target >= 0, "gorge fixture finds a dry V-valley axis coarse cell");
-        const double approxMargin = double(gorge.elevation[size_t(target)]) - gorge.seaLevel;
-        gorge.landformExchange[size_t(target)].removedM3[0] = 3.0 * approxMargin * grid.area[size_t(target)];
+        const double approxMargin = double(gorge.topography.elevation[size_t(target)]) - gorge.ocean.seaLevel;
+        gorge.hydrology.landformExchange[size_t(target)].removedM3[0] = 3.0 * approxMargin * grid.area[size_t(target)];
         advanceSphereLandform(gorge, &workers, 1.0e6);
         require(gorge.landform && gorge.landform->active[size_t(target)], "gorge erosion produces active fine relief");
         const auto& detail = *gorge.landform->grid;
@@ -635,7 +636,7 @@ void checkMultiTributaryAndGorgeIncision(core::Workers& workers) {
                 deepestCut = cut;
                 deepestVertex = v;
                 const auto anchor = grid::detailAnchorAt(detail, v);
-                deepestMargin = grid::sampleField(gorge.elevation, anchor) - gorge.seaLevel;
+                deepestMargin = grid::sampleField(gorge.topography.elevation, anchor) - gorge.ocean.seaLevel;
             }
         }
         require(deepestVertex >= 0 && deepestCut > 0.50 * deepestMargin && deepestCut <= deepestMargin,
@@ -648,17 +649,17 @@ void checkMultiTributaryAndGorgeIncision(core::Workers& workers) {
         auto rec = gorge;
         auto pre = std::make_shared<SphereLandform>(*gorge.landform);
         const double priorDeepest = -double(pre->relief[size_t(deepestVertex)][0]);
-        const double deepestGround = grid::sampleField(rec.elevation, grid::detailAnchorAt(detail, deepestVertex));
-        double minRingElev = double(rec.elevation[size_t(target)]);
+        const double deepestGround = grid::sampleField(rec.topography.elevation, grid::detailAnchorAt(detail, deepestVertex));
+        double minRingElev = double(rec.topography.elevation[size_t(target)]);
         for (int k = 0; k < grid.degree[size_t(target)]; ++k)
-            minRingElev = std::min(minRingElev, double(rec.elevation[size_t(grid.neighbors[size_t(target)][k])]));
-        const double newSeaLevel = std::midpoint(rec.seaLevel, minRingElev);
+            minRingElev = std::min(minRingElev, double(rec.topography.elevation[size_t(grid.neighbors[size_t(target)][k])]));
+        const double newSeaLevel = std::midpoint(rec.ocean.seaLevel, minRingElev);
         require(newSeaLevel > deepestGround - priorDeepest && newSeaLevel < minRingElev,
                 "raised sea level clips the deepest gorge vertex while keeping the 1-ring dry");
-        rec.seaLevel = newSeaLevel;
+        rec.ocean.seaLevel = newSeaLevel;
         for (int i = 0; i < grid.cells; ++i) {
-            if (rec.oceanWet[size_t(i)] && double(rec.elevation[size_t(i)]) >= rec.seaLevel)
-                rec.elevation[size_t(i)] = float(rec.seaLevel - 100.0);
+            if (rec.ocean.oceanWet[size_t(i)] && double(rec.topography.elevation[size_t(i)]) >= rec.ocean.seaLevel)
+                rec.topography.elevation[size_t(i)] = float(rec.ocean.seaLevel - 100.0);
         }
         double maxBeforePos = 0.0;
         for (int k = detail.ownerOffsets[size_t(target)]; k < detail.ownerOffsets[size_t(target + 1)]; ++k) {
@@ -685,45 +686,45 @@ void checkMultiTributaryAndGorgeIncision(core::Workers& workers) {
 // subsurface voxel material/density (0 t/m² mass loss), and sampled compressed mafic crust
 // base matches SphereColumnLoad mechanical crust base to 0 m.
 void checkSubsurfaceLithologyAndMohoAlignment() {
-    SpherePlanet world;
+    planet::Planet world;
     world.grid = std::make_shared<const grid::IcoGrid>(grid::makeIcoGrid(2));
     const auto& grid = *world.grid;
     const size_t n = size_t(grid.cells);
     world.time = 4.6e9;
-    world.surfaceKelvin = 288.0;
+    world.climate.surfaceKelvin = 288.0;
     world.state.mantlePotentialKelvin = 1600.0;
     world.state.surfaceThermalResponse = 0.0;
     world.state.surfacePressurePa = 101325.0;
     world.state.lithosphereM = 120'000.0;
-    world.seaLevel = -500.0;
-    world.surfaceWater = 1.0e18;
-    world.elevation.assign(n, 200.0f);
-    world.felsic.resize(n);
-    world.basalt.resize(n);
-    world.sediment.resize(n);
-    world.basaltSediment.assign(n, 0.0);
-    world.solidLid.assign(n, 120'000.0f);
+    world.ocean.seaLevel = -500.0;
+    world.ocean.surfaceWater = 1.0e18;
+    world.topography.elevation.assign(n, 200.0f);
+    world.crust.felsic.resize(n);
+    world.crust.basalt.resize(n);
+    world.crust.sediment.resize(n);
+    world.crust.basaltSediment.assign(n, 0.0);
+    world.lid.solidLid.assign(n, 120'000.0f);
     world.mantleTemp.assign(n, 0.0f);
-    world.magmaShare.assign(n, 0.0f);
-    world.temperature.assign(n, 288.0f);
-    world.precipitation.assign(n, 1.0f);
-    world.geotherm.assign(n, 0.02f);
-    world.digFloor.assign(n, 5000.0f);
-    world.oceanWet.assign(n, 0);
-    world.oceanMask.assign(n, 1.0f);
-    world.marinePoolLevel.assign(n, DryWaterLevel);
-    world.freshwaterLevel.assign(n, DryWaterLevel);
-    world.basement.assign(n, petrology::Basement::Craton);
-    world.alteredCrust.resize(n);
+    world.crust.magmaShare.assign(n, 0.0f);
+    world.climate.temperature.assign(n, 288.0f);
+    world.climate.precipitation.assign(n, 1.0f);
+    world.crust.geotherm.assign(n, 0.02f);
+    world.crust.digFloor.assign(n, 5000.0f);
+    world.ocean.oceanWet.assign(n, 0);
+    world.ocean.oceanMask.assign(n, 1.0f);
+    world.ocean.marinePoolLevel.assign(n, ocean::DryWaterLevel);
+    world.hydrology.freshwaterLevel.assign(n, ocean::DryWaterLevel);
+    world.crust.basement.assign(n, petrology::Basement::Craton);
+    world.crust.alteredCrust.resize(n);
 
     // 100 m sediment column over thick continental crust (35 km felsic + 25 km compressed mafic lower crust).
     for (size_t i = 0; i < n; ++i) {
         const double area = grid.area[i];
-        world.sediment[i] = 100.0 * (petrology::SedimentDensity / petrology::FelsicDensity) * area;
-        world.felsic[i] = 35'000.0 * area;
-        world.basalt[i] = 25'000.0 * area;
+        world.crust.sediment[i] = 100.0 * (petrology::SedimentDensity / petrology::FelsicDensity) * area;
+        world.crust.felsic[i] = 35'000.0 * area;
+        world.crust.basalt[i] = 25'000.0 * area;
         // Hydrate basalt above catalytic eclogitization threshold so P-T densification strongly compresses it.
-        world.alteredCrust[i].buriedWater = 0.01 * world.basalt[i] * petrology::BasaltDensity / 1000.0;
+        world.crust.alteredCrust[i].buriedWater = 0.01 * world.crust.basalt[i] * petrology::BasaltDensity / 1000.0;
     }
 
     const geometry::Vec3 u0 = grid.centre[0];
@@ -733,14 +734,14 @@ void checkSubsurfaceLithologyAndMohoAlignment() {
     const float dryDeepDensity = material::definitionOf(dryDeep).density;
 
     // Now flood the exact same unchanged rock/sediment column by raising sea level above ground.
-    SpherePlanet flooded = world;
-    flooded.seaLevel = 500.0;
-    std::fill(flooded.oceanWet.begin(), flooded.oceanWet.end(), uint8_t{1});
+    planet::Planet flooded = world;
+    flooded.ocean.seaLevel = 500.0;
+    std::fill(flooded.ocean.oceanWet.begin(), flooded.ocean.oceanWet.end(), uint8_t{1});
     const auto wetCol = sampleSphereTerrain(flooded, u0);
     const material::Material wetSurf = sphereSolidAt(flooded, wetCol, u0, wetCol.ground - 1.0);
     const material::Material wetDeep = sphereSolidAt(flooded, wetCol, u0, wetCol.ground - 50.0);
     const float wetDeepDensity = material::definitionOf(wetDeep).density;
-    require(sphereMarineSurface(dryCol) == DryWaterLevel && sphereMarineSurface(wetCol) != DryWaterLevel
+    require(sphereMarineSurface(dryCol) == ocean::DryWaterLevel && sphereMarineSurface(wetCol) != ocean::DryWaterLevel
                 && drySurf == wetSurf && dryDeep == wetDeep && dryDeepDensity == wetDeepDensity,
             "flooding an unchanged 100 m sediment column leaves surface and 50 m subsurface material/density identical");
 
@@ -764,7 +765,7 @@ void checkSubsurfaceLithologyAndMohoAlignment() {
 
 void testSphereLandform() {
     auto regional = slopedDrainage();
-    erodeSphereSurface(regional, regional.time, regional.landformExchange);
+    erodeSphereSurface(regional, regional.time, regional.hydrology.landformExchange);
     require(regional.ledger.eroded > 0.0 && regional.ledger.deposited > 0.0, "coarse river produces accepted cuts and deposits");
 
     auto one = regional;
@@ -775,8 +776,8 @@ void testSphereLandform() {
     require(one.landform && many.landform, "accepted exchange commits a fine state");
     require(one.landform->relief == many.landform->relief && one.landform->active == many.landform->active,
             "fine routing and placement are identical with one and four workers");
-    require(one.felsic == regional.felsic && one.basalt == regional.basalt && one.sediment == regional.sediment &&
-            one.basaltSediment == regional.basaltSediment && one.elevation == regional.elevation,
+    require(one.crust.felsic == regional.crust.felsic && one.crust.basalt == regional.crust.basalt && one.crust.sediment == regional.crust.sediment &&
+            one.crust.basaltSediment == regional.crust.basaltSediment && one.topography.elevation == regional.topography.elevation,
             "detail represents the accepted exchange and leaves coarse material authority intact");
     const auto moved = checkLayerVolumes(*one.landform);
     require(std::all_of(moved.begin(), moved.end(), [](double amount) { return amount > 0.0; }),
@@ -787,8 +788,8 @@ void testSphereLandform() {
     const auto prior = one.landform;
     require(std::any_of(prior->relief.begin(), prior->relief.end(), [](const auto& h) { return h[0] != 0.0f; }),
             "the exhausted host has material history in the prior snapshot");
-    one.ledger.interiorFelsic += std::accumulate(one.felsic.begin(), one.felsic.end(), 0.0);
-    std::fill(one.felsic.begin(), one.felsic.end(), 0.0);
+    one.ledger.interiorFelsic += std::accumulate(one.crust.felsic.begin(), one.crust.felsic.end(), 0.0);
+    std::fill(one.crust.felsic.begin(), one.crust.felsic.end(), 0.0);
     constexpr double PendingYears = 1e6;
     one.time += PendingYears;
     advanceSphereLandform(one, &parallel, PendingYears);
@@ -810,18 +811,18 @@ void testSphereLandform() {
         auto local = slopedDrainage();
         const int dryCell = [&] {
             for (int i = 0; i < local.grid->cells; ++i)
-                if (!local.oceanWet[i]) return i;
+                if (!local.ocean.oceanWet[i]) return i;
             return 0;
         }();
         const int remoteCell = [&] {
             for (int i = local.grid->cells - 1; i >= 0; --i)
-                if (!local.oceanWet[i] && i != dryCell) return i;
+                if (!local.ocean.oceanWet[i] && i != dryCell) return i;
             return 1;
         }();
-        local.divergence.assign(local.grid->cells, 0.0f);
-        local.shearRate.assign(local.grid->cells, 0.0f);
-        local.divergence[size_t(dryCell)] = -5.0e-8f;
-        local.landformExchange[size_t(remoteCell)].depositedM3[0] = 1.0;
+        local.lid.divergence.assign(local.grid->cells, 0.0f);
+        local.lid.shearRate.assign(local.grid->cells, 0.0f);
+        local.lid.divergence[size_t(dryCell)] = -5.0e-8f;
+        local.hydrology.landformExchange[size_t(remoteCell)].depositedM3[0] = 1.0;
         advanceSphereLandform(local, &parallel, local.time);
         require(local.landform && !local.landform->active[size_t(dryCell)],
                 "remote sediment exchange does not synthesize tectonic relief on an untouched cell");

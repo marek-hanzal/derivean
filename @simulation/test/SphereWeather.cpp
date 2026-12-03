@@ -7,6 +7,7 @@
 #include "sphere/fn/WeatherTransport.hpp"
 #include "sphere/fn/WeatherWater.hpp"
 
+#include "ocean/constant/SeaLevel.hpp"
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -93,7 +94,7 @@ void checkSignedAltitude(const SphereWorld& world) {
 
 void checkOrographicAdvection(const SphereWorld& world) {
     auto planet = world.planet;
-    planet.surfaceWater = 0.0;
+    planet.ocean.surfaceWater = 0.0;
     auto still = world.air;
     isolateAir(still);
     const int nLon = still.basis.nLon;
@@ -114,20 +115,20 @@ void checkOrographicAdvection(const SphereWorld& world) {
 
 void checkLakeExchange(const SphereWorld& world) {
     auto planet = world.planet;
-    std::fill(planet.oceanWet.begin(), planet.oceanWet.end(), 0);
-    std::fill(planet.freshwaterLevel.begin(), planet.freshwaterLevel.end(), float(DryWaterLevel));
-    std::fill(planet.marinePoolLevel.begin(), planet.marinePoolLevel.end(), DryWaterLevel);
+    std::fill(planet.ocean.oceanWet.begin(), planet.ocean.oceanWet.end(), 0);
+    std::fill(planet.hydrology.freshwaterLevel.begin(), planet.hydrology.freshwaterLevel.end(), float(ocean::DryWaterLevel));
+    std::fill(planet.ocean.marinePoolLevel.begin(), planet.ocean.marinePoolLevel.end(), ocean::DryWaterLevel);
     const size_t lake = 0;
-    planet.freshwaterLevel[lake] = planet.elevation[lake] + 50.0f;
-    planet.freshwaterVolume = 50.0 * planet.grid->area[lake];
-    planet.freshwaterCellM3.assign(size_t(planet.grid->cells), 0.0);
-    planet.freshwaterCellM3[lake] = planet.freshwaterVolume;
+    planet.hydrology.freshwaterLevel[lake] = planet.topography.elevation[lake] + 50.0f;
+    planet.hydrology.freshwaterVolume = 50.0 * planet.grid->area[lake];
+    planet.hydrology.freshwaterCellM3.assign(size_t(planet.grid->cells), 0.0);
+    planet.hydrology.freshwaterCellM3[lake] = planet.hydrology.freshwaterVolume;
     auto air = makeSpectralAir(planet, 42);
     const auto cover = std::max_element(air.lakeCover.begin(), air.lakeCover.end());
     const size_t idx = size_t(cover - air.lakeCover.begin());
     expect(*cover == 1.0, "single lake covers the selected weather cell in this fixture", *cover);
     const double oldLake = air.lakeWaterKg[idx];
-    expect(std::abs(air.waterLedger.lakeMassKg / (1000.0 * planet.freshwaterVolume) - 1.0) < 1e-12,
+    expect(std::abs(air.waterLedger.lakeMassKg / (1000.0 * planet.hydrology.freshwaterVolume) - 1.0) < 1e-12,
            "lake projection preserves the volume from geology");
 
     air.storms.clear();
@@ -157,9 +158,9 @@ void checkLakeExchange(const SphereWorld& world) {
     const auto stored = rainy.lakeWaterKg;
     syncSpectralAirSurface(rainy, planet);
     expect(rainy.lakeWaterKg == stored, "resync at the same lake geometry preserves weather transfers");
-    planet.freshwaterLevel[lake] = float(DryWaterLevel);
-    planet.freshwaterVolume = 0.0;
-    planet.freshwaterCellM3[lake] = 0.0;
+    planet.hydrology.freshwaterLevel[lake] = float(ocean::DryWaterLevel);
+    planet.hydrology.freshwaterVolume = 0.0;
+    planet.hydrology.freshwaterCellM3[lake] = 0.0;
     syncSpectralAirSurface(rainy, planet);
     expect(rainy.waterLedger.lakeMassKg == 0.0 && std::abs(rainy.waterLedger.totalMassKg() / rainBudget - 1.0) < 1e-13,
            "a disappearing lake returns its remaining water to the liquid inventory");
@@ -257,8 +258,8 @@ void checkW6LavaSteamPlumeAndEndorheicRunoff(const SphereWorld& world) {
     // 2. Endorheic / ocean-free land runoff must NOT teleport water into oceanMassKg.
     auto dryAir = world.air;
     auto dryPlanet = world.planet;
-    dryPlanet.surfaceWater = 0.0;
-    dryPlanet.freshwaterVolume = 0.0;
+    dryPlanet.ocean.surfaceWater = 0.0;
+    dryPlanet.hydrology.freshwaterVolume = 0.0;
     isolateAir(dryAir);
     fill(dryAir.surfaceWater, 20.0);
     fill(dryAir.soilMoisture, 80.0);

@@ -8,12 +8,14 @@
 #include <span>
 #include <vector>
 
+namespace derivean::planet {
+struct Planet;
+} // namespace derivean::planet
+
 namespace derivean::sim {
 
 struct LandformColumn;
 struct LandformDrainage;
-struct SpherePlanet;
-
 struct RoutedSphereChannel {
     uint32_t channel{};
     int32_t fineOutlet{-1};
@@ -24,7 +26,7 @@ struct RoutedSphereChannel {
     std::array<double, 2> uncutRiseM{};
 };
 
-std::vector<RoutedSphereChannel> routeSphereChannelWater(const SpherePlanet& planet,
+std::vector<RoutedSphereChannel> routeSphereChannelWater(const planet::Planet& planet,
                                                         std::span<const LandformColumn> columns,
                                                         const LandformDrainage& drainage);
 

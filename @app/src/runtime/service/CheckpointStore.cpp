@@ -1,7 +1,7 @@
 #include "runtime/service/CheckpointStore.hpp"
 
 #include "sphere/fn/SphereCheckpoint.hpp"
-#include "sphere/type/SpherePlanet.hpp"
+#include "planet/type/Planet.hpp"
 
 #include <SDL3/SDL.h>
 
@@ -37,9 +37,9 @@ std::filesystem::path resolveDefaultCheckpointDir() {
     return std::filesystem::path(".out") / "checkpoints" / versionDir;
 }
 
-std::string makeCheckpointFilename(const sim::SpherePlanet& planet) {
+std::string makeCheckpointFilename(const planet::Planet& planet) {
     const uint64_t ageYears = planet.time > 0.0 ? static_cast<uint64_t>(std::llround(planet.time)) : 0ULL;
-    const int level = planet.grid ? planet.grid->level : sim::AuthoritativeGlobeLevel;
+    const int level = planet.grid ? planet.grid->level : planet::DefaultGridLevel;
     char buf[96];
     std::snprintf(buf, sizeof(buf), "s%llu_l%d_y%llu.drvc",
                   static_cast<unsigned long long>(planet.seed), level,
@@ -65,7 +65,7 @@ CheckpointStore::CheckpointStore(std::filesystem::path directory, size_t maxFile
     : dir_(directory.empty() ? resolveDefaultCheckpointDir() : std::move(directory)),
       maxFiles_(std::max<size_t>(1, maxFiles)) {}
 
-bool CheckpointStore::save(const sim::SpherePlanet& planet) {
+bool CheckpointStore::save(const planet::Planet& planet) {
     if (!planet.grid) return false;
     const std::vector<uint8_t> bytes = sim::serializeSpherePlanet(planet);
     if (bytes.empty()) return false;
@@ -103,7 +103,7 @@ bool CheckpointStore::save(const sim::SpherePlanet& planet) {
     return true;
 }
 
-std::shared_ptr<const sim::SpherePlanet> CheckpointStore::loadNearest(
+std::shared_ptr<const planet::Planet> CheckpointStore::loadNearest(
     uint64_t seed, int icoLevel, double maxAgeYears, core::Workers* workers, double minAgeYears) {
     if (isCheckpointCacheDisabledByEnv()) {
         std::fprintf(stderr,
@@ -149,7 +149,7 @@ std::shared_ptr<const sim::SpherePlanet> CheckpointStore::loadNearest(
         if (!readFileBytes(cand.path, payload)) continue;
         auto loaded = sim::loadSphereCheckpoint(payload, workers, sim::SpherePhysicsModelVersion);
         if (loaded.status == sim::SphereCheckpointStatus::Ok && loaded.planet) {
-            return std::make_shared<const sim::SpherePlanet>(std::move(*loaded.planet));
+            return std::make_shared<const planet::Planet>(std::move(*loaded.planet));
         }
         if (loaded.status == sim::SphereCheckpointStatus::PhysicsModelMismatch && loaded.header) {
             std::fprintf(stderr,

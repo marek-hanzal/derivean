@@ -162,7 +162,7 @@ struct StreamView {
 
 struct Game {
     // Evolves the icosahedral sphere planet and spectral atmosphere and places the player on dry land.
-    explicit Game(const PlanetOptions& options = {}, const sim::SpherePlanet* checkpoint = nullptr,
+    explicit Game(const PlanetOptions& options = {}, const planet::Planet* checkpoint = nullptr,
                   const NatureProgressCallback& onProgress = {},
                   const std::atomic<bool>* cancel = nullptr);
     ~Game();

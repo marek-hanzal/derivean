@@ -21,7 +21,7 @@ constexpr int MaxBandGrowth = 64;
 int levelOf(double y) { return int(std::floor(y / ChunkMeters)); }
 size_t slabIndex(Cell p) { return size_t((p.y * ChunkSide + p.z) * ChunkSide + p.x); }
 
-Slab sample(const sim::SpherePlanet& planet, const geometry::TangentAnchor& anchor, Bounds box) {
+Slab sample(const planet::Planet& planet, const geometry::TangentAnchor& anchor, Bounds box) {
     const Cell size = box.size();
     Slab voxels(size_t(size.x) * size.y * size.z);
     sim::sampleSphereBlock(planet, anchor,
@@ -94,7 +94,7 @@ Bounds faceBox(Bounds area, Cell normal) {
     return face;
 }
 
-FaceMesh mesh(const sim::SpherePlanet& planet, const geometry::TangentAnchor& anchor,
+FaceMesh mesh(const planet::Planet& planet, const geometry::TangentAnchor& anchor,
               const std::map<int, Slab>& slabs, Cell key, const Slab& voxels) {
     const Bounds area = chunkBounds(key);
     Voxels padded(area.padded(1));
@@ -128,10 +128,10 @@ FaceMesh mesh(const sim::SpherePlanet& planet, const geometry::TangentAnchor& an
             break;
         }
     }
-    const bool primordialWorld = planet.surfaceKelvin > 500.0;
+    const bool primordialWorld = planet.climate.surfaceKelvin > 500.0;
     if (!hasMolten && !primordialWorld) return meshFaces(padded, area);
 
-    const double bulkK = std::clamp(planet.surfaceKelvin, 1320.0, 1780.0);
+    const double bulkK = std::clamp(planet.climate.surfaceKelvin, 1320.0, 1780.0);
     // Precompute continuous primordial exposure & melt once per (x, z) column for seamless crust/magma shorelines.
     std::array<double, ChunkSide * ChunkSide> colExposure{};
     std::array<uint8_t, ChunkSide * ChunkSide> colPrimordial{};
@@ -191,7 +191,7 @@ FaceMesh mesh(const sim::SpherePlanet& planet, const geometry::TangentAnchor& an
 
 } // namespace
 
-ColumnResult generateColumn(const sim::SpherePlanet& planet, const ColumnRequest& request) {
+ColumnResult generateColumn(const planet::Planet& planet, const ColumnRequest& request) {
     const auto start = std::chrono::steady_clock::now();
     const double x0 = request.x * ChunkMeters, z0 = request.z * ChunkMeters;
 

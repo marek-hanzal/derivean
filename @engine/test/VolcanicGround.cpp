@@ -7,6 +7,7 @@
 #include "sphere/fn/SpherePlanet.hpp"
 #include "sphere/fn/VolcanicDeposit.hpp"
 
+#include "ocean/constant/SeaLevel.hpp"
 #include <algorithm>
 #include <chrono>
 #include <thread>
@@ -69,21 +70,21 @@ void moltenRockKeepsItsLithology() {
 void horizonSamplesGeologicalLavaThickness() {
     auto planet = sim::evolveSpherePlanet(42, 0.0, 1);
     const auto& grid = *planet.grid;
-    planet.surfaceKelvin = 250.0;
-    planet.surfaceWater = 0.0;
-    planet.seaLevel = sim::DryWaterLevel;
-    std::fill(planet.elevation.begin(), planet.elevation.end(), 0.0f);
-    std::fill(planet.temperature.begin(), planet.temperature.end(), 250.0f);
-    std::fill(planet.basement.begin(), planet.basement.end(), petrology::Basement::Oceanic);
-    std::fill(planet.magmaShare.begin(), planet.magmaShare.end(), 0.0f);
-    planet.magmaticCrust.resize(size_t(grid.cells));
-    for (int i = 0; i < grid.cells; ++i) planet.basalt[i] = 1000.0 * grid.area[i];
+    planet.climate.surfaceKelvin = 250.0;
+    planet.ocean.surfaceWater = 0.0;
+    planet.ocean.seaLevel = ocean::DryWaterLevel;
+    std::fill(planet.topography.elevation.begin(), planet.topography.elevation.end(), 0.0f);
+    std::fill(planet.climate.temperature.begin(), planet.climate.temperature.end(), 250.0f);
+    std::fill(planet.crust.basement.begin(), planet.crust.basement.end(), petrology::Basement::Oceanic);
+    std::fill(planet.crust.magmaShare.begin(), planet.crust.magmaShare.end(), 0.0f);
+    planet.crust.magmaticCrust.resize(size_t(grid.cells));
+    for (int i = 0; i < grid.cells; ++i) planet.crust.basalt[i] = 1000.0 * grid.area[i];
 
     constexpr int level = CoarsestCubes;
     constexpr double footprint = yEdgeOf(level);
     const auto anchor = geometry::anchorAt(grid.centre.front());
     const auto setLava = [&](double metres) {
-        for (int i = 0; i < grid.cells; ++i) planet.magmaticCrust[i].lava.volume = metres * grid.area[i];
+        for (int i = 0; i < grid.cells; ++i) planet.crust.magmaticCrust[i].lava.volume = metres * grid.area[i];
     };
     const Material lava = material::moltenMaterial(Material::Basalt);
     const auto checkHorizon = [&](bool mixed) {
@@ -117,7 +118,7 @@ void horizonSamplesGeologicalLavaThickness() {
 
     setLava(0.5 * footprint);
     const double ramp = 2.0 * footprint * anchor.radius / (CubeSide * edgeOf(level));
-    for (int i = 0; i < grid.cells; ++i) planet.elevation[i] = float(ramp * geometry::dot(grid.centre[i], anchor.east));
+    for (int i = 0; i < grid.cells; ++i) planet.topography.elevation[i] = float(ramp * geometry::dot(grid.centre[i], anchor.east));
     checkHorizon(true);
 }
 

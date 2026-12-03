@@ -10,6 +10,7 @@
 #include "sphere/fn/SphereQuery.hpp"
 #include "water/fn/FreshwaterIce.hpp"
 
+#include "ocean/constant/SeaLevel.hpp"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -91,7 +92,7 @@ enum class WetOwner : uint8_t { Dry, Ocean, Lake, RetainedSea, River };
 
 struct Surface {
     WetOwner owner{WetOwner::Dry};
-    double height{DryWaterLevel};
+    double height{ocean::DryWaterLevel};
 };
 
 WaterMedium wetMedium(WetOwner owner) {
@@ -109,13 +110,13 @@ Surface wetSurface(const WaterFlowTerrain::Column& col, bool hasOcean, double se
         wet = {WetOwner::Ocean, sea};
     // At a mouth or confluence there is one upper liquid boundary. Tide
     // applies to the ocean's candidate only, never to the river's own head.
-    if (col.riverLevel != DryWaterLevel &&
+    if (col.riverLevel != ocean::DryWaterLevel &&
         col.riverLevel > col.ground && col.riverLevel >= wet.height)
         return {WetOwner::River, col.riverLevel};
     return wet;
 }
 
-WaterFlowTerrain::Column terrainAt(const SpherePlanet& planet, const geometry::TangentAnchor& anchor,
+WaterFlowTerrain::Column terrainAt(const planet::Planet& planet, const geometry::TangentAnchor& anchor,
                                    double x, double z, int32_t& hint, double footprint) {
     const auto col = sampleSphereTerrain(planet, localUnitDir(anchor, x, z), &hint, footprint);
     return {col.ground, col.freshwaterLevel, col.riverDischarge, col.oceanConnected, col.surface, col.marinePool,
@@ -234,7 +235,7 @@ void limitPointFlow(const WaterFlowGrid& grid, FlowCell cell, double x, double z
 } // namespace
 
 WaterFlowGrid buildWaterFlowGrid(
-    const SpherePlanet& planet,
+    const planet::Planet& planet,
     geometry::Vec3 moonDir,
     const geometry::TangentAnchor& anchor,
     double centerX,
@@ -250,12 +251,12 @@ WaterFlowGrid buildWaterFlowGrid(
     double refAirTempC,
     double refElevM) {
     WaterFlowGrid g{};
-    const bool hasOcean = planet.surfaceWater > 0.0 && seaLevel > -50000.0;
-    const bool hasRetainedSea = !hasOcean && planet.surfaceWater > 0.0 &&
-        std::any_of(planet.marinePoolLevel.begin(), planet.marinePoolLevel.end(),
-                    [](double height) { return height != DryWaterLevel; });
+    const bool hasOcean = planet.ocean.surfaceWater > 0.0 && seaLevel > -50000.0;
+    const bool hasRetainedSea = !hasOcean && planet.ocean.surfaceWater > 0.0 &&
+        std::any_of(planet.ocean.marinePoolLevel.begin(), planet.ocean.marinePoolLevel.end(),
+                    [](double height) { return height != ocean::DryWaterLevel; });
     if (!hasOcean && !hasRetainedSea && !planet.riverWater &&
-        std::none_of(planet.freshwaterLevel.begin(), planet.freshwaterLevel.end(),
+        std::none_of(planet.hydrology.freshwaterLevel.begin(), planet.hydrology.freshwaterLevel.end(),
                      [](double height) { return height > -50000.0; })) return g;
     const int n = WaterFlowGridSize;
     const size_t cells = size_t(n) * size_t(n);
@@ -315,11 +316,11 @@ WaterFlowGrid buildWaterFlowGrid(
     const geometry::Vec3 centerDir = localUnitDir(anchor, centerX, centerZ);
     double centerMeanC = refAirTempC;
     double centerMacroElev = refElevM;
-    if (planet.grid && planet.temperature.size() == size_t(planet.grid->cells)) {
+    if (planet.grid && planet.climate.temperature.size() == size_t(planet.grid->cells)) {
         const grid::TriangleSample cTri = grid::locateTriangle(*planet.grid, centerDir, -1);
-        centerMeanC = grid::sampleField(planet.temperature, cTri) - 273.15;
-        if (planet.elevation.size() == size_t(planet.grid->cells)) {
-            centerMacroElev = grid::sampleField(planet.elevation, cTri);
+        centerMeanC = grid::sampleField(planet.climate.temperature, cTri) - 273.15;
+        if (planet.topography.elevation.size() == size_t(planet.grid->cells)) {
+            centerMacroElev = grid::sampleField(planet.topography.elevation, cTri);
             // Ocean cells store SST in planet.temperature at sea level, never at submerged seabed elevation.
             if (hasOcean) centerMacroElev = std::max(centerMacroElev, seaLevel);
         }
@@ -434,8 +435,8 @@ WaterFlowGrid buildWaterFlowGrid(
 
     // 2. Compute smooth C^1 uphill terrain gradients (Snell refraction normal & Manning slope) + local flow velocities.
     const double inv2Cell = 1.0 / (2.0 * g.cell);
-    const bool hasMarineCurrent = planet.surfaceWater > 0.0 && planet.grid &&
-        planet.oceanCurrent.size() == size_t(planet.grid->cells);
+    const bool hasMarineCurrent = planet.ocean.surfaceWater > 0.0 && planet.grid &&
+        planet.ocean.oceanCurrent.size() == size_t(planet.grid->cells);
     int32_t currentHint = -1;
     for (int z = 0; z < n; ++z) {
         const int zm = std::max(0, z - 1), zp = std::min(n - 1, z + 1);
@@ -511,7 +512,7 @@ WaterFlowGrid buildWaterFlowGrid(
                 if (restrictMarineTriangle(planet, surface[idx], tri)) {
                     geometry::Vec3 current{};
                     for (size_t k = 0; k < tri.v.size(); ++k)
-                        current = current + planet.oceanCurrent[size_t(tri.v[k])] * tri.w[k];
+                        current = current + planet.ocean.oceanCurrent[size_t(tri.v[k])] * tri.w[k];
                     const geometry::Vec3 local = geometry::ecefVectorToLocal(anchor, current - direction * dot(current, direction));
                     vx += local.x;
                     vz += local.z;

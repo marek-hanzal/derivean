@@ -15,6 +15,7 @@
 #include "profile/fn/StepProfile.hpp"
 #include "sphere/type/SphereChannels.hpp"
 
+#include "ocean/constant/SeaLevel.hpp"
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -29,7 +30,7 @@ constexpr double LayerFloatGuard = 1.0 - 8.0 * std::numeric_limits<float>::epsil
 
 struct RegionalColumn {
     LandformLayers base{};
-    double head{DryWaterLevel};
+    double head{ocean::DryWaterLevel};
     double runoff{};
     float solid{};
     bool stable{};
@@ -51,7 +52,7 @@ LandformWorkspace& landformWorkspace() {
     return ws;
 }
 
-void buildRegionalColumns(const SpherePlanet& planet, const grid::DetailGrid& detail,
+void buildRegionalColumns(const planet::Planet& planet, const grid::DetailGrid& detail,
                           bool routing, core::Workers* workers, std::vector<RegionalColumn>& columns) {
     const auto& grid = *planet.grid;
     columns.resize(size_t(grid.cells));
@@ -60,31 +61,31 @@ void buildRegionalColumns(const SpherePlanet& planet, const grid::DetailGrid& de
             const double inverseArea = 1.0 / grid.area[i];
             auto& column = columns[i];
             column.base = {
-                float(planet.felsic[i] * inverseArea), float(planet.basalt[i] * inverseArea),
-                float(planet.sediment[i] * inverseArea * BulkScale[2]),
-                float(planet.basaltSediment.empty() ? 0.0 : planet.basaltSediment[i] * inverseArea * BulkScale[3]),
+                float(planet.crust.felsic[i] * inverseArea), float(planet.crust.basalt[i] * inverseArea),
+                float(planet.crust.sediment[i] * inverseArea * BulkScale[2]),
+                float(planet.crust.basaltSediment.empty() ? 0.0 : planet.crust.basaltSediment[i] * inverseArea * BulkScale[3]),
             };
-            const double fresh = planet.freshwaterLevel.empty() ? DryWaterLevel : planet.freshwaterLevel[i];
-            column.head = std::max(marineLevelAt(planet, i), fresh > planet.elevation[i] ? fresh : DryWaterLevel);
-            column.solid = planet.magmaShare[i] < 0.35f ? 1.0f : 0.0f;
-            column.stable = column.solid > 0.0f && (column.head != DryWaterLevel
-                || planet.seaLevel == DryWaterLevel || planet.elevation[i] > planet.seaLevel);
+            const double fresh = planet.hydrology.freshwaterLevel.empty() ? ocean::DryWaterLevel : planet.hydrology.freshwaterLevel[i];
+            column.head = std::max(marineLevelAt(planet, i), fresh > planet.topography.elevation[i] ? fresh : ocean::DryWaterLevel);
+            column.solid = planet.crust.magmaShare[i] < 0.35f ? 1.0f : 0.0f;
+            column.stable = column.solid > 0.0f && (column.head != ocean::DryWaterLevel
+                || planet.ocean.seaLevel == ocean::DryWaterLevel || planet.topography.elevation[i] > planet.ocean.seaLevel);
             column.runoff = 0.0;
             if (!routing) continue;
-            const float kelvin = planet.temperature[i];
-            if (column.head > planet.elevation[i] || kelvin <= 273.15f || planet.surfaceWater <= 0.0) continue;
-            column.runoff = hydrology::runoffOf(planet.precipitation[i], kelvin - 273.15f) * detail.runoffAreaScale[i];
+            const float kelvin = planet.climate.temperature[i];
+            if (column.head > planet.topography.elevation[i] || kelvin <= 273.15f || planet.ocean.surfaceWater <= 0.0) continue;
+            column.runoff = hydrology::runoffOf(planet.climate.precipitation[i], kelvin - 273.15f) * detail.runoffAreaScale[i];
         }
     };
     if (workers && grid.cells >= 1024) workers->parallelFor(grid.cells, build, 256);
     else build(0, grid.cells);
 }
 
-LandformColumn readColumn(const SpherePlanet& planet, const grid::DetailGrid& detail,
+LandformColumn readColumn(const planet::Planet& planet, const grid::DetailGrid& detail,
                           std::span<const RegionalColumn> regional, int vertex, const grid::TriangleSample& anchor) {
     const auto& owner = regional[detail.anchors[vertex].owner];
     LandformColumn column;
-    column.ground = float(grid::sampleField(planet.elevation, anchor));
+    column.ground = float(grid::sampleField(planet.topography.elevation, anchor));
     column.stableBasin = true;
     const auto checkSupport = [&](int index) {
         const auto& source = regional[index];
@@ -99,7 +100,7 @@ LandformColumn readColumn(const SpherePlanet& planet, const grid::DetailGrid& de
         checkSupport(anchor.v[k]);
         const double weight = anchor.w[k];
         if (weight <= 0.0) continue;
-        if (head != DryWaterLevel && source.head == head) wetWeight += weight;
+        if (head != ocean::DryWaterLevel && source.head == head) wetWeight += weight;
         solid += weight * source.solid;
         for (size_t layer = 0; layer < column.base.size(); ++layer)
             column.base[layer] += float(weight * source.base[layer]);
@@ -113,18 +114,18 @@ LandformColumn readColumn(const SpherePlanet& planet, const grid::DetailGrid& de
         checkSupport(detail.acrossSeam[vertex]);
     }
     if (wetWeight <= 0.5) {
-        head = DryWaterLevel;
-        if (!planet.oceanMask.empty() && grid::sampleField(planet.oceanMask, anchor) > SphereOceanMaskCutoff)
-            head = planet.seaLevel;
+        head = ocean::DryWaterLevel;
+        if (!planet.ocean.oceanMask.empty() && grid::sampleField(planet.ocean.oceanMask, anchor) > SphereOceanMaskCutoff)
+            head = planet.ocean.seaLevel;
     }
     column.solid = solid >= 0.99;
-    column.head = head == DryWaterLevel ? -std::numeric_limits<float>::infinity() : float(head);
-    column.dryOrWetMargin = head == DryWaterLevel
+    column.head = head == ocean::DryWaterLevel ? -std::numeric_limits<float>::infinity() : float(head);
+    column.dryOrWetMargin = head == ocean::DryWaterLevel
         ? std::numeric_limits<float>::infinity() : column.ground - float(head);
     column.submerged = column.dryOrWetMargin < 0.0f;
     if (!column.submerged && column.solid)
         column.runoff = float(owner.runoff * detail.area[vertex]);
-    if (column.submerged != (owner.head != DryWaterLevel)) column.stableBasin = false;
+    if (column.submerged != (owner.head != ocean::DryWaterLevel)) column.stableBasin = false;
     return column;
 }
 
@@ -169,12 +170,12 @@ geometry::Vec3 interpolateVector(std::span<const geometry::Vec3> field, const gr
     return field[point.v[0]] * point.w[0] + field[point.v[1]] * point.w[1] + field[point.v[2]] * point.w[2];
 }
 
-geometry::Vec3 upstreamPosition(const SpherePlanet& planet, int cell, double yearsPerRadius) {
+geometry::Vec3 upstreamPosition(const planet::Planet& planet, int cell, double yearsPerRadius) {
     const auto& grid = *planet.grid;
     const geometry::Vec3 u = grid.centre[cell];
-    const geometry::Vec3 first = planet.velocity[cell];
+    const geometry::Vec3 first = planet.lid.velocity[cell];
     const geometry::Vec3 midpoint = normalized(u - (first - u * dot(u, first)) * (0.5 * yearsPerRadius));
-    const geometry::Vec3 midVelocity = interpolateVector(planet.velocity, grid::locateTriangleUnit(grid, midpoint, cell));
+    const geometry::Vec3 midVelocity = interpolateVector(planet.lid.velocity, grid::locateTriangleUnit(grid, midpoint, cell));
     const geometry::Vec3 tangent = midVelocity - midpoint * dot(midpoint, midVelocity);
     const geometry::Vec3 transported = tangent - (midpoint + u) * (dot(tangent, u) / (1.0 + dot(midpoint, u)));
     return normalized(u - transported * yearsPerRadius);
@@ -192,7 +193,7 @@ std::span<const int32_t> ownedVertices(const grid::DetailGrid& detail, int owner
 
 void placeRegionalExchange(const grid::DetailGrid& detail,
                            std::span<const LandformColumn> columns,
-                           std::span<const LandformFlow> flow, const SphereRiverExchange& exchange,
+                           std::span<const LandformFlow> flow, const hydrology::RiverExchange& exchange,
                            SphereLandform& output, int owner) {
     const auto vertices = ownedVertices(detail, owner);
     const auto columnAt = [&](size_t i) -> const LandformColumn& {
@@ -262,7 +263,7 @@ void placeRegionalExchange(const grid::DetailGrid& detail,
     output.active[owner] = nonzero;
 }
 
-void reconcileLandform(SpherePlanet& planet, core::Workers* workers) {
+void reconcileLandform(planet::Planet& planet, core::Workers* workers) {
     const auto& previous = planet.landform;
     if (!previous) return;
     const auto& detail = *previous->grid;
@@ -373,7 +374,7 @@ void reconcileLandform(SpherePlanet& planet, core::Workers* workers) {
 
 } // namespace
 
-std::vector<LandformColumn> readSphereRiverTerrain(const SpherePlanet& planet, core::Workers* workers) {
+std::vector<LandformColumn> readSphereRiverTerrain(const planet::Planet& planet, core::Workers* workers) {
     const auto& detail = *planet.landform->grid;
     auto& ws = landformWorkspace();
     buildRegionalColumns(planet, detail, true, workers, ws.regional);
@@ -389,18 +390,18 @@ std::vector<LandformColumn> readSphereRiverTerrain(const SpherePlanet& planet, c
     return columns;
 }
 
-void advanceSphereLandform(SpherePlanet& planet, core::Workers* workers, double stepYears, bool runoffAvailable) {
+void advanceSphereLandform(planet::Planet& planet, core::Workers* workers, double stepYears, bool runoffAvailable) {
     const auto& previous = planet.landform;
     // Align L7 drainage & relief updates directly with geological steps whenever
     // authoritative fluvial, coastal, or aeolian exchange is present (no multi-Myr lag).
     const bool routing = runoffAvailable &&
-        std::any_of(planet.landformExchange.begin(), planet.landformExchange.end(),
-            [](const SphereRiverExchange& cell) {
+        std::any_of(planet.hydrology.landformExchange.begin(), planet.hydrology.landformExchange.end(),
+            [](const hydrology::RiverExchange& cell) {
                 return cell.removedM3 != std::array<double, 4>{} || cell.depositedM3 != std::array<double, 2>{};
             });
     const bool moving = previous && stepYears > 0.0
         && std::any_of(previous->active.begin(), previous->active.end(), [](uint8_t active) { return active != 0; })
-        && std::any_of(planet.velocity.begin(), planet.velocity.end(), [](geometry::Vec3 v) { return dot(v, v) > 0.0; });
+        && std::any_of(planet.lid.velocity.begin(), planet.lid.velocity.end(), [](geometry::Vec3 v) { return dot(v, v) > 0.0; });
     if (!routing && !moving) {
         reconcileLandform(planet, workers);
         if (planet.landform && planet.landform->channels) {
@@ -529,12 +530,12 @@ void advanceSphereLandform(SpherePlanet& planet, core::Workers* workers, double 
             profile::ScopedTimer t(prof ? &prof->landformRouteUs : nullptr);
             flow = routeLandformRunoff(detail, columns, next->relief, workers, &drainage);
         }
-        channels = evolveSphereChannels(planet, *next, previousCuts, planet.landformExchange, &drainage, stepYears);
+        channels = evolveSphereChannels(planet, *next, previousCuts, planet.hydrology.landformExchange, &drainage, stepYears);
         parallel(coarseCount, 128, [&](int begin, int end) {
             for (int i = begin; i < end; ++i)
-                placeRegionalExchange(detail, columns, flow, planet.landformExchange[size_t(i)], *next, i);
+                placeRegionalExchange(detail, columns, flow, planet.hydrology.landformExchange[size_t(i)], *next, i);
         });
-        std::fill(planet.landformExchange.begin(), planet.landformExchange.end(), SphereRiverExchange{});
+        std::fill(planet.hydrology.landformExchange.begin(), planet.hydrology.landformExchange.end(), hydrology::RiverExchange{});
     } else {
         profile::ScopedTimer t(prof ? &prof->landformAdvectUs : nullptr);
         auto& affectedOwners = ws.affectedOwners;

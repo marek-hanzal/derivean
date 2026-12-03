@@ -23,6 +23,7 @@
 #include "sphere/fn/SphereOcean.hpp"
 #include "profile/fn/StepProfile.hpp"
 
+#include "ocean/constant/SeaLevel.hpp"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -189,7 +190,7 @@ std::shared_ptr<const StaticClimateTable> climateTableFor(const grid::IcoGrid& g
     return tbl;
 }
 
-double hydrostaticDatum(const SpherePlanet& planet, core::Workers* workers) {
+double hydrostaticDatum(const planet::Planet& planet, core::Workers* workers) {
     // The bulk atmospheric pressure is the weight per area at the actual
     // surface. Reduce the exponential profile to the height with that mean.
     // Fitzpatrick (2016), Eq. 13.8, credits/atmosphere.md.
@@ -221,11 +222,11 @@ double hydrostaticDatum(const SpherePlanet& planet, core::Workers* workers) {
     return total.area > 0.0 ? -WeatherScaleHeight * core::exact::log(total.weight / total.area) : 0.0;
 }
 
-void evaluateClimate(SpherePlanet& planet, const SpectralAir* air,
+void evaluateClimate(planet::Planet& planet, const SpectralAir* air,
                      const std::vector<float>* oceanTemperature, core::Workers* workers) {
     const grid::IcoGrid& grid = *planet.grid;
-    const bool hasWater = planet.surfaceWater > 0.0;
-    const bool hasFreshwater = planet.freshwaterVolume > 0.0 && !planet.freshwaterLevel.empty();
+    const bool hasWater = planet.ocean.surfaceWater > 0.0;
+    const bool hasFreshwater = planet.hydrology.freshwaterVolume > 0.0 && !planet.hydrology.freshwaterLevel.empty();
     const double datum = weatherDatum(planet);
     // Atmospheric mixture thermodynamics (McBride et al. 2002; Bolton 1980; Emanuel 1994 §4.7;
     // Ding & Pierrehumbert 2016 Eq. 12, credits/atmosphere.md). Use global mean near-surface
@@ -238,7 +239,7 @@ void evaluateClimate(SpherePlanet& planet, const SpectralAir* air,
     constexpr double TerrestrialRecyclingShare = 0.40; // van der Ent et al. (2010), WRR 46, W09525
     const radiation::AirColumnGas airGas = radiation::airColumnGas({planet.state.co2Bar * 1.0e5, planet.state.oxygenBar * 1.0e5});
     const double surfPa = std::max(1.0, planet.state.surfacePressurePa);
-    const double surfK = std::max(150.0, planet.surfaceKelvin);
+    const double surfK = std::max(150.0, planet.climate.surfaceKelvin);
     const double vaporKgM2 = hasWater ? MeanSurfaceRH * radiation::airSaturationVaporKgM2(airGas, surfPa, surfK) : 0.0;
     const auto airThermo = radiation::airPointThermodynamics(airGas, surfPa, surfK, std::isfinite(vaporKgM2) ? vaporKgM2 : 0.0);
     const double envLapse = hasWater ? airThermo.pseudoadiabatKelvinPerM : airThermo.dryLapseKelvinPerM;
@@ -260,8 +261,8 @@ void evaluateClimate(SpherePlanet& planet, const SpectralAir* air,
     // Allen & Ingram 2002) and physical water-vapor scale height H_v = R_v T² / (L_v Γ)
     // (Roe 2005 Eq. 4; Smith & Barstad 2004 Eq. 4; Pierrehumbert 2010 §2.3.5).
     const double thermoPrecipScale = GlobalMeanPrecipMYr *
-        core::approx::exp(std::clamp(PrecipTempSensitivity * (planet.surfaceKelvin - 288.0), -2.5, 2.2));
-    const double tMarineFreeze = radiation::seawaterFreezeKelvin(planet.salinity);
+        core::approx::exp(std::clamp(PrecipTempSensitivity * (planet.climate.surfaceKelvin - 288.0), -2.5, 2.2));
+    const double tMarineFreeze = radiation::seawaterFreezeKelvin(planet.ocean.salinity);
     const double atmScaleHeightM = std::clamp(airThermo.gasConstantJkgK * surfK / physics::Gravity, 2'500.0, 80'000.0);
     const double latentJkg = std::max(1.0, airThermo.phaseLatentJkg);
     const double vaporScaleHeightM = std::clamp(
@@ -305,7 +306,7 @@ void evaluateClimate(SpherePlanet& planet, const SpectralAir* air,
     static thread_local ClimateWorkspace tlsWs;
     ClimateWorkspace& ws = tlsWs;
 
-    ws.cellMarineHead.assign(nCells, DryWaterLevel);
+    ws.cellMarineHead.assign(nCells, ocean::DryWaterLevel);
     if (hasWater) {
         if (!useStaticUpwind) ws.cellWindDir.resize(nCells);
         if (oceanTemperature) ws.cellRefSst.resize(nCells);
@@ -313,11 +314,11 @@ void evaluateClimate(SpherePlanet& planet, const SpectralAir* air,
             for (int c = begin; c < end; ++c) {
                 const size_t i = size_t(c);
                 const double head = marineLevelAt(planet, i);
-                if (!hasFreshwater || head > planet.freshwaterLevel[i]) ws.cellMarineHead[i] = head;
+                if (!hasFreshwater || head > planet.hydrology.freshwaterLevel[i]) ws.cellMarineHead[i] = head;
                 if (oceanTemperature) {
                     const geometry::Vec3 u = grid.centre[i];
                     const double cosLat = std::sqrt(std::max(0.0, 1.0 - u.z * u.z));
-                    ws.cellRefSst[i] = equilibriumOceanSst(cosLat, planet.surfaceKelvin, planet.state.boilingKelvin, planet.salinity);
+                    ws.cellRefSst[i] = equilibriumOceanSst(cosLat, planet.climate.surfaceKelvin, planet.state.boilingKelvin, planet.ocean.salinity);
                 }
                 if (!useStaticUpwind) {
                     const geometry::Vec3 u = grid.centre[i];
@@ -346,9 +347,9 @@ void evaluateClimate(SpherePlanet& planet, const SpectralAir* air,
             const double sinLat = u.z;
             const double cosLat = std::sqrt(std::max(0.0, 1.0 - sinLat * sinLat));
             const double absSin = std::abs(sinLat);
-            const double bed = planet.elevation[i];
+            const double bed = planet.topography.elevation[i];
             const double alt = bed - datum;
-            const bool isWetMarine = ws.cellMarineHead[i] != DryWaterLevel;
+            const bool isWetMarine = ws.cellMarineHead[i] != ocean::DryWaterLevel;
 
             double oceanFetch = 0.0;
             double sstAnomSum = 0.0;
@@ -371,17 +372,17 @@ void evaluateClimate(SpherePlanet& planet, const SpectralAir* air,
                         sample = {tri.v, {float(tri.w[0]), float(tri.w[1]), float(tri.w[2])}};
                     }
                     const double upwindGround =
-                        double(sample.w[0]) * planet.elevation[size_t(sample.v[0])]
-                        + double(sample.w[1]) * planet.elevation[size_t(sample.v[1])]
-                        + double(sample.w[2]) * planet.elevation[size_t(sample.v[2])];
+                        double(sample.w[0]) * planet.topography.elevation[size_t(sample.v[0])]
+                        + double(sample.w[1]) * planet.topography.elevation[size_t(sample.v[1])]
+                        + double(sample.w[2]) * planet.topography.elevation[size_t(sample.v[2])];
                     double marineShare = 0.0, headSum = 0.0, sstAnomaly = 0.0, freshwaterRise = 0.0;
                     for (size_t k = 0; k < 3; ++k) {
                         const size_t cell = size_t(sample.v[k]);
                         const double wk = double(sample.w[k]);
                         if (hasFreshwater)
-                            freshwaterRise += wk * std::max(0.0, double(planet.freshwaterLevel[cell]) - planet.elevation[cell]);
+                            freshwaterRise += wk * std::max(0.0, double(planet.hydrology.freshwaterLevel[cell]) - planet.topography.elevation[cell]);
                         const double head = ws.cellMarineHead[cell];
-                        if (head == DryWaterLevel) continue;
+                        if (head == ocean::DryWaterLevel) continue;
                         marineShare += wk;
                         headSum += wk * head;
                         if (oceanTemperature) sstAnomaly += wk * ((*oceanTemperature)[cell] - ws.cellRefSst[cell]);
@@ -408,14 +409,14 @@ void evaluateClimate(SpherePlanet& planet, const SpectralAir* air,
                 : 0.0;
 
             // North (1975) P_2(sin phi) meridional temperature profile (zero area-weighted global mean).
-            const double zonalK = oceanTemperatureForInsolation(cosLat, planet.surfaceKelvin);
+            const double zonalK = oceanTemperatureForInsolation(cosLat, planet.climate.surfaceKelvin);
             if (isWetMarine) {
-                planet.temperature[i] = oceanTemperature ? (*oceanTemperature)[i]
-                    : float(equilibriumOceanSst(cosLat, planet.surfaceKelvin, planet.state.boilingKelvin, planet.salinity));
+                planet.climate.temperature[i] = oceanTemperature ? (*oceanTemperature)[i]
+                    : float(equilibriumOceanSst(cosLat, planet.climate.surfaceKelvin, planet.state.boilingKelvin, planet.ocean.salinity));
             } else {
                 const double oceanAdvect = hasWater ? (oceanFetch * upwindSstAnom) : 0.0;
                 const double refK = zonalK + planet.state.surfaceThermalResponse * planet.mantleTemp[i] + oceanAdvect;
-                planet.temperature[i] = float(radiation::airTemperatureAtHeight(refK, envLapse, alt, tropopauseK));
+                planet.climate.temperature[i] = float(radiation::airTemperatureAtHeight(refK, envLapse, alt, tropopauseK));
             }
 
             if (hasWater) {
@@ -444,9 +445,9 @@ void evaluateClimate(SpherePlanet& planet, const SpectralAir* air,
                     : (1.0 + (-core::approx::expm1(-localRelief / vaporScaleHeightM)) * oceanFetch);
                 const double rain = thermoPrecipScale * zonalMoistureScale * circFactor
                     * moistureSupply * orographicFactor;
-                planet.precipitation[i] = float(std::max(0.0, rain));
+                planet.climate.precipitation[i] = float(std::max(0.0, rain));
             } else {
-                planet.precipitation[i] = 0.0f;
+                planet.climate.precipitation[i] = 0.0f;
             }
         }
     };
@@ -477,25 +478,25 @@ void evaluateClimate(SpherePlanet& planet, const SpectralAir* air,
             const auto smoothPass = [&](int begin, int end) {
                 for (int c = begin; c < end; ++c) {
                     const size_t i = size_t(c);
-                    const double pSelf = double(planet.precipitation[i]);
+                    const double pSelf = double(planet.climate.precipitation[i]);
                     double fluxSum = 0.0;
                     for (uint8_t k = 0; k < grid.degree[i]; ++k) {
                         const size_t nb = size_t(grid.neighbors[i][k]);
                         const double w = grid.edges[size_t(grid.cellEdges[i][k])].weight;
-                        fluxSum += w * (double(planet.precipitation[nb]) - pSelf);
+                        fluxSum += w * (double(planet.climate.precipitation[nb]) - pSelf);
                     }
                     ws.smoothTmp[i] = float(std::max(0.0, pSelf + (dtau / std::max(grid.area[i], 1.0)) * fluxSum));
                 }
             };
             if (workers && grid.cells >= 1024) workers->parallelFor(grid.cells, smoothPass, 512);
             else smoothPass(0, grid.cells);
-            planet.precipitation.swap(ws.smoothTmp);
+            planet.climate.precipitation.swap(ws.smoothTmp);
         }
         // Global hydrological closure (Budyko 1974; Peixoto & Oort 1992): steady annual
         // land runoff cannot exceed available open-water potential evaporation across
         // unfrozen marine and freshwater surfaces. On ocean-rich planets this is slack
         // (scale = 1); on arid or single-basin planets it prevents unphysical runoff creation.
-        const bool hasFresh = planet.freshwaterLevel.size() == nCells;
+        const bool hasFresh = planet.hydrology.freshwaterLevel.size() == nCells;
         double openEvapM3Yr = 0.0;
         double landRunoffM3Yr = 0.0;
         ws.dryWarm.clear();
@@ -504,16 +505,16 @@ void evaluateClimate(SpherePlanet& planet, const SpectralAir* air,
             return rain * (hydrology::StormShare + (1.0f - hydrology::StormShare) * float(core::approx::exp(-double(demand) / double(rain))));
         };
         for (size_t i = 0; i < nCells; ++i) {
-            const double fresh = hasFresh ? planet.freshwaterLevel[i] : DryWaterLevel;
-            const float tK = planet.temperature[i];
-            const bool wetMarine = ws.cellMarineHead[i] != DryWaterLevel;
-            const bool wetFresh = !wetMarine && fresh > double(planet.elevation[i]);
+            const double fresh = hasFresh ? planet.hydrology.freshwaterLevel[i] : ocean::DryWaterLevel;
+            const float tK = planet.climate.temperature[i];
+            const bool wetMarine = ws.cellMarineHead[i] != ocean::DryWaterLevel;
+            const bool wetFresh = !wetMarine && fresh > double(planet.topography.elevation[i]);
             if (wetMarine) {
                 if (double(tK) > tMarineFreeze) openEvapM3Yr += double(hydrology::evaporativeDemand(tK - 273.15f)) * grid.area[i];
             } else if (wetFresh) {
                 if (tK > 273.15f) openEvapM3Yr += double(hydrology::evaporativeDemand(tK - 273.15f)) * grid.area[i];
             } else if (tK > 273.15f) {
-                const float p = planet.precipitation[i];
+                const float p = planet.climate.precipitation[i];
                 const float demand = hydrology::evaporativeDemand(tK - 273.15f);
                 const double a = grid.area[i];
                 landRunoffM3Yr += double(runoffFromDemand(p, demand)) * a;
@@ -521,7 +522,7 @@ void evaluateClimate(SpherePlanet& planet, const SpectralAir* air,
             }
         }
         if (openEvapM3Yr <= 0.0) {
-            std::fill(planet.precipitation.begin(), planet.precipitation.end(), 0.0f);
+            std::fill(planet.climate.precipitation.begin(), planet.climate.precipitation.end(), 0.0f);
         } else if (landRunoffM3Yr > openEvapM3Yr) {
             double safeLo = 0.0;
             const auto residual = [&](double s) {
@@ -537,36 +538,36 @@ void evaluateClimate(SpherePlanet& planet, const SpectralAir* air,
                                              residual, 48, 1.0e-7);
             float scale = float(root);
             if (residual(double(scale)) < 0.0) scale = float(safeLo);
-            for (float& p : planet.precipitation) p *= scale;
+            for (float& p : planet.climate.precipitation) p *= scale;
         }
     }
 }
 
 } // namespace
 
-void updateSphereAtmosphericDatum(SpherePlanet& planet, core::Workers* workers) {
-    planet.weatherDatumM = hydrostaticDatum(planet, workers);
+void updateSphereAtmosphericDatum(planet::Planet& planet, core::Workers* workers) {
+    planet.climate.weatherDatumM = hydrostaticDatum(planet, workers);
 }
 
-void updateMeanSphereRain(SpherePlanet& planet, core::Workers* workers) {
+void updateMeanSphereRain(planet::Planet& planet, core::Workers* workers) {
     updateSphereAtmosphericDatum(planet, workers);
     evaluateClimate(planet, nullptr, nullptr, workers);
-    if (planet.surfaceWater <= 0.0) return;
-    const bool hasFreshwater = planet.freshwaterLevel.size() == planet.elevation.size();
-    const double tMarineFreeze = radiation::seawaterFreezeKelvin(planet.salinity);
-    for (size_t i = 0; i < planet.elevation.size(); ++i) {
-        const double fresh = hasFreshwater ? planet.freshwaterLevel[i] : DryWaterLevel;
+    if (planet.ocean.surfaceWater <= 0.0) return;
+    const bool hasFreshwater = planet.hydrology.freshwaterLevel.size() == planet.topography.elevation.size();
+    const double tMarineFreeze = radiation::seawaterFreezeKelvin(planet.ocean.salinity);
+    for (size_t i = 0; i < planet.topography.elevation.size(); ++i) {
+        const double fresh = hasFreshwater ? planet.hydrology.freshwaterLevel[i] : ocean::DryWaterLevel;
         const double sea = marineLevelAt(planet, i);
-        const double temperature = planet.temperature[i];
+        const double temperature = planet.climate.temperature[i];
         if ((sea > fresh && temperature > tMarineFreeze) ||
-            (fresh >= sea && fresh > planet.elevation[i] && temperature > 273.15)) return;
+            (fresh >= sea && fresh > planet.topography.elevation[i] && temperature > 273.15)) return;
     }
-    std::fill(planet.precipitation.begin(), planet.precipitation.end(), 0.0f);
+    std::fill(planet.climate.precipitation.begin(), planet.climate.precipitation.end(), 0.0f);
 }
 
-void finalizeSphereClimate(SpherePlanet& planet, const SpectralAir* air, core::Workers* workers) {
+void finalizeSphereClimate(planet::Planet& planet, const SpectralAir* air, core::Workers* workers) {
     solveSphereOcean(planet, air, workers);
-    evaluateClimate(planet, air, &planet.seaSurfaceTemp, workers);
+    evaluateClimate(planet, air, &planet.ocean.seaSurfaceTemp, workers);
 }
 
 } // namespace derivean::sim

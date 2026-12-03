@@ -11,7 +11,7 @@
 namespace derivean::sim {
 
 WaveForcing computeWaveForcing(
-    const SpherePlanet& planet,
+    const planet::Planet& planet,
     const geometry::TangentAnchor& anchor,
     double eyeX,
     double eyeZ,
@@ -28,7 +28,7 @@ WaveForcing computeWaveForcing(
     f.localBedDepth = std::max(0.25, localBedDepth);
     f.fetchMeters = 0.0;
     f.swellHeight = 0.0;
-    if (planet.surfaceWater <= 0.0 || seaLevel < -50000.0) return f;
+    if (planet.ocean.surfaceWater <= 0.0 || seaLevel < -50000.0) return f;
 
     const double sea = seaLevel + tideHeight;
     int32_t hint = -1;

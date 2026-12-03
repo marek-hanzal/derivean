@@ -1,15 +1,16 @@
 #pragma once
 
-#include "sphere/type/SphereRiverExchange.hpp"
+#include "hydrology/type/RiverExchange.hpp"
 
 #include <span>
+
+namespace derivean::planet {
+struct Planet;
+} // namespace derivean::planet
 
 namespace derivean::core { class Workers; }
 
 namespace derivean::sim {
-
-struct SpherePlanet;
-
 struct SphereWindStep {
     bool moved{};
 };
@@ -20,8 +21,8 @@ struct SphereWindStep {
 // dry intervals without annual climate update the hydrostatic datum and use
 // planet.surfaceKelvin with zero rain.
 // If provided, exchanges accumulate cover deflation and deposition per cell.
-SphereWindStep transportSphereSand(SpherePlanet& planet, double years, bool annualClimate,
+SphereWindStep transportSphereSand(planet::Planet& planet, double years, bool annualClimate,
                                    core::Workers* workers = nullptr,
-                                   std::span<SphereRiverExchange> exchange = {});
+                                   std::span<hydrology::RiverExchange> exchange = {});
 
 } // namespace derivean::sim

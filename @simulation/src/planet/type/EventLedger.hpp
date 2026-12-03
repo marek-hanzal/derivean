@@ -6,7 +6,7 @@
 #include <cstdint>
 #include <vector>
 
-namespace derivean::sim {
+namespace derivean::planet {
 
 enum class PlanetaryEventKind : uint8_t {
     LargeImpact = 0,
@@ -21,7 +21,7 @@ struct PlanetaryEvent {
     uint64_t id{};
     PlanetaryEventKind kind{PlanetaryEventKind::LargeImpact};
     double ageYears{};       // Planetary age when the shock occurred (yr)
-    geometry::Vec3 unitDir{};          // ECEF unit direction on S²
+    geometry::Vec3 unitDir{}; // ECEF unit direction on S²
     double energyJoules{};   // Total kinetic, thermal, or seismic energy (J)
     double emittedMassKg{};  // Ejecta, volcanic mass, or ruptured mass (kg)
     double magnitude{};      // Kind-specific scale: crater km (Impact), erupted km³ (Volcanic/LIP), Mw (Quake)
@@ -87,4 +87,4 @@ struct EventLedger {
     bool operator==(const EventLedger&) const = default;
 };
 
-} // namespace derivean::sim
+} // namespace derivean::planet

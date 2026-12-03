@@ -106,9 +106,9 @@ Footing footingAt(Game& game, Position point, const sim::SphereTerrainColumn* ca
         const auto air = sim::sampleSpectralAirAt(sw.air, u, inlandLevel - sim::weatherDatum(sw.planet),
                                                  sw.activeEvents, sw.instant.seconds);
         double meanTempC = air.temperature - 273.15;
-        if (sw.planet.grid && sw.planet.temperature.size() == size_t(sw.planet.grid->cells)) {
+        if (sw.planet.grid && sw.planet.climate.temperature.size() == size_t(sw.planet.grid->cells)) {
             const grid::TriangleSample tri = grid::locateTriangle(*sw.planet.grid, u, game.terrainCellHint);
-            meanTempC = grid::sampleField(sw.planet.temperature, tri) - 273.15;
+            meanTempC = grid::sampleField(sw.planet.climate.temperature, tri) - 273.15;
         }
         double flowSpd = geometry::length(col.riverVelocity);
         const bool saline = !river && col.marinePool;

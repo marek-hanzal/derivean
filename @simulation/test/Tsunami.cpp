@@ -22,15 +22,15 @@ SphereWorld basin() {
     SphereWorld world;
     auto& planet = world.planet;
     planet.seed = 42;
-    planet.surfaceWater = 1.0;
+    planet.ocean.surfaceWater = 1.0;
     planet.tectonics.nucleated = true;
     planet.grid = std::make_shared<const grid::IcoGrid>(grid::makeIcoGrid(5));
     const size_t cells = size_t(planet.grid->cells);
-    planet.elevation.assign(cells, -4000.0f);
-    planet.oceanWet.assign(cells, 1);
-    planet.divergence.resize(cells);
-    planet.strainRate.resize(cells);
-    planet.basement.resize(cells);
+    planet.topography.elevation.assign(cells, -4000.0f);
+    planet.ocean.oceanWet.assign(cells, 1);
+    planet.lid.divergence.resize(cells);
+    planet.lid.strainRate.resize(cells);
+    planet.crust.basement.resize(cells);
     return world;
 }
 
@@ -56,28 +56,28 @@ void wetRoutesAndSources() {
     expect(signals.size() == 1 && std::abs(signals[0].age - 100.0) < 1.0,
            "The 100-km point sees the deep-water arrival at about 505 seconds");
 
-    planet.elevation[size_t(next)] = -10.0f;
+    planet.topography.elevation[size_t(next)] = -10.0f;
     const auto shelf = routeTsunami(planet, source);
     expect(std::abs(shelf.arrival[size_t(next)].seconds
                     - 2.0 * length / (std::sqrt(9.81 * 4000.0) + std::sqrt(9.81 * 10.0))) < 1e-9,
            "An abrupt change of depth along an edge changes its integrated travel time");
-    for (int k = 0; k < grid.degree[0]; ++k) planet.oceanWet[size_t(grid.neighbors[0][k])] = 0;
+    for (int k = 0; k < grid.degree[0]; ++k) planet.ocean.oceanWet[size_t(grid.neighbors[0][k])] = 0;
     expect(routeTsunami(planet, source).arrival[size_t(next)].upstream == -1,
            "A route must never cross land even immediately adjacent to the source");
 
-    planet.oceanWet[0] = 0;
-    planet.oceanWet[size_t(next)] = 1;
-    planet.elevation[0] = 2500.0f;
-    planet.strainRate[0] = 1e-9f;
+    planet.ocean.oceanWet[0] = 0;
+    planet.ocean.oceanWet[size_t(next)] = 1;
+    planet.topography.elevation[0] = 2500.0f;
+    planet.lid.strainRate[0] = 1e-9f;
     auto sites = extractGeoSites(planet);
     expect(sites.size() == 1 && !sites.front().submarine && !sites.front().thrust,
            "Dry strain next to a wet cell does not make a tsunami source");
-    planet.oceanWet[0] = 1;
-    planet.elevation[0] = -4000.0f;
+    planet.ocean.oceanWet[0] = 1;
+    planet.topography.elevation[0] = -4000.0f;
     sites = extractGeoSites(planet);
     expect(sites.size() == 1 && sites.front().submarine && !sites.front().thrust,
            "A wet transform-like site is not a thrust tsunami source");
-    planet.divergence[0] = -1e-9f;
+    planet.lid.divergence[0] = -1e-9f;
     sites = extractGeoSites(planet);
     expect(sites.size() == 1 && sites.front().submarine && sites.front().thrust,
            "Submerged convergence selects a thrust source");
@@ -87,7 +87,7 @@ void calendarAndPulse() {
     auto world = basin();
     const auto& grid = *world.planet.grid;
     world.geoSites = {{.unitDir = grid.centre[0], .cell = 0, .submarine = true, .activity = 0.7, .thrust = true}};
-    GeoEvent quake{};
+    seismology::GeoEvent quake{};
     for (double time = 0.0; quake.magnitude == 0.0 && time < 20.0 * 365.0 * 86400.0; time += 21600.0) {
         for (const auto& candidate : recentTsunamiSources(world.planet, world.geoSites, time, 21600.0)) {
             if (candidate.magnitude >= 7.6 && candidate.magnitude <= 8.0) {

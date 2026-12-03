@@ -469,14 +469,14 @@ void GameUi::updateEvolutionBar(const LoadProgress* loadProgress, uint64_t world
     }
 }
 
-void GameUi::updatePlanetaryEvents(const derivean::sim::SpherePlanet* planet) {
-    if (!planet || planet->eventLedger.events.empty()) {
+void GameUi::updatePlanetaryEvents(const derivean::planet::Planet* planet) {
+    if (!planet || planet->events.events.empty()) {
         setVisible("globe-events-card", false);
         eventHasTarget_.fill(false);
         return;
     }
     setVisible("globe-events-card", true);
-    const auto& evs = planet->eventLedger.events;
+    const auto& evs = planet->events.events;
     setText("globe-events-count", std::to_string(evs.size()));
 
     int row = 0;
@@ -490,27 +490,27 @@ void GameUi::updatePlanetaryEvents(const derivean::sim::SpherePlanet* planet) {
         char detail[96];
         const std::string ageStr = formatEpochLabel(ev.ageYears);
         switch (ev.kind) {
-            case derivean::sim::PlanetaryEventKind::LargeImpact:
+            case derivean::planet::PlanetaryEventKind::LargeImpact:
                 badge = "IMP";
                 cls = "wx-badge wx-b-imp";
                 std::snprintf(detail, sizeof(detail), "%s · %.0f km crater", ageStr.c_str(), ev.magnitude);
                 break;
-            case derivean::sim::PlanetaryEventKind::SuperEruption:
+            case derivean::planet::PlanetaryEventKind::SuperEruption:
                 badge = "SUP";
                 cls = "wx-badge wx-b-volc";
                 std::snprintf(detail, sizeof(detail), "%s · %.0f km3", ageStr.c_str(), ev.magnitude);
                 break;
-            case derivean::sim::PlanetaryEventKind::LargeIgneousProvince:
+            case derivean::planet::PlanetaryEventKind::LargeIgneousProvince:
                 badge = "LIP";
                 cls = "wx-badge wx-b-hurr";
                 std::snprintf(detail, sizeof(detail), "%s · %.0f km3", ageStr.c_str(), ev.magnitude);
                 break;
-            case derivean::sim::PlanetaryEventKind::MegathrustQuake:
+            case derivean::planet::PlanetaryEventKind::MegathrustQuake:
                 badge = "EQ";
                 cls = "wx-badge wx-b-eq";
                 std::snprintf(detail, sizeof(detail), "%s · Mw %.1f", ageStr.c_str(), ev.magnitude);
                 break;
-            case derivean::sim::PlanetaryEventKind::ExtremeStorm:
+            case derivean::planet::PlanetaryEventKind::ExtremeStorm:
                 badge = "STRM";
                 cls = "wx-badge wx-b-tstorm";
                 std::snprintf(detail, sizeof(detail), "%s · %.0f m/s", ageStr.c_str(), ev.magnitude);
@@ -533,10 +533,10 @@ void GameUi::updatePlanetaryEvents(const derivean::sim::SpherePlanet* planet) {
     }
 }
 
-void GameUi::update(const derivean::Frame* frame, const derivean::sim::SpherePlanet* spherePlanet,
+void GameUi::update(const derivean::Frame* frame, const derivean::planet::Planet* spherePlanet,
                     const std::vector<derivean::sim::StormCell>* activeStorms,
-                    const std::vector<derivean::sim::GeoEvent>* activeEvents,
-                    const std::vector<derivean::sim::ImpactEvent>* activeImpacts,
+                    const std::vector<derivean::seismology::GeoEvent>* activeEvents,
+                    const std::vector<derivean::impacts::ImpactEvent>* activeImpacts,
                     const derivean::Inspection* inspection,
                     const InputState& input,
                     const derivean::render::RenderDiagnostics& diag,
@@ -658,9 +658,9 @@ void GameUi::update(const derivean::Frame* frame, const derivean::sim::SpherePla
         if (liveGlobeActive && !input.menuOpen) {
             constexpr double kRadToDeg = 180.0 / 3.14159265358979323846;
             const int lens = std::clamp(input.globeView.lens, 0, 7);
-            const bool planetHasOcean = spherePlanet && spherePlanet->surfaceWater > 0.0 && spherePlanet->seaLevel > -50000.0;
+            const bool planetHasOcean = spherePlanet && spherePlanet->ocean.surfaceWater > 0.0 && spherePlanet->ocean.seaLevel > -50000.0;
             const bool magmaLegend = lens == 0 && !planetHasOcean
-                && ((spherePlanet && spherePlanet->surfaceKelvin > 1200.0) || (loadProgress && !loadProgress->magmaOceanClosed));
+                && ((spherePlanet && spherePlanet->climate.surfaceKelvin > 1200.0) || (loadProgress && !loadProgress->magmaOceanClosed));
             setText("globe-lens-hint", magmaLegend ? "Rock and exposed magma" : kLensHints[lens]);
             for (int l = 0; l < 8; ++l) {
                 char lid[24];
@@ -708,7 +708,7 @@ void GameUi::update(const derivean::Frame* frame, const derivean::sim::SpherePla
                     || lastHoverTime_ != spherePlanet->time || dirDiff > 1e-5) {
                     if (lastHoverSeed_ != spherePlanet->seed) globeHoverHint_ = -1;
                     const auto col = derivean::sim::sampleSphereTerrain(*spherePlanet, dir, &globeHoverHint_, 25000.0);
-                    lastHoverElevAsl_ = planetHasOcean ? (col.ground - spherePlanet->seaLevel) : col.ground;
+                    lastHoverElevAsl_ = planetHasOcean ? (col.ground - spherePlanet->ocean.seaLevel) : col.ground;
                     lastHoverSurfName_ = derivean::sim::sphereMarineSurface(col) > col.ground
                         ? (col.marinePool ? "Inland sea" : "Ocean")
                         : derivean::materialInfo(col.surface).name.data();
@@ -799,7 +799,7 @@ void GameUi::update(const derivean::Frame* frame, const derivean::sim::SpherePla
             setActiveClass("btn-rate-600", std::abs(input.timeRate - 600.0) < 1.0);
             setActiveClass("btn-rate-3600", std::abs(input.timeRate - 3600.0) < 1.0);
             const int lens = std::clamp(input.globeView.lens, 0, 7);
-            const bool magmaLegend = lens == 0 && !frameHasOcean && (worldAge < 5.0e6 || (spherePlanet && spherePlanet->surfaceKelvin > 1200.0));
+            const bool magmaLegend = lens == 0 && !frameHasOcean && (worldAge < 5.0e6 || (spherePlanet && spherePlanet->climate.surfaceKelvin > 1200.0));
             setText("globe-lens-hint", magmaLegend ? "Rock and exposed magma" : kLensHints[lens]);
             for (int l = 0; l < 8; ++l) {
                 char lid[24];
@@ -923,7 +923,7 @@ void GameUi::update(const derivean::Frame* frame, const derivean::sim::SpherePla
             const char* surfName = "Terrain";
             bool globeHasOcean = frameHasOcean;
             if (spherePlanet) {
-                globeHasOcean = spherePlanet->surfaceWater > 0.0 && spherePlanet->seaLevel > -50000.0;
+                globeHasOcean = spherePlanet->ocean.surfaceWater > 0.0 && spherePlanet->ocean.seaLevel > -50000.0;
                 const double dirDiff = std::abs(dir.x - lastHoverDir_.x)
                                      + std::abs(dir.y - lastHoverDir_.y)
                                      + std::abs(dir.z - lastHoverDir_.z);
@@ -931,7 +931,7 @@ void GameUi::update(const derivean::Frame* frame, const derivean::sim::SpherePla
                     || lastHoverTime_ != spherePlanet->time || dirDiff > 1e-5) {
                     if (lastHoverSeed_ != spherePlanet->seed) globeHoverHint_ = -1;
                     const auto col = derivean::sim::sampleSphereTerrain(*spherePlanet, dir, &globeHoverHint_, 25000.0);
-                    lastHoverElevAsl_ = globeHasOcean ? (col.ground - spherePlanet->seaLevel) : col.ground;
+                    lastHoverElevAsl_ = globeHasOcean ? (col.ground - spherePlanet->ocean.seaLevel) : col.ground;
                     lastHoverSurfName_ = derivean::sim::sphereMarineSurface(col) > col.ground
                         ? (col.marinePool ? "Inland sea" : "Ocean")
                         : derivean::materialInfo(col.surface).name.data();

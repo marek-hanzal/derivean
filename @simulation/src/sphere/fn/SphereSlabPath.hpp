@@ -1,180 +1,17 @@
 #pragma once
 
 #include "petrology/constant/Crust.hpp"
+#include "tectonics/type/SlabPath.hpp"
 
 #include <algorithm>
-#include <array>
 #include <cmath>
-#include <cstddef>
 #include <cstdint>
-#include <vector>
 
 namespace derivean::sim {
 
 // Conrad & Lithgow-Bertelloni (2004) §3–4; Schellart et al. (2007), credits/planet.md:
 // maximum overriding-margin trench-suction share of net horizontal slab pull.
 inline constexpr double MaxTrenchSuctionShare = 0.50;
-
-// Original lithology equivalents and liquid-equivalent water, all in m³.
-struct SlabPathMaterial {
-    double basalt{}, basaltSediment{}, felsicSediment{}, residue{};
-    double shallowWater{}, buriedWater{};
-    double shallowFluidWater{}, buriedFluidWater{};
-    double carbonateMol{}; // mol of carbonate and its associated calcium carried with the rock
-
-    bool operator==(const SlabPathMaterial&) const = default;
-};
-
-struct SlabPathIntake {
-    SlabPathMaterial material;
-    double basaltTopPressurePa{}, basaltBasePressurePa{};
-    double basaltKelvin{}, basaltTemperatureSpanK{};
-    double shallowBasaltShare{-1.0}; // <0 disables P-T MORB dehydration fallback
-    double thermalExcessKg{}; // the cold mantle root, separate from the rock inventory
-    double thermalThicknessM{};
-
-    bool operator==(const SlabPathIntake&) const = default;
-};
-
-struct SlabPathParcel {
-    double nearM{}, farM{}; // current length interval along the descending slab
-    SlabPathIntake intake;
-
-    bool operator==(const SlabPathParcel&) const = default;
-};
-
-// Small-buffer head-indexed queue replacing std::deque and avoiding heap allocations
-// for typical 1-parcel shallow trenches while keeping SlabPathContact compact (192 B).
-struct SlabParcelQueue {
-    static constexpr size_t InlineCap = 1;
-    static_assert(InlineCap == 1, "move constructor/assignment copy only inlineBuf[0]");
-    std::array<SlabPathParcel, InlineCap> inlineBuf{};
-    std::vector<SlabPathParcel> heap;
-    uint32_t head{};
-    uint8_t inlineSize{};
-    bool useHeap{};
-
-    SlabParcelQueue() = default;
-    SlabParcelQueue(const SlabParcelQueue&) = default;
-    SlabParcelQueue& operator=(const SlabParcelQueue&) = default;
-    SlabParcelQueue(SlabParcelQueue&& other) noexcept
-        : heap(std::move(other.heap)),
-          head(other.head), inlineSize(other.inlineSize), useHeap(other.useHeap) {
-        if (!useHeap && inlineSize > head) inlineBuf[0] = other.inlineBuf[0];
-        other.head = 0;
-        other.inlineSize = 0;
-        other.useHeap = false;
-    }
-    SlabParcelQueue& operator=(SlabParcelQueue&& other) noexcept {
-        if (this != &other) {
-            heap = std::move(other.heap);
-            other.heap.clear();
-            head = other.head;
-            inlineSize = other.inlineSize;
-            useHeap = other.useHeap;
-            if (!useHeap && inlineSize > head) inlineBuf[0] = other.inlineBuf[0];
-            other.head = 0;
-            other.inlineSize = 0;
-            other.useHeap = false;
-        }
-        return *this;
-    }
-
-    SlabPathParcel* data() { return useHeap ? heap.data() : inlineBuf.data(); }
-    const SlabPathParcel* data() const { return useHeap ? heap.data() : inlineBuf.data(); }
-    size_t totalCount() const { return useHeap ? heap.size() : size_t(inlineSize); }
-
-    bool empty() const { return size_t(head) >= totalCount(); }
-    size_t size() const { return totalCount() - size_t(head); }
-    SlabPathParcel& front() { return data()[head]; }
-    const SlabPathParcel& front() const { return data()[head]; }
-    SlabPathParcel& back() { return data()[totalCount() - 1]; }
-    const SlabPathParcel& back() const { return data()[totalCount() - 1]; }
-    SlabPathParcel* begin() { return data() + head; }
-    SlabPathParcel* end() { return data() + totalCount(); }
-    const SlabPathParcel* begin() const { return data() + head; }
-    const SlabPathParcel* end() const { return data() + totalCount(); }
-    void reserve(size_t count) {
-        if (count > InlineCap && !useHeap) {
-            heap.reserve(count);
-            for (size_t i = head; i < inlineSize; ++i) heap.push_back(inlineBuf[i]);
-            head = 0;
-            inlineSize = 0;
-            useHeap = true;
-        } else if (useHeap) {
-            heap.reserve(size_t(head) + count);
-        }
-    }
-    void push_back(const SlabPathParcel& p) {
-        if (!useHeap) {
-            if (inlineSize == InlineCap && head > 0) {
-                const uint8_t count = uint8_t(inlineSize - head);
-                for (uint8_t i = 0; i < count; ++i) inlineBuf[i] = inlineBuf[head + i];
-                inlineSize = count;
-                head = 0;
-            }
-            if (inlineSize < InlineCap) {
-                inlineBuf[inlineSize++] = p;
-                return;
-            }
-            heap.reserve(4);
-            for (size_t i = head; i < inlineSize; ++i) heap.push_back(inlineBuf[i]);
-            head = 0;
-            inlineSize = 0;
-            useHeap = true;
-        }
-        heap.push_back(p);
-    }
-    void pop_front() {
-        ++head;
-        if (!useHeap) {
-            if (head >= inlineSize) {
-                inlineSize = 0;
-                head = 0;
-            }
-        } else if (size_t(head) >= heap.size()) {
-            heap.clear();
-            head = 0;
-        } else if (head >= 8 && size_t(head) * 2 >= heap.size()) {
-            heap.erase(heap.begin(), heap.begin() + ptrdiff_t(head));
-            head = 0;
-        }
-    }
-    void pop_back() {
-        if (!useHeap) {
-            --inlineSize;
-            if (head >= inlineSize) {
-                inlineSize = 0;
-                head = 0;
-            }
-        } else {
-            heap.pop_back();
-            if (size_t(head) >= heap.size()) {
-                heap.clear();
-                head = 0;
-            }
-        }
-    }
-    void clear() {
-        heap.clear();
-        head = 0;
-        inlineSize = 0;
-        useHeap = false;
-    }
-    bool operator==(const SlabParcelQueue& other) const {
-        return size() == other.size() && std::equal(begin(), end(), other.begin());
-    }
-};
-
-struct SlabPath {
-    SlabParcelQueue pending; // oldest and deepest first
-    double signedAttachedKg{};
-    double dipRad{petrology::SlabDefaultDipRad}; // dynamic slab dip angle (rad; Lallemand et al. 2005)
-    double rollbackPropensity{};      // 0..1 dimensionless rollback drive (Schellart et al. 2007)
-    double rollbackSpeedMPerYr{};     // m/yr seaward trench-retreat speed (Funiciello et al. 2008)
-
-    bool operator==(const SlabPath&) const = default;
-};
 
 struct SlabDynamicsInput {
     double donorLidM{};
@@ -194,7 +31,7 @@ struct SlabDynamics {
 };
 
 struct SlabPathAdvance {
-    SlabPathMaterial delivered;
+    tectonics::SlabPathMaterial delivered;
     double deliveredExcessKg{};
     double dissolvedCarbonateMol{}; // carbonate dissolved by slab pore fluid at arc depth (Lan et al. 2023)
     double arcTopPressurePa{};      // felsic-sediment-weighted slab top pressure at arc exit
@@ -203,7 +40,7 @@ struct SlabPathAdvance {
 };
 
 struct SlabPathReturn {
-    SlabPathMaterial material;
+    tectonics::SlabPathMaterial material;
     double areaM2{};
     double lidVolumeM3{};
     double remainingWaterM3{};
@@ -259,20 +96,20 @@ inline constexpr double slabPathBurialM(double acceptedDistanceM) { return accep
 inline constexpr double slabPathDistanceM(double burialM) { return burialM / petrology::SlabDescent; }
 double slabPathBurialM(double acceptedDistanceM, double dipRad);
 double slabPathDistanceM(double burialM, double dipRad);
-SlabPathMaterial slabPathInventory(const SlabPath& path);
+tectonics::SlabPathMaterial slabPathInventory(const tectonics::SlabPath& path);
 
 // Material enters at the trench and travels only with accepted underthrusting.
 // Only the portion that passes the represented arc depth enters deep transit.
-SlabPathAdvance advanceSlabPath(SlabPath& path, double acceptedDistanceM, SlabPathIntake intake,
+SlabPathAdvance advanceSlabPath(tectonics::SlabPath& path, double acceptedDistanceM, tectonics::SlabPathIntake intake,
                                 double dtYears, double ambientKelvin);
 
 // Fast-path for stalled shallow slabs (zero accepted distance, zero incoming material):
 // conducts heat, updates signedAttachedKg, and returns remaining path water in a single pass.
-double advanceSlabPathStalled(SlabPath& path, double dtYears, double ambientKelvin);
+double advanceSlabPathStalled(tectonics::SlabPath& path, double dtYears, double ambientKelvin);
 
 // Buoyant exhumation back up the dipping interface when net buoyancy exceeds
 // trench compression plus attached deep pull, conserving rock, water, carbon, and lid.
-SlabPathReturn retreatSlabPath(SlabPath& path, double distanceM, double trenchLengthM,
+SlabPathReturn retreatSlabPath(tectonics::SlabPath& path, double distanceM, double trenchLengthM,
                                double dtYears, double ambientKelvin);
 
 } // namespace derivean::sim

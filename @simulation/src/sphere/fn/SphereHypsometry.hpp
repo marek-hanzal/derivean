@@ -3,10 +3,11 @@
 #include <string>
 #include <vector>
 
+namespace derivean::planet {
+struct Planet;
+} // namespace derivean::planet
+
 namespace derivean::sim {
-
-struct SpherePlanet;
-
 // Area-weighted global hypsometry, shelf/basin shares, Meybeck (2001) relief classes
 // and continental column structure for a SpherePlanet (docs/reference-landscapes.md).
 struct SphereHypsometry {
@@ -51,7 +52,7 @@ struct SphereHypsometryGate {
     std::vector<std::string> failures;
 };
 
-SphereHypsometry measureSphereHypsometry(const SpherePlanet& planet);
+SphereHypsometry measureSphereHypsometry(const planet::Planet& planet);
 SphereHypsometryGate checkSphereHypsometry(const SphereHypsometry& h);
 void printSphereHypsometry(const SphereHypsometry& h, const SphereHypsometryGate* gate = nullptr);
 

@@ -72,8 +72,8 @@ struct GlobalWeatherDigest {
 [[nodiscard]] GlobalWeatherDigest analyzeGlobalWeather(const derivean::GlobalWeatherMap& wx,
                                                        const std::vector<derivean::sim::StormCell>* storms,
                                                        double calendarSeconds,
-                                                       const std::vector<derivean::sim::GeoEvent>* activeEvents = nullptr,
-                                                       const std::vector<derivean::sim::ImpactEvent>* activeImpacts = nullptr);
+                                                       const std::vector<derivean::seismology::GeoEvent>* activeEvents = nullptr,
+                                                       const std::vector<derivean::impacts::ImpactEvent>* activeImpacts = nullptr);
 
 [[nodiscard]] GlobalWeatherDigest analyzeGlobalWeather(const derivean::GlobalWeatherMap& wx,
                                                        const derivean::sim::SphereWorld* sphereWorld,

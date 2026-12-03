@@ -73,13 +73,13 @@ void testSphereBootAndStreaming() {
     {
         const Position feet = game.physics.feet();
         const Position strikeBase = {feet[0] + 6.0, feet[1], feet[2] + 6.0};
-        sim::ImpactEvent ironStrike{};
+        impacts::ImpactEvent ironStrike{};
         ironStrike.id = 0x120A0001ULL;
         ironStrike.unitDir = game.anchor.up;
         ironStrike.entryDir = geometry::normalized(game.anchor.up * 0.21 - game.anchor.east * 0.978); // shallow ~12 deg
         ironStrike.startSeconds = game.nature.sphere.instant.seconds;
         ironStrike.durationSec = 1800.0;
-        ironStrike.kind = sim::ImpactorKind::Iron;
+        ironStrike.kind = impacts::ImpactorKind::Iron;
         ironStrike.diameterM = 1.6;
         ironStrike.angleDeg = 12.0;
         ironStrike.rockVelocityMs = 2400.0;
@@ -115,7 +115,7 @@ void testSphereBootAndStreaming() {
         }
         // Hypervelocity strike vaporizes projectile and leaves shock-melted floor veneer instead of intact core.
         const Position meltBase = {feet[0] - 8.0, feet[1], feet[2] + 6.0};
-        sim::ImpactEvent hyperStrike = ironStrike;
+        impacts::ImpactEvent hyperStrike = ironStrike;
         hyperStrike.id = 0x120A0002ULL;
         hyperStrike.angleDeg = 60.0;
         hyperStrike.ellipticity = 1.0;
@@ -137,7 +137,7 @@ void testSphereBootAndStreaming() {
                         setVoxel(game.world, p, Material::Bedrock);
                     }
                 }
-        sim::ImpactEvent smallBedrock = ironStrike;
+        impacts::ImpactEvent smallBedrock = ironStrike;
         smallBedrock.id = 0x120A0003ULL;
         smallBedrock.angleDeg = 60.0;
         smallBedrock.ellipticity = 1.0;
@@ -192,7 +192,7 @@ void testSphereBootAndStreaming() {
     geometry::Vec3 offshore{};
     for (const geometry::Vec3 u : planet.grid->centre) {
         const auto candidate = sim::sampleSphereTerrain(planet, u);
-        if (candidate.oceanConnected && candidate.ground < planet.seaLevel - 100.0) {
+        if (candidate.oceanConnected && candidate.ground < planet.ocean.seaLevel - 100.0) {
             offshore = u;
             break;
         }
@@ -217,7 +217,7 @@ void testSphereBootAndStreaming() {
         int32_t source = -1;
         for (uint8_t k = 0; k < planet.grid->degree[size_t(receiver)]; ++k) {
             const int32_t neighbor = planet.grid->neighbors[size_t(receiver)][k];
-            if (planet.oceanWet[size_t(neighbor)]) { source = neighbor; break; }
+            if (planet.ocean.oceanWet[size_t(neighbor)]) { source = neighbor; break; }
         }
         expect(source >= 0, "source must be in the same wet region as the receiver");
         const auto route = sim::routeTsunami(planet, source);
@@ -252,9 +252,9 @@ void testSphereBootAndStreaming() {
                "Marine footing must see the world-tsunami crest");
 
         // Nearby earthquake drives Joyner-Boore shaking in Frame::geodynamics and triggers seismic cliff rockfall.
-        sim::GeoEvent localQuake{};
+        seismology::GeoEvent localQuake{};
         localQuake.id = 0x5348414b4501ULL;
-        localQuake.kind = sim::GeoEventKind::Earthquake;
+        localQuake.kind = seismology::GeoEventKind::Earthquake;
         localQuake.unitDir = geometry::normalized(game.anchor.up + game.anchor.east * (8000.0 / geometry::PlanetRadius));
         localQuake.startSeconds = game.nature.sphere.instant.seconds - 6.0;
         localQuake.durationSec = 1800.0;
@@ -271,9 +271,9 @@ void testSphereBootAndStreaming() {
                "strong seismic shaking emits physical collapse/rumble impact");
 
         // A material source feeds the projected column and its opening wave.
-        sim::GeoEvent erupt{};
+        seismology::GeoEvent erupt{};
         erupt.id = 0x564f4c4301ULL;
-        erupt.kind = sim::GeoEventKind::Eruption;
+        erupt.kind = seismology::GeoEventKind::Eruption;
         erupt.unitDir = geometry::normalized(game.anchor.up + game.anchor.east * (18000.0 / geometry::PlanetRadius));
         erupt.startSeconds = game.nature.sphere.instant.seconds - 600.0;
         erupt.durationSec = 18000.0;
@@ -382,7 +382,7 @@ void testSphereBootAndStreaming() {
                "walkable frozen lake ice supports player via iceFloorY without swimming buoyancy or current drag");
 
         // Nearby live bolide airburst drives optical flash first, then delayed acoustic shockwave collapse rumble.
-        sim::ImpactEvent bolide{};
+        impacts::ImpactEvent bolide{};
         bolide.id = 0xB011DE77ULL;
         bolide.unitDir = geometry::normalized(game.anchor.up + game.anchor.east * (25000.0 / geometry::PlanetRadius));
         bolide.entryDir = game.anchor.up;
@@ -410,7 +410,7 @@ void testSphereBootAndStreaming() {
         // Ocean-striking asteroid waits for physical wave travel time and deduplicates simultaneous hits without spam.
         game.waveImpulses.clear();
         game.emittedOceanImpacts.clear();
-        sim::ImpactEvent seaHitA{};
+        impacts::ImpactEvent seaHitA{};
         seaHitA.id = 0x5EA10001ULL;
         seaHitA.unitDir = geometry::normalized(game.anchor.up + game.anchor.east * (9000.0 / geometry::PlanetRadius));
         seaHitA.entryDir = game.anchor.up;
@@ -421,7 +421,7 @@ void testSphereBootAndStreaming() {
         seaHitA.waterCavityM = 1200.0;
         seaHitA.waterEnergyJoules = 8.0e15;
         seaHitA.overOcean = true;
-        sim::ImpactEvent seaHitB = seaHitA;
+        impacts::ImpactEvent seaHitB = seaHitA;
         seaHitB.id = 0x5EA10002ULL;
         seaHitB.startSeconds = game.nature.sphere.instant.seconds - 200.0; // arrived (~194 s travel)
         game.nature.sphere.activeImpacts = {seaHitA, seaHitB};
@@ -515,10 +515,10 @@ void testColumnDeterminism() {
     const grid::IcoGrid& grid = *nature.sphere.planet.grid;
     int32_t cellA = 0, cellB = grid.neighbors[0][0];
     for (int32_t c = 0; c < grid.cells; ++c) {
-        const petrology::Basement ba = nature.sphere.planet.basement[size_t(c)];
+        const petrology::Basement ba = nature.sphere.planet.crust.basement[size_t(c)];
         for (uint8_t k = 0; k < grid.degree[size_t(c)]; ++k) {
             const int32_t nb = grid.neighbors[size_t(c)][k];
-            const petrology::Basement bb = nature.sphere.planet.basement[size_t(nb)];
+            const petrology::Basement bb = nature.sphere.planet.crust.basement[size_t(nb)];
             if ((ba == petrology::Basement::Orogen) != (bb == petrology::Basement::Orogen)) {
                 cellA = c;
                 cellB = nb;

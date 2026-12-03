@@ -1,9 +1,9 @@
 #pragma once
 
-#include "sphere/type/SpherePlanet.hpp"
+#include "planet/type/Planet.hpp"
 
 namespace derivean::sim {
 
-void locateVolcanicVents(SpherePlanet& planet);
+void locateVolcanicVents(planet::Planet& planet);
 
 } // namespace derivean::sim

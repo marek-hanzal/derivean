@@ -43,7 +43,7 @@ struct LoadProgress {
 
 struct LiveGlobeUpdate {
     sim::GlobeMeshData mesh;
-    std::shared_ptr<const sim::SpherePlanet> planet;
+    std::shared_ptr<const planet::Planet> planet;
     bool fullDetail{};
 };
 
@@ -96,11 +96,11 @@ private:
         bool autoLand{};
     };
 
-    void launchEvolutionLocked(Request request, std::shared_ptr<const sim::SpherePlanet> resumeFrom);
-    void launchLandingLocked(std::shared_ptr<const sim::SpherePlanet> planet,
+    void launchEvolutionLocked(Request request, std::shared_ptr<const planet::Planet> resumeFrom);
+    void launchLandingLocked(std::shared_ptr<const planet::Planet> planet,
                              sim::GlobeMeshData fullMesh,
                              std::optional<geometry::Vec3> landingDir);
-    void rememberCheckpointLocked(std::shared_ptr<const sim::SpherePlanet> saved);
+    void rememberCheckpointLocked(std::shared_ptr<const planet::Planet> saved);
 
     CheckpointStore store_;
     bool readDiskCache_{true};
@@ -109,7 +109,7 @@ private:
     std::optional<LoadedWorld> built_;
     std::optional<LiveGlobeUpdate> liveGlobe_;
     std::optional<Request> pending_;
-    std::shared_ptr<const sim::SpherePlanet> pausedPlanet_;
+    std::shared_ptr<const planet::Planet> pausedPlanet_;
     sim::GlobeMeshData pausedGlobeMesh_;
     double pausedTargetAge_{};
     double resumeTargetAge_{};
@@ -123,7 +123,7 @@ private:
     bool failed_{};
     bool discarded_{};
     std::thread worker_;
-    std::vector<std::shared_ptr<const sim::SpherePlanet>> checkpoints_;
+    std::vector<std::shared_ptr<const planet::Planet>> checkpoints_;
 };
 
 } // namespace derivean::app

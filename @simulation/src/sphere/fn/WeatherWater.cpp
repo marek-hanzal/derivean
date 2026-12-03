@@ -9,6 +9,7 @@
 #include "sphere/fn/SphereMarine.hpp"
 #include "sphere/fn/WeatherGrid.hpp"
 
+#include "ocean/constant/SeaLevel.hpp"
 #include <algorithm>
 #include <cmath>
 #include <span>
@@ -55,13 +56,13 @@ void reserveRunningWater(SpectralAir& air, double target, std::span<const double
 
 } // namespace
 
-void projectWeatherSurface(SpectralAir& air, const SpherePlanet& planet) {
+void projectWeatherSurface(SpectralAir& air, const planet::Planet& planet) {
     const auto& b = air.basis;
     const auto& grid = *planet.grid;
-    const bool hasWater = planet.surfaceWater > 0.0;
-    const bool hasFreshwater = !planet.freshwaterLevel.empty();
-    const bool hasSst = hasWater && planet.seaSurfaceTemp.size() == size_t(grid.cells);
-    const bool hasSeaIce = hasWater && planet.seaIce.size() == size_t(grid.cells);
+    const bool hasWater = planet.ocean.surfaceWater > 0.0;
+    const bool hasFreshwater = !planet.hydrology.freshwaterLevel.empty();
+    const bool hasSst = hasWater && planet.ocean.seaSurfaceTemp.size() == size_t(grid.cells);
+    const bool hasSeaIce = hasWater && planet.ocean.seaIce.size() == size_t(grid.cells);
     const size_t total = size_t(b.nLat) * size_t(b.nLon);
     if (air.seaSurfaceTemp.size() != total) air.seaSurfaceTemp.assign(total, 271.35);
     if (air.seaIce.size() != total) air.seaIce.assign(total, 0.0);
@@ -76,14 +77,14 @@ void projectWeatherSurface(SpectralAir& air, const SpherePlanet& planet) {
             double marineShare = 0.0, surface = 0.0, marineSst = 0.0, marineIce = 0.0;
             for (int k = 0; k < 3; ++k) {
                 const size_t cell = size_t(tri.v[k]);
-                double height = planet.elevation[cell];
+                double height = planet.topography.elevation[cell];
                 if (hasWater) {
                     const double head = marineLevelAt(planet, cell);
-                    const double freshwater = hasFreshwater ? double(planet.freshwaterLevel[cell]) : DryWaterLevel;
-                    if (head != DryWaterLevel && head > freshwater) {
+                    const double freshwater = hasFreshwater ? double(planet.hydrology.freshwaterLevel[cell]) : ocean::DryWaterLevel;
+                    if (head != ocean::DryWaterLevel && head > freshwater) {
                         marineShare += tri.w[k];
-                        if (hasSst) marineSst += tri.w[k] * planet.seaSurfaceTemp[cell];
-                        if (hasSeaIce) marineIce += tri.w[k] * planet.seaIce[cell];
+                        if (hasSst) marineSst += tri.w[k] * planet.ocean.seaSurfaceTemp[cell];
+                        if (hasSeaIce) marineIce += tri.w[k] * planet.ocean.seaIce[cell];
                         height = head;
                     } else {
                         height = std::max(height, freshwater);
@@ -97,41 +98,41 @@ void projectWeatherSurface(SpectralAir& air, const SpherePlanet& planet) {
                                                           surface - air.orography[idx], floorK);
             air.orography[idx] = surface;
             air.landMask[idx] = 1.0 - std::clamp(marineShare, 0.0, 1.0);
-            double magmaFrac = grid::sampleField(planet.magmaShare, tri);
-            if (planet.magmaticCrust.size() == size_t(grid.cells)) {
+            double magmaFrac = grid::sampleField(planet.crust.magmaShare, tri);
+            if (planet.crust.magmaticCrust.size() == size_t(grid.cells)) {
                 double lavaFrac = 0.0;
                 for (int k = 0; k < 3; ++k) {
                     const size_t cell = size_t(tri.v[k]);
-                    const double lavaM = planet.magmaticCrust[cell].lava.volume / std::max(grid.area[cell], 1.0);
+                    const double lavaM = planet.crust.magmaticCrust[cell].lava.volume / std::max(grid.area[cell], 1.0);
                     lavaFrac += tri.w[k] * std::clamp(lavaM / 10.0, 0.0, 1.0);
                 }
                 magmaFrac = std::max(magmaFrac, lavaFrac);
             }
             air.magma[idx] = std::clamp(magmaFrac, 0.0, 1.0);
             if (hasSst) air.seaSurfaceTemp[idx] = marineShare > 0.0
-                ? marineSst / marineShare : grid::sampleField(planet.seaSurfaceTemp, tri);
+                ? marineSst / marineShare : grid::sampleField(planet.ocean.seaSurfaceTemp, tri);
             air.seaIce[idx] = hasSeaIce && marineShare > 0.0 ? std::clamp(marineIce / marineShare, 0.0, 1.0) : 0.0;
         }
     }
 }
 
-WeatherLakes projectWeatherLakes(const SpectralAir& air, const SpherePlanet& planet) {
+WeatherLakes projectWeatherLakes(const SpectralAir& air, const planet::Planet& planet) {
     const auto& b = air.basis;
     const size_t nLon = size_t(b.nLon);
     const size_t total = size_t(b.nLat) * nLon;
     WeatherLakes out{std::vector<double>(total), std::vector<double>(total)};
-    if (planet.freshwaterVolume <= 0.0 || planet.freshwaterLevel.empty()) return out;
+    if (planet.hydrology.freshwaterVolume <= 0.0 || planet.hydrology.freshwaterLevel.empty()) return out;
 
     const auto edges = weatherBandEdges(b);
     const double stripArea = 2.0 * std::numbers::pi * geometry::PlanetRadius * geometry::PlanetRadius / b.nLon;
     const auto& grid = *planet.grid;
-    const bool hasStock = planet.freshwaterCellM3.size() == size_t(grid.cells);
+    const bool hasStock = planet.hydrology.freshwaterCellM3.size() == size_t(grid.cells);
     // Assign each flooded Voronoi cell to one atmospheric band cell by its centre. This keeps
     // the whole lake inventory even when no atmospheric grid node falls inside that lake.
-    for (size_t cell = 0; cell < planet.freshwaterLevel.size(); ++cell) {
-        const double head = planet.freshwaterLevel[cell];
-        const double depth = head - planet.elevation[cell];
-        const double volume = hasStock ? planet.freshwaterCellM3[cell] : std::max(0.0, depth) * grid.area[cell];
+    for (size_t cell = 0; cell < planet.hydrology.freshwaterLevel.size(); ++cell) {
+        const double head = planet.hydrology.freshwaterLevel[cell];
+        const double depth = head - planet.topography.elevation[cell];
+        const double volume = hasStock ? planet.hydrology.freshwaterCellM3[cell] : std::max(0.0, depth) * grid.area[cell];
         if (volume <= 0.0) continue;
         const geometry::Vec3 u = grid.centre[cell];
         const auto edge = std::upper_bound(edges.begin() + 1, edges.end() - 1, u.z, std::greater<double>{});

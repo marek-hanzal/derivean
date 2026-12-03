@@ -12,14 +12,14 @@ namespace derivean {
 // Ekman-veered winds, snowlines, and dust/humidity haze for volumetric cloud rendering and shadows.
 // Thread-safe overload taking immutable planet & air snapshots for off-thread background projection.
 CloudProjection projectSphereClouds(
-    const sim::SpherePlanet& planet,
+    const planet::Planet& planet,
     const sim::SpectralAir& air,
     const geometry::TangentAnchor& anchor,
     double centerX,
     double centerZ,
     double calendarSeconds,
     core::Workers* pool,
-    std::span<const sim::GeoEvent> events);
+    std::span<const seismology::GeoEvent> events);
 
 CloudProjection projectSphereClouds(
     const sim::SphereWorld& sphere,

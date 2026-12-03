@@ -25,6 +25,7 @@
 #include "sphere/fn/SphereSurface.hpp"
 #include "sphere/fn/SphereTectonics.hpp"
 
+#include "ocean/constant/SeaLevel.hpp"
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -39,7 +40,7 @@ using namespace derivean::sim;
 
 namespace {
 
-void renderMap(const SpherePlanet& planet, const std::string& path, int mode) {
+void renderMap(const planet::Planet& planet, const std::string& path, int mode) {
     constexpr int W = 360, H = 180;
     std::vector<uint8_t> rgb(size_t(W) * H * 3, 0);
     const grid::IcoGrid& grid = *planet.grid;
@@ -55,10 +56,10 @@ void renderMap(const SpherePlanet& planet, const std::string& path, int mode) {
             const int cell = tri.v[tri.w[1] > tri.w[0] ? (tri.w[2] > tri.w[1] ? 2 : 1) : (tri.w[2] > tri.w[0] ? 2 : 0)];
             uint8_t r = 0, g = 0, b = 0;
             if (mode == 0) {
-                const bool hasOcean = planet.surfaceWater > 0.0 && planet.seaLevel > DryWaterLevel * 0.5;
-                const bool wet = hasOcean && planet.oceanWet[cell] != 0;
-                const double rel = planet.elevation[cell] - (hasOcean ? planet.seaLevel : -4000.0);
-                if (planet.magmaShare[cell] > 0.5f) {
+                const bool hasOcean = planet.ocean.surfaceWater > 0.0 && planet.ocean.seaLevel > ocean::DryWaterLevel * 0.5;
+                const bool wet = hasOcean && planet.ocean.oceanWet[cell] != 0;
+                const double rel = planet.topography.elevation[cell] - (hasOcean ? planet.ocean.seaLevel : -4000.0);
+                if (planet.crust.magmaShare[cell] > 0.5f) {
                     r = 255; g = 110; b = 30;
                 } else if (wet) {
                     const double t = std::clamp(-rel / 6000.0, 0.0, 1.0);
@@ -68,11 +69,11 @@ void renderMap(const SpherePlanet& planet, const std::string& path, int mode) {
                     r = uint8_t(60 + 185 * t); g = uint8_t(145 + 75 * t - 60 * t * t); b = uint8_t(55 + 140 * t * t);
                 }
             } else if (mode == 1) {
-                const double fKm = (planet.felsic[cell] / grid.area[cell]) / 1000.0;
+                const double fKm = (planet.crust.felsic[cell] / grid.area[cell]) / 1000.0;
                 const double t = std::clamp(fKm / 40.0, 0.0, 1.0);
                 r = uint8_t(20 + 235 * t); g = uint8_t(25 + 180 * std::sqrt(t)); b = uint8_t(45 + 60 * (1.0 - t));
             } else if (mode == 2) {
-                const double s = std::clamp(std::log10(std::max(1.0e-18, double(planet.strainRate[cell]) / astronomy::JulianYear) + 1e-19) + 18.0, 0.0, 4.0) / 4.0;
+                const double s = std::clamp(std::log10(std::max(1.0e-18, double(planet.lid.strainRate[cell]) / astronomy::JulianYear) + 1e-19) + 18.0, 0.0, 4.0) / 4.0;
                 r = uint8_t(255 * s); g = uint8_t(220 * s * (1.0 - 0.5 * s)); b = uint8_t(120 * (1.0 - s));
             }
             const size_t idx = (size_t(y) * W + size_t(x)) * 3;
@@ -91,25 +92,25 @@ struct TerrainArtifactDiag {
     int landCells{};
 };
 
-TerrainArtifactDiag measureTerrainArtifacts(const SpherePlanet& p) {
+TerrainArtifactDiag measureTerrainArtifacts(const planet::Planet& p) {
     TerrainArtifactDiag out;
     const grid::IcoGrid& g = *p.grid;
     const int n = g.cells;
-    const bool hasOcean = p.surfaceWater > 0.0 && p.seaLevel > DryWaterLevel * 0.5;
-    const bool hasMagma = p.magmaticCrust.size() == size_t(n);
+    const bool hasOcean = p.ocean.surfaceWater > 0.0 && p.ocean.seaLevel > ocean::DryWaterLevel * 0.5;
+    const bool hasMagma = p.crust.magmaticCrust.size() == size_t(n);
     std::vector<double> spikes;
     spikes.reserve(size_t(n / 4));
     std::vector<int8_t> signCell(size_t(n), 0);
     for (int i = 0; i < n; ++i) {
         if (hasMagma) {
-            const auto& m = p.magmaticCrust[size_t(i)];
+            const auto& m = p.crust.magmaticCrust[size_t(i)];
             const double magKm = (m.intrusion.volume + m.felsic.volume + m.lava.volume) / g.area[size_t(i)] / 1000.0;
             out.maxMagmaKm = std::max(out.maxMagmaKm, magKm);
         }
-        if (hasOcean && p.oceanWet[size_t(i)]) continue;
+        if (hasOcean && p.ocean.oceanWet[size_t(i)]) continue;
         ++out.landCells;
-        const double ei = double(p.elevation[size_t(i)]);
-        const double rel = hasOcean ? ei - p.seaLevel : ei;
+        const double ei = double(p.topography.elevation[size_t(i)]);
+        const double rel = hasOcean ? ei - p.ocean.seaLevel : ei;
         out.maxLandElevM = std::max(out.maxLandElevM, rel);
         const uint8_t deg = g.degree[size_t(i)];
         if (deg == 0) continue;
@@ -117,8 +118,8 @@ TerrainArtifactDiag measureTerrainArtifacts(const SpherePlanet& p) {
         int landNb = 0;
         for (uint8_t k = 0; k < deg; ++k) {
             const size_t nb = size_t(g.neighbors[size_t(i)][k]);
-            if (hasOcean && p.oceanWet[nb]) continue;
-            nbMean += double(p.elevation[nb]);
+            if (hasOcean && p.ocean.oceanWet[nb]) continue;
+            nbMean += double(p.topography.elevation[nb]);
             ++landNb;
         }
         if (landNb == 0) continue;
@@ -137,7 +138,7 @@ TerrainArtifactDiag measureTerrainArtifacts(const SpherePlanet& p) {
     }
     int landEdges = 0, flipEdges = 0;
     for (const auto& e : g.edges) {
-        if (hasOcean && (p.oceanWet[size_t(e.left)] || p.oceanWet[size_t(e.right)])) continue;
+        if (hasOcean && (p.ocean.oceanWet[size_t(e.left)] || p.ocean.oceanWet[size_t(e.right)])) continue;
         ++landEdges;
         const int8_t sa = signCell[size_t(e.left)];
         const int8_t sb = signCell[size_t(e.right)];
@@ -147,10 +148,10 @@ TerrainArtifactDiag measureTerrainArtifacts(const SpherePlanet& p) {
     return out;
 }
 
-std::string checkFailFastGuardrails(const SpherePlanet& p, const TerrainArtifactDiag& td, double uLidCmYr, double felKm, double basMeanKm) {
+std::string checkFailFastGuardrails(const planet::Planet& p, const TerrainArtifactDiag& td, double uLidCmYr, double felKm, double basMeanKm) {
     const double rErr = budgetError(p), wErr = waterBudgetError(p);
     const double cErr = carbonBudgetError(p), caErr = calciumBudgetError(p);
-    if (!std::isfinite(p.state.mantlePotentialKelvin) || !std::isfinite(p.surfaceKelvin) || !std::isfinite(uLidCmYr))
+    if (!std::isfinite(p.state.mantlePotentialKelvin) || !std::isfinite(p.climate.surfaceKelvin) || !std::isfinite(uLidCmYr))
         return "non-finite state detected";
     if (rErr > 1.0e-12 || wErr > 1.0e-12 || cErr > 1.0e-12 || caErr > 1.0e-12)
         return "conservation leak > 1e-12 (rock=" + std::to_string(rErr) + " water=" + std::to_string(wErr)
@@ -173,7 +174,7 @@ std::string checkFailFastGuardrails(const SpherePlanet& p, const TerrainArtifact
     return {};
 }
 
-void printRow(const SpherePlanet& p, double wallSec, double* outULidCmYr = nullptr, double* outFelKm = nullptr, double* outOcnBasKm = nullptr) {
+void printRow(const planet::Planet& p, double wallSec, double* outULidCmYr = nullptr, double* outFelKm = nullptr, double* outOcnBasKm = nullptr) {
     const grid::IcoGrid& grid = *p.grid;
     const int n = grid.cells;
     double area = 0.0, lidSum = 0.0, basSum = 0.0, felSum = 0.0, contArea = 0.0, landArea = 0.0;
@@ -185,16 +186,16 @@ void printRow(const SpherePlanet& p, double wallSec, double* outULidCmYr = nullp
         const double a = grid.area[i];
         area += a;
         const double lid = lithosphereDepthAt(p, size_t(i));
-        const double bM = p.basalt[i] / a;
-        const double fM = p.felsic[i] / a;
+        const double bM = p.crust.basalt[i] / a;
+        const double fM = p.crust.felsic[i] / a;
         basKm[size_t(i)] = bM / 1000.0;
         lidSum += a * lid;
         basSum += a * bM;
         felSum += a * fM;
         if (fM > 8000.0) contArea += a;
-        const bool hasOcean = p.surfaceWater > 0.0 && p.seaLevel > DryWaterLevel * 0.5;
-        const double rel = hasOcean ? p.elevation[i] - p.seaLevel : p.elevation[i];
-        if (hasOcean && !p.oceanWet[i]) {
+        const bool hasOcean = p.ocean.surfaceWater > 0.0 && p.ocean.seaLevel > ocean::DryWaterLevel * 0.5;
+        const double rel = hasOcean ? p.topography.elevation[i] - p.ocean.seaLevel : p.topography.elevation[i];
+        if (hasOcean && !p.ocean.oceanWet[i]) {
             landArea += a;
             landElev += a * rel;
         } else if (hasOcean) {
@@ -204,16 +205,16 @@ void printRow(const SpherePlanet& p, double wallSec, double* outULidCmYr = nullp
             landArea += a;
             landElev += a * rel;
         }
-        const double v2 = dot(p.velocity[i], p.velocity[i]);
+        const double v2 = dot(p.lid.velocity[i], p.lid.velocity[i]);
         u2 += a * v2;
-        if (double(p.strainRate[i]) / astronomy::JulianYear > 1.0e-15) deformArea += a;
+        if (double(p.lid.strainRate[i]) / astronomy::JulianYear > 1.0e-15) deformArea += a;
         const auto load = sphereColumnLoadAt(p, size_t(i));
         if (!load.sinking.continental && load.sinking.eclogiteExcessKgM2 > 0.0) subArea += a;
         slabVol += slabVolumeAt(p, size_t(i));
         const geometry::Vec3 pull = slabPullForceAt(p, size_t(i));
         pullSum += length(pull);
         const auto ms = mantle::sampleMantleAt(p.mantle, grid.centre[i], (*p.mantleCellSamples)[i]);
-        dragSum += a * petrology::BasalDrag * length(ms.velocity - p.velocity[i]) / astronomy::JulianYear;
+        dragSum += a * petrology::BasalDrag * length(ms.velocity - p.lid.velocity[i]) / astronomy::JulianYear;
         meanF += a * fM;
         meanD += a * (-ms.divergence);
     }
@@ -221,7 +222,7 @@ void printRow(const SpherePlanet& p, double wallSec, double* outULidCmYr = nullp
     double cov = 0.0, vf = 0.0, vd = 0.0;
     for (int i = 0; i < n; ++i) {
         const double a = grid.area[i];
-        const double df = p.felsic[i] / a - meanF;
+        const double df = p.crust.felsic[i] / a - meanF;
         const auto ms = mantle::sampleMantleAt(p.mantle, grid.centre[i], (*p.mantleCellSamples)[i]);
         const double dd = -ms.divergence - meanD;
         cov += a * df * dd; vf += a * df * df; vd += a * dd * dd;
@@ -229,7 +230,7 @@ void printRow(const SpherePlanet& p, double wallSec, double* outULidCmYr = nullp
     const double corr = (vf > 0.0 && vd > 0.0) ? cov / std::sqrt(vf * vd) : 0.0;
     std::sort(basKm.begin(), basKm.end());
     const double bP95 = basKm[size_t(0.95 * (n - 1))];
-    const double liqPct = p.ledger.waterInventory > 0.0 ? 100.0 * p.surfaceWater / p.ledger.waterInventory : 0.0;
+    const double liqPct = p.ledger.waterInventory > 0.0 ? 100.0 * p.ocean.surfaceWater / p.ledger.waterInventory : 0.0;
     const double uLidCmYr = 100.0 * std::sqrt(u2 / area);
     const double felMeanKm = felSum / area / 1000.0;
     const double basMeanKm = basSum / area / 1000.0;
@@ -237,7 +238,7 @@ void printRow(const SpherePlanet& p, double wallSec, double* outULidCmYr = nullp
     if (outFelKm) *outFelKm = felMeanKm;
     if (outOcnBasKm) *outOcnBasKm = basMeanKm;
     std::printf("%7.1f %6.0f %6.1f %6.3f %6.3f %6.3f %5.1f %5.1f %5.1f %5.1f %5.1f %5.1f %5.1f %6.0f %6.0f %5.2f %5.2f %5.1f %5.1f %6.2f %5.2f %5.1f\n",
-        p.time / 1e6, p.state.mantlePotentialKelvin, p.surfaceKelvin,
+        p.time / 1e6, p.state.mantlePotentialKelvin, p.climate.surfaceKelvin,
         p.state.mantleHeatFlux, p.state.heatPipeFlux, p.state.co2Bar, liqPct,
         lidSum / area / 1000.0, basMeanKm, bP95, felMeanKm,
         100.0 * contArea / area, 100.0 * landArea / area,
@@ -253,7 +254,7 @@ void printRow(const SpherePlanet& p, double wallSec, double* outULidCmYr = nullp
 
 int sphereAuditCommand(const Arguments& arguments) {
     const uint64_t seed = arguments.seed();
-    const int level = int(arguments.number("level", AuthoritativeGlobeLevel));
+    const int level = int(arguments.number("level", planet::DefaultGridLevel));
     const double maxAge = arguments.number("max-age", 4.6e9);
     const std::string out = arguments.text("out", "");
     if (!out.empty()) std::filesystem::create_directories(out);
@@ -281,7 +282,7 @@ int sphereAuditCommand(const Arguments& arguments) {
         "cnt%", "lnd%", "lndM", "ocnM", "uMnt", "uLid", "def%", "sub%", "pl/dg", "corr", "sec");
 
     auto t0 = std::chrono::steady_clock::now();
-    SpherePlanet planet = evolveSpherePlanet(seed, 0.0, level, &workers);
+    planet::Planet planet = evolveSpherePlanet(seed, 0.0, level, &workers);
     printRow(planet, std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count());
 
     int traceStep = 0;
@@ -299,7 +300,7 @@ int sphereAuditCommand(const Arguments& arguments) {
                     p ? p->state.mantlePotentialKelvin : 0.0, ev.surfaceKelvin,
                     p ? p->state.mantleHeatFlux : 0.0, p ? p->state.heatPipeFlux : 0.0,
                     p ? p->state.lithosphereM / 1e3 : 0.0, int(ev.magmaOceanClosed),
-                    p ? p->surfaceWater : 0.0, p ? p->mantle.peakSpeed : 0.0, p ? p->peakLidSpeedMPerYear : 0.0);
+                    p ? p->ocean.surfaceWater : 0.0, p ? p->mantle.peakSpeed : 0.0, p ? p->lid.peakLidSpeedMPerYear : 0.0);
                 std::fflush(stderr);
             }
         };
@@ -337,7 +338,7 @@ int sphereAuditCommand(const Arguments& arguments) {
     double divSq = 0.0, curlSq = 0.0;
     std::vector<double> ocnAgesMyr, landHeights, oceanDepths;
     const grid::IcoGrid& g = *planet.grid;
-    const bool hasOcean = planet.surfaceWater > 0.0 && planet.seaLevel > DryWaterLevel * 0.5;
+    const bool hasOcean = planet.ocean.surfaceWater > 0.0 && planet.ocean.seaLevel > ocean::DryWaterLevel * 0.5;
     for (const auto& c : planet.tectonics.underthrust) {
         if (!c.path.pending.empty()) meanFarKm += c.path.pending.front().farM / 1000.0;
         if (c.path.signedAttachedKg > 0.0) posPath += 1.0;
@@ -345,20 +346,20 @@ int sphereAuditCommand(const Arguments& arguments) {
     if (!planet.tectonics.underthrust.empty()) meanFarKm /= planet.tectonics.underthrust.size();
     for (int i = 0; i < g.cells; ++i) {
         const double a = g.area[i];
-        const double fKm = (planet.felsic[i] / a) / 1000.0;
-        const double bKm = (planet.basalt[i] / a) / 1000.0;
-        sedSum += planet.sediment[i] / 1000.0;
+        const double fKm = (planet.crust.felsic[i] / a) / 1000.0;
+        const double bKm = (planet.crust.basalt[i] / a) / 1000.0;
+        sedSum += planet.crust.sediment[i] / 1000.0;
         totalAreaSum += a;
         deepSlabKm3 += slabVolumeAt(planet, size_t(i)) / 1e9;
         maxFelKm = std::max(maxFelKm, fKm);
         if (fKm >= 8.0) { contFelSum += a * fKm; contAreaSum += a; }
         else {
             ocnBasSum += a * bKm; ocnAreaSum += a;
-            if (bKm > 1.0) ocnAgesMyr.push_back(double(planet.crustAge[i]) / 1e6);
+            if (bKm > 1.0) ocnAgesMyr.push_back(double(planet.crust.crustAge[i]) / 1e6);
         }
         if (hasOcean) {
-            const double rel = planet.elevation[i] - planet.seaLevel;
-            if (!planet.oceanWet[i]) landHeights.push_back(rel);
+            const double rel = planet.topography.elevation[i] - planet.ocean.seaLevel;
+            if (!planet.ocean.oceanWet[i]) landHeights.push_back(rel);
             else oceanDepths.push_back(rel);
         }
         // Voronoi divergence & radial curl (Helmholtz toroidal/poloidal ratio; Hager & O'Connell 1981).
@@ -367,7 +368,7 @@ int sphereAuditCommand(const Arguments& arguments) {
         for (int k = 0; k < g.degree[i]; ++k) {
             const grid::IcoEdge& e = g.edges[g.cellEdges[i][k]];
             const int j = g.neighbors[i][k];
-            const geometry::Vec3 vMid = (planet.velocity[i] + planet.velocity[j]) * 0.5;
+            const geometry::Vec3 vMid = (planet.lid.velocity[i] + planet.lid.velocity[j]) * 0.5;
             const geometry::Vec3 nOut = e.left == i ? e.normal : e.normal * -1.0;
             const geometry::Vec3 tCCW = cross(rHat, nOut);
             divFlux += dot(vMid, nOut) * e.length;
@@ -383,13 +384,13 @@ int sphereAuditCommand(const Arguments& arguments) {
         return v[size_t(std::clamp(q, 0.0, 1.0) * double(v.size() - 1))];
     };
     const double totalMagma = planet.state.ridgeMagmaKm3Yr + planet.state.arcMagmaKm3Yr + planet.state.plumeMagmaKm3Yr;
-    size_t nVents = planet.volcanicVents.size(), nDryVents = 0;
-    for (const auto& v : planet.volcanicVents) if (!v.site.submarine) ++nDryVents;
+    size_t nVents = planet.volcanism.vents.size(), nDryVents = 0;
+    for (const auto& v : planet.volcanism.vents) if (!v.site.submarine) ++nDryVents;
     std::printf("Final budgets: rock=%.3e water=%.3e carbon=%.3e calcium=%.3e underthrust=%zu vents=%zu(dry=%zu)\n",
         budgetError(planet), waterBudgetError(planet), carbonBudgetError(planet), calciumBudgetError(planet),
         planet.tectonics.underthrust.size(), nVents, nDryVents);
     std::printf("Water split %%: surf=%.1f ice=%.1f vap=%.1f esc=%.1f mantle=%.1f bound=%.1f slab=%.1f magma=%.1f\n",
-        planet.surfaceWater * invW, planet.ledger.iceSheetWater * invW, vaporWaterVolume(planet) * invW,
+        planet.ocean.surfaceWater * invW, planet.ledger.iceSheetWater * invW, vaporWaterVolume(planet) * invW,
         planet.ledger.escapedWater * invW,
         mantleWaterVolume(planet) * invW, planet.ledger.boundWater * invW,
         planet.ledger.slabWater * invW, planet.ledger.magmaticWater * invW);
@@ -432,7 +433,7 @@ int sphereAuditCommand(const Arguments& arguments) {
         const auto wLookup = mantle::prepareMantleWaterLookup(wFrac);
         for (int i = 0; i < g.cells; ++i) {
             const double a = g.area[size_t(i)];
-            const double posDiv = std::max(0.0, double(planet.divergence[size_t(i)]));
+            const double posDiv = std::max(0.0, double(planet.lid.divergence[size_t(i)]));
             if (posDiv > 0.0) {
                 ++posDivCells;
                 const double dmg = planet.tectonics.damage.empty()
@@ -442,13 +443,13 @@ int sphereAuditCommand(const Arguments& arguments) {
                 riftDivKm2Yr += dA * dmg;
                 intactDivKm2Yr += dA * (1.0 - dmg);
                 if (dmg > 0.5) ++riftCells;
-                if (planet.felsic[size_t(i)] / a >= 8000.0) contDivKm2Yr += dA;
+                if (planet.crust.felsic[size_t(i)] / a >= 8000.0) contDivKm2Yr += dA;
                 bool adjTrench = trenchCell[size_t(i)] != 0;
                 bool hasNegNbr = false;
                 for (uint8_t k = 0; k < g.degree[size_t(i)]; ++k) {
                     const int nb = g.neighbors[size_t(i)][k];
                     if (trenchCell[size_t(nb)]) adjTrench = true;
-                    if (double(planet.divergence[size_t(nb)]) < -0.25 * posDiv) hasNegNbr = true;
+                    if (double(planet.lid.divergence[size_t(nb)]) < -0.25 * posDiv) hasNegNbr = true;
                 }
                 if (adjTrench) trenchAdjDivKm2Yr += dA;
                 if (hasNegNbr) dipoleDivKm2Yr += dA;

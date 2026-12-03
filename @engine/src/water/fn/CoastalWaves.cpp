@@ -54,7 +54,7 @@ struct OceanBoundary {
     const VoxelWorld& world;
     double sea;
     SolidBoundsXZ solidBounds;
-    const sim::SpherePlanet* planet;
+    const planet::Planet* planet;
     const geometry::TangentAnchor* anchor;
     int remaining{MaxCoastalPathChecks};
 };
@@ -209,7 +209,7 @@ void stepCoastalWaves(
     const sim::WaveField& field,
     Position eye,
     uint64_t& cursor,
-    const sim::SpherePlanet* planet,
+    const planet::Planet* planet,
     const geometry::TangentAnchor* anchor,
     const sim::WaterFlowGrid* flow) {
     // Only operate when the world has an ocean and the player is near sea level.
@@ -306,12 +306,12 @@ void stepTsunamiCoast(WaterState& water, const VoxelWorld& world, const sim::Sph
                       const geometry::TangentAnchor& anchor, double calendarSeconds) {
     if (sphere.tsunamis.sources.empty() || !sphere.planet.grid) return;
     const auto& planet = sphere.planet;
-    const double meanSea = planet.seaLevel;
+    const double meanSea = planet.ocean.seaLevel;
     const double waterHeightAboveDatum = meanSea - sim::weatherDatum(planet);
     astronomy::Instant coastalInstant = sphere.instant;
     coastalInstant.seconds = calendarSeconds;
     const astronomy::Sky sky = calendarSeconds == sphere.instant.seconds ? sphere.sky : astronomy::skyAt(coastalInstant);
-    const double tideMean = astronomy::wetTideMean(sky, planet.tideMoments);
+    const double tideMean = astronomy::wetTideMean(sky, planet.ocean.tideMoments);
     const auto bounds = world.streamed ? SolidBoundsXZ{} : solidChunkBoundsXZ(world);
     OceanBoundary ocean{world, meanSea, bounds, world.streamed ? &planet : nullptr, &anchor};
     const int low = int(std::floor((meanSea - 8.0) / VoxelSize));

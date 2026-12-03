@@ -24,7 +24,7 @@ struct NatureOptions {
     uint64_t seed{42};
     double age{4.6e9};      // yr
     unsigned threads{};     // 0 sizes the worker pool from the machine
-    int icoLevel{sim::AuthoritativeGlobeLevel}; // authoritative tectonic Voronoi level (L5 = 10,242 cells, ~223 km thin-sheet spacing)
+    int icoLevel{planet::DefaultGridLevel}; // authoritative tectonic Voronoi level (L5 = 10,242 cells, ~223 km thin-sheet spacing)
     int spectralT{42};      // triangular spherical-harmonic truncation for global air
     bool checkpointPublished{false}; // reuse `checkpoint` directly when `checkpoint->time == age` and surface is published
 };
@@ -35,7 +35,7 @@ struct NatureOptions {
 // `sphere.planet` advances continuously on the game thread via `advanceSphereWorld`.
 class Nature {
 public:
-    explicit Nature(NatureOptions options, const sim::SpherePlanet* checkpoint = nullptr,
+    explicit Nature(NatureOptions options, const planet::Planet* checkpoint = nullptr,
                     const NatureProgressCallback& onProgress = {},
                     const std::atomic<bool>* cancel = nullptr);
     ~Nature();
@@ -52,9 +52,9 @@ public:
     }
 
     // Immutable geology captured before atmospheric spin-up and gameplay.
-    std::shared_ptr<const sim::SpherePlanet> initialGeology;
+    std::shared_ptr<const planet::Planet> initialGeology;
     sim::SphereWorld sphere;
-    std::shared_ptr<const sim::SpherePlanet> planetSnapshot;
+    std::shared_ptr<const planet::Planet> planetSnapshot;
     std::shared_ptr<const sim::SpectralAir> airSnapshot;
     std::optional<core::Workers> crew;
     std::optional<core::Workers> background;

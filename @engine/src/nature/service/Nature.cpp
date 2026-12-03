@@ -6,7 +6,7 @@
 
 namespace derivean {
 
-Nature::Nature(NatureOptions options, const sim::SpherePlanet* checkpoint,
+Nature::Nature(NatureOptions options, const planet::Planet* checkpoint,
                const NatureProgressCallback& onProgress, const std::atomic<bool>* cancel) {
     const unsigned fastCount = options.threads ? options.threads : backgroundThreads();
     crew.emplace(fastCount, core::WorkerQos::Interactive, "derivean-fast");
@@ -33,9 +33,9 @@ Nature::Nature(NatureOptions options, const sim::SpherePlanet* checkpoint,
     const bool usable = checkpoint && checkpoint->seed == options.seed && checkpoint->grid && checkpoint->grid->level == options.icoLevel;
     const double checkpointEffectiveAge = checkpoint ? (checkpoint->time + checkpoint->pendingYears) : -1.0;
     if (usable && options.checkpointPublished && std::abs(checkpointEffectiveAge - options.age) <= 1.0) {
-        initialGeology = std::make_shared<const sim::SpherePlanet>(*checkpoint);
+        initialGeology = std::make_shared<const planet::Planet>(*checkpoint);
     } else {
-        initialGeology = std::make_shared<const sim::SpherePlanet>(usable
+        initialGeology = std::make_shared<const planet::Planet>(usable
             ? sim::seekSpherePlanet(*checkpoint, options.age, &*crew, evoProgress, cancel)
             : sim::evolveSpherePlanet(options.seed, options.age, options.icoLevel, &*crew, evoProgress, cancel));
     }
@@ -47,7 +47,7 @@ Nature::Nature(NatureOptions options, const sim::SpherePlanet* checkpoint,
 }
 
 void Nature::publishPlanetSnapshot() {
-    planetSnapshot = std::make_shared<const sim::SpherePlanet>(sphere.planet);
+    planetSnapshot = std::make_shared<const planet::Planet>(sphere.planet);
 }
 
 void Nature::publishAirSnapshot() {

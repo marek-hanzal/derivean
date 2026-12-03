@@ -599,7 +599,7 @@ void voxelWaveOpticsRevisionAndConservation() {
     geometry::Vec3 offshore{};
     for (const geometry::Vec3 u : nPlanet.grid->centre) {
         const auto cand = sim::sampleSphereTerrain(nPlanet, u);
-        if (cand.oceanConnected && cand.ground < nPlanet.seaLevel - 100.0) {
+        if (cand.oceanConnected && cand.ground < nPlanet.ocean.seaLevel - 100.0) {
             offshore = u;
             break;
         }
@@ -609,7 +609,7 @@ void voxelWaveOpticsRevisionAndConservation() {
     toSea.teleportSphere = offshore;
     advance(nestedGame, toSea);
     const Position nFeet = nestedGame.physics.feet();
-    const float seaY = float(nPlanet.seaLevel + nestedGame.waves.tideHeight);
+    const float seaY = float(nPlanet.ocean.seaLevel + nestedGame.waves.tideHeight);
     nestedGame.outerVoxelWaves = makeOuterVoxelWaveState();
     nestedGame.outerVoxelWaves.initialized = true;
     nestedGame.outerVoxelWaves.hasWater = true;

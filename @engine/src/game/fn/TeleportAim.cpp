@@ -33,7 +33,7 @@ std::optional<AimDestination> resolveAimTeleport(const Game& game, Position dire
 
     // 2. Long-range curved-Earth raymarch matching the renderer's spherical horizon drop up to 60 km.
     const Position eye = game.physics.eye();
-    const sim::SpherePlanet& planet = game.nature.sphere.planet;
+    const planet::Planet& planet = game.nature.sphere.planet;
     const geometry::TangentAnchor& anchor = game.anchor;
     int32_t hint = -1;
 

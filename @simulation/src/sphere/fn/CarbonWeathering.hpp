@@ -1,17 +1,18 @@
 #pragma once
 
 #include "petrology/constant/Crust.hpp"
-#include "sphere/type/SphereRiverExchange.hpp"
+#include "hydrology/type/RiverExchange.hpp"
 
 #include <span>
 #include <vector>
 
+namespace derivean::planet {
+struct Planet;
+} // namespace derivean::planet
+
 namespace derivean::core { class Workers; }
 
 namespace derivean::sim {
-
-struct SpherePlanet;
-
 inline constexpr double CalciumOxideMolarMass = 0.056077; // kg/mol
 // CaO mass fractions from Gale et al. (2013) and Rudnick & Gao (2003), credits/planet.md.
 inline constexpr double MaficCaMolM3 = 0.1139 * petrology::BasaltDensity / CalciumOxideMolarMass;
@@ -48,8 +49,8 @@ struct CarbonWeatheringStep {
     double nextReactiveSeafloorCaMol{};
 };
 
-CarbonWeatheringCache prepareCarbonWeathering(const SpherePlanet& planet, core::Workers* workers = nullptr,
-                                              std::span<const SphereRiverExchange> stepExchange = {},
+CarbonWeatheringCache prepareCarbonWeathering(const planet::Planet& planet, core::Workers* workers = nullptr,
+                                              std::span<const hydrology::RiverExchange> stepExchange = {},
                                               double exchangeDtYears = 0.0);
 CarbonWeatheringStep stepCarbonWeathering(const CarbonWeatheringCache& cache, double reactiveSeafloorCaMol,
                                           double carbonPa, double oceanPH,
@@ -59,7 +60,7 @@ double weatherableCationsMol(const CarbonWeatheringCache& cache, double carbonPa
 
 // Potential moles of divalent cations released from the committed surface
 // during this interval. The carbon cycle debits the finite mineral inventory.
-double weatherableCationsMol(const SpherePlanet& planet, double carbonPa, double oceanPH,
+double weatherableCationsMol(const planet::Planet& planet, double carbonPa, double oceanPH,
                              double dtYears, core::Workers* workers = nullptr);
 
 } // namespace derivean::sim

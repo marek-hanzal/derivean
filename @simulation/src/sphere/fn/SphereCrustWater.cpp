@@ -14,8 +14,10 @@
 #include "sphere/fn/SphereMarine.hpp"
 #include "sphere/fn/SphereSurface.hpp"
 #include "radiation/fn/WaterPhase.hpp"
-#include "sphere/type/SpherePlanet.hpp"
+#include "planet/type/Planet.hpp"
+#include "sphere/fn/SphereSlabPath.hpp"
 
+#include "ocean/constant/SeaLevel.hpp"
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -26,7 +28,7 @@
 namespace derivean::sim {
 namespace {
 
-void debitBoundWater(SpherePlanet& planet, double released) {
+void debitBoundWater(planet::Planet& planet, double released) {
     double& stock = planet.ledger.boundWater;
     if (released < 0.0 || stock < 0.0 || !std::isfinite(released) || !std::isfinite(stock))
         throw std::logic_error("invalid crustal water transfer");
@@ -45,13 +47,13 @@ void debitBoundWater(SpherePlanet& planet, double released) {
 
 } // namespace
 
-void stepSphereCrustWater(SpherePlanet& planet, double dtYears, core::Workers* workers) {
-    const double available = planet.surfaceWater - planet.freshwaterVolume;
+void stepSphereCrustWater(planet::Planet& planet, double dtYears, core::Workers* workers) {
+    const double available = planet.ocean.surfaceWater - planet.hydrology.freshwaterVolume;
     if (available <= 0.0 || dtYears <= 0.0) return;
 
     const auto& grid = *planet.grid;
-    const bool hasAlteredCrust = !planet.alteredCrust.empty();
-    const bool localStock = !planet.marineCellM3.empty();
+    const bool hasAlteredCrust = !planet.crust.alteredCrust.empty();
+    const bool localStock = !planet.ocean.marineCellM3.empty();
     const bool hasDamage = !planet.tectonics.damage.empty();
     const double bendReacted = -core::approx::expm1(-dtYears / (5.0 * chronology::Myr));
     struct CrustWaterScratch {
@@ -65,21 +67,21 @@ void stepSphereCrustWater(SpherePlanet& planet, double dtYears, core::Workers* w
     const auto request = [&](int begin, int end) {
         for (int i = begin; i < end; ++i) {
             const double level = marineLevelAt(planet, size_t(i));
-            const double waterDepth = level - planet.elevation[i];
-            if (level == DryWaterLevel || waterDepth <= 0.0 || planet.basalt[i] <= 0.0) continue;
+            const double waterDepth = level - planet.topography.elevation[i];
+            if (level == ocean::DryWaterLevel || waterDepth <= 0.0 || planet.crust.basalt[i] <= 0.0) continue;
 
             const double area = grid.area[i];
             double exposedArea = area;
-            if (!planet.magmaticCrust.empty() && planet.magmaticCrust[i].lava.volume > 0.0) {
-                const double lava = planet.magmaticCrust[i].lava.volume / area;
+            if (!planet.crust.magmaticCrust.empty() && planet.crust.magmaticCrust[i].lava.volume > 0.0) {
+                const double lava = planet.crust.magmaticCrust[i].lava.volume / area;
                 // Mesh-independent sub-grid lava blanket sealing scale (~50 m solidifying flow sheet).
                 constexpr double LavaSealScaleM = 50.0;
                 exposedArea *= LavaSealScaleM / (lava + LavaSealScaleM);
             }
             if (exposedArea <= 0.0) continue;
-            const double felsicM = planet.felsic[i] / area;
-            const double basaltM = planet.basalt[i] / area;
-            const double cover = (planet.felsic[i] + sedimentVolume(planet, i)) / area;
+            const double felsicM = planet.crust.felsic[i] / area;
+            const double basaltM = planet.crust.basalt[i] / area;
+            const double cover = (planet.crust.felsic[i] + sedimentVolume(planet, i)) / area;
             const double lid = lithosphereDepthAt(planet, size_t(i));
             // Smooth Ingebritsen & Manning (1999) permeability attenuation through overlying cover.
             const double coverSeal = petrology::hydrothermalCoverAttenuation(cover);
@@ -89,18 +91,18 @@ void stepSphereCrustWater(SpherePlanet& planet, double dtYears, core::Workers* w
 
             // Use the committed surface anomaly and Stefan lid. Rendered
             // weather and sea-temperature caches can differ after a seek.
-            const double surface = planet.surfaceKelvin + planet.state.surfaceThermalResponse * planet.mantleTemp[i];
+            const double surface = planet.climate.surfaceKelvin + planet.state.surfaceThermalResponse * planet.mantleTemp[i];
             const double localMantleK = planet.state.mantlePotentialKelvin + planet.mantleTemp[i];
             const double lidBaseK = std::min(mantle::PrimordialSolidusK, std::max(surface, localMantleK));
             const double gradient = std::max(0.0, lidBaseK - surface) / lid;
             const double top = surface + gradient * cover;
             const double base = top + gradient * basaltDepth;
-            const double coverMass = (planet.felsic[i] * petrology::FelsicDensity
+            const double coverMass = (planet.crust.felsic[i] * petrology::FelsicDensity
                                     + sedimentVolume(planet, i) * petrology::SedimentDensity) / area;
             const double pressure = sphereSurfaceOverburden(planet, size_t(i)) + physics::Gravity * coverMass;
             const auto hydration = petrology::crustHydration(pressure, top, base, basaltDepth, dtYears, exposedArea);
             const double capacity = hydration.capacityKg / physics::LiquidEquivalentDensity;
-            const double existing = hasAlteredCrust ? planet.alteredCrust[i].shallowWater : 0.0;
+            const double existing = hasAlteredCrust ? planet.crust.alteredCrust[i].shallowWater : 0.0;
             const double shallowReq = std::max(0.0, capacity - existing) * hydration.reactedFraction;
             // Outer-rise bend faulting in mature oceanic lithosphere opens deep seawater
             // pathways into serpentinized lower gabbro/uppermost mantle below HydrothermalKelvin
@@ -113,11 +115,11 @@ void stepSphereCrustWater(SpherePlanet& planet, double dtYears, core::Workers* w
                 if (bendDepth > 0.0) {
                     const double deepCap = bendDepth * exposedArea
                         * (mantle::MantleDensity * petrology::SerpentiniteWaterFraction / physics::LiquidEquivalentDensity);
-                    const double existingBuried = hasAlteredCrust ? planet.alteredCrust[i].buriedWater : 0.0;
+                    const double existingBuried = hasAlteredCrust ? planet.crust.alteredCrust[i].buriedWater : 0.0;
                     buriedReq = std::max(0.0, deepCap - existingBuried) * bendReacted;
                 }
             }
-            const double cellLimit = localStock ? planet.marineCellM3[i] : waterDepth * area;
+            const double cellLimit = localStock ? planet.ocean.marineCellM3[i] : waterDepth * area;
             const double totalReq = shallowReq + buriedReq;
             if (totalReq > 0.0 && cellLimit > 0.0) {
                 const double cellScale = std::min(1.0, cellLimit / totalReq);
@@ -132,7 +134,7 @@ void stepSphereCrustWater(SpherePlanet& planet, double dtYears, core::Workers* w
     const double requested = std::accumulate(shallowDemands.begin(), shallowDemands.end(), 0.0)
                            + std::accumulate(buriedDemands.begin(), buriedDemands.end(), 0.0);
     if (requested <= 0.0) return;
-    if (!hasAlteredCrust) planet.alteredCrust.resize(shallowDemands.size());
+    if (!hasAlteredCrust) planet.crust.alteredCrust.resize(shallowDemands.size());
     const double share = std::min(1.0, available / requested);
     double taken = 0.0;
     for (int i = 0; i < grid.cells; ++i) {
@@ -140,28 +142,28 @@ void stepSphereCrustWater(SpherePlanet& planet, double dtYears, core::Workers* w
         double shallowAmt = std::min(shallowDemands[i] * share, room);
         double buriedAmt = std::min(buriedDemands[i] * share, std::max(0.0, room - shallowAmt));
         if (localStock) {
-            const double before = planet.marineCellM3[i];
+            const double before = planet.ocean.marineCellM3[i];
             const double after = std::max(0.0, before - (shallowAmt + buriedAmt));
             const double actual = before - after;
             shallowAmt = std::min(shallowAmt, actual);
             buriedAmt = actual - shallowAmt;
-            planet.marineCellM3[i] = after;
+            planet.ocean.marineCellM3[i] = after;
         }
-        planet.alteredCrust[i].shallowWater += shallowAmt;
-        planet.alteredCrust[i].buriedWater += buriedAmt;
+        planet.crust.alteredCrust[i].shallowWater += shallowAmt;
+        planet.crust.alteredCrust[i].buriedWater += buriedAmt;
         taken += shallowAmt + buriedAmt;
     }
-    planet.surfaceWater -= taken;
+    planet.ocean.surfaceWater -= taken;
     planet.ledger.boundWater += taken;
 }
 
-double boundCrustWaterVolume(const SpherePlanet& planet) {
+double boundCrustWaterVolume(const planet::Planet& planet) {
     double water = 0.0;
-    for (const auto& column : planet.alteredCrust) water += column.shallowWater + column.buriedWater;
+    for (const auto& column : planet.crust.alteredCrust) water += column.shallowWater + column.buriedWater;
     return water;
 }
 
-double slabWaterVolume(const SpherePlanet& planet) {
+double slabWaterVolume(const planet::Planet& planet) {
     double water = 0.0;
     for (const auto& contacts : planet.tectonics.slabWater)
         for (const auto& slab : contacts) water += slab.shallow + slab.buried;
@@ -172,11 +174,11 @@ double slabWaterVolume(const SpherePlanet& planet) {
     return water;
 }
 
-void releaseBoundWater(SpherePlanet& planet, double released, CrustWaterDestination destination) {
+void releaseBoundWater(planet::Planet& planet, double released, CrustWaterDestination destination) {
     if (released == 0.0) return;
     debitBoundWater(planet, released);
     switch (destination) {
-        case CrustWaterDestination::Surface: planet.surfaceWater += released; break;
+        case CrustWaterDestination::Surface: planet.ocean.surfaceWater += released; break;
         case CrustWaterDestination::Vapor: break;
         case CrustWaterDestination::Mantle: planet.ledger.trappedWater += released; break;
         case CrustWaterDestination::MantleMelt: planet.ledger.dissolvedWater += released; break;
@@ -185,7 +187,7 @@ void releaseBoundWater(SpherePlanet& planet, double released, CrustWaterDestinat
     }
 }
 
-void releaseSlabWater(SpherePlanet& planet, double remaining, double returned, double retained,
+void releaseSlabWater(planet::Planet& planet, double remaining, double returned, double retained,
                       double reattached, double magmatic) {
     const double available = planet.ledger.slabWater;
     const double accounted = remaining + (returned + retained + reattached + magmatic);
@@ -201,13 +203,13 @@ void releaseSlabWater(SpherePlanet& planet, double remaining, double returned, d
     if (std::abs(accounted - available) > roundoff * std::max(accounted, available))
         throw std::logic_error("slab water stocks do not balance");
     planet.ledger.slabWater = remaining;
-    planet.surfaceWater += returned;
+    planet.ocean.surfaceWater += returned;
     planet.ledger.trappedWater += retained;
     planet.ledger.boundWater += reattached;
     planet.ledger.magmaticWater += magmatic;
 }
 
-void buryCrustWater(CrustAlteration& crust, double areaM2, double placedBasaltM3, double totalBasaltM3) {
+void buryCrustWater(tectonics::CrustAlteration& crust, double areaM2, double placedBasaltM3, double totalBasaltM3) {
     if (areaM2 <= 0.0 || placedBasaltM3 <= 0.0 || crust.shallowWater <= 0.0) return;
     // Only bury shallow water into the deep gabbroic layer once total basalt thickness
     // actually extends below the CrustHydrationDepthM (2 km) circulation zone.
@@ -224,7 +226,7 @@ void buryCrustWater(CrustAlteration& crust, double areaM2, double placedBasaltM3
     crust.buriedWater += water;
 }
 
-SlabWater takeCrustWater(CrustAlteration& crust, double fraction) {
+tectonics::SlabWater takeCrustWater(tectonics::CrustAlteration& crust, double fraction) {
     const double share = std::clamp(fraction, 0.0, 1.0);
     const double shallow = crust.shallowWater * share;
     const double buried = crust.buriedWater * share;
@@ -233,7 +235,7 @@ SlabWater takeCrustWater(CrustAlteration& crust, double fraction) {
     return {shallow, buried};
 }
 
-double cutCrustWater(CrustAlteration& crust, double areaM2, double basaltM3, double removedM3, CrustSide side) {
+double cutCrustWater(tectonics::CrustAlteration& crust, double areaM2, double basaltM3, double removedM3, CrustSide side) {
     const double removed = std::clamp(removedM3, 0.0, basaltM3);
     if (areaM2 <= 0.0 || removed <= 0.0 || (crust.shallowWater <= 0.0 && crust.buriedWater <= 0.0)) return 0.0;
     const double upper = std::min(areaM2 * petrology::CrustHydrationDepthM, basaltM3);

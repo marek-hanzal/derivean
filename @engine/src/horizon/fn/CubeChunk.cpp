@@ -3,6 +3,7 @@
 // encoding, and curvature-safe merged water sheets (452 lines).
 #include "horizon/type/CubeChunk.hpp"
 
+#include "ocean/constant/SeaLevel.hpp"
 #include <algorithm>
 #include <array>
 #include <chrono>
@@ -25,7 +26,7 @@ struct CubeColumnSample {
     geometry::Vec3 dir;
     Material topMaterial{};
     int top{};
-    double riverStage{sim::DryWaterLevel};
+    double riverStage{ocean::DryWaterLevel};
     bool wet{};
     uint8_t thermal{};
 };
@@ -47,7 +48,7 @@ uint8_t cornerOcc(bool e1, bool e2, bool diag) {
 
 } // namespace
 
-CubeColumn buildCubes(const sim::SpherePlanet& planet, const geometry::TangentAnchor& anchor, CubeKey key) {
+CubeColumn buildCubes(const planet::Planet& planet, const geometry::TangentAnchor& anchor, CubeKey key) {
     const auto start = std::chrono::steady_clock::now();
     CubeColumn result;
     result.key = key;
@@ -58,7 +59,7 @@ CubeColumn buildCubes(const sim::SpherePlanet& planet, const geometry::TangentAn
     const double riverStep = yEdge / CoverSteps;
     const double originX = key.x * CubeSide * edge;
     const double originZ = key.z * CubeSide * edge;
-    const double sea = planet.seaLevel;
+    const double sea = planet.ocean.seaLevel;
 
     std::vector<CubeColumnSample> grid(size_t(Side) * Side);
     const auto at = [&](int i, int j) -> CubeColumnSample& {
@@ -68,7 +69,7 @@ CubeColumn buildCubes(const sim::SpherePlanet& planet, const geometry::TangentAn
     int32_t hint = -1;
     const int seaAbove = int(std::ceil(sea / yEdge));
 
-    const double bulkLavaK = std::clamp(planet.surfaceKelvin, 1320.0, 1780.0);
+    const double bulkLavaK = std::clamp(planet.climate.surfaceKelvin, 1320.0, 1780.0);
 
     for (int j = -Halo; j < CubeSide + Halo; ++j) {
         const double lz = originZ + (j + 0.5) * edge;
@@ -340,7 +341,7 @@ CubeColumn buildCubes(const sim::SpherePlanet& planet, const geometry::TangentAn
         for (int j = -Halo; j < CubeSide + Halo; ++j) {
             for (int i = -Halo; i < CubeSide + Halo; ++i) {
                 const CubeColumnSample& cell = at(i, j);
-                const bool river = cell.riverStage != sim::DryWaterLevel;
+                const bool river = cell.riverStage != ocean::DryWaterLevel;
                 if (cell.wet || (!river && cell.col.freshwaterLevel <= cell.col.ground + WetDepth)) continue;
                 const size_t idx = sIdx(i, j);
                 freshWet[idx] = 1;
@@ -356,7 +357,7 @@ CubeColumn buildCubes(const sim::SpherePlanet& planet, const geometry::TangentAn
                 for (int j = 0; j < CubeSide; ++j) {
                     for (int i = 0; i < CubeSide; ++i) {
                         const size_t idx = sIdx(i, j);
-                        if (!freshWet[idx] || at(i, j).riverStage != sim::DryWaterLevel) continue;
+                        if (!freshWet[idx] || at(i, j).riverStage != ocean::DryWaterLevel) continue;
                         const double stageM = stageGrid[idx];
                         const auto leaks = [&](int ni, int nj) {
                             const size_t nIdx = sIdx(ni, nj);
@@ -379,7 +380,7 @@ CubeColumn buildCubes(const sim::SpherePlanet& planet, const geometry::TangentAn
                     const size_t idx = sIdx(i, j);
                     if (!freshWet[idx]) continue;
                     const CubeColumnSample& cell = at(i, j);
-                    const bool river = cell.riverStage != sim::DryWaterLevel;
+                    const bool river = cell.riverStage != ocean::DryWaterLevel;
                     const bool saline = freshSaline[idx] != 0;
                     const double stageM = stageGrid[idx];
                     const SheetKey sheetKey{stageM, saline};
@@ -414,7 +415,7 @@ CubeColumn buildCubes(const sim::SpherePlanet& planet, const geometry::TangentAn
                                 int16_t(v), int16_t(width), int16_t(depth),
                                 packMaterialThermal(Material::Water, bedCode), int16_t(fraction)});
                         };
-                        if (river || at(ni, nj).riverStage != sim::DryWaterLevel) {
+                        if (river || at(ni, nj).riverStage != ocean::DryWaterLevel) {
                             // Clip the stepped interface to the rendered solid top face and paid bed.
                             const double exposed = stageM - std::max(lowerM, std::min(cell.col.ground, double(cell.top) * yEdge));
                             const int steps = std::clamp(int(std::floor(exposed / riverStep + 1e-6)), 0, 32000 * CoverSteps);

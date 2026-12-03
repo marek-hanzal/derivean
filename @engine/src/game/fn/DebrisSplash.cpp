@@ -335,7 +335,7 @@ std::optional<DebrisSplash> findDebrisSplash(Game& game, const DebrisBody& body,
     const double fall = body.prevLo[1] - lo[1];
     const double speed = fall / step;
     const double energy = 0.5 * body.mass * speed * speed;
-    if (planet.surfaceWater > 0.0 && speed >= MinImpactSpeed && energy >= MinImpactEnergy) {
+    if (planet.ocean.surfaceWater > 0.0 && speed >= MinImpactSpeed && energy >= MinImpactEnergy) {
         const Vec3 mid = sweep.center(0.5);
         const auto water = footingAt(game, {mid.x, lo[1], mid.z}).water;
         if (water && body.prevLo[1] > *water && lo[1] <= *water) {

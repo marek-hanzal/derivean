@@ -37,6 +37,7 @@
 #include "sphere/fn/SphereTectonics.hpp"
 #include "sphere/fn/SphereWind.hpp"
 
+#include "ocean/constant/SeaLevel.hpp"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -58,9 +59,9 @@ constexpr double EarthOceanVolume = 1.74e18;
 constexpr double PrimordialMaficDepth = 4500.0;      // m basalt-equivalent shallow liquid stock
 constexpr double TotalBasaltInventory = 4.5e19;      // m³ finite mafic crust + upper mantle reservoir
 
-void publishSurface(SpherePlanet& planet, core::Workers* workers) {
+void publishSurface(planet::Planet& planet, core::Workers* workers) {
     drainSphereRivers(planet);
-    if (planet.marineCellM3.empty()) solveSphereSeaLevel(planet);
+    if (planet.ocean.marineCellM3.empty()) solveSphereSeaLevel(planet);
     else publishSphereMarineGeometry(planet);
     updateMeanSphereRain(planet, workers);
     erodeSphereSurface(planet, 0.0);
@@ -69,7 +70,7 @@ void publishSurface(SpherePlanet& planet, core::Workers* workers) {
     // so publishSurface never mutates geological state read by future evolution steps.
     finalizeSphereClimate(planet, nullptr, workers);
     locateVolcanicVents(planet);
-    if (planet.surfaceWater > 0.0 && planet.landform && !planet.marineCellM3.empty()) {
+    if (planet.ocean.surfaceWater > 0.0 && planet.landform && !planet.ocean.marineCellM3.empty()) {
         SphereRiverFunding riverFunding;
         erodeSphereSurface(planet, 0.0, {}, &riverFunding);
         fillSphereRivers(planet, riverFunding, 1.0, workers);
@@ -84,14 +85,14 @@ void publishSurface(SpherePlanet& planet, core::Workers* workers) {
 // and converges max(|dS|, |delev|) < 0.5 m in 2-4 passes while always ending on settleWater
 // to preserve exact (< 1e-12) water volume conservation.
 template <typename SettleFn>
-void equilibrateElevationAndWater(SpherePlanet& planet, profile::StepProfile* prof, core::Workers* workers,
+void equilibrateElevationAndWater(planet::Planet& planet, profile::StepProfile* prof, core::Workers* workers,
                                   bool settleNeeded, bool fastDrawdownFirst,
                                   const SettleFn& settleWater, bool skipFirstElevation = false) {
     const auto runElevation = [&] {
         profile::ScopedTimer timer(prof ? &prof->elevationUs : nullptr);
         updateSphereElevation(planet, workers);
     };
-    if (!settleNeeded || planet.surfaceWater <= 0.0) {
+    if (!settleNeeded || planet.ocean.surfaceWater <= 0.0) {
         if (!skipFirstElevation) runElevation();
         if (settleNeeded) settleWater(fastDrawdownFirst);
         return;
@@ -101,22 +102,22 @@ void equilibrateElevationAndWater(SpherePlanet& planet, profile::StepProfile* pr
     constexpr double RelaxationOmega = (petrology::AsthenosphereDensity - physics::SeawaterDensity) / petrology::AsthenosphereDensity;
     static thread_local std::vector<uint8_t> prevWet;
     for (int iter = 0; iter < MaxHydroIsostaticIters; ++iter) {
-        const double seaIn = planet.seaLevel;
-        const bool hadOcean = seaIn != DryWaterLevel && planet.oceanWet.size() == planet.elevation.size();
-        prevWet.assign(planet.oceanWet.begin(), planet.oceanWet.end());
+        const double seaIn = planet.ocean.seaLevel;
+        const bool hadOcean = seaIn != ocean::DryWaterLevel && planet.ocean.oceanWet.size() == planet.topography.elevation.size();
+        prevWet.assign(planet.ocean.oceanWet.begin(), planet.ocean.oceanWet.end());
         if (iter > 0 || !skipFirstElevation) runElevation();
         settleWater(iter == 0 && fastDrawdownFirst);
-        const double seaOut = planet.seaLevel;
-        if (seaOut == DryWaterLevel) break;
-        const bool wetSame = (prevWet.size() == planet.oceanWet.size())
-            && std::equal(prevWet.begin(), prevWet.end(), planet.oceanWet.begin());
+        const double seaOut = planet.ocean.seaLevel;
+        if (seaOut == ocean::DryWaterLevel) break;
+        const bool wetSame = (prevWet.size() == planet.ocean.oceanWet.size())
+            && std::equal(prevWet.begin(), prevWet.end(), planet.ocean.oceanWet.begin());
         const double seaDelta = hadOcean ? std::abs(seaOut - seaIn) : (HydroTolM + 1.0);
         // When oceanWet is unchanged and |seaOut - seaIn| < HydroTolM, linearity of the
         // flexural operator bounds the remaining elevation residual by (rho_w/(rho_a-rho_w))*seaDelta
         // <= 0.471 * HydroTolM < 0.24 m without comparing against the previous geological step's bed.
         if (hadOcean && wetSame && seaDelta < HydroTolM) break;
         if (iter + 1 < MaxHydroIsostaticIters && hadOcean && seaDelta >= HydroTolM) {
-            planet.seaLevel = std::fma(RelaxationOmega, seaOut - seaIn, seaIn);
+            planet.ocean.seaLevel = std::fma(RelaxationOmega, seaOut - seaIn, seaIn);
         }
     }
 }
@@ -125,16 +126,16 @@ struct MantleFeedbackScratch {
     std::vector<double> conductance, slabCooling, plateVelEast, plateVelNorth, crustalHeatFlux;
 };
 
-void runGeologicalStep(SpherePlanet& planet, double dtYears, core::Workers* workers,
+void runGeologicalStep(planet::Planet& planet, double dtYears, core::Workers* workers,
                        SphereTectonicsScratch* tectonicsScratch, spectral::SpectralWorkspace* spectralWs,
                        MantleFeedbackScratch& feedback) {
     profile::StepProfile* prof = profile::activeProfile();
     if (prof) prof->steps.fetch_add(1, std::memory_order_relaxed);
     drainSphereRivers(planet);
     const double previous = planet.time;
-    const bool wasWet = planet.surfaceWater > 0.0;
+    const bool wasWet = planet.ocean.surfaceWater > 0.0;
     const double potential = planet.state.mantlePotentialKelvin;
-    const double surface = planet.surfaceKelvin;
+    const double surface = planet.climate.surfaceKelvin;
     {
         profile::ScopedTimer timer(prof ? &prof->mantleUs : nullptr);
         projectTectonicFeedbackToMantle(planet, mantle::mantleBoundaryDepth(potential, surface, mobileLidShareFor(planet)),
@@ -161,61 +162,61 @@ void runGeologicalStep(SpherePlanet& planet, double dtYears, core::Workers* work
         profile::ScopedTimer timer(prof ? &prof->planetHeatUs : nullptr);
         lidHeat = stepPlanetaryState(planet, dtYears, workers);
     }
-    mantle::rescaleMantleStokesVelocity(planet.mantle, planet.state.mantlePotentialKelvin, planet.surfaceKelvin);
+    mantle::rescaleMantleStokesVelocity(planet.mantle, planet.state.mantlePotentialKelvin, planet.climate.surfaceKelvin);
     planet.time += dtYears;
     stepSphereTectonics(planet, dtYears, lidHeat, workers, tectonicsScratch);
     // Measure once per geological commit. Live weather ticks only read the summary.
     double peakLidSpeedSquared = 0.0;
     double rmsLidSpeedSum = 0.0, lidAreaSum = 0.0;
     const auto& gridArea = planet.grid->area;
-    for (size_t i = 0; i < planet.solidLid.size(); ++i) {
-        if (planet.solidLid[i] > 0.0f) {
-            const double v2 = dot(planet.velocity[i], planet.velocity[i]);
+    for (size_t i = 0; i < planet.lid.solidLid.size(); ++i) {
+        if (planet.lid.solidLid[i] > 0.0f) {
+            const double v2 = dot(planet.lid.velocity[i], planet.lid.velocity[i]);
             peakLidSpeedSquared = std::max(peakLidSpeedSquared, v2);
             rmsLidSpeedSum += gridArea[i] * v2;
             lidAreaSum += gridArea[i];
         }
     }
-    planet.peakLidSpeedMPerYear = std::sqrt(peakLidSpeedSquared);
-    planet.rmsLidSpeedMPerYear = lidAreaSum > 0.0 ? std::sqrt(rmsLidSpeedSum / lidAreaSum) : 0.0;
-    const bool hasMarineAfter = std::any_of(planet.marineCellM3.begin(), planet.marineCellM3.end(),
+    planet.lid.peakLidSpeedMPerYear = std::sqrt(peakLidSpeedSquared);
+    planet.lid.rmsLidSpeedMPerYear = lidAreaSum > 0.0 ? std::sqrt(rmsLidSpeedSum / lidAreaSum) : 0.0;
+    const bool hasMarineAfter = std::any_of(planet.ocean.marineCellM3.begin(), planet.ocean.marineCellM3.end(),
                                             [](double v) { return v > 0.0; });
-    if (planet.surfaceWater > 0.0 && (!wasWet || (!hasMarineAfter && planet.ledger.oceanSaltKg > 0.0))) {
+    if (planet.ocean.surfaceWater > 0.0 && (!wasWet || (!hasMarineAfter && planet.ledger.oceanSaltKg > 0.0))) {
         // The first liquid (or an ocean re-condensing over abyssal evaporite salt beds)
         // establishes a marine identity before basin settling.
-        for (size_t i = 0; i < planet.marineCellM3.size(); ++i)
-            planet.marineCellM3[i] += std::exchange(planet.freshwaterCellM3[i], 0.0);
+        for (size_t i = 0; i < planet.ocean.marineCellM3.size(); ++i)
+            planet.ocean.marineCellM3[i] += std::exchange(planet.hydrology.freshwaterCellM3[i], 0.0);
     }
     const auto settleWater = [&](bool fastDrawdown) {
         profile::ScopedTimer timer(prof ? &prof->seaLevelUs : nullptr);
         if (prof) prof->seaLevelCalls.fetch_add(1, std::memory_order_relaxed);
-        if (!planet.marineCellM3.empty()) {
+        if (!planet.ocean.marineCellM3.empty()) {
             if (fastDrawdown && settleMarineDrawdownFast(planet, false)) return;
             settleSphereStandingWater(planet, false, false, workers);
         } else {
             solveSphereSeaLevel(planet, false);
         }
     };
-    equilibrateElevationAndWater(planet, prof, workers, planet.surfaceWater > 0.0 || wasWet, false, settleWater);
+    equilibrateElevationAndWater(planet, prof, workers, planet.ocean.surfaceWater > 0.0 || wasWet, false, settleWater);
     {
         profile::ScopedTimer timer(prof ? &prof->climateUs : nullptr);
         updateMeanSphereRain(planet, workers);
     }
     updateSphereCrustGeotherm(planet, workers);
-    const bool weathered = wasWet && planet.surfaceWater > 0.0;
-    thread_local std::vector<SphereRiverExchange> stepRiverExchange;
+    const bool weathered = wasWet && planet.ocean.surfaceWater > 0.0;
+    thread_local std::vector<hydrology::RiverExchange> stepRiverExchange;
     bool hasStepRiverExchange = false;
     bool postGeomChanged = false;
     if (weathered) {
-        planet.landformExchange.resize(size_t(planet.grid->cells));
+        planet.hydrology.landformExchange.resize(size_t(planet.grid->cells));
         // On a fully submerged ocean world (no dry land and no standing freshwater),
         // rivers and coastal wave erosion have no subaerial cells to act on, so avoid
         // repeating the expensive basin-settling and flexural elevation solves.
-        bool hasDryOrFresh = planet.freshwaterVolume > 0.0;
+        bool hasDryOrFresh = planet.hydrology.freshwaterVolume > 0.0;
         if (!hasDryOrFresh) {
-            for (size_t i = 0; i < planet.elevation.size(); ++i) {
+            for (size_t i = 0; i < planet.topography.elevation.size(); ++i) {
                 const double head = marineLevelAt(planet, i);
-                if (head == DryWaterLevel || planet.elevation[i] >= head) {
+                if (head == ocean::DryWaterLevel || planet.topography.elevation[i] >= head) {
                     hasDryOrFresh = true;
                     break;
                 }
@@ -227,26 +228,26 @@ void runGeologicalStep(SpherePlanet& planet, double dtYears, core::Workers* work
             // flexural CG, and FSM basin solves while also eliminating sub-stepped
             // shore-platform sqrt(t) erosion inflation.
             const double priorEroded = planet.ledger.eroded;
-            const double priorFresh = planet.freshwaterVolume;
-            const double priorSurf = planet.surfaceWater;
-            stepRiverExchange.assign(size_t(planet.grid->cells), SphereRiverExchange{});
+            const double priorFresh = planet.hydrology.freshwaterVolume;
+            const double priorSurf = planet.ocean.surfaceWater;
+            stepRiverExchange.assign(size_t(planet.grid->cells), hydrology::RiverExchange{});
             {
                 profile::ScopedTimer timer(prof ? &prof->riversUs : nullptr);
                 erodeSphereSurface(planet, dtYears, stepRiverExchange);
             }
             for (size_t i = 0; i < stepRiverExchange.size(); ++i) {
-                for (size_t k = 0; k < 4; ++k) planet.landformExchange[i].removedM3[k] += stepRiverExchange[i].removedM3[k];
-                for (size_t k = 0; k < 2; ++k) planet.landformExchange[i].depositedM3[k] += stepRiverExchange[i].depositedM3[k];
+                for (size_t k = 0; k < 4; ++k) planet.hydrology.landformExchange[i].removedM3[k] += stepRiverExchange[i].removedM3[k];
+                for (size_t k = 0; k < 2; ++k) planet.hydrology.landformExchange[i].depositedM3[k] += stepRiverExchange[i].depositedM3[k];
             }
             hasStepRiverExchange = true;
             {
                 profile::ScopedTimer timer(prof ? &prof->coastsUs : nullptr);
-                erodeSphereCoasts(planet, dtYears, workers, planet.landformExchange);
+                erodeSphereCoasts(planet, dtYears, workers, planet.hydrology.landformExchange);
             }
             SphereWindStep wind{};
             {
                 profile::ScopedTimer timer(prof ? &prof->windUs : nullptr);
-                wind = transportSphereSand(planet, dtYears, true, workers, planet.landformExchange);
+                wind = transportSphereSand(planet, dtYears, true, workers, planet.hydrology.landformExchange);
             }
             const bool eroded = (planet.ledger.eroded != priorEroded) || wind.moved;
             if (eroded) {
@@ -256,38 +257,38 @@ void runGeologicalStep(SpherePlanet& planet, double dtYears, core::Workers* work
             }
             // Run seafloor hydrothermal hydration before the post-erosion hydro-isostatic
             // closure so both crust mass redistribution and ocean drawdown share one loop.
-            const double beforeHydration = planet.surfaceWater;
+            const double beforeHydration = planet.ocean.surfaceWater;
             {
                 profile::ScopedTimer timer(prof ? &prof->crustWaterUs : nullptr);
                 stepSphereCrustWater(planet, dtYears, workers);
             }
-            if (eroded || priorFresh > 0.0 || planet.freshwaterVolume != priorFresh
-                || planet.surfaceWater != priorSurf || planet.surfaceWater != beforeHydration) {
+            if (eroded || priorFresh > 0.0 || planet.hydrology.freshwaterVolume != priorFresh
+                || planet.ocean.surfaceWater != priorSurf || planet.ocean.surfaceWater != beforeHydration) {
                 equilibrateElevationAndWater(planet, prof, workers, true,
-                                             !eroded && priorFresh == 0.0 && planet.freshwaterVolume == 0.0,
+                                             !eroded && priorFresh == 0.0 && planet.hydrology.freshwaterVolume == 0.0,
                                              settleWater, true);
             }
         } else {
-            std::fill(planet.riverDischarge.begin(), planet.riverDischarge.end(), 0.0f);
-            std::fill(planet.riverLevel.begin(), planet.riverLevel.end(), DryWaterLevel);
-            const double beforeHydration = planet.surfaceWater;
+            std::fill(planet.hydrology.riverDischarge.begin(), planet.hydrology.riverDischarge.end(), 0.0f);
+            std::fill(planet.hydrology.riverLevel.begin(), planet.hydrology.riverLevel.end(), ocean::DryWaterLevel);
+            const double beforeHydration = planet.ocean.surfaceWater;
             {
                 profile::ScopedTimer timer(prof ? &prof->crustWaterUs : nullptr);
                 stepSphereCrustWater(planet, dtYears, workers);
             }
-            if (planet.surfaceWater != beforeHydration)
+            if (planet.ocean.surfaceWater != beforeHydration)
                 equilibrateElevationAndWater(planet, prof, workers, true, true, settleWater, true);
         }
     } else {
-        std::fill(planet.riverDischarge.begin(), planet.riverDischarge.end(), 0.0f);
-        planet.landformExchange.resize(size_t(planet.grid->cells));
+        std::fill(planet.hydrology.riverDischarge.begin(), planet.hydrology.riverDischarge.end(), 0.0f);
+        planet.hydrology.landformExchange.resize(size_t(planet.grid->cells));
         SphereWindStep wind{};
         {
             profile::ScopedTimer timer(prof ? &prof->windUs : nullptr);
-            wind = transportSphereSand(planet, dtYears, false, workers, planet.landformExchange);
+            wind = transportSphereSand(planet, dtYears, false, workers, planet.hydrology.landformExchange);
         }
         if (wind.moved) {
-            equilibrateElevationAndWater(planet, prof, workers, planet.surfaceWater > 0.0 || wasWet, false, settleWater);
+            equilibrateElevationAndWater(planet, prof, workers, planet.ocean.surfaceWater > 0.0 || wasWet, false, settleWater);
             postGeomChanged = true;
         }
     }
@@ -295,12 +296,12 @@ void runGeologicalStep(SpherePlanet& planet, double dtYears, core::Workers* work
     // decarbonation > 900 K executes while PlanetCarbon skips ocean chemistry when water == 0);
     // the first wet condensation endpoint (!wasWet && surfaceWater > 0) still passes 0.0 so
     // CO2 dissolves without fabricating past wet weathering during the dry interval.
-    const double carbonDtYears = (weathered || planet.surfaceWater <= 0.0) ? dtYears : 0.0;
+    const double carbonDtYears = (weathered || planet.ocean.surfaceWater <= 0.0) ? dtYears : 0.0;
     {
         profile::ScopedTimer timer(prof ? &prof->carbonUs : nullptr);
         stepPlanetCarbon(planet, carbonDtYears, workers,
-                         hasStepRiverExchange ? std::span<const SphereRiverExchange>(stepRiverExchange)
-                                              : std::span<const SphereRiverExchange>{});
+                         hasStepRiverExchange ? std::span<const hydrology::RiverExchange>(stepRiverExchange)
+                                              : std::span<const hydrology::RiverExchange>{});
     }
     // Erosion and chemistry for the elapsed interval precede its arrivals.
     bool impacted = false;
@@ -309,7 +310,7 @@ void runGeologicalStep(SpherePlanet& planet, double dtYears, core::Workers* work
         impacted = stepPlanetaryImpacts(planet, previous, planet.time, workers);
     }
     if (impacted) {
-        equilibrateElevationAndWater(planet, prof, workers, planet.surfaceWater > 0.0 || wasWet, false, settleWater);
+        equilibrateElevationAndWater(planet, prof, workers, planet.ocean.surfaceWater > 0.0 || wasWet, false, settleWater);
         postGeomChanged = true;
         {
             profile::ScopedTimer timer(prof ? &prof->carbonUs : nullptr);
@@ -317,7 +318,7 @@ void runGeologicalStep(SpherePlanet& planet, double dtYears, core::Workers* work
         }
     }
     if (postGeomChanged) updateSphereCrustGeotherm(planet, workers);
-    if (!planet.marineCellM3.empty() && (planet.surfaceWater > 0.0 || wasWet)) {
+    if (!planet.ocean.marineCellM3.empty() && (planet.ocean.surfaceWater > 0.0 || wasWet)) {
         profile::ScopedTimer timer(prof ? &prof->publishMarineUs : nullptr);
         publishSphereMarineGeometry(planet, false);
     }
@@ -327,19 +328,19 @@ void runGeologicalStep(SpherePlanet& planet, double dtYears, core::Workers* work
     }
 }
 
-double condensationStepYears(const SpherePlanet& planet, double maxYears, core::Workers* workers) {
+double condensationStepYears(const planet::Planet& planet, double maxYears, core::Workers* workers) {
     // Use the column solve to limit steps across rapid cooling, magma-ocean quenching
     // and volatile condensation. The decision uses only committed state, never target age.
     if (maxYears <= MinCondensationStepYears) return maxYears;
     // Small absolute inventory changes already alter the first shoreline.
     // Once there is a sea, bound the change relative to its own volume.
-    const double relativeLiquid = 0.08 * planet.surfaceWater;
+    const double relativeLiquid = 0.08 * planet.ocean.surfaceWater;
     const double liquidBudget = std::max(1.0e-4 * planet.ledger.waterInventory, relativeLiquid);
     const double vaporBudget = 2.0 * std::max(0.01 * planet.ledger.waterInventory, relativeLiquid);
     constexpr double MaxTempStepK = 45.0;
     const double meltBefore = planet.state.equilibratingMeltKgM2;
     const double meltBudget = std::max(0.08 * meltBefore, 1.0e5);
-    const auto lid = rheology::lidConductance(planet.grid.get(), planet.solidLid, planet.state.lithosphereM, workers);
+    const auto lid = rheology::lidConductance(planet.grid.get(), planet.lid.solidLid, planet.state.lithosphereM, workers);
     const radiation::HeatContext heatCtx = planetHeatContext(planet);
     // Build the halving ladder maxYears * 2^(-k) > MinCondensationStepYears once and
     // binary-search k when maxYears exceeds budgets, reusing the initial cloud deck.
@@ -349,23 +350,23 @@ double condensationStepYears(const SpherePlanet& planet, double maxYears, core::
         ladder[size_t(count++)] = y;
     radiation::PlanetClouds cachedClouds;
     bool hasCachedClouds = false;
-    SpherePlanet thermal;
+    planet::Planet thermal;
     const auto withinBudget = [&](double years) {
         thermal.state = planet.state;
         thermal.ledger = planet.ledger;
         thermal.carbon = planet.carbon;
-        thermal.surfaceWater = planet.surfaceWater;
-        thermal.surfaceKelvin = planet.surfaceKelvin;
-        thermal.salinity = planet.salinity;
+        thermal.ocean.surfaceWater = planet.ocean.surfaceWater;
+        thermal.climate.surfaceKelvin = planet.climate.surfaceKelvin;
+        thermal.ocean.salinity = planet.ocean.salinity;
         // Carry the committed heat flux as the local predictor. The step then
         // obtains its own melt transport and crystallization from spatial state.
         stepPlanetHeat(thermal, planet.time + 0.5 * years, years * astronomy::JulianYear, lid, &heatCtx,
                        hasCachedClouds ? &cachedClouds : nullptr,
                        hasCachedClouds ? nullptr : &cachedClouds);
         hasCachedClouds = true;
-        const double waterChange = std::abs(thermal.surfaceWater - planet.surfaceWater);
+        const double waterChange = std::abs(thermal.ocean.surfaceWater - planet.ocean.surfaceWater);
         const double vaporChange = std::abs(vaporWaterVolume(thermal) - vaporWaterVolume(planet));
-        const double tempChange = std::abs(thermal.surfaceKelvin - planet.surfaceKelvin);
+        const double tempChange = std::abs(thermal.climate.surfaceKelvin - planet.climate.surfaceKelvin);
         const double meltChange = std::abs(thermal.state.equilibratingMeltKgM2 - meltBefore);
         const bool meltOk = planet.state.magmaOceanClosed || meltChange <= meltBudget;
         return waterChange <= liquidBudget && vaporChange <= vaporBudget && tempChange <= MaxTempStepK && meltOk;
@@ -381,7 +382,7 @@ double condensationStepYears(const SpherePlanet& planet, double maxYears, core::
     return hi < count ? ladder[size_t(hi)] : MinCondensationStepYears;
 }
 
-bool advanceGeology(SpherePlanet& planet, double targetYears, core::Workers* workers,
+bool advanceGeology(planet::Planet& planet, double targetYears, core::Workers* workers,
                     const EvolutionProgressCallback& onProgress = {},
                     const std::atomic<bool>* cancel = nullptr) {
     bool changed = false;
@@ -391,8 +392,8 @@ bool advanceGeology(SpherePlanet& planet, double targetYears, core::Workers* wor
     const double startYears = planet.time;
     const auto report = [&] {
         if (!onProgress) return;
-        onProgress({startYears, planet.time, targetYears, planet.surfaceKelvin,
-                    planet.state.magmaOceanClosed, planet.surfaceWater > 0.0, &planet});
+        onProgress({startYears, planet.time, targetYears, planet.climate.surfaceKelvin,
+                    planet.state.magmaOceanClosed, planet.ocean.surfaceWater > 0.0, &planet});
     };
     report();
     while (true) {
@@ -411,10 +412,10 @@ bool advanceGeology(SpherePlanet& planet, double targetYears, core::Workers* wor
             // Bound the outer mechanical clock by characteristic plate speed (capped at 3x RMS
             // and 0.75 m/yr) so a single transient trench/rift spike never collapses global dt;
             // local advection and subduction already substep up to CFL <= 0.5 in stepSphereTectonics.
-            const double rmsBound = planet.rmsLidSpeedMPerYear > 0.0
-                ? 3.0 * planet.rmsLidSpeedMPerYear
-                : planet.peakLidSpeedMPerYear;
-            const double cappedLidPeak = std::min({planet.peakLidSpeedMPerYear, rmsBound, 0.75});
+            const double rmsBound = planet.lid.rmsLidSpeedMPerYear > 0.0
+                ? 3.0 * planet.lid.rmsLidSpeedMPerYear
+                : planet.lid.peakLidSpeedMPerYear;
+            const double cappedLidPeak = std::min({planet.lid.peakLidSpeedMPerYear, rmsBound, 0.75});
             const double peakSpeed = std::max(planet.mantle.peakSpeed, cappedLidPeak);
             if (peakSpeed > 0.0) {
                 // Keep each committed mechanical step within both the mantle spectral
@@ -455,25 +456,25 @@ bool advanceGeology(SpherePlanet& planet, double targetYears, core::Workers* wor
 
 } // namespace
 
-void publishSpherePlanetSurface(SpherePlanet& planet, core::Workers* workers) {
+void publishSpherePlanetSurface(planet::Planet& planet, core::Workers* workers) {
     profile::StepProfile* prof = profile::activeProfile();
     profile::ScopedTimer timer(prof ? &prof->publishSurfaceUs : nullptr);
     publishSurface(planet, workers);
 }
 
-bool stepSpherePlanet(SpherePlanet& planet, double dtYears) {
+bool stepSpherePlanet(planet::Planet& planet, double dtYears) {
     const double target = planet.time + planet.pendingYears + dtYears;
     if (!(dtYears > 0.0) || !std::isfinite(target) || !advanceGeology(planet, target, nullptr)) return false;
     publishSurface(planet, nullptr);
     return true;
 }
 
-SpherePlanet evolveSpherePlanet(uint64_t seed, double time, int icoLevel, core::Workers* workers,
+planet::Planet evolveSpherePlanet(uint64_t seed, double time, int icoLevel, core::Workers* workers,
                                 const EvolutionProgressCallback& onProgress,
                                 const std::atomic<bool>* cancel) {
-    SpherePlanet planet;
+    planet::Planet planet;
     planet.seed = seed;
-    planet.impactors = std::make_shared<const std::vector<PrimordialImpactor>>(seedPrimordialImpactors(seed));
+    planet.impacts.impactors = std::make_shared<const std::vector<impacts::PrimordialImpactor>>(seedPrimordialImpactors(seed));
     planet.primitiveSilicaMassFraction = petrology::seedPrimitiveSilica(seed);
     planet.grid = std::make_shared<const grid::IcoGrid>(grid::makeIcoGrid(icoLevel));
     const grid::IcoGrid& grid = *planet.grid;
@@ -505,40 +506,40 @@ SpherePlanet evolveSpherePlanet(uint64_t seed, double time, int icoLevel, core::
     planet.tectonics.damage.assign(n, 0.0f);
     planet.tectonics.faultPlasticSlipM.assign(n, 0.0f);
     planet.tectonics.slabBasalt.resize(n);
-    planet.felsic.assign(n, 0.0);
-    planet.primordialMafic.resize(n);
-    planet.basalt.assign(n, 0.0);
-    planet.solidLid.assign(n, 0.0f);
-    planet.cratonKeel.assign(n, 0.0f);
-    planet.sediment.assign(n, 0.0);
-    planet.basaltSediment.assign(n, 0.0);
-    planet.crustAge.assign(n, 0.0f);
-    planet.meltTime.assign(n, 0.0f);
-    planet.magmaShare.assign(n, 1.0f);
-    planet.viscosity.assign(n, 1.0f);
-    planet.velocity.assign(n, geometry::Vec3{});
-    planet.divergence.assign(n, 0.0f);
-    planet.strainRate.assign(n, 0.0f);
-    planet.shearRate.assign(n, 0.0f);
+    planet.crust.felsic.assign(n, 0.0);
+    planet.crust.primordialMafic.resize(n);
+    planet.crust.basalt.assign(n, 0.0);
+    planet.lid.solidLid.assign(n, 0.0f);
+    planet.crust.cratonKeel.assign(n, 0.0f);
+    planet.crust.sediment.assign(n, 0.0);
+    planet.crust.basaltSediment.assign(n, 0.0);
+    planet.crust.crustAge.assign(n, 0.0f);
+    planet.crust.meltTime.assign(n, 0.0f);
+    planet.crust.magmaShare.assign(n, 1.0f);
+    planet.lid.viscosity.assign(n, 1.0f);
+    planet.lid.velocity.assign(n, geometry::Vec3{});
+    planet.lid.divergence.assign(n, 0.0f);
+    planet.lid.strainRate.assign(n, 0.0f);
+    planet.lid.shearRate.assign(n, 0.0f);
     planet.mantleTemp.assign(n, 0.0f);
-    planet.basement.assign(n, petrology::Basement::Primordial);
-    planet.elevation.assign(n, 0.0f);
-    planet.marineCellM3.assign(n, 0.0);
-    planet.freshwaterCellM3.assign(n, 0.0);
-    planet.oceanWet.assign(n, 0);
-    planet.oceanMask.assign(n, 1.0f);
-    planet.macroGrad.assign(n, geometry::Vec3{});
-    planet.crust.assign(n, 0.0f);
-    planet.temperature.assign(n, 1800.0f);
-    planet.precipitation.assign(n, 0.0f);
-    planet.geotherm.assign(n, 0.06f);
-    planet.digFloor.assign(n, 3000.0f);
-    planet.riverDischarge.assign(n, 0.0f);
-    planet.oceanCurrent.assign(n, geometry::Vec3{});
-    planet.seaSurfaceTemp.assign(n, 271.35f);
-    planet.oceanSalinity.assign(n, 0.0f);
-    planet.oceanUpwelling.assign(n, 0.0f);
-    planet.seaIce.assign(n, 0.0f);
+    planet.crust.basement.assign(n, petrology::Basement::Primordial);
+    planet.topography.elevation.assign(n, 0.0f);
+    planet.ocean.marineCellM3.assign(n, 0.0);
+    planet.hydrology.freshwaterCellM3.assign(n, 0.0);
+    planet.ocean.oceanWet.assign(n, 0);
+    planet.ocean.oceanMask.assign(n, 1.0f);
+    planet.topography.macroGrad.assign(n, geometry::Vec3{});
+    planet.crust.crust.assign(n, 0.0f);
+    planet.climate.temperature.assign(n, 1800.0f);
+    planet.climate.precipitation.assign(n, 0.0f);
+    planet.crust.geotherm.assign(n, 0.06f);
+    planet.crust.digFloor.assign(n, 3000.0f);
+    planet.hydrology.riverDischarge.assign(n, 0.0f);
+    planet.ocean.oceanCurrent.assign(n, geometry::Vec3{});
+    planet.ocean.seaSurfaceTemp.assign(n, 271.35f);
+    planet.ocean.oceanSalinity.assign(n, 0.0f);
+    planet.ocean.oceanUpwelling.assign(n, 0.0f);
+    planet.ocean.seaIce.assign(n, 0.0f);
 
     planet.ledger.waterInventory = EarthOceanVolume * core::ranged(core::hash(core::stream(seed, 0x57415452), 1), 0.96, 1.04);
     // Post-Theia Year Zero has no pre-existing continental granite bank; all felsic
@@ -547,14 +548,14 @@ SpherePlanet evolveSpherePlanet(uint64_t seed, double time, int icoLevel, core::
     planet.ledger.interiorFelsic = 0.0;
     double primordialMafic = 0.0;
     for (size_t i = 0; i < n; ++i) {
-        planet.primordialMafic[i] = PrimordialMaficDepth * grid.area[i];
-        primordialMafic += planet.primordialMafic[i];
+        planet.crust.primordialMafic[i] = PrimordialMaficDepth * grid.area[i];
+        primordialMafic += planet.crust.primordialMafic[i];
     }
     planet.ledger.initialBasalt = TotalBasaltInventory;
     planet.ledger.interiorBasalt = TotalBasaltInventory - primordialMafic;
 
     seedInitialPlanetaryState(planet);
-    mantle::refreshMantleStokesVelocity(planet.mantle, planet.state.mantlePotentialKelvin, planet.surfaceKelvin);
+    mantle::refreshMantleStokesVelocity(planet.mantle, planet.state.mantlePotentialKelvin, planet.climate.surfaceKelvin);
     stepSphereTectonics(planet, 0.0, {}, workers);
     updateSphereElevation(planet, workers);
     solveSphereSeaLevel(planet, false);
@@ -565,13 +566,13 @@ SpherePlanet evolveSpherePlanet(uint64_t seed, double time, int icoLevel, core::
     return planet;
 }
 
-SpherePlanet seekSpherePlanet(const SpherePlanet& checkpoint, double time, core::Workers* workers,
+planet::Planet seekSpherePlanet(const planet::Planet& checkpoint, double time, core::Workers* workers,
                               const EvolutionProgressCallback& onProgress,
                               const std::atomic<bool>* cancel) {
     if (!std::isfinite(time) || time < checkpoint.time)
         return evolveSpherePlanet(checkpoint.seed, time, checkpoint.grid->level, workers, onProgress, cancel);
 
-    SpherePlanet planet = checkpoint;
+    planet::Planet planet = checkpoint;
     advanceGeology(planet, time, workers, onProgress, cancel);
     if (!cancel || !cancel->load(std::memory_order_relaxed)) publishSurface(planet, workers);
     return planet;

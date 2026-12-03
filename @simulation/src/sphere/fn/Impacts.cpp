@@ -52,31 +52,31 @@ geometry::Vec3 projectTangent(geometry::Vec3 v, geometry::Vec3 u) {
     return l > 1e-12 ? (t * (1.0 / l)) : geometry::Vec3{};
 }
 
-double impactorDensity(ImpactorKind kind) {
+double impactorDensity(impacts::ImpactorKind kind) {
     switch (kind) {
-        case ImpactorKind::Iron:  return 7800.0;
-        case ImpactorKind::Comet: return 1000.0;
-        case ImpactorKind::Stony:
+        case impacts::ImpactorKind::Iron:  return 7800.0;
+        case impacts::ImpactorKind::Comet: return 1000.0;
+        case impacts::ImpactorKind::Stony:
         default:                  return 3000.0;
     }
 }
 
-double impactorStrengthPa(ImpactorKind kind) {
+double impactorStrengthPa(impacts::ImpactorKind kind) {
     switch (kind) {
-        case ImpactorKind::Iron:  return 1.0e8;  // 100 MPa metallic iron-nickel
-        case ImpactorKind::Comet: return 1.5e5;  // 0.15 MPa porous icy nucleus
-        case ImpactorKind::Stony:
+        case impacts::ImpactorKind::Iron:  return 1.0e8;  // 100 MPa metallic iron-nickel
+        case impacts::ImpactorKind::Comet: return 1.5e5;  // 0.15 MPa porous icy nucleus
+        case impacts::ImpactorKind::Stony:
         default:                  return 3.0e6;  // 3 MPa fractured chondrite
     }
 }
 
 } // namespace
 
-ImpactEnvironment sphereImpactEnvironment(const SpherePlanet& planet, size_t cell) {
+ImpactEnvironment sphereImpactEnvironment(const planet::Planet& planet, size_t cell) {
     const double height = sphereExposedSurfaceAt(planet, cell);
     const size_t n = planet.grid ? size_t(planet.grid->cells) : 0;
     const double mTemp = planet.mantleTemp.size() == n ? double(planet.mantleTemp[cell]) : 0.0;
-    const double tempK = std::max(100.0, planet.surfaceKelvin + planet.state.surfaceThermalResponse * mTemp);
+    const double tempK = std::max(100.0, planet.climate.surfaceKelvin + planet.state.surfaceThermalResponse * mTemp);
     // Atmospheric mean molar mass from N2 + CO2 + O2 + uncondensed H2O vapour (Pa -> bar).
     constexpr double GasConstant = 8.314462618;
     constexpr double N2BackgroundBar = 0.78;
@@ -93,11 +93,11 @@ ImpactEnvironment sphereImpactEnvironment(const SpherePlanet& planet, size_t cel
 
     // Sample exposed upper-crust rock density (top ~15 km excavation column: sediment / felsic / basalt).
     double rockDensity = 2700.0;
-    if (planet.grid && cell < n && planet.felsic.size() == n && planet.basalt.size() == n) {
+    if (planet.grid && cell < n && planet.crust.felsic.size() == n && planet.crust.basalt.size() == n) {
         const double area = planet.grid->area[cell];
-        const double sedM = planet.sediment.size() == n ? sedimentVolume(planet, cell) / area : 0.0;
-        const double felM = planet.felsic[cell] / area;
-        const double basM = planet.basalt[cell] / area;
+        const double sedM = planet.crust.sediment.size() == n ? sedimentVolume(planet, cell) / area : 0.0;
+        const double felM = planet.crust.felsic[cell] / area;
+        const double basM = planet.crust.basalt[cell] / area;
         constexpr double SampleDepthM = 15'000.0;
         const double useSed = std::min(sedM, SampleDepthM);
         const double useFel = std::min(felM, std::max(0.0, SampleDepthM - useSed));
@@ -111,17 +111,17 @@ ImpactEnvironment sphereImpactEnvironment(const SpherePlanet& planet, size_t cel
         .scaleHeightM = scaleHeight,
         .rockDensityKgM3 = rockDensity,
         .gravityMs2 = physics::Gravity,
-        .waterDepthM = height - planet.elevation[cell],
+        .waterDepthM = height - planet.topography.elevation[cell],
     };
 }
 
-CraterScaling computeImpactScaling(
+impacts::CraterScaling computeImpactScaling(
     double diameterM,
     double velocityKmS,
     double angleDeg,
-    ImpactorKind kind,
+    impacts::ImpactorKind kind,
     ImpactEnvironment environment) {
-    CraterScaling out{};
+    impacts::CraterScaling out{};
     if (!std::isfinite(diameterM) || !std::isfinite(velocityKmS) || diameterM <= 0.05 || velocityKmS <= 0.5) {
         return out;
     }
@@ -244,8 +244,8 @@ CraterScaling computeImpactScaling(
 
     // Normal shock velocity v_n = v_surf * sin(theta) controls projectile shock vaporization (Pierazzo & Melosh 2000).
     const double vNormal = vRock * sinTheta;
-    const double vMeltLo = (kind == ImpactorKind::Iron) ? 3800.0 : (kind == ImpactorKind::Comet ? 900.0 : 2200.0);
-    const double vVapHi  = (kind == ImpactorKind::Iron) ? 13500.0 : (kind == ImpactorKind::Comet ? 4200.0 : 9500.0);
+    const double vMeltLo = (kind == impacts::ImpactorKind::Iron) ? 3800.0 : (kind == impacts::ImpactorKind::Comet ? 900.0 : 2200.0);
+    const double vVapHi  = (kind == impacts::ImpactorKind::Iron) ? 13500.0 : (kind == impacts::ImpactorKind::Comet ? 4200.0 : 9500.0);
     const double surviveFrac = std::clamp((1.0 - smooth01(vMeltLo, vVapHi, vNormal)) * (0.85 + 0.15 * (1.0 - sinTheta)), 0.0, 0.95);
     out.survivingMassKg = mass * surviveFrac;
 
@@ -292,12 +292,12 @@ CraterScaling computeImpactScaling(
     return out;
 }
 
-bool applyCratersToPlanet(SpherePlanet& planet) {
-    if (!planet.grid || planet.craters.empty()) return false;
+bool applyCratersToPlanet(planet::Planet& planet) {
+    if (!planet.grid || planet.impacts.craters.empty()) return false;
     const grid::IcoGrid& grid = *planet.grid;
     const size_t n = size_t(grid.cells);
-    if (planet.felsic.size() != n || planet.basalt.size() != n || planet.sediment.size() != n) return false;
-    if (planet.basaltSediment.size() != n) planet.basaltSediment.assign(n, 0.0);
+    if (planet.crust.felsic.size() != n || planet.crust.basalt.size() != n || planet.crust.sediment.size() != n) return false;
+    if (planet.crust.basaltSediment.size() != n) planet.crust.basaltSediment.assign(n, 0.0);
     bool excavatedAny = false;
 
     struct ImpactExcavationWorkspace {
@@ -312,7 +312,7 @@ bool applyCratersToPlanet(SpherePlanet& planet) {
         ws.epoch = 0;
     }
 
-    for (ImpactCrater& c : planet.craters) {
+    for (impacts::ImpactCrater& c : planet.impacts.craters) {
         if (c.excavationAttempted || c.excavatedOnGrid) continue;
         c.excavationAttempted = true;
         const double minResolvedRadiusM = std::max(25'000.0, 0.25 * grid.meanSpacing);
@@ -393,7 +393,7 @@ bool applyCratersToPlanet(SpherePlanet& planet) {
         double totalMeltMoved = 0.0;
         double releasedWater = 0.0;
         const bool emplaceMelt = c.meltThicknessM > 0.0 && c.energyJoules > 0.0;
-        if (emplaceMelt && planet.magmaticCrust.size() != n) planet.magmaticCrust.resize(n);
+        if (emplaceMelt && planet.crust.magmaticCrust.size() != n) planet.crust.magmaticCrust.resize(n);
         // Whole-lithosphere shock-fracture damage scales with fracture penetration depth (~0.40 * R)
         // relative to local lithospheric thickness and basin-forming impact energy >= 1e22 J
         // (Melosh 1989; O'Neill et al. 2017, credits/planet.md), so moderate craters do not
@@ -405,13 +405,13 @@ bool applyCratersToPlanet(SpherePlanet& planet) {
         const bool hasMantleTemp = planet.mantleTemp.size() == n;
         for (const auto& [i, bowlFrac] : ws.cavity) {
             double rockVolume = maxExcDepth * bowlFrac * grid.area[i];
-            if (!planet.magmaticCrust.empty()) {
-                const auto& magma = planet.magmaticCrust[i];
+            if (!planet.crust.magmaticCrust.empty()) {
+                const auto& magma = planet.crust.magmaticCrust[i];
                 rockVolume = std::max(0.0, rockVolume - magma.lava.volume);
                 // The excavation solver transports solid sediment. It stops
                 // at an intrusion instead of taking the residue under it.
                 if (magma.intrusion.volume + magma.felsic.volume > 0.0)
-                    rockVolume = std::min(rockVolume, sedimentVolume(planet, i) + planet.felsic[i] + planet.basalt[i]);
+                    rockVolume = std::min(rockVolume, sedimentVolume(planet, i) + planet.crust.felsic[i] + planet.crust.basalt[i]);
             }
             const auto cut = cutSphereSurface(planet, i, rockVolume);
             double ejectFelsic = cut.felsic;
@@ -428,20 +428,20 @@ bool applyCratersToPlanet(SpherePlanet& planet) {
                 totalMeltMoved += meltBasalt + meltFelsic;
                 constexpr double ImpactSuperheatK = 200.0;
                 constexpr double FelsicSolidusK = 1050.0;
-                const double localSurface = planet.surfaceKelvin
+                const double localSurface = planet.climate.surfaceKelvin
                     + (hasMantleTemp ? planet.state.surfaceThermalResponse * double(planet.mantleTemp[i]) : 0.0);
                 const double basaltEnthalpy = mantle::SilicateFusionJkg
                     + mantle::SilicateHeatCapacity * (std::max(0.0, mantle::PrimordialSolidusK - localSurface) + ImpactSuperheatK);
                 const double felsicEnthalpy = mantle::SilicateFusionJkg
                     + mantle::SilicateHeatCapacity * (std::max(0.0, FelsicSolidusK - localSurface) + ImpactSuperheatK);
-                planet.magmaticCrust[i].lava.volume += meltBasalt;
-                planet.magmaticCrust[i].lava.enthalpy += meltBasalt * petrology::BasaltDensity * basaltEnthalpy;
-                planet.magmaticCrust[i].felsic.volume += meltFelsic;
-                planet.magmaticCrust[i].felsic.enthalpy += meltFelsic * petrology::FelsicDensity * felsicEnthalpy;
+                planet.crust.magmaticCrust[i].lava.volume += meltBasalt;
+                planet.crust.magmaticCrust[i].lava.enthalpy += meltBasalt * petrology::BasaltDensity * basaltEnthalpy;
+                planet.crust.magmaticCrust[i].felsic.volume += meltFelsic;
+                planet.crust.magmaticCrust[i].felsic.enthalpy += meltFelsic * petrology::FelsicDensity * felsicEnthalpy;
             }
             if (damageLithosphere) {
                 const double lidM = std::max(10'000.0,
-                    planet.solidLid.empty() ? planet.state.lithosphereM : double(planet.solidLid[i]));
+                    planet.lid.solidLid.empty() ? planet.state.lithosphereM : double(planet.lid.solidLid[i]));
                 const double penFrac = std::clamp((0.40 * R * bowlFrac) / lidM, 0.0, 1.0);
                 const float dmg = float(std::clamp(0.85 * penFrac * impactDamageScale, 0.0, 0.85));
                 planet.tectonics.damage[i] = std::max(planet.tectonics.damage[i], dmg);
@@ -456,29 +456,29 @@ bool applyCratersToPlanet(SpherePlanet& planet) {
         // ~15% of impact kinetic energy flash-boils ocean water into atmospheric vapor,
         // conserving total planetary water inventory identically and updating surface pressure.
         double boiled = 0.0;
-        if (c.energyJoules >= 1.0e22 && planet.surfaceWater > 0.0 && planet.marineCellM3.size() == n) {
+        if (c.energyJoules >= 1.0e22 && planet.ocean.surfaceWater > 0.0 && planet.ocean.marineCellM3.size() == n) {
             constexpr double OceanHeatCoupling = 0.15;
             constexpr double LiquidWaterHeatCapacityJkgK = 4184.0;
             constexpr double WaterVaporizationJkg = 2.257e6;
-            const double dT = std::max(0.0, planet.state.boilingKelvin - planet.surfaceKelvin);
+            const double dT = std::max(0.0, planet.state.boilingKelvin - planet.climate.surfaceKelvin);
             const double jPerM3 = physics::LiquidEquivalentDensity * (LiquidWaterHeatCapacityJkgK * dT + WaterVaporizationJkg);
-            double remainingBoil = std::min(planet.surfaceWater, (OceanHeatCoupling * c.energyJoules) / jPerM3);
+            double remainingBoil = std::min(planet.ocean.surfaceWater, (OceanHeatCoupling * c.energyJoules) / jPerM3);
             for (const auto& [i, bowlFrac] : ws.cavity) {
                 if (remainingBoil <= 0.0) break;
-                const double take = std::min(planet.marineCellM3[i], remainingBoil);
-                planet.marineCellM3[i] -= take;
+                const double take = std::min(planet.ocean.marineCellM3[i], remainingBoil);
+                planet.ocean.marineCellM3[i] -= take;
                 remainingBoil -= take;
                 boiled += take;
             }
             for (const auto& [idx, weight] : ws.collar) {
                 if (remainingBoil <= 0.0) break;
-                const double take = std::min(planet.marineCellM3[idx], remainingBoil);
-                planet.marineCellM3[idx] -= take;
+                const double take = std::min(planet.ocean.marineCellM3[idx], remainingBoil);
+                planet.ocean.marineCellM3[idx] -= take;
                 remainingBoil -= take;
                 boiled += take;
             }
             if (boiled > 0.0) {
-                planet.surfaceWater = std::max(0.0, planet.surfaceWater - boiled);
+                planet.ocean.surfaceWater = std::max(0.0, planet.ocean.surfaceWater - boiled);
                 updateSurfaceBoilingPoint(planet);
             }
         }
@@ -486,8 +486,8 @@ bool applyCratersToPlanet(SpherePlanet& planet) {
         if (totalFelsicExc > 0.0 || totalBasaltExc > 0.0) {
             for (const auto& [idx, weight] : ws.collar) {
                 const double share = weight / collarWeightSum;
-                planet.sediment[idx] += totalFelsicExc * share;
-                planet.basaltSediment[idx] += totalBasaltExc * share;
+                planet.crust.sediment[idx] += totalFelsicExc * share;
+                planet.crust.basaltSediment[idx] += totalBasaltExc * share;
             }
         }
         c.excavatedOnGrid = true;
@@ -496,14 +496,14 @@ bool applyCratersToPlanet(SpherePlanet& planet) {
     return excavatedAny;
 }
 
-ImpactRelief evaluateImpactRelief(const std::vector<ImpactCrater>& craters, geometry::Vec3 unitDir,
+impacts::ImpactRelief evaluateImpactRelief(const std::vector<impacts::ImpactCrater>& craters, geometry::Vec3 unitDir,
                                   double filterMeters, double planetAgeYears) {
-    ImpactRelief out{};
+    impacts::ImpactRelief out{};
     if (craters.empty()) return out;
     const geometry::Vec3 u = normalized(unitDir);
     double bestScore = 0.0;
 
-    for (const ImpactCrater& c : craters) {
+    for (const impacts::ImpactCrater& c : craters) {
         if (c.freshness <= 0.04 || c.radiusM <= 10.0 || c.ejectaRadiusM <= 10.0) continue;
         const double cd = dot(u, c.unitDir);
         if (cd < c.cosReach) continue;
@@ -842,12 +842,12 @@ ImpactRelief evaluateImpactRelief(const std::vector<ImpactCrater>& craters, geom
     return out;
 }
 
-ImpactSummary summarizeImpacts(const SpherePlanet& planet, const std::vector<ImpactEvent>& events, geometry::Vec3 unitDir) {
-    ImpactSummary sum{};
-    sum.preservedCraters = int(planet.craters.size());
+impacts::ImpactSummary summarizeImpacts(const planet::Planet& planet, const std::vector<impacts::ImpactEvent>& events, geometry::Vec3 unitDir) {
+    impacts::ImpactSummary sum{};
+    sum.preservedCraters = int(planet.impacts.craters.size());
     sum.activeBolides = int(events.size());
     const geometry::Vec3 u = normalized(unitDir);
-    for (const ImpactCrater& c : planet.craters) {
+    for (const impacts::ImpactCrater& c : planet.impacts.craters) {
         const double cd = std::clamp(dot(u, c.unitDir), -1.0, 1.0);
         const double r = core::exact::acos(cd) * geometry::PlanetRadius;
         const double distKm = r * 0.001;

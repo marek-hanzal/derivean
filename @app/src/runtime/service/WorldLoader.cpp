@@ -20,7 +20,7 @@
 namespace derivean::app {
 namespace {
 
-constexpr int kDefaultIcoLevel = sim::AuthoritativeGlobeLevel;
+constexpr int kDefaultIcoLevel = planet::DefaultGridLevel;
 constexpr double kLiveGlobeIntervalSec = 0.28;
 constexpr double kCheckpointIntervalYears = 500.0e6;
 
@@ -32,92 +32,92 @@ bool isCheckpointCacheDisabledByEnv() {
         && std::strcmp(val, "FALSE") != 0;
 }
 
-const char* stageLabelFor(const sim::SpherePlanet& planet) {
-    const bool hasOcean = planet.surfaceWater > 0.0;
+const char* stageLabelFor(const planet::Planet& planet) {
+    const bool hasOcean = planet.ocean.surfaceWater > 0.0;
     if (!planet.state.magmaOceanClosed) {
         return hasOcean ? "Ocean condensation" : "Magma ocean cooling";
     }
     if (!hasOcean) {
-        return planet.surfaceKelvin > 1200.0 ? "Red giant remelting" : "Dry stagnant lid";
+        return planet.climate.surfaceKelvin > 1200.0 ? "Red giant remelting" : "Dry stagnant lid";
     }
-    if (planet.surfaceKelvin > 335.0) return "Moist greenhouse";
+    if (planet.climate.surfaceKelvin > 335.0) return "Moist greenhouse";
     return "Plate tectonics";
 }
 
-double computeLandPct(const sim::SpherePlanet& planet) {
-    const size_t n = planet.elevation.size();
+double computeLandPct(const planet::Planet& planet) {
+    const size_t n = planet.topography.elevation.size();
     if (n == 0) return 0.0;
-    const bool hasOcean = planet.surfaceWater > 0.0 && planet.seaLevel > -50000.0;
+    const bool hasOcean = planet.ocean.surfaceWater > 0.0 && planet.ocean.seaLevel > -50000.0;
     if (!hasOcean) return planet.state.magmaOceanClosed ? 100.0 : 0.0;
     size_t dry = 0;
-    if (planet.oceanWet.size() == n) {
+    if (planet.ocean.oceanWet.size() == n) {
         for (size_t i = 0; i < n; ++i) {
-            if (!planet.oceanWet[i]) ++dry;
+            if (!planet.ocean.oceanWet[i]) ++dry;
         }
     } else {
         for (size_t i = 0; i < n; ++i) {
-            if (double(planet.elevation[i]) > planet.seaLevel) ++dry;
+            if (double(planet.topography.elevation[i]) > planet.ocean.seaLevel) ++dry;
         }
     }
     return 100.0 * double(dry) / double(n);
 }
 
-void populateTelemetry(LoadProgress& out, const sim::SpherePlanet& planet) {
-    out.surfaceKelvin = planet.surfaceKelvin;
+void populateTelemetry(LoadProgress& out, const planet::Planet& planet) {
+    out.surfaceKelvin = planet.climate.surfaceKelvin;
     out.co2Bar = planet.state.co2Bar;
     out.landPct = computeLandPct(planet);
     out.lithosphereKm = planet.state.lithosphereM * 0.001;
-    out.hasOcean = planet.surfaceWater > 0.0;
+    out.hasOcean = planet.ocean.surfaceWater > 0.0;
     out.magmaOceanClosed = planet.state.magmaOceanClosed;
-    out.eventCount = planet.eventLedger.events.size();
+    out.eventCount = planet.events.events.size();
 }
 
 // Lightweight read-only snapshot for live 0.28 s globe previews: copies only the fields
 // read by GameUi hover (`sampleSphereTerrain`), VolcanoInspector, and PlanetaryEvents,
 // skipping heavy `tectonics` (tens of thousands of underthrust vectors), `mantle`, `velocity`,
 // and ocean-solver arrays so neither the worker nor the render thread pays 50k+ malloc/free per frame.
-std::shared_ptr<const sim::SpherePlanet> makeGlobePreviewSnapshot(const sim::SpherePlanet& pl) {
-    auto snap = std::make_shared<sim::SpherePlanet>();
+std::shared_ptr<const planet::Planet> makeGlobePreviewSnapshot(const planet::Planet& pl) {
+    auto snap = std::make_shared<planet::Planet>();
     snap->grid = pl.grid;
     snap->seed = pl.seed;
     snap->time = pl.time;
     snap->pendingYears = pl.pendingYears;
-    snap->seaLevel = pl.seaLevel;
-    snap->surfaceWater = pl.surfaceWater;
-    snap->freshwaterVolume = pl.freshwaterVolume;
-    snap->surfaceKelvin = pl.surfaceKelvin;
+    snap->ocean.seaLevel = pl.ocean.seaLevel;
+    snap->ocean.surfaceWater = pl.ocean.surfaceWater;
+    snap->hydrology.freshwaterVolume = pl.hydrology.freshwaterVolume;
+    snap->climate.surfaceKelvin = pl.climate.surfaceKelvin;
     snap->primitiveSilicaMassFraction = pl.primitiveSilicaMassFraction;
     snap->state = pl.state;
-    snap->elevation = pl.elevation;
-    snap->geotherm = pl.geotherm;
-    snap->digFloor = pl.digFloor;
-    snap->basement = pl.basement;
-    snap->felsic = pl.felsic;
-    snap->basalt = pl.basalt;
-    snap->sediment = pl.sediment;
-    snap->basaltSediment = pl.basaltSediment;
-    snap->magmaShare = pl.magmaShare;
-    snap->solidLid = pl.solidLid;
-    snap->temperature = pl.temperature;
-    snap->precipitation = pl.precipitation;
-    snap->macroGrad = pl.macroGrad;
-    snap->curvature = pl.curvature;
-    snap->marinePoolLevel = pl.marinePoolLevel;
-    snap->oceanMask = pl.oceanMask;
-    snap->freshwaterLevel = pl.freshwaterLevel;
-    snap->riverDischarge = pl.riverDischarge;
-    snap->magmaticCrust = pl.magmaticCrust;
-    snap->alteredCrust = pl.alteredCrust;
-    snap->craters = pl.craters;
-    snap->volcanicVents = pl.volcanicVents;
-    snap->eventLedger = pl.eventLedger;
+    snap->topography.elevation = pl.topography.elevation;
+    snap->crust.geotherm = pl.crust.geotherm;
+    snap->crust.digFloor = pl.crust.digFloor;
+    snap->crust.basement = pl.crust.basement;
+    snap->crust.felsic = pl.crust.felsic;
+    snap->crust.basalt = pl.crust.basalt;
+    snap->crust.sediment = pl.crust.sediment;
+    snap->crust.basaltSediment = pl.crust.basaltSediment;
+    snap->crust.magmaShare = pl.crust.magmaShare;
+    snap->lid.solidLid = pl.lid.solidLid;
+    snap->climate.temperature = pl.climate.temperature;
+    snap->climate.precipitation = pl.climate.precipitation;
+    snap->topography.macroGrad = pl.topography.macroGrad;
+    snap->topography.curvature = pl.topography.curvature;
+    snap->ocean.marinePoolLevel = pl.ocean.marinePoolLevel;
+    snap->ocean.oceanMask = pl.ocean.oceanMask;
+    snap->hydrology.freshwaterLevel = pl.hydrology.freshwaterLevel;
+    snap->hydrology.riverDischarge = pl.hydrology.riverDischarge;
+    snap->crust.magmaticCrust = pl.crust.magmaticCrust;
+    snap->crust.alteredCrust = pl.crust.alteredCrust;
+    snap->impacts.craters = pl.impacts.craters;
+    snap->volcanism.vents = pl.volcanism.vents;
+    snap->events = pl.events;
     snap->landform = pl.landform;
     snap->riverWater = pl.riverWater;
     snap->volcanicDeposits = pl.volcanicDeposits;
     return snap;
 }
 
-void syncRotationClock(sim::SpherePlanet& planet) {
+void syncRotationClock(planet::Planet& planet) {
     const double secondsPerDay = std::max(14400.0, astronomy::solarDay(astronomy::deepTimeAt(planet.time).siderealDay));
     planet.mantle.dayHours = secondsPerDay / 3600.0;
     planet.mantle.omega = 2.0 * std::numbers::pi / secondsPerDay;
@@ -145,7 +145,7 @@ void WorldLoader::join() {
     if (worker_.joinable()) worker_.join();
 }
 
-void WorldLoader::rememberCheckpointLocked(std::shared_ptr<const sim::SpherePlanet> saved) {
+void WorldLoader::rememberCheckpointLocked(std::shared_ptr<const planet::Planet> saved) {
     if (!saved) return;
     std::erase_if(checkpoints_, [&](const auto& p) { return p->seed == saved->seed && p->time == saved->time; });
     checkpoints_.push_back(std::move(saved));
@@ -153,9 +153,9 @@ void WorldLoader::rememberCheckpointLocked(std::shared_ptr<const sim::SpherePlan
     if (checkpoints_.size() > maxCheckpoints) checkpoints_.erase(checkpoints_.begin());
 }
 
-void WorldLoader::launchEvolutionLocked(Request request, std::shared_ptr<const sim::SpherePlanet> resumeFrom) {
+void WorldLoader::launchEvolutionLocked(Request request, std::shared_ptr<const planet::Planet> resumeFrom) {
     join();
-    std::shared_ptr<const sim::SpherePlanet> ramCheckpoint = std::move(resumeFrom);
+    std::shared_ptr<const planet::Planet> ramCheckpoint = std::move(resumeFrom);
     if (!ramCheckpoint) {
         for (const auto& saved : checkpoints_) {
             if (saved->seed == request.seed && saved->time <= request.ageYears
@@ -199,7 +199,7 @@ void WorldLoader::launchEvolutionLocked(Request request, std::shared_ptr<const s
         double startYears = ramCheckpoint ? ramCheckpoint->time : 0.0;
 
         auto publishProgress = [&](LoaderPhase ph, float frac, const char* stage, double currentYears,
-                                   double targetYears, const sim::SpherePlanet* planet) {
+                                   double targetYears, const planet::Planet* planet) {
             const auto now = std::chrono::steady_clock::now();
             const float clamped = std::clamp(frac, 0.0f, 1.0f);
             const double elapsed = std::chrono::duration<double>(now - start).count();
@@ -234,10 +234,10 @@ void WorldLoader::launchEvolutionLocked(Request request, std::shared_ptr<const s
             lastProgressAt_ = now;
         };
 
-        auto publishGlobe = [&](const sim::SpherePlanet& pl, core::Workers* pool, bool fullDetail) {
+        auto publishGlobe = [&](const planet::Planet& pl, core::Workers* pool, bool fullDetail) {
             sim::GlobeMeshData mesh = sim::buildGlobeMesh(pl, pool, fullDetail);
             auto snap = fullDetail
-                ? std::make_shared<const sim::SpherePlanet>(pl)
+                ? std::make_shared<const planet::Planet>(pl)
                 : makeGlobePreviewSnapshot(pl);
             std::lock_guard lock(mutex_);
             if (!discarded_ && !cancel_.load(std::memory_order_relaxed)) {
@@ -246,7 +246,7 @@ void WorldLoader::launchEvolutionLocked(Request request, std::shared_ptr<const s
         };
 
         std::optional<LoadedWorld> builtWorld;
-        std::shared_ptr<const sim::SpherePlanet> finalPlanet;
+        std::shared_ptr<const planet::Planet> finalPlanet;
         sim::GlobeMeshData finalMesh;
         bool stopped = false;
 
@@ -262,7 +262,7 @@ void WorldLoader::launchEvolutionLocked(Request request, std::shared_ptr<const s
             // Check on-disk checkpoint store only when disk cache reads are enabled and strictly newer than
             // `ramCheckpoint` (header-only filter skips ~400 ms disk decompression when RAM is already ahead).
             const bool cacheDisabledByEnv = isCheckpointCacheDisabledByEnv();
-            std::shared_ptr<const sim::SpherePlanet> diskCheckpoint;
+            std::shared_ptr<const planet::Planet> diskCheckpoint;
             if (readDiskCache_ && !cacheDisabledByEnv) {
                 const double minDiskAge = ramCheckpoint ? ramCheckpoint->time : -1.0;
                 diskCheckpoint = store_.loadNearest(request.seed, kDefaultIcoLevel, request.ageYears, &pool, minDiskAge);
@@ -270,13 +270,13 @@ void WorldLoader::launchEvolutionLocked(Request request, std::shared_ptr<const s
                 std::fprintf(stderr,
                              "[checkpoint] Disk checkpoint cache bypassed (DERIVEAN_DISABLE_CHECKPOINT_CACHE); computing from t = 0\n");
             }
-            std::shared_ptr<const sim::SpherePlanet> checkpoint = ramCheckpoint;
+            std::shared_ptr<const planet::Planet> checkpoint = ramCheckpoint;
             if (diskCheckpoint && (!checkpoint || diskCheckpoint->time > checkpoint->time)) {
                 checkpoint = diskCheckpoint;
             }
             startYears = checkpoint ? checkpoint->time : 0.0;
 
-            sim::SpherePlanet planet;
+            planet::Planet planet;
             bool surfacePublished = false;
             if (checkpoint) {
                 planet = *checkpoint;
@@ -346,7 +346,7 @@ void WorldLoader::launchEvolutionLocked(Request request, std::shared_ptr<const s
                                                      : (request.ageYears > 0.0 ? float(std::clamp(planet.time / request.ageYears, 0.0, 1.0)) : 1.0f),
                                     "Building high-detail globe", planet.time, request.ageYears, &planet);
                     finalMesh = sim::buildGlobeMesh(planet, &pool, /*fullDetail=*/true);
-                    finalPlanet = std::make_shared<const sim::SpherePlanet>(std::move(planet));
+                    finalPlanet = std::make_shared<const planet::Planet>(std::move(planet));
 
                     if (!request.autoLand || stopped) {
                         std::lock_guard lock(mutex_);
@@ -426,7 +426,7 @@ void WorldLoader::launchEvolutionLocked(Request request, std::shared_ptr<const s
     });
 }
 
-void WorldLoader::launchLandingLocked(std::shared_ptr<const sim::SpherePlanet> planet,
+void WorldLoader::launchLandingLocked(std::shared_ptr<const planet::Planet> planet,
                                       sim::GlobeMeshData fullMesh,
                                       std::optional<geometry::Vec3> landingDir) {
     join();

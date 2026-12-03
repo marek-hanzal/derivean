@@ -197,11 +197,11 @@ VolcanicDepositSample sampleVolcanicDeposit(const VolcanicDepositSnapshot& snaps
     return total;
 }
 
-VolcanicDepositSample volcanicFlowDepositAt(const SpherePlanet& planet, geometry::Vec3 dir, double filter) {
+VolcanicDepositSample volcanicFlowDepositAt(const planet::Planet& planet, geometry::Vec3 dir, double filter) {
     return planet.volcanicDeposits ? sampleVolcanicDeposit(*planet.volcanicDeposits, dir, filter) : VolcanicDepositSample{};
 }
 
-double volcanicMouthElevation(const SpherePlanet& planet, const GeoEvent& eruption) {
+double volcanicMouthElevation(const planet::Planet& planet, const seismology::GeoEvent& eruption) {
     const auto deposit = volcanicFlowDepositAt(planet, eruption.unitDir);
     return eruption.ventElevationM + deposit.lavaM + deposit.pyroclastM - deposit.iceMeltM;
 }

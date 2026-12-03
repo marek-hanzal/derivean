@@ -148,7 +148,7 @@ void move(Game& game, Frame& frame, const Command& command, double scale, const 
     game.jumpQueued = false;
 
     double lowestMoving = game.physics.feet()[1] + 0.035;
-    const bool hasOcean = game.nature.sphere.planet.surfaceWater > 0.0 && game.waves.seaLevel > -50000.0;
+    const bool hasOcean = game.nature.sphere.planet.ocean.surfaceWater > 0.0 && game.waves.seaLevel > -50000.0;
     for (auto& body : game.bodies) {
         const auto [lo, hi] = game.physics.extent(body.id);
         const Pose bodyPose = game.physics.pose(body.id);
@@ -608,7 +608,7 @@ void recoverPlayer(Game& game) {
 
 } // namespace
 
-Game::Game(const PlanetOptions& options, const sim::SpherePlanet* checkpoint,
+Game::Game(const PlanetOptions& options, const planet::Planet* checkpoint,
            const NatureProgressCallback& onProgress, const std::atomic<bool>* cancel)
     : nature(NatureOptions{options.seed, options.age, options.threads, 6, 42, options.checkpointPublished},
              checkpoint, onProgress, cancel),
@@ -635,7 +635,7 @@ Game::Game(const PlanetOptions& options, const sim::SpherePlanet* checkpoint,
     start.feet[1] = std::max(start.feet[1], (double(world.voidLevel) * ChunkMeters + 2.0) + 0.1);
     anchor = start.anchor;
     spawn = start.feet;
-    waves.seaLevel = nature.sphere.planet.seaLevel;
+    waves.seaLevel = nature.sphere.planet.ocean.seaLevel;
     physics.bindWorkers(nature.crew ? &*nature.crew : nullptr);
     physics.returnPlayer(spawn);
 }

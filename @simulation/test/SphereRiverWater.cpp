@@ -19,6 +19,7 @@
 #include "sphere/type/SphereLandform.hpp"
 #include "water/fn/WaterFlow.hpp"
 
+#include "ocean/constant/SeaLevel.hpp"
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -52,31 +53,31 @@ void checkSection() {
             "the two exact affine triangle integrals account for the flooded prism");
 }
 
-SpherePlanet valley() {
-    SpherePlanet planet;
+planet::Planet valley() {
+    planet::Planet planet;
     planet.seed = 42;
     planet.grid = std::make_shared<const grid::IcoGrid>(grid::makeIcoGrid(2));
     const auto& grid = *planet.grid;
     const size_t n = size_t(grid.cells);
-    planet.elevation.resize(n);
-    planet.basalt.resize(n);
-    planet.felsic.resize(n);
-    planet.sediment.resize(n);
-    planet.magmaShare.resize(n);
-    planet.geotherm.resize(n);
-    planet.digFloor.resize(n);
-    planet.basement.assign(n, petrology::Basement::Oceanic);
-    planet.temperature.assign(n, 292.0f);
-    planet.precipitation.assign(n, 2.0f);
-    planet.marineCellM3.resize(n);
+    planet.topography.elevation.resize(n);
+    planet.crust.basalt.resize(n);
+    planet.crust.felsic.resize(n);
+    planet.crust.sediment.resize(n);
+    planet.crust.magmaShare.resize(n);
+    planet.crust.geotherm.resize(n);
+    planet.crust.digFloor.resize(n);
+    planet.crust.basement.assign(n, petrology::Basement::Oceanic);
+    planet.climate.temperature.assign(n, 292.0f);
+    planet.climate.precipitation.assign(n, 2.0f);
+    planet.ocean.marineCellM3.resize(n);
     const auto bed = [](geometry::Vec3 u) { return 4000.0 * u.x + 3000.0 * std::abs(u.z); };
     for (size_t i = 0; i < n; ++i) {
-        planet.elevation[i] = float(bed(grid.centre[i]));
-        planet.basalt[i] = 9000.0 * grid.area[i];
-        planet.marineCellM3[i] = std::max(0.0, -750.0 - planet.elevation[i]) * grid.area[i];
+        planet.topography.elevation[i] = float(bed(grid.centre[i]));
+        planet.crust.basalt[i] = 9000.0 * grid.area[i];
+        planet.ocean.marineCellM3[i] = std::max(0.0, -750.0 - planet.topography.elevation[i]) * grid.area[i];
     }
-    planet.ledger.waterInventory = planet.surfaceWater =
-        std::accumulate(planet.marineCellM3.begin(), planet.marineCellM3.end(), 0.0);
+    planet.ledger.waterInventory = planet.ocean.surfaceWater =
+        std::accumulate(planet.ocean.marineCellM3.begin(), planet.ocean.marineCellM3.end(), 0.0);
     settleSphereStandingWater(planet, false);
 
     auto landform = std::make_shared<SphereLandform>();
@@ -88,30 +89,30 @@ SpherePlanet valley() {
         const auto anchor = grid::detailAnchorAt(detail, int32_t(i));
         if (std::any_of(anchor.v.begin(), anchor.v.end(), [&](int c) { return marineWetAt(planet, size_t(c)); }))
             continue;
-        const double base = grid::sampleField(planet.elevation, anchor);
+        const double base = grid::sampleField(planet.topography.elevation, anchor);
         landform->relief[i][1] = float(bed(detail.centre[i]) - base);
     }
     planet.landform = std::move(landform);
     return planet;
 }
 
-double storedStanding(const SpherePlanet& planet) {
-    return std::accumulate(planet.marineCellM3.begin(), planet.marineCellM3.end(), planet.freshwaterVolume);
+double storedStanding(const planet::Planet& planet) {
+    return std::accumulate(planet.ocean.marineCellM3.begin(), planet.ocean.marineCellM3.end(), planet.hydrology.freshwaterVolume);
 }
 
 void checkRiverStorage() {
-    const SpherePlanet bare = valley();
-    SpherePlanet full = bare;
+    const planet::Planet bare = valley();
+    planet::Planet full = bare;
     SphereRiverFunding funding;
-    funding.marineAllowanceM3 = bare.marineCellM3;
-    funding.availableM3 = bare.surfaceWater;
+    funding.marineAllowanceM3 = bare.ocean.marineCellM3;
+    funding.availableM3 = bare.ocean.surfaceWater;
     fillSphereRivers(full, funding, 1.0 / (365.25 * 86400.0), nullptr);
-    require(!full.riverWater && full.marineCellM3 == bare.marineCellM3,
+    require(!full.riverWater && full.ocean.marineCellM3 == bare.ocean.marineCellM3,
             "an interval too short for the funded flow leaves the donor untouched");
     fillSphereRivers(full, funding, 10.0, nullptr);
     require(full.riverWater && !full.riverWater->banks.empty(), "a drained V-valley has resolved running water");
 
-    SpherePlanet capped = bare;
+    planet::Planet capped = bare;
     funding.availableM3 = 0.25 * full.riverWater->volumeM3;
     fillSphereRivers(capped, funding, 10.0, nullptr);
     require(capped.riverWater && std::abs(capped.riverWater->volumeM3 / funding.availableM3 - 1.0) < 1e-6,
@@ -130,7 +131,7 @@ void checkRiverStorage() {
         geometryM3 += riverBankVolume(area, bank.riseM, bank.depthM);
     }
     require(std::abs(geometryM3 / river.volumeM3 - 1.0) < 1e-11 &&
-            std::abs((storedStanding(capped) + river.volumeM3) / bare.surfaceWater - 1.0) < 1e-13,
+            std::abs((storedStanding(capped) + river.volumeM3) / bare.ocean.surfaceWater - 1.0) < 1e-13,
             "the visible integral and remaining standing storage close the original water budget");
 
     const auto& bank = river.banks.front();
@@ -145,15 +146,15 @@ void checkRiverStorage() {
     const auto outside = sampleSphereTerrain(capped, point(std::midpoint(widthShare, 1.0)));
     const auto coarse = sampleSphereTerrain(capped, channel, nullptr, bank.runM * widthShare * 2.0);
     require(std::abs(wet.riverLevel - wet.ground - 0.75 * bank.depthM) < 1e-7 &&
-            sphereWaterSurface(wet) == wet.riverLevel && sphereMarineSurface(wet) == DryWaterLevel &&
+            sphereWaterSurface(wet) == wet.riverLevel && sphereMarineSurface(wet) == ocean::DryWaterLevel &&
             length(wet.riverVelocity) > 0.0 && std::abs(dot(wet.riverVelocity, channel)) < 1e-12 &&
-            sphereWaterSurface(outside) == DryWaterLevel && coarse.riverLevel == DryWaterLevel,
+            sphereWaterSurface(outside) == ocean::DryWaterLevel && coarse.riverLevel == ocean::DryWaterLevel,
             "the sampler distinguishes running freshwater from dry bank, coarse LOD and sea");
 
     // Local water-flow grid reads resolved river depth and velocity directly.
     const geometry::TangentAnchor anchor = geometry::anchorAt(channel);
     const WaterFlowGrid flowGrid = buildWaterFlowGrid(capped, geometry::Vec3{1, 0, 0}, anchor, 0.0, 0.0,
-                                                      capped.seaLevel, 0.0, 0.0, 0.0, 0.0, 0.0);
+                                                      capped.ocean.seaLevel, 0.0, 0.0, 0.0, 0.0, 0.0);
     const WaterFlowSample flow = sampleWaterFlow(flowGrid, 0.0, 0.0, WaterMedium::Fresh);
     const geometry::Vec3 expectedLocal = geometry::ecefVectorToLocal(anchor, wet.riverVelocity);
     require(flow.valid && flow.medium == WaterMedium::Fresh &&
@@ -180,8 +181,8 @@ void checkRiverStorage() {
     require(capped.riverWater == snapshot, "repeated publication cannot charge the same reach again");
     drainSphereRivers(capped);
     const auto dry = sampleSphereTerrain(capped, channel);
-    require(!capped.riverWater && sphereWaterSurface(dry) == DryWaterLevel && dry.ground == wet.ground &&
-            std::abs(storedStanding(capped) / bare.surfaceWater - 1.0) < 1e-13,
+    require(!capped.riverWater && sphereWaterSurface(dry) == ocean::DryWaterLevel && dry.ground == wet.ground &&
+            std::abs(storedStanding(capped) / bare.ocean.surfaceWater - 1.0) < 1e-13,
             "downstream drainage returns exactly the running inventory and the bed survives");
 }
 
@@ -245,13 +246,13 @@ void checkIncision() {
     require(std::abs(sphereChannelWidth(100.0) - 40.0) < 1e-12 && sphereChannelWidth(0.0) == 0.0,
             "sphereChannelWidth uses unified 4*sqrt(Q) scaling");
 
-    const SpherePlanet bare = valley();
-    SpherePlanet planet = bare;
+    const planet::Planet bare = valley();
+    planet::Planet planet = bare;
     auto bed = std::make_shared<SphereLandform>(*bare.landform);
     const auto columns = readSphereRiverTerrain(planet, nullptr);
     const auto flow = routeLandformChannels(*bed->grid, columns, bed->relief, nullptr);
 
-    std::vector<SphereRiverExchange> paid(size_t(planet.grid->cells));
+    std::vector<hydrology::RiverExchange> paid(size_t(planet.grid->cells));
     double budget = 0.0;
     for (size_t i = 0; i < paid.size(); ++i) {
         paid[i].removedM3[1] = 2.0e11;
@@ -273,7 +274,7 @@ void checkIncision() {
             geometry += reach.depthM[1] * channelCutShare(reach.fraction[size_t(side)]) * geometry::PlanetRadius * geometry::PlanetRadius *
                         geometry::sphericalExcess(reach.rim[0], reach.rim[1], reach.rim[size_t(2 + side)]);
     }
-    require(used > 0.0 && std::abs(geometry / used - 1.0) < 1e-10 && planet.basalt == bare.basalt,
+    require(used > 0.0 && std::abs(geometry / used - 1.0) < 1e-10 && planet.crust.basalt == bare.crust.basalt,
             "each cut consumes its share of the accepted exchange without another stock debit");
 
     bed->channels = shapes;
@@ -284,7 +285,7 @@ void checkIncision() {
     const auto dry = sampleSphereTerrain(planet, center);
     require(std::abs(reference.ground - dry.ground - original.depthM[1]) < 1e-5 &&
             std::abs(reference.basaltM - dry.basaltM - original.depthM[1]) < 1e-5 &&
-            sphereWaterSurface(dry) == DryWaterLevel,
+            sphereWaterSurface(dry) == ocean::DryWaterLevel,
             "the unpaid water snapshot leaves a dry cut in the gameplay terrain");
     const double footprint = 2.0 * shapes->widthM.front();
     require(sampleSphereTerrain(planet, center, nullptr, footprint).ground ==
@@ -294,10 +295,10 @@ void checkIncision() {
     // Rigid plate spin at the rotation pole preserves cut depth & center.
     SphereChannels one;
     one.cuts.push_back(original);
-    SpherePlanet moving = bare;
-    moving.velocity.resize(size_t(moving.grid->cells));
-    for (size_t i = 0; i < moving.velocity.size(); ++i)
-        moving.velocity[i] = cross(center, moving.grid->centre[i]) * (geometry::PlanetRadius * 1.0e-8);
+    planet::Planet moving = bare;
+    moving.lid.velocity.resize(size_t(moving.grid->cells));
+    for (size_t i = 0; i < moving.lid.velocity.size(); ++i)
+        moving.lid.velocity[i] = cross(center, moving.grid->centre[i]) * (geometry::PlanetRadius * 1.0e-8);
     const auto moved = evolveSphereChannels(moving, *bed, &one, {}, nullptr, 1.0e6);
     require(moved && moved->cuts[0].depthM == original.depthM &&
             length(moved->cuts[0].rim[0] - original.rim[0]) * geometry::PlanetRadius > 100.0 &&
@@ -305,27 +306,27 @@ void checkIncision() {
             "a dry cut spins with its rock even at the plate's rotation pole");
 
     // Coastal still-water margin constrains cut depth so no unbooked seawater appears.
-    SpherePlanet shore = bare;
+    planet::Planet shore = bare;
     auto shelf = std::make_shared<SphereLandform>(*bare.landform);
     std::fill(shelf->relief.begin(), shelf->relief.end(), LandformLayers{});
     shore.landform = shelf;
-    shore.seaLevel = 100.0;
-    std::fill(shore.elevation.begin(), shore.elevation.end(), 101.0f);
-    std::fill(shore.oceanMask.begin(), shore.oceanMask.end(), 1.0f);
-    std::fill(shore.oceanWet.begin(), shore.oceanWet.end(), uint8_t(0));
-    std::fill(shore.freshwaterLevel.begin(), shore.freshwaterLevel.end(), DryWaterLevel);
-    std::fill(shore.marinePoolLevel.begin(), shore.marinePoolLevel.end(), DryWaterLevel);
+    shore.ocean.seaLevel = 100.0;
+    std::fill(shore.topography.elevation.begin(), shore.topography.elevation.end(), 101.0f);
+    std::fill(shore.ocean.oceanMask.begin(), shore.ocean.oceanMask.end(), 1.0f);
+    std::fill(shore.ocean.oceanWet.begin(), shore.ocean.oceanWet.end(), uint8_t(0));
+    std::fill(shore.hydrology.freshwaterLevel.begin(), shore.hydrology.freshwaterLevel.end(), ocean::DryWaterLevel);
+    std::fill(shore.ocean.marinePoolLevel.begin(), shore.ocean.marinePoolLevel.end(), ocean::DryWaterLevel);
     auto coastalCut = std::make_shared<SphereChannels>(one);
     coastalCut->cuts[0].depthM[1] = 5.0;
     limitSphereChannels(shore, *shelf, *coastalCut);
     require(coastalCut->cuts.size() == 1 && std::abs(coastalCut->cuts[0].depthM[1] - 1.0) < 1e-5,
             "a cut entering a dry marine halo uses the still-water margin of the whole footprint");
     shelf->channels = coastalCut;
-    require(sphereMarineSurface(sampleSphereTerrain(shore, center)) == DryWaterLevel,
+    require(sphereMarineSurface(sampleSphereTerrain(shore, center)) == ocean::DryWaterLevel,
             "the cut has no unbooked seawater below the former bank");
 
     // Funded river water fills the incised cut, survives checkpoint round-trip, and drains cleanly.
-    SphereRiverFunding funding{bare.marineCellM3, bare.surfaceWater};
+    SphereRiverFunding funding{bare.ocean.marineCellM3, bare.ocean.surfaceWater};
     fillSphereRivers(planet, funding, 10.0, nullptr);
     require(planet.riverWater && std::any_of(planet.riverWater->channels.begin(), planet.riverWater->channels.end(),
                  [](const SphereRiverChannel& water) { return water.depthM > 0.0; }),
@@ -353,18 +354,18 @@ void checkIncision() {
 
     drainSphereRivers(planet);
     const auto drained = sampleSphereTerrain(planet, wetAxis);
-    require(drained.ground == wet.ground && sphereWaterSurface(drained) == DryWaterLevel,
+    require(drained.ground == wet.ground && sphereWaterSurface(drained) == ocean::DryWaterLevel,
             "the channel after runoff ceases still has its excavated bed");
 
     // Regression: advanceSphereLandform on a routing step must account for non-zero advected
     // bed.relief inside evolveSphereChannels even though next->active is filled only afterwards.
     {
-        SpherePlanet routed = bare;
+        planet::Planet routed = bare;
         auto pre = std::make_shared<SphereLandform>(*bare.landform);
         // Keep the full valley topography and drainage, but thin basalt to 100 m with -95 m
         // fine relief (leaving only 5 m of rock). If evolveSphereChannels ignored bed.relief
         // while next->active is still zero, cuts would carve >> 5 m into phantom rock.
-        for (int i = 0; i < routed.grid->cells; ++i) routed.basalt[size_t(i)] = 100.0 * routed.grid->area[size_t(i)];
+        for (int i = 0; i < routed.grid->cells; ++i) routed.crust.basalt[size_t(i)] = 100.0 * routed.grid->area[size_t(i)];
         for (size_t v = 0; v < pre->relief.size(); ++v) {
             const auto anchor = grid::detailAnchorAt(*pre->grid, int32_t(v));
             if (std::any_of(anchor.v.begin(), anchor.v.end(), [&](int c) { return marineWetAt(routed, size_t(c)); }))
@@ -374,9 +375,9 @@ void checkIncision() {
         }
         std::fill(pre->active.begin(), pre->active.end(), uint8_t(1));
         routed.landform = pre;
-        routed.landformExchange.assign(size_t(routed.grid->cells), SphereRiverExchange{});
+        routed.hydrology.landformExchange.assign(size_t(routed.grid->cells), hydrology::RiverExchange{});
         for (int i = 0; i < routed.grid->cells; ++i)
-            routed.landformExchange[size_t(i)].removedM3[1] = 2.0e11;
+            routed.hydrology.landformExchange[size_t(i)].removedM3[1] = 2.0e11;
         routed.time += 16.0e6;
         advanceSphereLandform(routed, nullptr, 0.0);
         require(routed.landform && routed.landform->channels && !routed.landform->channels->cuts.empty(),

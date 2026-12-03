@@ -4,10 +4,11 @@
 #include <span>
 #include <vector>
 
+namespace derivean::planet {
+struct Planet;
+} // namespace derivean::planet
+
 namespace derivean::sim {
-
-struct SpherePlanet;
-
 struct LakeBasin {
     std::vector<int32_t> floor;
     double spill{};
@@ -29,10 +30,10 @@ struct LakeWater {
 };
 
 // Advance the terraces with annual rain and evaporation held constant over the step.
-LakeRelease advanceSphereLake(SpherePlanet&, LakeBasin&, const LakeWater&,
+LakeRelease advanceSphereLake(planet::Planet&, LakeBasin&, const LakeWater&,
                               double dtYears, double& marineTransferM3, bool settling);
 
 // Equilibrate the committed liquid with changed bed geometry without rain or elapsed time.
-void settleSphereLakes(SpherePlanet&);
+void settleSphereLakes(planet::Planet&);
 
 } // namespace derivean::sim

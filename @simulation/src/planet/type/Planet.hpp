@@ -1,0 +1,77 @@
+#pragma once
+
+#include "carbon/type/CarbonState.hpp"
+#include "grid/type/IcoGrid.hpp"
+#include "hydrology/type/HydrologyState.hpp"
+#include "impacts/type/ImpactState.hpp"
+#include "isostasy/type/TopographyState.hpp"
+#include "mantle/type/MantleSample.hpp"
+#include "mantle/type/MantleState.hpp"
+#include "ocean/type/OceanState.hpp"
+#include "planet/type/EventLedger.hpp"
+#include "planet/type/PlanetLedger.hpp"
+#include "planet/type/PlanetaryState.hpp"
+#include "rheology/type/LidState.hpp"
+#include "tectonics/type/CrustState.hpp"
+#include "tectonics/type/TectonicsState.hpp"
+#include "volcanism/type/VolcanicState.hpp"
+#include "weather/type/ClimateState.hpp"
+
+#include <cstdint>
+#include <memory>
+#include <vector>
+
+namespace derivean::sim {
+struct CrustTransportGeometry;
+struct VolcanicDepositSnapshot;
+struct SphereLandform;
+struct SphereRiverWater;
+} // namespace derivean::sim
+
+namespace derivean::planet {
+
+// Single authoritative tectonic & geological simulation level: L5 = 10,242 Voronoi cells
+// (~223 km mean spacing, matching the physical validity regime h >= H_lith of 2D thin-sheet
+// lithospheric mechanics; England & McKenzie 1982; Bird 1998, docs/credits/planet.md).
+// Finer surface relief, river channels, globe display meshes, and local voxel horizons project
+// directly from this single authoritative planetary truth.
+inline constexpr int DefaultGridLevel = 5;
+
+// Material and mechanical state on the spherical finite-volume mesh. Each snapshot owns its fields.
+struct Planet {
+    uint64_t seed{};
+    double time{};                            // yr since planet formation (0 = molten Hadean)
+    double pendingYears{};                    // yr accumulated during real-time play toward next geological update
+    double nextStepYears{};                   // cached interval for this committed state, zero before evaluation
+    double primitiveSilicaMassFraction{0.45}; // bulk silicate mantle seeded at planet formation
+
+    // Shared immutable geometry and mantle-to-cell coupling caches.
+    std::shared_ptr<const grid::IcoGrid> grid;
+    std::shared_ptr<const sim::CrustTransportGeometry> crustTransport;
+    std::shared_ptr<const std::vector<grid::TriangleSample>> mantleSurfaceSamples;
+    std::shared_ptr<const std::vector<mantle::MantleInterpolation>> mantleCellSamples;
+    std::vector<float> mantleTemp; // K cached mantle thermal anomaly per Voronoi cell
+
+    // Domain-owned planetary state structs.
+    mantle::MantleState mantle;
+    tectonics::CrustState crust;
+    rheology::LidState lid;
+    tectonics::TectonicsState tectonics;
+    isostasy::TopographyState topography;
+    ocean::OceanState ocean;
+    hydrology::HydrologyState hydrology;
+    weather::ClimateState climate;
+    carbon::CarbonState carbon;
+    impacts::ImpactState impacts;
+    volcanism::VolcanicState volcanism;
+    EventLedger events;
+    PlanetLedger ledger;
+    PlanetaryState state;
+
+    // Remaining W4 opaque refinement snapshots.
+    std::shared_ptr<const sim::VolcanicDepositSnapshot> volcanicDeposits;
+    std::shared_ptr<const sim::SphereLandform> landform;
+    std::shared_ptr<const sim::SphereRiverWater> riverWater;
+};
+
+} // namespace derivean::planet

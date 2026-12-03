@@ -13,6 +13,7 @@
 #include "sphere/fn/SphereOcean.hpp"
 #include "sphere/fn/SphereSurface.hpp"
 
+#include "ocean/constant/SeaLevel.hpp"
 #include <algorithm>
 #include <cmath>
 #include <numbers>
@@ -70,7 +71,7 @@ struct LandWeatheringSupply {
 LandWeatheringSupply landSupplyRateMolM2Yr(double lid, double felsicM, double basaltM,
                                            double felsicSedimentM, double basaltSedimentM, double coverM,
                                            double slope, double runoff, double area,
-                                           const SphereRiverExchange* ex, double exchangeDtYears) {
+                                           const hydrology::RiverExchange* ex, double exchangeDtYears) {
     const double access = std::min(lid, LandReactionDepth);
     if (access <= 0.0) return {};
     const double sedimentShare = coverM > 0.0 ? std::min(1.0, access / coverM) : 0.0;
@@ -99,21 +100,21 @@ LandWeatheringSupply landSupplyRateMolM2Yr(double lid, double felsicM, double ba
 
 } // namespace
 
-CarbonWeatheringCache prepareCarbonWeathering(const SpherePlanet& planet, core::Workers* workers,
-                                              std::span<const SphereRiverExchange> stepExchange,
+CarbonWeatheringCache prepareCarbonWeathering(const planet::Planet& planet, core::Workers* workers,
+                                              std::span<const hydrology::RiverExchange> stepExchange,
                                               double exchangeDtYears) {
     CarbonWeatheringCache cache;
-    if (planet.surfaceWater <= 0.0 || !planet.grid) return cache;
+    if (planet.ocean.surfaceWater <= 0.0 || !planet.grid) return cache;
     const auto& grid = *planet.grid;
     const size_t n = size_t(grid.cells);
     const bool hasStepExchange = stepExchange.size() == n && exchangeDtYears > 0.0;
-    const bool hasRain = planet.precipitation.size() == n;
-    const bool hasTemperature = planet.temperature.size() == n;
-    const bool hasFreshwater = planet.freshwaterLevel.size() == n;
-    const bool hasLava = planet.magmaticCrust.size() == n;
-    const bool hasSlope = planet.macroGrad.size() == n;
-    const bool hasMagmaShare = planet.magmaShare.size() == n;
-    const bool hasBasaltSediment = planet.basaltSediment.size() == n;
+    const bool hasRain = planet.climate.precipitation.size() == n;
+    const bool hasTemperature = planet.climate.temperature.size() == n;
+    const bool hasFreshwater = planet.hydrology.freshwaterLevel.size() == n;
+    const bool hasLava = planet.crust.magmaticCrust.size() == n;
+    const bool hasSlope = planet.topography.macroGrad.size() == n;
+    const bool hasMagmaShare = planet.crust.magmaShare.size() == n;
+    const bool hasBasaltSediment = planet.crust.basaltSediment.size() == n;
 
     // Biological weathering enhancement scales continental silicate dissolution
     // from abiotic bare rock (~0.30) to vegetated modern continents (~1.0; Berner 1997).
@@ -125,7 +126,7 @@ CarbonWeatheringCache prepareCarbonWeathering(const SpherePlanet& planet, core::
     cache.marineRidgeSupplyMolYr = std::max(0.0, planet.state.ridgeMagmaKm3Yr) * 1.0e9
         * (SeafloorReactionDepthM / ReferenceOceanicCrustM)
         * MaficCaMolM3 * SeafloorAlterationEfficiency;
-    const double deepK = abyssalOceanKelvin(planet.surfaceKelvin, planet.state.boilingKelvin, planet.salinity);
+    const double deepK = abyssalOceanKelvin(planet.climate.surfaceKelvin, planet.state.boilingKelvin, planet.ocean.salinity);
     constexpr double FelsicReferenceMolM3 = FelsicCaMolM3;
     const int cellsPerBlock = grid.cells <= 8192 ? 256 : 1024;
     const int blocks = (grid.cells + cellsPerBlock - 1) / cellsPerBlock;
@@ -143,25 +144,25 @@ CarbonWeatheringCache prepareCarbonWeathering(const SpherePlanet& planet, core::
                 const double lid = lithosphereDepthAt(planet, size_t(i));
                 if (lid <= 0.0) continue;
                 const double area = grid.area[size_t(i)];
-                double solidShare = hasMagmaShare ? 1.0 - double(planet.magmaShare[size_t(i)]) : 1.0;
-                if (hasLava && planet.magmaticCrust[size_t(i)].lava.volume > 0.0) {
-                    const double lava = planet.magmaticCrust[size_t(i)].lava.volume / area;
+                double solidShare = hasMagmaShare ? 1.0 - double(planet.crust.magmaShare[size_t(i)]) : 1.0;
+                if (hasLava && planet.crust.magmaticCrust[size_t(i)].lava.volume > 0.0) {
+                    const double lava = planet.crust.magmaticCrust[size_t(i)].lava.volume / area;
                     // Active molten lava seals the underlying critical weathering zone over its
                     // characteristic thickness LandReactionDepth (20 m, Rempe & Dietrich 2018).
                     solidShare *= LandReactionDepth / (lava + LandReactionDepth);
                 }
                 if (solidShare <= 0.0) continue;
-                const double basalt = planet.basalt[size_t(i)] / area;
-                const double felsic = planet.felsic[size_t(i)] / area;
-                const double felsicSediment = planet.sediment[size_t(i)] / area;
-                const double basaltSediment = hasBasaltSediment ? planet.basaltSediment[size_t(i)] / area : 0.0;
+                const double basalt = planet.crust.basalt[size_t(i)] / area;
+                const double felsic = planet.crust.felsic[size_t(i)] / area;
+                const double felsicSediment = planet.crust.sediment[size_t(i)] / area;
+                const double basaltSediment = hasBasaltSediment ? planet.crust.basaltSediment[size_t(i)] / area : 0.0;
                 const double cover = sedimentVolume(felsicSediment, basaltSediment);
-                const double ground = planet.elevation[size_t(i)];
-                const double fresh = hasFreshwater ? planet.freshwaterLevel[size_t(i)] : DryWaterLevel;
+                const double ground = planet.topography.elevation[size_t(i)];
+                const double fresh = hasFreshwater ? planet.hydrology.freshwaterLevel[size_t(i)] : ocean::DryWaterLevel;
                 const double head = marineLevelAt(planet, size_t(i));
                 const double saltDepth = head - std::max(ground, fresh);
-                const double kelvin = hasTemperature ? planet.temperature[size_t(i)] : planet.surfaceKelvin;
-                if (head != DryWaterLevel && saltDepth > 0.0) {
+                const double kelvin = hasTemperature ? planet.climate.temperature[size_t(i)] : planet.climate.surfaceKelvin;
+                if (head != ocean::DryWaterLevel && saltDepth > 0.0) {
                     const double marineCover = cover + felsic;
                     const double coverSeal = petrology::hydrothermalCoverAttenuation(marineCover);
                     const double basaltReach = std::min({basalt, std::max(0.0, lid - marineCover),
@@ -178,9 +179,9 @@ CarbonWeatheringCache prepareCarbonWeathering(const SpherePlanet& planet, core::
                     localMarineBase += area * solidShare * (basaltReach / petrology::CrustHydrationDepthM)
                         * core::approx::exp(BasaltActivationOverR * (1.0 / ReferencePoreK - 1.0 / poreK));
                 } else if (fresh <= ground && hasRain && kelvin > 273.15 && kelvin <= planet.state.boilingKelvin) {
-                    const double runoff = hydrology::runoffOf(planet.precipitation[size_t(i)], float(kelvin - 273.15));
+                    const double runoff = hydrology::runoffOf(planet.climate.precipitation[size_t(i)], float(kelvin - 273.15));
                     if (runoff <= 0.0) continue;
-                    const double slope = hasSlope ? length(planet.macroGrad[size_t(i)]) : 0.0;
+                    const double slope = hasSlope ? length(planet.topography.macroGrad[size_t(i)]) : 0.0;
                     const auto [supplyRate, caConc] = landSupplyRateMolM2Yr(
                         lid, felsic, basalt, felsicSediment, basaltSediment, cover, slope, runoff,
                         area, hasStepExchange ? &stepExchange[size_t(i)] : nullptr, exchangeDtYears);
@@ -293,9 +294,9 @@ double weatherableCationsMol(const CarbonWeatheringCache& cache, double carbonPa
     return step.landMol + step.marineMol;
 }
 
-double weatherableCationsMol(const SpherePlanet& planet, double carbonPa, double oceanPH,
+double weatherableCationsMol(const planet::Planet& planet, double carbonPa, double oceanPH,
                              double dtYears, core::Workers* workers) {
-    if (planet.surfaceWater <= 0.0 || !(dtYears > 0.0) || !std::isfinite(dtYears)) return 0.0;
+    if (planet.ocean.surfaceWater <= 0.0 || !(dtYears > 0.0) || !std::isfinite(dtYears)) return 0.0;
     return weatherableCationsMol(prepareCarbonWeathering(planet, workers), carbonPa, oceanPH, dtYears);
 }
 

@@ -4,6 +4,7 @@
 #include "core/service/Workers.hpp"
 #include "sphere/type/SphereWorld.hpp"
 
+#include "ocean/constant/SeaLevel.hpp"
 namespace derivean::core { class Workers; }
 namespace derivean::grid { struct TriangleSample; }
 
@@ -31,8 +32,8 @@ struct SphereTerrainColumn {
     bool oceanConnected{true}; // false inside landlocked continental interiors (dry sub-0 basins & canyons)
     double temperatureK{288.15}; // local annual mean temperature (K) at ground elevation (DREV-032)
     double precipitation{0.8};   // local annual precipitation (m/yr) driving soil weathering & karst dissolution
-    double freshwaterLevel{DryWaterLevel}; // inland standing water surface elevation (m)
-    double riverLevel{DryWaterLevel};      // running channel surface elevation (m)
+    double freshwaterLevel{ocean::DryWaterLevel}; // inland standing water surface elevation (m)
+    double riverLevel{ocean::DryWaterLevel};      // running channel surface elevation (m)
     geometry::Vec3 riverVelocity{};                  // m/s tangent channel velocity in ECEF
     double riverDischarge{};      // persisted fluvial drainage discharge Q (m³/yr; DREV-014)
     bool marinePool{};           // inland water retained from a marine spill
@@ -59,10 +60,10 @@ double sphereMarineSurface(const SphereTerrainColumn& column);
 double sphereSnowCover(double tempK, double aboveSea, double slope, double precip);
 
 // Evolves the sphere planet, initialises the spectral atmosphere and steps it to warm spin-up.
-SphereWorld makeSphereWorld(uint64_t seed, double ageYears, int icoLevel = AuthoritativeGlobeLevel, int spectralT = 42, core::Workers* workers = nullptr);
+SphereWorld makeSphereWorld(uint64_t seed, double ageYears, int icoLevel = planet::DefaultGridLevel, int spectralT = 42, core::Workers* workers = nullptr);
 
 // Starts the same atmosphere and gameplay over pre-evolved geology.
-SphereWorld makeSphereWorld(SpherePlanet geology, double ageYears, int spectralT, core::Workers* workers = nullptr);
+SphereWorld makeSphereWorld(planet::Planet geology, double ageYears, int spectralT, core::Workers* workers = nullptr);
 
 // Fixed quarter-hour weather advection/convection substep interval.
 inline constexpr double WeatherStepSeconds = 15.0 * 60.0;
@@ -78,16 +79,16 @@ geometry::Vec3 findSphereSpawn(const SphereWorld& world, core::Workers* workers 
 
 // Lock-free terrain column evaluation on S² (reads immutable SpherePlanet only).
 // `filterMeters` > 0 applies smooth analytic Nyquist low-pass filtering for coarse LOD grids.
-SphereTerrainColumn sampleSphereTerrain(const SpherePlanet& planet, geometry::Vec3 unitDir, int32_t* cellHint = nullptr,
+SphereTerrainColumn sampleSphereTerrain(const planet::Planet& planet, geometry::Vec3 unitDir, int32_t* cellHint = nullptr,
                                         double filterMeters = 0.0);
-SphereTerrainColumn sampleSphereTerrain(const SpherePlanet& planet, const grid::TriangleSample& tri, geometry::Vec3 unitDir,
+SphereTerrainColumn sampleSphereTerrain(const planet::Planet& planet, const grid::TriangleSample& tri, geometry::Vec3 unitDir,
                                         double filterMeters = 0.0, int32_t coarseFace = -1);
 
 // Solid terrain material at `(unitDir, altitude)` from a pre-evaluated terrain column (Air above ground).
-material::Material sphereSolidAt(const SpherePlanet& planet, const SphereTerrainColumn& col, geometry::Vec3 unitDir, double altitude);
+material::Material sphereSolidAt(const planet::Planet& planet, const SphereTerrainColumn& col, geometry::Vec3 unitDir, double altitude);
 
 // Underlying solid bedrock material beneath surface cover for charts/stratigraphy (never Air or soil cover; DREV-032).
-material::Material sphereBedrockAt(const SpherePlanet& planet, const SphereTerrainColumn& col, geometry::Vec3 unitDir);
+material::Material sphereBedrockAt(const planet::Planet& planet, const SphereTerrainColumn& col, geometry::Vec3 unitDir);
 
 // Pure 3D ECEF query: answers geology, material (incl. ocean Water), wind, temperature, pressure,
 // humidity, precipitation, dust/chemistry, gravity and Sun/Moon at any 3D point `ecefPos` (m from centre).
@@ -100,7 +101,7 @@ SphereSample sampleSphereSurface(const SphereWorld& world, geometry::Vec3 unitDi
 
 // Batched terrain voxel block sampler in a local orthonormal tangent frame (X=east, Y=up, Z=south).
 // Thread-safe: reads only immutable `planet`. Returns Air above ground (ocean is represented via `seaLevel`).
-void sampleSphereBlock(const SpherePlanet& planet, const geometry::TangentAnchor& anchor,
+void sampleSphereBlock(const planet::Planet& planet, const geometry::TangentAnchor& anchor,
                        double originX, double originY, double originZ, double step,
                        int countX, int countY, int countZ, material::Material* out);
 void sampleSphereBlock(const SphereWorld& world, const geometry::TangentAnchor& anchor,
@@ -109,7 +110,7 @@ void sampleSphereBlock(const SphereWorld& world, const geometry::TangentAnchor& 
 
 // Builds the full 3D planet globe mesh from the icosahedral triangulation (optionally parallelized across `workers`).
 // Set `subdivide = false` for fast live-evolution previews directly on the simulation mesh.
-GlobeMeshData buildGlobeMesh(const SpherePlanet& planet, core::Workers* workers = nullptr, bool subdivide = true);
+GlobeMeshData buildGlobeMesh(const planet::Planet& planet, core::Workers* workers = nullptr, bool subdivide = true);
 GlobeMeshData buildGlobeMesh(const SphereWorld& world, core::Workers* workers = nullptr);
 
 } // namespace derivean::sim

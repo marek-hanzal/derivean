@@ -2,6 +2,7 @@
 #include "map/service/GlobeRenderer.hpp"
 #include "sphere/fn/SphereQuery.hpp"
 
+#include "ocean/constant/SeaLevel.hpp"
 #include <glm/gtc/matrix_transform.hpp>
 
 #include <algorithm>

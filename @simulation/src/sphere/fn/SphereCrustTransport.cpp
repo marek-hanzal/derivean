@@ -8,8 +8,9 @@
 #include "core/service/Workers.hpp"
 #include "geometry/constant/Sphere.hpp"
 #include "profile/fn/StepProfile.hpp"
-#include "sphere/type/SpherePlanet.hpp"
-#include "sphere/type/SphereRiverExchange.hpp"
+#include "planet/type/Planet.hpp"
+#include "sphere/fn/SphereSlabPath.hpp"
+#include "hydrology/type/RiverExchange.hpp"
 
 #include <algorithm>
 #include <array>
@@ -103,7 +104,7 @@ struct CrustTransportWorkspace {
     std::vector<uint8_t> edgeHasMelt;
     std::vector<double> outflow;
     std::vector<Sweep> sweeps;
-    std::vector<SphereRiverExchange> nextExchange;
+    std::vector<hydrology::RiverExchange> nextExchange;
     std::vector<double> blockFastest;
 };
 
@@ -592,13 +593,13 @@ void shipColumn(const grid::IcoGrid& mesh, const CrustTransportGeometry& geometr
 
 } // namespace
 
-void moveSphereCrust(SpherePlanet& planet, std::span<const double> flux, double dtYears, core::Workers* workers,
+void moveSphereCrust(planet::Planet& planet, std::span<const double> flux, double dtYears, core::Workers* workers,
                      bool writeDivergence) {
     const grid::IcoGrid& mesh = *planet.grid;
     const size_t count = size_t(mesh.cells);
     const size_t edgeCount = flux.size();
-    const bool hasLid = !planet.solidLid.empty();
-    const bool hasExchange = std::ranges::any_of(planet.landformExchange, [](const SphereRiverExchange& exchange) {
+    const bool hasLid = !planet.lid.solidLid.empty();
+    const bool hasExchange = std::ranges::any_of(planet.hydrology.landformExchange, [](const hydrology::RiverExchange& exchange) {
         return exchange.removedM3 != std::array<double, 4>{} || exchange.depositedM3 != std::array<double, 2>{};
     });
 
@@ -633,7 +634,7 @@ void moveSphereCrust(SpherePlanet& planet, std::span<const double> flux, double 
                 const double invA = invAPtr[i];
                 const double outFrac = out * invA;
                 ws.outflow[size_t(i)] = outFrac;
-                if (writeDivergence) planet.divergence[size_t(i)] = float(net * invA);
+                if (writeDivergence) planet.lid.divergence[size_t(i)] = float(net * invA);
                 if (outFrac > localFast) localFast = outFrac;
             }
             ws.blockFastest[size_t(b)] = localFast;
@@ -647,8 +648,8 @@ void moveSphereCrust(SpherePlanet& planet, std::span<const double> flux, double 
     if (fastest == 0.0 || dtYears == 0.0) {
         const bool hasFault = planet.tectonics.faultPlasticSlipM.size() == count;
         for (size_t i = 0; i < count; ++i) {
-            planet.crustAge[i] = planet.basalt[i] > 0.0 ? float(planet.crustAge[i] + dtYears) : 0.0f;
-            const bool hasSupport = hasLid ? planet.solidLid[i] > 0.0f : planet.felsic[i] + planet.basalt[i] > 0.0;
+            planet.crust.crustAge[i] = planet.crust.basalt[i] > 0.0 ? float(planet.crust.crustAge[i] + dtYears) : 0.0f;
+            const bool hasSupport = hasLid ? planet.lid.solidLid[i] > 0.0f : planet.crust.felsic[i] + planet.crust.basalt[i] > 0.0;
             if (!hasSupport) {
                 planet.tectonics.damage[i] = 0.0f;
                 if (hasFault) planet.tectonics.faultPlasticSlipM[i] = 0.0f;
@@ -656,25 +657,25 @@ void moveSphereCrust(SpherePlanet& planet, std::span<const double> flux, double 
         }
         if (hasExchange) forCells(mesh, workers, [&](int begin, int end) {
             for (int i = begin; i < end; ++i) {
-                const std::array<double, 4> local{planet.felsic[size_t(i)], planet.basalt[size_t(i)],
-                                                  planet.sediment.empty() ? 0.0 : planet.sediment[size_t(i)],
-                                                  planet.basaltSediment.empty() ? 0.0 : planet.basaltSediment[size_t(i)]};
-                SphereRiverExchange attached{};
-                const auto& from = planet.landformExchange[size_t(i)];
+                const std::array<double, 4> local{planet.crust.felsic[size_t(i)], planet.crust.basalt[size_t(i)],
+                                                  planet.crust.sediment.empty() ? 0.0 : planet.crust.sediment[size_t(i)],
+                                                  planet.crust.basaltSediment.empty() ? 0.0 : planet.crust.basaltSediment[size_t(i)]};
+                hydrology::RiverExchange attached{};
+                const auto& from = planet.hydrology.landformExchange[size_t(i)];
                 for (size_t layer = 0; layer < 4; ++layer) {
                     if (local[layer] <= 0.0) continue;
                     attached.removedM3[layer] += from.removedM3[layer];
                     if (layer >= 2) attached.depositedM3[layer - 2] += from.depositedM3[layer - 2];
                 }
-                planet.landformExchange[size_t(i)] = attached;
+                planet.hydrology.landformExchange[size_t(i)] = attached;
             }
         });
         return;
     }
 
-    const bool hasAltered = !planet.alteredCrust.empty();
-    const bool hasMelt = !planet.magmaticCrust.empty();
-    const bool hasCraton = !planet.cratonKeel.empty();
+    const bool hasAltered = !planet.crust.alteredCrust.empty();
+    const bool hasMelt = !planet.crust.magmaticCrust.empty();
+    const bool hasCraton = !planet.crust.cratonKeel.empty();
     const bool hasFaultSlip = planet.tectonics.faultPlasticSlipM.size() == count;
 
     std::array<size_t, CoreHostCount> activeCoreHosts{};
@@ -728,10 +729,10 @@ void moveSphereCrust(SpherePlanet& planet, std::span<const double> flux, double 
             const double invA = geometry.invArea[idx];
             ColumnCore col{};
             CellStencil st{};
-            const double felsic = planet.felsic[idx];
-            const double basalt = planet.basalt[idx];
-            const double sed = planet.sediment[idx];
-            const double bSed = planet.basaltSediment[idx];
+            const double felsic = planet.crust.felsic[idx];
+            const double basalt = planet.crust.basalt[idx];
+            const double sed = planet.crust.sediment[idx];
+            const double bSed = planet.crust.basaltSediment[idx];
             col.stock[Felsic] = felsic;
             st.v[Felsic] = felsic * invA;
             col.stock[Basalt] = basalt;
@@ -741,24 +742,24 @@ void moveSphereCrust(SpherePlanet& planet, std::span<const double> flux, double 
             col.stock[BasaltSediment] = bSed;
             st.v[BasaltSediment] = bSed * invA;
             if (hasAltered) {
-                const auto& alt = planet.alteredCrust[idx];
+                const auto& alt = planet.crust.alteredCrust[idx];
                 col.stock[Residue] = alt.residue;
                 st.v[Residue] = alt.residue * invA;
                 col.tracers.shallowWater = alt.shallowWater;
                 col.tracers.buriedWater = alt.buriedWater;
             }
-            const double lidVol = hasLid ? mesh.area[idx] * planet.solidLid[idx] : 0.0;
+            const double lidVol = hasLid ? mesh.area[idx] * planet.lid.solidLid[idx] : 0.0;
             if (hasLid) {
                 col.stock[Lid] = lidVol;
                 st.v[Lid] = lidVol * invA;
             }
-            col.tracers.ageMoment = basalt * (planet.crustAge[idx] + dtYears);
+            col.tracers.ageMoment = basalt * (planet.crust.crustAge[idx] + dtYears);
             const double support = hasLid ? lidVol : (felsic + basalt);
             const double dmg = std::clamp(double(planet.tectonics.damage[idx]), 0.0, 1.0);
             col.tracers.damageMoment = support * dmg;
             st.v[6] = support > 0.0 ? dmg : 0.0;
             if (hasCraton) {
-                const double crat = std::clamp(double(planet.cratonKeel[idx]), 0.0, 1.0);
+                const double crat = std::clamp(double(planet.crust.cratonKeel[idx]), 0.0, 1.0);
                 col.tracers.cratonMoment = support * crat;
                 st.v[7] = support > 0.0 ? crat : 0.0;
             }
@@ -769,7 +770,7 @@ void moveSphereCrust(SpherePlanet& planet, std::span<const double> flux, double 
                 ws.faultVal[idx] = support > 0.0 ? slipNorm : 0.0;
             }
             if (hasMelt) {
-                const auto& magma = planet.magmaticCrust[idx];
+                const auto& magma = planet.crust.magmaticCrust[idx];
                 const double v0 = magma.intrusion.volume, v1 = magma.lava.volume, v2 = magma.felsic.volume;
                 const bool present = v0 > 0.0 || v1 > 0.0 || v2 > 0.0
                     || magma.intrusion.enthalpy != 0.0 || magma.lava.enthalpy != 0.0 || magma.felsic.enthalpy != 0.0
@@ -838,10 +839,10 @@ void moveSphereCrust(SpherePlanet& planet, std::span<const double> flux, double 
                     accMelt = stationary ? ws.stateMelt[idx] : ws.remMelt[idx];
                     anyMelt = true;
                 }
-                SphereRiverExchange ex{};
+                hydrology::RiverExchange ex{};
                 if constexpr (WithExchange) {
                     const ColumnCore& dState = ws.stateCore[idx];
-                    const auto& fromEx = planet.landformExchange[idx];
+                    const auto& fromEx = planet.hydrology.landformExchange[idx];
                     constexpr std::array<size_t, 4> exHosts{Felsic, Basalt, FelsicSediment, BasaltSediment};
                     for (size_t layer = 0; layer < 4; ++layer) {
                         const size_t h = exHosts[layer];
@@ -885,7 +886,7 @@ void moveSphereCrust(SpherePlanet& planet, std::span<const double> flux, double 
                         if constexpr (WithExchange) {
                             const size_t donor = size_t(sw.donor);
                             const ColumnCore& dState = ws.stateCore[donor];
-                            const auto& fromEx = planet.landformExchange[donor];
+                            const auto& fromEx = planet.hydrology.landformExchange[donor];
                             constexpr std::array<size_t, 4> exHosts{Felsic, Basalt, FelsicSediment, BasaltSediment};
                             for (size_t layer = 0; layer < 4; ++layer) {
                                 const size_t h = exHosts[layer];
@@ -902,13 +903,13 @@ void moveSphereCrust(SpherePlanet& planet, std::span<const double> flux, double 
                 if constexpr (FinalStep) {
                     const double felsic = acc.stock[Felsic];
                     const double basalt = acc.stock[Basalt];
-                    planet.felsic[idx] = felsic;
-                    planet.basalt[idx] = basalt;
-                    planet.sediment[idx] = acc.stock[FelsicSediment];
-                    planet.basaltSediment[idx] = acc.stock[BasaltSediment];
-                    if (hasLid) planet.solidLid[idx] = float(acc.stock[Lid] * invA);
-                    if (hasAltered) planet.alteredCrust[idx] = {acc.tracers.shallowWater, acc.tracers.buriedWater, acc.stock[Residue]};
-                    planet.crustAge[idx] = basalt > 0.0 ? float(acc.tracers.ageMoment / basalt) : 0.0f;
+                    planet.crust.felsic[idx] = felsic;
+                    planet.crust.basalt[idx] = basalt;
+                    planet.crust.sediment[idx] = acc.stock[FelsicSediment];
+                    planet.crust.basaltSediment[idx] = acc.stock[BasaltSediment];
+                    if (hasLid) planet.lid.solidLid[idx] = float(acc.stock[Lid] * invA);
+                    if (hasAltered) planet.crust.alteredCrust[idx] = {acc.tracers.shallowWater, acc.tracers.buriedWater, acc.stock[Residue]};
+                    planet.crust.crustAge[idx] = basalt > 0.0 ? float(acc.tracers.ageMoment / basalt) : 0.0f;
                     const double support = hasLid ? acc.stock[Lid] : (felsic + basalt);
                     planet.tectonics.damage[idx] = support > 0.0
                         ? float(std::clamp(acc.tracers.damageMoment / support, 0.0, 1.0)) : 0.0f;
@@ -918,11 +919,11 @@ void moveSphereCrust(SpherePlanet& planet, std::span<const double> flux, double 
                             : 0.0f;
                     }
                     if (hasCraton) {
-                        planet.cratonKeel[idx] = support > 0.0
+                        planet.crust.cratonKeel[idx] = support > 0.0
                             ? float(std::clamp(acc.tracers.cratonMoment / support, 0.0, 1.0)) : 0.0f;
                     }
                     if (hasMelt) {
-                        auto& magma = planet.magmaticCrust[idx];
+                        auto& magma = planet.crust.magmaticCrust[idx];
                         if (anyMelt) {
                             magma.intrusion = {accMelt.volume[0], accMelt.enthalpy[0], accMelt.water[0], accMelt.carbonMol[0]};
                             magma.lava = {accMelt.volume[1], accMelt.enthalpy[1], accMelt.water[1], accMelt.carbonMol[1]};
@@ -966,7 +967,7 @@ void moveSphereCrust(SpherePlanet& planet, std::span<const double> flux, double 
                 if constexpr (WithExchange) ws.nextExchange[idx] = ex;
             }
         });
-        if constexpr (WithExchange) planet.landformExchange.swap(ws.nextExchange);
+        if constexpr (WithExchange) planet.hydrology.landformExchange.swap(ws.nextExchange);
     };
 
     for (int s = 0; s < steps; ++s) {

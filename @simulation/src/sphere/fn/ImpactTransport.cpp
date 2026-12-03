@@ -49,9 +49,9 @@ geometry::Vec3 projectTangent(geometry::Vec3 v, geometry::Vec3 u) {
 
 constexpr double kMaxEventDurationSec = 5400.0;
 
-std::vector<ImpactEvent> collectImpactEvents(const SpherePlanet& planet, double fromSeconds, double toSeconds) {
-    std::vector<ImpactEvent> events;
-    if (!planet.grid || planet.elevation.size() != size_t(planet.grid->cells)
+std::vector<impacts::ImpactEvent> collectImpactEvents(const planet::Planet& planet, double fromSeconds, double toSeconds) {
+    std::vector<impacts::ImpactEvent> events;
+    if (!planet.grid || planet.topography.elevation.size() != size_t(planet.grid->cells)
         || !std::isfinite(fromSeconds) || !std::isfinite(toSeconds)
         || toSeconds < fromSeconds
         || std::abs(fromSeconds) > 1.0e15 || std::abs(toSeconds) > 1.0e15) return events;
@@ -103,7 +103,7 @@ std::vector<ImpactEvent> collectImpactEvents(const SpherePlanet& planet, double 
             const double sinSq = std::clamp(unitHash(key ^ 0x55ULL), 0.015, 1.0);
             const double angleDeg = core::exact::asin(std::sqrt(sinSq)) * (180.0 / std::numbers::pi);
             const double uKind = unitHash(key ^ 0x66ULL);
-            const ImpactorKind kind = uKind < 0.78 ? ImpactorKind::Stony : (uKind < 0.90 ? ImpactorKind::Iron : ImpactorKind::Comet);
+            const impacts::ImpactorKind kind = uKind < 0.78 ? impacts::ImpactorKind::Stony : (uKind < 0.90 ? impacts::ImpactorKind::Iron : impacts::ImpactorKind::Comet);
 
             if (pointQuery) {
                 const double age = fromSeconds - startSec;
@@ -132,9 +132,9 @@ std::vector<ImpactEvent> collectImpactEvents(const SpherePlanet& planet, double 
             // Consistent 3D radiant direction matching `angleDeg` above the local horizon.
             const geometry::Vec3 entry = normalized(dir * core::exact::sin(thetaRad) + horizRadiant * core::exact::cos(thetaRad));
 
-            const bool ocean = environment.waterDepthM > 0.0 && planet.oceanWet.size() == n && planet.oceanWet[cell] != 0;
+            const bool ocean = environment.waterDepthM > 0.0 && planet.ocean.oceanWet.size() == n && planet.ocean.oceanWet[cell] != 0;
 
-            ImpactEvent ev{};
+            impacts::ImpactEvent ev{};
             ev.id = core::scramble(key);
             ev.unitDir = dir;
             ev.entryDir = entry;
@@ -148,7 +148,7 @@ std::vector<ImpactEvent> collectImpactEvents(const SpherePlanet& planet, double 
             ev.impactorMassKg = sc.impactorMassKg;
             ev.energyJoules = sc.energyJoules;
             ev.tntKilotons = sc.tntKilotons;
-            ev.surfaceAltitudeM = planet.elevation[cell] + environment.waterDepthM;
+            ev.surfaceAltitudeM = planet.topography.elevation[cell] + environment.waterDepthM;
             ev.airburstAltM = sc.airburst ? sc.airburstAltM : 0.0;
             ev.craterDiameterM = sc.airburst ? 0.0 : sc.finalDiameterM;
             ev.ellipticity = sc.ellipticity;
@@ -168,7 +168,7 @@ std::vector<ImpactEvent> collectImpactEvents(const SpherePlanet& planet, double 
     return events;
 }
 
-void injectSingleEventDust(SpectralAir& air, const ImpactEvent& ev, double effectiveDt) {
+void injectSingleEventDust(SpectralAir& air, const impacts::ImpactEvent& ev, double effectiveDt) {
     if (ev.ejectaDustKg <= 1.0e3 || !(effectiveDt > 0.0)) return;
     const spectral::SpectralBasis& b = air.basis;
     const int nLat = b.nLat, nLon = b.nLon;
@@ -207,17 +207,17 @@ void injectSingleEventDust(SpectralAir& air, const ImpactEvent& ev, double effec
 
 } // namespace
 
-std::vector<ImpactEvent> activeImpactEvents(const SpherePlanet& planet, double calendarSeconds) {
+std::vector<impacts::ImpactEvent> activeImpactEvents(const planet::Planet& planet, double calendarSeconds) {
     return collectImpactEvents(planet, calendarSeconds, calendarSeconds);
 }
 
-std::vector<ImpactEvent> impactEventsInWindow(const SpherePlanet& planet,
+std::vector<impacts::ImpactEvent> impactEventsInWindow(const planet::Planet& planet,
                                               double fromSeconds, double toSeconds) {
     return collectImpactEvents(planet, fromSeconds, toSeconds);
 }
 
-void injectImpactEjectaDust(SpectralAir& air, const SpherePlanet& planet,
-                            const std::vector<ImpactEvent>& events, double dt) {
+void injectImpactEjectaDust(SpectralAir& air, const planet::Planet& planet,
+                            const std::vector<impacts::ImpactEvent>& events, double dt) {
     if (events.empty() || !(dt > 0.0) || !std::isfinite(dt) || air.dust.empty()) return;
     (void)planet;
     const spectral::SpectralBasis& b = air.basis;
@@ -225,12 +225,12 @@ void injectImpactEjectaDust(SpectralAir& air, const SpherePlanet& planet,
     if (nLat <= 0 || nLon <= 0 || air.dust.size() != size_t(nLat) * size_t(nLon)
         || b.mu.size() != size_t(nLat) || b.cosLat.size() != size_t(nLat)) return;
 
-    for (const ImpactEvent& ev : events) {
+    for (const impacts::ImpactEvent& ev : events) {
         injectSingleEventDust(air, ev, dt);
     }
 }
 
-void injectImpactEjectaDustForWindow(SpectralAir& air, const SpherePlanet& planet,
+void injectImpactEjectaDustForWindow(SpectralAir& air, const planet::Planet& planet,
                                      double fromSeconds, double dt) {
     if (!(dt > 0.0) || !std::isfinite(dt) || !std::isfinite(fromSeconds) || air.dust.empty()) return;
     const spectral::SpectralBasis& b = air.basis;
@@ -239,17 +239,17 @@ void injectImpactEjectaDustForWindow(SpectralAir& air, const SpherePlanet& plane
         || b.mu.size() != size_t(nLat) || b.cosLat.size() != size_t(nLat)) return;
 
     const double toSeconds = fromSeconds + dt;
-    const std::vector<ImpactEvent> events = collectImpactEvents(planet, fromSeconds, toSeconds);
-    for (const ImpactEvent& ev : events) {
+    const std::vector<impacts::ImpactEvent> events = collectImpactEvents(planet, fromSeconds, toSeconds);
+    for (const impacts::ImpactEvent& ev : events) {
         const double overlap = std::max(0.0, std::min(toSeconds, ev.startSeconds + ev.durationSec)
                                            - std::max(fromSeconds, ev.startSeconds));
         if (overlap > 0.0) injectSingleEventDust(air, ev, overlap);
     }
 }
 
-ImpactLocalEffect impactEffectAt(const std::vector<ImpactEvent>& events, geometry::Vec3 observerUnitDir,
+impacts::ImpactLocalEffect impactEffectAt(const std::vector<impacts::ImpactEvent>& events, geometry::Vec3 observerUnitDir,
                                  double calendarSeconds, geometry::Vec3 localWindEcef, double observerAltitudeM) {
-    ImpactLocalEffect out{};
+    impacts::ImpactLocalEffect out{};
     if (events.empty() || !std::isfinite(calendarSeconds)) return out;
     const geometry::Vec3 u = normalized(observerUnitDir);
     const double observerRadius = geometry::PlanetRadius + observerAltitudeM;
@@ -267,7 +267,7 @@ ImpactLocalEffect impactEffectAt(const std::vector<ImpactEvent>& events, geometr
     const double windN = dot(windTan, obsNorth);
     const double windSpd = std::sqrt(windE * windE + windN * windN);
 
-    for (const ImpactEvent& ev : events) {
+    for (const impacts::ImpactEvent& ev : events) {
         const double cd = std::clamp(dot(u, ev.unitDir), -1.0, 1.0);
         const double ang = core::exact::acos(cd);
         const double groundDistM = ang * geometry::PlanetRadius;

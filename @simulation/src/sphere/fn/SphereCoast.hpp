@@ -1,18 +1,19 @@
 #pragma once
 
-#include "sphere/type/SphereRiverExchange.hpp"
+#include "hydrology/type/RiverExchange.hpp"
 
 #include <span>
+
+namespace derivean::planet {
+struct Planet;
+} // namespace derivean::planet
 
 namespace derivean::core { class Workers; }
 
 namespace derivean::sim {
-
-struct SpherePlanet;
-
 // Retreat and subaqueous deposition on the committed marine shoreline.
 // If provided, exchanges accumulate source-equivalent cuts and deposits per cell.
-void erodeSphereCoasts(SpherePlanet& planet, double dtYears, core::Workers* workers = nullptr,
-                       std::span<SphereRiverExchange> exchange = {});
+void erodeSphereCoasts(planet::Planet& planet, double dtYears, core::Workers* workers = nullptr,
+                       std::span<hydrology::RiverExchange> exchange = {});
 
 } // namespace derivean::sim

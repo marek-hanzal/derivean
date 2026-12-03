@@ -5,8 +5,9 @@
 #include "sphere/fn/SphereColumnLoad.hpp"
 #include "sphere/fn/SphereLid.hpp"
 #include "sphere/fn/SphereSurface.hpp"
-#include "sphere/type/SpherePlanet.hpp"
+#include "planet/type/Planet.hpp"
 
+#include "ocean/constant/SeaLevel.hpp"
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -30,18 +31,18 @@ double weightedQuantile(std::vector<std::pair<double, double>>& samples, double 
 }
 
 // Steepest-descent connectivity to ocean cells on the sphere grid (Meybeck et al. 2001).
-std::vector<uint8_t> endsInlandSphere(const SpherePlanet& planet, bool hasOcean) {
+std::vector<uint8_t> endsInlandSphere(const planet::Planet& planet, bool hasOcean) {
     const grid::IcoGrid& grid = *planet.grid;
     const int n = grid.cells;
     std::vector<int32_t> next(size_t(n), -1);
     for (int i = 0; i < n; ++i) {
-        if (hasOcean && planet.oceanWet[size_t(i)] != 0) continue;
-        double lowest = double(planet.elevation[size_t(i)]);
+        if (hasOcean && planet.ocean.oceanWet[size_t(i)] != 0) continue;
+        double lowest = double(planet.topography.elevation[size_t(i)]);
         int32_t best = -1;
         const uint8_t deg = grid.degree[size_t(i)];
         for (uint8_t k = 0; k < deg; ++k) {
             const int32_t nb = grid.neighbors[size_t(i)][k];
-            const double z = double(planet.elevation[size_t(nb)]);
+            const double z = double(planet.topography.elevation[size_t(nb)]);
             if (z < lowest) {
                 lowest = z;
                 best = nb;
@@ -61,7 +62,7 @@ std::vector<uint8_t> endsInlandSphere(const SpherePlanet& planet, bool hasOcean)
         }
         const uint8_t ans = inland[size_t(cur)] != 2
             ? inland[size_t(cur)]
-            : uint8_t(!(hasOcean && planet.oceanWet[size_t(cur)] != 0));
+            : uint8_t(!(hasOcean && planet.ocean.oceanWet[size_t(cur)] != 0));
         inland[size_t(cur)] = ans;
         for (int32_t c : path) inland[size_t(c)] = ans;
     }
@@ -70,14 +71,14 @@ std::vector<uint8_t> endsInlandSphere(const SpherePlanet& planet, bool hasOcean)
 
 } // namespace
 
-SphereHypsometry measureSphereHypsometry(const SpherePlanet& planet) {
+SphereHypsometry measureSphereHypsometry(const planet::Planet& planet) {
     SphereHypsometry h{};
-    if (!planet.grid || planet.elevation.empty()) return h;
+    if (!planet.grid || planet.topography.elevation.empty()) return h;
     const grid::IcoGrid& grid = *planet.grid;
     const int n = grid.cells;
     h.icoLevel = grid.level;
-    h.hasOcean = planet.surfaceWater > 0.0 && planet.seaLevel > DryWaterLevel * 0.5 && planet.oceanWet.size() == size_t(n);
-    h.surfaceWater1e18M3 = planet.surfaceWater / 1.0e18;
+    h.hasOcean = planet.ocean.surfaceWater > 0.0 && planet.ocean.seaLevel > ocean::DryWaterLevel * 0.5 && planet.ocean.oceanWet.size() == size_t(n);
+    h.surfaceWater1e18M3 = planet.ocean.surfaceWater / 1.0e18;
 
     const auto inland = endsInlandSphere(planet, h.hasOcean);
     double totalArea = 0.0, landArea = 0.0, oceanArea = 0.0, shelfArea = 0.0;
@@ -98,11 +99,11 @@ SphereHypsometry measureSphereHypsometry(const SpherePlanet& planet) {
         const size_t idx = size_t(i);
         const double a = grid.area[idx];
         totalArea += a;
-        const bool isOcean = h.hasOcean && planet.oceanWet[idx] != 0;
-        const double rel = h.hasOcean ? double(planet.elevation[idx]) - planet.seaLevel : double(planet.elevation[idx]);
-        const double fKm = (!planet.felsic.empty() ? planet.felsic[idx] / a : 0.0) / 1000.0;
-        const double bKm = (!planet.basalt.empty() ? planet.basalt[idx] / a : 0.0) / 1000.0;
-        const double sKm = (!planet.sediment.empty() ? sedimentVolume(planet, idx) / a : 0.0) / 1000.0;
+        const bool isOcean = h.hasOcean && planet.ocean.oceanWet[idx] != 0;
+        const double rel = h.hasOcean ? double(planet.topography.elevation[idx]) - planet.ocean.seaLevel : double(planet.topography.elevation[idx]);
+        const double fKm = (!planet.crust.felsic.empty() ? planet.crust.felsic[idx] / a : 0.0) / 1000.0;
+        const double bKm = (!planet.crust.basalt.empty() ? planet.crust.basalt[idx] / a : 0.0) / 1000.0;
+        const double sKm = (!planet.crust.sediment.empty() ? sedimentVolume(planet, idx) / a : 0.0) / 1000.0;
         const double lidKm = lithosphereDepthAt(planet, idx) / 1000.0;
         const double keel = cratonShareAt(planet, idx);
 
@@ -139,10 +140,10 @@ SphereHypsometry measureSphereHypsometry(const SpherePlanet& planet) {
 
             // Meybeck et al. (2001) relief roughness: 1-ring elevation range divided by 1-ring half-diameter
             // (~meanSpacing, ~223 km on authoritative L5 vs Meybeck's 0.5 deg ~55 km regional window).
-            double lo = double(planet.elevation[idx]), hi = lo;
+            double lo = double(planet.topography.elevation[idx]), hi = lo;
             const uint8_t deg = grid.degree[idx];
             for (uint8_t k = 0; k < deg; ++k) {
-                const double nz = double(planet.elevation[size_t(grid.neighbors[idx][k])]);
+                const double nz = double(planet.topography.elevation[size_t(grid.neighbors[idx][k])]);
                 lo = std::min(lo, nz);
                 hi = std::max(hi, nz);
             }
@@ -184,12 +185,12 @@ SphereHypsometry measureSphereHypsometry(const SpherePlanet& planet) {
         if (maxLandIdx >= 0) {
             const size_t mi = size_t(maxLandIdx);
             const double ma = grid.area[mi];
-            h.maxCellFelKm = (!planet.felsic.empty() ? planet.felsic[mi] / ma : 0.0) / 1000.0;
-            h.maxCellBasKm = (!planet.basalt.empty() ? planet.basalt[mi] / ma : 0.0) / 1000.0;
-            h.maxCellSedKm = (!planet.sediment.empty() ? sedimentVolume(planet, mi) / ma : 0.0) / 1000.0;
-            h.maxCellMagmaKm = (!planet.magmaticCrust.empty()
-                ? (planet.magmaticCrust[mi].lava.volume + planet.magmaticCrust[mi].intrusion.volume
-                   + planet.magmaticCrust[mi].felsic.volume) / ma
+            h.maxCellFelKm = (!planet.crust.felsic.empty() ? planet.crust.felsic[mi] / ma : 0.0) / 1000.0;
+            h.maxCellBasKm = (!planet.crust.basalt.empty() ? planet.crust.basalt[mi] / ma : 0.0) / 1000.0;
+            h.maxCellSedKm = (!planet.crust.sediment.empty() ? sedimentVolume(planet, mi) / ma : 0.0) / 1000.0;
+            h.maxCellMagmaKm = (!planet.crust.magmaticCrust.empty()
+                ? (planet.crust.magmaticCrust[mi].lava.volume + planet.crust.magmaticCrust[mi].intrusion.volume
+                   + planet.crust.magmaticCrust[mi].felsic.volume) / ma
                 : 0.0) / 1000.0;
             h.maxCellLidKm = lithosphereDepthAt(planet, mi) / 1000.0;
         }

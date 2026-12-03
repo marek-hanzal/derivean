@@ -171,7 +171,7 @@ int main(int argc, char** argv) {
     input.timeRate = startTimeRate;
     input.queuedTimeJump = jumpHours * 3600.0;
     derivean::app::SimThread simThread;
-    std::shared_ptr<const derivean::sim::SpherePlanet> livePlanet;
+    std::shared_ptr<const derivean::planet::Planet> livePlanet;
     bool simFlying = false;
     derivean::geometry::Vec3 lastAnchorUp{0.0, 0.0, 1.0};
     double lastDayOfYear = 172.0;
@@ -467,10 +467,10 @@ int main(int argc, char** argv) {
         }
 
         const derivean::Frame* framePtr = (step && step->frame) ? step->frame.get() : nullptr;
-        const derivean::sim::SpherePlanet* planetPtr = step ? step->globe.planet.get() : livePlanet.get();
+        const derivean::planet::Planet* planetPtr = step ? step->globe.planet.get() : livePlanet.get();
         const std::vector<derivean::sim::StormCell>* stormsPtr = step ? &step->globe.storms : nullptr;
-        const std::vector<derivean::sim::GeoEvent>* eventsPtr = step ? &step->globe.activeEvents : nullptr;
-        const std::vector<derivean::sim::ImpactEvent>* impactsPtr = step ? &step->globe.activeImpacts : nullptr;
+        const std::vector<derivean::seismology::GeoEvent>* eventsPtr = step ? &step->globe.activeEvents : nullptr;
+        const std::vector<derivean::impacts::ImpactEvent>* impactsPtr = step ? &step->globe.activeImpacts : nullptr;
         const derivean::Inspection* inspPtr = (step && step->inspection) ? &(*step->inspection) : nullptr;
 
         derivean::render::RenderOptions rOpts{};

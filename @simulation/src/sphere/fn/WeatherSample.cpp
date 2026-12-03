@@ -135,14 +135,14 @@ AirSample sampleAmbientSpectralAir(const SpectralAir& air, geometry::Vec3 unitDi
 }
 
 AirSample sampleSpectralAirAt(const SpectralAir& air, geometry::Vec3 unitDir, double altitude,
-                             std::span<const GeoEvent> sources, double calendarSeconds) {
+                             std::span<const seismology::GeoEvent> sources, double calendarSeconds) {
     AirSample out = sampleAmbientSpectralAir(air, unitDir, altitude);
     const double ambientKelvin = out.temperature;
     const double aboveDatum = altitude + air.volcanic.datumM;
     const VolcanicAirSample ash = sampleVolcanicAir(air, unitDir, aboveDatum);
     out.volcanicAshOpticalDepth = ash.opticalDepth;
     out.dust += ash.ashKgM3;
-    for (const GeoEvent& source : sources) {
+    for (const seismology::GeoEvent& source : sources) {
         const auto effects = volcanicEffectsAt(air, source, unitDir, aboveDatum, calendarSeconds);
         out.temperature += effects.temperatureDeltaK;
         out.humidity = std::min(1.0, out.humidity + effects.humidityDelta);

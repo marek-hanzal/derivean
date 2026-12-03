@@ -43,9 +43,9 @@ double waveEnvelope(double age, double duration) {
 
 } // namespace
 
-VolcanoWave volcanoWave(const sim::GeoEvent& event, double groundDistanceM, double airDistanceM,
+VolcanoWave volcanoWave(const seismology::GeoEvent& event, double groundDistanceM, double airDistanceM,
                         double ventRadiusM, double temperatureK, double pressurePa) {
-    if (event.submarine || event.kind != sim::GeoEventKind::Eruption || event.energyJoules <= 0.0) return {};
+    if (event.submarine || event.kind != seismology::GeoEventKind::Eruption || event.energyJoules <= 0.0) return {};
     const double c = std::sqrt(AirGamma * AirGasConstant * temperatureK);
     const double density = pressurePa / (AirGasConstant * temperatureK);
     const double duration = std::clamp(event.openingDurationSec, 0.45, 8.0);
@@ -87,7 +87,7 @@ double projectVolcano(Game& game, Frame& frame, geometry::Vec3 observer, double 
 
     double bestSq = chordLimitSq(ViewDistanceM);
     const double waveSq = chordLimitSq(WaveDistanceM);
-    const sim::GeoEvent* nearest = nullptr;
+    const seismology::GeoEvent* nearest = nullptr;
     for (const auto& event : sphere.visibleEruptions) {
         if (event.submarine) continue;
         const auto offset = observer - event.unitDir;
@@ -97,7 +97,7 @@ double projectVolcano(Game& game, Frame& frame, geometry::Vec3 observer, double 
         bestSq = chordSq;
     }
     for (const auto& event : sphere.activeEvents) {
-        if (event.kind != sim::GeoEventKind::Eruption || event.submarine) continue;
+        if (event.kind != seismology::GeoEventKind::Eruption || event.submarine) continue;
         const auto offset = observer - event.unitDir;
         const double chordSq = geometry::dot(offset, offset);
         const double age = now - event.startSeconds;

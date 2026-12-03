@@ -1,3 +1,4 @@
+#include "sphere/fn/SphereSlabPath.hpp"
 // Isostatic elevation, Stokes dynamic topography, lithospheric flexure CG and slope projection share one owner (723 lines).
 #include "sphere/fn/SphereSurface.hpp"
 #include "astronomy/constant/Sky.hpp"
@@ -18,6 +19,7 @@
 #include "profile/fn/StepProfile.hpp"
 #include "sphere/fn/SphereTectonics.hpp"
 
+#include "ocean/constant/SeaLevel.hpp"
 #include <algorithm>
 #include <cmath>
 #include <numbers>
@@ -48,19 +50,19 @@ double removeRockStock(double& stock, double volume) {
     return before - stock;
 }
 
-double effectiveElasticThicknessAt(const SpherePlanet& planet, size_t i, bool includeDamage, double radScale) {
-    const double localLid = planet.solidLid.empty() ? planet.state.lithosphereM : double(planet.solidLid[i]);
+double effectiveElasticThicknessAt(const planet::Planet& planet, size_t i, bool includeDamage, double radScale) {
+    const double localLid = planet.lid.solidLid.empty() ? planet.state.lithosphereM : double(planet.lid.solidLid[i]);
     if (!(localLid > 0.0)) return 0.0;
-    const double solid = std::clamp(1.0 - double(planet.magmaShare[i]), 0.0, 1.0);
+    const double solid = std::clamp(1.0 - double(planet.crust.magmaShare[i]), 0.0, 1.0);
     if (!(solid > 0.0)) return 0.0;
     const double mTemp = planet.mantleTemp.size() == size_t(planet.grid->cells) ? double(planet.mantleTemp[i]) : 0.0;
-    const double surfaceK = planet.surfaceKelvin + planet.state.surfaceThermalResponse * mTemp;
+    const double surfaceK = planet.climate.surfaceKelvin + planet.state.surfaceThermalResponse * mTemp;
     const double ambientK = planet.state.mantlePotentialKelvin + mTemp;
     const double lidBaseK = std::min(mantle::PrimordialSolidusK, std::max(surfaceK + 100.0, ambientK));
     const double spanK = std::max(100.0, lidBaseK - surfaceK);
 
-    const double felsicM = planet.felsic.size() == size_t(planet.grid->cells)
-        ? planet.felsic[i] / planet.grid->area[i] : 0.0;
+    const double felsicM = planet.crust.felsic.size() == size_t(planet.grid->cells)
+        ? planet.crust.felsic[i] / planet.grid->area[i] : 0.0;
     const double craton = cratonShareAt(planet, i);
     // Smooth two-layer steady conductive + radiogenic geotherm across all felsic thicknesses
     // (no C0 cliff at 4 km; Jaupart & Mareschal 2015; Burov & Diament 1995; Watts 2001).
@@ -108,7 +110,7 @@ double effectiveElasticThicknessAt(const SpherePlanet& planet, size_t i, bool in
 // olivine elastic core on oceans and coupled cold cratons (60-100 km), decouples to
 // (h_uc^3 + h_ml^3)^(1/3) (12-25 km) across warm radiogenic quartz-feldspar lower crust
 // in hot orogens, and weakens smoothly with fault damage and partial melt.
-double effectiveElasticThicknessM(const SpherePlanet& planet, size_t i, bool includeDamage) {
+double effectiveElasticThicknessM(const planet::Planet& planet, size_t i, bool includeDamage) {
     return effectiveElasticThicknessAt(planet, i, includeDamage, mantle::radiogenicHeatAt(planet.time));
 }
 
@@ -402,33 +404,33 @@ double sedimentVolume(double felsic, double basalt) {
     return (felsic * petrology::FelsicDensity + basalt * petrology::BasaltDensity) / petrology::SedimentDensity;
 }
 
-double sedimentVolume(const SpherePlanet& planet, size_t cell) {
-    return sedimentVolume(planet.sediment[cell], planet.basaltSediment.empty() ? 0.0 : planet.basaltSediment[cell]);
+double sedimentVolume(const planet::Planet& planet, size_t cell) {
+    return sedimentVolume(planet.crust.sediment[cell], planet.crust.basaltSediment.empty() ? 0.0 : planet.crust.basaltSediment[cell]);
 }
 
 double residueVolume(double basaltEquivalentM3) {
     return basaltEquivalentM3 * petrology::BasaltDensity / petrology::ResidualDensity;
 }
 
-SurfaceCut cutSphereCover(SpherePlanet& planet, size_t cell, double volume) {
+SurfaceCut cutSphereCover(planet::Planet& planet, size_t cell, double volume) {
     const double cover = sedimentVolume(planet, cell);
     if (cover <= 0.0 || volume <= 0.0) return {};
     const double removed = std::min(cover, volume);
     const double fraction = removed / cover;
-    const double felsic = removeRockStock(planet.sediment[cell], planet.sediment[cell] * fraction);
-    const double basalt = planet.basaltSediment.empty() ? 0.0
-        : removeRockStock(planet.basaltSediment[cell], planet.basaltSediment[cell] * fraction);
+    const double felsic = removeRockStock(planet.crust.sediment[cell], planet.crust.sediment[cell] * fraction);
+    const double basalt = planet.crust.basaltSediment.empty() ? 0.0
+        : removeRockStock(planet.crust.basaltSediment[cell], planet.crust.basaltSediment[cell] * fraction);
     return {felsic, basalt, 0.0, sedimentVolume(felsic, basalt)};
 }
 
-SurfaceCut cutSphereBedrock(SpherePlanet& planet, size_t cell, double volume) {
+SurfaceCut cutSphereBedrock(planet::Planet& planet, size_t cell, double volume) {
     if (volume <= 0.0) return {};
-    const double priorBasalt = planet.basalt[cell];
-    const double felsic = removeRockStock(planet.felsic[cell], volume);
-    const double basalt = removeRockStock(planet.basalt[cell], volume - felsic);
+    const double priorBasalt = planet.crust.basalt[cell];
+    const double felsic = removeRockStock(planet.crust.felsic[cell], volume);
+    const double basalt = removeRockStock(planet.crust.basalt[cell], volume - felsic);
     SurfaceCut cut{felsic, basalt, 0.0, felsic + basalt};
-    if (!planet.alteredCrust.empty()) {
-        auto& altered = planet.alteredCrust[cell];
+    if (!planet.crust.alteredCrust.empty()) {
+        auto& altered = planet.crust.alteredCrust[cell];
         const double remaining = std::max(0.0, volume - cut.volume);
         const double basaltEquivalent = removeRockStock(altered.residue, remaining * petrology::ResidualDensity / petrology::BasaltDensity);
         cut.basalt += basaltEquivalent;
@@ -439,14 +441,14 @@ SurfaceCut cutSphereBedrock(SpherePlanet& planet, size_t cell, double volume) {
     return cut;
 }
 
-SurfaceCut cutSphereSurface(SpherePlanet& planet, size_t cell, double volume) {
+SurfaceCut cutSphereSurface(planet::Planet& planet, size_t cell, double volume) {
     const double coverVolume = sedimentVolume(planet, cell);
     const auto cover = cutSphereCover(planet, cell, volume);
     const auto rock = cutSphereBedrock(planet, cell, volume - coverVolume);
     return {cover.felsic + rock.felsic, cover.basalt + rock.basalt, rock.water, cover.volume + rock.volume};
 }
 
-void updateSphereElevation(SpherePlanet& planet, core::Workers* workers) {
+void updateSphereElevation(planet::Planet& planet, core::Workers* workers) {
     const grid::IcoGrid& grid = *planet.grid;
     const int32_t n = grid.cells;
     const size_t nSize = size_t(n);
@@ -461,7 +463,7 @@ void updateSphereElevation(SpherePlanet& planet, core::Workers* workers) {
     brokenEdge.assign(grid.edges.size(), 0);
     bool anyBroken = false;
     const auto activeBreakKgFor = [&](int donor) {
-        const double lid = planet.solidLid.empty() ? planet.state.lithosphereM : double(planet.solidLid[size_t(donor)]);
+        const double lid = planet.lid.solidLid.empty() ? planet.state.lithosphereM : double(planet.lid.solidLid[size_t(donor)]);
         return activeSlabPullThresholdKgPerM(effectiveElasticThicknessM(planet, size_t(donor), false), lid);
     };
     for (const auto& contact : planet.tectonics.underthrust) {
@@ -493,9 +495,9 @@ void updateSphereElevation(SpherePlanet& planet, core::Workers* workers) {
         }
     }
 
-    const bool hasOcean = planet.surfaceWater > 0.0 && planet.seaLevel != DryWaterLevel && planet.oceanWet.size() == nSize;
-    const bool hasMagma = planet.magmaticCrust.size() == nSize;
-    const bool canWarmStart = planet.elevation.size() == nSize;
+    const bool hasOcean = planet.ocean.surfaceWater > 0.0 && planet.ocean.seaLevel != ocean::DryWaterLevel && planet.ocean.oceanWet.size() == nSize;
+    const bool hasMagma = planet.crust.magmaticCrust.size() == nSize;
+    const bool canWarmStart = planet.topography.elevation.size() == nSize;
 
     auto& externalM = ws.externalM;
     auto& kNorm = ws.kNorm;
@@ -509,8 +511,8 @@ void updateSphereElevation(SpherePlanet& planet, core::Workers* workers) {
     flexed.resize(nSize);
 
     const double radScale = mantle::radiogenicHeatAt(planet.time);
-    const bool hasBasement = planet.basement.size() == nSize;
-    const bool hasDivergence = planet.divergence.size() == nSize;
+    const bool hasBasement = planet.crust.basement.size() == nSize;
+    const bool hasDivergence = planet.lid.divergence.size() == nSize;
     // Exact wavelength-dependent spherical-shell Stokes surface dynamic topography (-tau_rr(1)/(rho_asth*g);
     // Hager & Richards 1989; Forte & Peltier 1987; Kramer et al. 2021). Entering `rhs` in air-loaded
     // asthenosphere-compensated metres automatically applies submarine seawater amplification via kNorm
@@ -544,7 +546,7 @@ void updateSphereElevation(SpherePlanet& planet, core::Workers* workers) {
             const size_t idx = size_t(i);
             const double area = grid.area[idx];
             const auto load = sphereColumnLoadAt(planet, idx);
-            planet.crust[idx] = float(load.crustM);
+            planet.crust.crust[idx] = float(load.crustM);
 
             const double te = effectiveElasticThicknessAt(planet, idx, true, radScale);
             const double dFlex = FlexRigidityPerTe3 * te * te * te;
@@ -554,7 +556,7 @@ void updateSphereElevation(SpherePlanet& planet, core::Workers* workers) {
             // submarine cells absorb seawater displacement into kNorm * w on the LHS
             // rather than lagging waterLoad, avoiding kNorm^2 double-counting and 1.45x
             // trench drawdown inflation.
-            const bool submarine = hasOcean && planet.oceanWet[idx] != 0;
+            const bool submarine = hasOcean && planet.ocean.oceanWet[idx] != 0;
             const double fillDensity = submarine ? physics::SeawaterDensity : 0.0;
             const double restoringDensity = petrology::AsthenosphereDensity - fillDensity;
             kNorm[idx] = restoringDensity / petrology::AsthenosphereDensity;
@@ -604,24 +606,24 @@ void updateSphereElevation(SpherePlanet& planet, core::Workers* workers) {
             // Thermally expanded molten lava column thickness (matching SphereColumnLoad.cpp;
             // Stolper et al. 1981; Lange & Carmichael 1987) so load.airyM - lavaM loads 100%
             // of the conserved lava mass onto the elastic plate.
-            const double lavaM = hasMagma ? (planet.magmaticCrust[idx].lava.volume / area) / petrology::MoltenDensityFactor : 0.0;
+            const double lavaM = hasMagma ? (planet.crust.magmaticCrust[idx].lava.volume / area) / petrology::MoltenDensityFactor : 0.0;
             constexpr double PlatformFelsicM = 41'500.0; // Christensen & Mooney (1995) Table 3 shield/platform
             constexpr double TectonicRefStrainPerYear = 1.0e-15 * astronomy::JulianYear; // Kohlstedt et al. (1995)
-            const double felsicM = planet.felsic.size() == nSize ? planet.felsic[idx] / area : 0.0;
+            const double felsicM = planet.crust.felsic.size() == nSize ? planet.crust.felsic[idx] / area : 0.0;
             // Smooth convergent strain weight (C0 continuous across divergence == 0; falls
             // back to Basement::Orogen only when divergence is unavailable in synthetic tests).
             double orogenWeight = 0.0;
             if (hasDivergence) {
-                if (planet.divergence[idx] < 0.0f)
-                    orogenWeight = std::clamp(-double(planet.divergence[idx]) / TectonicRefStrainPerYear, 0.0, 1.0);
-            } else if (hasBasement && planet.basement[idx] == petrology::Basement::Orogen) {
+                if (planet.lid.divergence[idx] < 0.0f)
+                    orogenWeight = std::clamp(-double(planet.lid.divergence[idx]) / TectonicRefStrainPerYear, 0.0, 1.0);
+            } else if (hasBasement && planet.crust.basement[idx] == petrology::Basement::Orogen) {
                 orogenWeight = 1.0;
             }
             double thrustLoadM = 0.0;
             if (orogenWeight > 0.0 && felsicM > PlatformFelsicM && te > 0.0) {
-                const double localLid = planet.solidLid.empty() ? planet.state.lithosphereM : double(planet.solidLid[idx]);
+                const double localLid = planet.lid.solidLid.empty() ? planet.state.lithosphereM : double(planet.lid.solidLid[idx]);
                 const double mTemp = planet.mantleTemp.size() == nSize ? double(planet.mantleTemp[idx]) : 0.0;
-                const double surfaceK = planet.surfaceKelvin + planet.state.surfaceThermalResponse * mTemp;
+                const double surfaceK = planet.climate.surfaceKelvin + planet.state.surfaceThermalResponse * mTemp;
                 const double lidBaseK = std::min(mantle::PrimordialSolidusK, std::max(surfaceK + 100.0,
                                                  planet.state.mantlePotentialKelvin + mTemp));
                 const double craton = cratonShareAt(planet, idx);
@@ -638,7 +640,7 @@ void updateSphereElevation(SpherePlanet& planet, core::Workers* workers) {
             externalM[idx] = hExt;
             if (submarine) {
                 double seaHead = marineLevelAt(planet, idx);
-                if (seaHead == DryWaterLevel) seaHead = planet.seaLevel;
+                if (seaHead == ocean::DryWaterLevel) seaHead = planet.ocean.seaLevel;
                 rhs[idx] = (load.airyM + thermal) - kNorm[idx] * hExt - slabStressOverRhoM
                     - (physics::SeawaterDensity / petrology::AsthenosphereDensity) * (seaHead - ReferenceDatum);
             } else {
@@ -647,8 +649,8 @@ void updateSphereElevation(SpherePlanet& planet, core::Workers* workers) {
                 rhs[idx] = (load.airyM - hExt) - slabStressOverRhoM + thermal - waterLoad;
             }
             const double airyGuess = rhs[idx] / kNorm[idx];
-            if (canWarmStart && std::isfinite(planet.elevation[idx])) {
-                flexed[idx] = double(planet.elevation[idx]) - ReferenceDatum - hExt;
+            if (canWarmStart && std::isfinite(planet.topography.elevation[idx])) {
+                flexed[idx] = double(planet.topography.elevation[idx]) - ReferenceDatum - hExt;
             } else {
                 flexed[idx] = airyGuess;
             }
@@ -663,7 +665,7 @@ void updateSphereElevation(SpherePlanet& planet, core::Workers* workers) {
     const auto writeHeight = [&](int begin, int end) {
         for (int i = begin; i < end; ++i) {
             height[size_t(i)] = externalM[size_t(i)] + flexed[size_t(i)];
-            planet.elevation[size_t(i)] = float(ReferenceDatum + height[size_t(i)]);
+            planet.topography.elevation[size_t(i)] = float(ReferenceDatum + height[size_t(i)]);
         }
     };
     if (workers && n >= 4096) workers->parallelFor(n, writeHeight, 1024);
@@ -671,39 +673,39 @@ void updateSphereElevation(SpherePlanet& planet, core::Workers* workers) {
 
     // Gradients use the same rounded vertex elevations as the surface query.
     // The area's normalisation and tangent projection live in the grid weights.
-    planet.curvature.resize(size_t(n));
-    planet.macroGrad.resize(size_t(n));
+    planet.topography.curvature.resize(size_t(n));
+    planet.topography.macroGrad.resize(size_t(n));
     const auto evalRelief = [&](int begin, int end) {
         for (int i = begin; i < end; ++i) {
-            const double elevation = planet.elevation[i];
+            const double elevation = planet.topography.elevation[i];
             double curvature = 0.0;
             geometry::Vec3 slope{};
             for (int k = 0; k < grid.degree[i]; ++k) {
                 const int neighbor = grid.neighbors[i][k];
                 curvature += grid.edges[grid.cellEdges[i][k]].weight * (height[neighbor] - height[i]);
-                const double relief = double(planet.elevation[neighbor]) - elevation;
+                const double relief = double(planet.topography.elevation[neighbor]) - elevation;
                 slope = slope + grid.slopeWeights[i][k] * relief;
             }
-            planet.curvature[i] = float(curvature / grid.area[i]);
-            planet.macroGrad[i] = slope;
+            planet.topography.curvature[i] = float(curvature / grid.area[i]);
+            planet.topography.macroGrad[i] = slope;
         }
     };
     if (workers && n >= 2048) workers->parallelFor(n, evalRelief, 512);
     else evalRelief(0, n);
 }
 
-double budgetError(const SpherePlanet& planet) {
+double budgetError(const planet::Planet& planet) {
     double felsic = planet.ledger.interiorFelsic + planet.ledger.liveVolcanicFelsic;
     double basalt = planet.ledger.interiorBasalt + planet.ledger.liveVolcanicBasalt;
-    for (size_t i = 0; i < planet.felsic.size(); ++i) {
-        felsic += planet.felsic[i] + planet.sediment[i];
-        basalt += planet.basalt[i] + (planet.basaltSediment.empty() ? 0.0 : planet.basaltSediment[i]);
-        if (!planet.primordialMafic.empty()) basalt += planet.primordialMafic[i];
-        if (!planet.magmaticCrust.empty()) {
-            felsic += planet.magmaticCrust[i].felsic.volume;
-            basalt += planet.magmaticCrust[i].intrusion.volume + planet.magmaticCrust[i].lava.volume;
+    for (size_t i = 0; i < planet.crust.felsic.size(); ++i) {
+        felsic += planet.crust.felsic[i] + planet.crust.sediment[i];
+        basalt += planet.crust.basalt[i] + (planet.crust.basaltSediment.empty() ? 0.0 : planet.crust.basaltSediment[i]);
+        if (!planet.crust.primordialMafic.empty()) basalt += planet.crust.primordialMafic[i];
+        if (!planet.crust.magmaticCrust.empty()) {
+            felsic += planet.crust.magmaticCrust[i].felsic.volume;
+            basalt += planet.crust.magmaticCrust[i].intrusion.volume + planet.crust.magmaticCrust[i].lava.volume;
         }
-        if (!planet.alteredCrust.empty()) basalt += planet.alteredCrust[i].residue;
+        if (!planet.crust.alteredCrust.empty()) basalt += planet.crust.alteredCrust[i].residue;
         basalt += slabVolumeAt(planet, i);
     }
     for (const auto& contact : planet.tectonics.underthrust) {

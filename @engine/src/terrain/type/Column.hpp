@@ -40,6 +40,6 @@ struct ColumnResult {
 };
 
 // Pure lock-free voxel column generator reading directly from the immutable SpherePlanet.
-ColumnResult generateColumn(const sim::SpherePlanet& planet, const ColumnRequest& request);
+ColumnResult generateColumn(const planet::Planet& planet, const ColumnRequest& request);
 
 } // namespace derivean

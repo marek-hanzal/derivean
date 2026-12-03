@@ -140,8 +140,8 @@ DecodedWeatherPoint sampleGlobalWeatherPoint(const derivean::GlobalWeatherMap& w
 GlobalWeatherDigest analyzeGlobalWeather(const derivean::GlobalWeatherMap& wx,
                                          const std::vector<derivean::sim::StormCell>* storms,
                                          double calendarSeconds,
-                                         const std::vector<derivean::sim::GeoEvent>* activeEvents,
-                                         const std::vector<derivean::sim::ImpactEvent>* activeImpacts) {
+                                         const std::vector<derivean::seismology::GeoEvent>* activeEvents,
+                                         const std::vector<derivean::impacts::ImpactEvent>* activeImpacts) {
     GlobalWeatherDigest out{};
 
     // 1. Authoritative named storm cells (Hurricanes, Supercells + live Tornadoes, Extratropical Cyclones).
@@ -173,7 +173,7 @@ GlobalWeatherDigest analyzeGlobalWeather(const derivean::GlobalWeatherMap& wx,
             WeatherMarker m{};
             m.center = ev.unitDir;
             m.metric = float(ev.magnitude);
-            if (ev.kind == derivean::sim::GeoEventKind::Eruption) {
+            if (ev.kind == derivean::seismology::GeoEventKind::Eruption) {
                 ++out.eruptions;
                 m.kind = WeatherMarkerKind::Volcano;
                 m.category = int(std::round(ev.magnitude));

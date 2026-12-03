@@ -1,0 +1,19 @@
+#pragma once
+
+#include "hydrology/type/RiverExchange.hpp"
+
+#include <vector>
+
+namespace derivean::hydrology {
+
+// Continental standing freshwater, Priority-Flood fluvial discharge, and landform erosion exchange.
+struct HydrologyState {
+    double freshwaterVolume{};                // m³ of surface water inventory reserved in standing freshwater
+    std::vector<double> freshwaterCellM3;     // m³ of standing freshwater carried between geological steps
+    std::vector<double> freshwaterLevel;      // m above PlanetRadius, derived standing freshwater head
+    std::vector<float> riverDischarge;        // m³/yr persisted Priority-Flood river discharge (DREV-014)
+    std::vector<float> riverLevel;            // m above PlanetRadius, channel stage only
+    std::vector<RiverExchange> landformExchange; // accepted fluvial exchange since the last refinement step
+};
+
+} // namespace derivean::hydrology

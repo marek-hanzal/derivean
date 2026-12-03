@@ -1,13 +1,13 @@
 #pragma once
 
 #include "sphere/type/SpectralAir.hpp"
-#include "sphere/type/SpherePlanet.hpp"
+#include "planet/type/Planet.hpp"
 
 #include <optional>
 
 namespace derivean::sim {
 
-void projectWeatherSurface(SpectralAir& air, const SpherePlanet& planet);
+void projectWeatherSurface(SpectralAir& air, const planet::Planet& planet);
 
 struct WeatherLakes {
     std::vector<double> cover;
@@ -21,7 +21,7 @@ struct GeologicalWaterTargets {
     double escapedMassKg{};
 };
 
-WeatherLakes projectWeatherLakes(const SpectralAir& air, const SpherePlanet& planet);
+WeatherLakes projectWeatherLakes(const SpectralAir& air, const planet::Planet& planet);
 void syncWeatherLakes(SpectralAir& air, WeatherLakes lakes,
                       std::optional<GeologicalWaterTargets> geology = std::nullopt);
 

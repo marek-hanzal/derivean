@@ -16,9 +16,9 @@ constexpr double HistorySeconds = 48.0 * 3600.0;
 constexpr double TwoPi = 2.0 * std::numbers::pi;
 constexpr double PulseNormalization = 8.0 / (3.0 * 1.7320508075688772);
 
-double waterDepth(const SpherePlanet& planet, int32_t cell) {
-    if (!planet.oceanWet[size_t(cell)]) return 0.0;
-    return std::max(0.0, planet.seaLevel - double(planet.elevation[size_t(cell)]));
+double waterDepth(const planet::Planet& planet, int32_t cell) {
+    if (!planet.ocean.oceanWet[size_t(cell)]) return 0.0;
+    return std::max(0.0, planet.ocean.seaLevel - double(planet.topography.elevation[size_t(cell)]));
 }
 
 geometry::Vec3 incomingDirection(const grid::IcoGrid& grid, const TsunamiArrival& arrival, int32_t cell) {
@@ -61,7 +61,7 @@ TsunamiSignal signalAt(const SphereWorld& world, const TsunamiSource& source, co
             std::max(1.0, depth), slowness};
 }
 
-TsunamiSource sourceFrom(const SpherePlanet& planet, const GeoEvent& event, size_t route) {
+TsunamiSource sourceFrom(const planet::Planet& planet, const seismology::GeoEvent& event, size_t route) {
     // Wells & Coppersmith (reverse rupture area) and scalar moment M0 = mu*A*slip.
     // Use an idealized 15-degree thrust and split the initial vertical slip into outgoing waves.
     // All source and propagation approximations are recorded in docs/credits/planet.md.
@@ -76,11 +76,11 @@ TsunamiSource sourceFrom(const SpherePlanet& planet, const GeoEvent& event, size
 
 } // namespace
 
-TsunamiRoute routeTsunami(const SpherePlanet& planet, int32_t source) {
+TsunamiRoute routeTsunami(const planet::Planet& planet, int32_t source) {
     TsunamiRoute route{.source = source, .arrival = {}};
     if (!planet.grid || source < 0 || source >= planet.grid->cells
-        || planet.oceanWet.size() != size_t(planet.grid->cells)
-        || planet.elevation.size() != size_t(planet.grid->cells) || waterDepth(planet, source) <= 0.0) return route;
+        || planet.ocean.oceanWet.size() != size_t(planet.grid->cells)
+        || planet.topography.elevation.size() != size_t(planet.grid->cells) || waterDepth(planet, source) <= 0.0) return route;
     const auto& grid = *planet.grid;
     route.arrival.resize(size_t(grid.cells), {std::numeric_limits<double>::infinity(), 0.0, -1});
     using Entry = std::pair<double, int32_t>;

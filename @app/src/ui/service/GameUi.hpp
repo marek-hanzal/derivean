@@ -62,10 +62,10 @@ public:
 
     // Returns true when the UI owns the pointer event.
     bool handleEvent(const SDL_Event& ev, float pixelScale);
-    void update(const derivean::Frame* frame, const derivean::sim::SpherePlanet* spherePlanet,
+    void update(const derivean::Frame* frame, const derivean::planet::Planet* spherePlanet,
                 const std::vector<derivean::sim::StormCell>* activeStorms,
-                const std::vector<derivean::sim::GeoEvent>* activeEvents,
-                const std::vector<derivean::sim::ImpactEvent>* activeImpacts,
+                const std::vector<derivean::seismology::GeoEvent>* activeEvents,
+                const std::vector<derivean::impacts::ImpactEvent>* activeImpacts,
                 const derivean::Inspection* inspection,
                 const InputState& input,
                 const derivean::render::RenderDiagnostics& diag,
@@ -95,11 +95,11 @@ private:
     void setClassAttr(const char* id, const std::string& cls);
     void setActiveClass(const char* id, bool active);
     void bindVolcanoInspector();
-    void updateVolcanoInspector(const derivean::Frame& frame, const derivean::sim::SpherePlanet* planet,
+    void updateVolcanoInspector(const derivean::Frame& frame, const derivean::planet::Planet* planet,
                                 const InputState& input, float aspect, double widthDp, double heightDp);
     void selectVolcano(int step);
     void updateEvolutionBar(const LoadProgress* loadProgress, uint64_t worldSeed);
-    void updatePlanetaryEvents(const derivean::sim::SpherePlanet* planet);
+    void updatePlanetaryEvents(const derivean::planet::Planet* planet);
 
     struct PinPos { float x{-1e6f}; float y{-1e6f}; float halfW{-1.0f}; };
 

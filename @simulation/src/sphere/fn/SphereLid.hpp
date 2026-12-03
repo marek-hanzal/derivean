@@ -2,17 +2,18 @@
 
 #include <cstddef>
 
+namespace derivean::planet {
+struct Planet;
+} // namespace derivean::planet
+
 namespace derivean::sim {
-
-struct SpherePlanet;
-
 struct LidHeat {
     double boundaryM{};   // effective mantle boundary-layer thickness at the end of the interval
     double meanEnergy{};  // J/m² conducted from mantle to lid during the interval
 };
 
-double lithosphereDepthAt(const SpherePlanet& planet, std::size_t cell);
-void stepSphereLid(SpherePlanet& planet, std::size_t cell, double surfaceKelvin,
+double lithosphereDepthAt(const planet::Planet& planet, std::size_t cell);
+void stepSphereLid(planet::Planet& planet, std::size_t cell, double surfaceKelvin,
                    double energyJm2, double seconds, double localMantleKelvin = 1500.0,
                    double plumeExcessK = 0.0);
 

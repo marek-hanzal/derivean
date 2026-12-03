@@ -65,7 +65,7 @@ struct AirStepWorkspace {
 
 } // namespace
 
-SpectralAir makeSpectralAir(const SpherePlanet& planet, int truncation) {
+SpectralAir makeSpectralAir(const planet::Planet& planet, int truncation) {
     SpectralAir air;
     air.basis = *spectral::sharedSpectralBasis(truncation);
     air.rotation = 2.0 * std::numbers::pi / astronomy::deepTimeAt(planet.time).siderealDay;
@@ -97,7 +97,7 @@ SpectralAir makeSpectralAir(const SpherePlanet& planet, int truncation) {
     projectWeatherSurface(air, planet);
     WeatherLakes lakes = projectWeatherLakes(air, planet);
     for (size_t i = 0; i < total; ++i) air.landMask[i] = std::max(air.landMask[i], lakes.cover[i]);
-    const bool hasClimateTemp = planet.grid && planet.temperature.size() == size_t(planet.grid->cells);
+    const bool hasClimateTemp = planet.grid && planet.climate.temperature.size() == size_t(planet.grid->cells);
     int32_t climateHint = -1;
     for (int j = 0; j < b.nLat; ++j) {
         const double sinL = b.mu[size_t(j)], cosL = b.cosLat[size_t(j)];
@@ -110,12 +110,12 @@ SpectralAir makeSpectralAir(const SpherePlanet& planet, int truncation) {
             double defaultT = 0.0;
             if (hasClimateTemp) {
                 climateHint = grid::locateCell(*planet.grid, dir, climateHint);
-                defaultT = double(planet.temperature[size_t(climateHint)]);
+                defaultT = double(planet.climate.temperature[size_t(climateHint)]);
             } else {
-                const double span = std::fma(std::clamp((planet.surfaceKelvin - 288.0) / 80.0, 0.0, 1.0), -12.0, 32.0);
-                defaultT = planet.surfaceKelvin + span * (cosL * cosL - 2.0 / 3.0) - WeatherLapseRate * above;
+                const double span = std::fma(std::clamp((planet.climate.surfaceKelvin - 288.0) / 80.0, 0.0, 1.0), -12.0, 32.0);
+                defaultT = planet.climate.surfaceKelvin + span * (cosL * cosL - 2.0 / 3.0) - WeatherLapseRate * above;
             }
-            const double oceanW = (planet.surfaceWater > 0.0 && air.seaSurfaceTemp.size() == total)
+            const double oceanW = (planet.ocean.surfaceWater > 0.0 && air.seaSurfaceTemp.size() == total)
                 ? std::clamp(1.0 - air.landMask[idx], 0.0, 1.0)
                 : 0.0;
             const double t = oceanW > 0.0
@@ -138,7 +138,7 @@ SpectralAir makeSpectralAir(const SpherePlanet& planet, int truncation) {
             const double itczMoist = core::exact::exp(-core::exact::pow((sinL + latShift) / 0.22, 2.0)) * mjoPatch;
             const double baseRh = (land > 0.5 ? 0.44 : 0.62) - 0.14 * subtropDry + 0.12 * itczMoist + 0.26 * eddyMix;
             air.moisture[idx] = std::clamp(baseRh, 0.16, 0.88) * vapourCapacity(t);
-            if (planet.surfaceWater > 0.0 && land > 0.0) {
+            if (planet.ocean.surfaceWater > 0.0 && land > 0.0) {
                 air.snowpack[idx] = t < 273.15 ? land * std::clamp((273.15 - t) * 4.0, 0.0, 80.0) : 0.0;
                 air.soilMoisture[idx] = land * std::clamp(baseRh * 90.0, 8.0, 120.0);
             }
@@ -167,7 +167,7 @@ SpectralAir makeSpectralAir(const SpherePlanet& planet, int truncation) {
     // Initialize closed global hydrologic mass ledger across ocean, vapour, snowpack, surface water & soil (DREV-014).
     const double areaScale = (2.0 * std::numbers::pi * geometry::PlanetRadius * geometry::PlanetRadius) / double(b.nLon);
     WaterCycleLedger ledger{};
-    air.condensedReferenceKg = std::max(0.0, planet.surfaceWater) * physics::LiquidEquivalentDensity;
+    air.condensedReferenceKg = std::max(0.0, planet.ocean.surfaceWater) * physics::LiquidEquivalentDensity;
     for (int j = 0; j < b.nLat; ++j) {
         const double cellArea = b.weight[size_t(j)] * areaScale;
         for (int i = 0; i < b.nLon; ++i) {
@@ -205,7 +205,7 @@ SpectralAir makeSpectralAir(const SpherePlanet& planet, int truncation) {
     return air;
 }
 
-void syncSpectralAirSurface(SpectralAir& air, const SpherePlanet& planet) {
+void syncSpectralAirSurface(SpectralAir& air, const planet::Planet& planet) {
     air.rotation = planet.mantle.omega;
     air.volcanic.datumM = weatherDatum(planet);
     const double pressureRatio = planet.state.surfacePressurePa / air.referencePressurePa;
@@ -216,14 +216,14 @@ void syncSpectralAirSurface(SpectralAir& air, const SpherePlanet& planet) {
     projectWeatherSurface(air, planet);
     const GeologicalWaterTargets targets{
         (rockWaterVolume(planet) + planet.ledger.iceSheetWater) * physics::LiquidEquivalentDensity,
-        std::max(0.0, planet.surfaceWater) * physics::LiquidEquivalentDensity,
+        std::max(0.0, planet.ocean.surfaceWater) * physics::LiquidEquivalentDensity,
         planet.riverWater ? planet.riverWater->volumeM3 * physics::LiquidEquivalentDensity : 0.0,
         planet.ledger.escapedWater * physics::LiquidEquivalentDensity,
     };
     syncWeatherLakes(air, projectWeatherLakes(air, planet), targets);
 }
 
-void stepSpectralAir(SpectralAir& air, const SpherePlanet& planet, const astronomy::Instant& instant, double dt, core::Workers* workers) {
+void stepSpectralAir(SpectralAir& air, const planet::Planet& planet, const astronomy::Instant& instant, double dt, core::Workers* workers) {
     const spectral::SpectralBasis& b = air.basis;
     const int nLat = b.nLat, nLon = b.nLon;
     const size_t total = size_t(nLat) * size_t(nLon);
@@ -288,8 +288,8 @@ void stepSpectralAir(SpectralAir& air, const SpherePlanet& planet, const astrono
     const double pressureScale = air.referencePressurePa / StandardPressurePa;
     const double meanVaporKgM2 = air.waterLedger.vapourMassKg / (4.0 * std::numbers::pi * geometry::PlanetRadius * geometry::PlanetRadius);
     const auto refThermo = radiation::airPointThermodynamics(air.gas, std::max(1.0, air.referencePressurePa),
-                                                  std::max(180.0, planet.surfaceKelvin), std::max(0.0, meanVaporKgM2));
-    const double scaleHeightM = std::clamp(refThermo.gasConstantJkgK * std::max(180.0, planet.surfaceKelvin) / physics::Gravity,
+                                                  std::max(180.0, planet.climate.surfaceKelvin), std::max(0.0, meanVaporKgM2));
+    const double scaleHeightM = std::clamp(refThermo.gasConstantJkgK * std::max(180.0, planet.climate.surfaceKelvin) / physics::Gravity,
                                            2500.0, 80'000.0);
     const double rhoAir = std::clamp(refThermo.densityKgM3, 0.05, 200.0);
     const double airCpJkgK = std::clamp(refThermo.heatCapacityJkgK, 600.0, 3000.0);
@@ -297,7 +297,7 @@ void stepSpectralAir(SpectralAir& air, const SpherePlanet& planet, const astrono
     // (Stefan-Boltzmann radiative equilibrium: ε_eff σ T_surf^4 = (1 - α_B) S / 4 + q_geo).
     const double qGlobalSw = 0.25 * toaFlux * (1.0 - std::clamp(planet.state.bondAlbedo, 0.05, 0.90));
     const double qGeo = std::max(0.0, planet.state.mantleHeatFlux);
-    const double tSurf2 = std::max(100.0, planet.surfaceKelvin) * std::max(100.0, planet.surfaceKelvin);
+    const double tSurf2 = std::max(100.0, planet.climate.surfaceKelvin) * std::max(100.0, planet.climate.surfaceKelvin);
     const double epsEff = std::clamp((qGlobalSw + qGeo) / (radiation::StefanBoltzmann * tSurf2 * tSurf2), 0.015, 0.98);
     // Held & Hou (1980) Hadley latitude scaling with planetary rotation rate Ω.
     const double omegaRatio = std::max(1.0e-6, air.rotation) / 7.292115e-5;
@@ -396,7 +396,7 @@ void stepSpectralAir(SpectralAir& air, const SpherePlanet& planet, const astrono
                 // Radiative equilibrium temperature from Stefan-Boltzmann balance with real sea-ice
                 // and continental snowpack albedo feedback (Budyko 1969; Perovich et al. 2002).
                 const double cosZ = std::max(0.0, dot(dir, sunDir));
-                const double seaIceFrac = (planet.surfaceWater > 0.0 && air.seaIce.size() == total)
+                const double seaIceFrac = (planet.ocean.surfaceWater > 0.0 && air.seaIce.size() == total)
                     ? std::clamp(air.seaIce[idx], 0.0, 1.0)
                     : 0.0;
                 const double snowFrac = std::clamp(air.snowpack[idx] / 12.0, 0.0, 1.0);
@@ -438,7 +438,7 @@ void stepSpectralAir(SpectralAir& air, const SpherePlanet& planet, const astrono
                     const double lavaAirTarget = std::max(radEq, std::min(planet.state.boilingKelvin + 60.0, 620.0));
                     radEq = std::fma(magmaHere, lavaAirTarget - radEq, radEq);
                 }
-                const double oceanW = (planet.surfaceWater > 0.0 && air.seaSurfaceTemp.size() == total)
+                const double oceanW = (planet.ocean.surfaceWater > 0.0 && air.seaSurfaceTemp.size() == total)
                     ? std::clamp(1.0 - air.landMask[idx], 0.0, 1.0)
                     : 0.0;
                 const double eqTemp = oceanW > 0.0
@@ -505,7 +505,7 @@ void stepSpectralAir(SpectralAir& air, const SpherePlanet& planet, const astrono
     const double cloudGrowFrac = -core::approx::expm1(-dt / (9.0 * 3600.0));
     const double cloudDecayFrac = -core::approx::expm1(-dt / (13.0 * 3600.0));
     const double dustDryDecay = core::approx::exp(-dt / (4.0 * 86400.0));
-    const bool hasOceanReturn = planet.surfaceWater > planet.freshwaterVolume && air.waterLedger.oceanMassKg > 0.0;
+    const bool hasOceanReturn = planet.ocean.surfaceWater > planet.hydrology.freshwaterVolume && air.waterLedger.oceanMassKg > 0.0;
     for (int j = 0; j < nLat; ++j) {
         const double cellArea = b.weight[size_t(j)] * areaScale;
         const double sinL = b.mu[size_t(j)], cosL = b.cosLat[size_t(j)];
@@ -535,7 +535,7 @@ void stepSpectralAir(SpectralAir& air, const SpherePlanet& planet, const astrono
             // Lava-pool ocean/lake boiling steam plume: hydrothermal vaporization at active lava-water
             // contacts draws strictly from local liquid stock (conserving WaterCycleLedger exactly).
             const double lavaSteamDemand = magmaHere > 0.01 ? magmaHere * 1.2e-4 * dt : 0.0; // up to ~0.43 mm/h regional steam plume
-            if (planet.surfaceWater > 0.0 && oceanShare > 0.0) {
+            if (planet.ocean.surfaceWater > 0.0 && oceanShare > 0.0) {
                 const double iceLid = (air.seaIce.size() == total) ? (1.0 - 0.90 * std::clamp(air.seaIce[idx], 0.0, 1.0)) : 1.0;
                 const double oceanEvap = std::min((waterDemand * iceLid + lavaSteamDemand) * oceanShare * cellArea,
                                                   std::max(0.0, air.waterLedger.oceanMassKg + deltaOceanKg));

@@ -15,11 +15,11 @@ namespace {
 sim::SphereWorld incidentWave(geometry::TangentAnchor& anchor) {
     sim::SphereWorld sphere;
     auto& planet = sphere.planet;
-    planet.surfaceWater = 1.0;
+    planet.ocean.surfaceWater = 1.0;
     planet.grid = std::make_shared<const grid::IcoGrid>(grid::makeIcoGrid(2));
     const auto& grid = *planet.grid;
-    planet.oceanWet.assign(size_t(grid.cells), 1);
-    planet.elevation.assign(size_t(grid.cells), -4000.0f);
+    planet.ocean.oceanWet.assign(size_t(grid.cells), 1);
+    planet.topography.elevation.assign(size_t(grid.cells), -4000.0f);
     anchor = geometry::anchorAt(grid.centre[0]);
     int32_t source = grid.neighbors[0][0];
     for (int k = 1; k < grid.degree[0]; ++k) {

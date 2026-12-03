@@ -2,10 +2,11 @@
 
 #include <cstddef>
 
+namespace derivean::planet {
+struct Planet;
+} // namespace derivean::planet
+
 namespace derivean::sim {
-
-struct SpherePlanet;
-
 struct SphereSinkingLoad {
     double sedimentShare{}; // each sinking layer's fraction inside the conductive lid
     double basaltShare{};
@@ -29,7 +30,7 @@ struct SphereColumnLoad {
     SphereSinkingLoad sinking;
 };
 
-double cratonShareAt(const SpherePlanet& planet, std::size_t cell);
+double cratonShareAt(const planet::Planet& planet, std::size_t cell);
 // Cloos (1993) Fig. 6 & Table 1 collisional-jam felsic thickness (m) balancing a mature
 // oceanic plate (H_eq = 95 km, Stein & Stein 1992; h_bas = 7.1 km, White et al. 1992).
 double continentalJamThicknessM(double contrastK);
@@ -47,8 +48,8 @@ double crustalIsothermDepthM(double targetK, double lidM, double felsicM,
 // Pressure-dependent compositional density anomaly (negative = buoyant, kg/m³) of melt-depleted
 // cratonic lithospheric mantle (Schutt & Lesher 2006 §5.1 [20], credits/planet.md).
 double mantleRootDensityAnomalyKgM3(double meltDepletionPercent, double pressurePa);
-SphereColumnLoad sphereColumnLoadAt(const SpherePlanet& planet, std::size_t cell);
+SphereColumnLoad sphereColumnLoadAt(const planet::Planet& planet, std::size_t cell);
 // Lightweight column-load variant for subduction substeps: omits unused GPE/restoring moments.
-SphereColumnLoad sphereSubductionColumnAt(const SpherePlanet& planet, std::size_t cell, double lid);
+SphereColumnLoad sphereSubductionColumnAt(const planet::Planet& planet, std::size_t cell, double lid);
 
 } // namespace derivean::sim

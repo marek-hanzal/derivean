@@ -17,7 +17,7 @@
 #include "profile/fn/StepProfile.hpp"
 #include "sphere/fn/SphereRheology.hpp"
 #include "sphere/fn/SphereSlabPath.hpp"
-#include "sphere/type/SpherePlanet.hpp"
+#include "planet/type/Planet.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -26,13 +26,13 @@
 
 namespace derivean::sim {
 
-double slabVolumeAt(const SpherePlanet& planet, std::size_t cell) {
+double slabVolumeAt(const planet::Planet& planet, std::size_t cell) {
     if (planet.tectonics.slabBasalt.empty()) return 0.0;
     const auto& attached = planet.tectonics.slabBasalt[cell];
     return std::accumulate(attached.begin(), attached.end(), 0.0);
 }
 
-void projectTectonicFeedbackToMantle(const SpherePlanet& planet, double boundaryM,
+void projectTectonicFeedbackToMantle(const planet::Planet& planet, double boundaryM,
                                     std::vector<double>& conductance, std::vector<double>& slabCooling,
                                     std::vector<double>* plateVelEast, std::vector<double>* plateVelNorth,
                                     std::vector<double>* crustalHeatFlux, core::Workers* workers) {
@@ -44,7 +44,7 @@ void projectTectonicFeedbackToMantle(const SpherePlanet& planet, double boundary
         && mb.mu.size() == size_t(mb.nLat) && mb.cosLat.size() == size_t(mb.nLat)
         && mb.sinLon.size() == size_t(mb.nLon) && mb.cosLon.size() == size_t(mb.nLon);
     const bool wantVel = plateVelEast != nullptr && plateVelNorth != nullptr
-        && basisMatches && planet.grid && planet.velocity.size() == size_t(planet.grid->cells);
+        && basisMatches && planet.grid && planet.lid.velocity.size() == size_t(planet.grid->cells);
     conductance.resize(samples.size());
     slabCooling.assign(samples.size(), 0.0);
     if (crustalHeatFlux) crustalHeatFlux->assign(samples.size(), 0.0);
@@ -70,8 +70,8 @@ void projectTectonicFeedbackToMantle(const SpherePlanet& planet, double boundary
     // instead of recomputing 3x per mantle sample (~10x fewer evaluations on L4).
     const size_t nCells = size_t(planet.grid->cells);
     const double radFactor = mantle::radiogenicHeatAt(planet.time);
-    const bool hasFelsic = !planet.felsic.empty();
-    const bool hasSed = !planet.sediment.empty();
+    const bool hasFelsic = !planet.crust.felsic.empty();
+    const bool hasSed = !planet.crust.sediment.empty();
     fb.cellCond.resize(nCells);
     if (crustalHeatFlux) fb.cellFlux.resize(nCells);
     const auto buildCellThermal = [&](int begin, int end) {
@@ -82,8 +82,8 @@ void projectTectonicFeedbackToMantle(const SpherePlanet& planet, double boundary
             const size_t cell = size_t(c);
             const double area = areaPtr[cell];
             const double lidM = std::max(boundaryM, lithosphereDepthAt(planet, cell));
-            const double felsicVol = (hasFelsic ? planet.felsic[cell] : 0.0)
-                                   + (hasSed ? planet.sediment[cell] : 0.0);
+            const double felsicVol = (hasFelsic ? planet.crust.felsic[cell] : 0.0)
+                                   + (hasSed ? planet.crust.sediment[cell] : 0.0);
             const double felsicM = area > 0.0 ? std::clamp(felsicVol / area, 0.0, lidM) : 0.0;
             const double rf = felsicM / petrology::FelsicConductivity;
             const double rm = (lidM - felsicM) / mantle::SilicateConductivity;
@@ -113,9 +113,9 @@ void projectTectonicFeedbackToMantle(const SpherePlanet& planet, double boundary
                 (*crustalHeatFlux)[i] = ra + sample.w[1] * (rb - ra) + sample.w[2] * (rc - ra);
             }
             if (wantVel) {
-                const geometry::Vec3 vel = planet.velocity[size_t(a)] * sample.w[0]
-                               + planet.velocity[size_t(b)] * sample.w[1]
-                               + planet.velocity[size_t(c)] * sample.w[2];
+                const geometry::Vec3 vel = planet.lid.velocity[size_t(a)] * sample.w[0]
+                               + planet.lid.velocity[size_t(b)] * sample.w[1]
+                               + planet.lid.velocity[size_t(c)] * sample.w[2];
                 const int j = si / mb.nLon;
                 const int lonIdx = si - j * mb.nLon;
                 const double sinLat = mb.mu[size_t(j)], cosLat = mb.cosLat[size_t(j)];
@@ -136,7 +136,7 @@ void projectTectonicFeedbackToMantle(const SpherePlanet& planet, double boundary
         const grid::IcoGrid& grid = *planet.grid;
         const bool hasSlabThermal = planet.tectonics.slabThermalDeficitJ.size() == size_t(grid.cells);
         const double tp = planet.state.mantlePotentialKelvin;
-        const double ts = planet.surfaceKelvin;
+        const double ts = planet.climate.surfaceKelvin;
         const double lidBottomK = std::min(mantle::PrimordialSolidusK, tp);
         const double deltaTLid = std::max(0.0, tp - 0.5 * (ts + lidBottomK));
         if (hasSlabThermal || deltaTLid > 0.0) {
@@ -201,7 +201,7 @@ void projectTectonicFeedbackToMantle(const SpherePlanet& planet, double boundary
                     const double lidM = lithosphereDepthAt(planet, size_t(donor));
                     if (!(lidM > 0.0)) continue;
                     const double area = grid.area[size_t(donor)];
-                    const double rawBasaltM = (!planet.basalt.empty() && area > 0.0) ? planet.basalt[size_t(donor)] / area : 0.0;
+                    const double rawBasaltM = (!planet.crust.basalt.empty() && area > 0.0) ? planet.crust.basalt[size_t(donor)] / area : 0.0;
                     const double hb = std::max(StandardOceanBasaltM, rawBasaltM);
                     legacyCoeff = UpperMantleSlabFraction * mantle::MantleDensity * mantle::SilicateHeatCapacity
                         * deltaTLid * (lidM / hb) / SlabDrainSec;
@@ -275,7 +275,7 @@ void projectTectonicFeedbackToMantle(const SpherePlanet& planet, double boundary
     }
 }
 
-void stepSphereTectonics(SpherePlanet& planet, double dtYears, LidHeat lidHeat, core::Workers* workers,
+void stepSphereTectonics(planet::Planet& planet, double dtYears, LidHeat lidHeat, core::Workers* workers,
                          SphereTectonicsScratch* externalScratch) {
     profile::StepProfile* prof = profile::activeProfile();
     SphereTectonicsScratch localScratch;
@@ -326,13 +326,13 @@ void stepSphereTectonics(SpherePlanet& planet, double dtYears, LidHeat lidHeat, 
     const auto computeClosing = [&](int begin, int end) {
         for (int e = begin; e < end; ++e) {
             const auto& edge = grid.edges[size_t(e)];
-            sc.edgeClosing[size_t(e)] = dot(planet.velocity[size_t(edge.left)] - planet.velocity[size_t(edge.right)], edge.normal);
+            sc.edgeClosing[size_t(e)] = dot(planet.lid.velocity[size_t(edge.left)] - planet.lid.velocity[size_t(edge.right)], edge.normal);
         }
     };
     if (workers && edgeCount >= 8192) workers->parallelFor(edgeCount, computeClosing, 4096);
     else computeClosing(0, edgeCount);
     const double tp = planet.state.mantlePotentialKelvin;
-    const double ts = planet.surfaceKelvin;
+    const double ts = planet.climate.surfaceKelvin;
     const double lidBottomK = std::min(mantle::PrimordialSolidusK, tp);
     const double deltaTLid = std::max(0.0, tp - 0.5 * (ts + lidBottomK));
     constexpr double StandardOceanBasaltM = 7000.0;
@@ -350,7 +350,7 @@ void stepSphereTectonics(SpherePlanet& planet, double dtYears, LidHeat lidHeat, 
             const double lidM = lithosphereDepthAt(planet, size_t(i));
             if (!(lidM > 0.0) || !(thermalScale > 0.0)) continue;
             const double area = grid.area[size_t(i)];
-            const double rawBasaltM = (!planet.basalt.empty() && area > 0.0) ? planet.basalt[size_t(i)] / area : 0.0;
+            const double rawBasaltM = (!planet.crust.basalt.empty() && area > 0.0) ? planet.crust.basalt[size_t(i)] / area : 0.0;
             const double hb = std::max(StandardOceanBasaltM, rawBasaltM);
             const double perM3 = thermalScale * (lidM / hb);
             for (uint8_t k = 0; k < deg; ++k) {
@@ -379,7 +379,7 @@ void stepSphereTectonics(SpherePlanet& planet, double dtYears, LidHeat lidHeat, 
                 tlsSlab.pathPerM3[i] = {};
                 const double lidM = lithosphereDepthAt(planet, i);
                 const double area = grid.area[i];
-                const double rawBasaltM = (!planet.basalt.empty() && area > 0.0) ? planet.basalt[i] / area : 0.0;
+                const double rawBasaltM = (!planet.crust.basalt.empty() && area > 0.0) ? planet.crust.basalt[i] / area : 0.0;
                 const double hb = std::max(StandardOceanBasaltM, rawBasaltM);
                 tlsSlab.cellPerM3[i] = (lidM > 0.0 && thermalScale > 0.0) ? thermalScale * (lidM / hb) : 0.0;
             }
@@ -441,7 +441,7 @@ void stepSphereTectonics(SpherePlanet& planet, double dtYears, LidHeat lidHeat, 
     // Restore true kinematic surface divergence from the undeducted plate flux:
     // moveSphereCrust ran on subduction-deducted sc.flux to avoid double-advecting
     // subducted crust, which would otherwise zero planet.divergence along active trenches.
-    if (planet.divergence.size() == size_t(grid.cells) && sc.flow.flux.size() == grid.edges.size()) {
+    if (planet.lid.divergence.size() == size_t(grid.cells) && sc.flow.flux.size() == grid.edges.size()) {
         const auto restoreDiv = [&](int begin, int end) {
             for (int i = begin; i < end; ++i) {
                 double net = 0.0;
@@ -451,7 +451,7 @@ void stepSphereTectonics(SpherePlanet& planet, double dtYears, LidHeat lidHeat, 
                     const int e = cEdges[k];
                     net += grid.edges[size_t(e)].left == i ? sc.flow.flux[size_t(e)] : -sc.flow.flux[size_t(e)];
                 }
-                planet.divergence[size_t(i)] = float(net / grid.area[size_t(i)]);
+                planet.lid.divergence[size_t(i)] = float(net / grid.area[size_t(i)]);
             }
         };
         if (workers && grid.cells >= 4096) workers->parallelFor(grid.cells, restoreDiv, 512);
@@ -472,13 +472,13 @@ void stepSphereTectonics(SpherePlanet& planet, double dtYears, LidHeat lidHeat, 
         const auto updateFaultSlip = [&](int begin, int end) {
             for (int i = begin; i < end; ++i) {
                 const double lidM = lithosphereDepthAt(planet, size_t(i));
-                if (lidM <= 0.0 || planet.magmaShare[size_t(i)] >= 1.0f) {
+                if (lidM <= 0.0 || planet.crust.magmaShare[size_t(i)] >= 1.0f) {
                     history[size_t(i)] = 0.0f;
                     continue;
                 }
                 double rate = 0.0;
                 if (hasDamage && planet.tectonics.damage[size_t(i)] > 0.0f) {
-                    const bool continentalRift = hasOpening && planet.felsic[size_t(i)] > 0.0;
+                    const bool continentalRift = hasOpening && planet.crust.felsic[size_t(i)] > 0.0;
                     const uint8_t deg = grid.degree[size_t(i)];
                     const auto& cEdges = grid.cellEdges[size_t(i)];
                     for (uint8_t k = 0; k < deg; ++k) {
@@ -499,7 +499,7 @@ void stepSphereTectonics(SpherePlanet& planet, double dtYears, LidHeat lidHeat, 
                 }
                 if (history[size_t(i)] == 0.0f && rate == 0.0) continue;
                 const double anomaly = hasMantleTemp ? double(planet.mantleTemp[size_t(i)]) : 0.0;
-                const double localSurface = planet.surfaceKelvin + planet.state.surfaceThermalResponse * anomaly;
+                const double localSurface = planet.climate.surfaceKelvin + planet.state.surfaceThermalResponse * anomaly;
                 const double ambientK = planet.state.mantlePotentialKelvin + anomaly;
                 const double interval = dtYears * rheology::lidDamageRecoveryPerYear(localSurface, ambientK);
                 const double healed = -core::exact::expm1(-interval);

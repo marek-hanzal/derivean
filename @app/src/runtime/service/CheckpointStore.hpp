@@ -1,7 +1,7 @@
 #pragma once
 
 #include "core/service/Workers.hpp"
-#include "sphere/type/SpherePlanet.hpp"
+#include "planet/type/Planet.hpp"
 
 #include <cstdint>
 #include <filesystem>
@@ -19,11 +19,11 @@ public:
     [[nodiscard]] const std::filesystem::path& directory() const noexcept { return dir_; }
 
     // Atomically serializes and persists `planet`, then prunes oldest entries above `maxFiles_`.
-    bool save(const sim::SpherePlanet& planet);
+    bool save(const planet::Planet& planet);
 
     // Returns the newest valid checkpoint for `(seed, icoLevel)` with `minAgeYears < committedAgeYears <= maxAgeYears`,
     // automatically skipping corrupted or incompatible files and avoiding disk decompression when no file beats `minAgeYears`.
-    [[nodiscard]] std::shared_ptr<const sim::SpherePlanet> loadNearest(
+    [[nodiscard]] std::shared_ptr<const planet::Planet> loadNearest(
         uint64_t seed, int icoLevel, double maxAgeYears, core::Workers* workers = nullptr,
         double minAgeYears = -1.0);
 

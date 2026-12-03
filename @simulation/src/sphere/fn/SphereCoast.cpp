@@ -14,6 +14,7 @@
 #include "sphere/fn/SphereOcean.hpp"
 #include "sphere/fn/SphereSurface.hpp"
 
+#include "ocean/constant/SeaLevel.hpp"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -26,7 +27,7 @@ namespace derivean::sim {
 namespace {
 
 struct MarineSurface {
-    double head{DryWaterLevel};
+    double head{ocean::DryWaterLevel};
     double open{};
 };
 
@@ -143,7 +144,7 @@ double waveSurplus(const WindWaves& waves, double fetch, double critical, double
     return surplus;
 }
 
-double cliffThreshold(const SpherePlanet& planet, size_t cell, material::Material rock) {
+double cliffThreshold(const planet::Planet& planet, size_t cell, material::Material rock) {
     const double strength = material::definitionOf(rock).compressiveStrength;
     const double damage = planet.tectonics.damage.empty() ? 0.0 : planet.tectonics.damage[cell];
     // Same wave force, quarrying fit and joint weakening as the coastal
@@ -187,19 +188,19 @@ double volumeAfter(const Retreat& retreat, double area, double exposed, double y
 
 } // namespace
 
-void erodeSphereCoasts(SpherePlanet& planet, double dtYears, core::Workers* workers,
-                       std::span<SphereRiverExchange> exchange) {
-    if (dtYears <= 0.0 || planet.surfaceWater <= 0.0) return;
+void erodeSphereCoasts(planet::Planet& planet, double dtYears, core::Workers* workers,
+                       std::span<hydrology::RiverExchange> exchange) {
+    if (dtYears <= 0.0 || planet.ocean.surfaceWater <= 0.0) return;
     const auto& grid = *planet.grid;
     const size_t n = size_t(grid.cells);
     if (!exchange.empty() && exchange.size() != n)
         throw std::invalid_argument("coastal exchanges must have one entry per cell");
-    if (planet.basaltSediment.empty()) planet.basaltSediment.assign(n, 0.0);
+    if (planet.crust.basaltSediment.empty()) planet.crust.basaltSediment.assign(n, 0.0);
     const auto pass = [&](const auto& work) {
         if (workers && grid.cells >= 1024) workers->parallelFor(grid.cells, work, 256);
         else work(0, grid.cells);
     };
-    const bool hasLakes = planet.freshwaterLevel.size() == n;
+    const bool hasLakes = planet.hydrology.freshwaterLevel.size() == n;
     struct CoastWorkspace {
         std::vector<MarineSurface> sea;
         std::vector<WindWaves> waves;
@@ -209,18 +210,18 @@ void erodeSphereCoasts(SpherePlanet& planet, double dtYears, core::Workers* work
     CoastWorkspace& ws = tlsWs;
     ws.sea.resize(n);
     auto& sea = ws.sea;
-    const bool hasTemp = planet.temperature.size() == n;
+    const bool hasTemp = planet.climate.temperature.size() == n;
     pass([&](int begin, int end) {
         for (int i = begin; i < end; ++i) {
             sea[i] = MarineSurface{};
             const double head = marineLevelAt(planet, size_t(i));
-            if (head == DryWaterLevel || (hasLakes && planet.freshwaterLevel[i] >= head)) continue;
+            if (head == ocean::DryWaterLevel || (hasLakes && planet.hydrology.freshwaterLevel[i] >= head)) continue;
             const double z = grid.centre[i].z;
             const double cosLat = std::sqrt(std::max(0.0, 1.0 - z * z));
             const double temperature = hasTemp
-                ? double(planet.temperature[i])
-                : oceanTemperatureForInsolation(cosLat, planet.surfaceKelvin);
-            sea[i] = {head, 1.0 - oceanIceCover(planet.salinity, temperature)};
+                ? double(planet.climate.temperature[i])
+                : oceanTemperatureForInsolation(cosLat, planet.climate.surfaceKelvin);
+            sea[i] = {head, 1.0 - oceanIceCover(planet.ocean.salinity, temperature)};
         }
     });
     ws.waves.resize(n);
@@ -234,7 +235,7 @@ void erodeSphereCoasts(SpherePlanet& planet, double dtYears, core::Workers* work
             bool coastal = false;
             for (int k = 0; k < grid.degree[i]; ++k) {
                 const int j = grid.neighbors[i][k];
-                coastal |= sea[j].head == DryWaterLevel && planet.elevation[j] > sea[i].head;
+                coastal |= sea[j].head == ocean::DryWaterLevel && planet.topography.elevation[j] > sea[i].head;
             }
             if (!coastal) continue;
             const geometry::Vec3 wind = prevailingSphereWind(grid.centre[i], planet.mantle.omega);
@@ -247,7 +248,7 @@ void erodeSphereCoasts(SpherePlanet& planet, double dtYears, core::Workers* work
             bool anyOnshore = false;
             for (int k = 0; k < grid.degree[i]; ++k) {
                 const int j = grid.neighbors[i][k];
-                if (sea[j].head != DryWaterLevel || planet.elevation[j] <= sea[i].head) continue;
+                if (sea[j].head != ocean::DryWaterLevel || planet.topography.elevation[j] <= sea[i].head) continue;
                 const auto& edge = grid.edges[grid.cellEdges[i][k]];
                 const geometry::Vec3 normal = edge.left == i ? edge.normal : -edge.normal;
                 if (dot(heading, normal) > 0.0) {
@@ -263,19 +264,19 @@ void erodeSphereCoasts(SpherePlanet& planet, double dtYears, core::Workers* work
     pass([&](int begin, int end) {
         for (int i = begin; i < end; ++i) {
             cuts[i] = ShoreCuts{};
-            const double bed = planet.elevation[i];
-            if (sea[i].head != DryWaterLevel || (hasLakes && planet.freshwaterLevel[i] > bed)) continue;
-            const double solid = 1.0 - double(planet.magmaShare[i]);
+            const double bed = planet.topography.elevation[i];
+            if (sea[i].head != ocean::DryWaterLevel || (hasLakes && planet.hydrology.freshwaterLevel[i] > bed)) continue;
+            const double solid = 1.0 - double(planet.crust.magmaShare[i]);
             if (solid <= 0.0) continue;
             const double area = grid.area[i];
-            const double lavaM = planet.magmaticCrust.empty() ? 0.0 : planet.magmaticCrust[i].lava.volume / area;
+            const double lavaM = planet.crust.magmaticCrust.empty() ? 0.0 : planet.crust.magmaticCrust[i].lava.volume / area;
             const double cover = sedimentVolume(planet, size_t(i));
-            const double residue = planet.alteredCrust.empty() ? 0.0 : residueVolume(planet.alteredCrust[i].residue);
-            const material::Material rock = planet.felsic[i] > 0.0 ? material::Material::Granite
-                                : planet.basalt[i] > 0.0 ? material::Material::Basalt
+            const double residue = planet.crust.alteredCrust.empty() ? 0.0 : residueVolume(planet.crust.alteredCrust[i].residue);
+            const material::Material rock = planet.crust.felsic[i] > 0.0 ? material::Material::Granite
+                                : planet.crust.basalt[i] > 0.0 ? material::Material::Basalt
                                 : material::Material::Eclogite;
-            const double availableRock = rock == material::Material::Granite ? planet.felsic[i]
-                                       : rock == material::Material::Basalt ? planet.basalt[i] : residue;
+            const double availableRock = rock == material::Material::Granite ? planet.crust.felsic[i]
+                                       : rock == material::Material::Basalt ? planet.crust.basalt[i] : residue;
             if (cover <= 0.0 && availableRock <= 0.0) continue;
             const double critical = cliffThreshold(planet, size_t(i), rock);
             auto& cut = cuts[i];
@@ -283,8 +284,8 @@ void erodeSphereCoasts(SpherePlanet& planet, double dtYears, core::Workers* work
             for (int k = 0; k < grid.degree[i]; ++k) {
                 const int j = grid.neighbors[i][k];
                 const double head = sea[j].head;
-                if (head == DryWaterLevel || sea[j].open <= 0.0 || bed <= head) continue;
-                const double depth = head - planet.elevation[j], relief = bed - head;
+                if (head == ocean::DryWaterLevel || sea[j].open <= 0.0 || bed <= head) continue;
+                const double depth = head - planet.topography.elevation[j], relief = bed - head;
                 const double cliff = relief - lavaM;
                 if (cliff <= 0.0 || depth <= 0.0) continue;
                 const auto& edge = grid.edges[grid.cellEdges[i][k]];
@@ -334,9 +335,9 @@ void erodeSphereCoasts(SpherePlanet& planet, double dtYears, core::Workers* work
     // A fixed order commits the independent face requests. Receivers were
     // marine at the start and are never donors during this interval.
     const auto cellStocks = [&](size_t cell) {
-        const double res = planet.alteredCrust.empty() ? 0.0 : planet.alteredCrust[cell].residue;
-        return std::array{planet.felsic[cell], planet.basalt[cell] + res,
-                          planet.sediment[cell], planet.basaltSediment[cell]};
+        const double res = planet.crust.alteredCrust.empty() ? 0.0 : planet.crust.alteredCrust[cell].residue;
+        return std::array{planet.crust.felsic[cell], planet.crust.basalt[cell] + res,
+                          planet.crust.sediment[cell], planet.crust.basaltSediment[cell]};
     };
     double releasedWater = 0.0;
     for (int i = 0; i < grid.cells; ++i) {
@@ -354,13 +355,13 @@ void erodeSphereCoasts(SpherePlanet& planet, double dtYears, core::Workers* work
                 const double fraction = result->faceVolumeRate[k] / result->volumeRate;
                 if (fraction <= 0.0) continue;
                 const size_t j = size_t(grid.neighbors[i][k]);
-                const double priorF = planet.sediment[j];
-                const double priorB = planet.basaltSediment[j];
-                planet.sediment[j] += fraction * cut.felsic;
-                planet.basaltSediment[j] += fraction * cut.basalt;
+                const double priorF = planet.crust.sediment[j];
+                const double priorB = planet.crust.basaltSediment[j];
+                planet.crust.sediment[j] += fraction * cut.felsic;
+                planet.crust.basaltSediment[j] += fraction * cut.basalt;
                 if (!exchange.empty()) {
-                    exchange[j].depositedM3[0] += planet.sediment[j] - priorF;
-                    exchange[j].depositedM3[1] += planet.basaltSediment[j] - priorB;
+                    exchange[j].depositedM3[0] += planet.crust.sediment[j] - priorF;
+                    exchange[j].depositedM3[1] += planet.crust.basaltSediment[j] - priorB;
                 }
                 placeSphereSurfaceWater(planet, j, fraction * cut.water);
             }

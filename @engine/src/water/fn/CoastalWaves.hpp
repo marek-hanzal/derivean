@@ -5,10 +5,13 @@
 
 #include <vector>
 
+namespace derivean::planet {
+struct Planet;
+} // namespace derivean::planet
+
 namespace derivean::geometry { struct TangentAnchor; }
 
 namespace derivean::sim {
-struct SpherePlanet;
 struct SphereWorld;
 }
 
@@ -33,7 +36,7 @@ void stepCoastalWaves(
     const sim::WaveField& field,
     Position eye,
     uint64_t& cursor,
-    const sim::SpherePlanet* planet = nullptr,
+    const planet::Planet* planet = nullptr,
     const geometry::TangentAnchor* anchor = nullptr,
     const sim::WaterFlowGrid* flow = nullptr);
 

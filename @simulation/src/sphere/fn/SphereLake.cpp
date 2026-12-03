@@ -2,7 +2,7 @@
 #include "sphere/fn/SphereLake.hpp"
 
 #include "hydrology/fn/Evaporation.hpp"
-#include "sphere/type/SpherePlanet.hpp"
+#include "planet/type/Planet.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -50,28 +50,28 @@ struct Pond {
     bool joinedDuringStep{};
 };
 
-bool shallowFirst(const SpherePlanet& planet, int32_t a, int32_t b) {
-    return std::tie(planet.elevation[a], a) < std::tie(planet.elevation[b], b);
+bool shallowFirst(const planet::Planet& planet, int32_t a, int32_t b) {
+    return std::tie(planet.topography.elevation[a], a) < std::tie(planet.topography.elevation[b], b);
 }
 
-double exposedLoss(const SpherePlanet& planet, size_t cell, std::span<const double> runoff) {
-    const float temperature = planet.temperature.empty() ? 15.0f : planet.temperature[cell] - 273.15f;
+double exposedLoss(const planet::Planet& planet, size_t cell, std::span<const double> runoff) {
+    const float temperature = planet.climate.temperature.empty() ? 15.0f : planet.climate.temperature[cell] - 273.15f;
     if (temperature <= 0.0f) return 0.0;
     // Runoff includes part of the same rain. A lake receives the balance directly.
-    const double rain = runoff.empty() ? 0.0 : planet.precipitation[cell];
+    const double rain = runoff.empty() ? 0.0 : planet.climate.precipitation[cell];
     return (double(hydrology::evaporativeDemand(temperature)) - rain) * planet.grid->area[cell]
         + (runoff.empty() ? 0.0 : runoff[cell]);
 }
 
-std::vector<Terrace> lakeTerraces(const SpherePlanet& planet, const LakeBasin& lake,
+std::vector<Terrace> lakeTerraces(const planet::Planet& planet, const LakeBasin& lake,
                                  std::span<const double> runoff, bool settling) {
     std::vector<Terrace> terraces;
-    const double lowest = planet.elevation[lake.floor.front()];
+    const double lowest = planet.topography.elevation[lake.floor.front()];
     if (lowest >= lake.spill) return {{lake.spill, 0.0, 0.0, 0.0}};
     terraces.reserve(lake.floor.size());
     double area = 0.0, loss = 0.0, volume = 0.0, floor = lowest;
     for (size_t k = 0; k < lake.floor.size();) {
-        const double next = planet.elevation[lake.floor[k]];
+        const double next = planet.topography.elevation[lake.floor[k]];
         if (next >= lake.spill) break;
         volume += area * (next - floor);
         floor = next;
@@ -79,7 +79,7 @@ std::vector<Terrace> lakeTerraces(const SpherePlanet& planet, const LakeBasin& l
             const size_t cell = size_t(lake.floor[k++]);
             area += planet.grid->area[cell];
             if (!settling) loss += exposedLoss(planet, cell, runoff);
-        } while (k < lake.floor.size() && planet.elevation[lake.floor[k]] == floor);
+        } while (k < lake.floor.size() && planet.topography.elevation[lake.floor[k]] == floor);
         terraces.push_back({floor, volume, area, loss});
     }
     return terraces;
@@ -146,21 +146,21 @@ LakeBalance balanceLake(const LakeBasin& lake, const std::vector<Terrace>& terra
     return {volume, lake.retained - initial, overflow, before - available};
 }
 
-void placeLakeWater(SpherePlanet& planet, const LakeBasin& lake, const std::vector<Terrace>& terraces,
+void placeLakeWater(planet::Planet& planet, const LakeBasin& lake, const std::vector<Terrace>& terraces,
                     double capacity, double volume) {
     if (volume <= 0.0) return;
     const auto top = terraceAbove(terraces, volume) - 1;
     const double stage = volume == capacity ? lake.spill : top->floor + (volume - top->volume) / top->area;
     double remaining = volume;
     for (int32_t cell : lake.floor) {
-        const double bed = planet.elevation[cell];
+        const double bed = planet.topography.elevation[cell];
         if (bed >= stage) break;
         const double inCell = std::min(remaining, (stage - bed) * planet.grid->area[cell]);
-        planet.freshwaterCellM3[cell] = inCell;
-        planet.freshwaterLevel[cell] = stage;
+        planet.hydrology.freshwaterCellM3[cell] = inCell;
+        planet.hydrology.freshwaterLevel[cell] = stage;
         remaining -= inCell;
     }
-    planet.freshwaterCellM3[lake.floor.front()] += remaining;
+    planet.hydrology.freshwaterCellM3[lake.floor.front()] += remaining;
 }
 
 int32_t rootOf(std::vector<Pond>& ponds, int32_t i) {
@@ -171,7 +171,7 @@ int32_t rootOf(std::vector<Pond>& ponds, int32_t i) {
     return i;
 }
 
-std::vector<Pond> localPonds(const SpherePlanet& planet, const LakeBasin& outer, const LakeWater& water) {
+std::vector<Pond> localPonds(const planet::Planet& planet, const LakeBasin& outer, const LakeWater& water) {
     std::vector<Pond> ponds;
     const auto& grid = *planet.grid;
     const int32_t outerId = water.basinOf[outer.floor.front()];
@@ -196,7 +196,7 @@ std::vector<Pond> localPonds(const SpherePlanet& planet, const LakeBasin& outer,
     return ponds;
 }
 
-void locateSpill(const SpherePlanet& planet, std::vector<Pond>& ponds, int32_t id,
+void locateSpill(const planet::Planet& planet, std::vector<Pond>& ponds, int32_t id,
                  const LakeBasin& outer, const LakeWater& water, bool settling) {
     const auto& grid = *planet.grid;
     auto& pond = ponds[id];
@@ -208,7 +208,7 @@ void locateSpill(const SpherePlanet& planet, std::vector<Pond>& ponds, int32_t i
             if (water.basinOf[j] != outerId) continue;
             const int32_t neighbor = rootOf(ponds, water.pondOf[j]);
             if (id == neighbor) continue;
-            const Spill saddle{std::max(planet.elevation[c], planet.elevation[j]),
+            const Spill saddle{std::max(planet.topography.elevation[c], planet.topography.elevation[j]),
                                std::min(c, j), std::max(c, j), neighbor};
             if (saddle.key() < pond.spill.key()) pond.spill = saddle;
         }
@@ -262,7 +262,7 @@ void closePondCapacity(Pond& pond) {
     pond.water.volume = pond.capacity;
 }
 
-LakeBalance combinePonds(SpherePlanet& planet, std::vector<Pond>& ponds, const LakeBasin& outer,
+LakeBalance combinePonds(planet::Planet& planet, std::vector<Pond>& ponds, const LakeBasin& outer,
                          const LakeWater& water, double& available, double dtYears, bool settling) {
     LakeBalance discharge;
     std::vector<size_t> visited(ponds.size(), 0);
@@ -339,10 +339,10 @@ double yearsToRecede(const Pond& pond, double targetVolume) {
     return years;
 }
 
-bool recedeThroughSaddle(SpherePlanet& planet, Pond& pond, const LakeWater& water,
+bool recedeThroughSaddle(planet::Planet& planet, Pond& pond, const LakeWater& water,
                          double years, double& available, LakeBalance& discharge) {
-    if (pond.connectedAt <= planet.elevation[pond.basin.floor.front()]) return false;
-    const auto& bed = planet.elevation;
+    if (pond.connectedAt <= planet.topography.elevation[pond.basin.floor.front()]) return false;
+    const auto& bed = planet.topography.elevation;
     const auto& grid = *planet.grid;
     double joinedVolume = 0.0;
     for (int32_t cell : pond.basin.floor) {
@@ -424,7 +424,7 @@ bool recedeThroughSaddle(SpherePlanet& planet, Pond& pond, const LakeWater& wate
 
 } // namespace
 
-LakeRelease advanceSphereLake(SpherePlanet& planet, LakeBasin& lake, const LakeWater& water,
+LakeRelease advanceSphereLake(planet::Planet& planet, LakeBasin& lake, const LakeWater& water,
                               double dtYears, double& available, bool settling) {
     if (lake.inflow <= 0.0 && lake.retained <= 0.0 &&
         (dtYears <= 0.0 || available <= 0.0)) return {};

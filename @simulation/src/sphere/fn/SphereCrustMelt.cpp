@@ -33,11 +33,11 @@ double fastErfc(double x) {
 
 } // namespace
 
-CrustMeltTransfer meltHydratedCrust(SpherePlanet& planet, size_t i, const MagmaticStock& cooling,
+CrustMeltTransfer meltHydratedCrust(planet::Planet& planet, size_t i, const tectonics::MagmaticStock& cooling,
                                     BasaltContact contact, double diffusionM, double surfaceK, double mantleK) {
-    if (planet.alteredCrust.empty() || cooling.volume <= 0.0 || cooling.enthalpy <= 0.0) return {};
-    auto& altered = planet.alteredCrust[i];
-    const double basalt = planet.basalt[i];
+    if (planet.crust.alteredCrust.empty() || cooling.volume <= 0.0 || cooling.enthalpy <= 0.0) return {};
+    auto& altered = planet.crust.alteredCrust[i];
+    const double basalt = planet.crust.basalt[i];
     const double area = planet.grid->area[i];
     // Integrate the Carslaw-Jaeger thermal pulse out to 3*diffusionM (erfc(1.5) = 0.034,
     // capturing >96% of conductive heat transfer instead of truncating at 1*diffusionM).
@@ -111,7 +111,7 @@ CrustMeltTransfer meltHydratedCrust(SpherePlanet& planet, size_t i, const Magmat
     // depletes m times (1 / yield - 1) as residue, leaving the rest fertile.
     const double reactedVolume = madeMass / (petrology::BasaltDensity * petrology::MaximumFelsicMelt);
     const double released = std::min(altered.buriedWater, reactedVolume * waterPerM3);
-    planet.basalt[i] -= reactedVolume;
+    planet.crust.basalt[i] -= reactedVolume;
     altered.residue += reactedVolume - madeMass / petrology::BasaltDensity;
     altered.buriedWater -= released;
     const double carried = std::min(cooling.enthalpy, meltEnergy * share);

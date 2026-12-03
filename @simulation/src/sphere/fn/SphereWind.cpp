@@ -72,23 +72,23 @@ double sandMassFlux(double speed, double airDensity, double grainDensity) {
 
 } // namespace
 
-SphereWindStep transportSphereSand(SpherePlanet& planet, double years, bool annualClimate, core::Workers* workers,
-                                   std::span<SphereRiverExchange> exchange) {
+SphereWindStep transportSphereSand(planet::Planet& planet, double years, bool annualClimate, core::Workers* workers,
+                                   std::span<hydrology::RiverExchange> exchange) {
     if (!(years > 0.0 && std::isfinite(years) && planet.state.surfacePressurePa > 0.0 &&
-          std::isfinite(planet.state.surfacePressurePa)) || !planet.grid || planet.sediment.empty())
+          std::isfinite(planet.state.surfacePressurePa)) || !planet.grid || planet.crust.sediment.empty())
         return {};
     const auto& grid = *planet.grid;
     const size_t count = size_t(grid.cells);
     if (!exchange.empty() && exchange.size() != count)
         throw std::invalid_argument("aeolian exchanges must have one entry per cell");
-    if (planet.sediment.size() != count || planet.elevation.size() != count) return {};
-    const bool hasBasaltSed = planet.basaltSediment.size() == count;
+    if (planet.crust.sediment.size() != count || planet.topography.elevation.size() != count) return {};
+    const bool hasBasaltSed = planet.crust.basaltSediment.size() == count;
     const double bare = 1.0 - std::clamp(planet.state.landFlora, 0.0, 1.0);
     if (bare <= 0.0) return {};
 
     bool anySediment = false;
     for (size_t i = 0; i < count; ++i) {
-        if (planet.sediment[i] > 0.0 || (hasBasaltSed && planet.basaltSediment[i] > 0.0)) {
+        if (planet.crust.sediment[i] > 0.0 || (hasBasaltSed && planet.crust.basaltSediment[i] > 0.0)) {
             anySediment = true;
             break;
         }
@@ -101,15 +101,15 @@ SphereWindStep transportSphereSand(SpherePlanet& planet, double years, bool annu
     const double datum = weatherDatum(planet);
     const auto gas = radiation::airColumnGas({planet.state.co2Bar * Bar, planet.state.oxygenBar * Bar});
     const double vaporKgM2 = std::max(0.0, vaporWaterVolume(planet) * physics::LiquidEquivalentDensity / PlanetArea);
-    const double refKelvin = std::max(50.0, planet.surfaceKelvin);
+    const double refKelvin = std::max(50.0, planet.climate.surfaceKelvin);
     const auto datumThermo = radiation::airPointThermodynamics(gas, planet.state.surfacePressurePa, refKelvin, vaporKgM2);
     const double envLapse = datumThermo.dryLapseKelvinPerM;
     const double tropopauseK = planetTropopauseKelvin(planet);
     const double seconds = years * astronomy::JulianYear;
-    const bool hasLakes = planet.freshwaterLevel.size() == count;
-    const bool hasMagma = planet.magmaShare.size() == count;
-    const bool hasTemp = annualClimate && planet.temperature.size() == count;
-    const bool hasRain = annualClimate && planet.precipitation.size() == count;
+    const bool hasLakes = planet.hydrology.freshwaterLevel.size() == count;
+    const bool hasMagma = planet.crust.magmaShare.size() == count;
+    const bool hasTemp = annualClimate && planet.climate.temperature.size() == count;
+    const bool hasRain = annualClimate && planet.climate.precipitation.size() == count;
 
     struct WindScratch {
         std::vector<SandRequest> requests;
@@ -122,20 +122,20 @@ SphereWindStep transportSphereSand(SpherePlanet& planet, double years, bool annu
     const auto plan = [&](int begin, int end) {
         for (int i = begin; i < end; ++i) {
             const size_t idx = size_t(i);
-            const double felsicSed = planet.sediment[idx];
-            const double basaltSed = hasBasaltSed ? planet.basaltSediment[idx] : 0.0;
+            const double felsicSed = planet.crust.sediment[idx];
+            const double basaltSed = hasBasaltSed ? planet.crust.basaltSediment[idx] : 0.0;
             const double totalSolid = felsicSed + basaltSed;
             if (!(totalSolid > 0.0) || lithosphereDepthAt(planet, idx) <= 0.0) continue;
-            const double height = planet.elevation[idx];
-            if (marineLevelAt(planet, idx) > height || (hasLakes && planet.freshwaterLevel[idx] > height)) continue;
-            const float magma = hasMagma ? planet.magmaShare[idx] : 0.0f;
+            const double height = planet.topography.elevation[idx];
+            if (marineLevelAt(planet, idx) > height || (hasLakes && planet.hydrology.freshwaterLevel[idx] > height)) continue;
+            const float magma = hasMagma ? planet.crust.magmaShare[idx] : 0.0f;
             if (magma >= 0.35f) continue;
             const double exposed = std::clamp(1.0 - double(magma), 0.0, 1.0);
             if (exposed <= 0.0) continue;
 
-            const double kelvin = hasTemp ? double(planet.temperature[idx]) : planet.surfaceKelvin;
+            const double kelvin = hasTemp ? double(planet.climate.temperature[idx]) : planet.climate.surfaceKelvin;
             if (!(kelvin > 0.0 && std::isfinite(kelvin))) continue;
-            const float rain = hasRain ? planet.precipitation[idx] : 0.0f;
+            const float rain = hasRain ? planet.climate.precipitation[idx] : 0.0f;
             const double dry = kelvin <= 273.15 && rain > 0.0f ? 0.0 : double(hydrology::aridityOf(rain, float(kelvin - 273.15)));
             if (dry <= 0.0) continue;
 
@@ -164,7 +164,7 @@ SphereWindStep transportSphereSand(SpherePlanet& planet, double years, bool annu
                 if (outward <= 0.0) continue;
                 const size_t next = size_t(grid.neighbors[idx][k]);
                 if (lithosphereDepthAt(planet, next) <= 0.0 ||
-                    (hasMagma && planet.magmaShare[next] >= 0.35f)) continue;
+                    (hasMagma && planet.crust.magmaShare[next] >= 0.35f)) continue;
                 request.width[k] = face.length * outward;
                 request.lastFace = k;
                 width += request.width[k];
@@ -195,9 +195,9 @@ SphereWindStep transportSphereSand(SpherePlanet& planet, double years, bool annu
             if (hasBasaltSed) arrivingBasalt.assign(count, 0.0);
             allocated = true;
         }
-        const double reqFelsic = std::min(planet.sediment[idx], planet.sediment[idx] * request.share);
+        const double reqFelsic = std::min(planet.crust.sediment[idx], planet.crust.sediment[idx] * request.share);
         const double reqBasalt = hasBasaltSed
-            ? std::min(planet.basaltSediment[idx], planet.basaltSediment[idx] * request.share) : 0.0;
+            ? std::min(planet.crust.basaltSediment[idx], planet.crust.basaltSediment[idx] * request.share) : 0.0;
         if (!(reqFelsic > 0.0 || reqBasalt > 0.0)) continue;
 
         double remFelsic = reqFelsic;
@@ -216,13 +216,13 @@ SphereWindStep transportSphereSand(SpherePlanet& planet, double years, bool annu
             sentFelsic += df;
             sentBasalt += db;
         }
-        const double priorF = planet.sediment[idx];
-        const double priorB = hasBasaltSed ? planet.basaltSediment[idx] : 0.0;
-        planet.sediment[idx] = std::max(0.0, planet.sediment[idx] - sentFelsic);
-        if (hasBasaltSed) planet.basaltSediment[idx] = std::max(0.0, planet.basaltSediment[idx] - sentBasalt);
+        const double priorF = planet.crust.sediment[idx];
+        const double priorB = hasBasaltSed ? planet.crust.basaltSediment[idx] : 0.0;
+        planet.crust.sediment[idx] = std::max(0.0, planet.crust.sediment[idx] - sentFelsic);
+        if (hasBasaltSed) planet.crust.basaltSediment[idx] = std::max(0.0, planet.crust.basaltSediment[idx] - sentBasalt);
         if (!exchange.empty()) {
-            exchange[idx].removedM3[2] += priorF - planet.sediment[idx];
-            if (hasBasaltSed) exchange[idx].removedM3[3] += priorB - planet.basaltSediment[idx];
+            exchange[idx].removedM3[2] += priorF - planet.crust.sediment[idx];
+            if (hasBasaltSed) exchange[idx].removedM3[3] += priorB - planet.crust.basaltSediment[idx];
         }
         moved = true;
     }
@@ -231,13 +231,13 @@ SphereWindStep transportSphereSand(SpherePlanet& planet, double years, bool annu
     // Arrivals join the bed only after all donors have paid, so a wet
     // receiver traps incoming sand without re-donating in the same step.
     for (size_t i = 0; i < count; ++i) {
-        const double priorF = planet.sediment[i];
-        const double priorB = hasBasaltSed ? planet.basaltSediment[i] : 0.0;
-        planet.sediment[i] += arrivingFelsic[i];
-        if (hasBasaltSed) planet.basaltSediment[i] += arrivingBasalt[i];
+        const double priorF = planet.crust.sediment[i];
+        const double priorB = hasBasaltSed ? planet.crust.basaltSediment[i] : 0.0;
+        planet.crust.sediment[i] += arrivingFelsic[i];
+        if (hasBasaltSed) planet.crust.basaltSediment[i] += arrivingBasalt[i];
         if (!exchange.empty()) {
-            exchange[i].depositedM3[0] += planet.sediment[i] - priorF;
-            if (hasBasaltSed) exchange[i].depositedM3[1] += planet.basaltSediment[i] - priorB;
+            exchange[i].depositedM3[0] += planet.crust.sediment[i] - priorF;
+            if (hasBasaltSed) exchange[i].depositedM3[1] += planet.crust.basaltSediment[i] - priorB;
         }
     }
     return {true};

@@ -10,6 +10,7 @@
 #include "sphere/fn/VolcanicSource.hpp"
 #include "petrology/fn/TephraFall.hpp"
 
+#include "ocean/constant/SeaLevel.hpp"
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -24,7 +25,7 @@ constexpr double NoTime = std::numeric_limits<double>::infinity();
 constexpr uint32_t SourceCell = uint32_t(VolcanicFlowHalfCells * VolcanicFlowSide + VolcanicFlowHalfCells);
 
 struct PlannedFlow {
-    GeoEvent event;
+    seismology::GeoEvent event;
     VolcanicFlowStages stages;
     double collapseHeadM{};
 };
@@ -120,9 +121,9 @@ void layProximal(VolcanicDepositRegion& deposits, double volume, double totalVol
     }
 }
 
-std::vector<PlannedFlow> plan(std::span<const GeoSite> sites, double from, double to, double& nextStart) {
+std::vector<PlannedFlow> plan(std::span<const seismology::GeoSite> sites, double from, double to, double& nextStart) {
     std::vector<PlannedFlow> into;
-    for (const GeoSite& site : sites) {
+    for (const seismology::GeoSite& site : sites) {
         if (site.submarine) continue;
         const auto forecast = volcanicForecast(site, from);
         if (!forecast) continue;
@@ -131,7 +132,7 @@ std::vector<PlannedFlow> plan(std::span<const GeoSite> sites, double from, doubl
         const auto cycleStages = volcanicFlowStages(forecast->event);
         const double lookback = std::max(forecast->event.durationSec + cycleStages.lavaDurationSeconds,
                                          cycleStages.pyroclastStartSeconds + cycleStages.pyroclastDurationSeconds - start);
-        std::vector<GeoEvent> events;
+        std::vector<seismology::GeoEvent> events;
         appendEruptions(std::span{&site, 1}, from - lookback, to, events);
         for (const auto& event : events) {
             const auto stages = volcanicFlowStages(event);
@@ -159,13 +160,13 @@ struct VolcanicDebit {
 // from local planet.magmaticCrust (or deep mantle feeder ledger) into planet.ledger.liveVolcanic*
 // rather than double-crediting planet.felsic/basalt/sediment alongside VolcanicDepositRegion.
 // Exsolved magmatic H2O enters atmospheric vapour directly without mutating dry freshwaterCellM3.
-VolcanicDebit debitVolcanicEmission(SpherePlanet& planet, int32_t siteCell, bool silicic, double totalM3) {
+VolcanicDebit debitVolcanicEmission(planet::Planet& planet, int32_t siteCell, bool silicic, double totalM3) {
     if (!(totalM3 > 0.0) || !planet.grid || siteCell < 0) return {};
     const size_t n = size_t(planet.grid->cells);
     const size_t i = size_t(siteCell);
     if (i >= n) return {};
 
-    auto takeStock = [&](MagmaticStock& stock, double wanted) {
+    auto takeStock = [&](tectonics::MagmaticStock& stock, double wanted) {
         if (!(wanted > 0.0) || !(stock.volume > 0.0)) return 0.0;
         const double taken = std::min(stock.volume, wanted);
         const double frac = taken / stock.volume;
@@ -183,8 +184,8 @@ VolcanicDebit debitVolcanicEmission(SpherePlanet& planet, int32_t siteCell, bool
 
     double remaining = totalM3;
     VolcanicDebit debit;
-    if (planet.magmaticCrust.size() == n) {
-        auto& mc = planet.magmaticCrust[i];
+    if (planet.crust.magmaticCrust.size() == n) {
+        auto& mc = planet.crust.magmaticCrust[i];
         if (silicic) {
             const double fromFelsic = takeStock(mc.felsic, remaining);
             debit.felsicM3 += fromFelsic;
@@ -217,7 +218,7 @@ VolcanicDebit debitVolcanicEmission(SpherePlanet& planet, int32_t siteCell, bool
     return debit;
 }
 
-void emit(VolcanicFlowState& state, SpherePlanet& planet, const PlannedFlow& flow, double from, double to, bool lavaWindow,
+void emit(VolcanicFlowState& state, planet::Planet& planet, const PlannedFlow& flow, double from, double to, bool lavaWindow,
           std::map<int32_t, VolcanicFlowEdits>& changes) {
     constexpr double DenseAshRockKgM3 = 2600.0;
     const auto& s = flow.stages;
@@ -261,7 +262,7 @@ void emit(VolcanicFlowState& state, SpherePlanet& planet, const PlannedFlow& flo
 
 } // namespace
 
-VolcanicFlowUpdate advanceVolcanicFlows(VolcanicFlowState& state, SpherePlanet& planet, std::span<const GeoSite> sites,
+VolcanicFlowUpdate advanceVolcanicFlows(VolcanicFlowState& state, planet::Planet& planet, std::span<const seismology::GeoSite> sites,
                                         double target, int maxQuanta, const SpectralAir* air) {
     if (!state.initialized && std::isfinite(target)) {
         state.initialized = true;
@@ -318,7 +319,7 @@ VolcanicFlowUpdate advanceVolcanicFlows(VolcanicFlowState& state, SpherePlanet& 
                 const auto terrain = sampleSphereTerrain(planet, dir);
                 const auto& d = terrain.volcanicDeposit;
                 const double base = terrain.ground - d.lavaM - d.pyroclastM + d.iceMeltM;
-                const double water = std::max({terrain.oceanConnected ? terrain.seaLevel : DryWaterLevel,
+                const double water = std::max({terrain.oceanConnected ? terrain.seaLevel : ocean::DryWaterLevel,
                     terrain.freshwaterLevel, terrain.riverLevel});
                 const auto substrate = d.lavaM + d.pyroclastM > 0.0 ? terrain.preVolcanicSurface : terrain.surface;
                 const double cover = d.lavaM + d.pyroclastM > 0.0 ? terrain.preVolcanicCoverM : terrain.cover;

@@ -1,7 +1,7 @@
 #pragma once
 
 #include "game/type/Frame.hpp"
-#include "sphere/type/GeoEvents.hpp"
+#include "seismology/type/GeoEvents.hpp"
 
 namespace derivean {
 
@@ -23,7 +23,7 @@ struct VolcanoWave {
     double soundSpeedMs{};
 };
 
-VolcanoWave volcanoWave(const sim::GeoEvent& event, double groundDistanceM, double airDistanceM,
+VolcanoWave volcanoWave(const seismology::GeoEvent& event, double groundDistanceM, double airDistanceM,
                         double ventRadiusM, double temperatureK, double pressurePa);
 double projectVolcano(Game& game, Frame& frame, geometry::Vec3 observer, double temperatureK,
                       double pressurePa, bool discontinuity);

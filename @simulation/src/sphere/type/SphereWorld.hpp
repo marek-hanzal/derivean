@@ -5,13 +5,14 @@
 #include "geometry/constant/Sphere.hpp"
 #include "geometry/type/Vec3.hpp"
 #include "material/constant/Materials.hpp"
-#include "sphere/type/GeoEvents.hpp"
-#include "sphere/type/Impacts.hpp"
+#include "seismology/type/GeoEvents.hpp"
+#include "impacts/type/Impacts.hpp"
 #include "sphere/type/SpectralAir.hpp"
-#include "sphere/type/SpherePlanet.hpp"
+#include "planet/type/Planet.hpp"
 #include "sphere/type/Tsunami.hpp"
 #include "sphere/type/VolcanicFlow.hpp"
 
+#include "ocean/constant/SeaLevel.hpp"
 #include <cstdint>
 #include <vector>
 
@@ -20,14 +21,14 @@ namespace derivean::sim {
 // Unified sphere-first world state: icosahedral dual Voronoi planet + pure spectral Y_lm atmosphere
 // + S2 astronomical Earth-Sun-Moon geometry + live seismic/volcanic geodynamics. No flat planet, no cubed-sphere seams.
 struct SphereWorld {
-    SpherePlanet planet;
+    planet::Planet planet;
     SpectralAir air;
     astronomy::Instant instant;
     astronomy::Sky sky;
-    std::vector<GeoSite> geoSites;
-    std::vector<GeoEvent> activeEvents;
-    std::vector<ImpactEvent> activeImpacts;
-    std::vector<GeoEvent> visibleEruptions; // active columns and their short post-cutoff tails
+    std::vector<seismology::GeoSite> geoSites;
+    std::vector<seismology::GeoEvent> activeEvents;
+    std::vector<impacts::ImpactEvent> activeImpacts;
+    std::vector<seismology::GeoEvent> visibleEruptions; // active columns and their short post-cutoff tails
     VolcanicFlowState volcanicFlows;
     TsunamiState tsunamis;
 };
@@ -43,8 +44,8 @@ struct SphereSample {
     double groundHeight{};   // m above PlanetRadius
     double rockHeight{};     // m above PlanetRadius
     double seaLevel{};       // m above PlanetRadius
-    double freshwaterLevel{DryWaterLevel}; // m above PlanetRadius (> groundHeight in lakes; DREV-014)
-    double riverLevel{DryWaterLevel};      // m above PlanetRadius (> groundHeight in running channels)
+    double freshwaterLevel{ocean::DryWaterLevel}; // m above PlanetRadius (> groundHeight in lakes; DREV-014)
+    double riverLevel{ocean::DryWaterLevel};      // m above PlanetRadius (> groundHeight in running channels)
     geometry::Vec3 riverVelocity{};                  // m/s tangent channel velocity in ECEF
     double riverDischarge{}; // m³/yr persisted fluvial discharge (DREV-014)
     double waterDepth{};     // m (> 0 under ocean or freshwater)
@@ -82,8 +83,8 @@ struct SphereSample {
     double seaIce{};         // 0..1 polar sea-ice concentration (zero on dry land or warm ocean)
     double freshwaterIce{};  // 0..1 seasonal freshwater lake/river ice cover (Stefan 1891; Ashton 1986)
     double freshwaterIceThicknessM{}; // m seasonal freshwater lake/river ice thickness
-    GeoEventSummary geoEvents; // live global seismic & volcanic activity relative to this site
-    ImpactSummary impacts;     // preserved planetary impact craters & active bolides relative to this site
+    seismology::GeoEventSummary geoEvents; // live global seismic & volcanic activity relative to this site
+    impacts::ImpactSummary impacts;     // preserved planetary impact craters & active bolides relative to this site
 
     // Space & Gravity
     geometry::Vec3 gravity;            // m/s² radial toward centre

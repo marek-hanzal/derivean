@@ -33,7 +33,7 @@ double mobileVolume(const VolcanicFlowRegion& region, VolcanicFlowKind kind) {
 }
 
 void checkStages() {
-    GeoSite chamber{.unitDir = {1.0, 0.0, 0.0}, .kind = GeoEventKind::Eruption, .silicic = true,
+    seismology::GeoSite chamber{.unitDir = {1.0, 0.0, 0.0}, .kind = seismology::GeoEventKind::Eruption, .silicic = true,
                     .chamberM3 = 20e9, .magmaSupplyM3S = 100.0, .silicaMassFraction = 0.63};
     const auto prediction = volcanicForecast(chamber, 1.0);
     require(prediction && !prediction->ongoing && !prediction->previous && prediction->pressurePa > 0.0,
@@ -231,14 +231,14 @@ void checkFirstJump() {
     require(world.volcanicFlows.initialized && world.volcanicFlows.solvedSeconds == world.instant.seconds,
             "a freshly evolved world owns a ground-flow clock before the first command");
     const auto ventSite = std::ranges::find_if(world.geoSites,
-        [](const GeoSite& site) { return site.kind == GeoEventKind::Eruption && !site.submarine; });
+        [](const seismology::GeoSite& site) { return site.kind == seismology::GeoEventKind::Eruption && !site.submarine; });
     require(ventSite != world.geoSites.end(), "mature terrain supplies a dry vent datum");
     const auto naturalForecast = volcanicForecast(*ventSite, world.instant.seconds);
     require(naturalForecast && naturalForecast->event.releasedVolumeM3 > 0.0,
             "a chamber supplied by the mature geology predicts a positive release");
     // Hold the chamber conditions fixed while exercising the evolved terrain
     // and its production clock, deposit snapshots and vent refresh.
-    GeoSite source = *ventSite;
+    seismology::GeoSite source = *ventSite;
     source.silicic = true;
     source.silicaMassFraction = 0.63;
     source.chamberM3 = 20e9;
@@ -267,15 +267,15 @@ void checkFirstJump() {
     require(before.pyroclastM > 0.0 && before.pyroclastM == single.pyroclastM
            && !volcanicFlowsNear(world, source.unitDir, 2500.0, 24).empty(),
            "first jump finds an active density current and publishes its real deposit", before.pyroclastM);
-    const SpherePlanet old = world.planet;
+    const planet::Planet old = world.planet;
     const auto later = advanceVolcanicFlows(world, target + 120.0, 128);
     require(later.ready && !later.changedPatches.empty() && old.volcanicDeposits != world.planet.volcanicDeposits
            && volcanicFlowDepositAt(old, source.unitDir).pyroclastM == before.pyroclastM
            && volcanicFlowDepositAt(world.planet, source.unitDir).pyroclastM > before.pyroclastM,
            "later flow builds a new footprint while immutable terrain snapshots retain old strata");
     locateVolcanicVents(world.planet);
-    const auto& vents = world.planet.volcanicVents;
-    const auto vent = std::ranges::find_if(vents, [&](const VolcanicVent& v) { return v.site.cell == source.cell; });
+    const auto& vents = world.planet.volcanism.vents;
+    const auto vent = std::ranges::find_if(vents, [&](const volcanism::VolcanicVent& v) { return v.site.cell == source.cell; });
     const auto column = sampleSphereTerrain(world.planet, source.unitDir);
     require(vent != vents.end() && std::abs(vent->site.ventElevationM + column.volcanicDeposit.lavaM +
            column.volcanicDeposit.pyroclastM - column.volcanicDeposit.iceMeltM - column.ground) < 1e-6,
@@ -285,7 +285,7 @@ void checkFirstJump() {
            budgetError(world.planet));
     const double debitedLive = world.planet.ledger.liveVolcanicFelsic + world.planet.ledger.liveVolcanicBasalt;
     const double emittedSurface = world.volcanicFlows.emittedM3[0] + world.volcanicFlows.emittedM3[1];
-    require(debitedLive > emittedSurface && world.planet.felsic == old.felsic && world.planet.basalt == old.basalt,
+    require(debitedLive > emittedSurface && world.planet.crust.felsic == old.crust.felsic && world.planet.crust.basalt == old.crust.basalt,
            "live volcanic debit tracks surface flows plus airborne ash without double-crediting macro planet crust",
            debitedLive - emittedSurface);
 

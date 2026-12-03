@@ -617,15 +617,15 @@ void testInspectorAndEpochs() {
     // Verify active Earthquake & Volcanic Eruption markers surface as severe EQ / VOLC pins on the 3D globe.
     derivean::GlobalWeatherMap emptyWx{};
     derivean::sim::SphereWorld mockWorld{};
-    derivean::sim::GeoEvent eq{};
+    derivean::seismology::GeoEvent eq{};
     eq.id = 1;
-    eq.kind = derivean::sim::GeoEventKind::Earthquake;
+    eq.kind = derivean::seismology::GeoEventKind::Earthquake;
     eq.unitDir = {1.0, 0.0, 0.0};
     eq.magnitude = 7.6;
     eq.submarine = true;
-    derivean::sim::GeoEvent volc{};
+    derivean::seismology::GeoEvent volc{};
     volc.id = 2;
-    volc.kind = derivean::sim::GeoEventKind::Eruption;
+    volc.kind = derivean::seismology::GeoEventKind::Eruption;
     volc.unitDir = {0.0, 1.0, 0.0};
     volc.magnitude = 4.2;
     mockWorld.activeEvents = {eq, volc};
@@ -733,7 +733,7 @@ void testTsunamiWaterline() {
     // Active bolide/impactor surfaces as severe IMP pin on the 3D globe.
     derivean::GlobalWeatherMap impWx{};
     derivean::sim::SphereWorld impWorld{};
-    derivean::sim::ImpactEvent impEv{};
+    derivean::impacts::ImpactEvent impEv{};
     impEv.id = 99;
     impEv.unitDir = {0.0, 0.0, 1.0};
     impEv.tntKilotons = 2400.0;
@@ -856,11 +856,11 @@ void testCheckpointStoreAndGlobeLanding() {
         expect(store.save(p30), "CheckpointStore saves 30 Myr checkpoint");
 
         const auto near20 = store.loadNearest(777, 2, 20.0e6);
-        expect(near20 != nullptr && near20->time == p10.time && near20->elevation == p10.elevation,
+        expect(near20 != nullptr && near20->time == p10.time && near20->topography.elevation == p10.topography.elevation,
                "CheckpointStore loadNearest(20 Myr) returns exact 10 Myr checkpoint");
 
         const auto near50 = store.loadNearest(777, 2, 50.0e6);
-        expect(near50 != nullptr && near50->time == p30.time && near50->elevation == p30.elevation,
+        expect(near50 != nullptr && near50->time == p30.time && near50->topography.elevation == p30.topography.elevation,
                "CheckpointStore loadNearest(50 Myr) returns exact 30 Myr checkpoint");
 
         // Corrupt the 30 Myr checkpoint file and verify graceful CRC32 fallback to 10 Myr.
@@ -907,9 +907,9 @@ void testCheckpointStoreAndGlobeLanding() {
             expect(exact.status == derivean::sim::SphereCheckpointStatus::Ok
                        && exact.planet.has_value()
                        && exact.planet->time == p30.time
-                       && exact.planet->elevation == p30.elevation
-                       && exact.planet->felsic == p30.felsic
-                       && exact.planet->basalt == p30.basalt,
+                       && exact.planet->topography.elevation == p30.topography.elevation
+                       && exact.planet->crust.felsic == p30.crust.felsic
+                       && exact.planet->crust.basalt == p30.crust.basalt,
                    "Matching schema + physicsModelVersion round-trips bit-identically");
 
             const auto mismatch = derivean::sim::loadSphereCheckpoint(bytes, nullptr, savedPhysicsVer + 1);

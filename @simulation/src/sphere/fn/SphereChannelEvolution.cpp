@@ -17,6 +17,7 @@
 #include "sphere/fn/SphereMarine.hpp"
 #include "sphere/type/SphereChannels.hpp"
 
+#include "ocean/constant/SeaLevel.hpp"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -38,12 +39,12 @@ struct BedCapacity {
     bool stable{};
 };
 
-double headAt(const SpherePlanet& planet, int32_t i) {
-    const double fresh = planet.freshwaterLevel.empty() ? DryWaterLevel : planet.freshwaterLevel[size_t(i)];
+double headAt(const planet::Planet& planet, int32_t i) {
+    const double fresh = planet.hydrology.freshwaterLevel.empty() ? ocean::DryWaterLevel : planet.hydrology.freshwaterLevel[size_t(i)];
     return std::max(marineLevelAt(planet, size_t(i)), fresh);
 }
 
-BedCapacity capacity(const SpherePlanet& planet, const SphereLandform& bed, std::span<const int32_t> faces) {
+BedCapacity capacity(const planet::Planet& planet, const SphereLandform& bed, std::span<const int32_t> faces) {
     if (faces.empty()) return {};
     const auto& grid = *planet.grid;
     const double head = headAt(planet, grid.triangles[size_t(faces.front())].v.front());
@@ -52,20 +53,20 @@ BedCapacity capacity(const SpherePlanet& planet, const SphereLandform& bed, std:
     for (const int32_t face : faces) {
         std::array<double, 4> base{inf, inf, inf, inf}, relief{inf, inf, inf, inf};
         double low = inf, high = -inf, reliefLow = inf, reliefHigh = -inf;
-        bool seaCanReach = planet.oceanMask.empty();
+        bool seaCanReach = planet.ocean.oceanMask.empty();
         for (const int32_t i : grid.triangles[size_t(face)].v) {
-            if (planet.magmaShare[size_t(i)] >= 0.35f || headAt(planet, i) != head) return {};
+            if (planet.crust.magmaShare[size_t(i)] >= 0.35f || headAt(planet, i) != head) return {};
             const double area = grid.area[size_t(i)];
-            const double basaltCover = planet.basaltSediment.empty() ? 0.0 : planet.basaltSediment[size_t(i)];
-            const std::array stocks{planet.felsic[size_t(i)], planet.basalt[size_t(i)],
-                                    planet.sediment[size_t(i)], basaltCover};
+            const double basaltCover = planet.crust.basaltSediment.empty() ? 0.0 : planet.crust.basaltSediment[size_t(i)];
+            const std::array stocks{planet.crust.felsic[size_t(i)], planet.crust.basalt[size_t(i)],
+                                    planet.crust.sediment[size_t(i)], basaltCover};
             for (size_t layer = 0; layer < base.size(); ++layer) {
                 const double thickness = stocks[layer] * Bulk[layer] / area;
                 base[layer] = std::min(base[layer], thickness);
             }
-            high = std::max(high, double(planet.elevation[size_t(i)]));
-            low = std::min(low, double(planet.elevation[size_t(i)]));
-            seaCanReach |= !planet.oceanMask.empty() && planet.oceanMask[size_t(i)] > SphereOceanMaskCutoff;
+            high = std::max(high, double(planet.topography.elevation[size_t(i)]));
+            low = std::min(low, double(planet.topography.elevation[size_t(i)]));
+            seaCanReach |= !planet.ocean.oceanMask.empty() && planet.ocean.oceanMask[size_t(i)] > SphereOceanMaskCutoff;
         }
         // Always scan all 15 detail vertices of this coarse triangle via splits[face]:
         // evolveSphereChannels runs before placeRegionalExchange populates bed.active on
@@ -85,9 +86,9 @@ BedCapacity capacity(const SpherePlanet& planet, const SphereLandform& bed, std:
             for (const int32_t i : split.childMidpoints[size_t(child)]) visit(i);
         for (size_t layer = 0; layer < base.size(); ++layer)
             result.layers[layer] = std::min(result.layers[layer], LayerSampleGuard * std::max(0.0, base[layer] + relief[layer]));
-        if (head != DryWaterLevel) result.wetMargin = std::min(result.wetMargin, head - (high + reliefHigh));
-        else if (seaCanReach && planet.surfaceWater > 0.0 && planet.seaLevel != DryWaterLevel)
-            result.dryMargin = std::min(result.dryMargin, low + reliefLow - planet.seaLevel);
+        if (head != ocean::DryWaterLevel) result.wetMargin = std::min(result.wetMargin, head - (high + reliefHigh));
+        else if (seaCanReach && planet.ocean.surfaceWater > 0.0 && planet.ocean.seaLevel != ocean::DryWaterLevel)
+            result.dryMargin = std::min(result.dryMargin, low + reliefLow - planet.ocean.seaLevel);
     }
     if (result.dryMargin < 0.0 || result.wetMargin < 0.0) return {};
     // Sampled signed layer heights round to floats before addition. Keep
@@ -111,16 +112,16 @@ bool constrain(SphereChannel& reach, const BedCapacity& stock) {
     return true;
 }
 
-geometry::Vec3 velocityAt(const SpherePlanet& planet, geometry::Vec3 point, int32_t& hint) {
+geometry::Vec3 velocityAt(const planet::Planet& planet, geometry::Vec3 point, int32_t& hint) {
     const auto tri = grid::locateTriangleUnit(*planet.grid, point, hint);
     hint = tri.v[0];
     geometry::Vec3 velocity;
     for (size_t i = 0; i < tri.v.size(); ++i)
-        velocity = velocity + planet.velocity[size_t(tri.v[i])] * tri.w[i];
+        velocity = velocity + planet.lid.velocity[size_t(tri.v[i])] * tri.w[i];
     return velocity - point * dot(point, velocity);
 }
 
-geometry::Vec3 rotationRate(const SpherePlanet& planet, const SphereChannel& reach, int32_t& hint) {
+geometry::Vec3 rotationRate(const planet::Planet& planet, const SphereChannel& reach, int32_t& hint) {
     const geometry::Vec3 center = normalized(reach.rim[0] + reach.rim[1]);
     const geometry::Vec3 translation = cross(center, velocityAt(planet, center, hint)) * (1.0 / geometry::PlanetRadius);
     // Fit the remaining spin to the material velocities at the two ends of
@@ -146,8 +147,8 @@ void rotateChannel(SphereChannel& reach, geometry::Vec3 rate, double years) {
                             axis * (dot(axis, corner) * (1.0 - cosine)));
 }
 
-void moveChannel(const SpherePlanet& planet, SphereChannel& reach, double years, int32_t& hint) {
-    if (planet.velocity.empty() || years <= 0.0) return;
+void moveChannel(const planet::Planet& planet, SphereChannel& reach, double years, int32_t& hint) {
+    if (planet.lid.velocity.empty() || years <= 0.0) return;
     SphereChannel mid = reach;
     rotateChannel(mid, rotationRate(planet, reach, hint), 0.5 * years);
     rotateChannel(reach, rotationRate(planet, mid, hint), years);
@@ -218,8 +219,8 @@ double sphereChannelWidth(double dischargeM3ps) {
 }
 
 std::shared_ptr<SphereChannels> evolveSphereChannels(
-    const SpherePlanet& planet, const SphereLandform& bed, const SphereChannels* previous,
-    std::span<SphereRiverExchange> exchange, const LandformDrainage* drainage, double years) {
+    const planet::Planet& planet, const SphereLandform& bed, const SphereChannels* previous,
+    std::span<hydrology::RiverExchange> exchange, const LandformDrainage* drainage, double years) {
     if (!previous && !drainage) return {};
     auto next = std::make_shared<SphereChannels>();
     const auto& grid = *planet.grid;
@@ -303,7 +304,7 @@ std::shared_ptr<SphereChannels> evolveSphereChannels(
                 if (proposal.cutAreaM2 <= 0.0) continue;
                 sphereChannelCoarseFaces(grid, proposal.reach, faces, owner);
                 const auto stock = capacity(planet, bed, faces);
-                if (!stock.stable || stock.head != DryWaterLevel || !available(proposal.reach, faces)) continue;
+                if (!stock.stable || stock.head != ocean::DryWaterLevel || !available(proposal.reach, faces)) continue;
                 double room = std::min(proposal.maximumDepthM, stock.dryMargin);
                 const double depthLimit = room;
                 // Only an accepted loss of the same constituent can pay for its local cut.
@@ -323,7 +324,7 @@ std::shared_ptr<SphereChannels> evolveSphereChannels(
     return next->cuts.empty() ? nullptr : next;
 }
 
-void limitSphereChannels(const SpherePlanet& planet, const SphereLandform& bed, SphereChannels& channels) {
+void limitSphereChannels(const planet::Planet& planet, const SphereLandform& bed, SphereChannels& channels) {
     static thread_local std::vector<int32_t> faces;
     int32_t hint = -1;
     std::erase_if(channels.cuts, [&](SphereChannel& reach) {

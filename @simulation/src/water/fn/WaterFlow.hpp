@@ -6,6 +6,7 @@
 #include "sphere/type/SphereWorld.hpp"
 #include "water/type/WaveState.hpp"
 
+#include "ocean/constant/SeaLevel.hpp"
 #include <cstdint>
 #include <limits>
 #include <optional>
@@ -21,7 +22,7 @@ struct WaterFlowTerrain {
         bool oceanConnected;
         material::Material material{material::Material::Bedrock};
         bool marinePool{false};
-        double riverLevel{DryWaterLevel};
+        double riverLevel{ocean::DryWaterLevel};
         geometry::Vec3 riverVelocity{};
     };
 
@@ -36,7 +37,7 @@ struct WaterFlowTerrain {
 
 // Traces local wind fetch and basin exposure for the incoming swell boundary.
 WaveForcing computeWaveForcing(
-    const SpherePlanet& planet,
+    const planet::Planet& planet,
     const geometry::TangentAnchor& anchor,
     double eyeX,
     double eyeZ,
@@ -63,7 +64,7 @@ WaveForcing computeWaveForcing(
 
 // Builds a local 64x64 bathymetry and connected current map at the world calendar time.
 WaterFlowGrid buildWaterFlowGrid(
-    const SpherePlanet& planet,
+    const planet::Planet& planet,
     geometry::Vec3 moonDir,
     const geometry::TangentAnchor& anchor,
     double centerX,

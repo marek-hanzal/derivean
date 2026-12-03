@@ -52,7 +52,7 @@ Position marineForcingPoint(const sim::WaterFlowGrid& grid, Position eye, bool* 
 
 // When standing on a coastal hill/mountain beyond the 512 m WaterFlowGrid, probe outward up to 28 km
 // so the visible distant ocean still receives real basin swell and fetch instead of going flat glass.
-Position oceanForcingPoint(const sim::SpherePlanet& planet, const geometry::TangentAnchor& anchor,
+Position oceanForcingPoint(const planet::Planet& planet, const geometry::TangentAnchor& anchor,
                            const sim::WaterFlowGrid& grid, Position eye, double seaSurfaceY,
                            bool* foundOcean = nullptr) {
     bool found = false;
@@ -61,7 +61,7 @@ Position oceanForcingPoint(const sim::SpherePlanet& planet, const geometry::Tang
         if (foundOcean) *foundOcean = true;
         return local;
     }
-    if (planet.surfaceWater <= 0.0 || seaSurfaceY < -50000.0) {
+    if (planet.ocean.surfaceWater <= 0.0 || seaSurfaceY < -50000.0) {
         if (foundOcean) *foundOcean = false;
         return eye;
     }
@@ -93,17 +93,17 @@ Position oceanForcingPoint(const sim::SpherePlanet& planet, const geometry::Tang
     return eye;
 }
 
-double sampleMarineSeaIce(const sim::SpherePlanet& planet, const geometry::TangentAnchor& anchor,
+double sampleMarineSeaIce(const planet::Planet& planet, const geometry::TangentAnchor& anchor,
                           Position pt, double seaLevel) {
-    if (planet.surfaceWater <= 0.0 || seaLevel < -50000.0 || !planet.grid
-        || planet.seaIce.size() != size_t(planet.grid->cells)) {
+    if (planet.ocean.surfaceWater <= 0.0 || seaLevel < -50000.0 || !planet.grid
+        || planet.ocean.seaIce.size() != size_t(planet.grid->cells)) {
         return 0.0;
     }
     int32_t hint = -1;
     const geometry::Vec3 dir = geometry::normalized(geometry::localToEcef(anchor, pt[0], seaLevel, pt[2]));
     grid::TriangleSample tri = grid::locateTriangle(*planet.grid, dir, hint);
     if (!sim::restrictMarineTriangle(planet, seaLevel, tri)) return 0.0;
-    return std::clamp(grid::sampleField(planet.seaIce, tri), 0.0, 1.0);
+    return std::clamp(grid::sampleField(planet.ocean.seaIce, tri), 0.0, 1.0);
 }
 
 } // namespace
@@ -114,18 +114,18 @@ void prepareWater(Game& game, Frame& frame, const sim::SphereTerrainColumn& colu
     const geometry::Vec3 ecefGround = geometry::localToEcef(game.anchor, eye[0], column.ground, eye[2]);
     const sim::SphereSample sample = sim::sampleSphere(sw, ecefGround, &game.terrainCellHint, &column);
     const geometry::Vec3 windLocal = geometry::ecefVectorToLocal(game.anchor, sample.wind);
-    const bool hasOcean = game.nature.sphere.planet.surfaceWater > 0.0 && sample.seaLevel > -50000.0;
+    const bool hasOcean = game.nature.sphere.planet.ocean.surfaceWater > 0.0 && sample.seaLevel > -50000.0;
     const double liquidRainMmH = sample.precipitation * 3.6e6 * (1.0 - sample.snowShare);
     // Base optical media are independent of the observer's ground material and
     // altitude. Spatial sediment variation comes from the water grid.
     sim::WaterChemistry chem{};
-    chem.salinity = sw.planet.salinity;
+    chem.salinity = sw.planet.ocean.salinity;
     chem.marineBio = sw.planet.state.marineBio;
     sim::pruneWaveImpulses(game.waveImpulses, game.clock);
     if (!game.emittedOceanImpacts.empty()) {
         std::erase_if(game.emittedOceanImpacts, [&](uint64_t id) {
             return std::none_of(sw.activeImpacts.begin(), sw.activeImpacts.end(),
-                                [id](const sim::ImpactEvent& ev) { return ev.id == id; });
+                                [id](const impacts::ImpactEvent& ev) { return ev.id == id; });
         });
     }
     // Live ocean-striking asteroid/bolide impactor injects a causal, radially attenuated impact wave packet upon arrival.
@@ -153,7 +153,7 @@ void prepareWater(Game& game, Frame& frame, const sim::SphereTerrainColumn& colu
             }
         }
     }
-    const double tideMean = hasOcean ? astronomy::wetTideMean(sw.sky, sw.planet.tideMoments) : 0.0;
+    const double tideMean = hasOcean ? astronomy::wetTideMean(sw.sky, sw.planet.ocean.tideMoments) : 0.0;
     const double seaScale = hasOcean ? 1.0 : 0.0;
     // Evaluate astronomical tide at the sea-surface radius matching `tideMoments.radius` (zero volume bias; DREV-041).
     const geometry::Vec3 ecefSea = hasOcean
