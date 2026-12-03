@@ -19,7 +19,10 @@ inline constexpr double CriticalMeltFraction = 0.35;
 inline constexpr double SubMohoRefViscosity = 1.0e20;        // Pa s, uppermost sub-continental mantle at 1123 K
 inline constexpr double UpperMantleRefViscosity = 3.5e20;    // Pa s, 200-660 km upper-mantle mean
 inline constexpr double BulkMantleRefViscosity = 1.5e21;     // Pa s, whole-mantle scaling reference
-// Characteristic deep-mantle thermal plume excess above ambient convection (Davies 1988; Sleep 1990).
+// Effective whole-mantle creep activation energy (Turcotte & Schubert 2014, §6.21; Korenaga 2013; Solomatov 1995).
+inline constexpr double MantleActivationEnergyJmol = 240'000.0; // J/mol
+// Minimum deep-mantle thermal plume excess above ambient ±40–80 K upper-mantle convection
+// (Davies 1988; Sleep 1990; Herzberg et al. 2007; Dalton et al. 2014, credits/planet.md).
 inline constexpr double MantlePlumeExcessK = 80.0;
 
 } // namespace derivean::sim

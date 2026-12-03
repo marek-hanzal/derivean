@@ -1,4 +1,4 @@
-// Coupled core, mantle and surface energy solve (858 lines). Core cooling,
+// Coupled core, mantle and surface energy solve (924 lines). Core cooling,
 // inner-core crystallization, crustal/mantle radiogenics, Costa suspension
 // rheology, Solomatov stagnant-lid transition, physical SW+cloud radiation, and
 // Hunten/XUV H escape with stoichiometric O₂ share one conserved solver.
@@ -116,8 +116,8 @@ double mantleSolidLogViscosity(double potentialKelvin) {
     // Whole-mantle effective convective viscosity (~1.5e21 Pa s at Tp = 1600 K,
     // bridging ~1e21 Pa s upper mantle and ~1e22 Pa s lower mantle; Mitrovica &
     // Forte 2004; Turcotte & Schubert 2014, §6.21; Korenaga 2013).
-    static const double referenceLogViscosity = exact::log(1.5e21);
-    return referenceLogViscosity + (240'000.0 / 8.314462618) * (invT - 1.0 / ReferenceMantleKelvin);
+    static const double referenceLogViscosity = exact::log(BulkMantleRefViscosity);
+    return referenceLogViscosity + (MantleActivationEnergyJmol / MolarGasConstant) * (invT - 1.0 / ReferenceMantleKelvin);
 }
 
 // Mass-weighted melt fraction of the shallow upper-mantle shell (0..242 km, bins 0..1).
@@ -133,15 +133,35 @@ double shallowMeltFraction(double potentialKelvin) {
     return mass > 0.0 ? meltMass / mass : 0.0;
 }
 
-// Costa et al. (2009) / Roscoe-Einstein crystal-suspension lock-up weight:
-// returns 0 in a fully liquid magma ocean (phi > 0.50) and transitions smoothly (C∞ erf)
-// across phi ∈ [0.35, 0.50] so the touching crystal skeleton reaches solid-state creep
-// viscosity right at the rheological critical melt fraction phi_c = 0.35 (Monteux et al. 2016).
+// Costa, Caricchi & Bagdassarov (2009), Eqs. 3–6 & Table 1 (basaltic/silicate mush):
+// phi_* = 1 - CriticalMeltFraction = 0.65, delta = 7.0, gamma = 5.0, xi = 0.0005, B = 2.5.
+// Evaluates 1 - F(varphi, xi, gamma) = xi + (1 - xi) * erfc(sqrt(pi)/(2*(1-xi)) * vp * (1 + vp^gamma))
+// without cancellation in the locked solid tail.
+constexpr double CostaPhiStar = 1.0 - CriticalMeltFraction; // 0.65
+constexpr double CostaDelta = 7.0;
+constexpr double CostaGamma = 5.0;
+constexpr double CostaXi = 0.0005;
+constexpr double CostaEinsteinB = 2.5;
+
+double costaOneMinusF(double crystal) {
+    // sqrt(pi) / 2 = 0.88622692545275801365
+    constexpr double HalfSqrtPi = 0.88622692545275801365;
+    const double vp = std::max(0.0, crystal) / CostaPhiStar;
+    const double vp2 = vp * vp;
+    const double vpGamma = vp2 * vp2 * vp; // exact vp^5 for CostaGamma = 5.0
+    const double z = (HalfSqrtPi / (1.0 - CostaXi)) * vp * (1.0 + vpGamma);
+    return std::max(CostaXi, CostaXi + (1.0 - CostaXi) * approx::erfc(z));
+}
+
+// Normalized Costa et al. (2009) crystal-framework lock-up weight:
+// 0 in a fully liquid magma ocean (phi = 0), crossing ~0.58 at phi = phi_* = 0.65
+// (CriticalMeltFraction = 0.35; Monteux et al. 2016), and saturating at 1.0 once the
+// touching crystal skeleton locks up into solid-state creep.
 double solidFrameworkWeight(double potentialKelvin) {
-    constexpr double TransitionCenterCrystal = 0.642; // phi = 0.358 midpoint -> locks up solid right across phi_c = 0.35 (Tp ~ 1821 K)
-    constexpr double TransitionWidth = 0.016;
+    static const double logXi = exact::log(CostaXi);
     const double crystal = 1.0 - shallowMeltFraction(potentialKelvin);
-    return 0.5 * (1.0 + approx::erf((crystal - TransitionCenterCrystal) / TransitionWidth));
+    const double oneMinusF = costaOneMinusF(crystal);
+    return std::clamp(exact::log(oneMinusF) / logXi, 0.0, 1.0);
 }
 
 double effectiveMantleLogViscosity(double potentialKelvin) {
@@ -149,13 +169,17 @@ double effectiveMantleLogViscosity(double potentialKelvin) {
     const double melt = shallowMeltFraction(potentialKelvin);
     if (melt <= 0.05) return solidLog;
     // Silicate liquid viscosity ~0.1-1 Pa·s (Karki & Stixrude 2010; Lebrun et al. 2013)
-    // multiplied by Roscoe-Einstein suspension stiffening (1 - X/X_c)^(-2.5), blended
-    // via Costa et al. (2009) erf lock-up into solid-state dislocation/diffusion creep.
-    constexpr double CriticalCrystal = 0.65;
+    // stiffened by exact Costa, Caricchi & Bagdassarov (2009) Eq. 3 suspension relative
+    // viscosity eta_r = (1 + vp^delta) / (1 - F)^(B * phi_*), joining solid-state creep
+    // across the same Costa framework lock-up weight.
     const double crystal = 1.0 - melt;
+    const double vp = crystal / CostaPhiStar;
+    const double vp2 = vp * vp;
+    const double vpDelta = vp2 * vp2 * vp2 * vp; // exact vp^7 for CostaDelta = 7.0
+    const double oneMinusF = costaOneMinusF(crystal);
     const double liquidLog = approx::log(0.1) + 4600.0 / std::max(1200.0, potentialKelvin) - 4600.0 / 3000.0;
-    const double roscoeTerm = -2.5 * approx::log(std::max(0.05, 1.0 - crystal / CriticalCrystal));
-    const double suspLog = liquidLog + roscoeTerm;
+    const double costaLogEtaR = approx::log1p(vpDelta) - (CostaEinsteinB * CostaPhiStar) * approx::log(oneMinusF);
+    const double suspLog = liquidLog + costaLogEtaR;
     const double wSolid = solidFrameworkWeight(potentialKelvin);
     return std::lerp(suspLog, solidLog, wSolid);
 }
@@ -177,14 +201,14 @@ double mantleNusselt(double potentialKelvin, double surfaceKelvin, double mobile
     const double effMob = std::lerp(1.0, mob, smooth01((wSolid - 0.90) / 0.10));
     if (effMob >= 1.0) return nuMobile;
 
-    // Stagnant-lid convection (Solomatov 1995; Solomatov & Moresi 2000; Korenaga 2013):
-    // beneath a locked plate, only the sub-lithospheric rheological temperature scale
-    // ΔT_rh ~ 2.4 R Tp² / E_eff participates in asthenospheric convection (Ra_um ~ 15 Ra_eff).
+    // Exact stagnant-lid convection scaling (Solomatov 1995, Eq. 29):
+    // Nu = 0.50 * theta^(-4/3) * Ra^(1/3) using the actual mantle activation energy E_a
+    // and Frank-Kamenetskii parameter theta = E_a * DeltaT / (R * T_i^2).
     // Bounded above by nuMobile so small-theta (hot-surface) states never convect faster than mobile lid.
     const double tp = std::max(500.0, potentialKelvin);
-    const double theta = std::max(1.0, (120'000.0 / (8.314462618 * tp * tp)) * deltaK);
+    const double theta = std::max(1.0, (MantleActivationEnergyJmol / (MolarGasConstant * tp * tp)) * deltaK);
     const double nuStagnant = std::min(nuMobile,
-        std::max(1.0, (0.50 / (theta * approx::cbrt(theta))) * approx::cbrt(rayleigh * 15.0)));
+        std::max(1.0, (0.50 / (theta * approx::cbrt(theta))) * approx::cbrt(rayleigh)));
     return std::lerp(nuStagnant, nuMobile, effMob);
 }
 
@@ -196,21 +220,41 @@ double interiorFlux(double potentialKelvin, double surfaceKelvin, const LidCondu
 }
 
 // Surface geodynamo dipole intensity (µT) from convective buoyancy power
-// (Christensen & Aubert 2006; Nimmo 2015, §8.02). Combines thermal superadiabaticity
-// and compositional/latent inner-core buoyancy while the outer core remains liquid.
+// (Christensen & Aubert 2006; Nimmo 2015, Treatise on Geophysics Vol. 8, Ch. 8.02,
+// Table 3 & Eqs. 32, 50–60). Combines superadiabatic thermal Carnot work, inner-core
+// latent Carnot work, and compositional gravitational energy release (Carnot efficiency 1).
 double geodynamoFieldMicroT(double coreCmbK, double qCmbSurfaceWm2, double innerCoreRadiusM, double dInnerCoreMassKgS) {
     if (innerCoreRadiusM >= 0.98 * CoreRadiusM || qCmbSurfaceWm2 <= 0.0) return 0.0;
+    constexpr double CoreAdiabatScaleM = 6.34e6;        // Nimmo (2015) / Barnes et al. (2020) Table 10
+    constexpr double CoreLatentHeatJkg = 750.0e3;       // J/kg, Nimmo (2015) Table 3
+    constexpr double CompositionalDensityJump = 600.0;  // kg/m³, ICB light-element jump, Nimmo (2015) Table 3
+    constexpr double GravitationalConstant = 6.67430e-11; // m³/(kg s²), CODATA 2018
+    const double rc = CoreRadiusM;
+    const double ric = std::clamp(innerCoreRadiusM, 0.0, rc);
+    const double rc2 = rc * rc, ric2 = ric * ric;
+    const double rc3 = rc2 * rc, ric3 = ric2 * ric;
+    const double rc5 = rc3 * rc2, ric5 = ric3 * ric2;
+    const double meanR2 = rc3 > ric3 ? 0.6 * (rc5 - ric5) / (rc3 - ric3) : rc2;
+    const double invAdiabat2 = 1.0 / (CoreAdiabatScaleM * CoreAdiabatScaleM);
     const double qCmbWatts = qCmbSurfaceWm2 * Area;
-    // Adiabatic heat flow down the outer-core adiabat (~10 TW at 4000 K; Pozzo et al. 2012; Nimmo 2015).
+    // Adiabatic heat flow down the outer-core adiabat (~10 TW at 4000 K; Pozzo et al. 2012; Nimmo 2015 Table 3).
     const double qAdiabatWatts = 10.0e12 * (coreCmbK / 4000.0);
-    const double thermalPower = 0.08 * std::max(0.0, qCmbWatts - qAdiabatWatts);
-    // Compositional + latent buoyancy from inner-core freezing (~0.45e6 J/kg gravitational work).
-    const double compPower = 0.35 * std::max(0.0, dInnerCoreMassKgS) * 0.45e6;
-    const double totalPower = thermalPower + compPower;
+    // Thermal secular-cooling Carnot efficiency across outer core (Nimmo 2015 Eq. 54):
+    // eta_th = 1 - T_cmb / T_mean = 1 - exp(-(r_c^2 - <r^2>) / D_T^2) (~0.10 for present Earth).
+    const double thermalCarnot = -exact::expm1(-std::max(0.0, rc2 - meanR2) * invAdiabat2);
+    const double thermalPower = thermalCarnot * std::max(0.0, qCmbWatts - qAdiabatWatts);
+    // Inner-core freezing: latent Carnot efficiency (T_icb - T_cmb)/T_icb (Nimmo 2015 Eq. 55)
+    // plus direct compositional gravitational energy release (Nimmo 2015 Eqs. 32 & 58, efficiency = 1).
+    const double latentCarnot = -exact::expm1(-std::max(0.0, rc2 - ric2) * invAdiabat2);
+    const double gravEnergyPerKg = (2.0 * std::numbers::pi / 3.0) * GravitationalConstant
+        * CompositionalDensityJump * std::max(0.0, meanR2 - ric2);
+    const double icPower = std::max(0.0, dInnerCoreMassKgS) * (gravEnergyPerKg + latentCarnot * CoreLatentHeatJkg);
+    const double totalPower = thermalPower + icPower;
     if (!(totalPower > 0.0)) return 0.0;
-    // Present Earth reference (~0.8 TW buoyancy power -> ~35 µT surface dipole; Christensen & Aubert 2006).
-    const double shellFactor = std::clamp(1.0 - innerCoreRadiusM / CoreRadiusM, 0.0, 1.0);
-    return 35.0 * exact::cbrt(totalPower / 0.8e12) * std::sqrt(shellFactor);
+    // Present Earth reference (~1.0 TW core buoyancy/dissipation power -> ~35 µT surface dipole;
+    // Christensen & Aubert 2006; Nimmo 2015 Table 3).
+    const double shellFactor = std::clamp(1.0 - ric / rc, 0.0, 1.0);
+    return 35.0 * exact::cbrt(totalPower / 1.0e12) * std::sqrt(shellFactor);
 }
 
 // Thermodynamically exact specific enthalpy of water phases referenced to liquid at TripleKelvin (273.16 K):
@@ -427,11 +471,34 @@ void setSurface(SpherePlanet& planet, const SurfaceColumn& column, const LidCond
                                 kelvin + 1.0, incidentWm2, hasWater).outgoingWm2
       - evaluatePlanetRadiation(ctx, clouds, surfLo.dry, surfLo.water.vaporKgM2, surfLo.water.liquidKgM2,
                                 kelvin - 1.0, incidentWm2, hasWater).outgoingWm2;
-    const double pBar = std::max(0.01, gasPressures(surface.dry, water.vaporKgM2).totalPa / Bar);
-    // Horizontal atmospheric heat-transport conductance g_atm ∝ P^(2/3) (Showman et al. 2013;
-    // Koll & Abbot 2016: ρ c_p U H / R with U ∝ P^(-1/3)): ~1.5 W/(m² K) at 1 bar, ~63 W/(m² K)
-    // on a 270-bar steam plateau so surfaceThermalResponse never spikes to 1.0.
-    const double atmHorizontalConductance = 1.5 * approx::cbrt(pBar * pBar);
+    const auto gp = gasPressures(surface.dry, water.vaporKgM2);
+    const double pTotalPa = std::max(0.0, gp.totalPa);
+    // Horizontal atmospheric baroclinic eddy conductance (Stone 1972; Held 1999; Pierrehumbert 2010 §9.4;
+    // Koll & Abbot 2016 Eqs. 7–11): heat-engine wind U = (eta * F * R_gas * T / (C_D * p_s))^(1/3)
+    // and baroclinic eddy diffusivity K_eddy = c_e * U * min(R_p, L_D) with Rossby deformation radius
+    // L_D = sqrt((R_gas / c_p) * R_gas * T) / (sqrt(2) * Omega), yielding:
+    //   g_atm = c_e * (c_p / (g * R_p^2)) * min(R_p, L_D) * (eta * F * R_gas * T / C_D)^(1/3) * p_s^(2/3).
+    double atmHorizontalConductance = 0.0;
+    if (pTotalPa > 0.0) {
+        constexpr double WaterMolarKg = 0.01801528;
+        constexpr double SurfaceDragCd = 1.5e-3;        // Koll & Abbot (2016) Table 1
+        constexpr double HeatEngineEfficiency = 0.01;   // Lorenz (1967); Koll & Abbot (2016) §2.2
+        constexpr double BaroclinicEddyCoeff = 0.25;    // Stone (1972); Held (1999); Pierrehumbert (2010) §9.4
+        constexpr double EarthOmegaRadS = 7.292115e-5;  // rad/s fallback if mantle.omega is unset
+        const double totalMass = pTotalPa / Gravity;
+        const double vaporShare = totalMass > 0.0 ? std::clamp(water.vaporKgM2 / totalMass, 0.0, 1.0) : 0.0;
+        const double cpAtm = std::lerp(DryHeatCapacity, VaporHeatCapacity, vaporShare);
+        const double meanMolarKg = std::max(0.002, WaterMolarKg * gp.waterWeightToPartial);
+        const double rGas = MolarGasConstant / meanMolarKg;
+        const double tAtm = std::max(100.0, kelvin);
+        const double omega = planet.mantle.omega > 0.0 ? planet.mantle.omega : EarthOmegaRadS;
+        const double fMidLat = std::numbers::sqrt2 * omega; // 2 * Omega * sin(45 deg)
+        const double rossbyL = std::min(PlanetRadius, std::sqrt((rGas / cpAtm) * rGas * tAtm) / fMidLat);
+        const double forcingWm2 = std::max(1.0, incidentWm2);
+        const double windScale = approx::cbrt((HeatEngineEfficiency * forcingWm2 * rGas * tAtm) / SurfaceDragCd);
+        atmHorizontalConductance = BaroclinicEddyCoeff * (cpAtm / (Gravity * PlanetRadius * PlanetRadius))
+            * rossbyL * windScale * approx::cbrt(pTotalPa * pTotalPa);
+    }
     planet.state.surfaceThermalResponse = conduction > 0.0
         ? conduction / (conduction + std::max(0.0, radiation) + 2.0 * atmHorizontalConductance)
         : 0.0;

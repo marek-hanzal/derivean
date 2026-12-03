@@ -1,4 +1,4 @@
-// Cohesive mantle decompression, plume excess-heat and hydrous arc-wedge melt supply (268 lines).
+// Cohesive mantle decompression, plume excess-heat and hydrous arc-wedge melt supply (260 lines).
 #include "sphere/fn/SphereMeltSupply.hpp"
 
 #include "astronomy/constant/Sky.hpp"
@@ -87,22 +87,26 @@ ArcMelt arcMelt(ArcSupply arc, double potentialKelvin, double surfaceKelvin, dou
                 kelvin / adiabaticFactor};
     }
     if (arc.basalt <= 0.0) return {};
-    // Fallback for synthetic tests providing legacy ArcSupply{basalt, water} without sweptAreaM2.
-    constexpr double WedgeCoreDepthM = 55'000.0;
-    constexpr double pressure = MantleDensity * Gravity * WedgeCoreDepthM;
-    static const double adiabaticFactor = exact::exp(SilicateExpansion * Gravity * WedgeCoreDepthM / SilicateHeatCapacity);
-    const double wedgeAdiabatK = potentialKelvin * adiabaticFactor;
-    const double conductK = std::fma(std::min(1.0, WedgeCoreDepthM / lidM), wedgeAdiabatK - surfaceKelvin, surfaceKelvin);
-    const double cornerFlowShare = std::clamp((140'000.0 - lidM) / 80'000.0, 0.0, 1.0);
-    const double targetK = std::max(conductK, 0.99 * wedgeAdiabatK);
-    const double kelvin = std::fma(cornerFlowShare, targetK - conductK, conductK);
-    constexpr double TargetWedgeWaterFraction = 0.0018;
-    const double fluidFluxedVolume = waterMassKg / (BasaltDensity * TargetWedgeWaterFraction);
-    const double wedgeVolume = std::min(10.0 * arc.basalt, fluidFluxedVolume);
-    if (wedgeVolume <= 0.0) return {};
+    // Fallback for synthetic tests providing legacy ArcSupply{basalt, water} without sweptAreaM2:
+    // use the same Crust.hpp arc geometry (ArcDepthM, ArcDecouplingDepthM, ArcSourceDepthM;
+    // Syracuse & Abers 2006; Wada & Wang 2009) and standard oceanic basalt crust thickness (7.1 km;
+    // White, McKenzie & O'Nions 1992) to derive swept slab area and reactive mantle-wedge volume.
+    constexpr double StandardOceanicCrustM = 7'100.0;
+    const double roofM = std::max(std::min(lidM, ArcDecouplingDepthM), crustM);
+    const double apertureM = ArcDepthM - roofM;
+    if (apertureM <= 0.0) return {};
+    const double coreDepthM = std::max(ArcSourceDepthM, roofM + 0.5 * apertureM);
+    const double pressurePa = surfaceOverburdenPa
+        + Gravity * (crustLoadKgM2 + MantleDensity * std::max(0.0, coreDepthM - crustM));
+    const double adiabaticFactor = exact::exp(SilicateExpansion * Gravity * coreDepthM / SilicateHeatCapacity);
+    const double kelvin = potentialKelvin * adiabaticFactor;
+    const double sweptAreaM2 = arc.basalt / StandardOceanicCrustM;
+    const double sourceKg = MantleDensity * sweptAreaM2 * apertureM;
+    if (sourceKg <= 0.0) return {};
+    const double wedgeVolume = sourceKg / BasaltDensity;
     wedgeVolumeOut = wedgeVolume;
-    const double waterFraction = waterMassKg / (wedgeVolume * BasaltDensity);
-    return {wedgeVolume * hydrousMantleMeltEnhancement(pressure, kelvin, waterFraction, basaltFraction),
+    const double waterFraction = waterMassKg / (sourceKg + waterMassKg);
+    return {wedgeVolume * hydrousMantleMeltEnhancement(pressurePa, kelvin, waterFraction, basaltFraction),
             kelvin / adiabaticFactor};
 }
 
@@ -111,17 +115,15 @@ ArcMelt arcMelt(ArcSupply arc, double potentialKelvin, double surfaceKelvin, dou
 double mantleBasaltFraction(const SpherePlanet& planet) {
     // Secular whole-mantle MORB depletion (Nakagawa et al. 2012 Table 1; Nielsen & Hopper 2004;
     // Xie & Tackley 2004; Dziewonski & Anderson 1981 PREM, credits/planet.md): compare extracted
-    // crustal/slab basalt mass against the whole solid mantle (~4.01e24 kg) rather than the
-    // smaller upper-mantle ledger cap, with a smooth reserve taper over the final 10% of stock.
+    // crustal/slab basalt mass directly against the whole solid mantle (~4.01e24 kg).
     if (!(planet.ledger.initialBasalt > 0.0)) return PrimordialBasaltFraction;
+    if (!(planet.ledger.interiorBasalt > 0.0)) return 0.0;
     const double extractedBasalt = std::max(0.0, planet.ledger.initialBasalt - planet.ledger.interiorBasalt);
     const double solidMantleMass = mantleSolidMassKgM2(planet.state.mantlePotentialKelvin)
         * 4.0 * std::numbers::pi * PlanetRadius * PlanetRadius;
-    const double physFraction = solidMantleMass > 0.0
+    return solidMantleMass > 0.0
         ? std::max(0.0, PrimordialBasaltFraction - (extractedBasalt * BasaltDensity) / solidMantleMass)
         : PrimordialBasaltFraction;
-    const double reserveScale = std::clamp(planet.ledger.interiorBasalt / (0.10 * planet.ledger.initialBasalt), 0.0, 1.0);
-    return physFraction * reserveScale;
 }
 
 MeltSupply mantleMeltSupply(const SpherePlanet& planet, int cell, ArcSupply arc, double dtYears,
@@ -138,18 +140,15 @@ MeltSupply mantleMeltSupply(const SpherePlanet& planet, int cell, ArcSupply arc,
     const double lidRate = planet.divergence[cell];
     const double opening = std::max(0.0, lidRate);
     const double passive = opening;
-    // Active plume ascent beneath a non-opening lid requires a genuine hot
-    // thermal plume anomaly (> MantlePlumeExcessK above ambient upper-mantle convection;
-    // Davies 1988; Sleep 1990; Crisp 1984; Herzberg et al. 2007, credits/planet.md).
+    // Exact adiabatic solidus-crossing decompression (Katz et al. 2003; White & McKenzie 1989;
+    // Sleep 1990 Eqs. 4–5): both passive ridges and active plumes sample the actual local sub-lid
+    // potential temperature Tp + ΔT_mantle, and active plume ascent beneath a non-opening lid
+    // draws its excess buoyancy heat directly from the positive local thermal anomaly above ambient.
     const double anomaly = interpolateMantle(sample, mantle.temp);
-    const double plumeFocus = std::clamp((anomaly - MantlePlumeExcessK) / 100.0, 0.0, 1.0);
-    const double buoyant = std::max(0.0, mantleDivergence - opening) * plumeFocus;
+    const double buoyant = anomaly > 0.0 ? std::max(0.0, mantleDivergence - opening) : 0.0;
     if (passive <= 0.0 && buoyant <= 0.0 && arc.water <= 0.0) return {};
     const double potential = planet.state.mantlePotentialKelvin + anomaly;
-    // Passive mid-ocean ridges sample ambient upper asthenosphere (Dalton et al. 2014;
-    // ~±40 K spread around ambient Tp), whereas active mantle plumes carry the full
-    // deep thermal excess (Sleep 1990).
-    const double ridgePotential = planet.state.mantlePotentialKelvin + 0.25 * anomaly;
+    const double ridgePotential = potential;
     const double surface = planet.surfaceKelvin + planet.state.surfaceThermalResponse * anomaly;
     // Radial source volumes are in metres per unit divergence. Convert the
     // mass through each source column to basalt-equivalent volume.

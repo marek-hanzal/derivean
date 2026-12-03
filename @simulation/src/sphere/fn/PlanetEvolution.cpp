@@ -1,8 +1,10 @@
+// Cohesive planetary thermal, ice-sheet and marine-salinity evolution step (315 lines).
 #include "sphere/fn/PlanetEvolution.hpp"
 
 #include "astronomy/constant/Sky.hpp"
 #include "core/fn/Exact.hpp"
 #include "core/fn/Hash.hpp"
+#include "geometry/constant/Sphere.hpp"
 #include "hydrology/constant/Water.hpp"
 #include "sphere/fn/AirThermodynamics.hpp"
 #include "sphere/fn/LidConductance.hpp"
@@ -13,6 +15,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <numbers>
 #include <numeric>
 
 namespace derivean::sim {
@@ -22,7 +25,11 @@ constexpr double ModernOceanVolumeM3 = 1.335e18; // Eakins & Sharman (2010) / ET
 constexpr double TargetOceanSaltKg = MatureSalinity * ModernOceanVolumeM3; // ~4.67e19 kg dissolved ocean salts
 constexpr double HaliteSaturationKgM3 = 350.0;   // NaCl brine saturation ceiling (~350 kg/m³)
 constexpr double ReferenceFelsicM3 = 7.0e18;     // ~35 km x 40% continental crust
-constexpr double MaxIceSheetThicknessM = 2800.0; // representative continental ice-sheet thickness (Antarctica/Laurentide)
+constexpr double ReferenceLandFraction = 0.292;  // Eakins & Sharman (2010) / ETOPO1 modern Earth subaerial land fraction
+constexpr double IceDensityKgM3 = 917.0;         // kg/m³, glacier ice density (Cuffey & Paterson 2010)
+constexpr double IceBasalYieldStressPa = 100.0e3; // Pa, plastic basal yield stress (Paterson 1994; Cuffey & Paterson 2010 §8.10.2)
+constexpr double ModernGlobalPrecipMPerYr = 1.0;  // m/yr, Earth mean precipitation at 288 K (Trenberth et al. 2007; Held & Soden 2006)
+constexpr double MarineSaltResidenceMyr = 150.0;  // Myr, marine NaCl weathering-evaporite residence time (Holland 1978; Hay et al. 2006)
 
 double updateContinentalIceSheets(SpherePlanet& planet, double dtMyr, bool localSurface) {
     if (!planet.grid || planet.elevation.size() != size_t(planet.grid->cells)) return 0.0;
@@ -33,8 +40,8 @@ double updateContinentalIceSheets(SpherePlanet& planet, double dtMyr, bool local
 
     const double tropopauseK = planetTropopauseKelvin(planet);
     const double span = std::fma(std::clamp((planet.surfaceKelvin - 288.0) / 80.0, 0.0, 1.0), -12.0, 32.0);
-    if (planet.ledger.iceSheetWater == 0.0 && tropopauseK >= 273.15
-        && planet.surfaceKelvin - (2.0 / 3.0) * span >= 273.15) return 0.0;
+    if (planet.ledger.iceSheetWater == 0.0 && tropopauseK >= WaterTripleKelvin
+        && planet.surfaceKelvin - (2.0 / 3.0) * span >= WaterTripleKelvin) return 0.0;
     const bool hasOcean = planet.surfaceWater > 0.0 && planet.seaLevel != DryWaterLevel
                        && planet.oceanWet.size() == n;
     const double refElev = hasOcean ? planet.seaLevel : 0.0;
@@ -47,7 +54,7 @@ double updateContinentalIceSheets(SpherePlanet& planet, double dtMyr, bool local
         ? std::fma(0.70, airThermo.pseudoadiabatKelvinPerM - airThermo.dryLapseKelvinPerM, airThermo.dryLapseKelvinPerM)
         : airThermo.dryLapseKelvinPerM;
 
-    double coldLandAreaM2 = 0.0;
+    double coldNorthAreaM2 = 0.0, coldSouthAreaM2 = 0.0, coldTempAreaSum = 0.0;
     for (size_t i = 0; i < n; ++i) {
         if (hasOcean && planet.oceanWet[i] != 0) continue;
         const double z = std::clamp(std::abs(grid.centre[i].z), 0.0, 1.0);
@@ -55,18 +62,62 @@ double updateContinentalIceSheets(SpherePlanet& planet, double dtMyr, bool local
         const double elevAbove = std::max(0.0, double(planet.elevation[i]) - refElev);
         const double refK = planet.surfaceKelvin + span * (cosLatSq - 2.0 / 3.0);
         const double localT = airTemperatureAtHeight(refK, lapseKPerM, elevAbove, tropopauseK);
-        if (localT < 273.15) {
-            const double freezeWeight = std::clamp((273.15 - localT) / 15.0, 0.0, 1.0);
-            coldLandAreaM2 += grid.area[i] * freezeWeight;
+        if (localT < WaterTripleKelvin) {
+            const double area = grid.area[i];
+            if (grid.centre[i].z >= 0.0) coldNorthAreaM2 += area;
+            else coldSouthAreaM2 += area;
+            coldTempAreaSum += area * localT;
         }
     }
-    const double maxIceM3 = std::min(0.15 * totalLiquidAndIce, coldLandAreaM2 * MaxIceSheetThicknessM * 0.917);
-    // Relaxation timescale ~0.05 Myr (50 kyr Milankovitch/glacial growth & deglaciation).
-    const double relax = -exact::expm1(-dtMyr / 0.05);
+
+    // Paterson (1994) / Cuffey & Paterson (2010, §8.10.2, Eq. 8.80) perfectly plastic basal-yield
+    // glacier profile: H_max = sqrt(2 * tau_0 * L / (rho_ice * g)) with circular-cap area-mean
+    // thickness H_mean = (8 / 15) * H_max and half-width L = min(pi/2 * R_p, sqrt(A / pi)).
+    constexpr double PlasticCoeff = (2.0 * IceBasalYieldStressPa) / (IceDensityKgM3 * Gravity);
+    constexpr double MaxHalfWidthM = 0.5 * std::numbers::pi * PlanetRadius;
+    constexpr double IceToWater = IceDensityKgM3 / LiquidEquivalentDensity;
+    const auto capProfile = [&](double areaM2) -> std::pair<double, double> {
+        if (!(areaM2 > 0.0)) return {0.0, 0.0};
+        const double halfWidthM = std::min(MaxHalfWidthM, std::sqrt(areaM2 / std::numbers::pi));
+        const double hMaxM = std::sqrt(PlasticCoeff * halfWidthM);
+        const double hMeanM = (8.0 / 15.0) * hMaxM;
+        return {hMaxM, areaM2 * hMeanM * IceToWater};
+    };
+    const auto [hMaxN, eqIceN] = capProfile(coldNorthAreaM2);
+    const auto [hMaxS, eqIceS] = capProfile(coldSouthAreaM2);
+    const double maxIceM3 = eqIceN + eqIceS;
+    const double coldAreaM2 = coldNorthAreaM2 + coldSouthAreaM2;
+
+    // Characteristic ice-sheet summit thickness for mass-balance relaxation (target or existing dome).
+    double hScaleM = std::max(hMaxN, hMaxS);
+    if (planet.ledger.iceSheetWater > 0.0) {
+        const double existIceM3 = planet.ledger.iceSheetWater / IceToWater;
+        const double lExistM = exact::pow(
+            (15.0 * existIceM3) / (8.0 * std::numbers::pi * std::sqrt(PlasticCoeff)), 0.4);
+        hScaleM = std::max(hScaleM, std::sqrt(PlasticCoeff * std::min(MaxHalfWidthM, lExistM)));
+    }
+    if (!(hScaleM > 0.0)) return 0.0;
+
+    // Mass-balance relaxation timescale tau = H_max / rate (Cuffey & Paterson 2010; Held & Soden 2006):
+    // growth uses Clausius-Clapeyron snowfall accumulation; ablation uses linearized radiative/sensible
+    // melt flux 4 * sigma * T0^3 * (T - T0) / (rho_ice * L_f) above freezing.
+    static const double refSatPa = saturatedWaterPressurePa(288.0);
+    const double meanColdK = coldAreaM2 > 0.0 ? (coldTempAreaSum / coldAreaM2) : surfK;
+    const double precipMYr = ModernGlobalPrecipMPerYr
+        * std::clamp(saturatedWaterPressurePa(std::clamp(meanColdK, 150.0, 288.0)) / refSatPa, 1.0e-5, 1.0);
+    double massBalanceMYr = precipMYr;
+    if (maxIceM3 < planet.ledger.iceSheetWater && surfK > WaterTripleKelvin) {
+        constexpr double RadSlopeWm2K = 4.0 * StefanBoltzmann * WaterTripleKelvin * WaterTripleKelvin * WaterTripleKelvin;
+        const double meltMYr = (RadSlopeWm2K * (surfK - WaterTripleKelvin) * JulianYear)
+            / (IceDensityKgM3 * IceFusionJkg);
+        massBalanceMYr = std::max(precipMYr, meltMYr);
+    }
+    const double tauMyr = (hScaleM / massBalanceMYr) / 1.0e6;
+    const double relax = tauMyr > 0.0 ? -exact::expm1(-dtMyr / tauMyr) : 1.0;
     const double desiredDelta = (maxIceM3 - planet.ledger.iceSheetWater) * relax;
     const double marineAvail = std::max(0.0, planet.surfaceWater - planet.freshwaterVolume);
     const double delta = desiredDelta > 0.0
-        ? std::min(desiredDelta, 0.5 * marineAvail)
+        ? std::min(desiredDelta, marineAvail)
         : -std::min(-desiredDelta, planet.ledger.iceSheetWater);
     if (delta == 0.0) return 0.0;
 
@@ -224,18 +275,33 @@ LidHeat stepPlanetaryState(SpherePlanet& planet, double dtYears, Workers* worker
         heat.meanEnergy += flux.conductive * dtSec;
         heat.boundaryM = flux.mantleBoundaryM;
 
-        // Conserved dissolved marine salt mass: weathering & hydrothermal leaching add salt
-        // toward Earth's marine halogen/alkali inventory while evaporation concentrates salinity
-        // proportionally (S = oceanSaltKg / marineVolume, capped at halite saturation ~350 kg/m³).
+        // Conserved dissolved marine salt mass (Holland 1978; Knauth 2005; Hay et al. 2006):
+        // continental weathering runoff + shelf evaporite cycling (~150 Myr marine NaCl residence time)
+        // and seafloor hydrothermal leaching relax ocean salt toward the evaporite-buffered modern
+        // inventory (35 g/kg), while evaporation concentrates salinity up to halite saturation (~350 kg/m³).
         const double marineM3 = std::max(0.0, planet.surfaceWater - planet.freshwaterVolume);
         const double condFrac = planet.ledger.waterInventory > 0.0
             ? planet.surfaceWater / planet.ledger.waterInventory : 0.0;
         if (condFrac > 1e-4 && marineM3 > 0.0) {
-            const double landProxy = 0.14 + 0.86 * planet.state.felsicMaturity;
-            const double tempFactor = exact::exp(std::clamp((planet.surfaceKelvin - 288.0) / 16.0, -3.0, 5.0));
+            double landFrac = ReferenceLandFraction * std::clamp(planet.state.felsicMaturity, 0.0, 1.0);
+            if (planet.grid && planet.oceanWet.size() == size_t(planet.grid->cells)) {
+                double landA = 0.0, totalA = 0.0;
+                const auto& g = *planet.grid;
+                for (size_t i = 0; i < size_t(g.cells); ++i) {
+                    totalA += g.area[i];
+                    if (planet.oceanWet[i] == 0) landA += g.area[i];
+                }
+                if (totalA > 0.0) landFrac = std::clamp(landA / totalA, 0.0, 1.0);
+            }
+            // Held & Soden (2006) radiative-convective hydrological runoff scaling (~2.3%/K = (e_s/e_s0)^(1/3)).
+            static const double refSatPa = saturatedWaterPressurePa(288.0);
+            const double runoffScale = exact::cbrt(
+                std::max(0.0, saturatedWaterPressurePa(std::clamp(planet.surfaceKelvin, 180.0, 373.15)) / refSatPa));
+            const double seafloorRatePerMyr = (1.0 - landFrac) / (SalinityTime / Myr);
+            const double shelfRatePerMyr = (landFrac / ReferenceLandFraction) * runoffScale / MarineSaltResidenceMyr;
             const double saltDeficit = std::max(0.0, TargetOceanSaltKg - planet.ledger.oceanSaltKg);
             planet.ledger.oceanSaltKg += saltDeficit
-                * -exact::expm1(-0.00055 * landProxy * tempFactor * condFrac * dtMyr);
+                * -exact::expm1(-(seafloorRatePerMyr + shelfRatePerMyr) * condFrac * dtMyr);
         }
         planet.salinity = marineM3 > 0.0
             ? std::min(HaliteSaturationKgM3, planet.ledger.oceanSaltKg / marineM3)

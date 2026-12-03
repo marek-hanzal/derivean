@@ -1,4 +1,4 @@
-// Cohesive mantle thermal evolution (449 lines): isotropic seeding, Couette toroidal transpolar
+// Cohesive mantle thermal evolution (475 lines): isotropic seeding, Couette toroidal transpolar
 // bicubic advection, lid thermal blanketing, Chandrasekhar-Stokes modal growth and direct Stokes update.
 #include "sphere/fn/SphereMantleInternal.hpp"
 
@@ -11,6 +11,7 @@
 #include "core/fn/Hash.hpp"
 #include "core/service/Workers.hpp"
 #include "geometry/constant/Sphere.hpp"
+#include "hydrology/constant/Water.hpp"
 #include "planet/constant/Scale.hpp"
 #include "sphere/constant/Mantle.hpp"
 #include "sphere/fn/MantleStokes.hpp"
@@ -26,7 +27,18 @@
 namespace derivean::sim {
 namespace {
 
-constexpr double MaxMantleAnomaly = 320.0; // K
+// Exact half-space erfc thermal boundary-layer RMS temperature anomaly across the mantle shell
+// (Turcotte & Schubert 2014, §4.15 & §6.19–6.21; Herzberg et al. 2007; Dalton et al. 2014):
+//   integral_0^inf [erfc(sqrt(pi)/2 * u)]^2 du = 2*(2 - sqrt(2)) / pi,
+// giving sigma_T = deltaT_BL * sqrt((2 - sqrt(2)) * delta_TBL / (2 * pi * D_mantle)) (~56.4 K at Earth).
+double boundaryLayerRmsKelvin(double potentialKelvin, double surfaceKelvin) {
+    const double deltaT = std::max(0.0, potentialKelvin - surfaceKelvin);
+    if (!(deltaT > 0.0)) return 0.0;
+    const double boundaryM = mantleBoundaryDepth(potentialKelvin, surfaceKelvin, 1.0);
+    const double blShare = std::clamp(boundaryM / MantleShellDepthM, 0.0, 1.0);
+    constexpr double ErfcVarianceCoeff = (2.0 - std::numbers::sqrt2) / (2.0 * std::numbers::pi);
+    return deltaT * std::sqrt(ErfcVarianceCoeff * blShare);
+}
 
 Vec3 sampleCachedVelocityEcef(const SpectralBasis& b, std::span<const Vec3> velEcef,
                               Vec3 northPoleVel, Vec3 southPoleVel, Vec3 unitDir) {
@@ -168,10 +180,11 @@ void exchangeLidHeat(const SpectralBasis& basis, std::span<double> anomaly, Mant
         anomaly[i] += scale * (mean - (localFluxAt(i) - reference));
 }
 
-bool limitMantleAnomalies(const SpectralBasis& basis, std::span<double> anomaly) {
+bool limitMantleAnomalies(const SpectralBasis& basis, std::span<double> anomaly, double maxAnomalyK) {
+    const double boundK = std::max(1.0, maxAnomalyK);
     bool clipped = false;
     for (double& value : anomaly) {
-        const double limited = std::clamp(value, -MaxMantleAnomaly, MaxMantleAnomaly);
+        const double limited = std::clamp(value, -boundK, boundK);
         clipped |= value != limited;
         value = limited;
     }
@@ -184,7 +197,7 @@ bool limitMantleAnomalies(const SpectralBasis& basis, std::span<double> anomaly)
         area += weight;
     }
     const double mean = integral / area;
-    const double scale = MaxMantleAnomaly / (MaxMantleAnomaly + std::abs(mean));
+    const double scale = boundK / (boundK + std::abs(mean));
     for (double& value : anomaly) value = scale * (value - mean);
     return true;
 }
@@ -207,26 +220,29 @@ SphereMantle makeSphereMantle(uint64_t seed, int truncation) {
     m.temp.assign(total, 0.0);
     updateDeepTimeState(m, 0.0);
 
-    // Isotropic turbulent cascade scaled to ~60 K RMS (Dalton et al. 2014; Becker & Boschi 2002).
-    const int maxSeedL = std::min(18, b.truncation);
-    constexpr double CascadePeakL = 4.0;
-    constexpr double TargetRmsK = 60.0;
+    // Isotropic spherical-shell thermal seed peaked at the Chandrasekhar (1961) critical
+    // convective harmonic degree l_c = pi * R_mid / (sqrt(2) * D_mantle) (~3.77) and scaled
+    // to the Turcotte & Schubert (2014) erfc boundary-layer RMS (~56.4 K at reference Earth).
+    constexpr double ReferenceSurfaceK = 288.0;
+    constexpr double MidRadiusM = PlanetRadius - 0.5 * MantleShellDepthM;
+    constexpr double CriticalDegree = std::numbers::pi * MidRadiusM / (std::numbers::sqrt2 * MantleShellDepthM);
+    const double targetRmsK = boundaryLayerRmsKelvin(ReferenceMantleKelvin, ReferenceSurfaceK);
     const auto shapeAt = [](int l) {
-        const double x = double(l) / CascadePeakL;
+        const double x = double(l) / CriticalDegree;
         const double s = 1.0 + x * x;
         return x / (s * std::sqrt(s));
     };
     double unitVariance = 0.0;
-    for (int l = 1; l <= maxSeedL; ++l) {
+    for (int l = 1; l <= b.truncation; ++l) {
         const double s = shapeAt(l);
         unitVariance += double(2 * l + 1) * (s * s) / 3.0;
     }
-    const double normScale = unitVariance > 0.0 ? TargetRmsK / std::sqrt(unitVariance) : 0.0;
+    const double normScale = unitVariance > 0.0 ? targetRmsK / std::sqrt(unitVariance) : 0.0;
 
     std::vector<double> tRe(size_t(b.modes), 0.0), tIm(size_t(b.modes), 0.0);
     const uint64_t tSeed = stream(seed, 0x4d414e54); // "MANT"
-    for (int mOrd = 0; mOrd <= maxSeedL; ++mOrd) {
-        for (int l = std::max(1, mOrd); l <= maxSeedL; ++l) {
+    for (int mOrd = 0; mOrd <= b.truncation; ++mOrd) {
+        for (int l = std::max(1, mOrd); l <= b.truncation; ++l) {
             const int k = spectralMode(b.truncation, l, mOrd);
             const double amp = normScale * shapeAt(l);
             const double modeAmp = mOrd > 0 ? (amp / std::numbers::sqrt2) : amp;
@@ -235,7 +251,7 @@ SphereMantle makeSphereMantle(uint64_t seed, int truncation) {
         }
     }
     toGrid(b, tRe, tIm, m.temp);
-    limitMantleAnomalies(b, m.temp);
+    limitMantleAnomalies(b, m.temp, 0.5 * (ReferenceMantleKelvin - ReferenceSurfaceK));
     zeroMantleFlow(m);
     return m;
 }
@@ -324,9 +340,12 @@ void stepSphereMantle(SphereMantle& m, MantleLidCooling cooling, const std::vect
     exchangeLidHeat(b, nextTemp, cooling, dtYears);
     updateDeepTimeState(m, timeYears + dtYears);
 
-    const double overturns = dtYears * m.rmsSpeed / MantleShellDepthM;
     const double liquidWeight = 1.0 - mantleSolidFraction(cooling.potentialKelvin);
     const bool openMagma = !cooling.magmaOceanClosed && liquidWeight > 0.5;
+    const double activeSpeed = (!cooling.magmaOceanClosed && !openMagma)
+        ? std::max(m.rmsSpeed, mantleConvectionSpeed(cooling.potentialKelvin, cooling.surfaceKelvin))
+        : m.rmsSpeed;
+    const double overturns = dtYears * activeSpeed / MantleShellDepthM;
     const double stokesScale = computeMantleStokesScale(cooling.potentialKelvin, cooling.surfaceKelvin);
     if (cooling.magmaOceanClosed && overturns == 0.0 && !hasToroidalPlate && nextTemp == m.temp) {
         if (m.lastStokesScale > 0.0 && m.lastStokesScale != stokesScale)
@@ -354,94 +373,101 @@ void stepSphereMantle(SphereMantle& m, MantleLidCooling cooling, const std::vect
         }
     }
 
+    const double deltaT = std::max(0.0, cooling.potentialKelvin - cooling.surfaceKelvin);
     if (openMagma) {
-        constexpr double MagmaOceanMixingYears = 5.0e3;
-        constexpr double MagmaOceanFloorRmsK = 4.0;
+        // Turbulent magma-ocean mixing-length convection (Solomatov 2007, Eqs. 17–18):
+        // u_magma = (alpha * g * kappa * deltaT * Nu)^(1/3), turnover time tau_magma = D / u_magma,
+        // equilibrium thermal fluctuation dT_fluct = kappa * deltaT * Nu / (D * u_magma).
         const double rmsT = std::sqrt(totalPower);
-        if (rmsT > MagmaOceanFloorRmsK) {
-            const double targetRms = MagmaOceanFloorRmsK
-                + (rmsT - MagmaOceanFloorRmsK) * exact::exp(-liquidWeight * dtYears / MagmaOceanMixingYears);
-            const double relax = targetRms / rmsT;
-            for (size_t k = 1; k < tRe.size(); ++k) { tRe[k] *= relax; tIm[k] *= relax; }
-        }
-    } else {
-        if (!cooling.magmaOceanClosed && totalPower > 0.0) {
-            constexpr double LockupFloorRmsK = 45.0;
-            const double rmsT = std::sqrt(totalPower);
-            if (rmsT < LockupFloorRmsK) {
-                const double targetRms = LockupFloorRmsK
-                    - (LockupFloorRmsK - rmsT) * exact::exp(-dtYears / 5.0e4);
-                const double boost = targetRms / rmsT;
-                for (size_t k = 1; k < tRe.size(); ++k) { tRe[k] *= boost; tIm[k] *= boost; }
-                for (int l = 1; l <= b.truncation; ++l) degreePower[size_t(l)] *= boost * boost;
+        if (rmsT > 0.0 && deltaT > 0.0) {
+            const double nuMagma = MantleShellDepthM
+                / std::max(1.0, mantleBoundaryDepth(cooling.potentialKelvin, cooling.surfaceKelvin, 1.0));
+            const double uMagma = exact::cbrt(SilicateExpansion * Gravity * SilicateThermalDiffusivity * deltaT * nuMagma);
+            if (uMagma > 0.0) {
+                const double tauMagmaYears = (MantleShellDepthM / uMagma) / JulianYear;
+                const double fluctRmsK = (SilicateThermalDiffusivity * deltaT * nuMagma) / (MantleShellDepthM * uMagma);
+                if (rmsT > fluctRmsK && tauMagmaYears > 0.0) {
+                    const double targetRms = fluctRmsK
+                        + (rmsT - fluctRmsK) * exact::exp(-dtYears / tauMagmaYears);
+                    const double relax = targetRms / rmsT;
+                    for (size_t k = 1; k < tRe.size(); ++k) { tRe[k] *= relax; tIm[k] *= relax; }
+                }
             }
         }
-        if (overturns > 0.0) {
-            const double deltaT = std::max(0.0, cooling.potentialKelvin - cooling.surfaceKelvin);
-            const double raRatio = (deltaT / (ReferenceMantleKelvin - 288.0))
-                                 / std::max(1.0e-6, mantleSolidViscosityRatio(cooling.potentialKelvin));
-            constexpr double RefSupercriticality = 1.95;
-            const double supercriticality = raRatio <= 0.0 ? 0.0
-                : RefSupercriticality * exact::pow(raRatio / (0.65 + 0.35 * raRatio), 0.22);
+    } else if (overturns > 0.0) {
+        // Chandrasekhar (1961) Ch. II Table III & Ch. VI / Bunge et al. (1996) / Turcotte & Schubert (2014)
+        // §6.19–6.21: spherical-shell Rayleigh-Bénard modal stability with convective eddy diffusivity
+        // kappa_eff = kappa * (1 + Pe) where Pe = u_conv * D / kappa.
+        constexpr double ChandrasekharRigidRaC = 1707.762;
+        constexpr double BulkRayleighCoeff = SilicateDensity * Gravity * SilicateExpansion
+            * MantleShellDepthM * MantleShellDepthM * MantleShellDepthM / SilicateThermalDiffusivity;
+        const double etaBulk = BulkMantleRefViscosity * std::max(1.0e-6, mantleSolidViscosityRatio(cooling.potentialKelvin));
+        const double rayleigh = BulkRayleighCoeff * deltaT / etaBulk;
+        const double uConvMps = mantleConvectionSpeed(cooling.potentialKelvin, cooling.surfaceKelvin) / JulianYear;
+        const double peclet = uConvMps * MantleShellDepthM / SilicateThermalDiffusivity;
+        const double supercriticality = (rayleigh / (1.0 + peclet)) / ChandrasekharRigidRaC;
+        // Fundamental vertical mode k_z = pi / D_mantle with half-wavelength mixing length
+        // l_mix = 1 / (2 * k_z) = D_mantle / (2 * pi): convective eddy decay rate per overturn is
+        // (kappa + u_conv / (2 * k_z)) * k_z^2 * (D_mantle / u_conv) = (pi / 2) * (1 + 2 * pi / Pe).
+        const double diffPerOverturn = peclet > 0.0
+            ? (0.5 * std::numbers::pi) * (1.0 + (2.0 * std::numbers::pi) / peclet)
+            : (0.5 * std::numbers::pi);
 
-            const auto modalWork = mantleStokesModalWork();
-            constexpr double MidRadiusM = PlanetRadius - 0.5 * MantleShellDepthM;
-            constexpr double Kz = std::numbers::pi * MidRadiusM / MantleShellDepthM;
-            constexpr double Kz2 = Kz * Kz;
-            constexpr double DiffRate = 1.25;
-            static const auto modalEfficiency = [&] {
-                std::array<double, 129> eff{};
-                double maxRaw = 0.0;
-                for (int l = 1; l <= 128; ++l) {
-                    const double ll1 = double(l) * double(l + 1);
-                    const double raw = modalWork[size_t(l)] / (ll1 + Kz2);
-                    eff[size_t(l)] = raw;
-                    maxRaw = std::max(maxRaw, raw);
-                }
-                if (maxRaw > 0.0)
-                    for (int l = 1; l <= 128; ++l) eff[size_t(l)] /= maxRaw;
-                return eff;
-            }();
-
-            std::array<double, 129> rate{};
-            double sumPositiveRate = 0.0;
-            for (int l = 1; l <= b.truncation; ++l) {
-                const double diff = (double(l) * double(l + 1) + Kz2) / Kz2;
-                const double r = DiffRate * (supercriticality * modalEfficiency[size_t(l)] - 1.0) * diff;
-                rate[size_t(l)] = r;
-                if (r > 0.0) sumPositiveRate += r;
+        const auto modalWork = mantleStokesModalWork();
+        constexpr double MidRadiusM = PlanetRadius - 0.5 * MantleShellDepthM;
+        constexpr double Kz = std::numbers::pi * MidRadiusM / MantleShellDepthM;
+        constexpr double Kz2 = Kz * Kz;
+        static const auto modalEfficiency = [&] {
+            std::array<double, 129> eff{};
+            double maxRaw = 0.0;
+            for (int l = 1; l <= 128; ++l) {
+                const double ll1 = double(l) * double(l + 1);
+                const double raw = modalWork[size_t(l)] / (ll1 + Kz2);
+                eff[size_t(l)] = raw;
+                maxRaw = std::max(maxRaw, raw);
             }
+            if (maxRaw > 0.0)
+                for (int l = 1; l <= 128; ++l) eff[size_t(l)] /= maxRaw;
+            return eff;
+        }();
 
-            const double deltaTBL = std::max(50.0, deltaT);
-            const double rmsSat = 60.0 * (deltaTBL / (ReferenceMantleKelvin - 288.0));
-            const double totalSatEnergy = rmsSat * rmsSat;
-            std::array<double, 129> gainByL{};
-            for (int l = 1; l <= b.truncation; ++l) {
-                const double r = rate[size_t(l)];
-                if (r > 0.0 && degreePower[size_t(l)] > 0.0 && sumPositiveRate > 0.0) {
-                    const double eSat = totalSatEnergy * (r / sumPositiveRate);
-                    const double expNeg2 = exact::exp(-2.0 * r * overturns);
-                    const double ratio = degreePower[size_t(l)] / eSat;
-                    const double denom = expNeg2 + ratio * (1.0 - expNeg2);
-                    gainByL[size_t(l)] = 1.0 / std::sqrt(std::max(1.0e-30, denom));
-                } else {
-                    gainByL[size_t(l)] = exact::exp(r * overturns);
-                }
+        std::array<double, 129> rate{};
+        double sumPositiveRate = 0.0;
+        for (int l = 1; l <= b.truncation; ++l) {
+            const double diff = (double(l) * double(l + 1) + Kz2) / Kz2;
+            const double r = diffPerOverturn * (supercriticality * modalEfficiency[size_t(l)] - 1.0) * diff;
+            rate[size_t(l)] = r;
+            if (r > 0.0) sumPositiveRate += r;
+        }
+
+        const double rmsSat = boundaryLayerRmsKelvin(cooling.potentialKelvin, cooling.surfaceKelvin);
+        const double totalSatEnergy = rmsSat * rmsSat;
+        std::array<double, 129> gainByL{};
+        for (int l = 1; l <= b.truncation; ++l) {
+            const double r = rate[size_t(l)];
+            if (r > 0.0 && degreePower[size_t(l)] > 0.0 && sumPositiveRate > 0.0 && totalSatEnergy > 0.0) {
+                const double eSat = totalSatEnergy * (r / sumPositiveRate);
+                const double expNeg2 = exact::exp(-2.0 * r * overturns);
+                const double ratio = degreePower[size_t(l)] / eSat;
+                const double denom = expNeg2 + ratio * (1.0 - expNeg2);
+                gainByL[size_t(l)] = 1.0 / std::sqrt(std::max(1.0e-30, denom));
+            } else {
+                gainByL[size_t(l)] = exact::exp(r * overturns);
             }
-            for (int mOrd = 0; mOrd <= b.truncation; ++mOrd) {
-                for (int l = std::max(1, mOrd); l <= b.truncation; ++l) {
-                    const int k = spectralMode(b.truncation, l, mOrd);
-                    const double gain = gainByL[size_t(l)];
-                    tRe[size_t(k)] *= gain;
-                    tIm[size_t(k)] *= gain;
-                }
+        }
+        for (int mOrd = 0; mOrd <= b.truncation; ++mOrd) {
+            for (int l = std::max(1, mOrd); l <= b.truncation; ++l) {
+                const int k = spectralMode(b.truncation, l, mOrd);
+                const double gain = gainByL[size_t(l)];
+                tRe[size_t(k)] *= gain;
+                tIm[size_t(k)] *= gain;
             }
         }
     }
 
     toGrid(b, tRe, tIm, m.temp, ws);
-    const bool clipped = limitMantleAnomalies(b, m.temp);
-    // Avoid redundant forward SHT whenever temperature stayed within [-MaxMantleAnomaly, +MaxMantleAnomaly].
+    const bool clipped = limitMantleAnomalies(b, m.temp, 0.5 * std::max(1.0, deltaT));
+    // Avoid redundant forward SHT whenever temperature stayed within symmetric TBL contrast.
     if (clipped) solveStokesVelocityField(m, stokesScale, ws);
     else solveStokesFromSpectral(m, tRe, tIm, stokesScale, ws);
 }
