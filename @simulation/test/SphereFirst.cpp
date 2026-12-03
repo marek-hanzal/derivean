@@ -11,7 +11,7 @@
 #include "geometry/constant/Sphere.hpp"
 #include "geometry/fn/Frame.hpp"
 #include "mantle/constant/Mantle.hpp"
-#include "sphere/constant/Crust.hpp"
+#include "petrology/constant/Crust.hpp"
 #include "physics/constant/Water.hpp"
 #include "sphere/fn/GeoEvents.hpp"
 #include "grid/fn/IcoGrid.hpp"
@@ -24,8 +24,8 @@
 #include "sphere/fn/SphereMarine.hpp"
 #include "sphere/fn/SphereOcean.hpp"
 #include "sphere/fn/SphereQuery.hpp"
-#include "sphere/fn/MagmaComposition.hpp"
-#include "sphere/fn/MeltHeat.hpp"
+#include "petrology/fn/MagmaComposition.hpp"
+#include "petrology/fn/MeltHeat.hpp"
 #include "sphere/fn/PlanetEvolution.hpp"
 #include "sphere/fn/PlanetHeat.hpp"
 #include "sphere/fn/SphereSurface.hpp"
@@ -190,12 +190,12 @@ void checkWeatherSteps(const SphereWorld& world) {
 }
 
 void checkSphereWorld() {
-    const MeltHeat freshlyErupted{1450.0, 1450.0, 1450.0, 0.0};
+    const petrology::MeltHeat freshlyErupted{1450.0, 1450.0, 1450.0, 0.0};
     constexpr double solidus = 1250.0;
-    const auto still = coolMelt(freshlyErupted, 2.0, solidus, {}, 120.0);
-    const auto wetWind = coolMelt(freshlyErupted, 2.0, solidus, {.windMps = 12.0, .rainMps = 0.000008}, 120.0);
-    const auto flooded = coolMelt(freshlyErupted, 2.0, solidus, {.waterDepthM = 3.0}, 120.0);
-    const auto icy = coolMelt(freshlyErupted, 2.0, solidus, {.groundKelvin = 259.0, .iceDepthM = 0.35}, 120.0);
+    const auto still = petrology::coolMelt(freshlyErupted, 2.0, solidus, {}, 120.0);
+    const auto wetWind = petrology::coolMelt(freshlyErupted, 2.0, solidus, {.windMps = 12.0, .rainMps = 0.000008}, 120.0);
+    const auto flooded = petrology::coolMelt(freshlyErupted, 2.0, solidus, {.waterDepthM = 3.0}, 120.0);
+    const auto icy = petrology::coolMelt(freshlyErupted, 2.0, solidus, {.groundKelvin = 259.0, .iceDepthM = 0.35}, 120.0);
     expect(still.heat.surfaceKelvin < solidus && still.heat.coreKelvin > solidus &&
            still.heat.baseKelvin > still.heat.surfaceKelvin && still.groundHeatJm2 > 0.0,
            "a radiating crust freezes above the still-mobile core while the base conducts into solid ground", still.heat.surfaceKelvin);
@@ -203,8 +203,8 @@ void checkSphereWorld() {
            "weather cools the upper skin and immersion accelerates quenching beneath it", flooded.heat.baseKelvin);
     expect(icy.heat.baseKelvin < icy.heat.coreKelvin && icy.iceMeltM > 0.0 && icy.iceMeltM < 0.35 && icy.groundHeatJm2 == 0.0,
            "ice melts at the basal interface and still screens the rock while its finite thickness lasts", icy.iceMeltM);
-    expect(std::abs(temperatureOfMelt(meltEnthalpy(1375.0, solidus), solidus) - 1375.0) < 1e-9 &&
-           std::abs(meltCrustDepth(3600.0) - 2.0 * meltCrustDepth(900.0)) < 1e-12,
+    expect(std::abs(petrology::temperatureOfMelt(petrology::meltEnthalpy(1375.0, solidus), solidus) - 1375.0) < 1e-9 &&
+           std::abs(petrology::meltCrustDepth(3600.0) - 2.0 * petrology::meltCrustDepth(900.0)) < 1e-12,
            "enthalpy inverts through the crystallization range and a conduction-limited crust grows with square root of age");
 
     // Verify the molten initial world has no rigid relief.
@@ -270,11 +270,11 @@ void checkSphereWorld() {
     for (float m : hadean.magmaShare) meanMagma += m;
     meanMagma /= double(hadean.magmaShare.size());
     expect(meanMagma > 0.5, "early Hadean is a molten magma sphere", meanMagma);
-    expect(hadean.primitiveSilicaMassFraction == seedPrimitiveSilica(42) &&
-           hadean.primitiveSilicaMassFraction != seedPrimitiveSilica(43),
+    expect(hadean.primitiveSilicaMassFraction == petrology::seedPrimitiveSilica(42) &&
+           hadean.primitiveSilicaMassFraction != petrology::seedPrimitiveSilica(43),
            "primordial composition is fixed by the world's seed", hadean.primitiveSilicaMassFraction);
-    expect(primordialMeltSilica(hadean.primitiveSilicaMassFraction, 1.0) == hadean.primitiveSilicaMassFraction &&
-           primordialMeltSilica(hadean.primitiveSilicaMassFraction, 0.5) > hadean.primitiveSilicaMassFraction,
+    expect(petrology::primordialMeltSilica(hadean.primitiveSilicaMassFraction, 1.0) == hadean.primitiveSilicaMassFraction &&
+           petrology::primordialMeltSilica(hadean.primitiveSilicaMassFraction, 0.5) > hadean.primitiveSilicaMassFraction,
            "full melting preserves the bulk composition while residual melt gains silica");
     const geometry::Vec3 primordialDirection = hadean.grid->centre.front();
     const auto primordial = sampleSphereTerrain(hadean, primordialDirection);
@@ -282,8 +282,8 @@ void checkSphereWorld() {
     const material::Material primordialDepth = sphereSolidAt(hadean, primordial, primordialDirection, primordial.ground - 6.0);
     expect(material::voxelLithology(primordialSurface) == material::voxelLithology(primordialDepth) && material::voxelIsMolten(primordialDepth),
            "surface and connected molten rock below retain the same primordial lithology");
-    expect(volcanicRock(chamberMeltSilica(0.45, 10'000.0, 0.0, 0.0, true)) == material::Material::Basalt &&
-           volcanicRock(chamberMeltSilica(0.45, 10'000.0, 24'000.0, 0.0, true)) == material::Material::Andesite,
+    expect(petrology::volcanicRock(petrology::chamberMeltSilica(0.45, 10'000.0, 0.0, 0.0, true)) == material::Material::Basalt &&
+           petrology::volcanicRock(petrology::chamberMeltSilica(0.45, 10'000.0, 24'000.0, 0.0, true)) == material::Material::Andesite,
            "crustal melt mixed into mafic recharge shifts the extrusive product to andesite");
     expect(budgetError(hadean) < 1e-12, "Hadean mass budget closed", budgetError(hadean));
 
@@ -1148,7 +1148,7 @@ void checkGeoEvents() {
         extrusionM3S += feed.extrusiveM3S;
     }
     const double sphereArea = 4.0 * std::numbers::pi * geometry::PlanetRadius * geometry::PlanetRadius;
-    const double extrusionKgM2s = extrusionM3S * BasaltDensity / sphereArea;
+    const double extrusionKgM2s = extrusionM3S * petrology::BasaltDensity / sphereArea;
     expect(std::abs(extrusionKgM2s - w.planet.state.volcanicExtrusionKgM2s) <= 1e-12 * extrusionKgM2s,
            "per-cell extrusion rates sum to the paid planetary extrusion rate", extrusionKgM2s,
            w.planet.state.volcanicExtrusionKgM2s);
@@ -1244,8 +1244,8 @@ void checkMagmaDrainageFlexureAndShelves() {
         const double fel0 = 5'000.0 * area0;
         const double intrVol = 50'000.0 * area0;
         const double felMagVol = 5'000.0 * area0;
-        const double intrH = intrVol * BasaltDensity * (mantle::SilicateFusionJkg + mantle::SilicateHeatCapacity * (1500.0 - 300.0));
-        const double felMagH = felMagVol * FelsicDensity * (mantle::SilicateFusionJkg + mantle::SilicateHeatCapacity * (1100.0 - 300.0));
+        const double intrH = intrVol * petrology::BasaltDensity * (mantle::SilicateFusionJkg + mantle::SilicateHeatCapacity * (1500.0 - 300.0));
+        const double felMagH = felMagVol * petrology::FelsicDensity * (mantle::SilicateFusionJkg + mantle::SilicateHeatCapacity * (1100.0 - 300.0));
         const double intrW = intrVol * 0.01;
         const double felMagW = felMagVol * 0.02;
         p.basalt[0] = bas0;
@@ -1298,8 +1298,8 @@ void checkMagmaDrainageFlexureAndShelves() {
         flex.tectonics.damage.assign(n, 1.0f);
         const double intactTe = effectiveElasticThicknessM(flex, 0, false);
         const double damagedTe = effectiveElasticThicknessM(flex, 0, true);
-        const double intactMu = ByerleeHighFriction * (1.0 - physics::LiquidEquivalentDensity / FelsicDensity);
-        const double expectedDamagedRatio = std::cbrt(MinFaultFriction / intactMu);
+        const double intactMu = petrology::ByerleeHighFriction * (1.0 - physics::LiquidEquivalentDensity / petrology::FelsicDensity);
+        const double expectedDamagedRatio = std::cbrt(petrology::MinFaultFriction / intactMu);
         expect(intactTe > 10'000.0 && std::abs(damagedTe / intactTe - expectedDamagedRatio) < 1.0e-5,
                "damaged lithosphere retains physical (MinFaultFriction / intactMu)^(1/3) effective elastic thickness",
                damagedTe / intactTe, expectedDamagedRatio);

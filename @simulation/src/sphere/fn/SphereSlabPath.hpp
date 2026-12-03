@@ -1,29 +1,16 @@
 #pragma once
 
-#include "sphere/constant/Crust.hpp"
+#include "petrology/constant/Crust.hpp"
 
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
-#include <numbers>
 #include <vector>
 
 namespace derivean::sim {
 
-// Syracuse & Abers (2006), credits/planet.md. Shares the arc footprint geometry.
-inline constexpr double SlabArcOffsetM = 227'500.0;
-inline constexpr double SlabArcDepthM = 100'000.0;
-// Exact IEEE-754 hypot(SlabArcDepthM = 100 km, SlabArcOffsetM = 227.5 km).
-inline constexpr double SlabArcPathM = 0x1.e55e062a166b0p+17;
-inline constexpr double SlabDescent = SlabArcDepthM / SlabArcPathM;
-// Lallemand, Heuret & Boutelier (2005) Table 1 & §4; Syracuse & Abers (2006), credits/planet.md:
-// physical upper-mantle slab dip bounds (20° shallow/Andean to 72° steep/Mariana) and
-// baseline chord dip atan2(100 km, 227.5 km) = 23.73° matching SlabArcOffsetM/SlabArcPathM.
-inline constexpr double SlabMinDipRad = 20.0 * (std::numbers::pi / 180.0);
-inline constexpr double SlabMaxDipRad = 72.0 * (std::numbers::pi / 180.0);
-inline constexpr double SlabDefaultDipRad = 0x1.a813efa93b921p-2;
 // Conrad & Lithgow-Bertelloni (2004) §3–4; Schellart et al. (2007), credits/planet.md:
 // maximum overriding-margin trench-suction share of net horizontal slab pull.
 inline constexpr double MaxTrenchSuctionShare = 0.50;
@@ -182,7 +169,7 @@ struct SlabParcelQueue {
 struct SlabPath {
     SlabParcelQueue pending; // oldest and deepest first
     double signedAttachedKg{};
-    double dipRad{SlabDefaultDipRad}; // dynamic slab dip angle (rad; Lallemand et al. 2005)
+    double dipRad{petrology::SlabDefaultDipRad}; // dynamic slab dip angle (rad; Lallemand et al. 2005)
     double rollbackPropensity{};      // 0..1 dimensionless rollback drive (Schellart et al. 2007)
     double rollbackSpeedMPerYr{};     // m/yr seaward trench-retreat speed (Funiciello et al. 2008)
 
@@ -199,11 +186,11 @@ struct SlabDynamicsInput {
 };
 
 struct SlabDynamics {
-    double dipRad{SlabDefaultDipRad};  // dynamic upper-mantle slab dip (rad)
+    double dipRad{petrology::SlabDefaultDipRad};  // dynamic upper-mantle slab dip (rad)
     double rollbackSpeedMPerYr{};      // seaward trench-retreat velocity (m/yr, >= 0)
     double rollbackPropensity{};       // 0..1 dimensionless rollback drive
-    double arcOffsetM{SlabArcOffsetM}; // horizontal trench-to-arc offset H_arc / tan(dip) (m)
-    double arcPathM{SlabArcPathM};     // down-dip trench-to-arc path length H_arc / sin(dip) (m)
+    double arcOffsetM{petrology::SlabArcOffsetM}; // horizontal trench-to-arc offset H_arc / tan(dip) (m)
+    double arcPathM{petrology::SlabArcPathM};     // down-dip trench-to-arc path length H_arc / sin(dip) (m)
 };
 
 struct SlabPathAdvance {
@@ -238,11 +225,11 @@ inline constexpr double MegathrustViscosityPaS = MegathrustShearStressPa / (2.0 
 inline constexpr double SlabFaultWeakeningSlipM = 6'000.0;
 
 inline constexpr double inheritedFaultStrengthShare(double slipM) {
-    return 1.0 - (1.0 - MinFaultFriction) * std::clamp(slipM / SlabFaultWeakeningSlipM, 0.0, 1.0);
+    return 1.0 - (1.0 - petrology::MinFaultFriction) * std::clamp(slipM / SlabFaultWeakeningSlipM, 0.0, 1.0);
 }
 
 inline constexpr double slabBendRadiusM() {
-    return (SlabArcOffsetM * SlabArcOffsetM + SlabArcDepthM * SlabArcDepthM) / (2.0 * SlabArcDepthM);
+    return (petrology::SlabArcOffsetM * petrology::SlabArcOffsetM + petrology::SlabArcDepthM * petrology::SlabArcDepthM) / (2.0 * petrology::SlabArcDepthM);
 }
 // Dip-dependent slab geometry (Syracuse & Abers 2006; Lallemand et al. 2005; Buffett & Rowley 2006):
 // descent sin(dip), trench-to-arc offset H_arc / tan(dip), down-dip path H_arc / sin(dip),
@@ -273,8 +260,8 @@ double activeSlabPullThresholdKgPerM(double intactElasticThicknessM, double dono
 // Watts (2001) Eq. 3.16; Turcotte & Schubert (2014) Eq. 3.128: flexural outer-rise half-wavelength
 // pi * alpha = pi * (4 D(T_e) / ((rho_m - rho_w) g))^(1/4), evaluated with IEEE-754 exact sqrt.
 double outerRiseFlexuralHalfWaveM(double intactElasticThicknessM);
-inline constexpr double slabPathBurialM(double acceptedDistanceM) { return acceptedDistanceM * SlabDescent; }
-inline constexpr double slabPathDistanceM(double burialM) { return burialM / SlabDescent; }
+inline constexpr double slabPathBurialM(double acceptedDistanceM) { return acceptedDistanceM * petrology::SlabDescent; }
+inline constexpr double slabPathDistanceM(double burialM) { return burialM / petrology::SlabDescent; }
 double slabPathBurialM(double acceptedDistanceM, double dipRad);
 double slabPathDistanceM(double burialM, double dipRad);
 SlabPathMaterial slabPathInventory(const SlabPath& path);

@@ -1,6 +1,6 @@
 #include "astronomy/constant/Sky.hpp"
 #include "sphere/fn/GeoEvents.hpp"
-#include "sphere/fn/MagmaComposition.hpp"
+#include "petrology/fn/MagmaComposition.hpp"
 #include "sphere/fn/MantleMelting.hpp"
 #include "sphere/fn/SphereLid.hpp"
 #include "sphere/fn/SphereMarine.hpp"
@@ -106,15 +106,15 @@ std::vector<GeoSite> extractGeoSites(const SpherePlanet& planet) {
                                                   std::max(7'000.0, 0.25 * lidM));
         const double solvedF = meltCol.sourceFluxDepthM > 0.0
             ? std::clamp(meltCol.meltColumnM / meltCol.sourceFluxDepthM, 0.03, 0.40) : -1.0;
-        const double maficSilica = chamberMeltSilica(planet.primitiveSilicaMassFraction, basalt, felsic,
+        const double maficSilica = petrology::chamberMeltSilica(planet.primitiveSilicaMassFraction, basalt, felsic,
                                                      mantleAnomaly, false, solvedF, activeFelsicMelt);
         const double arcShare = feed.arcM3S / feed.extrusiveM3S;
         const double arcSilica = arcShare > 0.0
-            ? chamberMeltSilica(planet.primitiveSilicaMassFraction, basalt, felsic,
+            ? petrology::chamberMeltSilica(planet.primitiveSilicaMassFraction, basalt, felsic,
                                 mantleAnomaly, true, solvedF, activeFelsicMelt)
             : maficSilica;
         const double silica = std::lerp(maficSilica, arcSilica, arcShare);
-        const material::Material rock = volcanicRock(silica);
+        const material::Material rock = petrology::volcanicRock(silica);
         const bool silicic = rock == material::Material::Andesite || rock == material::Material::Dacite || rock == material::Material::Rhyolite;
         const bool arcProvince = arcShare > 0.0 && felsic > 7000.0 && div < 1.0e-8;
         const bool inundated = planet.elevation.size() == n

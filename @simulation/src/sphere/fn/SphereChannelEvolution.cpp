@@ -6,7 +6,7 @@
 #include "core/fn/Exact.hpp"
 #include "geometry/constant/Sphere.hpp"
 #include "geometry/fn/Metric.hpp"
-#include "sphere/constant/Crust.hpp"
+#include "petrology/constant/Crust.hpp"
 #include "sphere/constant/Fluvial.hpp"
 #include "sphere/fn/ChannelProfile.hpp"
 #include "grid/fn/IcoGrid.hpp"
@@ -28,7 +28,7 @@
 namespace derivean::sim {
 namespace {
 
-constexpr std::array<double, 4> Bulk{1.0, 1.0, FelsicDensity / SedimentDensity, BasaltDensity / SedimentDensity};
+constexpr std::array<double, 4> Bulk{1.0, 1.0, petrology::FelsicDensity / petrology::SedimentDensity, petrology::BasaltDensity / petrology::SedimentDensity};
 constexpr double LayerSampleGuard = 1.0 - 8.0 * std::numeric_limits<float>::epsilon();
 
 struct BedCapacity {

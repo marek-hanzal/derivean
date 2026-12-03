@@ -1,7 +1,7 @@
 #include "sphere/fn/VolcanicFlowStep.hpp"
 
 #include "core/fn/Exact.hpp"
-#include "sphere/fn/MagmaComposition.hpp"
+#include "petrology/fn/MagmaComposition.hpp"
 #include "petrology/constant/VolcanicRheology.hpp"
 
 #include <algorithm>
@@ -76,7 +76,7 @@ void settle(VolcanicFlowRegion& region, VolcanicDepositRegion& deposits, Volcani
 
 material::Material volcanicLavaMaterial(double silicaMassFraction, bool quenched) {
     if (quenched) return material::Material::Hyaloclastite;
-    return volcanicRock(silicaMassFraction);
+    return petrology::volcanicRock(silicaMassFraction);
 }
 
 VolcanicFlowBalance stepVolcanicMedium(VolcanicFlowRegion& region, VolcanicDepositRegion& deposits,

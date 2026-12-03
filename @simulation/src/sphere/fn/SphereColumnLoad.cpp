@@ -4,9 +4,9 @@
 #include "mantle/constant/Mantle.hpp"
 #include "physics/constant/Earth.hpp"
 #include "physics/constant/Water.hpp"
-#include "sphere/constant/Crust.hpp"
-#include "sphere/fn/CrustHydration.hpp"
-#include "sphere/fn/MaficReaction.hpp"
+#include "petrology/constant/Crust.hpp"
+#include "petrology/fn/CrustHydration.hpp"
+#include "petrology/fn/MaficReaction.hpp"
 #include "sphere/fn/SphereLid.hpp"
 #include "sphere/fn/SphereMantle.hpp"
 #include "sphere/fn/SphereMarine.hpp"
@@ -30,7 +30,7 @@ double basaltHydratedFraction(const SpherePlanet& planet, std::size_t cell,
     // Grain-boundary metamorphic fluid catalyzes gabbro -> eclogite transformation once bulk
     // bound water reaches ~0.15 wt% (EclogiteCatalyticWaterFraction in MaficReaction.hpp;
     // Austrheim 1987; Rubie 1990; Ahrens & Schubert 1975, credits/planet.md).
-    const double satMassKg = basaltVolM3 * BasaltDensity * EclogiteCatalyticWaterFraction;
+    const double satMassKg = basaltVolM3 * petrology::BasaltDensity * petrology::EclogiteCatalyticWaterFraction;
     return satMassKg > 0.0 ? std::clamp((waterVol * physics::LiquidEquivalentDensity) / satMassKg, 0.0, 1.0) : 0.0;
 }
 
@@ -40,7 +40,7 @@ double basaltHydratedFraction(const SpherePlanet& planet, std::size_t cell,
 // with SphereCrust.cpp so column density and foundering buoyancy stay strictly identical.
 double buriedBasaltDensity(double midPressurePa, double midKelvin,
                            double hydratedFraction, bool shallowHydration) {
-    return maficEffectiveDensityKgM3(midPressurePa, midKelvin, hydratedFraction, shallowHydration);
+    return petrology::maficEffectiveDensityKgM3(midPressurePa, midKelvin, hydratedFraction, shallowHydration);
 }
 
 } // namespace
@@ -54,10 +54,10 @@ double continentalJamThicknessM(double contrastK) {
     constexpr double RefOceanLidM = 95'000.0;
     constexpr double RefOceanBasaltM = 7'100.0;
     constexpr double RefOceanRootM = RefOceanLidM - RefOceanBasaltM;
-    const double refThermalExcess = 0.5 * mantle::MantleDensity * LithosphereExpansion
+    const double refThermalExcess = 0.5 * mantle::MantleDensity * petrology::LithosphereExpansion
         * std::max(0.0, contrastK) * (RefOceanRootM / RefOceanLidM) * RefOceanRootM;
-    const double refEclogiteExcess = RefOceanBasaltM * (ResidualDensity - mantle::MantleDensity);
-    return (refThermalExcess + refEclogiteExcess) / (mantle::MantleDensity - FelsicDensity);
+    const double refEclogiteExcess = RefOceanBasaltM * (petrology::ResidualDensity - mantle::MantleDensity);
+    return (refThermalExcess + refEclogiteExcess) / (mantle::MantleDensity - petrology::FelsicDensity);
 }
 
 double cratonShareAt(const SpherePlanet& planet, std::size_t cell) {
@@ -70,8 +70,8 @@ double crustalRadiogenicProductionWm3(double radScale, double cratonShare) {
     // radiogenic heat production (0.42 uW/m³) vs non-cratonic continental crust (1.05 uW/m³).
     constexpr double ArcheanCratonRadiogenicWm3 = 0.42e-6;
     const double share = std::clamp(cratonShare, 0.0, 1.0);
-    const double cratonRatio = ArcheanCratonRadiogenicWm3 / CrustalRadiogenicProductionWm3;
-    return CrustalRadiogenicProductionWm3 * radScale * std::fma(share, cratonRatio - 1.0, 1.0);
+    const double cratonRatio = ArcheanCratonRadiogenicWm3 / petrology::CrustalRadiogenicProductionWm3;
+    return petrology::CrustalRadiogenicProductionWm3 * radScale * std::fma(share, cratonRatio - 1.0, 1.0);
 }
 
 double conductiveGeothermAt(double depthM, double lidM, double felsicM,
@@ -83,13 +83,13 @@ double conductiveGeothermAt(double depthM, double lidM, double felsicM,
     // Exact 1-D steady two-layer conduction (-k_f T'' = A on [0, h], -k_m T'' = 0 on [h, L];
     // Jaupart & Mareschal 2015, credits/planet.md) bounded above by the mantle adiabat lidBaseK.
     const double h = std::min(felsicM, lidM);
-    const double rF = h / FelsicConductivity;
+    const double rF = h / petrology::FelsicConductivity;
     const double rM = (lidM - h) / mantle::SilicateConductivity;
     const double rTot = rF + rM;
-    const double radDeltaK = (radProdWm3 * h * h) / (2.0 * FelsicConductivity);
+    const double radDeltaK = (radProdWm3 * h * h) / (2.0 * petrology::FelsicConductivity);
     if (depthM <= h) {
         const double qM = (spanK - radDeltaK) / rTot;
-        const double t = surfaceK + (qM * depthM + radProdWm3 * (h * depthM - 0.5 * depthM * depthM)) / FelsicConductivity;
+        const double t = surfaceK + (qM * depthM + radProdWm3 * (h * depthM - 0.5 * depthM * depthM)) / petrology::FelsicConductivity;
         return std::clamp(t, surfaceK, lidBaseK);
     }
     const double interfaceK = std::clamp(surfaceK + spanK * (rF / rTot) + radDeltaK * (rM / rTot),
@@ -106,13 +106,13 @@ double crustalIsothermDepthM(double targetK, double lidM, double felsicM,
     const double h = std::min(std::max(0.0, felsicM), lidM);
     if (!(h > 0.0)) return lidM * std::clamp((targetK - surfaceK) / (lidBaseK - surfaceK), 0.0, 1.0);
     const double spanK = lidBaseK - surfaceK;
-    const double rF = h / FelsicConductivity;
+    const double rF = h / petrology::FelsicConductivity;
     const double rM = (lidM - h) / mantle::SilicateConductivity;
     const double rTot = rF + rM;
-    const double radDeltaK = (radProdWm3 * h * h) / (2.0 * FelsicConductivity);
+    const double radDeltaK = (radProdWm3 * h * h) / (2.0 * petrology::FelsicConductivity);
     const double qM = (spanK - radDeltaK) / rTot;
     const double b = qM + radProdWm3 * h;
-    const double rhs = FelsicConductivity * (targetK - surfaceK);
+    const double rhs = petrology::FelsicConductivity * (targetK - surfaceK);
     if (b > 0.0) {
         const double disc = b * b - 2.0 * radProdWm3 * rhs;
         if (disc >= 0.0) {
@@ -155,7 +155,7 @@ SphereColumnLoad sphereColumnLoadAt(const SpherePlanet& planet, std::size_t cell
             // matching SphereSlabPath.cpp.
             sinking.excessKgM2 += attached * (density - mantle::MantleDensity);
         }
-        const double posDeficit = std::max(0.0, AsthenosphereDensity - density);
+        const double posDeficit = std::max(0.0, petrology::AsthenosphereDensity - density);
         if (posDeficit > 0.0) {
             const double deficitMass = thickness * posDeficit;
             buoyantDeficit += deficitMass;
@@ -173,21 +173,21 @@ SphereColumnLoad sphereColumnLoadAt(const SpherePlanet& planet, std::size_t cell
     // (Stolper et al. 1981; Lange & Carmichael 1987, credits/planet.md), conserving 100%
     // of rock mass and lithostatic overburden pressure while expressing fusion buoyancy.
     // Only the part of a sinking layer above the Stefan front carries lid.
-    constexpr double InvMoltenDensityFactor = 1.0 / MoltenDensityFactor;
-    addLayer(magma.lava.volume * InvMoltenDensityFactor, BasaltDensity * MoltenDensityFactor, false);
-    sinking.sedimentShare = addLayer(sedimentVolume(planet, cell), SedimentDensity, true);
+    constexpr double InvMoltenDensityFactor = 1.0 / petrology::MoltenDensityFactor;
+    addLayer(magma.lava.volume * InvMoltenDensityFactor, petrology::BasaltDensity * petrology::MoltenDensityFactor, false);
+    sinking.sedimentShare = addLayer(sedimentVolume(planet, cell), petrology::SedimentDensity, true);
     const double surface = planet.surfaceKelvin + planet.state.surfaceThermalResponse * planet.mantleTemp[cell];
     const double localMantleK = std::min(mantle::PrimordialSolidusK,
         planet.state.mantlePotentialKelvin + double(planet.mantleTemp[cell]));
     const double contrast = std::max(0.0, localMantleK - surface);
     const double felsicM = planet.felsic[cell] * inverseArea;
     const double cratonDepletionShare = cratonShareAt(planet, cell);
-    addLayer(planet.felsic[cell], FelsicDensity, false);
+    addLayer(planet.felsic[cell], petrology::FelsicDensity, false);
     const double basaltRefM = planet.basalt[cell] * inverseArea;
     const double midBasaltPressurePa = sphereSurfaceOverburden(planet, cell)
-        + physics::Gravity * (mass + 0.5 * basaltRefM * BasaltDensity);
-    double effBasaltDensity = BasaltDensity;
-    if (midBasaltPressurePa > MaficGarnetOnsetPa && basaltRefM > 0.0) {
+        + physics::Gravity * (mass + 0.5 * basaltRefM * petrology::BasaltDensity);
+    double effBasaltDensity = petrology::BasaltDensity;
+    if (midBasaltPressurePa > petrology::MaficGarnetOnsetPa && basaltRefM > 0.0) {
         bool shallowHydration = false;
         const double hydratedFraction = basaltHydratedFraction(planet, cell, planet.basalt[cell], shallowHydration);
         const double radProdWm3 = felsicM > 0.0
@@ -196,14 +196,14 @@ SphereColumnLoad sphereColumnLoadAt(const SpherePlanet& planet, std::size_t cell
                                                        surface, localMantleK, radProdWm3);
         effBasaltDensity = buriedBasaltDensity(midBasaltPressurePa, midBasaltK, hydratedFraction, shallowHydration);
     }
-    const double compressedBasaltVol = planet.basalt[cell] * (BasaltDensity / effBasaltDensity);
+    const double compressedBasaltVol = planet.basalt[cell] * (petrology::BasaltDensity / effBasaltDensity);
     sinking.basaltShare = addLayer(compressedBasaltVol, effBasaltDensity, true);
     const double attachedBasaltM = sinking.basaltShare * basaltRefM;
     const double basaltBaseM = crust, basaltBaseLoad = mass;
-    addLayer(magma.felsic.volume * InvMoltenDensityFactor, FelsicDensity * MoltenDensityFactor, false);
-    addLayer(magma.intrusion.volume * InvMoltenDensityFactor, BasaltDensity * MoltenDensityFactor, false);
+    addLayer(magma.felsic.volume * InvMoltenDensityFactor, petrology::FelsicDensity * petrology::MoltenDensityFactor, false);
+    addLayer(magma.intrusion.volume * InvMoltenDensityFactor, petrology::BasaltDensity * petrology::MoltenDensityFactor, false);
     if (!planet.alteredCrust.empty())
-        sinking.residueShare = addLayer(residueVolume(planet.alteredCrust[cell].residue), ResidualDensity, true);
+        sinking.residueShare = addLayer(residueVolume(planet.alteredCrust[cell].residue), petrology::ResidualDensity, true);
 
     const double moment = crust * mass - momentFromTop;
     const double root = std::max(0.0, lid - crust);
@@ -214,32 +214,32 @@ SphereColumnLoad sphereColumnLoadAt(const SpherePlanet& planet, std::size_t cell
     // and tapers with the thermal anomaly (1 - d/root) so it offsets cold-root density without
     // inverted stratigraphy, keeping rootMoment <= 0 for isopycnic keels (Fleitout & Froidevaux 1982).
     const double rootMidPressurePa = physics::Gravity * (mass + 0.5 * mantle::MantleDensity * root);
-    const double depletionKgM3 = -mantleRootDensityAnomalyKgM3(CratonMaxDepletionPercent * cratonDepletionShare, rootMidPressurePa);
+    const double depletionKgM3 = -mantleRootDensityAnomalyKgM3(petrology::CratonMaxDepletionPercent * cratonDepletionShare, rootMidPressurePa);
     // Airy compensation and GPE compare thermal contraction against hot AsthenosphereDensity (3200 kg/m³;
     // Lachenbruch & Morgan 1990), whereas sinking slab buoyancy compares all layers uniformly against
     // MantleDensity (3300 kg/m³; matching addLayer, SphereLid.cpp, and SphereSlabPath.cpp).
     const double thermalExcess = root > 0.0
-        ? 0.5 * AsthenosphereDensity * LithosphereExpansion * contrast * (root / lid) * root
+        ? 0.5 * petrology::AsthenosphereDensity * petrology::LithosphereExpansion * contrast * (root / lid) * root
         : 0.0;
     const double depletionMass = std::min(thermalExcess, 0.5 * depletionKgM3 * root);
     const double excess = std::max(0.0, thermalExcess - depletionMass);
     mass += excess;
     const double sinkingThermalExcess = root > 0.0
-        ? 0.5 * mantle::MantleDensity * LithosphereExpansion * contrast * (root / lid) * root
+        ? 0.5 * mantle::MantleDensity * petrology::LithosphereExpansion * contrast * (root / lid) * root
         : 0.0;
     const double sinkingDepletionMass = std::min(sinkingThermalExcess, 0.5 * depletionKgM3 * root);
     const double sinkingExcess = std::max(0.0, sinkingThermalExcess - sinkingDepletionMass);
     // Sinking package excess covers layers that actually subduct into upper mantle
     // (mafic crust, sediment, residue, cold mantle root; uniformly referenced to MantleDensity = 3300 kg/m³).
-    const double felsicBuoyancy = felsicM * (FelsicDensity - mantle::MantleDensity);
+    const double felsicBuoyancy = felsicM * (petrology::FelsicDensity - mantle::MantleDensity);
     sinking.excessKgM2 += sinkingExcess;
     sinking.wholeColumnExcessKgM2 = sinking.excessKgM2 + felsicBuoyancy;
     sinking.thermalExcessKgM2 = sinkingExcess;
     // Deep subduction buoyancy of the sinking package after basalt transforms to
     // eclogite (~3490 kg/m³; Hacker et al. 2003, van Hunen & van den Berg 2008).
     // Mass-conserving phase contraction from effBasaltDensity -> ResidualDensity.
-    const double eclogiteGain = attachedBasaltM * BasaltDensity * mantle::MantleDensity
-        * (1.0 / effBasaltDensity - 1.0 / ResidualDensity);
+    const double eclogiteGain = attachedBasaltM * petrology::BasaltDensity * mantle::MantleDensity
+        * (1.0 / effBasaltDensity - 1.0 / petrology::ResidualDensity);
     sinking.eclogiteExcessKgM2 = sinking.excessKgM2 + eclogiteGain;
     // Cloos (1993) Fig. 6 collisional-jam buoyancy balance, plus buoyant depleted cratonic
     // columns whose whole-column mass excess remains non-positive even after basalt eclogitization
@@ -250,15 +250,15 @@ SphereColumnLoad sphereColumnLoadAt(const SpherePlanet& planet, std::size_t cell
     // Under Airy compensation on hot asthenosphere (3200 kg/m³; Lachenbruch & Morgan 1990),
     // the uniform mantle contribution cancels. Both thermal excess and matching tapered
     // cratonic chemical depletion share the (1 - d/root) centroid at -root/3 below Moho.
-    const double rise = crust - mass / AsthenosphereDensity;
+    const double rise = crust - mass / petrology::AsthenosphereDensity;
     const double rootMoment = -root * excess / 3.0;
-    const double potential = physics::Gravity * (moment - 0.5 * mass * mass / AsthenosphereDensity + rootMoment);
+    const double potential = physics::Gravity * (moment - 0.5 * mass * mass / petrology::AsthenosphereDensity + rootMoment);
     // Positive crustal thickening restoring stiffness ∂G/∂ln(h_c) = 2 G_buoyant
     // = g (2 ∫ z Δρ⁺(z) dz - (∫ Δρ⁺ dz)² / ρ_a) (England & McKenzie 1982; Ghosh et al. 2009):
     // exact for any multi-layer buoyant crust, partition-invariant, guaranteed >= 0, and
     // C^0-continuous across density == AsthenosphereDensity (3200 kg/m³).
     const double restoringPotential = physics::Gravity * std::max(
-        0.0, 2.0 * buoyantDepthMoment - (buoyantDeficit * buoyantDeficit) / AsthenosphereDensity);
+        0.0, 2.0 * buoyantDepthMoment - (buoyantDeficit * buoyantDeficit) / petrology::AsthenosphereDensity);
     return {crust, rise, potential, restoringPotential, sinkingLid + root, basaltBaseM, basaltBaseLoad, effBasaltDensity, sinking};
 }
 
@@ -280,21 +280,21 @@ SphereColumnLoad sphereSubductionColumnAt(const SpherePlanet& planet, std::size_
     };
     static constexpr MagmaticCrust EmptyMagma{};
     const auto& magma = planet.magmaticCrust.empty() ? EmptyMagma : planet.magmaticCrust[cell];
-    constexpr double InvMoltenDensityFactor = 1.0 / MoltenDensityFactor;
-    addLayer(magma.lava.volume * InvMoltenDensityFactor, BasaltDensity * MoltenDensityFactor, false);
-    sinking.sedimentShare = addLayer(sedimentVolume(planet, cell), SedimentDensity, true);
+    constexpr double InvMoltenDensityFactor = 1.0 / petrology::MoltenDensityFactor;
+    addLayer(magma.lava.volume * InvMoltenDensityFactor, petrology::BasaltDensity * petrology::MoltenDensityFactor, false);
+    sinking.sedimentShare = addLayer(sedimentVolume(planet, cell), petrology::SedimentDensity, true);
     const double surface = planet.surfaceKelvin + planet.state.surfaceThermalResponse * planet.mantleTemp[cell];
     const double localMantleK = std::min(mantle::PrimordialSolidusK,
         planet.state.mantlePotentialKelvin + double(planet.mantleTemp[cell]));
     const double contrast = std::max(0.0, localMantleK - surface);
     const double felsicM = planet.felsic[cell] * inverseArea;
     const double cratonDepletionShare = cratonShareAt(planet, cell);
-    addLayer(planet.felsic[cell], FelsicDensity, false);
+    addLayer(planet.felsic[cell], petrology::FelsicDensity, false);
     const double basaltRefM = planet.basalt[cell] * inverseArea;
     const double midBasaltPressurePa = sphereSurfaceOverburden(planet, cell)
-        + physics::Gravity * (mass + 0.5 * basaltRefM * BasaltDensity);
-    double effBasaltDensity = BasaltDensity;
-    if (midBasaltPressurePa > MaficGarnetOnsetPa && basaltRefM > 0.0) {
+        + physics::Gravity * (mass + 0.5 * basaltRefM * petrology::BasaltDensity);
+    double effBasaltDensity = petrology::BasaltDensity;
+    if (midBasaltPressurePa > petrology::MaficGarnetOnsetPa && basaltRefM > 0.0) {
         bool shallowHydration = false;
         const double hydratedFraction = basaltHydratedFraction(planet, cell, planet.basalt[cell], shallowHydration);
         const double radProdWm3 = felsicM > 0.0
@@ -303,29 +303,29 @@ SphereColumnLoad sphereSubductionColumnAt(const SpherePlanet& planet, std::size_
                                                        surface, localMantleK, radProdWm3);
         effBasaltDensity = buriedBasaltDensity(midBasaltPressurePa, midBasaltK, hydratedFraction, shallowHydration);
     }
-    const double compressedBasaltVol = planet.basalt[cell] * (BasaltDensity / effBasaltDensity);
+    const double compressedBasaltVol = planet.basalt[cell] * (petrology::BasaltDensity / effBasaltDensity);
     sinking.basaltShare = addLayer(compressedBasaltVol, effBasaltDensity, true);
     const double attachedBasaltM = sinking.basaltShare * basaltRefM;
     const double basaltBaseM = crust, basaltBaseLoad = mass;
-    addLayer(magma.felsic.volume * InvMoltenDensityFactor, FelsicDensity * MoltenDensityFactor, false);
-    addLayer(magma.intrusion.volume * InvMoltenDensityFactor, BasaltDensity * MoltenDensityFactor, false);
+    addLayer(magma.felsic.volume * InvMoltenDensityFactor, petrology::FelsicDensity * petrology::MoltenDensityFactor, false);
+    addLayer(magma.intrusion.volume * InvMoltenDensityFactor, petrology::BasaltDensity * petrology::MoltenDensityFactor, false);
     if (!planet.alteredCrust.empty())
-        sinking.residueShare = addLayer(residueVolume(planet.alteredCrust[cell].residue), ResidualDensity, true);
+        sinking.residueShare = addLayer(residueVolume(planet.alteredCrust[cell].residue), petrology::ResidualDensity, true);
 
     const double root = std::max(0.0, lid - crust);
     const double thermalExcess = root > 0.0
-        ? 0.5 * mantle::MantleDensity * LithosphereExpansion * contrast * (root / lid) * root
+        ? 0.5 * mantle::MantleDensity * petrology::LithosphereExpansion * contrast * (root / lid) * root
         : 0.0;
     const double rootMidPressurePa = physics::Gravity * (mass + 0.5 * mantle::MantleDensity * root);
-    const double depletionKgM3 = -mantleRootDensityAnomalyKgM3(CratonMaxDepletionPercent * cratonDepletionShare, rootMidPressurePa);
+    const double depletionKgM3 = -mantleRootDensityAnomalyKgM3(petrology::CratonMaxDepletionPercent * cratonDepletionShare, rootMidPressurePa);
     const double depletionMass = std::min(thermalExcess, 0.5 * depletionKgM3 * root);
     const double excess = std::max(0.0, thermalExcess - depletionMass);
-    const double felsicBuoyancy = felsicM * (FelsicDensity - mantle::MantleDensity);
+    const double felsicBuoyancy = felsicM * (petrology::FelsicDensity - mantle::MantleDensity);
     sinking.excessKgM2 += excess;
     sinking.wholeColumnExcessKgM2 = sinking.excessKgM2 + felsicBuoyancy;
     sinking.thermalExcessKgM2 = excess;
-    const double eclogiteGain = attachedBasaltM * BasaltDensity * mantle::MantleDensity
-        * (1.0 / effBasaltDensity - 1.0 / ResidualDensity);
+    const double eclogiteGain = attachedBasaltM * petrology::BasaltDensity * mantle::MantleDensity
+        * (1.0 / effBasaltDensity - 1.0 / petrology::ResidualDensity);
     sinking.eclogiteExcessKgM2 = sinking.excessKgM2 + eclogiteGain;
     // Cloos (1993) Fig. 6 collisional-jam buoyancy balance, plus buoyant depleted cratonic
     // columns whose whole-column mass excess remains non-positive even after basalt eclogitization

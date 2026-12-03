@@ -9,7 +9,7 @@
 #include "geometry/constant/Sphere.hpp"
 #include "mantle/constant/Mantle.hpp"
 #include "physics/constant/Earth.hpp"
-#include "sphere/constant/Crust.hpp"
+#include "petrology/constant/Crust.hpp"
 #include "sphere/fn/LidStrength.hpp"
 #include "spectral/fn/SpectralBasis.hpp"
 #include "sphere/fn/SphereCrust.hpp"
@@ -85,7 +85,7 @@ void projectTectonicFeedbackToMantle(const SpherePlanet& planet, double boundary
             const double felsicVol = (hasFelsic ? planet.felsic[cell] : 0.0)
                                    + (hasSed ? planet.sediment[cell] : 0.0);
             const double felsicM = area > 0.0 ? std::clamp(felsicVol / area, 0.0, lidM) : 0.0;
-            const double rf = felsicM / FelsicConductivity;
+            const double rf = felsicM / petrology::FelsicConductivity;
             const double rm = (lidM - felsicM) / mantle::SilicateConductivity;
             const double rLid = rf + rm;
             condPtr[cell] = rLid > 0.0 ? 1.0 / rLid : 0.0;
@@ -155,7 +155,7 @@ void projectTectonicFeedbackToMantle(const SpherePlanet& planet, double boundary
             constexpr double SlabDrainSec = DeepSlabResidenceYears * astronomy::JulianYear;
             constexpr double UpperMantleSlabFraction = 0.35;
             constexpr double StandardOceanBasaltM = 7000.0;
-            constexpr double ArcAngle = SlabArcOffsetM / geometry::PlanetRadius;
+            constexpr double ArcAngle = petrology::SlabArcOffsetM / geometry::PlanetRadius;
             static const double cosArc = core::exact::cos(ArcAngle);
             static const double sinArc = core::exact::sin(ArcAngle);
             const double kernelRad = std::max(0.08, 1.15 * std::numbers::pi / double(mb.nLat));
@@ -388,7 +388,7 @@ void stepSphereTectonics(SpherePlanet& planet, double dtYears, LidHeat lidHeat, 
                 const auto& front = contact.path.pending.front().intake;
                 if (!(front.thermalThicknessM > 0.0) || !(thermalScale > 0.0)) continue;
                 const double pathBasaltM = (front.basaltBasePressurePa > front.basaltTopPressurePa)
-                    ? (front.basaltBasePressurePa - front.basaltTopPressurePa) / (BasaltDensity * physics::Gravity)
+                    ? (front.basaltBasePressurePa - front.basaltTopPressurePa) / (petrology::BasaltDensity * physics::Gravity)
                     : 0.0;
                 const double hb = std::max(StandardOceanBasaltM, pathBasaltM);
                 const double perM3 = thermalScale * (front.thermalThicknessM / hb);

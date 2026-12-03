@@ -11,11 +11,11 @@
 #include "geometry/constant/Sphere.hpp"
 #include "mantle/constant/Mantle.hpp"
 #include "physics/constant/Earth.hpp"
-#include "sphere/constant/Crust.hpp"
-#include "sphere/fn/CrustHydration.hpp"
+#include "petrology/constant/Crust.hpp"
+#include "petrology/fn/CrustHydration.hpp"
 #include "grid/fn/IcoGrid.hpp"
 #include "sphere/fn/PlanetCarbon.hpp"
-#include "sphere/fn/SedimentMelting.hpp"
+#include "petrology/fn/SedimentMelting.hpp"
 #include "sphere/fn/SphereColumnLoad.hpp"
 #include "sphere/fn/SphereCrustWater.hpp"
 #include "sphere/fn/SphereLid.hpp"
@@ -80,8 +80,8 @@ std::shared_ptr<const ArcGeometry> buildArcGeometry(std::shared_ptr<const grid::
     // project via projectArcWedge(mesh, edge, side, slabArcOffsetM(dipRad)).
     const auto build = [&](int begin, int end) {
         for (int e = begin; e < end; ++e) {
-            geometry->wedge[size_t(e)][0] = projectArcWedge(mesh, e, 0, SlabArcOffsetM);
-            geometry->wedge[size_t(e)][1] = projectArcWedge(mesh, e, 1, SlabArcOffsetM);
+            geometry->wedge[size_t(e)][0] = projectArcWedge(mesh, e, 0, petrology::SlabArcOffsetM);
+            geometry->wedge[size_t(e)][1] = projectArcWedge(mesh, e, 1, petrology::SlabArcOffsetM);
         }
     };
     const int edges = int(mesh.edges.size());
@@ -158,7 +158,7 @@ void relaminateFelsic(std::span<double> felsic, const grid::TriangleSample& wedg
 
 SlabWater withdrawSlabHydration(CrustAlteration& crust, double area, double basalt, double attached, double swept) {
     if (attached <= 0.0 || swept <= 0.0) return {};
-    const double upper = std::min(basalt, area * CrustHydrationDepthM);
+    const double upper = std::min(basalt, area * petrology::CrustHydrationDepthM);
     const double lower = basalt - upper;
     const double shallowShare = std::min(1.0, attached / upper);
     const double buriedShare = lower > 0.0 ? std::max(0.0, (attached - upper) / lower) : shallowShare;
@@ -184,7 +184,7 @@ double forcedSlideM(const grid::IcoEdge& edge, double compression, double donorL
     // weakened by diffuse damage or inherited localized plastic slip (Li & Gurnis 2024).
     const double rawBendingForce = slabBendingForceNPerM(intactElasticThicknessM, donorLid, dipRad);
     const double dmgClamped = std::clamp(damage, 0.0, 1.0);
-    const double damageFactor = 1.0 - (1.0 - MinFaultFriction) * dmgClamped;
+    const double damageFactor = 1.0 - (1.0 - petrology::MinFaultFriction) * dmgClamped;
     const double faultWeakening = std::min(damageFactor, inheritedFaultStrengthShare(faultPlasticM));
     const double bendingForce = faultWeakening * rawBendingForce;
     const double intactResistance = slabHingeResistanceNPerM(intactElasticThicknessM, donorLid, dipRad);
@@ -225,7 +225,7 @@ double retractingSlideM(const grid::IcoEdge& edge, double compression, double de
     // opposing compression + deep pull so a long step never overshoots.
     const double stopDepth = slabPathBurialM(extent, path.dipRad) * std::max(0.0, opposing / buoyLoad);
     const double available = std::max(0.0, extent - slabPathDistanceM(stopDepth, path.dipRad));
-    return std::min(available, dtYears * astronomy::JulianYear * (buoyLoad - opposing) / (BasalDrag * extent));
+    return std::min(available, dtYears * astronomy::JulianYear * (buoyLoad - opposing) / (petrology::BasalDrag * extent));
 }
 
 } // namespace
@@ -283,7 +283,7 @@ struct SubductionStagedJob {
     double recycled{};
     double compression{};
     double deepExcessKg{};
-    double dipRad{SlabDefaultDipRad};
+    double dipRad{petrology::SlabDefaultDipRad};
     double rollbackPropensity{};
     double rollbackSpeedMPerYr{};
     SlabPathIntake intake;
@@ -299,7 +299,7 @@ struct SubductionArcEvent {
     int side{};
     double recycled{};
     double released{};
-    double dipRad{SlabDefaultDipRad};
+    double dipRad{petrology::SlabDefaultDipRad};
 };
 
 struct SubductionPullInit {
@@ -514,7 +514,7 @@ void subductSphereCrustInto(SpherePlanet& planet, double dtYears, std::vector<Ar
     // pi * alpha(T_e) (Watts 2001 Eq. 3.16; Lallemand et al. 2008; Stern 2002, credits/planet.md)
     // with zero hardcoded distance or sliver cutoffs. Actively pulling slabs span the 660 km
     // upper mantle (MantleUpperLayerDepthM / SlabDescent; Dziewonski & Anderson 1981).
-    constexpr double PullingStrengthBaseM = mantle::MantleUpperLayerDepthM / SlabDescent;
+    constexpr double PullingStrengthBaseM = mantle::MantleUpperLayerDepthM / petrology::SlabDescent;
     auto& activeDonor = sc.activeDonor;
     auto& overridingCell = sc.overridingCell;
     auto& donorDir = sc.donorDir;
@@ -868,11 +868,11 @@ void subductSphereCrustInto(SpherePlanet& planet, double dtYears, std::vector<Ar
                 const double cellBasaltSed = planet.basaltSediment.empty() ? 0.0 : planet.basaltSediment[size_t(i)];
                 const double solidSedM = (planet.sediment[size_t(i)] + cellBasaltSed)
                     * rock.sedimentShare / cellArea;
-                const double entryScrapedShare = (hasEdgeFlux && solidSedM > TrenchSedimentCapacityM)
-                    ? (1.0 - TrenchSedimentCapacityM / solidSedM) : 0.0;
+                const double entryScrapedShare = (hasEdgeFlux && solidSedM > petrology::TrenchSedimentCapacityM)
+                    ? (1.0 - petrology::TrenchSedimentCapacityM / solidSedM) : 0.0;
                 const double scrapedSedExcessKgM2 = entryScrapedShare
                     * (sedimentVolume(planet, size_t(i)) * rock.sedimentShare / cellArea)
-                    * (SedimentDensity - mantle::MantleDensity);
+                    * (petrology::SedimentDensity - mantle::MantleDensity);
                 const double entryExcessKgM2 = rock.excessKgM2 - scrapedSedExcessKgM2;
                 const double entryEclogiteExcessKgM2 = rock.eclogiteExcessKgM2 - scrapedSedExcessKgM2;
                 // Dimensionless Archimedes negative density contrast ratio (Cloos 1993; Stern 2002).
@@ -1104,7 +1104,7 @@ void subductSphereCrustInto(SpherePlanet& planet, double dtYears, std::vector<Ar
                             const double lavaM = planet.magmaticCrust.empty() ? 0.0 : (planet.magmaticCrust[size_t(i)].lava.volume / area);
                             const double basaltTop = lavaM + preSedM + preFelsicM;
                             const double solidBasaltM = attachedBasalt / area;
-                            const double overburdenMass = lavaM * (BasaltDensity * 0.90) + preSedM * SedimentDensity + preFelsicM * FelsicDensity;
+                            const double overburdenMass = lavaM * (petrology::BasaltDensity * 0.90) + preSedM * petrology::SedimentDensity + preFelsicM * petrology::FelsicDensity;
                             const double topPressure = sphereSurfaceOverburden(planet, size_t(i)) + physics::Gravity * overburdenMass;
                             const double lidBaseK = std::min(mantle::PrimordialSolidusK, std::max(localSurface, localMantleK));
                             const double topShare = column.lidM > 0.0 ? std::clamp(basaltTop / column.lidM, 0.0, 1.0) : 0.0;
@@ -1113,7 +1113,7 @@ void subductSphereCrustInto(SpherePlanet& planet, double dtYears, std::vector<Ar
                             const double basaltBaseK = std::fma(baseShare, lidBaseK - localSurface, localSurface);
                             const double basaltKelvin = 0.5 * (basaltTopK + basaltBaseK);
                             const double basaltSpanK = std::max(0.0, basaltBaseK - basaltTopK);
-                            const double upperBasaltM = std::min(fullBasaltM, CrustHydrationDepthM);
+                            const double upperBasaltM = std::min(fullBasaltM, petrology::CrustHydrationDepthM);
                             const double shallowBasaltShare = solidBasaltM > 0.0
                                 ? std::clamp(upperBasaltM / solidBasaltM, 0.0, 1.0) : -1.0;
                             const double carbonate = (basalt + basaltSediment) * share * carbonatePerMafic;
@@ -1125,7 +1125,7 @@ void subductSphereCrustInto(SpherePlanet& planet, double dtYears, std::vector<Ar
                                 candidateDyn[k].rollbackSpeedMPerYr,
                                 {{basalt * share, basaltSediment * share, felsicSediment * share, residue * share,
                                   withdrawn.shallow * share, withdrawn.buried * share, 0.0, 0.0, carbonate},
-                                 topPressure, topPressure + physics::Gravity * BasaltDensity * solidBasaltM,
+                                 topPressure, topPressure + physics::Gravity * petrology::BasaltDensity * solidBasaltM,
                                  basaltKelvin, basaltSpanK, shallowBasaltShare,
                                  sinking * area * share * rock.thermalExcessKgM2, column.sinkingLidM}
                             });
@@ -1163,7 +1163,7 @@ void subductSphereCrustInto(SpherePlanet& planet, double dtYears, std::vector<Ar
                             }
                             if (recycled > 0.0 || released > 0.0) {
                                 const int side = grid.edges[size_t(edgeIndex)].left == i ? 0 : 1;
-                                const double evDip = slot >= 0 ? paths[size_t(slot)].path.dipRad : SlabDefaultDipRad;
+                                const double evDip = slot >= 0 ? paths[size_t(slot)].path.dipRad : petrology::SlabDefaultDipRad;
                                 out.arcEvents.push_back({edgeIndex, side, recycled, released, evDip});
                             }
                         }
@@ -1216,7 +1216,7 @@ void subductSphereCrustInto(SpherePlanet& planet, double dtYears, std::vector<Ar
                             const int side = grid.edges[size_t(edge)].left == i ? 0 : 1;
                             const double evDip = (hasCompression && column.lidM > 0.0)
                                 ? slabDynamicsForEdge(i, grid.neighbors[size_t(i)][k], grid.edges[size_t(edge)]).dipRad
-                                : SlabDefaultDipRad;
+                                : petrology::SlabDefaultDipRad;
                             out.arcEvents.push_back({edge, side, recycled, released, evDip});
                         }
                     }
@@ -1461,7 +1461,7 @@ void subductSphereCrustInto(SpherePlanet& planet, double dtYears, std::vector<Ar
     std::vector<double>* stepWaterPtr = placeMarineArcWater ? &sc.stepArcWater : nullptr;
 
     const auto arcWedgeFor = [&](int32_t edgeIndex, int side, double dipRad) -> grid::TriangleSample {
-        if (dipRad == SlabDefaultDipRad) {
+        if (dipRad == petrology::SlabDefaultDipRad) {
             if (!arcGeometry || arcGeometry->grid != planet.grid)
                 arcGeometry = buildArcGeometry(planet.grid, workers);
             return arcGeometry->wedge[size_t(edgeIndex)][side];
@@ -1512,8 +1512,8 @@ void subductSphereCrustInto(SpherePlanet& planet, double dtYears, std::vector<Ar
         double relaminatedSediment = 0.0;
         const double activeDipRad = paths[size_t(job.slot)].path.dipRad;
         if (material.felsicSediment > 0.0 && released > 0.0 && delivery.arcTopPressurePa >= 2.5e9) {
-            const double meltPa = std::min(delivery.arcTopPressurePa, WetPeliteMaximumPressurePa);
-            const SedimentMelt sm = sedimentMelt(meltPa, delivery.arcTopKelvin,
+            const double meltPa = std::min(delivery.arcTopPressurePa, petrology::WetPeliteMaximumPressurePa);
+            const petrology::SedimentMelt sm = petrology::sedimentMelt(meltPa, delivery.arcTopKelvin,
                                                  material.felsicSediment, released);
             if (sm.volumeM3 > 0.0) {
                 meltedSediment = sm.volumeM3;
@@ -1522,7 +1522,7 @@ void subductSphereCrustInto(SpherePlanet& planet, double dtYears, std::vector<Ar
                 if (planet.magmaticCrust.empty()) planet.magmaticCrust.resize(size_t(n));
                 const int side = grid.edges[size_t(job.edgeIndex)].left == i ? 0 : 1;
                 const grid::TriangleSample wedge = arcWedgeFor(job.edgeIndex, side, activeDipRad);
-                const double meltEnthalpy = sm.volumeM3 * FelsicDensity
+                const double meltEnthalpy = sm.volumeM3 * petrology::FelsicDensity
                     * (mantle::SilicateFusionJkg + mantle::SilicateHeatCapacity * std::max(0.0, sm.kelvin - planet.surfaceKelvin));
                 supplySedimentMelt(planet.magmaticCrust, wedge, {sm.volumeM3, meltEnthalpy, sm.waterM3});
                 const double meltFrac = meltedSediment / material.felsicSediment;
@@ -1680,7 +1680,7 @@ void recordStepMegathrustQuake(SpherePlanet& planet, std::span<const double> edg
                 // Down-dip seismogenic megathrust width spans the upper half of Wada & Wang (2009)
                 // §4.1 coupling depth (ArcDecouplingDepthM = 70 km) projected along SlabDescent
                 // (~87 km for mature lithosphere, matching Heuret et al. 2011 global median ~90 km).
-                const double lockWidth = 0.5 * std::min(std::max(0.0, lidM), ArcDecouplingDepthM) / SlabDescent;
+                const double lockWidth = 0.5 * std::min(std::max(0.0, lidM), petrology::ArcDecouplingDepthM) / petrology::SlabDescent;
                 if (!(lockWidth > 0.0)) continue;
                 const double closingMYr = hasVel
                     ? std::abs(dot(planet.velocity[size_t(edge.left)] - planet.velocity[size_t(edge.right)], edge.normal))
@@ -1691,7 +1691,7 @@ void recordStepMegathrustQuake(SpherePlanet& planet, std::span<const double> edg
                 if (moment > best.moment) {
                     best.moment = moment;
                     best.cell = cell;
-                    best.massKg = RefRuptureLengthM * lockWidth * slipM * BasaltDensity;
+                    best.massKg = RefRuptureLengthM * lockWidth * slipM * petrology::BasaltDensity;
                 }
             }
             blockBest[size_t(b)] = best;

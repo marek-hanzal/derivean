@@ -4,8 +4,8 @@
 #include "mantle/constant/Mantle.hpp"
 #include "physics/constant/Earth.hpp"
 #include "physics/constant/Water.hpp"
-#include "sphere/constant/Crust.hpp"
-#include "sphere/fn/ArcWedge.hpp"
+#include "petrology/constant/Crust.hpp"
+#include "petrology/fn/ArcWedge.hpp"
 #include "sphere/fn/GeoEvents.hpp"
 #include "sphere/fn/MantleWater.hpp"
 #include "sphere/fn/PlanetCarbon.hpp"
@@ -214,9 +214,9 @@ void checkSlabRollbackAndBackArc() {
     const SlabDynamics retreatingUpper = computeSlabDynamics({70'000.0, 26'000.0, 2.3e6, -0.02, 0.05, 1.0});
     const SlabDynamics advancingUpper = computeSlabDynamics({70'000.0, 26'000.0, 2.3e6, +0.03, 0.05, 1.0});
 
-    expect(mariana.dipRad * DegPerRad > 55.0 && mariana.dipRad <= SlabMaxDipRad,
+    expect(mariana.dipRad * DegPerRad > 55.0 && mariana.dipRad <= petrology::SlabMaxDipRad,
            "old 90 km dense oceanic slab steepens into Mariana dip regime", mariana.dipRad * DegPerRad);
-    expect(andeanYoung.dipRad * DegPerRad <= 25.0 && andeanYoung.dipRad >= SlabMinDipRad,
+    expect(andeanYoung.dipRad * DegPerRad <= 25.0 && andeanYoung.dipRad >= petrology::SlabMinDipRad,
            "young 25 km warm buoyant slab shallows into Andean dip regime", andeanYoung.dipRad * DegPerRad);
     expect(mariana.rollbackPropensity > 0.70 && mariana.rollbackSpeedMPerYr > 0.02,
            "old dense slab drives positive trench rollback", mariana.rollbackSpeedMPerYr);
@@ -237,8 +237,8 @@ void checkSlabRollbackAndBackArc() {
            && youngSuction == 0.0,
            "trench suction is strong and bounded for Mariana rollback and zero for young buoyant slabs",
            marianaSuction);
-    const ArcCornerFlow steepWedge = arcCornerFlow(30'000.0, 1.0e9, 1.0e11, mariana.dipRad);
-    const ArcCornerFlow shallowWedge = arcCornerFlow(30'000.0, 1.0e9, 1.0e11, andeanYoung.dipRad);
+    const petrology::ArcCornerFlow steepWedge = petrology::arcCornerFlow(30'000.0, 1.0e9, 1.0e11, mariana.dipRad);
+    const petrology::ArcCornerFlow shallowWedge = petrology::arcCornerFlow(30'000.0, 1.0e9, 1.0e11, andeanYoung.dipRad);
     expect(steepWedge.solidM3 > 0.0 && shallowWedge.solidM3 > 0.0
            && steepWedge.thermalShare > shallowWedge.thermalShare,
            "steep Mariana wedge sustains hotter sub-arc corner flow than shallow Andean wedge",
@@ -482,7 +482,7 @@ void checkArcWaterCarbonAndIntrusionSpecies() {
         p.tectonics.arcSupply.resize(size_t(g.cells));
         const double slab = 500.0 * g.area[0];
         p.tectonics.arcSupply[0].basalt = slab;
-        p.tectonics.arcSupply[0].water = 0.025 * slab * BasaltDensity / physics::LiquidEquivalentDensity;
+        p.tectonics.arcSupply[0].water = 0.025 * slab * petrology::BasaltDensity / physics::LiquidEquivalentDensity;
         return p;
     };
 
@@ -617,7 +617,7 @@ void checkMoltenColumnMassAndPressure() {
     const SphereColumnLoad lavaLoad = sphereColumnLoadAt(lavaCol, 0);
     const SphereColumnLoad solidSub = sphereSubductionColumnAt(solidCol, 0, 80'000.0);
     const SphereColumnLoad lavaSub = sphereSubductionColumnAt(lavaCol, 0, 80'000.0);
-    const double expectedExpandM = 10'000.0 * (1.0 / MoltenDensityFactor - 1.0);
+    const double expectedExpandM = 10'000.0 * (1.0 / petrology::MoltenDensityFactor - 1.0);
     expect(std::abs(lavaLoad.basaltBaseLoadKgM2 - solidLoad.basaltBaseLoadKgM2)
                / solidLoad.basaltBaseLoadKgM2 < 1.0e-12
            && std::abs(lavaSub.basaltBaseLoadKgM2 - solidSub.basaltBaseLoadKgM2)
@@ -634,8 +634,8 @@ void checkMoltenColumnMassAndPressure() {
     intrCol.magmaticCrust.resize(size_t(base.grid->cells));
     intrCol.magmaticCrust[0].intrusion.volume = 10'000.0 * area;
     const SphereColumnLoad intrLoad = sphereColumnLoadAt(intrCol, 0);
-    const double solidMass = (solidLoad.crustM - solidLoad.airyM) * AsthenosphereDensity;
-    const double intrMass = (intrLoad.crustM - intrLoad.airyM) * AsthenosphereDensity;
+    const double solidMass = (solidLoad.crustM - solidLoad.airyM) * petrology::AsthenosphereDensity;
+    const double intrMass = (intrLoad.crustM - intrLoad.airyM) * petrology::AsthenosphereDensity;
     expect(std::abs(intrMass - solidMass) / solidMass < 1.0e-12
            && std::abs((intrLoad.airyM - solidLoad.airyM) - expectedExpandM) < 1.0e-6,
            "10 km molten mafic intrusion conserves 100% of rock mass while expressing thermal expansion buoyancy",
@@ -736,7 +736,7 @@ void checkSlabThermalStateOwnership() {
     SlabPathIntake intake;
     intake.material.basalt = 7'000.0 * 1.0e10;
     intake.basaltTopPressurePa = 1.0e5;
-    intake.basaltBasePressurePa = 1.0e5 + physics::Gravity * BasaltDensity * 7'000.0;
+    intake.basaltBasePressurePa = 1.0e5 + physics::Gravity * petrology::BasaltDensity * 7'000.0;
     intake.basaltKelvin = 450.0;
     intake.basaltTemperatureSpanK = 200.0;
     intake.thermalThicknessM = 75'000.0;

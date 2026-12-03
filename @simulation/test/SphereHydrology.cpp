@@ -14,7 +14,8 @@
 #include "grid/fn/IcoGrid.hpp"
 #include "sphere/fn/LidConductance.hpp"
 #include "sphere/fn/MantleWater.hpp"
-#include "sphere/fn/MeltHeat.hpp"
+#include "petrology/fn/BasaltCarbonSolubility.hpp"
+#include "petrology/fn/MeltHeat.hpp"
 #include "sphere/fn/PlanetCarbon.hpp"
 #include "sphere/fn/PlanetEvolution.hpp"
 #include "sphere/fn/PlanetHeat.hpp"
@@ -113,18 +114,18 @@ void checkAtmosphericRadiation() {
 
     // W5-H3: MeltHeat caps liquid rain heating at 373.15 K and conducts into sub-freezing ice.
     {
-        MeltHeat hotLava{1400.0, 1400.0, 1400.0, 0.0};
-        MeltContact rainDry{.airKelvin = 290.0, .rainMps = 0.0002, .groundKelvin = 290.0}; // extreme cloudburst (~720 mm/hr)
-        const auto cooledRain = coolMelt(hotLava, 0.5, 1180.0, rainDry, 12.0);
-        MeltContact dryOnly{.airKelvin = 290.0, .rainMps = 0.0, .groundKelvin = 290.0};
-        const auto cooledDry = coolMelt(hotLava, 0.5, 1180.0, dryOnly, 12.0);
+        petrology::MeltHeat hotLava{1400.0, 1400.0, 1400.0, 0.0};
+        petrology::MeltContact rainDry{.airKelvin = 290.0, .rainMps = 0.0002, .groundKelvin = 290.0}; // extreme cloudburst (~720 mm/hr)
+        const auto cooledRain = petrology::coolMelt(hotLava, 0.5, 1180.0, rainDry, 12.0);
+        petrology::MeltContact dryOnly{.airKelvin = 290.0, .rainMps = 0.0, .groundKelvin = 290.0};
+        const auto cooledDry = petrology::coolMelt(hotLava, 0.5, 1180.0, dryOnly, 12.0);
         // Rain removes sensible heat (290->373 K) + latent heat (~2.6 MJ/kg), not 4184*(1400-290).
         expect(cooledRain.heat.surfaceKelvin < cooledDry.heat.surfaceKelvin
                && cooledRain.heat.surfaceKelvin > 1000.0,
                "rain cools lava physically without unphysical 1400 K liquid heating", cooledRain.heat.surfaceKelvin);
-        MeltHeat coldLava{270.0, 270.0, 270.0, 1000.0};
-        MeltContact subFreezingIce{.airKelvin = 240.0, .groundKelvin = 240.0, .iceDepthM = 5.0};
-        const auto cooledIce = coolMelt(coldLava, 0.5, 1180.0, subFreezingIce, 60.0);
+        petrology::MeltHeat coldLava{270.0, 270.0, 270.0, 1000.0};
+        petrology::MeltContact subFreezingIce{.airKelvin = 240.0, .groundKelvin = 240.0, .iceDepthM = 5.0};
+        const auto cooledIce = petrology::coolMelt(coldLava, 0.5, 1180.0, subFreezingIce, 60.0);
         expect(cooledIce.heat.baseKelvin < 270.0 && cooledIce.iceMeltM == 0.0,
                "cool basalt conducts heat into sub-freezing ice below 273.15 K", cooledIce.heat.baseKelvin);
     }
@@ -1371,8 +1372,8 @@ void checkW6ClimateCarbonOceanAndLavaPlumes() {
 
         // Real-gas CO2 basalt solubility stays strictly monotonic past 0.53 GPa, and calcite Ksp
         // continues retrograde above 90 C.
-        expect(basaltCarbonCapacityMolPerKg(2.0e9) > basaltCarbonCapacityMolPerKg(1.0e9)
-                   && basaltCarbonCapacityMolPerKg(1.0e9) > basaltCarbonCapacityMolPerKg(0.5e9),
+        expect(petrology::basaltCarbonCapacityMolPerKg(2.0e9) > petrology::basaltCarbonCapacityMolPerKg(1.0e9)
+                   && petrology::basaltCarbonCapacityMolPerKg(1.0e9) > petrology::basaltCarbonCapacityMolPerKg(0.5e9),
                "real-gas CO2 basalt solubility increases monotonically past 0.53 GPa");
         const auto eq90 = oceanCarbonEquilibrium(1.0e20, 363.15, 35.0, 0.0, 0.0);
         const auto eq150 = oceanCarbonEquilibrium(1.0e20, 423.15, 35.0, 0.0, 0.0);

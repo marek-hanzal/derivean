@@ -3,7 +3,7 @@
 
 #include "astronomy/constant/Sky.hpp"
 #include "geometry/constant/Sphere.hpp"
-#include "sphere/constant/Crust.hpp"
+#include "petrology/constant/Crust.hpp"
 #include "profile/fn/StepProfile.hpp"
 
 #include <algorithm>
@@ -242,7 +242,7 @@ void lidContactCompression(const grid::IcoGrid& grid, std::span<const double> le
             invLenPtr[i] = lengthSquared[size_t(i)] > 0.0 ? 1.0 / lengthSquared[size_t(i)] : 0.0;
     });
     const auto* __restrict triVertsPtr = geometry.triVerts.data();
-    constexpr double CoeffScale = 2.0 * BasalDrag / astronomy::JulianYear;
+    constexpr double CoeffScale = 2.0 * petrology::BasalDrag / astronomy::JulianYear;
     forLidBlocks(int(traction.size()), workPool, [&](int, int first, int last) {
         for (int i = first; i < last; ++i) {
             const auto [a, b, c] = triVertsPtr[i];

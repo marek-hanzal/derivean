@@ -3,7 +3,7 @@
 #include "core/service/Workers.hpp"
 #include "geometry/constant/Sphere.hpp"
 #include "geometry/fn/Metric.hpp"
-#include "sphere/constant/Crust.hpp"
+#include "petrology/constant/Crust.hpp"
 #include "sphere/fn/ChannelProfile.hpp"
 #include "grid/fn/IcoGrid.hpp"
 #include "sphere/fn/SphereChannelEvolution.hpp"
@@ -719,11 +719,11 @@ void checkSubsurfaceLithologyAndMohoAlignment() {
     // 100 m sediment column over thick continental crust (35 km felsic + 25 km compressed mafic lower crust).
     for (size_t i = 0; i < n; ++i) {
         const double area = grid.area[i];
-        world.sediment[i] = 100.0 * (SedimentDensity / FelsicDensity) * area;
+        world.sediment[i] = 100.0 * (petrology::SedimentDensity / petrology::FelsicDensity) * area;
         world.felsic[i] = 35'000.0 * area;
         world.basalt[i] = 25'000.0 * area;
         // Hydrate basalt above catalytic eclogitization threshold so P-T densification strongly compresses it.
-        world.alteredCrust[i].buriedWater = 0.01 * world.basalt[i] * BasaltDensity / 1000.0;
+        world.alteredCrust[i].buriedWater = 0.01 * world.basalt[i] * petrology::BasaltDensity / 1000.0;
     }
 
     const geometry::Vec3 u0 = grid.centre[0];
@@ -746,7 +746,7 @@ void checkSubsurfaceLithologyAndMohoAlignment() {
 
     // Verify compressed mafic crust base and Moho match SphereColumnLoad to 0 m (< 1e-6 m).
     const SphereColumnLoad load = sphereColumnLoadAt(world, 0);
-    require(load.basaltDensityKgM3 > BasaltDensity + 100.0,
+    require(load.basaltDensityKgM3 > petrology::BasaltDensity + 100.0,
             "deeply buried mafic lower crust compresses under P-T metamorphic densification");
     const double sampledBasaltBase = dryCol.geologicalLavaM + dryCol.cover + dryCol.felsicM + dryCol.basaltM;
     const double sampledCrustBase = sampledBasaltBase + dryCol.felsicIntrusionM

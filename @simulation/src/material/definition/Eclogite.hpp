@@ -1,7 +1,7 @@
 #pragma once
 
 #include "material/definition/Peridotite.hpp"
-#include "sphere/constant/Crust.hpp"
+#include "petrology/constant/Crust.hpp"
 
 namespace derivean::material::definition {
 
@@ -12,7 +12,7 @@ inline constexpr MaterialDefinition Eclogite = [] {
     material.name = "Eclogite";
     material.origin = Origin::Metamorphic;
     material.color = 0x647843;
-    material.density = float(sim::ResidualDensity);
+    material.density = float(petrology::ResidualDensity);
     return material;
 }();
 

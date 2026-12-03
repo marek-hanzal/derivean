@@ -1,12 +1,12 @@
 // Cohesive terrain column sampler, crater/volcanic overlay and lithology lookup (265 lines).
 #include "sphere/fn/SphereQuery.hpp"
 
-#include "sphere/constant/Crust.hpp"
+#include "petrology/constant/Crust.hpp"
 #include "geometry/constant/Sphere.hpp"
 #include "geometry/fn/Frame.hpp"
 #include "grid/fn/IcoGrid.hpp"
 #include "sphere/fn/Impacts.hpp"
-#include "sphere/fn/MagmaComposition.hpp"
+#include "petrology/fn/MagmaComposition.hpp"
 #include "sphere/fn/SphereColumnLoad.hpp"
 #include "sphere/fn/SphereLandform.hpp"
 #include "sphere/fn/SphereMarine.hpp"
@@ -29,7 +29,7 @@ double thickness(const grid::IcoGrid& grid, const std::vector<double>& amount, c
 
 material::Material rockAtDepth(const SphereTerrainColumn& column, double depth) {
     if (column.basement == petrology::Basement::Primordial) {
-        const material::Material rock = volcanicRock(column.primordialSilicaMassFraction);
+        const material::Material rock = petrology::volcanicRock(column.primordialSilicaMassFraction);
         return depth >= column.primordialCrustM && column.primordialMeltFraction > 0.35 ? material::moltenMaterial(rock) : rock;
     }
     double bedDepth = std::max(0.0, depth - column.preVolcanicCoverM);
@@ -149,7 +149,7 @@ SphereTerrainColumn sampleSphereTerrain(const SpherePlanet& planet, const grid::
         const size_t i = size_t(tri.v[k]);
         const double weight = tri.w[k] / grid.area[i];
         const double basaltScale = (canEvalLoad && planet.basalt[i] > 0.0)
-            ? (BasaltDensity / sphereColumnLoadAt(planet, i).basaltDensityKgM3)
+            ? (petrology::BasaltDensity / sphereColumnLoadAt(planet, i).basaltDensityKgM3)
             : 1.0;
         column.basaltM += weight * planet.basalt[i] * basaltScale;
         if (!planet.magmaticCrust.empty()) {
@@ -167,9 +167,9 @@ SphereTerrainColumn sampleSphereTerrain(const SpherePlanet& planet, const grid::
     if (!planet.macroGrad.empty())
         for (int k = 0; k < 3; ++k) gradient = gradient + planet.macroGrad[tri.v[k]] * tri.w[k];
     if (!primordial) {
-        const double felsicCover = thickness(grid, planet.sediment, tri) * (FelsicDensity / SedimentDensity);
+        const double felsicCover = thickness(grid, planet.sediment, tri) * (petrology::FelsicDensity / petrology::SedimentDensity);
         const double basaltCover = planet.basaltSediment.empty() ? 0.0
-            : thickness(grid, planet.basaltSediment, tri) * (BasaltDensity / SedimentDensity);
+            : thickness(grid, planet.basaltSediment, tri) * (petrology::BasaltDensity / petrology::SedimentDensity);
         column.cover = felsicCover + basaltCover;
         if (planet.landform) {
             const auto detail = sampleSphereLandform(*planet.landform, tri, u, filterMeters, coarseFace);
@@ -240,9 +240,9 @@ SphereTerrainColumn sampleSphereTerrain(const SpherePlanet& planet, const grid::
     if (!planet.riverDischarge.empty()) column.riverDischarge = grid::sampleField(planet.riverDischarge, tri);
 
     if (column.basement == petrology::Basement::Primordial) {
-        column.primordialSilicaMassFraction = primordialMeltSilica(planet.primitiveSilicaMassFraction, melt);
+        column.primordialSilicaMassFraction = petrology::primordialMeltSilica(planet.primitiveSilicaMassFraction, melt);
         column.primordialMeltFraction = melt;
-        column.primordialExposure = primordialMeltExposure(melt);
+        column.primordialExposure = petrology::primordialMeltExposure(melt);
         column.primordialCrustM = lidM;
     } else column.primordialExposure = 0.0;
 

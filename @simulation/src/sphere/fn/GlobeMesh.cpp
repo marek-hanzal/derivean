@@ -7,7 +7,7 @@
 #include "geometry/constant/Sphere.hpp"
 #include "geometry/fn/Frame.hpp"
 #include "material/constant/Materials.hpp"
-#include "sphere/constant/Crust.hpp"
+#include "petrology/constant/Crust.hpp"
 #include "grid/fn/IcoGrid.hpp"
 #include "sphere/fn/SphereMarine.hpp"
 
@@ -405,7 +405,7 @@ GlobeMeshData buildGlobeMesh(const SpherePlanet& planet, core::Workers* workers,
                 for (int k = 0; k < 3; ++k) {
                     const size_t cell = size_t(tri.v[k]);
                     const auto& lava = planet.magmaticCrust[cell].lava;
-                    const double moltenVolume = std::min(lava.volume, lava.enthalpy / (BasaltDensity * mantle::SilicateFusionJkg));
+                    const double moltenVolume = std::min(lava.volume, lava.enthalpy / (petrology::BasaltDensity * mantle::SilicateFusionJkg));
                     // Bound each cell's footprint before blending so a deep local lava pool
                     // cannot bleed 100% glow across cold neighbouring cells.
                     const double cover = std::clamp(moltenVolume / (grid.area[cell] * relief), 0.0, 1.0);
@@ -421,7 +421,7 @@ GlobeMeshData buildGlobeMesh(const SpherePlanet& planet, core::Workers* workers,
             if ((surface == material::Material::Gravel || surface == material::Material::Silt) && col.preVolcanicCoverM > 0.0) {
                 // Vertical projected area of opaque grains (Johnson et al. 2006, Eq. 5, credits/rendering.md),
                 // attenuated on steep mountain/canyon slopes where bedrock outcrops shed loose talus.
-                constexpr double filling = SedimentDensity / (0.5 * (BasaltDensity + FelsicDensity));
+                constexpr double filling = petrology::SedimentDensity / (0.5 * (petrology::BasaltDensity + petrology::FelsicDensity));
                 const double thickness = 1.5 * filling * col.preVolcanicCoverM / material.grainSize;
                 const double slopeExpose = core::approx::exp(-col.slope / 0.030);
                 coverage = float(-core::approx::expm1(-thickness) * slopeExpose);

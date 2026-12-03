@@ -9,7 +9,7 @@
 #include "core/service/Workers.hpp"
 #include "geometry/constant/Sphere.hpp"
 #include "material/definition/Sand.hpp"
-#include "sphere/constant/Crust.hpp"
+#include "petrology/constant/Crust.hpp"
 #include "sphere/constant/Weather.hpp"
 #include "radiation/fn/AirThermodynamics.hpp"
 #include "sphere/fn/MantleWater.hpp"
@@ -151,7 +151,7 @@ SphereWindStep transportSphereSand(SpherePlanet& planet, double years, bool annu
             const double air = radiation::airDensityKgM3(gas, groundPa, kelvin, localVapor);
             if (!(air > 0.0 && std::isfinite(air))) continue;
 
-            const double grains = (FelsicDensity * felsicSed + BasaltDensity * basaltSed) / totalSolid;
+            const double grains = (petrology::FelsicDensity * felsicSed + petrology::BasaltDensity * basaltSed) / totalSolid;
             const double flux = sandMassFlux(speed, air, grains);
             if (flux <= 0.0) continue;
 
@@ -171,7 +171,7 @@ SphereWindStep transportSphereSand(SpherePlanet& planet, double years, bool annu
             }
             if (width <= 0.0) continue;
 
-            const double massKg = felsicSed * FelsicDensity + basaltSed * BasaltDensity;
+            const double massKg = felsicSed * petrology::FelsicDensity + basaltSed * petrology::BasaltDensity;
             const double dose = flux * width * seconds * dry / massKg;
             // Freeze the reference stock for this interval and exhaust the
             // exposed bare cover exponentially at that transport capacity.

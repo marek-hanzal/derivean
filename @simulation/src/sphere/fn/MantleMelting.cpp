@@ -6,9 +6,9 @@
 #include "core/fn/RootFind.hpp"
 #include "mantle/constant/Mantle.hpp"
 #include "physics/constant/Earth.hpp"
-#include "sphere/constant/Crust.hpp"
-#include "sphere/fn/ArcPetrology.hpp"
-#include "sphere/fn/MagmaticWater.hpp"
+#include "petrology/constant/Crust.hpp"
+#include "petrology/fn/ArcPetrology.hpp"
+#include "petrology/fn/MagmaticWater.hpp"
 #include "sphere/fn/PlanetCarbon.hpp"
 
 #include <algorithm>
@@ -100,7 +100,7 @@ double thermalMoment(double meltFraction) {
 MeltMoment momentForMelt(double meltFraction) {
     if (!(meltFraction > 0.0)) return {};
     return {meltFraction, thermalMoment(meltFraction),
-            batchMeltWaterFraction(meltFraction), batchMeltCarbonFraction(meltFraction)};
+            petrology::batchMeltWaterFraction(meltFraction), batchMeltCarbonFraction(meltFraction)};
 }
 
 MeltMoment blendMoments(const MeltMoment& low, const MeltMoment& high, double fraction) {
@@ -168,7 +168,7 @@ ColumnEvaluation columnMeltAt(const TabulatedColumn<DepthSegs>& column, double l
     const auto [uniform, depthMoment] = integralAt(column, q, buoyantShare > 0.0);
     MeltMoment moments = uniform;
     if (buoyantShare > 0.0) {
-        const double relativeShearDepth = AsthenosphereShearDepthM / onsetM;
+        const double relativeShearDepth = petrology::AsthenosphereShearDepthM / onsetM;
         const double cappedQ = std::max(0.0, q - relativeShearDepth);
         const MeltMoment below = cappedQ > 0.0 ? integralAt(column, cappedQ, true).second : MeltMoment{};
         const MeltMoment buoyant{(depthMoment.mass - below.mass) / relativeShearDepth,
@@ -181,8 +181,8 @@ ColumnEvaluation columnMeltAt(const TabulatedColumn<DepthSegs>& column, double l
     const double thermalColumn = std::min(depth, onsetM * moments.thermal);
     const double waterColumn = std::min(depth, onsetM * moments.water);
     const double carbonColumn = std::min(depth, onsetM * moments.carbon);
-    const double shearedDepth = std::min(depth, AsthenosphereShearDepthM);
-    const double buoyantFluxDepth = depth - shearedDepth + 0.5 * shearedDepth * (shearedDepth / AsthenosphereShearDepthM);
+    const double shearedDepth = std::min(depth, petrology::AsthenosphereShearDepthM);
+    const double buoyantFluxDepth = depth - shearedDepth + 0.5 * shearedDepth * (shearedDepth / petrology::AsthenosphereShearDepthM);
     const double sourceFluxDepth = std::lerp(depth, buoyantFluxDepth, buoyantShare);
     return {depth, meltColumn, thermalColumn, waterColumn, carbonColumn, sourceFluxDepth};
 }
@@ -239,7 +239,7 @@ void populateSlice(MeltingSlice<DepthSegs>& slice, int potentialSegs, OnsetFn&& 
 
 double dryOnsetPressure(double potentialK) {
     const auto solidusPotential = [](double pressure) {
-        return dryPeridotiteCurve(pressure).solidus * core::exact::exp(-Adiabat * pressure);
+        return petrology::dryPeridotiteCurve(pressure).solidus * core::exact::exp(-Adiabat * pressure);
     };
     static const double baseSolidus = solidusPotential(MaximumPressure);
     if (potentialK >= baseSolidus) return MaximumPressure;
@@ -253,17 +253,17 @@ double dryOnsetPressure(double potentialK) {
 }
 
 MeltMoment dryAdiabaticMelt(double potentialK, double pressure) {
-    const auto curve = dryPeridotiteCurve(pressure);
+    const auto curve = petrology::dryPeridotiteCurve(pressure);
     const double unmeltedK = potentialK * core::exact::exp(Adiabat * pressure);
     if (unmeltedK <= curve.solidus) return {};
     static const double fullMeltCooling = core::exact::exp(-EntropyRatio);
     static const double fullThermalMoment = thermalMoment(1.0);
     if (unmeltedK * fullMeltCooling >= curve.liquidus) return {1.0, fullThermalMoment, 1.0, 1.0};
-    double low = 0.0, high = equilibriumPeridotiteMeltFraction(curve, unmeltedK);
+    double low = 0.0, high = petrology::equilibriumPeridotiteMeltFraction(curve, unmeltedK);
     for (int i = 0; i < 22; ++i) {
         const double middle = std::midpoint(low, high);
         const double cooledK = unmeltedK * core::exact::exp(-EntropyRatio * middle);
-        if (equilibriumPeridotiteMeltFraction(curve, cooledK) > middle) low = middle;
+        if (petrology::equilibriumPeridotiteMeltFraction(curve, cooledK) > middle) low = middle;
         else high = middle;
     }
     return momentForMelt(std::midpoint(low, high));
@@ -271,9 +271,9 @@ MeltMoment dryAdiabaticMelt(double potentialK, double pressure) {
 
 const MeltingSlice<DryDepthSegments>& dryMeltingSlice() {
     static const MeltingSlice<DryDepthSegments> slice = [] {
-        const double liquidusPotential = dryPeridotiteCurve(MaximumPressure).liquidus *
+        const double liquidusPotential = petrology::dryPeridotiteCurve(MaximumPressure).liquidus *
                                          core::exact::exp(EntropyRatio - Adiabat * MaximumPressure);
-        MeltingSlice<DryDepthSegments> result{dryPeridotiteCurve(0.0).solidus, liquidusPotential, {}};
+        MeltingSlice<DryDepthSegments> result{petrology::dryPeridotiteCurve(0.0).solidus, liquidusPotential, {}};
         populateSlice(result, DryPotentialSegments, dryOnsetPressure, dryAdiabaticMelt);
         return result;
     }();
@@ -281,15 +281,15 @@ const MeltingSlice<DryDepthSegments>& dryMeltingSlice() {
 }
 
 double hydrousSolidusPotentialK(double pressurePa, double bulkWaterReq) {
-    const double w0 = std::min(hydrousPeridotiteWaterSatWtPercent(pressurePa), bulkWaterReq);
-    const double shift = hydrousPeridotiteSolidusShiftK(w0);
-    return (dryPeridotiteCurve(pressurePa).solidus - shift) * core::exact::exp(-Adiabat * pressurePa);
+    const double w0 = std::min(petrology::hydrousPeridotiteWaterSatWtPercent(pressurePa), bulkWaterReq);
+    const double shift = petrology::hydrousPeridotiteSolidusShiftK(w0);
+    return (petrology::dryPeridotiteCurve(pressurePa).solidus - shift) * core::exact::exp(-Adiabat * pressurePa);
 }
 
 // Golden-section minimization of the strictly unimodal hydrous solidus potential temperature
 // T_sol_pot(P) on [0, 3.5 GPa] finds exact (pStar, minSolidusK) for a water slice in 36 evals.
 std::pair<double, double> findHydrousSolidusMinimum(double bulkWaterReq) {
-    if (!(bulkWaterReq > 0.0)) return {0.0, dryPeridotiteCurve(0.0).solidus};
+    if (!(bulkWaterReq > 0.0)) return {0.0, petrology::dryPeridotiteCurve(0.0).solidus};
     // Saturation crossover P_sat where sat(P) == bulkWaterReq bounds the dip tightly.
     double lo = 0.0, hi = 3.5e9;
     constexpr double InvPhi = 0.6180339887498948482;
@@ -329,19 +329,19 @@ double bisectHydrousOnset(double potentialK, double pStart, double bulkWaterReq)
 }
 
 double hydrousMeltAt(double potentialK, double pressurePa, double waterMassFraction) {
-    const auto curve = dryPeridotiteCurve(pressurePa);
+    const auto curve = petrology::dryPeridotiteCurve(pressurePa);
     const double unmeltedK = potentialK * core::exact::exp(Adiabat * pressurePa);
     const double bulkWtPercent = 100.0 * std::min(1.0, waterMassFraction);
-    const double saturation = hydrousPeridotiteWaterSatWtPercent(pressurePa);
-    const double w0 = std::min(saturation, bulkWtPercent / PeridotiteWaterPartition);
-    const double maxShift = hydrousPeridotiteSolidusShiftK(w0);
+    const double saturation = petrology::hydrousPeridotiteWaterSatWtPercent(pressurePa);
+    const double w0 = std::min(saturation, bulkWtPercent / petrology::PeridotiteWaterPartition);
+    const double maxShift = petrology::hydrousPeridotiteSolidusShiftK(w0);
     if (unmeltedK + maxShift <= curve.solidus) return 0.0;
     const auto residual = [&](double f) {
-        const double water = std::min(saturation, bulkWtPercent / (PeridotiteWaterPartition + (1.0 - PeridotiteWaterPartition) * f));
-        const double shift = hydrousPeridotiteSolidusShiftK(water);
-        return equilibriumPeridotiteMeltFraction(curve, unmeltedK * core::exact::exp(-EntropyRatio * f) + shift) - f;
+        const double water = std::min(saturation, bulkWtPercent / (petrology::PeridotiteWaterPartition + (1.0 - petrology::PeridotiteWaterPartition) * f));
+        const double shift = petrology::hydrousPeridotiteSolidusShiftK(water);
+        return petrology::equilibriumPeridotiteMeltFraction(curve, unmeltedK * core::exact::exp(-EntropyRatio * f) + shift) - f;
     };
-    const double hi = equilibriumPeridotiteMeltFraction(curve, unmeltedK + maxShift);
+    const double hi = petrology::equilibriumPeridotiteMeltFraction(curve, unmeltedK + maxShift);
     return core::illinoisRoot(0.0, hi, hi, residual(hi), residual, 24, 1.0e-5);
 }
 
@@ -368,7 +368,7 @@ DecompressionMelting hydrousDecompressionMelting(double potentialK, double lidM,
     const double midDepth = clampedLidM + halfDepth;
     for (size_t q = 0; q < glX.size(); ++q) {
         const double z = midDepth + halfDepth * glX[q];
-        const double weight = halfDepth * glW[q] * std::lerp(1.0, std::min(1.0, (z - clampedLidM) / AsthenosphereShearDepthM), share);
+        const double weight = halfDepth * glW[q] * std::lerp(1.0, std::min(1.0, (z - clampedLidM) / petrology::AsthenosphereShearDepthM), share);
         const auto m = momentForMelt(hydrousMeltAt(potentialK, z * PressurePerMetre, waterMassFraction));
         meltCol += weight * m.mass;
         thermCol += weight * m.thermal;
@@ -388,7 +388,7 @@ struct HydrousMeltingGrid {
 const HydrousMeltingGrid& hydrousMeltingGrid() {
     static const HydrousMeltingGrid grid = [] {
         HydrousMeltingGrid result;
-        const double liquidusPotential = dryPeridotiteCurve(MaximumPressure).liquidus
+        const double liquidusPotential = petrology::dryPeridotiteCurve(MaximumPressure).liquidus
             * core::exact::exp(EntropyRatio - Adiabat * MaximumPressure);
         for (int s = 1; s <= HydrousWaterSlices; ++s) {
             const double u = double(s) / HydrousWaterSlices;
@@ -435,9 +435,9 @@ DecompressionMelting decompressionMelting(double potentialK, double lidM, double
     // while sensible heat uses the actual unshifted source potential temperature.
     // Xie & Tackley (2004): scale remaining fertility smoothly to zero as extractable
     // basalt is exhausted (preserving hot Archean komatiitic melting for fertile pyrolite).
-    const double lookupK = potentialK - peridotiteDepletionShiftK(basaltFraction);
+    const double lookupK = potentialK - petrology::peridotiteDepletionShiftK(basaltFraction);
     if (!(lookupK > 0.0)) return {};
-    const double capacity = std::min(1.0, basaltFraction / PrimordialBasaltFraction);
+    const double capacity = std::min(1.0, basaltFraction / petrology::PrimordialBasaltFraction);
     const auto capAndFinish = [&](ColumnEvaluation eval) {
         const double maxMelt = capacity * eval.sourceFluxDepth;
         if (eval.meltColumn > maxMelt && eval.meltColumn > 0.0) {
@@ -479,9 +479,9 @@ double solveSelfConsistentMeltRoofM(double potentialK, double baseRoofM, double 
     if (!(potentialK > 0.0) || !(basaltFraction > 0.0) || !std::isfinite(potentialK) || !std::isfinite(basaltFraction)
         || baseRoofM >= lidM)
         return baseRoofM;
-    const double lookupK = potentialK - peridotiteDepletionShiftK(basaltFraction);
+    const double lookupK = potentialK - petrology::peridotiteDepletionShiftK(basaltFraction);
     if (!(lookupK > 0.0)) return baseRoofM;
-    const double capacity = std::min(1.0, basaltFraction / PrimordialBasaltFraction);
+    const double capacity = std::min(1.0, basaltFraction / petrology::PrimordialBasaltFraction);
     if (!water.tabulated) {
         double z = baseRoofM;
         for (int it = 0; it < 6; ++it) {

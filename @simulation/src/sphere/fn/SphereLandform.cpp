@@ -5,7 +5,7 @@
 #include "core/service/Workers.hpp"
 #include "geometry/constant/Sphere.hpp"
 #include "hydrology/fn/Evaporation.hpp"
-#include "sphere/constant/Crust.hpp"
+#include "petrology/constant/Crust.hpp"
 #include "grid/fn/IcoGrid.hpp"
 #include "sphere/fn/SphereChannelEvolution.hpp"
 #include "sphere/fn/SphereChannelMesh.hpp"
@@ -22,7 +22,7 @@
 namespace derivean::sim {
 namespace {
 
-constexpr std::array<double, 4> BulkScale{1.0, 1.0, FelsicDensity / SedimentDensity, BasaltDensity / SedimentDensity};
+constexpr std::array<double, 4> BulkScale{1.0, 1.0, petrology::FelsicDensity / petrology::SedimentDensity, petrology::BasaltDensity / petrology::SedimentDensity};
 // Float storage guard matching LayerSampleGuard in SphereChannelEvolution.cpp so
 // summing four rounded float layers stays strictly within grid.layerGuard * margin.
 constexpr double LayerFloatGuard = 1.0 - 8.0 * std::numeric_limits<float>::epsilon();

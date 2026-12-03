@@ -6,7 +6,7 @@
 #include "mantle/constant/Mantle.hpp"
 #include "physics/constant/Earth.hpp"
 #include "physics/constant/Water.hpp"
-#include "sphere/constant/Crust.hpp"
+#include "petrology/constant/Crust.hpp"
 #include "grid/fn/IcoGrid.hpp"
 #include "sphere/fn/LidBlock.hpp"
 #include "sphere/fn/PlanetEvolution.hpp"
@@ -33,11 +33,11 @@ namespace {
 constexpr double MidOceanRidgeDepthM = -2500.0;
 constexpr double NormalOceanicBasaltM = 7'100.0;
 constexpr double ReferenceDatum =
-    MidOceanRidgeDepthM * (1.0 - physics::SeawaterDensity / AsthenosphereDensity)
-    - NormalOceanicBasaltM * (1.0 - BasaltDensity / AsthenosphereDensity);
+    MidOceanRidgeDepthM * (1.0 - physics::SeawaterDensity / petrology::AsthenosphereDensity)
+    - NormalOceanicBasaltM * (1.0 - petrology::BasaltDensity / petrology::AsthenosphereDensity);
 constexpr double QuartzElasticK = 600.0;  // wet-quartz brittle-ductile isotherm (Burov & Diament 1995)
 constexpr double OlivineElasticK = 800.0; // olivine elastic core isotherm (Burov & Diament 1995; Watts 2001)
-constexpr double FlexRigidityPerTe3 = LithosphereYoungsModulusPa / (12.0 * (1.0 - LithospherePoissonRatio * LithospherePoissonRatio));
+constexpr double FlexRigidityPerTe3 = petrology::LithosphereYoungsModulusPa / (12.0 * (1.0 - petrology::LithospherePoissonRatio * petrology::LithospherePoissonRatio));
 
 double removeRockStock(double& stock, double volume) {
     const double before = stock;
@@ -95,8 +95,8 @@ double effectiveElasticThicknessAt(const SpherePlanet& planet, size_t i, bool in
     // Saffer & Tobin 2011; Gao & Wang 2014), giving Te_damaged / Te_intact = (mu_eff / mu_intact)^(1/3).
     constexpr double ByerleeInternalFriction = 0.60;
     constexpr double HydrostaticIntactFriction =
-        ByerleeInternalFriction * (1.0 - physics::LiquidEquivalentDensity / FelsicDensity);
-    constexpr double FrictionRigidityFloor = MinFaultFriction / HydrostaticIntactFriction;
+        ByerleeInternalFriction * (1.0 - physics::LiquidEquivalentDensity / petrology::FelsicDensity);
+    constexpr double FrictionRigidityFloor = petrology::MinFaultFriction / HydrostaticIntactFriction;
     const double damageRigidityRatio = std::fma(damage, FrictionRigidityFloor - 1.0, 1.0);
     te *= core::approx::cbrt(damageRigidityRatio) * solid;
     return std::clamp(te, 0.0, localLid);
@@ -399,7 +399,7 @@ void flexSphereSystem(const grid::IcoGrid& grid, FlexWorkspace& ws,
 } // namespace
 
 double sedimentVolume(double felsic, double basalt) {
-    return (felsic * FelsicDensity + basalt * BasaltDensity) / SedimentDensity;
+    return (felsic * petrology::FelsicDensity + basalt * petrology::BasaltDensity) / petrology::SedimentDensity;
 }
 
 double sedimentVolume(const SpherePlanet& planet, size_t cell) {
@@ -407,7 +407,7 @@ double sedimentVolume(const SpherePlanet& planet, size_t cell) {
 }
 
 double residueVolume(double basaltEquivalentM3) {
-    return basaltEquivalentM3 * BasaltDensity / ResidualDensity;
+    return basaltEquivalentM3 * petrology::BasaltDensity / petrology::ResidualDensity;
 }
 
 SurfaceCut cutSphereCover(SpherePlanet& planet, size_t cell, double volume) {
@@ -430,7 +430,7 @@ SurfaceCut cutSphereBedrock(SpherePlanet& planet, size_t cell, double volume) {
     if (!planet.alteredCrust.empty()) {
         auto& altered = planet.alteredCrust[cell];
         const double remaining = std::max(0.0, volume - cut.volume);
-        const double basaltEquivalent = removeRockStock(altered.residue, remaining * ResidualDensity / BasaltDensity);
+        const double basaltEquivalent = removeRockStock(altered.residue, remaining * petrology::ResidualDensity / petrology::BasaltDensity);
         cut.basalt += basaltEquivalent;
         cut.volume += residueVolume(basaltEquivalent);
         if (basalt > 0.0)
@@ -548,7 +548,7 @@ void updateSphereElevation(SpherePlanet& planet, core::Workers* workers) {
 
             const double te = effectiveElasticThicknessAt(planet, idx, true, radScale);
             const double dFlex = FlexRigidityPerTe3 * te * te * te;
-            rigidityNorm[idx] = dFlex / (AsthenosphereDensity * physics::Gravity);
+            rigidityNorm[idx] = dFlex / (petrology::AsthenosphereDensity * physics::Gravity);
 
             // Exact 1-shot submarine restoring buoyancy (Watts 2001, Eq. 3.16):
             // submarine cells absorb seawater displacement into kNorm * w on the LHS
@@ -556,8 +556,8 @@ void updateSphereElevation(SpherePlanet& planet, core::Workers* workers) {
             // trench drawdown inflation.
             const bool submarine = hasOcean && planet.oceanWet[idx] != 0;
             const double fillDensity = submarine ? physics::SeawaterDensity : 0.0;
-            const double restoringDensity = AsthenosphereDensity - fillDensity;
-            kNorm[idx] = restoringDensity / AsthenosphereDensity;
+            const double restoringDensity = petrology::AsthenosphereDensity - fillDensity;
+            kNorm[idx] = restoringDensity / petrology::AsthenosphereDensity;
 
             // Physical trench drawdown from actual attached slab mass excess normalized
             // over local flexural trench half-wavelength pi * alpha (Zhong & Gurnis 1994;
@@ -566,7 +566,7 @@ void updateSphereElevation(SpherePlanet& planet, core::Workers* workers) {
             if (attachedExcessKg <= 0.0 && planet.tectonics.underthrust.empty() && planet.tectonics.slabPullMass.empty()) {
                 const double slabVol = slabVolumeAt(planet, idx);
                 if (slabVol > 0.0)
-                    attachedExcessKg = slabVol * (BasaltDensity / ResidualDensity) * (ResidualDensity - mantle::MantleDensity);
+                    attachedExcessKg = slabVol * (petrology::BasaltDensity / petrology::ResidualDensity) * (petrology::ResidualDensity - mantle::MantleDensity);
             }
             double slabStressOverRhoM = 0.0;
             if (attachedExcessKg > 0.0) {
@@ -576,7 +576,7 @@ void updateSphereElevation(SpherePlanet& planet, core::Workers* workers) {
                 const double trenchWidthM = std::numbers::pi * alphaM;
                 const double slabFootprint = std::max(area, std::sqrt(area) * trenchWidthM);
                 constexpr double MaxTrenchDrawdownM = 6'500.0;
-                const double rawSlabNorm = (SlabStressGuideEfficiency * attachedExcessKg / slabFootprint) / AsthenosphereDensity;
+                const double rawSlabNorm = (SlabStressGuideEfficiency * attachedExcessKg / slabFootprint) / petrology::AsthenosphereDensity;
                 const double maxSlabNorm = MaxTrenchDrawdownM * kNorm[idx];
                 slabStressOverRhoM = maxSlabNorm * core::approx::tanh(rawSlabNorm / maxSlabNorm);
             }
@@ -604,7 +604,7 @@ void updateSphereElevation(SpherePlanet& planet, core::Workers* workers) {
             // Thermally expanded molten lava column thickness (matching SphereColumnLoad.cpp;
             // Stolper et al. 1981; Lange & Carmichael 1987) so load.airyM - lavaM loads 100%
             // of the conserved lava mass onto the elastic plate.
-            const double lavaM = hasMagma ? (planet.magmaticCrust[idx].lava.volume / area) / MoltenDensityFactor : 0.0;
+            const double lavaM = hasMagma ? (planet.magmaticCrust[idx].lava.volume / area) / petrology::MoltenDensityFactor : 0.0;
             constexpr double PlatformFelsicM = 41'500.0; // Christensen & Mooney (1995) Table 3 shield/platform
             constexpr double TectonicRefStrainPerYear = 1.0e-15 * astronomy::JulianYear; // Kohlstedt et al. (1995)
             const double felsicM = planet.felsic.size() == nSize ? planet.felsic[idx] / area : 0.0;
@@ -640,10 +640,10 @@ void updateSphereElevation(SpherePlanet& planet, core::Workers* workers) {
                 double seaHead = marineLevelAt(planet, idx);
                 if (seaHead == DryWaterLevel) seaHead = planet.seaLevel;
                 rhs[idx] = (load.airyM + thermal) - kNorm[idx] * hExt - slabStressOverRhoM
-                    - (physics::SeawaterDensity / AsthenosphereDensity) * (seaHead - ReferenceDatum);
+                    - (physics::SeawaterDensity / petrology::AsthenosphereDensity) * (seaHead - ReferenceDatum);
             } else {
                 const double waterDepth = sphereSurfaceWaterDepth(planet, idx);
-                const double waterLoad = (physics::LiquidEquivalentDensity / AsthenosphereDensity) * waterDepth;
+                const double waterLoad = (physics::LiquidEquivalentDensity / petrology::AsthenosphereDensity) * waterDepth;
                 rhs[idx] = (load.airyM - hExt) - slabStressOverRhoM + thermal - waterLoad;
             }
             const double airyGuess = rhs[idx] / kNorm[idx];
@@ -713,7 +713,7 @@ double budgetError(const SpherePlanet& planet) {
     }
     const double gainedFelsic = planet.ledger.felsicFromBasalt;
     const double expectedFelsic = planet.ledger.initialFelsic + gainedFelsic;
-    const double expectedBasalt = planet.ledger.initialBasalt - gainedFelsic * FelsicDensity / BasaltDensity;
+    const double expectedBasalt = planet.ledger.initialBasalt - gainedFelsic * petrology::FelsicDensity / petrology::BasaltDensity;
     const double ef = expectedFelsic > 0.0 ? std::abs(felsic - expectedFelsic) / expectedFelsic
         : (planet.ledger.initialBasalt > 0.0 ? std::abs(felsic) / planet.ledger.initialBasalt : std::abs(felsic));
     const double eb = planet.ledger.initialBasalt > 0.0 ? std::abs(basalt - expectedBasalt) / planet.ledger.initialBasalt : 0.0;

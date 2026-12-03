@@ -8,8 +8,8 @@
 #include "mantle/constant/Mantle.hpp"
 #include "physics/constant/Earth.hpp"
 #include "physics/constant/Water.hpp"
-#include "sphere/constant/Crust.hpp"
-#include "sphere/fn/CrustHydration.hpp"
+#include "petrology/constant/Crust.hpp"
+#include "petrology/fn/CrustHydration.hpp"
 #include "sphere/fn/SphereLid.hpp"
 #include "sphere/fn/SphereMarine.hpp"
 #include "sphere/fn/SphereSurface.hpp"
@@ -82,9 +82,9 @@ void stepSphereCrustWater(SpherePlanet& planet, double dtYears, core::Workers* w
             const double cover = (planet.felsic[i] + sedimentVolume(planet, i)) / area;
             const double lid = lithosphereDepthAt(planet, size_t(i));
             // Smooth Ingebritsen & Manning (1999) permeability attenuation through overlying cover.
-            const double coverSeal = hydrothermalCoverAttenuation(cover);
+            const double coverSeal = petrology::hydrothermalCoverAttenuation(cover);
             const double basaltDepth = std::min({basaltM, std::max(0.0, lid - cover),
-                                                 CrustHydrationDepthM * coverSeal});
+                                                 petrology::CrustHydrationDepthM * coverSeal});
             if (basaltDepth <= 0.0) continue;
 
             // Use the committed surface anomaly and Stefan lid. Rendered
@@ -95,10 +95,10 @@ void stepSphereCrustWater(SpherePlanet& planet, double dtYears, core::Workers* w
             const double gradient = std::max(0.0, lidBaseK - surface) / lid;
             const double top = surface + gradient * cover;
             const double base = top + gradient * basaltDepth;
-            const double coverMass = (planet.felsic[i] * FelsicDensity
-                                    + sedimentVolume(planet, i) * SedimentDensity) / area;
+            const double coverMass = (planet.felsic[i] * petrology::FelsicDensity
+                                    + sedimentVolume(planet, i) * petrology::SedimentDensity) / area;
             const double pressure = sphereSurfaceOverburden(planet, size_t(i)) + physics::Gravity * coverMass;
-            const auto hydration = crustHydration(pressure, top, base, basaltDepth, dtYears, exposedArea);
+            const auto hydration = petrology::crustHydration(pressure, top, base, basaltDepth, dtYears, exposedArea);
             const double capacity = hydration.capacityKg / physics::LiquidEquivalentDensity;
             const double existing = hasAlteredCrust ? planet.alteredCrust[i].shallowWater : 0.0;
             const double shallowReq = std::max(0.0, capacity - existing) * hydration.reactedFraction;
@@ -108,11 +108,11 @@ void stepSphereCrustWater(SpherePlanet& planet, double dtYears, core::Workers* w
             double buriedReq = 0.0;
             const double dmg = hasDamage ? std::clamp(double(planet.tectonics.damage[i]), 0.0, 1.0) : 0.0;
             if (dmg > 0.35 && radiation::waterPhaseAt(top, pressure).liquidShare > 0.0) {
-                const double bendDepth = bendFaultSerpentiniteDepthM(
+                const double bendDepth = petrology::bendFaultSerpentiniteDepthM(
                     lid, felsicM, basaltM, cover, surface, gradient, dmg, coverSeal);
                 if (bendDepth > 0.0) {
                     const double deepCap = bendDepth * exposedArea
-                        * (mantle::MantleDensity * SerpentiniteWaterFraction / physics::LiquidEquivalentDensity);
+                        * (mantle::MantleDensity * petrology::SerpentiniteWaterFraction / physics::LiquidEquivalentDensity);
                     const double existingBuried = hasAlteredCrust ? planet.alteredCrust[i].buriedWater : 0.0;
                     buriedReq = std::max(0.0, deepCap - existingBuried) * bendReacted;
                 }
@@ -211,7 +211,7 @@ void buryCrustWater(CrustAlteration& crust, double areaM2, double placedBasaltM3
     if (areaM2 <= 0.0 || placedBasaltM3 <= 0.0 || crust.shallowWater <= 0.0) return;
     // Only bury shallow water into the deep gabbroic layer once total basalt thickness
     // actually extends below the CrustHydrationDepthM (2 km) circulation zone.
-    const double upperVol = areaM2 * CrustHydrationDepthM;
+    const double upperVol = areaM2 * petrology::CrustHydrationDepthM;
     double buriedBasalt = placedBasaltM3;
     if (totalBasaltM3 >= 0.0) {
         const double deepVol = std::max(0.0, totalBasaltM3 - upperVol);
@@ -236,7 +236,7 @@ SlabWater takeCrustWater(CrustAlteration& crust, double fraction) {
 double cutCrustWater(CrustAlteration& crust, double areaM2, double basaltM3, double removedM3, CrustSide side) {
     const double removed = std::clamp(removedM3, 0.0, basaltM3);
     if (areaM2 <= 0.0 || removed <= 0.0 || (crust.shallowWater <= 0.0 && crust.buriedWater <= 0.0)) return 0.0;
-    const double upper = std::min(areaM2 * CrustHydrationDepthM, basaltM3);
+    const double upper = std::min(areaM2 * petrology::CrustHydrationDepthM, basaltM3);
     const double lower = basaltM3 - upper;
     if (lower <= 0.0) {
         crust.shallowWater += crust.buriedWater;

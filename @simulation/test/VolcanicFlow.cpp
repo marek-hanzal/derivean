@@ -1,7 +1,7 @@
 // Cohesive near-field verification (313 lines): timing, transport, thermal contact,
 // overlapping deposits and immutable terrain are exercised by the same eruption contract.
 #include "sphere/fn/MantleWater.hpp"
-#include "sphere/fn/MeltHeat.hpp"
+#include "petrology/fn/MeltHeat.hpp"
 #include "sphere/fn/SpherePlanet.hpp"
 #include "sphere/fn/SphereQuery.hpp"
 #include "sphere/fn/SphereSurface.hpp"
@@ -95,12 +95,12 @@ void checkLava() {
     VolcanicMobile mixed;
     mixVolcanicMobile(mixed, {.volumeM3 = 40.0, .kelvin = 1430.0, .silicaMassFraction = 0.49}, 40.0);
     mixVolcanicMobile(mixed, {.volumeM3 = 60.0, .kelvin = 1300.0, .silicaMassFraction = 0.63}, 60.0);
-    const double emittedEnergy = 40.0 * meltEnthalpy(1430.0, volcanicLavaSolidus(0.49)) + 60.0 * meltEnthalpy(1300.0, volcanicLavaSolidus(0.63));
+    const double emittedEnergy = 40.0 * petrology::meltEnthalpy(1430.0, volcanicLavaSolidus(0.49)) + 60.0 * petrology::meltEnthalpy(1300.0, volcanicLavaSolidus(0.63));
     const double depth = volcanicHydraulicDepth(lava, mixed.volumeM3);
-    const double skin = meltSkinDepth(depth) / depth;
+    const double skin = petrology::meltSkinDepth(depth) / depth;
     const double solidus = volcanicLavaSolidus(mixed.silicaMassFraction);
-    const double mixedEnthalpy = (1.0 - 2.0 * skin) * meltEnthalpy(mixed.kelvin, solidus)
-        + skin * (meltEnthalpy(mixed.surfaceKelvin, solidus) + meltEnthalpy(mixed.baseKelvin, solidus));
+    const double mixedEnthalpy = (1.0 - 2.0 * skin) * petrology::meltEnthalpy(mixed.kelvin, solidus)
+        + skin * (petrology::meltEnthalpy(mixed.surfaceKelvin, solidus) + petrology::meltEnthalpy(mixed.baseKelvin, solidus));
     require(mixed.volumeM3 == 100.0 && std::abs(mixed.silicaMassFraction - 0.574) < 1e-12
            && std::abs(emittedEnergy - mixed.volumeM3 * mixedEnthalpy) < 1e-6,
             "the mobile mixture conserves chemical tracer and layer enthalpy", emittedEnergy - mixed.volumeM3 * mixedEnthalpy);

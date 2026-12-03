@@ -4,9 +4,9 @@
 #include "core/fn/Exact.hpp"
 #include "physics/constant/Earth.hpp"
 #include "physics/constant/Water.hpp"
-#include "sphere/constant/Crust.hpp"
-#include "sphere/fn/CrustHydration.hpp"
-#include "sphere/fn/CrustPetrology.hpp"
+#include "petrology/constant/Crust.hpp"
+#include "petrology/fn/CrustHydration.hpp"
+#include "petrology/fn/CrustPetrology.hpp"
 #include "sphere/fn/SphereLid.hpp"
 
 #include <algorithm>
@@ -45,7 +45,7 @@ CrustMeltTransfer meltHydratedCrust(SpherePlanet& planet, size_t i, const Magmat
     if (altered.buriedWater <= 0.0 || reach <= 0.0) return {};
 
     const double contactPressure = contact.surfacePressurePa
-        + physics::Gravity * (contact.overburdenKgM2 + BasaltDensity * (contact.depthM - contact.topM));
+        + physics::Gravity * (contact.overburdenKgM2 + petrology::BasaltDensity * (contact.depthM - contact.topM));
     if (contactPressure < 0.72e9) return {};
 
     // Start from the lithosphere's conductive profile. Resolve the contact
@@ -58,18 +58,18 @@ CrustMeltTransfer meltHydratedCrust(SpherePlanet& planet, size_t i, const Magmat
     // if the mantle itself is below solidus), matching SphereLid and LidStrength.
     const double rootKelvin = std::min(mantle::PrimordialSolidusK, std::max(surfaceK, mantleK));
     const double intrusionKelvin = std::clamp(
-        surfaceK + std::max(0.0, cooling.enthalpy / (BasaltDensity * cooling.volume) - mantle::SilicateFusionJkg) / mantle::SilicateHeatCapacity,
+        surfaceK + std::max(0.0, cooling.enthalpy / (petrology::BasaltDensity * cooling.volume) - mantle::SilicateFusionJkg) / mantle::SilicateHeatCapacity,
         surfaceK, 2200.0);
     // Treat the coarse host as a mix of hydrated and dry basalt parcels.
     // Only the rock supplied by the bound-water inventory enters the reaction.
-    const double waterPerM3 = BasaltDensity * HydratedBasaltWaterFraction / physics::LiquidEquivalentDensity;
-    const double buriedHost = std::max(0.0, basalt - CrustHydrationDepthM * area);
+    const double waterPerM3 = petrology::BasaltDensity * petrology::HydratedBasaltWaterFraction / physics::LiquidEquivalentDensity;
+    const double buriedHost = std::max(0.0, basalt - petrology::CrustHydrationDepthM * area);
     if (buriedHost <= 0.0) return {};
     const double hydrated = std::min(1.0, altered.buriedWater / (waterPerM3 * buriedHost));
     const double contactHostK = std::lerp(surfaceK, rootKelvin, std::clamp(contact.depthM / depth, 0.0, 1.0));
     const double availableEnthalpy = std::min(
         cooling.enthalpy,
-        BasaltDensity * cooling.volume * (mantle::SilicateFusionJkg + mantle::SilicateHeatCapacity * std::max(0.0, intrusionKelvin - contactHostK)));
+        petrology::BasaltDensity * cooling.volume * (mantle::SilicateFusionJkg + mantle::SilicateHeatCapacity * std::max(0.0, intrusionKelvin - contactHostK)));
     if (availableEnthalpy <= 0.0) return {};
 
     constexpr int Slices = 12;
@@ -77,12 +77,12 @@ CrustMeltTransfer meltHydratedCrust(SpherePlanet& planet, size_t i, const Magmat
     double felsicMass = 0.0, meltEnergy = 0.0, hostEnergy = 0.0;
     for (int slice = 0; slice < Slices; ++slice) {
         const double sliceBottom = contact.depthM - slice * sliceDepth;
-        const double depthBelowCirculation = std::clamp(sliceBottom - contact.topM - CrustHydrationDepthM, 0.0, sliceDepth);
+        const double depthBelowCirculation = std::clamp(sliceBottom - contact.topM - petrology::CrustHydrationDepthM, 0.0, sliceDepth);
         if (depthBelowCirculation <= 0.0) continue;
         const double distance = slice * sliceDepth + 0.5 * depthBelowCirculation;
         const double hostK = std::lerp(surfaceK, rootKelvin, std::clamp((contact.depthM - distance) / depth, 0.0, 1.0));
         if (intrusionKelvin <= hostK) continue;
-        const double slicePressure = contactPressure - physics::Gravity * BasaltDensity * distance;
+        const double slicePressure = contactPressure - physics::Gravity * petrology::BasaltDensity * distance;
         if (slicePressure < 0.72e9) continue;
         // Two semi-infinite half-spaces in thermal contact equilibrate at the midpoint
         // temperature T_host + 0.5*(T_intrusion - T_host)*erfc(x / 2*sqrt(kappa*t))
@@ -90,9 +90,9 @@ CrustMeltTransfer meltHydratedCrust(SpherePlanet& planet, size_t i, const Magmat
         const double attenuation = 0.5 * fastErfc((contact.gapM + distance) / (2.0 * diffusionM));
         const double heatedK = hostK + (intrusionKelvin - hostK) * attenuation;
         if (heatedK <= 973.15) continue;
-        const auto melt = crustMelt(slicePressure, heatedK, HydratedBasaltWaterFraction);
+        const auto melt = petrology::crustMelt(slicePressure, heatedK, petrology::HydratedBasaltWaterFraction);
         if (melt.felsicMassFraction <= 0.0) continue;
-        const double totalSliceMass = depthBelowCirculation * area * BasaltDensity;
+        const double totalSliceMass = depthBelowCirculation * area * petrology::BasaltDensity;
         const double sliceMass = totalSliceMass * hydrated;
         const double product = sliceMass * melt.felsicMassFraction;
         // Charge only the thermal increment (heatedK - hostK) plus fusion heat drawn from the
@@ -109,14 +109,14 @@ CrustMeltTransfer meltHydratedCrust(SpherePlanet& planet, size_t i, const Magmat
     const double madeMass = felsicMass * share;
     // Jain et al. (2019), Eq. 23, credits/planet.md. A product mass m
     // depletes m times (1 / yield - 1) as residue, leaving the rest fertile.
-    const double reactedVolume = madeMass / (BasaltDensity * MaximumFelsicMelt);
+    const double reactedVolume = madeMass / (petrology::BasaltDensity * petrology::MaximumFelsicMelt);
     const double released = std::min(altered.buriedWater, reactedVolume * waterPerM3);
     planet.basalt[i] -= reactedVolume;
-    altered.residue += reactedVolume - madeMass / BasaltDensity;
+    altered.residue += reactedVolume - madeMass / petrology::BasaltDensity;
     altered.buriedWater -= released;
     const double carried = std::min(cooling.enthalpy, meltEnergy * share);
     const double conducted = std::min(cooling.enthalpy - carried, hostEnergy * share);
-    return {{madeMass / FelsicDensity, carried}, conducted, released};
+    return {{madeMass / petrology::FelsicDensity, carried}, conducted, released};
 }
 
 } // namespace derivean::sim

@@ -13,11 +13,11 @@
 #include "geometry/constant/Sphere.hpp"
 #include "chronology/constant/Timeline.hpp"
 #include "physics/constant/Water.hpp"
-#include "sphere/constant/Crust.hpp"
+#include "petrology/constant/Crust.hpp"
 #include "grid/fn/IcoGrid.hpp"
 #include "sphere/fn/Impacts.hpp"
 #include "sphere/fn/LidConductance.hpp"
-#include "sphere/fn/MagmaComposition.hpp"
+#include "petrology/fn/MagmaComposition.hpp"
 #include "sphere/fn/MantleWater.hpp"
 #include "sphere/fn/PlanetCarbon.hpp"
 #include "radiation/fn/PlanetClouds.hpp"
@@ -98,7 +98,7 @@ void equilibrateElevationAndWater(SpherePlanet& planet, profile::StepProfile* pr
     }
     constexpr int MaxHydroIsostaticIters = 4;
     constexpr double HydroTolM = 0.5;
-    constexpr double RelaxationOmega = (AsthenosphereDensity - physics::SeawaterDensity) / AsthenosphereDensity;
+    constexpr double RelaxationOmega = (petrology::AsthenosphereDensity - physics::SeawaterDensity) / petrology::AsthenosphereDensity;
     static thread_local std::vector<uint8_t> prevWet;
     for (int iter = 0; iter < MaxHydroIsostaticIters; ++iter) {
         const double seaIn = planet.seaLevel;
@@ -422,7 +422,7 @@ bool advanceGeology(SpherePlanet& planet, double targetYears, core::Workers* wor
                 // Syracuse & Abers 2006) so slabs, faults, and uplift-erosion stay coupled.
                 // Local crust transport substeps to CFL <= 0.5 inside stepSphereTectonics.
                 const double spectralSpan = std::numbers::pi * geometry::PlanetRadius / (planet.mantle.spectralBasis().truncation + 1);
-                const double cflSpanM = std::min(spectralSpan, 2.0 * SlabArcOffsetM);
+                const double cflSpanM = std::min(spectralSpan, 2.0 * petrology::SlabArcOffsetM);
                 nominal = std::min(nominal, cflSpanM / peakSpeed);
             }
             const bool outgassing = planet.state.equilibratingMeltKgM2 > 0.0 && !planet.state.magmaOceanClosed;
@@ -474,7 +474,7 @@ SpherePlanet evolveSpherePlanet(uint64_t seed, double time, int icoLevel, core::
     SpherePlanet planet;
     planet.seed = seed;
     planet.impactors = std::make_shared<const std::vector<PrimordialImpactor>>(seedPrimordialImpactors(seed));
-    planet.primitiveSilicaMassFraction = seedPrimitiveSilica(seed);
+    planet.primitiveSilicaMassFraction = petrology::seedPrimitiveSilica(seed);
     planet.grid = std::make_shared<const grid::IcoGrid>(grid::makeIcoGrid(icoLevel));
     const grid::IcoGrid& grid = *planet.grid;
     const size_t n = size_t(grid.cells);

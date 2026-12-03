@@ -1,6 +1,6 @@
 #include "sphere/fn/VolcanicFlowStep.hpp"
 
-#include "sphere/fn/MeltHeat.hpp"
+#include "petrology/fn/MeltHeat.hpp"
 
 namespace derivean::sim {
 namespace {
@@ -9,7 +9,7 @@ constexpr double DenseRockKgM3 = 2600.0;
 constexpr double DebrisKgM3 = 1500.0;
 
 double skinShare(double depth) {
-    return depth > 0.0 ? meltSkinDepth(depth) / depth : 0.0;
+    return depth > 0.0 ? petrology::meltSkinDepth(depth) / depth : 0.0;
 }
 
 double kelvinOr(double node, double core) { return node > 0.0 ? node : core; }
@@ -51,8 +51,8 @@ void mixVolcanicMobile(VolcanicMobile& into, const VolcanicMobile& incoming, dou
         const double incomingSolidus = volcanicLavaSolidus(incoming.silicaMassFraction);
         const double targetSolidus = volcanicLavaSolidus(silica);
         const auto energy = [&](double a, double b, double oldMass, double incomingMass) {
-            return oldMass * meltEnthalpy(kelvinOr(a, into.kelvin), oldSolidus)
-                 + incomingMass * meltEnthalpy(kelvinOr(b, incoming.kelvin), incomingSolidus);
+            return oldMass * petrology::meltEnthalpy(kelvinOr(a, into.kelvin), oldSolidus)
+                 + incomingMass * petrology::meltEnthalpy(kelvinOr(b, incoming.kelvin), incomingSolidus);
         };
         double top = energy(into.surfaceKelvin, incoming.surfaceKelvin, oldSkin, incomingSkin);
         double base = energy(into.baseKelvin, incoming.baseKelvin, oldSkin, incomingSkin);
@@ -70,9 +70,9 @@ void mixVolcanicMobile(VolcanicMobile& into, const VolcanicMobile& incoming, dou
             base += transfer;
             core -= 2.0 * transfer;
         }
-        into.surfaceKelvin = temperatureOfMelt(top / targetSkin, targetSolidus);
-        into.baseKelvin = temperatureOfMelt(base / targetSkin, targetSolidus);
-        into.kelvin = temperatureOfMelt(core / (combined - 2.0 * targetSkin), targetSolidus);
+        into.surfaceKelvin = petrology::temperatureOfMelt(top / targetSkin, targetSolidus);
+        into.baseKelvin = petrology::temperatureOfMelt(base / targetSkin, targetSolidus);
+        into.kelvin = petrology::temperatureOfMelt(core / (combined - 2.0 * targetSkin), targetSolidus);
     } else {
         into.kelvin = std::lerp(into.kelvin, incoming.kelvin, share);
         into.surfaceKelvin = into.baseKelvin = into.kelvin;

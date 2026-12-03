@@ -7,7 +7,7 @@
 #include "mantle/constant/Mantle.hpp"
 #include "physics/constant/Water.hpp"
 #include "mantle/fn/SilicateThermal.hpp"
-#include "sphere/constant/Crust.hpp"
+#include "petrology/constant/Crust.hpp"
 #include "sphere/fn/LidConductance.hpp"
 #include "sphere/fn/MantleMelting.hpp"
 #include "sphere/fn/MantleStokes.hpp"
@@ -377,7 +377,7 @@ void checkMagmaOceanWaterConvergenceAndSlabSink() {
     const geometry::Vec3 cOver = slabTest.grid->centre[size_t(slabTest.grid->neighbors[0][0])];
     const geometry::Vec3 trenchMid = normalized(cDonor + cOver);
     const geometry::Vec3 toward = normalized(cOver - trenchMid * dot(cOver, trenchMid));
-    const double ang = SlabArcOffsetM / geometry::PlanetRadius;
+    const double ang = petrology::SlabArcOffsetM / geometry::PlanetRadius;
     const geometry::Vec3 dipCenter = normalized(trenchMid * core::exact::cos(ang) + toward * core::exact::sin(ang));
     const spectral::SpectralBasis& sb = slabTest.mantle.spectralBasis();
     geometry::Vec3 weightedPos{};
@@ -398,7 +398,7 @@ void checkMagmaOceanWaterConvergenceAndSlabSink() {
     const double overOffsetM = dot(centroid - trenchMid, toward) * geometry::PlanetRadius;
     const double cosErr = dot(centroid, dipCenter);
     require(totalWeight > 0.0 && antipodeFlux == 0.0 &&
-            overOffsetM > 0.5 * SlabArcOffsetM && cosErr > core::exact::cos(3.0 * std::numbers::pi / 180.0),
+            overOffsetM > 0.5 * petrology::SlabArcOffsetM && cosErr > core::exact::cos(3.0 * std::numbers::pi / 180.0),
             "slabCooling centroid lies down-dip on overriding side (>0.5*SlabArcOffsetM, within 3 deg of dipCenter)");
 
     // Global thermal step conserves total planetary energy to < 1e-9 without artificial slab heating.
@@ -600,7 +600,7 @@ void checkStokesDynamicTopographyKernel() {
     meanH /= wSum;
     const double hPole = sampleMantleDynamicTopographyM(m, geometry::Vec3{0.0, 0.0, 1.0});
     const double hEq = sampleMantleDynamicTopographyM(m, geometry::Vec3{1.0, 0.0, 0.0});
-    const double expectedPole = (mantle::UpperMantleDensity / AsthenosphereDensity)
+    const double expectedPole = (mantle::UpperMantleDensity / petrology::AsthenosphereDensity)
         * kernels[2] * mantle::SilicateExpansion * mantleStokesBuoyancyLayerDepthM() * PoleAnomalyK;
     require(std::abs(meanH) < 1.0e-10 && hPole > 500.0 && hPole < 2000.0 && hEq < -250.0
             && std::abs(hPole - expectedPole) < 25.0 && std::abs(hEq + 0.5 * expectedPole) < 25.0,
@@ -654,7 +654,7 @@ void checkStokesDynamicTopographyKernel() {
     wetFlat.oceanWet.assign(n, 1);
     updateSphereElevation(wetFlat);
     const double wetPoleDelta = double(wet.elevation[size_t(poleCell)]) - double(wetFlat.elevation[size_t(poleCell)]);
-    const double expectedSubRatio = AsthenosphereDensity / (AsthenosphereDensity - physics::SeawaterDensity);
+    const double expectedSubRatio = petrology::AsthenosphereDensity / (petrology::AsthenosphereDensity - physics::SeawaterDensity);
     require(wetPoleDelta > 1.30 * dryPoleDelta && std::abs(wetPoleDelta / dryPoleDelta - expectedSubRatio) < 0.12,
             "SphereSurface applies exact submarine seawater restoring amplification (1 / kNorm) to Stokes dynamic topography");
 }
@@ -684,7 +684,7 @@ void checkDiscretePlumesHotspotTrackAndEventLedger() {
     require(isHead && axisExcess >= 150.0 && axisExcess <= 300.0,
             "samplePlumeAnomalyK reports plume-head thermal excess and active head flag");
     constexpr double PlanetArea = 4.0 * std::numbers::pi * geometry::PlanetRadius * geometry::PlanetRadius;
-    const double plumeHeatWm2 = (m.plumes[0].buoyancyFluxKgS * (mantle::SilicateHeatCapacity / LithosphereExpansion)) / PlanetArea;
+    const double plumeHeatWm2 = (m.plumes[0].buoyancyFluxKgS * (mantle::SilicateHeatCapacity / petrology::LithosphereExpansion)) / PlanetArea;
     require(plumeHeatWm2 <= CmbCapWm2 + 1.0e-12,
             "active plume heat flux never exceeds physical CMB thermal boundary layer budget");
 
@@ -839,7 +839,7 @@ void checkDiscretePlumesHotspotTrackAndEventLedger() {
     require(e0.kind == PlanetaryEventKind::LargeIgneousProvince && e1.kind == PlanetaryEventKind::LargeIgneousProvince
             && dot(e0.unitDir, e1.unitDir) < -0.9
             && std::abs(sumVol1M3 - lip.ledger.erupted) <= 1.0e-9 * std::max(1.0, lip.ledger.erupted)
-            && std::abs(e0.emittedMassKg - e0.magnitude * 1.0e9 * BasaltDensity) <= 1.0e-9 * e0.emittedMassKg
+            && std::abs(e0.emittedMassKg - e0.magnitude * 1.0e9 * petrology::BasaltDensity) <= 1.0e-9 * e0.emittedMassKg
             && e0.energyJoules > 0.0 && e1.energyJoules > 0.0
             && budgetError(lip) < 1.0e-12 && waterBudgetError(lip) < 1.0e-12,
             "EventLedger records exact actual integrated erupted volume, mass, and energy (zero extrapolation)");

@@ -9,29 +9,30 @@
 #include "physics/constant/Earth.hpp"
 #include "physics/constant/Water.hpp"
 #include "mantle/fn/SilicateThermal.hpp"
-#include "radiation/type/HeatContext.hpp"
-#include "sphere/constant/Crust.hpp"
+#include "petrology/constant/Crust.hpp"
+#include "petrology/fn/ArcFractionation.hpp"
+#include "petrology/fn/ArcPetrology.hpp"
+#include "petrology/fn/ArcWedge.hpp"
+#include "petrology/fn/BasaltCarbonSolubility.hpp"
 #include "radiation/fn/AirThermodynamics.hpp"
-#include "sphere/fn/ArcFractionation.hpp"
-#include "sphere/fn/ArcPetrology.hpp"
-#include "sphere/fn/ArcWedge.hpp"
+#include "radiation/type/HeatContext.hpp"
 #include "sphere/fn/CarbonChemistry.hpp"
 #include "radiation/fn/CloudColumn.hpp"
 #include "radiation/fn/CloudRadiation.hpp"
 #include "sphere/fn/CoreHeat.hpp"
-#include "sphere/fn/CrustFluidDarcy.hpp"
-#include "sphere/fn/CrustHydration.hpp"
-#include "sphere/fn/CrustPetrology.hpp"
-#include "sphere/fn/DikeAscent.hpp"
-#include "sphere/fn/FelsicChannelProfile.hpp"
-#include "sphere/fn/FelsicCreep.hpp"
+#include "petrology/fn/CrustFluidDarcy.hpp"
+#include "petrology/fn/CrustHydration.hpp"
+#include "petrology/fn/CrustPetrology.hpp"
+#include "petrology/fn/DikeAscent.hpp"
+#include "petrology/fn/FelsicChannelProfile.hpp"
+#include "petrology/fn/FelsicCreep.hpp"
 #include "grid/fn/IcoGrid.hpp"
 #include "sphere/fn/Impacts.hpp"
 #include "sphere/fn/LidConductance.hpp"
 #include "sphere/fn/LidMomentum.hpp"
 #include "sphere/fn/LidMultigrid.hpp"
 #include "sphere/fn/LidStrength.hpp"
-#include "sphere/fn/MaficReaction.hpp"
+#include "petrology/fn/MaficReaction.hpp"
 #include "sphere/fn/MantleWater.hpp"
 #include "sphere/fn/MantleMelting.hpp"
 #include "radiation/fn/MarineCloud.hpp"
@@ -39,10 +40,10 @@
 #include "radiation/fn/PlanetClouds.hpp"
 #include "sphere/fn/PlanetEvolution.hpp"
 #include "sphere/fn/PlanetHeat.hpp"
-#include "sphere/fn/SedimentMelting.hpp"
+#include "petrology/fn/SedimentMelting.hpp"
+#include "petrology/fn/SlabCarbonate.hpp"
+#include "petrology/fn/SlabDehydration.hpp"
 #include "radiation/fn/ShortwaveAtmosphere.hpp"
-#include "sphere/fn/SlabCarbonate.hpp"
-#include "sphere/fn/SlabDehydration.hpp"
 #include "radiation/fn/TemperateRadiation.hpp"
 #include "sphere/fn/SphereCheckpoint.hpp"
 #include "sphere/fn/SphereColumnLoad.hpp"
@@ -273,7 +274,7 @@ void checkLidForceBalance() {
     require(coolLid > warmLid && coolLid > thinLid && thinLid > 0.0 &&
             conductiveLidStrength(300.0, 0.0, 0.04, 1.0e-15).viscosityPaS == 0.0,
             "the conductive geotherm and increasing confining pressure strengthen intact lids");
-    require(std::sqrt(100'000.0 * coolLid / BasalDrag) > 2.0e6,
+    require(std::sqrt(100'000.0 * coolLid / petrology::BasalDrag) > 2.0e6,
             "cold intact sheet can couple motion over continental distances");
     const auto quiet = conductiveLidStrength(300.0, 100'000.0, 0.04, 0.0);
     const auto yielding = conductiveLidStrength(300.0, 100'000.0, 0.04, 1.0e-14);
@@ -482,7 +483,7 @@ void checkLidDisplacementClock(const SpherePlanet& checkpoint) {
     const geometry::Vec3 up = fast.grid->centre[cell];
     const geometry::Vec3 tangent = normalized(cross(up, std::abs(up.z) < 0.9 ? geometry::Vec3{0.0, 0.0, 1.0} : geometry::Vec3{1.0, 0.0, 0.0}));
     const double span = std::min(std::numbers::pi * geometry::PlanetRadius / (fast.mantle.spectralBasis().truncation + 1),
-                                 2.0 * SlabArcOffsetM);
+                                 2.0 * petrology::SlabArcOffsetM);
     const double speed = std::max({2.0 * fast.peakLidSpeedMPerYear, 2.0 * fast.mantle.peakSpeed, span / 2.0e6});
     fast.velocity[cell] = tangent * speed;
     fast.peakLidSpeedMPerYear = measuredPeak(fast);
@@ -607,14 +608,14 @@ void checkConductiveColumnLoad() {
     const auto warm = sphereColumnLoadAt(planet, 0);
     planet.surfaceKelvin -= contrast;
     const auto cold = sphereColumnLoadAt(planet, 0);
-    const double extra = AsthenosphereDensity * LithosphereExpansion * contrast * root * root / (2.0 * lid);
-    const double sinkingExtra = mantle::MantleDensity * LithosphereExpansion * contrast * root * root / (2.0 * lid);
-    const double warmPressure = 0.5 * physics::Gravity * BasaltDensity * (1.0 - BasaltDensity / AsthenosphereDensity) * crust * crust;
+    const double extra = petrology::AsthenosphereDensity * petrology::LithosphereExpansion * contrast * root * root / (2.0 * lid);
+    const double sinkingExtra = mantle::MantleDensity * petrology::LithosphereExpansion * contrast * root * root / (2.0 * lid);
+    const double warmPressure = 0.5 * physics::Gravity * petrology::BasaltDensity * (1.0 - petrology::BasaltDensity / petrology::AsthenosphereDensity) * crust * crust;
     const double coldPressure = warmPressure -
-        physics::Gravity * extra * (root / 3.0 + (BasaltDensity * crust + 0.5 * extra) / AsthenosphereDensity);
+        physics::Gravity * extra * (root / 3.0 + (petrology::BasaltDensity * crust + 0.5 * extra) / petrology::AsthenosphereDensity);
     require(sameBudget(warm.crustM, crust) && warm.crustM == cold.crustM &&
-            sameBudget(warm.airyM - cold.airyM, extra / AsthenosphereDensity) && warm.airyM > 0.0 && cold.airyM < 0.0 &&
-            sameBudget(cold.sinking.excessKgM2, sinkingExtra + (BasaltDensity - mantle::MantleDensity) * crust),
+            sameBudget(warm.airyM - cold.airyM, extra / petrology::AsthenosphereDensity) && warm.airyM > 0.0 && cold.airyM < 0.0 &&
+            sameBudget(cold.sinking.excessKgM2, sinkingExtra + (petrology::BasaltDensity - mantle::MantleDensity) * crust),
             "a cold plate reaches negative buoyancy through the mantle root with its rock volume conserved");
     require(sameBudget(warm.potential, warmPressure) && sameBudget(cold.potential, coldPressure),
             "the same compensated mass and depth moment set gravitational pressure");
@@ -648,7 +649,7 @@ void checkTrack1ContinentalStructure() {
     require(sameBudget(oceanicThick.crustM, 35'000.0),
             "unburied oceanic basalt stays at reference BasaltDensity below 1.15 GPa onset");
 
-    const double onsetFelsicM = 0.90e9 / (physics::Gravity * FelsicDensity);
+    const double onsetFelsicM = 0.90e9 / (physics::Gravity * petrology::FelsicDensity);
     planet.felsic[0] = onsetFelsicM * area0;
     planet.basalt[0] = 10'000.0 * area0;
     planet.cratonKeel.assign(size_t(grid.cells), 0.0f);
@@ -656,12 +657,12 @@ void checkTrack1ContinentalStructure() {
     require(std::abs(buriedOnset.crustM - (onsetFelsicM + 10'000.0)) < 1.0,
             "mafic basement below the 1.15 GPa garnet-granulite onset stays uncompressed at BasaltDensity");
 
-    const double eclogiteFelsicM = 1.95e9 / (physics::Gravity * FelsicDensity);
+    const double eclogiteFelsicM = 1.95e9 / (physics::Gravity * petrology::FelsicDensity);
     planet.felsic[0] = eclogiteFelsicM * area0;
     const auto buriedEclogite = sphereColumnLoadAt(planet, 0);
-    const double expectedEclogiteBasaltM = 10'000.0 * (BasaltDensity / buriedEclogite.basaltDensityKgM3);
+    const double expectedEclogiteBasaltM = 10'000.0 * (petrology::BasaltDensity / buriedEclogite.basaltDensityKgM3);
     require(buriedEclogite.basaltDensityKgM3 > mantle::MantleDensity &&
-            buriedEclogite.basaltDensityKgM3 <= ResidualDensity &&
+            buriedEclogite.basaltDensityKgM3 <= petrology::ResidualDensity &&
             std::abs(buriedEclogite.crustM - (eclogiteFelsicM + expectedEclogiteBasaltM)) < 1.0,
             "mafic basement buried at 1.95 GPa densifies mass-conservingly above MantleDensity via Perple_X MaficReaction");
 
@@ -694,8 +695,8 @@ void checkTrack1ContinentalStructure() {
     ex.solidLid[0] = 600'000.0f; // extreme runaway lid must clamp <= 300 km
     ex.cratonKeel.assign(size_t(eg.cells), 0.0f);
     ex.cratonKeel[0] = 1.0f;
-    const double sedFelsic = 8'000.0 * (SedimentDensity / FelsicDensity) * eg.area[0];
-    const double sedBasalt = 2'000.0 * (SedimentDensity / BasaltDensity) * eg.area[0];
+    const double sedFelsic = 8'000.0 * (petrology::SedimentDensity / petrology::FelsicDensity) * eg.area[0];
+    const double sedBasalt = 2'000.0 * (petrology::SedimentDensity / petrology::BasaltDensity) * eg.area[0];
     ex.sediment[0] = sedFelsic;
     ex.basaltSediment[0] = sedBasalt;
     ex.ledger.initialFelsic += sedFelsic;
@@ -772,10 +773,10 @@ void checkBalik1PhysicsKernels() {
             "AirThermodynamics tracks CO2 heat capacity, hydrostatic pressure decay, and tropopause floor");
 
     // 1.2 Mantle depletion shift & basaltic capacity cap (Nielsen & Hopper 2004; Xie & Tackley 2004)
-    require(peridotiteDepletionShiftK(PrimordialBasaltFraction) == 0.0 &&
-            peridotiteDepletionShiftK(0.12) > 20.0 && peridotiteDepletionShiftK(0.0) > 85.0,
+    require(petrology::peridotiteDepletionShiftK(petrology::PrimordialBasaltFraction) == 0.0 &&
+            petrology::peridotiteDepletionShiftK(0.12) > 20.0 && petrology::peridotiteDepletionShiftK(0.0) > 85.0,
             "peridotiteDepletionShiftK increases monotonically with extracted basalt fraction");
-    const auto fertileMelt = decompressionMelting(1650.0, 30'000.0, 0.0, 0.0, PrimordialBasaltFraction);
+    const auto fertileMelt = decompressionMelting(1650.0, 30'000.0, 0.0, 0.0, petrology::PrimordialBasaltFraction);
     const auto depletedMelt = decompressionMelting(1650.0, 30'000.0, 0.0, 0.0, 0.10);
     const auto barrenMelt = decompressionMelting(1650.0, 30'000.0, 0.0, 0.0, 0.0);
     require(fertileMelt.meltColumnM > depletedMelt.meltColumnM && depletedMelt.meltColumnM > 0.0 &&
@@ -783,11 +784,11 @@ void checkBalik1PhysicsKernels() {
             "mantle basalt depletion reduces decompression melting and stops at barren peridotite");
 
     // 1.3 BasaltCarbonSolubility LUT (Duan & Zhang 2006; Pan et al. 1991)
-    require(basaltCarbonCapacityMolPerKg(0.0) == 0.0 &&
-            basaltCarbonCapacityMolPerKg(1.0e5) > 0.0 &&
-            basaltCarbonCapacityMolPerKg(1.0e8) > basaltCarbonCapacityMolPerKg(1.0e5) &&
-            basaltCarbonCapacityMolPerKg(1.0e9) > basaltCarbonCapacityMolPerKg(5.0e8) &&
-            basaltCarbonCapacityMolPerKg(2.0e9) > basaltCarbonCapacityMolPerKg(1.0e9),
+    require(petrology::basaltCarbonCapacityMolPerKg(0.0) == 0.0 &&
+            petrology::basaltCarbonCapacityMolPerKg(1.0e5) > 0.0 &&
+            petrology::basaltCarbonCapacityMolPerKg(1.0e8) > petrology::basaltCarbonCapacityMolPerKg(1.0e5) &&
+            petrology::basaltCarbonCapacityMolPerKg(1.0e9) > petrology::basaltCarbonCapacityMolPerKg(5.0e8) &&
+            petrology::basaltCarbonCapacityMolPerKg(2.0e9) > petrology::basaltCarbonCapacityMolPerKg(1.0e9),
             "BasaltCarbonSolubility LUT rises monotonically from 1 bar through 2 GPa");
 
     // 1.4 Pressure-dependent craton root buoyancy (Schutt & Lesher 2006; Hernlund et al. 2008)
@@ -798,13 +799,13 @@ void checkBalik1PhysicsKernels() {
 
     // 1.6 CrustFluidDarcy (Ingebritsen & Manning 1999; Lyubetskaya & Ague 2010)
     const double hostRock = 5'000.0 * 1.0e10;
-    const double hydroStock = CrustFluidPorosity * hostRock;
-    const CrustFluidPath shallowPath{5'000.0, 1.0e10, hostRock, 50.0e6, 145.0e6};
-    const CrustFluidPath deepPath{30'000.0, 1.0e10, hostRock, 300.0e6, 870.0e6};
-    require(crustFluidDischargeM3(shallowPath, hydroStock, 1.0e3 * astronomy::JulianYear) == 0.0 &&
-            crustFluidDischargeM3(shallowPath, hydroStock + 1.0e12, 1.0e3 * astronomy::JulianYear) >
-            crustFluidDischargeM3(deepPath, hydroStock + 1.0e12, 1.0e3 * astronomy::JulianYear) &&
-            crustFluidDischargeM3(deepPath, hydroStock + 1.0e12, 1.0e3 * astronomy::JulianYear) > 0.0,
+    const double hydroStock = petrology::CrustFluidPorosity * hostRock;
+    const petrology::CrustFluidPath shallowPath{5'000.0, 1.0e10, hostRock, 50.0e6, 145.0e6};
+    const petrology::CrustFluidPath deepPath{30'000.0, 1.0e10, hostRock, 300.0e6, 870.0e6};
+    require(petrology::crustFluidDischargeM3(shallowPath, hydroStock, 1.0e3 * astronomy::JulianYear) == 0.0 &&
+            petrology::crustFluidDischargeM3(shallowPath, hydroStock + 1.0e12, 1.0e3 * astronomy::JulianYear) >
+            petrology::crustFluidDischargeM3(deepPath, hydroStock + 1.0e12, 1.0e3 * astronomy::JulianYear) &&
+            petrology::crustFluidDischargeM3(deepPath, hydroStock + 1.0e12, 1.0e3 * astronomy::JulianYear) > 0.0,
             "CrustFluidDarcy holds hydrostatic pore stock and drains shallow crust faster than deep crust");
 }
 
@@ -827,7 +828,7 @@ void checkFlexuralLoad() {
     //    forms an elastically supported rise with a peripheral flexural moat when localized.
     const double baseAiry = sphereColumnLoadAt(planet, 0).airyM;
     constexpr double thickness = 1000.0;
-    const double sedFelsicM = thickness * (SedimentDensity / FelsicDensity);
+    const double sedFelsicM = thickness * (petrology::SedimentDensity / petrology::FelsicDensity);
     for (int i = 0; i < grid.cells; ++i) planet.sediment[size_t(i)] = sedFelsicM * grid.area[size_t(i)];
     const double airyHeight = sphereColumnLoadAt(planet, 0).airyM - baseAiry;
     updateSphereElevation(planet);
@@ -849,7 +850,7 @@ void checkFlexuralLoad() {
     //    (Airy subsidence long-wavelength, smoothly flexed locally), NEVER uplift.
     std::fill(planet.sediment.begin(), planet.sediment.end(), 0.0);
     constexpr double eclogiteM = 10'000.0;
-    const double eclogiteBasaltEq = eclogiteM * (ResidualDensity / BasaltDensity);
+    const double eclogiteBasaltEq = eclogiteM * (petrology::ResidualDensity / petrology::BasaltDensity);
     for (int i = 0; i < grid.cells; ++i)
         planet.alteredCrust[size_t(i)].residue = eclogiteBasaltEq * grid.area[size_t(i)];
     const double expectedEclogiteAiry = sphereColumnLoadAt(planet, 0).airyM - baseAiry;
@@ -913,8 +914,8 @@ void checkFlexuralLoad() {
         const double seaFloor = sea.elevation[0];
         const double airyDry = sphereColumnLoadAt(sea, 0).airyM;
         const double testRefDatum = sphereReferenceDatumM();
-        const double expectedSubElev = testRefDatum + (airyDry - (physics::SeawaterDensity / AsthenosphereDensity) * (0.0 - testRefDatum))
-            / ((AsthenosphereDensity - physics::SeawaterDensity) / AsthenosphereDensity);
+        const double expectedSubElev = testRefDatum + (airyDry - (physics::SeawaterDensity / petrology::AsthenosphereDensity) * (0.0 - testRefDatum))
+            / ((petrology::AsthenosphereDensity - physics::SeawaterDensity) / petrology::AsthenosphereDensity);
         require(std::abs(seaFloor - expectedSubElev) < 0.05,
                 "submarine uniform floor reaches exact 1-shot Watts submarine Airy elevation without kNorm^2 bias");
         // Huge slab pull saturates at <= MaxTrenchDrawdownM (6500 m), never inflated 1.45x to 9428 m.
@@ -938,7 +939,7 @@ void checkFlexuralLoad() {
         updateSphereElevation(craton);
         updateSphereElevation(orogen);
         const double cratonBase = craton.elevation[0], orogenBase = orogen.elevation[0];
-        craton.sediment[0] = orogen.sediment[0] = 2000.0 * (SedimentDensity / FelsicDensity) * grid.area[0];
+        craton.sediment[0] = orogen.sediment[0] = 2000.0 * (petrology::SedimentDensity / petrology::FelsicDensity) * grid.area[0];
         updateSphereElevation(craton);
         updateSphereElevation(orogen);
         const double cratonRise = craton.elevation[0] - cratonBase;
@@ -1014,7 +1015,7 @@ void checkSlabContact() {
     screening[0] = screening[neighbors[0]] = 2.0e12;
     forces[0] = pull;
     solveLidMomentum(grid, screening, target, response, nullptr, {}, {}, forces);
-    const geometry::Vec3 expected = pull * (astronomy::JulianYear / (grid.area[0] * BasalDrag));
+    const geometry::Vec3 expected = pull * (astronomy::JulianYear / (grid.area[0] * petrology::BasalDrag));
     require(length(response[0] - expected) <= 1.0e-12 * length(expected) && length(response[neighbors[0]]) == 0.0,
             "force assembly converts the integrated Newtons into basal-drag velocity once");
     std::vector<double> halfDrag(size_t(grid.cells), 0.5);
@@ -1066,9 +1067,9 @@ void checkPartialSlabLayers() {
     planet.solidLid[peer] = 2000.0f;
     planet.magmaShare[0] = planet.magmaShare[peer] = 0.0f;
     const double basalt = basaltM * area;
-    const double felsicSediment = 0.6 * sedimentM * area * SedimentDensity / FelsicDensity;
-    const double basaltSediment = 0.4 * sedimentM * area * SedimentDensity / BasaltDensity;
-    const double residue = residueM * area * ResidualDensity / BasaltDensity;
+    const double felsicSediment = 0.6 * sedimentM * area * petrology::SedimentDensity / petrology::FelsicDensity;
+    const double basaltSediment = 0.4 * sedimentM * area * petrology::SedimentDensity / petrology::BasaltDensity;
+    const double residue = residueM * area * petrology::ResidualDensity / petrology::BasaltDensity;
     planet.basalt[0] = basalt;
     planet.sediment[0] = felsicSediment;
     planet.basaltSediment[0] = basaltSediment;
@@ -1420,7 +1421,7 @@ void checkHydratedArcMelting() {
     const double slab = 100.0 * dry.grid->area[overriding];
     dry.tectonics.arcSupply[overriding].basalt = slab;
     auto wet = dry;
-    wet.tectonics.arcSupply[overriding].water = 0.01 * slab * BasaltDensity / physics::LiquidEquivalentDensity;
+    wet.tectonics.arcSupply[overriding].water = 0.01 * slab * petrology::BasaltDensity / physics::LiquidEquivalentDensity;
 
     const double basaltBefore = dry.ledger.interiorBasalt;
     const double felsicBefore = dry.ledger.interiorFelsic;
@@ -1638,7 +1639,7 @@ void checkPassiveRidgeMelting() {
     planet.tectonics.damage[ridge] = 1.0f;
     const auto supply = mantleMeltSupply(planet, ridge, {}, years);
     const auto riftColumn = decompressionMelting(planet.state.mantlePotentialKelvin, supply.ridgeOpenRoofM, 0.0, 0.0, planetBasaltFrac);
-    const auto expected = planet.grid->area[ridge] * years * committedOpening * (mantle::MantleDensity / BasaltDensity)
+    const auto expected = planet.grid->area[ridge] * years * committedOpening * (mantle::MantleDensity / petrology::BasaltDensity)
                         * riftColumn.meltColumnM;
     require(supply.ridgeOpenRoofM > 0.0 && supply.ridgeOpenRoofM <= planet.solidLid[ridge] &&
             sameBudget(supply.magma.volume, expected) && supply.magma.enthalpy > 0.0 && supply.waterSourceVolume > 0.0 &&
@@ -1682,8 +1683,8 @@ void checkPassiveRidgeMelting() {
 
     ridgeGrid.divergence[0] = float(0.04 / std::sqrt(cellArea));
     const auto fastSupply = mantleMeltSupply(ridgeGrid, 0, {}, years);
-    const double expectedMoho = (sphereSurfaceOverburden(ridgeGrid, 0) / physics::Gravity + 7'000.0 * BasaltDensity) / mantle::MantleDensity;
-    require(fastSupply.ridgeOpenVolume > 0.0 && fastSupply.ridgeDikeRoofM >= CrustHydrationDepthM &&
+    const double expectedMoho = (sphereSurfaceOverburden(ridgeGrid, 0) / physics::Gravity + 7'000.0 * petrology::BasaltDensity) / mantle::MantleDensity;
+    require(fastSupply.ridgeOpenVolume > 0.0 && fastSupply.ridgeDikeRoofM >= petrology::CrustHydrationDepthM &&
             std::abs(fastSupply.ridgeOpenRoofM - expectedMoho) < 1.0,
             "fast localized spreading caps axial decompression at the local Moho pressure depth");
     auto fastRun = ridgeGrid;
@@ -1698,14 +1699,14 @@ void checkPassiveRidgeMelting() {
 
     // Dike ascent freezes weak flux through a cold 100 km lid, erupts through a thin hot ridge,
     // and stalls dry basalt beneath a thick low-density sediment blanket (Taisne & Jaupart 2009).
-    const std::array coldTall{DikeRoofLayer{6'000.0, BasaltDensity, 400.0},
-                              DikeRoofLayer{94'000.0, mantle::MantleDensity, 900.0}};
-    const std::array hotThin{DikeRoofLayer{6'000.0, BasaltDensity, 900.0}};
-    const std::array thickSed{DikeRoofLayer{4'000.0, SedimentDensity, 400.0},
-                              DikeRoofLayer{6'000.0, BasaltDensity, 950.0}};
-    const double tallShare = dikeExtrusiveShare({1.0e10, 5.0e11, 0.0, 1550.0, years * astronomy::JulianYear, mantle::MantleDensity}, coldTall);
-    const double thinShare = dikeExtrusiveShare({1.0e9, 6.0e12, 0.0, 1550.0, years * astronomy::JulianYear, mantle::MantleDensity}, hotThin);
-    const double sedShare = dikeExtrusiveShare({1.0e9, 6.0e12, 0.0, 1550.0, years * astronomy::JulianYear, mantle::MantleDensity}, thickSed);
+    const std::array coldTall{petrology::DikeRoofLayer{6'000.0, petrology::BasaltDensity, 400.0},
+                              petrology::DikeRoofLayer{94'000.0, mantle::MantleDensity, 900.0}};
+    const std::array hotThin{petrology::DikeRoofLayer{6'000.0, petrology::BasaltDensity, 900.0}};
+    const std::array thickSed{petrology::DikeRoofLayer{4'000.0, petrology::SedimentDensity, 400.0},
+                              petrology::DikeRoofLayer{6'000.0, petrology::BasaltDensity, 950.0}};
+    const double tallShare = petrology::dikeExtrusiveShare({1.0e10, 5.0e11, 0.0, 1550.0, years * astronomy::JulianYear, mantle::MantleDensity}, coldTall);
+    const double thinShare = petrology::dikeExtrusiveShare({1.0e9, 6.0e12, 0.0, 1550.0, years * astronomy::JulianYear, mantle::MantleDensity}, hotThin);
+    const double sedShare = petrology::dikeExtrusiveShare({1.0e9, 6.0e12, 0.0, 1550.0, years * astronomy::JulianYear, mantle::MantleDensity}, thickSed);
     require(tallShare == 0.0 && thinShare > 0.0 && thinShare < 1.0 && sedShare == 0.0,
             "dike ascent freezes weak flux through thick cold lids, erupts at thin ridges, and arrests under thick sediment");
     auto closed = planet;
@@ -1780,7 +1781,7 @@ void checkUnstableLid() {
     constexpr double softRootViscosity = 1.0e20;
     const double thinned = unstableLidAfter(400'000.0, deepCrust, contrast, softRootViscosity, duration);
     const double mantleRoot = thinned - deepCrust;
-    const double densitySpan = mantle::MantleDensity * LithosphereExpansion * contrast * mantleRoot / thinned;
+    const double densitySpan = mantle::MantleDensity * petrology::LithosphereExpansion * contrast * mantleRoot / thinned;
     const double rayleigh = densitySpan * physics::Gravity * mantleRoot * mantleRoot * mantleRoot / (softRootViscosity * 1e-6);
     require(thinned < 400'000.0 && rayleigh >= 100.0,
             "an unstable root approaches its neutral depth without crossing it under thick crust");
@@ -1798,7 +1799,7 @@ void checkUnstableLid() {
     planet.cratonKeel[0] = 1.0f;
     planet.ledger.initialFelsic += planet.felsic[0];
     const double crustBefore = planet.felsic[0];
-    const double rootMidPressurePa = physics::Gravity * (crust * FelsicDensity + 0.5 * mantle::MantleDensity * (cratonThick - crust));
+    const double rootMidPressurePa = physics::Gravity * (crust * petrology::FelsicDensity + 0.5 * mantle::MantleDensity * (cratonThick - crust));
     const double cratonChem = 0.5 * mantleRootDensityAnomalyKgM3(30.0, rootMidPressurePa);
     const double cratonFirst = unstableLidAfter(cratonThick, crust, contrast, lidRootViscosity(1.0), duration, cratonChem);
     auto hotter = planet;
@@ -1937,7 +1938,7 @@ void checkHydratedCrustMelt() {
     warm.ledger.interiorBasalt -= basalt + intrusion;
     warm.magmaticCrust.resize(size_t(warm.grid->cells));
     warm.alteredCrust.resize(size_t(warm.grid->cells));
-    const double intrusionHeat = intrusion * BasaltDensity * (mantle::SilicateFusionJkg
+    const double intrusionHeat = intrusion * petrology::BasaltDensity * (mantle::SilicateFusionJkg
         + mantle::SilicateHeatCapacity * (1450.0 - warm.surfaceKelvin));
     warm.magmaticCrust[0].intrusion = {intrusion, intrusionHeat};
     warm.ledger.dissolvedWater = 0.0;
@@ -1947,7 +1948,7 @@ void checkHydratedCrustMelt() {
     // A sparse hydrated component sits in the mostly dry basalt at depth.
     constexpr double hydratedVolumeFraction = 0.001;
     const double hydratedBasalt = basalt * hydratedVolumeFraction;
-    constexpr double waterPerM3 = BasaltDensity * HydratedBasaltWaterFraction / physics::LiquidEquivalentDensity;
+    constexpr double waterPerM3 = petrology::BasaltDensity * petrology::HydratedBasaltWaterFraction / physics::LiquidEquivalentDensity;
     const double water = hydratedBasalt * waterPerM3;
     warm.alteredCrust[0].buriedWater = water;
     warm.ledger.boundWater = water;
@@ -1956,7 +1957,7 @@ void checkHydratedCrustMelt() {
     cold.ledger.interiorBasalt += intrusion;
     auto coolerIntrusion = warm;
     coolerIntrusion.state.mantlePotentialKelvin = 1160.0;
-    coolerIntrusion.magmaticCrust[0].intrusion.enthalpy = intrusion * BasaltDensity * (mantle::SilicateFusionJkg
+    coolerIntrusion.magmaticCrust[0].intrusion.enthalpy = intrusion * petrology::BasaltDensity * (mantle::SilicateFusionJkg
         + mantle::SilicateHeatCapacity * (1000.0 - coolerIntrusion.surfaceKelvin));
 
     constexpr double years = 1.0e6;
@@ -1965,13 +1966,13 @@ void checkHydratedCrustMelt() {
     stepSphereHeatPipes(cold, years);
     stepSphereHeatPipes(coolerIntrusion, years);
     const double felsic = warm.ledger.felsicFromBasalt;
-    const double felsicEquivalent = felsic * FelsicDensity / BasaltDensity;
+    const double felsicEquivalent = felsic * petrology::FelsicDensity / petrology::BasaltDensity;
     const double residue = warm.alteredCrust[0].residue;
     require(felsic > 0.0 && dry.ledger.felsicFromBasalt == 0.0 && cold.ledger.felsicFromBasalt == 0.0,
             "producing new felsic rock requires both buried hydration and an intrusion");
     require(coolerIntrusion.ledger.felsicFromBasalt == 0.0,
             "an intrusion cooler than the basalt cannot drive its melting");
-    require(sameBudget(residue, felsicEquivalent * (1.0 / MaximumFelsicMelt - 1.0)) &&
+    require(sameBudget(residue, felsicEquivalent * (1.0 / petrology::MaximumFelsicMelt - 1.0)) &&
             residue + felsicEquivalent < hydratedBasalt,
             "a partial extraction spends only its proportion of the fertile hydrated basalt and leaves dense residue");
     const double unbound = warm.surfaceWater + magmaticWaterVolume(warm);
@@ -2156,9 +2157,9 @@ void checkBalik2PhysicsKernels() {
     }
 
     // 2.2 P-T MORB dehydration (Hacker 2008).
-    const auto capLow = crustMineralWaterCapacityFraction(0.5e9, 300.0 + 273.15);
-    const auto capArc = crustMineralWaterCapacityFraction(3.0e9, 700.0 + 273.15);
-    const auto capAboveSol = crustMineralWaterCapacityFraction(3.0e9, 750.0 + 273.15);
+    const auto capLow = petrology::crustMineralWaterCapacityFraction(0.5e9, 300.0 + 273.15);
+    const auto capArc = petrology::crustMineralWaterCapacityFraction(3.0e9, 700.0 + 273.15);
+    const auto capAboveSol = petrology::crustMineralWaterCapacityFraction(3.0e9, 750.0 + 273.15);
     require(capLow.has_value() && std::abs(*capLow - 0.053) < 1.0e-6 &&
             capArc.has_value() && *capArc < 0.001 && !capAboveSol.has_value(),
             "Hacker (2008) MORB water capacity matches cold/sub-arc limits and masks above wet solidus");
@@ -2166,11 +2167,11 @@ void checkBalik2PhysicsKernels() {
         SlabPath path;
         SlabPathIntake intake{};
         intake.material.basalt = 7.0e12;
-        intake.material.shallowWater = 2.0e12 * (BasaltDensity / physics::LiquidEquivalentDensity) * 0.015;
-        intake.material.buriedWater = 5.0e12 * (BasaltDensity / physics::LiquidEquivalentDensity) * 0.010;
+        intake.material.shallowWater = 2.0e12 * (petrology::BasaltDensity / physics::LiquidEquivalentDensity) * 0.015;
+        intake.material.buriedWater = 5.0e12 * (petrology::BasaltDensity / physics::LiquidEquivalentDensity) * 0.010;
         intake.material.carbonateMol = 1.0e14;
         intake.basaltTopPressurePa = 0.05e9;
-        intake.basaltBasePressurePa = 0.05e9 + physics::Gravity * BasaltDensity * 7'000.0;
+        intake.basaltBasePressurePa = 0.05e9 + physics::Gravity * petrology::BasaltDensity * 7'000.0;
         intake.basaltKelvin = 400.0;
         intake.basaltTemperatureSpanK = 150.0;
         intake.shallowBasaltShare = 2.0 / 7.0;
@@ -2189,14 +2190,14 @@ void checkBalik2PhysicsKernels() {
                 std::abs((adv.dissolvedCarbonateMol + adv.delivered.carbonateMol + rem.carbonateMol) - 1.0e14) < 1.0e2,
                 "Lan et al. (2023) carbonate dissolution in advanceSlabPath conserves carbon exactly");
     }
-    require(slabCarbonateMolPerKgWater(3.0e9, 700.0 + 273.15) > slabCarbonateMolPerKgWater(1.0e9, 400.0 + 273.15) &&
-            slabCarbonateMolPerKgWater(3.0e9, 700.0 + 273.15) > 0.10,
+    require(petrology::slabCarbonateMolPerKgWater(3.0e9, 700.0 + 273.15) > petrology::slabCarbonateMolPerKgWater(1.0e9, 400.0 + 273.15) &&
+            petrology::slabCarbonateMolPerKgWater(3.0e9, 700.0 + 273.15) > 0.10,
             "slabCarbonateMolPerKgWater increases with P and T across subduction conditions");
 
     // 2.4 Subducted pelitic sediment melting (Hermann & Spandler 2008).
-    const auto coldSed = sedimentMelt(3.0e9, 650.0 + 273.15, 1.0e12, 1.0e11);
-    const auto warmSed = sedimentMelt(3.5e9, 850.0 + 273.15, 1.0e12, 5.0e11);
-    const auto drySed = sedimentMelt(3.5e9, 850.0 + 273.15, 1.0e12, 1.0e9);
+    const auto coldSed = petrology::sedimentMelt(3.0e9, 650.0 + 273.15, 1.0e12, 1.0e11);
+    const auto warmSed = petrology::sedimentMelt(3.5e9, 850.0 + 273.15, 1.0e12, 5.0e11);
+    const auto drySed = petrology::sedimentMelt(3.5e9, 850.0 + 273.15, 1.0e12, 1.0e9);
     require(coldSed.volumeM3 == 0.0 && warmSed.volumeM3 > 0.0 && warmSed.volumeM3 < 1.0e12 &&
             warmSed.waterM3 > 0.0 && warmSed.waterM3 <= 5.0e11 && warmSed.kelvin < 850.0 + 273.15 &&
             drySed.volumeM3 > 0.0 && drySed.volumeM3 < warmSed.volumeM3,
@@ -2212,7 +2213,7 @@ void checkBalik2PhysicsKernels() {
 void checkTrack2OrogenyFlexureAndRelamination() {
     // 1. Two-layer steady radiogenic geotherm inverse (Jaupart & Mareschal 2015) across qM > 0,
     //    qM < 0 (thick radiogenic orogen), zero radiogenics, and oceanic (felsicM == 0) columns.
-    for (const double rad : {0.0, 0.42e-6, CrustalRadiogenicProductionWm3, 2.5e-6}) {
+    for (const double rad : {0.0, 0.42e-6, petrology::CrustalRadiogenicProductionWm3, 2.5e-6}) {
         for (const double felsicM : {0.0, 35'000.0, 65'000.0}) {
             const double lidM = 140'000.0, surfaceK = 288.0, lidBaseK = 1500.0;
             for (const double targetK : {600.0, 800.0, 1100.0}) {
@@ -2294,14 +2295,14 @@ void checkTrack2OrogenyFlexureAndRelamination() {
     // 3. Effective MORB density (buoyant gabbro & wet amphibolite never founder), Moho-temperature
     //    foundering viscosity (Jull & Kelemen 2001 §3.3), and C0-continuous restoringPotential.
     {
-        const double deepRho = maficEquilibriumDensityKgM3(2.5e9, 1100.0);
-        require(deepRho > mantle::MantleDensity && deepRho <= ResidualDensity + 100.0,
+        const double deepRho = petrology::maficEquilibriumDensityKgM3(2.5e9, 1100.0);
+        require(deepRho > mantle::MantleDensity && deepRho <= petrology::ResidualDensity + 100.0,
                 "maficEquilibriumDensityKgM3 returns negatively buoyant Perple_X eclogite at 2.5 GPa");
         // Buoyant low-kinetics dry gabbro (2.0 GPa, 800 K) and wet amphibolite (1.6 GPa, 823 K,
         // shifted by Petersen et al. 2021) stay <= MantleDensity.
-        require(maficEffectiveDensityKgM3(2.0e9, 800.0, 0.0, false) <= mantle::MantleDensity &&
-                maficEffectiveDensityKgM3(1.6e9, 823.15, 1.0, false) <= mantle::MantleDensity &&
-                maficEffectiveDensityKgM3(2.5e9, 1150.0, 1.0, false) > mantle::MantleDensity,
+        require(petrology::maficEffectiveDensityKgM3(2.0e9, 800.0, 0.0, false) <= mantle::MantleDensity &&
+                petrology::maficEffectiveDensityKgM3(1.6e9, 823.15, 1.0, false) <= mantle::MantleDensity &&
+                petrology::maficEffectiveDensityKgM3(2.5e9, 1150.0, 1.0, false) > mantle::MantleDensity,
                 "maficEffectiveDensityKgM3 keeps buoyant gabbro and wet amphibolite <= MantleDensity");
 
         auto makeRootPlanet = [&](double lidM, double cratonKeelVal, double felsicM, double basaltM, double waterFrac) {
@@ -2321,7 +2322,7 @@ void checkTrack2OrogenyFlexureAndRelamination() {
             p.ledger.interiorBasalt -= p.basalt[0];
             p.alteredCrust.assign(size_t(g.cells), {});
             if (waterFrac > 0.0) {
-                const double w = p.basalt[0] * (BasaltDensity / physics::LiquidEquivalentDensity) * waterFrac;
+                const double w = p.basalt[0] * (petrology::BasaltDensity / physics::LiquidEquivalentDensity) * waterFrac;
                 p.alteredCrust[0].buriedWater = w;
                 p.ledger.boundWater += w;
                 p.ledger.waterInventory += w;
@@ -2400,7 +2401,7 @@ void checkTrack2OrogenyFlexureAndRelamination() {
         planet.sediment[0] = sed0;
         planet.ledger.initialFelsic += sed0;
         planet.alteredCrust.assign(size_t(grid.cells), {});
-        const double water0 = basalt0 * (BasaltDensity / physics::LiquidEquivalentDensity) * 0.015;
+        const double water0 = basalt0 * (petrology::BasaltDensity / physics::LiquidEquivalentDensity) * 0.015;
         planet.alteredCrust[0].shallowWater = water0;
         planet.ledger.boundWater += water0;
         planet.ledger.waterInventory += water0;
@@ -2656,33 +2657,33 @@ void testGeologicalAgeSeek() {
     // Balik 3 physics kernels: ArcWedge, ArcFractionation, FelsicCreep, FelsicChannelProfile, MaficReaction.
     {
         // 1. ArcWedge (McKenzie 1969; England & Wilkins 2004).
-        const auto zeroWedge = arcCornerFlow(0.0, 1.0e10, 1.0e11);
+        const auto zeroWedge = petrology::arcCornerFlow(0.0, 1.0e10, 1.0e11);
         require(zeroWedge.solidM3 == 0.0 && zeroWedge.thermalShare == 0.0,
                 "ArcWedge returns zero flow when mantle aperture is closed");
-        const auto slowWedge = arcCornerFlow(50'000.0, 1.0e9, 1.0e11);   // 0.01 m/yr
-        const auto fastWedge = arcCornerFlow(50'000.0, 8.0e9, 1.0e11);   // 0.08 m/yr
+        const auto slowWedge = petrology::arcCornerFlow(50'000.0, 1.0e9, 1.0e11);   // 0.01 m/yr
+        const auto fastWedge = petrology::arcCornerFlow(50'000.0, 8.0e9, 1.0e11);   // 0.08 m/yr
         require(slowWedge.solidM3 > 0.0 && fastWedge.solidM3 > 7.5 * slowWedge.solidM3 &&
                 slowWedge.thermalShare > 0.5 && slowWedge.thermalShare < 0.85 &&
                 fastWedge.thermalShare == 1.0,
                 "ArcWedge corner throughput scales with slab advance and thermal contrast rises to adiabat at high speed");
 
         // 2. ArcFractionation (Nandedkar 2014; Nandedkar et al. 2014; Ulmer et al. 2018; Müntener & Ulmer 2006).
-        require(arcFractionation(0.35e9).liquidShare == 0.0 && arcFractionation(1.05e9).liquidShare == 0.0,
+        require(petrology::arcFractionation(0.35e9).liquidShare == 0.0 && petrology::arcFractionation(1.05e9).liquidShare == 0.0,
                 "ArcFractionation stays zero outside experimental 0.4-1.0 GPa bounds");
-        const auto f04 = arcFractionation(0.4e9);
-        const auto f07 = arcFractionation(0.7e9);
-        const auto f10 = arcFractionation(1.0e9);
+        const auto f04 = petrology::arcFractionation(0.4e9);
+        const auto f07 = petrology::arcFractionation(0.7e9);
+        const auto f10 = petrology::arcFractionation(1.0e9);
         require(f04.liquidShare > 0.19 && f04.liquidShare < 0.23 && f04.deepCumulateShare == 0.0 &&
                 f07.liquidShare > 0.30 && f07.liquidShare < 0.35 && f07.deepCumulateShare == 0.0 &&
                 f10.liquidShare > 0.24 && f10.liquidShare < 0.29 && f10.deepCumulateShare > 0.50,
                 "ArcFractionation reproduces experimental 0.4, 0.7 and 1.0 GPa dacite yields and deep cumulates");
 
         // 3. FelsicChannelProfile & FelsicCreep (Jones & Maclennan 2005; Wen et al. 2021; Beaumont et al. 2004).
-        const auto coolProf = felsicChannelProfile(300.0, 700.0);
-        const auto hotProf = felsicChannelProfile(300.0, 1200.0);
-        const auto cappedProf = felsicChannelProfile(300.0, 2200.0);
-        const auto bothHot = felsicChannelProfile(mantle::PrimordialSolidusK + 100.0, mantle::PrimordialSolidusK + 300.0);
-        const auto invCapped = felsicChannelProfile(2200.0, 300.0);
+        const auto coolProf = petrology::felsicChannelProfile(300.0, 700.0);
+        const auto hotProf = petrology::felsicChannelProfile(300.0, 1200.0);
+        const auto cappedProf = petrology::felsicChannelProfile(300.0, 2200.0);
+        const auto bothHot = petrology::felsicChannelProfile(mantle::PrimordialSolidusK + 100.0, mantle::PrimordialSolidusK + 300.0);
+        const auto invCapped = petrology::felsicChannelProfile(2200.0, 300.0);
         require(hotProf.mobilityKelvin > coolProf.mobilityKelvin + 250.0 &&
                 cappedProf.mobilityKelvin > hotProf.mobilityKelvin &&
                 cappedProf.sweptShare > hotProf.sweptShare && cappedProf.sweptShare <= 1.0 &&
@@ -2692,21 +2693,21 @@ void testGeologicalAgeSeek() {
                 std::abs(invCapped.flowCentre - (1.0 - cappedProf.flowCentre)) < 1.0e-6,
                 "FelsicChannelProfile handles solidus fast-path and inverted geotherm symmetry cleanly");
         const double drop = 1.0e-7;
-        const double posFlow = advanceFelsicFaceM3(5.0e7, drop, 2.0e5, 3.0e5, 4.0e4, 1050.0, 1050.0, 1.0e6 * astronomy::JulianYear);
-        const double negFlow = advanceFelsicFaceM3(-5.0e7, drop, 2.0e5, 3.0e5, 4.0e4, 1050.0, 1050.0, 1.0e6 * astronomy::JulianYear);
+        const double posFlow = petrology::advanceFelsicFaceM3(5.0e7, drop, 2.0e5, 3.0e5, 4.0e4, 1050.0, 1050.0, 1.0e6 * astronomy::JulianYear);
+        const double negFlow = petrology::advanceFelsicFaceM3(-5.0e7, drop, 2.0e5, 3.0e5, 4.0e4, 1050.0, 1050.0, 1.0e6 * astronomy::JulianYear);
         require(posFlow > 0.0 && posFlow <= 5.0e7 / drop && std::abs(posFlow + negFlow) < 1.0e-6 * posFlow,
                 "FelsicCreep pressure relaxation is antisymmetric and bounded by exact head equilibrium");
 
         // 4. MaficReaction (Davies et al. 2024; Morgan et al. 2025; Petersen et al. 2021; Ahrens & Schubert 1975).
-        require(maficReactionFraction(0.3e9, 1000.0, 0.0, false) == 0.0 &&
-                maficReactionFraction(2.0e9, 500.0, 0.0, false) == 0.0,
+        require(petrology::maficReactionFraction(0.3e9, 1000.0, 0.0, false) == 0.0 &&
+                petrology::maficReactionFraction(2.0e9, 500.0, 0.0, false) == 0.0,
                 "MaficReaction enforces shallow confinement onset and dry kinetic inhibition below 600 C");
-        const double dryEcl = maficReactionFraction(2.5e9, 1100.0, 0.0, false);
-        const double wetShallow = maficReactionFraction(2.5e9, 600.0, 1.0, true);
+        const double dryEcl = petrology::maficReactionFraction(2.5e9, 1100.0, 0.0, false);
+        const double wetShallow = petrology::maficReactionFraction(2.5e9, 600.0, 1.0, true);
         require(dryEcl > 0.75 && dryEcl <= 1.0 && wetShallow >= 0.0 && wetShallow <= 1.0,
                 "MaficReaction approaches dense Perple_X eclogite at high P-T and stays bounded when hydrated");
         std::array<double, 3> avg{0.0, 0.0, 0.0};
-        blendHydratedMaficDepth(0.5e9, 1.5e9, 500.0, 1000.0, 0.5, true, 0.5e9, 0.5e9, avg);
+        petrology::blendHydratedMaficDepth(0.5e9, 1.5e9, 500.0, 1000.0, 0.5, true, 0.5e9, 0.5e9, avg);
         require(avg[0] >= 0.0 && avg[1] >= avg[0] && avg[2] >= avg[1] && avg[2] <= 1.0,
                 "blendHydratedMaficDepth integrates monotonically with burial pressure");
     }

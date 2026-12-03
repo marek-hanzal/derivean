@@ -5,7 +5,7 @@
 
 #include "astronomy/constant/Sky.hpp"
 #include "core/service/Workers.hpp"
-#include "sphere/constant/Crust.hpp"
+#include "petrology/constant/Crust.hpp"
 #include "profile/fn/StepProfile.hpp"
 
 #include <algorithm>
@@ -61,7 +61,7 @@ DrivingForce drivingForce(const TangentFrame& frame, double dragArea, double inv
     const auto basal = closed ? frame.coordinates(target) : TangentVector{};
     auto rhs = basal * dragArea;
     if (pressure) rhs = rhs + frame.coordinates(*pressure);
-    if (closed && slabPull) rhs = rhs + frame.coordinates(*slabPull) * (astronomy::JulianYear / BasalDrag);
+    if (closed && slabPull) rhs = rhs + frame.coordinates(*slabPull) * (astronomy::JulianYear / petrology::BasalDrag);
     return {rhs, pressure || slabPull ? rhs * inverseArea : basal * (dragArea * inverseArea)};
 }
 

@@ -7,8 +7,8 @@
 #include "physics/constant/Earth.hpp"
 #include "physics/constant/Water.hpp"
 #include "mantle/fn/SilicateThermal.hpp"
-#include "sphere/constant/Crust.hpp"
-#include "sphere/fn/DikeAscent.hpp"
+#include "petrology/constant/Crust.hpp"
+#include "petrology/fn/DikeAscent.hpp"
 #include "grid/fn/IcoGrid.hpp"
 #include "sphere/fn/LidMomentum.hpp"
 #include "sphere/fn/LidMomentumInternal.hpp"
@@ -454,14 +454,14 @@ void checkPlumeContinentalRiftingAndCoherentSlabPull() {
     require(std::abs(finalWater - initWater) / initWater < 1.0e-12,
             "1,000+ transport substeps conserve boundWater to < 1e-12 even with basalt == 0 cells");
 
-    const std::array<DikeRoofLayer, 1> roof{{{10'000.0, BasaltDensity, 900.0}}};
+    const std::array<petrology::DikeRoofLayer, 1> roof{{{10'000.0, petrology::BasaltDensity, 900.0}}};
     const double fluxDensity = 1.0e-10; // m/s intensive magma flux
     const double areaL5 = 5.0e10, areaQuarter = 1.25e10;
-    const double shareL5Short = dikeExtrusiveShare({areaL5, fluxDensity * areaL5 * 500.0 * astronomy::JulianYear,
+    const double shareL5Short = petrology::dikeExtrusiveShare({areaL5, fluxDensity * areaL5 * 500.0 * astronomy::JulianYear,
         0.02 * fluxDensity * areaL5 * 500.0 * astronomy::JulianYear, 1520.0, 500.0 * astronomy::JulianYear, mantle::MantleDensity}, roof);
-    const double shareL5Long = dikeExtrusiveShare({areaL5, fluxDensity * areaL5 * 500'000.0 * astronomy::JulianYear,
+    const double shareL5Long = petrology::dikeExtrusiveShare({areaL5, fluxDensity * areaL5 * 500'000.0 * astronomy::JulianYear,
         0.02 * fluxDensity * areaL5 * 500'000.0 * astronomy::JulianYear, 1520.0, 500'000.0 * astronomy::JulianYear, mantle::MantleDensity}, roof);
-    const double shareQuarterLong = dikeExtrusiveShare({areaQuarter, fluxDensity * areaQuarter * 500'000.0 * astronomy::JulianYear,
+    const double shareQuarterLong = petrology::dikeExtrusiveShare({areaQuarter, fluxDensity * areaQuarter * 500'000.0 * astronomy::JulianYear,
         0.02 * fluxDensity * areaQuarter * 500'000.0 * astronomy::JulianYear, 1520.0, 500'000.0 * astronomy::JulianYear, mantle::MantleDensity}, roof);
     require(shareL5Short > 0.0 && std::abs(shareL5Short - shareL5Long) < 1.0e-9 &&
             std::abs(shareL5Long - shareQuarterLong) / std::max(1.0e-6, shareL5Long) < 0.15,
@@ -470,9 +470,9 @@ void checkPlumeContinentalRiftingAndCoherentSlabPull() {
     // 3. Mature 70 km oceanic slab reaches >= 60% eclogitization by 100 km depth (W3-C1).
     SlabPathIntake intake{};
     intake.material.basalt = 7'000.0 * 1.0e10;
-    intake.material.buriedWater = 0.005 * intake.material.basalt * (BasaltDensity / physics::LiquidEquivalentDensity);
+    intake.material.buriedWater = 0.005 * intake.material.basalt * (petrology::BasaltDensity / physics::LiquidEquivalentDensity);
     intake.basaltTopPressurePa = 0.0;
-    intake.basaltBasePressurePa = 7'000.0 * BasaltDensity * physics::Gravity;
+    intake.basaltBasePressurePa = 7'000.0 * petrology::BasaltDensity * physics::Gravity;
     intake.basaltKelvin = 350.0;
     intake.thermalThicknessM = 70'000.0;
     intake.thermalExcessKg = 2.0e6 * 1.0e10;
@@ -506,10 +506,10 @@ void checkColdPlanetMultigridBasalDragPreservation() {
         const double lon = std::atan2(c.y, c.x);
         const LidStrengthProfile p = prepareLidStrengthProfile(
             coldSurfaceK, 220'000.0, 0.25, 1.0, 0.0, coldPotentialK, 30'000.0,
-            AsthenosphereViscosity * basalScale);
+            petrology::AsthenosphereViscosity * basalScale);
         const double eta = lidViscosityForStrain(p, 1.0e-16, 0.0);
         // Screening length squared = eta * H / BasalDrag; verify K/M > 1e7 regime where float32 Galerkin fails.
-        lengthSq[i] = std::max(eta * 220'000.0 / BasalDrag, 4.0e19 * basalScale);
+        lengthSq[i] = std::max(eta * 220'000.0 / petrology::BasalDrag, 4.0e19 * basalScale);
         const geometry::Vec3 raw{std::sin(lon) * 0.005, std::cos(lon) * 0.005, 0.002};
         target[i] = raw - c * dot(raw, c);
     }
@@ -626,8 +626,8 @@ void checkRigidOceanicInteriorsAndMagmaAssistedRifting() {
     const double intactEta = lidViscosityForStrain(intactOcean, 1.0e-16, 0.5);
     const double faultEta = lidViscosityForStrain(faultOcean, 1.0e-15, 0.5);
     const double fastFaultEta = lidViscosityForStrain(faultOcean, 1.0e-14, 0.5);
-    const double screeningLengthM = std::sqrt(75'000.0 * intactEta / BasalDrag);
-    require(BasalDrag <= 1.5e14 && screeningLengthM >= 5'000'000.0 && intactEta > 40.0 * faultEta
+    const double screeningLengthM = std::sqrt(75'000.0 * intactEta / petrology::BasalDrag);
+    require(petrology::BasalDrag <= 1.5e14 && screeningLengthM >= 5'000'000.0 && intactEta > 40.0 * faultEta
                 && intactEta > 400.0 * fastFaultEta,
             "intact hydrated oceanic plate interior is rigid (lambda >= 5000 km) while damaged faults weaken strongly down to MinFaultFriction");
 
@@ -903,7 +903,7 @@ void checkIssue53TractionDetachedSlabMeltAndCflBounds() {
         std::fill(m.mantle.divergence.begin(), m.mantle.divergence.end(), 0.0);
         constexpr double dtYears = 0.5e6;
         m.divergence[0] = float(53.4 / dtYears);
-        const double expectedMohoM = (sphereSurfaceOverburden(m, 0) / physics::Gravity + 1'125.0 * BasaltDensity) / mantle::MantleDensity;
+        const double expectedMohoM = (sphereSurfaceOverburden(m, 0) / physics::Gravity + 1'125.0 * petrology::BasaltDensity) / mantle::MantleDensity;
         const MeltSupply extreme = mantleMeltSupply(m, 0, {}, dtYears);
         const double meltThicknessKm = (extreme.ridgeOpenVolume / area) * 1.0e-3;
         require(extreme.ridgeOpenRoofM >= expectedMohoM - 1.0e-6

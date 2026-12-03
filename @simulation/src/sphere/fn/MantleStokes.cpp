@@ -4,7 +4,7 @@
 
 #include "core/fn/Exact.hpp"
 #include "geometry/constant/Sphere.hpp"
-#include "sphere/constant/Crust.hpp"
+#include "petrology/constant/Crust.hpp"
 #include "mantle/constant/Mantle.hpp"
 
 #include <array>
@@ -18,14 +18,14 @@ namespace {
 constexpr int MaxDegree = 128; // maximum supported by SpectralBasis
 constexpr double InnerRadius = (geometry::PlanetRadius - mantle::MantleShellDepthM) / geometry::PlanetRadius;
 constexpr double ViscosityInterface = (geometry::PlanetRadius - mantle::MantleUpperLayerDepthM) / geometry::PlanetRadius;
-constexpr double ChannelBase = (geometry::PlanetRadius - AsthenosphereShearDepthM) / geometry::PlanetRadius;
+constexpr double ChannelBase = (geometry::PlanetRadius - petrology::AsthenosphereShearDepthM) / geometry::PlanetRadius;
 constexpr double LowerViscosityRatio = 20.0; // Hager (1984); Bunge et al. (1996); Mitrovica & Forte (2004)
 // Radial thermal-buoyancy weighting derived from compressed lower-mantle bridgmanite thermal
 // expansivity (alpha_lower = 1.0e-5 K^-1; Chopelas & Boehler 1992; Katsura et al. 2010; CoreHeat.cpp)
 // relative to upper-mantle olivine thermal expansivity (alpha_upper = 3.0e-5 K^-1; Parsons & Sclater 1977;
 // LithosphereExpansion). The 660 km / 2240 km depth-weighted mean is 1.455e-5 K^-1 ≈ SilicateExpansion.
 constexpr double LowerMantleThermalExpansion = 1.0e-5;
-constexpr double WholeBuoyancyWeight = LowerMantleThermalExpansion / LithosphereExpansion;
+constexpr double WholeBuoyancyWeight = LowerMantleThermalExpansion / petrology::LithosphereExpansion;
 constexpr double UpperBuoyancyWeight = 1.0 - WholeBuoyancyWeight;
 // Exact column integral ∫_a^1 f_b(x) dx = (2/3) * (w_whole*(1 - a) + w_upper*(1 - x_i))
 // for the two parabolic buoyancy shells in buoyancyProfile(x).

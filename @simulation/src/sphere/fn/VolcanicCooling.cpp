@@ -1,6 +1,6 @@
 #include "sphere/fn/VolcanicFlowStep.hpp"
 
-#include "sphere/fn/MeltHeat.hpp"
+#include "petrology/fn/MeltHeat.hpp"
 
 namespace derivean::sim {
 double volcanicLavaSolidus(double silicaMassFraction) {
@@ -40,13 +40,13 @@ void coolVolcanicBody(VolcanicMobile& body, VolcanicFlowRegion& region, Volcanic
     const auto stamp = volcanicDepositCell(deposits, cell);
     const auto& weather = region.weather;
     const double basalK = body.baseKelvin > 0.0 ? body.baseKelvin : body.kelvin;
-    const MeltHeat old{body.surfaceKelvin > 0.0 ? body.surfaceKelvin : body.kelvin,
+    const petrology::MeltHeat old{body.surfaceKelvin > 0.0 ? body.surfaceKelvin : body.kelvin,
                        body.kelvin, basalK, body.exposureSeconds};
     const double shielding = stamp.contactSeconds > 0.0 ? std::max(0.0, substrateTop - stamp.contactBaseM) : 0.0;
-    const MeltContact contact{.airKelvin = weather.airTemperatureK, .windMps = weather.windMps, .rainMps = weather.rainMps,
+    const petrology::MeltContact contact{.airKelvin = weather.airTemperatureK, .windMps = weather.windMps, .rainMps = weather.rainMps,
                               .groundKelvin = floor.groundTemperatureK, .waterDepthM = std::max(0.0, waterDepth),
                               .iceDepthM = std::max(0.0, floor.iceM - stamp.iceMeltM), .insulationM = shielding};
-    const auto cooled = coolMelt(old, thickness, volcanicLavaSolidus(body.silicaMassFraction), contact, dt);
+    const auto cooled = petrology::coolMelt(old, thickness, volcanicLavaSolidus(body.silicaMassFraction), contact, dt);
     body.kelvin = cooled.heat.coreKelvin;
     body.surfaceKelvin = cooled.heat.surfaceKelvin;
     body.baseKelvin = cooled.heat.baseKelvin;

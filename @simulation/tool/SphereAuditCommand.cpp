@@ -8,7 +8,7 @@
 #include "Png.hpp"
 #include "geometry/constant/Sphere.hpp"
 #include "mantle/fn/SilicateThermal.hpp"
-#include "sphere/constant/Crust.hpp"
+#include "petrology/constant/Crust.hpp"
 #include "sphere/fn/CarbonWeathering.hpp"
 #include "grid/fn/IcoGrid.hpp"
 #include "sphere/fn/MantleWater.hpp"
@@ -213,7 +213,7 @@ void printRow(const SpherePlanet& p, double wallSec, double* outULidCmYr = nullp
         const geometry::Vec3 pull = slabPullForceAt(p, size_t(i));
         pullSum += length(pull);
         const auto ms = sampleMantleAt(p.mantle, grid.centre[i], (*p.mantleCellSamples)[i]);
-        dragSum += a * BasalDrag * length(ms.velocity - p.velocity[i]) / astronomy::JulianYear;
+        dragSum += a * petrology::BasalDrag * length(ms.velocity - p.velocity[i]) / astronomy::JulianYear;
         meanF += a * fM;
         meanD += a * (-ms.divergence);
     }
@@ -458,7 +458,7 @@ int sphereAuditCommand(const Arguments& arguments) {
             intactRidgeKm3Yr += std::max(0.0, ms.magma.volume - ms.buoyantVolume - ms.ridgeOpenVolume) / 1.0e9;
             carbonSrcKm3Yr += ms.carbonSourceVolume / 1.0e9;
         }
-        const double cPerM3 = mantleMass > 0.0 ? planet.carbon.mantleMol * BasaltDensity / mantleMass : 0.0;
+        const double cPerM3 = mantleMass > 0.0 ? planet.carbon.mantleMol * petrology::BasaltDensity / mantleMass : 0.0;
         const double rawRidgeC = carbonSrcKm3Yr * 1.0e9 * cPerM3 / 1.0e12;
         const double weatherTmol = weatherableCationsMol(planet, planet.state.co2Bar * 1.0e5, planet.carbon.oceanPH, 1.0, &workers) / 1.0e12;
         std::printf("Melt/Carbon diag: posDiv=%.2f km2/yr (rift=%.2f intact=%.2f trenchAdj=%.2f dipole=%.2f cont=%.2f, cells=%d rift>0.5=%d) | rdgVol(rift=%.2f intact=%.2f) km3/yr | basFrac=%.3f | rawC=%.1f Tmol/yr wthr(pH%.2f)=%.1f Tmol/yr | C(atm=%.2g mnt=%.2g carb=%.2g bur=%.2g slb=%.2g)\n",

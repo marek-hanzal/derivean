@@ -12,7 +12,7 @@
 #include "mantle/constant/Mantle.hpp"
 #include "physics/constant/Codata.hpp"
 #include "physics/constant/Earth.hpp"
-#include "sphere/constant/Crust.hpp"
+#include "petrology/constant/Crust.hpp"
 #include "sphere/fn/LidMomentum.hpp"
 #include "sphere/fn/SphereSlabPath.hpp"
 
@@ -54,7 +54,7 @@ constexpr double QuartzStressExponent = 4.0;
 // (BasaltLiquidDensityKgM3 = 2691 kg/m³, Lange & Carmichael 1987) reduces effective extensional
 // stress across felsic continental crust (FelsicDensity = 2835 kg/m³, Christensen & Mooney 1995)
 // to the hydrostatic density-contrast ratio (rho_felsic - rho_melt) / rho_felsic (~0.0508).
-constexpr double MagmaDikeTensionRatio = (FelsicDensity - BasaltLiquidDensityKgM3) / FelsicDensity;
+constexpr double MagmaDikeTensionRatio = (petrology::FelsicDensity - petrology::BasaltLiquidDensityKgM3) / petrology::FelsicDensity;
 // Bercovici & Ricard (2014) Methods; Hiraga et al. (2010); Austin & Evans (2007) Eq. 3:
 //   Grain-boundary surface energy gamma = 1.0 J/m^2, damage work partitioning fraction f = 1e-3,
 //   intact lithospheric grain size d_0 = 1 mm, mylonitic grain size d_min = 10 um,
@@ -84,10 +84,10 @@ inline double flerp(double a, double b, double t) { return std::fma(t, b - a, a)
 // normal-faulting maximum shear stress tau_f / sqrt(K_p).
 inline double byerleeThrustShearStressPa(double effectiveVerticalPa) {
     const double sv = std::max(0.0, effectiveVerticalPa);
-    const double sqrtKpLow = std::sqrt(1.0 + ByerleeLowFriction * ByerleeLowFriction) + ByerleeLowFriction;
-    const double sqrtKpHigh = std::sqrt(1.0 + ByerleeHighFriction * ByerleeHighFriction) + ByerleeHighFriction;
-    return std::min(ByerleeLowFriction * sv * sqrtKpLow,
-                    (ByerleeHighCohesionPa + ByerleeHighFriction * sv) * sqrtKpHigh);
+    const double sqrtKpLow = std::sqrt(1.0 + petrology::ByerleeLowFriction * petrology::ByerleeLowFriction) + petrology::ByerleeLowFriction;
+    const double sqrtKpHigh = std::sqrt(1.0 + petrology::ByerleeHighFriction * petrology::ByerleeHighFriction) + petrology::ByerleeHighFriction;
+    return std::min(petrology::ByerleeLowFriction * sv * sqrtKpLow,
+                    (petrology::ByerleeHighCohesionPa + petrology::ByerleeHighFriction * sv) * sqrtKpHigh);
 }
 
 // Anderson (1951) / Brace & Kohlstedt (1980) / Turcotte & Schubert (2014) Eq. 8.33:
@@ -130,7 +130,7 @@ inline double decodeAndersonExt(uint32_t valid) {
 inline double effectiveExtensionRatio(const LidStrengthMeta& meta, double extensionShare) {
     const double ext = std::clamp(extensionShare, 0.0, 1.0);
     const double baseExt = decodeAndersonExt(meta.valid);
-    static const double strikeSlipRatio = andersonStrikeSlipRatioFor(ByerleeHighFriction);
+    static const double strikeSlipRatio = andersonStrikeSlipRatioFor(petrology::ByerleeHighFriction);
     if (ext <= 0.5) return flerp(1.0, strikeSlipRatio, 2.0 * ext);
     const double extOnly = 2.0 * (ext - 0.5);
     const double assist = decodeMagmaAssist(meta.valid);
@@ -392,8 +392,8 @@ void prepareLidStrengthProfileInto(double surfaceKelvin, double thicknessM, doub
     // Unified brittle weakening from intact Byerlee (1978) strength down to physical fault-gouge
     // friction MinFaultFriction = 0.04 (Saffer & Tobin 2011; Gao & Wang 2014; Li & Gurnis 2024).
     const double effFriction = std::max(0.0, friction);
-    const double poreFactor = effFriction / ByerleeHighFriction;
-    const double frictionFloorShare = std::min(1.0, MinFaultFriction / std::max(MinFaultFriction, effFriction));
+    const double poreFactor = effFriction / petrology::ByerleeHighFriction;
+    const double frictionFloorShare = std::min(1.0, petrology::MinFaultFriction / std::max(petrology::MinFaultFriction, effFriction));
     const double brittleDamageWeakening = flerp(1.0, frictionFloorShare, dmg);
     const double brittleKeep = std::min(brittleDamageWeakening,
                                         std::clamp(inheritedFaultYieldShare, frictionFloorShare, 1.0));
@@ -404,7 +404,7 @@ void prepareLidStrengthProfileInto(double surfaceKelvin, double thicknessM, doub
     constexpr double LithoGradPaPerM = mantle::MantleDensity * physics::Gravity;
     constexpr double InvDislDenom = 1.0 / (StressExponent * physics::MolarGasConstant);
     constexpr double InvGasConst = 1.0 / physics::MolarGasConstant;
-    const double sqrtKpGouge = std::sqrt(1.0 + MinFaultFriction * MinFaultFriction) + MinFaultFriction;
+    const double sqrtKpGouge = std::sqrt(1.0 + petrology::MinFaultFriction * petrology::MinFaultFriction) + petrology::MinFaultFriction;
     float minEtaDisl = std::numeric_limits<float>::infinity();
     float minEtaDiff = std::numeric_limits<float>::infinity();
     float minEtaQuartz = std::numeric_limits<float>::infinity();
@@ -440,7 +440,7 @@ void prepareLidStrengthProfileInto(double surfaceKelvin, double thicknessM, doub
         // and keep intact Byerlee yield separate from fault-gouge friction.
         const double etaQuartz = (z < crustDepth) ? std::min(MaxProfileEta, row.quartzEta) : MaxProfileEta;
         const double tauIntact = std::min(byerleeThrustShearStressPa(poreFactor * pressurePa), row.peierlsYield);
-        const double tauGouge = std::min(tauIntact, std::min(MinFaultFriction * pressurePa * sqrtKpGouge, row.peierlsYield * brittleKeep));
+        const double tauGouge = std::min(tauIntact, std::min(petrology::MinFaultFriction * pressurePa * sqrtKpGouge, row.peierlsYield * brittleKeep));
         const float fDisl = float(std::min(MaxProfileEta, etaDisl));
         const float fDiff = float(std::min(MaxProfileEta, etaDiff));
         const float fQuartz = float(std::min(MaxProfileEta, etaQuartz));
@@ -472,7 +472,7 @@ void prepareLidStrengthProfileInto(double surfaceKelvin, double thicknessM, doub
     meta.minEtaQuartz = minEtaQuartz;
     meta.minYield = minYield;
     meta.intactBlend = float(intactBlend);
-    meta.valid = encodeMetaValid(magmaAssist, andersonExtensionRatioFor(ByerleeHighFriction), dmg > 0.0);
+    meta.valid = encodeMetaValid(magmaAssist, andersonExtensionRatioFor(petrology::ByerleeHighFriction), dmg > 0.0);
 }
 
 LidStrengthProfile prepareLidStrengthProfile(double surfaceKelvin, double thicknessM, double friction,
@@ -496,8 +496,8 @@ double lidViscosityForStrain(const LidStrengthMeta& meta, const LidStrengthLayer
     const double anderson = effectiveExtensionRatio(meta, extensionShare);
     // Gouge friction (MinFaultFriction = 0.04) uses its own Mohr-Coulomb Anderson ratio (~0.923
     // in extension) rather than over-weakening by the intact mu = 0.60 ratio (~0.321).
-    const double gougeStrike = andersonStrikeSlipRatioFor(MinFaultFriction);
-    const double gougeExt = andersonExtensionRatioFor(MinFaultFriction);
+    const double gougeStrike = andersonStrikeSlipRatioFor(petrology::MinFaultFriction);
+    const double gougeExt = andersonExtensionRatioFor(petrology::MinFaultFriction);
     const double extClamped = std::clamp(extensionShare, 0.0, 1.0);
     const double gougeAnderson = extClamped <= 0.5
         ? flerp(1.0, gougeStrike, 2.0 * extClamped)
@@ -534,7 +534,7 @@ void computeLidLengthSquaredBatch(int begin, int end, const double* cachedLid,
                                   const LidStrain* rates, const LidStrengthMeta* metas,
                                   const LidStrengthLayers* layers, double* outLengthSquared) {
     constexpr double InvJulianYear = 1.0 / astronomy::JulianYear;
-    constexpr double InvBasalDrag = 1.0 / BasalDrag;
+    constexpr double InvBasalDrag = 1.0 / petrology::BasalDrag;
     for (int i = begin; i < end; ++i) {
         const double thickness = cachedLid[size_t(i)];
         if (thickness <= 0.0) {
@@ -558,8 +558,8 @@ LidPlasticResponse lidPlasticResponse(const LidStrengthMeta& meta, const LidStre
     const double cap = double(meta.localMaxViscosity);
     const double sigmaCap = 2.0 * cap * rate;
     const double anderson = effectiveExtensionRatio(meta, extensionShare);
-    const double gougeStrike = andersonStrikeSlipRatioFor(MinFaultFriction);
-    const double gougeExt = andersonExtensionRatioFor(MinFaultFriction);
+    const double gougeStrike = andersonStrikeSlipRatioFor(petrology::MinFaultFriction);
+    const double gougeExt = andersonExtensionRatioFor(petrology::MinFaultFriction);
     const double extClamped = std::clamp(extensionShare, 0.0, 1.0);
     const double gougeAnderson = extClamped <= 0.5
         ? flerp(1.0, gougeStrike, 2.0 * extClamped)

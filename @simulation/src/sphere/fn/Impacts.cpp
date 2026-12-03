@@ -11,7 +11,7 @@
 #include "mantle/constant/Mantle.hpp"
 #include "physics/constant/Earth.hpp"
 #include "physics/constant/Water.hpp"
-#include "sphere/constant/Crust.hpp"
+#include "petrology/constant/Crust.hpp"
 #include "sphere/constant/Weather.hpp"
 #include "grid/fn/IcoGrid.hpp"
 #include "sphere/fn/PlanetHeat.hpp"
@@ -104,7 +104,7 @@ ImpactEnvironment sphereImpactEnvironment(const SpherePlanet& planet, size_t cel
         const double useBas = std::min(basM, std::max(0.0, SampleDepthM - useSed - useFel));
         const double tot = useSed + useFel + useBas;
         if (tot > 1.0)
-            rockDensity = (useSed * SedimentDensity + useFel * FelsicDensity + useBas * BasaltDensity) / tot;
+            rockDensity = (useSed * petrology::SedimentDensity + useFel * petrology::FelsicDensity + useBas * petrology::BasaltDensity) / tot;
     }
     return {
         .airDensityKgM3 = pressure / (physics::Gravity * scaleHeight),
@@ -435,9 +435,9 @@ bool applyCratersToPlanet(SpherePlanet& planet) {
                 const double felsicEnthalpy = mantle::SilicateFusionJkg
                     + mantle::SilicateHeatCapacity * (std::max(0.0, FelsicSolidusK - localSurface) + ImpactSuperheatK);
                 planet.magmaticCrust[i].lava.volume += meltBasalt;
-                planet.magmaticCrust[i].lava.enthalpy += meltBasalt * BasaltDensity * basaltEnthalpy;
+                planet.magmaticCrust[i].lava.enthalpy += meltBasalt * petrology::BasaltDensity * basaltEnthalpy;
                 planet.magmaticCrust[i].felsic.volume += meltFelsic;
-                planet.magmaticCrust[i].felsic.enthalpy += meltFelsic * FelsicDensity * felsicEnthalpy;
+                planet.magmaticCrust[i].felsic.enthalpy += meltFelsic * petrology::FelsicDensity * felsicEnthalpy;
             }
             if (damageLithosphere) {
                 const double lidM = std::max(10'000.0,

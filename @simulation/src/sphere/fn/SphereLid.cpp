@@ -4,7 +4,7 @@
 #include "mantle/constant/Mantle.hpp"
 #include "mantle/fn/SilicateThermal.hpp"
 #include "physics/constant/Earth.hpp"
-#include "sphere/constant/Crust.hpp"
+#include "petrology/constant/Crust.hpp"
 #include "sphere/type/SpherePlanet.hpp"
 
 #include <algorithm>
@@ -29,7 +29,7 @@ double unstableLidAfter(double thicknessM, double crustDepthM, double contrastK,
     // crust supplies the root density contrast (Houseman et al. 1981).
     // Compositional buoyancy enters the Conrad & Molnar (1997) Eq. 61 RT growth rate
     // on the same basis as twice the depth-mean thermal density anomaly.
-    const double bareBuoyancy = mantle::MantleDensity * LithosphereExpansion * contrastK * physics::Gravity / viscosityPaS;
+    const double bareBuoyancy = mantle::MantleDensity * petrology::LithosphereExpansion * contrastK * physics::Gravity / viscosityPaS;
     const double mantleShare = root / thickness;
     const double chemicalRate = 2.0 * chemicalDensityKgM3 * physics::Gravity / viscosityPaS;
     const double buoyancyRate = bareBuoyancy * mantleShare + chemicalRate;

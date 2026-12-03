@@ -1,5 +1,5 @@
 // Cohesive Priority-Flood routing, lake settlement, fluvial/glacial/hillslope erosion and sediment sweeps sharing one graph (1345 lines).
-#include "sphere/constant/Crust.hpp"
+#include "petrology/constant/Crust.hpp"
 #include "hydrology/constant/Fluvial.hpp"
 #include "hydrology/fn/Evaporation.hpp"
 #include "mantle/constant/Mantle.hpp"
@@ -503,7 +503,7 @@ double unifiedStreamPowerEfficiency() {
 double channelEffectiveSettlingMYr(double dischargeM3Yr, double widthM, double slope) {
     constexpr double VonKarman = 0.41;
     constexpr double MediumSiltDiameterM = 1.0 / 32'000.0; // Wentworth (1922) 1/32 mm medium silt
-    static const double WsSiltMs = fergusonChurchSettlingMs(MediumSiltDiameterM, FelsicDensity, physics::LiquidEquivalentDensity);
+    static const double WsSiltMs = fergusonChurchSettlingMs(MediumSiltDiameterM, petrology::FelsicDensity, physics::LiquidEquivalentDensity);
     if (!(dischargeM3Yr > 0.0) || !(widthM > 0.0)) return WsSiltMs * astronomy::JulianYear;
     if (!(slope > 0.0)) return WsSiltMs * astronomy::JulianYear;
     const double qS = dischargeM3Yr / astronomy::JulianYear;
@@ -531,9 +531,9 @@ SurfaceCut entrainRiverBed(SpherePlanet& planet, size_t cell, double drop, doubl
     const double weight = rockWeight + coverWeight;
     // Exact Airy-rebounded surface-lowering fraction f_iso = 1 - rho / AsthenosphereDensity
     // (Baldwin et al. 2003): removing 1 m of rock lowers compensated topography by f_iso m.
-    const double rockDensity = planet.felsic[cell] > 0.0 ? FelsicDensity : BasaltDensity;
-    const double fIsoRock = std::max(0.05, 1.0 - rockDensity / AsthenosphereDensity);
-    const double fIsoCover = std::max(0.05, 1.0 - SedimentDensity / AsthenosphereDensity);
+    const double rockDensity = planet.felsic[cell] > 0.0 ? petrology::FelsicDensity : petrology::BasaltDensity;
+    const double fIsoRock = std::max(0.05, 1.0 - rockDensity / petrology::AsthenosphereDensity);
+    const double fIsoCover = std::max(0.05, 1.0 - petrology::SedimentDensity / petrology::AsthenosphereDensity);
     const double rockShare = weight > 0.0 ? rockWeight / weight : 1.0;
     const double fIso = rockShare * fIsoRock + (1.0 - rockShare) * fIsoCover;
     const double powerMYr = streamPowerRateMYr(discharge, area / std::max(reach, 1.0));
@@ -617,7 +617,7 @@ GlacialBasalState evaluateGlacialBasalState(const SpherePlanet& planet, size_t c
     // Geothermal heat flux from local geotherm or Jaupart & Mareschal (2015) Table 1 fallback.
     double qGeoWm2 = 0.065;
     if (cell < planet.geotherm.size() && planet.geotherm[cell] > 0.0f) {
-        qGeoWm2 = FelsicConductivity * double(planet.geotherm[cell]);
+        qGeoWm2 = petrology::FelsicConductivity * double(planet.geotherm[cell]);
     } else if (cell < planet.basement.size() && planet.basement[cell] == petrology::Basement::Craton) {
         qGeoWm2 = 0.045;
     }
@@ -653,8 +653,8 @@ SurfaceCut entrainGlacialBed(SpherePlanet& planet, size_t cell, double drop,
     const double area = planet.grid->area[cell];
     const petrology::Basement basement = planet.basement.empty() ? petrology::Basement::Oceanic : planet.basement[cell];
     const double rockK = rockErodibilityRelative(basement);
-    const double rockDensity = planet.felsic[cell] > 0.0 ? FelsicDensity : BasaltDensity;
-    const double fIso = std::max(0.05, 1.0 - rockDensity / AsthenosphereDensity);
+    const double rockDensity = planet.felsic[cell] > 0.0 ? petrology::FelsicDensity : petrology::BasaltDensity;
+    const double fIso = std::max(0.05, 1.0 - rockDensity / petrology::AsthenosphereDensity);
     const double erosionRateMYr = HermanGlacialAbrasionCoeff * rockK * slideSpeedMYr * slideSpeedMYr;
     const double deltaZ = drop * -core::approx::expm1(-fIso * erosionRateMYr * dtYears / drop);
     const double removed = area * std::min(deltaZ / fIso, 2.0 * drop);
@@ -1014,7 +1014,7 @@ void erodeSphereSurface(SpherePlanet& planet, double dtYears, std::span<SphereRi
         const Load totalLoad = marineMouthLoad[mouth];
         const double carriedVol = totalLoad.felsic + totalLoad.basalt;
         if (carriedVol <= 0.0) continue;
-        const double sedMassKg = totalLoad.felsic * FelsicDensity + totalLoad.basalt * BasaltDensity;
+        const double sedMassKg = totalLoad.felsic * petrology::FelsicDensity + totalLoad.basalt * petrology::BasaltDensity;
         const double sedDensity = sedMassKg / carriedVol;
         // Cap turbulent turbidity suspension concentration at Bagnold's ~9% volume auto-suspension
         // limit (~250 kg/m³; Bagnold 1962; Mulder & Alexander 2001; Parker et al. 1986, credits/coasts.md).
@@ -1240,8 +1240,8 @@ void erodeSphereSurface(SpherePlanet& planet, double dtYears, std::span<SphereRi
             if (!(availCheck > 0.0)) continue;
             const uint8_t deg = grid.degree[i];
             if (deg == 0) continue;
-            const double rockDensity = planet.felsic[i] > 0.0 ? FelsicDensity : BasaltDensity;
-            const double fIso = std::max(0.05, 1.0 - rockDensity / AsthenosphereDensity);
+            const double rockDensity = planet.felsic[i] > 0.0 ? petrology::FelsicDensity : petrology::BasaltDensity;
+            const double fIso = std::max(0.05, 1.0 - rockDensity / petrology::AsthenosphereDensity);
             const double culmannHeightM = (4.0 * RockMassCohesionPa / (rockDensity * physics::Gravity)) * secPlusTanPhi;
             const double areaI = grid.area[i];
             std::array<double, 6> edgeRate{};

@@ -12,7 +12,7 @@
 #include "grid/fn/IcoGrid.hpp"
 #include "sphere/fn/Impacts.hpp"
 #include "sphere/fn/ImpactTransport.hpp"
-#include "sphere/fn/MagmaComposition.hpp"
+#include "petrology/fn/MagmaComposition.hpp"
 #include "sphere/fn/SpectralAir.hpp"
 #include "sphere/fn/SphereCrust.hpp"
 #include "sphere/fn/SphereMantle.hpp"
@@ -126,7 +126,7 @@ geometry::Vec3 findSphereSpawn(const SphereWorld& world, core::Workers* workers)
             if (!hasOcean) {
                 // Hadean magma ocean: spawn over a hot glowing magma field near the equator/mid-latitudes.
                 const double magma = double(planet.magmaShare[size_t(c)]);
-                const double exposed = 700.0 * primordialMeltExposure(magma);
+                const double exposed = 700.0 * petrology::primordialMeltExposure(magma);
                 const double score = magma * 1200.0 - std::abs(lat - 0.35) * 400.0 - exposed;
                 if (score > chunkBest) chunkBest = score, chunkIdx = c;
                 continue;

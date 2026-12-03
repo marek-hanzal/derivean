@@ -1,6 +1,6 @@
 #pragma once
 
-#include "sphere/constant/Crust.hpp"
+#include "petrology/constant/Crust.hpp"
 #include "sphere/type/SphereRiverExchange.hpp"
 
 #include <span>
@@ -14,8 +14,8 @@ struct SpherePlanet;
 
 inline constexpr double CalciumOxideMolarMass = 0.056077; // kg/mol
 // CaO mass fractions from Gale et al. (2013) and Rudnick & Gao (2003), credits/planet.md.
-inline constexpr double MaficCaMolM3 = 0.1139 * BasaltDensity / CalciumOxideMolarMass;
-inline constexpr double FelsicCaMolM3 = 0.0359 * FelsicDensity / CalciumOxideMolarMass;
+inline constexpr double MaficCaMolM3 = 0.1139 * petrology::BasaltDensity / CalciumOxideMolarMass;
+inline constexpr double FelsicCaMolM3 = 0.0359 * petrology::FelsicDensity / CalciumOxideMolarMass;
 // Upper extrusive permeable basalt hydrothermal reaction zone (~600 m; Alt & Teagle 1999;
 // Coogan & Gillis 2013; Krissansen-Totton et al. 2018, Table S1), carbonation efficiency
 // (~80%; Foley 2015, Eq. 11), and normal oceanic basalt thickness (7.1 km; White et al. 1992).

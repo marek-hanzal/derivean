@@ -14,12 +14,13 @@
 #include "physics/constant/Water.hpp"
 #include "material/definition/Basalt.hpp"
 #include "material/definition/Granite.hpp"
-#include "sphere/constant/Crust.hpp"
-#include "sphere/fn/ArcFractionation.hpp"
+#include "petrology/constant/Crust.hpp"
+#include "petrology/fn/ArcFractionation.hpp"
+#include "petrology/fn/BasaltCarbonSolubility.hpp"
 #include "sphere/fn/CarbonChemistry.hpp"
-#include "sphere/fn/CrustHydration.hpp"
-#include "sphere/fn/DikeAscent.hpp"
-#include "sphere/fn/MagmaticWater.hpp"
+#include "petrology/fn/CrustHydration.hpp"
+#include "petrology/fn/DikeAscent.hpp"
+#include "petrology/fn/MagmaticWater.hpp"
 #include "sphere/fn/PlanetCarbon.hpp"
 #include "sphere/fn/PlanetHeat.hpp"
 #include "sphere/fn/SphereCrustMelt.hpp"
@@ -69,7 +70,7 @@ double magmaChamberNusselt(double densityKgM3, double deltaTK, double thicknessM
 }
 
 size_t buildColumnRoof(double roofM, double sedM, double felsicM, double basaltM,
-                       double surfaceKelvin, double lidBaseKelvin, std::array<DikeRoofLayer, 4>& layers) {
+                       double surfaceKelvin, double lidBaseKelvin, std::array<petrology::DikeRoofLayer, 4>& layers) {
     if (!(roofM > 0.0)) return 0;
     size_t count = 0;
     double cursor = 0.0;
@@ -80,9 +81,9 @@ size_t buildColumnRoof(double roofM, double sedM, double felsicM, double basaltM
         layers[count++] = {thick, density, std::fma(std::clamp(mid, 0.0, 1.0), lidBaseKelvin - surfaceKelvin, surfaceKelvin)};
         cursor += thick;
     };
-    push(sedM, SedimentDensity);
-    push(felsicM, FelsicDensity);
-    push(basaltM, BasaltDensity);
+    push(sedM, petrology::SedimentDensity);
+    push(felsicM, petrology::FelsicDensity);
+    push(basaltM, petrology::BasaltDensity);
     push(roofM - cursor, mantle::MantleDensity);
     return count;
 }
@@ -120,7 +121,7 @@ MagmaticStock coolStock(MagmaticStock& stock, const MagmaticStock& incoming,
 double exsolveWater(MagmaticStock& melt, MagmaticStock& crystals, double pressure, double density,
                     double partition, bool silicic = false) {
     if (melt.water <= 0.0) return 0.0;
-    const auto water = partitionMagmaticWater(melt.water, melt.volume * density, crystals.volume * density,
+    const auto water = petrology::partitionMagmaticWater(melt.water, melt.volume * density, crystals.volume * density,
                                               pressure, partition, silicic);
     melt.water = water.melt;
     crystals.water = water.rock;
@@ -133,7 +134,7 @@ double exsolveCarbon(MagmaticStock& melt, double pressurePa, double densityKgM3)
     // so crystallization concentrates dissolved CO2 past pressure-dependent melt saturation
     // (Dixon et al. 1995; Dasgupta & Hirschmann 2010) and exsolves the excess conservatively.
     const double capacity = melt.volume > 0.0
-        ? melt.volume * densityKgM3 * basaltCarbonCapacityMolPerKg(pressurePa)
+        ? melt.volume * densityKgM3 * petrology::basaltCarbonCapacityMolPerKg(pressurePa)
         : 0.0;
     const double released = std::max(0.0, melt.carbonMol - capacity);
     melt.carbonMol -= released;
@@ -144,7 +145,7 @@ MagmaticStock remeltBasalt(const MagmaticStock& cooling, double layerVolume, dou
     // Heat below the solidus leaves through the lid. Superheat above it can
     // melt the neighbouring host. Charge the new melt's full enthalpy above
     // the same surface reference as the arriving magma.
-    const double rockEnthalpy = BasaltDensity * (mantle::SilicateFusionJkg
+    const double rockEnthalpy = petrology::BasaltDensity * (mantle::SilicateFusionJkg
         + mantle::SilicateHeatCapacity * std::max(0.0, mantle::PrimordialSolidusK - surfaceKelvin));
     const double superheat = std::max(0.0, cooling.enthalpy - cooling.volume * rockEnthalpy);
     const double melted = std::min(layerVolume, superheat / rockEnthalpy);
@@ -334,14 +335,14 @@ void stepSphereHeatPipes(SpherePlanet& planet, double dtYears, core::Workers* wo
     const double fraction = requested.magma.volume > 0.0 ? extracted / requested.magma.volume : 0.0;
     const double mantleMass = planetArea * (mantle::mantleSolidMassKgM2(potential) + mantle::mantleMeltMassKgM2(potential));
     const double mantleCarbonShare = mantleMass > 0.0
-        ? std::min(1.0, fraction * requested.carbonSourceVolume * BasaltDensity / mantleMass) : 0.0;
+        ? std::min(1.0, fraction * requested.carbonSourceVolume * petrology::BasaltDensity / mantleMass) : 0.0;
     const double drawnCarbon = planet.carbon.mantleMol * mantleCarbonShare;
     const double carbonPerSourceVolume = requested.carbonSourceVolume > 0.0
         ? drawnCarbon / requested.carbonSourceVolume : 0.0;
     const double carbonBeforeMagma = magmaticCrustCarbonMol(planet);
     // Each reacting parcel samples the bulk mantle water concentration.
     // Batch partition weights the processed mass by its local degree of melting.
-    const double mantleWaterShare = std::min(1.0, fraction * requested.waterSourceVolume * BasaltDensity / mantleMass);
+    const double mantleWaterShare = std::min(1.0, fraction * requested.waterSourceVolume * petrology::BasaltDensity / mantleMass);
     const double drawnDissolved = planet.ledger.dissolvedWater * mantleWaterShare;
     const double drawnTrapped = planet.ledger.trappedWater * mantleWaterShare;
     const double waterPerSourceVolume = requested.waterSourceVolume > 0.0
@@ -548,17 +549,17 @@ void stepSphereHeatPipes(SpherePlanet& planet, double dtYears, core::Workers* wo
             double bgExtrusiveVol = 0.0;
             if (volume > 0.0) {
                 const double magmaK = localSurface
-                    + std::max(0.0, enthalpy / (volume * BasaltDensity) - mantle::SilicateFusionJkg) / mantle::SilicateHeatCapacity;
+                    + std::max(0.0, enthalpy / (volume * petrology::BasaltDensity) - mantle::SilicateFusionJkg) / mantle::SilicateHeatCapacity;
                 const double localMantleK = planet.state.mantlePotentialKelvin
                     + std::max(double(planet.mantleTemp[i]), plumeHit.excessKelvin);
                 const double lidBaseK = std::min(mantle::PrimordialSolidusK, std::max(localSurface, localMantleK));
                 const auto streamExtrusive = [&](double partVol, double partWater, double streamArea, double roofM,
                                                  double rSed, double rFel, double rBas,
-                                                 double liquidDensityKgM3 = BasaltLiquidDensityKgM3) {
+                                                 double liquidDensityKgM3 = petrology::BasaltLiquidDensityKgM3) {
                     if (!(partVol > 0.0) || !(streamArea > 0.0)) return 0.0;
-                    std::array<DikeRoofLayer, 4> layers{};
+                    std::array<petrology::DikeRoofLayer, 4> layers{};
                     const size_t nLayers = buildColumnRoof(roofM, rSed, rFel, rBas, localSurface, lidBaseK, layers);
-                    return partVol * dikeExtrusiveShare({streamArea, partVol, partWater, magmaK, seconds,
+                    return partVol * petrology::dikeExtrusiveShare({streamArea, partVol, partWater, magmaK, seconds,
                                                          mantle::MantleDensity, liquidDensityKgM3},
                                                         std::span(layers.data(), nLayers));
                 };
@@ -575,7 +576,7 @@ void stepSphereHeatPipes(SpherePlanet& planet, double dtYears, core::Workers* wo
                                         beltArea, dikeRoof, 0.0, 0.0, basaltM));
                 }
                 if (arcPart > 0.0) {
-                    const double arcColumnM = std::min(depth, ArcSourceDepthM);
+                    const double arcColumnM = std::min(depth, petrology::ArcSourceDepthM);
                     // Derive brittle-ductile arc conduit roof directly from the ~873 K brittle-ductile
                     // isotherm rather than arbitrary 4-14 km clamps (Crisp 1984; White et al. 2006).
                     const double arcIsothermM = lidBaseK > localSurface
@@ -588,14 +589,14 @@ void stepSphereHeatPipes(SpherePlanet& planet, double dtYears, core::Workers* wo
                     // actual slab-supplied water via ideal-mixing specific volume between basaltic
                     // and silicic liquid (Bottinga & Weill 1970; Lange & Carmichael 1987; Nandedkar et al. 2014).
                     const double mohoPrePa = surfacePressure + physics::Gravity * (
-                        (felsicCover * FelsicDensity + sedimentCover * SedimentDensity + planet.basalt[i] * BasaltDensity) / area);
-                    const ArcFractionation prePhase = arcFractionation(std::min(mohoPrePa, 1.0e9));
-                    const double preWaterPerDry = (arcSlabWater * physics::LiquidEquivalentDensity) / (arcPart * BasaltDensity);
+                        (felsicCover * petrology::FelsicDensity + sedimentCover * petrology::SedimentDensity + planet.basalt[i] * petrology::BasaltDensity) / area);
+                    const petrology::ArcFractionation prePhase = petrology::arcFractionation(std::min(mohoPrePa, 1.0e9));
+                    const double preWaterPerDry = (arcSlabWater * physics::LiquidEquivalentDensity) / (arcPart * petrology::BasaltDensity);
                     const double preEligibility = prePhase.waterPerDryMass > 0.0
                         ? std::clamp(preWaterPerDry / prePhase.waterPerDryMass, 0.0, 1.0) : 0.0;
                     const double diffShare = std::clamp(prePhase.liquidShare * preEligibility, 0.0, 1.0);
                     const double arcMeltDensity = 1.0
-                        / ((1.0 - diffShare) / BasaltLiquidDensityKgM3 + diffShare / SilicicLiquidDensityKgM3);
+                        / ((1.0 - diffShare) / petrology::BasaltLiquidDensityKgM3 + diffShare / SilicicLiquidDensityKgM3);
                     arcExtrusiveVol = std::min(arcPart,
                         streamExtrusive(arcPart * upperArcShare, arcUpperWater, beltArea, arcDikeRoofM,
                                         sedM, felsicM, basaltM, arcMeltDensity));
@@ -628,8 +629,8 @@ void stepSphereHeatPipes(SpherePlanet& planet, double dtYears, core::Workers* wo
                 planet.volcanicFeed[i] = {extrusive.volume / seconds, std::min(extrusive.volume, arcExtrusiveVol) / seconds};
             const double lavaDepth = (hot.lava.volume + 0.5 * extrusive.volume) / area;
             const double basaltTop = (felsicCover + sedimentCover) / area + lavaDepth;
-            const double coverMass = (felsicCover * FelsicDensity + sedimentCover * SedimentDensity) / area
-                                   + lavaDepth * BasaltDensity;
+            const double coverMass = (felsicCover * petrology::FelsicDensity + sedimentCover * petrology::SedimentDensity) / area
+                                   + lavaDepth * petrology::BasaltDensity;
             const double basaltBottom = basaltTop + basaltM;
             if (arrival[i].carbonSourceVolume > 0.0 && carbonPerSourceVolume > 0.0) {
                 const double extractedCarbon = arrival[i].carbonSourceVolume * carbonPerSourceVolume;
@@ -640,10 +641,10 @@ void stepSphereHeatPipes(SpherePlanet& planet, double dtYears, core::Workers* wo
                 // oversaturated CO2 degasses immediately while undegassed CO2 stays dissolved
                 // in the melt stock until crystallization exsolves it (Dixon et al. 1995;
                 // Dasgupta & Hirschmann 2010, credits/planet.md).
-                const double extrusiveCap = extrusive.volume * BasaltDensity * basaltCarbonCapacityMolPerKg(surfacePressure);
+                const double extrusiveCap = extrusive.volume * petrology::BasaltDensity * petrology::basaltCarbonCapacityMolPerKg(surfacePressure);
                 const double intrusivePressure = surfacePressure
-                    + physics::Gravity * (coverMass + 0.5 * BasaltDensity * (planet.basalt[i] / area));
-                const double intrusiveCap = intrusive.volume * BasaltDensity * basaltCarbonCapacityMolPerKg(intrusivePressure);
+                    + physics::Gravity * (coverMass + 0.5 * petrology::BasaltDensity * (planet.basalt[i] / area));
+                const double intrusiveCap = intrusive.volume * petrology::BasaltDensity * petrology::basaltCarbonCapacityMolPerKg(intrusivePressure);
                 const double extrusiveDegassed = std::max(0.0, extrusiveCarbon - extrusiveCap);
                 const double intrusiveDegassed = std::max(0.0, intrusiveCarbon - intrusiveCap);
                 transfer.carbonExsolved += extrusiveDegassed + intrusiveDegassed;
@@ -662,21 +663,21 @@ void stepSphereHeatPipes(SpherePlanet& planet, double dtYears, core::Workers* wo
             double earlyMaficCumulate = 0.0;
             if (arcIntrusiveVol > 0.0 && arcIntrusiveSlabWater > 0.0 && intrusive.volume > 0.0) {
                 const double mohoPressure = surfacePressure
-                    + physics::Gravity * (coverMass + BasaltDensity * (planet.basalt[i] / area));
+                    + physics::Gravity * (coverMass + petrology::BasaltDensity * (planet.basalt[i] / area));
                 constexpr double MaxArcFractionationPa = 1.0e9;
-                const ArcFractionation phase = arcFractionation(std::min(mohoPressure, MaxArcFractionationPa));
+                const petrology::ArcFractionation phase = petrology::arcFractionation(std::min(mohoPressure, MaxArcFractionationPa));
                 if (phase.liquidShare > 0.0) {
                     const double arcWaterPerDry = (arcIntrusiveSlabWater * physics::LiquidEquivalentDensity)
-                        / (arcIntrusiveVol * BasaltDensity);
+                        / (arcIntrusiveVol * petrology::BasaltDensity);
                     const double waterEligibility = phase.waterPerDryMass > 0.0
                         ? std::clamp(arcWaterPerDry / phase.waterPerDryMass, 0.0, 1.0) : 0.0;
                     const double reactedBasalt = std::min(maficIntrusive.volume,
                                                           arcIntrusiveVol * phase.liquidShare * waterEligibility);
                     if (reactedBasalt > 0.0) {
                         const double volFrac = reactedBasalt / maficIntrusive.volume;
-                        const double felsicVol = reactedBasalt * (BasaltDensity / FelsicDensity);
+                        const double felsicVol = reactedBasalt * (petrology::BasaltDensity / petrology::FelsicDensity);
                         const double reactedEnthalpy = maficIntrusive.enthalpy * volFrac;
-                        const double daciteEnthalpy = felsicVol * FelsicDensity
+                        const double daciteEnthalpy = felsicVol * petrology::FelsicDensity
                             * (mantle::SilicateFusionJkg + mantle::SilicateHeatCapacity * std::max(0.0, phase.extractKelvin - localSurface));
                         const double felsicEnthalpy = std::min(reactedEnthalpy, daciteEnthalpy);
                         const double felsicWater = std::min(maficIntrusive.water,
@@ -736,7 +737,7 @@ void stepSphereHeatPipes(SpherePlanet& planet, double dtYears, core::Workers* wo
             const double intrusionThickM = (hot.intrusion.volume + 0.5 * maficIntrusive.volume) / area;
             const double felsicThickM = (hot.felsic.volume + 0.5 * arcFelsicIncoming.volume) / area;
             const double intrusionConvect = magmaChamberNusselt(
-                BasaltLiquidDensityKgM3, BasaltMeltSpanK, intrusionThickM, BasaltMushViscosityPaS);
+                petrology::BasaltLiquidDensityKgM3, BasaltMeltSpanK, intrusionThickM, BasaltMushViscosityPaS);
             const double felsicConvect = magmaChamberNusselt(
                 SilicicLiquidDensityKgM3, FelsicMeltSpanK, felsicThickM, FelsicMushViscosityPaS);
             auto crystallizedIntrusion = coolStock(hot.intrusion, maficIntrusive, intrusionRoofM, localSurface, seconds,
@@ -748,7 +749,7 @@ void stepSphereHeatPipes(SpherePlanet& planet, double dtYears, core::Workers* wo
             const bool submarineCell = planet.surfaceWater > 0.0 && planet.surfaceKelvin < planet.state.boilingKelvin
                 && planet.oceanWet.size() == size_t(cells) && planet.oceanWet[i] != 0;
             const double lavaRbNu = magmaChamberNusselt(
-                BasaltLiquidDensityKgM3, BasaltMeltSpanK, lavaDepth, BasaltMushViscosityPaS);
+                petrology::BasaltLiquidDensityKgM3, BasaltMeltSpanK, lavaDepth, BasaltMushViscosityPaS);
             const double lavaHydroNu = submarineCell
                 ? (HydrothermalCrackSpeedMps * lavaDepth) / mantle::SilicateThermalDiffusivity
                 : 0.0;
@@ -787,24 +788,24 @@ void stepSphereHeatPipes(SpherePlanet& planet, double dtYears, core::Workers* wo
             const bool hasMagmaCarbon = hot.intrusion.carbonMol > 0.0 || hot.lava.carbonMol > 0.0 || hot.felsic.carbonMol > 0.0;
             if (hasMagmaWater || hasMagmaCarbon) {
                 const double aboveBasalt = basaltTop > 0.0 ? std::min(1.0, emplacementDepth / basaltTop) * coverMass : 0.0;
-                const double aboveIntrusion = aboveBasalt + BasaltDensity * std::max(0.0, contact - basaltTop)
-                                            + FelsicDensity * std::clamp(emplacementDepth - basaltBottom, 0.0, felsicMeltDepth)
+                const double aboveIntrusion = aboveBasalt + petrology::BasaltDensity * std::max(0.0, contact - basaltTop)
+                                            + petrology::FelsicDensity * std::clamp(emplacementDepth - basaltBottom, 0.0, felsicMeltDepth)
                                             + mantle::MantleDensity * std::max(0.0, emplacementDepth - felsicBottom);
-                const double aboveFelsic = (FelsicDensity * (felsicCover + crystallizedFelsic.volume + 0.5 * hot.felsic.volume)
-                    + BasaltDensity * (planet.basalt[i] + crystallizedIntrusion.volume + crystallizedLava.volume
+                const double aboveFelsic = (petrology::FelsicDensity * (felsicCover + crystallizedFelsic.volume + 0.5 * hot.felsic.volume)
+                    + petrology::BasaltDensity * (planet.basalt[i] + crystallizedIntrusion.volume + crystallizedLava.volume
                                        + earlyMaficCumulate + hot.lava.volume)
-                    + SedimentDensity * sedimentCover) / area;
+                    + petrology::SedimentDensity * sedimentCover) / area;
                 const double intrusionPa = surfacePressure + physics::Gravity * aboveIntrusion;
                 const double felsicPa = surfacePressure + physics::Gravity * aboveFelsic;
                 if (hasMagmaWater) {
                     double released = exsolveWater(hot.intrusion, crystallizedIntrusion,
-                        intrusionPa, BasaltDensity, MaficCrystalWaterPartition);
+                        intrusionPa, petrology::BasaltDensity, petrology::MaficCrystalWaterPartition);
                     released += exsolveWater(hot.lava, crystallizedLava,
-                        surfacePressure, BasaltDensity, MaficCrystalWaterPartition);
+                        surfacePressure, petrology::BasaltDensity, petrology::MaficCrystalWaterPartition);
                     // Rhyolitic/granitic felsic melt uses silicic H2O solubility (Newman & Lowenstern 2002);
                     // reduced felsic mineral assemblage retains no bound-water carrier on crystallization.
                     released += exsolveWater(hot.felsic, crystallizedFelsic,
-                        felsicPa, FelsicDensity, 0.0, true);
+                        felsicPa, petrology::FelsicDensity, 0.0, true);
                     transfer.waterExsolved += released;
                     if (!waterAtVent.empty()) waterAtVent[i] = released;
                 }
@@ -813,11 +814,11 @@ void stepSphereHeatPipes(SpherePlanet& planet, double dtYears, core::Workers* wo
                     // vent exsolved CO2 to the atmosphere, whereas deep lower-crustal gabbroic
                     // intrusions sequester their undegassed CO2 in solid rock / deep recycling
                     // (Dixon et al. 1995; Dasgupta & Hirschmann 2010; Kelemen & Manning 2015).
-                    const double intrReleasedC = exsolveCarbon(hot.intrusion, intrusionPa, BasaltDensity);
-                    if (emplacementDepth <= CrustHydrationDepthM) transfer.carbonExsolved += intrReleasedC;
+                    const double intrReleasedC = exsolveCarbon(hot.intrusion, intrusionPa, petrology::BasaltDensity);
+                    if (emplacementDepth <= petrology::CrustHydrationDepthM) transfer.carbonExsolved += intrReleasedC;
                     else transfer.carbonToMantle += intrReleasedC;
-                    transfer.carbonExsolved += exsolveCarbon(hot.lava, surfacePressure, BasaltDensity);
-                    transfer.carbonExsolved += exsolveCarbon(hot.felsic, felsicPa, FelsicDensity);
+                    transfer.carbonExsolved += exsolveCarbon(hot.lava, surfacePressure, petrology::BasaltDensity);
+                    transfer.carbonExsolved += exsolveCarbon(hot.felsic, felsicPa, petrology::FelsicDensity);
                 }
             }
             // Crustal basal remelting consumes basalt (already debited above), NOT the
@@ -833,7 +834,7 @@ void stepSphereHeatPipes(SpherePlanet& planet, double dtYears, core::Workers* wo
                 if (alteration) {
                     buryCrustWater(*alteration, area, crystallizedLava.volume, planet.basalt[i]);
                     alteration->shallowWater += crystallizedLava.water;
-                    double& hostWater = emplacementDepth <= CrustHydrationDepthM ? alteration->shallowWater : alteration->buriedWater;
+                    double& hostWater = emplacementDepth <= petrology::CrustHydrationDepthM ? alteration->shallowWater : alteration->buriedWater;
                     hostWater += crystallizedIntrusion.water;
                     transfer.waterCrystallized += crystallizedLava.water + crystallizedIntrusion.water;
                 }
@@ -941,7 +942,7 @@ void stepSphereHeatPipes(SpherePlanet& planet, double dtYears, core::Workers* wo
     planet.ledger.erupted += erupted;
     planet.state.magmaExtractionFlux = (fraction * requested.magma.enthalpy - recycledHeat) / (planetArea * seconds);
     planet.state.heatPipeFlux = surfaceRelease / (planetArea * seconds);
-    planet.state.volcanicExtrusionKgM2s = erupted * BasaltDensity / (planetArea * seconds);
+    planet.state.volcanicExtrusionKgM2s = erupted * petrology::BasaltDensity / (planetArea * seconds);
     const double km3PerYear = 1.0e9 * dtYears;
     planet.state.ridgeMagmaKm3Yr = ridgeVol / km3PerYear;
     planet.state.arcMagmaKm3Yr = arcVol / km3PerYear;
@@ -1013,13 +1014,13 @@ void stepSphereHeatPipes(SpherePlanet& planet, double dtYears, core::Workers* wo
         for (const auto& c : lipClusters) {
             if (!(c.volumeM3 > 0.0)) continue;
             planet.eventLedger.recordOrMerge(PlanetaryEventKind::LargeIgneousProvince, eventAge, c.unitDir(),
-                                             std::max(0.0, c.enthalpyJ), c.volumeM3 * BasaltDensity,
+                                             std::max(0.0, c.enthalpyJ), c.volumeM3 * petrology::BasaltDensity,
                                              c.volumeM3 * 1.0e-9, cosLipSep, LipPulseWindowYr, LipMinVolumeKm3);
         }
         for (const auto& c : silicicClusters) {
             if (!(c.volumeM3 > 0.0)) continue;
             planet.eventLedger.recordOrMerge(PlanetaryEventKind::SuperEruption, eventAge, c.unitDir(),
-                                             std::max(0.0, c.enthalpyJ), c.volumeM3 * BasaltDensity,
+                                             std::max(0.0, c.enthalpyJ), c.volumeM3 * petrology::BasaltDensity,
                                              c.volumeM3 * 1.0e-9, cosSilicicSep, SuperEruptionWindowYr,
                                              SuperEruptionMinVolumeKm3);
         }

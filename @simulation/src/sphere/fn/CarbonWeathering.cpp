@@ -7,7 +7,7 @@
 #include "geometry/constant/Sphere.hpp"
 #include "hydrology/fn/Evaporation.hpp"
 #include "physics/constant/Codata.hpp"
-#include "sphere/fn/CrustHydration.hpp"
+#include "petrology/fn/CrustHydration.hpp"
 #include "sphere/fn/SphereLid.hpp"
 #include "sphere/fn/SphereMarine.hpp"
 #include "sphere/fn/SphereOcean.hpp"
@@ -163,9 +163,9 @@ CarbonWeatheringCache prepareCarbonWeathering(const SpherePlanet& planet, core::
                 const double kelvin = hasTemperature ? planet.temperature[size_t(i)] : planet.surfaceKelvin;
                 if (head != DryWaterLevel && saltDepth > 0.0) {
                     const double marineCover = cover + felsic;
-                    const double coverSeal = hydrothermalCoverAttenuation(marineCover);
+                    const double coverSeal = petrology::hydrothermalCoverAttenuation(marineCover);
                     const double basaltReach = std::min({basalt, std::max(0.0, lid - marineCover),
-                                                         CrustHydrationDepthM * coverSeal});
+                                                         petrology::CrustHydrationDepthM * coverSeal});
                     if (basaltReach <= 0.0) continue;
                     const double reactiveBasaltM = std::min({basalt, std::max(0.0, lid - marineCover),
                                                              SeafloorReactionDepthM * coverSeal});
@@ -175,7 +175,7 @@ CarbonWeatheringCache prepareCarbonWeathering(const SpherePlanet& planet, core::
                     const double bottom = std::fma(saltDepth / (MixedDepth + saltDepth), targetBottom - kelvin, kelvin);
                     const double poreK = bottom + PoreWarmingK;
                     if (poreK <= 0.0) continue;
-                    localMarineBase += area * solidShare * (basaltReach / CrustHydrationDepthM)
+                    localMarineBase += area * solidShare * (basaltReach / petrology::CrustHydrationDepthM)
                         * core::approx::exp(BasaltActivationOverR * (1.0 / ReferencePoreK - 1.0 / poreK));
                 } else if (fresh <= ground && hasRain && kelvin > 273.15 && kelvin <= planet.state.boilingKelvin) {
                     const double runoff = hydrology::runoffOf(planet.precipitation[size_t(i)], float(kelvin - 273.15));

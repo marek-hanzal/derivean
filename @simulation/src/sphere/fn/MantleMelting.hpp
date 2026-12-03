@@ -1,6 +1,6 @@
 #pragma once
 
-#include "sphere/constant/Crust.hpp"
+#include "petrology/constant/Crust.hpp"
 
 namespace derivean::sim {
 
@@ -29,15 +29,15 @@ MantleWaterSliceLookup prepareMantleWaterLookup(double waterMassFraction);
 // linearly with depth through the asthenospheric shear layer.
 DecompressionMelting decompressionMelting(double potentialK, double lidM, double buoyantShare,
                                           const MantleWaterSliceLookup& water,
-                                          double basaltFraction = PrimordialBasaltFraction);
+                                          double basaltFraction = petrology::PrimordialBasaltFraction);
 DecompressionMelting decompressionMelting(double potentialK, double lidM, double buoyantShare = 0.0,
                                           double waterMassFraction = 0.0,
-                                          double basaltFraction = PrimordialBasaltFraction);
+                                          double basaltFraction = petrology::PrimordialBasaltFraction);
 
 // Fast self-consistent axial roof solver: solves z = max(baseRoofM, overburdenM + meltColumnM(Tp, z, 0, water))
 // reusing precomputed column pointers across all fixed-point iterations.
 double solveSelfConsistentMeltRoofM(double potentialK, double baseRoofM, double lidM,
                                     double overburdenM, const MantleWaterSliceLookup& water,
-                                    double basaltFraction = PrimordialBasaltFraction);
+                                    double basaltFraction = petrology::PrimordialBasaltFraction);
 
 } // namespace derivean::sim

@@ -9,7 +9,7 @@
 #include "chronology/constant/Timeline.hpp"
 #include "physics/constant/Earth.hpp"
 #include "mantle/fn/SilicateThermal.hpp"
-#include "sphere/constant/Crust.hpp"
+#include "petrology/constant/Crust.hpp"
 #include "sphere/fn/LidConductance.hpp"
 #include "sphere/fn/MantleWater.hpp"
 #include "sphere/fn/PlanetCarbon.hpp"

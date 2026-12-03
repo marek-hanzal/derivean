@@ -16,7 +16,7 @@
 #include "chronology/constant/Timeline.hpp"
 #include "mantle/constant/Mantle.hpp"
 #include "physics/constant/Earth.hpp"
-#include "sphere/constant/Crust.hpp"
+#include "petrology/constant/Crust.hpp"
 #include "sphere/fn/MantleStokes.hpp"
 #include "spectral/fn/SpectralBasis.hpp"
 
@@ -218,7 +218,7 @@ constexpr double PlumeHeadFluxMultiplier = 5.0;       // ~5x elevated plume-head
 constexpr double PlumeRefExcessK = 200.0;             // K reference plume core excess temperature
 constexpr double PlumeMinExcessK = 150.0;             // K minimum deep-plume excess (Herzberg et al. 2007)
 constexpr double PlumeMaxExcessK = 300.0;             // K maximum deep-plume excess (Herzberg et al. 2007)
-constexpr double PlumeHeatPerBuoyancyJKg = mantle::SilicateHeatCapacity / LithosphereExpansion; // c_p / alpha (Sleep 1990 Eq. 1)
+constexpr double PlumeHeatPerBuoyancyJKg = mantle::SilicateHeatCapacity / petrology::LithosphereExpansion; // c_p / alpha (Sleep 1990 Eq. 1)
 constexpr size_t MaxActivePlumes = 16;                // primary deep lower-mantle plumes (Courtillot et al. 2003)
 
 void computeDynamicTopographyFromSpectral(const spectral::SpectralBasis& b,
@@ -231,7 +231,7 @@ void computeDynamicTopographyFromSpectral(const spectral::SpectralBasis& b,
     //   h_dyn,lm = (UpperMantleDensity / AsthenosphereDensity) * H_l * SilicateExpansion * D_layer * T_lm
     // Degree l = 0 is zeroed so global dynamic topography has exact zero mean.
     const auto kernels = mantleStokesDynamicTopographyKernels();
-    const double baseScale = (mantle::UpperMantleDensity / AsthenosphereDensity)
+    const double baseScale = (mantle::UpperMantleDensity / petrology::AsthenosphereDensity)
         * mantle::SilicateExpansion * mantleStokesBuoyancyLayerDepthM();
     std::vector<double> hRe(size_t(b.modes), 0.0), hIm(size_t(b.modes), 0.0);
     for (int mOrd = 0; mOrd <= b.truncation; ++mOrd) {
@@ -729,10 +729,10 @@ PlumeSample samplePlumeAt(const SphereMantle& m, geometry::Vec3 unitDir) {
         const double localExcess = p.excessKelvin * weight;
         // Sleep (1990) Eq. 1: Q_vol = B / (rho_m * alpha * dT) distributed over Gaussian
         // footprint pi * (r_p * R_p)² and asthenospheric shear layer AsthenosphereShearDepthM.
-        const double qVolM3s = p.buoyancyFluxKgS / (mantle::MantleDensity * LithosphereExpansion * p.excessKelvin);
+        const double qVolM3s = p.buoyancyFluxKgS / (mantle::MantleDensity * petrology::LithosphereExpansion * p.excessKelvin);
         const double footprintM2 = std::numbers::pi * (p.radiusRad * geometry::PlanetRadius) * (p.radiusRad * geometry::PlanetRadius);
         const double axisSpeedMPerYr = (qVolM3s * astronomy::JulianYear) / footprintM2;
-        const double localDiv = (axisSpeedMPerYr / AsthenosphereShearDepthM) * weight;
+        const double localDiv = (axisSpeedMPerYr / petrology::AsthenosphereShearDepthM) * weight;
         result.excessKelvin += localExcess;
         result.upwellingRatePerYr += localDiv;
         if (localExcess > bestExcess) {
