@@ -14,6 +14,7 @@
 #include "service/AudioEngine.hpp"
 #include "sky/fn/SkyLight.hpp"
 #include "sky/type/CelestialFX.hpp"
+#include "sphere/fn/SphereCheckpoint.hpp"
 #include "sphere/fn/SpherePlanet.hpp"
 #include "ui/fn/GlobeWeatherSummary.hpp"
 #include "ui/fn/InspectFormat.hpp"
@@ -890,6 +891,66 @@ void testCheckpointStoreAndGlobeLanding() {
         const auto fallback = store.loadNearest(777, 2, 50.0e6);
         expect(fallback != nullptr && fallback->time == p10.time,
                "Corrupt newest checkpoint skipped cleanly with fallback to prior valid checkpoint");
+
+        // Verify physicsModelVersion mismatch rejection even when SphereCheckpointSchemaVersion matches,
+        // plus bit-exact round-trip when both versions match.
+        {
+            const uint32_t savedPhysicsVer = derivean::sim::SpherePhysicsModelVersion;
+            const auto bytes = derivean::sim::serializeSpherePlanet(p30, savedPhysicsVer);
+            const auto hdr = derivean::sim::peekSphereCheckpoint(bytes);
+            expect(hdr.has_value()
+                       && hdr->schemaVersion == derivean::sim::SphereCheckpointSchemaVersion
+                       && hdr->physicsModelVersion == savedPhysicsVer,
+                   "Checkpoint header exposes matching schemaVersion and physicsModelVersion");
+
+            const auto exact = derivean::sim::loadSphereCheckpoint(bytes, nullptr, savedPhysicsVer);
+            expect(exact.status == derivean::sim::SphereCheckpointStatus::Ok
+                       && exact.planet.has_value()
+                       && exact.planet->time == p30.time
+                       && exact.planet->elevation == p30.elevation
+                       && exact.planet->felsic == p30.felsic
+                       && exact.planet->basalt == p30.basalt,
+                   "Matching schema + physicsModelVersion round-trips bit-identically");
+
+            const auto mismatch = derivean::sim::loadSphereCheckpoint(bytes, nullptr, savedPhysicsVer + 1);
+            expect(mismatch.status == derivean::sim::SphereCheckpointStatus::PhysicsModelMismatch
+                       && mismatch.header.has_value()
+                       && mismatch.header->physicsModelVersion == savedPhysicsVer
+                       && !mismatch.planet.has_value()
+                       && !derivean::sim::deserializeSpherePlanet(bytes, nullptr, savedPhysicsVer + 1).has_value(),
+                   "Checkpoint saved under physicsModelVersion N is rejected under N+1 even when schema matches");
+
+            // Write a newer 30 Myr checkpoint with stale physicsModelVersion into testDir:
+            // CheckpointStore must reject it and fall back to the valid 10 Myr checkpoint.
+            const auto staleBytes = derivean::sim::serializeSpherePlanet(p30, savedPhysicsVer + 1);
+            const fs::path stalePath = testDir / "s777_l2_y30000000_stale.drvc";
+            {
+                std::ofstream out(stalePath, std::ios::binary | std::ios::trunc);
+                out.write(reinterpret_cast<const char*>(staleBytes.data()),
+                          static_cast<std::streamsize>(staleBytes.size()));
+            }
+            const auto afterStale = store.loadNearest(777, 2, 50.0e6);
+            expect(afterStale != nullptr && afterStale->time == p10.time,
+                   "CheckpointStore rejects stale-physics checkpoint and falls back to valid checkpoint");
+
+            // Verify DERIVEAN_DISABLE_CHECKPOINT_CACHE=1 bypasses disk cache reads cleanly.
+#ifdef _WIN32
+            _putenv_s("DERIVEAN_DISABLE_CHECKPOINT_CACHE", "1");
+#else
+            setenv("DERIVEAN_DISABLE_CHECKPOINT_CACHE", "1", 1);
+#endif
+            const auto bypassed = store.loadNearest(777, 2, 50.0e6);
+            expect(bypassed == nullptr,
+                   "DERIVEAN_DISABLE_CHECKPOINT_CACHE=1 bypasses CheckpointStore disk reads");
+#ifdef _WIN32
+            _putenv_s("DERIVEAN_DISABLE_CHECKPOINT_CACHE", "");
+#else
+            unsetenv("DERIVEAN_DISABLE_CHECKPOINT_CACHE");
+#endif
+            const auto restoredAfterBypass = store.loadNearest(777, 2, 50.0e6);
+            expect(restoredAfterBypass != nullptr && restoredAfterBypass->time == p10.time,
+                   "Unsetting DERIVEAN_DISABLE_CHECKPOINT_CACHE re-enables disk cache loads");
+        }
     }
     fs::remove_all(testDir, ec);
 

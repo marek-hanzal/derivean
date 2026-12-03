@@ -8,6 +8,8 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
+#include <cstring>
 #include <fstream>
 #include <string>
 #include <utility>
@@ -16,8 +18,17 @@
 namespace derivean::app {
 namespace {
 
+bool isCheckpointCacheDisabledByEnv() {
+    const char* val = std::getenv("DERIVEAN_DISABLE_CHECKPOINT_CACHE");
+    if (!val || val[0] == '\0') return false;
+    return std::strcmp(val, "0") != 0
+        && std::strcmp(val, "false") != 0
+        && std::strcmp(val, "FALSE") != 0;
+}
+
 std::filesystem::path resolveDefaultCheckpointDir() {
-    const std::string versionDir = "v" + std::to_string(sim::SphereCheckpointSchemaVersion);
+    const std::string versionDir = "v" + std::to_string(sim::SphereCheckpointSchemaVersion)
+        + "_p" + std::to_string(sim::SpherePhysicsModelVersion);
     if (char* pref = SDL_GetPrefPath("DeRivean", "DeRivean")) {
         std::filesystem::path base(reinterpret_cast<const char8_t*>(pref));
         SDL_free(pref);
@@ -94,6 +105,11 @@ bool CheckpointStore::save(const sim::SpherePlanet& planet) {
 
 std::shared_ptr<const sim::SpherePlanet> CheckpointStore::loadNearest(
     uint64_t seed, int icoLevel, double maxAgeYears, sim::Workers* workers, double minAgeYears) {
+    if (isCheckpointCacheDisabledByEnv()) {
+        std::fprintf(stderr,
+                     "[checkpoint] Disk checkpoint cache disabled via DERIVEAN_DISABLE_CHECKPOINT_CACHE; bypassing load\n");
+        return nullptr;
+    }
     std::lock_guard lock(mutex_);
     std::error_code ec;
     if (!std::filesystem::exists(dir_, ec) || ec) return nullptr;
@@ -114,6 +130,12 @@ std::shared_ptr<const sim::SpherePlanet> CheckpointStore::loadNearest(
         const auto hdr = sim::peekSphereCheckpoint(headerBuf);
         if (!hdr) continue;
         if (hdr->seed != seed || hdr->icoLevel != icoLevel) continue;
+        if (hdr->physicsModelVersion != sim::SpherePhysicsModelVersion) {
+            std::fprintf(stderr,
+                         "[checkpoint] Ignoring stale-physics checkpoint %s (cached physicsModelVersion=%u != current %u)\n",
+                         p.string().c_str(), hdr->physicsModelVersion, sim::SpherePhysicsModelVersion);
+            continue;
+        }
         if (hdr->ageYears > maxAgeYears || hdr->ageYears <= minAgeYears) continue;
         candidates.push_back({p, hdr->ageYears});
     }
@@ -125,10 +147,17 @@ std::shared_ptr<const sim::SpherePlanet> CheckpointStore::loadNearest(
     std::vector<uint8_t> payload;
     for (const Candidate& cand : candidates) {
         if (!readFileBytes(cand.path, payload)) continue;
-        if (auto planet = sim::deserializeSpherePlanet(payload, workers)) {
-            return std::make_shared<const sim::SpherePlanet>(std::move(*planet));
+        auto loaded = sim::loadSphereCheckpoint(payload, workers, sim::SpherePhysicsModelVersion);
+        if (loaded.status == sim::SphereCheckpointStatus::Ok && loaded.planet) {
+            return std::make_shared<const sim::SpherePlanet>(std::move(*loaded.planet));
         }
-        std::fprintf(stderr, "[checkpoint] Skipping corrupt checkpoint %s\n", cand.path.string().c_str());
+        if (loaded.status == sim::SphereCheckpointStatus::PhysicsModelMismatch && loaded.header) {
+            std::fprintf(stderr,
+                         "[checkpoint] Ignoring stale-physics checkpoint %s (cached physicsModelVersion=%u != current %u)\n",
+                         cand.path.string().c_str(), loaded.header->physicsModelVersion, sim::SpherePhysicsModelVersion);
+        } else {
+            std::fprintf(stderr, "[checkpoint] Skipping corrupt checkpoint %s\n", cand.path.string().c_str());
+        }
     }
     return nullptr;
 }

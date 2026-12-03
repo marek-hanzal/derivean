@@ -1,4 +1,4 @@
-// Versioned, CRC32-checked, LZ-compressed binary checkpoint serialization for SpherePlanet (681 lines).
+// Versioned, CRC32-checked, LZ-compressed binary checkpoint serialization for SpherePlanet (728 lines).
 // Persists all authoritative physical fields explicitly field-by-field and reconstructs
 // immutable mesh, mantle basis, impactor, and detail-grid caches deterministically on load.
 #include "sphere/fn/SphereCheckpoint.hpp"
@@ -25,7 +25,7 @@ namespace derivean::sim {
 namespace {
 
 constexpr std::array<uint8_t, 4> kMagic{'D', 'R', 'V', 'C'};
-constexpr size_t kHeaderSize = 4 + 4 + 8 + 4 + 8 + 8 + 8 + 4; // 48 bytes
+constexpr size_t kHeaderSize = 4 + 4 + 4 + 8 + 4 + 8 + 8 + 8 + 4; // 52 bytes
 constexpr uint64_t kMaxRawPayloadBytes = 512ULL * 1024ULL * 1024ULL;
 
 struct BinWriter {
@@ -158,7 +158,7 @@ void readEvent(BinReader& r, PlanetaryEvent& e) {
 
 } // namespace
 
-std::vector<uint8_t> serializeSpherePlanet(const SpherePlanet& p) {
+std::vector<uint8_t> serializeSpherePlanet(const SpherePlanet& p, uint32_t physicsModelVersion) {
     BinWriter w;
     w.buf.reserve(std::max<size_t>(4 * 1024 * 1024, p.grid ? size_t(p.grid->cells) * 1200 : 0));
 
@@ -334,6 +334,7 @@ std::vector<uint8_t> serializeSpherePlanet(const SpherePlanet& p) {
     file.buf.reserve(kHeaderSize + compressed.size());
     file.pod(kMagic);
     file.pod(SphereCheckpointSchemaVersion);
+    file.pod(physicsModelVersion);
     file.pod(p.seed);
     file.pod(icoLevel);
     file.pod(p.time);
@@ -351,6 +352,7 @@ std::optional<SphereCheckpointHeader> peekSphereCheckpoint(std::span<const uint8
     SphereCheckpointHeader h{};
     r.pod(magic);
     r.pod(h.schemaVersion);
+    r.pod(h.physicsModelVersion);
     r.pod(h.seed);
     r.pod(h.icoLevel);
     r.pod(h.ageYears);
@@ -365,16 +367,45 @@ std::optional<SphereCheckpointHeader> peekSphereCheckpoint(std::span<const uint8
     return h;
 }
 
-std::optional<SpherePlanet> deserializeSpherePlanet(std::span<const uint8_t> bytes, Workers* /*workers*/) {
+SphereCheckpointLoadResult loadSphereCheckpoint(
+    std::span<const uint8_t> bytes,
+    Workers* /*workers*/,
+    uint32_t expectedPhysicsModelVersion) {
+    SphereCheckpointLoadResult out{};
+    if (bytes.size() >= 8) {
+        BinReader probe{bytes};
+        std::array<uint8_t, 4> magic{};
+        uint32_t schemaVersion = 0;
+        probe.pod(magic);
+        probe.pod(schemaVersion);
+        if (probe.ok && magic == kMagic && schemaVersion != SphereCheckpointSchemaVersion) {
+            out.status = SphereCheckpointStatus::SchemaVersionMismatch;
+            return out;
+        }
+    }
     const auto header = peekSphereCheckpoint(bytes);
-    if (!header) return std::nullopt;
-    if (bytes.size() != kHeaderSize + header->compressedBytes) return std::nullopt;
+    if (!header) {
+        out.status = SphereCheckpointStatus::InvalidHeader;
+        return out;
+    }
+    out.header = header;
+    if (header->physicsModelVersion != expectedPhysicsModelVersion) {
+        out.status = SphereCheckpointStatus::PhysicsModelMismatch;
+        return out;
+    }
+    if (bytes.size() != kHeaderSize + header->compressedBytes) {
+        out.status = SphereCheckpointStatus::TruncatedPayload;
+        return out;
+    }
 
     const auto raw = decompressBlock(bytes.subspan(kHeaderSize, size_t(header->compressedBytes)),
                                      size_t(header->rawPayloadBytes));
-    if (!raw) return std::nullopt;
-    if (crc32Bytes(*raw) != header->payloadCrc32) return std::nullopt;
+    if (!raw || crc32Bytes(*raw) != header->payloadCrc32) {
+        out.status = SphereCheckpointStatus::CorruptPayload;
+        return out;
+    }
 
+    auto decodePayload = [&]() -> std::optional<SpherePlanet> {
     BinReader r{*raw};
     SpherePlanet p;
     int32_t icoLevel = 0;
@@ -676,6 +707,22 @@ std::optional<SpherePlanet> deserializeSpherePlanet(std::span<const uint8_t> byt
     if (!p.marineCellM3.empty() && p.marineCellM3.size() != n) return std::nullopt;
     if (!p.tectonics.faultPlasticSlipM.empty() && p.tectonics.faultPlasticSlipM.size() != n) return std::nullopt;
     return p;
+    };
+
+    if (auto planet = decodePayload()) {
+        out.status = SphereCheckpointStatus::Ok;
+        out.planet = std::move(planet);
+    } else {
+        out.status = SphereCheckpointStatus::CorruptPayload;
+    }
+    return out;
+}
+
+std::optional<SpherePlanet> deserializeSpherePlanet(
+    std::span<const uint8_t> bytes,
+    Workers* workers,
+    uint32_t expectedPhysicsModelVersion) {
+    return loadSphereCheckpoint(bytes, workers, expectedPhysicsModelVersion).planet;
 }
 
 } // namespace derivean::sim

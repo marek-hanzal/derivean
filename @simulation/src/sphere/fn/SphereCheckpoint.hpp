@@ -11,10 +11,15 @@ namespace derivean::sim {
 
 class Workers;
 
-inline constexpr uint32_t SphereCheckpointSchemaVersion = 17;
+// Binary serialization format version (bumped strictly when the wire layout changes).
+inline constexpr uint32_t SphereCheckpointSchemaVersion = 18;
+// Planetary physics model version (bumped whenever planetary physics equations, constants,
+// or order-of-operations change so stale disk checkpoints are never silently resumed).
+inline constexpr uint32_t SpherePhysicsModelVersion = 1;
 
 struct SphereCheckpointHeader {
     uint32_t schemaVersion{};
+    uint32_t physicsModelVersion{};
     uint64_t seed{};
     int32_t icoLevel{};
     double ageYears{};
@@ -23,16 +28,45 @@ struct SphereCheckpointHeader {
     uint32_t payloadCrc32{};
 };
 
+enum class SphereCheckpointStatus : uint8_t {
+    Ok,
+    InvalidHeader,
+    SchemaVersionMismatch,
+    PhysicsModelMismatch,
+    TruncatedPayload,
+    CorruptPayload,
+};
+
+struct SphereCheckpointLoadResult {
+    SphereCheckpointStatus status{SphereCheckpointStatus::InvalidHeader};
+    std::optional<SphereCheckpointHeader> header;
+    std::optional<SpherePlanet> planet;
+};
+
 // Serializes the complete authoritative physical state of a SpherePlanet into a
 // versioned, CRC32-checked, LZ-compressed binary checkpoint. Immutable mesh/mantle
 // caches are omitted and reconstructed deterministically on load.
-std::vector<uint8_t> serializeSpherePlanet(const SpherePlanet& planet);
+std::vector<uint8_t> serializeSpherePlanet(
+    const SpherePlanet& planet,
+    uint32_t physicsModelVersion = SpherePhysicsModelVersion);
 
-// Reads and validates only the checkpoint header without decompressing the payload.
+// Reads and validates the binary header format without decompressing the payload.
+// Callers inspecting headers can compare `header->physicsModelVersion` against
+// `SpherePhysicsModelVersion` to diagnose stale-physics checkpoints.
 std::optional<SphereCheckpointHeader> peekSphereCheckpoint(std::span<const uint8_t> bytes);
 
+// Deserializes and verifies a checkpoint, requiring exact schema and physicsModelVersion
+// matches and returning an explicit status diagnostic on rejection.
+SphereCheckpointLoadResult loadSphereCheckpoint(
+    std::span<const uint8_t> bytes,
+    Workers* workers = nullptr,
+    uint32_t expectedPhysicsModelVersion = SpherePhysicsModelVersion);
+
 // Deserializes and verifies a checkpoint, reconstructing immutable grid/mantle caches.
-// Returns std::nullopt on version mismatch, truncation, or CRC failure.
-std::optional<SpherePlanet> deserializeSpherePlanet(std::span<const uint8_t> bytes, Workers* workers = nullptr);
+// Returns std::nullopt on schema or physicsModelVersion mismatch, truncation, or CRC failure.
+std::optional<SpherePlanet> deserializeSpherePlanet(
+    std::span<const uint8_t> bytes,
+    Workers* workers = nullptr,
+    uint32_t expectedPhysicsModelVersion = SpherePhysicsModelVersion);
 
 } // namespace derivean::sim

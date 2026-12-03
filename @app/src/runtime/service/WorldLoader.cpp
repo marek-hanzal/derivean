@@ -1,4 +1,4 @@
-// Cohesive background world evolution, live 3D globe preview streaming, disk checkpointing, and landing orchestrator (618 lines).
+// Cohesive background world evolution, live 3D globe preview streaming, disk checkpointing, and landing orchestrator (633 lines).
 #include "runtime/service/WorldLoader.hpp"
 
 #include "astronomy/fn/DeepTime.hpp"
@@ -11,6 +11,8 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
+#include <cstring>
 #include <exception>
 #include <numbers>
 #include <utility>
@@ -21,6 +23,14 @@ namespace {
 constexpr int kDefaultIcoLevel = sim::AuthoritativeGlobeLevel;
 constexpr double kLiveGlobeIntervalSec = 0.28;
 constexpr double kCheckpointIntervalYears = 500.0e6;
+
+bool isCheckpointCacheDisabledByEnv() {
+    const char* val = std::getenv("DERIVEAN_DISABLE_CHECKPOINT_CACHE");
+    if (!val || val[0] == '\0') return false;
+    return std::strcmp(val, "0") != 0
+        && std::strcmp(val, "false") != 0
+        && std::strcmp(val, "FALSE") != 0;
+}
 
 const char* stageLabelFor(const sim::SpherePlanet& planet) {
     const bool hasOcean = planet.surfaceWater > 0.0;
@@ -251,10 +261,14 @@ void WorldLoader::launchEvolutionLocked(Request request, std::shared_ptr<const s
 
             // Check on-disk checkpoint store only when disk cache reads are enabled and strictly newer than
             // `ramCheckpoint` (header-only filter skips ~400 ms disk decompression when RAM is already ahead).
+            const bool cacheDisabledByEnv = isCheckpointCacheDisabledByEnv();
             std::shared_ptr<const sim::SpherePlanet> diskCheckpoint;
-            if (readDiskCache_) {
+            if (readDiskCache_ && !cacheDisabledByEnv) {
                 const double minDiskAge = ramCheckpoint ? ramCheckpoint->time : -1.0;
                 diskCheckpoint = store_.loadNearest(request.seed, kDefaultIcoLevel, request.ageYears, &pool, minDiskAge);
+            } else if (cacheDisabledByEnv) {
+                std::fprintf(stderr,
+                             "[checkpoint] Disk checkpoint cache bypassed (DERIVEAN_DISABLE_CHECKPOINT_CACHE); computing from t = 0\n");
             }
             std::shared_ptr<const sim::SpherePlanet> checkpoint = ramCheckpoint;
             if (diskCheckpoint && (!checkpoint || diskCheckpoint->time > checkpoint->time)) {
@@ -301,7 +315,8 @@ void WorldLoader::launchEvolutionLocked(Request request, std::shared_ptr<const s
                                     lastMeshAt = now;
                                 }
                             }
-                            if (p.planet->time - lastSavedAge >= kCheckpointIntervalYears
+                            if (!cacheDisabledByEnv
+                                && p.planet->time - lastSavedAge >= kCheckpointIntervalYears
                                 && p.planet->time + 50.0e6 < request.ageYears) {
                                 store_.save(*p.planet);
                                 lastSavedAge = p.planet->time;
@@ -322,7 +337,7 @@ void WorldLoader::launchEvolutionLocked(Request request, std::shared_ptr<const s
                         sim::publishSpherePlanetSurface(planet, &pool);
                     }
 
-                    if (planet.time > 0.0) {
+                    if (!cacheDisabledByEnv && planet.time > 0.0) {
                         store_.save(planet);
                     }
 

@@ -2604,8 +2604,9 @@ void testGeologicalAgeSeek() {
         auto bytes = serializeSpherePlanet(wet);
         const auto hdr = peekSphereCheckpoint(bytes);
         require(hdr.has_value() && hdr->schemaVersion == SphereCheckpointSchemaVersion &&
+                hdr->physicsModelVersion == SpherePhysicsModelVersion &&
                 hdr->seed == wet.seed && hdr->icoLevel == wet.grid->level && hdr->ageYears == wet.time,
-                "checkpoint header exposes exact version, seed, level, and committed age");
+                "checkpoint header exposes exact schema/physics version, seed, level, and committed age");
         require(hdr->compressedBytes < hdr->rawPayloadBytes,
                 "checkpoint compression shrinks serialized planetary fields");
 
@@ -2619,6 +2620,14 @@ void testGeologicalAgeSeek() {
             badVersion[4] ^= 0x01u;
             require(!peekSphereCheckpoint(badVersion).has_value(),
                     "unsupported checkpoint schema version is rejected");
+            const auto mismatchLoad = loadSphereCheckpoint(bytes, nullptr, SpherePhysicsModelVersion + 1);
+            require(mismatchLoad.status == SphereCheckpointStatus::PhysicsModelMismatch &&
+                    mismatchLoad.header.has_value() &&
+                    mismatchLoad.header->schemaVersion == SphereCheckpointSchemaVersion &&
+                    mismatchLoad.header->physicsModelVersion == SpherePhysicsModelVersion &&
+                    !mismatchLoad.planet.has_value() &&
+                    !deserializeSpherePlanet(bytes, nullptr, SpherePhysicsModelVersion + 1).has_value(),
+                    "checkpoint saved under physicsModelVersion N is rejected under N+1 even when schema matches");
             auto badCrc = bytes;
             badCrc.back() ^= 0x55u;
             require(!deserializeSpherePlanet(badCrc).has_value(),
