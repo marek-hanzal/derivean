@@ -1,5 +1,5 @@
-// Cohesive viscoplastic sheet rheology (904 lines): column prep, slab pull, Eisenstat-Walker
-// Anderson-accelerated Picard with lazy GMG reuse, Bercovici-Ricard damage and face-flux projection.
+// Cohesive viscoplastic sheet rheology (996 lines): column prep, slab pull & overriding trench suction,
+// Eisenstat-Walker Anderson-accelerated Picard with lazy GMG reuse, Bercovici-Ricard damage and face-flux projection.
 #include "sphere/fn/SphereRheology.hpp"
 
 #include "astronomy/constant/Sky.hpp"
@@ -52,6 +52,7 @@ struct SphereRheologyWorkspace {
     std::vector<LidStrengthMeta> strengthMeta;
     std::vector<LidStrengthLayers> strengthLayers;
     std::vector<uint32_t> pathStart;
+    std::vector<uint8_t> hasOutgoingSlab;
     std::vector<double> lengthSquared, updated;
     std::vector<LidStrain> bestRates;
     std::vector<double> bestLengths;
@@ -117,6 +118,54 @@ double effectiveColumnFriction(const SpherePlanet& planet, size_t cell,
 
 Vec3 parallelTransport(Vec3 v, Vec3 from, Vec3 to) {
     return v - (from + to) * (dot(v, to) / (1.0 + dot(from, to)));
+}
+
+// Evaluates instantaneous dynamic slab dip and rollback kinematics for donor -> overriding
+// across `edge` from serialized planet state (Lallemand, Heuret & Boutelier 2005; Heuret &
+// Lallemand 2005; Schellart et al. 2007, 2008; Funiciello et al. 2008). Overriding-plate
+// absolute motion v_up is sampled on the landward interior behind the forearc margin cell
+// so trench-suction motion of the margin sliver itself does not cancel rollback.
+SlabDynamics slabDynamicsForContact(const SpherePlanet& planet, const LidFlow& flow,
+                                    const SphereRheologyWorkspace& ws,
+                                    int donor, int overriding, const IcoEdge& edge) {
+    const double donorLid = lithosphereDepthAt(planet, size_t(donor));
+    if (!(donorLid > 0.0)) return {};
+    const IcoGrid& grid = *planet.grid;
+    const double intactTe = effectiveElasticThicknessM(planet, size_t(donor), false);
+    const double excessKgM2 = flow.columnLoads[size_t(donor)].sinking.excessKgM2;
+    const Vec3 towardOver = edge.normal * (edge.left == donor ? 1.0 : -1.0);
+    const Vec3 trenchMid = normalized(grid.centre[size_t(edge.left)] + grid.centre[size_t(edge.right)]);
+    const bool hasVel = planet.velocity.size() == size_t(grid.cells);
+    double overTrenchwardSum = 0.0;
+    int overInteriorCount = 0;
+    if (hasVel) {
+        const Vec3 overPos = grid.centre[size_t(overriding)];
+        const uint8_t deg = grid.degree[size_t(overriding)];
+        for (uint8_t k = 0; k < deg; ++k) {
+            const int nb = grid.neighbors[size_t(overriding)][k];
+            if (nb == donor || lithosphereDepthAt(planet, size_t(nb)) <= 0.0) continue;
+            if (dot(grid.centre[size_t(nb)] - overPos, towardOver) <= 0.0) continue;
+            const Vec3 rel = parallelTransport(planet.velocity[size_t(nb)] - ws.basalTarget[size_t(nb)],
+                                               grid.centre[size_t(nb)], trenchMid);
+            overTrenchwardSum += dot(rel, towardOver * -1.0);
+            ++overInteriorCount;
+        }
+        if (overInteriorCount == 0 && lithosphereDepthAt(planet, size_t(overriding)) > 0.0) {
+            const Vec3 rel = parallelTransport(planet.velocity[size_t(overriding)] - ws.basalTarget[size_t(overriding)],
+                                               overPos, trenchMid);
+            overTrenchwardSum = dot(rel, towardOver * -1.0);
+            overInteriorCount = 1;
+        }
+    }
+    const double overTrenchwardMPerYr = overInteriorCount > 0 ? (overTrenchwardSum / double(overInteriorCount)) : 0.0;
+    double convMPerYr = 0.0;
+    if (hasVel) {
+        const Vec3 vDonor = parallelTransport(planet.velocity[size_t(donor)], grid.centre[size_t(donor)], trenchMid);
+        const Vec3 vOver = parallelTransport(planet.velocity[size_t(overriding)], grid.centre[size_t(overriding)], trenchMid);
+        convMPerYr = std::max(0.0, dot(vDonor - vOver, towardOver));
+    }
+    const double viscRatio = std::max(1.0e-6, mantleSolidViscosityRatio(ws.localMantleK[size_t(donor)]));
+    return computeSlabDynamics({donorLid, intactTe, excessKgM2, overTrenchwardMPerYr, convMPerYr, viscRatio});
 }
 
 double extensionShareFor(const LidStrain& r) {
@@ -248,17 +297,19 @@ void prepareColumnsAndProfiles(SpherePlanet& planet, double dtYears, LidHeat lid
         if (donor < 0 || !(edge.length > 0.0) || !(pullKg > 0.0)) return;
         const double donorLid = lithosphereDepthAt(planet, size_t(donor));
         if (!(donorLid > 0.0)) return;
+        const int overriding = edge.left == donor ? edge.right : edge.left;
+        const SlabDynamics dyn = slabDynamicsForContact(planet, flow, ws, donor, overriding, edge);
         const double hingeForceNPerM = slabHingeResistanceNPerM(
-            effectiveElasticThicknessM(planet, size_t(donor), false), donorLid);
+            effectiveElasticThicknessM(planet, size_t(donor), false), donorLid, dyn.dipRad);
         if (!(hingeForceNPerM > 0.0)) return;
-        const double pullForceNPerM = (pullKg / edge.length) * Gravity * SlabDescent;
+        const double pullForceNPerM = (pullKg / edge.length) * Gravity * slabDescent(dyn.dipRad);
         const double onsetForceNPerM = MinFaultFriction * hingeForceNPerM;
         if (pullForceNPerM <= onsetForceNPerM) return;
         const double ramp = std::clamp((pullForceNPerM - onsetForceNPerM) / ((1.0 - MinFaultFriction) * hingeForceNPerM), 0.0, 1.0);
         // Geometric (log-viscosity) composite compliance c = (eta_mega / eta_plate)^ramp transitions
         // smoothly without a low-pull cliff, while synchronizing donorStressGuide = 1 - c so slab pull
         // drives the trailing oceanic plate rather than tearing a 1-cell back-trench dipole
-        // (Zhong & Gurnis 1996; Gao & Wang 2014).
+        // (Zhong & Gurnis 1996; Gao & Wang 2014; Ruff & Kanamori 1980).
         const double c = exact::exp(ramp * logMegathrustCompliance);
         ws.triCompliance[size_t(edge.triA)] = std::min(ws.triCompliance[size_t(edge.triA)], c);
         ws.triCompliance[size_t(edge.triB)] = std::min(ws.triCompliance[size_t(edge.triB)], c);
@@ -339,17 +390,21 @@ void computeSlabPull(const SpherePlanet& planet, const LidFlow& flow, Workers* w
     ws.pathStart.assign(size_t(n) + 1, 0);
     for (const auto& p : paths) ++ws.pathStart[size_t(p.donor) + 1];
     for (int i = 0; i < n; ++i) ws.pathStart[size_t(i + 1)] += ws.pathStart[size_t(i)];
+    ws.hasOutgoingSlab.assign(size_t(n), 0);
     // Stokes boundary-layer terminal slab sinking velocity scaling v_term = v_ref / eta_ratio^(2/3)
     // (Goes et al. 2008 Fig. 2, v_ref = 15 cm/yr at modern Tp; Foley & Bercovici 2014 §3.1).
     constexpr double ReferenceTerminalSlabSpeedMYr = 0.15;
     const double bulkViscRatio = std::max(1.0e-12, mantleSolidViscosityRatio(planet.state.mantlePotentialKelvin));
-    const double terminalSlabSpeed = ReferenceTerminalSlabSpeedMYr / approx::cbrt(bulkViscRatio * bulkViscRatio);
+    const double invBulkViscTwoThirds = 1.0 / approx::cbrt(bulkViscRatio * bulkViscRatio);
+    const double terminalSlabSpeed = ReferenceTerminalSlabSpeedMYr * invBulkViscTwoThirds;
+    const double refRollbackFloorSpeed = ReferenceMantleSpeedMPerYear * invBulkViscTwoThirds;
+    // Net horizontal slab-pull ceiling (MaxNetSlabPullNPerM = 5.3 TN/m from SphereSlabPath.hpp;
+    // Forsyth & Uyeda 1975; Conrad & Lithgow-Bertelloni 2002; Schellart 2004; Turcotte & Schubert 2014).
+    constexpr double forcePerMass = SlabStressGuideEfficiency * Gravity;
+    const bool hasMass = !mass.empty();
 
+    // Pass 1: downgoing donor slab pull and passive sinking resistance (per-cell write only).
     forCells(n, workers, [&](int begin, int end) {
-        // Net horizontal slab-pull ceiling (MaxNetSlabPullNPerM = 5.3 TN/m from SphereSlabPath.hpp;
-        // Forsyth & Uyeda 1975; Conrad & Lithgow-Bertelloni 2002; Schellart 2004; Turcotte & Schubert 2014).
-        constexpr double forcePerMass = SlabStressGuideEfficiency * Gravity;
-        const bool hasMass = !mass.empty();
         for (int i = begin; i < end; ++i) {
             const uint32_t pBegin = ws.pathStart[size_t(i)], pEnd = ws.pathStart[size_t(i + 1)];
             if ((!hasMass && pBegin == pEnd) || ws.cachedLid[size_t(i)] <= 0.0
@@ -391,10 +446,67 @@ void computeSlabPull(const SpherePlanet& planet, const LidFlow& flow, Workers* w
                 }
             }
             if (totalPullMagN > 0.0) {
+                ws.hasOutgoingSlab[size_t(i)] = 1;
                 const double slabDrag = (totalPullMagN * JulianYear) / (terminalSlabSpeed * grid.area[size_t(i)] * BasalDrag);
                 ws.passiveDragScale[size_t(i)] = slabDrag;
             }
             ws.slabPull[size_t(i)] = pull;
+        }
+    });
+
+    // Pass 2: deterministic gather of seaward trench-suction traction onto overriding plate
+    // margin cells driven by rolling-back slabs (Conrad & Lithgow-Bertelloni 2004; Lallemand
+    // et al. 2005; Heuret & Lallemand 2005; Schellart et al. 2007; Funiciello et al. 2008).
+    // Mantle return-flow drag enters passiveDragScale (positive LHS diagonal) to keep
+    // LidMomentum strictly SPD and bound rollback speed smoothly.
+    forCells(n, workers, [&](int begin, int end) {
+        for (int j = begin; j < end; ++j) {
+            if (ws.cachedLid[size_t(j)] <= 0.0 || (!flow.openedCells.empty() && flow.openedCells[size_t(j)])) continue;
+            const uint8_t deg = grid.degree[size_t(j)];
+            const Vec3 centreJ = grid.centre[size_t(j)];
+            Vec3 suction{};
+            double suctionDrag = 0.0;
+            for (uint8_t k = 0; k < deg; ++k) {
+                const int donor = grid.neighbors[size_t(j)][k];
+                if (!ws.hasOutgoingSlab[size_t(donor)]) continue;
+                const int edgeIdx = grid.cellEdges[size_t(j)][k];
+                const IcoEdge& edge = grid.edges[size_t(edgeIdx)];
+                if (!(edge.length > 0.0)) continue;
+                double attKg = 0.0;
+                if (hasMass) {
+                    const uint8_t dDeg = grid.degree[size_t(donor)];
+                    for (uint8_t dk = 0; dk < dDeg; ++dk) {
+                        if (grid.neighbors[size_t(donor)][dk] == j) {
+                            attKg += mass[size_t(donor)][dk];
+                            break;
+                        }
+                    }
+                }
+                const uint32_t pBegin = ws.pathStart[size_t(donor)], pEnd = ws.pathStart[size_t(donor + 1)];
+                for (uint32_t pi = pBegin; pi < pEnd; ++pi) {
+                    if (paths[pi].edge == edgeIdx) attKg += paths[pi].path.signedAttachedKg;
+                }
+                const double cappedPullN = std::clamp(attKg * forcePerMass,
+                                                      -MaxNetSlabPullNPerM * edge.length,
+                                                      MaxNetSlabPullNPerM * edge.length);
+                if (!(cappedPullN > 0.0)) continue;
+                const SlabDynamics dyn = slabDynamicsForContact(planet, flow, ws, donor, j, edge);
+                const double suctionNPerM = slabTrenchSuctionNPerM(cappedPullN / edge.length,
+                                                                   dyn.dipRad, dyn.rollbackPropensity);
+                if (!(suctionNPerM > 0.0)) continue;
+                const Vec3 towardDonor = grid.centre[size_t(donor)] - centreJ * dot(grid.centre[size_t(donor)], centreJ);
+                const double span = length(towardDonor);
+                if (span > 0.0) {
+                    const double suctionN = suctionNPerM * edge.length;
+                    suction = suction + towardDonor * (suctionN / span);
+                    const double vCap = std::max(dyn.rollbackSpeedMPerYr, refRollbackFloorSpeed);
+                    suctionDrag += (suctionN * JulianYear) / (vCap * grid.area[size_t(j)] * BasalDrag);
+                }
+            }
+            if (suctionDrag > 0.0) {
+                ws.slabPull[size_t(j)] = ws.slabPull[size_t(j)] + suction;
+                ws.passiveDragScale[size_t(j)] += suctionDrag;
+            }
         }
     });
 }

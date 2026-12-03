@@ -1,5 +1,5 @@
-// Contact motion, attached rock and water all use the same swept area.
-// Transit and arc projection stay in that contact's owner (1604 lines).
+// Contact motion, dynamic slab dip/rollback, attached rock and water all use the same swept area.
+// Transit and dip-dependent arc projection stay in that contact's owner (1721 lines).
 #include "sphere/fn/SphereCrust.hpp"
 #include "sphere/fn/SphereSubduction.hpp"
 
@@ -19,6 +19,7 @@
 #include "sphere/fn/SphereColumnLoad.hpp"
 #include "sphere/fn/SphereCrustWater.hpp"
 #include "sphere/fn/SphereLid.hpp"
+#include "sphere/fn/SphereMantle.hpp"
 #include "sphere/fn/SphereMarine.hpp"
 #include "sphere/fn/SphereProfile.hpp"
 #include "sphere/fn/SphereSurface.hpp"
@@ -40,36 +41,47 @@ struct ArcGeometry {
 
 namespace {
 
+Vec3 parallelTransport(Vec3 v, Vec3 from, Vec3 to) {
+    return v - (from + to) * (dot(v, to) / (1.0 + dot(from, to)));
+}
+
+// Projects volcanic-arc delivery `arcOffsetM` behind the trench along the overriding
+// great-circle normal on the icosahedral mesh (Syracuse & Abers 2006; Lallemand et al. 2005).
+TriangleSample projectArcWedge(const IcoGrid& mesh, int32_t edgeIndex, int side, double arcOffsetM) {
+    const auto& edge = mesh.edges[size_t(edgeIndex)];
+    const double angle = std::clamp(arcOffsetM, 0.0, PlanetRadius) / PlanetRadius;
+    double across = 0.0, along = 1.0;
+    exact::sincos(angle, across, along);
+    const Vec3 trench = normalized(mesh.centre[size_t(edge.left)] + mesh.centre[size_t(edge.right)]) * along;
+    const Vec3 toward = edge.normal * (side == 0 ? 1.0 : -1.0);
+    const int32_t overriding = side == 0 ? edge.right : edge.left;
+    auto wedge = locateTriangle(mesh, trench + toward * across, overriding);
+    double weight = 0.0;
+    for (size_t k = 0; k < wedge.v.size(); ++k) {
+        if (dot(mesh.centre[size_t(wedge.v[k])], toward) <= 0.0) wedge.w[k] = 0.0;
+        weight += wedge.w[k];
+    }
+    if (weight > 0.0) {
+        for (double& share : wedge.w) share /= weight;
+    } else {
+        wedge = {{overriding, overriding, overriding}, {1.0, 0.0, 0.0}};
+    }
+    return wedge;
+}
+
 std::shared_ptr<const ArcGeometry> buildArcGeometry(std::shared_ptr<const IcoGrid> grid, Workers* workers) {
     auto geometry = std::make_shared<ArcGeometry>();
     geometry->grid = std::move(grid);
     const IcoGrid& mesh = *geometry->grid;
     geometry->wedge.resize(mesh.edges.size());
 
-    // Syracuse & Abers (2006), Fig. 8b, credits/planet.md. Use the midpoint
-    // of the measured interquartile interval for the trench-to-arc distance.
-    constexpr double angle = SlabArcOffsetM / PlanetRadius;
-    const double across = exact::sin(angle), along = exact::cos(angle);
+    // Syracuse & Abers (2006), Fig. 8b, credits/planet.md. Baseline cache at the midpoint
+    // of the measured interquartile interval (SlabArcOffsetM = 227.5 km); dynamic-dip slabs
+    // project via projectArcWedge(mesh, edge, side, slabArcOffsetM(dipRad)).
     const auto build = [&](int begin, int end) {
         for (int e = begin; e < end; ++e) {
-            const auto& edge = mesh.edges[e];
-            const Vec3 trench = normalized(mesh.centre[edge.left] + mesh.centre[edge.right]) * along;
-            for (int side = 0; side < 2; ++side) {
-                const Vec3 toward = edge.normal * (side == 0 ? 1.0 : -1.0);
-                const int32_t overriding = side == 0 ? edge.right : edge.left;
-                auto wedge = locateTriangle(mesh, trench + toward * across, overriding);
-                double weight = 0.0;
-                for (size_t k = 0; k < wedge.v.size(); ++k) {
-                    if (dot(mesh.centre[wedge.v[k]], toward) <= 0.0) wedge.w[k] = 0.0;
-                    weight += wedge.w[k];
-                }
-                if (weight > 0.0) {
-                    for (double& share : wedge.w) share /= weight;
-                } else {
-                    wedge = {{overriding, overriding, overriding}, {1.0, 0.0, 0.0}};
-                }
-                geometry->wedge[e][side] = wedge;
-            }
+            geometry->wedge[size_t(e)][0] = projectArcWedge(mesh, e, 0, SlabArcOffsetM);
+            geometry->wedge[size_t(e)][1] = projectArcWedge(mesh, e, 1, SlabArcOffsetM);
         }
     };
     const int edges = int(mesh.edges.size());
@@ -165,19 +177,20 @@ SlabWater withdrawSlabHydration(CrustAlteration& crust, double area, double basa
 }
 
 double forcedSlideM(const IcoEdge& edge, double compression, double donorLid, double intactElasticThicknessM,
-                    double damage, double faultPlasticM, double massExcess, double attachedExcess, double wantedM) {
-    // Elastic bending work per trench metre F_bend = D(Te,bend) / (2 R_bend^2) (Lallemand et al.
+                    double damage, double faultPlasticM, double massExcess, double attachedExcess, double wantedM,
+                    double dipRad) {
+    // Elastic bending work per trench metre F_bend = D(Te,bend) / (2 R_bend(dip)^2) (Lallemand et al.
     // 2008, credits/planet.md) plus remaining shear-zone contact resistance (Gao & Wang 2014),
     // weakened by diffuse damage or inherited localized plastic slip (Li & Gurnis 2024).
-    const double rawBendingForce = slabBendingForceNPerM(intactElasticThicknessM, donorLid);
+    const double rawBendingForce = slabBendingForceNPerM(intactElasticThicknessM, donorLid, dipRad);
     const double dmgClamped = std::clamp(damage, 0.0, 1.0);
     const double damageFactor = 1.0 - (1.0 - MinFaultFriction) * dmgClamped;
     const double faultWeakening = std::min(damageFactor, inheritedFaultStrengthShare(faultPlasticM));
     const double bendingForce = faultWeakening * rawBendingForce;
-    const double intactResistance = slabHingeResistanceNPerM(intactElasticThicknessM, donorLid);
+    const double intactResistance = slabHingeResistanceNPerM(intactElasticThicknessM, donorLid, dipRad);
     const double faultForce = std::max(0.0, intactResistance - rawBendingForce) * faultWeakening;
     const double hinge = bendingForce + faultForce;
-    const double slope = slabPathBurialM(1.0);
+    const double slope = slabDescent(dipRad);
     // LidContact recovers rock-on-rock normal compression across shear-damaged closed faults
     // directly on bridgeLoad without inflating intact flanking plate stress.
     const double normalPush = compression;
@@ -200,7 +213,7 @@ double retractingSlideM(const IcoEdge& edge, double compression, double deepExce
     // A buoyant shallow slab rises back up the dipping interface at finite Stokes
     // speed when net buoyancy exceeds trench normal compression plus any connected deep
     // pull (Gurnis et al. 2004; Stern 2002; Lallemand et al. 2008, credits/planet.md).
-    const double slope = slabPathBurialM(1.0);
+    const double slope = slabDescent(path.dipRad);
     const double buoyLoad = Gravity * slope * std::max(0.0, -path.signedAttachedKg) / edge.length;
     const double normalPush = std::max(0.0, compression);
     const double opposing = normalPush
@@ -210,8 +223,8 @@ double retractingSlideM(const IcoEdge& edge, double compression, double deepExce
     if (!(extent > 0.0)) return 0.0;
     // Cap exhumation at the neutral burial depth where remaining buoyancy balances
     // opposing compression + deep pull so a long step never overshoots.
-    const double stopDepth = slabPathBurialM(extent) * std::max(0.0, opposing / buoyLoad);
-    const double available = std::max(0.0, extent - slabPathDistanceM(stopDepth));
+    const double stopDepth = slabPathBurialM(extent, path.dipRad) * std::max(0.0, opposing / buoyLoad);
+    const double available = std::max(0.0, extent - slabPathDistanceM(stopDepth, path.dipRad));
     return std::min(available, dtYears * JulianYear * (buoyLoad - opposing) / (BasalDrag * extent));
 }
 
@@ -267,6 +280,9 @@ struct SubductionStagedJob {
     double recycled{};
     double compression{};
     double deepExcessKg{};
+    double dipRad{SlabDefaultDipRad};
+    double rollbackPropensity{};
+    double rollbackSpeedMPerYr{};
     SlabPathIntake intake;
 };
 
@@ -280,6 +296,7 @@ struct SubductionArcEvent {
     int side{};
     double recycled{};
     double released{};
+    double dipRad{SlabDefaultDipRad};
 };
 
 struct SubductionPullInit {
@@ -366,6 +383,7 @@ struct SphereSubductionScratch {
     std::vector<SubductionStagedJob> allStaged;
     std::vector<SlabPathAdvance> deliveries;
     std::vector<uint8_t> slotFed;
+    std::vector<uint8_t> slotDipChanged;
     std::vector<uint8_t> slotDeferredSteps;
     std::vector<double> slotCachedWater;
     std::vector<double> stalledDeepPull;
@@ -732,12 +750,85 @@ void subductSphereCrustInto(SpherePlanet& planet, double dtYears, std::vector<Ar
     const size_t initialPaths = paths.size();
     sc.stalledDeepPull.resize(initialPaths);
     sc.slotFed.assign(initialPaths, 0);
+    sc.slotDipChanged.assign(initialPaths, 0);
     if (isFirstSubstep) {
         sc.slotDeferredSteps.assign(initialPaths, 0);
         sc.slotCachedWater.assign(initialPaths, -1.0);
     } else if (sc.slotDeferredSteps.size() < initialPaths) {
         sc.slotDeferredSteps.resize(initialPaths, 0);
         sc.slotCachedWater.resize(initialPaths, -1.0);
+    }
+
+    const bool hasMantleSamples = planet.mantleCellSamples
+        && planet.mantleCellSamples->size() == size_t(n)
+        && planet.mantle.basis != nullptr;
+    const MantleSampleCache mantleCache = hasMantleSamples
+        ? prepareMantleSampleCache(planet.mantle) : MantleSampleCache{};
+    const bool hasVel = planet.velocity.size() == size_t(n);
+    const bool hasMantleTemp = planet.mantleTemp.size() == size_t(n);
+    const auto mantleVelAt = [&](int cell) -> Vec3 {
+        if (!hasMantleSamples) return {};
+        return sampleMantleAt(planet.mantle, grid.centre[size_t(cell)],
+                              (*planet.mantleCellSamples)[size_t(cell)], mantleCache).velocity;
+    };
+    const auto slabDynamicsForEdge = [&](int donor, int overriding, const IcoEdge& edge) -> SlabDynamics {
+        const Column& col = columns[size_t(donor)];
+        if (!(col.lidM > 0.0)) return {};
+        const Vec3 towardOver = edge.normal * (edge.left == donor ? 1.0 : -1.0);
+        const Vec3 trenchMid = normalized(grid.centre[size_t(edge.left)] + grid.centre[size_t(edge.right)]);
+        double overTrenchwardSum = 0.0;
+        int overInteriorCount = 0;
+        if (hasVel) {
+            const Vec3 overPos = grid.centre[size_t(overriding)];
+            const uint8_t deg = grid.degree[size_t(overriding)];
+            for (uint8_t k = 0; k < deg; ++k) {
+                const int nb = grid.neighbors[size_t(overriding)][k];
+                if (nb == donor || columns[size_t(nb)].lidM <= 0.0) continue;
+                if (dot(grid.centre[size_t(nb)] - overPos, towardOver) <= 0.0) continue;
+                const Vec3 rel = parallelTransport(planet.velocity[size_t(nb)] - mantleVelAt(nb),
+                                                   grid.centre[size_t(nb)], trenchMid);
+                overTrenchwardSum += dot(rel, towardOver * -1.0);
+                ++overInteriorCount;
+            }
+            if (overInteriorCount == 0 && columns[size_t(overriding)].lidM > 0.0) {
+                const Vec3 rel = parallelTransport(planet.velocity[size_t(overriding)] - mantleVelAt(overriding),
+                                                   overPos, trenchMid);
+                overTrenchwardSum = dot(rel, towardOver * -1.0);
+                overInteriorCount = 1;
+            }
+        }
+        const double overTrenchwardMPerYr = overInteriorCount > 0 ? (overTrenchwardSum / double(overInteriorCount)) : 0.0;
+        double convMPerYr = 0.0;
+        if (hasVel) {
+            const Vec3 vDonor = parallelTransport(planet.velocity[size_t(donor)], grid.centre[size_t(donor)], trenchMid);
+            const Vec3 vOver = parallelTransport(planet.velocity[size_t(overriding)], grid.centre[size_t(overriding)], trenchMid);
+            convMPerYr = std::max(0.0, dot(vDonor - vOver, towardOver));
+        }
+        const double ambientK = planet.state.mantlePotentialKelvin
+            + (hasMantleTemp ? double(planet.mantleTemp[size_t(donor)]) : 0.0);
+        const double viscRatio = std::max(1.0e-6, mantleSolidViscosityRatio(ambientK));
+        return computeSlabDynamics({col.lidM, col.intactTeM, col.sinking.excessKgM2,
+                                    overTrenchwardMPerYr, convMPerYr, viscRatio});
+    };
+
+    // Refresh per-slab dynamic dip & rollback state deterministically from current serialized
+    // planet state on every live contact (guarantees bit-identical checkpoint resumption).
+    if (initialPaths > 0) {
+        const auto refreshDip = [&](int begin, int end) {
+            for (int slot = begin; slot < end; ++slot) {
+                auto& contact = paths[size_t(slot)];
+                if (contact.path.pending.empty()) continue;
+                const auto& edge = grid.edges[size_t(contact.edge)];
+                const int other = edge.left == contact.donor ? edge.right : edge.left;
+                const SlabDynamics dyn = slabDynamicsForEdge(contact.donor, other, edge);
+                if (contact.path.dipRad != dyn.dipRad) sc.slotDipChanged[size_t(slot)] = 1;
+                contact.path.dipRad = dyn.dipRad;
+                contact.path.rollbackPropensity = dyn.rollbackPropensity;
+                contact.path.rollbackSpeedMPerYr = dyn.rollbackSpeedMPerYr;
+            }
+        };
+        if (workers && initialPaths >= 256) workers->parallelFor(int(initialPaths), refreshDip, 64);
+        else refreshDip(0, int(initialPaths));
     }
     markSub(prof ? &prof->subPrepUs : nullptr);
 
@@ -757,6 +848,7 @@ void subductSphereCrustInto(SpherePlanet& planet, double dtYears, std::vector<Ar
             for (int i = first; i < last; ++i) {
                 std::array<double, 6> swept{};
                 std::array<bool, 6> staged{};
+                std::array<SlabDynamics, 6> candidateDyn{};
                 bool anyStaged = false;
                 double closingArea = 0.0;
                 const Column& column = columns[size_t(i)];
@@ -882,9 +974,11 @@ void subductSphereCrustInto(SpherePlanet& planet, double dtYears, std::vector<Ar
                             // continents) and true attached buoyancy, transiting SlabPath without bypasses.
                             if ((staged[k] || canOpenNewSlot) &&
                                 (staged[k] || established || (localizedFault && (coherentSlab || rock.wholeColumnExcessKgM2 > columns[size_t(other)].sinking.wholeColumnExcessKgM2)))) {
+                                const SlabDynamics dyn = slabDynamicsForEdge(i, other, edge);
+                                candidateDyn[k] = dyn;
                                 slide = forcedSlideM(edge, compression[size_t(edgeIndex)], column.lidM, column.intactTeM,
                                                      damage, faultSlip, entryExcessKgM2, attached,
-                                                     closing * dtYears * solid);
+                                                     closing * dtYears * solid, dyn.dipRad);
                                 candidateSlide[k] = slide;
                                 candidateStaged[k] = staged[k] || (canOpenNewSlot && slide > 0.0);
                             }
@@ -1019,6 +1113,8 @@ void subductSphereCrustInto(SpherePlanet& planet, double dtYears, std::vector<Ar
                             out.staged.push_back({
                                 i, k, edgeIndex, pathSlot[size_t(edgeIndex)], depth,
                                 localMantleK, recycled, compVal, deepPullVal,
+                                candidateDyn[k].dipRad, candidateDyn[k].rollbackPropensity,
+                                candidateDyn[k].rollbackSpeedMPerYr,
                                 {{basalt * share, basaltSediment * share, felsicSediment * share, residue * share,
                                   withdrawn.shallow * share, withdrawn.buried * share, 0.0, 0.0, carbonate},
                                  topPressure, topPressure + Gravity * BasaltDensity * solidBasaltM,
@@ -1056,7 +1152,8 @@ void subductSphereCrustInto(SpherePlanet& planet, double dtYears, std::vector<Ar
                             }
                             if (recycled > 0.0 || released > 0.0) {
                                 const int side = grid.edges[size_t(edgeIndex)].left == i ? 0 : 1;
-                                out.arcEvents.push_back({edgeIndex, side, recycled, released});
+                                const double evDip = slot >= 0 ? paths[size_t(slot)].path.dipRad : SlabDefaultDipRad;
+                                out.arcEvents.push_back({edgeIndex, side, recycled, released, evDip});
                             }
                         }
                     } else {
@@ -1103,7 +1200,10 @@ void subductSphereCrustInto(SpherePlanet& planet, double dtYears, std::vector<Ar
                         if (recycled > 0.0 || released > 0.0) {
                             const int32_t edge = grid.cellEdges[size_t(i)][k];
                             const int side = grid.edges[size_t(edge)].left == i ? 0 : 1;
-                            out.arcEvents.push_back({edge, side, recycled, released});
+                            const double evDip = (hasCompression && column.lidM > 0.0)
+                                ? slabDynamicsForEdge(i, grid.neighbors[size_t(i)][k], grid.edges[size_t(edge)]).dipRad
+                                : SlabDefaultDipRad;
+                            out.arcEvents.push_back({edge, side, recycled, released, evDip});
                         }
                     }
                 }
@@ -1157,6 +1257,9 @@ void subductSphereCrustInto(SpherePlanet& planet, double dtYears, std::vector<Ar
             } else if (paths[size_t(slot)].donor != job.cell) {
                 throw std::logic_error("duplicate staged subduction donor on one edge");
             }
+            paths[size_t(slot)].path.dipRad = job.dipRad;
+            paths[size_t(slot)].path.rollbackPropensity = job.rollbackPropensity;
+            paths[size_t(slot)].path.rollbackSpeedMPerYr = job.rollbackSpeedMPerYr;
             if (size_t(slot) < initialPaths) sc.slotFed[size_t(slot)] = 1;
             job.slot = slot;
             allStaged.push_back(job);
@@ -1222,7 +1325,7 @@ void subductSphereCrustInto(SpherePlanet& planet, double dtYears, std::vector<Ar
                 }
                 if (!sc.slotFed[slot]) {
                     bool canQuickDefer = false;
-                    if (!finalizePaths && path.signedAttachedKg >= 0.0) {
+                    if (!finalizePaths && !sc.slotDipChanged[slot] && path.signedAttachedKg >= 0.0) {
                         double sumThermal = 0.0;
                         for (const auto& parcel : path.pending)
                             sumThermal += std::max(0.0, parcel.intake.thermalExcessKg);
@@ -1259,11 +1362,11 @@ void subductSphereCrustInto(SpherePlanet& planet, double dtYears, std::vector<Ar
                         if (rawComp > 0.0) {
                             const int other = edge.left == i ? edge.right : edge.left;
                             const double ownFarM = path.pending.front().farM;
-                            // Shallow stalled basaltic slabs (< SlabArcPathM) that warm past the
+                            // Shallow stalled basaltic slabs (< slabArcPathM(dip)) that warm past the
                             // ~800 C (1073.15 K) amphibolite/ductile-softening threshold (Rapp &
                             // Watson 1995; Mackwell et al. 1998) or are superseded by a deeper or
                             // pulling trench within pi * alpha(T_e) unbend back to their donor plate.
-                            const bool thermallySoftened = ownFarM < SlabArcPathM
+                            const bool thermallySoftened = ownFarM < slabArcPathM(path.dipRad)
                                 && path.pending.front().intake.basaltKelvin >= 1073.15;
                             const bool superseded = deepExcessKg <= 0.0
                                 && (thermallySoftened
@@ -1343,6 +1446,15 @@ void subductSphereCrustInto(SpherePlanet& planet, double dtYears, std::vector<Ar
     std::vector<int32_t>* touchedPtr = placeMarineArcWater ? &sc.touchedArcCells : nullptr;
     std::vector<double>* stepWaterPtr = placeMarineArcWater ? &sc.stepArcWater : nullptr;
 
+    const auto arcWedgeFor = [&](int32_t edgeIndex, int side, double dipRad) -> TriangleSample {
+        if (dipRad == SlabDefaultDipRad) {
+            if (!arcGeometry || arcGeometry->grid != planet.grid)
+                arcGeometry = buildArcGeometry(planet.grid, workers);
+            return arcGeometry->wedge[size_t(edgeIndex)][side];
+        }
+        return projectArcWedge(grid, edgeIndex, side, slabArcOffsetM(dipRad));
+    };
+
     for (size_t idx = 0; idx < allStaged.size(); ++idx) {
         const auto& job = allStaged[idx];
         const int i = job.cell;
@@ -1384,6 +1496,7 @@ void subductSphereCrustInto(SpherePlanet& planet, double dtYears, std::vector<Ar
         // credits/planet.md); cold/unmelted sediment still recycles into deep mantle interiorFelsic.
         double meltedSediment = 0.0;
         double relaminatedSediment = 0.0;
+        const double activeDipRad = paths[size_t(job.slot)].path.dipRad;
         if (material.felsicSediment > 0.0 && released > 0.0 && delivery.arcTopPressurePa >= 2.5e9) {
             const double meltPa = std::min(delivery.arcTopPressurePa, WetPeliteMaximumPressurePa);
             const SedimentMelt sm = sedimentMelt(meltPa, delivery.arcTopKelvin,
@@ -1393,10 +1506,8 @@ void subductSphereCrustInto(SpherePlanet& planet, double dtYears, std::vector<Ar
                 released -= sm.waterM3;
                 magmaticSedimentWater += sm.waterM3;
                 if (planet.magmaticCrust.empty()) planet.magmaticCrust.resize(size_t(n));
-                if (!arcGeometry || arcGeometry->grid != planet.grid)
-                    arcGeometry = buildArcGeometry(planet.grid, workers);
                 const int side = grid.edges[size_t(job.edgeIndex)].left == i ? 0 : 1;
-                const auto& wedge = arcGeometry->wedge[size_t(job.edgeIndex)][side];
+                const TriangleSample wedge = arcWedgeFor(job.edgeIndex, side, activeDipRad);
                 const double meltEnthalpy = sm.volumeM3 * FelsicDensity
                     * (SilicateFusionJkg + SilicateHeatCapacity * std::max(0.0, sm.kelvin - planet.surfaceKelvin));
                 supplySedimentMelt(planet.magmaticCrust, wedge, {sm.volumeM3, meltEnthalpy, sm.waterM3});
@@ -1420,20 +1531,20 @@ void subductSphereCrustInto(SpherePlanet& planet, double dtYears, std::vector<Ar
         sinkingFelsic += material.felsicSediment - meltedSediment - relaminatedSediment;
         returnedWater += released;
         // Cagnioncle et al. (2007); Wada & Wang (2009); McKenzie (1969); England & Wilkins (2004),
-        // credits/planet.md: only connected slabs reaching arc depth (SlabArcPathM) drive sub-arc
-        // corner flow in proportion to swept slab area and convergence rate beneath a solid plate.
+        // credits/planet.md: only connected slabs reaching arc depth (H_arc / sin(dip)) drive
+        // sub-arc corner flow in proportion to swept slab area and convergence rate beneath a solid plate.
         const auto& edge = grid.edges[size_t(job.edgeIndex)];
         const int other = edge.left == i ? edge.right : edge.left;
         const auto& pathPending = paths[size_t(job.slot)].path.pending;
+        const double arcPathM = slabArcPathM(activeDipRad);
         const bool reachesArc = (material != SlabPathMaterial{})
-            || (!pathPending.empty() && pathPending.front().farM >= SlabArcPathM - 1.0);
+            || (!pathPending.empty() && pathPending.front().farM >= arcPathM - 1.0);
         const bool drivesWedge = job.depth > 0.0 && dtYears > 0.0 && reachesArc && columns[size_t(other)].lidM > 0.0;
         if (job.recycled > 0.0 || released > 0.0 || drivesWedge) {
             anyArcEvents = true;
-            if (!arcGeometry || arcGeometry->grid != planet.grid)
-                arcGeometry = buildArcGeometry(planet.grid, workers);
             const int side = edge.left == i ? 0 : 1;
-            supplyWedge(arcSupply, arcGeometry->wedge[size_t(job.edgeIndex)][side],
+            const TriangleSample wedge = arcWedgeFor(job.edgeIndex, side, activeDipRad);
+            supplyWedge(arcSupply, wedge,
                         {job.recycled, released,
                          drivesWedge ? job.depth * edge.length : 0.0,
                          drivesWedge ? dtYears * edge.length : 0.0},
@@ -1441,12 +1552,12 @@ void subductSphereCrustInto(SpherePlanet& planet, double dtYears, std::vector<Ar
         }
     }
     if (anyArcEvents) {
-        if (!arcGeometry || arcGeometry->grid != planet.grid)
-            arcGeometry = buildArcGeometry(planet.grid, workers);
         for (const auto& out : blockOuts) {
-            for (const auto& ev : out.arcEvents)
-                supplyWedge(arcSupply, arcGeometry->wedge[size_t(ev.edge)][ev.side], {ev.recycled, ev.released},
+            for (const auto& ev : out.arcEvents) {
+                const TriangleSample wedge = arcWedgeFor(ev.edge, ev.side, ev.dipRad);
+                supplyWedge(arcSupply, wedge, {ev.recycled, ev.released},
                             touchedPtr, stepWaterPtr);
+            }
         }
     }
     // Compact and restore canonical (donor, edge) order on the final substep (or standalone call);

@@ -1,5 +1,5 @@
-// Shallow slab parcel advection, conductive heating, P-T MORB dehydration, carbonate
-// dissolution, eclogite phase buoyancy, hinge bending, and buoyant exhumation share one ordered path owner (438 lines).
+// Shallow slab parcel advection, dynamic dip/rollback kinematics, conductive heating, P-T MORB dehydration,
+// carbonate dissolution, eclogite phase buoyancy, hinge bending, and buoyant exhumation share one owner (567 lines).
 #include "sphere/fn/SphereSlabPath.hpp"
 
 #include "astronomy/constant/Sky.hpp"
@@ -8,6 +8,7 @@
 #include "hydrology/constant/Water.hpp"
 #include "planet/constant/Scale.hpp"
 #include "sphere/constant/Crust.hpp"
+#include "sphere/constant/Mantle.hpp"
 #include "sphere/fn/CrustHydration.hpp"
 #include "sphere/fn/MaficReaction.hpp"
 #include "sphere/fn/PlanetHeat.hpp"
@@ -25,8 +26,12 @@ namespace derivean::sim {
 namespace {
 
 static_assert(SlabArcDepthM == ArcDepthM);
-constexpr double ArcPathM = SlabArcPathM;
-constexpr double PressurePerPathMetre = Gravity * MantleDensity * SlabDescent;
+constexpr double ArcDepthPressurePa = Gravity * MantleDensity * SlabArcDepthM;
+
+double clampDipRad(double dipRad) {
+    if (!std::isfinite(dipRad)) return SlabDefaultDipRad;
+    return std::clamp(dipRad, SlabMinDipRad, SlabMaxDipRad);
+}
 
 inline double flerp(double a, double b, double t) { return std::fma(t, b - a, a); }
 
@@ -56,11 +61,11 @@ bool compatibleHydration(const SlabPathIntake& a, const SlabPathIntake& b) {
     return (a.shallowBasaltShare == 1.0) == (b.shallowBasaltShare == 1.0);
 }
 
-void appendSlabIntake(SlabPath& path, double lengthM, const SlabPathIntake& intake) {
-    // Coalesce contiguous intervals up to ArcPathM/24 (~10.35 km ≈ 0.135 GPa vertical burial,
+void appendSlabIntake(SlabPath& path, double lengthM, const SlabPathIntake& intake, double arcPathM) {
+    // Coalesce contiguous intervals up to arcPathM/24 (~0.135 GPa vertical burial,
     // finer than Hacker 0.5 GPa and Chapman 0.8 GPa transitions) while keeping fronts sharp.
-    constexpr double MaxSpanM = ArcPathM / 24.0;
-    if (path.pending.empty() || path.pending.back().nearM != lengthM || path.pending.back().farM > MaxSpanM ||
+    const double maxSpanM = arcPathM / 24.0;
+    if (path.pending.empty() || path.pending.back().nearM != lengthM || path.pending.back().farM > maxSpanM ||
         materialPresence(path.pending.back().intake.material) != materialPresence(intake.material) ||
         !compatibleHydration(path.pending.back().intake, intake)) {
         path.pending.push_back({0.0, lengthM, intake});
@@ -100,7 +105,8 @@ SlabPathIntake takePortion(SlabPathIntake& intake, double share) {
 }
 
 bool evolveSlabWaterAndHeat(SlabPathIntake& intake, double years, double ambientKelvin,
-                            double oldNearM, double oldFarM, double newNearM, double newFarM) {
+                            double oldNearM, double oldFarM, double newNearM, double newFarM,
+                            double descent) {
     if (years <= 0.0 || intake.thermalThicknessM <= 0.0) return false;
     const bool moved = (oldNearM != newNearM || oldFarM != newFarM);
     const bool thermalAtEq = std::abs(intake.basaltKelvin - ambientKelvin) <= 1.0e-6
@@ -136,7 +142,11 @@ bool evolveSlabWaterAndHeat(SlabPathIntake& intake, double years, double ambient
         : 1.0;
 
     if (needDehydrate) {
-        dehydrateSlabMafic(intake, {oldNearM, oldFarM, newNearM, newFarM,
+        // Project down-dip path coordinates to vertical burial-equivalent coordinates
+        // (s * sin(dip) / SlabDescent) so SlabDehydration evaluates exact lithostatic P(z).
+        const double coordScale = (descent == SlabDescent) ? 1.0 : (descent / SlabDescent);
+        dehydrateSlabMafic(intake, {oldNearM * coordScale, oldFarM * coordScale,
+                                    newNearM * coordScale, newFarM * coordScale,
                                     intake.basaltKelvin, intake.basaltTemperatureSpanK,
                                     ambientKelvin, crustExponent, crustRetained});
     }
@@ -165,7 +175,7 @@ inline double rampMeanFast(double left, double right, double onset, double end, 
     return ((high - low) * mean + std::max(0.0, right - end)) * invSpan;
 }
 
-double eclogiteShare(const SlabPathIntake& intake, double nearM, double farM) {
+double eclogiteShare(const SlabPathIntake& intake, double nearM, double farM, double descent) {
     const auto& rock = intake.material;
     if (rock.basalt <= 0.0) return 0.0;
     // Chapman et al. (2019), Fig. 1, credits/planet.md. Anchor the
@@ -182,7 +192,8 @@ double eclogiteShare(const SlabPathIntake& intake, double nearM, double farM) {
     const double end = onset + Width;
     const double top = intake.basaltTopPressurePa;
     const double base = intake.basaltBasePressurePa;
-    const double near = nearM * PressurePerPathMetre, far = farM * PressurePerPathMetre;
+    const double pressurePerPathMetre = Gravity * MantleDensity * descent;
+    const double near = nearM * pressurePerPathMetre, far = farM * pressurePerPathMetre;
     if (base + far <= onset) return 0.0;
 
     // Ahrens & Schubert (1975); Austrheim (1987); Rubie (1990); Hacker et al. (2003), credits/planet.md.
@@ -234,9 +245,9 @@ double eclogiteShare(const SlabPathIntake& intake, double nearM, double farM) {
     return qualified * std::clamp(integral / (6.0 * (far - near)), 0.0, 1.0);
 }
 
-double attachedExcess(const SlabPathIntake& intake, double nearM, double farM) {
+double attachedExcess(const SlabPathIntake& intake, double nearM, double farM, double descent) {
     const auto& rock = intake.material;
-    const double eclogite = eclogiteShare(intake, nearM, farM);
+    const double eclogite = eclogiteShare(intake, nearM, farM, descent);
     // Phase change reduces the displaced volume at fixed original mafic
     // mass. The ledger always carries original lithology equivalents.
     const double basaltExcess = rock.basalt * (BasaltDensity - MantleDensity + eclogite * MantleDensity
@@ -248,6 +259,94 @@ double attachedExcess(const SlabPathIntake& intake, double nearM, double farM) {
 }
 
 } // namespace
+
+double slabDescent(double dipRad) {
+    if (dipRad == SlabDefaultDipRad) return SlabDescent;
+    return exact::sin(clampDipRad(dipRad));
+}
+
+double slabArcOffsetM(double dipRad) {
+    if (dipRad == SlabDefaultDipRad) return SlabArcOffsetM;
+    return SlabArcDepthM / exact::tan(clampDipRad(dipRad));
+}
+
+double slabArcPathM(double dipRad) {
+    if (dipRad == SlabDefaultDipRad) return SlabArcPathM;
+    return SlabArcDepthM / exact::sin(clampDipRad(dipRad));
+}
+
+double slabBendRadiusM(double dipRad) {
+    const double d = clampDipRad(dipRad);
+    return SlabArcDepthM / (1.0 - exact::cos(d));
+}
+
+double slabPathBurialM(double acceptedDistanceM, double dipRad) {
+    return acceptedDistanceM * slabDescent(dipRad);
+}
+
+double slabPathDistanceM(double burialM, double dipRad) {
+    return burialM / slabDescent(dipRad);
+}
+
+SlabDynamics computeSlabDynamics(const SlabDynamicsInput& input) {
+    if (!(input.donorLidM > 0.0) || !std::isfinite(input.donorLidM)) return {};
+    const double viscRatio = std::isfinite(input.mantleViscRatio)
+        ? std::max(1.0e-6, input.mantleViscRatio)
+        : 1.0;
+    const double etaUm = UpperMantleRefViscosity * viscRatio;
+    const double etaBulk = BulkMantleRefViscosity * viscRatio;
+    // Upper-mantle negative slab buoyancy per trench metre (Dziewonski & Anderson 1981
+    // 660 km upper mantle; Cloos 1993; Schellart et al. 2007, 2008) minus flexural bending
+    // resistance (Lallemand et al. 2008; Buffett & Rowley 2006).
+    const double buoyForceNPerM = (input.donorExcessKgM2 > 0.0 && std::isfinite(input.donorExcessKgM2))
+        ? Gravity * input.donorExcessKgM2 * MantleUpperLayerDepthM
+        : 0.0;
+    const double bendForceNPerM = slabBendingForceNPerM(input.donorIntactTeM, input.donorLidM);
+    const double netSinkForceNPerM = std::max(0.0, buoyForceNPerM - bendForceNPerM);
+
+    // 2D Stokes upper-mantle sinking speed v_z = F_net / (4 pi eta_um) and 660-km anchored
+    // trench-retreat speed v_rb,free = F_net / (4 pi sqrt(eta_um eta_bulk)) (Schellart et al.
+    // 2007, 2008; Funiciello et al. 2008 Eqs. 4-6; Turcotte & Schubert 2014).
+    const double verticalSinkMPerYr = (netSinkForceNPerM * JulianYear) / (4.0 * std::numbers::pi * etaUm);
+    const double etaRollback = std::sqrt(etaUm * etaBulk);
+    const double freeRollbackMPerYr = (netSinkForceNPerM * JulianYear) / (4.0 * std::numbers::pi * etaRollback);
+
+    // Mobile-lid plate-speed reference scale v_ref = ReferenceMantleSpeedMPerYear / eta_ratio^(2/3)
+    // (Zahirovic et al. 2015; Foley & Bercovici 2014 §3.1).
+    const double refSpeedMPerYr = ReferenceMantleSpeedMPerYear / exact::cbrt(viscRatio * viscRatio);
+    const double overAdvance = std::isfinite(input.overridingTrenchwardMPerYr)
+        ? input.overridingTrenchwardMPerYr : 0.0;
+    const double convSpeed = (std::isfinite(input.convergenceMPerYr) && input.convergenceMPerYr > 0.0)
+        ? input.convergenceMPerYr : 0.0;
+
+    // Upper-plate absolute motion relative to the mantle frame (Lallemand, Heuret & Boutelier
+    // 2005 §4.1; Heuret & Lallemand 2005 Fig. 4): trenchward advance (>0) flattens slab dip and
+    // opposes rollback; landward retreat (<0) steepens dip and facilitates trench retreat.
+    const double horizSpeedMPerYr = std::max(0.5 * refSpeedMPerYr,
+                                             std::max(refSpeedMPerYr, convSpeed) + overAdvance);
+    const double dipRad = std::clamp(exact::atan2(verticalSinkMPerYr, horizSpeedMPerYr),
+                                     SlabMinDipRad, SlabMaxDipRad);
+    const double rollbackSpeedMPerYr = freeRollbackMPerYr > 0.0
+        ? std::clamp(freeRollbackMPerYr - overAdvance, 0.0, 2.0 * freeRollbackMPerYr)
+        : 0.0;
+    const double rollbackPropensity = refSpeedMPerYr > 0.0
+        ? std::clamp(rollbackSpeedMPerYr / refSpeedMPerYr, 0.0, 1.0)
+        : 0.0;
+    return {dipRad, rollbackSpeedMPerYr, rollbackPropensity,
+            slabArcOffsetM(dipRad), slabArcPathM(dipRad)};
+}
+
+double slabTrenchSuctionNPerM(double netSlabPullNPerM, double dipRad, double rollbackPropensity) {
+    if (!(netSlabPullNPerM > 0.0) || !(rollbackPropensity > 0.0) ||
+        !std::isfinite(netSlabPullNPerM) || !std::isfinite(rollbackPropensity)) {
+        return 0.0;
+    }
+    const double cappedPull = std::min(netSlabPullNPerM, MaxNetSlabPullNPerM);
+    const double prop = std::clamp(rollbackPropensity, 0.0, 1.0);
+    // Seaward trench-suction traction on the overriding plate margin (Conrad & Lithgow-Bertelloni
+    // 2004 §3-4; Schellart et al. 2007; Lallemand et al. 2005), bounded by MaxTrenchSuctionShare.
+    return MaxTrenchSuctionShare * prop * slabDescent(dipRad) * cappedPull;
+}
 
 SlabPathMaterial slabPathInventory(const SlabPath& path) {
     SlabPathMaterial sum;
@@ -262,13 +361,15 @@ SlabPathAdvance advanceSlabPath(SlabPath& path, double acceptedDistanceM, SlabPa
         || !(ambientKelvin > 0.0) || !std::isfinite(ambientKelvin) || (incoming && acceptedDistanceM == 0.0))
         throw std::invalid_argument("invalid slab path advance");
 
+    const double descent = slabDescent(path.dipRad);
+    const double arcPathM = slabArcPathM(path.dipRad);
     SlabPathAdvance result;
     double sedPressureSum = 0.0, sedKelvinSum = 0.0;
     const auto deliver = [&](SlabPathIntake& host, double share, double transitYears,
                              double oldNearM, double oldFarM) {
         auto moved = takePortion(host, share);
-        evolveSlabWaterAndHeat(moved, transitYears, ambientKelvin, oldNearM, oldFarM, ArcPathM, ArcPathM);
-        const double arcTopPa = moved.basaltTopPressurePa + PressurePerPathMetre * ArcPathM;
+        evolveSlabWaterAndHeat(moved, transitYears, ambientKelvin, oldNearM, oldFarM, arcPathM, arcPathM, descent);
+        const double arcTopPa = moved.basaltTopPressurePa + ArcDepthPressurePa;
         const double arcTopK = moved.basaltKelvin - 0.5 * moved.basaltTemperatureSpanK;
         if (moved.material.carbonateMol > 0.0) {
             const double waterM3 = moved.material.shallowFluidWater + moved.material.buriedFluidWater;
@@ -287,7 +388,7 @@ SlabPathAdvance advanceSlabPath(SlabPath& path, double acceptedDistanceM, SlabPa
             sedKelvinSum += moved.material.felsicSediment * arcTopK;
         }
         addMaterial(result.delivered, moved.material);
-        result.deliveredExcessKg += attachedExcess(moved, ArcPathM, ArcPathM);
+        result.deliveredExcessKg += attachedExcess(moved, arcPathM, arcPathM, descent);
     };
 
     for (auto& parcel : path.pending) {
@@ -295,33 +396,35 @@ SlabPathAdvance advanceSlabPath(SlabPath& path, double acceptedDistanceM, SlabPa
         const double far = parcel.farM;
         parcel.nearM = near + acceptedDistanceM;
         const double reached = far + acceptedDistanceM;
-        if (parcel.nearM >= ArcPathM || reached > ArcPathM) {
-            const double limit = std::clamp(ArcPathM - acceptedDistanceM, near, far);
-            const double fraction = parcel.nearM >= ArcPathM ? 1.0 : (far - limit) / (far - near);
+        if (parcel.nearM >= arcPathM || reached > arcPathM) {
+            const double limit = std::clamp(arcPathM - acceptedDistanceM, near, far);
+            const double fraction = (parcel.nearM >= arcPathM || far <= near) ? 1.0 : (far - limit) / (far - near);
             if (fraction > 0.0) {
-                const double elapsed = (ArcPathM - std::midpoint(limit, far)) / acceptedDistanceM;
+                const double elapsed = acceptedDistanceM > 0.0
+                    ? (arcPathM - std::midpoint(limit, far)) / acceptedDistanceM
+                    : 0.0;
                 deliver(parcel.intake, fraction, dtYears * std::clamp(elapsed, 0.0, 1.0), limit, far);
             }
         }
-        parcel.farM = std::min(reached, ArcPathM);
-        if (parcel.nearM < ArcPathM && dtYears > 0.0 && parcel.intake.thermalThicknessM > 0.0) {
-            const double keptFar = std::min(far, ArcPathM - acceptedDistanceM);
-            evolveSlabWaterAndHeat(parcel.intake, dtYears, ambientKelvin, near, keptFar, parcel.nearM, parcel.farM);
+        parcel.farM = std::min(reached, arcPathM);
+        if (parcel.nearM < arcPathM && dtYears > 0.0 && parcel.intake.thermalThicknessM > 0.0) {
+            const double keptFar = std::min(far, arcPathM - acceptedDistanceM);
+            evolveSlabWaterAndHeat(parcel.intake, dtYears, ambientKelvin, near, keptFar, parcel.nearM, parcel.farM, descent);
         }
     }
-    while (!path.pending.empty() && path.pending.front().nearM >= ArcPathM) path.pending.pop_front();
+    while (!path.pending.empty() && path.pending.front().nearM >= arcPathM) path.pending.pop_front();
 
     if (incoming) {
-        const double retainedM = std::min(acceptedDistanceM, ArcPathM);
-        if (acceptedDistanceM > ArcPathM) {
-            const double arrivalShare = (acceptedDistanceM - ArcPathM) / acceptedDistanceM;
-            deliver(intake, arrivalShare, dtYears * (ArcPathM / acceptedDistanceM), 0.0, 0.0);
+        const double retainedM = std::min(acceptedDistanceM, arcPathM);
+        if (acceptedDistanceM > arcPathM) {
+            const double arrivalShare = (acceptedDistanceM - arcPathM) / acceptedDistanceM;
+            deliver(intake, arrivalShare, dtYears * (arcPathM / acceptedDistanceM), 0.0, 0.0);
         }
         // New input is spread along the distance traversed during this
         // step. Use the midpoint residence time of the retained interval.
         evolveSlabWaterAndHeat(intake, 0.5 * dtYears * (retainedM / acceptedDistanceM), ambientKelvin,
-                               0.0, 0.0, 0.0, retainedM);
-        appendSlabIntake(path, retainedM, intake);
+                               0.0, 0.0, 0.0, retainedM, descent);
+        appendSlabIntake(path, retainedM, intake, arcPathM);
     }
 
     if (result.delivered.felsicSediment > 0.0) {
@@ -331,7 +434,7 @@ SlabPathAdvance advanceSlabPath(SlabPath& path, double acceptedDistanceM, SlabPa
 
     path.signedAttachedKg = 0.0;
     for (const auto& parcel : path.pending)
-        path.signedAttachedKg += attachedExcess(parcel.intake, parcel.nearM, parcel.farM);
+        path.signedAttachedKg += attachedExcess(parcel.intake, parcel.nearM, parcel.farM, descent);
     return result;
 }
 
@@ -342,12 +445,13 @@ double advanceSlabPathStalled(SlabPath& path, double dtYears, double ambientKelv
         path.signedAttachedKg = 0.0;
         return 0.0;
     }
+    const double descent = slabDescent(path.dipRad);
     bool anyChanged = (path.signedAttachedKg == 0.0);
     double water = 0.0;
     for (auto& parcel : path.pending) {
         if (dtYears > 0.0 && parcel.intake.thermalThicknessM > 0.0) {
             if (evolveSlabWaterAndHeat(parcel.intake, dtYears, ambientKelvin,
-                                       parcel.nearM, parcel.farM, parcel.nearM, parcel.farM))
+                                       parcel.nearM, parcel.farM, parcel.nearM, parcel.farM, descent))
                 anyChanged = true;
         }
         const auto& m = parcel.intake.material;
@@ -356,7 +460,7 @@ double advanceSlabPathStalled(SlabPath& path, double dtYears, double ambientKelv
     if (anyChanged) {
         double attached = 0.0;
         for (const auto& parcel : path.pending)
-            attached += attachedExcess(parcel.intake, parcel.nearM, parcel.farM);
+            attached += attachedExcess(parcel.intake, parcel.nearM, parcel.farM, descent);
         path.signedAttachedKg = attached;
     }
     return water;
@@ -368,6 +472,7 @@ SlabPathReturn retreatSlabPath(SlabPath& path, double distanceM, double trenchLe
         !std::isfinite(distanceM) || !std::isfinite(trenchLengthM) || !std::isfinite(dtYears) || !std::isfinite(ambientKelvin))
         throw std::invalid_argument("invalid slab path retreat");
 
+    const double descent = slabDescent(path.dipRad);
     SlabPathReturn result;
     for (auto& parcel : path.pending) {
         const double oldNear = parcel.nearM;
@@ -388,7 +493,7 @@ SlabPathReturn retreatSlabPath(SlabPath& path, double distanceM, double trenchLe
         if (parcel.farM > 0.0 && dtYears > 0.0 && parcel.intake.thermalThicknessM > 0.0) {
             const double keptOldNear = std::max(oldNear, distanceM);
             evolveSlabWaterAndHeat(parcel.intake, dtYears, ambientKelvin,
-                                   keptOldNear, oldFar, parcel.nearM, parcel.farM);
+                                   keptOldNear, oldFar, parcel.nearM, parcel.farM, descent);
         }
     }
     while (!path.pending.empty() && path.pending.back().farM <= 0.0) path.pending.pop_back();
@@ -397,32 +502,34 @@ SlabPathReturn retreatSlabPath(SlabPath& path, double distanceM, double trenchLe
     for (const auto& parcel : path.pending) {
         const auto& m = parcel.intake.material;
         water += m.shallowWater + m.buriedWater + m.shallowFluidWater + m.buriedFluidWater;
-        attached += attachedExcess(parcel.intake, parcel.nearM, parcel.farM);
+        attached += attachedExcess(parcel.intake, parcel.nearM, parcel.farM, descent);
     }
     path.signedAttachedKg = attached;
     result.remainingWaterM3 = water;
     return result;
 }
 
-double slabBendingForceNPerM(double intactElasticThicknessM, double donorLidM) {
+double slabBendingForceNPerM(double intactElasticThicknessM, double donorLidM, double dipRad) {
     const double te = std::max(0.0, intactElasticThicknessM);
     const double h = std::max(0.0, donorLidM);
     if (!(te > 0.0) || !(h > 0.0)) return 0.0;
-    const double r = slabBendRadiusM();
+    constexpr double BaseRadius = slabBendRadiusM();
+    const double r = (dipRad > 0.0) ? slabBendRadiusM(dipRad) : BaseRadius;
     // Elastic-plastic bending yield thickness T_e,bend (Lallemand et al. 2008 Eqs. 3-5;
     // Buffett & Rowley 2006; Turcotte & Schubert 2014 §3.18): equate elastic bending moment
     // M_e = E T_e,bend^3 / (12 (1 - nu^2) R_bend) to the force-balanced Byerlee-Anderson plastic
     // hinge moment M_p = (1/4) sigma_y_mean H^2 with hydrostatic pore pressure (Brace & Kohlstedt 1980).
-    static const double bendRatio = [] {
+    static const double baseBendRatio = [] {
         const double muHyd = ByerleeHighFriction * (1.0 - SeawaterDensity / MantleDensity);
         const double sinPhi = ByerleeHighFriction / std::sqrt(1.0 + ByerleeHighFriction * ByerleeHighFriction);
         const double extRatio = (1.0 - sinPhi) / (1.0 + sinPhi);
         const double coupleFactor = (2.0 * extRatio) / (1.0 + extRatio);
         const double muCouple = coupleFactor * muHyd;
         const double oneMinusNu2 = 1.0 - LithospherePoissonRatio * LithospherePoissonRatio;
-        return exact::cbrt((3.0 * oneMinusNu2 * slabBendRadiusM() * muCouple * MantleDensity * Gravity)
+        return exact::cbrt((3.0 * oneMinusNu2 * BaseRadius * muCouple * MantleDensity * Gravity)
                            / (2.0 * LithosphereYoungsModulusPa));
     }();
+    const double bendRatio = (dipRad > 0.0) ? baseBendRatio * exact::cbrt(r / BaseRadius) : baseBendRatio;
     const double bendTe = std::min(te, bendRatio * h);
     if (!(bendTe > 0.0)) return 0.0;
     const double rigidity = LithosphereYoungsModulusPa * (bendTe * bendTe * bendTe)
@@ -430,20 +537,22 @@ double slabBendingForceNPerM(double intactElasticThicknessM, double donorLidM) {
     return 0.5 * rigidity / (r * r);
 }
 
-double slabHingeResistanceNPerM(double intactElasticThicknessM, double donorLidM) {
-    // Megathrust shear contact spans down-dip width min(H_lid, ArcDecouplingDepthM) / SlabDescent
+double slabHingeResistanceNPerM(double intactElasticThicknessM, double donorLidM, double dipRad) {
+    // Megathrust shear contact spans down-dip width min(H_lid, ArcDecouplingDepthM) / sin(dip)
     // (Wada & Wang 2009 §4.1 70 km decoupling depth; Gao & Wang 2014 15 MPa megathrust stress).
-    const double contactWidthM = std::min(std::max(0.0, donorLidM), ArcDecouplingDepthM) / SlabDescent;
-    return std::max(slabBendingForceNPerM(intactElasticThicknessM, donorLidM),
+    const double descent = (dipRad > 0.0) ? slabDescent(dipRad) : SlabDescent;
+    const double contactWidthM = std::min(std::max(0.0, donorLidM), ArcDecouplingDepthM) / descent;
+    return std::max(slabBendingForceNPerM(intactElasticThicknessM, donorLidM, dipRad),
                     MegathrustShearStressPa * contactWidthM);
 }
 
-double activeSlabPullThresholdKgPerM(double intactElasticThicknessM, double donorLidM) {
-    const double hinge = slabHingeResistanceNPerM(intactElasticThicknessM, donorLidM);
-    // Down-dip gravitational force at the trench hinge is (pullKg / L) * g * SlabDescent;
+double activeSlabPullThresholdKgPerM(double intactElasticThicknessM, double donorLidM, double dipRad) {
+    const double descent = (dipRad > 0.0) ? slabDescent(dipRad) : SlabDescent;
+    const double hinge = slabHingeResistanceNPerM(intactElasticThicknessM, donorLidM, dipRad);
+    // Down-dip gravitational force at the trench hinge is (pullKg / L) * g * sin(dip);
     // a slab becomes self-sustaining once pull overcomes the weakened megathrust hinge
     // MinFaultFriction * hinge (Conrad & Hager 1999; Lallemand et al. 2008; Gao & Wang 2014).
-    return hinge > 0.0 ? (MinFaultFriction * hinge) / (Gravity * SlabDescent) : 0.0;
+    return hinge > 0.0 ? (MinFaultFriction * hinge) / (Gravity * descent) : 0.0;
 }
 
 double outerRiseFlexuralHalfWaveM(double intactElasticThicknessM) {

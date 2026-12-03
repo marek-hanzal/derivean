@@ -29,8 +29,11 @@ struct ArcSupply {
 struct SlabPathContact {
     int32_t donor{};
     int32_t edge{};
+    // Carries pending parcels, attached buoyancy, dynamic dip angle, and rollback state
+    // (Lallemand et al. 2005; Schellart et al. 2007; Funiciello et al. 2008).
     SlabPath path;
 
+    double arcOffsetM() const { return slabArcOffsetM(path.dipRad); }
     bool operator==(const SlabPathContact&) const = default;
 };
 

@@ -8,6 +8,11 @@ struct ArcCornerFlow {
     double thermalShare{}; // core temperature contrast relative to the arriving mantle
 };
 
-ArcCornerFlow arcCornerFlow(double apertureM, double sweptAreaM2, double activeLengthMYears);
+// Analytic mantle-wedge corner flow (McKenzie 1969; England & Wilkins 2004, credits/planet.md).
+// When dipRad > 0, evaluates corner flow at the dynamic slab dip (bounded to [SlabMinDipRad,
+// SlabMaxDipRad]) and dip-dependent arc path H_arc / sin(dip); otherwise uses the Syracuse &
+// Abers (2006) baseline circular-arc terminal tangent (~47.45 deg).
+ArcCornerFlow arcCornerFlow(double apertureM, double sweptAreaM2, double activeLengthMYears,
+                            double dipRad = -1.0);
 
 } // namespace derivean::sim
