@@ -28,21 +28,27 @@ struct LidDamageEvolution {
     double nextDamage{};
 };
 
-// Hot 16-byte header for rigid-plate cap fast-path (avoids streaming 64 B layers on ~80% of cells).
+// Hot 24-byte header for rigid-plate cap fast-path (avoids streaming cold layer arrays on ~80% of cells).
 struct LidStrengthMeta {
     float localMaxViscosity{};
-    float minEta{};
+    float minEtaDisl{};
+    float minEtaDiff{};
     float minYield{};
+    float intactBlend{1.0f};
     uint32_t valid{0};
 };
-static_assert(sizeof(LidStrengthMeta) == 16);
+static_assert(sizeof(LidStrengthMeta) == 24);
 
-// Cold 64-byte depth-layer viscosity and yield arrays (1 cache line, fetched only on yielding cells).
+// Cold 128-byte depth-layer viscosity and yield arrays (2 cache lines, fetched only on yielding cells):
+// keeps non-Newtonian dislocation creep (n = 3.5) separate from Newtonian Coble diffusion creep (n = 1)
+// and intact Byerlee yield separate from fault-gouge friction floor (MinFaultFriction).
 struct alignas(64) LidStrengthLayers {
-    std::array<float, 8> eta{};
-    std::array<float, 8> yield{};
+    std::array<float, 8> etaDisl{};
+    std::array<float, 8> etaDiff{};
+    std::array<float, 8> yieldIntact{};
+    std::array<float, 8> yieldGouge{};
 };
-static_assert(sizeof(LidStrengthLayers) == 64);
+static_assert(sizeof(LidStrengthLayers) == 128);
 
 // Combined profile convenience struct for standalone callers/tests.
 struct LidStrengthProfile {

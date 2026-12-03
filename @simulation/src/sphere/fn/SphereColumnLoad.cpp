@@ -43,6 +43,8 @@ double buriedBasaltDensity(double midPressurePa, double midKelvin,
     return maficEffectiveDensityKgM3(midPressurePa, midKelvin, hydratedFraction, shallowHydration);
 }
 
+} // namespace
+
 // Cloos (1993) Fig. 6 & Table 1 collisional-jam buoyancy balance against a mature
 // oceanic plate (H_eq = 95 km, Stein & Stein 1992; h_bas = 7.1 km, White et al. 1992):
 // juvenile arcs thinner than h_crit (~14.3 km today) scrape/accrete their felsic cover
@@ -57,8 +59,6 @@ double continentalJamThicknessM(double contrastK) {
     const double refEclogiteExcess = RefOceanBasaltM * (ResidualDensity - MantleDensity);
     return (refThermalExcess + refEclogiteExcess) / (MantleDensity - FelsicDensity);
 }
-
-} // namespace
 
 double cratonShareAt(const SpherePlanet& planet, std::size_t cell) {
     if (cell >= planet.cratonKeel.size()) return 0.0;

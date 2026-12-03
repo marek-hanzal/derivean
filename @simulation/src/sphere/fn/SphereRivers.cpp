@@ -590,23 +590,30 @@ GlacialBasalState evaluateGlacialBasalState(const SpherePlanet& planet, size_t c
                                             double surfaceK, double netAccumMYr) {
     if (!(iceFluxM3Yr > 0.0) || !(slope > 0.0)) return {};
     constexpr double IceDensityKgM3 = 917.0;                // Paterson (1994)
+    constexpr double IceBasalYieldStressPa = 100.0e3;       // Paterson (1994); Cuffey & Paterson (2010) §8.10.2
     constexpr double IceConductivityWmK = 2.1;              // Paterson (1994) Table 10.1
     constexpr double IceDiffusivityM2Yr = 1.09e-6 * JulianYear; // Paterson (1994) Table 10.1
     constexpr double IceLatentHeatJkg = 3.34e5;             // Paterson (1994)
     constexpr double ClausiusClapeyronKPerPa = 7.42e-8;     // Paterson (1994) Ch. 10
+    constexpr double IceTriplePointMinK = 251.165;          // Ice Ih-III-Liquid triple point (Wagner et al. 2011; Cuffey & Paterson 2010)
     constexpr double WeertmanSlidingCoeff = 1.0e-8;         // m/(yr Pa²), u_s = 100 m/yr at tau_b = 1 bar (Paterson 1994)
     constexpr double WarmIceActivationJMol = 115'000.0;     // Cuffey & Paterson (2010) Ch. 3 near PMP
     const double area = planet.grid->area[cell];
     const double cellWidthM = std::max(1.0, area / std::max(reach, 1.0));
     const double unitIceFluxM2Yr = iceFluxM3Yr / cellWidthM;
     const double rhoIceG = IceDensityKgM3 * Gravity;
+    // Paterson (1994) plastic basal-yield glacier profile bounds ice thickness H <= sqrt(2 tau_0 L / (rho g))
+    // and minimum ice-surface slope S_eff >= tau_0 / (rho g H_max), preventing flat polar cratons from
+    // diverging to unphysical ice thicknesses or sub-triple-point pressure-melting temperatures.
+    const double hPlasticCapM = std::sqrt((2.0 * IceBasalYieldStressPa * std::max(reach, 1.0)) / rhoIceG);
+    const double effSlope = std::max(slope, IceBasalYieldStressPa / (rhoIceG * std::max(hPlasticCapM, 1.0)));
     // Steady shallow-ice balance q_ice = H * u_s with Weertman sliding u_s = c_s * (rho g H S)^2:
-    //   u_{s,temp} = (c_s (rho g)^2)^(1/3) * (q_ice * S)^(2/3),  H = q_ice / u_{s,temp}.
-    const double cbrtQs = approx::cbrt(unitIceFluxM2Yr * slope);
+    //   u_{s,temp} = (c_s (rho g)^2)^(1/3) * (q_ice * S)^(2/3),  H = min(q_ice / u_{s,temp}, H_plastic).
+    const double cbrtQs = approx::cbrt(unitIceFluxM2Yr * effSlope);
     const double uTempMYr = approx::cbrt(WeertmanSlidingCoeff * rhoIceG * rhoIceG) * cbrtQs * cbrtQs;
     if (!(uTempMYr > 0.0)) return {};
-    const double hIceM = unitIceFluxM2Yr / uTempMYr;
-    const double tauBPa = rhoIceG * hIceM * slope;
+    const double hIceM = std::min(unitIceFluxM2Yr / uTempMYr, hPlasticCapM);
+    const double tauBPa = std::min(IceBasalYieldStressPa, rhoIceG * hIceM * effSlope);
     const double fricFluxWm2 = tauBPa * (uTempMYr / JulianYear);
     // Geothermal heat flux from local geotherm or Jaupart & Mareschal (2015) Table 1 fallback.
     double qGeoWm2 = 0.065;
@@ -619,11 +626,11 @@ GlacialBasalState evaluateGlacialBasalState(const SpherePlanet& planet, size_t c
     // thickness h_th = H / sqrt(1 + (2/pi) Pe) comparing basal temperature T_b to pressure-melting point.
     const double peclet = netAccumMYr > 0.0 ? (netAccumMYr * hIceM / IceDiffusivityM2Yr) : 0.0;
     const double hThermalM = hIceM / std::sqrt(1.0 + (2.0 / std::numbers::pi) * peclet);
-    const double tPmpK = 273.15 - ClausiusClapeyronKPerPa * rhoIceG * hIceM;
+    const double tPmpK = std::max(IceTriplePointMinK, 273.15 - ClausiusClapeyronKPerPa * rhoIceG * hIceM);
     const double tBasalK = std::min(tPmpK, surfaceK + ((qGeoWm2 + fricFluxWm2) * hThermalM) / IceConductivityWmK);
     const double thermalSlidingFactor = tBasalK < tPmpK
-        ? approx::exp(std::max(-30.0, (WarmIceActivationJMol / MolarGasConstant)
-                                       * (1.0 / tPmpK - 1.0 / std::max(100.0, tBasalK))))
+        ? approx::exp(std::clamp((WarmIceActivationJMol / MolarGasConstant)
+                                 * (1.0 / tPmpK - 1.0 / std::max(100.0, tBasalK)), -30.0, 0.0))
         : 1.0;
     const double uSlideMYr = uTempMYr * thermalSlidingFactor;
     const double basalMeltMYr = ((qGeoWm2 + fricFluxWm2 * thermalSlidingFactor) / (IceDensityKgM3 * IceLatentHeatJkg)) * JulianYear;

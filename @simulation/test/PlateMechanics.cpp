@@ -80,7 +80,7 @@ void checkRheologyLawsAndContinuity() {
     for (int tK = 1040; tK <= 1070; ++tK) {
         // Uniform-T probe via surfaceKelvin = baseKelvin = tK at large thickness (Byerlee >> Peierls).
         const auto pT = prepareLidStrengthProfile(double(tK), 200'000.0, 0.60, 0.0, 0.0, double(tK), 0.0, 1.5e24);
-        const double y = pT.layers.yield[7];
+        const double y = pT.layers.yieldIntact[7];
         require(y > 0.0 && y <= prevYield + 1.0,
                 "Peierls yield stress decreases smoothly and remains strictly positive across 1054 K");
         if (tK > 1040)
@@ -218,7 +218,7 @@ void checkNarrowFaultLocalizationAndPlateness() {
             l5.mantle.velNorth[idx] = 0.0;
         }
     }
-    for (int step = 0; step < 6; ++step) {
+    for (int step = 0; step < 10; ++step) {
         solveSphereRheology(l5, 2.0e6, {}, nullptr);
         require(l5.tectonics.lastSolveConverged && l5.tectonics.lastForceError <= 1.0,
                 "native authoritative L5 GMG-PCG Anderson-Picard converges strictly to error <= 1.0 every step");

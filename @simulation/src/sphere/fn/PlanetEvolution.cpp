@@ -10,6 +10,7 @@
 #include "sphere/fn/LidConductance.hpp"
 #include "sphere/fn/PlanetCarbon.hpp"
 #include "sphere/fn/PlanetHeat.hpp"
+#include "sphere/fn/SphereOcean.hpp"
 #include "sphere/fn/SphereSurfacePhase.hpp"
 #include "sphere/fn/WaterPhase.hpp"
 
@@ -38,29 +39,33 @@ double updateContinentalIceSheets(SpherePlanet& planet, double dtMyr, bool local
     const double totalLiquidAndIce = planet.surfaceWater + planet.ledger.iceSheetWater;
     if (totalLiquidAndIce <= 0.0) return 0.0;
 
+    // Unified North (1975) / Flannery (1984) meridional profile (oceanTemperatureForInsolation),
+    // Peixoto & Oort (1992) Table 12.1 mean surface RH (0.77), and exact moist/dry lapse rate
+    // (Bolton 1980; Emanuel 1994), matching SphereClimate.cpp and PlanetCarbon.cpp.
+    constexpr double MeanSurfaceRH = 0.77;
     const double tropopauseK = planetTropopauseKelvin(planet);
-    const double span = std::fma(std::clamp((planet.surfaceKelvin - 288.0) / 80.0, 0.0, 1.0), -12.0, 32.0);
+    const double polarRefK = oceanTemperatureForInsolation(0.0, planet.surfaceKelvin);
     if (planet.ledger.iceSheetWater == 0.0 && tropopauseK >= WaterTripleKelvin
-        && planet.surfaceKelvin - (2.0 / 3.0) * span >= WaterTripleKelvin) return 0.0;
+        && polarRefK >= WaterTripleKelvin) return 0.0;
     const bool hasOcean = planet.surfaceWater > 0.0 && planet.seaLevel != DryWaterLevel
                        && planet.oceanWet.size() == n;
     const double refElev = hasOcean ? planet.seaLevel : 0.0;
     const AirColumnGas airGas = airColumnGas({planet.state.co2Bar * 1.0e5, planet.state.oxygenBar * 1.0e5});
     const double surfPa = std::max(1.0, planet.state.surfacePressurePa);
     const double surfK = std::max(150.0, planet.surfaceKelvin);
-    const double vaporKgM2 = hasOcean ? 0.65 * airSaturationVaporKgM2(airGas, surfPa, surfK) : 0.0;
+    const double vaporKgM2 = hasOcean ? MeanSurfaceRH * airSaturationVaporKgM2(airGas, surfPa, surfK) : 0.0;
     const auto airThermo = airPointThermodynamics(airGas, surfPa, surfK, std::isfinite(vaporKgM2) ? vaporKgM2 : 0.0);
     const double lapseKPerM = hasOcean
-        ? std::fma(0.70, airThermo.pseudoadiabatKelvinPerM - airThermo.dryLapseKelvinPerM, airThermo.dryLapseKelvinPerM)
+        ? airThermo.pseudoadiabatKelvinPerM
         : airThermo.dryLapseKelvinPerM;
 
     double coldNorthAreaM2 = 0.0, coldSouthAreaM2 = 0.0, coldTempAreaSum = 0.0;
     for (size_t i = 0; i < n; ++i) {
         if (hasOcean && planet.oceanWet[i] != 0) continue;
         const double z = std::clamp(std::abs(grid.centre[i].z), 0.0, 1.0);
-        const double cosLatSq = std::max(0.0, 1.0 - z * z);
+        const double cosLat = std::sqrt(std::max(0.0, 1.0 - z * z));
         const double elevAbove = std::max(0.0, double(planet.elevation[i]) - refElev);
-        const double refK = planet.surfaceKelvin + span * (cosLatSq - 2.0 / 3.0);
+        const double refK = oceanTemperatureForInsolation(cosLat, planet.surfaceKelvin);
         const double localT = airTemperatureAtHeight(refK, lapseKPerM, elevAbove, tropopauseK);
         if (localT < WaterTripleKelvin) {
             const double area = grid.area[i];

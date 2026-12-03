@@ -75,7 +75,7 @@ struct LidMomentumForcing {
 };
 
 // SoA geometry layout keeps sequential shear/bulk blocks, contact plane frames, and P1 basis
-// cleanly separated for high DRAM bandwidth utilization on native L6 (40,962 cells / 81,920 tris).
+// cleanly separated for high DRAM bandwidth utilization on authoritative L5 (10,242 cells / 20,480 tris).
 struct LidMomentumGeometry {
     const IcoGrid* grid{};
     std::vector<TangentFrame> frame;

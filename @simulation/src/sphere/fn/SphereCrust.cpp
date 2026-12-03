@@ -44,14 +44,6 @@ constexpr double CratonTectosphereDepthM = 250'000.0;
 // Wet-quartz brittle-ductile transition isotherm (Beaumont et al. 2004; Burov & Diament 1995).
 constexpr double WetQuartzDuctileK = 600.0;
 
-double continentalJamThicknessM(double contrastK) {
-    constexpr double RefOceanRootM = OceanicEquilibriumLidM - NormalOceanicBasaltM;
-    const double refThermalExcess = 0.5 * MantleDensity * LithosphereExpansion
-        * std::max(0.0, contrastK) * (RefOceanRootM / OceanicEquilibriumLidM) * RefOceanRootM;
-    const double refEclogiteExcess = NormalOceanicBasaltM * (ResidualDensity - MantleDensity);
-    return (refThermalExcess + refEclogiteExcess) / (MantleDensity - FelsicDensity);
-}
-
 } // namespace
 
 void remeltOpenCrust(SpherePlanet& planet) {
@@ -218,14 +210,19 @@ void exchangeSphereCrust(SpherePlanet& planet, double dtYears, Workers* workers)
                     const double mohoThermalFactor = mohoK < HotMohoRefK
                         ? approx::exp(std::min(30.0, WetOlivineEffActK * (1.0 / mohoK - 1.0 / HotMohoRefK)))
                         : 1.0;
-                    // Hirth & Kohlstedt (1996 Fig. 6; 2003 Table 1, credits/planet.md): melt-extraction
-                    // dehydration from fertile wet mantle (1000 H/10^6 Si) to dry cratonic harzburgite
-                    // (50 H/10^6 Si; r = 1.2, n = 3.5, E_dry - E_wet = 530 - 480 = 50 kJ/mol) stiffens
-                    // sub-Moho olivine dislocation creep by (C_wet/C_dry)^(r/n) * exp(DeltaE/(n R T)).
-                    static const double LogDehydrationFugacity = (1.2 / 3.5) * exact::log(1000.0 / 50.0);
-                    constexpr double DryWetDeltaActK = (530'000.0 - 480'000.0) / (3.5 * MolarGasConstant);
+                    // Hirth & Kohlstedt (2003) Table 1 dry vs wet (C_OH = 1000 H/10^6 Si) olivine
+                    // dislocation-creep contrast, consistent with LidStrength.cpp:
+                    //   eta_dry / eta_wet = (A_wet C_wet^r / A_dry)^(1/n) * exp(((E_dry-E_wet) + P(V_dry-V_wet))/(n R T)).
+                    static const double LogDryWetPref =
+                        (1.0 / 3.5) * exact::log((90.0 * exact::pow(1000.0, 1.2)) / 1.1e5);
+                    constexpr double DryWetDeltaE = 530'000.0 - 480'000.0;
+                    constexpr double DryWetDeltaV = 18.0e-6 - 11.0e-6;
+                    const double mohoPressurePa = Gravity * (felsicM0 * FelsicDensity
+                        + std::max(0.0, basaltBotM - felsicM0) * BasaltDensity);
+                    const double dryWetExp = (DryWetDeltaE + mohoPressurePa * DryWetDeltaV)
+                        / (3.5 * MolarGasConstant * mohoK);
                     const double cratonDryFactor = cratonShare > 0.0
-                        ? approx::exp(std::min(15.0, cratonShare * (LogDehydrationFugacity + DryWetDeltaActK / mohoK)))
+                        ? approx::exp(std::clamp(cratonShare * (LogDryWetPref + dryWetExp), 0.0, 15.0))
                         : 1.0;
                     const double localRootViscosity = asthenoVisc * mohoThermalFactor * cratonDryFactor;
                     const double rootRate = RayleighTaylorPrefactor * (ResidualDensity - MantleDensity)
@@ -411,10 +408,17 @@ void exchangeSphereCrust(SpherePlanet& planet, double dtYears, Workers* workers)
                         planet.tectonics.faultPlasticSlipM[idx] = 0.0f;
                     if (!planet.cratonKeel.empty()) planet.cratonKeel[idx] = 0.0f;
                 }
+                // Ground basement classification in Cloos (1993) continental jam thickness and
+                // Kohlstedt et al. (1995) tectonic reference strain rate (1e-15 s^-1).
+                constexpr double TectonicRefStrainPerYear = 1.0e-15 * JulianYear;
+                const double jamThicknessM = continentalJamThicknessM(std::max(0.0, lidBaseK - surfaceK));
                 if (planet.magmaShare[idx] > float(CriticalMeltFraction)) planet.basement[idx] = Basement::Primordial;
                 else if (planet.basement[idx] == Basement::Arc && planet.meltTime[idx] == float(planet.time)) continue;
-                else if (felsicM > 8000.0 && planet.divergence[idx] < -1.0e-8) planet.basement[idx] = Basement::Orogen;
-                else planet.basement[idx] = (felsicM > 8000.0 || postCratonShare > 0.25) ? Basement::Craton : Basement::Oceanic;
+                else if (felsicM >= jamThicknessM && planet.divergence[idx] < -TectonicRefStrainPerYear)
+                    planet.basement[idx] = Basement::Orogen;
+                else
+                    planet.basement[idx] = (felsicM >= jamThicknessM || postCratonShare > 0.0)
+                        ? Basement::Craton : Basement::Oceanic;
             }
         }
     };

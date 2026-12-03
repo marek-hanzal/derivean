@@ -376,8 +376,8 @@ int solvePcg(const LidMomentumGeometry& geometry, LidMomentumWorkspace& ws,
     };
 
     if (cgWorkers) {
-        // Cap spin-barrier persistent team at 8 threads: divides L6's 80 blocks evenly (10/thread)
-        // and leaves OS/compositor headroom on 10-12 P-core desktops to prevent barrier preemption convoys.
+        // Cap spin-barrier persistent team at 8 threads: balances authoritative L5's 20 blocks
+        // while leaving OS/compositor headroom on desktop P-cores to avoid barrier preemption convoys.
         const int maxP = std::min(8, int(cgWorkers->threads()) + 1);
         cgWorkers->runTeam(maxP, runSolverBody);
     } else {

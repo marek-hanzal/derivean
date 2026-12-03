@@ -30,6 +30,9 @@ struct SphereColumnLoad {
 };
 
 double cratonShareAt(const SpherePlanet& planet, std::size_t cell);
+// Cloos (1993) Fig. 6 & Table 1 collisional-jam felsic thickness (m) balancing a mature
+// oceanic plate (H_eq = 95 km, Stein & Stein 1992; h_bas = 7.1 km, White et al. 1992).
+double continentalJamThicknessM(double contrastK);
 // Continental crustal radiogenic heat production (W/m³) with Archean cratonic U/Th/K
 // depletion (~0.42 uW/m³ in shields vs ~1.05 uW/m³ in mobile belts at 4.6 Gyr;
 // Jaupart & Mareschal 2015 Table 4, credits/planet.md).
