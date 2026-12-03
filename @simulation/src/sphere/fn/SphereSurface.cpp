@@ -112,6 +112,10 @@ double effectiveElasticThicknessM(const SpherePlanet& planet, size_t i, bool inc
     return effectiveElasticThicknessAt(planet, i, includeDamage, radiogenicHeatAt(planet.time));
 }
 
+double sphereReferenceDatumM() {
+    return ReferenceDatum;
+}
+
 double lithosphericFlexuralRigidity(double elasticThicknessM) {
     const double te = std::max(0.0, elasticThicknessM);
     return FlexRigidityPerTe3 * te * te * te;

@@ -907,8 +907,8 @@ void checkFlexuralLoad() {
         updateSphereElevation(sea);
         const double seaFloor = sea.elevation[0];
         const double airyDry = sphereColumnLoadAt(sea, 0).airyM;
-        constexpr double TestRefDatum = -5800.0;
-        const double expectedSubElev = TestRefDatum + (airyDry - (SeawaterDensity / AsthenosphereDensity) * (0.0 - TestRefDatum))
+        const double testRefDatum = sphereReferenceDatumM();
+        const double expectedSubElev = testRefDatum + (airyDry - (SeawaterDensity / AsthenosphereDensity) * (0.0 - testRefDatum))
             / ((AsthenosphereDensity - SeawaterDensity) / AsthenosphereDensity);
         require(std::abs(seaFloor - expectedSubElev) < 0.05,
                 "submarine uniform floor reaches exact 1-shot Watts submarine Airy elevation without kNorm^2 bias");
@@ -2269,7 +2269,7 @@ void checkTrack2OrogenyFlexureAndRelamination() {
         uniform.basement.assign(n, Basement::Orogen);
         for (size_t i = 0; i < n; ++i) uniform.felsic[i] = 55'000.0 * grid.area[i];
         updateSphereElevation(uniform);
-        const double expectedUniformElev = -5800.0 + sphereColumnLoadAt(uniform, 0).airyM;
+        const double expectedUniformElev = sphereReferenceDatumM() + sphereColumnLoadAt(uniform, 0).airyM;
         require(std::abs(double(uniform.elevation[0]) - expectedUniformElev) < 0.05,
                 "uniform supracrustal thrust load preserves exact long-wavelength Airy equilibrium");
 

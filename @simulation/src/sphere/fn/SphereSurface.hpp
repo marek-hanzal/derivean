@@ -12,6 +12,8 @@ namespace derivean::sim {
 class Workers;
 
 void updateSphereElevation(SpherePlanet& planet, Workers* workers = nullptr);
+// Lachenbruch & Morgan (1990) Eq. 12 dry asthenospheric freeboard datum (m).
+double sphereReferenceDatumM();
 // Effective elastic thickness Te (Burov & Diament 1995; Watts 2001) and flexural rigidity D(Te).
 double effectiveElasticThicknessM(const SpherePlanet& planet, size_t cell, bool includeDamage = true);
 double lithosphericFlexuralRigidity(double elasticThicknessM);

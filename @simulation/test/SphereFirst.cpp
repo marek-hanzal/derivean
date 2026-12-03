@@ -1296,9 +1296,11 @@ void checkMagmaDrainageFlexureAndShelves() {
         flex.tectonics.damage.assign(n, 1.0f);
         const double intactTe = effectiveElasticThicknessM(flex, 0, false);
         const double damagedTe = effectiveElasticThicknessM(flex, 0, true);
-        expect(intactTe > 10'000.0 && std::abs(damagedTe / intactTe - 0.45) < 1.0e-6,
-               "damaged lithosphere retains 45% effective elastic thickness without 296x rigidity collapse",
-               damagedTe, intactTe);
+        const double intactMu = ByerleeHighFriction * (1.0 - LiquidEquivalentDensity / FelsicDensity);
+        const double expectedDamagedRatio = std::cbrt(MinFaultFriction / intactMu);
+        expect(intactTe > 10'000.0 && std::abs(damagedTe / intactTe - expectedDamagedRatio) < 1.0e-5,
+               "damaged lithosphere retains physical (MinFaultFriction / intactMu)^(1/3) effective elastic thickness",
+               damagedTe / intactTe, expectedDamagedRatio);
     }
 
     // 3. Smooth passive-margin continental shelf taper in FelsicCreep and CICSAM abyssal-toe

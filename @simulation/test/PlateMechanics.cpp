@@ -218,7 +218,7 @@ void checkNarrowFaultLocalizationAndPlateness() {
             l5.mantle.velNorth[idx] = 0.0;
         }
     }
-    for (int step = 0; step < 3; ++step) {
+    for (int step = 0; step < 6; ++step) {
         solveSphereRheology(l5, 2.0e6, {}, nullptr);
         require(l5.tectonics.lastSolveConverged && l5.tectonics.lastForceError <= 1.0,
                 "native authoritative L5 GMG-PCG Anderson-Picard converges strictly to error <= 1.0 every step");
@@ -244,7 +244,11 @@ void checkNarrowFaultLocalizationAndPlateness() {
         topD5 += g5.area[size_t(idx)] * double(l5.strainRate[size_t(idx)]);
     }
     const double p1L5 = def5 > 0.0 ? topD5 / def5 : 0.0;
-    require(p1L5 >= 0.80 && (intS5 / std::max(1, intN5)) < 1.0e-16,
+    const double meanInt5 = intS5 / std::max(1, intN5);
+    if (!(p1L5 >= 0.80 && meanInt5 < 1.0e-16)) {
+        std::fprintf(stderr, "  L5 emergent plateness diag: p1L5=%.4f meanInt5=%.3e\n", p1L5, meanInt5);
+    }
+    require(p1L5 >= 0.80 && meanInt5 < 1.0e-16,
             "native authoritative L5 emerges with plateness P1 >= 0.80 and rigid interiors (<1e-16 s^-1) without pre-seeded damage");
 }
 
