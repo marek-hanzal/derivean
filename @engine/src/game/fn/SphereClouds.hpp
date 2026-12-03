@@ -13,7 +13,7 @@ namespace derivean {
 // Thread-safe overload taking immutable planet & air snapshots for off-thread background projection.
 CloudProjection projectSphereClouds(
     const planet::Planet& planet,
-    const sim::SpectralAir& air,
+    const weather::SpectralAir& air,
     const geometry::TangentAnchor& anchor,
     double centerX,
     double centerZ,

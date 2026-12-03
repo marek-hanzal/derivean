@@ -70,7 +70,7 @@ struct GlobalWeatherDigest {
 // Scans the live GlobalWeatherMap atlas, authoritative storm cells (including active supercell
 // tornadoes), and live tectonic/volcanic GeoEvents to build planet-wide coverage metrics and markers.
 [[nodiscard]] GlobalWeatherDigest analyzeGlobalWeather(const derivean::GlobalWeatherMap& wx,
-                                                       const std::vector<derivean::sim::StormCell>* storms,
+                                                       const std::vector<derivean::weather::StormCell>* storms,
                                                        double calendarSeconds,
                                                        const std::vector<derivean::seismology::GeoEvent>* activeEvents = nullptr,
                                                        const std::vector<derivean::impacts::ImpactEvent>* activeImpacts = nullptr);

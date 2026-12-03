@@ -1,9 +1,9 @@
 #include "game/type/GameVolcano.hpp"
 
 #include "game/type/Game.hpp"
-#include "sphere/fn/SpectralAir.hpp"
-#include "sphere/fn/VolcanicAsh.hpp"
-#include "sphere/fn/VolcanicSource.hpp"
+#include "weather/fn/SpectralAir.hpp"
+#include "volcanism/fn/VolcanicAsh.hpp"
+#include "volcanism/fn/VolcanicSource.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -77,7 +77,7 @@ double projectVolcano(Game& game, Frame& frame, geometry::Vec3 observer, double 
     game.volcanicListener = {observer, frame.eye[1], now, previous.lastEvent};
     auto& geo = frame.geodynamics;
 
-    const sim::VolcanicCloud cloud = sim::volcanicAshCloudAt(sphere.air, observer);
+    const volcanism::VolcanicCloud cloud = volcanism::volcanicAshCloudAt(sphere.air, observer);
     if (cloud.opticalDepth > 0.0) {
         geo.eruptionCloudPos = project(game.anchor, cloud.unitDir, cloud.altitudeM);
         geo.eruptionCloudRadiusM = cloud.radiusM;
@@ -105,7 +105,7 @@ double projectVolcano(Game& game, Frame& frame, geometry::Vec3 observer, double 
         const auto source = project(game.anchor, event.unitDir, event.ventElevationM);
         const double groundDistance = arcDistance(chordSq);
         const double airDistance = std::hypot(groundDistance, frame.eye[1] - source[1]);
-        const auto column = sim::plinianColumnOf(event);
+        const auto column = volcanism::plinianColumnOf(event);
         const auto wave = volcanoWave(event, groundDistance, airDistance, column.ventRadiusM, temperatureK, pressurePa);
         const double groundAge = age - wave.groundTravelSeconds;
         const double pga = wave.peakGroundG * waveEnvelope(groundAge, wave.durationSeconds);
@@ -125,7 +125,7 @@ double projectVolcano(Game& game, Frame& frame, geometry::Vec3 observer, double 
     if (frame.volcanicBlast) game.volcanicListener.lastEvent = frame.volcanicBlast->eventId;
     if (!nearest) {
         if (cloud.opticalDepth > 0.0) {
-            const auto air = sim::sampleAmbientSpectralAir(
+            const auto air = weather::sampleAmbientSpectralAir(
                 sphere.air, cloud.unitDir, cloud.altitudeM - sphere.air.volcanic.datumM);
             const auto wind = geometry::ecefVectorToLocal(game.anchor, air.wind);
             geo.eruptionWindX = wind.x;
@@ -135,7 +135,7 @@ double projectVolcano(Game& game, Frame& frame, geometry::Vec3 observer, double 
     }
 
     const auto& event = *nearest;
-    const auto column = sim::volcanicPlumeAt(sphere.air, event, now);
+    const auto column = volcanism::volcanicPlumeAt(sphere.air, event, now);
     const double age = std::max(0.0, now - event.startSeconds);
     const double opening = std::clamp(event.openingDurationSec, 0.45, 8.0);
     geo.eruptionVisible = column.heightM > 0.0 || (event.energyJoules > 0.0 && age < opening);

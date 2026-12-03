@@ -37,7 +37,7 @@ struct SphereTerrainColumn {
     geometry::Vec3 riverVelocity{};                  // m/s tangent channel velocity in ECEF
     double riverDischarge{};      // persisted fluvial drainage discharge Q (m³/yr; DREV-014)
     bool marinePool{};           // inland water retained from a marine spill
-    VolcanicDepositSample volcanicDeposit;
+    volcanism::VolcanicDepositSample volcanicDeposit;
     material::Material preVolcanicSurface{material::Material::Air};
     double preVolcanicCoverM{};
     double primordialSilicaMassFraction{};

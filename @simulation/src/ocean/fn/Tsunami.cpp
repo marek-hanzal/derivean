@@ -3,7 +3,7 @@
 #include "core/fn/Exact.hpp"
 #include "geometry/constant/Sphere.hpp"
 #include "grid/fn/IcoGrid.hpp"
-#include "sphere/fn/GeoEvents.hpp"
+#include "seismology/fn/GeoEvents.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -120,7 +120,7 @@ void updateTsunamis(sim::SphereWorld& world, bool bathymetryChanged) {
     state.initialized = true;
     // Refresh against the exact next onset, including between arbitrary calendar jumps.
     const double now = world.instant.seconds;
-    auto catalog = sim::recentTsunamiSources(world.planet, world.geoSites, now + 60.0, HistorySeconds + 60.0);
+    auto catalog = seismology::recentTsunamiSources(world.planet, world.geoSites, now + 60.0, HistorySeconds + 60.0);
     state.sources.clear();
     state.nextCatalogueCheck = now + 60.0;
     for (const auto& event : catalog) {

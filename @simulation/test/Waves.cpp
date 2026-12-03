@@ -1,7 +1,7 @@
 // Cohesive wave spectrum, surface sampling and flow integration cases (509 lines).
 #include "astronomy/fn/Sky.hpp"
 #include "geometry/constant/Sphere.hpp"
-#include "sphere/constant/Weather.hpp"
+#include "weather/constant/Weather.hpp"
 #include "grid/fn/IcoGrid.hpp"
 #include "sphere/fn/SphereQuery.hpp"
 #include "geometry/fn/TangentAnchor.hpp"
@@ -134,14 +134,14 @@ void testWaves() {
     require(storm.barometricSurge > 0.55 && storm.barometricSurge < 0.72,
             "a 63.25 hPa pressure deficit raises the sea by about 0.63 m");
     constexpr double denseReferencePa = 202650.0;
-    const double uniformAnomaly = waterSurfacePressureAnomaly(denseReferencePa, denseReferencePa, WeatherScaleHeight);
+    const double uniformAnomaly = waterSurfacePressureAnomaly(denseReferencePa, denseReferencePa, weather::WeatherScaleHeight);
     require(computeTideEstimate(springSky, observer, 1.0, uniformAnomaly).barometricSurge == 0.0,
             "a uniform atmosphere has no barometric tide even with higher mean pressure");
     const double denseStormPa = denseReferencePa + stormAnomaly;
     const double sameDeficit = waterSurfacePressureAnomaly(denseStormPa, denseReferencePa, 0.0);
     require(computeTideEstimate(springSky, observer, 1.0, sameDeficit).barometricSurge == storm.barometricSurge,
             "equal interface pressure anomalies drive equal water-level changes");
-    const double raisedDeficit = waterSurfacePressureAnomaly(denseStormPa, denseReferencePa, WeatherScaleHeight);
+    const double raisedDeficit = waterSurfacePressureAnomaly(denseStormPa, denseReferencePa, weather::WeatherScaleHeight);
     require(std::abs(raisedDeficit - stormAnomaly / std::numbers::e) < 1e-8,
             "the pressure anomaly follows the atmosphere profile to the water interface");
     require(computeTideEstimate(springSky, observer, 1.0, 4000.0).barometricSurge < 0.0,

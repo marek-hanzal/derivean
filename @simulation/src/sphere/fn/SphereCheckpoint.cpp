@@ -5,6 +5,10 @@
 
 #include "core/fn/ByteCodec.hpp"
 #include "geomorphology/type/Landform.hpp"
+#include "grid/fn/IcoGrid.hpp"
+#include "hydrology/fn/ChannelMesh.hpp"
+#include "hydrology/fn/ChannelProfile.hpp"
+#include "impacts/fn/Impacts.hpp"
 #include "grid/fn/DetailGrid.hpp"
 #include "grid/fn/IcoGrid.hpp"
 #include "hydrology/fn/ChannelMesh.hpp"
@@ -12,7 +16,7 @@
 #include "hydrology/type/Channels.hpp"
 #include "hydrology/type/RiverWater.hpp"
 #include "mantle/fn/Mantle.hpp"
-#include "sphere/fn/Impacts.hpp"
+#include "impacts/fn/Impacts.hpp"
 
 #include <array>
 #include <cmath>
@@ -440,7 +444,7 @@ SphereCheckpointLoadResult loadSphereCheckpoint(
 
     // Reconstruct deterministic immutable geometry and mantle basis
     p.grid = std::make_shared<const grid::IcoGrid>(grid::makeIcoGrid(icoLevel));
-    p.impacts.impactors = std::make_shared<const std::vector<impacts::PrimordialImpactor>>(seedPrimordialImpactors(p.seed));
+    p.impacts.impactors = std::make_shared<const std::vector<impacts::PrimordialImpactor>>(impacts::seedPrimordialImpactors(p.seed));
     p.mantle = mantle::makeMantle(p.seed);
     {
         const grid::IcoGrid& grid = *p.grid;

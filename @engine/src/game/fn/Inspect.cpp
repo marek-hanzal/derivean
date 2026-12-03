@@ -1,5 +1,5 @@
 #include "game/type/Game.hpp"
-#include "sphere/fn/VolcanicAsh.hpp"
+#include "volcanism/fn/VolcanicAsh.hpp"
 
 #include <cmath>
 #include <numbers>
@@ -71,7 +71,7 @@ Inspection inspect(Game& game, double x, double z) {
     record.emplace_back("Volcanic / Nearest eruption km", s.geoEvents.nearestEruptionKm);
     record.emplace_back("Volcanic / Nearest eruption VEI", s.geoEvents.nearestEruptionVei);
     record.emplace_back("Volcanic / Ash optical depth", s.volcanicAshOpticalDepth);
-    record.emplace_back("Volcanic / Settled ash kg/m²", sim::volcanicAshFallAt(game.nature.sphere.air, u));
+    record.emplace_back("Volcanic / Settled ash kg/m²", volcanism::volcanicAshFallAt(game.nature.sphere.air, u));
     const auto& deposit = s.volcanicDeposit;
     if (deposit.lavaM > 0.0 || deposit.pyroclastM > 0.0 || deposit.alterationDepthM > 0.0) {
         record.emplace_back("Volcanic / Solidified lava m", deposit.lavaM);

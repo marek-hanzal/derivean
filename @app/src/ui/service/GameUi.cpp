@@ -534,7 +534,7 @@ void GameUi::updatePlanetaryEvents(const derivean::planet::Planet* planet) {
 }
 
 void GameUi::update(const derivean::Frame* frame, const derivean::planet::Planet* spherePlanet,
-                    const std::vector<derivean::sim::StormCell>* activeStorms,
+                    const std::vector<derivean::weather::StormCell>* activeStorms,
                     const std::vector<derivean::seismology::GeoEvent>* activeEvents,
                     const std::vector<derivean::impacts::ImpactEvent>* activeImpacts,
                     const derivean::Inspection* inspection,

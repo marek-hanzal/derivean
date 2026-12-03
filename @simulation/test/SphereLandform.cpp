@@ -22,7 +22,7 @@
 #include "ocean/fn/Ocean.hpp"
 #include "sphere/fn/SphereColumnLoad.hpp"
 #include "sphere/fn/SphereQuery.hpp"
-#include "sphere/fn/SphereSurface.hpp"
+#include "weather/fn/Climate.hpp"
 
 #include "ocean/constant/SeaLevel.hpp"
 #include <algorithm>

@@ -17,11 +17,11 @@
 #include "petrology/constant/Crust.hpp"
 #include "petrology/fn/ArcFractionation.hpp"
 #include "petrology/fn/BasaltCarbonSolubility.hpp"
-#include "sphere/fn/CarbonChemistry.hpp"
+#include "carbon/fn/CarbonChemistry.hpp"
 #include "petrology/fn/CrustHydration.hpp"
 #include "petrology/fn/DikeAscent.hpp"
 #include "petrology/fn/MagmaticWater.hpp"
-#include "sphere/fn/PlanetCarbon.hpp"
+#include "carbon/fn/Carbon.hpp"
 #include "sphere/fn/PlanetHeat.hpp"
 #include "sphere/fn/SphereCrustMelt.hpp"
 #include "sphere/fn/SphereCrustWater.hpp"
@@ -935,7 +935,7 @@ void stepSphereHeatPipes(planet::Planet& planet, double dtYears, core::Workers* 
         planet.carbon.equilibratingMol *= std::max(0.0, 1.0 - drawnCarbon / planet.carbon.mantleMol);
     planet.carbon.mantleMol = std::max(0.0, planet.carbon.mantleMol - drawnCarbon + carbonToMantle);
     if (carbonExsolved > 0.0) {
-        constexpr double CarbonMolPerBar = 1.0e5 * planetArea / (physics::Gravity * CarbonDioxideMolarKg);
+        constexpr double CarbonMolPerBar = 1.0e5 * planetArea / (physics::Gravity * carbon::CarbonDioxideMolarKg);
         planet.state.co2Bar += carbonExsolved / CarbonMolPerBar;
         updateSurfaceBoilingPoint(planet);
     }

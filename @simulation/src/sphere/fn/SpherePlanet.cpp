@@ -1,10 +1,11 @@
 // Planet construction and geological clock (577 lines). Startup and live
 // advancement share the same committed step and thermal limits.
 #include "sphere/fn/SpherePlanet.hpp"
+#include "weather/fn/Climate.hpp"
 
 #include "mantle/fn/SilicateThermal.hpp"
 #include "radiation/type/HeatContext.hpp"
-#include "sphere/fn/VolcanicTerrain.hpp"
+#include "volcanism/fn/VolcanicTerrain.hpp"
 
 #include "astronomy/constant/Sky.hpp"
 #include "astronomy/fn/DeepTime.hpp"
@@ -15,11 +16,11 @@
 #include "physics/constant/Water.hpp"
 #include "petrology/constant/Crust.hpp"
 #include "grid/fn/IcoGrid.hpp"
-#include "sphere/fn/Impacts.hpp"
+#include "impacts/fn/Impacts.hpp"
 #include "rheology/fn/LidConductance.hpp"
 #include "petrology/fn/MagmaComposition.hpp"
 #include "sphere/fn/PlanetWater.hpp"
-#include "sphere/fn/PlanetCarbon.hpp"
+#include "carbon/fn/Carbon.hpp"
 #include "radiation/fn/PlanetClouds.hpp"
 #include "sphere/fn/PlanetEvolution.hpp"
 #include "sphere/fn/PlanetHeat.hpp"
@@ -35,7 +36,7 @@
 #include "hydrology/fn/Rivers.hpp"
 #include "hydrology/fn/RiverWater.hpp"
 #include "sphere/fn/SphereSlabPath.hpp"
-#include "sphere/fn/SphereSurface.hpp"
+#include "weather/fn/Climate.hpp"
 #include "sphere/fn/SphereTectonics.hpp"
 
 #include "ocean/constant/SeaLevel.hpp"
@@ -66,13 +67,13 @@ void publishSurface(planet::Planet& planet, core::Workers* workers) {
     hydrology::drainRivers(planet);
     if (planet.ocean.marineCellM3.empty()) ocean::solveSeaLevel(planet);
     else ocean::publishMarineGeometry(planet);
-    updateMeanSphereRain(planet, workers);
+    weather::updateMeanRain(planet, workers);
     hydrology::erodeSurface(planet, 0.0);
     // Circulation and mapped climate use the same heads that the player reads.
     // Authoritative crustal geotherm/digFloor are owned exclusively by runGeologicalStep
     // so publishSurface never mutates geological state read by future evolution steps.
-    finalizeSphereClimate(planet, nullptr, workers);
-    locateVolcanicVents(planet);
+    weather::finalizeClimate(planet, nullptr, workers);
+    volcanism::locateVolcanicVents(planet);
     if (planet.ocean.surfaceWater > 0.0 && planet.landform && !planet.ocean.marineCellM3.empty()) {
         hydrology::RiverFunding riverFunding;
         hydrology::erodeSurface(planet, 0.0, {}, &riverFunding);
@@ -203,7 +204,7 @@ void runGeologicalStep(planet::Planet& planet, double dtYears, core::Workers* wo
     equilibrateElevationAndWater(planet, prof, workers, planet.ocean.surfaceWater > 0.0 || wasWet, false, settleWater);
     {
         profile::ScopedTimer timer(prof ? &prof->climateUs : nullptr);
-        updateMeanSphereRain(planet, workers);
+        weather::updateMeanRain(planet, workers);
     }
     updateSphereCrustGeotherm(planet, workers);
     const bool weathered = wasWet && planet.ocean.surfaceWater > 0.0;
@@ -302,7 +303,7 @@ void runGeologicalStep(planet::Planet& planet, double dtYears, core::Workers* wo
     const double carbonDtYears = (weathered || planet.ocean.surfaceWater <= 0.0) ? dtYears : 0.0;
     {
         profile::ScopedTimer timer(prof ? &prof->carbonUs : nullptr);
-        stepPlanetCarbon(planet, carbonDtYears, workers,
+        carbon::stepCarbon(planet, carbonDtYears, workers,
                          hasStepRiverExchange ? std::span<const hydrology::RiverExchange>(stepRiverExchange)
                                               : std::span<const hydrology::RiverExchange>{});
     }
@@ -310,14 +311,14 @@ void runGeologicalStep(planet::Planet& planet, double dtYears, core::Workers* wo
     bool impacted = false;
     {
         profile::ScopedTimer timer(prof ? &prof->impactsUs : nullptr);
-        impacted = stepPlanetaryImpacts(planet, previous, planet.time, workers);
+        impacted = impacts::stepPlanetaryImpacts(planet, previous, planet.time, workers);
     }
     if (impacted) {
         equilibrateElevationAndWater(planet, prof, workers, planet.ocean.surfaceWater > 0.0 || wasWet, false, settleWater);
         postGeomChanged = true;
         {
             profile::ScopedTimer timer(prof ? &prof->carbonUs : nullptr);
-            stepPlanetCarbon(planet, 0.0, workers);
+            carbon::stepCarbon(planet, 0.0, workers);
         }
     }
     if (postGeomChanged) updateSphereCrustGeotherm(planet, workers);
@@ -477,7 +478,7 @@ planet::Planet evolveSpherePlanet(uint64_t seed, double time, int icoLevel, core
                                 const std::atomic<bool>* cancel) {
     planet::Planet planet;
     planet.seed = seed;
-    planet.impacts.impactors = std::make_shared<const std::vector<impacts::PrimordialImpactor>>(seedPrimordialImpactors(seed));
+    planet.impacts.impactors = std::make_shared<const std::vector<impacts::PrimordialImpactor>>(impacts::seedPrimordialImpactors(seed));
     planet.primitiveSilicaMassFraction = petrology::seedPrimitiveSilica(seed);
     planet.grid = std::make_shared<const grid::IcoGrid>(grid::makeIcoGrid(icoLevel));
     const grid::IcoGrid& grid = *planet.grid;
@@ -562,7 +563,7 @@ planet::Planet evolveSpherePlanet(uint64_t seed, double time, int icoLevel, core
     stepSphereTectonics(planet, 0.0, {}, workers);
     isostasy::updateElevation(planet, workers);
     ocean::solveSeaLevel(planet, false);
-    updateMeanSphereRain(planet, workers);
+    weather::updateMeanRain(planet, workers);
     updateSphereCrustGeotherm(planet, workers);
     advanceGeology(planet, std::isfinite(time) ? std::max(0.0, time) : 0.0, workers, onProgress, cancel);
     if (!cancel || !cancel->load(std::memory_order_relaxed)) publishSurface(planet, workers);

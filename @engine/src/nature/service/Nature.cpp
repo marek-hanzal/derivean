@@ -51,7 +51,7 @@ void Nature::publishPlanetSnapshot() {
 }
 
 void Nature::publishAirSnapshot() {
-    airSnapshot = std::make_shared<const sim::SpectralAir>(sphere.air);
+    airSnapshot = std::make_shared<const weather::SpectralAir>(sphere.air);
 }
 
 Nature::~Nature() {

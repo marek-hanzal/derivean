@@ -1,16 +1,16 @@
 // Shared spherical engine fixtures exercise boot, streaming, terrain, water and frame reanchoring (~940 lines).
 #include "game/fn/GameWater.hpp"
 #include "game/fn/ImpactExcavation.hpp"
-#include "sphere/constant/Weather.hpp"
-#include "sphere/fn/SpectralAir.hpp"
 #include "ocean/fn/Tsunami.hpp"
+#include "weather/constant/Weather.hpp"
+#include "weather/fn/SpectralAir.hpp"
 #include "grid/fn/IcoGrid.hpp"
 #include "game/type/Game.hpp"
 #include "game/type/GameVolcano.hpp"
 #include "game/type/Player.hpp"
 #include "game/type/TerrainEdits.hpp"
 #include "game/type/WorldProjection.hpp"
-#include "sphere/fn/VolcanicSource.hpp"
+#include "volcanism/fn/VolcanicSource.hpp"
 #include "water/type/WaterTransfer.hpp"
 #include "Expect.hpp"
 
@@ -299,7 +299,7 @@ void testSphereBootAndStreaming() {
                "eruption projects its grounded, mass-fed column, optically thick umbrella and lightning");
         auto weaker = erupt;
         weaker.eruptionRateKgS /= 16.0;
-        expect(sim::plinianColumnOf(weaker).heightM < 0.6 * volcFrame.geodynamics.eruptionHeightM,
+        expect(volcanism::plinianColumnOf(weaker).heightM < 0.6 * volcFrame.geodynamics.eruptionHeightM,
                "a sixteenfold drop in the erupting mass flux produces a substantially lower column");
         const auto wave = volcanoWave(erupt, 1000.0, 1000.0, 10.0, 288.0, 101325.0);
         const auto farWave = volcanoWave(erupt, 2000.0, 2000.0, 10.0, 288.0, 101325.0);
@@ -354,10 +354,10 @@ void testSphereBootAndStreaming() {
         game.nature.sphere.instant.seconds = now;
 
         const auto& air = sphere.air;
-        const double weatherDatum = sim::weatherDatum(planet);
-        const auto ambient = sim::sampleAmbientSpectralAir(air, game.anchor.up, 0.0);
+        const double weatherDatum = weather::weatherDatum(planet);
+        const auto ambient = weather::sampleAmbientSpectralAir(air, game.anchor.up, 0.0);
         auto coldLake = lake;
-        coldLake.freshwaterLevel = weatherDatum + (ambient.temperature - 258.15) / sim::WeatherLapseRate;
+        coldLake.freshwaterLevel = weatherDatum + (ambient.temperature - 258.15) / weather::WeatherLapseRate;
         coldLake.ground = coldLake.freshwaterLevel - 1.0;
         coldLake.riverDischarge = 0.0;
         const Position lakePoint{0.0, coldLake.freshwaterLevel, 0.0};

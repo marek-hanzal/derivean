@@ -3,7 +3,7 @@
 #include "core/fn/Exact.hpp"
 
 #include "astronomy/fn/Tide.hpp"
-#include "sphere/constant/Weather.hpp"
+#include "weather/constant/Weather.hpp"
 #include "water/fn/WaterFlow.hpp"
 
 #include <algorithm>
@@ -69,7 +69,7 @@ constexpr std::array<double, WaveComponentCount> PhaseSeeds{0.41, 1.93, 3.17, 4.
 } // namespace
 
 double waterSurfacePressureAnomaly(double reducedPressurePa, double referencePressurePa, double heightAboveDatumM) {
-    return (reducedPressurePa - referencePressurePa) * core::exact::exp(-heightAboveDatumM / WeatherScaleHeight);
+    return (reducedPressurePa - referencePressurePa) * core::exact::exp(-heightAboveDatumM / weather::WeatherScaleHeight);
 }
 
 TideEstimate computeTideEstimate(

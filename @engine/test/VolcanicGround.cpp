@@ -5,7 +5,7 @@
 #include "game/type/WorldProjection.hpp"
 #include "particles/type/VoxelContact.hpp"
 #include "sphere/fn/SpherePlanet.hpp"
-#include "sphere/fn/VolcanicDeposit.hpp"
+#include "volcanism/fn/VolcanicDeposit.hpp"
 
 #include "ocean/constant/SeaLevel.hpp"
 #include <algorithm>
@@ -185,17 +185,17 @@ void depositedGroundRefreshesPhysics() {
     const Cell changed[]{initialTop, cut, laterClay};
     markTerrainChanged(game, changed);
 
-    auto deposited = std::make_shared<sim::VolcanicDepositSnapshot>();
+    auto deposited = std::make_shared<volcanism::VolcanicDepositSnapshot>();
     deposited->revision = 1;
-    auto region = std::make_shared<sim::VolcanicDepositRegion>();
+    auto region = std::make_shared<volcanism::VolcanicDepositRegion>();
     region->anchor = anchor;
-    auto& deposit = sim::editVolcanicDepositCell(*region, sim::volcanicFlowCell(0, 0));
+    auto& deposit = volcanism::editVolcanicDepositCell(*region, volcanism::volcanicFlowCell(0, 0));
     deposit.lavaM = 2.5f;
     deposit.lavaMaterial = Material::Basalt;
     deposit.surfaceMaterial = Material::Basalt;
     deposit.contactSeconds = 1000.0f;
     deposit.peakContactK = 1100.0f;
-    auto& ignimbrite = sim::editVolcanicDepositCell(*region, sim::volcanicFlowCell(1, 0));
+    auto& ignimbrite = volcanism::editVolcanicDepositCell(*region, volcanism::volcanicFlowCell(1, 0));
     ignimbrite.pyroclastM = 1.25f;
     ignimbrite.pyroclastMaterial = Material::Ignimbrite;
     ignimbrite.surfaceMaterial = Material::Ignimbrite;
@@ -224,9 +224,9 @@ void depositedGroundRefreshesPhysics() {
     expect(game.worldEdits.at(game.localEditKeys.at(placed).back()).priorContact == 1000.0f,
            "A placement while geometry rebuilds remembers the actual thermal dose already accumulated");
 
-    auto warmed = std::make_shared<sim::VolcanicDepositSnapshot>(*deposited);
-    auto warmedRegion = std::make_shared<sim::VolcanicDepositRegion>(*deposited->regions.front());
-    sim::editVolcanicDepositCell(*warmedRegion, sim::volcanicFlowCell(0, 0)).contactSeconds = 32000.0f;
+    auto warmed = std::make_shared<volcanism::VolcanicDepositSnapshot>(*deposited);
+    auto warmedRegion = std::make_shared<volcanism::VolcanicDepositRegion>(*deposited->regions.front());
+    volcanism::editVolcanicDepositCell(*warmedRegion, volcanism::volcanicFlowCell(0, 0)).contactSeconds = 32000.0f;
     warmed->regions.front() = std::move(warmedRegion);
     ++warmed->revision;
     game.nature.sphere.volcanicFlows.deposits = warmed;
@@ -263,7 +263,7 @@ void depositedGroundRefreshesPhysics() {
                materialAt(game.world, initialTop) == Material::BakedEarth && materialAt(game.world, placed) == Material::BakedEarth;
     }, "Reload after lava cools preserves fresh clay, baked earlier blocks and excavation across reanchor");
 
-    const double x = sim::VolcanicFlowCellM;
+    const double x = volcanism::VolcanicFlowCellM;
     const auto target = geometry::normalized(geometry::localToEcef(anchor, x, 0.0, 0.0));
     const auto ground = sim::sampleSphereTerrain(game.nature.sphere.planet, target);
     Command teleport;

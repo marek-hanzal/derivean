@@ -5,12 +5,12 @@
 #include "game/fn/SphereClouds.hpp"
 
 #include "core/fn/Noise.hpp"
-#include "sphere/constant/Weather.hpp"
+#include "weather/constant/Weather.hpp"
 #include "grid/fn/IcoGrid.hpp"
-#include "sphere/fn/SpectralAir.hpp"
+#include "weather/fn/SpectralAir.hpp"
 #include "sphere/fn/SphereQuery.hpp"
 #include "geometry/fn/TangentAnchor.hpp"
-#include "sphere/fn/VolcanicAsh.hpp"
+#include "volcanism/fn/VolcanicAsh.hpp"
 #include "weather/constant/SnowLadder.hpp"
 #include "weather/type/CloudGenus.hpp"
 
@@ -39,7 +39,7 @@ double smoothstep(double edge0, double edge1, double x) {
 
 struct CellSample {
     geometry::Vec3 uDir{};
-    sim::AirSample air{};
+    weather::AirSample air{};
     geometry::Vec3 wind{};
     double ground{};
     double macroElev{};
@@ -57,7 +57,7 @@ struct AnvilSeed {
 
 CloudProjection projectSphereClouds(
     const planet::Planet& planet,
-    const sim::SpectralAir& airState,
+    const weather::SpectralAir& airState,
     const geometry::TangentAnchor& anchor,
     double centerX,
     double centerZ,
@@ -74,7 +74,7 @@ CloudProjection projectSphereClouds(
     weather::CloudField& field = proj.field;
     const size_t total = size_t(GridCells) * GridCells;
     const bool hasOcean = planet.ocean.surfaceWater > 0.0 && planet.ocean.seaLevel > -50000.0;
-    const double sea = sim::weatherDatum(planet);
+    const double sea = weather::weatherDatum(planet);
 
     field.size = GridCells;
     field.cell = CellMetres;
@@ -113,7 +113,7 @@ CloudProjection projectSphereClouds(
             for (int x = 0; x < GridCells; ++x) {
                 const auto dir = geometry::normalized(geometry::localToEcef(
                     anchor, ashX + (x + 0.5) * ashCell, 0.0, ashZ + (z + 0.5) * ashCell));
-                proj.ashGround[size_t(z) * GridCells + size_t(x)] = float(sim::volcanicAshFallAt(airState, dir));
+                proj.ashGround[size_t(z) * GridCells + size_t(x)] = float(volcanism::volcanicAshFallAt(airState, dir));
             }
         }
         if (std::none_of(proj.ashGround.begin(), proj.ashGround.end(), [](float dose) { return dose > 0.0f; })) {
@@ -134,7 +134,7 @@ CloudProjection projectSphereClouds(
                 const geometry::Vec3 uDir = geometry::normalized(ecef);
                 const sim::SphereTerrainColumn col = sim::sampleSphereTerrain(planet, uDir, &rowHint, CellMetres);
                 const double localGround = std::max(sim::sphereWaterSurface(col), col.ground);
-                const sim::AirSample air = sim::sampleSpectralAirAt(airState, uDir, localGround - sea, events, calendarSeconds);
+                const weather::AirSample air = weather::sampleSpectralAirAt(airState, uDir, localGround - sea, events, calendarSeconds);
                 const geometry::Vec3 wind = geometry::ecefVectorToLocal(anchor, air.wind);
                 const grid::TriangleSample tri = grid::locateTriangle(*planet.grid, uDir, rowHint);
                 const double macroElev = grid::sampleField(planet.topography.elevation, tri);
@@ -172,7 +172,7 @@ CloudProjection projectSphereClouds(
             const double invDx = 1.0 / (double(xp - xm) * CellMetres);
             const size_t idx = size_t(z) * GridCells + size_t(x);
             const CellSample& cs = cells[idx];
-            const sim::AirSample& air = cs.air;
+            const weather::AirSample& air = cs.air;
             const geometry::Vec3& wind = cs.wind;
 
             // Local terrain slope along wind vector -> real windward ascent & leeward foehn clearing!
@@ -237,10 +237,10 @@ CloudProjection projectSphereClouds(
                     const double dist = ang * geometry::PlanetRadius;
                     const double outer = std::max(sc.radiusOuter, 1.0);
                     if (dist >= outer * 1.05) continue;
-                    if (sc.kind == sim::StormKind::Supercell) {
+                    if (sc.kind == weather::StormKind::Supercell) {
                         const double core = (1.0 - smoothstep(outer * 0.18, outer * 1.05, dist)) * sc.intensity;
                         vortexCloudBoost = std::max(vortexCloudBoost, core * 1.15);
-                    } else if (sc.kind == sim::StormKind::Hurricane) {
+                    } else if (sc.kind == weather::StormKind::Hurricane) {
                         const double eyeClear = smoothstep(sc.radiusMax * 0.28, sc.radiusMax * 0.65, dist);
                         const double wall = (1.0 - smoothstep(sc.radiusMax * 0.85, outer * 1.05, dist)) * eyeClear * sc.intensity;
                         vortexCloudBoost = std::max(vortexCloudBoost, wall * 1.10);

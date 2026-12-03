@@ -1,10 +1,10 @@
 // Cohesive player locomotion, swimming, walkable freshwater ice, water-current/vortex drift, wind/storm drag, and collision recovery (358 lines).
 #include "game/type/Player.hpp"
-#include "sphere/constant/Weather.hpp"
+#include "weather/constant/Weather.hpp"
 #include "grid/fn/IcoGrid.hpp"
-#include "sphere/fn/SpectralAir.hpp"
-#include "sphere/fn/StormSystems.hpp"
 #include "ocean/fn/Tsunami.hpp"
+#include "weather/fn/SpectralAir.hpp"
+#include "weather/fn/StormSystems.hpp"
 #include "water/fn/FreshwaterIce.hpp"
 #include "water/fn/WaterFlow.hpp"
 #include "water/fn/Waves.hpp"
@@ -103,7 +103,7 @@ Footing footingAt(Game& game, Position point, const sim::SphereTerrainColumn* ca
     if (depth > (river ? 0.0 : 0.05)) {
         const auto& sw = game.nature.sphere;
         const geometry::Vec3 u = geometry::normalized(geometry::localToEcef(game.anchor, point[0], inlandLevel, point[2]));
-        const auto air = sim::sampleSpectralAirAt(sw.air, u, inlandLevel - sim::weatherDatum(sw.planet),
+        const auto air = weather::sampleSpectralAirAt(sw.air, u, inlandLevel - weather::weatherDatum(sw.planet),
                                                  sw.activeEvents, sw.instant.seconds);
         double meanTempC = air.temperature - 273.15;
         if (sw.planet.grid && sw.planet.climate.temperature.size() == size_t(sw.planet.grid->cells)) {
@@ -306,7 +306,7 @@ PlayerMove playerMove(const Game& game, const Command& command, double scale, co
                 const double rz = dz * invD;
                 // Cyclonic tangent matching StormSystems.cpp & TornadoVault visuals (+X=East, +Z=South; DREV-017).
                 const double spin = st.vorticity >= 0.0 ? 1.0 : -1.0;
-                const auto [tx, tz] = sim::cyclonicTangentLocal(rx, rz, spin);
+                const auto [tx, tz] = weather::cyclonicTangentLocal(rx, rz, spin);
                 const double suction = pullProfile * 15.0 * (dist > rWall * 0.45 ? 1.0 : 0.25);
                 const double tangential = std::min(1.0, swirlProfile * 1.35) * rNorm * torGround * 22.0;
                 driftX += rx * suction + tx * tangential;

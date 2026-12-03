@@ -1,7 +1,7 @@
 #include "Expect.hpp"
 #include "game/type/Game.hpp"
 #include "game/type/TerrainCover.hpp"
-#include "sphere/fn/VolcanicAsh.hpp"
+#include "volcanism/fn/VolcanicAsh.hpp"
 
 #include <chrono>
 #include <thread>
@@ -39,14 +39,14 @@ void testVolcanicAsh() {
     const double stepMass = materialInfo(Material::VolcanicAsh).density * CoverStepHeight;
     // Measure the deposited dose at this raster phase so the fixture can cross the cover
     // boundary precisely regardless of the position of the spawn in the spherical raster.
-    sim::SpectralAir calibration;
-    sim::recordVolcanicFall(calibration.volcanic, direction, sigma, 1.0);
-    const double perKg = sim::volcanicAshFallAt(calibration, direction);
+    weather::SpectralAir calibration;
+    volcanism::recordVolcanicFall(calibration.volcanic, direction, sigma, 1.0);
+    const double perKg = volcanism::volcanicAshFallAt(calibration, direction);
     expect(perKg > 0.0, "solid ash fixture must land at the test footprint");
     game.nature.sphere.air.volcanic.fall = {};
     const auto addFall = [&](double sixteenths) {
         auto& air = game.nature.sphere.air.volcanic;
-        sim::recordVolcanicFall(air, direction, sigma, stepMass * sixteenths / perKg);
+        volcanism::recordVolcanicFall(air, direction, sigma, stepMass * sixteenths / perKg);
         ++air.fallRevision;
     };
     const auto stepsAt = [&](Cell cell) { return int(coverAt(game.world.cover, cell).steps); };

@@ -13,7 +13,7 @@
 #include "physics/constant/Water.hpp"
 #include "radiation/fn/AirThermodynamics.hpp"
 #include "rheology/fn/LidConductance.hpp"
-#include "sphere/fn/PlanetCarbon.hpp"
+#include "carbon/fn/Carbon.hpp"
 #include "sphere/fn/PlanetHeat.hpp"
 #include "ocean/fn/Ocean.hpp"
 #include "sphere/fn/SphereSurfacePhase.hpp"
@@ -207,7 +207,7 @@ void seedInitialPlanetaryState(planet::Planet& planet) {
     st.marineBio = 0.0;
     st.landFlora = 0.0;
     st.pelagicChalk = 0.0;
-    seedPlanetCarbon(planet);
+    carbon::seedCarbon(planet);
     initializePlanetHeat(planet);
 }
 

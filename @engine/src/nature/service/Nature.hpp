@@ -55,7 +55,7 @@ public:
     std::shared_ptr<const planet::Planet> initialGeology;
     sim::SphereWorld sphere;
     std::shared_ptr<const planet::Planet> planetSnapshot;
-    std::shared_ptr<const sim::SpectralAir> airSnapshot;
+    std::shared_ptr<const weather::SpectralAir> airSnapshot;
     std::optional<core::Workers> crew;
     std::optional<core::Workers> background;
 };

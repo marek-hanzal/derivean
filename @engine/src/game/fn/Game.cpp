@@ -9,11 +9,11 @@
 #include "game/type/WorldProjection.hpp"
 #include "game/type/GroundFlows.hpp"
 #include "physics/constant/Gravity.hpp"
-#include "sphere/fn/GeoEvents.hpp"
-#include "sphere/fn/ImpactTransport.hpp"
-#include "sphere/fn/SpectralAir.hpp"
+#include "seismology/fn/GeoEvents.hpp"
+#include "impacts/fn/ImpactTransport.hpp"
+#include "weather/fn/SpectralAir.hpp"
 #include "sphere/fn/SphereQuery.hpp"
-#include "sphere/fn/VolcanicAsh.hpp"
+#include "volcanism/fn/VolcanicAsh.hpp"
 #include "water/fn/CoastalWaves.hpp"
 #include "water/type/WaterTransfer.hpp"
 
@@ -727,7 +727,7 @@ Frame advance(Game& game, const Command& command) {
             const double targetSec = game.calendar.seconds;
             const astronomy::Instant baseInstant = game.nature.sphere.instant;
             auto planetSnap = game.nature.planetSnapshot;
-            auto airCopy = std::make_shared<sim::SpectralAir>(game.nature.sphere.air);
+            auto airCopy = std::make_shared<weather::SpectralAir>(game.nature.sphere.air);
             auto geoSites = game.nature.sphere.geoSites;
             auto mailbox = game.airJobs.finished;
             game.airJobs.inFlight = true;
@@ -736,10 +736,10 @@ Frame advance(Game& game, const Command& command) {
                                           mailbox = std::move(mailbox)]() mutable {
                 for (int done = 0; done < 8 && (targetSec - airCopy->timeSeconds) >= sim::WeatherStepSeconds; ++done) {
                     const astronomy::Instant sub{.epoch = baseInstant.epoch, .seconds = airCopy->timeSeconds, .age = baseInstant.age};
-                    sim::advanceVolcanicForcing(*airCopy, *planetSnap, geoSites, sub.seconds, sim::WeatherStepSeconds);
-                    const auto stepImp = sim::activeImpactEvents(*planetSnap, sub.seconds);
-                    sim::injectImpactEjectaDust(*airCopy, *planetSnap, stepImp, sim::WeatherStepSeconds);
-                    sim::stepSpectralAir(*airCopy, *planetSnap, sub, sim::WeatherStepSeconds);
+                    volcanism::advanceVolcanicForcing(*airCopy, *planetSnap, geoSites, sub.seconds, sim::WeatherStepSeconds);
+                    const auto stepImp = impacts::activeImpactEvents(*planetSnap, sub.seconds);
+                    impacts::injectImpactEjectaDust(*airCopy, *planetSnap, stepImp, sim::WeatherStepSeconds);
+                    weather::stepSpectralAir(*airCopy, *planetSnap, sub, sim::WeatherStepSeconds);
                 }
                 GlobalWeatherMap gw = packGlobalWeatherSnapshot(*airCopy);
                 mailbox->post(AirJobResult{ticket, std::move(*airCopy), std::move(gw)});

@@ -3,8 +3,8 @@
 #include "game/type/Game.hpp"
 #include "game/type/WorldProjection.hpp"
 #include "particles/type/VoxelContact.hpp"
-#include "sphere/fn/VolcanicDeposit.hpp"
-#include "sphere/fn/VolcanicFlow.hpp"
+#include "volcanism/fn/VolcanicDeposit.hpp"
+#include "volcanism/fn/VolcanicFlow.hpp"
 
 #include <algorithm>
 
@@ -19,7 +19,7 @@ constexpr int MaxQuantaPerFrame = 384;
 constexpr double VisibleFlowRangeM = 50000.0;
 constexpr size_t VisibleFlowCells = 2048;
 
-std::optional<TerrainRegion> projectRegion(const geometry::TangentAnchor& anchor, sim::VolcanicFlowPatch patch) {
+std::optional<TerrainRegion> projectRegion(const geometry::TangentAnchor& anchor, volcanism::VolcanicFlowPatch patch) {
     const double angularRadius = patch.radiusM / anchor.radius;
     const double minimumCos = geometry::dot(anchor.up, patch.unitDir) - angularRadius;
     // Even the outer horizon lies well within this tangent-chart domain.
@@ -29,7 +29,7 @@ std::optional<TerrainRegion> projectRegion(const geometry::TangentAnchor& anchor
     return TerrainRegion{local.x - reach, local.x + reach, local.z - reach, local.z + reach};
 }
 
-void queuePatches(GroundFlows& state, std::span<const sim::VolcanicFlowPatch> patches) {
+void queuePatches(GroundFlows& state, std::span<const volcanism::VolcanicFlowPatch> patches) {
     for (const auto& patch : patches) {
         const auto same = std::find_if(state.pending.begin(), state.pending.end(), [&](const auto& other) {
             return patch.unitDir.x == other.unitDir.x && patch.unitDir.y == other.unitDir.y &&
@@ -72,7 +72,7 @@ void integrate(Game& game) {
             std::min(game.calendar.seconds, game.thermalPlacements.front().calendar);
         const int batch = std::min(state.solverBatch, remaining);
         const auto start = Clock::now();
-        auto update = sim::advanceVolcanicFlows(game.nature.sphere, target, batch);
+        auto update = volcanism::advanceVolcanicFlows(game.nature.sphere, target, batch);
         queuePatches(state, update.changedPatches);
         const auto end = Clock::now();
         remaining -= batch;
@@ -98,7 +98,7 @@ float placementContact(const Game& game, geometry::Vec3 ecef) {
     const auto& world = game.nature.sphere;
     // The solver may already have heat that has not reached the geometry publication threshold.
     const auto& snapshot = world.volcanicFlows.deposits ? world.volcanicFlows.deposits : world.planet.volcanicDeposits;
-    return snapshot ? float(sim::sampleVolcanicDeposit(*snapshot, geometry::normalized(ecef), 0.0).contactSeconds) : 0.0f;
+    return snapshot ? float(volcanism::sampleVolcanicDeposit(*snapshot, geometry::normalized(ecef), 0.0).contactSeconds) : 0.0f;
 }
 
 void advanceGroundFlows(Game& game) {
@@ -136,14 +136,14 @@ void projectGroundFlows(const Game& game, Frame& frame) {
     const auto& anchor = game.anchor;
     const geometry::Vec3 observer = geometry::normalized(anchor.up * anchor.radius
                               + anchor.east * frame.eye[0] + anchor.south * frame.eye[2]);
-    const auto samples = sim::volcanicFlowsNear(game.nature.sphere, observer, VisibleFlowRangeM, VisibleFlowCells);
+    const auto samples = volcanism::volcanicFlowsNear(game.nature.sphere, observer, VisibleFlowRangeM, VisibleFlowCells);
     frame.volcanicFlows.reserve(samples.size());
-    for (const sim::VolcanicFlowSample& sample : samples) {
+    for (const volcanism::VolcanicFlowSample& sample : samples) {
         const auto floor = geometry::ecefToLocal(anchor, sample.unitDir * (anchor.radius + sample.floorAltitudeM));
         const auto velocity = geometry::ecefVectorToLocal(anchor, sample.velocity);
         frame.volcanicFlows.push_back({{floor.x, sample.floorAltitudeM, floor.z}, float(sample.depthM),
             float(sample.radiusM), float(sample.temperatureK), float(velocity.x), float(velocity.z),
-            float(sample.opticalDepth), sample.kind == sim::VolcanicFlowKind::Lava
+            float(sample.opticalDepth), sample.kind == volcanism::VolcanicFlowKind::Lava
                 ? VolcanicFlowKind::Lava : VolcanicFlowKind::Pyroclastic,
             float(sample.coreTemperatureK), float(sample.baseTemperatureK)});
     }

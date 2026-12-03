@@ -8,11 +8,11 @@
 #include "astronomy/fn/Place.hpp"
 #include "game/fn/SphereClouds.hpp"
 #include "game/type/GameVolcano.hpp"
-#include "sphere/constant/Weather.hpp"
-#include "sphere/fn/GeoEvents.hpp"
-#include "sphere/fn/ImpactTransport.hpp"
-#include "sphere/fn/SpectralAir.hpp"
-#include "sphere/fn/StormSystems.hpp"
+#include "weather/constant/Weather.hpp"
+#include "seismology/fn/GeoEvents.hpp"
+#include "impacts/fn/ImpactTransport.hpp"
+#include "weather/fn/SpectralAir.hpp"
+#include "weather/fn/StormSystems.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -134,23 +134,23 @@ void prepareClouds(Game& game, Frame& frame, bool recentered) {
     }
 }
 
-GlobalWeatherMap packGlobalWeatherSnapshot(const sim::SpectralAir& air) {
+GlobalWeatherMap packGlobalWeatherSnapshot(const weather::SpectralAir& air) {
     const auto [cold, hot] = std::minmax_element(air.temperature.begin(), air.temperature.end());
     const float temperatureScale = cold == air.temperature.end() ? 1.0f
         : float(std::max(1.0, std::max(std::abs(*cold - 273.15), std::abs(*hot - 273.15)) / 45.0));
     GlobalWeatherMap gw{
-        sim::GlobalWeatherWidth,
-        sim::GlobalWeatherHeight,
-        sim::packGlobalWeatherMap(air, temperatureScale),
+        weather::GlobalWeatherWidth,
+        weather::GlobalWeatherHeight,
+        weather::packGlobalWeatherMap(air, temperatureScale),
         {},
-        float(air.referencePressurePa / sim::StandardPressurePa),
+        float(air.referencePressurePa / weather::StandardPressurePa),
         temperatureScale,
     };
     gw.storms.reserve(air.storms.size());
     for (const auto& sc : air.storms) {
         if (sc.intensity < 0.18) continue;
-        const int kind = sc.kind == sim::StormKind::Hurricane ? 1
-                       : sc.kind == sim::StormKind::Extratropical ? 2 : 3;
+        const int kind = sc.kind == weather::StormKind::Hurricane ? 1
+                       : sc.kind == weather::StormKind::Extratropical ? 2 : 3;
         gw.storms.push_back({
             kind,
             {sc.center.x, sc.center.y, sc.center.z},
@@ -182,7 +182,7 @@ void projectSky(Game& game, Frame& frame, std::optional<double> standing, bool r
     const double eyeAlt = geometry::length(ecefEye) - geometry::PlanetRadius;
     const geometry::Vec3 uEye = geometry::normalized(ecefEye);
     const auto atEye = game.flying
-        ? std::optional{sim::sampleSpectralAirAt(sw.air, uEye, eyeAlt - sim::weatherDatum(sw.planet),
+        ? std::optional{weather::sampleSpectralAirAt(sw.air, uEye, eyeAlt - weather::weatherDatum(sw.planet),
                                                 sw.activeEvents, sw.instant.seconds)}
         : std::nullopt;
     const double localTemperature = atEye ? atEye->temperature : sample.temperature;
@@ -501,7 +501,7 @@ void projectSky(Game& game, Frame& frame, std::optional<double> standing, bool r
     // physical saltation dust/sandstorm intensity, convective lightning activity, and visible Supercell tornado!
     const double windSpd = std::hypot(windLocal.x, windLocal.z);
     const auto& storms = game.nature.sphere.air.storms;
-    const sim::StormCell* nearest = nullptr;
+    const weather::StormCell* nearest = nullptr;
     double bestRatio = 1e9;
     double bestDist = 1e9;
     for (const auto& sc : storms) {
@@ -518,14 +518,14 @@ void projectSky(Game& game, Frame& frame, std::optional<double> standing, bool r
 
     StormFrame sf{};
     if (nearest) {
-        sf.kind = nearest->kind == sim::StormKind::Hurricane ? 1
-                : nearest->kind == sim::StormKind::Extratropical ? 2 : 3;
+        sf.kind = nearest->kind == weather::StormKind::Hurricane ? 1
+                : nearest->kind == weather::StormKind::Extratropical ? 2 : 3;
         sf.distance = bestDist;
         sf.radiusMax = nearest->radiusMax;
         sf.intensity = nearest->intensity * std::clamp(1.0 - bestRatio * 0.72, 0.0, 1.0);
         const double hemiSign = nearest->center.z >= 0.0 ? 1.0 : -1.0;
         sf.vorticity = hemiSign * nearest->intensity * (nearest->maxWind / std::max(nearest->radiusMax, 20000.0));
-        if (nearest->kind == sim::StormKind::Hurricane) {
+        if (nearest->kind == weather::StormKind::Hurricane) {
             // Calm eye drops hurricane fury to 0 inside r < 0.32 * Rmax; peaks fiercely across the eyewall band!
             const double rRatio = bestDist / std::max(nearest->radiusMax, 1.0);
             const double eyeCalm = std::clamp((rRatio - 0.32) / 0.32, 0.0, 1.0);
@@ -540,10 +540,10 @@ void projectSky(Game& game, Frame& frame, std::optional<double> standing, bool r
     // Observer-independent deterministic S² supercell tornado projection (DREV-017):
     // Sample every active supercell in simulation space and project the nearest funnel within 19.5 km view range.
     double bestTorDist = 19500.0;
-    sim::SupercellTornado bestTor{};
+    weather::SupercellTornado bestTor{};
     for (const auto& sc : sw.air.storms) {
-        if (sc.kind != sim::StormKind::Supercell) continue;
-        const sim::SupercellTornado cand = sim::sampleSupercellTornado(sc, game.calendar.seconds);
+        if (sc.kind != weather::StormKind::Supercell) continue;
+        const weather::SupercellTornado cand = weather::sampleSupercellTornado(sc, game.calendar.seconds);
         if (!cand.active) continue;
         const double torDist = std::acos(std::clamp(geometry::dot(uEye, cand.unitPos), -1.0, 1.0)) * geometry::PlanetRadius;
         if (torDist < bestTorDist) {
@@ -580,7 +580,7 @@ void projectSky(Game& game, Frame& frame, std::optional<double> standing, bool r
         : (aridGround ? 1.0 : (sample.precipitation * 3.6e6 < 0.25 && sample.humidity < 0.46 ? 0.80 : 0.0));
     const double dryAirW = std::clamp((0.54 - sample.humidity) / 0.20, 0.0, 1.0) * std::clamp((0.35 - localRainMmH) / 0.35, 0.0, 1.0);
     const double windLift = std::clamp((windSpd - 3.2) / 4.0, 0.0, 1.0);
-    const double haboobOutflow = (nearest && nearest->kind != sim::StormKind::Hurricane) ? 0.65 * sf.intensity : 0.0;
+    const double haboobOutflow = (nearest && nearest->kind != weather::StormKind::Hurricane) ? 0.65 * sf.intensity : 0.0;
     // sample.dust is physical kg/m³ (~1e-8 baseline, ~2.5e-5 in strong dust plumes).
     const double dustLoad = std::clamp(sample.dust / 2.5e-5, 0.0, 1.0);
     sf.dustStorm = std::clamp(
@@ -599,14 +599,14 @@ void projectSky(Game& game, Frame& frame, std::optional<double> standing, bool r
     // Live seismic ground motion (Joyner & Boore 1981 GMPE), bolide/airburst flash & blast (Collins et al. 2005),
     // and nearest visible Plinian eruption column (Mastin 2009).
     frame.geodynamics = {};
-    const seismology::SeismicShaking shake = sim::seismicShakingAt(sw.activeEvents, uEye, sw.instant.seconds);
+    const seismology::SeismicShaking shake = seismology::seismicShakingAt(sw.activeEvents, uEye, sw.instant.seconds);
     frame.geodynamics.seismicPgaG = shake.pgaG;
     frame.geodynamics.shakeIntensity = shake.intensity01;
     frame.geodynamics.nearestQuakeMw = shake.nearestMw;
     frame.geodynamics.nearestQuakeKm = shake.nearestKm;
 
     // Pass ECEF wind vector directly so downwind impact dust plume advection stays invariant across polar anchor rotations.
-    const auto impFx = sim::impactEffectAt(sw.activeImpacts, uEye, sw.instant.seconds, sample.wind, eyeAlt);
+    const auto impFx = impacts::impactEffectAt(sw.activeImpacts, uEye, sw.instant.seconds, sample.wind, eyeAlt);
     frame.geodynamics.impactFlash = impFx.flashIntensity;
     if (impFx.flashIntensity > 0.005) {
         frame.geodynamics.impactDir = toPos(geometry::ecefVectorToLocal(game.anchor, impFx.flashDirEcef));

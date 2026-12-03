@@ -17,7 +17,7 @@ namespace derivean::app {
 // Immutable per-frame snapshot handed from the simulation thread to UI/globe telemetry (zero data races).
 struct GlobeUiSnapshot {
     std::shared_ptr<const derivean::planet::Planet> planet;
-    std::vector<derivean::sim::StormCell> storms;
+    std::vector<derivean::weather::StormCell> storms;
     std::vector<derivean::seismology::GeoEvent> activeEvents;
     std::vector<derivean::impacts::ImpactEvent> activeImpacts;
 };

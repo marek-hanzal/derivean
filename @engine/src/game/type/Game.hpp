@@ -133,7 +133,7 @@ struct WaterFlowQueue {
 
 struct AirJobResult {
     uint64_t ticket{};
-    sim::SpectralAir air;
+    weather::SpectralAir air;
     GlobalWeatherMap globalWeather;
 };
 

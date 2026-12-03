@@ -5,7 +5,8 @@
 #include "ocean/fn/Marine.hpp"
 #include "ocean/fn/Ocean.hpp"
 #include "sphere/fn/SpherePlanet.hpp"
-#include "sphere/fn/SphereSurface.hpp"
+#include "weather/fn/Climate.hpp"
+#include "weather/fn/Climate.hpp"
 #include "geomorphology/fn/AeolianWind.hpp"
 
 #include "ocean/constant/SeaLevel.hpp"
@@ -131,7 +132,7 @@ void testSphereWind() {
     auto unpublished = base;
     auto published = base;
     unpublished.climate.weatherDatumM = -5000.0;
-    updateSphereAtmosphericDatum(published);
+    weather::updateAtmosphericDatum(published);
     require(geomorphology::transportSand(unpublished, 1.0, false).moved &&
             geomorphology::transportSand(published, 1.0, false).moved &&
             unpublished.climate.weatherDatumM == published.climate.weatherDatumM &&

@@ -14,7 +14,7 @@
 #include "petrology/constant/Crust.hpp"
 #include "petrology/fn/CrustHydration.hpp"
 #include "grid/fn/IcoGrid.hpp"
-#include "sphere/fn/PlanetCarbon.hpp"
+#include "carbon/fn/Carbon.hpp"
 #include "petrology/fn/SedimentMelting.hpp"
 #include "sphere/fn/SphereColumnLoad.hpp"
 #include "sphere/fn/SphereCrustWater.hpp"
@@ -1619,7 +1619,7 @@ void subductSphereCrustInto(planet::Planet& planet, double dtYears, std::vector<
     planet.carbon.carbonateMol -= shallowCarbon;
     const double directCarbon = maficHost > 0.0 ? std::min(planet.carbon.carbonateMol, initialCarbonate * (sunkMaficHost / maficHost)) : 0.0;
     const double carbonateSinking = planet.carbon.carbonateMol > 0.0 ? directCarbon / planet.carbon.carbonateMol : 0.0;
-    stepSlabCarbon(planet, carbonateSinking, drained, arcDissolvedCarbon, !hasCompression);
+    carbon::stepSlabCarbon(planet, carbonateSinking, drained, arcDissolvedCarbon, !hasCompression);
     planet.carbon.carbonateMol += reattachedCarbon;
     planet.carbon.slabMol += arrivingCarbon;
     planet.carbon.mantleMol += detachedCarbon;

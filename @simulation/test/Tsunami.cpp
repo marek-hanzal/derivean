@@ -1,5 +1,5 @@
 #include "geometry/constant/Sphere.hpp"
-#include "sphere/fn/GeoEvents.hpp"
+#include "seismology/fn/GeoEvents.hpp"
 #include "grid/fn/IcoGrid.hpp"
 #include "ocean/fn/Tsunami.hpp"
 
@@ -69,16 +69,16 @@ void wetRoutesAndSources() {
     planet.ocean.oceanWet[size_t(next)] = 1;
     planet.topography.elevation[0] = 2500.0f;
     planet.lid.strainRate[0] = 1e-9f;
-    auto sites = extractGeoSites(planet);
+    auto sites = seismology::extractGeoSites(planet);
     expect(sites.size() == 1 && !sites.front().submarine && !sites.front().thrust,
            "Dry strain next to a wet cell does not make a tsunami source");
     planet.ocean.oceanWet[0] = 1;
     planet.topography.elevation[0] = -4000.0f;
-    sites = extractGeoSites(planet);
+    sites = seismology::extractGeoSites(planet);
     expect(sites.size() == 1 && sites.front().submarine && !sites.front().thrust,
            "A wet transform-like site is not a thrust tsunami source");
     planet.lid.divergence[0] = -1e-9f;
-    sites = extractGeoSites(planet);
+    sites = seismology::extractGeoSites(planet);
     expect(sites.size() == 1 && sites.front().submarine && sites.front().thrust,
            "Submerged convergence selects a thrust source");
 }
@@ -89,7 +89,7 @@ void calendarAndPulse() {
     world.geoSites = {{.unitDir = grid.centre[0], .cell = 0, .submarine = true, .activity = 0.7, .thrust = true}};
     seismology::GeoEvent quake{};
     for (double time = 0.0; quake.magnitude == 0.0 && time < 20.0 * 365.0 * 86400.0; time += 21600.0) {
-        for (const auto& candidate : recentTsunamiSources(world.planet, world.geoSites, time, 21600.0)) {
+        for (const auto& candidate : seismology::recentTsunamiSources(world.planet, world.geoSites, time, 21600.0)) {
             if (candidate.magnitude >= 7.6 && candidate.magnitude <= 8.0) {
                 quake = candidate;
                 break;
@@ -98,7 +98,7 @@ void calendarAndPulse() {
     }
     expect(quake.magnitude > 0.0, "Deterministic catalogue fixture must produce a large earthquake");
     world.instant.seconds = quake.startSeconds + quake.durationSec + 1.0;
-    expect(activeGeoEvents(world.planet, world.geoSites, world.instant.seconds).empty(),
+    expect(seismology::activeGeoEvents(world.planet, world.geoSites, world.instant.seconds).empty(),
            "The earthquake marker must have expired in the selected fixture");
     ocean::updateTsunamis(world);
     const auto source = std::find_if(world.tsunamis.sources.begin(), world.tsunamis.sources.end(),

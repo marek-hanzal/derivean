@@ -1,6 +1,6 @@
 #pragma once
 
-#include "sphere/type/VolcanicFlow.hpp"
+#include "volcanism/type/VolcanicFlow.hpp"
 
 #include <chrono>
 
@@ -10,7 +10,7 @@ struct Frame;
 struct Game;
 
 struct GroundFlows {
-    std::vector<sim::VolcanicFlowPatch> pending;
+    std::vector<volcanism::VolcanicFlowPatch> pending;
     std::chrono::steady_clock::time_point nextPublication{};
     bool solverReady{true};
     bool waterTerrainDirty{};

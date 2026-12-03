@@ -31,8 +31,11 @@ struct RiverWater;
 
 namespace derivean::sim {
 struct CrustTransportGeometry;
-struct VolcanicDepositSnapshot;
 } // namespace derivean::sim
+
+namespace derivean::volcanism {
+struct VolcanicDepositSnapshot;
+} // namespace derivean::volcanism
 
 namespace derivean::planet {
 
@@ -75,7 +78,7 @@ struct Planet {
     PlanetaryState state;
 
     // Remaining W4 opaque refinement snapshots.
-    std::shared_ptr<const sim::VolcanicDepositSnapshot> volcanicDeposits;
+    std::shared_ptr<const volcanism::VolcanicDepositSnapshot> volcanicDeposits;
     std::shared_ptr<const geomorphology::Landform> landform;
     std::shared_ptr<const hydrology::RiverWater> riverWater;
 };

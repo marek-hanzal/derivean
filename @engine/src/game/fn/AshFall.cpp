@@ -4,7 +4,7 @@
 #include "game/type/TerrainCover.hpp"
 #include "game/type/WorldProjection.hpp"
 #include "sphere/fn/SphereQuery.hpp"
-#include "sphere/fn/VolcanicAsh.hpp"
+#include "volcanism/fn/VolcanicAsh.hpp"
 
 #include <algorithm>
 #include <array>
@@ -27,8 +27,8 @@ geometry::Vec3 directionAt(const Game& game, double x, double z) {
     return geometry::normalized(game.anchor.up * game.anchor.radius + game.anchor.east * x + game.anchor.south * z);
 }
 
-int doseAt(const sim::SpectralAir& air, geometry::Vec3 direction) {
-    const double mass = sim::volcanicAshFallAt(air, direction);
+int doseAt(const weather::SpectralAir& air, geometry::Vec3 direction) {
+    const double mass = volcanism::volcanicAshFallAt(air, direction);
     return int(std::min(mass / AshStepMass, double(std::numeric_limits<int>::max())));
 }
 

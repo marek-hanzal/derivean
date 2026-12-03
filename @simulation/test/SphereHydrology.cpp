@@ -10,31 +10,32 @@
 #include "mantle/constant/Mantle.hpp"
 #include "physics/constant/Earth.hpp"
 #include "physics/constant/Water.hpp"
-#include "sphere/constant/Weather.hpp"
-#include "sphere/fn/CarbonChemistry.hpp"
-#include "sphere/fn/CarbonWeathering.hpp"
+#include "weather/constant/Weather.hpp"
+#include "carbon/fn/CarbonChemistry.hpp"
+#include "carbon/fn/CarbonWeathering.hpp"
 #include "grid/fn/IcoGrid.hpp"
 #include "rheology/fn/LidConductance.hpp"
 #include "sphere/fn/PlanetWater.hpp"
 #include "petrology/fn/BasaltCarbonSolubility.hpp"
 #include "petrology/fn/MeltHeat.hpp"
-#include "sphere/fn/PlanetCarbon.hpp"
+#include "carbon/fn/Carbon.hpp"
 #include "sphere/fn/PlanetEvolution.hpp"
 #include "sphere/fn/PlanetHeat.hpp"
 #include "radiation/fn/PlanetRadiation.hpp"
 #include "sphere/fn/SphereSurfacePhase.hpp"
-#include "sphere/fn/SpectralAir.hpp"
+#include "weather/fn/SpectralAir.hpp"
 #include "spectral/fn/SpectralBasis.hpp"
 #include "hydrology/fn/Lake.hpp"
 #include "ocean/fn/Marine.hpp"
 #include "ocean/fn/Ocean.hpp"
 #include "mantle/fn/Mantle.hpp"
 #include "sphere/fn/SpherePlanet.hpp"
+#include "weather/fn/Climate.hpp"
 #include "sphere/fn/SphereQuery.hpp"
-#include "sphere/fn/SphereSurface.hpp"
+#include "weather/fn/Climate.hpp"
 #include "radiation/fn/TemperateRadiation.hpp"
 #include "radiation/fn/WaterPhase.hpp"
-#include "sphere/fn/WeatherWater.hpp"
+#include "weather/fn/WeatherWater.hpp"
 
 #include "ocean/constant/SeaLevel.hpp"
 #include "isostasy/fn/SurfaceCut.hpp"
@@ -290,7 +291,7 @@ void checkCondensation() {
     expect(world.air.referencePressurePa == world.planet.state.surfacePressurePa &&
            world.air.referencePressurePa != dryPressure,
            "weather pressure follows the evolving atmospheric column", world.air.referencePressurePa);
-    const auto station = sampleSpectralAir(world.air, world.planet.grid->centre.front(), 0.0);
+    const auto station = weather::sampleSpectralAir(world.air, world.planet.grid->centre.front(), 0.0);
     expect(std::abs(station.seaLevelPressure - world.air.referencePressurePa) < 0.1 * world.air.referencePressurePa,
            "weather reports pressure relative to the same planetary column", station.seaLevelPressure, world.air.referencePressurePa);
     expect(std::ranges::any_of(world.planet.ocean.oceanWet, [](uint8_t wet) { return wet != 0; }),
@@ -302,11 +303,11 @@ void checkCondensation() {
         }
     }
     const double ocean = water.oceanMassKg;
-    syncSpectralAirSurface(world.air, world.planet);
+    weather::syncSpectralAirSurface(world.air, world.planet);
     expect(water.oceanMassKg == ocean, "resync must preserve weather's ocean balance");
     const double vapor = water.uncondensedMassKg;
     world.planet.ocean.surfaceWater *= 0.98;
-    syncSpectralAirSurface(world.air, world.planet);
+    weather::syncSpectralAirSurface(world.air, world.planet);
     expect(std::abs(water.oceanMassKg - ocean + 0.02 * liquid) / liquid < 1e-12 &&
            std::abs(water.uncondensedMassKg - vapor - 0.02 * liquid) / liquid < 1e-12,
            "falling equilibrium stock transfers water back to the steam reservoir");
@@ -488,21 +489,21 @@ void checkReferenceOceanLabel() {
     sameWater.ocean.seaLevel = p.ocean.marinePoolLevel[fixture.floor];
     sameWater.ocean.marinePoolLevel[fixture.floor] = ocean::DryWaterLevel;
 
-    updateMeanSphereRain(p);
-    updateMeanSphereRain(sameWater);
+    weather::updateMeanRain(p);
+    weather::updateMeanRain(sameWater);
     expect(p.climate.temperature == sameWater.climate.temperature && p.climate.precipitation == sameWater.climate.precipitation,
            "the same two basins set the same annual temperature and rain with either one as tide reference");
 
     double pressureScale = 0.0, area = 0.0;
     for (int c = 0; c < p.grid->cells; ++c) {
         const double height = std::max(double(p.topography.elevation[c]), ocean::marineLevelAt(p, c));
-        pressureScale += p.grid->area[c] * std::exp((weatherDatum(p) - height) / WeatherScaleHeight);
+        pressureScale += p.grid->area[c] * std::exp((weather::weatherDatum(p) - height) / weather::WeatherScaleHeight);
         area += p.grid->area[c];
     }
     expect(std::abs(pressureScale / area - 1.0) < 1.0e-12,
            "the column-averaged hydrostatic pressure closes the bulk atmospheric mass");
-    const auto before = makeSpectralAir(p, 12);
-    const auto after = makeSpectralAir(sameWater, 12);
+    const auto before = weather::makeSpectralAir(p, 12);
+    const auto after = weather::makeSpectralAir(sameWater, 12);
     expect(before.orography == after.orography && before.landMask == after.landMask &&
                before.temperature == after.temperature && before.pressure == after.pressure,
            "changing the reference basin cannot shift the weather altitude or pressure datum");
@@ -701,7 +702,7 @@ void checkCoveredFreshwaterWeather() {
     expect(!p.ocean.oceanWet[fixture.floor] && p.ocean.marinePoolLevel[fixture.floor] > p.hydrology.freshwaterLevel[fixture.floor],
            "test basin holds detached saltwater above reserved freshwater");
 
-    SpectralAir air;
+    weather::SpectralAir air;
     air.basis = spectral::makeSpectralBasis(16);
     const size_t columns = size_t(air.basis.nLat) * size_t(air.basis.nLon);
     air.orography.resize(columns);
@@ -712,8 +713,8 @@ void checkCoveredFreshwaterWeather() {
     const double freshKg = p.hydrology.freshwaterVolume * physics::LiquidEquivalentDensity;
     air.waterLedger.oceanMassKg = totalKg;
     for (int sync = 0; sync < 2; ++sync) {
-        projectWeatherSurface(air, p);
-        syncWeatherLakes(air, projectWeatherLakes(air, p));
+        weather::projectWeatherSurface(air, p);
+        weather::syncWeatherLakes(air, weather::projectWeatherLakes(air, p));
         const auto target = std::ranges::find_if(air.lakeTargetKg, [](double mass) { return mass > 0.0; });
         expect(target != air.lakeTargetKg.end(), "hidden freshwater remains reserved in its atmospheric cell");
         const size_t cell = size_t(target - air.lakeTargetKg.begin());
@@ -1158,7 +1159,7 @@ void checkHyperpycnalThresholdAndHydroClosure() {
     dryWorld.ocean.oceanWet[sea] = 1;
     dryWorld.ocean.oceanMask[sea] = 1.0f;
     dryWorld.ocean.surfaceWater = 100.0 * g.area[sea];
-    updateMeanSphereRain(dryWorld);
+    weather::updateMeanRain(dryWorld);
     const double availEvap = double(hydrology::evaporativeDemand(dryWorld.climate.temperature[sea] - 273.15f)) * g.area[sea];
     double totalRunoff = 0.0;
     for (int i = 0; i < g.cells; ++i) {
@@ -1250,7 +1251,7 @@ void checkW6ClimateCarbonOceanAndLavaPlumes() {
         p.carbon.mantleMol = 0.0;
         p.carbon.slabMol = 0.0;
         p.carbon.equilibratingMol = 0.0;
-        p.carbon.inventoryMol = atmosphericCarbonMol(p) + p.carbon.buriedCarbonateMol;
+        p.carbon.inventoryMol = carbon::atmosphericCarbonMol(p) + p.carbon.buriedCarbonateMol;
         p.carbon.calciumInventoryMol = p.carbon.buriedCarbonateMol;
         p.carbon.silicateCalciumMol = 0.0;
         p.carbon.dissolvedCalciumMol = 0.0;
@@ -1270,11 +1271,11 @@ void checkW6ClimateCarbonOceanAndLavaPlumes() {
         // and must cleanly deglaciate Snowball Earth once volcanic CO₂ crosses threshold (Pierrehumbert 2004).
         p.time = 3.8e9;
         p.state.co2Bar = 3.0;
-        p.carbon.inventoryMol = atmosphericCarbonMol(p) + p.carbon.buriedCarbonateMol + p.carbon.dissolvedMol;
+        p.carbon.inventoryMol = carbon::atmosphericCarbonMol(p) + p.carbon.buriedCarbonateMol + p.carbon.dissolvedMol;
         const double co2BeforeCarbon = p.state.co2Bar;
-        stepPlanetCarbon(p, 1.0e6, nullptr);
+        carbon::stepCarbon(p, 1.0e6, nullptr);
         expect(p.state.co2Bar > 0.5 * co2BeforeCarbon && p.carbon.buriedCarbonateMol == 1.0e21
-                   && carbonBudgetError(p) < 1e-12 && calciumBudgetError(p) < 1e-12,
+                   && carbon::carbonBudgetError(p) < 1e-12 && carbon::calciumBudgetError(p) < 1e-12,
                "Snowball ice lid and buried limestone preserve volcanic CO2 buildup for deglaciation",
                p.state.co2Bar, p.carbon.buriedCarbonateMol);
         for (int s = 0; s < 5; ++s) stepPlanetaryState(p, 1.0e6);
@@ -1285,9 +1286,9 @@ void checkW6ClimateCarbonOceanAndLavaPlumes() {
         // (no permanent one-way carbon trap) while strictly conserving carbon & calcium budgets.
         p.state.felsicMaturity = 1.0;
         const double buriedBefore = p.carbon.buriedCarbonateMol;
-        stepPlanetCarbon(p, 5.0e6, nullptr);
+        carbon::stepCarbon(p, 5.0e6, nullptr);
         expect(p.carbon.buriedCarbonateMol < buriedBefore && p.carbon.carbonateMol > 0.0
-                   && carbonBudgetError(p) < 1e-12 && calciumBudgetError(p) < 1e-12,
+                   && carbon::carbonBudgetError(p) < 1e-12 && carbon::calciumBudgetError(p) < 1e-12,
                "ice-free mature continents reversibly exhume buried limestone without leaking budgets",
                p.carbon.buriedCarbonateMol, p.carbon.carbonateMol);
 
@@ -1335,26 +1336,26 @@ void checkW6ClimateCarbonOceanAndLavaPlumes() {
             }
         }
         w.climate.surfaceKelvin = 283.15; // 10 C
-        updateMeanSphereRain(w);
+        weather::updateMeanRain(w);
         double runoff10 = 0.0;
         for (size_t i = 0; i < n; ++i)
             if (!w.ocean.oceanWet[i] && w.climate.temperature[i] > 273.15f)
                 runoff10 += double(hydrology::runoffOf(w.climate.precipitation[i], w.climate.temperature[i] - 273.15f)) * w.grid->area[i];
-        const double rate025 = weatherableCationsMol(w, 40.0, 8.1, 0.025e6) / 0.025e6;
-        const double rate050 = weatherableCationsMol(w, 40.0, 8.1, 0.5e6) / 0.5e6;
-        const double rate350 = weatherableCationsMol(w, 40.0, 8.1, 3.5e6) / 3.5e6;
+        const double rate025 = carbon::weatherableCationsMol(w, 40.0, 8.1, 0.025e6) / 0.025e6;
+        const double rate050 = carbon::weatherableCationsMol(w, 40.0, 8.1, 0.5e6) / 0.5e6;
+        const double rate350 = carbon::weatherableCationsMol(w, 40.0, 8.1, 3.5e6) / 3.5e6;
         expect(rate025 > 0.0 && std::abs(rate025 - rate050) / rate050 < 0.05
                    && std::abs(rate350 - rate050) / rate050 < 0.05,
                "continental weathering rate agrees within <5% across dt = 0.025, 0.5, and 3.5 Myr",
                rate025 / rate050, rate350 / rate050);
 
         w.climate.surfaceKelvin = 308.15; // 35 C
-        updateMeanSphereRain(w);
+        weather::updateMeanRain(w);
         double runoff35 = 0.0;
         for (size_t i = 0; i < n; ++i)
             if (!w.ocean.oceanWet[i] && w.climate.temperature[i] > 273.15f)
                 runoff35 += double(hydrology::runoffOf(w.climate.precipitation[i], w.climate.temperature[i] - 273.15f)) * w.grid->area[i];
-        const double rate35C = weatherableCationsMol(w, 40.0, 8.1, 0.5e6) / 0.5e6;
+        const double rate35C = carbon::weatherableCationsMol(w, 40.0, 8.1, 0.5e6) / 0.5e6;
         expect(runoff35 > runoff10 * 1.1 && rate35C > rate050 * 1.3,
                "warming 10 -> 35 C increases global runoff and continental silicate weathering",
                runoff35 / std::max(1.0, runoff10), rate35C / std::max(1.0, rate050));
@@ -1366,11 +1367,11 @@ void checkW6ClimateCarbonOceanAndLavaPlumes() {
         w.topography.elevation.assign(n, -2500.0f);
         w.crust.basalt.assign(n, 7000.0 * w.grid->area[0]);
         w.crust.felsic.assign(n, 0.0);
-        const double freshPausedSeafloor = weatherableCationsMol(w, 40.0, 7.5, 1.0e6);
+        const double freshPausedSeafloor = carbon::weatherableCationsMol(w, 40.0, 7.5, 1.0e6);
         w.carbon.reactiveSeafloorCaMol = 0.0;
-        const double exhaustedSeafloor = weatherableCationsMol(w, 40.0, 7.5, 1.0e6);
+        const double exhaustedSeafloor = carbon::weatherableCationsMol(w, 40.0, 7.5, 1.0e6);
         w.state.ridgeMagmaKm3Yr = 21.0;
-        const double replenishedSeafloor = weatherableCationsMol(w, 40.0, 7.5, 1.0e6);
+        const double replenishedSeafloor = carbon::weatherableCationsMol(w, 40.0, 7.5, 1.0e6);
         expect(freshPausedSeafloor > 1.0e17 && exhaustedSeafloor == 0.0 && replenishedSeafloor > 0.0,
                "fresh seafloor basalt carbonates when spreading pauses, stops when depleted, and restarts with spreading",
                freshPausedSeafloor, replenishedSeafloor);
@@ -1380,8 +1381,8 @@ void checkW6ClimateCarbonOceanAndLavaPlumes() {
         expect(petrology::basaltCarbonCapacityMolPerKg(2.0e9) > petrology::basaltCarbonCapacityMolPerKg(1.0e9)
                    && petrology::basaltCarbonCapacityMolPerKg(1.0e9) > petrology::basaltCarbonCapacityMolPerKg(0.5e9),
                "real-gas CO2 basalt solubility increases monotonically past 0.53 GPa");
-        const auto eq90 = oceanCarbonEquilibrium(1.0e20, 363.15, 35.0, 0.0, 0.0);
-        const auto eq150 = oceanCarbonEquilibrium(1.0e20, 423.15, 35.0, 0.0, 0.0);
+        const auto eq90 = carbon::oceanCarbonEquilibrium(1.0e20, 363.15, 35.0, 0.0, 0.0);
+        const auto eq150 = carbon::oceanCarbonEquilibrium(1.0e20, 423.15, 35.0, 0.0, 0.0);
         expect(eq150.calciteSolubility < eq90.calciteSolubility,
                "calcite solubility stays retrograde above 90 C", eq150.calciteSolubility, eq90.calciteSolubility);
     }
@@ -1791,37 +1792,37 @@ void checkWave2WeatheringAlbedoSaltAndCarbon() {
         p.carbon.slabMol = 0.0;
         p.carbon.dissolvedCalciumMol = 0.0;
         p.carbon.mantleMol = 1.0e22;
-        p.carbon.inventoryMol = atmosphericCarbonMol(p) + p.carbon.mantleMol;
+        p.carbon.inventoryMol = carbon::atmosphericCarbonMol(p) + p.carbon.mantleMol;
         p.carbon.silicateCalciumMol = 1.0e23;
         p.carbon.calciumInventoryMol = p.carbon.silicateCalciumMol;
         // Start with a modest finite reactive basalt layer (2.0e20 mol) to verify smooth saturation.
         p.carbon.reactiveSeafloorCaMol = 2.0e20;
 
         // First equilibrate air-sea CO2 at dt = 0, then step with ridgeMagmaKm3Yr == 0.
-        stepPlanetCarbon(p, 0.0, nullptr);
+        carbon::stepCarbon(p, 0.0, nullptr);
         const double co2Start = p.state.co2Bar;
         const double reactiveStart = p.carbon.reactiveSeafloorCaMol;
-        stepPlanetCarbon(p, 10.0e6, nullptr);
+        carbon::stepCarbon(p, 10.0e6, nullptr);
         const double drawdown1 = co2Start - p.state.co2Bar;
         const double reactiveAfter1 = p.carbon.reactiveSeafloorCaMol;
         expect(drawdown1 > 0.05 && reactiveAfter1 < reactiveStart && reactiveAfter1 > 0.0
-                   && carbonBudgetError(p) < 1e-12 && calciumBudgetError(p) < 1e-12,
+                   && carbon::carbonBudgetError(p) < 1e-12 && carbon::calciumBudgetError(p) < 1e-12,
                "fresh basaltic seafloor draws down CO2 even with ridgeMagmaKm3Yr == 0",
                drawdown1, reactiveAfter1);
 
         // Repeated steps smoothly saturate without jumping abruptly to zero.
         const double co2Mid = p.state.co2Bar;
-        stepPlanetCarbon(p, 10.0e6, nullptr);
+        carbon::stepCarbon(p, 10.0e6, nullptr);
         const double drawdown2 = co2Mid - p.state.co2Bar;
         expect(drawdown2 > 0.0 && drawdown2 < drawdown1 && p.carbon.reactiveSeafloorCaMol < reactiveAfter1
-                   && carbonBudgetError(p) < 1e-12 && calciumBudgetError(p) < 1e-12,
+                   && carbon::carbonBudgetError(p) < 1e-12 && carbon::calciumBudgetError(p) < 1e-12,
                "seafloor carbonation saturates smoothly as reactive basalt stock depletes",
                drawdown1, drawdown2);
 
         // Verify analytical saturation limit on a small stock: never exceeds reactiveSeafloorCaMol.
         planet::Planet sat = p;
         sat.carbon.reactiveSeafloorCaMol = 1.0e18;
-        const double wHuge = weatherableCationsMol(sat, 400.0, 6.5, 1.0e9);
+        const double wHuge = carbon::weatherableCationsMol(sat, 400.0, 6.5, 1.0e9);
         expect(wHuge > 0.99e18 && wHuge <= 1.0e18 + 1.0e6,
                "paused-ridge seafloor weathering smoothly saturates at the finite reactive basalt stock",
                wHuge, 1.0e18);
@@ -1829,14 +1830,14 @@ void checkWave2WeatheringAlbedoSaltAndCarbon() {
         // Resuming ridge spreading replenishes reactiveSeafloorCaMol and subduction recycles it conservatively.
         p.carbon.reactiveSeafloorCaMol = 0.0;
         p.state.ridgeMagmaKm3Yr = 21.0;
-        stepPlanetCarbon(p, 5.0e6, nullptr);
+        carbon::stepCarbon(p, 5.0e6, nullptr);
         const double replenished = p.carbon.reactiveSeafloorCaMol;
-        expect(replenished > 0.0 && carbonBudgetError(p) < 1e-12 && calciumBudgetError(p) < 1e-12,
+        expect(replenished > 0.0 && carbon::carbonBudgetError(p) < 1e-12 && carbon::calciumBudgetError(p) < 1e-12,
                "active ridge spreading replenishes depleted reactive seafloor basalt stock",
-               replenished, calciumBudgetError(p));
-        stepSlabCarbon(p, 0.25, 0.5);
+               replenished, carbon::calciumBudgetError(p));
+        carbon::stepSlabCarbon(p, 0.25, 0.5);
         expect(std::abs(p.carbon.reactiveSeafloorCaMol - 0.75 * replenished) <= 1.0e-12 * replenished
-                   && carbonBudgetError(p) < 1e-12 && calciumBudgetError(p) < 1e-12,
+                   && carbon::carbonBudgetError(p) < 1e-12 && carbon::calciumBudgetError(p) < 1e-12,
                "subduction recycles reactive seafloor basalt proportionally while conserving C and Ca",
                p.carbon.reactiveSeafloorCaMol, 0.75 * replenished);
     }
@@ -1986,15 +1987,15 @@ void checkWave2WeatheringAlbedoSaltAndCarbon() {
         hotDry.carbon.buriedCarbonateMol = 5.0e20;
         hotDry.carbon.silicateCalciumMol = 1.0e22;
         hotDry.carbon.mantleMol = 1.0e22;
-        hotDry.carbon.inventoryMol = atmosphericCarbonMol(hotDry) + hotDry.carbon.mantleMol
+        hotDry.carbon.inventoryMol = carbon::atmosphericCarbonMol(hotDry) + hotDry.carbon.mantleMol
             + hotDry.carbon.carbonateMol + hotDry.carbon.buriedCarbonateMol;
         hotDry.carbon.calciumInventoryMol = hotDry.carbon.silicateCalciumMol
             + hotDry.carbon.carbonateMol + hotDry.carbon.buriedCarbonateMol;
         const double co2BeforeHot = hotDry.state.co2Bar;
-        stepPlanetCarbon(hotDry, 1.0e6, nullptr);
+        carbon::stepCarbon(hotDry, 1.0e6, nullptr);
         expect(hotDry.state.co2Bar > co2BeforeHot + 5.0
                    && hotDry.carbon.carbonateMol + hotDry.carbon.buriedCarbonateMol < 1.0e18
-                   && carbonBudgetError(hotDry) < 1e-12 && calciumBudgetError(hotDry) < 1e-12,
+                   && carbon::carbonBudgetError(hotDry) < 1e-12 && carbon::calciumBudgetError(hotDry) < 1e-12,
                "hot dry planet at 1838 K thermally decarbonates carbonates into CO2 with exact conservation",
                hotDry.state.co2Bar, hotDry.carbon.carbonateMol + hotDry.carbon.buriedCarbonateMol);
 
@@ -2017,21 +2018,21 @@ void checkWave2WeatheringAlbedoSaltAndCarbon() {
         snowball.carbon.mantleMol = 1.0e21;
         snowball.carbon.silicateCalciumMol = 1.0e22;
         snowball.carbon.dissolvedCalciumMol = 1.0e18;
-        snowball.carbon.inventoryMol = atmosphericCarbonMol(snowball) + snowball.carbon.dissolvedMol
+        snowball.carbon.inventoryMol = carbon::atmosphericCarbonMol(snowball) + snowball.carbon.dissolvedMol
             + snowball.carbon.carbonateMol + snowball.carbon.mantleMol;
         snowball.carbon.calciumInventoryMol = snowball.carbon.silicateCalciumMol
             + snowball.carbon.dissolvedCalciumMol + snowball.carbon.carbonateMol;
 
         const double co2BeforeSnow = snowball.state.co2Bar;
         const double dissBeforeSnow = snowball.carbon.dissolvedMol;
-        stepPlanetCarbon(snowball, 0.0, nullptr);
+        carbon::stepCarbon(snowball, 0.0, nullptr);
         expect(snowball.state.co2Bar == co2BeforeSnow && snowball.carbon.dissolvedMol == dissBeforeSnow
-                   && carbonBudgetError(snowball) < 1e-12 && calciumBudgetError(snowball) < 1e-12,
+                   && carbon::carbonBudgetError(snowball) < 1e-12 && carbon::calciumBudgetError(snowball) < 1e-12,
                "sealed 230 K Snowball ice lid strictly blocks air-sea CO2 equilibration even at dt = 0",
                snowball.state.co2Bar - co2BeforeSnow, snowball.carbon.dissolvedMol - dissBeforeSnow);
-        stepPlanetCarbon(snowball, 1.0e6, nullptr);
+        carbon::stepCarbon(snowball, 1.0e6, nullptr);
         expect(snowball.state.co2Bar == co2BeforeSnow && snowball.carbon.dissolvedMol == dissBeforeSnow
-                   && carbonBudgetError(snowball) < 1e-12 && calciumBudgetError(snowball) < 1e-12,
+                   && carbon::carbonBudgetError(snowball) < 1e-12 && carbon::calciumBudgetError(snowball) < 1e-12,
                "sealed 230 K Snowball ice lid strictly blocks air-sea CO2 equilibration at dt > 0",
                snowball.state.co2Bar - co2BeforeSnow, snowball.carbon.dissolvedMol - dissBeforeSnow);
     }

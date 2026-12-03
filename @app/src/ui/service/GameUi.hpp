@@ -6,7 +6,7 @@
 #include "runtime/service/WorldLoader.hpp"
 #include "scene/type/AcousticState.hpp"
 #include "service/WorldRenderer.hpp"
-#include "sphere/fn/VolcanicSource.hpp"
+#include "volcanism/fn/VolcanicSource.hpp"
 #include "ui/fn/GlobeWeatherSummary.hpp"
 #include "ui/fn/InspectFormat.hpp"
 #include "ui/service/RmlGpuBackend.hpp"
@@ -63,7 +63,7 @@ public:
     // Returns true when the UI owns the pointer event.
     bool handleEvent(const SDL_Event& ev, float pixelScale);
     void update(const derivean::Frame* frame, const derivean::planet::Planet* spherePlanet,
-                const std::vector<derivean::sim::StormCell>* activeStorms,
+                const std::vector<derivean::weather::StormCell>* activeStorms,
                 const std::vector<derivean::seismology::GeoEvent>* activeEvents,
                 const std::vector<derivean::impacts::ImpactEvent>* activeImpacts,
                 const derivean::Inspection* inspection,
@@ -134,7 +134,7 @@ private:
     std::array<derivean::geometry::Vec3, 6> eventTargets_{};
     std::array<bool, 6> eventHasTarget_{};
     std::array<double, 10> evoStepYears_{};
-    std::vector<derivean::sim::VolcanicForecast> volcanoes_;
+    std::vector<derivean::volcanism::VolcanicForecast> volcanoes_;
     std::optional<derivean::geometry::Vec3> selectedVent_;
     std::optional<double> selectedEruptionStart_;
     int32_t selectedVentCell_{-1};

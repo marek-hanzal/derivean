@@ -1,27 +1,28 @@
 // ECEF world sampling and lifecycle (361 lines). Both share the spherical calendar and weather.
 #include "ocean/fn/Tsunami.hpp"
 #include "sphere/fn/SphereQuery.hpp"
+#include "weather/fn/Climate.hpp"
 #include "core/fn/Exact.hpp"
 
 #include "astronomy/fn/Place.hpp"
 #include "astronomy/fn/Sky.hpp"
 #include "core/fn/Hash.hpp"
 #include "geometry/constant/Sphere.hpp"
-#include "sphere/constant/Weather.hpp"
-#include "sphere/fn/GeoEvents.hpp"
+#include "weather/constant/Weather.hpp"
+#include "seismology/fn/GeoEvents.hpp"
 #include "grid/fn/IcoGrid.hpp"
-#include "sphere/fn/Impacts.hpp"
-#include "sphere/fn/ImpactTransport.hpp"
+#include "impacts/fn/Impacts.hpp"
+#include "impacts/fn/ImpactTransport.hpp"
 #include "petrology/fn/MagmaComposition.hpp"
-#include "sphere/fn/SpectralAir.hpp"
+#include "weather/fn/SpectralAir.hpp"
 #include "sphere/fn/SphereCrust.hpp"
 #include "mantle/fn/Mantle.hpp"
 #include "ocean/fn/Marine.hpp"
 #include "sphere/fn/SpherePlanet.hpp"
-#include "sphere/fn/SphereSurface.hpp"
-#include "sphere/fn/VolcanicAsh.hpp"
-#include "sphere/fn/VolcanicFlow.hpp"
-#include "sphere/fn/VolcanicSource.hpp"
+#include "weather/fn/Climate.hpp"
+#include "volcanism/fn/VolcanicAsh.hpp"
+#include "volcanism/fn/VolcanicFlow.hpp"
+#include "volcanism/fn/VolcanicSource.hpp"
 #include "water/fn/FreshwaterIce.hpp"
 
 #include "ocean/constant/SeaLevel.hpp"
@@ -37,13 +38,13 @@ constexpr double GravityAccel = physics::Gravity;
 
 void refreshGeoEvents(SphereWorld& world) {
     const double now = world.instant.seconds;
-    world.activeEvents = activeGeoEvents(world.planet, world.geoSites, now);
+    world.activeEvents = seismology::activeGeoEvents(world.planet, world.geoSites, now);
     world.visibleEruptions.clear();
-    appendEruptions(world.geoSites, now - VolcanicColumnTailSeconds, std::nextafter(now, now + 1.0), world.visibleEruptions);
+    volcanism::appendEruptions(world.geoSites, now - volcanism::VolcanicColumnTailSeconds, std::nextafter(now, now + 1.0), world.visibleEruptions);
     if (world.planet.volcanicDeposits) {
         for (auto& event : world.activeEvents)
-            if (event.kind == seismology::GeoEventKind::Eruption) event.ventElevationM = volcanicMouthElevation(world.planet, event);
-        for (auto& event : world.visibleEruptions) event.ventElevationM = volcanicMouthElevation(world.planet, event);
+            if (event.kind == seismology::GeoEventKind::Eruption) event.ventElevationM = volcanism::volcanicMouthElevation(world.planet, event);
+        for (auto& event : world.visibleEruptions) event.ventElevationM = volcanism::volcanicMouthElevation(world.planet, event);
     }
 }
 
@@ -56,8 +57,8 @@ SphereWorld makeSphereWorld(uint64_t seed, double ageYears, int icoLevel, int sp
 SphereWorld makeSphereWorld(planet::Planet geology, double ageYears, int spectralT, core::Workers* workers) {
     SphereWorld world;
     world.planet = std::move(geology);
-    world.geoSites = extractGeoSites(world.planet);
-    world.air = makeSpectralAir(world.planet, spectralT);
+    world.geoSites = seismology::extractGeoSites(world.planet);
+    world.air = weather::makeSpectralAir(world.planet, spectralT);
     world.instant = astronomy::Instant{.epoch = astronomy::J2000, .seconds = 86400.0 * 172.0, .age = ageYears};
     world.air.timeSeconds = world.instant.seconds;
     world.sky = astronomy::skyAt(world.instant);
@@ -65,22 +66,22 @@ SphereWorld makeSphereWorld(planet::Planet geology, double ageYears, int spectra
     world.volcanicFlows.solvedSeconds = world.instant.seconds;
     // 3-day nonlinear T42 spin-up in CFL-safe 2-hour steps rolls moisture & vorticity into organic cyclone spirals.
     for (int s = 0; s < 36; ++s) {
-        advanceVolcanicForcing(world.air, world.planet, world.geoSites, world.instant.seconds, 2.0 * 3600.0);
-        advanceVolcanicFlows(world, world.instant.seconds + 2.0 * 3600.0, 4096);
-        injectImpactEjectaDustForWindow(world.air, world.planet, world.instant.seconds, 2.0 * 3600.0);
-        stepSpectralAir(world.air, world.planet, world.instant, 2.0 * 3600.0, workers);
+        volcanism::advanceVolcanicForcing(world.air, world.planet, world.geoSites, world.instant.seconds, 2.0 * 3600.0);
+        volcanism::advanceVolcanicFlows(world, world.instant.seconds + 2.0 * 3600.0, 4096);
+        impacts::injectImpactEjectaDustForWindow(world.air, world.planet, world.instant.seconds, 2.0 * 3600.0);
+        weather::stepSpectralAir(world.air, world.planet, world.instant, 2.0 * 3600.0, workers);
         world.instant.seconds += 2.0 * 3600.0;
     }
     // Couple live baroclinic SpectralAir winds directly back into ocean gyres, upwelling, SST & climate precipitation.
     if (world.planet.ocean.surfaceWater > 0.0) {
-        finalizeSphereClimate(world.planet, &world.air, workers);
+        weather::finalizeClimate(world.planet, &world.air, workers);
         updateSphereCrustGeotherm(world.planet, workers);
-        syncSpectralAirSurface(world.air, world.planet);
+        weather::syncSpectralAirSurface(world.air, world.planet);
     }
     world.air.timeSeconds = world.instant.seconds;
     world.sky = astronomy::skyAt(world.instant);
     refreshGeoEvents(world);
-    world.activeImpacts = activeImpactEvents(world.planet, world.instant.seconds);
+    world.activeImpacts = impacts::activeImpactEvents(world.planet, world.instant.seconds);
     ocean::updateTsunamis(world);
     return world;
 }
@@ -95,8 +96,8 @@ bool advanceSphereWorld(SphereWorld& world, double calendarSeconds, int maxAirSt
     bool geologyChanged = false;
     const double dtYears = (target - prev) / SecondsPerYear;
     if (dtYears > 0.0 && stepSpherePlanet(world.planet, dtYears)) {
-        syncSpectralAirSurface(world.air, world.planet);
-        world.geoSites = extractGeoSites(world.planet);
+        weather::syncSpectralAirSurface(world.air, world.planet);
+        world.geoSites = seismology::extractGeoSites(world.planet);
         geologyChanged = true;
     }
     // Every path to the same calendar time consumes the same complete weather intervals.
@@ -104,12 +105,12 @@ bool advanceSphereWorld(SphereWorld& world, double calendarSeconds, int maxAirSt
     const int limit = std::max(0, maxAirSteps);
     for (int done = 0; done < limit && target - world.air.timeSeconds >= WeatherStepSeconds; ++done) {
         const astronomy::Instant sub{.epoch = world.instant.epoch, .seconds = world.air.timeSeconds, .age = world.instant.age};
-        advanceVolcanicForcing(world.air, world.planet, world.geoSites, sub.seconds, WeatherStepSeconds);
-        injectImpactEjectaDustForWindow(world.air, world.planet, sub.seconds, WeatherStepSeconds);
-        stepSpectralAir(world.air, world.planet, sub, WeatherStepSeconds);
+        volcanism::advanceVolcanicForcing(world.air, world.planet, world.geoSites, sub.seconds, WeatherStepSeconds);
+        impacts::injectImpactEjectaDustForWindow(world.air, world.planet, sub.seconds, WeatherStepSeconds);
+        weather::stepSpectralAir(world.air, world.planet, sub, WeatherStepSeconds);
     }
     refreshGeoEvents(world);
-    world.activeImpacts = activeImpactEvents(world.planet, world.instant.seconds);
+    world.activeImpacts = impacts::activeImpactEvents(world.planet, world.instant.seconds);
     ocean::updateTsunamis(world, geologyChanged);
     return geologyChanged;
 }
@@ -224,7 +225,7 @@ SphereSample sampleSphere(const SphereWorld& world, geometry::Vec3 ecefPos, int3
         ? *precomputedCol
         : sampleSphereTerrain(world.planet, u, cellHint);
     const double airHeight = std::max(altitude, sphereWaterSurface(col));
-    const AirSample air = sampleSpectralAirAt(world.air, u, airHeight - weatherDatum(world.planet),
+    const weather::AirSample air = weather::sampleSpectralAirAt(world.air, u, airHeight - weather::weatherDatum(world.planet),
                                              world.activeEvents, world.instant.seconds);
     // Topocentric Sun and Moon directions from ecefPos match sunCoverage() and moonAngularRadius() exactly (DREV-030).
     const geometry::Vec3 sunDir = normalized(world.sky.sun - ecefPos);
@@ -322,12 +323,12 @@ SphereSample sampleSphere(const SphereWorld& world, geometry::Vec3 ecefPos, int3
         s.freshwaterIceThicknessM = fIce.thicknessM;
     }
 
-    s.geoEvents = summarizeGeoEvents(world.activeEvents, u);
-    s.impacts = summarizeImpacts(world.planet, world.activeImpacts, u);
+    s.geoEvents = seismology::summarizeGeoEvents(world.activeEvents, u);
+    s.impacts = impacts::summarizeImpacts(world.planet, world.activeImpacts, u);
     s.gravity = u * (-GravityAccel);
     s.sunDir = sunDir;
     s.moonDir = moonDir;
-    s.solarIrradiance = insolation(world.sky, u) * volcanicSunTransmissionAt(
+    s.solarIrradiance = insolation(world.sky, u) * volcanism::volcanicSunTransmissionAt(
         world.air, world.visibleEruptions, u, airHeight, sunDir, world.instant.seconds);
     return s;
 }

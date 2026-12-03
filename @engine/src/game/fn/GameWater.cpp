@@ -4,10 +4,10 @@
 #include "astronomy/fn/Place.hpp"
 #include "astronomy/fn/Tide.hpp"
 #include "game/type/Game.hpp"
-#include "sphere/constant/Weather.hpp"
+#include "weather/constant/Weather.hpp"
 #include "grid/fn/IcoGrid.hpp"
-#include "sphere/fn/SpectralAir.hpp"
 #include "ocean/fn/Marine.hpp"
+#include "weather/fn/SpectralAir.hpp"
 #include "sphere/fn/SphereQuery.hpp"
 #include "ocean/fn/Tsunami.hpp"
 #include "water/fn/CoastalWaves.hpp"
@@ -161,7 +161,7 @@ void prepareWater(Game& game, Frame& frame, const sim::SphereTerrainColumn& colu
         : ecefGround;
     const double pressureAnomalyPa = hasOcean && !sw.air.pressure.empty()
         ? sim::waterSurfacePressureAnomaly(sample.seaLevelPressure, sw.air.referencePressurePa,
-                                           sample.seaLevel - sim::weatherDatum(sw.planet))
+                                           sample.seaLevel - weather::weatherDatum(sw.planet))
         : 0.0;
     const sim::TideEstimate tide = sim::computeTideEstimate(sw.sky, ecefSea, seaScale, pressureAnomalyPa, tideMean);
     const double calendarTime = sw.instant.seconds;
@@ -329,7 +329,7 @@ void prepareWater(Game& game, Frame& frame, const sim::SphereTerrainColumn& colu
             const geometry::Vec3 ecef = geometry::localToEcef(game.anchor, local[0], local[1], local[2]);
             const double radius = geometry::length(ecef);
             const geometry::Vec3 up = ecef * (1.0 / radius);
-            const auto air = sim::sampleSpectralAirAt(world.air, up, radius - geometry::PlanetRadius - sim::weatherDatum(world.planet),
+            const auto air = weather::sampleSpectralAirAt(world.air, up, radius - geometry::PlanetRadius - weather::weatherDatum(world.planet),
                                                       world.activeEvents, world.instant.seconds);
             // Approximate surface shortwave from top-of-atmosphere insolation and local cloud cover.
             const double solar = astronomy::insolation(world.sky, up) * 0.70 * (1.0 - 0.65 * air.cloudCover)

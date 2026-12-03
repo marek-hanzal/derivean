@@ -7,10 +7,10 @@
 #include "material/constant/Materials.hpp"
 #include "seismology/type/GeoEvents.hpp"
 #include "impacts/type/Impacts.hpp"
-#include "sphere/type/SpectralAir.hpp"
+#include "weather/type/SpectralAir.hpp"
 #include "planet/type/Planet.hpp"
 #include "ocean/type/Tsunami.hpp"
-#include "sphere/type/VolcanicFlow.hpp"
+#include "volcanism/type/VolcanicFlow.hpp"
 
 #include "ocean/constant/SeaLevel.hpp"
 #include <cstdint>
@@ -22,14 +22,14 @@ namespace derivean::sim {
 // + S2 astronomical Earth-Sun-Moon geometry + live seismic/volcanic geodynamics. No flat planet, no cubed-sphere seams.
 struct SphereWorld {
     planet::Planet planet;
-    SpectralAir air;
+    weather::SpectralAir air;
     astronomy::Instant instant;
     astronomy::Sky sky;
     std::vector<seismology::GeoSite> geoSites;
     std::vector<seismology::GeoEvent> activeEvents;
     std::vector<impacts::ImpactEvent> activeImpacts;
     std::vector<seismology::GeoEvent> visibleEruptions; // active columns and their short post-cutoff tails
-    VolcanicFlowState volcanicFlows;
+    volcanism::VolcanicFlowState volcanicFlows;
     ocean::TsunamiState tsunamis;
 };
 
@@ -59,7 +59,7 @@ struct SphereSample {
     double mantleTemp{};     // K mantle thermal anomaly beneath this column
     double magmaShare{};     // 0..1 surface molten fraction (1.0 in Hadean magma ocean)
     double primordialSilicaMassFraction{}; // liquid/quenched SiO₂ of the primordial surface
-    VolcanicDepositSample volcanicDeposit;
+    volcanism::VolcanicDepositSample volcanicDeposit;
     double dayHours{24.0};   // h current planetary rotation period
 
     // Atmosphere, Weather & Chemistry (directly in ECEF ℝ³)

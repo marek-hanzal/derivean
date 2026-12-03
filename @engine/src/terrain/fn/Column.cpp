@@ -2,7 +2,7 @@
 // edits & volcanic contact alteration, compresses chunks, and pre-meshes with per-voxel thermal
 // encoding for molten columns (288 lines).
 #include "terrain/type/Column.hpp"
-#include "sphere/fn/VolcanicDeposit.hpp"
+#include "volcanism/fn/VolcanicDeposit.hpp"
 
 #include <algorithm>
 #include <array>
@@ -269,7 +269,7 @@ ColumnResult generateColumn(const planet::Planet& planet, const ColumnRequest& r
                 // even where the natural floor lies below it. Excavated air keeps its edit mask.
                 const double contactAltitude = altitude < floor + deposit.lavaM ? std::min(altitude, contactPlane) : altitude;
                 const double exposure = std::max(0.0, deposit.contactSeconds - prior);
-                material = sim::volcanicContactAt(material, contactPlane - contactAltitude, exposure, deposit.contactTemperatureK);
+                material = volcanism::volcanicContactAt(material, contactPlane - contactAltitude, exposure, deposit.contactTemperatureK);
             }
             voxels[i] = material;
         }

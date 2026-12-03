@@ -12,13 +12,13 @@
 #include "physics/constant/Water.hpp"
 #include "planet/type/Planet.hpp"
 #include "radiation/fn/AirThermodynamics.hpp"
-#include "sphere/constant/Weather.hpp"
+#include "weather/constant/Weather.hpp"
 #include "sphere/fn/PlanetHeat.hpp"
 #include "sphere/fn/PlanetWater.hpp"
 #include "sphere/fn/SphereLid.hpp"
 #include "ocean/fn/Marine.hpp"
 #include "ocean/fn/Ocean.hpp"
-#include "sphere/fn/SphereSurface.hpp"
+#include "weather/fn/Climate.hpp"
 
 #include <algorithm>
 #include <array>
@@ -98,8 +98,8 @@ AeolianWindStep transportSand(planet::Planet& planet, double years, bool annualC
 
     // A dry interval can skip the annual climate. Resolve air density from
     // this bed even when no globe view has published the hydrostatic datum.
-    if (!annualClimate) sim::updateSphereAtmosphericDatum(planet, workers);
-    const double datum = sim::weatherDatum(planet);
+    if (!annualClimate) weather::updateAtmosphericDatum(planet, workers);
+    const double datum = weather::weatherDatum(planet);
     const auto gas = radiation::airColumnGas({planet.state.co2Bar * Bar, planet.state.oxygenBar * Bar});
     const double vaporKgM2 = std::max(0.0, sim::vaporWaterVolume(planet) * physics::LiquidEquivalentDensity / PlanetArea);
     const double refKelvin = std::max(50.0, planet.climate.surfaceKelvin);

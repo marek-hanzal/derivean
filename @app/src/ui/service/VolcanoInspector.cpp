@@ -13,7 +13,7 @@ namespace derivean::app {
 namespace {
 
 bool lavaFeeding(const derivean::seismology::GeoEvent& event, double now) {
-    const auto stages = derivean::sim::volcanicFlowStages(event);
+    const auto stages = derivean::volcanism::volcanicFlowStages(event);
     return now >= stages.lavaStartSeconds && now < stages.lavaStartSeconds + stages.lavaDurationSeconds;
 }
 
@@ -72,7 +72,7 @@ void GameUi::updateVolcanoInspector(const derivean::Frame& frame, const derivean
     volcanoes_.clear();
     if (planet) {
         for (const auto& vent : planet->volcanism.vents) {
-            if (auto forecast = derivean::sim::volcanicForecast(vent.site, now)) volcanoes_.push_back(*forecast);
+            if (auto forecast = derivean::volcanism::volcanicForecast(vent.site, now)) volcanoes_.push_back(*forecast);
         }
     }
     std::ranges::sort(volcanoes_, [](const auto& left, const auto& right) {

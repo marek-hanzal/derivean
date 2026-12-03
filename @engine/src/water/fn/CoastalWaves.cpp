@@ -2,8 +2,8 @@
 #include "water/fn/CoastalWaves.hpp"
 #include "astronomy/fn/Sky.hpp"
 #include "astronomy/fn/Tide.hpp"
-#include "sphere/constant/Weather.hpp"
-#include "sphere/fn/SpectralAir.hpp"
+#include "weather/constant/Weather.hpp"
+#include "weather/fn/SpectralAir.hpp"
 #include "sphere/fn/SphereQuery.hpp"
 #include "ocean/fn/Tsunami.hpp"
 #include "terrain/type/TerrainStream.hpp"
@@ -307,7 +307,7 @@ void stepTsunamiCoast(WaterState& water, const VoxelWorld& world, const sim::Sph
     if (sphere.tsunamis.sources.empty() || !sphere.planet.grid) return;
     const auto& planet = sphere.planet;
     const double meanSea = planet.ocean.seaLevel;
-    const double waterHeightAboveDatum = meanSea - sim::weatherDatum(planet);
+    const double waterHeightAboveDatum = meanSea - weather::weatherDatum(planet);
     astronomy::Instant coastalInstant = sphere.instant;
     coastalInstant.seconds = calendarSeconds;
     const astronomy::Sky sky = calendarSeconds == sphere.instant.seconds ? sphere.sky : astronomy::skyAt(coastalInstant);
@@ -341,7 +341,7 @@ void stepTsunamiCoast(WaterState& water, const VoxelWorld& world, const sim::Sph
         // The pressure and astronomical tide are evaluated at this coast, never
         // at a player. Hold them constant over a four-metre chunk.
         const double pressureAnomalyPa = sphere.air.pressure.empty() ? 0.0 : sim::waterSurfacePressureAnomaly(
-            sim::sampleSpectralAir(sphere.air, dir, waterHeightAboveDatum).seaLevelPressure,
+            weather::sampleSpectralAir(sphere.air, dir, waterHeightAboveDatum).seaLevelPressure,
             sphere.air.referencePressurePa, waterHeightAboveDatum);
         const double sea = meanSea + sim::computeTideEstimate(
             sky, dir * (geometry::PlanetRadius + meanSea), 1.0, pressureAnomalyPa, tideMean).tideHeight;

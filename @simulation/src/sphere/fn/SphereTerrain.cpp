@@ -5,15 +5,15 @@
 #include "geometry/constant/Sphere.hpp"
 #include "geometry/fn/Frame.hpp"
 #include "grid/fn/IcoGrid.hpp"
-#include "sphere/fn/Impacts.hpp"
+#include "impacts/fn/Impacts.hpp"
 #include "petrology/fn/MagmaComposition.hpp"
 #include "sphere/fn/SphereColumnLoad.hpp"
 #include "geomorphology/fn/Landform.hpp"
 #include "hydrology/fn/RiverWater.hpp"
 #include "ocean/fn/Marine.hpp"
-#include "sphere/fn/SphereSurface.hpp"
-#include "sphere/fn/VolcanicDeposit.hpp"
-#include "sphere/fn/VolcanicFlow.hpp"
+#include "weather/fn/Climate.hpp"
+#include "volcanism/fn/VolcanicDeposit.hpp"
+#include "volcanism/fn/VolcanicFlow.hpp"
 
 #include "ocean/constant/SeaLevel.hpp"
 #include "isostasy/fn/SurfaceCut.hpp"
@@ -48,7 +48,7 @@ material::Material rockAtDepth(const SphereTerrainColumn& column, double depth) 
     return material::Material::Peridotite;
 }
 
-material::Material depositMaterialAt(const VolcanicDepositSample& deposit, double depth) {
+material::Material depositMaterialAt(const volcanism::VolcanicDepositSample& deposit, double depth) {
     if (deposit.surfaceMaterial == deposit.lavaMaterial)
         return depth < deposit.lavaM ? deposit.lavaMaterial : deposit.pyroclastMaterial;
     return depth < deposit.pyroclastM ? deposit.pyroclastMaterial : deposit.lavaMaterial;
@@ -57,7 +57,7 @@ material::Material depositMaterialAt(const VolcanicDepositSample& deposit, doubl
 void applyVolcanicDeposit(SphereTerrainColumn& column, const planet::Planet& planet, geometry::Vec3 u,
                           double filterMeters, geometry::Vec3& gradient) {
     if (!planet.volcanicDeposits) return;
-    column.volcanicDeposit = volcanicFlowDepositAt(planet, u, filterMeters);
+    column.volcanicDeposit = volcanism::volcanicFlowDepositAt(planet, u, filterMeters);
     auto& deposit = column.volcanicDeposit;
     const bool hadIce = column.surface == material::Material::Snow || column.surface == material::Material::Ice;
     const double iceBefore = hadIce ? column.cover : 0.0;
@@ -78,11 +78,11 @@ void applyVolcanicDeposit(SphereTerrainColumn& column, const planet::Planet& pla
         column.surface = volcanicContactMaterial(column.surface, column.ground, column);
     }
     if (deposited > 0.0 || (hadIce && column.cover != iceBefore)) {
-        const double stepM = std::max(filterMeters, VolcanicFlowCellM);
+        const double stepM = std::max(filterMeters, volcanism::VolcanicFlowCellM);
         const double stepRad = stepM / geometry::PlanetRadius;
         const auto frame = geometry::geographicFrame(u);
         const auto netOffset = [&](geometry::Vec3 dir) {
-            const auto s = volcanicFlowDepositAt(planet, normalized(dir), filterMeters);
+            const auto s = volcanism::volcanicFlowDepositAt(planet, normalized(dir), filterMeters);
             return s.lavaM + s.pyroclastM - (hadIce ? std::min(s.iceMeltM, iceBefore) : 0.0);
         };
         const double dE = (netOffset(u + frame.first * stepRad) - netOffset(u - frame.first * stepRad)) / (2.0 * stepM);
@@ -94,7 +94,7 @@ void applyVolcanicDeposit(SphereTerrainColumn& column, const planet::Planet& pla
         const material::Material contact = deposit.contactBaseM > 0.005 && deposit.pyroclastMaterial != material::Material::Air
             ? deposit.pyroclastMaterial
             : column.geologicalLavaM > 0.0 ? material::moltenMaterial(material::Material::Basalt) : column.preVolcanicSurface;
-        deposit.alterationDepthM = volcanicContactDepth(contact, deposit.contactSeconds,
+        deposit.alterationDepthM = volcanism::volcanicContactDepth(contact, deposit.contactSeconds,
                                                         deposit.contactTemperatureK, deposit.ambientKelvin);
     }
 }
@@ -201,7 +201,7 @@ SphereTerrainColumn sampleSphereTerrain(const planet::Planet& planet, const grid
     column.marinePool = marine && wetShare > 0.5;
 
     if (!primordial && !planet.impacts.craters.empty()) {
-        impacts::ImpactRelief impact = evaluateImpactRelief(planet.impacts.craters, u, filterMeters, planet.time);
+        impacts::ImpactRelief impact = impacts::evaluateImpactRelief(planet.impacts.craters, u, filterMeters, planet.time);
         if (impact.offset != 0.0 || impact.residualHeatK > 0.0) {
             // Keep sub-L5 zero-net-volume craters strictly on their side of the local water
             // surface so shallow submarine rims or coastal cavities never cross sea level and
@@ -276,7 +276,7 @@ SphereTerrainColumn sampleSphereTerrain(const planet::Planet& planet, const grid
 material::Material volcanicContactMaterial(material::Material material, double altitude, const SphereTerrainColumn& column) {
     const auto& deposit = column.volcanicDeposit;
     const double depth = column.ground - (deposit.lavaM + deposit.pyroclastM) + deposit.contactBaseM - altitude;
-    return volcanicContactAt(material, depth, deposit.contactSeconds,
+    return volcanism::volcanicContactAt(material, depth, deposit.contactSeconds,
                              deposit.contactTemperatureK, deposit.ambientKelvin);
 }
 

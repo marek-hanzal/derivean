@@ -21,11 +21,11 @@
 #include "mantle/fn/CoreHeat.hpp"
 #include "mantle/fn/Mantle.hpp"
 #include "mantle/fn/MantleWater.hpp"
-#include "sphere/fn/CarbonChemistry.hpp"
+#include "carbon/fn/CarbonChemistry.hpp"
 #include "mantle/fn/CoreHeat.hpp"
 #include "rheology/fn/LidConductance.hpp"
 #include "sphere/fn/PlanetWater.hpp"
-#include "sphere/fn/PlanetCarbon.hpp"
+#include "carbon/fn/Carbon.hpp"
 #include "sphere/fn/PlanetWater.hpp"
 
 #include <algorithm>
@@ -134,7 +134,7 @@ radiation::DryGasColumn dryGases(const planet::Planet& planet) {
 
 SurfaceColumn surfaceColumn(const planet::Planet& planet) {
     const radiation::DryGasColumn dry = dryGases(planet);
-    const double dissolvedCarbonMass = planet.carbon.dissolvedMol * CarbonDioxideMolarKg / Area;
+    const double dissolvedCarbonMass = planet.carbon.dissolvedMol * carbon::CarbonDioxideMolarKg / Area;
     const double bound = planet.ledger.boundWater * WaterToColumnMass;
     const double crustAndSlab = (planet.ledger.slabWater + planet.ledger.magmaticWater + planet.ledger.iceSheetWater) * WaterToColumnMass;
     const double escaped = planet.ledger.escapedWater * WaterToColumnMass;
@@ -159,7 +159,7 @@ double atmosphereEnthalpy(const SurfaceColumn& column, radiation::DryGasColumn d
 }
 
 SurfacePartition surfacePartitionAt(const SurfaceColumn& column, mantle::MantleWaterPartition mantle,
-                                    MagmaCarbonPartition carbon, double kelvin) {
+                                    carbon::MagmaCarbonPartition carbon, double kelvin) {
     const double capacity = column.magmaOceanOpen ? mantle::dissolvedWaterCapacity(mantle.meltKgM2) : 0.0;
     const double heldInMantle = mantle.trappedKgM2 + mantle.isolatedKgM2;
     const double rawAvailable = column.waterKgM2 - heldInMantle;
@@ -294,7 +294,7 @@ double solveSurfaceKelvin(double previous, double maxKelvin, Residual residual) 
 
 void setSurface(planet::Planet& planet, const SurfaceColumn& column, const rheology::LidConductance& lid,
                 const radiation::HeatContext& ctx, const radiation::PlanetClouds& clouds,
-                mantle::MantleWaterPartition mantleWater, MagmaCarbonPartition carbon, double kelvin,
+                mantle::MantleWaterPartition mantleWater, carbon::MagmaCarbonPartition carbon, double kelvin,
                 double incidentWm2, bool hasIceSheet, double mobileShare, double peakAnomaly) {
     const auto surface = surfacePartitionAt(column, mantleWater, carbon, kelvin);
     const auto& water = surface.water;
@@ -350,7 +350,7 @@ void setSurface(planet::Planet& planet, const SurfaceColumn& column, const rheol
     planet.ledger.trappedWater = mantleWater.trappedKgM2 / WaterToColumnMass;
     planet.ocean.surfaceWater = water.liquidKgM2 / WaterToColumnMass;
     if (carbon.mobileKgM2 > 0.0)
-        commitMagmaCarbon(planet, surface.dry.carbonWeightPa / physics::Gravity, surface.mantleCarbonKgM2);
+        carbon::commitMagmaCarbon(planet, surface.dry.carbonWeightPa / physics::Gravity, surface.mantleCarbonKgM2);
 
     // Reversible magma-ocean rheological lock-up unified at phi_c = 0.35 (Monteux et al. 2016):
     // closes once shallow melt drops below 0.35 and peak surface cools below the 0.35 melt boundary,
@@ -414,7 +414,7 @@ void initializePlanetHeat(planet::Planet& planet) {
     const double incidentWm2 = incidentShortwaveWm2(0.0);
     planet.state.equilibratingMeltKgM2 = mantle::mantleMeltMassKgM2(potentialK);
     const auto mantleWater = mantle::mantleWaterAt(planetMantleWaterInput(planet), potentialK);
-    const auto carbon = magmaCarbonAt(planet, mantleWater.meltKgM2);
+    const auto carbon = carbon::magmaCarbonAt(planet, mantleWater.meltKgM2);
 
     radiation::PlanetClouds clouds;
     const auto evalInit = [&](double candidate) {
@@ -473,7 +473,7 @@ PlanetHeatFlux stepPlanetHeat(planet::Planet& planet, double midAge, double seco
     // surface-temperature root solve, using the equilibrium vapor at surfaceKelvin.
     const auto cloudsAt = [&](double refKelvin, double refPotential, double refInteriorWm2) {
         const auto mW = mantle::mantleWaterAt(planetMantleWaterInput(planet), refPotential);
-        const auto mC = magmaCarbonAt(planet, mW.meltKgM2);
+        const auto mC = carbon::magmaCarbonAt(planet, mW.meltKgM2);
         const auto sP = surfacePartitionAt(column, mW, mC, refKelvin);
         return radiation::preparePlanetClouds(localCtx, sP.dry, sP.water.vaporKgM2, refKelvin, incidentWm2,
                                               std::max(0.0, refInteriorWm2), hasSurfaceWater(sP.water));
@@ -494,7 +494,7 @@ PlanetHeatFlux stepPlanetHeat(planet::Planet& planet, double midAge, double seco
         const double oldCoreK = planet.state.coreKelvin > 0.0 ? planet.state.coreKelvin : 5250.0;
         const double cmbFlux0 = mantle::cmbHeatFluxSurfaceWm2(oldCoreK, oldPotential);
         const auto mW = mantle::mantleWaterAt(planetMantleWaterInput(planet), oldPotential);
-        const auto mC = magmaCarbonAt(planet, mW.meltKgM2);
+        const auto mC = carbon::magmaCarbonAt(planet, mW.meltKgM2);
         const auto sP = surfacePartitionAt(column, mW, mC, planet.climate.surfaceKelvin);
         const auto rad = radiation::evaluatePlanetRadiation(localCtx, clouds, sP.dry, sP.water.vaporKgM2,
                                                             sP.water.liquidKgM2, planet.climate.surfaceKelvin, incidentWm2,
@@ -532,7 +532,7 @@ PlanetHeatFlux stepPlanetHeat(planet::Planet& planet, double midAge, double seco
         double skinKelvin;
         double outgoing;
         mantle::MantleWaterPartition mantle;
-        MagmaCarbonPartition carbon;
+        carbon::MagmaCarbonPartition carbon;
         double residual;
     };
     // Continental crustal radiogenic heat generated inside the upper conductive lithosphere
@@ -569,7 +569,7 @@ PlanetHeatFlux stepPlanetHeat(planet::Planet& planet, double midAge, double seco
         }
         const double conductive = (drivingEnergy - mantle::mantleEnthalpyJm2(potential)) / seconds;
         const auto mantleWater = mantle::mantleWaterAt(planetMantleWaterInput(planet), potential);
-        const auto carbon = magmaCarbonAt(planet, mantleWater.meltKgM2);
+        const auto carbon = carbon::magmaCarbonAt(planet, mantleWater.meltKgM2);
         const auto surface = surfacePartitionAt(column, mantleWater, carbon, kelvin);
         const auto rad = radiation::evaluatePlanetRadiationBlended(localCtx, cLo, cHi, blendW, surface.dry,
                                                                    surface.water.vaporKgM2, surface.water.liquidKgM2,

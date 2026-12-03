@@ -1,6 +1,6 @@
 // Cohesive live global weather & geodynamic atlas scanner, storm/quake/volcano/bolide classifier, and 3D globe pin extractor (~445 lines).
 #include "ui/fn/GlobeWeatherSummary.hpp"
-#include "sphere/fn/StormSystems.hpp"
+#include "weather/fn/StormSystems.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -43,7 +43,7 @@ int kindPriority(WeatherMarkerKind k) {
 
 void pushStormMarker(GlobalWeatherDigest& out, int kindCode, const derivean::geometry::Vec3& center,
                      double intensity, double maxWind, double rMaxKm, double rOuterKm,
-                     const derivean::sim::SupercellTornado* tornado) {
+                     const derivean::weather::SupercellTornado* tornado) {
     char pbuf[48], dbuf[64];
     const double liveWind = maxWind * std::clamp(intensity, 0.0, 1.0);
     WeatherMarker m{};
@@ -138,7 +138,7 @@ DecodedWeatherPoint sampleGlobalWeatherPoint(const derivean::GlobalWeatherMap& w
 }
 
 GlobalWeatherDigest analyzeGlobalWeather(const derivean::GlobalWeatherMap& wx,
-                                         const std::vector<derivean::sim::StormCell>* storms,
+                                         const std::vector<derivean::weather::StormCell>* storms,
                                          double calendarSeconds,
                                          const std::vector<derivean::seismology::GeoEvent>* activeEvents,
                                          const std::vector<derivean::impacts::ImpactEvent>* activeImpacts) {
@@ -148,12 +148,12 @@ GlobalWeatherDigest analyzeGlobalWeather(const derivean::GlobalWeatherMap& wx,
     if (storms && !storms->empty()) {
         for (const auto& sc : *storms) {
             if (sc.intensity < 0.18) continue;
-            const int kindCode = sc.kind == derivean::sim::StormKind::Hurricane ? 1
-                               : sc.kind == derivean::sim::StormKind::Extratropical ? 2 : 3;
-            derivean::sim::SupercellTornado torn{};
-            const derivean::sim::SupercellTornado* tornPtr = nullptr;
+            const int kindCode = sc.kind == derivean::weather::StormKind::Hurricane ? 1
+                               : sc.kind == derivean::weather::StormKind::Extratropical ? 2 : 3;
+            derivean::weather::SupercellTornado torn{};
+            const derivean::weather::SupercellTornado* tornPtr = nullptr;
             if (kindCode == 3) {
-                torn = derivean::sim::sampleSupercellTornado(sc, calendarSeconds);
+                torn = derivean::weather::sampleSupercellTornado(sc, calendarSeconds);
                 tornPtr = &torn;
             }
             pushStormMarker(out, kindCode, sc.center, sc.intensity, sc.maxWind,

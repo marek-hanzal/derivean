@@ -18,7 +18,10 @@
 #include "ocean/fn/Marine.hpp"
 #include "sphere/fn/SphereCheckpoint.hpp"
 #include "sphere/fn/SphereQuery.hpp"
-#include "sphere/fn/WeatherWater.hpp"
+#include "geomorphology/type/Landform.hpp"
+#include "hydrology/fn/RiverWater.hpp"
+#include "hydrology/type/Channels.hpp"
+#include "weather/fn/WeatherWater.hpp"
 #include "water/fn/WaterFlow.hpp"
 
 #include "ocean/constant/SeaLevel.hpp"
@@ -191,33 +194,33 @@ void checkRiverStorage() {
 }
 
 void checkLiveReserve() {
-    SpectralAir air;
+    weather::SpectralAir air;
     air.landMask = {1.0};
     air.condensedReferenceKg = 1000.0;
     air.lakeTargetKg = {900.0};
     air.lakeWaterKg = {1000.0};
     auto& stock = air.waterLedger;
     stock.lakeMassKg = 1000.0;
-    const WeatherLakes lake{{1.0}, {900.0}};
-    syncWeatherLakes(air, lake, GeologicalWaterTargets{0.0, 1000.0, 50.0});
+    const weather::WeatherLakes lake{{1.0}, {900.0}};
+    weather::syncWeatherLakes(air, lake, weather::GeologicalWaterTargets{0.0, 1000.0, 50.0});
     require(stock.riverMassKg == 50.0 && stock.lakeMassKg == 950.0 && stock.totalMassKg() == 1000.0,
             "live lake surplus funds the running reserve even if the marine mirror is empty");
-    syncWeatherLakes(air, lake, GeologicalWaterTargets{0.0, 1000.0, 50.0});
+    weather::syncWeatherLakes(air, lake, weather::GeologicalWaterTargets{0.0, 1000.0, 50.0});
     require(stock.riverMassKg == 50.0 && stock.lakeMassKg == 950.0,
             "repeated weather publication preserves the running reserve");
-    syncWeatherLakes(air, lake, GeologicalWaterTargets{0.0, 1000.0, 0.0});
+    weather::syncWeatherLakes(air, lake, weather::GeologicalWaterTargets{0.0, 1000.0, 0.0});
     require(stock.riverMassKg == 0.0 && stock.oceanMassKg == 50.0 && stock.totalMassKg() == 1000.0,
             "drained water returns to weather's exchangeable liquid without creating steam");
 
     // Uncondensed geological steam must never be converted into condensed river reserve.
-    SpectralAir steamAir;
+    weather::SpectralAir steamAir;
     steamAir.landMask = {1.0};
     steamAir.condensedReferenceKg = 900.0;
     steamAir.lakeTargetKg = {900.0};
     steamAir.lakeWaterKg = {900.0};
     steamAir.waterLedger.lakeMassKg = 900.0;
     steamAir.waterLedger.uncondensedMassKg = 500.0;
-    syncWeatherLakes(steamAir, lake, GeologicalWaterTargets{0.0, 900.0, 50.0});
+    weather::syncWeatherLakes(steamAir, lake, weather::GeologicalWaterTargets{0.0, 900.0, 50.0});
     require(steamAir.waterLedger.riverMassKg == 0.0 &&
             steamAir.waterLedger.uncondensedMassKg == 500.0 &&
             steamAir.waterLedger.totalMassKg() == 1400.0,

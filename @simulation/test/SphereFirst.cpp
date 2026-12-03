@@ -13,10 +13,10 @@
 #include "mantle/constant/Mantle.hpp"
 #include "petrology/constant/Crust.hpp"
 #include "physics/constant/Water.hpp"
-#include "sphere/fn/GeoEvents.hpp"
+#include "seismology/fn/GeoEvents.hpp"
 #include "grid/fn/IcoGrid.hpp"
 #include "sphere/fn/PlanetWater.hpp"
-#include "sphere/fn/SpectralAir.hpp"
+#include "weather/fn/SpectralAir.hpp"
 #include "spectral/fn/SpectralBasis.hpp"
 #include "sphere/fn/SphereCrust.hpp"
 #include "sphere/fn/SphereHeatPipes.hpp"
@@ -28,13 +28,13 @@
 #include "petrology/fn/MeltHeat.hpp"
 #include "sphere/fn/PlanetEvolution.hpp"
 #include "sphere/fn/PlanetHeat.hpp"
-#include "sphere/fn/SphereSurface.hpp"
+#include "weather/fn/Climate.hpp"
 #include "sphere/fn/SphereTectonics.hpp"
-#include "sphere/fn/StormSystems.hpp"
+#include "weather/fn/StormSystems.hpp"
 #include "geometry/fn/TangentAnchor.hpp"
-#include "sphere/fn/VolcanicTerrain.hpp"
 #include "hydrology/fn/Rivers.hpp"
 #include "hydrology/type/RiverWater.hpp"
+#include "volcanism/fn/VolcanicTerrain.hpp"
 
 #include "ocean/constant/SeaLevel.hpp"
 #include "isostasy/fn/ElasticThickness.hpp"
@@ -159,7 +159,7 @@ void checkSpectralBasis() {
 }
 
 void checkWeatherSteps(const SphereWorld& world) {
-    const auto sameWeather = [](const SpectralAir& a, const SpectralAir& b) {
+    const auto sameWeather = [](const weather::SpectralAir& a, const weather::SpectralAir& b) {
         return a.timeSeconds == b.timeSeconds && a.temperature == b.temperature && a.cloudCover == b.cloudCover
             && a.moisture == b.moisture && a.precipitation == b.precipitation
             && a.eastWind == b.eastWind && a.northWind == b.northWind
@@ -488,15 +488,15 @@ void checkSphereWorld() {
 
     // DREV-024: dry cool air spawns zero hurricanes.
     {
-        SpectralAir dryAir = world.air;
+        weather::SpectralAir dryAir = world.air;
         std::fill(dryAir.temperature.begin(), dryAir.temperature.end(), 292.15);
         std::fill(dryAir.moisture.begin(), dryAir.moisture.end(), 0.0);
         std::fill(dryAir.cloudCover.begin(), dryAir.cloudCover.end(), 0.0);
         std::fill(dryAir.eastWind.begin(), dryAir.eastWind.end(), 0.0);
         std::fill(dryAir.northWind.begin(), dryAir.northWind.end(), 0.0);
-        initStormSystems(dryAir, world.planet);
+        weather::initStormSystems(dryAir, world.planet);
         int dryHurr = 0;
-        for (const auto& sc : dryAir.storms) if (sc.kind == StormKind::Hurricane) ++dryHurr;
+        for (const auto& sc : dryAir.storms) if (sc.kind == weather::StormKind::Hurricane) ++dryHurr;
         expect(dryHurr == 0, "zero hurricanes spawn in dry 19 C air", dryHurr);
     }
 
@@ -737,25 +737,25 @@ void checkSphereWorld() {
 
     // DREV-017: deterministic supercell tornado trajectory & cyclonic tangential wind sign across cardinal directions.
     {
-        StormCell sc{};
-        sc.kind = StormKind::Supercell;
+        weather::StormCell sc{};
+        sc.kind = weather::StormKind::Supercell;
         sc.center = normalized(geometry::Vec3{0.6, 0.4, 0.7});
         sc.radiusMax = 35000.0;
         sc.radiusOuter = 120000.0;
         sc.intensity = 0.9;
         sc.seed = 0x123456789ABCDEFULL;
-        const SupercellTornado a = sampleSupercellTornado(sc, 100.0);
-        const SupercellTornado b = sampleSupercellTornado(sc, 100.0);
+        const weather::SupercellTornado a = weather::sampleSupercellTornado(sc, 100.0);
+        const weather::SupercellTornado b = weather::sampleSupercellTornado(sc, 100.0);
         expect(a.active && length(a.unitPos - b.unitPos) == 0.0 && a.radius == b.radius,
                "sampleSupercellTornado is pure and observer-independent");
         // NH (spin=+1): player East of center (inward rx=-1, rz=0) must be pushed North (tz=-1, CCW).
-        const auto [eTx, eTz] = cyclonicTangentLocal(-1.0, 0.0, 1.0);
-        const auto [nTx, nTz] = cyclonicTangentLocal(0.0, 1.0, 1.0);
-        const auto [wTx, wTz] = cyclonicTangentLocal(1.0, 0.0, 1.0);
-        const auto [sTx, sTz] = cyclonicTangentLocal(0.0, -1.0, 1.0);
+        const auto [eTx, eTz] = weather::cyclonicTangentLocal(-1.0, 0.0, 1.0);
+        const auto [nTx, nTz] = weather::cyclonicTangentLocal(0.0, 1.0, 1.0);
+        const auto [wTx, wTz] = weather::cyclonicTangentLocal(1.0, 0.0, 1.0);
+        const auto [sTx, sTz] = weather::cyclonicTangentLocal(0.0, -1.0, 1.0);
         expect(eTx == 0.0 && eTz == -1.0 && nTx == -1.0 && nTz == 0.0 && wTx == 0.0 && wTz == 1.0 && sTx == 1.0 && sTz == 0.0,
                "NH cyclonic tangent matches CCW swirl across all 4 cardinal directions");
-        const auto [seTx, seTz] = cyclonicTangentLocal(-1.0, 0.0, -1.0);
+        const auto [seTx, seTz] = weather::cyclonicTangentLocal(-1.0, 0.0, -1.0);
         expect(seTx == 0.0 && seTz == 1.0, "SH cyclonic tangent mirrors CW swirl");
     }
 
@@ -1096,36 +1096,36 @@ void checkGeoEvents() {
         dead.crust.basement.assign(n, petrology::Basement::Craton);
         dead.crust.magmaShare.assign(n, 0.0f);
         dead.ocean.oceanWet.assign(n, 0);
-        const auto sites = extractGeoSites(dead);
+        const auto sites = seismology::extractGeoSites(dead);
         expect(sites.empty(), "tectonically dead planet yields zero seismic/volcanic sites");
-        expect(activeGeoEvents(dead, sites, 100000.0).empty(), "dead planet yields zero active geo events");
+        expect(seismology::activeGeoEvents(dead, sites, 100000.0).empty(), "dead planet yields zero active geo events");
 
         planet::Planet fed = dead;
         fed.tectonics.nucleated = true;
         fed.lid.solidLid.assign(n, 1000.0f);
         fed.lid.divergence[0] = 1e-7f;
         fed.crust.basement[0] = petrology::Basement::Arc;
-        expect(extractGeoSites(fed).empty(), "an active rift or old arc cannot feed a chamber on its own");
+        expect(seismology::extractGeoSites(fed).empty(), "an active rift or old arc cannot feed a chamber on its own");
         fed.lid.divergence[0] = 0.0f;
         fed.crust.felsic.resize(n);
         fed.crust.felsic[0] = 8000.0 * fed.grid->area[0];
         fed.volcanism.feed.resize(n);
         fed.volcanism.feed[0] = {1e-6, 0.0};
-        const auto mafic = extractGeoSites(fed);
+        const auto mafic = seismology::extractGeoSites(fed);
         expect(mafic.size() == 1 && mafic.front().kind == seismology::GeoEventKind::Eruption && !mafic.front().silicic
                && mafic.front().magmaSupplyM3S == fed.volcanism.feed[0].extrusiveM3S,
                "weak paid melt feeds a chamber even without contemporary rift or arc signals");
         fed.volcanism.feed[0].arcM3S = 1e-4 * fed.volcanism.feed[0].extrusiveM3S;
-        const auto traceArc = extractGeoSites(fed);
+        const auto traceArc = seismology::extractGeoSites(fed);
         expect(traceArc.size() == 1 && !traceArc.front().silicic,
                "a trace fraction of hydrous melt preserves a basaltic chamber");
         fed.volcanism.feed[0].arcM3S = 0.5 * fed.volcanism.feed[0].extrusiveM3S;
-        const auto arc = extractGeoSites(fed);
+        const auto arc = seismology::extractGeoSites(fed);
         expect(arc.size() == 1 && arc.front().silicic && arc.front().magmaSupplyM3S == mafic.front().magmaSupplyM3S
                && arc.front().silicaMassFraction > mafic.front().silicaMassFraction,
                "wedge melt enriches the chamber mixture without changing its total magma supply");
         fed.lid.solidLid[0] = 0.0f;
-        expect(extractGeoSites(fed).empty(), "an open cell cannot hold a chamber even after recent melt extraction");
+        expect(seismology::extractGeoSites(fed).empty(), "an open cell cannot hold a chamber even after recent melt extraction");
 
         // The molten Hadean has neither a brittle fault nor a pressurized chamber.
         planet::Planet hadean = fed;
@@ -1136,11 +1136,11 @@ void checkGeoEvents() {
         hadean.lid.strainRate.assign(n, 1.0e-7f);
         hadean.crust.magmaShare.assign(n, 1.0f);
         hadean.volcanism.vents = {{arc.front()}};
-        locateVolcanicVents(hadean);
-        const auto hSites = extractGeoSites(hadean);
+        volcanism::locateVolcanicVents(hadean);
+        const auto hSites = seismology::extractGeoSites(hadean);
         expect(hadean.volcanism.vents.empty() && hSites.empty(),
                "molten Hadean magma ocean publishes neither brittle faults nor retained chambers");
-        expect(activeGeoEvents(hadean, hSites, 1e8).empty(), "molten crust does not hold a pressurized chamber");
+        expect(seismology::activeGeoEvents(hadean, hSites, 1e8).empty(), "molten crust does not hold a pressurized chamber");
     }
 
     // 2. An evolved L4 planet extracts spaced seismic zones and volcanic vents
@@ -1179,7 +1179,7 @@ void checkGeoEvents() {
     int seenQuakes = 0;
     double minMw = 99.0, maxMw = 0.0;
     for (int h = 0; h < 240; ++h) {
-        const auto events = activeGeoEvents(w.planet, w.geoSites, w.instant.seconds + double(h) * 3600.0);
+        const auto events = seismology::activeGeoEvents(w.planet, w.geoSites, w.instant.seconds + double(h) * 3600.0);
         for (const seismology::GeoEvent& ev : events) {
             if (ev.kind != seismology::GeoEventKind::Earthquake) continue;
             ++seenQuakes;
@@ -1205,10 +1205,10 @@ void checkGeoEvents() {
         const geometry::Vec3 dirNear = normalized(geometry::Vec3{1.0, 10.0 / (geometry::PlanetRadius * 0.001), 0.0});   // ~10 km away
         const geometry::Vec3 dirMid = normalized(geometry::Vec3{1.0, 80.0 / (geometry::PlanetRadius * 0.001), 0.0});    // ~80 km away
         const geometry::Vec3 dirFar = normalized(geometry::Vec3{0.0, 1.0, 0.0});                              // ~10,000 km away
-        const seismology::SeismicShaking preArrive = seismicShakingAt(evs, dirMid, 1005.0);           // S-wave needs ~22.9 s
-        const seismology::SeismicShaking nearShake = seismicShakingAt(evs, dirNear, 1006.0);
-        const seismology::SeismicShaking midShake = seismicShakingAt(evs, dirMid, 1026.0);
-        const seismology::SeismicShaking farShake = seismicShakingAt(evs, dirFar, 1026.0);
+        const seismology::SeismicShaking preArrive = seismology::seismicShakingAt(evs, dirMid, 1005.0);           // S-wave needs ~22.9 s
+        const seismology::SeismicShaking nearShake = seismology::seismicShakingAt(evs, dirNear, 1006.0);
+        const seismology::SeismicShaking midShake = seismology::seismicShakingAt(evs, dirMid, 1026.0);
+        const seismology::SeismicShaking farShake = seismology::seismicShakingAt(evs, dirFar, 1026.0);
         expect(preArrive.pgaG == 0.0 && farShake.pgaG == 0.0,
                "no seismic shaking before S-wave arrival or beyond felt range", preArrive.pgaG, farShake.pgaG);
         expect(nearShake.pgaG > 0.15 && nearShake.intensity01 > 0.5 && nearShake.pgaG > midShake.pgaG * 3.0 && midShake.pgaG > 0.01,

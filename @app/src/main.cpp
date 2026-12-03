@@ -468,7 +468,7 @@ int main(int argc, char** argv) {
 
         const derivean::Frame* framePtr = (step && step->frame) ? step->frame.get() : nullptr;
         const derivean::planet::Planet* planetPtr = step ? step->globe.planet.get() : livePlanet.get();
-        const std::vector<derivean::sim::StormCell>* stormsPtr = step ? &step->globe.storms : nullptr;
+        const std::vector<derivean::weather::StormCell>* stormsPtr = step ? &step->globe.storms : nullptr;
         const std::vector<derivean::seismology::GeoEvent>* eventsPtr = step ? &step->globe.activeEvents : nullptr;
         const std::vector<derivean::impacts::ImpactEvent>* impactsPtr = step ? &step->globe.activeImpacts : nullptr;
         const derivean::Inspection* inspPtr = (step && step->inspection) ? &(*step->inspection) : nullptr;
