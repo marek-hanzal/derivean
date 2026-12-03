@@ -373,7 +373,8 @@ void stepSphereHeatPipes(SpherePlanet& planet, double dtYears, core::Workers* wo
                 taken = std::min(taken, localMarine + localFresh);
                 if (taken > 0.0) {
                     const double fromFresh = std::min(taken, localFresh);
-                    const double fromMarine = taken - fromFresh;
+                    const double fromMarine = std::min(localMarine, taken - fromFresh);
+                    taken = fromFresh + fromMarine;
                     if (fromFresh > 0.0) {
                         planet.freshwaterCellM3[size_t(i)] -= fromFresh;
                         planet.freshwaterVolume = std::max(0.0, planet.freshwaterVolume - fromFresh);
