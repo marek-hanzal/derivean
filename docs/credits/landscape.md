@@ -18,9 +18,8 @@ See [hydrology](hydrology.md#budyko-1974-the-mean-water-balance); used by the la
 
 ### Barnes, Lehman and Mulla 2014: priority flood
 Barnes, R., Lehman, C., Mulla, D. (2014). Priority-flood: an optimal depression-filling and watershed-labeling algorithm for digital elevation models. *Computers & Geosciences* 62, 117–127. doi:10.1016/j.cageo.2013.04.024
-- **Model:** cells taken in rising order of water level from the open rim, so every depression fills to its spill point and drains to its outlet; the bucket queue of the integer case.
-- **Used in:** `@simulation/src/landscape/fn/Flood.cpp:11`, `@simulation/src/landscape/fn/Drainage.cpp:58`, `@simulation/src/landscape/fn/TrunkFlow.hpp:19`, `@simulation/src/sphere/fn/SphereSea.cpp`, `@simulation/src/sphere/fn/SphereRivers.cpp`; `docs/simulation.md:71`.
-- **Note:** the code names the method but cites no paper; this is the standard reference for it, added here, not a source the code's author named.
+- **Model:** cells taken in rising order of water level from the open rim (Algorithm 2 with a FIFO pit queue for shortest-path depression breaching), so every depression fills to its spill point and drains continuously to its marine or endorheic-lake outlet without dropping discharge; the bucket queue of the integer case.
+- **Used in:** `@simulation/src/landscape/fn/Flood.cpp:11`, `@simulation/src/landscape/fn/Drainage.cpp:58`, `@simulation/src/landscape/fn/TrunkFlow.hpp:19`, `@simulation/src/sphere/fn/SphereSea.cpp`, `@simulation/src/sphere/fn/SphereRivers.cpp`, `@simulation/src/sphere/fn/SphereLandformFlow.cpp`; `docs/simulation.md:71`.
 
 ### Barnes, Callaghan and Wickert 2020 — depression hierarchies
 

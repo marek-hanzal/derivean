@@ -1,4 +1,4 @@
-// Material transport and allocation of persistent subgrid cuts (345 lines).
+// Material transport and allocation of persistent subgrid cuts (337 lines).
 // Their profile and spatial lookup have their own owners.
 #include "sphere/fn/SphereChannelEvolution.hpp"
 
@@ -103,12 +103,9 @@ bool constrain(SphereChannel& reach, const BedCapacity& stock) {
         reach.depthM[i] = std::min(reach.depthM[i], stock.layers[i]);
     const double height = std::accumulate(reach.depthM.begin(), reach.depthM.end(), 0.0);
     if (height <= 0.0) return false;
-    double scale = std::min(1.0, stock.dryMargin / height);
-    if (stock.head != DryWaterLevel) {
-        double shoulder = 0.0;
-        for (const double f : reach.fraction) shoulder = std::max(shoulder, channelCutShare(f) / (0.45 * (1.0 - f) * (1.0 - f)));
-        scale = std::min(scale, stock.wetMargin / (height * shoulder));
-    }
+    // Purely incised channels (profile <= 0 everywhere) never raise banks above a
+    // standing head; only the dry still-water margin constrains downward incision.
+    const double scale = std::min(1.0, stock.dryMargin / height);
     if (scale <= 0.0) return false;
     for (double& depth : reach.depthM) depth *= scale;
     return true;
@@ -236,19 +233,16 @@ std::shared_ptr<SphereChannels> evolveSphereChannels(
         std::vector<uint32_t> faceStamp;
         std::vector<int32_t> faceHead;
         std::vector<Node> nodes;
-        std::vector<uint32_t> ownedStamp;
         std::vector<int32_t> faces;
+        std::vector<std::pair<double, int32_t>> candidates;
     };
     static thread_local ChannelScratch tls;
     if (tls.faceStamp.size() < grid.triangles.size()) {
         tls.faceStamp.assign(grid.triangles.size(), 0);
         tls.faceHead.assign(grid.triangles.size(), -1);
     }
-    if (tls.ownedStamp.size() < size_t(grid.cells))
-        tls.ownedStamp.assign(size_t(grid.cells), 0);
     if (++tls.gen == 0) {
         std::fill(tls.faceStamp.begin(), tls.faceStamp.end(), 0);
-        std::fill(tls.ownedStamp.begin(), tls.ownedStamp.end(), 0);
         tls.gen = 1;
     }
     const uint32_t gen = tls.gen;
@@ -263,7 +257,7 @@ std::shared_ptr<SphereChannels> evolveSphereChannels(
         }
         return true;
     };
-    const auto place = [&](SphereChannel channel, int32_t owner, std::span<const int32_t> faceList) {
+    const auto place = [&](SphereChannel channel, std::span<const int32_t> faceList) {
         const int32_t cutIndex = int32_t(next->cuts.size());
         for (const int32_t f : faceList) {
             const size_t fi = size_t(f);
@@ -273,7 +267,6 @@ std::shared_ptr<SphereChannels> evolveSphereChannels(
             tls.faceStamp[fi] = gen;
             tls.faceHead[fi] = nodeIdx;
         }
-        tls.ownedStamp[size_t(owner)] = gen;
         next->cuts.push_back(std::move(channel));
     };
     if (previous) {
@@ -285,28 +278,28 @@ std::shared_ptr<SphereChannels> evolveSphereChannels(
             hint = owner;
             sphereChannelCoarseFaces(grid, channel, faces, owner);
             if (constrain(channel, capacity(planet, bed, faces)) && available(channel, faces))
-                place(std::move(channel), owner, faces);
+                place(std::move(channel), faces);
         }
     }
 
     if (drainage) {
         const auto& mesh = *bed.grid;
+        auto& candidates = tls.candidates;
         for (int owner = 0; owner < grid.cells; ++owner) {
             auto& removed = exchange[size_t(owner)].removedM3;
-            if (tls.ownedStamp[size_t(owner)] == gen || removed == std::array<double, 4>{}) continue;
-            std::array<std::pair<double, int32_t>, 32> candidates{};
-            size_t count = 0;
+            if (removed == std::array<double, 4>{}) continue;
+            candidates.clear();
             for (int k = mesh.ownerOffsets[size_t(owner)]; k < mesh.ownerOffsets[size_t(owner + 1)]; ++k) {
                 const int32_t a = mesh.ownedVertices[size_t(k)];
                 const auto& r = drainage->reach[size_t(a)];
                 if (r.downstream < 0 || r.downstream == r.outlet || r.dischargeM3Yr <= 0.0) continue;
                 const double grade = double(drainage->elevation[size_t(a)]) - drainage->elevation[size_t(r.downstream)];
-                if (grade > 0.0 && count < candidates.size()) candidates[count++] = {r.dischargeM3Yr * grade, a};
+                if (grade > 0.0) candidates.emplace_back(r.dischargeM3Yr * grade, a);
             }
-            auto end = candidates.begin() + count;
-            std::sort(candidates.begin(), end, std::greater<>());
-            for (auto it = candidates.begin(); it != end; ++it) {
-                auto proposal = makeCandidate(mesh, *drainage, it->second);
+            std::sort(candidates.begin(), candidates.end(), std::greater<>());
+            for (const auto& [power, vertex] : candidates) {
+                if (removed == std::array<double, 4>{}) break;
+                auto proposal = makeCandidate(mesh, *drainage, vertex);
                 if (proposal.cutAreaM2 <= 0.0) continue;
                 sphereChannelCoarseFaces(grid, proposal.reach, faces, owner);
                 const auto stock = capacity(planet, bed, faces);
@@ -323,8 +316,7 @@ std::shared_ptr<SphereChannels> evolveSphereChannels(
                 if (room >= depthLimit) continue;
                 for (size_t layer = 0; layer < removed.size(); ++layer)
                     removed[layer] -= std::min(removed[layer], proposal.reach.depthM[layer] * proposal.cutAreaM2 / Bulk[layer]);
-                place(std::move(proposal.reach), owner, faces);
-                break;
+                place(std::move(proposal.reach), faces);
             }
         }
     }

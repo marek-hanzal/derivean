@@ -1,8 +1,7 @@
 // Landform evolution shares one layer balance and capacity constraint across
-// advection, fluvial redistribution and changes in the regional bed (488 lines).
+// advection, fluvial redistribution and changes in the regional bed (568 lines).
 #include "sphere/fn/SphereLandform.hpp"
 
-#include "chronology/constant/Timeline.hpp"
 #include "core/service/Workers.hpp"
 #include "geometry/constant/Sphere.hpp"
 #include "landscape/fn/Forcing.hpp"
@@ -17,13 +16,16 @@
 #include "sphere/type/SphereChannels.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <limits>
 
 namespace derivean::sim {
 namespace {
 
-constexpr double IntegrationYears = 16.0 * Myr;
 constexpr std::array<double, 4> BulkScale{1.0, 1.0, FelsicDensity / SedimentDensity, BasaltDensity / SedimentDensity};
+// Float storage guard matching LayerSampleGuard in SphereChannelEvolution.cpp so
+// summing four rounded float layers stays strictly within grid.layerGuard * margin.
+constexpr double LayerFloatGuard = 1.0 - 8.0 * std::numeric_limits<float>::epsilon();
 
 struct RegionalColumn {
     LandformLayers base{};
@@ -41,7 +43,7 @@ struct LandformWorkspace {
     std::vector<uint8_t> affected;
     std::vector<int32_t> affectedOwners;
     std::vector<LandformColumn> columns;
-    std::vector<LandformLayers> scale;
+    std::vector<uint8_t> dirtyOwner;
 };
 
 LandformWorkspace& landformWorkspace() {
@@ -126,15 +128,41 @@ LandformColumn readColumn(const SpherePlanet& planet, const SphereDetailGrid& de
     return column;
 }
 
-double limitedOffset(const SphereDetailGrid& grid, const LandformColumn& column, size_t layer, double offset) {
+void limitVertexRelief(const SphereDetailGrid& grid, const LandformColumn& column, std::array<double, 4>& h) {
     // The normalized chord weights used by the coarse and fine triangles
-    // have slightly different denominators. Reserve this bound on the
-    // layer thickness so positivity extends from vertices to every sample.
-    const double thickness = column.base[layer] * grid.layerGuard;
-    const double margin = 0.24 * grid.layerGuard * column.dryOrWetMargin;
-    const double minimum = column.submerged ? -thickness : -std::min(thickness, margin);
-    const double maximum = column.submerged ? -margin : std::numeric_limits<double>::infinity();
-    return std::clamp(offset, minimum, maximum);
+    // have slightly different denominators. Reserve grid.layerGuard on each
+    // layer thickness and on the total standing-water head margin so positivity
+    // and basin membership extend from fine vertices to every interior sample,
+    // without an artificial 0.24 per-layer cap blocking deep gorge incision.
+    const double guard = grid.layerGuard * LayerFloatGuard;
+    for (size_t layer = 0; layer < h.size(); ++layer) {
+        const double minOffset = -double(column.base[layer]) * guard;
+        if (h[layer] < minOffset) h[layer] = minOffset;
+    }
+    if (!std::isfinite(column.dryOrWetMargin)) return;
+    const double margin = guard * std::abs(double(column.dryOrWetMargin));
+    // Bound the signed side alone (downward cuts on dry land, upward deposition
+    // underwater) so any subsequent conservative shrink factor in [0, 1] keeps
+    // the total elevation strictly inside the basin partition.
+    if (!column.submerged) {
+        double negSum = 0.0;
+        for (double v : h)
+            if (v < 0.0) negSum -= v;
+        if (negSum > margin) {
+            const double scale = negSum > 0.0 ? margin / negSum : 0.0;
+            for (double& v : h)
+                if (v < 0.0) v *= scale;
+        }
+    } else {
+        double posSum = 0.0;
+        for (double v : h)
+            if (v > 0.0) posSum += v;
+        if (posSum > margin) {
+            const double scale = posSum > 0.0 ? margin / posSum : 0.0;
+            for (double& v : h)
+                if (v > 0.0) v *= scale;
+        }
+    }
 }
 
 Vec3 interpolateVector(std::span<const Vec3> field, const TriangleSample& point) {
@@ -193,21 +221,23 @@ void placeRegionalExchange(const SphereDetailGrid& detail,
         if (!column.stableBasin || !column.solid) continue;
         auto& h = output.relief[vertex];
         const auto flux = flow.empty() ? LandformFlow{} : flow[vertex];
-        for (size_t layer = 0; layer < h.size(); ++layer) {
-            double change = h[layer];
+        std::array<double, 4> change{h[0], h[1], h[2], h[3]};
+        for (size_t layer = 0; layer < change.size(); ++layer) {
             // The regional bed already includes the full exchange. Subtract
             // its uniform share and apply its spatial allocation in the reach.
             if (withdrawal[layer] > 0.0)
-                change += exchange.removedM3[layer] * BulkScale[layer]
+                change[layer] += exchange.removedM3[layer] * BulkScale[layer]
                     * (1.0 / area - withdrawWeight(column, flux, layer) / withdrawal[layer]);
             if (layer >= 2 && depositArea > 0.0)
-                change += exchange.depositedM3[layer - 2] * BulkScale[layer]
+                change[layer] += exchange.depositedM3[layer - 2] * BulkScale[layer]
                     * (flux.deposit / depositArea - 1.0 / area);
-
-            // Keep the existing basin partition. For a common head, a
-            // zero-mean correction conserves its volume without a second lake solve.
-            h[layer] = float(limitedOffset(detail, column, layer, change));
-            const double volume = h[layer] * detail.area[vertex];
+        }
+        // Keep the existing basin partition. For a common head, a
+        // zero-mean correction conserves its volume without a second lake solve.
+        limitVertexRelief(detail, column, change);
+        for (size_t layer = 0; layer < h.size(); ++layer) {
+            h[layer] = float(change[layer]);
+            const double volume = double(h[layer]) * detail.area[vertex];
             surplus[layer] += std::max(0.0, volume);
             deficit[layer] += std::max(0.0, -volume);
         }
@@ -240,45 +270,93 @@ void reconcileLandform(SpherePlanet& planet, Workers* workers) {
     auto& ws = landformWorkspace();
     buildRegionalColumns(planet, detail, false, workers, ws.regional);
     const auto& regional = ws.regional;
-    constexpr LandformLayers Full{1, 1, 1, 1};
-    ws.scale.assign(size_t(owners), Full);
-    auto& scale = ws.scale;
-    const auto limits = [&](int begin, int end) {
+    ws.dirtyOwner.assign(size_t(owners), 0);
+    auto& dirtyOwner = ws.dirtyOwner;
+    const auto checkLimits = [&](int begin, int end) {
         for (int owner = begin; owner < end; ++owner) {
-            if (!previous->active[owner]) continue;
-            auto& s = scale[owner];
-            for (int k = detail.ownerOffsets[owner]; k < detail.ownerOffsets[owner + 1]; ++k) {
-                const int vertex = detail.ownedVertices[k];
-                const auto& h = previous->relief[vertex];
+            if (!previous->active[size_t(owner)]) continue;
+            for (int k = detail.ownerOffsets[size_t(owner)]; k < detail.ownerOffsets[size_t(owner) + 1]; ++k) {
+                const int vertex = detail.ownedVertices[size_t(k)];
+                const auto& h = previous->relief[size_t(vertex)];
                 if (h == LandformLayers{}) continue;
                 const auto anchor = sphereDetailAnchorAt(detail, vertex);
                 const auto column = readColumn(planet, detail, regional, vertex, anchor);
                 if (!column.solid || !column.stableBasin) {
-                    s.fill(0.0f);
+                    dirtyOwner[size_t(owner)] = 1;
                     break;
                 }
-                for (size_t layer = 0; layer < h.size(); ++layer) {
-                    if (h[layer] == 0.0f) continue;
-                    const double bound = limitedOffset(detail, column, layer, h[layer]);
-                    s[layer] = std::min(s[layer], float(bound / h[layer]));
+                std::array<double, 4> clamped{h[0], h[1], h[2], h[3]};
+                limitVertexRelief(detail, column, clamped);
+                bool changed = false;
+                for (size_t layer = 0; layer < h.size(); ++layer)
+                    changed |= float(clamped[layer]) != h[layer];
+                if (changed) {
+                    dirtyOwner[size_t(owner)] = 1;
+                    break;
                 }
             }
         }
     };
-    if (workers && owners >= 1024) workers->parallelFor(owners, limits, 256);
-    else limits(0, owners);
-    if (std::all_of(scale.begin(), scale.end(), [&](const auto& s) { return s == Full; })) return;
+    if (workers && owners >= 1024) workers->parallelFor(owners, checkLimits, 256);
+    else checkLimits(0, owners);
+    if (std::all_of(dirtyOwner.begin(), dirtyOwner.end(), [](uint8_t d) { return d == 0; })) return;
 
-    // The same factor applies to the surplus and deficit of a material.
-    // Trimming a single side would create an unpaid layer.
-    const auto applyScale = [&](SphereLandform& target, int begin, int end) {
+    // Clamp only offending vertices locally, then project any residual layer excess
+    // onto the opposite sign within the same owner to preserve per-L5-cell conservation
+    // without uniformly flattening adjacent interfluves.
+    const auto applyReconcile = [&](SphereLandform& target, int begin, int end) {
         for (int owner = begin; owner < end; ++owner) {
-            if (scale[size_t(owner)] == Full) continue;
-            bool nonzero = false;
-            for (int k = detail.ownerOffsets[size_t(owner)]; k < detail.ownerOffsets[size_t(owner) + 1]; ++k) {
-                auto& h = target.relief[size_t(detail.ownedVertices[size_t(k)])];
+            if (!dirtyOwner[size_t(owner)]) continue;
+            const auto vertices = ownedVertices(detail, owner);
+            std::array<bool, 4> layerChanged{};
+            for (int vertex : vertices) {
+                auto& h = target.relief[size_t(vertex)];
+                if (h == LandformLayers{}) continue;
+                const auto anchor = sphereDetailAnchorAt(detail, vertex);
+                const auto column = readColumn(planet, detail, regional, vertex, anchor);
+                if (!column.solid || !column.stableBasin) {
+                    for (size_t layer = 0; layer < h.size(); ++layer) {
+                        if (h[layer] != 0.0f) {
+                            h[layer] = 0.0f;
+                            layerChanged[layer] = true;
+                        }
+                    }
+                    continue;
+                }
+                std::array<double, 4> clamped{h[0], h[1], h[2], h[3]};
+                limitVertexRelief(detail, column, clamped);
                 for (size_t layer = 0; layer < h.size(); ++layer) {
-                    h[layer] *= scale[size_t(owner)][layer];
+                    const float nextVal = float(clamped[layer]);
+                    if (nextVal != h[layer]) {
+                        h[layer] = nextVal;
+                        layerChanged[layer] = true;
+                    }
+                }
+            }
+            std::array<double, 4> surplus{}, deficit{};
+            for (int vertex : vertices) {
+                const auto& h = target.relief[size_t(vertex)];
+                const double a = detail.area[size_t(vertex)];
+                for (size_t layer = 0; layer < h.size(); ++layer) {
+                    if (!layerChanged[layer]) continue;
+                    const double volume = double(h[layer]) * a;
+                    surplus[layer] += std::max(0.0, volume);
+                    deficit[layer] += std::max(0.0, -volume);
+                }
+            }
+            std::array<double, 4> shrinkPositive{1.0, 1.0, 1.0, 1.0};
+            std::array<double, 4> shrinkNegative{1.0, 1.0, 1.0, 1.0};
+            for (size_t layer = 0; layer < surplus.size(); ++layer) {
+                if (!layerChanged[layer]) continue;
+                shrinkPositive[layer] = surplus[layer] > 0.0 ? std::min(1.0, deficit[layer] / surplus[layer]) : 0.0;
+                shrinkNegative[layer] = deficit[layer] > 0.0 ? std::min(1.0, surplus[layer] / deficit[layer]) : 0.0;
+            }
+            bool nonzero = false;
+            for (int vertex : vertices) {
+                auto& h = target.relief[size_t(vertex)];
+                for (size_t layer = 0; layer < h.size(); ++layer) {
+                    if (layerChanged[layer])
+                        h[layer] *= float(h[layer] > 0.0f ? shrinkPositive[layer] : shrinkNegative[layer]);
                     nonzero |= h[layer] != 0.0f;
                 }
             }
@@ -286,10 +364,10 @@ void reconcileLandform(SpherePlanet& planet, Workers* workers) {
         }
     };
     // Retain copy-on-write snapshot semantics (never mutate shared_ptr<const SphereLandform>
-    // via relaxed use_count()) while parallelizing the per-owner scaling sweep.
+    // via relaxed use_count()) while parallelizing the per-owner reconciliation sweep.
     auto next = std::make_shared<SphereLandform>(*previous);
-    if (workers && owners >= 1024) workers->parallelFor(owners, [&](int b, int e) { applyScale(*next, b, e); }, 256);
-    else applyScale(*next, 0, owners);
+    if (workers && owners >= 1024) workers->parallelFor(owners, [&](int b, int e) { applyReconcile(*next, b, e); }, 256);
+    else applyReconcile(*next, 0, owners);
     planet.landform = std::move(next);
 }
 
@@ -313,8 +391,9 @@ std::vector<LandformColumn> readSphereRiverTerrain(const SpherePlanet& planet, W
 
 void advanceSphereLandform(SpherePlanet& planet, Workers* workers, double stepYears, bool runoffAvailable) {
     const auto& previous = planet.landform;
-    const double elapsed = planet.time - (previous ? previous->years : 0.0);
-    const bool routing = runoffAvailable && elapsed >= IntegrationYears &&
+    // Align L7 drainage & relief updates directly with geological steps whenever
+    // authoritative fluvial, coastal, or aeolian exchange is present (no multi-Myr lag).
+    const bool routing = runoffAvailable &&
         std::any_of(planet.landformExchange.begin(), planet.landformExchange.end(),
             [](const SphereRiverExchange& cell) {
                 return cell.removedM3 != std::array<double, 4>{} || cell.depositedM3 != std::array<double, 2>{};
@@ -423,8 +502,9 @@ void advanceSphereLandform(SpherePlanet& planet, Workers* workers, double stepYe
             next->relief[size_t(i)] = previous->relief[size_t(i)];
         }
         auto& h = next->relief[size_t(i)];
-        for (size_t layer = 0; layer < h.size(); ++layer)
-            h[layer] = float(limitedOffset(detail, column, layer, h[layer]));
+        std::array<double, 4> limited{h[0], h[1], h[2], h[3]};
+        limitVertexRelief(detail, column, limited);
+        for (size_t layer = 0; layer < h.size(); ++layer) h[layer] = float(limited[layer]);
         return column;
     };
     std::shared_ptr<SphereChannels> channels;

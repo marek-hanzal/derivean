@@ -27,7 +27,7 @@ struct LandformFlow {
 
 struct LandformDrain {
     int32_t downstream{-1};
-    int32_t outlet{-1}; // Fine vertex in a verified standing-water body.
+    int32_t outlet{-1}; // Fine vertex in a verified standing-water body (ocean or endorheic lake).
     double dischargeM3Yr{};
 };
 

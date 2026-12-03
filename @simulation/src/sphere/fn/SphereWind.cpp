@@ -23,6 +23,7 @@
 #include <array>
 #include <cmath>
 #include <numbers>
+#include <stdexcept>
 #include <vector>
 
 namespace derivean::sim {
@@ -71,12 +72,15 @@ double sandMassFlux(double speed, double airDensity, double grainDensity) {
 
 } // namespace
 
-SphereWindStep transportSphereSand(SpherePlanet& planet, double years, bool annualClimate, Workers* workers) {
+SphereWindStep transportSphereSand(SpherePlanet& planet, double years, bool annualClimate, Workers* workers,
+                                   std::span<SphereRiverExchange> exchange) {
     if (!(years > 0.0 && std::isfinite(years) && planet.state.surfacePressurePa > 0.0 &&
           std::isfinite(planet.state.surfacePressurePa)) || !planet.grid || planet.sediment.empty())
         return {};
     const auto& grid = *planet.grid;
     const size_t count = size_t(grid.cells);
+    if (!exchange.empty() && exchange.size() != count)
+        throw std::invalid_argument("aeolian exchanges must have one entry per cell");
     if (planet.sediment.size() != count || planet.elevation.size() != count) return {};
     const bool hasBasaltSed = planet.basaltSediment.size() == count;
     const double bare = 1.0 - std::clamp(planet.state.landFlora, 0.0, 1.0);
@@ -212,8 +216,14 @@ SphereWindStep transportSphereSand(SpherePlanet& planet, double years, bool annu
             sentFelsic += df;
             sentBasalt += db;
         }
+        const double priorF = planet.sediment[idx];
+        const double priorB = hasBasaltSed ? planet.basaltSediment[idx] : 0.0;
         planet.sediment[idx] = std::max(0.0, planet.sediment[idx] - sentFelsic);
         if (hasBasaltSed) planet.basaltSediment[idx] = std::max(0.0, planet.basaltSediment[idx] - sentBasalt);
+        if (!exchange.empty()) {
+            exchange[idx].removedM3[2] += priorF - planet.sediment[idx];
+            if (hasBasaltSed) exchange[idx].removedM3[3] += priorB - planet.basaltSediment[idx];
+        }
         moved = true;
     }
     if (!moved) return {};
@@ -221,8 +231,14 @@ SphereWindStep transportSphereSand(SpherePlanet& planet, double years, bool annu
     // Arrivals join the bed only after all donors have paid, so a wet
     // receiver traps incoming sand without re-donating in the same step.
     for (size_t i = 0; i < count; ++i) {
+        const double priorF = planet.sediment[i];
+        const double priorB = hasBasaltSed ? planet.basaltSediment[i] : 0.0;
         planet.sediment[i] += arrivingFelsic[i];
         if (hasBasaltSed) planet.basaltSediment[i] += arrivingBasalt[i];
+        if (!exchange.empty()) {
+            exchange[i].depositedM3[0] += planet.sediment[i] - priorF;
+            if (hasBasaltSed) exchange[i].depositedM3[1] += planet.basaltSediment[i] - priorB;
+        }
     }
     return {true};
 }

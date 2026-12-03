@@ -1,4 +1,4 @@
-// Geological wave growth, retreat and conservative deposition at marine faces (353 lines).
+// Geological wave growth, retreat and conservative deposition at marine faces (375 lines).
 #include "sphere/fn/SphereCoast.hpp"
 
 #include "coast/constant/Waves.hpp"
@@ -19,6 +19,7 @@
 #include <cmath>
 #include <mutex>
 #include <numbers>
+#include <stdexcept>
 #include <vector>
 
 namespace derivean::sim {
@@ -186,10 +187,13 @@ double volumeAfter(const Retreat& retreat, double area, double exposed, double y
 
 } // namespace
 
-void erodeSphereCoasts(SpherePlanet& planet, double dtYears, Workers* workers) {
+void erodeSphereCoasts(SpherePlanet& planet, double dtYears, Workers* workers,
+                       std::span<SphereRiverExchange> exchange) {
     if (dtYears <= 0.0 || planet.surfaceWater <= 0.0) return;
     const auto& grid = *planet.grid;
     const size_t n = size_t(grid.cells);
+    if (!exchange.empty() && exchange.size() != n)
+        throw std::invalid_argument("coastal exchanges must have one entry per cell");
     if (planet.basaltSediment.empty()) planet.basaltSediment.assign(n, 0.0);
     const auto pass = [&](const auto& work) {
         if (workers && grid.cells >= 1024) workers->parallelFor(grid.cells, work, 256);
@@ -329,18 +333,36 @@ void erodeSphereCoasts(SpherePlanet& planet, double dtYears, Workers* workers) {
 
     // A fixed order commits the independent face requests. Receivers were
     // marine at the start and are never donors during this interval.
+    const auto cellStocks = [&](size_t cell) {
+        const double res = planet.alteredCrust.empty() ? 0.0 : planet.alteredCrust[cell].residue;
+        return std::array{planet.felsic[cell], planet.basalt[cell] + res,
+                          planet.sediment[cell], planet.basaltSediment[cell]};
+    };
     double releasedWater = 0.0;
     for (int i = 0; i < grid.cells; ++i) {
+        const size_t idx = size_t(i);
         for (const Retreat* result : {&cuts[i].cover, &cuts[i].bedrock}) {
             if (result->volume <= 0.0) continue;
-            const auto cut = cutSphereSurface(planet, size_t(i), result->volume);
+            const auto prior = !exchange.empty() ? cellStocks(idx) : std::array<double, 4>{};
+            const auto cut = cutSphereSurface(planet, idx, result->volume);
+            if (!exchange.empty()) {
+                const auto after = cellStocks(idx);
+                for (size_t part = 0; part < prior.size(); ++part)
+                    exchange[idx].removedM3[part] += prior[part] - after[part];
+            }
             for (int k = 0; k < grid.degree[i]; ++k) {
                 const double fraction = result->faceVolumeRate[k] / result->volumeRate;
                 if (fraction <= 0.0) continue;
-                const int j = grid.neighbors[i][k];
+                const size_t j = size_t(grid.neighbors[i][k]);
+                const double priorF = planet.sediment[j];
+                const double priorB = planet.basaltSediment[j];
                 planet.sediment[j] += fraction * cut.felsic;
                 planet.basaltSediment[j] += fraction * cut.basalt;
-                placeSphereSurfaceWater(planet, size_t(j), fraction * cut.water);
+                if (!exchange.empty()) {
+                    exchange[j].depositedM3[0] += planet.sediment[j] - priorF;
+                    exchange[j].depositedM3[1] += planet.basaltSediment[j] - priorB;
+                }
+                placeSphereSurfaceWater(planet, j, fraction * cut.water);
             }
             releasedWater += cut.water;
             planet.ledger.eroded += cut.volume;

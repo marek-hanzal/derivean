@@ -219,26 +219,26 @@ void checkLiveReserve() {
 }
 
 void checkIncision() {
-    // Analytic profile zero-volume integral & water-section checks.
+    // Analytic non-positive incised profile & zero-shoulder checks.
     constexpr double Frac = 0.15;
     double integral = 0.0;
     constexpr int GridN = 64;
     for (int i = 0; i < GridN; ++i) {
         for (int j = 0; j < GridN - i; ++j) {
-            const double a = (double(i) + 1.0 / 3.0) / GridN;
-            const double b = (double(j) + 1.0 / 3.0) / GridN;
-            const double c = 1.0 - a - b;
-            integral += sampleChannelProfile({a, b, c}, Frac).value;
-            if (i + j + 1 < GridN) {
-                const double a2 = (double(i) + 2.0 / 3.0) / GridN;
-                const double b2 = (double(j) + 2.0 / 3.0) / GridN;
-                const double c2 = 1.0 - a2 - b2;
-                integral += sampleChannelProfile({a2, b2, c2}, Frac).value;
-            }
+            const auto sampleAt = [&](double a, double b) {
+                const double c = 1.0 - a - b;
+                const auto sample = sampleChannelProfile({a, b, c}, Frac);
+                require(sample.value <= 0.0 && (c < Frac || sample.value == 0.0),
+                        "incised channel profile never creates positive raised bank shoulders");
+                integral += sample.value;
+            };
+            sampleAt((double(i) + 1.0 / 3.0) / GridN, (double(j) + 1.0 / 3.0) / GridN);
+            if (i + j + 1 < GridN)
+                sampleAt((double(i) + 2.0 / 3.0) / GridN, (double(j) + 2.0 / 3.0) / GridN);
         }
     }
-    require(std::abs(integral / double(GridN * GridN)) < 2e-3,
-            "signed channel profile and cubic shoulder compensate to zero net volume");
+    require(std::abs(integral / double(GridN * GridN) + channelCutShare(Frac)) < 2e-3,
+            "incised channel profile integrates cleanly to -channelCutShare(f) without artificial shoulders");
 
     // Verify unified channel width matches Leopold & Maddock W_c = 4 * sqrt(Q).
     require(std::abs(sphereChannelWidth(100.0) - 40.0) < 1e-12 && sphereChannelWidth(0.0) == 0.0,

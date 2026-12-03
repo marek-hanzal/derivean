@@ -1,5 +1,9 @@
 #pragma once
 
+#include "sphere/type/SphereRiverExchange.hpp"
+
+#include <span>
+
 namespace derivean::sim {
 
 class Workers;
@@ -14,7 +18,9 @@ struct SphereWindStep {
 // When annualClimate is true, uses planet.temperature and planet.precipitation;
 // dry intervals without annual climate update the hydrostatic datum and use
 // planet.surfaceKelvin with zero rain.
+// If provided, exchanges accumulate cover deflation and deposition per cell.
 SphereWindStep transportSphereSand(SpherePlanet& planet, double years, bool annualClimate,
-                                   Workers* workers = nullptr);
+                                   Workers* workers = nullptr,
+                                   std::span<SphereRiverExchange> exchange = {});
 
 } // namespace derivean::sim

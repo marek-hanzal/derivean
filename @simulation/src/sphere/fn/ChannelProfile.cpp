@@ -30,25 +30,19 @@ ChannelProfileSample sampleChannelProfile(std::array<double, 3> bary, double fra
     if (!validFraction(fraction) || !onFace(bary)) return {};
 
     const auto [a, b, c] = bary;
-    if (c < fraction) {
-        const std::array limits{a / ChannelEndRampShare, b / ChannelEndRampShare, 1.0 - c / fraction};
-        const auto limit = std::min_element(limits.begin(), limits.end());
-        const std::size_t active = std::size_t(limit - limits.begin());
-        ChannelProfileSample result{-std::max(0.0, *limit), {}};
-        // Use the interior derivative on the edges of the half-face, even
-        // where the taper has reached zero.
-        result.gradient[active] = active == 2 ? 1.0 / fraction : -1.0 / ChannelEndRampShare;
-        return result;
-    }
+    // Pure incised valley trough inside c < fraction with undisturbed interfluve outside
+    // (no artificial raised bank shoulders); excavated rock volume is debited from the
+    // authoritative L5 river/delta exchange in SphereChannelEvolution.cpp.
+    if (c >= fraction) return {};
 
-    // The cubic a*b*(c-f) on the outer triangle integrates to (1-f)^5/60 of
-    // the face area; normalizing by channelCutShare(f) gives zero net volume
-    // and peak shoulder amplitude channelCutShare(f) / (0.45 * (1-f)^2).
-    const double outside = 1.0 - fraction;
-    const double square = outside * outside;
-    const double scale = 60.0 * channelCutShare(fraction) / (square * square * outside);
-    const double offset = c - fraction;
-    return {scale * a * b * offset, {scale * b * offset, scale * a * offset, scale * a * b}};
+    const std::array limits{a / ChannelEndRampShare, b / ChannelEndRampShare, 1.0 - c / fraction};
+    const auto limit = std::min_element(limits.begin(), limits.end());
+    const std::size_t active = std::size_t(limit - limits.begin());
+    ChannelProfileSample result{-std::max(0.0, *limit), {}};
+    // Use the interior derivative on the edges of the half-face, even
+    // where the taper has reached zero.
+    result.gradient[active] = active == 2 ? 1.0 / fraction : -1.0 / ChannelEndRampShare;
+    return result;
 }
 
 ChannelWaterSection channelWaterSection(double area, double fraction, double incisionDepthM, double uncutRiseM) {

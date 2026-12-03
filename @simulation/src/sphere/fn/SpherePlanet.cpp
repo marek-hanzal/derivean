@@ -193,12 +193,12 @@ void runGeologicalStep(SpherePlanet& planet, double dtYears, Workers* workers,
             hasStepRiverExchange = true;
             {
                 ScopedSphereTimer timer(prof ? &prof->coastsUs : nullptr);
-                erodeSphereCoasts(planet, dtYears, workers);
+                erodeSphereCoasts(planet, dtYears, workers, planet.landformExchange);
             }
             SphereWindStep wind{};
             {
                 ScopedSphereTimer timer(prof ? &prof->windUs : nullptr);
-                wind = transportSphereSand(planet, dtYears, true, workers);
+                wind = transportSphereSand(planet, dtYears, true, workers, planet.landformExchange);
             }
             const bool eroded = (planet.ledger.eroded != priorEroded) || wind.moved;
             if (eroded) {
@@ -227,10 +227,11 @@ void runGeologicalStep(SpherePlanet& planet, double dtYears, Workers* workers,
         }
     } else {
         std::fill(planet.riverDischarge.begin(), planet.riverDischarge.end(), 0.0f);
+        planet.landformExchange.resize(size_t(planet.grid->cells));
         SphereWindStep wind{};
         {
             ScopedSphereTimer timer(prof ? &prof->windUs : nullptr);
-            wind = transportSphereSand(planet, dtYears, false, workers);
+            wind = transportSphereSand(planet, dtYears, false, workers, planet.landformExchange);
         }
         if (wind.moved) {
             {
