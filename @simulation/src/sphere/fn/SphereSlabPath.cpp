@@ -13,6 +13,7 @@
 #include "petrology/fn/MaficReaction.hpp"
 #include "petrology/fn/SlabCarbonate.hpp"
 #include "petrology/fn/SlabDehydration.hpp"
+#include "rheology/fn/LidStrength.hpp"
 
 #include <algorithm>
 #include <array>
@@ -560,7 +561,7 @@ double slabHingeResistanceNPerM(double intactElasticThicknessM, double donorLidM
     const double descent = (dipRad > 0.0) ? slabDescent(dipRad) : petrology::SlabDescent;
     const double contactWidthM = std::min(std::max(0.0, donorLidM), petrology::ArcDecouplingDepthM) / descent;
     return std::max(slabBendingForceNPerM(intactElasticThicknessM, donorLidM, dipRad),
-                    MegathrustShearStressPa * contactWidthM);
+                    rheology::MegathrustShearStressPa * contactWidthM);
 }
 
 double activeSlabPullThresholdKgPerM(double intactElasticThicknessM, double donorLidM, double dipRad) {

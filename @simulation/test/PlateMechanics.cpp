@@ -10,9 +10,9 @@
 #include "petrology/constant/Crust.hpp"
 #include "petrology/fn/DikeAscent.hpp"
 #include "grid/fn/IcoGrid.hpp"
-#include "sphere/fn/LidMomentum.hpp"
-#include "sphere/fn/LidMomentumInternal.hpp"
-#include "sphere/fn/LidStrength.hpp"
+#include "rheology/fn/LidMomentum.hpp"
+#include "rheology/fn/LidMomentumInternal.hpp"
+#include "rheology/fn/LidStrength.hpp"
 #include "sphere/fn/SphereColumnLoad.hpp"
 #include "sphere/fn/SphereCrust.hpp"
 #include "sphere/fn/SphereCrustWater.hpp"
@@ -48,11 +48,11 @@ void require(bool condition, const char* message) {
 
 void checkRheologyLawsAndContinuity() {
     // 1. Continuous atYield crossover: lidPlasticResponse must have zero jump across cap <-> ductile.
-    const auto prof = prepareLidStrengthProfile(300.0, 80'000.0, 0.06, 0.0, 0.0, 1500.0, 0.0, 1.2e24);
+    const auto prof = rheology::prepareLidStrengthProfile(300.0, 80'000.0, 0.06, 0.0, 0.0, 1500.0, 0.0, 1.2e24);
     double prev = 0.0;
     for (int k = 0; k <= 200; ++k) {
         const double rate = 1.0e-18 * core::exact::pow(10.0, 5.0 * double(k) / 200.0);
-        const double p = lidPlasticResponse(prof, rate, 0.0).plasticStrainPerSecond;
+        const double p = rheology::lidPlasticResponse(prof, rate, 0.0).plasticStrainPerSecond;
         require(p >= prev - 1.0e-22 && p <= rate + 1.0e-22,
                 "lidPlasticResponse plastic strain is monotonically increasing and bounded by strain rate");
         // Verify smooth onset: no discontinuous jump > 2e-16 across adjacent 2.5% log steps.
@@ -62,31 +62,31 @@ void checkRheologyLawsAndContinuity() {
     }
 
     // 2. Anderson (1951) tension/compression asymmetry (~0.30x yield in extension).
-    const double etaComp = lidViscosityForStrain(prof, 1.0e-14, 0.0);
-    const double etaExt = lidViscosityForStrain(prof, 1.0e-14, 1.0);
+    const double etaComp = rheology::lidViscosityForStrain(prof, 1.0e-14, 0.0);
+    const double etaExt = rheology::lidViscosityForStrain(prof, 1.0e-14, 1.0);
     require(etaExt > 0.20 * etaComp && etaExt < 0.45 * etaComp,
             "Anderson extensional yield is ~3x weaker than compressional yield");
 
     // 3. Crustal quartz/feldspar lower-crustal ductile weakness ("jelly sandwich").
-    const auto olivineProf = prepareLidStrengthProfile(300.0, 70'000.0, 0.06, 0.0, 0.0, 1500.0, 0.0, 1.2e24);
-    const auto felsicProf = prepareLidStrengthProfile(300.0, 70'000.0, 0.06, 0.0, 0.0, 1500.0, 55'000.0, 1.2e24);
-    require(lidViscosityForStrain(felsicProf, 1.0e-16, 0.0) < lidViscosityForStrain(olivineProf, 1.0e-16, 0.0),
+    const auto olivineProf = rheology::prepareLidStrengthProfile(300.0, 70'000.0, 0.06, 0.0, 0.0, 1500.0, 0.0, 1.2e24);
+    const auto felsicProf = rheology::prepareLidStrengthProfile(300.0, 70'000.0, 0.06, 0.0, 0.0, 1500.0, 55'000.0, 1.2e24);
+    require(rheology::lidViscosityForStrain(felsicProf, 1.0e-16, 0.0) < rheology::lidViscosityForStrain(olivineProf, 1.0e-16, 0.0),
             "thick felsic crust introduces lower-crustal quartz/feldspar ductile weakness");
 
     // 4. Mature damaged craton weakens fully (no 45% craton damage floor) and stays >= 100x mantle viscosity when intact.
     const double coolMantleVisc = 1.5e21 * mantle::mantleSolidViscosityRatio(1250.0);
-    const auto intactCraton = prepareLidStrengthProfile(288.0, 160'000.0, 0.26, 1.0, 0.0, 1250.0, 35'000.0, 100.0 * coolMantleVisc);
-    const auto riftedCraton = prepareLidStrengthProfile(288.0, 160'000.0, 0.26, 1.0, 1.0, 1500.0, 35'000.0, 1.5e24);
-    require(lidViscosityForStrain(intactCraton, 1.0e-17, 0.0) >= 100.0 * coolMantleVisc,
+    const auto intactCraton = rheology::prepareLidStrengthProfile(288.0, 160'000.0, 0.26, 1.0, 0.0, 1250.0, 35'000.0, 100.0 * coolMantleVisc);
+    const auto riftedCraton = rheology::prepareLidStrengthProfile(288.0, 160'000.0, 0.26, 1.0, 1.0, 1500.0, 35'000.0, 1.5e24);
+    require(rheology::lidViscosityForStrain(intactCraton, 1.0e-17, 0.0) >= 100.0 * coolMantleVisc,
             "intact lithosphere stays >= 100x stiffer than underlying mantle on cooling");
-    require(lidViscosityForStrain(riftedCraton, 1.0e-14, 1.0) < 0.06 * lidViscosityForStrain(intactCraton, 1.0e-14, 0.0),
+    require(rheology::lidViscosityForStrain(riftedCraton, 1.0e-14, 1.0) < 0.06 * rheology::lidViscosityForStrain(intactCraton, 1.0e-14, 0.0),
             "fully damaged continental rift loses >94% of intact craton viscosity down to physical MinFaultFriction");
 
     // 5. Smooth continuous Peierls plasticity across 1054 K (zero >100x discontinuity cliff).
     double prevYield = 1.0e30;
     for (int tK = 1040; tK <= 1070; ++tK) {
         // Uniform-T probe via surfaceKelvin = baseKelvin = tK at large thickness (Byerlee >> Peierls).
-        const auto pT = prepareLidStrengthProfile(double(tK), 200'000.0, 0.60, 0.0, 0.0, double(tK), 0.0, 1.5e24);
+        const auto pT = rheology::prepareLidStrengthProfile(double(tK), 200'000.0, 0.60, 0.0, 0.0, double(tK), 0.0, 1.5e24);
         const double y = pT.layers.yieldIntact[7];
         require(y > 0.0 && y <= prevYield + 1.0,
                 "Peierls yield stress decreases smoothly and remains strictly positive across 1054 K");
@@ -99,27 +99,27 @@ void checkRheologyLawsAndContinuity() {
     // 6. Authoritative lidDamageEvolution: intact 80 km hydrated oceanic plate interior at 1e-16 s^-1
     //    maintains exact zero damage, while 20 km ridges and 30 km continental/cratonic rifts
     //    nucleate and sustain high equilibrium damage across d = 0, 0.50, 0.95 (no mid-damage dead zone).
-    const auto dEqFor = [](const LidStrengthProfile& p, double rateS, double ext, double dmg) {
-        return lidDamageEvolution(p, rateS, ext, 288.0, 1500.0, dmg, 1.0e6).equilibrium;
+    const auto dEqFor = [](const rheology::LidStrengthProfile& p, double rateS, double ext, double dmg) {
+        return rheology::lidDamageEvolution(p, rateS, ext, 288.0, 1500.0, dmg, 1.0e6).equilibrium;
     };
-    const auto intactOcean = prepareLidStrengthProfile(288.0, 80'000.0, 0.16, 0.0, 0.0, 1500.0, 0.0, 1.5e24);
+    const auto intactOcean = rheology::prepareLidStrengthProfile(288.0, 80'000.0, 0.16, 0.0, 0.0, 1500.0, 0.0, 1.5e24);
     require(dEqFor(intactOcean, 1.0e-16, 0.5, 0.0) == 0.0 &&
             dEqFor(intactOcean, 1.0e-16, 0.0, 0.0) == 0.0 &&
             dEqFor(intactOcean, 1.0e-16, 1.0, 0.0) == 0.0,
             "intact 80 km hydrated oceanic plate interior at 1e-16 s^-1 maintains exact zero equilibrium damage");
-    const auto ridge20km = prepareLidStrengthProfile(288.0, 20'000.0, 0.16, 0.0, 0.5, 1500.0, 0.0, 1.5e24);
+    const auto ridge20km = rheology::prepareLidStrengthProfile(288.0, 20'000.0, 0.16, 0.0, 0.5, 1500.0, 0.0, 1.5e24);
     require(dEqFor(ridge20km, 5.0e-14, 1.0, 0.5) > 0.85,
             "20 km oceanic ridge sustains high equilibrium damage under extension");
     for (double d : {0.0, 0.50}) {
-        const auto contRift30km = prepareLidStrengthProfile(288.0, 30'000.0, 0.26, 0.0, d, 1500.0, 35'000.0, 1.5e24);
+        const auto contRift30km = rheology::prepareLidStrengthProfile(288.0, 30'000.0, 0.26, 0.0, d, 1500.0, 35'000.0, 1.5e24);
         require(dEqFor(contRift30km, 1.0e-14, 1.0, d) > 0.70,
                 "30 km non-cratonic continental rift nucleates and sustains high damage across d = 0 and d = 0.50");
     }
-    const auto matureRift30km = prepareLidStrengthProfile(288.0, 30'000.0, 0.26, 0.0, 0.95, 1500.0, 35'000.0, 1.5e24);
+    const auto matureRift30km = rheology::prepareLidStrengthProfile(288.0, 30'000.0, 0.26, 0.0, 0.95, 1500.0, 35'000.0, 1.5e24);
     require(dEqFor(matureRift30km, 1.0e-14, 1.0, 0.95) > 0.35 &&
             dEqFor(matureRift30km, 1.0e-13, 1.0, 0.95) > 0.85,
             "mature d = 0.95 continental rift stays active at 1e-14 s^-1 and sustains > 0.85 at localized fault strain");
-    const auto cratonRift30km = prepareLidStrengthProfile(288.0, 30'000.0, 0.26, 1.0, 0.5, 1500.0, 35'000.0, 1.5e24);
+    const auto cratonRift30km = rheology::prepareLidStrengthProfile(288.0, 30'000.0, 0.26, 1.0, 0.5, 1500.0, 35'000.0, 1.5e24);
     require(dEqFor(cratonRift30km, 1.0e-14, 1.0, 0.5) > 0.80,
             "30 km plume-thinned cratonic rift sustains high damage under extension");
 }
@@ -490,8 +490,8 @@ void checkColdPlanetMultigridBasalDragPreservation() {
     // Cooling-planet stress test (Tp = 1000 K, K/M > 1e7): double-precision Galerkin coarsening
     // + float32 V-cycle must keep L0 SPD and converge cleanly without losing basal drag M.
     const grid::IcoGrid grid = grid::makeIcoGrid(4);
-    const auto geomPtr = prepareLidMomentumGeometry(grid, nullptr);
-    const LidMomentumGeometry& geom = *geomPtr;
+    const auto geomPtr = rheology::prepareLidMomentumGeometry(grid, nullptr);
+    const rheology::LidMomentumGeometry& geom = *geomPtr;
     const size_t n = size_t(grid.cells);
     const double coldPotentialK = 1000.0;
     const double coldSurfaceK = 260.0;
@@ -504,24 +504,24 @@ void checkColdPlanetMultigridBasalDragPreservation() {
     for (size_t i = 0; i < n; ++i) {
         const geometry::Vec3 c = grid.centre[i];
         const double lon = std::atan2(c.y, c.x);
-        const LidStrengthProfile p = prepareLidStrengthProfile(
+        const rheology::LidStrengthProfile p = rheology::prepareLidStrengthProfile(
             coldSurfaceK, 220'000.0, 0.25, 1.0, 0.0, coldPotentialK, 30'000.0,
             petrology::AsthenosphereViscosity * basalScale);
-        const double eta = lidViscosityForStrain(p, 1.0e-16, 0.0);
+        const double eta = rheology::lidViscosityForStrain(p, 1.0e-16, 0.0);
         // Screening length squared = eta * H / BasalDrag; verify K/M > 1e7 regime where float32 Galerkin fails.
         lengthSq[i] = std::max(eta * 220'000.0 / petrology::BasalDrag, 4.0e19 * basalScale);
         const geometry::Vec3 raw{std::sin(lon) * 0.005, std::cos(lon) * 0.005, 0.002};
         target[i] = raw - c * dot(raw, c);
     }
-    LidMomentumWorkspacePtr ws = makeLidMomentumWorkspace();
-    const LidMomentumForcing& forcing = prepareLidMomentumForcing(
+    rheology::LidMomentumWorkspacePtr ws = rheology::makeLidMomentumWorkspace();
+    const rheology::LidMomentumForcing& forcing = rheology::prepareLidMomentumForcing(
         grid, thickness, target, {}, {}, geom, basalDrag, nullptr, *ws);
-    LidSolveOptions opts{};
+    rheology::LidSolveOptions opts{};
     opts.rebuildPreconditioner = true;
     int cgIters = 0;
     opts.cgItersOut = &cgIters;
-    solveLidMomentumPrepared(grid, lengthSq, velocity, nullptr, {}, geom, forcing, *ws, opts);
-    const double forceErr = lidMomentumForceErrorPrepared(grid, lengthSq, velocity, nullptr, geom, forcing, *ws);
+    rheology::solveLidMomentumPrepared(grid, lengthSq, velocity, nullptr, {}, geom, forcing, *ws, opts);
+    const double forceErr = rheology::lidMomentumForceErrorPrepared(grid, lengthSq, velocity, nullptr, geom, forcing, *ws);
     require(ws->mg.l0Factored && cgIters > 0 && cgIters < 200 && std::isfinite(forceErr) && forceErr <= 1.0,
             "cold-planet K/M > 1e7 lid solve keeps L0 SPD via double Galerkin and converges cleanly");
 }
@@ -586,18 +586,18 @@ void checkP1BulkRegularizationAndAccordionSuppression() {
             "converging damaged thrust belt absorbs shortening smoothly without period-2 checkerboard sign flips");
 
     // Verify harmonic bulk scaling vs intact plates directly on LidMomentumForcing.
-    const auto geomPtr = prepareLidMomentumGeometry(grid, nullptr);
+    const auto geomPtr = rheology::prepareLidMomentumGeometry(grid, nullptr);
     std::vector<double> thick(size_t(grid.cells), 120'000.0);
     std::vector<geometry::Vec3> target(size_t(grid.cells), geometry::Vec3{});
-    std::vector<LidColumnStress> intactStress(size_t(grid.cells), {0.0, 4.0e11});
-    std::vector<LidColumnStress> damagedStress = intactStress;
+    std::vector<rheology::LidColumnStress> intactStress(size_t(grid.cells), {0.0, 4.0e11});
+    std::vector<rheology::LidColumnStress> damagedStress = intactStress;
     for (int i = 0; i < grid.cells; ++i) {
         if (p.tectonics.damage[size_t(i)] > 0.5f) damagedStress[size_t(i)].bulkLengthSquared = 1.0e11;
     }
-    LidMomentumWorkspacePtr wsIntact = makeLidMomentumWorkspace();
-    LidMomentumWorkspacePtr wsDamaged = makeLidMomentumWorkspace();
-    const auto& fIntact = prepareLidMomentumForcing(grid, thick, target, intactStress, {}, *geomPtr, {}, nullptr, *wsIntact);
-    const auto& fDamaged = prepareLidMomentumForcing(grid, thick, target, damagedStress, {}, *geomPtr, {}, nullptr, *wsDamaged);
+    rheology::LidMomentumWorkspacePtr wsIntact = rheology::makeLidMomentumWorkspace();
+    rheology::LidMomentumWorkspacePtr wsDamaged = rheology::makeLidMomentumWorkspace();
+    const auto& fIntact = rheology::prepareLidMomentumForcing(grid, thick, target, intactStress, {}, *geomPtr, {}, nullptr, *wsIntact);
+    const auto& fDamaged = rheology::prepareLidMomentumForcing(grid, thick, target, damagedStress, {}, *geomPtr, {}, nullptr, *wsDamaged);
     int mixedCount = 0;
     double meanRatio = 0.0;
     for (size_t t = 0; t < grid.triangles.size(); ++t) {
@@ -619,13 +619,13 @@ void checkP1BulkRegularizationAndAccordionSuppression() {
 void checkRigidOceanicInteriorsAndMagmaAssistedRifting() {
     // 1. Intact hydrated oceanic lithosphere at localFriction = 0.25 and oceanic BasalDrag = 1.25e14
     //    must have a rigid plate screening length lambda >= 5,000 km while damaged boundaries drop >100x.
-    const LidStrengthProfile intactOcean = prepareLidStrengthProfile(
+    const rheology::LidStrengthProfile intactOcean = rheology::prepareLidStrengthProfile(
         288.0, 75'000.0, 0.25, 0.0, 0.0, mantle::PrimordialSolidusK, 0.0, 0.0, 1.0);
-    const LidStrengthProfile faultOcean = prepareLidStrengthProfile(
+    const rheology::LidStrengthProfile faultOcean = rheology::prepareLidStrengthProfile(
         288.0, 75'000.0, 0.25, 0.0, 0.90, mantle::PrimordialSolidusK, 0.0, 0.0, 1.0);
-    const double intactEta = lidViscosityForStrain(intactOcean, 1.0e-16, 0.5);
-    const double faultEta = lidViscosityForStrain(faultOcean, 1.0e-15, 0.5);
-    const double fastFaultEta = lidViscosityForStrain(faultOcean, 1.0e-14, 0.5);
+    const double intactEta = rheology::lidViscosityForStrain(intactOcean, 1.0e-16, 0.5);
+    const double faultEta = rheology::lidViscosityForStrain(faultOcean, 1.0e-15, 0.5);
+    const double fastFaultEta = rheology::lidViscosityForStrain(faultOcean, 1.0e-14, 0.5);
     const double screeningLengthM = std::sqrt(75'000.0 * intactEta / petrology::BasalDrag);
     require(petrology::BasalDrag <= 1.5e14 && screeningLengthM >= 5'000'000.0 && intactEta > 40.0 * faultEta
                 && intactEta > 400.0 * fastFaultEta,
@@ -634,20 +634,20 @@ void checkRigidOceanicInteriorsAndMagmaAssistedRifting() {
     // 2. Magma-assisted continental rifting (Buck 2004; Bialas et al. 2010):
     //    warm sub-continental asthenosphere (+185 K above solidus) lowers extensional viscosity by >3x
     //    and accelerates extensional rift damage while leaving compressional and oceanic strength unchanged.
-    const LidStrengthProfile coldCont = prepareLidStrengthProfile(
+    const rheology::LidStrengthProfile coldCont = rheology::prepareLidStrengthProfile(
         288.0, 120'000.0, 0.55, 0.5, 0.0, mantle::PrimordialSolidusK, 35'000.0, 0.0, 1.0);
-    const LidStrengthProfile warmCont = prepareLidStrengthProfile(
+    const rheology::LidStrengthProfile warmCont = rheology::prepareLidStrengthProfile(
         288.0, 120'000.0, 0.55, 0.5, 0.0, mantle::PrimordialSolidusK + 185.0, 35'000.0, 0.0, 1.0);
-    const LidStrengthProfile warmOcean = prepareLidStrengthProfile(
+    const rheology::LidStrengthProfile warmOcean = rheology::prepareLidStrengthProfile(
         288.0, 75'000.0, 0.25, 0.0, 0.0, mantle::PrimordialSolidusK + 185.0, 0.0, 0.0, 1.0);
-    const double coldCompEta = lidViscosityForStrain(coldCont, 1.0e-15, 0.0);
-    const double warmCompEta = lidViscosityForStrain(warmCont, 1.0e-15, 0.0);
-    const double coldExtEta = lidViscosityForStrain(coldCont, 1.0e-15, 1.0);
-    const double warmExtEta = lidViscosityForStrain(warmCont, 1.0e-15, 1.0);
-    const double oceanExtCold = lidViscosityForStrain(intactOcean, 1.0e-15, 1.0);
-    const double oceanExtWarm = lidViscosityForStrain(warmOcean, 1.0e-15, 1.0);
-    const auto coldDmg = lidDamageEvolution(coldCont, 2.0e-15, 1.0, 288.0, mantle::PrimordialSolidusK, 0.0, 5.0e6, 0.0);
-    const auto warmDmg = lidDamageEvolution(warmCont, 2.0e-15, 1.0, 288.0, mantle::PrimordialSolidusK + 185.0, 0.0, 5.0e6, 0.0);
+    const double coldCompEta = rheology::lidViscosityForStrain(coldCont, 1.0e-15, 0.0);
+    const double warmCompEta = rheology::lidViscosityForStrain(warmCont, 1.0e-15, 0.0);
+    const double coldExtEta = rheology::lidViscosityForStrain(coldCont, 1.0e-15, 1.0);
+    const double warmExtEta = rheology::lidViscosityForStrain(warmCont, 1.0e-15, 1.0);
+    const double oceanExtCold = rheology::lidViscosityForStrain(intactOcean, 1.0e-15, 1.0);
+    const double oceanExtWarm = rheology::lidViscosityForStrain(warmOcean, 1.0e-15, 1.0);
+    const auto coldDmg = rheology::lidDamageEvolution(coldCont, 2.0e-15, 1.0, 288.0, mantle::PrimordialSolidusK, 0.0, 5.0e6, 0.0);
+    const auto warmDmg = rheology::lidDamageEvolution(warmCont, 2.0e-15, 1.0, 288.0, mantle::PrimordialSolidusK + 185.0, 0.0, 5.0e6, 0.0);
     require(coldCompEta == warmCompEta && oceanExtCold == oceanExtWarm
             && warmExtEta < coldExtEta / 3.0 && warmDmg.damageRatePerYear > coldDmg.damageRatePerYear,
             "magma-assisted rifting lowers warm continental extensional yield >3x while preserving compression & ocean");
@@ -657,7 +657,7 @@ void checkExactStressCoupledCompositeCreep() {
     constexpr double RefStrain = 1.0e-15;
     auto makeUniformDuctileProfile = [](float etaDiff, float etaDisl, float etaQuartz,
                                         float yieldPa = 1.0e15f, float capPaS = 1.0e28f) {
-        LidStrengthProfile p{};
+        rheology::LidStrengthProfile p{};
         p.meta.localMaxViscosity = capPaS;
         p.meta.minEtaDiff = etaDiff;
         p.meta.minEtaDisl = etaDisl;
@@ -702,11 +702,11 @@ void checkExactStressCoupledCompositeCreep() {
         {1.0e22f, 2.0e21f, 5.0e20f, "crustal mixed diffusion+olivine+quartz"},
     };
     for (const auto& c : cases) {
-        const LidStrengthProfile p = makeUniformDuctileProfile(c.etaDiff, c.etaDisl, c.etaQuartz);
+        const rheology::LidStrengthProfile p = makeUniformDuctileProfile(c.etaDiff, c.etaDisl, c.etaQuartz);
         double prevEta = std::numeric_limits<double>::infinity();
         for (int k = 0; k <= 40; ++k) {
             const double rate = 1.0e-18 * core::exact::pow(10.0, 8.0 * double(k) / 40.0);
-            const double eta = lidViscosityForStrain(p, rate, 0.0);
+            const double eta = rheology::lidViscosityForStrain(p, rate, 0.0);
             const double relErr = evalCompositeResidual(eta, rate, double(c.etaDiff), double(c.etaDisl), double(c.etaQuartz));
             require(eta > 0.0 && std::isfinite(eta) && relErr < 1.0e-10,
                     "shared-stress composite creep satisfies constitutive equation to < 1e-10 relative residual");
@@ -719,8 +719,8 @@ void checkExactStressCoupledCompositeCreep() {
     // 2. Quantitative check at the 2-way diffusion/olivine crossover (etaDiff == etaDisl at eps_0):
     //    exact shared-stress root satisfies x + x^3.5 = 1 => x = 0.70532... (+41% stiffer than 0.5 harmonic shortcut).
     {
-        const LidStrengthProfile cross2 = makeUniformDuctileProfile(1.0e21f, 1.0e21f, 1.0e30f);
-        const double eta = lidViscosityForStrain(cross2, RefStrain, 0.0);
+        const rheology::LidStrengthProfile cross2 = makeUniformDuctileProfile(1.0e21f, 1.0e21f, 1.0e30f);
+        const double eta = rheology::lidViscosityForStrain(cross2, RefStrain, 0.0);
         const double x = eta / double(cross2.layers.etaDiff[0]);
         require(std::abs((x + core::exact::pow(x, 3.5)) - 1.0) < 1.0e-10 && x > 0.70 && x < 0.71,
                 "2-way diffusion+olivine crossover solves x + x^3.5 = 1 (~0.7053, not 0.5 harmonic shortcut)");
@@ -728,9 +728,9 @@ void checkExactStressCoupledCompositeCreep() {
 
     // 3. Exact limiting log-log slopes d(ln eta)/d(ln eps_dot):
     //    0 for Newtonian diffusion (n = 1), -5/7 for olivine (n = 3.5), -3/4 for quartz (n = 4.0).
-    auto logSlope = [](const LidStrengthProfile& p, double r1, double r2) {
-        const double e1 = lidViscosityForStrain(p, r1, 0.0);
-        const double e2 = lidViscosityForStrain(p, r2, 0.0);
+    auto logSlope = [](const rheology::LidStrengthProfile& p, double r1, double r2) {
+        const double e1 = rheology::lidViscosityForStrain(p, r1, 0.0);
+        const double e2 = rheology::lidViscosityForStrain(p, r2, 0.0);
         return core::exact::log(e2 / e1) / core::exact::log(r2 / r1);
     };
     const double slopeDiff = logSlope(makeUniformDuctileProfile(1.0e20f, 1.0e28f, 1.0e30f), 1.0e-17, 1.0e-13);
@@ -745,8 +745,8 @@ void checkExactStressCoupledCompositeCreep() {
 
     // 4. Physical crustal profile (Gleason & Tullis 1995): felsic layers store quartz separately
     //    (etaQuartz < 1e30 below crustDepth, == 1e30 in mantle) and follow exact n = 4.0 (-3/4 slope).
-    const auto warmCrust = prepareLidStrengthProfile(750.0, 40'000.0, 0.60, 0.0, 0.0, 750.0, 40'000.0, 1.5e24);
-    const auto halfCrust = prepareLidStrengthProfile(300.0, 80'000.0, 0.60, 0.0, 0.0, 1500.0, 40'000.0, 1.5e24);
+    const auto warmCrust = rheology::prepareLidStrengthProfile(750.0, 40'000.0, 0.60, 0.0, 0.0, 750.0, 40'000.0, 1.5e24);
+    const auto halfCrust = rheology::prepareLidStrengthProfile(300.0, 80'000.0, 0.60, 0.0, 0.0, 1500.0, 40'000.0, 1.5e24);
     for (int l = 0; l < 4; ++l)
         require(halfCrust.layers.etaQuartz[size_t(l)] < 0.5e30f, "crustal layers (z < crustDepth) carry active wet quartzite");
     for (int l = 4; l < 8; ++l)
@@ -757,11 +757,11 @@ void checkExactStressCoupledCompositeCreep() {
 
     // 5. Ductile-to-plastic transition consistency on a 3-mechanism quartz-bearing profile:
     //    lidPlasticResponse turns on continuously without a jump at exact shared-stress yield.
-    const LidStrengthProfile yieldTest = makeUniformDuctileProfile(1.0e22f, 1.0e22f, 1.0e21f, 5.0e6f, 1.0e25f);
+    const rheology::LidStrengthProfile yieldTest = makeUniformDuctileProfile(1.0e22f, 1.0e22f, 1.0e21f, 5.0e6f, 1.0e25f);
     double prevP = 0.0;
     for (int k = 0; k <= 120; ++k) {
         const double rate = 1.0e-18 * core::exact::pow(10.0, 6.0 * double(k) / 120.0);
-        const double p = lidPlasticResponse(yieldTest, rate, 0.0).plasticStrainPerSecond;
+        const double p = rheology::lidPlasticResponse(yieldTest, rate, 0.0).plasticStrainPerSecond;
         require(p >= prevP - 1.0e-22 && p <= rate + 1.0e-22,
                 "3-mechanism quartz-bearing lidPlasticResponse is monotonic and bounded by strain rate");
         if (prevP == 0.0 && p > 0.0)

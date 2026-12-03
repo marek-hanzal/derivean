@@ -1,0 +1,161 @@
+#pragma once
+
+#include "core/fn/Approx.hpp"
+#include "petrology/constant/Crust.hpp"
+#include "rheology/fn/LidStrength.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <limits>
+#include <numbers>
+
+namespace derivean::rheology {
+
+inline constexpr double ReferenceStrain = 1.0e-15;
+inline constexpr double MinimumStrain = 1.0e-18;
+// Rigid plate interior ceiling from LidStrength.hpp (Flesch et al. 2000; Rudi et al. 2020).
+inline constexpr double MaximumViscosity = MaximumLithosphereViscosity;
+// Stein & Stein (1992) GDH1 equilibrium oceanic plate thickness (95 km), used for basal/root
+// lithostatic pressure evaluation in basalLidViscosity() and lidRootViscosity().
+inline constexpr double ReferencePlateDepthM = 95'000.0;
+// Hirth & Kohlstedt (2003) Table 1 olivine dislocation & diffusion creep parameters (constant-C_OH rows).
+inline constexpr double StressExponent = 3.5;
+inline constexpr double StrainExponent = 1.0 / StressExponent - 1.0;
+inline constexpr double DryOlivineActVol = 18.0e-6;
+inline constexpr double WetOlivineActVol = 11.0e-6;
+inline constexpr double DryDiffActVol = 6.0e-6;
+inline constexpr double WetDiffActVol = 4.0e-6;
+// Gleason & Tullis (1995) wet quartzite dislocation creep: n = 4.0, Q = 223 kJ/mol.
+inline constexpr double QuartzStressExponent = 4.0;
+// Buck (2004); Bialas et al. (2010): hydrostatic basaltic magma column inside a vertical dike.
+inline constexpr double MagmaDikeTensionRatio =
+    (petrology::FelsicDensity - petrology::BasaltLiquidDensityKgM3) / petrology::FelsicDensity;
+// Bercovici & Ricard (2014) Methods; Hiraga et al. (2010); Austin & Evans (2007) Eq. 3.
+inline constexpr double GrainBoundaryEnergyJm2 = 1.0;
+inline constexpr double DamageWorkPartitionF = 1.0e-3;
+inline constexpr double IntactGrainDiamM = 1.0e-3;
+inline constexpr double MyloniteGrainDiamM = 1.0e-5;
+inline constexpr double IntactGrainDiamUm = IntactGrainDiamM * 1.0e6;
+inline constexpr double GrainSurfaceFactor = 0.5 * std::numbers::pi; // Austin & Evans (2007) Eq. 3: S_v = (pi/2)/d
+inline constexpr double GrainGrowthExponent = 4.0;
+inline constexpr double GrainGrowthActJ = 300'000.0;
+inline constexpr double GrainGrowthG0M4S = 3.0e-9;
+inline constexpr double MaxProfileEta = 1.0e30;
+// Inactive-mechanism threshold below float(MaxProfileEta) = 1.0e30f (~1.000000015e30 in double);
+// active crustal wet quartzite viscosities at T >= 250 K stay <= 8e28 Pa s.
+inline constexpr double ActiveMechanismCeiling = 0.5 * MaxProfileEta;
+
+inline double flerp(double a, double b, double t) { return std::fma(t, b - a, a); }
+
+// Byerlee (1978) + Brace & Kohlstedt (1980) Eq. 1 / Anderson (1951): piecewise frictional shear
+// strength tau_f = min(0.85 * sv', 50 MPa + 0.60 * sv') projected to maximum thrust shear stress
+// tau_max = (sigma_1 - sigma_3) / 2 = tau_f * sqrt(K_p), where sqrt(K_p) = sqrt(1 + mu^2) + mu.
+inline double byerleeThrustShearStressPa(double effectiveVerticalPa) {
+    const double sv = std::max(0.0, effectiveVerticalPa);
+    const double sqrtKpLow = std::sqrt(1.0 + petrology::ByerleeLowFriction * petrology::ByerleeLowFriction) + petrology::ByerleeLowFriction;
+    const double sqrtKpHigh = std::sqrt(1.0 + petrology::ByerleeHighFriction * petrology::ByerleeHighFriction) + petrology::ByerleeHighFriction;
+    return std::min(petrology::ByerleeLowFriction * sv * sqrtKpLow,
+                    (petrology::ByerleeHighCohesionPa + petrology::ByerleeHighFriction * sv) * sqrtKpHigh);
+}
+
+// Anderson (1951) / Brace & Kohlstedt (1980) / Turcotte & Schubert (2014) Eq. 8.33:
+// exact three-regime Mohr-Coulomb maximum shear stress ratios relative to thrust faulting.
+inline double andersonStrikeSlipRatioFor(double internalFriction) {
+    const double mu = std::max(0.0, internalFriction);
+    const double hypot = std::sqrt(1.0 + mu * mu);
+    const double sqrtKp = hypot + mu;
+    return std::clamp(1.0 / (hypot * sqrtKp), 0.15, 1.0);
+}
+
+inline double andersonExtensionRatioFor(double internalFriction) {
+    const double mu = std::max(0.0, internalFriction);
+    const double sinPhi = mu / std::sqrt(1.0 + mu * mu);
+    return std::clamp((1.0 - sinPhi) / (1.0 + sinPhi), 0.15, 1.0);
+}
+
+inline uint32_t encodeMetaValid(double magmaAssist, double andersonExt, bool damaged) {
+    const uint32_t qAssist = uint32_t(std::lround(std::clamp(magmaAssist, 0.0, 1.0) * 32767.0));
+    const uint32_t qExt = uint32_t(std::lround(std::clamp(andersonExt, 0.0, 1.0) * 32767.0));
+    return 1u | (qAssist << 1) | (qExt << 16) | (damaged ? (1u << 31) : 0u);
+}
+
+inline bool decodeMetaDamaged(uint32_t valid) { return (valid & (1u << 31)) != 0u; }
+inline double decodeMagmaAssist(uint32_t valid) { return double((valid >> 1) & 0x7FFFu) * (1.0 / 32767.0); }
+inline double decodeAndersonExt(uint32_t valid) { return double((valid >> 16) & 0x7FFFu) * (1.0 / 32767.0); }
+
+inline double effectiveExtensionRatio(const LidStrengthMeta& meta, double extensionShare) {
+    const double ext = std::clamp(extensionShare, 0.0, 1.0);
+    const double baseExt = decodeAndersonExt(meta.valid);
+    static const double strikeSlipRatio = andersonStrikeSlipRatioFor(petrology::ByerleeHighFriction);
+    if (ext <= 0.5) return flerp(1.0, strikeSlipRatio, 2.0 * ext);
+    const double extOnly = 2.0 * (ext - 0.5);
+    const double assist = decodeMagmaAssist(meta.valid);
+    const double normalTarget = assist > 0.0
+        ? flerp(baseExt, std::min(baseExt, MagmaDikeTensionRatio), assist)
+        : baseExt;
+    return flerp(strikeSlipRatio, normalTarget, extOnly);
+}
+
+inline double blendOlivineEta(double wetEta, double dryEta, double craton) {
+    if (craton <= 0.0) return wetEta;
+    if (craton >= 1.0) return dryEta;
+    return core::approx::exp(flerp(core::approx::log(wetEta), core::approx::log(dryEta), craton));
+}
+
+struct TempStrengthRow {
+    double dryDislEta0{};
+    double wetDislEta0{};
+    double dryDiffEta0{};
+    double wetDiffEta0{};
+    double quartzEta{};
+    double peierlsYield{};
+};
+
+struct DuctileCreepRates {
+    double diff{};
+    double disl{};
+    double quartz{};
+    double total() const { return diff + disl + quartz; }
+    // Exact stress-weighted derivative: sigma * d(eps_total)/d(sigma) = 1*e_diff + 3.5*e_disl + 4.0*e_quartz.
+    double stressWeightedDeriv() const {
+        return diff + StressExponent * disl + QuartzStressExponent * quartz;
+    }
+};
+
+// Exact shared-stress parallel composite creep strain rate (Ranalli 1995 §4.2; Hirth & Kohlstedt 2003
+// Table 1; Gleason & Tullis 1995). Uses only multiplications and IEEE-754 exact std::sqrt.
+inline DuctileCreepRates evalDuctileCreepRates(double stressPa, double etaDiff,
+                                               double etaDislRef, double etaQuartzRef) {
+    DuctileCreepRates r{};
+    if (!(stressPa > 0.0)) return r;
+    r.diff = etaDiff > 0.0 ? (stressPa / (2.0 * etaDiff)) : std::numeric_limits<double>::infinity();
+    if (etaDislRef > 0.0 && etaDislRef < ActiveMechanismCeiling) {
+        const double u = stressPa / (2.0 * etaDislRef * ReferenceStrain);
+        // u^3.5 overflows double near u ~ 1e88; u >= 1e40 already exceeds 1e125 s^-1.
+        r.disl = u < 1.0e40
+            ? ReferenceStrain * (u * u * u * std::sqrt(u))
+            : std::numeric_limits<double>::infinity();
+    } else if (!(etaDislRef > 0.0)) {
+        r.disl = std::numeric_limits<double>::infinity();
+    }
+    if (etaQuartzRef > 0.0 && etaQuartzRef < ActiveMechanismCeiling) {
+        const double v = stressPa / (2.0 * etaQuartzRef * ReferenceStrain);
+        const double v2 = v * v;
+        r.quartz = v < 1.0e40
+            ? ReferenceStrain * (v2 * v2)
+            : std::numeric_limits<double>::infinity();
+    } else if (!(etaQuartzRef > 0.0)) {
+        r.quartz = std::numeric_limits<double>::infinity();
+    }
+    return r;
+}
+
+double logGrainSpan();
+TempStrengthRow tempStrengthAt(double kelvin);
+double strainFactor(double rate);
+double solveCappedDuctileViscosity(double rate, double inverseRate, double cap, double yield,
+                                   double etaDiff, double etaDislRef, double etaQuartzRef,
+                                   double dislStrainFactor, double quartzRoot4);
+
+} // namespace derivean::rheology

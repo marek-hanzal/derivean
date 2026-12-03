@@ -28,10 +28,10 @@
 #include "petrology/fn/FelsicCreep.hpp"
 #include "grid/fn/IcoGrid.hpp"
 #include "sphere/fn/Impacts.hpp"
-#include "sphere/fn/LidConductance.hpp"
-#include "sphere/fn/LidMomentum.hpp"
-#include "sphere/fn/LidMultigrid.hpp"
-#include "sphere/fn/LidStrength.hpp"
+#include "rheology/fn/LidConductance.hpp"
+#include "rheology/fn/LidMomentum.hpp"
+#include "rheology/fn/LidMultigrid.hpp"
+#include "rheology/fn/LidStrength.hpp"
 #include "petrology/fn/MaficReaction.hpp"
 #include "mantle/fn/Mantle.hpp"
 #include "mantle/fn/MantleMelting.hpp"
@@ -246,7 +246,7 @@ void checkParallelLidConductance() {
     constexpr double boundary = 2'000.0;
     constexpr float thick = 98'000.0f;
     std::fill(planet.solidLid.begin(), planet.solidLid.end(), thick);
-    require(sameBudget(lidConductance(planet).inverseMetres(boundary), 1.0 / std::max(boundary, double(thick))),
+    require(sameBudget(rheology::lidConductance(planet.grid.get(), planet.solidLid, planet.state.lithosphereM).inverseMetres(boundary), 1.0 / std::max(boundary, double(thick))),
             "a uniform lid keeps the original one-column resistance");
     double exact = 0.0, area = 0.0, thickness = 0.0;
     for (int i = 0; i < planet.grid->cells; ++i) {
@@ -257,7 +257,7 @@ void checkParallelLidConductance() {
         area += weight;
         thickness += weight * column;
     }
-    const double actual = lidConductance(planet).inverseMetres(boundary);
+    const double actual = rheology::lidConductance(planet.grid.get(), planet.solidLid, planet.state.lithosphereM).inverseMetres(boundary);
     require(sameBudget(actual, exact / area) && actual > 1.0 / std::max(boundary, thickness / area),
             "open and thick parallel columns preserve more heat flow than the mean lid");
     constexpr double seconds = 1.0e4 * astronomy::JulianYear;
@@ -269,29 +269,29 @@ void checkParallelLidConductance() {
 }
 
 void checkLidForceBalance() {
-    const double coolLid = conductiveLidStrength(300.0, 100'000.0, 0.04, 1.0e-15).viscosityPaS;
-    const double warmLid = conductiveLidStrength(1200.0, 100'000.0, 0.04, 1.0e-15).viscosityPaS;
-    const double thinLid = conductiveLidStrength(300.0, 20'000.0, 0.04, 1.0e-15).viscosityPaS;
+    const double coolLid = rheology::conductiveLidStrength(300.0, 100'000.0, 0.04, 1.0e-15).viscosityPaS;
+    const double warmLid = rheology::conductiveLidStrength(1200.0, 100'000.0, 0.04, 1.0e-15).viscosityPaS;
+    const double thinLid = rheology::conductiveLidStrength(300.0, 20'000.0, 0.04, 1.0e-15).viscosityPaS;
     require(coolLid > warmLid && coolLid > thinLid && thinLid > 0.0 &&
-            conductiveLidStrength(300.0, 0.0, 0.04, 1.0e-15).viscosityPaS == 0.0,
+            rheology::conductiveLidStrength(300.0, 0.0, 0.04, 1.0e-15).viscosityPaS == 0.0,
             "the conductive geotherm and increasing confining pressure strengthen intact lids");
     require(std::sqrt(100'000.0 * coolLid / petrology::BasalDrag) > 2.0e6,
             "cold intact sheet can couple motion over continental distances");
-    const auto quiet = conductiveLidStrength(300.0, 100'000.0, 0.04, 0.0);
-    const auto yielding = conductiveLidStrength(300.0, 100'000.0, 0.04, 1.0e-14);
+    const auto quiet = rheology::conductiveLidStrength(300.0, 100'000.0, 0.04, 0.0);
+    const auto yielding = rheology::conductiveLidStrength(300.0, 100'000.0, 0.04, 1.0e-14);
     require(quiet.viscosityPaS > 10.0 * coolLid && quiet.plasticStrainPerSecond == 0.0 &&
             yielding.viscosityPaS < coolLid && yielding.plasticStrainPerSecond > 0.0 &&
             yielding.plasticStrainPerSecond < 1.0e-14,
             "quiet rock resists deformation and only the yielding depth contributes damage");
-    const auto ductileSlow = conductiveLidStrength(1450.0, 100'000.0, 0.12, 1.0e-16);
-    const auto ductileFast = conductiveLidStrength(1450.0, 100'000.0, 0.12, 1.0e-15);
+    const auto ductileSlow = rheology::conductiveLidStrength(1450.0, 100'000.0, 0.12, 1.0e-16);
+    const auto ductileFast = rheology::conductiveLidStrength(1450.0, 100'000.0, 0.12, 1.0e-15);
     require(ductileSlow.plasticStrainPerSecond == 0.0 && ductileFast.plasticStrainPerSecond == 0.0 &&
             std::abs(ductileSlow.viscosityPaS / ductileFast.viscosityPaS - std::pow(10.0, 5.0 / 7.0)) < 0.002,
             "warm unyielded rock follows the dislocation creep rate exponent");
-    const double referenceRecovery = lidDamageRecoveryPerYear(288.0);
+    const double referenceRecovery = rheology::lidDamageRecoveryPerYear(288.0);
     require(sameBudget(referenceRecovery, 1.0 / 160.0e6) &&
-            lidDamageRecoveryPerYear(200.0) < 0.2 * referenceRecovery &&
-            lidDamageRecoveryPerYear(700.0) > 1000.0 * referenceRecovery,
+            rheology::lidDamageRecoveryPerYear(200.0) < 0.2 * referenceRecovery &&
+            rheology::lidDamageRecoveryPerYear(700.0) > 1000.0 * referenceRecovery,
             "cold deformation persists while a hot lid anneals much faster");
     const auto planet = evolveSpherePlanet(42, 0.0, 1);
     const grid::IcoGrid& grid = *planet.grid;
@@ -302,9 +302,9 @@ void checkLidForceBalance() {
         target[i] = cross(geometry::Vec3{0.071, -0.042, 0.035}, grid.centre[i]);
 
     auto velocity = target;
-    std::vector<LidStrain> strain(target.size());
-    const std::vector<LidColumnStress> uniformPressure(target.size(), {1.0e4, LengthSquared});
-    solveLidMomentum(grid, lengthSquared, target, velocity, nullptr, strain, uniformPressure);
+    std::vector<rheology::LidStrain> strain(target.size());
+    const std::vector<rheology::LidColumnStress> uniformPressure(target.size(), {1.0e4, LengthSquared});
+    rheology::solveLidMomentum(grid, lengthSquared, target, velocity, nullptr, strain, uniformPressure);
     for (size_t i = 0; i < velocity.size(); ++i) {
         require(length(velocity[i] - target[i]) < 4.0e-16,
                 "a uniform gravitational column leaves rigid rotation free of internal force");
@@ -312,12 +312,12 @@ void checkLidForceBalance() {
     }
     std::fill(velocity.begin(), velocity.end(), geometry::Vec3{});
     auto cachedVelocity = velocity;
-    const auto geometry = prepareLidMomentumGeometry(grid, nullptr);
-    require(lidMomentumForceError(grid, lengthSquared, target, velocity, nullptr, uniformPressure, {}, *geometry) > 1.0,
+    const auto geometry = rheology::prepareLidMomentumGeometry(grid, nullptr);
+    require(rheology::lidMomentumForceError(grid, lengthSquared, target, velocity, nullptr, uniformPressure, {}, *geometry) > 1.0,
             "the nonlinear force check detects unbalanced basal drag at rest");
-    solveLidMomentum(grid, lengthSquared, target, velocity, nullptr);
-    solveLidMomentum(grid, lengthSquared, target, cachedVelocity, nullptr, {}, {}, {}, geometry.get());
-    require(lidMomentumForceError(grid, lengthSquared, target, cachedVelocity, nullptr, {}, {}, *geometry) <= 1.0,
+    rheology::solveLidMomentum(grid, lengthSquared, target, velocity, nullptr);
+    rheology::solveLidMomentum(grid, lengthSquared, target, cachedVelocity, nullptr, {}, {}, {}, geometry.get());
+    require(rheology::lidMomentumForceError(grid, lengthSquared, target, cachedVelocity, nullptr, {}, {}, *geometry) <= 1.0,
             "the direct force check agrees with the assembled membrane residual");
     for (size_t i = 0; i < velocity.size(); ++i)
         require(length(velocity[i] - target[i]) < 3.0e-4 && length(velocity[i] - cachedVelocity[i]) == 0.0,
@@ -326,7 +326,7 @@ void checkLidForceBalance() {
     const auto& contact = grid.edges.front();
     std::fill(lengthSquared.begin(), lengthSquared.end(), 0.0);
     lengthSquared[contact.left] = lengthSquared[contact.right] = LengthSquared;
-    solveLidMomentum(grid, lengthSquared, target, velocity, nullptr, strain);
+    rheology::solveLidMomentum(grid, lengthSquared, target, velocity, nullptr, strain);
     for (size_t i = 0; i < velocity.size(); ++i) {
         const geometry::Vec3 result = lengthSquared[i] > 0.0 ? target[i] : geometry::Vec3{};
         require(length(velocity[i] - result) < 4.0e-16 && strain[i].strain == 0.0,
@@ -338,45 +338,45 @@ void checkLidForceBalance() {
     velocity[contact.left] = (contact.normal - left * dot(contact.normal, left)) * 0.05;
     velocity[contact.right] = (right * dot(contact.normal, right) - contact.normal) * 0.05;
     std::vector<double> compression(grid.edges.size());
-    lidContactCompression(grid, lengthSquared, velocity, compression, *geometry, nullptr);
+    rheology::lidContactCompression(grid, lengthSquared, velocity, compression, *geometry, nullptr);
     require(compression[0] > 0.0, "the membrane exposes normal stress in a closing solid contact");
     for (auto& v : velocity) v = v * -1.0;
-    lidContactCompression(grid, lengthSquared, velocity, compression, *geometry, nullptr);
+    rheology::lidContactCompression(grid, lengthSquared, velocity, compression, *geometry, nullptr);
     require(compression[0] == 0.0, "extension supplies no compressive underthrust force");
 
     // Verify geometric multigrid hierarchy mathematical invariants on L3 (642 cells).
     {
         const grid::IcoGrid mgGrid = grid::makeIcoGrid(3);
-        std::vector<TangentFrame> frames(size_t(mgGrid.cells));
+        std::vector<rheology::TangentFrame> frames(size_t(mgGrid.cells));
         for (int i = 0; i < mgGrid.cells; ++i) {
             const geometry::Vec3 u = mgGrid.centre[size_t(i)];
             const geometry::Vec3 axis = std::abs(u.z) < 0.9 ? geometry::Vec3{0, 0, 1} : geometry::Vec3{1, 0, 0};
             const geometry::Vec3 x = normalized(cross(axis, u));
             frames[size_t(i)] = {x, cross(u, x)};
         }
-        const LidMultigridHierarchy mg = buildLidMultigridHierarchy(mgGrid, frames);
+        const rheology::LidMultigridHierarchy mg = rheology::buildLidMultigridHierarchy(mgGrid, frames);
         const geometry::Vec3 omega{0.071, -0.042, 0.035};
         // 1. Rigid-rotation prolongation exactness across all levels L0 -> L3 (exact double MG operator).
         for (int l = 0; l < mg.topLevel(); ++l) {
             const grid::IcoGrid& cGrid = mg.gridAt(l);
             const grid::IcoGrid& fGrid = mg.gridAt(l + 1);
             const auto& tr = mg.transitions[size_t(l)];
-            std::vector<TangentVector> uc(size_t(cGrid.cells));
+            std::vector<rheology::TangentVector> uc(size_t(cGrid.cells));
             for (int i = 0; i < cGrid.cells; ++i)
                 uc[size_t(i)] = frames[size_t(i)].coordinates(cross(omega, cGrid.centre[size_t(i)]));
             for (int m = 0; m < int(tr.midpoints.size()); ++m) {
                 const int fIdx = cGrid.cells + m;
                 const auto& mp = tr.midpoints[size_t(m)];
-                const TangentVector got = mp.ru.apply(uc[size_t(mp.u)]) + mp.rv.apply(uc[size_t(mp.v)]);
-                const TangentVector exact = frames[size_t(fIdx)].coordinates(cross(omega, fGrid.centre[size_t(fIdx)]));
-                const TangentVector diff = got - exact;
+                const rheology::TangentVector got = mp.ru.apply(uc[size_t(mp.u)]) + mp.rv.apply(uc[size_t(mp.v)]);
+                const rheology::TangentVector exact = frames[size_t(fIdx)].coordinates(cross(omega, fGrid.centre[size_t(fIdx)]));
+                const rheology::TangentVector diff = got - exact;
                 require(std::sqrt(dot(diff, diff)) < 1.0e-14,
                         "multigrid prolongation reproduces 3D rigid rotations exactly");
             }
         }
         // 2. Zero-fill-in Galerkin identity: v_c^T A_c v_c == (P v_c)^T A_f (P v_c).
-        std::vector<Block2x2> fDiag(size_t(mgGrid.cells));
-        std::vector<Block2x2> fEdges(mgGrid.edges.size());
+        std::vector<rheology::Block2x2> fDiag(size_t(mgGrid.cells));
+        std::vector<rheology::Block2x2> fEdges(mgGrid.edges.size());
         for (int i = 0; i < mgGrid.cells; ++i) {
             const double d = 10.0 + double(i % 7) * 1.3;
             fDiag[size_t(i)] = {d, 0.15, 0.15, d * 1.1};
@@ -388,10 +388,10 @@ void checkLidForceBalance() {
             fDiag[size_t(ed.left)].add({w + 0.1, 0.0, 0.0, w + 0.1});
             fDiag[size_t(ed.right)].add({w + 0.1, 0.0, 0.0, w + 0.1});
         }
-        LidMultigridWorkspace mgWs;
-        setupLidMultigrid(mg, fDiag, fEdges, mgWs, nullptr);
-        const auto quadForm = [](const grid::IcoGrid& g, std::span<const Block2x2> diag,
-                                 std::span<const Block2x2> edges, std::span<const TangentVector> v) {
+        rheology::LidMultigridWorkspace mgWs;
+        rheology::setupLidMultigrid(mg, fDiag, fEdges, mgWs, nullptr);
+        const auto quadForm = [](const grid::IcoGrid& g, std::span<const rheology::Block2x2> diag,
+                                 std::span<const rheology::Block2x2> edges, std::span<const rheology::TangentVector> v) {
             double q = 0.0;
             for (int i = 0; i < g.cells; ++i) q += dot(v[size_t(i)], diag[size_t(i)].apply(v[size_t(i)]));
             for (size_t e = 0; e < g.edges.size(); ++e) {
@@ -404,21 +404,21 @@ void checkLidForceBalance() {
             const grid::IcoGrid& cGrid = mg.gridAt(l);
             const grid::IcoGrid& fGrid = mg.gridAt(l + 1);
             const auto& tr = mg.transitions[size_t(l)];
-            std::vector<TangentVector> vc(size_t(cGrid.cells));
+            std::vector<rheology::TangentVector> vc(size_t(cGrid.cells));
             for (int i = 0; i < cGrid.cells; ++i)
                 vc[size_t(i)] = {std::sin(double(i + 1) * 0.7), std::cos(double(i + 1) * 1.1)};
-            std::vector<TangentVector> vf(size_t(fGrid.cells));
+            std::vector<rheology::TangentVector> vf(size_t(fGrid.cells));
             for (int i = 0; i < cGrid.cells; ++i) vf[size_t(i)] = vc[size_t(i)];
             for (int m = 0; m < int(tr.midpoints.size()); ++m) {
                 const auto& mp = tr.midpoints[size_t(m)];
                 vf[size_t(cGrid.cells + m)] = mp.ru.apply(vc[size_t(mp.u)]) + mp.rv.apply(vc[size_t(mp.v)]);
             }
-            const auto cDiag = std::span<const Block2x2>(mgWs.levels[size_t(l)].diag);
-            const auto cEdges = std::span<const Block2x2>(mgWs.levels[size_t(l)].edges);
-            const auto nextDiag = (l + 1 == mg.topLevel()) ? std::span<const Block2x2>(fDiag)
-                                                           : std::span<const Block2x2>(mgWs.levels[size_t(l + 1)].diag);
-            const auto nextEdges = (l + 1 == mg.topLevel()) ? std::span<const Block2x2>(fEdges)
-                                                            : std::span<const Block2x2>(mgWs.levels[size_t(l + 1)].edges);
+            const auto cDiag = std::span<const rheology::Block2x2>(mgWs.levels[size_t(l)].diag);
+            const auto cEdges = std::span<const rheology::Block2x2>(mgWs.levels[size_t(l)].edges);
+            const auto nextDiag = (l + 1 == mg.topLevel()) ? std::span<const rheology::Block2x2>(fDiag)
+                                                           : std::span<const rheology::Block2x2>(mgWs.levels[size_t(l + 1)].diag);
+            const auto nextEdges = (l + 1 == mg.topLevel()) ? std::span<const rheology::Block2x2>(fEdges)
+                                                            : std::span<const rheology::Block2x2>(mgWs.levels[size_t(l + 1)].edges);
             const double qc = quadForm(cGrid, cDiag, cEdges, vc);
             const double qf = quadForm(fGrid, nextDiag, nextEdges, vf);
             require(std::abs(qc - qf) <= 1.0e-13 * std::max(1.0, std::abs(qf)),
@@ -426,7 +426,7 @@ void checkLidForceBalance() {
         }
         // 3. 1-vs-N thread determinism for solveLidMomentum on L4.
         const grid::IcoGrid l4 = grid::makeIcoGrid(4);
-        const auto l4Geom = prepareLidMomentumGeometry(l4, nullptr);
+        const auto l4Geom = rheology::prepareLidMomentumGeometry(l4, nullptr);
         std::vector<double> l4Len(size_t(l4.cells));
         std::vector<geometry::Vec3> l4Target(size_t(l4.cells));
         for (int i = 0; i < l4.cells; ++i) {
@@ -436,8 +436,8 @@ void checkLidForceBalance() {
         }
         std::vector<geometry::Vec3> vSerial(size_t(l4.cells)), vParallel(size_t(l4.cells));
         core::Workers pool(4);
-        solveLidMomentum(l4, l4Len, l4Target, vSerial, nullptr, {}, {}, {}, l4Geom.get());
-        solveLidMomentum(l4, l4Len, l4Target, vParallel, &pool, {}, {}, {}, l4Geom.get());
+        rheology::solveLidMomentum(l4, l4Len, l4Target, vSerial, nullptr, {}, {}, {}, l4Geom.get());
+        rheology::solveLidMomentum(l4, l4Len, l4Target, vParallel, &pool, {}, {}, {}, l4Geom.get());
         for (size_t i = 0; i < vSerial.size(); ++i)
             require(vSerial[i].x == vParallel[i].x && vSerial[i].y == vParallel[i].y && vSerial[i].z == vParallel[i].z,
                     "multigrid lid momentum solve is bit-identical across thread counts");
@@ -1015,13 +1015,13 @@ void checkSlabContact() {
     std::vector<double> screening(size_t(grid.cells));
     screening[0] = screening[neighbors[0]] = 2.0e12;
     forces[0] = pull;
-    solveLidMomentum(grid, screening, target, response, nullptr, {}, {}, forces);
+    rheology::solveLidMomentum(grid, screening, target, response, nullptr, {}, {}, forces);
     const geometry::Vec3 expected = pull * (astronomy::JulianYear / (grid.area[0] * petrology::BasalDrag));
     require(length(response[0] - expected) <= 1.0e-12 * length(expected) && length(response[neighbors[0]]) == 0.0,
             "force assembly converts the integrated Newtons into basal-drag velocity once");
     std::vector<double> halfDrag(size_t(grid.cells), 0.5);
     std::vector<geometry::Vec3> scaledResponse(size_t(grid.cells));
-    solveLidMomentum(grid, screening, target, scaledResponse, nullptr, {}, {}, forces, nullptr, halfDrag);
+    rheology::solveLidMomentum(grid, screening, target, scaledResponse, nullptr, {}, {}, forces, nullptr, halfDrag);
     require(length(scaledResponse[0] - expected * 2.0) <= 1.0e-12 * length(expected * 2.0),
             "differential basal drag scales force-driven plate speed inversely");
 
@@ -1771,7 +1771,7 @@ void checkUnstableLid() {
     constexpr double thick = 800'000.0;
     constexpr double duration = 8.0e6 * astronomy::JulianYear;
     constexpr double contrast = 1200.0;
-    const double basal = basalLidViscosity();
+    const double basal = rheology::basalLidViscosity();
     const double first = unstableLidAfter(thick, crust, contrast, basal, duration);
     const double later = unstableLidAfter(thick, crust, contrast, basal, 2.0 * duration);
     require(crust < later && later < first && first < thick &&
@@ -1802,7 +1802,7 @@ void checkUnstableLid() {
     const double crustBefore = planet.felsic[0];
     const double rootMidPressurePa = physics::Gravity * (crust * petrology::FelsicDensity + 0.5 * mantle::MantleDensity * (cratonThick - crust));
     const double cratonChem = 0.5 * mantleRootDensityAnomalyKgM3(30.0, rootMidPressurePa);
-    const double cratonFirst = unstableLidAfter(cratonThick, crust, contrast, lidRootViscosity(1.0), duration, cratonChem);
+    const double cratonFirst = unstableLidAfter(cratonThick, crust, contrast, rheology::lidRootViscosity(1.0), duration, cratonChem);
     auto hotter = planet;
     hotter.state.mantlePotentialKelvin += 100.0;
     exchangeSphereCrust(planet, duration / astronomy::JulianYear);
@@ -2013,7 +2013,7 @@ void checkPostTheiaYearZeroAndEnergyBalance(const SpherePlanet& molten) {
             const double eBefore = mantle::mantleEnthalpyJm2(p.state.mantlePotentialKelvin) + surfaceEnthalpyJm2(p)
                                  + storedMagmaticHeat(p) / planetArea;
             stepSphereHeatPipes(p, dtYears);
-            const auto flux = stepPlanetHeat(p, p.time + 0.5 * dtYears, dtSec, lidConductance(p));
+            const auto flux = stepPlanetHeat(p, p.time + 0.5 * dtYears, dtSec, rheology::lidConductance(p.grid.get(), p.solidLid, p.state.lithosphereM));
             mantle::rescaleMantleStokesVelocity(p.mantle, p.state.mantlePotentialKelvin, p.surfaceKelvin);
             p.time += dtYears;
             stepSphereTectonics(p, dtYears, {flux.conductive * dtSec, flux.mantleBoundaryM}, nullptr);
@@ -2047,7 +2047,7 @@ void checkPostTheiaYearZeroAndEnergyBalance(const SpherePlanet& molten) {
 void checkAuthoritativeLidMechanics() {
     // 1. Authoritative L5 solves plate mechanics natively via exact O(N) GMG-PCG.
     const grid::IcoGrid grid5 = grid::makeIcoGrid(AuthoritativeGlobeLevel);
-    const auto geo5 = prepareLidMomentumGeometry(grid5, nullptr);
+    const auto geo5 = rheology::prepareLidMomentumGeometry(grid5, nullptr);
     require(geo5 != nullptr, "authoritative L5 mechanics prepares native GMG-PCG hierarchy");
 
     // 2. Rigid-rotation invariance on authoritative L5 GMG-PCG:
@@ -2137,21 +2137,21 @@ void checkBalik2PhysicsKernels() {
             std::abs(inheritedFaultStrengthShare(SlabFaultWeakeningSlipM) - 0.04) < 1.0e-12 &&
             inheritedFaultStrengthShare(0.5 * SlabFaultWeakeningSlipM) < 0.6,
             "inheritedFaultStrengthShare weakens brittle yield smoothly across 6 km characteristic slip");
-    const auto intactStrength = conductiveLidStrength(288.0, 70'000.0, 0.55, 1.0e-15, 0.0, 0.0, 1500.0, 0.0, 0.0, 0.0, 1.0);
-    const auto faultedStrength = conductiveLidStrength(288.0, 70'000.0, 0.55, 1.0e-15, 0.0, 0.0, 1500.0, 0.0, 0.0, 0.0, 0.10);
+    const auto intactStrength = rheology::conductiveLidStrength(288.0, 70'000.0, 0.55, 1.0e-15, 0.0, 0.0, 1500.0, 0.0, 0.0, 0.0, 1.0);
+    const auto faultedStrength = rheology::conductiveLidStrength(288.0, 70'000.0, 0.55, 1.0e-15, 0.0, 0.0, 1500.0, 0.0, 0.0, 0.0, 0.10);
     require(faultedStrength.viscosityPaS < intactStrength.viscosityPaS &&
             faultedStrength.plasticStrainPerSecond > intactStrength.plasticStrainPerSecond,
             "inherited fault slip weakens brittle yield in conductiveLidStrength without touching ductile interiors");
     {
         const grid::IcoGrid grid = grid::makeIcoGrid(2);
-        const auto geo = prepareLidMomentumGeometry(grid, nullptr);
+        const auto geo = rheology::prepareLidMomentumGeometry(grid, nullptr);
         std::vector<double> lenSq(size_t(grid.cells), 1.0e11);
         std::vector<double> plastic(size_t(grid.cells), 1.0);
         std::vector<geometry::Vec3> rotVel(size_t(grid.cells));
         const geometry::Vec3 omega{0.02, -0.01, 0.015};
         for (int i = 0; i < grid.cells; ++i) rotVel[size_t(i)] = cross(omega, grid.centre[size_t(i)]);
         std::vector<double> comp(grid.edges.size()), locClose(grid.edges.size()), locOpen(grid.edges.size());
-        lidContactCompression(grid, lenSq, rotVel, comp, *geo, nullptr, plastic, locClose, nullptr, false, locOpen);
+        rheology::lidContactCompression(grid, lenSq, rotVel, comp, *geo, nullptr, plastic, locClose, nullptr, false, locOpen);
         double maxOpenRot = 0.0;
         for (double v : locOpen) maxOpenRot = std::max(maxOpenRot, v);
         require(maxOpenRot < 1.0e-12, "localizedOpening is zero under rigid-body plate rotation");
@@ -2538,7 +2538,7 @@ void testGeologicalAgeSeek() {
         const double beforeEscaped = hot.ledger.escapedWater;
         const double beforeEnergy = mantle::mantleEnthalpyJm2(hot.state.mantlePotentialKelvin) + surfaceEnthalpyJm2(hot);
         const double dtYears = 10.0e6;
-        const auto balance = stepPlanetHeat(hot, hot.time + 0.5 * dtYears, dtYears * astronomy::JulianYear, lidConductance(hot));
+        const auto balance = stepPlanetHeat(hot, hot.time + 0.5 * dtYears, dtYears * astronomy::JulianYear, rheology::lidConductance(hot.grid.get(), hot.solidLid, hot.state.lithosphereM));
         const double afterEnergy = mantle::mantleEnthalpyJm2(hot.state.mantlePotentialKelvin) + surfaceEnthalpyJm2(hot);
         const double expectedDelta = (balance.absorbed + balance.radiogenic - balance.outgoing)
             * dtYears * astronomy::JulianYear;
@@ -2558,7 +2558,7 @@ void testGeologicalAgeSeek() {
         coreTest.state.innerCoreRadiusM = mantle::innerCoreRadiusM(4155.0);
         const double coreE0 = mantle::coreEnthalpyJm2(coreTest.state.coreKelvin);
         const double ic0 = coreTest.state.innerCoreRadiusM;
-        const auto coreFlux = stepPlanetHeat(coreTest, 4.5e9, 100.0e6 * astronomy::JulianYear, lidConductance(coreTest));
+        const auto coreFlux = stepPlanetHeat(coreTest, 4.5e9, 100.0e6 * astronomy::JulianYear, rheology::lidConductance(coreTest.grid.get(), coreTest.solidLid, coreTest.state.lithosphereM));
         const double coreE1 = mantle::coreEnthalpyJm2(coreTest.state.coreKelvin);
         require(coreTest.state.coreKelvin < 4155.0 && coreTest.state.innerCoreRadiusM > ic0 &&
                 coreTest.state.cmbHeatFlux > 0.0 &&
@@ -2569,7 +2569,7 @@ void testGeologicalAgeSeek() {
         SpherePlanet steamPlateau = hot;
         steamPlateau.state.magmaOceanClosed = true;
         steamPlateau.surfaceKelvin = 520.0;
-        stepPlanetHeat(steamPlateau, 7.5e9, 1.0e5 * astronomy::JulianYear, lidConductance(steamPlateau));
+        stepPlanetHeat(steamPlateau, 7.5e9, 1.0e5 * astronomy::JulianYear, rheology::lidConductance(steamPlateau.grid.get(), steamPlateau.solidLid, steamPlateau.state.lithosphereM));
         require(steamPlateau.state.surfaceThermalResponse < 0.25,
                 "atmospheric horizontal heat-transport conductance bounds steam-plateau thermal response");
         // Reversible magmaOceanClosed: Red Giant insolation (12.17 Gyr) remelts surface,
@@ -2585,7 +2585,7 @@ void testGeologicalAgeSeek() {
         rgb.ledger.iceSheetWater = 1.0e16;
         rgb.ledger.waterInventory += 1.0e16;
         const double tpBeforeRgb = rgb.state.mantlePotentialKelvin;
-        const auto rgbFlux = stepPlanetHeat(rgb, astronomy::PresentAge + 12.17e9 - 4.57e9, 1.0e6 * astronomy::JulianYear, lidConductance(rgb));
+        const auto rgbFlux = stepPlanetHeat(rgb, astronomy::PresentAge + 12.17e9 - 4.57e9, 1.0e6 * astronomy::JulianYear, rheology::lidConductance(rgb.grid.get(), rgb.solidLid, rgb.state.lithosphereM));
         require(!rgb.state.magmaOceanClosed && rgb.surfaceKelvin >= mantle::PrimordialLiquidusK &&
                 rgbFlux.conductive < 0.0 && rgb.state.mantlePotentialKelvin > tpBeforeRgb &&
                 rgb.state.oxygenBar < 0.05,
@@ -2813,7 +2813,7 @@ void testGeologicalAgeSeek() {
         require(std::abs(gfSum - 1.0) < 1.0e-12, "grid-free open magma radiation::HeatContext conserves unit area");
         // Zero-duration stepPlanetHeat returns finite diagnostic fluxes without division by zero.
         SpherePlanet zeroDt = direct;
-        const auto zeroFlux = stepPlanetHeat(zeroDt, zeroDt.time, 0.0, lidConductance(zeroDt));
+        const auto zeroFlux = stepPlanetHeat(zeroDt, zeroDt.time, 0.0, rheology::lidConductance(zeroDt.grid.get(), zeroDt.solidLid, zeroDt.state.lithosphereM));
         require(std::isfinite(zeroFlux.absorbed) && std::isfinite(zeroFlux.outgoing) && std::isfinite(zeroFlux.conductive),
                 "stepPlanetHeat handles zero-duration calls without NaN");
 

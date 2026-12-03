@@ -3,11 +3,16 @@
 #include <array>
 #include <cstdint>
 
-namespace derivean::sim {
+namespace derivean::rheology {
 
 // Rigid plate interior viscosity ceiling (~1.5e24 Pa s; Flesch et al. 2000; Rudi et al. 2020,
 // docs/credits/planet.md). Dry cratonic strength contrast emerges from Hirth & Kohlstedt (2003).
 inline constexpr double MaximumLithosphereViscosity = 1.5e24;
+// Gao & Wang (2014), credits/planet.md: representative megathrust shear stress (~15 MPa)
+// at plate-boundary reference strain rate (~5e-15 s^-1, ~3 cm/yr across ~200 km).
+inline constexpr double MegathrustShearStressPa = 15.0e6;
+inline constexpr double MegathrustRefStrainPerSec = 5.0e-15;
+inline constexpr double MegathrustViscosityPaS = MegathrustShearStressPa / (2.0 * MegathrustRefStrainPerSec);
 
 struct LidStrength {
     double viscosityPaS{};
@@ -107,4 +112,4 @@ double lidRootViscosity(double cratonShare = 0.0);
 // First-order damage annealing rate at the midpoint of the conductive lid.
 double lidDamageRecoveryPerYear(double surfaceKelvin, double baseKelvin = 1500.0);
 
-} // namespace derivean::sim
+} // namespace derivean::rheology

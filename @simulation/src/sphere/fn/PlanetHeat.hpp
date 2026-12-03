@@ -7,6 +7,10 @@ namespace derivean::radiation {
 struct PlanetClouds;
 } // namespace derivean::radiation
 
+namespace derivean::rheology {
+struct LidConductance;
+} // namespace derivean::rheology
+
 namespace derivean::sim {
 
 struct PlanetHeatFlux {
@@ -18,13 +22,11 @@ struct PlanetHeatFlux {
     double mantleBoundaryM; // m equivalent thermal boundary-layer thickness below the lid
 };
 
-struct LidConductance;
-
 radiation::HeatContext planetHeatContext(const SpherePlanet& planet);
 double mobileLidShareFor(const SpherePlanet& planet);
 void initializePlanetHeat(SpherePlanet& planet);
 PlanetHeatFlux stepPlanetHeat(SpherePlanet& planet, double midAge, double seconds,
-                              const LidConductance& lid, const radiation::HeatContext* context = nullptr,
+                              const rheology::LidConductance& lid, const radiation::HeatContext* context = nullptr,
                               const radiation::PlanetClouds* initialClouds = nullptr,
                               radiation::PlanetClouds* initialCloudsOut = nullptr);
 double surfaceEnthalpyJm2(const SpherePlanet& planet);

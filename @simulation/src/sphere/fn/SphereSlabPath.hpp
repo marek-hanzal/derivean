@@ -216,11 +216,6 @@ struct SlabPathReturn {
 inline constexpr double SlabStressGuideEfficiency = 0.14;
 inline constexpr double MaxNetSlabPullNPerM = 5.3e12;
 inline constexpr double DeepSlabResidenceYears = 24.0e6;
-// Gao & Wang (2014), credits/planet.md: representative megathrust shear stress (~15 MPa)
-// at plate-boundary reference strain rate (~5e-15 s^-1, ~3 cm/yr across ~200 km).
-inline constexpr double MegathrustShearStressPa = 15.0e6;
-inline constexpr double MegathrustRefStrainPerSec = 5.0e-15;
-inline constexpr double MegathrustViscosityPaS = MegathrustShearStressPa / (2.0 * MegathrustRefStrainPerSec);
 // Li & Gurnis (2024), credits/planet.md: characteristic shear-zone weakening slip (~6 km).
 inline constexpr double SlabFaultWeakeningSlipM = 6'000.0;
 

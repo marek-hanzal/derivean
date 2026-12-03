@@ -12,7 +12,7 @@
 #include "sphere/fn/CarbonChemistry.hpp"
 #include "sphere/fn/CarbonWeathering.hpp"
 #include "grid/fn/IcoGrid.hpp"
-#include "sphere/fn/LidConductance.hpp"
+#include "rheology/fn/LidConductance.hpp"
 #include "sphere/fn/PlanetWater.hpp"
 #include "petrology/fn/BasaltCarbonSolubility.hpp"
 #include "petrology/fn/MeltHeat.hpp"
@@ -230,7 +230,7 @@ void checkCondensation() {
            "condensation includes the IAPWS latent heat", radiation::waterVaporisationHeat(550.0));
 
     auto thermal = evolveSpherePlanet(42, 0.0, 1);
-    const auto lid = lidConductance(thermal);
+    const auto lid = rheology::lidConductance(thermal.grid.get(), thermal.solidLid, thermal.state.lithosphereM);
     constexpr double IntervalYears = 1.0e5;
     constexpr double IntervalSeconds = IntervalYears * astronomy::JulianYear;
     for (int i = 0; i < 40; ++i) {
@@ -1887,8 +1887,8 @@ void checkWave2WeatheringAlbedoSaltAndCarbon() {
                mantleWet.state.bondAlbedo - dry.state.bondAlbedo,
                mantleWet.surfaceKelvin - dry.surfaceKelvin);
 
-        const auto lidDry = lidConductance(dry);
-        const auto lidWet = lidConductance(mantleWet);
+        const auto lidDry = rheology::lidConductance(dry.grid.get(), dry.solidLid, dry.state.lithosphereM);
+        const auto lidWet = rheology::lidConductance(mantleWet.grid.get(), mantleWet.solidLid, mantleWet.state.lithosphereM);
         const auto fDry = stepPlanetHeat(dry, astronomy::PresentAge, 0.0, lidDry);
         const auto fWet = stepPlanetHeat(mantleWet, astronomy::PresentAge, 0.0, lidWet);
         expect(fDry.absorbed == fWet.absorbed && fDry.outgoing == fWet.outgoing,

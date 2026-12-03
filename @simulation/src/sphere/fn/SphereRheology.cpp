@@ -13,9 +13,9 @@
 #include "physics/constant/Water.hpp"
 #include "petrology/constant/Crust.hpp"
 #include "petrology/fn/CrustHydration.hpp"
-#include "sphere/fn/LidBlock.hpp"
-#include "sphere/fn/LidMomentum.hpp"
-#include "sphere/fn/LidStrength.hpp"
+#include "rheology/fn/LidBlockSchedule.hpp"
+#include "rheology/fn/LidMomentum.hpp"
+#include "rheology/fn/LidStrength.hpp"
 #include "petrology/fn/MagmaComposition.hpp"
 #include "sphere/fn/SphereColumnLoad.hpp"
 #include "sphere/fn/SphereLid.hpp"
@@ -38,24 +38,24 @@ namespace derivean::sim {
 struct SphereRheologyWorkspace {
     static constexpr int MaxAnderson = 6;
     static constexpr int GramEntries = MaxAnderson + (MaxAnderson * (MaxAnderson + 1)) / 2;
-    LidMomentumWorkspacePtr lidWs;
+    rheology::LidMomentumWorkspacePtr lidWs;
     std::vector<double> surfaceKelvin;
     std::vector<double> localMantleK;
-    std::vector<LidStrain> rates;
+    std::vector<rheology::LidStrain> rates;
     std::vector<geometry::Vec3> basalTarget;
-    std::vector<LidColumnStress> columnStress;
+    std::vector<rheology::LidColumnStress> columnStress;
     std::vector<geometry::Vec3> slabPull;
     std::vector<double> basalDragScale;
     std::vector<double> passiveDragScale;
     std::vector<double> triCompliance;
     std::vector<double> donorStressGuide;
     std::vector<double> cachedLid;
-    std::vector<LidStrengthMeta> strengthMeta;
-    std::vector<LidStrengthLayers> strengthLayers;
+    std::vector<rheology::LidStrengthMeta> strengthMeta;
+    std::vector<rheology::LidStrengthLayers> strengthLayers;
     std::vector<uint32_t> pathStart;
     std::vector<uint8_t> hasOutgoingSlab;
     std::vector<double> lengthSquared, updated;
-    std::vector<LidStrain> bestRates;
+    std::vector<rheology::LidStrain> bestRates;
     std::vector<double> bestLengths;
     std::vector<double> plasticFrac;
     std::vector<float> damageScratch;
@@ -75,7 +75,7 @@ void SphereRheologyWorkspaceDeleter::operator()(SphereRheologyWorkspace* ws) con
 
 SphereRheologyWorkspacePtr makeSphereRheologyWorkspace() {
     auto ws = SphereRheologyWorkspacePtr(new SphereRheologyWorkspace());
-    ws->lidWs = makeLidMomentumWorkspace();
+    ws->lidWs = rheology::makeLidMomentumWorkspace();
     return ws;
 }
 
@@ -83,7 +83,7 @@ namespace {
 
 inline double flerp(double a, double b, double t) { return std::fma(t, b - a, a); }
 
-LidColumnStress columnStressFromLoad(const SpherePlanet& planet, int cell, const SphereColumnLoad& load,
+rheology::LidColumnStress columnStressFromLoad(const SpherePlanet& planet, int cell, const SphereColumnLoad& load,
                                      double dtYears) {
     const double potential = load.potential * astronomy::JulianYear / petrology::BasalDrag;
     // Linearized crustal thickening restoring stiffness dG/dln(h_c) (England & McKenzie 1982;
@@ -167,7 +167,7 @@ SlabDynamics slabDynamicsForContact(const SpherePlanet& planet, const LidFlow& f
     return computeSlabDynamics({donorLid, intactTe, excessKgM2, overTrenchwardMPerYr, convMPerYr, viscRatio});
 }
 
-double extensionShareFor(const LidStrain& r) {
+double extensionShareFor(const rheology::LidStrain& r) {
     if (!(r.strain > 1.0e-18)) return 0.5;
     return std::clamp(0.5 + 0.5 * (r.divergence / r.strain), 0.0, 1.0);
 }
@@ -215,7 +215,7 @@ void prepareColumnsAndProfiles(SpherePlanet& planet, double dtYears, LidHeat lid
     const size_t nSize = size_t(n);
     ws.surfaceKelvin.resize(nSize);
     ws.localMantleK.resize(nSize);
-    ws.rates.assign(nSize, LidStrain{});
+    ws.rates.assign(nSize, rheology::LidStrain{});
     ws.basalTarget.resize(nSize);
     ws.columnStress.resize(nSize);
     const bool hasUnderthrust = !planet.tectonics.underthrust.empty();
@@ -314,7 +314,7 @@ void prepareColumnsAndProfiles(SpherePlanet& planet, double dtYears, LidHeat lid
     // from MinFaultFriction to 1.0 of the donor plate's physical trench-hinge resistance (Lallemand
     // et al. 2008; Conrad & Hager 1999) so slab pull drives the trailing oceanic stress guide rather
     // than tearing a 1-cell back-trench dipole (Conrad & Lithgow-Bertelloni 2002; Schellart 2004).
-    constexpr double MegathrustCompliance = MegathrustViscosityPaS / MaximumLithosphereViscosity;
+    constexpr double MegathrustCompliance = rheology::MegathrustViscosityPaS / rheology::MaximumLithosphereViscosity;
     const double logMegathrustCompliance = core::exact::log(MegathrustCompliance);
     const auto applyMegathrust = [&](int donor, const grid::IcoEdge& edge, double pullKg) {
         if (donor < 0 || !(edge.length > 0.0) || !(pullKg > 0.0)) return;
@@ -404,7 +404,7 @@ void prepareColumnsAndProfiles(SpherePlanet& planet, double dtYears, LidHeat lid
                     : 1.0;
                 const double inheritedFault = flerp(1.0, rawInherited, guideScale);
                 const double localAnomalyK = std::max(0.0, ws.localMantleK[size_t(i)] - planet.state.mantlePotentialKelvin);
-                prepareLidStrengthProfileInto(
+                rheology::prepareLidStrengthProfileInto(
                     ws.surfaceKelvin[size_t(i)], thickness, localFriction,
                     ws.strengthMeta[size_t(i)], ws.strengthLayers[size_t(i)],
                     craton, effDamage, ambientK, felsicM, minLidMaxVisc, inheritedFault, localAnomalyK);
@@ -559,8 +559,8 @@ void computeSlabPull(const SpherePlanet& planet, const LidFlow& flow, core::Work
 }
 
 // Returns true when ws.lidWs->tangentVelocity and triStrain match the final committed velocity.
-bool runAndersonPicard(SpherePlanet& planet, const LidMomentumGeometry& geometry,
-                       const LidMomentumForcing& forcing, core::Workers* workers, SphereRheologyWorkspace& ws) {
+bool runAndersonPicard(SpherePlanet& planet, const rheology::LidMomentumGeometry& geometry,
+                       const rheology::LidMomentumForcing& forcing, core::Workers* workers, SphereRheologyWorkspace& ws) {
     const grid::IcoGrid& grid = *planet.grid;
     const int n = grid.cells;
     const size_t nSize = size_t(n);
@@ -576,7 +576,7 @@ bool runAndersonPicard(SpherePlanet& planet, const LidMomentumGeometry& geometry
     constexpr int GramEntries = SphereRheologyWorkspace::GramEntries;
     ws.aaX.resize(nSize);
     ws.aaF.resize(nSize);
-    const int blocks = lidBlockCount(n);
+    const int blocks = rheology::lidBlockCount(n);
     ws.gramBlocks.resize(size_t(blocks));
     ws.deltaSqBlocks.resize(size_t(blocks));
     core::Workers* workPool = n >= 2048 ? workers : nullptr;
@@ -595,14 +595,14 @@ bool runAndersonPicard(SpherePlanet& planet, const LidMomentumGeometry& geometry
     for (int pass = 0; pass <= MaxPicardPasses; ++pass) {
         if (prof) prof->picardPasses.fetch_add(1, std::memory_order_relaxed);
         forCells(n, workers, [&](int begin, int end) {
-            computeLidLengthSquaredBatch(begin, end, ws.cachedLid.data(), ws.rates.data(),
-                                         ws.strengthMeta.data(), ws.strengthLayers.data(),
-                                         ws.updated.data());
+            rheology::computeLidLengthSquaredBatch(begin, end, ws.cachedLid.data(), ws.rates.data(),
+                                                   ws.strengthMeta.data(), ws.strengthLayers.data(),
+                                                   ws.updated.data());
         });
 
         if (pass > 0) {
-            const double error = lidMomentumForceErrorPrepared(grid, ws.updated, planet.velocity, workers,
-                                                               geometry, forcing, lidWs, true);
+            const double error = rheology::lidMomentumForceErrorPrepared(grid, ws.updated, planet.velocity, workers,
+                                                                         geometry, forcing, lidWs, true);
             if (error <= 1.0) {
                 ws.lengthSquared.swap(ws.updated);
                 planet.tectonics.lastForceError = error;
@@ -618,7 +618,7 @@ bool runAndersonPicard(SpherePlanet& planet, const LidMomentumGeometry& geometry
             if (improved) {
                 bestError = error;
                 if (pass < MaxPicardPasses) {
-                    saveLidBestPicardState(lidWs, ws.rates, ws.bestRates, ws.updated, ws.bestLengths, workPool);
+                    rheology::saveLidBestPicardState(lidWs, ws.rates, ws.bestRates, ws.updated, ws.bestLengths, workPool);
                     hasSavedBest = true;
                 }
             }
@@ -628,7 +628,7 @@ bool runAndersonPicard(SpherePlanet& planet, const LidMomentumGeometry& geometry
                     stateMatchesBest = true;
                     bestError = error;
                 } else if (std::isfinite(bestError)) {
-                    restoreLidBestTangentVelocity(lidWs);
+                    rheology::restoreLidBestTangentVelocity(lidWs);
                     ws.rates.swap(ws.bestRates);
                     ws.lengthSquared.swap(ws.bestLengths);
                     stateMatchesBest = false;
@@ -653,7 +653,7 @@ bool runAndersonPicard(SpherePlanet& planet, const LidMomentumGeometry& geometry
                     slot = aaOrder[size_t(aaCount)];
                     ++aaCount;
                 }
-                forLidBlocks(n, workPool, [&](int block, int first, int last) {
+                rheology::forLidBlocks(n, workPool, [&](int block, int first, int last) {
                     std::array<double, GramEntries> acc{};
                     for (int i = first; i < last; ++i) {
                         const bool valid = ws.lengthSquared[size_t(i)] > 0.0 && ws.updated[size_t(i)] > 0.0;
@@ -737,7 +737,7 @@ bool runAndersonPicard(SpherePlanet& planet, const LidMomentumGeometry& geometry
             ws.deltaSqBlocks.assign(size_t(blocks), 0.0);
             if (usedAnderson) {
                 const double stepBound = (error > prevError || pass >= 24) ? 0.75 : 2.0;
-                forLidBlocks(n, workPool, [&](int block, int first, int last) {
+                rheology::forLidBlocks(n, workPool, [&](int block, int first, int last) {
                     double sumSq = 0.0;
                     for (int i = first; i < last; ++i) {
                         if (!ws.aaActive[size_t(i)]) continue;
@@ -766,7 +766,7 @@ bool runAndersonPicard(SpherePlanet& planet, const LidMomentumGeometry& geometry
                 // oscillations damp out cleanly (Walker & Ni 2011; Rudi et al. 2020).
                 if (spike) aaCount = 0;
                 else if (aaCount > 0) --aaCount;
-                forLidBlocks(n, workPool, [&](int block, int first, int last) {
+                rheology::forLidBlocks(n, workPool, [&](int block, int first, int last) {
                     double sumSq = 0.0;
                     for (int i = first; i < last; ++i) {
                         if (!ws.aaActive[size_t(i)]) continue;
@@ -809,16 +809,16 @@ bool runAndersonPicard(SpherePlanet& planet, const LidMomentumGeometry& geometry
                             || (pass == MaxPicardPasses - 1);
         if (rebuildMg) rmsDeltaLogSinceMg = 0.0;
         int cgIters = 0;
-        solveLidMomentumPrepared(grid, ws.lengthSquared, planet.velocity, workers, ws.rates,
-                                 geometry, forcing, lidWs,
-                                 {tolScale, rebuildMg, pass > 0, false, &cgIters, false});
+        rheology::solveLidMomentumPrepared(grid, ws.lengthSquared, planet.velocity, workers, ws.rates,
+                                           geometry, forcing, lidWs,
+                                           {tolScale, rebuildMg, pass > 0, false, &cgIters, false});
         if (pass == 0) baseCgIters = std::max(4, cgIters);
         else if (tolScale <= 1.5 && baseCgIters <= 4) baseCgIters = std::max(4, cgIters);
         prevCgIters = cgIters;
     }
 
-    recoverLidShearRates(grid, geometry, forcing, lidWs, ws.lengthSquared, ws.rates, stateMatchesBest, workers);
-    projectLidVelocity(grid, geometry, lidWs, planet.velocity, workers);
+    rheology::recoverLidShearRates(grid, geometry, forcing, lidWs, ws.lengthSquared, ws.rates, stateMatchesBest, workers);
+    rheology::projectLidVelocity(grid, geometry, lidWs, planet.velocity, workers);
     return stateMatchesBest;
 }
 
@@ -861,7 +861,7 @@ void updateDamageAndRates(SpherePlanet& planet, double dtYears, core::Workers* w
                 : r.strain;
             const double extShare = extensionShareFor(r);
             const double old = hasDamage ? std::clamp(double(planet.tectonics.damage[size_t(i)]), 0.0, 1.0) : 0.0;
-            const auto evo = lidDamageEvolution(ws.strengthMeta[size_t(i)], ws.strengthLayers[size_t(i)],
+            const auto evo = rheology::lidDamageEvolution(ws.strengthMeta[size_t(i)], ws.strengthLayers[size_t(i)],
                                                 effStrain / astronomy::JulianYear, extShare,
                                                 ws.surfaceKelvin[size_t(i)], ws.localMantleK[size_t(i)],
                                                 old, dtYears, double(planet.magmaShare[size_t(i)]));
@@ -874,9 +874,9 @@ void updateDamageAndRates(SpherePlanet& planet, double dtYears, core::Workers* w
     });
     ws.anyContinentalRiftCandidate = false;
     {
-        const int blocks = lidBlockCount(n);
+        const int blocks = rheology::lidBlockCount(n);
         ws.deltaSqBlocks.assign(size_t(blocks), 0.0);
-        forLidBlocks(n, n >= 2048 ? workers : nullptr, [&](int block, int first, int last) {
+        rheology::forLidBlocks(n, n >= 2048 ? workers : nullptr, [&](int block, int first, int last) {
             for (int i = first; i < last; ++i) {
                 if (planet.felsic[size_t(i)] > 0.0) {
                     ws.deltaSqBlocks[size_t(block)] = 1.0;
@@ -898,7 +898,7 @@ void updateDamageAndRates(SpherePlanet& planet, double dtYears, core::Workers* w
                 double d = double(ws.damageScratch[size_t(i)]);
                 if (ws.damageActive[size_t(i)]) {
                     const uint8_t deg = grid.degree[size_t(i)];
-                    const double recRate = lidDamageRecoveryPerYear(ws.surfaceKelvin[size_t(i)], ws.localMantleK[size_t(i)]);
+                    const double recRate = rheology::lidDamageRecoveryPerYear(ws.surfaceKelvin[size_t(i)], ws.localMantleK[size_t(i)]);
                     const double regWeight = std::min(1.0 / double(deg), (thickness * thickness) * invH2 * recRate * dtYears);
                     if (regWeight > 0.0) {
                         double nbrSum = 0.0;
@@ -918,7 +918,7 @@ void updateDamageAndRates(SpherePlanet& planet, double dtYears, core::Workers* w
     }
 }
 
-void projectEdgeFluxAndContact(const SpherePlanet& planet, const LidMomentumGeometry& geometry,
+void projectEdgeFluxAndContact(const SpherePlanet& planet, const rheology::LidMomentumGeometry& geometry,
                                core::Workers* workers, SphereRheologyWorkspace& ws, LidFlow& flow,
                                bool reuseCachedState) {
     const grid::IcoGrid& grid = *planet.grid;
@@ -976,19 +976,19 @@ void projectEdgeFluxAndContact(const SpherePlanet& planet, const LidMomentumGeom
             const double craton = cratonShareAt(planet, size_t(i));
             const double localFriction = effectiveColumnFriction(planet, size_t(i), planetHasOcean, hasElevation, hasAltered);
             const double felsicM = planet.felsic[size_t(i)] / grid.area[size_t(i)];
-            const auto intact = prepareLidStrengthProfile(
+            const auto intact = rheology::prepareLidStrengthProfile(
                 ws.surfaceKelvin[size_t(i)], thickness, localFriction,
                 craton, 0.0, ws.localMantleK[size_t(i)], felsicM, minLidMaxVisc, 1.0, 0.0);
             const auto& r = ws.rates[size_t(i)];
             const double extShare = extensionShareFor(r);
-            const double intactVisc = lidViscosityForStrain(intact.meta, intact.layers,
-                                                            r.strain * InvJulianYear, extShare);
+            const double intactVisc = rheology::lidViscosityForStrain(intact.meta, intact.layers,
+                                                                      r.strain * InvJulianYear, extShare);
             ws.updated[size_t(i)] = std::max(ws.lengthSquared[size_t(i)], thickness * intactVisc * InvBasalDrag);
         }
     });
-    lidContactCompression(grid, ws.updated, planet.velocity, flow.compression, geometry, workers,
-                          ws.plasticFrac, flow.localizedClosing, ws.lidWs.get(), reuseCachedState,
-                          flow.localizedOpening);
+    rheology::lidContactCompression(grid, ws.updated, planet.velocity, flow.compression, geometry, workers,
+                                    ws.plasticFrac, flow.localizedClosing, ws.lidWs.get(), reuseCachedState,
+                                    flow.localizedOpening);
 }
 
 } // namespace
@@ -1003,7 +1003,7 @@ void solveSphereRheology(SpherePlanet& planet, double dtYears, LidHeat lidHeat, 
         localWs = makeSphereRheologyWorkspace();
         wsPtr = localWs.get();
     } else if (!wsPtr->lidWs) {
-        wsPtr->lidWs = makeLidMomentumWorkspace();
+        wsPtr->lidWs = rheology::makeLidMomentumWorkspace();
     }
     auto& ws = *wsPtr;
 
@@ -1027,10 +1027,10 @@ void solveSphereRheology(SpherePlanet& planet, double dtYears, LidHeat lidHeat, 
     }
 
     auto& geometry = planet.tectonics.lidGeometry;
-    if (!geometry) geometry = prepareLidMomentumGeometry(grid, workers);
-    const auto& forcing = prepareLidMomentumForcing(grid, ws.cachedLid, ws.basalTarget, ws.columnStress,
-                                                    ws.slabPull, *geometry, ws.basalDragScale, workers,
-                                                    *ws.lidWs, ws.passiveDragScale, ws.triCompliance);
+    if (!geometry) geometry = rheology::prepareLidMomentumGeometry(grid, workers);
+    const auto& forcing = rheology::prepareLidMomentumForcing(grid, ws.cachedLid, ws.basalTarget, ws.columnStress,
+                                                              ws.slabPull, *geometry, ws.basalDragScale, workers,
+                                                              *ws.lidWs, ws.passiveDragScale, ws.triCompliance);
     const bool reuseCachedState = runAndersonPicard(planet, *geometry, forcing, workers, ws);
     updateDamageAndRates(planet, dtYears, workers, ws);
     projectEdgeFluxAndContact(planet, *geometry, workers, ws, flow, reuseCachedState);

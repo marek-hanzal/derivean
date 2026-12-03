@@ -16,7 +16,7 @@
 #include "petrology/fn/CrustHydration.hpp"
 #include "petrology/fn/FelsicChannelProfile.hpp"
 #include "petrology/fn/FelsicCreep.hpp"
-#include "sphere/fn/LidStrength.hpp"
+#include "rheology/fn/LidStrength.hpp"
 #include "petrology/fn/MaficReaction.hpp"
 #include "sphere/fn/SphereColumnLoad.hpp"
 #include "sphere/fn/SphereCrustWater.hpp"
@@ -361,7 +361,7 @@ void exchangeSphereCrust(SpherePlanet& planet, double dtYears, core::Workers* wo
                             const double rootM = std::max(0.0, rigidDepth - column.crustM);
                             if (rootM > 0.0) {
                                 constexpr double ViscousRtPrefactor = 0.15; // Houseman & Molnar (1997)
-                                const double keelVisc = lidRootViscosity(keel) * mantle::mantleSolidViscosityRatio(ambientK);
+                                const double keelVisc = rheology::lidRootViscosity(keel) * mantle::mantleSolidViscosityRatio(ambientK);
                                 erodeRateSec += ViscousRtPrefactor * mantle::MantleDensity * petrology::LithosphereExpansion
                                     * contrastK * physics::Gravity * rootM / std::max(1.0, keelVisc);
                             } else {
@@ -393,7 +393,7 @@ void exchangeSphereCrust(SpherePlanet& planet, double dtYears, core::Workers* wo
                     const double deepCraton = postCratonShare * depletedRootShare;
                     const double rootMidPressurePa = physics::Gravity * (crustM * petrology::FelsicDensity + 0.5 * mantle::MantleDensity * rootM);
                     const double chemicalDensityKgM3 = 0.5 * mantleRootDensityAnomalyKgM3(petrology::CratonMaxDepletionPercent * deepCraton, rootMidPressurePa);
-                    const double lidVisc = lidRootViscosity(deepCraton) * mantle::mantleSolidViscosityRatio(ambientK);
+                    const double lidVisc = rheology::lidRootViscosity(deepCraton) * mantle::mantleSolidViscosityRatio(ambientK);
                     // Lithospheric roots pushed deeper than MaxLithosphereDepthM (~300 km;
                     // Jordan 1978; Lee et al. 2011) detach into convecting mantle.
                     const double drippedLid = unstableLidAfter(rigidDepth, crustM, contrastK, lidVisc, seconds,

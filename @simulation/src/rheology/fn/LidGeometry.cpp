@@ -1,5 +1,5 @@
 // SoA P1 surface-element geometry, sequential shear/bulk stencils, and 1st/2nd-ring flank stencils.
-#include "sphere/fn/LidMomentumInternal.hpp"
+#include "rheology/fn/LidMomentumInternal.hpp"
 
 #include "geometry/constant/Sphere.hpp"
 
@@ -8,7 +8,7 @@
 #include <cassert>
 #include <cmath>
 
-namespace derivean::sim {
+namespace derivean::rheology {
 namespace {
 
 int localVertex(const grid::IcoTriangle& face, int cell) {
@@ -219,4 +219,4 @@ std::shared_ptr<const LidMomentumGeometry> prepareLidMomentumGeometry(const grid
     return std::make_shared<const LidMomentumGeometry>(buildGeometry(grid, workers));
 }
 
-} // namespace derivean::sim
+} // namespace derivean::rheology

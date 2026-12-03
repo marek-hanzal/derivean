@@ -7,10 +7,13 @@
 #include <memory>
 #include <vector>
 
+namespace derivean::rheology {
+struct LidMomentumGeometry;
+} // namespace derivean::rheology
+
 namespace derivean::sim {
 
 struct ArcGeometry;
-struct LidMomentumGeometry;
 
 struct SlabWater {
     double shallow{}; // m³ mineral-bound water from the upper hydrated crust
@@ -55,7 +58,7 @@ struct SphereTectonics {
     std::vector<SlabPathContact> underthrust; // sparse directed shallow paths in donor order
     std::vector<ArcSupply> arcSupply; // previous interval's throughput at the wedge columns
     std::shared_ptr<const ArcGeometry> arcGeometry;
-    std::shared_ptr<const LidMomentumGeometry> lidGeometry;
+    std::shared_ptr<const rheology::LidMomentumGeometry> lidGeometry;
     double lastForceError{}; // latest viscoplastic nonlinear force residual (<= 1.0 converged)
     bool lastSolveConverged{true}; // true when nonlinear solver met force error <= 1.0
 };

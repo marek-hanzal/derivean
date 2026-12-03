@@ -22,7 +22,9 @@
 #include "mantle/fn/Mantle.hpp"
 #include "mantle/fn/MantleWater.hpp"
 #include "sphere/fn/CarbonChemistry.hpp"
-#include "sphere/fn/LidConductance.hpp"
+#include "mantle/fn/CoreHeat.hpp"
+#include "rheology/fn/LidConductance.hpp"
+#include "sphere/fn/PlanetWater.hpp"
 #include "sphere/fn/PlanetCarbon.hpp"
 #include "sphere/fn/PlanetWater.hpp"
 
@@ -48,7 +50,7 @@ double smooth01(double x) {
     return t * t * (3.0 - 2.0 * t);
 }
 
-double interiorFlux(double potentialKelvin, double surfaceKelvin, const LidConductance& lid, double mobileShare) {
+double interiorFlux(double potentialKelvin, double surfaceKelvin, const rheology::LidConductance& lid, double mobileShare) {
     const double boundary = mantle::mantleBoundaryDepth(potentialKelvin, surfaceKelvin, mobileShare);
     // Conductive lid and convective TBL use the thicker controlling layer within each column,
     // combined in parallel across the sphere. See the thermal resistance entry in credits/planet.md.
@@ -290,7 +292,7 @@ double solveSurfaceKelvin(double previous, double maxKelvin, Residual residual) 
     }
 }
 
-void setSurface(SpherePlanet& planet, const SurfaceColumn& column, const LidConductance& lid,
+void setSurface(SpherePlanet& planet, const SurfaceColumn& column, const rheology::LidConductance& lid,
                 const radiation::HeatContext& ctx, const radiation::PlanetClouds& clouds,
                 mantle::MantleWaterPartition mantleWater, MagmaCarbonPartition carbon, double kelvin,
                 double incidentWm2, bool hasIceSheet, double mobileShare, double peakAnomaly) {
@@ -399,7 +401,7 @@ radiation::HeatContext planetHeatContext(const SpherePlanet& planet) {
 
 void initializePlanetHeat(SpherePlanet& planet) {
     const SurfaceColumn column = surfaceColumn(planet);
-    const LidConductance lid = lidConductance(planet);
+    const rheology::LidConductance lid = rheology::lidConductance(planet.grid.get(), planet.solidLid, planet.state.lithosphereM);
     const radiation::HeatContext ctx = buildHeatContext(planet);
     // Gate surface snow, sea-ice, and cloud albedo strictly on actual surface + atmospheric
     // water (vapor + liquid + continental ice sheets), never mantle or crustal bound water.
@@ -450,7 +452,7 @@ void initializePlanetHeat(SpherePlanet& planet) {
 }
 
 PlanetHeatFlux stepPlanetHeat(SpherePlanet& planet, double midAge, double seconds,
-                              const LidConductance& lid, const radiation::HeatContext* context,
+                              const rheology::LidConductance& lid, const radiation::HeatContext* context,
                               const radiation::PlanetClouds* initialClouds,
                               radiation::PlanetClouds* initialCloudsOut) {
     const SurfaceColumn column = surfaceColumn(planet);

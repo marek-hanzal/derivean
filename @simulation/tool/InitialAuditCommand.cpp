@@ -10,7 +10,7 @@
 #include "physics/constant/Earth.hpp"
 #include "mantle/fn/SilicateThermal.hpp"
 #include "petrology/constant/Crust.hpp"
-#include "sphere/fn/LidConductance.hpp"
+#include "rheology/fn/LidConductance.hpp"
 #include "sphere/fn/PlanetWater.hpp"
 #include "sphere/fn/PlanetCarbon.hpp"
 #include "radiation/fn/PlanetClouds.hpp"
@@ -217,7 +217,7 @@ void runEnergyBalanceAudit(uint64_t seed, core::Workers* workers) {
             const double hpDiff = std::abs((eMag1 - eMag0) - hpAccount);
             maxHpDiff = std::max(maxHpDiff, hpDiff);
 
-            const auto cond = lidConductance(p, workers);
+            const auto cond = rheology::lidConductance(p.grid.get(), p.solidLid, p.state.lithosphereM, workers);
             const auto flux = stepPlanetHeat(p, p.time + 0.5 * ph.dtYr, dtSec, cond);
             p.time += ph.dtYr;
             stepSphereTectonics(p, ph.dtYr, {flux.conductive * dtSec, flux.mantleBoundaryM}, workers);
@@ -249,7 +249,7 @@ void runStepConvergence(uint64_t seed, core::Workers* workers) {
         double tSolid = -1.0;
         const int nSteps = int(std::round(3.0e6 / dt));
         for (int s = 0; s < nSteps; ++s) {
-            const auto cond = lidConductance(p, workers);
+            const auto cond = rheology::lidConductance(p.grid.get(), p.solidLid, p.state.lithosphereM, workers);
             stepPlanetHeat(p, p.time + 0.5 * dt, dt * astronomy::JulianYear, cond);
             p.time += dt;
             if (tSolid < 0.0 && p.state.magmaOceanClosed) tSolid = p.time;

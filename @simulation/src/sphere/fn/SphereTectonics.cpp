@@ -10,7 +10,7 @@
 #include "mantle/constant/Mantle.hpp"
 #include "physics/constant/Earth.hpp"
 #include "petrology/constant/Crust.hpp"
-#include "sphere/fn/LidStrength.hpp"
+#include "rheology/fn/LidStrength.hpp"
 #include "spectral/fn/SpectralBasis.hpp"
 #include "sphere/fn/SphereCrust.hpp"
 #include "mantle/fn/Mantle.hpp"
@@ -501,7 +501,7 @@ void stepSphereTectonics(SpherePlanet& planet, double dtYears, LidHeat lidHeat, 
                 const double anomaly = hasMantleTemp ? double(planet.mantleTemp[size_t(i)]) : 0.0;
                 const double localSurface = planet.surfaceKelvin + planet.state.surfaceThermalResponse * anomaly;
                 const double ambientK = planet.state.mantlePotentialKelvin + anomaly;
-                const double interval = dtYears * lidDamageRecoveryPerYear(localSurface, ambientK);
+                const double interval = dtYears * rheology::lidDamageRecoveryPerYear(localSurface, ambientK);
                 const double healed = -core::exact::expm1(-interval);
                 const double added = rate * dtYears * (interval > 0.0 ? healed / interval : 1.0);
                 const double next = double(history[size_t(i)]) * (1.0 - healed) + added;

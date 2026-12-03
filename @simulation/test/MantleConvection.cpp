@@ -12,7 +12,10 @@
 #include "mantle/fn/MantleWater.hpp"
 #include "mantle/fn/SilicateThermal.hpp"
 #include "petrology/constant/Crust.hpp"
-#include "sphere/fn/LidConductance.hpp"
+#include "mantle/fn/MantleMelting.hpp"
+#include "mantle/fn/MantleStokes.hpp"
+#include "rheology/fn/LidConductance.hpp"
+#include "sphere/fn/PlanetWater.hpp"
 #include "sphere/fn/PlanetHeat.hpp"
 #include "sphere/fn/PlanetWater.hpp"
 #include "spectral/fn/SpectralBasis.hpp"
@@ -336,7 +339,7 @@ void checkMagmaOceanWaterConvergenceAndSlabSink() {
     base.ledger.dissolvedWater = 0.30 * base.ledger.waterInventory;
     base.ledger.trappedWater = 0.0;
     base.surfaceWater = base.ledger.waterInventory - base.ledger.dissolvedWater;
-    const auto lid = lidConductance(base);
+    const auto lid = rheology::lidConductance(base.grid.get(), base.solidLid, base.state.lithosphereM);
     auto coarse = base, fine = base;
     constexpr double DtCoarse = 50'000.0, DtFine = DtCoarse * 0.25;
     for (int s = 0; s < 50; ++s) { stepPlanetHeat(coarse, coarse.time + 0.5 * DtCoarse, DtCoarse * astronomy::JulianYear, lid); coarse.time += DtCoarse; }
@@ -404,7 +407,8 @@ void checkMagmaOceanWaterConvergenceAndSlabSink() {
 
     // Global thermal step conserves total planetary energy to < 1e-9 without artificial slab heating.
     const double e0 = mantle::mantleEnthalpyJm2(slabTest.state.mantlePotentialKelvin) + surfaceEnthalpyJm2(slabTest);
-    const auto flux = stepPlanetHeat(slabTest, 1.0e6, 1.0e6 * astronomy::JulianYear, lidConductance(slabTest));
+    const auto flux = stepPlanetHeat(slabTest, 1.0e6, 1.0e6 * astronomy::JulianYear,
+                                     rheology::lidConductance(slabTest.grid.get(), slabTest.solidLid, slabTest.state.lithosphereM));
     const double e1 = mantle::mantleEnthalpyJm2(slabTest.state.mantlePotentialKelvin) + surfaceEnthalpyJm2(slabTest);
     const double expectedDE = (flux.absorbed + flux.radiogenic - flux.outgoing) * (1.0e6 * astronomy::JulianYear);
     require(std::abs((e1 - e0) - expectedDE) / std::abs(e0) < 1.0e-9,

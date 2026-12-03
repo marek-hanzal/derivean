@@ -1,14 +1,14 @@
 #pragma once
 
-#include "sphere/fn/LidBlock.hpp"
 #include "grid/type/IcoGrid.hpp"
+#include "rheology/fn/LidBlockSchedule.hpp"
 
 #include <array>
 #include <cstdint>
 #include <span>
 #include <vector>
 
-namespace derivean::sim {
+namespace derivean::rheology {
 
 struct MgMidpoint {
     int32_t u{}, v{};
@@ -131,4 +131,4 @@ double applyLidMultigridVcycle(const LidMultigridHierarchy& mg,
                                core::Workers* workers,
                                bool finePreStep1Ready = false);
 
-} // namespace derivean::sim
+} // namespace derivean::rheology

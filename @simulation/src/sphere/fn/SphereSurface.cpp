@@ -8,7 +8,7 @@
 #include "physics/constant/Water.hpp"
 #include "petrology/constant/Crust.hpp"
 #include "grid/fn/IcoGrid.hpp"
-#include "sphere/fn/LidBlock.hpp"
+#include "rheology/fn/LidBlockSchedule.hpp"
 #include "sphere/fn/PlanetEvolution.hpp"
 #include "sphere/fn/SphereColumnLoad.hpp"
 #include "sphere/fn/SphereCrustWater.hpp"
@@ -186,8 +186,8 @@ void flexSphereSystem(const grid::IcoGrid& grid, FlexWorkspace& ws,
     ws.residual.resize(size_t(n));
     ws.precond.resize(size_t(n));
     ws.direction.resize(size_t(n));
-    const int blockSize = lidBlockSize(n);
-    const int blocks = lidBlockCount(n);
+    const int blockSize = rheology::lidBlockSize(n);
+    const int blocks = rheology::lidBlockCount(n);
     ws.partialA.resize(size_t(blocks));
     ws.partialB.resize(size_t(blocks));
     ws.partial4.resize(size_t(blocks));

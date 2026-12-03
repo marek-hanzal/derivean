@@ -12,7 +12,7 @@
 #include "physics/constant/Earth.hpp"
 #include "physics/constant/Water.hpp"
 #include "radiation/fn/AirThermodynamics.hpp"
-#include "sphere/fn/LidConductance.hpp"
+#include "rheology/fn/LidConductance.hpp"
 #include "sphere/fn/PlanetCarbon.hpp"
 #include "sphere/fn/PlanetHeat.hpp"
 #include "sphere/fn/SphereOcean.hpp"
@@ -212,7 +212,7 @@ void seedInitialPlanetaryState(SpherePlanet& planet) {
 
 LidHeat stepPlanetaryState(SpherePlanet& planet, double dtYears, core::Workers* workers) {
     if (dtYears <= 0.0) return {};
-    const auto conductance = lidConductance(planet, workers);
+    const auto conductance = rheology::lidConductance(planet.grid.get(), planet.solidLid, planet.state.lithosphereM, workers);
     LidHeat heat;
     const bool localSurface = planet.grid && planet.marineCellM3.size() == size_t(planet.grid->cells)
                            && planet.freshwaterCellM3.size() == size_t(planet.grid->cells);

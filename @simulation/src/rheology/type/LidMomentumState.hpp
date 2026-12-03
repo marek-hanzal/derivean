@@ -1,16 +1,15 @@
 #pragma once
 
-#include "sphere/fn/LidBlock.hpp"
-#include "sphere/fn/LidMomentum.hpp"
-#include "sphere/fn/LidMultigrid.hpp"
 #include "grid/type/IcoGrid.hpp"
+#include "rheology/fn/LidMultigrid.hpp"
+#include "rheology/type/LidMomentumTypes.hpp"
+#include "rheology/type/TangentBlock.hpp"
 
 #include <array>
 #include <cstdint>
-#include <span>
 #include <vector>
 
-namespace derivean::sim {
+namespace derivean::rheology {
 
 struct PlanarStrain {
     double xx{}, yy{}, xy{};
@@ -128,38 +127,4 @@ struct LidMomentumWorkspace {
     bool residualExact{true};
 };
 
-inline double harmonicTriLengthFromInv(double invA, double invB, double invC) {
-    if (!(invA > 0.0 && invB > 0.0 && invC > 0.0)) return 0.0;
-    return 3.0 / (invA + invB + invC);
-}
-
-inline double harmonicTriLength(double a, double b, double c) {
-    // Reuss serial (harmonic) triangle compliance allows a single 1-cell fault to
-    // realize its full viscosity drop instead of hitting the Voigt 3:1 arithmetic floor,
-    // while reducing identically to lambda_0 on uniform plates (Reuss 1929).
-    if (!(a > 0.0 && b > 0.0 && c > 0.0)) return 0.0;
-    return 3.0 / (1.0 / a + 1.0 / b + 1.0 / c);
-}
-
-inline PlanarStrain computeFaceStrain(const std::array<int32_t, 3>& verts, const TriBasis& basis,
-                                      std::span<const TangentVector> velocity) {
-    PlanarStrain result;
-    for (int j = 0; j < 3; ++j) {
-        const auto [x, y] = velocity[size_t(verts[j])];
-        const auto [a, b] = basis.basis[j];
-        result.xx += a.xx * x + b.xx * y;
-        result.yy += a.yy * x + b.yy * y;
-        result.xy += a.xy * x + b.xy * y;
-    }
-    return result;
-}
-
-void recoverLidMomentumStrain(const grid::IcoGrid& grid, const LidMomentumGeometry& geometry,
-                              std::span<const TriangleStress> triangles,
-                              std::span<const TangentVector> velocity, std::span<LidStrain> strain,
-                              std::vector<PlanarStrain>& triStrain, std::vector<LidStrain>& squared,
-                              std::vector<TangentVector>& squaredNoShear,
-                              core::Workers* workers, std::span<const double> invLengthSquared,
-                              bool computeShear = true);
-
-} // namespace derivean::sim
+} // namespace derivean::rheology

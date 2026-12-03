@@ -1,7 +1,7 @@
-#include "sphere/fn/LidConductance.hpp"
+#include "rheology/fn/LidConductance.hpp"
 
 #include "core/service/Workers.hpp"
-#include "sphere/type/SpherePlanet.hpp"
+#include "grid/type/IcoGrid.hpp"
 
 #include <algorithm>
 #include <array>
@@ -10,7 +10,7 @@
 #include <cstddef>
 #include <cstdint>
 
-namespace derivean::sim {
+namespace derivean::rheology {
 namespace {
 
 constexpr int CellsPerBlock = 2048;
@@ -58,15 +58,17 @@ double LidConductance::inverseMetres(double boundaryDepthM) const {
     return result;
 }
 
-LidConductance lidConductance(const SpherePlanet& planet, core::Workers* workers) {
+LidConductance lidConductance(const grid::IcoGrid* grid,
+                              std::span<const float> solidLidM,
+                              double fallbackDepthM,
+                              core::Workers* workers) {
     const auto fallback = [&] {
-        return LidConductance{{{std::max(0.0, planet.state.lithosphereM), 1.0}}};
+        return LidConductance{{{std::max(0.0, fallbackDepthM), 1.0}}};
     };
-    if (!planet.grid || planet.solidLid.empty() || planet.solidLid.size() != planet.grid->area.size())
+    if (!grid || solidLidM.empty() || solidLidM.size() != grid->area.size())
         return fallback();
 
-    const auto& areas = planet.grid->area;
-    const auto& lids = planet.solidLid;
+    const auto& areas = grid->area;
     const std::size_t cellCount = areas.size();
     const int blockCount = int((cellCount + CellsPerBlock - 1) / CellsPerBlock);
     std::vector<Histogram> blocks(static_cast<std::size_t>(blockCount));
@@ -78,7 +80,7 @@ LidConductance lidConductance(const SpherePlanet& planet, core::Workers* workers
             for (std::size_t i = first; i < last; ++i) {
                 const double area = areas[i];
                 if (!(area > 0.0)) continue;
-                const float depth = std::max(0.0f, lids[i]);
+                const float depth = std::max(0.0f, solidLidM[i]);
                 auto& band = totals[std::size_t(bandOf(depth))];
                 band.areaM2 += area;
                 band.depthAreaM3 += area * depth;
@@ -113,4 +115,4 @@ LidConductance lidConductance(const SpherePlanet& planet, core::Workers* workers
     return result;
 }
 
-} // namespace derivean::sim
+} // namespace derivean::rheology

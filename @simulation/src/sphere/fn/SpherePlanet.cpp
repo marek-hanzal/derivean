@@ -16,7 +16,7 @@
 #include "petrology/constant/Crust.hpp"
 #include "grid/fn/IcoGrid.hpp"
 #include "sphere/fn/Impacts.hpp"
-#include "sphere/fn/LidConductance.hpp"
+#include "rheology/fn/LidConductance.hpp"
 #include "petrology/fn/MagmaComposition.hpp"
 #include "sphere/fn/PlanetWater.hpp"
 #include "sphere/fn/PlanetCarbon.hpp"
@@ -339,7 +339,7 @@ double condensationStepYears(const SpherePlanet& planet, double maxYears, core::
     constexpr double MaxTempStepK = 45.0;
     const double meltBefore = planet.state.equilibratingMeltKgM2;
     const double meltBudget = std::max(0.08 * meltBefore, 1.0e5);
-    const auto lid = lidConductance(planet, workers);
+    const auto lid = rheology::lidConductance(planet.grid.get(), planet.solidLid, planet.state.lithosphereM, workers);
     const radiation::HeatContext heatCtx = planetHeatContext(planet);
     // Build the halving ladder maxYears * 2^(-k) > MinCondensationStepYears once and
     // binary-search k when maxYears exceeds budgets, reusing the initial cloud deck.
