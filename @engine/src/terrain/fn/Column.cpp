@@ -2,7 +2,6 @@
 // edits & volcanic contact alteration, compresses chunks, and pre-meshes with per-voxel thermal
 // encoding for molten columns (288 lines).
 #include "terrain/type/Column.hpp"
-#include "planet/constant/Scale.hpp"
 #include "sphere/fn/VolcanicDeposit.hpp"
 
 #include <algorithm>

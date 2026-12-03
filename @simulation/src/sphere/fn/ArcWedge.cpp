@@ -2,7 +2,7 @@
 
 #include "astronomy/constant/Sky.hpp"
 #include "core/fn/Exact.hpp"
-#include "planet/constant/Scale.hpp"
+#include "mantle/constant/Mantle.hpp"
 #include "sphere/constant/Crust.hpp"
 #include "sphere/fn/PlanetHeat.hpp"
 #include "sphere/fn/SphereSlabPath.hpp"

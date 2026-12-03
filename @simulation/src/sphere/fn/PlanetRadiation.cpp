@@ -1,7 +1,7 @@
 #include "sphere/fn/PlanetRadiation.hpp"
 
 #include "core/fn/Approx.hpp"
-#include "hydrology/constant/Water.hpp"
+#include "physics/constant/Earth.hpp"
 #include "sphere/fn/TemperateRadiation.hpp"
 
 #include <algorithm>

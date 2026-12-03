@@ -1,10 +1,9 @@
 #include "sphere/fn/SphereLid.hpp"
 
 #include "core/fn/Approx.hpp"
-#include "hydrology/constant/Water.hpp"
-#include "planet/constant/Scale.hpp"
+#include "mantle/constant/Mantle.hpp"
+#include "physics/constant/Earth.hpp"
 #include "sphere/constant/Crust.hpp"
-#include "sphere/constant/Mantle.hpp"
 #include "sphere/fn/PlanetHeat.hpp"
 
 #include <algorithm>

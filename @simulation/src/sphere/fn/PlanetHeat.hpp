@@ -1,6 +1,5 @@
 #pragma once
 
-#include "sphere/constant/Mantle.hpp"
 #include "sphere/type/SpherePlanet.hpp"
 
 #include <array>

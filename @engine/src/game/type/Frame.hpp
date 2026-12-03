@@ -2,7 +2,6 @@
 #pragma once
 
 #include "astronomy/constant/Sky.hpp"
-#include "atmosphere/type/Cloud.hpp"
 #include "chronology/type/Calendar.hpp"
 #include "game/type/LavaLight.hpp"
 #include "geometry/constant/Sphere.hpp"
@@ -13,6 +12,7 @@
 #include "water/type/VoxelWaveField.hpp"
 #include "water/type/Water.hpp"
 #include "water/type/WaveState.hpp"
+#include "weather/type/CloudField.hpp"
 
 #include <array>
 #include <optional>

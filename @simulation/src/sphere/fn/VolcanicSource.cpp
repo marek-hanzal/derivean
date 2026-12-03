@@ -3,13 +3,12 @@
 #include "core/fn/Exact.hpp"
 #include "core/fn/Hash.hpp"
 #include "geometry/constant/Sphere.hpp"
-#include "hydrology/constant/Water.hpp"
-#include "planet/constant/Scale.hpp"
+#include "petrology/constant/VolcanicRheology.hpp"
+#include "physics/constant/Earth.hpp"
 #include "sphere/constant/VolcanicAsh.hpp"
 #include "sphere/constant/Weather.hpp"
 #include "sphere/fn/SpectralAir.hpp"
 #include "sphere/fn/WaterPhase.hpp"
-#include "volcanic/constant/Rheology.hpp"
 
 #include <algorithm>
 #include <cmath>

@@ -2,8 +2,8 @@
 // share one 4-band surface geometry and hydrostatic column state (382 lines).
 #include "sphere/fn/PlanetClouds.hpp"
 
-#include "hydrology/constant/Water.hpp"
-#include "sphere/constant/Mantle.hpp"
+#include "physics/constant/Codata.hpp"
+#include "physics/constant/Earth.hpp"
 #include "sphere/fn/AirThermodynamics.hpp"
 #include "sphere/fn/PlanetRadiation.hpp"
 

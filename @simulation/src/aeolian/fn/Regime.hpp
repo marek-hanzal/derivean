@@ -2,6 +2,7 @@
 
 #include "aeolian/type/Regime.hpp"
 
+#include <algorithm>
 #include <cstdint>
 
 namespace derivean::sim {
@@ -45,7 +46,11 @@ WindRegime regimeOf(int winds, const double* headings, const double* speeds, con
 double dryShare(double rain, double warmth, double halfRange);
 // 0..1: the share of what the air could take from the ground that the rain leaves it; 0 where rain
 // keeps up. How seldom running water and plants hold a place, as against how often its surface is dry.
-float aridityOf(float rain, float celsius);
+inline float aridityOf(float rain, float celsius) {
+    const float demand = 0.25f + 0.035f * celsius;
+    const float clamped = demand < 0.05f ? 0.05f : demand > 1.6f ? 1.6f : demand;
+    return std::clamp(1.0f - std::max(0.0f, rain) / clamped, 0.0f, 1.0f);
+}
 // Share of the year a stream fed by the rain of its own ground runs: all of it where the rain keeps
 // up with the air, the few flood days of the driest country (`FloodShare`) where none does.
 float runningShareOf(float rain, float celsius);

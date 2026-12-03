@@ -24,7 +24,7 @@ void sparseTerrain() {
     expect(sampleWorld(world, chunkBounds(chunkOf(floor)))[floor] == Material::Bedrock, "Deep tile did not round trip");
     expect(sampleWorld(world, chunkBounds(chunkOf(sky)))[sky] == Material::Shale, "Sky tile did not round trip");
     expect(carve(world, floor, 1, BrushShape::Cube).size() == 1, "Lowest authored material should be destructible");
-    expect(!inVoid(world, -1000) && inVoid(world, sim::WorldFloor - 1), "Only the world floor bounds the world, whatever material is left");
+    expect(!inVoid(world, -1000) && inVoid(world, WorldFloor - 1), "Only the world floor bounds the world, whatever material is left");
     removeVoxel(world, sky);
     expect(world.chunks.empty(), "Empty tiles survived removal");
 }

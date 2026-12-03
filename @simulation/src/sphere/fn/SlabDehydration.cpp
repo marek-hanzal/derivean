@@ -3,8 +3,9 @@
 #include "sphere/fn/SlabDehydration.hpp"
 
 #include "core/fn/Approx.hpp"
-#include "hydrology/constant/Water.hpp"
-#include "planet/constant/Scale.hpp"
+#include "mantle/constant/Mantle.hpp"
+#include "physics/constant/Earth.hpp"
+#include "physics/constant/Water.hpp"
 #include "sphere/constant/Crust.hpp"
 #include "sphere/fn/CrustHydration.hpp"
 #include "sphere/fn/SphereSlabPath.hpp"

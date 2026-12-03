@@ -5,7 +5,7 @@
 
 #include "astronomy/constant/Sky.hpp"
 #include "core/service/Workers.hpp"
-#include "diagnostics/fn/Png.hpp"
+#include "Png.hpp"
 #include "geometry/constant/Sphere.hpp"
 #include "sphere/constant/Crust.hpp"
 #include "sphere/fn/CarbonWeathering.hpp"

@@ -1,5 +1,6 @@
-#include "diagnostics/fn/Png.hpp"
+#include "Png.hpp"
 
+#include <algorithm>
 #include <array>
 #include <cstdio>
 

@@ -2,8 +2,9 @@
 
 #include "core/fn/Exact.hpp"
 #include "geometry/constant/Sphere.hpp"
-#include "hydrology/constant/Water.hpp"
-#include "planet/constant/Scale.hpp"
+#include "mantle/constant/Mantle.hpp"
+#include "physics/constant/Earth.hpp"
+#include "physics/constant/Water.hpp"
 #include "sphere/fn/PlanetHeat.hpp"
 #include "sphere/fn/SphereCrustWater.hpp"
 #include "sphere/type/SpherePlanet.hpp"

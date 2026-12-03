@@ -1,7 +1,7 @@
 #include "sphere/fn/RiverSection.hpp"
 
 #include "core/fn/Exact.hpp"
-#include "hydrology/constant/Water.hpp"
+#include "hydrology/constant/Fluvial.hpp"
 
 #include <algorithm>
 #include <cmath>

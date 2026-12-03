@@ -2,7 +2,7 @@
 // Section inversion, bank storage, live reserve, and channel incision share one valley fixture.
 #include "geometry/constant/Sphere.hpp"
 #include "geometry/fn/Metric.hpp"
-#include "hydrology/constant/Water.hpp"
+#include "hydrology/constant/Fluvial.hpp"
 #include "sphere/fn/ChannelProfile.hpp"
 #include "sphere/fn/IcoGrid.hpp"
 #include "sphere/fn/RiverSection.hpp"

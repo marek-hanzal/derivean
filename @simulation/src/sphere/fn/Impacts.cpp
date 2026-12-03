@@ -8,17 +8,16 @@
 #include "core/fn/Exact.hpp"
 
 #include "geometry/constant/Sphere.hpp"
-#include "hydrology/constant/Water.hpp"
-#include "planet/constant/Scale.hpp"
+#include "mantle/constant/Mantle.hpp"
+#include "physics/constant/Earth.hpp"
+#include "physics/constant/Water.hpp"
 #include "sphere/constant/Crust.hpp"
-#include "sphere/constant/Mantle.hpp"
 #include "sphere/constant/Weather.hpp"
 #include "sphere/fn/IcoGrid.hpp"
 #include "sphere/fn/PlanetHeat.hpp"
 #include "sphere/fn/SphereCrustWater.hpp"
 #include "sphere/fn/SphereMarine.hpp"
 #include "astronomy/constant/Sky.hpp"
-#include "sphere/constant/Mantle.hpp"
 #include "sphere/fn/SphereSurface.hpp"
 
 #include <algorithm>

@@ -2,9 +2,9 @@
 
 #include "core/fn/Approx.hpp"
 #include "core/fn/Exact.hpp"
-#include "hydrology/constant/Water.hpp"
+#include "physics/constant/Earth.hpp"
+#include "physics/constant/Water.hpp"
 #include "material/definition/Basalt.hpp"
-#include "planet/constant/Scale.hpp"
 #include "sphere/constant/Crust.hpp"
 #include "sphere/fn/PlanetHeat.hpp"
 

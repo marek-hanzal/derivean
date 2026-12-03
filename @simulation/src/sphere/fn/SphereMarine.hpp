@@ -1,6 +1,7 @@
 #pragma once
 
-#include "hydrology/constant/Water.hpp"
+#include "physics/constant/Earth.hpp"
+#include "physics/constant/Water.hpp"
 #include "sphere/type/SpherePlanet.hpp"
 
 #include <algorithm>

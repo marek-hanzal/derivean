@@ -1,5 +1,4 @@
 #include "core/service/Workers.hpp"
-#include "simulation/constant/BuildPriority.hpp"
 
 #include <atomic>
 #include <climits>
@@ -83,12 +82,21 @@ void testWorkersClaim() {
 
 namespace {
 
+// Synthetic priority hierarchy matching coarse-to-fine work ordering (higher waits never block on lower).
+constexpr int RegionPriority = 900;
+constexpr int LocalPriority = 800;
+constexpr int SitePriority = 700;
+constexpr int GroundPriority = 600;
+constexpr int RegionAquiferPriority = 899;
+constexpr int LocalAquiferPriority = 799;
+constexpr int PreparedPriority = 500;
+
 // A prepared build's parts may wait for any tile, so a parked ground tile leaves them alone, and
 // a part's ceiling lets the waits of a prepared build through. The pool's one thread is held up;
 // the caller's first range waits until the parked thread has passed the queued part by, then
 // frees the pool, whose thread takes the part and with it the second range.
 void preparedPart() {
-    const int ground = terrainPriority(Level::Ground);
+    const int ground = GroundPriority;
     Workers pool(1);
     std::atomic<bool> blocked{false}, release{false}, queued{false}, passed{false}, secondDone{false}, letThrough{false};
     std::atomic<int> ceilingInPart{0};
@@ -122,20 +130,21 @@ void preparedPart() {
             ceilingInPart = Workers::ceiling();
             try {
                 bool through = true;
-                for (const Level level : {Level::Region, Level::Local, Level::Site, Level::Ground}) through = through && Workers::above(terrainPriority(level), true) == terrainPriority(level);
-                letThrough = through && Workers::above(aquiferPriority(Level::Local)) == aquiferPriority(Level::Local) &&
-                    Workers::above(aquiferPriority(Level::Region)) == aquiferPriority(Level::Region);
+                for (const int priority : {RegionPriority, LocalPriority, SitePriority, GroundPriority})
+                    through = through && Workers::above(priority, true) == priority;
+                letThrough = through && Workers::above(LocalAquiferPriority) == LocalAquiferPriority &&
+                    Workers::above(RegionAquiferPriority) == RegionAquiferPriority;
             } catch (const std::logic_error&) {
             }
             secondDone = true;
-        }, 1, preparedPriority);
+        }, 1, PreparedPriority);
     });
     const auto callerId = caller.get_id();
     caller.join();
     parked.join();
     pool.stop();
     expect(partOn != std::thread::id{} && partOn != parkedId && partOn != callerId, "a parked ground tile took a part of a prepared build");
-    expect(ceilingInPart == preparedPriority, "a part does not hold its priority");
+    expect(ceilingInPart == PreparedPriority, "a part does not hold its priority");
     expect(letThrough, "a part of a prepared build refused the waits of a prepared build");
 }
 
@@ -146,7 +155,7 @@ void preparedPart() {
 // aquifer. The parked thread takes the aquifer, then looks at the queue again and leaves the
 // neighbour alone, which the pool's thread runs once it is free.
 void testWorkersCeiling() {
-    const int ground = terrainPriority(Level::Ground), local = aquiferPriority(Level::Local);
+    const int ground = GroundPriority, local = LocalAquiferPriority;
     Workers pool(1);
     std::atomic<bool> blocked{false}, release{false}, neighbourDone{false};
     std::atomic<std::thread::id> aquiferOn{}, neighbourOn{};

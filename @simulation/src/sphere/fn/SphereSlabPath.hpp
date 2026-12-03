@@ -1,6 +1,5 @@
 #pragma once
 
-#include "planet/constant/Scale.hpp"
 #include "sphere/constant/Crust.hpp"
 
 #include <algorithm>

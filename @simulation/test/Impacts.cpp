@@ -13,8 +13,8 @@
 #include "astronomy/fn/DeepTime.hpp"
 #include "astronomy/fn/Sky.hpp"
 #include "geometry/constant/Sphere.hpp"
-#include "hydrology/constant/Water.hpp"
-#include "planet/constant/Scale.hpp"
+#include "chronology/constant/Timeline.hpp"
+#include "physics/constant/Earth.hpp"
 
 #include <algorithm>
 #include <cmath>

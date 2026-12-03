@@ -5,7 +5,6 @@
 namespace derivean::sim {
 namespace {
 
-constexpr double Pi = 3.14159265358979323846;
 constexpr double ConeReach = 9.0;    // e-folding distances beyond which the fall of a cone is not followed
 constexpr int Finest = 6;            // samples per cell side where a cell is wider than the fall it holds
 
@@ -14,38 +13,6 @@ constexpr int Finest = 6;            // samples per cell side where a cell is wi
 Rheology looseAt(float reposeTan) { return {reposeTan * 0.3f, reposeTan * 0.3f, 0.3f, 1e30f}; }
 
 } // namespace
-
-FallLaw fallLaw(const Fall& fall) {
-    const double lean = dot(fall.stretch, fall.stretch);
-    FallLaw law;
-    law.peak = std::pow(1.0 - lean, 1.5) / (2.0 * Pi * fall.length * fall.length);
-    if (fall.hole > 0) {
-        const double inner = fall.length * fall.hole / (fall.length + fall.hole);
-        law.whole = fall.length * fall.length - inner * inner;
-    }
-    return law;
-}
-
-double fallThickness(const Fall& fall, const FallLaw& law, Vec2 at) {
-    const Vec2 offset = at - fall.vent;
-    const double distance = length(offset);
-    // An ellipse of equal thickness has the vent at one focus; without wind it is a circle.
-    const double blanket = law.peak * std::exp(-(distance - dot(fall.stretch, offset)) / fall.length);
-    if (fall.hole <= 0) return fall.volume * blanket;
-    // Around the jet the same law with a hollow over the vent, normalised to the same volume.
-    return fall.volume * blanket * (1.0 - std::exp(-distance / fall.hole)) * fall.length * fall.length / law.whole;
-}
-
-double fallThickness(const Fall& fall, Vec2 at) { return fallThickness(fall, fallLaw(fall), at); }
-
-Fall coneFall(Vec2 vent, double volume) {
-    Fall fall;
-    fall.vent = vent;
-    fall.volume = volume;
-    fall.length = ConeLength * std::cbrt(volume);
-    fall.hole = VentShare * fall.length;
-    return fall;
-}
 
 Fall ashFall(Vec2 vent, double volume, Vec2 wind) {
     Fall fall;

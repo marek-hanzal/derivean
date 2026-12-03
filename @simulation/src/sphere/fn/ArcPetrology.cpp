@@ -2,7 +2,8 @@
 
 #include "core/fn/Exact.hpp"
 #include "core/fn/RootFind.hpp"
-#include "hydrology/constant/Water.hpp"
+#include "mantle/constant/Mantle.hpp"
+#include "physics/constant/Earth.hpp"
 #include "sphere/fn/PlanetHeat.hpp"
 
 #include <algorithm>

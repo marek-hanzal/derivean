@@ -1,5 +1,6 @@
 #pragma once
 
+#include "petrology/fn/TephraFall.hpp"
 #include "volcanic/constant/Rheology.hpp"
 #include "volcanic/type/Emplacement.hpp"
 
@@ -30,29 +31,9 @@ void set(Emplacement& field, Worklist& work);
 // to run out before the next, then set.
 void pourLava(Emplacement& field, const Rheology& rheology, int x, int z, double volume);
 
-// What falls out of the air around a vent.
-struct Fall {
-    Vec2 vent;          // m, world
-    double volume{};    // m³ of deposit
-    double length{};    // m, e-folding distance of its thickness
-    double hole{};      // m, e-folding width of the jet over the vent where nothing falls; 0 for none
-    Vec2 stretch;       // downwind, shorter than one: the blanket is an ellipse with the vent at a focus
-};
-
-// Fall.cpp — m of fall at a world position. Integrates to `volume` over the plane.
-double fallThickness(const Fall& fall, Vec2 at);
-// The parts of that law that hold over the whole fall, worked out once for a fall read at many points.
-struct FallLaw {
-    double peak{};    // 1/m², the blanket's thickness per unit volume at the vent, before the hollow
-    double whole{};   // m², what the hollow over the vent leaves of the blanket's spread
-};
-FallLaw fallLaw(const Fall& fall);
-double fallThickness(const Fall& fall, const FallLaw& law, Vec2 at);
 // The cone of an eruption: fragments fall around the vent by the law above, summed over each cell
 // so that no volume is lost to the grid, and slide to rest at `reposeTan`.
 void buildCone(Emplacement& field, const Fall& fall, float reposeTan);
-// The fall of fragments that belongs to a deposit of `volume` m³: as wide as that volume at rest.
-Fall coneFall(Vec2 vent, double volume);
 // The blanket of ash of `volume` m³ under a wind in m/s.
 Fall ashFall(Vec2 vent, double volume, Vec2 wind);
 

@@ -2,6 +2,7 @@
 
 #include "chronology/constant/Timeline.hpp"
 #include "material/constant/Materials.hpp"
+#include "petrology/type/Basement.hpp"
 
 #include <array>
 #include <cstdint>
@@ -24,16 +25,6 @@ inline constexpr double StrataSlotYears = 25 * Myr;
 struct StrataSlot {
     float thickness{};   // m still preserved
     Facies facies;
-};
-
-// What lies under the dated cover. The kind follows from how the column was made and how deep
-// erosion has cut into it since.
-enum class Basement : uint8_t {
-    Primordial,   // mafic quench crust of the cooling body
-    Oceanic,      // basalt made at a spreading contact
-    Arc,          // andesite and granite added above a sinking plate
-    Craton,       // old felsic gneiss and granite
-    Orogen,       // rocks squeezed and heated in a collision
 };
 
 struct Cover {

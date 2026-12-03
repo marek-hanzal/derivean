@@ -1,6 +1,6 @@
 #pragma once
 
-#include "hydrology/constant/Water.hpp"
+#include "ocean/constant/Salinity.hpp"
 #include "sphere/type/SpectralAir.hpp"
 #include "sphere/type/SpherePlanet.hpp"
 

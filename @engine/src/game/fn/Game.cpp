@@ -629,7 +629,7 @@ Game::Game(const PlanetOptions& options, const sim::SpherePlanet* checkpoint,
     // keep WorldFloor (-8192 m) on mature worlds and extend smoothly when young Hadean surfaces sit deeper (DREV-036).
     sim::Workers* fastPool = nature.crew ? &*nature.crew : nullptr;
     SphereStart start = findSphereStart(nature.sphere, options.spawn, -1e9, fastPool, options.landingSphere);
-    world.voidLevel = start.feet[1] < sim::WorldFloor + 256.0
+    world.voidLevel = start.feet[1] < WorldFloor + 256.0
         ? std::min(WorldFloorLevel, int(std::floor((start.feet[1] - 512.0) / ChunkMeters)))
         : WorldFloorLevel;
     start.feet[1] = std::max(start.feet[1], (double(world.voidLevel) * ChunkMeters + 2.0) + 0.1);

@@ -4,7 +4,6 @@
 // Cumulonimbus supercells, and downwind-sheared ice anvils (incus).
 #include "game/fn/SphereClouds.hpp"
 
-#include "atmosphere/constant/Snow.hpp"
 #include "core/fn/Noise.hpp"
 #include "sphere/constant/Weather.hpp"
 #include "sphere/fn/IcoGrid.hpp"
@@ -12,6 +11,8 @@
 #include "sphere/fn/SphereQuery.hpp"
 #include "sphere/fn/TangentAnchor.hpp"
 #include "sphere/fn/VolcanicAsh.hpp"
+#include "weather/constant/SnowLadder.hpp"
+#include "weather/type/CloudGenus.hpp"
 
 #include <algorithm>
 #include <cmath>

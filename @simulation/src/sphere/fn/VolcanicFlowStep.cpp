@@ -2,7 +2,7 @@
 
 #include "core/fn/Exact.hpp"
 #include "sphere/fn/MagmaComposition.hpp"
-#include "volcanic/constant/Rheology.hpp"
+#include "petrology/constant/VolcanicRheology.hpp"
 
 #include <algorithm>
 #include <array>

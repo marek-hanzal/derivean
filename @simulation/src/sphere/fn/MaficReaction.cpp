@@ -1,7 +1,7 @@
 // The published density table and its contraction interpolants share their pressure and temperature axes (290 lines).
 #include "sphere/fn/MaficReaction.hpp"
 
-#include "planet/constant/Scale.hpp"
+#include "mantle/constant/Mantle.hpp"
 
 #include <algorithm>
 #include <array>

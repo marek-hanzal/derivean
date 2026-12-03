@@ -1,7 +1,7 @@
 // Geological wave growth, retreat and conservative deposition at marine faces (375 lines).
 #include "sphere/fn/SphereCoast.hpp"
 
-#include "coast/constant/Waves.hpp"
+#include "ocean/constant/CoastWaves.hpp"
 #include "core/fn/Approx.hpp"
 #include "core/fn/ApproxErf.hpp"
 #include "core/fn/Exact.hpp"

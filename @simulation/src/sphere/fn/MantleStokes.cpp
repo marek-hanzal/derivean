@@ -5,7 +5,7 @@
 #include "core/fn/Exact.hpp"
 #include "geometry/constant/Sphere.hpp"
 #include "sphere/constant/Crust.hpp"
-#include "sphere/constant/Mantle.hpp"
+#include "mantle/constant/Mantle.hpp"
 
 #include <array>
 #include <cassert>

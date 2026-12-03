@@ -1,9 +1,9 @@
 #pragma once
 
-#include "planet/constant/Scale.hpp"
 #include "voxel/type/CellCache.hpp"
 #include "voxel/type/Cover.hpp"
 #include "voxel/type/Volume.hpp"
+#include "world/constant/WorldBounds.hpp"
 
 #include <functional>
 #include <memory>
@@ -58,7 +58,7 @@ struct StreamedExtent {
     std::vector<VoxelChange> journal;                // every setVoxel since the owner last drained it
 };
 
-inline constexpr int WorldFloorLevel = int(sim::WorldFloor / (ChunkSide * double(VoxelSize)));
+inline constexpr int WorldFloorLevel = int(WorldFloor / (ChunkSide * double(VoxelSize)));
 
 struct VoxelWorld {
     // Only chunks that hold matter. Each of them is known: matter enters a chunk only by loading it or
