@@ -1,5 +1,5 @@
 // Shallow slab parcel advection, conductive heating, P-T MORB dehydration, carbonate
-// dissolution, eclogite phase buoyancy, and buoyant exhumation share one ordered path owner (407 lines).
+// dissolution, eclogite phase buoyancy, hinge bending, and buoyant exhumation share one ordered path owner (438 lines).
 #include "sphere/fn/SphereSlabPath.hpp"
 
 #include "astronomy/constant/Sky.hpp"
@@ -402,6 +402,36 @@ SlabPathReturn retreatSlabPath(SlabPath& path, double distanceM, double trenchLe
     path.signedAttachedKg = attached;
     result.remainingWaterM3 = water;
     return result;
+}
+
+double slabBendingForceNPerM(double intactElasticThicknessM, double donorLidM) {
+    const double bendTe = std::min(std::max(0.0, intactElasticThicknessM), 0.26 * std::max(0.0, donorLidM));
+    if (!(bendTe > 0.0)) return 0.0;
+    const double rigidity = LithosphereYoungsModulusPa * (bendTe * bendTe * bendTe)
+        / (12.0 * (1.0 - LithospherePoissonRatio * LithospherePoissonRatio));
+    const double r = slabBendRadiusM();
+    return 0.5 * rigidity / (r * r);
+}
+
+double slabHingeResistanceNPerM(double intactElasticThicknessM, double donorLidM) {
+    return std::max(slabBendingForceNPerM(intactElasticThicknessM, donorLidM),
+                    MegathrustShearStressPa * (0.25 * std::max(0.0, donorLidM)));
+}
+
+double activeSlabPullThresholdKgPerM(double intactElasticThicknessM, double donorLidM) {
+    const double hinge = slabHingeResistanceNPerM(intactElasticThicknessM, donorLidM);
+    // Exact down-dip gravitational force at the trench hinge is (pullKg / L) * g * SlabDescent
+    // (same projection as forcedSlideM; Conrad & Hager 1999; Lallemand et al. 2008).
+    return hinge > 0.0 ? (0.05 * hinge) / (Gravity * SlabDescent) : 0.0;
+}
+
+double outerRiseFlexuralHalfWaveM(double intactElasticThicknessM) {
+    const double te = std::max(0.0, intactElasticThicknessM);
+    if (!(te > 0.0)) return 0.0;
+    const double rigidity = LithosphereYoungsModulusPa * (te * te * te)
+        / (12.0 * (1.0 - LithospherePoissonRatio * LithospherePoissonRatio));
+    const double restoring = (MantleDensity - SeawaterDensity) * Gravity;
+    return std::numbers::pi * std::sqrt(std::sqrt((4.0 * rigidity) / restoring));
 }
 
 } // namespace derivean::sim

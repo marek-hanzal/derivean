@@ -25,9 +25,8 @@ namespace {
 constexpr double CohesionPa = 5.0e6;
 constexpr double ReferenceStrain = 1.0e-15;
 constexpr double MinimumStrain = 1.0e-18;
-// Rigid plate interiors (~1.5e24 Pa s oceanic, up to ~4.5e24 Pa s intact cratons;
-// Flesch et al. 2000; Rudi et al. 2020) give 10^3-10^4x plate-to-fault viscosity contrast.
-constexpr double MaximumViscosity = 1.5e24;
+// Rigid plate interior ceiling from LidStrength.hpp (Flesch et al. 2000; Rudi et al. 2020).
+constexpr double MaximumViscosity = MaximumLithosphereViscosity;
 // Under hot sub-continental plumes/blanketing (Buck 2004; Bialas et al. 2010),
 // basaltic dike intrusion lowers effective extensional yield toward MagmaAssistedExtensionRatio.
 constexpr double MagmaAssistedExtensionRatio = 0.065;
@@ -38,11 +37,6 @@ constexpr double MagmaRiftSpanK = 100.0;
 // so Anderson (1951) / Turcotte & Schubert (2014) Eq. 8.33 gives exact normal/thrust ratio
 // (1 - sin φ)/(1 + sin φ) ≈ 0.3203 independent of pore pressure.
 constexpr double ByerleeInternalFriction = 0.60;
-// Bažant & Oh (1983) crack-band fracture energy regularization for already-localized faults:
-// intact nucleation (damage == 0) uses local continuum work density, while localized 1-cell
-// shear bands (damage -> 1, strain ~ Δv/h) scale by RefFaultCellM / h for mesh-invariant G_c.
-constexpr double FaultZoneWidthM = 20'000.0;
-constexpr double RefFaultCellM = 400'000.0;
 
 inline double flerp(double a, double b, double t) { return std::fma(t, b - a, a); }
 
@@ -331,20 +325,14 @@ LidPlasticResponse lidPlasticResponse(const LidStrengthProfile& profile, double 
 LidDamageEvolution lidDamageEvolution(const LidStrengthMeta& meta, const LidStrengthLayers& layers,
                                       double strainPerSecond, double extensionShare,
                                       double surfaceKelvin, double baseKelvin, double currentDamage,
-                                      double dtYears, double magmaShare, double cellSpacingM) {
+                                      double dtYears, double magmaShare) {
     const double old = std::clamp(currentDamage, 0.0, 1.0);
     const auto resp = lidPlasticResponse(meta, layers, strainPerSecond, extensionShare);
     const double baseExt = std::max(0.15, decodeAndersonExt(meta.valid));
     const double extRatio = effectiveExtensionRatio(meta, extensionShare);
     const double magmaWorkScale = std::min(1.0, extRatio / baseExt);
-    // Continuum Bercovici & Ricard (2014) plastic-work damage with Bažant & Oh (1983)
-    // crack-band regularization: intact/diffuse nucleation (old == 0) uses local continuum
-    // work density without penalizing fine-grid initiation, while localized 1-cell shear bands
-    // (old -> 1, where ε̇ ~ Δv / h) scale fracture work by RefFaultCellM / h for mesh-invariant G_c.
-    const double bandScale = cellSpacingM > 0.0
-        ? std::max(1.0, RefFaultCellM / std::max(FaultZoneWidthM, cellSpacingM))
-        : 1.0;
-    const double workMeshScale = flerp(1.0, bandScale, old);
+    // Continuum Bercovici & Ricard (2014) plastic-work damage density Ψ = τ_y ε̇_p
+    // evaluated directly on the single authoritative tectonic level (zero mesh calibration factor).
     const double workFloorWm3 = IntactDamageWorkFloorWm3 * magmaWorkScale * (1.0 - DamageYieldDrop * old);
     const double netWorkWm3 = std::max(0.0, resp.plasticWorkWm3 - workFloorWm3);
     if (old == 0.0 && netWorkWm3 == 0.0)
@@ -355,7 +343,7 @@ LidDamageEvolution lidDamageEvolution(const LidStrengthMeta& meta, const LidStre
     const double assist = decodeMagmaAssist(meta.valid);
     const double extOnly = std::clamp(2.0 * (std::clamp(extensionShare, 0.0, 1.0) - 0.5), 0.0, 1.0);
     const double dikeRuptureScale = flerp(1.0, 0.5, assist * extOnly);
-    const double damageRate = (netWorkWm3 * JulianYear / (DamageWorkScaleJm3 * workMeshScale * magmaWorkScale * dikeRuptureScale))
+    const double damageRate = (netWorkWm3 * JulianYear / (DamageWorkScaleJm3 * magmaWorkScale * dikeRuptureScale))
         * std::clamp(1.0 - magmaShare, 0.0, 1.0);
     const double recoveryRate = lidDamageRecoveryPerYear(surfaceKelvin, baseKelvin);
     const double totalRate = damageRate + recoveryRate;
@@ -368,9 +356,9 @@ LidDamageEvolution lidDamageEvolution(const LidStrengthMeta& meta, const LidStre
 
 LidDamageEvolution lidDamageEvolution(const LidStrengthProfile& profile, double strainPerSecond, double extensionShare,
                                       double surfaceKelvin, double baseKelvin, double currentDamage,
-                                      double dtYears, double magmaShare, double cellSpacingM) {
+                                      double dtYears, double magmaShare) {
     return lidDamageEvolution(profile.meta, profile.layers, strainPerSecond, extensionShare,
-                              surfaceKelvin, baseKelvin, currentDamage, dtYears, magmaShare, cellSpacingM);
+                              surfaceKelvin, baseKelvin, currentDamage, dtYears, magmaShare);
 }
 
 LidStrength conductiveLidStrength(double surfaceKelvin, double thicknessM, double friction, double strainPerSecond,

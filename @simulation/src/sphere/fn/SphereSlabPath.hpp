@@ -1,7 +1,11 @@
 #pragma once
 
+#include "planet/constant/Scale.hpp"
+#include "sphere/constant/Crust.hpp"
+
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <vector>
@@ -189,12 +193,16 @@ inline constexpr double SlabArcPathM = 0x1.e55e062a166b0p+17;
 inline constexpr double SlabDescent = SlabArcDepthM / SlabArcPathM;
 // Net horizontal slab-pull transmission efficiency (~14% of negative buoyancy weight;
 // Schellart 2004; Conrad & Lithgow-Bertelloni 2002; Forsyth & Uyeda 1975; Turcotte & Schubert
-// 2014, credits/planet.md), horizontal slab-pull ceiling (5.3 TN/m), active trench pull
-// threshold (~0.05% of active slab pull), and upper-mantle deep-slab residence time.
+// 2014, credits/planet.md), horizontal slab-pull ceiling (5.3 TN/m), and upper-mantle deep-slab
+// residence time (24 Myr; Syracuse et al. 2010; Stein & Stein 1996).
 inline constexpr double SlabStressGuideEfficiency = 0.14;
 inline constexpr double MaxNetSlabPullNPerM = 5.3e12;
-inline constexpr double ActiveSlabPullKgPerM = 1.0e10;
 inline constexpr double DeepSlabResidenceYears = 24.0e6;
+// Gao & Wang (2014), credits/planet.md: representative megathrust shear stress (~15 MPa)
+// at plate-boundary reference strain rate (~5e-15 s^-1, ~3 cm/yr across ~200 km).
+inline constexpr double MegathrustShearStressPa = 15.0e6;
+inline constexpr double MegathrustRefStrainPerSec = 5.0e-15;
+inline constexpr double MegathrustViscosityPaS = MegathrustShearStressPa / (2.0 * MegathrustRefStrainPerSec);
 // Li & Gurnis (2024), credits/planet.md: characteristic shear-zone weakening slip (~6 km).
 inline constexpr double SlabFaultWeakeningSlipM = 6'000.0;
 
@@ -205,6 +213,18 @@ inline constexpr double inheritedFaultStrengthShare(double slipM) {
 inline constexpr double slabBendRadiusM() {
     return (SlabArcOffsetM * SlabArcOffsetM + SlabArcDepthM * SlabArcDepthM) / (2.0 * SlabArcDepthM);
 }
+// Lallemand et al. (2008) Eqs. 3–5; Turcotte & Schubert (2014): elastic-plastic slab bending
+// force per trench metre D(T_e,bend) / (2 R_bend^2) with plastic bending yield bound 0.26 * H_lid.
+double slabBendingForceNPerM(double intactElasticThicknessM, double donorLidM);
+// Physical trench-hinge resistance (N/m) combining elastic-plastic bending (Lallemand et al. 2008)
+// and megathrust contact shear resistance (Gao & Wang 2014; Zhong & Gurnis 1996).
+double slabHingeResistanceNPerM(double intactElasticThicknessM, double donorLidM);
+// Attached slab mass per trench metre (kg/m) whose down-dip gravitational pull (g * SlabDescent)
+// equals 5% of the plate's physical trench-hinge resistance (zero hardcoded kg/m threshold).
+double activeSlabPullThresholdKgPerM(double intactElasticThicknessM, double donorLidM);
+// Watts (2001) Eq. 3.16; Turcotte & Schubert (2014) Eq. 3.128: flexural outer-rise half-wavelength
+// pi * alpha = pi * (4 D(T_e) / ((rho_m - rho_w) g))^(1/4), evaluated with IEEE-754 exact sqrt.
+double outerRiseFlexuralHalfWaveM(double intactElasticThicknessM);
 inline constexpr double slabPathBurialM(double acceptedDistanceM) { return acceptedDistanceM * SlabDescent; }
 inline constexpr double slabPathDistanceM(double burialM) { return burialM / SlabDescent; }
 SlabPathMaterial slabPathInventory(const SlabPath& path);

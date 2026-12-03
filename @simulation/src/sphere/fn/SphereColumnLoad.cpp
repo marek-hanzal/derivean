@@ -43,6 +43,21 @@ double buriedBasaltDensity(double midPressurePa, double midKelvin,
     return maficEffectiveDensityKgM3(midPressurePa, midKelvin, hydratedFraction, shallowHydration);
 }
 
+// Cloos (1993) Fig. 6 & Table 1 collisional-jam buoyancy balance against a mature
+// oceanic plate (H_eq = 95 km, Stein & Stein 1992; h_bas = 7.1 km, White et al. 1992):
+// juvenile arcs thinner than h_crit (~14.3 km today) scrape/accrete their felsic cover
+// onto the overriding plate while their mafic basement subducts; thicker continental
+// crust jams subduction cleanly without false-triggering on thin Archean lids.
+double continentalJamThicknessM(double contrastK) {
+    constexpr double RefOceanLidM = 95'000.0;
+    constexpr double RefOceanBasaltM = 7'100.0;
+    constexpr double RefOceanRootM = RefOceanLidM - RefOceanBasaltM;
+    const double refThermalExcess = 0.5 * MantleDensity * LithosphereExpansion
+        * std::max(0.0, contrastK) * (RefOceanRootM / RefOceanLidM) * RefOceanRootM;
+    const double refEclogiteExcess = RefOceanBasaltM * (ResidualDensity - MantleDensity);
+    return (refThermalExcess + refEclogiteExcess) / (MantleDensity - FelsicDensity);
+}
+
 } // namespace
 
 double cratonShareAt(const SpherePlanet& planet, std::size_t cell) {
@@ -220,10 +235,7 @@ SphereColumnLoad sphereColumnLoadAt(const SpherePlanet& planet, std::size_t cell
     const double eclogiteGain = attachedBasaltM * BasaltDensity * MantleDensity
         * (1.0 / effBasaltDensity - 1.0 / ResidualDensity);
     sinking.eclogiteExcessKgM2 = sinking.excessKgM2 + eclogiteGain;
-    // Physical post-eclogite buoyancy criterion (Cloos 1993): a column resists deep subduction
-    // when its felsic crust keeps the entire column positively buoyant even after mafic basement
-    // transforms to eclogite (wholeColumnExcessKgM2 + eclogiteGain <= 0), or when cratonized.
-    sinking.continental = (felsicM > 4'000.0 && (sinking.wholeColumnExcessKgM2 + eclogiteGain) <= 0.0)
+    sinking.continental = (felsicM >= continentalJamThicknessM(contrast))
                         || cratonDepletionShare > 0.35;
 
     // Under Airy compensation on hot asthenosphere (3200 kg/m³; Lachenbruch & Morgan 1990),
@@ -305,7 +317,7 @@ SphereColumnLoad sphereSubductionColumnAt(const SpherePlanet& planet, std::size_
     const double eclogiteGain = attachedBasaltM * BasaltDensity * MantleDensity
         * (1.0 / effBasaltDensity - 1.0 / ResidualDensity);
     sinking.eclogiteExcessKgM2 = sinking.excessKgM2 + eclogiteGain;
-    sinking.continental = (felsicM > 4'000.0 && (sinking.wholeColumnExcessKgM2 + eclogiteGain) <= 0.0)
+    sinking.continental = (felsicM >= continentalJamThicknessM(contrast))
                         || cratonDepletionShare > 0.35;
     return {crust, 0.0, 0.0, 0.0, sinkingLid + root, basaltBaseM, basaltBaseLoad, effBasaltDensity, sinking};
 }

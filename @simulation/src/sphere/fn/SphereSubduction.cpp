@@ -165,19 +165,15 @@ SlabWater withdrawSlabHydration(CrustAlteration& crust, double area, double basa
 
 double forcedSlideM(const IcoEdge& edge, double compression, double donorLid, double intactElasticThicknessM,
                     double damage, double faultPlasticM, double massExcess, double attachedExcess, double wantedM) {
-    // Elastic bending work per trench metre F_bend = (1 - 0.96*d) * D(Te) / (2 R_bend^2)
-    // (Lallemand et al. 2008, credits/planet.md) using the local intact Burov-Diament elastic
-    // thickness bounded by plastic bending yield (~0.26 * H_lid), plus remaining shear-zone
-    // fault resistance weakened by diffuse damage or inherited localized plastic slip (Li & Gurnis 2024).
-    constexpr double contactStressPa = 20e6;
-    const double bendRadius = slabBendRadiusM();
-    const double bendTe = std::min(std::max(0.0, intactElasticThicknessM), 0.26 * donorLid);
-    const double rawBendingForce = 0.5 * lithosphericFlexuralRigidity(bendTe) / (bendRadius * bendRadius);
+    // Elastic bending work per trench metre F_bend = D(Te,bend) / (2 R_bend^2) (Lallemand et al.
+    // 2008, credits/planet.md) plus remaining shear-zone contact resistance (Gao & Wang 2014),
+    // weakened by diffuse damage or inherited localized plastic slip (Li & Gurnis 2024).
+    const double rawBendingForce = slabBendingForceNPerM(intactElasticThicknessM, donorLid);
     const double dmgClamped = std::clamp(damage, 0.0, 1.0);
     const double damageFactor = 1.0 - (1.0 - MinFaultFriction) * dmgClamped;
     const double faultWeakening = std::min(damageFactor, inheritedFaultStrengthShare(faultPlasticM));
     const double bendingForce = faultWeakening * rawBendingForce;
-    const double intactResistance = contactStressPa * (0.25 * donorLid);
+    const double intactResistance = slabHingeResistanceNPerM(intactElasticThicknessM, donorLid);
     const double faultForce = std::max(0.0, intactResistance - rawBendingForce) * faultWeakening;
     const double hinge = bendingForce + faultForce;
     const double slope = slabPathBurialM(1.0);
@@ -255,6 +251,8 @@ Vec3 slabPullForceAt(const SpherePlanet& planet, std::size_t cell, std::span<con
 struct SubductionColumn {
     double lidM{};
     double sinkingLidM{};
+    double intactTeM{};
+    double activePullKgPerM{};
     SphereSinkingLoad sinking{};
 };
 
@@ -451,10 +449,12 @@ void subductSphereCrustInto(SpherePlanet& planet, double dtYears, std::vector<Ar
                     const SphereColumnLoad& load = hasCachedLoads
                         ? cachedColumnLoads[size_t(i)]
                         : sphereSubductionColumnAt(planet, size_t(i), lid);
-                    columns[size_t(i)] = {lid, load.sinkingLidM, load.sinking};
+                    const double intactTe = effectiveElasticThicknessM(planet, size_t(i), false);
+                    const double activePull = activeSlabPullThresholdKgPerM(intactTe, lid);
+                    columns[size_t(i)] = {lid, load.sinkingLidM, intactTe, activePull, load.sinking};
                     if (!openedCells.empty() && openedCells[size_t(i)]) hasOpen = 1;
                 } else {
-                    columns[size_t(i)] = {lid, 0.0, {}};
+                    columns[size_t(i)] = {lid, 0.0, 0.0, 0.0, {}};
                     hasOpen = 1;
                 }
             }
@@ -487,15 +487,11 @@ void subductSphereCrustInto(SpherePlanet& planet, double dtYears, std::vector<Ar
         if (workers && pathSlotSize >= 12288) workers->parallelFor(int(pathSlotSize), clearPathSlot, 4096);
         else clearPathSlot(0, int(pathSlotSize));
     }
-    // Build deterministic read-only trench role & directional back-trench shadow maps
-    // strictly from actively pulling slabs (> 1e10 kg/m, ~0.05% of active slab pull;
-    // Turcotte & Schubert 2014 §6.22), preventing expired exponential tails from
-    // acting as eternal fossil trenches (Stern 2002).
-    constexpr double ActivePullKgPerM = ActiveSlabPullKgPerM;
-    constexpr double PrunePullKgPerM = 1.0e9;
-    constexpr double PullingShadowStrengthM = 1.0e9;
-    constexpr double DeepShadowFarM = 80'000.0;
-    constexpr double ShallowSliverFarM = 40'000.0;
+    // Build deterministic read-only trench role & directional back-trench flexural shadow maps
+    // directly from each donor plate's physical hinge resistance and elastic flexural half-wavelength
+    // pi * alpha(T_e) (Watts 2001 Eq. 3.16; Lallemand et al. 2008; Stern 2002, credits/planet.md)
+    // with zero hardcoded distance or sliver cutoffs.
+    constexpr double PullingStrengthBaseM = 2.0 * SlabArcPathM;
     auto& activeDonor = sc.activeDonor;
     auto& overridingCell = sc.overridingCell;
     auto& donorDir = sc.donorDir;
@@ -555,7 +551,7 @@ void subductSphereCrustInto(SpherePlanet& planet, double dtYears, std::vector<Ar
                         deepFlag = 1;
                     }
                     const bool pullActive = pullMass > 0.0
-                        && pullMass > ActivePullKgPerM * grid.edges[size_t(grid.cellEdges[size_t(i)][k])].length;
+                        && pullMass > columns[size_t(i)].activePullKgPerM * grid.edges[size_t(grid.cellEdges[size_t(i)][k])].length;
                     const bool est = hasCompressionInit
                         ? (pullActive && slabBas > areaMinBasalt)
                         : (slabBas > 0.0);
@@ -571,7 +567,7 @@ void subductSphereCrustInto(SpherePlanet& planet, double dtYears, std::vector<Ar
                 hasDeepSlab[size_t(i)] = deepFlag;
                 activeDonor[size_t(i)] = donor;
                 if (donor) {
-                    donorStrength[size_t(i)] = PullingShadowStrengthM;
+                    donorStrength[size_t(i)] = PullingStrengthBaseM;
                     donorDir[size_t(i)] = dirSum;
                     donors.push_back(i);
                 } else {
@@ -590,14 +586,13 @@ void subductSphereCrustInto(SpherePlanet& planet, double dtYears, std::vector<Ar
         for (int32_t d : out.activeDonors) activeDonorList.push_back(d);
         for (int32_t over : out.overridingHits) {
             overridingCell[size_t(over)] = 1;
-            overridingStrength[size_t(over)] = PullingShadowStrengthM;
+            overridingStrength[size_t(over)] = PullingStrengthBaseM;
         }
     }
-    // Flexural outer-rise shadowing (Watts 2001; Gurnis et al. 2004):
-    // pulling trenches and deeply nucleated trenches (>= 80 km down-dip) claim the
-    // ~220 km bending wavelength and suppress shallower parallel ocean-ocean cracks
-    // (< 40 km) without blocking active initiation on flanking cells.
-    // Parallelize pathSlot population (unique edge per non-empty slot) + sparse strong-trench scan.
+    // Flexural outer-rise shadowing (Watts 2001 Eq. 3.16; Gurnis et al. 2004; Turcotte & Schubert
+    // 2014 Eq. 3.128): every nucleating or pulling trench bends its outer rise over pi * alpha(T_e),
+    // with physical strength equal to its down-dip burial length farM (or >= 2 * SlabArcPathM once
+    // pulling), suppressing strictly shallower parallel ocean-ocean cracks inside that wavelength.
     if (!paths.empty()) {
         constexpr size_t ScanBlockSize = 1024;
         const int scanBlocks = int((paths.size() + ScanBlockSize - 1) / ScanBlockSize);
@@ -614,13 +609,12 @@ void subductSphereCrustInto(SpherePlanet& planet, double dtYears, std::vector<Ar
                     if (contact.path.pending.empty()) continue;
                     if (!anyDisconnectedCell) pathSlot[size_t(contact.edge)] = int(slot);
                     const double farM = contact.path.pending.front().farM;
-                    const bool maybePulling = contact.path.signedAttachedKg > 0.0;
-                    if (!maybePulling && farM < DeepShadowFarM) continue;
                     const auto& e = grid.edges[size_t(contact.edge)];
-                    const bool pulling = maybePulling && contact.path.signedAttachedKg > ActivePullKgPerM * e.length;
-                    const double strength = pulling ? PullingShadowStrengthM : (farM >= DeepShadowFarM ? farM : 0.0);
-                    if (strength <= 0.0) continue;
                     const int donor = contact.donor;
+                    const bool pulling = contact.path.signedAttachedKg > 0.0
+                        && contact.path.signedAttachedKg > columns[size_t(donor)].activePullKgPerM * e.length;
+                    const double strength = pulling ? PullingStrengthBaseM : farM;
+                    if (!(strength > 0.0)) continue;
                     const int over = e.left == donor ? e.right : e.left;
                     hits.push_back({donor, over, strength});
                 }
@@ -641,31 +635,32 @@ void subductSphereCrustInto(SpherePlanet& planet, double dtYears, std::vector<Ar
             }
         }
     }
-    // Extend back-trench flexural outer-rise shadow across a physical ~280 km
-    // bending half-wavelength (pi * alpha for mature oceanic Te ~ 35 km; Watts 2001;
-    // Turcotte & Schubert 2014) using actual geodesic chord distance from each trench
-    // donor cell rather than integer hop counts, keeping shadow width mesh-invariant.
-    constexpr double OuterRiseShadowM = 280'000.0;
-    const double effectiveShadowM = std::max(OuterRiseShadowM, 1.05 * grid.meanSpacing);
-    const double maxShadowChord = effectiveShadowM / PlanetRadius;
-    const int maxShadowHops = std::clamp(int(std::ceil(effectiveShadowM / std::max(1.0, grid.meanSpacing))), 1, 8);
+    // Propagate each trench's back-trench flexural outer-rise shadow strictly across its own
+    // computed elastic half-wavelength pi * alpha(T_e) (Watts 2001 Eq. 3.16), bounded below by
+    // one grid spacing when coarse cells exceed pi * alpha.
     auto& waveFrontier = sc.waveFrontier;
     auto& nextWaveFrontier = sc.nextWaveFrontier;
     waveFrontier.clear();
     nextWaveFrontier.clear();
+    int maxShadowHops = 1;
     if (!activeDonorList.empty()) {
         std::sort(activeDonorList.begin(), activeDonorList.end());
         waveFrontier.reserve(activeDonorList.size() * 2);
         for (int32_t i : activeDonorList) {
             const double dLen = length(donorDir[size_t(i)]);
             if (dLen <= 0.0) continue;
+            const double srcShadowM = std::max(outerRiseFlexuralHalfWaveM(columns[size_t(i)].intactTeM),
+                                               1.05 * grid.meanSpacing);
+            const double srcMaxChord = srcShadowM / PlanetRadius;
+            maxShadowHops = std::max(maxShadowHops,
+                std::clamp(int(std::ceil(srcShadowM / std::max(1.0, grid.meanSpacing))), 1, 8));
             const Vec3 dir = donorDir[size_t(i)] * (1.0 / dLen);
             const double srcStrength = donorStrength[size_t(i)];
             for (uint8_t k = 0; k < grid.degree[size_t(i)]; ++k) {
                 const int nb = grid.neighbors[size_t(i)][k];
                 const Vec3 step = grid.centre[size_t(nb)] - grid.centre[size_t(i)];
                 const double sLen = length(step);
-                if (sLen <= 0.0 || sLen > maxShadowChord) continue;
+                if (sLen <= 0.0 || sLen > srcMaxChord) continue;
                 const double align = dot(step, dir) / sLen;
                 if (align < -0.35) {
                     if (!shadowed[size_t(nb)] || srcStrength > shadowStrength[size_t(nb)]) {
@@ -684,6 +679,8 @@ void subductSphereCrustInto(SpherePlanet& planet, double dtYears, std::vector<Ar
             const int32_t src = node.src;
             const double dLen = length(donorDir[size_t(src)]);
             if (dLen <= 0.0) continue;
+            const double srcMaxChord = std::max(outerRiseFlexuralHalfWaveM(columns[size_t(src)].intactTeM),
+                                                1.05 * grid.meanSpacing) / PlanetRadius;
             const Vec3 dir = donorDir[size_t(src)] * (1.0 / dLen);
             const Vec3 srcPos = grid.centre[size_t(src)];
             const int32_t cur = node.cell;
@@ -691,7 +688,7 @@ void subductSphereCrustInto(SpherePlanet& planet, double dtYears, std::vector<Ar
                 const int nb = grid.neighbors[size_t(cur)][k];
                 const Vec3 fromSrc = grid.centre[size_t(nb)] - srcPos;
                 const double distChord = length(fromSrc);
-                if (distChord <= 0.0 || distChord > maxShadowChord) continue;
+                if (distChord <= 0.0 || distChord > srcMaxChord) continue;
                 if (dot(fromSrc, dir) / distChord >= -0.35) continue;
                 if (!shadowed[size_t(nb)] || node.strength > shadowStrength[size_t(nb)]) {
                     shadowed[size_t(nb)] = 1;
@@ -782,9 +779,11 @@ void subductSphereCrustInto(SpherePlanet& planet, double dtYears, std::vector<Ar
                 const double entryExcessKgM2 = rock.excessKgM2 - scrapedSedExcessKgM2;
                 const double entryEclogiteExcessKgM2 = rock.eclogiteExcessKgM2 - scrapedSedExcessKgM2;
                 const double buoyancy = std::clamp(solid * entryExcessKgM2 / 1.0e6, 0.0, 1.0);
-                // Coherent oceanic slabs sustain deep subduction once thermal thickness
-                // exceeds ~22 km (van Hunen & van den Berg 2008; Sizova et al. 2010).
-                const bool coherentSlab = !rock.continental && column.lidM >= 22'000.0;
+                // Mature oceanic lithosphere becomes spontaneously coherent for deep subduction
+                // once thermal contraction of its sub-Moho mantle root exceeds crustal buoyancy
+                // (rock.excessKgM2 > 0; Archimedes criterion, Cloos 1993; Stern 2002, credits/planet.md);
+                // younger buoyant plates only enter forced subduction against more buoyant neighbors.
+                const bool coherentSlab = !rock.continental && rock.excessKgM2 > 0.0;
                 const double deepBuoyancy = coherentSlab ? std::clamp(solid * entryEclogiteExcessKgM2 / 1.0e6, 0.0, 1.0) : 0.0;
                 const uint8_t deg = grid.degree[size_t(i)];
                 if (column.lidM > 0.0 && (openedCells.empty() || !openedCells[size_t(i)])) {
@@ -792,7 +791,6 @@ void subductSphereCrustInto(SpherePlanet& planet, double dtYears, std::vector<Ar
                     int secondEdge = -1;
                     double bestSlide = 0.0;
                     double secondSlide = 0.0;
-                    double cellElasticM = -1.0;
                     std::array<double, 6> candidateSlide{};
                     std::array<bool, 6> candidateStaged{};
                     for (uint8_t k = 0; k < deg; ++k) {
@@ -815,17 +813,18 @@ void subductSphereCrustInto(SpherePlanet& planet, double dtYears, std::vector<Ar
                             // into the slab so the stalled slab delivers or rebounds cleanly.
                             if (rock.continental) continue;
                             const auto& existing = paths[size_t(slot)].path;
-                            // Stop feeding shallow non-pulling slivers (< 40 km) superseded by a
-                            // deeply nucleated (>= 80 km) or actively pulling trench within the
-                            // ~220 km flexural wavelength so they unbend cleanly back into their donor plate.
+                            // Stop feeding non-pulling cracks superseded by a strictly deeper or
+                            // actively pulling trench within its flexural outer-rise half-wavelength
+                            // pi * alpha(T_e) (Watts 2001 Eq. 3.16), focusing convergence onto the
+                            // dominant trench without arbitrary distance cutoffs.
                             const double ownFarM = existing.pending.empty() ? 0.0 : existing.pending.front().farM;
-                            if (!established && ownFarM < ShallowSliverFarM
-                                && !(existing.signedAttachedKg > 0.0
-                                     && existing.signedAttachedKg > ActivePullKgPerM * grid.edges[size_t(edgeIndex)].length)
-                                && (overridingStrength[size_t(i)] > 0.0
+                            const bool ownPulling = existing.signedAttachedKg > 0.0
+                                && existing.signedAttachedKg > column.activePullKgPerM * grid.edges[size_t(edgeIndex)].length;
+                            if (!established && !ownPulling
+                                && (overridingStrength[size_t(i)] > ownFarM
                                     || (!columns[size_t(other)].sinking.continental
-                                        && shadowStrength[size_t(i)] > 0.0
-                                        && overridingStrength[size_t(other)] <= 0.0))) {
+                                        && shadowStrength[size_t(i)] > ownFarM
+                                        && overridingStrength[size_t(other)] <= ownFarM))) {
                                 continue;
                             }
                         } else {
@@ -884,9 +883,7 @@ void subductSphereCrustInto(SpherePlanet& planet, double dtYears, std::vector<Ar
                             // attached buoyancy, transiting SlabPath without bypasses.
                             if ((staged[k] || canOpenNewSlot) &&
                                 (staged[k] || established || (localizedFault && (coherentSlab || rock.wholeColumnExcessKgM2 > columns[size_t(other)].sinking.wholeColumnExcessKgM2)))) {
-                                if (cellElasticM < 0.0)
-                                    cellElasticM = effectiveElasticThicknessM(planet, size_t(i), false);
-                                slide = forcedSlideM(edge, compression[size_t(edgeIndex)], column.lidM, cellElasticM,
+                                slide = forcedSlideM(edge, compression[size_t(edgeIndex)], column.lidM, column.intactTeM,
                                                      damage, faultSlip, entryExcessKgM2, attached,
                                                      closing * dtYears * solid);
                                 if (!staged[k] && (closing * solid < MinOpenClosingSpeedMYr || slide <= 0.0)) slide = 0.0;
@@ -1042,7 +1039,7 @@ void subductSphereCrustInto(SpherePlanet& planet, double dtYears, std::vector<Ar
                                 if (mass != 0.0) {
                                     mass = column.lidM > 0.0 ? mass * (1.0 - drained) : 0.0;
                                     const double edgeLen = grid.edges[size_t(edgeIndex)].length;
-                                    if (mass < PrunePullKgPerM * edgeLen) mass = 0.0;
+                                    if (mass < 0.1 * column.activePullKgPerM * edgeLen) mass = 0.0;
                                 }
                             }
                             double released = 0.0;
@@ -1089,7 +1086,7 @@ void subductSphereCrustInto(SpherePlanet& planet, double dtYears, std::vector<Ar
                             double& mass = slabPullMass[size_t(i)][k];
                             mass = column.lidM > 0.0 ? mass * (1.0 - drained) + deliveredExcessKg : 0.0;
                             const double edgeLen = grid.edges[size_t(grid.cellEdges[size_t(i)][k])].length;
-                            if (deliveredExcessKg <= 0.0 && mass < PrunePullKgPerM * edgeLen) mass = 0.0;
+                            if (deliveredExcessKg <= 0.0 && mass < 0.1 * column.activePullKgPerM * edgeLen) mass = 0.0;
                         } else if (deliveredExcessKg != 0.0 && column.lidM > 0.0) {
                             out.pullInits.push_back({i, k, deliveredExcessKg});
                         }
@@ -1265,24 +1262,22 @@ void subductSphereCrustInto(SpherePlanet& planet, double dtYears, std::vector<Ar
                         const double rawComp = compression[size_t(contact.edge)];
                         const double deepExcessKg = sc.stalledDeepPull[slot];
                         double effComp = 0.0;
-                        double edgeDmg = 0.0;
                         if (rawComp > 0.0) {
                             const int other = edge.left == i ? edge.right : edge.left;
                             const double ownFarM = path.pending.front().farM;
-                            const bool thermallyAssimilated = ownFarM < ShallowSliverFarM
-                                && path.pending.front().intake.basaltKelvin >= 0.80 * ambientK;
-                            const bool superseded = ownFarM < ShallowSliverFarM
-                                && deepExcessKg <= 0.0
-                                && (thermallyAssimilated
-                                    || overridingStrength[size_t(i)] > 0.0
+                            // Shallow stalled basaltic slabs (< SlabArcPathM) that warm past the
+                            // ~800 C (1073.15 K) amphibolite/ductile-softening threshold (Rapp &
+                            // Watson 1995; Mackwell et al. 1998) or are superseded by a deeper or
+                            // pulling trench within pi * alpha(T_e) unbend back to their donor plate.
+                            const bool thermallySoftened = ownFarM < SlabArcPathM
+                                && path.pending.front().intake.basaltKelvin >= 1073.15;
+                            const bool superseded = deepExcessKg <= 0.0
+                                && (thermallySoftened
+                                    || overridingStrength[size_t(i)] > ownFarM
                                     || (!columns[size_t(other)].sinking.continental
-                                        && shadowStrength[size_t(i)] > 0.0
-                                        && overridingStrength[size_t(other)] <= 0.0));
-                            if (!superseded) {
-                                effComp = rawComp;
-                                edgeDmg = std::max(double(planet.tectonics.damage[size_t(edge.left)]),
-                                                   double(planet.tectonics.damage[size_t(edge.right)]));
-                            }
+                                        && shadowStrength[size_t(i)] > ownFarM
+                                        && overridingStrength[size_t(other)] <= ownFarM));
+                            if (!superseded) effComp = rawComp;
                         }
                         retractM = retractingSlideM(edge, effComp, deepExcessKg, path, dtYears);
                     }
@@ -1368,7 +1363,7 @@ void subductSphereCrustInto(SpherePlanet& planet, double dtYears, std::vector<Ar
             double& mass = slabPullMass[size_t(i)][k];
             mass = columns[size_t(i)].lidM > 0.0 ? mass * (1.0 - drained) + delivery.deliveredExcessKg : 0.0;
             const double edgeLen = grid.edges[size_t(job.edgeIndex)].length;
-            if (delivery.deliveredExcessKg <= 0.0 && mass < PrunePullKgPerM * edgeLen) mass = 0.0;
+            if (delivery.deliveredExcessKg <= 0.0 && mass < 0.1 * columns[size_t(i)].activePullKgPerM * edgeLen) mass = 0.0;
         }
         // Hacker (2008), credits/planet.md: pore fluid liberated during 0-100 km descent
         // arrives directly at the arc base (available immediately for sediment melting and

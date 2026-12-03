@@ -433,11 +433,14 @@ void updateSphereElevation(SpherePlanet& planet, Workers* workers) {
     slabMassKg.assign(nSize, 0.0);
     brokenEdge.assign(grid.edges.size(), 0);
     bool anyBroken = false;
-    constexpr double ActiveBreakKgPerM = ActiveSlabPullKgPerM;
+    const auto activeBreakKgFor = [&](int donor) {
+        const double lid = planet.solidLid.empty() ? planet.state.lithosphereM : double(planet.solidLid[size_t(donor)]);
+        return activeSlabPullThresholdKgPerM(effectiveElasticThicknessM(planet, size_t(donor), false), lid);
+    };
     for (const auto& contact : planet.tectonics.underthrust) {
         if (contact.donor < 0 || contact.donor >= n || contact.edge < 0 || size_t(contact.edge) >= grid.edges.size()) continue;
         slabMassKg[size_t(contact.donor)] += contact.path.signedAttachedKg;
-        if (contact.path.signedAttachedKg > ActiveBreakKgPerM * grid.edges[size_t(contact.edge)].length) {
+        if (contact.path.signedAttachedKg > activeBreakKgFor(contact.donor) * grid.edges[size_t(contact.edge)].length) {
             brokenEdge[size_t(contact.edge)] = 1;
             anyBroken = true;
         }
@@ -445,13 +448,15 @@ void updateSphereElevation(SpherePlanet& planet, Workers* workers) {
     if (planet.tectonics.slabPullMass.size() == nSize) {
         for (int i = 0; i < n; ++i) {
             const uint8_t deg = grid.degree[size_t(i)];
+            double cellBreakKgPerM = -1.0;
             for (uint8_t k = 0; k < deg; ++k) {
                 const double m = planet.tectonics.slabPullMass[size_t(i)][k];
                 if (m != 0.0) {
                     slabMassKg[size_t(i)] += m;
                     if (m > 0.0) {
                         const int e = grid.cellEdges[size_t(i)][k];
-                        if (m > ActiveBreakKgPerM * grid.edges[size_t(e)].length) {
+                        if (cellBreakKgPerM < 0.0) cellBreakKgPerM = activeBreakKgFor(i);
+                        if (m > cellBreakKgPerM * grid.edges[size_t(e)].length) {
                             brokenEdge[size_t(e)] = 1;
                             anyBroken = true;
                         }

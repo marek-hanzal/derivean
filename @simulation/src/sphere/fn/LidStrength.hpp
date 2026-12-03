@@ -5,6 +5,10 @@
 
 namespace derivean::sim {
 
+// Rigid plate interior viscosity ceiling (~1.5e24 Pa s oceanic, up to ~4.5e24 Pa s intact cratons;
+// Flesch et al. 2000; Rudi et al. 2020, docs/credits/planet.md).
+inline constexpr double MaximumLithosphereViscosity = 1.5e24;
+
 struct LidStrength {
     double viscosityPaS{};
     double plasticStrainPerSecond{};
@@ -80,15 +84,14 @@ void computeLidLengthSquaredBatch(int begin, int end, const double* cachedLid,
 LidPlasticResponse lidPlasticResponse(const LidStrengthMeta& meta, const LidStrengthLayers& layers,
                                       double strainPerSecond, double extensionShare = 0.0);
 LidPlasticResponse lidPlasticResponse(const LidStrengthProfile& profile, double strainPerSecond, double extensionShare = 0.0);
-// Authoritative Bercovici & Ricard (2014) plastic-work damage evolution over dtYears.
-// When cellSpacingM > 0, volumetric work scales by fault-zone bandwidth so damage is mesh-invariant.
+// Authoritative continuum Bercovici & Ricard (2014) plastic-work damage evolution over dtYears.
 LidDamageEvolution lidDamageEvolution(const LidStrengthMeta& meta, const LidStrengthLayers& layers,
                                       double strainPerSecond, double extensionShare,
                                       double surfaceKelvin, double baseKelvin, double currentDamage,
-                                      double dtYears, double magmaShare = 0.0, double cellSpacingM = 0.0);
+                                      double dtYears, double magmaShare = 0.0);
 LidDamageEvolution lidDamageEvolution(const LidStrengthProfile& profile, double strainPerSecond, double extensionShare,
                                       double surfaceKelvin, double baseKelvin, double currentDamage,
-                                      double dtYears, double magmaShare = 0.0, double cellSpacingM = 0.0);
+                                      double dtYears, double magmaShare = 0.0);
 double basalLidViscosity();
 double lidRootViscosity(double cratonShare = 0.0);
 
