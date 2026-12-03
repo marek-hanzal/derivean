@@ -402,6 +402,91 @@ void checkMagmaOceanWaterConvergenceAndSlabSink() {
     require(std::abs((e1 - e0) - expectedDE) / std::abs(e0) < 1.0e-9,
             "global planetary thermal step conserves energy to < 1e-9");
 }
+
+void checkSlabEnthalpyConservationAndContinentalBlanketing() {
+    // 1. Exact 24 Myr residence-time slab thermal conservation with 35% upper-mantle fraction
+    //    and 7 km standard oceanic crust floor (McKenzie 1969; Stein & Stein 1996; Syracuse et al. 2010).
+    SpherePlanet p = evolveSpherePlanet(42, 0.0, 2);
+    p.state.magmaOceanClosed = true;
+    p.state.mantlePotentialKelvin = 1600.0;
+    p.surfaceKelvin = 300.0;
+    p.solidLid[0] = 60'000.0f;
+    p.basalt[0] = 7'000.0 * p.grid->area[0];
+    p.tectonics.slabBasalt[0][0] = 5'000.0 * p.grid->area[0];
+
+    std::vector<double> cond, slabStd, slabThin;
+    projectTectonicFeedbackToMantle(p, 50'000.0, cond, slabStd);
+    // Depleted 2 km donor basalt must NOT inflate slab enthalpy above the 7 km MORB floor.
+    p.basalt[0] = 2'000.0 * p.grid->area[0];
+    projectTectonicFeedbackToMantle(p, 50'000.0, cond, slabThin);
+
+    const SpectralBasis& sb = p.mantle.spectralBasis();
+    const double dLon = 2.0 * std::numbers::pi / double(sb.nLon);
+    const double r2 = PlanetRadius * PlanetRadius;
+    double powerStdW = 0.0, powerThinW = 0.0;
+    for (int j = 0; j < sb.nLat; ++j) {
+        const double nodeArea = sb.weight[size_t(j)] * dLon * r2;
+        for (int i = 0; i < sb.nLon; ++i) {
+            const size_t idx = size_t(j * sb.nLon + i);
+            powerStdW += slabStd[idx] * nodeArea;
+            powerThinW += slabThin[idx] * nodeArea;
+        }
+    }
+    const double deltaTLid = 1600.0 - 0.5 * (300.0 + std::min(PrimordialSolidusK, 1600.0));
+    const double expectedPowerW = 0.35 * MantleDensity * SilicateHeatCapacity * deltaTLid
+        * (60'000.0 / 7'000.0) * p.tectonics.slabBasalt[0][0] / (24.0 * Myr * JulianYear);
+    require(std::abs(powerStdW - expectedPowerW) / expectedPowerW < 1.0e-6
+            && std::abs(powerThinW - powerStdW) / powerStdW < 1.0e-12,
+            "slabCooling conserves exact 24 Myr upper-mantle enthalpy without thin-basalt inflation");
+
+    // 2. Stationary supercontinent bordered by an active trench warms its continental interior
+    //    via thermal blanketing (Gurnis 1988; Coltice et al. 2007) instead of freezing under slab spill.
+    SpherePlanet blank = evolveSpherePlanet(42, 0.0, 3);
+    blank.state.magmaOceanClosed = true;
+    blank.state.mantlePotentialKelvin = ReferenceMantleKelvin;
+    blank.surfaceKelvin = 288.0;
+    blank.state.surfaceThermalResponse = 0.0;
+    std::fill(blank.mantle.temp.begin(), blank.mantle.temp.end(), 0.0);
+    refreshMantleStokesVelocity(blank.mantle, ReferenceMantleKelvin, 288.0);
+    const IcoGrid& g = *blank.grid;
+    for (int i = 0; i < g.cells; ++i) {
+        const double area = g.area[size_t(i)];
+        const bool isCap = g.centre[size_t(i)].z >= 0.45;
+        blank.felsic[size_t(i)] = isCap ? 38'000.0 * area : 0.0;
+        blank.basalt[size_t(i)] = isCap ? 0.0 : 7'000.0 * area;
+        blank.solidLid[size_t(i)] = isCap ? 150'000.0f : 60'000.0f;
+        blank.velocity[size_t(i)] = {};
+    }
+    // Seed an active oceanic trench along one rim of the continental cap.
+    for (int i = 0; i < g.cells; ++i) {
+        if (g.centre[size_t(i)].z >= 0.45) continue;
+        for (uint8_t k = 0; k < g.degree[size_t(i)]; ++k) {
+            const int nb = g.neighbors[size_t(i)][k];
+            if (g.centre[size_t(nb)].z >= 0.45 && g.centre[size_t(i)].x > 0.0) {
+                blank.tectonics.slabBasalt[size_t(i)][k] = 3'500.0 * g.area[size_t(i)];
+            }
+        }
+    }
+    const double boundaryM = mantleBoundaryDepth(ReferenceMantleKelvin, 288.0);
+    for (int step = 0; step < 80; ++step) {
+        std::vector<double> cFlux, sFlux, rFlux;
+        projectTectonicFeedbackToMantle(blank, boundaryM, cFlux, sFlux, nullptr, nullptr, &rFlux);
+        stepSphereMantle(blank.mantle, {cFlux, ReferenceMantleKelvin - 288.0, ReferenceMantleKelvin, 288.0, true, rFlux},
+                         sFlux, double(step) * 2.5e6, 2.5e6);
+    }
+    double capInteriorSum = 0.0, capInteriorWeight = 0.0;
+    const SpectralBasis& bb = blank.mantle.spectralBasis();
+    for (int j = 0; j < bb.nLat; ++j) {
+        if (bb.mu[size_t(j)] < 0.72) continue;
+        for (int i = 0; i < bb.nLon; ++i) {
+            capInteriorSum += bb.weight[size_t(j)] * blank.mantle.temp[size_t(j * bb.nLon + i)];
+            capInteriorWeight += bb.weight[size_t(j)];
+        }
+    }
+    const double meanInteriorK = capInteriorSum / std::max(1.0e-12, capInteriorWeight);
+    require(meanInteriorK > 15.0,
+            "thermal blanketing warms a rim-subducted continental interior over 200 Myr instead of freezing it");
+}
 } // namespace
 void testMantleConvection() {
     checkHelmholtzAndPolarAdvection();
@@ -409,4 +494,5 @@ void testMantleConvection() {
     checkSupercontinentNoDipoleCollapse();
     checkSubCratonicPlumeMelting();
     checkMagmaOceanWaterConvergenceAndSlabSink();
+    checkSlabEnthalpyConservationAndContinentalBlanketing();
 }

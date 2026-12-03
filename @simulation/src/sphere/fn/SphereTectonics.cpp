@@ -139,11 +139,23 @@ void projectTectonicFeedbackToMantle(const SpherePlanet& planet, double boundary
         const double lidBottomK = std::min(PrimordialSolidusK, tp);
         const double deltaTLid = std::max(0.0, tp - 0.5 * (ts + lidBottomK));
         if (deltaTLid > 0.0) {
-            constexpr double ThermalDiffusivity = SilicateConductivity / (MantleDensity * SilicateHeatCapacity);
+            // Exact thermal energy conservation for subducted slabs (McKenzie 1969; Stein & Stein 1996;
+            // Syracuse et al. 2010; White, McKenzie & O'Nions 1992, credits/planet.md):
+            // 1. Drain timescale matches the exact 24 Myr residence time of slabBasalt in SphereSubduction.cpp
+            //    so time-integrated slab cooling never exceeds 100% of subducted slab enthalpy deficit.
+            // 2. ~35% of the slab's thermal deficit equilibrates in the 660 km upper mantle before
+            //    the cold slab core sinks into the lower mantle (McKenzie 1969; Stein & Stein 1996;
+            //    Syracuse et al. 2010), preventing sub-continental freezing while keeping trench
+            //    downwellings active for continental arc accretion.
+            // 3. Oceanic crust thickness is floored at standard 7 km MORB crust so depleted donor cells
+            //    cannot fabricate phantom slab lithosphere volume.
+            constexpr double SlabDrainSec = 24.0 * Myr * JulianYear;
+            constexpr double UpperMantleSlabFraction = 0.35;
+            constexpr double StandardOceanBasaltM = 7000.0;
             constexpr double ArcAngle = SlabArcOffsetM / PlanetRadius;
             static const double cosArc = exact::cos(ArcAngle);
             static const double sinArc = exact::sin(ArcAngle);
-            const double kernelRad = std::max(0.14, 1.3 * std::numbers::pi / double(mb.nLat));
+            const double kernelRad = std::max(0.08, 1.15 * std::numbers::pi / double(mb.nLat));
             const double maxChord = 2.0 * exact::sin(0.5 * kernelRad);
             const double invMaxChordSq = 1.0 / (maxChord * maxChord);
             const double dLon = 2.0 * std::numbers::pi / double(mb.nLon);
@@ -178,11 +190,9 @@ void projectTectonicFeedbackToMantle(const SpherePlanet& planet, double boundary
 
                 const double area = grid.area[size_t(donor)];
                 const double rawBasaltM = (!planet.basalt.empty() && area > 0.0) ? planet.basalt[size_t(donor)] / area : 0.0;
-                const double hb = rawBasaltM > 0.0 ? std::max(2000.0, rawBasaltM) : 7000.0;
-                const double slabTauSec = std::clamp(
-                    (lidM * lidM) / (std::numbers::pi * std::numbers::pi * ThermalDiffusivity),
-                    5.0 * Myr * JulianYear, 120.0 * Myr * JulianYear);
-                const double coeff = MantleDensity * SilicateHeatCapacity * deltaTLid * (lidM / hb) / slabTauSec;
+                const double hb = std::max(StandardOceanBasaltM, rawBasaltM);
+                const double coeff = UpperMantleSlabFraction * MantleDensity * SilicateHeatCapacity
+                    * deltaTLid * (lidM / hb) / SlabDrainSec;
 
                 for (uint8_t k = 0; k < deg; ++k) {
                     const double slabVol = donorSlabs[k];

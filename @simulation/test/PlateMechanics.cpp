@@ -509,6 +509,131 @@ void checkColdPlanetMultigridBasalDragPreservation() {
             "cold-planet K/M > 1e7 lid solve keeps L0 SPD via double Galerkin and converges cleanly");
 }
 
+void checkP1BulkRegularizationAndAccordionSuppression() {
+    // Verify Reuss-Voigt damage-coupled bulk regularization on a converging L4 continental orogen:
+    // 1. A damaged thrust belt relaxes bulk locking relative to undamaged continental flanks.
+    // 2. Shortening localizes cleanly inside the converging thrust belt without alternating-sign
+    //    period-2 Nyquist divergence oscillations across adjacent cells.
+    SpherePlanet p = evolveSpherePlanet(42, 0.0, 4);
+    const IcoGrid& grid = *p.grid;
+    p.state.magmaOceanClosed = true;
+    p.state.mantlePotentialKelvin = ReferenceMantleKelvin;
+    p.surfaceKelvin = 288.0;
+    p.state.surfaceThermalResponse = 0.0;
+    p.surfaceWater = 0.0;
+    std::fill(p.magmaShare.begin(), p.magmaShare.end(), 0.0f);
+    p.tectonics.damage.assign(size_t(grid.cells), 0.0f);
+    for (int i = 0; i < grid.cells; ++i) {
+        const Vec3 c = grid.centre[size_t(i)];
+        const double lon = std::atan2(c.y, c.x);
+        const bool isOrogen = std::abs(lon) < 0.12 && std::abs(c.z) < 0.60;
+        p.solidLid[size_t(i)] = 120'000.0f;
+        p.felsic[size_t(i)] = 42'000.0 * grid.area[size_t(i)];
+        p.basalt[size_t(i)] = 0.0;
+        p.cratonKeel[size_t(i)] = isOrogen ? 0.0f : 0.6f;
+        p.tectonics.damage[size_t(i)] = isOrogen ? 0.85f : 0.0f;
+    }
+    const SpectralBasis& b = p.mantle.spectralBasis();
+    for (int j = 0; j < b.nLat; ++j) {
+        for (int i = 0; i < b.nLon; ++i) {
+            const size_t idx = size_t(j * b.nLon + i);
+            const double dLon = std::atan2(b.sinLon[size_t(i)], b.cosLon[size_t(i)]);
+            p.mantle.temp[idx] = 0.0;
+            // Opposing continental convergence toward lon = 0.
+            p.mantle.velEast[idx] = -0.10 * std::sin(dLon) * b.cosLat[size_t(j)];
+            p.mantle.velNorth[idx] = 0.0;
+        }
+    }
+    solveSphereRheology(p, 0.25e6, {}, nullptr);
+    require(p.tectonics.lastSolveConverged && p.tectonics.lastForceError <= 1.0,
+            "converging continental orogen with Reuss-Voigt bulk regularization converges to <= 1.0");
+    double beltDivSum = 0.0, flankDivAbs = 0.0;
+    int beltCount = 0, beltPositiveDiv = 0, flankCount = 0;
+    for (int i = 0; i < grid.cells; ++i) {
+        const Vec3 c = grid.centre[size_t(i)];
+        const double lon = std::atan2(c.y, c.x);
+        if (std::abs(lon) < 0.08 && std::abs(c.z) < 0.45) {
+            const double d = double(p.divergence[size_t(i)]);
+            beltDivSum += d;
+            if (d > 0.0) ++beltPositiveDiv;
+            ++beltCount;
+        } else if (std::abs(lon) > 0.35 && std::abs(lon) < 0.70 && std::abs(c.z) < 0.45) {
+            flankDivAbs += std::abs(double(p.divergence[size_t(i)]));
+            ++flankCount;
+        }
+    }
+    const double meanBeltDiv = beltDivSum / double(std::max(1, beltCount));
+    const double meanFlankDiv = flankDivAbs / double(std::max(1, flankCount));
+    require(beltCount >= 6 && meanBeltDiv < -1.0e-10 && beltPositiveDiv == 0
+            && std::abs(meanBeltDiv) > 2.5 * meanFlankDiv,
+            "converging damaged thrust belt absorbs shortening smoothly without period-2 checkerboard sign flips");
+
+    // Verify harmonic bulk scaling vs intact plates directly on LidMomentumForcing.
+    const auto geomPtr = prepareLidMomentumGeometry(grid, nullptr);
+    std::vector<double> thick(size_t(grid.cells), 120'000.0);
+    std::vector<Vec3> target(size_t(grid.cells), Vec3{});
+    std::vector<LidColumnStress> intactStress(size_t(grid.cells), {0.0, 4.0e11});
+    std::vector<LidColumnStress> damagedStress = intactStress;
+    for (int i = 0; i < grid.cells; ++i) {
+        if (p.tectonics.damage[size_t(i)] > 0.5f) damagedStress[size_t(i)].bulkLengthSquared = 1.0e11;
+    }
+    LidMomentumWorkspacePtr wsIntact = makeLidMomentumWorkspace();
+    LidMomentumWorkspacePtr wsDamaged = makeLidMomentumWorkspace();
+    const auto& fIntact = prepareLidMomentumForcing(grid, thick, target, intactStress, {}, *geomPtr, {}, nullptr, *wsIntact);
+    const auto& fDamaged = prepareLidMomentumForcing(grid, thick, target, damagedStress, {}, *geomPtr, {}, nullptr, *wsDamaged);
+    int mixedCount = 0;
+    double meanRatio = 0.0;
+    for (size_t t = 0; t < grid.triangles.size(); ++t) {
+        const auto [a, bv, cv] = grid.triangles[t].v;
+        const int nDmg = int(p.tectonics.damage[size_t(a)] > 0.5f)
+                       + int(p.tectonics.damage[size_t(bv)] > 0.5f)
+                       + int(p.tectonics.damage[size_t(cv)] > 0.5f);
+        if (nDmg == 1 && fIntact.triBulkWeight[t] > 0.0) {
+            meanRatio += fDamaged.triBulkWeight[t] / fIntact.triBulkWeight[t];
+            ++mixedCount;
+        }
+    }
+    meanRatio /= double(std::max(1, mixedCount));
+    // Arithmetic mean of {1, 4, 4} is 3.0 (ratio 0.75); harmonic mean is 2.0 (ratio 0.50).
+    require(mixedCount > 0 && meanRatio < 0.55 && meanRatio > 0.45,
+            "Reuss-Voigt bulk blend matches harmonic compliance (0.50 vs arithmetic 0.75) on mixed damaged triangles");
+}
+
+void checkRigidOceanicInteriorsAndMagmaAssistedRifting() {
+    // 1. Intact hydrated oceanic lithosphere at localFriction = 0.25 and oceanic BasalDrag = 1.25e14
+    //    must have a rigid plate screening length lambda >= 5,000 km while damaged boundaries drop >100x.
+    const LidStrengthProfile intactOcean = prepareLidStrengthProfile(
+        288.0, 75'000.0, 0.25, 0.0, 0.0, PrimordialSolidusK, 0.0, 0.0, 1.0);
+    const LidStrengthProfile faultOcean = prepareLidStrengthProfile(
+        288.0, 75'000.0, 0.25, 0.0, 0.90, PrimordialSolidusK, 0.0, 0.0, 1.0);
+    const double intactEta = lidViscosityForStrain(intactOcean, 1.0e-16, 0.5);
+    const double faultEta = lidViscosityForStrain(faultOcean, 1.0e-15, 0.5);
+    const double screeningLengthM = std::sqrt(75'000.0 * intactEta / BasalDrag);
+    require(BasalDrag <= 1.5e14 && screeningLengthM >= 5'000'000.0 && intactEta > 100.0 * faultEta,
+            "intact hydrated oceanic plate interior is rigid (lambda >= 5000 km) while damaged faults drop >100x");
+
+    // 2. Magma-assisted continental rifting (Buck 2004; Bialas et al. 2010):
+    //    warm sub-continental asthenosphere (+185 K above solidus) lowers extensional viscosity by >3x
+    //    and accelerates extensional rift damage while leaving compressional and oceanic strength unchanged.
+    const LidStrengthProfile coldCont = prepareLidStrengthProfile(
+        288.0, 120'000.0, 0.55, 0.5, 0.0, PrimordialSolidusK, 35'000.0, 0.0, 1.0);
+    const LidStrengthProfile warmCont = prepareLidStrengthProfile(
+        288.0, 120'000.0, 0.55, 0.5, 0.0, PrimordialSolidusK + 185.0, 35'000.0, 0.0, 1.0);
+    const LidStrengthProfile warmOcean = prepareLidStrengthProfile(
+        288.0, 75'000.0, 0.25, 0.0, 0.0, PrimordialSolidusK + 185.0, 0.0, 0.0, 1.0);
+    const double coldCompEta = lidViscosityForStrain(coldCont, 1.0e-15, 0.0);
+    const double warmCompEta = lidViscosityForStrain(warmCont, 1.0e-15, 0.0);
+    const double coldExtEta = lidViscosityForStrain(coldCont, 1.0e-15, 1.0);
+    const double warmExtEta = lidViscosityForStrain(warmCont, 1.0e-15, 1.0);
+    const double oceanExtCold = lidViscosityForStrain(intactOcean, 1.0e-15, 1.0);
+    const double oceanExtWarm = lidViscosityForStrain(warmOcean, 1.0e-15, 1.0);
+    const auto coldDmg = lidDamageEvolution(coldCont, 2.0e-15, 1.0, 288.0, PrimordialSolidusK, 0.0, 5.0e6, 0.0);
+    const auto warmDmg = lidDamageEvolution(warmCont, 2.0e-15, 1.0, 288.0, PrimordialSolidusK + 185.0, 0.0, 5.0e6, 0.0);
+    require(coldCompEta == warmCompEta && oceanExtCold == oceanExtWarm
+            && warmExtEta < coldExtEta / 3.0 && warmDmg.damageRatePerYear > coldDmg.damageRatePerYear,
+            "magma-assisted rifting lowers warm continental extensional yield >3x while preserving compression & ocean");
+}
+
 } // namespace
 
 void testPlateMechanics() {
@@ -516,4 +641,6 @@ void testPlateMechanics() {
     checkNarrowFaultLocalizationAndPlateness();
     checkPlumeContinentalRiftingAndCoherentSlabPull();
     checkColdPlanetMultigridBasalDragPreservation();
+    checkP1BulkRegularizationAndAccordionSuppression();
+    checkRigidOceanicInteriorsAndMagmaAssistedRifting();
 }

@@ -391,7 +391,14 @@ bool applyCratersToPlanet(SpherePlanet& planet) {
         double releasedWater = 0.0;
         const bool emplaceMelt = c.meltThicknessM > 0.0 && c.energyJoules > 0.0;
         if (emplaceMelt && planet.magmaticCrust.size() != n) planet.magmaticCrust.resize(n);
-        const bool damageLithosphere = c.energyJoules >= 1.0e20 && planet.tectonics.damage.size() == n;
+        // Whole-lithosphere shock-fracture damage scales with fracture penetration depth (~0.40 * R)
+        // relative to local lithospheric thickness and basin-forming impact energy >= 1e22 J
+        // (Melosh 1989; O'Neill et al. 2017, credits/planet.md), so moderate craters do not
+        // punch uncoupled holes through mature plates while giant basins still nucleate weak zones.
+        const bool damageLithosphere = c.energyJoules >= 1.0e22 && planet.tectonics.damage.size() == n;
+        const double impactDamageScale = damageLithosphere
+            ? (0.25 + 0.75 * std::clamp((exact::log10(c.energyJoules) - 22.0) / 2.0, 0.0, 1.0))
+            : 0.0;
         const bool hasMantleTemp = planet.mantleTemp.size() == n;
         for (const auto& [i, bowlFrac] : ws.cavity) {
             double rockVolume = maxExcDepth * bowlFrac * grid.area[i];
@@ -430,7 +437,10 @@ bool applyCratersToPlanet(SpherePlanet& planet) {
                 planet.magmaticCrust[i].felsic.enthalpy += meltFelsic * FelsicDensity * felsicEnthalpy;
             }
             if (damageLithosphere) {
-                const float dmg = float(std::clamp(0.35 + 0.55 * bowlFrac, 0.0, 0.95));
+                const double lidM = std::max(10'000.0,
+                    planet.solidLid.empty() ? planet.state.lithosphereM : double(planet.solidLid[i]));
+                const double penFrac = std::clamp((0.40 * R * bowlFrac) / lidM, 0.0, 1.0);
+                const float dmg = float(std::clamp(0.85 * penFrac * impactDamageScale, 0.0, 0.85));
                 planet.tectonics.damage[i] = std::max(planet.tectonics.damage[i], dmg);
             }
             totalFelsicExc += ejectFelsic;

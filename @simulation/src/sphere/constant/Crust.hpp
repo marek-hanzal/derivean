@@ -15,7 +15,9 @@ inline constexpr double FelsicConductivity = 2.3; // W/(m K), felsic continental
 inline constexpr double CrustalRadiogenicProductionWm3 = 1.05e-6; // W/m³, continental crust radiogenic heat at 4.6 Gyr, Jaupart et al. (2015), credits/planet.md
 inline constexpr double LithosphereExpansion = 3.0e-5; // K⁻¹ shallow mantle, Parsons & Sclater (1977), credits/planet.md
 inline constexpr double LithosphereViscosity = 2.0e22; // Pa s reference viscosity for silicate rock
-inline constexpr double AsthenosphereViscosity = 1.0e20; // Pa s, effective steady shear layer
+// Oceanic low-viscosity asthenospheric shear layer (~2.5e19 Pa s over 200 km -> BasalDrag = 1.25e14 Pa s/m;
+// Paulson & Richards 2009; Becker 2006; Conrad & Lithgow-Bertelloni 2006, credits/planet.md).
+inline constexpr double AsthenosphereViscosity = 2.5e19; // Pa s, effective steady shear layer
 inline constexpr double AsthenosphereShearDepthM = 200'000.0;
 inline constexpr double BasalDrag = AsthenosphereViscosity / AsthenosphereShearDepthM;
 

@@ -27,9 +27,38 @@ constexpr double MinimumStrain = 1.0e-18;
 // Rigid plate interiors (~1.5e24 Pa s oceanic, up to ~4.5e24 Pa s intact cratons;
 // Flesch et al. 2000; Rudi et al. 2020) give 10^3-10^4x plate-to-fault viscosity contrast.
 constexpr double MaximumViscosity = 1.5e24;
-// Anderson (1951) normal-vs-thrust faulting ratio: extensional yield is ~0.30x
-// compressional yield ((1 - sin phi)/(1 + sin phi)), enabling continental rifting.
+// Anderson (1951) normal-vs-thrust faulting ratio: dry/cold extensional yield is ~0.30x
+// compressional yield ((1 - sin phi)/(1 + sin phi)). Under horizontal extension (ext > 0.5),
+// basaltic dike intrusion above strongly blanketed or plume-warmed sub-continental asthenosphere
+// (+95 to +195 K excess encoded above PrimordialSolidusK; Buck 2004; Bialas et al. 2010;
+// White & McKenzie 1989, credits/planet.md) lowers effective extensional yield by ~4.5x
+// toward 0.065x (~3.2-4.2 TN/m — above 35 km continental self-weight GPE ~3 TN/m so normal continents
+// do not pancake, while plume-impinged cratons and blanketed supercontinents rift under pull).
 constexpr double AndersonExtensionRatio = 0.30;
+constexpr double MagmaAssistedExtensionRatio = 0.065;
+constexpr double MagmaRiftOnsetK = PrimordialSolidusK + 95.0;
+constexpr double MagmaRiftSpanK = 100.0;
+
+inline double flerp(double a, double b, double t) { return std::fma(t, b - a, a); }
+
+inline uint32_t encodeMetaValid(double magmaAssist) {
+    const uint32_t q = uint32_t(std::lround(std::clamp(magmaAssist, 0.0, 1.0) * 65535.0));
+    return 1u | (q << 1);
+}
+
+inline double decodeMagmaAssist(uint32_t valid) {
+    return double(valid >> 1) * (1.0 / 65535.0);
+}
+
+inline double effectiveExtensionRatio(const LidStrengthMeta& meta, double extensionShare) {
+    const double ext = std::clamp(extensionShare, 0.0, 1.0);
+    const double baseRatio = flerp(1.0, AndersonExtensionRatio, ext);
+    const double assist = decodeMagmaAssist(meta.valid);
+    if (!(assist > 0.0) || ext <= 0.5) return baseRatio;
+    const double extOnly = 2.0 * (ext - 0.5);
+    const double magmaTarget = flerp(AndersonExtensionRatio, MagmaAssistedExtensionRatio, assist);
+    return flerp(baseRatio, magmaTarget, extOnly);
+}
 constexpr double DamageYieldDrop = 0.985;
 // Bercovici & Ricard (2014) plastic-work damage scale and intact grain-size nucleation threshold.
 constexpr double DamageWorkScaleJm3 = 8.0e6;
@@ -37,8 +66,6 @@ constexpr double IntactDamageWorkFloorWm3 = 1.5e-8;
 constexpr double StressExponent = 3.5;
 constexpr double StrainExponent = 1.0 / StressExponent - 1.0;
 constexpr double MaxProfileEta = 1.0e30;
-
-inline double flerp(double a, double b, double t) { return std::fma(t, b - a, a); }
 
 struct TempStrengthRow {
     double olivineEta{};
@@ -179,9 +206,11 @@ void prepareLidStrengthProfileInto(double surfaceKelvin, double thicknessM, doub
         if (fEta < minEta) minEta = fEta;
         if (fYield < minYield) minYield = fYield;
     }
+    const double felsicShare = std::clamp((crustDepth - 8'000.0) / 12'000.0, 0.0, 1.0);
+    const double magmaAssist = felsicShare * std::clamp((baseKelvin - MagmaRiftOnsetK) / MagmaRiftSpanK, 0.0, 1.0);
     meta.minEta = minEta;
     meta.minYield = minYield;
-    meta.valid = 1;
+    meta.valid = encodeMetaValid(magmaAssist);
 }
 
 LidStrengthProfile prepareLidStrengthProfile(double surfaceKelvin, double thicknessM, double friction,
@@ -202,7 +231,7 @@ double lidViscosityForStrain(const LidStrengthMeta& meta, const LidStrengthLayer
     const double factor = strainFactor(rate);
     const double inverseRate = 0.5 / rate;
     const double cap = double(meta.localMaxViscosity);
-    const double anderson = flerp(1.0, AndersonExtensionRatio, std::clamp(extensionShare, 0.0, 1.0));
+    const double anderson = effectiveExtensionRatio(meta, extensionShare);
     // Bit-identical cap fast-path: if the softest layer still exceeds cap, all 8 layers clamp to cap
     // and (8 * cap) * (1/8) == cap exactly in IEEE-754 (never touches the 64 B layers cache line).
     if (double(meta.minEta) * factor >= cap && (double(meta.minYield) * anderson) * inverseRate >= cap)
@@ -247,7 +276,7 @@ LidPlasticResponse lidPlasticResponse(const LidStrengthMeta& meta, const LidStre
     const double rate = std::max(MinimumStrain, strainPerSecond);
     const double inverseRate = 0.5 / rate;
     const double cap = double(meta.localMaxViscosity);
-    const double anderson = flerp(1.0, AndersonExtensionRatio, std::clamp(extensionShare, 0.0, 1.0));
+    const double anderson = effectiveExtensionRatio(meta, extensionShare);
     // Bit-identical cap fast-path: if even the weakest layer has plastic >= cap,
     // no layer can satisfy plastic < std::min(ductile, cap).
     if ((double(meta.minYield) * anderson) * inverseRate >= cap) return {};
@@ -283,11 +312,20 @@ LidDamageEvolution lidDamageEvolution(const LidStrengthMeta& meta, const LidStre
                                       double dtYears, double magmaShare) {
     const double old = std::clamp(currentDamage, 0.0, 1.0);
     const auto resp = lidPlasticResponse(meta, layers, strainPerSecond, extensionShare);
-    const double workFloorWm3 = IntactDamageWorkFloorWm3 * (1.0 - DamageYieldDrop * old);
+    const double extRatio = effectiveExtensionRatio(meta, extensionShare);
+    const double magmaWorkScale = std::min(1.0, extRatio / AndersonExtensionRatio);
+    const double workFloorWm3 = IntactDamageWorkFloorWm3 * magmaWorkScale * (1.0 - DamageYieldDrop * old);
     const double netWorkWm3 = std::max(0.0, resp.plasticWorkWm3 - workFloorWm3);
     if (old == 0.0 && netWorkWm3 == 0.0)
         return {resp.plasticStrainPerSecond, resp.plasticWorkWm3, 0.0, 0.0, 0.0, 0.0};
-    const double damageRate = (netWorkWm3 * JulianYear / DamageWorkScaleJm3) * std::clamp(1.0 - magmaShare, 0.0, 1.0);
+    // Magmatic dike overpressure supplies (1 - magmaWorkScale) of the fracture stress in warm rifts
+    // and thermally/hydraulically fractures intact rock bridges at ~2x lower strain work
+    // (Buck 2004; Ebinger & Casey 2001; Bercovici & Ricard 2014, credits/planet.md).
+    const double assist = decodeMagmaAssist(meta.valid);
+    const double extOnly = std::clamp(2.0 * (std::clamp(extensionShare, 0.0, 1.0) - 0.5), 0.0, 1.0);
+    const double dikeRuptureScale = flerp(1.0, 0.5, assist * extOnly);
+    const double damageRate = (netWorkWm3 * JulianYear / (DamageWorkScaleJm3 * magmaWorkScale * dikeRuptureScale))
+        * std::clamp(1.0 - magmaShare, 0.0, 1.0);
     const double recoveryRate = lidDamageRecoveryPerYear(surfaceKelvin, baseKelvin);
     const double totalRate = damageRate + recoveryRate;
     const double equilibrium = totalRate > 0.0 ? damageRate / totalRate : 0.0;
