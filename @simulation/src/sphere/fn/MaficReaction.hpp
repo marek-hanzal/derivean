@@ -37,6 +37,14 @@ inline constexpr double EclogiteCatalyticWaterFraction = 0.0015;
 // (Davies et al. 2024; Morgan et al. 2025, credits/planet.md).
 double maficEquilibriumDensityKgM3(double pressurePa, double kelvin);
 
+// Effective P-T-hydration-kinetics density (kg/m³) of buried mafic crust including the
+// Petersen et al. (2021) wet pressure shift, Ahrens & Schubert (1975) kinetic gating,
+// and the MaficGarnetOnsetPa..MaficGarnetRampPa transition ramp. Shared by
+// SphereColumnLoad.cpp and SphereCrust.cpp so buoyant gabbro and wet amphibolite
+// (<= MantleDensity) never founder as eclogite.
+double maficEffectiveDensityKgM3(double pressurePa, double kelvin,
+                                 double hydratedFraction, bool shallowHydration);
+
 // Original basalt mass coordinates are linear between the profile endpoints.
 // Blend the saturated depth average into each entering dry average on the burial grid.
 void blendHydratedMaficDepth(double topPa, double basePa, double topK, double baseK,

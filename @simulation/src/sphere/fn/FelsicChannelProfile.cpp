@@ -82,14 +82,17 @@ Flow solveFlow(double hotK, const Profile& temperature, double transition) {
     // levels of Arrhenius attenuation, so a thin hot layer stays resolved.
     std::array<double, 7> boundaries{0.0, transition, 1.0};
     std::size_t count = 3;
-    const double top = temperature(0.0), end = temperature(transition);
-    if (top != end) {
+    const double t0 = temperature(0.0), tMid = temperature(transition), t1 = temperature(1.0);
+    const auto splitRamp = [&](double z0, double z1, double k0, double k1) {
+        if (k0 == k1 || z1 <= z0) return;
         for (const double drop : {0.0, 4.0, 16.0, 40.0}) {
             const double kelvin = ActivationK / (ActivationK / hotK + drop);
-            if (kelvin > std::min(top, end) && kelvin < std::max(top, end))
-                boundaries[count++] = transition * (kelvin - top) / (end - top);
+            if (kelvin > std::min(k0, k1) && kelvin < std::max(k0, k1) && count < boundaries.size())
+                boundaries[count++] = z0 + (z1 - z0) * (kelvin - k0) / (k1 - k0);
         }
-    }
+    };
+    splitRamp(0.0, transition, t0, tMid);
+    splitRamp(transition, 1.0, tMid, t1);
     auto activeBounds = std::span(boundaries).first(count);
     std::ranges::sort(activeBounds);
 
@@ -186,7 +189,8 @@ FelsicChannelProfile felsicChannelProfile(double topKelvin, double bottomKelvin)
     const double bottomK = std::max(0.0, bottomKelvin);
     const double hotK = std::min(PrimordialSolidusK, std::max(topK, bottomK));
     if (!(hotK > 0.0)) return {};
-    if (topK == bottomK) return {hotK, std::min(topK, PrimordialSolidusK), 0.5, UniformSweep};
+    if (topK == bottomK || std::min(topK, bottomK) >= PrimordialSolidusK)
+        return {hotK, std::min(topK, PrimordialSolidusK), 0.5, UniformSweep};
     Flow flow;
     if (std::max(topK, bottomK) <= PrimordialSolidusK) {
         flow = linearFlow(std::min(topK, bottomK), hotK);

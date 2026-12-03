@@ -40,6 +40,9 @@ double airSaturationVaporKgM2(const AirColumnGas& gas, double pressurePa, double
 // Equivalent mass for local mixing ratio at fixed total pressure. This does
 // not add any mass to the real vapor column.
 double airVaporAtPartialPressureKgM2(const AirColumnGas& gas, double pressurePa, double vaporPa);
+// Fast ideal-gas mixture density (kg/m³), identical to airPointThermodynamics().densityKgM3
+// without evaluating heat-capacity polynomials or saturation slopes.
+double airDensityKgM3(const AirColumnGas& gas, double pressurePa, double kelvin, double vaporKgM2);
 AirPointThermodynamics airPointThermodynamicsAt(const AirColumnGas& gas, const AirThermalBasis& basis,
                                                double pressurePa, double kelvin, double vaporKgM2);
 AirPointThermodynamics airPointThermodynamics(const AirColumnGas& gas, double pressurePa,

@@ -1,5 +1,5 @@
 // Cloud condensation, sedimentation and optical moments share one bounded
-// pressure profile and its condensable inventory (319 lines).
+// pressure profile and its condensable inventory (321 lines).
 #include "sphere/fn/CloudColumn.hpp"
 
 #include "core/fn/Exact.hpp"
@@ -141,7 +141,9 @@ CloudColumn cloudColumn(DryGasColumn dry, double availableWaterKgM2, double grou
     Level level{Gravity * (gas.dryKgM2 + availableWaterKgM2), groundKelvin, 0.0};
     if (!std::isfinite(level.pressure)) return {};
     if (wetSurfaceShare > 0.0) {
-        const double satPa = wetSaturationPa > 0.0 ? wetSaturationPa : saturatedWaterPressurePa(groundKelvin);
+        const double satPa = wetSaturationPa > 0.0
+            ? wetSaturationPa
+            : (groundKelvin < WaterCriticalKelvin ? saturatedWaterPressurePa(groundKelvin) : 0.0);
         const double vaporPa = wetBoundaryVaporPa(dry, availableWaterKgM2, satPa, wetSurfaceShare);
         totalWater = airVaporAtPartialPressureKgM2(gas, level.pressure, vaporPa) / gas.dryKgM2;
     }

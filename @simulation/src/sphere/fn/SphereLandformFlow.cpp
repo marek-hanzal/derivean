@@ -144,6 +144,11 @@ LandformDrainage collectDrainage(const SphereDetailGrid& grid, std::span<const L
     return result;
 }
 
+FlowGraph& sharedFlowGraph() {
+    static thread_local FlowGraph tlsGraph;
+    return tlsGraph;
+}
+
 } // namespace
 
 std::vector<LandformFlow> routeLandformRunoff(const SphereDetailGrid& grid,
@@ -151,7 +156,7 @@ std::vector<LandformFlow> routeLandformRunoff(const SphereDetailGrid& grid,
                                             std::span<const LandformLayers> advected,
                                             Workers* workers,
                                             LandformDrainage* drainageOut) {
-    static thread_local FlowGraph tlsGraph;
+    auto& tlsGraph = sharedFlowGraph();
     routeLandformInto(tlsGraph, grid, column, advected, workers);
     if (drainageOut) *drainageOut = collectDrainage(grid, column, tlsGraph);
     const auto& discharge = tlsGraph.discharge;
@@ -181,7 +186,7 @@ std::vector<LandformFlow> routeLandformRunoff(const SphereDetailGrid& grid,
 
 LandformDrainage routeLandformChannels(const SphereDetailGrid& grid, std::span<const LandformColumn> column,
                                       std::span<const LandformLayers> relief, Workers* workers) {
-    static thread_local FlowGraph tlsGraph;
+    auto& tlsGraph = sharedFlowGraph();
     routeLandformInto(tlsGraph, grid, column, relief, workers);
     return collectDrainage(grid, column, tlsGraph);
 }

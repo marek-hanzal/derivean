@@ -95,7 +95,7 @@ struct PlanetaryState {
     double oxygenBar{};          // bar of atmospheric O2 column weight
     double mantlePotentialKelvin{1600.0}; // K, mantle adiabat reduced to the surface pressure
     double coreKelvin{5250.0};            // K, core temperature at the core-mantle boundary (Nimmo 2015)
-    double innerCoreRadiusM{};            // m, crystallized solid Fe-Ni inner core radius (Labrosse 2015)
+    double innerCoreRadiusM{};            // m, crystallized solid Fe-Ni inner core radius (Barnes et al. 2020)
     double magneticFieldMicroT{};         // µT, surface geodynamo dipole intensity (Christensen & Aubert 2006)
     double cmbHeatFlux{};                 // W/m², CMB heat flux into the mantle (per planet surface area)
     double equilibratingMeltKgM2{};      // kg/m² mantle melt in the last volatile partition

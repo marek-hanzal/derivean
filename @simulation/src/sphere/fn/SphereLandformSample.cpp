@@ -37,10 +37,10 @@ LandformSample sampleSphereLandform(const SphereLandform& landform, const Triang
     LandformSample sample;
     if (landform.channels)
         sample = sampleSphereChannelTerrain(*landform.channels, *grid.coarse, coarse, direction, footprintM, coarseFace);
-    // A regional footprint represents the parent balance. Fade smoothly across
-    // [1.0, 3.5] fine spacings so the 1x-subdivided globe/flat map (2.0x fine spacing)
-    // surfaces valley networks while coarse-grid footprints (4.0x fine spacing) remain zero.
-    const double resolved = 1.0 - std::clamp((footprintM / grid.meanSpacing - 1.0) / 2.5, 0.0, 1.0);
+    // A regional footprint represents the parent balance. Coarse globe
+    // triangles must not alias the signed relief by skipping fine vertices
+    // (fade across [0.5, 1.0] fine spacings to respect Nyquist sampling).
+    const double resolved = 1.0 - std::clamp(2.0 * (footprintM / grid.meanSpacing) - 1.0, 0.0, 1.0);
     if (resolved <= 0.0 || !hasRelief(landform, coarse)) return sample;
     const auto fine = locateSphereDetailTriangle(grid, coarse, nullptr, coarseFace);
     const auto& [a, b, c] = fine.v;

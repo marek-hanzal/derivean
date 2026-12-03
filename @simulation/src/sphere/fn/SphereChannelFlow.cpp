@@ -83,13 +83,15 @@ std::vector<RoutedSphereChannel> routeSphereChannelWater(const SpherePlanet& pla
     if (columns.size() != detail.centre.size() || drainage.reach.size() != columns.size()) return result;
     const auto& channels = planet.landform->channels->cuts;
     result.reserve(channels.size());
+    int32_t lastA = -1;
     for (std::size_t i = 0; i < channels.size(); ++i) {
         const auto& channel = channels[i];
         const double depth = std::accumulate(channel.depthM.begin(), channel.depthM.end(), 0.0);
         if (!(depth > 0.0) || !std::isfinite(depth)) continue;
 
         const auto& [from, to, leftRim, rightRim] = channel.rim;
-        const int32_t a = locateSphereDetailVertex(detail, from);
+        const int32_t a = locateSphereDetailVertex(detail, from, lastA);
+        lastA = a;
         const auto& flow = drainage.reach[size_t(a)];
         if (!drySupport(columns[size_t(a)]) || !(flow.dischargeM3Yr > 0.0) || !std::isfinite(flow.dischargeM3Yr) ||
             !hasVertex(flow.outlet, columns.size())) continue;

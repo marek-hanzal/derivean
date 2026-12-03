@@ -1,4 +1,4 @@
-// Cohesive hydrology and atmospheric radiation coverage (1636 lines), from water phase and basin
+// Cohesive hydrology and atmospheric radiation coverage (1664 lines), from water phase and basin
 // storage through circulation, drainage and its material transport.
 #include "astronomy/constant/Sky.hpp"
 #include "sphere/constant/Fluvial.hpp"
@@ -1605,6 +1605,34 @@ void checkTrack1FluvialLowlandsAndDeltas() {
         expect(brineDep > 0.0 && brine.sediment[2] > 0.0 && budgetError(brine) < 1e-12,
                "hypersaline brine river mouths stay hypopycnal and conserve 100% of rock mass",
                brineDep, budgetError(brine));
+
+        // 6. Continuous hyperpycnal flood-duty transition across meanConc == critConc (no 10x step
+        //    jump) and no same-step canyon cannibalization of freshly deposited hypopycnal shelf mud.
+        auto deepFractionForSalinity = [&](double salinity) {
+            auto c = p;
+            c.salinity = salinity;
+            c.elevation = {-2500.0f, -1600.0f, -900.0f, 3500.0f};
+            c.precipitation = {0.0f, 0.0f, 0.0f, 0.45f};
+            c.felsic = {0.0, 0.0, 0.0, 40'000.0 * 1.0e10};
+            c.sediment = {0.0, 0.0, 0.0, 0.0};
+            c.basaltSediment = {0.0, 0.0, 0.0, 0.0};
+            c.ledger.initialFelsic = c.felsic[3];
+            erodeSphereSurface(c, 1.0e6);
+            const double tot = c.sediment[0] + c.sediment[1] + c.sediment[2];
+            return tot > 0.0 ? (c.sediment[0] + c.sediment[1]) / tot : 0.0;
+        };
+        // Sweep salinity in fine 1 g/kg steps across the critical density threshold; deep share
+        // must vary smoothly without a 10x step jump at meanConc == critConc.
+        double prevDeep = deepFractionForSalinity(4.0);
+        double maxJump = 0.0;
+        for (double sal = 5.0; sal <= 50.0; sal += 1.0) {
+            const double curDeep = deepFractionForSalinity(sal);
+            maxJump = std::max(maxJump, std::abs(curDeep - prevDeep));
+            prevDeep = curDeep;
+        }
+        expect(maxJump < 0.25,
+               "hyperpycnal flood-duty share transitions continuously across critical concentration without a 10x jump",
+               maxJump);
     }
 }
 

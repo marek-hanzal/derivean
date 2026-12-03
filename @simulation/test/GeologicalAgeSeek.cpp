@@ -1,4 +1,4 @@
-// Cohesive geological replay and material-budget suite (2720 lines). The
+// Cohesive geological replay and material-budget suite (2812 lines). The
 // reaction fixtures exercise the same evolving inventories as the seek test.
 #include "astronomy/constant/DeepTime.hpp"
 #include "astronomy/constant/Sky.hpp"
@@ -2243,57 +2243,125 @@ void checkTrack2OrogenyFlexureAndRelamination() {
                 orogenTe >= 10'000.0 && orogenTe <= 30'000.0 && cratonTe > 2.0 * orogenTe,
                 "craton-depleted shields stay elastically coupled while warm thick orogens decouple");
 
-        // Uniform 55 km crust still reaches exact Airy equilibrium; localized 60 km thrust wedge
-        // atop a 35 km platform bends adjacent foreland below the far-field platform datum.
+        // Passive flat craton (>41.5 km, Basement::Craton, divergence == 0) must NOT dig a fake
+        // foreland moat, while uniform active orogen preserves exact Airy equilibrium and a
+        // localized active convergent orogen (Basement::Orogen) bends adjacent foreland downward.
+        planet.basement.assign(n, Basement::Craton);
+        planet.divergence.assign(n, 0.0f);
+        updateSphereElevation(planet);
+        const double platformElev = double(planet.elevation[0]);
+        auto passiveThick = planet;
+        passiveThick.felsic[0] = 55'000.0 * grid.area[0];
+        updateSphereElevation(passiveThick);
+        const double passiveForelandElev = double(passiveThick.elevation[size_t(grid.neighbors[0][0])]);
+        require(passiveForelandElev >= platformElev - 0.5,
+                "passive thick craton does not induce a fake foreland flexural moat");
+
         auto uniform = planet;
+        uniform.basement.assign(n, Basement::Orogen);
         for (size_t i = 0; i < n; ++i) uniform.felsic[i] = 55'000.0 * grid.area[i];
         updateSphereElevation(uniform);
         const double expectedUniformElev = -5800.0 + sphereColumnLoadAt(uniform, 0).airyM;
         require(std::abs(double(uniform.elevation[0]) - expectedUniformElev) < 0.05,
                 "uniform supracrustal thrust load preserves exact long-wavelength Airy equilibrium");
 
-        updateSphereElevation(planet);
-        const double platformElev = double(planet.elevation[0]);
-        planet.felsic[0] = 60'000.0 * grid.area[0];
-        updateSphereElevation(planet);
-        const double ridgeElev = double(planet.elevation[0]);
-        const double forelandElev = double(planet.elevation[size_t(grid.neighbors[0][0])]);
+        auto activeOrogen = planet;
+        activeOrogen.cratonKeel[0] = 0.0f;
+        activeOrogen.solidLid[0] = 110'000.0f;
+        activeOrogen.basement[0] = Basement::Orogen;
+        activeOrogen.felsic[0] = 60'000.0 * grid.area[0];
+        updateSphereElevation(activeOrogen);
+        const double ridgeElev = double(activeOrogen.elevation[0]);
+        const double forelandElev = double(activeOrogen.elevation[size_t(grid.neighbors[0][0])]);
         require(ridgeElev > platformElev + 500.0 && forelandElev < platformElev - 5.0,
-                "localized orogenic thrust wedge forms a crisp range and downward foreland flexural moat");
+                "localized active orogenic thrust wedge forms a crisp range and downward foreland flexural moat");
     }
 
-    // 3. Perple_X equilibrium MORB density (Davies et al. 2024; Morgan et al. 2025), 0.15 wt%
-    //    catalytic hydration (Austrheim 1987; Rubie 1990), and buoyant-only restoringPotential.
+    // 3. Effective MORB density (buoyant gabbro & wet amphibolite never founder), Moho-temperature
+    //    foundering viscosity (Jull & Kelemen 2001 §3.3), and C0-continuous restoringPotential.
     {
         const double deepRho = maficEquilibriumDensityKgM3(2.5e9, 1100.0);
         require(deepRho > MantleDensity && deepRho <= ResidualDensity + 100.0,
                 "maficEquilibriumDensityKgM3 returns negatively buoyant Perple_X eclogite at 2.5 GPa");
+        // Buoyant low-kinetics dry gabbro (2.0 GPa, 800 K) and wet amphibolite (1.6 GPa, 823 K,
+        // shifted by Petersen et al. 2021) stay <= MantleDensity.
+        require(maficEffectiveDensityKgM3(2.0e9, 800.0, 0.0, false) <= MantleDensity &&
+                maficEffectiveDensityKgM3(1.6e9, 823.15, 1.0, false) <= MantleDensity &&
+                maficEffectiveDensityKgM3(2.5e9, 1150.0, 1.0, false) > MantleDensity,
+                "maficEffectiveDensityKgM3 keeps buoyant gabbro and wet amphibolite <= MantleDensity");
 
-        auto planet = evolveSpherePlanet(42, 0.0, 1);
-        const auto& grid = *planet.grid;
-        const double area0 = grid.area[0];
-        planet.surfaceKelvin = 300.0;
-        planet.state.surfaceThermalResponse = 0.0;
-        planet.state.mantlePotentialKelvin = 1600.0;
-        planet.mantleTemp[0] = 0.0f;
-        planet.solidLid[0] = 160'000.0f;
-        planet.felsic[0] = 50'000.0 * area0;
-        planet.basalt[0] = 25'000.0 * area0;
-        planet.ledger.initialFelsic += planet.felsic[0];
-        planet.ledger.interiorBasalt -= planet.basalt[0];
-        planet.alteredCrust.assign(size_t(grid.cells), {});
-        const double catWater = planet.basalt[0] * (BasaltDensity / LiquidEquivalentDensity) * 0.002;
-        planet.alteredCrust[0].buriedWater = catWater;
-        planet.ledger.boundWater += catWater;
-        planet.ledger.waterInventory += catWater;
-        const auto col = sphereColumnLoadAt(planet, 0);
-        require(col.basaltDensityKgM3 > MantleDensity && col.restoringPotential > 0.0,
+        auto makeRootPlanet = [&](double lidM, double cratonKeelVal, double felsicM, double basaltM, double waterFrac) {
+            auto p = evolveSpherePlanet(42, 0.0, 1);
+            p.time = PresentAge;
+            const auto& g = *p.grid;
+            const double area0 = g.area[0];
+            p.surfaceKelvin = 300.0;
+            p.state.surfaceThermalResponse = 0.0;
+            p.state.mantlePotentialKelvin = 1600.0;
+            p.mantleTemp[0] = 0.0f;
+            p.solidLid[0] = float(lidM);
+            p.cratonKeel.assign(size_t(g.cells), float(cratonKeelVal));
+            p.felsic[0] = felsicM * area0;
+            p.basalt[0] = basaltM * area0;
+            p.ledger.initialFelsic += p.felsic[0];
+            p.ledger.interiorBasalt -= p.basalt[0];
+            p.alteredCrust.assign(size_t(g.cells), {});
+            if (waterFrac > 0.0) {
+                const double w = p.basalt[0] * (BasaltDensity / LiquidEquivalentDensity) * waterFrac;
+                p.alteredCrust[0].buriedWater = w;
+                p.ledger.boundWater += w;
+                p.ledger.waterInventory += w;
+            }
+            return p;
+        };
+        // Buoyant dry cold gabbro (kinetic r == 0) must NOT founder at all.
+        auto dryCold = makeRootPlanet(220'000.0, 1.0, 45'000.0, 15'000.0, 0.0);
+        const double dryColdBefore = dryCold.basalt[0];
+        exchangeSphereCrust(dryCold, 5.0e6);
+        require(dryCold.basalt[0] == dryColdBefore,
+                "buoyant low-kinetics dry gabbro does not founder");
+
+        // Hot modern arc/orogen root (T_Moho >= 850 C, cratonKeel = 0, lid = 90 km) founders
+        // much faster than a cold craton (T_Moho < 600 C, cratonKeel = 1, lid = 220 km) holding
+        // the same dense eclogite residue.
+        auto hotArc = makeRootPlanet(90'000.0, 0.0, 48'000.0, 20'000.0, 0.002);
+        const double hotColRho = sphereColumnLoadAt(hotArc, 0).basaltDensityKgM3;
+        const double hotRestoring = sphereColumnLoadAt(hotArc, 0).restoringPotential;
+        require(hotColRho > MantleDensity && hotRestoring > 0.0,
                 "buoyant-only restoringPotential stays positive even over dense basal eclogite");
-        const double basaltBefore = planet.basalt[0];
-        exchangeSphereCrust(planet, 5.0e6);
-        require(planet.basalt[0] < basaltBefore && budgetError(planet) < 1.0e-12 &&
-                waterBudgetError(planet) < 1.0e-12,
-                "Perple_X equilibrium eclogite roots founder conservatively over asthenospheric viscosity");
+        const double hotBefore = hotArc.basalt[0];
+        exchangeSphereCrust(hotArc, 5.0e6);
+        require(hotArc.basalt[0] < hotBefore && budgetError(hotArc) < 1.0e-12 &&
+                waterBudgetError(hotArc) < 1.0e-12,
+                "hot-Moho eclogite roots founder conservatively over local sub-Moho viscosity");
+
+        auto coldCraton = makeRootPlanet(220'000.0, 1.0, 40'000.0, 5'000.0, 0.0);
+        auto hotOrogenRes = makeRootPlanet(85'000.0, 0.0, 40'000.0, 5'000.0, 0.0);
+        const double resVol = 10'000.0 * coldCraton.grid->area[0];
+        coldCraton.alteredCrust[0].residue = resVol;
+        hotOrogenRes.alteredCrust[0].residue = resVol;
+        coldCraton.ledger.interiorBasalt -= resVol;
+        hotOrogenRes.ledger.interiorBasalt -= resVol;
+        exchangeSphereCrust(coldCraton, 5.0e6);
+        exchangeSphereCrust(hotOrogenRes, 5.0e6);
+        const double coldLostFrac = (resVol - coldCraton.alteredCrust[0].residue) / resVol;
+        const double hotLostFrac = (resVol - hotOrogenRes.alteredCrust[0].residue) / resVol;
+        require(coldLostFrac < 0.02 && hotLostFrac > 0.10 && hotLostFrac > 10.0 * coldLostFrac,
+                "cold craton Moho stays stable while hot orogen root founders rapidly (Jull & Kelemen 2001)");
+
+        // C0 continuity of restoringPotential across effBasaltDensity == AsthenosphereDensity (3200 kg/m³).
+        double prevRestoring = -1.0;
+        double maxRelJump = 0.0;
+        for (int step = 0; step <= 20; ++step) {
+            const double basaltThick = 5'000.0 + double(step) * 1'000.0;
+            auto p = makeRootPlanet(100'000.0, 0.0, 38'000.0, basaltThick, 0.002);
+            const double curR = sphereColumnLoadAt(p, 0).restoringPotential;
+            if (prevRestoring > 0.0)
+                maxRelJump = std::max(maxRelJump, std::abs(curR - prevRestoring) / prevRestoring);
+            prevRestoring = curR;
+        }
+        require(maxRelJump < 0.08,
+                "restoringPotential varies continuously across effBasaltDensity == 3200 kg/m³ without a 56% jump");
     }
 
     // 4. Sub-arc pelitic sediment melting + buoyant metasediment relamination (Hacker, Kelemen &
@@ -2590,10 +2658,16 @@ void testGeologicalAgeSeek() {
         const auto coolProf = felsicChannelProfile(300.0, 700.0);
         const auto hotProf = felsicChannelProfile(300.0, 1200.0);
         const auto cappedProf = felsicChannelProfile(300.0, 2200.0);
+        const auto bothHot = felsicChannelProfile(PrimordialSolidusK + 100.0, PrimordialSolidusK + 300.0);
+        const auto invCapped = felsicChannelProfile(2200.0, 300.0);
         require(hotProf.mobilityKelvin > coolProf.mobilityKelvin + 250.0 &&
                 cappedProf.mobilityKelvin > hotProf.mobilityKelvin &&
-                cappedProf.sweptShare > hotProf.sweptShare && cappedProf.sweptShare <= 1.0,
-                "FelsicChannelProfile raises mobility with bottom temperature and widens swept zone when capped");
+                cappedProf.sweptShare > hotProf.sweptShare && cappedProf.sweptShare <= 1.0 &&
+                std::abs(bothHot.mobilityKelvin - PrimordialSolidusK) < 1.0e-9 &&
+                std::abs(bothHot.flowCentre - 0.5) < 1.0e-9 &&
+                std::abs(invCapped.mobilityKelvin - cappedProf.mobilityKelvin) < 1.0e-6 &&
+                std::abs(invCapped.flowCentre - (1.0 - cappedProf.flowCentre)) < 1.0e-6,
+                "FelsicChannelProfile handles solidus fast-path and inverted geotherm symmetry cleanly");
         const double drop = 1.0e-7;
         const double posFlow = advanceFelsicFaceM3(5.0e7, drop, 2.0e5, 3.0e5, 4.0e4, 1050.0, 1050.0, 1.0e6 * JulianYear);
         const double negFlow = advanceFelsicFaceM3(-5.0e7, drop, 2.0e5, 3.0e5, 4.0e4, 1050.0, 1050.0, 1.0e6 * JulianYear);
@@ -2686,6 +2760,24 @@ void testGeologicalAgeSeek() {
                 rad230.bondAlbedo >= 0.60 && rad230.bondAlbedo <= 0.67 &&
                 rad292.outgoingWm2 > rad288.outgoingWm2,
                 "PlanetClouds reproduces modern Earth albedo/balance, Snowball albedo, and d(OLR)/dT > 0");
+        // Steam clouds remain continuous across WaterCriticalKelvin (647.096 K) with upper-tropospheric
+        // condensation aloft (no albedo/OLR cliff), and evaluatePlanetRadiationBlended matches endpoints.
+        const auto clSub = preparePlanetClouds(earthCtx, earthDry, 2.7e6, 646.0, 340.3, 10.0, true);
+        const auto clSuper = preparePlanetClouds(earthCtx, earthDry, 2.7e6, 648.0, 340.3, 10.0, true);
+        const auto radSub = evaluatePlanetRadiation(earthCtx, clSub, earthDry, 2.7e6, 0.0, 646.0, 340.3, true);
+        const auto radSuper = evaluatePlanetRadiation(earthCtx, clSuper, earthDry, 2.7e6, 0.0, 648.0, 340.3, true);
+        const auto radBlend0 = evaluatePlanetRadiationBlended(earthCtx, cl288, cl230, 0.0, earthDry,
+                                                              wp288.vaporKgM2, wp288.liquidKgM2, 288.0, 340.3, true);
+        const auto radBlend1 = evaluatePlanetRadiationBlended(earthCtx, cl230, cl288, 1.0, earthDry,
+                                                              wp288.vaporKgM2, wp288.liquidKgM2, 288.0, 340.3, true);
+        require(clSub.stock.massKgM2() > 0.0 && clSuper.stock.massKgM2() > 0.0 &&
+                std::abs(radSuper.bondAlbedo - radSub.bondAlbedo) < 0.05 &&
+                std::abs(radSuper.outgoingWm2 - radSub.outgoingWm2) < 10.0 &&
+                std::abs(radBlend0.outgoingWm2 - rad288.outgoingWm2) < 1.0e-12 &&
+                std::abs(radBlend1.outgoingWm2 - rad288.outgoingWm2) < 1.0e-12 &&
+                std::abs(radBlend0.bondAlbedo - rad288.bondAlbedo) < 1.0e-12 &&
+                std::abs(radBlend1.bondAlbedo - rad288.bondAlbedo) < 1.0e-12,
+                "PlanetClouds stays continuous across WaterCriticalKelvin and blended radiation matches endpoints");
         // Grid-free open-magma context must normalize total bin area to 1.0 (not 2.0).
         SpherePlanet gridFree;
         gridFree.state.magmaOceanClosed = false;

@@ -1,4 +1,4 @@
-// End-to-end flowing river, subgrid incised channel, and checkpoint tests (367 lines).
+// End-to-end flowing river, subgrid incised channel, and checkpoint tests (399 lines).
 // Section inversion, bank storage, live reserve, and channel incision share one valley fixture.
 #include "geometry/constant/Sphere.hpp"
 #include "geometry/fn/Metric.hpp"
@@ -354,6 +354,38 @@ void checkIncision() {
     const auto drained = sampleSphereTerrain(planet, wetAxis);
     require(drained.ground == wet.ground && sphereWaterSurface(drained) == DryWaterLevel,
             "the channel after runoff ceases still has its excavated bed");
+
+    // Regression: advanceSphereLandform on a routing step must account for non-zero advected
+    // bed.relief inside evolveSphereChannels even though next->active is filled only afterwards.
+    {
+        SpherePlanet routed = bare;
+        auto pre = std::make_shared<SphereLandform>(*bare.landform);
+        // Keep the full valley topography and drainage, but thin basalt to 100 m with -95 m
+        // fine relief (leaving only 5 m of rock). If evolveSphereChannels ignored bed.relief
+        // while next->active is still zero, cuts would carve >> 5 m into phantom rock.
+        for (int i = 0; i < routed.grid->cells; ++i) routed.basalt[size_t(i)] = 100.0 * routed.grid->area[size_t(i)];
+        for (size_t v = 0; v < pre->relief.size(); ++v) {
+            const auto anchor = sphereDetailAnchorAt(*pre->grid, int32_t(v));
+            if (std::any_of(anchor.v.begin(), anchor.v.end(), [&](int c) { return marineWetAt(routed, size_t(c)); }))
+                pre->relief[v] = {};
+            else
+                pre->relief[v] = {0.0f, -95.0f, 0.0f, 0.0f};
+        }
+        std::fill(pre->active.begin(), pre->active.end(), uint8_t(1));
+        routed.landform = pre;
+        routed.landformExchange.assign(size_t(routed.grid->cells), SphereRiverExchange{});
+        for (int i = 0; i < routed.grid->cells; ++i)
+            routed.landformExchange[size_t(i)].removedM3[1] = 2.0e11;
+        routed.time += 16.0e6;
+        advanceSphereLandform(routed, nullptr, 0.0);
+        require(routed.landform && routed.landform->channels && !routed.landform->channels->cuts.empty(),
+                "advanceSphereLandform routing regression forms persistent cuts to validate bed.relief");
+        for (const auto& cut : routed.landform->channels->cuts) {
+            // With base = 100 m and relief = -95 m, available basalt layer is <= 5 m (vs 100 m if relief were zeroed).
+            require(cut.depthM[1] <= 5.01,
+                    "advanceSphereLandform respects non-zero bed.relief in evolveSphereChannels");
+        }
+    }
 }
 
 } // namespace

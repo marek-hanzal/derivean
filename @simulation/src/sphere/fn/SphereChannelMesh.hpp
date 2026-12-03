@@ -18,6 +18,8 @@ ChannelWeights sphereChannelWeights(const SphereChannel& channel, int side, Vec3
 
 // Include coarse faces touching the footprint. A sample on a mesh seam
 // may be assigned to either side by the primal triangle lookup.
+void sphereChannelCoarseFaces(const IcoGrid& grid, const SphereChannel& channel,
+                              std::vector<int32_t>& out, int32_t hint = -1);
 std::vector<int32_t> sphereChannelCoarseFaces(const IcoGrid& grid, const SphereChannel& channel, int32_t hint = -1);
 void indexSphereChannels(const IcoGrid& grid, SphereChannels& channels);
 

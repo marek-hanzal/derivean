@@ -1,4 +1,4 @@
-// Cohesive SphereLandform conservation, sampling, LOD fade and worker-determinism suite (259 lines).
+// Cohesive SphereLandform conservation, sampling, LOD fade and worker-determinism suite (261 lines).
 #include "core/service/Workers.hpp"
 #include "geometry/constant/Sphere.hpp"
 #include "sphere/fn/IcoGrid.hpp"
@@ -127,16 +127,18 @@ void checkTerrainSampling(const SpherePlanet& regional, const SpherePlanet& deta
     require((sphereSolidAt(regional, original, u, contact) == Material::Air) !=
             (sphereSolidAt(detailed, refined, u, contact) == Material::Air), "solid material follows the refined surface");
 
-    const auto horizon = sampleSphereTerrain(detailed, u, nullptr, 2000.0);
+    const auto horizon = sampleSphereTerrain(detailed, u, nullptr, 0.5 * fine.meanSpacing);
+    const auto midLod = sampleSphereTerrain(detailed, u, nullptr, 0.75 * fine.meanSpacing);
     const auto globeLod = sampleSphereTerrain(detailed, u, nullptr, 2.0 * fine.meanSpacing);
     const auto coarseLod = sampleSphereTerrain(detailed, u, nullptr, regional.grid->meanSpacing);
     const double fullDelta = refined.ground - original.ground;
-    const double globeDelta = globeLod.ground - original.ground;
+    const double midDelta = midLod.ground - original.ground;
     require(horizon.ground == refined.ground && horizon.cover == refined.cover &&
-            std::abs(globeDelta - 0.6 * fullDelta) < 1e-4 * std::max(1.0, std::abs(fullDelta)) &&
+            std::abs(midDelta - 0.5 * fullDelta) < 1e-4 * std::max(1.0, std::abs(fullDelta)) &&
+            globeLod.ground == original.ground && globeLod.cover == original.cover &&
             coarseLod.ground == original.ground && coarseLod.cover == original.cover &&
             coarseLod.felsicM == original.felsicM && coarseLod.basaltM == original.basaltM,
-            "fine footprints share the same material surface, 1x globe footprints surface 60% of valley relief, and broad footprints read the regional column");
+            "fine footprints share the same material surface, Nyquist window fades cleanly over [0.5, 1.0] spacing, and coarse globe footprints avoid sub-Nyquist aliasing");
 }
 
 void checkShoreline(Workers& workers) {

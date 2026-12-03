@@ -30,6 +30,10 @@ struct SphereColumnLoad {
 };
 
 double cratonShareAt(const SpherePlanet& planet, std::size_t cell);
+// Continental crustal radiogenic heat production (W/m³) with Archean cratonic U/Th/K
+// depletion (~0.42 uW/m³ in shields vs ~1.05 uW/m³ in mobile belts at 4.6 Gyr;
+// Jaupart & Mareschal 2015 Table 4, credits/planet.md).
+double crustalRadiogenicProductionWm3(double radScale, double cratonShare);
 // Two-layer steady conductive + felsic radiogenic geotherm (Jaupart & Mareschal 2015,
 // credits/planet.md): reduces identically to the linear oceanic geotherm when felsicM <= 0.
 double conductiveGeothermAt(double depthM, double lidM, double felsicM,

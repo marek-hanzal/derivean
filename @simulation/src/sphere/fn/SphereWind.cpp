@@ -107,7 +107,14 @@ SphereWindStep transportSphereSand(SpherePlanet& planet, double years, bool annu
     const bool hasTemp = annualClimate && planet.temperature.size() == count;
     const bool hasRain = annualClimate && planet.precipitation.size() == count;
 
-    std::vector<SandRequest> requests(count);
+    struct WindScratch {
+        std::vector<SandRequest> requests;
+        std::vector<double> arrivingFelsic;
+        std::vector<double> arrivingBasalt;
+    };
+    static thread_local WindScratch tls;
+    tls.requests.assign(count, SandRequest{});
+    auto& requests = tls.requests;
     const auto plan = [&](int begin, int end) {
         for (int i = begin; i < end; ++i) {
             const size_t idx = size_t(i);
@@ -135,8 +142,9 @@ SphereWindStep transportSphereSand(SpherePlanet& planet, double years, bool annu
                 planet.state.surfacePressurePa, std::max(50.0, kelvin),
                 datumThermo.gasConstantJkgK, envLapse, height - datum, tropopauseK);
             if (!(groundPa > 0.0 && std::isfinite(groundPa))) continue;
-            const double localVapor = std::min(vaporKgM2, airSaturationVaporKgM2(gas, groundPa, kelvin));
-            const double air = airPointThermodynamics(gas, groundPa, kelvin, localVapor).densityKgM3;
+            const double localVapor = vaporKgM2 > 0.0
+                ? std::min(vaporKgM2, airSaturationVaporKgM2(gas, groundPa, kelvin)) : 0.0;
+            const double air = airDensityKgM3(gas, groundPa, kelvin, localVapor);
             if (!(air > 0.0 && std::isfinite(air))) continue;
 
             const double grains = (FelsicDensity * felsicSed + BasaltDensity * basaltSed) / totalSolid;
@@ -170,16 +178,18 @@ SphereWindStep transportSphereSand(SpherePlanet& planet, double years, bool annu
     if (workers && grid.cells >= 4096) workers->parallelFor(grid.cells, plan, 1024);
     else plan(0, grid.cells);
 
-    std::vector<double> arrivingFelsic;
-    std::vector<double> arrivingBasalt;
+    auto& arrivingFelsic = tls.arrivingFelsic;
+    auto& arrivingBasalt = tls.arrivingBasalt;
+    bool allocated = false;
     bool moved = false;
     for (int i = 0; i < grid.cells; ++i) {
         const size_t idx = size_t(i);
         const auto& request = requests[idx];
         if (!(request.share > 0.0)) continue;
-        if (arrivingFelsic.empty()) {
-            arrivingFelsic.resize(count);
-            if (hasBasaltSed) arrivingBasalt.resize(count);
+        if (!allocated) {
+            arrivingFelsic.assign(count, 0.0);
+            if (hasBasaltSed) arrivingBasalt.assign(count, 0.0);
+            allocated = true;
         }
         const double reqFelsic = std::min(planet.sediment[idx], planet.sediment[idx] * request.share);
         const double reqBasalt = hasBasaltSed

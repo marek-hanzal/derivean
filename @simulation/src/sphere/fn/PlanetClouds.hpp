@@ -48,4 +48,13 @@ PlanetRadiativeState evaluatePlanetRadiation(const PlanetHeatContext& context, c
                                              double surfaceKelvin, double incidentWm2,
                                              bool hasCondensableWater);
 
+// Blend two bracket-endpoint cloud decks continuously while evaluating clear-sky
+// shortwaveAtmosphere and planetLongwave strictly once per root-solver iteration.
+PlanetRadiativeState evaluatePlanetRadiationBlended(const PlanetHeatContext& context,
+                                                    const PlanetClouds& cloudsLo,
+                                                    const PlanetClouds& cloudsHi, double blendWeight,
+                                                    DryGasColumn dry, double vaporKgM2, double liquidKgM2,
+                                                    double surfaceKelvin, double incidentWm2,
+                                                    bool hasCondensableWater);
+
 } // namespace derivean::sim

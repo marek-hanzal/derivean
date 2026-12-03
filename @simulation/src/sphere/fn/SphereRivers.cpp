@@ -1,4 +1,4 @@
-// Cohesive Priority-Flood routing, lake settlement and sediment sweeps sharing one graph (934 lines).
+// Cohesive Priority-Flood routing, lake settlement and sediment sweeps sharing one graph (945 lines).
 #include "sphere/fn/SphereSurface.hpp"
 #include "core/fn/Approx.hpp"
 #include "core/fn/Exact.hpp"
@@ -768,22 +768,126 @@ void erodeSphereSurface(SpherePlanet& planet, double dtYears, std::span<SphereRi
         const double meanExcess = cappedMeanConcKgM3 * buoyancyFactor - seawaterDeficitKgM3;
         const double excessDensity = concKgM3 * buoyancyFactor - seawaterDeficitKgM3;
         // Mulder & Syvitski (1995), Table 1 & §5 (credits/coasts.md): permanently dirty rivers
-        // (annual-mean concentration above critical ~35-42 kg/m^3, subject to Bagnold's auto-
-        // suspension cap so hypersaline brines with excessDensity <= 0 stay strictly hypopycnal)
-        // plunge 100% hyperpycnally; ordinary rivers that only cross the threshold during rare
-        // 10x flood peaks deliver the bulk (~90%+) of their load hypopycnally onto coastal
-        // deltas/shelves and send only the flood-peak share down submarine canyons.
+        // whose annual-mean concentration exceeds critical (~35-42 kg/m^3, subject to Bagnold's
+        // auto-suspension cap so hypersaline brines with excessDensity <= 0 stay hypopycnal)
+        // plunge 100% hyperpycnally; ordinary rivers that cross the threshold only during rare
+        // 10x flood peaks follow a continuous power-law flood-exceedance duty curve from 0 at
+        // meanConc = critConc/10 to 1 at meanConc = critConc (no step discontinuity), keeping
+        // the bulk of load hypopycnal on coastal deltas/shelves.
         double hyperShare = 0.0;
         if (excessDensity > 0.0 && buoyancyFactor > 0.0) {
             if (meanExcess > 0.0) {
                 hyperShare = 1.0;
             } else {
                 const double critConcKgM3 = seawaterDeficitKgM3 / buoyancyFactor;
-                hyperShare = std::clamp(0.10 * (meanConcKgM3 / critConcKgM3), 0.0, 1.0);
+                const double minMeanRatio = 1.0 / FloodPeakConcentrationFactor;
+                const double meanRatio = cappedMeanConcKgM3 / critConcKgM3;
+                const double exceedance = std::clamp((meanRatio - minMeanRatio) / (1.0 - minMeanRatio), 0.0, 1.0);
+                hyperShare = exceedance * exceedance * exceedance;
             }
         }
         Load carried{totalLoad.felsic * hyperShare, totalLoad.basalt * hyperShare};
         Load hypo{totalLoad.felsic - carried.felsic, totalLoad.basalt - carried.basalt};
+        // Run hyperpycnal turbidity currents BEFORE hypopycnal delta placement and scale canyon
+        // incision duration by the intermittent flood-duty fraction (dtMyr * hyperShare) so
+        // flood-only currents never cannibalize freshly deposited hypopycnal shelf mud at the
+        // river mouth while preserving mesh-independent slope incision for permanent canyons.
+        if (carried.felsic + carried.basalt > 0.0 && excessDensity > 0.0) {
+            const double qS = marineMouthQ[mouth] / JulianYear;
+            const double currentDepthM = std::clamp(5.0 * approx::pow(std::max(qS, 1.0) / 1000.0, 0.30), 5.0, 80.0);
+            const double reducedG = Gravity * (excessDensity / SeawaterDensity);
+            const double hyperDtMyr = dtMyr * hyperShare;
+            double runoutM = 0.0;
+            size_t cur = mouth;
+            for (int guard = 0; guard < 64; ++guard) {
+                const double curElev = planet.elevation[cur];
+                const double curSea = marineLevelAt(planet, cur);
+                int32_t steepest = -1;
+                double bestSlope = 0.0;
+                double bestDrop = 0.0;
+                double bestReach = 0.0;
+                if (curSea > curElev) {
+                    const uint8_t deg = grid.degree[cur];
+                    for (uint8_t k = 0; k < deg; ++k) {
+                        const int32_t nb = grid.neighbors[cur][k];
+                        if (marineLevelAt(planet, size_t(nb)) <= planet.elevation[size_t(nb)]) continue;
+                        const double drop = curElev - double(planet.elevation[size_t(nb)]);
+                        if (drop <= 0.0) continue;
+                        const double reach = grid.edges[size_t(grid.cellEdges[cur][k])].distance;
+                        const double slope = drop / std::max(reach, 1.0);
+                        if (slope > bestSlope || (slope == bestSlope && (steepest < 0 || nb < steepest))) {
+                            bestSlope = slope;
+                            bestDrop = drop;
+                            bestReach = reach;
+                            steepest = nb;
+                        }
+                    }
+                }
+                if (steepest < 0 || runoutM >= MaxTurbidityRunoutM || guard == 63) {
+                    const double priorF = planet.sediment[cur], priorB = planet.basaltSediment[cur];
+                    planet.sediment[cur] = priorF + carried.felsic;
+                    planet.basaltSediment[cur] = priorB + carried.basalt;
+                    if (!exchange.empty()) {
+                        exchange[cur].depositedM3[0] += planet.sediment[cur] - priorF;
+                        exchange[cur].depositedM3[1] += planet.basaltSediment[cur] - priorB;
+                    }
+                    planet.ledger.deposited += sedimentVolume(carried.felsic, carried.basalt);
+                    break;
+                }
+                // Parker et al. (1986) equilibrium turbidity current velocity U = sqrt(g' H S / C_D).
+                const double speedMs = std::sqrt(reducedG * currentDepthM * bestSlope / BottomDragCoeff);
+                // Active canyon incision on continental slopes (>0.25% macro gradient), dividing
+                // by bestReach so incision depth (m/Myr) is mesh-independent across L4-L7, and
+                // distinguishing soft marine mud cover (1.0x) from hard bedrock (0.05x).
+                if (bestSlope > 0.0025 && speedMs > 0.5 && hyperDtMyr > 0.0
+                    && (planet.magmaShare.empty() || planet.magmaShare[cur] < 0.35f)) {
+                    const double area = grid.area[cur];
+                    const double stressScale = (speedMs * speedMs) / 4.0; // relative to ~2 m/s canyon current
+                    constexpr double TurbidityErosionScale = 4400.0;      // m/Myr per unit slope at reference shear
+                    const double wantedMud = area * bestDrop * -approx::expm1(-TurbidityErosionScale * stressScale * hyperDtMyr / std::max(bestReach, 1.0));
+                    if (wantedMud > 0.0) {
+                        const double priorRes = planet.alteredCrust.empty() ? 0.0 : planet.alteredCrust[cur].residue;
+                        const auto priorStocks = std::array{planet.felsic[cur], planet.basalt[cur] + priorRes,
+                                                            planet.sediment[cur], planet.basaltSediment[cur]};
+                        const auto coverCut = cutSphereCover(planet, cur, wantedMud);
+                        const double remFrac = std::clamp((wantedMud - coverCut.volume) / wantedMud, 0.0, 1.0);
+                        const double remDrop = std::max(0.0, bestDrop - coverCut.volume / area);
+                        const double wantedRock = area * remDrop
+                            * -approx::expm1(-BedrockTurbidityFactor * TurbidityErosionScale * stressScale * (remFrac * hyperDtMyr) / std::max(bestReach, 1.0));
+                        const auto rockCut = wantedRock > 0.0 ? cutSphereBedrock(planet, cur, wantedRock) : SurfaceCut{};
+                        if (!exchange.empty()) {
+                            const double afterRes = planet.alteredCrust.empty() ? 0.0 : planet.alteredCrust[cur].residue;
+                            const auto afterStocks = std::array{planet.felsic[cur], planet.basalt[cur] + afterRes,
+                                                                planet.sediment[cur], planet.basaltSediment[cur]};
+                            for (size_t part = 0; part < 4; ++part)
+                                exchange[cur].removedM3[part] += priorStocks[part] - afterStocks[part];
+                        }
+                        carried.felsic += coverCut.felsic + rockCut.felsic;
+                        carried.basalt += coverCut.basalt + rockCut.basalt;
+                        releasedWater += rockCut.water;
+                        placeSphereSurfaceWater(planet, cur, rockCut.water);
+                        planet.ledger.eroded += coverCut.volume + rockCut.volume;
+                    }
+                }
+                // Mesh-independent continuous distance-based settling onto turbidite fans.
+                const double settleLengthM = std::clamp(180'000.0 * (speedMs / 1.5) * (speedMs / 1.5), 40'000.0, 2'000'000.0);
+                const double settleShare = -approx::expm1(-std::max(bestReach, 1.0) / settleLengthM);
+                const double depF = carried.felsic * settleShare;
+                const double depB = carried.basalt * settleShare;
+                carried.felsic -= depF;
+                carried.basalt -= depB;
+                const double priorF = planet.sediment[cur], priorB = planet.basaltSediment[cur];
+                planet.sediment[cur] = priorF + depF;
+                planet.basaltSediment[cur] = priorB + depB;
+                if (!exchange.empty()) {
+                    exchange[cur].depositedM3[0] += planet.sediment[cur] - priorF;
+                    exchange[cur].depositedM3[1] += planet.basaltSediment[cur] - priorB;
+                }
+                planet.ledger.deposited += sedimentVolume(depF, depB);
+                runoutM += bestReach;
+                cur = size_t(steepest);
+            }
+        }
         if (hypo.felsic + hypo.basalt > 0.0) {
             // Hypopycnal plume: buoyant river water settles at the mouth up to local submarine
             // accommodation space, prograding excess deltaic sediment seaward onto the adjacent
@@ -823,99 +927,6 @@ void erodeSphereSurface(SpherePlanet& planet, double dtYears, std::span<SphereRi
                 if (nextSea < 0) break;
                 cur = size_t(nextSea);
             }
-        }
-        if (!(carried.felsic + carried.basalt > 0.0) || excessDensity <= 0.0) continue;
-        const double qS = marineMouthQ[mouth] / JulianYear;
-        const double currentDepthM = std::clamp(5.0 * approx::pow(std::max(qS, 1.0) / 1000.0, 0.30), 5.0, 80.0);
-        const double reducedG = Gravity * (excessDensity / SeawaterDensity);
-        double runoutM = 0.0;
-        size_t cur = mouth;
-        for (int guard = 0; guard < 64; ++guard) {
-            const double curElev = planet.elevation[cur];
-            const double curSea = marineLevelAt(planet, cur);
-            int32_t steepest = -1;
-            double bestSlope = 0.0;
-            double bestDrop = 0.0;
-            double bestReach = 0.0;
-            if (curSea > curElev) {
-                const uint8_t deg = grid.degree[cur];
-                for (uint8_t k = 0; k < deg; ++k) {
-                    const int32_t nb = grid.neighbors[cur][k];
-                    if (marineLevelAt(planet, size_t(nb)) <= planet.elevation[size_t(nb)]) continue;
-                    const double drop = curElev - double(planet.elevation[size_t(nb)]);
-                    if (drop <= 0.0) continue;
-                    const double reach = grid.edges[size_t(grid.cellEdges[cur][k])].distance;
-                    const double slope = drop / std::max(reach, 1.0);
-                    if (slope > bestSlope || (slope == bestSlope && (steepest < 0 || nb < steepest))) {
-                        bestSlope = slope;
-                        bestDrop = drop;
-                        bestReach = reach;
-                        steepest = nb;
-                    }
-                }
-            }
-            if (steepest < 0 || runoutM >= MaxTurbidityRunoutM || guard == 63) {
-                const double priorF = planet.sediment[cur], priorB = planet.basaltSediment[cur];
-                planet.sediment[cur] = priorF + carried.felsic;
-                planet.basaltSediment[cur] = priorB + carried.basalt;
-                if (!exchange.empty()) {
-                    exchange[cur].depositedM3[0] += planet.sediment[cur] - priorF;
-                    exchange[cur].depositedM3[1] += planet.basaltSediment[cur] - priorB;
-                }
-                planet.ledger.deposited += sedimentVolume(carried.felsic, carried.basalt);
-                break;
-            }
-            // Parker et al. (1986) equilibrium turbidity current velocity U = sqrt(g' H S / C_D).
-            const double speedMs = std::sqrt(reducedG * currentDepthM * bestSlope / BottomDragCoeff);
-            // Active canyon incision on continental slopes (>0.25% macro gradient), dividing
-            // by bestReach so incision depth (m/Myr) is mesh-independent across L4-L7, and
-            // distinguishing soft marine mud cover (1.0x) from hard bedrock (0.05x).
-            if (bestSlope > 0.0025 && speedMs > 0.5 && (planet.magmaShare.empty() || planet.magmaShare[cur] < 0.35f)) {
-                const double area = grid.area[cur];
-                const double stressScale = (speedMs * speedMs) / 4.0; // relative to ~2 m/s canyon current
-                constexpr double TurbidityErosionScale = 4400.0;      // m/Myr per unit slope at reference shear
-                const double wantedMud = area * bestDrop * -approx::expm1(-TurbidityErosionScale * stressScale * dtMyr / std::max(bestReach, 1.0));
-                if (wantedMud > 0.0) {
-                    const double priorRes = planet.alteredCrust.empty() ? 0.0 : planet.alteredCrust[cur].residue;
-                    const auto priorStocks = std::array{planet.felsic[cur], planet.basalt[cur] + priorRes,
-                                                        planet.sediment[cur], planet.basaltSediment[cur]};
-                    const auto coverCut = cutSphereCover(planet, cur, wantedMud);
-                    const double remFrac = std::clamp((wantedMud - coverCut.volume) / wantedMud, 0.0, 1.0);
-                    const double remDrop = std::max(0.0, bestDrop - coverCut.volume / area);
-                    const double wantedRock = area * remDrop
-                        * -approx::expm1(-BedrockTurbidityFactor * TurbidityErosionScale * stressScale * (remFrac * dtMyr) / std::max(bestReach, 1.0));
-                    const auto rockCut = wantedRock > 0.0 ? cutSphereBedrock(planet, cur, wantedRock) : SurfaceCut{};
-                    if (!exchange.empty()) {
-                        const double afterRes = planet.alteredCrust.empty() ? 0.0 : planet.alteredCrust[cur].residue;
-                        const auto afterStocks = std::array{planet.felsic[cur], planet.basalt[cur] + afterRes,
-                                                            planet.sediment[cur], planet.basaltSediment[cur]};
-                        for (size_t part = 0; part < 4; ++part)
-                            exchange[cur].removedM3[part] += priorStocks[part] - afterStocks[part];
-                    }
-                    carried.felsic += coverCut.felsic + rockCut.felsic;
-                    carried.basalt += coverCut.basalt + rockCut.basalt;
-                    releasedWater += rockCut.water;
-                    placeSphereSurfaceWater(planet, cur, rockCut.water);
-                    planet.ledger.eroded += coverCut.volume + rockCut.volume;
-                }
-            }
-            // Mesh-independent continuous distance-based settling onto turbidite fans.
-            const double settleLengthM = std::clamp(180'000.0 * (speedMs / 1.5) * (speedMs / 1.5), 40'000.0, 2'000'000.0);
-            const double settleShare = -approx::expm1(-std::max(bestReach, 1.0) / settleLengthM);
-            const double depF = carried.felsic * settleShare;
-            const double depB = carried.basalt * settleShare;
-            carried.felsic -= depF;
-            carried.basalt -= depB;
-            const double priorF = planet.sediment[cur], priorB = planet.basaltSediment[cur];
-            planet.sediment[cur] = priorF + depF;
-            planet.basaltSediment[cur] = priorB + depB;
-            if (!exchange.empty()) {
-                exchange[cur].depositedM3[0] += planet.sediment[cur] - priorF;
-                exchange[cur].depositedM3[1] += planet.basaltSediment[cur] - priorB;
-            }
-            planet.ledger.deposited += sedimentVolume(depF, depB);
-            runoutM += bestReach;
-            cur = size_t(steepest);
         }
     }
     releaseBoundWater(planet, releasedWater, CrustWaterDestination::Surface);

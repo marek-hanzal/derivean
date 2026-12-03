@@ -1,5 +1,5 @@
 // Global latitude-banded cloud preparation and coupled SW+LW radiative evaluation
-// share one 4-band surface geometry and hydrostatic column state (335 lines).
+// share one 4-band surface geometry and hydrostatic column state (379 lines).
 #include "sphere/fn/PlanetClouds.hpp"
 
 #include "hydrology/constant/Water.hpp"
@@ -197,6 +197,10 @@ PlanetClouds preparePlanetClouds(const PlanetHeatContext& context, DryGasColumn 
     const double dryPressureShare = surfPressure.totalPa > 0.0
         ? std::clamp(1.0 - surfPressure.vaporPa / surfPressure.totalPa, 0.0, 1.0)
         : 0.0;
+    bool hasDryBandCache = false;
+    double cachedDryPower = 0.0;
+    CloudColumn cachedDryDeep{};
+    PreparedCloudOptics cachedDryOptics{};
     for (std::size_t i = 0; i < CloudLatitudeBands; ++i) {
         const auto& band = surf.bands[i];
         if (!(band.areaShare > 0.0)) continue;
@@ -211,21 +215,31 @@ PlanetClouds preparePlanetClouds(const PlanetHeatContext& context, DryGasColumn 
         const double radiativeSolarWm2 = std::fma(marineAtmShare, clearSolarWm2 - groundSolarWm2, groundSolarWm2);
         const double power = std::max(0.0, interiorWm2 + radiativeSolarWm2);
         auto& paths = result.bands[i];
-        const double wetSatPa = (openSeaFrac > 0.0 && paths.seaKelvin > 0.0)
-            ? saturatedWaterPressurePa(paths.seaKelvin) : 0.0;
-        paths.deep = cloudColumn(dry, columnVaporKgM2, surfaceKelvin, skin, power, openSeaFrac, wetSatPa);
+        const bool reuseDryBand = hasDryBandCache && openSeaFrac == 0.0
+            && std::abs(power - cachedDryPower) <= 1.0e-3 * std::max(1.0, power);
+        if (reuseDryBand) {
+            paths.deep = cachedDryDeep;
+        } else {
+            const double wetSatPa = (openSeaFrac > 0.0 && paths.seaKelvin > 0.0 && paths.seaKelvin < WaterCriticalKelvin)
+                ? saturatedWaterPressurePa(paths.seaKelvin) : 0.0;
+            paths.deep = cloudColumn(dry, columnVaporKgM2, surfaceKelvin, skin, power, openSeaFrac, wetSatPa);
+        }
         const auto& deep = paths.deep;
         const double mass = deep.liquidKgM2 + deep.iceKgM2;
         if (mass > 0.0) {
             // Detrained stratiform/anvil cloud deck (Zuidema et al. 2005 0.15 kg/m²
-            // path envelope; Sundqvist 1978 precipitation conversion timescale 470 s).
-            // Thin sub-envelope clouds (e.g. cold Snowball ice clouds) keep their
-            // direct CloudColumn mass and settling rate.
+            // path envelope; calibrated convective conversion timescale 470 s, cf.
+            // Sundqvist 1988 ~500 s). Thin sub-envelope clouds (e.g. cold Snowball ice
+            // clouds) keep their direct CloudColumn mass and settling rate.
             constexpr double StratiformPathKgM2 = 0.15;
             constexpr double ConversionSeconds = 470.0;
             const double deckMass = std::min(mass, StratiformPathKgM2);
             const double massScale = deckMass / mass;
-            const double latent = waterVaporisationHeat(deep.topKelvin) + IceFusionJkg * (deep.iceKgM2 / mass);
+            // WaterPhase.cpp returns sublimation heat (L_v + L_f) below TripleKelvin;
+            // clamp to TripleKelvin before adding explicit ice fusion so latent heat stays
+            // continuous across 273.16 K without double-counting IceFusionJkg.
+            const double latent = waterVaporisationHeat(std::max(deep.topKelvin, TripleKelvin))
+                + IceFusionJkg * (deep.iceKgM2 / mass);
             const double coreSettlingPower = latent * deep.peakSettlingKgM2s;
             const double anvilSettlingPower = latent * (deckMass / ConversionSeconds);
             const double settlingPower = std::min(coreSettlingPower, anvilSettlingPower);
@@ -235,9 +249,17 @@ PlanetClouds preparePlanetClouds(const PlanetHeatContext& context, DryGasColumn 
             deck.liquidKgM2 *= massScale;
             deck.iceKgM2 *= massScale;
             addCloudStock(result.stock, i, deck, band.areaShare * paths.deepCover);
-            paths.deepOptics = prepareCloudOptics(deep.above, deep.topKelvin,
-                                                  deck.liquidKgM2, deck.iceKgM2,
-                                                  deep.liquidRadiusM, deep.iceRadiusM);
+            paths.deepOptics = reuseDryBand
+                ? cachedDryOptics
+                : prepareCloudOptics(deep.above, deep.topKelvin,
+                                     deck.liquidKgM2, deck.iceKgM2,
+                                     deep.liquidRadiusM, deep.iceRadiusM);
+        }
+        if (openSeaFrac == 0.0 && !reuseDryBand) {
+            hasDryBandCache = true;
+            cachedDryPower = power;
+            cachedDryDeep = paths.deep;
+            cachedDryOptics = paths.deepOptics;
         }
         if (band.openSeaArea > 0.0 && paths.deepCover < 1.0) {
             paths.marine = marineCloud(dry, columnVaporKgM2, paths.seaKelvin, warmestSeaKelvin, skin, 1.0);
@@ -267,10 +289,12 @@ PlanetClouds preparePlanetClouds(const PlanetHeatContext& context, DryGasColumn 
     return result;
 }
 
-PlanetRadiativeState evaluatePlanetRadiation(const PlanetHeatContext& context, const PlanetClouds& clouds,
-                                             DryGasColumn dry, double vaporKgM2, double liquidKgM2,
-                                             double surfaceKelvin, double incidentWm2,
-                                             bool hasCondensableWater) {
+PlanetRadiativeState evaluatePlanetRadiationBlended(const PlanetHeatContext& context,
+                                                    const PlanetClouds& cloudsLo,
+                                                    const PlanetClouds& cloudsHi, double blendWeight,
+                                                    DryGasColumn dry, double vaporKgM2, double liquidKgM2,
+                                                    double surfaceKelvin, double incidentWm2,
+                                                    bool hasCondensableWater) {
     const auto surf = surfaceCoverAt(context, surfaceKelvin, hasCondensableWater);
     const double columnVaporKgM2 = troposphericVaporKgM2(dry, vaporKgM2, surfaceKelvin);
     const auto totalGas = shortwaveGasColumn(dry, columnVaporKgM2);
@@ -285,26 +309,33 @@ PlanetRadiativeState evaluatePlanetRadiation(const PlanetHeatContext& context, c
         ? dotCover(surf.totalSolar, clearRefl) * invTotalSolar
         : clear.reflected(ShortwaveGroundAlbedo[ShortwaveBasaltIndex]);
     const double clearAbsorbedFrac = 1.0 - clearAlbedo;
-    double absorbedFrac = clearAbsorbedFrac;
 
-    const bool hasClouds = clouds.stock.massKgM2() > 0.0;
-    if (hasClouds && surf.totalSolarWeight > 0.0) {
-        // Patchy-cloud insolation weighting (Windsor et al. 2023, Eq. 3).
-        for (std::size_t i = 0; i < CloudLatitudeBands; ++i) {
-            const auto& paths = clouds.bands[i];
-            const auto& band = surf.bands[i];
-            if (paths.deepCover > 0.0 && paths.deepOptics.active) {
-                const auto dRefl = cloudReflectedDelta(paths.deepOptics, clear);
-                absorbedFrac -= paths.deepCover * (dotCover(band.solar, dRefl) * invTotalSolar);
-            }
-            if (paths.marine.cover > 0.0 && paths.marineOptics.active && band.openSeaSolar > 0.0) {
-                const auto dRefl = cloudReflectedDelta(paths.marineOptics, clear);
-                absorbedFrac -= paths.marine.cover * (band.openSeaSolar * invTotalSolar) * dRefl[ShortwaveOceanIndex];
+    const auto cloudSwDeltaFor = [&](const PlanetClouds& clouds) {
+        double deltaAbs = 0.0;
+        if (clouds.stock.massKgM2() > 0.0 && surf.totalSolarWeight > 0.0) {
+            // Patchy-cloud insolation weighting (Windsor et al. 2023, Eq. 3).
+            for (std::size_t i = 0; i < CloudLatitudeBands; ++i) {
+                const auto& paths = clouds.bands[i];
+                const auto& band = surf.bands[i];
+                if (paths.deepCover > 0.0 && paths.deepOptics.active) {
+                    const auto dRefl = cloudReflectedDelta(paths.deepOptics, clear);
+                    deltaAbs -= paths.deepCover * (dotCover(band.solar, dRefl) * invTotalSolar);
+                }
+                if (paths.marine.cover > 0.0 && paths.marineOptics.active && band.openSeaSolar > 0.0) {
+                    const double dRefl = cloudReflectedDeltaAt(paths.marineOptics, clear, ShortwaveOceanIndex);
+                    deltaAbs -= paths.marine.cover * (band.openSeaSolar * invTotalSolar) * dRefl;
+                }
             }
         }
-    }
+        return deltaAbs;
+    };
 
-    const double bondAlbedo = std::clamp(1.0 - absorbedFrac, 0.04, 0.90);
+    const double w = std::clamp(blendWeight, 0.0, 1.0);
+    const bool hasLo = cloudsLo.stock.massKgM2() > 0.0;
+    const bool hasHi = w > 0.0 && cloudsHi.stock.massKgM2() > 0.0;
+    const double swDeltaLo = hasLo ? cloudSwDeltaFor(cloudsLo) : 0.0;
+    const double swDelta = w > 0.0 ? std::fma(w, (hasHi ? cloudSwDeltaFor(cloudsHi) : 0.0) - swDeltaLo, swDeltaLo) : swDeltaLo;
+    const double bondAlbedo = std::clamp(1.0 - (clearAbsorbedFrac + swDelta), 0.04, 0.90);
     const double acceptedAbsorbedFrac = 1.0 - bondAlbedo;
     const double absorbedWm2 = incidentWm2 * acceptedAbsorbedFrac;
     const double skinK = radiativeSkinKelvin(absorbedWm2);
@@ -312,24 +343,37 @@ PlanetRadiativeState evaluatePlanetRadiation(const PlanetHeatContext& context, c
     const GasPressures pressure = gasPressures(dry, vaporKgM2);
     const double waterColumnPa = Gravity * (vaporKgM2 + liquidKgM2) * pressure.waterWeightToPartial;
     const double clearOlr = planetLongwave(surfaceKelvin, pressure.vaporPa, pressure.carbonPa, waterColumnPa, skinK);
-    double cloudLw = 0.0;
-    if (hasClouds) {
+
+    const auto cloudLwFor = [&](const PlanetClouds& clouds) {
+        double lw = 0.0;
         for (std::size_t i = 0; i < CloudLatitudeBands; ++i) {
             const auto& paths = clouds.bands[i];
             const auto& band = surf.bands[i];
             if (paths.deepCover > 0.0 && paths.deepOptics.active) {
-                cloudLw += band.areaShare * paths.deepCover *
-                           cloudLongwaveDeltaWm2(paths.deepOptics, clearOlr, skinK, pressure.vaporPa);
+                lw += band.areaShare * paths.deepCover *
+                      cloudLongwaveDeltaWm2(paths.deepOptics, clearOlr, skinK, pressure.vaporPa);
             }
             if (paths.marine.cover > 0.0 && paths.marineOptics.active && band.openSeaArea > 0.0) {
-                cloudLw += band.openSeaArea * paths.marine.cover *
-                           cloudLongwaveDeltaWm2(paths.marineOptics, clearOlr, skinK, pressure.vaporPa);
+                lw += band.openSeaArea * paths.marine.cover *
+                      cloudLongwaveDeltaWm2(paths.marineOptics, clearOlr, skinK, pressure.vaporPa);
             }
         }
-    }
+        return lw;
+    };
+
+    const double lwLo = hasLo ? cloudLwFor(cloudsLo) : 0.0;
+    const double cloudLw = w > 0.0 ? std::fma(w, (hasHi ? cloudLwFor(cloudsHi) : 0.0) - lwLo, lwLo) : lwLo;
     const double outgoingWm2 = std::max(1.0, clearOlr + cloudLw);
     return {bondAlbedo, absorbedWm2, skinK, outgoingWm2,
             acceptedAbsorbedFrac - clearAbsorbedFrac, outgoingWm2 - clearOlr};
+}
+
+PlanetRadiativeState evaluatePlanetRadiation(const PlanetHeatContext& context, const PlanetClouds& clouds,
+                                             DryGasColumn dry, double vaporKgM2, double liquidKgM2,
+                                             double surfaceKelvin, double incidentWm2,
+                                             bool hasCondensableWater) {
+    return evaluatePlanetRadiationBlended(context, clouds, clouds, 0.0, dry, vaporKgM2, liquidKgM2,
+                                          surfaceKelvin, incidentWm2, hasCondensableWater);
 }
 
 } // namespace derivean::sim

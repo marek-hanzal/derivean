@@ -1,4 +1,4 @@
-// Isostatic elevation, lithospheric flexure CG and slope projection share one owner (644 lines).
+// Isostatic elevation, lithospheric flexure CG and slope projection share one owner (654 lines).
 #include "sphere/fn/SphereSurface.hpp"
 #include "core/fn/Approx.hpp"
 #include "core/service/Workers.hpp"
@@ -39,13 +39,7 @@ double removeRockStock(double& stock, double volume) {
     return before - stock;
 }
 
-} // namespace
-
-// Effective elastic thickness Te (Burov & Diament 1995; Watts 2001): tracks the ~800 K
-// olivine elastic core on oceans and coupled cold cratons (60-100 km), decouples to
-// (h_uc^3 + h_ml^3)^(1/3) (12-25 km) across warm radiogenic quartz-feldspar lower crust
-// in hot orogens, and weakens smoothly with fault damage and partial melt.
-double effectiveElasticThicknessM(const SpherePlanet& planet, size_t i, bool includeDamage) {
+double effectiveElasticThicknessAt(const SpherePlanet& planet, size_t i, bool includeDamage, double radScale) {
     const double localLid = planet.solidLid.empty() ? planet.state.lithosphereM : double(planet.solidLid[i]);
     if (!(localLid > 0.0)) return 0.0;
     const double solid = std::clamp(1.0 - double(planet.magmaShare[i]), 0.0, 1.0);
@@ -63,9 +57,8 @@ double effectiveElasticThicknessM(const SpherePlanet& planet, size_t i, bool inc
     // (~0.42 uW/m^3 in Archean cratons vs ~1.05 uW/m^3 in mobile belts at 4.6 Gyr, scaled by
     // radiogenicHeatAt(planet.time); Jaupart & Mareschal 2015 Table 4, credits/planet.md): cold
     // cratons stay coupled (50-90 km), while warm thick orogens decouple to ~12-25 km.
-    const double radScale = radiogenicHeatAt(planet.time);
     const double radProdWm3 = felsicM > 4'000.0
-        ? CrustalRadiogenicProductionWm3 * radScale * (1.0 - 0.60 * craton) : 0.0;
+        ? crustalRadiogenicProductionWm3(radScale, craton) : 0.0;
     // 800 K (~525 C) olivine elastic core isotherm (Watts 2001).
     const double zOlivine = felsicM > 4'000.0
         ? crustalIsothermDepthM(800.0, localLid, felsicM, surfaceK, lidBaseK, radProdWm3)
@@ -90,6 +83,16 @@ double effectiveElasticThicknessM(const SpherePlanet& planet, size_t i, bool inc
         ? std::clamp(double(planet.tectonics.damage[i]), 0.0, 1.0) : 0.0;
     te *= (1.0 - 0.85 * damage) * solid;
     return std::clamp(te, 0.0, 100'000.0);
+}
+
+} // namespace
+
+// Effective elastic thickness Te (Burov & Diament 1995; Watts 2001): tracks the ~800 K
+// olivine elastic core on oceans and coupled cold cratons (60-100 km), decouples to
+// (h_uc^3 + h_ml^3)^(1/3) (12-25 km) across warm radiogenic quartz-feldspar lower crust
+// in hot orogens, and weakens smoothly with fault damage and partial melt.
+double effectiveElasticThicknessM(const SpherePlanet& planet, size_t i, bool includeDamage) {
+    return effectiveElasticThicknessAt(planet, i, includeDamage, radiogenicHeatAt(planet.time));
 }
 
 double lithosphericFlexuralRigidity(double elasticThicknessM) {
@@ -479,6 +482,9 @@ void updateSphereElevation(SpherePlanet& planet, Workers* workers) {
     rhs.resize(nSize);
     flexed.resize(nSize);
 
+    const double radScale = radiogenicHeatAt(planet.time);
+    const bool hasBasement = planet.basement.size() == nSize;
+    const bool hasDivergence = planet.divergence.size() == nSize;
     const auto evalElev = [&](int begin, int end) {
         for (int i = begin; i < end; ++i) {
             const size_t idx = size_t(i);
@@ -486,7 +492,7 @@ void updateSphereElevation(SpherePlanet& planet, Workers* workers) {
             const auto load = sphereColumnLoadAt(planet, idx);
             planet.crust[idx] = float(load.crustM);
 
-            const double te = effectiveElasticThicknessM(planet, idx);
+            const double te = effectiveElasticThicknessAt(planet, idx, true, radScale);
             const double dFlex = FlexRigidityPerTe3 * te * te * te;
             rigidityNorm[idx] = dFlex / (AsthenosphereDensity * Gravity);
 
@@ -525,35 +531,39 @@ void updateSphereElevation(SpherePlanet& planet, Workers* workers) {
             const double thermal = LithosphereExpansion * MantleAnomalyLayerM * double(planet.mantleTemp[idx]);
 
             // Separate external surface loads resting atop the elastic plate (unconsolidated
-            // sediment, extrusive lava, and upper-crustal orogenic thrust stacks above the
-            // ~35 km reference continental platform; Beaumont 1981; Jordan 1981; Christensen &
-            // Mooney 1995; Watts 2001) from subsurface Moho buoyancy loads. Keeps mountain
-            // belts sharp and bends adjacent foreland lithosphere downward into flexural moats
-            // while preserving exact Airy equilibrium at long wavelengths.
+            // sediment, extrusive lava, and active orogenic supracrustal thrust wedges above
+            // the 41.5 km reference continental platform; Beaumont 1981; Jordan 1981;
+            // Christensen & Mooney 1995 Table 3; Watts 2001) from subsurface Moho buoyancy
+            // loads. Passive flat cratons remain un-moated while active convergent orogens
+            // bend adjacent foreland lithosphere downward and preserve exact Airy equilibrium
+            // at long wavelengths.
             const double sedM = sedimentVolume(planet, idx) / area;
             const double lavaM = hasMagma ? planet.magmaticCrust[idx].lava.volume / area : 0.0;
-            constexpr double ReferencePlatformFelsicM = 35'000.0;
+            constexpr double ReferencePlatformFelsicM = 41'500.0;
             const double felsicM = planet.felsic.size() == nSize ? planet.felsic[idx] / area : 0.0;
+            double orogenWeight = 0.0;
+            if (hasBasement && planet.basement[idx] == Basement::Orogen) {
+                orogenWeight = 1.0;
+            } else if (hasDivergence && planet.divergence[idx] < 0.0f) {
+                orogenWeight = std::clamp(-double(planet.divergence[idx]) / 1.0e-8, 0.0, 1.0);
+            }
             double thrustLoadM = 0.0;
-            if (felsicM > ReferencePlatformFelsicM && te > 0.0) {
+            if (orogenWeight > 0.0 && felsicM > ReferencePlatformFelsicM && te > 0.0) {
                 const double localLid = planet.solidLid.empty() ? planet.state.lithosphereM : double(planet.solidLid[idx]);
                 const double mTemp = planet.mantleTemp.size() == nSize ? double(planet.mantleTemp[idx]) : 0.0;
                 const double surfaceK = planet.surfaceKelvin + planet.state.surfaceThermalResponse * mTemp;
                 const double lidBaseK = std::min(PrimordialSolidusK, std::max(surfaceK + 100.0,
                                                  planet.state.mantlePotentialKelvin + mTemp));
-                // Supracrustal fold-and-thrust wedge above the ~35 km reference continental
-                // platform (Beaumont 1981; Jordan 1981; Christensen & Mooney 1995; Watts 2001):
-                // the brittle upper-crustal shortening share (~16% of thickening above the
-                // ~600 K quartz décollement, capped by the local 600 K brittle crust thickness)
-                // acts as an external supracrustal load atop the foreland elastic plate, bending
-                // adjacent foreland lithosphere downward into flexural moats while preserving
-                // exact Airy equilibrium at long wavelengths.
-                constexpr double BrittleThrustShare = 0.16;
                 const double craton = cratonShareAt(planet, idx);
-                const double radProdWm3 = CrustalRadiogenicProductionWm3
-                    * radiogenicHeatAt(planet.time) * (1.0 - 0.60 * craton);
-                const double upperCrustCapM = crustalIsothermDepthM(600.0, localLid, felsicM, surfaceK, lidBaseK, radProdWm3);
-                thrustLoadM = std::min(BrittleThrustShare * (felsicM - ReferencePlatformFelsicM), upperCrustCapM);
+                const double radProdWm3 = crustalRadiogenicProductionWm3(radScale, craton);
+                // Active supracrustal fold-and-thrust wedge above the 41.5 km reference
+                // continental platform (Beaumont 1981; Jordan 1981; Christensen & Mooney 1995;
+                // Burov & Diament 1995): excess crustal thickness above ReferencePlatformFelsicM
+                // loads the top of the foreland elastic plate up to the ~600 K brittle quartz
+                // décollement depth, while deeper thickening acts as a subsurface ductile root.
+                const double upperCrustCapM = std::min(
+                    felsicM, crustalIsothermDepthM(600.0, localLid, felsicM, surfaceK, lidBaseK, radProdWm3));
+                thrustLoadM = orogenWeight * std::min(felsicM - ReferencePlatformFelsicM, upperCrustCapM);
             }
             const double hExt = sedM + lavaM + thrustLoadM;
             externalM[idx] = hExt;

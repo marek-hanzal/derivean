@@ -1,4 +1,4 @@
-// Magmatic emplacement (683 lines). Mass, enthalpy and volatiles use the same
+// Magmatic emplacement (682 lines). Mass, enthalpy and volatiles use the same
 // column update and share its deterministic reductions.
 #include "sphere/fn/SphereHeatPipes.hpp"
 
@@ -458,8 +458,7 @@ void stepSphereHeatPipes(SpherePlanet& planet, double dtYears, Workers* workers)
                     const double arcIntrusiveShare = std::clamp(arrival[i].arcVolume / arrival[i].magma.volume, 0.0, 1.0);
                     const double arcIntrusiveVol = intrusive.volume * arcIntrusiveShare;
                     const double arcSourceWater = std::max(arcWaterAbsorbed[size_t(i)], fraction * arrival[i].arcDissolvedWaterM3);
-                    const double arcWaterVol = std::min(intrusive.water,
-                        std::max(arcSourceWater * intrusiveShare, intrusive.water * arcIntrusiveShare));
+                    const double arcWaterVol = std::max(arcSourceWater * intrusiveShare, intrusive.water * arcIntrusiveShare);
                     const double arcWaterPerDry = arcIntrusiveVol > 0.0
                         ? (arcWaterVol * LiquidEquivalentDensity) / (arcIntrusiveVol * BasaltDensity) : 0.0;
                     const double waterEligibility = phase.waterPerDryMass > 0.0

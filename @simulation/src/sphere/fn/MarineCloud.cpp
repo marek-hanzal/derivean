@@ -50,7 +50,7 @@ double massShare(double vapor, double dry) { return vapor / (dry + vapor); }
 
 double wetSurfaceVaporPa(DryGasColumn dry, double vaporKgM2, double kelvin, double wetShare) {
     const auto bulk = gasPressures(dry, vaporKgM2);
-    const double sat = saturatedWaterPressurePa(kelvin);
+    const double sat = kelvin < WaterCriticalKelvin ? saturatedWaterPressurePa(kelvin) : 0.0;
     if (!(wetShare > 0.0 && sat > 0.0 && sat < bulk.totalPa)) return bulk.vaporPa;
     const double share = std::min(wetShare, 1.0);
     return std::fma(share, sat - bulk.vaporPa, bulk.vaporPa);

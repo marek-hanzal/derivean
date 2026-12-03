@@ -38,12 +38,15 @@ struct PlanetHeatContext {
 };
 
 struct LidConductance;
+struct PlanetClouds;
 
 PlanetHeatContext planetHeatContext(const SpherePlanet& planet);
 double mobileLidShareFor(const SpherePlanet& planet);
 void initializePlanetHeat(SpherePlanet& planet);
 PlanetHeatFlux stepPlanetHeat(SpherePlanet& planet, double midAge, double seconds,
-                              const LidConductance& lid, const PlanetHeatContext* context = nullptr);
+                              const LidConductance& lid, const PlanetHeatContext* context = nullptr,
+                              const PlanetClouds* initialClouds = nullptr,
+                              PlanetClouds* initialCloudsOut = nullptr);
 double mantleSolidFraction(double potentialKelvin); // 1 - shallow melt convection lock-up transition
 double mantleEnthalpyJm2(double potentialKelvin);
 double mantlePotentialFromEnthalpy(double enthalpyJm2);

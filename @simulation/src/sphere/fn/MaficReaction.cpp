@@ -1,4 +1,4 @@
-// The published density table and its contraction interpolants share their pressure and temperature axes (280 lines).
+// The published density table and its contraction interpolants share their pressure and temperature axes (290 lines).
 #include "sphere/fn/MaficReaction.hpp"
 
 #include "planet/constant/Scale.hpp"
@@ -188,6 +188,16 @@ double maficEquilibriumDensityKgM3(double pressurePa, double kelvin) {
     const double t = temperatureCoordinate(kelvin);
     const int column = std::min(int(t), TemperatureSamples - 2);
     return MantleDensity + dryDensityContrastAt(pressurePa, column, t - column);
+}
+
+double maficEffectiveDensityKgM3(double pressurePa, double kelvin,
+                                 double hydratedFraction, bool shallowHydration) {
+    if (!(pressurePa > MaficGarnetOnsetPa) || !std::isfinite(pressurePa) || !std::isfinite(kelvin))
+        return BasaltDensity;
+    const double reaction = maficReactionFraction(pressurePa, kelvin, hydratedFraction, shallowHydration);
+    if (!(reaction > 0.0)) return BasaltDensity;
+    const double blend = std::min(1.0, (pressurePa - MaficGarnetOnsetPa) / MaficGarnetRampPa);
+    return BasaltDensity / std::fma(reaction * blend, EclogiteThicknessRatio - 1.0, 1.0);
 }
 
 void blendHydratedMaficDepth(double topPa, double basePa, double topK, double baseK,

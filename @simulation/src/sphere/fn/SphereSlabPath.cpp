@@ -9,6 +9,7 @@
 #include "planet/constant/Scale.hpp"
 #include "sphere/constant/Crust.hpp"
 #include "sphere/fn/CrustHydration.hpp"
+#include "sphere/fn/MaficReaction.hpp"
 #include "sphere/fn/PlanetHeat.hpp"
 #include "sphere/fn/SlabCarbonate.hpp"
 #include "sphere/fn/SlabDehydration.hpp"
@@ -184,14 +185,13 @@ double eclogiteShare(const SlabPathIntake& intake, double nearM, double farM) {
     const double near = nearM * PressurePerPathMetre, far = farM * PressurePerPathMetre;
     if (base + far <= onset) return 0.0;
 
-    // Ahrens & Schubert (1975); Austrheim (1987); Hacker et al. (2003), credits/planet.md.
-    // Prograde metamorphic fluid (~0.3 wt% bulk H2O) permeates grain boundaries and
-    // catalyzes full gabbro-to-eclogite conversion at 500-600 C; truly dry crust
-    // requires higher temperatures (> 873 K).
-    constexpr double CatalyticEclogiteWaterFraction = 0.003;
+    // Ahrens & Schubert (1975); Austrheim (1987); Rubie (1990); Hacker et al. (2003), credits/planet.md.
+    // Prograde metamorphic fluid (~0.15 wt% bulk H2O, unified via EclogiteCatalyticWaterFraction
+    // in MaficReaction.hpp) permeates grain boundaries and catalyzes gabbro-to-eclogite conversion;
+    // truly dry crust requires higher temperatures (> 873 K).
     const double wetMass = LiquidEquivalentDensity
         * (rock.shallowWater + rock.buriedWater + rock.shallowFluidWater + rock.buriedFluidWater);
-    const double threshold = BasaltDensity * rock.basalt * CatalyticEclogiteWaterFraction;
+    const double threshold = BasaltDensity * rock.basalt * EclogiteCatalyticWaterFraction;
     double qualified;
     if (wetMass <= 0.0) {
         qualified = std::clamp((kelvin - 873.15) * 0.005, 0.0, 1.0);

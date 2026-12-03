@@ -64,6 +64,8 @@ struct CloudRadiationDelta {
 PreparedCloudOptics prepareCloudOptics(ShortwaveGasColumn aboveGas, double cloudTopKelvin,
                                        double liquidKgM2, double iceKgM2,
                                        double liquidRadiusM, double iceRadiusM);
+double cloudReflectedDeltaAt(const PreparedCloudOptics& prepared, const ShortwaveOptics& clearShortwave,
+                             std::size_t surfaceIndex);
 ShortwaveCover cloudReflectedDelta(const PreparedCloudOptics& prepared, const ShortwaveOptics& clearShortwave);
 double cloudLongwaveDeltaWm2(const PreparedCloudOptics& prepared, double clearLongwaveWm2,
                              double skinKelvin, double surfaceVaporPa = 0.0);

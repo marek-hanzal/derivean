@@ -585,7 +585,8 @@ void initializePlanetHeat(SpherePlanet& planet) {
 }
 
 PlanetHeatFlux stepPlanetHeat(SpherePlanet& planet, double midAge, double seconds,
-                              const LidConductance& lid, const PlanetHeatContext* context) {
+                              const LidConductance& lid, const PlanetHeatContext* context,
+                              const PlanetClouds* initialClouds, PlanetClouds* initialCloudsOut) {
     const SurfaceColumn column = surfaceColumn(planet);
     const PlanetHeatContext localCtx = context ? *context : buildHeatContext(planet);
     const bool hasWater = (planet.ledger.waterInventory - planet.ledger.escapedWater) > 0.0
@@ -605,7 +606,10 @@ PlanetHeatFlux stepPlanetHeat(SpherePlanet& planet, double midAge, double second
         return preparePlanetClouds(localCtx, sP.dry, sP.water.vaporKgM2, refKelvin, incidentWm2,
                                    std::max(0.0, refInteriorWm2), hasWater);
     };
-    PlanetClouds clouds = cloudsAt(planet.surfaceKelvin, oldPotential, planet.state.mantleHeatFlux);
+    PlanetClouds clouds = initialClouds
+        ? *initialClouds
+        : cloudsAt(planet.surfaceKelvin, oldPotential, planet.state.mantleHeatFlux);
+    if (initialCloudsOut && !initialClouds) *initialCloudsOut = clouds;
 
     // Separate crustal U/Th/K radiogenics (~7-8 TW on mature Earth) from depleted mantle
     // radiogenics (~12-13 TW) and couple an explicit finite core thermal reservoir (Barnes et al. 2020; Nimmo 2015).
@@ -693,18 +697,9 @@ PlanetHeatFlux stepPlanetHeat(SpherePlanet& planet, double midAge, double second
         const auto mantle = mantleWaterAt(planet, potential);
         const auto carbon = magmaCarbonAt(planet, mantle.meltKgM2);
         const auto surface = surfacePartitionAt(column, mantle, carbon, kelvin);
-        auto rad = evaluatePlanetRadiation(localCtx, cLo, surface.dry,
-                                           surface.water.vaporKgM2, surface.water.liquidKgM2,
-                                           kelvin, incidentWm2, hasWater);
-        if (blendW > 0.0) {
-            const auto radHi = evaluatePlanetRadiation(localCtx, cHi, surface.dry,
-                                                       surface.water.vaporKgM2, surface.water.liquidKgM2,
-                                                       kelvin, incidentWm2, hasWater);
-            rad.bondAlbedo = std::fma(blendW, radHi.bondAlbedo - rad.bondAlbedo, rad.bondAlbedo);
-            rad.absorbedWm2 = std::fma(blendW, radHi.absorbedWm2 - rad.absorbedWm2, rad.absorbedWm2);
-            rad.skinKelvin = std::fma(blendW, radHi.skinKelvin - rad.skinKelvin, rad.skinKelvin);
-            rad.outgoingWm2 = std::fma(blendW, radHi.outgoingWm2 - rad.outgoingWm2, rad.outgoingWm2);
-        }
+        const auto rad = evaluatePlanetRadiationBlended(localCtx, cLo, cHi, blendW, surface.dry,
+                                                        surface.water.vaporKgM2, surface.water.liquidKgM2,
+                                                        kelvin, incidentWm2, hasWater);
         const double dissolvedAndTrapped = surface.water.dissolvedKgM2 + mantle.isolatedKgM2 + mantle.trappedKgM2;
         const double energy = atmosphereEnthalpy(column, surface.dry, surface.water.vaporKgM2,
                                                  surface.water.liquidKgM2, dissolvedAndTrapped, kelvin);
@@ -728,8 +723,9 @@ PlanetHeatFlux stepPlanetHeat(SpherePlanet& planet, double midAge, double second
     auto exchange = exNear;
     if (std::isfinite(exNear.residual) && exNear.residual != 0.0) {
         const double direction = exNear.residual > 0.0 ? 1.0 : -1.0;
+        double subStepK = 5.0;
         for (;;) {
-            const double spacing = near < 700.0 ? 5.0 : 0.05 * near;
+            const double spacing = near < 700.0 ? subStepK : 0.05 * near;
             const double far = std::clamp(near + direction * spacing, MinKelvin, maxBracketK);
             if (far == near) {
                 kelvin = near;
@@ -759,12 +755,16 @@ PlanetHeatFlux stepPlanetHeat(SpherePlanet& planet, double midAge, double second
                 }, 60, 1.0e-12);
                 const double wFinal = span > 0.0 ? std::clamp((kelvin - lo) / span, 0.0, 1.0) : 0.0;
                 exchange = stateWithBlend(kelvin, cLo, cHi, wFinal);
-                clouds = cloudsAt(kelvin, exchange.potential, exchange.conductive + crustalRad + advected);
+                if (hasWater)
+                    clouds = cloudsAt(kelvin, exchange.potential, exchange.conductive + crustalRad + advected);
+                else
+                    clouds = {};
                 break;
             }
             near = far;
             cloudsNear = std::move(cloudsFar);
             exNear = exFar;
+            subStepK = std::min(20.0, subStepK * 1.6);
         }
     }
     planet.state.mantlePotentialKelvin = exchange.potential;

@@ -1,5 +1,5 @@
 // Landform evolution shares one layer balance and capacity constraint across
-// advection, fluvial redistribution and changes in the regional bed (484 lines).
+// advection, fluvial redistribution and changes in the regional bed (488 lines).
 #include "sphere/fn/SphereLandform.hpp"
 
 #include "chronology/constant/Timeline.hpp"
@@ -325,15 +325,19 @@ void advanceSphereLandform(SpherePlanet& planet, Workers* workers, double stepYe
     if (!routing && !moving) {
         reconcileLandform(planet, workers);
         if (planet.landform && planet.landform->channels) {
-            auto next = std::make_shared<SphereLandform>(*planet.landform);
+            const auto& prevCuts = planet.landform->channels->cuts;
             std::shared_ptr<SphereChannels> channels;
             if (stepYears > 0.0) {
-                channels = evolveSphereChannels(planet, *next, planet.landform->channels.get(), {}, nullptr, stepYears);
-                if (channels) indexSphereChannels(*planet.grid, *channels);
+                channels = evolveSphereChannels(planet, *planet.landform, planet.landform->channels.get(), {}, nullptr, stepYears);
+                const bool changed = !channels || channels->cuts != prevCuts;
+                if (!changed) return;
+                if (channels && !channels->cuts.empty()) indexSphereChannels(*planet.grid, *channels);
             } else {
                 channels = std::make_shared<SphereChannels>(*planet.landform->channels);
-                limitSphereChannels(planet, *next, *channels);
+                limitSphereChannels(planet, *planet.landform, *channels);
+                if (channels->cuts == prevCuts) return;
             }
+            auto next = std::make_shared<SphereLandform>(*planet.landform);
             next->channels = channels && !channels->cuts.empty() ? std::move(channels) : nullptr;
             planet.landform = std::move(next);
         }

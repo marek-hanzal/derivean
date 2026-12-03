@@ -1,5 +1,5 @@
 // Cohesive spherical footprint geometry, coarse-face indexing and terrain sampling
-// for persistent subgrid fluvial channels (256 lines).
+// for persistent subgrid fluvial channels (263 lines).
 #include "sphere/fn/SphereChannelMesh.hpp"
 
 #include "core/fn/Exact.hpp"
@@ -152,9 +152,10 @@ ChannelWeights sphereChannelWeights(const SphereChannel& channel, int side, Vec3
     return result;
 }
 
-std::vector<int32_t> sphereChannelCoarseFaces(const IcoGrid& grid, const SphereChannel& channel, int32_t hint) {
+void sphereChannelCoarseFaces(const IcoGrid& grid, const SphereChannel& channel,
+                              std::vector<int32_t>& found, int32_t hint) {
     const std::array banks{footprint(bankVertices(channel, 0)), footprint(bankVertices(channel, 1))};
-    std::vector<int32_t> found;
+    found.clear();
     for (const auto& bank : banks) {
         if (!bank.valid) continue;
         const Vec3 centre = bank.vertices[0] + bank.vertices[1] + bank.vertices[2];
@@ -186,6 +187,11 @@ std::vector<int32_t> sphereChannelCoarseFaces(const IcoGrid& grid, const SphereC
         }
     }
     std::sort(found.begin(), found.end());
+}
+
+std::vector<int32_t> sphereChannelCoarseFaces(const IcoGrid& grid, const SphereChannel& channel, int32_t hint) {
+    std::vector<int32_t> found;
+    sphereChannelCoarseFaces(grid, channel, found, hint);
     return found;
 }
 
@@ -194,11 +200,12 @@ void indexSphereChannels(const IcoGrid& grid, SphereChannels& channels) {
     channels.supported.assign(channels.cuts.empty() ? 0 : size_t(grid.cells), 0);
     channels.widthM.resize(channels.cuts.size());
     std::vector<std::pair<int32_t, uint32_t>> incidence;
+    std::vector<int32_t> faces;
     int32_t hint = -1;
     for (uint32_t i = 0; i < channels.cuts.size(); ++i) {
         const auto& cut = channels.cuts[i];
         channels.widthM[i] = channelWidth(cut);
-        const auto faces = sphereChannelCoarseFaces(grid, cut, hint);
+        sphereChannelCoarseFaces(grid, cut, faces, hint);
         if (!faces.empty()) hint = grid.triangles[size_t(faces.front())].v[0];
         for (int32_t face : faces) {
             incidence.emplace_back(face, i);

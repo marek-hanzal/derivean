@@ -120,6 +120,28 @@ PreparedCloudOptics prepareCloudOptics(ShortwaveGasColumn aboveGas, double cloud
     return prepared;
 }
 
+double cloudReflectedDeltaAt(const PreparedCloudOptics& prepared, const ShortwaveOptics& clearShortwave,
+                             std::size_t surfaceIndex) {
+    if (!prepared.active || surfaceIndex >= ShortwaveGroundAlbedo.size()) return 0.0;
+    const auto& above = prepared.aboveShortwave;
+    const double loss = above.bottomLoss;
+    const double path = above.whiteSurfaceReturn * loss;
+    if (path <= 0.0) return 0.0;
+    const double clearR = clearShortwave.reflected(ShortwaveGroundAlbedo[surfaceIndex]);
+    // Invert the passive adding formula for the lower reflector, clamping
+    // into the upper layer's black/white limits.
+    const double returned = std::clamp(clearR - above.blackReflectance, 0.0, above.whiteSurfaceReturn);
+    const double lower = std::min(1.0, returned / (path + (1.0 - loss) * returned));
+    const double incoming = path / returnGap(lower, loss);
+    double change = 0.0;
+    for (std::size_t b = 0; b < CloudSolarBands; ++b) {
+        const double delta = addCloudReflection(prepared.solarLayers[b], lower);
+        const double cloudy = std::clamp(lower + delta, 0.0, 1.0);
+        change += SolarShare[b] * incoming * (delta / returnGap(cloudy, loss));
+    }
+    return std::clamp(change, -clearR, 1.0 - clearR);
+}
+
 ShortwaveCover cloudReflectedDelta(const PreparedCloudOptics& prepared, const ShortwaveOptics& clearShortwave) {
     ShortwaveCover result{};
     if (!prepared.active) return result;
@@ -127,22 +149,8 @@ ShortwaveCover cloudReflectedDelta(const PreparedCloudOptics& prepared, const Sh
     const double loss = above.bottomLoss;
     const double path = above.whiteSurfaceReturn * loss;
     if (path <= 0.0) return result;
-
-    for (std::size_t g = 0; g < result.size(); ++g) {
-        const double clearR = clearShortwave.reflected(ShortwaveGroundAlbedo[g]);
-        // Invert the passive adding formula for the lower reflector, clamping
-        // into the upper layer's black/white limits.
-        const double returned = std::clamp(clearR - above.blackReflectance, 0.0, above.whiteSurfaceReturn);
-        const double lower = std::min(1.0, returned / (path + (1.0 - loss) * returned));
-        const double incoming = path / returnGap(lower, loss);
-        double change = 0.0;
-        for (std::size_t b = 0; b < CloudSolarBands; ++b) {
-            const double delta = addCloudReflection(prepared.solarLayers[b], lower);
-            const double cloudy = std::clamp(lower + delta, 0.0, 1.0);
-            change += SolarShare[b] * incoming * (delta / returnGap(cloudy, loss));
-        }
-        result[g] = std::clamp(change, -clearR, 1.0 - clearR);
-    }
+    for (std::size_t g = 0; g < result.size(); ++g)
+        result[g] = cloudReflectedDeltaAt(prepared, clearShortwave, g);
     return result;
 }
 

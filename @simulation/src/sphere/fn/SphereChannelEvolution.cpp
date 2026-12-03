@@ -1,4 +1,4 @@
-// Material transport and allocation of persistent subgrid cuts (312 lines).
+// Material transport and allocation of persistent subgrid cuts (345 lines).
 // Their profile and spatial lookup have their own owners.
 #include "sphere/fn/SphereChannelEvolution.hpp"
 
@@ -53,7 +53,6 @@ BedCapacity capacity(const SpherePlanet& planet, const SphereLandform& bed, std:
         std::array<double, 4> base{inf, inf, inf, inf}, relief{inf, inf, inf, inf};
         double low = inf, high = -inf, reliefLow = inf, reliefHigh = -inf;
         bool seaCanReach = planet.oceanMask.empty();
-        bool faceActive = false;
         for (const int32_t i : grid.triangles[size_t(face)].v) {
             if (planet.magmaShare[size_t(i)] >= 0.35f || headAt(planet, i) != head) return {};
             const double area = grid.area[size_t(i)];
@@ -67,27 +66,23 @@ BedCapacity capacity(const SpherePlanet& planet, const SphereLandform& bed, std:
             high = std::max(high, double(planet.elevation[size_t(i)]));
             low = std::min(low, double(planet.elevation[size_t(i)]));
             seaCanReach |= !planet.oceanMask.empty() && planet.oceanMask[size_t(i)] > SphereOceanMaskCutoff;
-            faceActive |= bed.active.empty() || bed.active[size_t(i)] != 0;
         }
-        if (faceActive) {
-            const auto visit = [&](int32_t i) {
-                const auto& r = bed.relief[size_t(i)];
-                for (size_t layer = 0; layer < relief.size(); ++layer)
-                    relief[layer] = std::min(relief[layer], double(r[layer]));
-                const double offset = double(r[0]) + double(r[1]) + double(r[2]) + double(r[3]);
-                reliefLow = std::min(reliefLow, offset);
-                reliefHigh = std::max(reliefHigh, offset);
-            };
-            const auto& split = bed.grid->splits[size_t(face)];
-            for (const int32_t i : grid.triangles[size_t(face)].v) visit(i);
-            for (const int32_t i : split.edgeMidpoints) visit(i);
-            for (int child = 0; child < 3; ++child)
-                for (const int32_t i : split.childMidpoints[size_t(child)]) visit(i);
-        } else {
-            relief.fill(0.0);
-            reliefLow = 0.0;
-            reliefHigh = 0.0;
-        }
+        // Always scan all 15 detail vertices of this coarse triangle via splits[face]:
+        // evolveSphereChannels runs before placeRegionalExchange populates bed.active on
+        // routing steps, so bed.active cannot guard bed.relief.
+        const auto visit = [&](int32_t i) {
+            const auto& r = bed.relief[size_t(i)];
+            for (size_t layer = 0; layer < relief.size(); ++layer)
+                relief[layer] = std::min(relief[layer], double(r[layer]));
+            const double offset = double(r[0]) + double(r[1]) + double(r[2]) + double(r[3]);
+            reliefLow = std::min(reliefLow, offset);
+            reliefHigh = std::max(reliefHigh, offset);
+        };
+        const auto& split = bed.grid->splits[size_t(face)];
+        for (const int32_t i : grid.triangles[size_t(face)].v) visit(i);
+        for (const int32_t i : split.edgeMidpoints) visit(i);
+        for (int child = 0; child < 3; ++child)
+            for (const int32_t i : split.childMidpoints[size_t(child)]) visit(i);
         for (size_t layer = 0; layer < base.size(); ++layer)
             result.layers[layer] = std::min(result.layers[layer], LayerSampleGuard * std::max(0.0, base[layer] + relief[layer]));
         if (head != DryWaterLevel) result.wetMargin = std::min(result.wetMargin, head - (high + reliefHigh));
@@ -231,17 +226,54 @@ std::shared_ptr<SphereChannels> evolveSphereChannels(
     if (!previous && !drainage) return {};
     auto next = std::make_shared<SphereChannels>();
     const auto& grid = *planet.grid;
-    std::vector<std::vector<int32_t>> occupied(grid.triangles.size());
-    std::vector<uint8_t> owned(size_t(grid.cells));
-    const auto available = [&](const SphereChannel& channel, std::span<const int32_t> faces) {
-        for (const int32_t f : faces)
-            for (const int32_t i : occupied[size_t(f)])
-                if (sphereChannelsOverlap(channel, next->cuts[size_t(i)])) return false;
+    // Flat generation-stamped face-occupancy list avoids O(faces) per-call vector allocations.
+    struct ChannelScratch {
+        struct Node {
+            int32_t cut{};
+            int32_t next{};
+        };
+        uint32_t gen{};
+        std::vector<uint32_t> faceStamp;
+        std::vector<int32_t> faceHead;
+        std::vector<Node> nodes;
+        std::vector<uint32_t> ownedStamp;
+        std::vector<int32_t> faces;
+    };
+    static thread_local ChannelScratch tls;
+    if (tls.faceStamp.size() < grid.triangles.size()) {
+        tls.faceStamp.assign(grid.triangles.size(), 0);
+        tls.faceHead.assign(grid.triangles.size(), -1);
+    }
+    if (tls.ownedStamp.size() < size_t(grid.cells))
+        tls.ownedStamp.assign(size_t(grid.cells), 0);
+    if (++tls.gen == 0) {
+        std::fill(tls.faceStamp.begin(), tls.faceStamp.end(), 0);
+        std::fill(tls.ownedStamp.begin(), tls.ownedStamp.end(), 0);
+        tls.gen = 1;
+    }
+    const uint32_t gen = tls.gen;
+    tls.nodes.clear();
+    auto& faces = tls.faces;
+
+    const auto available = [&](const SphereChannel& channel, std::span<const int32_t> faceList) {
+        for (const int32_t f : faceList) {
+            if (tls.faceStamp[size_t(f)] != gen) continue;
+            for (int32_t node = tls.faceHead[size_t(f)]; node >= 0; node = tls.nodes[size_t(node)].next)
+                if (sphereChannelsOverlap(channel, next->cuts[size_t(tls.nodes[size_t(node)].cut)])) return false;
+        }
         return true;
     };
-    const auto place = [&](SphereChannel channel, int32_t owner, std::span<const int32_t> faces) {
-        for (const int32_t f : faces) occupied[size_t(f)].push_back(int32_t(next->cuts.size()));
-        owned[size_t(owner)] = 1;
+    const auto place = [&](SphereChannel channel, int32_t owner, std::span<const int32_t> faceList) {
+        const int32_t cutIndex = int32_t(next->cuts.size());
+        for (const int32_t f : faceList) {
+            const size_t fi = size_t(f);
+            const int32_t prevHead = tls.faceStamp[fi] == gen ? tls.faceHead[fi] : -1;
+            const int32_t nodeIdx = int32_t(tls.nodes.size());
+            tls.nodes.push_back({cutIndex, prevHead});
+            tls.faceStamp[fi] = gen;
+            tls.faceHead[fi] = nodeIdx;
+        }
+        tls.ownedStamp[size_t(owner)] = gen;
         next->cuts.push_back(std::move(channel));
     };
     if (previous) {
@@ -251,9 +283,9 @@ std::shared_ptr<SphereChannels> evolveSphereChannels(
             moveChannel(planet, channel, years, hint);
             const int32_t owner = locateCellUnit(grid, normalized(channel.rim[0] + channel.rim[1]), hint);
             hint = owner;
-            const auto faces = sphereChannelCoarseFaces(grid, channel, owner);
+            sphereChannelCoarseFaces(grid, channel, faces, owner);
             if (constrain(channel, capacity(planet, bed, faces)) && available(channel, faces))
-                place(channel, owner, faces);
+                place(std::move(channel), owner, faces);
         }
     }
 
@@ -261,7 +293,7 @@ std::shared_ptr<SphereChannels> evolveSphereChannels(
         const auto& mesh = *bed.grid;
         for (int owner = 0; owner < grid.cells; ++owner) {
             auto& removed = exchange[size_t(owner)].removedM3;
-            if (owned[size_t(owner)] || removed == std::array<double, 4>{}) continue;
+            if (tls.ownedStamp[size_t(owner)] == gen || removed == std::array<double, 4>{}) continue;
             std::array<std::pair<double, int32_t>, 32> candidates{};
             size_t count = 0;
             for (int k = mesh.ownerOffsets[size_t(owner)]; k < mesh.ownerOffsets[size_t(owner + 1)]; ++k) {
@@ -276,7 +308,7 @@ std::shared_ptr<SphereChannels> evolveSphereChannels(
             for (auto it = candidates.begin(); it != end; ++it) {
                 auto proposal = makeCandidate(mesh, *drainage, it->second);
                 if (proposal.cutAreaM2 <= 0.0) continue;
-                const auto faces = sphereChannelCoarseFaces(grid, proposal.reach, owner);
+                sphereChannelCoarseFaces(grid, proposal.reach, faces, owner);
                 const auto stock = capacity(planet, bed, faces);
                 if (!stock.stable || stock.head != DryWaterLevel || !available(proposal.reach, faces)) continue;
                 double room = std::min(proposal.maximumDepthM, stock.dryMargin);
@@ -300,9 +332,10 @@ std::shared_ptr<SphereChannels> evolveSphereChannels(
 }
 
 void limitSphereChannels(const SpherePlanet& planet, const SphereLandform& bed, SphereChannels& channels) {
+    static thread_local std::vector<int32_t> faces;
     int32_t hint = -1;
     std::erase_if(channels.cuts, [&](SphereChannel& reach) {
-        const auto faces = sphereChannelCoarseFaces(*planet.grid, reach, hint);
+        sphereChannelCoarseFaces(*planet.grid, reach, faces, hint);
         if (!faces.empty()) hint = planet.grid->triangles[size_t(faces.front())].v[0];
         return !constrain(reach, capacity(planet, bed, faces));
     });

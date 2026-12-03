@@ -1,4 +1,4 @@
-// Cohesive moist-air mixture thermodynamics & IAPWS saturation Hermite tables (329 lines).
+// Cohesive moist-air mixture thermodynamics & IAPWS saturation Hermite tables (335 lines).
 #include "sphere/fn/AirThermodynamics.hpp"
 
 #include "core/fn/Exact.hpp"
@@ -243,6 +243,12 @@ double airSaturationVaporKgM2(const AirColumnGas& gas, double pressurePa, double
 double airVaporAtPartialPressureKgM2(const AirColumnGas& gas, double pressurePa, double vaporPa) {
     if (vaporPa >= pressurePa) return std::numeric_limits<double>::infinity();
     return gas.dryKgM2 * (gas.dryGasConstantJkgK / SteamR) * (vaporPa / (pressurePa - vaporPa));
+}
+
+double airDensityKgM3(const AirColumnGas& gas, double pressurePa, double kelvin, double vaporKgM2) {
+    const double q = vaporKgM2 / (gas.dryKgM2 + vaporKgM2);
+    const double gasConstant = std::fma(q, SteamR - gas.dryGasConstantJkgK, gas.dryGasConstantJkgK);
+    return pressurePa / (gasConstant * kelvin);
 }
 
 AirPointThermodynamics airPointThermodynamicsAt(const AirColumnGas& gas, const AirThermalBasis& basis,

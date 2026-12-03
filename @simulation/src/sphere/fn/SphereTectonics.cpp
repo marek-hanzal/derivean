@@ -1,4 +1,4 @@
-// Cohesive tectonic substep coordinator (405 lines): mantle-lid feedback projection,
+// Cohesive tectonic substep coordinator (407 lines): mantle-lid feedback projection,
 // sparse down-dip slab deposition, CFL-bounded rheology, subduction and crust transport.
 #include "sphere/fn/SphereTectonics.hpp"
 
@@ -78,7 +78,6 @@ void projectTectonicFeedbackToMantle(const SpherePlanet& planet, double boundary
         const double* __restrict areaPtr = planet.grid->area.data();
         double* __restrict condPtr = fb.cellCond.data();
         double* __restrict fluxPtr = crustalHeatFlux ? fb.cellFlux.data() : nullptr;
-        const double radScale = CrustalRadiogenicProductionWm3 * radFactor;
         for (int c = begin; c < end; ++c) {
             const size_t cell = size_t(c);
             const double area = areaPtr[cell];
@@ -90,8 +89,11 @@ void projectTectonicFeedbackToMantle(const SpherePlanet& planet, double boundary
             const double rm = (lidM - felsicM) / SilicateConductivity;
             const double rLid = rf + rm;
             condPtr[cell] = rLid > 0.0 ? 1.0 / rLid : 0.0;
-            if (fluxPtr)
-                fluxPtr[cell] = (rLid > 0.0 && felsicM > 0.0) ? (0.5 * rf / rLid) * radScale * felsicM : 0.0;
+            if (fluxPtr) {
+                const double cellRad = felsicM > 0.0
+                    ? crustalRadiogenicProductionWm3(radFactor, cratonShareAt(planet, cell)) : 0.0;
+                fluxPtr[cell] = (rLid > 0.0 && felsicM > 0.0) ? (0.5 * rf / rLid) * cellRad * felsicM : 0.0;
+            }
         }
     };
     if (workers && int(nCells) >= 2048) workers->parallelFor(int(nCells), buildCellThermal, 512);

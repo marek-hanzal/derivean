@@ -1,4 +1,4 @@
-// Planet construction and geological clock (490 lines). Startup and live
+// Planet construction and geological clock (510 lines). Startup and live
 // advancement share the same committed step and thermal limits.
 #include "sphere/fn/SpherePlanet.hpp"
 #include "sphere/fn/VolcanicTerrain.hpp"
@@ -15,6 +15,7 @@
 #include "sphere/fn/MagmaComposition.hpp"
 #include "sphere/fn/MantleWater.hpp"
 #include "sphere/fn/PlanetCarbon.hpp"
+#include "sphere/fn/PlanetClouds.hpp"
 #include "sphere/fn/PlanetEvolution.hpp"
 #include "sphere/fn/PlanetHeat.hpp"
 #include "sphere/fn/SphereCoast.hpp"
@@ -32,6 +33,7 @@
 #include "sphere/fn/SphereWind.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <numbers>
 #include <utility>
@@ -276,8 +278,16 @@ double condensationStepYears(const SpherePlanet& planet, double maxYears, Worker
     const double meltBudget = std::max(0.08 * meltBefore, 1.0e5);
     const auto lid = lidConductance(planet, workers);
     const PlanetHeatContext heatCtx = planetHeatContext(planet);
+    // Build the halving ladder maxYears * 2^(-k) > MinCondensationStepYears once and
+    // binary-search k when maxYears exceeds budgets, reusing the initial cloud deck.
+    std::array<double, 48> ladder{};
+    int count = 0;
+    for (double y = maxYears; y > MinCondensationStepYears && count < int(ladder.size()); y *= 0.5)
+        ladder[size_t(count++)] = y;
+    PlanetClouds cachedClouds;
+    bool hasCachedClouds = false;
     SpherePlanet thermal;
-    for (double years = maxYears; years > MinCondensationStepYears; years *= 0.5) {
+    const auto withinBudget = [&](double years) {
         thermal.state = planet.state;
         thermal.ledger = planet.ledger;
         thermal.carbon = planet.carbon;
@@ -286,16 +296,26 @@ double condensationStepYears(const SpherePlanet& planet, double maxYears, Worker
         thermal.salinity = planet.salinity;
         // Carry the committed heat flux as the local predictor. The step then
         // obtains its own melt transport and crystallization from spatial state.
-        stepPlanetHeat(thermal, planet.time + 0.5 * years, years * JulianYear, lid, &heatCtx);
+        stepPlanetHeat(thermal, planet.time + 0.5 * years, years * JulianYear, lid, &heatCtx,
+                       hasCachedClouds ? &cachedClouds : nullptr,
+                       hasCachedClouds ? nullptr : &cachedClouds);
+        hasCachedClouds = true;
         const double waterChange = std::abs(thermal.surfaceWater - planet.surfaceWater);
         const double vaporChange = std::abs(vaporWaterVolume(thermal) - vaporWaterVolume(planet));
         const double tempChange = std::abs(thermal.surfaceKelvin - planet.surfaceKelvin);
         const double meltChange = std::abs(thermal.state.equilibratingMeltKgM2 - meltBefore);
         const bool meltOk = planet.state.magmaOceanClosed || meltChange <= meltBudget;
-        if (waterChange <= liquidBudget && vaporChange <= vaporBudget && tempChange <= MaxTempStepK && meltOk)
-            return years;
+        return waterChange <= liquidBudget && vaporChange <= vaporBudget && tempChange <= MaxTempStepK && meltOk;
+    };
+    if (count == 0) return MinCondensationStepYears;
+    if (withinBudget(ladder[0])) return ladder[0];
+    int lo = 0, hi = count; // lo fails, hi (virtual = MinCondensationStepYears) succeeds
+    while (lo + 1 < hi) {
+        const int mid = lo + (hi - lo) / 2;
+        if (withinBudget(ladder[size_t(mid)])) hi = mid;
+        else lo = mid;
     }
-    return MinCondensationStepYears;
+    return hi < count ? ladder[size_t(hi)] : MinCondensationStepYears;
 }
 
 bool advanceGeology(SpherePlanet& planet, double targetYears, Workers* workers,
