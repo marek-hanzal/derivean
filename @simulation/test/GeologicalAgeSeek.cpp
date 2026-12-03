@@ -1,4 +1,4 @@
-// Cohesive geological replay and material-budget suite (2467 lines). The
+// Cohesive geological replay and material-budget suite (2577 lines). The
 // reaction fixtures exercise the same evolving inventories as the seek test.
 #include "astronomy/constant/DeepTime.hpp"
 #include "astronomy/constant/Sky.hpp"
@@ -12,6 +12,9 @@
 #include "sphere/fn/ArcPetrology.hpp"
 #include "sphere/fn/ArcWedge.hpp"
 #include "sphere/fn/CarbonChemistry.hpp"
+#include "sphere/fn/CloudColumn.hpp"
+#include "sphere/fn/CloudRadiation.hpp"
+#include "sphere/fn/CoreHeat.hpp"
 #include "sphere/fn/CrustFluidDarcy.hpp"
 #include "sphere/fn/CrustHydration.hpp"
 #include "sphere/fn/CrustPetrology.hpp"
@@ -27,10 +30,13 @@
 #include "sphere/fn/MaficReaction.hpp"
 #include "sphere/fn/MantleWater.hpp"
 #include "sphere/fn/MantleMelting.hpp"
+#include "sphere/fn/MarineCloud.hpp"
 #include "sphere/fn/PlanetCarbon.hpp"
+#include "sphere/fn/PlanetClouds.hpp"
 #include "sphere/fn/PlanetEvolution.hpp"
 #include "sphere/fn/PlanetHeat.hpp"
 #include "sphere/fn/SedimentMelting.hpp"
+#include "sphere/fn/ShortwaveAtmosphere.hpp"
 #include "sphere/fn/SlabCarbonate.hpp"
 #include "sphere/fn/SlabDehydration.hpp"
 #include "sphere/fn/TemperateRadiation.hpp"
@@ -2463,5 +2469,109 @@ void testGeologicalAgeSeek() {
         blendHydratedMaficDepth(0.5e9, 1.5e9, 500.0, 1000.0, 0.5, true, 0.5e9, 0.5e9, avg);
         require(avg[0] >= 0.0 && avg[1] >= avg[0] && avg[2] >= avg[1] && avg[2] <= 1.0,
                 "blendHydratedMaficDepth integrates monotonically with burial pressure");
+    }
+
+    // Balik 4 physics kernels: ShortwaveAtmosphere, CloudColumn, MarineCloud, CloudRadiation, PlanetClouds, CoreHeat.
+    {
+        // 1. ShortwaveAtmosphere (Dayspring/48; Goldblatt et al. 2013/2014).
+        const auto vac = shortwaveAtmosphere({}, 288.0);
+        require(std::abs(vac.reflected(0.25) - 0.25) < 1.0e-12 &&
+                std::abs(vac.groundAbsorbed(0.25) - 0.75) < 1.0e-12,
+                "ShortwaveAtmosphere recovers exact vacuum ground reflection and absorption");
+        const auto steam = shortwaveAtmosphere({27.0e6 / Gravity, 0.0, 0.0, 0.0}, 1438.0);
+        const double steamAbsDark = 340.0 * (1.0 - steam.reflected(0.0));
+        const double steamAbsBright = 340.0 * (1.0 - steam.reflected(1.0));
+        require(steamAbsDark > 280.0 && steamAbsDark < 305.0 && std::abs(steamAbsDark - steamAbsBright) < 1.0,
+                "ShortwaveAtmosphere reproduces Goldblatt 27 MPa pure-steam absorption independent of ground albedo");
+        const auto co2Thick = shortwaveAtmosphere({0.0, 40.0e5 / Gravity, 1.0e5 / Gravity, 0.0}, 288.0);
+        require(co2Thick.reflected(0.10) > 0.30,
+                "ShortwaveAtmosphere raises clear-sky Rayleigh reflectance under dense CO2");
+
+        // 2. CloudColumn (Ackerman & Marley 2001).
+        const DryGasColumn earthDry{40.0, 21'000.0};
+        const auto dryCol = cloudColumn(earthDry, 0.0, 288.0, 210.0, 180.0);
+        require(dryCol.liquidKgM2 == 0.0 && dryCol.iceKgM2 == 0.0,
+                "CloudColumn stays empty without atmospheric water");
+        const auto earthCol = cloudColumn(earthDry, 25.0, 288.0, 210.0, 180.0, 0.7, saturatedWaterPressurePa(288.0));
+        require(earthCol.liquidKgM2 > 0.0 && earthCol.iceKgM2 > 0.0 &&
+                earthCol.topKelvin >= 210.0 && earthCol.topKelvin < 273.16 &&
+                earthCol.above.waterKgM2 < 25.0 && earthCol.peakSettlingKgM2s > 0.0,
+                "CloudColumn condenses mixed-phase liquid/ice cloud with optical top below freezing");
+
+        // 3. MarineCloud (Wood & Bretherton 2006; Wyant et al. 1997; Zuidema et al. 2005).
+        const auto coldMarine = marineCloud(earthDry, 1.0, 265.0, 270.0, 200.0, 1.0);
+        require(coldMarine.cover == 0.0, "MarineCloud stays absent over frozen sea");
+        const auto subtropMarine = marineCloud(earthDry, 25.0, 286.0, 300.0, 210.0, 1.0);
+        require(subtropMarine.cover > 0.10 && subtropMarine.cover <= 0.60 &&
+                subtropMarine.column.liquidKgM2 > 0.0 && subtropMarine.column.liquidKgM2 <= 0.15 + 1.0e-12 &&
+                subtropMarine.column.topHeightM <= 700.0 + 1.0e-9,
+                "MarineCloud forms capped shallow stratocumulus under tropical-subtropical inversion");
+
+        // 4. CloudRadiation (Heng et al. 2014; Pluriel et al. 2019; Stephens 1978; Carone et al. 2025).
+        const ShortwaveGasColumn earthTotal{25.0, 40.0 / Gravity, gasPressures({}, 0.0).totalPa / Gravity, 21'000.0 / Gravity};
+        const auto earthClear = shortwaveAtmosphere(earthTotal, 288.0);
+        const auto clDelta = cloudRadiation({earthCol.above, earthTotal, earthClear, 256.0,
+                                             earthCol.topKelvin, 210.0, 0.08, 0.07, 10.0e-6, 30.0e-6});
+        require(clDelta.reflected[ShortwaveOceanIndex] > 0.20 &&
+                clDelta.reflected[ShortwaveSnowIndex] < clDelta.reflected[ShortwaveOceanIndex] &&
+                clDelta.longwaveWm2 < -20.0,
+                "CloudRadiation strongly reflects SW over dark ocean and traps LW relative to clear sky");
+        const auto prepOpt = prepareCloudOptics(earthCol.above, earthCol.topKelvin, 0.08, 0.07, 10.0e-6, 30.0e-6);
+        const double lwCool = cloudLongwaveDeltaWm2(prepOpt, 256.0, 210.0, 1700.0);
+        const double lwMoist = cloudLongwaveDeltaWm2(prepOpt, 278.0, 210.0, 30'000.0);
+        require(lwCool < lwMoist && lwMoist < 0.0,
+                "Carone Eddington IR window transmission attenuates cloud LW forcing in optically thick moist air");
+
+        // 5. PlanetClouds (modern Earth, Snowball, monotonic OLR).
+        PlanetHeatContext earthCtx;
+        for (size_t b = 0; b < PlanetHeatContext::AlbedoBins; ++b) {
+            earthCtx.oceanShare[b] = 0.70 / double(PlanetHeatContext::AlbedoBins);
+            earthCtx.felsicShare[b] = 0.25 / double(PlanetHeatContext::AlbedoBins);
+            earthCtx.basaltShare[b] = 0.05 / double(PlanetHeatContext::AlbedoBins);
+        }
+        const auto wp288 = partitionWater(earthDry, 288.0, 2.7e6, 0.0);
+        const auto cl288 = preparePlanetClouds(earthCtx, earthDry, wp288.vaporKgM2, 288.0, 340.3, 0.08, true);
+        const auto rad288 = evaluatePlanetRadiation(earthCtx, cl288, earthDry, wp288.vaporKgM2, wp288.liquidKgM2, 288.0, 340.3, true);
+        const auto wp230 = partitionWater(earthDry, 230.0, 2.7e6, 0.0);
+        const auto cl230 = preparePlanetClouds(earthCtx, earthDry, wp230.vaporKgM2, 230.0, 340.3, 0.08, true);
+        const auto rad230 = evaluatePlanetRadiation(earthCtx, cl230, earthDry, wp230.vaporKgM2, wp230.liquidKgM2, 230.0, 340.3, true);
+        const auto rad292 = evaluatePlanetRadiation(earthCtx, cl288, earthDry,
+                                                    partitionWater(earthDry, 292.0, 2.7e6, 0.0).vaporKgM2,
+                                                    partitionWater(earthDry, 292.0, 2.7e6, 0.0).liquidKgM2, 292.0, 340.3, true);
+        require(rad288.bondAlbedo >= 0.27 && rad288.bondAlbedo <= 0.34 &&
+                std::abs(rad288.absorbedWm2 - rad288.outgoingWm2) < 10.0 &&
+                rad230.bondAlbedo >= 0.60 && rad230.bondAlbedo <= 0.67 &&
+                rad292.outgoingWm2 > rad288.outgoingWm2,
+                "PlanetClouds reproduces modern Earth albedo/balance, Snowball albedo, and d(OLR)/dT > 0");
+        // Grid-free open-magma context must normalize total bin area to 1.0 (not 2.0).
+        SpherePlanet gridFree;
+        gridFree.state.magmaOceanClosed = false;
+        const auto gfCtx = planetHeatContext(gridFree);
+        double gfSum = 0.0;
+        for (size_t b = 0; b < PlanetHeatContext::AlbedoBins; ++b)
+            gfSum += gfCtx.oceanShare[b] + gfCtx.basaltShare[b] + gfCtx.felsicShare[b] + gfCtx.magmaShare[b];
+        require(std::abs(gfSum - 1.0) < 1.0e-12, "grid-free open magma PlanetHeatContext conserves unit area");
+        // Zero-duration stepPlanetHeat returns finite diagnostic fluxes without division by zero.
+        SpherePlanet zeroDt = direct;
+        const auto zeroFlux = stepPlanetHeat(zeroDt, zeroDt.time, 0.0, lidConductance(zeroDt));
+        require(std::isfinite(zeroFlux.absorbed) && std::isfinite(zeroFlux.outgoing) && std::isfinite(zeroFlux.conductive),
+                "stepPlanetHeat handles zero-duration calls without NaN");
+
+        // 6. CoreHeat hybrid (Barnes et al. 2020 exponential inner core + bridgmanite CMB + implicit exchange).
+        require(innerCoreRadiusM(4200.0) == 0.0 && innerCoreRadiusM(4000.0) > 5.0e5 &&
+                innerCoreRadiusM(3500.0) > innerCoreRadiusM(4000.0) &&
+                coreEnthalpyJm2(4200.0) > coreEnthalpyJm2(4000.0) &&
+                coreEnthalpyJm2(4000.0) > coreEnthalpyJm2(3500.0),
+                "CoreHeat Barnes exponential inner-core radius and core enthalpy are smooth and monotonic");
+        const double modernCmbTw = cmbHeatFluxSurfaceWm2(4000.0, 1600.0) * (4.0 * std::numbers::pi * PlanetRadius * PlanetRadius) * 1.0e-12;
+        require(modernCmbTw > 5.0 && modernCmbTw < 25.0,
+                "CoreHeat preserves bridgmanite lower-mantle CMB heat flux (~10-15 TW at modern Earth)");
+        const auto coolEx = exchangeCoreHeat(4200.0, 1600.0, 50.0e6 * JulianYear);
+        const auto heatEx = exchangeCoreHeat(3000.0, 2200.0, 50.0e6 * JulianYear);
+        require(coolEx.boundaryKelvin < 4200.0 && coolEx.toMantleJm2 > 0.0 &&
+                std::abs((coreEnthalpyJm2(4200.0) - coreEnthalpyJm2(coolEx.boundaryKelvin)) - coolEx.toMantleJm2) < 1.0e-12 * coreEnthalpyJm2(4200.0) &&
+                heatEx.boundaryKelvin > 3000.0 && heatEx.toMantleJm2 < 0.0 &&
+                std::abs((coreEnthalpyJm2(3000.0) - coreEnthalpyJm2(heatEx.boundaryKelvin)) - heatEx.toMantleJm2) < 1.0e-12 * coreEnthalpyJm2(3000.0),
+                "CoreHeat simultaneous implicit core-mantle exchange conserves enthalpy in both cooling and heating");
     }
 }
