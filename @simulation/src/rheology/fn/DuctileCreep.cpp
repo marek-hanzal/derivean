@@ -205,9 +205,10 @@ double basalLidViscosity() {
 }
 
 double lidRootViscosity(double cratonShare) {
-    // Lower-lid midpoint temperature (1350 K; Conrad & Molnar 1997 §3.2) with natural
-    // Hirth & Kohlstedt (1996, 2003) wet-to-dry olivine dehydration stiffening on cratonic keels.
-    constexpr double MidRootKelvin = 1350.0;
+    // Sub-Moho lithospheric mantle root midpoint temperature (1073.15 K = 800 C;
+    // Conrad & Molnar 1997 §3.2; Stein & Stein 1992 GDH1 ~95 km oceanic equilibrium;
+    // Jordan 1978 cratonic shields) with Hirth & Kohlstedt (1996, 2003) wet-to-dry olivine stiffening.
+    constexpr double MidRootKelvin = 1073.15;
     constexpr double RootPressurePa = petrology::MantleDensity * physics::Gravity * ReferencePlateDepthM;
     const auto row = tempStrengthAt(MidRootKelvin);
     const double wetEta = std::min(MaxProfileEta,

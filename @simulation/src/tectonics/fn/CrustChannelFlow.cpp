@@ -35,6 +35,7 @@ void stepCrustChannelFlow(const CrustExchangeInput& in, double /*dtYears*/, doub
         double solidM{};
         double mobilityK{};
         double sweptShare{};
+        double botK{};
     };
     struct FlowEdge {
         std::size_t donor{};
@@ -79,17 +80,17 @@ void stepCrustChannelFlow(const CrustExchangeInput& in, double /*dtYears*/, doub
                 const double craton = cratonShareAt(in.crust, idx);
                 const double cellRadProd = crustalRadiogenicProductionWm3(radScale, craton);
                 const double totalFelsicColM = coverM + solidM;
+                const double botK = conductiveGeothermAt(totalFelsicColM, lid, totalFelsicColM, surfaceK, lidBaseK, cellRadProd);
                 const double zQuartz = crustalIsothermDepthM(
                     WetQuartzDuctileK, lid, totalFelsicColM, surfaceK, lidBaseK, cellRadProd);
                 if (!(zQuartz < totalFelsicColM)) {
-                    ch.cells[idx] = {solidM, 0.0, 0.0};
+                    ch.cells[idx] = {solidM, 0.0, 0.0, botK};
                     continue;
                 }
                 const double topK = conductiveGeothermAt(coverM, lid, totalFelsicColM, surfaceK, lidBaseK, cellRadProd);
                 const double midK = conductiveGeothermAt(coverM + 0.5 * solidM, lid, totalFelsicColM, surfaceK, lidBaseK, cellRadProd);
-                const double botK = conductiveGeothermAt(totalFelsicColM, lid, totalFelsicColM, surfaceK, lidBaseK, cellRadProd);
                 const petrology::FelsicChannelProfile prof = petrology::felsicChannelProfile(topK, botK, midK);
-                ch.cells[idx] = {solidM, prof.mobilityKelvin, prof.sweptShare};
+                ch.cells[idx] = {solidM, prof.mobilityKelvin, prof.sweptShare, botK};
             }
         };
         if (workers && n >= 1024) workers->parallelFor(n, evalCells, 256);
@@ -114,26 +115,32 @@ void stepCrustChannelFlow(const CrustExchangeInput& in, double /*dtYears*/, doub
                     const std::size_t a = std::size_t(edge.left), bIdx = std::size_t(edge.right);
                     const auto& ca = ch.cells[a];
                     const auto& cb = ch.cells[bIdx];
-                    if (ca.mobilityK <= 0.0 || cb.mobilityK <= 0.0) continue;
+                    if (!(ca.solidM > 0.0) || !(cb.solidM > 0.0)) continue;
                     const double ha = in.crust.felsic[a] / grid.area[a];
                     const double hb = in.crust.felsic[bIdx] / grid.area[bIdx];
                     if (ha == hb) continue;
-                    const double thickness = std::min(ca.solidM, cb.solidM);
-                    if (!(thickness > 0.0)) continue;
-                    const double headPa = BuoyancyFactor * (ha - hb);
+                    const bool leftToRight = ha > hb;
+                    const std::size_t donor = leftToRight ? a : bIdx;
+                    const std::size_t recv = leftToRight ? bIdx : a;
+                    const auto& cDonor = ch.cells[donor];
+                    const auto& cRecv = ch.cells[recv];
+                    if (!(cDonor.mobilityK > 0.0)) continue;
+                    // Interface mean thickness and donor-advected lower-crustal channel temperature
+                    // (Bird 1991; Clark & Royden 2000; Beaumont et al. 2004 §9): hot overthickened
+                    // plateaus extrude laterally into adjacent continental margins while cold shields freeze.
+                    const double thickness = 0.5 * (ca.solidM + cb.solidM);
+                    const double recvFaceK = std::max(cRecv.mobilityK, 0.5 * (cDonor.mobilityK + cRecv.botK));
+                    const double headPa = BuoyancyFactor * std::abs(ha - hb);
                     const double pressureDropPaPerM3 = BuoyancyFactor * (1.0 / grid.area[a] + 1.0 / grid.area[bIdx]);
-                    const double reliefM = AiryShare * (ha - hb);
+                    const double reliefM = AiryShare * std::abs(ha - hb);
                     const double pathM = std::sqrt(edge.distance * edge.distance + reliefM * reliefM);
                     const double normalThicknessM = thickness * (edge.distance / pathM);
                     const double request = petrology::advanceFelsicFaceM3(headPa, pressureDropPaPerM3,
                                                                           edge.length, pathM, normalThicknessM,
-                                                                          ca.mobilityK, cb.mobilityK, subSeconds);
-                    if (request == 0.0) continue;
-                    const bool leftToRight = request > 0.0;
-                    const std::size_t donor = leftToRight ? a : bIdx;
-                    const std::size_t recv = leftToRight ? bIdx : a;
-                    const double sweptCap = grid.area[donor] * thickness * ch.cells[donor].sweptShare;
-                    const double proposed = std::min(std::abs(request), std::min(sweptCap, in.crust.felsic[donor]));
+                                                                          cDonor.mobilityK, recvFaceK, subSeconds);
+                    if (!(request > 0.0)) continue;
+                    const double sweptCap = grid.area[donor] * thickness * cDonor.sweptShare;
+                    const double proposed = std::min(request, std::min(sweptCap, in.crust.felsic[donor]));
                     if (proposed > 0.0) out.push_back({donor, recv, proposed});
                 }
             }

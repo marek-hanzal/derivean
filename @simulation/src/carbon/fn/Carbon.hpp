@@ -28,6 +28,7 @@ void stepSlabCarbon(CarbonContext& ctx, double sinkingFraction, double drainedFr
                     double arcDissolvedMol = 0.0, bool useFallbackReturn = true);
 void applySubductionCarbon(const tectonics::SlabCarbonLedger& ledger, const tectonics::SubductionCarbonStep& step);
 void stepCarbon(CarbonContext& ctx, double dtYears, core::Workers* workers,
-                std::span<const tectonics::SurfaceExchange> stepExchange = {});
+                std::span<const tectonics::SurfaceExchange> stepExchange = {},
+                double outgassedMol = 0.0);
 
 } // namespace derivean::carbon

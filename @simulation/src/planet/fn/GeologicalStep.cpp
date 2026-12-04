@@ -56,10 +56,13 @@ void runGeologicalStep(Planet& planet, double dtYears, core::Workers* workers,
         mantle::stepMantle(planet.mantle, cooling, feedback.slabCooling, previous, dtYears,
                            feedback.plateVelEast, feedback.plateVelNorth, spectralWs, workers);
     }
+    double stepOutgassedMol = 0.0;
+    const bool deferOutgas = wasWet && planet.state.magmaOceanClosed;
     {
         profile::ScopedTimer timer(prof ? &prof->heatPipesUs : nullptr);
         std::vector<magmatism::ProvinceEruptionPulse> eruptions;
-        applyHeatPipeResult(planet, magmatism::stepHeatPipes(planetHeatPipesContext(planet), dtYears, workers, &eruptions));
+        applyHeatPipeResult(planet, magmatism::stepHeatPipes(planetHeatPipesContext(planet), dtYears, workers, &eruptions),
+                            deferOutgas ? &stepOutgassedMol : nullptr);
         for (const auto& pulse : eruptions) planet.events.recordOrMerge(pulse);
     }
     tectonics::LidHeat lidHeat{};
@@ -71,7 +74,9 @@ void runGeologicalStep(Planet& planet, double dtYears, core::Workers* workers,
     planet.time += dtYears;
     {
         std::vector<tectonics::MegathrustRupture> ruptures;
-        tectonics::stepTectonics(planetTectonicsContext(planet), dtYears, lidHeat, workers, tectonicsScratch, &ruptures);
+        auto tctx = planetTectonicsContext(planet);
+        if (deferOutgas) tctx.slabCarbon.deferredOutgasMol = &stepOutgassedMol;
+        tectonics::stepTectonics(tctx, dtYears, lidHeat, workers, tectonicsScratch, &ruptures);
         for (const auto& rupture : ruptures) planet.events.recordMegathrust(rupture);
     }
     // Measure once per geological commit. Live weather ticks only read the summary.
@@ -214,34 +219,32 @@ void runGeologicalStep(Planet& planet, double dtYears, core::Workers* workers,
         profile::ScopedTimer timer(prof ? &prof->carbonUs : nullptr);
         auto cctx = planetCarbonContext(planet);
         carbon::stepCarbon(cctx, carbonDtYears, workers,
-                         hasStepRiverExchange ? std::span<const tectonics::SurfaceExchange>(stepRiverExchange)
-                                              : std::span<const tectonics::SurfaceExchange>{});
+            hasStepRiverExchange ? std::span<const tectonics::SurfaceExchange>(stepRiverExchange) : std::span<const tectonics::SurfaceExchange>{},
+            stepOutgassedMol);
     }
     // Erosion and chemistry for the elapsed interval precede its arrivals.
     bool impacted = false;
     {
         profile::ScopedTimer timer(prof ? &prof->impactsUs : nullptr);
         std::vector<impacts::ImpactShock> shocks;
-        { auto ictx = planetImpactContext(planet); impacted = impacts::stepPlanetaryImpacts(ictx, previous, planet.time, workers, &shocks); }
+        auto ictx = planetImpactContext(planet);
+        impacted = impacts::stepPlanetaryImpacts(ictx, previous, planet.time, workers, &shocks);
         for (const auto& shock : shocks) planet.events.record(shock);
     }
     if (impacted) {
         equilibrateElevationAndWater(planet, prof, workers, planet.ocean.surfaceWater > 0.0 || wasWet, false, settleWater);
         postGeomChanged = true;
-        {
-            profile::ScopedTimer timer(prof ? &prof->carbonUs : nullptr);
-            { auto cctx = planetCarbonContext(planet); carbon::stepCarbon(cctx, 0.0, workers); }
-        }
+        profile::ScopedTimer timer(prof ? &prof->carbonUs : nullptr);
+        auto cctx = planetCarbonContext(planet); carbon::stepCarbon(cctx, 0.0, workers);
     }
     if (postGeomChanged) tectonics::updateCrustGeotherm(planetCrustGeothermInput(planet), workers);
     if (!planet.ocean.marineCellM3.empty() && (planet.ocean.surfaceWater > 0.0 || wasWet)) {
         profile::ScopedTimer timer(prof ? &prof->publishMarineUs : nullptr);
         ocean::publishMarineGeometry(*planet.grid, planet.ocean, false);
     }
-    {
-        profile::ScopedTimer timer(prof ? &prof->landformUs : nullptr);
-        { auto lctx = planetAdvanceLandformContext(planet); geomorphology::advanceLandform(lctx, workers, dtYears, weathered); }
-    }
+    profile::ScopedTimer landTimer(prof ? &prof->landformUs : nullptr);
+    auto lctx = planetAdvanceLandformContext(planet);
+    geomorphology::advanceLandform(lctx, workers, dtYears, weathered);
 }
 
 } // namespace derivean::planet

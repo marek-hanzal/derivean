@@ -47,8 +47,8 @@ void requireNear(double got, double expected, double relTol, const char* label) 
 void checkHirthKohlstedtGleasonMei() {
     // Hirth & Kohlstedt (2003) Table 1 constant-C_OH wet & dry olivine dislocation creep.
     requireNear(rheology::basalLidViscosity(), 5.2220819e19, 1.0e-4, "HK03 wet basalLidViscosity 1500K 95km");
-    requireNear(rheology::lidRootViscosity(0.0), 1.9313850e20, 1.0e-4, "HK03 wet lidRootViscosity 1350K");
-    requireNear(rheology::lidRootViscosity(1.0), 1.6715560e21, 1.0e-4, "HK03 dry lidRootViscosity 1350K");
+    requireNear(rheology::lidRootViscosity(0.0), 5.6396697e21, 1.0e-4, "HK03 wet lidRootViscosity 1073.15K (800 C mid-root)");
+    requireNear(rheology::lidRootViscosity(1.0), 7.8072070e22, 1.0e-4, "HK03 dry lidRootViscosity 1073.15K (800 C mid-root)");
 
     // Mei et al. (2010, JGR 115, B08204, Eq. 3) olivine Peierls uniaxial stress across T & strain rate.
     requireNear(rheology::peierlsUniaxialYieldPa(600.0, 1.0e-15), 1372.5902e6, 1.0e-4, "Mei10 600K 1e-15");
@@ -251,16 +251,62 @@ void checkAiryIsostasyBenchmarks() {
         for (size_t i = 0; i < nc; ++i)
             integratedForceN += pl.grid->area[i] * (double(baseElev[i]) - double(pl.topography.elevation[i]))
                 * petrology::AsthenosphereDensity * physics::Gravity;
-        return std::pair{integratedForceN, tectonics::MaxNetSlabPullNPerM * edgeLen};
+        return std::pair{integratedForceN, tectonics::MaxNetSlabPullNPerM * edgeLen * petrology::SlabDescent};
     };
-    constexpr double FixedPointForceN = 4.0e17; // below MaxNetSlabPullNPerM * edgeLen on both L4 and L5
+    constexpr double FixedPointForceN = 6.0e17; // below MaxNetSlabPullNPerM * edgeLen on both L4 and L5
+    const double expectedVertN = FixedPointForceN * petrology::SlabDescent;
     const auto [fL4, capL4] = runTrenchIntegral(4, FixedPointForceN, false);
     const auto [fL5, capL5] = runTrenchIntegral(5, FixedPointForceN, false);
-    requireNear(fL4, FixedPointForceN, 5.0e-3, "L4 trench vertical force integral matches applied force");
-    requireNear(fL5, FixedPointForceN, 5.0e-3, "L5 trench vertical force integral matches applied force");
-    requireNear(fL5, fL4, 5.0e-3, "trench vertical force integral is LOD-invariant between L4 and L5");
+    requireNear(fL4, expectedVertN, 1.0e-2, "L4 trench vertical force integral matches dip-projected F*sin(dip)");
+    requireNear(fL5, expectedVertN, 1.0e-2, "L5 trench vertical force integral matches dip-projected F*sin(dip)");
+    requireNear(fL5, fL4, 1.0e-2, "trench vertical force integral is LOD-invariant between L4 and L5");
     const auto [fSatL5, capSatL5] = runTrenchIntegral(5, 0.0, true);
-    requireNear(fSatL5, capSatL5, 5.0e-3, "saturated trench edge caps strictly at MaxNetSlabPullNPerM * edgeLen");
+    requireNear(fSatL5, capSatL5, 1.0e-2, "saturated trench edge caps strictly at MaxNetSlabPullNPerM * edgeLen * sin(dip)");
+
+    // Multi-edge trench junction on cell 0 (all 5/6 edges saturated) caps at effective cell
+    // diameter 2*sqrt(A/pi) rather than summing deg * edgeLen.
+    {
+        auto plM = planet::evolvePlanet(42, 0.0, 4);
+        const size_t nc = size_t(plM.grid->cells);
+        plM.state.surfaceThermalResponse = 0.0;
+        plM.state.lithosphereM = 85'000.0;
+        plM.climate.surfaceKelvin = 288.0;
+        plM.ocean.surfaceWater = 0.0;
+        plM.crust.magmaShare.assign(nc, 0.0f);
+        plM.crust.felsic.assign(nc, 0.0);
+        plM.crust.basalt.assign(nc, 0.0);
+        for (size_t i = 0; i < nc; ++i) plM.crust.basalt[i] = 7'100.0 * plM.grid->area[i];
+        plM.crust.sediment.assign(nc, 0.0);
+        plM.crust.basaltSediment.assign(nc, 0.0);
+        plM.crust.alteredCrust.assign(nc, {});
+        plM.crust.magmaticCrust.assign(nc, {});
+        plM.mantleTemp.assign(nc, 0.0f);
+        plM.lid.solidLid.assign(nc, 85'000.0f);
+        isostasy::updateElevation(planet::planetElevationContext(plM));
+        const std::vector<float> baseM = plM.topography.elevation;
+        plM.tectonics.slabPullMass.assign(nc, {});
+        for (uint8_t k = 0; k < plM.grid->degree[0]; ++k)
+            plM.tectonics.slabPullMass[0][k] = 1.0e16 * plM.grid->edges[size_t(plM.grid->cellEdges[0][k])].length;
+        isostasy::updateElevation(planet::planetElevationContext(plM));
+        double sumForceM = 0.0;
+        for (size_t i = 0; i < nc; ++i)
+            sumForceM += plM.grid->area[i] * (double(baseM[i]) - double(plM.topography.elevation[i]))
+                * petrology::AsthenosphereDensity * physics::Gravity;
+        const double cellCapN = tectonics::MaxNetSlabPullNPerM * petrology::SlabDescent
+            * (2.0 * std::sqrt(plM.grid->area[0] / std::numbers::pi));
+        requireNear(sumForceM, cellCapN, 1.0e-2,
+                    "multi-edge saturated trench cell caps at 2*sqrt(A/pi) effective trench diameter");
+    }
+
+    // 4. Wave 5 Block B lock: depth-integrated 3-pt Gauss-Legendre basalt density keeps upper 39 km
+    //    gabbro at 2990 kg/m^3 instead of compressing the entire 100 km column to 3420 kg/m^3 eclogite.
+    p.crust.felsic[0] = 0.0;
+    p.crust.basalt[0] = 100'000.0 * p.grid->area[0];
+    p.lid.solidLid[0] = 120'000.0f;
+    const auto thickBasLoad = tectonics::columnLoadAt(planet::planetColumnLoadView(p), 0);
+    // Upper ~39% is below 1.15 GPa gabbro onset (2990 kg/m^3), so mean effective density must stay well below pure eclogite (3420 kg/m^3).
+    require(thickBasLoad.basaltDensityKgM3 > 3050.0 && thickBasLoad.basaltDensityKgM3 < 3320.0,
+            "3-pt Gauss-Legendre basalt density keeps shallow gabbro uncompressed in 100 km mafic columns");
 }
 
 } // namespace

@@ -82,6 +82,13 @@ void solvePlateRheology(const TectonicsContext& ctx, double dtYears, LidHeat lid
             area += grid.area[std::size_t(i)];
         }
         lidEnergy = lidHeat.meanEnergy * area / conductance;
+        if (ctx.magmaOceanClosed && lidEnergy > 0.0) {
+            // Keep basal mantle heating consistent with the PrimordialSolidusK-capped conductive
+            // plate base in LidCooling.cpp so Tp > 1500 K cannot falsely thin solid plates.
+            const double lidSpan = std::max(0.0, petrology::PrimordialSolidusK - ctx.surfaceKelvin);
+            const double mantleSpan = std::max(1.0, ctx.mantlePotentialKelvin - ctx.surfaceKelvin);
+            lidEnergy *= std::min(1.0, lidSpan / mantleSpan);
+        }
     }
 
     const LidStepView lidView{grid, ctx.lid, ctx.crust, ctx.tectonics, ctx.magmaOceanClosed};

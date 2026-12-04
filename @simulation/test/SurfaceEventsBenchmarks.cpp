@@ -3,6 +3,7 @@
 // Davy & Lague (2009) / Ferguson & Church (2004) fluvial settling, VolcanicOptics exact Gaussian ray integral,
 // and Joyner & Boore (1981) PGA attenuation.
 #include "core/fn/Exact.hpp"
+#include "hydrology/constant/Fluvial.hpp"
 #include "hydrology/fn/RiversInternal.hpp"
 #include "impacts/fn/ImpactTransport.hpp"
 #include "impacts/fn/Impacts.hpp"
@@ -148,6 +149,23 @@ void checkSeismologyJoynerBooreAndKanamori() {
     requireNear(vCalmZero, 20.0 * wsYr, 1.0e-9, "calm-water settling reaches exact 1/beta * w_s = 20 * w_s");
     requireNear(vCalmZero, vCalmTiny, 1.0e-3,
                 "Davy & Lague (2009) §4.1 calm-water settling is continuous at slope -> 0+");
+
+    // Wave 5 Block C lock: Paola et al. (1992) / Parker (2004) bankfull flood intermittency
+    // I_f = 0.005 gives physical mountain silt transport length L_s ~ 500-2000 km (> 75% L5
+    // export so mountains never self-bury) while dead-flat coastal deltas still trap > 40%.
+    const double qMtnYr = 500.0 * 31'557'600.0;
+    const double wMtn = hydrology::detail::riverChannelWidthM(qMtnYr, 0.0);
+    const double vMtn = hydrology::BankfullFloodIntermittency * hydrology::detail::channelEffectiveSettlingMYr(qMtnYr, wMtn, 5.0e-3);
+    const double lsMtnM = qMtnYr / (wMtn * vMtn);
+    require(lsMtnM > 500'000.0 && lsMtnM < 2'000'000.0,
+            "Paola92/Davy-Lague09 mountain silt transport length L_s lies in 500-2000 km");
+    const double effAreaMtn = wMtn * 223'000.0 * (vMtn / hydrology::FluvialSettlingMPerYear);
+    const auto passMtn = hydrology::sedimentPassage(qMtnYr, effAreaMtn);
+    require(passMtn.local > 0.80, "steep L5 mountain reach exports >80% of eroded bedrock (no self-burial)");
+    const double vDelta = hydrology::BankfullFloodIntermittency * hydrology::detail::channelEffectiveSettlingMYr(qMtnYr, wMtn, 0.0);
+    const double effAreaDelta = wMtn * 223'000.0 * (vDelta / hydrology::FluvialSettlingMPerYear);
+    const auto passDelta = hydrology::sedimentPassage(qMtnYr, effAreaDelta);
+    require(passDelta.incoming < 0.20, "flat L5 coastal delta traps >80% of incoming fluvial silt");
 }
 
 } // namespace

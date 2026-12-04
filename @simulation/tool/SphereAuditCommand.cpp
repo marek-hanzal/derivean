@@ -29,6 +29,7 @@
 
 #include "ocean/constant/SeaLevel.hpp"
 #include "planet/fn/DeepEarthContext.hpp"
+#include "radiation/fn/WaterPhase.hpp"
 #include "tectonics/fn/CrustCut.hpp"
 #include <algorithm>
 #include <chrono>
@@ -471,7 +472,10 @@ int sphereAuditCommand(const Arguments& arguments) {
         }
         const double cPerM3 = mantleMass > 0.0 ? planet.carbon.mantleMol * petrology::BasaltDensity / mantleMass : 0.0;
         const double rawRidgeC = carbonSrcKm3Yr * 1.0e9 * cPerM3 / 1.0e12;
-        const double weatherTmol = carbon::weatherableCationsMol(planet::planetCarbonView(planet), planet.state.co2Bar * 1.0e5, planet.carbon.oceanPH, 1.0, &workers) / 1.0e12;
+        const double steamCol = planet::vaporWaterVolume(planet) * physics::LiquidEquivalentDensity
+            / (4.0 * std::numbers::pi * geometry::PlanetRadius * geometry::PlanetRadius);
+        const double diagCarbonPa = radiation::gasPressures({planet.state.co2Bar * 1.0e5, planet.state.oxygenBar * 1.0e5}, steamCol).carbonPa;
+        const double weatherTmol = carbon::weatherableCationsMol(planet::planetCarbonView(planet), diagCarbonPa, planet.carbon.oceanPH, 1.0, &workers) / 1.0e12;
         std::printf("Melt/Carbon diag: posDiv=%.2f km2/yr (rift=%.2f intact=%.2f trenchAdj=%.2f dipole=%.2f cont=%.2f, cells=%d rift>0.5=%d) | rdgVol(rift=%.2f intact=%.2f) km3/yr | basFrac=%.3f | rawC=%.1f Tmol/yr wthr(pH%.2f)=%.1f Tmol/yr | C(atm=%.2g mnt=%.2g carb=%.2g bur=%.2g slb=%.2g)\n",
             posDivKm2Yr, riftDivKm2Yr, intactDivKm2Yr, trenchAdjDivKm2Yr, dipoleDivKm2Yr, contDivKm2Yr,
             posDivCells, riftCells,

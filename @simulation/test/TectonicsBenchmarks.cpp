@@ -1,9 +1,11 @@
 // Quantitative paper-truth benchmarks for @simulation/src/tectonics/ (Wave 1).
 // Locks Cloos (1993), Jaupart & Mareschal (2015), Schutt & Lesher (2006), Watts (2001),
 // Wu et al. (2008), Conrad & Molnar (1997), Athy sediment scraping parity, and megathrust symmetry.
+#include "carbon/fn/Carbon.hpp"
 #include "core/fn/Exact.hpp"
 #include "grid/type/IcoGrid.hpp"
 #include "mantle/constant/Mantle.hpp"
+#include "mantle/fn/SilicateThermal.hpp"
 #include "petrology/constant/Crust.hpp"
 #include "petrology/constant/Silicate.hpp"
 #include "petrology/fn/FelsicChannelProfile.hpp"
@@ -12,8 +14,10 @@
 #include "physics/constant/Water.hpp"
 #include "planet/fn/DeepEarthContext.hpp"
 #include "planet/fn/Planet.hpp"
+#include "planet/fn/SurfaceContext.hpp"
 #include "rheology/fn/LidStrength.hpp"
 #include "tectonics/fn/ColumnLoad.hpp"
+#include "tectonics/fn/Crust.hpp"
 #include "tectonics/fn/CrustCut.hpp"
 #include "tectonics/fn/ElasticThickness.hpp"
 #include "tectonics/fn/LidCooling.hpp"
@@ -327,6 +331,215 @@ void checkAthySedimentScrapingAndMegathrustSymmetry() {
     const double cratonTe = tectonics::effectiveElasticThicknessM(planet::planetElasticThicknessInput(pCrat), 0, false);
     require(cratonTe > 65'000.0 && cratonTe < 105'000.0,
             "Burov & Diament (1995) 200 km Archean craton achieves 65-105 km coupled dry-olivine Te");
+
+    // 5. Wave 5 Block B locks:
+    //    (a) Stalled dense slab thermally equilibrates and breaks off conservatively into mantle
+    //        (Davies & von Blanckenburg 1995; van Hunen & Allen 2011) with zero zombie underthrust paths
+    //        and < 1e-12 rock/water/carbon conservation; tiny decaying deep slabPullMass flushes to 0.
+    {
+        auto pBrk = planet::evolvePlanet(42, 0.0, 1);
+        const size_t n = size_t(pBrk.grid->cells);
+        pBrk.state.magmaOceanClosed = true;
+        pBrk.state.mantlePotentialKelvin = 1550.0;
+        pBrk.climate.surfaceKelvin = 288.0;
+        pBrk.state.surfaceThermalResponse = 0.0;
+        pBrk.lid.solidLid.assign(n, 85'000.0f);
+        pBrk.crust.magmaShare.assign(n, 0.0f);
+        pBrk.crust.basalt.assign(n, 7100.0 * pBrk.grid->area[0]);
+        pBrk.crust.felsic.assign(n, 0.0);
+        pBrk.crust.sediment.assign(n, 0.0);
+        pBrk.crust.basaltSediment.assign(n, 0.0);
+        pBrk.crust.alteredCrust.assign(n, {});
+        pBrk.tectonics.slabBasalt.assign(n, {});
+        pBrk.tectonics.slabPullMass.assign(n, {});
+        pBrk.tectonics.slabWater.assign(n, {});
+        pBrk.tectonics.slabBasalt[0][0] = 500.0; // sub-flush ghost residual
+        pBrk.tectonics.slabPullMass[0][0] = 1.0e5; // sub-flush ghost pull
+        const int32_t e0 = pBrk.grid->cellEdges[0][0];
+        tectonics::SlabPathIntake stIntake{};
+        stIntake.material = {1.0e12, 0.0, 2.0e11, 0.0, 5.0e10, 0.0, 0.0, 0.0, 1.0e16};
+        stIntake.basaltTopPressurePa = 1.0e9;
+        stIntake.basaltBasePressurePa = 1.2e9;
+        stIntake.basaltKelvin = 900.0;
+        stIntake.basaltTemperatureSpanK = 150.0;
+        stIntake.shallowBasaltShare = 0.2;
+        stIntake.thermalExcessKg = 5.0e17;
+        stIntake.thermalThicknessM = 50'000.0;
+        tectonics::SlabPathContact contact{0, e0, {}};
+        contact.path.dipRad = petrology::SlabDefaultDipRad;
+        contact.path.pending.push_back({0.0, 60'000.0, stIntake});
+        contact.path.signedAttachedKg = 5.0e17;
+        pBrk.tectonics.underthrust.push_back(contact);
+        pBrk.carbon.mantleMol = 1.0e21;
+        pBrk.carbon.carbonateMol = 1.0e20;
+        pBrk.carbon.silicateCalciumMol = 1.0e22;
+        pBrk.carbon.inventoryMol = carbon::atmosphericCarbonMol(planet::planetCarbonView(pBrk))
+            + pBrk.carbon.dissolvedMol + pBrk.carbon.carbonateMol + pBrk.carbon.mantleMol + 1.0e16;
+        pBrk.ledger.interiorBasalt = 0.0;
+        pBrk.ledger.interiorFelsic = 0.0;
+        pBrk.ledger.trappedWater = 0.0;
+        pBrk.ledger.slabWater = 5.0e10;
+        std::vector<double> zeroComp(pBrk.grid->edges.size(), 0.0);
+        for (int step = 0; step < 12; ++step) {
+            auto arc = tectonics::subductCrust(planet::planetSubductionContext(pBrk), 5.0e6, nullptr, zeroComp);
+            if (step == 0) {
+                require(pBrk.tectonics.slabPullMass[0][0] == 0.0 && pBrk.tectonics.slabBasalt[0][0] == 0.0,
+                        "sub-threshold exponential decay ghost flushes cleanly to zero");
+                require(arc[0].basalt == 0.0, "sub-threshold basalt flush emits zero spurious volcanic-arc supply");
+            }
+        }
+        require(pBrk.tectonics.underthrust.empty(),
+                "stalled dense slab thermally equilibrates and breaks off into mantle (zero zombie path)");
+        requireNear(pBrk.ledger.interiorBasalt, 1.0e12 + 500.0, 1.0e-12,
+                    "slab breakoff + ghost flush conserves basalt mass to < 1e-12");
+        requireNear(pBrk.ledger.interiorFelsic, 2.0e11, 1.0e-12,
+                    "slab breakoff conserves felsic sediment to < 1e-12");
+        requireNear(pBrk.ledger.trappedWater, 5.0e10, 1.0e-12,
+                    "slab breakoff conserves slab water to < 1e-12");
+        require(carbon::carbonBudgetError(planet::planetCarbonView(pBrk)) < 1.0e-12,
+                "slab breakoff conserves slab carbonate to < 1e-12");
+
+        // Sub-flush legacy slabWater release (< 100 m^3) with populated marineCellM3 must still
+        // place 100% of returnedWater into marineCellM3/freshwaterCellM3 (exact surfaceWater parity).
+        auto pSubW = planet::evolvePlanet(42, 0.0, 1);
+        const size_t nw = size_t(pSubW.grid->cells);
+        pSubW.state.magmaOceanClosed = true;
+        pSubW.lid.solidLid.assign(nw, 85'000.0f);
+        pSubW.ocean.surfaceWater = 1.0e12;
+        pSubW.ocean.marineCellM3.assign(nw, 1.0e12 / double(nw));
+        pSubW.hydrology.freshwaterCellM3.assign(nw, 0.0);
+        pSubW.hydrology.freshwaterVolume = 0.0;
+        pSubW.tectonics.slabBasalt.assign(nw, {});
+        pSubW.tectonics.slabPullMass.assign(nw, {});
+        pSubW.tectonics.slabWater.assign(nw, {});
+        pSubW.tectonics.slabWater[0][0] = {50.0, 0.0}; // sub-100 m^3 release
+        pSubW.ledger.slabWater = 50.0;
+        pSubW.ledger.trappedWater = 0.0;
+        tectonics::subductCrust(planet::planetSubductionContext(pSubW), 5.0e6, nullptr);
+        double storedW = pSubW.hydrology.freshwaterVolume;
+        for (double w : pSubW.ocean.marineCellM3) storedW += w;
+        requireNear(storedW, pSubW.ocean.surfaceWater, 1.0e-12,
+                    "sub-flush slabWater release preserves exact sum(marineCellM3) + freshwater == surfaceWater");
+    }
+
+    //    (b) Jull & Kelemen (2001) §3.3 eclogite/garnet-granulite root foundering:
+    //        overthickened 95 km hydrated arc basalt (even under thick transient convergence lid)
+    //        founders >20% over 20 Myr, whereas cold dry cratonized lithosphere resists foundering.
+    {
+        auto pFnd = planet::evolvePlanet(42, 0.0, 1);
+        const size_t n = size_t(pFnd.grid->cells);
+        const double a = pFnd.grid->area[0];
+        pFnd.state.magmaOceanClosed = true;
+        pFnd.state.mantlePotentialKelvin = 1560.0;
+        pFnd.climate.surfaceKelvin = 288.0;
+        pFnd.state.surfaceThermalResponse = 0.0;
+        pFnd.mantleTemp.assign(n, 0.0f);
+        pFnd.lid.solidLid.assign(n, 240'000.0f); // transiently thickened convergence lid
+        pFnd.crust.magmaShare.assign(n, 0.0f);
+        pFnd.crust.felsic.assign(n, 0.0);
+        pFnd.crust.basalt.assign(n, 95'000.0 * a);
+        pFnd.crust.cratonKeel.assign(n, 0.0f);
+        pFnd.crust.alteredCrust.assign(n, {});
+        pFnd.crust.alteredCrust[0].shallowWater = 600.0 * a; // catalytic water > 0.15 wt%
+        auto pColdCrat = pFnd;
+        pColdCrat.crust.cratonKeel.assign(n, 0.9f);
+        const double basBefore = pFnd.crust.basalt[0];
+        tectonics::exchangeCrust(planet::planetCrustExchangeInput(pFnd), 20.0e6, nullptr);
+        tectonics::exchangeCrust(planet::planetCrustExchangeInput(pColdCrat), 20.0e6, nullptr);
+        require(pFnd.crust.basalt[0] < 0.80 * basBefore,
+                "Jull & Kelemen (2001) 95 km hydrated non-cratonic mafic root founders >20% in 20 Myr");
+        require(pColdCrat.crust.basalt[0] > 0.99 * basBefore,
+                "cold dry cratonic lithosphere (cratonKeel=0.9) resists lower-crustal foundering");
+    }
+
+    // 6. Wave 5 Block C locks:
+    //    (a) Stein & Stein (1992) GDH1 mature oceanic lithosphere (~85-105 km) + Jordan (1978)
+    //        self-sustaining cratonic shield (keel > 0.6, lid > 170 km) surviving Tp = 1650 K without plume.
+    {
+        // Oceanic plate (7.1 km basalt, Tp = 1560 K): drips from 200 km toward ~95-105 km (Stein & Stein 1992).
+        const double etaOcn = rheology::lidRootViscosity(0.0) * mantle::mantleSolidViscosityRatio(1560.0);
+        const double ocnEq = tectonics::unstableLidAfter(200'000.0, 7'100.0, 1212.0, etaOcn, 5.0e8 * 31'557'600.0, 0.0);
+        require(ocnEq > 85'000.0 && ocnEq < 110'000.0,
+                "Stein & Stein (1992) GDH1 mature oceanic lithosphere equilibrates near ~95-100 km");
+
+        // Continental shield (41.5 km felsic, initial keel=0.0, lid=140 km, Tp=1560 K, mTemp=0):
+        // must bootstrap and sustain cratonKeel > 0.6 over 800 Myr (Lee et al. 2011 craton stabilization)
+        // while Archean Tp=1650 K with mTemp=0 does NOT erode it, and a +200 K mantle plume DOES.
+        auto pSh = planet::evolvePlanet(42, 0.0, 1);
+        const size_t n = size_t(pSh.grid->cells);
+        pSh.state.magmaOceanClosed = true;
+        pSh.state.mantlePotentialKelvin = 1560.0;
+        pSh.climate.surfaceKelvin = 288.0;
+        pSh.state.surfaceThermalResponse = 0.0;
+        pSh.mantleTemp.assign(n, 0.0f);
+        pSh.lid.solidLid.assign(n, 140'000.0f);
+        pSh.crust.magmaShare.assign(n, 0.0f);
+        pSh.crust.felsic.assign(n, 0.0);
+        for (size_t i = 0; i < n; ++i) pSh.crust.felsic[i] = 41'500.0 * pSh.grid->area[i];
+        pSh.crust.basalt.assign(n, 0.0);
+        pSh.crust.cratonKeel.assign(n, 0.0f);
+        pSh.crust.alteredCrust.assign(n, {});
+        for (int s = 0; s < 80; ++s) {
+            tectonics::stepLid(planet::planetLidStepView(pSh), 0, 288.0, 0.0145 * 10.0e6 * 31'557'600.0,
+                               10.0e6 * 31'557'600.0, 1560.0, 0.0);
+            tectonics::exchangeCrust(planet::planetCrustExchangeInput(pSh), 10.0e6, nullptr);
+        }
+        require(pSh.crust.cratonKeel[0] > 0.55f && pSh.lid.solidLid[0] > 180'000.0f,
+                "Jordan (1978) continental shield bootstraps cratonKeel > 0.55 and thick >180 km keel");
+
+        // Hot plume (mTemp = +200 K) MUST erode cratonic keel, whereas global Tp = 1650 K with mTemp = 0 preserves it.
+        auto pWarmBg = pSh;
+        pWarmBg.state.mantlePotentialKelvin = 1650.0;
+        auto pPlume = pSh;
+        pPlume.mantleTemp.assign(n, 200.0f);
+        for (int s = 0; s < 10; ++s) {
+            tectonics::stepLid(planet::planetLidStepView(pPlume), 0, 288.0, 0.015 * 10.0e6 * 31'557'600.0,
+                               10.0e6 * 31'557'600.0, 1800.0, 200.0);
+            tectonics::exchangeCrust(planet::planetCrustExchangeInput(pPlume), 10.0e6, nullptr);
+            tectonics::exchangeCrust(planet::planetCrustExchangeInput(pWarmBg), 10.0e6, nullptr);
+        }
+        require(pWarmBg.crust.cratonKeel[0] > 0.50f && pPlume.crust.cratonKeel[0] < pWarmBg.crust.cratonKeel[0] - 0.10f,
+                "Archean Tp=1650 K preserves mature craton keel while +200 K mantle plume erodes it (Davies 1994; Sleep 1994)");
+    }
+
+    //    (b) Bird (1991) / Clark & Royden (2000) / Beaumont et al. (2004) / Wen et al. (2021)
+    //        lower-crustal channel flow on L5 (~223 km Tibetan margin scale): hot 60 km plateau
+    //        next to 32 km margin collapses >8 km in 50 Myr, while cold 38 km craton stays frozen.
+    {
+        auto pPlat = planet::evolvePlanet(42, 0.0, 5);
+        const size_t n = size_t(pPlat.grid->cells);
+        pPlat.time = 4.0e9;
+        pPlat.state.magmaOceanClosed = true;
+        pPlat.state.mantlePotentialKelvin = 1560.0;
+        pPlat.climate.surfaceKelvin = 288.0;
+        pPlat.state.surfaceThermalResponse = 0.0;
+        pPlat.mantleTemp.assign(n, 0.0f);
+        pPlat.lid.solidLid.assign(n, 110'000.0f);
+        pPlat.crust.magmaShare.assign(n, 0.0f);
+        pPlat.crust.basalt.assign(n, 0.0);
+        pPlat.crust.sediment.assign(n, 0.0);
+        pPlat.crust.basaltSediment.assign(n, 0.0);
+        pPlat.crust.cratonKeel.assign(n, 0.0f);
+        pPlat.crust.alteredCrust.assign(n, {});
+        for (size_t i = 0; i < n; ++i) pPlat.crust.felsic[i] = 32'000.0 * pPlat.grid->area[i];
+        pPlat.crust.felsic[0] = 60'000.0 * pPlat.grid->area[0];
+
+        auto pCratPlat = pPlat;
+        pCratPlat.lid.solidLid.assign(n, 200'000.0f);
+        pCratPlat.crust.cratonKeel.assign(n, 0.9f);
+        pCratPlat.crust.felsic[0] = 38'000.0 * pCratPlat.grid->area[0];
+
+        for (int s = 0; s < 10; ++s) {
+            tectonics::exchangeCrust(planet::planetCrustExchangeInput(pPlat), 5.0e6, nullptr);
+            tectonics::exchangeCrust(planet::planetCrustExchangeInput(pCratPlat), 5.0e6, nullptr);
+        }
+        const double hotEndM = pPlat.crust.felsic[0] / pPlat.grid->area[0];
+        const double cratEndM = pCratPlat.crust.felsic[0] / pCratPlat.grid->area[0];
+        require(hotEndM < 52'000.0 && hotEndM > 32'000.0,
+                "Beaumont et al. (2004) / Wen et al. (2021) hot 60 km plateau collapses >8 km in 50 Myr");
+        requireNear(cratEndM, 38'000.0, 1.0e-3,
+                    "cold 38 km craton stays rigid under lower-crustal channel flow over 50 Myr");
+    }
 }
 
 } // namespace

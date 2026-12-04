@@ -104,10 +104,12 @@ struct StalledRetraction {
 
 struct StalledBlockOut {
     double pathWater{};
+    SlabPathMaterial detached;
     std::vector<StalledRetraction> retracts;
 
     void reset() {
         pathWater = 0.0;
+        detached = {};
         retracts.clear();
     }
 };

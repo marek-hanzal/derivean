@@ -72,7 +72,7 @@ void refreshSlabPathDynamics(const SubductionContext& scx, const SubductionIntak
                              SubductionScratch& sc) {
     auto& paths = scx.tectonics.underthrust;
     const grid::IcoGrid& grid = *scx.grid;
-    sc.stalledDeepPull.resize(initialPaths);
+    sc.stalledDeepPull.assign(initialPaths, 0.0);
     sc.slotFed.assign(initialPaths, 0);
     sc.slotDipChanged.assign(initialPaths, 0);
     if (isFirstSubstep) {

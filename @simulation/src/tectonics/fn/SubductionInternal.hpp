@@ -24,6 +24,11 @@ namespace derivean::tectonics {
 inline constexpr double ShallowSlabWaterReturn = 0.96;
 inline constexpr double BuriedSlabWaterReturn = 0.92;
 inline constexpr int SubductionBlockSize = 2048;
+// Sub-scale deep-slab decay flush thresholds preventing 1e-70 IEEE underflow ghosts
+// from permanently blocking slab retraction or triggering spurious volcanic-arc labels.
+inline constexpr double SlabBasaltFlushM3 = 1.0e3;
+inline constexpr double SlabPullFlushKg = 1.0e9;
+inline constexpr double SlabWaterFlushM3 = 1.0e2;
 
 struct SubductionTotals {
     double sinkingFelsic{}, recycledBasalt{}, sinkingWater{};

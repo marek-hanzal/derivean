@@ -79,6 +79,10 @@ void exchangeCrustCell(const CrustExchangeInput& in, std::size_t idx, const Crus
     const double basaltTopPressure = basaltBasePressure - physics::Gravity * petrology::BasaltDensity * remBasaltM;
     const double basaltTopM = std::max(0.0, column.basaltBaseM - basaltM * (petrology::BasaltDensity / column.basaltDensityKgM3));
     const double basaltBotM = basaltTopM + remBasaltM * (petrology::BasaltDensity / column.basaltDensityKgM3);
+    // Bound non-cratonic Moho thermal lithosphere depth (~125 km, Stein & Stein 1992; up to 250 km
+    // in chemically depleted cratonic keels, Jordan 1978) so transient convergence never freezes an
+    // overthickened mafic arc root at an artificial 840 K cratonic geotherm.
+    const double thermalLidM = std::min(rigidDepth, std::lerp(125'000.0, 250'000.0, cratonShare));
     double denseBasalt = 0.0;
     double botK = lidBaseK;
     if (basaltBasePressure > petrology::MaficGarnetOnsetPa && in.crust.basalt[idx] > 0.0) {
@@ -87,36 +91,42 @@ void exchangeCrustCell(const CrustExchangeInput& in, std::size_t idx, const Crus
         const double satMassKg = in.crust.basalt[idx] * petrology::BasaltDensity * petrology::EclogiteCatalyticWaterFraction;
         const double hydFrac = (waterVol > 0.0 && satMassKg > 0.0)
             ? std::clamp((waterVol * physics::LiquidEquivalentDensity) / satMassKg, 0.0, 1.0) : 0.0;
-        const double topK = conductiveGeothermAt(basaltTopM, rigidDepth, felsicM0, surfaceK, lidBaseK, cellRadProd);
-        botK = conductiveGeothermAt(basaltBotM, rigidDepth, felsicM0, surfaceK, lidBaseK, cellRadProd);
+        const double topK = conductiveGeothermAt(basaltTopM, thermalLidM, felsicM0, surfaceK, lidBaseK, cellRadProd);
+        botK = conductiveGeothermAt(basaltBotM, thermalLidM, felsicM0, surfaceK, lidBaseK, cellRadProd);
         constexpr double GaussOff = 0.3872983346207417;
         constexpr double GaussWEnd = 5.0 / 18.0;
         constexpr double GaussWMid = 8.0 / 18.0;
         const double dp = basaltBasePressure - basaltTopPressure;
         const double tStart = dp > 0.0 ? std::clamp((petrology::MaficGarnetOnsetPa - basaltTopPressure) / dp, 0.0, 1.0) : 0.0;
         const double activeSpan = 1.0 - tStart;
+        // Align foundering buoyancy datum with ColumnLoad AsthenosphereDensity (Jull & Kelemen 2001 §3.3)
+        // so negatively buoyant garnet granulite (3200–3300 kg/m³) cannot pile up indefinitely.
         const auto unstableShareAt = [&](double u) {
             const double t = std::fma(u, activeSpan, tStart);
             const double p = std::fma(t, dp, basaltTopPressure);
             const double tempK = std::fma(t, botK - topK, topK);
             const double effRho = petrology::maficEffectiveDensityKgM3(p, tempK, hydFrac, shallowHyd);
-            if (effRho <= petrology::MantleDensity) return 0.0;
-            return std::clamp((effRho - petrology::MantleDensity) / (petrology::ResidualDensity - petrology::MantleDensity), 0.0, 1.0);
+            if (effRho <= petrology::AsthenosphereDensity) return 0.0;
+            return std::clamp((effRho - petrology::AsthenosphereDensity) / (petrology::ResidualDensity - petrology::AsthenosphereDensity), 0.0, 1.0);
         };
         denseBasalt = remBasaltM * activeSpan
             * (GaussWEnd * (unstableShareAt(0.5 - GaussOff) + unstableShareAt(0.5 + GaussOff))
                + GaussWMid * unstableShareAt(0.5));
     } else if (residue > 0.0) {
-        botK = conductiveGeothermAt(basaltBotM, rigidDepth, felsicM0, surfaceK, lidBaseK, cellRadProd);
+        botK = conductiveGeothermAt(basaltBotM, thermalLidM, felsicM0, surfaceK, lidBaseK, cellRadProd);
     }
     const double unstableRoot = residueVolume(residue + denseBasalt * area) / area;
     double detached = 0.0;
     if (unstableRoot > 0.0) {
+        // Jull & Kelemen (2001, Fig. 6 & §3.2): wet-olivine non-Newtonian Rayleigh-Taylor
+        // lower-crustal drip viscosity (~2e19 Pa s at T_Moho = 850 C / 1123 K, softening smoothly
+        // at hotter Moho temperatures down to the ambient asthenosphere floor).
         constexpr double HotMohoRefK = 1123.15;
+        constexpr double FounderingRefViscPaS = 2.0e19;
         const double mohoK = std::max(300.0, botK);
-        const double asthenoVisc = mantle::SubMohoRefViscosity * mantle::mantleSolidViscosityRatio(ambientK);
-        const double mohoThermalFactor = mohoK < HotMohoRefK
-            ? core::approx::exp(std::min(30.0, WetOlivineEffActK * (1.0 / mohoK - 1.0 / HotMohoRefK))) : 1.0;
+        const double asthenoFloor = 1.0e18 * mantle::mantleSolidViscosityRatio(ambientK);
+        const double mohoThermalFactor = core::approx::exp(
+            std::clamp(WetOlivineEffActK * (1.0 / mohoK - 1.0 / HotMohoRefK), -10.0, 30.0));
         static const double LogDryWetPref =
             (1.0 / 3.5) * core::exact::log((90.0 * core::exact::pow(1000.0, 1.2)) / 1.1e5);
         constexpr double DryWetDeltaE = 530'000.0 - 480'000.0;
@@ -126,8 +136,8 @@ void exchangeCrustCell(const CrustExchangeInput& in, std::size_t idx, const Crus
         const double dryWetExp = (DryWetDeltaE + mohoPressurePa * DryWetDeltaV) / (3.5 * physics::MolarGasConstant * mohoK);
         const double cratonDryFactor = cratonShare > 0.0
             ? core::approx::exp(std::clamp(cratonShare * (LogDryWetPref + dryWetExp), 0.0, 15.0)) : 1.0;
-        const double localRootViscosity = asthenoVisc * mohoThermalFactor * cratonDryFactor;
-        const double rootRate = RayleighTaylorPrefactor * (petrology::ResidualDensity - petrology::MantleDensity)
+        const double localRootViscosity = std::max(asthenoFloor, FounderingRefViscPaS * mohoThermalFactor) * cratonDryFactor;
+        const double rootRate = RayleighTaylorPrefactor * (petrology::ResidualDensity - petrology::AsthenosphereDensity)
             * physics::Gravity * unstableRoot * astronomy::JulianYear / localRootViscosity;
         detached = -core::approx::expm1(-ctx.dtYears * rootRate);
     }

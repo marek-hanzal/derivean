@@ -137,3 +137,12 @@ Gill, M. A. (1979). Sedimentation and useful life of reservoirs. *Journal of Hyd
 
 - **Model:** lake outlets trap incoming fluvial sediment according to the Gill (1979) analytical fit to Brune's (1953) median curve `E = tau / (0.012 + 1.02 * tau)` (`passFrac = (0.012 + 0.02 * tau) / (0.012 + 1.02 * tau)`) using total basin storage while passing fine washload; mesh-independent hydraulic unit discharge `q_ch = Q / W_c(Q)` (`W_c = 4 sqrt(Q_s)`, Leopold & Maddock 1953) drives stream power (Whipple & Tucker 1999 above, concavity `theta = 0.45`) and Manning depth rating curve.
 - **Used in:** `@simulation/src/hydrology/fn/FluvialEntrainment.cpp`.
+
+### Paola et al. 1992; Parker 2004: bankfull flood intermittency in fluvial sediment transport
+
+Paola, C., Heller, P. L., Angevine, C. L. (1992). The large-scale dynamics of grain-size variation in alluvial basins, 1: Theory. *Basin Research* 4(2), 73–90. [DOI](https://doi.org/10.1111/j.1365-2117.1992.tb00145.x)
+
+Parker, G. (2004). *1D Sediment Transport Morphodynamics with Applications to Rivers and Turbidity Currents* (Chapter 16: Flood intermittency). University of Illinois Urbana-Champaign. https://hydrolab.illinois.edu/people/parkerg/morphodynamics_e-book.htm
+
+- **Model:** weights instantaneous bankfull Rouse/Ferguson–Church suspended-silt settling velocity (`channelEffectiveSettlingMYr`) by bankfull flood intermittency `BankfullFloodIntermittency = 0.005` (~1.8 days/yr of active bankfull transport), yielding physical mountain transport lengths (`L_s ~ 600–1600 km`, Davy & Lague 2009 §4.1) while retaining strong alluvial trapping on flat coastal deltas.
+- **Used in:** `@simulation/src/hydrology/constant/Fluvial.hpp`, `@simulation/src/hydrology/fn/FluvialEntrainment.cpp`.

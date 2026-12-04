@@ -18,4 +18,8 @@ inline constexpr double FluvialSettlingMPerYear = 1.85;
 // Shared by regional stream-power routing (RiverSettling.cpp) and subgrid cuts (ChannelCapacity.cpp).
 inline constexpr double FluvialChannelWidthCoeff = 4.0;
 
+// Bankfull flood intermittency factor I_f (~1.8 days/yr of active alluvial transport and settling;
+// Paola et al. 1992; Parker 2004; Davy & Lague 2009 §4.1, credits/landscape.md).
+inline constexpr double BankfullFloodIntermittency = 0.005;
+
 } // namespace derivean::hydrology

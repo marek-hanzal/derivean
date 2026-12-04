@@ -134,8 +134,11 @@ void runSubductionIntakePhase(const SubductionContext& scx, const SubductionInta
                             });
                         } else {
                             const int slot = sc.pathSlot[std::size_t(edgeIndex)];
-                            if (slot >= 0) sc.stalledDeepPull[std::size_t(slot)] = ctx.hasSlabPull ? slabPullMass[std::size_t(i)][k] : 0.0;
                             if (recycled > 0.0) slab -= recycled;
+                            if (slab > 0.0 && slab <= SlabBasaltFlushM3) {
+                                out.recycledBasalt += slab;
+                                slab = 0.0;
+                            }
                             if (ctx.hasSlabPull) {
                                 double& mass = slabPullMass[std::size_t(i)][k];
                                 if (mass != 0.0) {
@@ -143,7 +146,9 @@ void runSubductionIntakePhase(const SubductionContext& scx, const SubductionInta
                                     const bool connected = column.lidM > 0.0 && sc.columns[std::size_t(other)].lidM > 0.0
                                         && (ctx.openedCells.empty() || (!ctx.openedCells[std::size_t(i)] && !ctx.openedCells[std::size_t(other)]));
                                     mass = connected ? std::max(0.0, mass * (1.0 - ctx.drained)) : 0.0;
+                                    if (mass < SlabPullFlushKg) mass = 0.0;
                                 }
+                                if (slot >= 0) sc.stalledDeepPull[std::size_t(slot)] = mass;
                             }
                             double released = 0.0;
                             if (ctx.hasSlabWater) {
@@ -152,7 +157,12 @@ void runSubductionIntakePhase(const SubductionContext& scx, const SubductionInta
                                     const double bShallow = water.shallow * ctx.drained;
                                     const double bBuried = water.buried * ctx.drained;
                                     water.shallow -= bShallow; water.buried -= bBuried;
-                                    out.remainingWater += water.shallow + water.buried;
+                                    if (water.shallow + water.buried <= SlabWaterFlushM3) {
+                                        out.retainedWater += water.shallow + water.buried;
+                                        water = {};
+                                    } else {
+                                        out.remainingWater += water.shallow + water.buried;
+                                    }
                                     const double legacyReturned = ctx.hasCompression
                                         ? 0.0 : (bShallow * ShallowSlabWaterReturn + bBuried * BuriedSlabWaterReturn);
                                     released = legacyReturned;
@@ -160,7 +170,7 @@ void runSubductionIntakePhase(const SubductionContext& scx, const SubductionInta
                                     out.retainedWater += (bShallow + bBuried) - legacyReturned;
                                 }
                             }
-                            if (recycled > 0.0 || released > 0.0) {
+                            if (recycled > SlabBasaltFlushM3 || released > 0.0) {
                                 const int side = grid.edges[std::size_t(edgeIndex)].left == i ? 0 : 1;
                                 const double evDip = slot >= 0 ? paths[std::size_t(slot)].path.dipRad : petrology::SlabDefaultDipRad;
                                 out.arcEvents.push_back({edgeIndex, side, recycled, released, evDip});
@@ -183,6 +193,7 @@ void runSubductionIntakePhase(const SubductionContext& scx, const SubductionInta
                         const double deliveredExcessKg = enteredMass * share;
                         out.sunkMaficHost += (basalt + basaltSediment) * share;
                         slab += material.basalt + material.basaltSediment + material.residue - recycled;
+                        if (slab > 0.0 && slab <= SlabBasaltFlushM3) { out.recycledBasalt += slab; slab = 0.0; }
                         out.sinkingFelsic += material.felsicSediment;
                         if (ctx.hasSlabPull) {
                             double& mass = slabPullMass[std::size_t(i)][k];
@@ -190,6 +201,7 @@ void runSubductionIntakePhase(const SubductionContext& scx, const SubductionInta
                             const bool connected = column.lidM > 0.0 && sc.columns[std::size_t(other)].lidM > 0.0
                                 && (ctx.openedCells.empty() || (!ctx.openedCells[std::size_t(i)] && !ctx.openedCells[std::size_t(other)]));
                             mass = connected ? std::max(0.0, mass * (1.0 - ctx.drained) + deliveredExcessKg) : 0.0;
+                            if (mass < SlabPullFlushKg) mass = 0.0;
                         } else if (deliveredExcessKg != 0.0 && column.lidM > 0.0) {
                             out.pullInits.push_back({i, k, deliveredExcessKg});
                         }
@@ -200,14 +212,19 @@ void runSubductionIntakePhase(const SubductionContext& scx, const SubductionInta
                             const double bBuried = water.buried * ctx.drained;
                             water.shallow += material.shallowWater - bShallow;
                             water.buried += material.buriedWater - bBuried;
-                            out.remainingWater += water.shallow + water.buried;
+                            if (water.shallow + water.buried <= SlabWaterFlushM3) {
+                                out.retainedWater += water.shallow + water.buried;
+                                water = {};
+                            } else {
+                                out.remainingWater += water.shallow + water.buried;
+                            }
                             const double legacyReturned = ctx.hasCompression
                                 ? 0.0 : (bShallow * ShallowSlabWaterReturn + bBuried * BuriedSlabWaterReturn);
                             released = legacyReturned;
                             out.returnedWater += released;
                             out.retainedWater += (bShallow + bBuried) - legacyReturned;
                         }
-                        if (recycled > 0.0 || released > 0.0) {
+                        if (recycled > SlabBasaltFlushM3 || released > 0.0) {
                             const int32_t edge = grid.cellEdges[std::size_t(i)][k];
                             const int side = grid.edges[std::size_t(edge)].left == i ? 0 : 1;
                             const double evDip = (ctx.hasCompression && column.lidM > 0.0)

@@ -42,8 +42,10 @@ double sedimentPoreSaturation(const CrustState& crust, std::size_t cell, double 
     return 0.0;
 }
 
-// Perple_X MORB gabbro -> garnet granulite -> eclogite P-T densification (Davies et al. 2024;
-// Morgan et al. 2025; Petersen et al. 2021; Green & Ringwood 1967; Baird et al. 1995).
+// Depth-integrated Perple_X MORB gabbro -> garnet granulite -> eclogite P-T densification
+// (Davies et al. 2024; Morgan et al. 2025; Petersen et al. 2021; Green & Ringwood 1967):
+// 3-point Gauss-Legendre harmonic integration over [MaficGarnetOnsetPa, botP] keeps shallow
+// P < 1.15 GPa gabbro at 2990 kg/m³ while densifying only the deep garnet-bearing root.
 double effectiveBasaltDensityAt(const ColumnLoadView& view, std::size_t cell, double crustAboveM,
                                 double massAboveKgM2, double lid, double felsicM, double basaltRefM,
                                 double cratonDepletionShare, double surfaceK, double localMantleK) {
@@ -52,17 +54,32 @@ double effectiveBasaltDensityAt(const ColumnLoadView& view, std::size_t cell, do
         ? ocean::surfaceOverburden(view.surfacePressurePa, view.ocean, view.grid.area, view.elevation,
                                    view.freshwaterCellM3, view.freshwaterLevel, cell)
         : view.surfacePressurePa;
-    const double midBasaltPressurePa = surfOver
-        + physics::Gravity * (massAboveKgM2 + 0.5 * basaltRefM * petrology::BasaltDensity);
-    if (!(midBasaltPressurePa > petrology::MaficGarnetOnsetPa)) return petrology::BasaltDensity;
+    const double topP = surfOver + physics::Gravity * massAboveKgM2;
+    const double dp = physics::Gravity * basaltRefM * petrology::BasaltDensity;
+    const double botP = topP + dp;
+    if (!(botP > petrology::MaficGarnetOnsetPa) || !(dp > 0.0)) return petrology::BasaltDensity;
 
     bool shallowHydration = false;
     const double hydratedFraction = basaltHydratedFraction(view.crust, cell, view.crust.basalt[cell], shallowHydration);
     const double radProdWm3 = felsicM > 0.0
         ? crustalRadiogenicProductionWm3(mantle::radiogenicHeatAt(view.ageYears), cratonDepletionShare) : 0.0;
-    const double midBasaltK = conductiveGeothermAt(crustAboveM + 0.5 * basaltRefM, lid, felsicM,
-                                                   surfaceK, localMantleK, radProdWm3);
-    return petrology::maficEffectiveDensityKgM3(midBasaltPressurePa, midBasaltK, hydratedFraction, shallowHydration);
+    const double topK = conductiveGeothermAt(crustAboveM, lid, felsicM, surfaceK, localMantleK, radProdWm3);
+    const double botK = conductiveGeothermAt(crustAboveM + basaltRefM, lid, felsicM, surfaceK, localMantleK, radProdWm3);
+    const double tStart = std::clamp((petrology::MaficGarnetOnsetPa - topP) / dp, 0.0, 1.0);
+    const double activeSpan = 1.0 - tStart;
+    constexpr double GaussOff = 0.3872983346207417;
+    constexpr double GaussWEnd = 5.0 / 18.0;
+    constexpr double GaussWMid = 8.0 / 18.0;
+    const auto invRhoAt = [&](double u) {
+        const double t = std::fma(u, activeSpan, tStart);
+        const double p = std::fma(t, dp, topP);
+        const double tempK = std::fma(t, botK - topK, topK);
+        return 1.0 / petrology::maficEffectiveDensityKgM3(p, tempK, hydratedFraction, shallowHydration);
+    };
+    const double invRhoMean = (tStart / petrology::BasaltDensity)
+        + activeSpan * (GaussWEnd * (invRhoAt(0.5 - GaussOff) + invRhoAt(0.5 + GaussOff))
+                        + GaussWMid * invRhoAt(0.5));
+    return invRhoMean > 0.0 ? (1.0 / invRhoMean) : petrology::BasaltDensity;
 }
 
 ColumnLoad evaluateColumnLoad(const ColumnLoadView& view, std::size_t cell, double lid, bool withIsostasy) {

@@ -97,9 +97,11 @@ void routeFluvialCell(HydrologyContext& ctx, RiverWorkspace& ws, size_t i, int32
     const double drop = submerged ? 0.0 : std::max(0.0, double(ctx.topography.elevation[i]) - base);
     const double widthM = riverChannelWidthM(flow.discharge[i], grid.area[i] / std::max(reach, 1.0));
     const double slope = drop / std::max(reach, 1.0);
-    // Rouse (1937) + Ferguson & Church (2004) suspended medium-silt settling speed
-    // across Manning open-channel shear velocity u_* = sqrt(g h S).
-    const double vSettleMYr = channelEffectiveSettlingMYr(flow.discharge[i], widthM, slope);
+    // Rouse (1937) + Ferguson & Church (2004) suspended medium-silt settling speed across Manning
+    // shear velocity u_* = sqrt(g h S), weighted by bankfull flood intermittency I_f (Paola et al.
+    // 1992; Parker 2004; Davy & Lague 2009 §4.1) so mountain silt exports (L_s ~ 600-1600 km)
+    // while flat coastal plains and deltas trap sediment efficiently.
+    const double vSettleMYr = BankfullFloodIntermittency * channelEffectiveSettlingMYr(flow.discharge[i], widthM, slope);
     const double effArea = widthM * std::max(reach, 1.0) * (vSettleMYr / FluvialSettlingMPerYear);
     const auto passage = sedimentPassage(flow.discharge[i], effArea);
     if (drop > 0.0) {

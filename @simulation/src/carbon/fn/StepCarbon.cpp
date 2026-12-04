@@ -4,6 +4,7 @@
 #include "carbon/fn/CarbonChemistry.hpp"
 #include "carbon/fn/CarbonWeathering.hpp"
 #include "core/fn/Exact.hpp"
+#include "core/fn/RootFind.hpp"
 #include "physics/constant/Water.hpp"
 #include "radiation/fn/WaterPhase.hpp"
 #include "ocean/fn/Ocean.hpp"
@@ -50,9 +51,14 @@ double estimateSeaIceFraction(const CarbonView& view) {
 } // namespace
 
 void stepCarbon(CarbonContext& ctx, double dtYears, core::Workers* workers,
-                std::span<const tectonics::SurfaceExchange> stepExchange) {
+                std::span<const tectonics::SurfaceExchange> stepExchange,
+                double outgassedMol) {
     auto& carbon = ctx.carbon;
-    if (carbon.inventoryMol <= 0.0) return;
+    const double addedOutgas = std::max(0.0, outgassedMol);
+    if (carbon.inventoryMol <= 0.0) {
+        if (addedOutgas > 0.0) addAtmosphericCarbon(ctx, addedOutgas);
+        return;
+    }
 
     stepUreyDecarbonation(ctx, dtYears);
 
@@ -62,22 +68,14 @@ void stepCarbon(CarbonContext& ctx, double dtYears, core::Workers* workers,
     const double marineWater = std::max(0.0, ctx.ocean.surfaceWater - ctx.hydrology.freshwaterVolume);
     const double waterKg = marineWater * physics::LiquidEquivalentDensity;
 
-    // Estimate sea-ice cover fraction gating air-sea CO₂ exchange (Snowball Earth ice lid)
-    // using the shared North (1975) P₂(sin φ) temperature profile (matching ClimateTemperature.cpp)
-    // and Budyko (1969) / Sellers (1969) 10 K seasonal-to-perennial sea-ice transition width.
-    // Computed strictly from committed geometry & climate state to preserve bit-exact seek determinism.
+    // Sea-ice cover gating air-sea CO₂ exchange (Budyko 1969; Maykut 1982; Abbot et al. 2011).
     const double seaIceFrac = waterKg > 0.0 ? estimateSeaIceFraction(ctx.view()) : 0.0;
-    // Hard Snowball pack-ice lead fraction (~1% open leads; Maykut 1982; Pierrehumbert 2004)
-    // ramping C¹-smoothly across a 5% open-waterbelt band (Abbot et al. 2011) to open-ocean exchange.
     constexpr double SnowballLeadFraction = 0.01;
     constexpr double WaterbeltTransitionBand = 0.05;
     const double openSeaFrac = std::max(0.0, 1.0 - seaIceFrac);
     const double lidT = std::clamp((openSeaFrac - SnowballLeadFraction) / WaterbeltTransitionBand, 0.0, 1.0);
     const double lidOpen = lidT * lidT * (3.0 - 2.0 * lidT);
 
-    // Under a sealed Snowball ice lid (openSeaFrac <= 0.01), air-sea gas exchange is blocked
-    // consistently for both dtYears > 0 and instantaneous dtYears == 0 post-event calls so
-    // volcanic CO₂ accumulates in the atmosphere and cannot equilibrate through solid sea ice.
     const auto refreshBoiling = [&] {
         const auto boiling = radiation::surfaceBoilingPoint(
             {ctx.co2Bar * CarbonPaPerBar, ctx.oxygenBar * CarbonPaPerBar},
@@ -86,131 +84,138 @@ void stepCarbon(CarbonContext& ctx, double dtYears, core::Workers* workers,
         ctx.boilingKelvin = boiling.boilingKelvin;
     };
     if (waterKg > 0.0 && lidOpen <= 0.0) {
-        refreshBoiling();
+        if (addedOutgas > 0.0) addAtmosphericCarbon(ctx, addedOutgas);
+        else refreshBoiling();
         return;
     }
 
     const double oldDissMol = carbon.dissolvedMol;
-    // Equilibrate ocean carbonate chemistry against weathered dissolved Ca²⁺ alkalinity.
     const auto makeOcean = [&](double tempK) {
         return oceanCarbonEquilibrium(waterKg, tempK, ctx.ocean.salinity, oxygenWeight, steam);
     };
     double stepTempK = ctx.climate.surfaceKelvin;
     auto ocean = makeOcean(stepTempK);
     double netCalciteDelta = 0.0;
-    const auto equilibrate = [&](double calcium) {
-        const auto eq = equilibrateOceanCarbon(ocean, mobile, 2.0 * calcium, calcium);
+    const auto equilibrateAt = [&](const OceanCarbonEquilibrium& oc, double mob, double ca, double netCalc) {
+        const auto eq = equilibrateOceanCarbon(oc, mob, 2.0 * ca, ca);
         if (!(waterKg > 0.0 && lidOpen < 1.0)) return eq;
         // Under partial sea-ice cover, blend open-air gas exchange with the ice-sealed ocean DIC
         // and recompute pH, calcite saturation, and CO2(aq) from the actual resulting composition.
-        const double closedOceanDissMol = std::clamp(oldDissMol - netCalciteDelta, 0.0, mobile);
-        const double actualDissMol = std::clamp(std::lerp(closedOceanDissMol, eq.dissolvedMol, lidOpen), 0.0, mobile);
-        return speciateOceanCarbon(ocean, actualDissMol, 2.0 * calcium, calcium, std::max(0.0, mobile - actualDissMol));
+        const double closedDic = std::clamp(oldDissMol - netCalc, 0.0, mob);
+        const double actualDic = std::clamp(std::lerp(closedDic, eq.dissolvedMol, lidOpen), 0.0, mob);
+        return speciateOceanCarbon(oc, actualDic, 2.0 * ca, ca, std::max(0.0, mob - actualDic));
     };
-    auto solution = equilibrate(carbon.dissolvedCalciumMol);
+    auto solution = equilibrateAt(ocean, mobile, carbon.dissolvedCalciumMol, netCalciteDelta);
     if (dtYears > 0.0 && ocean.solutionKg > 0.0
         && (carbon.silicateCalciumMol > 0.0 || carbon.carbonateMol > 0.0
-            || carbon.buriedCarbonateMol > 0.0 || carbon.dissolvedCalciumMol > 0.0)) {
-        // Substep long geological intervals (<= 1.75 Myr) so carbonate kinetics, climate
-        // temperature, and silicate weathering evolve smoothly together.
-        constexpr double MaxCarbonSubstepYears = 1.75e6;
+            || carbon.buriedCarbonateMol > 0.0 || carbon.dissolvedCalciumMol > 0.0 || addedOutgas > 0.0)) {
+        // Implicit backward-Euler substepping (<= 500 kyr) coupling continuous volcanic/arc CO₂
+        // outgassing, silicate weathering (Walker et al. 1981; Krissansen-Totton et al. 2018),
+        // kinetic calcite precipitation (Zhong & Mucci 1989; Zeebe & Westbroek 2003), and
+        // radiative CO₂-T feedback (Myhre et al. 1998; Charney et al. 1979) without artificial
+        // operator-splitting floors or mid-step CO₂ spikes.
+        constexpr double MaxCarbonSubstepYears = 5.0e5;
+        constexpr double CalcitePrecipOrder = 1.9;
+        constexpr double InvOceanCarbonateTau = 1.0 / 1.0e5; // Broecker & Peng (1982)
+        constexpr double CarbonateHalfMassAgeYr = 150.0e6;   // Veizer & Jansen (1985); Berner (2004)
+        constexpr double ExhumationTauYr = CarbonateHalfMassAgeYr / std::numbers::ln2;
+        constexpr double BurialTauYr = 0.25 * ExhumationTauYr;
         const int substeps = std::clamp(int(std::ceil(dtYears / MaxCarbonSubstepYears)), 1, 8);
         const double subDt = dtYears / double(substeps);
         const double effSubDt = subDt * lidOpen;
+        const double outgasSub = addedOutgas / double(substeps);
         const double initialCo2Bar = std::max(1.0e-7, ctx.co2Bar);
+        const double maxTempK = std::min(
+            radiation::WaterCriticalKelvin - 1.0,
+            std::max({280.0, ctx.climate.surfaceKelvin, ctx.boilingKelvin}));
+        const auto tempForAtmMol = [&](double atmMol) {
+            const double curCo2Bar = std::max(1.0e-7, atmMol / CarbonMolPerBar);
+            const double dT = std::clamp(5.35 * 0.8 * core::exact::log(curCo2Bar / initialCo2Bar), -40.0, 40.0);
+            return std::clamp(ctx.climate.surfaceKelvin + dT, 200.0, maxTempK);
+        };
         const CarbonWeatheringCache weatheringCache = carbon.silicateCalciumMol > 0.0
-            && (mobile > 0.0 || ctx.ridgeMagmaKm3Yr > 0.0)
+            && (mobile > 0.0 || addedOutgas > 0.0 || ctx.ridgeMagmaKm3Yr > 0.0)
             ? prepareCarbonWeathering(ctx.view(), workers, stepExchange, dtYears) : CarbonWeatheringCache{};
         double reactiveSeafloorCa = weatheringCache.valid
             ? std::clamp(carbon.reactiveSeafloorCaMol, 0.0,
                          std::min(weatheringCache.marineReactiveCapacityMol, carbon.silicateCalciumMol))
             : std::min(carbon.reactiveSeafloorCaMol, carbon.silicateCalciumMol);
+        struct SubstepEval {
+            double extent{}, mobEnd{}, caEnd{}, netCalcEnd{}, tempEnd{};
+            CarbonSolution solEnd{};
+            CarbonWeatheringStep wStep{};
+        };
         for (int step = 0; step < substeps; ++step) {
             if (step > 0 && mobile > 0.0) {
-                // CO₂ radiative forcing ΔF = 5.35 ln(C / C₀) W/m² (Myhre et al. 1998, Table 3)
-                // times equilibrium climate sensitivity parameter λ₀ = 0.8 K/(W/m²) (Charney et al. 1979 / IPCC)
-                // -> ΔT = 4.28 ln(C / C₀) (~3.0 K per CO₂ doubling).
-                constexpr double Co2ForcingCoeffWm2 = 5.35;
-                constexpr double ClimateSensitivityKPerWm2 = 0.8;
-                const double curCo2Bar = std::max(1.0e-7, solution.atmosphereMol / CarbonMolPerBar);
-                const double dT = std::clamp(
-                    Co2ForcingCoeffWm2 * ClimateSensitivityKPerWm2 * core::exact::log(curCo2Bar / initialCo2Bar),
-                    -40.0, 40.0);
-                stepTempK = std::clamp(ctx.climate.surfaceKelvin + dT, 200.0, std::max(280.0, ctx.boilingKelvin));
+                stepTempK = tempForAtmMol(solution.atmosphereMol);
                 ocean = makeOcean(stepTempK);
-                solution = equilibrate(carbon.dissolvedCalciumMol);
             }
-            if (weatheringCache.valid && carbon.silicateCalciumMol > 0.0) {
-                const auto pressures = mobile > 0.0
-                    ? radiation::gasPressures({solution.atmosphereMol * CarbonPaPerBar / CarbonMolPerBar, oxygenWeight}, steam)
-                    : radiation::GasPressures{};
-                const double stepCarbonPa = mobile > 0.0 ? pressures.carbonPa : 0.0;
-                const double stepPH = mobile > 0.0 ? solution.pH : std::numeric_limits<double>::quiet_NaN();
-                const CarbonWeatheringStep wStep = stepCarbonWeathering(
-                    weatheringCache, reactiveSeafloorCa, stepCarbonPa, stepPH,
-                    effSubDt, stepTempK - ctx.climate.surfaceKelvin);
-                const double cations = wStep.landMol + wStep.marineMol;
-                // Carbonic weathering converts two CO₂ into bicarbonate per Ca (Kojima et al. 1997).
-                const double acidCapacity = mobile > 0.0
-                    ? 0.5 * (solution.atmosphereMol + solution.aqueousCo2Mol) : 0.0;
-                const double weathered = std::min({cations, carbon.silicateCalciumMol, acidCapacity});
-                const double marineWeathered = cations > 0.0 ? wStep.marineMol * (weathered / cations) : 0.0;
-                carbon.silicateCalciumMol -= weathered;
-                carbon.dissolvedCalciumMol += weathered;
-                const double maxReactive = std::min(weatheringCache.marineReactiveCapacityMol,
-                                                    carbon.silicateCalciumMol);
-                reactiveSeafloorCa = (weathered == cations)
-                    ? std::min(wStep.nextReactiveSeafloorCaMol, maxReactive)
-                    : std::clamp(reactiveSeafloorCa + wStep.marineReplenishedMol - marineWeathered,
-                                 0.0, maxReactive);
+            const double mobIn = mobile + outgasSub;
+            const auto evalCandidate = [&](double w) -> SubstepEval {
+                const double caIn = carbon.dissolvedCalciumMol + w;
+                const auto solPre = equilibrateAt(ocean, mobIn, caIn, netCalciteDelta);
+                const double closedDic = waterKg > 0.0 ? std::clamp(oldDissMol - netCalciteDelta, 0.0, mobIn) : -1.0;
+                const double eqExt = calciteExtent(ocean, solPre, mobIn, caIn, carbon.carbonateMol, closedDic, lidOpen);
+                double ext = 0.0;
+                if (eqExt > 0.0) {
+                    const double exc = std::max(0.0, solPre.calciteSaturation - 1.0);
+                    ext = eqExt * std::clamp(-core::exact::expm1(-effSubDt * InvOceanCarbonateTau * core::exact::pow(exc, CalcitePrecipOrder)), 0.0, 1.0);
+                } else if (eqExt < 0.0 && openSeaFrac > 0.0) {
+                    const double und = std::max(0.0, 1.0 - solPre.calciteSaturation);
+                    ext = eqExt * std::clamp(-core::exact::expm1(-effSubDt * InvOceanCarbonateTau * und * openSeaFrac), 0.0, 1.0);
+                }
+                const double mobEnd = mobIn - ext, caEnd = caIn - ext, netCalcEnd = netCalciteDelta + ext;
+                const auto solEnd = (ext != 0.0) ? equilibrateAt(ocean, mobEnd, caEnd, netCalcEnd) : solPre;
+                const double tempEnd = (mobEnd > 0.0) ? tempForAtmMol(solEnd.atmosphereMol) : stepTempK;
+                CarbonWeatheringStep wStep{};
+                if (weatheringCache.valid && carbon.silicateCalciumMol > 0.0) {
+                    const auto p = mobEnd > 0.0
+                        ? radiation::gasPressures({solEnd.atmosphereMol * CarbonPaPerBar / CarbonMolPerBar, oxygenWeight}, steam)
+                        : radiation::GasPressures{};
+                    wStep = stepCarbonWeathering(weatheringCache, reactiveSeafloorCa, mobEnd > 0.0 ? p.carbonPa : 0.0,
+                        mobEnd > 0.0 ? solEnd.pH : std::numeric_limits<double>::quiet_NaN(), effSubDt, tempEnd - ctx.climate.surfaceKelvin);
+                }
+                return {ext, mobEnd, caEnd, netCalcEnd, tempEnd, solEnd, wStep};
+            };
+            // Net Urey reaction CaSiO3 + CO2 -> CaCO3 + SiO2 consumes at most 1 mol C per mol Ca.
+            const double wMax = weatheringCache.valid ? std::min(carbon.silicateCalciumMol, mobIn) : 0.0;
+            double weathered = 0.0;
+            SubstepEval chosen = evalCandidate(0.0);
+            if (wMax > 0.0) {
+                const double w0 = chosen.wStep.landMol + chosen.wStep.marineMol;
+                if (w0 > 0.0) {
+                    const auto res = [&](double w) { const auto ev = evalCandidate(w); return (ev.wStep.landMol + ev.wStep.marineMol) - w; };
+                    double lo = 0.0, fLo = w0, hi = std::min(wMax, w0), fHi = res(hi);
+                    while (fHi > 0.0 && hi < wMax) { lo = hi; fLo = fHi; hi = std::min(wMax, 2.0 * hi); fHi = res(hi); }
+                    weathered = (fHi >= 0.0) ? hi : core::illinoisRoot(lo, hi, fLo, fHi, res, 32, std::max(1.0e-12 * hi, 1.0));
+                    chosen = evalCandidate(weathered);
+                }
+            }
+            const double cations = chosen.wStep.landMol + chosen.wStep.marineMol;
+            const double marineWeathered = cations > 0.0 ? chosen.wStep.marineMol * std::min(1.0, weathered / cations) : 0.0;
+            carbon.silicateCalciumMol -= weathered; carbon.dissolvedCalciumMol = chosen.caEnd;
+            carbon.carbonateMol += chosen.extent; mobile = chosen.mobEnd; netCalciteDelta = chosen.netCalcEnd;
+            if (weatheringCache.valid) {
+                const double maxReactive = std::min(weatheringCache.marineReactiveCapacityMol, carbon.silicateCalciumMol);
+                reactiveSeafloorCa = (std::abs(weathered - cations) <= 1.0e-9 * std::max(1.0, cations))
+                    ? std::min(chosen.wStep.nextReactiveSeafloorCaMol, maxReactive)
+                    : std::clamp(reactiveSeafloorCa + chosen.wStep.marineReplenishedMol - marineWeathered, 0.0, maxReactive);
                 carbon.reactiveSeafloorCaMol = reactiveSeafloorCa;
-                if (weathered > 0.0) solution = equilibrate(carbon.dissolvedCalciumMol);
             }
-            // Kinetic seawater calcite precipitation P = k_p (Ω - 1)^n with reaction order n = 1.9
-            // (Zhong & Mucci 1989, Table 2 at S = 35; Zeebe & Westbroek 2003, Eq. 2) and oceanic
-            // carbonate-alkalinity residence time τ_carb = 100 kyr (Broecker & Peng 1982; Zeebe &
-            // Westbroek 2003), bounded by equilibrium calciteExtent; dissolution acts ONLY on
-            // reactive marine carbonateMol (never buriedCarbonateMol) and scales with openSeaFrac.
-            constexpr double CalcitePrecipOrder = 1.9;        // Zhong & Mucci (1989) Table 2; Zeebe & Westbroek (2003)
-            constexpr double OceanCarbonateResidenceYr = 1.0e5; // Broecker & Peng (1982); Zeebe & Westbroek (2003)
-            constexpr double InvOceanCarbonateTau = 1.0 / OceanCarbonateResidenceYr;
-            const double eqExtent = calciteExtent(ocean, solution, mobile, carbon.dissolvedCalciumMol, carbon.carbonateMol,
-                                                  waterKg > 0.0 ? std::clamp(oldDissMol - netCalciteDelta, 0.0, mobile) : -1.0, lidOpen);
-            double extent = 0.0;
-            if (eqExtent > 0.0) {
-                const double excessOmega = std::max(0.0, solution.calciteSaturation - 1.0);
-                const double rateFrac = -core::exact::expm1(-effSubDt * InvOceanCarbonateTau * core::exact::pow(excessOmega, CalcitePrecipOrder));
-                extent = eqExtent * std::clamp(rateFrac, 0.0, 1.0);
-            } else if (eqExtent < 0.0 && openSeaFrac > 0.0) {
-                const double undersat = std::max(0.0, 1.0 - solution.calciteSaturation);
-                const double rateFrac = -core::exact::expm1(-effSubDt * InvOceanCarbonateTau * undersat * openSeaFrac);
-                extent = eqExtent * std::clamp(rateFrac, 0.0, 1.0);
-            }
-            if (extent != 0.0) {
-                mobile -= extent;
-                netCalciteDelta += extent;
-                carbon.dissolvedCalciumMol -= extent;
-                carbon.carbonateMol += extent;
-                solution = equilibrate(carbon.dissolvedCalciumMol);
-            }
-            // Reversible two-compartment diagenetic burial vs tectonic uplift & sedimentary carbonate
-            // exhumation (Veizer & Jansen 1985, Table 1: t_{1/2} = 150 Myr -> τ_exhume = t_{1/2}/ln 2;
-            // Berner 2004: ~80% crustal limestone / ~20% reactive marine carbonate -> τ_bury = 0.25 τ_exhume).
-            constexpr double CarbonateHalfMassAgeYr = 150.0e6;
-            constexpr double ExhumationTauYr = CarbonateHalfMassAgeYr / std::numbers::ln2;
-            constexpr double BurialTauYr = 0.25 * ExhumationTauYr;
+            solution = chosen.solEnd; stepTempK = chosen.tempEnd;
             const double totalCarbPool = carbon.carbonateMol + carbon.buriedCarbonateMol;
             if (totalCarbPool > 0.0 && ctx.felsicMaturity > 0.0) {
-                const double kBury = ctx.felsicMaturity / BurialTauYr;
-                const double kExhume = ctx.felsicMaturity / ExhumationTauYr;
-                const double kSum = kBury + kExhume;
-                const double eqBuried = totalCarbPool * (kBury / kSum);
-                const double nextBuried = eqBuried + (carbon.buriedCarbonateMol - eqBuried) * core::exact::exp(-effSubDt * kSum);
-                carbon.buriedCarbonateMol = std::clamp(nextBuried, 0.0, totalCarbPool);
+                const double kBury = ctx.felsicMaturity / BurialTauYr, kExhume = ctx.felsicMaturity / ExhumationTauYr;
+                const double kSum = kBury + kExhume, eqBuried = totalCarbPool * (kBury / kSum);
+                carbon.buriedCarbonateMol = std::clamp(eqBuried + (carbon.buriedCarbonateMol - eqBuried) * core::exact::exp(-effSubDt * kSum), 0.0, totalCarbPool);
                 carbon.carbonateMol = totalCarbPool - carbon.buriedCarbonateMol;
             }
         }
     } else {
+        if (addedOutgas > 0.0) {
+            mobile += addedOutgas;
+            solution = equilibrateAt(ocean, mobile, carbon.dissolvedCalciumMol, netCalciteDelta);
+        }
         const double extent = calciteExtent(ocean, solution, mobile, carbon.dissolvedCalciumMol, carbon.carbonateMol,
                                             waterKg > 0.0 ? std::clamp(oldDissMol - netCalciteDelta, 0.0, mobile) : -1.0, lidOpen);
         if (extent != 0.0) {
@@ -218,7 +223,7 @@ void stepCarbon(CarbonContext& ctx, double dtYears, core::Workers* workers,
             netCalciteDelta += extent;
             carbon.dissolvedCalciumMol -= extent;
             carbon.carbonateMol += extent;
-            solution = equilibrate(carbon.dissolvedCalciumMol);
+            solution = equilibrateAt(ocean, mobile, carbon.dissolvedCalciumMol, netCalciteDelta);
         }
     }
     ctx.co2Bar = solution.atmosphereMol / CarbonMolPerBar;

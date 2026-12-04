@@ -59,6 +59,7 @@ struct SlabCarbonLedger {
     double vaporWaterM3{};
     double* surfacePressurePa{nullptr};
     double* boilingKelvin{nullptr};
+    double* deferredOutgasMol{nullptr};
 };
 
 using SlabCarbonStepFn = void (*)(const SlabCarbonLedger& ledger, const SubductionCarbonStep& step);

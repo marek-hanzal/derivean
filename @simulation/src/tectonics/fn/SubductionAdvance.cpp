@@ -70,11 +70,14 @@ void deliverStagedSlabsAndFinalize(const SubductionContext& scx, double dtYears,
         const auto& material = delivery.delivered;
         totals.arrivingCarbon += material.carbonateMol;
         totals.arcDissolvedCarbon += delivery.dissolvedCarbonateMol;
-        scx.tectonics.slabBasalt[std::size_t(i)][k] += material.basalt + material.basaltSediment + material.residue - job.recycled;
+        double& deepBasalt = scx.tectonics.slabBasalt[std::size_t(i)][k];
+        deepBasalt += material.basalt + material.basaltSediment + material.residue - job.recycled;
+        if (deepBasalt > 0.0 && deepBasalt <= SlabBasaltFlushM3) { totals.recycledBasalt += deepBasalt; deepBasalt = 0.0; }
         if (delivery.deliveredExcessKg != 0.0 && slabPullMass.empty()) slabPullMass.resize(std::size_t(n));
         if (!slabPullMass.empty()) {
             double& mass = slabPullMass[std::size_t(i)][k];
             mass = sc.columns[std::size_t(i)].lidM > 0.0 ? std::max(0.0, mass * (1.0 - drained) + delivery.deliveredExcessKg) : 0.0;
+            if (mass < SlabPullFlushKg) mass = 0.0;
         }
         double released = material.shallowFluidWater + material.buriedFluidWater;
         if (hasSlabWater) {
@@ -83,7 +86,12 @@ void deliverStagedSlabsAndFinalize(const SubductionContext& scx, double dtYears,
             const double bBuried = water.buried * drained;
             water.shallow += material.shallowWater - bShallow;
             water.buried += material.buriedWater - bBuried;
-            totals.remainingWater += water.shallow + water.buried;
+            if (water.shallow + water.buried <= SlabWaterFlushM3) {
+                totals.retainedWater += water.shallow + water.buried;
+                water = {};
+            } else {
+                totals.remainingWater += water.shallow + water.buried;
+            }
             const double legacyReturned = hasCompression
                 ? 0.0 : (bShallow * ShallowSlabWaterReturn + bBuried * BuriedSlabWaterReturn);
             released += legacyReturned;
@@ -131,7 +139,7 @@ void deliverStagedSlabsAndFinalize(const SubductionContext& scx, double dtYears,
         const bool reachesArc = (material != SlabPathMaterial{})
             || (!pathPending.empty() && pathPending.front().farM >= arcPathM - 1.0);
         const bool drivesWedge = job.depth > 0.0 && dtYears > 0.0 && reachesArc && sc.columns[std::size_t(other)].lidM > 0.0;
-        if (job.recycled > 0.0 || released > 0.0 || drivesWedge) {
+        if (job.recycled > SlabBasaltFlushM3 || released > 0.0 || drivesWedge) {
             anyArcEvents = true;
             const int side = edge.left == i ? 0 : 1;
             const grid::TriangleSample wedge = arcWedgeFor(job.edgeIndex, side, activeDipRad);

@@ -32,7 +32,9 @@ double retractingSlideM(const grid::IcoEdge& edge, double compression, double de
     // opposing compression + deep pull so a long step never overshoots.
     const double stopDepth = slabPathBurialM(extent, path.dipRad) * std::max(0.0, opposing / buoyLoad);
     const double available = std::max(0.0, extent - slabPathDistanceM(stopDepth, path.dipRad));
-    return std::min(available, dtYears * astronomy::JulianYear * (buoyLoad - opposing) / (petrology::BasalDrag * extent));
+    const double slide = std::min(available, dtYears * astronomy::JulianYear * (buoyLoad - opposing) / (petrology::BasalDrag * extent));
+    constexpr double ClearStubM = 500.0;
+    return (opposing <= 0.0 && (extent - slide) <= ClearStubM) ? extent : slide;
 }
 
 void runSubductionStalledPhase(const SubductionContext& scx, double dtYears, std::size_t initialPaths,
@@ -114,7 +116,37 @@ void runSubductionStalledPhase(const SubductionContext& scx, double dtYears, std
                         bOut.pathWater += ret.remainingWaterM3;
                         bOut.retracts.push_back({i, ret});
                     } else {
-                        bOut.pathWater += advanceSlabPathStalled(path, dtYears, ambientK);
+                        const double remWater = advanceSlabPathStalled(path, dtYears, ambientK);
+                        // Thermal-equilibration slab breakoff for stalled slabs (Davies & von Blanckenburg 1995;
+                        // van Hunen & Allen 2011, credits/planet.md): once a non-feeding stalled slab heats
+                        // across its full length past the wet-silicate necking threshold, it detaches
+                        // conservatively into the mantle instead of persisting forever as a zombie path.
+                        const double breakoffK = std::min(ambientK - 80.0, 1273.15);
+                        bool thermallyEquilibrated = finalizePaths && !path.pending.empty() && path.signedAttachedKg >= 0.0;
+                        if (thermallyEquilibrated) {
+                            for (const auto& parcel : path.pending) {
+                                const bool hotEnough = parcel.intake.basaltKelvin >= breakoffK;
+                                const bool spanDone = parcel.intake.basaltTemperatureSpanK <= 25.0
+                                    || (ambientK - parcel.intake.basaltKelvin) <= 50.0;
+                                if (!hotEnough || !spanDone) { thermallyEquilibrated = false; break; }
+                            }
+                        }
+                        if (thermallyEquilibrated) {
+                            const auto rock = slabPathInventory(path);
+                            bOut.detached.basalt += rock.basalt;
+                            bOut.detached.basaltSediment += rock.basaltSediment;
+                            bOut.detached.felsicSediment += rock.felsicSediment;
+                            bOut.detached.residue += rock.residue;
+                            bOut.detached.shallowWater += rock.shallowWater;
+                            bOut.detached.buriedWater += rock.buriedWater;
+                            bOut.detached.shallowFluidWater += rock.shallowFluidWater;
+                            bOut.detached.buriedFluidWater += rock.buriedFluidWater;
+                            bOut.detached.carbonateMol += rock.carbonateMol;
+                            path.pending.clear();
+                            path.signedAttachedKg = 0.0;
+                        } else {
+                            bOut.pathWater += remWater;
+                        }
                     }
                 } else {
                     for (const auto& parcel : path.pending) {
@@ -136,6 +168,11 @@ void applyStalledRetractions(const SubductionContext& scx, std::size_t initialPa
     const auto& paths = scx.tectonics.underthrust;
     for (const auto& sb : sc.stalledBlocks) {
         totals.remainingWater += sb.pathWater;
+        totals.recycledBasalt += sb.detached.basalt + sb.detached.basaltSediment + sb.detached.residue;
+        totals.sinkingFelsic += sb.detached.felsicSediment;
+        totals.retainedWater += sb.detached.shallowWater + sb.detached.buriedWater
+                              + sb.detached.shallowFluidWater + sb.detached.buriedFluidWater;
+        totals.detachedCarbon += sb.detached.carbonateMol;
         for (const auto& item : sb.retracts) {
             const int i = item.cell;
             const auto& ret = item.ret;

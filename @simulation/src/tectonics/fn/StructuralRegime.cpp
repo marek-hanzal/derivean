@@ -105,7 +105,9 @@ void classifyCellRegimeBasementAndFacies(const TectonicsContext& ctx, std::size_
     const bool isContinental = felsicM >= jamThicknessM || isMatureCraton;
     const double magmaShare = ctx.crust.magmaShare.size() == std::size_t(ctx.grid->cells)
         ? double(ctx.crust.magmaShare[idx]) : 0.0;
-    const bool hasArcSupply = idx < ctx.tectonics.arcSupply.size() && ctx.tectonics.arcSupply[idx].basalt > 0.0;
+    constexpr double MinArcBasaltFluxM = 1.0e-3; // 1 mm basalt equivalent prevents underflow dust from tagging arcs
+    const bool hasArcSupply = idx < ctx.tectonics.arcSupply.size()
+        && area > 0.0 && ctx.tectonics.arcSupply[idx].basalt >= MinArcBasaltFluxM * area;
     const bool activeArc = (ctx.crust.basement.size() == std::size_t(ctx.grid->cells)
                             && ctx.crust.basement[idx] == petrology::Basement::Arc
                             && ctx.crust.meltTime.size() == std::size_t(ctx.grid->cells)

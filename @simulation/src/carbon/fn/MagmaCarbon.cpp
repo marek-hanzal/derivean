@@ -221,8 +221,7 @@ void stepSlabCarbon(CarbonContext& ctx, double sinkingFraction, double drainedFr
 
 void applySubductionCarbon(const tectonics::SlabCarbonLedger& ledger, const tectonics::SubductionCarbonStep& step) {
     if (!ledger.carbonateMol || !ledger.slabMol || !ledger.mantleMol
-        || !ledger.reactiveSeafloorCaMol || !ledger.silicateCalciumMol)
-        return;
+        || !ledger.reactiveSeafloorCaMol || !ledger.silicateCalciumMol) return;
     *ledger.carbonateMol -= step.shallowRemovedMol;
     const double sinkFrac = std::clamp(step.sinkingFraction, 0.0, 1.0);
     const double drained = (*ledger.slabMol) * step.drainedFraction;
@@ -237,14 +236,13 @@ void applySubductionCarbon(const tectonics::SlabCarbonLedger& ledger, const tect
     *ledger.carbonateMol += step.reattachedMol;
     *ledger.slabMol += step.arrivingMol;
     const double totalReleased = dissolved + fallbackReleased;
-    if (totalReleased > 0.0 && ledger.co2Bar && ledger.surfacePressurePa && ledger.boilingKelvin) {
-        *ledger.co2Bar += totalReleased / CarbonMolPerBar;
-        const auto boiling = radiation::surfaceBoilingPoint(
-            {(*ledger.co2Bar) * CarbonPaPerBar, ledger.oxygenBar * CarbonPaPerBar},
-            ledger.vaporWaterM3 * (physics::LiquidEquivalentDensity / CarbonPlanetArea));
-        *ledger.surfacePressurePa = boiling.surfacePressurePa;
-        *ledger.boilingKelvin = boiling.boilingKelvin;
-    }
+    if (!(totalReleased > 0.0)) return;
+    if (ledger.deferredOutgasMol) { *ledger.deferredOutgasMol += totalReleased; return; }
+    if (!ledger.co2Bar || !ledger.surfacePressurePa || !ledger.boilingKelvin) return;
+    *ledger.co2Bar += totalReleased / CarbonMolPerBar;
+    const auto b = radiation::surfaceBoilingPoint({(*ledger.co2Bar) * CarbonPaPerBar, ledger.oxygenBar * CarbonPaPerBar},
+        ledger.vaporWaterM3 * (physics::LiquidEquivalentDensity / CarbonPlanetArea));
+    *ledger.surfacePressurePa = b.surfacePressurePa; *ledger.boilingKelvin = b.boilingKelvin;
 }
 
 } // namespace derivean::carbon

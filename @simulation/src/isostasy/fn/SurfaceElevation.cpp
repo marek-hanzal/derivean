@@ -26,6 +26,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <numbers>
 #include <span>
 
 namespace derivean::isostasy {
@@ -35,6 +36,7 @@ bool gatherSlabLoads(const SurfaceElevationContext& ctx, const tectonics::Elasti
     const grid::IcoGrid& grid = ctx.grid;
     const int32_t n = grid.cells;
     ws.slabEdgeMassKg.assign(std::size_t(n), {});
+    ws.slabEdgeSinDip.assign(std::size_t(n), {});
     ws.slabForceN.assign(std::size_t(n), 0.0);
     ws.brokenEdge.assign(grid.edges.size(), 0);
     bool anyBroken = false;
@@ -48,18 +50,19 @@ bool gatherSlabLoads(const SurfaceElevationContext& ctx, const tectonics::Elasti
         for (uint8_t k = 0; k < deg; ++k) {
             if (grid.cellEdges[std::size_t(contact.donor)][k] != contact.edge) continue;
             ws.slabEdgeMassKg[std::size_t(contact.donor)][k] += contact.path.signedAttachedKg;
+            ws.slabEdgeSinDip[std::size_t(contact.donor)][k] = tectonics::slabDescent(contact.path.dipRad);
             break;
         }
     }
     const bool hasPullMass = ctx.tectonics.slabPullMass.size() == std::size_t(n);
     const bool useBasaltFallback = ctx.tectonics.underthrust.empty() && ctx.tectonics.slabPullMass.empty()
         && ctx.tectonics.slabBasalt.size() == std::size_t(n);
-    // Per-trench-metre slab pull ceiling (Schellart 2004; Conrad & Lithgow-Bertelloni 2002;
-    // matches SlabPull.cpp) keeps total vertical trench force sum(A_i q_i) resolution-independent.
+    // Project trench vertical load by sin(dip) (Zhong & Gurnis 1994; Watts 2001) and bound
+    // multi-edge cell junctions by effective trench diameter 2*sqrt(A/pi) for LOD invariance.
     constexpr double ForcePerMass = tectonics::SlabStressGuideEfficiency * physics::Gravity;
     for (int i = 0; i < n; ++i) {
         const uint8_t deg = grid.degree[std::size_t(i)];
-        double cellBreakKgPerM = -1.0, cellForceN = 0.0;
+        double cellBreakKgPerM = -1.0, cellForceN = 0.0, maxSinDip = 0.0;
         for (uint8_t k = 0; k < deg; ++k) {
             double m = ws.slabEdgeMassKg[std::size_t(i)][k];
             if (hasPullMass) m += ctx.tectonics.slabPullMass[std::size_t(i)][k];
@@ -69,14 +72,17 @@ bool gatherSlabLoads(const SurfaceElevationContext& ctx, const tectonics::Elasti
             if (m == 0.0) continue;
             const int e = grid.cellEdges[std::size_t(i)][k];
             const double edgeLen = grid.edges[std::size_t(e)].length;
-            const double maxForceN = tectonics::MaxNetSlabPullNPerM * edgeLen;
-            cellForceN += std::clamp(m * ForcePerMass, -maxForceN, maxForceN);
+            const double sinDip = ws.slabEdgeSinDip[std::size_t(i)][k] > 0.0 ? ws.slabEdgeSinDip[std::size_t(i)][k] : petrology::SlabDescent;
+            maxSinDip = std::max(maxSinDip, sinDip);
+            const double maxForceN = tectonics::MaxNetSlabPullNPerM * edgeLen * sinDip;
+            cellForceN += std::clamp(m * ForcePerMass * sinDip, -maxForceN, maxForceN);
             if (m > 0.0) {
                 if (cellBreakKgPerM < 0.0) cellBreakKgPerM = activeBreakKgFor(i);
                 if (m > cellBreakKgPerM * edgeLen) { ws.brokenEdge[std::size_t(e)] = 1; anyBroken = true; }
             }
         }
-        ws.slabForceN[std::size_t(i)] = cellForceN;
+        const double cellCapN = tectonics::MaxNetSlabPullNPerM * maxSinDip * (2.0 * std::sqrt(grid.area[std::size_t(i)] / std::numbers::pi));
+        ws.slabForceN[std::size_t(i)] = std::clamp(cellForceN, -cellCapN, cellCapN);
     }
     return anyBroken;
 }
@@ -192,10 +198,8 @@ void updateElevation(const SurfaceElevationContext& ctx, core::Workers* workers)
                 ? orogenWeight * std::min(felsicM - PlatformFelsicM, tectonics::brittleCrustShareAt(teIn, idx, felsicM, radScale) * felsicM) : 0.0;
             const double hExt = sedM + lavaM + thrustLoadM;
             ws.externalM[idx] = hExt;
-            // Viscoelastic-lagged continental ice-sheet overburden for flexural GIA depression/rebound (Peltier 1974; Lambeck 1993).
-            const double iceLoad = hasGiaIce
-                ? (glaciology::IceDensityKgM3 / petrology::AsthenosphereDensity) * std::max(0.0, double(ctx.giaIceLoadM[idx]))
-                : 0.0;
+    // Viscoelastic-lagged continental ice-sheet overburden for flexural GIA depression/rebound (Peltier 1974; Lambeck 1993).
+            const double iceLoad = hasGiaIce ? (glaciology::IceDensityKgM3 / petrology::AsthenosphereDensity) * std::max(0.0, double(ctx.giaIceLoadM[idx])) : 0.0;
             if (submarine) {
                 double seaHead = ocean::marineLevelAt(ctx.ocean, ctx.topography.elevation, idx);
                 if (seaHead == ocean::DryWaterLevel) seaHead = ctx.ocean.seaLevel;
@@ -207,12 +211,10 @@ void updateElevation(const SurfaceElevationContext& ctx, core::Workers* workers)
                 ws.rhs[idx] = (load.airyM - hExt) - slabStressOverRhoM + thermal - waterLoad - iceLoad;
             }
             ws.flexed[idx] = (canWarmStart && std::isfinite(ctx.topography.elevation[idx]))
-                ? (double(ctx.topography.elevation[idx]) - tectonics::ReferenceDatum - hExt)
-                : (ws.rhs[idx] / ws.kNorm[idx]);
+                ? (double(ctx.topography.elevation[idx]) - tectonics::ReferenceDatum - hExt) : (ws.rhs[idx] / ws.kNorm[idx]);
         }
     };
-    if (workers && n >= 2048) workers->parallelFor(n, evalElev, 512);
-    else evalElev(0, n);
+    if (workers && n >= 2048) workers->parallelFor(n, evalElev, 512); else evalElev(0, n);
 
     solveFlexuralPlate(grid, ws, ws.flexed, ws.rhs, ws.kNorm, ws.rigidityNorm, ws.brokenEdge, anyBroken, workers);
     ws.height.resize(nSize);
@@ -222,8 +224,7 @@ void updateElevation(const SurfaceElevationContext& ctx, core::Workers* workers)
             ctx.topography.elevation[std::size_t(i)] = float(tectonics::ReferenceDatum + ws.height[std::size_t(i)]);
         }
     };
-    if (workers && n >= 4096) workers->parallelFor(n, writeHeight, 1024);
-    else writeHeight(0, n);
+    if (workers && n >= 4096) workers->parallelFor(n, writeHeight, 1024); else writeHeight(0, n);
 
     // Gradients use the same rounded vertex elevations as the surface query.
     ctx.topography.curvature.resize(nSize);
@@ -242,8 +243,7 @@ void updateElevation(const SurfaceElevationContext& ctx, core::Workers* workers)
             ctx.topography.macroGrad[i] = slope;
         }
     };
-    if (workers && n >= 2048) workers->parallelFor(n, evalRelief, 512);
-    else evalRelief(0, n);
+    if (workers && n >= 2048) workers->parallelFor(n, evalRelief, 512); else evalRelief(0, n);
 }
 
 } // namespace derivean::isostasy

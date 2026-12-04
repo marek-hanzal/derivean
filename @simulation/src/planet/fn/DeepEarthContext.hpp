@@ -28,6 +28,7 @@ isostasy::SurfaceElevationContext planetElevationContext(Planet& planet);
 magmatism::MeltSupplyContext planetMeltSupplyContext(const Planet& planet);
 magmatism::HeatPipesContext planetHeatPipesContext(Planet& planet);
 
-void applyHeatPipeResult(Planet& planet, const magmatism::HeatPipeResult& result);
+void applyHeatPipeResult(Planet& planet, const magmatism::HeatPipeResult& result,
+                         double* deferredOutgasMol = nullptr);
 
 } // namespace derivean::planet

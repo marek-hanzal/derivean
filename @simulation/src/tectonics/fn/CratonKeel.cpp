@@ -45,7 +45,9 @@ void evolveCratonKeelAndLid(const CrustExchangeInput& in, std::size_t idx, const
             keel += (targetKeel - keel) * (-core::approx::expm1(-ctx.seconds / std::max(1.0, condTauSec)));
         } else if (targetKeel < keel) {
             double erodeRateSec = 0.0;
-            const double thermalExcessK = std::max(mTemp - mantle::MantlePlumeExcessK, ambientK - petrology::PrimordialSolidusK);
+            // Only genuine lateral mantle plumes (mTemp > +80 K; Davies 1994; Sleep 1994) thermally
+            // erode cratonic keels; secular Archean Tp > 1500 K already acts via mantleSolidViscosityRatio.
+            const double thermalExcessK = std::max(0.0, mTemp - mantle::MantlePlumeExcessK);
             if (thermalExcessK > 0.0) {
                 constexpr double PlumeBoundaryM = 5'000.0;
                 const double viscScale = std::max(0.05, core::approx::cbrt(mantle::mantleSolidViscosityRatio(ambientK)));

@@ -230,6 +230,122 @@ void checkOceanCarbonChemistryAndMantleRemelting() {
         require(std::abs(pIce.carbon.oceanPH - openEquil.pH) > 1.0e-3,
                 "partial sea-ice oceanPH differs from unblended open-ocean equilibrium pH");
     }
+
+    // Wave 5 Block A lock: Walker et al. (1981) / Krissansen-Totton et al. (2018) implicit
+    // carbonate-silicate thermostat must converge step-size-invariantly (dt=250 kyr vs 2.5 Myr),
+    // reach low modern-like pCO2 without any 0.043 bar operator-splitting floor, conserve C & Ca
+    // to < 1e-12, and preserve Snowball Earth volcanic CO2 accumulation under a sealed ice lid.
+    {
+        auto makeWetEarth = [] {
+            auto p = planet::evolvePlanet(42, 0.0, 1);
+            const size_t n = size_t(p.grid->cells);
+            p.state.magmaOceanClosed = true;
+            p.ocean.surfaceWater = 1.35e18;
+            p.hydrology.freshwaterVolume = 0.0;
+            p.ocean.salinity = 35.0;
+            p.climate.surfaceKelvin = 288.0;
+            p.state.boilingKelvin = 373.15;
+            p.state.oxygenBar = 0.21;
+            p.state.co2Bar = 0.05;
+            p.ocean.oceanWet.assign(n, 1);
+            p.hydrology.freshwaterLevel.clear();
+            p.ocean.seaLevel = 0.0;
+            p.state.lithosphereM = 100'000.0;
+            p.lid.solidLid.assign(n, 100'000.0f);
+            p.climate.temperature.assign(n, 288.0f);
+            p.climate.precipitation.assign(n, 1.0f);
+            p.crust.magmaShare.assign(n, 0.0f);
+            p.crust.magmaticCrust.clear();
+            p.crust.sediment.assign(n, 0.0);
+            p.crust.basaltSediment.assign(n, 0.0);
+            p.crust.basalt.assign(n, 0.0);
+            p.crust.felsic.assign(n, 0.0);
+            p.topography.elevation.assign(n, -3500.0f);
+            for (size_t i = 0; i < n; ++i) {
+                const double a = p.grid->area[i];
+                if (i < n / 3) {
+                    p.ocean.oceanWet[i] = 0;
+                    p.crust.felsic[i] = 35'000.0 * a;
+                    p.crust.basalt[i] = 5000.0 * a;
+                    p.topography.elevation[i] = 800.0f;
+                } else {
+                    p.crust.basalt[i] = 7100.0 * a;
+                }
+            }
+            p.carbon.dissolvedMol = 3.2e18;
+            p.carbon.dissolvedCalciumMol = 1.6e18;
+            p.carbon.carbonateMol = 5.0e20;
+            p.carbon.buriedCarbonateMol = 0.0;
+            p.carbon.silicateCalciumMol = 5.0e22;
+            p.carbon.reactiveSeafloorCaMol = 1.0e21;
+            p.carbon.slabMol = 0.0;
+            p.carbon.mantleMol = 1.0e22;
+            const double atm0 = carbon::atmosphericCarbonMol(planet::planetCarbonView(p));
+            p.carbon.inventoryMol = atm0 + p.carbon.dissolvedMol + p.carbon.carbonateMol + p.carbon.mantleMol;
+            p.carbon.calciumInventoryMol = p.carbon.silicateCalciumMol + p.carbon.dissolvedCalciumMol + p.carbon.carbonateMol;
+            return p;
+        };
+        constexpr double VolcanicMolYr = 2.0e12; // 2 Tmol/yr steady outgassing on abiotic 33% land
+        auto runSteady = [&](double dtYr, int steps) {
+            auto p = makeWetEarth();
+            for (int s = 0; s < steps; ++s) {
+                const double emit = VolcanicMolYr * dtYr;
+                p.carbon.mantleMol -= emit;
+                auto cctx = planet::planetCarbonContext(p);
+                cctx.vaporWaterM3 = 0.0;
+                carbon::stepCarbon(cctx, dtYr, nullptr, {}, emit);
+            }
+            return p;
+        };
+        const auto fine = runSteady(2.5e5, 160);   // 40 Myr in 250 kyr steps
+        const auto coarse = runSteady(2.5e6, 16);  // 40 Myr in 2.5 Myr steps
+        require(fine.state.co2Bar < 0.005 && coarse.state.co2Bar < 0.005,
+                "implicit carbon thermostat draws CO2 well below old 0.043 bar acidCapacity floor");
+        require(fine.carbon.oceanPH > 7.5 && coarse.carbon.oceanPH > 7.5,
+                "implicit carbon thermostat reaches alkaline modern-like ocean pH > 7.5");
+        requireNear(coarse.state.co2Bar, fine.state.co2Bar, 0.02,
+                    "implicit carbon thermostat co2Bar step-size invariant (250 kyr vs 2.5 Myr)");
+        require(std::abs(coarse.carbon.oceanPH - fine.carbon.oceanPH) < 0.01,
+                "implicit carbon thermostat oceanPH step-size invariant (250 kyr vs 2.5 Myr)");
+        require(carbon::carbonBudgetError(planet::planetCarbonView(coarse)) < 1.0e-12,
+                "implicit carbon thermostat conserves total carbon to < 1e-12");
+        require(carbon::calciumBudgetError(planet::planetCarbonView(coarse)) < 1.0e-12,
+                "implicit carbon thermostat conserves total calcium to < 1e-12");
+
+        // Sealed Snowball Earth must still accumulate deferred volcanic CO2 in the atmosphere.
+        auto snow = makeWetEarth();
+        snow.climate.surfaceKelvin = 215.0;
+        snow.ocean.oceanWet.assign(size_t(snow.grid->cells), 1);
+        const double atmBefore = carbon::atmosphericCarbonMol(planet::planetCarbonView(snow));
+        const double snowOutgas = 5.0e18;
+        snow.carbon.mantleMol -= snowOutgas;
+        {
+            auto cctx = planet::planetCarbonContext(snow);
+            cctx.vaporWaterM3 = 0.0;
+            carbon::stepCarbon(cctx, 2.5e6, nullptr, {}, snowOutgas);
+        }
+        const double atmAfter = carbon::atmosphericCarbonMol(planet::planetCarbonView(snow));
+        requireNear(atmAfter - atmBefore, snowOutgas, 1.0e-12,
+                    "sealed Snowball Earth accumulates full deferred volcanic CO2 in atmosphere");
+        require(carbon::carbonBudgetError(planet::planetCarbonView(snow)) < 1.0e-12,
+                "sealed Snowball Earth deferred outgas conserves carbon to < 1e-12");
+
+        // Hot wet near-critical ocean (625 K, boiling = WaterCriticalKelvin = 647.096 K) with
+        // positive deferred outgas must clamp strictly below WaterCriticalKelvin (never pH = 0).
+        auto hotWet = makeWetEarth();
+        hotWet.climate.surfaceKelvin = 625.0;
+        hotWet.state.boilingKelvin = radiation::WaterCriticalKelvin;
+        hotWet.state.co2Bar = 1.0;
+        const double hotEmit = 1.0e20;
+        hotWet.carbon.mantleMol -= hotEmit;
+        {
+            auto cctx = planet::planetCarbonContext(hotWet);
+            cctx.vaporWaterM3 = 0.0;
+            carbon::stepCarbon(cctx, 2.5e6, nullptr, {}, hotEmit);
+        }
+        require(std::isfinite(hotWet.carbon.oceanPH) && hotWet.carbon.oceanPH > 2.0,
+                "near-critical hot wet ocean clamps strictly below WaterCriticalKelvin (never collapses to pH=0)");
+    }
 }
 
 } // namespace

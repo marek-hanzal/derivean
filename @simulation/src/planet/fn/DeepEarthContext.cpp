@@ -195,7 +195,8 @@ magmatism::HeatPipesContext planetHeatPipesContext(Planet& planet) {
     };
 }
 
-void applyHeatPipeResult(Planet& planet, const magmatism::HeatPipeResult& result) {
+void applyHeatPipeResult(Planet& planet, const magmatism::HeatPipeResult& result,
+                         double* deferredOutgasMol) {
     if (!result.executed) return;
     constexpr double PlanetArea = 4.0 * std::numbers::pi * geometry::PlanetRadius * geometry::PlanetRadius;
     constexpr double CarbonMolPerBar = 1.0e5 * PlanetArea / (physics::Gravity * chemistry::CarbonDioxideMolarKg);
@@ -203,12 +204,16 @@ void applyHeatPipeResult(Planet& planet, const magmatism::HeatPipeResult& result
         planet.carbon.equilibratingMol *= std::max(0.0, 1.0 - result.carbon.mantleDrawnMol / planet.carbon.mantleMol);
     planet.carbon.mantleMol = std::max(0.0, planet.carbon.mantleMol - result.carbon.mantleDrawnMol + result.carbon.returnedToMantleMol);
     if (result.carbon.atmosphereAddedMol > 0.0) {
-        planet.state.co2Bar += result.carbon.atmosphereAddedMol / CarbonMolPerBar;
-        const auto boiling = radiation::surfaceBoilingPoint(
-            {planet.state.co2Bar * 1.0e5, planet.state.oxygenBar * 1.0e5},
-            vaporWaterVolume(planet) * (physics::LiquidEquivalentDensity / PlanetArea));
-        planet.state.surfacePressurePa = boiling.surfacePressurePa;
-        planet.state.boilingKelvin = boiling.boilingKelvin;
+        if (deferredOutgasMol) {
+            *deferredOutgasMol += result.carbon.atmosphereAddedMol;
+        } else {
+            planet.state.co2Bar += result.carbon.atmosphereAddedMol / CarbonMolPerBar;
+            const auto boiling = radiation::surfaceBoilingPoint(
+                {planet.state.co2Bar * 1.0e5, planet.state.oxygenBar * 1.0e5},
+                vaporWaterVolume(planet) * (physics::LiquidEquivalentDensity / PlanetArea));
+            planet.state.surfacePressurePa = boiling.surfacePressurePa;
+            planet.state.boilingKelvin = boiling.boilingKelvin;
+        }
     }
     planet.state.magmaExtractionFlux = result.magmaExtractionFlux;
     planet.state.heatPipeFlux = result.heatPipeFlux;
