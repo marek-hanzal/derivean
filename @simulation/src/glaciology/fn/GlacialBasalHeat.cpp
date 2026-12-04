@@ -11,6 +11,21 @@
 #include <numbers>
 
 namespace derivean::glaciology {
+namespace {
+
+double effectiveThermalThicknessM(double h, double netAccumMYr) {
+    // Robin (1955) / Paterson (1994) Ch. 10 downward snow-advection Peclet boundary layer.
+    // When netAccumMYr <= 0, hThermal == h identically (pure conductive profile).
+    const double peclet = netAccumMYr > 0.0 ? (netAccumMYr * h / IceThermalDiffusivityM2Yr) : 0.0;
+    return std::max(1.0, h / std::sqrt(1.0 + (2.0 / std::numbers::pi) * peclet));
+}
+
+double pressureMeltingPointK(double h, bool airSaturated) {
+    const double beta = airSaturated ? ClausiusClapeyronAirSatKPerPa : ClausiusClapeyronPureKPerPa;
+    return std::max(IceTriplePointMinK, IceMeltingPointK - beta * IceDensityKgM3 * physics::Gravity * h);
+}
+
+} // namespace
 
 double glenRateFactorPa3S(double kelvin) {
     // Cuffey & Paterson (2010) §3.4.6 / Table 3.4 two-regime Arrhenius rate factor:
@@ -24,19 +39,13 @@ double glenRateFactorPa3S(double kelvin) {
 
 BasalThermalState evaluateBasalThermalState(const BasalThermalInput& in) {
     const double h = std::max(0.0, in.iceThicknessM);
-    const double beta = in.airSaturated ? ClausiusClapeyronAirSatKPerPa : ClausiusClapeyronPureKPerPa;
-    const double tPmpK = std::max(IceTriplePointMinK, IceMeltingPointK - beta * IceDensityKgM3 * physics::Gravity * h);
+    const double tPmpK = pressureMeltingPointK(h, in.airSaturated);
     if (!(h > 0.0)) {
         const double tSurf = std::min(tPmpK, in.surfaceKelvin);
         return {tPmpK, 0.0, tSurf, in.surfaceKelvin, 0.0, 0.0, 0.0};
     }
 
-    // Optional Robin (1955) / Paterson (1994) Ch. 10 downward snow-advection Peclet boundary layer.
-    // When netAccumMYr == 0, hThermal == h identically (pure conductive profile).
-    const double peclet = in.netAccumMYr > 0.0 ? (in.netAccumMYr * h / IceThermalDiffusivityM2Yr) : 0.0;
-    const double hThermal = h / std::sqrt(1.0 + (2.0 / std::numbers::pi) * peclet);
-    const double hEff = std::max(1.0, hThermal);
-
+    const double hEff = effectiveThermalThicknessM(h, in.netAccumMYr);
     const double qCond = IceConductivityWmK * std::max(0.0, tPmpK - in.surfaceKelvin) / hEff;
     const double qTotal = std::max(0.0, in.geothermalFluxWm2) + std::max(0.0, in.frictionalFluxWm2);
     const double tBasalCondK = in.surfaceKelvin + (qTotal * hEff) / IceConductivityWmK;
@@ -50,6 +59,37 @@ BasalThermalState evaluateBasalThermalState(const BasalThermalInput& in) {
 
     const double meltMYr = (qNet / (IceDensityKgM3 * IceLatentHeatJkg)) * astronomy::JulianYear;
     return {tPmpK, qCond, tPmpK, tBasalCondK, qNet, meltMYr, 1.0};
+}
+
+double glenDeformationHeatFluxWm2(double iceThicknessM, double surfaceKelvin,
+                                  double geothermalFluxWm2, double basalShearStressPa,
+                                  double netAccumMYr, bool airSaturated) {
+    const double h = std::max(0.0, iceThicknessM);
+    const double tau = std::max(0.0, basalShearStressPa);
+    if (!(h > 0.0) || !(tau > 0.0)) return 0.0;
+    // SIA shear concentrates in the warm basal boundary layer (Paterson 1994 Ch. 10;
+    // Cuffey & Paterson 2010 §8.2 & §9.2): evaluate A(T) at the conductive/Robin basal estimate <= T_pmp.
+    constexpr double CreepCoeff = 2.0 / (GlenExponentN + 2.0);
+    const double tPmpK = pressureMeltingPointK(h, airSaturated);
+    const double hEff = effectiveThermalThicknessM(h, netAccumMYr);
+    const double tBasalGeoK = std::min(tPmpK, surfaceKelvin + (std::max(0.0, geothermalFluxWm2) * hEff) / IceConductivityWmK);
+    const double tau2 = tau * tau;
+    return CreepCoeff * glenRateFactorPa3S(tBasalGeoK) * (tau2 * tau2) * h;
+}
+
+BasalThermalState evaluateBasalThermalWithCreep(double iceThicknessM, double surfaceKelvin,
+                                                double geothermalFluxWm2, double basalShearStressPa,
+                                                double netAccumMYr, bool airSaturated) {
+    const double qDefWm2 = glenDeformationHeatFluxWm2(
+        iceThicknessM, surfaceKelvin, geothermalFluxWm2, basalShearStressPa, netAccumMYr, airSaturated);
+    return evaluateBasalThermalState({
+        .iceThicknessM = iceThicknessM,
+        .surfaceKelvin = surfaceKelvin,
+        .geothermalFluxWm2 = geothermalFluxWm2,
+        .frictionalFluxWm2 = qDefWm2,
+        .netAccumMYr = netAccumMYr,
+        .airSaturated = airSaturated,
+    });
 }
 
 } // namespace derivean::glaciology

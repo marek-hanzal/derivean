@@ -44,7 +44,7 @@ void evaluateClimate(ClimateContext& ctx, const SpectralAir* air,
 
     const size_t nCells = size_t(grid.cells);
     const double omega = ctx.mantleOmega > 0.0 ? ctx.mantleOmega : 7.292115e-5;
-    const double hadleyRad = std::max(0.02, hadleyLatitudeRad(omega));
+    const double hadleyRad = std::max(0.02, ocean::hadleyLatitudeRad(omega));
     const std::shared_ptr<const StaticClimateTable> climateTablePtr =
         (grid.level >= 0 && grid.level <= 7) ? climateTableFor(grid, hadleyRad, workers) : nullptr;
     const StaticClimateTable* staticTable = climateTablePtr.get();

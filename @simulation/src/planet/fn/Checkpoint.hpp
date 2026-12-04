@@ -15,7 +15,7 @@ namespace derivean::planet {
 inline constexpr uint32_t CheckpointSchemaVersion = 23;
 // Planetary physics model version (bumped whenever planetary physics equations, constants,
 // or order-of-operations change so stale disk checkpoints are never silently resumed).
-inline constexpr uint32_t PhysicsModelVersion = 5;
+inline constexpr uint32_t PhysicsModelVersion = 6;
 
 struct CheckpointHeader {
     uint32_t schemaVersion{};

@@ -129,6 +129,7 @@ double rockErodibilityRelative(petrology::Basement basement);
 double rockErodibilityRelative(petrology::Basement basement, double felsicShare, double cratonKeel);
 double streamPowerRateMYr(double dischargeM3Yr, double maxWidthM);
 double unifiedStreamPowerEfficiency();
+double rouseConcentrationRatio(double rouseNumber);
 double channelEffectiveSettlingMYr(double dischargeM3Yr, double widthM, double slope);
 
 tectonics::SurfaceCut entrainRiverBed(HydrologyContext& ctx, size_t cell, double drop, double reach,

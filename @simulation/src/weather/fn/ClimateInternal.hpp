@@ -43,7 +43,6 @@ struct UpwindFetch {
     int landSteps{};
 };
 
-double hadleyLatitudeRad(double omega);
 geometry::Vec3 beltWindDirection(geometry::Vec3 u, double hadleyRad);
 double zonalConvergenceFactor(double absSinLat, double hadleyRad);
 std::shared_ptr<const StaticClimateTable> climateTableFor(const grid::IcoGrid& grid, double hadleyRad, core::Workers* workers);

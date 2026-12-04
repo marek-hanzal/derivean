@@ -1,5 +1,6 @@
 #pragma once
 
+#include "petrology/fn/SedimentCompaction.hpp"
 #include "tectonics/type/TectonicsContext.hpp"
 
 #include <cstddef>
@@ -48,6 +49,8 @@ double crustalIsothermDepthM(double targetK, double lidM, double felsicM,
 // Pressure-dependent compositional density anomaly (negative = buoyant, kg/m³) of melt-depleted
 // cratonic lithospheric mantle (Schutt & Lesher 2006 §5.1 [20], credits/planet.md).
 double mantleRootDensityAnomalyKgM3(double meltDepletionPercent, double pressurePa);
+// Athy (1930) / Sclater & Christie (1980) compacted sediment column with recorded pore water.
+petrology::CompactedSediment compactedSedimentAt(const CrustState& crust, std::size_t cell, double area);
 ColumnLoad columnLoadAt(const ColumnLoadView& view, std::size_t cell);
 // Lightweight column-load variant for subduction substeps: omits unused GPE/restoring moments.
 ColumnLoad subductionColumnAt(const ColumnLoadView& view, std::size_t cell, double lid);

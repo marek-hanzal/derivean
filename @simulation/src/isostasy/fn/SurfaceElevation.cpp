@@ -1,7 +1,6 @@
 #include "isostasy/fn/SurfaceElevation.hpp"
 
 #include "astronomy/constant/Sky.hpp"
-#include "core/fn/Approx.hpp"
 #include "core/service/Workers.hpp"
 #include "glaciology/constant/Ice.hpp"
 #include "grid/type/IcoGrid.hpp"
@@ -20,6 +19,7 @@
 #include "rheology/type/LidState.hpp"
 #include "tectonics/fn/ColumnLoad.hpp"
 #include "tectonics/fn/ElasticThickness.hpp"
+#include "tectonics/fn/SlabGeometry.hpp"
 #include "tectonics/fn/SlabPath.hpp"
 #include "tectonics/fn/Tectonics.hpp"
 #include "tectonics/type/CrustState.hpp"
@@ -34,7 +34,8 @@ namespace {
 bool gatherSlabLoads(const SurfaceElevationContext& ctx, const tectonics::ElasticThicknessInput& teIn, FlexWorkspace& ws) {
     const grid::IcoGrid& grid = ctx.grid;
     const int32_t n = grid.cells;
-    ws.slabMassKg.assign(std::size_t(n), 0.0);
+    ws.slabEdgeMassKg.assign(std::size_t(n), {});
+    ws.slabForceN.assign(std::size_t(n), 0.0);
     ws.brokenEdge.assign(grid.edges.size(), 0);
     bool anyBroken = false;
     const auto activeBreakKgFor = [&](int donor) {
@@ -43,30 +44,39 @@ bool gatherSlabLoads(const SurfaceElevationContext& ctx, const tectonics::Elasti
     };
     for (const auto& contact : ctx.tectonics.underthrust) {
         if (contact.donor < 0 || contact.donor >= n || contact.edge < 0 || std::size_t(contact.edge) >= grid.edges.size()) continue;
-        ws.slabMassKg[std::size_t(contact.donor)] += contact.path.signedAttachedKg;
-        if (contact.path.signedAttachedKg > activeBreakKgFor(contact.donor) * grid.edges[std::size_t(contact.edge)].length) {
-            ws.brokenEdge[std::size_t(contact.edge)] = 1;
-            anyBroken = true;
+        const uint8_t deg = grid.degree[std::size_t(contact.donor)];
+        for (uint8_t k = 0; k < deg; ++k) {
+            if (grid.cellEdges[std::size_t(contact.donor)][k] != contact.edge) continue;
+            ws.slabEdgeMassKg[std::size_t(contact.donor)][k] += contact.path.signedAttachedKg;
+            break;
         }
     }
-    if (ctx.tectonics.slabPullMass.size() == std::size_t(n)) {
-        for (int i = 0; i < n; ++i) {
-            const uint8_t deg = grid.degree[std::size_t(i)];
-            double cellBreakKgPerM = -1.0;
-            for (uint8_t k = 0; k < deg; ++k) {
-                const double m = ctx.tectonics.slabPullMass[std::size_t(i)][k];
-                if (m == 0.0) continue;
-                ws.slabMassKg[std::size_t(i)] += m;
-                if (m > 0.0) {
-                    const int e = grid.cellEdges[std::size_t(i)][k];
-                    if (cellBreakKgPerM < 0.0) cellBreakKgPerM = activeBreakKgFor(i);
-                    if (m > cellBreakKgPerM * grid.edges[std::size_t(e)].length) {
-                        ws.brokenEdge[std::size_t(e)] = 1;
-                        anyBroken = true;
-                    }
-                }
+    const bool hasPullMass = ctx.tectonics.slabPullMass.size() == std::size_t(n);
+    const bool useBasaltFallback = ctx.tectonics.underthrust.empty() && ctx.tectonics.slabPullMass.empty()
+        && ctx.tectonics.slabBasalt.size() == std::size_t(n);
+    // Per-trench-metre slab pull ceiling (Schellart 2004; Conrad & Lithgow-Bertelloni 2002;
+    // matches SlabPull.cpp) keeps total vertical trench force sum(A_i q_i) resolution-independent.
+    constexpr double ForcePerMass = tectonics::SlabStressGuideEfficiency * physics::Gravity;
+    for (int i = 0; i < n; ++i) {
+        const uint8_t deg = grid.degree[std::size_t(i)];
+        double cellBreakKgPerM = -1.0, cellForceN = 0.0;
+        for (uint8_t k = 0; k < deg; ++k) {
+            double m = ws.slabEdgeMassKg[std::size_t(i)][k];
+            if (hasPullMass) m += ctx.tectonics.slabPullMass[std::size_t(i)][k];
+            else if (useBasaltFallback && ctx.tectonics.slabBasalt[std::size_t(i)][k] > 0.0)
+                m += ctx.tectonics.slabBasalt[std::size_t(i)][k]
+                    * (petrology::BasaltDensity / petrology::ResidualDensity) * (petrology::ResidualDensity - petrology::MantleDensity);
+            if (m == 0.0) continue;
+            const int e = grid.cellEdges[std::size_t(i)][k];
+            const double edgeLen = grid.edges[std::size_t(e)].length;
+            const double maxForceN = tectonics::MaxNetSlabPullNPerM * edgeLen;
+            cellForceN += std::clamp(m * ForcePerMass, -maxForceN, maxForceN);
+            if (m > 0.0) {
+                if (cellBreakKgPerM < 0.0) cellBreakKgPerM = activeBreakKgFor(i);
+                if (m > cellBreakKgPerM * edgeLen) { ws.brokenEdge[std::size_t(e)] = 1; anyBroken = true; }
             }
         }
+        ws.slabForceN[std::size_t(i)] = cellForceN;
     }
     return anyBroken;
 }
@@ -142,23 +152,12 @@ void updateElevation(const SurfaceElevationContext& ctx, core::Workers* workers)
             const double restoringDensity = petrology::AsthenosphereDensity - (submarine ? physics::SeawaterDensity : 0.0);
             ws.kNorm[idx] = restoringDensity / petrology::AsthenosphereDensity;
 
-            // Physical trench drawdown from attached slab mass excess (Zhong & Gurnis 1994;
-            // Billen & Gurnis 2001). Falls back to eclogite contrast if needed.
-            double attachedExcessKg = ws.slabMassKg[idx];
-            if (attachedExcessKg <= 0.0 && ctx.tectonics.underthrust.empty() && ctx.tectonics.slabPullMass.empty()) {
-                const double slabVol = tectonics::slabVolumeAt(ctx.tectonics, idx);
-                if (slabVol > 0.0)
-                    attachedExcessKg = slabVol * (petrology::BasaltDensity / petrology::ResidualDensity) * (petrology::ResidualDensity - petrology::MantleDensity);
-            }
-            double slabStressOverRhoM = 0.0;
-            if (attachedExcessKg > 0.0) {
-                // Apply nodal vertical slab force over cell area so solveFlexuralPlate spreads it
-                // across pi*alpha while conserving exact total vertical force sum(A_i q_i) across LODs.
-                constexpr double MaxTrenchDrawdownM = 6'500.0;
-                const double rawSlabNorm = (tectonics::SlabStressGuideEfficiency * attachedExcessKg / area) / petrology::AsthenosphereDensity;
-                const double maxSlabNorm = MaxTrenchDrawdownM * ws.kNorm[idx];
-                slabStressOverRhoM = maxSlabNorm * core::approx::tanh(rawSlabNorm / maxSlabNorm);
-            }
+            // Physical trench drawdown from per-edge capped attached slab pull (Zhong & Gurnis 1994;
+            // Billen & Gurnis 2001). Applying nodal force/area without area-dependent nodal clipping
+            // lets solveFlexuralPlate spread the load across pi*alpha while conserving exact sum(A_i q_i).
+            const double slabStressOverRhoM = ws.slabForceN[idx] > 0.0
+                ? (ws.slabForceN[idx] / area) / (petrology::AsthenosphereDensity * physics::Gravity)
+                : 0.0;
 
             double thermal = 0.0;
             if (!dynTopoField.empty()) {

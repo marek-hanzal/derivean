@@ -93,14 +93,8 @@ ShallowIceStepResult stepShallowIceFlow(const grid::IcoGrid& grid,
                 if (basalWarmFactor.size() == n) {
                     warmFactor = basalWarmFactor[donor];
                 } else {
-                    const double uDefMYr = CreepCoeff * aGlenYr * (tauBPa * tauBPa * tauBPa) * hEdge;
-                    const double qDefWm2 = tauBPa * (uDefMYr / astronomy::JulianYear);
-                    warmFactor = evaluateBasalThermalState({
-                        .iceThicknessM = hEdge,
-                        .surfaceKelvin = iceSurfTempK[donor],
-                        .geothermalFluxWm2 = geothermalWm2[donor],
-                        .frictionalFluxWm2 = qDefWm2,
-                    }).warmBedFactor;
+                    warmFactor = evaluateBasalThermalWithCreep(
+                        hEdge, iceSurfTempK[donor], geothermalWm2[donor], tauBPa).warmBedFactor;
                 }
                 double dSlide = 0.0;
                 if (warmFactor > 0.0 && absSlope > 0.0) {

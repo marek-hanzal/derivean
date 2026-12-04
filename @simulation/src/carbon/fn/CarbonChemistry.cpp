@@ -10,6 +10,7 @@
 #include "radiation/fn/WaterPhase.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <limits>
 #include <numbers>
@@ -202,6 +203,43 @@ CarbonSolution equilibrateOceanCarbon(double carbonMol, double alkalinityEq, dou
                                       double oxygenWeightPa, double vaporKgM2) {
     const auto ocean = oceanCarbonEquilibrium(waterKg, kelvin, salinityKgM3, oxygenWeightPa, vaporKgM2);
     return equilibrateOceanCarbon(ocean, carbonMol, alkalinityEq, calciumMol);
+}
+
+CarbonSolution speciateOceanCarbon(const OceanCarbonEquilibrium& ocean, double dissolvedMol,
+                                   double alkalinityEq, double calciumMol, double atmosphereMol) {
+    const double atmMol = std::max(0.0, atmosphereMol);
+    const double dicMol = std::max(0.0, dissolvedMol);
+    if (ocean.solutionKg <= 0.0) return {atmMol, 0.0, 0.0, 0.0, 0.0};
+    const double alk = alkalinityEq / ocean.solutionKg;
+    const double dic = dicMol / ocean.solutionKg;
+    const double kw = ocean.waterIonization;
+    const double lowH = hydrogenFromWaterCharge(alk, kw);
+    if (!(dic > 0.0)) return {atmMol, 0.0, -core::approx::log10(lowH), 0.0, 0.0};
+    const double highH = hydrogenFromWaterCharge(alk - 2.0 * dic, kw);
+    const auto sharesAt = [&](double hv) {
+        const double scale = std::max(hv, ocean.firstDissociation);
+        const double co2 = hv * (hv / scale);
+        const double bicarb = ocean.firstDissociation * (hv / scale);
+        const double carb = ocean.firstDissociation * (ocean.secondDissociation / scale);
+        const double all = co2 + bicarb + carb;
+        return std::array{co2 / all, bicarb / all, carb / all};
+    };
+    double h = lowH;
+    if (lowH < highH) {
+        const auto residual = [&](double logH) {
+            const double hv = core::approx::exp(logH);
+            const auto [s0, s1, s2] = sharesAt(hv);
+            return dic * (s1 + 2.0 * s2) + kw / hv - hv - alk;
+        };
+        const double lo = core::approx::log(lowH);
+        const double hi = core::approx::log(highH);
+        h = core::approx::exp(core::illinoisRoot(lo, hi, residual(lo), residual(hi), residual, 48, 1.0e-12));
+    }
+    const auto [co2Share, bicarbShare, carbShare] = sharesAt(h);
+    (void)bicarbShare;
+    const double calcium = std::max(0.0, calciumMol) / ocean.solutionKg;
+    return {atmMol, dicMol, -core::approx::log10(h),
+            calcium * (dic * carbShare) / ocean.calciteSolubility, dicMol * co2Share};
 }
 
 } // namespace derivean::carbon

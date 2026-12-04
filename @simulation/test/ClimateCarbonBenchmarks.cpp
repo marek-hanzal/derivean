@@ -124,6 +124,20 @@ void checkOlrAndSteamAtmosphere() {
             std::abs(rad288.absorbedWm2 - rad288.outgoingWm2) < 10.0 &&
             rad288.cloudLongwaveWm2 < -18.0 && rad288.cloudLongwaveWm2 > -35.0,
             "Modern Earth cloud radiative balance holds with Q_ext=2, marine RH=0.80, and above-cloud LW window");
+
+    // External-audit P2 #5 lock: MarineCloud must conserve column water inventory (vaporBelow + liquid + above <= available)
+    // and never fabricate clouds or phantom vapor on ultra-dry columns even with marineBoundaryRh = 0.80.
+    const auto dryCloud = radiation::marineCloud(earthDry, 0.01, 288.0, 300.0, 215.0, 0.80);
+    require(dryCloud.cover == 0.0 && dryCloud.column.liquidKgM2 == 0.0,
+            "ultra-dry 0.01 kg/m^2 column forms zero marine cloud (no phantom sub-cloud vapor)");
+    for (double avail : {4.5, 5.5, 10.0, 25.0}) {
+        const auto mc = radiation::marineCloud(earthDry, avail, 288.0, 300.0, 215.0, 0.80);
+        if (mc.cover > 0.0) {
+            require(mc.column.liquidKgM2 >= 0.0 && mc.column.above.waterKgM2 >= 0.0 &&
+                    mc.column.liquidKgM2 + mc.column.above.waterKgM2 <= avail + 1.0e-12,
+                    "MarineCloud liquid + above-cloud vapor never exceeds availableWaterKgM2");
+        }
+    }
 }
 
 void checkOceanCarbonChemistryAndMantleRemelting() {
@@ -168,6 +182,54 @@ void checkOceanCarbonChemistryAndMantleRemelting() {
     const double expectedRatio = core::exact::exp((80'000.0 / 8.31446261815324) * (1.0 / 284.5 - 1.0 / (284.5 + 0.85 * 15.0)));
     requireNear(warmStep.marineMol / coolStep.marineMol, expectedRatio, 2.0e-3,
                 "Coogan & Dosso (2015) Arrhenius seafloor weathering scaling across +15 K drift");
+
+    // External-audit P2 #3 lock: partial sea-ice cover (0 < lidOpen < 1) must store oceanPH and
+    // calciteSaturation consistent with charge balance of stored dissolvedMol and 2 * dissolvedCalciumMol.
+    {
+        auto pIce = planet::evolvePlanet(42, 0.0, 1);
+        const size_t n = size_t(pIce.grid->cells);
+        pIce.state.magmaOceanClosed = true;
+        pIce.ocean.surfaceWater = 1.35e18;
+        pIce.hydrology.freshwaterVolume = 0.0;
+        pIce.ocean.salinity = 35.0;
+        pIce.ocean.oceanWet.assign(n, 1);
+        // 248.5 K places the global ocean inside the Abbot (2011) waterbelt (0 < lidOpen < 1).
+        pIce.climate.surfaceKelvin = 248.5;
+        pIce.state.boilingKelvin = 373.15;
+        pIce.state.oxygenBar = 0.0;
+        pIce.state.co2Bar = 0.05;
+        pIce.carbon.dissolvedMol = 3.0e18;
+        pIce.carbon.dissolvedCalciumMol = 1.6e18;
+        pIce.carbon.carbonateMol = 0.0;
+        pIce.carbon.buriedCarbonateMol = 0.0;
+        pIce.carbon.silicateCalciumMol = 0.0;
+        pIce.carbon.slabMol = 0.0;
+        pIce.carbon.mantleMol = 1.0e21;
+        const double atmBefore = carbon::atmosphericCarbonMol(planet::planetCarbonView(pIce));
+        pIce.carbon.inventoryMol = atmBefore + pIce.carbon.dissolvedMol + pIce.carbon.mantleMol;
+        pIce.carbon.calciumInventoryMol = pIce.carbon.dissolvedCalciumMol;
+        const double waterKg = pIce.ocean.surfaceWater * 1000.0;
+        const auto eqBefore = carbon::oceanCarbonEquilibrium(waterKg, pIce.climate.surfaceKelvin, pIce.ocean.salinity, 0.0, 0.0);
+        const auto openEquil = carbon::equilibrateOceanCarbon(
+            eqBefore, atmBefore + pIce.carbon.dissolvedMol, 2.0 * pIce.carbon.dissolvedCalciumMol, pIce.carbon.dissolvedCalciumMol);
+        auto cCtx = planet::planetCarbonContext(pIce);
+        cCtx.vaporWaterM3 = 0.0;
+        carbon::stepCarbon(cCtx, 0.0, nullptr);
+        const double atmAfter = carbon::atmosphericCarbonMol(planet::planetCarbonView(pIce));
+        // Confirm partial sea-ice blending (strictly between sealed 3.0e18 and open-ocean equilibrium).
+        require(std::abs(pIce.carbon.dissolvedMol - 3.0e18) > 1.0e15
+                    && std::abs(pIce.carbon.dissolvedMol - openEquil.dissolvedMol) > 1.0e15,
+                "partial sea-ice test actually exercises 0 < lidOpen < 1 blending");
+        const auto checkSpec = carbon::speciateOceanCarbon(
+            eqBefore, pIce.carbon.dissolvedMol, 2.0 * pIce.carbon.dissolvedCalciumMol,
+            pIce.carbon.dissolvedCalciumMol, atmAfter);
+        requireNear(pIce.carbon.oceanPH, checkSpec.pH, 1.0e-9,
+                    "partial sea-ice stored oceanPH matches exact closed-ocean charge balance");
+        requireNear(pIce.carbon.calciteSaturation, checkSpec.calciteSaturation, 1.0e-9,
+                    "partial sea-ice stored calciteSaturation matches exact closed-ocean charge balance");
+        require(std::abs(pIce.carbon.oceanPH - openEquil.pH) > 1.0e-3,
+                "partial sea-ice oceanPH differs from unblended open-ocean equilibrium pH");
+    }
 }
 
 } // namespace

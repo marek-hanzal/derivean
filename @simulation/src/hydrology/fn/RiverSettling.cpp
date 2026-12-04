@@ -9,6 +9,7 @@
 #include "physics/constant/Water.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 
 namespace derivean::hydrology {
@@ -103,27 +104,66 @@ double unifiedStreamPowerEfficiency() {
     return value;
 }
 
+// Exact Rouse (1937) / van Rijn (1984) / Davy & Lague (2009) §4.1 near-bed-to-mean
+// suspended concentration ratio d*(P) = c_b / c_bar = 1 / (beta + int_beta^1 ((1-xi)/xi * beta/(1-beta))^P dxi)
+// at reference bed-layer height beta = z_a / h = 0.05 (van Rijn 1984 §3; Davy & Lague 2009 §4.1).
+// Substituting t = ((1-xi)/xi) / lambda (lambda = (1-beta)/beta = 19) and t = x^(4/(P+1)) maps the
+// integral smoothly onto [0, 1] for all P >= 0 (rel error < 5e-6 on [0, 1000]), with exact limits
+// d*(0) = 1 (well-mixed suspension) and d*(inf) = 1/beta = 20 (collapsed bed-layer settling).
+double rouseConcentrationRatio(double rouseNumber) {
+    constexpr double RefBedHeightRatio = 0.05; // van Rijn (1984) §3; Davy & Lague (2009) §4.1
+    constexpr double Lambda = (1.0 - RefBedHeightRatio) / RefBedHeightRatio;
+    if (!(rouseNumber > 0.0)) return 1.0;
+    if (!std::isfinite(rouseNumber)) return 1.0 / RefBedHeightRatio;
+    // 12-point Gauss-Legendre quadrature on [0, 1] with precomputed log(x) and 2*w*x^3.
+    static constexpr std::array<double, 6> HalfX{
+        0.1252334085114689, 0.3678314989981802, 0.5873179542866175,
+        0.7699026741943047, 0.9041172563704749, 0.9815606342467192
+    };
+    static constexpr std::array<double, 6> HalfW{
+        0.2491470458134028, 0.2334925365383548, 0.2031674267230659,
+        0.1600783285433462, 0.1069393259953184, 0.0471753363865118
+    };
+    struct GlNode { double logX; double weightX3; };
+    static const std::array<GlNode, 12> nodes = [] {
+        std::array<GlNode, 12> out{};
+        for (size_t k = 0; k < 6; ++k) {
+            const double xLo = 0.5 * (1.0 - HalfX[5 - k]);
+            const double xHi = 0.5 * (1.0 + HalfX[k]);
+            const double wLo = 0.5 * HalfW[5 - k];
+            const double wHi = 0.5 * HalfW[k];
+            out[k] = {core::exact::log(xLo), 2.0 * wLo * xLo * xLo * xLo};
+            out[6 + k] = {core::exact::log(xHi), 2.0 * wHi * xHi * xHi * xHi};
+        }
+        return out;
+    }();
+    const double p = 2.0 / (rouseNumber + 1.0);
+    const double expScale = 2.0 * p;
+    double sum = 0.0;
+    for (const auto& node : nodes) {
+        const double t = core::exact::exp(expScale * node.logX);
+        const double denom = 1.0 + Lambda * t;
+        sum += node.weightX3 / (denom * denom);
+    }
+    const double cMeanOverCb = RefBedHeightRatio + Lambda * p * sum;
+    return std::clamp(1.0 / cMeanOverCb, 1.0, 1.0 / RefBedHeightRatio);
+}
+
 // Effective net in-channel suspended settling velocity (m/yr) combining Ferguson & Church (2004)
 // Stokes settling for Wentworth (1922) medium silt (D = 1/32 mm = 31.25 um) with Rouse (1937) /
-// Davy & Lague (2009) Eq. 9 turbulent suspension ratio P = w_s / (kappa * u_*), where u_* = sqrt(g h S)
-// from Manning's equation (Manning 1890; Chow 1959; credits/landscape.md).
+// Davy & Lague (2009) §4.1 depth-averaged concentration ratio d*(P) for P = w_s / (kappa * u_*),
+// where u_* = sqrt(g h S) from Manning's equation (Manning 1890; Chow 1959; credits/landscape.md).
 double channelEffectiveSettlingMYr(double dischargeM3Yr, double widthM, double slope) {
     constexpr double VonKarman = 0.41;
     constexpr double MediumSiltDiameterM = 1.0 / 32'000.0; // Wentworth (1922) 1/32 mm medium silt
+    constexpr double MaxRouseDStar = 20.0;                 // exact 1 / beta limit at beta = 0.05
     static const double WsSiltMs = fergusonChurchSettlingMs(MediumSiltDiameterM, petrology::FelsicDensity, physics::LiquidEquivalentDensity);
     if (!(dischargeM3Yr > 0.0) || !(widthM > 0.0)) return WsSiltMs * astronomy::JulianYear;
-    if (!(slope > 0.0)) return 6.0 * WsSiltMs * astronomy::JulianYear;
+    if (!(slope > 0.0)) return MaxRouseDStar * WsSiltMs * astronomy::JulianYear;
     const double qS = dischargeM3Yr / astronomy::JulianYear;
     const double depthM = core::approx::pow(BedRoughness * qS / (widthM * std::sqrt(slope)), 0.6);
     const double uStarMs = std::sqrt(physics::Gravity * depthM * slope);
-    // Davy & Lague (2009) Eq. 9 / Rouse (1937) near-bed-to-mean concentration ratio
-    // d*(P) = 6P / (1 - exp(-6P)) >= 1 (approaches 1 for well-mixed fine silt P << 1,
-    // increases with Rouse number P = w_s / (kappa * u_*) in calm stratified flow).
-    double dStar = 6.0;
-    if (uStarMs > 0.0) {
-        const double x = 6.0 * (WsSiltMs / (VonKarman * uStarMs));
-        dStar = x < 1.0e-5 ? (1.0 + 0.5 * x) : std::min(6.0, x / (-core::exact::expm1(-x)));
-    }
+    const double dStar = uStarMs > 0.0 ? rouseConcentrationRatio(WsSiltMs / (VonKarman * uStarMs)) : MaxRouseDStar;
     return WsSiltMs * dStar * astronomy::JulianYear;
 }
 

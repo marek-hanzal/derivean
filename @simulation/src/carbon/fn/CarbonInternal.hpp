@@ -18,6 +18,7 @@ inline constexpr double CarbonToColumnMass = chemistry::CarbonDioxideMolarKg / C
 void addAtmosphericCarbon(CarbonContext& ctx, double moles);
 void stepUreyDecarbonation(CarbonContext& ctx, double dtYears);
 double calciteExtent(const OceanCarbonEquilibrium& ocean, CarbonSolution initial,
-                     double mobile, double calcium, double calcite);
+                     double mobile, double calcium, double calcite,
+                     double closedOceanDissMol = -1.0, double lidOpen = 1.0);
 
 } // namespace derivean::carbon

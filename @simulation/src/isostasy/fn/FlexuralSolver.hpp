@@ -18,7 +18,8 @@ struct FlexWorkspace {
     std::vector<double> invArea;
     std::vector<double> invDiag, scratch, applied, residual, precond, direction, partialA, partialB, effRigidity;
     std::vector<std::array<double, 4>> partial4;
-    std::vector<double> slabMassKg, externalM, kNorm, rigidityNorm, rhs, flexed, height, dynTopo;
+    std::vector<std::array<double, 6>> slabEdgeMassKg;
+    std::vector<double> slabForceN, externalM, kNorm, rigidityNorm, rhs, flexed, height, dynTopo;
     std::vector<uint8_t> brokenEdge;
 };
 

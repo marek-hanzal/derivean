@@ -51,6 +51,10 @@ double applyAndersonStep(int n, int blocks, int pass, double error, double prevE
     bool usedAnderson = false;
     std::array<double, AndersonM> gamma{};
     const bool spike = error > 2.5 * prevError;
+    // For pass >= 64, interleave 4 pure damped-Picard smoothing steps every 24 passes to break
+    // non-smooth Bingham yield-knee 2-cycles (Spiegelman et al. 2016; Rudi et al. 2020) while
+    // keeping Anderson acceleration active on the remaining 20 passes for slow viscous modes.
+    const bool allowAnderson = (pass < 64) || ((pass % 24) >= 4);
     if (pass >= 2) {
         int slot = 0;
         if (aaCount == AndersonM) {
@@ -88,7 +92,7 @@ double applyAndersonStep(int n, int blocks, int pass, double error, double prevE
                     xRow[std::size_t(slot)] = fVec[std::size_t(slot)] = 0.0f;
                     ws.aaPrevX[std::size_t(i)] = ws.aaPrevF[std::size_t(i)] = 0.0;
                 }
-                if (!spike) {
+                if (!spike && allowAnderson) {
                     double fRow[AndersonM];
                     for (int r = 0; r < aaCount; ++r) fRow[r] = double(fVec[std::size_t(aaOrder[std::size_t(r)])]);
                     int idx = 0;
@@ -100,7 +104,7 @@ double applyAndersonStep(int n, int blocks, int pass, double error, double prevE
             ws.gramBlocks[std::size_t(block)] = acc;
         });
 
-        if (!spike) {
+        if (!spike && allowAnderson) {
             std::array<double, GramEntries> total{};
             for (int b = 0; b < blocks; ++b)
                 for (std::size_t k = 0; k < GramEntries; ++k) total[k] += ws.gramBlocks[std::size_t(b)][k];
@@ -141,10 +145,12 @@ double applyAndersonStep(int n, int blocks, int pass, double error, double prevE
     }
 
     const double beta = spike ? 0.35
-        : (error > prevError ? 0.40 : (usedAnderson && error < 10.0 && pass < 24 ? 1.0 : 0.65));
+        : (!allowAnderson ? 0.35
+        : (pass >= 64 ? (error > prevError ? 0.30 : 0.50)
+        : (error > prevError ? 0.40 : (usedAnderson && error < 10.0 && pass < 24 ? 1.0 : 0.65))));
     ws.deltaSqBlocks.assign(std::size_t(blocks), 0.0);
     if (usedAnderson) {
-        const double stepBound = (error > prevError || pass >= 24) ? 0.75 : 2.0;
+        const double stepBound = pass >= 64 ? 0.55 : ((error > prevError || pass >= 24) ? 0.75 : 2.0);
         forLidBlocks(n, workPool, [&](int block, int first, int last) {
             double sumSq = 0.0;
             for (int i = first; i < last; ++i) {

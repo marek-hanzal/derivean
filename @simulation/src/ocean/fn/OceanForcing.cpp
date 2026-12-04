@@ -17,9 +17,8 @@
 #include <numbers>
 
 namespace derivean::ocean {
-namespace {
 
-// Held & Hou (1980), JAS 37(3), Eq. 18 & §3: Hadley cell meridional extent
+// Held & Hou (1980), JAS 37(3), Eqs. 16-17: Hadley cell meridional extent
 // φ_H = sqrt(5 g H Δ_H / (3 Ω² R_p²)), bounded strictly by physical [0, π/2].
 double hadleyLatitudeRad(double omega) {
     constexpr double TroposphereDepthM = 10'000.0;
@@ -29,8 +28,6 @@ double hadleyLatitudeRad(double omega) {
                        (3.0 * w * w * geometry::PlanetRadius * geometry::PlanetRadius);
     return std::min(0.5 * std::numbers::pi, std::sqrt(arg));
 }
-
-} // namespace
 
 OceanWorkspace& oceanWorkspace() {
     static thread_local OceanWorkspace tlsOceanWs;
@@ -87,7 +84,7 @@ void prepareOcean(const OceanSolveInput& input, OceanWorkspace& ws) {
     }
 }
 
-// Analytic three-cell wind (m/s, ECEF tangent): Held & Hou (1980) Eq. 18 Hadley boundary φ_H,
+// Analytic three-cell wind (m/s, ECEF tangent): Held & Hou (1980) Eqs. 16-17 Hadley boundary φ_H,
 // Peixoto & Oort (1992) Ch. 7 / Young (1999) mean marine wind speed (~9.0 m/s), and Holton &
 // Hakim (2012) §5.3 ~15° Ekman cross-isobaric deflection.
 geometry::Vec3 prevailingWind(geometry::Vec3 u, double angularSpeed) {

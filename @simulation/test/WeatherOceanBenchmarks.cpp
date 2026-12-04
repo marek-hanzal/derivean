@@ -64,6 +64,19 @@ void checkThreeCellWindBeltsAndCoriolis() {
     const auto [uPolarS, vPolarS] = eastNorthAt(-72.0, OmegaEarth);
     requireNear(uPolarS, uPolar, 1.0e-6, "SH polar easterlies zonal mirror");
     requireNear(vPolarS, -vPolar, 1.0e-6, "SH polar easterlies meridional mirror");
+
+    // 6. External-audit P2 #8 lock: unified Held & Hou (1980) Eqs. 16-17 Hadley latitude phi_H(Omega)
+    //    scales strictly as 1/Omega without artificial [0.14, 1.45] clamping, saturating only at pi/2.
+    const double phi24h = ocean::hadleyLatitudeRad(OmegaEarth);
+    const double phi4h = ocean::hadleyLatitudeRad(6.0 * OmegaEarth);
+    const double phi12h = ocean::hadleyLatitudeRad(2.0 * OmegaEarth);
+    const double phi72h = ocean::hadleyLatitudeRad(OmegaEarth / 3.0);
+    const double phi240h = ocean::hadleyLatitudeRad(0.1 * OmegaEarth);
+    requireNear(phi24h, 0.50250124, 1.0e-4, "Held & Hou (1980) Eqs. 16-17 24 h Hadley extent (~28.8 deg)");
+    requireNear(phi4h, phi24h / 6.0, 1.0e-9, "Held & Hou 4 h fast rotator (~4.80 deg, never clamped to 0.14 rad)");
+    requireNear(phi12h, 0.5 * phi24h, 1.0e-9, "Held & Hou 12 h Hadley extent");
+    requireNear(phi72h, 3.0 * phi24h, 1.0e-9, "Held & Hou 72 h Hadley extent (~86.4 deg, never clamped to 1.45 rad)");
+    requireNear(phi240h, 0.5 * std::numbers::pi, 1.0e-9, "Held & Hou 240 h slow rotator reaches pole pi/2");
 }
 
 void checkAtmosphericScalesAndEBM() {

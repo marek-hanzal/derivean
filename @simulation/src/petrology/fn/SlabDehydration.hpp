@@ -10,8 +10,10 @@ inline constexpr double MineralWaterMinKelvin = 300.0 + 273.15;
 inline constexpr double AnhydrousEclogiteWaterFraction = 0.0003; // 0.03 wt% (300 ppm) NAMs in eclogite (Hacker 2008 Table 1)
 
 struct MineralWaterInterval {
-    double supportedShare{};
-    double capacityFraction{};
+    double supportedShare{};    // fraction inside Hacker (2008) [0.5, 4.0] GPa & T >= 300 C
+    double capacityFraction{};  // integrated capacity over supportedShare
+    double highPressureShare{}; // fraction with P > 4.0 GPa & T >= 300 C (continued from 4.0 GPa boundary)
+    double highPressureCap{};   // integrated 4.0 GPa boundary capacity over highPressureShare
 };
 
 struct SlabMaficHost {
@@ -35,7 +37,7 @@ struct SlabDehydrationStep {
 std::optional<double> crustMineralWaterCapacityFraction(double pressurePa, double kelvin);
 std::optional<double> crustMineralWaterSolidusKelvin(double pressurePa);
 MineralWaterInterval crustMineralWaterInterval(double topPa, double basePa, double topKelvin, double baseKelvin);
-double mineralWaterSurplusM3(MineralWaterInterval interval, double basaltM3, double boundM3);
+double mineralWaterSurplusM3(MineralWaterInterval interval, double basaltM3, double boundM3, double totalWaterM3 = -1.0);
 double liberateMineralWater(double& boundM3, double& fluidM3, double surplusM3);
 
 // Liberates prograde mineral-bound water from shallow and buried mafic slab hosts into pore fluid

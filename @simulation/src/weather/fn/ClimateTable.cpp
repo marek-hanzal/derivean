@@ -8,6 +8,7 @@
 #include "grid/fn/IcoGrid.hpp"
 #include "physics/constant/Earth.hpp"
 #include "ocean/fn/Marine.hpp"
+#include "ocean/fn/Ocean.hpp"
 #include "weather/constant/Weather.hpp"
 
 #include <algorithm>
@@ -54,16 +55,6 @@ double hydrostaticDatum(const ClimateContext& ctx, core::Workers* workers) {
 
 } // namespace
 
-// Held & Hou (1980), JAS 37(3), Eq. 18 & §3: Hadley cell poleward extent
-// φ_H = sqrt(5 g H Δ_H / (3 Ω² R_p²)), bounded strictly by physical [0, π/2].
-double hadleyLatitudeRad(double omega) {
-    constexpr double EquatorPoleDeltaH = 1.0 / 3.0;
-    const double w = std::max(1.0e-9, omega);
-    const double arg = (5.0 * physics::Gravity * TroposphereDepthM * EquatorPoleDeltaH) /
-                       (3.0 * w * w * geometry::PlanetRadius * geometry::PlanetRadius);
-    return std::min(0.5 * std::numbers::pi, std::sqrt(arg));
-}
-
 // Maps |lat| continuously across Hadley [0, phi_H] -> [0, pi/2], Ferrel [phi_H, phi_F] -> [pi/2, pi],
 // and Polar [phi_F, pi/2] -> [pi, 3*pi/2] (Peixoto & Oort 1992 Ch. 7; Held & Hou 1980).
 double threeCellPhase(double absLat, double hadleyRad) {
@@ -103,7 +94,7 @@ double zonalConvergenceFactor(double absSinLat, double hadleyRad) {
 }
 
 std::shared_ptr<const StaticClimateTable> climateTableFor(const grid::IcoGrid& grid, double hadleyRad, core::Workers* workers) {
-    static const double ModernHadleyRad = hadleyLatitudeRad(7.292115e-5);
+    static const double ModernHadleyRad = ocean::hadleyLatitudeRad(7.292115e-5);
     constexpr int ModernBucket = 80;
     constexpr double BucketStep = 0.02;
     const double safeHadley = std::clamp(hadleyRad, BucketStep, 0.5 * std::numbers::pi);

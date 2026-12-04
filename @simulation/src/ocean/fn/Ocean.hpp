@@ -37,6 +37,9 @@ double abyssalOceanKelvin(double surfaceKelvin, double boilingKelvin, double sal
 double oceanTemperatureForInsolation(double cosLat, double surfaceKelvin);
 double equilibriumOceanSst(double cosLat, double surfaceKelvin, double boilingKelvin,
                            double salinity = MatureSalinity);
+// Held & Hou (1980), JAS 37(3), Eqs. 16-17: Hadley cell poleward extent
+// phi_H = sqrt(5 g H Delta_H / (3 Omega^2 R_p^2)), bounded strictly by physical [0, pi/2].
+double hadleyLatitudeRad(double omega);
 geometry::Vec3 prevailingWind(geometry::Vec3 direction, double angularSpeed);
 double oceanIceCover(double salinity, double surfaceKelvin);
 

@@ -129,20 +129,25 @@ void checkSeismologyJoynerBooreAndKanamori() {
     require(s0.pgaG > 0.45 && s0.pgaG < 0.75, "Joyner-Boore Mw 7.0 epicentral PGA ~0.55-0.69 g");
     requireNear(s100.pgaG / s0.pgaG, 0.029253 / 0.69353, 2.0e-2, "Joyner-Boore 100 km attenuation ratio");
 
-    // Davy & Lague (2009) Eq. 9 / Rouse (1937) + Ferguson & Church (2004) fluvial settling:
-    // For turbulent river Q = 1000 m^3/s, S = 1e-3 (P = w_s/(kappa u_*) << 1), d* = 6P/(1-exp(-6P)) >= 1
-    // so effective settling v_eff = d* * w_s >= w_s (never suppressed 83x by inverted rouseFactor!).
+    // External-audit P3 #9 lock: Exact Rouse (1937) / van Rijn (1984) / Davy & Lague (2009) §4.1
+    // depth-averaged suspended concentration ratio d*(P) at reference bed-layer beta = 0.05 (1 <= d* <= 20).
+    requireNear(hydrology::detail::rouseConcentrationRatio(0.0), 1.0, 1.0e-5, "Rouse d*(0) = 1.0");
+    requireNear(hydrology::detail::rouseConcentrationRatio(0.5), 3.240136, 1.0e-4, "Rouse d*(0.5) at beta=0.05");
+    requireNear(hydrology::detail::rouseConcentrationRatio(1.0), 6.342356, 1.0e-4, "Rouse d*(1.0) at beta=0.05");
+    requireNear(hydrology::detail::rouseConcentrationRatio(2.0), 11.278242, 1.0e-4, "Rouse d*(2.0) at beta=0.05");
+    requireNear(hydrology::detail::rouseConcentrationRatio(100.0), 19.810098, 1.0e-4, "Rouse d*(100) approaches 1/beta=20");
     const double wsSiltMs = hydrology::detail::fergusonChurchSettlingMs(1.0 / 32'000.0, 2835.0, 1000.0);
     const double qYr = 1000.0 * 31'557'600.0;
     const double wCh = hydrology::detail::riverChannelWidthM(qYr, 0.0);
     const double vEffYr = hydrology::detail::channelEffectiveSettlingMYr(qYr, wCh, 1.0e-3);
     const double wsYr = wsSiltMs * 31'557'600.0;
     require(vEffYr >= wsYr && vEffYr < 1.15 * wsYr,
-            "Davy & Lague (2009) Eq. 9 turbulent silt settling d* >= 1 (matches ~1.035 * w_s, never inverted)");
+            "Davy & Lague (2009) §4.1 turbulent silt settling d* >= 1 (never inverted)");
     const double vCalmZero = hydrology::detail::channelEffectiveSettlingMYr(qYr, wCh, 0.0);
-    const double vCalmTiny = hydrology::detail::channelEffectiveSettlingMYr(qYr, wCh, 1.0e-12);
-    requireNear(vCalmZero, vCalmTiny, 1.0e-6,
-                "Davy & Lague (2009) calm-water settling is continuous at slope -> 0+");
+    const double vCalmTiny = hydrology::detail::channelEffectiveSettlingMYr(qYr, wCh, 1.0e-24);
+    requireNear(vCalmZero, 20.0 * wsYr, 1.0e-9, "calm-water settling reaches exact 1/beta * w_s = 20 * w_s");
+    requireNear(vCalmZero, vCalmTiny, 1.0e-3,
+                "Davy & Lague (2009) §4.1 calm-water settling is continuous at slope -> 0+");
 }
 
 } // namespace

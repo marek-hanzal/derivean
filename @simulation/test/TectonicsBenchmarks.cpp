@@ -247,6 +247,61 @@ void checkAthySedimentScrapingAndMegathrustSymmetry() {
     require(withKeel.sinking.thermalExcessKgM2 < noKeel.sinking.thermalExcessKgM2,
             "ColumnLoad sinking.thermalExcessKgM2 subtracts cratonic depletion offset");
 
+    // 2e. External-audit P2 #4 lock: SubductionIntake uses Athy-compacted saturated sediment height
+    //     and overburden (matching ColumnLoad bit-exact), never uncompacted solid height * 2500 kg/m^3.
+    {
+        auto pSed = planet::evolvePlanet(42, 0.0, 1);
+        const size_t n = size_t(pSed.grid->cells);
+        const double area = pSed.grid->area[0];
+        pSed.state.magmaOceanClosed = true;
+        pSed.state.surfaceThermalResponse = 0.0;
+        pSed.state.mantlePotentialKelvin = 1500.0;
+        pSed.climate.surfaceKelvin = 288.0;
+        pSed.state.surfacePressurePa = 101325.0;
+        pSed.ocean.surfaceWater = 0.0;
+        pSed.topography.elevation.assign(n, 0.0f);
+        pSed.mantleTemp.assign(n, 0.0f);
+        pSed.crust.magmaShare.assign(n, 0.0f);
+        pSed.crust.felsic.assign(n, 0.0);
+        pSed.crust.basalt.assign(n, 7'100.0 * area);
+        pSed.crust.sediment.assign(n, 0.0);
+        pSed.crust.basaltSediment.assign(n, 0.0);
+        pSed.crust.cratonKeel.assign(n, 0.0f);
+        pSed.crust.alteredCrust.assign(n, {});
+        pSed.crust.magmaticCrust.assign(n, {});
+        pSed.lid.solidLid.assign(n, 110'000.0f);
+        // Deposit 2000 m solid felsic sediment + full pore water -> compacted thickness > 2000 m & higher overburden.
+        pSed.crust.sediment[0] = 2000.0 * area;
+        const auto dryComp = petrology::compactSedimentColumn(2000.0, 0.0, 0.0);
+        pSed.crust.alteredCrust[0].sedimentPoreWater = dryComp.poreHeightM * area;
+        const auto sharedSed = tectonics::compactedSedimentAt(pSed.crust, 0, area);
+        const auto colLoad = tectonics::columnLoadAt(planet::planetColumnLoadView(pSed), 0);
+        const double expectedMassKgM2 = sharedSed.solidMassKgM2 + sharedSed.poreWaterMassKgM2;
+        const double expectedBasaltBaseM = sharedSed.compactedThicknessM + 7'100.0;
+        require(sharedSed.compactedThicknessM > 2300.0 && sharedSed.poreWaterMassKgM2 > 3.0e5,
+                "saturated sediment has positive Athy pore volume and pore-water overburden");
+        requireNear(colLoad.basaltBaseM, expectedBasaltBaseM, 1.0e-9, "ColumnLoad basaltBaseM uses compacted sediment");
+        // Drive subduction across edge 0 -> staged parcel basaltTopPressurePa must equal surfP + g * expectedMassKgM2.
+        const int edge0 = pSed.grid->cellEdges[0][0];
+        const int nb0 = pSed.grid->neighbors[0][0];
+        const auto& e0 = pSed.grid->edges[size_t(edge0)];
+        pSed.crust.felsic[size_t(nb0)] = 35'000.0 * pSed.grid->area[size_t(nb0)];
+        pSed.lid.solidLid[size_t(nb0)] = 60'000.0f;
+        pSed.lid.velocity[0] = e0.normal * (e0.left == 0 ? 0.02 : -0.02);
+        std::vector<double> edgeComp(pSed.grid->edges.size(), 0.0);
+        edgeComp[size_t(edge0)] = 1.0e14;
+        tectonics::subductCrust(planet::planetSubductionContext(pSed), 1.0e6, nullptr, edgeComp);
+        require(!pSed.tectonics.underthrust.empty() && !pSed.tectonics.underthrust.front().path.pending.empty(),
+                "convergent oceanic-continental edge stages a slab parcel");
+        const double stagedTopP = pSed.tectonics.underthrust.front().path.pending.front().intake.basaltTopPressurePa;
+        const double expectedTopP = pSed.state.surfacePressurePa + physics::Gravity * expectedMassKgM2;
+        const double uncompactedTopP = pSed.state.surfacePressurePa + physics::Gravity * 2000.0 * petrology::SedimentDensity;
+        requireNear(stagedTopP, expectedTopP, 1.0e-5,
+                    "SubductionIntake staged parcel topPressurePa matches ColumnLoad compacted saturated overburden");
+        require(std::abs(stagedTopP - uncompactedTopP) > 5.0e6,
+                "compacted saturated sediment overburden differs measurably (> 5 MPa) from raw solid * 2500");
+    }
+
     // 3. Parabolic radiogenic geotherm channel flow (Jones & Maclennan 2005 / Jaupart & Mareschal 2015):
     //    60 km orogen with radiogenic bulge must be significantly more mobile than linear chord.
     const double topK = tectonics::conductiveGeothermAt(0.0, 120'000.0, 60'000.0, 288.0, 1500.0, 1.05e-6);

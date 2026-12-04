@@ -6,6 +6,7 @@
 #include "core/fn/Noise.hpp"
 #include "core/service/Workers.hpp"
 #include "geometry/constant/Sphere.hpp"
+#include "ocean/fn/Ocean.hpp"
 #include "physics/constant/Earth.hpp"
 #include "radiation/fn/AirThermodynamics.hpp"
 #include "weather/constant/Weather.hpp"
@@ -60,9 +61,9 @@ void advectSpectralAirRows(SpectralAir& air, const SpectralAirContext& ctx, AirS
     const double qGeo = std::max(0.0, ctx.mantleHeatFlux);
     const double tSurf2 = std::max(100.0, ctx.climate.surfaceKelvin) * std::max(100.0, ctx.climate.surfaceKelvin);
     const double epsEff = std::clamp((qGlobalSw + qGeo) / (radiation::StefanBoltzmann * tSurf2 * tSurf2), 0.015, 0.98);
-    // Held & Hou (1980) Eq. 18 Hadley latitude scaling φ_H ∝ Ω⁻¹ (matching ClimateTable & OceanForcing).
+    // Held & Hou (1980) Eqs. 16-17 Hadley latitude scaling φ_H (shared with OceanForcing & ClimateTable).
     const double omegaRatio = std::max(1.0e-6, air.rotation) / 7.292115e-5;
-    const double sinHadley = core::exact::sin(std::clamp(0.50250124 / omegaRatio, 0.14, 1.45));
+    const double sinHadley = core::exact::sin(ocean::hadleyLatitudeRad(air.rotation));
     const double driftPhase = air.timeSeconds * 1.4e-6;
     const double cosP = core::exact::cos(driftPhase), sinP = core::exact::sin(driftPhase);
     const uint64_t seed = ctx.seed;
@@ -88,7 +89,7 @@ void advectSpectralAirRows(SpectralAir& air, const SpectralAirContext& ctx, AirS
     auto& nextDust = aws.nextDust;
     auto& vertMotionGrid = aws.vertMotionGrid;
 
-    const double jetCenter = std::clamp(sinHadley + 0.14, 0.35, 0.78);
+    const double jetCenter = std::min(0.90, sinHadley + 0.14);
     const double invHadleySubWidth = 1.0 / std::max(0.10, 0.42 * sinHadley);
     const double invItczWidth = 1.0 / std::max(0.10, 0.44 * sinHadley);
     const auto evalAdvectRows = [&](int beginJ, int endJ) {

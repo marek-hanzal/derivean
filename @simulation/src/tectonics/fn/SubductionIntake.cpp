@@ -8,6 +8,7 @@
 #include "petrology/fn/CrustHydration.hpp"
 #include "physics/constant/Earth.hpp"
 #include "rheology/type/LidState.hpp"
+#include "tectonics/fn/ColumnLoad.hpp"
 #include "tectonics/fn/CrustCut.hpp"
 #include "tectonics/type/CrustState.hpp"
 
@@ -39,7 +40,7 @@ void runSubductionIntakePhase(const SubductionContext& scx, const SubductionInta
                 double sinking = 0.0, enteredMass = 0.0, fullBasaltM = 0.0, attachedBasalt = 0.0;
                 double basalt = 0.0, basaltSediment = 0.0, felsicSediment = 0.0;
                 double scrapedFelsic = 0.0, scrapedBasaltSed = 0.0, residue = 0.0;
-                double preFelsicM = 0.0, preSedM = 0.0;
+                double preFelsicM = 0.0, preSedM = 0.0, preSedMassKgM2 = 0.0;
                 SlabWater withdrawn;
 
                 if (sel.closingArea > 0.0) {
@@ -53,7 +54,9 @@ void runSubductionIntakePhase(const SubductionContext& scx, const SubductionInta
                         out.surfaceArea += area;
                     }
                     preFelsicM = scx.crust.felsic[std::size_t(i)] / area;
-                    preSedM = sedimentVolume(scx.crust, std::size_t(i)) / area;
+                    const auto preSed = compactedSedimentAt(scx.crust, std::size_t(i), area);
+                    preSedM = preSed.compactedThicknessM;
+                    preSedMassKgM2 = preSed.solidMassKgM2 + preSed.poreWaterMassKgM2;
                     fullBasaltM = scx.crust.basalt[std::size_t(i)] / area;
                     attachedBasalt = scx.crust.basalt[std::size_t(i)] * rock.basaltShare;
                     basalt = attachedBasalt * sinking;
@@ -105,7 +108,7 @@ void runSubductionIntakePhase(const SubductionContext& scx, const SubductionInta
                             const double lavaM = lavaSolidM / petrology::MoltenDensityFactor;
                             const double basaltTop = lavaM + preSedM + preFelsicM;
                             const double solidBasaltM = attachedBasalt / area;
-                            const double overburdenMass = lavaSolidM * petrology::BasaltDensity + preSedM * petrology::SedimentDensity + preFelsicM * petrology::FelsicDensity;
+                            const double overburdenMass = lavaSolidM * petrology::BasaltDensity + preSedMassKgM2 + preFelsicM * petrology::FelsicDensity;
                             const double topPressure = ocean::surfaceOverburden(scx.surfacePressurePa, scx.ocean, grid.area, scx.elevation, scx.freshwaterCellM3, scx.freshwaterLevel, std::size_t(i)) + physics::Gravity * overburdenMass;
                             const double lidBaseK = std::min(petrology::PrimordialSolidusK, std::max(localSurface, localMantleK));
                             const double topShare = column.lidM > 0.0 ? std::clamp(basaltTop / column.lidM, 0.0, 1.0) : 0.0;

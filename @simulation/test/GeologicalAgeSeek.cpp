@@ -945,13 +945,21 @@ void checkFlexuralLoad() {
             / ((petrology::AsthenosphereDensity - physics::SeawaterDensity) / petrology::AsthenosphereDensity);
         require(std::abs(seaFloor - expectedSubElev) < 0.05,
                 "submarine uniform floor reaches exact 1-shot Watts submarine Airy elevation without kNorm^2 bias");
-        // Huge slab pull saturates at <= MaxTrenchDrawdownM (6500 m), never inflated 1.45x to 9428 m.
+        // Huge slab pull saturates at the physical per-trench-metre ceiling MaxNetSlabPullNPerM * edgeLen
+        // (Schellart 2004; Conrad & Lithgow-Bertelloni 2002) and conserves exact integrated vertical force.
         sea.tectonics.slabPullMass.assign(size_t(grid.cells), {});
         sea.tectonics.slabPullMass[0][0] = 1.0e16 * grid.edges[size_t(edgeIdx)].length;
         isostasy::updateElevation(planet::planetElevationContext(sea));
         const double maxSubTrench = seaFloor - sea.topography.elevation[0];
-        require(maxSubTrench > 1000.0 && maxSubTrench <= 6550.0,
-                "submarine trench drawdown saturates at <= 6500 m without 1.45x inflation");
+        const double subKNorm = (petrology::AsthenosphereDensity - physics::SeawaterDensity) / petrology::AsthenosphereDensity;
+        double integratedForceM3 = 0.0;
+        for (int i = 0; i < grid.cells; ++i)
+            integratedForceM3 += grid.area[size_t(i)] * subKNorm * (seaFloor - double(sea.topography.elevation[size_t(i)]));
+        const double expectedForceM3 = (tectonics::MaxNetSlabPullNPerM * grid.edges[size_t(edgeIdx)].length)
+            / (petrology::AsthenosphereDensity * physics::Gravity);
+        require(maxSubTrench > 200.0 && maxSubTrench <= 6550.0
+                    && std::abs(integratedForceM3 - expectedForceM3) / expectedForceM3 < 1.0e-3,
+                "submarine trench load caps at MaxNetSlabPullNPerM * edgeLen and conserves exact integrated vertical force");
 
         // Cold craton (high Te) supports a localized sediment load more rigidly than a warm decoupled orogen.
         auto craton = planet;
@@ -2716,15 +2724,17 @@ void testGeologicalAgeSeek() {
                     !mismatchLoad.planet.has_value() &&
                     !deserializePlanet(bytes, nullptr, PhysicsModelVersion + 1).has_value(),
                     "checkpoint saved under physicsModelVersion N is rejected under N+1 even when schema matches");
-            // Explicit prior-physics v4 checkpoint must be rejected under current PhysicsModelVersion (>= 5).
-            require(PhysicsModelVersion >= 5, "PhysicsModelVersion bumped after physics changes");
-            const auto oldPhysicsBytes = serializePlanet(wet, 4u);
-            const auto oldPhysicsLoad = loadCheckpoint(oldPhysicsBytes);
-            require(oldPhysicsLoad.status == CheckpointStatus::PhysicsModelMismatch &&
-                    oldPhysicsLoad.header.has_value() &&
-                    oldPhysicsLoad.header->physicsModelVersion == 4u &&
-                    !oldPhysicsLoad.planet.has_value(),
-                    "v4 checkpoint is explicitly rejected with PhysicsModelMismatch");
+            // Explicit prior-physics v4 & v5 checkpoints must be rejected under current PhysicsModelVersion (>= 6).
+            require(PhysicsModelVersion >= 6, "PhysicsModelVersion bumped after physics changes");
+            for (uint32_t oldVer : {4u, PhysicsModelVersion - 1u}) {
+                const auto oldPhysicsBytes = serializePlanet(wet, oldVer);
+                const auto oldPhysicsLoad = loadCheckpoint(oldPhysicsBytes);
+                require(oldPhysicsLoad.status == CheckpointStatus::PhysicsModelMismatch &&
+                        oldPhysicsLoad.header.has_value() &&
+                        oldPhysicsLoad.header->physicsModelVersion == oldVer &&
+                        !oldPhysicsLoad.planet.has_value(),
+                        "prior-physics checkpoint is explicitly rejected with PhysicsModelMismatch");
+            }
             auto badCrc = bytes;
             badCrc.back() ^= 0x55u;
             require(!deserializePlanet(badCrc).has_value(),

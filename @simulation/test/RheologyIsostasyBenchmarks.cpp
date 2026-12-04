@@ -6,14 +6,17 @@
 #include "grid/fn/IcoGrid.hpp"
 #include "grid/type/IcoGrid.hpp"
 #include "isostasy/fn/FlexuralSolver.hpp"
+#include "isostasy/fn/SurfaceElevation.hpp"
 #include "petrology/constant/Crust.hpp"
 #include "physics/constant/Earth.hpp"
 #include "physics/constant/Water.hpp"
 #include "planet/fn/DeepEarthContext.hpp"
 #include "planet/fn/Planet.hpp"
+#include "planet/fn/SurfaceContext.hpp"
 #include "rheology/fn/LidStrength.hpp"
 #include "tectonics/fn/ColumnLoad.hpp"
 #include "tectonics/fn/ElasticThickness.hpp"
+#include "tectonics/fn/SlabGeometry.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -215,6 +218,49 @@ void checkAiryIsostasyBenchmarks() {
     p.crust.felsic[0] = 35'000.0 * p.grid->area[0];
     const auto contLoad = tectonics::columnLoadAt(planet::planetColumnLoadView(p), 0);
     requireNear(tectonics::ReferenceDatum + contLoad.airyM, 1827.031250, 1.0e-6, "Airy 35 km felsic elevation");
+
+    // 3. External-audit P2 #7 lock: vertical trench load conserves exact integrated force sum(A_i k_i dw_i)
+    //    across LODs (L4 vs L5) with zero area-dependent nodal tanh distortion, capping per-edge at MaxNetSlabPullNPerM.
+    const auto runTrenchIntegral = [](int level, double fixedForceN, bool saturate) {
+        auto pl = planet::evolvePlanet(42, 0.0, level);
+        const size_t nc = size_t(pl.grid->cells);
+        pl.state.surfaceThermalResponse = 0.0;
+        pl.state.lithosphereM = 85'000.0;
+        pl.climate.surfaceKelvin = 288.0;
+        pl.ocean.surfaceWater = 0.0;
+        pl.crust.magmaShare.assign(nc, 0.0f);
+        pl.crust.felsic.assign(nc, 0.0);
+        pl.crust.basalt.assign(nc, 0.0);
+        for (size_t i = 0; i < nc; ++i) pl.crust.basalt[i] = 7'100.0 * pl.grid->area[i];
+        pl.crust.sediment.assign(nc, 0.0);
+        pl.crust.basaltSediment.assign(nc, 0.0);
+        pl.crust.alteredCrust.assign(nc, {});
+        pl.crust.magmaticCrust.assign(nc, {});
+        pl.mantleTemp.assign(nc, 0.0f);
+        pl.lid.solidLid.assign(nc, 85'000.0f);
+        isostasy::updateElevation(planet::planetElevationContext(pl));
+        const std::vector<float> baseElev = pl.topography.elevation;
+        const int edge0 = pl.grid->cellEdges[0][0];
+        const double edgeLen = pl.grid->edges[size_t(edge0)].length;
+        pl.tectonics.slabPullMass.assign(nc, {});
+        pl.tectonics.slabPullMass[0][0] = saturate
+            ? (1.0e16 * edgeLen)
+            : (fixedForceN / (tectonics::SlabStressGuideEfficiency * physics::Gravity));
+        isostasy::updateElevation(planet::planetElevationContext(pl));
+        double integratedForceN = 0.0;
+        for (size_t i = 0; i < nc; ++i)
+            integratedForceN += pl.grid->area[i] * (double(baseElev[i]) - double(pl.topography.elevation[i]))
+                * petrology::AsthenosphereDensity * physics::Gravity;
+        return std::pair{integratedForceN, tectonics::MaxNetSlabPullNPerM * edgeLen};
+    };
+    constexpr double FixedPointForceN = 4.0e17; // below MaxNetSlabPullNPerM * edgeLen on both L4 and L5
+    const auto [fL4, capL4] = runTrenchIntegral(4, FixedPointForceN, false);
+    const auto [fL5, capL5] = runTrenchIntegral(5, FixedPointForceN, false);
+    requireNear(fL4, FixedPointForceN, 5.0e-3, "L4 trench vertical force integral matches applied force");
+    requireNear(fL5, FixedPointForceN, 5.0e-3, "L5 trench vertical force integral matches applied force");
+    requireNear(fL5, fL4, 5.0e-3, "trench vertical force integral is LOD-invariant between L4 and L5");
+    const auto [fSatL5, capSatL5] = runTrenchIntegral(5, 0.0, true);
+    requireNear(fSatL5, capSatL5, 5.0e-3, "saturated trench edge caps strictly at MaxNetSlabPullNPerM * edgeLen");
 }
 
 } // namespace

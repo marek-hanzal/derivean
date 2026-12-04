@@ -121,100 +121,122 @@ std::optional<double> crustMineralWaterSolidusKelvin(double pressurePa) {
 }
 
 MineralWaterInterval crustMineralWaterInterval(double topPa, double basePa, double topKelvin, double baseKelvin) {
-    if (!(basePa >= topPa && basePa >= MinPressurePa && topPa <= MaxPressurePa) ||
+    if (!(basePa >= topPa && basePa >= MinPressurePa) ||
         !std::isfinite(topPa) || !std::isfinite(basePa) || !std::isfinite(topKelvin) || !std::isfinite(baseKelvin))
         return {};
     const double spanPa = basePa - topPa;
-    const double first = spanPa > 0.0 ? std::max(0.0, (MinPressurePa - topPa) / spanPa) : 0.0;
-    const double last = spanPa > 0.0 ? std::min(1.0, (MaxPressurePa - topPa) / spanPa) : 1.0;
-    if (last <= first) return {};
+    const double first = spanPa > 0.0 ? std::clamp((MinPressurePa - topPa) / spanPa, 0.0, 1.0)
+                                      : (topPa >= MinPressurePa ? 0.0 : 1.0);
+    const double last = spanPa > 0.0 ? std::clamp((MaxPressurePa - topPa) / spanPa, 0.0, 1.0)
+                                     : (topPa <= MaxPressurePa ? 1.0 : 0.0);
+    const double hpFirst = spanPa > 0.0 ? last : (topPa > MaxPressurePa ? 0.0 : 1.0);
+    const double hpLast = 1.0;
+    const bool hasTable = last > first;
+    const bool hasHighP = hpLast > hpFirst;
+    if (!hasTable && !hasHighP) return {};
     const double topC = topKelvin - CelsiusZeroK;
     const double spanC = baseKelvin - topKelvin;
-    const int firstP = pressureTile(topPa + spanPa * first);
-    const int lastP = pressureTile(topPa + spanPa * last);
     // Exact O(1)-per-tile fast-path when the entire interval is strictly above the maximum
     // wet solidus (790 C): subsolidus is empty and suprasolidus capacity depends only on P.
     if (std::min(topC, topC + spanC) > 790.0) {
-        const double supported = std::min(1.0, last - first);
-        if (firstP >= 5) return {supported, supported * AnhydrousEclogiteWaterFraction};
-        double capSum = 0.0;
-        const double invStep = 1.0 / PressureStepPa;
-        for (int p = firstP; p <= lastP; ++p) {
-            const double pLoPa = MinPressurePa + PressureStepPa * p;
-            const double pHiPa = pLoPa + PressureStepPa;
-            const double lo = spanPa > 0.0 ? std::max(first, (pLoPa - topPa) / spanPa) : first;
-            const double hi = spanPa > 0.0 ? std::min(last, (pHiPa - topPa) / spanPa) : last;
-            if (hi <= lo) continue;
-            const double width = hi - lo;
-            if (p >= 5) {
-                capSum += width * AnhydrousEclogiteWaterFraction;
-            } else if (spanPa > 0.0 && lo == (pLoPa - topPa) / spanPa && hi == (pHiPa - topPa) / spanPa) {
-                capSum += width * TileSolidusMean[size_t(p)];
+        double supported = 0.0, capSum = 0.0;
+        if (hasTable) {
+            const int firstP = pressureTile(topPa + spanPa * first);
+            const int lastP = pressureTile(topPa + spanPa * last);
+            supported = std::min(1.0, last - first);
+            if (firstP >= 5) {
+                capSum = supported * AnhydrousEclogiteWaterFraction;
             } else {
-                const double pOff = (topPa - pLoPa) * invStep;
-                const double pSlope = spanPa * invStep;
-                const double mid = 0.5 * (lo + hi);
-                const double shift = 0.5 * width * GaussOffset;
-                const double a = std::clamp(pOff + pSlope * (mid - shift), 0.0, 1.0);
-                const double b = std::clamp(pOff + pSlope * (mid + shift), 0.0, 1.0);
-                capSum += width * 0.5 * (solidusCapacityAt(p, a) + solidusCapacityAt(p, b));
+                const double invStep = 1.0 / PressureStepPa;
+                for (int p = firstP; p <= lastP; ++p) {
+                    const double pLoPa = MinPressurePa + PressureStepPa * p;
+                    const double pHiPa = pLoPa + PressureStepPa;
+                    const double lo = spanPa > 0.0 ? std::max(first, (pLoPa - topPa) / spanPa) : first;
+                    const double hi = spanPa > 0.0 ? std::min(last, (pHiPa - topPa) / spanPa) : last;
+                    if (hi <= lo) continue;
+                    const double width = hi - lo;
+                    if (p >= 5) capSum += width * AnhydrousEclogiteWaterFraction;
+                    else if (spanPa > 0.0 && lo == (pLoPa - topPa) / spanPa && hi == (pHiPa - topPa) / spanPa)
+                        capSum += width * TileSolidusMean[size_t(p)];
+                    else {
+                        const double pOff = (topPa - pLoPa) * invStep, pSlope = spanPa * invStep;
+                        const double mid = 0.5 * (lo + hi), shift = 0.5 * width * GaussOffset;
+                        const double a = std::clamp(pOff + pSlope * (mid - shift), 0.0, 1.0);
+                        const double b = std::clamp(pOff + pSlope * (mid + shift), 0.0, 1.0);
+                        capSum += width * 0.5 * (solidusCapacityAt(p, a) + solidusCapacityAt(p, b));
+                    }
+                }
             }
         }
-        return {supported, capSum};
+        const double hpShare = hasHighP ? std::min(1.0, hpLast - hpFirst) : 0.0;
+        return {supported, capSum, hpShare, hpShare * AnhydrousEclogiteWaterFraction};
     }
-    double supportedShare = 0.0, capacitySum = 0.0;
-    for (int p = firstP; p <= lastP; ++p) {
-        const double pLoPa = MinPressurePa + PressureStepPa * p;
-        const double pHiPa = pLoPa + PressureStepPa;
-        double low = first, high = last;
-        clipUpper(low, high, pLoPa - topPa, -spanPa);
-        clipUpper(low, high, topPa - pHiPa, spanPa);
-        if (high <= low) continue;
-        const double pressureOffset = (topPa - pLoPa) * InvPressureStepPa;
-        const double pressureSlope = spanPa * InvPressureStepPa;
-        const double solidusStep = WetSolidusC[size_t(p + 1)] - WetSolidusC[size_t(p)];
-        const double solOff = topC - WetSolidusC[size_t(p)] - solidusStep * pressureOffset;
-        const double solSlope = spanC - solidusStep * pressureSlope;
-        // Subsolidus segment (T >= 300 C and T <= WetSolidusC(P)): Hacker (2008) MORB grid.
-        double subLow = low, subHigh = high;
-        clipUpper(subLow, subHigh, solOff, solSlope);
+    double supportedShare = 0.0, capacitySum = 0.0, hpShare = 0.0, hpCap = 0.0;
+    const auto integrateSubsolidus = [&](int p, double pOff, double pSlope, double subLow, double subHigh,
+                                         double& outShare, double& outCap) {
+        if (!(subHigh > subLow)) return;
+        const auto [cold, warm] = std::minmax({topC + spanC * subLow, topC + spanC * subHigh});
+        for (int t = temperatureTile(cold), lastT = temperatureTile(warm); t <= lastT; ++t) {
+            double left = subLow, right = subHigh;
+            clipUpper(left, right, TemperatureC[size_t(t)] - topC, -spanC);
+            clipUpper(left, right, topC - TemperatureC[size_t(t + 1)], spanC);
+            if (right <= left) continue;
+            const double mid = 0.5 * (left + right), shift = 0.5 * (right - left) * GaussOffset;
+            const double width = right - left;
+            outShare += width;
+            outCap += width * 0.5 * (capacityInTile(p, t, pOff + pSlope * (mid - shift), topC + spanC * (mid - shift))
+                                   + capacityInTile(p, t, pOff + pSlope * (mid + shift), topC + spanC * (mid + shift)));
+        }
+    };
+    if (hasTable) {
+        const int firstP = pressureTile(topPa + spanPa * first);
+        const int lastP = pressureTile(topPa + spanPa * last);
+        for (int p = firstP; p <= lastP; ++p) {
+            const double pLoPa = MinPressurePa + PressureStepPa * p, pHiPa = pLoPa + PressureStepPa;
+            double low = first, high = last;
+            clipUpper(low, high, pLoPa - topPa, -spanPa);
+            clipUpper(low, high, topPa - pHiPa, spanPa);
+            if (high <= low) continue;
+            const double pOff = (topPa - pLoPa) * InvPressureStepPa, pSlope = spanPa * InvPressureStepPa;
+            const double solidusStep = WetSolidusC[size_t(p + 1)] - WetSolidusC[size_t(p)];
+            const double solOff = topC - WetSolidusC[size_t(p)] - solidusStep * pOff;
+            const double solSlope = spanC - solidusStep * pSlope;
+            double subLow = low, subHigh = high;
+            clipUpper(subLow, subHigh, solOff, solSlope);
+            clipUpper(subLow, subHigh, TemperatureC.front() - topC, -spanC);
+            integrateSubsolidus(p, pOff, pSlope, subLow, subHigh, supportedShare, capacitySum);
+            if (!(solSlope == 0.0 && solOff <= 0.0)) {
+                double supLow = low, supHigh = high;
+                clipUpper(supLow, supHigh, -solOff, -solSlope);
+                if (supHigh > supLow) {
+                    const double mid = 0.5 * (supLow + supHigh), shift = 0.5 * (supHigh - supLow) * GaussOffset;
+                    const double width = supHigh - supLow;
+                    supportedShare += width;
+                    capacitySum += width * 0.5 * (solidusCapacityAt(p, std::clamp(pOff + pSlope * (mid - shift), 0.0, 1.0))
+                                                + solidusCapacityAt(p, std::clamp(pOff + pSlope * (mid + shift), 0.0, 1.0)));
+                }
+            }
+        }
+    }
+    if (hasHighP) {
+        // Above Hacker's 4.0 GPa upper grid edge, continue smoothly onto the 4.0 GPa eclogite/lawsonite boundary.
+        constexpr int TopTile = int(WetSolidusC.size()) - 2;
+        const double sol4GPaC = WetSolidusC.back();
+        double subLow = hpFirst, subHigh = hpLast;
+        clipUpper(subLow, subHigh, topC - sol4GPaC, spanC);
         clipUpper(subLow, subHigh, TemperatureC.front() - topC, -spanC);
-        if (subHigh > subLow) {
-            const auto [cold, warm] = std::minmax({topC + spanC * subLow, topC + spanC * subHigh});
-            const int firstT = temperatureTile(cold), lastT = temperatureTile(warm);
-            for (int t = firstT; t <= lastT; ++t) {
-                double left = subLow, right = subHigh;
-                clipUpper(left, right, TemperatureC[size_t(t)] - topC, -spanC);
-                clipUpper(left, right, topC - TemperatureC[size_t(t + 1)], spanC);
-                if (right <= left) continue;
-                const double mid = 0.5 * (left + right);
-                const double shift = 0.5 * (right - left) * GaussOffset;
-                const auto sample = [&](double s) {
-                    return capacityInTile(p, t, pressureOffset + pressureSlope * s, topC + spanC * s);
-                };
-                const double width = right - left;
-                supportedShare += width;
-                capacitySum += width * 0.5 * (sample(mid - shift) + sample(mid + shift));
-            }
-        }
-        // Suprasolidus segment (T > WetSolidusC(P) within 0.5-4.0 GPa): subsolidus hydrous
-        // phases have broken down; skip when exactly on the solidus (solSlope == 0 && solOff <= 0).
-        if (!(solSlope == 0.0 && solOff <= 0.0)) {
-            double supLow = low, supHigh = high;
-            clipUpper(supLow, supHigh, -solOff, -solSlope);
+        integrateSubsolidus(TopTile, 1.0, 0.0, subLow, subHigh, hpShare, hpCap);
+        if (!(spanC == 0.0 && topC <= sol4GPaC)) {
+            double supLow = hpFirst, supHigh = hpLast;
+            clipUpper(supLow, supHigh, sol4GPaC - topC, -spanC);
             if (supHigh > supLow) {
-                const double mid = 0.5 * (supLow + supHigh);
-                const double shift = 0.5 * (supHigh - supLow) * GaussOffset;
-                const auto sampleSolidus = [&](double s) {
-                    return solidusCapacityAt(p, std::clamp(pressureOffset + pressureSlope * s, 0.0, 1.0));
-                };
                 const double width = supHigh - supLow;
-                supportedShare += width;
-                capacitySum += width * 0.5 * (sampleSolidus(mid - shift) + sampleSolidus(mid + shift));
+                hpShare += width;
+                hpCap += width * AnhydrousEclogiteWaterFraction;
             }
         }
     }
-    return {std::min(1.0, supportedShare), capacitySum};
+    return {std::min(1.0, supportedShare), capacitySum, std::min(1.0, hpShare), hpCap};
 }
 
 } // namespace derivean::petrology

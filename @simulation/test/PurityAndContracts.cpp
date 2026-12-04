@@ -230,15 +230,25 @@ void checkFreshResumeStopRotationAndClimateParity() {
 }
 
 void checkCheckpointVersioningEventLedgerAndSlabDefaultDip() {
-    // Pass 2 Item 2: Old PhysicsModelVersion (v4) must be explicitly rejected with PhysicsModelMismatch.
+    // Prior-physics checkpoints (v4 and v5) must be explicitly rejected under PhysicsModelVersion >= 6.
+    require(planet::PhysicsModelVersion >= 6u, "PhysicsModelVersion bumped to >= 6 after physics model changes");
     planet::Planet p = planet::evolvePlanet(42, 0.0, 1);
-    const auto oldPhysicsBytes = planet::serializePlanet(p, 4u);
-    const auto mismatch = planet::loadCheckpoint(oldPhysicsBytes);
-    require(mismatch.status == planet::CheckpointStatus::PhysicsModelMismatch
-                && mismatch.header.has_value()
-                && mismatch.header->physicsModelVersion == 4u
-                && !mismatch.planet.has_value(),
-            "checkpoint with PhysicsModelVersion=4 must fail with PhysicsModelMismatch");
+    for (uint32_t oldVer : {4u, planet::PhysicsModelVersion - 1u}) {
+        const auto oldPhysicsBytes = planet::serializePlanet(p, oldVer);
+        const auto mismatch = planet::loadCheckpoint(oldPhysicsBytes);
+        require(mismatch.status == planet::CheckpointStatus::PhysicsModelMismatch
+                    && mismatch.header.has_value()
+                    && mismatch.header->physicsModelVersion == oldVer
+                    && !mismatch.planet.has_value(),
+                "checkpoint from prior PhysicsModelVersion must fail with PhysicsModelMismatch");
+    }
+    // Current-version checkpoint round-trips bit-exact and resumes identically to a fresh run.
+    const auto curBytes = planet::serializePlanet(p);
+    const auto curLoad = planet::loadCheckpoint(curBytes);
+    require(curLoad.status == planet::CheckpointStatus::Ok && curLoad.planet.has_value()
+                && curLoad.header.has_value() && curLoad.header->physicsModelVersion == planet::PhysicsModelVersion
+                && curLoad.planet->topography.elevation == p.topography.elevation,
+            "current PhysicsModelVersion checkpoint must round-trip bit-exact");
 
     // Pass 2 Item 3: Omitted dipRad and explicit SlabDefaultDipRad must yield bit-exact geometry & bending.
     require(tectonics::slabBendRadiusM() == tectonics::slabBendRadiusM(petrology::SlabDefaultDipRad)

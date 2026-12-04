@@ -150,11 +150,95 @@ void checkVolatilesHydrationAndDehydration() {
     const double basaltM3 = 1.0e9;
     const double boundM3 = basaltM3 * (petrology::BasaltDensity / 1000.0) * petrology::SerpentiniteWaterFraction;
     const double surplus = petrology::mineralWaterSurplusM3(interval, basaltM3, boundM3);
-    const double expectedSurplus = interval.supportedShare * boundM3
-        - interval.capacityFraction * basaltM3 * (petrology::BasaltDensity / 1000.0);
-    require(interval.supportedShare > 0.45 && interval.supportedShare < 0.55, "straddling [3.9, 4.1] GPa supportedShare ~0.5");
+    const double expectedSurplus = (interval.supportedShare + interval.highPressureShare) * boundM3
+        - (interval.capacityFraction + interval.highPressureCap) * basaltM3 * (petrology::BasaltDensity / 1000.0);
+    require(interval.supportedShare > 0.45 && interval.supportedShare < 0.55
+                && interval.highPressureShare > 0.45 && interval.highPressureShare < 0.55,
+            "straddling [3.9, 4.1] GPa splits ~0.5 inside Hacker table and ~0.5 on 4.0 GPa boundary continuation");
     requireNear(surplus, expectedSurplus, 1.0e-6, "serpentinized straddling slab dehydration surplus");
-    require(surplus > 0.48 * boundM3, "serpentinized slab must not zero out dehydration across 4 GPa boundary");
+    require(surplus > 0.98 * boundM3, "serpentinized slab dehydrates smoothly across 4 GPa boundary without freezing");
+
+    // External-audit P1 #2 lock: slab straddling Hacker's 4 GPa upper table limit [3.8, 4.2] GPa at 800 C
+    // must be strictly idempotent under repeated fixed P-T calls AND must never freeze after prior prograde dehydration.
+    {
+        petrology::SlabMaficHost host{
+            .basaltM3 = 1.0e6, .shallowBasaltShare = 1.0,
+            .topPressurePa = 3.8e9, .basePressurePa = 4.2e9,
+            .shallowWaterM3 = 45'000.0, .buriedWaterM3 = 0.0,
+            .shallowFluidWaterM3 = 0.0, .buriedFluidWaterM3 = 0.0,
+        };
+        const petrology::SlabDehydrationStep fixedStep{
+            .enteringNearM = 0.0, .enteringFarM = 0.0, .reachedNearM = 0.0, .reachedFarM = 0.0,
+            .enteringKelvin = 1073.15, .enteringSpanK = 0.0, .ambientKelvin = 1073.15, .thermalExponent = 0.0,
+        };
+        petrology::dehydrateSlabMafic(host, fixedStep);
+        const double expectedEclogiteNam = petrology::AnhydrousEclogiteWaterFraction * 1.0e6 * (petrology::BasaltDensity / 1000.0);
+        const double boundAfter1 = host.shallowWaterM3;
+        const double fluidAfter1 = host.shallowFluidWaterM3;
+        requireNear(boundAfter1, expectedEclogiteNam, 1.0e-6, "straddling [3.8, 4.2] GPa step 1 equilibrates to 4 GPa eclogite NAM water");
+        requireNear(boundAfter1 + fluidAfter1, 45'000.0, 1.0e-12, "dehydration step 1 conserves total water");
+        for (int rep = 0; rep < 15; ++rep) {
+            petrology::dehydrateSlabMafic(host, fixedStep);
+        }
+        requireNear(host.shallowWaterM3, boundAfter1, 1.0e-12, "bound water stays strictly invariant over 16 fixed P-T steps");
+        requireNear(host.shallowFluidWaterM3, fluidAfter1, 1.0e-12, "fluid water stays strictly invariant over 16 fixed P-T steps");
+    }
+    // Prior partial dehydration inside [0.5, 4.0] GPa followed by straddling [3.7, 4.2] GPa at 800 C:
+    // must NOT freeze dehydration (regression lock against crediting >4 GPa rock with pre-subduction total water).
+    {
+        const double w2b = petrology::BasaltDensity / 1000.0;
+        petrology::SlabMaficHost host{
+            .basaltM3 = 1.0e6, .shallowBasaltShare = 1.0,
+            .topPressurePa = 2.5e9, .basePressurePa = 2.5e9,
+            .shallowWaterM3 = 0.015 * 1.0e6 * w2b, .buriedWaterM3 = 0.0,
+            .shallowFluidWaterM3 = 0.0, .buriedFluidWaterM3 = 0.0,
+        };
+        petrology::dehydrateSlabMafic(host, {
+            .enteringNearM = 0.0, .enteringFarM = 0.0, .reachedNearM = 0.0, .reachedFarM = 0.0,
+            .enteringKelvin = 625.0 + 273.15, .enteringSpanK = 0.0, .ambientKelvin = 625.0 + 273.15, .thermalExponent = 0.0,
+        });
+        requireNear(host.shallowWaterM3, 0.005 * 1.0e6 * w2b, 1.0e-3, "2.5 GPa 625 C partial dehydration leaves 0.5 wt%");
+        host.topPressurePa = 3.7e9;
+        host.basePressurePa = 4.2e9;
+        petrology::dehydrateSlabMafic(host, {
+            .enteringNearM = 0.0, .enteringFarM = 0.0, .reachedNearM = 0.0, .reachedFarM = 0.0,
+            .enteringKelvin = 1073.15, .enteringSpanK = 0.0, .ambientKelvin = 1073.15, .thermalExponent = 0.0,
+        });
+        const double expectedNam = petrology::AnhydrousEclogiteWaterFraction * 1.0e6 * w2b;
+        requireNear(host.shallowWaterM3, expectedNam, 1.0e-6, "post-partial-dehydration straddling 4 GPa dehydrates smoothly to eclogite NAMs");
+        requireNear(host.shallowWaterM3 + host.shallowFluidWaterM3, 0.015 * 1.0e6 * w2b, 1.0e-12, "two-stage prograde dehydration conserves total water");
+    }
+    // Path-splitting invariance across both table boundaries (0.5 GPa entry & 4.0 GPa exit):
+    // 1 step vs 10 substeps along the same P-T trajectory yields identical final bound and fluid water.
+    {
+        const auto runPath = [](double topPa, double basePa, double depthGainM, int substeps) {
+            petrology::SlabMaficHost h{
+                .basaltM3 = 1.0e6, .shallowBasaltShare = 1.0,
+                .topPressurePa = topPa, .basePressurePa = basePa,
+                .shallowWaterM3 = 60'000.0, .buriedWaterM3 = 0.0,
+                .shallowFluidWaterM3 = 0.0, .buriedFluidWaterM3 = 0.0,
+            };
+            const double dz = depthGainM / double(substeps);
+            for (int k = 0; k < substeps; ++k) {
+                const double z0 = dz * double(k);
+                const double z1 = dz * double(k + 1);
+                petrology::dehydrateSlabMafic(h, {
+                    .enteringNearM = z0, .enteringFarM = z0, .reachedNearM = z1, .reachedFarM = z1,
+                    .enteringKelvin = 1073.15, .enteringSpanK = 0.0, .ambientKelvin = 1073.15, .thermalExponent = 0.0,
+                });
+            }
+            return h;
+        };
+        // Entry across 0.5 GPa ([0.3, 0.7] -> ~[0.4, 0.8] GPa) & exit across 4.0 GPa ([3.8, 4.2] -> ~[3.9, 4.3] GPa).
+        const auto enter1 = runPath(0.3e9, 0.7e9, 3'000.0, 1);
+        const auto enter10 = runPath(0.3e9, 0.7e9, 3'000.0, 10);
+        requireNear(enter10.shallowWaterM3, enter1.shallowWaterM3, 1.0e-12, "0.5 GPa entry 1-vs-10 substep bound invariance");
+        requireNear(enter10.shallowWaterM3 + enter10.shallowFluidWaterM3, 60'000.0, 1.0e-12, "0.5 GPa entry water conservation");
+        const auto exit1 = runPath(3.8e9, 4.2e9, 3'000.0, 1);
+        const auto exit10 = runPath(3.8e9, 4.2e9, 3'000.0, 10);
+        requireNear(exit10.shallowWaterM3, exit1.shallowWaterM3, 1.0e-12, "4.0 GPa exit 1-vs-10 substep bound invariance");
+        requireNear(exit10.shallowWaterM3 + exit10.shallowFluidWaterM3, 60'000.0, 1.0e-12, "4.0 GPa exit water conservation");
+    }
 }
 
 void checkCrustMeltingCreepReactionAndTephra() {

@@ -31,5 +31,10 @@ CarbonSolution equilibrateOceanCarbon(const OceanCarbonEquilibrium& ocean, doubl
 CarbonSolution equilibrateOceanCarbon(double carbonMol, double alkalinityEq, double calciumMol,
                                       double waterKg, double kelvin, double salinityKgM3,
                                       double oxygenWeightPa, double vaporKgM2);
+// Closed-ocean carbonate speciation at fixed dissolved inorganic carbon (DIC), alkalinity, and Ca²⁺:
+// solves exact charge balance for pH, calcite saturation, and CO2(aq) without re-equilibrating air.
+CarbonSolution speciateOceanCarbon(const OceanCarbonEquilibrium& ocean, double dissolvedMol,
+                                   double alkalinityEq, double calciumMol,
+                                   double atmosphereMol = 0.0);
 
 } // namespace derivean::carbon

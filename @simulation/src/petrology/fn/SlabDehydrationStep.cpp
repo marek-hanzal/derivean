@@ -46,12 +46,13 @@ struct HostPath {
         const double farM = flerp(step.enteringFarM, step.reachedFarM, fraction);
         const double maxP = basePa + burialAt(farM);
         const double minP = topPa + burialAt(nearM);
-        if (maxP < MineralWaterMinPressurePa || minP > MineralWaterMaxPressurePa ||
-            std::max(upperK, lowerK) < MineralWaterMinKelvin) return {};
-        // O(1) fast-path for fully suprasolidus deep eclogite (3.0-4.0 GPa, T >= 790 C):
-        // across p >= 5 (3.0-4.0 GPa), WetSolidusC >= 715 C and every corner >= 700 C is 0.03 wt%.
-        if (minP >= 3.0e9 && maxP <= MineralWaterMaxPressurePa && std::min(upperK, lowerK) >= 790.0 + CelsiusZeroK)
-            return {1.0, AnhydrousEclogiteWaterFraction};
+        if (maxP < MineralWaterMinPressurePa || std::max(upperK, lowerK) < MineralWaterMinKelvin) return {};
+        // O(1) fast-path for fully suprasolidus deep eclogite (>= 3.0 GPa, T >= 790 C):
+        // across p >= 5 (3.0-4.0 GPa) and its 4.0 GPa continuation, every corner >= 700 C is 0.03 wt%.
+        if (minP >= 3.0e9 && std::min(upperK, lowerK) >= 790.0 + CelsiusZeroK) {
+            if (maxP <= MineralWaterMaxPressurePa) return {1.0, AnhydrousEclogiteWaterFraction, 0.0, 0.0};
+            if (minP >= MineralWaterMaxPressurePa) return {0.0, 0.0, 1.0, AnhydrousEclogiteWaterFraction};
+        }
 
         const double centre = 0.5 * (nearM + farM);
         const double shift = 0.5 * (farM - nearM) * GaussOffset;
@@ -63,11 +64,13 @@ struct HostPath {
         if (shift == 0.0) return first;
         const auto second = capacity(centre + shift);
         return {0.5 * (first.supportedShare + second.supportedShare),
-                0.5 * (first.capacityFraction + second.capacityFraction)};
+                0.5 * (first.capacityFraction + second.capacityFraction),
+                0.5 * (first.highPressureShare + second.highPressureShare),
+                0.5 * (first.highPressureCap + second.highPressureCap)};
     }
 };
 
-double reachedSurplus(const HostPath& path, double volume, double bound) {
+double reachedSurplus(const HostPath& path, double volume, double bound, double totalWater) {
     if (!(volume > 0.0 && bound > 0.0)) return 0.0;
     const double waterScale = volume * WaterToBasaltVolumeRatio;
     // Fast-exit when bound water is already at or below the global minimum capacity (0.03 wt%).
@@ -96,23 +99,27 @@ double reachedSurplus(const HostPath& path, double volume, double bound) {
     // capacity is non-increasing with temperature. Stalled warming only needs the step endpoint.
     if (step.enteringNearM == step.reachedNearM && step.enteringFarM == step.reachedFarM
         && step.ambientKelvin >= std::max(path.topK, path.baseK))
-        return mineralWaterSurplusM3(path.at(1.0), volume, bound);
-    double surplus = mineralWaterSurplusM3(path.at(1.0), volume, bound);
+        return mineralWaterSurplusM3(path.at(1.0), volume, bound, totalWater);
+    double surplus = mineralWaterSurplusM3(path.at(1.0), volume, bound, totalWater);
     if (surplus >= bound - minRetainedM3) return surplus;
-    surplus = std::max(surplus, mineralWaterSurplusM3(path.at(0.5), volume, bound));
+    surplus = std::max(surplus, mineralWaterSurplusM3(path.at(0.5), volume, bound, totalWater));
     if (surplus >= bound - minRetainedM3) return surplus;
-    return std::max(surplus, mineralWaterSurplusM3(path.at(0.0), volume, bound));
+    return std::max(surplus, mineralWaterSurplusM3(path.at(0.0), volume, bound, totalWater));
 }
 
 } // namespace
 
-double mineralWaterSurplusM3(MineralWaterInterval interval, double basaltM3, double boundM3) {
-    if (!(interval.supportedShare > 0.0 && basaltM3 > 0.0 && boundM3 > 0.0)) return 0.0;
-    // Supported fraction [0.5, 4.0] GPa dehydrates to Hacker (2008) mineral capacity while any
-    // unsupported fraction outside the table retains its current bound-water concentration.
-    const double supportedBoundM3 = interval.supportedShare * boundM3;
-    const double supportedCapM3 = interval.capacityFraction * basaltM3 * WaterToBasaltVolumeRatio;
-    return std::max(0.0, supportedBoundM3 - supportedCapM3);
+double mineralWaterSurplusM3(MineralWaterInterval interval, double basaltM3, double boundM3, double totalWaterM3) {
+    const double reactedShare = std::min(1.0, std::max(0.0, interval.supportedShare) + std::max(0.0, interval.highPressureShare));
+    if (!(reactedShare > 0.0 && basaltM3 > 0.0 && boundM3 > 0.0)) return 0.0;
+    // Low-P/low-T unreacted rock (1 - reactedShare) retains its pre-reaction inventory
+    // totalM3 = bound + liberated fluid (strictly idempotent across fixed P-T steps and
+    // path-split invariant across 0.5 GPa entry), while P > 4.0 GPa rock continues smoothly
+    // onto the 4.0 GPa Hacker (2008) boundary capacity without freezing prior dehydration.
+    const double totalM3 = totalWaterM3 >= 0.0 ? std::max(boundM3, totalWaterM3) : boundM3;
+    const double capFraction = std::max(0.0, interval.capacityFraction) + std::max(0.0, interval.highPressureCap);
+    const double retainedCapM3 = (1.0 - reactedShare) * totalM3 + capFraction * basaltM3 * WaterToBasaltVolumeRatio;
+    return std::max(0.0, boundM3 - retainedCapM3);
 }
 
 double liberateMineralWater(double& boundM3, double& fluidM3, double surplusM3) {
@@ -148,7 +155,8 @@ void dehydrateSlabMafic(SlabMaficHost& host, const SlabDehydrationStep& step) {
     const HostPath shallow{step, topPa, boundaryPa, topK, boundaryK};
     if (upper == 1.0) {
         const double bound = host.shallowWaterM3 + host.buriedWaterM3;
-        const double surplus = reachedSurplus(shallow, host.basaltM3, bound);
+        const double total = bound + host.shallowFluidWaterM3 + host.buriedFluidWaterM3;
+        const double surplus = reachedSurplus(shallow, host.basaltM3, bound, total);
         const double upperSurplus = surplus * (host.shallowWaterM3 / bound);
         liberateMineralWater(host.shallowWaterM3, host.shallowFluidWaterM3, upperSurplus);
         liberateMineralWater(host.buriedWaterM3, host.buriedFluidWaterM3, surplus - upperSurplus);
@@ -166,9 +174,11 @@ void dehydrateSlabMafic(SlabMaficHost& host, const SlabDehydrationStep& step) {
     const HostPath buried{step, boundaryPa, buriedBasePa, boundaryK, buriedBaseK};
     const double buriedVolume = host.basaltM3 * (buriedEndShare - upper);
     liberateMineralWater(host.shallowWaterM3, host.shallowFluidWaterM3,
-                         reachedSurplus(shallow, shallowVolume, host.shallowWaterM3));
+                         reachedSurplus(shallow, shallowVolume, host.shallowWaterM3,
+                                        host.shallowWaterM3 + host.shallowFluidWaterM3));
     liberateMineralWater(host.buriedWaterM3, host.buriedFluidWaterM3,
-                         reachedSurplus(buried, buriedVolume, host.buriedWaterM3));
+                         reachedSurplus(buried, buriedVolume, host.buriedWaterM3,
+                                        host.buriedWaterM3 + host.buriedFluidWaterM3));
 }
 
 } // namespace derivean::petrology

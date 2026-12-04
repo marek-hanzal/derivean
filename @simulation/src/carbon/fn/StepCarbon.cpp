@@ -97,11 +97,17 @@ void stepCarbon(CarbonContext& ctx, double dtYears, core::Workers* workers,
     };
     double stepTempK = ctx.climate.surfaceKelvin;
     auto ocean = makeOcean(stepTempK);
+    double netCalciteDelta = 0.0;
     const auto equilibrate = [&](double calcium) {
-        return equilibrateOceanCarbon(ocean, mobile, 2.0 * calcium, calcium);
+        const auto eq = equilibrateOceanCarbon(ocean, mobile, 2.0 * calcium, calcium);
+        if (!(waterKg > 0.0 && lidOpen < 1.0)) return eq;
+        // Under partial sea-ice cover, blend open-air gas exchange with the ice-sealed ocean DIC
+        // and recompute pH, calcite saturation, and CO2(aq) from the actual resulting composition.
+        const double closedOceanDissMol = std::clamp(oldDissMol - netCalciteDelta, 0.0, mobile);
+        const double actualDissMol = std::clamp(std::lerp(closedOceanDissMol, eq.dissolvedMol, lidOpen), 0.0, mobile);
+        return speciateOceanCarbon(ocean, actualDissMol, 2.0 * calcium, calcium, std::max(0.0, mobile - actualDissMol));
     };
     auto solution = equilibrate(carbon.dissolvedCalciumMol);
-    double netCalciteDelta = 0.0;
     if (dtYears > 0.0 && ocean.solutionKg > 0.0
         && (carbon.silicateCalciumMol > 0.0 || carbon.carbonateMol > 0.0
             || carbon.buriedCarbonateMol > 0.0 || carbon.dissolvedCalciumMol > 0.0)) {
@@ -168,7 +174,8 @@ void stepCarbon(CarbonContext& ctx, double dtYears, core::Workers* workers,
             constexpr double CalcitePrecipOrder = 1.9;        // Zhong & Mucci (1989) Table 2; Zeebe & Westbroek (2003)
             constexpr double OceanCarbonateResidenceYr = 1.0e5; // Broecker & Peng (1982); Zeebe & Westbroek (2003)
             constexpr double InvOceanCarbonateTau = 1.0 / OceanCarbonateResidenceYr;
-            const double eqExtent = calciteExtent(ocean, solution, mobile, carbon.dissolvedCalciumMol, carbon.carbonateMol);
+            const double eqExtent = calciteExtent(ocean, solution, mobile, carbon.dissolvedCalciumMol, carbon.carbonateMol,
+                                                  waterKg > 0.0 ? std::clamp(oldDissMol - netCalciteDelta, 0.0, mobile) : -1.0, lidOpen);
             double extent = 0.0;
             if (eqExtent > 0.0) {
                 const double excessOmega = std::max(0.0, solution.calciteSaturation - 1.0);
@@ -204,7 +211,8 @@ void stepCarbon(CarbonContext& ctx, double dtYears, core::Workers* workers,
             }
         }
     } else {
-        const double extent = calciteExtent(ocean, solution, mobile, carbon.dissolvedCalciumMol, carbon.carbonateMol);
+        const double extent = calciteExtent(ocean, solution, mobile, carbon.dissolvedCalciumMol, carbon.carbonateMol,
+                                            waterKg > 0.0 ? std::clamp(oldDissMol - netCalciteDelta, 0.0, mobile) : -1.0, lidOpen);
         if (extent != 0.0) {
             mobile -= extent;
             netCalciteDelta += extent;
@@ -213,16 +221,8 @@ void stepCarbon(CarbonContext& ctx, double dtYears, core::Workers* workers,
             solution = equilibrate(carbon.dissolvedCalciumMol);
         }
     }
-    if (waterKg > 0.0 && lidOpen < 1.0) {
-        // Keep dissolved seafloor calcite inside the ice-sealed ocean before blending open-air gas exchange.
-        const double closedOceanDissMol = std::clamp(oldDissMol - netCalciteDelta, 0.0, mobile);
-        const double finalDissMol = std::clamp(std::lerp(closedOceanDissMol, solution.dissolvedMol, lidOpen), 0.0, mobile);
-        ctx.co2Bar = std::max(0.0, mobile - finalDissMol) / CarbonMolPerBar;
-        carbon.dissolvedMol = finalDissMol;
-    } else {
-        ctx.co2Bar = solution.atmosphereMol / CarbonMolPerBar;
-        carbon.dissolvedMol = solution.dissolvedMol;
-    }
+    ctx.co2Bar = solution.atmosphereMol / CarbonMolPerBar;
+    carbon.dissolvedMol = solution.dissolvedMol;
     carbon.oceanPH = solution.pH;
     carbon.calciteSaturation = solution.calciteSaturation;
     refreshBoiling();

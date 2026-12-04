@@ -137,8 +137,33 @@ MarineCloud marineCloud(DryGasColumn dry, double availableWaterKgM2, double seaK
     // envelope or at the available inventory, shortening the layer likewise.
     const double theoretical = 0.5 * (qBase - qTop) * moistMass;
     if (!(theoretical > 0.0)) return {};
-    const double liquid = std::min({theoretical, NearAdiabaticPathKgM2, availableWaterKgM2});
-    const double portion = std::sqrt(liquid / theoretical);
+    const double dryLiftMass = (pressure - base.pressure) / physics::Gravity;
+    const double subCloudVapor = qBase * dryLiftMass;
+    // Conserve the column water inventory: never fabricate sub-cloud or in-cloud vapor
+    // beyond availableWaterKgM2 (even when marineBoundaryRh moistens the parcel LCL estimate).
+    if (subCloudVapor >= availableWaterKgM2) return {};
+    const auto layerVaporAt = [&](double p) {
+        const double liq = p * p * theoretical;
+        const double cloudyGas = std::max(0.0, p * moistMass - liq);
+        return subCloudVapor + std::fma(0.5 * p, qTop - qBase, qBase) * cloudyGas;
+    };
+    const auto totalWaterAt = [&](double p) {
+        return layerVaporAt(p) + p * p * theoretical;
+    };
+
+    double liquid = std::min({theoretical, NearAdiabaticPathKgM2, availableWaterKgM2});
+    double portion = std::sqrt(liquid / theoretical);
+    if (totalWaterAt(portion) > availableWaterKgM2) {
+        double lo = 0.0, hi = portion;
+        for (int step = 0; step < 52; ++step) {
+            const double mid = std::midpoint(lo, hi);
+            if (totalWaterAt(mid) <= availableWaterKgM2) lo = mid;
+            else hi = mid;
+        }
+        portion = lo;
+        liquid = portion * portion * theoretical;
+        if (!(liquid > 0.0)) return {};
+    }
 
     CloudColumn cloud;
     cloud.liquidKgM2 = liquid;
@@ -152,9 +177,8 @@ MarineCloud marineCloud(DryGasColumn dry, double availableWaterKgM2, double seaK
 
     // Integrate gas below the deck, then use the exact column complement
     // above. The liquid path is already part of the same airborne water.
-    const double dryLiftMass = (pressure - base.pressure) / physics::Gravity;
     const double cloudyGas = std::max(0.0, portion * moistMass - liquid);
-    const double vaporBelow = qBase * dryLiftMass + std::fma(0.5 * portion, qTop - qBase, qBase) * cloudyGas;
+    const double vaporBelow = layerVaporAt(portion);
     const double dryBelow = dryLiftMass + cloudyGas - vaporBelow;
     const double dryAbove = std::clamp(1.0 - dryBelow / gas.dryKgM2, 0.0, 1.0);
     const double remainingVapor = availableWaterKgM2 - liquid;

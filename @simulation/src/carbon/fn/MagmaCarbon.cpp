@@ -77,20 +77,26 @@ void stepUreyDecarbonation(CarbonContext& ctx, double dtYears) {
 }
 
 double calciteExtent(const OceanCarbonEquilibrium& ocean, CarbonSolution initial,
-                     double mobile, double calcium, double calcite) {
+                     double mobile, double calcium, double calcite,
+                     double closedOceanDissMol, double lidOpen) {
     if (!(ocean.calciteSolubility > 0.0)) return 0.0;
     // One mole of calcite removes one mole of DIC and calcium, and two
     // equivalents of alkalinity (Krissansen-Totton et al. 2018, credits/ctx.md).
     if (initial.calciteSaturation == 1.0) return 0.0;
     const bool precipitating = initial.calciteSaturation > 1.0;
     const double sign = precipitating ? 1.0 : -1.0;
-    const double limit = precipitating ? std::min(mobile, calcium) : calcite;
+    const bool partialLid = closedOceanDissMol >= 0.0 && lidOpen < 1.0;
+    const double limit = precipitating ? std::min({mobile, calcium, partialLid ? initial.dissolvedMol : mobile}) : calcite;
     if (!(limit > 0.0)) return 0.0;
     const auto residual = [&](double distance) {
-        const double extent = sign * distance;
-        const double ca = calcium - extent;
-        const double saturation = equilibrateOceanCarbon(ocean, mobile - extent, 2.0 * ca, ca).calciteSaturation;
-        return sign * (saturation - 1.0);
+        const double extent = sign * distance, ca = calcium - extent, remMobile = mobile - extent;
+        const auto eq = equilibrateOceanCarbon(ocean, remMobile, 2.0 * ca, ca);
+        double sat = eq.calciteSaturation;
+        if (partialLid) {
+            const double actualDic = std::clamp(std::lerp(std::clamp(closedOceanDissMol - extent, 0.0, remMobile), eq.dissolvedMol, lidOpen), 0.0, remMobile);
+            sat = speciateOceanCarbon(ocean, actualDic, 2.0 * ca, ca).calciteSaturation;
+        }
+        return sign * (sat - 1.0);
     };
 
     // Start at the aqueous saturation scale. Even a tiny pond can contact
@@ -101,8 +107,7 @@ double calciteExtent(const OceanCarbonEquilibrium& ocean, CarbonSolution initial
     double fHigh = residual(high);
     while (fHigh > 0.0) {
         if (high >= limit) return sign * limit;
-        low = high;
-        fLow = fHigh;
+        low = high; fLow = fHigh;
         high = std::min(limit, 2.0 * high);
         fHigh = residual(high);
     }

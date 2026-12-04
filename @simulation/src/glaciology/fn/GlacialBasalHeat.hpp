@@ -31,4 +31,18 @@ double glenRateFactorPa3S(double kelvin);
 // Evaluates the exact closed ice-bed basal thermal energy balance with strict freezing gate.
 BasalThermalState evaluateBasalThermalState(const BasalThermalInput& in);
 
+// Internal Glen (1955) creep strain-heating flux q_def = (2/(n+2)) A(T_b,geo) tau_b^4 h (W/m^2)
+// evaluated at the conductive/Robin basal temperature T_b,geo <= T_pmp
+// (Paterson 1994 Ch. 10; Cuffey & Paterson 2010 §8.2 & §9.2).
+double glenDeformationHeatFluxWm2(double iceThicknessM, double surfaceKelvin,
+                                  double geothermalFluxWm2, double basalShearStressPa,
+                                  double netAccumMYr = 0.0, bool airSaturated = false);
+
+// Evaluates the closed basal thermal balance including internal Glen creep dissipation prior to
+// sliding onset; single shared owner for ice-sheet dynamics (StepGlaciology / ShallowIceFlow)
+// and glacial erosion (GlacialErosion).
+BasalThermalState evaluateBasalThermalWithCreep(double iceThicknessM, double surfaceKelvin,
+                                                double geothermalFluxWm2, double basalShearStressPa,
+                                                double netAccumMYr = 0.0, bool airSaturated = false);
+
 } // namespace derivean::glaciology

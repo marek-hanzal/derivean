@@ -149,7 +149,6 @@ double stepGlaciology(GlaciologyContext& ctx, double dtYears, core::Workers* wor
     const double dtSub = dtYears / double(substeps);
     const double maxTotalIceWaterM3 = std::max(0.0, ctx.ocean.surfaceWater - ctx.freshwaterVolumeM3) + ctx.iceSheetWaterM3;
     constexpr double RhoG = IceDensityKgM3 * physics::Gravity;
-    constexpr double CreepCoeff = 2.0 / (GlenExponentN + 2.0);
 
     for (int step = 0; step < substeps; ++step) {
         forGlacierCells(n, workers, [&](int begin, int end) {
@@ -199,13 +198,8 @@ double stepGlaciology(GlaciologyContext& ctx, double dtYears, core::Workers* wor
                 }
                 const double dh = ws.dhMbM[i] > 0.0 ? (ws.dhMbM[i] * accumScale) : ws.dhMbM[i];
                 const double tauBPa = std::min(IceBasalYieldStressPa, RhoG * hAfterMb * maxSlope);
-                const double aGlenYr = glenRateFactorPa3S(ws.iceSurfTempK[i]) * astronomy::JulianYear;
-                const double qDefWm2 = tauBPa * (CreepCoeff * aGlenYr * (tauBPa * tauBPa * tauBPa) * hAfterMb / astronomy::JulianYear);
-                const BasalThermalState basal = evaluateBasalThermalState({
-                    .iceThicknessM = hAfterMb, .surfaceKelvin = ws.iceSurfTempK[i],
-                    .geothermalFluxWm2 = ws.geothermalWm2[i], .frictionalFluxWm2 = qDefWm2,
-                    .netAccumMYr = dh > 0.0 ? (dh / dtSub) : 0.0,
-                });
+                const BasalThermalState basal = evaluateBasalThermalWithCreep(
+                    hAfterMb, ws.iceSurfTempK[i], ws.geothermalWm2[i], tauBPa, dh > 0.0 ? (dh / dtSub) : 0.0);
                 ws.basalWarmFactor[i] = basal.warmBedFactor;
                 ws.basalMeltM[i] = std::min(hAfterMb, basal.basalMeltMPerYr * dtSub);
             }

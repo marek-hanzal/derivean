@@ -34,28 +34,12 @@ double basaltHydratedFraction(const CrustState& crust, std::size_t cell,
     return satMassKg > 0.0 ? std::clamp((waterVol * physics::LiquidEquivalentDensity) / satMassKg, 0.0, 1.0) : 0.0;
 }
 
-double sedimentPoreSaturation(const ColumnLoadView& view, std::size_t cell, double poreVolumeM3) {
+double sedimentPoreSaturation(const CrustState& crust, std::size_t cell, double poreVolumeM3) {
     // Strictly read recorded sediment pore water rather than fabricating water from surface depth;
     // water enters and leaves pores conservatively via stepCrustWater (Athy 1930; Sclater & Christie 1980).
-    if (!view.crust.alteredCrust.empty() && poreVolumeM3 > 0.0 && view.crust.alteredCrust[cell].sedimentPoreWater > 0.0)
-        return std::clamp(view.crust.alteredCrust[cell].sedimentPoreWater / poreVolumeM3, 0.0, 1.0);
+    if (!crust.alteredCrust.empty() && poreVolumeM3 > 0.0 && crust.alteredCrust[cell].sedimentPoreWater > 0.0)
+        return std::clamp(crust.alteredCrust[cell].sedimentPoreWater / poreVolumeM3, 0.0, 1.0);
     return 0.0;
-}
-
-petrology::CompactedSediment compactedSedimentAt(const ColumnLoadView& view, std::size_t cell,
-                                                 double area, double inverseArea) {
-    const double felSedM = view.crust.sediment.empty() ? 0.0 : view.crust.sediment[cell] * inverseArea;
-    const double basSedM = view.crust.basaltSediment.empty() ? 0.0 : view.crust.basaltSediment[cell] * inverseArea;
-    if (!(felSedM + basSedM > 0.0)) return {};
-    // Continuous Athy (1930) / Sclater & Christie (1980) compaction conserving solid-grain
-    // mass and accounting for pore-water overburden when submerged or hydrated.
-    auto comp = petrology::compactSedimentColumn(felSedM, basSedM, 0.0);
-    const double sat = sedimentPoreSaturation(view, cell, comp.poreHeightM * area);
-    if (sat > 0.0 && comp.compactedThicknessM > 0.0) {
-        comp.poreWaterMassKgM2 = comp.poreHeightM * sat * physics::LiquidEquivalentDensity;
-        comp.bulkDensityKgM3 = (comp.solidMassKgM2 + comp.poreWaterMassKgM2) / comp.compactedThicknessM;
-    }
-    return comp;
 }
 
 // Perple_X MORB gabbro -> garnet granulite -> eclogite P-T densification (Davies et al. 2024;
@@ -116,7 +100,7 @@ ColumnLoad evaluateColumnLoad(const ColumnLoadView& view, std::size_t cell, doub
     // V_melt = V_solid / MoltenDensityFactor (Stolper et al. 1981; Lange & Carmichael 1987).
     constexpr double InvMoltenDensityFactor = 1.0 / petrology::MoltenDensityFactor;
     addLayer(magma.lava.volume * InvMoltenDensityFactor, petrology::BasaltDensity * petrology::MoltenDensityFactor, false);
-    const auto sed = compactedSedimentAt(view, cell, area, inverseArea);
+    const auto sed = compactedSedimentAt(view.crust, cell, area);
     if (sed.compactedThicknessM > 0.0) {
         sinking.sedimentShare = addLayer(sed.compactedThicknessM * area, sed.bulkDensityKgM3, true);
         sinking.sedimentExcessKgM2 = sinking.sedimentShare * sed.compactedThicknessM
@@ -199,6 +183,23 @@ ColumnLoad evaluateColumnLoad(const ColumnLoadView& view, std::size_t cell, doub
 }
 
 } // namespace
+
+petrology::CompactedSediment compactedSedimentAt(const CrustState& crust, std::size_t cell, double area) {
+    if (!(area > 0.0)) return {};
+    const double inverseArea = 1.0 / area;
+    const double felSedM = crust.sediment.empty() ? 0.0 : crust.sediment[cell] * inverseArea;
+    const double basSedM = crust.basaltSediment.empty() ? 0.0 : crust.basaltSediment[cell] * inverseArea;
+    if (!(felSedM + basSedM > 0.0)) return {};
+    // Continuous Athy (1930) / Sclater & Christie (1980) compaction conserving solid-grain
+    // mass and accounting for pore-water overburden when submerged or hydrated.
+    auto comp = petrology::compactSedimentColumn(felSedM, basSedM, 0.0);
+    const double sat = sedimentPoreSaturation(crust, cell, comp.poreHeightM * area);
+    if (sat > 0.0 && comp.compactedThicknessM > 0.0) {
+        comp.poreWaterMassKgM2 = comp.poreHeightM * sat * physics::LiquidEquivalentDensity;
+        comp.bulkDensityKgM3 = (comp.solidMassKgM2 + comp.poreWaterMassKgM2) / comp.compactedThicknessM;
+    }
+    return comp;
+}
 
 ColumnLoad columnLoadAt(const ColumnLoadView& view, std::size_t cell) {
     return evaluateColumnLoad(view, cell, lithosphereDepthAt(view.lid, view.lithosphereM, cell), true);

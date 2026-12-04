@@ -625,6 +625,30 @@ void probe8WarmSheetWorkerRaceAndSiaCflConvergence() {
     require(hSingle[apex] <= apexAfter1, "follow-up SIA step must not reverse flow back into apex");
 }
 
+void probe9SharedBasalThermalCreepParity() {
+    // External-audit P2 #6 lock: StepGlaciology, ShallowIceFlow, and GlacialErosion share a single
+    // Glen creep strain-heating evaluator at the conductive/Robin basal temperature T_b,geo <= T_pmp.
+    constexpr double hIceM = 2000.0;
+    constexpr double surfK = 230.0;
+    constexpr double qGeoWm2 = 0.032;
+    constexpr double tauBPa = 100'000.0;
+    const double qDef = glaciology::glenDeformationHeatFluxWm2(hIceM, surfK, qGeoWm2, tauBPa, 0.0);
+    // Surface-evaluated A(230 K) would severely underestimate basal shear heating (> 20x lower).
+    const double qDefSurfaceWrong = (2.0 / (glaciology::GlenExponentN + 2.0))
+        * glaciology::glenRateFactorPa3S(surfK) * (tauBPa * tauBPa * tauBPa * tauBPa) * hIceM;
+    const auto withCreep = glaciology::evaluateBasalThermalWithCreep(hIceM, surfK, qGeoWm2, tauBPa, 0.0);
+    const auto surfaceWrong = glaciology::evaluateBasalThermalState({
+        .iceThicknessM = hIceM, .surfaceKelvin = surfK,
+        .geothermalFluxWm2 = qGeoWm2, .frictionalFluxWm2 = qDefSurfaceWrong,
+    });
+    require(qDef > 2.5 * qDefSurfaceWrong,
+            "basal Glen creep heat flux evaluates A(T) at warm basal boundary layer, not cold ice top");
+    require(withCreep.warmBedFactor == 1.0 && surfaceWrong.warmBedFactor == 0.0,
+            "shared evaluateBasalThermalWithCreep triggers temperate bed consistently across ice & erosion");
+    std::cout << "  [Probe 9] shared qDef=" << qDef << " W/m^2 (vs surface-T " << qDefSurfaceWrong
+              << " W/m^2), warmBed=" << withCreep.warmBedFactor << "\n";
+}
+
 } // namespace
 
 void testGlaciology() {
@@ -636,4 +660,5 @@ void testGlaciology() {
     probe6CheckpointAndStructuralContract();
     probe7BasalMeltZeroPrecipSubmergedLakeAndZeroIceErosion();
     probe8WarmSheetWorkerRaceAndSiaCflConvergence();
+    probe9SharedBasalThermalCreepParity();
 }
