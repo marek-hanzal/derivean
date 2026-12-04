@@ -198,6 +198,7 @@ terrain::TerrainContext planetTerrainContext(const Planet& planet) {
         planet.seed, planet.time, planet.state.surfaceThermalResponse,
         planet.state.mantlePotentialKelvin, planet.state.surfacePressurePa,
         planet.state.lithosphereM, planet.primitiveSilicaMassFraction,
+        &planet.tectonics.fabric,
     };
 }
 

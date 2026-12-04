@@ -126,6 +126,7 @@ void accumulateNetworkFlow(HydrologyContext& ctx, RiverWorkspace& ws, const Rout
 double riverChannelWidthM(double dischargeM3Yr, double maxWidthM);
 double fergusonChurchSettlingMs(double grainDiameterM, double grainDensityKgM3, double fluidDensityKgM3);
 double rockErodibilityRelative(petrology::Basement basement);
+double rockErodibilityRelative(petrology::Basement basement, double felsicShare, double cratonKeel);
 double streamPowerRateMYr(double dischargeM3Yr, double maxWidthM);
 double unifiedStreamPowerEfficiency();
 double channelEffectiveSettlingMYr(double dischargeM3Yr, double widthM, double slope);

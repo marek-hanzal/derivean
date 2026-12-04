@@ -14,6 +14,7 @@
 #include "tectonics/fn/CrustTransport.hpp"
 #include "tectonics/fn/LidCooling.hpp"
 #include "tectonics/fn/SlabGeometry.hpp"
+#include "tectonics/fn/StructuralFabric.hpp"
 #include "tectonics/fn/Subduction.hpp"
 #include "tectonics/type/CrustState.hpp"
 
@@ -230,6 +231,7 @@ void stepTectonics(const TectonicsContext& ctx, double dtYears, LidHeat lidHeat,
                        ctx.surfacePressurePa, ctx.boilingKelvin, ctx.lithosphereM, ctx.interiorBasalt, ctx.water},
                       dtYears, workers);
     }
+    updateStructuralFabric(ctx, dtYears, sc.stepEdgeSlip, workers);
 }
 
 } // namespace derivean::tectonics

@@ -45,13 +45,19 @@ bool runAndersonPicard(const RheologyContext& ctx, const LidMomentumGeometry& ge
     bool stateMatchesBest = false;
     bool hasSavedBest = false;
 
+    const bool hasFabric = ctx.fabricAxis.size() == nSize && ctx.fabricAnisotropy.size() == nSize;
+    if (hasFabric) ws.fabricYieldScale.assign(nSize, 1.0);
+    else ws.fabricYieldScale.clear();
+
     profile::StepProfile* prof = profile::activeProfile();
     for (int pass = 0; pass <= MaxPicardPasses; ++pass) {
         if (prof) prof->picardPasses.fetch_add(1, std::memory_order_relaxed);
+        if (hasFabric && pass > 0) updateFabricYieldScale(ctx, geometry, workers, ws);
+        const double* fabricPtr = ws.fabricYieldScale.size() == nSize ? ws.fabricYieldScale.data() : nullptr;
         forRheologyCells(n, workers, [&](int begin, int end) {
             computeLidLengthSquaredBatch(begin, end, ws.cachedLid.data(), ws.rates.data(),
                                          ws.strengthMeta.data(), ws.strengthLayers.data(),
-                                         ws.updated.data());
+                                         ws.updated.data(), fabricPtr);
         });
 
         if (pass > 0) {
@@ -122,6 +128,7 @@ bool runAndersonPicard(const RheologyContext& ctx, const LidMomentumGeometry& ge
     }
 
     recoverLidShearRates(grid, geometry, forcing, lidWs, ws.lengthSquared, ws.rates, stateMatchesBest, workers);
+    if (hasFabric) updateFabricYieldScale(ctx, geometry, workers, ws);
     projectLidVelocity(grid, geometry, lidWs, ctx.lid.velocity, workers);
     return stateMatchesBest;
 }

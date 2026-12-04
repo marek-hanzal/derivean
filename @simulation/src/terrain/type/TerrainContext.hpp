@@ -9,6 +9,7 @@
 #include "ocean/type/OceanState.hpp"
 #include "rheology/type/LidState.hpp"
 #include "tectonics/type/CrustState.hpp"
+#include "tectonics/type/StructuralFabric.hpp"
 #include "tectonics/type/TectonicsContext.hpp"
 #include "volcanism/type/VolcanicFlow.hpp"
 #include "weather/type/ClimateState.hpp"
@@ -37,6 +38,7 @@ struct TerrainContext {
     double surfacePressurePa{};
     double lithosphereM{};
     double primitiveSilicaMassFraction{0.45};
+    const tectonics::StructuralFabric* structuralFabric{};
 
     tectonics::ColumnLoadView columnLoadView() const {
         return {

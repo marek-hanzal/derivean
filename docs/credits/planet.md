@@ -138,7 +138,19 @@ Conrad, C. P., and Molnar, P. (1997). The growth of Rayleigh–Taylor-type insta
 ### England and McKenzie 1982; Tackley 2000: thin-sheet mobility and yielding
 England, P., McKenzie, D. (1982). A thin viscous sheet model for continental deformation. *Geophysical Journal of the Royal Astronomical Society* 70(2), 295–321. [DOI](https://doi.org/10.1111/j.1365-246X.1982.tb04969.x)
 
-Bird, P. (1998). Testing hypotheses on plate-driving mechanisms with global lithosphere models including topography, thermal structure, and faults. *Journal of Geophysical Research: Solid Earth* 103(B5), 10115–10129. Together with England & McKenzie (1982), establishes the ~200–250 km horizontal element scale ($h \gtrsim H_{\text{lith}}$) where spherical 2D thin-sheet lithospheric mechanics is physically valid, informing `AuthoritativeGlobeLevel = 5` (10,242 Voronoi cells, ~223 km spacing) in `SpherePlanet.hpp`. [DOI](https://doi.org/10.1029/98JB00198)
+Bird, P. (1998). Testing hypotheses on plate-driving mechanisms with global lithosphere models including topography, thermal structure, and faults. *Journal of Geophysical Research: Solid Earth* 103(B5), 10115–10129. Together with England & McKenzie (1982), establishes the ~200–250 km horizontal element scale ($h \gtrsim H_{\text{lith}}$) where spherical 2D thin-sheet lithospheric mechanics is physically valid, informing `DefaultGridLevel = 5` (10,242 Voronoi cells, ~223.2 km spacing) in `@simulation/src/planet/type/Planet.hpp` and the L5 structural/kinematic contract in `@simulation/src/tectonics/fn/StructuralFabric.cpp` and `@simulation/src/terrain/fn/StructuralQuery.cpp`. [DOI](https://doi.org/10.1029/98JB00198)
+
+### Vauchez et al. 1998; Tommasi and Vauchez 2001: structural fabric anisotropy and directional suture reactivation
+Vauchez, A., Tommasi, A., and Barruol, G. (1998). Rheological heterogeneity, mechanical anisotropy and deformation of the continental lithosphere. *Tectonophysics* 296(1–2), 61–86. [DOI](https://doi.org/10.1016/S0040-1951(98)00137-1)
+
+Tommasi, A., and Vauchez, A. (2001). Continental rifting parallel to ancient collisional belts: an effect of the mechanical anisotropy of the lithospheric mantle. *Earth and Planetary Science Letters* 185(1–2), 199–210. [DOI](https://doi.org/10.1016/S0040-1951(00)00232-9)
+- **Model:** Inherited lattice-preferred orientation (LPO) and crustal shear-zone fabric produce persistent directional mechanical anisotropy (`anisotropy` saturating over ~40 km finite shear slip, ~3× yield-strength softening when local deformation aligns with the fossil strike) so ancient sutures reactivate preferentially along their inherited trend rather than behaving as purely isotropic scalar damage.
+- **Used in:** `@simulation/src/tectonics/type/StructuralFabric.hpp`, `@simulation/src/tectonics/fn/StructuralFabric.cpp`, `@simulation/src/tectonics/fn/NematicFabric.cpp`, `@simulation/src/tectonics/fn/CrustFabricTransport.cpp`, `@simulation/src/rheology/fn/RheologyDamage.cpp` (`updateFabricYieldScale`), `@simulation/src/rheology/fn/LidStrengthProfile.cpp`, `@simulation/src/rheology/fn/LidPlasticDamage.cpp`, and `@simulation/src/terrain/fn/StructuralQuery.cpp`.
+
+### Bosscher and Schlager 1992: photic-zone marine carbonate production
+Bosscher, H., and Schlager, W. (1992). Computer simulation of reef growth. *Sedimentology* 39(3), 503–512. [DOI](https://doi.org/10.1111/j.1365-3091.1992.tb02130.x)
+- **Model:** Light-limited shallow marine carbonate production tapers across the upper ~200 m photic zone (`PhoticCarbonateDepthM = 200.0`) on warm low-to-mid latitude shelves.
+- **Used in:** `@simulation/src/tectonics/fn/StructuralRegime.cpp` (`computeTargetFacies`).
 
 England, P., McKenzie, D. (1983). Correction to: a thin viscous sheet model for continental deformation. *Geophysical Journal of the Royal Astronomical Society* 73(2), 523–532. Equations 2–6 describe the incompressible strain and the depth-integrated force. [DOI](https://doi.org/10.1111/j.1365-246X.1983.tb03328.x)
 

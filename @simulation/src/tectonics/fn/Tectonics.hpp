@@ -40,6 +40,8 @@ struct TectonicsScratch {
     std::vector<double> flux;
     std::vector<double> edgeClosing;
     std::vector<double> stepEdgeSlip;
+    std::vector<geometry::Vec3> fabricAxis;
+    std::vector<float> fabricAnisotropy;
 };
 
 double slabVolumeAt(const TectonicsState& tectonics, std::size_t cell);

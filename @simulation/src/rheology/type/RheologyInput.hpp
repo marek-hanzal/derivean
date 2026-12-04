@@ -42,6 +42,8 @@ struct RheologyContext {
     double& lithosphereM;
     double& lastForceError;
     bool& lastSolveConverged;
+    std::span<const geometry::Vec3> fabricAxis{};
+    std::span<const float> fabricAnisotropy{};
 };
 
 } // namespace derivean::rheology

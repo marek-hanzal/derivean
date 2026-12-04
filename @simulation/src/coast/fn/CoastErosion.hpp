@@ -1,5 +1,6 @@
 #pragma once
 
+#include "tectonics/type/StructuralFabric.hpp"
 #include "tectonics/type/SurfaceExchange.hpp"
 #include "ocean/fn/Marine.hpp"
 
@@ -28,8 +29,10 @@ struct CoastErosionInput {
 };
 
 // Retreat and subaqueous deposition on the committed marine shoreline.
-// If provided, exchanges accumulate source-equivalent cuts and deposits per cell.
+// If provided, exchanges accumulate source-equivalent cuts and deposits per cell,
+// and fabric accumulates wave-cut coastal retreat and coastal exhumation per cell.
 void erodeCoasts(const CoastErosionInput& input, double dtYears, core::Workers* workers = nullptr,
-                 std::span<tectonics::SurfaceExchange> exchange = {});
+                 std::span<tectonics::SurfaceExchange> exchange = {},
+                 std::span<tectonics::CellFabric> fabric = {});
 
 } // namespace derivean::coast

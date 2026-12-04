@@ -11,7 +11,8 @@
 namespace derivean::rheology {
 
 LidPlasticResponse lidPlasticResponse(const LidStrengthMeta& meta, const LidStrengthLayers& layers,
-                                      double strainPerSecond, double extensionShare) {
+                                      double strainPerSecond, double extensionShare,
+                                      double fabricYieldScale) {
     if (!meta.valid || !(strainPerSecond > 0.0)) return {};
     const double rate = std::max(MinimumStrain, strainPerSecond);
     const double cap = double(meta.localMaxViscosity);
@@ -24,14 +25,16 @@ LidPlasticResponse lidPlasticResponse(const LidStrengthMeta& meta, const LidStre
         ? flerp(1.0, gougeStrike, 2.0 * extClamped)
         : flerp(gougeStrike, gougeExt, 2.0 * (extClamped - 0.5));
     const double intactBlend = double(meta.intactBlend);
+    const double fabricScale = std::clamp(fabricYieldScale, 0.0, 1.0);
     const bool damaged = decodeMetaDamaged(meta.valid);
     // Bit-identical cap fast-path on intact rock: conservative lower bound across all 8 layers.
-    if (!damaged && double(meta.minYield) * std::min(anderson, gougeAnderson) >= sigmaCap) return {};
+    if (!damaged && double(meta.minYield) * std::min(anderson, gougeAnderson) * fabricScale >= sigmaCap) return {};
     double strainSum = 0.0;
     double workSum = 0.0;
     for (int layer = 0; layer < 8; ++layer) {
-        const double yield = flerp(double(layers.yieldGouge[size_t(layer)]) * gougeAnderson,
-                                   double(layers.yieldIntact[size_t(layer)]) * anderson, intactBlend);
+        const double gougeY = double(layers.yieldGouge[size_t(layer)]) * gougeAnderson;
+        const double baseY = flerp(gougeY, double(layers.yieldIntact[size_t(layer)]) * anderson, intactBlend);
+        const double yield = fabricScale < 1.0 ? std::max(gougeY, baseY * fabricScale) : baseY;
         if (!damaged && yield >= sigmaCap) continue;
         // Exact shared-stress yield check: effStress < sigma_ductile*(rate) iff
         // evalDuctileCreepRates(effStress).total() < rate (matches lidViscosityForStrain exactly).
@@ -51,16 +54,17 @@ LidPlasticResponse lidPlasticResponse(const LidStrengthMeta& meta, const LidStre
     return {strainSum * (1.0 / 8.0), workSum * (1.0 / 8.0)};
 }
 
-LidPlasticResponse lidPlasticResponse(const LidStrengthProfile& profile, double strainPerSecond, double extensionShare) {
-    return lidPlasticResponse(profile.meta, profile.layers, strainPerSecond, extensionShare);
+LidPlasticResponse lidPlasticResponse(const LidStrengthProfile& profile, double strainPerSecond,
+                                      double extensionShare, double fabricYieldScale) {
+    return lidPlasticResponse(profile.meta, profile.layers, strainPerSecond, extensionShare, fabricYieldScale);
 }
 
 LidDamageEvolution lidDamageEvolution(const LidStrengthMeta& meta, const LidStrengthLayers& layers,
                                       double strainPerSecond, double extensionShare,
                                       double surfaceKelvin, double baseKelvin, double currentDamage,
-                                      double dtYears, double magmaShare) {
+                                      double dtYears, double magmaShare, double fabricYieldScale) {
     const double old = std::clamp(currentDamage, 0.0, 1.0);
-    const auto resp = lidPlasticResponse(meta, layers, strainPerSecond, extensionShare);
+    const auto resp = lidPlasticResponse(meta, layers, strainPerSecond, extensionShare, fabricYieldScale);
     const double baseExt = std::max(0.15, decodeAndersonExt(meta.valid));
     const double extRatio = effectiveExtensionRatio(meta, extensionShare);
     const double magmaWorkScale = std::min(1.0, extRatio / baseExt);
@@ -88,9 +92,9 @@ LidDamageEvolution lidDamageEvolution(const LidStrengthMeta& meta, const LidStre
 
 LidDamageEvolution lidDamageEvolution(const LidStrengthProfile& profile, double strainPerSecond, double extensionShare,
                                       double surfaceKelvin, double baseKelvin, double currentDamage,
-                                      double dtYears, double magmaShare) {
+                                      double dtYears, double magmaShare, double fabricYieldScale) {
     return lidDamageEvolution(profile.meta, profile.layers, strainPerSecond, extensionShare,
-                              surfaceKelvin, baseKelvin, currentDamage, dtYears, magmaShare);
+                              surfaceKelvin, baseKelvin, currentDamage, dtYears, magmaShare, fabricYieldScale);
 }
 
 LidStrength conductiveLidStrength(double surfaceKelvin, double thicknessM, double friction, double strainPerSecond,

@@ -75,12 +75,14 @@ void moveCrust(const CrustTransportContext& ctx, std::span<const double> flux, d
 
     if (fastest == 0.0 || dtYears == 0.0) {
         const bool hasFault = ctx.tectonics.faultPlasticSlipM.size() == count;
+        const bool hasFabric = ctx.tectonics.fabric.cells.size() == count;
         for (std::size_t i = 0; i < count; ++i) {
             ctx.crust.crustAge[i] = ctx.crust.basalt[i] > 0.0 ? float(ctx.crust.crustAge[i] + dtYears) : 0.0f;
             const bool hasSupport = hasLid ? ctx.lid.solidLid[i] > 0.0f : ctx.crust.felsic[i] + ctx.crust.basalt[i] > 0.0;
             if (!hasSupport) {
                 ctx.tectonics.damage[i] = 0.0f;
                 if (hasFault) ctx.tectonics.faultPlasticSlipM[i] = 0.0f;
+                if (hasFabric) ctx.tectonics.fabric.cells[i] = {};
             }
         }
         if (hasExchange) forTransportCells(mesh, workers, [&](int begin, int end) {
@@ -105,6 +107,7 @@ void moveCrust(const CrustTransportContext& ctx, std::span<const double> flux, d
     const bool hasMelt = !ctx.crust.magmaticCrust.empty();
     const bool hasCraton = !ctx.crust.cratonKeel.empty();
     const bool hasFaultSlip = ctx.tectonics.faultPlasticSlipM.size() == count;
+    const bool hasFabric = ctx.tectonics.fabric.cells.size() == count;
     std::array<std::size_t, CoreHostCount> activeCoreHosts{};
     std::size_t activeCoreCount = 0;
     activeCoreHosts[activeCoreCount++] = Felsic;
@@ -124,7 +127,7 @@ void moveCrust(const CrustTransportContext& ctx, std::span<const double> flux, d
     {
         profile::ScopedTimer packTimer(prof ? &prof->ctPackUs : nullptr);
         packAndBuildTransportSweeps(ctx, mesh, geometry, flux, dtYears, step, steps, limitOutflow,
-                                    hasLid, hasAltered, hasMelt, hasCraton, hasFaultSlip, workers, ws);
+                                    hasLid, hasAltered, hasMelt, hasCraton, hasFaultSlip, hasFabric, workers, ws);
     }
     if (hasExchange) ws.nextExchange.resize(count);
 
@@ -134,19 +137,20 @@ void moveCrust(const CrustTransportContext& ctx, std::span<const double> flux, d
             forTransportCells(mesh, workers, [&](int begin, int end) {
                 for (int i = begin; i < end; ++i)
                     shipColumn(mesh, geometry, i, ws, activeCoreHosts.data(), activeCoreCount,
-                               hasLid, hasAltered, hasMelt, hasCraton, hasFaultSlip);
+                               hasLid, hasAltered, hasMelt, hasCraton, hasFaultSlip, hasFabric);
             });
         }
         const bool isFinal = (s + 1 == steps);
         {
             profile::ScopedTimer gatherTimer(prof ? &prof->ctGatherUs : nullptr);
             gatherTransportStep(ctx, mesh, geometry, activeCoreHosts.data(), activeCoreCount,
-                                hasLid, hasAltered, hasMelt, hasCraton, hasFaultSlip,
+                                hasLid, hasAltered, hasMelt, hasCraton, hasFaultSlip, hasFabric,
                                 hasExchange, isFinal, workers, ws);
             if (!isFinal) {
                 ws.stateCore.swap(ws.nextStateCore);
                 ws.stencil.swap(ws.nextStencil);
                 if (hasFaultSlip) ws.faultVal.swap(ws.nextFaultVal);
+                if (hasFabric) ws.stateFabric.swap(ws.nextStateFabric);
                 if (hasMelt) {
                     ws.stateMelt.swap(ws.nextStateMelt);
                     ws.cellHasMelt.swap(ws.nextCellHasMelt);

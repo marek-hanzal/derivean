@@ -1,0 +1,158 @@
+#include "terrain/fn/StructuralQuery.hpp"
+
+#include "core/fn/Exact.hpp"
+#include "geometry/constant/Sphere.hpp"
+#include "grid/fn/IcoGrid.hpp"
+#include "tectonics/fn/StructuralFabric.hpp"
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <limits>
+
+namespace derivean::terrain {
+namespace {
+
+// Exact geodesic distance (m) from unit vector `u` on S^2 to the minor great-circle arc [pA, pB].
+double arcDistanceM(geometry::Vec3 u, geometry::Vec3 pA, geometry::Vec3 pB) {
+    const geometry::Vec3 nRaw = cross(pA, pB);
+    const double nLenSq = dot(nRaw, nRaw);
+    geometry::Vec3 closest = dot(u, pA) >= dot(u, pB) ? pA : pB;
+    if (nLenSq > 1.0e-20) {
+        const geometry::Vec3 nArc = nRaw * (1.0 / std::sqrt(nLenSq));
+        const geometry::Vec3 proj = u - nArc * dot(u, nArc);
+        const double projLenSq = dot(proj, proj);
+        if (projLenSq > 1.0e-20) {
+            const geometry::Vec3 tA = cross(nArc, pA);
+            const geometry::Vec3 tB = cross(pB, nArc);
+            if (dot(proj, tA) >= 0.0 && dot(proj, tB) >= 0.0)
+                closest = proj * (1.0 / std::sqrt(projLenSq));
+        }
+    }
+    const double sinAng = length(cross(u, closest));
+    const double cosAng = std::clamp(dot(u, closest), -1.0, 1.0);
+    return geometry::PlanetRadius * core::exact::atan2(sinAng, cosAng);
+}
+
+bool isStructuralEdge(const tectonics::EdgeKinematics& ek) {
+    return ek.boundary != tectonics::BoundaryClass::None
+        || ek.cumulativeThrowM != 0.0f
+        || ek.cumulativeStrikeSlipM != 0.0f;
+}
+
+} // namespace
+
+StructuralContract sampleStructuralContract(const TerrainContext& ctx, geometry::Vec3 unitDir,
+                                            int32_t* cellHint) {
+    const geometry::Vec3 u = normalized(unitDir);
+    const grid::TriangleSample tri = grid::locateTriangleUnit(ctx.grid, u, cellHint ? *cellHint : -1);
+    if (cellHint) *cellHint = tri.v[0];
+    return sampleStructuralContract(ctx, tri, u);
+}
+
+StructuralContract sampleStructuralContract(const TerrainContext& ctx, const grid::TriangleSample& tri,
+                                            geometry::Vec3 unitDir) {
+    StructuralContract out{};
+    if (!ctx.structuralFabric) return out;
+    const grid::IcoGrid& grid = ctx.grid;
+    const auto& cells = ctx.structuralFabric->cells;
+    const auto& edges = ctx.structuralFabric->edges;
+    if (cells.size() != std::size_t(grid.cells)) return out;
+
+    const geometry::Vec3 u = normalized(unitDir);
+    const int domIdx = int(std::max_element(tri.w.begin(), tri.w.end()) - tri.w.begin());
+    const std::size_t domCell = std::size_t(tri.v[domIdx]);
+
+    tectonics::NematicTensor qSum{};
+    double peakBurial = 0.0, exhum = 0.0, edifice = 0.0, retreat = 0.0;
+    double fCarb = 0.0, fClast = 0.0, fFlysch = 0.0, fRift = 0.0, fVolc = 0.0;
+    for (int k = 0; k < 3; ++k) {
+        const double w = tri.w[k];
+        if (!(w > 0.0)) continue;
+        const auto& c = cells[std::size_t(tri.v[k])];
+        const auto qc = tectonics::nematicOuter(c.principalAxis, w * std::clamp(double(c.anisotropy), 0.0, 1.0));
+        qSum.xx += qc.xx; qSum.yy += qc.yy; qSum.zz += qc.zz;
+        qSum.xy += qc.xy; qSum.xz += qc.xz; qSum.yz += qc.yz;
+        peakBurial += w * double(c.peakBurialM);
+        exhum += w * double(c.cumulativeExhumationM);
+        edifice += w * double(c.volcanicEdificeM);
+        retreat += w * double(c.coastalRetreatM);
+        fCarb += w * double(c.facies.marineCarbonate);
+        fClast += w * double(c.facies.marineClastic);
+        fFlysch += w * double(c.facies.forelandFlyschMolasse);
+        fRift += w * double(c.facies.riftLacustrineEvaporite);
+        fVolc += w * double(c.facies.volcanicEdifice);
+    }
+    tectonics::decomposeTangentNematic(qSum, u, 1.0, out.principalAxis, out.anisotropy);
+    out.peakBurialM = float(peakBurial);
+    out.cumulativeExhumationM = float(exhum);
+    out.volcanicEdificeM = float(edifice);
+    out.coastalRetreatM = float(retreat);
+    const double fSum = fCarb + fClast + fFlysch + fRift + fVolc;
+    if (fSum > 0.0) {
+        const double invF = 1.0 / fSum;
+        out.facies = {
+            float(fCarb * invF), float(fClast * invF), float(fFlysch * invF),
+            float(fRift * invF), float(fVolc * invF),
+        };
+    }
+    out.regime = cells[domCell].regime;
+    out.boundary = cells[domCell].boundary;
+
+    if (edges.size() != grid.edges.size()) return out;
+
+    // Collect deduplicated candidate dual edges around the containing primal triangle (<= 15 edges)
+    // and select the nearest active/fossil structural edge without smearing by meanSpacing.
+    std::array<int32_t, 18> cand{};
+    int candCount = 0;
+    for (int k = 0; k < 3; ++k) {
+        const std::size_t v = std::size_t(tri.v[k]);
+        const uint8_t deg = grid.degree[v];
+        for (uint8_t s = 0; s < deg; ++s) {
+            const int32_t e = grid.cellEdges[v][s];
+            bool dup = false;
+            for (int c = 0; c < candCount; ++c) {
+                if (cand[std::size_t(c)] == e) { dup = true; break; }
+            }
+            if (!dup && candCount < int(cand.size())) cand[std::size_t(candCount++)] = e;
+        }
+    }
+
+    int32_t bestStructEdge = -1;
+    double bestStructDist = std::numeric_limits<double>::infinity();
+    int32_t bestAnyEdge = -1;
+    double bestAnyDist = std::numeric_limits<double>::infinity();
+    for (int c = 0; c < candCount; ++c) {
+        const int32_t e = cand[std::size_t(c)];
+        const auto& edge = grid.edges[std::size_t(e)];
+        const geometry::Vec3 pA = grid.triangles[std::size_t(edge.triA)].circumcentre;
+        const geometry::Vec3 pB = grid.triangles[std::size_t(edge.triB)].circumcentre;
+        const double d = arcDistanceM(u, pA, pB);
+        if (d < bestAnyDist || (d == bestAnyDist && e < bestAnyEdge)) {
+            bestAnyDist = d;
+            bestAnyEdge = e;
+        }
+        if (isStructuralEdge(edges[std::size_t(e)])) {
+            if (d < bestStructDist || (d == bestStructDist && e < bestStructEdge)) {
+                bestStructDist = d;
+                bestStructEdge = e;
+            }
+        }
+    }
+
+    const int32_t chosen = bestStructEdge >= 0 ? bestStructEdge : bestAnyEdge;
+    if (chosen >= 0) {
+        const auto& edge = grid.edges[std::size_t(chosen)];
+        const auto& ek = edges[std::size_t(chosen)];
+        const double distM = bestStructEdge >= 0 ? bestStructDist : bestAnyDist;
+        const double side = dot(u, grid.centre[std::size_t(edge.left)] - grid.centre[std::size_t(edge.right)]);
+        out.nearestEdge = chosen;
+        out.signedEdgeDistanceM = side >= 0.0 ? distM : -distM;
+        out.edgeThrowM = ek.cumulativeThrowM;
+        out.edgeStrikeSlipM = ek.cumulativeStrikeSlipM;
+        if (ek.boundary != tectonics::BoundaryClass::None) out.boundary = ek.boundary;
+    }
+    return out;
+}
+
+} // namespace derivean::terrain

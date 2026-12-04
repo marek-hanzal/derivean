@@ -155,6 +155,7 @@ HeatPipeResult stepHeatPipes(const HeatPipesContext& ctx, double dtYears, core::
     result.arcMagmaKm3Yr = arcVol / km3PerYear;
     result.plumeMagmaKm3Yr = plumeVol / km3PerYear;
 
+    recordVolcanicEdificeFootprint(ctx, blockActive);
     if (outEruptions) {
         auto eruptions = clusterVolcanicProvinces(ctx, dtYears, blockActive);
         outEruptions->insert(outEruptions->end(), eruptions.begin(), eruptions.end());

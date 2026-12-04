@@ -19,7 +19,7 @@ void gatherImpl(const CrustTransportContext& ctx, const grid::IcoGrid& mesh,
                 const CrustTransportGeometry& geometry,
                 const std::size_t* activeCoreHosts, std::size_t activeCoreCount,
                 bool hasLid, bool hasAltered, bool hasMelt, bool hasCraton, bool hasFaultSlip,
-                core::Workers* workers, CrustTransportWorkspace& ws) {
+                bool hasFabric, core::Workers* workers, CrustTransportWorkspace& ws) {
     forTransportCells(mesh, workers, [&](int begin, int end) {
         for (int i = begin; i < end; ++i) {
             const std::size_t idx = std::size_t(i);
@@ -115,6 +115,8 @@ void gatherImpl(const CrustTransportContext& ctx, const grid::IcoGrid& mesh,
                     ctx.crust.cratonKeel[idx] = support > 0.0
                         ? float(std::clamp(acc.tracers.cratonMoment / support, 0.0, 1.0)) : 0.0f;
                 }
+                if (hasFabric)
+                    gatherFabricColumn(mesh, i, stationary, support, true, ws, &ctx.tectonics.fabric.cells[idx]);
                 if (hasMelt) {
                     auto& magma = ctx.crust.magmaticCrust[idx];
                     if (anyMelt) {
@@ -141,6 +143,7 @@ void gatherImpl(const CrustTransportContext& ctx, const grid::IcoGrid& mesh,
                     ws.nextFaultVal[idx] = nextSup > 0.0
                         ? std::clamp(acc.tracers.faultSlipMoment / nextSup, 0.0, 1.0) : 0.0;
                 }
+                if (hasFabric) gatherFabricColumn(mesh, i, stationary, nextSup, false, ws, nullptr);
                 if (hasMelt) {
                     const bool meltAlive = anyMelt && (
                         accMelt.volume[0] > 0.0 || accMelt.volume[1] > 0.0 || accMelt.volume[2] > 0.0 ||
@@ -170,13 +173,14 @@ void gatherTransportStep(const CrustTransportContext& ctx, const grid::IcoGrid& 
                          const CrustTransportGeometry& geometry,
                          const std::size_t* activeCoreHosts, std::size_t activeCoreCount,
                          bool hasLid, bool hasAltered, bool hasMelt, bool hasCraton, bool hasFaultSlip,
-                         bool withExchange, bool finalStep, core::Workers* workers, CrustTransportWorkspace& ws) {
+                         bool hasFabric, bool withExchange, bool finalStep,
+                         core::Workers* workers, CrustTransportWorkspace& ws) {
     if (finalStep) {
-        if (withExchange) gatherImpl<true, true>(ctx, mesh, geometry, activeCoreHosts, activeCoreCount, hasLid, hasAltered, hasMelt, hasCraton, hasFaultSlip, workers, ws);
-        else gatherImpl<false, true>(ctx, mesh, geometry, activeCoreHosts, activeCoreCount, hasLid, hasAltered, hasMelt, hasCraton, hasFaultSlip, workers, ws);
+        if (withExchange) gatherImpl<true, true>(ctx, mesh, geometry, activeCoreHosts, activeCoreCount, hasLid, hasAltered, hasMelt, hasCraton, hasFaultSlip, hasFabric, workers, ws);
+        else gatherImpl<false, true>(ctx, mesh, geometry, activeCoreHosts, activeCoreCount, hasLid, hasAltered, hasMelt, hasCraton, hasFaultSlip, hasFabric, workers, ws);
     } else {
-        if (withExchange) gatherImpl<true, false>(ctx, mesh, geometry, activeCoreHosts, activeCoreCount, hasLid, hasAltered, hasMelt, hasCraton, hasFaultSlip, workers, ws);
-        else gatherImpl<false, false>(ctx, mesh, geometry, activeCoreHosts, activeCoreCount, hasLid, hasAltered, hasMelt, hasCraton, hasFaultSlip, workers, ws);
+        if (withExchange) gatherImpl<true, false>(ctx, mesh, geometry, activeCoreHosts, activeCoreCount, hasLid, hasAltered, hasMelt, hasCraton, hasFaultSlip, hasFabric, workers, ws);
+        else gatherImpl<false, false>(ctx, mesh, geometry, activeCoreHosts, activeCoreCount, hasLid, hasAltered, hasMelt, hasCraton, hasFaultSlip, hasFabric, workers, ws);
     }
 }
 

@@ -31,6 +31,7 @@ struct RheologyWorkspace {
     std::vector<LidStrain> bestRates;
     std::vector<double> bestLengths;
     std::vector<double> plasticFrac;
+    std::vector<double> fabricYieldScale;
     std::vector<float> damageScratch;
     std::vector<uint8_t> damageActive;
     std::vector<std::array<float, MaxAnderson>> aaX;
@@ -68,6 +69,9 @@ double applyAndersonStep(int n, int blocks, int pass, double error, double prevE
 
 bool runAndersonPicard(const RheologyContext& ctx, const LidMomentumGeometry& geometry,
                        const LidMomentumForcing& forcing, core::Workers* workers, RheologyWorkspace& ws);
+
+void updateFabricYieldScale(const RheologyContext& ctx, const LidMomentumGeometry& geometry,
+                            core::Workers* workers, RheologyWorkspace& ws);
 
 void updateDamageAndRates(const RheologyContext& ctx, double dtYears, core::Workers* workers, RheologyWorkspace& ws);
 

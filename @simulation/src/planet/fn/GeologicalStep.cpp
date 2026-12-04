@@ -145,9 +145,12 @@ void runGeologicalStep(Planet& planet, double dtYears, core::Workers* workers,
                 profile::ScopedTimer timer(prof ? &prof->riversUs : nullptr);
                 { auto hctx = planetHydrologyContext(planet); hydrology::erodeSurface(hctx, dtYears, stepRiverExchange); }
             }
+            const bool hasFabric = planet.tectonics.fabric.cells.size() == stepRiverExchange.size();
             for (size_t i = 0; i < stepRiverExchange.size(); ++i) {
-                for (size_t k = 0; k < 4; ++k) planet.hydrology.landformExchange[i].removedM3[k] += stepRiverExchange[i].removedM3[k];
+                double cutM3 = 0.0;
+                for (size_t k = 0; k < 4; ++k) { planet.hydrology.landformExchange[i].removedM3[k] += stepRiverExchange[i].removedM3[k]; cutM3 += stepRiverExchange[i].removedM3[k]; }
                 for (size_t k = 0; k < 2; ++k) planet.hydrology.landformExchange[i].depositedM3[k] += stepRiverExchange[i].depositedM3[k];
+                if (hasFabric && cutM3 > 0.0) planet.tectonics.fabric.cells[i].cumulativeExhumationM += float(cutM3 / planet.grid->area[i]);
             }
             hasStepRiverExchange = true;
             {
@@ -158,7 +161,7 @@ void runGeologicalStep(Planet& planet, double dtYears, core::Workers* workers,
                                     planet.crust, planet.tectonics.damage, planet.climate.temperature,
                                     planet.climate.surfaceKelvin, planet.mantle.omega,
                                     planet.ledger.boundWater, planet.ledger.eroded, planet.ledger.deposited},
-                                   dtYears, workers, planet.hydrology.landformExchange);
+                                   dtYears, workers, planet.hydrology.landformExchange, planet.tectonics.fabric.cells);
             }
             aeolian::AeolianWindStep wind{};
             {

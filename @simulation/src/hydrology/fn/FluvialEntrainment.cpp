@@ -20,7 +20,12 @@ tectonics::SurfaceCut entrainRiverBed(HydrologyContext& ctx, size_t cell, double
     const double coverSolid = ctx.crust.sediment[cell] + ctx.crust.basaltSediment[cell];
     const double coverExpansion = coverSolid > 0.0 ? cover / coverSolid : 1.0;
     const petrology::Basement basement = ctx.crust.basement.empty() ? petrology::Basement::Oceanic : ctx.crust.basement[cell];
-    const double rockK = rockErodibilityRelative(basement);
+    const double rockTotal = ctx.crust.felsic[cell] + ctx.crust.basalt[cell];
+    const double felsicShare = rockTotal > 0.0 ? std::clamp(ctx.crust.felsic[cell] / rockTotal, 0.0, 1.0) : 0.0;
+    const double cratonKeel = ctx.crust.cratonKeel.size() == size_t(ctx.grid.cells)
+        ? std::clamp(double(ctx.crust.cratonKeel[cell]), 0.0, 1.0)
+        : (basement == petrology::Basement::Craton ? 1.0 : 0.0);
+    const double rockK = rockErodibilityRelative(basement, felsicShare, cratonKeel);
     // SPACE (Shobe et al. 2017, Eqs. 7–8; Sklar & Dietrich 2001, 2004): existing plus equilibrium
     // active alluvial cover shelters bedrock and supplies weaker unconsolidated solids.
     const double effectiveCoverM = cover / area + 0.5 * std::max(0.0, incomingDepositDepthM);

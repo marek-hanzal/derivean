@@ -139,6 +139,10 @@ void emplaceHeatPipesBlock(const HeatPipesContext& ctx, int begin, int end,
                            MeltTransfer& transfer, std::vector<double>& waterAtVent,
                            double& localErupted, std::vector<ActiveVolcanicCell>& localActive);
 
+void recordVolcanicEdificeFootprint(
+    const HeatPipesContext& ctx,
+    std::span<const std::vector<ActiveVolcanicCell>> blockActive);
+
 std::vector<ProvinceEruptionPulse> clusterVolcanicProvinces(
     const HeatPipesContext& ctx, double dtYears,
     std::span<const std::vector<ActiveVolcanicCell>> blockActive);

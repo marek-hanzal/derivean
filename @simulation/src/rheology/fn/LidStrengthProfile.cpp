@@ -141,7 +141,7 @@ LidStrengthProfile prepareLidStrengthProfile(double surfaceKelvin, double thickn
 }
 
 double lidViscosityForStrain(const LidStrengthMeta& meta, const LidStrengthLayers& layers,
-                             double strainPerSecond, double extensionShare) {
+                             double strainPerSecond, double extensionShare, double fabricYieldScale) {
     if (!meta.valid) return 0.0;
     const double rate = std::max(MinimumStrain, strainPerSecond);
     const double inverseRate = 0.5 / rate;
@@ -157,9 +157,10 @@ double lidViscosityForStrain(const LidStrengthMeta& meta, const LidStrengthLayer
         ? flerp(1.0, gougeStrike, 2.0 * extClamped)
         : flerp(gougeStrike, gougeExt, 2.0 * (extClamped - 0.5));
     const double intactBlend = double(meta.intactBlend);
+    const double fabricScale = std::clamp(fabricYieldScale, 0.0, 1.0);
     // Bit-identical cap fast-path: conservative lower bound across all 8 layers without touching cold arrays.
     const double minYieldRatio = std::min(anderson, gougeAnderson);
-    if (double(meta.minYield) * minYieldRatio >= sigmaCap
+    if (double(meta.minYield) * minYieldRatio * fabricScale >= sigmaCap
         && evalDuctileCreepRates(sigmaCap, double(meta.minEtaDiff),
                                  double(meta.minEtaDisl), double(meta.minEtaQuartz)).total() <= rate) {
         return cap;
@@ -168,8 +169,9 @@ double lidViscosityForStrain(const LidStrengthMeta& meta, const LidStrengthLayer
     const double quartzRoot4 = std::sqrt(std::sqrt(rate / ReferenceStrain));
     double sum = 0.0;
     for (int layer = 0; layer < 8; ++layer) {
-        const double yield = flerp(double(layers.yieldGouge[size_t(layer)]) * gougeAnderson,
-                                   double(layers.yieldIntact[size_t(layer)]) * anderson, intactBlend);
+        const double gougeY = double(layers.yieldGouge[size_t(layer)]) * gougeAnderson;
+        const double baseY = flerp(gougeY, double(layers.yieldIntact[size_t(layer)]) * anderson, intactBlend);
+        const double yield = fabricScale < 1.0 ? std::max(gougeY, baseY * fabricScale) : baseY;
         sum += solveCappedDuctileViscosity(
             rate, inverseRate, cap, yield,
             double(layers.etaDiff[size_t(layer)]),
@@ -180,13 +182,15 @@ double lidViscosityForStrain(const LidStrengthMeta& meta, const LidStrengthLayer
     return sum * (1.0 / 8.0);
 }
 
-double lidViscosityForStrain(const LidStrengthProfile& profile, double strainPerSecond, double extensionShare) {
-    return lidViscosityForStrain(profile.meta, profile.layers, strainPerSecond, extensionShare);
+double lidViscosityForStrain(const LidStrengthProfile& profile, double strainPerSecond,
+                             double extensionShare, double fabricYieldScale) {
+    return lidViscosityForStrain(profile.meta, profile.layers, strainPerSecond, extensionShare, fabricYieldScale);
 }
 
 void computeLidLengthSquaredBatch(int begin, int end, const double* cachedLid,
                                   const LidStrain* rates, const LidStrengthMeta* metas,
-                                  const LidStrengthLayers* layers, double* outLengthSquared) {
+                                  const LidStrengthLayers* layers, double* outLengthSquared,
+                                  const double* fabricYieldScale) {
     constexpr double InvJulianYear = 1.0 / astronomy::JulianYear;
     constexpr double InvBasalDrag = 1.0 / petrology::BasalDrag;
     for (int i = begin; i < end; ++i) {
@@ -199,8 +203,9 @@ void computeLidLengthSquaredBatch(int begin, int end, const double* cachedLid,
         const double extShare = (r.strain > 1.0e-18)
             ? std::clamp(0.5 + 0.5 * (r.divergence / r.strain), 0.0, 1.0)
             : 0.5;
+        const double fScale = fabricYieldScale ? fabricYieldScale[size_t(i)] : 1.0;
         const double visc = lidViscosityForStrain(metas[size_t(i)], layers[size_t(i)],
-                                                  r.strain * InvJulianYear, extShare);
+                                                  r.strain * InvJulianYear, extShare, fScale);
         outLengthSquared[size_t(i)] = thickness * visc * InvBasalDrag;
     }
 }

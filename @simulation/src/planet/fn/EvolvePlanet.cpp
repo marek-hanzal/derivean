@@ -72,6 +72,8 @@ Planet evolvePlanet(uint64_t seed, double time, int icoLevel, core::Workers* wor
     planet.tectonics.damage.assign(n, 0.0f);
     planet.tectonics.faultPlasticSlipM.assign(n, 0.0f);
     planet.tectonics.slabBasalt.resize(n);
+    planet.tectonics.fabric.cells.assign(n, tectonics::CellFabric{});
+    planet.tectonics.fabric.edges.assign(grid.edges.size(), tectonics::EdgeKinematics{});
     planet.crust.felsic.assign(n, 0.0);
     planet.crust.primordialMafic.resize(n);
     planet.crust.basalt.assign(n, 0.0);

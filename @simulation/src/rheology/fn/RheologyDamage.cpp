@@ -7,10 +7,74 @@
 #include "mantle/fn/SilicateThermal.hpp"
 #include "petrology/constant/Crust.hpp"
 #include "rheology/fn/LidBlockSchedule.hpp"
+#include "rheology/type/LidMomentumState.hpp"
 
 #include <algorithm>
 
 namespace derivean::rheology {
+
+void updateFabricYieldScale(const RheologyContext& ctx, const LidMomentumGeometry& geometry,
+                            core::Workers* workers, RheologyWorkspace& ws) {
+    const grid::IcoGrid& grid = ctx.grid;
+    const int n = grid.cells;
+    const std::size_t nSize = std::size_t(n);
+    const bool hasFabric = ctx.fabricAxis.size() == nSize && ctx.fabricAnisotropy.size() == nSize;
+    if (!hasFabric) {
+        ws.fabricYieldScale.clear();
+        return;
+    }
+    ws.fabricYieldScale.assign(nSize, 1.0);
+    if (!ws.lidWs || ws.lidWs->triStrain.size() != grid.triangles.size()) return;
+    // Directional suture/fabric reactivation (Vauchez et al. 1998; Tommasi & Vauchez 2001):
+    // inherited mechanical anisotropy reduces effective yield stress by up to ~3x (65% reduction)
+    // when local principal deformation or shear aligns with the fossil fabric strike, while
+    // leaving orthogonal loading near intact lithospheric strength.
+    constexpr double MaxFabricSoftening = 0.65;
+    const auto& triStrain = ws.lidWs->triStrain;
+    forRheologyCells(n, workers, [&](int begin, int end) {
+        for (int i = begin; i < end; ++i) {
+            const std::size_t idx = std::size_t(i);
+            const double aniso = std::clamp(double(ctx.fabricAnisotropy[idx]), 0.0, 1.0);
+            if (!(aniso > 0.0) || ws.cachedLid[idx] <= 0.0) continue;
+            const geometry::Vec3 u = grid.centre[idx];
+            const geometry::Vec3 rawAxis = ctx.fabricAxis[idx];
+            const geometry::Vec3 tanAxis = rawAxis - u * dot(rawAxis, u);
+            const double axisLenSq = dot(tanAxis, tanAxis);
+            if (!(axisLenSq > 1.0e-12)) continue;
+            const geometry::Vec3 f = tanAxis * (1.0 / std::sqrt(axisLenSq));
+            double alignedNum = 0.0, totalDen = 0.0;
+            const auto& faces = geometry.cellFaceIdx[idx];
+            const auto& halfAreas = geometry.cellTriHalfArea[idx];
+            const uint8_t deg = grid.degree[idx];
+            for (int side = 0; side < deg; ++side) {
+                const std::size_t face = std::size_t(faces[side]);
+                const PlanarStrain& e = triStrain[face];
+                const double w = halfAreas[side];
+                const TangentFrame& plane = geometry.triPlane[face];
+                double fx = dot(f, plane.x);
+                double fy = dot(f, plane.y);
+                const double f2 = fx * fx + fy * fy;
+                if (!(f2 > 1.0e-12)) continue;
+                const double invF = 1.0 / std::sqrt(f2);
+                fx *= invF;
+                fy *= invF;
+                const double nx = -fy, ny = fx;
+                const double eff = e.xx * fx * fx + 2.0 * e.xy * fx * fy + e.yy * fy * fy;
+                const double enn = e.xx * nx * nx + 2.0 * e.xy * nx * ny + e.yy * ny * ny;
+                const double efn = e.xx * fx * nx + e.xy * (fx * ny + fy * nx) + e.yy * fy * ny;
+                const double shearTerm = 2.0 * efn * efn;
+                // Tommasi & Vauchez (2001): dip-slip reactivation (rifting or thrusting parallel to a
+                // fossil belt striking along f) acts on the fault-normal component enn, and strike-slip
+                // reactivation acts on efn; stretching/shortening parallel to strike (eff) stays intact.
+                alignedNum += w * (enn * enn + shearTerm);
+                totalDen += w * (eff * eff + enn * enn + shearTerm);
+            }
+            if (!(totalDen > 1.0e-36)) continue;
+            const double alignment = std::clamp(alignedNum / totalDen, 0.0, 1.0);
+            ws.fabricYieldScale[idx] = 1.0 - MaxFabricSoftening * aniso * alignment;
+        }
+    });
+}
 
 void updateDamageAndRates(const RheologyContext& ctx, double dtYears, core::Workers* workers, RheologyWorkspace& ws) {
     const grid::IcoGrid& grid = ctx.grid;
@@ -52,10 +116,11 @@ void updateDamageAndRates(const RheologyContext& ctx, double dtYears, core::Work
                 : r.strain;
             const double extShare = extensionShareFor(r);
             const double old = hasDamage ? std::clamp(double(ctx.damage[idx]), 0.0, 1.0) : 0.0;
+            const double fScale = ws.fabricYieldScale.size() == std::size_t(n) ? ws.fabricYieldScale[idx] : 1.0;
             const auto evo = lidDamageEvolution(ws.strengthMeta[idx], ws.strengthLayers[idx],
                                                 effStrain / astronomy::JulianYear, extShare,
                                                 ws.surfaceKelvin[idx], ws.localMantleK[idx],
-                                                old, dtYears, ctx.columns[idx].magmaShare);
+                                                old, dtYears, ctx.columns[idx].magmaShare, fScale);
             ws.plasticFrac[idx] = r.strain > 0.0 ? std::clamp(evo.plasticStrainPerSecond * astronomy::JulianYear / r.strain, 0.0, 1.0) : 0.0;
             if (hasDamage) {
                 ws.damageScratch[idx] = float(evo.nextDamage);
@@ -155,7 +220,8 @@ void projectEdgeFluxAndContact(const RheologyContext& ctx, const LidMomentumGeom
                 continue;
             }
             const bool weakened = (hasDamage && ctx.damage[idx] > 0.0f)
-                || (hasFaultSlip && ctx.faultPlasticSlipM[idx] > 0.0f);
+                || (hasFaultSlip && ctx.faultPlasticSlipM[idx] > 0.0f)
+                || (!ws.fabricYieldScale.empty() && ws.fabricYieldScale[idx] < 1.0);
             if (!weakened) {
                 ws.updated[idx] = ws.lengthSquared[idx];
                 continue;

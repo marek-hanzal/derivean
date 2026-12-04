@@ -1,7 +1,9 @@
 #pragma once
 
 #include "core/service/Workers.hpp"
+#include "tectonics/fn/StructuralFabric.hpp"
 #include "tectonics/type/CrustTransportGeometry.hpp"
+#include "tectonics/type/StructuralFabric.hpp"
 #include "tectonics/type/SurfaceExchange.hpp"
 #include "tectonics/type/TectonicsContext.hpp"
 
@@ -55,6 +57,21 @@ struct ColumnMelt {
 };
 static_assert(sizeof(ColumnMelt) == 96);
 
+struct ColumnFabric {
+    NematicTensor nematic{};
+    double thrustMoment{};
+    double normalMoment{};
+    double strikeSlipMoment{};
+    double peakBurialMoment{};
+    double exhumationMoment{};
+    double volcanicEdificeMoment{};
+    double coastalRetreatMoment{};
+    std::array<double, 5> faciesMoment{};
+    double tagSupport{};
+    BoundaryClass boundary{BoundaryClass::None};
+    TectonicRegime regime{TectonicRegime::Oceanic};
+};
+
 struct Sweep {
     int32_t donor{};
     double area{}, fraction{}, halfWidth{};
@@ -63,14 +80,17 @@ struct Sweep {
 struct CrustTransportWorkspace {
     std::vector<ColumnCore> stateCore, nextStateCore;
     std::vector<ColumnMelt> stateMelt, nextStateMelt;
+    std::vector<ColumnFabric> stateFabric, nextStateFabric;
     std::vector<uint8_t> cellHasMelt, nextCellHasMelt;
     std::vector<CellStencil> stencil, nextStencil;
     std::vector<std::array<double, 3>> meltDens, nextMeltDens;
     std::vector<double> faultVal, nextFaultVal;
     std::vector<ColumnCore> remCore;
     std::vector<ColumnMelt> remMelt;
+    std::vector<ColumnFabric> remFabric;
     std::vector<ColumnCore> shippedCore;
     std::vector<ColumnMelt> shippedMelt;
+    std::vector<ColumnFabric> shippedFabric;
     std::vector<uint8_t> edgeHasMelt;
     std::vector<double> outflow;
     std::vector<Sweep> sweeps;
@@ -120,20 +140,29 @@ void shipMeltColumn(std::size_t idx, const OutgoingFaces& out,
                     const CrustTransportGeometry::Face* faces, const int32_t* nbrs,
                     uint8_t deg, CrustTransportWorkspace& ws);
 
+ColumnFabric packFabricCell(const CellFabric& cell, double support);
+void shipFabricColumn(std::size_t idx, const OutgoingFaces& out,
+                      const ColumnCore* outBuf, double donorSupport, double remSupport,
+                      bool hasLid, CrustTransportWorkspace& ws);
+void gatherFabricColumn(const grid::IcoGrid& mesh, int cell, bool stationary,
+                        double support, bool finalStep,
+                        CrustTransportWorkspace& ws, CellFabric* outFinal);
+
 void shipColumn(const grid::IcoGrid& mesh, const CrustTransportGeometry& geometry, int cell,
                 CrustTransportWorkspace& ws, const std::size_t* activeCoreHosts, std::size_t activeCoreCount,
-                bool hasLid, bool hasAltered, bool hasMelt, bool hasCraton, bool hasFaultSlip);
+                bool hasLid, bool hasAltered, bool hasMelt, bool hasCraton, bool hasFaultSlip, bool hasFabric);
 
 void packAndBuildTransportSweeps(const CrustTransportContext& ctx, const grid::IcoGrid& mesh,
                                  const CrustTransportGeometry& geometry, std::span<const double> flux,
                                  double dtYears, double step, int steps, bool limitOutflow,
                                  bool hasLid, bool hasAltered, bool hasMelt, bool hasCraton, bool hasFaultSlip,
-                                 core::Workers* workers, CrustTransportWorkspace& ws);
+                                 bool hasFabric, core::Workers* workers, CrustTransportWorkspace& ws);
 
 void gatherTransportStep(const CrustTransportContext& ctx, const grid::IcoGrid& mesh,
                          const CrustTransportGeometry& geometry,
                          const std::size_t* activeCoreHosts, std::size_t activeCoreCount,
                          bool hasLid, bool hasAltered, bool hasMelt, bool hasCraton, bool hasFaultSlip,
-                         bool withExchange, bool finalStep, core::Workers* workers, CrustTransportWorkspace& ws);
+                         bool hasFabric, bool withExchange, bool finalStep,
+                         core::Workers* workers, CrustTransportWorkspace& ws);
 
 } // namespace derivean::tectonics

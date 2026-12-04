@@ -155,6 +155,14 @@ void solvePlateRheology(const TectonicsContext& ctx, double dtYears, LidHeat lid
         computeSlabForcing(slabCtx, view, out, workers);
     }
 
+    const bool hasFabric = ctx.tectonics.fabric.cells.size() == nSize;
+    if (hasFabric) {
+        sc.fabricAxis.resize(nSize);
+        sc.fabricAnisotropy.resize(nSize);
+    } else {
+        sc.fabricAxis.clear();
+        sc.fabricAnisotropy.clear();
+    }
     const rheology::RheologyContext rCtx{
         .grid = grid,
         .lid = ctx.lid,
@@ -171,7 +179,15 @@ void solvePlateRheology(const TectonicsContext& ctx, double dtYears, LidHeat lid
         .lithosphereM = ctx.lithosphereM,
         .lastForceError = ctx.tectonics.lastForceError,
         .lastSolveConverged = ctx.tectonics.lastSolveConverged,
+        .fabricAxis = sc.fabricAxis,
+        .fabricAnisotropy = sc.fabricAnisotropy,
     };
+    if (hasFabric) {
+        for (std::size_t idx = 0; idx < nSize; ++idx) {
+            sc.fabricAxis[idx] = ctx.tectonics.fabric.cells[idx].principalAxis;
+            sc.fabricAnisotropy[idx] = ctx.tectonics.fabric.cells[idx].anisotropy;
+        }
+    }
     rheology::solveRheology(rCtx, dtYears, workers, sc.plate.flow, sc.rheology.get());
 }
 

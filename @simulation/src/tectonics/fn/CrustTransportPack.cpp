@@ -15,12 +15,17 @@ void packAndBuildTransportSweeps(const CrustTransportContext& ctx, const grid::I
                                  const CrustTransportGeometry& geometry, std::span<const double> flux,
                                  double dtYears, double step, int steps, bool limitOutflow,
                                  bool hasLid, bool hasAltered, bool hasMelt, bool hasCraton, bool hasFaultSlip,
-                                 core::Workers* workers, CrustTransportWorkspace& ws) {
+                                 bool hasFabric, core::Workers* workers, CrustTransportWorkspace& ws) {
     const std::size_t count = std::size_t(mesh.cells);
     const std::size_t edgeCount = flux.size();
     ws.stateCore.resize(count);
     ws.stencil.resize(count);
     if (hasFaultSlip) ws.faultVal.resize(count);
+    if (hasFabric) {
+        ws.stateFabric.resize(count);
+        ws.remFabric.resize(count);
+        ws.shippedFabric.resize(edgeCount);
+    }
     if (hasMelt) {
         ws.stateMelt.resize(count); ws.cellHasMelt.resize(count); ws.meltDens.resize(count);
         ws.remMelt.resize(count); ws.shippedMelt.resize(edgeCount); ws.edgeHasMelt.resize(edgeCount);
@@ -28,6 +33,7 @@ void packAndBuildTransportSweeps(const CrustTransportContext& ctx, const grid::I
     if (steps > 1) {
         ws.nextStateCore.resize(count); ws.nextStencil.resize(count);
         if (hasFaultSlip) ws.nextFaultVal.resize(count);
+        if (hasFabric) ws.nextStateFabric.resize(count);
         if (hasMelt) {
             ws.nextStateMelt.resize(count); ws.nextCellHasMelt.resize(count); ws.nextMeltDens.resize(count);
         }
@@ -73,6 +79,7 @@ void packAndBuildTransportSweeps(const CrustTransportContext& ctx, const grid::I
                 col.tracers.faultSlipMoment = support * slipNorm;
                 ws.faultVal[idx] = support > 0.0 ? slipNorm : 0.0;
             }
+            if (hasFabric) ws.stateFabric[idx] = packFabricCell(ctx.tectonics.fabric.cells[idx], support);
             if (hasMelt) {
                 const auto& magma = ctx.crust.magmaticCrust[idx];
                 const double v0 = magma.intrusion.volume, v1 = magma.lava.volume, v2 = magma.felsic.volume;

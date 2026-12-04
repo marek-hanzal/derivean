@@ -6,11 +6,28 @@
 #include "geometry/constant/Sphere.hpp"
 #include "grid/type/IcoGrid.hpp"
 #include "petrology/constant/Crust.hpp"
+#include "tectonics/type/TectonicsState.hpp"
 
 #include <algorithm>
 #include <vector>
 
 namespace derivean::magmatism {
+
+void recordVolcanicEdificeFootprint(
+    const HeatPipesContext& ctx,
+    std::span<const std::vector<ActiveVolcanicCell>> blockActive) {
+    auto& cells = ctx.tectonics.fabric.cells;
+    if (cells.size() != std::size_t(ctx.grid.cells)) return;
+    for (const auto& blockVec : blockActive) {
+        for (const auto& cell : blockVec) {
+            if (cell.cell < 0 || std::size_t(cell.cell) >= cells.size()) continue;
+            const double volM3 = std::max(0.0, cell.plumeVolumeM3) + std::max(0.0, cell.silicicVolumeM3);
+            const double area = ctx.grid.area[std::size_t(cell.cell)];
+            if (volM3 > 0.0 && area > 0.0)
+                cells[std::size_t(cell.cell)].volcanicEdificeM += float(volM3 / area);
+        }
+    }
+}
 
 std::vector<ProvinceEruptionPulse> clusterVolcanicProvinces(
     const HeatPipesContext& ctx, double dtYears,

@@ -54,13 +54,16 @@ double volumeAfter(const Retreat& retreat, double area, double exposed, double y
 } // namespace
 
 void erodeCoasts(const CoastErosionInput& input, double dtYears, core::Workers* workers,
-                 std::span<tectonics::SurfaceExchange> exchange) {
+                 std::span<tectonics::SurfaceExchange> exchange,
+                 std::span<tectonics::CellFabric> fabric) {
     auto& ocean = input.ocean;
     if (dtYears <= 0.0 || ocean.surfaceWater <= 0.0) return;
     const auto& grid = input.grid;
     const size_t n = size_t(grid.cells);
     if (!exchange.empty() && exchange.size() != n)
         throw std::invalid_argument("coastal exchanges must have one entry per cell");
+    if (!fabric.empty() && fabric.size() != n)
+        throw std::invalid_argument("coastal fabric span must have one entry per cell");
     auto& crust = input.crust;
     if (crust.basaltSediment.empty()) crust.basaltSediment.assign(n, 0.0);
     const auto pass = [&](const auto& work) {
@@ -206,9 +209,11 @@ void erodeCoasts(const CoastErosionInput& input, double dtYears, core::Workers* 
                 for (size_t part = 0; part < prior.size(); ++part)
                     exchange[idx].removedM3[part] += prior[part] - after[part];
             }
+            double shoreLenM = 0.0;
             for (int k = 0; k < grid.degree[i]; ++k) {
                 const double fraction = result->faceVolumeRate[k] / result->volumeRate;
                 if (fraction <= 0.0) continue;
+                shoreLenM += grid.edges[size_t(grid.cellEdges[i][k])].length;
                 const size_t j = size_t(grid.neighbors[i][k]);
                 const double priorF = crust.sediment[j], priorB = crust.basaltSediment[j];
                 crust.sediment[j] += fraction * cut.felsic;
@@ -218,6 +223,11 @@ void erodeCoasts(const CoastErosionInput& input, double dtYears, core::Workers* 
                     exchange[j].depositedM3[1] += crust.basaltSediment[j] - priorB;
                 }
                 ocean::placeSurfaceWater(ocean, input.freshwater.cellM3, input.freshwater.volume, j, fraction * cut.water);
+            }
+            if (!fabric.empty() && cut.volume > 0.0) {
+                const double cutAreaM2 = result->volumeRate > 0.0 ? cut.volume * (result->areaRate / result->volumeRate) : 0.0;
+                if (shoreLenM > 0.0) fabric[idx].coastalRetreatM += float(cutAreaM2 / shoreLenM);
+                if (grid.area[idx] > 0.0) fabric[idx].cumulativeExhumationM += float(cut.volume / grid.area[idx]);
             }
             releasedWater += cut.water;
             input.eroded += cut.volume;

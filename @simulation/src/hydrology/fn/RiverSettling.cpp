@@ -16,7 +16,9 @@ namespace detail {
 namespace {
 
 constexpr double CratonGraniteTensileMpa = 10.0;
+constexpr double CratonShieldTensileMpa = 12.0; // Sklar & Dietrich (2001) intact shield crystalline granite/gneiss
 constexpr double OrogenMetamorphicTensileMpa = 9.5;
+constexpr double YoungFelsicTensileMpa = 9.0;   // fractured young/mobile non-cratonic felsic rock
 constexpr double ArcVolcanicTensileMpa = 8.5;
 
 // Whipple & Tucker (1999) / Howard (1994) / Stock & Montgomery (1999, Table 2) stream-power
@@ -56,6 +58,19 @@ double rockErodibilityRelative(petrology::Basement basement) {
                         : basement == petrology::Basement::Orogen ? OrogenMetamorphicTensileMpa
                         : basement == petrology::Basement::Arc ? ArcVolcanicTensileMpa
                         : BasaltTensileMpa;
+    const double ratio = BasaltTensileMpa / sigmaT;
+    return ratio * ratio;
+}
+
+double rockErodibilityRelative(petrology::Basement basement, double felsicShare, double cratonKeel) {
+    // Sklar & Dietrich (2001) Table 1 & Eq. 1: K ~ sigma_T^(-2).
+    // Cratonic shield erodibility resistance scales strictly with depleted cratonKeel maturity (> 0.25;
+    // Jordan 1978; Lee et al. 2011) rather than conflating thick young felsic crust with Basement::Craton.
+    const double baseSigmaT = basement == petrology::Basement::Arc ? ArcVolcanicTensileMpa
+                            : felsicShare > 0.5 ? YoungFelsicTensileMpa
+                            : BasaltTensileMpa;
+    const double cratonMaturity = std::clamp((cratonKeel - 0.25) / 0.75, 0.0, 1.0);
+    const double sigmaT = baseSigmaT + cratonMaturity * (CratonShieldTensileMpa - baseSigmaT);
     const double ratio = BasaltTensileMpa / sigmaT;
     return ratio * ratio;
 }

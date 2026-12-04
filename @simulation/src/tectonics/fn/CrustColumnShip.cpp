@@ -9,7 +9,7 @@ namespace derivean::tectonics {
 // split 96 B core + sparse 72 B melt edges, and exact double remainder conservation.
 void shipColumn(const grid::IcoGrid& mesh, const CrustTransportGeometry& geometry, int cell,
                 CrustTransportWorkspace& ws, const std::size_t* activeCoreHosts, std::size_t activeCoreCount,
-                bool hasLid, bool hasAltered, bool hasMelt, bool hasCraton, bool hasFaultSlip) {
+                bool hasLid, bool hasAltered, bool hasMelt, bool hasCraton, bool hasFaultSlip, bool hasFabric) {
     const std::size_t idx = std::size_t(cell);
     const double sweptFraction = ws.outflow[idx];
     if (sweptFraction == 0.0) return;
@@ -138,6 +138,7 @@ void shipColumn(const grid::IcoGrid& mesh, const CrustTransportGeometry& geometr
     }
     ws.remCore[idx] = rem;
     for (int o = 0; o < out.count; ++o) ws.shippedCore[std::size_t(out.edge[o])] = outBuf[o];
+    if (hasFabric) shipFabricColumn(idx, out, outBuf, donorSupport, remSupport, hasLid, ws);
     if (hasMelt) shipMeltColumn(idx, out, faces.data(), nbrs.data(), deg, ws);
 }
 

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "tectonics/type/SlabPath.hpp"
+#include "tectonics/type/StructuralFabric.hpp"
 
 #include <array>
 #include <cstdint>
@@ -46,6 +47,7 @@ struct TectonicsState {
     std::vector<std::array<SlabWater, 6>> slabWater; // same contacts, allocated on hydration
     std::vector<SlabPathContact> underthrust;        // sparse directed shallow paths in donor order
     std::vector<ArcSupply> arcSupply;                // previous interval's throughput at the wedge columns
+    StructuralFabric fabric;                         // L5 structural fabric, edge kinematics, and facies contract
     std::shared_ptr<const ArcGeometry> arcGeometry;
     std::shared_ptr<const rheology::LidMomentumGeometry> lidGeometry;
     double lastForceError{};      // latest viscoplastic nonlinear force residual (<= 1.0 converged)
