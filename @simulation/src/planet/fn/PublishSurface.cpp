@@ -1,6 +1,7 @@
+#include "planet/fn/SurfaceContext.hpp"
 #include "planet/fn/PlanetInternal.hpp"
 
-#include "hydrology/fn/RiverWater.hpp"
+#include "channels/fn/RiverWater.hpp"
 #include "hydrology/fn/Rivers.hpp"
 #include "ocean/fn/Marine.hpp"
 #include "ocean/fn/SeaLevel.hpp"
@@ -10,7 +11,7 @@
 namespace derivean::planet {
 
 void publishSurfaceInternal(Planet& planet, core::Workers* workers) {
-    hydrology::drainRivers(planet);
+    { auto rctx = planetRiverWaterContext(planet); channels::drainRivers(rctx); }
     if (planet.ocean.marineCellM3.empty()) {
         ocean::solveSeaLevel({
             *planet.grid, planet.topography.elevation, planet.ocean,
@@ -20,17 +21,17 @@ void publishSurfaceInternal(Planet& planet, core::Workers* workers) {
     } else {
         ocean::publishMarineGeometry(*planet.grid, planet.ocean);
     }
-    weather::updateMeanRain(planet, workers);
-    hydrology::erodeSurface(planet, 0.0);
+    { auto cctx = planetClimateContext(planet); weather::updateMeanRain(cctx, workers); }
+    { auto hctx = planetHydrologyContext(planet); hydrology::erodeSurface(hctx, 0.0); }
     // Circulation and mapped climate use the same heads that the player reads.
     // Authoritative crustal geotherm/digFloor are owned exclusively by runGeologicalStep
     // so publishSurface never mutates geological state read by future evolution steps.
-    weather::finalizeClimate(planet, nullptr, workers);
-    volcanism::locateVolcanicVents(planet);
+    { auto cctx = planetClimateContext(planet); weather::finalizeClimate(cctx, nullptr, workers); }
+    { auto vctx = planetVolcanicVentContext(planet); volcanism::locateVolcanicVents(vctx); }
     if (planet.ocean.surfaceWater > 0.0 && planet.landform && !planet.ocean.marineCellM3.empty()) {
         hydrology::RiverFunding riverFunding;
-        hydrology::erodeSurface(planet, 0.0, {}, &riverFunding);
-        hydrology::fillRivers(planet, riverFunding, 1.0, workers);
+        { auto hctx = planetHydrologyContext(planet); hydrology::erodeSurface(hctx, 0.0, {}, &riverFunding); }
+        { auto rctx = planetRiverWaterContext(planet); channels::fillRivers(rctx, riverFunding, 1.0, workers); }
         if (planet.riverWater) ocean::publishMarineGeometry(*planet.grid, planet.ocean, true);
     }
 }

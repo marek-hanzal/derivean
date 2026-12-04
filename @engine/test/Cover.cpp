@@ -1,4 +1,5 @@
 // Cohesive unit tests for 1/16 SurfaceCover meshing, streaming, thermal lava, moisture/mixing, 80 kg Jolt physics, and nested SWE voxel waves (717 lines).
+#include "planet/fn/SurfaceContext.hpp"
 #include "game/type/Game.hpp"
 #include "terrain/fn/Terrain.hpp"
 #include "particles/type/VoxelContact.hpp"
@@ -599,7 +600,7 @@ void voxelWaveOpticsRevisionAndConservation() {
     const auto& nPlanet = nestedGame.nature.sphere.planet;
     geometry::Vec3 offshore{};
     for (const geometry::Vec3 u : nPlanet.grid->centre) {
-        const auto cand = terrain::sampleTerrain(nPlanet, u);
+        const auto cand = terrain::sampleTerrain(planet::planetTerrainContext(nPlanet), u);
         if (cand.oceanConnected && cand.ground < nPlanet.ocean.seaLevel - 100.0) {
             offshore = u;
             break;

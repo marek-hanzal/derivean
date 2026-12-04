@@ -5,9 +5,7 @@
 #include "carbon/fn/CarbonWeathering.hpp"
 #include "core/fn/Exact.hpp"
 #include "physics/constant/Water.hpp"
-#include "planet/type/Planet.hpp"
 #include "radiation/fn/WaterPhase.hpp"
-#include "planet/fn/PlanetWater.hpp"
 #include "ocean/fn/Ocean.hpp"
 
 #include <algorithm>
@@ -18,22 +16,22 @@
 namespace derivean::carbon {
 namespace {
 
-double estimateSeaIceFraction(const planet::Planet& planet) {
+double estimateSeaIceFraction(const CarbonView& view) {
     constexpr double SeaIceTransitionWidthK = 10.0; // K, Budyko (1969); Sellers (1969)
-    const double tFreeze = radiation::seawaterFreezeKelvin(planet.ocean.salinity);
+    const double tFreeze = radiation::seawaterFreezeKelvin(view.ocean.salinity);
     const auto smoothIce = [](double u) {
         const double t = std::clamp(u, 0.0, 1.0);
         return t * t * (3.0 - 2.0 * t);
     };
-    if (planet.grid && planet.ocean.oceanWet.size() == size_t(planet.grid->cells)) {
+    if (view.grid && view.ocean.oceanWet.size() == size_t(view.grid->cells)) {
         double wetA = 0.0, iceA = 0.0;
-        const auto& grid = *planet.grid;
-        for (size_t i = 0; i < planet.ocean.oceanWet.size(); ++i) {
-            if (!planet.ocean.oceanWet[i]) continue;
+        const auto& grid = *view.grid;
+        for (size_t i = 0; i < view.ocean.oceanWet.size(); ++i) {
+            if (!view.ocean.oceanWet[i]) continue;
             const double a = grid.area[i];
             const double z = std::clamp(std::abs(grid.centre[i].z), 0.0, 1.0);
             const double cosLat = std::sqrt(std::max(0.0, 1.0 - z * z));
-            const double tBin = ocean::oceanTemperatureForInsolation(cosLat, planet.climate.surfaceKelvin);
+            const double tBin = ocean::oceanTemperatureForInsolation(cosLat, view.climate.surfaceKelvin);
             wetA += a;
             iceA += a * smoothIce((tFreeze - tBin) / SeaIceTransitionWidthK);
         }
@@ -43,7 +41,7 @@ double estimateSeaIceFraction(const planet::Planet& planet) {
     for (int b = 0; b < 16; ++b) {
         const double s = (double(b) + 0.5) / 16.0;
         const double cosLat = std::sqrt(std::max(0.0, 1.0 - s * s));
-        const double tBin = ocean::oceanTemperatureForInsolation(cosLat, planet.climate.surfaceKelvin);
+        const double tBin = ocean::oceanTemperatureForInsolation(cosLat, view.climate.surfaceKelvin);
         iceSum += smoothIce((tFreeze - tBin) / SeaIceTransitionWidthK);
     }
     return iceSum / 16.0;
@@ -51,24 +49,24 @@ double estimateSeaIceFraction(const planet::Planet& planet) {
 
 } // namespace
 
-void stepCarbon(planet::Planet& planet, double dtYears, core::Workers* workers,
+void stepCarbon(CarbonContext& ctx, double dtYears, core::Workers* workers,
                 std::span<const tectonics::SurfaceExchange> stepExchange) {
-    auto& carbon = planet.carbon;
+    auto& carbon = ctx.carbon;
     if (carbon.inventoryMol <= 0.0) return;
 
-    stepUreyDecarbonation(planet, dtYears);
+    stepUreyDecarbonation(ctx, dtYears);
 
-    double mobile = atmosphericCarbonMol(planet) + carbon.dissolvedMol;
-    const double steam = planet::vaporWaterVolume(planet) * physics::LiquidEquivalentDensity / CarbonPlanetArea;
-    const double oxygenWeight = planet.state.oxygenBar * CarbonPaPerBar;
-    const double marineWater = std::max(0.0, planet.ocean.surfaceWater - planet.hydrology.freshwaterVolume);
+    double mobile = atmosphericCarbonMol(ctx.view()) + carbon.dissolvedMol;
+    const double steam = ctx.vaporWaterM3 * physics::LiquidEquivalentDensity / CarbonPlanetArea;
+    const double oxygenWeight = ctx.oxygenBar * CarbonPaPerBar;
+    const double marineWater = std::max(0.0, ctx.ocean.surfaceWater - ctx.hydrology.freshwaterVolume);
     const double waterKg = marineWater * physics::LiquidEquivalentDensity;
 
     // Estimate sea-ice cover fraction gating air-sea CO₂ exchange (Snowball Earth ice lid)
     // using the shared North (1975) P₂(sin φ) temperature profile (matching ClimateTemperature.cpp)
     // and Budyko (1969) / Sellers (1969) 10 K seasonal-to-perennial sea-ice transition width.
     // Computed strictly from committed geometry & climate state to preserve bit-exact seek determinism.
-    const double seaIceFrac = waterKg > 0.0 ? estimateSeaIceFraction(planet) : 0.0;
+    const double seaIceFrac = waterKg > 0.0 ? estimateSeaIceFraction(ctx.view()) : 0.0;
     // Hard Snowball pack-ice lead fraction (~1% open leads; Maykut 1982; Pierrehumbert 2004)
     // ramping C¹-smoothly across a 5% open-waterbelt band (Abbot et al. 2011) to open-ocean exchange.
     constexpr double SnowballLeadFraction = 0.01;
@@ -82,10 +80,10 @@ void stepCarbon(planet::Planet& planet, double dtYears, core::Workers* workers,
     // volcanic CO₂ accumulates in the atmosphere and cannot equilibrate through solid sea ice.
     const auto refreshBoiling = [&] {
         const auto boiling = radiation::surfaceBoilingPoint(
-            {planet.state.co2Bar * CarbonPaPerBar, planet.state.oxygenBar * CarbonPaPerBar},
-            planet::vaporWaterVolume(planet) * (physics::LiquidEquivalentDensity / CarbonPlanetArea));
-        planet.state.surfacePressurePa = boiling.surfacePressurePa;
-        planet.state.boilingKelvin = boiling.boilingKelvin;
+            {ctx.co2Bar * CarbonPaPerBar, ctx.oxygenBar * CarbonPaPerBar},
+            ctx.vaporWaterM3 * (physics::LiquidEquivalentDensity / CarbonPlanetArea));
+        ctx.surfacePressurePa = boiling.surfacePressurePa;
+        ctx.boilingKelvin = boiling.boilingKelvin;
     };
     if (waterKg > 0.0 && lidOpen <= 0.0) {
         refreshBoiling();
@@ -95,9 +93,9 @@ void stepCarbon(planet::Planet& planet, double dtYears, core::Workers* workers,
     const double oldDissMol = carbon.dissolvedMol;
     // Equilibrate ocean carbonate chemistry against weathered dissolved Ca²⁺ alkalinity.
     const auto makeOcean = [&](double tempK) {
-        return oceanCarbonEquilibrium(waterKg, tempK, planet.ocean.salinity, oxygenWeight, steam);
+        return oceanCarbonEquilibrium(waterKg, tempK, ctx.ocean.salinity, oxygenWeight, steam);
     };
-    double stepTempK = planet.climate.surfaceKelvin;
+    double stepTempK = ctx.climate.surfaceKelvin;
     auto ocean = makeOcean(stepTempK);
     const auto equilibrate = [&](double calcium) {
         return equilibrateOceanCarbon(ocean, mobile, 2.0 * calcium, calcium);
@@ -112,10 +110,10 @@ void stepCarbon(planet::Planet& planet, double dtYears, core::Workers* workers,
         const int substeps = std::clamp(int(std::ceil(dtYears / MaxCarbonSubstepYears)), 1, 8);
         const double subDt = dtYears / double(substeps);
         const double effSubDt = subDt * lidOpen;
-        const double initialCo2Bar = std::max(1.0e-7, planet.state.co2Bar);
+        const double initialCo2Bar = std::max(1.0e-7, ctx.co2Bar);
         const CarbonWeatheringCache weatheringCache = carbon.silicateCalciumMol > 0.0
-            && (mobile > 0.0 || planet.state.ridgeMagmaKm3Yr > 0.0)
-            ? prepareCarbonWeathering(planet, workers, stepExchange, dtYears) : CarbonWeatheringCache{};
+            && (mobile > 0.0 || ctx.ridgeMagmaKm3Yr > 0.0)
+            ? prepareCarbonWeathering(ctx.view(), workers, stepExchange, dtYears) : CarbonWeatheringCache{};
         double reactiveSeafloorCa = weatheringCache.valid
             ? std::clamp(carbon.reactiveSeafloorCaMol, 0.0,
                          std::min(weatheringCache.marineReactiveCapacityMol, carbon.silicateCalciumMol))
@@ -131,7 +129,7 @@ void stepCarbon(planet::Planet& planet, double dtYears, core::Workers* workers,
                 const double dT = std::clamp(
                     Co2ForcingCoeffWm2 * ClimateSensitivityKPerWm2 * core::exact::log(curCo2Bar / initialCo2Bar),
                     -40.0, 40.0);
-                stepTempK = std::clamp(planet.climate.surfaceKelvin + dT, 200.0, std::max(280.0, planet.state.boilingKelvin));
+                stepTempK = std::clamp(ctx.climate.surfaceKelvin + dT, 200.0, std::max(280.0, ctx.boilingKelvin));
                 ocean = makeOcean(stepTempK);
                 solution = equilibrate(carbon.dissolvedCalciumMol);
             }
@@ -143,7 +141,7 @@ void stepCarbon(planet::Planet& planet, double dtYears, core::Workers* workers,
                 const double stepPH = mobile > 0.0 ? solution.pH : std::numeric_limits<double>::quiet_NaN();
                 const CarbonWeatheringStep wStep = stepCarbonWeathering(
                     weatheringCache, reactiveSeafloorCa, stepCarbonPa, stepPH,
-                    effSubDt, stepTempK - planet.climate.surfaceKelvin);
+                    effSubDt, stepTempK - ctx.climate.surfaceKelvin);
                 const double cations = wStep.landMol + wStep.marineMol;
                 // Carbonic weathering converts two CO₂ into bicarbonate per Ca (Kojima et al. 1997).
                 const double acidCapacity = mobile > 0.0
@@ -193,9 +191,9 @@ void stepCarbon(planet::Planet& planet, double dtYears, core::Workers* workers,
             constexpr double ExhumationTauYr = CarbonateHalfMassAgeYr / std::numbers::ln2;
             constexpr double BurialTauYr = 0.25 * ExhumationTauYr;
             const double totalCarbPool = carbon.carbonateMol + carbon.buriedCarbonateMol;
-            if (totalCarbPool > 0.0 && planet.state.felsicMaturity > 0.0) {
-                const double kBury = planet.state.felsicMaturity / BurialTauYr;
-                const double kExhume = planet.state.felsicMaturity / ExhumationTauYr;
+            if (totalCarbPool > 0.0 && ctx.felsicMaturity > 0.0) {
+                const double kBury = ctx.felsicMaturity / BurialTauYr;
+                const double kExhume = ctx.felsicMaturity / ExhumationTauYr;
                 const double kSum = kBury + kExhume;
                 const double eqBuried = totalCarbPool * (kBury / kSum);
                 const double nextBuried = eqBuried + (carbon.buriedCarbonateMol - eqBuried) * core::exact::exp(-effSubDt * kSum);
@@ -214,10 +212,10 @@ void stepCarbon(planet::Planet& planet, double dtYears, core::Workers* workers,
     }
     if (waterKg > 0.0 && lidOpen < 1.0) {
         const double finalDissMol = std::clamp(std::lerp(oldDissMol, solution.dissolvedMol, lidOpen), 0.0, mobile);
-        planet.state.co2Bar = std::max(0.0, mobile - finalDissMol) / CarbonMolPerBar;
+        ctx.co2Bar = std::max(0.0, mobile - finalDissMol) / CarbonMolPerBar;
         carbon.dissolvedMol = finalDissMol;
     } else {
-        planet.state.co2Bar = solution.atmosphereMol / CarbonMolPerBar;
+        ctx.co2Bar = solution.atmosphereMol / CarbonMolPerBar;
         carbon.dissolvedMol = solution.dissolvedMol;
     }
     carbon.oceanPH = solution.pH;

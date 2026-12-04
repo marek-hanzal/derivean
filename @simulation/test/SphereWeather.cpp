@@ -1,4 +1,5 @@
 // Cohesive spectral atmosphere, moisture conservation, and lava-plume weather suite (297 lines).
+#include "planet/fn/SurfaceContext.hpp"
 #include "geometry/constant/Sphere.hpp"
 #include "weather/constant/Weather.hpp"
 #include "weather/fn/SpectralAir.hpp"
@@ -70,7 +71,7 @@ void checkPoles(const World& world) {
 
 void checkSignedAltitude(const World& world) {
     const geometry::Vec3 u{1.0, 0.0, 0.0};
-    const double datum = weather::weatherDatum(world.planet);
+    const double datum = weather::weatherDatum(world.planet.climate);
     terrain::TerrainColumn col{};
     col.seaLevel = datum;
     col.ground = datum - 500.0;
@@ -106,8 +107,8 @@ void checkOrographicAdvection(const World& world) {
     }
     auto moving = still;
     fill(moving.eastWind, 20.0);
-    weather::stepSpectralAir(still, planet, world.instant, 900.0);
-    weather::stepSpectralAir(moving, planet, world.instant, 900.0);
+    weather::stepSpectralAir(still, planet::planetSpectralAirContext(planet), world.instant, 900.0);
+    weather::stepSpectralAir(moving, planet::planetSpectralAirContext(planet), world.instant, 900.0);
     const size_t cell = size_t(still.basis.nLat / 2) * size_t(nLon) + ridge;
     const double delta = moving.temperature[cell] - still.temperature[cell];
     expect(std::abs(delta) < 1e-10, "horizontal advection leaves a uniform reference temperature over a ridge", delta);
@@ -123,7 +124,7 @@ void checkLakeExchange(const World& world) {
     planet.hydrology.freshwaterVolume = 50.0 * planet.grid->area[lake];
     planet.hydrology.freshwaterCellM3.assign(size_t(planet.grid->cells), 0.0);
     planet.hydrology.freshwaterCellM3[lake] = planet.hydrology.freshwaterVolume;
-    auto air = weather::makeSpectralAir(planet, 42);
+    auto air = weather::makeSpectralAir(planet::planetSpectralAirContext(planet), 42);
     const auto cover = std::max_element(air.lakeCover.begin(), air.lakeCover.end());
     const size_t idx = size_t(cover - air.lakeCover.begin());
     expect(*cover == 1.0, "single lake covers the selected weather cell in this fixture", *cover);
@@ -143,25 +144,25 @@ void checkLakeExchange(const World& world) {
     rainy.moisture[idx] = 30.0;
     rainy.waterLedger.vapourMassKg = rainy.moisture[idx] * area;
     const double rainBudget = rainy.waterLedger.totalMassKg();
-    weather::stepSpectralAir(rainy, planet, world.instant, 900.0);
+    weather::stepSpectralAir(rainy, planet::planetSpectralAirContext(planet), world.instant, 900.0);
     const double rain = rainy.precipitation[idx] * 1000.0 * 900.0 * area;
     expect(rain > 0.0 && std::abs((rainy.lakeWaterKg[idx] - oldLake) / rain - 1.0) < 1e-9 && rainy.soilMoisture[idx] == 0.0,
            "precipitation over the lake fills its water instead of the soil", rain);
     expect(std::abs(rainy.waterLedger.totalMassKg() / rainBudget - 1.0) < 1e-13, "rain conserves the closed water inventory");
 
     const double dryBudget = air.waterLedger.totalMassKg();
-    weather::stepSpectralAir(air, planet, world.instant, 900.0);
+    weather::stepSpectralAir(air, planet::planetSpectralAirContext(planet), world.instant, 900.0);
     expect(air.lakeWaterKg[idx] < oldLake && air.moisture[idx] > 0.0 && air.precipitation[idx] == 0.0,
            "lake evaporation supplies its own air cell", air.moisture[idx]);
     expect(std::abs(air.waterLedger.totalMassKg() / dryBudget - 1.0) < 1e-13,
            "lake evaporation conserves the closed water inventory");
     const auto stored = rainy.lakeWaterKg;
-    weather::syncSpectralAirSurface(rainy, planet);
+    weather::syncSpectralAirSurface(rainy, planet::planetSpectralAirContext(planet));
     expect(rainy.lakeWaterKg == stored, "resync at the same lake geometry preserves weather transfers");
     planet.hydrology.freshwaterLevel[lake] = float(ocean::DryWaterLevel);
     planet.hydrology.freshwaterVolume = 0.0;
     planet.hydrology.freshwaterCellM3[lake] = 0.0;
-    weather::syncSpectralAirSurface(rainy, planet);
+    weather::syncSpectralAirSurface(rainy, planet::planetSpectralAirContext(planet));
     expect(rainy.waterLedger.lakeMassKg == 0.0 && std::abs(rainy.waterLedger.totalMassKg() / rainBudget - 1.0) < 1e-13,
            "a disappearing lake returns its remaining water to the liquid inventory");
 }
@@ -248,7 +249,7 @@ void checkW6LavaSteamPlumeAndEndorheicRunoff(const World& world) {
     air.waterLedger.vapourMassKg = air.waterLedger.soilMassKg = air.waterLedger.snowpackMassKg =
         air.waterLedger.surfaceMassKg = air.waterLedger.lakeMassKg = 0.0;
     const double budgetBefore = air.waterLedger.totalMassKg();
-    weather::stepSpectralAir(air, planet, world.instant, 900.0);
+    weather::stepSpectralAir(air, planet::planetSpectralAirContext(planet), world.instant, 900.0);
     expect(air.moisture[hotIdx] > air.moisture[farIdx] + 0.05 && air.cloudCover[hotIdx] > air.cloudCover[farIdx] + 0.02,
            "lava-ocean contact injects a localized boiling steam plume and cloud cover",
            air.moisture[hotIdx]);
@@ -277,7 +278,7 @@ void checkW6LavaSteamPlumeAndEndorheicRunoff(const World& world) {
     dryAir.waterLedger.soilMassKg = soilSum;
     dryAir.waterLedger.vapourMassKg = dryAir.waterLedger.snowpackMassKg = dryAir.waterLedger.lakeMassKg = 0.0;
     const double dryBudget = dryAir.waterLedger.totalMassKg();
-    weather::stepSpectralAir(dryAir, dryPlanet, world.instant, 900.0);
+    weather::stepSpectralAir(dryAir, planet::planetSpectralAirContext(dryPlanet), world.instant, 900.0);
     expect(dryAir.waterLedger.oceanMassKg == 0.0
                && std::abs(dryAir.waterLedger.totalMassKg() / dryBudget - 1.0) < 1e-13,
            "ocean-free land runoff stays on land without teleporting mass into oceanMassKg",

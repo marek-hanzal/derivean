@@ -1,3 +1,4 @@
+#include "planet/fn/SurfaceContext.hpp"
 #include "planet/fn/DeepEarthContext.hpp"
 
 #include "carbon/fn/Carbon.hpp"
@@ -189,7 +190,8 @@ magmatism::HeatPipesContext planetHeatPipesContext(Planet& planet) {
 
 void applySubductionCarbon(Planet& planet, const tectonics::SubductionCarbonStep& step) {
     planet.carbon.carbonateMol -= step.shallowRemovedMol;
-    carbon::stepSlabCarbon(planet, step.sinkingFraction, step.drainedFraction,
+    auto cctx = planetCarbonContext(planet);
+    carbon::stepSlabCarbon(cctx, step.sinkingFraction, step.drainedFraction,
                            step.arcDissolvedMol, step.useFallbackReturn);
     planet.carbon.carbonateMol += step.reattachedMol;
     planet.carbon.slabMol += step.arrivingMol;

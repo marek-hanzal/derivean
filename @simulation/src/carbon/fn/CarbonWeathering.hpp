@@ -1,14 +1,11 @@
 #pragma once
 
+#include "carbon/type/CarbonContext.hpp"
 #include "tectonics/type/SurfaceExchange.hpp"
 #include "petrology/constant/Crust.hpp"
 
 #include <span>
 #include <vector>
-
-namespace derivean::planet {
-struct Planet;
-} // namespace derivean::planet
 
 namespace derivean::core { class Workers; }
 
@@ -50,7 +47,7 @@ struct CarbonWeatheringStep {
     double nextReactiveSeafloorCaMol{};
 };
 
-CarbonWeatheringCache prepareCarbonWeathering(const planet::Planet& planet, core::Workers* workers = nullptr,
+CarbonWeatheringCache prepareCarbonWeathering(const CarbonView& view, core::Workers* workers = nullptr,
                                               std::span<const tectonics::SurfaceExchange> stepExchange = {},
                                               double exchangeDtYears = 0.0);
 CarbonWeatheringStep stepCarbonWeathering(const CarbonWeatheringCache& cache, double reactiveSeafloorCaMol,
@@ -61,7 +58,7 @@ double weatherableCationsMol(const CarbonWeatheringCache& cache, double carbonPa
 
 // Potential moles of divalent cations released from the committed surface
 // during this interval. The carbon cycle debits the finite mineral inventory.
-double weatherableCationsMol(const planet::Planet& planet, double carbonPa, double oceanPH,
+double weatherableCationsMol(const CarbonView& view, double carbonPa, double oceanPH,
                              double dtYears, core::Workers* workers = nullptr);
 
 } // namespace derivean::carbon

@@ -1,3 +1,4 @@
+#include "planet/fn/SurfaceContext.hpp"
 #include "planet/fn/WorldQuery.hpp"
 
 #include "astronomy/constant/Sky.hpp"
@@ -33,13 +34,13 @@ namespace {
 
 void refreshGeoEvents(World& world) {
     const double now = world.instant.seconds;
-    world.activeEvents = seismology::activeGeoEvents(world.planet, world.geoSites, now);
+    world.activeEvents = activeWorldGeoEvents(world.planet, world.geoSites, now);
     world.visibleEruptions.clear();
     volcanism::appendEruptions(world.geoSites, now - volcanism::VolcanicColumnTailSeconds, std::nextafter(now, now + 1.0), world.visibleEruptions);
     if (world.planet.volcanicDeposits) {
         for (auto& event : world.activeEvents)
-            if (event.kind == seismology::GeoEventKind::Eruption) event.ventElevationM = volcanism::volcanicMouthElevation(world.planet, event);
-        for (auto& event : world.visibleEruptions) event.ventElevationM = volcanism::volcanicMouthElevation(world.planet, event);
+            if (event.kind == seismology::GeoEventKind::Eruption) event.ventElevationM = volcanism::volcanicMouthElevation(world.planet.volcanicDeposits.get(), event);
+        for (auto& event : world.visibleEruptions) event.ventElevationM = volcanism::volcanicMouthElevation(world.planet.volcanicDeposits.get(), event);
     }
 }
 
@@ -47,7 +48,7 @@ void refreshTsunamis(World& world, bool bathymetryChanged = false) {
     const double now = world.instant.seconds;
     if (!tsunami::tsunamiCatalogueDue(world.tsunamis, now, bathymetryChanged)) return;
     const auto catalog = seismology::recentTsunamiSources(
-        world.planet, world.geoSites,
+        world.planet.seed, world.geoSites,
         now + tsunami::TsunamiCatalogueStepSeconds,
         tsunami::TsunamiHistorySeconds + tsunami::TsunamiCatalogueStepSeconds);
     std::vector<tsunami::TsunamiEvent> events;
@@ -66,8 +67,8 @@ World makeWorld(uint64_t seed, double ageYears, int icoLevel, int spectralT, cor
 World makeWorld(Planet geology, double ageYears, int spectralT, core::Workers* workers) {
     World world;
     world.planet = std::move(geology);
-    world.geoSites = seismology::extractGeoSites(world.planet);
-    world.air = weather::makeSpectralAir(world.planet, spectralT);
+    world.geoSites = extractWorldGeoSites(world.planet);
+    world.air = weather::makeSpectralAir(planetSpectralAirContext(world.planet), spectralT);
     world.instant = astronomy::Instant{.epoch = astronomy::J2000, .seconds = 86400.0 * 172.0, .age = ageYears};
     world.air.timeSeconds = world.instant.seconds;
     world.sky = astronomy::skyAt(world.instant);
@@ -75,22 +76,22 @@ World makeWorld(Planet geology, double ageYears, int spectralT, core::Workers* w
     world.volcanicFlows.solvedSeconds = world.instant.seconds;
     // 3-day nonlinear T42 spin-up in CFL-safe 2-hour steps rolls moisture & vorticity into organic cyclone spirals.
     for (int s = 0; s < 36; ++s) {
-        volcanism::advanceVolcanicForcing(world.air, world.planet, world.geoSites, world.instant.seconds, 2.0 * 3600.0);
-        volcanism::advanceVolcanicFlows(world, world.instant.seconds + 2.0 * 3600.0, 4096);
-        impacts::injectImpactEjectaDustForWindow(world.air, world.planet, world.instant.seconds, 2.0 * 3600.0);
-        weather::stepSpectralAir(world.air, world.planet, world.instant, 2.0 * 3600.0, workers);
+        volcanism::advanceVolcanicForcing(world.air, planetVolcanicAshContext(world.planet), world.geoSites, world.instant.seconds, 2.0 * 3600.0);
+        advanceWorldVolcanicFlows(world, world.instant.seconds + 2.0 * 3600.0, 4096);
+        impacts::injectImpactEjectaDustForWindow(world.air, planetImpactView(world.planet), world.instant.seconds, 2.0 * 3600.0);
+        weather::stepSpectralAir(world.air, planetSpectralAirContext(world.planet), world.instant, 2.0 * 3600.0, workers);
         world.instant.seconds += 2.0 * 3600.0;
     }
     // Couple live baroclinic SpectralAir winds directly back into ocean gyres, upwelling, SST & climate precipitation.
     if (world.planet.ocean.surfaceWater > 0.0) {
-        weather::finalizeClimate(world.planet, &world.air, workers);
+        { auto cctx = planetClimateContext(world.planet); weather::finalizeClimate(cctx, &world.air, workers); }
         tectonics::updateCrustGeotherm(planetCrustGeothermInput(world.planet), workers);
-        weather::syncSpectralAirSurface(world.air, world.planet);
+        weather::syncSpectralAirSurface(world.air, planetSpectralAirContext(world.planet));
     }
     world.air.timeSeconds = world.instant.seconds;
     world.sky = astronomy::skyAt(world.instant);
     refreshGeoEvents(world);
-    world.activeImpacts = impacts::activeImpactEvents(world.planet, world.instant.seconds);
+    world.activeImpacts = impacts::activeImpactEvents(planetImpactView(world.planet), world.instant.seconds);
     refreshTsunamis(world);
     return world;
 }
@@ -105,8 +106,8 @@ bool advanceWorld(World& world, double calendarSeconds, int maxAirSteps) {
     bool geologyChanged = false;
     const double dtYears = (target - prev) / SecondsPerYear;
     if (dtYears > 0.0 && stepPlanet(world.planet, dtYears)) {
-        weather::syncSpectralAirSurface(world.air, world.planet);
-        world.geoSites = seismology::extractGeoSites(world.planet);
+        weather::syncSpectralAirSurface(world.air, planetSpectralAirContext(world.planet));
+        world.geoSites = extractWorldGeoSites(world.planet);
         geologyChanged = true;
     }
     // Every path to the same calendar time consumes the same complete weather intervals.
@@ -114,12 +115,12 @@ bool advanceWorld(World& world, double calendarSeconds, int maxAirSteps) {
     const int limit = std::max(0, maxAirSteps);
     for (int done = 0; done < limit && target - world.air.timeSeconds >= weather::WeatherStepSeconds; ++done) {
         const astronomy::Instant sub{.epoch = world.instant.epoch, .seconds = world.air.timeSeconds, .age = world.instant.age};
-        volcanism::advanceVolcanicForcing(world.air, world.planet, world.geoSites, sub.seconds, weather::WeatherStepSeconds);
-        impacts::injectImpactEjectaDustForWindow(world.air, world.planet, sub.seconds, weather::WeatherStepSeconds);
-        weather::stepSpectralAir(world.air, world.planet, sub, weather::WeatherStepSeconds);
+        volcanism::advanceVolcanicForcing(world.air, planetVolcanicAshContext(world.planet), world.geoSites, sub.seconds, weather::WeatherStepSeconds);
+        impacts::injectImpactEjectaDustForWindow(world.air, planetImpactView(world.planet), sub.seconds, weather::WeatherStepSeconds);
+        weather::stepSpectralAir(world.air, planetSpectralAirContext(world.planet), sub, weather::WeatherStepSeconds);
     }
     refreshGeoEvents(world);
-    world.activeImpacts = impacts::activeImpactEvents(world.planet, world.instant.seconds);
+    world.activeImpacts = impacts::activeImpactEvents(planetImpactView(world.planet), world.instant.seconds);
     refreshTsunamis(world, geologyChanged);
     return geologyChanged;
 }
@@ -159,7 +160,7 @@ geometry::Vec3 findSpawn(const World& world, core::Workers* workers) {
             }
             if (bed - datum < -140.0 || bed - datum > 420.0) continue;
             int32_t hint = c;
-            const terrain::TerrainColumn col = terrain::sampleTerrain(planet, grid.centre[size_t(c)], &hint);
+            const terrain::TerrainColumn col = terrain::sampleTerrain(planetTerrainContext(planet), grid.centre[size_t(c)], &hint);
             const double realH = col.ground - datum;
             const double minLandH = planet.tectonics.nucleated ? 8.0 : 1.5;
             if (realH < minLandH || realH > 380.0 || col.slope > 0.32 || terrain::waterSurface(col) > col.ground) continue;

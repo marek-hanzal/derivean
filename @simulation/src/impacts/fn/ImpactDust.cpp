@@ -54,10 +54,10 @@ void injectSingleEventDust(weather::SpectralAir& air, const ImpactEvent& ev, dou
 
 } // namespace
 
-void injectImpactEjectaDust(weather::SpectralAir& air, const planet::Planet& planet,
+void injectImpactEjectaDust(weather::SpectralAir& air, const ImpactView& view,
                             const std::vector<ImpactEvent>& events, double dt) {
     if (events.empty() || !(dt > 0.0) || !std::isfinite(dt) || air.dust.empty()) return;
-    (void)planet;
+    (void)view;
     const spectral::SpectralBasis& b = air.basis;
     const int nLat = b.nLat, nLon = b.nLon;
     if (nLat <= 0 || nLon <= 0 || air.dust.size() != size_t(nLat) * size_t(nLon)
@@ -68,7 +68,7 @@ void injectImpactEjectaDust(weather::SpectralAir& air, const planet::Planet& pla
     }
 }
 
-void injectImpactEjectaDustForWindow(weather::SpectralAir& air, const planet::Planet& planet,
+void injectImpactEjectaDustForWindow(weather::SpectralAir& air, const ImpactView& view,
                                      double fromSeconds, double dt) {
     if (!(dt > 0.0) || !std::isfinite(dt) || !std::isfinite(fromSeconds) || air.dust.empty()) return;
     const spectral::SpectralBasis& b = air.basis;
@@ -77,7 +77,7 @@ void injectImpactEjectaDustForWindow(weather::SpectralAir& air, const planet::Pl
         || b.mu.size() != size_t(nLat) || b.cosLat.size() != size_t(nLat)) return;
 
     const double toSeconds = fromSeconds + dt;
-    const std::vector<ImpactEvent> events = impactEventsInWindow(planet, fromSeconds, toSeconds);
+    const std::vector<ImpactEvent> events = impactEventsInWindow(view, fromSeconds, toSeconds);
     for (const ImpactEvent& ev : events) {
         const double overlap = std::max(0.0, std::min(toSeconds, ev.startSeconds + ev.durationSec)
                                            - std::max(fromSeconds, ev.startSeconds));

@@ -3,7 +3,7 @@
 #include "geometry/type/Vec3.hpp"
 #include "radiation/type/AirColumnGas.hpp"
 #include "spectral/type/SpectralBasis.hpp"
-#include "volcanism/type/VolcanicAir.hpp"
+#include "weather/type/VolcanicAir.hpp"
 #include "weather/type/StormCell.hpp"
 
 #include <cstdint>
@@ -76,7 +76,7 @@ struct SpectralAir {
     std::vector<double> precipitation;  // m/s (single authoritative flux incl. storm condensation)
     std::vector<double> cloudCover;     // 0..1
     std::vector<double> dust;           // kg/m³
-    volcanism::VolcanicAir volcanic;
+    VolcanicAir volcanic;
     std::vector<double> lakeCover;      // inland standing water share of each cell
     std::vector<double> lakeWaterKg;    // water in the cell's standing lakes, including weather transfers
     std::vector<double> lakeTargetKg;   // portion of the geological lake target credited from the liquid reserve

@@ -1,4 +1,5 @@
 // Shared spherical engine fixtures exercise boot, streaming, terrain, water and frame reanchoring (~940 lines).
+#include "planet/fn/SurfaceContext.hpp"
 #include "game/fn/GameWater.hpp"
 #include "terrain/fn/Terrain.hpp"
 #include "game/fn/ImpactExcavation.hpp"
@@ -192,7 +193,7 @@ void testSphereBootAndStreaming() {
     const auto& planet = game.nature.sphere.planet;
     geometry::Vec3 offshore{};
     for (const geometry::Vec3 u : planet.grid->centre) {
-        const auto candidate = terrain::sampleTerrain(planet, u);
+        const auto candidate = terrain::sampleTerrain(planet::planetTerrainContext(planet), u);
         if (candidate.oceanConnected && candidate.ground < planet.ocean.seaLevel - 100.0) {
             offshore = u;
             break;
@@ -227,7 +228,7 @@ void testSphereBootAndStreaming() {
         sphere.tsunamis.routes.push_back(route);
         sphere.tsunamis.sources.push_back({1, 0, sphere.instant.seconds - arrival - period * 2.0 / 3.0,
                                          period, 1.0, 4000.0, 25000.0});
-        const auto col = terrain::sampleTerrain(planet, game.anchor.up);
+        const auto col = terrain::sampleTerrain(planet::planetTerrainContext(planet), game.anchor.up);
         const auto dir = game.anchor.up;
         const auto before = tsunami::sampleTsunami(sphere.tsunamis, planet.grid.get(), planet.ocean,
                                                    planet.topography.elevation, dir, 10.0, sphere.instant.seconds);
@@ -357,7 +358,7 @@ void testSphereBootAndStreaming() {
         game.nature.sphere.instant.seconds = now;
 
         const auto& air = sphere.air;
-        const double weatherDatum = weather::weatherDatum(planet);
+        const double weatherDatum = weather::weatherDatum((planet).climate);
         const auto ambient = weather::sampleAmbientSpectralAir(air, game.anchor.up, 0.0);
         auto coldLake = lake;
         coldLake.freshwaterLevel = weatherDatum + (ambient.temperature - 258.15) / weather::WeatherLapseRate;
@@ -428,7 +429,7 @@ void testSphereBootAndStreaming() {
         seaHitB.id = 0x5EA10002ULL;
         seaHitB.startSeconds = game.nature.sphere.instant.seconds - 200.0; // arrived (~194 s travel)
         game.nature.sphere.activeImpacts = {seaHitA, seaHitB};
-        const terrain::TerrainColumn seaCol = terrain::sampleTerrain(planet, game.anchor.up);
+        const terrain::TerrainColumn seaCol = terrain::sampleTerrain(planet::planetTerrainContext(planet), game.anchor.up);
         Frame waveTmp{};
         prepareWater(game, waveTmp, seaCol);
         expect(game.waveImpulses.size() == 1 && game.waveImpulses[0].kind == water::WaveImpulseKind::Impact,
@@ -531,11 +532,11 @@ void testColumnDeterminism() {
     }
     const geometry::Vec3 mid = geometry::normalized(grid.centre[size_t(cellA)] + grid.centre[size_t(cellB)]);
     const geometry::Vec3 dir = geometry::normalized(grid.centre[size_t(cellB)] - grid.centre[size_t(cellA)]);
-    double prevH = terrain::sampleTerrain(nature.sphere.planet, geometry::normalized(mid - dir * (200.0 / geometry::PlanetRadius))).ground;
+    double prevH = terrain::sampleTerrain(planet::planetTerrainContext(nature.sphere.planet), geometry::normalized(mid - dir * (200.0 / geometry::PlanetRadius))).ground;
     double maxStep = 0.0;
     for (int i = -199; i <= 200; ++i) {
         const geometry::Vec3 p = geometry::normalized(mid + dir * (double(i) / geometry::PlanetRadius));
-        const double h = terrain::sampleTerrain(nature.sphere.planet, p).ground;
+        const double h = terrain::sampleTerrain(planet::planetTerrainContext(nature.sphere.planet), p).ground;
         maxStep = std::max(maxStep, std::abs(h - prevH));
         prevH = h;
     }
@@ -687,7 +688,7 @@ void testPolarTransportAndEditPersistence() {
     {
         auto clearAirHeight = [&](double x, double z) {
             const geometry::Vec3 u = geometry::normalized(geometry::localToEcef(game.anchor, x, 0.0, z));
-            return std::max(*ready.ground, terrain::sampleTerrain(game.nature.sphere.planet, u).ground) + 12.0;
+            return std::max(*ready.ground, terrain::sampleTerrain(planet::planetTerrainContext(game.nature.sphere.planet), u).ground) + 12.0;
         };
         const Cell poolOrigin = cellAt({feet[0] - 4.0, clearAirHeight(feet[0] - 4.0, feet[2] - 4.0), feet[2] - 4.0});
         for (int dz = -2; dz <= 2; ++dz)
@@ -857,7 +858,7 @@ void testPolarTransportAndEditPersistence() {
             return geometry::normalized(baseUp * geometry::PlanetRadius + east * metersEast);
         };
         const geometry::Vec3 uEdit = geometry::normalized(geometry::localToEcef(game.anchor, feet[0] + 2.0, 0.0, feet[2] + 2.0));
-        const double editAirY = std::max(*ready.ground, terrain::sampleTerrain(game.nature.sphere.planet, uEdit).ground) + 10.0;
+        const double editAirY = std::max(*ready.ground, terrain::sampleTerrain(planet::planetTerrainContext(game.nature.sphere.planet), uEdit).ground) + 10.0;
         const Cell editCell = cellAt({feet[0] + 2.0, editAirY, feet[2] + 2.0});
         const Cell waterLoopCell = editCell + Cell{-1, 0, 0};
         setVoxel(game.world, editCell, Material::Basalt);

@@ -35,7 +35,7 @@ void departureLatLon(double sinL, double cosL, double sinO, double cosO,
 
 } // namespace
 
-void advectSpectralAirRows(SpectralAir& air, const planet::Planet& planet, AirStepWorkspace& aws,
+void advectSpectralAirRows(SpectralAir& air, const SpectralAirContext& ctx, AirStepWorkspace& aws,
                            geometry::Vec3 sunDir, double toaFlux, double dt, core::Workers* workers) {
     const spectral::SpectralBasis& b = air.basis;
     const int nLat = b.nLat, nLon = b.nLon;
@@ -49,23 +49,23 @@ void advectSpectralAirRows(SpectralAir& air, const planet::Planet& planet, AirSt
     const double pressureScale = air.referencePressurePa / StandardPressurePa;
     const double meanVaporKgM2 = air.waterLedger.vapourMassKg / (4.0 * std::numbers::pi * geometry::PlanetRadius * geometry::PlanetRadius);
     const auto refThermo = radiation::airPointThermodynamics(air.gas, std::max(1.0, air.referencePressurePa),
-                                                             std::max(180.0, planet.climate.surfaceKelvin), std::max(0.0, meanVaporKgM2));
-    const double scaleHeightM = std::clamp(refThermo.gasConstantJkgK * std::max(180.0, planet.climate.surfaceKelvin) / physics::Gravity,
+                                                             std::max(180.0, ctx.climate.surfaceKelvin), std::max(0.0, meanVaporKgM2));
+    const double scaleHeightM = std::clamp(refThermo.gasConstantJkgK * std::max(180.0, ctx.climate.surfaceKelvin) / physics::Gravity,
                                            2500.0, 80'000.0);
     const double rhoAir = std::clamp(refThermo.densityKgM3, 0.05, 200.0);
     const double airCpJkgK = std::clamp(refThermo.heatCapacityJkgK, 600.0, 3000.0);
     // Effective grey greenhouse emissivity calibrated to the committed global thermal balance
     // (Stefan-Boltzmann radiative equilibrium: ε_eff σ T_surf^4 = (1 - α_B) S / 4 + q_geo).
-    const double qGlobalSw = 0.25 * toaFlux * (1.0 - std::clamp(planet.state.bondAlbedo, 0.05, 0.90));
-    const double qGeo = std::max(0.0, planet.state.mantleHeatFlux);
-    const double tSurf2 = std::max(100.0, planet.climate.surfaceKelvin) * std::max(100.0, planet.climate.surfaceKelvin);
+    const double qGlobalSw = 0.25 * toaFlux * (1.0 - std::clamp(ctx.bondAlbedo, 0.05, 0.90));
+    const double qGeo = std::max(0.0, ctx.mantleHeatFlux);
+    const double tSurf2 = std::max(100.0, ctx.climate.surfaceKelvin) * std::max(100.0, ctx.climate.surfaceKelvin);
     const double epsEff = std::clamp((qGlobalSw + qGeo) / (radiation::StefanBoltzmann * tSurf2 * tSurf2), 0.015, 0.98);
     // Held & Hou (1980) Hadley latitude scaling with planetary rotation rate Ω.
     const double omegaRatio = std::max(1.0e-6, air.rotation) / 7.292115e-5;
     const double sinHadley = core::exact::sin(std::clamp((std::numbers::pi / 6.0) / std::sqrt(omegaRatio), 0.21, 1.25));
     const double driftPhase = air.timeSeconds * 1.4e-6;
     const double cosP = core::exact::cos(driftPhase), sinP = core::exact::sin(driftPhase);
-    const uint64_t seed = planet.seed;
+    const uint64_t seed = ctx.seed;
     const bool hasLonTrig = b.cosLon.size() == size_t(nLon) && b.sinLon.size() == size_t(nLon);
 
     // Precompute meridional zonal-mean temperature gradient ∂T_zonal/∂φ for thermal-wind jet balance.
@@ -153,7 +153,7 @@ void advectSpectralAirRows(SpectralAir& air, const planet::Planet& planet, AirSt
                 // Radiative equilibrium temperature from Stefan-Boltzmann balance with real sea-ice
                 // and continental snowpack albedo feedback (Budyko 1969; Perovich et al. 2002).
                 const double cosZ = std::max(0.0, dot(dir, sunDir));
-                const double seaIceFrac = (planet.ocean.surfaceWater > 0.0 && air.seaIce.size() == total)
+                const double seaIceFrac = (ctx.ocean.surfaceWater > 0.0 && air.seaIce.size() == total)
                     ? std::clamp(air.seaIce[idx], 0.0, 1.0)
                     : 0.0;
                 const double snowFrac = std::clamp(air.snowpack[idx] / 12.0, 0.0, 1.0);
@@ -180,7 +180,7 @@ void advectSpectralAirRows(SpectralAir& air, const planet::Planet& planet, AirSt
                 const double absorbed = toaFlux * cosZ * (1.0 - localBondAlbedo) * volcanicTransmission * dustTrans;
                 const double meridionalShare = std::clamp(0.45 + 0.25 * std::min(1.0, pressureScale), 0.35, 0.85);
                 const double qRedist = qGlobalSw * (0.65 + 0.525 * cosL * cosL)
-                                     * ((1.0 - localBondAlbedo) / std::max(0.15, 1.0 - planet.state.bondAlbedo))
+                                     * ((1.0 - localBondAlbedo) / std::max(0.15, 1.0 - ctx.bondAlbedo))
                                      * volcanicRedistTrans * dustTrans;
                 const double qLocal = std::fma(meridionalShare, qRedist - absorbed, absorbed) + qGeo;
                 double radEq = std::sqrt(std::sqrt(std::max(1.0, qLocal / (epsEff * radiation::StefanBoltzmann))))
@@ -188,10 +188,10 @@ void advectSpectralAirRows(SpectralAir& air, const planet::Planet& planet, AirSt
                 // Active lava pools & magma-ocean fractures heat the overlying boundary layer.
                 const double magmaHere = air.magma.size() == total ? std::clamp(air.magma[idx], 0.0, 1.0) : 0.0;
                 if (magmaHere > 0.01) {
-                    const double lavaAirTarget = std::max(radEq, std::min(planet.state.boilingKelvin + 60.0, 620.0));
+                    const double lavaAirTarget = std::max(radEq, std::min(ctx.boilingKelvin + 60.0, 620.0));
                     radEq = std::fma(magmaHere, lavaAirTarget - radEq, radEq);
                 }
-                const double oceanW = (planet.ocean.surfaceWater > 0.0 && air.seaSurfaceTemp.size() == total)
+                const double oceanW = (ctx.ocean.surfaceWater > 0.0 && air.seaSurfaceTemp.size() == total)
                     ? std::clamp(1.0 - air.landMask[idx], 0.0, 1.0)
                     : 0.0;
                 const double eqTemp = oceanW > 0.0

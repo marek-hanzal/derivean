@@ -3,6 +3,7 @@
 // Kurganov & Petrova 2007), 3D overhanging breaking "surfer" wave barrels (McCowan 1894),
 // synchronized 1/16 foam spray cubes, river-to-sea currents, 80 kg player & debris wakes,
 // material-conserving Shields (1936) 1/16 erosion/deposition, and optics-decoupled greedy meshing (1121 lines).
+#include "planet/fn/SurfaceContext.hpp"
 #include "water/type/VoxelWaveField.hpp"
 #include "terrain/fn/Terrain.hpp"
 #include "game/type/Game.hpp"
@@ -157,7 +158,7 @@ BoundaryForcing sampleBoundaryForcing(const Game& game, CellCache<const TerrainC
     BoundaryForcing out{};
     const planet::Planet& planet = game.nature.sphere.planet;
     const geometry::Vec3 dir = geometry::normalized(game.anchor.up * game.anchor.radius + game.anchor.east * wx + game.anchor.south * wz);
-    const terrain::TerrainColumn col = terrain::sampleTerrain(planet, dir, &hint);
+    const terrain::TerrainColumn col = terrain::sampleTerrain(planet::planetTerrainContext(planet), dir, &hint);
     const bool hasOcean = planet.ocean.surfaceWater > 0.0 && planet.ocean.seaLevel > -50000.0;
     // Skip expensive 2x2x25 voxel bed walks on the coarse 1.25 m outer ring or in deep open ocean.
     out.bedY = (!sampleSubVoxels || (hasOcean && col.oceanConnected && col.ground < planet.ocean.seaLevel - 10.0))

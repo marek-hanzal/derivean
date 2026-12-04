@@ -1,4 +1,5 @@
 // RmlUi HUD and globe binding (1153 lines). Shared UI state keeps event routing and frame updates consistent.
+#include "planet/fn/SurfaceContext.hpp"
 #include "ui/service/GameUi.hpp"
 #include "terrain/fn/Terrain.hpp"
 #include "calendar/type/Clock.hpp"
@@ -705,7 +706,7 @@ void GameUi::update(const derivean::Frame* frame, const derivean::planet::Planet
                 if (!hasHoverTerrain_ || lastHoverSeed_ != spherePlanet->seed
                     || lastHoverTime_ != spherePlanet->time || dirDiff > 1e-5) {
                     if (lastHoverSeed_ != spherePlanet->seed) globeHoverHint_ = -1;
-                    const auto col = derivean::terrain::sampleTerrain(*spherePlanet, dir, &globeHoverHint_, 25000.0);
+                    const auto col = derivean::terrain::sampleTerrain(derivean::planet::planetTerrainContext(*spherePlanet), dir, &globeHoverHint_, 25000.0);
                     lastHoverElevAsl_ = planetHasOcean ? (col.ground - spherePlanet->ocean.seaLevel) : col.ground;
                     lastHoverSurfName_ = derivean::terrain::marineSurface(col) > col.ground
                         ? (col.marinePool ? "Inland sea" : "Ocean")
@@ -928,7 +929,7 @@ void GameUi::update(const derivean::Frame* frame, const derivean::planet::Planet
                 if (!hasHoverTerrain_ || lastHoverSeed_ != spherePlanet->seed
                     || lastHoverTime_ != spherePlanet->time || dirDiff > 1e-5) {
                     if (lastHoverSeed_ != spherePlanet->seed) globeHoverHint_ = -1;
-                    const auto col = derivean::terrain::sampleTerrain(*spherePlanet, dir, &globeHoverHint_, 25000.0);
+                    const auto col = derivean::terrain::sampleTerrain(derivean::planet::planetTerrainContext(*spherePlanet), dir, &globeHoverHint_, 25000.0);
                     lastHoverElevAsl_ = globeHasOcean ? (col.ground - spherePlanet->ocean.seaLevel) : col.ground;
                     lastHoverSurfName_ = derivean::terrain::marineSurface(col) > col.ground
                         ? (col.marinePool ? "Inland sea" : "Ocean")

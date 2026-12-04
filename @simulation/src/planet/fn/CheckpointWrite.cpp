@@ -1,9 +1,9 @@
 #include "planet/fn/CheckpointCodec.hpp"
 
 #include "core/fn/ByteCodec.hpp"
-#include "geomorphology/type/Landform.hpp"
-#include "hydrology/type/Channels.hpp"
-#include "hydrology/type/RiverWater.hpp"
+#include "landform/type/Landform.hpp"
+#include "channels/type/Channels.hpp"
+#include "channels/type/RiverWater.hpp"
 
 #include <algorithm>
 

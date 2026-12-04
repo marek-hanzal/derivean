@@ -4,7 +4,6 @@
 #include "core/fn/Exact.hpp"
 #include "hydrology/constant/Fluvial.hpp"
 #include "petrology/constant/Crust.hpp"
-#include "planet/type/Planet.hpp"
 #include "ocean/fn/Marine.hpp"
 #include "tectonics/fn/CrustCut.hpp"
 
@@ -13,14 +12,14 @@
 
 namespace derivean::hydrology::detail {
 
-tectonics::SurfaceCut entrainRiverBed(planet::Planet& planet, size_t cell, double drop, double reach,
+tectonics::SurfaceCut entrainRiverBed(HydrologyContext& ctx, size_t cell, double drop, double reach,
                                 double discharge, double incomingDepositDepthM, double dtYears,
                                 tectonics::SurfaceExchange* exchange) {
-    const double area = planet.grid->area[cell];
-    const double cover = tectonics::sedimentVolume(planet.crust, cell);
-    const double coverSolid = planet.crust.sediment[cell] + planet.crust.basaltSediment[cell];
+    const double area = ctx.grid.area[cell];
+    const double cover = tectonics::sedimentVolume(ctx.crust, cell);
+    const double coverSolid = ctx.crust.sediment[cell] + ctx.crust.basaltSediment[cell];
     const double coverExpansion = coverSolid > 0.0 ? cover / coverSolid : 1.0;
-    const petrology::Basement basement = planet.crust.basement.empty() ? petrology::Basement::Oceanic : planet.crust.basement[cell];
+    const petrology::Basement basement = ctx.crust.basement.empty() ? petrology::Basement::Oceanic : ctx.crust.basement[cell];
     const double rockK = rockErodibilityRelative(basement);
     // SPACE (Shobe et al. 2017, Eqs. 7–8; Sklar & Dietrich 2001, 2004): existing plus equilibrium
     // active alluvial cover shelters bedrock and supplies weaker unconsolidated solids.
@@ -31,7 +30,7 @@ tectonics::SurfaceCut entrainRiverBed(planet::Planet& planet, size_t cell, doubl
     const double weight = rockWeight + coverWeight;
     // Exact Airy-rebounded surface-lowering fraction f_iso = 1 - rho / AsthenosphereDensity
     // (Baldwin et al. 2003): removing 1 m of rock lowers compensated topography by f_iso m.
-    const double rockDensity = planet.crust.felsic[cell] > 0.0 ? petrology::FelsicDensity : petrology::BasaltDensity;
+    const double rockDensity = ctx.crust.felsic[cell] > 0.0 ? petrology::FelsicDensity : petrology::BasaltDensity;
     const double fIsoRock = std::max(0.05, 1.0 - rockDensity / petrology::AsthenosphereDensity);
     const double fIsoCover = std::max(0.05, 1.0 - petrology::SedimentDensity / petrology::AsthenosphereDensity);
     const double rockShare = weight > 0.0 ? rockWeight / weight : 1.0;
@@ -42,15 +41,15 @@ tectonics::SurfaceCut entrainRiverBed(planet::Planet& planet, size_t cell, doubl
     // monotonic without overshooting downstream accommodation space in a single multi-Myr step.
     const double removed = area * std::min(deltaZ / fIso, 2.0 * drop);
     const auto stocks = [&] {
-        const double res = planet.crust.alteredCrust.empty() ? 0.0 : planet.crust.alteredCrust[cell].residue;
-        return std::array{planet.crust.felsic[cell], planet.crust.basalt[cell] + res,
-                          planet.crust.sediment[cell], planet.crust.basaltSediment[cell]};
+        const double res = ctx.crust.alteredCrust.empty() ? 0.0 : ctx.crust.alteredCrust[cell].residue;
+        return std::array{ctx.crust.felsic[cell], ctx.crust.basalt[cell] + res,
+                          ctx.crust.sediment[cell], ctx.crust.basaltSediment[cell]};
     };
     const auto prior = exchange ? stocks() : std::array<double, 4>{};
     const double coverRequest = weight > 0.0 ? removed * (coverWeight / weight) : 0.0;
     const double rockRequest = weight > 0.0 ? removed * (rockWeight / weight) : 0.0;
-    const auto coverCut = tectonics::cutCover(planet.crust, cell, coverRequest);
-    auto rockCut = tectonics::cutBedrock(planet.crust, planet.grid->area, cell, rockRequest);
+    const auto coverCut = tectonics::cutCover(ctx.crust, cell, coverRequest);
+    auto rockCut = tectonics::cutBedrock(ctx.crust, ctx.grid.area, cell, rockRequest);
     // If thin alluvial cover strips mid-step, reallocate only the newly gained bedrock
     // exposure over the remaining step fraction (never double-counting rockCut).
     if (cover > 0.0 && coverRequest > coverCut.volume && coverCut.volume >= 0.999999 * cover) {
@@ -63,7 +62,7 @@ tectonics::SurfaceCut entrainRiverBed(planet::Planet& planet, size_t cell, doubl
         const double maxExtraWanted = std::max(0.0, area * 2.0 * drop - (coverCut.volume + rockCut.volume));
         const double extraWanted = std::min(area * (extraDeltaZ / fIsoRock), maxExtraWanted);
         if (extraWanted > 0.0) {
-            const auto extraCut = tectonics::cutBedrock(planet.crust, planet.grid->area, cell, extraWanted);
+            const auto extraCut = tectonics::cutBedrock(ctx.crust, ctx.grid.area, cell, extraWanted);
             rockCut.felsic += extraCut.felsic;
             rockCut.basalt += extraCut.basalt;
             rockCut.water += extraCut.water;
@@ -78,18 +77,18 @@ tectonics::SurfaceCut entrainRiverBed(planet::Planet& planet, size_t cell, doubl
             coverCut.volume + rockCut.volume};
 }
 
-void routeFluvialCell(planet::Planet& planet, RiverWorkspace& ws, size_t i, int32_t below,
+void routeFluvialCell(HydrologyContext& ctx, RiverWorkspace& ws, size_t i, int32_t below,
                       double dtYears, const SedimentLoad& incoming, tectonics::SurfaceExchange* transfers,
                       tectonics::SurfaceCut& entrained, SedimentLoad& outgoing, double& releasedWater) {
-    const grid::IcoGrid& grid = *planet.grid;
+    const grid::IcoGrid& grid = ctx.grid;
     const auto& flow = ws.flow;
     const size_t j = size_t(below);
     const int32_t edgeIdx = flow.downstreamEdge[i];
     const double reach = edgeIdx >= 0 ? grid.edges[size_t(edgeIdx)].distance : grid.meanSpacing;
-    const bool isLake = planet.hydrology.freshwaterLevel[i] > planet.topography.elevation[i];
-    const bool submerged = std::max(planet.hydrology.freshwaterLevel[i], ocean::marineLevelAt(planet.ocean, planet.topography.elevation, i)) > planet.topography.elevation[i];
-    const double base = std::max({double(planet.topography.elevation[j]), planet.hydrology.freshwaterLevel[j], ocean::marineLevelAt(planet.ocean, planet.topography.elevation, j)});
-    const double drop = submerged ? 0.0 : std::max(0.0, double(planet.topography.elevation[i]) - base);
+    const bool isLake = ctx.hydrology.freshwaterLevel[i] > ctx.topography.elevation[i];
+    const bool submerged = std::max(ctx.hydrology.freshwaterLevel[i], ocean::marineLevelAt(ctx.ocean, ctx.topography.elevation, i)) > ctx.topography.elevation[i];
+    const double base = std::max({double(ctx.topography.elevation[j]), ctx.hydrology.freshwaterLevel[j], ocean::marineLevelAt(ctx.ocean, ctx.topography.elevation, j)});
+    const double drop = submerged ? 0.0 : std::max(0.0, double(ctx.topography.elevation[i]) - base);
     const double widthM = riverChannelWidthM(flow.discharge[i], grid.area[i] / std::max(reach, 1.0));
     const double slope = drop / std::max(reach, 1.0);
     // Rouse (1937) + Ferguson & Church (2004) suspended medium-silt settling speed
@@ -113,10 +112,10 @@ void routeFluvialCell(planet::Planet& planet, RiverWorkspace& ws, size_t i, int3
                 ? std::min(0.99, depRateMYr / maxCoverEntrainMYr) : 0.99;
             activeIncomingCoverM = -FluvialCoverShieldingM * core::exact::log(1.0 - loadRatio);
         }
-        entrained = entrainRiverBed(planet, i, drop, reach, flow.discharge[i], activeIncomingCoverM, dtYears, transfers);
+        entrained = entrainRiverBed(ctx, i, drop, reach, flow.discharge[i], activeIncomingCoverM, dtYears, transfers);
         releasedWater += entrained.water;
-        ocean::placeSurfaceWater(planet.ocean, planet.hydrology.freshwaterCellM3, planet.hydrology.freshwaterVolume, i, entrained.water);
-        planet.ledger.eroded += entrained.volume;
+        ocean::placeSurfaceWater(ctx.ocean, ctx.hydrology.freshwaterCellM3, ctx.hydrology.freshwaterVolume, i, entrained.water);
+        ctx.eroded += entrained.volume;
     }
 
     if (isLake) {
@@ -125,7 +124,7 @@ void routeFluvialCell(planet::Planet& planet, RiverWorkspace& ws, size_t i, int3
         // spilling excess downstream only if single-step deposition overfills the basin.
         const double lakeVol = flow.lakeVolumeM3[i] > 0.0
             ? flow.lakeVolumeM3[i]
-            : std::max(0.0, planet.hydrology.freshwaterLevel[i] - double(planet.topography.elevation[i])) * grid.area[i];
+            : std::max(0.0, ctx.hydrology.freshwaterLevel[i] - double(ctx.topography.elevation[i])) * grid.area[i];
         const double tauYr = lakeVol / flow.discharge[i];
         const double passFrac = 0.012 / (tauYr + 0.012);
         outgoing.felsic = passFrac * incoming.felsic;
@@ -155,7 +154,7 @@ void routeFluvialCell(planet::Planet& planet, RiverWorkspace& ws, size_t i, int3
             outgoing.basalt = (incoming.basalt + entrained.basalt) - laidB * keep;
         }
     }
-    if (ocean::marineLevelAt(planet.ocean, planet.topography.elevation, i) <= planet.topography.elevation[i] && ocean::marineLevelAt(planet.ocean, planet.topography.elevation, j) > planet.topography.elevation[j]
+    if (ocean::marineLevelAt(ctx.ocean, ctx.topography.elevation, i) <= ctx.topography.elevation[i] && ocean::marineLevelAt(ctx.ocean, ctx.topography.elevation, j) > ctx.topography.elevation[j]
         && (outgoing.felsic + outgoing.basalt) > 0.0) {
         if (ws.marineMouthLoad[j].felsic == 0.0 && ws.marineMouthLoad[j].basalt == 0.0)
             ws.activeMouths.push_back(uint32_t(j));

@@ -1,6 +1,7 @@
 // Phase 0.0 initial-condition audit CLI (304 lines): CHILI magma-ocean benchmark,
 // melt-fraction comparison (20/50/100%), end-to-end geological energy balance,
 // solidification time-step convergence, and initial thermal-perturbation sensitivity.
+#include "planet/fn/SurfaceContext.hpp"
 #include "Arguments.hpp"
 
 #include "astronomy/constant/Sky.hpp"
@@ -27,7 +28,7 @@
 #include "isostasy/fn/SurfaceElevation.hpp"
 #include "planet/fn/DeepEarthContext.hpp"
 #include "tectonics/fn/CrustCut.hpp"
-#include "hydrology/type/RiverWater.hpp"
+#include "channels/type/RiverWater.hpp"
 #include "ocean/fn/SeaLevel.hpp"
 #include <algorithm>
 #include <cmath>
@@ -75,12 +76,12 @@ planet::Planet makeCustomStart(uint64_t seed, int level, double tpK, double wate
     if (pertScale != 1.0) {
         for (double& v : p.mantle.temp) v *= pertScale;
     }
-    carbon::seedCarbon(p);
+    { auto cctx = planet::planetCarbonContext(p); carbon::seedCarbon(cctx); }
     if (totalCarbonInventory) {
         // CHILI Protocol v1.0 prescribes 1e21 kg TOTAL planetary CO2 (atmosphere + mantle);
         // subtract the seeded mantle CO2 share from initial atmospheric CO2 (or scale mantle
         // down if target < mantle) so total inventory matches the protocol exactly.
-        const double targetMol = carbon::atmosphericCarbonMol(p);
+        const double targetMol = carbon::atmosphericCarbonMol(planet::planetCarbonView(p));
         if (targetMol >= p.carbon.mantleMol) {
             const double atmShare = targetMol > 0.0 ? (targetMol - p.carbon.mantleMol) / targetMol : 0.0;
             p.state.co2Bar *= atmShare;
@@ -90,7 +91,7 @@ planet::Planet makeCustomStart(uint64_t seed, int level, double tpK, double wate
             p.carbon.mantleMol *= mantleScale;
             p.carbon.equilibratingMol *= mantleScale;
         }
-        p.carbon.inventoryMol = carbon::atmosphericCarbonMol(p) + p.carbon.mantleMol;
+        p.carbon.inventoryMol = carbon::atmosphericCarbonMol(planet::planetCarbonView(p)) + p.carbon.mantleMol;
     }
     initializePlanetHeat(p);
     mantle::refreshMantleStokesVelocity(p.mantle, p.state.mantlePotentialKelvin, p.climate.surfaceKelvin);
@@ -168,7 +169,7 @@ void runChiliBenchmark(uint64_t seed, core::Workers* workers) {
         std::printf("  %-18s  %4.2f   %10.1f  %10.1f  %7.1f  %7.1f  %7.2f  %5.1f  %5.1f  %.2e  %.2e\n",
                     c.name, p.state.bondAlbedo, tSolid / 1e3, tOcean / 1e3,
                     p.state.mantlePotentialKelvin, p.climate.surfaceKelvin, p.state.co2Bar,
-                    surfPct, trapPct, waterBudgetError(p), carbon::carbonBudgetError(p));
+                    surfPct, trapPct, waterBudgetError(p), carbon::carbonBudgetError(planet::planetCarbonView(p)));
     }
 }
 
@@ -196,7 +197,7 @@ void runMeltFractionComparison(uint64_t seed, int level, core::Workers* workers)
                         p.state.lithosphereM / 1000.0, s.felKm, s.cntPct, s.lndPct, s.lndMax, s.ocnMed);
         }
         std::printf("  tSolid=%.1f kyr | tOcean=%.1f kyr | rockErr=%.2e waterErr=%.2e carbonErr=%.2e\n",
-                    tSolid / 1e3, tOcean / 1e3, tectonics::rockBudgetError(planetRockBudgetInput(p)), waterBudgetError(p), carbon::carbonBudgetError(p));
+                    tSolid / 1e3, tOcean / 1e3, tectonics::rockBudgetError(planetRockBudgetInput(p)), waterBudgetError(p), carbon::carbonBudgetError(planet::planetCarbonView(p)));
     }
 }
 

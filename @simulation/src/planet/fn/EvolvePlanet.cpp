@@ -1,10 +1,11 @@
+#include "planet/fn/SurfaceContext.hpp"
 #include "planet/fn/PlanetInternal.hpp"
 
 #include "core/fn/Hash.hpp"
 #include "grid/fn/IcoGrid.hpp"
 #include "impacts/fn/Impacts.hpp"
 #include "mantle/fn/Mantle.hpp"
-#include "hydrology/type/RiverWater.hpp"
+#include "channels/type/RiverWater.hpp"
 #include "ocean/fn/SeaLevel.hpp"
 #include "petrology/fn/MagmaComposition.hpp"
 #include "planet/fn/PlanetEvolution.hpp"
@@ -126,7 +127,7 @@ Planet evolvePlanet(uint64_t seed, double time, int icoLevel, core::Workers* wor
         {planet.hydrology.freshwaterCellM3, planet.hydrology.freshwaterLevel, planet.hydrology.freshwaterVolume},
         planet.riverWater ? planet.riverWater->volumeM3 : 0.0, planet.ledger.waterInventory,
         planet.crust.primordialMafic.empty() ? std::span<const double>(planet.crust.felsic) : std::span<const double>{}}, false);
-    weather::updateMeanRain(planet, workers);
+    { auto cctx = planetClimateContext(planet); weather::updateMeanRain(cctx, workers); }
     tectonics::updateCrustGeotherm(planetCrustGeothermInput(planet), workers);
     advanceGeology(planet, std::isfinite(time) ? std::max(0.0, time) : 0.0, workers, onProgress, cancel);
     if (!cancel || !cancel->load(std::memory_order_relaxed)) publishSurfaceInternal(planet, workers);

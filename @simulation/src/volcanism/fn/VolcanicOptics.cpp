@@ -13,7 +13,7 @@
 namespace derivean::volcanism {
 namespace {
 
-double kernel(const VolcanicAshPuff& puff, geometry::Vec3 dir) {
+double kernel(const weather::VolcanicAshPuff& puff, geometry::Vec3 dir) {
     const geometry::Vec3 chord = (dir - puff.unitDir) * geometry::PlanetRadius;
     const double scaledSq = dot(chord, chord) / (puff.sigmaM * puff.sigmaM);
     return scaledSq < AshKernelExtent * AshKernelExtent
@@ -48,8 +48,8 @@ double attachedRayTau(geometry::Vec3 origin, geometry::Vec3 sun, const PlinianCo
 
 } // namespace
 
-VolcanicAirSample sampleVolcanicAir(const weather::SpectralAir& air, geometry::Vec3 dir, double altitude) {
-    VolcanicAirSample out;
+weather::VolcanicAirSample sampleVolcanicAir(const weather::SpectralAir& air, geometry::Vec3 dir, double altitude) {
+    weather::VolcanicAirSample out;
     for (const auto& puff : air.volcanic.puffs) {
         const double massPerArea = puff.massKg * kernel(puff, dir);
         if (massPerArea <= 0.0) continue;
@@ -63,8 +63,8 @@ VolcanicAirSample sampleVolcanicAir(const weather::SpectralAir& air, geometry::V
     return out;
 }
 
-VolcanicCloud volcanicAshCloudAt(const weather::SpectralAir& air, geometry::Vec3 observer) {
-    const VolcanicAshPuff* strongest = nullptr;
+weather::VolcanicCloud volcanicAshCloudAt(const weather::SpectralAir& air, geometry::Vec3 observer) {
+    const weather::VolcanicAshPuff* strongest = nullptr;
     double strongestSignal = 0.0;
     for (const auto& puff : air.volcanic.puffs) {
         const geometry::Vec3 chord = (puff.unitDir - observer) * geometry::PlanetRadius;

@@ -1,9 +1,9 @@
 #pragma once
 
-#include "planet/type/Planet.hpp"
+#include "volcanism/type/VolcanicContext.hpp"
 
 namespace derivean::volcanism {
 
-void locateVolcanicVents(planet::Planet& planet);
+void locateVolcanicVents(VolcanicVentContext& ctx);
 
 } // namespace derivean::volcanism

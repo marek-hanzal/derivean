@@ -3,7 +3,7 @@
 #include "geometry/constant/Sphere.hpp"
 #include "geometry/type/Vec3.hpp"
 #include "grid/type/IcoGrid.hpp"
-#include "planet/type/Planet.hpp"
+#include "weather/type/WeatherContext.hpp"
 
 #include <array>
 #include <cstdint>
@@ -47,14 +47,14 @@ double hadleyLatitudeRad(double omega);
 geometry::Vec3 beltWindDirection(geometry::Vec3 u, double hadleyRad);
 double zonalConvergenceFactor(double absSinLat, double hadleyRad);
 std::shared_ptr<const StaticClimateTable> climateTableFor(const grid::IcoGrid& grid, double hadleyRad, core::Workers* workers);
-UpwindFetch traceUpwindFetch(const planet::Planet& planet, size_t cellIndex, double datum,
+UpwindFetch traceUpwindFetch(const ClimateContext& ctx, size_t cellIndex, double datum,
                              bool hasFreshwater, bool useStaticUpwind,
                              const StaticClimateTable* staticTable,
                              std::span<const geometry::Vec3> cellWindDir,
                              std::span<const double> cellMarineHead,
                              std::span<const double> cellRefSst,
                              const std::vector<float>* oceanTemperature);
-void diffuseAndClosePrecipitation(planet::Planet& planet, std::span<const double> cellMarineHead,
+void diffuseAndClosePrecipitation(ClimateContext& ctx, std::span<const double> cellMarineHead,
                                   double omega, double tMarineFreeze, core::Workers* workers);
 
 } // namespace derivean::weather

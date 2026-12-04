@@ -3,7 +3,6 @@
 
 #include "core/fn/Approx.hpp"
 #include "core/fn/Exact.hpp"
-#include "planet/type/Planet.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -12,7 +11,7 @@
 namespace derivean::carbon {
 namespace {
 
-// Krissansen-Totton et al. (2018), Tables S1–S2, credits/planet.md.
+// Krissansen-Totton et al. (2018), Tables S1–S2, credits/view.md.
 constexpr double ReferenceCarbonPa = 28.0;
 constexpr double ContinentalCarbonExponent = 0.30;
 constexpr double SeaPorePHExponent = 0.25;
@@ -111,10 +110,10 @@ double weatherableCationsMol(const CarbonWeatheringCache& cache, double carbonPa
     return step.landMol + step.marineMol;
 }
 
-double weatherableCationsMol(const planet::Planet& planet, double carbonPa, double oceanPH,
+double weatherableCationsMol(const CarbonView& view, double carbonPa, double oceanPH,
                              double dtYears, core::Workers* workers) {
-    if (planet.ocean.surfaceWater <= 0.0 || !(dtYears > 0.0) || !std::isfinite(dtYears)) return 0.0;
-    return weatherableCationsMol(prepareCarbonWeathering(planet, workers), carbonPa, oceanPH, dtYears);
+    if (view.ocean.surfaceWater <= 0.0 || !(dtYears > 0.0) || !std::isfinite(dtYears)) return 0.0;
+    return weatherableCationsMol(prepareCarbonWeathering(view, workers), carbonPa, oceanPH, dtYears);
 }
 
 } // namespace derivean::carbon

@@ -1,6 +1,8 @@
 // Cohesive per-frame planetary sky, weather, celestial, severe-storm, geodynamics & acoustic geometry projection (~728 lines):
 // Bridges authoritative S² atmosphere, clouds, global weather atlas, J2000 night sky, coastal wave spectrum,
 // dust-storm saltation, convective lightning rate, supercell tornado telemetry, and local acoustics into Frame.
+#include "volcanism/fn/VolcanicAsh.hpp"
+#include "planet/fn/SurfaceContext.hpp"
 #include "game/type/WorldProjection.hpp"
 #include "planet/type/WorldSample.hpp"
 #include "terrain/fn/Terrain.hpp"
@@ -184,7 +186,7 @@ void projectSky(Game& game, Frame& frame, std::optional<double> standing, bool r
     const double eyeAlt = geometry::length(ecefEye) - geometry::PlanetRadius;
     const geometry::Vec3 uEye = geometry::normalized(ecefEye);
     const auto atEye = game.flying
-        ? std::optional{weather::sampleSpectralAirAt(sw.air, uEye, eyeAlt - weather::weatherDatum(sw.planet),
+        ? std::optional{volcanism::sampleVolcanicSpectralAir(sw.air, uEye, eyeAlt - weather::weatherDatum((sw.planet).climate),
                                                 sw.activeEvents, sw.instant.seconds)}
         : std::nullopt;
     const double localTemperature = atEye ? atEye->temperature : sample.temperature;
@@ -332,7 +334,7 @@ void projectSky(Game& game, Frame& frame, std::optional<double> standing, bool r
         int32_t probeHint = game.terrainCellHint;
         const auto sampleColAt = [&](double dx, double dz) {
             const geometry::Vec3 pEcef = geometry::localToEcef(game.anchor, frame.eye[0] + dx, frame.eye[1], frame.eye[2] + dz);
-            return terrain::sampleTerrain(game.nature.sphere.planet, geometry::normalized(pEcef), &probeHint);
+            return terrain::sampleTerrain(planet::planetTerrainContext(game.nature.sphere.planet), geometry::normalized(pEcef), &probeHint);
         };
         const auto isOceanCol = [&](const terrain::TerrainColumn& col) {
             return hasOcean && col.oceanConnected && col.ground < col.seaLevel + game.waves.tideHeight + 0.15;
@@ -554,7 +556,7 @@ void projectSky(Game& game, Frame& frame, std::optional<double> standing, bool r
         }
     }
     if (bestTor.active) {
-        const terrain::TerrainColumn tCol = terrain::sampleTerrain(game.nature.sphere.planet, bestTor.unitPos);
+        const terrain::TerrainColumn tCol = terrain::sampleTerrain(planet::planetTerrainContext(game.nature.sphere.planet), bestTor.unitPos);
         const double tFloor = std::max(tCol.ground, terrain::waterSurface(tCol));
         const geometry::Vec3 localTor = geometry::ecefToLocal(game.anchor, bestTor.unitPos * (geometry::PlanetRadius + tFloor));
         sf.tornadoStrength = bestTor.strength;

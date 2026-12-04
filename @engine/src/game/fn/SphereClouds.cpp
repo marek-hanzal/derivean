@@ -2,6 +2,7 @@
 // Bridges global T42 SpectralAir circulation with wind-advected mesoscale fronts/dry-slots, local orographic
 // lift & foehn rain shadows (wind · ∇terrain), physically separated WMO cloud regimes, seamless base-to-tropopause
 // Cumulonimbus supercells, and downwind-sheared ice anvils (incus).
+#include "planet/fn/SurfaceContext.hpp"
 #include "game/fn/SphereClouds.hpp"
 #include "terrain/fn/Terrain.hpp"
 
@@ -75,7 +76,7 @@ CloudProjection projectSphereClouds(
     weather::CloudField& field = proj.field;
     const size_t total = size_t(GridCells) * GridCells;
     const bool hasOcean = planet.ocean.surfaceWater > 0.0 && planet.ocean.seaLevel > -50000.0;
-    const double sea = weather::weatherDatum(planet);
+    const double sea = weather::weatherDatum((planet).climate);
 
     field.size = GridCells;
     field.cell = CellMetres;
@@ -133,9 +134,9 @@ CloudProjection projectSphereClouds(
                 const size_t idx = size_t(z) * GridCells + size_t(x);
                 const geometry::Vec3 ecef = geometry::localToEcef(anchor, lx, sea, lz);
                 const geometry::Vec3 uDir = geometry::normalized(ecef);
-                const terrain::TerrainColumn col = terrain::sampleTerrain(planet, uDir, &rowHint, CellMetres);
+                const terrain::TerrainColumn col = terrain::sampleTerrain(planet::planetTerrainContext(planet), uDir, &rowHint, CellMetres);
                 const double localGround = std::max(terrain::waterSurface(col), col.ground);
-                const weather::AirSample air = weather::sampleSpectralAirAt(airState, uDir, localGround - sea, events, calendarSeconds);
+                const weather::AirSample air = volcanism::sampleVolcanicSpectralAir(airState, uDir, localGround - sea, events, calendarSeconds);
                 const geometry::Vec3 wind = geometry::ecefVectorToLocal(anchor, air.wind);
                 const grid::TriangleSample tri = grid::locateTriangle(*planet.grid, uDir, rowHint);
                 const double macroElev = grid::sampleField(planet.topography.elevation, tri);

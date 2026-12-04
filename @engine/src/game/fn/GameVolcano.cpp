@@ -1,3 +1,4 @@
+#include "planet/fn/SurfaceContext.hpp"
 #include "game/type/GameVolcano.hpp"
 
 #include "game/type/Game.hpp"
@@ -77,7 +78,7 @@ double projectVolcano(Game& game, Frame& frame, geometry::Vec3 observer, double 
     game.volcanicListener = {observer, frame.eye[1], now, previous.lastEvent};
     auto& geo = frame.geodynamics;
 
-    const volcanism::VolcanicCloud cloud = volcanism::volcanicAshCloudAt(sphere.air, observer);
+    const weather::VolcanicCloud cloud = volcanism::volcanicAshCloudAt(sphere.air, observer);
     if (cloud.opticalDepth > 0.0) {
         geo.eruptionCloudPos = project(game.anchor, cloud.unitDir, cloud.altitudeM);
         geo.eruptionCloudRadiusM = cloud.radiusM;

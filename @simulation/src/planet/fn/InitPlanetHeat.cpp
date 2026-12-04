@@ -1,3 +1,4 @@
+#include "planet/fn/SurfaceContext.hpp"
 #include "planet/fn/PlanetHeatInternal.hpp"
 
 #include "core/fn/RootFind.hpp"
@@ -56,7 +57,7 @@ void initializePlanetHeat(Planet& planet) {
     const double incidentWm2 = incidentShortwaveWm2(0.0);
     planet.state.equilibratingMeltKgM2 = mantle::mantleMeltMassKgM2(potentialK);
     const auto mantleWater = mantle::mantleWaterAt(planetMantleWaterInput(planet), potentialK);
-    const auto carbon = carbon::magmaCarbonAt(planet, mantleWater.meltKgM2);
+    const auto carbon = carbon::magmaCarbonAt(planetCarbonView(planet), mantleWater.meltKgM2);
 
     radiation::PlanetClouds clouds;
     const auto evalInit = [&](double candidate) {

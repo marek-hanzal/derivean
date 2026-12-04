@@ -1,4 +1,5 @@
 // Impact scaling, material transfer and live-effects checks share controlled strikes (559 lines).
+#include "planet/fn/SurfaceContext.hpp"
 #include "mantle/fn/SilicateThermal.hpp"
 #include "terrain/fn/Terrain.hpp"
 #include "radiation/type/HeatContext.hpp"
@@ -104,7 +105,7 @@ void testImpacts() {
     impactColumn.hydrology.freshwaterLevel[0] = 250.0f;
     impactColumn.climate.weatherDatumM = 250.0;
     impactColumn.state.surfacePressurePa = 2.0e5;
-    const auto column = impacts::impactEnvironment(impactColumn, 0);
+    const auto column = impacts::impactEnvironment(planet::planetImpactView(impactColumn), 0);
     require(column.waterDepthM == 1250.0 &&
                 std::abs(column.airDensityKgM3 * column.scaleHeightM * physics::Gravity - 2.0e5) < 1e-10,
             "impact samples atmosphere and depth at the local lake interface");
@@ -149,11 +150,11 @@ void testImpacts() {
     const double felsicCover = layered.crust.felsic[0];
     const float intactAge = layered.crust.crustAge[0];
     const float intactMantle = layered.mantleTemp[0];
-    require(impacts::applyCratersToPlanet(layered) && layered.crust.felsic[0] < felsicCover && layered.crust.basalt[0] == intactBasalt
+    require([&]() { auto _c = planet::planetImpactContext(layered); return impacts::applyCratersToPlanet(_c); }() && layered.crust.felsic[0] < felsicCover && layered.crust.basalt[0] == intactBasalt
                 && layered.crust.crustAge[0] == intactAge && layered.mantleTemp[0] == intactMantle,
             "excavation removes the surface layer without cutting buried basalt or replacing its thermal and age history");
     const auto placed = layered.crust.felsic;
-    require(!impacts::applyCratersToPlanet(layered) && layered.crust.felsic == placed, "one impact can only excavate once");
+    require(![&]() { auto _c = planet::planetImpactContext(layered); return impacts::applyCratersToPlanet(_c); }() && layered.crust.felsic == placed, "one impact can only excavate once");
 
     planet::Planet intruded = layered;
     intruded.impacts.craters = {synthetic};
@@ -161,7 +162,7 @@ void testImpacts() {
     intruded.crust.basalt[0] = 500.0 * area0;
     intruded.crust.alteredCrust[0] = {.residue = 3000.0 * area0};
     intruded.crust.magmaticCrust[0].intrusion.volume = 2000.0 * area0;
-    require(impacts::applyCratersToPlanet(intruded) && intruded.crust.basalt[0] == 0.0
+    require([&]() { auto _c = planet::planetImpactContext(intruded); return impacts::applyCratersToPlanet(_c); }() && intruded.crust.basalt[0] == 0.0
                 && intruded.crust.magmaticCrust[0].intrusion.volume == 2000.0 * area0
                 && intruded.crust.alteredCrust[0].residue == 3000.0 * area0,
             "solid ejecta cannot pass through a molten intrusion to cut a deeper layer");
@@ -178,7 +179,7 @@ void testImpacts() {
     const impacts::PrimordialImpactor arrival{.id = 0xA771ULL, .arrivalYears = crowded.time + 1.0,
         .direction = synthetic.unitDir, .diameterM = 52'000.0, .velocityKmS = 25.0, .angleDeg = 90.0};
     crowded.impacts.impactors = std::make_shared<const std::vector<impacts::PrimordialImpactor>>(std::vector{arrival});
-    require(impacts::stepPlanetaryImpacts(crowded, crowded.time, arrival.arrivalYears)
+    require([&]() { auto _c = planet::planetImpactContext(crowded); return impacts::stepPlanetaryImpacts(_c, crowded.time, arrival.arrivalYears); }()
                 && crowded.crust.felsic[0] < placed[0] && crowded.impacts.craters.size() == 96
                 && std::none_of(crowded.impacts.craters.begin(), crowded.impacts.craters.end(),
                     [&](const auto& crater) { return crater.id == arrival.id; }),
@@ -186,7 +187,7 @@ void testImpacts() {
 
     const planet::Planet unexcavatedPlanet = planet;
     planet.impacts.craters.push_back(synthetic);
-    const bool didExc = impacts::applyCratersToPlanet(planet);
+    const bool didExc = [&]() { auto _c = planet::planetImpactContext(planet); return impacts::applyCratersToPlanet(_c); }();
     const auto [fAfter, bAfter] = sumReservoirs(planet);
     const double cav0After = planet.crust.felsic[0] + planet.crust.sediment[0] + planet.crust.basalt[0]
                            + (planet.crust.basaltSediment.empty() ? 0.0 : planet.crust.basaltSediment[0]);
@@ -237,7 +238,7 @@ void testImpacts() {
     tinyBasin.freshness = 1.0;
     tinyBasin.excavatedOnGrid = false;
     subGridPlanet.impacts.craters.push_back(tinyBasin);
-    const bool subExc = impacts::applyCratersToPlanet(subGridPlanet);
+    const bool subExc = [&]() { auto _c = planet::planetImpactContext(subGridPlanet); return impacts::applyCratersToPlanet(_c); }();
     require(!subExc && !subGridPlanet.impacts.craters[0].excavatedOnGrid,
             "sub-grid crater with zero collar cells leaves the cell unchanged");
 
@@ -246,7 +247,7 @@ void testImpacts() {
     drift.impacts.impactors.reset();
     drift.impacts.craters = {tinyBasin};
     std::fill(drift.lid.velocity.begin(), drift.lid.velocity.end(), geometry::Vec3{0.03, 0.0, 0.0});
-    impacts::stepPlanetaryImpacts(drift, drift.time, drift.time + 1.0e5);
+    [&]() { auto _c = planet::planetImpactContext(drift); return impacts::stepPlanetaryImpacts(_c, drift.time, drift.time + 1.0e5); }();
     require(drift.impacts.craters.size() == 1 && drift.impacts.craters.front().unitDir.x > 0.0,
             "crater follows the velocity of its material");
     require(subGridPlanet.crust.basalt == planet.crust.basalt && subGridPlanet.crust.sediment == planet.crust.sediment,
@@ -307,8 +308,8 @@ void testImpacts() {
     solid.tectonics.slabBasalt.clear();
     planet::Planet relaxed = solid;
     std::fill(relaxed.crust.magmaShare.begin(), relaxed.crust.magmaShare.end(), 1.0f);
-    impacts::stepPlanetaryImpacts(solid, drift.time, drift.time + 30.0e6);
-    impacts::stepPlanetaryImpacts(relaxed, drift.time, drift.time + 30.0e6);
+    [&]() { auto _c = planet::planetImpactContext(solid); return impacts::stepPlanetaryImpacts(_c, drift.time, drift.time + 30.0e6); }();
+    [&]() { auto _c = planet::planetImpactContext(relaxed); return impacts::stepPlanetaryImpacts(_c, drift.time, drift.time + 30.0e6); }();
     require(relaxed.impacts.craters.empty() && !solid.impacts.craters.empty() && solid.impacts.craters.front().freshness < 1.0,
             "an existing scar fades and relaxes quickly on molten terrain");
 
@@ -450,16 +451,16 @@ void testImpacts() {
     std::fill(drySurface.ocean.oceanMask.begin(), drySurface.ocean.oceanMask.end(), 0.0f);
     std::fill(drySurface.crust.magmaShare.begin(), drySurface.crust.magmaShare.end(), 0.0f);
     std::fill(drySurface.climate.temperature.begin(), drySurface.climate.temperature.end(), 288.0f);
-    weather::SpectralAir cleanAir = weather::makeSpectralAir(drySurface, 16);
+    weather::SpectralAir cleanAir = weather::makeSpectralAir(planet::planetSpectralAirContext(drySurface), 16);
     weather::SpectralAir dustyAir = cleanAir;
     dustStrike.ejectaDustKg = 5.0e14; // Chicxulub-scale aerosol cloud
     const astronomy::Instant noon{.epoch = astronomy::J2000, .seconds = 86400.0 * 172.0, .age = planet.time};
     // Place strike right on the sunlit subsolar point so Beer-Lambert shortwave dimming cools strongly.
     const geometry::Vec3 sunDir = normalized(astronomy::skyAt(noon).sun);
     dustStrike.unitDir = sunDir;
-    impacts::injectImpactEjectaDust(dustyAir, drySurface, {dustStrike}, 14400.0);
-    weather::stepSpectralAir(cleanAir, drySurface, noon, 14400.0);
-    weather::stepSpectralAir(dustyAir, drySurface, noon, 14400.0);
+    impacts::injectImpactEjectaDust(dustyAir, planet::planetImpactView(drySurface), {dustStrike}, 14400.0);
+    weather::stepSpectralAir(cleanAir, planet::planetSpectralAirContext(drySurface), noon, 14400.0);
+    weather::stepSpectralAir(dustyAir, planet::planetSpectralAirContext(drySurface), noon, 14400.0);
     const weather::AirSample cleanS = weather::sampleSpectralAir(cleanAir, sunDir, 0.0);
     const weather::AirSample dustyS = weather::sampleSpectralAir(dustyAir, sunDir, 0.0);
     require(dustyS.dust > cleanS.dust * 50.0 && dustyS.temperature < cleanS.temperature - 0.15,
@@ -495,7 +496,7 @@ void testImpacts() {
         isostasy::updateElevation(planet::planetElevationContext(basinTest));
         const double elevBefore = basinTest.topography.elevation[0];
         basinTest.impacts.craters = {synthetic};
-        require(impacts::applyCratersToPlanet(basinTest), "giant basin excavates onto L4 continental grid");
+        require([&]() { auto _c = planet::planetImpactContext(basinTest); return impacts::applyCratersToPlanet(_c); }(), "giant basin excavates onto L4 continental grid");
         isostasy::updateElevation(planet::planetElevationContext(basinTest));
         require(elevBefore - basinTest.topography.elevation[0] > 1400.0,
                 "giant basin post-Airy depression retains physical multi-km relief");
@@ -521,7 +522,7 @@ void testImpacts() {
         liveModern.time = 4.6e9;
         std::vector<uint64_t> modernIds;
         for (int step = 0; step < 60 * 48; ++step) {
-            for (const auto& ev : impacts::activeImpactEvents(liveModern, double(step) * 1800.0))
+            for (const auto& ev : impacts::activeImpactEvents(planet::planetImpactView(liveModern), double(step) * 1800.0))
                 modernIds.push_back(ev.id);
         }
         std::sort(modernIds.begin(), modernIds.end());
@@ -530,7 +531,7 @@ void testImpacts() {
         liveHadean.time = 0.1e9;
         std::vector<uint64_t> hadeanIds;
         for (int step = 0; step < 8; ++step) {
-            for (const auto& ev : impacts::activeImpactEvents(liveHadean, double(step) * 1800.0))
+            for (const auto& ev : impacts::activeImpactEvents(planet::planetImpactView(liveHadean), double(step) * 1800.0))
                 hadeanIds.push_back(ev.id);
         }
         std::sort(hadeanIds.begin(), hadeanIds.end());
@@ -558,7 +559,7 @@ void testImpacts() {
             coupled.ledger.slabWater + coupled.ledger.iceSheetWater + coupled.ledger.escapedWater;
         const double surfaceAndBoundBefore = coupled.ocean.surfaceWater + coupled.ledger.boundWater;
         const double vaporBefore = vaporWaterVolume(coupled);
-        require(impacts::applyCratersToPlanet(coupled) &&
+        require([&]() { auto _c = planet::planetImpactContext(coupled); return impacts::applyCratersToPlanet(_c); }() &&
                     coupled.crust.magmaticCrust[0].lava.volume + coupled.crust.magmaticCrust[0].felsic.volume > 0.0 &&
                     coupled.tectonics.damage[0] >= 0.5f &&
                     vaporWaterVolume(coupled) > vaporBefore &&
@@ -611,7 +612,7 @@ void testImpacts() {
         huge.freshness = 1.0;
         giantWorld.impacts.craters.push_back(huge);
         const auto [fgBefore, bgBefore] = sumReservoirs(giantWorld);
-        require(impacts::applyCratersToPlanet(giantWorld) && giantWorld.impacts.craters[0].excavatedOnGrid,
+        require([&]() { auto _c = planet::planetImpactContext(giantWorld); return impacts::applyCratersToPlanet(_c); }() && giantWorld.impacts.craters[0].excavatedOnGrid,
                 "1,440 km radius giant basin excavates cleanly onto grid");
         int collarCells = 0;
         double maxDepositM = 0.0;
@@ -704,7 +705,7 @@ void testImpacts() {
             for (int k = 0; k < N; ++k) {
                 const double r = (double(k) + 0.5) * dr;
                 const double ringArea = 2.0 * std::numbers::pi * r * dr;
-                const auto col = terrain::sampleTerrain(seaWorld, dirAtDist(r));
+                const auto col = terrain::sampleTerrain(planet::planetTerrainContext(seaWorld), dirAtDist(r));
                 waterBefore += std::max(0.0, seaWorld.ocean.seaLevel - bedDepth) * ringArea;
                 waterAfter += std::max(0.0, seaWorld.ocean.seaLevel - col.ground) * ringArea;
             }
@@ -755,7 +756,7 @@ void testImpacts() {
         };
         molten.impacts.impactors = std::make_shared<const std::vector<impacts::PrimordialImpactor>>(std::vector{giantMolten});
         std::vector<impacts::ImpactShock> shocks;
-        impacts::stepPlanetaryImpacts(molten, molten.time, molten.time + 2.0e5, nullptr, &shocks);
+        [&]() { auto _c = planet::planetImpactContext(molten); return impacts::stepPlanetaryImpacts(_c, molten.time, molten.time + 2.0e5, nullptr, &shocks); }();
         for (const auto& shock : shocks) molten.events.record(shock);
         const double hAfter = mantle::mantleEnthalpyJm2(molten.state.mantlePotentialKelvin);
         const double expectedMass = (std::numbers::pi / 6.0) * 3000.0 * std::pow(300'000.0, 3.0);
@@ -786,11 +787,11 @@ void testImpacts() {
         batched.impacts.impactors = std::make_shared<const std::vector<impacts::PrimordialImpactor>>(std::vector{testBody});
         planet::Planet splitAtImpact = batched;
         planet::Planet splitMid = batched;
-        impacts::stepPlanetaryImpacts(batched, t0, t0 + 4.0e6);
-        impacts::stepPlanetaryImpacts(splitAtImpact, t0, t0 + 1.0e6);
-        impacts::stepPlanetaryImpacts(splitAtImpact, t0 + 1.0e6, t0 + 4.0e6);
-        impacts::stepPlanetaryImpacts(splitMid, t0, t0 + 2.5e6);
-        impacts::stepPlanetaryImpacts(splitMid, t0 + 2.5e6, t0 + 4.0e6);
+        [&]() { auto _c = planet::planetImpactContext(batched); return impacts::stepPlanetaryImpacts(_c, t0, t0 + 4.0e6); }();
+        [&]() { auto _c = planet::planetImpactContext(splitAtImpact); return impacts::stepPlanetaryImpacts(_c, t0, t0 + 1.0e6); }();
+        [&]() { auto _c = planet::planetImpactContext(splitAtImpact); return impacts::stepPlanetaryImpacts(_c, t0 + 1.0e6, t0 + 4.0e6); }();
+        [&]() { auto _c = planet::planetImpactContext(splitMid); return impacts::stepPlanetaryImpacts(_c, t0, t0 + 2.5e6); }();
+        [&]() { auto _c = planet::planetImpactContext(splitMid); return impacts::stepPlanetaryImpacts(_c, t0 + 2.5e6, t0 + 4.0e6); }();
         require(batched.impacts.craters.size() == 1 && splitAtImpact.impacts.craters.size() == 1 && splitMid.impacts.craters.size() == 1
                     && batched.impacts.craters[0].freshness < 0.99
                     && std::abs(batched.impacts.craters[0].freshness - splitAtImpact.impacts.craters[0].freshness) < 1e-12
@@ -803,7 +804,7 @@ void testImpacts() {
         hadeanDust.time = 0.1e9;
         const double tWin0 = 86400.0 * 172.0;
         const double tWinEnd = tWin0 + 36.0 * 7200.0; // 3-day init window
-        const auto allWindowEv = impacts::impactEventsInWindow(hadeanDust, tWin0, tWinEnd);
+        const auto allWindowEv = impacts::impactEventsInWindow(planet::planetImpactView(hadeanDust), tWin0, tWinEnd);
         std::vector<uint64_t> fullIds;
         for (const auto& ev : allWindowEv) fullIds.push_back(ev.id);
         std::sort(fullIds.begin(), fullIds.end());
@@ -812,7 +813,7 @@ void testImpacts() {
         std::vector<uint64_t> step2hIds;
         for (int s = 0; s < 36; ++s) {
             const double a = tWin0 + double(s) * 7200.0;
-            for (const auto& ev : impacts::impactEventsInWindow(hadeanDust, a, a + 7200.0))
+            for (const auto& ev : impacts::impactEventsInWindow(planet::planetImpactView(hadeanDust), a, a + 7200.0))
                 step2hIds.push_back(ev.id);
         }
         std::sort(step2hIds.begin(), step2hIds.end());
@@ -820,13 +821,13 @@ void testImpacts() {
         require(!fullIds.empty() && step2hIds == fullIds,
                 "2-hour atmosphere init cadence captures 100% of dust events in the 3-day control window");
 
-        weather::SpectralAir air2h = weather::makeSpectralAir(drySurface, 16);
+        weather::SpectralAir air2h = weather::makeSpectralAir(planet::planetSpectralAirContext(drySurface), 16);
         std::fill(air2h.dust.begin(), air2h.dust.end(), 0.0);
         weather::SpectralAir air15m = air2h;
         for (int s = 0; s < 12; ++s)
-            impacts::injectImpactEjectaDustForWindow(air2h, hadeanDust, tWin0 + double(s) * 7200.0, 7200.0);
+            impacts::injectImpactEjectaDustForWindow(air2h, planet::planetImpactView(hadeanDust), tWin0 + double(s) * 7200.0, 7200.0);
         for (int s = 0; s < 96; ++s)
-            impacts::injectImpactEjectaDustForWindow(air15m, hadeanDust, tWin0 + double(s) * 900.0, 900.0);
+            impacts::injectImpactEjectaDustForWindow(air15m, planet::planetImpactView(hadeanDust), tWin0 + double(s) * 900.0, 900.0);
         double dust2hSum = 0.0, dust15mSum = 0.0;
         for (size_t i = 0; i < air2h.dust.size(); ++i) {
             dust2hSum += air2h.dust[i];

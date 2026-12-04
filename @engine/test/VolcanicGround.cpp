@@ -1,5 +1,6 @@
 // Covers volcanic ground from material sampling and meshing to native terrain
 // refresh, collision and persistence across anchors (285 lines).
+#include "planet/fn/SurfaceContext.hpp"
 #include "Expect.hpp"
 #include "terrain/fn/Terrain.hpp"
 #include "game/type/Game.hpp"
@@ -54,7 +55,7 @@ void moltenRockKeepsItsLithology() {
     const auto primordial = planet::evolvePlanet(42, 0.0, 2);
     bool visible = false;
     for (const geometry::Vec3 dir : primordial.grid->centre) {
-        const Material surface = terrain::sampleTerrain(primordial, dir).surface;
+        const Material surface = terrain::sampleTerrain(planet::planetTerrainContext(primordial), dir).surface;
         if (!material::voxelIsMolten(surface)) continue;
         const auto horizon = buildCubes(primordial, geometry::anchorAt(dir), {FinestCubes, 0, 0});
         for (const CubeChunk& chunk : horizon.chunks) {
@@ -111,9 +112,9 @@ void horizonSamplesGeologicalLavaThickness() {
     };
 
     setLava(0.01);
-    const auto exact = terrain::sampleTerrain(planet, anchor.up);
+    const auto exact = terrain::sampleTerrain(planet::planetTerrainContext(planet), anchor.up);
     expect(exact.surface == lava &&
-               terrain::solidAt(planet, exact, anchor.up, exact.ground - 0.005) == lava,
+               terrain::solidAt(exact, anchor.up, exact.ground - 0.005) == lava,
            "The centimeter geological film remains present in exact surface and point queries");
     checkHorizon(false);
 
@@ -266,7 +267,7 @@ void depositedGroundRefreshesPhysics() {
 
     const double x = volcanism::VolcanicFlowCellM;
     const auto target = geometry::normalized(geometry::localToEcef(anchor, x, 0.0, 0.0));
-    const auto ground = terrain::sampleTerrain(game.nature.sphere.planet, target);
+    const auto ground = terrain::sampleTerrain(planet::planetTerrainContext(game.nature.sphere.planet), target);
     Command teleport;
     teleport.teleport = Position{x, ground.ground + 2.0, 0.0};
     advance(game, teleport);

@@ -1,3 +1,4 @@
+#include "planet/fn/SurfaceContext.hpp"
 #include "planet/fn/WorldQuery.hpp"
 
 #include "astronomy/fn/Place.hpp"
@@ -29,7 +30,7 @@ constexpr double GravityAccel = physics::Gravity;
 
 WorldSample sampleSurface(const World& world, geometry::Vec3 unitDir, int32_t* cellHint) {
     const geometry::Vec3 u = normalized(unitDir);
-    const terrain::TerrainColumn col = terrain::sampleTerrain(world.planet, u, cellHint);
+    const terrain::TerrainColumn col = terrain::sampleTerrain(planetTerrainContext(world.planet), u, cellHint);
     return sampleWorld(world, u * (geometry::PlanetRadius + col.ground), cellHint, &col);
 }
 
@@ -40,9 +41,9 @@ WorldSample sampleWorld(const World& world, geometry::Vec3 ecefPos, int32_t* cel
     const double altitude = r - geometry::PlanetRadius;
     const terrain::TerrainColumn col = precomputedCol
         ? *precomputedCol
-        : terrain::sampleTerrain(world.planet, u, cellHint);
+        : terrain::sampleTerrain(planetTerrainContext(world.planet), u, cellHint);
     const double airHeight = std::max(altitude, terrain::waterSurface(col));
-    const weather::AirSample air = weather::sampleSpectralAirAt(world.air, u, airHeight - weather::weatherDatum(world.planet),
+    const weather::AirSample air = volcanism::sampleVolcanicSpectralAir(world.air, u, airHeight - weather::weatherDatum(world.planet.climate),
                                              world.activeEvents, world.instant.seconds);
     // Topocentric Sun and Moon directions from ecefPos match sunCoverage() and moonAngularRadius() exactly (DREV-030).
     const geometry::Vec3 sunDir = normalized(world.sky.sun - ecefPos);
@@ -81,7 +82,7 @@ WorldSample sampleWorld(const World& world, geometry::Vec3 ecefPos, int32_t* cel
     const bool inFresh = !inOcean && inlandLevel > col.ground && altitude <= inlandLevel;
     s.material = altitude > col.ground
         ? ((inOcean || inFresh) ? material::Material::Water : material::Material::Air)
-        : terrain::solidAt(world.planet, col, u, altitude);
+        : terrain::solidAt(col, u, altitude);
 
     s.wind = air.wind;
     const double heatFade = col.impactHeatK > 0.0
@@ -141,7 +142,7 @@ WorldSample sampleWorld(const World& world, geometry::Vec3 ecefPos, int32_t* cel
     }
 
     s.geoEvents = seismology::summarizeGeoEvents(world.activeEvents, u);
-    s.impacts = impacts::summarizeImpacts(world.planet, world.activeImpacts, u);
+    s.impacts = impacts::summarizeImpacts(planetImpactView(world.planet), world.activeImpacts, u);
     s.gravity = u * (-GravityAccel);
     s.sunDir = sunDir;
     s.moonDir = moonDir;
@@ -159,11 +160,11 @@ void sampleBlock(const Planet& planet, const geometry::TangentAnchor& anchor,
         for (int x = 0; x < countX; ++x) {
             const double lx = originX + (double(x) + 0.5) * step;
             const geometry::Vec3 u = normalized(anchor.up * anchor.radius + anchor.east * lx + anchor.south * lz);
-            const terrain::TerrainColumn col = terrain::sampleTerrain(planet, u, &hint);
+            const terrain::TerrainColumn col = terrain::sampleTerrain(planetTerrainContext(planet), u, &hint);
             for (int y = 0; y < countY; ++y) {
                 const double alt = originY + (double(y) + 0.5) * step;
                 out[(size_t(y) * size_t(countZ) + size_t(z)) * size_t(countX) + size_t(x)] =
-                    terrain::solidAt(planet, col, u, alt);
+                    terrain::solidAt(col, u, alt);
             }
         }
     }

@@ -2,7 +2,6 @@
 
 #include "core/service/Workers.hpp"
 #include "grid/fn/DetailGrid.hpp"
-#include "planet/type/Planet.hpp"
 
 #include <algorithm>
 #include <array>
@@ -10,7 +9,7 @@
 namespace derivean::geomorphology::detail {
 namespace {
 
-double withdrawWeight(const LandformColumn& column, const LandformFlow& flow, size_t layer) {
+double withdrawWeight(const landform::LandformColumn& column, const landform::LandformFlow& flow, size_t layer) {
     if (column.base[layer] <= 0.0f) return 0.0;
     return layer < 2 ? flow.rockCut : flow.coverCut;
 }
@@ -18,11 +17,11 @@ double withdrawWeight(const LandformColumn& column, const LandformFlow& flow, si
 } // namespace
 
 void placeRegionalExchange(const grid::DetailGrid& detail,
-                           std::span<const LandformColumn> columns,
-                           std::span<const LandformFlow> flow, const tectonics::SurfaceExchange& exchange,
-                           Landform& output, int owner) {
-    const auto vertices = ownedVertices(detail, owner);
-    const auto columnAt = [&](size_t i) -> const LandformColumn& {
+                           std::span<const landform::LandformColumn> columns,
+                           std::span<const landform::LandformFlow> flow, const tectonics::SurfaceExchange& exchange,
+                           landform::Landform& output, int owner) {
+    const auto vertices = landform::ownedVertices(detail, owner);
+    const auto columnAt = [&](size_t i) -> const landform::LandformColumn& {
         return columns[flow.empty() ? i : size_t(vertices[i])];
     };
     std::array<double, 4> withdrawal{};
@@ -47,21 +46,21 @@ void placeRegionalExchange(const grid::DetailGrid& detail,
         const auto& column = columnAt(i);
         if (!column.stableBasin || !column.solid) continue;
         auto& h = output.relief[vertex];
-        const auto flux = flow.empty() ? LandformFlow{} : flow[vertex];
+        const auto flux = flow.empty() ? landform::LandformFlow{} : flow[vertex];
         std::array<double, 4> change{h[0], h[1], h[2], h[3]};
         for (size_t layer = 0; layer < change.size(); ++layer) {
             // The regional bed already includes the full exchange. Subtract
             // its uniform share and apply its spatial allocation in the reach.
             if (withdrawal[layer] > 0.0)
-                change[layer] += exchange.removedM3[layer] * BulkScale[layer]
+                change[layer] += exchange.removedM3[layer] * landform::BulkScale[layer]
                     * (1.0 / area - withdrawWeight(column, flux, layer) / withdrawal[layer]);
             if (layer >= 2 && depositArea > 0.0)
-                change[layer] += exchange.depositedM3[layer - 2] * BulkScale[layer]
+                change[layer] += exchange.depositedM3[layer - 2] * landform::BulkScale[layer]
                     * (flux.deposit / depositArea - 1.0 / area);
         }
         // Keep the existing basin partition. For a common head, a
         // zero-mean correction conserves its volume without a second lake solve.
-        limitVertexRelief(detail, column, change);
+        landform::limitVertexRelief(detail, column, change);
         for (size_t layer = 0; layer < h.size(); ++layer) {
             h[layer] = float(change[layer]);
             const double volume = double(h[layer]) * detail.area[vertex];
@@ -89,13 +88,17 @@ void placeRegionalExchange(const grid::DetailGrid& detail,
     output.active[owner] = nonzero;
 }
 
-void reconcileLandform(planet::Planet& planet, core::Workers* workers) {
-    const auto& previous = planet.landform;
+void reconcileLandform(AdvanceLandformContext& ctx, core::Workers* workers) {
+    const auto& previous = ctx.landform;
     if (!previous) return;
+    const landform::LandformColumnContext colCtx{
+        *ctx.grid, ctx.crust, ctx.topography, ctx.ocean, ctx.hydrology,
+        ctx.temperature, ctx.precipitation, ctx.landform.get(),
+    };
     const auto& detail = *previous->grid;
-    const int owners = planet.grid->cells;
-    auto& ws = landformWorkspace();
-    buildRegionalColumns(planet, detail, false, workers, ws.regional);
+    const int owners = ctx.grid->cells;
+    auto& ws = landform::landformWorkspace();
+    landform::buildRegionalColumns(colCtx, detail, false, workers, ws.regional);
     const auto& regional = ws.regional;
     ws.dirtyOwner.assign(size_t(owners), 0);
     auto& dirtyOwner = ws.dirtyOwner;
@@ -105,15 +108,15 @@ void reconcileLandform(planet::Planet& planet, core::Workers* workers) {
             for (int k = detail.ownerOffsets[size_t(owner)]; k < detail.ownerOffsets[size_t(owner) + 1]; ++k) {
                 const int vertex = detail.ownedVertices[size_t(k)];
                 const auto& h = previous->relief[size_t(vertex)];
-                if (h == LandformLayers{}) continue;
+                if (h == landform::LandformLayers{}) continue;
                 const auto anchor = grid::detailAnchorAt(detail, vertex);
-                const auto column = readColumn(planet, detail, regional, vertex, anchor);
+                const auto column = landform::readColumn(colCtx, detail, regional, vertex, anchor);
                 if (!column.solid || !column.stableBasin) {
                     dirtyOwner[size_t(owner)] = 1;
                     break;
                 }
                 std::array<double, 4> clamped{h[0], h[1], h[2], h[3]};
-                limitVertexRelief(detail, column, clamped);
+                landform::limitVertexRelief(detail, column, clamped);
                 bool changed = false;
                 for (size_t layer = 0; layer < h.size(); ++layer)
                     changed |= float(clamped[layer]) != h[layer];
@@ -131,16 +134,16 @@ void reconcileLandform(planet::Planet& planet, core::Workers* workers) {
     // Clamp only offending vertices locally, then project any residual layer excess
     // onto the opposite sign within the same owner to preserve per-L5-cell conservation
     // without uniformly flattening adjacent interfluves.
-    const auto applyReconcile = [&](Landform& target, int begin, int end) {
+    const auto applyReconcile = [&](landform::Landform& target, int begin, int end) {
         for (int owner = begin; owner < end; ++owner) {
             if (!dirtyOwner[size_t(owner)]) continue;
-            const auto vertices = ownedVertices(detail, owner);
+            const auto vertices = landform::ownedVertices(detail, owner);
             std::array<bool, 4> layerChanged{};
             for (int vertex : vertices) {
                 auto& h = target.relief[size_t(vertex)];
-                if (h == LandformLayers{}) continue;
+                if (h == landform::LandformLayers{}) continue;
                 const auto anchor = grid::detailAnchorAt(detail, vertex);
-                const auto column = readColumn(planet, detail, regional, vertex, anchor);
+                const auto column = landform::readColumn(colCtx, detail, regional, vertex, anchor);
                 if (!column.solid || !column.stableBasin) {
                     for (size_t layer = 0; layer < h.size(); ++layer) {
                         if (h[layer] != 0.0f) {
@@ -151,7 +154,7 @@ void reconcileLandform(planet::Planet& planet, core::Workers* workers) {
                     continue;
                 }
                 std::array<double, 4> clamped{h[0], h[1], h[2], h[3]};
-                limitVertexRelief(detail, column, clamped);
+                landform::limitVertexRelief(detail, column, clamped);
                 for (size_t layer = 0; layer < h.size(); ++layer) {
                     const float nextVal = float(clamped[layer]);
                     if (nextVal != h[layer]) {
@@ -192,10 +195,10 @@ void reconcileLandform(planet::Planet& planet, core::Workers* workers) {
     };
     // Retain copy-on-write snapshot semantics (never mutate shared_ptr<const Landform>
     // via relaxed use_count()) while parallelizing the per-owner reconciliation sweep.
-    auto next = std::make_shared<Landform>(*previous);
+    auto next = std::make_shared<landform::Landform>(*previous);
     if (workers && owners >= 1024) workers->parallelFor(owners, [&](int b, int e) { applyReconcile(*next, b, e); }, 256);
     else applyReconcile(*next, 0, owners);
-    planet.landform = std::move(next);
+    ctx.landform = std::move(next);
 }
 
 } // namespace derivean::geomorphology::detail

@@ -1,5 +1,6 @@
 // Cohesive hydrology and atmospheric radiation coverage (2058 lines), from water phase and basin
 // storage through circulation, drainage and its material transport.
+#include "planet/fn/SurfaceContext.hpp"
 #include "astronomy/constant/Sky.hpp"
 #include "terrain/fn/Terrain.hpp"
 #include "mantle/fn/SilicateThermal.hpp"
@@ -41,7 +42,7 @@
 
 #include "ocean/constant/SeaLevel.hpp"
 #include "tectonics/fn/CrustCut.hpp"
-#include "hydrology/type/RiverWater.hpp"
+#include "channels/type/RiverWater.hpp"
 #include "ocean/fn/SeaLevel.hpp"
 #include <algorithm>
 #include <array>
@@ -331,11 +332,11 @@ void checkCondensation() {
         }
     }
     const double ocean = water.oceanMassKg;
-    weather::syncSpectralAirSurface(world.air, world.planet);
+    weather::syncSpectralAirSurface(world.air, planet::planetSpectralAirContext(world.planet));
     expect(water.oceanMassKg == ocean, "resync must preserve weather's ocean balance");
     const double vapor = water.uncondensedMassKg;
     world.planet.ocean.surfaceWater *= 0.98;
-    weather::syncSpectralAirSurface(world.air, world.planet);
+    weather::syncSpectralAirSurface(world.air, planet::planetSpectralAirContext(world.planet));
     expect(std::abs(water.oceanMassKg - ocean + 0.02 * liquid) / liquid < 1e-12 &&
            std::abs(water.uncondensedMassKg - vapor - 0.02 * liquid) / liquid < 1e-12,
            "falling equilibrium stock transfers water back to the steam reservoir");
@@ -381,22 +382,22 @@ void checkBasin() {
     auto& p = fixture.planet;
     const auto& g = *p.grid;
     expect(p.ocean.seaLevel > p.topography.elevation[fixture.floor] && !p.ocean.oceanWet[fixture.floor], "fixture floor is below the ocean datum on dry land");
-    hydrology::erodeSurface(p, 0.0);
+    [&]() { auto _c = planet::planetHydrologyContext(p); return hydrology::erodeSurface(_c, 0.0); }();
     expect(p.hydrology.riverDischarge[fixture.ocean] == 0.0 && p.hydrology.freshwaterVolume == 0.0, "zero rain supplies no flow or lake");
 
     p.climate.precipitation[fixture.floor] = 0.01f;
-    hydrology::erodeSurface(p, 0.25);
+    [&]() { auto _c = planet::planetHydrologyContext(p); return hydrology::erodeSurface(_c, 0.25); }();
     expect(p.hydrology.riverDischarge[fixture.ocean] == 0.0 && p.hydrology.freshwaterVolume == 0.0,
            "rain below evaporative demand cannot fill this lake terrace");
 
     p.climate.precipitation[fixture.floor] = 2.0f;
-    hydrology::erodeSurface(p, 0.0);
+    [&]() { auto _c = planet::planetHydrologyContext(p); return hydrology::erodeSurface(_c, 0.0); }();
     expect(p.hydrology.riverDischarge[fixture.ocean] == 0.0 && p.hydrology.freshwaterVolume == 0.0,
            "computing river diagnostics cannot fill a dry basin");
 
     const float warm = p.climate.temperature[fixture.ocean];
     p.climate.temperature[fixture.ocean] = 270.0f;
-    hydrology::erodeSurface(p, 0.25);
+    [&]() { auto _c = planet::planetHydrologyContext(p); return hydrology::erodeSurface(_c, 0.25); }();
     expect(p.hydrology.freshwaterVolume == 0.0, "a frozen sea cannot supply new lake water in the annual liquid cycle");
     p.climate.temperature[fixture.ocean] = warm;
 
@@ -404,19 +405,19 @@ void checkBasin() {
     const double inflow = (2.0 - demand) * g.area[fixture.floor];
     const double supply = demand * g.area[fixture.ocean];
     const double partial = 0.25 * std::min(inflow, supply);
-    hydrology::erodeSurface(p, 0.25);
+    [&]() { auto _c = planet::planetHydrologyContext(p); return hydrology::erodeSurface(_c, 0.25); }();
     expect(p.hydrology.riverDischarge[fixture.ocean] == 0.0 && p.hydrology.freshwaterVolume == partial &&
                p.hydrology.freshwaterCellM3[fixture.floor] == partial,
            "a short interval stores only the delivered water and does not yet spill", p.hydrology.freshwaterVolume, partial);
     const double stage = p.hydrology.freshwaterLevel[fixture.floor];
     p.topography.elevation[fixture.floor] -= 0.25f;
     runSeaLevel(p);
-    hydrology::erodeSurface(p, 0.0);
+    [&]() { auto _c = planet::planetHydrologyContext(p); return hydrology::erodeSurface(_c, 0.0); }();
     expect(p.hydrology.freshwaterVolume == partial && p.hydrology.freshwaterLevel[fixture.floor] == stage - 0.25,
            "the bed can move under the lake without changing its stored volume", p.hydrology.freshwaterVolume, partial);
     p.topography.elevation[fixture.floor] += 0.25f;
 
-    hydrology::erodeSurface(p, 20.0);
+    [&]() { auto _c = planet::planetHydrologyContext(p); return hydrology::erodeSurface(_c, 20.0); }();
     const double volume = -p.topography.elevation[fixture.floor] * g.area[fixture.floor];
     expect(p.hydrology.riverDischarge[fixture.ocean] > 0.0 && p.hydrology.freshwaterLevel[fixture.floor] == 0.0f
                && p.hydrology.freshwaterVolume == volume, "rain below marine datum fills and spills the inland basin", p.hydrology.freshwaterVolume, volume);
@@ -429,7 +430,7 @@ void checkBasin() {
     expect(std::abs(marine + volume - p.ocean.surfaceWater) / p.ocean.surfaceWater < 1e-12, "freshwater storage is held out of the marine volume");
 
     p.climate.precipitation[fixture.floor] = 0.0f;
-    hydrology::erodeSurface(p, 0.25);
+    [&]() { auto _c = planet::planetHydrologyContext(p); return hydrology::erodeSurface(_c, 0.25); }();
     expect(p.hydrology.riverDischarge[fixture.ocean] == 0.0 &&
                p.hydrology.freshwaterVolume == volume - 0.25 * demand * g.area[fixture.floor],
            "evaporation lowers the stored lake without making it spill", p.hydrology.freshwaterVolume, volume);
@@ -517,21 +518,21 @@ void checkReferenceOceanLabel() {
     sameWater.ocean.seaLevel = p.ocean.marinePoolLevel[fixture.floor];
     sameWater.ocean.marinePoolLevel[fixture.floor] = ocean::DryWaterLevel;
 
-    weather::updateMeanRain(p);
-    weather::updateMeanRain(sameWater);
+    [&]() { auto _c = planet::planetClimateContext(p); return weather::updateMeanRain(_c); }();
+    [&]() { auto _c = planet::planetClimateContext(sameWater); return weather::updateMeanRain(_c); }();
     expect(p.climate.temperature == sameWater.climate.temperature && p.climate.precipitation == sameWater.climate.precipitation,
            "the same two basins set the same annual temperature and rain with either one as tide reference");
 
     double pressureScale = 0.0, area = 0.0;
     for (int c = 0; c < p.grid->cells; ++c) {
         const double height = std::max(double(p.topography.elevation[c]), ocean::marineLevelAt(p.ocean, p.topography.elevation, c));
-        pressureScale += p.grid->area[c] * std::exp((weather::weatherDatum(p) - height) / weather::WeatherScaleHeight);
+        pressureScale += p.grid->area[c] * std::exp((weather::weatherDatum(p.climate) - height) / weather::WeatherScaleHeight);
         area += p.grid->area[c];
     }
     expect(std::abs(pressureScale / area - 1.0) < 1.0e-12,
            "the column-averaged hydrostatic pressure closes the bulk atmospheric mass");
-    const auto before = weather::makeSpectralAir(p, 12);
-    const auto after = weather::makeSpectralAir(sameWater, 12);
+    const auto before = weather::makeSpectralAir(planet::planetSpectralAirContext(p), 12);
+    const auto after = weather::makeSpectralAir(planet::planetSpectralAirContext(sameWater), 12);
     expect(before.orography == after.orography && before.landMask == after.landMask &&
                before.temperature == after.temperature && before.pressure == after.pressure,
            "changing the reference basin cannot shift the weather altitude or pressure datum");
@@ -574,7 +575,7 @@ void checkRetainedStage() {
     runSeaLevel(p);
     const float formerBed = p.topography.elevation[shelf];
     p.topography.elevation[shelf] += 0.75f;
-    hydrology::settleLakes(p);
+    [&]() { auto _c = planet::planetHydrologyContext(p); return hydrology::settleLakes(_c); }();
     runSeaLevel(p);
     const double newLevel = priorLevel + (p.topography.elevation[shelf] - formerBed) * g.area[shelf] /
         (g.area[fixture.floor] + g.area[shelf]);
@@ -595,7 +596,7 @@ void checkFreshwaterExhaustion() {
     expect(p.ocean.seaLevel == ocean::DryWaterLevel && p.hydrology.freshwaterVolume == p.ocean.surfaceWater,
            "freshwater can temporarily use the full condensed inventory");
     const double evaporated = 0.25 * hydrology::evaporativeDemand(290.0f - 273.15f) * g.area[fixture.floor];
-    hydrology::erodeSurface(p, 0.25);
+    [&]() { auto _c = planet::planetHydrologyContext(p); return hydrology::erodeSurface(_c, 0.25); }();
     runSeaLevel(p);
     const double marine = (p.ocean.seaLevel - p.topography.elevation[fixture.ocean]) * g.area[fixture.ocean];
     expect(p.ocean.oceanWet[fixture.ocean] && !p.ocean.oceanWet[fixture.floor] &&
@@ -612,7 +613,7 @@ void checkFreshwaterExhaustion() {
     p.hydrology.freshwaterCellM3[fixture.sill] = g.area[fixture.sill];
     p.ocean.surfaceWater = p.hydrology.freshwaterCellM3[fixture.ocean] + p.hydrology.freshwaterCellM3[fixture.sill];
     runSeaLevel(p);
-    hydrology::settleLakes(p);
+    [&]() { auto _c = planet::planetHydrologyContext(p); return hydrology::settleLakes(_c); }();
     runSeaLevel(p);
     expect(p.ocean.seaLevel == ocean::DryWaterLevel && p.hydrology.freshwaterVolume == p.ocean.surfaceWater &&
                p.hydrology.freshwaterLevel[fixture.ocean] == 2.0 && p.hydrology.freshwaterLevel[fixture.sill] == 2.0,
@@ -627,7 +628,7 @@ void checkFreshwaterExhaustion() {
     p.ocean.surfaceWater = 253'633'702.41237113;
     p.hydrology.freshwaterCellM3[fixture.ocean] = p.ocean.surfaceWater;
     runSeaLevel(p);
-    hydrology::settleLakes(p);
+    [&]() { auto _c = planet::planetHydrologyContext(p); return hydrology::settleLakes(_c); }();
     runSeaLevel(p);
     expect(p.ocean.seaLevel == ocean::DryWaterLevel && p.hydrology.freshwaterVolume == p.ocean.surfaceWater,
            "a rounded terminal depth beneath the datum cannot release the lake into a false sea",
@@ -658,22 +659,22 @@ void checkNestedLakeSpill() {
     };
 
     loadUpperPond(1.0);
-    hydrology::settleLakes(p);
+    [&]() { auto _c = planet::planetHydrologyContext(p); return hydrology::settleLakes(_c); }();
     expect(p.hydrology.freshwaterCellM3[2] == 1.0 && p.hydrology.freshwaterCellM3[4] == 0.0,
            "water cannot shift into a lower inner pocket below its separating saddle");
     p.climate.precipitation[2] = 2.0f;
-    hydrology::erodeSurface(p, 0.25);
+    [&]() { auto _c = planet::planetHydrologyContext(p); return hydrology::erodeSurface(_c, 0.25); }();
     expect(p.hydrology.freshwaterCellM3[2] > 1.0 && p.hydrology.freshwaterCellM3[2] < 5.0 && p.hydrology.freshwaterCellM3[4] == 0.0,
            "rain first fills the same local pond without crossing its saddle early");
 
     loadUpperPond(5.0);
     p.climate.precipitation[2] = 1.0f;
-    hydrology::erodeSurface(p, 2.0);
+    [&]() { auto _c = planet::planetHydrologyContext(p); return hydrology::erodeSurface(_c, 2.0); }();
     expect(p.hydrology.freshwaterCellM3[2] == 5.0 && p.hydrology.freshwaterCellM3[4] == 0.0,
            "incoming overflow below local evaporation does not raise a downstream pond");
     loadUpperPond(5.0);
     p.climate.precipitation[2] = 2.0f;
-    hydrology::erodeSurface(p, 2.0);
+    [&]() { auto _c = planet::planetHydrologyContext(p); return hydrology::erodeSurface(_c, 2.0); }();
     const double evaporation = hydrology::evaporativeDemand(290.0f - 273.15f);
     expect(std::abs(p.hydrology.freshwaterCellM3[4] - 2.0 * (2.0 - 2.0 * evaporation)) < 1e-12,
            "downstream storage receives upstream runoff after both ponds' evaporation", p.hydrology.freshwaterCellM3[4]);
@@ -683,18 +684,18 @@ void checkNestedLakeSpill() {
     p.ocean.surfaceWater += 1.5;
     runSeaLevel(p);
     p.climate.precipitation[2] = float(evaporation) + 0.5f;
-    hydrology::erodeSurface(p, 2.0);
+    [&]() { auto _c = planet::planetHydrologyContext(p); return hydrology::erodeSurface(_c, 2.0); }();
     const double preserved = 1.5 + 2.0 * (p.climate.precipitation[2] - 2.0 * evaporation);
     expect(std::abs(p.hydrology.freshwaterCellM3[4] - preserved) < 1e-12,
            "continuous inflow offsets ongoing evaporation in an existing receiving lake",
            p.hydrology.freshwaterCellM3[4], preserved);
 
     loadUpperPond(6.0);
-    hydrology::settleLakes(p);
+    [&]() { auto _c = planet::planetHydrologyContext(p); return hydrology::settleLakes(_c); }();
     expect(p.hydrology.freshwaterCellM3[2] == 5.0 && p.hydrology.freshwaterCellM3[4] == 1.0 && p.hydrology.freshwaterVolume == 6.0,
            "one cubic metre above the verified saddle flows into the adjoining lower pocket");
     loadUpperPond(14.0);
-    hydrology::settleLakes(p);
+    [&]() { auto _c = planet::planetHydrologyContext(p); return hydrology::settleLakes(_c); }();
     runSeaLevel(p);
     expect(p.hydrology.freshwaterLevel[2] == p.hydrology.freshwaterLevel[3] && p.hydrology.freshwaterLevel[3] == p.hydrology.freshwaterLevel[4] &&
                std::abs(p.hydrology.freshwaterLevel[2] - (5.0 + 2.0 / 3.0)) < 1e-12 &&
@@ -703,15 +704,15 @@ void checkNestedLakeSpill() {
            p.hydrology.freshwaterLevel[2], p.hydrology.freshwaterVolume);
     p.climate.precipitation[2] = 0.0f;
     p.climate.temperature[4] = 270.0f;
-    hydrology::erodeSurface(p, 100.0);
+    [&]() { auto _c = planet::planetHydrologyContext(p); return hydrology::erodeSurface(_c, 100.0); }();
     expect(p.hydrology.freshwaterCellM3[2] == 0.0 && p.hydrology.freshwaterCellM3[4] == 7.0 && p.hydrology.freshwaterVolume == 7.0 &&
                p.hydrology.freshwaterLevel[4] == 5.0,
            "the colder pond keeps its own column once drawdown exposes the saddle", p.hydrology.freshwaterVolume);
 
     loadUpperPond(14.0);
-    hydrology::settleLakes(p);
+    [&]() { auto _c = planet::planetHydrologyContext(p); return hydrology::settleLakes(_c); }();
     p.climate.temperature[4] = 290.0f;
-    hydrology::erodeSurface(p, 100.0);
+    [&]() { auto _c = planet::planetHydrologyContext(p); return hydrology::erodeSurface(_c, 100.0); }();
     expect(p.hydrology.freshwaterVolume == 0.0 && p.hydrology.freshwaterLevel[2] == ocean::DryWaterLevel &&
                p.hydrology.freshwaterLevel[4] == ocean::DryWaterLevel,
            "all tiers of an already merged lake evaporate during a long dry interval", p.hydrology.freshwaterVolume);
@@ -741,8 +742,8 @@ void checkCoveredFreshwaterWeather() {
     const double freshKg = p.hydrology.freshwaterVolume * physics::LiquidEquivalentDensity;
     air.waterLedger.oceanMassKg = totalKg;
     for (int sync = 0; sync < 2; ++sync) {
-        weather::projectWeatherSurface(air, p);
-        weather::syncWeatherLakes(air, weather::projectWeatherLakes(air, p));
+        weather::projectWeatherSurface(air, planet::planetWeatherSurfaceContext(p));
+        weather::syncWeatherLakes(air, weather::projectWeatherLakes(air, planet::planetWeatherSurfaceContext(p)));
         const auto target = std::ranges::find_if(air.lakeTargetKg, [](double mass) { return mass > 0.0; });
         expect(target != air.lakeTargetKg.end(), "hidden freshwater remains reserved in its atmospheric cell");
         const size_t cell = size_t(target - air.lakeTargetKg.begin());
@@ -885,7 +886,7 @@ void checkSediment() {
     p.ledger.initialBasalt = source;
     expect(tectonics::cutBedrock(p.crust, p.grid->area, src, 1.0).basalt == 0.0 && p.crust.basalt[src] == source,
            "cuts below stock precision cannot add rock to the transported load");
-    hydrology::erodeSurface(p, 1e5);
+    [&]() { auto _c = planet::planetHydrologyContext(p); return hydrology::erodeSurface(_c, 1e5); }();
     expect(p.ocean.surfaceWater > 0.0 && p.crust.basalt[src] == source && p.ledger.eroded == 0.0,
            "the existence of a separate ocean cannot make a dry reach carry sediment");
     p.climate.precipitation[src] = 2.0f;
@@ -893,14 +894,14 @@ void checkSediment() {
     const double cover = 150.0 * p.grid->area[src];
     sheltered.crust.sediment[src] = cover;
     sheltered.ledger.initialFelsic += cover;
-    hydrology::erodeSurface(p, 1e5);
+    [&]() { auto _c = planet::planetHydrologyContext(p); return hydrology::erodeSurface(_c, 1e5); }();
     expect(p.crust.basalt[src] < source && p.crust.basaltSediment[src] > 0.0 && tectonics::rockBudgetError(planet::planetRockBudgetInput(p)) < 1e-12,
            "bare basalt can erode and stays in the basalt inventory after deposition", p.crust.basalt[src], source);
     std::vector<tectonics::SurfaceExchange> exchange(p.crust.felsic.size());
-    hydrology::erodeSurface(sheltered, 1e5, exchange);
+    [&]() { auto _c = planet::planetHydrologyContext(sheltered); return hydrology::erodeSurface(_c, 1e5, exchange); }();
     expect(sheltered.crust.basalt[src] > p.crust.basalt[src] && sheltered.crust.sediment[src] < cover && tectonics::rockBudgetError(planet::planetRockBudgetInput(sheltered)) < 1e-12,
            "alluvial cover shields basalt while the same reach carries mixed-source load");
-    hydrology::erodeSurface(sheltered, 1e5, exchange);
+    [&]() { auto _c = planet::planetHydrologyContext(sheltered); return hydrology::erodeSurface(_c, 1e5, exchange); }();
     const auto& window = exchange[src];
     expect(std::abs(window.removedM3[1] - (source - sheltered.crust.basalt[src])) < 1e-15 * source &&
                std::abs(window.depositedM3[0] - window.removedM3[2] - (sheltered.crust.sediment[src] - cover)) < 1e-15 * cover,
@@ -948,7 +949,7 @@ void checkLakeSedimentOutlet() {
     closed.climate.precipitation[OtherInlet] = 4.0f;
     planet::Planet spilling = closed;
 
-    hydrology::erodeSurface(closed, 0.05);
+    [&]() { auto _c = planet::planetHydrologyContext(closed); return hydrology::erodeSurface(_c, 0.05); }();
     expect(closed.hydrology.riverDischarge[OtherFloor] > 0.0 && closed.hydrology.riverDischarge[Outlet] == 0.0 &&
                closed.hydrology.riverDischarge[OtherSill] == 0.0 && closed.hydrology.freshwaterLevel[OtherFloor] > 0.0 &&
                closed.crust.sediment[OtherFloor] > 0.0 && closed.crust.sediment[OtherSill] == 0.0 && tectonics::rockBudgetError(planet::planetRockBudgetInput(closed)) < 1e-12,
@@ -957,7 +958,7 @@ void checkLakeSedimentOutlet() {
     spilling.ocean.surfaceWater += 10.0;
     spilling.hydrology.freshwaterCellM3 = {0, 0, 0, 5, 5, 0, 0};
     spilling.climate.precipitation[OutletInlet] = 4.0f;
-    hydrology::erodeSurface(spilling, 1.0);
+    [&]() { auto _c = planet::planetHydrologyContext(spilling); return hydrology::erodeSurface(_c, 1.0); }();
     expect(spilling.hydrology.riverDischarge[Outlet] > 0.0 && spilling.hydrology.riverDischarge[OtherSill] == 0.0 &&
                spilling.crust.basaltSediment[Outlet] > 0.0 &&
                spilling.crust.basaltSediment[OutletFloor] > 20.0 * spilling.crust.basaltSediment[Outlet] &&
@@ -1014,7 +1015,7 @@ void checkMeshIndependentFluvialErosion() {
             initialBasalt += p.crust.basalt[size_t(i)];
         }
         p.ledger.initialBasalt = initialBasalt;
-        hydrology::erodeSurface(p, 1.0e6);
+        [&]() { auto _c = planet::planetHydrologyContext(p); return hydrology::erodeSurface(_c, 1.0e6); }();
         expect(tectonics::rockBudgetError(planet::planetRockBudgetInput(p)) < 1e-12, "mesh-independent fluvial erosion conserves rock budget");
         double meanCutM = 0.0;
         for (int i = 1; i <= landCells; ++i)
@@ -1062,8 +1063,8 @@ void checkMeshIndependentFluvialErosion() {
         };
         auto bare = makeReach(0.0, false);
         auto thin = makeReach(1.0, false);
-        hydrology::erodeSurface(bare, 1.0e6);
-        hydrology::erodeSurface(thin, 1.0e6);
+        [&]() { auto _c = planet::planetHydrologyContext(bare); return hydrology::erodeSurface(_c, 1.0e6); }();
+        [&]() { auto _c = planet::planetHydrologyContext(thin); return hydrology::erodeSurface(_c, 1.0e6); }();
         const double bareCut = 5000.0 * 1.0e10 - bare.crust.basalt[1];
         const double thinCut = 5000.0 * 1.0e10 - thin.crust.basalt[1];
         expect(bareCut > 0.0 && thinCut <= bareCut && tectonics::rockBudgetError(planet::planetRockBudgetInput(thin)) < 1e-12,
@@ -1071,7 +1072,7 @@ void checkMeshIndependentFluvialErosion() {
 
         auto res = makeReach(0.0, true);
         std::vector<tectonics::SurfaceExchange> ex(2);
-        hydrology::erodeSurface(res, 1.0e6, ex);
+        [&]() { auto _c = planet::planetHydrologyContext(res); return hydrology::erodeSurface(_c, 1.0e6, ex); }();
         const double resCut = 5000.0 * 1.0e10 - res.crust.alteredCrust[1].residue;
         expect(resCut > 0.0 && std::abs(ex[1].removedM3[1] - resCut) < 1e-12 * resCut && tectonics::rockBudgetError(planet::planetRockBudgetInput(res)) < 1e-12,
                "fluvial exchange tracks removed alteredCrust residue in removedM3[1]", ex[1].removedM3[1], resCut);
@@ -1131,7 +1132,7 @@ void checkMeshIndependentFluvialErosion() {
             p.ledger.initialFelsic = p.crust.sediment[0];
             p.ledger.initialBasalt = p.crust.basalt[0] + initRock;
             std::vector<tectonics::SurfaceExchange> ex(static_cast<size_t>(count));
-            hydrology::erodeSurface(p, 1.0e6, ex);
+            [&]() { auto _c = planet::planetHydrologyContext(p); return hydrology::erodeSurface(_c, 1.0e6, ex); }();
             expect(tectonics::rockBudgetError(planet::planetRockBudgetInput(p)) < 1e-12, "hyperpycnal turbidity incision conserves rock mass");
             double slopeCutM = 0.0;
             for (int i = 1; i <= slopeCells; ++i) {
@@ -1154,9 +1155,9 @@ void checkDeepLake() {
     auto p = evolvePlanet(42, 0.0, 1);
     p.ocean.surfaceWater = 1e16;
     const geometry::Vec3 centre = p.grid->centre[0];
-    const double ground = terrain::sampleTerrain(p, centre).ground;
+    const double ground = terrain::sampleTerrain(planet::planetTerrainContext(p), centre).ground;
     p.hydrology.freshwaterLevel[0] = float(ground + 150.0);
-    const auto sample = terrain::sampleTerrain(p, centre);
+    const auto sample = terrain::sampleTerrain(planet::planetTerrainContext(p), centre);
     expect(sample.freshwaterLevel - sample.ground > 100.0, "deep standing water reaches the playable terrain query");
 }
 
@@ -1187,7 +1188,7 @@ void checkHyperpycnalThresholdAndHydroClosure() {
     dryWorld.ocean.oceanWet[sea] = 1;
     dryWorld.ocean.oceanMask[sea] = 1.0f;
     dryWorld.ocean.surfaceWater = 100.0 * g.area[sea];
-    weather::updateMeanRain(dryWorld);
+    [&]() { auto _c = planet::planetClimateContext(dryWorld); return weather::updateMeanRain(_c); }();
     const double availEvap = double(hydrology::evaporativeDemand(dryWorld.climate.temperature[sea] - 273.15f)) * g.area[sea];
     double totalRunoff = 0.0;
     for (int i = 0; i < g.cells; ++i) {
@@ -1233,7 +1234,7 @@ void checkHyperpycnalThresholdAndHydroClosure() {
     margin.crust.sediment[land] = 1.0e8;
     margin.ocean.surfaceWater = 1.0e16;
     const double mouthBasaltBefore = margin.crust.basalt[mouth];
-    hydrology::erodeSurface(margin, 1.0e6);
+    [&]() { auto _c = planet::planetHydrologyContext(margin); return hydrology::erodeSurface(_c, 1.0e6); }();
     expect(margin.crust.sediment[mouth] > 0.0 && margin.crust.basalt[mouth] == mouthBasaltBefore,
            "hypopycnal sediment plume below density threshold settles at the mouth without carving the submarine slope");
 }
@@ -1279,7 +1280,7 @@ void checkW6ClimateCarbonOceanAndLavaPlumes() {
         p.carbon.mantleMol = 0.0;
         p.carbon.slabMol = 0.0;
         p.carbon.equilibratingMol = 0.0;
-        p.carbon.inventoryMol = carbon::atmosphericCarbonMol(p) + p.carbon.buriedCarbonateMol;
+        p.carbon.inventoryMol = carbon::atmosphericCarbonMol(planet::planetCarbonView(p)) + p.carbon.buriedCarbonateMol;
         p.carbon.calciumInventoryMol = p.carbon.buriedCarbonateMol;
         p.carbon.silicateCalciumMol = 0.0;
         p.carbon.dissolvedCalciumMol = 0.0;
@@ -1299,11 +1300,11 @@ void checkW6ClimateCarbonOceanAndLavaPlumes() {
         // and must cleanly deglaciate Snowball Earth once volcanic CO₂ crosses threshold (Pierrehumbert 2004).
         p.time = 3.8e9;
         p.state.co2Bar = 3.0;
-        p.carbon.inventoryMol = carbon::atmosphericCarbonMol(p) + p.carbon.buriedCarbonateMol + p.carbon.dissolvedMol;
+        p.carbon.inventoryMol = carbon::atmosphericCarbonMol(planet::planetCarbonView(p)) + p.carbon.buriedCarbonateMol + p.carbon.dissolvedMol;
         const double co2BeforeCarbon = p.state.co2Bar;
-        carbon::stepCarbon(p, 1.0e6, nullptr);
+        [&]() { auto _c = planet::planetCarbonContext(p); return carbon::stepCarbon(_c, 1.0e6, nullptr); }();
         expect(p.state.co2Bar > 0.5 * co2BeforeCarbon && p.carbon.buriedCarbonateMol == 1.0e21
-                   && carbon::carbonBudgetError(p) < 1e-12 && carbon::calciumBudgetError(p) < 1e-12,
+                   && carbon::carbonBudgetError(planet::planetCarbonView(p)) < 1e-12 && carbon::calciumBudgetError(planet::planetCarbonView(p)) < 1e-12,
                "Snowball ice lid and buried limestone preserve volcanic CO2 buildup for deglaciation",
                p.state.co2Bar, p.carbon.buriedCarbonateMol);
         for (int s = 0; s < 5; ++s) stepPlanetaryState(p, 1.0e6);
@@ -1314,9 +1315,9 @@ void checkW6ClimateCarbonOceanAndLavaPlumes() {
         // (no permanent one-way carbon trap) while strictly conserving carbon & calcium budgets.
         p.state.felsicMaturity = 1.0;
         const double buriedBefore = p.carbon.buriedCarbonateMol;
-        carbon::stepCarbon(p, 5.0e6, nullptr);
+        [&]() { auto _c = planet::planetCarbonContext(p); return carbon::stepCarbon(_c, 5.0e6, nullptr); }();
         expect(p.carbon.buriedCarbonateMol < buriedBefore && p.carbon.carbonateMol > 0.0
-                   && carbon::carbonBudgetError(p) < 1e-12 && carbon::calciumBudgetError(p) < 1e-12,
+                   && carbon::carbonBudgetError(planet::planetCarbonView(p)) < 1e-12 && carbon::calciumBudgetError(planet::planetCarbonView(p)) < 1e-12,
                "ice-free mature continents reversibly exhume buried limestone without leaking budgets",
                p.carbon.buriedCarbonateMol, p.carbon.carbonateMol);
 
@@ -1364,26 +1365,26 @@ void checkW6ClimateCarbonOceanAndLavaPlumes() {
             }
         }
         w.climate.surfaceKelvin = 283.15; // 10 C
-        weather::updateMeanRain(w);
+        [&]() { auto _c = planet::planetClimateContext(w); return weather::updateMeanRain(_c); }();
         double runoff10 = 0.0;
         for (size_t i = 0; i < n; ++i)
             if (!w.ocean.oceanWet[i] && w.climate.temperature[i] > 273.15f)
                 runoff10 += double(hydrology::runoffOf(w.climate.precipitation[i], w.climate.temperature[i] - 273.15f)) * w.grid->area[i];
-        const double rate025 = carbon::weatherableCationsMol(w, 40.0, 8.1, 0.025e6) / 0.025e6;
-        const double rate050 = carbon::weatherableCationsMol(w, 40.0, 8.1, 0.5e6) / 0.5e6;
-        const double rate350 = carbon::weatherableCationsMol(w, 40.0, 8.1, 3.5e6) / 3.5e6;
+        const double rate025 = carbon::weatherableCationsMol(planet::planetCarbonView(w), 40.0, 8.1, 0.025e6) / 0.025e6;
+        const double rate050 = carbon::weatherableCationsMol(planet::planetCarbonView(w), 40.0, 8.1, 0.5e6) / 0.5e6;
+        const double rate350 = carbon::weatherableCationsMol(planet::planetCarbonView(w), 40.0, 8.1, 3.5e6) / 3.5e6;
         expect(rate025 > 0.0 && std::abs(rate025 - rate050) / rate050 < 0.05
                    && std::abs(rate350 - rate050) / rate050 < 0.05,
                "continental weathering rate agrees within <5% across dt = 0.025, 0.5, and 3.5 Myr",
                rate025 / rate050, rate350 / rate050);
 
         w.climate.surfaceKelvin = 308.15; // 35 C
-        weather::updateMeanRain(w);
+        [&]() { auto _c = planet::planetClimateContext(w); return weather::updateMeanRain(_c); }();
         double runoff35 = 0.0;
         for (size_t i = 0; i < n; ++i)
             if (!w.ocean.oceanWet[i] && w.climate.temperature[i] > 273.15f)
                 runoff35 += double(hydrology::runoffOf(w.climate.precipitation[i], w.climate.temperature[i] - 273.15f)) * w.grid->area[i];
-        const double rate35C = carbon::weatherableCationsMol(w, 40.0, 8.1, 0.5e6) / 0.5e6;
+        const double rate35C = carbon::weatherableCationsMol(planet::planetCarbonView(w), 40.0, 8.1, 0.5e6) / 0.5e6;
         expect(runoff35 > runoff10 * 1.1 && rate35C > rate050 * 1.3,
                "warming 10 -> 35 C increases global runoff and continental silicate weathering",
                runoff35 / std::max(1.0, runoff10), rate35C / std::max(1.0, rate050));
@@ -1395,11 +1396,11 @@ void checkW6ClimateCarbonOceanAndLavaPlumes() {
         w.topography.elevation.assign(n, -2500.0f);
         w.crust.basalt.assign(n, 7000.0 * w.grid->area[0]);
         w.crust.felsic.assign(n, 0.0);
-        const double freshPausedSeafloor = carbon::weatherableCationsMol(w, 40.0, 7.5, 1.0e6);
+        const double freshPausedSeafloor = carbon::weatherableCationsMol(planet::planetCarbonView(w), 40.0, 7.5, 1.0e6);
         w.carbon.reactiveSeafloorCaMol = 0.0;
-        const double exhaustedSeafloor = carbon::weatherableCationsMol(w, 40.0, 7.5, 1.0e6);
+        const double exhaustedSeafloor = carbon::weatherableCationsMol(planet::planetCarbonView(w), 40.0, 7.5, 1.0e6);
         w.state.ridgeMagmaKm3Yr = 21.0;
-        const double replenishedSeafloor = carbon::weatherableCationsMol(w, 40.0, 7.5, 1.0e6);
+        const double replenishedSeafloor = carbon::weatherableCationsMol(planet::planetCarbonView(w), 40.0, 7.5, 1.0e6);
         expect(freshPausedSeafloor > 1.0e17 && exhaustedSeafloor == 0.0 && replenishedSeafloor > 0.0,
                "fresh seafloor basalt carbonates when spreading pauses, stops when depleted, and restarts with spreading",
                freshPausedSeafloor, replenishedSeafloor);
@@ -1502,8 +1503,8 @@ void checkTrack1FluvialLowlandsAndDeltas() {
         };
         auto pShort = makeChain();
         auto pLong = makeChain();
-        hydrology::erodeSurface(pShort, 1.0e6);
-        hydrology::erodeSurface(pLong, 10.0e6);
+        [&]() { auto _c = planet::planetHydrologyContext(pShort); return hydrology::erodeSurface(_c, 1.0e6); }();
+        [&]() { auto _c = planet::planetHydrologyContext(pLong); return hydrology::erodeSurface(_c, 10.0e6); }();
         const double cutShortM = (25'000.0 * 1.0e11 - pShort.crust.felsic[1]) / 1.0e11;
         const double cutLongM = (25'000.0 * 1.0e11 - pLong.crust.felsic[1]) / 1.0e11;
         expect(cutShortM > 1.0 && cutLongM > 2.0 * cutShortM && cutLongM <= 2.0 * 500.0 + 1.0e-6 &&
@@ -1545,7 +1546,7 @@ void checkTrack1FluvialLowlandsAndDeltas() {
         p.crust.basaltSediment = {0.0, 0.0, 0.0, 0.0, 0.0};
         p.ledger.initialFelsic = std::accumulate(p.crust.felsic.begin(), p.crust.felsic.end(), 0.0);
         std::vector<tectonics::SurfaceExchange> ex(5);
-        hydrology::erodeSurface(p, 5.0e6, ex);
+        [&]() { auto _c = planet::planetHydrologyContext(p); return hydrology::erodeSurface(_c, 5.0e6, ex); }();
         double depSum = 0.0, remSum = 0.0;
         for (const auto& cellEx : ex) {
             depSum += cellEx.depositedM3[0];
@@ -1584,7 +1585,7 @@ void checkTrack1FluvialLowlandsAndDeltas() {
         p.crust.basaltSediment = {0.0, 0.0, 0.0};
         p.ledger.initialFelsic = p.crust.felsic[2];
         std::vector<tectonics::SurfaceExchange> ex(3);
-        hydrology::erodeSurface(p, 5.0e6, ex);
+        [&]() { auto _c = planet::planetHydrologyContext(p); return hydrology::erodeSurface(_c, 5.0e6, ex); }();
         double depSum = 0.0, remSum = 0.0;
         for (const auto& cellEx : ex) {
             depSum += cellEx.depositedM3[0];
@@ -1624,7 +1625,7 @@ void checkTrack1FluvialLowlandsAndDeltas() {
         p.crust.sediment = {0.0, 0.0, 0.0, 0.0};
         p.crust.basaltSediment = {0.0, 0.0, 0.0, 0.0};
         p.ledger.initialFelsic = p.crust.felsic[3];
-        hydrology::erodeSurface(p, 1.0e6);
+        [&]() { auto _c = planet::planetHydrologyContext(p); return hydrology::erodeSurface(_c, 1.0e6); }();
         const double marineDep = p.crust.sediment[0] + p.crust.sediment[1] + p.crust.sediment[2];
         const double deepDep = p.crust.sediment[0] + p.crust.sediment[1];
         expect(marineDep > 0.0 && p.crust.sediment[2] > 0.85 * marineDep && deepDep > 0.0 && deepDep < 0.15 * marineDep &&
@@ -1643,7 +1644,7 @@ void checkTrack1FluvialLowlandsAndDeltas() {
         brine.crust.sediment = {0.0, 0.0, 0.0, 0.0};
         brine.crust.basaltSediment = {0.0, 0.0, 0.0, 0.0};
         brine.ledger.initialFelsic = brine.crust.felsic[3];
-        hydrology::erodeSurface(brine, 1.0e6);
+        [&]() { auto _c = planet::planetHydrologyContext(brine); return hydrology::erodeSurface(_c, 1.0e6); }();
         const double brineDep = brine.crust.sediment[0] + brine.crust.sediment[1] + brine.crust.sediment[2];
         expect(brineDep > 0.0 && brine.crust.sediment[2] > 0.0 && tectonics::rockBudgetError(planet::planetRockBudgetInput(brine)) < 1e-12,
                "hypersaline brine river mouths stay hypopycnal and conserve 100% of rock mass",
@@ -1660,7 +1661,7 @@ void checkTrack1FluvialLowlandsAndDeltas() {
             c.crust.sediment = {0.0, 0.0, 0.0, 0.0};
             c.crust.basaltSediment = {0.0, 0.0, 0.0, 0.0};
             c.ledger.initialFelsic = c.crust.felsic[3];
-            hydrology::erodeSurface(c, 1.0e6);
+            [&]() { auto _c = planet::planetHydrologyContext(c); return hydrology::erodeSurface(_c, 1.0e6); }();
             const double tot = c.crust.sediment[0] + c.crust.sediment[1] + c.crust.sediment[2];
             return tot > 0.0 ? (c.crust.sediment[0] + c.crust.sediment[1]) / tot : 0.0;
         };
@@ -1714,7 +1715,7 @@ void checkGlacialBuzzsawAndHillslopeDiffusion() {
         p.ledger.initialFelsic = p.crust.felsic[1] + p.crust.felsic[2];
         p.ledger.initialBasalt = p.crust.basalt[1] + p.crust.basalt[2];
         std::vector<tectonics::SurfaceExchange> ex(3);
-        hydrology::erodeSurface(p, 2.0e6, ex);
+        [&]() { auto _c = planet::planetHydrologyContext(p); return hydrology::erodeSurface(_c, 2.0e6, ex); }();
         const double peakCutM = (40'000.0 * g->area[2] - p.crust.felsic[2]) / g->area[2];
         const double downslopeSed = p.crust.sediment[0] + p.crust.sediment[1];
         double depSum = 0.0, remSum = 0.0;
@@ -1743,7 +1744,7 @@ void checkGlacialBuzzsawAndHillslopeDiffusion() {
         polar.ledger.waterInventory = polar.ocean.surfaceWater;
         polar.ledger.initialFelsic = polar.crust.felsic[1] + polar.crust.felsic[2];
         polar.ledger.initialBasalt = polar.crust.basalt[1] + polar.crust.basalt[2];
-        hydrology::erodeSurface(polar, 10.0e6);
+        [&]() { auto _c = planet::planetHydrologyContext(polar); return hydrology::erodeSurface(_c, 10.0e6); }();
         const double polarCutM = (35'000.0 * g->area[2] - polar.crust.felsic[2]) / g->area[2];
         expect(polarCutM < 50.0 && (peakCutM / 2.0) > 20.0 * (polarCutM / 10.0) &&
                    tectonics::rockBudgetError(planet::planetRockBudgetInput(polar)) < 1.0e-13,
@@ -1770,7 +1771,7 @@ void checkGlacialBuzzsawAndHillslopeDiffusion() {
         drySpire.ledger.waterInventory = drySpire.ocean.surfaceWater + drySpire.ledger.boundWater;
         drySpire.ledger.initialFelsic = 0.0;
         drySpire.ledger.initialBasalt = drySpire.crust.basalt[1] + drySpire.crust.basalt[2];
-        hydrology::erodeSurface(drySpire, 5.0e6);
+        [&]() { auto _c = planet::planetHydrologyContext(drySpire); return hydrology::erodeSurface(_c, 5.0e6); }();
         const double spireCutM = (20'000.0 * g->area[2] - drySpire.crust.basalt[2]) / g->area[2];
         expect(spireCutM > 500.0 && drySpire.crust.basaltSediment[1] > 0.0 &&
                    drySpire.crust.alteredCrust[2].shallowWater < 20.0 * g->area[2] &&
@@ -1820,37 +1821,37 @@ void checkWave2WeatheringAlbedoSaltAndCarbon() {
         p.carbon.slabMol = 0.0;
         p.carbon.dissolvedCalciumMol = 0.0;
         p.carbon.mantleMol = 1.0e22;
-        p.carbon.inventoryMol = carbon::atmosphericCarbonMol(p) + p.carbon.mantleMol;
+        p.carbon.inventoryMol = carbon::atmosphericCarbonMol(planet::planetCarbonView(p)) + p.carbon.mantleMol;
         p.carbon.silicateCalciumMol = 1.0e23;
         p.carbon.calciumInventoryMol = p.carbon.silicateCalciumMol;
         // Start with a modest finite reactive basalt layer (2.0e20 mol) to verify smooth saturation.
         p.carbon.reactiveSeafloorCaMol = 2.0e20;
 
         // First equilibrate air-sea CO2 at dt = 0, then step with ridgeMagmaKm3Yr == 0.
-        carbon::stepCarbon(p, 0.0, nullptr);
+        [&]() { auto _c = planet::planetCarbonContext(p); return carbon::stepCarbon(_c, 0.0, nullptr); }();
         const double co2Start = p.state.co2Bar;
         const double reactiveStart = p.carbon.reactiveSeafloorCaMol;
-        carbon::stepCarbon(p, 10.0e6, nullptr);
+        [&]() { auto _c = planet::planetCarbonContext(p); return carbon::stepCarbon(_c, 10.0e6, nullptr); }();
         const double drawdown1 = co2Start - p.state.co2Bar;
         const double reactiveAfter1 = p.carbon.reactiveSeafloorCaMol;
         expect(drawdown1 > 0.05 && reactiveAfter1 < reactiveStart && reactiveAfter1 > 0.0
-                   && carbon::carbonBudgetError(p) < 1e-12 && carbon::calciumBudgetError(p) < 1e-12,
+                   && carbon::carbonBudgetError(planet::planetCarbonView(p)) < 1e-12 && carbon::calciumBudgetError(planet::planetCarbonView(p)) < 1e-12,
                "fresh basaltic seafloor draws down CO2 even with ridgeMagmaKm3Yr == 0",
                drawdown1, reactiveAfter1);
 
         // Repeated steps smoothly saturate without jumping abruptly to zero.
         const double co2Mid = p.state.co2Bar;
-        carbon::stepCarbon(p, 10.0e6, nullptr);
+        [&]() { auto _c = planet::planetCarbonContext(p); return carbon::stepCarbon(_c, 10.0e6, nullptr); }();
         const double drawdown2 = co2Mid - p.state.co2Bar;
         expect(drawdown2 > 0.0 && drawdown2 < drawdown1 && p.carbon.reactiveSeafloorCaMol < reactiveAfter1
-                   && carbon::carbonBudgetError(p) < 1e-12 && carbon::calciumBudgetError(p) < 1e-12,
+                   && carbon::carbonBudgetError(planet::planetCarbonView(p)) < 1e-12 && carbon::calciumBudgetError(planet::planetCarbonView(p)) < 1e-12,
                "seafloor carbonation saturates smoothly as reactive basalt stock depletes",
                drawdown1, drawdown2);
 
         // Verify analytical saturation limit on a small stock: never exceeds reactiveSeafloorCaMol.
         planet::Planet sat = p;
         sat.carbon.reactiveSeafloorCaMol = 1.0e18;
-        const double wHuge = carbon::weatherableCationsMol(sat, 400.0, 6.5, 1.0e9);
+        const double wHuge = carbon::weatherableCationsMol(planet::planetCarbonView(sat), 400.0, 6.5, 1.0e9);
         expect(wHuge > 0.99e18 && wHuge <= 1.0e18 + 1.0e6,
                "paused-ridge seafloor weathering smoothly saturates at the finite reactive basalt stock",
                wHuge, 1.0e18);
@@ -1858,14 +1859,14 @@ void checkWave2WeatheringAlbedoSaltAndCarbon() {
         // Resuming ridge spreading replenishes reactiveSeafloorCaMol and subduction recycles it conservatively.
         p.carbon.reactiveSeafloorCaMol = 0.0;
         p.state.ridgeMagmaKm3Yr = 21.0;
-        carbon::stepCarbon(p, 5.0e6, nullptr);
+        [&]() { auto _c = planet::planetCarbonContext(p); return carbon::stepCarbon(_c, 5.0e6, nullptr); }();
         const double replenished = p.carbon.reactiveSeafloorCaMol;
-        expect(replenished > 0.0 && carbon::carbonBudgetError(p) < 1e-12 && carbon::calciumBudgetError(p) < 1e-12,
+        expect(replenished > 0.0 && carbon::carbonBudgetError(planet::planetCarbonView(p)) < 1e-12 && carbon::calciumBudgetError(planet::planetCarbonView(p)) < 1e-12,
                "active ridge spreading replenishes depleted reactive seafloor basalt stock",
-               replenished, carbon::calciumBudgetError(p));
-        carbon::stepSlabCarbon(p, 0.25, 0.5);
+               replenished, carbon::calciumBudgetError(planet::planetCarbonView(p)));
+        [&]() { auto _c = planet::planetCarbonContext(p); return carbon::stepSlabCarbon(_c, 0.25, 0.5); }();
         expect(std::abs(p.carbon.reactiveSeafloorCaMol - 0.75 * replenished) <= 1.0e-12 * replenished
-                   && carbon::carbonBudgetError(p) < 1e-12 && carbon::calciumBudgetError(p) < 1e-12,
+                   && carbon::carbonBudgetError(planet::planetCarbonView(p)) < 1e-12 && carbon::calciumBudgetError(planet::planetCarbonView(p)) < 1e-12,
                "subduction recycles reactive seafloor basalt proportionally while conserving C and Ca",
                p.carbon.reactiveSeafloorCaMol, 0.75 * replenished);
     }
@@ -2015,15 +2016,15 @@ void checkWave2WeatheringAlbedoSaltAndCarbon() {
         hotDry.carbon.buriedCarbonateMol = 5.0e20;
         hotDry.carbon.silicateCalciumMol = 1.0e22;
         hotDry.carbon.mantleMol = 1.0e22;
-        hotDry.carbon.inventoryMol = carbon::atmosphericCarbonMol(hotDry) + hotDry.carbon.mantleMol
+        hotDry.carbon.inventoryMol = carbon::atmosphericCarbonMol(planet::planetCarbonView(hotDry)) + hotDry.carbon.mantleMol
             + hotDry.carbon.carbonateMol + hotDry.carbon.buriedCarbonateMol;
         hotDry.carbon.calciumInventoryMol = hotDry.carbon.silicateCalciumMol
             + hotDry.carbon.carbonateMol + hotDry.carbon.buriedCarbonateMol;
         const double co2BeforeHot = hotDry.state.co2Bar;
-        carbon::stepCarbon(hotDry, 1.0e6, nullptr);
+        [&]() { auto _c = planet::planetCarbonContext(hotDry); return carbon::stepCarbon(_c, 1.0e6, nullptr); }();
         expect(hotDry.state.co2Bar > co2BeforeHot + 5.0
                    && hotDry.carbon.carbonateMol + hotDry.carbon.buriedCarbonateMol < 1.0e18
-                   && carbon::carbonBudgetError(hotDry) < 1e-12 && carbon::calciumBudgetError(hotDry) < 1e-12,
+                   && carbon::carbonBudgetError(planet::planetCarbonView(hotDry)) < 1e-12 && carbon::calciumBudgetError(planet::planetCarbonView(hotDry)) < 1e-12,
                "hot dry planet at 1838 K thermally decarbonates carbonates into CO2 with exact conservation",
                hotDry.state.co2Bar, hotDry.carbon.carbonateMol + hotDry.carbon.buriedCarbonateMol);
 
@@ -2046,21 +2047,21 @@ void checkWave2WeatheringAlbedoSaltAndCarbon() {
         snowball.carbon.mantleMol = 1.0e21;
         snowball.carbon.silicateCalciumMol = 1.0e22;
         snowball.carbon.dissolvedCalciumMol = 1.0e18;
-        snowball.carbon.inventoryMol = carbon::atmosphericCarbonMol(snowball) + snowball.carbon.dissolvedMol
+        snowball.carbon.inventoryMol = carbon::atmosphericCarbonMol(planet::planetCarbonView(snowball)) + snowball.carbon.dissolvedMol
             + snowball.carbon.carbonateMol + snowball.carbon.mantleMol;
         snowball.carbon.calciumInventoryMol = snowball.carbon.silicateCalciumMol
             + snowball.carbon.dissolvedCalciumMol + snowball.carbon.carbonateMol;
 
         const double co2BeforeSnow = snowball.state.co2Bar;
         const double dissBeforeSnow = snowball.carbon.dissolvedMol;
-        carbon::stepCarbon(snowball, 0.0, nullptr);
+        [&]() { auto _c = planet::planetCarbonContext(snowball); return carbon::stepCarbon(_c, 0.0, nullptr); }();
         expect(snowball.state.co2Bar == co2BeforeSnow && snowball.carbon.dissolvedMol == dissBeforeSnow
-                   && carbon::carbonBudgetError(snowball) < 1e-12 && carbon::calciumBudgetError(snowball) < 1e-12,
+                   && carbon::carbonBudgetError(planet::planetCarbonView(snowball)) < 1e-12 && carbon::calciumBudgetError(planet::planetCarbonView(snowball)) < 1e-12,
                "sealed 230 K Snowball ice lid strictly blocks air-sea CO2 equilibration even at dt = 0",
                snowball.state.co2Bar - co2BeforeSnow, snowball.carbon.dissolvedMol - dissBeforeSnow);
-        carbon::stepCarbon(snowball, 1.0e6, nullptr);
+        [&]() { auto _c = planet::planetCarbonContext(snowball); return carbon::stepCarbon(_c, 1.0e6, nullptr); }();
         expect(snowball.state.co2Bar == co2BeforeSnow && snowball.carbon.dissolvedMol == dissBeforeSnow
-                   && carbon::carbonBudgetError(snowball) < 1e-12 && carbon::calciumBudgetError(snowball) < 1e-12,
+                   && carbon::carbonBudgetError(planet::planetCarbonView(snowball)) < 1e-12 && carbon::calciumBudgetError(planet::planetCarbonView(snowball)) < 1e-12,
                "sealed 230 K Snowball ice lid strictly blocks air-sea CO2 equilibration at dt > 0",
                snowball.state.co2Bar - co2BeforeSnow, snowball.carbon.dissolvedMol - dissBeforeSnow);
     }

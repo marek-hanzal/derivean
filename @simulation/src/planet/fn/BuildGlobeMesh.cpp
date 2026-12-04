@@ -1,3 +1,4 @@
+#include "planet/fn/SurfaceContext.hpp"
 #include "planet/fn/GlobeMeshInternal.hpp"
 
 #include "core/fn/Approx.hpp"
@@ -55,7 +56,7 @@ GlobeMeshData buildGlobeMesh(const Planet& planet, core::Workers* workers, bool 
             const size_t i = size_t(idx);
             const geometry::Vec3 u = verts[i];
             const grid::TriangleSample& tri = samples[i];
-            const terrain::TerrainColumn col = terrain::sampleTerrain(planet, tri, u, globeFilter, topo.coarseFace[i]);
+            const terrain::TerrainColumn col = terrain::sampleTerrain(planetTerrainContext(planet), tri, u, globeFilter, topo.coarseFace[i]);
             const double elev = col.ground;
 
             mesh.positions[i * 3 + 0] = float(u.x);
@@ -103,7 +104,7 @@ GlobeMeshData buildGlobeMesh(const Planet& planet, core::Workers* workers, bool 
                 const double thickness = 1.5 * filling * col.preVolcanicCoverM / material.grainSize;
                 const double slopeExpose = core::approx::exp(-col.slope / 0.030);
                 coverage = float(-core::approx::expm1(-thickness) * slopeExpose);
-                if (coverage < 1.0f) substrate = material::definitionOf(terrain::bedrockAt(planet, col, u)).color;
+                if (coverage < 1.0f) substrate = material::definitionOf(terrain::bedrockAt(col, u)).color;
             }
             const double aboveSea = (planet.ocean.surfaceWater > 0.0 && planet.ocean.seaLevel > -50000.0)
                 ? (col.ground - planet.ocean.seaLevel) : 0.0;

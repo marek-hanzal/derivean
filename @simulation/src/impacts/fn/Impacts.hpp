@@ -1,8 +1,8 @@
 #pragma once
 
+#include "impacts/type/ImpactContext.hpp"
 #include "impacts/type/ImpactShock.hpp"
 #include "impacts/type/Impacts.hpp"
-#include "planet/type/Planet.hpp"
 
 #include <vector>
 
@@ -22,7 +22,7 @@ struct ImpactEnvironment {
     double waterDepthM{};
 };
 
-ImpactEnvironment impactEnvironment(const planet::Planet& planet, size_t cell);
+ImpactEnvironment impactEnvironment(const ImpactView& view, size_t cell);
 
 // Computes atmospheric entry, aerodynamic pancake airburst (Chyba et al. 1993), Holsapple (1993) / Melosh (1989)
 // crater scaling, Schultz & Gault (1990) / Elbeshausen et al. (2013) oblique ellipticity, Poncelet (1839)
@@ -38,12 +38,12 @@ CraterScaling computeImpactScaling(
 std::vector<PrimordialImpactor> seedPrimordialImpactors(uint64_t seed);
 // Advances retained scars and resolves the impacts arriving in (fromYears, toYears].
 // Appends major impact shocks to `outShocks` when provided. Returns whether any arrival excavated the committed surface.
-bool stepPlanetaryImpacts(planet::Planet& planet, double fromYears, double toYears, core::Workers* workers = nullptr,
+bool stepPlanetaryImpacts(ImpactContext& ctx, double fromYears, double toYears, core::Workers* workers = nullptr,
                           std::vector<ImpactShock>* outShocks = nullptr);
 
 // Conservatively excavates large fresh basins on the IcoGrid (moving felsic/basalt mass from cavity
 // to sediment/ejecta collar with exact zero net mass change).
-bool applyCratersToPlanet(planet::Planet& planet);
+bool applyCratersToPlanet(ImpactContext& ctx);
 
 // Evaluates continuous analytic crater relief (simple bowl, complex terraced wall, central peak, peak ring,
 // oblique elliptical cavity/uprange gouge, butterfly ejecta blanket, melt sheet, arrested meteorite core,
@@ -52,6 +52,6 @@ ImpactRelief evaluateImpactRelief(const std::vector<ImpactCrater>& craters, geom
                                   double filterMeters, double planetAgeYears = -1.0);
 
 // Summarizes crater preservation and live bolide telemetry at `unitDir` for Field Inspector.
-ImpactSummary summarizeImpacts(const planet::Planet& planet, const std::vector<ImpactEvent>& events, geometry::Vec3 unitDir);
+ImpactSummary summarizeImpacts(const ImpactView& view, const std::vector<ImpactEvent>& events, geometry::Vec3 unitDir);
 
 } // namespace derivean::impacts

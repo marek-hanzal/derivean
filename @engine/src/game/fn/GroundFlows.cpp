@@ -1,3 +1,4 @@
+#include "planet/fn/SurfaceContext.hpp"
 #include "game/type/GroundFlows.hpp"
 
 #include "game/type/Game.hpp"
@@ -72,7 +73,7 @@ void integrate(Game& game) {
             std::min(game.calendar.seconds, game.thermalPlacements.front().calendar);
         const int batch = std::min(state.solverBatch, remaining);
         const auto start = Clock::now();
-        auto update = volcanism::advanceVolcanicFlows(game.nature.sphere, target, batch);
+        auto update = planet::advanceWorldVolcanicFlows(game.nature.sphere, target, batch);
         queuePatches(state, update.changedPatches);
         const auto end = Clock::now();
         remaining -= batch;
@@ -136,7 +137,7 @@ void projectGroundFlows(const Game& game, Frame& frame) {
     const auto& anchor = game.anchor;
     const geometry::Vec3 observer = geometry::normalized(anchor.up * anchor.radius
                               + anchor.east * frame.eye[0] + anchor.south * frame.eye[2]);
-    const auto samples = volcanism::volcanicFlowsNear(game.nature.sphere, observer, VisibleFlowRangeM, VisibleFlowCells);
+    const auto samples = volcanism::volcanicFlowsNear(game.nature.sphere.volcanicFlows, observer, VisibleFlowRangeM, VisibleFlowCells);
     frame.volcanicFlows.reserve(samples.size());
     for (const volcanism::VolcanicFlowSample& sample : samples) {
         const auto floor = geometry::ecefToLocal(anchor, sample.unitDir * (anchor.radius + sample.floorAltitudeM));

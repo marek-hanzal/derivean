@@ -20,11 +20,11 @@
 namespace derivean::weather {
 namespace {
 
-double hydrostaticDatum(const planet::Planet& planet, core::Workers* workers) {
+double hydrostaticDatum(const ClimateContext& ctx, core::Workers* workers) {
     // The bulk atmospheric pressure is the weight per area at the actual
     // surface. Reduce the exponential profile to the height with that mean.
     // Fitzpatrick (2016), Eq. 13.8, credits/atmosphere.md.
-    const grid::IcoGrid& grid = *planet.grid;
+    const grid::IcoGrid& grid = *ctx.grid;
     const int blockSize = grid.cells <= 8192 ? 256 : 1024;
     const int blocks = (grid.cells + blockSize - 1) / blockSize;
     // Use the same WeatherScaleHeight as hydrostatic station-pressure reduction (SphereQuery / Waves)
@@ -36,7 +36,7 @@ double hydrostaticDatum(const planet::Planet& planet, core::Workers* workers) {
             auto& piece = integrals[block];
             const int end = std::min(grid.cells, (block + 1) * blockSize);
             for (int cell = block * blockSize; cell < end; ++cell) {
-                const double height = ocean::exposedSurfaceAt(planet.ocean, planet.topography.elevation, planet.hydrology.freshwaterLevel, size_t(cell));
+                const double height = ocean::exposedSurfaceAt(ctx.ocean, ctx.topography.elevation, ctx.hydrology.freshwaterLevel, size_t(cell));
                 piece.weight += grid.area[cell] * core::exact::exp(-height / WeatherScaleHeight);
                 piece.area += grid.area[cell];
             }
@@ -188,8 +188,8 @@ std::shared_ptr<const StaticClimateTable> climateTableFor(const grid::IcoGrid& g
     return tbl;
 }
 
-void updateAtmosphericDatum(planet::Planet& planet, core::Workers* workers) {
-    planet.climate.weatherDatumM = hydrostaticDatum(planet, workers);
+void updateAtmosphericDatum(ClimateContext& ctx, core::Workers* workers) {
+    ctx.climate.weatherDatumM = hydrostaticDatum(ctx, workers);
 }
 
 } // namespace derivean::weather

@@ -2,7 +2,6 @@
 
 #include "core/fn/Exact.hpp"
 #include "geometry/constant/Sphere.hpp"
-#include "terrain/fn/Terrain.hpp"
 #include "volcanism/constant/VolcanicAsh.hpp"
 #include "volcanism/fn/VolcanicFlow.hpp"
 #include "volcanism/fn/VolcanicSource.hpp"
@@ -24,12 +23,12 @@ constexpr double MaxSigmaM = 150'000.0;
 constexpr double FallWetCoefficient = 600.0; // (m water)⁻¹; wet aggregation parameterization
 constexpr double MinimumAirborneKg = 0.01;
 
-double surfaceOf(const planet::Planet& planet, geometry::Vec3 dir) {
-    const auto terrain = terrain::sampleTerrain(planet, dir, nullptr, 150.0);
-    return std::max(terrain.ground, terrain::waterSurface(terrain));
+double surfaceOf(const VolcanicAshContext& ctx, geometry::Vec3 dir) {
+    const auto surface = ctx.surface(dir, 150.0);
+    return std::max(surface.ground, surface.water);
 }
 
-void transportPuff(weather::SpectralAir& air, const planet::Planet& planet, VolcanicAshPuff& puff, double dt) {
+void transportPuff(weather::SpectralAir& air, const VolcanicAshContext& ctx, weather::VolcanicAshPuff& puff, double dt) {
     const AshGrainClass& grain = AshGrains[puff.grain];
     const weather::AirSample ambient = weather::sampleAmbientSpectralAir(air, puff.unitDir, puff.altitudeM - air.volcanic.datumM);
     // The trajectory intersects the sampled ground or water surface. Coarse material can land
@@ -37,7 +36,7 @@ void transportPuff(weather::SpectralAir& air, const planet::Planet& planet, Volc
     const double settling = grain.settlingMS;
     const auto directionAt = [&](double time) { return normalized(puff.unitDir + ambient.wind * (time / geometry::PlanetRadius)); };
     const auto clearance = [&](double time) {
-        return puff.altitudeM - settling * time - GroundClearanceM - surfaceOf(planet, directionAt(time));
+        return puff.altitudeM - settling * time - GroundClearanceM - surfaceOf(ctx, directionAt(time));
     };
     double travel = dt;
     const double startClear = clearance(0.0);
@@ -77,7 +76,7 @@ void transportPuff(weather::SpectralAir& air, const planet::Planet& planet, Volc
     puff.massKg = remaining;
 }
 
-void emit(weather::SpectralAir& air, const planet::Planet& planet, const seismology::GeoEvent& source, double from, double to) {
+void emit(weather::SpectralAir& air, const VolcanicAshContext& ctx, const seismology::GeoEvent& source, double from, double to) {
     if (source.ashRateKgS <= 0.0) return;
     const double first = std::max(from, source.startSeconds);
     const double end = std::min(to, source.startSeconds + source.durationSec);
@@ -91,9 +90,9 @@ void emit(weather::SpectralAir& air, const planet::Planet& planet, const seismol
         const double h = std::max(12.0, grain.injectionShare * column.heightM);
         const double radius = 180.0 + h * 0.13 + grain.injectionShare * column.umbrellaRadiusM * 0.55;
         const geometry::Vec3 drift = column.wind * (h / (60.0 * geometry::PlanetRadius));
-        VolcanicAshPuff puff{normalized(source.unitDir + drift), source.ventElevationM + h,
+        weather::VolcanicAshPuff puff{normalized(source.unitDir + drift), source.ventElevationM + h,
                             radius, mass * grain.share, source.id, uint8_t(i)};
-        transportPuff(air, planet, puff, to - mid);
+        transportPuff(air, ctx, puff, to - mid);
         if (puff.massKg > 0.0) air.volcanic.puffs.push_back(puff);
     }
 }
@@ -104,7 +103,7 @@ void projectOpticalDepth(weather::SpectralAir& air) {
     if (air.volcanic.puffs.empty()) { grid.clear(); return; }
     grid.assign(size_t(basis.nLon) * size_t(basis.nLat), 0.0);
     const double areaScale = 2.0 * std::numbers::pi * geometry::PlanetRadius * geometry::PlanetRadius / basis.nLon;
-    for (const VolcanicAshPuff& puff : air.volcanic.puffs) {
+    for (const weather::VolcanicAshPuff& puff : air.volcanic.puffs) {
         // Deposit column-integrated extinction onto nearby Gaussian nodes by area. This
         // footprint is only for weather energetics; local optics retain the real puff sizes.
         const double ext = AshGrains[puff.grain].extinctionM2Kg * puff.massKg;
@@ -124,27 +123,48 @@ void projectOpticalDepth(weather::SpectralAir& air) {
 
 } // namespace
 
-void advanceVolcanicForcing(weather::SpectralAir& air, const planet::Planet& planet, std::span<const seismology::GeoSite> sites,
-                            double start, double dt) {
+void advanceVolcanicForcing(weather::SpectralAir& air, const VolcanicAshContext& ctx,
+                            std::span<const seismology::GeoSite> sites, double start, double dt) {
     if (!(dt > 0.0) || !std::isfinite(dt)) return;
-    VolcanicAir& volcanic = air.volcanic;
-    volcanic.datumM = weather::weatherDatum(planet);
+    weather::VolcanicAir& volcanic = air.volcanic;
+    volcanic.datumM = ctx.weatherDatumM;
     const double end = start + dt;
     volcanic.sources.clear();
     appendEruptions(sites, start, std::nextafter(end, end + 1.0), volcanic.sources);
-    if (planet.volcanicDeposits)
-        for (auto& source : volcanic.sources) source.ventElevationM = volcanicMouthElevation(planet, source);
+    if (ctx.volcanicDeposits)
+        for (auto& source : volcanic.sources) source.ventElevationM = volcanicMouthElevation(ctx.volcanicDeposits, source);
     if (volcanic.sources.empty() && volcanic.puffs.empty()) return;
     const double before = volcanic.fallenKg;
     for (double from = start; from < end;) {
         const double to = std::min(end, from + weather::WeatherStepSeconds);
-        for (VolcanicAshPuff& puff : volcanic.puffs) transportPuff(air, planet, puff, to - from);
-        std::erase_if(volcanic.puffs, [](const VolcanicAshPuff& puff) { return puff.massKg <= 0.0; });
-        for (const seismology::GeoEvent& event : volcanic.sources) emit(air, planet, event, from, to);
+        for (weather::VolcanicAshPuff& puff : volcanic.puffs) transportPuff(air, ctx, puff, to - from);
+        std::erase_if(volcanic.puffs, [](const weather::VolcanicAshPuff& puff) { return puff.massKg <= 0.0; });
+        for (const seismology::GeoEvent& event : volcanic.sources) emit(air, ctx, event, from, to);
         from = to;
     }
     if (volcanic.fallenKg > before) ++volcanic.fallRevision;
     projectOpticalDepth(air);
+}
+
+
+weather::AirSample sampleVolcanicSpectralAir(const weather::SpectralAir& air, geometry::Vec3 unitDir, double altitude,
+                                             std::span<const seismology::GeoEvent> sources, double calendarSeconds) {
+    weather::AirSample out = weather::sampleAmbientSpectralAir(air, unitDir, altitude);
+    const double ambientKelvin = out.temperature;
+    const double aboveDatum = altitude + air.volcanic.datumM;
+    const weather::VolcanicAirSample ash = sampleVolcanicAir(air, unitDir, aboveDatum);
+    out.volcanicAshOpticalDepth = ash.opticalDepth;
+    out.dust += ash.ashKgM3;
+    for (const seismology::GeoEvent& source : sources) {
+        const auto effects = volcanicEffectsAt(air, source, unitDir, aboveDatum, calendarSeconds);
+        out.temperature += effects.temperatureDeltaK;
+        out.humidity = std::min(1.0, out.humidity + effects.humidityDelta);
+        out.cloudCover = std::min(1.0, out.cloudCover + effects.cloudDelta);
+    }
+    if (ambientKelvin > 0.0 && out.temperature > 0.0)
+        out.densityKgM3 *= ambientKelvin / out.temperature;
+    out.snowShare = std::clamp((275.15 - out.temperature) / 4.0, 0.0, 1.0);
+    return out;
 }
 
 } // namespace derivean::volcanism

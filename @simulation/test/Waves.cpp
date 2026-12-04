@@ -1,4 +1,5 @@
 // Cohesive wave spectrum, surface sampling and flow integration cases (509 lines).
+#include "planet/fn/SurfaceContext.hpp"
 #include "astronomy/fn/Sky.hpp"
 #include "terrain/fn/Terrain.hpp"
 #include "geometry/constant/Sphere.hpp"
@@ -60,7 +61,7 @@ void checkRetainedSeaCurrent() {
     planet.ocean.oceanCurrent[other] = -4.0 * anchor.east;
     planet.ocean.oceanCurrent[dry] = -8.0 * anchor.east;
     const geometry::Vec3 moon = anchor.up * 3.844e8;
-    const auto calm = water::buildWaterFlowGrid(planet, moon, anchor, 0.0, 0.0, planet.ocean.seaLevel,
+    const auto calm = water::buildWaterFlowGrid(planet::planetTerrainContext(planet), moon, anchor, 0.0, 0.0, planet.ocean.seaLevel,
                                          0.0, 0.0, 0.0, 0.0, 0.0);
     const auto current = water::sampleWaterFlow(calm, 0.0, 0.0, water::WaterMedium::Fresh);
     require(current.medium == water::WaterMedium::Fresh && current.waterBody != 0 &&
@@ -73,7 +74,7 @@ void checkRetainedSeaCurrent() {
     planet.ocean.oceanWet[dry] = 1;
     planet.ocean.oceanMask[dry] = 1.0f;
     water::WaterFlowTerrain terrain;
-    const auto tidal = water::buildWaterFlowGrid(planet, moon, anchor, 0.0, 0.0, planet.ocean.seaLevel,
+    const auto tidal = water::buildWaterFlowGrid(planet::planetTerrainContext(planet), moon, anchor, 0.0, 0.0, planet.ocean.seaLevel,
                                           2.0, 1.0, 0.0, 0.0, 0.0, &terrain);
     const auto inland = water::sampleWaterFlow(tidal, 0.0, 0.0, water::WaterMedium::Fresh);
     require(inland.valid && inland.velX == current.velX && inland.velZ == current.velZ &&
@@ -84,7 +85,7 @@ void checkRetainedSeaCurrent() {
     for (size_t z = 0; z < n; ++z)
         for (size_t x = n / 2; x < n; ++x)
             terrain.centers[z * n + x].freshwaterLevel = OtherHead;
-    const auto split = water::buildWaterFlowGrid(planet, moon, anchor, 0.0, 0.0, planet.ocean.seaLevel,
+    const auto split = water::buildWaterFlowGrid(planet::planetTerrainContext(planet), moon, anchor, 0.0, 0.0, planet.ocean.seaLevel,
                                           0.0, 0.0, 0.0, 0.0, 0.0, &terrain);
     const size_t right = (n / 2) * n + n / 2;
     const size_t left = right - 1;
@@ -96,7 +97,7 @@ void checkRetainedSeaCurrent() {
     for (size_t z = 0; z < n; ++z)
         for (size_t x = n / 2; x < n; ++x)
             terrain.centers[z * n + x].marinePool = false;
-    const auto saltAndFresh = water::buildWaterFlowGrid(planet, moon, anchor, 0.0, 0.0, planet.ocean.seaLevel,
+    const auto saltAndFresh = water::buildWaterFlowGrid(planet::planetTerrainContext(planet), moon, anchor, 0.0, 0.0, planet.ocean.seaLevel,
                                                  0.0, 0.0, 0.0, 0.0, 0.0, &terrain);
     const auto freshSide = water::sampleWaterFlow(saltAndFresh, 0.5, 0.0, water::WaterMedium::Fresh);
     require(saltAndFresh.waterBody[left] != 0 && saltAndFresh.waterBody[right] != 0 &&
@@ -405,7 +406,7 @@ void testWaves() {
     const geometry::Vec3 uProbe = normalized(geometry::Vec3{1.0, 0.25, 0.4});
     const geometry::TangentAnchor anchor = geometry::anchorAt(uProbe);
     const water::WaterFlowGrid grid = water::buildWaterFlowGrid(
-        world, anchor, 0.0, 0.0, world.planet.ocean.seaLevel, 0.2, 0.7, 9.0, 3.0, 12.0);
+        planet::planetTerrainContext(world.planet), world.sky.moon, anchor, 0.0, 0.0, world.planet.ocean.seaLevel, 0.2, 0.7, 9.0, 3.0, 12.0);
     require(grid.size == water::WaterFlowGridSize && grid.bedDepth.size() == size_t(water::WaterFlowGridSize * water::WaterFlowGridSize),
             "water::buildWaterFlowGrid populates a complete 64x64 coastal bathymetry & current grid");
     const water::WaterFlowSample fs = water::sampleWaterFlow(grid, 12.0, -8.0);
@@ -413,12 +414,12 @@ void testWaves() {
                 && fs.plumeTurbidity >= 0.0 && fs.plumeTurbidity <= 1.0,
             "water::sampleWaterFlow returns finite bathymetry, currents, and bounded estuarine plume");
     const water::WaveForcing forcing = water::computeWaveForcing(
-        world, anchor, 0.0, 0.0, 9.0, 3.0, world.planet.ocean.seaLevel, 0.2, fs.velX, fs.velZ, std::max(0.5, fs.bedDepth));
+        planet::planetTerrainContext(world.planet), anchor, 0.0, 0.0, 9.0, 3.0, world.planet.ocean.seaLevel, 0.2, fs.velX, fs.velZ, std::max(0.5, fs.bedDepth));
     require(forcing.fetchMeters >= 0.0 && forcing.fetchMeters <= 420000.0 && forcing.swellHeight >= 0.0 && forcing.swellHeight <= 2.15,
             "local forcing reports bounded wind fetch and boundary swell");
-    const auto land = terrain::sampleTerrain(world.planet, anchor.up);
+    const auto land = terrain::sampleTerrain(planet::planetTerrainContext(world.planet), anchor.up);
     const double drySea = std::min(world.planet.ocean.seaLevel, land.ground - 1.0);
-    const water::WaveForcing dryForcing = water::computeWaveForcing(world, anchor, 0.0, 0.0, 9.0, 3.0, drySea, 0.0, 0.0, 0.0, 40.0);
+    const water::WaveForcing dryForcing = water::computeWaveForcing(planet::planetTerrainContext(world.planet), anchor, 0.0, 0.0, 9.0, 3.0, drySea, 0.0, 0.0, 0.0, 40.0);
     require(dryForcing.fetchMeters == 0.0 && dryForcing.swellHeight == 0.0,
             "the dry query cannot acquire open-water fetch or swell");
 
@@ -426,8 +427,8 @@ void testWaves() {
     std::fill(openSea.planet.topography.elevation.begin(), openSea.planet.topography.elevation.end(), float(world.planet.ocean.seaLevel - 2600.0));
     std::fill(openSea.planet.ocean.oceanMask.begin(), openSea.planet.ocean.oceanMask.end(), 1.0f);
     std::fill(openSea.planet.ocean.oceanWet.begin(), openSea.planet.ocean.oceanWet.end(), 1);
-    const auto calmBasin = water::computeWaveForcing(openSea, anchor, 0.0, 0.0, 0.0, 0.0, world.planet.ocean.seaLevel, 0.0);
-    const auto windyBasin = water::computeWaveForcing(openSea, anchor, 0.0, 0.0, -5.0, 2.0, world.planet.ocean.seaLevel, 0.0);
+    const auto calmBasin = water::computeWaveForcing(planet::planetTerrainContext(openSea.planet), anchor, 0.0, 0.0, 0.0, 0.0, world.planet.ocean.seaLevel, 0.0);
+    const auto windyBasin = water::computeWaveForcing(planet::planetTerrainContext(openSea.planet), anchor, 0.0, 0.0, -5.0, 2.0, world.planet.ocean.seaLevel, 0.0);
     require(calmBasin.fetchMeters == 0.0 && calmBasin.swellHeight > 1.0
                 && calmBasin.swellHeight == windyBasin.swellHeight
                 && calmBasin.swellDirX == windyBasin.swellDirX && calmBasin.swellDirZ == windyBasin.swellDirZ,
@@ -452,7 +453,7 @@ void testWaves() {
             river.centers[index(x, z)] = {stage - 0.4, stage, 80.0 * 31557600.0, false, bed};
         }
     }
-    const auto reach = water::buildWaterFlowGrid(world, anchor, 0.0, 0.0, world.planet.ocean.seaLevel,
+    const auto reach = water::buildWaterFlowGrid(planet::planetTerrainContext(world.planet), world.sky.moon, anchor, 0.0, 0.0, world.planet.ocean.seaLevel,
                                           0.0, 0.0, 5.0, 0.0, 0.0, &river);
     const size_t middle = index(30, 31), bank = index(34, 31), dry = index(35, 31);
     require(reach.velX[middle] > 1.5f && reach.bankFoam[middle] == 0.0f
@@ -468,7 +469,7 @@ void testWaves() {
             cell.ground = 7.6;
         }
     }
-    const auto still = water::buildWaterFlowGrid(world, anchor, 0.0, 0.0, world.planet.ocean.seaLevel,
+    const auto still = water::buildWaterFlowGrid(planet::planetTerrainContext(world.planet), world.sky.moon, anchor, 0.0, 0.0, world.planet.ocean.seaLevel,
                                           0.0, 0.0, 5.0, 0.0, 0.0, &river);
     require(still.bankFoam[bank] == 0.0f && still.plumeTurbidity[index(30, 32)] == 0.0f,
             "the same still shallow bed has no contact foam or resuspended sediment");
@@ -498,7 +499,7 @@ void testWaves() {
     for (auto& cell : river.centers) {
         if (cell.freshwaterLevel > ocean::DryWaterLevel) cell.riverDischarge = 0.0;
     }
-    const auto frozenStill = water::buildWaterFlowGrid(world, anchor, 0.0, 0.0, world.planet.ocean.seaLevel,
+    const auto frozenStill = water::buildWaterFlowGrid(planet::planetTerrainContext(world.planet), world.sky.moon, anchor, 0.0, 0.0, world.planet.ocean.seaLevel,
                                                 0.0, 0.0, 5.0, 0.0, 0.0, &river, nullptr, -18.0, 8.0);
     require(frozenStill.iceCover.size() == size_t(n) * size_t(n) && frozenStill.iceCover[middle] >= 0.99f
                 && frozenStill.iceCover[dry] == 0.0f,

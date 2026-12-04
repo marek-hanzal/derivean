@@ -1,3 +1,4 @@
+#include "planet/fn/SurfaceContext.hpp"
 #include "core/service/Workers.hpp"
 #include "terrain/fn/Terrain.hpp"
 #include "weather/constant/Weather.hpp"
@@ -15,7 +16,7 @@
 #include "isostasy/fn/SurfaceElevation.hpp"
 #include "magmatism/fn/HeatPipes.hpp"
 #include "ocean/fn/Marine.hpp"
-#include "hydrology/type/RiverWater.hpp"
+#include "channels/type/RiverWater.hpp"
 #include "ocean/fn/SeaLevel.hpp"
 #include "rheology/fn/Rheology.hpp"
 #include "planet/fn/DeepEarthContext.hpp"
@@ -97,7 +98,7 @@ void checkChamber() {
 }
 
 void checkAsh(const planet::Planet& planet, seismology::GeoSite vent) {
-    weather::SpectralAir dry = weather::makeSpectralAir(planet, 8);
+    weather::SpectralAir dry = weather::makeSpectralAir(planet::planetSpectralAirContext(planet), 8);
     dry.storms.clear();
     std::fill(dry.eastWind.begin(), dry.eastWind.end(), 16.0);
     std::fill(dry.northWind.begin(), dry.northWind.end(), 0.0);
@@ -122,7 +123,7 @@ void checkAsh(const planet::Planet& planet, seismology::GeoSite vent) {
            && tail.feedFraction > 0.0 && tail.feedFraction < 1.0,
            "the remaining ash detaches and fades after the chamber stops feeding it");
     const auto ambient = weather::sampleAmbientSpectralAir(dry, vent.unitDir, vent.ventElevationM - dry.volcanic.datumM);
-    const auto heated = weather::sampleSpectralAirAt(dry, vent.unitDir, vent.ventElevationM - dry.volcanic.datumM, events, onset + 45.0);
+    const auto heated = volcanism::sampleVolcanicSpectralAir(dry, vent.unitDir, vent.ventElevationM - dry.volcanic.datumM, events, onset + 45.0);
     expect(heated.temperature > ambient.temperature + 10.0 && heated.humidity >= ambient.humidity,
            "the erupting vent heats and moistens its immediate atmosphere", heated.temperature - ambient.temperature);
     const double earlyShadow = volcanism::volcanicSunTransmissionAt(dry, events, mature.umbrellaCentre, vent.ventElevationM,
@@ -133,13 +134,13 @@ void checkAsh(const planet::Planet& planet, seismology::GeoSite vent) {
     const double from = onset - 300.0, end = onset + 7200.0;
     for (double start = from; start < end; start += weather::WeatherStepSeconds) {
         const double dt = std::min(weather::WeatherStepSeconds, end - start);
-        volcanism::advanceVolcanicForcing(dry, planet, one, start, dt);
-        volcanism::advanceVolcanicForcing(wet, planet, one, start, dt);
+        volcanism::advanceVolcanicForcing(dry, planet::planetVolcanicAshContext(planet), one, start, dt);
+        volcanism::advanceVolcanicForcing(wet, planet::planetVolcanicAshContext(planet), one, start, dt);
     }
     expect(wet.volcanic.fallenKg > dry.volcanic.fallenKg, "rain increases fallout and removes airborne mass");
     const auto mass = [](const weather::SpectralAir& air) {
         return std::accumulate(air.volcanic.puffs.begin(), air.volcanic.puffs.end(), air.volcanic.fallenKg,
-                               [](double sum, const volcanism::VolcanicAshPuff& puff) { return sum + puff.massKg; });
+                               [](double sum, const weather::VolcanicAshPuff& puff) { return sum + puff.massKg; });
     };
     const double want = event.ashRateKgS * 7200.0;
     expect(std::abs(dry.volcanic.emittedKg - want) < want * 1e-12, "ash injected from exact interval overlap", dry.volcanic.emittedKg);
@@ -160,7 +161,7 @@ void checkAsh(const planet::Planet& planet, seismology::GeoSite vent) {
     expect(fallout > 1.0 && volcanism::volcanicAshFallAt(dry, vent.unitDir * -1.0) == 0.0 && dry.volcanic.fallRevision > 0,
            "ashfall is cumulative, spatially localized and available to the voxel engine", fallout);
 
-    volcanism::advanceVolcanicForcing(dry, planet, {}, end + event.durationSec, 900.0);
+    volcanism::advanceVolcanicForcing(dry, planet::planetVolcanicAshContext(planet), {}, end + event.durationSec, 900.0);
     expect(volcanism::volcanicAshCloudAt(dry, vent.unitDir).source == event.id && dry.volcanic.sources.empty(),
            "ash cloud persists after the vent stops emitting");
     std::printf("  [Volcano] %.3g kg emitted, %.3g kg fell dry and %.3g kg fell wet, %.1f km east, %.1f kg/m² peak within 20 km\n",
@@ -173,7 +174,7 @@ void checkFallStorage() {
     volcanism::recordVolcanicFall(deposited.volcanic, centre, 900.0, 2'000.0);
     const weather::SpectralAir oldSnapshot = deposited;
     const double oldDose = volcanism::volcanicAshFallAt(oldSnapshot, centre);
-    const auto pageCount = [](const volcanism::VolcanicAir& volcanic) {
+    const auto pageCount = [](const weather::VolcanicAir& volcanic) {
         size_t count = 0;
         for (const auto& level : volcanic.fall)
             if (level) count += level->pages.size();
@@ -194,7 +195,7 @@ void checkFallStorage() {
 }
 
 void checkTerrainIntercept(const planet::Planet& planet, const seismology::GeoSite& vent) {
-    weather::SpectralAir overCrater = weather::makeSpectralAir(planet, 8);
+    weather::SpectralAir overCrater = weather::makeSpectralAir(planet::planetSpectralAirContext(planet), 8);
     overCrater.storms.clear();
     std::fill(overCrater.eastWind.begin(), overCrater.eastWind.end(), 0.0);
     std::fill(overCrater.northWind.begin(), overCrater.northWind.end(), 0.0);
@@ -209,8 +210,8 @@ void checkTerrainIntercept(const planet::Planet& planet, const seismology::GeoSi
         {lowerRock.hydrology.freshwaterCellM3, lowerRock.hydrology.freshwaterLevel, lowerRock.hydrology.freshwaterVolume},
         lowerRock.riverWater ? lowerRock.riverWater->volumeM3 : 0.0, lowerRock.ledger.waterInventory,
         lowerRock.crust.primordialMafic.empty() ? std::span<const double>(lowerRock.crust.felsic) : std::span<const double>{}}, false);
-    volcanism::advanceVolcanicForcing(overCrater, planet, {}, 0.0, 10.0);
-    volcanism::advanceVolcanicForcing(flatAir, lowerRock, {}, 0.0, 10.0);
+    volcanism::advanceVolcanicForcing(overCrater, planet::planetVolcanicAshContext(planet), {}, 0.0, 10.0);
+    volcanism::advanceVolcanicForcing(flatAir, planet::planetVolcanicAshContext(lowerRock), {}, 0.0, 10.0);
     expect(overCrater.volcanic.puffs.empty() && overCrater.volcanic.fallenKg == 2000.0
            && flatAir.volcanic.fallenKg == 0.0 && flatAir.volcanic.puffs.size() == 1,
            "settling particles are intercepted by the actual surface and stay airborne over lower ground");
@@ -430,7 +431,7 @@ void checkSlabRollbackAndBackArc() {
                 if (arc[i].water > 0.0 || arc[i].sweptAreaM2 > 0.0) delivered = true;
             }
             expect(tectonics::rockBudgetError(planet::planetRockBudgetInput(p)) < 1.0e-12 && waterBudgetError(p) < 1.0e-12
-                   && carbon::carbonBudgetError(p) < 1.0e-12 && carbon::calciumBudgetError(p) < 1.0e-12,
+                   && carbon::carbonBudgetError(planet::planetCarbonView(p)) < 1.0e-12 && carbon::calciumBudgetError(planet::planetCarbonView(p)) < 1.0e-12,
                    "dynamic-dip subduction preserves rock, water, carbon, and calcium budgets to < 1e-12");
         }
         expect(delivered, "slab reaches 100 km arc depth and delivers fluid/corner flow");
@@ -543,16 +544,16 @@ void checkArcWaterCarbonAndIntrusionSpecies() {
 
     const auto fullCarbonErr = [](const planet::Planet& p) {
         const auto& c = p.carbon;
-        const double total = carbon::atmosphericCarbonMol(p) + c.mantleMol + c.dissolvedMol
+        const double total = carbon::atmosphericCarbonMol(planet::planetCarbonView(p)) + c.mantleMol + c.dissolvedMol
             + c.carbonateMol + c.buriedCarbonateMol + c.slabMol + magmatism::magmaticCrustCarbonMol(p.crust);
         return std::abs(total - c.inventoryMol) / std::max(1.0, c.inventoryMol);
     };
     const double mantle0 = carb.carbon.mantleMol;
-    const double atm0 = carbon::atmosphericCarbonMol(carb);
+    const double atm0 = carbon::atmosphericCarbonMol(planet::planetCarbonView(carb));
     planet::applyHeatPipeResult(carb, magmatism::stepHeatPipes(planet::planetHeatPipesContext(carb), 0.2e6));
     const double magmaC = magmatism::magmaticCrustCarbonMol(carb.crust);
     const double dMantle = mantle0 - carb.carbon.mantleMol;
-    const double dAtm = carbon::atmosphericCarbonMol(carb) - atm0;
+    const double dAtm = carbon::atmosphericCarbonMol(planet::planetCarbonView(carb)) - atm0;
     expect(magmaC > 0.0 && dMantle > dAtm
            && std::abs((dAtm + magmaC) - dMantle) / std::max(1.0, mantle0) < 1.0e-12
            && fullCarbonErr(carb) < 1.0e-12,
@@ -575,12 +576,12 @@ void checkArcWaterCarbonAndIntrusionSpecies() {
     const double lavaC = carb.crust.magmaticCrust[0].lava.carbonMol + carb.crust.magmaticCrust[0].felsic.carbonMol;
     const double intrC = carb.crust.magmaticCrust[0].intrusion.carbonMol;
     carb.lid.divergence[0] = 0.0f;
-    const double atmBeforeCool = carbon::atmosphericCarbonMol(carb);
+    const double atmBeforeCool = carbon::atmosphericCarbonMol(planet::planetCarbonView(carb));
     const double mantleBeforeCool = carb.carbon.mantleMol;
     for (int s = 0; s < 5 && magmatism::magmaticCrustCarbonMol(carb.crust) > 0.0; ++s)
         planet::applyHeatPipeResult(carb, magmatism::stepHeatPipes(planet::planetHeatPipesContext(carb), 5.0e8));
     expect(magmatism::magmaticCrustCarbonMol(carb.crust) == 0.0
-           && std::abs((carbon::atmosphericCarbonMol(carb) - atmBeforeCool) - lavaC) / std::max(1.0, atmBeforeCool + magmaC) < 1.0e-12
+           && std::abs((carbon::atmosphericCarbonMol(planet::planetCarbonView(carb)) - atmBeforeCool) - lavaC) / std::max(1.0, atmBeforeCool + magmaC) < 1.0e-12
            && std::abs((carb.carbon.mantleMol - mantleBeforeCool) - intrC) / std::max(1.0, mantleBeforeCool) < 1.0e-12
            && fullCarbonErr(carb) < 1.0e-12,
            "deep solidification sequesters intrusion CO2 to mantle and vents lava CO2 to atmosphere",
@@ -590,11 +591,11 @@ void checkArcWaterCarbonAndIntrusionSpecies() {
     shallow.lid.divergence[0] = 0.0f;
     shallow.crust.basalt[0] = 1'000.0 * g.area[0];
     shallow.ledger.initialBasalt -= 19'000.0 * g.area[0];
-    const double atmBeforeShallow = carbon::atmosphericCarbonMol(shallow);
+    const double atmBeforeShallow = carbon::atmosphericCarbonMol(planet::planetCarbonView(shallow));
     for (int s = 0; s < 5 && magmatism::magmaticCrustCarbonMol(shallow.crust) > 0.0; ++s)
         planet::applyHeatPipeResult(shallow, magmatism::stepHeatPipes(planet::planetHeatPipesContext(shallow), 5.0e8));
     expect(magmatism::magmaticCrustCarbonMol(shallow.crust) == 0.0
-           && std::abs((carbon::atmosphericCarbonMol(shallow) - atmBeforeShallow) - magmaC) / std::max(1.0, atmBeforeShallow + magmaC) < 1.0e-12
+           && std::abs((carbon::atmosphericCarbonMol(planet::planetCarbonView(shallow)) - atmBeforeShallow) - magmaC) / std::max(1.0, atmBeforeShallow + magmaC) < 1.0e-12
            && fullCarbonErr(shallow) < 1.0e-12,
            "shallow crystallization exsolves dissolved magmatic carbon conservatively to the atmosphere",
            magmatism::magmaticCrustCarbonMol(shallow.crust));
@@ -824,14 +825,14 @@ void testSphereVolcanic() {
     checkChamber();
     checkFallStorage();
     const planet::Planet planet = evolvePlanet(42, 4.6e9, 4);
-    const std::vector<seismology::GeoSite> sites = seismology::extractGeoSites(planet);
+    const std::vector<seismology::GeoSite> sites = planet::extractWorldGeoSites(planet);
     const auto vent = std::find_if(sites.begin(), sites.end(), [](const seismology::GeoSite& site) {
         return site.kind == seismology::GeoEventKind::Eruption && !site.submarine;
     });
     expect(vent != sites.end(), "mature planet maps a dry volcanic vent");
     for (const auto& site : sites) {
         if (site.kind != seismology::GeoEventKind::Eruption) continue;
-        const auto floor = terrain::sampleTerrain(planet, site.unitDir);
+        const auto floor = terrain::sampleTerrain(planet::planetTerrainContext(planet), site.unitDir);
         expect(floor.ground == site.ventElevationM
                && (terrain::waterSurface(floor) > floor.ground) == site.submarine,
                "every atmospheric source starts at the geological surface with correct water classification", floor.ground);

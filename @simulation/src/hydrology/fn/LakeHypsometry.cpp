@@ -1,7 +1,6 @@
 #include "hydrology/fn/LakeInternal.hpp"
 
 #include "hydrology/fn/Evaporation.hpp"
-#include "planet/type/Planet.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -11,38 +10,38 @@
 namespace derivean::hydrology::detail {
 namespace {
 
-double exposedLoss(const planet::Planet& planet, size_t cell, std::span<const double> runoff) {
-    const float temperature = planet.climate.temperature.empty() ? 15.0f : planet.climate.temperature[cell] - 273.15f;
+double exposedLoss(const HydrologyContext& ctx, size_t cell, std::span<const double> runoff) {
+    const float temperature = ctx.temperature.empty() ? 15.0f : ctx.temperature[cell] - 273.15f;
     if (temperature <= 0.0f) return 0.0;
     // Runoff includes part of the same rain. A lake receives the balance directly.
-    const double rain = runoff.empty() ? 0.0 : planet.climate.precipitation[cell];
-    return (double(evaporativeDemand(temperature)) - rain) * planet.grid->area[cell]
+    const double rain = runoff.empty() ? 0.0 : ctx.precipitation[cell];
+    return (double(evaporativeDemand(temperature)) - rain) * ctx.grid.area[cell]
         + (runoff.empty() ? 0.0 : runoff[cell]);
 }
 
 } // namespace
 
-bool shallowFirst(const planet::Planet& planet, int32_t a, int32_t b) {
-    return std::tie(planet.topography.elevation[a], a) < std::tie(planet.topography.elevation[b], b);
+bool shallowFirst(const HydrologyContext& ctx, int32_t a, int32_t b) {
+    return std::tie(ctx.topography.elevation[a], a) < std::tie(ctx.topography.elevation[b], b);
 }
 
-std::vector<Terrace> lakeTerraces(const planet::Planet& planet, const LakeBasin& lake,
+std::vector<Terrace> lakeTerraces(const HydrologyContext& ctx, const LakeBasin& lake,
                                   std::span<const double> runoff, bool settling) {
     std::vector<Terrace> terraces;
-    const double lowest = planet.topography.elevation[lake.floor.front()];
+    const double lowest = ctx.topography.elevation[lake.floor.front()];
     if (lowest >= lake.spill) return {{lake.spill, 0.0, 0.0, 0.0}};
     terraces.reserve(lake.floor.size());
     double area = 0.0, loss = 0.0, volume = 0.0, floor = lowest;
     for (size_t k = 0; k < lake.floor.size();) {
-        const double next = planet.topography.elevation[lake.floor[k]];
+        const double next = ctx.topography.elevation[lake.floor[k]];
         if (next >= lake.spill) break;
         volume += area * (next - floor);
         floor = next;
         do {
             const size_t cell = size_t(lake.floor[k++]);
-            area += planet.grid->area[cell];
-            if (!settling) loss += exposedLoss(planet, cell, runoff);
-        } while (k < lake.floor.size() && planet.topography.elevation[lake.floor[k]] == floor);
+            area += ctx.grid.area[cell];
+            if (!settling) loss += exposedLoss(ctx, cell, runoff);
+        } while (k < lake.floor.size() && ctx.topography.elevation[lake.floor[k]] == floor);
         terraces.push_back({floor, volume, area, loss});
     }
     return terraces;
@@ -109,21 +108,21 @@ LakeBalance balanceLake(const LakeBasin& lake, const std::vector<Terrace>& terra
     return {volume, lake.retained - initial, overflow, before - available};
 }
 
-void placeLakeWater(planet::Planet& planet, const LakeBasin& lake, const std::vector<Terrace>& terraces,
+void placeLakeWater(HydrologyContext& ctx, const LakeBasin& lake, const std::vector<Terrace>& terraces,
                     double capacity, double volume) {
     if (volume <= 0.0) return;
     const auto top = terraceAbove(terraces, volume) - 1;
     const double stage = volume == capacity ? lake.spill : top->floor + (volume - top->volume) / top->area;
     double remaining = volume;
     for (int32_t cell : lake.floor) {
-        const double bed = planet.topography.elevation[cell];
+        const double bed = ctx.topography.elevation[cell];
         if (bed >= stage) break;
-        const double inCell = std::min(remaining, (stage - bed) * planet.grid->area[cell]);
-        planet.hydrology.freshwaterCellM3[cell] = inCell;
-        planet.hydrology.freshwaterLevel[cell] = stage;
+        const double inCell = std::min(remaining, (stage - bed) * ctx.grid.area[cell]);
+        ctx.hydrology.freshwaterCellM3[cell] = inCell;
+        ctx.hydrology.freshwaterLevel[cell] = stage;
         remaining -= inCell;
     }
-    planet.hydrology.freshwaterCellM3[lake.floor.front()] += remaining;
+    ctx.hydrology.freshwaterCellM3[lake.floor.front()] += remaining;
 }
 
 double yearsToRecede(const Pond& pond, double targetVolume) {

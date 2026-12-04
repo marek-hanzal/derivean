@@ -12,7 +12,7 @@
 
 namespace derivean::weather {
 
-void stepSpectralAirMoisture(SpectralAir& air, const planet::Planet& planet, AirStepWorkspace& aws, double dt) {
+void stepSpectralAirMoisture(SpectralAir& air, const SpectralAirContext& ctx, AirStepWorkspace& aws, double dt) {
     const spectral::SpectralBasis& b = air.basis;
     const int nLat = b.nLat, nLon = b.nLon;
     const size_t total = size_t(nLat) * size_t(nLon);
@@ -36,7 +36,7 @@ void stepSpectralAirMoisture(SpectralAir& air, const planet::Planet& planet, Air
     const double cloudGrowFrac = -core::approx::expm1(-dt / (9.0 * 3600.0));
     const double cloudDecayFrac = -core::approx::expm1(-dt / (13.0 * 3600.0));
     const double dustDryDecay = core::approx::exp(-dt / (4.0 * 86400.0));
-    const bool hasOceanReturn = planet.ocean.surfaceWater > planet.hydrology.freshwaterVolume && air.waterLedger.oceanMassKg > 0.0;
+    const bool hasOceanReturn = ctx.ocean.surfaceWater > ctx.hydrology.freshwaterVolume && air.waterLedger.oceanMassKg > 0.0;
     for (int j = 0; j < nLat; ++j) {
         const double cellArea = b.weight[size_t(j)] * areaScale;
         const double sinL = b.mu[size_t(j)], cosL = b.cosLat[size_t(j)];
@@ -66,7 +66,7 @@ void stepSpectralAirMoisture(SpectralAir& air, const planet::Planet& planet, Air
             // Lava-pool ocean/lake boiling steam plume: hydrothermal vaporization at active lava-water
             // contacts draws strictly from local liquid stock (conserving WaterCycleLedger exactly).
             const double lavaSteamDemand = magmaHere > 0.01 ? magmaHere * 1.2e-4 * dt : 0.0; // up to ~0.43 mm/h regional steam plume
-            if (planet.ocean.surfaceWater > 0.0 && oceanShare > 0.0) {
+            if (ctx.ocean.surfaceWater > 0.0 && oceanShare > 0.0) {
                 const double iceLid = (air.seaIce.size() == total) ? (1.0 - 0.90 * std::clamp(air.seaIce[idx], 0.0, 1.0)) : 1.0;
                 const double oceanEvap = std::min((waterDemand * iceLid + lavaSteamDemand) * oceanShare * cellArea,
                                                   std::max(0.0, air.waterLedger.oceanMassKg + deltaOceanKg));

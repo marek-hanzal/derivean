@@ -1,3 +1,4 @@
+#include "planet/fn/SurfaceContext.hpp"
 #include "game/fn/TeleportAim.hpp"
 #include "terrain/fn/Terrain.hpp"
 
@@ -44,7 +45,7 @@ std::optional<AimDestination> resolveAimTeleport(const Game& game, Position dire
         const double horiz = std::hypot(dir.x * t, dir.z * t);
         const double rayAlt = (eye[1] + dir.y * t) + geometry::horizonDrop(horiz, anchor.radius);
         outU = geometry::normalized(anchor.up * anchor.radius + anchor.east * px + anchor.south * pz);
-        const terrain::TerrainColumn col = terrain::sampleTerrain(planet, outU, &hint, filterMeters);
+        const terrain::TerrainColumn col = terrain::sampleTerrain(planet::planetTerrainContext(planet), outU, &hint, filterMeters);
         const double surface = std::max(col.ground, terrain::waterSurface(col));
         return rayAlt - surface;
     };
@@ -77,7 +78,7 @@ std::optional<AimDestination> resolveAimTeleport(const Game& game, Position dire
     const double hitX = eye[0] + dir.x * hi;
     const double hitZ = eye[2] + dir.z * hi;
     hitU = geometry::normalized(anchor.up * anchor.radius + anchor.east * hitX + anchor.south * hitZ);
-    const terrain::TerrainColumn col = terrain::sampleTerrain(planet, hitU, &hint, 0.0);
+    const terrain::TerrainColumn col = terrain::sampleTerrain(planet::planetTerrainContext(planet), hitU, &hint, 0.0);
     const double surface = std::max(col.ground, terrain::waterSurface(col));
     const double pad = game.flying ? 6.0 : 1.5;
 

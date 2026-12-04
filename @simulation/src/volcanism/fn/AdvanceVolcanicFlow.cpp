@@ -1,9 +1,6 @@
 #include "volcanism/fn/VolcanicFlow.hpp"
 #include "volcanism/fn/VolcanicFlowInternal.hpp"
 
-#include "ocean/constant/SeaLevel.hpp"
-#include "terrain/fn/Terrain.hpp"
-#include "weather/constant/Weather.hpp"
 #include "weather/fn/SpectralAir.hpp"
 
 #include <algorithm>
@@ -13,7 +10,8 @@
 
 namespace derivean::volcanism {
 
-VolcanicFlowUpdate advanceVolcanicFlows(VolcanicFlowState& state, planet::Planet& planet, std::span<const seismology::GeoSite> sites,
+VolcanicFlowUpdate advanceVolcanicFlows(VolcanicFlowState& state, VolcanicFlowContext& ctx,
+                                        std::span<const seismology::GeoSite> sites,
                                         double target, int maxQuanta, const weather::SpectralAir* air) {
     if (!state.initialized && std::isfinite(target)) {
         state.initialized = true;
@@ -51,7 +49,7 @@ VolcanicFlowUpdate advanceVolcanicFlows(VolcanicFlowState& state, planet::Planet
         const double to = pyro ? from + CurrentTick : lavaEnd;
         if (to > target) { out.ready = true; break; }
         const bool lavaWindow = to == lavaEnd;
-        for (const auto& flow : flows) emitVolcanicFlow(state, planet, flow, from, to, lavaWindow, changes);
+        for (const auto& flow : flows) emitVolcanicFlow(state, ctx, flow, from, to, lavaWindow, changes);
         // Large real-world vent spacing normally leaves charts disjoint. If a second chart
         // overlaps, constrain this step with the same previous-tick terrain regardless of order.
         const std::shared_ptr<const VolcanicDepositSnapshot> otherTerrain = state.overlappingSites.empty() ? nullptr : state.deposits;
@@ -61,21 +59,19 @@ VolcanicFlowUpdate advanceVolcanicFlows(VolcanicFlowState& state, planet::Planet
             auto& edited = changes[site];
             edited.timeSeconds = to;
             if (air && air->basis.nLat > 0 && region.weather.timeSeconds != air->timeSeconds && air->timeSeconds <= from) {
-                const auto terrain = terrain::sampleTerrain(planet, region.anchor.up, nullptr, VolcanicFlowCellM);
-                const auto ambient = weather::sampleAmbientSpectralAir(*air, region.anchor.up, terrain.ground - weather::weatherDatum(planet));
+                const auto surface = ctx.surface(region.anchor.up, VolcanicFlowCellM);
+                const auto ambient = weather::sampleAmbientSpectralAir(*air, region.anchor.up, surface.ground - ctx.weatherDatumM);
                 region.weather = {ambient.temperature, length(ambient.wind), ambient.precipitation * (1.0 - ambient.snowShare), air->timeSeconds};
             }
             const auto ground = [&](uint32_t cell) {
                 const geometry::Vec3 dir = volcanicFlowDirection(region.anchor, cell);
-                const auto terrain = terrain::sampleTerrain(planet, dir);
-                const auto& d = terrain.volcanicDeposit;
-                const double base = terrain.ground - d.lavaM - d.pyroclastM + d.iceMeltM;
-                const double water = std::max({terrain.oceanConnected ? terrain.seaLevel : ocean::DryWaterLevel,
-                    terrain.freshwaterLevel, terrain.riverLevel});
-                const auto substrate = d.lavaM + d.pyroclastM > 0.0 ? terrain.preVolcanicSurface : terrain.surface;
-                const double cover = d.lavaM + d.pyroclastM > 0.0 ? terrain.preVolcanicCoverM : terrain.cover;
+                const auto surface = ctx.surface(dir, 0.0);
+                const auto& d = surface.deposit;
+                const double base = surface.ground - d.lavaM - d.pyroclastM + d.iceMeltM;
+                const auto substrate = d.lavaM + d.pyroclastM > 0.0 ? surface.preVolcanicSurface : surface.surface;
+                const double cover = d.lavaM + d.pyroclastM > 0.0 ? surface.preVolcanicCoverM : surface.coverM;
                 const double ice = substrate == material::Material::Snow || substrate == material::Material::Ice ? cover + d.iceMeltM : 0.0;
-                return VolcanicFlowGround{base, water, terrain.temperatureK, ice, substrate};
+                return VolcanicFlowGround{base, surface.water, surface.temperatureK, ice, substrate};
             };
             VolcanicExternalHeight otherHeight;
             std::unordered_map<uint32_t, double> externalCache;
@@ -107,13 +103,9 @@ VolcanicFlowUpdate advanceVolcanicFlows(VolcanicFlowState& state, planet::Planet
     }
     if (!out.changedPatches.empty()) {
         out.revision = ++editVolcanicSnapshot(state).revision;
-        planet.volcanicDeposits = state.deposits;
+        ctx.volcanicDeposits = state.deposits;
     }
     return out;
-}
-
-VolcanicFlowUpdate advanceVolcanicFlows(planet::World& world, double target, int maxQuanta) {
-    return advanceVolcanicFlows(world.volcanicFlows, world.planet, world.geoSites, target, maxQuanta, &world.air);
 }
 
 } // namespace derivean::volcanism

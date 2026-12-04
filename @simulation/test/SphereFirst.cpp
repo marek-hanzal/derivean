@@ -1,6 +1,7 @@
 // End-to-end spherical world suite (1393 lines). The shared fixture exercises geology through gameplay queries.
 // checks Hadean magma ocean, 4.6 Ga continent/ocean hypsometry, finite mass conservation (<1e-12),
 // C⁰ terrain continuity, analytic noise derivatives, and T42 spectral atmosphere dynamics.
+#include "planet/fn/SurfaceContext.hpp"
 #include "core/fn/Hash.hpp"
 #include "petrology/constant/Silicate.hpp"
 #include "terrain/fn/Terrain.hpp"
@@ -37,7 +38,7 @@
 #include "weather/fn/StormSystems.hpp"
 #include "geometry/fn/TangentAnchor.hpp"
 #include "hydrology/fn/Rivers.hpp"
-#include "hydrology/type/RiverWater.hpp"
+#include "channels/type/RiverWater.hpp"
 #include "volcanism/fn/VolcanicTerrain.hpp"
 
 #include "ocean/constant/SeaLevel.hpp"
@@ -246,7 +247,7 @@ void checkSphereWorld() {
     double maxZeroSlope = 0.0;
     for (int i = 0; i < 64; ++i) {
         const geometry::Vec3 dir = yearZero.grid->centre[size_t(i * (yearZero.grid->cells / 64))];
-        const terrain::TerrainColumn col = terrain::sampleTerrain(yearZero, dir);
+        const terrain::TerrainColumn col = terrain::sampleTerrain(planet::planetTerrainContext(yearZero), dir);
         maxZeroSlope = std::max(maxZeroSlope, col.slope);
     }
     expect(maxZeroSlope < 0.02 && !yearZero.tectonics.nucleated && tectonics::rockBudgetError(planet::planetRockBudgetInput(yearZero)) < 1e-12,
@@ -311,9 +312,9 @@ void checkSphereWorld() {
            petrology::primordialMeltSilica(hadean.primitiveSilicaMassFraction, 0.5) > hadean.primitiveSilicaMassFraction,
            "full melting preserves the bulk composition while residual melt gains silica");
     const geometry::Vec3 primordialDirection = hadean.grid->centre.front();
-    const auto primordial = terrain::sampleTerrain(hadean, primordialDirection);
-    const material::Material primordialSurface = terrain::solidAt(hadean, primordial, primordialDirection, primordial.ground - 0.1);
-    const material::Material primordialDepth = terrain::solidAt(hadean, primordial, primordialDirection, primordial.ground - 6.0);
+    const auto primordial = terrain::sampleTerrain(planet::planetTerrainContext(hadean), primordialDirection);
+    const material::Material primordialSurface = terrain::solidAt(primordial, primordialDirection, primordial.ground - 0.1);
+    const material::Material primordialDepth = terrain::solidAt(primordial, primordialDirection, primordial.ground - 6.0);
     expect(material::voxelLithology(primordialSurface) == material::voxelLithology(primordialDepth) && material::voxelIsMolten(primordialDepth),
            "surface and connected molten rock below retain the same primordial lithology");
     expect(petrology::volcanicRock(petrology::chamberMeltSilica(0.45, 10'000.0, 0.0, 0.0, true)) == material::Material::Basalt &&
@@ -430,7 +431,7 @@ void checkSphereWorld() {
     expect(dot(surf.gravity, surf.unitDir) < -9.8, "gravity points toward centre");
     expect(surf.digFloor >= 2500.0 && surf.digFloor <= 38000.0, "physical dig floor in range", surf.digFloor);
     expect(surf.pressure > 50000.0 && surf.pressure < 110000.0, "realistic surface pressure", surf.pressure);
-    const auto spawnColumn = terrain::sampleTerrain(world.planet, spawnDir);
+    const auto spawnColumn = terrain::sampleTerrain(planet::planetTerrainContext(world.planet), spawnDir);
     expect(terrain::waterSurface(spawnColumn) <= surf.groundHeight && surf.waterDepth == 0.0 &&
                length(surf.oceanCurrent) == 0.0 && surf.oceanUpwelling == 0.0,
            "dry coastal land reports zero oceanCurrent and oceanUpwelling in sampleWorld",
@@ -523,7 +524,7 @@ void checkSphereWorld() {
         std::fill(dryAir.cloudCover.begin(), dryAir.cloudCover.end(), 0.0);
         std::fill(dryAir.eastWind.begin(), dryAir.eastWind.end(), 0.0);
         std::fill(dryAir.northWind.begin(), dryAir.northWind.end(), 0.0);
-        weather::initStormSystems(dryAir, world.planet);
+        weather::initStormSystems(dryAir, planet::planetSpectralAirContext(world.planet));
         int dryHurr = 0;
         for (const auto& sc : dryAir.storms) if (sc.kind == weather::StormKind::Hurricane) ++dryHurr;
         expect(dryHurr == 0, "zero hurricanes spawn in dry 19 C air", dryHurr);
@@ -1046,7 +1047,7 @@ void checkOceanGyresAndUpwelling() {
 void checkLithology() {
     const planet::Planet planet = evolvePlanet(77, 300.0e6, 2);
     const geometry::Vec3 direction = planet.grid->centre.front();
-    terrain::TerrainColumn column = terrain::sampleTerrain(planet, direction);
+    terrain::TerrainColumn column = terrain::sampleTerrain(planet::planetTerrainContext(planet), direction);
     column.basement = petrology::Basement::Craton;
     column.felsicM = 20.0;
     column.basaltM = 50.0;
@@ -1057,17 +1058,17 @@ void checkLithology() {
     column.digFloor = 200.0;
     column.preVolcanicCoverM = 3.0;
     column.preVolcanicSurface = material::Material::Gravel;
-    expect(terrain::solidAt(planet, column, direction, column.ground - 1.0) == material::Material::Gravel,
+    expect(terrain::solidAt(column, direction, column.ground - 1.0) == material::Material::Gravel,
            "sediment thickness caps the rock column");
-    expect(terrain::solidAt(planet, column, direction, column.ground - 10.0) == material::Material::Granite
-               && terrain::solidAt(planet, column, direction, column.ground - 35.0) == material::Material::Basalt,
+    expect(terrain::solidAt(column, direction, column.ground - 10.0) == material::Material::Granite
+               && terrain::solidAt(column, direction, column.ground - 35.0) == material::Material::Basalt,
            "rock samples read the conserved felsic and mafic thicknesses");
-    expect(terrain::solidAt(planet, column, direction, column.ground - 75.0) == material::moltenMaterial(material::Material::Granite)
-               && terrain::solidAt(planet, column, direction, column.ground - 80.0) == material::moltenMaterial(material::Material::Basalt)
-               && terrain::solidAt(planet, column, direction, column.ground - 85.0) == material::Material::Eclogite,
+    expect(terrain::solidAt(column, direction, column.ground - 75.0) == material::moltenMaterial(material::Material::Granite)
+               && terrain::solidAt(column, direction, column.ground - 80.0) == material::moltenMaterial(material::Material::Basalt)
+               && terrain::solidAt(column, direction, column.ground - 85.0) == material::Material::Eclogite,
            "the felsic melt, mafic melt and residue lie below the solid basalt in order");
-    expect(terrain::solidAt(planet, column, direction, column.ground + 0.1) == material::Material::Air
-               && terrain::solidAt(planet, column, direction, column.ground - 90.0) == material::Material::Peridotite,
+    expect(terrain::solidAt(column, direction, column.ground + 0.1) == material::Material::Air
+               && terrain::solidAt(column, direction, column.ground - 90.0) == material::Material::Peridotite,
            "material column has one exposed surface and a mantle floor");
 
     // 3. Whipple & Tucker (1999) lithology-coupled incision: unconsolidated sediment/arc erodes faster than crystalline craton.
@@ -1107,8 +1108,8 @@ void checkLithology() {
     };
     planet::Planet hardCraton = makeSlopePlanet(petrology::Basement::Craton, false);
     planet::Planet softSed = makeSlopePlanet(petrology::Basement::Arc, true);
-    hydrology::erodeSurface(hardCraton, 2.0e6);
-    hydrology::erodeSurface(softSed, 2.0e6);
+    [&]() { auto _c = planet::planetHydrologyContext(hardCraton); return hydrology::erodeSurface(_c, 2.0e6); }();
+    [&]() { auto _c = planet::planetHydrologyContext(softSed); return hydrology::erodeSurface(_c, 2.0e6); }();
     expect(softSed.ledger.eroded > hardCraton.ledger.eroded * 1.25,
            "unconsolidated sediment/arc erodes faster than hard crystalline craton bedrock",
            softSed.ledger.eroded, hardCraton.ledger.eroded);
@@ -1125,36 +1126,36 @@ void checkGeoEvents() {
         dead.crust.basement.assign(n, petrology::Basement::Craton);
         dead.crust.magmaShare.assign(n, 0.0f);
         dead.ocean.oceanWet.assign(n, 0);
-        const auto sites = seismology::extractGeoSites(dead);
+        const auto sites = planet::extractWorldGeoSites(dead);
         expect(sites.empty(), "tectonically dead planet yields zero seismic/volcanic sites");
-        expect(seismology::activeGeoEvents(dead, sites, 100000.0).empty(), "dead planet yields zero active geo events");
+        expect(planet::activeWorldGeoEvents(dead, sites, 100000.0).empty(), "dead planet yields zero active geo events");
 
         planet::Planet fed = dead;
         fed.tectonics.nucleated = true;
         fed.lid.solidLid.assign(n, 1000.0f);
         fed.lid.divergence[0] = 1e-7f;
         fed.crust.basement[0] = petrology::Basement::Arc;
-        expect(seismology::extractGeoSites(fed).empty(), "an active rift or old arc cannot feed a chamber on its own");
+        expect(planet::extractWorldGeoSites(fed).empty(), "an active rift or old arc cannot feed a chamber on its own");
         fed.lid.divergence[0] = 0.0f;
         fed.crust.felsic.resize(n);
         fed.crust.felsic[0] = 8000.0 * fed.grid->area[0];
         fed.volcanism.feed.resize(n);
         fed.volcanism.feed[0] = {1e-6, 0.0};
-        const auto mafic = seismology::extractGeoSites(fed);
+        const auto mafic = planet::extractWorldGeoSites(fed);
         expect(mafic.size() == 1 && mafic.front().kind == seismology::GeoEventKind::Eruption && !mafic.front().silicic
                && mafic.front().magmaSupplyM3S == fed.volcanism.feed[0].extrusiveM3S,
                "weak paid melt feeds a chamber even without contemporary rift or arc signals");
         fed.volcanism.feed[0].arcM3S = 1e-4 * fed.volcanism.feed[0].extrusiveM3S;
-        const auto traceArc = seismology::extractGeoSites(fed);
+        const auto traceArc = planet::extractWorldGeoSites(fed);
         expect(traceArc.size() == 1 && !traceArc.front().silicic,
                "a trace fraction of hydrous melt preserves a basaltic chamber");
         fed.volcanism.feed[0].arcM3S = 0.5 * fed.volcanism.feed[0].extrusiveM3S;
-        const auto arc = seismology::extractGeoSites(fed);
+        const auto arc = planet::extractWorldGeoSites(fed);
         expect(arc.size() == 1 && arc.front().silicic && arc.front().magmaSupplyM3S == mafic.front().magmaSupplyM3S
                && arc.front().silicaMassFraction > mafic.front().silicaMassFraction,
                "wedge melt enriches the chamber mixture without changing its total magma supply");
         fed.lid.solidLid[0] = 0.0f;
-        expect(seismology::extractGeoSites(fed).empty(), "an open cell cannot hold a chamber even after recent melt extraction");
+        expect(planet::extractWorldGeoSites(fed).empty(), "an open cell cannot hold a chamber even after recent melt extraction");
 
         // The molten Hadean has neither a brittle fault nor a pressurized chamber.
         planet::Planet hadean = fed;
@@ -1165,11 +1166,11 @@ void checkGeoEvents() {
         hadean.lid.strainRate.assign(n, 1.0e-7f);
         hadean.crust.magmaShare.assign(n, 1.0f);
         hadean.volcanism.vents = {{arc.front()}};
-        volcanism::locateVolcanicVents(hadean);
-        const auto hSites = seismology::extractGeoSites(hadean);
+        [&]() { auto _c = planet::planetVolcanicVentContext(hadean); return volcanism::locateVolcanicVents(_c); }();
+        const auto hSites = planet::extractWorldGeoSites(hadean);
         expect(hadean.volcanism.vents.empty() && hSites.empty(),
                "molten Hadean magma ocean publishes neither brittle faults nor retained chambers");
-        expect(seismology::activeGeoEvents(hadean, hSites, 1e8).empty(), "molten crust does not hold a pressurized chamber");
+        expect(planet::activeWorldGeoEvents(hadean, hSites, 1e8).empty(), "molten crust does not hold a pressurized chamber");
     }
 
     // 2. An evolved L4 planet extracts spaced seismic zones and volcanic vents
@@ -1208,7 +1209,7 @@ void checkGeoEvents() {
     int seenQuakes = 0;
     double minMw = 99.0, maxMw = 0.0;
     for (int h = 0; h < 240; ++h) {
-        const auto events = seismology::activeGeoEvents(w.planet, w.geoSites, w.instant.seconds + double(h) * 3600.0);
+        const auto events = planet::activeWorldGeoEvents(w.planet, w.geoSites, w.instant.seconds + double(h) * 3600.0);
         for (const seismology::GeoEvent& ev : events) {
             if (ev.kind != seismology::GeoEventKind::Earthquake) continue;
             ++seenQuakes;

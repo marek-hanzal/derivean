@@ -1,5 +1,6 @@
 // Cohesive near-field verification (313 lines): timing, transport, thermal contact,
 // overlapping deposits and immutable terrain are exercised by the same eruption contract.
+#include "planet/fn/SurfaceContext.hpp"
 #include "planet/fn/PlanetWater.hpp"
 #include "terrain/fn/Terrain.hpp"
 #include "petrology/fn/MeltHeat.hpp"
@@ -256,29 +257,29 @@ void checkFirstJump() {
     const auto stages = volcanism::volcanicFlowStages(forecast->event);
     const double target = stages.pyroclastStartSeconds + 97.75;
     auto whole = world;
-    const auto first = volcanism::advanceVolcanicFlows(world, target, 5);
+    const auto first = planet::advanceWorldVolcanicFlows(world, target, 5);
     require(!first.ready, "a first calendar jump publishes pending physical quanta");
     volcanism::VolcanicFlowUpdate result;
-    do { result = volcanism::advanceVolcanicFlows(world, target, 13); } while (!result.ready);
-    const auto oneBatch = volcanism::advanceVolcanicFlows(whole, target, 1 << 20);
+    do { result = planet::advanceWorldVolcanicFlows(world, target, 13); } while (!result.ready);
+    const auto oneBatch = planet::advanceWorldVolcanicFlows(whole, target, 1 << 20);
     require(oneBatch.ready && result.solvedSeconds == oneBatch.solvedSeconds
            && world.volcanicFlows.emittedM3 == whole.volcanicFlows.emittedM3,
             "one jump and multiple budgeted updates solve the same complete intervals", result.solvedSeconds - oneBatch.solvedSeconds);
-    const auto before = volcanism::volcanicFlowDepositAt(world.planet, source.unitDir);
-    const auto single = volcanism::volcanicFlowDepositAt(whole.planet, source.unitDir);
+    const auto before = volcanism::volcanicFlowDepositAt((world.planet).volcanicDeposits.get(), source.unitDir);
+    const auto single = volcanism::volcanicFlowDepositAt((whole.planet).volcanicDeposits.get(), source.unitDir);
     require(before.pyroclastM > 0.0 && before.pyroclastM == single.pyroclastM
-           && !volcanism::volcanicFlowsNear(world, source.unitDir, 2500.0, 24).empty(),
+           && !volcanism::volcanicFlowsNear((world).volcanicFlows, source.unitDir, 2500.0, 24).empty(),
            "first jump finds an active density current and publishes its real deposit", before.pyroclastM);
     const planet::Planet old = world.planet;
-    const auto later = volcanism::advanceVolcanicFlows(world, target + 120.0, 128);
+    const auto later = planet::advanceWorldVolcanicFlows(world, target + 120.0, 128);
     require(later.ready && !later.changedPatches.empty() && old.volcanicDeposits != world.planet.volcanicDeposits
-           && volcanism::volcanicFlowDepositAt(old, source.unitDir).pyroclastM == before.pyroclastM
-           && volcanism::volcanicFlowDepositAt(world.planet, source.unitDir).pyroclastM > before.pyroclastM,
+           && volcanism::volcanicFlowDepositAt((old).volcanicDeposits.get(), source.unitDir).pyroclastM == before.pyroclastM
+           && volcanism::volcanicFlowDepositAt((world.planet).volcanicDeposits.get(), source.unitDir).pyroclastM > before.pyroclastM,
            "later flow builds a new footprint while immutable terrain snapshots retain old strata");
-    volcanism::locateVolcanicVents(world.planet);
+    [&]() { auto _c = planet::planetVolcanicVentContext(world.planet); return volcanism::locateVolcanicVents(_c); }();
     const auto& vents = world.planet.volcanism.vents;
     const auto vent = std::ranges::find_if(vents, [&](const volcanism::VolcanicVent& v) { return v.site.cell == source.cell; });
-    const auto column = terrain::sampleTerrain(world.planet, source.unitDir);
+    const auto column = terrain::sampleTerrain(planet::planetTerrainContext(world.planet), source.unitDir);
     require(vent != vents.end() && std::abs(vent->site.ventElevationM + column.volcanicDeposit.lavaM +
            column.volcanicDeposit.pyroclastM - column.volcanicDeposit.iceMeltM - column.ground) < 1e-6,
            "geology refresh keeps the vent datum beneath live deposits without double counting them");

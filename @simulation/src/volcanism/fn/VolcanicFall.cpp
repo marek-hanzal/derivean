@@ -15,7 +15,7 @@ constexpr double Pi = std::numbers::pi;
 constexpr double Circle = 2.0 * Pi;
 constexpr double FinestSpacing = 128.0;
 constexpr double RadiusSq = geometry::PlanetRadius * geometry::PlanetRadius;
-constexpr int PageWidth = int(VolcanicFallPageWidth);
+constexpr int PageWidth = int(weather::VolcanicFallPageWidth);
 
 struct Ring {
     int columns{};
@@ -46,31 +46,31 @@ uint64_t pageKey(int row, int col) {
 
 size_t slot(int row, int col) { return size_t((row % PageWidth) * PageWidth + col % PageWidth); }
 
-double at(const VolcanicFallLevel& field, int row, int col) {
+double at(const weather::VolcanicFallLevel& field, int row, int col) {
     const auto page = field.pages.find(pageKey(row, col));
     return page != field.pages.end() ? page->second->doseKgM2[slot(row, col)] : 0.0;
 }
 
-double sampleRing(const VolcanicFallLevel& field, int row, double lon, const Ring& r) {
+double sampleRing(const weather::VolcanicFallLevel& field, int row, double lon, const Ring& r) {
     const double fractional = lon / r.longitudeStep - 0.5;
     const double whole = std::floor(fractional);
     const int left = (int(whole) + r.columns) % r.columns;
     return std::lerp(at(field, row, left), at(field, row, (left + 1) % r.columns), fractional - whole);
 }
 
-void add(VolcanicFallLevel& field, int row, int col, double load) {
+void add(weather::VolcanicFallLevel& field, int row, int col, double load) {
     auto& page = field.pages[pageKey(row, col)];
-    if (!page) page = std::make_shared<VolcanicFallPage>();
-    else if (page.use_count() > 1) page = std::make_shared<VolcanicFallPage>(*page);
+    if (!page) page = std::make_shared<weather::VolcanicFallPage>();
+    else if (page.use_count() > 1) page = std::make_shared<weather::VolcanicFallPage>(*page);
     page->doseKgM2[slot(row, col)] += load;
 }
 
 } // namespace
 
-void recordVolcanicFall(VolcanicAir& volcanic, geometry::Vec3 dir, double sigma, double mass) {
+void recordVolcanicFall(weather::VolcanicAir& volcanic, geometry::Vec3 dir, double sigma, double mass) {
     if (!(mass > 0.0) || !(sigma >= FinestSpacing)) return;
     size_t level = 0;
-    while (level + 1 < VolcanicFallLevels && FinestSpacing * double(size_t{2} << level) <= 0.75 * sigma) ++level;
+    while (level + 1 < weather::VolcanicFallLevels && FinestSpacing * double(size_t{2} << level) <= 0.75 * sigma) ++level;
     const int rows = rowsOn(level);
     const double latitudeStep = Pi / rows;
     const double chord = AshKernelExtent * sigma;
@@ -107,8 +107,8 @@ void recordVolcanicFall(VolcanicAir& volcanic, geometry::Vec3 dir, double sigma,
     }
     if (cells.empty()) return;
     auto& field = volcanic.fall[level];
-    if (!field) field = std::make_shared<VolcanicFallLevel>();
-    else if (field.use_count() > 1) field = std::make_shared<VolcanicFallLevel>(*field);
+    if (!field) field = std::make_shared<weather::VolcanicFallLevel>();
+    else if (field.use_count() > 1) field = std::make_shared<weather::VolcanicFallLevel>(*field);
     const double scale = mass / areaSum;
     for (const CellWeight& cell : cells) add(*field, cell.row, cell.col, scale * cell.weight);
     volcanic.fallenKg += mass;
@@ -119,7 +119,7 @@ double volcanicAshFallAt(const weather::SpectralAir& air, geometry::Vec3 dir) {
     const double lat = core::exact::asin(std::clamp(dir.z, -1.0, 1.0));
     const double lon = positiveLon(core::exact::atan2(dir.y, dir.x));
     double load = 0.0;
-    for (size_t level = 0; level < VolcanicFallLevels; ++level) {
+    for (size_t level = 0; level < weather::VolcanicFallLevels; ++level) {
         const auto& field = air.volcanic.fall[level];
         if (!field) continue;
         const int rows = rowsOn(level);

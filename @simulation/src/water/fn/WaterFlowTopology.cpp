@@ -7,9 +7,9 @@
 
 namespace derivean::water {
 
-WaterFlowTerrain::Column terrainAt(const planet::Planet& planet, const geometry::TangentAnchor& anchor,
+WaterFlowTerrain::Column terrainAt(const terrain::TerrainContext& ctx, const geometry::TangentAnchor& anchor,
                                    double x, double z, int32_t& hint, double footprint) {
-    const auto col = terrain::sampleTerrain(planet, localUnitDir(anchor, x, z), &hint, footprint);
+    const auto col = terrain::sampleTerrain(ctx, localUnitDir(anchor, x, z), &hint, footprint);
     return {col.ground, col.freshwaterLevel, col.riverDischarge, col.oceanConnected, col.surface, col.marinePool,
             col.riverLevel, col.riverVelocity};
 }
@@ -52,7 +52,7 @@ void estimateInlandWindFetch(WaterFlowGrid& grid, double windX, double windZ) {
     }
 }
 
-void connectWetFacesAndBodies(WaterFlowGrid& g, const planet::Planet& planet, const geometry::TangentAnchor& anchor,
+void connectWetFacesAndBodies(WaterFlowGrid& g, const terrain::TerrainContext& ctx, const geometry::TangentAnchor& anchor,
                               WaterFlowTerrain& cached, const std::vector<double>& ground,
                               const std::vector<double>& surface, const std::vector<WetOwner>& owner,
                               bool hasOcean, double baseSea) {
@@ -85,7 +85,7 @@ void connectWetFacesAndBodies(WaterFlowGrid& g, const planet::Planet& planet, co
                     if (!column) {
                         const double wx = g.originX + (x + 0.5 + 0.5 * nb.offset.x) * g.cell;
                         const double wz = g.originZ + (z + 0.5 + 0.5 * nb.offset.z) * g.cell;
-                        column = terrainAt(planet, anchor, wx, wz, hint, 0.0);
+                        column = terrainAt(ctx, anchor, wx, wz, hint, 0.0);
                     }
                     const Surface mid = wetSurface(*column, hasOcean, baseSea);
                     if (mid.owner == WetOwner::Dry) continue;

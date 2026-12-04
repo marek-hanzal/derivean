@@ -30,7 +30,7 @@ struct MoistureWorkspace {
 
 } // namespace
 
-UpwindFetch traceUpwindFetch(const planet::Planet& planet, size_t cellIndex, double datum,
+UpwindFetch traceUpwindFetch(const ClimateContext& ctx, size_t cellIndex, double datum,
                              bool hasFreshwater, bool useStaticUpwind,
                              const StaticClimateTable* staticTable,
                              std::span<const geometry::Vec3> cellWindDir,
@@ -51,7 +51,7 @@ UpwindFetch traceUpwindFetch(const planet::Planet& planet, size_t cellIndex, dou
         return s;
     }();
 
-    const grid::IcoGrid& grid = *planet.grid;
+    const grid::IcoGrid& grid = *ctx.grid;
     UpwindFetch out{};
     out.maxUpwindGround = -std::numeric_limits<double>::infinity();
     out.sourceHead = datum;
@@ -71,15 +71,15 @@ UpwindFetch traceUpwindFetch(const planet::Planet& planet, size_t cellIndex, dou
             sample = {tri.v, {float(tri.w[0]), float(tri.w[1]), float(tri.w[2])}};
         }
         const double upwindGround =
-            double(sample.w[0]) * planet.topography.elevation[size_t(sample.v[0])]
-            + double(sample.w[1]) * planet.topography.elevation[size_t(sample.v[1])]
-            + double(sample.w[2]) * planet.topography.elevation[size_t(sample.v[2])];
+            double(sample.w[0]) * ctx.topography.elevation[size_t(sample.v[0])]
+            + double(sample.w[1]) * ctx.topography.elevation[size_t(sample.v[1])]
+            + double(sample.w[2]) * ctx.topography.elevation[size_t(sample.v[2])];
         double marineShare = 0.0, headSum = 0.0, sstAnomaly = 0.0, freshwaterRise = 0.0;
         for (size_t k = 0; k < 3; ++k) {
             const size_t cell = size_t(sample.v[k]);
             const double wk = double(sample.w[k]);
             if (hasFreshwater)
-                freshwaterRise += wk * std::max(0.0, double(planet.hydrology.freshwaterLevel[cell]) - planet.topography.elevation[cell]);
+                freshwaterRise += wk * std::max(0.0, double(ctx.hydrology.freshwaterLevel[cell]) - ctx.topography.elevation[cell]);
             const double head = cellMarineHead[cell];
             if (head == ocean::DryWaterLevel) continue;
             marineShare += wk;
@@ -107,9 +107,9 @@ UpwindFetch traceUpwindFetch(const planet::Planet& planet, size_t cellIndex, dou
     return out;
 }
 
-void diffuseAndClosePrecipitation(planet::Planet& planet, std::span<const double> cellMarineHead,
+void diffuseAndClosePrecipitation(ClimateContext& ctx, std::span<const double> cellMarineHead,
                                   double omega, double tMarineFreeze, core::Workers* workers) {
-    const grid::IcoGrid& grid = *planet.grid;
+    const grid::IcoGrid& grid = *ctx.grid;
     const size_t nCells = size_t(grid.cells);
     static thread_local MoistureWorkspace tlsWs;
     auto& ws = tlsWs;
@@ -137,25 +137,25 @@ void diffuseAndClosePrecipitation(planet::Planet& planet, std::span<const double
         const auto smoothPass = [&](int begin, int end) {
             for (int c = begin; c < end; ++c) {
                 const size_t i = size_t(c);
-                const double pSelf = double(planet.climate.precipitation[i]);
+                const double pSelf = double(ctx.climate.precipitation[i]);
                 double fluxSum = 0.0;
                 for (uint8_t k = 0; k < grid.degree[i]; ++k) {
                     const size_t nb = size_t(grid.neighbors[i][k]);
                     const double w = grid.edges[size_t(grid.cellEdges[i][k])].weight;
-                    fluxSum += w * (double(planet.climate.precipitation[nb]) - pSelf);
+                    fluxSum += w * (double(ctx.climate.precipitation[nb]) - pSelf);
                 }
                 ws.smoothTmp[i] = float(std::max(0.0, pSelf + (dtau / std::max(grid.area[i], 1.0)) * fluxSum));
             }
         };
         if (workers && grid.cells >= 1024) workers->parallelFor(grid.cells, smoothPass, 512);
         else smoothPass(0, grid.cells);
-        planet.climate.precipitation.swap(ws.smoothTmp);
+        ctx.climate.precipitation.swap(ws.smoothTmp);
     }
     // Global hydrological closure (Budyko 1974; Peixoto & Oort 1992): steady annual
     // land runoff cannot exceed available open-water potential evaporation across
     // unfrozen marine and freshwater surfaces. On ocean-rich planets this is slack
     // (scale = 1); on arid or single-basin planets it prevents unphysical runoff creation.
-    const bool hasFresh = planet.hydrology.freshwaterLevel.size() == nCells;
+    const bool hasFresh = ctx.hydrology.freshwaterLevel.size() == nCells;
     double openEvapM3Yr = 0.0;
     double landRunoffM3Yr = 0.0;
     ws.dryWarm.clear();
@@ -164,16 +164,16 @@ void diffuseAndClosePrecipitation(planet::Planet& planet, std::span<const double
         return rain * (hydrology::StormShare + (1.0f - hydrology::StormShare) * float(core::approx::exp(-double(demand) / double(rain))));
     };
     for (size_t i = 0; i < nCells; ++i) {
-        const double fresh = hasFresh ? planet.hydrology.freshwaterLevel[i] : ocean::DryWaterLevel;
-        const float tK = planet.climate.temperature[i];
+        const double fresh = hasFresh ? ctx.hydrology.freshwaterLevel[i] : ocean::DryWaterLevel;
+        const float tK = ctx.climate.temperature[i];
         const bool wetMarine = cellMarineHead[i] != ocean::DryWaterLevel;
-        const bool wetFresh = !wetMarine && fresh > double(planet.topography.elevation[i]);
+        const bool wetFresh = !wetMarine && fresh > double(ctx.topography.elevation[i]);
         if (wetMarine) {
             if (double(tK) > tMarineFreeze) openEvapM3Yr += double(hydrology::evaporativeDemand(tK - 273.15f)) * grid.area[i];
         } else if (wetFresh) {
             if (tK > 273.15f) openEvapM3Yr += double(hydrology::evaporativeDemand(tK - 273.15f)) * grid.area[i];
         } else if (tK > 273.15f) {
-            const float p = planet.climate.precipitation[i];
+            const float p = ctx.climate.precipitation[i];
             const float demand = hydrology::evaporativeDemand(tK - 273.15f);
             const double a = grid.area[i];
             landRunoffM3Yr += double(runoffFromDemand(p, demand)) * a;
@@ -181,7 +181,7 @@ void diffuseAndClosePrecipitation(planet::Planet& planet, std::span<const double
         }
     }
     if (openEvapM3Yr <= 0.0) {
-        std::fill(planet.climate.precipitation.begin(), planet.climate.precipitation.end(), 0.0f);
+        std::fill(ctx.climate.precipitation.begin(), ctx.climate.precipitation.end(), 0.0f);
     } else if (landRunoffM3Yr > openEvapM3Yr) {
         double safeLo = 0.0;
         const auto residual = [&](double s) {
@@ -197,7 +197,7 @@ void diffuseAndClosePrecipitation(planet::Planet& planet, std::span<const double
                                                residual, 48, 1.0e-7);
         float scale = float(root);
         if (residual(double(scale)) < 0.0) scale = float(safeLo);
-        for (float& p : planet.climate.precipitation) p *= scale;
+        for (float& p : ctx.climate.precipitation) p *= scale;
     }
 }
 

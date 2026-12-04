@@ -1,3 +1,4 @@
+#include "planet/fn/SurfaceContext.hpp"
 #include "planet/fn/PlanetHeatInternal.hpp"
 
 #include "core/fn/RootFind.hpp"
@@ -41,7 +42,7 @@ PlanetHeatFlux stepPlanetHeat(Planet& planet, double midAge, double seconds,
 
     const auto cloudsAt = [&](double refKelvin, double refPotential, double refInteriorWm2) {
         const auto mW = mantle::mantleWaterAt(planetMantleWaterInput(planet), refPotential);
-        const auto mC = carbon::magmaCarbonAt(planet, mW.meltKgM2);
+        const auto mC = carbon::magmaCarbonAt(planetCarbonView(planet), mW.meltKgM2);
         const auto sP = surfacePartitionAt(column, mW, mC, refKelvin);
         return radiation::preparePlanetClouds(localCtx, sP.dry, sP.water.vaporKgM2, refKelvin, incidentWm2,
                                               std::max(0.0, refInteriorWm2), hasSurfaceWater(sP.water));
@@ -59,7 +60,7 @@ PlanetHeatFlux stepPlanetHeat(Planet& planet, double midAge, double seconds,
         const double oldCoreK = planet.state.coreKelvin > 0.0 ? planet.state.coreKelvin : 5250.0;
         const double cmbFlux0 = mantle::cmbHeatFluxSurfaceWm2(oldCoreK, oldPotential);
         const auto mW = mantle::mantleWaterAt(planetMantleWaterInput(planet), oldPotential);
-        const auto mC = carbon::magmaCarbonAt(planet, mW.meltKgM2);
+        const auto mC = carbon::magmaCarbonAt(planetCarbonView(planet), mW.meltKgM2);
         const auto sP = surfacePartitionAt(column, mW, mC, planet.climate.surfaceKelvin);
         const auto rad = radiation::evaluatePlanetRadiation(localCtx, clouds, sP.dry, sP.water.vaporKgM2,
                                                             sP.water.liquidKgM2, planet.climate.surfaceKelvin, incidentWm2,
@@ -119,7 +120,7 @@ PlanetHeatFlux stepPlanetHeat(Planet& planet, double midAge, double seconds,
         }
         const double conductive = (drivingEnergy - mantle::mantleEnthalpyJm2(potential)) / seconds;
         const auto mantleWater = mantle::mantleWaterAt(planetMantleWaterInput(planet), potential);
-        const auto carbon = carbon::magmaCarbonAt(planet, mantleWater.meltKgM2);
+        const auto carbon = carbon::magmaCarbonAt(planetCarbonView(planet), mantleWater.meltKgM2);
         const auto surface = surfacePartitionAt(column, mantleWater, carbon, kelvin);
         const auto rad = radiation::evaluatePlanetRadiationBlended(localCtx, cLo, cHi, blendW, surface.dry,
                                                                    surface.water.vaporKgM2, surface.water.liquidKgM2,

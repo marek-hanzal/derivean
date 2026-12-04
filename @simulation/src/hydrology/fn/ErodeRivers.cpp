@@ -4,9 +4,7 @@
 #include "core/fn/Approx.hpp"
 #include "hydrology/constant/Fluvial.hpp"
 #include "hydrology/fn/LakeInternal.hpp"
-#include "hydrology/type/RiverWater.hpp"
 #include "mantle/constant/Mantle.hpp"
-#include "planet/type/Planet.hpp"
 #include "tectonics/fn/CrustWater.hpp"
 #include "ocean/fn/Marine.hpp"
 #include "tectonics/fn/CrustCut.hpp"
@@ -19,9 +17,9 @@
 namespace derivean::hydrology {
 namespace detail {
 
-void accumulateNetworkFlow(planet::Planet& planet, RiverWorkspace& ws, const RouteContext& ctx,
+void accumulateNetworkFlow(HydrologyContext& ctx, RiverWorkspace& ws, const RouteContext& route,
                            double dtYears, bool settling, RiverFunding* riverFunding) {
-    const grid::IcoGrid& grid = *planet.grid;
+    const grid::IcoGrid& grid = ctx.grid;
     const size_t n = size_t(grid.cells);
     RiverNetwork& flow = ws.flow;
     auto& own = ws.own;
@@ -34,7 +32,7 @@ void accumulateNetworkFlow(planet::Planet& planet, RiverWorkspace& ws, const Rou
     flow.discharge.assign(own.begin(), own.end());
     pondOf.assign(n, -1);
     const LakeWater lakeWater{rainRunoff, flow.discharge, carried, lakeOf, pondOf};
-    double marineTransferM3 = ctx.marineTransferM3;
+    double marineTransferM3 = route.marineTransferM3;
     double toMarine = 0.0;
     for (auto it = flow.order.rbegin(); it != flow.order.rend(); ++it) {
         const int32_t cell = *it;
@@ -52,11 +50,11 @@ void accumulateNetworkFlow(planet::Planet& planet, RiverWorkspace& ws, const Rou
                 flow.downstream[cell] = -1;
                 continue;
             }
-            const auto release = advanceLake(planet, lake, lakeWater, dtYears, marineTransferM3, settling);
+            const auto release = advanceLake(ctx, lake, lakeWater, dtYears, marineTransferM3, settling);
             double basinVol = 0.0;
             for (int32_t member : lake.floor) {
                 const size_t mi = size_t(member);
-                basinVol += std::max(0.0, planet.hydrology.freshwaterLevel[mi] - double(planet.topography.elevation[mi])) * grid.area[mi];
+                basinVol += std::max(0.0, ctx.hydrology.freshwaterLevel[mi] - double(ctx.topography.elevation[mi])) * grid.area[mi];
             }
             flow.lakeVolumeM3[size_t(cell)] = basinVol;
             // Only this outlet carries the solved outer-basin overflow. Loads
@@ -67,8 +65,8 @@ void accumulateNetworkFlow(planet::Planet& planet, RiverWorkspace& ws, const Rou
         if (below >= 0) {
             flow.discharge[below] += water;
             carried[below] += stock;
-        } else if (ctx.storing && ctx.hasMarineStock && cell != ctx.dryOutlet && stock > 0.0) {
-            planet.ocean.marineCellM3[cell] += stock;
+        } else if (route.storing && route.hasMarineStock && cell != route.dryOutlet && stock > 0.0) {
+            ctx.ocean.marineCellM3[cell] += stock;
             toMarine += stock;
         }
         // Channel depth follows Leopold & Maddock (1953) hydraulic width W_c = 4 sqrt(Q_s)
@@ -77,57 +75,57 @@ void accumulateNetworkFlow(planet::Planet& planet, RiverWorkspace& ws, const Rou
             const int32_t edgeIdx = flow.downstreamEdge[size_t(cell)];
             const double reach = edgeIdx >= 0 ? grid.edges[size_t(edgeIdx)].distance : grid.meanSpacing;
             const double slope = std::max(1.0e-5,
-                (double(planet.topography.elevation[size_t(cell)]) - double(planet.topography.elevation[size_t(below)])) / std::max(reach, 1.0));
+                (double(ctx.topography.elevation[size_t(cell)]) - double(ctx.topography.elevation[size_t(below)])) / std::max(reach, 1.0));
             const double qS = water / astronomy::JulianYear;
             const double widthM = std::max(1.0, FluvialChannelWidthCoeff * std::sqrt(qS));
             const double stage = std::clamp(core::approx::pow(BedRoughness * qS / (widthM * std::sqrt(slope)), 0.6), 0.3, 18.0);
-            planet.hydrology.riverLevel[size_t(cell)] = float(planet.topography.elevation[size_t(cell)] + stage);
+            ctx.hydrology.riverLevel[size_t(cell)] = float(ctx.topography.elevation[size_t(cell)] + stage);
         }
     }
-    if (ctx.storing) {
-        planet.hydrology.freshwaterVolume = std::accumulate(planet.hydrology.freshwaterCellM3.begin(), planet.hydrology.freshwaterCellM3.end(), 0.0);
-        if (ctx.hasMarineStock && dtYears > 0.0)
-            exchangeLakeWater(planet, ws.evaporation,
+    if (route.storing) {
+        ctx.hydrology.freshwaterVolume = std::accumulate(ctx.hydrology.freshwaterCellM3.begin(), ctx.hydrology.freshwaterCellM3.end(), 0.0);
+        if (route.hasMarineStock && dtYears > 0.0)
+            exchangeLakeWater(ctx, ws.evaporation,
                               riverFunding ? std::span(riverFunding->marineAllowanceM3) : std::span<double>{},
-                              toMarine + (planet.hydrology.freshwaterVolume - ctx.priorFresh));
+                              toMarine + (ctx.hydrology.freshwaterVolume - route.priorFresh));
     }
     if (!settling)
-        for (size_t i = 0; i < n; ++i) planet.hydrology.riverDischarge[i] = float(flow.discharge[i]);
-    if (riverFunding && ctx.hasMarineStock) {
+        for (size_t i = 0; i < n; ++i) ctx.hydrology.riverDischarge[i] = float(flow.discharge[i]);
+    if (riverFunding && route.hasMarineStock) {
         if (!ws.evaporation.empty()) {
             riverFunding->availableM3 = marineTransferM3;
         } else {
             const double annualRunoff = std::accumulate(own.begin(), own.end(), 0.0);
-            riverFunding->availableM3 = std::min(ctx.fundingExposedEvap, annualRunoff);
+            riverFunding->availableM3 = std::min(route.fundingExposedEvap, annualRunoff);
         }
     }
 }
 
 } // namespace detail
 
-void settleLakes(planet::Planet& planet) {
-    if (planet.hydrology.freshwaterVolume <= 0.0) return;
-    if (planet.ocean.marineCellM3.empty()) detail::routeWater(planet, 0.0, true);
+void settleLakes(HydrologyContext& ctx) {
+    if (ctx.hydrology.freshwaterVolume <= 0.0) return;
+    if (ctx.ocean.marineCellM3.empty()) detail::routeWater(ctx, 0.0, true);
     else ocean::settleStandingWater({
-        *planet.grid, planet.topography.elevation, planet.ocean,
-        {planet.hydrology.freshwaterCellM3, planet.hydrology.freshwaterLevel, planet.hydrology.freshwaterVolume},
-        planet.riverWater ? planet.riverWater->volumeM3 : 0.0, planet.ledger.waterInventory}, false);
+        ctx.grid, ctx.topography.elevation, ctx.ocean,
+        {ctx.hydrology.freshwaterCellM3, ctx.hydrology.freshwaterLevel, ctx.hydrology.freshwaterVolume},
+        ctx.riverWaterVolumeM3, ctx.waterInventory}, false);
 }
 
-void erodeSurface(planet::Planet& planet, double dtYears, std::span<tectonics::SurfaceExchange> exchange,
+void erodeSurface(HydrologyContext& ctx, double dtYears, std::span<tectonics::SurfaceExchange> exchange,
                   RiverFunding* riverFunding) {
-    const grid::IcoGrid& grid = *planet.grid;
+    const grid::IcoGrid& grid = ctx.grid;
     const size_t n = size_t(grid.cells);
     if (dtYears > 0.0 && !exchange.empty() && exchange.size() != n)
         throw std::invalid_argument("river exchanges must have one entry per cell");
-    const detail::RiverNetwork& flow = detail::routeWater(planet, dtYears, false, riverFunding);
-    if (dtYears <= 0.0 || planet.topography.elevation.size() != n) return;
+    const detail::RiverNetwork& flow = detail::routeWater(ctx, dtYears, false, riverFunding);
+    if (dtYears <= 0.0 || ctx.topography.elevation.size() != n) return;
     detail::RiverWorkspace& ws = detail::riverWorkspace();
-    if (planet.crust.basaltSediment.empty()) planet.crust.basaltSediment.assign(n, 0.0);
+    if (ctx.crust.basaltSediment.empty()) ctx.crust.basaltSediment.assign(n, 0.0);
     double releasedWater = 0.0;
     auto& preCover = ws.filled; // reuse scratch vector (no longer needed after routeWater)
     preCover.resize(n);
-    for (size_t i = 0; i < n; ++i) preCover[i] = tectonics::sedimentVolume(planet.crust, i);
+    for (size_t i = 0; i < n; ++i) preCover[i] = tectonics::sedimentVolume(ctx.crust, i);
     if (!flow.order.empty()) {
         ws.load.assign(n, detail::SedimentLoad{});
         ws.marineMouthQ.assign(n, 0.0);
@@ -136,14 +134,14 @@ void erodeSurface(planet::Planet& planet, double dtYears, std::span<tectonics::S
         ws.dirtySpillCells.clear();
         ws.activeMouths.clear();
         ws.iceFlux.assign(n, 0.0);
-        if (flow.rains && !planet.climate.precipitation.empty()) {
+        if (flow.rains && !ctx.precipitation.empty()) {
             for (size_t i = 0; i < n; ++i) {
-                const float kelvin = planet.climate.temperature.empty() ? 288.15f : planet.climate.temperature[i];
+                const float kelvin = ctx.temperature.empty() ? 288.15f : ctx.temperature[i];
                 if (kelvin > 273.15f) continue;
-                if (std::max(planet.hydrology.freshwaterLevel[i], ocean::marineLevelAt(planet.ocean, planet.topography.elevation, i)) > double(planet.topography.elevation[i])) continue;
-                if (!planet.crust.magmaShare.empty() && planet.crust.magmaShare[i] >= float(mantle::CriticalMeltFraction)) continue;
-                if (planet.climate.precipitation[i] > 0.0f) {
-                    const double netSnowMYr = std::max(0.0, double(planet.climate.precipitation[i]) - detail::snowSublimationMYr(double(kelvin)));
+                if (std::max(ctx.hydrology.freshwaterLevel[i], ocean::marineLevelAt(ctx.ocean, ctx.topography.elevation, i)) > double(ctx.topography.elevation[i])) continue;
+                if (!ctx.crust.magmaShare.empty() && ctx.crust.magmaShare[i] >= float(mantle::CriticalMeltFraction)) continue;
+                if (ctx.precipitation[i] > 0.0f) {
+                    const double netSnowMYr = std::max(0.0, double(ctx.precipitation[i]) - detail::snowSublimationMYr(double(kelvin)));
                     ws.iceFlux[i] = netSnowMYr * grid.area[i];
                 }
             }
@@ -156,22 +154,22 @@ void erodeSurface(planet::Planet& planet, double dtYears, std::span<tectonics::S
             tectonics::SurfaceCut entrained;
             detail::SedimentLoad outgoing;
             if (below >= 0 && flow.discharge[i] > 0.0) {
-                detail::routeFluvialCell(planet, ws, i, below, dtYears, incoming, transfers, entrained, outgoing, releasedWater);
+                detail::routeFluvialCell(ctx, ws, i, below, dtYears, incoming, transfers, entrained, outgoing, releasedWater);
             } else if (below >= 0 && ws.iceFlux[i] > 0.0) {
-                detail::routeGlacialCell(planet, ws, i, below, dtYears, incoming, transfers, entrained, outgoing, releasedWater);
+                detail::routeGlacialCell(ctx, ws, i, below, dtYears, incoming, transfers, entrained, outgoing, releasedWater);
             }
             // Record remaining pre-existing cover before in-step deposition so the subsequent
             // hillslope pass never cannibalizes freshly deposited same-step fluvial sediment.
-            preCover[i] = tectonics::sedimentVolume(planet.crust, i);
+            preCover[i] = tectonics::sedimentVolume(ctx.crust, i);
             const double laidFelsic = (incoming.felsic + entrained.felsic) - outgoing.felsic;
             const double laidBasalt = (incoming.basalt + entrained.basalt) - outgoing.basalt;
-            detail::depositRiverLoad(planet, ws, i, below, laidFelsic, laidBasalt, transfers);
+            detail::depositRiverLoad(ctx, ws, i, below, laidFelsic, laidBasalt, transfers);
         }
-        detail::flushSinkRingSpill(planet, ws, exchange);
-        detail::routeMarineMouths(planet, ws, dtYears, exchange, releasedWater);
+        detail::flushSinkRingSpill(ctx, ws, exchange);
+        detail::routeMarineMouths(ctx, ws, dtYears, exchange, releasedWater);
     }
-    detail::erodeHillslopes(planet, ws, preCover, dtYears, exchange, releasedWater);
-    tectonics::releaseBoundWaterToSurface(planet.crust.alteredCrust, planet.ledger.boundWater, planet.ocean.surfaceWater, releasedWater);
+    detail::erodeHillslopes(ctx, ws, preCover, dtYears, exchange, releasedWater);
+    tectonics::releaseBoundWaterToSurface(ctx.crust.alteredCrust, ctx.boundWater, ctx.ocean.surfaceWater, releasedWater);
 }
 
 } // namespace derivean::hydrology

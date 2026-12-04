@@ -1,3 +1,4 @@
+#include "planet/fn/SurfaceContext.hpp"
 #include "game/type/Player.hpp"
 #include "terrain/fn/Terrain.hpp"
 
@@ -30,7 +31,7 @@ SphereStart findSphereStart(const planet::World& sphere, const std::optional<std
         anchor = geometry::anchorAt(u);
         lx = lz = 0;
     }
-    const terrain::TerrainColumn col = terrain::sampleTerrain(sphere.planet, anchor.up);
+    const terrain::TerrainColumn col = terrain::sampleTerrain(planet::planetTerrainContext(sphere.planet), anchor.up);
     double feet = std::max(col.ground, terrain::waterSurface(col) - FloatingFeet);
     // Never spawn below the shared voxel floor boundary (DREV-036).
     feet = std::max(feet, floorMeters + 2.0);

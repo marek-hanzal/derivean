@@ -1,8 +1,8 @@
 #pragma once
 
 #include "core/fn/Exact.hpp"
-#include "planet/type/Planet.hpp"
 #include "radiation/fn/WaterPhase.hpp"
+#include "weather/type/ClimateState.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -15,7 +15,7 @@ inline constexpr double WeatherLapseRate = 0.0065;   // K/m, reference troposphe
 // Fixed quarter-hour weather advection/convection substep interval.
 inline constexpr double WeatherStepSeconds = 15.0 * 60.0;
 
-inline double weatherDatum(const planet::Planet& planet) { return planet.climate.weatherDatumM; }
+inline double weatherDatum(const ClimateState& climate) { return climate.weatherDatumM; }
 
 // Hydrostatic scale height H = R T / (M g) (m) for arbitrary planetary temperature & mean molar mass.
 inline double atmosphericScaleHeightM(double kelvin, double molarMassKg = 0.028964) {

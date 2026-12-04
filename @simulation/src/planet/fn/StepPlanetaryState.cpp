@@ -1,3 +1,4 @@
+#include "planet/fn/SurfaceContext.hpp"
 #include "planet/fn/PlanetEvolution.hpp"
 
 #include "astronomy/constant/Sky.hpp"
@@ -53,7 +54,7 @@ void seedInitialPlanetaryState(Planet& planet) {
     st.marineBio = 0.0;
     st.landFlora = 0.0;
     st.pelagicChalk = 0.0;
-    carbon::seedCarbon(planet);
+    { auto cctx = planetCarbonContext(planet); carbon::seedCarbon(cctx); }
     initializePlanetHeat(planet);
 }
 

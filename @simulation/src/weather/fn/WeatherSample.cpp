@@ -5,8 +5,6 @@
 #include "geometry/fn/Frame.hpp"
 #include "physics/constant/Earth.hpp"
 #include "radiation/fn/AirThermodynamics.hpp"
-#include "volcanism/fn/VolcanicAsh.hpp"
-#include "volcanism/fn/VolcanicSource.hpp"
 #include "weather/constant/Weather.hpp"
 #include "weather/fn/StormSystems.hpp"
 #include "weather/fn/WeatherGrid.hpp"
@@ -134,28 +132,8 @@ AirSample sampleAmbientSpectralAir(const SpectralAir& air, geometry::Vec3 unitDi
     return out;
 }
 
-AirSample sampleSpectralAirAt(const SpectralAir& air, geometry::Vec3 unitDir, double altitude,
-                              std::span<const seismology::GeoEvent> sources, double calendarSeconds) {
-    AirSample out = sampleAmbientSpectralAir(air, unitDir, altitude);
-    const double ambientKelvin = out.temperature;
-    const double aboveDatum = altitude + air.volcanic.datumM;
-    const volcanism::VolcanicAirSample ash = volcanism::sampleVolcanicAir(air, unitDir, aboveDatum);
-    out.volcanicAshOpticalDepth = ash.opticalDepth;
-    out.dust += ash.ashKgM3;
-    for (const seismology::GeoEvent& source : sources) {
-        const auto effects = volcanism::volcanicEffectsAt(air, source, unitDir, aboveDatum, calendarSeconds);
-        out.temperature += effects.temperatureDeltaK;
-        out.humidity = std::min(1.0, out.humidity + effects.humidityDelta);
-        out.cloudCover = std::min(1.0, out.cloudCover + effects.cloudDelta);
-    }
-    if (ambientKelvin > 0.0 && out.temperature > 0.0)
-        out.densityKgM3 *= ambientKelvin / out.temperature;
-    out.snowShare = std::clamp((275.15 - out.temperature) / 4.0, 0.0, 1.0);
-    return out;
-}
-
 AirSample sampleSpectralAir(const SpectralAir& air, geometry::Vec3 unitDir, double altitude) {
-    return sampleSpectralAirAt(air, unitDir, altitude, air.volcanic.sources, air.timeSeconds);
+    return sampleAmbientSpectralAir(air, unitDir, altitude);
 }
 
 std::vector<uint8_t> packGlobalWeatherMap(const SpectralAir& air, double temperatureScale, core::Workers* workers) {

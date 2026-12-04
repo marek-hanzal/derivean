@@ -2,8 +2,8 @@
 
 #include "seismology/type/GeoEvents.hpp"
 #include "volcanism/type/PlinianColumn.hpp"
-#include "volcanism/type/VolcanicAir.hpp"
 #include "weather/type/SpectralAir.hpp"
+#include "weather/type/VolcanicAir.hpp"
 
 #include <optional>
 #include <span>
@@ -35,7 +35,7 @@ void appendEruptions(std::span<const seismology::GeoSite> sites, double from, do
 
 PlinianColumn plinianColumnOf(const seismology::GeoEvent& eruption);
 PlinianColumn volcanicPlumeAt(const weather::SpectralAir& air, const seismology::GeoEvent& eruption, double calendarSeconds);
-VolcanicEffects volcanicEffectsAt(const weather::SpectralAir& air, const seismology::GeoEvent& eruption, geometry::Vec3 unitDir,
-                                  double altitude, double calendarSeconds);
+weather::VolcanicEffects volcanicEffectsAt(const weather::SpectralAir& air, const seismology::GeoEvent& eruption, geometry::Vec3 unitDir,
+                                           double altitude, double calendarSeconds);
 
 } // namespace derivean::volcanism

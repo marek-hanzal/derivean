@@ -1,29 +1,30 @@
 // Cohesive SphereLandform conservation, Priority-Flood continuity, coastal/aeolian
 // exchange, multi-tributary incision, LOD fade and worker-determinism suite (753 lines).
+#include "planet/fn/SurfaceContext.hpp"
 #include "core/service/Workers.hpp"
 #include "terrain/fn/Terrain.hpp"
 #include "geometry/constant/Sphere.hpp"
 #include "geometry/fn/Metric.hpp"
 #include "petrology/constant/Crust.hpp"
-#include "geomorphology/fn/AeolianWind.hpp"
+#include "aeolian/fn/AeolianWind.hpp"
 #include "geomorphology/fn/Landform.hpp"
-#include "geomorphology/fn/LandformFlow.hpp"
+#include "landform/fn/LandformFlow.hpp"
 #include "grid/fn/IcoGrid.hpp"
-#include "hydrology/fn/ChannelEvolution.hpp"
-#include "hydrology/fn/ChannelMesh.hpp"
+#include "channels/fn/ChannelEvolution.hpp"
+#include "channels/fn/ChannelMesh.hpp"
 #include "coast/fn/CoastErosion.hpp"
 #include "hydrology/fn/ChannelProfile.hpp"
 #include "tectonics/fn/ColumnLoad.hpp"
 #include "grid/fn/DetailGrid.hpp"
 #include "grid/fn/IcoGrid.hpp"
 #include "geomorphology/fn/Landform.hpp"
-#include "geomorphology/fn/LandformFlow.hpp"
+#include "landform/fn/LandformFlow.hpp"
 #include "grid/fn/DetailGrid.hpp"
-#include "hydrology/fn/ChannelEvolution.hpp"
-#include "hydrology/fn/ChannelMesh.hpp"
+#include "channels/fn/ChannelEvolution.hpp"
+#include "channels/fn/ChannelMesh.hpp"
 #include "hydrology/fn/ChannelProfile.hpp"
 #include "hydrology/fn/Rivers.hpp"
-#include "hydrology/type/Channels.hpp"
+#include "channels/type/Channels.hpp"
 #include "ocean/fn/Marine.hpp"
 #include "ocean/fn/Ocean.hpp"
 #include "tectonics/fn/ColumnLoad.hpp"
@@ -45,6 +46,8 @@ using namespace derivean;
 using namespace derivean::planet;
 using namespace derivean::hydrology;
 using namespace derivean::geomorphology;
+using namespace derivean::landform;
+using namespace derivean::channels;
 
 namespace {
 
@@ -130,7 +133,7 @@ void checkTerrainSampling(const planet::Planet& regional, const planet::Planet& 
         const auto& layers = detailed.landform->relief[i];
         const double height = std::abs(std::accumulate(layers.begin(), layers.end(), 0.0));
         if (height <= largest) continue;
-        const auto col = terrain::sampleTerrain(regional, fine.centre[i]);
+        const auto col = terrain::sampleTerrain(planet::planetTerrainContext(regional), fine.centre[i]);
         if (terrain::waterSurface(col) > col.ground) continue;
         best = i;
         largest = height;
@@ -144,8 +147,8 @@ void checkTerrainSampling(const planet::Planet& regional, const planet::Planet& 
     require(length(u - directionAt(regional.grid->centre, anchor)) < 1e-12 &&
             length(u - directionAt(fine.centre, local)) < 1e-12,
             "the owning coarse face and nested fine triangles locate the same ECEF point");
-    const auto original = terrain::sampleTerrain(regional, u);
-    const auto refined = terrain::sampleTerrain(detailed, u);
+    const auto original = terrain::sampleTerrain(planet::planetTerrainContext(regional), u);
+    const auto refined = terrain::sampleTerrain(planet::planetTerrainContext(detailed), u);
     const auto layers = detailed.landform->relief[best];
     constexpr double ToleranceM = 1e-5;
     require(std::abs((refined.felsicM - original.felsicM) - layers[0]) < ToleranceM &&
@@ -154,13 +157,13 @@ void checkTerrainSampling(const planet::Planet& regional, const planet::Planet& 
             std::abs((refined.ground - original.ground) - std::accumulate(layers.begin(), layers.end(), 0.0)) < ToleranceM,
             "the queried bed and constituent layers use the stored refinement");
     const double contact = std::midpoint(original.ground, refined.ground);
-    require((terrain::solidAt(regional, original, u, contact) == material::Material::Air) !=
-            (terrain::solidAt(detailed, refined, u, contact) == material::Material::Air), "solid material follows the refined surface");
+    require((terrain::solidAt(original, u, contact) == material::Material::Air) !=
+            (terrain::solidAt(refined, u, contact) == material::Material::Air), "solid material follows the refined surface");
 
-    const auto horizon = terrain::sampleTerrain(detailed, u, nullptr, 0.5 * fine.meanSpacing);
-    const auto midLod = terrain::sampleTerrain(detailed, u, nullptr, 0.75 * fine.meanSpacing);
-    const auto globeLod = terrain::sampleTerrain(detailed, u, nullptr, 2.0 * fine.meanSpacing);
-    const auto coarseLod = terrain::sampleTerrain(detailed, u, nullptr, regional.grid->meanSpacing);
+    const auto horizon = terrain::sampleTerrain(planet::planetTerrainContext(detailed), u, nullptr, 0.5 * fine.meanSpacing);
+    const auto midLod = terrain::sampleTerrain(planet::planetTerrainContext(detailed), u, nullptr, 0.75 * fine.meanSpacing);
+    const auto globeLod = terrain::sampleTerrain(planet::planetTerrainContext(detailed), u, nullptr, 2.0 * fine.meanSpacing);
+    const auto coarseLod = terrain::sampleTerrain(planet::planetTerrainContext(detailed), u, nullptr, regional.grid->meanSpacing);
     const double fullDelta = refined.ground - original.ground;
     const double midDelta = midLod.ground - original.ground;
     require(horizon.ground == refined.ground && horizon.cover == refined.cover &&
@@ -207,16 +210,16 @@ void checkShoreline(core::Workers& workers) {
         regional.topography.elevation[i] = elevation;
     }
 
-    erodeSurface(regional, regional.time, regional.hydrology.landformExchange);
+    [&]() { auto _c = planet::planetHydrologyContext(regional); return erodeSurface(_c, regional.time, regional.hydrology.landformExchange); }();
     auto detailed = regional;
-    advanceLandform(detailed, &workers, regional.time);
+    [&]() { auto _c = planet::planetAdvanceLandformContext(detailed); return advanceLandform(_c, &workers, regional.time); }();
     require(detailed.landform && std::any_of(mixed->v.begin(), mixed->v.end(), [&](int i) {
         return !regional.ocean.oceanWet[i] && detailed.landform->active[i];
     }), "accepted transfer creates fine relief in the dry part of a coastal column");
 
     const auto checkPoint = [&](geometry::Vec3 u) {
-        const auto bed = terrain::sampleTerrain(regional, u);
-        const auto fineBed = terrain::sampleTerrain(detailed, u);
+        const auto bed = terrain::sampleTerrain(planet::planetTerrainContext(regional), u);
+        const auto fineBed = terrain::sampleTerrain(planet::planetTerrainContext(detailed), u);
         require(fineBed.ground == bed.ground && fineBed.cover == bed.cover &&
                 fineBed.felsicM == bed.felsicM && fineBed.basaltM == bed.basaltM,
                 "both sides of a mixed coarse shoreline retain the regional material surface");
@@ -276,7 +279,7 @@ void checkDrainageContinuity(core::Workers& single, core::Workers& parallel) {
     landform->active.assign(size_t(grid.cells), 0);
     world.landform = landform;
 
-    const auto columns = readRiverTerrain(world, &parallel);
+    const auto columns = readRiverTerrain(planet::planetLandformColumnContext(world), &parallel);
     const size_t n = columns.size();
 
     // Punch deliberate deep local depressions (isolated single-vertex pits and a 2-vertex basin)
@@ -376,8 +379,8 @@ void checkCoastalAndAeolianExchange(core::Workers& workers) {
     {
         auto fast = slopedDrainage();
         fast.time = 2.0e6;
-        erodeSurface(fast, 2.0e6, fast.hydrology.landformExchange);
-        advanceLandform(fast, &workers, 2.0e6);
+        [&]() { auto _c = planet::planetHydrologyContext(fast); return erodeSurface(_c, 2.0e6, fast.hydrology.landformExchange); }();
+        [&]() { auto _c = planet::planetAdvanceLandformContext(fast); return advanceLandform(_c, &workers, 2.0e6); }();
         require(fast.landform && fast.landform->years == fast.time &&
                 std::any_of(fast.landform->active.begin(), fast.landform->active.end(),
                             [](uint8_t a) { return a != 0; }),
@@ -491,7 +494,7 @@ void checkCoastalAndAeolianExchange(core::Workers& workers) {
         const auto beforeSed = wind.crust.sediment;
         const auto beforeBasSed = wind.crust.basaltSediment;
 
-        const auto step = transportSand(wind, 1.0e4, true, &workers, wind.hydrology.landformExchange);
+        const auto step = planet::transportPlanetSand(wind, 1.0e4, true, &workers, wind.hydrology.landformExchange);
         require(step.moved, "aeolian fixture transports equatorial sand");
 
         double remF = 0.0, remB = 0.0, depF = 0.0, depB = 0.0;
@@ -553,7 +556,7 @@ void checkMultiTributaryAndGorgeIncision(core::Workers& workers) {
         bed->active.assign(size_t(grid.cells), 0);
         world.landform = bed;
 
-        const auto columns = readRiverTerrain(world, &workers);
+        const auto columns = readRiverTerrain(planet::planetLandformColumnContext(world), &workers);
         const auto flow = routeLandformChannels(*bed->grid, columns, bed->relief, &workers);
         std::vector<tectonics::SurfaceExchange> paid(size_t(grid.cells));
         double budget = 0.0;
@@ -563,7 +566,7 @@ void checkMultiTributaryAndGorgeIncision(core::Workers& workers) {
                 budget += paid[i].removedM3[1];
             }
         }
-        auto shapes = evolveChannels(world, *bed, nullptr, paid, &flow, 0.0);
+        auto shapes = evolveChannels(planet::planetChannelEvolutionContext(world), *bed, nullptr, paid, &flow, 0.0);
         require(shapes && !shapes->cuts.empty(), "accepted basalt erosion incises channels");
         indexChannels(grid, *shapes);
 
@@ -598,8 +601,8 @@ void checkMultiTributaryAndGorgeIncision(core::Workers& workers) {
                 const double endWeight = 0.5 * (1.0 - cWeight);
                 const geometry::Vec3 interfluve = normalized(reach.rim[0] * endWeight + reach.rim[1] * endWeight +
                                                    reach.rim[size_t(2 + side)] * cWeight);
-                const auto bareCol = terrain::sampleTerrain(world, interfluve);
-                const auto cutCol = terrain::sampleTerrain(withChannels, interfluve);
+                const auto bareCol = terrain::sampleTerrain(planet::planetTerrainContext(world), interfluve);
+                const auto cutCol = terrain::sampleTerrain(planet::planetTerrainContext(withChannels), interfluve);
                 require(cutCol.ground <= bareCol.ground + 1.0e-9,
                         "multi-tributary incision creates zero raised shoulders above undisturbed interfluve");
             }
@@ -643,7 +646,7 @@ void checkMultiTributaryAndGorgeIncision(core::Workers& workers) {
         require(target >= 0, "gorge fixture finds a dry V-valley axis coarse cell");
         const double approxMargin = double(gorge.topography.elevation[size_t(target)]) - gorge.ocean.seaLevel;
         gorge.hydrology.landformExchange[size_t(target)].removedM3[0] = 3.0 * approxMargin * grid.area[size_t(target)];
-        advanceLandform(gorge, &workers, 1.0e6);
+        [&]() { auto _c = planet::planetAdvanceLandformContext(gorge); return advanceLandform(_c, &workers, 1.0e6); }();
         require(gorge.landform && gorge.landform->active[size_t(target)], "gorge erosion produces active fine relief");
         const auto& detail = *gorge.landform->grid;
         double deepestCut = 0.0;
@@ -687,7 +690,7 @@ void checkMultiTributaryAndGorgeIncision(core::Workers& workers) {
             maxBeforePos = std::max(maxBeforePos, double(pre->relief[size_t(v)][0]));
         }
         rec.landform = pre;
-        advanceLandform(rec, &workers, 0.0, false);
+        [&]() { auto _c = planet::planetAdvanceLandformContext(rec); return advanceLandform(_c, &workers, 0.0, false); }();
         const double afterDeepest = -double(rec.landform->relief[size_t(deepestVertex)][0]);
         const double newMargin = deepestGround - newSeaLevel;
         double maxAfterPos = 0.0;
@@ -748,18 +751,18 @@ void checkSubsurfaceLithologyAndMohoAlignment() {
     }
 
     const geometry::Vec3 u0 = grid.centre[0];
-    const auto dryCol = terrain::sampleTerrain(world, u0);
-    const material::Material drySurf = terrain::solidAt(world, dryCol, u0, dryCol.ground - 1.0);
-    const material::Material dryDeep = terrain::solidAt(world, dryCol, u0, dryCol.ground - 50.0);
+    const auto dryCol = terrain::sampleTerrain(planet::planetTerrainContext(world), u0);
+    const material::Material drySurf = terrain::solidAt(dryCol, u0, dryCol.ground - 1.0);
+    const material::Material dryDeep = terrain::solidAt(dryCol, u0, dryCol.ground - 50.0);
     const float dryDeepDensity = material::definitionOf(dryDeep).density;
 
     // Now flood the exact same unchanged rock/sediment column by raising sea level above ground.
     planet::Planet flooded = world;
     flooded.ocean.seaLevel = 500.0;
     std::fill(flooded.ocean.oceanWet.begin(), flooded.ocean.oceanWet.end(), uint8_t{1});
-    const auto wetCol = terrain::sampleTerrain(flooded, u0);
-    const material::Material wetSurf = terrain::solidAt(flooded, wetCol, u0, wetCol.ground - 1.0);
-    const material::Material wetDeep = terrain::solidAt(flooded, wetCol, u0, wetCol.ground - 50.0);
+    const auto wetCol = terrain::sampleTerrain(planet::planetTerrainContext(flooded), u0);
+    const material::Material wetSurf = terrain::solidAt(wetCol, u0, wetCol.ground - 1.0);
+    const material::Material wetDeep = terrain::solidAt(wetCol, u0, wetCol.ground - 50.0);
     const float wetDeepDensity = material::definitionOf(wetDeep).density;
     require(terrain::marineSurface(dryCol) == ocean::DryWaterLevel && terrain::marineSurface(wetCol) != ocean::DryWaterLevel
                 && drySurf == wetSurf && dryDeep == wetDeep && dryDeepDensity == wetDeepDensity,
@@ -775,8 +778,8 @@ void checkSubsurfaceLithologyAndMohoAlignment() {
     require(std::abs(sampledBasaltBase - load.basaltBaseM) < 1.0e-6
                 && std::abs(sampledCrustBase - load.crustM) < 1.0e-6,
             "SphereTerrain sampled compressed mafic crust base and Moho match SphereColumnLoad to 0 m");
-    const material::Material aboveMoho = terrain::solidAt(world, dryCol, u0, dryCol.ground - (load.crustM - 5.0));
-    const material::Material belowMoho = terrain::solidAt(world, dryCol, u0, dryCol.ground - (load.crustM + 5.0));
+    const material::Material aboveMoho = terrain::solidAt(dryCol, u0, dryCol.ground - (load.crustM - 5.0));
+    const material::Material belowMoho = terrain::solidAt(dryCol, u0, dryCol.ground - (load.crustM + 5.0));
     require(aboveMoho == material::Material::Basalt && belowMoho == material::Material::Peridotite,
             "terrain::solidAt transitions from mafic lower crust to mantle Peridotite exactly at SphereColumnLoad Moho");
 }
@@ -785,14 +788,14 @@ void checkSubsurfaceLithologyAndMohoAlignment() {
 
 void testSphereLandform() {
     auto regional = slopedDrainage();
-    erodeSurface(regional, regional.time, regional.hydrology.landformExchange);
+    [&]() { auto _c = planet::planetHydrologyContext(regional); return erodeSurface(_c, regional.time, regional.hydrology.landformExchange); }();
     require(regional.ledger.eroded > 0.0 && regional.ledger.deposited > 0.0, "coarse river produces accepted cuts and deposits");
 
     auto one = regional;
     auto many = regional;
     core::Workers single(1), parallel(4);
-    advanceLandform(one, &single, regional.time);
-    advanceLandform(many, &parallel, regional.time);
+    [&]() { auto _c = planet::planetAdvanceLandformContext(one); return advanceLandform(_c, &single, regional.time); }();
+    [&]() { auto _c = planet::planetAdvanceLandformContext(many); return advanceLandform(_c, &parallel, regional.time); }();
     require(one.landform && many.landform, "accepted exchange commits a fine state");
     require(one.landform->relief == many.landform->relief && one.landform->active == many.landform->active,
             "fine routing and placement are identical with one and four workers");
@@ -812,7 +815,7 @@ void testSphereLandform() {
     std::fill(one.crust.felsic.begin(), one.crust.felsic.end(), 0.0);
     constexpr double PendingYears = 1e6;
     one.time += PendingYears;
-    advanceLandform(one, &parallel, PendingYears);
+    [&]() { auto _c = planet::planetAdvanceLandformContext(one); return advanceLandform(_c, &parallel, PendingYears); }();
     require(one.landform->years == prior->years, "host exhaustion is settled inside a pending terrain interval");
     for (size_t i = 0; i < prior->relief.size(); ++i) {
         const auto& before = prior->relief[i];
@@ -843,7 +846,7 @@ void testSphereLandform() {
         local.lid.shearRate.assign(local.grid->cells, 0.0f);
         local.lid.divergence[size_t(dryCell)] = -5.0e-8f;
         local.hydrology.landformExchange[size_t(remoteCell)].depositedM3[0] = 1.0;
-        advanceLandform(local, &parallel, local.time);
+        [&]() { auto _c = planet::planetAdvanceLandformContext(local); return advanceLandform(_c, &parallel, local.time); }();
         require(local.landform && !local.landform->active[size_t(dryCell)],
                 "remote sediment exchange does not synthesize tectonic relief on an untouched cell");
     }

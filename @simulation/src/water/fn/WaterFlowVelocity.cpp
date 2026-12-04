@@ -34,8 +34,8 @@ void solveWaterFlowVelocities(WaterFlowGrid& g, const FlowSolveInputs& in) {
     const int n = g.size;
     // Compute smooth C^1 uphill terrain gradients (Snell refraction normal & Manning slope) + local flow velocities.
     const double inv2Cell = 1.0 / (2.0 * g.cell);
-    const bool hasMarineCurrent = in.planet.ocean.surfaceWater > 0.0 && in.planet.grid &&
-        in.planet.ocean.oceanCurrent.size() == size_t(in.planet.grid->cells);
+    const bool hasMarineCurrent = in.ctx.ocean.surfaceWater > 0.0 &&
+        in.ctx.ocean.oceanCurrent.size() == size_t(in.ctx.grid.cells);
     int32_t currentHint = -1;
     for (int z = 0; z < n; ++z) {
         const int zm = std::max(0, z - 1), zp = std::min(n - 1, z + 1);
@@ -106,12 +106,12 @@ void solveWaterFlowVelocities(WaterFlowGrid& g, const FlowSolveInputs& in) {
                 // fetch and ice. Only the connected ocean carries the tide.
                 const geometry::Vec3 direction = localUnitDir(in.anchor, g.originX + (x + 0.5) * g.cell,
                                                    g.originZ + (z + 0.5) * g.cell);
-                auto tri = grid::locateTriangle(*in.planet.grid, direction, currentHint);
+                auto tri = grid::locateTriangle(in.ctx.grid, direction, currentHint);
                 currentHint = tri.v[0];
-                if (ocean::restrictMarineTriangle(in.planet.ocean, in.planet.topography.elevation, in.surface[idx], tri)) {
+                if (ocean::restrictMarineTriangle(in.ctx.ocean, in.ctx.topography.elevation, in.surface[idx], tri)) {
                     geometry::Vec3 current{};
                     for (size_t k = 0; k < tri.v.size(); ++k)
-                        current = current + in.planet.ocean.oceanCurrent[size_t(tri.v[k])] * tri.w[k];
+                        current = current + in.ctx.ocean.oceanCurrent[size_t(tri.v[k])] * tri.w[k];
                     const geometry::Vec3 local = geometry::ecefVectorToLocal(in.anchor, current - direction * dot(current, direction));
                     vx += local.x;
                     vz += local.z;

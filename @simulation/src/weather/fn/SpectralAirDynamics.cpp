@@ -20,7 +20,7 @@ constexpr double ShortestWaveDampSec = 8.0 * 3600.0;
 
 } // namespace
 
-void stepSpectralAir(SpectralAir& air, const planet::Planet& planet, const astronomy::Instant& instant, double dt, core::Workers* workers) {
+void stepSpectralAir(SpectralAir& air, const SpectralAirContext& ctx, const astronomy::Instant& instant, double dt, core::Workers* workers) {
     const spectral::SpectralBasis& b = air.basis;
     const int nLat = b.nLat, nLon = b.nLon;
     const size_t total = size_t(nLat) * size_t(nLon);
@@ -77,8 +77,8 @@ void stepSpectralAir(SpectralAir& air, const planet::Planet& planet, const astro
     if (air.soilMoisture.size() != total) air.soilMoisture.assign(total, 0.0);
     if (air.surfaceWater.size() != total) air.surfaceWater.assign(total, 0.0);
 
-    advectSpectralAirRows(air, planet, aws, sunDir, toaFlux, dt, workers);
-    stepSpectralAirMoisture(air, planet, aws, dt);
+    advectSpectralAirRows(air, ctx, aws, sunDir, toaFlux, dt, workers);
+    stepSpectralAirMoisture(air, ctx, aws, dt);
 
     // 4. Transform vorticity back to spectral space & apply exact analytic Rossby-Haurwitz rotation exp(+i ω_R dt)
     //    together with exact analytic hyperdamping exp(-ν k⁴ dt) (unitary & unconditionally stable for all dt!).
@@ -131,7 +131,7 @@ void stepSpectralAir(SpectralAir& air, const planet::Planet& planet, const astro
     air.moisture.swap(aws.nextMoist);
     air.cloudCover.swap(aws.nextCloud);
     air.dust.swap(aws.nextDust);
-    stepStormSystems(air, planet, dt, instant.seconds + dt);
+    stepStormSystems(air, ctx, dt, instant.seconds + dt);
     air.timeSeconds += dt;
 }
 

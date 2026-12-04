@@ -1,5 +1,6 @@
 // Cohesive geological replay and material-budget suite (2812 lines). The
 // reaction fixtures exercise the same evolving inventories as the seek test.
+#include "planet/fn/SurfaceContext.hpp"
 #include "astronomy/constant/DeepTime.hpp"
 #include "astronomy/constant/Sky.hpp"
 #include "chemistry/constant/MolarMass.hpp"
@@ -51,7 +52,7 @@
 #include "radiation/fn/TemperateRadiation.hpp"
 #include "planet/fn/Checkpoint.hpp"
 #include "geomorphology/fn/Hypsometry.hpp"
-#include "hydrology/type/RiverWater.hpp"
+#include "channels/type/RiverWater.hpp"
 #include "magmatism/fn/HeatPipes.hpp"
 #include "magmatism/fn/MeltSupply.hpp"
 #include "ocean/fn/Marine.hpp"
@@ -67,7 +68,7 @@
 #include "tectonics/fn/Subduction.hpp"
 #include "tectonics/fn/Tectonics.hpp"
 #include "radiation/fn/WaterPhase.hpp"
-#include "geomorphology/type/Landform.hpp"
+#include "landform/type/Landform.hpp"
 #include "tectonics/fn/ElasticThickness.hpp"
 #include "tectonics/fn/CrustCut.hpp"
 #include "isostasy/fn/SurfaceElevation.hpp"
@@ -101,7 +102,7 @@ bool sameBudget(double actual, double expected) {
 void equalGeology(const planet::Planet& actual, const planet::Planet& expected) {
     require(waterBudgetError(actual) < 1.0e-12 && waterBudgetError(expected) < 1.0e-12,
             "actual column water reconciles with the global reservoir at each replay checkpoint");
-    require(carbon::carbonBudgetError(actual) < 1.0e-12 && carbon::calciumBudgetError(actual) < 1.0e-12 &&
+    require(carbon::carbonBudgetError(planet::planetCarbonView(actual)) < 1.0e-12 && carbon::calciumBudgetError(planet::planetCarbonView(actual)) < 1.0e-12 &&
             actual.state.co2Bar == expected.state.co2Bar && actual.carbon == expected.carbon,
             "carbon and calcium reconcile and follow the same committed history when seeking");
     require(actual.lid.strainRate == expected.lid.strainRate && actual.lid.viscosity == expected.lid.viscosity &&
@@ -210,9 +211,9 @@ void checkCarbonRecycling(const planet::Planet& firstBasins) {
             "the first liquid basins absorb atmospheric carbon");
     auto dry = firstBasins;
     dry.ocean.surfaceWater = 0.0;
-    carbon::stepCarbon(dry, 0.0, nullptr);
+    [&]() { auto _c = planet::planetCarbonContext(dry); return carbon::stepCarbon(_c, 0.0, nullptr); }();
     require(dry.carbon.dissolvedMol == 0.0 && dry.carbon.oceanPH == 0.0 &&
-            sameBudget(carbon::atmosphericCarbonMol(dry), carbon::atmosphericCarbonMol(firstBasins) + firstBasins.carbon.dissolvedMol),
+            sameBudget(carbon::atmosphericCarbonMol(planet::planetCarbonView(dry)), carbon::atmosphericCarbonMol(planet::planetCarbonView(firstBasins)) + firstBasins.carbon.dissolvedMol),
             "evaporation returns the dissolved gas inventory");
 
     // A unit pulse of carbonate in the crust enters the slab and is
@@ -221,14 +222,14 @@ void checkCarbonRecycling(const planet::Planet& firstBasins) {
     dry.carbon.mantleMol -= carbonate;
     dry.carbon.silicateCalciumMol -= carbonate;
     dry.carbon.carbonateMol += carbonate;
-    const double gasBefore = carbon::atmosphericCarbonMol(dry);
-    carbon::stepSlabCarbon(dry, 1.0, 1.0);
+    const double gasBefore = carbon::atmosphericCarbonMol(planet::planetCarbonView(dry));
+    [&]() { auto _c = planet::planetCarbonContext(dry); return carbon::stepSlabCarbon(_c, 1.0, 1.0); }();
     require(dry.carbon.carbonateMol == 0.0 && dry.carbon.slabMol == carbonate &&
-            carbon::atmosphericCarbonMol(dry) == gasBefore,
+            carbon::atmosphericCarbonMol(planet::planetCarbonView(dry)) == gasBefore,
             "buried carbonate starts its transit before it releases carbon");
-    carbon::stepSlabCarbon(dry, 0.0, 1.0);
-    require(dry.carbon.slabMol == 0.0 && carbon::atmosphericCarbonMol(dry) > gasBefore &&
-            carbon::carbonBudgetError(dry) < 1.0e-12 && carbon::calciumBudgetError(dry) < 1.0e-12,
+    [&]() { auto _c = planet::planetCarbonContext(dry); return carbon::stepSlabCarbon(_c, 0.0, 1.0); }();
+    require(dry.carbon.slabMol == 0.0 && carbon::atmosphericCarbonMol(planet::planetCarbonView(dry)) > gasBefore &&
+            carbon::carbonBudgetError(planet::planetCarbonView(dry)) < 1.0e-12 && carbon::calciumBudgetError(planet::planetCarbonView(dry)) < 1.0e-12,
             "slab turnover returns carbon and calcium to their respective reservoirs");
 
     planet::Planet trace;
@@ -236,15 +237,15 @@ void checkCarbonRecycling(const planet::Planet& firstBasins) {
     trace.state.co2Bar = 5.0;
     trace.ledger.waterInventory = trace.ocean.surfaceWater = 1.0e-3;
     trace.carbon.calciumInventoryMol = trace.carbon.carbonateMol = 1.0e21;
-    trace.carbon.inventoryMol = trace.carbon.carbonateMol + carbon::atmosphericCarbonMol(trace);
-    carbon::stepCarbon(trace, 0.0, nullptr);
+    trace.carbon.inventoryMol = trace.carbon.carbonateMol + carbon::atmosphericCarbonMol(planet::planetCarbonView(trace));
+    [&]() { auto _c = planet::planetCarbonContext(trace); return carbon::stepCarbon(_c, 0.0, nullptr); }();
     require(trace.carbon.dissolvedMol > 0.0 && std::abs(trace.carbon.calciteSaturation - 1.0) < 1.0e-7 &&
-            carbon::carbonBudgetError(trace) < 1.0e-12 && carbon::calciumBudgetError(trace) < 1.0e-12,
+            carbon::carbonBudgetError(planet::planetCarbonView(trace)) < 1.0e-12 && carbon::calciumBudgetError(planet::planetCarbonView(trace)) < 1.0e-12,
             "a trace of liquid equilibrates with calcite without moving the mineral reservoir in bulk");
     trace.hydrology.freshwaterVolume = trace.ocean.surfaceWater;
-    carbon::stepCarbon(trace, 0.0, nullptr);
+    [&]() { auto _c = planet::planetCarbonContext(trace); return carbon::stepCarbon(_c, 0.0, nullptr); }();
     require(trace.carbon.dissolvedMol == 0.0 && trace.carbon.oceanPH == 0.0 &&
-            carbon::carbonBudgetError(trace) < 1.0e-12 && carbon::calciumBudgetError(trace) < 1.0e-12,
+            carbon::carbonBudgetError(planet::planetCarbonView(trace)) < 1.0e-12 && carbon::calciumBudgetError(planet::planetCarbonView(trace)) < 1.0e-12,
             "water in isolated lakes cannot supply the marine carbonate reservoir");
 }
 
@@ -547,15 +548,15 @@ void checkMagmaGasEquilibrium(const planet::Planet& planet) {
     constexpr double OxidizedUpperMantleShare = 0.166; // above ~410 km diamond-saturation redox boundary (Hirschmann 2012)
     const double equilibrium = 4.4e-12 * pressure.carbonPa * (OxidizedUpperMantleShare * melt);
     require(melt > 0.0 && dissolved > 0.0 && std::abs(dissolved - equilibrium) <= 1.0e-11 * equilibrium &&
-            carbon::carbonBudgetError(planet) < 1.0e-12 && waterBudgetError(planet) < 1.0e-12,
+            carbon::carbonBudgetError(planet::planetCarbonView(planet)) < 1.0e-12 && waterBudgetError(planet) < 1.0e-12,
             "the first thermal state closes water and dissolved carbon against shared gas partial pressures");
 
-    const auto cooling = carbon::magmaCarbonAt(planet, 0.5 * melt);
+    const auto cooling = carbon::magmaCarbonAt(planet::planetCarbonView(planet), 0.5 * melt);
     require(sameBudget(cooling.liquidShare, 1.0 / (1.0 + 0.002)),
             "the candidate crystal uptake competes with the connected melt for the same carbon");
     auto sealed = planet;
     sealed.state.magmaOceanClosed = true;
-    require(carbon::magmaCarbonAt(sealed, melt).mobileKgM2 == 0.0,
+    require(carbon::magmaCarbonAt(planet::planetCarbonView(sealed), melt).mobileKgM2 == 0.0,
             "sealed mantle bypasses rapid magma-ocean gas exchange");
 }
 
@@ -1145,7 +1146,7 @@ void checkForcedUnderthrust() {
             "forced shallow entry carries actual rock and water before granting pull or feeding an arc");
     const auto shallow = tectonics::slabPathInventory(planet.tectonics.underthrust.front().path);
     require(shallow.carbonateMol > 0.0 && planet.carbon.slabMol == 0.0 &&
-            carbon::carbonBudgetError(planet) < 1.0e-12 && carbon::calciumBudgetError(planet) < 1.0e-12,
+            carbon::carbonBudgetError(planet::planetCarbonView(planet)) < 1.0e-12 && carbon::calciumBudgetError(planet::planetCarbonView(planet)) < 1.0e-12,
             "the carbonate burden waits in the shallow path and remains in both inventories");
 
     auto detached = planet;
@@ -1169,7 +1170,7 @@ void checkForcedUnderthrust() {
             stalled.ledger.interiorBasalt == planet.ledger.interiorBasalt &&
             stalled.carbon.mantleMol == planet.carbon.mantleMol &&
             tectonics::rockBudgetError(planet::planetRockBudgetInput(stalled)) < 1.0e-12 && waterBudgetError(stalled) < 1.0e-12 &&
-            carbon::carbonBudgetError(stalled) < 1.0e-12 && carbon::calciumBudgetError(stalled) < 1.0e-12,
+            carbon::carbonBudgetError(planet::planetCarbonView(stalled)) < 1.0e-12 && carbon::calciumBudgetError(planet::planetCarbonView(stalled)) < 1.0e-12,
             "a 1-year trench stall preserves the shallow slab instead of teleporting it to the mantle");
 
     tectonics::subductCrust(planet::planetSubductionContext(stalled), 5.0e6, nullptr, zeroCompression);
@@ -1181,7 +1182,7 @@ void checkForcedUnderthrust() {
             std::abs(stalled.carbon.carbonateMol - carbonate) <= 1.0e-9 * carbonate &&
             stalled.ledger.interiorBasalt == planet.ledger.interiorBasalt &&
             tectonics::rockBudgetError(planet::planetRockBudgetInput(stalled)) < 1.0e-12 && waterBudgetError(stalled) < 1.0e-12 &&
-            carbon::carbonBudgetError(stalled) < 1.0e-12 && carbon::calciumBudgetError(stalled) < 1.0e-12,
+            carbon::carbonBudgetError(planet::planetCarbonView(stalled)) < 1.0e-12 && carbon::calciumBudgetError(planet::planetCarbonView(stalled)) < 1.0e-12,
             "an unforced buoyant shallow slab exhumes back to its donor plate with full rock, water and carbonate");
 
     auto held = planet;
@@ -1196,7 +1197,7 @@ void checkForcedUnderthrust() {
             held.tectonics.underthrust.front().path.pending.front().intake.basaltKelvin > initialBasaltK &&
             held.crust.basalt[0] == planet.crust.basalt[0] &&
             tectonics::rockBudgetError(planet::planetRockBudgetInput(held)) < 1.0e-12 && waterBudgetError(held) < 1.0e-12 &&
-            carbon::carbonBudgetError(held) < 1.0e-12 && carbon::calciumBudgetError(held) < 1.0e-12,
+            carbon::carbonBudgetError(planet::planetCarbonView(held)) < 1.0e-12 && carbon::calciumBudgetError(planet::planetCarbonView(held)) < 1.0e-12,
             "trench compression above buoyancy holds a stalled shallow slab in place while it conducts heat");
 
     bool arrived = false;
@@ -1206,7 +1207,7 @@ void checkForcedUnderthrust() {
         if (step < 20) require(!arrived, "the first stock moves only by the accumulated accepted closure");
     }
     require(arrived && planet.tectonics.slabWater[0][0].shallow > 0.0 &&
-            planet.carbon.slabMol > 0.0 && carbon::carbonBudgetError(planet) < 1.0e-12 && carbon::calciumBudgetError(planet) < 1.0e-12 &&
+            planet.carbon.slabMol > 0.0 && carbon::carbonBudgetError(planet::planetCarbonView(planet)) < 1.0e-12 && carbon::calciumBudgetError(planet::planetCarbonView(planet)) < 1.0e-12 &&
             tectonics::rockBudgetError(planet::planetRockBudgetInput(planet)) < 1.0e-12 && waterBudgetError(planet) < 1.0e-12,
             "only stock that reaches depth enters the existing basalt and water transit");
 }
@@ -2010,7 +2011,7 @@ void checkPostTheiaYearZeroAndEnergyBalance(const planet::Planet& molten) {
     require(molten.state.mantlePotentialKelvin >= 3900.0 && molten.state.mantlePotentialKelvin <= 4100.0 &&
             meltFrac >= 0.94 && molten.ledger.initialFelsic == 0.0 && molten.ledger.interiorFelsic == 0.0 &&
             tectonics::rockBudgetError(planet::planetRockBudgetInput(molten)) < 1.0e-12 && waterBudgetError(molten) < 1.0e-12 &&
-            carbon::carbonBudgetError(molten) < 1.0e-12,
+            carbon::carbonBudgetError(planet::planetCarbonView(molten)) < 1.0e-12,
             "Year Zero represents a post-Theia fully molten mantle with zero pre-existing felsic bank");
 
     // End-to-end coupled energy audit across open magma ocean, surface solidification,
@@ -2044,7 +2045,7 @@ void checkPostTheiaYearZeroAndEnergyBalance(const planet::Planet& molten) {
         const double cumRelErr = std::abs(cumDelta - cumExpected) / std::max(1.0, std::abs(e0));
         require(maxStepRelErr < 1.0e-6 && cumRelErr < 1.0e-6 &&
                 (!requireHeatPipes || sawHeatPipes) &&
-                waterBudgetError(p) < 1.0e-12 && carbon::carbonBudgetError(p) < 1.0e-12, label);
+                waterBudgetError(p) < 1.0e-12 && carbon::carbonBudgetError(planet::planetCarbonView(p)) < 1.0e-12, label);
     };
     auditWindow(10, 5.0e3, "open magma ocean conserves coupled mantle+surface+magma energy");
     auditWindow(50, 20.0e3, "magma ocean closure and rainout conserve coupled energy");
@@ -2055,7 +2056,7 @@ void checkPostTheiaYearZeroAndEnergyBalance(const planet::Planet& molten) {
     const planet::Planet hadean = seekPlanet(molten, 5.0 * chronology::Myr);
     require(hadean.state.magmaOceanClosed &&
             hadean.ocean.surfaceWater > 0.70 * hadean.ledger.waterInventory &&
-            waterBudgetError(hadean) < 1.0e-12 && carbon::carbonBudgetError(hadean) < 1.0e-12,
+            waterBudgetError(hadean) < 1.0e-12 && carbon::carbonBudgetError(planet::planetCarbonView(hadean)) < 1.0e-12,
             "full Hadean cooling seals the magma ocean within 5 Myr with an Earth-like ocean inventory");
 }
 

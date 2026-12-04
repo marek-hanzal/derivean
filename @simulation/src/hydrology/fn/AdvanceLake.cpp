@@ -1,6 +1,5 @@
 #include "hydrology/fn/LakeInternal.hpp"
 
-#include "planet/type/Planet.hpp"
 #include "ocean/fn/Marine.hpp"
 
 #include <algorithm>
@@ -12,11 +11,11 @@
 namespace derivean::hydrology {
 namespace {
 
-bool recedeThroughSaddle(planet::Planet& planet, detail::Pond& pond, const LakeWater& water,
+bool recedeThroughSaddle(HydrologyContext& ctx, detail::Pond& pond, const LakeWater& water,
                          double years, double& available, detail::LakeBalance& discharge) {
-    if (pond.connectedAt <= planet.topography.elevation[pond.basin.floor.front()]) return false;
-    const auto& bed = planet.topography.elevation;
-    const auto& grid = *planet.grid;
+    if (pond.connectedAt <= ctx.topography.elevation[pond.basin.floor.front()]) return false;
+    const auto& bed = ctx.topography.elevation;
+    const auto& grid = ctx.grid;
     double joinedVolume = 0.0;
     for (int32_t cell : pond.basin.floor) {
         if (bed[cell] >= pond.connectedAt) break;
@@ -89,7 +88,7 @@ bool recedeThroughSaddle(planet::Planet& planet, detail::Pond& pond, const LakeW
     const double remYears = years - elapsed;
     LakeBasin separated{pond.basin.floor, pond.connectedAt, pond.basin.inflow, placedAtSaddle};
     const LakeWater local{water.runoff, water.inflow, retained, boundary, localPond};
-    const LakeRelease rel = advanceLake(planet, separated, local, remYears, available, false);
+    const LakeRelease rel = advanceLake(ctx, separated, local, remYears, available, false);
     discharge.runoffVolume += rel.overflow * remYears;
     discharge.drainage += rel.drainage;
     return true;
@@ -99,15 +98,15 @@ bool recedeThroughSaddle(planet::Planet& planet, detail::Pond& pond, const LakeW
 
 namespace detail {
 
-void exchangeLakeWater(planet::Planet& planet, std::span<double> evaporation,
+void exchangeLakeWater(HydrologyContext& ctx, std::span<double> evaporation,
                        std::span<double> riverAllowance, double netToLand) {
-    auto& marine = planet.ocean.marineCellM3;
+    auto& marine = ctx.ocean.marineCellM3;
     if (netToLand > 0.0) {
         const auto before = riverAllowance.empty() ? std::vector<double>{} : marine;
         const double taken = ocean::withdrawLiquid(marine, evaporation, netToLand);
         for (size_t i = 0; i < before.size(); ++i)
             riverAllowance[i] = std::max(0.0, riverAllowance[i] - (before[i] - marine[i]));
-        if (netToLand - taken > 1.0e-12 * planet.ocean.surfaceWater)
+        if (netToLand - taken > 1.0e-12 * ctx.ocean.surfaceWater)
             throw std::logic_error("lake growth exceeds available marine evaporation");
         return;
     }
@@ -115,7 +114,7 @@ void exchangeLakeWater(planet::Planet& planet, std::span<double> evaporation,
 
     // The annual climatology closes the hydrological cycle over the open
     // marine surface. In a wholly freshwater world the net loss stays in air.
-    const auto& area = planet.grid->area;
+    const auto& area = ctx.grid.area;
     double receivingArea = 0.0;
     size_t last = marine.size();
     for (size_t i = 0; i < marine.size(); ++i) {
@@ -124,7 +123,7 @@ void exchangeLakeWater(planet::Planet& planet, std::span<double> evaporation,
         last = i;
     }
     if (last == marine.size()) {
-        planet.ocean.surfaceWater += netToLand;
+        ctx.ocean.surfaceWater += netToLand;
         return;
     }
     double remaining = -netToLand;
@@ -139,34 +138,34 @@ void exchangeLakeWater(planet::Planet& planet, std::span<double> evaporation,
 
 } // namespace detail
 
-LakeRelease advanceLake(planet::Planet& planet, LakeBasin& lake, const LakeWater& water,
+LakeRelease advanceLake(HydrologyContext& ctx, LakeBasin& lake, const LakeWater& water,
                         double dtYears, double& available, bool settling) {
     if (lake.inflow <= 0.0 && lake.retained <= 0.0 &&
         (dtYears <= 0.0 || available <= 0.0)) return {};
     std::sort(lake.floor.begin(), lake.floor.end(),
-        [&](int32_t a, int32_t b) { return detail::shallowFirst(planet, a, b); });
+        [&](int32_t a, int32_t b) { return detail::shallowFirst(ctx, a, b); });
     if (dtYears <= 0.0 && !settling) {
-        const auto terraces = detail::lakeTerraces(planet, lake, water.runoff, false);
+        const auto terraces = detail::lakeTerraces(ctx, lake, water.runoff, false);
         const bool full = lake.retained >= detail::capacityOf(terraces, lake.spill) * (1.0 - 1e-12);
         return {full ? std::max(0.0, lake.inflow - terraces.back().loss) : 0.0, 0.0};
     }
-    auto ponds = detail::localPonds(planet, lake, water);
+    auto ponds = detail::localPonds(ctx, lake, water);
     if (ponds.size() == 1) {
-        const auto terraces = detail::lakeTerraces(planet, lake, water.runoff, settling);
+        const auto terraces = detail::lakeTerraces(ctx, lake, water.runoff, settling);
         const double capacity = detail::capacityOf(terraces, lake.spill);
         const auto balance = detail::balanceLake(lake, terraces, capacity, dtYears, available, settling);
-        detail::placeLakeWater(planet, lake, terraces, capacity, balance.volume);
+        detail::placeLakeWater(ctx, lake, terraces, capacity, balance.volume);
         return {dtYears > 0.0 ? balance.runoffVolume / dtYears : 0.0, balance.drainage};
     }
     for (int32_t i = 0; i < int32_t(ponds.size()); ++i) {
-        detail::locateSpill(planet, ponds, i, lake, water, settling);
+        detail::locateSpill(ctx, ponds, i, lake, water, settling);
         auto& pond = ponds[i];
         pond.water.volume = std::min(pond.capacity, pond.basin.retained);
         pond.water.drainage = pond.basin.retained - pond.water.volume;
     }
     // A lake already above a saddle must expose its upper terraces to this
     // interval's evaporation. Settle real stock before integrating annual rates.
-    detail::LakeBalance discharge = detail::combinePonds(planet, ponds, lake, water, available, 0.0, settling);
+    detail::LakeBalance discharge = detail::combinePonds(ctx, ponds, lake, water, available, 0.0, settling);
     if (!settling) {
         int rootCount = 0;
         for (int32_t i = 0; i < int32_t(ponds.size()); ++i)
@@ -177,7 +176,7 @@ LakeRelease advanceLake(planet::Planet& planet, LakeBasin& lake, const LakeWater
         for (int32_t i = 0; i < int32_t(ponds.size()); ++i) {
             auto& pond = ponds[i];
             if (pond.parent != i) continue;
-            if (canSplitWithInflow && recedeThroughSaddle(planet, pond, water, dtYears, available, discharge)) {
+            if (canSplitWithInflow && recedeThroughSaddle(ctx, pond, water, dtYears, available, discharge)) {
                 pond.water = {};
                 pond.settledThroughSplit = true;
                 continue;
@@ -186,14 +185,14 @@ LakeRelease advanceLake(planet::Planet& planet, LakeBasin& lake, const LakeWater
             pond.water = detail::balanceLake(pond.basin, pond.terraces, pond.capacity, dtYears, available, false);
             pond.marineDebit = pond.water.marineDebit;
         }
-        const detail::LakeBalance evolved = detail::combinePonds(planet, ponds, lake, water, available, dtYears, false);
+        const detail::LakeBalance evolved = detail::combinePonds(ctx, ponds, lake, water, available, dtYears, false);
         discharge.drainage += evolved.drainage;
         discharge.runoffVolume += evolved.runoffVolume;
     }
     for (int32_t i = 0; i < int32_t(ponds.size()); ++i) {
         const auto& pond = ponds[i];
         if (pond.parent == i && !pond.settledThroughSplit)
-            detail::placeLakeWater(planet, pond.basin, pond.terraces, pond.capacity, pond.water.volume);
+            detail::placeLakeWater(ctx, pond.basin, pond.terraces, pond.capacity, pond.water.volume);
     }
     return {dtYears > 0.0 ? discharge.runoffVolume / dtYears : 0.0, discharge.drainage};
 }

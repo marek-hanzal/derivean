@@ -8,9 +8,6 @@
 #include "physics/constant/Water.hpp"
 #include "radiation/fn/AirThermodynamics.hpp"
 #include "spectral/fn/SpectralBasis.hpp"
-#include "planet/fn/PlanetHeat.hpp"
-#include "planet/fn/PlanetWater.hpp"
-#include "hydrology/type/RiverWater.hpp"
 #include "weather/constant/Weather.hpp"
 #include "weather/fn/StormSystems.hpp"
 #include "weather/fn/WeatherWater.hpp"
@@ -22,11 +19,11 @@
 
 namespace derivean::weather {
 
-SpectralAir makeSpectralAir(const planet::Planet& planet, int truncation) {
+SpectralAir makeSpectralAir(const SpectralAirContext& ctx, int truncation) {
     SpectralAir air;
     air.basis = *spectral::sharedSpectralBasis(truncation);
-    air.rotation = 2.0 * std::numbers::pi / astronomy::deepTimeAt(planet.time).siderealDay;
-    air.volcanic.datumM = weatherDatum(planet);
+    air.rotation = 2.0 * std::numbers::pi / astronomy::deepTimeAt(ctx.time).siderealDay;
+    air.volcanic.datumM = weatherDatum(ctx.climate);
 
     const spectral::SpectralBasis& b = air.basis;
     const size_t total = size_t(b.nLat) * size_t(b.nLon);
@@ -43,18 +40,18 @@ SpectralAir makeSpectralAir(const planet::Planet& planet, int truncation) {
     air.snowpack.assign(total, 0.0);
     air.soilMoisture.assign(total, 0.0);
     air.surfaceWater.assign(total, 0.0);
-    air.referencePressurePa = planet.state.surfacePressurePa;
-    air.gas = radiation::airColumnGas({planet.state.co2Bar * 1.0e5, planet.state.oxygenBar * 1.0e5});
-    air.tropopauseKelvin = planet::planetTropopauseKelvin(planet);
+    air.referencePressurePa = ctx.surfacePressurePa;
+    air.gas = radiation::airColumnGas({ctx.co2Bar * 1.0e5, ctx.oxygenBar * 1.0e5});
+    air.tropopauseKelvin = ctx.tropopauseKelvin;
     air.pressure.assign(total, air.referencePressurePa);
     air.precipitation.assign(total, 0.0);
     air.cloudCover.assign(total, 0.3);
     air.dust.assign(total, 1e-8);
 
-    projectWeatherSurface(air, planet);
-    WeatherLakes lakes = projectWeatherLakes(air, planet);
+    projectWeatherSurface(air, ctx.surface());
+    WeatherLakes lakes = projectWeatherLakes(air, ctx.surface());
     for (size_t i = 0; i < total; ++i) air.landMask[i] = std::max(air.landMask[i], lakes.cover[i]);
-    const bool hasClimateTemp = planet.grid && planet.climate.temperature.size() == size_t(planet.grid->cells);
+    const bool hasClimateTemp = ctx.grid && ctx.climate.temperature.size() == size_t(ctx.grid->cells);
     int32_t climateHint = -1;
     for (int j = 0; j < b.nLat; ++j) {
         const double sinL = b.mu[size_t(j)], cosL = b.cosLat[size_t(j)];
@@ -66,13 +63,13 @@ SpectralAir makeSpectralAir(const planet::Planet& planet, int truncation) {
             const double land = air.landMask[idx] - lakes.cover[idx];
             double defaultT = 0.0;
             if (hasClimateTemp) {
-                climateHint = grid::locateCell(*planet.grid, dir, climateHint);
-                defaultT = double(planet.climate.temperature[size_t(climateHint)]);
+                climateHint = grid::locateCell(*ctx.grid, dir, climateHint);
+                defaultT = double(ctx.climate.temperature[size_t(climateHint)]);
             } else {
-                const double span = std::fma(std::clamp((planet.climate.surfaceKelvin - 288.0) / 80.0, 0.0, 1.0), -12.0, 32.0);
-                defaultT = planet.climate.surfaceKelvin + span * (cosL * cosL - 2.0 / 3.0) - WeatherLapseRate * above;
+                const double span = std::fma(std::clamp((ctx.climate.surfaceKelvin - 288.0) / 80.0, 0.0, 1.0), -12.0, 32.0);
+                defaultT = ctx.climate.surfaceKelvin + span * (cosL * cosL - 2.0 / 3.0) - WeatherLapseRate * above;
             }
-            const double oceanW = (planet.ocean.surfaceWater > 0.0 && air.seaSurfaceTemp.size() == total)
+            const double oceanW = (ctx.ocean.surfaceWater > 0.0 && air.seaSurfaceTemp.size() == total)
                 ? std::clamp(1.0 - air.landMask[idx], 0.0, 1.0)
                 : 0.0;
             const double t = oceanW > 0.0
@@ -81,7 +78,7 @@ SpectralAir makeSpectralAir(const planet::Planet& planet, int truncation) {
             air.temperature[idx] = t;
 
             // Break zonal symmetry with organic 3D spherical Rossby cyclones/anticyclones at baroclinic scale (l ~ 6..12).
-            const uint64_t seed = planet.seed;
+            const uint64_t seed = ctx.seed;
             const double eddyA = core::gradientNoise3(seed ^ 0x524F5353ULL, dir.x * 5.2, dir.y * 5.2, dir.z * 5.2);
             const double eddyB = core::gradientNoise3(seed ^ 0x524F5354ULL, dir.x * 9.5, dir.y * 9.5, dir.z * 9.5);
             const double eddyC = core::gradientNoise3(seed ^ 0x524F5355ULL, dir.x * 15.0, dir.y * 15.0, dir.z * 15.0);
@@ -95,7 +92,7 @@ SpectralAir makeSpectralAir(const planet::Planet& planet, int truncation) {
             const double itczMoist = core::exact::exp(-core::exact::pow((sinL + latShift) / 0.22, 2.0)) * mjoPatch;
             const double baseRh = (land > 0.5 ? 0.44 : 0.62) - 0.14 * subtropDry + 0.12 * itczMoist + 0.26 * eddyMix;
             air.moisture[idx] = std::clamp(baseRh, 0.16, 0.88) * vapourCapacity(t);
-            if (planet.ocean.surfaceWater > 0.0 && land > 0.0) {
+            if (ctx.ocean.surfaceWater > 0.0 && land > 0.0) {
                 air.snowpack[idx] = t < 273.15 ? land * std::clamp((273.15 - t) * 4.0, 0.0, 80.0) : 0.0;
                 air.soilMoisture[idx] = land * std::clamp(baseRh * 90.0, 8.0, 120.0);
             }
@@ -124,7 +121,7 @@ SpectralAir makeSpectralAir(const planet::Planet& planet, int truncation) {
     // Initialize closed global hydrologic mass ledger across ocean, vapour, snowpack, surface water & soil (DREV-014).
     const double areaScale = (2.0 * std::numbers::pi * geometry::PlanetRadius * geometry::PlanetRadius) / double(b.nLon);
     WaterCycleLedger ledger{};
-    air.condensedReferenceKg = std::max(0.0, planet.ocean.surfaceWater) * physics::LiquidEquivalentDensity;
+    air.condensedReferenceKg = std::max(0.0, ctx.ocean.surfaceWater) * physics::LiquidEquivalentDensity;
     for (int j = 0; j < b.nLat; ++j) {
         const double cellArea = b.weight[size_t(j)] * areaScale;
         for (int i = 0; i < b.nLon; ++i) {
@@ -135,8 +132,8 @@ SpectralAir makeSpectralAir(const planet::Planet& planet, int truncation) {
             ledger.soilMassKg += air.soilMoisture[idx] * cellArea;
         }
     }
-    const double uncondensed = planet::vaporWaterVolume(planet) * physics::LiquidEquivalentDensity;
-    const double running = planet.riverWater ? planet.riverWater->volumeM3 * physics::LiquidEquivalentDensity : 0.0;
+    const double uncondensed = ctx.vaporWaterM3 * physics::LiquidEquivalentDensity;
+    const double running = ctx.riverWaterVolumeM3 * physics::LiquidEquivalentDensity;
     const double exchangeableLiquid = std::max(0.0, air.condensedReferenceKg - running);
     const double available = exchangeableLiquid + uncondensed;
     const double seeded = ledger.totalMassKg();
@@ -150,34 +147,34 @@ SpectralAir makeSpectralAir(const planet::Planet& planet, int truncation) {
         ledger.soilMassKg *= share;
     }
     const double active = ledger.totalMassKg();
-    ledger.interiorMassKg = (planet::rockWaterVolume(planet) + planet.ledger.iceSheetWater) * physics::LiquidEquivalentDensity;
-    ledger.escapedMassKg = planet.ledger.escapedWater * physics::LiquidEquivalentDensity;
+    ledger.interiorMassKg = (ctx.rockWaterM3 + ctx.iceSheetWaterM3) * physics::LiquidEquivalentDensity;
+    ledger.escapedMassKg = ctx.escapedWaterM3 * physics::LiquidEquivalentDensity;
     ledger.uncondensedMassKg = std::max(0.0, uncondensed - active);
     ledger.oceanMassKg = std::max(0.0, exchangeableLiquid - std::max(0.0, active - uncondensed));
     ledger.riverMassKg = running;
     air.waterLedger = ledger;
     syncWeatherLakes(air, std::move(lakes));
     air.waterLedger.initialMassKg = air.waterLedger.totalMassKg();
-    initStormSystems(air, planet);
+    initStormSystems(air, ctx);
     return air;
 }
 
-void syncSpectralAirSurface(SpectralAir& air, const planet::Planet& planet) {
-    air.rotation = planet.mantle.omega;
-    air.volcanic.datumM = weatherDatum(planet);
-    const double pressureRatio = planet.state.surfacePressurePa / air.referencePressurePa;
+void syncSpectralAirSurface(SpectralAir& air, const SpectralAirContext& ctx) {
+    air.rotation = ctx.mantleOmega;
+    air.volcanic.datumM = weatherDatum(ctx.climate);
+    const double pressureRatio = ctx.surfacePressurePa / air.referencePressurePa;
     for (double& pressure : air.pressure) pressure *= pressureRatio;
-    air.referencePressurePa = planet.state.surfacePressurePa;
-    air.gas = radiation::airColumnGas({planet.state.co2Bar * 1.0e5, planet.state.oxygenBar * 1.0e5});
-    air.tropopauseKelvin = planet::planetTropopauseKelvin(planet);
-    projectWeatherSurface(air, planet);
+    air.referencePressurePa = ctx.surfacePressurePa;
+    air.gas = radiation::airColumnGas({ctx.co2Bar * 1.0e5, ctx.oxygenBar * 1.0e5});
+    air.tropopauseKelvin = ctx.tropopauseKelvin;
+    projectWeatherSurface(air, ctx.surface());
     const GeologicalWaterTargets targets{
-        (planet::rockWaterVolume(planet) + planet.ledger.iceSheetWater) * physics::LiquidEquivalentDensity,
-        std::max(0.0, planet.ocean.surfaceWater) * physics::LiquidEquivalentDensity,
-        planet.riverWater ? planet.riverWater->volumeM3 * physics::LiquidEquivalentDensity : 0.0,
-        planet.ledger.escapedWater * physics::LiquidEquivalentDensity,
+        (ctx.rockWaterM3 + ctx.iceSheetWaterM3) * physics::LiquidEquivalentDensity,
+        std::max(0.0, ctx.ocean.surfaceWater) * physics::LiquidEquivalentDensity,
+        ctx.riverWaterVolumeM3 * physics::LiquidEquivalentDensity,
+        ctx.escapedWaterM3 * physics::LiquidEquivalentDensity,
     };
-    syncWeatherLakes(air, projectWeatherLakes(air, planet), targets);
+    syncWeatherLakes(air, projectWeatherLakes(air, ctx.surface()), targets);
 }
 
 } // namespace derivean::weather

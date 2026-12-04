@@ -1,10 +1,10 @@
 #pragma once
 
+#include "hydrology/type/HydrologyContext.hpp"
+
 #include <cstdint>
 #include <span>
 #include <vector>
-
-namespace derivean::planet { struct Planet; }
 
 namespace derivean::hydrology {
 
@@ -29,10 +29,10 @@ struct LakeWater {
 };
 
 // Advance the terraces with annual rain and evaporation held constant over the step.
-LakeRelease advanceLake(planet::Planet&, LakeBasin&, const LakeWater&,
+LakeRelease advanceLake(HydrologyContext& ctx, LakeBasin& lake, const LakeWater& water,
                         double dtYears, double& marineTransferM3, bool settling);
 
 // Equilibrate the committed liquid with changed bed geometry without rain or elapsed time.
-void settleLakes(planet::Planet&);
+void settleLakes(HydrologyContext& ctx);
 
 } // namespace derivean::hydrology

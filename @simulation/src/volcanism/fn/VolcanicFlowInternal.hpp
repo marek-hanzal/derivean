@@ -1,8 +1,8 @@
 #pragma once
 
-#include "planet/type/Planet.hpp"
 #include "volcanism/fn/VolcanicFlowStep.hpp"
 #include "volcanism/fn/VolcanicSource.hpp"
+#include "volcanism/type/VolcanicContext.hpp"
 
 #include <algorithm>
 #include <limits>
@@ -45,7 +45,7 @@ inline bool currentFeeds(const PlannedFlow& flow, double from, double to) {
 VolcanicDepositSnapshot& editVolcanicSnapshot(VolcanicFlowState& state);
 VolcanicDepositRegion& editVolcanicRegion(VolcanicFlowState& state, size_t index);
 std::vector<PlannedFlow> planVolcanicFlows(std::span<const seismology::GeoSite> sites, double from, double to, double& nextStart);
-void emitVolcanicFlow(VolcanicFlowState& state, planet::Planet& planet, const PlannedFlow& flow,
+void emitVolcanicFlow(VolcanicFlowState& state, VolcanicFlowContext& ctx, const PlannedFlow& flow,
                       double from, double to, bool lavaWindow, std::map<int32_t, VolcanicFlowEdits>& changes);
 
 } // namespace derivean::volcanism

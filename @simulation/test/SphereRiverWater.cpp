@@ -1,27 +1,28 @@
 // End-to-end flowing river, subgrid incised channel, and checkpoint tests (399 lines).
 // Section inversion, bank storage, live reserve, and channel incision share one valley fixture.
+#include "planet/fn/SurfaceContext.hpp"
 #include "geometry/constant/Sphere.hpp"
 #include "terrain/fn/Terrain.hpp"
 #include "geometry/fn/Metric.hpp"
 #include "hydrology/constant/Fluvial.hpp"
-#include "hydrology/fn/ChannelEvolution.hpp"
-#include "hydrology/fn/ChannelMesh.hpp"
+#include "channels/fn/ChannelEvolution.hpp"
+#include "channels/fn/ChannelMesh.hpp"
 #include "hydrology/fn/ChannelProfile.hpp"
 #include "hydrology/fn/RiverSection.hpp"
-#include "hydrology/fn/RiverWater.hpp"
-#include "hydrology/type/Channels.hpp"
+#include "channels/fn/RiverWater.hpp"
+#include "channels/type/Channels.hpp"
 #include "geomorphology/fn/Landform.hpp"
-#include "geomorphology/fn/LandformFlow.hpp"
-#include "geomorphology/type/Landform.hpp"
+#include "landform/fn/LandformFlow.hpp"
+#include "landform/type/Landform.hpp"
 #include "grid/fn/DetailGrid.hpp"
-#include "geomorphology/fn/LandformFlow.hpp"
+#include "landform/fn/LandformFlow.hpp"
 #include "grid/fn/IcoGrid.hpp"
 #include "ocean/fn/Marine.hpp"
 #include "planet/fn/Checkpoint.hpp"
 #include "planet/fn/WorldQuery.hpp"
-#include "geomorphology/type/Landform.hpp"
-#include "hydrology/fn/RiverWater.hpp"
-#include "hydrology/type/Channels.hpp"
+#include "landform/type/Landform.hpp"
+#include "channels/fn/RiverWater.hpp"
+#include "channels/type/Channels.hpp"
 #include "weather/fn/WeatherWater.hpp"
 #include "water/fn/WaterFlow.hpp"
 
@@ -36,6 +37,8 @@ using namespace derivean;
 using namespace derivean::planet;
 using namespace derivean::hydrology;
 using namespace derivean::geomorphology;
+using namespace derivean::landform;
+using namespace derivean::channels;
 
 namespace {
 
@@ -117,15 +120,15 @@ void checkRiverStorage() {
     RiverFunding funding;
     funding.marineAllowanceM3 = bare.ocean.marineCellM3;
     funding.availableM3 = bare.ocean.surfaceWater;
-    fillRivers(full, funding, 1.0 / (365.25 * 86400.0), nullptr);
+    [&]() { auto _c = planet::planetRiverWaterContext(full); return fillRivers(_c, funding, 1.0 / (365.25 * 86400.0), nullptr); }();
     require(!full.riverWater && full.ocean.marineCellM3 == bare.ocean.marineCellM3,
             "an interval too short for the funded flow leaves the donor untouched");
-    fillRivers(full, funding, 10.0, nullptr);
+    [&]() { auto _c = planet::planetRiverWaterContext(full); return fillRivers(_c, funding, 10.0, nullptr); }();
     require(full.riverWater && !full.riverWater->banks.empty(), "a drained V-valley has resolved running water");
 
     planet::Planet capped = bare;
     funding.availableM3 = 0.25 * full.riverWater->volumeM3;
-    fillRivers(capped, funding, 10.0, nullptr);
+    [&]() { auto _c = planet::planetRiverWaterContext(capped); return fillRivers(_c, funding, 10.0, nullptr); }();
     require(capped.riverWater && std::abs(capped.riverWater->volumeM3 / funding.availableM3 - 1.0) < 1e-6,
             "an evaporation-short reach pays for a shallower, still flowing section");
     const auto snapshot = capped.riverWater;
@@ -153,9 +156,9 @@ void checkRiverStorage() {
     const auto point = [&](double t) { return normalized((a + b) * (0.5 * (1.0 - t)) + c * t); };
     const double widthShare = bank.depthM / bank.riseM;
     const geometry::Vec3 channel = point(0.25 * widthShare);
-    const auto wet = terrain::sampleTerrain(capped, channel);
-    const auto outside = terrain::sampleTerrain(capped, point(std::midpoint(widthShare, 1.0)));
-    const auto coarse = terrain::sampleTerrain(capped, channel, nullptr, bank.runM * widthShare * 2.0);
+    const auto wet = terrain::sampleTerrain(planet::planetTerrainContext(capped), channel);
+    const auto outside = terrain::sampleTerrain(planet::planetTerrainContext(capped), point(std::midpoint(widthShare, 1.0)));
+    const auto coarse = terrain::sampleTerrain(planet::planetTerrainContext(capped), channel, nullptr, bank.runM * widthShare * 2.0);
     require(std::abs(wet.riverLevel - wet.ground - 0.75 * bank.depthM) < 1e-7 &&
             terrain::waterSurface(wet) == wet.riverLevel && terrain::marineSurface(wet) == ocean::DryWaterLevel &&
             length(wet.riverVelocity) > 0.0 && std::abs(dot(wet.riverVelocity, channel)) < 1e-12 &&
@@ -164,7 +167,7 @@ void checkRiverStorage() {
 
     // Local water-flow grid reads resolved river depth and velocity directly.
     const geometry::TangentAnchor anchor = geometry::anchorAt(channel);
-    const water::WaterFlowGrid flowGrid = water::buildWaterFlowGrid(capped, geometry::Vec3{1, 0, 0}, anchor, 0.0, 0.0,
+    const water::WaterFlowGrid flowGrid = water::buildWaterFlowGrid(planet::planetTerrainContext(capped), geometry::Vec3{1, 0, 0}, anchor, 0.0, 0.0,
                                                       capped.ocean.seaLevel, 0.0, 0.0, 0.0, 0.0, 0.0);
     const water::WaterFlowSample flow = water::sampleWaterFlow(flowGrid, 0.0, 0.0, water::WaterMedium::Fresh);
     const geometry::Vec3 expectedLocal = geometry::ecefVectorToLocal(anchor, wet.riverVelocity);
@@ -181,17 +184,17 @@ void checkRiverStorage() {
             restored->riverWater->banks.size() == river.banks.size() &&
             restored->riverWater->receipts.size() == river.receipts.size(),
             "checkpoint round-trip preserves river storage");
-    const auto wetRestored = terrain::sampleTerrain(*restored, channel);
+    const auto wetRestored = terrain::sampleTerrain(planet::planetTerrainContext(*restored), channel);
     require(wetRestored.riverLevel == wet.riverLevel &&
             wetRestored.riverVelocity.x == wet.riverVelocity.x &&
             wetRestored.riverVelocity.y == wet.riverVelocity.y &&
             wetRestored.riverVelocity.z == wet.riverVelocity.z,
             "checkpoint round-trip preserves sampled river level and velocity");
 
-    fillRivers(capped, funding, 10.0, nullptr);
+    [&]() { auto _c = planet::planetRiverWaterContext(capped); return fillRivers(_c, funding, 10.0, nullptr); }();
     require(capped.riverWater == snapshot, "repeated publication cannot charge the same reach again");
-    drainRivers(capped);
-    const auto dry = terrain::sampleTerrain(capped, channel);
+    [&]() { auto _c = planet::planetRiverWaterContext(capped); return drainRivers(_c); }();
+    const auto dry = terrain::sampleTerrain(planet::planetTerrainContext(capped), channel);
     require(!capped.riverWater && terrain::waterSurface(dry) == ocean::DryWaterLevel && dry.ground == wet.ground &&
             std::abs(storedStanding(capped) / bare.ocean.surfaceWater - 1.0) < 1e-13,
             "downstream drainage returns exactly the running inventory and the bed survives");
@@ -260,7 +263,7 @@ void checkIncision() {
     const planet::Planet bare = valley();
     planet::Planet planet = bare;
     auto bed = std::make_shared<Landform>(*bare.landform);
-    const auto columns = readRiverTerrain(planet, nullptr);
+    const auto columns = readRiverTerrain(planet::planetLandformColumnContext(planet), nullptr);
     const auto flow = routeLandformChannels(*bed->grid, columns, bed->relief, nullptr);
 
     std::vector<tectonics::SurfaceExchange> paid(size_t(planet.grid->cells));
@@ -269,9 +272,9 @@ void checkIncision() {
         paid[i].removedM3[1] = 2.0e11;
         budget += paid[i].removedM3[1];
     }
-    auto shapes = evolveChannels(planet, *bed, nullptr, paid, &flow, 0.0);
+    auto shapes = evolveChannels(planet::planetChannelEvolutionContext(planet), *bed, nullptr, paid, &flow, 0.0);
     require(shapes && !shapes->cuts.empty(), "accepted basalt erosion allocates persistent subgrid channels");
-    limitChannels(planet, *bed, *shapes);
+    limitChannels(planet::planetChannelEvolutionContext(planet), *bed, *shapes);
     require(!shapes->cuts.empty(), "limited channels survive within the dry basalt valley");
 
     double remaining = 0.0;
@@ -292,15 +295,15 @@ void checkIncision() {
     planet.landform = bed;
     const auto& original = shapes->cuts.front();
     const geometry::Vec3 center = normalized(original.rim[0] + original.rim[1]);
-    const auto reference = terrain::sampleTerrain(bare, center);
-    const auto dry = terrain::sampleTerrain(planet, center);
+    const auto reference = terrain::sampleTerrain(planet::planetTerrainContext(bare), center);
+    const auto dry = terrain::sampleTerrain(planet::planetTerrainContext(planet), center);
     require(std::abs(reference.ground - dry.ground - original.depthM[1]) < 1e-5 &&
             std::abs(reference.basaltM - dry.basaltM - original.depthM[1]) < 1e-5 &&
             terrain::waterSurface(dry) == ocean::DryWaterLevel,
             "the unpaid water snapshot leaves a dry cut in the gameplay terrain");
     const double footprint = 2.0 * shapes->widthM.front();
-    require(terrain::sampleTerrain(planet, center, nullptr, footprint).ground ==
-                terrain::sampleTerrain(bare, center, nullptr, footprint).ground,
+    require(terrain::sampleTerrain(planet::planetTerrainContext(planet), center, nullptr, footprint).ground ==
+                terrain::sampleTerrain(planet::planetTerrainContext(bare), center, nullptr, footprint).ground,
             "unresolved incision averages out with its matching material restoration");
 
     // Rigid plate spin at the rotation pole preserves cut depth & center.
@@ -310,7 +313,7 @@ void checkIncision() {
     moving.lid.velocity.resize(size_t(moving.grid->cells));
     for (size_t i = 0; i < moving.lid.velocity.size(); ++i)
         moving.lid.velocity[i] = cross(center, moving.grid->centre[i]) * (geometry::PlanetRadius * 1.0e-8);
-    const auto moved = evolveChannels(moving, *bed, &one, {}, nullptr, 1.0e6);
+    const auto moved = evolveChannels(planet::planetChannelEvolutionContext(moving), *bed, &one, {}, nullptr, 1.0e6);
     require(moved && moved->cuts[0].depthM == original.depthM &&
             length(moved->cuts[0].rim[0] - original.rim[0]) * geometry::PlanetRadius > 100.0 &&
             length(normalized(moved->cuts[0].rim[0] + moved->cuts[0].rim[1]) - center) * geometry::PlanetRadius < 1.0,
@@ -329,16 +332,16 @@ void checkIncision() {
     std::fill(shore.ocean.marinePoolLevel.begin(), shore.ocean.marinePoolLevel.end(), ocean::DryWaterLevel);
     auto coastalCut = std::make_shared<Channels>(one);
     coastalCut->cuts[0].depthM[1] = 5.0;
-    limitChannels(shore, *shelf, *coastalCut);
+    limitChannels(planet::planetChannelEvolutionContext(shore), *shelf, *coastalCut);
     require(coastalCut->cuts.size() == 1 && std::abs(coastalCut->cuts[0].depthM[1] - 1.0) < 1e-5,
             "a cut entering a dry marine halo uses the still-water margin of the whole footprint");
     shelf->channels = coastalCut;
-    require(terrain::marineSurface(terrain::sampleTerrain(shore, center)) == ocean::DryWaterLevel,
+    require(terrain::marineSurface(terrain::sampleTerrain(planet::planetTerrainContext(shore), center)) == ocean::DryWaterLevel,
             "the cut has no unbooked seawater below the former bank");
 
     // Funded river water fills the incised cut, survives checkpoint round-trip, and drains cleanly.
     RiverFunding funding{bare.ocean.marineCellM3, bare.ocean.surfaceWater};
-    fillRivers(planet, funding, 10.0, nullptr);
+    [&]() { auto _c = planet::planetRiverWaterContext(planet); return fillRivers(_c, funding, 10.0, nullptr); }();
     require(planet.riverWater && std::any_of(planet.riverWater->channels.begin(), planet.riverWater->channels.end(),
                  [](const RiverChannel& water) { return water.depthM > 0.0; }),
             "the funded river reads the same narrow cut in the solid snapshot");
@@ -346,7 +349,7 @@ void checkIncision() {
         [](const RiverChannel& water) { return water.depthM > 0.0; }) - planet.riverWater->channels.begin());
     const auto& wetReach = shapes->cuts[current];
     const geometry::Vec3 wetAxis = normalized(wetReach.rim[0] + wetReach.rim[1]);
-    const auto wet = terrain::sampleTerrain(planet, wetAxis);
+    const auto wet = terrain::sampleTerrain(planet::planetTerrainContext(planet), wetAxis);
     require(std::abs(wet.riverLevel - wet.ground - planet.riverWater->channels[current].depthM) < 1e-6,
             "the flooded profile matches its paid axis depth");
 
@@ -356,15 +359,15 @@ void checkIncision() {
             restored->landform->channels->cuts.size() == shapes->cuts.size() &&
             restored->riverWater && restored->riverWater->channels.size() == planet.riverWater->channels.size(),
             "checkpoint round-trip preserves persistent subgrid channels and their river water");
-    const auto wetRestored = terrain::sampleTerrain(*restored, wetAxis);
+    const auto wetRestored = terrain::sampleTerrain(planet::planetTerrainContext(*restored), wetAxis);
     require(wetRestored.ground == wet.ground && wetRestored.riverLevel == wet.riverLevel &&
             wetRestored.riverVelocity.x == wet.riverVelocity.x &&
             wetRestored.riverVelocity.y == wet.riverVelocity.y &&
             wetRestored.riverVelocity.z == wet.riverVelocity.z,
             "checkpoint round-trip reproduces incised channel elevation and river flow bit-for-bit");
 
-    drainRivers(planet);
-    const auto drained = terrain::sampleTerrain(planet, wetAxis);
+    [&]() { auto _c = planet::planetRiverWaterContext(planet); return drainRivers(_c); }();
+    const auto drained = terrain::sampleTerrain(planet::planetTerrainContext(planet), wetAxis);
     require(drained.ground == wet.ground && terrain::waterSurface(drained) == ocean::DryWaterLevel,
             "the channel after runoff ceases still has its excavated bed");
 
@@ -390,7 +393,7 @@ void checkIncision() {
         for (int i = 0; i < routed.grid->cells; ++i)
             routed.hydrology.landformExchange[size_t(i)].removedM3[1] = 2.0e11;
         routed.time += 16.0e6;
-        advanceLandform(routed, nullptr, 0.0);
+        [&]() { auto _c = planet::planetAdvanceLandformContext(routed); return advanceLandform(_c, nullptr, 0.0); }();
         require(routed.landform && routed.landform->channels && !routed.landform->channels->cuts.empty(),
                 "advanceLandform routing regression forms persistent cuts to validate bed.relief");
         for (const auto& cut : routed.landform->channels->cuts) {

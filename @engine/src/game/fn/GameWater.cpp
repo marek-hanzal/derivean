@@ -1,4 +1,6 @@
 // Cohesive local ocean/river water projection, async WaterFlow/WaveForcing bake, sea-ice, freshwater ice & impact waves (394 lines).
+#include "volcanism/fn/VolcanicAsh.hpp"
+#include "planet/fn/SurfaceContext.hpp"
 #include "game/fn/GameWater.hpp"
 #include "terrain/fn/Terrain.hpp"
 
@@ -79,10 +81,10 @@ Position oceanForcingPoint(const planet::Planet& planet, const geometry::Tangent
             const double wx = eye[0] + d[0] * r;
             const double wz = eye[2] + d[1] * r;
             const geometry::Vec3 u = geometry::normalized(anchor.up * anchor.radius + anchor.east * wx + anchor.south * wz);
-            const auto col = terrain::sampleTerrain(planet, u, &hint, foot);
+            const auto col = terrain::sampleTerrain(planet::planetTerrainContext(planet), u, &hint, foot);
             if (col.oceanConnected && col.ground < seaSurfaceY - 0.5) {
                 // Confirm exact micro-relief (foot = 0.0) so computeWaveForcing::openAt(0, 0, 0) never rejects a skerry.
-                const auto fine = terrain::sampleTerrain(planet, u, &hint, 0.0);
+                const auto fine = terrain::sampleTerrain(planet::planetTerrainContext(planet), u, &hint, 0.0);
                 if (fine.oceanConnected && fine.ground < seaSurfaceY - 0.15) {
                     if (foundOcean) *foundOcean = true;
                     return {wx, eye[1], wz};
@@ -162,7 +164,7 @@ void prepareWater(Game& game, Frame& frame, const terrain::TerrainColumn& column
         : ecefGround;
     const double pressureAnomalyPa = hasOcean && !sw.air.pressure.empty()
         ? water::waterSurfacePressureAnomaly(sample.seaLevelPressure, sw.air.referencePressurePa,
-                                           sample.seaLevel - weather::weatherDatum(sw.planet))
+                                           sample.seaLevel - weather::weatherDatum((sw.planet).climate))
         : 0.0;
     const water::TideEstimate tide = water::computeTideEstimate(sw.sky, ecefSea, seaScale, pressureAnomalyPa, tideMean);
     const double calendarTime = sw.instant.seconds;
@@ -222,7 +224,7 @@ void prepareWater(Game& game, Frame& frame, const terrain::TerrainColumn& column
         if (movedOrigin) game.waterFlowOrigin = eye;
         core::Workers* fastPool = game.nature.crew ? &*game.nature.crew : nullptr;
         game.waterFlow = water::buildWaterFlowGrid(
-            sw, game.anchor, game.waterFlowOrigin[0], game.waterFlowOrigin[2], sample.seaLevel,
+            planet::planetTerrainContext(sw.planet), sw.sky.moon, game.anchor, game.waterFlowOrigin[0], game.waterFlowOrigin[2], sample.seaLevel,
             tide.tideHeight, tide.springNeap, windLocal.x, windLocal.z, calendarTime, &game.waterFlowTerrain,
             fastPool, airTempC, refAirElev);
         game.waterFlowEpoch = game.anchorEpoch;
@@ -237,7 +239,7 @@ void prepareWater(Game& game, Frame& frame, const terrain::TerrainColumn& column
         bool foundOcean = column.oceanConnected && column.ground < sample.seaLevel + tide.tideHeight - 0.15;
         const Position point = foundOcean
             ? eye : oceanForcingPoint(sw.planet, game.anchor, game.waterFlow, eye, sample.seaLevel + tide.tideHeight, &foundOcean);
-        game.waveForcing = water::computeWaveForcing(sw, game.anchor, point[0], point[2], windLocal.x, windLocal.z,
+        game.waveForcing = water::computeWaveForcing(planet::planetTerrainContext(sw.planet), game.anchor, point[0], point[2], windLocal.x, windLocal.z,
             sample.seaLevel, tide.tideHeight);
         game.waveForcingSeaIce = foundOcean ? sampleMarineSeaIce(sw.planet, game.anchor, point, sample.seaLevel) : 0.0;
         game.waveForcingTime = game.clock;
@@ -267,13 +269,13 @@ void prepareWater(Game& game, Frame& frame, const terrain::TerrainColumn& column
                           wx, wz, calendarTime, airTempC, refElev, eyeIsMarine, planetSnap = std::move(planetSnap),
                           terrainCache = std::move(terrainCache), mailbox = std::move(mailbox)]() mutable {
                 water::WaterFlowGrid grid = water::buildWaterFlowGrid(
-                    *planetSnap, moonDir, anchor, nextOrigin[0], nextOrigin[2], seaLvl,
+                    planet::planetTerrainContext(*planetSnap), moonDir, anchor, nextOrigin[0], nextOrigin[2], seaLvl,
                     tideH, springNeap, wx, wz, calendarTime, terrainCache.get(), nullptr, airTempC, refElev);
                 bool foundOcean = eyeIsMarine;
                 const Position point = eyeIsMarine
                     ? eye : oceanForcingPoint(*planetSnap, anchor, grid, eye, seaLvl + tideH, &foundOcean);
                 water::WaveForcing forcing = water::computeWaveForcing(
-                    *planetSnap, anchor, point[0], point[2], wx, wz, seaLvl, tideH);
+                    planet::planetTerrainContext(*planetSnap), anchor, point[0], point[2], wx, wz, seaLvl, tideH);
                 const double seaIce = foundOcean ? sampleMarineSeaIce(*planetSnap, anchor, point, seaLvl) : 0.0;
                 mailbox->post(WaterFlowJobResult{
                     ticket, epoch, nextOrigin, calendarTime, tideH, airTempC,
@@ -283,7 +285,7 @@ void prepareWater(Game& game, Frame& frame, const terrain::TerrainColumn& column
         } else {
             if (movedOrigin) game.waterFlowOrigin = eye;
             game.waterFlow = water::buildWaterFlowGrid(
-                sw, game.anchor, game.waterFlowOrigin[0], game.waterFlowOrigin[2], sample.seaLevel,
+                planet::planetTerrainContext(sw.planet), sw.sky.moon, game.anchor, game.waterFlowOrigin[0], game.waterFlowOrigin[2], sample.seaLevel,
                 tide.tideHeight, tide.springNeap, windLocal.x, windLocal.z, calendarTime, &game.waterFlowTerrain,
                 nullptr, airTempC, refAirElev);
             game.waterFlowEpoch = game.anchorEpoch;
@@ -295,7 +297,7 @@ void prepareWater(Game& game, Frame& frame, const terrain::TerrainColumn& column
             bool foundOcean = column.oceanConnected && column.ground < sample.seaLevel + tide.tideHeight - 0.15;
             const Position point = foundOcean
                 ? eye : oceanForcingPoint(sw.planet, game.anchor, game.waterFlow, eye, sample.seaLevel + tide.tideHeight, &foundOcean);
-            game.waveForcing = water::computeWaveForcing(sw, game.anchor, point[0], point[2], windLocal.x, windLocal.z,
+            game.waveForcing = water::computeWaveForcing(planet::planetTerrainContext(sw.planet), game.anchor, point[0], point[2], windLocal.x, windLocal.z,
                 sample.seaLevel, tide.tideHeight);
             game.waveForcingSeaIce = foundOcean ? sampleMarineSeaIce(sw.planet, game.anchor, point, sample.seaLevel) : 0.0;
             game.waveForcingTime = game.clock;
@@ -330,7 +332,7 @@ void prepareWater(Game& game, Frame& frame, const terrain::TerrainColumn& column
             const geometry::Vec3 ecef = geometry::localToEcef(game.anchor, local[0], local[1], local[2]);
             const double radius = geometry::length(ecef);
             const geometry::Vec3 up = ecef * (1.0 / radius);
-            const auto air = weather::sampleSpectralAirAt(world.air, up, radius - geometry::PlanetRadius - weather::weatherDatum(world.planet),
+            const auto air = volcanism::sampleVolcanicSpectralAir(world.air, up, radius - geometry::PlanetRadius - weather::weatherDatum((world.planet).climate),
                                                       world.activeEvents, world.instant.seconds);
             // Approximate surface shortwave from top-of-atmosphere insolation and local cloud cover.
             const double solar = astronomy::insolation(world.sky, up) * 0.70 * (1.0 - 0.65 * air.cloudCover)

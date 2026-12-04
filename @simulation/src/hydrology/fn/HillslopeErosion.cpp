@@ -5,7 +5,6 @@
 #include "ocean/constant/SeaLevel.hpp"
 #include "petrology/constant/Crust.hpp"
 #include "physics/constant/Earth.hpp"
-#include "planet/type/Planet.hpp"
 #include "ocean/fn/Marine.hpp"
 #include "tectonics/fn/CrustCut.hpp"
 
@@ -21,9 +20,9 @@ namespace derivean::hydrology::detail {
 // credits/landscape.md). Soil creep (K_soil = 0.01 m²/yr) diffuses loose cover at any slope,
 // while bare bedrock fails via threshold landsliding (K_ls = 2500 m²/yr) only where relief
 // exceeds the Culmann critical cohesive rock-slope height H_c = (4 c / (rho g)) tan(pi/4 + phi/2).
-void erodeHillslopes(planet::Planet& planet, RiverWorkspace& ws, std::span<const double> preCover,
+void erodeHillslopes(HydrologyContext& ctx, RiverWorkspace& ws, std::span<const double> preCover,
                      double dtYears, std::span<tectonics::SurfaceExchange> exchange, double& releasedWater) {
-    const grid::IcoGrid& grid = *planet.grid;
+    const grid::IcoGrid& grid = ctx.grid;
     const size_t n = size_t(grid.cells);
     constexpr double SoilCreepDiffusivityM2Yr = 0.01;             // Fernandes & Dietrich (1997) Table 1
     constexpr double RegionalLandslideDiffusivityM2Yr = 2'500.0;  // Avouac & Burov (1996) Table 1 mid-range
@@ -36,20 +35,20 @@ void erodeHillslopes(planet::Planet& planet, RiverWorkspace& ws, std::span<const
     auto& hillDep = ws.hillDep;
     hillDep.assign(n, SedimentLoad{});
     const bool hasCellEdges = grid.cellEdges.size() == n;
-    const bool hasMagma = planet.crust.magmaShare.size() == n;
-    const bool hasAltered = !planet.crust.alteredCrust.empty();
-    const bool hasFreshwater = planet.hydrology.freshwaterLevel.size() == n;
+    const bool hasMagma = ctx.crust.magmaShare.size() == n;
+    const bool hasAltered = !ctx.crust.alteredCrust.empty();
+    const bool hasFreshwater = ctx.hydrology.freshwaterLevel.size() == n;
     for (size_t i = 0; i < n; ++i) {
-        if (hasMagma && planet.crust.magmaShare[i] >= float(mantle::CriticalMeltFraction)) continue;
-        const double elevI = double(planet.topography.elevation[i]);
-        const double freshI = hasFreshwater ? planet.hydrology.freshwaterLevel[i] : ocean::DryWaterLevel;
-        if (std::max(freshI, ocean::marineLevelAt(planet.ocean, planet.topography.elevation, i)) > elevI) continue;
-        const double availCheck = planet.crust.felsic[i] + planet.crust.basalt[i] + preCover[i]
-            + (hasAltered ? planet.crust.alteredCrust[i].residue : 0.0);
+        if (hasMagma && ctx.crust.magmaShare[i] >= float(mantle::CriticalMeltFraction)) continue;
+        const double elevI = double(ctx.topography.elevation[i]);
+        const double freshI = hasFreshwater ? ctx.hydrology.freshwaterLevel[i] : ocean::DryWaterLevel;
+        if (std::max(freshI, ocean::marineLevelAt(ctx.ocean, ctx.topography.elevation, i)) > elevI) continue;
+        const double availCheck = ctx.crust.felsic[i] + ctx.crust.basalt[i] + preCover[i]
+            + (hasAltered ? ctx.crust.alteredCrust[i].residue : 0.0);
         if (!(availCheck > 0.0)) continue;
         const uint8_t deg = grid.degree[i];
         if (deg == 0) continue;
-        const double rockDensity = planet.crust.felsic[i] > 0.0 ? petrology::FelsicDensity : petrology::BasaltDensity;
+        const double rockDensity = ctx.crust.felsic[i] > 0.0 ? petrology::FelsicDensity : petrology::BasaltDensity;
         const double fIso = std::max(0.05, 1.0 - rockDensity / petrology::AsthenosphereDensity);
         const double culmannHeightM = (4.0 * RockMassCohesionPa / (rockDensity * physics::Gravity)) * secPlusTanPhi;
         const double areaI = grid.area[i];
@@ -58,8 +57,8 @@ void erodeHillslopes(planet::Planet& planet, RiverWorkspace& ws, std::span<const
         int lastIdx = -1;
         for (uint8_t k = 0; k < deg; ++k) {
             const size_t nb = size_t(grid.neighbors[i][k]);
-            const double freshNb = hasFreshwater ? planet.hydrology.freshwaterLevel[nb] : ocean::DryWaterLevel;
-            const double baseNb = std::max({double(planet.topography.elevation[nb]), freshNb, ocean::marineLevelAt(planet.ocean, planet.topography.elevation, nb)});
+            const double freshNb = hasFreshwater ? ctx.hydrology.freshwaterLevel[nb] : ocean::DryWaterLevel;
+            const double baseNb = std::max({double(ctx.topography.elevation[nb]), freshNb, ocean::marineLevelAt(ctx.ocean, ctx.topography.elevation, nb)});
             const double drop = elevI - baseNb;
             if (drop <= 0.0) continue;
             const int32_t eIdx = hasCellEdges ? grid.cellEdges[i][k] : -1;
@@ -101,15 +100,15 @@ void erodeHillslopes(planet::Planet& planet, RiverWorkspace& ws, std::span<const
         if (!(cutRequest > 0.0)) continue;
         const double maxRockRequest = cutRequest * (sumRockRate / sumRate);
         const auto stocks = [&] {
-            const double res = hasAltered ? planet.crust.alteredCrust[i].residue : 0.0;
-            return std::array{planet.crust.felsic[i], planet.crust.basalt[i] + res,
-                              planet.crust.sediment[i], planet.crust.basaltSediment[i]};
+            const double res = hasAltered ? ctx.crust.alteredCrust[i].residue : 0.0;
+            return std::array{ctx.crust.felsic[i], ctx.crust.basalt[i] + res,
+                              ctx.crust.sediment[i], ctx.crust.basaltSediment[i]};
         };
         const auto prior = !exchange.empty() ? stocks() : std::array<double, 4>{};
         const auto coverCut = preCover[i] > 0.0
-            ? tectonics::cutCover(planet.crust, i, std::min(cutRequest, preCover[i])) : tectonics::SurfaceCut{};
+            ? tectonics::cutCover(ctx.crust, i, std::min(cutRequest, preCover[i])) : tectonics::SurfaceCut{};
         const double rockWanted = std::min(maxRockRequest, std::max(0.0, cutRequest - coverCut.volume));
-        const auto rockCut = rockWanted > 0.0 ? tectonics::cutBedrock(planet.crust, planet.grid->area, i, rockWanted) : tectonics::SurfaceCut{};
+        const auto rockCut = rockWanted > 0.0 ? tectonics::cutBedrock(ctx.crust, ctx.grid.area, i, rockWanted) : tectonics::SurfaceCut{};
         if (!exchange.empty()) {
             const auto after = stocks();
             for (size_t part = 0; part < 4; ++part) exchange[i].removedM3[part] += prior[part] - after[part];
@@ -119,8 +118,8 @@ void erodeHillslopes(planet::Planet& planet, RiverWorkspace& ws, std::span<const
         const double cutVol = coverCut.volume + rockCut.volume;
         if (!(cutVol > 0.0)) continue;
         releasedWater += rockCut.water;
-        ocean::placeSurfaceWater(planet.ocean, planet.hydrology.freshwaterCellM3, planet.hydrology.freshwaterVolume, i, rockCut.water);
-        planet.ledger.eroded += cutVol;
+        ocean::placeSurfaceWater(ctx.ocean, ctx.hydrology.freshwaterCellM3, ctx.hydrology.freshwaterVolume, i, rockCut.water);
+        ctx.eroded += cutVol;
         double remF = cutF, remB = cutB;
         for (uint8_t k = 0; k < deg; ++k) {
             if (!(edgeRate[k] > 0.0)) continue;
@@ -137,14 +136,14 @@ void erodeHillslopes(planet::Planet& planet, RiverWorkspace& ws, std::span<const
     }
     for (size_t i = 0; i < n; ++i) {
         if (hillDep[i].felsic <= 0.0 && hillDep[i].basalt <= 0.0) continue;
-        const double pF = planet.crust.sediment[i], pB = planet.crust.basaltSediment[i];
-        planet.crust.sediment[i] = pF + hillDep[i].felsic;
-        planet.crust.basaltSediment[i] = pB + hillDep[i].basalt;
+        const double pF = ctx.crust.sediment[i], pB = ctx.crust.basaltSediment[i];
+        ctx.crust.sediment[i] = pF + hillDep[i].felsic;
+        ctx.crust.basaltSediment[i] = pB + hillDep[i].basalt;
         if (!exchange.empty()) {
-            exchange[i].depositedM3[0] += planet.crust.sediment[i] - pF;
-            exchange[i].depositedM3[1] += planet.crust.basaltSediment[i] - pB;
+            exchange[i].depositedM3[0] += ctx.crust.sediment[i] - pF;
+            exchange[i].depositedM3[1] += ctx.crust.basaltSediment[i] - pB;
         }
-        planet.ledger.deposited += tectonics::sedimentVolume(hillDep[i].felsic, hillDep[i].basalt);
+        ctx.deposited += tectonics::sedimentVolume(hillDep[i].felsic, hillDep[i].basalt);
     }
 }
 

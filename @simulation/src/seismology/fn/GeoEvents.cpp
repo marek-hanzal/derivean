@@ -3,7 +3,6 @@
 #include "core/fn/Exact.hpp"
 #include "core/fn/Hash.hpp"
 #include "geometry/constant/Sphere.hpp"
-#include "volcanism/fn/VolcanicSource.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -20,7 +19,7 @@ double unitHash(uint64_t h) {
     return (double(m >> 11) + 0.5) * (1.0 / 9007199254740992.0);
 }
 
-std::vector<GeoEvent> geoEvents(const planet::Planet& planet, const std::vector<GeoSite>& sites,
+std::vector<GeoEvent> geoEvents(uint64_t seed, const std::vector<GeoSite>& sites,
                                 double calendarSeconds, double tsunamiHistory) {
     std::vector<GeoEvent> events;
     if (sites.empty() || !std::isfinite(calendarSeconds) || std::abs(calendarSeconds) > 1.0e15) return events;
@@ -35,7 +34,7 @@ std::vector<GeoEvent> geoEvents(const planet::Planet& planet, const std::vector<
         const int64_t firstWin = tsunamiHistory > 0.0
             ? int64_t(std::floor((calendarSeconds - tsunamiHistory) / windowSec)) : baseWin - 1;
         for (int64_t w = firstWin; w <= baseWin; ++w) {
-            const uint64_t key = planet.seed
+            const uint64_t key = seed
                                ^ (uint64_t(site.cell) * 0x9e3779b97f4a7c15ULL)
                                ^ (uint64_t(w) * 0xbf58476d1ce4e5b9ULL)
                                ^ 0x5155414b45ULL;
@@ -74,17 +73,14 @@ std::vector<GeoEvent> geoEvents(const planet::Planet& planet, const std::vector<
 
 } // namespace
 
-std::vector<GeoEvent> activeGeoEvents(const planet::Planet& planet, const std::vector<GeoSite>& sites,
-                                      double calendarSeconds) {
-    auto events = geoEvents(planet, sites, calendarSeconds, 0.0);
-    const double after = std::nextafter(calendarSeconds, std::numeric_limits<double>::infinity());
-    volcanism::appendEruptions(sites, calendarSeconds, after, events);
-    return events;
+std::vector<GeoEvent> activeEarthquakes(uint64_t seed, const std::vector<GeoSite>& sites,
+                                        double calendarSeconds) {
+    return geoEvents(seed, sites, calendarSeconds, 0.0);
 }
 
-std::vector<GeoEvent> recentTsunamiSources(const planet::Planet& planet, const std::vector<GeoSite>& sites,
+std::vector<GeoEvent> recentTsunamiSources(uint64_t seed, const std::vector<GeoSite>& sites,
                                            double calendarSeconds, double historySeconds) {
-    return geoEvents(planet, sites, calendarSeconds, historySeconds);
+    return geoEvents(seed, sites, calendarSeconds, historySeconds);
 }
 
 GeoEventSummary summarizeGeoEvents(const std::vector<GeoEvent>& events, geometry::Vec3 unitDir) {

@@ -1,3 +1,4 @@
+#include "planet/fn/SurfaceContext.hpp"
 #include "core/service/Workers.hpp"
 #include "geometry/constant/Sphere.hpp"
 #include "petrology/constant/Crust.hpp"
@@ -8,7 +9,7 @@
 #include "planet/fn/Planet.hpp"
 #include "weather/fn/Climate.hpp"
 #include "weather/fn/Climate.hpp"
-#include "geomorphology/fn/AeolianWind.hpp"
+#include "aeolian/fn/AeolianWind.hpp"
 
 #include "ocean/constant/SeaLevel.hpp"
 #include "tectonics/fn/CrustCut.hpp"
@@ -88,14 +89,14 @@ void testSphereWind() {
     // 1. Thin atmosphere below Shao & Lu fluid initiation threshold cannot move sand.
     auto calm = base;
     calm.state.surfacePressurePa = 1000.0;
-    require(!geomorphology::transportSand(calm, 1.0e6, true).moved &&
+    require(!planet::transportPlanetSand(calm, 1.0e6, true).moved &&
             calm.crust.sediment == base.crust.sediment && calm.crust.basaltSediment == base.crust.basaltSediment,
             "the same wind cannot start saltation in a thin atmosphere");
 
     // 2. Sustained rain holds the sand (aridity = 0).
     auto soaked = base;
     soaked.climate.precipitation[size_t(donor)] = 2.5f;
-    require(!geomorphology::transportSand(soaked, 1.0e6, true).moved &&
+    require(!planet::transportPlanetSand(soaked, 1.0e6, true).moved &&
             soaked.crust.sediment == base.crust.sediment && soaked.crust.basaltSediment == base.crust.basaltSediment,
             "sustained rain holds the sand");
 
@@ -103,18 +104,18 @@ void testSphereWind() {
     auto snowy = base;
     snowy.climate.temperature[size_t(donor)] = 260.0f;
     snowy.climate.precipitation[size_t(donor)] = 0.05f;
-    require(!geomorphology::transportSand(snowy, 1.0e6, true).moved, "snow cover prevents aeolian deflation");
+    require(!planet::transportPlanetSand(snowy, 1.0e6, true).moved, "snow cover prevents aeolian deflation");
     auto coldDesert = base;
     coldDesert.climate.temperature[size_t(donor)] = 260.0f;
     coldDesert.climate.precipitation[size_t(donor)] = 0.0f;
-    require(geomorphology::transportSand(coldDesert, 1.0e6, true).moved, "dry sub-zero desert still allows saltation");
+    require(planet::transportPlanetSand(coldDesert, 1.0e6, true).moved, "dry sub-zero desert still allows saltation");
 
     // 4. Vegetation cover shields its footprint fraction even over long intervals.
     auto vegetation = base;
     vegetation.state.landFlora = 1.0;
-    require(!geomorphology::transportSand(vegetation, 1.0e6, true).moved, "full land flora shields the entire bed");
+    require(!planet::transportPlanetSand(vegetation, 1.0e6, true).moved, "full land flora shields the entire bed");
     vegetation.state.landFlora = 0.5;
-    require(geomorphology::transportSand(vegetation, 1.0e12, true).moved &&
+    require(planet::transportPlanetSand(vegetation, 1.0e12, true).moved &&
             close(vegetation.crust.sediment[size_t(donor)], 0.5 * base.crust.sediment[size_t(donor)]) &&
             close(vegetation.crust.basaltSediment[size_t(donor)], 0.5 * base.crust.basaltSediment[size_t(donor)]),
             "a fixed vegetation footprint retains its share even over a long interval");
@@ -122,20 +123,20 @@ void testSphereWind() {
     // 5. Molten surface shields donor and blocks molten receivers.
     auto molten = base;
     molten.crust.magmaShare[size_t(donor)] = 0.40f;
-    require(!geomorphology::transportSand(molten, 1.0e6, true).moved, "molten donor cannot saltate");
+    require(!planet::transportPlanetSand(molten, 1.0e6, true).moved, "molten donor cannot saltate");
 
     // 6. Submerged lake/ocean bed cannot act as a donor, but can trap arriving sand.
     auto lakeBed = base;
     lakeBed.hydrology.freshwaterLevel[size_t(donor)] = 150.0;
-    require(!geomorphology::transportSand(lakeBed, 1.0e6, true).moved, "submerged lake bed cannot donate sand");
+    require(!planet::transportPlanetSand(lakeBed, 1.0e6, true).moved, "submerged lake bed cannot donate sand");
 
     // 7. Dry interval updates atmospheric datum consistently.
     auto unpublished = base;
     auto published = base;
     unpublished.climate.weatherDatumM = -5000.0;
-    weather::updateAtmosphericDatum(published);
-    require(geomorphology::transportSand(unpublished, 1.0, false).moved &&
-            geomorphology::transportSand(published, 1.0, false).moved &&
+    [&]() { auto _c = planet::planetClimateContext(published); return weather::updateAtmosphericDatum(_c); }();
+    require(planet::transportPlanetSand(unpublished, 1.0, false).moved &&
+            planet::transportPlanetSand(published, 1.0, false).moved &&
             unpublished.climate.weatherDatumM == published.climate.weatherDatumM &&
             unpublished.crust.sediment == published.crust.sediment &&
             unpublished.crust.basaltSediment == published.crust.basaltSediment,
@@ -143,7 +144,7 @@ void testSphereWind() {
 
     // 8. Downwind direction, exact rock conservation, and worker-count determinism.
     auto serial = base;
-    require(geomorphology::transportSand(serial, 1.0e4, true, nullptr).moved, "equatorial trade winds move dry sand");
+    require(planet::transportPlanetSand(serial, 1.0e4, true, nullptr).moved, "equatorial trade winds move dry sand");
     double felsicSum = 0.0, basaltSum = 0.0;
     bool downwindHit = false;
     for (unsigned k = 0; k < grid.degree[size_t(donor)]; ++k) {
@@ -194,8 +195,8 @@ void testSphereWind() {
     auto bigSerial = big;
     auto bigParallel = big;
     core::Workers workers(4);
-    require(geomorphology::transportSand(bigSerial, 1.0e4, true, nullptr).moved &&
-            geomorphology::transportSand(bigParallel, 1.0e4, true, &workers).moved &&
+    require(planet::transportPlanetSand(bigSerial, 1.0e4, true, nullptr).moved &&
+            planet::transportPlanetSand(bigParallel, 1.0e4, true, &workers).moved &&
             bigSerial.crust.sediment == bigParallel.crust.sediment &&
             bigSerial.crust.basaltSediment == bigParallel.crust.basaltSediment,
             "parallel and serial wind transport match bit-for-bit");

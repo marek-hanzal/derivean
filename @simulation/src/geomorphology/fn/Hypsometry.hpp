@@ -1,9 +1,9 @@
 #pragma once
 
+#include "geomorphology/type/GeomorphologyContext.hpp"
+
 #include <string>
 #include <vector>
-
-namespace derivean::planet { struct Planet; }
 
 namespace derivean::geomorphology {
 
@@ -51,7 +51,7 @@ struct HypsometryGate {
     std::vector<std::string> failures;
 };
 
-Hypsometry measureHypsometry(const planet::Planet& planet);
+Hypsometry measureHypsometry(const HypsometryInput& input);
 HypsometryGate checkHypsometry(const Hypsometry& h);
 void printHypsometry(const Hypsometry& h, const HypsometryGate* gate = nullptr);
 

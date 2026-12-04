@@ -1,23 +1,22 @@
 #include "volcanism/fn/VolcanicTerrain.hpp"
 
-#include "seismology/fn/GeoEvents.hpp"
-#include "terrain/fn/Terrain.hpp"
+#include "volcanism/fn/VolcanicEvents.hpp"
 
 namespace derivean::volcanism {
 
-void locateVolcanicVents(planet::Planet& planet) {
-    planet.volcanism.vents.clear();
-    if (!planet.tectonics.nucleated || !planet.grid) return;
-    for (const seismology::GeoSite& site : seismology::extractGeoSites(planet))
-        if (site.kind == seismology::GeoEventKind::Eruption) planet.volcanism.vents.push_back({site});
+void locateVolcanicVents(VolcanicVentContext& ctx) {
+    ctx.volcanism.vents.clear();
+    if (!ctx.siteInput.nucleated || !ctx.siteInput.grid) return;
+    for (const seismology::GeoSite& site : extractVolcanicSites(ctx.siteInput))
+        if (site.kind == seismology::GeoEventKind::Eruption) ctx.volcanism.vents.push_back({site});
     // The eruption stores a rock datum. Its live mouth adds flow deposits
     // when queried, so refreshing the datum must exclude those layers.
-    for (VolcanicVent& vent : planet.volcanism.vents) {
+    for (VolcanicVent& vent : ctx.volcanism.vents) {
         auto& site = vent.site;
-        const auto terrain = terrain::sampleTerrain(planet, site.unitDir);
-        const auto& deposit = terrain.volcanicDeposit;
-        site.ventElevationM = terrain.ground - deposit.lavaM - deposit.pyroclastM + deposit.iceMeltM;
-        site.submarine = terrain::waterSurface(terrain) > terrain.ground;
+        const auto surface = ctx.surface(site.unitDir, 0.0);
+        const auto& deposit = surface.deposit;
+        site.ventElevationM = surface.ground - deposit.lavaM - deposit.pyroclastM + deposit.iceMeltM;
+        site.submarine = surface.water > surface.ground;
     }
 }
 

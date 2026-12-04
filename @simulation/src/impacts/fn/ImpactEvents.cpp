@@ -27,17 +27,17 @@ geometry::Vec3 randomSphereDir(uint64_t key) {
     return {r * core::exact::cos(phi), r * core::exact::sin(phi), z};
 }
 
-std::vector<ImpactEvent> collectImpactEvents(const planet::Planet& planet, double fromSeconds, double toSeconds) {
+std::vector<ImpactEvent> collectImpactEvents(const ImpactView& view, double fromSeconds, double toSeconds) {
     std::vector<ImpactEvent> events;
-    if (!planet.grid || planet.topography.elevation.size() != size_t(planet.grid->cells)
+    if (!view.grid || view.topography.elevation.size() != size_t(view.grid->cells)
         || !std::isfinite(fromSeconds) || !std::isfinite(toSeconds)
         || toSeconds < fromSeconds
         || std::abs(fromSeconds) > 1.0e15 || std::abs(toSeconds) > 1.0e15) return events;
 
     const bool pointQuery = (toSeconds == fromSeconds);
-    const grid::IcoGrid& grid = *planet.grid;
+    const grid::IcoGrid& grid = *view.grid;
     const size_t n = size_t(grid.cells);
-    const double flux = planetaryImpactFlux(planet.time);
+    const double flux = planetaryImpactFlux(view.time);
     // Brown et al. (2002) terrestrial bolide cadence: ~30 meter-scale (>= 1.0 m, ~0.1 kt)
     // bolides per year globally at flux = 1.0 (~0.0137 per 4-hour window), scaling directly
     // with deep-time bombardment flux during Hadean/LHB.
@@ -49,7 +49,7 @@ std::vector<ImpactEvent> collectImpactEvents(const planet::Planet& planet, doubl
     const int64_t firstWin = int64_t(std::floor((fromSeconds - kMaxEventDurationSec) / kLiveWindowSec));
     const int64_t lastWin = int64_t(std::floor(toSeconds / kLiveWindowSec));
     for (int64_t w = firstWin; w <= lastWin; ++w) {
-        const uint64_t winKey = planet.seed ^ (uint64_t(w) * 0x517cc1b727220a95ULL) ^ 0x424f4c494445ULL;
+        const uint64_t winKey = view.seed ^ (uint64_t(w) * 0x517cc1b727220a95ULL) ^ 0x424f4c494445ULL;
         int count = 0;
         if (lambda <= 20.0) {
             const double expNegLambda = core::exact::exp(-lambda);
@@ -67,7 +67,7 @@ std::vector<ImpactEvent> collectImpactEvents(const planet::Planet& planet, doubl
             count = std::clamp(int(std::llround(lambda + std::sqrt(lambda) * z)), 0, 64);
         }
         for (int s = 0; s < count; ++s) {
-            const uint64_t key = planet.seed
+            const uint64_t key = view.seed
                                ^ (uint64_t(w) * 0x517cc1b727220a95ULL)
                                ^ (uint64_t(s) * 0x9e3779b97f4a7c15ULL)
                                ^ 0x424f4c494445ULL;
@@ -92,7 +92,7 @@ std::vector<ImpactEvent> collectImpactEvents(const planet::Planet& planet, doubl
 
             const geometry::Vec3 dir = randomSphereDir(key ^ 0x77ULL);
             const size_t cell = size_t(grid::locateCell(grid, dir));
-            const auto environment = impactEnvironment(planet, cell);
+            const auto environment = impactEnvironment(view, cell);
             const auto sc = computeImpactScaling(diamM, velKmS, angleDeg, kind, environment);
             const double durSec = std::clamp(1800.0 + 900.0 * core::exact::log10(std::max(1.0, sc.tntKilotons + 1.0)),
                                              1800.0, kMaxEventDurationSec);
@@ -110,7 +110,7 @@ std::vector<ImpactEvent> collectImpactEvents(const planet::Planet& planet, doubl
             // Consistent 3D radiant direction matching `angleDeg` above the local horizon.
             const geometry::Vec3 entry = normalized(dir * core::exact::sin(thetaRad) + horizRadiant * core::exact::cos(thetaRad));
 
-            const bool ocean = environment.waterDepthM > 0.0 && planet.ocean.oceanWet.size() == n && planet.ocean.oceanWet[cell] != 0;
+            const bool ocean = environment.waterDepthM > 0.0 && view.ocean.oceanWet.size() == n && view.ocean.oceanWet[cell] != 0;
 
             ImpactEvent ev{};
             ev.id = core::scramble(key);
@@ -126,7 +126,7 @@ std::vector<ImpactEvent> collectImpactEvents(const planet::Planet& planet, doubl
             ev.impactorMassKg = sc.impactorMassKg;
             ev.energyJoules = sc.energyJoules;
             ev.tntKilotons = sc.tntKilotons;
-            ev.surfaceAltitudeM = planet.topography.elevation[cell] + environment.waterDepthM;
+            ev.surfaceAltitudeM = view.topography.elevation[cell] + environment.waterDepthM;
             ev.airburstAltM = sc.airburst ? sc.airburstAltM : 0.0;
             ev.craterDiameterM = sc.airburst ? 0.0 : sc.finalDiameterM;
             ev.ellipticity = sc.ellipticity;
@@ -148,13 +148,13 @@ std::vector<ImpactEvent> collectImpactEvents(const planet::Planet& planet, doubl
 
 } // namespace
 
-std::vector<ImpactEvent> activeImpactEvents(const planet::Planet& planet, double calendarSeconds) {
-    return collectImpactEvents(planet, calendarSeconds, calendarSeconds);
+std::vector<ImpactEvent> activeImpactEvents(const ImpactView& view, double calendarSeconds) {
+    return collectImpactEvents(view, calendarSeconds, calendarSeconds);
 }
 
-std::vector<ImpactEvent> impactEventsInWindow(const planet::Planet& planet,
+std::vector<ImpactEvent> impactEventsInWindow(const ImpactView& view,
                                               double fromSeconds, double toSeconds) {
-    return collectImpactEvents(planet, fromSeconds, toSeconds);
+    return collectImpactEvents(view, fromSeconds, toSeconds);
 }
 
 } // namespace derivean::impacts

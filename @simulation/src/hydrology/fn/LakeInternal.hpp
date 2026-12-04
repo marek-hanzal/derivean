@@ -45,8 +45,8 @@ struct Pond {
     bool joinedDuringStep{};
 };
 
-bool shallowFirst(const planet::Planet& planet, int32_t a, int32_t b);
-std::vector<Terrace> lakeTerraces(const planet::Planet& planet, const LakeBasin& lake,
+bool shallowFirst(const HydrologyContext& ctx, int32_t a, int32_t b);
+std::vector<Terrace> lakeTerraces(const HydrologyContext& ctx, const LakeBasin& lake,
                                   std::span<const double> runoff, bool settling);
 double capacityOf(const std::vector<Terrace>& terraces, double spill);
 std::vector<Terrace>::const_iterator terraceAbove(const std::vector<Terrace>& terraces, double volume);
@@ -55,17 +55,17 @@ double integrateLake(const std::vector<Terrace>& terraces, double inflow, double
 double fundedVolume(double initial, double available);
 LakeBalance balanceLake(const LakeBasin& lake, const std::vector<Terrace>& terraces,
                         double capacity, double dtYears, double& available, bool settling);
-void placeLakeWater(planet::Planet& planet, const LakeBasin& lake, const std::vector<Terrace>& terraces,
+void placeLakeWater(HydrologyContext& ctx, const LakeBasin& lake, const std::vector<Terrace>& terraces,
                     double capacity, double volume);
 double yearsToRecede(const Pond& pond, double targetVolume);
 
-std::vector<Pond> localPonds(const planet::Planet& planet, const LakeBasin& outer, const LakeWater& water);
-void locateSpill(const planet::Planet& planet, std::vector<Pond>& ponds, int32_t id,
+std::vector<Pond> localPonds(const HydrologyContext& ctx, const LakeBasin& outer, const LakeWater& water);
+void locateSpill(const HydrologyContext& ctx, std::vector<Pond>& ponds, int32_t id,
                  const LakeBasin& outer, const LakeWater& water, bool settling);
-LakeBalance combinePonds(planet::Planet& planet, std::vector<Pond>& ponds, const LakeBasin& outer,
+LakeBalance combinePonds(HydrologyContext& ctx, std::vector<Pond>& ponds, const LakeBasin& outer,
                          const LakeWater& water, double& available, double dtYears, bool settling);
 
-void exchangeLakeWater(planet::Planet& planet, std::span<double> evaporation,
+void exchangeLakeWater(HydrologyContext& ctx, std::span<double> evaporation,
                        std::span<double> riverAllowance, double netToLand);
 
 } // namespace derivean::hydrology::detail

@@ -1,6 +1,7 @@
 // Planetary geology audit CLI (534 lines): runs deep-time evolution, prints
 // physical Earth-reference diagnostics, honeycomb/Nyquist terrain sensors,
 // optional --fail-fast guardrails, and renders equirectangular PNG maps.
+#include "planet/fn/SurfaceContext.hpp"
 #include "Arguments.hpp"
 
 #include "astronomy/constant/Sky.hpp"
@@ -151,7 +152,7 @@ TerrainArtifactDiag measureTerrainArtifacts(const planet::Planet& p) {
 
 std::string checkFailFastGuardrails(const planet::Planet& p, const TerrainArtifactDiag& td, double uLidCmYr, double felKm, double basMeanKm) {
     const double rErr = tectonics::rockBudgetError(planetRockBudgetInput(p)), wErr = waterBudgetError(p);
-    const double cErr = carbon::carbonBudgetError(p), caErr = carbon::calciumBudgetError(p);
+    const double cErr = carbon::carbonBudgetError(planet::planetCarbonView(p)), caErr = carbon::calciumBudgetError(planet::planetCarbonView(p));
     if (!std::isfinite(p.state.mantlePotentialKelvin) || !std::isfinite(p.climate.surfaceKelvin) || !std::isfinite(uLidCmYr))
         return "non-finite state detected";
     if (rErr > 1.0e-12 || wErr > 1.0e-12 || cErr > 1.0e-12 || caErr > 1.0e-12)
@@ -388,7 +389,7 @@ int sphereAuditCommand(const Arguments& arguments) {
     size_t nVents = planet.volcanism.vents.size(), nDryVents = 0;
     for (const auto& v : planet.volcanism.vents) if (!v.site.submarine) ++nDryVents;
     std::printf("Final budgets: rock=%.3e water=%.3e carbon=%.3e calcium=%.3e underthrust=%zu vents=%zu(dry=%zu)\n",
-        tectonics::rockBudgetError(planetRockBudgetInput(planet)), waterBudgetError(planet), carbon::carbonBudgetError(planet), carbon::calciumBudgetError(planet),
+        tectonics::rockBudgetError(planetRockBudgetInput(planet)), waterBudgetError(planet), carbon::carbonBudgetError(planet::planetCarbonView(planet)), carbon::calciumBudgetError(planet::planetCarbonView(planet)),
         planet.tectonics.underthrust.size(), nVents, nDryVents);
     std::printf("Water split %%: surf=%.1f ice=%.1f vap=%.1f esc=%.1f mantle=%.1f bound=%.1f slab=%.1f magma=%.1f\n",
         planet.ocean.surfaceWater * invW, planet.ledger.iceSheetWater * invW, vaporWaterVolume(planet) * invW,
@@ -408,7 +409,7 @@ int sphereAuditCommand(const Arguments& arguments) {
         qAt(landHeights, 0.25), qAt(landHeights, 0.50), qAt(landHeights, 0.75),
         qAt(landHeights, 0.95), qAt(landHeights, 1.0),
         qAt(oceanDepths, 0.0), qAt(oceanDepths, 0.50));
-    const geomorphology::Hypsometry hypso = geomorphology::measureHypsometry(planet);
+    const geomorphology::Hypsometry hypso = geomorphology::measureHypsometry(planet::planetHypsometryInput(planet));
     const geomorphology::HypsometryGate hypsoGate = geomorphology::checkHypsometry(hypso);
     geomorphology::printHypsometry(hypso, checkHypso ? &hypsoGate : nullptr);
     const TerrainArtifactDiag td = measureTerrainArtifacts(planet);
@@ -462,12 +463,12 @@ int sphereAuditCommand(const Arguments& arguments) {
         }
         const double cPerM3 = mantleMass > 0.0 ? planet.carbon.mantleMol * petrology::BasaltDensity / mantleMass : 0.0;
         const double rawRidgeC = carbonSrcKm3Yr * 1.0e9 * cPerM3 / 1.0e12;
-        const double weatherTmol = carbon::weatherableCationsMol(planet, planet.state.co2Bar * 1.0e5, planet.carbon.oceanPH, 1.0, &workers) / 1.0e12;
+        const double weatherTmol = carbon::weatherableCationsMol(planet::planetCarbonView(planet), planet.state.co2Bar * 1.0e5, planet.carbon.oceanPH, 1.0, &workers) / 1.0e12;
         std::printf("Melt/Carbon diag: posDiv=%.2f km2/yr (rift=%.2f intact=%.2f trenchAdj=%.2f dipole=%.2f cont=%.2f, cells=%d rift>0.5=%d) | rdgVol(rift=%.2f intact=%.2f) km3/yr | basFrac=%.3f | rawC=%.1f Tmol/yr wthr(pH%.2f)=%.1f Tmol/yr | C(atm=%.2g mnt=%.2g carb=%.2g bur=%.2g slb=%.2g)\n",
             posDivKm2Yr, riftDivKm2Yr, intactDivKm2Yr, trenchAdjDivKm2Yr, dipoleDivKm2Yr, contDivKm2Yr,
             posDivCells, riftCells,
             riftRidgeKm3Yr, intactRidgeKm3Yr, basaltFrac, rawRidgeC, planet.carbon.oceanPH, weatherTmol,
-            carbon::atmosphericCarbonMol(planet), planet.carbon.mantleMol, planet.carbon.carbonateMol,
+            carbon::atmosphericCarbonMol(planet::planetCarbonView(planet)), planet.carbon.mantleMol, planet.carbon.carbonateMol,
             planet.carbon.buriedCarbonateMol, planet.carbon.slabMol);
     }
     if (enableProfile) {

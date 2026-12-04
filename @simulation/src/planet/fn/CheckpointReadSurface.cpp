@@ -1,11 +1,11 @@
 #include "planet/fn/CheckpointCodec.hpp"
 
-#include "geomorphology/type/Landform.hpp"
+#include "landform/type/Landform.hpp"
 #include "grid/fn/DetailGrid.hpp"
-#include "hydrology/fn/ChannelMesh.hpp"
+#include "channels/fn/ChannelMesh.hpp"
 #include "hydrology/fn/ChannelProfile.hpp"
-#include "hydrology/type/Channels.hpp"
-#include "hydrology/type/RiverWater.hpp"
+#include "channels/type/Channels.hpp"
+#include "channels/type/RiverWater.hpp"
 
 #include <cmath>
 #include <numeric>
@@ -17,7 +17,7 @@ bool readPlanetSurface(BinReader& r, Planet& p) {
     bool hasLandform = false;
     r.flag(hasLandform);
     if (hasLandform) {
-        auto lf = std::make_shared<geomorphology::Landform>();
+        auto lf = std::make_shared<landform::Landform>();
         lf->grid = grid::makeDetailGrid(p.grid);
         r.pod(lf->years);
         r.vecPod(lf->relief);
@@ -29,7 +29,7 @@ bool readPlanetSurface(BinReader& r, Planet& p) {
             r.pod(cutCount);
             if (!r.ok || cutCount == 0 || cutCount > uint64_t(p.grid->triangles.size()) * 16ULL)
                 return false;
-            auto ch = std::make_shared<hydrology::Channels>();
+            auto ch = std::make_shared<channels::Channels>();
             ch->cuts.resize(size_t(cutCount));
             for (auto& cut : ch->cuts) {
                 r.pod(cut.rim);
@@ -50,7 +50,7 @@ bool readPlanetSurface(BinReader& r, Planet& p) {
                     if (!std::isfinite(d) || d < 0.0) return false;
                 }
             }
-            hydrology::indexChannels(*p.grid, *ch);
+            channels::indexChannels(*p.grid, *ch);
             lf->channels = std::move(ch);
         }
         p.landform = std::move(lf);
@@ -59,7 +59,7 @@ bool readPlanetSurface(BinReader& r, Planet& p) {
     bool hasRiverWater = false;
     r.flag(hasRiverWater);
     if (hasRiverWater) {
-        auto rw = std::make_shared<hydrology::RiverWater>();
+        auto rw = std::make_shared<channels::RiverWater>();
         r.pod(rw->volumeM3);
         r.pod(rw->priorSurfaceWater);
         r.pod(rw->priorSeaLevel);

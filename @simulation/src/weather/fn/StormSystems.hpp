@@ -1,8 +1,8 @@
 #pragma once
 
-#include "planet/type/Planet.hpp"
 #include "weather/type/SpectralAir.hpp"
 #include "weather/type/StormCell.hpp"
+#include "weather/type/WeatherContext.hpp"
 
 #include <limits>
 #include <utility>
@@ -22,12 +22,12 @@ struct SupercellTornado {
 
 // Seeds initial active global hurricanes, extratropical comma cyclones, and severe continental supercells
 // directly from the planet's live ocean temperature, land mask, and baroclinic storm tracks.
-void initStormSystems(SpectralAir& air, const planet::Planet& planet);
+void initStormSystems(SpectralAir& air, const SpectralAirContext& ctx);
 
 // Advances every storm cell on S²: T42 steering + Coriolis beta-drift, WISHE warm-ocean intensification /
 // landfall decay, baroclinic occlusion, diurnal supercell growth, retirement, and organic new storm genesis.
 // Optional `stepEndTime` anchors `StormCell::centerTime` to the calendar clock (DREV-017).
-void stepStormSystems(SpectralAir& air, const planet::Planet& planet, double dt,
+void stepStormSystems(SpectralAir& air, const SpectralAirContext& ctx, double dt,
                       double stepEndTime = std::numeric_limits<double>::quiet_NaN());
 
 // Evaluates exact analytic Holland hurricane vortex + spiral rainbands + pinhole eye, extratropical comma head

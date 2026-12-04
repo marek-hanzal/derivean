@@ -1,4 +1,6 @@
 // Cohesive player locomotion, swimming, walkable freshwater ice, water-current/vortex drift, wind/storm drag, and collision recovery (358 lines).
+#include "volcanism/fn/VolcanicAsh.hpp"
+#include "planet/fn/SurfaceContext.hpp"
 #include "game/type/Player.hpp"
 #include "terrain/fn/Terrain.hpp"
 #include "weather/constant/Weather.hpp"
@@ -68,7 +70,7 @@ bool clearOfGround(const Game& game, Position feet) {
         for (int dx = -1; dx <= 1; ++dx) {
             const double lx = feet[0] + dx * ChunkMeters, lz = feet[2] + dz * ChunkMeters;
             const geometry::Vec3 u = geometry::normalized(game.anchor.up * game.anchor.radius + game.anchor.east * lx + game.anchor.south * lz);
-            highest = std::max(highest, terrain::sampleTerrain(game.nature.sphere.planet, u, &hint).ground);
+            highest = std::max(highest, terrain::sampleTerrain(planet::planetTerrainContext(game.nature.sphere.planet), u, &hint).ground);
         }
     return feet[1] - highest > SettledClearance;
 }
@@ -77,7 +79,7 @@ bool clearOfGround(const Game& game, Position feet) {
 
 terrain::TerrainColumn footingColumnAt(Game& game, Position point) {
     const geometry::Vec3 u = geometry::normalized(game.anchor.up * game.anchor.radius + game.anchor.east * point[0] + game.anchor.south * point[2]);
-    return terrain::sampleTerrain(game.nature.sphere.planet, u, &game.terrainCellHint);
+    return terrain::sampleTerrain(planet::planetTerrainContext(game.nature.sphere.planet), u, &game.terrainCellHint);
 }
 
 Footing footingAt(Game& game, Position point, const terrain::TerrainColumn* cached) {
@@ -105,7 +107,7 @@ Footing footingAt(Game& game, Position point, const terrain::TerrainColumn* cach
     if (depth > (river ? 0.0 : 0.05)) {
         const auto& sw = game.nature.sphere;
         const geometry::Vec3 u = geometry::normalized(geometry::localToEcef(game.anchor, point[0], inlandLevel, point[2]));
-        const auto air = weather::sampleSpectralAirAt(sw.air, u, inlandLevel - weather::weatherDatum(sw.planet),
+        const auto air = volcanism::sampleVolcanicSpectralAir(sw.air, u, inlandLevel - weather::weatherDatum((sw.planet).climate),
                                                  sw.activeEvents, sw.instant.seconds);
         double meanTempC = air.temperature - 273.15;
         if (sw.planet.grid && sw.planet.climate.temperature.size() == size_t(sw.planet.grid->cells)) {

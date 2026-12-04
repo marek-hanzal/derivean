@@ -1,4 +1,5 @@
 // Cohesive real-time game loop & floating-origin ENU world session coordinator (918 lines).
+#include "planet/fn/SurfaceContext.hpp"
 #include "game/fn/DebrisSplash.hpp"
 #include "terrain/fn/Terrain.hpp"
 #include "weather/constant/Weather.hpp"
@@ -89,8 +90,8 @@ bool isSolidAfterReanchor(const Game& game, const geometry::TangentAnchor& ancho
     const double ly = (double(point.y) + 0.5) * double(VoxelSize);
     const double lz = (double(point.z) + 0.5) * double(VoxelSize);
     const geometry::Vec3 u = geometry::normalized(anchor.up * anchor.radius + anchor.east * lx + anchor.south * lz);
-    const terrain::TerrainColumn col = terrain::sampleTerrain(game.nature.sphere.planet, u);
-    const Material m = terrain::solidAt(game.nature.sphere.planet, col, u, ly);
+    const terrain::TerrainColumn col = terrain::sampleTerrain(planet::planetTerrainContext(game.nature.sphere.planet), u);
+    const Material m = terrain::solidAt(col, u, ly);
     return m != Material::Air && materialInfo(m).matter != Matter::Liquid;
 }
 
@@ -655,7 +656,7 @@ Frame advance(Game& game, const Command& command) {
         const geometry::TangentAnchor prevAnchor = game.anchor;
         flushEdits(game);
         const geometry::Vec3 u = geometry::normalized(*command.teleportSphere);
-        const terrain::TerrainColumn col = terrain::sampleTerrain(game.nature.sphere.planet, u);
+        const terrain::TerrainColumn col = terrain::sampleTerrain(planet::planetTerrainContext(game.nature.sphere.planet), u);
         const double surface = std::max(col.ground, terrain::waterSurface(col));
         ensurePlayableFloor(game.world, surface);
         const double feetY = surface + (game.flying ? 60.0 : 2.5);
@@ -738,10 +739,10 @@ Frame advance(Game& game, const Command& command) {
                                           mailbox = std::move(mailbox)]() mutable {
                 for (int done = 0; done < 8 && (targetSec - airCopy->timeSeconds) >= weather::WeatherStepSeconds; ++done) {
                     const astronomy::Instant sub{.epoch = baseInstant.epoch, .seconds = airCopy->timeSeconds, .age = baseInstant.age};
-                    volcanism::advanceVolcanicForcing(*airCopy, *planetSnap, geoSites, sub.seconds, weather::WeatherStepSeconds);
-                    const auto stepImp = impacts::activeImpactEvents(*planetSnap, sub.seconds);
-                    impacts::injectImpactEjectaDust(*airCopy, *planetSnap, stepImp, weather::WeatherStepSeconds);
-                    weather::stepSpectralAir(*airCopy, *planetSnap, sub, weather::WeatherStepSeconds);
+                    volcanism::advanceVolcanicForcing(*airCopy, planet::planetVolcanicAshContext(*planetSnap), geoSites, sub.seconds, weather::WeatherStepSeconds);
+                    const auto stepImp = impacts::activeImpactEvents(planet::planetImpactView(*planetSnap), sub.seconds);
+                    impacts::injectImpactEjectaDust(*airCopy, planet::planetImpactView(*planetSnap), stepImp, weather::WeatherStepSeconds);
+                    weather::stepSpectralAir(*airCopy, planet::planetSpectralAirContext(*planetSnap), sub, weather::WeatherStepSeconds);
                 }
                 GlobalWeatherMap gw = packGlobalWeatherSnapshot(*airCopy);
                 mailbox->post(AirJobResult{ticket, std::move(*airCopy), std::move(gw)});

@@ -7,10 +7,9 @@
 
 namespace derivean::volcanism {
 
-std::vector<VolcanicFlowSample> volcanicFlowsNear(const planet::World& world, geometry::Vec3 observer,
+std::vector<VolcanicFlowSample> volcanicFlowsNear(const VolcanicFlowState& state, geometry::Vec3 observer,
                                                   double maxRangeM, size_t limit) {
     std::vector<VolcanicFlowSample> samples;
-    const auto& state = world.volcanicFlows;
     if (!state.deposits || limit == 0 || maxRangeM <= 0.0) return samples;
     const double arc = maxRangeM / geometry::PlanetRadius;
     const double cellReach = VolcanicFlowCellM * VolcanicFlowHalfCells * 1.42;

@@ -78,12 +78,12 @@ struct VolcanicDebit {
 };
 
 // Conservatively debit emitted dense-rock volcanic volume (lava + pyroclast + proximal + ash)
-// from local planet.crust.magmaticCrust (or deep mantle feeder ledger) into planet.ledger.liveVolcanic*
-// rather than double-crediting planet.crust.{felsic,basalt,sediment} alongside VolcanicDepositRegion.
+// from local ctx.crust.magmaticCrust (or deep mantle feeder ledger) into ctx.liveVolcanic*
+// rather than double-crediting ctx.crust.{felsic,basalt,sediment} alongside VolcanicDepositRegion.
 // Exsolved magmatic H2O enters atmospheric vapour directly without mutating dry freshwaterCellM3.
-VolcanicDebit debitVolcanicEmission(planet::Planet& planet, int32_t siteCell, bool silicic, double totalM3) {
-    if (!(totalM3 > 0.0) || !planet.grid || siteCell < 0) return {};
-    const size_t n = size_t(planet.grid->cells);
+VolcanicDebit debitVolcanicEmission(VolcanicFlowContext& ctx, int32_t siteCell, bool silicic, double totalM3) {
+    if (!(totalM3 > 0.0) || !ctx.grid || siteCell < 0) return {};
+    const size_t n = size_t(ctx.grid->cells);
     const size_t i = size_t(siteCell);
     if (i >= n) return {};
 
@@ -97,16 +97,16 @@ VolcanicDebit debitVolcanicEmission(planet::Planet& planet, int32_t siteCell, bo
         stock.water = std::max(0.0, stock.water - releasedW);
         if (releasedW > 0.0) {
             // Exsolved volcanic steam enters the atmospheric vapour residual directly.
-            const double debited = std::min(planet.ledger.magmaticWater, releasedW);
-            planet.ledger.magmaticWater -= debited;
+            const double debited = std::min(ctx.magmaticWater, releasedW);
+            ctx.magmaticWater -= debited;
         }
         return taken;
     };
 
     double remaining = totalM3;
     VolcanicDebit debit;
-    if (planet.crust.magmaticCrust.size() == n) {
-        auto& mc = planet.crust.magmaticCrust[i];
+    if (ctx.crust.magmaticCrust.size() == n) {
+        auto& mc = ctx.crust.magmaticCrust[i];
         if (silicic) {
             const double fromFelsic = takeStock(mc.felsic, remaining);
             debit.felsicM3 += fromFelsic;
@@ -121,21 +121,21 @@ VolcanicDebit debitVolcanicEmission(planet::Planet& planet, int32_t siteCell, bo
         }
     }
     if (remaining > 0.0) {
-        if (silicic && planet.ledger.interiorFelsic > 0.0) {
-            const double takeF = std::min(planet.ledger.interiorFelsic, remaining);
-            planet.ledger.interiorFelsic -= takeF;
+        if (silicic && ctx.interiorFelsic > 0.0) {
+            const double takeF = std::min(ctx.interiorFelsic, remaining);
+            ctx.interiorFelsic -= takeF;
             debit.felsicM3 += takeF;
             remaining -= takeF;
         }
-        if (remaining > 0.0 && planet.ledger.interiorBasalt > 0.0) {
-            const double takeB = std::min(planet.ledger.interiorBasalt, remaining);
-            planet.ledger.interiorBasalt -= takeB;
+        if (remaining > 0.0 && ctx.interiorBasalt > 0.0) {
+            const double takeB = std::min(ctx.interiorBasalt, remaining);
+            ctx.interiorBasalt -= takeB;
             debit.basaltM3 += takeB;
             remaining -= takeB;
         }
     }
-    planet.ledger.liveVolcanicFelsic += debit.felsicM3;
-    planet.ledger.liveVolcanicBasalt += debit.basaltM3;
+    ctx.liveVolcanicFelsic += debit.felsicM3;
+    ctx.liveVolcanicBasalt += debit.basaltM3;
     return debit;
 }
 
@@ -183,7 +183,7 @@ std::vector<PlannedFlow> planVolcanicFlows(std::span<const seismology::GeoSite> 
     return into;
 }
 
-void emitVolcanicFlow(VolcanicFlowState& state, planet::Planet& planet, const PlannedFlow& flow,
+void emitVolcanicFlow(VolcanicFlowState& state, VolcanicFlowContext& ctx, const PlannedFlow& flow,
                       double from, double to, bool lavaWindow, std::map<int32_t, VolcanicFlowEdits>& changes) {
     constexpr double DenseAshRockKgM3 = 2600.0;
     const auto& s = flow.stages;
@@ -193,7 +193,7 @@ void emitVolcanicFlow(VolcanicFlowState& state, planet::Planet& planet, const Pl
     const double ash = lavaWindow ? (flow.event.ashRateKgS / DenseAshRockKgM3) * flowOverlap(to - LavaTick, to, flow.event.startSeconds, flow.event.durationSec) : 0.0;
     const double requested = current + lava + proximal + ash;
     if (!(requested > 0.0)) return;
-    const VolcanicDebit debit = debitVolcanicEmission(planet, flow.event.cell, flow.event.silicic, requested);
+    const VolcanicDebit debit = debitVolcanicEmission(ctx, flow.event.cell, flow.event.silicic, requested);
     const double sourced = debit.total();
     if (!(sourced > 0.0)) return;
     const double scale = std::min(1.0, sourced / requested);

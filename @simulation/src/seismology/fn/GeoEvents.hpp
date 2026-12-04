@@ -1,21 +1,33 @@
 #pragma once
 
-#include "planet/type/Planet.hpp"
+#include "grid/type/IcoGrid.hpp"
+#include "ocean/type/OceanState.hpp"
+#include "rheology/type/LidState.hpp"
 #include "seismology/type/GeoEvents.hpp"
+#include "tectonics/type/CrustState.hpp"
 
+#include <cstdint>
 #include <vector>
 
 namespace derivean::seismology {
 
-// Extracts well-spaced active subduction/fault seismic zones and volcanic arc/rift vents from planet::Planet.
-std::vector<GeoSite> extractGeoSites(const planet::Planet& planet);
+struct SeismicSiteInput {
+    const grid::IcoGrid* grid{};
+    const rheology::LidState& lid;
+    const tectonics::CrustState& crust;
+    const ocean::OceanState& ocean;
+    bool nucleated{};
+};
 
-// Evaluates all deterministically active earthquakes and chamber-fed volcanic eruptions.
-std::vector<GeoEvent> activeGeoEvents(const planet::Planet& planet, const std::vector<GeoSite>& sites,
-                                      double calendarSeconds);
+// Extracts well-spaced active subduction/fault seismic zones.
+std::vector<GeoSite> extractSeismicSites(const SeismicSiteInput& input);
+
+// Evaluates all deterministically active earthquakes.
+std::vector<GeoEvent> activeEarthquakes(uint64_t seed, const std::vector<GeoSite>& sites,
+                                        double calendarSeconds);
 
 // Sources whose ocean waves can still be in flight, independent of earthquake display duration.
-std::vector<GeoEvent> recentTsunamiSources(const planet::Planet& planet, const std::vector<GeoSite>& sites,
+std::vector<GeoEvent> recentTsunamiSources(uint64_t seed, const std::vector<GeoSite>& sites,
                                            double calendarSeconds, double historySeconds);
 
 // Computes active global counts and nearest earthquake / volcanic eruption distance (km) relative to `unitDir`.

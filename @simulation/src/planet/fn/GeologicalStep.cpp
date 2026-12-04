@@ -1,10 +1,11 @@
+#include "planet/fn/SurfaceContext.hpp"
 #include "planet/fn/PlanetInternal.hpp"
 
 #include "carbon/fn/Carbon.hpp"
 #include "coast/fn/CoastErosion.hpp"
-#include "geomorphology/fn/AeolianWind.hpp"
+#include "aeolian/fn/AeolianWind.hpp"
 #include "geomorphology/fn/Landform.hpp"
-#include "hydrology/fn/RiverWater.hpp"
+#include "channels/fn/RiverWater.hpp"
 #include "hydrology/fn/Rivers.hpp"
 #include "impacts/fn/Impacts.hpp"
 #include "magmatism/fn/HeatPipes.hpp"
@@ -33,7 +34,7 @@ void runGeologicalStep(Planet& planet, double dtYears, core::Workers* workers,
                        MantleFeedbackScratch& feedback) {
     profile::StepProfile* prof = profile::activeProfile();
     if (prof) prof->steps.fetch_add(1, std::memory_order_relaxed);
-    hydrology::drainRivers(planet);
+    { auto rctx = planetRiverWaterContext(planet); channels::drainRivers(rctx); }
     const double previous = planet.time;
     const bool wasWet = planet.ocean.surfaceWater > 0.0;
     const double potential = planet.state.mantlePotentialKelvin;
@@ -116,7 +117,7 @@ void runGeologicalStep(Planet& planet, double dtYears, core::Workers* workers,
     equilibrateElevationAndWater(planet, prof, workers, planet.ocean.surfaceWater > 0.0 || wasWet, false, settleWater);
     {
         profile::ScopedTimer timer(prof ? &prof->climateUs : nullptr);
-        weather::updateMeanRain(planet, workers);
+        { auto cctx = planetClimateContext(planet); weather::updateMeanRain(cctx, workers); }
     }
     tectonics::updateCrustGeotherm(planetCrustGeothermInput(planet), workers);
     const bool weathered = wasWet && planet.ocean.surfaceWater > 0.0;
@@ -142,7 +143,7 @@ void runGeologicalStep(Planet& planet, double dtYears, core::Workers* workers,
             stepRiverExchange.assign(size_t(planet.grid->cells), tectonics::SurfaceExchange{});
             {
                 profile::ScopedTimer timer(prof ? &prof->riversUs : nullptr);
-                hydrology::erodeSurface(planet, dtYears, stepRiverExchange);
+                { auto hctx = planetHydrologyContext(planet); hydrology::erodeSurface(hctx, dtYears, stepRiverExchange); }
             }
             for (size_t i = 0; i < stepRiverExchange.size(); ++i) {
                 for (size_t k = 0; k < 4; ++k) planet.hydrology.landformExchange[i].removedM3[k] += stepRiverExchange[i].removedM3[k];
@@ -159,10 +160,10 @@ void runGeologicalStep(Planet& planet, double dtYears, core::Workers* workers,
                                     planet.ledger.boundWater, planet.ledger.eroded, planet.ledger.deposited},
                                    dtYears, workers, planet.hydrology.landformExchange);
             }
-            geomorphology::AeolianWindStep wind{};
+            aeolian::AeolianWindStep wind{};
             {
                 profile::ScopedTimer timer(prof ? &prof->windUs : nullptr);
-                wind = geomorphology::transportSand(planet, dtYears, true, workers, planet.hydrology.landformExchange);
+                wind = transportPlanetSand(planet, dtYears, true, workers, planet.hydrology.landformExchange);
             }
             const bool eroded = (planet.ledger.eroded != priorEroded) || wind.moved;
             if (eroded) {
@@ -195,10 +196,10 @@ void runGeologicalStep(Planet& planet, double dtYears, core::Workers* workers,
     } else {
         std::fill(planet.hydrology.riverDischarge.begin(), planet.hydrology.riverDischarge.end(), 0.0f);
         planet.hydrology.landformExchange.resize(size_t(planet.grid->cells));
-        geomorphology::AeolianWindStep wind{};
+        aeolian::AeolianWindStep wind{};
         {
             profile::ScopedTimer timer(prof ? &prof->windUs : nullptr);
-            wind = geomorphology::transportSand(planet, dtYears, false, workers, planet.hydrology.landformExchange);
+            wind = transportPlanetSand(planet, dtYears, false, workers, planet.hydrology.landformExchange);
         }
         if (wind.moved) {
             equilibrateElevationAndWater(planet, prof, workers, planet.ocean.surfaceWater > 0.0 || wasWet, false, settleWater);
@@ -208,7 +209,8 @@ void runGeologicalStep(Planet& planet, double dtYears, core::Workers* workers,
     const double carbonDtYears = (weathered || planet.ocean.surfaceWater <= 0.0) ? dtYears : 0.0;
     {
         profile::ScopedTimer timer(prof ? &prof->carbonUs : nullptr);
-        carbon::stepCarbon(planet, carbonDtYears, workers,
+        auto cctx = planetCarbonContext(planet);
+        carbon::stepCarbon(cctx, carbonDtYears, workers,
                          hasStepRiverExchange ? std::span<const tectonics::SurfaceExchange>(stepRiverExchange)
                                               : std::span<const tectonics::SurfaceExchange>{});
     }
@@ -217,7 +219,7 @@ void runGeologicalStep(Planet& planet, double dtYears, core::Workers* workers,
     {
         profile::ScopedTimer timer(prof ? &prof->impactsUs : nullptr);
         std::vector<impacts::ImpactShock> shocks;
-        impacted = impacts::stepPlanetaryImpacts(planet, previous, planet.time, workers, &shocks);
+        { auto ictx = planetImpactContext(planet); impacted = impacts::stepPlanetaryImpacts(ictx, previous, planet.time, workers, &shocks); }
         for (const auto& shock : shocks) planet.events.record(shock);
     }
     if (impacted) {
@@ -225,7 +227,7 @@ void runGeologicalStep(Planet& planet, double dtYears, core::Workers* workers,
         postGeomChanged = true;
         {
             profile::ScopedTimer timer(prof ? &prof->carbonUs : nullptr);
-            carbon::stepCarbon(planet, 0.0, workers);
+            { auto cctx = planetCarbonContext(planet); carbon::stepCarbon(cctx, 0.0, workers); }
         }
     }
     if (postGeomChanged) tectonics::updateCrustGeotherm(planetCrustGeothermInput(planet), workers);
@@ -235,7 +237,7 @@ void runGeologicalStep(Planet& planet, double dtYears, core::Workers* workers,
     }
     {
         profile::ScopedTimer timer(prof ? &prof->landformUs : nullptr);
-        geomorphology::advanceLandform(planet, workers, dtYears, weathered);
+        { auto lctx = planetAdvanceLandformContext(planet); geomorphology::advanceLandform(lctx, workers, dtYears, weathered); }
     }
 }
 

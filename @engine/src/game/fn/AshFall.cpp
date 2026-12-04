@@ -1,3 +1,4 @@
+#include "planet/fn/SurfaceContext.hpp"
 #include "game/type/AshFall.hpp"
 #include "terrain/fn/Terrain.hpp"
 
@@ -107,7 +108,7 @@ void settleColumn(Game& game, Cell key) {
     if (target <= 0) return;
     auto& checked = ash.checked[key];
     checked = {streamColumn->second.surfaceTicket, target};
-    const auto terrain = terrain::sampleTerrain(world.planet, mid);
+    const auto terrain = terrain::sampleTerrain(planet::planetTerrainContext(world.planet), mid);
     const double standingWater = terrain::waterSurface(terrain);
 
     std::array<CoverDeposit, ChunkSide * ChunkSide> requests;

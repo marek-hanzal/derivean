@@ -1,7 +1,7 @@
 #pragma once
 
-#include "planet/type/Planet.hpp"
 #include "terrain/type/TerrainColumn.hpp"
+#include "terrain/type/TerrainContext.hpp"
 
 #include <cstdint>
 
@@ -22,18 +22,17 @@ double marineSurface(const TerrainColumn& column);
 // GlobeMesh (3D globe map), and SphereClouds (snowline parity).
 double snowCover(double tempK, double aboveSea, double slope, double precip);
 
-// Lock-free terrain column evaluation on S^2 (reads immutable Planet only).
+// Lock-free terrain column evaluation on S^2.
 // `filterMeters` > 0 applies smooth analytic Nyquist low-pass filtering for coarse LOD grids.
-TerrainColumn sampleTerrain(const planet::Planet& planet, geometry::Vec3 unitDir, int32_t* cellHint = nullptr,
+TerrainColumn sampleTerrain(const TerrainContext& ctx, geometry::Vec3 unitDir, int32_t* cellHint = nullptr,
                             double filterMeters = 0.0);
-TerrainColumn sampleTerrain(const planet::Planet& planet, const grid::TriangleSample& tri, geometry::Vec3 unitDir,
+TerrainColumn sampleTerrain(const TerrainContext& ctx, const grid::TriangleSample& tri, geometry::Vec3 unitDir,
                             double filterMeters = 0.0, int32_t coarseFace = -1);
 
 // Solid terrain material at `(unitDir, altitude)` from a pre-evaluated terrain column (Air above ground).
-material::Material solidAt(const planet::Planet& planet, const TerrainColumn& col, geometry::Vec3 unitDir,
-                           double altitude);
+material::Material solidAt(const TerrainColumn& col, geometry::Vec3 unitDir, double altitude);
 
 // Underlying solid bedrock material beneath surface cover for charts/stratigraphy (never Air or soil cover; DREV-032).
-material::Material bedrockAt(const planet::Planet& planet, const TerrainColumn& col, geometry::Vec3 unitDir);
+material::Material bedrockAt(const TerrainColumn& col, geometry::Vec3 unitDir);
 
 } // namespace derivean::terrain

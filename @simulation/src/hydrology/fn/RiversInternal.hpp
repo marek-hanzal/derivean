@@ -118,9 +118,9 @@ inline constexpr double MarineMudOverRockErodibility =
     (BasaltTensileMpa / MarineMudTensileMpa) * (BasaltTensileMpa / MarineMudTensileMpa);
 
 RiverWorkspace& riverWorkspace();
-RiverNetwork& routeWater(planet::Planet& planet, double dtYears, bool settling = false,
+RiverNetwork& routeWater(HydrologyContext& ctx, double dtYears, bool settling = false,
                          RiverFunding* riverFunding = nullptr);
-void accumulateNetworkFlow(planet::Planet& planet, RiverWorkspace& ws, const RouteContext& ctx,
+void accumulateNetworkFlow(HydrologyContext& ctx, RiverWorkspace& ws, const RouteContext& route,
                            double dtYears, bool settling, RiverFunding* riverFunding);
 
 double riverChannelWidthM(double dischargeM3Yr, double maxWidthM);
@@ -130,25 +130,25 @@ double streamPowerRateMYr(double dischargeM3Yr, double maxWidthM);
 double unifiedStreamPowerEfficiency();
 double channelEffectiveSettlingMYr(double dischargeM3Yr, double widthM, double slope);
 
-tectonics::SurfaceCut entrainRiverBed(planet::Planet& planet, size_t cell, double drop, double reach,
+tectonics::SurfaceCut entrainRiverBed(HydrologyContext& ctx, size_t cell, double drop, double reach,
                                 double discharge, double incomingDepositDepthM, double dtYears,
                                 tectonics::SurfaceExchange* exchange);
-void routeFluvialCell(planet::Planet& planet, RiverWorkspace& ws, size_t i, int32_t below,
+void routeFluvialCell(HydrologyContext& ctx, RiverWorkspace& ws, size_t i, int32_t below,
                       double dtYears, const SedimentLoad& incoming, tectonics::SurfaceExchange* transfers,
                       tectonics::SurfaceCut& entrained, SedimentLoad& outgoing, double& releasedWater);
 
 double snowSublimationMYr(double kelvin);
-void routeGlacialCell(planet::Planet& planet, RiverWorkspace& ws, size_t i, int32_t below,
+void routeGlacialCell(HydrologyContext& ctx, RiverWorkspace& ws, size_t i, int32_t below,
                       double dtYears, const SedimentLoad& incoming, tectonics::SurfaceExchange* transfers,
                       tectonics::SurfaceCut& entrained, SedimentLoad& outgoing, double& releasedWater);
 
-void depositRiverLoad(planet::Planet& planet, RiverWorkspace& ws, size_t i, int32_t below,
+void depositRiverLoad(HydrologyContext& ctx, RiverWorkspace& ws, size_t i, int32_t below,
                       double laidFelsic, double laidBasalt, tectonics::SurfaceExchange* transfers);
-void flushSinkRingSpill(planet::Planet& planet, RiverWorkspace& ws, std::span<tectonics::SurfaceExchange> exchange);
-void erodeHillslopes(planet::Planet& planet, RiverWorkspace& ws, std::span<const double> preCover,
+void flushSinkRingSpill(HydrologyContext& ctx, RiverWorkspace& ws, std::span<tectonics::SurfaceExchange> exchange);
+void erodeHillslopes(HydrologyContext& ctx, RiverWorkspace& ws, std::span<const double> preCover,
                      double dtYears, std::span<tectonics::SurfaceExchange> exchange, double& releasedWater);
 
-void routeMarineMouths(planet::Planet& planet, RiverWorkspace& ws, double dtYears,
+void routeMarineMouths(HydrologyContext& ctx, RiverWorkspace& ws, double dtYears,
                        std::span<tectonics::SurfaceExchange> exchange, double& releasedWater);
 
 } // namespace derivean::hydrology::detail

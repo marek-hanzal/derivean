@@ -11,7 +11,7 @@
 namespace derivean::water {
 
 WaterFlowGrid buildWaterFlowGrid(
-    const planet::Planet& planet,
+    const terrain::TerrainContext& ctx,
     geometry::Vec3 moonDir,
     const geometry::TangentAnchor& anchor,
     double centerX,
@@ -27,12 +27,12 @@ WaterFlowGrid buildWaterFlowGrid(
     double refAirTempC,
     double refElevM) {
     WaterFlowGrid g{};
-    const bool hasOcean = planet.ocean.surfaceWater > 0.0 && seaLevel > -50000.0;
-    const bool hasRetainedSea = !hasOcean && planet.ocean.surfaceWater > 0.0 &&
-        std::any_of(planet.ocean.marinePoolLevel.begin(), planet.ocean.marinePoolLevel.end(),
+    const bool hasOcean = ctx.ocean.surfaceWater > 0.0 && seaLevel > -50000.0;
+    const bool hasRetainedSea = !hasOcean && ctx.ocean.surfaceWater > 0.0 &&
+        std::any_of(ctx.ocean.marinePoolLevel.begin(), ctx.ocean.marinePoolLevel.end(),
                     [](double height) { return height != ocean::DryWaterLevel; });
-    if (!hasOcean && !hasRetainedSea && !planet.riverWater &&
-        std::none_of(planet.hydrology.freshwaterLevel.begin(), planet.hydrology.freshwaterLevel.end(),
+    if (!hasOcean && !hasRetainedSea && !ctx.riverWater &&
+        std::none_of(ctx.hydrology.freshwaterLevel.begin(), ctx.hydrology.freshwaterLevel.end(),
                      [](double height) { return height > -50000.0; })) return g;
     const int n = WaterFlowGridSize;
     const size_t cells = size_t(n) * size_t(n);
@@ -43,12 +43,12 @@ WaterFlowGrid buildWaterFlowGrid(
 
     WaterFlowTerrain scratch;
     auto& cached = terrain ? *terrain : scratch;
-    if (!cached.hasPlanet || cached.planetSeed != planet.seed || cached.planetTime != planet.time
+    if (!cached.hasPlanet || cached.planetSeed != ctx.seed || cached.planetTime != ctx.time
         || !sameAnchor(cached.anchor, anchor) || cached.originX != g.originX || cached.originZ != g.originZ
         || cached.centers.size() != cells || cached.midpoints.size() != 2 * cells) {
         cached.hasPlanet = true;
-        cached.planetSeed = planet.seed;
-        cached.planetTime = planet.time;
+        cached.planetSeed = ctx.seed;
+        cached.planetTime = ctx.time;
         cached.anchor = anchor;
         cached.originX = g.originX;
         cached.originZ = g.originZ;
@@ -60,7 +60,7 @@ WaterFlowGrid buildWaterFlowGrid(
                 const double wz = g.originZ + (z + 0.5) * g.cell;
                 for (int x = 0; x < n; ++x) {
                     const double wx = g.originX + (x + 0.5) * g.cell;
-                    cached.centers[size_t(z) * size_t(n) + size_t(x)] = terrainAt(planet, anchor, wx, wz, rowHint, g.cell * 0.65);
+                    cached.centers[size_t(z) * size_t(n) + size_t(x)] = terrainAt(ctx, anchor, wx, wz, rowHint, g.cell * 0.65);
                 }
             }
         };
@@ -88,12 +88,12 @@ WaterFlowGrid buildWaterFlowGrid(
     const geometry::Vec3 centerDir = localUnitDir(anchor, centerX, centerZ);
     double centerMeanC = refAirTempC;
     double centerMacroElev = refElevM;
-    if (planet.grid && planet.climate.temperature.size() == size_t(planet.grid->cells)) {
-        const grid::TriangleSample cTri = grid::locateTriangle(*planet.grid, centerDir, -1);
-        centerMeanC = grid::sampleField(planet.climate.temperature, cTri) - 273.15;
-        if (planet.topography.elevation.size() == size_t(planet.grid->cells)) {
-            centerMacroElev = grid::sampleField(planet.topography.elevation, cTri);
-            // Ocean cells store SST in planet.temperature at sea level, never at submerged seabed elevation.
+    if (ctx.climate.temperature.size() == size_t(ctx.grid.cells)) {
+        const grid::TriangleSample cTri = grid::locateTriangle(ctx.grid, centerDir, -1);
+        centerMeanC = grid::sampleField(ctx.climate.temperature, cTri) - 273.15;
+        if (ctx.topography.elevation.size() == size_t(ctx.grid.cells)) {
+            centerMacroElev = grid::sampleField(ctx.topography.elevation, cTri);
+            // Ocean cells store SST in ctx.temperature at sea level, never at submerged seabed elevation.
             if (hasOcean) centerMacroElev = std::max(centerMacroElev, seaLevel);
         }
     }
@@ -135,34 +135,14 @@ WaterFlowGrid buildWaterFlowGrid(
         if (wet.owner != WetOwner::Dry) g.waterDepth[idx] = float(wet.height - col.ground);
     }
 
-    connectWetFacesAndBodies(g, planet, anchor, cached, ground, surface, owner, hasOcean, baseSea);
+    connectWetFacesAndBodies(g, ctx, anchor, cached, ground, surface, owner, hasOcean, baseSea);
     if (std::find(g.medium.begin(), g.medium.end(), WaterMedium::Fresh) != g.medium.end()) {
         estimateInlandWindFetch(g, windX, windZ);
     }
-    solveWaterFlowVelocities(g, {planet, anchor, cached, ground, surface, discharge, owner,
+    solveWaterFlowVelocities(g, {ctx, anchor, cached, ground, surface, discharge, owner,
                                  ekmanX, ekmanZ, tideUx, tideUz, refAirTempC, refElevM, centerMeanC, centerMacroElev});
     advectPlumeAndVorticity(g);
     return g;
-}
-
-WaterFlowGrid buildWaterFlowGrid(
-    const planet::World& world,
-    const geometry::TangentAnchor& anchor,
-    double centerX,
-    double centerZ,
-    double seaLevel,
-    double tideHeight,
-    double springNeap,
-    double windX,
-    double windZ,
-    double calendarSeconds,
-    WaterFlowTerrain* terrain,
-    core::Workers* pool,
-    double refAirTempC,
-    double refElevM) {
-    return buildWaterFlowGrid(
-        world.planet, world.sky.moon, anchor, centerX, centerZ, seaLevel, tideHeight,
-        springNeap, windX, windZ, calendarSeconds, terrain, pool, refAirTempC, refElevM);
 }
 
 } // namespace derivean::water

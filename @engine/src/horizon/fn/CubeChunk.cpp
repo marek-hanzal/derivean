@@ -1,6 +1,7 @@
 // Direct column-surface LOD chunk builder with anisotropic vertical resolution (`yEdgeOf`),
 // analytic Nyquist mip-filtering (`filterMeters = edge`), per-cube thermal & water bathymetry
 // encoding, and curvature-safe merged water sheets (452 lines).
+#include "planet/fn/SurfaceContext.hpp"
 #include "horizon/type/CubeChunk.hpp"
 #include "terrain/fn/Terrain.hpp"
 
@@ -78,7 +79,7 @@ CubeColumn buildCubes(const planet::Planet& planet, const geometry::TangentAncho
             const double lx = originX + (i + 0.5) * edge;
             CubeColumnSample& cell = at(i, j);
             cell.dir = geometry::normalized(anchor.up * anchor.radius + anchor.east * lx + anchor.south * lz);
-            cell.col = terrain::sampleTerrain(planet, cell.dir, &hint, edge);
+            cell.col = terrain::sampleTerrain(planet::planetTerrainContext(planet), cell.dir, &hint, edge);
             cell.wet = cell.col.oceanConnected && cell.col.ground < sea - WetDepth;
             cell.top = int(std::floor(cell.col.ground / yEdge + 0.5));
             if (!cell.wet && cell.col.riverLevel > cell.col.ground) {
@@ -97,7 +98,7 @@ CubeColumn buildCubes(const planet::Planet& planet, const geometry::TangentAncho
                 const double low = (double(cell.top) - 1.0) * yEdge;
                 const double high = std::min(double(cell.top) * yEdge, cell.col.ground);
                 const double altitude = low < high ? 0.5 * (low + high) : cell.col.ground - 0.5 * yEdge;
-                cell.topMaterial = terrain::solidAt(planet, cell.col, cell.dir, altitude);
+                cell.topMaterial = terrain::solidAt(cell.col, cell.dir, altitude);
             }
             if (material::voxelIsMolten(cell.topMaterial)) {
                 const geometry::Vec3 ecef = cell.dir * (anchor.radius + cell.col.ground);
@@ -202,7 +203,7 @@ CubeColumn buildCubes(const planet::Planet& planet, const geometry::TangentAncho
                 if (y == cell.top - 1) return cell.topMaterial;
                 if (covered) return cell.col.surface;
                 const double alt = std::min(cell.col.ground - 0.05, (double(y) + 0.5) * yEdge);
-                const Material m = terrain::solidAt(planet, cell.col, cell.dir, alt);
+                const Material m = terrain::solidAt(cell.col, cell.dir, alt);
                 return m == Material::Air ? Material::Limestone : m;
             };
             const auto thermAt = [&](int y, Material m) -> uint8_t {

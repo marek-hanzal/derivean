@@ -11,7 +11,7 @@
 namespace derivean::water {
 
 WaveForcing computeWaveForcing(
-    const planet::Planet& planet,
+    const terrain::TerrainContext& ctx,
     const geometry::TangentAnchor& anchor,
     double eyeX,
     double eyeZ,
@@ -28,14 +28,14 @@ WaveForcing computeWaveForcing(
     f.localBedDepth = std::max(0.25, localBedDepth);
     f.fetchMeters = 0.0;
     f.swellHeight = 0.0;
-    if (planet.ocean.surfaceWater <= 0.0 || seaLevel < -50000.0) return f;
+    if (ctx.ocean.surfaceWater <= 0.0 || seaLevel < -50000.0) return f;
 
     const double sea = seaLevel + tideHeight;
     int32_t hint = -1;
     const auto openAt = [&](double dx, double dz, double footprint) {
         const geometry::Vec3 direction = normalized(anchor.up * anchor.radius
             + anchor.east * (eyeX + dx) + anchor.south * (eyeZ + dz));
-        const auto column = terrain::sampleTerrain(planet, direction, &hint, footprint);
+        const auto column = terrain::sampleTerrain(ctx, direction, &hint, footprint);
         return column.oceanConnected && column.ground < sea - 0.15;
     };
     if (!openAt(0.0, 0.0, 0.0)) return f;
@@ -127,23 +127,6 @@ WaveForcing computeWaveForcing(
         }
     }
     return f;
-}
-
-WaveForcing computeWaveForcing(
-    const planet::World& world,
-    const geometry::TangentAnchor& anchor,
-    double eyeX,
-    double eyeZ,
-    double windX,
-    double windZ,
-    double seaLevel,
-    double tideHeight,
-    double localCurrentX,
-    double localCurrentZ,
-    double localBedDepth) {
-    return computeWaveForcing(
-        world.planet, anchor, eyeX, eyeZ, windX, windZ, seaLevel, tideHeight,
-        localCurrentX, localCurrentZ, localBedDepth);
 }
 
 } // namespace derivean::water

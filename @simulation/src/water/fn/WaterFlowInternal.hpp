@@ -108,7 +108,7 @@ inline Surface wetSurface(const WaterFlowTerrain::Column& col, bool hasOcean, do
 }
 
 struct FlowSolveInputs {
-    const planet::Planet& planet;
+    const terrain::TerrainContext& ctx;
     const geometry::TangentAnchor& anchor;
     const WaterFlowTerrain& cached;
     const std::vector<double>& ground;
@@ -125,11 +125,11 @@ struct FlowSolveInputs {
     double centerMacroElev{};
 };
 
-WaterFlowTerrain::Column terrainAt(const planet::Planet& planet, const geometry::TangentAnchor& anchor,
+WaterFlowTerrain::Column terrainAt(const terrain::TerrainContext& ctx, const geometry::TangentAnchor& anchor,
                                    double x, double z, int32_t& hint, double footprint);
 bool sameAnchor(const geometry::TangentAnchor& a, const geometry::TangentAnchor& b);
 void estimateInlandWindFetch(WaterFlowGrid& grid, double windX, double windZ);
-void connectWetFacesAndBodies(WaterFlowGrid& g, const planet::Planet& planet, const geometry::TangentAnchor& anchor,
+void connectWetFacesAndBodies(WaterFlowGrid& g, const terrain::TerrainContext& ctx, const geometry::TangentAnchor& anchor,
                               WaterFlowTerrain& cached, const std::vector<double>& ground,
                               const std::vector<double>& surface, const std::vector<WetOwner>& owner,
                               bool hasOcean, double baseSea);

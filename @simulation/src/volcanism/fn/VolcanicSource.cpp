@@ -204,7 +204,7 @@ PlinianColumn volcanicPlumeAt(const weather::SpectralAir& air, const seismology:
     return column;
 }
 
-VolcanicEffects volcanicEffectsAt(const weather::SpectralAir& air, const seismology::GeoEvent& eruption, geometry::Vec3 dir,
+weather::VolcanicEffects volcanicEffectsAt(const weather::SpectralAir& air, const seismology::GeoEvent& eruption, geometry::Vec3 dir,
                                   double altitude, double calendarSeconds) {
     if (eruption.kind != seismology::GeoEventKind::Eruption || eruption.submarine || calendarSeconds < eruption.startSeconds
         || calendarSeconds >= eruption.startSeconds + eruption.durationSec) return {};

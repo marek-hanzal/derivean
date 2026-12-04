@@ -1,3 +1,4 @@
+#include "planet/fn/SurfaceContext.hpp"
 #include "planet/fn/PlanetHeatInternal.hpp"
 
 #include "astronomy/constant/DeepTime.hpp"
@@ -144,7 +145,7 @@ void setSurface(Planet& planet, const SurfaceColumn& column, const rheology::Lid
     planet.ledger.trappedWater = mantleWater.trappedKgM2 / WaterToColumnMass;
     planet.ocean.surfaceWater = water.liquidKgM2 / WaterToColumnMass;
     if (carbon.mobileKgM2 > 0.0)
-        carbon::commitMagmaCarbon(planet, surface.dry.carbonWeightPa / physics::Gravity, surface.mantleCarbonKgM2);
+        { auto cctx = planetCarbonContext(planet); carbon::commitMagmaCarbon(cctx, surface.dry.carbonWeightPa / physics::Gravity, surface.mantleCarbonKgM2); }
 
     // Reversible magma-ocean rheological lock-up unified at phi_c = 0.35 (Monteux et al. 2016):
     // closes once shallow melt drops below 0.35 and peak surface cools below the 0.35 melt boundary,

@@ -1,6 +1,5 @@
 #include "hydrology/fn/LakeInternal.hpp"
 
-#include "planet/type/Planet.hpp"
 
 #include <algorithm>
 #include <stdexcept>
@@ -63,15 +62,15 @@ void closePondCapacity(Pond& pond) {
 
 } // namespace
 
-std::vector<Pond> localPonds(const planet::Planet& planet, const LakeBasin& outer, const LakeWater& water) {
+std::vector<Pond> localPonds(const HydrologyContext& ctx, const LakeBasin& outer, const LakeWater& water) {
     std::vector<Pond> ponds;
-    const auto& grid = *planet.grid;
+    const auto& grid = ctx.grid;
     const int32_t outerId = water.basinOf[outer.floor.front()];
     for (int32_t cell : outer.floor) {
         int32_t down = cell;
         for (int d = 0; d < grid.degree[cell]; ++d) {
             const int32_t adjacent = grid.neighbors[cell][d];
-            if (water.basinOf[adjacent] == outerId && shallowFirst(planet, adjacent, down))
+            if (water.basinOf[adjacent] == outerId && shallowFirst(ctx, adjacent, down))
                 down = adjacent;
         }
         if (down == cell) {
@@ -88,9 +87,9 @@ std::vector<Pond> localPonds(const planet::Planet& planet, const LakeBasin& oute
     return ponds;
 }
 
-void locateSpill(const planet::Planet& planet, std::vector<Pond>& ponds, int32_t id,
+void locateSpill(const HydrologyContext& ctx, std::vector<Pond>& ponds, int32_t id,
                  const LakeBasin& outer, const LakeWater& water, bool settling) {
-    const auto& grid = *planet.grid;
+    const auto& grid = ctx.grid;
     auto& pond = ponds[id];
     const int32_t outerId = water.basinOf[outer.floor.front()];
     pond.spill = {outer.spill};
@@ -100,17 +99,17 @@ void locateSpill(const planet::Planet& planet, std::vector<Pond>& ponds, int32_t
             if (water.basinOf[j] != outerId) continue;
             const int32_t neighbor = rootOf(ponds, water.pondOf[j]);
             if (id == neighbor) continue;
-            const Spill saddle{std::max(planet.topography.elevation[c], planet.topography.elevation[j]),
+            const Spill saddle{std::max(ctx.topography.elevation[c], ctx.topography.elevation[j]),
                                std::min(c, j), std::max(c, j), neighbor};
             if (saddle.key() < pond.spill.key()) pond.spill = saddle;
         }
     }
     pond.basin.spill = pond.spill.level;
-    pond.terraces = lakeTerraces(planet, pond.basin, water.runoff, settling);
+    pond.terraces = lakeTerraces(ctx, pond.basin, water.runoff, settling);
     pond.capacity = capacityOf(pond.terraces, pond.basin.spill);
 }
 
-LakeBalance combinePonds(planet::Planet& planet, std::vector<Pond>& ponds, const LakeBasin& outer,
+LakeBalance combinePonds(HydrologyContext& ctx, std::vector<Pond>& ponds, const LakeBasin& outer,
                          const LakeWater& water, double& available, double dtYears, bool settling) {
     LakeBalance discharge;
     std::vector<size_t> visited(ponds.size(), 0);
@@ -159,9 +158,9 @@ LakeBalance combinePonds(planet::Planet& planet, std::vector<Pond>& ponds, const
                 peer.basin.floor.insert(peer.basin.floor.end(), pond.basin.floor.begin(), pond.basin.floor.end());
                 std::inplace_merge(peer.basin.floor.begin(), peer.basin.floor.begin() + ptrdiff_t(priorCount),
                                    peer.basin.floor.end(),
-                                   [&](int32_t a, int32_t b) { return shallowFirst(planet, a, b); });
+                                   [&](int32_t a, int32_t b) { return shallowFirst(ctx, a, b); });
                 pond.parent = receiver;
-                locateSpill(planet, ponds, receiver, outer, water, settling);
+                locateSpill(ctx, ponds, receiver, outer, water, settling);
                 closePondCapacity(peer);
                 ++route;
             }

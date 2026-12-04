@@ -1,9 +1,9 @@
 #pragma once
 
 #include "geometry/type/Vec3.hpp"
-#include "planet/type/Planet.hpp"
 #include "spectral/fn/SpectralBasis.hpp"
 #include "weather/type/SpectralAir.hpp"
+#include "weather/type/WeatherContext.hpp"
 
 #include <vector>
 
@@ -26,8 +26,8 @@ struct AirStepWorkspace {
     std::vector<double> modeDamp, modeCos, modeSin;
 };
 
-void advectSpectralAirRows(SpectralAir& air, const planet::Planet& planet, AirStepWorkspace& aws,
+void advectSpectralAirRows(SpectralAir& air, const SpectralAirContext& ctx, AirStepWorkspace& aws,
                            geometry::Vec3 sunDir, double toaFlux, double dt, core::Workers* workers);
-void stepSpectralAirMoisture(SpectralAir& air, const planet::Planet& planet, AirStepWorkspace& aws, double dt);
+void stepSpectralAirMoisture(SpectralAir& air, const SpectralAirContext& ctx, AirStepWorkspace& aws, double dt);
 
 } // namespace derivean::weather

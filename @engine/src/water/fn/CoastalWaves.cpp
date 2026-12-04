@@ -1,4 +1,5 @@
 // Cohesive coastal swash, ocean-path checks wave-driven spray, and tsunami boundary inflow (about 400 lines).
+#include "planet/fn/SurfaceContext.hpp"
 #include "water/fn/CoastalWaves.hpp"
 #include "terrain/fn/Terrain.hpp"
 #include "astronomy/fn/Sky.hpp"
@@ -77,7 +78,7 @@ bool isOpenExteriorSea(const OceanBoundary& ocean, int vx, int passY, int vz) {
                 (double(vx) + 0.5) * double(VoxelSize),
                 double(passY) * double(VoxelSize),
                 (double(vz) + 0.5) * double(VoxelSize)));
-            const terrain::TerrainColumn col = terrain::sampleTerrain(*planet, u);
+            const terrain::TerrainColumn col = terrain::sampleTerrain(planet::planetTerrainContext(*planet), u);
             return col.oceanConnected && col.ground < baseSea;
         }
         return false;
@@ -308,7 +309,7 @@ void stepTsunamiCoast(WaterState& water, const VoxelWorld& world, const planet::
     if (sphere.tsunamis.sources.empty() || !sphere.planet.grid) return;
     const auto& planet = sphere.planet;
     const double meanSea = planet.ocean.seaLevel;
-    const double waterHeightAboveDatum = meanSea - weather::weatherDatum(planet);
+    const double waterHeightAboveDatum = meanSea - weather::weatherDatum((planet).climate);
     astronomy::Instant coastalInstant = sphere.instant;
     coastalInstant.seconds = calendarSeconds;
     const astronomy::Sky sky = calendarSeconds == sphere.instant.seconds ? sphere.sky : astronomy::skyAt(coastalInstant);
