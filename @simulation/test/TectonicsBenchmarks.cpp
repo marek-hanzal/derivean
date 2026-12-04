@@ -16,6 +16,7 @@
 #include "planet/fn/Planet.hpp"
 #include "planet/fn/SurfaceContext.hpp"
 #include "rheology/fn/LidStrength.hpp"
+#include "tectonics/fn/BasinSubsidence.hpp"
 #include "tectonics/fn/ColumnLoad.hpp"
 #include "tectonics/fn/Crust.hpp"
 #include "tectonics/fn/CrustCut.hpp"
@@ -542,11 +543,418 @@ void checkAthySedimentScrapingAndMegathrustSymmetry() {
     }
 }
 
+void checkWave6SlabGuideOuterRiseAndPullApart() {
+    // 1. Elsasser (1969) / Bott (1993) / Conrad & Lithgow-Bertelloni (2002) tensile stress guide:
+    //    exact Mohr-Coulomb hydrostatic extensional capacity at 35 km (~2.58 TN/m < 5.3 TN/m),
+    //    whereas mature 95 km oceanic plate exceeds the 5.3 TN/m Schellart (2004) net slab-pull ceiling.
+    const double guide35 = tectonics::plateTensileGuideNPerM(35'000.0);
+    const double guide95 = tectonics::plateTensileGuideNPerM(95'000.0);
+    require(guide35 > 2.4e12 && guide35 < 2.8e12 && guide35 < tectonics::MaxNetSlabPullNPerM,
+            "Elsasser (1969) / Bott (1993) 35 km oceanic plate tensile guide is ~2.58 TN/m (< 2.8 TN/m)");
+    require(guide95 > tectonics::MaxNetSlabPullNPerM,
+            "mature 95 km oceanic plate transmits the full 5.3 TN/m Schellart (2004) ceiling");
+
+    // 2. computeSlabForcing: (a) buoyant negative attached mass injects ZERO backward kick & drag
+    //    (Gurnis et al. 2004), (b) single-edge 95 km donor distributes 50/50 onto trailing outer-rise
+    //    conserving exact total force magnitude & area-weighted drag (Watts 2001; Elsasser 1969),
+    //    (c) thin 35 km donor caps at plateTensileGuideNPerM(35 km), and (d) multi-edge concave donor
+    //    caps at effective trench diameter 2*sqrt(A/pi).
+    auto runSlabCase = [](double lidM, std::initializer_list<std::pair<int, double>> edgeMasses) {
+        auto p = planet::evolvePlanet(42, 0.0, 2);
+        const auto& grid = *p.grid;
+        const size_t n = size_t(grid.cells);
+        p.state.magmaOceanClosed = true;
+        p.state.mantlePotentialKelvin = 1600.0;
+        p.climate.surfaceKelvin = 288.0;
+        p.state.surfaceThermalResponse = 0.0;
+        p.state.lithosphereM = lidM;
+        p.lid.solidLid.assign(n, float(lidM));
+        p.lid.velocity.assign(n, geometry::Vec3{});
+        p.mantleTemp.assign(n, 0.0f);
+        p.tectonics.underthrust.clear();
+        p.tectonics.slabPullMass.assign(n, std::array<double, 6>{});
+        for (const auto& [k, kg] : edgeMasses) {
+            tectonics::SlabPathContact c{};
+            c.donor = 0;
+            c.edge = grid.cellEdges[0][size_t(k)];
+            c.path.signedAttachedKg = kg;
+            p.tectonics.underthrust.push_back(c);
+        }
+        std::vector<double> cachedLid(n, lidM), localMantleK(n, 1600.0);
+        std::vector<geometry::Vec3> basalTarget(n, geometry::Vec3{});
+        std::vector<tectonics::ColumnLoad> loads(n);
+        for (size_t i = 0; i < n; ++i) loads[i].sinking.excessKgM2 = 1.5e6;
+        std::vector<geometry::Vec3> slabPull(n);
+        std::vector<double> drag(n, 0.0), triComp(grid.triangles.size(), 1.0), stressGuide(n, 0.0);
+        const tectonics::SlabForcingContext sctx{grid, p.crust, p.lid, p.tectonics, p.mantleTemp,
+                                                 p.time, p.climate.surfaceKelvin, p.state.surfaceThermalResponse,
+                                                 p.state.mantlePotentialKelvin, p.state.lithosphereM};
+        const tectonics::SlabForcingView sview{cachedLid, basalTarget, localMantleK, loads, {}};
+        tectonics::SlabForcingResult sout{slabPull, drag, triComp, stressGuide};
+        tectonics::computeSlabForcing(sctx, sview, sout, nullptr);
+        return std::tuple{p, slabPull, drag};
+    };
+
+    // (a) Buoyant negative attached mass -> exact zero force and drag everywhere.
+    {
+        auto [p, pull, drag] = runSlabCase(60'000.0, {{0, -1.0e20}});
+        double maxPull = 0.0, maxDrag = 0.0;
+        for (size_t i = 0; i < pull.size(); ++i) {
+            maxPull = std::max(maxPull, length(pull[i]));
+            maxDrag = std::max(maxDrag, drag[i]);
+        }
+        require(maxPull == 0.0 && maxDrag == 0.0,
+                "Gurnis et al. (2004) buoyant negative slab contact never injects zero-drag backward kicks");
+    }
+
+    // (b) 95 km single-edge donor: exact 50/50 split onto trailing outer-rise conserving total force & drag.
+    {
+        auto [p, pull, drag] = runSlabCase(95'000.0, {{0, 1.0e20}});
+        const auto& grid = *p.grid;
+        const int over = grid.neighbors[0][0];
+        const double edgeLen = grid.edges[size_t(grid.cellEdges[0][0])].length;
+        const double expectedDonorTotalN = std::min(
+            tectonics::MaxNetSlabPullNPerM * edgeLen,
+            tectonics::MaxNetSlabPullNPerM * (2.0 * std::sqrt(grid.area[0] / std::numbers::pi)));
+        double donorAndOuterForceMag = length(pull[0]);
+        double donorAndOuterAreaDrag = grid.area[0] * drag[0];
+        int outerCount = 0;
+        for (uint8_t k = 0; k < grid.degree[0]; ++k) {
+            const int nb = grid.neighbors[0][k];
+            if (nb == over) continue;
+            const double f = length(pull[size_t(nb)]);
+            if (f > 0.0) {
+                ++outerCount;
+                donorAndOuterForceMag += f;
+                donorAndOuterAreaDrag += grid.area[size_t(nb)] * drag[size_t(nb)];
+            }
+        }
+        require(outerCount >= 1, "Watts (2001) / Elsasser (1969) outer-rise gather populates trailing seaward ring");
+        requireNear(length(pull[0]), 0.5 * expectedDonorTotalN, 1.0e-12,
+                    "donor retains exactly 50% of horizontal slab pull when trailing outer-rise exists");
+        requireNear(donorAndOuterForceMag, expectedDonorTotalN, 1.0e-12,
+                    "outer-rise gather conserves exact total horizontal slab-pull magnitude");
+        requireNear(donorAndOuterAreaDrag, 2.0 * grid.area[0] * drag[0], 1.0e-12,
+                    "outer-rise gather conserves exact area-weighted passive drag");
+    }
+
+    // (b2) Stress-guide-bounded megathrust decoupling & outer-rise donorStressGuide continuity:
+    //      mature 95 km donor decouples the megathrust and propagates donorStressGuide onto its
+    //      trailing outer-rise ring, while a thin 4 km lid with low tensile capacity stays coupled.
+    //      Also verifies empty triCompliance/donorStressGuide outputs do not crash, and overriding
+    //      trench suction respects both plateTensileGuideNPerM and terminalSlabSpeed drag cap.
+    {
+        auto evalGuideAndComp = [](double lidM) {
+            auto p = planet::evolvePlanet(42, 0.0, 2);
+            const auto& grid = *p.grid;
+            const size_t n = size_t(grid.cells);
+            p.state.magmaOceanClosed = true;
+            p.state.mantlePotentialKelvin = 1600.0;
+            p.climate.surfaceKelvin = 288.0;
+            p.state.surfaceThermalResponse = 0.0;
+            p.state.lithosphereM = lidM;
+            p.lid.solidLid.assign(n, float(lidM));
+            p.lid.velocity.assign(n, geometry::Vec3{});
+            p.mantleTemp.assign(n, 0.0f);
+            const int eIdx = grid.cellEdges[0][0];
+            const auto& edge = grid.edges[size_t(eIdx)];
+            p.tectonics.underthrust.clear();
+            tectonics::SlabPathContact c{};
+            c.donor = 0;
+            c.edge = eIdx;
+            c.path.signedAttachedKg = 1.0e20;
+            p.tectonics.underthrust.push_back(c);
+            std::vector<double> cachedLid(n, lidM), localMantleK(n, 1600.0);
+            std::vector<geometry::Vec3> basalTarget(n, geometry::Vec3{});
+            std::vector<tectonics::ColumnLoad> loads(n);
+            for (size_t i = 0; i < n; ++i) loads[i].sinking.excessKgM2 = 1.5e6;
+            std::vector<geometry::Vec3> slabPull(n);
+            std::vector<double> drag(n, 0.0), triComp(grid.triangles.size(), 1.0), stressGuide(n, 0.0);
+            const tectonics::SlabForcingContext sctx{grid, p.crust, p.lid, p.tectonics, p.mantleTemp,
+                                                     p.time, p.climate.surfaceKelvin, p.state.surfaceThermalResponse,
+                                                     p.state.mantlePotentialKelvin, p.state.lithosphereM};
+            const tectonics::SlabForcingView sview{cachedLid, basalTarget, localMantleK, loads, {}};
+            tectonics::SlabForcingResult sout{slabPull, drag, triComp, stressGuide};
+            tectonics::computeSlabForcing(sctx, sview, sout, nullptr);
+            double maxOuterGuide = 0.0;
+            const int over = grid.neighbors[0][0];
+            for (uint8_t k = 0; k < grid.degree[0]; ++k) {
+                const int nb = grid.neighbors[0][k];
+                if (nb != over) maxOuterGuide = std::max(maxOuterGuide, stressGuide[size_t(nb)]);
+            }
+            return std::pair{triComp[size_t(edge.triA)], maxOuterGuide};
+        };
+        const auto [comp95, outerGuide95] = evalGuideAndComp(95'000.0);
+        const auto [comp4, outerGuide4] = evalGuideAndComp(4'000.0);
+        require(comp95 < 0.05 && outerGuide95 > 0.10,
+                "mature 95 km trench decouples megathrust and propagates donorStressGuide to outer-rise ring");
+        require(comp4 > comp95,
+                "stress-guide-bounded megathrust decoupling stays tighter on thin 4 km lid than 95 km lid");
+
+        // Overriding trench suction cap (MaxTrenchSuctionShare * plateTensileGuide * 2*sqrt(A/pi)) &
+        // rollback vCap <= terminalSlabSpeed (Goes et al. 2008; Schellart et al. 2007), plus empty optional spans.
+        auto pSuc = planet::evolvePlanet(42, 0.0, 2);
+        const auto& grid = *pSuc.grid;
+        const size_t n = size_t(grid.cells);
+        const int over = 0;
+        pSuc.state.magmaOceanClosed = true;
+        pSuc.state.mantlePotentialKelvin = 1600.0;
+        pSuc.climate.surfaceKelvin = 288.0;
+        pSuc.state.surfaceThermalResponse = 0.0;
+        pSuc.state.lithosphereM = 95'000.0;
+        pSuc.lid.solidLid.assign(n, 95'000.0f);
+        pSuc.lid.solidLid[size_t(over)] = 35'000.0f; // thin overriding sliver
+        pSuc.lid.velocity.assign(n, geometry::Vec3{});
+        pSuc.mantleTemp.assign(n, 300.0f); // hot local mantle anomaly -> high raw rollbackSpeed
+        pSuc.tectonics.underthrust.clear();
+        for (uint8_t k = 0; k < 3; ++k) {
+            tectonics::SlabPathContact c{};
+            c.donor = grid.neighbors[size_t(over)][k];
+            c.edge = grid.cellEdges[size_t(over)][k];
+            c.path.signedAttachedKg = 1.0e20;
+            pSuc.tectonics.underthrust.push_back(c);
+        }
+        std::vector<double> cachedLid(n, 95'000.0), localMantleK(n, 1900.0);
+        cachedLid[size_t(over)] = 35'000.0;
+        std::vector<geometry::Vec3> basalTarget(n, geometry::Vec3{});
+        std::vector<tectonics::ColumnLoad> loads(n);
+        for (size_t i = 0; i < n; ++i) loads[i].sinking.excessKgM2 = 1.5e6;
+        std::vector<geometry::Vec3> slabPull(n);
+        std::vector<double> drag(n, 0.0), emptyTri, emptyGuide;
+        const tectonics::SlabForcingContext sctx{grid, pSuc.crust, pSuc.lid, pSuc.tectonics, pSuc.mantleTemp,
+                                                 pSuc.time, pSuc.climate.surfaceKelvin, pSuc.state.surfaceThermalResponse,
+                                                 pSuc.state.mantlePotentialKelvin, pSuc.state.lithosphereM};
+        const tectonics::SlabForcingView sview{cachedLid, basalTarget, localMantleK, loads, {}};
+        tectonics::SlabForcingResult sout{slabPull, drag, emptyTri, emptyGuide};
+        tectonics::computeSlabForcing(sctx, sview, sout, nullptr);
+        const double overCapN = tectonics::MaxTrenchSuctionShare * tectonics::plateTensileGuideNPerM(35'000.0)
+            * (2.0 * std::sqrt(grid.area[size_t(over)] / std::numbers::pi));
+        const double sucMag = length(slabPull[size_t(over)]);
+        const double minDragAtTerminal = (sucMag * astronomy::JulianYear)
+            / (0.15 * grid.area[size_t(over)] * petrology::BasalDrag);
+        require(sucMag > 0.0 && sucMag <= overCapN * (1.0 + 1.0e-12),
+                "overriding trench suction caps at MaxTrenchSuctionShare * plateTensileGuide * 2*sqrt(A/pi)");
+        require(drag[size_t(over)] >= minDragAtTerminal * (1.0 - 1.0e-6),
+                "Goes et al. (2008): trench-suction drag bounds rollback vCap by Stokes terminalSlabSpeed");
+    }
+
+    // (b3) Lallemand et al. (2005) / Heuret & Lallemand (2005) obliquity gate & single-bestEdge nucleation:
+    //      predominantly strike-slip edge (closing=0.5 cm/yr, vTan=5 cm/yr) does not nucleate a new slab,
+    //      pure convergence (closing=5 cm/yr, vTan=0) does, and competing convergent edges on a fresh
+    //      donor open at most 1 new trench edge.
+    {
+        auto runNucleation = [](double vNormalMPerYr, double vTanMPerYr, bool twoCompetingEdges = false) {
+            auto p = planet::evolvePlanet(42, 0.0, 2);
+            const auto& g = *p.grid;
+            const size_t n = size_t(g.cells);
+            p.state.magmaOceanClosed = true;
+            p.state.mantlePotentialKelvin = 1580.0;
+            p.climate.surfaceKelvin = 288.0;
+            p.state.surfaceThermalResponse = 0.0;
+            p.state.lithosphereM = 80'000.0;
+            p.lid.solidLid.assign(n, 80'000.0f);
+            p.lid.velocity.assign(n, geometry::Vec3{});
+            p.crust.magmaShare.assign(n, 0.0f);
+            p.crust.felsic.assign(n, 0.0);
+            p.crust.basalt.assign(n, 0.0);
+            for (size_t i = 0; i < n; ++i) p.crust.basalt[i] = 7'000.0 * g.area[i];
+            const int e0 = g.cellEdges[0][0];
+            const auto& edge0 = g.edges[size_t(e0)];
+            const int over0 = edge0.left == 0 ? edge0.right : edge0.left;
+            p.crust.felsic[size_t(over0)] = 35'000.0 * g.area[size_t(over0)];
+            const geometry::Vec3 towardOver0 = edge0.normal * (edge0.left == 0 ? 1.0 : -1.0);
+            const geometry::Vec3 tangent = normalized(cross(g.centre[0], towardOver0));
+            p.lid.velocity[0] = towardOver0 * vNormalMPerYr + tangent * vTanMPerYr;
+            p.tectonics.damage.assign(n, 0.8f);
+            p.tectonics.underthrust.clear();
+            std::vector<double> comp(g.edges.size(), 0.0), locClose(g.edges.size(), 0.0);
+            comp[size_t(e0)] = 5.0e12;
+            locClose[size_t(e0)] = vNormalMPerYr;
+            if (twoCompetingEdges) {
+                const int e1 = g.cellEdges[0][1];
+                const auto& edge1 = g.edges[size_t(e1)];
+                const int over1 = edge1.left == 0 ? edge1.right : edge1.left;
+                p.crust.felsic[size_t(over1)] = 35'000.0 * g.area[size_t(over1)];
+                const geometry::Vec3 towardOver1 = edge1.normal * (edge1.left == 0 ? 1.0 : -1.0);
+                p.lid.velocity[0] = normalized(towardOver0 + towardOver1) * vNormalMPerYr;
+                comp[size_t(e1)] = 5.0e12;
+                locClose[size_t(e1)] = 0.8 * vNormalMPerYr;
+            }
+            tectonics::subductCrust(planet::planetSubductionContext(p), 1.0e6, nullptr, comp, {}, {}, locClose);
+            return p.tectonics.underthrust.size();
+        };
+        require(runNucleation(0.005, 0.05) == 0 && runNucleation(0.05, 0.0) == 1
+                && runNucleation(0.05, 0.0, true) == 1,
+                "Lallemand et al. (2005) obliquity gate rejects >63 deg strike-slip edges and opens at most 1 bestEdge");
+    }
+
+    // (b4) Watts (2001) §3.6 / Turcotte & Schubert (2014) §3.16 flexural shadow 1-ring coverage on L5:
+    //      thin 38 km oceanic donor on an interior hexagonal cell whose trailing edge exceeds 1.15*meanSpacing
+    //      still shadows its immediately trailing 1-ring neighbor from nucleating a duplicate trench.
+    {
+        auto p = planet::evolvePlanet(42, 0.0, 5);
+        const auto& g = *p.grid;
+        const size_t n = size_t(g.cells);
+        p.state.magmaOceanClosed = true;
+        p.state.mantlePotentialKelvin = 1580.0;
+        p.climate.surfaceKelvin = 288.0;
+        p.state.surfaceThermalResponse = 0.0;
+        p.state.lithosphereM = 38'000.0;
+        p.lid.solidLid.assign(n, 38'000.0f);
+        p.lid.velocity.assign(n, geometry::Vec3{});
+        p.crust.magmaShare.assign(n, 0.0f);
+        p.crust.felsic.assign(n, 0.0);
+        p.crust.basalt.assign(n, 0.0);
+        for (size_t i = 0; i < n; ++i) p.crust.basalt[i] = 6'000.0 * g.area[i];
+        // Pick an interior hexagonal donor cell whose trailing 1-ring neighbor has chord > 1.15 * meanSpacing.
+        int donor = -1, over = -1, e0 = -1, back = -1;
+        for (int c = 12; c < g.cells && back < 0; ++c) {
+            if (g.degree[size_t(c)] != 6) continue;
+            const int candOver = g.neighbors[size_t(c)][0];
+            const geometry::Vec3 dir0 = normalized(g.centre[size_t(candOver)] - g.centre[size_t(c)]);
+            for (uint8_t k = 0; k < g.degree[size_t(c)]; ++k) {
+                const int nb = g.neighbors[size_t(c)][k];
+                const geometry::Vec3 step = g.centre[size_t(nb)] - g.centre[size_t(c)];
+                const double chordM = length(step) * 6'371'000.0;
+                if (dot(step, dir0) < 0.0 && chordM > 1.15 * g.meanSpacing) {
+                    donor = c; over = candOver; e0 = g.cellEdges[size_t(c)][0]; back = nb; break;
+                }
+            }
+        }
+        require(back >= 0, "found interior hexagonal L5 donor with trailing 1-ring chord > 1.15*meanSpacing");
+        int backEdge = -1;
+        for (uint8_t k = 0; k < g.degree[size_t(back)]; ++k) {
+            const int nb = g.neighbors[size_t(back)][k];
+            if (nb != donor && nb != over) { backEdge = g.cellEdges[size_t(back)][k]; break; }
+        }
+        require(backEdge >= 0, "found candidate duplicate ocean edge on trailing neighbor");
+        p.lid.solidLid[size_t(back)] = 42'000.0f;
+        p.tectonics.damage.assign(n, 0.8f);
+        p.tectonics.underthrust.clear();
+        tectonics::SlabPathContact existing{};
+        existing.donor = donor;
+        existing.edge = e0;
+        existing.path.signedAttachedKg = 1.0e20;
+        tectonics::SlabPathParcel parcel{};
+        parcel.farM = 250'000.0;
+        parcel.intake.material.basalt = 1.0e12;
+        existing.path.pending.push_back(parcel);
+        p.tectonics.underthrust.push_back(existing);
+        const auto& be = g.edges[size_t(backEdge)];
+        const geometry::Vec3 towardBackOver = be.normal * (be.left == back ? 1.0 : -1.0);
+        p.lid.velocity[size_t(back)] = towardBackOver * 0.05;
+        std::vector<double> comp(g.edges.size(), 0.0), locClose(g.edges.size(), 0.0);
+        comp[size_t(backEdge)] = 5.0e12;
+        locClose[size_t(backEdge)] = 0.05;
+        tectonics::subductCrust(planet::planetSubductionContext(p), 1.0e6, nullptr, comp, {}, {}, locClose);
+        bool backNucleated = false;
+        for (const auto& c : p.tectonics.underthrust)
+            if (c.edge == backEdge) backNucleated = true;
+        require(!backNucleated,
+                "Watts (2001) §3.6 L5 flexural shadow blocks duplicate parallel trench on >1.15*meanSpacing hex cell");
+    }
+
+    // (b5) Jordan (1978) / Lee et al. (2011) quiescent craton maturation & Vanderhaeghe & Teyssier (2001)
+    //      orogenic channel-flow thermal lid cap on L5 (~223 km Tibetan scale): actively shortening orogen
+    //      does not grow cratonKeel, and advectively thickened 190 km non-cratonic plateau still collapses >6 km in 50 Myr.
+    {
+        auto pAct = planet::evolvePlanet(42, 0.0, 5);
+        const size_t n = size_t(pAct.grid->cells);
+        pAct.time = 4.0e9;
+        pAct.state.magmaOceanClosed = true;
+        pAct.state.mantlePotentialKelvin = 1560.0;
+        pAct.climate.surfaceKelvin = 288.0;
+        pAct.state.surfaceThermalResponse = 0.0;
+        pAct.mantleTemp.assign(n, 0.0f);
+        pAct.lid.solidLid.assign(n, 190'000.0f);
+        pAct.lid.divergence.assign(n, -1.0e-7f); // actively shortening orogen
+        pAct.crust.magmaShare.assign(n, 0.0f);
+        pAct.crust.basalt.assign(n, 0.0);
+        pAct.crust.sediment.assign(n, 0.0);
+        pAct.crust.basaltSediment.assign(n, 0.0);
+        pAct.crust.cratonKeel.assign(n, 0.0f);
+        pAct.crust.alteredCrust.assign(n, {});
+        for (size_t i = 0; i < n; ++i) pAct.crust.felsic[i] = 32'000.0 * pAct.grid->area[i];
+        pAct.crust.felsic[0] = 60'000.0 * pAct.grid->area[0];
+        auto pQuiet = pAct;
+        pQuiet.lid.divergence.assign(n, 0.0f);
+        for (int s = 0; s < 10; ++s) {
+            tectonics::exchangeCrust(planet::planetCrustExchangeInput(pAct), 5.0e6, nullptr);
+            tectonics::exchangeCrust(planet::planetCrustExchangeInput(pQuiet), 5.0e6, nullptr);
+        }
+        require(pAct.crust.cratonKeel[0] == 0.0f && pQuiet.crust.cratonKeel[0] > 0.05f,
+                "Jordan (1978) / Lee et al. (2011): actively shortening orogen does not mature cratonKeel while quiescent shield does");
+        const double actPlateauEndM = pAct.crust.felsic[0] / pAct.grid->area[0];
+        require(actPlateauEndM < 54'000.0,
+                "Vanderhaeghe & Teyssier (2001): non-cratonic 60 km plateau with 190 km advected lid still collapses >6 km in 50 Myr");
+    }
+
+    // (c) Thin 35 km donor vs 95 km donor AND multi-edge concave donor diameter cap.
+    {
+        auto [p35, pull35, drag35] = runSlabCase(35'000.0, {{0, 1.0e20}, {1, 1.0e20}, {2, 1.0e20}});
+        const auto& grid = *p35.grid;
+        double sum35 = 0.0;
+        const int o0 = grid.neighbors[0][0], o1 = grid.neighbors[0][1], o2 = grid.neighbors[0][2];
+        for (size_t i = 0; i < pull35.size(); ++i) {
+            if (int(i) == o0 || int(i) == o1 || int(i) == o2) continue;
+            sum35 += length(pull35[i]);
+        }
+        const double cellCap35 = guide35 * (2.0 * std::sqrt(grid.area[0] / std::numbers::pi));
+        require(sum35 <= cellCap35 * (1.0 + 1.0e-12) && sum35 > 0.5 * cellCap35,
+                "multi-edge 35 km concave donor caps total transmitted slab pull at plateTensileGuide * 2*sqrt(A/pi)");
+    }
+
+    // 3. Mann et al. (1983) / Wakabayashi et al. (2004) pull-apart localization:
+    //    undamaged oceanic interior behind oblique trenches undergoes ZERO pull-apart thinning,
+    //    while continental strike-slip belts and mature oceanic transforms still subside & conserve crust.
+    {
+        auto makeTranstensionPlanet = [](double felsicM, float damage) {
+            auto p = planet::evolvePlanet(42, 0.0, 2);
+            const size_t n = size_t(p.grid->cells);
+            p.lid.solidLid.assign(n, 60'000.0f);
+            p.lid.shearRate.assign(n, 0.0f);
+            p.lid.divergence.assign(n, 0.0f);
+            p.lid.shearRate[0] = 4.0e-7f;
+            p.lid.divergence[0] = 1.5e-7f;
+            p.tectonics.damage.assign(n, damage);
+            p.crust.felsic.assign(n, 0.0);
+            p.crust.basalt.assign(n, 0.0);
+            for (size_t i = 0; i < n; ++i) {
+                p.crust.felsic[i] = felsicM * p.grid->area[i];
+                p.crust.basalt[i] = 7'000.0 * p.grid->area[i];
+            }
+            p.crust.alteredCrust.assign(n, {});
+            return p;
+        };
+        auto pOcnIntact = makeTranstensionPlanet(0.0, 0.05f);
+        const double ocnBas0 = pOcnIntact.crust.basalt[0];
+        tectonics::stepBasinSubsidence(planet::planetCrustExchangeInput(pOcnIntact), 1.0e6, 1.0e6 * 31'557'600.0, 1.0, nullptr);
+        require(pOcnIntact.lid.solidLid[0] == 60'000.0f && pOcnIntact.crust.basalt[0] == ocnBas0,
+                "Mann et al. (1983) / Wakabayashi et al. (2004): undamaged oceanic interior does not suffer pull-apart thinning");
+
+        auto pCont = makeTranstensionPlanet(35'000.0, 0.05f);
+        double felSumBefore = 0.0;
+        for (double v : pCont.crust.felsic) felSumBefore += v;
+        tectonics::stepBasinSubsidence(planet::planetCrustExchangeInput(pCont), 1.0e6, 1.0e6 * 31'557'600.0, 1.0, nullptr);
+        double felSumAfter = 0.0;
+        for (double v : pCont.crust.felsic) felSumAfter += v;
+        require(pCont.lid.solidLid[0] < 59'000.0f,
+                "continental releasing bend (35 km felsic) still subsides via pull-apart thinning");
+        requireNear(felSumAfter, felSumBefore, 1.0e-12, "continental pull-apart thinning conserves felsic mass");
+
+        auto pMatureOcn = makeTranstensionPlanet(0.0, 0.40f);
+        tectonics::stepBasinSubsidence(planet::planetCrustExchangeInput(pMatureOcn), 1.0e6, 1.0e6 * 31'557'600.0, 1.0, nullptr);
+        require(pMatureOcn.lid.solidLid[0] < 59'000.0f,
+                "mature fault-damaged oceanic transform (damage=0.40) retains pull-apart thinning");
+    }
+}
+
 } // namespace
 
 void testTectonicsBenchmarks() {
     checkCloosGeothermAndSchuttLesher();
     checkSlabGeometryFlexureAndRT();
     checkAthySedimentScrapingAndMegathrustSymmetry();
-    std::cout << "  [Papers] TectonicsBenchmarks PASS (Cloos93, JM15, SL06, Wu08, Watts01, CM97, AthyScraping, MegathrustSymmetry)\n";
+    checkWave6SlabGuideOuterRiseAndPullApart();
+    std::cout << "  [Papers] TectonicsBenchmarks PASS (Cloos93, JM15, SL06, Wu08, Watts01, CM97, Elsasser69, Bott93, Mann83)\n";
 }

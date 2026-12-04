@@ -83,6 +83,10 @@ SlabDynamics slabDynamicsForContact(const SlabForcingContext& ctx, const SlabFor
                                     int donor, int overriding, const grid::IcoEdge& edge);
 void applyMegathrustCompliance(const SlabForcingContext& ctx, const SlabForcingView& view,
                                SlabForcingResult& out, core::Workers* workers);
+void applyTrenchSuction(const SlabForcingContext& ctx, const SlabForcingView& view,
+                        std::span<const uint32_t> pathStart, std::span<const uint8_t> hasOutgoingSlab,
+                        double refRollbackFloorSpeed, double terminalSlabSpeed,
+                        SlabForcingResult& out, core::Workers* workers);
 
 SlabDynamics slabDynamicsForEdge(const SubductionContext& scx, const SubductionIntakeContext& ctx,
                                  const SubductionScratch& sc, int donor, int overriding, const grid::IcoEdge& edge);

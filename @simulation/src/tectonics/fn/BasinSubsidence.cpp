@@ -15,6 +15,7 @@
 #include "tectonics/fn/ColumnLoad.hpp"
 #include "tectonics/fn/LidCooling.hpp"
 #include "tectonics/type/CrustState.hpp"
+#include "tectonics/type/TectonicsState.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -38,24 +39,30 @@ void stepPullApartSubsidence(const CrustExchangeInput& in, double dtYears) {
     static thread_local PullApartScratch tlsPa;
     tlsPa.intensity.assign(n, 0.0);
     bool anyActive = false;
+    // Mann et al. (1983); Wakabayashi et al. (2004): releasing-bend pull-apart basins localize
+    // on continental strike-slip belts or mature fault-damaged transforms (damage > 0.25),
+    // not undamaged intact oceanic plate interiors behind oblique trenches.
+    constexpr double ContinentalPullApartFelsicM = 8'000.0;
+    constexpr double OceanicTransformDamageMin = 0.25;
+    const bool hasDamage = in.tectonics.damage.size() == n;
     for (std::size_t i = 0; i < n; ++i) {
         if (!(in.lid.solidLid[i] > 0.0f)) continue;
+        const double felM = in.crust.felsic.size() == n ? (in.crust.felsic[i] / grid.area[i]) : 0.0;
+        const double dmg = hasDamage ? double(in.tectonics.damage[i]) : 0.0;
+        if (felM < ContinentalPullApartFelsicM && dmg <= OceanicTransformDamageMin) continue;
         const double val = transtensionIntensity(double(in.lid.shearRate[i]), double(in.lid.divergence[i]));
         tlsPa.intensity[i] = val;
         anyActive |= val > 0.0;
     }
     if (!anyActive) return;
 
-    const bool hasFelsic = in.crust.felsic.size() == n;
-    const bool hasBasalt = in.crust.basalt.size() == n;
+    const bool hasFelsic = in.crust.felsic.size() == n, hasBasalt = in.crust.basalt.size() == n;
     const bool hasAltered = in.crust.alteredCrust.size() == n;
     if (hasFelsic) tlsPa.dFelsic.assign(n, 0.0);
     if (hasBasalt) tlsPa.dBasalt.assign(n, 0.0);
     if (hasAltered) {
-        tlsPa.dResidue.assign(n, 0.0);
-        tlsPa.dGranulite.assign(n, 0.0);
-        tlsPa.dShallowW.assign(n, 0.0);
-        tlsPa.dBuriedW.assign(n, 0.0);
+        tlsPa.dResidue.assign(n, 0.0); tlsPa.dGranulite.assign(n, 0.0);
+        tlsPa.dShallowW.assign(n, 0.0); tlsPa.dBuriedW.assign(n, 0.0);
     }
 
     for (std::size_t i = 0; i < n; ++i) {
@@ -122,12 +129,9 @@ void stepIntracratonicSag(const CrustExchangeInput& in, double seconds, double r
     if (in.crust.cratonKeel.size() != n || in.crust.felsic.size() != n || in.crust.basalt.size() != n)
         return;
 
-    const bool hasAltered = in.crust.alteredCrust.size() == n;
-    const bool hasMantleTemp = in.mantleTemp.size() == n;
-    const bool hasMeltTime = in.crust.meltTime.size() == n;
-    const bool hasSed = in.crust.sediment.size() == n;
-    const bool hasBasSed = in.crust.basaltSediment.size() == n;
-    const bool hasElev = in.elevation.size() == n;
+    const bool hasAltered = in.crust.alteredCrust.size() == n, hasMantleTemp = in.mantleTemp.size() == n;
+    const bool hasMeltTime = in.crust.meltTime.size() == n, hasSed = in.crust.sediment.size() == n;
+    const bool hasBasSed = in.crust.basaltSediment.size() == n, hasElev = in.elevation.size() == n;
 
     static thread_local std::vector<double> tlsDeltaResidue;
     auto& deltaResidue = tlsDeltaResidue;

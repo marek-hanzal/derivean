@@ -28,10 +28,14 @@ void evolveCratonKeelAndLid(const CrustExchangeInput& in, std::size_t idx, const
                             double lidBaseK, const CrustExchangeContext& ctx, CrustExchangeBlockResult& res) {
     const double felsicM = in.crust.felsic[idx] / area;
     const double contrastK = std::max(0.0, lidBaseK - surfaceK);
+    constexpr double TectonicRefStrainPerYear = 1.0e-15 * astronomy::JulianYear;
+    const bool activelyDeforming = (!in.lid.divergence.empty() && std::abs(double(in.lid.divergence[idx])) > TectonicRefStrainPerYear)
+        || (!in.lid.shearRate.empty() && double(in.lid.shearRate[idx]) > TectonicRefStrainPerYear);
     if (!in.crust.cratonKeel.empty()) {
         // Physical thermal-compositional craton keel maturation & convective/plume erosion
         // (Jordan 1978; Cloos 1993; Stein & Stein 1992; Christensen & Mooney 1995; Lee et al. 2011;
         // Turcotte & Schubert 2014; Davies 1994; Sleep 1994; Houseman & Molnar 1997).
+        // Cratonic keels stabilize in tectonically quiescent shields, not actively deforming belts.
         const double jamM = continentalJamThicknessM(contrastK);
         const double coreFactor = std::clamp(
             (felsicM - jamM) / std::max(1.0, ContinentalShieldCrustM - jamM), 0.0, 1.0);
@@ -39,7 +43,7 @@ void evolveCratonKeelAndLid(const CrustExchangeInput& in, std::size_t idx, const
             (rigidDepth - OceanicEquilibriumLidM) / (CratonTectosphereDepthM - OceanicEquilibriumLidM), 0.0, 1.0);
         const double targetKeel = coreFactor * coldFactor;
         double keel = std::clamp(double(in.crust.cratonKeel[idx]), 0.0, 1.0);
-        if (targetKeel > keel && rigidDepth > 0.0) {
+        if (targetKeel > keel && rigidDepth > 0.0 && !activelyDeforming) {
             const double condTauSec = (rigidDepth * rigidDepth)
                 / (std::numbers::pi * std::numbers::pi * mantle::SilicateThermalDiffusivity);
             keel += (targetKeel - keel) * (-core::approx::expm1(-ctx.seconds / std::max(1.0, condTauSec)));
@@ -107,7 +111,6 @@ void evolveCratonKeelAndLid(const CrustExchangeInput& in, std::size_t idx, const
         if (in.tectonics.faultPlasticSlipM.size() == n) in.tectonics.faultPlasticSlipM[idx] = 0.0f;
         if (!in.crust.cratonKeel.empty()) in.crust.cratonKeel[idx] = 0.0f;
     }
-    constexpr double TectonicRefStrainPerYear = 1.0e-15 * astronomy::JulianYear;
     const double jamThicknessM = continentalJamThicknessM(std::max(0.0, lidBaseK - surfaceK));
     if (in.crust.magmaShare[idx] > float(mantle::CriticalMeltFraction)) in.crust.basement[idx] = petrology::Basement::Primordial;
     else if (in.crust.basement[idx] == petrology::Basement::Arc && in.crust.meltTime[idx] == float(in.ageYears)) return;

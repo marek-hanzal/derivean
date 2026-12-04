@@ -111,8 +111,8 @@ DonorEdgeSelection selectDonorEdges(const SubductionContext& scx, const Subducti
     const uint8_t deg = grid.degree[std::size_t(i)];
     if (!(column.lidM > 0.0) || (!ctx.openedCells.empty() && ctx.openedCells[std::size_t(i)])) return sel;
 
-    int bestEdge = -1, secondEdge = -1;
-    double bestSlide = 0.0, secondSlide = 0.0;
+    int bestEdge = -1;
+    double bestSlide = 0.0;
     std::array<double, 6> candidateSlide{};
     std::array<bool, 6> candidateStaged{};
     for (uint8_t k = 0; k < deg; ++k) {
@@ -170,6 +170,18 @@ DonorEdgeSelection selectDonorEdges(const SubductionContext& scx, const Subducti
             ? preClosing
             : dot(scx.lid.velocity[std::size_t(edge.left)] - scx.lid.velocity[std::size_t(edge.right)], edge.normal);
         if (closing <= 0.0) continue;
+        // Lallemand et al. (2005); Heuret & Lallemand (2005); Gurnis et al. (2004): new trenches
+        // nucleate on predominantly convergent margins (obliquity < ~63 deg, closing > 0.5*|v_tan|),
+        // not nearly pure strike-slip transforms with trace numerical convergence.
+        if (!sel.staged[k] && !established && ctx.hasVel) {
+            const geometry::Vec3 mid = normalized(grid.centre[std::size_t(edge.left)] + grid.centre[std::size_t(edge.right)]);
+            const geometry::Vec3 vL = subductionParallelTransport(scx.lid.velocity[std::size_t(edge.left)], grid.centre[std::size_t(edge.left)], mid);
+            const geometry::Vec3 vR = subductionParallelTransport(scx.lid.velocity[std::size_t(edge.right)], grid.centre[std::size_t(edge.right)], mid);
+            const geometry::Vec3 dv = vL - vR;
+            const double vn = dot(dv, edge.normal);
+            const double vTanSq = std::max(0.0, dot(dv, dv) - vn * vn);
+            if (!(closing * closing > 0.25 * vTanSq)) continue;
+        }
         const bool hasLocalized = !ctx.localizedClosing.empty();
         const double localClosing = hasLocalized ? ctx.localizedClosing[std::size_t(edgeIndex)] : closing;
         const bool localizedFault = !hasLocalized || localClosing > 0.0;
@@ -194,22 +206,13 @@ DonorEdgeSelection selectDonorEdges(const SubductionContext& scx, const Subducti
                 candidateStaged[k] = sel.staged[k] || (canOpenNewSlot && slide > 0.0);
             }
             if (slide > bestSlide) {
-                const bool bestWasEligible = bestEdge >= 0
-                    && (sel.staged[std::size_t(bestEdge)] || (sc.establishedMask[std::size_t(i)] & uint8_t(1u << bestEdge)) != 0);
-                if (bestWasEligible && bestSlide > secondSlide) {
-                    secondSlide = bestSlide;
-                    secondEdge = bestEdge;
-                }
                 bestSlide = slide;
                 bestEdge = k;
-            } else if (slide > secondSlide && (sel.staged[k] || established)) {
-                secondSlide = slide;
-                secondEdge = k;
             }
         }
     }
     for (uint8_t k = 0; k < deg; ++k) {
-        if (candidateSlide[k] > 0.0 && (int(k) == bestEdge || int(k) == secondEdge || sel.staged[k])) {
+        if (candidateSlide[k] > 0.0 && (int(k) == bestEdge || sel.staged[k])) {
             const int edgeIndex = grid.cellEdges[std::size_t(i)][k];
             sel.swept[k] = candidateSlide[k] * grid.edges[std::size_t(edgeIndex)].length / ctx.dtYears;
             sel.staged[k] = candidateStaged[k];

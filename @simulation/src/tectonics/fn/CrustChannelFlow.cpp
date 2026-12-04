@@ -80,15 +80,20 @@ void stepCrustChannelFlow(const CrustExchangeInput& in, double /*dtYears*/, doub
                 const double craton = cratonShareAt(in.crust, idx);
                 const double cellRadProd = crustalRadiogenicProductionWm3(radScale, craton);
                 const double totalFelsicColM = coverM + solidM;
-                const double botK = conductiveGeothermAt(totalFelsicColM, lid, totalFelsicColM, surfaceK, lidBaseK, cellRadProd);
+                // Match CrustFoundering.cpp: bound non-cratonic thermal lithosphere depth (~125 km,
+                // Stein & Stein 1992; up to 250 km in cratonic keels, Jordan 1978) so transient
+                // advective lid thickening in active orogens does not freeze lower-crustal collapse
+                // (Beaumont et al. 2004; Vanderhaeghe & Teyssier 2001).
+                const double thermalLidM = std::min(lid, std::lerp(125'000.0, CratonTectosphereDepthM, craton));
+                const double botK = conductiveGeothermAt(totalFelsicColM, thermalLidM, totalFelsicColM, surfaceK, lidBaseK, cellRadProd);
                 const double zQuartz = crustalIsothermDepthM(
-                    WetQuartzDuctileK, lid, totalFelsicColM, surfaceK, lidBaseK, cellRadProd);
+                    WetQuartzDuctileK, thermalLidM, totalFelsicColM, surfaceK, lidBaseK, cellRadProd);
                 if (!(zQuartz < totalFelsicColM)) {
                     ch.cells[idx] = {solidM, 0.0, 0.0, botK};
                     continue;
                 }
-                const double topK = conductiveGeothermAt(coverM, lid, totalFelsicColM, surfaceK, lidBaseK, cellRadProd);
-                const double midK = conductiveGeothermAt(coverM + 0.5 * solidM, lid, totalFelsicColM, surfaceK, lidBaseK, cellRadProd);
+                const double topK = conductiveGeothermAt(coverM, thermalLidM, totalFelsicColM, surfaceK, lidBaseK, cellRadProd);
+                const double midK = conductiveGeothermAt(coverM + 0.5 * solidM, thermalLidM, totalFelsicColM, surfaceK, lidBaseK, cellRadProd);
                 const petrology::FelsicChannelProfile prof = petrology::felsicChannelProfile(topK, botK, midK);
                 ch.cells[idx] = {solidM, prof.mobilityKelvin, prof.sweptShare, botK};
             }

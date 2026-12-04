@@ -124,6 +124,8 @@ MeltSupply mantleMeltSupply(const MeltSupplyContext& ctx, int cell, tectonics::A
         double maxJump = 0.0;
         for (uint8_t k = 0; k < grid.degree[std::size_t(cell)]; ++k) {
             const int nb = grid.neighbors[std::size_t(cell)][k];
+            // Exclude strongly converging trench neighbors so a subducting donor cannot collapse conductiveRoofM.
+            if (double(ctx.lid.divergence[std::size_t(nb)]) < -0.25 * passive) continue;
             const geometry::Vec3 d = grid.centre[std::size_t(nb)] - ci;
             const double len = length(d);
             if (len > 0.0) {
@@ -157,10 +159,12 @@ MeltSupply mantleMeltSupply(const MeltSupplyContext& ctx, int cell, tectonics::A
     if (riftShare > 0.0 && passive > 0.0 && axialRoofM < lid)
         axialRoofM = mantle::solveSelfConsistentMeltRoofM(ridgePotential, axialRoofM, lid, surfaceOverburdenM,
                                                           waterLookup, basaltFraction);
-    // Passive mantle decompression can never rise above the actual overlying crustal Moho load
-    // (mohoDepthM, matching plumeRoofM; White & McKenzie 1989; McKenzie & Bickle 1988 §4), even
-    // when a transient near-zero residual solidLid sits beneath pre-existing crust.
-    const double riftRoofM = std::max(mohoDepthM, std::min(lid, axialRoofM));
+    // Passive mantle decompression cannot rise above the overlying crustal Moho load
+    // (mohoDepthM; White & McKenzie 1989; McKenzie & Bickle 1988 §4) and necks smoothly from
+    // intact lithosphere (lid) to the spreading axis (axialRoofM) as rift damage localizes
+    // (Bown & White 1994; Montési & Behn 2007), preventing trace-damaged plates from melting as MORs.
+    const double neckedRoofM = std::lerp(lid, std::min(lid, axialRoofM), riftShare);
+    const double riftRoofM = std::max(mohoDepthM, neckedRoofM);
     // Above the axial magma lens, hydrothermal cooling maintains a brittle dike
     // lid at least CrustHydrationDepthM (~2 km; Alt et al. 1996) thick, thickening
     // with the mean axial conductive boundary layer (0.5 * conductiveRoofM) at slow

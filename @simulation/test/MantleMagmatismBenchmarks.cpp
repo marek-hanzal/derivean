@@ -169,6 +169,48 @@ void checkTwoAndThreeLayerStokesKernels() {
     const double vCold = ridgeAt(-160.0), vMid = ridgeAt(0.0), vWarm = ridgeAt(+160.0);
     require(vCold > 0.0 && vCold < vMid && vMid < vWarm,
             "Dalton et al. (2014) negative bgAnomaly suppresses passive ridge melt when no plume is present");
+
+    // Wave 6 lock: McKenzie & Bickle (1988) / Bown & White (1994) / Montesi & Behn (2007) smooth
+    // riftRoofM necking and trench-dipole exclusion in DecompressionSupply.cpp.
+    auto pNeck = planet::evolvePlanet(42, 0.0, 2);
+    const size_t nn = size_t(pNeck.grid->cells);
+    pNeck.state.mantlePotentialKelvin = 1600.0; // modern dry MORB (Katz et al. 2003; sourceDepth ~66.7 km)
+    pNeck.state.surfacePressurePa = 101'325.0;
+    pNeck.ocean.surfaceWater = 0.0;
+    pNeck.climate.surfaceKelvin = 288.0;
+    pNeck.ledger.trappedWater = 0.0; // dry MORB mantle (McKenzie & Bickle 1988)
+    pNeck.lid.solidLid.assign(nn, 50'000.0f);
+    pNeck.lid.divergence.assign(nn, 0.0f);
+    pNeck.lid.divergence[0] = 1.0e-7f;
+    pNeck.lid.velocity.assign(nn, geometry::Vec3{});
+    pNeck.crust.felsic.assign(nn, 0.0);
+    pNeck.crust.basalt.assign(nn, 6000.0 * pNeck.grid->area[0]);
+    pNeck.crust.sediment.assign(nn, 0.0);
+    pNeck.crust.basaltSediment.assign(nn, 0.0);
+    pNeck.mantle.plumes.clear();
+    std::fill(pNeck.mantle.temp.begin(), pNeck.mantle.temp.end(), 0.0);
+    std::fill(pNeck.mantle.divergence.begin(), pNeck.mantle.divergence.end(), 0.0);
+    pNeck.tectonics.damage.assign(nn, 0.05f);
+    const auto traceMelt = magmatism::mantleMeltSupply(planet::planetMeltSupplyContext(pNeck), 0, {}, 1.0e6);
+    pNeck.tectonics.damage.assign(nn, 0.60f);
+    const auto matureMelt = magmatism::mantleMeltSupply(planet::planetMeltSupplyContext(pNeck), 0, {}, 1.0e6);
+    require(matureMelt.ridgeOpenVolume > 0.0 && matureMelt.ridgeOpenRoofM < 15'000.0
+            && (traceMelt.ridgeOpenVolume == 0.0 || traceMelt.ridgeOpenRoofM > 38'000.0)
+            && traceMelt.ridgeOpenVolume < 0.06 * matureMelt.ridgeOpenVolume,
+            "Montesi & Behn (2007) / McKenzie & Bickle (1988): trace damage D=0.05 on 50 km plate keeps roof >38 km and yields <6% of mature ridge melt");
+
+    // Strongly converging trench neighbor (divergence < -0.25*passive) must NOT collapse conductiveRoofM.
+    auto pDipole = pNeck;
+    pDipole.lid.divergence[0] = 1.0e-9f; // ultraslow divergence where conductiveRoofM matters
+    pDipole.tectonics.damage.assign(nn, 0.60f);
+    const auto baseUltra = magmatism::mantleMeltSupply(planet::planetMeltSupplyContext(pDipole), 0, {}, 1.0e6);
+    const int trenchNb = pDipole.grid->neighbors[0][0];
+    pDipole.lid.divergence[size_t(trenchNb)] = -5.0e-8f;
+    const geometry::Vec3 dirToNb = normalized(pDipole.grid->centre[size_t(trenchNb)] - pDipole.grid->centre[0]);
+    pDipole.lid.velocity[size_t(trenchNb)] = dirToNb * 0.10; // 10 cm/yr moving away into trench
+    const auto withTrenchNb = magmatism::mantleMeltSupply(planet::planetMeltSupplyContext(pDipole), 0, {}, 1.0e6);
+    requireNear(withTrenchNb.ridgeOpenVolume, baseUltra.ridgeOpenVolume, 1.0e-12,
+                "strongly converging trench neighbor does not collapse conductiveRoofM via dipole velocity jump");
 }
 
 void checkBowerMagmaOceanWater() {

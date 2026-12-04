@@ -34,6 +34,10 @@ struct SlabForcingResult {
 
 SubductionScratchPtr makeSubductionScratch();
 
+// Elsasser (1969); Bott (1993): intact Byerlee-Anderson tensile stress-guide capacity (N/m)
+// of a subducting or overriding lithosphere of thickness `lidM`.
+double plateTensileGuideNPerM(double lidM);
+
 // Integrated tangential force (N) on the downgoing column at the start of the step.
 geometry::Vec3 slabPullForceAt(const grid::IcoGrid& grid, const rheology::LidState& lid,
                                const TectonicsState& tectonics, double lithosphereM,

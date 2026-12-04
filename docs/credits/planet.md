@@ -1002,3 +1002,17 @@ Davies, J. H., and von Blanckenburg, F. (1995). Slab breakoff: A model of lithos
 van Hunen, J., and Allen, M. B. (2011). Continental collision and slab break-off: A comparison of 3-D numerical models with observations. *Earth and Planetary Science Letters* 302(1–2), 27–37. [DOI](https://doi.org/10.1016/j.epsl.2010.11.035)
 
 - **Model:** after subduction stalls, conductive heating softens the stalled oceanic slab until necking and slab breakoff detach its remaining rock, water, and carbonate conservatively into the mantle on a ~10–25 Myr thermal-equilibration timescale (`@simulation/src/tectonics/fn/SubductionRetract.cpp`).
+
+### Lithospheric tensile stress-guide limit for slab pull
+
+Elsasser, W. M. (1969). Convection and stress propagation in the upper mantle. In *The Application of Modern Physics to the Earth and Planetary Interiors* (ed. S. K. Runcorn), Wiley-Interscience, 223–246.
+
+Bott, M. H. P. (1993). Modelling the plate-driving mechanism. *Journal of the Geological Society* 150(5), 941–951. [DOI](https://doi.org/10.1144/gsjgs.150.5.0941)
+
+- **Model:** horizontal slab pull transmitted into a subducting plate cannot exceed the plate's own integrated Anderson–Byerlee extensional stress-guide yield force (`plateTensileGuideNPerM`) and is distributed smoothly across the donor and its trailing outer-rise flexural ring (Watts 2001) while capping multi-edge junctions at the effective trench diameter $2\sqrt{A/\pi}$ (`@simulation/src/tectonics/fn/SlabPull.cpp`, `SlabMegathrust.cpp`).
+
+### Vanderhaeghe and Teyssier 2001: gravitational collapse of thickened orogenic crust
+
+Vanderhaeghe, O., and Teyssier, C. (2001). Partial melting and flow of orogens. *Tectonophysics* 342(3–4), 451–472. [DOI](https://doi.org/10.1016/S0040-1951(01)00175-5)
+
+- **Model:** thermally matured non-cratonic thickened orogens maintain a ~125 km conductive mantle thermal boundary rather than freezing onto an advectively thickened 200+ km cratonic geotherm, enabling ductile lower-crustal gravitational collapse alongside Beaumont et al. (2004) in `@simulation/src/tectonics/fn/CrustChannelFlow.cpp`.
