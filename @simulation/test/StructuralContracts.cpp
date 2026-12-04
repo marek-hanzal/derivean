@@ -9,6 +9,7 @@
 #include "ocean/constant/SeaLevel.hpp"
 #include "petrology/constant/Crust.hpp"
 #include "petrology/constant/Silicate.hpp"
+#include "planet/fn/Checkpoint.hpp"
 #include "planet/fn/DeepEarthContext.hpp"
 #include "planet/fn/Planet.hpp"
 #include "planet/fn/SurfaceContext.hpp"
@@ -409,6 +410,51 @@ void probe4AdvectionQueryAndDeterminism() {
               << " 1v4BitExact=true\n";
 }
 
+void probe5CheckpointRoundTrip() {
+    auto p = planet::evolvePlanet(42, 0.0, 3);
+    const std::size_t n = std::size_t(p.grid->cells);
+    for (std::size_t i = 0; i < n; i += 7) {
+        auto& cf = p.tectonics.fabric.cells[i];
+        cf.principalAxis = normalized(cross(geometry::Vec3{0.0, 0.0, 1.0}, p.grid->centre[i]));
+        cf.anisotropy = 0.72f;
+        cf.cumulativeThrustM = 18'400.0f;
+        cf.cumulativeNormalM = 3'200.0f;
+        cf.cumulativeStrikeSlipM = -9'100.0f;
+        cf.peakBurialM = 11'500.0f;
+        cf.cumulativeExhumationM = 6'300.0f;
+        cf.volcanicEdificeM = 1'250.0f;
+        cf.coastalRetreatM = 480.0f;
+        cf.boundary = tectonics::BoundaryClass::PullApart;
+        cf.regime = tectonics::TectonicRegime::TransformBelt;
+        cf.facies = {0.15f, 0.25f, 0.30f, 0.20f, 0.10f};
+    }
+    for (std::size_t e = 0; e < p.tectonics.fabric.edges.size(); e += 11) {
+        p.tectonics.fabric.edges[e] = {2450.0f, -8300.0f, tectonics::BoundaryClass::Transform};
+    }
+    const auto bytes = planet::serializePlanet(p);
+    const auto loaded = planet::deserializePlanet(bytes);
+    require(loaded.has_value(), "checkpoint with StructuralFabric must deserialize");
+    require(loaded->tectonics.fabric.cells.size() == p.tectonics.fabric.cells.size(), "fabric.cells size round-trip");
+    require(loaded->tectonics.fabric.edges.size() == p.tectonics.fabric.edges.size(), "fabric.edges size round-trip");
+    for (std::size_t i = 0; i < p.tectonics.fabric.cells.size(); ++i) {
+        const auto& a = p.tectonics.fabric.cells[i];
+        const auto& b = loaded->tectonics.fabric.cells[i];
+        require(a.principalAxis.x == b.principalAxis.x && a.principalAxis.y == b.principalAxis.y
+                && a.principalAxis.z == b.principalAxis.z && a.anisotropy == b.anisotropy
+                && a.cumulativeThrustM == b.cumulativeThrustM && a.cumulativeNormalM == b.cumulativeNormalM
+                && a.cumulativeStrikeSlipM == b.cumulativeStrikeSlipM && a.peakBurialM == b.peakBurialM
+                && a.cumulativeExhumationM == b.cumulativeExhumationM && a.volcanicEdificeM == b.volcanicEdificeM
+                && a.coastalRetreatM == b.coastalRetreatM && a.boundary == b.boundary
+                && a.regime == b.regime && a.facies == b.facies,
+                "CellFabric must round-trip bit-exact through checkpoint");
+    }
+    for (std::size_t e = 0; e < p.tectonics.fabric.edges.size(); ++e) {
+        require(loaded->tectonics.fabric.edges[e] == p.tectonics.fabric.edges[e],
+                "EdgeKinematics must round-trip bit-exact through checkpoint");
+    }
+    std::cout << "  Probe5: fabricCheckpointBytes=" << bytes.size() << " bitExact=true\n";
+}
+
 } // namespace
 
 void testStructuralContracts() {
@@ -416,4 +462,5 @@ void testStructuralContracts() {
     probe2DirectionalSutureReactivation();
     probe3CratonBasementDecoupling();
     probe4AdvectionQueryAndDeterminism();
+    probe5CheckpointRoundTrip();
 }

@@ -1,4 +1,5 @@
 #include "planet/fn/CheckpointCodec.hpp"
+#include "planet/fn/CheckpointFabric.hpp"
 
 #include "landform/type/Landform.hpp"
 #include "grid/fn/DetailGrid.hpp"
@@ -199,6 +200,8 @@ bool readPlanetSurface(BinReader& r, Planet& p) {
 
     if (!r.ok) return false;
     const size_t n = size_t(p.grid->cells);
+    if (!readIceState(r, p.ice, n)) return false;
+    if (!readStructuralFabric(r, p.tectonics.fabric, n, p.grid->edges.size())) return false;
     if (p.crust.felsic.size() != n || p.crust.basalt.size() != n || p.topography.elevation.size() != n) return false;
     if (!p.ocean.marineCellM3.empty() && p.ocean.marineCellM3.size() != n) return false;
     if (!p.tectonics.faultPlasticSlipM.empty() && p.tectonics.faultPlasticSlipM.size() != n) return false;

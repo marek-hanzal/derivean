@@ -7,6 +7,7 @@
 #include "petrology/constant/Crust.hpp"
 #include "petrology/constant/Silicate.hpp"
 #include "rheology/type/LidState.hpp"
+#include "tectonics/fn/BasinSubsidence.hpp"
 #include "tectonics/fn/ColumnLoad.hpp"
 #include "tectonics/fn/LidCooling.hpp"
 #include "tectonics/type/CrustState.hpp"
@@ -227,6 +228,10 @@ void updateStructuralFabric(const TectonicsContext& ctx, double dtYears,
             if (bestActiveBnd != BoundaryClass::None) cell.boundary = bestActiveBnd;
             else if (cell.boundary == BoundaryClass::None && bestFossilBnd != BoundaryClass::None) cell.boundary = bestFossilBnd;
             else if (cell.boundary == BoundaryClass::ActiveTrench && bestFossilBnd == BoundaryClass::Suture) cell.boundary = BoundaryClass::Suture;
+            if (ctx.lid.shearRate.size() == nCells && ctx.lid.divergence.size() == nCells
+                && transtensionIntensity(double(ctx.lid.shearRate[idx]), double(ctx.lid.divergence[idx])) > 0.0) {
+                cell.boundary = BoundaryClass::PullApart;
+            }
 
             const double vThreshMean = 0.5 * TectonicRefStrainPerYear * grid.meanSpacing;
             classifyCellRegimeBasementAndFacies(ctx, idx, dt, jamM, vThreshMean,

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "channels/type/RiverWater.hpp"
+#include "glaciology/type/IceState.hpp"
 #include "grid/type/IcoGrid.hpp"
 #include "hydrology/type/HydrologyState.hpp"
 #include "impacts/type/ImpactState.hpp"
@@ -39,6 +40,7 @@ struct TerrainContext {
     double lithosphereM{};
     double primitiveSilicaMassFraction{0.45};
     const tectonics::StructuralFabric* structuralFabric{};
+    const glaciology::IceState* ice{};
 
     tectonics::ColumnLoadView columnLoadView() const {
         return {

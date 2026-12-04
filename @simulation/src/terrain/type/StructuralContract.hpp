@@ -23,6 +23,9 @@ struct StructuralContract {
     tectonics::FaciesShare facies{};         // normalized coarse depositional facies weights
     float volcanicEdificeM{};                // m cumulative volcanic edifice/caldera relief footprint
     float coastalRetreatM{};                 // m cumulative wave-cut coastal retreat / shelf-break sharpening
+    float iceThicknessM{};                   // m current grounded continental ice-sheet thickness
+    float glacialOccupancyYears{};           // yr cumulative grounded ice-sheet occupancy duration
+    float glacialFluxIntegralM2{};           // m^2 cumulative integrated ice flux / sliding work
 };
 
 } // namespace derivean::terrain

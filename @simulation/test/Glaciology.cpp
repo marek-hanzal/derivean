@@ -13,12 +13,15 @@
 #include "petrology/constant/Crust.hpp"
 #include "physics/constant/Earth.hpp"
 #include "physics/constant/Water.hpp"
+#include "planet/fn/Checkpoint.hpp"
 #include "planet/fn/DeepEarthContext.hpp"
+#include "planet/fn/Planet.hpp"
 #include "planet/fn/PlanetEvolution.hpp"
 #include "planet/fn/PlanetHeat.hpp"
 #include "planet/fn/PlanetWater.hpp"
 #include "planet/fn/SurfaceContext.hpp"
 #include "planet/type/Planet.hpp"
+#include "terrain/fn/StructuralQuery.hpp"
 #include "weather/fn/Climate.hpp"
 
 #include <algorithm>
@@ -353,6 +356,38 @@ void probe5UnifiedClimateGlaciationAgreement() {
               << " K, coldLandWithIce=" << coldLandWithIce << ", warmLandWithIce=" << warmLandWithIce << "\n";
 }
 
+void probe6CheckpointAndStructuralContract() {
+    planet::Planet p = planet::evolvePlanet(42, 0.0, 3);
+    const std::size_t n = std::size_t(p.grid->cells);
+    std::size_t poleCell = 0;
+    double bestZ = -2.0;
+    for (std::size_t i = 0; i < n; ++i) {
+        if (p.grid->centre[i].z > bestZ) {
+            bestZ = p.grid->centre[i].z;
+            poleCell = i;
+        }
+        if (p.grid->centre[i].z > 0.85) {
+            p.ice.thicknessM[i] = 1850.0f;
+            p.ice.giaEffectiveLoadM[i] = 1220.0f;
+            p.ice.occupancyYears[i] = 42'500.0f;
+            p.ice.fluxIntegralM2[i] = 9.5e6f;
+        }
+    }
+    const auto tCtx = planet::planetTerrainContext(p);
+    const auto sc = terrain::sampleStructuralContract(tCtx, p.grid->centre[poleCell]);
+    require(sc.iceThicknessM > 1500.0f && sc.glacialOccupancyYears > 35'000.0f && sc.glacialFluxIntegralM2 > 8.0e6f,
+            "StructuralContract must expose spatial ice thickness, occupancy, and flux");
+
+    const auto bytes = planet::serializePlanet(p);
+    const auto loaded = planet::deserializePlanet(bytes);
+    require(loaded.has_value(), "checkpoint with glaciology state must deserialize");
+    require(loaded->ice.thicknessM == p.ice.thicknessM, "ice.thicknessM must round-trip bit-exact");
+    require(loaded->ice.giaEffectiveLoadM == p.ice.giaEffectiveLoadM, "ice.giaEffectiveLoadM must round-trip bit-exact");
+    require(loaded->ice.occupancyYears == p.ice.occupancyYears, "ice.occupancyYears must round-trip bit-exact");
+    require(loaded->ice.fluxIntegralM2 == p.ice.fluxIntegralM2, "ice.fluxIntegralM2 must round-trip bit-exact");
+    std::cout << "  [Probe 6] contractIce=" << sc.iceThicknessM << " m, checkpointBytes=" << bytes.size() << "\n";
+}
+
 } // namespace
 
 void testGlaciology() {
@@ -361,4 +396,5 @@ void testGlaciology() {
     probe3GiaFlexuralDepressionForebulgeAndRebound();
     probe4WorkerDeterminism();
     probe5UnifiedClimateGlaciationAgreement();
+    probe6CheckpointAndStructuralContract();
 }

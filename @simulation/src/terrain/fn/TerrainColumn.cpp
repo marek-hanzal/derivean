@@ -10,6 +10,7 @@
 #include "ocean/fn/Marine.hpp"
 #include "petrology/constant/Crust.hpp"
 #include "petrology/fn/MagmaComposition.hpp"
+#include "petrology/fn/SedimentCompaction.hpp"
 #include "tectonics/fn/ColumnLoad.hpp"
 
 #include <algorithm>
@@ -81,10 +82,18 @@ TerrainColumn sampleTerrain(const TerrainContext& ctx, const grid::TriangleSampl
     if (!ctx.topography.macroGrad.empty())
         for (int k = 0; k < 3; ++k) gradient = gradient + ctx.topography.macroGrad[tri.v[k]] * tri.w[k];
     if (!primordial) {
-        const double felsicCover = thickness(grid, ctx.crust.sediment, tri) * (petrology::FelsicDensity / petrology::SedimentDensity);
-        const double basaltCover = ctx.crust.basaltSediment.empty() ? 0.0
-            : thickness(grid, ctx.crust.basaltSediment, tri) * (petrology::BasaltDensity / petrology::SedimentDensity);
-        column.cover = felsicCover + basaltCover;
+        const bool hasBSed = !ctx.crust.basaltSediment.empty();
+        double compactedCover = 0.0;
+        for (int k = 0; k < 3; ++k) {
+            const size_t i = size_t(tri.v[k]);
+            const double invA = 1.0 / grid.area[i];
+            const double felSolidM = ctx.crust.sediment[i] * invA;
+            const double basSolidM = hasBSed ? ctx.crust.basaltSediment[i] * invA : 0.0;
+            const double poreWaterM = (!ctx.crust.alteredCrust.empty() && ctx.crust.alteredCrust[i].shallowWater > 0.0)
+                ? ctx.crust.alteredCrust[i].shallowWater * invA : 0.0;
+            compactedCover += tri.w[k] * petrology::compactSedimentColumn(felSolidM, basSolidM, poreWaterM).compactedThicknessM;
+        }
+        column.cover = compactedCover;
         if (ctx.landform) {
             const auto detail = geomorphology::sampleLandform(*ctx.landform, tri, u, filterMeters, coarseFace);
             const double dFelsic = std::max(-column.felsicM, double(detail.layers[0]));

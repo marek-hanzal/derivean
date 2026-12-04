@@ -12,10 +12,10 @@ namespace derivean::core { class Workers; }
 namespace derivean::planet {
 
 // Binary serialization format version (bumped strictly when the wire layout changes).
-inline constexpr uint32_t CheckpointSchemaVersion = 21;
+inline constexpr uint32_t CheckpointSchemaVersion = 22;
 // Planetary physics model version (bumped whenever planetary physics equations, constants,
 // or order-of-operations change so stale disk checkpoints are never silently resumed).
-inline constexpr uint32_t PhysicsModelVersion = 3;
+inline constexpr uint32_t PhysicsModelVersion = 4;
 
 struct CheckpointHeader {
     uint32_t schemaVersion{};
