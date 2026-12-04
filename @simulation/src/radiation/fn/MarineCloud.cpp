@@ -48,18 +48,21 @@ double tropicalTemperature(const AirColumnGas& gas, double pressure, double kelv
 
 double massShare(double vapor, double dry) { return vapor / (dry + vapor); }
 
-double wetSurfaceVaporPa(DryGasColumn dry, double vaporKgM2, double kelvin, double wetShare) {
+double wetSurfaceVaporPa(DryGasColumn dry, double vaporKgM2, double kelvin, double boundaryRh) {
     const auto bulk = gasPressures(dry, vaporKgM2);
     const double sat = kelvin < WaterCriticalKelvin ? saturatedWaterPressurePa(kelvin) : 0.0;
-    if (!(wetShare > 0.0 && sat > 0.0 && sat < bulk.totalPa)) return bulk.vaporPa;
-    const double share = std::min(wetShare, 1.0);
-    return std::fma(share, sat - bulk.vaporPa, bulk.vaporPa);
+    if (!(boundaryRh > 0.0 && sat > 0.0 && sat < bulk.totalPa)) return bulk.vaporPa;
+    // Open-ocean turbulent boundary layer moistens dry air toward near-surface relative humidity
+    // boundaryRh (~0.80 on Earth, Peixoto & Oort 1992 Table 12.1) without drying air that is already
+    // moister than boundaryRh * sat (continuous at boundaryRh -> 0+ and bounded by saturation).
+    const double rh = std::min(boundaryRh, 1.0);
+    return std::min(sat, std::max(bulk.vaporPa, rh * sat));
 }
 
 } // namespace
 
 MarineCloud marineCloud(DryGasColumn dry, double availableWaterKgM2, double seaKelvin,
-                        double sourceSstKelvin, double skinKelvin, double wetSurfaceShare) {
+                        double sourceSstKelvin, double skinKelvin, double marineBoundaryRh) {
     const double warmFloor = std::max(skinKelvin, TripleKelvin);
     if (!(availableWaterKgM2 > 0.0 && seaKelvin > warmFloor && seaKelvin < WaterCriticalKelvin &&
           sourceSstKelvin > 0.0 && skinKelvin > 0.0 && dry.carbonWeightPa >= 0.0 && dry.oxygenWeightPa >= 0.0) ||
@@ -70,8 +73,8 @@ MarineCloud marineCloud(DryGasColumn dry, double availableWaterKgM2, double seaK
     const double pressure = physics::Gravity * (gas.dryKgM2 + availableWaterKgM2);
     if (!std::isfinite(pressure)) return {};
     const auto surfaceVaporAt = [&](double kelvin) {
-        if (wetSurfaceShare <= 0.0) return availableWaterKgM2;
-        const double vaporPa = wetSurfaceVaporPa(dry, availableWaterKgM2, kelvin, wetSurfaceShare);
+        if (marineBoundaryRh <= 0.0) return availableWaterKgM2;
+        const double vaporPa = wetSurfaceVaporPa(dry, availableWaterKgM2, kelvin, marineBoundaryRh);
         return airVaporAtPartialPressureKgM2(gas, pressure, vaporPa);
     };
     const double surfaceVapor = surfaceVaporAt(seaKelvin);

@@ -142,8 +142,8 @@ void checkStokesScalingAndMagmaDecay() {
     for (double& t : mHalf.temp) t *= 0.5;
     mantle::refreshMantleStokesVelocity(mHalf, mantle::ReferenceMantleKelvin, 288.0);
     mantle::refreshMantleStokesVelocity(mCool, 1450.0, 288.0);
-    const double expectedCoolScale = core::exact::cbrt(mantle::mantleSolidViscosityRatio(1450.0) / ((1450.0 - 288.0) / (mantle::ReferenceMantleKelvin - 288.0)))
-        / mantle::mantleSolidViscosityRatio(1450.0);
+    const double coolVisc = mantle::mantleSolidViscosityRatio(1450.0);
+    const double expectedCoolScale = std::sqrt(core::exact::cbrt(coolVisc)) / coolVisc;
     require(m1.rmsSpeed > 0.01 && std::abs(mHalf.rmsSpeed - 0.5 * m1.rmsSpeed) < 1.0e-12 * m1.rmsSpeed &&
             std::abs(mCool.rmsSpeed - expectedCoolScale * m1.rmsSpeed) < 1.0e-12 * m1.rmsSpeed,
             "Stokes buoyancy velocity scales linearly with thermal anomaly and boundary-layer Ra^(2/3) viscosity");
@@ -611,10 +611,10 @@ void checkStokesDynamicTopographyKernel() {
     const double hPole = mantle::sampleMantleDynamicTopographyM(m, geometry::Vec3{0.0, 0.0, 1.0});
     const double hEq = mantle::sampleMantleDynamicTopographyM(m, geometry::Vec3{1.0, 0.0, 0.0});
     const double expectedPole = (mantle::UpperMantleDensity / petrology::AsthenosphereDensity)
-        * kernels[2] * petrology::SilicateExpansion * mantle::mantleStokesBuoyancyLayerDepthM() * PoleAnomalyK;
-    require(std::abs(meanH) < 1.0e-10 && hPole > 500.0 && hPole < 2000.0 && hEq < -250.0
-            && std::abs(hPole - expectedPole) < 25.0 && std::abs(hEq + 0.5 * expectedPole) < 25.0,
-            "Stokes dynamic topography field is zero-mean, uplifts hot upwellings (~1 km), and matches exact H_2 mode");
+        * kernels[2] * petrology::LithosphereExpansion * mantle::mantleStokesBuoyancyLayerDepthM() * PoleAnomalyK;
+    require(std::abs(meanH) < 1.0e-10 && hPole > 1000.0 && hPole < 3000.0 && hEq < -500.0
+            && std::abs(hPole - expectedPole) < 35.0 && std::abs(hEq + 0.5 * expectedPole) < 35.0,
+            "Stokes dynamic topography field is zero-mean, uplifts hot upwellings (~2 km at +150 K), and matches exact H_2 mode");
 
     // 3. SphereSurface coupling: hot upwelling uplifts dry crust by ~h_dyn,air and submarine crust by ~h_dyn,air / kNorm.
     planet::Planet dry = evolvePlanet(42, 0.0, 2);

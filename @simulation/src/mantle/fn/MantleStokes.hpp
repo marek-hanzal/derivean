@@ -15,7 +15,7 @@ std::span<const double> mantleStokesModalWork();
 // at the free-slip outer boundary r = R_p (Hager & Richards 1989 Eq. 11 & Fig. 2;
 // Forte & Peltier 1987; Kramer, Davies & Wilson 2021 §2.3).
 // Air-loaded dynamic topography per harmonic mode is:
-//   h_dyn,lm = (UpperMantleDensity / AsthenosphereDensity) * H_l * SilicateExpansion
+//   h_dyn,lm = (UpperMantleDensity / AsthenosphereDensity) * H_l * LithosphereExpansion
 //            * mantleStokesBuoyancyLayerDepthM() * T_lm.
 std::span<const double> mantleStokesDynamicTopographyKernels();
 

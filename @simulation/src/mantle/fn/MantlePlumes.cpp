@@ -181,10 +181,12 @@ PlumeSample samplePlumeAt(const MantleState& m, geometry::Vec3 unitDir) {
         const double localExcess = p.excessKelvin * weight;
         // Sleep (1990) Eq. 1: Q_vol = B / (rho_m * alpha * dT) distributed over Gaussian
         // footprint pi * (r_p * R_p)² and asthenospheric shear layer AsthenosphereShearDepthM.
+        // Because DecompressionMelting integrates linear shear taper (z - z_lid)/h_a over [0, h_a]
+        // (area = h_a / 2), exact volume-flux continuity requires localDiv = (2 * w / h_a) * weight.
         const double qVolM3s = p.buoyancyFluxKgS / (petrology::MantleDensity * petrology::LithosphereExpansion * p.excessKelvin);
         const double footprintM2 = std::numbers::pi * (p.radiusRad * geometry::PlanetRadius) * (p.radiusRad * geometry::PlanetRadius);
         const double axisSpeedMPerYr = (qVolM3s * astronomy::JulianYear) / footprintM2;
-        const double localDiv = (axisSpeedMPerYr / petrology::AsthenosphereShearDepthM) * weight;
+        const double localDiv = (2.0 * axisSpeedMPerYr / petrology::AsthenosphereShearDepthM) * weight;
         result.excessKelvin += localExcess;
         result.upwellingRatePerYr += localDiv;
         if (localExcess > bestExcess) {

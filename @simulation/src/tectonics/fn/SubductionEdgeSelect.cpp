@@ -65,18 +65,18 @@ SlabDynamics slabDynamicsForEdge(const SubductionContext& scx, const SubductionI
 double forcedSlideM(const grid::IcoEdge& edge, double compression, double donorLid, double intactElasticThicknessM,
                     double damage, double faultPlasticM, double massExcess, double attachedExcess, double wantedM,
                     double dipRad) {
-    // Elastic bending work per trench metre F_bend = D(Te,bend) / (2 R_bend(dip)^2) (Lallemand et al.
-    // 2008, credits/planet.md) plus remaining shear-zone contact resistance (Gao & Wang 2014),
-    // weakened by diffuse damage or inherited localized plastic slip (Li & Gurnis 2024).
+    // Elastic-plastic bending resistance weakened by diffuse damage or inherited localized plastic
+    // slip (Li & Gurnis 2024), bounded below by the mature pore-pressured 15 MPa megathrust
+    // resistance (Gao & Wang 2014) without applying MinFaultFriction a second time.
     const double rawBendingForce = slabBendingForceNPerM(intactElasticThicknessM, donorLid, dipRad);
-    const double dmgClamped = std::clamp(damage, 0.0, 1.0);
-    const double damageFactor = 1.0 - (1.0 - petrology::MinFaultFriction) * dmgClamped;
+    const double faultSoftening = rheology::grainDamageSoftening(damage);
+    const double damageFactor = 1.0 - (1.0 - petrology::MinFaultFriction) * faultSoftening;
     const double faultWeakening = std::min(damageFactor, rheology::inheritedFaultStrengthShare(faultPlasticM));
     const double bendingForce = faultWeakening * rawBendingForce;
-    const double intactResistance = slabHingeResistanceNPerM(intactElasticThicknessM, donorLid, dipRad);
-    const double faultForce = std::max(0.0, intactResistance - rawBendingForce) * faultWeakening;
-    const double hinge = bendingForce + faultForce;
     const double slope = slabDescent(dipRad);
+    const double contactWidthM = std::min(0.5 * std::max(0.0, donorLid), 0.5 * petrology::ArcDecouplingDepthM) / slope;
+    const double megathrustForce = rheology::MegathrustShearStressPa * contactWidthM;
+    const double hinge = std::max(bendingForce, megathrustForce);
     const double attachedDrive = physics::Gravity * slope * attachedExcess / edge.length;
     const double spare = compression + attachedDrive - hinge;
     if (spare <= 0.0) return 0.0;

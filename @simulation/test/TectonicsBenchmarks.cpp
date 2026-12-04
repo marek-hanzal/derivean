@@ -3,16 +3,22 @@
 // Wu et al. (2008), Conrad & Molnar (1997), Athy sediment scraping parity, and megathrust symmetry.
 #include "core/fn/Exact.hpp"
 #include "grid/type/IcoGrid.hpp"
+#include "mantle/constant/Mantle.hpp"
 #include "petrology/constant/Crust.hpp"
 #include "petrology/constant/Silicate.hpp"
+#include "petrology/fn/FelsicChannelProfile.hpp"
 #include "petrology/fn/SedimentCompaction.hpp"
+#include "physics/constant/Earth.hpp"
+#include "physics/constant/Water.hpp"
 #include "planet/fn/DeepEarthContext.hpp"
 #include "planet/fn/Planet.hpp"
+#include "rheology/fn/LidStrength.hpp"
 #include "tectonics/fn/ColumnLoad.hpp"
 #include "tectonics/fn/CrustCut.hpp"
 #include "tectonics/fn/ElasticThickness.hpp"
 #include "tectonics/fn/LidCooling.hpp"
 #include "tectonics/fn/SlabGeometry.hpp"
+#include "tectonics/fn/SlabPath.hpp"
 #include "tectonics/fn/Subduction.hpp"
 
 #include <cmath>
@@ -132,6 +138,140 @@ void checkAthySedimentScrapingAndMegathrustSymmetry() {
     const auto qB = tectonics::detectStepMegathrustRupture(&g, pB.lid, 95'000.0, 1.0e8, true, slip, nullptr);
     require(qA.has_value() && qB.has_value(), "10 cm/yr 95 km subduction triggers >= Mw 8.3 megathrust");
     requireNear(qA->momentMagnitudeMw, qB->momentMagnitudeMw, 1.0e-12, "Megathrust Mw symmetric to edge.left/edge.right");
+
+    // Wave 4 coupled-physics locks:
+    // 1. Exact Byerlee-Anderson plastic hinge bending force (0.06322 * rho_m * g * Te^3 / R) & 35 km megathrust without 25x double-weakening.
+    constexpr double Dip45 = std::numbers::pi / 4.0;
+    const double r45 = tectonics::slabBendRadiusM(Dip45);
+    const double fBend40 = tectonics::slabBendingForceNPerM(40'000.0, 95'000.0, Dip45);
+    const double expectedMp = 0.0632245 * petrology::MantleDensity * physics::Gravity * 40'000.0 * 40'000.0 * 40'000.0;
+    requireNear(fBend40, expectedMp / r45, 1.0e-3, "Exact Byerlee-Anderson plastic hinge force M_p/R at Te=40 km, 45 deg");
+    const double hinge45 = tectonics::slabHingeResistanceNPerM(40'000.0, 95'000.0, Dip45);
+    const double expectedMega45 = rheology::MegathrustShearStressPa * (35'000.0 / std::sin(Dip45));
+    requireNear(hinge45, expectedMega45, 1.0e-6, "35 km seismogenic megathrust resistance at 15 MPa (Gao & Wang 2014)");
+    requireNear(tectonics::activeSlabPullThresholdKgPerM(40'000.0, 95'000.0, Dip45),
+                hinge45 / (physics::Gravity * std::sin(Dip45)), 1.0e-9,
+                "activeSlabPullThresholdKgPerM has zero MinFaultFriction double-weakening");
+
+    // 2. Exact step-size-invariant LidCooling integral (H = 2 * sqrt(kappa * t) for zero mantleHeat, eliminating -29.3% BE error).
+    auto pCool1 = planet::evolvePlanet(42, 0.0, 1);
+    pCool1.state.magmaOceanClosed = true;
+    pCool1.lid.solidLid.assign(size_t(pCool1.grid->cells), 0.0f);
+    pCool1.crust.primordialMafic.assign(size_t(pCool1.grid->cells), 0.0);
+    auto pCool10 = pCool1;
+    const double dt10MyrSec = 10.0e6 * 31'557'600.0;
+    const auto view1 = planet::planetLidStepView(pCool1);
+    tectonics::stepLid(view1, 0, 288.0, 0.0, dt10MyrSec, 1500.0, 0.0);
+    const auto view10 = planet::planetLidStepView(pCool10);
+    for (int s = 0; s < 10; ++s) tectonics::stepLid(view10, 0, 288.0, 0.0, 0.1 * dt10MyrSec, 1500.0, 0.0);
+    const double kappaLid = petrology::SilicateConductivity / (petrology::MantleDensity * petrology::SilicateHeatCapacity);
+    requireNear(double(pCool1.lid.solidLid[0]), 2.0 * std::sqrt(kappaLid * dt10MyrSec), 1.0e-4,
+                "stepLid 1-step exact conductive integral H = 2 sqrt(kappa t) at 10 Myr (34.65 km)");
+    requireNear(double(pCool1.lid.solidLid[0]), double(pCool10.lid.solidLid[0]), 1.0e-5,
+                "stepLid is step-size invariant between 1 step and 10 substeps");
+
+    // 2b. LidCooling analytical-integral edge cases: tiny tau from H=0 (no Newton stall), extreme
+    //     plume erosion (w0 >> 1, tau ~ w0), and tiny positive mantleHeat (no Inf*0 = NaN).
+    auto pTiny = pCool1;
+    pTiny.lid.solidLid[0] = 0.0f;
+    // With flux 0.03 W/m^2 (hEq ~ 121 km) and dt = 100 yr (tau ~ 2.4e-7), H must match sqrt(2*c*dt) within 1%.
+    const double dt100YrSec = 100.0 * 31'557'600.0;
+    tectonics::stepLid(planet::planetLidStepView(pTiny), 0, 288.0, 0.03 * dt100YrSec, dt100YrSec, 1500.0, 0.0);
+    const double exactTiny = 2.0 * std::sqrt(kappaLid * dt100YrSec);
+    requireNear(double(pTiny.lid.solidLid[0]), exactTiny, 5.0e-3,
+                "stepLid tiny tau from H=0 avoids quadratic-minimum Newton stall");
+    auto pInf = pCool1;
+    pInf.lid.solidLid[0] = 50'000.0f;
+    tectonics::stepLid(planet::planetLidStepView(pInf), 0, 288.0, 1.0e-300, dt100YrSec, 1500.0, 0.0);
+    require(std::isfinite(pInf.lid.solidLid[0]) && pInf.lid.solidLid[0] > 50'000.0f,
+            "stepLid tiny positive mantleHeat never overflows hEq into NaN");
+    auto pErode1 = pCool1;
+    pErode1.lid.solidLid[0] = 200'000.0f;
+    auto pErode10 = pErode1;
+    const double dtErodeSec = 1.0e6 * 31'557'600.0;
+    const double highFlux = 20.0; // W/m^2 -> hEq ~ 182 m, w0 ~ 1097, tau ~ 2450
+    tectonics::stepLid(planet::planetLidStepView(pErode1), 0, 288.0, highFlux * dtErodeSec, dtErodeSec, 1500.0, 0.0);
+    for (int s = 0; s < 10; ++s)
+        tectonics::stepLid(planet::planetLidStepView(pErode10), 0, 288.0, highFlux * 0.1 * dtErodeSec, 0.1 * dtErodeSec, 1500.0, 0.0);
+    requireNear(double(pErode1.lid.solidLid[0]), double(pErode10.lid.solidLid[0]), 1.0e-3,
+                "stepLid extreme plume thinning (w0 >> 1) is step-size invariant with zero Newton stall");
+
+    // 2c. SlabDynamics stiff-slab dynamic dip fixed point (no 2-cycle oscillation or lagged rollback).
+    const tectonics::SlabDynamicsInput stiffSlab{
+        .donorLidM = 95'000.0,
+        .donorIntactTeM = 65'000.0,
+        .donorExcessKgM2 = 3.0e12 / (physics::Gravity * mantle::MantleUpperLayerDepthM),
+        .overridingTrenchwardMPerYr = -0.02,
+        .convergenceMPerYr = 0.03,
+        .mantleViscRatio = 0.05,
+    };
+    const auto stiffDyn = tectonics::computeSlabDynamics(stiffSlab);
+    const double stiffNet = std::max(0.0, 3.0e12 - tectonics::slabBendingForceNPerM(65'000.0, 95'000.0, stiffDyn.dipRad));
+    const double stiffEtaUm = mantle::UpperMantleRefViscosity * 0.05;
+    const double stiffRefV = mantle::ReferenceMantleSpeedMPerYear / std::cbrt(0.05 * 0.05);
+    const double stiffVh = std::max(0.5 * stiffRefV, std::max(stiffRefV, 0.03) - 0.02);
+    const double stiffVz = (stiffNet * 31'557'600.0) / (4.0 * std::numbers::pi * stiffEtaUm);
+    const double stiffTarget = std::clamp(std::atan2(stiffVz, stiffVh), petrology::SlabMinDipRad, petrology::SlabMaxDipRad);
+    require(std::abs(stiffDyn.dipRad - stiffTarget) < 1.0e-6,
+            "computeSlabDynamics converges to exact self-consistent dynamic dip even for stiff slabs in warm mantle");
+
+    // 2d. ColumnLoad straddling mafic layer thermal contraction & cratonic thermalExcessKgM2 depletion offset.
+    auto pStrad = planet::evolvePlanet(42, 0.0, 1);
+    const size_t ns = size_t(pStrad.grid->cells);
+    const double a0 = pStrad.grid->area[0];
+    pStrad.crust.magmaShare.assign(ns, 0.0f);
+    pStrad.crust.felsic.assign(ns, 0.0);
+    pStrad.crust.basalt.assign(ns, 0.0);
+    pStrad.crust.sediment.assign(ns, 0.0);
+    pStrad.crust.basaltSediment.assign(ns, 0.0);
+    pStrad.crust.cratonKeel.assign(ns, 0.0f);
+    pStrad.crust.alteredCrust.assign(ns, {});
+    pStrad.crust.magmaticCrust.assign(ns, {});
+    pStrad.state.mantlePotentialKelvin = 1500.0;
+    pStrad.climate.surfaceKelvin = 288.0;
+    pStrad.state.surfaceThermalResponse = 0.0;
+    std::fill(pStrad.mantle.temp.begin(), pStrad.mantle.temp.end(), 0.0f);
+    // Straddling basalt: felsic = 15 km, basalt = 10 km (base = 25 km), lid = 20 km -> attached = 5 km at mid = 17.5 km.
+    pStrad.crust.felsic[0] = 15'000.0 * a0;
+    pStrad.crust.basalt[0] = 10'000.0 * a0;
+    pStrad.lid.solidLid[0] = 20'000.0f;
+    const auto stradLoad = tectonics::columnLoadAt(planet::planetColumnLoadView(pStrad), 0);
+    require(stradLoad.sinking.thermalExcessKgM2 > 0.0,
+            "ColumnLoad addMaficThermal computes midpoint inside lid for straddling basalt layers");
+    pStrad.crust.basalt[0] = 0.0;
+    pStrad.crust.felsic[0] = 35'000.0 * a0;
+    pStrad.lid.solidLid[0] = 200'000.0f;
+    const auto noKeel = tectonics::columnLoadAt(planet::planetColumnLoadView(pStrad), 0);
+    pStrad.crust.cratonKeel[0] = 1.0f;
+    const auto withKeel = tectonics::columnLoadAt(planet::planetColumnLoadView(pStrad), 0);
+    require(withKeel.sinking.thermalExcessKgM2 < noKeel.sinking.thermalExcessKgM2,
+            "ColumnLoad sinking.thermalExcessKgM2 subtracts cratonic depletion offset");
+
+    // 3. Parabolic radiogenic geotherm channel flow (Jones & Maclennan 2005 / Jaupart & Mareschal 2015):
+    //    60 km orogen with radiogenic bulge must be significantly more mobile than linear chord.
+    const double topK = tectonics::conductiveGeothermAt(0.0, 120'000.0, 60'000.0, 288.0, 1500.0, 1.05e-6);
+    const double midK = tectonics::conductiveGeothermAt(30'000.0, 120'000.0, 60'000.0, 288.0, 1500.0, 1.05e-6);
+    const double botK = tectonics::conductiveGeothermAt(60'000.0, 120'000.0, 60'000.0, 288.0, 1500.0, 1.05e-6);
+    const auto linProf = petrology::felsicChannelProfile(topK, botK);
+    const auto parProf = petrology::felsicChannelProfile(topK, botK, midK);
+    require(parProf.mobilityKelvin > linProf.mobilityKelvin + 40.0,
+            "Parabolic radiogenic geotherm captures warm lower-crust channel mobility in 60 km orogens");
+
+    // 4. Archean craton dry-olivine Te (Burov & Diament 1995): 200 km depleted craton Te ~ 70-95 km (> 40 km ocean!).
+    auto pCrat = planet::evolvePlanet(42, 0.0, 1);
+    const size_t nc = size_t(pCrat.grid->cells);
+    pCrat.time = 4.5e9;
+    pCrat.lid.solidLid.assign(nc, 200'000.0f);
+    pCrat.crust.magmaShare.assign(nc, 0.0f);
+    pCrat.crust.felsic.assign(nc, 41'500.0 * pCrat.grid->area[0]);
+    pCrat.crust.cratonKeel.assign(nc, 1.0f);
+    pCrat.climate.surfaceKelvin = 288.0;
+    pCrat.state.surfaceThermalResponse = 0.0;
+    pCrat.state.mantlePotentialKelvin = 1500.0;
+    std::fill(pCrat.mantle.temp.begin(), pCrat.mantle.temp.end(), 0.0f);
+    const double cratonTe = tectonics::effectiveElasticThicknessM(planet::planetElasticThicknessInput(pCrat), 0, false);
+    require(cratonTe > 65'000.0 && cratonTe < 105'000.0,
+            "Burov & Diament (1995) 200 km Archean craton achieves 65-105 km coupled dry-olivine Te");
 }
 
 } // namespace

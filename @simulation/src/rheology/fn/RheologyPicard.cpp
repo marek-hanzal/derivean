@@ -26,7 +26,7 @@ bool runAndersonPicard(const RheologyContext& ctx, const LidMomentumGeometry& ge
     ws.aaPrevX.resize(nSize);
     ws.aaPrevF.resize(nSize);
     ws.aaActive.assign(nSize, 0);
-    constexpr int MaxPicardPasses = 64;
+    constexpr int MaxPicardPasses = 128;
     constexpr int AndersonM = RheologyWorkspace::MaxAnderson;
     ws.aaX.resize(nSize);
     ws.aaF.resize(nSize);
@@ -52,7 +52,10 @@ bool runAndersonPicard(const RheologyContext& ctx, const LidMomentumGeometry& ge
     profile::StepProfile* prof = profile::activeProfile();
     for (int pass = 0; pass <= MaxPicardPasses; ++pass) {
         if (prof) prof->picardPasses.fetch_add(1, std::memory_order_relaxed);
-        if (hasFabric && pass > 0) updateFabricYieldScale(ctx, geometry, workers, ws);
+        // Freeze fabric orientation coupling after pass 24 once macroscopic principal stress
+        // directions have settled, flushing stale pre-freeze Anderson history on pass 25.
+        if (hasFabric && pass > 0 && pass <= 24) updateFabricYieldScale(ctx, geometry, workers, ws);
+        if (hasFabric && pass == 25) aaCount = 0;
         const double* fabricPtr = ws.fabricYieldScale.size() == nSize ? ws.fabricYieldScale.data() : nullptr;
         forRheologyCells(n, workers, [&](int begin, int end) {
             computeLidLengthSquaredBatch(begin, end, ws.cachedLid.data(), ws.rates.data(),
@@ -113,7 +116,7 @@ bool runAndersonPicard(const RheologyContext& ctx, const LidMomentumGeometry& ge
         // Pass 0 always rebuilds GMG deterministically so seekPlanet is bit-identical to evolve.
         const double tolScale = (pass == 0) ? 12.0
             : (pass < MaxPicardPasses - 1 && prevError > 2.0) ? std::clamp(0.30 * prevError, 1.0, 16.0)
-            : 1.0;
+            : (pass >= 16 ? 0.25 : 1.0);
         const bool rebuildMg = (pass == 0) || (rmsDeltaLogSinceMg > 0.5)
                             || (baseCgIters > 0 && prevCgIters > std::max(10, baseCgIters * 2))
                             || (pass == MaxPicardPasses - 1);

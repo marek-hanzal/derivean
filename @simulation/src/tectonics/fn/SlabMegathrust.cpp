@@ -114,9 +114,11 @@ void applyMegathrustCompliance(const SlabForcingContext& ctx, const SlabForcingV
             effectiveElasticThicknessM(teIn, std::size_t(donor), false), donorLid, dyn.dipRad);
         if (!(hingeForceNPerM > 0.0)) return;
         const double pullForceNPerM = (pullKg / edge.length) * physics::Gravity * slabDescent(dyn.dipRad);
-        const double onsetForceNPerM = petrology::MinFaultFriction * hingeForceNPerM;
+        // Smooth megathrust decoupling once down-dip slab pull exceeds 25% of the mature 15 MPa
+        // megathrust / bending hinge resistance (Gao & Wang 2014; no double MinFaultFriction factor).
+        const double onsetForceNPerM = 0.25 * hingeForceNPerM;
         if (pullForceNPerM <= onsetForceNPerM) return;
-        const double ramp = std::clamp((pullForceNPerM - onsetForceNPerM) / ((1.0 - petrology::MinFaultFriction) * hingeForceNPerM), 0.0, 1.0);
+        const double ramp = std::clamp((pullForceNPerM - onsetForceNPerM) / (0.75 * hingeForceNPerM), 0.0, 1.0);
         const double c = core::exact::exp(ramp * logMegathrustCompliance);
         out.triCompliance[std::size_t(edge.triA)] = std::min(out.triCompliance[std::size_t(edge.triA)], c);
         out.triCompliance[std::size_t(edge.triB)] = std::min(out.triCompliance[std::size_t(edge.triB)], c);

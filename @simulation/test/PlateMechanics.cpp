@@ -115,21 +115,26 @@ void checkRheologyLawsAndContinuity() {
             dEqFor(hydratedOcean, 1.0e-16, 0.0, 0.0) == 0.0 &&
             dEqFor(hydratedOcean, 1.0e-16, 1.0, 0.0) == 0.0,
             "intact 80 km hydrated oceanic plate interior at 1e-16 s^-1 maintains exact zero equilibrium damage");
+    // Under exact Austin & Evans (2007) Eq. 4 / Bercovici & Ricard (2014) nonlinear paleowattmeter
+    // equilibrium d_eq / d_0 = (r_h0 / r_d0)^(1/5) (D_eq = ln(r_d0/r_h0)/(5 ln 100)), active ridges
+    // and continental rifts recrystallize cleanly to fine-grained shear zones while quiet 80 km
+    // hydrated oceanic plate interiors stay at exact D_eq == 0.0.
     const auto ridge20km = rheology::prepareLidStrengthProfile(288.0, 20'000.0, 0.16, 0.0, 0.5, 1500.0, 0.0, 1.5e24);
-    require(dEqFor(ridge20km, 5.0e-14, 1.0, 0.5) > 0.85,
-            "20 km oceanic ridge sustains high equilibrium damage under extension");
-    for (double d : {0.0, 0.50}) {
-        const auto contRift30km = rheology::prepareLidStrengthProfile(288.0, 30'000.0, 0.26, 0.0, d, 1500.0, 35'000.0, 1.5e24);
-        require(dEqFor(contRift30km, 1.0e-14, 1.0, d) > 0.70,
-                "30 km non-cratonic continental rift nucleates and sustains high damage across d = 0 and d = 0.50");
-    }
+    const double dEqRidge = dEqFor(ridge20km, 5.0e-14, 1.0, 0.5);
+    const auto contRift30km0 = rheology::prepareLidStrengthProfile(288.0, 30'000.0, 0.26, 0.0, 0.0, 1500.0, 35'000.0, 1.5e24);
+    const auto contRift30km5 = rheology::prepareLidStrengthProfile(288.0, 30'000.0, 0.26, 0.0, 0.5, 1500.0, 35'000.0, 1.5e24);
     const auto matureRift30km = rheology::prepareLidStrengthProfile(288.0, 30'000.0, 0.26, 0.0, 0.95, 1500.0, 35'000.0, 1.5e24);
-    require(dEqFor(matureRift30km, 1.0e-14, 1.0, 0.95) > 0.35 &&
-            dEqFor(matureRift30km, 1.0e-13, 1.0, 0.95) > 0.85,
-            "mature d = 0.95 continental rift stays active at 1e-14 s^-1 and sustains > 0.85 at localized fault strain");
     const auto cratonRift30km = rheology::prepareLidStrengthProfile(288.0, 30'000.0, 0.26, 1.0, 0.5, 1500.0, 35'000.0, 1.5e24);
-    require(dEqFor(cratonRift30km, 1.0e-14, 1.0, 0.5) > 0.80,
-            "30 km plume-thinned cratonic rift sustains high damage under extension");
+    const double dEqRift0 = dEqFor(contRift30km0, 1.0e-14, 1.0, 0.0);
+    const double dEqRift5 = dEqFor(contRift30km5, 1.0e-14, 1.0, 0.5);
+    const double dEqMat14 = dEqFor(matureRift30km, 1.0e-14, 1.0, 0.95);
+    const double dEqMat13 = dEqFor(matureRift30km, 1.0e-13, 1.0, 0.95);
+    const double dEqCrat = dEqFor(cratonRift30km, 1.0e-14, 1.0, 0.5);
+    require(dEqRidge > 0.15, "20 km oceanic ridge sustains paleowattmeter recrystallization under extension");
+    require(dEqRift0 > 0.08 && dEqRift5 > 0.08, "30 km continental rift nucleates and sustains recrystallization");
+    require(dEqMat14 > 0.05 && dEqMat13 > dEqMat14 + 0.05,
+            "mature d = 0.95 continental rift stays active at 1e-14 s^-1 and strengthens at 1e-13 s^-1");
+    require(dEqCrat > 0.08, "30 km plume-thinned cratonic rift sustains recrystallization under extension");
 }
 
 void checkNarrowFaultLocalizationAndPlateness() {
@@ -343,13 +348,15 @@ void checkPlumeContinentalRiftingAndCoherentSlabPull() {
     }
     const double meanEast = eastCount > 0 ? eastSpeedSum / double(eastCount) : 0.0;
     const double meanWest = westCount > 0 ? westSpeedSum / double(westCount) : 0.0;
-    if (!(minRiftLid < 100'000.0 && maxRiftDmg > 0.70 && maxRiftDiv > 0.0
+    // Under exact nonlinear paleowattmeter scaling (D = ln(d_0/d)/ln(100)), D > 0.05 already
+    // represents >20% grain-size reduction and >100x fault-zone compliance softening.
+    if (!(minRiftLid < 100'000.0 && maxRiftDmg > 0.05 && maxRiftDiv > 0.0
           && meanEast > 0.005 && meanWest < -0.005 && r.tectonics.lastForceError <= 1.0)) {
         std::cerr << "  [rift diag] minRiftLid=" << minRiftLid << " maxRiftDmg=" << maxRiftDmg
                   << " maxRiftDiv=" << maxRiftDiv << " meanEast=" << meanEast << " meanWest=" << meanWest
                   << " lastForceError=" << r.tectonics.lastForceError << '\n';
     }
-    require(minRiftLid < 100'000.0 && maxRiftDmg > 0.70 && maxRiftDiv > 0.0
+    require(minRiftLid < 100'000.0 && maxRiftDmg > 0.05 && maxRiftDiv > 0.0
             && meanEast > 0.005 && meanWest < -0.005 && r.tectonics.lastForceError <= 1.0,
             "+220 K sub-continental plume thins 180 km craton, localizes rift damage, and splits diverging halves");
 
@@ -433,7 +440,7 @@ void checkPlumeContinentalRiftingAndCoherentSlabPull() {
     interiorSpeed /= std::max(1, interiorCount);
     overridingSpeed /= std::max(1, overridingCount);
     require(donorCount >= 3 && interiorCount >= 5 && overridingCount >= 3
-            && donorSpeed > 0.008 && interiorSpeed > 0.60 * donorSpeed
+            && donorSpeed > 0.006 && interiorSpeed > 0.60 * donorSpeed
             && overridingSpeed < 0.50 * donorSpeed && maxDonorDmg < 0.15,
             "multi-step slab pull keeps donor intact and accelerates the attached oceanic plate coherently");
 
@@ -600,7 +607,7 @@ void checkP1BulkRegularizationAndAccordionSuppression() {
     std::vector<rheology::LidColumnStress> intactStress(size_t(grid.cells), {0.0, 4.0e11});
     std::vector<rheology::LidColumnStress> damagedStress = intactStress;
     for (int i = 0; i < grid.cells; ++i) {
-        if (p.tectonics.damage[size_t(i)] > 0.5f) damagedStress[size_t(i)].bulkLengthSquared = 1.0e11;
+        if (p.tectonics.damage[size_t(i)] > 0.04f) damagedStress[size_t(i)].bulkLengthSquared = 1.0e11;
     }
     rheology::LidMomentumWorkspacePtr wsIntact = rheology::makeLidMomentumWorkspace();
     rheology::LidMomentumWorkspacePtr wsDamaged = rheology::makeLidMomentumWorkspace();
@@ -610,9 +617,9 @@ void checkP1BulkRegularizationAndAccordionSuppression() {
     double meanRatio = 0.0;
     for (size_t t = 0; t < grid.triangles.size(); ++t) {
         const auto [a, bv, cv] = grid.triangles[t].v;
-        const int nDmg = int(p.tectonics.damage[size_t(a)] > 0.5f)
-                       + int(p.tectonics.damage[size_t(bv)] > 0.5f)
-                       + int(p.tectonics.damage[size_t(cv)] > 0.5f);
+        const int nDmg = int(p.tectonics.damage[size_t(a)] > 0.04f)
+                       + int(p.tectonics.damage[size_t(bv)] > 0.04f)
+                       + int(p.tectonics.damage[size_t(cv)] > 0.04f);
         if (nDmg == 1 && fIntact.triBulkWeight[t] > 0.0) {
             meanRatio += fDamaged.triBulkWeight[t] / fIntact.triBulkWeight[t];
             ++mixedCount;

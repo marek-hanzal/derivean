@@ -23,8 +23,10 @@ inline constexpr double NormalOceanicBasaltM = 7'100.0;
 inline constexpr double ReferenceDatum =
     MidOceanRidgeDepthM * (1.0 - physics::SeawaterDensity / petrology::AsthenosphereDensity)
     - NormalOceanicBasaltM * (1.0 - petrology::BasaltDensity / petrology::AsthenosphereDensity);
-inline constexpr double QuartzElasticK = 600.0;  // wet-quartz brittle-ductile isotherm (Burov & Diament 1995)
-inline constexpr double OlivineElasticK = 800.0; // olivine elastic core isotherm (Burov & Diament 1995; Watts 2001)
+inline constexpr double QuartzElasticK = 600.0;        // wet-quartz brittle-ductile isotherm (Burov & Diament 1995)
+inline constexpr double CratonQuartzElasticK = 723.0;  // dry granulite lower-crust decoupling isotherm (~450 C; Burov & Diament 1995)
+inline constexpr double OlivineElasticK = 800.0;       // oceanic/mobile-belt olivine elastic core (Burov & Diament 1995; Watts 2001)
+inline constexpr double CratonOlivineElasticK = 923.0; // dry depleted cratonic olivine elastic core (~650 C; Burov & Diament 1995)
 inline constexpr double FlexRigidityPerTe3 =
     petrology::LithosphereYoungsModulusPa
     / (12.0 * (1.0 - petrology::LithospherePoissonRatio * petrology::LithospherePoissonRatio));

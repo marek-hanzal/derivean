@@ -86,8 +86,9 @@ void stepCrustChannelFlow(const CrustExchangeInput& in, double /*dtYears*/, doub
                     continue;
                 }
                 const double topK = conductiveGeothermAt(coverM, lid, totalFelsicColM, surfaceK, lidBaseK, cellRadProd);
+                const double midK = conductiveGeothermAt(coverM + 0.5 * solidM, lid, totalFelsicColM, surfaceK, lidBaseK, cellRadProd);
                 const double botK = conductiveGeothermAt(totalFelsicColM, lid, totalFelsicColM, surfaceK, lidBaseK, cellRadProd);
-                const petrology::FelsicChannelProfile prof = petrology::felsicChannelProfile(topK, botK);
+                const petrology::FelsicChannelProfile prof = petrology::felsicChannelProfile(topK, botK, midK);
                 ch.cells[idx] = {solidM, prof.mobilityKelvin, prof.sweptShare};
             }
         };

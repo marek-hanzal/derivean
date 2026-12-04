@@ -16,6 +16,7 @@
 #include "petrology/fn/MagmaticWater.hpp"
 #include "physics/constant/Earth.hpp"
 #include "physics/constant/Water.hpp"
+#include "rheology/fn/LidStrength.hpp"
 #include "rheology/type/LidState.hpp"
 #include "tectonics/fn/CrustCut.hpp"
 #include "tectonics/type/CrustState.hpp"
@@ -86,7 +87,7 @@ MeltSupply mantleMeltSupply(const MeltSupplyContext& ctx, int cell, tectonics::A
     // cell without double-counting overlapping thermal excess or upwelling divergence.
     const double bgAnomaly = mantle::interpolateMantle(sample, mantle.temp);
     const mantle::PlumeSample plumeHit = mantle::samplePlumeAt(mantle, ctx.grid.centre[std::size_t(cell)]);
-    const double anomaly = std::max(bgAnomaly, plumeHit.excessKelvin);
+    const double anomaly = plumeHit.excessKelvin > 0.0 ? std::max(bgAnomaly, plumeHit.excessKelvin) : bgAnomaly;
     const double bgBuoyant = bgAnomaly > 0.0 ? std::max(0.0, mantleDivergence - opening) : 0.0;
     const double buoyant = std::max(bgBuoyant, plumeHit.upwellingRatePerYr);
     if (passive <= 0.0 && buoyant <= 0.0 && arc.water <= 0.0) return {};
@@ -111,7 +112,7 @@ MeltSupply mantleMeltSupply(const MeltSupplyContext& ctx, int cell, tectonics::A
     // Intact unfailed plates (damage == 0) do not generate mid-ocean ridge decompression
     // magma from elastic/viscous interior divergence noise (Hirschmann 2010).
     const double riftShare = ctx.tectonics.damage.empty()
-        ? 1.0 : std::clamp(double(ctx.tectonics.damage[cell]), 0.0, 1.0);
+        ? 1.0 : rheology::grainDamageSoftening(double(ctx.tectonics.damage[cell]));
     constexpr double ThermalDiffusivity = petrology::SilicateConductivity / (petrology::MantleDensity * petrology::SilicateHeatCapacity);
     // Mesh-independent half-spreading speed from actual edge opening velocity jumps when
     // velocity is available (falling back to passive * sqrt(area) for standalone unit tests).

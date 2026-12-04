@@ -25,7 +25,7 @@ struct LidColumnStress {
 };
 
 struct LidSolveOptions {
-    double tolScale{1.0};            // Eisenstat-Walker linear tolerance multiplier (>= 1.0)
+    double tolScale{1.0};            // Eisenstat-Walker linear tolerance multiplier (>= 0.1)
     bool rebuildPreconditioner{true}; // false reuses lagged SPD Galerkin V-cycle preconditioner
     bool reuseTangentVelocity{false}; // true skips Vec3 -> TangentVector projection
     bool writeBackVelocity{true};     // false keeps solved velocity in workspace tangent coordinates

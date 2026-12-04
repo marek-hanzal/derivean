@@ -14,6 +14,7 @@
 #include "physics/constant/Earth.hpp"
 #include "physics/constant/Water.hpp"
 #include "radiation/fn/WaterPhase.hpp"
+#include "rheology/fn/LidStrength.hpp"
 #include "tectonics/fn/CrustCut.hpp"
 #include "tectonics/fn/LidCooling.hpp"
 #include "tectonics/type/CrustState.hpp"
@@ -119,7 +120,7 @@ void stepCrustWater(const CrustWaterStepContext& ctx, double dtYears, core::Work
                         const auto hydration = petrology::crustHydration(pressure, top, base, basaltDepth, dtYears, exposedArea);
                         const double capacity = hydration.capacityKg / physics::LiquidEquivalentDensity;
                         basaltReq = std::max(0.0, capacity - existingBasalt) * hydration.reactedFraction;
-                        const double dmg = hasDamage ? std::clamp(double(ctx.tectonics.damage[idx]), 0.0, 1.0) : 0.0;
+                        const double dmg = hasDamage ? rheology::grainDamageSoftening(ctx.tectonics.damage[idx]) : 0.0;
                         if (dmg > 0.35 && radiation::waterPhaseAt(top, pressure).liquidShare > 0.0) {
                             const double bendDepth = petrology::bendFaultSerpentiniteDepthM(
                                 lid, felsicM, basaltM, cover, surface, gradient, dmg, coverSeal);

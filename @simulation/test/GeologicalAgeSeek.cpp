@@ -628,11 +628,15 @@ void checkConductiveColumnLoad() {
     const auto warm = tectonics::columnLoadAt(planet::planetColumnLoadView(planet), 0);
     planet.climate.surfaceKelvin -= contrast;
     const auto cold = tectonics::columnLoadAt(planet::planetColumnLoadView(planet), 0);
-    const double extra = petrology::AsthenosphereDensity * petrology::LithosphereExpansion * contrast * root * root / (2.0 * lid);
-    const double sinkingExtra = petrology::MantleDensity * petrology::LithosphereExpansion * contrast * root * root / (2.0 * lid);
+    const double basaltMid = 0.5 * crust;
+    const double basaltThermal = crust * petrology::BasaltDensity * petrology::LithosphereExpansion * contrast * (1.0 - basaltMid / lid);
+    const double rootExtra = petrology::AsthenosphereDensity * petrology::LithosphereExpansion * contrast * root * root / (2.0 * lid);
+    const double extra = rootExtra + basaltThermal;
+    const double sinkingExtra = petrology::MantleDensity * petrology::LithosphereExpansion * contrast * root * root / (2.0 * lid) + basaltThermal;
     const double warmPressure = 0.5 * physics::Gravity * petrology::BasaltDensity * (1.0 - petrology::BasaltDensity / petrology::AsthenosphereDensity) * crust * crust;
-    const double coldPressure = warmPressure -
-        physics::Gravity * extra * (root / 3.0 + (petrology::BasaltDensity * crust + 0.5 * extra) / petrology::AsthenosphereDensity);
+    const double coldPressure = warmPressure +
+        physics::Gravity * (basaltThermal * (crust - basaltMid) - rootExtra * root / 3.0
+                            - extra * (petrology::BasaltDensity * crust + 0.5 * extra) / petrology::AsthenosphereDensity);
     require(sameBudget(warm.crustM, crust) && warm.crustM == cold.crustM &&
             sameBudget(warm.airyM - cold.airyM, extra / petrology::AsthenosphereDensity) && warm.airyM > 0.0 && cold.airyM < 0.0 &&
             sameBudget(cold.sinking.excessKgM2, sinkingExtra + (petrology::BasaltDensity - petrology::MantleDensity) * crust),
@@ -2253,7 +2257,7 @@ void checkBalik2PhysicsKernels() {
     const double radius70 = tectonics::slabBendRadiusM(70.0 * (std::numbers::pi / 180.0));
     require(defaultRadius == explicitDefaultRadius &&
             bendDefault == bendExplicit && hingeDefault == hingeExplicit && pullDefault == pullExplicit &&
-            radius45 > 330'000.0 && radius45 < 355'000.0 && radius70 == 300'000.0 &&
+            radius45 > 330'000.0 && radius45 < 355'000.0 && radius70 > 145'000.0 && radius70 < 160'000.0 &&
             tectonics::lithosphericFlexuralRigidity(20'000.0) > 1.0e22 &&
             std::abs(tectonics::slabPathDistanceM(tectonics::slabPathBurialM(123'456.0)) - 123'456.0) < 1.0e-6,
             "tectonics::slabBendRadiusM, bending/hinge forces, and slabPathDistanceM are dip-consistent");
@@ -2284,7 +2288,7 @@ void checkBalik2PhysicsKernels() {
         const double vNeutral = runWithAnomaly(0.0);
         const double vCold = runWithAnomaly(-160.0);
         require(vCold > 0.0 && vCold < vNeutral && vNeutral < vWarm,
-                "passive ridge decompression preserves symmetric +-0.25*bgAnomaly spread without plumes");
+                "passive ridge decompression preserves symmetric +-160 K bgAnomaly spread without plumes (Dalton et al. 2014)");
     }
 }
 

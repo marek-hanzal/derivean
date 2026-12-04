@@ -1,6 +1,7 @@
 #include "tectonics/fn/LidCooling.hpp"
 
 #include "core/fn/Approx.hpp"
+#include "core/fn/Exact.hpp"
 #include "grid/type/IcoGrid.hpp"
 #include "mantle/constant/Mantle.hpp"
 #include "mantle/fn/SilicateThermal.hpp"
@@ -133,14 +134,64 @@ void stepLid(const LidStepView& view, std::size_t cell, double surfaceKelvin, do
     // Magmatic emplacement already heats and remelts its local host stock.
     // The cooling heat that reached the surface bypasses this Stefan front.
     const double mantleHeat = (energyJm2 + plumeErosionJm2) / coolingEnergy;
-    const double netThickness = thickness - mantleHeat;
     const double frozenArea = seconds * conduction / coolingEnergy;
     double next;
     if (frozenArea > 0.0) {
-        // Positive root of the implicit thickness equation H - H₀ = a/H - b.
-        const double discriminant = std::sqrt(netThickness * netThickness + 4.0 * frozenArea);
-        next = netThickness >= 0.0 ? 0.5 * (netThickness + discriminant)
-                                 : 2.0 * frozenArea / (discriminant - netThickness);
+        const double hEq = mantleHeat > 0.0 ? frozenArea / mantleHeat : 0.0;
+        const double tau = (mantleHeat > 0.0 && std::isfinite(hEq) && hEq > 0.0) ? mantleHeat / hEq : 0.0;
+        if (!(mantleHeat > 0.0) || !std::isfinite(hEq) || !(tau > 0.0)) {
+            // Exact integral of H * dH/dt = c (Turcotte & Schubert 2014 §4.18): H = sqrt(H_0^2 + 2 c dt).
+            next = std::sqrt(thickness * thickness + 2.0 * frozenArea);
+        } else if (thickness < hEq) {
+            // Exact analytical integral of dH/dt = c/H - q formulated in d(s) = s + expm1(-s) = d0 + tau
+            // (zero cancellation for tiny u0 or tau, quadratic convergence from asymptotic guess).
+            const double u0 = thickness / hEq;
+            const double d0 = u0 < 1.0e-4
+                ? u0 * u0 * (0.5 + u0 * (1.0 / 3.0 + u0 * (0.25 + 0.2 * u0)))
+                : -core::exact::log1p(-u0) - u0;
+            const double target = d0 + tau;
+            if (target > 40.0) {
+                next = hEq;
+            } else {
+                double s = target < 1.0 ? (std::sqrt(2.0 * target) + target / 3.0) : (1.0 + target);
+                for (int it = 0; it < 8; ++it) {
+                    const double dVal = s < 1.0e-2
+                        ? s * s * (0.5 + s * (-1.0 / 6.0 + s * (1.0 / 24.0 + s * (-1.0 / 120.0 + s * (1.0 / 720.0 - s / 5040.0)))))
+                        : s + core::exact::expm1(-s);
+                    const double df = -core::exact::expm1(-s);
+                    if (!(df > 0.0)) break;
+                    const double delta = (dVal - target) / df;
+                    s = std::max(0.0, s - delta);
+                    if (std::abs(delta) <= 1.0e-14 * (1.0 + s)) break;
+                }
+                next = hEq * (-core::exact::expm1(-s));
+            }
+        } else if (thickness > hEq) {
+            const double w0 = thickness / hEq - 1.0;
+            if (!std::isfinite(w0) || !(w0 > 0.0)) {
+                next = std::max(hEq, thickness - mantleHeat);
+            } else {
+                const double s0 = core::exact::log(w0);
+                const double rhs = s0 + w0 - tau;
+                if (rhs < -40.0) {
+                    next = rhs < -700.0 ? hEq : hEq * (1.0 + core::exact::exp(rhs));
+                } else {
+                    const double sInit = rhs > 1.0
+                        ? core::exact::log(rhs)
+                        : rhs - core::exact::exp(std::min(0.0, rhs));
+                    double s = std::clamp(std::min(s0, sInit), -700.0, 700.0);
+                    for (int it = 0; it < 8; ++it) {
+                        const double e = core::exact::exp(s);
+                        const double delta = (s + e - rhs) / (1.0 + e);
+                        s = std::clamp(s - delta, -700.0, 700.0);
+                        if (std::abs(delta) <= 1.0e-14 * (1.0 + std::abs(s))) break;
+                    }
+                    next = hEq * (1.0 + core::exact::exp(s));
+                }
+            }
+        } else {
+            next = hEq;
+        }
     } else {
         const double heatedLid = std::sqrt(std::max(0.0, thickness * thickness + 2.0 * frozenArea));
         // Basal cooling can build an existing front. An open hot surface

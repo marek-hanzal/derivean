@@ -79,11 +79,10 @@ PlanetClouds preparePlanetClouds(const HeatContext& context, DryGasColumn dry,
         const double mass = deep.liquidKgM2 + deep.iceKgM2;
         if (mass > 0.0) {
             // Detrained stratiform/anvil cloud deck (Zuidema et al. 2005 0.15 kg/m²
-            // path envelope; calibrated convective conversion timescale 470 s, cf.
-            // Sundqvist 1988 ~500 s). Thin sub-envelope clouds (e.g. cold Snowball ice
-            // clouds) keep their direct CloudColumn mass and settling rate.
+            // path envelope; Sundqvist 1988 convective conversion timescale 500 s
+            // paired with exact Q_ext = 2 geometric-optics cloud extinction).
             constexpr double StratiformPathKgM2 = 0.15;
-            constexpr double ConversionSeconds = 470.0;
+            constexpr double ConversionSeconds = 500.0;
             const double deckMass = std::min(mass, StratiformPathKgM2);
             const double massScale = deckMass / mass;
             // WaterSaturation returns sublimation heat (L_v + L_f) below WaterTripleKelvin;
@@ -112,7 +111,10 @@ PlanetClouds preparePlanetClouds(const HeatContext& context, DryGasColumn dry,
             cachedDryOptics = paths.deepOptics;
         }
         if (band.openSeaArea > 0.0 && paths.deepCover < 1.0) {
-            paths.marine = marineCloud(dry, columnVaporKgM2, paths.seaKelvin, warmestSeaKelvin, skin, 1.0);
+            // Marine boundary-layer near-surface RH ~ 0.80 (Peixoto & Oort 1992 Table 12.1)
+            // so MarineCloud solves a genuine lifted condensation level (~350-450 m) rather than LCL = 0 fog.
+            constexpr double MarineBoundaryRh = 0.80;
+            paths.marine = marineCloud(dry, columnVaporKgM2, paths.seaKelvin, warmestSeaKelvin, skin, MarineBoundaryRh);
             // Shallow marine stratocumulus occupies the open-sea fraction left by deep cloud.
             paths.marine.cover *= 1.0 - paths.deepCover;
             if (paths.marine.cover > 0.0) {
@@ -204,11 +206,11 @@ PlanetRadiativeState evaluatePlanetRadiationBlended(const HeatContext& context,
             const auto& band = surf.bands[i];
             if (paths.deepCover > 0.0 && paths.deepOptics.active) {
                 lw += band.areaShare * paths.deepCover *
-                      cloudLongwaveDeltaWm2(paths.deepOptics, clearOlr, skinK, pressure.vaporPa);
+                      cloudLongwaveDeltaWm2(paths.deepOptics, clearOlr, skinK, cloudAboveVaporPa(paths.deep.above));
             }
             if (paths.marine.cover > 0.0 && paths.marineOptics.active && band.openSeaArea > 0.0) {
                 lw += band.openSeaArea * paths.marine.cover *
-                      cloudLongwaveDeltaWm2(paths.marineOptics, clearOlr, skinK, pressure.vaporPa);
+                      cloudLongwaveDeltaWm2(paths.marineOptics, clearOlr, skinK, cloudAboveVaporPa(paths.marine.column.above));
             }
         }
         return lw;

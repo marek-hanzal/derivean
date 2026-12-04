@@ -10,6 +10,6 @@ struct MarineCloud {
 };
 
 MarineCloud marineCloud(DryGasColumn dry, double availableWaterKgM2, double seaKelvin,
-                        double sourceSstKelvin, double skinKelvin, double wetSurfaceShare = 0.0);
+                        double sourceSstKelvin, double skinKelvin, double marineBoundaryRh = 0.0);
 
 } // namespace derivean::radiation

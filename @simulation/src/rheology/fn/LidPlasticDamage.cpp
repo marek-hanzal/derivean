@@ -3,6 +3,7 @@
 #include "rheology/fn/LidStrengthInternal.hpp"
 
 #include "astronomy/constant/Sky.hpp"
+#include "core/fn/Exact.hpp"
 #include "physics/constant/Codata.hpp"
 
 #include <algorithm>
@@ -70,25 +71,64 @@ LidDamageEvolution lidDamageEvolution(const LidStrengthMeta& meta, const LidStre
     const double baseExt = std::max(0.15, decodeAndersonExt(meta.valid));
     const double extRatio = effectiveExtensionRatio(meta, extensionShare);
     const double magmaWorkScale = std::min(1.0, extRatio / baseExt);
-    // Exact Bercovici & Ricard (2014) / Austin & Evans (2007) Eq. 3 grain-size damage kinetics:
-    //   d_dot_red = -f * Psi * d^2 / (pi * gamma) with Psi = 2 * tau_II * eps_II^p.
-    //   In log-grain-size damage D = ln(d_0 / d) / ln(d_0 / d_min), the characteristic
-    //   volumetric energy is W_0 = pi * gamma * ln(d_0 / d_min) / (f * d_0).
-    const double workScaleJm3 = (GrainSurfaceFactor * GrainBoundaryEnergyJm2 * logGrainSpan())
+    // Exact Bercovici & Ricard (2014) / Austin & Evans (2007) Eqs. 3-4 nonlinear grain-size ODE:
+    //   dD/dt = r_d0 * exp(-L*D) - r_h0 * exp(4*L*D),  L = ln(d_0 / d_min), x = d / d_0 = exp(-L*D).
+    //   Steady-state paleowattmeter equilibrium: d_eq / d_0 = (r_h0 / r_d0)^(1/5) => D_eq = ln(r_d0/r_h0)/(5 L).
+    const double spanL = logGrainSpan();
+    const double workScaleJm3 = (GrainSurfaceFactor * GrainBoundaryEnergyJm2 * spanL)
         / (DamageWorkPartitionF * IntactGrainDiamM);
-    const double recoveryRate = lidDamageRecoveryPerYear(surfaceKelvin, baseKelvin);
-    const double workFloorWm3 = (recoveryRate / astronomy::JulianYear) * workScaleJm3 * magmaWorkScale * (1.0 - old);
-    const double netWorkWm3 = std::max(0.0, resp.plasticWorkWm3 - workFloorWm3);
-    if (old == 0.0 && netWorkWm3 == 0.0)
-        return {resp.plasticStrainPerSecond, resp.plasticWorkWm3, 0.0, 0.0, 0.0, 0.0};
-    const double damageRate = (netWorkWm3 * astronomy::JulianYear / (workScaleJm3 * magmaWorkScale))
+    const double rHeal0 = lidDamageRecoveryPerYear(surfaceKelvin, baseKelvin);
+    const double rDmg0 = (resp.plasticWorkWm3 * astronomy::JulianYear / (workScaleJm3 * magmaWorkScale))
         * std::clamp(1.0 - magmaShare, 0.0, 1.0);
-    const double totalRate = damageRate + recoveryRate;
-    const double equilibrium = totalRate > 0.0 ? damageRate / totalRate : 0.0;
-    const double next = dtYears > 0.0
-        ? equilibrium + (old - equilibrium) * core::approx::exp(-totalRate * dtYears)
-        : old;
-    return {resp.plasticStrainPerSecond, resp.plasticWorkWm3, damageRate, recoveryRate, equilibrium, next};
+    const double xMin = MyloniteGrainDiamM / IntactGrainDiamM;
+    const double x0 = core::exact::exp(-spanL * old);
+    const double x0Pow4 = (x0 * x0) * (x0 * x0);
+    const double instDmg = rDmg0 * x0;
+    const double instHeal = rHeal0 / x0Pow4;
+    if (old == 0.0 && rDmg0 <= rHeal0)
+        return {resp.plasticStrainPerSecond, resp.plasticWorkWm3, instDmg, instHeal, 0.0, 0.0};
+    const double equilibrium = (rDmg0 > rHeal0)
+        ? (rHeal0 > 0.0 ? std::clamp(core::exact::log(rDmg0 / rHeal0) / (5.0 * spanL), 0.0, 1.0) : 1.0)
+        : 0.0;
+    double x = x0;
+    if (dtYears > 0.0) {
+        if (!(rDmg0 > 0.0)) {
+            // Exact analytical Zener-pinned grain growth: x(t) = (x0^4 + 4 L r_h0 dt)^(1/4).
+            x = std::min(1.0, std::sqrt(std::sqrt(x0Pow4 + 4.0 * spanL * rHeal0 * dtYears)));
+        } else if (!(rHeal0 > 0.0)) {
+            // Exact analytical grain-size reduction: 1/x - 1/x0 = L r_d0 dt.
+            x = std::max(xMin, x0 / (1.0 + x0 * spanL * rDmg0 * dtYears));
+        } else {
+            // Safeguarded implicit substeps in y = x^4 on dy/dt = 4*L*(r_h0 - r_d0*y^(5/4)):
+            // smooth and strictly convex (g'(y) = 1 + 5*h*r_d0*y^(1/4) >= 1) with exact analytical
+            // recovery of Zener healing (x0^4 + 4*L*r_h0*dt)^(1/4) as r_d0 -> 0+.
+            const double xEq = core::exact::exp(-spanL * equilibrium);
+            const double yEq = (xEq * xEq) * (xEq * xEq);
+            const double yLo = std::min(x0Pow4, yEq), yHi = std::max(x0Pow4, yEq);
+            double y = x0Pow4;
+            constexpr int Steps = 8;
+            const double h = (spanL * dtYears) / double(Steps);
+            for (int s = 0; s < Steps; ++s) {
+                const double yPrev = y;
+                const double xPrev = std::sqrt(std::sqrt(yPrev));
+                const double xPred = yEq > yPrev
+                    ? std::sqrt(std::sqrt(yPrev + 4.0 * h * rHeal0))
+                    : xPrev / (1.0 + xPrev * h * rDmg0);
+                y = std::clamp((xPred * xPred) * (xPred * xPred), yLo, yHi);
+                for (int it = 0; it < 5; ++it) {
+                    const double xr = std::sqrt(std::sqrt(y));
+                    const double f = y - yPrev - 4.0 * h * (rHeal0 - rDmg0 * y * xr);
+                    const double df = 1.0 + 5.0 * h * rDmg0 * xr;
+                    const double delta = f / df;
+                    y = std::clamp(y - delta, yLo, yHi);
+                    if (std::abs(delta) <= 1.0e-14 * (y + 1.0e-30)) break;
+                }
+            }
+            x = std::sqrt(std::sqrt(y));
+        }
+    }
+    const double next = std::clamp(-core::exact::log(std::clamp(x, xMin, 1.0)) / spanL, 0.0, 1.0);
+    return {resp.plasticStrainPerSecond, resp.plasticWorkWm3, instDmg, instHeal, equilibrium, next};
 }
 
 LidDamageEvolution lidDamageEvolution(const LidStrengthProfile& profile, double strainPerSecond, double extensionShare,

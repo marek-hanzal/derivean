@@ -112,12 +112,19 @@ double channelEffectiveSettlingMYr(double dischargeM3Yr, double widthM, double s
     constexpr double MediumSiltDiameterM = 1.0 / 32'000.0; // Wentworth (1922) 1/32 mm medium silt
     static const double WsSiltMs = fergusonChurchSettlingMs(MediumSiltDiameterM, petrology::FelsicDensity, physics::LiquidEquivalentDensity);
     if (!(dischargeM3Yr > 0.0) || !(widthM > 0.0)) return WsSiltMs * astronomy::JulianYear;
-    if (!(slope > 0.0)) return WsSiltMs * astronomy::JulianYear;
+    if (!(slope > 0.0)) return 6.0 * WsSiltMs * astronomy::JulianYear;
     const double qS = dischargeM3Yr / astronomy::JulianYear;
     const double depthM = core::approx::pow(BedRoughness * qS / (widthM * std::sqrt(slope)), 0.6);
     const double uStarMs = std::sqrt(physics::Gravity * depthM * slope);
-    const double rouseFactor = uStarMs > 0.0 ? std::min(1.0, WsSiltMs / (VonKarman * uStarMs)) : 1.0;
-    return WsSiltMs * rouseFactor * astronomy::JulianYear;
+    // Davy & Lague (2009) Eq. 9 / Rouse (1937) near-bed-to-mean concentration ratio
+    // d*(P) = 6P / (1 - exp(-6P)) >= 1 (approaches 1 for well-mixed fine silt P << 1,
+    // increases with Rouse number P = w_s / (kappa * u_*) in calm stratified flow).
+    double dStar = 6.0;
+    if (uStarMs > 0.0) {
+        const double x = 6.0 * (WsSiltMs / (VonKarman * uStarMs));
+        dStar = x < 1.0e-5 ? (1.0 + 0.5 * x) : std::min(6.0, x / (-core::exact::expm1(-x)));
+    }
+    return WsSiltMs * dStar * astronomy::JulianYear;
 }
 
 } // namespace detail

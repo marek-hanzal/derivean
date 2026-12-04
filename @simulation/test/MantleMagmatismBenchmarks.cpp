@@ -1,6 +1,7 @@
 // Quantitative paper-truth benchmarks for @simulation/src/mantle/ & @simulation/src/magmatism/ (Wave 1).
 // Locks Katz (2003), Turcotte & Schubert (2014), Solomatov (1995), Barnes et al. (2020) / Nimmo (2015),
 // Hager & Richards (1989) / Kramer et al. (2021), and Bower et al. (2022) equations & constants.
+#include "magmatism/fn/MeltSupply.hpp"
 #include "mantle/constant/Mantle.hpp"
 #include "mantle/fn/CoreHeat.hpp"
 #include "mantle/fn/Mantle.hpp"
@@ -9,6 +10,8 @@
 #include "mantle/fn/MantleWater.hpp"
 #include "mantle/fn/SilicateThermal.hpp"
 #include "petrology/constant/Crust.hpp"
+#include "planet/fn/DeepEarthContext.hpp"
+#include "planet/fn/Planet.hpp"
 
 #include <cmath>
 #include <cstdlib>
@@ -119,6 +122,53 @@ void checkTwoAndThreeLayerStokesKernels() {
     requireNear(topo[4], 0.341506, 1.0e-4, "Composite Stokes H_4");
     requireNear(gains[2], -2.656365e-4, 1.0e-4, "Composite Stokes gain l=2");
     requireNear(mantle::mantleStokesBuoyancyLayerDepthM(), 937'780.0, 1.0e-3, "Stokes column integral depth ~938 km");
+
+    // Bug M2/M4 lock: Stokes velocity uses upper-mantle alpha=3.0e-5 (no 2x double-discount) and is
+    // strictly independent of surfaceKelvin at fixed potentialKelvin and lateral anomaly (no deltaT^-1/3 inversion).
+    mantle::MantleState mA = mantle::makeMantle(42, 21), mB = mA;
+    mantle::refreshMantleStokesVelocity(mA, mantle::ReferenceMantleKelvin, 288.0);
+    mantle::refreshMantleStokesVelocity(mB, mantle::ReferenceMantleKelvin, 600.0);
+    requireNear(mA.rmsSpeed, mB.rmsSpeed, 1.0e-12, "Stokes velocity has no inverted deltaT^-1/3 surfaceKelvin artifact");
+
+    // Bug M3 lock: Sleep (1990) Eq. 1 plume divergence continuity (factor of 2 for linear shear taper).
+    mantle::MantleState mp = mantle::makeMantle(42, 11);
+    mantle::MantlePlume plume{};
+    plume.id = 1;
+    plume.position = {1.0, 0.0, 0.0};
+    plume.excessKelvin = 200.0;
+    plume.radiusRad = 200'000.0 / 6'371'000.0;
+    plume.buoyancyFluxKgS = 1.5e3;
+    plume.ageYears = 10.0e6;
+    plume.headDurationYears = 3.0e6;
+    plume.lifetimeYears = 100.0e6;
+    mp.plumes.push_back(plume);
+    const auto ps = mantle::samplePlumeAt(mp, {1.0, 0.0, 0.0});
+    // Q_vol = 1500 / (3300 * 3e-5 * 200) = 75.7576 m^3/s -> axisSpeed = 0.0190226 m/yr;
+    // linear-taper continuity requires 2 * axisSpeed / 200 km = 1.90226e-7 /yr.
+    requireNear(ps.upwellingRatePerYr, 2.0 * (75.7575757576 * 31'557'600.0) / (3.14159265358979323846 * 200'000.0 * 200'000.0) / 200'000.0,
+                1.0e-4, "Sleep (1990) Eq. 1 plume divergence preserves 2x shear-taper volume continuity");
+
+    // Dalton et al. (2014) passive-ridge thermal spread: negative bgAnomaly must NOT be clamped to 0 when no plume is present.
+    auto pRidge = planet::evolvePlanet(42, 0.0, 1);
+    const size_t nr = size_t(pRidge.grid->cells);
+    pRidge.state.mantlePotentialKelvin = 1620.0;
+    pRidge.climate.surfaceKelvin = 288.0;
+    pRidge.lid.solidLid.assign(nr, 12'000.0f);
+    pRidge.lid.divergence.assign(nr, 1.0e-7f);
+    pRidge.tectonics.damage.assign(nr, 1.0f);
+    pRidge.crust.felsic.assign(nr, 0.0);
+    pRidge.crust.basalt.assign(nr, 5000.0 * pRidge.grid->area[0]);
+    pRidge.crust.sediment.assign(nr, 0.0);
+    pRidge.crust.basaltSediment.assign(nr, 0.0);
+    pRidge.mantle.plumes.clear();
+    const auto ridgeAt = [&](double bgK) {
+        std::fill(pRidge.mantle.temp.begin(), pRidge.mantle.temp.end(), bgK);
+        std::fill(pRidge.mantle.divergence.begin(), pRidge.mantle.divergence.end(), 0.0);
+        return magmatism::mantleMeltSupply(planet::planetMeltSupplyContext(pRidge), 0, {}, 1.0e6).ridgeOpenVolume;
+    };
+    const double vCold = ridgeAt(-160.0), vMid = ridgeAt(0.0), vWarm = ridgeAt(+160.0);
+    require(vCold > 0.0 && vCold < vMid && vMid < vWarm,
+            "Dalton et al. (2014) negative bgAnomaly suppresses passive ridge melt when no plume is present");
 }
 
 void checkBowerMagmaOceanWater() {

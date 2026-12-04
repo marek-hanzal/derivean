@@ -148,7 +148,7 @@ void exchangeCrustCell(const CrustExchangeInput& in, std::size_t idx, const Crus
                 std::min(in.crust.basalt[idx] / area, std::max(0.0, amphDepth - coverM)) - petrology::CrustHydrationDepthM);
             double maxBuriedWater = buriedBasaltM * area
                 * (petrology::BasaltDensity * petrology::HydratedBasaltWaterFraction / physics::LiquidEquivalentDensity);
-            const double dmg = ctx.hasDamage ? std::clamp(double(in.tectonics.damage[idx]), 0.0, 1.0) : 0.0;
+            const double dmg = ctx.hasDamage ? rheology::grainDamageSoftening(in.tectonics.damage[idx]) : 0.0;
             if (dmg > 0.0) {
                 const double coverSeal = petrology::hydrothermalCoverAttenuation(coverM);
                 const double fullBendRoom = petrology::bendFaultSerpentiniteDepthM(

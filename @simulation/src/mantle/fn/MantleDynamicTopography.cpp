@@ -18,12 +18,14 @@ void computeDynamicTopographyFromSpectral(const spectral::SpectralBasis& b,
                                           std::vector<double>& outGrid,
                                           spectral::SpectralWorkspace* ws) {
     // Air-loaded Stokes dynamic topography per spherical-harmonic mode (Hager & Richards 1989 Eq. 11;
-    // Forte & Peltier 1987; Kramer, Davies & Wilson 2021 §2.3):
-    //   h_dyn,lm = (UpperMantleDensity / AsthenosphereDensity) * H_l * SilicateExpansion * D_layer * T_lm
+    // Forte & Peltier 1987; Kramer, Davies & Wilson 2021 §2.3; Chopelas & Boehler 1992):
+    //   h_dyn,lm = (UpperMantleDensity / AsthenosphereDensity) * H_l * LithosphereExpansion * D_layer * T_lm
+    // MantleStokesInternal already scales lower-mantle buoyancy by alpha_lower / alpha_upper = 1/3,
+    // so the prefactor uses upper-mantle LithosphereExpansion (3.0e-5 K^-1) without double-discounting.
     // Degree l = 0 is zeroed so global dynamic topography has exact zero mean.
     const auto kernels = mantleStokesDynamicTopographyKernels();
     const double baseScale = (UpperMantleDensity / petrology::AsthenosphereDensity)
-        * petrology::SilicateExpansion * mantleStokesBuoyancyLayerDepthM();
+        * petrology::LithosphereExpansion * mantleStokesBuoyancyLayerDepthM();
     std::vector<double> hRe(size_t(b.modes), 0.0), hIm(size_t(b.modes), 0.0);
     for (int mOrd = 0; mOrd <= b.truncation; ++mOrd) {
         for (int l = std::max(1, mOrd); l <= b.truncation; ++l) {

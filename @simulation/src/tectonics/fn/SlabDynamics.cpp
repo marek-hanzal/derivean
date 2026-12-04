@@ -2,6 +2,7 @@
 
 #include "astronomy/constant/Sky.hpp"
 #include "core/fn/Exact.hpp"
+#include "core/fn/RootFind.hpp"
 #include "mantle/constant/Mantle.hpp"
 #include "petrology/constant/Crust.hpp"
 #include "petrology/constant/Silicate.hpp"
@@ -62,22 +63,6 @@ SlabDynamics computeSlabDynamics(const SlabDynamicsInput& input) {
         : 1.0;
     const double etaUm = mantle::UpperMantleRefViscosity * viscRatio;
     const double etaBulk = mantle::BulkMantleRefViscosity * viscRatio;
-    // Upper-mantle negative slab buoyancy per trench metre (Dziewonski & Anderson 1981
-    // 660 km upper mantle; Cloos 1993; Schellart et al. 2007, 2008) minus flexural bending
-    // resistance (Lallemand et al. 2008; Buffett & Rowley 2006).
-    const double buoyForceNPerM = (input.donorExcessKgM2 > 0.0 && std::isfinite(input.donorExcessKgM2))
-        ? physics::Gravity * input.donorExcessKgM2 * mantle::MantleUpperLayerDepthM
-        : 0.0;
-    const double bendForceNPerM = slabBendingForceNPerM(input.donorIntactTeM, input.donorLidM);
-    const double netSinkForceNPerM = std::max(0.0, buoyForceNPerM - bendForceNPerM);
-
-    // 2D Stokes upper-mantle sinking speed v_z = F_net / (4 pi eta_um) and 660-km anchored
-    // trench-retreat speed v_rb,free = F_net / (4 pi sqrt(eta_um eta_bulk)) (Schellart et al.
-    // 2007, 2008; Funiciello et al. 2008 Eqs. 4-6; Turcotte & Schubert 2014).
-    const double verticalSinkMPerYr = (netSinkForceNPerM * astronomy::JulianYear) / (4.0 * std::numbers::pi * etaUm);
-    const double etaRollback = std::sqrt(etaUm * etaBulk);
-    const double freeRollbackMPerYr = (netSinkForceNPerM * astronomy::JulianYear) / (4.0 * std::numbers::pi * etaRollback);
-
     // Mobile-lid plate-speed reference scale v_ref = ReferenceMantleSpeedMPerYear / eta_ratio^(2/3)
     // (Zahirovic et al. 2015; Foley & Bercovici 2014 §3.1).
     const double refSpeedMPerYr = mantle::ReferenceMantleSpeedMPerYear / core::exact::cbrt(viscRatio * viscRatio);
@@ -85,14 +70,30 @@ SlabDynamics computeSlabDynamics(const SlabDynamicsInput& input) {
         ? input.overridingTrenchwardMPerYr : 0.0;
     const double convSpeed = (std::isfinite(input.convergenceMPerYr) && input.convergenceMPerYr > 0.0)
         ? input.convergenceMPerYr : 0.0;
-
-    // Upper-plate absolute motion relative to the mantle frame (Lallemand, Heuret & Boutelier
-    // 2005 §4.1; Heuret & Lallemand 2005 Fig. 4): trenchward advance (>0) flattens slab dip and
-    // opposes rollback; landward retreat (<0) steepens dip and facilitates trench retreat.
     const double horizSpeedMPerYr = std::max(0.5 * refSpeedMPerYr,
                                              std::max(refSpeedMPerYr, convSpeed) + overAdvance);
-    const double dipRad = std::clamp(core::exact::atan2(verticalSinkMPerYr, horizSpeedMPerYr),
-                                     petrology::SlabMinDipRad, petrology::SlabMaxDipRad);
+    // Upper-mantle negative slab buoyancy per trench metre (Dziewonski & Anderson 1981
+    // 660 km upper mantle; Cloos 1993; Schellart et al. 2007, 2008) minus self-consistent
+    // flexural bending resistance at the dynamic dip (Lallemand et al. 2008; Buffett & Rowley 2006).
+    const double buoyForceNPerM = (input.donorExcessKgM2 > 0.0 && std::isfinite(input.donorExcessKgM2))
+        ? physics::Gravity * input.donorExcessKgM2 * mantle::MantleUpperLayerDepthM
+        : 0.0;
+    const double etaRollback = std::sqrt(etaUm * etaBulk);
+    // 2D Stokes upper-mantle sinking speed v_z(dip) = F_net(dip) / (4 pi eta_um) and 660-km anchored
+    // trench-retreat speed v_rb,free(dip) = F_net(dip) / (4 pi sqrt(eta_um eta_bulk)) (Schellart et al.
+    // 2007, 2008; Funiciello et al. 2008 Eqs. 4-6; Turcotte & Schubert 2014).
+    // Since F_bend(dip) is non-decreasing, targetDip(dip) - dip is strictly decreasing on [min, max].
+    const auto netSinkAt = [&](double dip) {
+        return std::max(0.0, buoyForceNPerM - slabBendingForceNPerM(input.donorIntactTeM, input.donorLidM, dip));
+    };
+    const auto residual = [&](double dip) {
+        const double verticalSinkMPerYr = (netSinkAt(dip) * astronomy::JulianYear) / (4.0 * std::numbers::pi * etaUm);
+        return core::exact::atan2(verticalSinkMPerYr, horizSpeedMPerYr) - dip;
+    };
+    const double lo = petrology::SlabMinDipRad;
+    const double hi = petrology::SlabMaxDipRad;
+    const double dipRad = core::illinoisRoot(lo, hi, residual(lo), residual(hi), residual, 24, 1.0e-12);
+    const double freeRollbackMPerYr = (netSinkAt(dipRad) * astronomy::JulianYear) / (4.0 * std::numbers::pi * etaRollback);
     const double rollbackSpeedMPerYr = freeRollbackMPerYr > 0.0
         ? std::clamp(freeRollbackMPerYr - overAdvance, 0.0, 2.0 * freeRollbackMPerYr)
         : 0.0;
@@ -118,38 +119,38 @@ double slabTrenchSuctionNPerM(double netSlabPullNPerM, double dipRad, double rol
 double slabBendingForceNPerM(double intactElasticThicknessM, double donorLidM, double dipRad) {
     const double te = std::max(0.0, intactElasticThicknessM);
     const double h = std::max(0.0, donorLidM);
-    if (!(te > 0.0) || !(h > 0.0)) return 0.0;
+    const double hBrittle = std::min(te, h);
+    if (!(hBrittle > 0.0)) return 0.0;
     const double r = slabBendRadiusM(dipRad);
-    // Elastic-plastic bending yield thickness T_e,bend (Lallemand et al. 2008 Eqs. 3-5;
-    // Buffett & Rowley 2006; Turcotte & Schubert 2014 §3.18): equate elastic bending moment
-    // M_e = E T_e,bend^3 / (12 (1 - nu^2) R_bend) to the force-balanced Byerlee-Anderson plastic
-    // hinge moment M_p = (1/4) sigma_y_mean H^2 with hydrostatic pore pressure (Brace & Kohlstedt 1980).
-    static const double bendCoeff = [] {
-        const double muHyd = petrology::ByerleeHighFriction * (1.0 - physics::SeawaterDensity / petrology::MantleDensity);
-        const double sinPhi = petrology::ByerleeHighFriction / std::sqrt(1.0 + petrology::ByerleeHighFriction * petrology::ByerleeHighFriction);
+    // Exact elastic-plastic slab bending resistance per trench metre (Brace & Kohlstedt 1980;
+    // Anderson 1951; Buffett & Rowley 2006 Eq. 2; Lallemand et al. 2008 Eq. 4; Turcotte & Schubert
+    // 2014 §3.18): compare elastic strain-energy force F_el = D(h_b) / (2 R^2) against the exact
+    // force-balanced hydrostatic Byerlee-Anderson plastic hinge work F_pl = M_p(h_b) / R, where
+    //   M_p = (alpha_t / 3) * (1 - 1 / sqrt(1 + r_ext)) * rho_m * g * h_b^3 = 0.06322 * rho_m * g * h_b^3.
+    static const double plasticMomentCoeff = [] {
+        const double mu = petrology::ByerleeHighFriction;
+        const double sinPhi = mu / std::sqrt(1.0 + mu * mu);
+        const double effPressureShare = 1.0 - physics::SeawaterDensity / petrology::MantleDensity;
+        const double alphaThrust = (2.0 * sinPhi / (1.0 - sinPhi)) * effPressureShare;
         const double extRatio = (1.0 - sinPhi) / (1.0 + sinPhi);
-        const double coupleFactor = (2.0 * extRatio) / (1.0 + extRatio);
-        const double muCouple = coupleFactor * muHyd;
-        const double oneMinusNu2 = 1.0 - petrology::LithospherePoissonRatio * petrology::LithospherePoissonRatio;
-        return (3.0 * oneMinusNu2 * muCouple * petrology::MantleDensity * physics::Gravity)
-             / (2.0 * petrology::LithosphereYoungsModulusPa);
+        return (alphaThrust / 3.0) * (1.0 - 1.0 / std::sqrt(1.0 + extRatio))
+             * petrology::MantleDensity * physics::Gravity;
     }();
-    const double bendRatio = core::exact::cbrt(bendCoeff * r);
-    const double bendTe = std::min(te, bendRatio * h);
-    if (!(bendTe > 0.0)) return 0.0;
-    const double rigidity = petrology::LithosphereYoungsModulusPa * (bendTe * bendTe * bendTe)
+    const double h3 = hBrittle * hBrittle * hBrittle;
+    const double rigidity = petrology::LithosphereYoungsModulusPa * h3
         / (12.0 * (1.0 - petrology::LithospherePoissonRatio * petrology::LithospherePoissonRatio));
-    return 0.5 * rigidity / (r * r);
+    const double elasticForce = 0.5 * rigidity / (r * r);
+    const double plasticForce = (plasticMomentCoeff * h3) / r;
+    return std::min(elasticForce, plasticForce);
 }
 
 double slabHingeResistanceNPerM(double intactElasticThicknessM, double donorLidM, double dipRad) {
-    // Brittle locked seismogenic megathrust patch spans the cool upper ~25% of the coupled plate
-    // thickness (~15-30 km down-dip width at ~15 MPa -> ~0.25-0.45 TN/m total megathrust shear
-    // force, matching Gao & Wang 2014 Science 345:1038-1041 Fig. 3 and Conrad & Hager 1999;
-    // Wada & Wang 2009 §4.1 place weak ductile decoupling below the seismogenic zone down to 70 km).
-    constexpr double BrittleSeismogenicDepthM = 0.25 * petrology::ArcDecouplingDepthM;
+    // Locked seismogenic megathrust patch spans the cool upper half of the coupled plate up to
+    // 35 km depth (0.5 * ArcDecouplingDepthM, matching MegathrustRupture.cpp, Wada & Wang 2009,
+    // Heuret et al. 2011, and Gao & Wang 2014 ~15 MPa mature pore-pressured shear stress -> ~0.7-1.5 TN/m).
+    constexpr double BrittleSeismogenicDepthM = 0.5 * petrology::ArcDecouplingDepthM;
     const double descent = slabDescent(dipRad);
-    const double contactWidthM = std::min(0.25 * std::max(0.0, donorLidM), BrittleSeismogenicDepthM) / descent;
+    const double contactWidthM = std::min(0.5 * std::max(0.0, donorLidM), BrittleSeismogenicDepthM) / descent;
     return std::max(slabBendingForceNPerM(intactElasticThicknessM, donorLidM, dipRad),
                     rheology::MegathrustShearStressPa * contactWidthM);
 }
@@ -158,9 +159,9 @@ double activeSlabPullThresholdKgPerM(double intactElasticThicknessM, double dono
     const double descent = slabDescent(dipRad);
     const double hinge = slabHingeResistanceNPerM(intactElasticThicknessM, donorLidM, dipRad);
     // Down-dip gravitational force at the trench hinge is (pullKg / L) * g * sin(dip);
-    // a slab becomes self-sustaining once pull overcomes the weakened megathrust hinge
-    // MinFaultFriction * hinge (Conrad & Hager 1999; Lallemand et al. 2008; Gao & Wang 2014).
-    return hinge > 0.0 ? (petrology::MinFaultFriction * hinge) / (physics::Gravity * descent) : 0.0;
+    // slabHingeResistanceNPerM already incorporates the mature 15 MPa weakened megathrust
+    // (Gao & Wang 2014) and yielded bending limit (Buffett & Rowley 2006) without double-weakening.
+    return hinge > 0.0 ? hinge / (physics::Gravity * descent) : 0.0;
 }
 
 double outerRiseFlexuralHalfWaveM(double intactElasticThicknessM) {

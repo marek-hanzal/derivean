@@ -15,6 +15,13 @@
 
 namespace derivean::rheology {
 
+double grainDamageSoftening(double logDamage) {
+    const double dmg = std::clamp(logDamage, 0.0, 1.0);
+    if (!(dmg > 0.0)) return 0.0;
+    constexpr double InvMaxGrainLoss = 1.0 / (1.0 - MyloniteGrainDiamM / IntactGrainDiamM);
+    return std::clamp((-core::approx::expm1(-logGrainSpan() * dmg)) * InvMaxGrainLoss, 0.0, 1.0);
+}
+
 void prepareLidStrengthProfileInto(double surfaceKelvin, double thicknessM, double friction,
                                    LidStrengthMeta& meta, LidStrengthLayers& layers,
                                    double cratonShare, double damage, double baseKelvin,
@@ -36,19 +43,22 @@ void prepareLidStrengthProfileInto(double surfaceKelvin, double thicknessM, doub
         ? (lidRootViscosity(craton) / lidRootViscosity(0.0))
         : 1.0;
     const double baseCap = std::max(MaximumViscosity, minMaxViscosity) * cratonDehydrationRatio;
-    const double localCap = 1.0 / ((1.0 - dmg) / baseCap + dmg / FaultZoneCapPaS);
+    // Physical grain-size ratio x = d / d_0 = exp(-L * dmg) from Bercovici & Ricard (2014)
+    // and Austin & Evans (2007): Coble diffusion creep scales as (d / d_0)^3 = x^3, while
+    // fault-zone compliance and brittle gouge softening track fractional grain-size loss
+    // w = (d_0 - d) / (d_0 - d_min) = (1 - x) / (1 - d_min / d_0) in [0, 1].
+    const double grainRatio = dmg > 0.0 ? core::approx::exp(-logGrainSpan() * dmg) : 1.0;
+    const double grainCubeScale = grainRatio * grainRatio * grainRatio;
+    const double faultSoftening = grainDamageSoftening(dmg);
+    const double localCap = 1.0 / ((1.0 - faultSoftening) / baseCap + faultSoftening / FaultZoneCapPaS);
     meta.localMaxViscosity = float(std::min(MaxProfileEta, localCap));
-
-    // Physical grain-size reduction (d / d_0)^3 = exp(-3 * dmg * ln(d_0 / d_min)) entering
-    // Hirth & Kohlstedt (2003) Table 1 Coble diffusion creep (p = 3; Bercovici & Ricard 2014).
-    const double grainCubeScale = dmg > 0.0 ? core::approx::exp(-3.0 * logGrainSpan() * dmg) : 1.0;
 
     // Unified brittle weakening from intact Byerlee (1978) strength down to physical fault-gouge
     // friction MinFaultFriction = 0.04 (Saffer & Tobin 2011; Gao & Wang 2014; Li & Gurnis 2024).
     const double effFriction = std::max(0.0, friction);
     const double poreFactor = effFriction / petrology::ByerleeHighFriction;
     const double frictionFloorShare = std::min(1.0, petrology::MinFaultFriction / std::max(petrology::MinFaultFriction, effFriction));
-    const double brittleDamageWeakening = flerp(1.0, frictionFloorShare, dmg);
+    const double brittleDamageWeakening = flerp(1.0, frictionFloorShare, faultSoftening);
     const double brittleKeep = std::min(brittleDamageWeakening,
                                         std::clamp(inheritedFaultYieldShare, frictionFloorShare, 1.0));
     const double intactBlend = frictionFloorShare < 1.0

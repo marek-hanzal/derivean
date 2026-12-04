@@ -99,6 +99,21 @@ void checkCrustalQuartzIsolationAndSymmetricPeierls() {
         expectedWork += 2.0 * y * ex / 8.0;
     }
     requireNear(resp.plasticWorkWm3, expectedWork, 1.0e-4, "Continuum plastic work Psi = 2 * tau_II * eps_II^p");
+
+    // Bug R5 lock: Bercovici & Ricard (2014) / Austin & Evans (2007) Eq. 4 nonlinear paleowattmeter
+    // equilibrium D_eq = ln(r_d0/r_h0)/(5 ln 100) and exact closed-form Zener-pinned healing x(t)=(x0^4 + 4 L r_h0 dt)^(1/4).
+    const double rHeal0 = rheology::lidDamageRecoveryPerYear(288.0, 1500.0);
+    const double L = std::log(100.0);
+    const auto zeroWorkProfile = rheology::prepareLidStrengthProfile(288.0, 80'000.0, 0.16, 0.0, 0.90, 1500.0, 0.0, 1.5e24);
+    const auto healStep = rheology::lidDamageEvolution(zeroWorkProfile, 0.0, 0.5, 288.0, 1500.0, 0.90, 1.0e5);
+    const double x0 = std::exp(-L * 0.90);
+    const double xExpected = std::min(1.0, std::pow(std::pow(x0, 4.0) + 4.0 * L * rHeal0 * 1.0e5, 0.25));
+    const double dExpected = -std::log(xExpected) / L;
+    requireNear(healStep.nextDamage, dExpected, 1.0e-6, "Bercovici & Ricard (2014) exact nonlinear q=4 Zener healing integral");
+    // Rapid healing from high damage with tiny nonzero plastic work must match analytical rDmg0=0 without Newton lag.
+    const auto tinyWorkStep = rheology::lidDamageEvolution(zeroWorkProfile, 1.0e-18, 0.5, 288.0, 1500.0, 0.90, 1.0e5);
+    requireNear(tinyWorkStep.nextDamage, dExpected, 5.0e-3,
+                "Rapid Zener healing in y=x^4 formulation has zero transient Newton lag as rDmg0 -> 0+");
 }
 
 void checkSphericalFlexureAndFreeEdgeBC() {

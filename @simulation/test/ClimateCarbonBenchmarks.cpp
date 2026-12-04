@@ -11,6 +11,9 @@
 #include "planet/fn/Planet.hpp"
 #include "planet/fn/SurfaceContext.hpp"
 #include "radiation/fn/AirThermodynamics.hpp"
+#include "radiation/fn/CloudRadiation.hpp"
+#include "radiation/fn/MarineCloud.hpp"
+#include "radiation/fn/PlanetClouds.hpp"
 #include "radiation/fn/PlanetRadiation.hpp"
 #include "radiation/fn/WaterPhase.hpp"
 
@@ -86,6 +89,41 @@ void checkOlrAndSteamAtmosphere() {
     const double olrHighSteam = radiation::planetLongwave(700.0, 566.0e5, 100.0e5, 2.7e7, 214.0);
     require(std::abs(olrLowSteam - olrHighSteam) > 5.0,
             "planetLongwave above 500 K must respond to atmospheric waterPartialPa rather than ignoring it");
+
+    // Stephens (1978) Eq. 5 & 14 + Heng et al. (2014): Q_ext = 2 gives tau = 15.0 for LWP=0.10 kg/m2, r_e=10 um;
+    // visible conservative two-stream albedo R = 0.15*15 / (1 + 0.15*15) = 0.692308, IR eps = 1 - exp(-142.5*0.015) = 0.88205.
+    const auto optStd = radiation::prepareCloudOptics({}, 260.0, 0.10, 0.0, 10.0e-6, 30.0e-6);
+    requireNear(optStd.solarLayers[0].reflection, 2.25 / 3.25, 1.0e-5, "Stephens78 Q_ext=2 visible cloud albedo (tau=15)");
+    const auto optThin = radiation::prepareCloudOptics({}, 260.0, 0.015, 0.0, 10.0e-6, 30.0e-6);
+    requireNear(optThin.irEmissivity, -core::exact::expm1(-142.5 * 0.015), 1.0e-5, "Stephens78 Eq. 14 IR emissivity (142.5 m^2/kg)");
+
+    // Peixoto & Oort (1992) marine RH=0.80 lifts stratocumulus LCL above ground (no LCL=0 surface fog),
+    // is continuous at marineBoundaryRh -> 0+, and never dries moist air below bulk vapor over cold sea.
+    const radiation::DryGasColumn earthDry{40.0, 21'000.0};
+    const auto marine = radiation::marineCloud(earthDry, 25.0, 286.0, 300.0, 210.0, 0.80);
+    require(marine.cover > 0.10 && marine.cover <= 0.60 && marine.column.topHeightM > 350.0 && marine.column.dewKelvin < 285.0,
+            "MarineCloud at RH=0.80 forms lifted stratocumulus deck rather than LCL=0 surface fog");
+    const auto coldMoistZero = radiation::marineCloud(earthDry, 40.0, 275.0, 290.0, 210.0, 0.0);
+    const auto coldMoistTiny = radiation::marineCloud(earthDry, 40.0, 275.0, 290.0, 210.0, 1.0e-9);
+    const auto coldMoist80 = radiation::marineCloud(earthDry, 40.0, 275.0, 290.0, 210.0, 0.80);
+    require(std::abs(coldMoistZero.cover - coldMoistTiny.cover) < 1.0e-6 &&
+            coldMoist80.column.liquidKgM2 >= coldMoistZero.column.liquidKgM2 - 1.0e-9,
+            "MarineCloud is continuous at marineBoundaryRh -> 0+ and never dries humid air over cold seas");
+
+    // Modern Earth coupled cloud-radiation balance (Bond albedo ~0.27-0.34, |ASR - OLR| < 10 W/m^2).
+    radiation::HeatContext earthCtx;
+    for (size_t b = 0; b < radiation::HeatContext::AlbedoBins; ++b) {
+        earthCtx.oceanShare[b] = 0.70 / double(radiation::HeatContext::AlbedoBins);
+        earthCtx.felsicShare[b] = 0.25 / double(radiation::HeatContext::AlbedoBins);
+        earthCtx.basaltShare[b] = 0.05 / double(radiation::HeatContext::AlbedoBins);
+    }
+    const auto wp288 = radiation::partitionWater(earthDry, 288.0, 2.7e6, 0.0);
+    const auto cl288 = radiation::preparePlanetClouds(earthCtx, earthDry, wp288.vaporKgM2, 288.0, 340.3, 0.08, true);
+    const auto rad288 = radiation::evaluatePlanetRadiation(earthCtx, cl288, earthDry, wp288.vaporKgM2, wp288.liquidKgM2, 288.0, 340.3, true);
+    require(rad288.bondAlbedo >= 0.27 && rad288.bondAlbedo <= 0.34 &&
+            std::abs(rad288.absorbedWm2 - rad288.outgoingWm2) < 10.0 &&
+            rad288.cloudLongwaveWm2 < -18.0 && rad288.cloudLongwaveWm2 > -35.0,
+            "Modern Earth cloud radiative balance holds with Q_ext=2, marine RH=0.80, and above-cloud LW window");
 }
 
 void checkOceanCarbonChemistryAndMantleRemelting() {

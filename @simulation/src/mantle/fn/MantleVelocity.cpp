@@ -6,6 +6,7 @@
 #include "mantle/constant/Mantle.hpp"
 #include "mantle/fn/MantleStokes.hpp"
 #include "mantle/fn/SilicateThermal.hpp"
+#include "petrology/constant/Crust.hpp"
 #include "petrology/constant/Silicate.hpp"
 #include "physics/constant/Earth.hpp"
 #include "spectral/fn/SpectralBasis.hpp"
@@ -20,18 +21,19 @@ double computeMantleStokesScale(double potentialKelvin, double surfaceKelvin) {
     const double solidFraction = mantleSolidFraction(potentialKelvin);
     if (!(solidFraction > 0.0) || !std::isfinite(potentialKelvin) || !std::isfinite(surfaceKelvin))
         return 0.0;
-    // Physical Stokes buoyancy scaling coupled to thermal boundary-layer thickness
-    // δ/δ_ref = (Ra/Ra_ref)^(-1/3) (Turcotte & Schubert 2014; Foley & Bercovici 2014;
-    // Mitrovica & Forte 2004: η_upper_ref = 3.5e20 Pa s, η_lower/η_upper = 20).
-    constexpr double ReferenceDeltaT = ReferenceMantleKelvin - 288.0;
-    constexpr double ReferenceBoundaryM = 70'000.0;
-    constexpr double MaxBlDepthRatio = MantleShellDepthM / ReferenceBoundaryM;
+    // Exact spherical-shell Stokes buoyancy-to-velocity scale (Hager & Richards 1989;
+    // Mitrovica & Forte 2004: eta_upper_ref = 3.5e20 Pa s, eta_lower/eta_upper = 20;
+    // Chopelas & Boehler 1992: alpha_upper = LithosphereExpansion = 3.0e-5 K^-1, with
+    // lower-mantle 1/3 reduction already encoded inside StokesKernels).
+    // Multiplying 1/eta by boundary-layer thickness factor (eta/eta_ref)^(1/6) pairs with
+    // boundaryLayerRmsKelvin ~ eta^(1/6) to produce exact Turcotte & Schubert (2014) §6.21
+    // convective scaling u ~ Ra^(2/3) ~ eta^(-2/3) with zero inverted deltaT^(-1/3) artifact.
     const double viscRatio = std::max(1.0e-6, mantleSolidViscosityRatio(potentialKelvin));
-    const double deltaTRatio = std::max(0.05, std::max(0.0, potentialKelvin - surfaceKelvin) / ReferenceDeltaT);
-    const double blDepthRatio = std::min(MaxBlDepthRatio, core::exact::cbrt(viscRatio / deltaTRatio));
+    const double blBuoyancyFactor = std::sqrt(core::exact::cbrt(viscRatio));
     return solidFraction
-        * (UpperMantleDensity * physics::Gravity * petrology::SilicateExpansion * geometry::PlanetRadius * geometry::PlanetRadius
-           * blDepthRatio / (UpperMantleRefViscosity * viscRatio))
+        * (UpperMantleDensity * physics::Gravity * petrology::LithosphereExpansion
+           * geometry::PlanetRadius * geometry::PlanetRadius
+           * blBuoyancyFactor / (UpperMantleRefViscosity * viscRatio))
         * astronomy::JulianYear;
 }
 

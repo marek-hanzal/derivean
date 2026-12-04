@@ -186,7 +186,7 @@ void solveLidMomentumPrepared(const grid::IcoGrid& grid, std::span<const double>
         ws.assembledGrid = &grid;
     }
 
-    const double scale = std::max(1.0, options.tolScale);
+    const double scale = std::max(0.1, options.tolScale);
     const int cgIters = solveLidMomentumPcg(geometry, ws, forcing.rhs, forcing.invArea,
                                             forcing.toleranceSquared * scale * scale, scale,
                                             options.rebuildPreconditioner, workers);

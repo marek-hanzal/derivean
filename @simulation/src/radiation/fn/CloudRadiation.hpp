@@ -67,8 +67,9 @@ PreparedCloudOptics prepareCloudOptics(ShortwaveGasColumn aboveGas, double cloud
 double cloudReflectedDeltaAt(const PreparedCloudOptics& prepared, const ShortwaveOptics& clearShortwave,
                              std::size_t surfaceIndex);
 ShortwaveCover cloudReflectedDelta(const PreparedCloudOptics& prepared, const ShortwaveOptics& clearShortwave);
+double cloudAboveVaporPa(const ShortwaveGasColumn& above);
 double cloudLongwaveDeltaWm2(const PreparedCloudOptics& prepared, double clearLongwaveWm2,
-                             double skinKelvin, double surfaceVaporPa = 0.0);
+                             double skinKelvin, double aboveVaporPa = 0.0);
 
 // One covered column, before any area or insolation weighting by the caller.
 CloudRadiationDelta cloudRadiation(const CloudRadiationInputs& inputs);

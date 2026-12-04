@@ -26,7 +26,6 @@
 
 #include <algorithm>
 #include <cmath>
-#include <numbers>
 #include <span>
 
 namespace derivean::isostasy {
@@ -143,8 +142,8 @@ void updateElevation(const SurfaceElevationContext& ctx, core::Workers* workers)
             const double restoringDensity = petrology::AsthenosphereDensity - (submarine ? physics::SeawaterDensity : 0.0);
             ws.kNorm[idx] = restoringDensity / petrology::AsthenosphereDensity;
 
-            // Physical trench drawdown from attached slab mass excess normalized over pi * alpha
-            // (Zhong & Gurnis 1994; Billen & Gurnis 2001). Falls back to eclogite contrast if needed.
+            // Physical trench drawdown from attached slab mass excess (Zhong & Gurnis 1994;
+            // Billen & Gurnis 2001). Falls back to eclogite contrast if needed.
             double attachedExcessKg = ws.slabMassKg[idx];
             if (attachedExcessKg <= 0.0 && ctx.tectonics.underthrust.empty() && ctx.tectonics.slabPullMass.empty()) {
                 const double slabVol = tectonics::slabVolumeAt(ctx.tectonics, idx);
@@ -153,10 +152,10 @@ void updateElevation(const SurfaceElevationContext& ctx, core::Workers* workers)
             }
             double slabStressOverRhoM = 0.0;
             if (attachedExcessKg > 0.0) {
-                const double alphaM = dFlex > 0.0 ? std::sqrt(std::sqrt(4.0 * dFlex / (restoringDensity * physics::Gravity))) : 0.0;
-                const double slabFootprint = std::max(area, std::sqrt(area) * std::numbers::pi * alphaM);
+                // Apply nodal vertical slab force over cell area so solveFlexuralPlate spreads it
+                // across pi*alpha while conserving exact total vertical force sum(A_i q_i) across LODs.
                 constexpr double MaxTrenchDrawdownM = 6'500.0;
-                const double rawSlabNorm = (tectonics::SlabStressGuideEfficiency * attachedExcessKg / slabFootprint) / petrology::AsthenosphereDensity;
+                const double rawSlabNorm = (tectonics::SlabStressGuideEfficiency * attachedExcessKg / area) / petrology::AsthenosphereDensity;
                 const double maxSlabNorm = MaxTrenchDrawdownM * ws.kNorm[idx];
                 slabStressOverRhoM = maxSlabNorm * core::approx::tanh(rawSlabNorm / maxSlabNorm);
             }
@@ -189,8 +188,9 @@ void updateElevation(const SurfaceElevationContext& ctx, core::Workers* workers)
             } else if (hasBasement && ctx.crust.basement[idx] == petrology::Basement::Orogen) {
                 orogenWeight = 1.0;
             }
+            // Beaumont (1981); Jordan (1981): excess crust above 41.5 km loads plate up to 600 K décollement.
             const double thrustLoadM = (orogenWeight > 0.0 && felsicM > PlatformFelsicM && te > 0.0)
-                ? orogenWeight * tectonics::brittleCrustShareAt(teIn, idx, felsicM, radScale) * (felsicM - PlatformFelsicM) : 0.0;
+                ? orogenWeight * std::min(felsicM - PlatformFelsicM, tectonics::brittleCrustShareAt(teIn, idx, felsicM, radScale) * felsicM) : 0.0;
             const double hExt = sedM + lavaM + thrustLoadM;
             ws.externalM[idx] = hExt;
             // Viscoelastic-lagged continental ice-sheet overburden for flexural GIA depression/rebound (Peltier 1974; Lambeck 1993).

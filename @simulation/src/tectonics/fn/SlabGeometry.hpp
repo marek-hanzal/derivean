@@ -24,20 +24,22 @@ double slabArcOffsetM(double dipRad);
 double slabArcPathM(double dipRad);
 double slabBendRadiusM(double dipRad = petrology::SlabDefaultDipRad);
 
-// Lallemand et al. (2008) Eqs. 3–5; Buffett & Rowley (2006); Turcotte & Schubert (2014):
-// elastic-plastic slab bending force per trench metre D(T_e,bend) / (2 R_bend^2) with plastic
-// bending yield bound derived from Byerlee/Anderson yield moment equivalence.
+// Lallemand et al. (2008) Eqs. 3–5; Buffett & Rowley (2006) Eq. 2; Brace & Kohlstedt (1980);
+// Anderson (1951); Turcotte & Schubert (2014) §3.18: elastic-plastic slab bending force per
+// trench metre min(D(h_b) / (2 R_bend^2), M_p(h_b) / R_bend) with hydrostatic Byerlee-Anderson
+// plastic hinge moment M_p = 0.06322 * rho_m * g * h_b^3.
 double slabBendingForceNPerM(double intactElasticThicknessM, double donorLidM,
                              double dipRad = petrology::SlabDefaultDipRad);
 
 // Physical trench-hinge resistance (N/m) combining elastic-plastic bending (Lallemand et al. 2008;
-// Buffett & Rowley 2006) and megathrust contact shear resistance across Wada & Wang (2009)
-// decoupling depth (min(donorLidM, ArcDecouplingDepthM) / sin(dip); Gao & Wang 2014).
+// Buffett & Rowley 2006) and megathrust contact shear resistance across the brittle seismogenic zone
+// (min(0.5 * donorLidM, 0.5 * ArcDecouplingDepthM) / sin(dip); Wada & Wang 2009; Gao & Wang 2014).
 double slabHingeResistanceNPerM(double intactElasticThicknessM, double donorLidM,
                                 double dipRad = petrology::SlabDefaultDipRad);
 
 // Attached slab mass per trench metre (kg/m) whose down-dip gravitational pull (g * sin(dip))
-// overcomes the weakened megathrust hinge resistance (MinFaultFriction * hinge; Gao & Wang 2014).
+// overcomes the physical trench-hinge resistance (already using the 15 MPa weakened megathrust;
+// Gao & Wang 2014).
 double activeSlabPullThresholdKgPerM(double intactElasticThicknessM, double donorLidM,
                                      double dipRad = petrology::SlabDefaultDipRad);
 

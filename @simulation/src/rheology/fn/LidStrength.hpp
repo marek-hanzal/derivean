@@ -37,7 +37,7 @@ struct LidDamageEvolution {
     double plasticStrainPerSecond{};
     double plasticWorkWm3{};
     double damageRatePerYear{};
-    double recoveryRatePerYear{}; // 0 when fast-pathed (currentDamage == 0 && netWork == 0)
+    double recoveryRatePerYear{}; // instantaneous grain-growth recovery rate r_h0 / x_0^4
     double equilibrium{};
     double nextDamage{};
 };
@@ -131,5 +131,9 @@ double peierlsUniaxialYieldPa(double kelvin, double strainRatePerSec = 1.0e-15);
 
 // First-order damage annealing rate at the midpoint of the conductive lid.
 double lidDamageRecoveryPerYear(double surfaceKelvin, double baseKelvin = 1500.0);
+
+// Physical fractional grain-size loss w = (d_0 - d) / (d_0 - d_min) in [0, 1]
+// from log-grain-size state D = ln(d_0 / d) / ln(d_0 / d_min) (Bercovici & Ricard 2014).
+double grainDamageSoftening(double logDamage);
 
 } // namespace derivean::rheology

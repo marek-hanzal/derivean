@@ -72,11 +72,11 @@ void erodeHillslopes(HydrologyContext& ctx, RiverWorkspace& ws, std::span<const 
             const double exDrop = std::max(0.0, drop - culmannHeightM);
             double dRock = 0.0;
             if (exDrop > 0.0) {
+                // Exact Roering et al. (1999) Eq. 5 nonlinear diffusivity D / (1 - (S / S_c)^2).
                 const double localSlope = exDrop / std::min(reach, LocalReliefWindowM);
                 const double ratio = localSlope / HillslopeCriticalSlope;
-                const double r2 = ratio * ratio;
-                const double denom = std::max(SupercriticalDenomFloor, 1.0 - r2);
-                dRock = RegionalLandslideDiffusivityM2Yr * (r2 / denom);
+                const double denom = std::max(SupercriticalDenomFloor, 1.0 - ratio * ratio);
+                dRock = RegionalLandslideDiffusivityM2Yr / denom;
             }
             const double dCover = preCover[i] > 0.0 ? SoilCreepDiffusivityM2Yr : 0.0;
             const double coverFlux = width * dCover * slope;

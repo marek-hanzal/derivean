@@ -136,24 +136,37 @@ ColumnLoad evaluateColumnLoad(const ColumnLoadView& view, std::size_t cell, doub
     sinking.basaltShare = addLayer(compressedBasaltVol, effBasaltDensity, true);
     const double attachedBasaltM = sinking.basaltShare * basaltRefM;
     const double basaltBaseM = crust, basaltBaseLoad = mass;
+    double maficThermalExcess = 0.0, maficThermalMoment = 0.0;
+    const auto addMaficThermal = [&](double attachedM, double density, double baseM) {
+        if (!(lid > 0.0) || !(attachedM > 0.0)) return;
+        const double midM = std::max(0.0, std::min(baseM, lid) - 0.5 * attachedM);
+        const double share = std::clamp(1.0 - midM / lid, 0.0, 1.0);
+        const double ex = attachedM * density * petrology::LithosphereExpansion * contrast * share;
+        maficThermalExcess += ex;
+        maficThermalMoment += ex * midM;
+    };
+    addMaficThermal(sinking.basaltShare * compressedBasaltVol * inverseArea, effBasaltDensity, basaltBaseM);
     addLayer(magma.felsic.volume * InvMoltenDensityFactor, petrology::FelsicDensity * petrology::MoltenDensityFactor, false);
     addLayer(magma.intrusion.volume * InvMoltenDensityFactor, petrology::BasaltDensity * petrology::MoltenDensityFactor, false);
     if (!view.crust.alteredCrust.empty()) {
         const auto& alt = view.crust.alteredCrust[cell];
         if (alt.granulite > 0.0) {
             const double granVol = alt.granulite * (petrology::BasaltDensity / petrology::GarnetGranuliteDensity);
-            addLayer(granVol, petrology::GarnetGranuliteDensity, true);
+            const double granShare = addLayer(granVol, petrology::GarnetGranuliteDensity, true);
+            addMaficThermal(granShare * granVol * inverseArea, petrology::GarnetGranuliteDensity, crust);
         }
-        sinking.residueShare = addLayer(residueVolume(alt.residue), petrology::ResidualDensity, true);
+        const double resVol = residueVolume(alt.residue);
+        sinking.residueShare = addLayer(resVol, petrology::ResidualDensity, true);
+        addMaficThermal(sinking.residueShare * resVol * inverseArea, petrology::ResidualDensity, crust);
     }
 
     const double root = std::max(0.0, lid - crust);
     const double rootMidPressurePa = physics::Gravity * (mass + 0.5 * petrology::MantleDensity * root);
     const double depletionKgM3 = -mantleRootDensityAnomalyKgM3(petrology::CratonMaxDepletionPercent * cratonDepletionShare, rootMidPressurePa);
-    const double sinkingThermalExcess = root > 0.0
+    const double rootSinkingThermal = root > 0.0
         ? 0.5 * petrology::MantleDensity * petrology::LithosphereExpansion * contrast * (root / lid) * root
         : 0.0;
-    const double sinkingExcess = std::max(0.0, sinkingThermalExcess - std::min(sinkingThermalExcess, 0.5 * depletionKgM3 * root));
+    const double sinkingExcess = std::max(0.0, rootSinkingThermal - std::min(rootSinkingThermal, 0.5 * depletionKgM3 * root)) + maficThermalExcess;
     const double felsicBuoyancy = felsicM * (petrology::FelsicDensity - petrology::MantleDensity);
     sinking.excessKgM2 += sinkingExcess;
     sinking.wholeColumnExcessKgM2 = sinking.excessKgM2 + felsicBuoyancy;
@@ -168,14 +181,17 @@ ColumnLoad evaluateColumnLoad(const ColumnLoadView& view, std::size_t cell, doub
     if (!withIsostasy)
         return {crust, 0.0, 0.0, 0.0, sinkingLid + root, basaltBaseM, basaltBaseLoad, effBasaltDensity, sinking};
 
-    const double moment = crust * mass - momentFromTop;
+    const double moment = crust * (mass + maficThermalExcess) - (momentFromTop + maficThermalMoment);
     const double thermalExcess = root > 0.0
         ? 0.5 * petrology::AsthenosphereDensity * petrology::LithosphereExpansion * contrast * (root / lid) * root
         : 0.0;
-    const double excess = std::max(0.0, thermalExcess - std::min(thermalExcess, 0.5 * depletionKgM3 * root));
+    const double appliedDepletion = std::min(thermalExcess, 0.5 * depletionKgM3 * root);
+    const double excess = (thermalExcess - appliedDepletion) + maficThermalExcess;
     mass += excess;
     const double rise = crust - mass / petrology::AsthenosphereDensity;
-    const double rootMoment = -root * excess / 3.0;
+    // Fleitout & Froidevaux (1982): separate thermal-triangle centroid (z = crust + root/3) from
+    // uniform cratonic depletion centroid (z = crust + root/2) so isopycnic keels preserve their vertical dipole.
+    const double rootMoment = -root * thermalExcess / 3.0 + root * appliedDepletion / 2.0;
     const double potential = physics::Gravity * (moment - 0.5 * mass * mass / petrology::AsthenosphereDensity + rootMoment);
     const double restoringPotential = physics::Gravity * std::max(
         0.0, 2.0 * buoyantDepthMoment - (buoyantDeficit * buoyantDeficit) / petrology::AsthenosphereDensity);

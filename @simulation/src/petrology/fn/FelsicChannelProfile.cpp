@@ -205,4 +205,25 @@ FelsicChannelProfile felsicChannelProfile(double topKelvin, double bottomKelvin)
     return {ActivationK / (ActivationK / hotK - flow.logScale), flow.kelvin, flow.centre, flow.sweep};
 }
 
+FelsicChannelProfile felsicChannelProfile(double topKelvin, double bottomKelvin, double midKelvin) {
+    if (!std::isfinite(midKelvin)) return felsicChannelProfile(topKelvin, bottomKelvin);
+    const double linearMid = 0.5 * (topKelvin + bottomKelvin);
+    if (std::abs(midKelvin - linearMid) < 0.5) return felsicChannelProfile(topKelvin, bottomKelvin);
+    if (!std::isfinite(topKelvin) || !std::isfinite(bottomKelvin)) return {};
+    const double topK = std::max(0.0, topKelvin);
+    const double botK = std::max(0.0, bottomKelvin);
+    const double bulge = std::max(0.0, midKelvin) - 0.5 * (topK + botK);
+    const auto kelvinAt = [&](double u) {
+        return std::min(PrimordialSolidusK, std::max(0.0, flerp(topK, botK, u) + 4.0 * u * (1.0 - u) * bulge));
+    };
+    // Peak of quadratic T(u) = topK + (botK - topK + 4*bulge)*u - 4*bulge*u^2 on [0, 1].
+    const double uPeak = bulge > 1.0e-9 ? std::clamp(0.5 + (botK - topK) / (8.0 * bulge), 0.0, 1.0) : 1.0;
+    const double hotK = std::min(PrimordialSolidusK, std::max({topK, botK, kelvinAt(uPeak)}));
+    if (!(hotK > 0.0)) return {};
+    if (std::min(topK, botK) >= PrimordialSolidusK) return {hotK, PrimordialSolidusK, 0.5, UniformSweep};
+    const Flow flow = solveFlow(hotK, kelvinAt, uPeak > 0.0 && uPeak < 1.0 ? uPeak : 0.5);
+    if (!std::isfinite(flow.logScale)) return {};
+    return {ActivationK / (ActivationK / hotK - flow.logScale), flow.kelvin, flow.centre, flow.sweep};
+}
+
 } // namespace derivean::petrology
