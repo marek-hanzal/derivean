@@ -122,8 +122,8 @@ void stepSpectralAirMoisture(SpectralAir& air, const SpectralAirContext& ctx, Ai
             }
 
             // Degree-day snowmelt (Martinec 1975, ~3.5 mm/°C/day) transfers snowpack -> soil & surface runoff.
-            if (snow > 0.0 && tNow > 273.15) {
-                const double melt = std::min(snow, (tNow - 273.15) * (3.5 / 86400.0) * dt);
+            if (snow > 0.0 && tNow > 273.15 && landShare > 0.0) {
+                const double melt = std::min(snow, (tNow - 273.15) * (3.5 / 86400.0) * dt * landShare);
                 snow -= melt;
                 const double soilRoom = std::max(0.0, SoilCapKgM2 * landShare - soil);
                 const double infil = std::min(melt * 0.55, soilRoom);

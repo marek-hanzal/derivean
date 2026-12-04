@@ -86,8 +86,8 @@ ImpactLocalEffect impactEffectAt(const std::vector<ImpactEvent>& events, geometr
             // Airbursts radiate into a full 4*pi sphere; ground strikes into a 2*pi hemisphere (Collins et al. 2005 Eq. 33).
             const double geomArea = (ev.airburstAltM > 0.0 ? 4.0 : 2.0) * std::numbers::pi * effR * effR;
             const double fluence = (peakThJ / geomArea) * visibleFrac * atmoTrans;
-            // Fireball radiative duration scales with R_f (Collins et al. 2005 eq. 35, ~2..45 s).
-            const double tRad = std::clamp(rf / 25.0, 2.0, 45.0);
+            // Fireball radiative duration (Collins et al. 2005 Eq. 35: tau = eta*E / (2*pi*R_f^2*sigma*T*^4) ~ R_f / 77 s).
+            const double tRad = std::clamp(rf / 77.0, 0.5, 45.0);
             const double tailFade = 1.0 - smooth01(3.2 * tRad, 4.5 * tRad, tau);
             if (tailFade > 0.0) {
                 const double thEnv = smooth01(0.0, 0.25 * tRad, tau) * core::exact::exp(-tau / tRad) * tailFade;
@@ -161,6 +161,12 @@ ImpactLocalEffect impactEffectAt(const std::vector<ImpactEvent>& events, geometr
                     const double beta = core::exact::log(p0 / std::max(1.0, pBoundary)) / std::max(1.0, rm1);
                     peakPa = p0 * core::exact::exp(-beta * r1);
                 }
+            } else if (ev.airburstAltM > 0.0) {
+                // High-altitude airburst (zb1 >= 550 m, no Mach stem; Collins et al. 2005 Eq. 55):
+                // p(r1) = p0 * exp(-beta * r1) with p0 = 3.14e11 * zb1^-2.6 and beta = 34.87 * zb1^-1.73.
+                const double p0 = 3.14e11 * core::exact::pow(zb1, -2.6);
+                const double beta = 34.87 * core::exact::pow(zb1, -1.73);
+                peakPa = p0 * core::exact::exp(-beta * r1);
             } else {
                 peakPa = blastCurve(std::max(50.0, slantM) / ktScale);
             }

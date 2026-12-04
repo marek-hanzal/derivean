@@ -37,7 +37,7 @@ inline constexpr double DamageWorkPartitionF = 1.0e-3;
 inline constexpr double IntactGrainDiamM = 1.0e-3;
 inline constexpr double MyloniteGrainDiamM = 1.0e-5;
 inline constexpr double IntactGrainDiamUm = IntactGrainDiamM * 1.0e6;
-inline constexpr double GrainSurfaceFactor = 0.5 * std::numbers::pi; // Austin & Evans (2007) Eq. 3: S_v = (pi/2)/d
+inline constexpr double GrainSurfaceFactor = std::numbers::pi; // Austin & Evans (2007) Eq. 3: d_dot_red = -lambda * Psi * d^2 / (pi * gamma)
 inline constexpr double GrainGrowthExponent = 4.0;
 inline constexpr double GrainGrowthActJ = 300'000.0;
 inline constexpr double GrainGrowthG0M4S = 3.0e-9;

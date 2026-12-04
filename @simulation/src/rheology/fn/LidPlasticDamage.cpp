@@ -34,7 +34,8 @@ LidPlasticResponse lidPlasticResponse(const LidStrengthMeta& meta, const LidStre
     for (int layer = 0; layer < 8; ++layer) {
         const double gougeY = double(layers.yieldGouge[size_t(layer)]) * gougeAnderson;
         const double baseY = flerp(gougeY, double(layers.yieldIntact[size_t(layer)]) * anderson, intactBlend);
-        const double yield = fabricScale < 1.0 ? std::max(gougeY, baseY * fabricScale) : baseY;
+        const double coulombY = fabricScale < 1.0 ? std::max(gougeY, baseY * fabricScale) : baseY;
+        const double yield = std::min(coulombY, double(layers.yieldPeierls[size_t(layer)]));
         if (!damaged && yield >= sigmaCap) continue;
         // Exact shared-stress yield check: effStress < sigma_ductile*(rate) iff
         // evalDuctileCreepRates(effStress).total() < rate (matches lidViscosityForStrain exactly).
@@ -48,7 +49,8 @@ LidPlasticResponse lidPlasticResponse(const LidStrengthMeta& meta, const LidStre
             const double atCap = (!damaged && cap > 0.0) ? (yield / (2.0 * cap)) : 0.0;
             const double excessRate = std::max(0.0, strainPerSecond - std::max(atCap, atDuctile));
             strainSum += excessRate;
-            workSum += effStress * excessRate;
+            // Continuum dissipation rate Psi = tau_ij * eps_ij^p = 2 * tau_II * eps_II^p (Ranalli 1995; Gerya 2010).
+            workSum += 2.0 * effStress * excessRate;
         }
     }
     return {strainSum * (1.0 / 8.0), workSum * (1.0 / 8.0)};
@@ -69,10 +71,9 @@ LidDamageEvolution lidDamageEvolution(const LidStrengthMeta& meta, const LidStre
     const double extRatio = effectiveExtensionRatio(meta, extensionShare);
     const double magmaWorkScale = std::min(1.0, extRatio / baseExt);
     // Exact Bercovici & Ricard (2014) / Austin & Evans (2007) Eq. 3 grain-size damage kinetics:
-    //   Polycrystalline grain-boundary area per unit volume S_v = (pi/2)/d evolves via
-    //   dS_v/dt = f * Psi / gamma - healing. In log-grain-size damage d = ln(d_0 / R) / ln(d_0 / d_min),
-    //   the characteristic volumetric energy is W_0 = (pi/2) * gamma * ln(d_0 / d_min) / (f * d_0),
-    //   and net grain-size reduction begins when deformational work exceeds static grain-growth healing.
+    //   d_dot_red = -f * Psi * d^2 / (pi * gamma) with Psi = 2 * tau_II * eps_II^p.
+    //   In log-grain-size damage D = ln(d_0 / d) / ln(d_0 / d_min), the characteristic
+    //   volumetric energy is W_0 = pi * gamma * ln(d_0 / d_min) / (f * d_0).
     const double workScaleJm3 = (GrainSurfaceFactor * GrainBoundaryEnergyJm2 * logGrainSpan())
         / (DamageWorkPartitionF * IntactGrainDiamM);
     const double recoveryRate = lidDamageRecoveryPerYear(surfaceKelvin, baseKelvin);

@@ -101,6 +101,7 @@ void stepCarbon(CarbonContext& ctx, double dtYears, core::Workers* workers,
         return equilibrateOceanCarbon(ocean, mobile, 2.0 * calcium, calcium);
     };
     auto solution = equilibrate(carbon.dissolvedCalciumMol);
+    double netCalciteDelta = 0.0;
     if (dtYears > 0.0 && ocean.solutionKg > 0.0
         && (carbon.silicateCalciumMol > 0.0 || carbon.carbonateMol > 0.0
             || carbon.buriedCarbonateMol > 0.0 || carbon.dissolvedCalciumMol > 0.0)) {
@@ -180,6 +181,7 @@ void stepCarbon(CarbonContext& ctx, double dtYears, core::Workers* workers,
             }
             if (extent != 0.0) {
                 mobile -= extent;
+                netCalciteDelta += extent;
                 carbon.dissolvedCalciumMol -= extent;
                 carbon.carbonateMol += extent;
                 solution = equilibrate(carbon.dissolvedCalciumMol);
@@ -205,13 +207,16 @@ void stepCarbon(CarbonContext& ctx, double dtYears, core::Workers* workers,
         const double extent = calciteExtent(ocean, solution, mobile, carbon.dissolvedCalciumMol, carbon.carbonateMol);
         if (extent != 0.0) {
             mobile -= extent;
+            netCalciteDelta += extent;
             carbon.dissolvedCalciumMol -= extent;
             carbon.carbonateMol += extent;
             solution = equilibrate(carbon.dissolvedCalciumMol);
         }
     }
     if (waterKg > 0.0 && lidOpen < 1.0) {
-        const double finalDissMol = std::clamp(std::lerp(oldDissMol, solution.dissolvedMol, lidOpen), 0.0, mobile);
+        // Keep dissolved seafloor calcite inside the ice-sealed ocean before blending open-air gas exchange.
+        const double closedOceanDissMol = std::clamp(oldDissMol - netCalciteDelta, 0.0, mobile);
+        const double finalDissMol = std::clamp(std::lerp(closedOceanDissMol, solution.dissolvedMol, lidOpen), 0.0, mobile);
         ctx.co2Bar = std::max(0.0, mobile - finalDissMol) / CarbonMolPerBar;
         carbon.dissolvedMol = finalDissMol;
     } else {

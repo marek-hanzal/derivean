@@ -15,19 +15,29 @@
 #include <numbers>
 
 namespace derivean::petrology {
-namespace {
 
-// Giordano et al. (2008) VFT melt viscosity for tholeiitic/arc basalt as a function
-// of actual magma temperature (K) and dissolved H2O (wt%): log10(η) = A + B(H2O)/(T - C(H2O)).
+// Giordano, Russell & Dingwell (2008, EPSL 271, Table 1) VFT viscosity for Gale et al. (2013)
+// mean ALL-MORB basalt (anhydrous mean molar mass 62.5346 g/mol). Exact closed-form reduction
+// of the 11-oxide mol% formulation: log10(eta) = -4.55 + B(H_mol%) / (T - C(H_mol%)).
 double basaltMeltViscosityPaS(double magmaKelvin, double waterWtPct) {
-    const double w = std::clamp(waterWtPct, 0.0, 6.0);
-    const double logW = core::approx::log1p(w);
-    const double B = std::max(1800.0, 5800.0 - 1150.0 * logW);
-    const double C = std::max(280.0, 560.0 - 95.0 * logW);
+    constexpr double DryMeanMolarMass = 62.5346255172;
+    constexpr double WaterMolarMass = 18.015;
+    constexpr double BLin = 7895.711117, BQuad = -2472.899820, BH = 57.4, BsH = -57.527633;
+    constexpr double CLin = 577.102626, CQuad = 37.696097, CsH = 12.847399;
+    const double w = std::clamp(waterWtPct, 0.0, 10.0);
+    const double molH = w / WaterMolarMass;
+    const double molD = (100.0 - w) / DryMeanMolarMass;
+    const double hMolPct = 100.0 * molH / (molH + molD);
+    const double s = 1.0 - 0.01 * hMolPct;
+    const double log1pH = core::exact::log1p(hMolPct);
+    const double B = s * (BLin + s * BQuad + hMolPct * BsH) + hMolPct * BH + 141.5 * log1pH;
+    const double C = s * (CLin + s * CQuad + hMolPct * CsH) - 99.5 * log1pH;
     const double t = std::clamp(magmaKelvin, C + 120.0, 2400.0);
-    const double log10Eta = std::clamp(-4.55 + B / (t - C), 0.3, 5.0);
-    return core::approx::exp10(log10Eta);
+    const double log10Eta = std::clamp(-4.55 + B / (t - C), -2.0, 12.0);
+    return core::exact::exp10(log10Eta);
 }
+
+namespace {
 
 // Pansino et al. (2019), Table 2, credits/planet.md. Representative episodic
 // dike collection window over which a subcatchment assembles one batch.

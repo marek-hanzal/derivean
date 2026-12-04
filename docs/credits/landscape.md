@@ -127,9 +127,11 @@ Warren, S. G., Wiscombe, W. J. (1980). A model for the spectral albedo of snow. 
 - **Model:** unsaturated capillary liquid bridges strengthen damp sand against wind entrainment and raise its angle of repose while oversaturation softens soil/mud toward liquefaction; pore ice binds wet ground below freezing; dark soil/ash mixed into snow lowers albedo and accelerates solar thawing into wet mud.
 - **Used in:** `@engine/src/granular/fn/LooseCover.cpp`, `@engine/src/voxel/fn/Cover.cpp`, `@engine/src/game/fn/Player.cpp`.
 
-### Brune 1953: lake sediment trapping
+### Brune 1953 & Gill 1979: lake sediment trapping
 
 Brune, G. M. (1953). Trap efficiency of reservoirs. *Transactions, American Geophysical Union* 34(3), 407–418. [DOI](https://doi.org/10.1029/TR034i003p00407)
 
-- **Model:** lake outlets trap incoming fluvial sediment according to Brune hydraulic residence time `E = tau / (tau + 0.012 yr)` using total basin storage while passing only fine washload; mesh-independent hydraulic unit discharge `q_ch = Q / W_c(Q)` (`W_c = 4 sqrt(Q_s)`, Leopold & Maddock 1953) drives stream power (Whipple & Tucker 1999 above, concavity `theta = 0.45`) and Manning depth rating curve.
-- **Used in:** `@simulation/src/sphere/fn/SphereRivers.cpp`.
+Gill, M. A. (1979). Sedimentation and useful life of reservoirs. *Journal of Hydrology* 44(1–2), 89–95. [DOI](https://doi.org/10.1016/0022-1694(79)90148-3)
+
+- **Model:** lake outlets trap incoming fluvial sediment according to the Gill (1979) analytical fit to Brune's (1953) median curve `E = tau / (0.012 + 1.02 * tau)` (`passFrac = (0.012 + 0.02 * tau) / (0.012 + 1.02 * tau)`) using total basin storage while passing fine washload; mesh-independent hydraulic unit discharge `q_ch = Q / W_c(Q)` (`W_c = 4 sqrt(Q_s)`, Leopold & Maddock 1953) drives stream power (Whipple & Tucker 1999 above, concavity `theta = 0.45`) and Manning depth rating curve.
+- **Used in:** `@simulation/src/hydrology/fn/FluvialEntrainment.cpp`.

@@ -56,8 +56,11 @@ std::optional<MegathrustRupture> detectStepMegathrustRupture(const grid::IcoGrid
             for (int e = first; e < last; ++e) {
                 if (!(edgeSlipM[std::size_t(e)] > 0.0)) continue;
                 const auto& edge = grid.edges[std::size_t(e)];
-                const int32_t cell = edge.left;
-                const double lidM = lithosphereDepthAt(lid, lithosphereM, std::size_t(cell));
+                const double lidLeft = lithosphereDepthAt(lid, lithosphereM, std::size_t(edge.left));
+                const double lidRight = lithosphereDepthAt(lid, lithosphereM, std::size_t(edge.right));
+                // Select the thicker (older/subducting) plate across the trench edge regardless of edge orientation.
+                const int32_t cell = lidRight > lidLeft ? edge.right : edge.left;
+                const double lidM = std::max(lidLeft, lidRight);
                 const double lockWidth = 0.5 * std::min(std::max(0.0, lidM), petrology::ArcDecouplingDepthM) / petrology::SlabDescent;
                 if (!(lockWidth > 0.0)) continue;
                 const double closingMYr = hasVel

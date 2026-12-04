@@ -55,6 +55,7 @@ void prepareLidStrengthProfileInto(double surfaceKelvin, double thicknessM, doub
         ? (brittleKeep - frictionFloorShare) / (1.0 - frictionFloorShare)
         : 1.0;
     const double crustDepth = std::max(0.0, felsicM);
+    constexpr double CrustGradPaPerM = petrology::FelsicDensity * physics::Gravity;
     constexpr double LithoGradPaPerM = petrology::MantleDensity * physics::Gravity;
     constexpr double InvDislDenom = 1.0 / (StressExponent * physics::MolarGasConstant);
     constexpr double InvGasConst = 1.0 / physics::MolarGasConstant;
@@ -68,47 +69,53 @@ void prepareLidStrengthProfileInto(double surfaceKelvin, double thicknessM, doub
         const double z = thicknessM * depthShare;
         const double temp = flerp(surfaceKelvin, lidBaseK, depthShare);
         const double tFloor = std::max(250.0, temp);
-        const double pressurePa = LithoGradPaPerM * z;
+        const bool inFelsicCrust = z < crustDepth;
+        const double pressurePa = inFelsicCrust
+            ? CrustGradPaPerM * z
+            : CrustGradPaPerM * crustDepth + LithoGradPaPerM * (z - crustDepth);
         const auto row = tempStrengthAt(temp);
-        // Hirth & Kohlstedt (2003) Table 1 pressure activation term exp(P V* / (n R T)):
-        // dehydrated cratonic keels follow dry olivine while oceanic/mobile mantle follows wet olivine.
-        double etaDisl = 0.0;
-        double etaDiff = 0.0;
-        if (craton <= 0.0) {
-            etaDisl = std::min(MaxProfileEta, row.wetDislEta0 * core::approx::exp(pressurePa * WetOlivineActVol * InvDislDenom / tFloor));
-            etaDiff = std::min(MaxProfileEta, row.wetDiffEta0 * grainCubeScale * core::approx::exp(pressurePa * WetDiffActVol * InvGasConst / tFloor));
-        } else if (craton >= 1.0) {
-            etaDisl = std::min(MaxProfileEta, row.dryDislEta0 * core::approx::exp(pressurePa * DryOlivineActVol * InvDislDenom / tFloor));
-            etaDiff = std::min(MaxProfileEta, row.dryDiffEta0 * grainCubeScale * core::approx::exp(pressurePa * DryDiffActVol * InvGasConst / tFloor));
-        } else {
-            const double wDisl = std::min(MaxProfileEta, row.wetDislEta0 * core::approx::exp(pressurePa * WetOlivineActVol * InvDislDenom / tFloor));
-            const double dDisl = std::min(MaxProfileEta, row.dryDislEta0 * core::approx::exp(pressurePa * DryOlivineActVol * InvDislDenom / tFloor));
-            const double wDiff = std::min(MaxProfileEta, row.wetDiffEta0 * grainCubeScale * core::approx::exp(pressurePa * WetDiffActVol * InvGasConst / tFloor));
-            const double dDiff = std::min(MaxProfileEta, row.dryDiffEta0 * grainCubeScale * core::approx::exp(pressurePa * DryDiffActVol * InvGasConst / tFloor));
-            etaDisl = blendOlivineEta(wDisl, dDisl, craton);
-            etaDiff = blendOlivineEta(wDiff, dDiff, craton);
+        // Hirth & Kohlstedt (2003) Table 1 olivine creep applies strictly in the mantle lithosphere
+        // (z >= crustDepth); continental felsic crust obeys Gleason & Tullis (1995) wet quartzite.
+        double etaDisl = MaxProfileEta;
+        double etaDiff = MaxProfileEta;
+        if (!inFelsicCrust) {
+            if (craton <= 0.0) {
+                etaDisl = std::min(MaxProfileEta, row.wetDislEta0 * core::approx::exp(pressurePa * WetOlivineActVol * InvDislDenom / tFloor));
+                etaDiff = std::min(MaxProfileEta, row.wetDiffEta0 * grainCubeScale * core::approx::exp(pressurePa * WetDiffActVol * InvGasConst / tFloor));
+            } else if (craton >= 1.0) {
+                etaDisl = std::min(MaxProfileEta, row.dryDislEta0 * core::approx::exp(pressurePa * DryOlivineActVol * InvDislDenom / tFloor));
+                etaDiff = std::min(MaxProfileEta, row.dryDiffEta0 * grainCubeScale * core::approx::exp(pressurePa * DryDiffActVol * InvGasConst / tFloor));
+            } else {
+                const double wDisl = std::min(MaxProfileEta, row.wetDislEta0 * core::approx::exp(pressurePa * WetOlivineActVol * InvDislDenom / tFloor));
+                const double dDisl = std::min(MaxProfileEta, row.dryDislEta0 * core::approx::exp(pressurePa * DryOlivineActVol * InvDislDenom / tFloor));
+                const double wDiff = std::min(MaxProfileEta, row.wetDiffEta0 * grainCubeScale * core::approx::exp(pressurePa * WetDiffActVol * InvGasConst / tFloor));
+                const double dDiff = std::min(MaxProfileEta, row.dryDiffEta0 * grainCubeScale * core::approx::exp(pressurePa * DryDiffActVol * InvGasConst / tFloor));
+                etaDisl = blendOlivineEta(wDisl, dDisl, craton);
+                etaDiff = blendOlivineEta(wDiff, dDiff, craton);
+            }
         }
-        // Keep olivine dislocation creep (n = 3.5; Hirth & Kohlstedt 2003), Newtonian Coble
-        // diffusion creep (n = 1; Hirth & Kohlstedt 2003), and wet quartzite dislocation creep
-        // (n = 4.0; Gleason & Tullis 1995) separate for exact shared-stress composite solving,
-        // and keep intact Byerlee yield separate from fault-gouge friction.
-        const double etaQuartz = (z < crustDepth) ? std::min(MaxProfileEta, row.quartzEta) : MaxProfileEta;
-        const double tauIntact = std::min(byerleeThrustShearStressPa(poreFactor * pressurePa), row.peierlsYield);
-        const double tauGouge = std::min(tauIntact, std::min(petrology::MinFaultFriction * pressurePa * sqrtKpGouge, row.peierlsYield * brittleKeep));
+        // Keep Coulomb Byerlee/gouge yield separate from pressure-independent olivine Peierls
+        // crystal plasticity (Mei et al. 2010) so Anderson faulting asymmetry acts only on Byerlee.
+        const double etaQuartz = inFelsicCrust ? std::min(MaxProfileEta, row.quartzEta) : MaxProfileEta;
+        const double tauIntact = byerleeThrustShearStressPa(poreFactor * pressurePa);
+        const double tauGouge = std::min(tauIntact, petrology::MinFaultFriction * pressurePa * sqrtKpGouge);
+        const double tauPeierls = inFelsicCrust ? MaxProfileEta : row.peierlsYield;
         const float fDisl = float(std::min(MaxProfileEta, etaDisl));
         const float fDiff = float(std::min(MaxProfileEta, etaDiff));
         const float fQuartz = float(std::min(MaxProfileEta, etaQuartz));
         const float fIntact = float(std::max(0.0, tauIntact));
         const float fGouge = float(std::max(0.0, tauGouge));
+        const float fPeierls = float(std::max(0.0, tauPeierls));
         layers.etaDisl[size_t(layer)] = fDisl;
         layers.etaDiff[size_t(layer)] = fDiff;
         layers.etaQuartz[size_t(layer)] = fQuartz;
         layers.yieldIntact[size_t(layer)] = fIntact;
         layers.yieldGouge[size_t(layer)] = fGouge;
+        layers.yieldPeierls[size_t(layer)] = fPeierls;
         if (fDisl < minEtaDisl) minEtaDisl = fDisl;
         if (fDiff < minEtaDiff) minEtaDiff = fDiff;
         if (fQuartz < minEtaQuartz) minEtaQuartz = fQuartz;
-        const float fYieldBound = float(flerp(double(fGouge), double(fIntact), intactBlend));
+        const float fYieldBound = float(std::min(flerp(double(fGouge), double(fIntact), intactBlend), double(fPeierls)));
         if (fYieldBound < minYield) minYield = fYieldBound;
     }
     // Buck (2004); Bialas et al. (2010): sub-continental thermal excess above MantlePlumeExcessK
@@ -171,7 +178,8 @@ double lidViscosityForStrain(const LidStrengthMeta& meta, const LidStrengthLayer
     for (int layer = 0; layer < 8; ++layer) {
         const double gougeY = double(layers.yieldGouge[size_t(layer)]) * gougeAnderson;
         const double baseY = flerp(gougeY, double(layers.yieldIntact[size_t(layer)]) * anderson, intactBlend);
-        const double yield = fabricScale < 1.0 ? std::max(gougeY, baseY * fabricScale) : baseY;
+        const double coulombY = fabricScale < 1.0 ? std::max(gougeY, baseY * fabricScale) : baseY;
+        const double yield = std::min(coulombY, double(layers.yieldPeierls[size_t(layer)]));
         sum += solveCappedDuctileViscosity(
             rate, inverseRate, cap, yield,
             double(layers.etaDiff[size_t(layer)]),

@@ -76,10 +76,15 @@ CraterScaling computeImpactScaling(
         const double dragParam = (0.75 * kDragCd * rho0 * scaleHeight) / (rhoI * L * sinTheta);
         const double vGroundIntact = v0 * core::exact::exp(-std::min(12.0, dragParam));
 
-        // Breakup altitude z* where ram pressure rho_air(z*) * v^2 = Y_i (Collins et al. 2005 eq. 10).
+        // Collins, Melosh & Marcus (2005) Eqs. 9-11: breakup occurs only if I_f < 1, with
+        // pre-breakup atmospheric deceleration accounted for in z*.
         const double pGroundRam = rho0 * v0 * v0;
-        if (pGroundRam > yi) {
-            const double zStar = scaleHeight * core::exact::log(pGroundRam / yi);
+        const double ifParam = (4.07 * kDragCd * scaleHeight * yi) / (rhoI * L * v0 * v0 * sinTheta);
+        const double zStar = (ifParam < 1.0 && pGroundRam > yi)
+            ? -scaleHeight * (core::exact::log(yi / pGroundRam)
+                + 1.308 - 0.314 * ifParam - 1.303 * std::sqrt(1.0 - ifParam))
+            : -1.0;
+        if (zStar > 0.0) {
             const double rhoStar = rho0 * core::exact::exp(-zStar / scaleHeight);
             // Pancake dispersion scale height l_disp (Chyba et al. 1993; Collins et al. 2005 eq. 12).
             const double dispScale = L * sinTheta * std::sqrt(rhoI / std::max(1e-6, kDragCd * rhoStar));

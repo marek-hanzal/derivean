@@ -23,7 +23,7 @@ struct PressureShift {
     double kelvin, pressurePa;
 };
 
-inline constexpr std::array SaturatedShifts{PressureShift{773.0, 5.4e9}, PressureShift{823.15, 1.45e9},
+inline constexpr std::array SaturatedShifts{PressureShift{773.15, 5.4e9}, PressureShift{823.15, 1.45e9},
     PressureShift{873.15, 0.78e9}, PressureShift{923.15, 0.20e9}, PressureShift{973.15, 0.09e9},
     PressureShift{1073.15, 0.10e9}, PressureShift{1173.15, 0.03e9}};
 

@@ -93,12 +93,19 @@ void prepareOcean(const OceanSolveInput& input, OceanWorkspace& ws) {
 geometry::Vec3 prevailingWind(geometry::Vec3 u, double angularSpeed) {
     constexpr double ReferenceMarineWindMs = 9.0;            // Peixoto & Oort (1992) Ch. 7; Young (1999)
     constexpr double EkmanCrossIsobar = 0.25881904510252074; // sin(15°), Holton & Hakim (2012) §5.3
-    const double hadleyRad = std::max(0.02, hadleyLatitudeRad(angularSpeed));
+    constexpr double HalfPi = 0.5 * std::numbers::pi;
+    const double phiH = std::clamp(hadleyLatitudeRad(angularSpeed), 0.02, HalfPi);
     const double lat = core::approx::asin(std::clamp(u.z, -1.0, 1.0));
+    const double absLat = std::abs(lat);
     const double cosLat = std::sqrt(std::max(0.0, 1.0 - u.z * u.z));
     const geometry::SurfaceFrame f = geometry::geographicFrame(u);
-    const double phase = std::min(2.0 * std::numbers::pi, std::abs(lat) * (0.5 * std::numbers::pi / hadleyRad));
-    const double uEast = -ReferenceMarineWindMs * core::approx::cos(phase);
+    const double phiF = 0.5 * (phiH + HalfPi);
+    double phase = 0.0;
+    if (absLat <= phiH) phase = HalfPi * (absLat / phiH);
+    else if (absLat <= phiF && phiF > phiH) phase = HalfPi + HalfPi * ((absLat - phiH) / (phiF - phiH));
+    else phase = std::numbers::pi + HalfPi * std::clamp((absLat - phiF) / std::max(1.0e-6, HalfPi - phiF), 0.0, 1.0);
+    const double zonalRaw = phase <= HalfPi ? -core::approx::cos(phase) : -core::approx::sin(2.0 * phase);
+    const double uEast = ReferenceMarineWindMs * zonalRaw * std::min(1.0, 2.0 * cosLat);
     const double vNorth = -ReferenceMarineWindMs * EkmanCrossIsobar
         * core::approx::sin(2.0 * phase) * (lat >= 0.0 ? 1.0 : -1.0) * cosLat;
     return f.first * uEast + f.second * vNorth;

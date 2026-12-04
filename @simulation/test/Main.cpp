@@ -38,6 +38,13 @@ void testWorkersCeiling();
 void testExact();
 void testApprox();
 void testBasinCompaction();
+void testPetrologyBenchmarks();
+void testMantleMagmatismBenchmarks();
+void testRheologyIsostasyBenchmarks();
+void testTectonicsBenchmarks();
+void testClimateCarbonBenchmarks();
+void testWeatherOceanBenchmarks();
+void testSurfaceEventsBenchmarks();
 void testMacroGeomorphologyGates();
 void testMacroGeomorphologyEpochs();
 
@@ -61,6 +68,13 @@ constexpr Test Tests[] = {
     {"testWorkersCeiling", testWorkersCeiling, "unit", true},
     {"testGlaciology", testGlaciology, "unit", true},
     {"testBasinCompaction", testBasinCompaction, "unit", true},
+    {"testPetrologyBenchmarks", testPetrologyBenchmarks, "papers", true},
+    {"testMantleMagmatismBenchmarks", testMantleMagmatismBenchmarks, "papers", true},
+    {"testRheologyIsostasyBenchmarks", testRheologyIsostasyBenchmarks, "papers", true},
+    {"testTectonicsBenchmarks", testTectonicsBenchmarks, "papers", true},
+    {"testClimateCarbonBenchmarks", testClimateCarbonBenchmarks, "papers", true},
+    {"testWeatherOceanBenchmarks", testWeatherOceanBenchmarks, "papers", true},
+    {"testSurfaceEventsBenchmarks", testSurfaceEventsBenchmarks, "papers", true},
     {"testMantleConvection", testMantleConvection, "contracts", true},
     {"testPlateMechanics", testPlateMechanics, "contracts", true},
     {"testStructuralContracts", testStructuralContracts, "contracts", true},

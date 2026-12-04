@@ -85,16 +85,17 @@ TempStrengthRow tempStrengthAt(double kelvin) {
         constexpr double DryDiffActK = 375'000.0 / physics::MolarGasConstant;
         constexpr double WetDiffActK = 335'000.0 / physics::MolarGasConstant;
         constexpr double QuartzActK = 223'000.0 / (QuartzStressExponent * physics::MolarGasConstant);
+        const double logMaxEta = core::exact::log(MaxProfileEta);
         std::array<TempStrengthRow, Count> result{};
         for (size_t i = 0; i < Count; ++i) {
             const double t = ColdK + double(i) * StepK;
             const double tFloor = std::max(250.0, t);
             result[i] = {
-                std::min(MaxProfileEta, dryDislPref * core::exact::exp(DryDislActK / t)),
-                std::min(MaxProfileEta, wetDislPref * core::exact::exp(WetDislActK / t)),
-                std::min(MaxProfileEta, DryDiffPref * core::exact::exp(DryDiffActK / tFloor)),
-                std::min(MaxProfileEta, WetDiffPref * core::exact::exp(WetDiffActK / tFloor)),
-                std::min(MaxProfileEta, quartzPref * core::exact::exp(QuartzActK / tFloor)),
+                std::min(logMaxEta, core::exact::log(dryDislPref) + DryDislActK / t),
+                std::min(logMaxEta, core::exact::log(wetDislPref) + WetDislActK / t),
+                std::min(logMaxEta, core::exact::log(DryDiffPref) + DryDiffActK / tFloor),
+                std::min(logMaxEta, core::exact::log(WetDiffPref) + WetDiffActK / tFloor),
+                std::min(logMaxEta, core::exact::log(quartzPref) + QuartzActK / tFloor),
                 computePeierlsYieldPa(t),
             };
         }
@@ -105,11 +106,12 @@ TempStrengthRow tempStrengthAt(double kelvin) {
     const double f = bin - double(i);
     const auto& lo = table[i];
     const auto& hi = table[i + 1];
-    return {flerp(lo.dryDislEta0, hi.dryDislEta0, f),
-            flerp(lo.wetDislEta0, hi.wetDislEta0, f),
-            flerp(lo.dryDiffEta0, hi.dryDiffEta0, f),
-            flerp(lo.wetDiffEta0, hi.wetDiffEta0, f),
-            flerp(lo.quartzEta, hi.quartzEta, f),
+    // Geometric (log-linear) interpolation matches Arrhenius exp(Q/RT) to < 0.01% across 2 K bins.
+    return {core::exact::exp(flerp(lo.dryDislEta0, hi.dryDislEta0, f)),
+            core::exact::exp(flerp(lo.wetDislEta0, hi.wetDislEta0, f)),
+            core::exact::exp(flerp(lo.dryDiffEta0, hi.dryDiffEta0, f)),
+            core::exact::exp(flerp(lo.wetDiffEta0, hi.wetDiffEta0, f)),
+            core::exact::exp(flerp(lo.quartzEta, hi.quartzEta, f)),
             flerp(lo.peierlsYield, hi.peierlsYield, f)};
 }
 
@@ -117,7 +119,7 @@ double strainFactor(double rate) {
     constexpr int Octaves = 24;
     constexpr int Intervals = 32;
     constexpr double tableRange = double(1u << Octaves);
-    const double reduced = rate / MinimumStrain;
+    const double reduced = std::max(1.0, rate / MinimumStrain);
     if (reduced >= tableRange) return core::exact::pow(rate / ReferenceStrain, StrainExponent);
     struct Table {
         std::array<double, Octaves> exponent;

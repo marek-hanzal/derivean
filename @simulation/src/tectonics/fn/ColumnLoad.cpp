@@ -117,8 +117,11 @@ ColumnLoad evaluateColumnLoad(const ColumnLoadView& view, std::size_t cell, doub
     constexpr double InvMoltenDensityFactor = 1.0 / petrology::MoltenDensityFactor;
     addLayer(magma.lava.volume * InvMoltenDensityFactor, petrology::BasaltDensity * petrology::MoltenDensityFactor, false);
     const auto sed = compactedSedimentAt(view, cell, area, inverseArea);
-    if (sed.compactedThicknessM > 0.0)
+    if (sed.compactedThicknessM > 0.0) {
         sinking.sedimentShare = addLayer(sed.compactedThicknessM * area, sed.bulkDensityKgM3, true);
+        sinking.sedimentExcessKgM2 = sinking.sedimentShare * sed.compactedThicknessM
+            * (sed.bulkDensityKgM3 - petrology::MantleDensity);
+    }
     const double surface = view.surfaceKelvin + view.surfaceThermalResponse * view.mantleTemp[cell];
     const double localMantleK = std::min(petrology::PrimordialSolidusK,
         view.mantlePotentialKelvin + double(view.mantleTemp[cell]));

@@ -157,8 +157,10 @@ VolcanicFlowBalance stepVolcanicMedium(VolcanicFlowRegion& region, VolcanicDepos
         balance.settledM3 += settled;
         const double mobile = load.volumeM3 - settled;
         auto retained = load;
-        retained.velocityX *= moving;
-        retained.velocityZ *= moving;
+        // Timestep-invariant momentum retention (zeroed on motionless stalls, smooth drag otherwise).
+        const double retainDrag = greatest > 0.0 ? core::exact::exp(-0.25 * dt) : 0.0;
+        retained.velocityX *= retainDrag;
+        retained.velocityZ *= retainDrag;
         mixVolcanicMobile(next[cell], retained, mobile * (1.0 - moving));
         if (sum <= 0.0) continue;
         for (const auto& flux : out) {

@@ -77,17 +77,16 @@ double radiativeSkinKelvin(double absorbedShortwave) {
 
 double planetLongwave(double surfaceKelvin, double waterPartialPa, double carbonPartialPa,
                       double waterColumnPa, double stratosphereKelvin) {
-    (void)waterPartialPa;
     if (surfaceKelvin <= MeltModelMinimumKelvin)
         return temperateLongwave(surfaceKelvin, stratosphereKelvin, waterColumnPa, carbonPartialPa);
 
     // Anchor Carone et al. (2025) high-temperature magma-ocean emission continuously and
-    // monotonically to the correlated-k KT21 table at 500 K using the total H₂O column
-    // (eliminating the -142 W/m² dry-CO₂ drop, the +1129 W/m² missing-N₂ cliff at 400 ppm,
-    // and any discontinuity at the 647 K water critical point).
+    // monotonically to the correlated-k KT21 table at 500 K. Pass atmospheric steam partial
+    // pressure (not condensed liquid ocean mass) into Carone's steamLongwave.
     const double f0 = temperateLongwave(MeltModelMinimumKelvin, stratosphereKelvin, waterColumnPa, carbonPartialPa);
-    const double sT = steamLongwave(surfaceKelvin, waterColumnPa, carbonPartialPa);
-    const double s0 = steamLongwave(MeltModelMinimumKelvin, waterColumnPa, carbonPartialPa);
+    const double steamPa = waterPartialPa > 0.0 ? waterPartialPa : waterColumnPa;
+    const double sT = steamLongwave(surfaceKelvin, steamPa, carbonPartialPa);
+    const double s0 = steamLongwave(MeltModelMinimumKelvin, steamPa, carbonPartialPa);
     double flux;
     if (s0 > f0 && s0 > 0.0) {
         // Account for 1 bar N₂ broadening present in KT21 at 500 K; factor = (f0/s0)^(500/T)

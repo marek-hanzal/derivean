@@ -3,6 +3,7 @@
 
 #include "core/fn/Approx.hpp"
 #include "core/fn/Exact.hpp"
+#include "physics/constant/Codata.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -47,8 +48,15 @@ CarbonWeatheringStep stepCarbonWeathering(const CarbonWeatheringCache& cache, do
     }
 
     if (!(cap > 0.0)) return out;
+    // Propagate Arrhenius temperature drift to seafloor basalt dissolution across multi-substep solves
+    // (Coogan & Dosso 2015; Krissansen-Totton et al. 2018: Ea = 80 kJ/mol, T_pore,ref = 284.5 K).
+    constexpr double SeafloorEaOverR = 80'000.0 / physics::MolarGasConstant;
+    constexpr double RefPoreK = 284.5;
+    const double poreT = std::clamp(RefPoreK + 0.85 * tempDriftK, 250.0, 500.0);
+    const double marineTempScale = (tempDriftK != 0.0 && std::isfinite(tempDriftK))
+        ? core::approx::exp(std::clamp(SeafloorEaOverR * (1.0 / RefPoreK - 1.0 / poreT), -6.0, 6.0)) : 1.0;
     const double marineRate = std::isfinite(oceanPH) ? MarineDissolution / WeatheringReferenceOceanArea
-        * core::approx::exp10(SeaPorePHExponent * (ReferenceOceanPH - oceanPH)) : 0.0;
+        * core::approx::exp10(SeaPorePHExponent * (ReferenceOceanPH - oceanPH)) * marineTempScale : 0.0;
     const double kKin = std::max(0.0, marineRate * cache.marineBaseTotal);
     const double supply = std::max(0.0, cache.marineRidgeSupplyMolYr);
 

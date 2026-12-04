@@ -12,11 +12,15 @@ constexpr double Pi = 3.14159265358979323846;
 
 FallLaw fallLaw(const Fall& fall) {
     const double lean = dot(fall.stretch, fall.stretch);
+    const double outerScale = core::exact::pow(1.0 - lean, -1.5);
     FallLaw law;
-    law.peak = core::exact::pow(1.0 - lean, 1.5) / (2.0 * Pi * fall.length * fall.length);
+    law.peak = 1.0 / (2.0 * Pi * fall.length * fall.length * outerScale);
     if (fall.hole > 0) {
         const double inner = fall.length * fall.hole / (fall.length + fall.hole);
-        law.whole = fall.length * fall.length - inner * inner;
+        const double innerRatio = inner / fall.length;
+        const double innerScale = core::exact::pow(1.0 - lean * innerRatio * innerRatio, -1.5);
+        // Exact 2D polar integral of exp(-(r - s·x)/L) * (1 - exp(-r/h)) normalized by outerScale.
+        law.whole = fall.length * fall.length - (inner * inner) * (innerScale / outerScale);
     }
     return law;
 }

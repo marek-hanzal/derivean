@@ -20,7 +20,7 @@ std::span<const double> mantleStokesModalWork();
 std::span<const double> mantleStokesDynamicTopographyKernels();
 
 // Equivalent integrated buoyancy column depth D_layer = R_p * ∫_a^1 f_b(x) dx (m)
-// for the 2-layer mantle buoyancy profile (~664 km).
+// for the 2-layer mantle buoyancy profile (~938 km).
 double mantleStokesBuoyancyLayerDepthM();
 
 // Analytical benchmark helper: dimensionless surface dynamic topography admittance kernel H_l

@@ -64,27 +64,41 @@ double hadleyLatitudeRad(double omega) {
     return std::min(0.5 * std::numbers::pi, std::sqrt(arg));
 }
 
+// Maps |lat| continuously across Hadley [0, phi_H] -> [0, pi/2], Ferrel [phi_H, phi_F] -> [pi/2, pi],
+// and Polar [phi_F, pi/2] -> [pi, 3*pi/2] (Peixoto & Oort 1992 Ch. 7; Held & Hou 1980).
+double threeCellPhase(double absLat, double hadleyRad) {
+    constexpr double HalfPi = 0.5 * std::numbers::pi;
+    const double phiH = std::clamp(hadleyRad, 0.02, HalfPi);
+    if (absLat <= phiH) return HalfPi * (absLat / phiH);
+    const double phiF = 0.5 * (phiH + HalfPi);
+    if (absLat <= phiF && phiF > phiH) return HalfPi + HalfPi * ((absLat - phiH) / (phiF - phiH));
+    const double polarSpan = std::max(1.0e-6, HalfPi - phiF);
+    return std::numbers::pi + HalfPi * std::clamp((absLat - phiF) / polarSpan, 0.0, 1.0);
+}
+
 // Three-cell surface wind direction (Peixoto & Oort 1992 Ch. 7; Holton & Hakim 2012 §5.3):
-// Hadley trade easterlies (0..φ_H), mid-latitude westerlies (φ_H..3φ_H), polar easterlies,
-// with ~15° Ekman boundary-layer cross-isobaric meridional convergence/divergence.
+// Hadley trade easterlies (0..φ_H), Ferrel westerlies (φ_H..φ_F), and polar easterlies (φ_F..90°),
+// with ~15° Ekman cross-isobaric deflection and smooth polar vanishing.
 geometry::Vec3 beltWindDirection(geometry::Vec3 u, double hadleyRad) {
     constexpr double EkmanCrossIsobar = 0.25881904510252074; // sin(15°), Holton & Hakim (2012) §5.3
     const double lat = core::approx::asin(std::clamp(u.z, -1.0, 1.0));
     const double cosLat = std::sqrt(std::max(0.0, 1.0 - u.z * u.z));
     const geometry::SurfaceFrame f = geometry::geographicFrame(u);
-    const double phase = std::min(2.0 * std::numbers::pi, std::abs(lat) * (0.5 * std::numbers::pi / hadleyRad));
-    const double zonal = -core::approx::cos(phase);
+    const double phase = threeCellPhase(std::abs(lat), hadleyRad);
+    const double zonalRaw = phase <= 0.5 * std::numbers::pi ? -core::approx::cos(phase) : -core::approx::sin(2.0 * phase);
+    const double zonal = zonalRaw * std::min(1.0, 2.0 * cosLat);
     const double merid = -EkmanCrossIsobar * core::approx::sin(2.0 * phase) * (lat >= 0.0 ? 1.0 : -1.0) * cosLat;
-    return normalized(f.first * zonal + f.second * merid);
+    const geometry::Vec3 v = f.first * zonal + f.second * merid;
+    return length(v) > 1.0e-6 ? normalized(v) : (f.first * (zonalRaw >= 0.0 ? 1.0 : -1.0));
 }
 
 // Meridional vertical-convergence modulation (1 + 0.5 cos(2θ)) derived directly from the
 // divergence of the three-cell meridional circulation (Held & Hou 1980; Peixoto & Oort 1992 Fig. 7.21):
-// ITCZ ascent (+1.5 at θ=0), subtropical subsidence (0.5 at θ=π/2), mid-latitude storm-track ascent
+// ITCZ ascent (+1.5 at θ=0), subtropical subsidence (0.5 at θ=π/2), polar-front storm-track ascent
 // (+1.5 at θ=π), and polar subsidence (0.5 at θ=3π/2).
 double zonalConvergenceFactor(double absSinLat, double hadleyRad) {
     const double absLat = core::approx::asin(std::clamp(absSinLat, 0.0, 1.0));
-    const double phase = std::min(2.0 * std::numbers::pi, absLat * (0.5 * std::numbers::pi / hadleyRad));
+    const double phase = threeCellPhase(absLat, hadleyRad);
     return 1.0 + 0.5 * core::approx::cos(2.0 * phase);
 }
 

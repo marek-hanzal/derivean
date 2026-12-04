@@ -142,10 +142,12 @@ MagmaCarbonPartition magmaCarbonAt(const CarbonView& view, double meltKgM2) {
     const double change = oxidizedMelt - oxidizedPrev;
     double accessible = carbon.equilibratingMol;
     if (change > 0.0) {
-        // Remelting draws the same fraction of the formerly solid mixed stock.
+        // Remelting draws only from the oxidized upper-mantle share (16.6% above ~410 km;
+        // Hirschmann 2012; Hier-Majumder & Hirschmann 2017), never the deep reduced diamond mantle.
         const double oldSolid = MagmaDegassingMantleShare * mantle::mantleSolidMassKgM2(view.mantlePotentialKelvin);
+        const double unmeltedOxidized = std::max(0.0, MagmaDegassingMantleShare * carbon.mantleMol - accessible);
         if (oldSolid > 0.0)
-            accessible += (carbon.mantleMol - accessible) * std::min(1.0, change / oldSolid);
+            accessible += unmeltedOxidized * std::min(1.0, change / oldSolid);
     }
     const double exchangingRock = oxidizedMelt + CrystalPartition * std::max(0.0, -change);
     return {(atmosphericCarbonMol(view) + accessible) * CarbonToColumnMass,

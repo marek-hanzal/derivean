@@ -124,11 +124,13 @@ double volcanicSunTransmissionAt(const weather::SpectralAir& air, std::span<cons
         const geometry::Vec3 d = scaleRay(sun, puff.unitDir, puff.sigmaM, sigmaZ);
         const double a = dot(d, d);
         const double midpoint = -dot(o, d) / a;
-        const geometry::Vec3 closest = o + d * std::max(0.0, midpoint);
-        const double scaledSq = dot(closest, closest);
-        if (scaledSq >= AshKernelExtent * AshKernelExtent) continue;
+        const geometry::Vec3 rayClosest = o + d * std::max(0.0, midpoint);
+        if (dot(rayClosest, rayClosest) >= AshKernelExtent * AshKernelExtent) continue;
+        // Exact Gaussian ray integral requires unclamped perpendicular distance |o + midpoint*d|^2.
+        const geometry::Vec3 perpClosest = o + d * midpoint;
+        const double perpSq = dot(perpClosest, perpClosest);
         const double peak = AshGrains[puff.grain].extinctionM2Kg * puff.massKg / (AshKernelNormalization * puff.sigmaM * puff.sigmaM);
-        const double tau = peak * core::exact::exp(-0.5 * scaledSq) * 0.5 * core::exact::erfc(-midpoint * std::sqrt(0.5 * a))
+        const double tau = peak * core::exact::exp(-0.5 * perpSq) * 0.5 * core::exact::erfc(-midpoint * std::sqrt(0.5 * a))
                          / (sigmaZ * std::sqrt(a));
         const auto sameUmbrella = std::find_if(attached.begin(), attached.end(), [&](const YoungUmbrella& young) {
             if (young.source != puff.source || std::abs(young.altitude - puff.altitudeM) > young.plume.umbrellaThicknessM) return false;

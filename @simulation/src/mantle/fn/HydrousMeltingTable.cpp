@@ -148,13 +148,21 @@ double hydrousMeltAt(double potentialK, double pressurePa, double waterMassFract
     return core::illinoisRoot(0.0, hi, hi, residual(hi), residual, 24, 1.0e-5);
 }
 
+double peakLiquidusPotentialK() {
+    double best = 0.0;
+    for (int k = 0; k <= 40; ++k) {
+        const double p = (MeltMaximumPressure * k) / 40.0;
+        const double tp = petrology::dryPeridotiteCurve(p).liquidus * core::exact::exp(MeltEntropyRatio - MeltAdiabat * p);
+        if (tp > best) best = tp;
+    }
+    return best;
+}
+
 } // namespace
 
 const MeltingSlice<DryDepthSegments>& dryMeltingSlice() {
     static const MeltingSlice<DryDepthSegments> slice = [] {
-        const double liquidusPotential = petrology::dryPeridotiteCurve(MeltMaximumPressure).liquidus
-            * core::exact::exp(MeltEntropyRatio - MeltAdiabat * MeltMaximumPressure);
-        MeltingSlice<DryDepthSegments> result{petrology::dryPeridotiteCurve(0.0).solidus, liquidusPotential, {}};
+        MeltingSlice<DryDepthSegments> result{petrology::dryPeridotiteCurve(0.0).solidus, peakLiquidusPotentialK(), {}};
         populateSlice(result, DryPotentialSegments, dryOnsetPressure, dryAdiabaticMelt);
         return result;
     }();
@@ -199,8 +207,7 @@ DecompressionMelting hydrousDecompressionMelting(double potentialK, double lidM,
 const HydrousMeltingGrid& hydrousMeltingGrid() {
     static const HydrousMeltingGrid grid = [] {
         HydrousMeltingGrid result;
-        const double liquidusPotential = petrology::dryPeridotiteCurve(MeltMaximumPressure).liquidus
-            * core::exact::exp(MeltEntropyRatio - MeltAdiabat * MeltMaximumPressure);
+        const double liquidusPotential = peakLiquidusPotentialK();
         for (int s = 1; s <= HydrousWaterSlices; ++s) {
             const double u = double(s) / HydrousWaterSlices;
             const double water = MaxTabulatedWater * u * u;

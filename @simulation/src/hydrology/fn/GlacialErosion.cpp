@@ -80,10 +80,12 @@ GlacialBasalState evaluateGlacialBasalState(const HydrologyContext& ctx, size_t 
     const double iceTopK = radiation::airTemperatureAtHeight(
         surfaceK, ctx.lapseKelvinPerM, hIceM, ctx.tropopauseKelvin);
 
-    // Internal Glen creep dissipation prior to sliding onset; closed basal energy balance strictly
-    // enforces basalMeltMPerYr == 0 and warmBedFactor == 0 on frozen beds (Paterson 1994 Ch. 10).
+    // Internal Glen creep dissipation prior to sliding onset; SIA shear concentrates near the warm
+    // basal boundary layer (Paterson 1994 Ch. 10; Cuffey & Paterson 2010), not the cold surface top.
     constexpr double CreepCoeff = 2.0 / (glaciology::GlenExponentN + 2.0);
-    const double aGlenYr = glaciology::glenRateFactorPa3S(iceTopK) * astronomy::JulianYear;
+    const double basalEstK = std::min(glaciology::IceMeltingPointK,
+        iceTopK + (qGeoWm2 * hIceM) / glaciology::IceConductivityWmK);
+    const double aGlenYr = glaciology::glenRateFactorPa3S(basalEstK) * astronomy::JulianYear;
     const double uDefMYr = CreepCoeff * aGlenYr * (tauBPa * tauBPa * tauBPa) * hIceM;
     const double qDefWm2 = tauBPa * (uDefMYr / astronomy::JulianYear);
     const auto preSlide = glaciology::evaluateBasalThermalState({

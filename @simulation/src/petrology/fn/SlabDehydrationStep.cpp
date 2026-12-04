@@ -80,8 +80,6 @@ double reachedSurplus(const HostPath& path, double volume, double bound) {
     // Exact zero-surplus bounds from CapacityPercent (Hacker 2008 Fig. 1a):
     // every entry at P <= 1.0 GPa is >= 1.5 wt%, at T <= 550 C is >= 2.0 wt%,
     // at T <= 500 C is >= 2.5 wt%, and at T <= 450 C is >= 3.0 wt%.
-    // When boundFrac > 1.5 wt% (e.g. 2.0 wt% serpentinized buriedWater), mineralWaterSurplusM3
-    // also returns 0 whenever outside > Roundoff, so these bounds remain exact everywhere.
     const double boundFrac = bound / waterScale;
     if (maxP <= 1.0e9 && boundFrac <= HydratedBasaltWaterFraction) return 0.0;
     const double retainedEnd = path.retainedAt(1.0);
@@ -110,12 +108,11 @@ double reachedSurplus(const HostPath& path, double volume, double bound) {
 
 double mineralWaterSurplusM3(MineralWaterInterval interval, double basaltM3, double boundM3) {
     if (!(interval.supportedShare > 0.0 && basaltM3 > 0.0 && boundM3 > 0.0)) return 0.0;
-    const double outside = std::max(0.0, 1.0 - interval.supportedShare);
-    constexpr double Roundoff = 32.0 * std::numeric_limits<double>::epsilon();
-    const double nominal = basaltM3 * WaterToBasaltVolumeRatio * HydratedBasaltWaterFraction;
-    if (outside > Roundoff && boundM3 > nominal * (1.0 + Roundoff)) return 0.0;
-    const double retainedShare = interval.capacityFraction + outside * HydratedBasaltWaterFraction;
-    return std::max(0.0, boundM3 - retainedShare * basaltM3 * WaterToBasaltVolumeRatio);
+    // Supported fraction [0.5, 4.0] GPa dehydrates to Hacker (2008) mineral capacity while any
+    // unsupported fraction outside the table retains its current bound-water concentration.
+    const double supportedBoundM3 = interval.supportedShare * boundM3;
+    const double supportedCapM3 = interval.capacityFraction * basaltM3 * WaterToBasaltVolumeRatio;
+    return std::max(0.0, supportedBoundM3 - supportedCapM3);
 }
 
 double liberateMineralWater(double& boundM3, double& fluidM3, double surplusM3) {

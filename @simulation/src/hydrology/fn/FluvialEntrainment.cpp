@@ -125,14 +125,13 @@ void routeFluvialCell(HydrologyContext& ctx, RiverWorkspace& ws, size_t i, int32
     }
 
     if (isLake) {
-        // Brune (1953) reservoir/lake trap efficiency E = tau / (tau + 0.012 yr) using
-        // total lake basin volume: lakes trap >98% of incoming sediment as deltas/beds,
-        // spilling excess downstream only if single-step deposition overfills the basin.
+        // Brune (1953) / Gill (1979) median reservoir/lake trap efficiency TE = tau / (0.012 + 1.02*tau)
+        // -> passFrac = 1 - TE = (0.012 + 0.02*tau) / (0.012 + 1.02*tau), saturating at ~1.96% fine washload.
         const double lakeVol = flow.lakeVolumeM3[i] > 0.0
             ? flow.lakeVolumeM3[i]
             : std::max(0.0, ctx.hydrology.freshwaterLevel[i] - double(ctx.topography.elevation[i])) * grid.area[i];
         const double tauYr = lakeVol / flow.discharge[i];
-        const double passFrac = 0.012 / (tauYr + 0.012);
+        const double passFrac = (0.012 + 0.02 * tauYr) / (0.012 + 1.02 * tauYr);
         outgoing.felsic = passFrac * incoming.felsic;
         outgoing.basalt = passFrac * incoming.basalt;
         const double trapVol = tectonics::sedimentVolume(incoming.felsic - outgoing.felsic, incoming.basalt - outgoing.basalt);

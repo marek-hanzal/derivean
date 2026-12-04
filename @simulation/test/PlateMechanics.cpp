@@ -83,15 +83,15 @@ void checkRheologyLawsAndContinuity() {
     require(rheology::lidViscosityForStrain(intactCraton, 1.0e-17, 0.0) >= 50.0 * coolMantleVisc
                 && rheology::lidViscosityForStrain(intactCraton, 5.0e-18, 0.0) >= 100.0 * coolMantleVisc,
             "intact lithosphere stays >= 50x mantle at 1e-17 s^-1 and >= 100x at 5e-18 s^-1 under Mei (2010) Eq. 3 Peierls strength");
-    require(rheology::lidViscosityForStrain(riftedCraton, 1.0e-14, 1.0) < 0.06 * rheology::lidViscosityForStrain(intactCraton, 1.0e-14, 0.0),
-            "fully damaged continental rift loses >94% of intact craton viscosity down to physical MinFaultFriction");
+    require(rheology::lidViscosityForStrain(riftedCraton, 1.0e-14, 1.0) < 0.10 * rheology::lidViscosityForStrain(intactCraton, 1.0e-14, 0.0),
+            "fully damaged continental rift loses >90% of intact craton viscosity down to physical MinFaultFriction + Coble mylonite");
 
     // 5. Smooth continuous Peierls plasticity across 1054 K (zero >100x discontinuity cliff).
     double prevYield = 1.0e30;
     for (int tK = 1040; tK <= 1070; ++tK) {
         // Uniform-T probe via surfaceKelvin = baseKelvin = tK at large thickness (Byerlee >> Peierls).
         const auto pT = rheology::prepareLidStrengthProfile(double(tK), 200'000.0, 0.60, 0.0, 0.0, double(tK), 0.0, 1.5e24);
-        const double y = pT.layers.yieldIntact[7];
+        const double y = pT.layers.yieldPeierls[7];
         require(y > 0.0 && y <= prevYield + 1.0,
                 "Peierls yield stress decreases smoothly and remains strictly positive across 1054 K");
         if (tK > 1040)
@@ -678,6 +678,7 @@ void checkExactStressCoupledCompositeCreep() {
         p.layers.etaQuartz.fill(etaQuartz);
         p.layers.yieldIntact.fill(yieldPa);
         p.layers.yieldGouge.fill(yieldPa);
+        p.layers.yieldPeierls.fill(yieldPa);
         return p;
     };
     auto evalCompositeResidual = [&](double eta, double rate, double etaDiff, double etaDisl, double etaQuartz) {

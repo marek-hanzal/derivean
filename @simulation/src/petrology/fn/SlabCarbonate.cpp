@@ -8,7 +8,7 @@ namespace {
 
 constexpr double FirstPressurePa = 0.5e9, PressureStepPa = 0.5e9;
 constexpr double FirstKelvin = 300.0 + 273.15, TemperatureStepK = 50.0;
-constexpr double PpmToMolPerKgWater = 1.0e-6 / 0.012;
+constexpr double PpmToMolPerKgWater = 1.0e-6 / 0.012011; // IUPAC standard atomic weight of C
 constexpr int PressureSamples = 10, TemperatureSamples = 11;
 
 // Lan et al. (2023), doi:10.1016/j.epsl.2023.117989, Fig. 5D, credits/planet.md.

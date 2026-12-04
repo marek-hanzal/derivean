@@ -10,6 +10,7 @@ struct SinkingLoad {
     double sedimentShare{}; // each sinking layer's fraction inside the conductive lid
     double basaltShare{};
     double residueShare{};
+    double sedimentExcessKgM2{};    // Athy-compacted attached sediment excess mass (kg/m², negative = buoyant)
     double excessKgM2{};            // attached sinking layers and cold root relative to displaced mantle (surface densities)
     double wholeColumnExcessKgM2{}; // excessKgM2 including buoyant felsic cap resistance to underthrusting (Cloos 1993)
     double thermalExcessKgM2{};     // component of excess carried by the cold mantle root

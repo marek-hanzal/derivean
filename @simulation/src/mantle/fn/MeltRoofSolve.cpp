@@ -92,18 +92,19 @@ double solveSelfConsistentMeltRoofM(double potentialK, double baseRoofM, double 
         double meltM = 0.0;
         double sourceDepthM = 0.0;
         const double clampedZ = std::max(0.0, z);
+        const auto depthAt = [&](double onset) { return std::max(0.0, onset - clampedZ); };
         if (water.useDry) {
             meltM = std::lerp(columnMassOnlyAt(*d0, z), columnMassOnlyAt(*d1, z), df);
-            sourceDepthM = std::max(0.0, std::lerp(double(d0->onsetDepthM), double(d1->onsetDepthM), df) - clampedZ);
+            sourceDepthM = std::lerp(depthAt(double(d0->onsetDepthM)), depthAt(double(d1->onsetDepthM)), df);
         } else {
             const double loM = (water.lowSlice == 0)
                 ? (d0 ? std::lerp(columnMassOnlyAt(*d0, z), columnMassOnlyAt(*d1, z), df) : 0.0)
                 : (hL0 ? std::lerp(columnMassOnlyAt(*hL0, z), columnMassOnlyAt(*hL1, z), hLf) : 0.0);
             const double loD = (water.lowSlice == 0)
-                ? (d0 ? std::max(0.0, std::lerp(double(d0->onsetDepthM), double(d1->onsetDepthM), df) - clampedZ) : 0.0)
-                : (hL0 ? std::max(0.0, std::lerp(double(hL0->onsetDepthM), double(hL1->onsetDepthM), hLf) - clampedZ) : 0.0);
+                ? (d0 ? std::lerp(depthAt(double(d0->onsetDepthM)), depthAt(double(d1->onsetDepthM)), df) : 0.0)
+                : (hL0 ? std::lerp(depthAt(double(hL0->onsetDepthM)), depthAt(double(hL1->onsetDepthM)), hLf) : 0.0);
             const double hiM = hH0 ? std::lerp(columnMassOnlyAt(*hH0, z), columnMassOnlyAt(*hH1, z), hHf) : 0.0;
-            const double hiD = hH0 ? std::max(0.0, std::lerp(double(hH0->onsetDepthM), double(hH1->onsetDepthM), hHf) - clampedZ) : 0.0;
+            const double hiD = hH0 ? std::lerp(depthAt(double(hH0->onsetDepthM)), depthAt(double(hH1->onsetDepthM)), hHf) : 0.0;
             meltM = std::lerp(loM, hiM, water.waterFrac);
             sourceDepthM = std::lerp(loD, hiD, water.waterFrac);
         }

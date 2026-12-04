@@ -98,7 +98,6 @@ bool advanceGeology(Planet& planet, double targetYears, core::Workers* workers,
             planet.mantle.omega = rot.omegaRadPerSec;
             return changed;
         }
-        const double remaining = targetYears - planet.time;
         if (planet.nextStepYears <= 0.0) {
             const bool steamReservoir = vaporWaterVolume(planet) > 0.01 * planet.ledger.waterInventory;
             const double qMantle = std::max(0.0, planet.state.mantleHeatFlux);
@@ -120,7 +119,7 @@ bool advanceGeology(Planet& planet, double targetYears, core::Workers* workers,
             const bool outgassing = planet.state.equilibratingMeltKgM2 > 0.0 && !planet.state.magmaOceanClosed;
             const bool adaptive = steamReservoir || outgassing || rapidlyCooling;
             const double minimum = adaptive ? std::min(nominal, MinCondensationStepYears) : nominal;
-            if (remaining < minimum) break;
+            if (planet.time + minimum > targetYears) break;
             if (adaptive) {
                 profile::StepProfile* prof = profile::activeProfile();
                 profile::ScopedTimer timer(prof ? &prof->condensationUs : nullptr);
@@ -129,7 +128,7 @@ bool advanceGeology(Planet& planet, double targetYears, core::Workers* workers,
                 planet.nextStepYears = nominal;
             }
         }
-        if (remaining < planet.nextStepYears) break;
+        if (planet.time + planet.nextStepYears > targetYears) break;
         runGeologicalStep(planet, planet.nextStepYears, workers, &tectonicsScratch, &spectralWs, feedbackScratch);
         planet.nextStepYears = 0.0;
         changed = true;

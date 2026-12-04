@@ -99,9 +99,8 @@ DonorEdgeSelection selectDonorEdges(const SubductionContext& scx, const Subducti
     DonorEdgeSelection sel{};
     sel.entryScrapedShare = (ctx.hasEdgeFlux && solidSedM > petrology::TrenchSedimentCapacityM)
         ? (1.0 - petrology::TrenchSedimentCapacityM / solidSedM) : 0.0;
-    sel.scrapedSedExcessKgM2 = sel.entryScrapedShare
-        * (sedimentVolume(scx.crust, std::size_t(i)) * rock.sedimentShare / cellArea)
-        * (petrology::SedimentDensity - petrology::MantleDensity);
+    // Subtract scraped sediment using the exact Athy-compacted excess mass from ColumnLoad.
+    sel.scrapedSedExcessKgM2 = sel.entryScrapedShare * rock.sedimentExcessKgM2;
     sel.entryExcessKgM2 = rock.excessKgM2 - sel.scrapedSedExcessKgM2;
     const double entryEclogiteExcessKgM2 = rock.eclogiteExcessKgM2 - sel.scrapedSedExcessKgM2;
     const double buoyancy = (column.lidM > 0.0 && sel.entryExcessKgM2 > 0.0)

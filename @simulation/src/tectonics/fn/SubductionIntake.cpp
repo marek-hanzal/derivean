@@ -101,10 +101,11 @@ void runSubductionIntakePhase(const SubductionContext& scx, const SubductionInta
                             const double compVal = ctx.hasCompression ? ctx.compression[std::size_t(edgeIndex)] : 0.0;
                             const double deepPullVal = ctx.hasSlabPull ? slabPullMass[std::size_t(i)][k] : 0.0;
                             const double localSurface = scx.surfaceKelvin + scx.surfaceThermalResponse * scx.mantleTemp[std::size_t(i)];
-                            const double lavaM = scx.crust.magmaticCrust.empty() ? 0.0 : (scx.crust.magmaticCrust[std::size_t(i)].lava.volume / area);
+                            const double lavaSolidM = scx.crust.magmaticCrust.empty() ? 0.0 : (scx.crust.magmaticCrust[std::size_t(i)].lava.volume / area);
+                            const double lavaM = lavaSolidM / petrology::MoltenDensityFactor;
                             const double basaltTop = lavaM + preSedM + preFelsicM;
                             const double solidBasaltM = attachedBasalt / area;
-                            const double overburdenMass = lavaM * (petrology::BasaltDensity * 0.90) + preSedM * petrology::SedimentDensity + preFelsicM * petrology::FelsicDensity;
+                            const double overburdenMass = lavaSolidM * petrology::BasaltDensity + preSedM * petrology::SedimentDensity + preFelsicM * petrology::FelsicDensity;
                             const double topPressure = ocean::surfaceOverburden(scx.surfacePressurePa, scx.ocean, grid.area, scx.elevation, scx.freshwaterCellM3, scx.freshwaterLevel, std::size_t(i)) + physics::Gravity * overburdenMass;
                             const double lidBaseK = std::min(petrology::PrimordialSolidusK, std::max(localSurface, localMantleK));
                             const double topShare = column.lidM > 0.0 ? std::clamp(basaltTop / column.lidM, 0.0, 1.0) : 0.0;

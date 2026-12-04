@@ -60,9 +60,9 @@ void advectSpectralAirRows(SpectralAir& air, const SpectralAirContext& ctx, AirS
     const double qGeo = std::max(0.0, ctx.mantleHeatFlux);
     const double tSurf2 = std::max(100.0, ctx.climate.surfaceKelvin) * std::max(100.0, ctx.climate.surfaceKelvin);
     const double epsEff = std::clamp((qGlobalSw + qGeo) / (radiation::StefanBoltzmann * tSurf2 * tSurf2), 0.015, 0.98);
-    // Held & Hou (1980) Hadley latitude scaling with planetary rotation rate Ω.
+    // Held & Hou (1980) Eq. 18 Hadley latitude scaling φ_H ∝ Ω⁻¹ (matching ClimateTable & OceanForcing).
     const double omegaRatio = std::max(1.0e-6, air.rotation) / 7.292115e-5;
-    const double sinHadley = core::exact::sin(std::clamp((std::numbers::pi / 6.0) / std::sqrt(omegaRatio), 0.21, 1.25));
+    const double sinHadley = core::exact::sin(std::clamp(0.50250124 / omegaRatio, 0.14, 1.45));
     const double driftPhase = air.timeSeconds * 1.4e-6;
     const double cosP = core::exact::cos(driftPhase), sinP = core::exact::sin(driftPhase);
     const uint64_t seed = ctx.seed;
@@ -125,7 +125,8 @@ void advectSpectralAirRows(SpectralAir& air, const SpectralAirContext& ctx, AirS
                 const int im = (i + nLon - 1) % nLon;
                 const int ip = (i + 1) % nLon;
                 const double dTdx = (seaTemp[size_t(j) * size_t(nLon) + size_t(ip)]
-                                   - seaTemp[size_t(j) * size_t(nLon) + size_t(im)]) / std::max(0.25, 2.0 * cosL * (2.0 * std::numbers::pi / double(nLon)));
+                                   - seaTemp[size_t(j) * size_t(nLon) + size_t(im)])
+                    / (2.0 * std::max(0.25, cosL) * (2.0 * std::numbers::pi / double(nLon)));
                 const double dTdy = (seaTemp[size_t(jm) * size_t(nLon) + size_t(i)]
                                    - seaTemp[size_t(jp) * size_t(nLon) + size_t(i)]) / dLatSpan;
                 const double gradTMag = std::sqrt(dTdx * dTdx + dTdy * dTdy);

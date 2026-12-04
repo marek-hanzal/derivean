@@ -1,0 +1,213 @@
+// Quantitative paper-truth benchmarks for @simulation/src/rheology/ & @simulation/src/isostasy/ (Wave 1).
+// Locks Hirth & Kohlstedt (2003), Gleason & Tullis (1995), Mei et al. (2010), Byerlee (1978),
+// Anderson (1951), Ranalli (1995), Austin & Evans (2007), Turcotte & Schubert (2014) flexure,
+// and Lachenbruch & Morgan (1990) Airy isostasy.
+#include "core/fn/Exact.hpp"
+#include "grid/fn/IcoGrid.hpp"
+#include "grid/type/IcoGrid.hpp"
+#include "isostasy/fn/FlexuralSolver.hpp"
+#include "petrology/constant/Crust.hpp"
+#include "physics/constant/Earth.hpp"
+#include "physics/constant/Water.hpp"
+#include "planet/fn/DeepEarthContext.hpp"
+#include "planet/fn/Planet.hpp"
+#include "rheology/fn/LidStrength.hpp"
+#include "tectonics/fn/ColumnLoad.hpp"
+#include "tectonics/fn/ElasticThickness.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdlib>
+#include <iostream>
+#include <numbers>
+#include <vector>
+
+using namespace derivean;
+
+namespace {
+
+void require(bool condition, const char* message) {
+    if (condition) return;
+    std::cerr << "RheologyIsostasyBenchmarks failed: " << message << '\n';
+    std::exit(1);
+}
+
+void requireNear(double got, double expected, double relTol, const char* label) {
+    const double scale = std::max(1.0e-30, std::abs(expected));
+    const double relErr = std::abs(got - expected) / scale;
+    if (relErr <= relTol) return;
+    std::cerr << "RheologyIsostasyBenchmarks failed [" << label << "]: got=" << got
+              << " expected=" << expected << " relErr=" << relErr << " tol=" << relTol << '\n';
+    std::exit(1);
+}
+
+void checkHirthKohlstedtGleasonMei() {
+    // Hirth & Kohlstedt (2003) Table 1 constant-C_OH wet & dry olivine dislocation creep.
+    requireNear(rheology::basalLidViscosity(), 5.2220819e19, 1.0e-4, "HK03 wet basalLidViscosity 1500K 95km");
+    requireNear(rheology::lidRootViscosity(0.0), 1.9313850e20, 1.0e-4, "HK03 wet lidRootViscosity 1350K");
+    requireNear(rheology::lidRootViscosity(1.0), 1.6715560e21, 1.0e-4, "HK03 dry lidRootViscosity 1350K");
+
+    // Mei et al. (2010, JGR 115, B08204, Eq. 3) olivine Peierls uniaxial stress across T & strain rate.
+    requireNear(rheology::peierlsUniaxialYieldPa(600.0, 1.0e-15), 1372.5902e6, 1.0e-4, "Mei10 600K 1e-15");
+    requireNear(rheology::peierlsUniaxialYieldPa(800.0, 1.0e-15), 678.3320e6, 1.0e-4, "Mei10 800K 1e-15");
+    requireNear(rheology::peierlsUniaxialYieldPa(873.0, 1.0e-15), 503.916e6, 1.0e-4, "Mei10 873K 1e-15");
+    requireNear(rheology::peierlsUniaxialYieldPa(1000.0, 1.0e-12), 722.8431e6, 1.0e-4, "Mei10 1000K 1e-12");
+
+    // Bug R4 lock: geometric (log-linear) 2 K interpolation matches exact Arrhenius at odd temperatures (701 K).
+    const auto pOdd = rheology::prepareLidStrengthProfile(701.0, 1000.0, 0.60, 0.0, 0.0, 701.0, 1000.0, 1.0e28);
+    // Exact Gleason & Tullis (1995) wet quartzite at 701 K, 1e-15 s^-1: eta = 7.5112686e21 * exp((223000/(4*R))*(1/701 - 1/700)).
+    const double q701 = 7.51126861e21 * core::exact::exp((223'000.0 / (4.0 * 8.31446261815324)) * (1.0 / 701.0 - 1.0 / 700.0));
+    requireNear(double(pOdd.layers.etaQuartz[0]), q701, 5.0e-4, "GT95 geometric 2K interp at odd 701 K");
+}
+
+void checkCrustalQuartzIsolationAndSymmetricPeierls() {
+    // Bug R1 lock: damaged olivine Coble creep MUST NOT leak into continental felsic crust (z < crustDepth).
+    const auto dmgCrust = rheology::prepareLidStrengthProfile(900.0, 40'000.0, 0.60, 0.0, 1.0, 900.0, 40'000.0, 1.0e28);
+    for (int l = 0; l < 8; ++l) {
+        require(dmgCrust.layers.etaDiff[size_t(l)] > 0.5e30f && dmgCrust.layers.etaDisl[size_t(l)] > 0.5e30f,
+                "olivine creep must be disabled inside continental felsic crust");
+        require(dmgCrust.layers.etaQuartz[size_t(l)] > 5.0e20f && dmgCrust.layers.etaQuartz[size_t(l)] < 2.0e21f,
+                "damaged continental crust at 900 K stays governed by Gleason & Tullis (1995) wet quartzite (~8.9e20)");
+    }
+
+    // Bug R2 lock: Anderson faulting asymmetry MUST NOT scale pressure-independent olivine Peierls plasticity.
+    // With Byerlee_ext > Peierls (~397 MPa) in all 8 layers (z >= 37.5 km at dry mu=0.60),
+    // thrust and extension must yield the EXACT SAME viscosity to machine precision!
+    const auto deepPlate = rheology::prepareLidStrengthProfile(800.0, 600'000.0, 0.60, 0.0, 0.0, 800.0, 0.0, 1.0e28);
+    const double etaDeepThrust = rheology::lidViscosityForStrain(deepPlate, 1.0e-13, 0.0);
+    const double etaDeepExt = rheology::lidViscosityForStrain(deepPlate, 1.0e-13, 1.0);
+    requireNear(etaDeepExt, etaDeepThrust, 1.0e-12, "Peierls-dominated deep lithosphere is symmetric between thrust and extension");
+
+    // Bug R5 lock: lithostatic overburden inside felsic crust uses FelsicDensity (2835), not MantleDensity (3300).
+    const auto felsicTop = rheology::prepareLidStrengthProfile(300.0, 40'000.0, 0.60, 0.0, 0.0, 300.0, 40'000.0, 1.0e28);
+    const auto mantleTop = rheology::prepareLidStrengthProfile(300.0, 40'000.0, 0.60, 0.0, 0.0, 300.0, 0.0, 1.0e28);
+    const double z0 = 2500.0; // layer 0 center
+    const double pFelsic = petrology::FelsicDensity * physics::Gravity * z0;
+    const double sqrtKpLow = std::sqrt(1.0 + 0.85 * 0.85) + 0.85;
+    requireNear(double(felsicTop.layers.yieldIntact[0]), 0.85 * pFelsic * sqrtKpLow, 1.0e-4, "crustal Byerlee uses FelsicDensity");
+    require(felsicTop.layers.yieldIntact[0] < 0.87 * mantleTop.layers.yieldIntact[0],
+            "felsic crustal overburden is ~14% lighter than mantle density");
+
+    // Bug R3 lock: continuum plastic work rate Psi = 2 * tau_II * eps_II^p (Ranalli 1995; Gerya 2010).
+    const auto plastProf = rheology::prepareLidStrengthProfile(300.0, 20'000.0, 0.60, 0.0, 0.0, 300.0, 0.0, 1.0e28);
+    const double rate = 1.0e-13;
+    const auto resp = rheology::lidPlasticResponse(plastProf, rate, 0.0);
+    double expectedWork = 0.0;
+    for (int l = 0; l < 8; ++l) {
+        const double y = std::min(double(plastProf.layers.yieldIntact[size_t(l)]), double(plastProf.layers.yieldPeierls[size_t(l)]));
+        const double ex = std::max(0.0, rate - y / (2.0 * double(plastProf.meta.localMaxViscosity)));
+        expectedWork += 2.0 * y * ex / 8.0;
+    }
+    requireNear(resp.plasticWorkWm3, expectedWork, 1.0e-4, "Continuum plastic work Psi = 2 * tau_II * eps_II^p");
+}
+
+void checkSphericalFlexureAndFreeEdgeBC() {
+    // Turcotte & Schubert (2014) §3.16 / Watts (2001): spherical harmonic flexural compensation C(l)
+    // and broken-plate free-edge BC (M = 0 vs continuous plate).
+    const auto g = grid::makeIcoGrid(4); // 2562 cells (~446 km spacing), fast < 0.05 s
+    const int n = g.cells;
+    isostasy::FlexWorkspace ws;
+    const double te = 50'000.0;
+    const double dFlex = tectonics::lithosphericFlexuralRigidity(te);
+    requireNear(dFlex, 7.77777778e23, 1.0e-6, "TS14 flexural rigidity Te=50 km");
+    const double rhoM = petrology::AsthenosphereDensity;
+    const double rNorm = dFlex / (rhoM * physics::Gravity);
+    const std::vector<double> kAir(size_t(n), 1.0);
+    const std::vector<double> rig(size_t(n), rNorm);
+
+    // 1. Spherical harmonic P_l(cos theta) compensation factor C(l) = 1 / (1 + R_norm * (l(l+1)/R_p^2)^2).
+    // Test l = 8 (well resolved on L4): exact Legendre P_8(z).
+    auto legendreP = [](int l, double z) {
+        double p0 = 1.0, p1 = z;
+        for (int k = 2; k <= l; ++k) {
+            const double pk = ((2 * k - 1) * z * p1 - (k - 1) * p0) / k;
+            p0 = p1; p1 = pk;
+        }
+        return l == 0 ? p0 : p1;
+    };
+    for (int l : {6, 10}) {
+        std::vector<double> rhs(size_t(n), 0.0), sol(size_t(n), 0.0);
+        for (int i = 0; i < n; ++i) rhs[size_t(i)] = 1000.0 * legendreP(l, g.centre[size_t(i)].z);
+        isostasy::solveFlexuralPlate(g, ws, sol, rhs, kAir, rig, {}, false, nullptr);
+        const double k2 = double(l) * double(l + 1) / (6'371'000.0 * 6'371'000.0);
+        const double expectedC = 1.0 / (1.0 + rNorm * k2 * k2);
+        double num = 0.0, den = 0.0;
+        for (int i = 0; i < n; ++i) {
+            num += g.area[size_t(i)] * sol[size_t(i)] * rhs[size_t(i)];
+            den += g.area[size_t(i)] * rhs[size_t(i)] * rhs[size_t(i)];
+        }
+        requireNear(num / den, expectedC, 3.0e-2, "TS14 spherical harmonic flexural compensation C(l)");
+    }
+
+    // 2. Broken-plate free-edge BC (M = 0) along equator z = 0 with line load on northern edge cells:
+    //    deflection must be significantly deeper (>1.5x) than unbroken continuous plate AND conserve vertical force!
+    std::vector<uint8_t> broken(g.edges.size(), 0);
+    std::vector<double> rhs(size_t(n), 0.0);
+    double totalLoad = 0.0;
+    for (size_t e = 0; e < g.edges.size(); ++e) {
+        const int a = g.edges[e].left, b = g.edges[e].right;
+        if ((g.centre[size_t(a)].z >= 0.0) != (g.centre[size_t(b)].z >= 0.0)) {
+            broken[e] = 1;
+            const int north = g.centre[size_t(a)].z >= 0.0 ? a : b;
+            rhs[size_t(north)] = -1000.0;
+        }
+    }
+    for (int i = 0; i < n; ++i) totalLoad += g.area[size_t(i)] * rhs[size_t(i)];
+    const std::vector<double> stiffRig(size_t(n), rNorm * 4096.0); // alpha ~ 800 km (~1.8 dx on L4) for multi-cell flexural regime
+    std::vector<double> solContinuous(size_t(n), 0.0), solFreeEdge(size_t(n), 0.0);
+    isostasy::solveFlexuralPlate(g, ws, solContinuous, rhs, kAir, stiffRig, {}, false, nullptr);
+    isostasy::solveFlexuralPlate(g, ws, solFreeEdge, rhs, kAir, stiffRig, broken, true, nullptr);
+    double minCont = 0.0, minFree = 0.0, forceFree = 0.0, southMaxAbs = 0.0;
+    for (int i = 0; i < n; ++i) {
+        minCont = std::min(minCont, solContinuous[size_t(i)]);
+        minFree = std::min(minFree, solFreeEdge[size_t(i)]);
+        forceFree += g.area[size_t(i)] * kAir[size_t(i)] * solFreeEdge[size_t(i)];
+        if (g.centre[size_t(i)].z < 0.0) southMaxAbs = std::max(southMaxAbs, std::abs(solFreeEdge[size_t(i)]));
+    }
+    require(minFree < 1.50 * minCont, "broken-plate free-edge (M=0) trench is >1.5x deeper than continuous plate");
+    requireNear(forceFree, totalLoad, 1.0e-5, "broken-plate free-edge preserves exact vertical force balance");
+    require(southMaxAbs < 1.0e-3, "broken equator decouples southern plate from northern load (< 1 mm on 1 km load)");
+}
+
+void checkAiryIsostasyBenchmarks() {
+    // Lachenbruch & Morgan (1990) Eq. 12 freeboard datum & exact Airy elevations.
+    requireNear(tectonics::ReferenceDatum, -2165.156250, 1.0e-7, "LM90 Eq. 12 ReferenceDatum");
+    auto p = planet::evolvePlanet(42, 0.0, 1);
+    const size_t n = size_t(p.grid->cells);
+    p.crust.magmaShare.assign(n, 0.0f);
+    p.crust.felsic.assign(n, 0.0);
+    p.crust.basalt.assign(n, 0.0);
+    p.crust.sediment.assign(n, 0.0);
+    p.crust.basaltSediment.assign(n, 0.0);
+    p.crust.cratonKeel.assign(n, 0.0f);
+    p.crust.alteredCrust.assign(n, {});
+    p.crust.magmaticCrust.assign(n, {});
+    p.lid.solidLid.assign(n, 0.0f);
+    p.state.mantlePotentialKelvin = 1500.0;
+    p.climate.surfaceKelvin = 288.0;
+    p.state.surfaceThermalResponse = 0.0;
+    std::fill(p.mantle.temp.begin(), p.mantle.temp.end(), 0.0f);
+
+    // 1. Zero-age 7.1 km basaltic mid-ocean ridge under seaLevel = 0 floats at exact -2500.000 m.
+    p.crust.basalt[0] = 7'100.0 * p.grid->area[0];
+    const auto ridgeLoad = tectonics::columnLoadAt(planet::planetColumnLoadView(p), 0);
+    const double ridgeElev = (tectonics::ReferenceDatum + ridgeLoad.airyM)
+        / (1.0 - physics::SeawaterDensity / petrology::AsthenosphereDensity);
+    requireNear(ridgeElev, -2500.0, 1.0e-6, "LM90 zero-age 7.1 km ridge depth -2500 m");
+
+    // 2. 35 km subaerial felsic crust (zero mantle root) floats at exact +1827.03125 m.
+    p.crust.basalt[0] = 0.0;
+    p.crust.felsic[0] = 35'000.0 * p.grid->area[0];
+    const auto contLoad = tectonics::columnLoadAt(planet::planetColumnLoadView(p), 0);
+    requireNear(tectonics::ReferenceDatum + contLoad.airyM, 1827.031250, 1.0e-6, "Airy 35 km felsic elevation");
+}
+
+} // namespace
+
+void testRheologyIsostasyBenchmarks() {
+    checkHirthKohlstedtGleasonMei();
+    checkCrustalQuartzIsolationAndSymmetricPeierls();
+    checkSphericalFlexureAndFreeEdgeBC();
+    checkAiryIsostasyBenchmarks();
+    std::cout << "  [Papers] RheologyIsostasyBenchmarks PASS (HK03, GT95, Mei10, Byerlee78, Anderson51, Ranalli95, TS14 Flexure+FreeEdge, LM90 Airy)\n";
+}

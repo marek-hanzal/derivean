@@ -64,6 +64,7 @@ struct alignas(64) LidStrengthLayers {
     std::array<float, 8> etaQuartz{};
     std::array<float, 8> yieldIntact{};
     std::array<float, 8> yieldGouge{};
+    std::array<float, 8> yieldPeierls{};
 };
 static_assert(sizeof(LidStrengthLayers) == 192);
 
@@ -106,7 +107,7 @@ void computeLidLengthSquaredBatch(int begin, int end, const double* cachedLid,
                                   const LidStrain* rates, const LidStrengthMeta* metas,
                                   const LidStrengthLayers* layers, double* outLengthSquared,
                                   const double* fabricYieldScale = nullptr);
-// Single-pass depth-averaged plastic strain rate (s⁻¹) and plastic work rate Ψ = τ_y * ε̇_p (W/m³).
+// Single-pass depth-averaged plastic strain rate (s⁻¹) and plastic work rate Ψ = 2 τ_II ε̇_II^p (W/m³).
 LidPlasticResponse lidPlasticResponse(const LidStrengthMeta& meta, const LidStrengthLayers& layers,
                                       double strainPerSecond, double extensionShare = 0.0,
                                       double fabricYieldScale = 1.0);

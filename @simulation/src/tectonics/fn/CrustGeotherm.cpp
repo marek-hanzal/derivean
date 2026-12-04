@@ -11,7 +11,7 @@ namespace derivean::tectonics {
 
 // Cloos (1993) Fig. 6 & Table 1 collisional-jam buoyancy balance against a mature
 // oceanic plate (H_eq = 95 km, Stein & Stein 1992; h_bas = 7.1 km, White et al. 1992):
-// juvenile arcs thinner than h_crit (~14.3 km today) scrape/accrete their felsic cover
+// juvenile arcs thinner than h_crit (~13.0 km today) scrape/accrete their felsic cover
 // onto the overriding plate while their mafic basement subducts; thicker continental
 // crust jams subduction cleanly without false-triggering on thin Archean lids.
 double continentalJamThicknessM(double contrastK) {
@@ -20,7 +20,10 @@ double continentalJamThicknessM(double contrastK) {
     constexpr double RefOceanRootM = RefOceanLidM - RefOceanBasaltM;
     const double refThermalExcess = 0.5 * petrology::MantleDensity * petrology::LithosphereExpansion
         * std::max(0.0, contrastK) * (RefOceanRootM / RefOceanLidM) * RefOceanRootM;
-    const double refEclogiteExcess = RefOceanBasaltM * (petrology::ResidualDensity - petrology::MantleDensity);
+    // Mass-conserving basalt -> eclogite densification: h_ecl = h_bas * (rho_bas / rho_ecl),
+    // giving excess mass h_bas * rho_bas * (1 - rho_m / rho_ecl) (Cloos 1993 Fig. 6).
+    const double refEclogiteExcess = RefOceanBasaltM * petrology::BasaltDensity
+        * (1.0 - petrology::MantleDensity / petrology::ResidualDensity);
     return (refThermalExcess + refEclogiteExcess) / (petrology::MantleDensity - petrology::FelsicDensity);
 }
 

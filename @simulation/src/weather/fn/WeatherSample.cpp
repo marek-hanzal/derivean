@@ -125,7 +125,7 @@ AirSample sampleAmbientSpectralAir(const SpectralAir& air, geometry::Vec3 unitDi
     out.precipitation = sample(air.precipitation);
     out.snowShare = snowShare;
     out.cloudCover = cloudCover;
-    out.dust = sample(air.dust) * core::exact::exp(-std::max(0.0, altitude) / 3000.0);
+    out.dust = sample(air.dust) * core::exact::exp(-agl / 3000.0);
     out.snowpack = air.snowpack.empty() ? 0.0 : sample(air.snowpack);
     out.soilMoisture = air.soilMoisture.empty() ? 0.0 : sample(air.soilMoisture);
     out.surfaceWater = air.surfaceWater.empty() ? 0.0 : sample(air.surfaceWater);

@@ -60,10 +60,11 @@ void solveFlexuralPlate(const grid::IcoGrid& grid, FlexWorkspace& ws,
     ws.invDiag.resize(size_t(n)); ws.scratch.resize(size_t(n)); ws.applied.resize(size_t(n));
     ws.residual.resize(size_t(n)); ws.precond.resize(size_t(n)); ws.direction.resize(size_t(n));
     ws.partialA.resize(size_t(blocks)); ws.partialB.resize(size_t(blocks)); ws.partial4.resize(size_t(blocks));
+    if (useBroken) ws.effRigidity.resize(size_t(n));
 
     const auto& activeWeights = useBroken ? ws.weights : ws.baseWeights;
     const double* __restrict invAPtr = ws.invArea.data();
-    const double* __restrict rigPtr = rigidityNorm.data();
+    const double* __restrict rigPtr = useBroken ? ws.effRigidity.data() : rigidityNorm.data();
     const double* __restrict kPtr = kNorm.data();
     const double* __restrict rhsPtr = rhsIn.data();
     const double* __restrict areaPtr = grid.area.data();
@@ -96,8 +97,11 @@ void solveFlexuralPlate(const grid::IcoGrid& grid, FlexWorkspace& ws,
                     const uint8_t deg = grid.degree[size_t(i)];
                     auto& w = ws.weights[size_t(i)];
                     w = ws.baseWeights[size_t(i)];
+                    bool edgeBroken = false;
                     for (int k = 0; k < deg; ++k)
-                        if (brokenEdge[size_t(grid.cellEdges[size_t(i)][k])]) w[k] = 0.0;
+                        if (brokenEdge[size_t(grid.cellEdges[size_t(i)][k])]) { w[k] = 0.0; edgeBroken = true; }
+                    // Free-edge BC (M = -D ∇²w = 0; Turcotte & Schubert 2014): zero bending rigidity on broken edge cells.
+                    ws.effRigidity[size_t(i)] = edgeBroken ? 0.0 : rigidityNorm[size_t(i)];
                 }
             });
             barrier.sync(teamSize);
