@@ -1,5 +1,6 @@
 #include "planet/fn/CheckpointCodec.hpp"
 #include "planet/fn/CheckpointFabric.hpp"
+#include "planet/fn/WorldSnapshot.hpp"
 
 #include "core/fn/ByteCodec.hpp"
 #include "landform/type/Landform.hpp"
@@ -11,12 +12,15 @@
 namespace derivean::planet {
 
 std::vector<uint8_t> serializePlanet(const Planet& p, uint32_t physicsModelVersion) {
+    if (!p.grid) return {};
     BinWriter w;
-    w.buf.reserve(std::max<size_t>(4 * 1024 * 1024, p.grid ? size_t(p.grid->cells) * 1200 : 0));
+    w.buf.reserve(std::max<size_t>(4 * 1024 * 1024, size_t(p.grid->cells) * 1200));
 
-    const int32_t icoLevel = p.grid ? p.grid->level : 0;
+    const grid::PlanetaryGridSpec spec = planetGridSpec(p);
     w.pod(p.seed);
-    w.pod(icoLevel);
+    w.pod(int32_t(spec.synopticLevel));
+    w.pod(int32_t(spec.tectonicLevel));
+    w.pod(int32_t(spec.catchmentLevel));
     w.pod(p.time);
     w.pod(p.pendingYears);
     w.pod(p.nextStepYears);
@@ -199,7 +203,9 @@ std::vector<uint8_t> serializePlanet(const Planet& p, uint32_t physicsModelVersi
     file.pod(CheckpointSchemaVersion);
     file.pod(physicsModelVersion);
     file.pod(p.seed);
-    file.pod(icoLevel);
+    file.pod(int32_t(spec.synopticLevel));
+    file.pod(int32_t(spec.tectonicLevel));
+    file.pod(int32_t(spec.catchmentLevel));
     file.pod(p.time);
     file.pod(uint64_t(w.buf.size()));
     file.pod(uint64_t(compressed.size()));

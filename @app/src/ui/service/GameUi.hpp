@@ -120,7 +120,7 @@ private:
     uint64_t lastHoverSeed_{0};
     double lastHoverTime_{-1.0};
     derivean::geometry::Vec3 lastHoverDir_{0.0, 0.0, 1.0};
-    int32_t globeHoverHint_{-1};
+    derivean::planet::QueryHint globeHoverHint_{};
     double lastHoverElevAsl_{0.0};
     const char* lastHoverSurfName_{"Terrain"};
     std::optional<derivean::GlobalWeatherMap> cachedWeather_;

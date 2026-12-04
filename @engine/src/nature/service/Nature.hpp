@@ -24,9 +24,8 @@ struct NatureOptions {
     uint64_t seed{42};
     double age{4.6e9};      // yr
     unsigned threads{};     // 0 sizes the worker pool from the machine
-    int icoLevel{planet::DefaultGridLevel}; // authoritative tectonic Voronoi level (L5 = 10,242 cells, ~223 km thin-sheet spacing)
     int spectralT{42};      // triangular spherical-harmonic truncation for global air
-    bool checkpointPublished{false}; // reuse `checkpoint` directly when `checkpoint->time == age` and surface is published
+    bool checkpointPublished{false}; // reuse `checkpoint` directly when `checkpoint` matches age and surface is published
 };
 
 // The simulated sphere-first planet as the engine holds it.

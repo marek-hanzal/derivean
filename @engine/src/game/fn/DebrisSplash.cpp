@@ -2,6 +2,7 @@
 #include "game/fn/DebrisSplash.hpp"
 
 #include "game/type/Player.hpp"
+#include "planet/fn/WorldSnapshot.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -331,11 +332,11 @@ std::optional<DebrisSplash> findDebrisSplash(Game& game, const DebrisBody& body,
     findVoxelSplash(game, body, sweep, sweepLo, sweepHi, step, best);
 
     // The spherical field is approximated by a single column at the midpoint of the sweep.
-    const auto& planet = game.nature.sphere.planet;
+    const bool hasOcean = planet::planetMeta(game.nature.sphere.planet).hasOcean;
     const double fall = body.prevLo[1] - lo[1];
     const double speed = fall / step;
     const double energy = 0.5 * body.mass * speed * speed;
-    if (planet.ocean.surfaceWater > 0.0 && speed >= MinImpactSpeed && energy >= MinImpactEnergy) {
+    if (hasOcean && speed >= MinImpactSpeed && energy >= MinImpactEnergy) {
         const Vec3 mid = sweep.center(0.5);
         const auto water = footingAt(game, {mid.x, lo[1], mid.z}).water;
         if (water && body.prevLo[1] > *water && lo[1] <= *water) {

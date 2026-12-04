@@ -1,8 +1,9 @@
 // Cohesive worker-thread terrain column generator: samples spherical strata, applies persisted
 // edits & volcanic contact alteration, compresses chunks, and pre-meshes with per-voxel thermal
 // encoding for molten columns (288 lines).
-#include "planet/fn/SurfaceContext.hpp"
 #include "terrain/type/Column.hpp"
+#include "planet/fn/WorldQuery.hpp"
+#include "planet/fn/WorldSnapshot.hpp"
 #include "terrain/fn/Terrain.hpp"
 #include "volcanism/fn/VolcanicDeposit.hpp"
 
@@ -130,22 +131,23 @@ FaceMesh mesh(const planet::Planet& planet, const geometry::TangentAnchor& ancho
             break;
         }
     }
-    const bool primordialWorld = planet.climate.surfaceKelvin > 500.0;
+    const planet::PlanetSummary pSum = planet::planetMeta(planet);
+    const bool primordialWorld = pSum.surfaceKelvin > 500.0;
     if (!hasMolten && !primordialWorld) return meshFaces(padded, area);
 
-    const double bulkK = std::clamp(planet.climate.surfaceKelvin, 1320.0, 1780.0);
+    const double bulkK = std::clamp(pSum.surfaceKelvin, 1320.0, 1780.0);
     // Precompute continuous primordial exposure & melt once per (x, z) column for seamless crust/magma shorelines.
     std::array<double, ChunkSide * ChunkSide> colExposure{};
     std::array<uint8_t, ChunkSide * ChunkSide> colPrimordial{};
     bool anyPrimordialCol = false;
     {
-        int32_t hint = -1;
+        planet::QueryHint hint{};
         for (int lz = 0; lz < ChunkSide; ++lz) {
             const double cz = (double(area.min.z + lz) + 0.5) * double(VoxelSize);
             for (int lx = 0; lx < ChunkSide; ++lx) {
                 const double cx = (double(area.min.x + lx) + 0.5) * double(VoxelSize);
                 const geometry::Vec3 u = geometry::normalized(anchor.up * anchor.radius + anchor.east * cx + anchor.south * cz);
-                const terrain::TerrainColumn c = terrain::sampleTerrain(planet::planetTerrainContext(planet), u, &hint);
+                const terrain::TerrainColumn c = planet::samplePlanetTerrain(planet, u, &hint);
                 colExposure[size_t(lz * ChunkSide + lx)] = c.primordialExposure;
                 const bool p = c.primordialMeltFraction > 0.35;
                 colPrimordial[size_t(lz * ChunkSide + lx)] = p ? 1 : 0;
@@ -211,13 +213,13 @@ ColumnResult generateColumn(const planet::Planet& planet, const ColumnRequest& r
     };
 
     if (request.surface) {
-        int32_t hint = -1;
+        planet::QueryHint hint{};
         double lowest = 1e30, highest = -1e30;
         for (int j = 0; j < ChunkSide; j += 4)
             for (int i = 0; i < ChunkSide; i += 4) {
                 const double lx = x0 + (i + 0.5) * VoxelSize, lz = z0 + (j + 0.5) * VoxelSize;
                 const geometry::Vec3 u = geometry::normalized(request.anchor.up * request.anchor.radius + request.anchor.east * lx + request.anchor.south * lz);
-                const double ground = terrain::sampleTerrain(planet::planetTerrainContext(planet), u, &hint).ground;
+                const double ground = planet::samplePlanetTerrain(planet, u, &hint).ground;
                 lowest = std::min(lowest, ground);
                 highest = std::max(highest, ground);
             }
@@ -244,7 +246,8 @@ ColumnResult generateColumn(const planet::Planet& planet, const ColumnRequest& r
     for (int level = request.low; level <= request.high; ++level) ensure(level);
     for (int level : request.refreshLevels) ensure(level);
     using Contacts = std::array<std::optional<terrain::TerrainColumn>, ChunkSide * ChunkSide>;
-    const auto contacts = planet.volcanicDeposits && !request.edits.empty() ? std::make_unique<Contacts>() : nullptr;
+    const bool hasDeposits = planet::planetMeta(planet).hasVolcanicDeposits;
+    const auto contacts = hasDeposits && !request.edits.empty() ? std::make_unique<Contacts>() : nullptr;
     for (const auto& [level, edits] : request.edits) {
         if (!request.surface && (level < request.low || level > request.high)) continue;
         Slab& voxels = ensure(level);
@@ -261,7 +264,7 @@ ColumnResult generateColumn(const planet::Planet& planet, const ColumnRequest& r
                     const double x = x0 + (double(column % ChunkSide) + 0.5) * VoxelSize;
                     const double z = z0 + (double(column / ChunkSide) + 0.5) * VoxelSize;
                     const auto& a = request.anchor;
-                    terrain = terrain::sampleTerrain(planet::planetTerrainContext(planet), geometry::normalized(a.up * a.radius + a.east * x + a.south * z));
+                    terrain = planet::samplePlanetTerrain(planet, geometry::normalized(a.up * a.radius + a.east * x + a.south * z));
                 }
                 const auto& deposit = terrain->volcanicDeposit;
                 const double floor = terrain->ground - deposit.lavaM - deposit.pyroclastM;

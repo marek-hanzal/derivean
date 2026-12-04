@@ -850,18 +850,23 @@ void testCheckpointStoreAndGlobeLanding() {
 
     {
         derivean::app::CheckpointStore store(testDir, 4);
-        const auto p10 = derivean::planet::evolvePlanet(777, 10.0e6, 2);
+        const auto testSpec = derivean::grid::PlanetaryGridSpec::fromLegacyLevel(2);
+        const auto p10 = derivean::planet::evolvePlanet(777, 10.0e6, testSpec);
         const auto p30 = derivean::planet::seekPlanet(p10, 30.0e6);
         expect(store.save(p10), "CheckpointStore saves 10 Myr checkpoint");
         expect(store.save(p30), "CheckpointStore saves 30 Myr checkpoint");
 
-        const auto near20 = store.loadNearest(777, 2, 20.0e6);
+        const auto near20 = store.loadNearest(777, 20.0e6, nullptr, -1.0, testSpec);
         expect(near20 != nullptr && near20->time == p10.time && near20->topography.elevation == p10.topography.elevation,
                "CheckpointStore loadNearest(20 Myr) returns exact 10 Myr checkpoint");
 
-        const auto near50 = store.loadNearest(777, 2, 50.0e6);
+        const auto near50 = store.loadNearest(777, 50.0e6, nullptr, -1.0, testSpec);
         expect(near50 != nullptr && near50->time == p30.time && near50->topography.elevation == p30.topography.elevation,
                "CheckpointStore loadNearest(50 Myr) returns exact 30 Myr checkpoint");
+
+        const auto wrongSpec = store.loadNearest(777, 50.0e6, nullptr, -1.0, derivean::planet::productionGridSpec());
+        expect(wrongSpec == nullptr,
+               "CheckpointStore rejects checkpoints whose PlanetaryGridSpec does not match requested profile");
 
         // Corrupt the 30 Myr checkpoint file and verify graceful CRC32 fallback to 10 Myr.
         fs::path newestFile;
@@ -888,11 +893,11 @@ void testCheckpointStoreAndGlobeLanding() {
             b ^= 0x5A;
             f.write(&b, 1);
         }
-        const auto fallback = store.loadNearest(777, 2, 50.0e6);
+        const auto fallback = store.loadNearest(777, 50.0e6, nullptr, -1.0, testSpec);
         expect(fallback != nullptr && fallback->time == p10.time,
                "Corrupt newest checkpoint skipped cleanly with fallback to prior valid checkpoint");
 
-        // Verify physicsModelVersion mismatch rejection even when CheckpointSchemaVersion matches,
+        // Verify physicsModelVersion & gridSpec mismatch rejection even when CheckpointSchemaVersion matches,
         // plus bit-exact round-trip when both versions match.
         {
             const uint32_t savedPhysicsVer = derivean::planet::PhysicsModelVersion;
@@ -900,36 +905,43 @@ void testCheckpointStoreAndGlobeLanding() {
             const auto hdr = derivean::planet::peekCheckpoint(bytes);
             expect(hdr.has_value()
                        && hdr->schemaVersion == derivean::planet::CheckpointSchemaVersion
-                       && hdr->physicsModelVersion == savedPhysicsVer,
-                   "Checkpoint header exposes matching schemaVersion and physicsModelVersion");
+                       && hdr->physicsModelVersion == savedPhysicsVer
+                       && hdr->gridSpec == testSpec,
+                   "Checkpoint header exposes matching schemaVersion, physicsModelVersion, and gridSpec");
 
-            const auto exact = derivean::planet::loadCheckpoint(bytes, nullptr, savedPhysicsVer);
+            const auto exact = derivean::planet::loadCheckpoint(bytes, nullptr, savedPhysicsVer, testSpec);
             expect(exact.status == derivean::planet::CheckpointStatus::Ok
                        && exact.planet.has_value()
                        && exact.planet->time == p30.time
                        && exact.planet->topography.elevation == p30.topography.elevation
                        && exact.planet->crust.felsic == p30.crust.felsic
                        && exact.planet->crust.basalt == p30.crust.basalt,
-                   "Matching schema + physicsModelVersion round-trips bit-identically");
+                   "Matching schema + physicsModelVersion + gridSpec round-trips bit-identically");
 
-            const auto mismatch = derivean::planet::loadCheckpoint(bytes, nullptr, savedPhysicsVer + 1);
+            const auto gridMismatch = derivean::planet::loadCheckpoint(
+                bytes, nullptr, savedPhysicsVer, derivean::planet::productionGridSpec());
+            expect(gridMismatch.status == derivean::planet::CheckpointStatus::GridSpecMismatch
+                       && !gridMismatch.planet.has_value(),
+                   "Checkpoint with mismatched PlanetaryGridSpec returns GridSpecMismatch");
+
+            const auto mismatch = derivean::planet::loadCheckpoint(bytes, nullptr, savedPhysicsVer + 1, testSpec);
             expect(mismatch.status == derivean::planet::CheckpointStatus::PhysicsModelMismatch
                        && mismatch.header.has_value()
                        && mismatch.header->physicsModelVersion == savedPhysicsVer
                        && !mismatch.planet.has_value()
-                       && !derivean::planet::deserializePlanet(bytes, nullptr, savedPhysicsVer + 1).has_value(),
+                       && !derivean::planet::deserializePlanet(bytes, nullptr, savedPhysicsVer + 1, testSpec).has_value(),
                    "Checkpoint saved under physicsModelVersion N is rejected under N+1 even when schema matches");
 
             // Write a newer 30 Myr checkpoint with stale physicsModelVersion into testDir:
             // CheckpointStore must reject it and fall back to the valid 10 Myr checkpoint.
             const auto staleBytes = derivean::planet::serializePlanet(p30, savedPhysicsVer + 1);
-            const fs::path stalePath = testDir / "s777_l2_y30000000_stale.drvc";
+            const fs::path stalePath = testDir / "s777_g2-2-4_y30000000_stale.drvc";
             {
                 std::ofstream out(stalePath, std::ios::binary | std::ios::trunc);
                 out.write(reinterpret_cast<const char*>(staleBytes.data()),
                           static_cast<std::streamsize>(staleBytes.size()));
             }
-            const auto afterStale = store.loadNearest(777, 2, 50.0e6);
+            const auto afterStale = store.loadNearest(777, 50.0e6, nullptr, -1.0, testSpec);
             expect(afterStale != nullptr && afterStale->time == p10.time,
                    "CheckpointStore rejects stale-physics checkpoint and falls back to valid checkpoint");
 
@@ -939,7 +951,7 @@ void testCheckpointStoreAndGlobeLanding() {
 #else
             setenv("DERIVEAN_DISABLE_CHECKPOINT_CACHE", "1", 1);
 #endif
-            const auto bypassed = store.loadNearest(777, 2, 50.0e6);
+            const auto bypassed = store.loadNearest(777, 50.0e6, nullptr, -1.0, testSpec);
             expect(bypassed == nullptr,
                    "DERIVEAN_DISABLE_CHECKPOINT_CACHE=1 bypasses CheckpointStore disk reads");
 #ifdef _WIN32
@@ -947,7 +959,7 @@ void testCheckpointStoreAndGlobeLanding() {
 #else
             unsetenv("DERIVEAN_DISABLE_CHECKPOINT_CACHE");
 #endif
-            const auto restoredAfterBypass = store.loadNearest(777, 2, 50.0e6);
+            const auto restoredAfterBypass = store.loadNearest(777, 50.0e6, nullptr, -1.0, testSpec);
             expect(restoredAfterBypass != nullptr && restoredAfterBypass->time == p10.time,
                    "Unsetting DERIVEAN_DISABLE_CHECKPOINT_CACHE re-enables disk cache loads");
         }

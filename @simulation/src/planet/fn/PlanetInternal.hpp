@@ -32,6 +32,14 @@ void runGeologicalStep(Planet& planet, double dtYears, core::Workers* workers,
                        tectonics::TectonicsScratch* tectonicsScratch, spectral::SpectralWorkspace* spectralWs,
                        MantleFeedbackScratch& feedback);
 
+// Computes and caches `planet.nextStepYears` from committed state if a step could trigger by `targetYears`.
+// Returns 0.0 when no step can trigger by `targetYears`.
+double ensureNextGeologyStepYears(Planet& planet, double targetYears, core::Workers* workers);
+
+// Commits a single geological step of length `planet.nextStepYears`, synchronizing rotation clock
+// and optionally publishing derived surface fields. Returns the committed dtYears (0.0 if none).
+double commitSingleGeologyStep(Planet& planet, core::Workers* workers, bool publishSurface = true);
+
 bool advanceGeology(Planet& planet, double targetYears, core::Workers* workers,
                     const EvolutionProgressCallback& onProgress = {},
                     const std::atomic<bool>* cancel = nullptr);

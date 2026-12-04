@@ -1,9 +1,9 @@
 // Cohesive per-frame planetary sky, weather, celestial, severe-storm, geodynamics & acoustic geometry projection (~728 lines):
 // Bridges authoritative S² atmosphere, clouds, global weather atlas, J2000 night sky, coastal wave spectrum,
 // dust-storm saltation, convective lightning rate, supercell tornado telemetry, and local acoustics into Frame.
-#include "volcanism/fn/VolcanicAsh.hpp"
-#include "planet/fn/SurfaceContext.hpp"
 #include "game/type/WorldProjection.hpp"
+#include "planet/fn/WorldQuery.hpp"
+#include "planet/fn/WorldSnapshot.hpp"
 #include "planet/type/WorldSample.hpp"
 #include "terrain/fn/Terrain.hpp"
 
@@ -179,15 +179,15 @@ void projectSky(Game& game, Frame& frame, std::optional<double> standing, bool r
     frame.equationOfTime = astronomy::equationOfTime(sw.sky);
     frame.solarDay = astronomy::solarDay(sw.sky.deep.siderealDay);
 
+    const planet::PlanetSummary pSum = planet::planetMeta(sw.planet);
     const double groundY = standing.value_or(frame.eye[1] - PlayerEyeHeight);
     const geometry::Vec3 ecefEye = geometry::localToEcef(game.anchor, frame.eye[0], frame.eye[1], frame.eye[2]);
     const geometry::Vec3 ecefGround = geometry::localToEcef(game.anchor, frame.eye[0], groundY, frame.eye[2]);
-    const planet::WorldSample sample = planet::sampleWorld(game.nature.sphere, ecefGround, &game.terrainCellHint, groundColumn);
+    const planet::WorldSample sample = planet::sampleWorld(game.nature.sphere, ecefGround, game.terrainHint, groundColumn);
     const double eyeAlt = geometry::length(ecefEye) - geometry::PlanetRadius;
     const geometry::Vec3 uEye = geometry::normalized(ecefEye);
     const auto atEye = game.flying
-        ? std::optional{volcanism::sampleVolcanicSpectralAir(sw.air, uEye, eyeAlt - weather::weatherDatum((sw.planet).climate),
-                                                sw.activeEvents, sw.instant.seconds)}
+        ? std::optional{planet::sampleWorldVolcanicAir(sw, uEye, eyeAlt, sw.instant.seconds)}
         : std::nullopt;
     const double localTemperature = atEye ? atEye->temperature : sample.temperature;
     const double localPressure = atEye ? atEye->pressure : sample.pressure;
@@ -258,7 +258,7 @@ void projectSky(Game& game, Frame& frame, std::optional<double> standing, bool r
 
     // Authoritative S2 night-sky projection (J2000 vault, planets, comets, IMO meteor showers, Moon eclipses, OVATION aurora).
     const astronomy::NightSkyState ns = astronomy::nightSkyAt(
-        game.nature.sphere.instant, game.nature.sphere.sky, ecefEye, geometry::PlanetRadius, game.nature.sphere.planet.seed);
+        game.nature.sphere.instant, game.nature.sphere.sky, ecefEye, geometry::PlanetRadius, pSum.seed);
     CelestialFrame& c = frame.celestial;
     c.j2000X = toPos(geometry::ecefVectorToLocal(game.anchor, ns.j2000X));
     c.j2000Y = toPos(geometry::ecefVectorToLocal(game.anchor, ns.j2000Y));
@@ -313,7 +313,7 @@ void projectSky(Game& game, Frame& frame, std::optional<double> standing, bool r
         ns.aurora.localIntensity,
     };
 
-    const bool hasOcean = sw.planet.ocean.surfaceWater > 0.0 && sample.seaLevel > -50000.0;
+    const bool hasOcean = pSum.hasOcean && sample.seaLevel > -50000.0;
     const Material bedMat = sample.surface;
     // Continuous local acoustic geometry (cached per 1.5 m step or recenter):
     // 1. Horizontal distance & ENU direction to nearest ocean shoreline (smooth beach/cliff surf transitions).
@@ -331,10 +331,10 @@ void projectSky(Game& game, Frame& frame, std::optional<double> standing, bool r
         game.acousticsProbeClock = game.clock;
         AcousticEnvironment env{};
 
-        int32_t probeHint = game.terrainCellHint;
+        planet::QueryHint probeHint = game.terrainHint;
         const auto sampleColAt = [&](double dx, double dz) {
             const geometry::Vec3 pEcef = geometry::localToEcef(game.anchor, frame.eye[0] + dx, frame.eye[1], frame.eye[2] + dz);
-            return terrain::sampleTerrain(planet::planetTerrainContext(game.nature.sphere.planet), geometry::normalized(pEcef), &probeHint);
+            return planet::samplePlanetTerrain(game.nature.sphere, geometry::normalized(pEcef), &probeHint);
         };
         const auto isOceanCol = [&](const terrain::TerrainColumn& col) {
             return hasOcean && col.oceanConnected && col.ground < col.seaLevel + game.waves.tideHeight + 0.15;
@@ -472,7 +472,7 @@ void projectSky(Game& game, Frame& frame, std::optional<double> standing, bool r
         else if (bedMat == Material::Ice) baseAbs = 0.04;
         env.groundAbsorption = baseAbs;
         game.cachedAcoustics = env;
-        game.terrainCellHint = probeHint;
+        game.terrainHint = probeHint;
     }
 
     // Overhead voxel shelter refreshed every frame (5 short cached-chunk checks): guards `known(world, chunk)`
@@ -556,7 +556,7 @@ void projectSky(Game& game, Frame& frame, std::optional<double> standing, bool r
         }
     }
     if (bestTor.active) {
-        const terrain::TerrainColumn tCol = terrain::sampleTerrain(planet::planetTerrainContext(game.nature.sphere.planet), bestTor.unitPos);
+        const terrain::TerrainColumn tCol = planet::samplePlanetTerrain(game.nature.sphere, bestTor.unitPos);
         const double tFloor = std::max(tCol.ground, terrain::waterSurface(tCol));
         const geometry::Vec3 localTor = geometry::ecefToLocal(game.anchor, bestTor.unitPos * (geometry::PlanetRadius + tFloor));
         sf.tornadoStrength = bestTor.strength;

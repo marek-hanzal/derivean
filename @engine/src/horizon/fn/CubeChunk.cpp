@@ -1,8 +1,9 @@
 // Direct column-surface LOD chunk builder with anisotropic vertical resolution (`yEdgeOf`),
 // analytic Nyquist mip-filtering (`filterMeters = edge`), per-cube thermal & water bathymetry
 // encoding, and curvature-safe merged water sheets (452 lines).
-#include "planet/fn/SurfaceContext.hpp"
 #include "horizon/type/CubeChunk.hpp"
+#include "planet/fn/WorldQuery.hpp"
+#include "planet/fn/WorldSnapshot.hpp"
 #include "terrain/fn/Terrain.hpp"
 
 #include "ocean/constant/SeaLevel.hpp"
@@ -61,17 +62,18 @@ CubeColumn buildCubes(const planet::Planet& planet, const geometry::TangentAncho
     const double riverStep = yEdge / CoverSteps;
     const double originX = key.x * CubeSide * edge;
     const double originZ = key.z * CubeSide * edge;
-    const double sea = planet.ocean.seaLevel;
+    const planet::PlanetSummary pSum = planet::planetMeta(planet);
+    const double sea = pSum.seaLevel;
 
     std::vector<CubeColumnSample> grid(size_t(Side) * Side);
     const auto at = [&](int i, int j) -> CubeColumnSample& {
         return grid[size_t(j + Halo) * Side + size_t(i + Halo)];
     };
 
-    int32_t hint = -1;
+    planet::QueryHint hint{};
     const int seaAbove = int(std::ceil(sea / yEdge));
 
-    const double bulkLavaK = std::clamp(planet.climate.surfaceKelvin, 1320.0, 1780.0);
+    const double bulkLavaK = std::clamp(pSum.surfaceKelvin, 1320.0, 1780.0);
 
     for (int j = -Halo; j < CubeSide + Halo; ++j) {
         const double lz = originZ + (j + 0.5) * edge;
@@ -79,7 +81,7 @@ CubeColumn buildCubes(const planet::Planet& planet, const geometry::TangentAncho
             const double lx = originX + (i + 0.5) * edge;
             CubeColumnSample& cell = at(i, j);
             cell.dir = geometry::normalized(anchor.up * anchor.radius + anchor.east * lx + anchor.south * lz);
-            cell.col = terrain::sampleTerrain(planet::planetTerrainContext(planet), cell.dir, &hint, edge);
+            cell.col = planet::samplePlanetTerrain(planet, cell.dir, &hint, edge);
             cell.wet = cell.col.oceanConnected && cell.col.ground < sea - WetDepth;
             cell.top = int(std::floor(cell.col.ground / yEdge + 0.5));
             if (!cell.wet && cell.col.riverLevel > cell.col.ground) {

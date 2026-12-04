@@ -2,7 +2,7 @@
 
 #include "calendar/type/Clock.hpp"
 #include "petrology/fn/MagmaComposition.hpp"
-#include "planet/type/Planet.hpp"
+#include "planet/fn/WorldSnapshot.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -62,16 +62,17 @@ void GameUi::updateVolcanoInspector(const derivean::Frame& frame, const derivean
         return;
     }
 
-    if (planet && (volcanoSeed_ != planet->seed || volcanoEpoch_ != planet->time)) {
-        volcanoSeed_ = planet->seed;
-        volcanoEpoch_ = planet->time;
+    const std::optional<planet::PlanetSummary> pSum = planet ? std::optional{planet::planetMeta(*planet)} : std::nullopt;
+    if (pSum && (volcanoSeed_ != pSum->seed || volcanoEpoch_ != pSum->ageYears)) {
+        volcanoSeed_ = pSum->seed;
+        volcanoEpoch_ = pSum->ageYears;
         selectedVentCell_ = -1;
         wasVolcanoInspectorOpen_ = false;
     }
     const double now = frame.calendar.seconds;
     volcanoes_.clear();
     if (planet) {
-        for (const auto& vent : planet->volcanism.vents) {
+        for (const auto& vent : planet::planetVolcanicVents(*planet)) {
             if (auto forecast = derivean::volcanism::volcanicForecast(vent.site, now)) volcanoes_.push_back(*forecast);
         }
     }
@@ -86,9 +87,9 @@ void GameUi::updateVolcanoInspector(const derivean::Frame& frame, const derivean
     if (volcanoes_.empty()) {
         setText("globe-volcano-position", "");
         char empty[170]{};
-        if (planet) std::snprintf(empty, sizeof(empty), "No eruptible magma chambers in this epoch<br/>Primitive mantle %.1f wt%% SiO₂",
-                                  planet->primitiveSilicaMassFraction * 100.0);
-        setText("globe-volcano-summary", planet ? empty : "Loading volcanic centres…");
+        if (pSum) std::snprintf(empty, sizeof(empty), "No eruptible magma chambers in this epoch<br/>Primitive mantle %.1f wt%% SiO₂",
+                                pSum->primitiveSilicaMassFraction * 100.0);
+        setText("globe-volcano-summary", pSum ? empty : "Loading volcanic centres…");
         selectedVent_.reset();
         selectedEruptionStart_.reset();
         setVisible("globe-volcano-pin", false);

@@ -12,16 +12,18 @@ namespace derivean::core { class Workers; }
 namespace derivean::planet {
 
 // Binary serialization format version (bumped strictly when the wire layout changes).
-inline constexpr uint32_t CheckpointSchemaVersion = 26;
+inline constexpr uint32_t CheckpointSchemaVersion = 27;
 // Planetary physics model version (bumped whenever planetary physics equations, constants,
 // or order-of-operations change so stale disk checkpoints are never silently resumed).
 inline constexpr uint32_t PhysicsModelVersion = 11;
+// Fixed byte size of the binary checkpoint header preceding the compressed payload.
+inline constexpr size_t CheckpointHeaderBytes = 60;
 
 struct CheckpointHeader {
     uint32_t schemaVersion{};
     uint32_t physicsModelVersion{};
     uint64_t seed{};
-    int32_t icoLevel{};
+    grid::PlanetaryGridSpec gridSpec{};
     double ageYears{};
     uint64_t rawPayloadBytes{};
     uint64_t compressedBytes{};
@@ -33,6 +35,7 @@ enum class CheckpointStatus : uint8_t {
     InvalidHeader,
     SchemaVersionMismatch,
     PhysicsModelMismatch,
+    GridSpecMismatch,
     TruncatedPayload,
     CorruptPayload,
 };
@@ -51,22 +54,24 @@ std::vector<uint8_t> serializePlanet(
     uint32_t physicsModelVersion = PhysicsModelVersion);
 
 // Reads and validates the binary header format without decompressing the payload.
-// Callers inspecting headers can compare `header->physicsModelVersion` against
-// `PhysicsModelVersion` to diagnose stale-physics checkpoints.
+// Callers inspecting headers can compare `header->physicsModelVersion` and `header->gridSpec`
+// to diagnose stale-physics or mismatched-profile checkpoints.
 std::optional<CheckpointHeader> peekCheckpoint(std::span<const uint8_t> bytes);
 
-// Deserializes and verifies a checkpoint, requiring exact schema and physicsModelVersion
-// matches and returning an explicit status diagnostic on rejection.
+// Deserializes and verifies a checkpoint, requiring exact schema, physicsModelVersion,
+// and optional gridSpec matches and returning an explicit status diagnostic on rejection.
 CheckpointLoadResult loadCheckpoint(
     std::span<const uint8_t> bytes,
     core::Workers* workers = nullptr,
-    uint32_t expectedPhysicsModelVersion = PhysicsModelVersion);
+    uint32_t expectedPhysicsModelVersion = PhysicsModelVersion,
+    std::optional<grid::PlanetaryGridSpec> expectedGridSpec = std::nullopt);
 
 // Deserializes and verifies a checkpoint, reconstructing immutable grid/mantle caches.
-// Returns std::nullopt on schema or physicsModelVersion mismatch, truncation, or CRC failure.
+// Returns std::nullopt on schema, physicsModelVersion, or gridSpec mismatch, truncation, or CRC failure.
 std::optional<Planet> deserializePlanet(
     std::span<const uint8_t> bytes,
     core::Workers* workers = nullptr,
-    uint32_t expectedPhysicsModelVersion = PhysicsModelVersion);
+    uint32_t expectedPhysicsModelVersion = PhysicsModelVersion,
+    std::optional<grid::PlanetaryGridSpec> expectedGridSpec = std::nullopt);
 
 } // namespace derivean::planet

@@ -1,6 +1,7 @@
 #include "nature/service/Nature.hpp"
-#include "threads/type/Threads.hpp"
 #include "planet/fn/Planet.hpp"
+#include "planet/fn/WorldSnapshot.hpp"
+#include "threads/type/Threads.hpp"
 
 #include <algorithm>
 
@@ -30,14 +31,18 @@ Nature::Nature(NatureOptions options, const planet::Planet* checkpoint,
           })
         : planet::EvolutionProgressCallback{};
     if (onProgress) onProgress({0.01f, "Initializing spherical mesh", 0.0, options.age});
-    const bool usable = checkpoint && checkpoint->seed == options.seed && checkpoint->grid && checkpoint->grid->level == options.icoLevel;
-    const double checkpointEffectiveAge = checkpoint ? (checkpoint->time + checkpoint->pendingYears) : -1.0;
+    const std::optional<planet::PlanetSummary> ckSummary = checkpoint
+        ? std::optional{planet::planetMeta(*checkpoint)}
+        : std::nullopt;
+    const bool usable = checkpoint && ckSummary && ckSummary->seed == options.seed
+        && planet::matchesProductionProfile(*checkpoint);
+    const double checkpointEffectiveAge = ckSummary ? (ckSummary->ageYears + ckSummary->pendingYears) : -1.0;
     if (usable && options.checkpointPublished && std::abs(checkpointEffectiveAge - options.age) <= 1.0) {
         initialGeology = std::make_shared<const planet::Planet>(*checkpoint);
     } else {
         initialGeology = std::make_shared<const planet::Planet>(usable
             ? planet::seekPlanet(*checkpoint, options.age, &*crew, evoProgress, cancel)
-            : planet::evolvePlanet(options.seed, options.age, options.icoLevel, &*crew, evoProgress, cancel));
+            : planet::evolveStandardPlanet(options.seed, options.age, &*crew, evoProgress, cancel));
     }
     if (cancel && cancel->load(std::memory_order_relaxed)) return;
     if (onProgress) onProgress({0.90f, "Atmosphere & ocean spin-up", options.age, options.age});

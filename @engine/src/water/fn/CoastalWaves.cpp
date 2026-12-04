@@ -1,15 +1,14 @@
 // Cohesive coastal swash, ocean-path checks wave-driven spray, and tsunami boundary inflow (about 400 lines).
-#include "planet/fn/SurfaceContext.hpp"
 #include "water/fn/CoastalWaves.hpp"
-#include "terrain/fn/Terrain.hpp"
 #include "astronomy/fn/Sky.hpp"
 #include "astronomy/fn/Tide.hpp"
-#include "weather/constant/Weather.hpp"
-#include "weather/fn/SpectralAir.hpp"
 #include "planet/fn/WorldQuery.hpp"
-#include "tsunami/fn/Tsunami.hpp"
+#include "planet/fn/WorldSnapshot.hpp"
+#include "terrain/fn/Terrain.hpp"
 #include "terrain/type/TerrainStream.hpp"
 #include "water/type/WaterTransfer.hpp"
+#include "weather/constant/Weather.hpp"
+#include "weather/fn/SpectralAir.hpp"
 
 #include <algorithm>
 #include <array>
@@ -78,7 +77,7 @@ bool isOpenExteriorSea(const OceanBoundary& ocean, int vx, int passY, int vz) {
                 (double(vx) + 0.5) * double(VoxelSize),
                 double(passY) * double(VoxelSize),
                 (double(vz) + 0.5) * double(VoxelSize)));
-            const terrain::TerrainColumn col = terrain::sampleTerrain(planet::planetTerrainContext(*planet), u);
+            const terrain::TerrainColumn col = planet::samplePlanetTerrain(*planet, u);
             return col.oceanConnected && col.ground < baseSea;
         }
         return false;
@@ -306,14 +305,15 @@ void stepCoastalWaves(
 
 void stepTsunamiCoast(WaterState& water, const VoxelWorld& world, const planet::World& sphere,
                       const geometry::TangentAnchor& anchor, double calendarSeconds) {
-    if (sphere.tsunamis.sources.empty() || !sphere.planet.grid) return;
+    if (sphere.tsunamis.sources.empty()) return;
     const auto& planet = sphere.planet;
-    const double meanSea = planet.ocean.seaLevel;
-    const double waterHeightAboveDatum = meanSea - weather::weatherDatum((planet).climate);
+    const planet::PlanetSummary pSum = planet::planetMeta(planet);
+    const double meanSea = pSum.seaLevel;
+    const double waterHeightAboveDatum = meanSea - pSum.weatherDatumM;
     astronomy::Instant coastalInstant = sphere.instant;
     coastalInstant.seconds = calendarSeconds;
     const astronomy::Sky sky = calendarSeconds == sphere.instant.seconds ? sphere.sky : astronomy::skyAt(coastalInstant);
-    const double tideMean = astronomy::wetTideMean(sky, planet.ocean.tideMoments);
+    const double tideMean = astronomy::wetTideMean(sky, pSum.tideMoments);
     const auto bounds = world.streamed ? SolidBoundsXZ{} : solidChunkBoundsXZ(world);
     OceanBoundary ocean{world, meanSea, bounds, world.streamed ? &planet : nullptr, &anchor};
     const int low = int(std::floor((meanSea - 8.0) / VoxelSize));
@@ -339,8 +339,7 @@ void stepTsunamiCoast(WaterState& water, const VoxelWorld& world, const planet::
         const auto dir = geometry::normalized(geometry::localToEcef(anchor, (baseX + ChunkSide / 2) * VoxelSize,
                                                          0.0, (baseZ + ChunkSide / 2) * VoxelSize));
         // Look a chunk either side of the front before taking any voxel samples.
-        if (tsunami::tsunamiSignals(sphere.tsunamis, sphere.planet.grid.get(), sphere.planet.ocean,
-                                    sphere.planet.topography.elevation, dir, calendarSeconds, 6.0).empty()) continue;
+        if (planet::worldTsunamiSignals(sphere, dir, calendarSeconds, 6.0).empty()) continue;
         // The pressure and astronomical tide are evaluated at this coast, never
         // at a player. Hold them constant over a four-metre chunk.
         const double pressureAnomalyPa = sphere.air.pressure.empty() ? 0.0 : water::waterSurfacePressureAnomaly(
@@ -382,8 +381,7 @@ void stepTsunamiCoast(WaterState& water, const VoxelWorld& world, const planet::
                     const double h = sea - (bottom ? *bottom + 1 : bedMin) * VoxelSize;
                     const auto u = geometry::normalized(geometry::localToEcef(anchor, (donor.x + 0.5) * VoxelSize,
                                                                     0.0, (donor.z + 0.5) * VoxelSize));
-                    const auto wave = tsunami::sampleTsunami(sphere.tsunamis, sphere.planet.grid.get(), sphere.planet.ocean,
-                                                             sphere.planet.topography.elevation, u, h, calendarSeconds);
+                    const auto wave = planet::sampleWorldTsunami(sphere, u, h, calendarSeconds);
                     const auto flow = geometry::ecefVectorToLocal(anchor, wave.velocity);
                     if (wave.height <= 0.0 || flow.x * off.x + flow.z * off.z >= 0.0) continue;
                     const double surface = sea + wave.height;

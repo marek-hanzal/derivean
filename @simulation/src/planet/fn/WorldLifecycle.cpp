@@ -1,20 +1,16 @@
+#include "planet/fn/PlanetInternal.hpp"
 #include "planet/fn/SurfaceContext.hpp"
 #include "planet/fn/WorldQuery.hpp"
 
 #include "astronomy/constant/Sky.hpp"
 #include "astronomy/fn/Sky.hpp"
-#include "core/fn/Exact.hpp"
 #include "core/service/Workers.hpp"
 #include "impacts/fn/ImpactTransport.hpp"
 #include "impacts/fn/Impacts.hpp"
-#include "ocean/constant/SeaLevel.hpp"
-#include "ocean/fn/Marine.hpp"
-#include "petrology/fn/MagmaComposition.hpp"
+#include "planet/fn/DeepEarthContext.hpp"
 #include "planet/fn/Planet.hpp"
 #include "seismology/fn/GeoEvents.hpp"
-#include "planet/fn/DeepEarthContext.hpp"
 #include "tectonics/fn/Crust.hpp"
-#include "terrain/fn/Terrain.hpp"
 #include "tsunami/fn/Tsunami.hpp"
 #include "volcanism/fn/VolcanicAsh.hpp"
 #include "volcanism/fn/VolcanicFlow.hpp"
@@ -25,12 +21,20 @@
 
 #include <algorithm>
 #include <cmath>
-#include <tuple>
+#include <limits>
 #include <utility>
 #include <vector>
 
 namespace derivean::planet {
 namespace {
+
+void syncGeologyClock(World& world, double refSeconds) noexcept {
+    if (!world.geologyOriginInitialized || world.planet.pendingYears != world.geologySyncedPendingYears) {
+        world.geologyOriginSeconds = refSeconds - world.planet.pendingYears * astronomy::JulianYear;
+        world.geologySyncedPendingYears = world.planet.pendingYears;
+        world.geologyOriginInitialized = true;
+    }
+}
 
 void refreshGeoEvents(World& world) {
     const double now = world.instant.seconds;
@@ -96,6 +100,11 @@ World makeWorld(Planet geology, double ageYears, int spectralT, core::Workers* w
         weather::syncSpectralAirSurface(world.air, planetSpectralAirContext(world.planet));
     }
     world.air.timeSeconds = world.instant.seconds;
+    world.geologyOriginSeconds = world.instant.seconds - world.planet.pendingYears * astronomy::JulianYear;
+    world.geologySyncedPendingYears = world.planet.pendingYears;
+    world.geologyOriginInitialized = true;
+    world.previousGeologyTimeYears = world.planet.time;
+    world.snapshotRevision = 1;
     world.sky = astronomy::skyAt(world.instant);
     refreshGeoEvents(world);
     world.activeImpacts = impacts::activeImpactEvents(planetImpactView(world.planet), world.instant.seconds);
@@ -103,113 +112,97 @@ World makeWorld(Planet geology, double ageYears, int spectralT, core::Workers* w
     return world;
 }
 
+double nextGeologyCommitSeconds(World& world, double horizonSeconds) {
+    if (!std::isfinite(horizonSeconds)) return std::numeric_limits<double>::infinity();
+    const double target = std::max(world.instant.seconds, horizonSeconds);
+    syncGeologyClock(world, world.instant.seconds);
+    const double targetYears = world.planet.time
+        + std::max(0.0, (target - world.geologyOriginSeconds) / astronomy::JulianYear);
+    const double nextStepYears = ensureNextGeologyStepYears(world.planet, targetYears, nullptr);
+    if (nextStepYears <= 0.0) return std::numeric_limits<double>::infinity();
+    const double commitSec = world.geologyOriginSeconds + nextStepYears * astronomy::JulianYear;
+    return commitSec <= target ? commitSec : std::numeric_limits<double>::infinity();
+}
+
+bool geologyCommitDueBefore(World& world, double calendarSeconds) {
+    return std::isfinite(nextGeologyCommitSeconds(world, calendarSeconds));
+}
+
 bool advanceWorld(World& world, double calendarSeconds, int maxAirSteps) {
     if (!std::isfinite(calendarSeconds)) return false;
     constexpr double SecondsPerYear = astronomy::JulianYear;
     const double prev = world.instant.seconds;
     const double target = std::max(prev, calendarSeconds);
+    syncGeologyClock(world, prev);
     world.instant.seconds = target;
-    world.sky = astronomy::skyAt(world.instant);
+
+    const int limit = std::max(0, maxAirSteps);
+    int airDone = 0;
     bool geologyChanged = false;
-    const double dtYears = (target - prev) / SecondsPerYear;
-    if (dtYears > 0.0 && stepPlanet(world.planet, dtYears)) {
-        weather::syncSpectralAirSurface(world.air, planetSpectralAirContext(world.planet));
-        world.geoSites = extractWorldGeoSites(world.planet);
+    bool deferredGeology = false;
+
+    auto stepAirUpTo = [&](double horizonSec) {
+        while (airDone < limit && horizonSec - world.air.timeSeconds >= weather::WeatherStepSeconds) {
+            const astronomy::Instant sub{
+                .epoch = world.instant.epoch,
+                .seconds = world.air.timeSeconds,
+                .age = world.instant.age};
+            stepWorldWeather(world.air, world.planet, world.geoSites, sub, weather::WeatherStepSeconds);
+            ++airDone;
+        }
+    };
+
+    // Split calendar advances cleanly at every geological commit boundary so every pre-commit
+    // weather interval evaluates on the pre-commit surface across smooth, jumped, and throttled runs.
+    while (true) {
+        const double targetYears = world.planet.time
+            + std::max(0.0, (target - world.geologyOriginSeconds) / SecondsPerYear);
+        const double nextStepYears = ensureNextGeologyStepYears(world.planet, targetYears, nullptr);
+        if (nextStepYears <= 0.0) break;
+        const double nextCommitSec = world.geologyOriginSeconds + nextStepYears * SecondsPerYear;
+        if (nextCommitSec > target) break;
+
+        if (limit > 0) {
+            stepAirUpTo(nextCommitSec);
+            if (nextCommitSec - world.air.timeSeconds >= weather::WeatherStepSeconds) {
+                deferredGeology = true;
+                break;
+            }
+        }
+
+        world.previousGeologyTimeYears = world.planet.time;
+        const double committedYears = commitSingleGeologyStep(world.planet, nullptr, limit > 0);
+        if (committedYears <= 0.0) break;
+        world.geologyOriginSeconds += committedYears * SecondsPerYear;
+        world.geologySyncedPendingYears = 0.0;
+        world.instant.age = world.planet.time;
+        if (limit > 0) {
+            weather::syncSpectralAirSurface(world.air, planetSpectralAirContext(world.planet));
+            world.geoSites = extractWorldGeoSites(world.planet);
+        }
+        ++world.snapshotRevision;
         geologyChanged = true;
     }
-    // Every path to the same calendar time consumes the same complete weather intervals.
-    // Leave partial intervals and any catch-up beyond this call's budget on the calendar.
-    const int limit = std::max(0, maxAirSteps);
-    for (int done = 0; done < limit && target - world.air.timeSeconds >= weather::WeatherStepSeconds; ++done) {
-        const astronomy::Instant sub{.epoch = world.instant.epoch, .seconds = world.air.timeSeconds, .age = world.instant.age};
-        stepWorldWeather(world.air, world.planet, world.geoSites, sub, weather::WeatherStepSeconds);
+
+    if (geologyChanged && limit == 0) {
+        publishSurfaceInternal(world.planet, nullptr);
+        weather::syncSpectralAirSurface(world.air, planetSpectralAirContext(world.planet));
+        world.geoSites = extractWorldGeoSites(world.planet);
     }
+
+    if (!deferredGeology) {
+        world.planet.pendingYears = std::max(0.0, (target - world.geologyOriginSeconds) / SecondsPerYear);
+        world.geologySyncedPendingYears = world.planet.pendingYears;
+        if (limit > 0) stepAirUpTo(target);
+    } else {
+        world.planet.pendingYears = world.geologySyncedPendingYears;
+    }
+
+    world.sky = astronomy::skyAt(world.instant);
     refreshGeoEvents(world);
     world.activeImpacts = impacts::activeImpactEvents(planetImpactView(world.planet), world.instant.seconds);
     refreshTsunamis(world, geologyChanged);
     return geologyChanged;
-}
-
-geometry::Vec3 findSpawn(const World& world, core::Workers* workers) {
-    const Planet& planet = world.planet;
-    const grid::IcoGrid& grid = *planet.grid;
-    const bool hasOcean = planet.ocean.surfaceWater > 0.0;
-
-    auto evalChunk = [&](int32_t begin, int32_t end) -> std::pair<double, int32_t> {
-        double chunkBest = -1e30;
-        int32_t chunkIdx = begin;
-        for (int32_t c = begin; c < end; ++c) {
-            const double lat = std::abs(grid.centre[size_t(c)].z);
-            if (!hasOcean) {
-                // Hadean magma ocean: spawn over a hot glowing magma field near the equator/mid-latitudes.
-                const double magma = double(planet.crust.magmaShare[size_t(c)]);
-                const double exposed = 700.0 * petrology::primordialMeltExposure(magma);
-                const double score = magma * 1200.0 - std::abs(lat - 0.35) * 400.0 - exposed;
-                if (score > chunkBest) chunkBest = score, chunkIdx = c;
-                continue;
-            }
-            const double bed = planet.topography.elevation[size_t(c)];
-            if (ocean::marineWetAt(planet.ocean, planet.topography.elevation, size_t(c))) continue;
-            double datum = planet.ocean.seaLevel;
-            bool nearSea = false;
-            double maxDiff = 0;
-            const uint8_t deg = grid.degree[size_t(c)];
-            for (uint8_t k = 0; k < deg; ++k) {
-                const int32_t nb = grid.neighbors[size_t(c)][k];
-                const double head = ocean::marineLevelAt(planet.ocean, planet.topography.elevation, size_t(nb));
-                if (head != ocean::DryWaterLevel && head < bed && (!nearSea || head > datum)) {
-                    datum = head;
-                    nearSea = true;
-                }
-                maxDiff = std::max(maxDiff, std::abs(double(planet.topography.elevation[size_t(nb)]) - bed));
-            }
-            if (bed - datum < -140.0 || bed - datum > 420.0) continue;
-            int32_t hint = c;
-            const terrain::TerrainColumn col = terrain::sampleTerrain(planetTerrainContext(planet), grid.centre[size_t(c)], &hint);
-            const double realH = col.ground - datum;
-            const double minLandH = planet.tectonics.nucleated ? 8.0 : 1.5;
-            if (realH < minLandH || realH > 380.0 || col.slope > 0.32 || terrain::waterSurface(col) > col.ground) continue;
-            const double prec = double(planet.climate.precipitation[size_t(c)]);
-            const double temp = double(planet.climate.temperature[size_t(c)]);
-            const double lush = std::clamp((prec - 0.35) / 0.65, 0.0, 1.0);
-            const double mild = core::exact::exp(-core::exact::pow((temp - 289.0) / 14.0, 2.0));
-            const double lowBonus = core::exact::exp(-core::exact::pow((realH - 75.0) / 120.0, 2.0));
-            const double flatBonus = std::max(0.0, 1.0 - col.slope * 3.0) * 140.0;
-            const double score = (nearSea ? 650.0 : 0.0) + std::min(maxDiff, 850.0) * 0.75
-                               + lush * 320.0 + mild * 240.0 + lowBonus * 180.0 + flatBonus
-                               - std::abs(lat - 0.52) * 700.0;
-            if (score > chunkBest) chunkBest = score, chunkIdx = c;
-        }
-        return {chunkBest, chunkIdx};
-    };
-
-    int32_t best = 0;
-    double bestScore = -1e30;
-    if (workers && grid.cells >= 4096) {
-        constexpr int32_t Chunk = 1024;
-        const int numChunks = (grid.cells + Chunk - 1) / Chunk;
-        std::vector<std::pair<double, int32_t>> results(size_t(numChunks), {-1e30, 0});
-        workers->parallelFor(numChunks, [&](int cb, int ce) {
-            for (int ch = cb; ch < ce; ++ch) {
-                const int32_t start = int32_t(ch) * Chunk;
-                const int32_t stop = std::min(grid.cells, start + Chunk);
-                results[size_t(ch)] = evalChunk(start, stop);
-            }
-        }, 1);
-        for (const auto& [sc, idx] : results) {
-            if (sc > bestScore) bestScore = sc, best = idx;
-        }
-    } else {
-        std::tie(bestScore, best) = evalChunk(0, grid.cells);
-    }
-    if (bestScore < -1e29 && hasOcean) {
-        double bestH = -1e30;
-        for (int32_t c = 0; c < grid.cells; ++c) {
-            const double h = double(planet.topography.elevation[size_t(c)]) - planet.ocean.seaLevel;
-            if (h > bestH) bestH = h, best = c;
-        }
-    }
-    return grid.centre[size_t(best)];
 }
 
 } // namespace derivean::planet

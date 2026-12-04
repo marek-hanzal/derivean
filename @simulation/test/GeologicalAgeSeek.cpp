@@ -2702,7 +2702,7 @@ void testGeologicalAgeSeek() {
         const auto hdr = peekCheckpoint(bytes);
         require(hdr.has_value() && hdr->schemaVersion == CheckpointSchemaVersion &&
                 hdr->physicsModelVersion == PhysicsModelVersion &&
-                hdr->seed == wet.seed && hdr->icoLevel == wet.grid->level && hdr->ageYears == wet.time,
+                hdr->seed == wet.seed && hdr->gridSpec == wet.grids.spec && hdr->ageYears == wet.time,
                 "checkpoint header exposes exact schema/physics version, seed, level, and committed age");
         require(hdr->compressedBytes < hdr->rawPayloadBytes,
                 "checkpoint compression shrinks serialized planetary fields");

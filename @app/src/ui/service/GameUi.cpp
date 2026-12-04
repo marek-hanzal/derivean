@@ -1,10 +1,10 @@
 // RmlUi HUD and globe binding (1153 lines). Shared UI state keeps event routing and frame updates consistent.
-#include "planet/fn/SurfaceContext.hpp"
 #include "ui/service/GameUi.hpp"
-#include "terrain/fn/Terrain.hpp"
 #include "calendar/type/Clock.hpp"
 #include "map/service/GlobeRenderer.hpp"
 #include "planet/fn/WorldQuery.hpp"
+#include "planet/fn/WorldSnapshot.hpp"
+#include "terrain/fn/Terrain.hpp"
 #include "ui/fn/WorldInputParse.hpp"
 #include "voxel/constant/Materials.hpp"
 
@@ -256,7 +256,7 @@ void GameUi::destroy() {
     lastScaleBarDp_ = -1.0;
     lastLegendLens_ = -1;
     hasHoverTerrain_ = false;
-    globeHoverHint_ = -1;
+    globeHoverHint_ = {};
     pinPosCache_.fill({});
     renderer_.destroy();
 }
@@ -472,13 +472,13 @@ void GameUi::updateEvolutionBar(const LoadProgress* loadProgress, uint64_t world
 }
 
 void GameUi::updatePlanetaryEvents(const derivean::planet::Planet* planet) {
-    if (!planet || planet->events.events.empty()) {
+    if (!planet || derivean::planet::planetEvents(*planet).empty()) {
         setVisible("globe-events-card", false);
         eventHasTarget_.fill(false);
         return;
     }
     setVisible("globe-events-card", true);
-    const auto& evs = planet->events.events;
+    const auto& evs = derivean::planet::planetEvents(*planet);
     setText("globe-events-count", std::to_string(evs.size()));
 
     int row = 0;
@@ -657,9 +657,12 @@ void GameUi::update(const derivean::Frame* frame, const derivean::planet::Planet
         if (liveGlobeActive && !input.menuOpen) {
             constexpr double kRadToDeg = 180.0 / 3.14159265358979323846;
             const int lens = std::clamp(input.globeView.lens, 0, 7);
-            const bool planetHasOcean = spherePlanet && spherePlanet->ocean.surfaceWater > 0.0 && spherePlanet->ocean.seaLevel > -50000.0;
+            const std::optional<derivean::planet::PlanetSummary> pSum = spherePlanet
+                ? std::optional{derivean::planet::planetMeta(*spherePlanet)}
+                : std::nullopt;
+            const bool planetHasOcean = pSum && pSum->hasOcean;
             const bool magmaLegend = lens == 0 && !planetHasOcean
-                && ((spherePlanet && spherePlanet->climate.surfaceKelvin > 1200.0) || (loadProgress && !loadProgress->magmaOceanClosed));
+                && ((pSum && pSum->surfaceKelvin > 1200.0) || (loadProgress && !loadProgress->magmaOceanClosed));
             setText("globe-lens-hint", magmaLegend ? "Rock and exposed magma" : kLensHints[lens]);
             for (int l = 0; l < 8; ++l) {
                 char lid[24];
@@ -695,7 +698,7 @@ void GameUi::update(const derivean::Frame* frame, const derivean::planet::Planet
                 && input.globeMouseY >= 0.0f && input.globeMouseY <= 1.0f) {
                 hit = derivean::render::GlobeRenderer::raycast(input.globeMouseX, input.globeMouseY, aspect, input.globeView);
             }
-            if (hit && spherePlanet) {
+            if (hit && spherePlanet && pSum) {
                 setText("globe-subject", "CURSOR");
                 const derivean::geometry::Vec3 dir = *hit;
                 const double gLat = std::asin(std::clamp(dir.z, -1.0, 1.0)) * kRadToDeg;
@@ -703,16 +706,16 @@ void GameUi::update(const derivean::Frame* frame, const derivean::planet::Planet
                 const double dirDiff = std::abs(dir.x - lastHoverDir_.x)
                                      + std::abs(dir.y - lastHoverDir_.y)
                                      + std::abs(dir.z - lastHoverDir_.z);
-                if (!hasHoverTerrain_ || lastHoverSeed_ != spherePlanet->seed
-                    || lastHoverTime_ != spherePlanet->time || dirDiff > 1e-5) {
-                    if (lastHoverSeed_ != spherePlanet->seed) globeHoverHint_ = -1;
-                    const auto col = derivean::terrain::sampleTerrain(derivean::planet::planetTerrainContext(*spherePlanet), dir, &globeHoverHint_, 25000.0);
-                    lastHoverElevAsl_ = planetHasOcean ? (col.ground - spherePlanet->ocean.seaLevel) : col.ground;
+                if (!hasHoverTerrain_ || lastHoverSeed_ != pSum->seed
+                    || lastHoverTime_ != pSum->ageYears || dirDiff > 1e-5) {
+                    if (lastHoverSeed_ != pSum->seed) globeHoverHint_ = {};
+                    const auto col = derivean::planet::samplePlanetTerrain(*spherePlanet, dir, &globeHoverHint_, 25000.0);
+                    lastHoverElevAsl_ = planetHasOcean ? (col.ground - pSum->seaLevel) : col.ground;
                     lastHoverSurfName_ = derivean::terrain::marineSurface(col) > col.ground
                         ? (col.marinePool ? "Inland sea" : "Ocean")
                         : derivean::materialInfo(col.surface).name.data();
-                    lastHoverSeed_ = spherePlanet->seed;
-                    lastHoverTime_ = spherePlanet->time;
+                    lastHoverSeed_ = pSum->seed;
+                    lastHoverTime_ = pSum->ageYears;
                     lastHoverDir_ = dir;
                     hasHoverTerrain_ = true;
                 }
@@ -724,7 +727,7 @@ void GameUi::update(const derivean::Frame* frame, const derivean::planet::Planet
                               std::abs(gLat), gLat >= 0.0 ? 'N' : 'S',
                               std::abs(gLon), gLon >= 0.0 ? 'E' : 'W',
                               lastHoverElevAsl_, planetHasOcean ? "m ASL" : "m", lastHoverSurfName_,
-                              formatEpochLabel(spherePlanet->time).c_str());
+                              formatEpochLabel(pSum->ageYears).c_str());
                 setText("globe-readout", gbuf);
             } else {
                 setText("globe-subject", "ORBIT");
@@ -798,7 +801,10 @@ void GameUi::update(const derivean::Frame* frame, const derivean::planet::Planet
             setActiveClass("btn-rate-600", std::abs(input.timeRate - 600.0) < 1.0);
             setActiveClass("btn-rate-3600", std::abs(input.timeRate - 3600.0) < 1.0);
             const int lens = std::clamp(input.globeView.lens, 0, 7);
-            const bool magmaLegend = lens == 0 && !frameHasOcean && (worldAge < 5.0e6 || (spherePlanet && spherePlanet->climate.surfaceKelvin > 1200.0));
+            const std::optional<derivean::planet::PlanetSummary> pSum = spherePlanet
+                ? std::optional{derivean::planet::planetMeta(*spherePlanet)}
+                : std::nullopt;
+            const bool magmaLegend = lens == 0 && !frameHasOcean && (worldAge < 5.0e6 || (pSum && pSum->surfaceKelvin > 1200.0));
             setText("globe-lens-hint", magmaLegend ? "Rock and exposed magma" : kLensHints[lens]);
             for (int l = 0; l < 8; ++l) {
                 char lid[24];
@@ -921,21 +927,21 @@ void GameUi::update(const derivean::Frame* frame, const derivean::planet::Planet
             double gElevAsl = alt;
             const char* surfName = "Terrain";
             bool globeHasOcean = frameHasOcean;
-            if (spherePlanet) {
-                globeHasOcean = spherePlanet->ocean.surfaceWater > 0.0 && spherePlanet->ocean.seaLevel > -50000.0;
+            if (spherePlanet && pSum) {
+                globeHasOcean = pSum->hasOcean;
                 const double dirDiff = std::abs(dir.x - lastHoverDir_.x)
                                      + std::abs(dir.y - lastHoverDir_.y)
                                      + std::abs(dir.z - lastHoverDir_.z);
-                if (!hasHoverTerrain_ || lastHoverSeed_ != spherePlanet->seed
-                    || lastHoverTime_ != spherePlanet->time || dirDiff > 1e-5) {
-                    if (lastHoverSeed_ != spherePlanet->seed) globeHoverHint_ = -1;
-                    const auto col = derivean::terrain::sampleTerrain(derivean::planet::planetTerrainContext(*spherePlanet), dir, &globeHoverHint_, 25000.0);
-                    lastHoverElevAsl_ = globeHasOcean ? (col.ground - spherePlanet->ocean.seaLevel) : col.ground;
+                if (!hasHoverTerrain_ || lastHoverSeed_ != pSum->seed
+                    || lastHoverTime_ != pSum->ageYears || dirDiff > 1e-5) {
+                    if (lastHoverSeed_ != pSum->seed) globeHoverHint_ = {};
+                    const auto col = derivean::planet::samplePlanetTerrain(*spherePlanet, dir, &globeHoverHint_, 25000.0);
+                    lastHoverElevAsl_ = globeHasOcean ? (col.ground - pSum->seaLevel) : col.ground;
                     lastHoverSurfName_ = derivean::terrain::marineSurface(col) > col.ground
                         ? (col.marinePool ? "Inland sea" : "Ocean")
                         : derivean::materialInfo(col.surface).name.data();
-                    lastHoverSeed_ = spherePlanet->seed;
-                    lastHoverTime_ = spherePlanet->time;
+                    lastHoverSeed_ = pSum->seed;
+                    lastHoverTime_ = pSum->ageYears;
                     lastHoverDir_ = dir;
                     hasHoverTerrain_ = true;
                 }

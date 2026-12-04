@@ -11,11 +11,19 @@
 namespace derivean::planet {
 namespace {
 
+bool isValidGridSpec(grid::PlanetaryGridSpec spec) noexcept {
+    return spec.synopticLevel >= 0 && spec.tectonicLevel >= spec.synopticLevel
+        && spec.tectonicLevel <= 7 && spec.catchmentLevel >= spec.tectonicLevel
+        && spec.catchmentLevel <= 8;
+}
+
 bool readPlanetCore(BinReader& r, const CheckpointHeader& header, Planet& p) {
-    int32_t icoLevel = 0;
+    grid::PlanetaryGridSpec spec{};
     r.pod(p.seed);
-    r.pod(icoLevel);
-    if (!r.ok || p.seed != header.seed || icoLevel != header.icoLevel) return false;
+    r.pod(spec.synopticLevel);
+    r.pod(spec.tectonicLevel);
+    r.pod(spec.catchmentLevel);
+    if (!r.ok || p.seed != header.seed || spec != header.gridSpec) return false;
     r.pod(p.time);
     r.pod(p.pendingYears);
     r.pod(p.nextStepYears);
@@ -36,7 +44,7 @@ bool readPlanetCore(BinReader& r, const CheckpointHeader& header, Planet& p) {
     r.pod(p.ocean.tideMoments);
 
     // Reconstruct deterministic immutable semantic grid hierarchy and mantle basis
-    p.grids = grid::makePlanetaryGrids(grid::PlanetaryGridSpec::fromLegacyLevel(icoLevel));
+    p.grids = grid::makePlanetaryGrids(header.gridSpec);
     p.grid = p.grids.tectonic;
     p.impacts.impactors = std::make_shared<const std::vector<impacts::PrimordialImpactor>>(impacts::seedPrimordialImpactors(p.seed));
     p.mantle = mantle::makeMantle(p.seed);
@@ -145,14 +153,16 @@ std::optional<CheckpointHeader> peekCheckpoint(std::span<const uint8_t> bytes) {
     r.pod(h.schemaVersion);
     r.pod(h.physicsModelVersion);
     r.pod(h.seed);
-    r.pod(h.icoLevel);
+    r.pod(h.gridSpec.synopticLevel);
+    r.pod(h.gridSpec.tectonicLevel);
+    r.pod(h.gridSpec.catchmentLevel);
     r.pod(h.ageYears);
     r.pod(h.rawPayloadBytes);
     r.pod(h.compressedBytes);
     r.pod(h.payloadCrc32);
     if (!r.ok || magic != kCheckpointMagic) return std::nullopt;
     if (h.schemaVersion != CheckpointSchemaVersion) return std::nullopt;
-    if (h.icoLevel < 0 || h.icoLevel > 7) return std::nullopt;
+    if (!isValidGridSpec(h.gridSpec)) return std::nullopt;
     if (h.rawPayloadBytes == 0 || h.rawPayloadBytes > kMaxCheckpointRawPayloadBytes) return std::nullopt;
     if (h.compressedBytes == 0) return std::nullopt;
     return h;
@@ -161,7 +171,8 @@ std::optional<CheckpointHeader> peekCheckpoint(std::span<const uint8_t> bytes) {
 CheckpointLoadResult loadCheckpoint(
     std::span<const uint8_t> bytes,
     core::Workers* /*workers*/,
-    uint32_t expectedPhysicsModelVersion) {
+    uint32_t expectedPhysicsModelVersion,
+    std::optional<grid::PlanetaryGridSpec> expectedGridSpec) {
     CheckpointLoadResult out{};
     if (bytes.size() >= 8) {
         BinReader probe{bytes};
@@ -184,7 +195,12 @@ CheckpointLoadResult loadCheckpoint(
         out.status = CheckpointStatus::PhysicsModelMismatch;
         return out;
     }
-    if (bytes.size() != kCheckpointHeaderSize + header->compressedBytes) {
+    if (expectedGridSpec && header->gridSpec != *expectedGridSpec) {
+        out.status = CheckpointStatus::GridSpecMismatch;
+        return out;
+    }
+    if (bytes.size() < kCheckpointHeaderSize
+        || (bytes.size() - kCheckpointHeaderSize) != header->compressedBytes) {
         out.status = CheckpointStatus::TruncatedPayload;
         return out;
     }
@@ -210,8 +226,9 @@ CheckpointLoadResult loadCheckpoint(
 std::optional<Planet> deserializePlanet(
     std::span<const uint8_t> bytes,
     core::Workers* workers,
-    uint32_t expectedPhysicsModelVersion) {
-    return loadCheckpoint(bytes, workers, expectedPhysicsModelVersion).planet;
+    uint32_t expectedPhysicsModelVersion,
+    std::optional<grid::PlanetaryGridSpec> expectedGridSpec) {
+    return loadCheckpoint(bytes, workers, expectedPhysicsModelVersion, expectedGridSpec).planet;
 }
 
 } // namespace derivean::planet

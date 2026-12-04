@@ -25,8 +25,18 @@ using EvolutionProgressCallback = std::function<void(const EvolutionProgress&)>;
 // Finalizes derived ocean geometry, climate, rivers, and volcanic vents for a committed planet snapshot.
 void publishPlanetSurface(Planet& planet, core::Workers* workers = nullptr);
 
-// Evolves the planet from a molten Hadean magma ocean (t = 0) to `time` years using purely physical
-// mantle convection, tidal rotation braking, viscoplastic yield-stress plates and closed budgets.
+// Evolves the planet using the single authoritative production grid profile.
+Planet evolveStandardPlanet(uint64_t seed, double time, core::Workers* workers = nullptr,
+                            const EvolutionProgressCallback& onProgress = {},
+                            const std::atomic<bool>* cancel = nullptr);
+
+// Evolves the planet using an explicit semantic PlanetaryGridSpec (primarily for simulation tests/benchmarks).
+Planet evolvePlanet(uint64_t seed, double time, grid::PlanetaryGridSpec gridSpec,
+                    core::Workers* workers = nullptr,
+                    const EvolutionProgressCallback& onProgress = {},
+                    const std::atomic<bool>* cancel = nullptr);
+
+// Legacy single-level overload kept for internal simulation tests and terra diagnostics.
 Planet evolvePlanet(uint64_t seed, double time, int icoLevel = DefaultGridLevel, core::Workers* workers = nullptr,
                     const EvolutionProgressCallback& onProgress = {},
                     const std::atomic<bool>* cancel = nullptr);

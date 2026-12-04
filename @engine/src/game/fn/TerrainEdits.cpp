@@ -1,8 +1,8 @@
-#include "planet/fn/SurfaceContext.hpp"
 #include "game/type/TerrainEdits.hpp"
-#include "terrain/fn/Terrain.hpp"
 #include "game/type/WorldProjection.hpp"
 #include "granular/fn/Slope.hpp"
+#include "planet/fn/WorldQuery.hpp"
+#include "terrain/fn/Terrain.hpp"
 
 namespace derivean {
 namespace {
@@ -58,7 +58,7 @@ bool belowDigFloor(const Game& game, Cell point) {
     const double ly = (point.y + 0.5) * double(VoxelSize);
     const double lz = (point.z + 0.5) * double(VoxelSize);
     const geometry::Vec3 u = geometry::normalized(game.anchor.up * game.anchor.radius + game.anchor.east * lx + game.anchor.south * lz);
-    const terrain::TerrainColumn col = terrain::sampleTerrain(planet::planetTerrainContext(game.nature.sphere.planet), u);
+    const terrain::TerrainColumn col = planet::samplePlanetTerrain(game.nature.sphere, u);
     return (col.ground - ly) >= col.digFloor;
 }
 
@@ -68,7 +68,7 @@ void dig(Game& game, Frame& frame, Cell center, int radius, BrushShape shape) {
     const double cy = (center.y + 0.5) * double(VoxelSize);
     const double cz = (center.z + 0.5) * double(VoxelSize);
     const geometry::Vec3 cu = geometry::normalized(game.anchor.up * game.anchor.radius + game.anchor.east * cx + game.anchor.south * cz);
-    const terrain::TerrainColumn ccol = terrain::sampleTerrain(planet::planetTerrainContext(game.nature.sphere.planet), cu);
+    const terrain::TerrainColumn ccol = planet::samplePlanetTerrain(game.nature.sphere, cu);
     const double margin = double(radius) * double(VoxelSize) + 16.0;
     const bool nearFloor = (ccol.ground - cy) + margin >= ccol.digFloor;
     const SurfaceCover centerCover = coverAt(game.world.cover, center);

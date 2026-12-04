@@ -1,17 +1,16 @@
-#include "planet/fn/SurfaceContext.hpp"
 #include "game/type/LavaLight.hpp"
-#include "terrain/fn/Terrain.hpp"
-
 #include "game/type/Game.hpp"
 #include "planet/fn/WorldQuery.hpp"
+#include "planet/fn/WorldSnapshot.hpp"
+#include "terrain/fn/Terrain.hpp"
 
 #include <cmath>
 
 namespace derivean {
 
 void projectPrimordialLight(Game& game, Frame& frame) {
-    const auto& planet = game.nature.sphere.planet;
-    if (planet.tectonics.nucleated || planet.climate.surfaceKelvin <= 1250.0) return;
+    const planet::PlanetSummary pSum = planet::planetMeta(game.nature.sphere.planet);
+    if (pSum.nucleated || pSum.surfaceKelvin <= 1250.0) return;
     auto& light = game.primordialLight;
     constexpr double Step = 8.0;
     const double x0 = (std::floor(frame.eye[0] / Step) + 0.5) * Step;
@@ -22,12 +21,12 @@ void projectPrimordialLight(Game& game, Frame& frame) {
         light.x = x0;
         light.z = z0;
         light.count = 0;
-        light.localKelvin = float(planet.climate.surfaceKelvin);
-        int32_t hint = -1;
+        light.localKelvin = float(pSum.surfaceKelvin);
+        planet::QueryHint hint{};
         const auto& anchor = game.anchor;
         const auto sample = [&](double x, double z, float radius) {
             const auto u = geometry::normalized(anchor.up * anchor.radius + anchor.east * x + anchor.south * z);
-            const auto col = terrain::sampleTerrain(planet::planetTerrainContext(planet), u, &hint);
+            const auto col = planet::samplePlanetTerrain(game.nature.sphere, u, &hint);
             if (!material::voxelIsMolten(col.surface)) return;
             // At full melt the absolute temperature can exceed the upper phase boundary.
             const float kelvin = col.primordialMeltFraction < 1.0

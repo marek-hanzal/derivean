@@ -13,7 +13,8 @@
 namespace derivean::planet {
 
 inline constexpr std::array<uint8_t, 4> kCheckpointMagic{'D', 'R', 'V', 'C'};
-inline constexpr size_t kCheckpointHeaderSize = 4 + 4 + 4 + 8 + 4 + 8 + 8 + 8 + 4; // 52 bytes
+inline constexpr size_t kCheckpointHeaderSize = CheckpointHeaderBytes; // 4+4+4+8+12+8+8+8+4 = 60 bytes
+static_assert(kCheckpointHeaderSize == 60);
 inline constexpr uint64_t kMaxCheckpointRawPayloadBytes = 512ULL * 1024ULL * 1024ULL;
 
 struct BinWriter {

@@ -1,0 +1,376 @@
+#include "astronomy/constant/Sky.hpp"
+#include "grid/type/PlanetaryGrids.hpp"
+#include "planet/fn/Checkpoint.hpp"
+#include "planet/fn/Planet.hpp"
+#include "planet/fn/WorldQuery.hpp"
+#include "planet/fn/WorldSnapshot.hpp"
+#include "weather/constant/Weather.hpp"
+
+#include <cmath>
+#include <cstdint>
+#include <cstdlib>
+#include <iostream>
+#include <vector>
+
+namespace {
+
+using namespace derivean;
+
+void expect(bool ok, const char* what, double a = 0.0, double b = 0.0) {
+    if (ok) return;
+    std::cerr << "[FAIL] " << what << " (a=" << a << ", b=" << b << ")\n";
+    std::exit(1);
+}
+
+void verifyCausalPathsMatch(const planet::World& base, double commitOffsetSec, const char* label) {
+    const double t0 = base.instant.seconds;
+    const double step = weather::WeatherStepSeconds; // 900 s (15 min)
+    const double t45 = t0 + 3.0 * step;              // 2700 s (45 min)
+
+    auto setup = [&](planet::World w) {
+        w.planet.pendingYears = w.planet.nextStepYears - commitOffsetSec / astronomy::JulianYear;
+        return w;
+    };
+
+    // (a) Smooth 3 x 15 min steps.
+    planet::World smooth = setup(base);
+    bool smoothCommitted = false;
+    smoothCommitted = planet::advanceWorld(smooth, t0 + step, 8) || smoothCommitted;
+    smoothCommitted = planet::advanceWorld(smooth, t0 + 2.0 * step, 8) || smoothCommitted;
+    smoothCommitted = planet::advanceWorld(smooth, t45, 8) || smoothCommitted;
+
+    // (b) Single 45 min jump.
+    planet::World jumped = setup(base);
+    const bool jumpedCommitted = planet::advanceWorld(jumped, t45, 8);
+
+    // (c) Throttled catch-up (maxAirSteps = 1 per call).
+    planet::World throttled = setup(base);
+    bool throttledCommitted = false;
+    const bool c1 = planet::advanceWorld(throttled, t45, 1);
+    if (commitOffsetSec >= 2.0 * step) {
+        // Two pre-commit weather intervals precede the commit -> Call 1 must defer geology!
+        expect(!c1 && throttled.planet.time == base.planet.time,
+               "throttled maxAirSteps=1 defers geological commit until pre-commit weather catches up",
+               throttled.planet.time, base.planet.time);
+        // Verify SnapshotMetadata reports requestedTimeYears at t45 even when geologyOriginSeconds < 0.
+        const auto midSnap = planet::publishWorldSnapshot(throttled);
+        const double expectedReqYears = base.planet.time + base.planet.nextStepYears
+            + (t45 - (t0 + commitOffsetSec)) / astronomy::JulianYear;
+        expect(throttled.geologyOriginInitialized && throttled.geologyOriginSeconds < 0.0
+                   && midSnap.metadata.committedGeologyTimeYears == base.planet.time
+                   && std::abs(midSnap.metadata.requestedTimeYears - expectedReqYears) < 1e-4,
+               "deferred-geology snapshot reports requestedTimeYears accurately with negative geologyOriginSeconds",
+               midSnap.metadata.requestedTimeYears, expectedReqYears);
+    }
+    throttledCommitted = c1;
+    for (int k = 0; k < 6 && throttled.air.timeSeconds + step <= t45; ++k) {
+        throttledCommitted = planet::advanceWorld(throttled, t45, 1) || throttledCommitted;
+    }
+
+    // (e) Negative control: naive broken ordering (committing geology BEFORE pre-commit weather)
+    // must measurably diverge in atmospheric temperature, proving the causality check is non-vacuous.
+    planet::World broken = setup(base);
+    const bool brokenCommitted = planet::advanceWorld(broken, t45, 0);
+    expect(brokenCommitted && broken.planet.time == smooth.planet.time,
+           "negative-control geology-only advance commits identical geological epoch");
+    while (broken.air.timeSeconds + step <= t45) {
+        const astronomy::Instant sub{
+            .epoch = broken.instant.epoch,
+            .seconds = broken.air.timeSeconds,
+            .age = broken.instant.age};
+        planet::stepWorldWeather(broken.air, broken.planet, broken.geoSites, sub, step);
+    }
+    double maxBrokenTempDiff = 0.0;
+    for (size_t i = 0; i < smooth.air.temperature.size(); ++i) {
+        maxBrokenTempDiff = std::max(maxBrokenTempDiff,
+                                     std::abs(smooth.air.temperature[i] - broken.air.temperature[i]));
+    }
+    expect(maxBrokenTempDiff > 1e-6,
+           "negative control: committing geology before pre-commit weather must diverge in air temperature",
+           maxBrokenTempDiff, 0.0);
+
+    // (d) Worker-style pre-commit weather + sync commit + post-commit weather.
+    planet::World worker = setup(base);
+    const double commitSec = planet::nextGeologyCommitSeconds(worker, t45);
+    expect(std::isfinite(commitSec) && std::abs((commitSec - t0) - commitOffsetSec) < 0.1,
+           "nextGeologyCommitSeconds locates exact commit boundary", commitSec - t0, commitOffsetSec);
+    expect(planet::geologyCommitDueBefore(worker, t45),
+           "geologyCommitDueBefore detects upcoming commit inside horizon");
+    while (worker.air.timeSeconds + step <= commitSec) {
+        const astronomy::Instant sub{
+            .epoch = worker.instant.epoch,
+            .seconds = worker.air.timeSeconds,
+            .age = worker.instant.age};
+        planet::stepWorldWeather(worker.air, worker.planet, worker.geoSites, sub, step);
+    }
+    const bool workerCommitted = planet::advanceWorld(worker, t45, 8);
+
+    expect(smoothCommitted && jumpedCommitted && throttledCommitted && workerCommitted,
+           label, double(smoothCommitted), double(throttledCommitted));
+    expect(smooth.planet.time > base.planet.time
+               && smooth.planet.time == jumped.planet.time
+               && smooth.planet.time == throttled.planet.time
+               && smooth.planet.time == worker.planet.time,
+           "all four trajectories commit identical geological epoch", smooth.planet.time, jumped.planet.time);
+    const bool surfaceChanged = smooth.air.orography != base.air.orography
+        || smooth.air.magma != base.air.magma
+        || smooth.air.seaSurfaceTemp != base.air.seaSurfaceTemp
+        || smooth.planet.climate.surfaceKelvin != base.planet.climate.surfaceKelvin;
+    expect(surfaceChanged, "geological commit must non-trivially alter surface boundary seen by SpectralAir");
+    expect(smooth.air.timeSeconds == t45
+               && jumped.air.timeSeconds == t45
+               && throttled.air.timeSeconds == t45
+               && worker.air.timeSeconds == t45,
+           "all four trajectories reach identical atmospheric time", smooth.air.timeSeconds, t45);
+    expect(smooth.air.temperature == jumped.air.temperature
+               && smooth.air.temperature == throttled.air.temperature
+               && smooth.air.temperature == worker.air.temperature,
+           "bit-identical atmospheric temperature across smooth, jump, throttled, and worker paths");
+    expect(smooth.air.eastWind == jumped.air.eastWind
+               && smooth.air.eastWind == throttled.air.eastWind
+               && smooth.air.eastWind == worker.air.eastWind
+               && smooth.air.northWind == jumped.air.northWind
+               && smooth.air.northWind == throttled.air.northWind
+               && smooth.air.northWind == worker.air.northWind
+               && smooth.air.moisture == jumped.air.moisture
+               && smooth.air.moisture == throttled.air.moisture
+               && smooth.air.moisture == worker.air.moisture,
+           "bit-identical atmospheric winds and moisture across smooth, jump, throttled, and worker paths");
+
+    const auto snapS = planet::publishWorldSnapshot(smooth);
+    const auto snapJ = planet::publishWorldSnapshot(jumped);
+    const auto snapT = planet::publishWorldSnapshot(throttled);
+    const auto snapW = planet::publishWorldSnapshot(worker);
+    expect(snapS.metadata.snapshotRevision == base.snapshotRevision + 1
+               && snapS.metadata.snapshotRevision == snapJ.metadata.snapshotRevision
+               && snapS.metadata.snapshotRevision == snapT.metadata.snapshotRevision
+               && snapS.metadata.snapshotRevision == snapW.metadata.snapshotRevision
+               && snapS.metadata.committedGeologyTimeYears == snapJ.metadata.committedGeologyTimeYears
+               && snapS.metadata.atmosphericStateTimeSeconds == snapT.metadata.atmosphericStateTimeSeconds
+               && snapS.metadata.physicsModelVersion == planet::PhysicsModelVersion,
+           "snapshot metadata matches identically across all causal trajectories",
+           double(snapS.metadata.snapshotRevision), double(snapT.metadata.snapshotRevision));
+}
+
+void testCausalWeatherGeologySplitting() {
+    planet::Planet p = planet::evolvePlanet(42, 10.0e6, 2);
+    planet::World base = planet::makeWorld(std::move(p), 10.0e6, 16);
+    // Let the geological stepper choose its own physically valid step for this committed epoch.
+    const double probeCommit = planet::nextGeologyCommitSeconds(base, base.instant.seconds + 10.0e6 * astronomy::JulianYear);
+    expect(std::isfinite(probeCommit) && base.planet.nextStepYears > 0.0,
+           "nextGeologyCommitSeconds computes natural next geological step", base.planet.nextStepYears, 0.0);
+    verifyCausalPathsMatch(base, 20.0 * 60.0, "causal split at T0+20 min (1 pre-commit weather step)");
+    verifyCausalPathsMatch(base, 35.0 * 60.0, "causal split at T0+35 min (2 pre-commit weather steps, tests deferral)");
+
+    // Also test a dt/2 halved geological step boundary (as produced by adaptive/retry halving).
+    planet::World halved = base;
+    halved.planet.nextStepYears = 0.5 * base.planet.nextStepYears;
+    verifyCausalPathsMatch(halved, 20.0 * 60.0, "causal split across dt/2 halved geological commit");
+
+    // Multi-commit jump (2+ commits in a single advanceWorld call with maxAirSteps = 0) advances
+    // snapshotRevision once per committed step and updates previousGeologyTimeYears cleanly.
+    planet::World multi = base;
+    const double multiTarget = multi.instant.seconds + 3.0 * multi.planet.nextStepYears * astronomy::JulianYear;
+    const bool multiChanged = planet::advanceWorld(multi, multiTarget, 0);
+    expect(multiChanged && multi.snapshotRevision >= base.snapshotRevision + 2
+               && multi.previousGeologyTimeYears > base.planet.time
+               && multi.previousGeologyTimeYears < multi.planet.time,
+           "multi-commit jump increments snapshotRevision per commit and tracks previousGeologyTimeYears",
+           double(multi.snapshotRevision - base.snapshotRevision), multi.planet.time - multi.previousGeologyTimeYears);
+}
+
+void testSnapshotSharingMemoryAndLandFraction() {
+    planet::Planet p = planet::evolvePlanet(4242, 10.0e6, 2);
+    // Seed a synthetic advected fault, stratigraphic unit, and fluvial discharge so all 3 memory
+    // categories + river crossing contract are deterministically exercised.
+    const geometry::Vec3 probeDir = geometry::normalized({1.0, 0.2, 0.1});
+    tectonics::AdvectedFault fault{};
+    fault.id = 77;
+    fault.pA = geometry::normalized({1.0, 0.18, 0.1});
+    fault.pB = geometry::normalized({1.0, 0.22, 0.1});
+    fault.hangNormal = geometry::normalized({0.0, 0.0, 1.0});
+    fault.dipRad = 0.85f;
+    fault.cumulativeThrowM = 12000.0f;
+    fault.formationAgeYears = 25.0e6f;
+    fault.boundary = tectonics::BoundaryClass::Suture;
+    p.tectonics.fabric.faults.push_back(fault);
+    for (auto& cell : p.tectonics.fabric.cells) {
+        if (cell.strataCount == 0) {
+            tectonics::StratigraphicUnit unit{};
+            unit.unitId = 101;
+            unit.lithology = tectonics::StratigraphicLithology::Sandstone;
+            unit.thicknessM = 250.0f;
+            unit.depositionAgeYears = 200.0e6f;
+            cell.strata[0] = unit;
+            cell.strataCount = 1;
+        }
+    }
+    if (!p.hydrology.riverDischarge.empty()) {
+        p.hydrology.riverDischarge[0] = 5.0e10f;
+    }
+    if (p.hydrology.sedimentBudgetM3.size() == size_t(p.grid->cells)) {
+        p.hydrology.sedimentBudgetM3[0].volumeM3 = {1.0e8, 2.0e8, 0.5e8, 0.25e8};
+    }
+
+    planet::World w = planet::makeWorld(std::move(p), 400.0e6, 16);
+    const auto s1 = planet::publishWorldSnapshot(w, planet::FieldValidityKind::Instantaneous);
+    const auto s2 = planet::publishWorldSnapshot(w, planet::FieldValidityKind::IntervalMean);
+    expect(s1.materialMemory != nullptr && s1.materialMemory.get() == s2.materialMemory.get()
+               && s1.structuralMemory != nullptr && s1.structuralMemory.get() == s2.structuralMemory.get()
+               && s1.processMemory != nullptr && s1.processMemory.get() == s2.processMemory.get()
+               && s1.riverCrossings != nullptr && s1.riverCrossings.get() == s2.riverCrossings.get(),
+           "repeated publishWorldSnapshot calls share immutable shared_ptr blocks with zero copy");
+    expect(s1.metadata.validity.kind == planet::FieldValidityKind::Instantaneous
+               && s2.metadata.validity.kind == planet::FieldValidityKind::IntervalMean
+               && s2.metadata.validity.startYears <= s2.metadata.validity.endYears,
+           "FieldValidityInterval distinguishes Instantaneous vs IntervalMean");
+
+    // RegionalFieldPatch carries all three memory categories plus explicit RiverCrossingContract.
+    const auto patch = planet::sampleRegionalPatch(w, probeDir, 2.0e6, w.planet.time + 100.0);
+    expect(patch.metadata.requestedTimeYears == w.planet.time + 100.0
+               && patch.metadata.committedGeologyTimeYears == w.planet.time
+               && patch.metadata.snapshotRevision == w.snapshotRevision
+               && patch.materialMemory.get() == s1.materialMemory.get()
+               && patch.structuralMemory.get() == s1.structuralMemory.get()
+               && patch.processMemory.get() == s1.processMemory.get(),
+           "RegionalFieldPatch shares immutable memory blocks and stamps exact provenance metadata");
+
+    // Small-radius Region (2 km) and Site (50 m) patches (well below grid cell spacing) must
+    // fall back to barycentric interpolation rather than returning 0 K / 0 m, and zero-dir must not NaN.
+    const auto regionPatch = planet::sampleRegionalPatch(w, probeDir, 2000.0);
+    const auto sitePatch = planet::sampleRegionalPatch(w, probeDir, 50.0);
+    const auto zeroPatch = planet::sampleRegionalPatch(w, {0.0, 0.0, 0.0}, 500.0);
+    expect(regionPatch.meanTemperatureK > 100.0 && std::isfinite(regionPatch.meanElevationM)
+               && sitePatch.meanTemperatureK > 100.0 && std::isfinite(sitePatch.meanElevationM)
+               && !sitePatch.stratigraphicUnits.empty()
+               && std::isfinite(zeroPatch.meanElevationM),
+           "sub-grid-spacing RegionalFieldPatch falls back to barycentric climate/elevation cleanly",
+           regionPatch.meanTemperatureK, sitePatch.meanTemperatureK);
+    bool foundFault = false;
+    for (const auto& f : patch.nearbyFaults) {
+        if (f.id == 77) foundFault = true;
+    }
+    expect(foundFault, "RegionalFieldPatch carries Category 2 persistent structural memory (advected faults)");
+    expect(!patch.stratigraphicUnits.empty(),
+           "RegionalFieldPatch carries Category 1 persistent material memory (stratigraphic units)");
+    expect(std::isfinite(patch.meanElevationM) && patch.meanTemperatureK > 0.0,
+           "RegionalFieldPatch carries Category 3 short-term process memory");
+
+    // Re-publishing an impounded river crossing bumps revision without mutating prior snapshots
+    // and keeps immutable material/structural/process blocks shared.
+    planet::RiverCrossingContract impounded{};
+    impounded.reachId = 99999;
+    impounded.crossingDir = probeDir;
+    impounded.waterSurfaceElevationM = 120.0;
+    impounded.bedElevationM = 95.0;
+    impounded.dischargeM3Yr = 1.5e9;
+    impounded.sedimentBudgetM3.volumeM3 = {1.0e6, 5.0e5, 2.0e5, 1.0e5};
+    impounded.impounded = true;
+    const size_t beforeCount = s1.riverCrossings->size();
+    planet::republishRiverCrossing(w, impounded);
+    const auto s3 = planet::publishWorldSnapshot(w);
+    expect(s1.riverCrossings->size() == beforeCount,
+           "republishRiverCrossing never mutates previously published WorldSnapshot");
+    expect(s3.metadata.snapshotRevision == s1.metadata.snapshotRevision + 1
+               && s3.riverCrossings->size() == beforeCount + 1
+               && s3.materialMemory.get() == s1.materialMemory.get()
+               && s3.structuralMemory.get() == s1.structuralMemory.get()
+               && s3.processMemory.get() == s1.processMemory.get(),
+           "republishRiverCrossing bumps revision and swaps only crossing block");
+    const auto patchAfter = planet::sampleRegionalPatch(w, probeDir, 2.0e6);
+    bool foundImpounded = false;
+    for (const auto& rc : patchAfter.riverCrossings) {
+        if (rc.reachId == 99999 && rc.impounded && rc.revision == s3.metadata.snapshotRevision) {
+            foundImpounded = true;
+        }
+    }
+    expect(foundImpounded, "RegionalFieldPatch reflects re-published impounded RiverCrossingContract");
+
+    // Verify Voronoi-area-weighted landFraction differs from unweighted cell count when cell areas vary.
+    planet::Planet areaProbe = planet::evolvePlanet(77, 10.0e6, 2);
+    areaProbe.ocean.surfaceWater = 1.0e18;
+    areaProbe.ocean.seaLevel = 0.0;
+    const size_t n = size_t(areaProbe.grid->cells);
+    areaProbe.ocean.oceanWet.assign(n, 1);
+    double dryArea = 0.0, totalArea = 0.0;
+    for (size_t i = 0; i < n; ++i) {
+        totalArea += areaProbe.grid->area[i];
+        // Mark the 12 pentagon vertices (smaller Voronoi area than hexagons) as dry.
+        if (areaProbe.grid->degree[i] == 5) {
+            areaProbe.ocean.oceanWet[i] = 0;
+            dryArea += areaProbe.grid->area[i];
+        }
+    }
+    const double weightedExpected = dryArea / totalArea;
+    const double unweightedNaive = 12.0 / double(n);
+    const auto sum = planet::summarizePlanet(areaProbe);
+    expect(std::abs(sum.landFraction - weightedExpected) < 1e-12
+               && std::abs(sum.landFraction - unweightedNaive) > 1e-3,
+           "summarizePlanet uses exact Voronoi-area weighting rather than unweighted cell count",
+           sum.landFraction, weightedExpected);
+
+    // Encapsulated semantic queries execute cleanly with opaque QueryHint.
+    planet::QueryHint hint{};
+    const auto col = planet::samplePlanetTerrain(w, probeDir, &hint);
+    const double meanT = planet::sampleWorldMeanTemperatureK(w, probeDir, &hint);
+    const auto macro = planet::samplePlanetMacroClimate(w.planet, probeDir, &hint);
+    const double ice = planet::samplePlanetMarineSeaIce(w.planet, probeDir, sum.seaLevel, &hint);
+    const auto air = planet::sampleWorldVolcanicAir(w, probeDir, 500.0, w.instant.seconds);
+    const auto ts = planet::sampleWorldTsunami(w, probeDir, 100.0, w.instant.seconds);
+    expect(hint.token >= 0 && std::isfinite(col.ground) && meanT > 0.0
+               && macro.temperatureK > 0.0 && ice >= 0.0 && ice <= 1.0
+               && air.temperature > 0.0 && std::isfinite(ts.height),
+           "encapsulated semantic queries update QueryHint and return finite physical values");
+}
+
+void testSemanticCheckpointGridSpecContracts() {
+    const grid::PlanetaryGridSpec asymSpec{1, 2, 4};
+    const planet::Planet p = planet::evolvePlanet(31415, 10.0e6, asymSpec);
+    expect(planet::planetGridSpec(p) == asymSpec && planet::matchesGridSpec(p, asymSpec)
+               && !planet::matchesProductionProfile(p),
+           "evolvePlanet(PlanetaryGridSpec) stamps exact multi-grid hierarchy");
+
+    const std::vector<uint8_t> bytes = planet::serializePlanet(p);
+    const auto hdr = planet::peekCheckpoint(bytes);
+    expect(hdr.has_value()
+               && hdr->schemaVersion == planet::CheckpointSchemaVersion
+               && hdr->physicsModelVersion == planet::PhysicsModelVersion
+               && hdr->gridSpec == asymSpec,
+           "checkpoint header serializes exact PlanetaryGridSpec and PhysicsModelVersion");
+
+    const auto ok = planet::loadCheckpoint(bytes, nullptr, planet::PhysicsModelVersion, asymSpec);
+    expect(ok.status == planet::CheckpointStatus::Ok && ok.planet.has_value()
+               && planet::planetGridSpec(*ok.planet) == asymSpec
+               && ok.planet->topography.elevation == p.topography.elevation,
+           "checkpoint round-trips asymmetric PlanetaryGridSpec bit-identically");
+
+    const auto badGrid = planet::loadCheckpoint(bytes, nullptr, planet::PhysicsModelVersion, planet::productionGridSpec());
+    expect(badGrid.status == planet::CheckpointStatus::GridSpecMismatch && !badGrid.planet.has_value(),
+           "checkpoint with mismatched PlanetaryGridSpec is rejected with GridSpecMismatch");
+
+    const auto badPhys = planet::loadCheckpoint(bytes, nullptr, planet::PhysicsModelVersion + 1, asymSpec);
+    expect(badPhys.status == planet::CheckpointStatus::PhysicsModelMismatch && !badPhys.planet.has_value(),
+           "checkpoint with mismatched PhysicsModelVersion is rejected with PhysicsModelMismatch");
+
+    // Backward seekPlanet must preserve asymmetric PlanetaryGridSpec instead of collapsing to legacy level.
+    const planet::Planet rewound = planet::seekPlanet(p, 0.0);
+    expect(planet::planetGridSpec(rewound) == asymSpec,
+           "backward seekPlanet preserves exact asymmetric PlanetaryGridSpec");
+
+    // Serializing an uninitialized Planet must return empty bytes rather than writing an unloadable file.
+    planet::Planet emptyPlanet{};
+    expect(planet::serializePlanet(emptyPlanet).empty(),
+           "serializePlanet returns empty buffer for uninitialized Planet");
+}
+
+} // namespace
+
+void testEncapsulationAndCausalityContracts() {
+    std::cerr << "  [1] causal splitting...\n";
+    testCausalWeatherGeologySplitting();
+    std::cerr << "  [2] snapshot/memory/landFraction...\n";
+    testSnapshotSharingMemoryAndLandFraction();
+    std::cerr << "  [3] semantic checkpoints...\n";
+    testSemanticCheckpointGridSpecContracts();
+    std::cerr << "  [MR-2] Encapsulation, causal weather/geology split, snapshot/patch & semantic checkpoints PASS\n";
+}

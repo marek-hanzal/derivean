@@ -231,7 +231,7 @@ struct Game {
     std::optional<GlobalWeatherMap> pendingGlobalWeather;
     double pendingGlobalWeatherAirTime{-1e18};
     StreamView view;
-    int32_t terrainCellHint{-1};
+    planet::QueryHint terrainHint{};
 
     // Authoritative ocean/lake wave field, extensible impulse sources (splashes, landslides, earthquakes, volcanoes),
     // and coastal weather environment for porous infiltration and evaporation.

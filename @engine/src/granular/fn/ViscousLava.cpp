@@ -2,12 +2,13 @@
 // thermal seeding, 6-neighbor Fourier conduction, Stefan-Boltzmann + wind radiative/convective
 // cooling (Harris et al. 2007; Keszthelyi et al. 2003), crust solidification, and Hulme (1974)
 // Bingham 1/16 height-step viscous slumping (~510 lines).
-#include "planet/fn/SurfaceContext.hpp"
 #include "granular/type/ViscousLava.hpp"
-#include "terrain/fn/Terrain.hpp"
 #include "game/type/Game.hpp"
 #include "game/type/WorldProjection.hpp"
 #include "material/constant/Materials.hpp"
+#include "planet/fn/WorldQuery.hpp"
+#include "planet/fn/WorldSnapshot.hpp"
+#include "terrain/fn/Terrain.hpp"
 #include "voxel/constant/Materials.hpp"
 
 #include <algorithm>
@@ -135,17 +136,17 @@ void seedChunkLavaThermal(Game& game, Cell chunkKey, bool alreadyMeshed) {
     // Worker-premeshed chunks outside the active cellular bubble already carry exact per-voxel thermal faces.
     if (alreadyMeshed && !nearPlayer) return;
 
-    const double bulkK = std::clamp(game.nature.planetSnapshot ? game.nature.planetSnapshot->climate.surfaceKelvin : 1620.0, 1320.0, 1780.0);
+    const double bulkK = std::clamp(game.nature.planetSnapshot ? planet::planetMeta(*game.nature.planetSnapshot).surfaceKelvin : 1620.0, 1320.0, 1780.0);
     std::array<double, ChunkSide * ChunkSide> colExposure{};
     colExposure.fill(1.0);
     if (game.nature.planetSnapshot) {
-        int32_t hint = -1;
+        planet::QueryHint hint{};
         for (int lz = 0; lz < ChunkSide; ++lz) {
             const double cz = (double(box.min.z + lz) + 0.5) * double(VoxelSize);
             for (int lx = 0; lx < ChunkSide; ++lx) {
                 const double cx = (double(box.min.x + lx) + 0.5) * double(VoxelSize);
                 const geometry::Vec3 u = geometry::normalized(game.anchor.up * game.anchor.radius + game.anchor.east * cx + game.anchor.south * cz);
-                colExposure[size_t(lz * ChunkSide + lx)] = terrain::sampleTerrain(planet::planetTerrainContext(*game.nature.planetSnapshot), u, &hint).primordialExposure;
+                colExposure[size_t(lz * ChunkSide + lx)] = planet::samplePlanetTerrain(*game.nature.planetSnapshot, u, &hint).primordialExposure;
             }
         }
     }
@@ -207,7 +208,7 @@ void seedChunkLavaThermal(Game& game, Cell chunkKey, bool alreadyMeshed) {
 }
 
 void wakeLavaAround(Game& game, Cell center, int radius) {
-    const double bulkK = std::clamp(game.nature.planetSnapshot ? game.nature.planetSnapshot->climate.surfaceKelvin : 1520.0, 1280.0, 1760.0);
+    const double bulkK = std::clamp(game.nature.planetSnapshot ? planet::planetMeta(*game.nature.planetSnapshot).surfaceKelvin : 1520.0, 1280.0, 1760.0);
     for (int dy = -radius; dy <= radius; ++dy) {
         for (int dz = -radius; dz <= radius; ++dz) {
             for (int dx = -radius; dx <= radius; ++dx) {

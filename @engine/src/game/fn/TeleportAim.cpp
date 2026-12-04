@@ -1,9 +1,7 @@
-#include "planet/fn/SurfaceContext.hpp"
 #include "game/fn/TeleportAim.hpp"
-#include "terrain/fn/Terrain.hpp"
-
-#include "planet/fn/WorldQuery.hpp"
 #include "geometry/fn/TangentAnchor.hpp"
+#include "planet/fn/WorldQuery.hpp"
+#include "terrain/fn/Terrain.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -37,7 +35,7 @@ std::optional<AimDestination> resolveAimTeleport(const Game& game, Position dire
     const Position eye = game.physics.eye();
     const planet::Planet& planet = game.nature.sphere.planet;
     const geometry::TangentAnchor& anchor = game.anchor;
-    int32_t hint = -1;
+    planet::QueryHint hint{};
 
     auto sampleAt = [&](double t, double filterMeters, geometry::Vec3& outU) -> double {
         const double px = eye[0] + dir.x * t;
@@ -45,7 +43,7 @@ std::optional<AimDestination> resolveAimTeleport(const Game& game, Position dire
         const double horiz = std::hypot(dir.x * t, dir.z * t);
         const double rayAlt = (eye[1] + dir.y * t) + geometry::horizonDrop(horiz, anchor.radius);
         outU = geometry::normalized(anchor.up * anchor.radius + anchor.east * px + anchor.south * pz);
-        const terrain::TerrainColumn col = terrain::sampleTerrain(planet::planetTerrainContext(planet), outU, &hint, filterMeters);
+        const terrain::TerrainColumn col = planet::samplePlanetTerrain(planet, outU, &hint, filterMeters);
         const double surface = std::max(col.ground, terrain::waterSurface(col));
         return rayAlt - surface;
     };
@@ -78,7 +76,7 @@ std::optional<AimDestination> resolveAimTeleport(const Game& game, Position dire
     const double hitX = eye[0] + dir.x * hi;
     const double hitZ = eye[2] + dir.z * hi;
     hitU = geometry::normalized(anchor.up * anchor.radius + anchor.east * hitX + anchor.south * hitZ);
-    const terrain::TerrainColumn col = terrain::sampleTerrain(planet::planetTerrainContext(planet), hitU, &hint, 0.0);
+    const terrain::TerrainColumn col = planet::samplePlanetTerrain(planet, hitU, &hint, 0.0);
     const double surface = std::max(col.ground, terrain::waterSurface(col));
     const double pad = game.flying ? 6.0 : 1.5;
 

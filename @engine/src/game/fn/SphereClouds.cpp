@@ -2,18 +2,17 @@
 // Bridges global T42 SpectralAir circulation with wind-advected mesoscale fronts/dry-slots, local orographic
 // lift & foehn rain shadows (wind · ∇terrain), physically separated WMO cloud regimes, seamless base-to-tropopause
 // Cumulonimbus supercells, and downwind-sheared ice anvils (incus).
-#include "planet/fn/SurfaceContext.hpp"
 #include "game/fn/SphereClouds.hpp"
 #include "terrain/fn/Terrain.hpp"
 
 #include "core/fn/Noise.hpp"
-#include "weather/constant/Weather.hpp"
-#include "grid/fn/IcoGrid.hpp"
-#include "weather/fn/SpectralAir.hpp"
-#include "planet/fn/WorldQuery.hpp"
 #include "geometry/fn/TangentAnchor.hpp"
+#include "planet/fn/WorldQuery.hpp"
+#include "planet/fn/WorldSnapshot.hpp"
 #include "volcanism/fn/VolcanicAsh.hpp"
 #include "weather/constant/SnowLadder.hpp"
+#include "weather/constant/Weather.hpp"
+#include "weather/fn/SpectralAir.hpp"
 #include "weather/type/CloudGenus.hpp"
 
 #include <algorithm>
@@ -75,8 +74,9 @@ CloudProjection projectSphereClouds(
 
     weather::CloudField& field = proj.field;
     const size_t total = size_t(GridCells) * GridCells;
-    const bool hasOcean = planet.ocean.surfaceWater > 0.0 && planet.ocean.seaLevel > -50000.0;
-    const double sea = weather::weatherDatum((planet).climate);
+    const planet::PlanetSummary pSum = planet::planetMeta(planet);
+    const bool hasOcean = pSum.hasOcean;
+    const double sea = pSum.weatherDatumM;
 
     field.size = GridCells;
     field.cell = CellMetres;
@@ -126,7 +126,7 @@ CloudProjection projectSphereClouds(
     // Pass 1: Sample terrain height, climate anchor, and T42 global air across all 32x32 cells (parallel across rows when `pool` is provided).
     std::vector<CellSample> cells(total);
     const auto runPass1Rows = [&](int zBegin, int zEnd) {
-        int32_t rowHint = -1;
+        planet::QueryHint rowHint{};
         for (int z = zBegin; z < zEnd; ++z) {
             const double lz = proj.origin[1] + (double(z) + 0.5) * CellMetres;
             for (int x = 0; x < GridCells; ++x) {
@@ -134,13 +134,13 @@ CloudProjection projectSphereClouds(
                 const size_t idx = size_t(z) * GridCells + size_t(x);
                 const geometry::Vec3 ecef = geometry::localToEcef(anchor, lx, sea, lz);
                 const geometry::Vec3 uDir = geometry::normalized(ecef);
-                const terrain::TerrainColumn col = terrain::sampleTerrain(planet::planetTerrainContext(planet), uDir, &rowHint, CellMetres);
+                const terrain::TerrainColumn col = planet::samplePlanetTerrain(planet, uDir, &rowHint, CellMetres);
                 const double localGround = std::max(terrain::waterSurface(col), col.ground);
                 const weather::AirSample air = volcanism::sampleVolcanicSpectralAir(airState, uDir, localGround - sea, events, calendarSeconds);
                 const geometry::Vec3 wind = geometry::ecefVectorToLocal(anchor, air.wind);
-                const grid::TriangleSample tri = grid::locateTriangle(*planet.grid, uDir, rowHint);
-                const double macroElev = grid::sampleField(planet.topography.elevation, tri);
-                const double climateT = grid::sampleField(planet.climate.temperature, tri) - LapseRate * (localGround - macroElev);
+                const planet::PlanetMacroClimate macro = planet::samplePlanetMacroClimate(planet, uDir, &rowHint);
+                const double macroElev = macro.elevationM;
+                const double climateT = macro.temperatureK - LapseRate * (localGround - macroElev);
                 cells[idx] = {uDir, air, wind, localGround, macroElev, climateT};
             }
         }
@@ -158,7 +158,7 @@ CloudProjection projectSphereClouds(
     const double upperAng = driftAng * 1.65;
     const double cosU = std::cos(upperAng), sinU = std::sin(upperAng);
     const double cellLifecycle = calendarSeconds / 14400.0; // ~4 h smooth convective cell birth/decay evolution
-    const uint64_t seed = planet.seed;
+    const uint64_t seed = pSum.seed;
 
     std::array<std::vector<AnvilSeed>, GridCells> rowAnvils;
     // Pass 2: Local orographic forcing (wind · ∇h), mesoscale fronts & convective cells, and separated WMO regimes.

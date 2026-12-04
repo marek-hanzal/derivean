@@ -9,6 +9,7 @@
 #include "ocean/fn/SeaLevel.hpp"
 #include "petrology/fn/MagmaComposition.hpp"
 #include "planet/fn/PlanetEvolution.hpp"
+#include "planet/fn/WorldSnapshot.hpp"
 #include "tectonics/fn/Crust.hpp"
 #include "tectonics/fn/Tectonics.hpp"
 #include "weather/fn/Climate.hpp"
@@ -36,14 +37,28 @@ bool stepPlanet(Planet& planet, double dtYears) {
     return true;
 }
 
+Planet evolveStandardPlanet(uint64_t seed, double time, core::Workers* workers,
+                            const EvolutionProgressCallback& onProgress,
+                            const std::atomic<bool>* cancel) {
+    return evolvePlanet(seed, time, productionGridSpec(), workers, onProgress, cancel);
+}
+
 Planet evolvePlanet(uint64_t seed, double time, int icoLevel, core::Workers* workers,
+                    const EvolutionProgressCallback& onProgress,
+                    const std::atomic<bool>* cancel) {
+    return evolvePlanet(seed, time, grid::PlanetaryGridSpec::fromLegacyLevel(icoLevel),
+                        workers, onProgress, cancel);
+}
+
+Planet evolvePlanet(uint64_t seed, double time, grid::PlanetaryGridSpec gridSpec,
+                    core::Workers* workers,
                     const EvolutionProgressCallback& onProgress,
                     const std::atomic<bool>* cancel) {
     Planet planet;
     planet.seed = seed;
     planet.impacts.impactors = std::make_shared<const std::vector<impacts::PrimordialImpactor>>(impacts::seedPrimordialImpactors(seed));
     planet.primitiveSilicaMassFraction = petrology::seedPrimitiveSilica(seed);
-    planet.grids = grid::makePlanetaryGrids(grid::PlanetaryGridSpec::fromLegacyLevel(icoLevel));
+    planet.grids = grid::makePlanetaryGrids(gridSpec);
     planet.grid = planet.grids.tectonic;
     const grid::IcoGrid& grid = *planet.grid;
     const size_t n = size_t(grid.cells);
@@ -144,8 +159,8 @@ Planet evolvePlanet(uint64_t seed, double time, int icoLevel, core::Workers* wor
 Planet seekPlanet(const Planet& checkpoint, double time, core::Workers* workers,
                   const EvolutionProgressCallback& onProgress,
                   const std::atomic<bool>* cancel) {
-    if (!std::isfinite(time) || time < checkpoint.time)
-        return evolvePlanet(checkpoint.seed, time, checkpoint.grid->level, workers, onProgress, cancel);
+    if (!checkpoint.grid || !std::isfinite(time) || time < checkpoint.time)
+        return evolvePlanet(checkpoint.seed, time, planetGridSpec(checkpoint), workers, onProgress, cancel);
 
     Planet planet = checkpoint;
     advanceGeology(planet, time, workers, onProgress, cancel);

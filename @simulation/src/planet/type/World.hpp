@@ -4,11 +4,14 @@
 #include "astronomy/type/Sky.hpp"
 #include "impacts/type/Impacts.hpp"
 #include "planet/type/Planet.hpp"
+#include "planet/type/WorldSnapshot.hpp"
 #include "seismology/type/GeoEvents.hpp"
 #include "tsunami/type/Tsunami.hpp"
 #include "volcanism/type/VolcanicFlow.hpp"
 #include "weather/type/SpectralAir.hpp"
 
+#include <cstdint>
+#include <memory>
 #include <vector>
 
 namespace derivean::planet {
@@ -26,6 +29,18 @@ struct World {
     std::vector<seismology::GeoEvent> visibleEruptions; // active columns and their short post-cutoff tails
     volcanism::VolcanicFlowState volcanicFlows;
     tsunami::TsunamiState tsunamis;
+
+    // Causal clock & immutable snapshot cache state.
+    bool geologyOriginInitialized{false};   // true once geologyOriginSeconds is anchored to instant/pendingYears
+    double geologyOriginSeconds{};          // calendar second where planet.time has pendingYears == 0
+    double geologySyncedPendingYears{};     // last planet.pendingYears synced with geologyOriginSeconds
+    double previousGeologyTimeYears{};      // prior committed geological age for FieldValidityInterval
+    uint64_t snapshotRevision{1};           // monotonically incremented on geology commit or contract republication
+    uint64_t cachedSnapshotRevision{0};
+    std::shared_ptr<const MaterialMemoryBlock> cachedMaterialMemory;
+    std::shared_ptr<const StructuralMemoryBlock> cachedStructuralMemory;
+    std::shared_ptr<const ProcessMemoryBlock> cachedProcessMemory;
+    std::shared_ptr<const std::vector<RiverCrossingContract>> cachedRiverCrossings;
 };
 
 } // namespace derivean::planet

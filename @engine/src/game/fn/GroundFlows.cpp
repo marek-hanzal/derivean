@@ -1,9 +1,10 @@
-#include "planet/fn/SurfaceContext.hpp"
 #include "game/type/GroundFlows.hpp"
 
 #include "game/type/Game.hpp"
 #include "game/type/WorldProjection.hpp"
 #include "particles/type/VoxelContact.hpp"
+#include "planet/fn/WorldQuery.hpp"
+#include "planet/fn/WorldSnapshot.hpp"
 #include "volcanism/fn/VolcanicDeposit.hpp"
 #include "volcanism/fn/VolcanicFlow.hpp"
 
@@ -98,7 +99,7 @@ void integrate(Game& game) {
 float placementContact(const Game& game, geometry::Vec3 ecef) {
     const auto& world = game.nature.sphere;
     // The solver may already have heat that has not reached the geometry publication threshold.
-    const auto& snapshot = world.volcanicFlows.deposits ? world.volcanicFlows.deposits : world.planet.volcanicDeposits;
+    const auto* snapshot = planet::activeVolcanicDeposits(world);
     return snapshot ? float(volcanism::sampleVolcanicDeposit(*snapshot, geometry::normalized(ecef), 0.0).contactSeconds) : 0.0f;
 }
 
@@ -131,7 +132,7 @@ void advanceGroundFlows(Game& game) {
 
 void projectGroundFlows(const Game& game, Frame& frame) {
     const GroundFlows& state = game.groundFlows;
-    const bool currentTerrain = !game.nature.planetSnapshot->volcanicDeposits ||
+    const bool currentTerrain = (!game.nature.planetSnapshot || !planet::planetVolcanicDeposits(*game.nature.planetSnapshot)) ||
                                (game.cubes.pendingRefresh == 0 && refreshedTerrain(game.stream));
     frame.volcanicFlowsReady = state.solverReady && state.pending.empty() && currentTerrain;
     const auto& anchor = game.anchor;

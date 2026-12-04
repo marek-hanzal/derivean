@@ -3,9 +3,15 @@
 #include "geometry/fn/TangentAnchor.hpp"
 #include "planet/type/World.hpp"
 #include "planet/type/WorldSample.hpp"
+#include "planet/type/WorldSnapshot.hpp"
 #include "terrain/type/TerrainColumn.hpp"
+#include "tsunami/type/Tsunami.hpp"
+#include "water/fn/WaterFlow.hpp"
+#include "weather/type/SpectralAir.hpp"
 
 #include <cstdint>
+#include <memory>
+#include <vector>
 
 namespace derivean::core { class Workers; }
 
@@ -25,8 +31,17 @@ void stepWorldWeather(weather::SpectralAir& air, const Planet& planet,
                       const astronomy::Instant& instant, double dtSeconds,
                       core::Workers* workers = nullptr);
 
+// Reports whether a geological commit occurs at or before `calendarSeconds` (used by async weather dispatch
+// so background workers never step across a geological commit boundary).
+bool geologyCommitDueBefore(World& world, double calendarSeconds);
+
+// Returns the calendar second of the next geological commit at or before `horizonSeconds`,
+// or +infinity if no commit occurs by `horizonSeconds`.
+double nextGeologyCommitSeconds(World& world, double horizonSeconds);
+
 // Advances the astronomical clock, continuous planetary physics and spectral atmosphere toward `calendarSeconds`.
-// Integrates complete quarter-hour weather intervals, up to `maxAirSteps` per call, retaining any lag.
+// Splits calendar advances cleanly at every geological commit boundary so every pre-commit weather interval
+// evaluates on the pre-commit surface regardless of step size or `maxAirSteps` budget.
 // Returns true if a geological surface step updated planet elevation / sea level.
 bool advanceWorld(World& world, double calendarSeconds, int maxAirSteps = 8);
 
@@ -35,12 +50,43 @@ geometry::Vec3 findSpawn(const World& world, core::Workers* workers = nullptr);
 
 // Pure 3D ECEF query: answers geology, material (incl. ocean Water), wind, temperature, pressure,
 // humidity, precipitation, dust/chemistry, gravity and Sun/Moon at any 3D point `ecefPos` (m from centre).
-// Pass `precomputedCol` when the caller already evaluated `terrain::sampleTerrain` at the same horizontal direction.
 WorldSample sampleWorld(const World& world, geometry::Vec3 ecefPos, int32_t* cellHint = nullptr,
+                        const terrain::TerrainColumn* precomputedCol = nullptr);
+WorldSample sampleWorld(const World& world, geometry::Vec3 ecefPos, QueryHint& hint,
                         const terrain::TerrainColumn* precomputedCol = nullptr);
 
 // Fast surface-only query at unit direction `unitDir` (returns groundHeight, rockHeight, surface material, etc.).
 WorldSample sampleSurface(const World& world, geometry::Vec3 unitDir, int32_t* cellHint = nullptr);
+WorldSample sampleSurface(const World& world, geometry::Vec3 unitDir, QueryHint& hint);
+
+// Encapsulated terrain, climate, sea-ice, volcanic-air, and tsunami queries for external modules
+// (`@engine`, `@app`, `@render`) without exposing `IcoGrid`, `locateTriangle`, or internal Planet fields.
+terrain::TerrainColumn samplePlanetTerrain(const Planet& planet, geometry::Vec3 unitDir,
+                                           QueryHint* hint = nullptr, double filterMeters = 0.0);
+terrain::TerrainColumn samplePlanetTerrain(const World& world, geometry::Vec3 unitDir,
+                                           QueryHint* hint = nullptr, double filterMeters = 0.0);
+double sampleWorldMeanTemperatureK(const World& world, geometry::Vec3 unitDir, QueryHint* hint = nullptr);
+PlanetMacroClimate samplePlanetMacroClimate(const Planet& planet, geometry::Vec3 unitDir, QueryHint* hint = nullptr);
+double samplePlanetMarineSeaIce(const Planet& planet, geometry::Vec3 unitDir, double seaLevel, QueryHint* hint = nullptr);
+tsunami::TsunamiSample sampleWorldTsunami(const World& world, geometry::Vec3 unitDir,
+                                          double bedDepthM, double calendarSeconds);
+std::vector<tsunami::TsunamiSignal> worldTsunamiSignals(const World& world, geometry::Vec3 unitDir,
+                                                        double calendarSeconds, double horizonM);
+weather::AirSample sampleWorldVolcanicAir(const World& world, geometry::Vec3 unitDir,
+                                          double altitudeAboveRadiusM, double calendarSeconds);
+const volcanism::VolcanicDepositSnapshot* activeVolcanicDeposits(const World& world) noexcept;
+volcanism::VolcanicFlowUpdate advanceWorldVolcanicFlows(World& world, double targetSeconds, int maxQuanta = 128);
+water::WaveForcing computePlanetWaveForcing(
+    const Planet& planet, const geometry::TangentAnchor& anchor,
+    double eyeX, double eyeZ, double windX, double windZ,
+    double seaLevel, double tideHeight,
+    double localCurrentX = 0.0, double localCurrentZ = 0.0, double localBedDepth = 40.0);
+water::WaterFlowGrid buildPlanetWaterFlowGrid(
+    const Planet& planet, geometry::Vec3 moonDir, const geometry::TangentAnchor& anchor,
+    double centerX, double centerZ, double seaLevel, double tideHeight, double springNeap,
+    double windX, double windZ, double calendarSeconds,
+    water::WaterFlowTerrain* terrain = nullptr, core::Workers* pool = nullptr,
+    double refAirTempC = 15.0, double refElevM = 0.0);
 
 // Batched terrain voxel block sampler in a local orthonormal tangent frame (X=east, Y=up, Z=south).
 // Thread-safe: reads only immutable `planet`. Returns Air above ground (ocean is represented via `seaLevel`).

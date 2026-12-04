@@ -1,11 +1,11 @@
-// Cohesive background world evolution, live 3D globe preview streaming, disk checkpointing, and landing orchestrator (633 lines).
+// Cohesive background world evolution, live 3D globe preview streaming, disk checkpointing, and landing orchestrator (545 lines).
 #include "runtime/service/WorldLoader.hpp"
 
-#include "astronomy/fn/DeepTime.hpp"
 #include "core/service/Workers.hpp"
-#include "planet/fn/Planet.hpp"
 #include "planet/fn/GlobeMesh.hpp"
+#include "planet/fn/Planet.hpp"
 #include "planet/fn/WorldQuery.hpp"
+#include "planet/fn/WorldSnapshot.hpp"
 #include "threads/type/Threads.hpp"
 
 #include <algorithm>
@@ -21,7 +21,6 @@
 namespace derivean::app {
 namespace {
 
-constexpr int kDefaultIcoLevel = planet::DefaultGridLevel;
 constexpr double kLiveGlobeIntervalSec = 0.28;
 constexpr double kCheckpointIntervalYears = 500.0e6;
 
@@ -33,95 +32,15 @@ bool isCheckpointCacheDisabledByEnv() {
         && std::strcmp(val, "FALSE") != 0;
 }
 
-const char* stageLabelFor(const planet::Planet& planet) {
-    const bool hasOcean = planet.ocean.surfaceWater > 0.0;
-    if (!planet.state.magmaOceanClosed) {
-        return hasOcean ? "Ocean condensation" : "Magma ocean cooling";
-    }
-    if (!hasOcean) {
-        return planet.climate.surfaceKelvin > 1200.0 ? "Red giant remelting" : "Dry stagnant lid";
-    }
-    if (planet.climate.surfaceKelvin > 335.0) return "Moist greenhouse";
-    return "Plate tectonics";
-}
-
-double computeLandPct(const planet::Planet& planet) {
-    const size_t n = planet.topography.elevation.size();
-    if (n == 0) return 0.0;
-    const bool hasOcean = planet.ocean.surfaceWater > 0.0 && planet.ocean.seaLevel > -50000.0;
-    if (!hasOcean) return planet.state.magmaOceanClosed ? 100.0 : 0.0;
-    size_t dry = 0;
-    if (planet.ocean.oceanWet.size() == n) {
-        for (size_t i = 0; i < n; ++i) {
-            if (!planet.ocean.oceanWet[i]) ++dry;
-        }
-    } else {
-        for (size_t i = 0; i < n; ++i) {
-            if (double(planet.topography.elevation[i]) > planet.ocean.seaLevel) ++dry;
-        }
-    }
-    return 100.0 * double(dry) / double(n);
-}
-
 void populateTelemetry(LoadProgress& out, const planet::Planet& planet) {
-    out.surfaceKelvin = planet.climate.surfaceKelvin;
-    out.co2Bar = planet.state.co2Bar;
-    out.landPct = computeLandPct(planet);
-    out.lithosphereKm = planet.state.lithosphereM * 0.001;
-    out.hasOcean = planet.ocean.surfaceWater > 0.0;
-    out.magmaOceanClosed = planet.state.magmaOceanClosed;
-    out.eventCount = planet.events.events.size();
-}
-
-// Lightweight read-only snapshot for live 0.28 s globe previews: copies only the fields
-// read by GameUi hover (`sampleSphereTerrain`), VolcanoInspector, and PlanetaryEvents,
-// skipping heavy `tectonics` (tens of thousands of underthrust vectors), `mantle`, `velocity`,
-// and ocean-solver arrays so neither the worker nor the render thread pays 50k+ malloc/free per frame.
-std::shared_ptr<const planet::Planet> makeGlobePreviewSnapshot(const planet::Planet& pl) {
-    auto snap = std::make_shared<planet::Planet>();
-    snap->grid = pl.grid;
-    snap->seed = pl.seed;
-    snap->time = pl.time;
-    snap->pendingYears = pl.pendingYears;
-    snap->ocean.seaLevel = pl.ocean.seaLevel;
-    snap->ocean.surfaceWater = pl.ocean.surfaceWater;
-    snap->hydrology.freshwaterVolume = pl.hydrology.freshwaterVolume;
-    snap->climate.surfaceKelvin = pl.climate.surfaceKelvin;
-    snap->primitiveSilicaMassFraction = pl.primitiveSilicaMassFraction;
-    snap->state = pl.state;
-    snap->topography.elevation = pl.topography.elevation;
-    snap->crust.geotherm = pl.crust.geotherm;
-    snap->crust.digFloor = pl.crust.digFloor;
-    snap->crust.basement = pl.crust.basement;
-    snap->crust.felsic = pl.crust.felsic;
-    snap->crust.basalt = pl.crust.basalt;
-    snap->crust.sediment = pl.crust.sediment;
-    snap->crust.basaltSediment = pl.crust.basaltSediment;
-    snap->crust.magmaShare = pl.crust.magmaShare;
-    snap->lid.solidLid = pl.lid.solidLid;
-    snap->climate.temperature = pl.climate.temperature;
-    snap->climate.precipitation = pl.climate.precipitation;
-    snap->topography.macroGrad = pl.topography.macroGrad;
-    snap->topography.curvature = pl.topography.curvature;
-    snap->ocean.marinePoolLevel = pl.ocean.marinePoolLevel;
-    snap->ocean.oceanMask = pl.ocean.oceanMask;
-    snap->hydrology.freshwaterLevel = pl.hydrology.freshwaterLevel;
-    snap->hydrology.riverDischarge = pl.hydrology.riverDischarge;
-    snap->crust.magmaticCrust = pl.crust.magmaticCrust;
-    snap->crust.alteredCrust = pl.crust.alteredCrust;
-    snap->impacts.craters = pl.impacts.craters;
-    snap->volcanism.vents = pl.volcanism.vents;
-    snap->events = pl.events;
-    snap->landform = pl.landform;
-    snap->riverWater = pl.riverWater;
-    snap->volcanicDeposits = pl.volcanicDeposits;
-    return snap;
-}
-
-void syncRotationClock(planet::Planet& planet) {
-    const astronomy::PlanetaryRotation rot = astronomy::planetaryRotationAt(planet.time);
-    planet.mantle.dayHours = rot.dayHours;
-    planet.mantle.omega = rot.omegaRadPerSec;
+    const planet::PlanetSummary s = planet::summarizePlanet(planet);
+    out.surfaceKelvin = s.surfaceKelvin;
+    out.co2Bar = s.co2Bar;
+    out.landPct = 100.0 * s.landFraction;
+    out.lithosphereKm = s.lithosphereKm;
+    out.hasOcean = s.hasOcean;
+    out.magmaOceanClosed = s.magmaOceanClosed;
+    out.eventCount = s.eventCount;
 }
 
 } // namespace
@@ -148,7 +67,11 @@ void WorldLoader::join() {
 
 void WorldLoader::rememberCheckpointLocked(std::shared_ptr<const planet::Planet> saved) {
     if (!saved) return;
-    std::erase_if(checkpoints_, [&](const auto& p) { return p->seed == saved->seed && p->time == saved->time; });
+    const planet::PlanetSummary savedSum = planet::planetMeta(*saved);
+    std::erase_if(checkpoints_, [&](const auto& p) {
+        const planet::PlanetSummary ps = planet::planetMeta(*p);
+        return ps.seed == savedSum.seed && ps.ageYears == savedSum.ageYears;
+    });
     checkpoints_.push_back(std::move(saved));
     constexpr size_t maxCheckpoints = 8;
     if (checkpoints_.size() > maxCheckpoints) checkpoints_.erase(checkpoints_.begin());
@@ -157,13 +80,20 @@ void WorldLoader::rememberCheckpointLocked(std::shared_ptr<const planet::Planet>
 void WorldLoader::launchEvolutionLocked(Request request, std::shared_ptr<const planet::Planet> resumeFrom) {
     join();
     auto isUsableCheckpoint = [&](const std::shared_ptr<const planet::Planet>& p) {
-        return p && p->seed == request.seed && p->grid && p->grid->level == kDefaultIcoLevel && p->time <= request.ageYears;
+        if (!p || !planet::matchesProductionProfile(*p)) return false;
+        const planet::PlanetSummary s = planet::planetMeta(*p);
+        return s.seed == request.seed && s.ageYears <= request.ageYears;
     };
     std::shared_ptr<const planet::Planet> ramCheckpoint = isUsableCheckpoint(resumeFrom) ? std::move(resumeFrom) : nullptr;
     if (!ramCheckpoint) {
+        double bestAge = -1.0;
         for (const auto& saved : checkpoints_) {
-            if (isUsableCheckpoint(saved) && (!ramCheckpoint || saved->time > ramCheckpoint->time)) {
-                ramCheckpoint = saved;
+            if (isUsableCheckpoint(saved)) {
+                const double age = planet::planetMeta(*saved).ageYears;
+                if (!ramCheckpoint || age > bestAge) {
+                    ramCheckpoint = saved;
+                    bestAge = age;
+                }
             }
         }
     }
@@ -182,7 +112,7 @@ void WorldLoader::launchEvolutionLocked(Request request, std::shared_ptr<const p
     stopRequested_.store(false, std::memory_order_relaxed);
     evoAbort_.store(false, std::memory_order_relaxed);
 
-    const double initialStart = ramCheckpoint ? ramCheckpoint->time : 0.0;
+    const double initialStart = ramCheckpoint ? planet::planetMeta(*ramCheckpoint).ageYears : 0.0;
     progress_ = {};
     progress_.phase = LoaderPhase::Evolving;
     progress_.stage = ramCheckpoint ? "Resuming from checkpoint" : "Initializing spherical mesh";
@@ -193,13 +123,13 @@ void WorldLoader::launchEvolutionLocked(Request request, std::shared_ptr<const p
     if (ramCheckpoint) populateTelemetry(progress_, *ramCheckpoint);
     lastProgressAt_ = std::chrono::steady_clock::now();
 
-    worker_ = std::thread([this, request, ramCheckpoint = std::move(ramCheckpoint)]() mutable {
+    worker_ = std::thread([this, request, ramCheckpoint = std::move(ramCheckpoint), initialStart]() mutable {
         nameCallingThread("derivean-load");
         const auto start = std::chrono::steady_clock::now();
         auto prevAt = start;
         double prevRunFrac = 0.0;
         double emaRate = 0.0;
-        double startYears = ramCheckpoint ? ramCheckpoint->time : 0.0;
+        double startYears = initialStart;
 
         auto publishProgress = [&](LoaderPhase ph, float frac, const char* stage, double currentYears,
                                    double targetYears, const planet::Planet* planet) {
@@ -241,7 +171,7 @@ void WorldLoader::launchEvolutionLocked(Request request, std::shared_ptr<const p
             planet::GlobeMeshData mesh = planet::buildGlobeMesh(pl, pool, fullDetail);
             auto snap = fullDetail
                 ? std::make_shared<const planet::Planet>(pl)
-                : makeGlobePreviewSnapshot(pl);
+                : planet::makeGlobePreviewSnapshot(pl);
             std::lock_guard lock(mutex_);
             if (!discarded_ && !cancel_.load(std::memory_order_relaxed)) {
                 liveGlobe_ = LiveGlobeUpdate{std::move(mesh), std::move(snap), fullDetail};
@@ -267,49 +197,52 @@ void WorldLoader::launchEvolutionLocked(Request request, std::shared_ptr<const p
             const bool cacheDisabledByEnv = isCheckpointCacheDisabledByEnv();
             std::shared_ptr<const planet::Planet> diskCheckpoint;
             if (readDiskCache_ && !cacheDisabledByEnv) {
-                const double minDiskAge = ramCheckpoint ? ramCheckpoint->time : -1.0;
-                diskCheckpoint = store_.loadNearest(request.seed, kDefaultIcoLevel, request.ageYears, &pool, minDiskAge);
+                const double minDiskAge = ramCheckpoint ? planet::planetMeta(*ramCheckpoint).ageYears : -1.0;
+                diskCheckpoint = store_.loadNearest(request.seed, request.ageYears, &pool, minDiskAge);
             } else if (cacheDisabledByEnv) {
                 std::fprintf(stderr,
                              "[checkpoint] Disk checkpoint cache bypassed (DERIVEAN_DISABLE_CHECKPOINT_CACHE); computing from t = 0\n");
             }
             std::shared_ptr<const planet::Planet> checkpoint = ramCheckpoint;
-            if (diskCheckpoint && diskCheckpoint->seed == request.seed
-                && diskCheckpoint->grid && diskCheckpoint->grid->level == kDefaultIcoLevel
-                && diskCheckpoint->time <= request.ageYears
-                && (!checkpoint || diskCheckpoint->time > checkpoint->time)) {
-                checkpoint = diskCheckpoint;
+            if (diskCheckpoint && planet::matchesProductionProfile(*diskCheckpoint)) {
+                const planet::PlanetSummary diskSum = planet::planetMeta(*diskCheckpoint);
+                const double curAge = checkpoint ? planet::planetMeta(*checkpoint).ageYears : -1.0;
+                if (diskSum.seed == request.seed && diskSum.ageYears <= request.ageYears
+                    && (!checkpoint || diskSum.ageYears > curAge)) {
+                    checkpoint = diskCheckpoint;
+                }
             }
-            startYears = checkpoint ? checkpoint->time : 0.0;
+            startYears = checkpoint ? planet::planetMeta(*checkpoint).ageYears : 0.0;
 
             planet::Planet planet;
             bool surfacePublished = false;
             if (checkpoint) {
                 planet = *checkpoint;
             } else {
-                planet = planet::evolvePlanet(request.seed, 0.0, kDefaultIcoLevel, &pool, {}, &evoAbort_);
+                planet = planet::evolveStandardPlanet(request.seed, 0.0, &pool, {}, &evoAbort_);
                 surfacePublished = !evoAbort_.load(std::memory_order_relaxed);
             }
 
             if (!cancel_.load(std::memory_order_relaxed)) {
+                planet::PlanetSummary curSum = planet::planetMeta(planet);
                 // Stream initial globe preview immediately for interactive globe sessions (never overwrite active world during autoLand seeks).
                 publishProgress(LoaderPhase::Evolving,
-                                request.ageYears > 0.0 ? float(std::clamp(planet.time / request.ageYears, 0.0, 1.0)) : 1.0f,
-                                stageLabelFor(planet), planet.time, request.ageYears, &planet);
+                                request.ageYears > 0.0 ? float(std::clamp(curSum.ageYears / request.ageYears, 0.0, 1.0)) : 1.0f,
+                                curSum.stageLabel, curSum.ageYears, request.ageYears, &planet);
                 if (!request.autoLand) {
                     publishGlobe(planet, &pool, /*fullDetail=*/false);
                 }
 
                 auto lastMeshAt = std::chrono::steady_clock::now();
-                double lastSavedAge = planet.time;
+                double lastSavedAge = curSum.ageYears;
 
-                if (planet.time < request.ageYears && !evoAbort_.load(std::memory_order_relaxed)) {
+                if (curSum.ageYears < request.ageYears && !evoAbort_.load(std::memory_order_relaxed)) {
                     const planet::EvolutionProgressCallback evoCb = [&](const planet::EvolutionProgress& p) {
                         const double absRatio = p.targetYears > 0.0
                             ? std::clamp(p.currentYears / p.targetYears, 0.0, 1.0)
                             : 1.0;
                         const float frac = request.autoLand ? float(0.02 + 0.86 * absRatio) : float(absRatio);
-                        const char* stage = p.planet ? stageLabelFor(*p.planet) : "Plate tectonics";
+                        const char* stage = p.planet ? planet::planetMeta(*p.planet).stageLabel : "Plate tectonics";
                         if (stopRequested_.load(std::memory_order_relaxed)) stage = "Finishing current step...";
                         publishProgress(LoaderPhase::Evolving, frac, stage, p.currentYears, p.targetYears, p.planet);
 
@@ -321,41 +254,46 @@ void WorldLoader::launchEvolutionLocked(Request request, std::shared_ptr<const p
                                     lastMeshAt = now;
                                 }
                             }
+                            const double stepAge = p.currentYears;
                             if (!cacheDisabledByEnv
-                                && p.planet->time - lastSavedAge >= kCheckpointIntervalYears
-                                && p.planet->time + 50.0e6 < request.ageYears) {
+                                && stepAge - lastSavedAge >= kCheckpointIntervalYears
+                                && stepAge + 50.0e6 < request.ageYears) {
                                 store_.save(*p.planet);
-                                lastSavedAge = p.planet->time;
+                                lastSavedAge = stepAge;
                             }
                         }
                     };
                     planet = planet::seekPlanet(planet, request.ageYears, &pool, evoCb, &evoAbort_);
                     surfacePublished = !evoAbort_.load(std::memory_order_relaxed);
-                } else if (planet.time >= request.ageYears) {
+                    curSum = planet::planetMeta(planet);
+                } else if (curSum.ageYears >= request.ageYears) {
                     // Exact cache hit on committed checkpoint time: clear any stale pendingYears from an earlier target.
-                    planet.pendingYears = 0.0;
-                    syncRotationClock(planet);
+                    planet::resetPlanetPendingYears(planet);
+                    planet::syncPlanetRotationClock(planet);
+                    curSum = planet::planetMeta(planet);
                 }
 
                 if (!cancel_.load(std::memory_order_relaxed)) {
                     stopped = stopRequested_.load(std::memory_order_relaxed);
                     if (stopped || !surfacePublished) {
-                        if (stopped) planet.pendingYears = 0.0;
+                        if (stopped) planet::resetPlanetPendingYears(planet);
+                        curSum = planet::planetMeta(planet);
                         publishProgress(LoaderPhase::Evolving,
-                                        request.ageYears > 0.0 ? float(std::clamp(planet.time / request.ageYears, 0.0, 1.0)) : 1.0f,
-                                        "Finalizing planetary surface", planet.time, request.ageYears, &planet);
-                        syncRotationClock(planet);
+                                        request.ageYears > 0.0 ? float(std::clamp(curSum.ageYears / request.ageYears, 0.0, 1.0)) : 1.0f,
+                                        "Finalizing planetary surface", curSum.ageYears, request.ageYears, &planet);
+                        planet::syncPlanetRotationClock(planet);
                         planet::publishPlanetSurface(planet, &pool);
+                        curSum = planet::planetMeta(planet);
                     }
 
-                    if (!cacheDisabledByEnv && planet.time > 0.0) {
+                    if (!cacheDisabledByEnv && curSum.ageYears > 0.0) {
                         store_.save(planet);
                     }
 
                     publishProgress(LoaderPhase::Evolving,
                                     request.autoLand ? 0.88f
-                                                     : (request.ageYears > 0.0 ? float(std::clamp(planet.time / request.ageYears, 0.0, 1.0)) : 1.0f),
-                                    "Building high-detail globe", planet.time, request.ageYears, &planet);
+                                                     : (request.ageYears > 0.0 ? float(std::clamp(curSum.ageYears / request.ageYears, 0.0, 1.0)) : 1.0f),
+                                    "Building high-detail globe", curSum.ageYears, request.ageYears, &planet);
                     finalMesh = planet::buildGlobeMesh(planet, &pool, /*fullDetail=*/true);
                     finalPlanet = std::make_shared<const planet::Planet>(std::move(planet));
 
@@ -367,9 +305,10 @@ void WorldLoader::launchEvolutionLocked(Request request, std::shared_ptr<const p
                     }
 
                     if (request.autoLand && !stopped && !cancel_.load(std::memory_order_relaxed)) {
-                        const double effectiveAge = finalPlanet->time + finalPlanet->pendingYears;
+                        const planet::PlanetSummary fSum = planet::planetMeta(*finalPlanet);
+                        const double effectiveAge = fSum.ageYears + fSum.pendingYears;
                         PlanetOptions options{};
-                        options.seed = finalPlanet->seed;
+                        options.seed = fSum.seed;
                         options.age = effectiveAge;
                         options.checkpointPublished = true;
                         auto game = std::make_unique<Game>(
@@ -382,7 +321,7 @@ void WorldLoader::launchEvolutionLocked(Request request, std::shared_ptr<const p
                         if (!cancel_.load(std::memory_order_relaxed)) {
                             const double ms = std::chrono::duration<double, std::milli>(
                                 std::chrono::steady_clock::now() - start).count();
-                            builtWorld = LoadedWorld{std::move(game), finalMesh, ms, finalPlanet->seed, effectiveAge};
+                            builtWorld = LoadedWorld{std::move(game), finalMesh, ms, fSum.seed, effectiveAge};
                         }
                     }
                 }
@@ -406,15 +345,16 @@ void WorldLoader::launchEvolutionLocked(Request request, std::shared_ptr<const p
             progress_.active = false;
             progress_.stopRequested = false;
         } else if (finalPlanet && !wasCancelled && !discarded_) {
+            const planet::PlanetSummary fSum = planet::planetMeta(*finalPlanet);
             rememberCheckpointLocked(finalPlanet);
             pausedPlanet_ = finalPlanet;
             pausedGlobeMesh_ = std::move(finalMesh);
-            pausedSeed_ = finalPlanet->seed;
+            pausedSeed_ = fSum.seed;
             pausedTargetAge_ = request.ageYears;
             if (resumeTargetAge_ < request.ageYears) resumeTargetAge_ = request.ageYears;
             phase_ = LoaderPhase::PausedOnGlobe;
             progress_.phase = LoaderPhase::PausedOnGlobe;
-            const double effectiveAge = finalPlanet->time + finalPlanet->pendingYears;
+            const double effectiveAge = fSum.ageYears + fSum.pendingYears;
             const double displayTarget = std::max(request.ageYears, resumeTargetAge_);
             progress_.fraction = displayTarget > 0.0
                 ? float(std::clamp(effectiveAge / displayTarget, 0.0, 1.0))
@@ -450,7 +390,8 @@ void WorldLoader::launchLandingLocked(std::shared_ptr<const planet::Planet> plan
     stopRequested_.store(false, std::memory_order_relaxed);
     evoAbort_.store(false, std::memory_order_relaxed);
 
-    const double effectiveAge = planet->time + planet->pendingYears;
+    const planet::PlanetSummary pSum = planet::planetMeta(*planet);
+    const double effectiveAge = pSum.ageYears + pSum.pendingYears;
     progress_.phase = LoaderPhase::Landing;
     progress_.fraction = 0.15f;
     progress_.stage = "Atmosphere & ocean spin-up";
@@ -462,13 +403,13 @@ void WorldLoader::launchLandingLocked(std::shared_ptr<const planet::Planet> plan
     populateTelemetry(progress_, *planet);
     lastProgressAt_ = std::chrono::steady_clock::now();
 
-    worker_ = std::thread([this, planet = std::move(planet), fullMesh = std::move(fullMesh), landingDir, effectiveAge]() mutable {
+    worker_ = std::thread([this, planet = std::move(planet), fullMesh = std::move(fullMesh), landingDir, effectiveAge, seed = pSum.seed]() mutable {
         nameCallingThread("derivean-land");
         const auto start = std::chrono::steady_clock::now();
         std::optional<LoadedWorld> builtWorld;
         try {
             PlanetOptions options{};
-            options.seed = planet->seed;
+            options.seed = seed;
             options.age = effectiveAge;
             options.landingSphere = landingDir;
             options.checkpointPublished = true;
@@ -488,7 +429,7 @@ void WorldLoader::launchLandingLocked(std::shared_ptr<const planet::Planet> plan
             if (!cancel_.load(std::memory_order_relaxed)) {
                 const double ms = std::chrono::duration<double, std::milli>(
                     std::chrono::steady_clock::now() - start).count();
-                builtWorld = LoadedWorld{std::move(game), std::move(fullMesh), ms, planet->seed, effectiveAge};
+                builtWorld = LoadedWorld{std::move(game), std::move(fullMesh), ms, seed, effectiveAge};
             }
         } catch (const std::exception& err) {
             std::fprintf(stderr, "[loader] Planet landing failed: %s\n", err.what());
@@ -561,7 +502,8 @@ void WorldLoader::resumeEvolution() {
     std::lock_guard lock(mutex_);
     if (loading_ || phase_ != LoaderPhase::PausedOnGlobe || !pausedPlanet_) return;
     const double target = std::max(pausedTargetAge_, resumeTargetAge_);
-    if (pausedPlanet_->time + pausedPlanet_->pendingYears + 1.0 >= target) return;
+    const planet::PlanetSummary s = planet::planetMeta(*pausedPlanet_);
+    if (s.ageYears + s.pendingYears + 1.0 >= target) return;
     auto resume = pausedPlanet_;
     launchEvolutionLocked({pausedSeed_, target, /*autoLand=*/false}, std::move(resume));
 }
@@ -569,7 +511,8 @@ void WorldLoader::resumeEvolution() {
 void WorldLoader::stepAge(double deltaYears) {
     std::lock_guard lock(mutex_);
     if (loading_ || phase_ != LoaderPhase::PausedOnGlobe || !pausedPlanet_) return;
-    const double current = pausedPlanet_->time + pausedPlanet_->pendingYears;
+    const planet::PlanetSummary s = planet::planetMeta(*pausedPlanet_);
+    const double current = s.ageYears + s.pendingYears;
     const double nextAge = std::clamp(current + deltaYears, 0.0, 12.2e9);
     if (std::abs(nextAge - current) < 0.5) return;
     auto resume = nextAge >= current ? pausedPlanet_ : nullptr;

@@ -1,7 +1,8 @@
 #pragma once
 
 #include "core/service/Workers.hpp"
-#include "planet/type/Planet.hpp"
+#include "grid/type/PlanetaryGrids.hpp"
+#include "planet/fn/WorldSnapshot.hpp"
 
 #include <cstdint>
 #include <filesystem>
@@ -10,8 +11,8 @@
 
 namespace derivean::app {
 
-// Versioned, CRC32-verified, LZ-compressed on-disk cache of committed `SpherePlanet` geological checkpoints.
-// Files live under `SDL_GetPrefPath("DeRivean", "DeRivean")/checkpoints/v<schema>/` (or an explicit root in tests).
+// Versioned, CRC32-verified, LZ-compressed on-disk cache of committed planetary geological checkpoints.
+// Files live under `SDL_GetPrefPath("DeRivean", "DeRivean")/checkpoints/v<schema>_p<physics>/` (or an explicit root in tests).
 class CheckpointStore {
 public:
     explicit CheckpointStore(std::filesystem::path directory = {}, size_t maxFiles = 32);
@@ -21,11 +22,12 @@ public:
     // Atomically serializes and persists `planet`, then prunes oldest entries above `maxFiles_`.
     bool save(const planet::Planet& planet);
 
-    // Returns the newest valid checkpoint for `(seed, icoLevel)` with `minAgeYears < committedAgeYears <= maxAgeYears`,
+    // Returns the newest valid checkpoint for `(seed, gridSpec)` with `minAgeYears < committedAgeYears <= maxAgeYears`,
     // automatically skipping corrupted or incompatible files and avoiding disk decompression when no file beats `minAgeYears`.
     [[nodiscard]] std::shared_ptr<const planet::Planet> loadNearest(
-        uint64_t seed, int icoLevel, double maxAgeYears, core::Workers* workers = nullptr,
-        double minAgeYears = -1.0);
+        uint64_t seed, double maxAgeYears, core::Workers* workers = nullptr,
+        double minAgeYears = -1.0,
+        grid::PlanetaryGridSpec gridSpec = planet::productionGridSpec());
 
 private:
     void pruneLocked();

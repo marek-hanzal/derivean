@@ -1,6 +1,6 @@
 // Cohesive real-time game loop & floating-origin ENU world session coordinator (918 lines).
-#include "planet/fn/SurfaceContext.hpp"
 #include "game/fn/DebrisSplash.hpp"
+#include "planet/fn/WorldSnapshot.hpp"
 #include "terrain/fn/Terrain.hpp"
 #include "weather/constant/Weather.hpp"
 #include "game/fn/GameWater.hpp"
@@ -90,7 +90,7 @@ bool isSolidAfterReanchor(const Game& game, const geometry::TangentAnchor& ancho
     const double ly = (double(point.y) + 0.5) * double(VoxelSize);
     const double lz = (double(point.z) + 0.5) * double(VoxelSize);
     const geometry::Vec3 u = geometry::normalized(anchor.up * anchor.radius + anchor.east * lx + anchor.south * lz);
-    const terrain::TerrainColumn col = terrain::sampleTerrain(planet::planetTerrainContext(game.nature.sphere.planet), u);
+    const terrain::TerrainColumn col = planet::samplePlanetTerrain(game.nature.sphere, u);
     const Material m = terrain::solidAt(col, u, ly);
     return m != Material::Air && materialInfo(m).matter != Matter::Liquid;
 }
@@ -151,7 +151,7 @@ void move(Game& game, Frame& frame, const Command& command, double scale, const 
     game.jumpQueued = false;
 
     double lowestMoving = game.physics.feet()[1] + 0.035;
-    const bool hasOcean = game.nature.sphere.planet.ocean.surfaceWater > 0.0 && game.waves.seaLevel > -50000.0;
+    const bool hasOcean = planet::planetMeta(game.nature.sphere.planet).hasOcean && game.waves.seaLevel > -50000.0;
     for (auto& body : game.bodies) {
         const auto [lo, hi] = game.physics.extent(body.id);
         const Pose bodyPose = game.physics.pose(body.id);
@@ -613,7 +613,7 @@ void recoverPlayer(Game& game) {
 
 Game::Game(const PlanetOptions& options, const planet::Planet* checkpoint,
            const NatureProgressCallback& onProgress, const std::atomic<bool>* cancel)
-    : nature(NatureOptions{options.seed, options.age, options.threads, planet::DefaultGridLevel, 42, options.checkpointPublished},
+    : nature(NatureOptions{options.seed, options.age, options.threads, 42, options.checkpointPublished},
              checkpoint, onProgress, cancel),
       calendar{options.age, 0} {
     if (cancel && cancel->load(std::memory_order_relaxed)) return;
@@ -638,7 +638,7 @@ Game::Game(const PlanetOptions& options, const planet::Planet* checkpoint,
     start.feet[1] = std::max(start.feet[1], (double(world.voidLevel) * ChunkMeters + 2.0) + 0.1);
     anchor = start.anchor;
     spawn = start.feet;
-    waves.seaLevel = nature.sphere.planet.ocean.seaLevel;
+    waves.seaLevel = planet::planetMeta(nature.sphere.planet).seaLevel;
     physics.bindWorkers(nature.crew ? &*nature.crew : nullptr);
     physics.returnPlayer(spawn);
 }
@@ -656,7 +656,7 @@ Frame advance(Game& game, const Command& command) {
         const geometry::TangentAnchor prevAnchor = game.anchor;
         flushEdits(game);
         const geometry::Vec3 u = geometry::normalized(*command.teleportSphere);
-        const terrain::TerrainColumn col = terrain::sampleTerrain(planet::planetTerrainContext(game.nature.sphere.planet), u);
+        const terrain::TerrainColumn col = planet::samplePlanetTerrain(game.nature.sphere, u);
         const double surface = std::max(col.ground, terrain::waterSurface(col));
         ensurePlayableFloor(game.world, surface);
         const double feetY = surface + (game.flying ? 60.0 : 2.5);
@@ -706,7 +706,8 @@ Frame advance(Game& game, const Command& command) {
         }
     }
 
-    const bool syncAirDue = frame.timeJumped || game.weatherMapAirTime < -1e17 || !game.nature.bgCrew()
+    const bool commitDue = planet::geologyCommitDueBefore(game.nature.sphere, game.calendar.seconds);
+    const bool syncAirDue = commitDue || frame.timeJumped || game.weatherMapAirTime < -1e17 || !game.nature.bgCrew()
                          || !game.nature.planetSnapshot || !game.airJobs.finished;
     bool geologyChanged = false;
     if (syncAirDue) {

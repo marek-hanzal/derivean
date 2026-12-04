@@ -47,7 +47,6 @@ std::vector<seismology::GeoSite> extractWorldGeoSites(const Planet& planet);
 std::vector<seismology::GeoEvent> activeWorldGeoEvents(const Planet& planet,
                                                        const std::vector<seismology::GeoSite>& sites,
                                                        double calendarSeconds);
-volcanism::VolcanicFlowUpdate advanceWorldVolcanicFlows(World& world, double targetSeconds, int maxQuanta = 128);
 aeolian::AeolianWindStep transportPlanetSand(Planet& planet, double years, bool annualClimate,
                                              core::Workers* workers = nullptr,
                                              std::span<tectonics::SurfaceExchange> exchange = {});

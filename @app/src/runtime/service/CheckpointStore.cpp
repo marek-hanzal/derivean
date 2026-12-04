@@ -1,7 +1,7 @@
 #include "runtime/service/CheckpointStore.hpp"
 
 #include "planet/fn/Checkpoint.hpp"
-#include "planet/type/Planet.hpp"
+#include "planet/fn/WorldSnapshot.hpp"
 
 #include <SDL3/SDL.h>
 
@@ -37,12 +37,12 @@ std::filesystem::path resolveDefaultCheckpointDir() {
     return std::filesystem::path(".out") / "checkpoints" / versionDir;
 }
 
-std::string makeCheckpointFilename(const planet::Planet& planet) {
-    const uint64_t ageYears = planet.time > 0.0 ? static_cast<uint64_t>(std::llround(planet.time)) : 0ULL;
-    const int level = planet.grid ? planet.grid->level : planet::DefaultGridLevel;
-    char buf[96];
-    std::snprintf(buf, sizeof(buf), "s%llu_l%d_y%llu.drvc",
-                  static_cast<unsigned long long>(planet.seed), level,
+std::string makeCheckpointFilename(const planet::PlanetSummary& summary) {
+    const uint64_t ageYears = summary.ageYears > 0.0 ? static_cast<uint64_t>(std::llround(summary.ageYears)) : 0ULL;
+    char buf[128];
+    std::snprintf(buf, sizeof(buf), "s%llu_g%d-%d-%d_y%llu.drvc",
+                  static_cast<unsigned long long>(summary.seed),
+                  summary.gridSpec.synopticLevel, summary.gridSpec.tectonicLevel, summary.gridSpec.catchmentLevel,
                   static_cast<unsigned long long>(ageYears));
     return std::string(buf);
 }
@@ -66,7 +66,7 @@ CheckpointStore::CheckpointStore(std::filesystem::path directory, size_t maxFile
       maxFiles_(std::max<size_t>(1, maxFiles)) {}
 
 bool CheckpointStore::save(const planet::Planet& planet) {
-    if (!planet.grid) return false;
+    const planet::PlanetSummary summary = planet::planetMeta(planet);
     const std::vector<uint8_t> bytes = planet::serializePlanet(planet);
     if (bytes.empty()) return false;
 
@@ -75,7 +75,7 @@ bool CheckpointStore::save(const planet::Planet& planet) {
     std::filesystem::create_directories(dir_, ec);
     if (ec) return false;
 
-    const std::filesystem::path finalPath = dir_ / makeCheckpointFilename(planet);
+    const std::filesystem::path finalPath = dir_ / makeCheckpointFilename(summary);
     const uint64_t seq = ++tempSeq_;
     const std::filesystem::path tmpPath = dir_ / (finalPath.filename().string() + ".tmp." + std::to_string(seq));
     {
@@ -104,7 +104,8 @@ bool CheckpointStore::save(const planet::Planet& planet) {
 }
 
 std::shared_ptr<const planet::Planet> CheckpointStore::loadNearest(
-    uint64_t seed, int icoLevel, double maxAgeYears, core::Workers* workers, double minAgeYears) {
+    uint64_t seed, double maxAgeYears, core::Workers* workers, double minAgeYears,
+    grid::PlanetaryGridSpec gridSpec) {
     if (isCheckpointCacheDisabledByEnv()) {
         std::fprintf(stderr,
                      "[checkpoint] Disk checkpoint cache disabled via DERIVEAN_DISABLE_CHECKPOINT_CACHE; bypassing load\n");
@@ -126,10 +127,10 @@ std::shared_ptr<const planet::Planet> CheckpointStore::loadNearest(
         if (!entry.is_regular_file(ec) || ec) { ec.clear(); continue; }
         const std::filesystem::path& p = entry.path();
         if (p.extension() != ".drvc") continue;
-        if (!readFileBytes(p, headerBuf, 64)) continue;
+        if (!readFileBytes(p, headerBuf, planet::CheckpointHeaderBytes)) continue;
         const auto hdr = planet::peekCheckpoint(headerBuf);
         if (!hdr) continue;
-        if (hdr->seed != seed || hdr->icoLevel != icoLevel) continue;
+        if (hdr->seed != seed || hdr->gridSpec != gridSpec) continue;
         if (hdr->physicsModelVersion != planet::PhysicsModelVersion) {
             std::fprintf(stderr,
                          "[checkpoint] Ignoring stale-physics checkpoint %s (cached physicsModelVersion=%u != current %u)\n",
@@ -147,7 +148,7 @@ std::shared_ptr<const planet::Planet> CheckpointStore::loadNearest(
     std::vector<uint8_t> payload;
     for (const Candidate& cand : candidates) {
         if (!readFileBytes(cand.path, payload)) continue;
-        auto loaded = planet::loadCheckpoint(payload, workers, planet::PhysicsModelVersion);
+        auto loaded = planet::loadCheckpoint(payload, workers, planet::PhysicsModelVersion, gridSpec);
         if (loaded.status == planet::CheckpointStatus::Ok && loaded.planet) {
             return std::make_shared<const planet::Planet>(std::move(*loaded.planet));
         }
@@ -155,6 +156,9 @@ std::shared_ptr<const planet::Planet> CheckpointStore::loadNearest(
             std::fprintf(stderr,
                          "[checkpoint] Ignoring stale-physics checkpoint %s (cached physicsModelVersion=%u != current %u)\n",
                          cand.path.string().c_str(), loaded.header->physicsModelVersion, planet::PhysicsModelVersion);
+        } else if (loaded.status == planet::CheckpointStatus::GridSpecMismatch) {
+            std::fprintf(stderr, "[checkpoint] Ignoring mismatched grid-profile checkpoint %s\n",
+                         cand.path.string().c_str());
         } else {
             std::fprintf(stderr, "[checkpoint] Skipping corrupt checkpoint %s\n", cand.path.string().c_str());
         }

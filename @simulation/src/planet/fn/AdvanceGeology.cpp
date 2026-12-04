@@ -76,6 +76,55 @@ double condensationStepYears(const Planet& planet, double maxYears, core::Worker
 
 } // namespace
 
+double ensureNextGeologyStepYears(Planet& planet, double targetYears, core::Workers* workers) {
+    if (planet.nextStepYears > 0.0) return planet.nextStepYears;
+    const bool steamReservoir = vaporWaterVolume(planet) > 0.01 * planet.ledger.waterInventory;
+    const double qMantle = std::max(0.0, planet.state.mantleHeatFlux);
+    const bool rapidlyCooling = qMantle > 1.0;
+    const double thermalStep = qMantle > 0.0
+        ? std::clamp(CoolingStepYears / (4.0 * qMantle), RapidCoolingStepYears, SolidStepYears)
+        : SolidStepYears;
+    double nominal = std::min(steamReservoir ? CoolingStepYears : SolidStepYears, thermalStep);
+    const double rmsBound = planet.lid.rmsLidSpeedMPerYear > 0.0
+        ? 3.0 * planet.lid.rmsLidSpeedMPerYear
+        : planet.lid.peakLidSpeedMPerYear;
+    const double cappedLidPeak = std::min({planet.lid.peakLidSpeedMPerYear, rmsBound, 0.75});
+    const double peakSpeed = std::max(planet.mantle.peakSpeed, cappedLidPeak);
+    if (peakSpeed > 0.0) {
+        const double spectralSpan = std::numbers::pi * geometry::PlanetRadius / (planet.mantle.spectralBasis().truncation + 1);
+        const double cflSpanM = std::min(spectralSpan, 2.0 * petrology::SlabArcOffsetM);
+        nominal = std::min(nominal, cflSpanM / peakSpeed);
+    }
+    const bool outgassing = planet.state.equilibratingMeltKgM2 > 0.0 && !planet.state.magmaOceanClosed;
+    const bool adaptive = steamReservoir || outgassing || rapidlyCooling;
+    const double minimum = adaptive ? std::min(nominal, MinCondensationStepYears) : nominal;
+    if (planet.time + minimum > targetYears) return 0.0;
+    if (adaptive) {
+        profile::StepProfile* prof = profile::activeProfile();
+        profile::ScopedTimer timer(prof ? &prof->condensationUs : nullptr);
+        planet.nextStepYears = condensationStepYears(planet, nominal, workers);
+    } else {
+        planet.nextStepYears = nominal;
+    }
+    return planet.nextStepYears;
+}
+
+double commitSingleGeologyStep(Planet& planet, core::Workers* workers, bool publishSurface) {
+    const double dtYears = planet.nextStepYears;
+    if (!(dtYears > 0.0)) return 0.0;
+    tectonics::TectonicsScratch tectonicsScratch;
+    spectral::SpectralWorkspace spectralWs;
+    MantleFeedbackScratch feedbackScratch;
+    runGeologicalStep(planet, dtYears, workers, &tectonicsScratch, &spectralWs, feedbackScratch);
+    planet.nextStepYears = 0.0;
+    planet.pendingYears = 0.0;
+    const astronomy::PlanetaryRotation rot = astronomy::planetaryRotationAt(planet.time);
+    planet.mantle.dayHours = rot.dayHours;
+    planet.mantle.omega = rot.omegaRadPerSec;
+    if (publishSurface) publishSurfaceInternal(planet, workers);
+    return dtYears;
+}
+
 bool advanceGeology(Planet& planet, double targetYears, core::Workers* workers,
                     const EvolutionProgressCallback& onProgress,
                     const std::atomic<bool>* cancel) {
@@ -98,38 +147,9 @@ bool advanceGeology(Planet& planet, double targetYears, core::Workers* workers,
             planet.mantle.omega = rot.omegaRadPerSec;
             return changed;
         }
-        if (planet.nextStepYears <= 0.0) {
-            const bool steamReservoir = vaporWaterVolume(planet) > 0.01 * planet.ledger.waterInventory;
-            const double qMantle = std::max(0.0, planet.state.mantleHeatFlux);
-            const bool rapidlyCooling = qMantle > 1.0;
-            const double thermalStep = qMantle > 0.0
-                ? std::clamp(CoolingStepYears / (4.0 * qMantle), RapidCoolingStepYears, SolidStepYears)
-                : SolidStepYears;
-            double nominal = std::min(steamReservoir ? CoolingStepYears : SolidStepYears, thermalStep);
-            const double rmsBound = planet.lid.rmsLidSpeedMPerYear > 0.0
-                ? 3.0 * planet.lid.rmsLidSpeedMPerYear
-                : planet.lid.peakLidSpeedMPerYear;
-            const double cappedLidPeak = std::min({planet.lid.peakLidSpeedMPerYear, rmsBound, 0.75});
-            const double peakSpeed = std::max(planet.mantle.peakSpeed, cappedLidPeak);
-            if (peakSpeed > 0.0) {
-                const double spectralSpan = std::numbers::pi * geometry::PlanetRadius / (planet.mantle.spectralBasis().truncation + 1);
-                const double cflSpanM = std::min(spectralSpan, 2.0 * petrology::SlabArcOffsetM);
-                nominal = std::min(nominal, cflSpanM / peakSpeed);
-            }
-            const bool outgassing = planet.state.equilibratingMeltKgM2 > 0.0 && !planet.state.magmaOceanClosed;
-            const bool adaptive = steamReservoir || outgassing || rapidlyCooling;
-            const double minimum = adaptive ? std::min(nominal, MinCondensationStepYears) : nominal;
-            if (planet.time + minimum > targetYears) break;
-            if (adaptive) {
-                profile::StepProfile* prof = profile::activeProfile();
-                profile::ScopedTimer timer(prof ? &prof->condensationUs : nullptr);
-                planet.nextStepYears = condensationStepYears(planet, nominal, workers);
-            } else {
-                planet.nextStepYears = nominal;
-            }
-        }
-        if (planet.time + planet.nextStepYears > targetYears) break;
-        runGeologicalStep(planet, planet.nextStepYears, workers, &tectonicsScratch, &spectralWs, feedbackScratch);
+        const double nextYears = ensureNextGeologyStepYears(planet, targetYears, workers);
+        if (nextYears <= 0.0 || planet.time + nextYears > targetYears) break;
+        runGeologicalStep(planet, nextYears, workers, &tectonicsScratch, &spectralWs, feedbackScratch);
         planet.nextStepYears = 0.0;
         changed = true;
         report();

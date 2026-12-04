@@ -3,13 +3,13 @@
 // Kurganov & Petrova 2007), 3D overhanging breaking "surfer" wave barrels (McCowan 1894),
 // synchronized 1/16 foam spray cubes, river-to-sea currents, 80 kg player & debris wakes,
 // material-conserving Shields (1936) 1/16 erosion/deposition, and optics-decoupled greedy meshing (1121 lines).
-#include "planet/fn/SurfaceContext.hpp"
 #include "water/type/VoxelWaveField.hpp"
-#include "terrain/fn/Terrain.hpp"
 #include "game/type/Game.hpp"
 #include "game/type/WorldProjection.hpp"
 #include "physics/constant/Gravity.hpp"
-#include "tsunami/fn/Tsunami.hpp"
+#include "planet/fn/WorldQuery.hpp"
+#include "planet/fn/WorldSnapshot.hpp"
+#include "terrain/fn/Terrain.hpp"
 #include "voxel/type/CellCache.hpp"
 #include "water/fn/Waves.hpp"
 
@@ -152,28 +152,27 @@ struct BoundaryForcing {
     bool wet{};
 };
 
-BoundaryForcing sampleBoundaryForcing(const Game& game, CellCache<const TerrainChunk>& chunkCache,
-                                      double wx, double wz, double calendarSeconds, int32_t& hint,
+BoundaryForcing sampleBoundaryForcing(const Game& game, const planet::PlanetSummary& pMeta,
+                                      CellCache<const TerrainChunk>& chunkCache,
+                                      double wx, double wz, double calendarSeconds, planet::QueryHint& hint,
                                       bool sampleSubVoxels) {
     BoundaryForcing out{};
-    const planet::Planet& planet = game.nature.sphere.planet;
+    const auto& sphere = game.nature.sphere;
     const geometry::Vec3 dir = geometry::normalized(game.anchor.up * game.anchor.radius + game.anchor.east * wx + game.anchor.south * wz);
-    const terrain::TerrainColumn col = terrain::sampleTerrain(planet::planetTerrainContext(planet), dir, &hint);
-    const bool hasOcean = planet.ocean.surfaceWater > 0.0 && planet.ocean.seaLevel > -50000.0;
+    const terrain::TerrainColumn col = planet::samplePlanetTerrain(sphere, dir, &hint);
+    const bool hasOcean = pMeta.hasOcean;
     // Skip expensive 2x2x25 voxel bed walks on the coarse 1.25 m outer ring or in deep open ocean.
-    out.bedY = (!sampleSubVoxels || (hasOcean && col.oceanConnected && col.ground < planet.ocean.seaLevel - 10.0))
+    out.bedY = (!sampleSubVoxels || (hasOcean && col.oceanConnected && col.ground < pMeta.seaLevel - 10.0))
         ? col.ground
         : sampleBedElevation(game, chunkCache, wx, wz, col.ground);
 
     if (hasOcean && col.oceanConnected) {
-        const double meanSea = planet.ocean.seaLevel + game.waves.tideHeight;
+        const double meanSea = pMeta.seaLevel + game.waves.tideHeight;
         const double bedDepth = std::max(0.0, meanSea - out.bedY);
         // Match Water.vert.slang (foot = 0.0) so outer voxel-wave boundary matches level 1+ WaterSheet elevation.
         const water::WaveSample ws = water::sampleWaveField(game.waves, wx, wz, bedDepth, true, 0.0, &game.waterFlow);
-        const auto& sphere = game.nature.sphere;
-        const auto tsunami = tsunami::sampleTsunami(sphere.tsunamis, planet.grid.get(), planet.ocean,
-                                                    planet.topography.elevation, dir, bedDepth, calendarSeconds);
-        const double eta = planet.ocean.seaLevel + ws.height + tsunami.height;
+        const auto tsunami = planet::sampleWorldTsunami(sphere, dir, bedDepth, calendarSeconds);
+        const double eta = pMeta.seaLevel + ws.height + tsunami.height;
         if (eta > out.bedY + DryEps) {
             out.meanSurfaceY = meanSea;
             out.surfaceY = eta;
@@ -313,6 +312,7 @@ void scrollOrInitGrid(Game& game, VoxelWaveState& st, double calendarSeconds) {
     core::Workers* crew = game.nature.crew ? &*game.nature.crew : nullptr;
 
     if (!st.initialized || st.cells.size() != size_t(N * N)) {
+        const planet::PlanetSummary pMeta = planet::planetMeta(game.nature.sphere.planet);
         st.cells.assign(size_t(N * N), VoxelWaveCell{});
         st.scratch.assign(size_t(N * N), VoxelWaveCell{});
         st.quantCache.assign(size_t(N * N), QuantUnset);
@@ -323,14 +323,14 @@ void scrollOrInitGrid(Game& game, VoxelWaveState& st, double calendarSeconds) {
         st.baseY = int(std::floor(feet[1] / VoxelWaveYEdge));
         std::atomic<bool> anyWet{false};
         runParallel(crew, N, 8, [&](int jBegin, int jEnd) {
-            int32_t hint = -1;
+            planet::QueryHint hint{};
             CellCache<const TerrainChunk> chunkCache;
             bool localWet = false;
             for (int j = jBegin; j < jEnd; ++j) {
                 const double wz = cellWorldZ(st, j);
                 for (int i = 0; i < N; ++i) {
                     const double wx = cellWorldX(st, i);
-                    const BoundaryForcing f = sampleBoundaryForcing(game, chunkCache, wx, wz, calendarSeconds, hint, sampleSubVoxels);
+                    const BoundaryForcing f = sampleBoundaryForcing(game, pMeta, chunkCache, wx, wz, calendarSeconds, hint, sampleSubVoxels);
                     VoxelWaveCell& c = st.cells[idxOf(i, j)];
                     initCellFromForcing(c, f);
                     if (f.wet) localWet = true;
@@ -348,6 +348,7 @@ void scrollOrInitGrid(Game& game, VoxelWaveState& st, double calendarSeconds) {
     const int dz = targetOriginZ - st.originZ;
     if (std::abs(dx) < 8 && std::abs(dz) < 8) return;
 
+    const planet::PlanetSummary pMeta = planet::planetMeta(game.nature.sphere.planet);
     std::fill(st.scratch.begin(), st.scratch.end(), VoxelWaveCell{});
     if (st.quantCache.size() != size_t(N * N)) st.quantCache.assign(size_t(N * N), QuantUnset);
     st.quantScratch.assign(size_t(N * N), QuantUnset);
@@ -355,7 +356,7 @@ void scrollOrInitGrid(Game& game, VoxelWaveState& st, double calendarSeconds) {
     st.originZ = targetOriginZ;
     st.baseY = int(std::floor(feet[1] / VoxelWaveYEdge));
     runParallel(crew, N, 8, [&](int jBegin, int jEnd) {
-        int32_t hint = -1;
+        planet::QueryHint hint{};
         CellCache<const TerrainChunk> chunkCache;
         for (int j = jBegin; j < jEnd; ++j) {
             const int oldJ = j + dz;
@@ -368,7 +369,7 @@ void scrollOrInitGrid(Game& game, VoxelWaveState& st, double calendarSeconds) {
                     st.quantScratch[idxOf(i, j)] = st.quantCache[oldK];
                 } else {
                     const double wx = cellWorldX(st, i);
-                    const BoundaryForcing f = sampleBoundaryForcing(game, chunkCache, wx, wz, calendarSeconds, hint, sampleSubVoxels);
+                    const BoundaryForcing f = sampleBoundaryForcing(game, pMeta, chunkCache, wx, wz, calendarSeconds, hint, sampleSubVoxels);
                     initCellFromForcing(st.scratch[idxOf(i, j)], f);
                 }
             }
@@ -643,8 +644,8 @@ void injectVoxelWaveWake(VoxelWaveState& state, Position pos, Position vel, doub
 
 void stepVoxelWaveRing(Game& game, VoxelWaveState& st, double dt, double calendarSeconds,
                        const VoxelWaveState* parentOuter) {
-    const planet::Planet& planet = game.nature.sphere.planet;
-    if (planet.ocean.surfaceWater <= 0.0 && game.water.bricks.empty()) {
+    const planet::PlanetSummary pMeta = planet::planetMeta(game.nature.sphere.planet);
+    if (!pMeta.hasOcean && game.water.bricks.empty()) {
         if (st.hasWater) ++st.meshRevision;
         st.hasWater = false;
         st.barrels.clear();
@@ -667,7 +668,7 @@ void stepVoxelWaveRing(Game& game, VoxelWaveState& st, double dt, double calenda
     std::atomic<bool> anyWet{!st.barrels.empty()};
     const int bedRow = int(st.stepCount % uint64_t(N));
     runParallel(crew, N, 8, [&](int jBegin, int jEnd) {
-        int32_t hint = -1;
+        planet::QueryHint hint{};
         CellCache<const TerrainChunk> chunkCache;
         bool localWet = false;
         for (int j = jBegin; j < jEnd; ++j) {
@@ -678,7 +679,7 @@ void stepVoxelWaveRing(Game& game, VoxelWaveState& st, double dt, double calenda
                 VoxelWaveCell& c = st.cells[idxOf(i, j)];
                 if (jSponge || iSponge) {
                     const double wx = cellWorldX(st, i);
-                    BoundaryForcing f = sampleBoundaryForcing(game, chunkCache, wx, wz, calendarSeconds, hint, sampleSubVoxels);
+                    BoundaryForcing f = sampleBoundaryForcing(game, pMeta, chunkCache, wx, wz, calendarSeconds, hint, sampleSubVoxels);
                     if (parentOuter && f.wet) {
                         sampleOuterRingForcing(*parentOuter, wx, wz, f);
                     }

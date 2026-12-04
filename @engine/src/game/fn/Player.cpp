@@ -1,16 +1,13 @@
 // Cohesive player locomotion, swimming, walkable freshwater ice, water-current/vortex drift, wind/storm drag, and collision recovery (358 lines).
-#include "volcanism/fn/VolcanicAsh.hpp"
-#include "planet/fn/SurfaceContext.hpp"
 #include "game/type/Player.hpp"
+#include "planet/fn/WorldQuery.hpp"
 #include "terrain/fn/Terrain.hpp"
-#include "weather/constant/Weather.hpp"
-#include "grid/fn/IcoGrid.hpp"
-#include "tsunami/fn/Tsunami.hpp"
-#include "weather/fn/SpectralAir.hpp"
-#include "weather/fn/StormSystems.hpp"
 #include "water/fn/FreshwaterIce.hpp"
 #include "water/fn/WaterFlow.hpp"
 #include "water/fn/Waves.hpp"
+#include "weather/constant/Weather.hpp"
+#include "weather/fn/SpectralAir.hpp"
+#include "weather/fn/StormSystems.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -65,12 +62,12 @@ int bodyKnowledge(const VoxelWorld& world, Position feet) {
 
 bool clearOfGround(const Game& game, Position feet) {
     double highest = -1e30;
-    int32_t hint = -1;
+    planet::QueryHint hint{};
     for (int dz = -1; dz <= 1; ++dz)
         for (int dx = -1; dx <= 1; ++dx) {
             const double lx = feet[0] + dx * ChunkMeters, lz = feet[2] + dz * ChunkMeters;
             const geometry::Vec3 u = geometry::normalized(game.anchor.up * game.anchor.radius + game.anchor.east * lx + game.anchor.south * lz);
-            highest = std::max(highest, terrain::sampleTerrain(planet::planetTerrainContext(game.nature.sphere.planet), u, &hint).ground);
+            highest = std::max(highest, planet::samplePlanetTerrain(game.nature.sphere, u, &hint).ground);
         }
     return feet[1] - highest > SettledClearance;
 }
@@ -79,7 +76,7 @@ bool clearOfGround(const Game& game, Position feet) {
 
 terrain::TerrainColumn footingColumnAt(Game& game, Position point) {
     const geometry::Vec3 u = geometry::normalized(game.anchor.up * game.anchor.radius + game.anchor.east * point[0] + game.anchor.south * point[2]);
-    return terrain::sampleTerrain(planet::planetTerrainContext(game.nature.sphere.planet), u, &game.terrainCellHint);
+    return planet::samplePlanetTerrain(game.nature.sphere, u, &game.terrainHint);
 }
 
 Footing footingAt(Game& game, Position point, const terrain::TerrainColumn* cached) {
@@ -92,8 +89,7 @@ Footing footingAt(Game& game, Position point, const terrain::TerrainColumn* cach
         const water::WaveSample ws = water::sampleWaveField(game.waves, point[0], point[2], bedDepth, true, 0.34, &game.waterFlow);
         const auto& world = game.nature.sphere;
         const auto dir = geometry::normalized(geometry::localToEcef(game.anchor, point[0], 0.0, point[2]));
-        const auto tsunami = tsunami::sampleTsunami(world.tsunamis, world.planet.grid.get(), world.planet.ocean,
-                                                    world.planet.topography.elevation, dir, bedDepth, world.instant.seconds);
+        const auto tsunami = planet::sampleWorldTsunami(world, dir, bedDepth, world.instant.seconds);
         const double surfaceY = col.seaLevel + ws.height + tsunami.height;
         if (surfaceY > col.ground) {
             footing.water = surfaceY;
@@ -107,13 +103,8 @@ Footing footingAt(Game& game, Position point, const terrain::TerrainColumn* cach
     if (depth > (river ? 0.0 : 0.05)) {
         const auto& sw = game.nature.sphere;
         const geometry::Vec3 u = geometry::normalized(geometry::localToEcef(game.anchor, point[0], inlandLevel, point[2]));
-        const auto air = volcanism::sampleVolcanicSpectralAir(sw.air, u, inlandLevel - weather::weatherDatum((sw.planet).climate),
-                                                 sw.activeEvents, sw.instant.seconds);
-        double meanTempC = air.temperature - 273.15;
-        if (sw.planet.grid && sw.planet.climate.temperature.size() == size_t(sw.planet.grid->cells)) {
-            const grid::TriangleSample tri = grid::locateTriangle(*sw.planet.grid, u, game.terrainCellHint);
-            meanTempC = grid::sampleField(sw.planet.climate.temperature, tri) - 273.15;
-        }
+        const auto air = planet::sampleWorldVolcanicAir(sw, u, inlandLevel, sw.instant.seconds);
+        const double meanTempC = planet::sampleWorldMeanTemperatureK(sw, u, &game.terrainHint) - 273.15;
         double flowSpd = geometry::length(col.riverVelocity);
         const bool saline = !river && col.marinePool;
         if (!river) {

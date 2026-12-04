@@ -1,6 +1,5 @@
 // Cohesive real-time local voxel impact excavation, oblique gouging, ballistic ejecta launch,
 // structural collapse integration, and projectile arrest/melt emplacement (~368 lines).
-#include "planet/fn/SurfaceContext.hpp"
 #include "game/fn/ImpactExcavation.hpp"
 #include "terrain/fn/Terrain.hpp"
 #include "game/type/TerrainEdits.hpp"
@@ -81,7 +80,7 @@ LocalImpactOutcome applyLocalImpactStrike(Game& game, Frame& frame, const impact
     if (overrideLocalPos) {
         strikePos = *overrideLocalPos;
     } else {
-        const terrain::TerrainColumn col = terrain::sampleTerrain(planet::planetTerrainContext(game.nature.sphere.planet), ev.unitDir);
+        const terrain::TerrainColumn col = planet::samplePlanetTerrain(game.nature.sphere, ev.unitDir);
         const geometry::Vec3 local = geometry::ecefToLocal(game.anchor, ev.unitDir * (geometry::PlanetRadius + col.ground));
         const Position eye = game.physics.eye();
         if (std::hypot(local.x - eye[0], local.z - eye[2]) > 88.0) return out;
@@ -126,7 +125,7 @@ LocalImpactOutcome applyLocalImpactStrike(Game& game, Frame& frame, const impact
     const double cyM = (center.y + 0.5) * double(VoxelSize);
     const double czM = (center.z + 0.5) * double(VoxelSize);
     const geometry::Vec3 cu = geometry::normalized(game.anchor.up * game.anchor.radius + game.anchor.east * cxM + game.anchor.south * czM);
-    const terrain::TerrainColumn ccol = terrain::sampleTerrain(planet::planetTerrainContext(game.nature.sphere.planet), cu);
+    const terrain::TerrainColumn ccol = planet::samplePlanetTerrain(game.nature.sphere, cu);
     const bool nearFloor = (ccol.ground - cyM) + depthM + 16.0 >= ccol.digFloor;
 
     std::vector<Cell> changed;
@@ -171,7 +170,7 @@ LocalImpactOutcome applyLocalImpactStrike(Game& game, Frame& frame, const impact
                     const double lz = (cz + 0.5) * double(VoxelSize);
                     const geometry::Vec3 uCol = geometry::normalized(game.anchor.up * game.anchor.radius
                                                            + game.anchor.east * lx + game.anchor.south * lz);
-                    const terrain::TerrainColumn sCol = terrain::sampleTerrain(planet::planetTerrainContext(game.nature.sphere.planet), uCol);
+                    const terrain::TerrainColumn sCol = planet::samplePlanetTerrain(game.nature.sphere, uCol);
                     colDigLimitY = sCol.ground - sCol.digFloor;
                 }
                 const int dropVoxels = std::min(depthCells, std::max(1, int(std::round(carveDepth * double(VoxelsPerMeter)))));
