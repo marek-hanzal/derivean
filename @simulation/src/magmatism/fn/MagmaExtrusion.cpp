@@ -1,8 +1,8 @@
 #include "magmatism/fn/HeatPipesInternal.hpp"
 
-#include "mantle/constant/Mantle.hpp"
 #include "mantle/type/MantleSample.hpp"
 #include "petrology/constant/Crust.hpp"
+#include "petrology/constant/Silicate.hpp"
 #include "petrology/fn/ArcFractionation.hpp"
 #include "petrology/fn/DikeAscent.hpp"
 #include "physics/constant/Earth.hpp"
@@ -26,10 +26,10 @@ StreamExtrusionResult computeStreamExtrusion(
     if (!(volume > 0.0)) return out;
 
     const double magmaK = localSurface
-        + std::max(0.0, enthalpy / (volume * petrology::BasaltDensity) - mantle::SilicateFusionJkg) / mantle::SilicateHeatCapacity;
+        + std::max(0.0, enthalpy / (volume * petrology::BasaltDensity) - petrology::SilicateFusionJkg) / petrology::SilicateHeatCapacity;
     const double localMantleK = planet.state.mantlePotentialKelvin
         + std::max(double(planet.mantleTemp[cell]), plumeHit.excessKelvin);
-    const double lidBaseK = std::min(mantle::PrimordialSolidusK, std::max(localSurface, localMantleK));
+    const double lidBaseK = std::min(petrology::PrimordialSolidusK, std::max(localSurface, localMantleK));
     const auto streamExtrusive = [&](double partVol, double partWater, double streamArea, double roofM,
                                      double rSed, double rFel, double rBas,
                                      double liquidDensityKgM3 = petrology::BasaltLiquidDensityKgM3) {
@@ -37,7 +37,7 @@ StreamExtrusionResult computeStreamExtrusion(
         std::array<petrology::DikeRoofLayer, 4> layers{};
         const std::size_t nLayers = buildColumnRoof(roofM, rSed, rFel, rBas, localSurface, lidBaseK, layers);
         return partVol * petrology::dikeExtrusiveShare({streamArea, partVol, partWater, magmaK, seconds,
-                                                        mantle::MantleDensity, liquidDensityKgM3},
+                                                        petrology::MantleDensity, liquidDensityKgM3},
                                                        std::span(layers.data(), nLayers));
     };
     const double beltArea = std::min(area, NeovolcanicBeltWidthM * std::sqrt(area));
@@ -121,7 +121,7 @@ ArcFractionationOutput fractionateArcIntrusive(
     const double felsicVol = reactedBasalt * (petrology::BasaltDensity / petrology::FelsicDensity);
     const double reactedEnthalpy = out.maficIntrusive.enthalpy * volFrac;
     const double daciteEnthalpy = felsicVol * petrology::FelsicDensity
-        * (mantle::SilicateFusionJkg + mantle::SilicateHeatCapacity * std::max(0.0, phase.extractKelvin - localSurface));
+        * (petrology::SilicateFusionJkg + petrology::SilicateHeatCapacity * std::max(0.0, phase.extractKelvin - localSurface));
     const double felsicEnthalpy = std::min(reactedEnthalpy, daciteEnthalpy);
     const double felsicWater = std::min(out.maficIntrusive.water,
         arcIntrusiveWater * std::clamp(reactedBasalt / arcIntrusiveVol, 0.0, 1.0));

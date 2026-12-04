@@ -6,6 +6,7 @@
 #include "mantle/constant/Mantle.hpp"
 #include "mantle/fn/SilicateThermal.hpp"
 #include "petrology/constant/Crust.hpp"
+#include "petrology/constant/Silicate.hpp"
 #include "petrology/fn/CrustFluidDarcy.hpp"
 #include "petrology/fn/CrustHydration.hpp"
 #include "petrology/fn/MaficReaction.hpp"
@@ -57,12 +58,12 @@ void exchangeCrustCell(planet::Planet& planet, std::size_t idx, const CrustExcha
     const double mTemp = ctx.hasMantleTemp ? double(planet.mantleTemp[idx]) : 0.0;
     const double ambientK = planet.state.mantlePotentialKelvin + mTemp;
     const double surfaceK = planet.climate.surfaceKelvin + planet.state.surfaceThermalResponse * mTemp;
-    const double lidBaseK = std::min(mantle::PrimordialSolidusK, std::max(surfaceK, ambientK));
+    const double lidBaseK = std::min(petrology::PrimordialSolidusK, std::max(surfaceK, ambientK));
     const double cratonShare = cratonShareAt(planet, idx);
     const double felsicM0 = planet.crust.felsic[idx] / area;
     const double cellRadProd = felsicM0 > 0.0 ? crustalRadiogenicProductionWm3(ctx.radScale, cratonShare) : 0.0;
     const double remBasaltM = planet.crust.basalt[idx] / area;
-    const double basaltBasePressure = ocean::surfaceOverburden(planet, idx)
+    const double basaltBasePressure = ocean::surfaceOverburden(planet.state.surfacePressurePa, planet.ocean, planet.grid->area, planet.topography.elevation, planet.hydrology.freshwaterCellM3, planet.hydrology.freshwaterLevel, idx)
         + physics::Gravity * (column.basaltBaseLoadKgM2 - petrology::BasaltDensity * remelted / area);
     const double basaltTopPressure = basaltBasePressure - physics::Gravity * petrology::BasaltDensity * remBasaltM;
     const double basaltTopM = std::max(0.0, column.basaltBaseM - basaltM * (petrology::BasaltDensity / column.basaltDensityKgM3));
@@ -88,8 +89,8 @@ void exchangeCrustCell(planet::Planet& planet, std::size_t idx, const CrustExcha
             const double p = std::fma(t, dp, basaltTopPressure);
             const double tempK = std::fma(t, botK - topK, topK);
             const double effRho = petrology::maficEffectiveDensityKgM3(p, tempK, hydFrac, shallowHyd);
-            if (effRho <= mantle::MantleDensity) return 0.0;
-            return std::clamp((effRho - mantle::MantleDensity) / (petrology::ResidualDensity - mantle::MantleDensity), 0.0, 1.0);
+            if (effRho <= petrology::MantleDensity) return 0.0;
+            return std::clamp((effRho - petrology::MantleDensity) / (petrology::ResidualDensity - petrology::MantleDensity), 0.0, 1.0);
         };
         denseBasalt = remBasaltM * activeSpan
             * (GaussWEnd * (unstableShareAt(0.5 - GaussOff) + unstableShareAt(0.5 + GaussOff))
@@ -115,7 +116,7 @@ void exchangeCrustCell(planet::Planet& planet, std::size_t idx, const CrustExcha
         const double cratonDryFactor = cratonShare > 0.0
             ? core::approx::exp(std::clamp(cratonShare * (LogDryWetPref + dryWetExp), 0.0, 15.0)) : 1.0;
         const double localRootViscosity = asthenoVisc * mohoThermalFactor * cratonDryFactor;
-        const double rootRate = RayleighTaylorPrefactor * (petrology::ResidualDensity - mantle::MantleDensity)
+        const double rootRate = RayleighTaylorPrefactor * (petrology::ResidualDensity - petrology::MantleDensity)
             * physics::Gravity * unstableRoot * astronomy::JulianYear / localRootViscosity;
         detached = -core::approx::expm1(-ctx.dtYears * rootRate);
     }
@@ -143,13 +144,13 @@ void exchangeCrustCell(planet::Planet& planet, std::size_t idx, const CrustExcha
                     rigidDepth, planet.crust.felsic[idx] / area, planet.crust.basalt[idx] / area,
                     coverM, surfaceK, spanK / rigidDepth, 1.0, coverSeal);
                 maxBuriedWater = std::max(maxBuriedWater,
-                    dmg * fullBendRoom * area * (mantle::MantleDensity * petrology::SerpentiniteWaterFraction / physics::LiquidEquivalentDensity));
+                    dmg * fullBendRoom * area * (petrology::MantleDensity * petrology::SerpentiniteWaterFraction / physics::LiquidEquivalentDensity));
             }
             if (altered->buriedWater > maxBuriedWater) {
                 const double excess = altered->buriedWater - maxBuriedWater;
                 const double deepBasaltM = std::max(100.0, planet.crust.basalt[idx] / area - petrology::CrustHydrationDepthM);
                 const double donorDepthM = std::max({1000.0, amphDepth, coverM + petrology::CrustHydrationDepthM + 0.5 * deepBasaltM});
-                const double surfPa = ocean::surfaceOverburden(planet, idx);
+                const double surfPa = ocean::surfaceOverburden(planet.state.surfacePressurePa, planet.ocean, planet.grid->area, planet.topography.elevation, planet.hydrology.freshwaterCellM3, planet.hydrology.freshwaterLevel, idx);
                 const double lithoPa = surfPa + physics::Gravity * (coverM * petrology::FelsicDensity
                     + std::max(0.0, donorDepthM - coverM) * petrology::BasaltDensity);
                 const double hydroPa = surfPa + physics::Gravity * physics::LiquidEquivalentDensity * donorDepthM;

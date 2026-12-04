@@ -2,15 +2,33 @@
 
 #include "geometry/type/Vec3.hpp"
 #include "ocean/constant/Salinity.hpp"
-#include "planet/type/Planet.hpp"
+#include "ocean/type/OceanState.hpp"
+#include "radiation/fn/WaterPhase.hpp"
 
 #include <span>
 
 namespace derivean::core { class Workers; }
+namespace derivean::grid { struct IcoGrid; }
 
 namespace derivean::ocean {
 
 inline constexpr double OceanMixedLayerDepthM = 60.0; // m, surface mixed-layer depth for air-sea / upwelling exchange
+
+struct OceanSolveInput {
+    const grid::IcoGrid& grid;
+    std::span<const float> elevation;
+    OceanState& ocean;
+    std::span<const double> freshwaterLevel{};
+    std::span<const float> precipitation{};
+    std::span<const float> magmaShare{};
+    std::span<const double> lavaVolumeM3{};
+    double timeYears{};
+    double omega{};
+    double surfaceKelvin{};
+    double boilingKelvin{};
+    double surfacePressurePa{};
+    radiation::DryGasColumn dryGases{};
+};
 
 // Abyssal deep-ocean temperature (K) coupled to surface temperature and salinity-dependent freezing/density.
 double abyssalOceanKelvin(double surfaceKelvin, double boilingKelvin, double salinity = MatureSalinity);
@@ -26,7 +44,7 @@ double oceanIceCover(double salinity, double surfaceKelvin);
 // coastal & equatorial Ekman upwelling (Ekman 1905), and thermohaline overturning + coupled SST, salinity & sea ice
 // (Stommel 1961; Millero 1978; Budyko 1969) directly on the planet's wet IcoGrid basins.
 // Pass per-cell surface marine winds in `surfaceWind`, or an empty span to fall back to `prevailingWind`.
-void solveOcean(planet::Planet& planet, std::span<const geometry::Vec3> surfaceWind = {},
+void solveOcean(const OceanSolveInput& input, std::span<const geometry::Vec3> surfaceWind = {},
                 core::Workers* workers = nullptr);
 
 } // namespace derivean::ocean

@@ -4,6 +4,7 @@
 #include "core/fn/Exact.hpp"
 #include "geometry/constant/Sphere.hpp"
 #include "mantle/constant/Mantle.hpp"
+#include "petrology/constant/Silicate.hpp"
 #include "physics/constant/Earth.hpp"
 #include "physics/constant/Water.hpp"
 #include "mantle/fn/SilicateThermal.hpp"
@@ -458,11 +459,11 @@ void checkPlumeContinentalRiftingAndCoherentSlabPull() {
     const double fluxDensity = 1.0e-10; // m/s intensive magma flux
     const double areaL5 = 5.0e10, areaQuarter = 1.25e10;
     const double shareL5Short = petrology::dikeExtrusiveShare({areaL5, fluxDensity * areaL5 * 500.0 * astronomy::JulianYear,
-        0.02 * fluxDensity * areaL5 * 500.0 * astronomy::JulianYear, 1520.0, 500.0 * astronomy::JulianYear, mantle::MantleDensity}, roof);
+        0.02 * fluxDensity * areaL5 * 500.0 * astronomy::JulianYear, 1520.0, 500.0 * astronomy::JulianYear, petrology::MantleDensity}, roof);
     const double shareL5Long = petrology::dikeExtrusiveShare({areaL5, fluxDensity * areaL5 * 500'000.0 * astronomy::JulianYear,
-        0.02 * fluxDensity * areaL5 * 500'000.0 * astronomy::JulianYear, 1520.0, 500'000.0 * astronomy::JulianYear, mantle::MantleDensity}, roof);
+        0.02 * fluxDensity * areaL5 * 500'000.0 * astronomy::JulianYear, 1520.0, 500'000.0 * astronomy::JulianYear, petrology::MantleDensity}, roof);
     const double shareQuarterLong = petrology::dikeExtrusiveShare({areaQuarter, fluxDensity * areaQuarter * 500'000.0 * astronomy::JulianYear,
-        0.02 * fluxDensity * areaQuarter * 500'000.0 * astronomy::JulianYear, 1520.0, 500'000.0 * astronomy::JulianYear, mantle::MantleDensity}, roof);
+        0.02 * fluxDensity * areaQuarter * 500'000.0 * astronomy::JulianYear, 1520.0, 500'000.0 * astronomy::JulianYear, petrology::MantleDensity}, roof);
     require(shareL5Short > 0.0 && std::abs(shareL5Short - shareL5Long) < 1.0e-9 &&
             std::abs(shareL5Long - shareQuarterLong) / std::max(1.0e-6, shareL5Long) < 0.15,
             "steady Lister/Giordano dikeExtrusiveShare is dt-invariant and agrees within < 15% under 4x area refinement");
@@ -620,9 +621,9 @@ void checkRigidOceanicInteriorsAndMagmaAssistedRifting() {
     // 1. Intact hydrated oceanic lithosphere at localFriction = 0.25 and oceanic BasalDrag = 1.25e14
     //    must have a rigid plate screening length lambda >= 5,000 km while damaged boundaries drop >100x.
     const rheology::LidStrengthProfile intactOcean = rheology::prepareLidStrengthProfile(
-        288.0, 75'000.0, 0.25, 0.0, 0.0, mantle::PrimordialSolidusK, 0.0, 0.0, 1.0);
+        288.0, 75'000.0, 0.25, 0.0, 0.0, petrology::PrimordialSolidusK, 0.0, 0.0, 1.0);
     const rheology::LidStrengthProfile faultOcean = rheology::prepareLidStrengthProfile(
-        288.0, 75'000.0, 0.25, 0.0, 0.90, mantle::PrimordialSolidusK, 0.0, 0.0, 1.0);
+        288.0, 75'000.0, 0.25, 0.0, 0.90, petrology::PrimordialSolidusK, 0.0, 0.0, 1.0);
     const double intactEta = rheology::lidViscosityForStrain(intactOcean, 1.0e-16, 0.5);
     const double faultEta = rheology::lidViscosityForStrain(faultOcean, 1.0e-15, 0.5);
     const double fastFaultEta = rheology::lidViscosityForStrain(faultOcean, 1.0e-14, 0.5);
@@ -635,19 +636,19 @@ void checkRigidOceanicInteriorsAndMagmaAssistedRifting() {
     //    warm sub-continental asthenosphere (+185 K above solidus) lowers extensional viscosity by >3x
     //    and accelerates extensional rift damage while leaving compressional and oceanic strength unchanged.
     const rheology::LidStrengthProfile coldCont = rheology::prepareLidStrengthProfile(
-        288.0, 120'000.0, 0.55, 0.5, 0.0, mantle::PrimordialSolidusK, 35'000.0, 0.0, 1.0);
+        288.0, 120'000.0, 0.55, 0.5, 0.0, petrology::PrimordialSolidusK, 35'000.0, 0.0, 1.0);
     const rheology::LidStrengthProfile warmCont = rheology::prepareLidStrengthProfile(
-        288.0, 120'000.0, 0.55, 0.5, 0.0, mantle::PrimordialSolidusK + 185.0, 35'000.0, 0.0, 1.0);
+        288.0, 120'000.0, 0.55, 0.5, 0.0, petrology::PrimordialSolidusK + 185.0, 35'000.0, 0.0, 1.0);
     const rheology::LidStrengthProfile warmOcean = rheology::prepareLidStrengthProfile(
-        288.0, 75'000.0, 0.25, 0.0, 0.0, mantle::PrimordialSolidusK + 185.0, 0.0, 0.0, 1.0);
+        288.0, 75'000.0, 0.25, 0.0, 0.0, petrology::PrimordialSolidusK + 185.0, 0.0, 0.0, 1.0);
     const double coldCompEta = rheology::lidViscosityForStrain(coldCont, 1.0e-15, 0.0);
     const double warmCompEta = rheology::lidViscosityForStrain(warmCont, 1.0e-15, 0.0);
     const double coldExtEta = rheology::lidViscosityForStrain(coldCont, 1.0e-15, 1.0);
     const double warmExtEta = rheology::lidViscosityForStrain(warmCont, 1.0e-15, 1.0);
     const double oceanExtCold = rheology::lidViscosityForStrain(intactOcean, 1.0e-15, 1.0);
     const double oceanExtWarm = rheology::lidViscosityForStrain(warmOcean, 1.0e-15, 1.0);
-    const auto coldDmg = rheology::lidDamageEvolution(coldCont, 2.0e-15, 1.0, 288.0, mantle::PrimordialSolidusK, 0.0, 5.0e6, 0.0);
-    const auto warmDmg = rheology::lidDamageEvolution(warmCont, 2.0e-15, 1.0, 288.0, mantle::PrimordialSolidusK + 185.0, 0.0, 5.0e6, 0.0);
+    const auto coldDmg = rheology::lidDamageEvolution(coldCont, 2.0e-15, 1.0, 288.0, petrology::PrimordialSolidusK, 0.0, 5.0e6, 0.0);
+    const auto warmDmg = rheology::lidDamageEvolution(warmCont, 2.0e-15, 1.0, 288.0, petrology::PrimordialSolidusK + 185.0, 0.0, 5.0e6, 0.0);
     require(coldCompEta == warmCompEta && oceanExtCold == oceanExtWarm
             && warmExtEta < coldExtEta / 3.0 && warmDmg.damageRatePerYear > coldDmg.damageRatePerYear,
             "magma-assisted rifting lowers warm continental extensional yield >3x while preserving compression & ocean");
@@ -903,7 +904,9 @@ void checkIssue53TractionDetachedSlabMeltAndCflBounds() {
         std::fill(m.mantle.divergence.begin(), m.mantle.divergence.end(), 0.0);
         constexpr double dtYears = 0.5e6;
         m.lid.divergence[0] = float(53.4 / dtYears);
-        const double expectedMohoM = (ocean::surfaceOverburden(m, 0) / physics::Gravity + 1'125.0 * petrology::BasaltDensity) / mantle::MantleDensity;
+        const double expectedMohoM = (ocean::surfaceOverburden(
+            m.state.surfacePressurePa, m.ocean, m.grid->area, m.topography.elevation,
+            m.hydrology.freshwaterCellM3, m.hydrology.freshwaterLevel, 0) / physics::Gravity + 1'125.0 * petrology::BasaltDensity) / petrology::MantleDensity;
         const magmatism::MeltSupply extreme = magmatism::mantleMeltSupply(m, 0, {}, dtYears);
         const double meltThicknessKm = (extreme.ridgeOpenVolume / area) * 1.0e-3;
         require(extreme.ridgeOpenRoofM >= expectedMohoM - 1.0e-6

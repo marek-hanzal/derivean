@@ -6,6 +6,7 @@
 #include "geometry/constant/Sphere.hpp"
 #include "mantle/constant/Mantle.hpp"
 #include "mantle/fn/SilicateThermal.hpp"
+#include "petrology/constant/Silicate.hpp"
 #include "physics/constant/Earth.hpp"
 
 #include <algorithm>
@@ -34,7 +35,7 @@ constexpr double AdiabaticSlopeM2 = 1.0 / (CoreAdiabatM * CoreAdiabatM);
 constexpr double PhaseSpan = (IronSlopeM2 - AdiabaticSlopeM2) * CoreRadiusM * CoreRadiusM;
 const double PhaseOnsetKelvin = CentralSolidusK * core::exact::exp(-AdiabaticSlopeM2 * CoreRadiusM * CoreRadiusM);
 const double MantleBaseKelvinPerPotential =
-    core::exact::exp(SilicateExpansion * physics::Gravity * MantleShellDepthM / SilicateHeatCapacity);
+    core::exact::exp(petrology::SilicateExpansion * physics::Gravity * MantleShellDepthM / petrology::SilicateHeatCapacity);
 
 // Lower-mantle bridgmanite CMB boundary-layer conductance per planet surface area
 // (Lay et al. 2008; Mitrovica & Forte 2004; Tackley 2012; Ohta et al. 2012; Nimmo 2015).

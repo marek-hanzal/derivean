@@ -115,4 +115,13 @@ LidConductance lidConductance(const grid::IcoGrid* grid,
     return result;
 }
 
+double mobileLidShare(bool hasActiveLid, double rmsLidSpeedMPerYear, double peakLidSpeedMPerYear) {
+    if (!hasActiveLid) return 1.0;
+    // Area-weighted RMS lid speed governs the global mobile-to-stagnant lid transition
+    // (rather than a single outlier cell peak velocity).
+    const double speed = rmsLidSpeedMPerYear > 0.0 ? rmsLidSpeedMPerYear : peakLidSpeedMPerYear;
+    const double t = std::clamp((speed - 0.001) / 0.009, 0.0, 1.0);
+    return t * t * (3.0 - 2.0 * t);
+}
+
 } // namespace derivean::rheology

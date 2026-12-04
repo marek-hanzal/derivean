@@ -7,11 +7,11 @@
 #include "isostasy/fn/ElasticThickness.hpp"
 #include "isostasy/fn/FlexuralSolver.hpp"
 #include "isostasy/fn/SurfaceCut.hpp"
-#include "mantle/constant/Mantle.hpp"
 #include "mantle/fn/Mantle.hpp"
 #include "ocean/constant/SeaLevel.hpp"
 #include "ocean/fn/Marine.hpp"
 #include "petrology/constant/Crust.hpp"
+#include "petrology/constant/Silicate.hpp"
 #include "physics/constant/Earth.hpp"
 #include "physics/constant/Water.hpp"
 #include "tectonics/fn/ColumnLoad.hpp"
@@ -139,7 +139,7 @@ void updateElevation(planet::Planet& planet, core::Workers* workers) {
             if (attachedExcessKg <= 0.0 && planet.tectonics.underthrust.empty() && planet.tectonics.slabPullMass.empty()) {
                 const double slabVol = tectonics::slabVolumeAt(planet, idx);
                 if (slabVol > 0.0)
-                    attachedExcessKg = slabVol * (petrology::BasaltDensity / petrology::ResidualDensity) * (petrology::ResidualDensity - mantle::MantleDensity);
+                    attachedExcessKg = slabVol * (petrology::BasaltDensity / petrology::ResidualDensity) * (petrology::ResidualDensity - petrology::MantleDensity);
             }
             double slabStressOverRhoM = 0.0;
             if (attachedExcessKg > 0.0) {
@@ -184,12 +184,12 @@ void updateElevation(planet::Planet& planet, core::Workers* workers) {
             const double hExt = sedM + lavaM + thrustLoadM;
             ws.externalM[idx] = hExt;
             if (submarine) {
-                double seaHead = ocean::marineLevelAt(planet, idx);
+                double seaHead = ocean::marineLevelAt(planet.ocean, planet.topography.elevation, idx);
                 if (seaHead == ocean::DryWaterLevel) seaHead = planet.ocean.seaLevel;
                 ws.rhs[idx] = (load.airyM + thermal) - ws.kNorm[idx] * hExt - slabStressOverRhoM
                     - (physics::SeawaterDensity / petrology::AsthenosphereDensity) * (seaHead - ReferenceDatum);
             } else {
-                const double waterLoad = (physics::LiquidEquivalentDensity / petrology::AsthenosphereDensity) * ocean::surfaceWaterDepth(planet, idx);
+                const double waterLoad = (physics::LiquidEquivalentDensity / petrology::AsthenosphereDensity) * ocean::surfaceWaterDepth(planet.ocean, planet.grid->area, planet.topography.elevation, planet.hydrology.freshwaterCellM3, planet.hydrology.freshwaterLevel, idx);
                 ws.rhs[idx] = (load.airyM - hExt) - slabStressOverRhoM + thermal - waterLoad;
             }
             ws.flexed[idx] = (canWarmStart && std::isfinite(planet.topography.elevation[idx]))

@@ -6,6 +6,7 @@
 #include "mantle/constant/Mantle.hpp"
 #include "mantle/fn/MantleStokes.hpp"
 #include "mantle/fn/SilicateThermal.hpp"
+#include "petrology/constant/Silicate.hpp"
 #include "physics/constant/Earth.hpp"
 #include "spectral/fn/SpectralBasis.hpp"
 
@@ -29,7 +30,7 @@ double computeMantleStokesScale(double potentialKelvin, double surfaceKelvin) {
     const double deltaTRatio = std::max(0.05, std::max(0.0, potentialKelvin - surfaceKelvin) / ReferenceDeltaT);
     const double blDepthRatio = std::min(MaxBlDepthRatio, core::exact::cbrt(viscRatio / deltaTRatio));
     return solidFraction
-        * (UpperMantleDensity * physics::Gravity * SilicateExpansion * geometry::PlanetRadius * geometry::PlanetRadius
+        * (UpperMantleDensity * physics::Gravity * petrology::SilicateExpansion * geometry::PlanetRadius * geometry::PlanetRadius
            * blDepthRatio / (UpperMantleRefViscosity * viscRatio))
         * astronomy::JulianYear;
 }

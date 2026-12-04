@@ -1,5 +1,6 @@
 // Depth-profile preparation (Byerlee friction, Buck magma-dike tension, Hirth & Kohlstedt pressure
 // activation) and hot-path rigid-cap / shared-stress viscosity evaluation.
+#include "petrology/constant/Silicate.hpp"
 #include "rheology/fn/LidStrengthInternal.hpp"
 
 #include "astronomy/constant/Sky.hpp"
@@ -26,7 +27,7 @@ void prepareLidStrengthProfileInto(double surfaceKelvin, double thicknessM, doub
     constexpr int Layers = 8;
     const double craton = std::clamp(cratonShare, 0.0, 1.0);
     const double dmg = std::clamp(damage, 0.0, 1.0);
-    const double lidBaseK = std::min(mantle::PrimordialSolidusK, std::max({baseKelvin, surfaceKelvin, 150.0}));
+    const double lidBaseK = std::min(petrology::PrimordialSolidusK, std::max({baseKelvin, surfaceKelvin, 150.0}));
     // Reuss (1929) series compliance cap between intact plate interior (MaximumLithosphereViscosity,
     // scaled on dehydrated cratons by the exact Hirth & Kohlstedt 2003 dry/wet olivine contrast)
     // and mature fault zone evaluated at ReferenceStrain (Gao & Wang 2014: 15 MPa / (2 * 1e-15 s^-1) = 7.5e21 Pa s).
@@ -54,7 +55,7 @@ void prepareLidStrengthProfileInto(double surfaceKelvin, double thicknessM, doub
         ? (brittleKeep - frictionFloorShare) / (1.0 - frictionFloorShare)
         : 1.0;
     const double crustDepth = std::max(0.0, felsicM);
-    constexpr double LithoGradPaPerM = mantle::MantleDensity * physics::Gravity;
+    constexpr double LithoGradPaPerM = petrology::MantleDensity * physics::Gravity;
     constexpr double InvDislDenom = 1.0 / (StressExponent * physics::MolarGasConstant);
     constexpr double InvGasConst = 1.0 / physics::MolarGasConstant;
     const double sqrtKpGouge = std::sqrt(1.0 + petrology::MinFaultFriction * petrology::MinFaultFriction) + petrology::MinFaultFriction;
@@ -114,10 +115,10 @@ void prepareLidStrengthProfileInto(double surfaceKelvin, double thicknessM, doub
     // (Davies 1988; Sleep 1990) generates a buoyant basaltic magma column of height
     // (effAnomalyK - MantlePlumeExcessK) / SilicateSolidusDepthSlope (Nikolaou et al. 2019 Eq. A6)
     // cutting continental crust of thickness crustDepth.
-    const double effAnomalyK = std::max(plumeAnomalyK, std::max(0.0, baseKelvin - mantle::PrimordialSolidusK));
+    const double effAnomalyK = std::max(plumeAnomalyK, std::max(0.0, baseKelvin - petrology::PrimordialSolidusK));
     double magmaAssist = 0.0;
     if (crustDepth > 0.0 && effAnomalyK > mantle::MantlePlumeExcessK) {
-        const double meltColumnM = (effAnomalyK - mantle::MantlePlumeExcessK) / mantle::SilicateSolidusDepthSlope;
+        const double meltColumnM = (effAnomalyK - mantle::MantlePlumeExcessK) / petrology::SilicateSolidusDepthSlope;
         magmaAssist = std::clamp(meltColumnM / crustDepth, 0.0, 1.0);
     }
     meta.minEtaDisl = minEtaDisl;

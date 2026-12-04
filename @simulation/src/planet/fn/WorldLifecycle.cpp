@@ -8,12 +8,12 @@
 #include "impacts/fn/Impacts.hpp"
 #include "ocean/constant/SeaLevel.hpp"
 #include "ocean/fn/Marine.hpp"
-#include "ocean/fn/Tsunami.hpp"
 #include "petrology/fn/MagmaComposition.hpp"
 #include "planet/fn/Planet.hpp"
 #include "seismology/fn/GeoEvents.hpp"
 #include "tectonics/fn/Crust.hpp"
 #include "terrain/fn/Terrain.hpp"
+#include "tsunami/fn/Tsunami.hpp"
 #include "volcanism/fn/VolcanicAsh.hpp"
 #include "volcanism/fn/VolcanicFlow.hpp"
 #include "volcanism/fn/VolcanicSource.hpp"
@@ -40,6 +40,20 @@ void refreshGeoEvents(World& world) {
             if (event.kind == seismology::GeoEventKind::Eruption) event.ventElevationM = volcanism::volcanicMouthElevation(world.planet, event);
         for (auto& event : world.visibleEruptions) event.ventElevationM = volcanism::volcanicMouthElevation(world.planet, event);
     }
+}
+
+void refreshTsunamis(World& world, bool bathymetryChanged = false) {
+    const double now = world.instant.seconds;
+    if (!tsunami::tsunamiCatalogueDue(world.tsunamis, now, bathymetryChanged)) return;
+    const auto catalog = seismology::recentTsunamiSources(
+        world.planet, world.geoSites,
+        now + tsunami::TsunamiCatalogueStepSeconds,
+        tsunami::TsunamiHistorySeconds + tsunami::TsunamiCatalogueStepSeconds);
+    std::vector<tsunami::TsunamiEvent> events;
+    events.reserve(catalog.size());
+    for (const auto& ev : catalog) events.push_back({ev.id, ev.startSeconds, ev.magnitude, ev.cell});
+    tsunami::updateTsunamis(world.tsunamis, world.planet.grid.get(), world.planet.ocean,
+                            world.planet.topography.elevation, now, events, bathymetryChanged);
 }
 
 } // namespace
@@ -76,7 +90,7 @@ World makeWorld(Planet geology, double ageYears, int spectralT, core::Workers* w
     world.sky = astronomy::skyAt(world.instant);
     refreshGeoEvents(world);
     world.activeImpacts = impacts::activeImpactEvents(world.planet, world.instant.seconds);
-    ocean::updateTsunamis(world);
+    refreshTsunamis(world);
     return world;
 }
 
@@ -105,7 +119,7 @@ bool advanceWorld(World& world, double calendarSeconds, int maxAirSteps) {
     }
     refreshGeoEvents(world);
     world.activeImpacts = impacts::activeImpactEvents(world.planet, world.instant.seconds);
-    ocean::updateTsunamis(world, geologyChanged);
+    refreshTsunamis(world, geologyChanged);
     return geologyChanged;
 }
 
@@ -128,14 +142,14 @@ geometry::Vec3 findSpawn(const World& world, core::Workers* workers) {
                 continue;
             }
             const double bed = planet.topography.elevation[size_t(c)];
-            if (ocean::marineWetAt(planet, size_t(c))) continue;
+            if (ocean::marineWetAt(planet.ocean, planet.topography.elevation, size_t(c))) continue;
             double datum = planet.ocean.seaLevel;
             bool nearSea = false;
             double maxDiff = 0;
             const uint8_t deg = grid.degree[size_t(c)];
             for (uint8_t k = 0; k < deg; ++k) {
                 const int32_t nb = grid.neighbors[size_t(c)][k];
-                const double head = ocean::marineLevelAt(planet, size_t(nb));
+                const double head = ocean::marineLevelAt(planet.ocean, planet.topography.elevation, size_t(nb));
                 if (head != ocean::DryWaterLevel && head < bed && (!nearSea || head > datum)) {
                     datum = head;
                     nearSea = true;

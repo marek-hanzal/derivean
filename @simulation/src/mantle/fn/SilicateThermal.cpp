@@ -4,6 +4,7 @@
 #include "core/fn/ApproxErf.hpp"
 #include "core/fn/Exact.hpp"
 #include "geometry/constant/Sphere.hpp"
+#include "petrology/constant/Silicate.hpp"
 #include "physics/constant/Codata.hpp"
 #include "physics/constant/Earth.hpp"
 
@@ -15,7 +16,7 @@
 namespace derivean::mantle {
 namespace {
 
-constexpr double Diffusivity = SilicateConductivity / (SilicateDensity * SilicateHeatCapacity);
+constexpr double Diffusivity = petrology::SilicateConductivity / (petrology::SilicateDensity * petrology::SilicateHeatCapacity);
 
 double smooth01(double x) {
     const double t = std::clamp(x, 0.0, 1.0);
@@ -44,10 +45,10 @@ const auto MantleBins = [] {
             : z < 660'000.0 ? 3850.0
             : std::lerp(4380.0, 5560.0, (z - 660'000.0) / (MantleShellDepthM - 660'000.0));
         const double mass = density * dz * (outer * outer + outer * inner + inner * inner) / 3.0;
-        const double adiabat = core::exact::exp(SilicateExpansion * physics::Gravity * z / SilicateHeatCapacity);
+        const double adiabat = core::exact::exp(petrology::SilicateExpansion * physics::Gravity * z / petrology::SilicateHeatCapacity);
         // Abe (1997) linear pressure-depth approximation, Nikolaou et al. (2019) Eq. A6.
-        bins[i] = {mass, adiabat, (PrimordialSolidusK + SilicateSolidusDepthSlope * z) / adiabat,
-                   (PrimordialLiquidusK + 4560.0 * z / 3.0e6) / adiabat};
+        bins[i] = {mass, adiabat, (petrology::PrimordialSolidusK + petrology::SilicateSolidusDepthSlope * z) / adiabat,
+                   (petrology::PrimordialLiquidusK + 4560.0 * z / 3.0e6) / adiabat};
     }
     return bins;
 }();
@@ -71,7 +72,7 @@ const auto EnthalpyCurve = [] {
     for (auto& [kelvin, enthalpy, meltMass] : curve) {
         for (const auto [mass, adiabat, solidus, liquidus] : MantleBins) {
             const double melt = std::clamp((kelvin - solidus) / (liquidus - solidus), 0.0, 1.0);
-            enthalpy += mass * (SilicateHeatCapacity * adiabat * kelvin + SilicateFusionJkg * melt);
+            enthalpy += mass * (petrology::SilicateHeatCapacity * adiabat * kelvin + petrology::SilicateFusionJkg * melt);
             meltMass += mass * melt;
         }
     }
@@ -145,7 +146,7 @@ double effectiveMantleLogViscosity(double potentialKelvin) {
 double mantleNusselt(double potentialKelvin, double surfaceKelvin, double mobileShare) {
     const double deltaK = std::max(0.0, potentialKelvin - surfaceKelvin);
     if (!(deltaK > 0.0)) return 1.0;
-    constexpr double RayleighFactor = SilicateDensity * physics::Gravity * SilicateExpansion
+    constexpr double RayleighFactor = petrology::SilicateDensity * physics::Gravity * petrology::SilicateExpansion
         * MantleShellDepthM * MantleShellDepthM * MantleShellDepthM / Diffusivity;
     const double logVisc = effectiveMantleLogViscosity(potentialKelvin);
     const double rayleigh = RayleighFactor * deltaK / core::approx::exp(logVisc);
@@ -174,7 +175,7 @@ double mantleNusselt(double potentialKelvin, double surfaceKelvin, double mobile
 double solidMantleNusselt(double potentialKelvin, double surfaceKelvin) {
     const double deltaK = std::max(0.0, potentialKelvin - surfaceKelvin);
     if (!(deltaK > 0.0)) return 1.0;
-    constexpr double RayleighFactor = SilicateDensity * physics::Gravity * SilicateExpansion
+    constexpr double RayleighFactor = petrology::SilicateDensity * physics::Gravity * petrology::SilicateExpansion
         * MantleShellDepthM * MantleShellDepthM * MantleShellDepthM / Diffusivity;
     const double rayleigh = RayleighFactor * deltaK / core::approx::exp(mantleSolidLogViscosity(potentialKelvin));
     return std::max(1.0, 0.20 * core::approx::cbrt(rayleigh));

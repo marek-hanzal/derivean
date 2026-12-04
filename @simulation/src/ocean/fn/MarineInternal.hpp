@@ -1,6 +1,6 @@
 #pragma once
 
-#include "planet/type/Planet.hpp"
+#include "ocean/fn/Marine.hpp"
 
 #include <cstdint>
 #include <vector>
@@ -15,6 +15,6 @@ struct MarineWorkspace {
 };
 
 MarineWorkspace& marineWorkspace();
-bool trySettleGlobalOceanFast(planet::Planet& planet, bool calculateTides, bool publishGeometry);
+bool trySettleGlobalOceanFast(const StandingWaterInput& input, bool calculateTides, bool publishGeometry);
 
 } // namespace derivean::ocean

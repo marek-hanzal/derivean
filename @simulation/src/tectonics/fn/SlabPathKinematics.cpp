@@ -2,8 +2,8 @@
 
 #include "astronomy/constant/Sky.hpp"
 #include "core/fn/Approx.hpp"
-#include "mantle/constant/Mantle.hpp"
 #include "petrology/constant/Crust.hpp"
+#include "petrology/constant/Silicate.hpp"
 #include "petrology/fn/CrustHydration.hpp"
 #include "petrology/fn/SlabDehydration.hpp"
 #include "physics/constant/Earth.hpp"
@@ -94,7 +94,7 @@ bool evolveSlabWaterAndHeat(SlabPathIntake& intake, double years, double ambient
         && intake.basaltTemperatureSpanK == 0.0;
     if (!moved && thermalAtEq && intake.thermalExcessKg == 0.0) return false;
 
-    constexpr double diffusivity = mantle::SilicateConductivity / (mantle::MantleDensity * mantle::SilicateHeatCapacity);
+    constexpr double diffusivity = petrology::SilicateConductivity / (petrology::MantleDensity * petrology::SilicateHeatCapacity);
     constexpr double cooling = 0.25 * std::numbers::pi * std::numbers::pi * diffusivity * astronomy::JulianYear;
     constexpr double InvBasaltDensityGravity = 1.0 / (petrology::BasaltDensity * physics::Gravity);
     constexpr double MaxHydratedCrustM = petrology::CrustHydrationDepthM + petrology::BendFaultHydrationDepthM;

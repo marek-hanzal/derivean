@@ -7,8 +7,10 @@
 #include "mantle/fn/SilicateThermal.hpp"
 #include "physics/constant/Codata.hpp"
 #include "physics/constant/Earth.hpp"
+#include "physics/constant/Water.hpp"
+#include "planet/fn/PlanetWater.hpp"
 #include "planet/type/Planet.hpp"
-#include "planet/fn/PlanetHeat.hpp"
+#include "radiation/fn/WaterPhase.hpp"
 #include "magmatism/fn/HeatPipes.hpp"
 #include "tectonics/fn/SlabPath.hpp"
 
@@ -39,7 +41,11 @@ double shallowSlabCarbonMol(const planet::Planet& planet) {
 
 void addAtmosphericCarbon(planet::Planet& planet, double moles) {
     planet.state.co2Bar += moles / CarbonMolPerBar;
-    planet::updateSurfaceBoilingPoint(planet);
+    const auto boiling = radiation::surfaceBoilingPoint(
+        {planet.state.co2Bar * CarbonPaPerBar, planet.state.oxygenBar * CarbonPaPerBar},
+        planet::vaporWaterVolume(planet) * (physics::LiquidEquivalentDensity / CarbonPlanetArea));
+    planet.state.surfacePressurePa = boiling.surfacePressurePa;
+    planet.state.boilingKelvin = boiling.boilingKelvin;
 }
 
 void stepUreyDecarbonation(planet::Planet& planet, double dtYears) {
@@ -112,7 +118,7 @@ void seedCarbon(planet::Planet& planet) {
     const double potential = planet.state.mantlePotentialKelvin;
     const double melt = mantle::mantleMeltMassKgM2(potential);
     const double mantleMass = CarbonPlanetArea * (melt + mantle::mantleSolidMassKgM2(potential));
-    carbon.mantleMol = mantleMass * MantleCarbonDioxideMassFraction / CarbonDioxideMolarKg;
+    carbon.mantleMol = mantleMass * MantleCarbonDioxideMassFraction / chemistry::CarbonDioxideMolarKg;
     carbon.equilibratingMol = MagmaDegassingMantleShare * melt * MantleCarbonDioxideMassFraction / CarbonToColumnMass;
     carbon.inventoryMol = atmosphericCarbonMol(planet) + carbon.mantleMol;
     carbon.silicateCalciumMol = MaficCaMolM3 * planet.ledger.initialBasalt

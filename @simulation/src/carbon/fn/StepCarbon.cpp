@@ -7,7 +7,6 @@
 #include "physics/constant/Water.hpp"
 #include "planet/type/Planet.hpp"
 #include "radiation/fn/WaterPhase.hpp"
-#include "planet/fn/PlanetHeat.hpp"
 #include "planet/fn/PlanetWater.hpp"
 #include "ocean/fn/Ocean.hpp"
 
@@ -81,8 +80,15 @@ void stepCarbon(planet::Planet& planet, double dtYears, core::Workers* workers,
     // Under a sealed Snowball ice lid (openSeaFrac <= 0.01), air-sea gas exchange is blocked
     // consistently for both dtYears > 0 and instantaneous dtYears == 0 post-event calls so
     // volcanic CO₂ accumulates in the atmosphere and cannot equilibrate through solid sea ice.
+    const auto refreshBoiling = [&] {
+        const auto boiling = radiation::surfaceBoilingPoint(
+            {planet.state.co2Bar * CarbonPaPerBar, planet.state.oxygenBar * CarbonPaPerBar},
+            planet::vaporWaterVolume(planet) * (physics::LiquidEquivalentDensity / CarbonPlanetArea));
+        planet.state.surfacePressurePa = boiling.surfacePressurePa;
+        planet.state.boilingKelvin = boiling.boilingKelvin;
+    };
     if (waterKg > 0.0 && lidOpen <= 0.0) {
-        planet::updateSurfaceBoilingPoint(planet);
+        refreshBoiling();
         return;
     }
 
@@ -216,7 +222,7 @@ void stepCarbon(planet::Planet& planet, double dtYears, core::Workers* workers,
     }
     carbon.oceanPH = solution.pH;
     carbon.calciteSaturation = solution.calciteSaturation;
-    planet::updateSurfaceBoilingPoint(planet);
+    refreshBoiling();
 }
 
 } // namespace derivean::carbon

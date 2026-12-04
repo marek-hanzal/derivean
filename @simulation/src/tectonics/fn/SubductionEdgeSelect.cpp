@@ -1,8 +1,8 @@
 #include "tectonics/fn/SubductionInternal.hpp"
 
-#include "mantle/constant/Mantle.hpp"
 #include "mantle/fn/SilicateThermal.hpp"
 #include "petrology/constant/Crust.hpp"
+#include "petrology/constant/Silicate.hpp"
 #include "physics/constant/Earth.hpp"
 #include "planet/type/Planet.hpp"
 #include "rheology/fn/LidStrength.hpp"
@@ -100,11 +100,11 @@ DonorEdgeSelection selectDonorEdges(const planet::Planet& planet, const Subducti
         ? (1.0 - petrology::TrenchSedimentCapacityM / solidSedM) : 0.0;
     sel.scrapedSedExcessKgM2 = sel.entryScrapedShare
         * (isostasy::sedimentVolume(planet, std::size_t(i)) * rock.sedimentShare / cellArea)
-        * (petrology::SedimentDensity - mantle::MantleDensity);
+        * (petrology::SedimentDensity - petrology::MantleDensity);
     sel.entryExcessKgM2 = rock.excessKgM2 - sel.scrapedSedExcessKgM2;
     const double entryEclogiteExcessKgM2 = rock.eclogiteExcessKgM2 - sel.scrapedSedExcessKgM2;
     const double buoyancy = (column.lidM > 0.0 && sel.entryExcessKgM2 > 0.0)
-        ? std::clamp(solid * sel.entryExcessKgM2 / (mantle::MantleDensity * column.lidM), 0.0, 1.0)
+        ? std::clamp(solid * sel.entryExcessKgM2 / (petrology::MantleDensity * column.lidM), 0.0, 1.0)
         : 0.0;
     const bool coherentSlab = !rock.continental && rock.excessKgM2 > 0.0;
     const bool deepNegBuoyant = coherentSlab && solid > 0.0 && entryEclogiteExcessKgM2 > 0.0;

@@ -8,10 +8,10 @@
 
 namespace derivean::grid { struct IcoGrid; }
 
-namespace derivean::ocean {
+namespace derivean::coast {
 
 struct MarineSurface {
-    double head{DryWaterLevel};
+    double head{ocean::DryWaterLevel};
     double open{};
 };
 
@@ -48,4 +48,4 @@ double traceSwellFetch(const grid::IcoGrid& grid, const std::vector<MarineSurfac
 double waveSurplus(const WindWaves& waves, double fetch, double critical, double breaking);
 double platformShelterFactor(double offshoreDepth);
 
-} // namespace derivean::ocean
+} // namespace derivean::coast

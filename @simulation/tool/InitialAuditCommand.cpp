@@ -26,6 +26,7 @@
 #include "ocean/constant/SeaLevel.hpp"
 #include "isostasy/fn/SurfaceElevation.hpp"
 #include "isostasy/fn/SurfaceCut.hpp"
+#include "hydrology/type/RiverWater.hpp"
 #include "ocean/fn/SeaLevel.hpp"
 #include <algorithm>
 #include <cmath>
@@ -94,7 +95,11 @@ planet::Planet makeCustomStart(uint64_t seed, int level, double tpK, double wate
     mantle::refreshMantleStokesVelocity(p.mantle, p.state.mantlePotentialKelvin, p.climate.surfaceKelvin);
     tectonics::stepTectonics(p, 0.0, {}, workers);
     isostasy::updateElevation(p, workers);
-    ocean::solveSeaLevel(p, false);
+    ocean::solveSeaLevel({
+        *p.grid, p.topography.elevation, p.ocean,
+        {p.hydrology.freshwaterCellM3, p.hydrology.freshwaterLevel, p.hydrology.freshwaterVolume},
+        p.riverWater ? p.riverWater->volumeM3 : 0.0, p.ledger.waterInventory,
+        p.crust.primordialMafic.empty() ? std::span<const double>(p.crust.felsic) : std::span<const double>{}}, false);
     return p;
 }
 

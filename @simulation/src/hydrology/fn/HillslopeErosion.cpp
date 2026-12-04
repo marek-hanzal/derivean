@@ -8,7 +8,6 @@
 #include "planet/type/Planet.hpp"
 #include "ocean/fn/Marine.hpp"
 #include "isostasy/fn/SurfaceCut.hpp"
-#include "planet/fn/SurfacePhase.hpp"
 
 #include <algorithm>
 #include <array>
@@ -44,7 +43,7 @@ void erodeHillslopes(planet::Planet& planet, RiverWorkspace& ws, std::span<const
         if (hasMagma && planet.crust.magmaShare[i] >= float(mantle::CriticalMeltFraction)) continue;
         const double elevI = double(planet.topography.elevation[i]);
         const double freshI = hasFreshwater ? planet.hydrology.freshwaterLevel[i] : ocean::DryWaterLevel;
-        if (std::max(freshI, ocean::marineLevelAt(planet, i)) > elevI) continue;
+        if (std::max(freshI, ocean::marineLevelAt(planet.ocean, planet.topography.elevation, i)) > elevI) continue;
         const double availCheck = planet.crust.felsic[i] + planet.crust.basalt[i] + preCover[i]
             + (hasAltered ? planet.crust.alteredCrust[i].residue : 0.0);
         if (!(availCheck > 0.0)) continue;
@@ -60,7 +59,7 @@ void erodeHillslopes(planet::Planet& planet, RiverWorkspace& ws, std::span<const
         for (uint8_t k = 0; k < deg; ++k) {
             const size_t nb = size_t(grid.neighbors[i][k]);
             const double freshNb = hasFreshwater ? planet.hydrology.freshwaterLevel[nb] : ocean::DryWaterLevel;
-            const double baseNb = std::max({double(planet.topography.elevation[nb]), freshNb, ocean::marineLevelAt(planet, nb)});
+            const double baseNb = std::max({double(planet.topography.elevation[nb]), freshNb, ocean::marineLevelAt(planet.ocean, planet.topography.elevation, nb)});
             const double drop = elevI - baseNb;
             if (drop <= 0.0) continue;
             const int32_t eIdx = hasCellEdges ? grid.cellEdges[i][k] : -1;
@@ -120,7 +119,7 @@ void erodeHillslopes(planet::Planet& planet, RiverWorkspace& ws, std::span<const
         const double cutVol = coverCut.volume + rockCut.volume;
         if (!(cutVol > 0.0)) continue;
         releasedWater += rockCut.water;
-        ocean::placeSurfaceWater(planet, i, rockCut.water);
+        ocean::placeSurfaceWater(planet.ocean, planet.hydrology.freshwaterCellM3, planet.hydrology.freshwaterVolume, i, rockCut.water);
         planet.ledger.eroded += cutVol;
         double remF = cutF, remB = cutB;
         for (uint8_t k = 0; k < deg; ++k) {

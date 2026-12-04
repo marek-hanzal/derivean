@@ -6,7 +6,7 @@
 #include "weather/constant/Weather.hpp"
 #include "weather/fn/SpectralAir.hpp"
 #include "planet/fn/WorldQuery.hpp"
-#include "ocean/fn/Tsunami.hpp"
+#include "tsunami/fn/Tsunami.hpp"
 #include "terrain/type/TerrainStream.hpp"
 #include "water/type/WaterTransfer.hpp"
 
@@ -338,7 +338,8 @@ void stepTsunamiCoast(WaterState& water, const VoxelWorld& world, const planet::
         const auto dir = geometry::normalized(geometry::localToEcef(anchor, (baseX + ChunkSide / 2) * VoxelSize,
                                                          0.0, (baseZ + ChunkSide / 2) * VoxelSize));
         // Look a chunk either side of the front before taking any voxel samples.
-        if (ocean::tsunamiSignals(sphere, dir, calendarSeconds, 6.0).empty()) continue;
+        if (tsunami::tsunamiSignals(sphere.tsunamis, sphere.planet.grid.get(), sphere.planet.ocean,
+                                    sphere.planet.topography.elevation, dir, calendarSeconds, 6.0).empty()) continue;
         // The pressure and astronomical tide are evaluated at this coast, never
         // at a player. Hold them constant over a four-metre chunk.
         const double pressureAnomalyPa = sphere.air.pressure.empty() ? 0.0 : water::waterSurfacePressureAnomaly(
@@ -380,7 +381,8 @@ void stepTsunamiCoast(WaterState& water, const VoxelWorld& world, const planet::
                     const double h = sea - (bottom ? *bottom + 1 : bedMin) * VoxelSize;
                     const auto u = geometry::normalized(geometry::localToEcef(anchor, (donor.x + 0.5) * VoxelSize,
                                                                     0.0, (donor.z + 0.5) * VoxelSize));
-                    const auto wave = ocean::sampleTsunami(sphere, u, h, calendarSeconds);
+                    const auto wave = tsunami::sampleTsunami(sphere.tsunamis, sphere.planet.grid.get(), sphere.planet.ocean,
+                                                             sphere.planet.topography.elevation, u, h, calendarSeconds);
                     const auto flow = geometry::ecefVectorToLocal(anchor, wave.velocity);
                     if (wave.height <= 0.0 || flow.x * off.x + flow.z * off.z >= 0.0) continue;
                     const double surface = sea + wave.height;

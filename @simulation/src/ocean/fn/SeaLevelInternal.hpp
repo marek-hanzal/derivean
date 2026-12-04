@@ -1,12 +1,14 @@
 #pragma once
 
-#include "planet/type/Planet.hpp"
+#include "ocean/type/OceanState.hpp"
 
 #include <cstddef>
 #include <cstdint>
 #include <span>
 #include <utility>
 #include <vector>
+
+namespace derivean::grid { struct IcoGrid; }
 
 namespace derivean::ocean {
 
@@ -19,7 +21,8 @@ struct MarineFill {
     size_t overflowEnd{};
 };
 
-void distributeMarineOverflow(planet::Planet& planet, const std::vector<HeapNode>& spillOrder,
+void distributeMarineOverflow(const grid::IcoGrid& grid, OceanState& ocean,
+                              const std::vector<HeapNode>& spillOrder,
                               std::span<const double> baseFloor, std::span<const uint8_t> isSeed,
                               const MarineFill& fill);
 

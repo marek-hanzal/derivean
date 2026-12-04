@@ -8,7 +8,7 @@
 #include "game/type/Game.hpp"
 #include "game/type/WorldProjection.hpp"
 #include "physics/constant/Gravity.hpp"
-#include "ocean/fn/Tsunami.hpp"
+#include "tsunami/fn/Tsunami.hpp"
 #include "voxel/type/CellCache.hpp"
 #include "water/fn/Waves.hpp"
 
@@ -169,7 +169,9 @@ BoundaryForcing sampleBoundaryForcing(const Game& game, CellCache<const TerrainC
         const double bedDepth = std::max(0.0, meanSea - out.bedY);
         // Match Water.vert.slang (foot = 0.0) so outer voxel-wave boundary matches level 1+ WaterSheet elevation.
         const water::WaveSample ws = water::sampleWaveField(game.waves, wx, wz, bedDepth, true, 0.0, &game.waterFlow);
-        const auto tsunami = ocean::sampleTsunami(game.nature.sphere, dir, bedDepth, calendarSeconds);
+        const auto& sphere = game.nature.sphere;
+        const auto tsunami = tsunami::sampleTsunami(sphere.tsunamis, planet.grid.get(), planet.ocean,
+                                                    planet.topography.elevation, dir, bedDepth, calendarSeconds);
         const double eta = planet.ocean.seaLevel + ws.height + tsunami.height;
         if (eta > out.bedY + DryEps) {
             out.meanSurfaceY = meanSea;

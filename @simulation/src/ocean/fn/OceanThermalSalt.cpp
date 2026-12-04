@@ -28,9 +28,10 @@ void accumulateBasinSalinity(const grid::IcoGrid& grid, OceanWorkspace& ws, cons
 
 } // namespace
 
-void solveOceanThermalSalt(planet::Planet& planet, OceanWorkspace& ws, double meanSal, double rhoWater,
+void solveOceanThermalSalt(const OceanSolveInput& input, OceanWorkspace& ws, double meanSal, double rhoWater,
                            core::Workers* workers) {
-    const grid::IcoGrid& grid = *planet.grid;
+    const grid::IcoGrid& grid = input.grid;
+    auto& ocean = input.ocean;
     const size_t n = size_t(grid.cells);
     ws.sst.resize(n);
     ws.sal.resize(n);
@@ -40,12 +41,12 @@ void solveOceanThermalSalt(planet::Planet& planet, OceanWorkspace& ws, double me
     const double salScale = std::min(1.5, meanSal / 35.0);
     const double salLo = std::max(0.0, meanSal * 0.70);
     const double salHi = std::min(350.0, meanSal * 1.26);
-    const double maxSst = planet.state.boilingKelvin;
+    const double maxSst = input.boilingKelvin;
     const double meanFreeze = radiation::seawaterFreezeKelvin(meanSal);
     const double safeMaxSst = std::max(meanFreeze, maxSst);
-    const double deepTemp = abyssalOceanKelvin(planet.climate.surfaceKelvin, maxSst, meanSal);
-    const bool hasMagmaShare = planet.crust.magmaShare.size() == n;
-    const bool hasLavaStock = planet.crust.magmaticCrust.size() == n;
+    const double deepTemp = abyssalOceanKelvin(input.surfaceKelvin, maxSst, meanSal);
+    const bool hasMagmaShare = input.magmaShare.size() == n;
+    const bool hasLavaStock = input.lavaVolumeM3.size() == n;
 
     // Local hydrothermal lava-pool ocean plume heating factor [0..1] strictly on wet
     // lava cells (Lister 1974; Hardee 1980; zero mesh-spacing-dependent neighbor bleed).
@@ -54,10 +55,10 @@ void solveOceanThermalSalt(planet::Planet& planet, OceanWorkspace& ws, double me
         for (int32_t c : ws.wet) {
             const size_t i = size_t(c);
             double heat = 0.0;
-            if (hasMagmaShare && planet.crust.magmaShare[i] > 0.05f)
-                heat = std::max(heat, std::clamp(double(planet.crust.magmaShare[i]), 0.0, 1.0));
+            if (hasMagmaShare && input.magmaShare[i] > 0.05f)
+                heat = std::max(heat, std::clamp(double(input.magmaShare[i]), 0.0, 1.0));
             if (hasLavaStock)
-                heat = std::max(heat, std::clamp((planet.crust.magmaticCrust[i].lava.volume / std::max(grid.area[i], 1.0)) / LavaQuenchSkinM, 0.0, 1.0));
+                heat = std::max(heat, std::clamp((input.lavaVolumeM3[i] / std::max(grid.area[i], 1.0)) / LavaQuenchSkinM, 0.0, 1.0));
             ws.lavaPlumeHeat[i] = heat;
         }
     }
@@ -65,12 +66,12 @@ void solveOceanThermalSalt(planet::Planet& planet, OceanWorkspace& ws, double me
     const auto evalInit = [&](int begin, int end) {
         for (int c = begin; c < end; ++c) {
             const size_t i = size_t(c);
-            ws.eqSst[i] = std::min(oceanTemperatureForInsolation(ws.cosLatV[i], planet.climate.surfaceKelvin), safeMaxSst);
+            ws.eqSst[i] = std::min(oceanTemperatureForInsolation(ws.cosLatV[i], input.surfaceKelvin), safeMaxSst);
             ws.tUnclamped[i] = ws.eqSst[i];
             ws.sst[i] = std::clamp(ws.eqSst[i], meanFreeze, safeMaxSst);
             const double evapArg = (std::abs(ws.sinLatV[i]) - 0.42) / 0.20;
             const double subtropEvap = core::approx::exp(-evapArg * evapArg);
-            const double precipNorm = planet.climate.precipitation.size() == n ? double(planet.climate.precipitation[i]) : 1.0;
+            const double precipNorm = input.precipitation.size() == n ? double(input.precipitation[i]) : 1.0;
             ws.targetSal[i] = meanSal > 0.0
                 ? std::clamp(meanSal + salScale * (2.2 * subtropEvap - 1.1 * (precipNorm - 0.8)), salLo, salHi) : 0.0;
             ws.sal[i] = ws.targetSal[i];
@@ -114,12 +115,12 @@ void solveOceanThermalSalt(planet::Planet& planet, OceanWorkspace& ws, double me
     ws.iceCool.assign(n, 0.0);
     ws.basinIceCoolMean.resize(nBasins);
     ws.sweepRows.resize(ws.wet.size());
-    const astronomy::DeepTime sky = astronomy::deepTimeAt(planet.time);
+    const astronomy::DeepTime sky = astronomy::deepTimeAt(input.timeYears);
     const double orbit = sky.earthOrbitAxis > 0.0 ? sky.earthOrbitAxis : astronomy::EarthOrbitAxis;
     const double meanToaSw = sky.luminosity / (16.0 * std::numbers::pi * orbit * orbit);
     constexpr double AlbedoDiff = 0.64 - 0.07; // sea-ice vs open-ocean albedo contrast (Budyko 1969; Stephens et al. 2015)
     constexpr double EffectiveEmissivity = 0.614; // (255 K / 288 K)^4 effective OLR emissivity (Stephens et al. 2012)
-    const double tRef = std::clamp(planet.climate.surfaceKelvin, 220.0, 320.0);
+    const double tRef = std::clamp(input.surfaceKelvin, 220.0, 320.0);
     const double radSens = std::max(1.5, 4.0 * EffectiveEmissivity * radiation::StefanBoltzmann * tRef * tRef * tRef);
     const double mixedLayerHeatCapJm2K = rhoWater * LiquidWaterHeatCapacityJkgK * MixedDepth;
     const size_t wetCount = ws.wet.size();
@@ -132,7 +133,7 @@ void solveOceanThermalSalt(planet::Planet& planet, OceanWorkspace& ws, double me
             ws.basinArea[b] += grid.area[ci];
         }
         for (size_t b = 0; b < nBasins; ++b)
-            ws.basinMeanSst[b] = ws.basinArea[b] > 0.0 ? ws.basinMeanSst[b] / ws.basinArea[b] : planet.climate.surfaceKelvin;
+            ws.basinMeanSst[b] = ws.basinArea[b] > 0.0 ? ws.basinMeanSst[b] / ws.basinArea[b] : input.surfaceKelvin;
 
         std::fill(ws.overturning.begin(), ws.overturning.end(), std::array<PolarSinking, 2>{});
         for (int32_t i : ws.wet) {
@@ -153,7 +154,7 @@ void solveOceanThermalSalt(planet::Planet& planet, OceanWorkspace& ws, double me
             const bool south = ws.sinLatV[ci] < 0.0;
             const double speed = ws.overturning[size_t(ws.cells[ci].basin)][south].speed;
             const double poleMod = core::approx::sin(std::abs(ws.sinLatV[ci]) * std::numbers::pi);
-            ws.totalVel[ci] = planet.ocean.oceanCurrent[ci] + ws.northDir[ci] * ((south ? -speed : speed) * poleMod);
+            ws.totalVel[ci] = ocean.oceanCurrent[ci] + ws.northDir[ci] * ((south ? -speed : speed) * poleMod);
         }
 
         std::fill(ws.basinIceCoolMean.begin(), ws.basinIceCoolMean.end(), 0.0);
@@ -207,7 +208,7 @@ void solveOceanThermalSalt(planet::Planet& planet, OceanWorkspace& ws, double me
                     tRhs += row.cij[f] * ws.tUnclamped[j];
                     sRhs += row.cij[f] * ws.sal[j];
                 }
-                const double upwell = ws.sst[i] > deepTemp ? std::max(0.0, double(planet.ocean.oceanUpwelling[i])) / MixedDepth : 0.0;
+                const double upwell = ws.sst[i] > deepTemp ? std::max(0.0, double(ocean.oceanUpwelling[i])) / MixedDepth : 0.0;
                 const double rawT = (tRhs + upwell * deepTemp) / (row.tBaseDiag + upwell);
                 const double nextT = std::min(rawT, safeMaxSst);
                 maxDelta = std::max(maxDelta, std::abs(nextT - ws.tUnclamped[i]));
@@ -232,9 +233,9 @@ void solveOceanThermalSalt(planet::Planet& planet, OceanWorkspace& ws, double me
         }
     }
     for (size_t i = 0; i < n; ++i) {
-        planet.ocean.seaSurfaceTemp[i] = float(ws.sst[i]);
-        planet.ocean.oceanSalinity[i] = float(ws.sal[i]);
-        planet.ocean.seaIce[i] = float(seaIceAt(i));
+        ocean.seaSurfaceTemp[i] = float(ws.sst[i]);
+        ocean.oceanSalinity[i] = float(ws.sal[i]);
+        ocean.seaIce[i] = float(seaIceAt(i));
     }
 }
 

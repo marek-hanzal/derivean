@@ -108,7 +108,7 @@ void solveWaterFlowVelocities(WaterFlowGrid& g, const FlowSolveInputs& in) {
                                                    g.originZ + (z + 0.5) * g.cell);
                 auto tri = grid::locateTriangle(*in.planet.grid, direction, currentHint);
                 currentHint = tri.v[0];
-                if (ocean::restrictMarineTriangle(in.planet, in.surface[idx], tri)) {
+                if (ocean::restrictMarineTriangle(in.planet.ocean, in.planet.topography.elevation, in.surface[idx], tri)) {
                     geometry::Vec3 current{};
                     for (size_t k = 0; k < tri.v.size(); ++k)
                         current = current + in.planet.ocean.oceanCurrent[size_t(tri.v[k])] * tri.w[k];

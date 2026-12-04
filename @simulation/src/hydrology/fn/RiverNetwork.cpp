@@ -76,7 +76,7 @@ RiverNetwork& routeWater(planet::Planet& planet, double dtYears, bool settling,
     marineHead.assign(n, ocean::DryWaterLevel);
     for (int32_t c = 0; c < grid.cells; ++c) {
         const size_t i = size_t(c);
-        const double head = ocean::marineLevelAt(planet, i);
+        const double head = ocean::marineLevelAt(planet.ocean, planet.topography.elevation, i);
         const float kelvin = temperatureAt(i);
         if (head != ocean::DryWaterLevel) {
             hasAnyMarine = true;

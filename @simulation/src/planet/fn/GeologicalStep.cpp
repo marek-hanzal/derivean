@@ -1,6 +1,7 @@
 #include "planet/fn/PlanetInternal.hpp"
 
 #include "carbon/fn/Carbon.hpp"
+#include "coast/fn/CoastErosion.hpp"
 #include "geomorphology/fn/AeolianWind.hpp"
 #include "geomorphology/fn/Landform.hpp"
 #include "hydrology/fn/RiverWater.hpp"
@@ -9,7 +10,6 @@
 #include "magmatism/fn/HeatPipes.hpp"
 #include "mantle/fn/Mantle.hpp"
 #include "mantle/fn/SilicateThermal.hpp"
-#include "ocean/fn/CoastErosion.hpp"
 #include "ocean/fn/Marine.hpp"
 #include "ocean/fn/SeaLevel.hpp"
 #include "planet/fn/PlanetEvolution.hpp"
@@ -97,11 +97,19 @@ void runGeologicalStep(Planet& planet, double dtYears, core::Workers* workers,
     const auto settleWater = [&](bool fastDrawdown) {
         profile::ScopedTimer timer(prof ? &prof->seaLevelUs : nullptr);
         if (prof) prof->seaLevelCalls.fetch_add(1, std::memory_order_relaxed);
+        const ocean::FreshwaterStorage fresh{planet.hydrology.freshwaterCellM3, planet.hydrology.freshwaterLevel,
+                                             planet.hydrology.freshwaterVolume};
+        const double running = planet.riverWater ? planet.riverWater->volumeM3 : 0.0;
         if (!planet.ocean.marineCellM3.empty()) {
-            if (fastDrawdown && ocean::settleMarineDrawdownFast(planet, false)) return;
-            ocean::settleStandingWater(planet, false, false, workers);
+            const ocean::StandingWaterInput waterIn{*planet.grid, planet.topography.elevation, planet.ocean,
+                                                    fresh, running, planet.ledger.waterInventory};
+            if (fastDrawdown && ocean::settleMarineDrawdownFast(waterIn, false)) return;
+            ocean::settleStandingWater(waterIn, false, false, workers);
         } else {
-            ocean::solveSeaLevel(planet, false);
+            const std::span<const double> felsicSeeds = planet.crust.primordialMafic.empty()
+                ? std::span<const double>(planet.crust.felsic) : std::span<const double>{};
+            ocean::solveSeaLevel({*planet.grid, planet.topography.elevation, planet.ocean, fresh,
+                                  running, planet.ledger.waterInventory, felsicSeeds}, false);
         }
     };
     equilibrateElevationAndWater(planet, prof, workers, planet.ocean.surfaceWater > 0.0 || wasWet, false, settleWater);
@@ -119,7 +127,7 @@ void runGeologicalStep(Planet& planet, double dtYears, core::Workers* workers,
         bool hasDryOrFresh = planet.hydrology.freshwaterVolume > 0.0;
         if (!hasDryOrFresh) {
             for (size_t i = 0; i < planet.topography.elevation.size(); ++i) {
-                const double head = ocean::marineLevelAt(planet, i);
+                const double head = ocean::marineLevelAt(planet.ocean, planet.topography.elevation, i);
                 if (head == ocean::DryWaterLevel || planet.topography.elevation[i] >= head) {
                     hasDryOrFresh = true;
                     break;
@@ -142,7 +150,13 @@ void runGeologicalStep(Planet& planet, double dtYears, core::Workers* workers,
             hasStepRiverExchange = true;
             {
                 profile::ScopedTimer timer(prof ? &prof->coastsUs : nullptr);
-                ocean::erodeCoasts(planet, dtYears, workers, planet.hydrology.landformExchange);
+                coast::erodeCoasts({*planet.grid, planet.topography.elevation, planet.ocean,
+                                    {planet.hydrology.freshwaterCellM3, planet.hydrology.freshwaterLevel,
+                                     planet.hydrology.freshwaterVolume},
+                                    planet.crust, planet.tectonics.damage, planet.climate.temperature,
+                                    planet.climate.surfaceKelvin, planet.mantle.omega,
+                                    planet.ledger.boundWater, planet.ledger.eroded, planet.ledger.deposited},
+                                   dtYears, workers, planet.hydrology.landformExchange);
             }
             geomorphology::AeolianWindStep wind{};
             {
@@ -216,7 +230,7 @@ void runGeologicalStep(Planet& planet, double dtYears, core::Workers* workers,
     if (postGeomChanged) tectonics::updateCrustGeotherm(planet, workers);
     if (!planet.ocean.marineCellM3.empty() && (planet.ocean.surfaceWater > 0.0 || wasWet)) {
         profile::ScopedTimer timer(prof ? &prof->publishMarineUs : nullptr);
-        ocean::publishMarineGeometry(planet, false);
+        ocean::publishMarineGeometry(*planet.grid, planet.ocean, false);
     }
     {
         profile::ScopedTimer timer(prof ? &prof->landformUs : nullptr);

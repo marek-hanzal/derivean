@@ -4,10 +4,11 @@
 #include "core/fn/Exact.hpp"
 #include "geometry/constant/Sphere.hpp"
 #include "grid/fn/IcoGrid.hpp"
-#include "mantle/constant/Mantle.hpp"
 #include "petrology/constant/Crust.hpp"
+#include "petrology/constant/Silicate.hpp"
 #include "physics/constant/Water.hpp"
-#include "planet/fn/PlanetHeat.hpp"
+#include "planet/fn/PlanetWater.hpp"
+#include "radiation/fn/WaterPhase.hpp"
 #include "tectonics/fn/CrustWater.hpp"
 #include "ocean/fn/Marine.hpp"
 #include "isostasy/fn/SurfaceCut.hpp"
@@ -56,7 +57,7 @@ bool applyCratersToPlanet(planet::Planet& planet) {
         const auto envCenter = impactEnvironment(planet, size_t(seedCell));
         // Scale transient cavity excavation depth by local Airy rebound factor 1/(1 - rho_c/rho_m)
         // so post-Airy-rebound giant basins match c.depthM instead of rebounding to ~450 m (W4-C3).
-        const double airyFactor = 1.0 / (1.0 - std::clamp(envCenter.rockDensityKgM3 / mantle::MantleDensity, 0.5, 0.92));
+        const double airyFactor = 1.0 / (1.0 - std::clamp(envCenter.rockDensityKgM3 / petrology::MantleDensity, 0.5, 0.92));
         const double maxExcDepth = std::min({c.depthM * airyFactor * c.freshness, 0.28 * (2.0 * R), 25'000.0});
         const geometry::Vec3 fwd = length(c.impactDirTangent) > 0.5 ? projectTangent(c.impactDirTangent, c.unitDir) : geometry::Vec3{};
         const geometry::Vec3 side = length(fwd) > 0.5 ? cross(c.unitDir, fwd) : geometry::Vec3{};
@@ -158,10 +159,10 @@ bool applyCratersToPlanet(planet::Planet& planet) {
                 constexpr double FelsicSolidusK = 1050.0;
                 const double localSurface = planet.climate.surfaceKelvin
                     + (hasMantleTemp ? planet.state.surfaceThermalResponse * double(planet.mantleTemp[i]) : 0.0);
-                const double basaltEnthalpy = mantle::SilicateFusionJkg
-                    + mantle::SilicateHeatCapacity * (std::max(0.0, mantle::PrimordialSolidusK - localSurface) + ImpactSuperheatK);
-                const double felsicEnthalpy = mantle::SilicateFusionJkg
-                    + mantle::SilicateHeatCapacity * (std::max(0.0, FelsicSolidusK - localSurface) + ImpactSuperheatK);
+                const double basaltEnthalpy = petrology::SilicateFusionJkg
+                    + petrology::SilicateHeatCapacity * (std::max(0.0, petrology::PrimordialSolidusK - localSurface) + ImpactSuperheatK);
+                const double felsicEnthalpy = petrology::SilicateFusionJkg
+                    + petrology::SilicateHeatCapacity * (std::max(0.0, FelsicSolidusK - localSurface) + ImpactSuperheatK);
                 planet.crust.magmaticCrust[i].lava.volume += meltBasalt;
                 planet.crust.magmaticCrust[i].lava.enthalpy += meltBasalt * petrology::BasaltDensity * basaltEnthalpy;
                 planet.crust.magmaticCrust[i].felsic.volume += meltFelsic;
@@ -177,7 +178,7 @@ bool applyCratersToPlanet(planet::Planet& planet) {
             totalFelsicExc += ejectFelsic;
             totalBasaltExc += ejectBasalt;
             releasedWater += cut.water;
-            ocean::placeSurfaceWater(planet, i, cut.water);
+            ocean::placeSurfaceWater(planet.ocean, planet.hydrology.freshwaterCellM3, planet.hydrology.freshwaterVolume, i, cut.water);
         }
         tectonics::releaseBoundWater(planet, releasedWater, tectonics::CrustWaterDestination::Surface);
         // Giant impact ocean vaporization (Sleep et al. 1989; Zahnle & Sleep 2006):
@@ -207,7 +208,12 @@ bool applyCratersToPlanet(planet::Planet& planet) {
             }
             if (boiled > 0.0) {
                 planet.ocean.surfaceWater = std::max(0.0, planet.ocean.surfaceWater - boiled);
-                planet::updateSurfaceBoilingPoint(planet);
+                constexpr double PlanetArea = 4.0 * std::numbers::pi * geometry::PlanetRadius * geometry::PlanetRadius;
+                const auto boiling = radiation::surfaceBoilingPoint(
+                    {planet.state.co2Bar * 1.0e5, planet.state.oxygenBar * 1.0e5},
+                    planet::vaporWaterVolume(planet) * (physics::LiquidEquivalentDensity / PlanetArea));
+                planet.state.surfacePressurePa = boiling.surfacePressurePa;
+                planet.state.boilingKelvin = boiling.boilingKelvin;
             }
         }
         if (totalFelsicExc == 0.0 && totalBasaltExc == 0.0 && totalMeltMoved == 0.0 && boiled == 0.0) continue;

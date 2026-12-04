@@ -4,6 +4,7 @@
 #include "mantle/constant/Mantle.hpp"
 #include "mantle/fn/SilicateThermal.hpp"
 #include "petrology/constant/Crust.hpp"
+#include "petrology/constant/Silicate.hpp"
 #include "physics/constant/Earth.hpp"
 #include "planet/type/Planet.hpp"
 
@@ -29,7 +30,7 @@ double unstableLidAfter(double thicknessM, double crustDepthM, double contrastK,
     // crust supplies the root density contrast (Houseman et al. 1981).
     // Compositional buoyancy enters the Conrad & Molnar (1997) Eq. 61 RT growth rate
     // on the same basis as twice the depth-mean thermal density anomaly.
-    const double bareBuoyancy = mantle::MantleDensity * petrology::LithosphereExpansion * contrastK * physics::Gravity / viscosityPaS;
+    const double bareBuoyancy = petrology::MantleDensity * petrology::LithosphereExpansion * contrastK * physics::Gravity / viscosityPaS;
     const double mantleShare = root / thickness;
     const double chemicalRate = 2.0 * chemicalDensityKgM3 * physics::Gravity / viscosityPaS;
     const double buoyancyRate = bareBuoyancy * mantleShare + chemicalRate;
@@ -111,19 +112,19 @@ void stepLid(planet::Planet& planet, std::size_t cell, double surfaceKelvin, dou
     // actual local mantle base temperature capped at PrimordialSolidusK, while genuine
     // hot mantle plumes (lateral excess > +80 K above ambient Tp) thermally erode the
     // lithospheric root from below (Davies 1994; Sleep 1994), enabling continental rifting.
-    const double baseKelvin = std::min(mantle::PrimordialSolidusK, std::max(surfaceKelvin, localMantleKelvin));
+    const double baseKelvin = std::min(petrology::PrimordialSolidusK, std::max(surfaceKelvin, localMantleKelvin));
     const double deltaK = baseKelvin - surfaceKelvin;
     const double coolingEnergy = planet.state.magmaOceanClosed
-        ? mantle::MantleDensity * (0.5 * mantle::SilicateHeatCapacity * std::max(50.0, deltaK))
-        : mantle::MantleDensity * (mantle::SilicateFusionJkg + 0.5 * mantle::SilicateHeatCapacity * std::max(0.0, deltaK));
-    const double conduction = mantle::SilicateConductivity * deltaK;
+        ? petrology::MantleDensity * (0.5 * petrology::SilicateHeatCapacity * std::max(50.0, deltaK))
+        : petrology::MantleDensity * (petrology::SilicateFusionJkg + 0.5 * petrology::SilicateHeatCapacity * std::max(0.0, deltaK));
+    const double conduction = petrology::SilicateConductivity * deltaK;
     const double thickness = planet.lid.solidLid[cell];
     double plumeErosionJm2 = 0.0;
     if (planet.state.magmaOceanClosed && plumeExcessK > mantle::MantlePlumeExcessK && thickness > 0.0) {
         const double activeExcessK = plumeExcessK - mantle::MantlePlumeExcessK;
         const double viscScale = std::max(0.05, core::approx::cbrt(mantle::mantleSolidViscosityRatio(localMantleKelvin)));
         constexpr double PlumeBoundaryM = 5'000.0; // Davies (1994); Sleep (1994) impinging plume-head TBL
-        const double plumeFluxWm2 = mantle::SilicateConductivity * activeExcessK / (PlumeBoundaryM * viscScale);
+        const double plumeFluxWm2 = petrology::SilicateConductivity * activeExcessK / (PlumeBoundaryM * viscScale);
         plumeErosionJm2 = plumeFluxWm2 * seconds;
     }
     // Magmatic emplacement already heats and remelts its local host stock.

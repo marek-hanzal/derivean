@@ -27,7 +27,7 @@ void depositRiverLoad(planet::Planet& planet, RiverWorkspace& ws, size_t i, int3
     // to a common horizontal alluvial plain level H, buffered in sinkRingSpill for order invariance.
     const double laidVol = isostasy::sedimentVolume(laidFelsic, laidBasalt);
     const double sinkCapVol = 300.0 * grid.area[i];
-    if (below < 0 && ocean::marineLevelAt(planet, i) <= planet.topography.elevation[i] && grid.degree[i] > 0
+    if (below < 0 && ocean::marineLevelAt(planet.ocean, planet.topography.elevation, i) <= planet.topography.elevation[i] && grid.degree[i] > 0
         && laidVol > sinkCapVol && laidVol > 0.0) {
         const uint8_t deg = grid.degree[i];
         struct PoolCell {

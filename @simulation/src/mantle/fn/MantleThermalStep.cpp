@@ -6,6 +6,7 @@
 #include "mantle/constant/Mantle.hpp"
 #include "mantle/fn/MantleStokes.hpp"
 #include "mantle/fn/SilicateThermal.hpp"
+#include "petrology/constant/Silicate.hpp"
 #include "physics/constant/Earth.hpp"
 #include "spectral/fn/SpectralBasis.hpp"
 
@@ -25,7 +26,7 @@ void exchangeLidHeat(const spectral::SpectralBasis& basis, std::span<double> ano
     if (hasCrustalFlux && cooling.crustalHeatFlux.size() != anomaly.size())
         throw std::invalid_argument("crustal radiogenic flux must cover the mantle grid");
 
-    constexpr double heatCapacity = MantleDensity * SilicateHeatCapacity * MantleBlanketingDepthM;
+    constexpr double heatCapacity = petrology::MantleDensity * petrology::SilicateHeatCapacity * MantleBlanketingDepthM;
     const double scale = dtYears * astronomy::JulianYear / heatCapacity;
     const auto localFluxAt = [&](size_t idx) {
         return cooling.conductance[idx] * cooling.contrastKelvin
@@ -116,7 +117,7 @@ void stepMantle(MantleState& m, MantleLidCooling cooling, const std::vector<doub
         if (rmsT > 0.0 && deltaT > 0.0) {
             const double nuMagma = MantleShellDepthM
                 / std::max(1.0, mantleBoundaryDepth(cooling.potentialKelvin, cooling.surfaceKelvin, 1.0));
-            const double uMagma = core::exact::cbrt(SilicateExpansion * physics::Gravity * SilicateThermalDiffusivity * deltaT * nuMagma);
+            const double uMagma = core::exact::cbrt(petrology::SilicateExpansion * physics::Gravity * SilicateThermalDiffusivity * deltaT * nuMagma);
             if (uMagma > 0.0) {
                 const double tauMagmaYears = (MantleShellDepthM / uMagma) / astronomy::JulianYear;
                 const double fluctRmsK = (SilicateThermalDiffusivity * deltaT * nuMagma) / (MantleShellDepthM * uMagma);
@@ -142,7 +143,7 @@ void stepMantle(MantleState& m, MantleLidCooling cooling, const std::vector<doub
         constexpr double TwoLayerMeanRefViscosity =
             UpperDepthShare * UpperMantleRefViscosity
           + (1.0 - UpperDepthShare) * (LowerViscosityRatio * UpperMantleRefViscosity);
-        constexpr double BulkRayleighCoeff = SilicateDensity * physics::Gravity * SilicateExpansion
+        constexpr double BulkRayleighCoeff = petrology::SilicateDensity * physics::Gravity * petrology::SilicateExpansion
             * MantleShellDepthM * MantleShellDepthM * MantleShellDepthM / SilicateThermalDiffusivity;
         const double etaBulk = TwoLayerMeanRefViscosity * std::max(1.0e-6, mantleSolidViscosityRatio(cooling.potentialKelvin));
         const double rayleigh = BulkRayleighCoeff * deltaT / etaBulk;

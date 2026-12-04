@@ -4,6 +4,7 @@
 #include "core/fn/Approx.hpp"
 #include "hydrology/constant/Fluvial.hpp"
 #include "hydrology/fn/LakeInternal.hpp"
+#include "hydrology/type/RiverWater.hpp"
 #include "mantle/constant/Mantle.hpp"
 #include "planet/type/Planet.hpp"
 #include "tectonics/fn/CrustWater.hpp"
@@ -107,7 +108,10 @@ void accumulateNetworkFlow(planet::Planet& planet, RiverWorkspace& ws, const Rou
 void settleLakes(planet::Planet& planet) {
     if (planet.hydrology.freshwaterVolume <= 0.0) return;
     if (planet.ocean.marineCellM3.empty()) detail::routeWater(planet, 0.0, true);
-    else ocean::settleStandingWater(planet, false);
+    else ocean::settleStandingWater({
+        *planet.grid, planet.topography.elevation, planet.ocean,
+        {planet.hydrology.freshwaterCellM3, planet.hydrology.freshwaterLevel, planet.hydrology.freshwaterVolume},
+        planet.riverWater ? planet.riverWater->volumeM3 : 0.0, planet.ledger.waterInventory}, false);
 }
 
 void erodeSurface(planet::Planet& planet, double dtYears, std::span<RiverExchange> exchange,
@@ -136,7 +140,7 @@ void erodeSurface(planet::Planet& planet, double dtYears, std::span<RiverExchang
             for (size_t i = 0; i < n; ++i) {
                 const float kelvin = planet.climate.temperature.empty() ? 288.15f : planet.climate.temperature[i];
                 if (kelvin > 273.15f) continue;
-                if (std::max(planet.hydrology.freshwaterLevel[i], ocean::marineLevelAt(planet, i)) > double(planet.topography.elevation[i])) continue;
+                if (std::max(planet.hydrology.freshwaterLevel[i], ocean::marineLevelAt(planet.ocean, planet.topography.elevation, i)) > double(planet.topography.elevation[i])) continue;
                 if (!planet.crust.magmaShare.empty() && planet.crust.magmaShare[i] >= float(mantle::CriticalMeltFraction)) continue;
                 if (planet.climate.precipitation[i] > 0.0f) {
                     const double netSnowMYr = std::max(0.0, double(planet.climate.precipitation[i]) - detail::snowSublimationMYr(double(kelvin)));

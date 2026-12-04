@@ -7,6 +7,7 @@
 #include "mantle/constant/Mantle.hpp"
 #include "mantle/fn/SilicateThermal.hpp"
 #include "petrology/constant/Crust.hpp"
+#include "petrology/constant/Silicate.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -29,7 +30,7 @@ constexpr double PlumeHeadFluxMultiplier = 5.0;       // ~5x elevated plume-head
 constexpr double PlumeRefExcessK = 200.0;             // K reference plume core excess temperature
 constexpr double PlumeMinExcessK = 150.0;             // K minimum deep-plume excess (Herzberg et al. 2007)
 constexpr double PlumeMaxExcessK = 300.0;             // K maximum deep-plume excess (Herzberg et al. 2007)
-constexpr double PlumeHeatPerBuoyancyJKg = SilicateHeatCapacity / petrology::LithosphereExpansion; // c_p / alpha (Sleep 1990 Eq. 1)
+constexpr double PlumeHeatPerBuoyancyJKg = petrology::SilicateHeatCapacity / petrology::LithosphereExpansion; // c_p / alpha (Sleep 1990 Eq. 1)
 constexpr size_t MaxActivePlumes = 16;                // primary deep lower-mantle plumes (Courtillot et al. 2003)
 
 double plumeTargetBuoyancyKgS(const MantlePlume& p, double uConvMPerYr) {
@@ -63,7 +64,7 @@ void stepMantlePlumes(MantleState& m, const MantleLidCooling& cooling, double dt
     double cmbFluxWm2 = cooling.cmbHeatFluxWm2;
     if (!(cmbFluxWm2 > 0.0) && deltaT > 0.0) {
         const double boundaryM = std::max(1.0, mantleBoundaryDepth(cooling.potentialKelvin, cooling.surfaceKelvin, 1.0));
-        cmbFluxWm2 = 0.20 * SilicateConductivity * deltaT / boundaryM;
+        cmbFluxWm2 = 0.20 * petrology::SilicateConductivity * deltaT / boundaryM;
     }
     const double maxTotalBuoyancyKgS = cmbFluxWm2 > 0.0
         ? (cmbFluxWm2 * planetArea) / PlumeHeatPerBuoyancyJKg
@@ -180,7 +181,7 @@ PlumeSample samplePlumeAt(const MantleState& m, geometry::Vec3 unitDir) {
         const double localExcess = p.excessKelvin * weight;
         // Sleep (1990) Eq. 1: Q_vol = B / (rho_m * alpha * dT) distributed over Gaussian
         // footprint pi * (r_p * R_p)² and asthenospheric shear layer AsthenosphereShearDepthM.
-        const double qVolM3s = p.buoyancyFluxKgS / (MantleDensity * petrology::LithosphereExpansion * p.excessKelvin);
+        const double qVolM3s = p.buoyancyFluxKgS / (petrology::MantleDensity * petrology::LithosphereExpansion * p.excessKelvin);
         const double footprintM2 = std::numbers::pi * (p.radiusRad * geometry::PlanetRadius) * (p.radiusRad * geometry::PlanetRadius);
         const double axisSpeedMPerYr = (qVolM3s * astronomy::JulianYear) / footprintM2;
         const double localDiv = (axisSpeedMPerYr / petrology::AsthenosphereShearDepthM) * weight;

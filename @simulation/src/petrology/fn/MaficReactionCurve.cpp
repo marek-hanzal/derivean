@@ -1,7 +1,7 @@
 #include "petrology/fn/MaficReaction.hpp"
+#include "petrology/constant/Silicate.hpp"
 #include "petrology/fn/MaficReactionInternal.hpp"
 
-#include "mantle/constant/Mantle.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -109,7 +109,7 @@ namespace detail {
 double equilibriumContractionShare(double pressurePa, int temperatureColumn, double temperatureWeight) {
     // Preserve the model's density datum while taking the same-P/T contrast
     // from the table. The two retained volumes mix at fixed basalt mass.
-    const double density = mantle::MantleDensity + dryDensityContrastAt(pressurePa, temperatureColumn, temperatureWeight);
+    const double density = MantleDensity + dryDensityContrastAt(pressurePa, temperatureColumn, temperatureWeight);
     return std::clamp((1.0 - BasaltDensity / density) / (1.0 - EclogiteThicknessRatio), 0.0, 1.0);
 }
 
@@ -155,7 +155,7 @@ double maficEquilibriumDensityKgM3(double pressurePa, double kelvin) {
     if (!std::isfinite(pressurePa) || !std::isfinite(kelvin)) return BasaltDensity;
     const double t = temperatureCoordinate(kelvin);
     const int column = std::min(int(t), TemperatureSamples - 2);
-    return mantle::MantleDensity + dryDensityContrastAt(pressurePa, column, t - column);
+    return MantleDensity + dryDensityContrastAt(pressurePa, column, t - column);
 }
 
 double maficEffectiveDensityKgM3(double pressurePa, double kelvin,

@@ -128,7 +128,7 @@ AeolianWindStep transportSand(planet::Planet& planet, double years, bool annualC
             const double totalSolid = felsicSed + basaltSed;
             if (!(totalSolid > 0.0) || tectonics::lithosphereDepthAt(planet, idx) <= 0.0) continue;
             const double height = planet.topography.elevation[idx];
-            if (ocean::marineLevelAt(planet, idx) > height || (hasLakes && planet.hydrology.freshwaterLevel[idx] > height)) continue;
+            if (ocean::marineLevelAt(planet.ocean, planet.topography.elevation, idx) > height || (hasLakes && planet.hydrology.freshwaterLevel[idx] > height)) continue;
             const float magma = hasMagma ? planet.crust.magmaShare[idx] : 0.0f;
             if (magma >= 0.35f) continue;
             const double exposed = std::clamp(1.0 - double(magma), 0.0, 1.0);

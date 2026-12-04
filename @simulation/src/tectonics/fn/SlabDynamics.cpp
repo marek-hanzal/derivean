@@ -4,6 +4,7 @@
 #include "core/fn/Exact.hpp"
 #include "mantle/constant/Mantle.hpp"
 #include "petrology/constant/Crust.hpp"
+#include "petrology/constant/Silicate.hpp"
 #include "physics/constant/Earth.hpp"
 #include "physics/constant/Water.hpp"
 #include "rheology/fn/LidStrength.hpp"
@@ -121,13 +122,13 @@ double slabBendingForceNPerM(double intactElasticThicknessM, double donorLidM, d
     // M_e = E T_e,bend^3 / (12 (1 - nu^2) R_bend) to the force-balanced Byerlee-Anderson plastic
     // hinge moment M_p = (1/4) sigma_y_mean H^2 with hydrostatic pore pressure (Brace & Kohlstedt 1980).
     static const double baseBendRatio = [] {
-        const double muHyd = petrology::ByerleeHighFriction * (1.0 - physics::SeawaterDensity / mantle::MantleDensity);
+        const double muHyd = petrology::ByerleeHighFriction * (1.0 - physics::SeawaterDensity / petrology::MantleDensity);
         const double sinPhi = petrology::ByerleeHighFriction / std::sqrt(1.0 + petrology::ByerleeHighFriction * petrology::ByerleeHighFriction);
         const double extRatio = (1.0 - sinPhi) / (1.0 + sinPhi);
         const double coupleFactor = (2.0 * extRatio) / (1.0 + extRatio);
         const double muCouple = coupleFactor * muHyd;
         const double oneMinusNu2 = 1.0 - petrology::LithospherePoissonRatio * petrology::LithospherePoissonRatio;
-        return core::exact::cbrt((3.0 * oneMinusNu2 * BaseRadius * muCouple * mantle::MantleDensity * physics::Gravity)
+        return core::exact::cbrt((3.0 * oneMinusNu2 * BaseRadius * muCouple * petrology::MantleDensity * physics::Gravity)
                            / (2.0 * petrology::LithosphereYoungsModulusPa));
     }();
     const double bendRatio = (dipRad > 0.0) ? baseBendRatio * core::exact::cbrt(r / BaseRadius) : baseBendRatio;
@@ -161,7 +162,7 @@ double outerRiseFlexuralHalfWaveM(double intactElasticThicknessM) {
     if (!(te > 0.0)) return 0.0;
     const double rigidity = petrology::LithosphereYoungsModulusPa * (te * te * te)
         / (12.0 * (1.0 - petrology::LithospherePoissonRatio * petrology::LithospherePoissonRatio));
-    const double restoring = (mantle::MantleDensity - physics::SeawaterDensity) * physics::Gravity;
+    const double restoring = (petrology::MantleDensity - physics::SeawaterDensity) * physics::Gravity;
     return std::numbers::pi * std::sqrt(std::sqrt((4.0 * rigidity) / restoring));
 }
 

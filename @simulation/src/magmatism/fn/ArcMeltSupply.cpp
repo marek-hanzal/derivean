@@ -1,8 +1,8 @@
 #include "magmatism/fn/MeltSupplyInternal.hpp"
 
 #include "core/fn/Exact.hpp"
-#include "mantle/constant/Mantle.hpp"
 #include "petrology/constant/Crust.hpp"
+#include "petrology/constant/Silicate.hpp"
 #include "petrology/fn/ArcPetrology.hpp"
 #include "petrology/fn/ArcWedge.hpp"
 #include "physics/constant/Earth.hpp"
@@ -32,11 +32,11 @@ ArcMelt arcMelt(tectonics::ArcSupply arc, double potentialKelvin, double surface
         if (apertureM <= 0.0) return {};
         const petrology::ArcCornerFlow flow = petrology::arcCornerFlow(apertureM, arc.sweptAreaM2, arc.activeLengthMYears);
         if (flow.solidM3 <= 0.0) return {};
-        const double sourceKg = mantle::MantleDensity * flow.solidM3;
+        const double sourceKg = petrology::MantleDensity * flow.solidM3;
         const double coreDepthM = roofM + flow.coreDepthM;
         const double pressurePa = surfaceOverburdenPa
-            + physics::Gravity * (crustLoadKgM2 + mantle::MantleDensity * std::max(0.0, coreDepthM - crustM));
-        const double adiabaticFactor = core::exact::exp(mantle::SilicateExpansion * physics::Gravity * coreDepthM / mantle::SilicateHeatCapacity);
+            + physics::Gravity * (crustLoadKgM2 + petrology::MantleDensity * std::max(0.0, coreDepthM - crustM));
+        const double adiabaticFactor = core::exact::exp(petrology::SilicateExpansion * physics::Gravity * coreDepthM / petrology::SilicateHeatCapacity);
         const double coreAdiabatK = potentialKelvin * adiabaticFactor;
         const double kelvin = std::fma(flow.thermalShare, coreAdiabatK - surfaceKelvin, surfaceKelvin);
         const double waterFraction = waterMassKg / (sourceKg + waterMassKg);
@@ -56,11 +56,11 @@ ArcMelt arcMelt(tectonics::ArcSupply arc, double potentialKelvin, double surface
     if (apertureM <= 0.0) return {};
     const double coreDepthM = std::max(petrology::ArcSourceDepthM, roofM + 0.5 * apertureM);
     const double pressurePa = surfaceOverburdenPa
-        + physics::Gravity * (crustLoadKgM2 + mantle::MantleDensity * std::max(0.0, coreDepthM - crustM));
-    const double adiabaticFactor = core::exact::exp(mantle::SilicateExpansion * physics::Gravity * coreDepthM / mantle::SilicateHeatCapacity);
+        + physics::Gravity * (crustLoadKgM2 + petrology::MantleDensity * std::max(0.0, coreDepthM - crustM));
+    const double adiabaticFactor = core::exact::exp(petrology::SilicateExpansion * physics::Gravity * coreDepthM / petrology::SilicateHeatCapacity);
     const double kelvin = potentialKelvin * adiabaticFactor;
     const double sweptAreaM2 = arc.basalt / StandardOceanicCrustM;
-    const double sourceKg = mantle::MantleDensity * sweptAreaM2 * apertureM;
+    const double sourceKg = petrology::MantleDensity * sweptAreaM2 * apertureM;
     if (sourceKg <= 0.0) return {};
     const double wedgeVolume = sourceKg / petrology::BasaltDensity;
     wedgeVolumeOut = wedgeVolume;

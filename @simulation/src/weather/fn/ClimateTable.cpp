@@ -36,7 +36,7 @@ double hydrostaticDatum(const planet::Planet& planet, core::Workers* workers) {
             auto& piece = integrals[block];
             const int end = std::min(grid.cells, (block + 1) * blockSize);
             for (int cell = block * blockSize; cell < end; ++cell) {
-                const double height = ocean::exposedSurfaceAt(planet, size_t(cell));
+                const double height = ocean::exposedSurfaceAt(planet.ocean, planet.topography.elevation, planet.hydrology.freshwaterLevel, size_t(cell));
                 piece.weight += grid.area[cell] * core::exact::exp(-height / WeatherScaleHeight);
                 piece.area += grid.area[cell];
             }

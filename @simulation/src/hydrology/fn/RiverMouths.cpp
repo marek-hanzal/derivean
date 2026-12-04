@@ -11,7 +11,6 @@
 #include "planet/type/Planet.hpp"
 #include "ocean/fn/Marine.hpp"
 #include "isostasy/fn/SurfaceCut.hpp"
-#include "planet/fn/SurfacePhase.hpp"
 
 #include <algorithm>
 #include <array>
@@ -86,14 +85,14 @@ void routeMarineMouths(planet::Planet& planet, RiverWorkspace& ws, double dtYear
             size_t cur = mouth;
             for (int guard = 0; guard < 64; ++guard) {
                 const double curElev = planet.topography.elevation[cur];
-                const double curSea = ocean::marineLevelAt(planet, cur);
+                const double curSea = ocean::marineLevelAt(planet.ocean, planet.topography.elevation, cur);
                 int32_t steepest = -1;
                 double bestSlope = 0.0, bestDrop = 0.0, bestReach = 0.0;
                 if (curSea > curElev) {
                     const uint8_t deg = grid.degree[cur];
                     for (uint8_t k = 0; k < deg; ++k) {
                         const int32_t nb = grid.neighbors[cur][k];
-                        if (ocean::marineLevelAt(planet, size_t(nb)) <= planet.topography.elevation[size_t(nb)]) continue;
+                        if (ocean::marineLevelAt(planet.ocean, planet.topography.elevation, size_t(nb)) <= planet.topography.elevation[size_t(nb)]) continue;
                         const double drop = curElev - double(planet.topography.elevation[size_t(nb)]);
                         if (drop <= 0.0) continue;
                         const double reach = grid.edges[size_t(grid.cellEdges[cur][k])].distance;
@@ -150,7 +149,7 @@ void routeMarineMouths(planet::Planet& planet, RiverWorkspace& ws, double dtYear
                         carried.felsic += coverCut.felsic + rockCut.felsic;
                         carried.basalt += coverCut.basalt + rockCut.basalt;
                         releasedWater += rockCut.water;
-                        ocean::placeSurfaceWater(planet, cur, rockCut.water);
+                        ocean::placeSurfaceWater(planet.ocean, planet.hydrology.freshwaterCellM3, planet.hydrology.freshwaterVolume, cur, rockCut.water);
                         planet.ledger.eroded += coverCut.volume + rockCut.volume;
                     }
                 }
@@ -180,7 +179,7 @@ void routeMarineMouths(planet::Planet& planet, RiverWorkspace& ws, double dtYear
             size_t cur = mouth;
             double progradeM = 0.0;
             for (int guard = 0; guard < 32 && (hypo.felsic + hypo.basalt) > 0.0; ++guard) {
-                const double depthM = std::max(0.0, ocean::marineLevelAt(planet, cur) - double(planet.topography.elevation[cur]));
+                const double depthM = std::max(0.0, ocean::marineLevelAt(planet.ocean, planet.topography.elevation, cur) - double(planet.topography.elevation[cur]));
                 const double bulkVol = isostasy::sedimentVolume(hypo.felsic, hypo.basalt);
                 int32_t nextSea = -1;
                 double nextDist = grid.meanSpacing;
@@ -188,7 +187,7 @@ void routeMarineMouths(planet::Planet& planet, RiverWorkspace& ws, double dtYear
                 const uint8_t deg = grid.degree[cur];
                 for (uint8_t k = 0; k < deg; ++k) {
                     const int32_t nb = grid.neighbors[cur][k];
-                    if (ocean::marineLevelAt(planet, size_t(nb)) <= planet.topography.elevation[size_t(nb)]) continue;
+                    if (ocean::marineLevelAt(planet.ocean, planet.topography.elevation, size_t(nb)) <= planet.topography.elevation[size_t(nb)]) continue;
                     const double nbElev = double(planet.topography.elevation[size_t(nb)]);
                     if (nbElev < deepestElev || (nbElev == deepestElev && (nextSea < 0 || nb < nextSea))) {
                         deepestElev = nbElev;

@@ -39,7 +39,7 @@ void buildRegionalColumns(const planet::Planet& planet, const grid::DetailGrid& 
                 float(planet.crust.basaltSediment.empty() ? 0.0 : planet.crust.basaltSediment[i] * inverseArea * BulkScale[3]),
             };
             const double fresh = planet.hydrology.freshwaterLevel.empty() ? ocean::DryWaterLevel : planet.hydrology.freshwaterLevel[i];
-            column.head = std::max(ocean::marineLevelAt(planet, i), fresh > planet.topography.elevation[i] ? fresh : ocean::DryWaterLevel);
+            column.head = std::max(ocean::marineLevelAt(planet.ocean, planet.topography.elevation, i), fresh > planet.topography.elevation[i] ? fresh : ocean::DryWaterLevel);
             column.solid = planet.crust.magmaShare[i] < 0.35f ? 1.0f : 0.0f;
             column.stable = column.solid > 0.0f && (column.head != ocean::DryWaterLevel
                 || planet.ocean.seaLevel == ocean::DryWaterLevel || planet.topography.elevation[i] > planet.ocean.seaLevel);

@@ -4,6 +4,7 @@
 #include "core/fn/Approx.hpp"
 #include "mantle/constant/Mantle.hpp"
 #include "petrology/constant/Crust.hpp"
+#include "petrology/constant/Silicate.hpp"
 #include "petrology/fn/BasaltCarbonSolubility.hpp"
 #include "petrology/fn/MagmaticWater.hpp"
 #include "physics/constant/Earth.hpp"
@@ -41,7 +42,7 @@ std::size_t buildColumnRoof(double roofM, double sedM, double felsicM, double ba
     push(sedM, petrology::SedimentDensity);
     push(felsicM, petrology::FelsicDensity);
     push(basaltM, petrology::BasaltDensity);
-    push(roofM - cursor, mantle::MantleDensity);
+    push(roofM - cursor, petrology::MantleDensity);
     return count;
 }
 
@@ -56,8 +57,8 @@ tectonics::MagmaticStock coolStock(tectonics::MagmaticStock& stock, const tecton
     // First conductive mode of a layer cooled through its upper face. The
     // Stefan number reduces the rate to pay the silicate latent heat.
     // Submarine / ocean-edge hydrothermal cracking accelerates lava quenching (Lister 1974).
-    const double sensible = mantle::SilicateHeatCapacity * std::max(0.0, solidus - surfaceKelvin);
-    const double stefan = sensible / (sensible + mantle::SilicateFusionJkg);
+    const double sensible = petrology::SilicateHeatCapacity * std::max(0.0, solidus - surfaceKelvin);
+    const double stefan = sensible / (sensible + petrology::SilicateFusionJkg);
     const double mode = std::numbers::pi / (2.0 * depth);
     const double interval = stefan > 0.0
         ? seconds * mantle::SilicateThermalDiffusivity * std::max(1.0, quenchFactor) * stefan * mode * mode
@@ -102,8 +103,8 @@ tectonics::MagmaticStock remeltBasalt(const tectonics::MagmaticStock& cooling, d
     // Heat below the solidus leaves through the lid. Superheat above it can
     // melt the neighbouring host. Charge the new melt's full enthalpy above
     // the same surface reference as the arriving magma.
-    const double rockEnthalpy = petrology::BasaltDensity * (mantle::SilicateFusionJkg
-        + mantle::SilicateHeatCapacity * std::max(0.0, mantle::PrimordialSolidusK - surfaceKelvin));
+    const double rockEnthalpy = petrology::BasaltDensity * (petrology::SilicateFusionJkg
+        + petrology::SilicateHeatCapacity * std::max(0.0, petrology::PrimordialSolidusK - surfaceKelvin));
     const double superheat = std::max(0.0, cooling.enthalpy - cooling.volume * rockEnthalpy);
     const double melted = std::min(layerVolume, superheat / rockEnthalpy);
     return {melted, melted * rockEnthalpy};

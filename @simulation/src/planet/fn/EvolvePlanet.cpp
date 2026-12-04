@@ -4,6 +4,7 @@
 #include "grid/fn/IcoGrid.hpp"
 #include "impacts/fn/Impacts.hpp"
 #include "mantle/fn/Mantle.hpp"
+#include "hydrology/type/RiverWater.hpp"
 #include "ocean/fn/SeaLevel.hpp"
 #include "petrology/fn/MagmaComposition.hpp"
 #include "planet/fn/PlanetEvolution.hpp"
@@ -120,7 +121,11 @@ Planet evolvePlanet(uint64_t seed, double time, int icoLevel, core::Workers* wor
     mantle::refreshMantleStokesVelocity(planet.mantle, planet.state.mantlePotentialKelvin, planet.climate.surfaceKelvin);
     tectonics::stepTectonics(planet, 0.0, {}, workers);
     isostasy::updateElevation(planet, workers);
-    ocean::solveSeaLevel(planet, false);
+    ocean::solveSeaLevel({
+        *planet.grid, planet.topography.elevation, planet.ocean,
+        {planet.hydrology.freshwaterCellM3, planet.hydrology.freshwaterLevel, planet.hydrology.freshwaterVolume},
+        planet.riverWater ? planet.riverWater->volumeM3 : 0.0, planet.ledger.waterInventory,
+        planet.crust.primordialMafic.empty() ? std::span<const double>(planet.crust.felsic) : std::span<const double>{}}, false);
     weather::updateMeanRain(planet, workers);
     tectonics::updateCrustGeotherm(planet, workers);
     advanceGeology(planet, std::isfinite(time) ? std::max(0.0, time) : 0.0, workers, onProgress, cancel);

@@ -1,8 +1,8 @@
 #include "tectonics/fn/ColumnLoad.hpp"
 
-#include "mantle/constant/Mantle.hpp"
 #include "mantle/fn/Mantle.hpp"
 #include "petrology/constant/Crust.hpp"
+#include "petrology/constant/Silicate.hpp"
 #include "petrology/fn/CrustHydration.hpp"
 #include "petrology/fn/MaficReaction.hpp"
 #include "physics/constant/Earth.hpp"
@@ -59,7 +59,7 @@ ColumnLoad columnLoadAt(const planet::Planet& planet, std::size_t cell) {
             sinkingLid += attached;
             // Subduction slab buoyancy compares against upper-mantle MantleDensity (3300 kg/m³),
             // matching SlabPathKinematics.cpp.
-            sinking.excessKgM2 += attached * (density - mantle::MantleDensity);
+            sinking.excessKgM2 += attached * (density - petrology::MantleDensity);
         }
         const double posDeficit = std::max(0.0, petrology::AsthenosphereDensity - density);
         if (posDeficit > 0.0) {
@@ -83,14 +83,14 @@ ColumnLoad columnLoadAt(const planet::Planet& planet, std::size_t cell) {
     addLayer(magma.lava.volume * InvMoltenDensityFactor, petrology::BasaltDensity * petrology::MoltenDensityFactor, false);
     sinking.sedimentShare = addLayer(isostasy::sedimentVolume(planet, cell), petrology::SedimentDensity, true);
     const double surface = planet.climate.surfaceKelvin + planet.state.surfaceThermalResponse * planet.mantleTemp[cell];
-    const double localMantleK = std::min(mantle::PrimordialSolidusK,
+    const double localMantleK = std::min(petrology::PrimordialSolidusK,
         planet.state.mantlePotentialKelvin + double(planet.mantleTemp[cell]));
     const double contrast = std::max(0.0, localMantleK - surface);
     const double felsicM = planet.crust.felsic[cell] * inverseArea;
     const double cratonDepletionShare = cratonShareAt(planet, cell);
     addLayer(planet.crust.felsic[cell], petrology::FelsicDensity, false);
     const double basaltRefM = planet.crust.basalt[cell] * inverseArea;
-    const double midBasaltPressurePa = ocean::surfaceOverburden(planet, cell)
+    const double midBasaltPressurePa = ocean::surfaceOverburden(planet.state.surfacePressurePa, planet.ocean, planet.grid->area, planet.topography.elevation, planet.hydrology.freshwaterCellM3, planet.hydrology.freshwaterLevel, cell)
         + physics::Gravity * (mass + 0.5 * basaltRefM * petrology::BasaltDensity);
     double effBasaltDensity = petrology::BasaltDensity;
     if (midBasaltPressurePa > petrology::MaficGarnetOnsetPa && basaltRefM > 0.0) {
@@ -119,7 +119,7 @@ ColumnLoad columnLoadAt(const planet::Planet& planet, std::size_t cell) {
     // Poudjom Djomani et al. 2001; Lee 2003, credits/planet.md) is strongest beneath the Moho
     // and tapers with the thermal anomaly (1 - d/root) so it offsets cold-root density without
     // inverted stratigraphy, keeping rootMoment <= 0 for isopycnic keels (Fleitout & Froidevaux 1982).
-    const double rootMidPressurePa = physics::Gravity * (mass + 0.5 * mantle::MantleDensity * root);
+    const double rootMidPressurePa = physics::Gravity * (mass + 0.5 * petrology::MantleDensity * root);
     const double depletionKgM3 = -mantleRootDensityAnomalyKgM3(petrology::CratonMaxDepletionPercent * cratonDepletionShare, rootMidPressurePa);
     // Airy compensation and GPE compare thermal contraction against hot AsthenosphereDensity (3200 kg/m³;
     // Lachenbruch & Morgan 1990), whereas sinking slab buoyancy compares all layers uniformly against
@@ -131,20 +131,20 @@ ColumnLoad columnLoadAt(const planet::Planet& planet, std::size_t cell) {
     const double excess = std::max(0.0, thermalExcess - depletionMass);
     mass += excess;
     const double sinkingThermalExcess = root > 0.0
-        ? 0.5 * mantle::MantleDensity * petrology::LithosphereExpansion * contrast * (root / lid) * root
+        ? 0.5 * petrology::MantleDensity * petrology::LithosphereExpansion * contrast * (root / lid) * root
         : 0.0;
     const double sinkingDepletionMass = std::min(sinkingThermalExcess, 0.5 * depletionKgM3 * root);
     const double sinkingExcess = std::max(0.0, sinkingThermalExcess - sinkingDepletionMass);
     // Sinking package excess covers layers that actually subduct into upper mantle
     // (mafic crust, sediment, residue, cold mantle root; uniformly referenced to MantleDensity = 3300 kg/m³).
-    const double felsicBuoyancy = felsicM * (petrology::FelsicDensity - mantle::MantleDensity);
+    const double felsicBuoyancy = felsicM * (petrology::FelsicDensity - petrology::MantleDensity);
     sinking.excessKgM2 += sinkingExcess;
     sinking.wholeColumnExcessKgM2 = sinking.excessKgM2 + felsicBuoyancy;
     sinking.thermalExcessKgM2 = sinkingExcess;
     // Deep subduction buoyancy of the sinking package after basalt transforms to
     // eclogite (~3490 kg/m³; Hacker et al. 2003, van Hunen & van den Berg 2008).
     // Mass-conserving phase contraction from effBasaltDensity -> ResidualDensity.
-    const double eclogiteGain = attachedBasaltM * petrology::BasaltDensity * mantle::MantleDensity
+    const double eclogiteGain = attachedBasaltM * petrology::BasaltDensity * petrology::MantleDensity
         * (1.0 / effBasaltDensity - 1.0 / petrology::ResidualDensity);
     sinking.eclogiteExcessKgM2 = sinking.excessKgM2 + eclogiteGain;
     // Cloos (1993) Fig. 6 collisional-jam buoyancy balance, plus buoyant depleted cratonic
@@ -178,7 +178,7 @@ ColumnLoad subductionColumnAt(const planet::Planet& planet, std::size_t cell, do
         const double attached = canSink ? std::clamp(lid - crust, 0.0, thickness) : 0.0;
         if (attached > 0.0) {
             sinkingLid += attached;
-            sinking.excessKgM2 += attached * (density - mantle::MantleDensity);
+            sinking.excessKgM2 += attached * (density - petrology::MantleDensity);
         }
         mass += layerMass;
         crust += thickness;
@@ -190,14 +190,14 @@ ColumnLoad subductionColumnAt(const planet::Planet& planet, std::size_t cell, do
     addLayer(magma.lava.volume * InvMoltenDensityFactor, petrology::BasaltDensity * petrology::MoltenDensityFactor, false);
     sinking.sedimentShare = addLayer(isostasy::sedimentVolume(planet, cell), petrology::SedimentDensity, true);
     const double surface = planet.climate.surfaceKelvin + planet.state.surfaceThermalResponse * planet.mantleTemp[cell];
-    const double localMantleK = std::min(mantle::PrimordialSolidusK,
+    const double localMantleK = std::min(petrology::PrimordialSolidusK,
         planet.state.mantlePotentialKelvin + double(planet.mantleTemp[cell]));
     const double contrast = std::max(0.0, localMantleK - surface);
     const double felsicM = planet.crust.felsic[cell] * inverseArea;
     const double cratonDepletionShare = cratonShareAt(planet, cell);
     addLayer(planet.crust.felsic[cell], petrology::FelsicDensity, false);
     const double basaltRefM = planet.crust.basalt[cell] * inverseArea;
-    const double midBasaltPressurePa = ocean::surfaceOverburden(planet, cell)
+    const double midBasaltPressurePa = ocean::surfaceOverburden(planet.state.surfacePressurePa, planet.ocean, planet.grid->area, planet.topography.elevation, planet.hydrology.freshwaterCellM3, planet.hydrology.freshwaterLevel, cell)
         + physics::Gravity * (mass + 0.5 * basaltRefM * petrology::BasaltDensity);
     double effBasaltDensity = petrology::BasaltDensity;
     if (midBasaltPressurePa > petrology::MaficGarnetOnsetPa && basaltRefM > 0.0) {
@@ -220,17 +220,17 @@ ColumnLoad subductionColumnAt(const planet::Planet& planet, std::size_t cell, do
 
     const double root = std::max(0.0, lid - crust);
     const double thermalExcess = root > 0.0
-        ? 0.5 * mantle::MantleDensity * petrology::LithosphereExpansion * contrast * (root / lid) * root
+        ? 0.5 * petrology::MantleDensity * petrology::LithosphereExpansion * contrast * (root / lid) * root
         : 0.0;
-    const double rootMidPressurePa = physics::Gravity * (mass + 0.5 * mantle::MantleDensity * root);
+    const double rootMidPressurePa = physics::Gravity * (mass + 0.5 * petrology::MantleDensity * root);
     const double depletionKgM3 = -mantleRootDensityAnomalyKgM3(petrology::CratonMaxDepletionPercent * cratonDepletionShare, rootMidPressurePa);
     const double depletionMass = std::min(thermalExcess, 0.5 * depletionKgM3 * root);
     const double excess = std::max(0.0, thermalExcess - depletionMass);
-    const double felsicBuoyancy = felsicM * (petrology::FelsicDensity - mantle::MantleDensity);
+    const double felsicBuoyancy = felsicM * (petrology::FelsicDensity - petrology::MantleDensity);
     sinking.excessKgM2 += excess;
     sinking.wholeColumnExcessKgM2 = sinking.excessKgM2 + felsicBuoyancy;
     sinking.thermalExcessKgM2 = excess;
-    const double eclogiteGain = attachedBasaltM * petrology::BasaltDensity * mantle::MantleDensity
+    const double eclogiteGain = attachedBasaltM * petrology::BasaltDensity * petrology::MantleDensity
         * (1.0 / effBasaltDensity - 1.0 / petrology::ResidualDensity);
     sinking.eclogiteExcessKgM2 = sinking.excessKgM2 + eclogiteGain;
     // Cloos (1993) Fig. 6 collisional-jam buoyancy balance, plus buoyant depleted cratonic

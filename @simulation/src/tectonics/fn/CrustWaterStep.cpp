@@ -3,9 +3,9 @@
 #include "chronology/constant/Timeline.hpp"
 #include "core/fn/Approx.hpp"
 #include "core/service/Workers.hpp"
-#include "mantle/constant/Mantle.hpp"
 #include "ocean/constant/SeaLevel.hpp"
 #include "petrology/constant/Crust.hpp"
+#include "petrology/constant/Silicate.hpp"
 #include "petrology/fn/CrustHydration.hpp"
 #include "physics/constant/Earth.hpp"
 #include "physics/constant/Water.hpp"
@@ -40,7 +40,7 @@ void stepCrustWater(planet::Planet& planet, double dtYears, core::Workers* worke
     buriedDemands.assign(std::size_t(grid.cells), 0.0);
     const auto request = [&](int begin, int end) {
         for (int i = begin; i < end; ++i) {
-            const double level = ocean::marineLevelAt(planet, std::size_t(i));
+            const double level = ocean::marineLevelAt(planet.ocean, planet.topography.elevation, std::size_t(i));
             const double waterDepth = level - planet.topography.elevation[i];
             if (level == ocean::DryWaterLevel || waterDepth <= 0.0 || planet.crust.basalt[i] <= 0.0) continue;
 
@@ -67,13 +67,13 @@ void stepCrustWater(planet::Planet& planet, double dtYears, core::Workers* worke
             // weather and sea-temperature caches can differ after a seek.
             const double surface = planet.climate.surfaceKelvin + planet.state.surfaceThermalResponse * planet.mantleTemp[i];
             const double localMantleK = planet.state.mantlePotentialKelvin + planet.mantleTemp[i];
-            const double lidBaseK = std::min(mantle::PrimordialSolidusK, std::max(surface, localMantleK));
+            const double lidBaseK = std::min(petrology::PrimordialSolidusK, std::max(surface, localMantleK));
             const double gradient = std::max(0.0, lidBaseK - surface) / lid;
             const double top = surface + gradient * cover;
             const double base = top + gradient * basaltDepth;
             const double coverMass = (planet.crust.felsic[i] * petrology::FelsicDensity
                                     + isostasy::sedimentVolume(planet, i) * petrology::SedimentDensity) / area;
-            const double pressure = ocean::surfaceOverburden(planet, std::size_t(i)) + physics::Gravity * coverMass;
+            const double pressure = ocean::surfaceOverburden(planet.state.surfacePressurePa, planet.ocean, planet.grid->area, planet.topography.elevation, planet.hydrology.freshwaterCellM3, planet.hydrology.freshwaterLevel, std::size_t(i)) + physics::Gravity * coverMass;
             const auto hydration = petrology::crustHydration(pressure, top, base, basaltDepth, dtYears, exposedArea);
             const double capacity = hydration.capacityKg / physics::LiquidEquivalentDensity;
             const double existing = hasAlteredCrust ? planet.crust.alteredCrust[i].shallowWater : 0.0;
@@ -88,7 +88,7 @@ void stepCrustWater(planet::Planet& planet, double dtYears, core::Workers* worke
                     lid, felsicM, basaltM, cover, surface, gradient, dmg, coverSeal);
                 if (bendDepth > 0.0) {
                     const double deepCap = bendDepth * exposedArea
-                        * (mantle::MantleDensity * petrology::SerpentiniteWaterFraction / physics::LiquidEquivalentDensity);
+                        * (petrology::MantleDensity * petrology::SerpentiniteWaterFraction / physics::LiquidEquivalentDensity);
                     const double existingBuried = hasAlteredCrust ? planet.crust.alteredCrust[i].buriedWater : 0.0;
                     buriedReq = std::max(0.0, deepCap - existingBuried) * bendReacted;
                 }

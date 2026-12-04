@@ -125,8 +125,12 @@ void fillRivers(planet::Planet& planet, const RiverFunding& funding, double year
     std::partial_sum(storage->coarseFaces.begin(), storage->coarseFaces.end(), storage->coarseFaces.begin());
     planet.ocean.marineCellM3 = std::move(marine);
     planet.riverWater = storage;
-    if (!ocean::settleMarineDrawdownFast(planet, false))
-        ocean::settleStandingWater(planet, false, false);
+    const ocean::StandingWaterInput waterIn{
+        *planet.grid, planet.topography.elevation, planet.ocean,
+        {planet.hydrology.freshwaterCellM3, planet.hydrology.freshwaterLevel, planet.hydrology.freshwaterVolume},
+        planet.riverWater ? planet.riverWater->volumeM3 : 0.0, planet.ledger.waterInventory};
+    if (!ocean::settleMarineDrawdownFast(waterIn, false))
+        ocean::settleStandingWater(waterIn, false, false);
     // Record exact pre-river values for every modified cell so drainRivers restores
     // the pre-river standing equilibrium bit-for-bit without pumping ocean water into lakes.
     for (size_t i = 0; i < savedMarine.size(); ++i) {

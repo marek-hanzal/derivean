@@ -5,6 +5,7 @@
 #include "mantle/constant/Mantle.hpp"
 #include "mantle/fn/SilicateThermal.hpp"
 #include "petrology/constant/Crust.hpp"
+#include "petrology/constant/Silicate.hpp"
 #include "physics/constant/Earth.hpp"
 #include "planet/type/Planet.hpp"
 #include "rheology/fn/LidStrength.hpp"
@@ -40,7 +41,7 @@ void evolveCratonKeelAndLid(planet::Planet& planet, std::size_t idx, const Colum
             keel += (targetKeel - keel) * (-core::approx::expm1(-ctx.seconds / std::max(1.0, condTauSec)));
         } else if (targetKeel < keel) {
             double erodeRateSec = 0.0;
-            const double thermalExcessK = std::max(mTemp - mantle::MantlePlumeExcessK, ambientK - mantle::PrimordialSolidusK);
+            const double thermalExcessK = std::max(mTemp - mantle::MantlePlumeExcessK, ambientK - petrology::PrimordialSolidusK);
             if (thermalExcessK > 0.0) {
                 constexpr double PlumeBoundaryM = 5'000.0;
                 const double viscScale = std::max(0.05, core::approx::cbrt(mantle::mantleSolidViscosityRatio(ambientK)));
@@ -53,7 +54,7 @@ void evolveCratonKeelAndLid(planet::Planet& planet, std::size_t idx, const Colum
                 if (rootM > 0.0) {
                     constexpr double ViscousRtPrefactor = 0.15;
                     const double keelVisc = rheology::lidRootViscosity(keel) * mantle::mantleSolidViscosityRatio(ambientK);
-                    erodeRateSec += ViscousRtPrefactor * mantle::MantleDensity * petrology::LithosphereExpansion
+                    erodeRateSec += ViscousRtPrefactor * petrology::MantleDensity * petrology::LithosphereExpansion
                         * contrastK * physics::Gravity * rootM / std::max(1.0, keelVisc);
                 } else {
                     const double thinH = std::max(1'000.0, rigidDepth);
@@ -77,7 +78,7 @@ void evolveCratonKeelAndLid(planet::Planet& planet, std::size_t idx, const Colum
             ? std::clamp((CratonTectosphereDepthM - crustM) / rootM, 0.0, 1.0)
             : 1.0;
         const double deepCraton = postCratonShare * depletedRootShare;
-        const double rootMidPressurePa = physics::Gravity * (crustM * petrology::FelsicDensity + 0.5 * mantle::MantleDensity * rootM);
+        const double rootMidPressurePa = physics::Gravity * (crustM * petrology::FelsicDensity + 0.5 * petrology::MantleDensity * rootM);
         const double chemicalDensityKgM3 = 0.5 * mantleRootDensityAnomalyKgM3(petrology::CratonMaxDepletionPercent * deepCraton, rootMidPressurePa);
         const double lidVisc = rheology::lidRootViscosity(deepCraton) * mantle::mantleSolidViscosityRatio(ambientK);
         const double drippedLid = unstableLidAfter(rigidDepth, crustM, contrastK, lidVisc, ctx.seconds, chemicalDensityKgM3);

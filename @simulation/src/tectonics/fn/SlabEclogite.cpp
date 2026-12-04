@@ -1,7 +1,7 @@
 #include "tectonics/fn/SlabPathInternal.hpp"
 
-#include "mantle/constant/Mantle.hpp"
 #include "petrology/constant/Crust.hpp"
+#include "petrology/constant/Silicate.hpp"
 #include "petrology/fn/MaficReaction.hpp"
 #include "physics/constant/Earth.hpp"
 #include "physics/constant/Water.hpp"
@@ -37,13 +37,13 @@ double eclogiteShare(const SlabPathIntake& intake, double nearM, double farM, do
     const double neutral = flerp(2.5e9, 2.0e9, warm);
     constexpr double Width = 0.8e9;
     constexpr double InvWidth = 1.0 / Width;
-    constexpr double NeutralShare = (mantle::MantleDensity - petrology::BasaltDensity)
-                                  / (mantle::MantleDensity * (1.0 - petrology::BasaltDensity / petrology::ResidualDensity));
+    constexpr double NeutralShare = (petrology::MantleDensity - petrology::BasaltDensity)
+                                  / (petrology::MantleDensity * (1.0 - petrology::BasaltDensity / petrology::ResidualDensity));
     const double onset = neutral - Width * NeutralShare;
     const double end = onset + Width;
     const double top = intake.basaltTopPressurePa;
     const double base = intake.basaltBasePressurePa;
-    const double pressurePerPathMetre = physics::Gravity * mantle::MantleDensity * descent;
+    const double pressurePerPathMetre = physics::Gravity * petrology::MantleDensity * descent;
     const double near = nearM * pressurePerPathMetre, far = farM * pressurePerPathMetre;
     if (base + far <= onset) return 0.0;
 
@@ -97,11 +97,11 @@ double attachedSlabExcess(const SlabPathIntake& intake, double nearM, double far
     const double eclogite = eclogiteShare(intake, nearM, farM, descent);
     // Phase change reduces the displaced volume at fixed original mafic
     // mass. The ledger always carries original lithology equivalents.
-    const double basaltExcess = rock.basalt * (petrology::BasaltDensity - mantle::MantleDensity + eclogite * mantle::MantleDensity
+    const double basaltExcess = rock.basalt * (petrology::BasaltDensity - petrology::MantleDensity + eclogite * petrology::MantleDensity
                                                * (1.0 - petrology::BasaltDensity / petrology::ResidualDensity));
     const double sedimentMass = rock.basaltSediment * petrology::BasaltDensity + rock.felsicSediment * petrology::FelsicDensity;
-    const double sedimentExcess = sedimentMass * (1.0 - mantle::MantleDensity / petrology::SedimentDensity);
-    const double residueExcess = rock.residue * petrology::BasaltDensity * (1.0 - mantle::MantleDensity / petrology::ResidualDensity);
+    const double sedimentExcess = sedimentMass * (1.0 - petrology::MantleDensity / petrology::SedimentDensity);
+    const double residueExcess = rock.residue * petrology::BasaltDensity * (1.0 - petrology::MantleDensity / petrology::ResidualDensity);
     return basaltExcess + sedimentExcess + residueExcess + intake.thermalExcessKg;
 }
 

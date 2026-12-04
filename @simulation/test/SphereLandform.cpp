@@ -11,8 +11,8 @@
 #include "grid/fn/IcoGrid.hpp"
 #include "hydrology/fn/ChannelEvolution.hpp"
 #include "hydrology/fn/ChannelMesh.hpp"
+#include "coast/fn/CoastErosion.hpp"
 #include "hydrology/fn/ChannelProfile.hpp"
-#include "ocean/fn/CoastErosion.hpp"
 #include "tectonics/fn/ColumnLoad.hpp"
 #include "grid/fn/DetailGrid.hpp"
 #include "grid/fn/IcoGrid.hpp"
@@ -24,7 +24,6 @@
 #include "hydrology/fn/ChannelProfile.hpp"
 #include "hydrology/fn/Rivers.hpp"
 #include "hydrology/type/Channels.hpp"
-#include "ocean/fn/CoastErosion.hpp"
 #include "ocean/fn/Marine.hpp"
 #include "ocean/fn/Ocean.hpp"
 #include "tectonics/fn/ColumnLoad.hpp"
@@ -424,7 +423,13 @@ void checkCoastalAndAeolianExchange(core::Workers& workers) {
         const auto beforeSed = coast.crust.sediment;
         const auto beforeBasSed = coast.crust.basaltSediment;
 
-        ocean::erodeCoasts(coast, 10.0e6, &workers, coast.hydrology.landformExchange);
+        coast::erodeCoasts({*coast.grid, coast.topography.elevation, coast.ocean,
+                            {coast.hydrology.freshwaterCellM3, coast.hydrology.freshwaterLevel,
+                             coast.hydrology.freshwaterVolume},
+                            coast.crust, coast.tectonics.damage, coast.climate.temperature,
+                            coast.climate.surfaceKelvin, coast.mantle.omega,
+                            coast.ledger.boundWater, coast.ledger.eroded, coast.ledger.deposited},
+                           10.0e6, &workers, coast.hydrology.landformExchange);
 
         double removedFelsic = 0.0, removedBasalt = 0.0;
         double depositedFelsic = 0.0, depositedBasalt = 0.0;

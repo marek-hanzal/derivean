@@ -154,7 +154,7 @@ void applyStalledRetractions(planet::Planet& planet, std::size_t initialPaths, b
                 totals.reattachedWater += retBoundWater;
                 if (retFluidWater > 0.0) {
                     totals.returnedWater += retFluidWater;
-                    if (!planet.ocean.marineCellM3.empty()) ocean::placeSurfaceWater(planet, std::size_t(i), retFluidWater);
+                    if (!planet.ocean.marineCellM3.empty()) ocean::placeSurfaceWater(planet.ocean, planet.hydrology.freshwaterCellM3, planet.hydrology.freshwaterVolume, std::size_t(i), retFluidWater);
                 }
                 totals.reattachedCarbon += rm.carbonateMol;
                 if (hasLid && ret.lidVolumeM3 > 0.0) {

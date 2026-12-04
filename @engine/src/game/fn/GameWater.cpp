@@ -10,7 +10,7 @@
 #include "ocean/fn/Marine.hpp"
 #include "weather/fn/SpectralAir.hpp"
 #include "planet/fn/WorldQuery.hpp"
-#include "ocean/fn/Tsunami.hpp"
+#include "tsunami/fn/Tsunami.hpp"
 #include "water/fn/CoastalWaves.hpp"
 #include "water/fn/WaterFlow.hpp"
 #include "water/fn/Waves.hpp"
@@ -103,7 +103,7 @@ double sampleMarineSeaIce(const planet::Planet& planet, const geometry::TangentA
     int32_t hint = -1;
     const geometry::Vec3 dir = geometry::normalized(geometry::localToEcef(anchor, pt[0], seaLevel, pt[2]));
     grid::TriangleSample tri = grid::locateTriangle(*planet.grid, dir, hint);
-    if (!ocean::restrictMarineTriangle(planet, seaLevel, tri)) return 0.0;
+    if (!ocean::restrictMarineTriangle(planet.ocean, planet.topography.elevation, seaLevel, tri)) return 0.0;
     return std::clamp(grid::sampleField(planet.ocean.seaIce, tri), 0.0, 1.0);
 }
 
@@ -383,7 +383,8 @@ void projectWaterState(const Game& game, Frame& frame) {
     const Position eye = game.physics.eye();
     const auto& anchor = game.anchor;
     const auto dir = geometry::normalized(geometry::localToEcef(anchor, eye[0], 0.0, eye[2]));
-    for (const auto& signal : ocean::tsunamiSignals(world, dir, world.instant.seconds, 4000.0)) {
+    for (const auto& signal : tsunami::tsunamiSignals(world.tsunamis, world.planet.grid.get(), world.planet.ocean,
+                                                      world.planet.topography.elevation, dir, world.instant.seconds, 4000.0)) {
         const auto slowness = geometry::ecefVectorToLocal(anchor, signal.slowness);
         frame.waves.tsunamis.push_back({signal.age, signal.period, signal.amplitude, signal.depth,
                                        slowness.x, slowness.z});

@@ -2,8 +2,8 @@
 
 #include "core/fn/Exact.hpp"
 #include "geometry/constant/Sphere.hpp"
-#include "mantle/constant/Mantle.hpp"
 #include "mantle/fn/SilicateThermal.hpp"
+#include "petrology/constant/Silicate.hpp"
 #include "physics/constant/Earth.hpp"
 #include "physics/constant/Water.hpp"
 
@@ -31,7 +31,7 @@ MantleWaterPartition mantleWaterAt(const MantleWaterInput& input, double potenti
     double isolated = 0.0;
     const auto confiningCapacityPerKg = [&] {
         const double confiningPa = std::clamp(
-            input.surfacePressurePa + MantleDensity * physics::Gravity * std::max(0.0, input.lithosphereM),
+            input.surfacePressurePa + petrology::MantleDensity * physics::Gravity * std::max(0.0, input.lithosphereM),
             1.0e5, 2.0e9);
         return dissolvedWaterCapacity(1.0) * std::sqrt(confiningPa);
     };

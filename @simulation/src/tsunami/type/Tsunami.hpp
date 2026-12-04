@@ -6,7 +6,14 @@
 #include <cstdint>
 #include <vector>
 
-namespace derivean::ocean {
+namespace derivean::tsunami {
+
+struct TsunamiEvent {
+    uint64_t id{};
+    double startSeconds{};
+    double magnitude{};
+    int32_t cell{-1};
+};
 
 struct TsunamiArrival {
     double seconds{};
@@ -47,4 +54,4 @@ struct TsunamiSample {
     geometry::Vec3 velocity; // m/s, depth-averaged horizontal velocity on the sphere
 };
 
-} // namespace derivean::ocean
+} // namespace derivean::tsunami

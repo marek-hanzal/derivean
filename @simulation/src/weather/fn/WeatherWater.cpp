@@ -79,7 +79,7 @@ void projectWeatherSurface(SpectralAir& air, const planet::Planet& planet) {
                 const size_t cell = size_t(tri.v[k]);
                 double height = planet.topography.elevation[cell];
                 if (hasWater) {
-                    const double head = ocean::marineLevelAt(planet, cell);
+                    const double head = ocean::marineLevelAt(planet.ocean, planet.topography.elevation, cell);
                     const double freshwater = hasFreshwater ? double(planet.hydrology.freshwaterLevel[cell]) : ocean::DryWaterLevel;
                     if (head != ocean::DryWaterLevel && head > freshwater) {
                         marineShare += tri.w[k];
@@ -141,7 +141,7 @@ WeatherLakes projectWeatherLakes(const SpectralAir& air, const planet::Planet& p
         const size_t col = columns.eastWeight < 0.5 ? columns.west : columns.east;
         const size_t idx = row * nLon + col;
         // A salt pool can cover a reserved freshwater layer in this cell.
-        if (depth > 0.0 && head >= ocean::marineLevelAt(planet, cell)) out.cover[idx] += grid.area[cell] / (b.weight[row] * stripArea);
+        if (depth > 0.0 && head >= ocean::marineLevelAt(planet.ocean, planet.topography.elevation, cell)) out.cover[idx] += grid.area[cell] / (b.weight[row] * stripArea);
         out.targetMassKg[idx] += volume * physics::LiquidEquivalentDensity;
     }
     for (double& cover : out.cover) cover = std::min(1.0, cover);

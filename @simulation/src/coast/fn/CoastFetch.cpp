@@ -1,11 +1,11 @@
-#include "ocean/fn/CoastInternal.hpp"
+#include "coast/fn/CoastInternal.hpp"
 
+#include "coast/constant/CoastWaves.hpp"
 #include "core/fn/Approx.hpp"
 #include "core/fn/ApproxErf.hpp"
 #include "core/fn/Exact.hpp"
 #include "geometry/constant/Sphere.hpp"
 #include "grid/fn/IcoGrid.hpp"
-#include "ocean/constant/CoastWaves.hpp"
 
 #include <algorithm>
 #include <array>
@@ -13,7 +13,7 @@
 #include <mutex>
 #include <numbers>
 
-namespace derivean::ocean {
+namespace derivean::coast {
 
 const std::vector<FetchSegment>& cachedFetchSegments(const grid::IcoGrid& grid) {
     static std::array<std::once_flag, 8> flags;
@@ -115,4 +115,4 @@ double platformShelterFactor(double offshoreDepth) {
     return heightRatio * heightRatio;
 }
 
-} // namespace derivean::ocean
+} // namespace derivean::coast

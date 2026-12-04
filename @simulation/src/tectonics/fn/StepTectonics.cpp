@@ -1,9 +1,9 @@
 #include "tectonics/fn/Tectonics.hpp"
+#include "petrology/constant/Silicate.hpp"
 #include "tectonics/fn/TectonicsInternal.hpp"
 
 #include "core/fn/Exact.hpp"
 #include "core/service/Workers.hpp"
-#include "mantle/constant/Mantle.hpp"
 #include "petrology/constant/Crust.hpp"
 #include "physics/constant/Earth.hpp"
 #include "planet/type/Planet.hpp"
@@ -81,10 +81,10 @@ void stepTectonics(planet::Planet& planet, double dtYears, LidHeat lidHeat, core
 
     const double tp = planet.state.mantlePotentialKelvin;
     const double ts = planet.climate.surfaceKelvin;
-    const double lidBottomK = std::min(mantle::PrimordialSolidusK, tp);
+    const double lidBottomK = std::min(petrology::PrimordialSolidusK, tp);
     const double deltaTLid = std::max(0.0, tp - 0.5 * (ts + lidBottomK));
     constexpr double StandardOceanBasaltM = 7000.0;
-    const double thermalScale = mantle::MantleDensity * mantle::SilicateHeatCapacity * deltaTLid;
+    const double thermalScale = petrology::MantleDensity * petrology::SilicateHeatCapacity * deltaTLid;
     const double subDrained = -core::exact::expm1(-subDt / DeepSlabResidenceYears);
     const std::size_t nCells = std::size_t(grid.cells);
     if (planet.tectonics.slabBasalt.size() == nCells && planet.tectonics.slabThermalDeficitJ.size() != nCells) {

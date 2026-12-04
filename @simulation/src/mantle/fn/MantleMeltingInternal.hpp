@@ -3,7 +3,7 @@
 #include "mantle/fn/MantleMelting.hpp"
 
 #include "core/fn/Exact.hpp"
-#include "mantle/constant/Mantle.hpp"
+#include "petrology/constant/Silicate.hpp"
 #include "petrology/fn/BasaltCarbonSolubility.hpp"
 #include "petrology/fn/MagmaticWater.hpp"
 #include "physics/constant/Earth.hpp"
@@ -17,12 +17,12 @@ namespace derivean::mantle {
 // Katz et al. (2003), Table 3 and Herzberg et al. (2000) / Hirschmann (2000) high-pressure
 // peridotite continuation to 10 GPa (~309 km), credits/planet.md.
 inline constexpr double MeltMaximumPressure = 10.0e9;
-inline constexpr double MeltPressurePerMetre = MantleDensity * physics::Gravity;
+inline constexpr double MeltPressurePerMetre = petrology::MantleDensity * physics::Gravity;
 inline constexpr double MeltMaximumDepth = MeltMaximumPressure / MeltPressurePerMetre;
 
 // Katz et al. (2003), Eq. 23 and Table 2.
-inline constexpr double MeltAdiabat = 40.0e-6 / (MantleDensity * SilicateHeatCapacity);
-inline constexpr double MeltEntropyRatio = 300.0 / SilicateHeatCapacity;
+inline constexpr double MeltAdiabat = 40.0e-6 / (petrology::MantleDensity * petrology::SilicateHeatCapacity);
+inline constexpr double MeltEntropyRatio = 300.0 / petrology::SilicateHeatCapacity;
 
 // Compact L3-resident float tables (~0.53 MB dry + ~3.0 MB hydrous across slices 1..24).
 inline constexpr int DryPotentialSegments = 256;

@@ -1,7 +1,7 @@
 #include "tectonics/fn/SlabPath.hpp"
 
-#include "mantle/constant/Mantle.hpp"
 #include "petrology/constant/Crust.hpp"
+#include "petrology/constant/Silicate.hpp"
 #include "petrology/fn/SlabCarbonate.hpp"
 #include "physics/constant/Earth.hpp"
 #include "physics/constant/Water.hpp"
@@ -16,7 +16,7 @@ namespace derivean::tectonics {
 namespace {
 
 static_assert(petrology::SlabArcDepthM == petrology::ArcDepthM);
-constexpr double ArcDepthPressurePa = physics::Gravity * mantle::MantleDensity * petrology::SlabArcDepthM;
+constexpr double ArcDepthPressurePa = physics::Gravity * petrology::MantleDensity * petrology::SlabArcDepthM;
 
 } // namespace
 
@@ -65,9 +65,9 @@ SlabPathAdvance advanceSlabPath(SlabPath& path, double acceptedDistanceM, SlabPa
         // subducted slab thermal enthalpy deficit carried by the cold lithospheric mantle root
         // (c_p / alpha * thermalExcessKg) plus subducted mafic crust below ambient mantle temperature.
         const double rootDeficitJ = std::max(0.0, moved.thermalExcessKg)
-            * (mantle::SilicateHeatCapacity / petrology::LithosphereExpansion);
+            * (petrology::SilicateHeatCapacity / petrology::LithosphereExpansion);
         const double maficVol = moved.material.basalt + moved.material.basaltSediment + moved.material.residue;
-        const double crustDeficitJ = maficVol * petrology::BasaltDensity * mantle::SilicateHeatCapacity
+        const double crustDeficitJ = maficVol * petrology::BasaltDensity * petrology::SilicateHeatCapacity
             * std::max(0.0, ambientKelvin - moved.basaltKelvin);
         result.deliveredThermalDeficitJ += rootDeficitJ + crustDeficitJ;
     };

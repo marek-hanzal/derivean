@@ -40,6 +40,7 @@
 
 #include "ocean/constant/SeaLevel.hpp"
 #include "isostasy/fn/SurfaceCut.hpp"
+#include "hydrology/type/RiverWater.hpp"
 #include "ocean/fn/SeaLevel.hpp"
 #include <algorithm>
 #include <array>
@@ -59,6 +60,31 @@ void expect(bool pass, const char* message, double a = 0.0, double b = 0.0) {
     if (pass) return;
     std::fprintf(stderr, "SphereHydrology FAILED: %s (%.12g, %.12g)\n", message, a, b);
     std::exit(1);
+}
+
+void runSeaLevel(Planet& planet, bool calculateTides = true) {
+    ocean::solveSeaLevel({
+        *planet.grid, planet.topography.elevation, planet.ocean,
+        {planet.hydrology.freshwaterCellM3, planet.hydrology.freshwaterLevel, planet.hydrology.freshwaterVolume},
+        planet.riverWater ? planet.riverWater->volumeM3 : 0.0, planet.ledger.waterInventory,
+        planet.crust.primordialMafic.empty() ? std::span<const double>(planet.crust.felsic) : std::span<const double>{}}, calculateTides);
+}
+
+void runOcean(Planet& planet) {
+    std::vector<double> lavaVol;
+    if (!planet.crust.magmaticCrust.empty()) {
+        lavaVol.resize(planet.crust.magmaticCrust.size());
+        for (size_t i = 0; i < lavaVol.size(); ++i) lavaVol[i] = planet.crust.magmaticCrust[i].lava.volume;
+    }
+    ocean::solveOcean({
+        .grid = *planet.grid, .elevation = planet.topography.elevation, .ocean = planet.ocean,
+        .freshwaterLevel = planet.hydrology.freshwaterLevel, .precipitation = planet.climate.precipitation,
+        .magmaShare = planet.crust.magmaShare, .lavaVolumeM3 = lavaVol,
+        .timeYears = planet.time, .omega = planet.mantle.omega,
+        .surfaceKelvin = planet.climate.surfaceKelvin, .boilingKelvin = planet.state.boilingKelvin,
+        .surfacePressurePa = planet.state.surfacePressurePa,
+        .dryGases = {planet.state.co2Bar * 1.0e5, planet.state.oxygenBar * 1.0e5},
+    });
 }
 
 void checkAge() {
@@ -345,7 +371,7 @@ struct Basin {
         planet.crust.sediment.assign(n, 0.0);
         planet.climate.precipitation.assign(n, 0.0f);
         planet.climate.temperature.assign(n, 290.0f);
-        ocean::solveSeaLevel(planet);
+        runSeaLevel(planet);
     }
 };
 
@@ -383,7 +409,7 @@ void checkBasin() {
            "a short interval stores only the delivered water and does not yet spill", p.hydrology.freshwaterVolume, partial);
     const double stage = p.hydrology.freshwaterLevel[fixture.floor];
     p.topography.elevation[fixture.floor] -= 0.25f;
-    ocean::solveSeaLevel(p);
+    runSeaLevel(p);
     hydrology::erodeSurface(p, 0.0);
     expect(p.hydrology.freshwaterVolume == partial && p.hydrology.freshwaterLevel[fixture.floor] == stage - 0.25,
            "the bed can move under the lake without changing its stored volume", p.hydrology.freshwaterVolume, partial);
@@ -393,7 +419,7 @@ void checkBasin() {
     const double volume = -p.topography.elevation[fixture.floor] * g.area[fixture.floor];
     expect(p.hydrology.riverDischarge[fixture.ocean] > 0.0 && p.hydrology.freshwaterLevel[fixture.floor] == 0.0f
                && p.hydrology.freshwaterVolume == volume, "rain below marine datum fills and spills the inland basin", p.hydrology.freshwaterVolume, volume);
-    ocean::solveSeaLevel(p);
+    runSeaLevel(p);
     double marine = 0.0;
     for (size_t c = 0; c < size_t(g.cells); ++c) {
         if (p.ocean.oceanWet[c]) marine += (p.ocean.seaLevel - p.topography.elevation[c]) * g.area[c];
@@ -418,21 +444,21 @@ void checkMarineBasinMemory() {
     p.ocean.marineCellM3[basin] = g.area[basin];
     const double initial = p.ocean.marineCellM3[ocean] + p.ocean.marineCellM3[basin];
     p.ocean.surfaceWater = initial;
-    ocean::solveSeaLevel(p);
+    runSeaLevel(p);
     expect(p.ocean.seaLevel == 0.0 && p.ocean.marinePoolLevel[basin] == -4.0 && !p.ocean.oceanWet[sill],
            "standing seawater has its own stage behind the exposed sill");
 
     const auto detached = p.ocean.marineCellM3;
     p.topography.elevation[sill] = 2.0f;
-    ocean::solveSeaLevel(p);
+    runSeaLevel(p);
     expect(p.ocean.seaLevel == 0.0 && p.ocean.marinePoolLevel[basin] == -4.0 && p.ocean.marineCellM3 == detached &&
                !p.ocean.oceanWet[basin],
            "uplift of a dry sill leaves each existing stock and tide domain intact");
-    ocean::publishMarineGeometry(p);
+    ocean::publishMarineGeometry(*p.grid, p.ocean);
     expect(p.ocean.marineCellM3 == detached, "refreshing tide geometry preserves the committed liquid stock");
 
     p.topography.elevation[sill] = -6.0f;
-    ocean::solveSeaLevel(p);
+    runSeaLevel(p);
     const double shared = -6.0 +
         (initial - 4.0 * g.area[ocean] + g.area[basin]) / (g.area[ocean] + g.area[sill] + g.area[basin]);
     expect(shared > -5.0 && std::abs(p.ocean.seaLevel - shared) < 1.0e-12 &&
@@ -441,7 +467,7 @@ void checkMarineBasinMemory() {
 
     const auto connected = p.ocean.marineCellM3;
     p.topography.elevation[sill] = 2.0f;
-    ocean::solveSeaLevel(p);
+    runSeaLevel(p);
     expect(std::abs(p.ocean.surfaceWater - initial) <= 1.0e-12 * initial &&
                std::abs(p.ocean.marineCellM3[basin] - connected[basin]) <= 1.0e-12 * initial &&
                !p.ocean.oceanWet[basin] && p.ocean.marinePoolLevel[basin] != ocean::DryWaterLevel && !p.ocean.oceanWet[sill],
@@ -462,14 +488,14 @@ void checkFreshSpillAfterMarineRecession() {
     p.hydrology.freshwaterCellM3[lake] = 2.0 * g.area[lake];
     p.ocean.surfaceWater = p.ocean.marineCellM3[divide] + p.hydrology.freshwaterCellM3[lake];
     const double expectedSea = -6.0 + g.area[lake] / g.area[sea];
-    ocean::solveSeaLevel(p);
+    runSeaLevel(p);
     expect(p.hydrology.freshwaterLevel[lake] == -2.0 && !p.ocean.oceanWet[divide] &&
                std::abs(p.ocean.seaLevel - expectedSea) < 1.0e-12,
            "the newly exposed divide drains freshwater into the lower sea in the same solve",
            p.hydrology.freshwaterLevel[lake], p.ocean.seaLevel);
     expect(std::abs(p.hydrology.freshwaterVolume - g.area[lake]) < 1.0e-12 * g.area[lake],
            "freshwater retains its stock below a sill that supplied a marine basin");
-    ocean::solveSeaLevel(p);
+    runSeaLevel(p);
     expect(p.hydrology.freshwaterLevel[lake] == -2.0 && std::abs(p.ocean.seaLevel - expectedSea) < 1.0e-12,
            "resettling a filled freshwater sill cannot mix it with an adjacent lower sea");
 }
@@ -497,7 +523,7 @@ void checkReferenceOceanLabel() {
 
     double pressureScale = 0.0, area = 0.0;
     for (int c = 0; c < p.grid->cells; ++c) {
-        const double height = std::max(double(p.topography.elevation[c]), ocean::marineLevelAt(p, c));
+        const double height = std::max(double(p.topography.elevation[c]), ocean::marineLevelAt(p.ocean, p.topography.elevation, c));
         pressureScale += p.grid->area[c] * std::exp((weather::weatherDatum(p) - height) / weather::WeatherScaleHeight);
         area += p.grid->area[c];
     }
@@ -529,7 +555,7 @@ void checkRetainedStage() {
     p.hydrology.freshwaterLevel.assign(size_t(g.cells), float(ocean::DryWaterLevel));
     p.hydrology.freshwaterLevel[fixture.floor] = p.hydrology.freshwaterLevel[shelf] = 0.0f;
     p.ocean.surfaceWater = 0.8 * (5.0 * g.area[fixture.floor] + 2.0 * g.area[shelf]);
-    ocean::solveSeaLevel(p);
+    runSeaLevel(p);
     const double expected = (p.ocean.surfaceWater - 5.0 * g.area[fixture.floor] - 2.0 * g.area[shelf])
                           / (g.area[fixture.floor] + g.area[shelf]);
     expect(p.hydrology.freshwaterLevel[fixture.floor] == p.hydrology.freshwaterLevel[shelf]
@@ -544,11 +570,11 @@ void checkRetainedStage() {
     p.hydrology.freshwaterCellM3[shelf] = (priorLevel - p.topography.elevation[shelf]) * g.area[shelf];
     const double stored = p.hydrology.freshwaterCellM3[fixture.floor] + p.hydrology.freshwaterCellM3[shelf];
     p.ocean.surfaceWater = stored + 8.0 * g.area[fixture.ocean];
-    ocean::solveSeaLevel(p);
+    runSeaLevel(p);
     const float formerBed = p.topography.elevation[shelf];
     p.topography.elevation[shelf] += 0.75f;
     hydrology::settleLakes(p);
-    ocean::solveSeaLevel(p);
+    runSeaLevel(p);
     const double newLevel = priorLevel + (p.topography.elevation[shelf] - formerBed) * g.area[shelf] /
         (g.area[fixture.floor] + g.area[shelf]);
     expect(std::abs(p.hydrology.freshwaterVolume - stored) < 1e-12 * stored &&
@@ -564,12 +590,12 @@ void checkFreshwaterExhaustion() {
     p.ocean.surfaceWater = 1.5 * g.area[fixture.floor];
     p.hydrology.freshwaterCellM3.assign(size_t(g.cells), 0.0);
     p.hydrology.freshwaterCellM3[fixture.floor] = p.ocean.surfaceWater;
-    ocean::solveSeaLevel(p);
+    runSeaLevel(p);
     expect(p.ocean.seaLevel == ocean::DryWaterLevel && p.hydrology.freshwaterVolume == p.ocean.surfaceWater,
            "freshwater can temporarily use the full condensed inventory");
     const double evaporated = 0.25 * hydrology::evaporativeDemand(290.0f - 273.15f) * g.area[fixture.floor];
     hydrology::erodeSurface(p, 0.25);
-    ocean::solveSeaLevel(p);
+    runSeaLevel(p);
     const double marine = (p.ocean.seaLevel - p.topography.elevation[fixture.ocean]) * g.area[fixture.ocean];
     expect(p.ocean.oceanWet[fixture.ocean] && !p.ocean.oceanWet[fixture.floor] &&
                p.hydrology.freshwaterVolume == p.ocean.surfaceWater - evaporated &&
@@ -584,9 +610,9 @@ void checkFreshwaterExhaustion() {
     p.hydrology.freshwaterCellM3[fixture.ocean] = 2.0 * g.area[fixture.ocean];
     p.hydrology.freshwaterCellM3[fixture.sill] = g.area[fixture.sill];
     p.ocean.surfaceWater = p.hydrology.freshwaterCellM3[fixture.ocean] + p.hydrology.freshwaterCellM3[fixture.sill];
-    ocean::solveSeaLevel(p);
+    runSeaLevel(p);
     hydrology::settleLakes(p);
-    ocean::solveSeaLevel(p);
+    runSeaLevel(p);
     expect(p.ocean.seaLevel == ocean::DryWaterLevel && p.hydrology.freshwaterVolume == p.ocean.surfaceWater &&
                p.hydrology.freshwaterLevel[fixture.ocean] == 2.0 && p.hydrology.freshwaterLevel[fixture.sill] == 2.0,
            "the terminal cell shares a closed freshwater lake with its actual wet neighbors",
@@ -599,9 +625,9 @@ void checkFreshwaterExhaustion() {
     p.hydrology.freshwaterCellM3[fixture.sill] = 0.0;
     p.ocean.surfaceWater = 253'633'702.41237113;
     p.hydrology.freshwaterCellM3[fixture.ocean] = p.ocean.surfaceWater;
-    ocean::solveSeaLevel(p);
+    runSeaLevel(p);
     hydrology::settleLakes(p);
-    ocean::solveSeaLevel(p);
+    runSeaLevel(p);
     expect(p.ocean.seaLevel == ocean::DryWaterLevel && p.hydrology.freshwaterVolume == p.ocean.surfaceWater,
            "a rounded terminal depth beneath the datum cannot release the lake into a false sea",
            p.hydrology.freshwaterVolume, p.ocean.surfaceWater);
@@ -626,7 +652,7 @@ void checkNestedLakeSpill() {
         p.topography.elevation[2] = -10.0f;
         p.hydrology.freshwaterCellM3 = {0, 0, volume, 0, 0};
         p.ocean.surfaceWater = 8.0 + volume;
-        ocean::solveSeaLevel(p);
+        runSeaLevel(p);
         p.topography.elevation[2] = 0.0f;
     };
 
@@ -654,7 +680,7 @@ void checkNestedLakeSpill() {
     loadUpperPond(5.0);
     p.hydrology.freshwaterCellM3[4] = 1.5;
     p.ocean.surfaceWater += 1.5;
-    ocean::solveSeaLevel(p);
+    runSeaLevel(p);
     p.climate.precipitation[2] = float(evaporation) + 0.5f;
     hydrology::erodeSurface(p, 2.0);
     const double preserved = 1.5 + 2.0 * (p.climate.precipitation[2] - 2.0 * evaporation);
@@ -668,7 +694,7 @@ void checkNestedLakeSpill() {
            "one cubic metre above the verified saddle flows into the adjoining lower pocket");
     loadUpperPond(14.0);
     hydrology::settleLakes(p);
-    ocean::solveSeaLevel(p);
+    runSeaLevel(p);
     expect(p.hydrology.freshwaterLevel[2] == p.hydrology.freshwaterLevel[3] && p.hydrology.freshwaterLevel[3] == p.hydrology.freshwaterLevel[4] &&
                std::abs(p.hydrology.freshwaterLevel[2] - (5.0 + 2.0 / 3.0)) < 1e-12 &&
                std::abs(p.hydrology.freshwaterVolume - 14.0) < 1e-12,
@@ -699,7 +725,7 @@ void checkCoveredFreshwaterWeather() {
     p.hydrology.freshwaterLevel[fixture.floor] = -4.5f;
     p.ocean.surfaceWater = 11.0 * grid.area[fixture.ocean] + 0.5 * grid.area[fixture.floor];
     p.crust.magmaShare.assign(cells, 0.0f);
-    ocean::solveSeaLevel(p);
+    runSeaLevel(p);
     expect(!p.ocean.oceanWet[fixture.floor] && p.ocean.marinePoolLevel[fixture.floor] > p.hydrology.freshwaterLevel[fixture.floor],
            "test basin holds detached saltwater above reserved freshwater");
 
@@ -772,9 +798,9 @@ void checkRetainedSeawaterCirculation() {
     std::fill(mainOnly.ocean.marinePoolLevel.begin(), mainOnly.ocean.marinePoolLevel.end(), ocean::DryWaterLevel);
     auto retainedOnly = split;
     std::fill(retainedOnly.ocean.oceanWet.begin(), retainedOnly.ocean.oceanWet.end(), 0);
-    ocean::solveOcean(split);
-    ocean::solveOcean(mainOnly);
-    ocean::solveOcean(retainedOnly);
+    runOcean(split);
+    runOcean(mainOnly);
+    runOcean(retainedOnly);
 
     const auto sameWater = [&](const planet::Planet& alone, int32_t i) {
         return length(split.ocean.oceanCurrent[i] - alone.ocean.oceanCurrent[i]) == 0.0 &&
@@ -789,7 +815,7 @@ void checkRetainedSeawaterCirculation() {
 
     auto level = split;
     for (int32_t i : retained) level.ocean.marinePoolLevel[i] = level.ocean.seaLevel;
-    ocean::solveOcean(level);
+    runOcean(level);
     expect(level.ocean.oceanSalinity[across] != split.ocean.oceanSalinity[across],
            "equal neighboring heads allow intercell salinity transport");
 }
@@ -805,7 +831,7 @@ void checkDryMarineSeed() {
     p.ocean.surfaceWater = 2.0 * g.area[fixture.ocean] + g.area[fixture.floor];
     p.crust.felsic[fixture.floor] = 8000 * g.area[fixture.floor];
     for (int i = 0; i < 2; ++i) {
-        ocean::solveSeaLevel(p);
+        runSeaLevel(p);
         expect(std::abs(p.ocean.seaLevel + 8.0) < 1e-12 && p.hydrology.freshwaterLevel[fixture.floor] == -5.0f
                    && !p.ocean.oceanWet[fixture.floor] && p.hydrology.freshwaterVolume == g.area[fixture.floor],
                "Oceanic crust above the marine head must retain rainwater behind its actual sill",
@@ -814,7 +840,7 @@ void checkDryMarineSeed() {
     p.topography.elevation[fixture.floor] = -20.0f;
     p.hydrology.freshwaterLevel[fixture.floor] = -18.0f;
     p.ocean.surfaceWater = 2.0 * g.area[fixture.floor];
-    ocean::solveSeaLevel(p);
+    runSeaLevel(p);
     expect(p.ocean.seaLevel == ocean::DryWaterLevel && p.hydrology.freshwaterLevel[fixture.floor] == -18.0f
                && p.hydrology.freshwaterVolume == p.ocean.surfaceWater,
            "A lake holding all the liquid stock must stay fresh even on eligible crust");
@@ -825,11 +851,11 @@ void checkDryMarineSeed() {
     p.hydrology.freshwaterLevel[fixture.ocean] = -9.0f;
     p.hydrology.freshwaterLevel[fixture.floor] = -5.0f;
     p.ocean.surfaceWater = 1.5 * g.area[fixture.ocean] + 3.0 * g.area[fixture.floor];
-    ocean::solveSeaLevel(p);
+    runSeaLevel(p);
     const double settled = p.ocean.seaLevel;
     expect(settled > -7.0 && p.ocean.oceanWet[fixture.floor] && p.hydrology.freshwaterVolume == 0.0,
            "An admitting marine seed must release water from the next lake in the same solve", settled);
-    ocean::solveSeaLevel(p);
+    runSeaLevel(p);
     expect(std::abs(p.ocean.seaLevel - settled) < 1e-12,
            "Repeating the sea solve must preserve the newly connected stage", p.ocean.seaLevel, settled);
 }
@@ -1260,7 +1286,7 @@ void checkW6ClimateCarbonOceanAndLavaPlumes() {
 
         // Low CO₂ at cold start locks into Snowball Earth with bondAlbedo ~ 0.60-0.65, seaIce == 1.0, iceSheetWater > 0.
         stepPlanetaryState(p, 0.5e6);
-        ocean::solveOcean(p);
+        runOcean(p);
         double minIce = 1.0;
         for (size_t i = 0; i < n; ++i) if (p.ocean.oceanWet[i]) minIce = std::min(minIce, double(p.ocean.seaIce[i]));
         expect(p.climate.surfaceKelvin < 250.0 && p.state.bondAlbedo >= 0.58 && p.state.bondAlbedo <= 0.70
@@ -1433,9 +1459,9 @@ void checkW6ClimateCarbonOceanAndLavaPlumes() {
         for (size_t i = 1; i < n; ++i)
             if (std::abs(lavaSea.grid->centre[i].z) > std::abs(lavaSea.grid->centre[hotCell].z)) hotCell = i;
         planet::Planet coldSea = lavaSea;
-        ocean::solveOcean(coldSea);
+        runOcean(coldSea);
         lavaSea.crust.magmaticCrust[hotCell].lava.volume = 30.0 * lavaSea.grid->area[hotCell];
-        ocean::solveOcean(lavaSea);
+        runOcean(lavaSea);
         expect(lavaSea.ocean.seaSurfaceTemp[hotCell] > coldSea.ocean.seaSurfaceTemp[hotCell] + 5.0f
                    && coldSea.ocean.seaIce[hotCell] > 0.5f && lavaSea.ocean.seaIce[hotCell] == 0.0f,
                "active lava pool generates a localized warm ocean SST plume and melts local sea ice",
@@ -1946,7 +1972,7 @@ void checkWave2WeatheringAlbedoSaltAndCarbon() {
             p.ocean.salinity = 35.0;
             p.ledger.oceanSaltKg = 35.0 * (volA + inflowM3);
             p.ledger.waterInventory = p.ocean.surfaceWater;
-            ocean::solveSeaLevel(p);
+            runSeaLevel(p);
             return std::tuple{p, seaA, lakeB, volA, volB, inflowM3};
         };
 

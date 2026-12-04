@@ -1,6 +1,6 @@
+#include "coast/fn/CoastErosion.hpp"
 #include "core/service/Workers.hpp"
 #include "grid/fn/IcoGrid.hpp"
-#include "ocean/fn/CoastErosion.hpp"
 #include "ocean/fn/Ocean.hpp"
 #include "planet/type/Planet.hpp"
 
@@ -27,6 +27,16 @@ double sum(const std::vector<double>& stock) {
 
 bool close(double a, double b) {
     return std::abs(a - b) <= 1.0e-12 * std::max(std::abs(a), std::abs(b));
+}
+
+void runCoast(planet::Planet& planet, double dtYears, core::Workers* workers = nullptr) {
+    coast::erodeCoasts({*planet.grid, planet.topography.elevation, planet.ocean,
+                        {planet.hydrology.freshwaterCellM3, planet.hydrology.freshwaterLevel,
+                         planet.hydrology.freshwaterVolume},
+                        planet.crust, planet.tectonics.damage, planet.climate.temperature,
+                        planet.climate.surfaceKelvin, planet.mantle.omega,
+                        planet.ledger.boundWater, planet.ledger.eroded, planet.ledger.deposited},
+                       dtYears, workers);
 }
 
 } // namespace
@@ -65,7 +75,7 @@ void testSphereCoast() {
     constexpr double Years = 10e6;
 
     auto open = original;
-    ocean::erodeCoasts(open, Years);
+    runCoast(open, Years);
     expect(open.crust.basalt[windward] < original.crust.basalt[windward], "onshore wind cuts the exposed basalt");
     expect(open.crust.basalt[leeward] == original.crust.basalt[leeward], "offshore wind leaves the lee shore");
     expect(open.crust.sediment[sea] > 0.0 && open.crust.basaltSediment[sea] > 0.0, "the local basin receives both sediment sources");
@@ -77,7 +87,7 @@ void testSphereCoast() {
 
     core::Workers workers(4);
     auto threaded = original;
-    ocean::erodeCoasts(threaded, Years, &workers);
+    runCoast(threaded, Years, &workers);
     expect(threaded.crust.basalt == open.crust.basalt && threaded.crust.basaltSediment == open.crust.basaltSediment &&
            threaded.crust.sediment == open.crust.sediment && threaded.ocean.surfaceWater == open.ocean.surfaceWater,
            "fixed commit order gives the same worker result");
@@ -87,23 +97,23 @@ void testSphereCoast() {
     retained.ocean.seaLevel = ocean::DryWaterLevel;
     retained.ocean.marinePoolLevel.assign(grid.cells, ocean::DryWaterLevel);
     retained.ocean.marinePoolLevel[sea] = 0.0;
-    ocean::erodeCoasts(retained, Years);
+    runCoast(retained, Years);
     expect(retained.crust.basalt == open.crust.basalt && retained.crust.basaltSediment == open.crust.basaltSediment,
            "retained seawater uses its own shoreline");
 
     auto ice = original;
     ice.climate.surfaceKelvin = 238.0;
-    ocean::erodeCoasts(ice, Years);
+    runCoast(ice, Years);
     expect(ice.ledger.eroded == 0.0, "continuous sea ice blocks local wave growth");
     auto shoal = original;
     shoal.topography.elevation[sea] = -1.0f;
-    ocean::erodeCoasts(shoal, Years);
+    runCoast(shoal, Years);
     expect(shoal.crust.basalt == original.crust.basalt && shoal.crust.sediment[sea] > 0.0,
            "waves over the shoal can rework loose cover without cutting the underlying rock");
     auto lava = original;
     lava.crust.magmaticCrust.resize(grid.cells);
     lava.crust.magmaticCrust[windward].lava.volume = 75.0 * grid.area[windward];
-    ocean::erodeCoasts(lava, Years);
+    runCoast(lava, Years);
     expect(lava.crust.basalt[windward] == original.crust.basalt[windward] &&
            lava.crust.sediment[windward] == original.crust.sediment[windward] &&
            lava.crust.magmaticCrust[windward].lava.volume == 75.0 * grid.area[windward],
@@ -116,8 +126,8 @@ void testSphereCoast() {
         oneShort.crust.sediment[windward] = 0.0;
         oneShort.crust.basalt[windward] = 5000.0 * grid.area[windward];
         auto fourShort = oneShort;
-        ocean::erodeCoasts(oneShort, 1.0e6);
-        for (int s = 0; s < 4; ++s) ocean::erodeCoasts(fourShort, 0.25e6);
+        runCoast(oneShort, 1.0e6);
+        for (int s = 0; s < 4; ++s) runCoast(fourShort, 0.25e6);
         const double c1 = 5000.0 * grid.area[windward] - oneShort.crust.basalt[windward];
         const double c4 = 5000.0 * grid.area[windward] - fourShort.crust.basalt[windward];
         expect(c1 > 0.0 && std::abs(c4 - c1) / c1 < 0.02,
@@ -139,7 +149,7 @@ void testSphereCoast() {
         wide.topography.elevation[leeward] = 50.0f;
         wide.crust.sediment[leeward] = 20.0 * grid.area[leeward];
         const double before = wide.crust.sediment[leeward];
-        ocean::erodeCoasts(wide, 1.0e6);
+        runCoast(wide, 1.0e6);
         expect(wide.crust.sediment[leeward] < before,
                "leeward coast facing a wide open ocean erodes loose cover via distant storm swell");
     }

@@ -2,7 +2,7 @@
 
 #include "core/fn/Exact.hpp"
 #include "core/fn/RootFind.hpp"
-#include "mantle/constant/Mantle.hpp"
+#include "petrology/constant/Silicate.hpp"
 #include "physics/constant/Earth.hpp"
 
 #include <algorithm>
@@ -80,7 +80,7 @@ HydrousMantleMelt hydrousMantleMelting(double pressurePa, double kelvin, double 
 
     // Cache the common constant wedge pressure curve and water saturation to
     // avoid recomputing cbrt and pow on every arc cell.
-    constexpr double DefaultWedgePressurePa = mantle::MantleDensity * physics::Gravity * ArcSourceDepthM;
+    constexpr double DefaultWedgePressurePa = MantleDensity * physics::Gravity * ArcSourceDepthM;
     static const PeridotiteMeltingCurve defaultCurve = dryPeridotiteCurve(DefaultWedgePressurePa);
     static const double defaultSaturation = hydrousPeridotiteWaterSatWtPercent(DefaultWedgePressurePa);
 

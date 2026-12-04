@@ -107,7 +107,7 @@ WorldSample sampleWorld(const World& world, geometry::Vec3 ecefPos, int32_t* cel
     const double marineHead = terrain::marineSurface(col);
     const bool overMarine = marineHead != ocean::DryWaterLevel;
     auto marine = tri;
-    const bool hasMarineSample = overMarine && ocean::restrictMarineTriangle(world.planet, marineHead, marine);
+    const bool hasMarineSample = overMarine && ocean::restrictMarineTriangle(world.planet.ocean, world.planet.topography.elevation, marineHead, marine);
     if (overMarine && altitude <= marineHead) {
         s.salinity = hasMarineSample && world.planet.ocean.oceanSalinity.size() == nCells
             ? grid::sampleField(world.planet.ocean.oceanSalinity, marine) : world.planet.ocean.salinity;

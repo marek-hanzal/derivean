@@ -94,7 +94,7 @@ void evaluateClimate(planet::Planet& planet, const SpectralAir* air,
         const auto buildWind = [&](int begin, int end) {
             for (int c = begin; c < end; ++c) {
                 const size_t i = size_t(c);
-                const double head = ocean::marineLevelAt(planet, i);
+                const double head = ocean::marineLevelAt(planet.ocean, planet.topography.elevation, i);
                 if (!hasFreshwater || head > planet.hydrology.freshwaterLevel[i]) ws.cellMarineHead[i] = head;
                 if (oceanTemperature) {
                     const geometry::Vec3 u = grid.centre[i];
@@ -198,7 +198,7 @@ void updateMeanRain(planet::Planet& planet, core::Workers* workers) {
     const double tMarineFreeze = radiation::seawaterFreezeKelvin(planet.ocean.salinity);
     for (size_t i = 0; i < planet.topography.elevation.size(); ++i) {
         const double fresh = hasFreshwater ? planet.hydrology.freshwaterLevel[i] : ocean::DryWaterLevel;
-        const double sea = ocean::marineLevelAt(planet, i);
+        const double sea = ocean::marineLevelAt(planet.ocean, planet.topography.elevation, i);
         const double temperature = planet.climate.temperature[i];
         if ((sea > fresh && temperature > tMarineFreeze) ||
             (fresh >= sea && fresh > planet.topography.elevation[i] && temperature > 273.15)) return;
@@ -214,7 +214,26 @@ void finalizeClimate(planet::Planet& planet, const SpectralAir* air, core::Worke
         for (int i = 0; i < grid.cells; ++i)
             surfaceWind[size_t(i)] = sampleSpectralAirWind(*air, grid.centre[size_t(i)], 850.0);
     }
-    ocean::solveOcean(planet, surfaceWind, workers);
+    std::vector<double> lavaVolumeM3;
+    if (!planet.crust.magmaticCrust.empty()) {
+        lavaVolumeM3.resize(planet.crust.magmaticCrust.size());
+        for (size_t i = 0; i < lavaVolumeM3.size(); ++i) lavaVolumeM3[i] = planet.crust.magmaticCrust[i].lava.volume;
+    }
+    ocean::solveOcean({
+        .grid = *planet.grid,
+        .elevation = planet.topography.elevation,
+        .ocean = planet.ocean,
+        .freshwaterLevel = planet.hydrology.freshwaterLevel,
+        .precipitation = planet.climate.precipitation,
+        .magmaShare = planet.crust.magmaShare,
+        .lavaVolumeM3 = lavaVolumeM3,
+        .timeYears = planet.time,
+        .omega = planet.mantle.omega,
+        .surfaceKelvin = planet.climate.surfaceKelvin,
+        .boilingKelvin = planet.state.boilingKelvin,
+        .surfacePressurePa = planet.state.surfacePressurePa,
+        .dryGases = {planet.state.co2Bar * 1.0e5, planet.state.oxygenBar * 1.0e5},
+    }, surfaceWind, workers);
     evaluateClimate(planet, air, &planet.ocean.seaSurfaceTemp, workers);
 }
 

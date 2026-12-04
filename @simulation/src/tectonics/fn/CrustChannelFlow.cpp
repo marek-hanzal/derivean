@@ -1,8 +1,8 @@
 #include "tectonics/fn/CrustInternal.hpp"
 
 #include "core/service/Workers.hpp"
-#include "mantle/constant/Mantle.hpp"
 #include "petrology/constant/Crust.hpp"
+#include "petrology/constant/Silicate.hpp"
 #include "petrology/fn/FelsicChannelProfile.hpp"
 #include "petrology/fn/FelsicCreep.hpp"
 #include "physics/constant/Earth.hpp"
@@ -74,7 +74,7 @@ void stepCrustChannelFlow(planet::Planet& planet, double /*dtYears*/, double sec
                 const double mTemp = hasMantleTemp ? double(planet.mantleTemp[idx]) : 0.0;
                 const double ambientK = planet.state.mantlePotentialKelvin + mTemp;
                 const double surfaceK = planet.climate.surfaceKelvin + planet.state.surfaceThermalResponse * mTemp;
-                const double lidBaseK = std::min(mantle::PrimordialSolidusK, std::max(surfaceK, ambientK));
+                const double lidBaseK = std::min(petrology::PrimordialSolidusK, std::max(surfaceK, ambientK));
                 const double craton = cratonShareAt(planet, idx);
                 const double cellRadProd = crustalRadiogenicProductionWm3(radScale, craton);
                 const double totalFelsicColM = coverM + solidM;

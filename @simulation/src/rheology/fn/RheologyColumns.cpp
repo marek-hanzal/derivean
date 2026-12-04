@@ -8,6 +8,7 @@
 #include "mantle/fn/SilicateThermal.hpp"
 #include "ocean/constant/SeaLevel.hpp"
 #include "petrology/constant/Crust.hpp"
+#include "petrology/constant/Silicate.hpp"
 #include "petrology/fn/CrustHydration.hpp"
 #include "petrology/fn/MagmaComposition.hpp"
 #include "physics/constant/Codata.hpp"
@@ -47,8 +48,8 @@ double effectiveColumnFriction(const planet::Planet& planet, std::size_t cell,
                                bool planetHasOcean, bool hasElevation, bool hasAltered) {
     constexpr double SaturatedHydratedWaterM = petrology::CrustHydrationDepthM * petrology::BasaltDensity
         * petrology::HydratedBasaltWaterFraction / physics::LiquidEquivalentDensity;
-    constexpr double HydrostaticPoreRatio = physics::SeawaterDensity / mantle::MantleDensity;
-    const double marineSat = (planetHasOcean && hasElevation && ocean::marineLevelAt(planet, cell) != ocean::DryWaterLevel)
+    constexpr double HydrostaticPoreRatio = physics::SeawaterDensity / petrology::MantleDensity;
+    const double marineSat = (planetHasOcean && hasElevation && ocean::marineLevelAt(planet.ocean, planet.topography.elevation, cell) != ocean::DryWaterLevel)
         ? 1.0 : 0.0;
     const double hydratedM = hasAltered
         ? (planet.crust.alteredCrust[cell].shallowWater + planet.crust.alteredCrust[cell].buriedWater) / planet.grid->area[cell]

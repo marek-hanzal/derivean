@@ -2,6 +2,7 @@
 
 #include "geometry/constant/Sphere.hpp"
 #include "mantle/fn/Mantle.hpp"
+#include "ocean/fn/Marine.hpp"
 #include "physics/constant/Water.hpp"
 #include "planet/fn/PlanetWater.hpp"
 #include "planet/type/Planet.hpp"
@@ -103,12 +104,12 @@ void condenseSurfaceLiquid(Planet& planet, std::span<double> weights, double amo
 
 void evaporateSurfaceLiquid(Planet& planet, std::span<double> remaining, std::span<double> weights,
                             double amount, double roundoff) {
-    const double taken = withdrawLiquid(remaining, weights, amount);
+    const double taken = ocean::withdrawLiquid(remaining, weights, amount);
     if (amount - taken > roundoff) {
         // The bulk interval can demand more than the cells with a local
         // deficit hold. Take the balance across the remaining exposed area.
         for (size_t i = 0; i < weights.size(); ++i) weights[i] = planet.grid->area[i];
-        withdrawLiquid(remaining, weights, amount - taken);
+        ocean::withdrawLiquid(remaining, weights, amount - taken);
     }
     for (size_t i = 0; i < remaining.size(); ++i) {
         double& marine = planet.ocean.marineCellM3[i];
@@ -122,65 +123,6 @@ void evaporateSurfaceLiquid(Planet& planet, std::span<double> remaining, std::sp
         fresh -= takeFresh;
         marine = std::max(0.0, marine - (lost - takeFresh));
     }
-}
-
-double withdrawLiquid(std::span<double> stock, std::span<const double> weights, double requestedM3) {
-    if (stock.size() != weights.size()) throw std::invalid_argument("liquid weights do not match the stocks");
-    if (!(requestedM3 > 0.0)) return 0.0;
-    const auto eligible = [&](size_t i) { return stock[i] > 0.0 && weights[i] > 0.0; };
-    double capacity = 0.0, weight = 0.0;
-    double firstEmpty = std::numeric_limits<double>::infinity();
-    for (size_t i = 0; i < stock.size(); ++i) {
-        if (!eligible(i)) continue;
-        capacity += stock[i];
-        weight += weights[i];
-        firstEmpty = std::min(firstEmpty, stock[i] / weights[i]);
-    }
-    if (capacity <= 0.0) return 0.0;
-    if (requestedM3 >= capacity) {
-        for (size_t i = 0; i < stock.size(); ++i)
-            if (eligible(i)) stock[i] = 0.0;
-        return capacity;
-    }
-
-    double scale = requestedM3 / weight;
-    if (scale > firstEmpty) {
-        struct Breakpoint {
-            size_t cell;
-            double emptyScale;
-            double remainingWeight{};
-        };
-        // Find the waterline at which the requested withdrawal is reached.
-        // Sorting is only needed when at least one column will empty.
-        std::vector<Breakpoint> ordered;
-        ordered.reserve(stock.size());
-        for (size_t i = 0; i < stock.size(); ++i)
-            if (eligible(i)) ordered.push_back({i, stock[i] / weights[i]});
-        std::sort(ordered.begin(), ordered.end(), [](const Breakpoint& a, const Breakpoint& b) {
-            if (a.emptyScale != b.emptyScale) return a.emptyScale < b.emptyScale;
-            return a.cell < b.cell;
-        });
-        double suffix = 0.0;
-        for (auto item = ordered.rbegin(); item != ordered.rend(); ++item) {
-            suffix += weights[item->cell];
-            item->remainingWeight = suffix;
-        }
-        double remainingM3 = requestedM3;
-        for (const auto& item : ordered) {
-            scale = remainingM3 / item.remainingWeight;
-            if (scale <= item.emptyScale) break;
-            remainingM3 -= stock[item.cell];
-        }
-    }
-
-    double removed = 0.0;
-    for (size_t i = 0; i < stock.size() && removed < requestedM3; ++i) {
-        if (!eligible(i)) continue;
-        const double before = stock[i];
-        stock[i] -= std::min({stock[i], scale * weights[i], requestedM3 - removed});
-        removed += before - stock[i];
-    }
-    return removed;
 }
 
 SurfacePhaseBoundary surfacePhaseBoundary(const Planet& planet) {

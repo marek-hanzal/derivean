@@ -1,7 +1,7 @@
 #include "magmatism/fn/HeatPipesInternal.hpp"
 
-#include "mantle/constant/Mantle.hpp"
 #include "petrology/constant/Crust.hpp"
+#include "petrology/constant/Silicate.hpp"
 #include "petrology/fn/CrustHydration.hpp"
 #include "petrology/fn/MagmaticWater.hpp"
 #include "physics/constant/Earth.hpp"
@@ -61,7 +61,7 @@ void exsolveAndCommitCellMagma(
         const double aboveBasalt = basaltTop > 0.0 ? std::min(1.0, emplacementDepth / basaltTop) * coverMass : 0.0;
         const double aboveIntrusion = aboveBasalt + petrology::BasaltDensity * std::max(0.0, contact - basaltTop)
                                     + petrology::FelsicDensity * std::clamp(emplacementDepth - basaltBottom, 0.0, felsicMeltDepth)
-                                    + mantle::MantleDensity * std::max(0.0, emplacementDepth - felsicBottom);
+                                    + petrology::MantleDensity * std::max(0.0, emplacementDepth - felsicBottom);
         const double aboveFelsic = (petrology::FelsicDensity * (felsicCover + crystallizedFelsic.volume + 0.5 * hot.felsic.volume)
             + petrology::BasaltDensity * (planet.crust.basalt[cell] + crystallizedIntrusion.volume + crystallizedLava.volume
                                           + earlyMaficCumulate + hot.lava.volume)

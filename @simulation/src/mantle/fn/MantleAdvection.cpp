@@ -5,6 +5,7 @@
 #include "core/service/Workers.hpp"
 #include "geometry/constant/Sphere.hpp"
 #include "mantle/constant/Mantle.hpp"
+#include "petrology/constant/Silicate.hpp"
 #include "spectral/fn/SpectralBasis.hpp"
 
 #include <algorithm>
@@ -174,7 +175,7 @@ bool advectMantleTemperature(const MantleState& m, const std::vector<double>& sl
     }
 
     nextTemp.resize(total);
-    constexpr double heatCapacity = MantleDensity * SilicateHeatCapacity * MantleBlanketingDepthM;
+    constexpr double heatCapacity = petrology::MantleDensity * petrology::SilicateHeatCapacity * MantleBlanketingDepthM;
     const double slabScale = dtYears * astronomy::JulianYear / heatCapacity;
     const auto advectRows = [&](int jBegin, int jEnd) {
         for (int j = jBegin; j < jEnd; ++j) {

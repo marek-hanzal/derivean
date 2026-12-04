@@ -2,7 +2,7 @@
 
 #include "chronology/type/Calendar.hpp"
 
-namespace derivean::ocean {
+namespace derivean::coast {
 
 // Baseline background swell wind floor in m/s when local wind is calm.
 inline constexpr float StormCalm = 2.0f;       // m/s
@@ -29,4 +29,4 @@ inline constexpr float Quarry = 0.02f;
 inline constexpr float LeastWithstand = 0.03f;   // m, threshold for loose or crushed material
 inline constexpr float CrushedStrength = 0.15f;  // share of its strength rock keeps where a cell is all joint corridor
 
-} // namespace derivean::ocean
+} // namespace derivean::coast

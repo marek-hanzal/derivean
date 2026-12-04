@@ -86,7 +86,10 @@ planet::Planet valley() {
     }
     planet.ledger.waterInventory = planet.ocean.surfaceWater =
         std::accumulate(planet.ocean.marineCellM3.begin(), planet.ocean.marineCellM3.end(), 0.0);
-    ocean::settleStandingWater(planet, false);
+    ocean::settleStandingWater({
+        *planet.grid, planet.topography.elevation, planet.ocean,
+        {planet.hydrology.freshwaterCellM3, planet.hydrology.freshwaterLevel, planet.hydrology.freshwaterVolume},
+        planet.riverWater ? planet.riverWater->volumeM3 : 0.0, planet.ledger.waterInventory}, false);
 
     auto landform = std::make_shared<Landform>();
     landform->grid = grid::makeDetailGrid(planet.grid);
@@ -95,7 +98,7 @@ planet::Planet valley() {
     landform->active.assign(n, 1);
     for (size_t i = 0; i < detail.centre.size(); ++i) {
         const auto anchor = grid::detailAnchorAt(detail, int32_t(i));
-        if (std::any_of(anchor.v.begin(), anchor.v.end(), [&](int c) { return ocean::marineWetAt(planet, size_t(c)); }))
+        if (std::any_of(anchor.v.begin(), anchor.v.end(), [&](int c) { return ocean::marineWetAt(planet.ocean, planet.topography.elevation, size_t(c)); }))
             continue;
         const double base = grid::sampleField(planet.topography.elevation, anchor);
         landform->relief[i][1] = float(bed(detail.centre[i]) - base);
@@ -376,7 +379,7 @@ void checkIncision() {
         for (int i = 0; i < routed.grid->cells; ++i) routed.crust.basalt[size_t(i)] = 100.0 * routed.grid->area[size_t(i)];
         for (size_t v = 0; v < pre->relief.size(); ++v) {
             const auto anchor = grid::detailAnchorAt(*pre->grid, int32_t(v));
-            if (std::any_of(anchor.v.begin(), anchor.v.end(), [&](int c) { return ocean::marineWetAt(routed, size_t(c)); }))
+            if (std::any_of(anchor.v.begin(), anchor.v.end(), [&](int c) { return ocean::marineWetAt(routed.ocean, routed.topography.elevation, size_t(c)); }))
                 pre->relief[v] = {};
             else
                 pre->relief[v] = {0.0f, -95.0f, 0.0f, 0.0f};

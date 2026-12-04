@@ -1,8 +1,8 @@
 #include "tectonics/fn/Tectonics.hpp"
+#include "petrology/constant/Silicate.hpp"
 #include "tectonics/fn/TectonicsInternal.hpp"
 
 #include "core/service/Workers.hpp"
-#include "mantle/constant/Mantle.hpp"
 #include "mantle/fn/Mantle.hpp"
 #include "petrology/constant/Crust.hpp"
 #include "planet/type/Planet.hpp"
@@ -72,7 +72,7 @@ void projectTectonicFeedbackToMantle(const planet::Planet& planet, double bounda
                                    + (hasSed ? planet.crust.sediment[cell] : 0.0);
             const double felsicM = area > 0.0 ? std::clamp(felsicVol / area, 0.0, lidM) : 0.0;
             const double rf = felsicM / petrology::FelsicConductivity;
-            const double rm = (lidM - felsicM) / mantle::SilicateConductivity;
+            const double rm = (lidM - felsicM) / petrology::SilicateConductivity;
             const double rLid = rf + rm;
             condPtr[cell] = rLid > 0.0 ? 1.0 / rLid : 0.0;
             if (fluxPtr) {

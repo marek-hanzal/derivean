@@ -3,6 +3,7 @@
 #include "mantle/constant/Mantle.hpp"
 #include "mantle/fn/MantleStokes.hpp"
 #include "petrology/constant/Crust.hpp"
+#include "petrology/constant/Silicate.hpp"
 #include "spectral/fn/SpectralBasis.hpp"
 
 #include <algorithm>
@@ -22,7 +23,7 @@ void computeDynamicTopographyFromSpectral(const spectral::SpectralBasis& b,
     // Degree l = 0 is zeroed so global dynamic topography has exact zero mean.
     const auto kernels = mantleStokesDynamicTopographyKernels();
     const double baseScale = (UpperMantleDensity / petrology::AsthenosphereDensity)
-        * SilicateExpansion * mantleStokesBuoyancyLayerDepthM();
+        * petrology::SilicateExpansion * mantleStokesBuoyancyLayerDepthM();
     std::vector<double> hRe(size_t(b.modes), 0.0), hIm(size_t(b.modes), 0.0);
     for (int mOrd = 0; mOrd <= b.truncation; ++mOrd) {
         for (int l = std::max(1, mOrd); l <= b.truncation; ++l) {

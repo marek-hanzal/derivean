@@ -9,7 +9,6 @@
 #include "planet/type/Planet.hpp"
 #include "ocean/fn/Marine.hpp"
 #include "isostasy/fn/SurfaceCut.hpp"
-#include "planet/fn/SurfacePhase.hpp"
 
 #include <algorithm>
 #include <array>
@@ -139,8 +138,8 @@ void routeGlacialCell(planet::Planet& planet, RiverWorkspace& ws, size_t i, int3
     const size_t j = size_t(below);
     const int32_t edgeIdx = ws.flow.downstreamEdge[i];
     const double reach = edgeIdx >= 0 ? grid.edges[size_t(edgeIdx)].distance : grid.meanSpacing;
-    const bool submerged = std::max(planet.hydrology.freshwaterLevel[i], ocean::marineLevelAt(planet, i)) > double(planet.topography.elevation[i]);
-    const double base = std::max({double(planet.topography.elevation[j]), planet.hydrology.freshwaterLevel[j], ocean::marineLevelAt(planet, j)});
+    const bool submerged = std::max(planet.hydrology.freshwaterLevel[i], ocean::marineLevelAt(planet.ocean, planet.topography.elevation, i)) > double(planet.topography.elevation[i]);
+    const double base = std::max({double(planet.topography.elevation[j]), planet.hydrology.freshwaterLevel[j], ocean::marineLevelAt(planet.ocean, planet.topography.elevation, j)});
     const double drop = submerged ? 0.0 : std::max(0.0, double(planet.topography.elevation[i]) - base);
     const double slope = drop / std::max(reach, 1.0);
     const double surfK = double(cellTemperatureK(planet, i));
@@ -151,12 +150,12 @@ void routeGlacialCell(planet::Planet& planet, RiverWorkspace& ws, size_t i, int3
         glac = evaluateGlacialBasalState(planet, i, ws.iceFlux[i], slope, reach, surfK, localAccumMYr);
         entrained = entrainGlacialBed(planet, i, drop, glac.slideSpeedMYr, dtYears, transfers);
         releasedWater += entrained.water;
-        ocean::placeSurfaceWater(planet, i, entrained.water);
+        ocean::placeSurfaceWater(planet.ocean, planet.hydrology.freshwaterCellM3, planet.hydrology.freshwaterVolume, i, entrained.water);
         planet.ledger.eroded += entrained.volume;
     }
     // Accumulate glacial ice downslope until entering the warm ablation zone or standing water.
     if (cellTemperatureK(planet, j) <= 273.15f
-        && std::max(planet.hydrology.freshwaterLevel[j], ocean::marineLevelAt(planet, j)) <= double(planet.topography.elevation[j])) {
+        && std::max(planet.hydrology.freshwaterLevel[j], ocean::marineLevelAt(planet.ocean, planet.topography.elevation, j)) <= double(planet.topography.elevation[j])) {
         ws.iceFlux[j] += ws.iceFlux[i];
     }
     // Subglacial debris advection vs basal meltout lodgement (Alley et al. 1997; Paterson 1994):
@@ -167,7 +166,7 @@ void routeGlacialCell(planet::Planet& planet, RiverWorkspace& ws, size_t i, int3
         : 0.0;
     outgoing.felsic = glacPass * (incoming.felsic + entrained.felsic);
     outgoing.basalt = glacPass * (incoming.basalt + entrained.basalt);
-    if (ocean::marineLevelAt(planet, i) <= planet.topography.elevation[i] && ocean::marineLevelAt(planet, j) > planet.topography.elevation[j]
+    if (ocean::marineLevelAt(planet.ocean, planet.topography.elevation, i) <= planet.topography.elevation[i] && ocean::marineLevelAt(planet.ocean, planet.topography.elevation, j) > planet.topography.elevation[j]
         && (outgoing.felsic + outgoing.basalt) > 0.0) {
         if (ws.marineMouthLoad[j].felsic == 0.0 && ws.marineMouthLoad[j].basalt == 0.0)
             ws.activeMouths.push_back(uint32_t(j));

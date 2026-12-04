@@ -6,6 +6,7 @@
 #include "material/definition/Basalt.hpp"
 #include "material/definition/Granite.hpp"
 #include "petrology/constant/Crust.hpp"
+#include "petrology/constant/Silicate.hpp"
 #include "petrology/fn/BasaltCarbonSolubility.hpp"
 #include "petrology/fn/CrustHydration.hpp"
 #include "petrology/fn/MagmaticWater.hpp"
@@ -53,7 +54,7 @@ void emplaceHeatPipesBlock(planet::Planet& planet, int begin, int end,
         if (volume <= 0.0 && hot.intrusion.volume <= 0.0 && hot.lava.volume <= 0.0 && hot.felsic.volume <= 0.0
             && hot.intrusion.carbonMol <= 0.0 && hot.lava.carbonMol <= 0.0 && hot.felsic.carbonMol <= 0.0) continue;
 
-        const double surfacePressure = ocean::surfaceOverburden(planet, std::size_t(i));
+        const double surfacePressure = ocean::surfaceOverburden(planet.state.surfacePressurePa, planet.ocean, planet.grid->area, planet.topography.elevation, planet.hydrology.freshwaterCellM3, planet.hydrology.freshwaterLevel, std::size_t(i));
         const double anomaly = mantle::interpolateMantle(samples[i], mantle.temp);
         const double localSurface = planet.climate.surfaceKelvin + planet.state.surfaceThermalResponse * anomaly;
         const double felsicCover = planet.crust.felsic[i];
@@ -144,7 +145,7 @@ void emplaceHeatPipesBlock(planet::Planet& planet, int begin, int end,
         const double felsicConvect = magmaChamberNusselt(
             SilicicLiquidDensityKgM3, FelsicMeltSpanK, felsicThickM, FelsicMushViscosityPaS);
         auto crystallizedIntrusion = coolStock(hot.intrusion, fracOut.maficIntrusive, intrusionRoofM, localSurface, seconds,
-                                               mantle::PrimordialSolidusK, intrusionConvect);
+                                               petrology::PrimordialSolidusK, intrusionConvect);
         const bool submarineCell = planet.ocean.surfaceWater > 0.0 && planet.climate.surfaceKelvin < planet.state.boilingKelvin
             && planet.ocean.oceanWet.size() == std::size_t(cells) && planet.ocean.oceanWet[i] != 0;
         const double lavaRbNu = magmaChamberNusselt(
@@ -153,7 +154,7 @@ void emplaceHeatPipesBlock(planet::Planet& planet, int begin, int end,
             ? (HydrothermalCrackSpeedMps * lavaDepth) / mantle::SilicateThermalDiffusivity
             : 0.0;
         auto crystallizedLava = coolStock(hot.lava, extrusive, lavaDepth, localSurface, seconds,
-                                          mantle::PrimordialSolidusK, lavaRbNu + lavaHydroNu);
+                                          petrology::PrimordialSolidusK, lavaRbNu + lavaHydroNu);
         auto crystallizedFelsic = coolStock(hot.felsic, fracOut.arcFelsicIncoming,
                                             felsicRoofM, localSurface, seconds, material::definition::Granite.solidus, felsicConvect);
 

@@ -3,11 +3,11 @@
 #include "astronomy/constant/DeepTime.hpp"
 #include "astronomy/constant/Sky.hpp"
 #include "astronomy/fn/DeepTime.hpp"
-#include "carbon/fn/CarbonChemistry.hpp"
+#include "chemistry/constant/MolarMass.hpp"
 #include "core/fn/Approx.hpp"
 #include "core/fn/Exact.hpp"
-#include "mantle/constant/Mantle.hpp"
 #include "mantle/fn/SilicateThermal.hpp"
+#include "petrology/constant/Silicate.hpp"
 #include "physics/constant/Codata.hpp"
 #include "physics/constant/Earth.hpp"
 #include "planet/fn/PlanetWater.hpp"
@@ -43,7 +43,7 @@ double condensedWaterSpecificEnthalpyJkg(double kelvin) {
 
 SurfaceColumn surfaceColumn(const Planet& planet) {
     const radiation::DryGasColumn dry = dryGases(planet);
-    const double dissolvedCarbonMass = planet.carbon.dissolvedMol * carbon::CarbonDioxideMolarKg / HeatPlanetArea;
+    const double dissolvedCarbonMass = planet.carbon.dissolvedMol * chemistry::CarbonDioxideMolarKg / HeatPlanetArea;
     const double bound = planet.ledger.boundWater * WaterToColumnMass;
     const double crustAndSlab = (planet.ledger.slabWater + planet.ledger.magmaticWater + planet.ledger.iceSheetWater) * WaterToColumnMass;
     const double escaped = planet.ledger.escapedWater * WaterToColumnMass;
@@ -150,11 +150,11 @@ void setSurface(Planet& planet, const SurfaceColumn& column, const rheology::Lid
     // closes once shallow melt drops below 0.35 and peak surface cools below the 0.35 melt boundary,
     // and reopens during Red Giant remelting (melt > 0.40 or surface >= liquidus).
     const double shallowMelt = mantle::shallowMeltFraction(mantleK);
-    constexpr double StiffBoundaryK = mantle::PrimordialSolidusK + 0.35 * (mantle::PrimordialLiquidusK - mantle::PrimordialSolidusK);
+    constexpr double StiffBoundaryK = petrology::PrimordialSolidusK + 0.35 * (petrology::PrimordialLiquidusK - petrology::PrimordialSolidusK);
     if (!planet.state.magmaOceanClosed) {
         planet.state.magmaOceanClosed = shallowMelt <= 0.35
             && kelvin + planet.state.surfaceThermalResponse * peakAnomaly <= StiffBoundaryK;
-    } else if (shallowMelt > 0.40 || kelvin >= mantle::PrimordialLiquidusK) {
+    } else if (shallowMelt > 0.40 || kelvin >= petrology::PrimordialLiquidusK) {
         planet.state.magmaOceanClosed = false;
     }
     if (planet.state.magmaOceanClosed) planet.carbon.equilibratingMol = 0.0;

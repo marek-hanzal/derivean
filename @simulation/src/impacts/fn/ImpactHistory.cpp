@@ -44,7 +44,7 @@ void advanceCrater(const planet::Planet& planet, ImpactCrater& crater, double dt
     // seafloor craters are not eroded by rain, using committed riverDischarge rather than
     // publishSurface-only precipitation for bit-exact seek determinism), tectonic strain
     // rate, subduction recycling, and warm/molten viscous relaxation (W4-C3).
-    const bool submerged = ocean::exposedSurfaceAt(planet, ci) > planet.topography.elevation[ci];
+    const bool submerged = ocean::exposedSurfaceAt(planet.ocean, planet.topography.elevation, planet.hydrology.freshwaterLevel, ci) > planet.topography.elevation[ci];
     const double runoffMPerYr = (!submerged && planet.ocean.surfaceWater > 0.0 && planet.hydrology.riverDischarge.size() == size_t(grid.cells))
         ? std::min(5.0, std::max(0.0, double(planet.hydrology.riverDischarge[ci]) / grid.area[ci])) : 0.0;
     const double slope = planet.topography.macroGrad.size() == size_t(grid.cells) ? length(planet.topography.macroGrad[ci]) : 0.0;

@@ -58,4 +58,14 @@ double saturatedLiquidWaterDensity(double kelvin); // kg/m³
 double waterVaporisationHeat(double kelvin);
 double boilingPointK(double totalPressurePa);
 
+struct SurfaceBoiling {
+    double surfacePressurePa{};
+    double boilingKelvin{};
+};
+
+inline SurfaceBoiling surfaceBoilingPoint(DryGasColumn dry, double vaporKgM2) {
+    const double pressurePa = gasPressures(dry, vaporKgM2).totalPa;
+    return {pressurePa, boilingPointK(pressurePa)};
+}
+
 } // namespace derivean::radiation

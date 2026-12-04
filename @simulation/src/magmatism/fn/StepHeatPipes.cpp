@@ -2,6 +2,7 @@
 #include "magmatism/fn/HeatPipesInternal.hpp"
 
 #include "astronomy/constant/Sky.hpp"
+#include "chemistry/constant/MolarMass.hpp"
 #include "core/service/Workers.hpp"
 #include "geometry/constant/Sphere.hpp"
 #include "mantle/fn/Mantle.hpp"
@@ -10,10 +11,10 @@
 #include "petrology/constant/Crust.hpp"
 #include "physics/constant/Earth.hpp"
 #include "physics/constant/Water.hpp"
+#include "planet/fn/PlanetWater.hpp"
 #include "planet/type/Planet.hpp"
-#include "carbon/fn/CarbonChemistry.hpp"
+#include "radiation/fn/WaterPhase.hpp"
 #include "carbon/fn/Carbon.hpp"
-#include "planet/fn/PlanetHeat.hpp"
 #include "ocean/fn/Marine.hpp"
 #include "tectonics/fn/CrustWater.hpp"
 
@@ -142,7 +143,7 @@ void stepHeatPipes(planet::Planet& planet, double dtYears, core::Workers* worker
     planet.ocean.surfaceWater += waterExsolved;
     if (waterExsolved > 0.0)
         for (std::size_t cell = 0; cell < waterAtVent.size(); ++cell)
-            ocean::placeSurfaceWater(planet, cell, waterAtVent[cell]);
+            ocean::placeSurfaceWater(planet.ocean, planet.hydrology.freshwaterCellM3, planet.hydrology.freshwaterVolume, cell, waterAtVent[cell]);
 
     const double carbonAvailable = carbonBeforeMagma + drawnCarbon;
     const double carbonAccounted = carbonInMagma + carbonExsolved + carbonToMantle;
@@ -153,9 +154,13 @@ void stepHeatPipes(planet::Planet& planet, double dtYears, core::Workers* worker
         planet.carbon.equilibratingMol *= std::max(0.0, 1.0 - drawnCarbon / planet.carbon.mantleMol);
     planet.carbon.mantleMol = std::max(0.0, planet.carbon.mantleMol - drawnCarbon + carbonToMantle);
     if (carbonExsolved > 0.0) {
-        constexpr double CarbonMolPerBar = 1.0e5 * planetArea / (physics::Gravity * carbon::CarbonDioxideMolarKg);
+        constexpr double CarbonMolPerBar = 1.0e5 * planetArea / (physics::Gravity * chemistry::CarbonDioxideMolarKg);
         planet.state.co2Bar += carbonExsolved / CarbonMolPerBar;
-        planet::updateSurfaceBoilingPoint(planet);
+        const auto boiling = radiation::surfaceBoilingPoint(
+            {planet.state.co2Bar * 1.0e5, planet.state.oxygenBar * 1.0e5},
+            planet::vaporWaterVolume(planet) * (physics::LiquidEquivalentDensity / planetArea));
+        planet.state.surfacePressurePa = boiling.surfacePressurePa;
+        planet.state.boilingKelvin = boiling.boilingKelvin;
     }
     planet.ledger.erupted += erupted;
     planet.state.magmaExtractionFlux = (fraction * requested.magma.enthalpy - recycledHeat) / (planetArea * seconds);

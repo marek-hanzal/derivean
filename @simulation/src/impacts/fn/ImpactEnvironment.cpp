@@ -15,7 +15,7 @@
 namespace derivean::impacts {
 
 ImpactEnvironment impactEnvironment(const planet::Planet& planet, size_t cell) {
-    const double height = ocean::exposedSurfaceAt(planet, cell);
+    const double height = ocean::exposedSurfaceAt(planet.ocean, planet.topography.elevation, planet.hydrology.freshwaterLevel, cell);
     const size_t n = planet.grid ? size_t(planet.grid->cells) : 0;
     const double mTemp = planet.mantleTemp.size() == n ? double(planet.mantleTemp[cell]) : 0.0;
     const double tempK = std::max(100.0, planet.climate.surfaceKelvin + planet.state.surfaceThermalResponse * mTemp);

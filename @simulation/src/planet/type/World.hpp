@@ -3,9 +3,9 @@
 #include "astronomy/type/Instant.hpp"
 #include "astronomy/type/Sky.hpp"
 #include "impacts/type/Impacts.hpp"
-#include "ocean/type/Tsunami.hpp"
 #include "planet/type/Planet.hpp"
 #include "seismology/type/GeoEvents.hpp"
+#include "tsunami/type/Tsunami.hpp"
 #include "volcanism/type/VolcanicFlow.hpp"
 #include "weather/type/SpectralAir.hpp"
 
@@ -25,7 +25,7 @@ struct World {
     std::vector<impacts::ImpactEvent> activeImpacts;
     std::vector<seismology::GeoEvent> visibleEruptions; // active columns and their short post-cutoff tails
     volcanism::VolcanicFlowState volcanicFlows;
-    ocean::TsunamiState tsunamis;
+    tsunami::TsunamiState tsunamis;
 };
 
 } // namespace derivean::planet

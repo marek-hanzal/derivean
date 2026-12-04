@@ -1,6 +1,7 @@
 #pragma once
 
 #include "carbon/fn/CarbonChemistry.hpp"
+#include "chemistry/constant/MolarMass.hpp"
 #include "geometry/constant/Sphere.hpp"
 #include "physics/constant/Earth.hpp"
 
@@ -14,8 +15,8 @@ namespace derivean::carbon {
 
 inline constexpr double CarbonPlanetArea = 4.0 * std::numbers::pi * geometry::PlanetRadius * geometry::PlanetRadius;
 inline constexpr double CarbonPaPerBar = 1e5;
-inline constexpr double CarbonMolPerBar = CarbonPaPerBar * CarbonPlanetArea / (physics::Gravity * CarbonDioxideMolarKg);
-inline constexpr double CarbonToColumnMass = CarbonDioxideMolarKg / CarbonPlanetArea;
+inline constexpr double CarbonMolPerBar = CarbonPaPerBar * CarbonPlanetArea / (physics::Gravity * chemistry::CarbonDioxideMolarKg);
+inline constexpr double CarbonToColumnMass = chemistry::CarbonDioxideMolarKg / CarbonPlanetArea;
 
 void addAtmosphericCarbon(planet::Planet& planet, double moles);
 void stepUreyDecarbonation(planet::Planet& planet, double dtYears);

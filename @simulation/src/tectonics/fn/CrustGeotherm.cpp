@@ -1,7 +1,7 @@
 #include "tectonics/fn/ColumnLoad.hpp"
 
-#include "mantle/constant/Mantle.hpp"
 #include "petrology/constant/Crust.hpp"
+#include "petrology/constant/Silicate.hpp"
 #include "planet/type/Planet.hpp"
 
 #include <algorithm>
@@ -18,10 +18,10 @@ double continentalJamThicknessM(double contrastK) {
     constexpr double RefOceanLidM = 95'000.0;
     constexpr double RefOceanBasaltM = 7'100.0;
     constexpr double RefOceanRootM = RefOceanLidM - RefOceanBasaltM;
-    const double refThermalExcess = 0.5 * mantle::MantleDensity * petrology::LithosphereExpansion
+    const double refThermalExcess = 0.5 * petrology::MantleDensity * petrology::LithosphereExpansion
         * std::max(0.0, contrastK) * (RefOceanRootM / RefOceanLidM) * RefOceanRootM;
-    const double refEclogiteExcess = RefOceanBasaltM * (petrology::ResidualDensity - mantle::MantleDensity);
-    return (refThermalExcess + refEclogiteExcess) / (mantle::MantleDensity - petrology::FelsicDensity);
+    const double refEclogiteExcess = RefOceanBasaltM * (petrology::ResidualDensity - petrology::MantleDensity);
+    return (refThermalExcess + refEclogiteExcess) / (petrology::MantleDensity - petrology::FelsicDensity);
 }
 
 double cratonShareAt(const planet::Planet& planet, std::size_t cell) {
@@ -48,7 +48,7 @@ double conductiveGeothermAt(double depthM, double lidM, double felsicM,
     // Jaupart & Mareschal 2015, credits/planet.md) bounded above by the mantle adiabat lidBaseK.
     const double h = std::min(felsicM, lidM);
     const double rF = h / petrology::FelsicConductivity;
-    const double rM = (lidM - h) / mantle::SilicateConductivity;
+    const double rM = (lidM - h) / petrology::SilicateConductivity;
     const double rTot = rF + rM;
     const double radDeltaK = (radProdWm3 * h * h) / (2.0 * petrology::FelsicConductivity);
     if (depthM <= h) {
@@ -71,7 +71,7 @@ double crustalIsothermDepthM(double targetK, double lidM, double felsicM,
     if (!(h > 0.0)) return lidM * std::clamp((targetK - surfaceK) / (lidBaseK - surfaceK), 0.0, 1.0);
     const double spanK = lidBaseK - surfaceK;
     const double rF = h / petrology::FelsicConductivity;
-    const double rM = (lidM - h) / mantle::SilicateConductivity;
+    const double rM = (lidM - h) / petrology::SilicateConductivity;
     const double rTot = rF + rM;
     const double radDeltaK = (radProdWm3 * h * h) / (2.0 * petrology::FelsicConductivity);
     const double qM = (spanK - radDeltaK) / rTot;
@@ -99,7 +99,7 @@ double mantleRootDensityAnomalyKgM3(double meltDepletionPercent, double pressure
     const double meltPercent = std::min(35.0, meltDepletionPercent);
     const double fertile = 0.972 + pressure * (0.0479 + pressure *
                                   (-0.0221 + pressure * (0.00381 - 0.000221 * pressure)));
-    return mantle::MantleDensity * meltPercent * (-2.80e-4 - 2.53e-5 * pressure) / fertile;
+    return petrology::MantleDensity * meltPercent * (-2.80e-4 - 2.53e-5 * pressure) / fertile;
 }
 
 } // namespace derivean::tectonics

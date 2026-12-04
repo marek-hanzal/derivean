@@ -4,10 +4,10 @@
 #include "astronomy/constant/Sky.hpp"
 #include "astronomy/fn/DeepTime.hpp"
 #include "core/fn/Exact.hpp"
-#include "mantle/constant/Mantle.hpp"
 #include "mantle/fn/CoreHeat.hpp"
 #include "mantle/fn/Mantle.hpp"
 #include "mantle/fn/SilicateThermal.hpp"
+#include "petrology/constant/Silicate.hpp"
 #include "planet/fn/PlanetWater.hpp"
 #include "radiation/fn/PlanetRadiation.hpp"
 #include "rheology/fn/LidConductance.hpp"
@@ -22,7 +22,7 @@ double interiorFlux(double potentialKelvin, double surfaceKelvin, const rheology
     const double boundary = mantle::mantleBoundaryDepth(potentialKelvin, surfaceKelvin, mobileShare);
     // Conductive lid and convective TBL use the thicker controlling layer within each column,
     // combined in parallel across the sphere. See the thermal resistance entry in credits/planet.md.
-    return mantle::SilicateConductivity * (potentialKelvin - surfaceKelvin) * lid.inverseMetres(boundary);
+    return petrology::SilicateConductivity * (potentialKelvin - surfaceKelvin) * lid.inverseMetres(boundary);
 }
 
 // Surface geodynamo dipole intensity (uT) from convective buoyancy power
@@ -84,18 +84,14 @@ double planetTropopauseKelvin(const Planet& planet) {
 }
 
 void updateSurfaceBoilingPoint(Planet& planet) {
-    planet.state.surfacePressurePa = radiation::gasPressures(dryGases(planet), vaporWaterVolume(planet) * WaterToColumnMass).totalPa;
-    planet.state.boilingKelvin = radiation::boilingPointK(planet.state.surfacePressurePa);
+    const auto boiling = radiation::surfaceBoilingPoint(dryGases(planet), vaporWaterVolume(planet) * WaterToColumnMass);
+    planet.state.surfacePressurePa = boiling.surfacePressurePa;
+    planet.state.boilingKelvin = boiling.boilingKelvin;
 }
 
 double mobileLidShareFor(const Planet& planet) {
-    if (!planet.state.magmaOceanClosed || !planet.grid || !planet.tectonics.nucleated) return 1.0;
-    // Area-weighted RMS lid speed governs the global mobile-to-stagnant lid transition
-    // (rather than a single outlier cell peak velocity).
-    const double speed = planet.lid.rmsLidSpeedMPerYear > 0.0
-        ? planet.lid.rmsLidSpeedMPerYear
-        : planet.lid.peakLidSpeedMPerYear;
-    return heatSmooth01((speed - 0.001) / 0.009);
+    return rheology::mobileLidShare(planet.state.magmaOceanClosed && planet.grid && planet.tectonics.nucleated,
+                                    planet.lid.rmsLidSpeedMPerYear, planet.lid.peakLidSpeedMPerYear);
 }
 
 // Precompute latitude-binned ocean/basalt/felsic/magma surface fractions and spatial thermal context

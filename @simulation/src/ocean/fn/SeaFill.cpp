@@ -8,10 +8,10 @@
 
 namespace derivean::ocean {
 
-void distributeMarineOverflow(planet::Planet& planet, const std::vector<HeapNode>& spillOrder,
+void distributeMarineOverflow(const grid::IcoGrid& grid, OceanState& ocean,
+                              const std::vector<HeapNode>& spillOrder,
                               std::span<const double> baseFloor, std::span<const uint8_t> isSeed,
                               const MarineFill& fill) {
-    const grid::IcoGrid& grid = *planet.grid;
     const size_t n = size_t(grid.cells);
     const auto [level, wetEnd, overflowExcess, overflowEnd] = fill;
     if (!(wetEnd < overflowEnd) || !(overflowExcess > 1e-9)) return;
@@ -22,8 +22,8 @@ void distributeMarineOverflow(planet::Planet& planet, const std::vector<HeapNode
     auto writeOverflow = [&](int32_t c, double targetLevel) {
         const size_t ci = size_t(c);
         if (baseFloor[ci] >= targetLevel - 1e-9) return;
-        if (planet.ocean.marinePoolLevel[ci] == DryWaterLevel || targetLevel > planet.ocean.marinePoolLevel[ci])
-            planet.ocean.marinePoolLevel[ci] = targetLevel;
+        if (ocean.marinePoolLevel[ci] == DryWaterLevel || targetLevel > ocean.marinePoolLevel[ci])
+            ocean.marinePoolLevel[ci] = targetLevel;
     };
     auto enqueueSillNeighbors = [&](int32_t cell, double cap, const std::vector<uint8_t>& mask,
                                     std::vector<uint8_t>& queued, std::vector<int32_t>& out) {
@@ -188,7 +188,7 @@ void distributeMarineOverflow(planet::Planet& planet, const std::vector<HeapNode
     if (unplaced > 0.0) {
         double wetArea = 0.0;
         for (size_t k = 0; k < wetEnd; ++k) wetArea += grid.area[size_t(spillOrder[k].second)];
-        if (wetArea > 0.0) planet.ocean.seaLevel += unplaced / wetArea;
+        if (wetArea > 0.0) ocean.seaLevel += unplaced / wetArea;
     }
 }
 

@@ -1,8 +1,8 @@
 // Depth-averaged plastic strain/work response and Bercovici & Ricard (2014) grain-size damage kinetics.
+#include "petrology/constant/Silicate.hpp"
 #include "rheology/fn/LidStrengthInternal.hpp"
 
 #include "astronomy/constant/Sky.hpp"
-#include "mantle/constant/Mantle.hpp"
 #include "physics/constant/Codata.hpp"
 
 #include <algorithm>
@@ -112,7 +112,7 @@ double lidDamageRecoveryPerYear(double surfaceKelvin, double baseKelvin) {
     constexpr double D0PowQ = IntactGrainDiamM * IntactGrainDiamM * IntactGrainDiamM * IntactGrainDiamM;
     const double prefactorPerYear = (GrainGrowthG0M4S * astronomy::JulianYear)
         / (GrainGrowthExponent * D0PowQ * logGrainSpan());
-    const double lidBaseK = std::min(mantle::PrimordialSolidusK, std::max({baseKelvin, surfaceKelvin, 150.0}));
+    const double lidBaseK = std::min(petrology::PrimordialSolidusK, std::max({baseKelvin, surfaceKelvin, 150.0}));
     const double midpointK = std::max(150.0, 0.5 * (std::max(surfaceKelvin, 0.0) + lidBaseK));
     return prefactorPerYear * core::approx::exp(-ActivationK / midpointK);
 }

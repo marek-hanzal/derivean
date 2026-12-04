@@ -1,8 +1,8 @@
 #include "magmatism/fn/CrustMelt.hpp"
 
 #include "core/fn/Exact.hpp"
-#include "mantle/constant/Mantle.hpp"
 #include "petrology/constant/Crust.hpp"
+#include "petrology/constant/Silicate.hpp"
 #include "petrology/fn/CrustHydration.hpp"
 #include "petrology/fn/CrustPetrology.hpp"
 #include "physics/constant/Earth.hpp"
@@ -57,9 +57,9 @@ CrustMeltTransfer meltHydratedCrust(planet::Planet& planet, std::size_t i, const
     if (depth <= 0.0) return {};
     // The base of the conductive Stefan lid sits at PrimordialSolidusK (or cooler
     // if the mantle itself is below solidus), matching LidCooling and LidStrength.
-    const double rootKelvin = std::min(mantle::PrimordialSolidusK, std::max(surfaceK, mantleK));
+    const double rootKelvin = std::min(petrology::PrimordialSolidusK, std::max(surfaceK, mantleK));
     const double intrusionKelvin = std::clamp(
-        surfaceK + std::max(0.0, cooling.enthalpy / (petrology::BasaltDensity * cooling.volume) - mantle::SilicateFusionJkg) / mantle::SilicateHeatCapacity,
+        surfaceK + std::max(0.0, cooling.enthalpy / (petrology::BasaltDensity * cooling.volume) - petrology::SilicateFusionJkg) / petrology::SilicateHeatCapacity,
         surfaceK, 2200.0);
     // Treat the coarse host as a mix of hydrated and dry basalt parcels.
     // Only the rock supplied by the bound-water inventory enters the reaction.
@@ -70,7 +70,7 @@ CrustMeltTransfer meltHydratedCrust(planet::Planet& planet, std::size_t i, const
     const double contactHostK = std::lerp(surfaceK, rootKelvin, std::clamp(contact.depthM / depth, 0.0, 1.0));
     const double availableEnthalpy = std::min(
         cooling.enthalpy,
-        petrology::BasaltDensity * cooling.volume * (mantle::SilicateFusionJkg + mantle::SilicateHeatCapacity * std::max(0.0, intrusionKelvin - contactHostK)));
+        petrology::BasaltDensity * cooling.volume * (petrology::SilicateFusionJkg + petrology::SilicateHeatCapacity * std::max(0.0, intrusionKelvin - contactHostK)));
     if (availableEnthalpy <= 0.0) return {};
 
     constexpr int Slices = 12;
@@ -99,8 +99,8 @@ CrustMeltTransfer meltHydratedCrust(planet::Planet& planet, std::size_t i, const
         // Charge only the thermal increment (heatedK - hostK) plus fusion heat drawn from the
         // intrusion, and include the sensible heat absorbed by all rock (dry + hydrated) in
         // the thermal aureole while bounding heat transfer by Second-Law availableEnthalpy.
-        meltEnergy += product * (mantle::SilicateFusionJkg + mantle::SilicateHeatCapacity * (heatedK - hostK));
-        hostEnergy += (totalSliceMass - product) * mantle::SilicateHeatCapacity * (heatedK - hostK);
+        meltEnergy += product * (petrology::SilicateFusionJkg + petrology::SilicateHeatCapacity * (heatedK - hostK));
+        hostEnergy += (totalSliceMass - product) * petrology::SilicateHeatCapacity * (heatedK - hostK);
         felsicMass += product;
     }
     const double energy = meltEnergy + hostEnergy;

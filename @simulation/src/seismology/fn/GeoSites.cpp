@@ -119,7 +119,7 @@ std::vector<GeoSite> extractGeoSites(const planet::Planet& planet) {
         const bool silicic = rock == material::Material::Andesite || rock == material::Material::Dacite || rock == material::Material::Rhyolite;
         const bool arcProvince = arcShare > 0.0 && felsic > 7000.0 && div < 1.0e-8;
         const bool inundated = planet.topography.elevation.size() == n
-            ? ocean::exposedSurfaceAt(planet, i) > planet.topography.elevation[i] : wet;
+            ? ocean::exposedSurfaceAt(planet.ocean, planet.topography.elevation, planet.hydrology.freshwaterLevel, i) > planet.topography.elevation[i] : wet;
         const double score = feed.extrusiveM3S * (inundated ? 0.08 : 1.0);
         (arcProvince ? arcCands : maficCands).push_back({c, score, inundated, false, silicic, feed.extrusiveM3S, silica});
     }

@@ -1,7 +1,7 @@
 #include "tectonics/fn/Crust.hpp"
 
 #include "core/service/Workers.hpp"
-#include "mantle/constant/Mantle.hpp"
+#include "petrology/constant/Silicate.hpp"
 #include "planet/type/Planet.hpp"
 #include "tectonics/fn/ColumnLoad.hpp"
 #include "tectonics/fn/LidCooling.hpp"
@@ -29,7 +29,7 @@ void updateCrustGeotherm(planet::Planet& planet, core::Workers* workers) {
             const double surfT = hasTemp ? double(planet.climate.temperature[i]) : planet.climate.surfaceKelvin;
             const double ambientK = planet.state.mantlePotentialKelvin
                 + (hasMantleTemp ? double(planet.mantleTemp[i]) : 0.0);
-            const double lidBaseK = std::min(mantle::PrimordialSolidusK, std::max(surfT, ambientK));
+            const double lidBaseK = std::min(petrology::PrimordialSolidusK, std::max(surfT, ambientK));
             if (!(lid > 0.0) || !(lidBaseK > surfT)) {
                 planet.crust.geotherm[i] = 0.05f;
                 planet.crust.digFloor[i] = 500.0f;

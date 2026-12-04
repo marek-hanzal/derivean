@@ -2,8 +2,8 @@
 
 #include "core/fn/Approx.hpp"
 #include "core/service/Workers.hpp"
-#include "mantle/constant/Mantle.hpp"
 #include "petrology/constant/Crust.hpp"
+#include "petrology/constant/Silicate.hpp"
 #include "petrology/fn/CrustHydration.hpp"
 #include "physics/constant/Earth.hpp"
 #include "planet/type/Planet.hpp"
@@ -104,8 +104,8 @@ void runSubductionIntakePhase(planet::Planet& planet, const SubductionIntakeCont
                             const double basaltTop = lavaM + preSedM + preFelsicM;
                             const double solidBasaltM = attachedBasalt / area;
                             const double overburdenMass = lavaM * (petrology::BasaltDensity * 0.90) + preSedM * petrology::SedimentDensity + preFelsicM * petrology::FelsicDensity;
-                            const double topPressure = ocean::surfaceOverburden(planet, std::size_t(i)) + physics::Gravity * overburdenMass;
-                            const double lidBaseK = std::min(mantle::PrimordialSolidusK, std::max(localSurface, localMantleK));
+                            const double topPressure = ocean::surfaceOverburden(planet.state.surfacePressurePa, planet.ocean, planet.grid->area, planet.topography.elevation, planet.hydrology.freshwaterCellM3, planet.hydrology.freshwaterLevel, std::size_t(i)) + physics::Gravity * overburdenMass;
+                            const double lidBaseK = std::min(petrology::PrimordialSolidusK, std::max(localSurface, localMantleK));
                             const double topShare = column.lidM > 0.0 ? std::clamp(basaltTop / column.lidM, 0.0, 1.0) : 0.0;
                             const double baseShare = column.lidM > 0.0 ? std::clamp((basaltTop + solidBasaltM) / column.lidM, 0.0, 1.0) : 0.0;
                             const double basaltTopK = std::fma(topShare, lidBaseK - localSurface, localSurface);

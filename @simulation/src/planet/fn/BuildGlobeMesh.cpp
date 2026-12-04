@@ -5,11 +5,11 @@
 #include "geometry/constant/Sphere.hpp"
 #include "geometry/fn/Frame.hpp"
 #include "grid/fn/IcoGrid.hpp"
-#include "mantle/constant/Mantle.hpp"
 #include "material/constant/Materials.hpp"
 #include "ocean/constant/SeaLevel.hpp"
 #include "ocean/fn/Marine.hpp"
 #include "petrology/constant/Crust.hpp"
+#include "petrology/constant/Silicate.hpp"
 #include "terrain/fn/Terrain.hpp"
 
 #include <algorithm>
@@ -66,7 +66,7 @@ GlobeMeshData buildGlobeMesh(const Planet& planet, core::Workers* workers, bool 
             mesh.waterLevel[i] = float(water);
             const double marineHead = terrain::marineSurface(col);
             auto marine = tri;
-            const bool marineSample = marineHead != ocean::DryWaterLevel && ocean::restrictMarineTriangle(planet, marineHead, marine);
+            const bool marineSample = marineHead != ocean::DryWaterLevel && ocean::restrictMarineTriangle(planet.ocean, planet.topography.elevation, marineHead, marine);
             const double hf = tri.w[0] * (planet.crust.felsic[size_t(tri.v[0])] / grid.area[size_t(tri.v[0])])
                             + tri.w[1] * (planet.crust.felsic[size_t(tri.v[1])] / grid.area[size_t(tri.v[1])])
                             + tri.w[2] * (planet.crust.felsic[size_t(tri.v[2])] / grid.area[size_t(tri.v[2])]);
@@ -87,7 +87,7 @@ GlobeMeshData buildGlobeMesh(const Planet& planet, core::Workers* workers, bool 
                 for (int k = 0; k < 3; ++k) {
                     const size_t cell = size_t(tri.v[k]);
                     const auto& lava = planet.crust.magmaticCrust[cell].lava;
-                    const double moltenVolume = std::min(lava.volume, lava.enthalpy / (petrology::BasaltDensity * mantle::SilicateFusionJkg));
+                    const double moltenVolume = std::min(lava.volume, lava.enthalpy / (petrology::BasaltDensity * petrology::SilicateFusionJkg));
                     const double cover = std::clamp(moltenVolume / (grid.area[cell] * relief), 0.0, 1.0);
                     lavaCover += tri.w[k] * cover;
                 }

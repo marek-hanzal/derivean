@@ -11,8 +11,15 @@ namespace derivean::planet {
 
 void publishSurfaceInternal(Planet& planet, core::Workers* workers) {
     hydrology::drainRivers(planet);
-    if (planet.ocean.marineCellM3.empty()) ocean::solveSeaLevel(planet);
-    else ocean::publishMarineGeometry(planet);
+    if (planet.ocean.marineCellM3.empty()) {
+        ocean::solveSeaLevel({
+            *planet.grid, planet.topography.elevation, planet.ocean,
+            {planet.hydrology.freshwaterCellM3, planet.hydrology.freshwaterLevel, planet.hydrology.freshwaterVolume},
+            planet.riverWater ? planet.riverWater->volumeM3 : 0.0, planet.ledger.waterInventory,
+            planet.crust.primordialMafic.empty() ? std::span<const double>(planet.crust.felsic) : std::span<const double>{}});
+    } else {
+        ocean::publishMarineGeometry(*planet.grid, planet.ocean);
+    }
     weather::updateMeanRain(planet, workers);
     hydrology::erodeSurface(planet, 0.0);
     // Circulation and mapped climate use the same heads that the player reads.
@@ -24,7 +31,7 @@ void publishSurfaceInternal(Planet& planet, core::Workers* workers) {
         hydrology::RiverFunding riverFunding;
         hydrology::erodeSurface(planet, 0.0, {}, &riverFunding);
         hydrology::fillRivers(planet, riverFunding, 1.0, workers);
-        if (planet.riverWater) ocean::publishMarineGeometry(planet, true);
+        if (planet.riverWater) ocean::publishMarineGeometry(*planet.grid, planet.ocean, true);
     }
 }
 

@@ -81,7 +81,7 @@ void exchangeCrust(planet::Planet& planet, double dtYears, core::Workers* worker
         returnedBasalt += res.returnedBasalt;
         lidVolume += res.lidVolume;
         surfaceArea += res.surfaceArea;
-        for (const auto& [cell, w] : res.surfaceWater) ocean::placeSurfaceWater(planet, cell, w);
+        for (const auto& [cell, w] : res.surfaceWater) ocean::placeSurfaceWater(planet.ocean, planet.hydrology.freshwaterCellM3, planet.hydrology.freshwaterVolume, cell, w);
     }
     if (ctx.hasLid) planet.state.lithosphereM = lidVolume / surfaceArea;
     planet.ledger.interiorBasalt += returnedBasalt;

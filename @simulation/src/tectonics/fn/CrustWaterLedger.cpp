@@ -13,8 +13,7 @@
 namespace derivean::tectonics {
 namespace {
 
-void debitBoundWater(planet::Planet& planet, double released) {
-    double& stock = planet.ledger.boundWater;
+void debitBoundWater(std::span<const CrustAlteration> alteredCrust, double& stock, double released) {
     if (released < 0.0 || stock < 0.0 || !std::isfinite(released) || !std::isfinite(stock))
         throw std::logic_error("invalid crustal water transfer");
 
@@ -24,7 +23,8 @@ void debitBoundWater(planet::Planet& planet, double released) {
         return;
     }
     // On exhaustion, the physical stocks resolve rounding from separate sums.
-    const double remaining = boundCrustWaterVolume(planet);
+    double remaining = 0.0;
+    for (const auto& column : alteredCrust) remaining += column.shallowWater + column.buriedWater;
     if (!(remaining >= 0.0 && remaining - after <= 1.0e-12 * released))
         throw std::logic_error("crustal water release exceeds its reservoir");
     stock = remaining;
@@ -51,7 +51,7 @@ double slabWaterVolume(const planet::Planet& planet) {
 
 void releaseBoundWater(planet::Planet& planet, double released, CrustWaterDestination destination) {
     if (released == 0.0) return;
-    debitBoundWater(planet, released);
+    debitBoundWater(planet.crust.alteredCrust, planet.ledger.boundWater, released);
     switch (destination) {
         case CrustWaterDestination::Surface: planet.ocean.surfaceWater += released; break;
         case CrustWaterDestination::Vapor: break;
@@ -60,6 +60,13 @@ void releaseBoundWater(planet::Planet& planet, double released, CrustWaterDestin
         case CrustWaterDestination::Slab: planet.ledger.slabWater += released; break;
         case CrustWaterDestination::Magma: planet.ledger.magmaticWater += released; break;
     }
+}
+
+void releaseBoundWaterToSurface(std::span<const CrustAlteration> alteredCrust, double& boundWater,
+                                double& surfaceWater, double released) {
+    if (released == 0.0) return;
+    debitBoundWater(alteredCrust, boundWater, released);
+    surfaceWater += released;
 }
 
 void releaseSlabWater(planet::Planet& planet, double remaining, double returned, double retained,

@@ -15,6 +15,7 @@
 #include "isostasy/fn/SurfaceElevation.hpp"
 #include "magmatism/fn/HeatPipes.hpp"
 #include "ocean/fn/Marine.hpp"
+#include "hydrology/type/RiverWater.hpp"
 #include "ocean/fn/SeaLevel.hpp"
 #include "rheology/fn/Rheology.hpp"
 #include "planet/fn/Planet.hpp"
@@ -202,7 +203,11 @@ void checkTerrainIntercept(const planet::Planet& planet, const seismology::GeoSi
     auto lowerRock = planet;
     for (auto& height : lowerRock.topography.elevation) height -= 1000.0f;
     lowerRock.ocean.surfaceWater = 0.0;
-    ocean::solveSeaLevel(lowerRock, false);
+    ocean::solveSeaLevel({
+        *lowerRock.grid, lowerRock.topography.elevation, lowerRock.ocean,
+        {lowerRock.hydrology.freshwaterCellM3, lowerRock.hydrology.freshwaterLevel, lowerRock.hydrology.freshwaterVolume},
+        lowerRock.riverWater ? lowerRock.riverWater->volumeM3 : 0.0, lowerRock.ledger.waterInventory,
+        lowerRock.crust.primordialMafic.empty() ? std::span<const double>(lowerRock.crust.felsic) : std::span<const double>{}}, false);
     volcanism::advanceVolcanicForcing(overCrater, planet, {}, 0.0, 10.0);
     volcanism::advanceVolcanicForcing(flatAir, lowerRock, {}, 0.0, 10.0);
     expect(overCrater.volcanic.puffs.empty() && overCrater.volcanic.fallenKg == 2000.0
@@ -678,7 +683,10 @@ void checkHydroIsostaticClosureAndPublishReadOnly() {
     ocean.ocean.seaLevel = 0.0;
     ocean.ocean.oceanWet.assign(size_t(g.cells), 1);
     isostasy::updateElevation(ocean);
-    ocean::settleStandingWater(ocean, false, false);
+    ocean::settleStandingWater({
+        *ocean.grid, ocean.topography.elevation, ocean.ocean,
+        {ocean.hydrology.freshwaterCellM3, ocean.hydrology.freshwaterLevel, ocean.hydrology.freshwaterVolume},
+        ocean.riverWater ? ocean.riverWater->volumeM3 : 0.0, ocean.ledger.waterInventory}, false, false);
     // Perturb oceanic crust uniformly by +3 km (triggers ~453 m / -213 m oscillation without closure).
     for (int i = 0; i < g.cells; ++i) ocean.crust.basalt[size_t(i)] += 3'000.0 * g.area[size_t(i)];
     ocean.ledger.initialBasalt = std::accumulate(ocean.crust.basalt.begin(), ocean.crust.basalt.end(), 0.0)
@@ -688,7 +696,10 @@ void checkHydroIsostaticClosureAndPublishReadOnly() {
     const double seaAfterStep = ocean.ocean.seaLevel;
     const std::vector<float> elevAfterStep = ocean.topography.elevation;
     isostasy::updateElevation(ocean);
-    ocean::settleStandingWater(ocean, false, false);
+    ocean::settleStandingWater({
+        *ocean.grid, ocean.topography.elevation, ocean.ocean,
+        {ocean.hydrology.freshwaterCellM3, ocean.hydrology.freshwaterLevel, ocean.hydrology.freshwaterVolume},
+        ocean.riverWater ? ocean.riverWater->volumeM3 : 0.0, ocean.ledger.waterInventory}, false, false);
     const double residualSeaM = std::abs(ocean.ocean.seaLevel - seaAfterStep);
     double residualElevM = 0.0;
     for (size_t i = 0; i < elevAfterStep.size(); ++i)

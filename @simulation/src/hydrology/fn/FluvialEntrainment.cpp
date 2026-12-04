@@ -7,7 +7,6 @@
 #include "planet/type/Planet.hpp"
 #include "ocean/fn/Marine.hpp"
 #include "isostasy/fn/SurfaceCut.hpp"
-#include "planet/fn/SurfacePhase.hpp"
 
 #include <algorithm>
 #include <array>
@@ -88,8 +87,8 @@ void routeFluvialCell(planet::Planet& planet, RiverWorkspace& ws, size_t i, int3
     const int32_t edgeIdx = flow.downstreamEdge[i];
     const double reach = edgeIdx >= 0 ? grid.edges[size_t(edgeIdx)].distance : grid.meanSpacing;
     const bool isLake = planet.hydrology.freshwaterLevel[i] > planet.topography.elevation[i];
-    const bool submerged = std::max(planet.hydrology.freshwaterLevel[i], ocean::marineLevelAt(planet, i)) > planet.topography.elevation[i];
-    const double base = std::max({double(planet.topography.elevation[j]), planet.hydrology.freshwaterLevel[j], ocean::marineLevelAt(planet, j)});
+    const bool submerged = std::max(planet.hydrology.freshwaterLevel[i], ocean::marineLevelAt(planet.ocean, planet.topography.elevation, i)) > planet.topography.elevation[i];
+    const double base = std::max({double(planet.topography.elevation[j]), planet.hydrology.freshwaterLevel[j], ocean::marineLevelAt(planet.ocean, planet.topography.elevation, j)});
     const double drop = submerged ? 0.0 : std::max(0.0, double(planet.topography.elevation[i]) - base);
     const double widthM = riverChannelWidthM(flow.discharge[i], grid.area[i] / std::max(reach, 1.0));
     const double slope = drop / std::max(reach, 1.0);
@@ -116,7 +115,7 @@ void routeFluvialCell(planet::Planet& planet, RiverWorkspace& ws, size_t i, int3
         }
         entrained = entrainRiverBed(planet, i, drop, reach, flow.discharge[i], activeIncomingCoverM, dtYears, transfers);
         releasedWater += entrained.water;
-        ocean::placeSurfaceWater(planet, i, entrained.water);
+        ocean::placeSurfaceWater(planet.ocean, planet.hydrology.freshwaterCellM3, planet.hydrology.freshwaterVolume, i, entrained.water);
         planet.ledger.eroded += entrained.volume;
     }
 
@@ -156,7 +155,7 @@ void routeFluvialCell(planet::Planet& planet, RiverWorkspace& ws, size_t i, int3
             outgoing.basalt = (incoming.basalt + entrained.basalt) - laidB * keep;
         }
     }
-    if (ocean::marineLevelAt(planet, i) <= planet.topography.elevation[i] && ocean::marineLevelAt(planet, j) > planet.topography.elevation[j]
+    if (ocean::marineLevelAt(planet.ocean, planet.topography.elevation, i) <= planet.topography.elevation[i] && ocean::marineLevelAt(planet.ocean, planet.topography.elevation, j) > planet.topography.elevation[j]
         && (outgoing.felsic + outgoing.basalt) > 0.0) {
         if (ws.marineMouthLoad[j].felsic == 0.0 && ws.marineMouthLoad[j].basalt == 0.0)
             ws.activeMouths.push_back(uint32_t(j));

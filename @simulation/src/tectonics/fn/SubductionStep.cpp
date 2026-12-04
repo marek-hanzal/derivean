@@ -126,7 +126,7 @@ void subductCrustInto(planet::Planet& planet, double dtYears, std::vector<ArcSup
         for (int32_t cell : sc.touchedArcCells) {
             const double w = sc.stepArcWater[std::size_t(cell)];
             sc.stepArcWater[std::size_t(cell)] = 0.0;
-            ocean::placeSurfaceWater(planet, std::size_t(cell), w);
+            ocean::placeSurfaceWater(planet.ocean, planet.hydrology.freshwaterCellM3, planet.hydrology.freshwaterVolume, std::size_t(cell), w);
         }
     }
 

@@ -141,7 +141,7 @@ CarbonWeatheringCache prepareCarbonWeathering(const planet::Planet& planet, core
                 const double cover = isostasy::sedimentVolume(felsicSediment, basaltSediment);
                 const double ground = planet.topography.elevation[size_t(i)];
                 const double fresh = hasFreshwater ? planet.hydrology.freshwaterLevel[size_t(i)] : ocean::DryWaterLevel;
-                const double head = ocean::marineLevelAt(planet, size_t(i));
+                const double head = ocean::marineLevelAt(planet.ocean, planet.topography.elevation, size_t(i));
                 const double saltDepth = head - std::max(ground, fresh);
                 const double kelvin = hasTemperature ? planet.climate.temperature[size_t(i)] : planet.climate.surfaceKelvin;
                 if (head != ocean::DryWaterLevel && saltDepth > 0.0) {

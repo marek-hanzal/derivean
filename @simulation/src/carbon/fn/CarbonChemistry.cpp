@@ -1,5 +1,6 @@
 #include "carbon/fn/CarbonChemistry.hpp"
 
+#include "chemistry/constant/MolarMass.hpp"
 #include "core/fn/Approx.hpp"
 #include "core/fn/Exact.hpp"
 #include "core/fn/RootFind.hpp"
@@ -17,8 +18,8 @@ namespace derivean::carbon {
 namespace {
 
 constexpr double SurfaceAreaM2 = 4.0 * std::numbers::pi * geometry::PlanetRadius * geometry::PlanetRadius;
-constexpr double CarbonWeightPaPerMol = CarbonDioxideMolarKg * physics::Gravity / SurfaceAreaM2;
-constexpr double WaterMolarKg = 0.018015;
+constexpr double CarbonWeightPaPerMol = chemistry::CarbonDioxideMolarKg * physics::Gravity / SurfaceAreaM2;
+constexpr double WaterMolarKg = chemistry::WaterMolarKg;
 constexpr double WaterTripleK = 273.16;
 constexpr double WaterCriticalK = 647.096;
 

@@ -1,5 +1,6 @@
 #include "petrology/fn/BasaltCarbonSolubility.hpp"
 
+#include "chemistry/constant/MolarMass.hpp"
 #include "core/fn/Exact.hpp"
 #include "physics/constant/Codata.hpp"
 
@@ -15,7 +16,6 @@ namespace {
 constexpr double ReferenceKelvin = 1473.15;
 constexpr double ReferencePa = 1.0e5;
 constexpr double ReferenceCO2MassFraction = 0.5e-6;
-constexpr double CarbonDioxideMolarKg = 0.04401;
 constexpr double GasConstant = physics::MolarGasConstant;
 constexpr double ReactionVolumeM3PerMol = 23.0e-6;
 
@@ -78,7 +78,7 @@ const auto& dixonCapacity() {
         for (int i = 1; i <= DixonIntervals; ++i) {
             const double pressure = i * ReferencePa;
             const double poynting = ReactionVolumeM3PerMol * (pressure - ReferencePa) / (GasConstant * ReferenceKelvin);
-            result[i] = (ReferenceCO2MassFraction / CarbonDioxideMolarKg) * i *
+            result[i] = (ReferenceCO2MassFraction / chemistry::CarbonDioxideMolarKg) * i *
                 core::exact::exp(logFugacityCoefficient(pressure) - referencePhi - poynting);
         }
         return result;

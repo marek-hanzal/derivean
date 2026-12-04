@@ -27,7 +27,7 @@ constexpr double LayerSampleGuard = 1.0 - 8.0 * std::numeric_limits<float>::epsi
 
 double headAt(const planet::Planet& planet, int32_t i) {
     const double fresh = planet.hydrology.freshwaterLevel.empty() ? ocean::DryWaterLevel : planet.hydrology.freshwaterLevel[size_t(i)];
-    return std::max(ocean::marineLevelAt(planet, size_t(i)), fresh);
+    return std::max(ocean::marineLevelAt(planet.ocean, planet.topography.elevation, size_t(i)), fresh);
 }
 
 geometry::Vec3 velocityAt(const planet::Planet& planet, geometry::Vec3 point, int32_t& hint) {

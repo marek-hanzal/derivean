@@ -1,8 +1,8 @@
 #include "petrology/fn/SlabDehydration.hpp"
 
 #include "core/fn/Approx.hpp"
-#include "mantle/constant/Mantle.hpp"
 #include "petrology/constant/Crust.hpp"
+#include "petrology/constant/Silicate.hpp"
 #include "petrology/fn/CrustHydration.hpp"
 #include "physics/constant/Earth.hpp"
 #include "physics/constant/Water.hpp"
@@ -16,7 +16,7 @@ namespace {
 
 constexpr double CelsiusZeroK = 273.15;
 constexpr double WaterToBasaltVolumeRatio = BasaltDensity / physics::LiquidEquivalentDensity;
-constexpr double PressurePerPathMetre = physics::Gravity * mantle::MantleDensity * SlabDescent;
+constexpr double PressurePerPathMetre = physics::Gravity * MantleDensity * SlabDescent;
 constexpr double GaussOffset = 0.5773502691896258;
 
 inline double flerp(double a, double b, double t) { return std::fma(t, b - a, a); }

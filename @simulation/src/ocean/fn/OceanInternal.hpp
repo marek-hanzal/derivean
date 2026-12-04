@@ -2,7 +2,6 @@
 
 #include "geometry/type/Vec3.hpp"
 #include "ocean/fn/Ocean.hpp"
-#include "planet/type/Planet.hpp"
 
 #include <array>
 #include <cstdint>
@@ -75,10 +74,10 @@ struct OceanWorkspace {
 };
 
 OceanWorkspace& oceanWorkspace();
-void prepareOcean(const planet::Planet& planet, OceanWorkspace& ws);
-void solveOceanGyres(planet::Planet& planet, OceanWorkspace& ws, std::span<const geometry::Vec3> surfaceWind,
+void prepareOcean(const OceanSolveInput& input, OceanWorkspace& ws);
+void solveOceanGyres(const OceanSolveInput& input, OceanWorkspace& ws, std::span<const geometry::Vec3> surfaceWind,
                      double omega, double rhoAir, double rhoWater, core::Workers* workers);
-void solveOceanThermalSalt(planet::Planet& planet, OceanWorkspace& ws, double meanSal, double rhoWater,
+void solveOceanThermalSalt(const OceanSolveInput& input, OceanWorkspace& ws, double meanSal, double rhoWater,
                            core::Workers* workers);
 
 } // namespace derivean::ocean

@@ -5,6 +5,7 @@
 #include "geometry/constant/Sphere.hpp"
 #include "chronology/constant/Timeline.hpp"
 #include "mantle/constant/Mantle.hpp"
+#include "petrology/constant/Silicate.hpp"
 #include "physics/constant/Water.hpp"
 #include "mantle/fn/Mantle.hpp"
 #include "mantle/fn/MantleMelting.hpp"
@@ -447,8 +448,8 @@ void checkSlabEnthalpyConservationAndContinentalBlanketing() {
             powerThinW += slabThin[idx] * nodeArea;
         }
     }
-    const double deltaTLid = 1600.0 - 0.5 * (300.0 + std::min(mantle::PrimordialSolidusK, 1600.0));
-    const double expectedPowerW = 0.35 * mantle::MantleDensity * mantle::SilicateHeatCapacity * deltaTLid
+    const double deltaTLid = 1600.0 - 0.5 * (300.0 + std::min(petrology::PrimordialSolidusK, 1600.0));
+    const double expectedPowerW = 0.35 * petrology::MantleDensity * petrology::SilicateHeatCapacity * deltaTLid
         * (60'000.0 / 7'000.0) * p.tectonics.slabBasalt[0][0] / (24.0 * chronology::Myr * astronomy::JulianYear);
     require(std::abs(powerStdW - expectedPowerW) / expectedPowerW < 1.0e-6
             && std::abs(powerThinW - powerStdW) / powerStdW < 1.0e-12,
@@ -609,7 +610,7 @@ void checkStokesDynamicTopographyKernel() {
     const double hPole = mantle::sampleMantleDynamicTopographyM(m, geometry::Vec3{0.0, 0.0, 1.0});
     const double hEq = mantle::sampleMantleDynamicTopographyM(m, geometry::Vec3{1.0, 0.0, 0.0});
     const double expectedPole = (mantle::UpperMantleDensity / petrology::AsthenosphereDensity)
-        * kernels[2] * mantle::SilicateExpansion * mantle::mantleStokesBuoyancyLayerDepthM() * PoleAnomalyK;
+        * kernels[2] * petrology::SilicateExpansion * mantle::mantleStokesBuoyancyLayerDepthM() * PoleAnomalyK;
     require(std::abs(meanH) < 1.0e-10 && hPole > 500.0 && hPole < 2000.0 && hEq < -250.0
             && std::abs(hPole - expectedPole) < 25.0 && std::abs(hEq + 0.5 * expectedPole) < 25.0,
             "Stokes dynamic topography field is zero-mean, uplifts hot upwellings (~1 km), and matches exact H_2 mode");
@@ -692,7 +693,7 @@ void checkDiscretePlumesHotspotTrackAndEventLedger() {
     require(isHead && axisExcess >= 150.0 && axisExcess <= 300.0,
             "samplePlumeAnomalyK reports plume-head thermal excess and active head flag");
     constexpr double PlanetArea = 4.0 * std::numbers::pi * geometry::PlanetRadius * geometry::PlanetRadius;
-    const double plumeHeatWm2 = (m.plumes[0].buoyancyFluxKgS * (mantle::SilicateHeatCapacity / petrology::LithosphereExpansion)) / PlanetArea;
+    const double plumeHeatWm2 = (m.plumes[0].buoyancyFluxKgS * (petrology::SilicateHeatCapacity / petrology::LithosphereExpansion)) / PlanetArea;
     require(plumeHeatWm2 <= CmbCapWm2 + 1.0e-12,
             "active plume heat flux never exceeds physical CMB thermal boundary layer budget");
 

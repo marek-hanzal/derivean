@@ -2,8 +2,6 @@
 
 namespace derivean::carbon {
 
-inline constexpr double CarbonDioxideMolarKg = 0.04401;
-
 struct CarbonSolution {
     double atmosphereMol{};
     double dissolvedMol{}; // CO2(aq), bicarbonate and carbonate together

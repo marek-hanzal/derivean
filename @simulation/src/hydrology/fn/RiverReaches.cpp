@@ -33,7 +33,7 @@ int32_t receivingCell(const planet::Planet& planet, int32_t outlet, float head) 
     for (size_t k = 0; k < anchor.v.size(); ++k) {
         const int32_t c = anchor.v[k];
         const double fresh = planet.hydrology.freshwaterLevel.empty() ? ocean::DryWaterLevel : planet.hydrology.freshwaterLevel[size_t(c)];
-        const double water = std::max(ocean::marineLevelAt(planet, size_t(c)), fresh);
+        const double water = std::max(ocean::marineLevelAt(planet.ocean, planet.topography.elevation, size_t(c)), fresh);
         if (float(water) != head || water <= planet.topography.elevation[size_t(c)] || anchor.w[k] <= bestWeight) continue;
         best = c;
         bestWeight = anchor.w[k];

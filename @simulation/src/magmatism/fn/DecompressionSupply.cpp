@@ -3,11 +3,11 @@
 
 #include "astronomy/constant/Sky.hpp"
 #include "geometry/constant/Sphere.hpp"
-#include "mantle/constant/Mantle.hpp"
 #include "mantle/fn/Mantle.hpp"
 #include "mantle/fn/MantleMelting.hpp"
 #include "mantle/fn/SilicateThermal.hpp"
 #include "petrology/constant/Crust.hpp"
+#include "petrology/constant/Silicate.hpp"
 #include "petrology/fn/BasaltCarbonSolubility.hpp"
 #include "petrology/fn/CrustHydration.hpp"
 #include "petrology/fn/MagmaticWater.hpp"
@@ -30,14 +30,14 @@ MeltSupply decompressionSupply(double sweptArea, double potentialKelvin, double 
     const bool active = plumeExcessK > 0.0;
     const auto column = mantle::decompressionMelting(potentialKelvin, lidM, active ? 1.0 : 0.0, water, basaltFraction);
     if (column.meltColumnM <= 0.0) return {};
-    const double sensible = mantle::SilicateHeatCapacity * std::max(0.0, column.meltPotentialK - surfaceKelvin);
-    const double magmaHeat = petrology::BasaltDensity * column.meltColumnM * (mantle::SilicateFusionJkg + sensible);
+    const double sensible = petrology::SilicateHeatCapacity * std::max(0.0, column.meltPotentialK - surfaceKelvin);
+    const double magmaHeat = petrology::BasaltDensity * column.meltColumnM * (petrology::SilicateFusionJkg + sensible);
     if (active) {
         // Sleep (1990), Eqs. 4–5, credits/planet.md. The incoming hot
         // mantle flux carries its excess sensible heat over the ambient
         // adiabat. Bound the heat attributed to active magma by this flux.
         // One accepted share carries its rock and both incompatible tracers.
-        const double excessHeat = petrology::BasaltDensity * column.sourceFluxDepthM * mantle::SilicateHeatCapacity * plumeExcessK;
+        const double excessHeat = petrology::BasaltDensity * column.sourceFluxDepthM * petrology::SilicateHeatCapacity * plumeExcessK;
         sweptArea *= std::min(1.0, excessHeat / magmaHeat);
     }
     const double volume = sweptArea * column.meltColumnM;
@@ -92,15 +92,15 @@ MeltSupply mantleMeltSupply(const planet::Planet& planet, int cell, tectonics::A
     // Radial source volumes are in metres per unit divergence. Convert the
     // mass through each source column to basalt-equivalent volume.
     const double area = planet.grid->area[cell];
-    const double sweptArea = area * dtYears * (mantle::MantleDensity / petrology::BasaltDensity);
+    const double sweptArea = area * dtYears * (petrology::MantleDensity / petrology::BasaltDensity);
     const double felsicM = planet.crust.felsic[cell] / area;
     const double basaltM = planet.crust.basalt[cell] / area;
     const double sedM = isostasy::sedimentVolume(planet, std::size_t(cell)) / area;
     const double crustM = felsicM + basaltM + sedM;
     const double crustLoadKgM2 = felsicM * petrology::FelsicDensity + basaltM * petrology::BasaltDensity + sedM * petrology::SedimentDensity;
-    const double surfaceOverburdenPa = ocean::surfaceOverburden(planet, std::size_t(cell));
-    const double surfaceOverburdenM = surfaceOverburdenPa / (physics::Gravity * mantle::MantleDensity);
-    const double mohoDepthM = surfaceOverburdenM + crustLoadKgM2 / mantle::MantleDensity;
+    const double surfaceOverburdenPa = ocean::surfaceOverburden(planet.state.surfacePressurePa, planet.ocean, planet.grid->area, planet.topography.elevation, planet.hydrology.freshwaterCellM3, planet.hydrology.freshwaterLevel, std::size_t(cell));
+    const double surfaceOverburdenM = surfaceOverburdenPa / (physics::Gravity * petrology::MantleDensity);
+    const double mohoDepthM = surfaceOverburdenM + crustLoadKgM2 / petrology::MantleDensity;
     // Localized plate-boundary rifting (damage) opens a spreading or continental-rift
     // strip where passive upwelling competes with downward thermal conduction and actual
     // crustal Moho load (White & McKenzie 1989; Bown & White 1994; Montési & Behn 2007).
@@ -108,7 +108,7 @@ MeltSupply mantleMeltSupply(const planet::Planet& planet, int cell, tectonics::A
     // magma from elastic/viscous interior divergence noise (Hirschmann 2010).
     const double riftShare = planet.tectonics.damage.empty()
         ? 1.0 : std::clamp(double(planet.tectonics.damage[cell]), 0.0, 1.0);
-    constexpr double ThermalDiffusivity = mantle::SilicateConductivity / (mantle::MantleDensity * mantle::SilicateHeatCapacity);
+    constexpr double ThermalDiffusivity = petrology::SilicateConductivity / (petrology::MantleDensity * petrology::SilicateHeatCapacity);
     // Mesh-independent half-spreading speed from actual edge opening velocity jumps when
     // velocity is available (falling back to passive * sqrt(area) for standalone unit tests).
     double openingSpeedMPerYr = passive * std::sqrt(area);
@@ -165,7 +165,7 @@ MeltSupply mantleMeltSupply(const planet::Planet& planet, int cell, tectonics::A
     // passive area within one melting step cannot exceed 100% of the cell's own area (McKenzie &
     // Bickle 1988; White & McKenzie 1989; Katz et al. 2003), preserving exact linearity for all
     // normal spreading rates (passive * dt <= 1) while bounding transient divergence spikes.
-    const double passiveOpenArea = area * std::min(1.0, passive * dtYears) * (mantle::MantleDensity / petrology::BasaltDensity) * riftShare;
+    const double passiveOpenArea = area * std::min(1.0, passive * dtYears) * (petrology::MantleDensity / petrology::BasaltDensity) * riftShare;
     const auto riftRidge = riftShare > 0.0
         ? decompressionSupply(passiveOpenArea, ridgePotential, surface, riftRoofM, 0.0, waterLookup, basaltFraction)
         : MeltSupply{};
@@ -182,8 +182,8 @@ MeltSupply mantleMeltSupply(const planet::Planet& planet, int cell, tectonics::A
     double wedgeThroughput = 0.0;
     const auto wedge = arcMelt(arc, wedgePotential, surface, lid, crustM, crustLoadKgM2,
                                surfaceOverburdenPa, basaltFraction, wedgeThroughput);
-    const double wedgeSensible = mantle::SilicateHeatCapacity * std::max(0.0, wedge.potentialK - surface);
-    const double wedgeHeat = petrology::BasaltDensity * wedge.volume * (mantle::SilicateFusionJkg + wedgeSensible);
+    const double wedgeSensible = petrology::SilicateHeatCapacity * std::max(0.0, wedge.potentialK - surface);
+    const double wedgeHeat = petrology::BasaltDensity * wedge.volume * (petrology::SilicateFusionJkg + wedgeSensible);
     const double wedgeFraction = wedgeThroughput > 0.0 ? std::min(1.0, wedge.volume / wedgeThroughput) : 0.0;
     // Slab-derived H2O partitioned into primary hydrous arc basalt (Grove et al. 2012),
     // capped at the 4.2 wt% Almeev et al. (2007) calibration range for dike buoyancy/liquidus.

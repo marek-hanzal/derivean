@@ -1,7 +1,7 @@
 #include "petrology/fn/MagmaComposition.hpp"
 
 #include "core/fn/Hash.hpp"
-#include "mantle/constant/Mantle.hpp"
+#include "petrology/constant/Silicate.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -25,7 +25,7 @@ double seedPrimitiveSilica(uint64_t seed) {
 }
 
 double primordialMeltFraction(double surfaceKelvin) {
-    return std::clamp((surfaceKelvin - mantle::PrimordialSolidusK) / (mantle::PrimordialLiquidusK - mantle::PrimordialSolidusK), 0.0, 1.0);
+    return std::clamp((surfaceKelvin - PrimordialSolidusK) / (PrimordialLiquidusK - PrimordialSolidusK), 0.0, 1.0);
 }
 
 double primordialMeltSilica(double primitiveSilica, double meltFraction) {

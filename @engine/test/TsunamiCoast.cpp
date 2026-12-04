@@ -1,6 +1,7 @@
 #include "geometry/fn/TangentAnchor.hpp"
 #include "grid/fn/IcoGrid.hpp"
-#include "ocean/fn/Tsunami.hpp"
+#include "planet/type/World.hpp"
+#include "tsunami/fn/Tsunami.hpp"
 #include "water/fn/CoastalWaves.hpp"
 
 #include "Expect.hpp"
@@ -27,7 +28,7 @@ planet::World incidentWave(geometry::TangentAnchor& anchor) {
         if (geometry::dot(anchor.east, grid.centre[size_t(candidate)]) < geometry::dot(anchor.east, grid.centre[size_t(source)]))
             source = candidate;
     }
-    sphere.tsunamis.routes.push_back(ocean::routeTsunami(planet, source));
+    sphere.tsunamis.routes.push_back(tsunami::routeTsunami(planet.grid.get(), planet.ocean, planet.topography.elevation, source));
     sphere.tsunamis.sources.push_back({1, 0, 0.0, 300.0, 2.0, 4000.0, 1e6});
     sphere.instant.seconds = sphere.tsunamis.routes[0].arrival[0].seconds + 200.0;
     // A still-water benchmark with negligible astronomical forcing.
@@ -51,7 +52,8 @@ VoxelWorld beach(bool gentle, bool sealed, int offshoreBed = -21) {
 int wash(VoxelWorld world, bool gentle) {
     geometry::TangentAnchor anchor;
     auto sphere = incidentWave(anchor);
-    const auto wave = ocean::sampleTsunami(sphere, anchor.up, 2.5, sphere.instant.seconds);
+    const auto wave = tsunami::sampleTsunami(sphere.tsunamis, sphere.planet.grid.get(), sphere.planet.ocean,
+                                             sphere.planet.topography.elevation, anchor.up, 2.5, sphere.instant.seconds);
     expect(std::abs(wave.height - 1.1) < 1e-8, "The test uses the +1.10 m incident crest from the review");
     WaterState water{};
     for (int i = 0; i < 256; ++i) {

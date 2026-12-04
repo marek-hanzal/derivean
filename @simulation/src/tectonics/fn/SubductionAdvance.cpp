@@ -1,8 +1,8 @@
 #include "tectonics/fn/SubductionInternal.hpp"
 
 #include "core/service/Workers.hpp"
-#include "mantle/constant/Mantle.hpp"
 #include "petrology/constant/Crust.hpp"
+#include "petrology/constant/Silicate.hpp"
 #include "petrology/fn/SedimentMelting.hpp"
 #include "planet/type/Planet.hpp"
 #include "ocean/fn/Marine.hpp"
@@ -106,7 +106,7 @@ void deliverStagedSlabsAndFinalize(planet::Planet& planet, double dtYears, doubl
                 const int side = grid.edges[std::size_t(job.edgeIndex)].left == i ? 0 : 1;
                 const grid::TriangleSample wedge = arcWedgeFor(job.edgeIndex, side, activeDipRad);
                 const double meltEnthalpy = sm.volumeM3 * petrology::FelsicDensity
-                    * (mantle::SilicateFusionJkg + mantle::SilicateHeatCapacity * std::max(0.0, sm.kelvin - planet.climate.surfaceKelvin));
+                    * (petrology::SilicateFusionJkg + petrology::SilicateHeatCapacity * std::max(0.0, sm.kelvin - planet.climate.surfaceKelvin));
                 supplySedimentMelt(planet.crust.magmaticCrust, wedge, {sm.volumeM3, meltEnthalpy, sm.waterM3});
                 const double meltFrac = meltedSediment / material.felsicSediment;
                 const double residualSed = std::max(0.0, material.felsicSediment - meltedSediment);

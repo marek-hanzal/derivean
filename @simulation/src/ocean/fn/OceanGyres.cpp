@@ -35,9 +35,10 @@ geometry::Vec3 streamVelocityAt(const grid::IcoGrid& grid, const std::vector<dou
 
 } // namespace
 
-void solveOceanGyres(planet::Planet& planet, OceanWorkspace& ws, std::span<const geometry::Vec3> surfaceWind,
+void solveOceanGyres(const OceanSolveInput& input, OceanWorkspace& ws, std::span<const geometry::Vec3> surfaceWind,
                      double omega, double rhoAir, double rhoWater, core::Workers* workers) {
-    const grid::IcoGrid& grid = *planet.grid;
+    const grid::IcoGrid& grid = input.grid;
+    auto& ocean = input.ocean;
     const size_t n = size_t(grid.cells);
     const bool hasWind = surfaceWind.size() == n;
     // Stommel (1948) Eq. 14 / Vallis (2017) §19.1: western boundary layer width L_S = 100 km
@@ -112,7 +113,7 @@ void solveOceanGyres(planet::Planet& planet, OceanWorkspace& ws, std::span<const
             }
             ws.curlRhs[i] = (curlSum / grid.area[i]) / (rhoWater * ThermoclineDepth);
             const double wEk = ekDivSum / grid.area[i];
-            planet.ocean.oceanUpwelling[i] = float(std::clamp(wEk, -MaxEkmanUpwell, MaxEkmanUpwell));
+            ocean.oceanUpwelling[i] = float(std::clamp(wEk, -MaxEkmanUpwell, MaxEkmanUpwell));
         }
     };
     if (workers && grid.cells >= 1024) workers->parallelFor(grid.cells, evalCurl, 256);
@@ -176,7 +177,7 @@ void solveOceanGyres(planet::Planet& planet, OceanWorkspace& ws, std::span<const
             geometry::Vec3 vel = streamVelocityAt(grid, ws.psi, ws.cells[i], int32_t(c)) * SurfaceModeGain;
             const double spd = length(vel);
             if (spd > 2.0) vel = vel * (2.0 / spd);
-            planet.ocean.oceanCurrent[i] = vel;
+            ocean.oceanCurrent[i] = vel;
         }
     };
     if (workers && grid.cells >= 1024) workers->parallelFor(grid.cells, evalVelocity, 256);

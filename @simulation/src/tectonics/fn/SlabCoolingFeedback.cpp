@@ -5,8 +5,8 @@
 #include "core/fn/Exact.hpp"
 #include "core/service/Workers.hpp"
 #include "geometry/constant/Sphere.hpp"
-#include "mantle/constant/Mantle.hpp"
 #include "petrology/constant/Crust.hpp"
+#include "petrology/constant/Silicate.hpp"
 #include "planet/type/Planet.hpp"
 #include "rheology/fn/LidStrength.hpp"
 #include "spectral/fn/SpectralBasis.hpp"
@@ -28,7 +28,7 @@ void depositSlabCoolingToMantle(const planet::Planet& planet, std::vector<double
     const bool hasSlabThermal = planet.tectonics.slabThermalDeficitJ.size() == std::size_t(grid.cells);
     const double tp = planet.state.mantlePotentialKelvin;
     const double ts = planet.climate.surfaceKelvin;
-    const double lidBottomK = std::min(mantle::PrimordialSolidusK, tp);
+    const double lidBottomK = std::min(petrology::PrimordialSolidusK, tp);
     const double deltaTLid = std::max(0.0, tp - 0.5 * (ts + lidBottomK));
     if (!hasSlabThermal && !(deltaTLid > 0.0)) return;
 
@@ -93,7 +93,7 @@ void depositSlabCoolingToMantle(const planet::Planet& planet, std::vector<double
             const double area = grid.area[std::size_t(donor)];
             const double rawBasaltM = (!planet.crust.basalt.empty() && area > 0.0) ? planet.crust.basalt[std::size_t(donor)] / area : 0.0;
             const double hb = std::max(StandardOceanBasaltM, rawBasaltM);
-            legacyCoeff = UpperMantleSlabFraction * mantle::MantleDensity * mantle::SilicateHeatCapacity
+            legacyCoeff = UpperMantleSlabFraction * petrology::MantleDensity * petrology::SilicateHeatCapacity
                 * deltaTLid * (lidM / hb) / SlabDrainSec;
         }
 

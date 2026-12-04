@@ -37,20 +37,20 @@ OceanWorkspace& oceanWorkspace() {
     return tlsOceanWs;
 }
 
-void prepareOcean(const planet::Planet& planet, OceanWorkspace& ws) {
-    const auto& grid = *planet.grid;
+void prepareOcean(const OceanSolveInput& input, OceanWorkspace& ws) {
+    const auto& grid = input.grid;
     const size_t n = size_t(grid.cells);
     ws.cells.assign(n, MarineCell{});
     ws.wet.clear();
     ws.wet.reserve(n);
     ws.basinCount = 0;
     ws.heads.resize(n);
-    const bool hasFresh = planet.hydrology.freshwaterLevel.size() == n;
+    const bool hasFresh = input.freshwaterLevel.size() == n;
     for (int32_t i = 0; i < grid.cells; ++i) {
-        ws.heads[size_t(i)] = marineLevelAt(planet, size_t(i));
+        ws.heads[size_t(i)] = marineLevelAt(input.ocean, input.elevation, size_t(i));
         if (ws.heads[size_t(i)] == DryWaterLevel) continue;
-        const double bed = planet.topography.elevation[size_t(i)];
-        const double floor = hasFresh ? std::max(bed, double(planet.hydrology.freshwaterLevel[size_t(i)])) : bed;
+        const double bed = input.elevation[size_t(i)];
+        const double floor = hasFresh ? std::max(bed, input.freshwaterLevel[size_t(i)]) : bed;
         if (ws.heads[size_t(i)] <= floor) {
             ws.heads[size_t(i)] = DryWaterLevel;
             continue;
@@ -159,34 +159,35 @@ double equilibriumOceanSst(double cosLat, double surfaceKelvin, double boilingKe
     return std::clamp(oceanTemperatureForInsolation(cosLat, surfaceKelvin), freezing, hi);
 }
 
-void solveOcean(planet::Planet& planet, std::span<const geometry::Vec3> surfaceWind, core::Workers* workers) {
-    const grid::IcoGrid& grid = *planet.grid;
+void solveOcean(const OceanSolveInput& input, std::span<const geometry::Vec3> surfaceWind, core::Workers* workers) {
+    const grid::IcoGrid& grid = input.grid;
+    auto& ocean = input.ocean;
     const size_t n = size_t(grid.cells);
-    planet.ocean.oceanCurrent.assign(n, geometry::Vec3{});
-    planet.ocean.seaSurfaceTemp.assign(n, float(FreezeTemp));
-    planet.ocean.oceanSalinity.assign(n, float(planet.ocean.salinity));
-    planet.ocean.oceanUpwelling.assign(n, 0.0f);
-    planet.ocean.seaIce.assign(n, 0.0f);
+    ocean.oceanCurrent.assign(n, geometry::Vec3{});
+    ocean.seaSurfaceTemp.assign(n, float(FreezeTemp));
+    ocean.oceanSalinity.assign(n, float(ocean.salinity));
+    ocean.oceanUpwelling.assign(n, 0.0f);
+    ocean.seaIce.assign(n, 0.0f);
 
-    if (planet.ocean.surfaceWater <= 0.0 || planet.topography.elevation.size() != n ||
-        (!planet.ocean.oceanWet.empty() && planet.ocean.oceanWet.size() != n) ||
-        (!planet.ocean.marinePoolLevel.empty() && planet.ocean.marinePoolLevel.size() != n)) return;
+    if (ocean.surfaceWater <= 0.0 || input.elevation.size() != n ||
+        (!ocean.oceanWet.empty() && ocean.oceanWet.size() != n) ||
+        (!ocean.marinePoolLevel.empty() && ocean.marinePoolLevel.size() != n)) return;
 
     auto& ws = oceanWorkspace();
-    prepareOcean(planet, ws);
+    prepareOcean(input, ws);
 
-    const double omega = std::max(1.0e-6, planet.mantle.omega);
+    const double omega = std::max(1.0e-6, input.omega);
     // Actual state-dependent gas-mixture air density and seawater EOS ρ_w(T, S).
-    const double meanSal = std::max(0.0, planet.ocean.salinity);
-    const double surfP = planet.state.surfacePressurePa > 0.0 ? planet.state.surfacePressurePa : 101325.0;
-    const radiation::AirColumnGas airGas = radiation::airColumnGas({planet.state.co2Bar * 1.0e5, planet.state.oxygenBar * 1.0e5});
-    const double refT = std::max(180.0, planet.climate.surfaceKelvin);
+    const double meanSal = std::max(0.0, ocean.salinity);
+    const double surfP = input.surfacePressurePa > 0.0 ? input.surfacePressurePa : 101325.0;
+    const radiation::AirColumnGas airGas = radiation::airColumnGas(input.dryGases);
+    const double refT = std::max(180.0, input.surfaceKelvin);
     const auto airThermo = radiation::airPointThermodynamics(airGas, surfP, refT, 0.0);
     const double rhoAir = std::clamp(airThermo.densityKgM3, 0.05, 200.0);
-    const double rhoWater = std::clamp(1000.0 + 0.78 * meanSal - 0.20 * (planet.climate.surfaceKelvin - 277.15), 900.0, 1300.0);
+    const double rhoWater = std::clamp(1000.0 + 0.78 * meanSal - 0.20 * (input.surfaceKelvin - 277.15), 900.0, 1300.0);
 
-    solveOceanGyres(planet, ws, surfaceWind, omega, rhoAir, rhoWater, workers);
-    solveOceanThermalSalt(planet, ws, meanSal, rhoWater, workers);
+    solveOceanGyres(input, ws, surfaceWind, omega, rhoAir, rhoWater, workers);
+    solveOceanThermalSalt(input, ws, meanSal, rhoWater, workers);
 }
 
 } // namespace derivean::ocean

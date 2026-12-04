@@ -24,4 +24,8 @@ LidConductance lidConductance(const grid::IcoGrid* grid,
                               double fallbackDepthM,
                               core::Workers* workers = nullptr);
 
+// Smooth [0, 1] mobile-lid share governing the mobile-to-stagnant lid transition
+// from global RMS (or fallback peak) lid speed (m/yr).
+double mobileLidShare(bool hasActiveLid, double rmsLidSpeedMPerYear, double peakLidSpeedMPerYear);
+
 } // namespace derivean::rheology

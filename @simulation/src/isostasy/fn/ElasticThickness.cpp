@@ -1,8 +1,8 @@
 #include "isostasy/fn/ElasticThickness.hpp"
 
 #include "core/fn/Approx.hpp"
-#include "mantle/constant/Mantle.hpp"
 #include "mantle/fn/Mantle.hpp"
+#include "petrology/constant/Silicate.hpp"
 #include "tectonics/fn/ColumnLoad.hpp"
 
 #include <algorithm>
@@ -18,7 +18,7 @@ double effectiveElasticThicknessAt(const planet::Planet& planet, size_t i, bool 
     const double mTemp = planet.mantleTemp.size() == size_t(planet.grid->cells) ? double(planet.mantleTemp[i]) : 0.0;
     const double surfaceK = planet.climate.surfaceKelvin + planet.state.surfaceThermalResponse * mTemp;
     const double ambientK = planet.state.mantlePotentialKelvin + mTemp;
-    const double lidBaseK = std::min(mantle::PrimordialSolidusK, std::max(surfaceK + 100.0, ambientK));
+    const double lidBaseK = std::min(petrology::PrimordialSolidusK, std::max(surfaceK + 100.0, ambientK));
     const double spanK = std::max(100.0, lidBaseK - surfaceK);
 
     const double felsicM = planet.crust.felsic.size() == size_t(planet.grid->cells)
@@ -86,7 +86,7 @@ double brittleCrustShareAt(const planet::Planet& planet, size_t idx, double fels
     const double localLid = planet.lid.solidLid.empty() ? planet.state.lithosphereM : double(planet.lid.solidLid[idx]);
     const double mTemp = planet.mantleTemp.size() == nSize ? double(planet.mantleTemp[idx]) : 0.0;
     const double surfaceK = planet.climate.surfaceKelvin + planet.state.surfaceThermalResponse * mTemp;
-    const double lidBaseK = std::min(mantle::PrimordialSolidusK, std::max(surfaceK + 100.0,
+    const double lidBaseK = std::min(petrology::PrimordialSolidusK, std::max(surfaceK + 100.0,
                                      planet.state.mantlePotentialKelvin + mTemp));
     const double craton = tectonics::cratonShareAt(planet, idx);
     const double radProdWm3 = tectonics::crustalRadiogenicProductionWm3(radScale, craton);

@@ -1,10 +1,10 @@
 // Unified 2 K L1 lookup for Hirth & Kohlstedt (2003) dry/wet olivine dislocation (n = 3.5) &
 // diffusion (n = 1) creep, Gleason & Tullis (1995) wet quartzite creep (n = 4.0), Mei et al. (2010)
 // Peierls plasticity, and shared-stress composite Newton-Raphson viscosity solving.
+#include "petrology/constant/Silicate.hpp"
 #include "rheology/fn/LidStrengthInternal.hpp"
 
 #include "core/fn/Exact.hpp"
-#include "mantle/constant/Mantle.hpp"
 #include "physics/constant/Codata.hpp"
 #include "physics/constant/Earth.hpp"
 
@@ -183,18 +183,18 @@ double solveCappedDuctileViscosity(double rate, double inverseRate, double cap, 
 double basalLidViscosity() {
     // Wet olivine dislocation creep at the base of a representative 95 km oceanic plate
     // (Hirth & Kohlstedt 2003 Table 1; Stein & Stein 1992 GDH1).
-    constexpr double BasePressurePa = mantle::MantleDensity * physics::Gravity * ReferencePlateDepthM;
-    const auto row = tempStrengthAt(mantle::PrimordialSolidusK);
+    constexpr double BasePressurePa = petrology::MantleDensity * physics::Gravity * ReferencePlateDepthM;
+    const auto row = tempStrengthAt(petrology::PrimordialSolidusK);
     return std::min(MaxProfileEta,
                     row.wetDislEta0 * core::exact::exp(BasePressurePa * WetOlivineActVol
-                                                 / (StressExponent * physics::MolarGasConstant * mantle::PrimordialSolidusK)));
+                                                 / (StressExponent * physics::MolarGasConstant * petrology::PrimordialSolidusK)));
 }
 
 double lidRootViscosity(double cratonShare) {
     // Lower-lid midpoint temperature (1350 K; Conrad & Molnar 1997 §3.2) with natural
     // Hirth & Kohlstedt (1996, 2003) wet-to-dry olivine dehydration stiffening on cratonic keels.
     constexpr double MidRootKelvin = 1350.0;
-    constexpr double RootPressurePa = mantle::MantleDensity * physics::Gravity * ReferencePlateDepthM;
+    constexpr double RootPressurePa = petrology::MantleDensity * physics::Gravity * ReferencePlateDepthM;
     const auto row = tempStrengthAt(MidRootKelvin);
     const double wetEta = std::min(MaxProfileEta,
                                    row.wetDislEta0 * core::exact::exp(RootPressurePa * WetOlivineActVol
