@@ -15,9 +15,11 @@
 #include "planet/fn/PlanetWater.hpp"
 #include "carbon/fn/Carbon.hpp"
 #include "geomorphology/fn/Hypsometry.hpp"
+#include "geomorphology/fn/MacroDiagnostics.hpp"
 #include "magmatism/fn/MeltSupply.hpp"
 #include "mantle/fn/Mantle.hpp"
 #include "ocean/fn/Marine.hpp"
+#include "planet/fn/MacroDiagContext.hpp"
 #include "profile/fn/StepProfile.hpp"
 #include "planet/fn/Planet.hpp"
 #include "tectonics/fn/ColumnLoad.hpp"
@@ -409,9 +411,15 @@ int sphereAuditCommand(const Arguments& arguments) {
         qAt(landHeights, 0.25), qAt(landHeights, 0.50), qAt(landHeights, 0.75),
         qAt(landHeights, 0.95), qAt(landHeights, 1.0),
         qAt(oceanDepths, 0.0), qAt(oceanDepths, 0.50));
-    const geomorphology::Hypsometry hypso = geomorphology::measureHypsometry(planet::planetHypsometryInput(planet));
+    auto macroIn = planet::planetMacroDiagInput(planet);
+    if (enableProfile) macroIn.totalCrustSubsteps = profile.crustSubsteps.load();
+    const geomorphology::MacroDiagnostics macro = geomorphology::measureMacroDiagnostics(macroIn);
+    const geomorphology::Hypsometry& hypso = macro.hypsometry;
     const geomorphology::HypsometryGate hypsoGate = geomorphology::checkHypsometry(hypso);
     geomorphology::printHypsometry(hypso, checkHypso ? &hypsoGate : nullptr);
+    const geomorphology::MacroGateResult macroGate = geomorphology::checkMacroDiagnostics(
+        macro, planet.time >= 1.0e9 ? geomorphology::MacroGateProfile::MatureEarthL5 : geomorphology::MacroGateProfile::Genesis100Myr);
+    geomorphology::printMacroDiagnostics(macro, checkHypso ? &macroGate : nullptr);
     const TerrainArtifactDiag td = measureTerrainArtifacts(planet);
     std::printf("Terrain diag: max1CellSpike=%.0f m (p95=%.0f m) | nyquist2Cell=%.1f%% | maxMagma=%.2f km (landCells=%d)\n",
         td.maxSpikeM, td.p95SpikeM, td.nyquistPct, td.maxMagmaKm, td.landCells);

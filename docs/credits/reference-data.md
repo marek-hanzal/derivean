@@ -7,24 +7,37 @@ Part of [Credits](../credits.md). These are measurements the generated planet an
 ### Cohen and Small 1998: hypsometry of ice-free land
 Cohen, J. E., Small, C. (1998). Hypsographic demography: the distribution of human population by altitude. *Proceedings of the National Academy of Sciences* 95(24), 14009–14014. doi:10.1073/pnas.95.24.14009
 - **Reference data:** land by height band, mean 673 m, quartiles 161, 408 and 846 m (30″ data).
-- **Compared by:** `@simulation/tool/MeasureEarth.cpp:19`, `@simulation/tool/PlanetCommand.cpp:115`, `@simulation/src/sphere/fn/SphereHypsometry.cpp` (`measureSphereHypsometry`, `checkSphereHypsometry`).
+- **Compared by:** `@simulation/src/geomorphology/fn/MeasureHypsometry.cpp`, `@simulation/src/geomorphology/fn/HypsometryGate.cpp` (`measureHypsometry`, `checkHypsometry`).
 
 ### Dutch: hypsometry tables
 Dutch, S. Global topographic summary. University of Wisconsin–Green Bay. https://stevedutch.net/usefuldata/earthhypso5min.htm (ETOPO5, 5′) and https://stevedutch.net/usefuldata/earthhypso1deg.htm (1°, after the RAND tables of Gates and Nelson 1973 and 1975)
 - **Reference data:** land above 2 000 m by continent; the same bands with the ice sheets counted.
-- **Compared by:** `@simulation/src/sphere/fn/SphereHypsometry.cpp` (`measureSphereHypsometry`, `checkSphereHypsometry`).
+- **Compared by:** `@simulation/src/geomorphology/fn/MeasureHypsometry.cpp`, `@simulation/src/geomorphology/fn/HypsometryGate.cpp` (`measureHypsometry`, `checkHypsometry`).
 
-### Amante and Eakins 2009; Harris et al. 2014: continental shelf area
+### Amante and Eakins 2009; Harris et al. 2014: continental shelf area and L5-regridded Earth baseline
 Amante, C., Eakins, B. W. (2009). *ETOPO1 1 Arc-Minute Global Relief Model: Procedures, Data Sources and Analysis*. NOAA Technical Memorandum NESDIS NGDC-24. doi:10.7289/V5C8276M
 
 Harris, P. T., Macmillan-Lawler, M., Rupp, J., Baker, E. K. (2014). Geomorphology of the oceans. *Marine Geology* 352, 4–24. doi:10.1016/j.margeo.2014.01.011
-- **Reference data:** shallow continental shelves (`-200 m .. 0 m` in ETOPO1) cover ~7.5 % of Earth's ocean (~27.1 × 10⁶ km²; cf. geomorphic shelf ~32.2 × 10⁶ km² = 8.9 % of ocean in Harris et al. 2014).
-- **Compared by:** `@simulation/src/sphere/fn/SphereHypsometry.cpp` (`measureSphereHypsometry`, `checkSphereHypsometry`).
+- **Reference data:** shallow continental shelves (`-200 m .. 0 m` in raw 1′ ETOPO1) cover ~7.5 % of Earth's ocean (~27.1 × 10⁶ km²; cf. geomorphic shelf ~32.2 × 10⁶ km² = 8.9 % of ocean in Harris et al. 2014). Conservatively area-averaging all 21,600 × 10,800 ETOPO1 1′ cells (`sin φ_hi − sin φ_lo` zone weights) onto DeRivean's authoritative L5 icosahedral Voronoi mesh (`10,242` cells, `~223.2 km` mean spacing) yields:
+  - **ETOPO1 Bedrock on L5:** land `28.09 %`, shelf (`0..-200 m`) `4.88 %` of ocean (`3.51 %` of planet), mean land `612 m` (Q25/Q50/Q75 `170/375/770 m`, P95 `1891 m`, max `5300 m`), mean ocean `-3633 m` (min `-6352 m`), bimodal peak separation `4500 m` (`-4375 m` vs `+125 m`), Meybeck classes evaluated at L5 spacing: plains `71.2 %`, lowlands `6.2 %`, hills `6.4 %`, plateaus `15.7 %`, mountains `0.6 %`, `25` connected `>= 1000 m` orogen belts (`18.0 %` of land, max length `6415 km`, aspect ratio `3.76`), 1-ring local relief P50/P95 `560 / 3399 m`.
+  - **ETOPO1 Ice Surface on L5:** land `29.32 %`, shelf `4.55 %` of ocean, mean land `760 m` (Q25/Q50/Q75 `185/417/977 m`, P95 `2873 m`, max `5300 m`), mean ocean `-3689 m`, bimodal peak separation `4500 m`, Meybeck at L5: plains `68.3 %`, lowlands `5.7 %`, hills `6.3 %`, plateaus `19.0 %`, mountains `0.7 %`.
+- **Compared by:** `@simulation/src/geomorphology/constant/EarthL5Reference.hpp`, `@simulation/src/geomorphology/fn/MeasureHypsometry.cpp`, `@simulation/src/geomorphology/fn/HypsometryGate.cpp`, `@simulation/src/geomorphology/fn/MacroDiagnostics.cpp`.
+
+### Cogley 1984; Tackley 2000; Parsons and Sclater 1977; Stein and Stein 1992: emergent planetary tectonic & hypsometric metrics
+Cogley, J. G. (1984). Continental margins and the extent and number of the continents. *Reviews of Geophysics* 22(2), 101–122. doi:10.1029/RG022i002p00101
+
+Tackley, P. J. (2000). Self-consistent generation of tectonic plates in time-dependent, three-dimensional mantle convection simulations, 1: Pseudoplastic yielding. *Geochemistry, Geophysics, Geosystems* 1(8), 1021. doi:10.1029/2000GC000036
+
+Parsons, B., Sclater, J. G. (1977). An analysis of the variation of ocean floor bathymetry and heat flow with age. *Journal of Geophysical Research* 82(5), 803–827. doi:10.1029/JB082i005p00803
+
+Stein, C. A., Stein, S. (1992). A model for the global variation in oceanic depth and heat flow with lithospheric age. *Nature* 359(6391), 123–129. doi:10.1038/359123a0
+- **Reference data:** bimodal continental/oceanic hypsometry (`> 1.8 km` peak separation; Earth `~4.5 km`), Tackley plateness `P1 = 1 - f_80 / 0.6` measuring strain-rate localization onto plate boundaries, and negative `sqrt(age)` oceanic bathymetry subsidence correlation.
+- **Compared by:** `@simulation/src/geomorphology/fn/MeasureTectonicDiag.cpp`, `@simulation/src/geomorphology/fn/MacroDiagnostics.cpp`, `@simulation/test/MacroGeomorphology.cpp`.
 
 ### Meybeck, Green and Vörösmarty 2001: relief classes
 Meybeck, M., Green, P., Vörösmarty, C. (2001). A new typology for mountains and other relief classes: an application to global continental water resources and population distribution. *Mountain Research and Development* 21(1), 34–45. doi:10.1659/0276-4741(2001)021[0034:ANTFMA]2.0.CO;2
 - **Reference data:** plains, lowlands, platforms and hills, plateaus and mountains by relief roughness; 13 % of non-glaciated land drains to no ocean.
-- **Compared by:** `@simulation/src/sphere/fn/SphereHypsometry.cpp` (`measureSphereHypsometry`, `checkSphereHypsometry`).
+- **Compared by:** `@simulation/src/geomorphology/fn/MeasureHypsometry.cpp`, `@simulation/src/geomorphology/fn/HypsometryGate.cpp` (`measureHypsometry`, `checkHypsometry`).
 
 ### Mountains by other definitions
 Sayre, R., Frye, C., Karagulle, D., et al. (2018). A new high-resolution map of world mountains and an online tool for visualizing and comparing characterizations of global mountain distributions. *Mountain Research and Development* 38(3), 240–249. doi:10.1659/MRD-JOURNAL-D-17-00107.1

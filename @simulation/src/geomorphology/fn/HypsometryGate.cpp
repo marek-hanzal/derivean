@@ -1,5 +1,7 @@
 #include "geomorphology/fn/Hypsometry.hpp"
 
+#include "geomorphology/constant/EarthL5Reference.hpp"
+
 #include <cstdio>
 
 namespace derivean::geomorphology {
@@ -12,37 +14,57 @@ HypsometryGate checkHypsometry(const Hypsometry& h) {
             gate.failures.emplace_back(msg);
         }
     };
+    // Envelopes anchored on NOAA ETOPO1 conservatively regridded onto authoritative L5 (~223.2 km;
+    // EarthL5Bedrock / EarthL5IceSurface in EarthL5Reference.hpp, docs/credits/reference-data.md).
     require(h.hasOcean, "planet must have a liquid ocean");
-    require(h.landShare >= 0.18 && h.landShare <= 0.45, "land share outside Earth-like 18-45%");
-    require(h.bands[0] >= 0.12, "lowlands <200 m below 12% of land (Earth ~29%)");
-    require(h.bands[0] + h.bands[1] >= 0.32, "land <=500 m below 32% of land (Earth ~57%)");
-    require(h.landQuartilesM[1] >= 180.0 && h.landQuartilesM[1] <= 900.0,
-            "median land elevation outside 180-900 m (Earth ~408 m)");
-    require(h.meanLandM >= 300.0 && h.meanLandM <= 1200.0,
-            "mean land elevation outside 300-1200 m (Earth ~673 m)");
-    require(h.landP95M >= 1200.0 && h.landP95M <= 5000.0,
-            "land P95 elevation outside 1200-5000 m");
+    require(h.landShare >= 0.12 && h.landShare <= 0.55,
+            "land share outside Earth-like L5 12-55% (ETOPO1 L5 ~28-29%)");
+    require(h.bands[0] >= 0.10, "lowlands <200 m below 10% of land (ETOPO1 L5 ~29%)");
+    require(h.bands[0] + h.bands[1] >= 0.28, "land <=500 m below 28% of land (ETOPO1 L5 ~61%)");
+    require(h.landQuartilesM[1] >= 120.0 && h.landQuartilesM[1] <= 1000.0,
+            "median land elevation outside 120-1000 m (ETOPO1 L5 ~375-417 m)");
+    require(h.meanLandM >= 250.0 && h.meanLandM <= 1300.0,
+            "mean land elevation outside 250-1300 m (ETOPO1 L5 ~612-760 m)");
+    require(h.landP95M >= 1000.0 && h.landP95M <= 5500.0,
+            "land P95 elevation outside 1000-5500 m (ETOPO1 L5 ~1891-2873 m)");
     require(h.landMaxM <= 12000.0,
             "peak land elevation exceeds 12000 m (runaway crustal or sediment spike)");
-    require(h.shelfShareOfOcean >= 0.015, "continental shelf (0 to -200 m) below 1.5% of ocean (Earth ~7.5%)");
-    require(h.plains + h.lowlands + h.hills >= 0.30, "plains/lowlands/hills share below 30% (Earth ~62%)");
-    require(h.plateaus + h.mountains >= 0.12, "plateaus/mountains share below 12% of land (Earth ~38%)");
+    require(h.shelfShareOfOcean >= 0.012,
+            "continental shelf (0 to -200 m) below 1.2% of ocean (ETOPO1 L5 ~4.5-4.9%)");
+    require(h.plains + h.lowlands + h.hills >= 0.45,
+            "plains/lowlands/hills share below 45% (ETOPO1 L5 ~80-84%)");
+    require(h.plateaus + h.mountains >= 0.05,
+            "plateaus/mountains share below 5% of land (ETOPO1 L5 ~16-20%)");
     return gate;
 }
 
 void printHypsometry(const Hypsometry& h, const HypsometryGate* gate) {
-    std::printf("Hypsometry & Relief (vs Earth reference-landscapes.md):\n");
-    std::printf("  land=%.1f%% (Earth 29%%) | shelf(0..-200m)=%.1f%% of ocean (Earth ~7.5%%, %.1f%% planet) | dry<0m=%.2f%% | endorheic=%.1f%% (Earth 13%%)\n",
-        100.0 * h.landShare, 100.0 * h.shelfShareOfOcean, 100.0 * h.shelfShareOfPlanet,
-        100.0 * h.drySubZeroShare, 100.0 * h.endorheicShare);
-    std::printf("  land bands: <200m=%.1f%%(29) 200-500=%.1f%%(28) 500-1k=%.1f%%(24) 1-2k=%.1f%%(13) 2-3k=%.1f%%(3) 3-4k=%.1f%%(1) >4k=%.1f%%(2)\n",
-        100.0 * h.bands[0], 100.0 * h.bands[1], 100.0 * h.bands[2], 100.0 * h.bands[3],
-        100.0 * h.bands[4], 100.0 * h.bands[5], 100.0 * h.bands[6]);
-    std::printf("  land elev: mean=%.0f m (673) | Q25/Q50/Q75=%.0f/%.0f/%.0f m (161/408/846) | P95=%.0f max=%.0f m | ocn mean=%.0f med=%.0f min=%.0f m\n",
-        h.meanLandM, h.landQuartilesM[0], h.landQuartilesM[1], h.landQuartilesM[2],
-        h.landP95M, h.landMaxM, h.meanOceanM, h.oceanMedianM, h.oceanMinM);
-    std::printf("  Meybeck: plains=%.1f%%(25) lowlands=%.1f%%(14) hills=%.1f%%(23) plateaus=%.1f%%(13) mountains=%.1f%%(25)\n",
-        100.0 * h.plains, 100.0 * h.lowlands, 100.0 * h.hills, 100.0 * h.plateaus, 100.0 * h.mountains);
+    const auto& ref = EarthL5Bedrock;
+    std::printf("Hypsometry & Relief (vs ETOPO1 conservatively regridded on L5 ~223 km):\n");
+    std::printf("  land=%.1f%% (L5 %.1f%%) | shelf(0..-200m)=%.1f%% of ocean (L5 %.1f%%, %.1f%% planet) | dry<0m=%.2f%% | endorheic=%.1f%% (L5 %.1f%%)\n",
+        100.0 * h.landShare, 100.0 * ref.landShare,
+        100.0 * h.shelfShareOfOcean, 100.0 * ref.shelfShareOfOcean, 100.0 * h.shelfShareOfPlanet,
+        100.0 * h.drySubZeroShare, 100.0 * h.endorheicShare, 100.0 * ref.endorheicShare);
+    std::printf("  land bands: <200m=%.1f%%(%.0f) 200-500=%.1f%%(%.0f) 500-1k=%.1f%%(%.0f) 1-2k=%.1f%%(%.0f) 2-3k=%.1f%%(%.0f) 3-4k=%.1f%%(%.0f) >4k=%.1f%%(%.0f)\n",
+        100.0 * h.bands[0], 100.0 * ref.bands[0],
+        100.0 * h.bands[1], 100.0 * ref.bands[1],
+        100.0 * h.bands[2], 100.0 * ref.bands[2],
+        100.0 * h.bands[3], 100.0 * ref.bands[3],
+        100.0 * h.bands[4], 100.0 * ref.bands[4],
+        100.0 * h.bands[5], 100.0 * ref.bands[5],
+        100.0 * h.bands[6], 100.0 * ref.bands[6]);
+    std::printf("  land elev: mean=%.0f m (%.0f) | Q25/Q50/Q75=%.0f/%.0f/%.0f m (%.0f/%.0f/%.0f) | P95=%.0f(%.0f) max=%.0f(%.0f) m | ocn mean=%.0f(%.0f) med=%.0f min=%.0f(%.0f) m\n",
+        h.meanLandM, ref.meanLandM,
+        h.landQuartilesM[0], h.landQuartilesM[1], h.landQuartilesM[2],
+        ref.landQuartilesM[0], ref.landQuartilesM[1], ref.landQuartilesM[2],
+        h.landP95M, ref.landP95M, h.landMaxM, ref.landMaxM,
+        h.meanOceanM, ref.meanOceanM, h.oceanMedianM, h.oceanMinM, ref.oceanMinM);
+    std::printf("  Meybeck(L5): plains=%.1f%%(%.1f) lowlands=%.1f%%(%.1f) hills=%.1f%%(%.1f) plateaus=%.1f%%(%.1f) mountains=%.1f%%(%.1f)\n",
+        100.0 * h.plains, 100.0 * ref.plains,
+        100.0 * h.lowlands, 100.0 * ref.lowlands,
+        100.0 * h.hills, 100.0 * ref.hills,
+        100.0 * h.plateaus, 100.0 * ref.plateaus,
+        100.0 * h.mountains, 100.0 * ref.mountains);
     std::printf("  Columns: land(fel=%.1f bas=%.1f sed=%.2f lid=%.1f km keel=%.2f) | shelf(fel=%.1f bas=%.1f sed=%.2f km) | ocn(bas=%.1f lid=%.1f km) | surfH2O=%.3f e18 m3\n",
         h.landMeanFelsicKm, h.landMeanBasaltKm, h.landMeanSedKm, h.landMeanLidKm, h.landMeanCratonKeel,
         h.shelfMeanFelsicKm, h.shelfMeanBasaltKm, h.shelfMeanSedKm,

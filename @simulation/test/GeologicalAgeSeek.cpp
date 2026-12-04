@@ -291,11 +291,18 @@ void checkLidForceBalance() {
             yielding.viscosityPaS < coolLid && yielding.plasticStrainPerSecond > 0.0 &&
             yielding.plasticStrainPerSecond < 1.0e-14,
             "quiet rock resists deformation and only the yielding depth contributes damage");
-    const auto ductileSlow = rheology::conductiveLidStrength(1450.0, 100'000.0, 0.12, 1.0e-16);
-    const auto ductileFast = rheology::conductiveLidStrength(1450.0, 100'000.0, 0.12, 1.0e-15);
-    require(ductileSlow.plasticStrainPerSecond == 0.0 && ductileFast.plasticStrainPerSecond == 0.0 &&
-            std::abs(ductileSlow.viscosityPaS / ductileFast.viscosityPaS - std::pow(10.0, 5.0 / 7.0)) < 0.002,
-            "warm unyielded rock follows the dislocation creep rate exponent");
+    const auto ductileLow0 = rheology::conductiveLidStrength(1450.0, 100'000.0, 0.12, 1.0e-16);
+    const auto ductileLow1 = rheology::conductiveLidStrength(1450.0, 100'000.0, 0.12, 1.0e-15);
+    const auto ductileHigh0 = rheology::conductiveLidStrength(1450.0, 100'000.0, 0.12, 1.0e-13);
+    const auto ductileHigh1 = rheology::conductiveLidStrength(1450.0, 100'000.0, 0.12, 1.0e-12);
+    const double dislRatio = std::pow(10.0, 5.0 / 7.0);
+    require(ductileLow0.plasticStrainPerSecond == 0.0 && ductileLow1.plasticStrainPerSecond == 0.0 &&
+            ductileLow0.viscosityPaS / ductileLow1.viscosityPaS > 1.5 &&
+            ductileLow0.viscosityPaS / ductileLow1.viscosityPaS < dislRatio,
+            "low-strain-rate composite creep blends Newtonian Coble diffusion with dislocation creep");
+    require(ductileHigh0.plasticStrainPerSecond == 0.0 && ductileHigh1.plasticStrainPerSecond == 0.0 &&
+            std::abs(ductileHigh0.viscosityPaS / ductileHigh1.viscosityPaS - dislRatio) < 0.05,
+            "high-strain-rate unyielded warm rock converges to the n = 3.5 dislocation creep exponent");
     const double referenceRecovery = rheology::lidDamageRecoveryPerYear(288.0);
     require(sameBudget(referenceRecovery, 1.0 / 160.0e6) &&
             rheology::lidDamageRecoveryPerYear(200.0) < 0.2 * referenceRecovery &&

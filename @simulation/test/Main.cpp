@@ -36,6 +36,8 @@ void testWorkersCeiling();
 void testExact();
 void testApprox();
 void testBasinCompaction();
+void testMacroGeomorphologyGates();
+void testMacroGeomorphologyEpochs();
 
 namespace {
 
@@ -71,6 +73,8 @@ constexpr Test Tests[] = {
     {"testExact", testExact, "unit"},
     {"testApprox", testApprox, "unit"},
     {"testBasinCompaction", testBasinCompaction, "unit"},
+    {"testMacroGeomorphologyGates", testMacroGeomorphologyGates, "macro"},
+    {"testMacroGeomorphologyEpochs", testMacroGeomorphologyEpochs, "macro-deep"},
 };
 
 std::string lower(std::string text) {
