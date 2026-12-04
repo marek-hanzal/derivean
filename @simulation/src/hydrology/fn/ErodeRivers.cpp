@@ -153,9 +153,10 @@ void erodeSurface(HydrologyContext& ctx, double dtYears, std::span<tectonics::Su
             const detail::SedimentLoad incoming = ws.load[i];
             tectonics::SurfaceCut entrained;
             detail::SedimentLoad outgoing;
-            if (below >= 0 && flow.discharge[i] > 0.0) {
+            const bool hasSpatialIce = i < ctx.iceThicknessM.size() && ctx.iceThicknessM[i] > 0.0f;
+            if (below >= 0 && flow.discharge[i] > 0.0 && !hasSpatialIce) {
                 detail::routeFluvialCell(ctx, ws, i, below, dtYears, incoming, transfers, entrained, outgoing, releasedWater);
-            } else if (below >= 0 && ws.iceFlux[i] > 0.0) {
+            } else if (below >= 0 && (ws.iceFlux[i] > 0.0 || hasSpatialIce)) {
                 detail::routeGlacialCell(ctx, ws, i, below, dtYears, incoming, transfers, entrained, outgoing, releasedWater);
             }
             // Record remaining pre-existing cover before in-step deposition so the subsequent

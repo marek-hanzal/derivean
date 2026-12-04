@@ -6,6 +6,7 @@
 #include "chronology/constant/Timeline.hpp"
 #include "core/fn/Exact.hpp"
 #include "core/fn/Hash.hpp"
+#include "glaciology/fn/StepGlaciology.hpp"
 #include "mantle/fn/CoreHeat.hpp"
 #include "ocean/constant/Salinity.hpp"
 #include "planet/fn/PlanetHeat.hpp"
@@ -35,6 +36,7 @@ void seedInitialPlanetaryState(Planet& planet) {
     planet.ocean.salinity = 0.0;
     planet.ledger.oceanSaltKg = 0.0;
     planet.ledger.iceSheetWater = 0.0;
+    if (planet.grid) glaciology::clearIceState(planet.ice, size_t(planet.grid->cells));
 
     // Year Zero represents a freshly differentiated post-giant-impact (post-Theia)
     // Earth with a ~96-99% molten silicate mantle down to the core-mantle boundary
@@ -108,27 +110,30 @@ tectonics::LidHeat stepPlanetaryState(Planet& planet, double dtYears, core::Work
         // Exchange glacial ice-sheet water conservatively with the liquid ocean; if Red Giant
         // remelting reopens the magma ocean, vaporize/melt any remaining continental ice immediately.
         if (planet.state.magmaOceanClosed) {
-            updateContinentalIceSheets(planet, dtMyr, localSurface);
-        } else if (planet.ledger.iceSheetWater > 0.0) {
-            if (planet.climate.surfaceKelvin >= radiation::WaterCriticalKelvin) {
-                // Above T_crit (L_v = 0), release stranded ice directly into supercritical steam
-                // without creating transient liquid water on a >1800 K magma ocean.
-                planet.ledger.iceSheetWater = 0.0;
-            } else {
-                const double melt = planet.ledger.iceSheetWater;
-                if (localSurface && !planet.ocean.marineCellM3.empty()) {
-                    const double marineSum = std::accumulate(planet.ocean.marineCellM3.begin(), planet.ocean.marineCellM3.end(), 0.0);
-                    if (marineSum > 0.0) {
-                        const double scale = 1.0 + melt / marineSum;
-                        for (double& cell : planet.ocean.marineCellM3) cell *= scale;
-                    } else {
-                        const double share = melt / double(planet.ocean.marineCellM3.size());
-                        for (double& cell : planet.ocean.marineCellM3) cell += share;
+            updateContinentalIceSheets(planet, dtMyr, localSurface, workers);
+        } else if (planet.ledger.iceSheetWater > 0.0 || !planet.ice.thicknessM.empty()) {
+            if (planet.ledger.iceSheetWater > 0.0) {
+                if (planet.climate.surfaceKelvin >= radiation::WaterCriticalKelvin) {
+                    // Above T_crit (L_v = 0), release stranded ice directly into supercritical steam
+                    // without creating transient liquid water on a >1800 K magma ocean.
+                    planet.ledger.iceSheetWater = 0.0;
+                } else {
+                    const double melt = planet.ledger.iceSheetWater;
+                    if (localSurface && !planet.ocean.marineCellM3.empty()) {
+                        const double marineSum = std::accumulate(planet.ocean.marineCellM3.begin(), planet.ocean.marineCellM3.end(), 0.0);
+                        if (marineSum > 0.0) {
+                            const double scale = 1.0 + melt / marineSum;
+                            for (double& cell : planet.ocean.marineCellM3) cell *= scale;
+                        } else {
+                            const double share = melt / double(planet.ocean.marineCellM3.size());
+                            for (double& cell : planet.ocean.marineCellM3) cell += share;
+                        }
                     }
+                    planet.ledger.iceSheetWater = 0.0;
+                    planet.ocean.surfaceWater += melt;
                 }
-                planet.ledger.iceSheetWater = 0.0;
-                planet.ocean.surfaceWater += melt;
             }
+            if (planet.grid) glaciology::clearIceState(planet.ice, size_t(planet.grid->cells));
         }
         heat.meanEnergy += flux.conductive * dtSec;
         heat.boundaryM = flux.mantleBoundaryM;

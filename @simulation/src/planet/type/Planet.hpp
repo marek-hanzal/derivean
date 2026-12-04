@@ -1,6 +1,7 @@
 #pragma once
 
 #include "carbon/type/CarbonState.hpp"
+#include "glaciology/type/IceState.hpp"
 #include "grid/type/IcoGrid.hpp"
 #include "hydrology/type/HydrologyState.hpp"
 #include "impacts/type/ImpactState.hpp"
@@ -69,6 +70,7 @@ struct Planet {
     isostasy::TopographyState topography;
     ocean::OceanState ocean;
     hydrology::HydrologyState hydrology;
+    glaciology::IceState ice;
     weather::ClimateState climate;
     carbon::CarbonState carbon;
     impacts::ImpactState impacts;

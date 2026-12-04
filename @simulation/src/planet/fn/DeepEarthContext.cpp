@@ -159,6 +159,7 @@ isostasy::SurfaceElevationContext planetElevationContext(Planet& planet) {
         planet.hydrology.freshwaterCellM3, planet.hydrology.freshwaterLevel, planet.mantleTemp,
         planet.time, planet.climate.surfaceKelvin, planet.state.surfaceThermalResponse,
         planet.state.mantlePotentialKelvin, planet.state.surfacePressurePa, planet.state.lithosphereM,
+        planet.ice.giaEffectiveLoadM,
     };
 }
 

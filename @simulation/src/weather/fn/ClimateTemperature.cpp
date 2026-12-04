@@ -29,20 +29,17 @@ void evaluateClimate(ClimateContext& ctx, const SpectralAir* air,
     const bool hasFreshwater = ctx.hydrology.freshwaterVolume > 0.0 && !ctx.hydrology.freshwaterLevel.empty();
     const double datum = weatherDatum(ctx.climate);
     // Atmospheric mixture thermodynamics (McBride et al. 2002; Bolton 1980; Emanuel 1994 §4.7;
-    // Ding & Pierrehumbert 2016 Eq. 12, credits/atmosphere.md). Use global mean near-surface
-    // relative humidity (0.77, Peixoto & Oort 1992 Table 12.1) and the physical moist adiabatic
-    // lapse rate Γ_m(T, p) on wet worlds (dry adiabat Γ_d = g / c_p on dry worlds).
-    constexpr double MeanSurfaceRH = 0.77;             // Peixoto & Oort (1992) Table 12.1
+    // Ding & Pierrehumbert 2016 Eq. 12, credits/atmosphere.md). Shared with glaciology via
+    // radiation::environmentalAirState (Peixoto & Oort 1992 Table 12.1 mean RH = 0.77).
     constexpr double WaterVaporGasR = 461.52;          // J/(kg·K)
     constexpr double GlobalMeanPrecipMYr = 1.0;        // m/yr (Trenberth 1998; Peixoto & Oort 1992 Table 7.2)
     constexpr double PrecipTempSensitivity = 0.032;    // 1/K (+3.2%/K radiative-convective limit, Held & Soden 2006)
     constexpr double TerrestrialRecyclingShare = 0.40; // van der Ent et al. (2010), WRR 46, W09525
-    const radiation::AirColumnGas airGas = radiation::airColumnGas({ctx.co2Bar * 1.0e5, ctx.oxygenBar * 1.0e5});
-    const double surfPa = std::max(1.0, ctx.surfacePressurePa);
     const double surfK = std::max(150.0, ctx.climate.surfaceKelvin);
-    const double vaporKgM2 = hasWater ? MeanSurfaceRH * radiation::airSaturationVaporKgM2(airGas, surfPa, surfK) : 0.0;
-    const auto airThermo = radiation::airPointThermodynamics(airGas, surfPa, surfK, std::isfinite(vaporKgM2) ? vaporKgM2 : 0.0);
-    const double envLapse = hasWater ? airThermo.pseudoadiabatKelvinPerM : airThermo.dryLapseKelvinPerM;
+    const auto envAir = radiation::environmentalAirState(
+        {ctx.co2Bar * 1.0e5, ctx.oxygenBar * 1.0e5}, ctx.surfacePressurePa, surfK, hasWater);
+    const auto& airThermo = envAir.surface;
+    const double envLapse = envAir.lapseKelvinPerM;
     const double tropopauseK = ctx.tropopauseKelvin;
 
     const size_t nCells = size_t(grid.cells);

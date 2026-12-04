@@ -37,6 +37,7 @@ struct SurfaceElevationContext {
     double mantlePotentialKelvin{};
     double surfacePressurePa{};
     double lithosphereM{};
+    std::span<const float> giaIceLoadM{};
 };
 
 void updateElevation(const SurfaceElevationContext& ctx, core::Workers* workers = nullptr);

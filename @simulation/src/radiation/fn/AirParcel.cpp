@@ -202,4 +202,15 @@ double groundPressureFromDatum(double datumPressurePa, double groundKelvin, doub
                                                  -groundAboveDatumM, tropopauseKelvin);
 }
 
+EnvironmentalAirState environmentalAirState(DryGasColumn dry, double surfacePressurePa,
+                                            double surfaceKelvin, bool hasWater) {
+    const AirColumnGas gas = airColumnGas(dry);
+    const double surfPa = std::max(1.0, surfacePressurePa);
+    const double surfK = std::max(150.0, surfaceKelvin);
+    const double vaporKgM2 = hasWater ? MeanSurfaceRelativeHumidity * airSaturationVaporKgM2(gas, surfPa, surfK) : 0.0;
+    const AirPointThermodynamics thermo = airPointThermodynamics(gas, surfPa, surfK, std::isfinite(vaporKgM2) ? vaporKgM2 : 0.0);
+    const double lapse = hasWater ? thermo.pseudoadiabatKelvinPerM : thermo.dryLapseKelvinPerM;
+    return {gas, thermo, lapse};
+}
+
 } // namespace derivean::radiation

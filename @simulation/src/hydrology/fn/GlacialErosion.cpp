@@ -2,9 +2,10 @@
 
 #include "astronomy/constant/Sky.hpp"
 #include "core/fn/Approx.hpp"
+#include "glaciology/constant/Ice.hpp"
+#include "glaciology/fn/GlacialBasalHeat.hpp"
 #include "hydrology/fn/Evaporation.hpp"
 #include "petrology/constant/Crust.hpp"
-#include "physics/constant/Codata.hpp"
 #include "physics/constant/Earth.hpp"
 #include "ocean/fn/Marine.hpp"
 #include "tectonics/fn/CrustCut.hpp"
@@ -33,30 +34,33 @@ float cellTemperatureK(const HydrologyContext& ctx, size_t cell) {
 GlacialBasalState evaluateGlacialBasalState(const HydrologyContext& ctx, size_t cell,
                                             double iceFluxM3Yr, double slope, double reach,
                                             double surfaceK, double netAccumMYr) {
-    if (!(iceFluxM3Yr > 0.0) || !(slope > 0.0)) return {};
-    constexpr double IceDensityKgM3 = 917.0;                // Paterson (1994)
-    constexpr double IceBasalYieldStressPa = 100.0e3;       // Paterson (1994); Cuffey & Paterson (2010) §8.10.2
-    constexpr double IceConductivityWmK = 2.1;              // Paterson (1994) Table 10.1
-    constexpr double IceDiffusivityM2Yr = 1.09e-6 * astronomy::JulianYear; // Paterson (1994) Table 10.1
-    constexpr double IceLatentHeatJkg = 3.34e5;             // Paterson (1994)
-    constexpr double ClausiusClapeyronKPerPa = 7.42e-8;     // Paterson (1994) Ch. 10
-    constexpr double IceTriplePointMinK = 251.165;          // Ice Ih-III-Liquid triple point (Wagner et al. 2011; Cuffey & Paterson 2010)
-    constexpr double WeertmanSlidingCoeff = 1.0e-8;         // m/(yr Pa²), u_s = 100 m/yr at tau_b = 1 bar (Paterson 1994)
-    constexpr double WarmIceActivationJMol = 115'000.0;     // Cuffey & Paterson (2010) Ch. 3 near PMP
-    const double area = ctx.grid.area[cell];
-    const double cellWidthM = std::max(1.0, area / std::max(reach, 1.0));
-    const double unitIceFluxM2Yr = iceFluxM3Yr / cellWidthM;
-    const double rhoIceG = IceDensityKgM3 * physics::Gravity;
-    // Paterson (1994) plastic basal-yield glacier profile bounds ice thickness H <= sqrt(2 tau_0 L / (rho g))
-    // without inflating flat-bed slopes. Steady shallow-ice balance q_ice = H * u_s with Weertman sliding
-    // u_s = c_s * (rho g H S)^2 gives u_{s,temp} = (c_s (rho g)^2)^(1/3) * (q_ice * S)^(2/3).
-    const double hPlasticCapM = std::sqrt((2.0 * IceBasalYieldStressPa * std::max(reach, 1.0)) / rhoIceG);
-    const double cbrtQs = core::approx::cbrt(unitIceFluxM2Yr * slope);
-    double uTempMYr = core::approx::cbrt(WeertmanSlidingCoeff * rhoIceG * rhoIceG) * cbrtQs * cbrtQs;
-    if (!(uTempMYr > 0.0)) return {};
-    const double hIceM = std::min(unitIceFluxM2Yr / uTempMYr, hPlasticCapM);
-    const double tauBPa = std::min(IceBasalYieldStressPa, rhoIceG * hIceM * slope);
-    uTempMYr = std::min(uTempMYr, WeertmanSlidingCoeff * tauBPa * tauBPa);
+    const double spatialIceM = cell < ctx.iceThicknessM.size() ? std::max(0.0, double(ctx.iceThicknessM[cell])) : 0.0;
+    if ((!(spatialIceM > 0.0) && !(iceFluxM3Yr > 0.0)) || !(slope > 0.0)) return {};
+
+    const double rhoIceG = glaciology::IceDensityKgM3 * physics::Gravity;
+    double hIceM = 0.0;
+    double tauBPa = 0.0;
+    double uTempMYr = 0.0;
+    if (spatialIceM > 0.0) {
+        hIceM = spatialIceM;
+        tauBPa = std::min(glaciology::IceBasalYieldStressPa, rhoIceG * hIceM * slope);
+        uTempMYr = glaciology::WeertmanSlidingCoeff * tauBPa * tauBPa;
+    } else {
+        // Fallback steady shallow-ice flux balance for synthetic fixtures without spatial IceState.
+        const double area = ctx.grid.area[cell];
+        const double cellWidthM = std::max(1.0, area / std::max(reach, 1.0));
+        const double unitIceFluxM2Yr = iceFluxM3Yr / cellWidthM;
+        const double hPlasticCapM = std::sqrt((2.0 * glaciology::IceBasalYieldStressPa * std::max(reach, 1.0)) / rhoIceG);
+        const double cbrtQs = core::approx::cbrt(unitIceFluxM2Yr * slope);
+        uTempMYr = core::approx::cbrt(glaciology::WeertmanSlidingCoeff * rhoIceG * rhoIceG) * cbrtQs * cbrtQs;
+        if (!(uTempMYr > 0.0)) return {};
+        const double maxSlideMYr = glaciology::WeertmanSlidingCoeff * glaciology::IceBasalYieldStressPa * glaciology::IceBasalYieldStressPa;
+        uTempMYr = std::min(uTempMYr, maxSlideMYr);
+        hIceM = std::min(unitIceFluxM2Yr / uTempMYr, hPlasticCapM);
+        tauBPa = std::min(glaciology::IceBasalYieldStressPa, rhoIceG * hIceM * slope);
+        uTempMYr = std::min(uTempMYr, glaciology::WeertmanSlidingCoeff * tauBPa * tauBPa);
+    }
+
     // Geothermal heat flux from local geotherm or Jaupart & Mareschal (2015) Table 1 fallback.
     double qGeoWm2 = 0.065;
     if (cell < ctx.crust.geotherm.size() && ctx.crust.geotherm[cell] > 0.0f) {
@@ -64,25 +68,32 @@ GlacialBasalState evaluateGlacialBasalState(const HydrologyContext& ctx, size_t 
     } else if (cell < ctx.crust.basement.size() && ctx.crust.basement[cell] == petrology::Basement::Craton) {
         qGeoWm2 = 0.045;
     }
-    // Robin (1955) / Paterson (1994) Ch. 10 vertical snow-advection thermal boundary layer
-    // thickness h_th = H / sqrt(1 + (2/pi) Pe) comparing basal temperature T_b to pressure-melting point.
-    const double peclet = netAccumMYr > 0.0 ? (netAccumMYr * hIceM / IceDiffusivityM2Yr) : 0.0;
-    const double hThermalM = hIceM / std::sqrt(1.0 + (2.0 / std::numbers::pi) * peclet);
-    const double tPmpK = std::max(IceTriplePointMinK, 273.15 - ClausiusClapeyronKPerPa * rhoIceG * hIceM);
-    const auto coldSlidingFactor = [&](double tBedK) {
-        return tBedK < tPmpK
-            ? core::approx::exp(std::clamp((WarmIceActivationJMol / physics::MolarGasConstant)
-                                     * (1.0 / tPmpK - 1.0 / std::max(100.0, tBedK)), -30.0, 0.0))
-            : 1.0;
-    };
-    const double tBasalGeoK = std::min(tPmpK, surfaceK + (qGeoWm2 * hThermalM) / IceConductivityWmK);
-    const double tfGeo = coldSlidingFactor(tBasalGeoK);
-    const double fricFluxWm2 = tauBPa * ((uTempMYr * tfGeo) / astronomy::JulianYear);
-    const double tBasalK = std::min(tPmpK, surfaceK + ((qGeoWm2 + fricFluxWm2) * hThermalM) / IceConductivityWmK);
-    const double thermalSlidingFactor = coldSlidingFactor(tBasalK);
-    const double uSlideMYr = uTempMYr * thermalSlidingFactor;
-    const double basalMeltMYr = ((qGeoWm2 + tauBPa * (uSlideMYr / astronomy::JulianYear)) / (IceDensityKgM3 * IceLatentHeatJkg)) * astronomy::JulianYear;
-    return {uSlideMYr, hIceM, basalMeltMYr};
+
+    // Internal Glen creep dissipation prior to sliding onset; closed basal energy balance strictly
+    // enforces basalMeltMPerYr == 0 and warmBedFactor == 0 on frozen beds (Paterson 1994 Ch. 10).
+    constexpr double CreepCoeff = 2.0 / (glaciology::GlenExponentN + 2.0);
+    const double aGlenYr = glaciology::glenRateFactorPa3S(surfaceK) * astronomy::JulianYear;
+    const double uDefMYr = CreepCoeff * aGlenYr * (tauBPa * tauBPa * tauBPa) * hIceM;
+    const double qDefWm2 = tauBPa * (uDefMYr / astronomy::JulianYear);
+    const auto preSlide = glaciology::evaluateBasalThermalState({
+        .iceThicknessM = hIceM,
+        .surfaceKelvin = surfaceK,
+        .geothermalFluxWm2 = qGeoWm2,
+        .frictionalFluxWm2 = qDefWm2,
+        .netAccumMYr = netAccumMYr,
+    });
+    if (preSlide.warmBedFactor <= 0.0) return {0.0, hIceM, 0.0};
+
+    const double uSlideMYr = uTempMYr * preSlide.warmBedFactor;
+    const double fricFluxWm2 = tauBPa * (uSlideMYr / astronomy::JulianYear);
+    const auto postSlide = glaciology::evaluateBasalThermalState({
+        .iceThicknessM = hIceM,
+        .surfaceKelvin = surfaceK,
+        .geothermalFluxWm2 = qGeoWm2,
+        .frictionalFluxWm2 = fricFluxWm2,
+        .netAccumMYr = netAccumMYr,
+    });
+    return {uSlideMYr, hIceM, postSlide.basalMeltMPerYr};
 }
 
 tectonics::SurfaceCut entrainGlacialBed(HydrologyContext& ctx, size_t cell, double drop,

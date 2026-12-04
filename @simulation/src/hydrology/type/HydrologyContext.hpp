@@ -23,6 +23,7 @@ struct HydrologyContext {
     double& deposited;
     double waterInventory{};
     double riverWaterVolumeM3{};
+    std::span<const float> iceThicknessM{};
 };
 
 } // namespace derivean::hydrology

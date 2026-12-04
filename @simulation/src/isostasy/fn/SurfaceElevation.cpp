@@ -3,6 +3,7 @@
 #include "astronomy/constant/Sky.hpp"
 #include "core/fn/Approx.hpp"
 #include "core/service/Workers.hpp"
+#include "glaciology/constant/Ice.hpp"
 #include "grid/type/IcoGrid.hpp"
 #include "isostasy/fn/FlexuralSolver.hpp"
 #include "isostasy/type/TopographyState.hpp"
@@ -95,12 +96,9 @@ void updateElevation(const SurfaceElevationContext& ctx, core::Workers* workers)
     const double radScale = mantle::radiogenicHeatAt(ctx.ageYears);
     const bool hasBasement = ctx.crust.basement.size() == nSize;
     const bool hasDivergence = ctx.lid.divergence.size() == nSize;
-
-    ws.externalM.resize(nSize);
-    ws.kNorm.resize(nSize);
-    ws.rigidityNorm.resize(nSize);
-    ws.rhs.resize(nSize);
-    ws.flexed.resize(nSize);
+    const bool hasGiaIce = ctx.giaIceLoadM.size() == nSize;
+    ws.externalM.resize(nSize); ws.kNorm.resize(nSize); ws.rigidityNorm.resize(nSize);
+    ws.rhs.resize(nSize); ws.flexed.resize(nSize);
 
     // Exact wavelength-dependent spherical-shell Stokes surface dynamic topography (-tau_rr(1)/(rho_asth*g);
     // Hager & Richards 1989; Forte & Peltier 1987; Kramer et al. 2021). Skip when synthetic fixtures zero mantleTemp.
@@ -195,15 +193,19 @@ void updateElevation(const SurfaceElevationContext& ctx, core::Workers* workers)
                 ? orogenWeight * tectonics::brittleCrustShareAt(teIn, idx, felsicM, radScale) * (felsicM - PlatformFelsicM) : 0.0;
             const double hExt = sedM + lavaM + thrustLoadM;
             ws.externalM[idx] = hExt;
+            // Viscoelastic-lagged continental ice-sheet overburden for flexural GIA depression/rebound (Peltier 1974; Lambeck 1993).
+            const double iceLoad = hasGiaIce
+                ? (glaciology::IceDensityKgM3 / petrology::AsthenosphereDensity) * std::max(0.0, double(ctx.giaIceLoadM[idx]))
+                : 0.0;
             if (submarine) {
                 double seaHead = ocean::marineLevelAt(ctx.ocean, ctx.topography.elevation, idx);
                 if (seaHead == ocean::DryWaterLevel) seaHead = ctx.ocean.seaLevel;
-                ws.rhs[idx] = (load.airyM + thermal) - ws.kNorm[idx] * hExt - slabStressOverRhoM
+                ws.rhs[idx] = (load.airyM + thermal) - ws.kNorm[idx] * hExt - slabStressOverRhoM - iceLoad
                     - (physics::SeawaterDensity / petrology::AsthenosphereDensity) * (seaHead - tectonics::ReferenceDatum);
             } else {
                 const double waterLoad = (physics::LiquidEquivalentDensity / petrology::AsthenosphereDensity)
                     * ocean::surfaceWaterDepth(ctx.ocean, grid.area, ctx.topography.elevation, ctx.freshwaterCellM3, ctx.freshwaterLevel, idx);
-                ws.rhs[idx] = (load.airyM - hExt) - slabStressOverRhoM + thermal - waterLoad;
+                ws.rhs[idx] = (load.airyM - hExt) - slabStressOverRhoM + thermal - waterLoad - iceLoad;
             }
             ws.flexed[idx] = (canWarmStart && std::isfinite(ctx.topography.elevation[idx]))
                 ? (double(ctx.topography.elevation[idx]) - tectonics::ReferenceDatum - hExt)

@@ -30,6 +30,20 @@ struct AirGasHeatCapacities {
     double vaporCpJkgK{};
 };
 
+// Global mean near-surface relative humidity (Peixoto & Oort 1992 Table 12.1; docs/credits/atmosphere.md).
+inline constexpr double MeanSurfaceRelativeHumidity = 0.77;
+
+struct EnvironmentalAirState {
+    AirColumnGas gas;
+    AirPointThermodynamics surface;
+    double lapseKelvinPerM{}; // moist pseudoadiabat on wet worlds, dry adiabat on dry worlds
+};
+
+// Single authoritative near-surface atmospheric thermodynamics and environmental lapse rate shared
+// by weather (ClimateTemperature.cpp) and glaciology (IceMassBalance.cpp).
+EnvironmentalAirState environmentalAirState(DryGasColumn dry, double surfacePressurePa,
+                                            double surfaceKelvin, bool hasWater);
+
 // Dry component weights share the same column and molar masses as WaterPhase.
 AirColumnGas airColumnGas(DryGasColumn dry);
 

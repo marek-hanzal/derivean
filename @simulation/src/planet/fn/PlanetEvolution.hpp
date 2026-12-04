@@ -15,7 +15,7 @@ void seedInitialPlanetaryState(Planet& planet);
 // Integrates mantle and atmosphere heat and the water phase for `dtYears`.
 tectonics::LidHeat stepPlanetaryState(Planet& planet, double dtYears, core::Workers* workers = nullptr);
 
-// Conservatively exchanges glacial ice-sheet water with the liquid ocean over `dtMyr`.
-double updateContinentalIceSheets(Planet& planet, double dtMyr, bool localSurface);
+// Conservatively advances spatial SIA ice sheets and viscoelastic GIA load over `dtMyr`.
+double updateContinentalIceSheets(Planet& planet, double dtMyr, bool localSurface, core::Workers* workers = nullptr);
 
 } // namespace derivean::planet

@@ -6,9 +6,31 @@ Part of [Credits](../credits.md); the entry format is explained there.
 
 ### Glen 1955: the flow law of ice
 Glen, J. W. (1955). The creep of polycrystalline ice. *Proceedings of the Royal Society of London, Series A* 228(1175), 519–538. doi:10.1098/rspa.1955.0066
-- **Model:** creep with stress exponent n = 3; the depth-averaged flux of a slab as CreepFlow · H⁴ · slope³.
-- **Used in:** `@simulation/src/icesheet/constant/Ice.hpp:13`; `docs/handoff/icesheet.md:176`, `:294`.
-- **Note:** the rate factor (5 × 10⁻¹⁷ Pa⁻³/yr) and the sliding coefficient carry no source ([gaps](../credits.md#gaps)).
+- **Model:** polycrystalline ice creep with stress exponent $n = 3$ and Shallow Ice Approximation (SIA) diffusivity $D_{\text{ice}} = \frac{2 A(T)}{n+2}(\rho_{\text{ice}} g)^n h^{n+2} |\nabla S|^{n-1}$.
+- **Used in:** `@simulation/src/glaciology/constant/Ice.hpp`, `@simulation/src/glaciology/fn/ShallowIceFlow.cpp`, `@simulation/src/glaciology/fn/GlacialBasalHeat.cpp`.
+
+### Paterson 1994; Cuffey and Paterson 2010: physics of glaciers, Arrhenius creep, and closed basal energy balance
+Paterson, W. S. B. (1994). *The Physics of Glaciers* (3rd ed.). Pergamon, Oxford. ISBN 978-0-08-037944-9.
+
+Cuffey, K. M., Paterson, W. S. B. (2010). *The Physics of Glaciers* (4th ed.). Academic Press, Burlington, MA. ISBN 978-0-12-369461-4.
+- **Model:** glacier ice density ($\rho_{\text{ice}} = 917\text{ kg/m}^3$, Table 2.1), thermal conductivity ($k_{\text{ice}} = 2.1\text{ W/(m}\cdot\text{K)}$) and diffusivity ($1.09 \times 10^{-6}\text{ m}^2/\text{s}$, Table 10.1), two-regime Arrhenius Glen rate factor ($A(-10^\circ\text{C}) = 3.5 \times 10^{-25}\text{ Pa}^{-3}\text{ s}^{-1}$, $Q_c = 60 / 115\text{ kJ/mol}$, §3.4.6 Table 3.4), Clausius–Clapeyron pressure-melting point ($T_{\text{pmp}} = 273.15 - \beta_{\text{CC}} \rho_{\text{ice}} g h$, $\beta_{\text{CC}} = 7.42 \times 10^{-8}\text{ K/Pa}$ pure / $9.8 \times 10^{-8}\text{ K/Pa}$ air-saturated, §9.2.1), closed basal energy balance ($q_{\text{net}} = q_{\text{geo}} + q_{\text{fric}} - q_{\text{cond}}$ with strict zero-melt freezing gate when $q_{\text{net}} \le 0$), plastic basal yield stress ($\tau_0 = 100\text{ kPa}$, §8.10.2), and elevation-desert snowfall attenuation (§5.2).
+- **Used in:** `@simulation/src/glaciology/constant/Ice.hpp`, `@simulation/src/glaciology/fn/GlacialBasalHeat.cpp`, `@simulation/src/glaciology/fn/IceMassBalance.cpp`, `@simulation/src/glaciology/fn/ShallowIceFlow.cpp`, `@simulation/src/hydrology/fn/GlacialErosion.cpp`.
+
+### Hock 2003; Reeh 1991: positive-degree-day glacier surface mass balance
+Hock, R. (2003). Temperature index melt modelling in mountain areas. *Journal of Hydrology* 282(1–4), 104–115. doi:10.1016/S0022-1694(03)00257-9
+
+Reeh, N. (1991). Parameterization of melt rate and surface temperature on the Greenland ice sheet. *Polarforschung* 59(3), 113–128.
+- **Model:** annual sinusoidal positive-degree-day (PDD) snow-vs-rain partition and sequential snow/ice melt factors ($f_{\text{snow}} = 4\text{ mm w.e./(day}\cdot\text{K)}$, $f_{\text{ice}} = 8\text{ mm w.e./(day}\cdot\text{K)}$, Hock 2003 Table 2).
+- **Used in:** `@simulation/src/glaciology/constant/Ice.hpp`, `@simulation/src/glaciology/fn/IceMassBalance.cpp`.
+
+### Peltier 1974; Lambeck 1993; Haskell 1935: viscoelastic Glacial Isostatic Adjustment (GIA)
+Peltier, W. R. (1974). The impulse response of a Maxwell Earth. *Reviews of Geophysics* 12(4), 649–669. doi:10.1029/RG012i004p00649
+
+Lambeck, K. (1993). Glacial rebound of the British Isles—II. A high-resolution, high-precision model. *Geophysical Journal International* 115(3), 960–990. doi:10.1111/j.1365-246X.1993.tb01504.x
+
+Haskell, N. A. (1935). The motion of a viscous fluid under a surface load. *Physics* 6(8), 265–269. doi:10.1063/1.1745329
+- **Model:** upper-mantle viscoelastic relaxation timescale $\tau_{\text{GIA}} = 2 \eta_{\text{um}}(T_p) k / (\rho_a g)$ ($\eta_{\text{GIA},0} = 10^{21}\text{ Pa}\cdot\text{s}$ Haskell upper-mantle viscosity, $\tau_{\text{GIA}} \approx 4.9\text{ kyr}$ at continental ice-sheet wavelengths $\lambda \approx 2.5 \times 10^6\text{ m}$; cf. Turcotte & Schubert 2014 §6.10 Eq. 6.191), viscoelastic exponential load lag, and flexural lithospheric ice-overburden depression with peripheral forebulge and post-glacial rebound.
+- **Used in:** `@simulation/src/glaciology/fn/GiaRelaxation.cpp`, `@simulation/src/isostasy/fn/SurfaceElevation.cpp`.
 
 ### Herman et al. 2015: erosion by sliding ice
 Herman, F., Beyssac, O., Brughelli, M., et al. (2015). Erosion by an Alpine glacier. *Science* 350(6257), 193–195. doi:10.1126/science.aab2386
