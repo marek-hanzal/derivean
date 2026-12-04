@@ -9,6 +9,7 @@
 #include "ocean/fn/Marine.hpp"
 #include "ocean/type/OceanState.hpp"
 #include "rheology/type/LidState.hpp"
+#include "tectonics/fn/BasinSubsidence.hpp"
 #include "tectonics/fn/CrustWater.hpp"
 #include "tectonics/fn/LidCooling.hpp"
 #include "tectonics/type/CrustState.hpp"
@@ -95,6 +96,8 @@ void exchangeCrust(const CrustExchangeInput& in, double dtYears, core::Workers* 
     releaseBoundWater(in.crust.alteredCrust, in.water, remeltedWater, CrustWaterDestination::MantleMelt);
     releaseBoundWater(in.crust.alteredCrust, in.water, founderedWater, CrustWaterDestination::Mantle);
 
+    if (dtYears > 0.0)
+        stepBasinSubsidence(in, dtYears, seconds, ctx.radScale, workers);
     if (dtYears > 0.0 && !in.crust.felsic.empty())
         stepCrustChannelFlow(in, dtYears, seconds, ctx.radScale, workers);
 }

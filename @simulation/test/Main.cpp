@@ -34,6 +34,7 @@ void testWorkersClaim();
 void testWorkersCeiling();
 void testExact();
 void testApprox();
+void testBasinCompaction();
 
 namespace {
 
@@ -67,6 +68,7 @@ constexpr Test Tests[] = {
     {"testWorkersCeiling", testWorkersCeiling, "unit"},
     {"testExact", testExact, "unit"},
     {"testApprox", testApprox, "unit"},
+    {"testBasinCompaction", testBasinCompaction, "unit"},
 };
 
 std::string lower(std::string text) {

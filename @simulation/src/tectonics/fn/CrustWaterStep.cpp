@@ -10,6 +10,7 @@
 #include "petrology/constant/Crust.hpp"
 #include "petrology/constant/Silicate.hpp"
 #include "petrology/fn/CrustHydration.hpp"
+#include "petrology/fn/SedimentCompaction.hpp"
 #include "physics/constant/Earth.hpp"
 #include "physics/constant/Water.hpp"
 #include "radiation/fn/WaterPhase.hpp"
@@ -24,88 +25,143 @@
 namespace derivean::tectonics {
 
 void stepCrustWater(const CrustWaterStepContext& ctx, double dtYears, core::Workers* workers) {
-    const double available = ctx.ocean.surfaceWater - ctx.freshwaterVolume;
-    if (available <= 0.0 || dtYears <= 0.0) return;
+    if (dtYears <= 0.0) return;
 
     const auto& grid = ctx.grid;
     const bool hasAlteredCrust = !ctx.crust.alteredCrust.empty();
     const bool localStock = !ctx.ocean.marineCellM3.empty();
     const bool hasDamage = !ctx.tectonics.damage.empty();
+    const bool hasSed = !ctx.crust.sediment.empty();
+    const bool hasBasSed = !ctx.crust.basaltSediment.empty();
     const double bendReacted = -core::approx::expm1(-dtYears / (5.0 * chronology::Myr));
+    // Hydraulic pore-water equilibration timescale (~100 yr for permeable marine clastics;
+    // Athy 1930; Sclater & Christie 1980, credits/planet.md).
+    const double poreEquilFrac = -core::approx::expm1(-dtYears / 100.0);
+
     struct CrustWaterScratch {
-        std::vector<double> shallowDemands, buriedDemands;
+        std::vector<double> shallowDemands, buriedDemands, poreExpulsions;
     };
     static thread_local CrustWaterScratch tlsCw;
     auto& shallowDemands = tlsCw.shallowDemands;
     auto& buriedDemands = tlsCw.buriedDemands;
+    auto& poreExpulsions = tlsCw.poreExpulsions;
     shallowDemands.assign(std::size_t(grid.cells), 0.0);
     buriedDemands.assign(std::size_t(grid.cells), 0.0);
+    poreExpulsions.assign(std::size_t(grid.cells), 0.0);
+
+    const bool hasAvailableOcean = (ctx.ocean.surfaceWater - ctx.freshwaterVolume) > 0.0;
     const auto request = [&](int begin, int end) {
         for (int i = begin; i < end; ++i) {
-            const double level = ocean::marineLevelAt(ctx.ocean, ctx.elevation, std::size_t(i));
-            const double waterDepth = level - ctx.elevation[i];
-            if (level == ocean::DryWaterLevel || waterDepth <= 0.0 || ctx.crust.basalt[i] <= 0.0) continue;
+            const std::size_t idx = std::size_t(i);
+            const double area = grid.area[idx];
+            const double felSedM = hasSed ? ctx.crust.sediment[idx] / area : 0.0;
+            const double basSedM = hasBasSed ? ctx.crust.basaltSediment[idx] / area : 0.0;
+            const bool hasCellSed = (felSedM + basSedM) > 0.0;
+            const double existing = hasAlteredCrust ? ctx.crust.alteredCrust[idx].shallowWater : 0.0;
+            const double basaltM = ctx.crust.basalt[idx] / area;
+            const double level = hasAvailableOcean ? ocean::marineLevelAt(ctx.ocean, ctx.elevation, idx) : ocean::DryWaterLevel;
+            const double waterDepth = level != ocean::DryWaterLevel ? (level - ctx.elevation[idx]) : 0.0;
+            const bool submerged = level != ocean::DryWaterLevel && waterDepth > 0.0;
 
-            const double area = grid.area[i];
-            double exposedArea = area;
-            if (!ctx.crust.magmaticCrust.empty() && ctx.crust.magmaticCrust[i].lava.volume > 0.0) {
-                const double lava = ctx.crust.magmaticCrust[i].lava.volume / area;
-                // Mesh-independent sub-grid lava blanket sealing scale (~50 m solidifying flow sheet).
-                constexpr double LavaSealScaleM = 50.0;
-                exposedArea *= LavaSealScaleM / (lava + LavaSealScaleM);
+            if (!submerged && !(existing > 0.0)) continue;
+            if (!hasCellSed && !(ctx.crust.basalt[idx] > 0.0) && !(existing > 0.0)) continue;
+
+            const auto comp = hasCellSed
+                ? petrology::compactSedimentColumn(felSedM, basSedM, physics::LiquidEquivalentDensity)
+                : petrology::CompactedSediment{};
+            const double sedPoreCap = area * comp.poreHeightM;
+            const double basaltMaxCap = std::min(basaltM, petrology::CrustHydrationDepthM) * area
+                * (petrology::BasaltDensity * petrology::HydratedBasaltWaterFraction / physics::LiquidEquivalentDensity);
+            const double maxShallowCap = basaltMaxCap + sedPoreCap;
+
+            // Expel excess pore water conservatively when compaction or diagenesis reduces
+            // pore space below currently held shallow water (Sclater & Christie 1980).
+            if (existing > maxShallowCap) {
+                poreExpulsions[idx] = (existing - maxShallowCap) * poreEquilFrac;
+                continue;
             }
-            if (exposedArea <= 0.0) continue;
-            const double felsicM = ctx.crust.felsic[i] / area;
-            const double basaltM = ctx.crust.basalt[i] / area;
-            const double cover = (ctx.crust.felsic[i] + sedimentVolume(ctx.crust, i)) / area;
-            const double lid = lithosphereDepthAt(ctx.lid, ctx.lithosphereM, std::size_t(i));
-            // Smooth Ingebritsen & Manning (1999) permeability attenuation through overlying cover.
-            const double coverSeal = petrology::hydrothermalCoverAttenuation(cover);
-            const double basaltDepth = std::min({basaltM, std::max(0.0, lid - cover),
-                                                 petrology::CrustHydrationDepthM * coverSeal});
-            if (basaltDepth <= 0.0) continue;
+            if (!submerged) continue;
 
-            // Use the committed surface anomaly and Stefan lid. Rendered
-            // weather and sea-temperature caches can differ after a seek.
-            const double surface = ctx.surfaceKelvin + ctx.surfaceThermalResponse * ctx.mantleTemp[i];
-            const double localMantleK = ctx.mantlePotentialKelvin + ctx.mantleTemp[i];
-            const double lidBaseK = std::min(petrology::PrimordialSolidusK, std::max(surface, localMantleK));
-            const double gradient = std::max(0.0, lidBaseK - surface) / lid;
-            const double top = surface + gradient * cover;
-            const double base = top + gradient * basaltDepth;
-            const double coverMass = (ctx.crust.felsic[i] * petrology::FelsicDensity
-                                    + sedimentVolume(ctx.crust, i) * petrology::SedimentDensity) / area;
-            const double pressure = ocean::surfaceOverburden(ctx.surfacePressurePa, ctx.ocean, grid.area, ctx.elevation, ctx.freshwaterCellM3, ctx.freshwaterLevel, std::size_t(i)) + physics::Gravity * coverMass;
-            const auto hydration = petrology::crustHydration(pressure, top, base, basaltDepth, dtYears, exposedArea);
-            const double capacity = hydration.capacityKg / physics::LiquidEquivalentDensity;
-            const double existing = hasAlteredCrust ? ctx.crust.alteredCrust[i].shallowWater : 0.0;
-            const double shallowReq = std::max(0.0, capacity - existing) * hydration.reactedFraction;
-            // Outer-rise bend faulting in mature oceanic lithosphere opens deep seawater
-            // pathways into serpentinized lower gabbro/uppermost mantle below HydrothermalKelvin
-            // (Ranero et al. 2003; Faccenda et al. 2009; van Keken et al. 2011).
+            double sedReq = 0.0;
+            if (sedPoreCap > 0.0) {
+                const double heldPore = std::min(existing, sedPoreCap);
+                sedReq = std::max(0.0, sedPoreCap - heldPore) * poreEquilFrac;
+            }
+
+            double basaltReq = 0.0;
             double buriedReq = 0.0;
-            const double dmg = hasDamage ? std::clamp(double(ctx.tectonics.damage[i]), 0.0, 1.0) : 0.0;
-            if (dmg > 0.35 && radiation::waterPhaseAt(top, pressure).liquidShare > 0.0) {
-                const double bendDepth = petrology::bendFaultSerpentiniteDepthM(
-                    lid, felsicM, basaltM, cover, surface, gradient, dmg, coverSeal);
-                if (bendDepth > 0.0) {
-                    const double deepCap = bendDepth * exposedArea
-                        * (petrology::MantleDensity * petrology::SerpentiniteWaterFraction / physics::LiquidEquivalentDensity);
-                    const double existingBuried = hasAlteredCrust ? ctx.crust.alteredCrust[i].buriedWater : 0.0;
-                    buriedReq = std::max(0.0, deepCap - existingBuried) * bendReacted;
+            if (ctx.crust.basalt[idx] > 0.0) {
+                double exposedArea = area;
+                if (!ctx.crust.magmaticCrust.empty() && ctx.crust.magmaticCrust[idx].lava.volume > 0.0) {
+                    const double lava = ctx.crust.magmaticCrust[idx].lava.volume / area;
+                    constexpr double LavaSealScaleM = 50.0;
+                    exposedArea *= LavaSealScaleM / (lava + LavaSealScaleM);
+                }
+                if (exposedArea > 0.0) {
+                    const double felsicM = ctx.crust.felsic[idx] / area;
+                    const double cover = felsicM + comp.compactedThicknessM;
+                    const double lid = lithosphereDepthAt(ctx.lid, ctx.lithosphereM, idx);
+                    const double coverSeal = petrology::hydrothermalCoverAttenuation(cover);
+                    const double basaltDepth = std::min({basaltM, std::max(0.0, lid - cover),
+                                                         petrology::CrustHydrationDepthM * coverSeal});
+                    if (basaltDepth > 0.0) {
+                        const double surface = ctx.surfaceKelvin + ctx.surfaceThermalResponse * ctx.mantleTemp[idx];
+                        const double localMantleK = ctx.mantlePotentialKelvin + ctx.mantleTemp[idx];
+                        const double lidBaseK = std::min(petrology::PrimordialSolidusK, std::max(surface, localMantleK));
+                        const double gradient = std::max(0.0, lidBaseK - surface) / lid;
+                        const double top = surface + gradient * cover;
+                        const double base = top + gradient * basaltDepth;
+                        const double coverMass = felsicM * petrology::FelsicDensity
+                            + comp.solidMassKgM2 + comp.poreWaterMassKgM2;
+                        const double pressure = ocean::surfaceOverburden(ctx.surfacePressurePa, ctx.ocean, grid.area, ctx.elevation, ctx.freshwaterCellM3, ctx.freshwaterLevel, idx)
+                            + physics::Gravity * coverMass;
+                        const auto hydration = petrology::crustHydration(pressure, top, base, basaltDepth, dtYears, exposedArea);
+                        const double capacity = hydration.capacityKg / physics::LiquidEquivalentDensity;
+                        const double existingBasaltWater = std::max(0.0, existing - sedPoreCap);
+                        basaltReq = std::max(0.0, capacity - existingBasaltWater) * hydration.reactedFraction;
+                        const double dmg = hasDamage ? std::clamp(double(ctx.tectonics.damage[idx]), 0.0, 1.0) : 0.0;
+                        if (dmg > 0.35 && radiation::waterPhaseAt(top, pressure).liquidShare > 0.0) {
+                            const double bendDepth = petrology::bendFaultSerpentiniteDepthM(
+                                lid, felsicM, basaltM, cover, surface, gradient, dmg, coverSeal);
+                            if (bendDepth > 0.0) {
+                                const double deepCap = bendDepth * exposedArea
+                                    * (petrology::MantleDensity * petrology::SerpentiniteWaterFraction / physics::LiquidEquivalentDensity);
+                                const double existingBuried = hasAlteredCrust ? ctx.crust.alteredCrust[idx].buriedWater : 0.0;
+                                buriedReq = std::max(0.0, deepCap - existingBuried) * bendReacted;
+                            }
+                        }
+                    }
                 }
             }
-            const double cellLimit = localStock ? ctx.ocean.marineCellM3[i] : waterDepth * area;
+            const double shallowReq = sedReq + basaltReq;
+            const double cellLimit = localStock ? ctx.ocean.marineCellM3[idx] : waterDepth * area;
             const double totalReq = shallowReq + buriedReq;
             if (totalReq > 0.0 && cellLimit > 0.0) {
                 const double cellScale = std::min(1.0, cellLimit / totalReq);
-                shallowDemands[i] = shallowReq * cellScale;
-                buriedDemands[i] = buriedReq * cellScale;
+                shallowDemands[idx] = shallowReq * cellScale;
+                buriedDemands[idx] = buriedReq * cellScale;
             }
         }
     };
     if (workers && grid.cells >= 1024) workers->parallelFor(grid.cells, request, 256);
     else request(0, grid.cells);
+
+    if (hasAlteredCrust) {
+        double expelledTotal = 0.0;
+        for (int i = 0; i < grid.cells; ++i) {
+            const std::size_t idx = std::size_t(i);
+            const double expel = std::min(ctx.crust.alteredCrust[idx].shallowWater, poreExpulsions[idx]);
+            if (!(expel > 0.0)) continue;
+            ctx.crust.alteredCrust[idx].shallowWater -= expel;
+            if (localStock) ctx.ocean.marineCellM3[idx] += expel;
+            expelledTotal += expel;
+        }
+        if (expelledTotal > 0.0)
+            releaseBoundWaterToSurface(ctx.crust.alteredCrust, ctx.boundWater, ctx.ocean.surfaceWater, expelledTotal);
+    }
+
+    const double available = ctx.ocean.surfaceWater - ctx.freshwaterVolume;
+    if (available <= 0.0) return;
 
     const double requested = std::accumulate(shallowDemands.begin(), shallowDemands.end(), 0.0)
                            + std::accumulate(buriedDemands.begin(), buriedDemands.end(), 0.0);
@@ -114,19 +170,20 @@ void stepCrustWater(const CrustWaterStepContext& ctx, double dtYears, core::Work
     const double share = std::min(1.0, available / requested);
     double taken = 0.0;
     for (int i = 0; i < grid.cells; ++i) {
+        const std::size_t idx = std::size_t(i);
         const double room = std::max(0.0, available - taken);
-        double shallowAmt = std::min(shallowDemands[i] * share, room);
-        double buriedAmt = std::min(buriedDemands[i] * share, std::max(0.0, room - shallowAmt));
+        double shallowAmt = std::min(shallowDemands[idx] * share, room);
+        double buriedAmt = std::min(buriedDemands[idx] * share, std::max(0.0, room - shallowAmt));
         if (localStock) {
-            const double before = ctx.ocean.marineCellM3[i];
+            const double before = ctx.ocean.marineCellM3[idx];
             const double after = std::max(0.0, before - (shallowAmt + buriedAmt));
             const double actual = before - after;
             shallowAmt = std::min(shallowAmt, actual);
             buriedAmt = actual - shallowAmt;
-            ctx.ocean.marineCellM3[i] = after;
+            ctx.ocean.marineCellM3[idx] = after;
         }
-        ctx.crust.alteredCrust[i].shallowWater += shallowAmt;
-        ctx.crust.alteredCrust[i].buriedWater += buriedAmt;
+        ctx.crust.alteredCrust[idx].shallowWater += shallowAmt;
+        ctx.crust.alteredCrust[idx].buriedWater += buriedAmt;
         taken += shallowAmt + buriedAmt;
     }
     ctx.ocean.surfaceWater -= taken;

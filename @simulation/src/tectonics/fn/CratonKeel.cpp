@@ -81,7 +81,15 @@ void evolveCratonKeelAndLid(const CrustExchangeInput& in, std::size_t idx, const
             ? std::clamp((CratonTectosphereDepthM - crustM) / rootM, 0.0, 1.0)
             : 1.0;
         const double deepCraton = postCratonShare * depletedRootShare;
-        const double rootMidPressurePa = physics::Gravity * (crustM * petrology::FelsicDensity + 0.5 * petrology::MantleDensity * rootM);
+        // Subcrustal harzburgitic craton root stays buoyant and stable beneath intracratonic
+        // mafic-underplate sag basins (Baird et al. 1995; Kaminski & Jaupart 2000; Sleep 2009);
+        // evaluate root mid-pressure using the true crustal overburden (compacted sediment + crust).
+        const double residueM = !in.crust.alteredCrust.empty()
+            ? residueVolume(in.crust.alteredCrust[idx].residue) / area : 0.0;
+        const double crustLoadKgM2 = std::max(0.0,
+            column.basaltBaseLoadKgM2 - (remelted + founderedBasalt) * petrology::BasaltDensity / area
+            + residueM * petrology::ResidualDensity);
+        const double rootMidPressurePa = physics::Gravity * (crustLoadKgM2 + 0.5 * petrology::MantleDensity * rootM);
         const double chemicalDensityKgM3 = 0.5 * mantleRootDensityAnomalyKgM3(petrology::CratonMaxDepletionPercent * deepCraton, rootMidPressurePa);
         const double lidVisc = rheology::lidRootViscosity(deepCraton) * mantle::mantleSolidViscosityRatio(ambientK);
         const double drippedLid = unstableLidAfter(rigidDepth, crustM, contrastK, lidVisc, ctx.seconds, chemicalDensityKgM3);

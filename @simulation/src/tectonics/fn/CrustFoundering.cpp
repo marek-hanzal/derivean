@@ -12,6 +12,7 @@
 #include "petrology/fn/CrustFluidDarcy.hpp"
 #include "petrology/fn/CrustHydration.hpp"
 #include "petrology/fn/MaficReaction.hpp"
+#include "petrology/fn/SedimentCompaction.hpp"
 #include "physics/constant/Codata.hpp"
 #include "physics/constant/Earth.hpp"
 #include "physics/constant/Water.hpp"
@@ -168,33 +169,47 @@ void exchangeCrustCell(const CrustExchangeInput& in, std::size_t idx, const Crus
             }
         }
     }
-    if (localSurfaceWater > 0.0) {
-        res.dewateredSurface += localSurfaceWater;
-        if (ctx.placeWater) res.surfaceWater.emplace_back(idx, localSurfaceWater);
-    }
     in.crust.basalt[idx] -= founderedBasalt;
     res.returnedBasalt += founderedBasalt + founderedResidue;
 
     if (ctx.dtYears > 0.0) {
-        constexpr double CompactionDecayPerM = 0.51e-3;
-        constexpr double CompactionDepthM = 1.0 / CompactionDecayPerM;
-        constexpr double DiagenesisDepthM = 2.0 * CompactionDepthM;
-        const double sedVol = sedimentVolume(in.crust, idx);
-        const double sedM = sedVol / area;
-        if (sedM > DiagenesisDepthM && sedVol > 0.0) {
-            const double excessM = sedM - DiagenesisDepthM;
-            const double compactionProgress = -core::approx::expm1(-excessM / CompactionDepthM);
-            const double condRatePerSec = mantle::SilicateThermalDiffusivity / (sedM * sedM);
-            const double lithifiedShare = (excessM / sedM) * (-core::approx::expm1(-compactionProgress * condRatePerSec * ctx.seconds));
-            const double fLith = in.crust.sediment[idx] * lithifiedShare;
-            in.crust.sediment[idx] -= fLith;
-            in.crust.felsic[idx] += fLith;
-            if (!in.crust.basaltSediment.empty() && in.crust.basaltSediment[idx] > 0.0) {
-                const double bLith = in.crust.basaltSediment[idx] * lithifiedShare;
-                in.crust.basaltSediment[idx] -= bLith;
-                in.crust.basalt[idx] += bLith;
+        // Continuous Athy (1930) / Sclater & Christie (1980) burial diagenesis above
+        // SedimentDiagenesisDepthM (4000 m), conserving 100% of solid-grain rock mass
+        // and expelling liberated pore water conservatively back to surface water.
+        const double felSedM = in.crust.sediment.empty() ? 0.0 : in.crust.sediment[idx] / area;
+        const double basSedM = in.crust.basaltSediment.empty() ? 0.0 : in.crust.basaltSediment[idx] / area;
+        if (felSedM + basSedM > 0.0) {
+            const auto params = petrology::sedimentCompactionParams(felSedM, basSedM);
+            const auto before = petrology::compactSedimentColumn(felSedM + basSedM, params, 0.0);
+            const double lithifiedShare = petrology::sedimentDiagenesisShare(
+                before.compactedThicknessM, params.compactionScaleM,
+                mantle::SilicateThermalDiffusivity, ctx.seconds);
+            if (lithifiedShare > 0.0) {
+                const double fLith = in.crust.sediment[idx] * lithifiedShare;
+                in.crust.sediment[idx] -= fLith;
+                in.crust.felsic[idx] += fLith;
+                if (!in.crust.basaltSediment.empty() && in.crust.basaltSediment[idx] > 0.0) {
+                    const double bLith = in.crust.basaltSediment[idx] * lithifiedShare;
+                    in.crust.basaltSediment[idx] -= bLith;
+                    in.crust.basalt[idx] += bLith;
+                }
+                if (altered && altered->shallowWater > 0.0) {
+                    const double felAfterM = in.crust.sediment[idx] / area;
+                    const double basAfterM = in.crust.basaltSediment.empty() ? 0.0 : in.crust.basaltSediment[idx] / area;
+                    const auto after = petrology::compactSedimentColumn(felAfterM, basAfterM, 0.0);
+                    const double heldPore = std::min(altered->shallowWater, area * before.poreHeightM);
+                    const double expelledPore = std::max(0.0, heldPore - area * after.poreHeightM);
+                    if (expelledPore > 0.0) {
+                        altered->shallowWater -= expelledPore;
+                        localSurfaceWater += expelledPore;
+                    }
+                }
             }
         }
+    }
+    if (localSurfaceWater > 0.0) {
+        res.dewateredSurface += localSurfaceWater;
+        if (ctx.placeWater) res.surfaceWater.emplace_back(idx, localSurfaceWater);
     }
     evolveCratonKeelAndLid(in, idx, column, area, rigidDepth, remelted, founderedBasalt,
                            founderedResidue, mTemp, ambientK, surfaceK, lidBaseK, ctx, res);

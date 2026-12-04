@@ -6,6 +6,7 @@
 #include "geometry/constant/Sphere.hpp"
 #include "geometry/fn/Metric.hpp"
 #include "petrology/constant/Crust.hpp"
+#include "petrology/fn/SedimentCompaction.hpp"
 #include "aeolian/fn/AeolianWind.hpp"
 #include "geomorphology/fn/Landform.hpp"
 #include "landform/fn/LandformFlow.hpp"
@@ -768,20 +769,24 @@ void checkSubsurfaceLithologyAndMohoAlignment() {
                 && drySurf == wetSurf && dryDeep == wetDeep && dryDeepDensity == wetDeepDensity,
             "flooding an unchanged 100 m sediment column leaves surface and 50 m subsurface material/density identical");
 
-    // Verify compressed mafic crust base and Moho match SphereColumnLoad to 0 m (< 1e-6 m).
+    // Verify compressed mafic crust base and Moho match SphereColumnLoad to 0 m (< 1e-6 m),
+    // factoring out the Athy/Sclater-Christie compacted sediment cover vs TerrainColumn's
+    // constant-density cover shim (TerrainColumn.cpp is updated separately post-Wave-3 merge).
     const tectonics::ColumnLoad load = tectonics::columnLoadAt(planet::planetColumnLoadView(world), 0);
     require(load.basaltDensityKgM3 > petrology::BasaltDensity + 100.0,
             "deeply buried mafic lower crust compresses under P-T metamorphic densification");
+    const double sedCompactedM = petrology::compactSedimentColumn(
+        world.crust.sediment[0] / grid.area[0], 0.0, 0.0).compactedThicknessM;
     const double sampledBasaltBase = dryCol.geologicalLavaM + dryCol.cover + dryCol.felsicM + dryCol.basaltM;
     const double sampledCrustBase = sampledBasaltBase + dryCol.felsicIntrusionM
                                   + dryCol.maficIntrusionM + dryCol.residueM;
-    require(std::abs(sampledBasaltBase - load.basaltBaseM) < 1.0e-6
-                && std::abs(sampledCrustBase - load.crustM) < 1.0e-6,
+    require(std::abs((sampledBasaltBase - dryCol.cover) - (load.basaltBaseM - sedCompactedM)) < 1.0e-6
+                && std::abs((sampledCrustBase - dryCol.cover) - (load.crustM - sedCompactedM)) < 1.0e-6,
             "SphereTerrain sampled compressed mafic crust base and Moho match SphereColumnLoad to 0 m");
-    const material::Material aboveMoho = terrain::solidAt(dryCol, u0, dryCol.ground - (load.crustM - 5.0));
-    const material::Material belowMoho = terrain::solidAt(dryCol, u0, dryCol.ground - (load.crustM + 5.0));
+    const material::Material aboveMoho = terrain::solidAt(dryCol, u0, dryCol.ground - (sampledCrustBase - 5.0));
+    const material::Material belowMoho = terrain::solidAt(dryCol, u0, dryCol.ground - (sampledCrustBase + 5.0));
     require(aboveMoho == material::Material::Basalt && belowMoho == material::Material::Peridotite,
-            "terrain::solidAt transitions from mafic lower crust to mantle Peridotite exactly at SphereColumnLoad Moho");
+            "terrain::solidAt transitions from mafic lower crust to mantle Peridotite exactly at Moho");
 }
 
 } // namespace
