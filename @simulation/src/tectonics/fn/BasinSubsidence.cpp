@@ -131,7 +131,8 @@ void stepIntracratonicSag(const CrustExchangeInput& in, double seconds, double r
     const bool hasElev = in.elevation.size() == n;
 
     static thread_local std::vector<double> tlsDeltaResidue;
-    tlsDeltaResidue.assign(n, 0.0);
+    auto& deltaResidue = tlsDeltaResidue;
+    deltaResidue.assign(n, 0.0);
 
     const auto evalSag = [&](int begin, int end) {
         for (int i = begin; i < end; ++i) {
@@ -205,17 +206,17 @@ void stepIntracratonicSag(const CrustExchangeInput& in, double seconds, double r
             // (~20-30 Myr for 40-50 km cratonic crust; Baird et al. 1995; Kaminski & Jaupart 2000).
             const double tauMetaSec = (4.0 * basaltBotM * basaltBotM)
                 / (std::numbers::pi * std::numbers::pi * mantle::SilicateThermalDiffusivity);
-            tlsDeltaResidue[idx] = std::min(
+            deltaResidue[idx] = std::min(
                 basaltVol, (targetResidue - existingResidue) * (-core::approx::expm1(-seconds / std::max(1.0, tauMetaSec))));
         }
     };
     if (workers && grid.cells >= 1024) workers->parallelFor(grid.cells, evalSag, 256);
     else evalSag(0, grid.cells);
 
-    if (std::none_of(tlsDeltaResidue.begin(), tlsDeltaResidue.end(), [](double d) { return d > 0.0; })) return;
+    if (std::none_of(deltaResidue.begin(), deltaResidue.end(), [](double d) { return d > 0.0; })) return;
     if (in.crust.alteredCrust.empty()) in.crust.alteredCrust.resize(n);
     for (std::size_t i = 0; i < n; ++i) {
-        const double d = tlsDeltaResidue[i];
+        const double d = deltaResidue[i];
         if (!(d > 0.0)) continue;
         in.crust.basalt[i] -= d;
         in.crust.alteredCrust[i].residue += d;

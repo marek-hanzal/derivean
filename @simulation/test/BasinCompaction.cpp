@@ -1,5 +1,6 @@
 #include "chronology/constant/Timeline.hpp"
 #include "core/fn/Exact.hpp"
+#include "core/service/Workers.hpp"
 #include "grid/type/IcoGrid.hpp"
 #include "mantle/constant/Mantle.hpp"
 #include "ocean/fn/SeaLevel.hpp"
@@ -282,8 +283,8 @@ void checkTranstensionalPullApartSubsidence() {
 }
 
 void checkIntracratonicSagBasin() {
-    const auto makeCratonPlanet = [](double underplateBasaltM) {
-        auto p = planet::evolvePlanet(42, 0.0, 2);
+    const auto makeCratonPlanet = [](double underplateBasaltM, int level = 2) {
+        auto p = planet::evolvePlanet(42, 0.0, level);
         const std::size_t n = std::size_t(p.grid->cells);
         p.time = 2.0e9;
         p.lid.solidLid.assign(n, 160'000.0f);
@@ -340,6 +341,30 @@ void checkIntracratonicSagBasin() {
     require(tectonics::rockBudgetError(planet::planetRockBudgetInput(sag)) < 1.0e-12 &&
             planet::waterBudgetError(sag) < 1.0e-12,
             "intracratonic sag densification conserves rock and water budgets to < 1e-12");
+
+    // Verify multithreaded parallelFor execution (n = 2562 >= 1024) across all worker blocks is crash-free and bit-exact vs serial.
+    auto parSerial = makeCratonPlanet(10'000.0, 4);
+    for (std::size_t i = 256; i < std::size_t(parSerial.grid->cells); i += 256) {
+        const double bVol = 10'000.0 * parSerial.grid->area[i];
+        parSerial.crust.basalt[i] = bVol;
+        parSerial.ledger.interiorBasalt -= bVol;
+        parSerial.crust.meltTime[i] = float(parSerial.time);
+        const double w = bVol * (petrology::BasaltDensity / physics::LiquidEquivalentDensity) * 0.002;
+        parSerial.crust.alteredCrust[i].buriedWater = w;
+        parSerial.ledger.boundWater += w;
+        parSerial.ledger.waterInventory += w;
+    }
+    parSerial.time += 10.0e6;
+    auto parMulti = parSerial;
+    core::Workers workers(4);
+    tectonics::exchangeCrust(planet::planetCrustExchangeInput(parSerial), 10.0e6, nullptr);
+    tectonics::exchangeCrust(planet::planetCrustExchangeInput(parMulti), 10.0e6, &workers);
+    for (std::size_t i = 0; i < std::size_t(parSerial.grid->cells); i += 256) {
+        require(parSerial.crust.alteredCrust[i].residue > 0.0
+                && parSerial.crust.alteredCrust[i].residue == parMulti.crust.alteredCrust[i].residue
+                && parSerial.crust.basalt[i] == parMulti.crust.basalt[i],
+                "multithreaded intracratonic sag must match serial execution bit-for-bit across all worker blocks");
+    }
 
     std::cout << "  Probe 4 (Intracratonic sag): residue=" << residueM
               << " m, unloaded_sag=" << unloadedSagM
