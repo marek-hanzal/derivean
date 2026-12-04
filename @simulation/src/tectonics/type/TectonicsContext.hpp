@@ -88,16 +88,17 @@ struct CrustWaterStepContext {
     const TectonicsState& tectonics;
     ocean::OceanState& ocean;
     std::span<const float> elevation;
-    std::span<const double> freshwaterCellM3;
+    std::vector<double>& freshwaterCellM3;
     std::span<const double> freshwaterLevel;
-    double freshwaterVolume{};
+    double& freshwaterVolume;
     std::span<const float> mantleTemp;
     double surfaceKelvin{};
     double surfaceThermalResponse{};
     double mantlePotentialKelvin{};
     double surfacePressurePa{};
+    double boilingKelvin{};
     double lithosphereM{};
-    double& boundWater;
+    WaterLedgerView water;
 };
 
 struct RemeltCrustContext {

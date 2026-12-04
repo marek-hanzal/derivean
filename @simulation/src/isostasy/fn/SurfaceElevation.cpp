@@ -14,11 +14,11 @@
 #include "ocean/type/OceanState.hpp"
 #include "petrology/constant/Crust.hpp"
 #include "petrology/constant/Silicate.hpp"
+#include "petrology/fn/SedimentCompaction.hpp"
 #include "physics/constant/Earth.hpp"
 #include "physics/constant/Water.hpp"
 #include "rheology/type/LidState.hpp"
 #include "tectonics/fn/ColumnLoad.hpp"
-#include "tectonics/fn/CrustCut.hpp"
 #include "tectonics/fn/ElasticThickness.hpp"
 #include "tectonics/fn/SlabPath.hpp"
 #include "tectonics/fn/Tectonics.hpp"
@@ -175,9 +175,9 @@ void updateElevation(const SurfaceElevationContext& ctx, core::Workers* workers)
                 }
             }
 
-            // Separate external surface loads resting atop the elastic plate (Christensen & Mooney 1995;
-            // Beaumont 1981; Burov & Diament 1995; Watts 2001) from subsurface Moho loads.
-            const double sedM = tectonics::sedimentVolume(ctx.crust, idx) / area;
+            // Match ColumnLoad compacted sediment thickness in hExt for consistent flexural basement deflection.
+            const double sedM = petrology::compactSedimentColumn(ctx.crust.sediment.size() == nSize ? ctx.crust.sediment[idx] / area : 0.0,
+                ctx.crust.basaltSediment.size() == nSize ? ctx.crust.basaltSediment[idx] / area : 0.0, 0.0).compactedThicknessM;
             const double lavaM = hasMagma ? (ctx.crust.magmaticCrust[idx].lava.volume / area) / petrology::MoltenDensityFactor : 0.0;
             constexpr double PlatformFelsicM = 41'500.0; // Christensen & Mooney (1995) Table 3 shield/platform
             constexpr double TectonicRefStrainPerYear = 1.0e-15 * astronomy::JulianYear; // Kohlstedt et al. (1995)

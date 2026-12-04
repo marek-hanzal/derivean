@@ -48,9 +48,11 @@ double beltGreatCircleSpanKm(const grid::IcoGrid& grid, const std::vector<int>& 
 
 OrogenBasinDiag measureOrogensAndBasins(const MacroDiagInput& input, bool hasOcean) {
     OrogenBasinDiag out{};
-    if (!input.grid || input.topography.elevation.empty()) return out;
+    if (!input.grid) return out;
     const grid::IcoGrid& g = *input.grid;
     const int n = g.cells;
+    if (input.topography.elevation.size() != size_t(n)) return out;
+    const bool oceanReady = hasOcean && input.ocean.oceanWet.size() == size_t(n);
 
     std::vector<uint8_t> isOrogen(size_t(n), 0);
     std::vector<int8_t> spikeSign(size_t(n), 0);
@@ -66,12 +68,12 @@ OrogenBasinDiag measureOrogensAndBasins(const MacroDiagInput& input, bool hasOce
 
     for (int i = 0; i < n; ++i) {
         const size_t idx = size_t(i);
-        const bool isOcean = hasOcean && input.ocean.oceanWet[idx] != 0;
+        const bool isOcean = oceanReady && input.ocean.oceanWet[idx] != 0;
         if (isOcean) continue;
         const double a = g.area[idx];
         landArea += a;
         const double zi = double(input.topography.elevation[idx]);
-        const double rel = hasOcean ? zi - input.ocean.seaLevel : zi;
+        const double rel = oceanReady ? zi - input.ocean.seaLevel : zi;
         if (rel >= OrogenThresholdM) {
             isOrogen[idx] = 1;
             orogenArea += a;
@@ -104,7 +106,7 @@ OrogenBasinDiag measureOrogensAndBasins(const MacroDiagInput& input, bool hasOce
             hi1 = std::max(hi1, zn);
             lo2 = std::min(lo2, zn);
             hi2 = std::max(hi2, zn);
-            if (!(hasOcean && input.ocean.oceanWet[nb] != 0)) {
+            if (!(oceanReady && input.ocean.oceanWet[nb] != 0)) {
                 nbMean += zn;
                 ++landNb;
             }
@@ -150,7 +152,7 @@ OrogenBasinDiag measureOrogensAndBasins(const MacroDiagInput& input, bool hasOce
 
     int landEdges = 0, flipEdges = 0;
     for (const auto& e : g.edges) {
-        if (hasOcean && (input.ocean.oceanWet[size_t(e.left)] != 0 || input.ocean.oceanWet[size_t(e.right)] != 0))
+        if (oceanReady && (input.ocean.oceanWet[size_t(e.left)] != 0 || input.ocean.oceanWet[size_t(e.right)] != 0))
             continue;
         ++landEdges;
         const int8_t sa = spikeSign[size_t(e.left)];

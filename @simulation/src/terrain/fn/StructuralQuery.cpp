@@ -53,8 +53,16 @@ StructuralContract sampleStructuralContract(const TerrainContext& ctx, geometry:
 StructuralContract sampleStructuralContract(const TerrainContext& ctx, const grid::TriangleSample& tri,
                                             geometry::Vec3 unitDir) {
     StructuralContract out{};
-    if (!ctx.structuralFabric) return out;
     const grid::IcoGrid& grid = ctx.grid;
+    if (ctx.ice) {
+        if (ctx.ice->thicknessM.size() == std::size_t(grid.cells))
+            out.iceThicknessM = grid::sampleField(ctx.ice->thicknessM, tri);
+        if (ctx.ice->occupancyYears.size() == std::size_t(grid.cells))
+            out.glacialOccupancyYears = grid::sampleField(ctx.ice->occupancyYears, tri);
+        if (ctx.ice->fluxIntegralM2.size() == std::size_t(grid.cells))
+            out.glacialFluxIntegralM2 = grid::sampleField(ctx.ice->fluxIntegralM2, tri);
+    }
+    if (!ctx.structuralFabric) return out;
     const auto& cells = ctx.structuralFabric->cells;
     const auto& edges = ctx.structuralFabric->edges;
     if (cells.size() != std::size_t(grid.cells)) return out;
@@ -88,14 +96,6 @@ StructuralContract sampleStructuralContract(const TerrainContext& ctx, const gri
     out.cumulativeExhumationM = float(exhum);
     out.volcanicEdificeM = float(edifice);
     out.coastalRetreatM = float(retreat);
-    if (ctx.ice) {
-        if (ctx.ice->thicknessM.size() == std::size_t(grid.cells))
-            out.iceThicknessM = grid::sampleField(ctx.ice->thicknessM, tri);
-        if (ctx.ice->occupancyYears.size() == std::size_t(grid.cells))
-            out.glacialOccupancyYears = grid::sampleField(ctx.ice->occupancyYears, tri);
-        if (ctx.ice->fluxIntegralM2.size() == std::size_t(grid.cells))
-            out.glacialFluxIntegralM2 = grid::sampleField(ctx.ice->fluxIntegralM2, tri);
-    }
     const double fSum = fCarb + fClast + fFlysch + fRift + fVolc;
     if (fSum > 0.0) {
         const double invF = 1.0 / fSum;

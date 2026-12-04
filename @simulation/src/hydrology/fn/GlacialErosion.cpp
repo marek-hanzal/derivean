@@ -8,6 +8,7 @@
 #include "petrology/constant/Crust.hpp"
 #include "physics/constant/Earth.hpp"
 #include "ocean/fn/Marine.hpp"
+#include "radiation/fn/AirThermodynamics.hpp"
 #include "tectonics/fn/CrustCut.hpp"
 
 #include <algorithm>
@@ -69,15 +70,20 @@ GlacialBasalState evaluateGlacialBasalState(const HydrologyContext& ctx, size_t 
         qGeoWm2 = 0.045;
     }
 
+    // Evaluate air temperature at the ice-sheet surface z_bed + h_ice using the unified
+    // environmental lapse rate (matching glaciology/fn/IceMassBalance.cpp & ClimateTemperature.cpp).
+    const double iceTopK = radiation::airTemperatureAtHeight(
+        surfaceK, ctx.lapseKelvinPerM, hIceM, ctx.tropopauseKelvin);
+
     // Internal Glen creep dissipation prior to sliding onset; closed basal energy balance strictly
     // enforces basalMeltMPerYr == 0 and warmBedFactor == 0 on frozen beds (Paterson 1994 Ch. 10).
     constexpr double CreepCoeff = 2.0 / (glaciology::GlenExponentN + 2.0);
-    const double aGlenYr = glaciology::glenRateFactorPa3S(surfaceK) * astronomy::JulianYear;
+    const double aGlenYr = glaciology::glenRateFactorPa3S(iceTopK) * astronomy::JulianYear;
     const double uDefMYr = CreepCoeff * aGlenYr * (tauBPa * tauBPa * tauBPa) * hIceM;
     const double qDefWm2 = tauBPa * (uDefMYr / astronomy::JulianYear);
     const auto preSlide = glaciology::evaluateBasalThermalState({
         .iceThicknessM = hIceM,
-        .surfaceKelvin = surfaceK,
+        .surfaceKelvin = iceTopK,
         .geothermalFluxWm2 = qGeoWm2,
         .frictionalFluxWm2 = qDefWm2,
         .netAccumMYr = netAccumMYr,
@@ -88,7 +94,7 @@ GlacialBasalState evaluateGlacialBasalState(const HydrologyContext& ctx, size_t 
     const double fricFluxWm2 = tauBPa * (uSlideMYr / astronomy::JulianYear);
     const auto postSlide = glaciology::evaluateBasalThermalState({
         .iceThicknessM = hIceM,
-        .surfaceKelvin = surfaceK,
+        .surfaceKelvin = iceTopK,
         .geothermalFluxWm2 = qGeoWm2,
         .frictionalFluxWm2 = fricFluxWm2,
         .netAccumMYr = netAccumMYr,

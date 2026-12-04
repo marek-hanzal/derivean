@@ -147,17 +147,20 @@ void stepCrustWater(const CrustWaterStepContext& ctx, double dtYears, core::Work
     else request(0, grid.cells);
 
     if (hasAlteredCrust) {
+        const bool liquidSurface = ctx.ocean.surfaceWater > 0.0 && ctx.surfaceKelvin < ctx.boilingKelvin;
         double expelledTotal = 0.0;
         for (int i = 0; i < grid.cells; ++i) {
             const std::size_t idx = std::size_t(i);
             const double expel = std::min(ctx.crust.alteredCrust[idx].shallowWater, poreExpulsions[idx]);
             if (!(expel > 0.0)) continue;
             ctx.crust.alteredCrust[idx].shallowWater -= expel;
-            if (localStock) ctx.ocean.marineCellM3[idx] += expel;
+            if (liquidSurface)
+                ocean::placeSurfaceWater(ctx.ocean, ctx.freshwaterCellM3, ctx.freshwaterVolume, idx, expel);
             expelledTotal += expel;
         }
         if (expelledTotal > 0.0)
-            releaseBoundWaterToSurface(ctx.crust.alteredCrust, ctx.boundWater, ctx.ocean.surfaceWater, expelledTotal);
+            releaseBoundWater(ctx.crust.alteredCrust, ctx.water, expelledTotal,
+                              liquidSurface ? CrustWaterDestination::Surface : CrustWaterDestination::Vapor);
     }
 
     const double available = ctx.ocean.surfaceWater - ctx.freshwaterVolume;
@@ -187,7 +190,7 @@ void stepCrustWater(const CrustWaterStepContext& ctx, double dtYears, core::Work
         taken += shallowAmt + buriedAmt;
     }
     ctx.ocean.surfaceWater -= taken;
-    ctx.boundWater += taken;
+    ctx.water.boundWater += taken;
 }
 
 } // namespace derivean::tectonics

@@ -5,6 +5,7 @@
 #include "core/service/Workers.hpp"
 #include "grid/type/IcoGrid.hpp"
 #include "petrology/constant/Crust.hpp"
+#include "petrology/fn/SedimentCompaction.hpp"
 #include "petrology/constant/Silicate.hpp"
 #include "rheology/type/LidState.hpp"
 #include "tectonics/fn/BasinSubsidence.hpp"
@@ -221,8 +222,8 @@ void updateStructuralFabric(const TectonicsContext& ctx, double dtYears,
             }
             const double area = grid.area[idx];
             const double sedCoverM = area > 0.0
-                ? ((hasSed ? ctx.crust.sediment[idx] * (petrology::FelsicDensity / petrology::SedimentDensity) : 0.0)
-                   + (hasBSed ? ctx.crust.basaltSediment[idx] * (petrology::BasaltDensity / petrology::SedimentDensity) : 0.0)) / area
+                ? petrology::compactSedimentColumn(hasSed ? ctx.crust.sediment[idx] / area : 0.0,
+                                                   hasBSed ? ctx.crust.basaltSediment[idx] / area : 0.0, 0.0).compactedThicknessM
                 : 0.0;
             if (sedCoverM > double(cell.peakBurialM)) cell.peakBurialM = float(sedCoverM);
             if (bestActiveBnd != BoundaryClass::None) cell.boundary = bestActiveBnd;

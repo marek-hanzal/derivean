@@ -1,4 +1,5 @@
 #include "tectonics/fn/CrustInternal.hpp"
+#include "tectonics/fn/StructuralFabric.hpp"
 
 #include "astronomy/constant/Sky.hpp"
 #include "core/fn/Approx.hpp"
@@ -110,9 +111,10 @@ void evolveCratonKeelAndLid(const CrustExchangeInput& in, std::size_t idx, const
     else if (in.crust.basement[idx] == petrology::Basement::Arc && in.crust.meltTime[idx] == float(in.ageYears)) return;
     else if (felsicM >= jamThicknessM && in.lid.divergence[idx] < -TectonicRefStrainPerYear)
         in.crust.basement[idx] = petrology::Basement::Orogen;
+    else if (postCratonShare > CratonStabilityKeelThreshold)
+        in.crust.basement[idx] = petrology::Basement::Craton;
     else
-        in.crust.basement[idx] = (felsicM >= jamThicknessM || postCratonShare > 0.0)
-            ? petrology::Basement::Craton : petrology::Basement::Oceanic;
+        in.crust.basement[idx] = felsicM >= jamThicknessM ? petrology::Basement::Arc : petrology::Basement::Oceanic;
 }
 
 } // namespace derivean::tectonics

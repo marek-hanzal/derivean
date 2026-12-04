@@ -188,6 +188,21 @@ void checkPoreWaterExpulsionConservation() {
             planet::waterBudgetError(p) < 1.0e-12,
             "stepCrustWater expels excess pore water conservatively when pore volume shrinks");
 
+    // Step 4 (P2 #4): subaerial pore-water expulsion on a dry continental cell routes into freshwater, not marineCellM3.
+    const std::size_t dryCell = 1;
+    p.topography.elevation[dryCell] = 500.0f;
+    p.ocean.oceanWet[dryCell] = 0;
+    p.ocean.marineCellM3[dryCell] = 0.0;
+    const double dryExcess = 200.0 * p.grid->area[dryCell];
+    p.crust.alteredCrust[dryCell].shallowWater = dryExcess;
+    p.ledger.boundWater += dryExcess;
+    p.ledger.waterInventory += dryExcess;
+    const double freshBefore = p.hydrology.freshwaterVolume;
+    tectonics::stepCrustWater(planet::planetCrustWaterContext(p), 1.0e5);
+    require(p.ocean.marineCellM3[dryCell] == 0.0 && p.hydrology.freshwaterVolume > freshBefore
+            && p.hydrology.freshwaterCellM3[dryCell] > 0.0 && planet::waterBudgetError(p) < 1.0e-12,
+            "subaerial pore-water expulsion on dry land must route to freshwater rather than marineCellM3");
+
     std::cout << "  Probe 2 (Pore-water expulsion): trapped=" << (expectedPoreVol / area)
               << " m, expelled_diag=" << ((p.ocean.surfaceWater - surfBeforeDiag) / area)
               << " m, waterErr=" << planet::waterBudgetError(p)

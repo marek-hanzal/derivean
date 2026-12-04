@@ -68,9 +68,11 @@ void measureMantleSpectrum(const mantle::MantleState* mantle, TectonicCrustDiag&
 
 TectonicCrustDiag measureTectonicDiagnostics(const MacroDiagInput& input, bool hasOcean) {
     TectonicCrustDiag out{};
-    if (!input.grid || input.topography.elevation.empty()) return out;
+    if (!input.grid) return out;
     const grid::IcoGrid& g = *input.grid;
     const int n = g.cells;
+    if (input.topography.elevation.size() != size_t(n)) return out;
+    const bool oceanReady = hasOcean && input.ocean.oceanWet.size() == size_t(n);
     const bool hasVel = input.lid.velocity.size() == size_t(n);
     const bool hasStrain = input.lid.strainRate.size() == size_t(n);
     const bool hasDiv = input.lid.divergence.size() == size_t(n);
@@ -95,8 +97,8 @@ TectonicCrustDiag measureTectonicDiagnostics(const MacroDiagInput& input, bool h
         const size_t idx = size_t(i);
         const double a = g.area[idx];
         totalArea += a;
-        const double rel = hasOcean ? double(input.topography.elevation[idx]) - input.ocean.seaLevel
-                                    : double(input.topography.elevation[idx]);
+        const double rel = oceanReady ? double(input.topography.elevation[idx]) - input.ocean.seaLevel
+                                      : double(input.topography.elevation[idx]);
         const double fKm = (!input.crust.felsic.empty() ? input.crust.felsic[idx] / a : 0.0) / 1000.0;
         const double bKm = (!input.crust.basalt.empty() ? input.crust.basalt[idx] / a : 0.0) / 1000.0;
         const double sKm = (!input.crust.sediment.empty() ? tectonics::sedimentVolume(input.crust, idx) / a : 0.0) / 1000.0;
@@ -123,7 +125,7 @@ TectonicCrustDiag measureTectonicDiagnostics(const MacroDiagInput& input, bool h
             if (hasAge && bKm > 1.0) {
                 const double ageMyr = double(input.crust.crustAge[idx]) / 1.0e6;
                 ocnAgesMyr.push_back(ageMyr);
-                if (hasOcean && input.ocean.oceanWet[idx] != 0) {
+                if (oceanReady && input.ocean.oceanWet[idx] != 0) {
                     ocnSqrtAge.push_back(std::sqrt(std::max(0.0, ageMyr)));
                     ocnRelElev.push_back(rel);
                     ocnW.push_back(a);
@@ -136,7 +138,7 @@ TectonicCrustDiag measureTectonicDiagnostics(const MacroDiagInput& input, bool h
         if (hasDiv) {
             const double dv = double(input.lid.divergence[idx]);
             out.maxLocalDivRatePerYr = std::max(out.maxLocalDivRatePerYr, std::abs(dv));
-            if (!(hasOcean && input.ocean.oceanWet[idx] != 0)) {
+            if (!(oceanReady && input.ocean.oceanWet[idx] != 0)) {
                 convElev.push_back(rel);
                 convRate.push_back(-dv);
                 convW.push_back(a);

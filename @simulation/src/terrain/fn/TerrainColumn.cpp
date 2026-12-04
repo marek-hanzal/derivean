@@ -89,9 +89,7 @@ TerrainColumn sampleTerrain(const TerrainContext& ctx, const grid::TriangleSampl
             const double invA = 1.0 / grid.area[i];
             const double felSolidM = ctx.crust.sediment[i] * invA;
             const double basSolidM = hasBSed ? ctx.crust.basaltSediment[i] * invA : 0.0;
-            const double poreWaterM = (!ctx.crust.alteredCrust.empty() && ctx.crust.alteredCrust[i].shallowWater > 0.0)
-                ? ctx.crust.alteredCrust[i].shallowWater * invA : 0.0;
-            compactedCover += tri.w[k] * petrology::compactSedimentColumn(felSolidM, basSolidM, poreWaterM).compactedThicknessM;
+            compactedCover += tri.w[k] * petrology::compactSedimentColumn(felSolidM, basSolidM, 0.0).compactedThicknessM;
         }
         column.cover = compactedCover;
         if (ctx.landform) {

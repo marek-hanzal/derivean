@@ -88,7 +88,8 @@ tectonics::CrustWaterStepContext planetCrustWaterContext(Planet& planet) {
         planet.topography.elevation, planet.hydrology.freshwaterCellM3, planet.hydrology.freshwaterLevel,
         planet.hydrology.freshwaterVolume, planet.mantleTemp, planet.climate.surfaceKelvin,
         planet.state.surfaceThermalResponse, planet.state.mantlePotentialKelvin,
-        planet.state.surfacePressurePa, planet.state.lithosphereM, planet.ledger.boundWater,
+        planet.state.surfacePressurePa, planet.state.boilingKelvin, planet.state.lithosphereM,
+        planetWaterLedger(planet),
     };
 }
 

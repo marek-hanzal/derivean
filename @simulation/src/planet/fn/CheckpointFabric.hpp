@@ -64,6 +64,15 @@ inline bool readStructuralFabric(BinReader& r, tectonics::StructuralFabric& fabr
         r.pod(c.facies.forelandFlyschMolasse);
         r.pod(c.facies.riftLacustrineEvaporite);
         r.pod(c.facies.volcanicEdifice);
+        if (!std::isfinite(c.principalAxis.x) || !std::isfinite(c.principalAxis.y)
+            || !std::isfinite(c.principalAxis.z) || !std::isfinite(c.anisotropy)
+            || !std::isfinite(c.cumulativeThrustM) || !std::isfinite(c.cumulativeNormalM)
+            || !std::isfinite(c.cumulativeStrikeSlipM) || !std::isfinite(c.peakBurialM)
+            || !std::isfinite(c.cumulativeExhumationM) || !std::isfinite(c.volcanicEdificeM)
+            || !std::isfinite(c.coastalRetreatM) || !std::isfinite(c.facies.marineCarbonate)
+            || !std::isfinite(c.facies.marineClastic) || !std::isfinite(c.facies.forelandFlyschMolasse)
+            || !std::isfinite(c.facies.riftLacustrineEvaporite) || !std::isfinite(c.facies.volcanicEdifice))
+            return false;
     }
     uint64_t edgeCount = 0;
     r.pod(edgeCount);
@@ -74,7 +83,9 @@ inline bool readStructuralFabric(BinReader& r, tectonics::StructuralFabric& fabr
         r.pod(e.cumulativeStrikeSlipM);
         uint8_t bnd = 0;
         r.pod(bnd);
-        if (!r.ok || bnd > uint8_t(tectonics::BoundaryClass::PullApart)) return false;
+        if (!r.ok || !std::isfinite(e.cumulativeThrowM) || !std::isfinite(e.cumulativeStrikeSlipM)
+            || bnd > uint8_t(tectonics::BoundaryClass::PullApart))
+            return false;
         e.boundary = tectonics::BoundaryClass(bnd);
     }
     return r.ok;
@@ -93,11 +104,13 @@ inline bool readIceState(BinReader& r, glaciology::IceState& ice, size_t expecte
     r.vecPod(ice.occupancyYears);
     r.vecPod(ice.fluxIntegralM2);
     if (!r.ok) return false;
-    const auto validSize = [&](const std::vector<float>& v) {
-        return v.empty() || v.size() == expectedCells;
+    const auto validField = [&](const std::vector<float>& v) {
+        if (!v.empty() && v.size() != expectedCells) return false;
+        for (float x : v) if (!std::isfinite(x)) return false;
+        return true;
     };
-    return validSize(ice.thicknessM) && validSize(ice.giaEffectiveLoadM)
-        && validSize(ice.occupancyYears) && validSize(ice.fluxIntegralM2);
+    return validField(ice.thicknessM) && validField(ice.giaEffectiveLoadM)
+        && validField(ice.occupancyYears) && validField(ice.fluxIntegralM2);
 }
 
 } // namespace derivean::planet

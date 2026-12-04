@@ -5,6 +5,7 @@
 #include "planet/fn/PlanetWater.hpp"
 #include "planet/type/Planet.hpp"
 #include "planet/type/World.hpp"
+#include "radiation/fn/AirThermodynamics.hpp"
 #include "terrain/fn/Terrain.hpp"
 #include "volcanism/fn/VolcanicEvents.hpp"
 #include "volcanism/fn/VolcanicFlow.hpp"
@@ -29,12 +30,20 @@ volcanism::VolcanicSurfaceSample samplePlanetVolcanicSurface(const void* user, g
 } // namespace
 
 hydrology::HydrologyContext planetHydrologyContext(Planet& planet) {
+    double lapseKPerM = 0.0065, tropoK = 216.65;
+    if (planet.state.surfacePressurePa > 0.0 && planet.climate.surfaceKelvin > 0.0) {
+        const bool hasOcean = planet.ocean.surfaceWater > 0.0 && planet.ocean.seaLevel > ocean::DryWaterLevel * 0.5;
+        lapseKPerM = radiation::environmentalAirState(
+            {planet.state.co2Bar * 1.0e5, planet.state.oxygenBar * 1.0e5},
+            planet.state.surfacePressurePa, std::max(150.0, planet.climate.surfaceKelvin), hasOcean).lapseKelvinPerM;
+        tropoK = planetTropopauseKelvin(planet);
+    }
     return {
         *planet.grid, planet.crust, planet.topography, planet.ocean, planet.hydrology,
         planet.climate.temperature, planet.climate.precipitation,
         planet.ledger.boundWater, planet.ledger.eroded, planet.ledger.deposited,
         planet.ledger.waterInventory, planet.riverWater ? planet.riverWater->volumeM3 : 0.0,
-        planet.ice.thicknessM,
+        planet.ice.thicknessM, lapseKPerM, tropoK,
     };
 }
 

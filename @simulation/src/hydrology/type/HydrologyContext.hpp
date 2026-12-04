@@ -24,6 +24,8 @@ struct HydrologyContext {
     double waterInventory{};
     double riverWaterVolumeM3{};
     std::span<const float> iceThicknessM{};
+    double lapseKelvinPerM{0.0065};
+    double tropopauseKelvin{216.65};
 };
 
 } // namespace derivean::hydrology

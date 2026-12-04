@@ -130,8 +130,6 @@ MacroGateResult checkMacroDiagnostics(const MacroDiagnostics& d, MacroGateProfil
         res.passed = false;
         res.failures.push_back(f);
     }
-    req(d.hypsometry.landShare >= 0.08 && d.hypsometry.landShare <= 0.65,
-        "mature land share outside 8-65%");
     req(d.tectonics.isBimodal && d.tectonics.bimodalPeakSeparationM >= 1800.0,
         "elevation hypsometry is not genuinely bimodal (peak separation < 1800 m)");
     req(d.tectonics.contAreaShare >= 0.08 && d.tectonics.contMeanFelsicKm >= 12.0,

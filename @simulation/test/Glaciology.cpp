@@ -192,8 +192,20 @@ void probe1FrozenBedEnergyDeficitGate() {
     }
     const double cratonCutM = (35'000.0 * g->area[1] - p.crust.felsic[1]) / g->area[1];
     require(cratonCutM < 0.05, "frozen-bed polar shield must have zero wet-bed glacial abrasion");
+
+    // Lapse-rate ice-top check (P2 #5): at bedT = 272 K with H = 2000 m, true ice-surface air is ~259 K
+    // (13 K below bed), keeping the base frozen despite bedT > T_pmp(2000 m) = 271.8 K.
+    p.climate.temperature[1] = 272.0f;
+    p.ice.thicknessM[1] = 2000.0f;
+    const double felsicBeforeDome = p.crust.felsic[1];
+    {
+        auto hctx = planet::planetHydrologyContext(p);
+        hydrology::erodeSurface(hctx, 1.0e5);
+    }
+    const double domeCutM = (felsicBeforeDome - p.crust.felsic[1]) / g->area[1];
+    require(domeCutM < 0.05, "2000 m ice dome at 272 K bed must use lapse-cooled ice-top temperature (~259 K) and stay frozen");
     std::cout << "  [Probe 1] frozenMelt=" << frozen.basalMeltMPerYr * 1e3 << " mm/yr, warmMelt="
-              << warm.basalMeltMPerYr * 1e3 << " mm/yr, cratonCut=" << cratonCutM << " m\n";
+              << warm.basalMeltMPerYr * 1e3 << " mm/yr, cratonCut=" << cratonCutM << " m, domeCut=" << domeCutM << " m\n";
 }
 
 void probe2WaterMassConservation() {
@@ -377,6 +389,12 @@ void probe6CheckpointAndStructuralContract() {
     const auto sc = terrain::sampleStructuralContract(tCtx, p.grid->centre[poleCell]);
     require(sc.iceThicknessM > 1500.0f && sc.glacialOccupancyYears > 35'000.0f && sc.glacialFluxIntegralM2 > 8.0e6f,
             "StructuralContract must expose spatial ice thickness, occupancy, and flux");
+    auto iceOnlyCtx = tCtx;
+    iceOnlyCtx.structuralFabric = nullptr;
+    const auto scIceOnly = terrain::sampleStructuralContract(iceOnlyCtx, p.grid->centre[poleCell]);
+    require(scIceOnly.iceThicknessM == sc.iceThicknessM && scIceOnly.glacialOccupancyYears == sc.glacialOccupancyYears
+            && scIceOnly.glacialFluxIntegralM2 == sc.glacialFluxIntegralM2,
+            "StructuralContract must still expose glacial fields when structuralFabric is null");
 
     const auto bytes = planet::serializePlanet(p);
     const auto loaded = planet::deserializePlanet(bytes);
