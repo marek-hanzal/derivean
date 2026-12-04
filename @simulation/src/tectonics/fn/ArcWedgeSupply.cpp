@@ -63,12 +63,14 @@ std::shared_ptr<const ArcGeometry> buildArcGeometry(std::shared_ptr<const grid::
 
 void supplyWedge(std::span<ArcSupply> arc, const grid::TriangleSample& wedge, ArcSupply released,
                  std::vector<int32_t>* touchedCells, std::vector<double>* stepArcWater) {
-    const auto addCell = [&](int32_t cell, double basalt, double water, double sweptAreaM2, double activeLengthMYears) {
+    const auto addCell = [&](int32_t cell, double basalt, double water, double sweptAreaM2,
+                             double activeLengthMYears, double dipLengthMYears) {
         auto& dst = arc[std::size_t(cell)];
         dst.basalt += basalt;
         dst.water += water;
         dst.sweptAreaM2 += sweptAreaM2;
         dst.activeLengthMYears += activeLengthMYears;
+        dst.dipLengthMYears += dipLengthMYears;
         if (stepArcWater && water > 0.0) {
             if ((*stepArcWater)[std::size_t(cell)] == 0.0 && touchedCells) touchedCells->push_back(cell);
             (*stepArcWater)[std::size_t(cell)] += water;
@@ -82,13 +84,16 @@ void supplyWedge(std::span<ArcSupply> arc, const grid::TriangleSample& wedge, Ar
         const double water = released.water * wedge.w[k];
         const double area = released.sweptAreaM2 * wedge.w[k];
         const double lengthTime = released.activeLengthMYears * wedge.w[k];
-        addCell(wedge.v[k], basalt, water, area, lengthTime);
+        const double dipLengthTime = released.dipLengthMYears * wedge.w[k];
+        addCell(wedge.v[k], basalt, water, area, lengthTime, dipLengthTime);
         remainder.basalt -= basalt;
         remainder.water -= water;
         remainder.sweptAreaM2 -= area;
         remainder.activeLengthMYears -= lengthTime;
+        remainder.dipLengthMYears -= dipLengthTime;
     }
-    addCell(wedge.v[largest], remainder.basalt, remainder.water, remainder.sweptAreaM2, remainder.activeLengthMYears);
+    addCell(wedge.v[largest], remainder.basalt, remainder.water, remainder.sweptAreaM2,
+            remainder.activeLengthMYears, remainder.dipLengthMYears);
 }
 
 void supplySedimentMelt(std::span<MagmaticCrust> magma, const grid::TriangleSample& wedge, MagmaticStock melt) {

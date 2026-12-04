@@ -119,6 +119,7 @@ void deliverStagedSlabsAndFinalize(const SubductionContext& scx, double dtYears,
 
 double retractingSlideM(const grid::IcoEdge& edge, double compression, double deepExcessKg,
                         const SlabPath& path, double dtYears);
+bool slabThermallyBrokenOff(const SlabPath& path, double ambientK, double fedSpeedMPerYr = 0.0);
 void runSubductionStalledPhase(const SubductionContext& scx, double dtYears, std::size_t initialPaths,
                                bool hasCompression, bool finalizePaths, std::span<const double> compression,
                                core::Workers* workers, SubductionScratch& sc);

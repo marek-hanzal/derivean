@@ -50,8 +50,7 @@ CornerShape computeCornerShape(double dip, double arcPathM) {
 }
 
 const CornerShape& defaultCornerShape() {
-    static const CornerShape shape = computeCornerShape(
-        2.0 * core::exact::atan2(ArcDepthM, SlabArcOffsetM), SlabArcPathM);
+    static const CornerShape shape = computeCornerShape(SlabDefaultDipRad, SlabArcPathM);
     return shape;
 }
 

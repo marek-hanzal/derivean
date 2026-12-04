@@ -27,6 +27,7 @@ struct ArcSupply {
     double water{};              // m³ liquid equivalent released during the same interval
     double sweptAreaM2{};        // m² attached slab travel beyond the arc times contact length (McKenzie 1969)
     double activeLengthMYears{}; // m·yr contact length times interval actively advancing beyond the arc
+    double dipLengthMYears{};    // rad·m·yr dip-weighted active length-time for dynamic corner flow (England & Wilkins 2004)
     bool operator==(const ArcSupply&) const = default;
 };
 

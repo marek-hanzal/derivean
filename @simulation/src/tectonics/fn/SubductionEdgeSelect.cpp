@@ -171,16 +171,18 @@ DonorEdgeSelection selectDonorEdges(const SubductionContext& scx, const Subducti
             : dot(scx.lid.velocity[std::size_t(edge.left)] - scx.lid.velocity[std::size_t(edge.right)], edge.normal);
         if (closing <= 0.0) continue;
         // Lallemand et al. (2005); Heuret & Lallemand (2005); Gurnis et al. (2004): new trenches
-        // nucleate on predominantly convergent margins (obliquity < ~63 deg, closing > 0.5*|v_tan|),
-        // not nearly pure strike-slip transforms with trace numerical convergence.
-        if (!sel.staged[k] && !established && ctx.hasVel) {
+        // nucleate at obliquity < ~63 deg (closing > 0.5*|v_tan|), while already-staged oblique
+        // margins remain active up to ~79 deg (closing > 0.2*|v_tan|, e.g. western Aleutians) and
+        // stop feeding once rotated into near-pure strike-slip transforms (15 deg hysteresis).
+        if (!established && ctx.hasVel && (ctx.hasCompression || !sel.staged[k])) {
             const geometry::Vec3 mid = normalized(grid.centre[std::size_t(edge.left)] + grid.centre[std::size_t(edge.right)]);
             const geometry::Vec3 vL = subductionParallelTransport(scx.lid.velocity[std::size_t(edge.left)], grid.centre[std::size_t(edge.left)], mid);
             const geometry::Vec3 vR = subductionParallelTransport(scx.lid.velocity[std::size_t(edge.right)], grid.centre[std::size_t(edge.right)], mid);
             const geometry::Vec3 dv = vL - vR;
             const double vn = dot(dv, edge.normal);
             const double vTanSq = std::max(0.0, dot(dv, dv) - vn * vn);
-            if (!(closing * closing > 0.25 * vTanSq)) continue;
+            const double minRatioSq = sel.staged[k] ? 0.04 : 0.25;
+            if (!(closing * closing > minRatioSq * vTanSq)) continue;
         }
         const bool hasLocalized = !ctx.localizedClosing.empty();
         const double localClosing = hasLocalized ? ctx.localizedClosing[std::size_t(edgeIndex)] : closing;

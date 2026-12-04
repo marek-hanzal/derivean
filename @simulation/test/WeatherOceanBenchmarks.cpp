@@ -104,12 +104,13 @@ void checkInverseBarometerAndJonswap() {
     const auto tLow = water::computeTideEstimate(sky, obs, 1.0, -1000.0, 0.0);
     requireNear(tLow.barometricSurge - t0.barometricSurge, 0.099485, 2.0e-3, "Gaspar97 inverse barometer -10 hPa");
 
-    // JONSWAP / Pierson-Moskowitz fully developed sea state (fetch = 1e7 m) at U10 = 10 m/s -> Hs = 2.447 m, Tp = 8.29 s.
+    // JONSWAP / Pierson-Moskowitz (1964) fully developed sea state (fetch = 1e7 m, U19.5/U10 = 1.07)
+    // at U10 = 10 m/s -> Hs = 0.24 * 100 / 9.80665 = 2.4473 m, Tp = 7.66 * 10 / 9.80665 = 7.8110 s.
     water::WaveForcing forcing{};
     forcing.fetchMeters = 1.0e7;
     const auto wf = water::computeWaveField(sky, obs, 0.0, 10.0, 0.0, 0.0, 1.0, 0.0, 0.0, {}, 0.0, forcing);
-    requireNear(wf.significantHeight, 2.4473, 5.0e-2, "PM64 fully developed Hs at 10 m/s (2.447 m)");
-    requireNear(wf.dominantPeriod, 8.2903, 5.0e-2, "PM64 peak period at 10 m/s (8.290 s)");
+    requireNear(wf.significantHeight, 2.4473, 5.0e-2, "PM64 fully developed Hs at 10 m/s (2.447 m + swell)");
+    requireNear(wf.dominantPeriod, 7.8110, 1.0e-2, "PM64 peak period at 10 m/s (7.811 s)");
 }
 
 } // namespace

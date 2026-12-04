@@ -151,15 +151,17 @@ LidStrength conductiveLidStrength(double surfaceKelvin, double thicknessM, doubl
 
 double lidDamageRecoveryPerYear(double surfaceKelvin, double baseKelvin) {
     // Bercovici & Ricard (2014) Methods; Hiraga et al. (2010): Zener-pinned two-phase olivine-pyroxene
-    // grain growth d(R^q)/dt = G_I0 * exp(-E_g / (R_gas * T_mid)), q = 4, E_g = 300 kJ/mol,
-    // G_I0 = 3e-9 m^4/s, giving log-grain-size healing rate G_I / (q * d_0^q * ln(d_0 / d_min)).
+    // grain growth d(R^q)/dt = G_I0 * exp(-E_g / (R_gas * T_core)), q = 4, E_g = 300 kJ/mol,
+    // G_I0 = 3e-9 m^4/s in grain radius R = d/2 (R_0 = 0.5 mm), evaluated at the olivine brittle-ductile
+    // transition core (~839 K = 566 C on modern Earth; ~1083 K on Venus; Kohlstedt et al. 1995).
     constexpr double ActivationK = GrainGrowthActJ / physics::MolarGasConstant;
-    constexpr double D0PowQ = IntactGrainDiamM * IntactGrainDiamM * IntactGrainDiamM * IntactGrainDiamM;
+    constexpr double IntactGrainRadiusM = 0.5 * IntactGrainDiamM;
+    constexpr double R0PowQ = IntactGrainRadiusM * IntactGrainRadiusM * IntactGrainRadiusM * IntactGrainRadiusM;
     const double prefactorPerYear = (GrainGrowthG0M4S * astronomy::JulianYear)
-        / (GrainGrowthExponent * D0PowQ * logGrainSpan());
+        / (GrainGrowthExponent * R0PowQ * logGrainSpan());
     const double lidBaseK = std::min(petrology::PrimordialSolidusK, std::max({baseKelvin, surfaceKelvin, 150.0}));
-    const double midpointK = std::max(150.0, 0.5 * (std::max(surfaceKelvin, 0.0) + lidBaseK));
-    return prefactorPerYear * core::approx::exp(-ActivationK / midpointK);
+    const double coreK = std::max(150.0, flerp(std::max(surfaceKelvin, 0.0), lidBaseK, 0.455));
+    return prefactorPerYear * core::approx::exp(-ActivationK / coreK);
 }
 
 } // namespace derivean::rheology

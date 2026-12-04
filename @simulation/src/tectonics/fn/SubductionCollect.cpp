@@ -56,7 +56,7 @@ bool collectAndBoundStagedJobs(const SubductionContext& scx, std::size_t initial
             paths[std::size_t(slot)].path.dipRad = job.dipRad;
             paths[std::size_t(slot)].path.rollbackPropensity = job.rollbackPropensity;
             paths[std::size_t(slot)].path.rollbackSpeedMPerYr = job.rollbackSpeedMPerYr;
-            if (std::size_t(slot) < initialPaths) sc.slotFed[std::size_t(slot)] = 1;
+            if (std::size_t(slot) < initialPaths) sc.slotFedDepth[std::size_t(slot)] = job.depth;
             job.slot = slot;
             sc.allStaged.push_back(job);
         }

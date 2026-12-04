@@ -146,7 +146,8 @@ void deliverStagedSlabsAndFinalize(const SubductionContext& scx, double dtYears,
             supplyWedge(arcSupply, wedge,
                         {job.recycled, released,
                          drivesWedge ? job.depth * edge.length : 0.0,
-                         drivesWedge ? dtYears * edge.length : 0.0},
+                         drivesWedge ? dtYears * edge.length : 0.0,
+                         drivesWedge ? activeDipRad * dtYears * edge.length : 0.0},
                         touchedPtr, stepWaterPtr);
         }
     }

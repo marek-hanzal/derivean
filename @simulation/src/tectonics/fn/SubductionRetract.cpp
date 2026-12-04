@@ -2,6 +2,7 @@
 
 #include "astronomy/constant/Sky.hpp"
 #include "core/service/Workers.hpp"
+#include "mantle/constant/Mantle.hpp"
 #include "ocean/fn/Marine.hpp"
 #include "ocean/type/OceanState.hpp"
 #include "petrology/constant/Crust.hpp"
@@ -37,6 +38,31 @@ double retractingSlideM(const grid::IcoEdge& edge, double compression, double de
     return (opposing <= 0.0 && (extent - slide) <= ClearStubM) ? extent : slide;
 }
 
+bool slabThermallyBrokenOff(const SlabPath& path, double ambientK, double fedSpeedMPerYr) {
+    // Thermal-equilibration / low-Peclet slab breakoff (Davies & von Blanckenburg 1995;
+    // van Hunen & Allen 2011; Duretz et al. 2011, credits/planet.md): stalled slabs (v = 0) or
+    // creeping slabs below the slab-thickness thermal Peclet limit Pe_H = v * H / kappa <= 1
+    // (0.45 mm/yr at H = 70 km, 1.58 mm/yr at H = 20 km) detach conservatively once >= 90% of
+    // their down-dip extent has heated past breakoffK.
+    if (path.pending.empty() || path.signedAttachedKg < 0.0) return false;
+    const double totalLen = path.pending.front().farM;
+    if (!(totalLen > 0.0)) return false;
+    if (fedSpeedMPerYr > 0.0) {
+        const double hLidM = std::max(10'000.0, path.pending.front().intake.thermalThicknessM);
+        const double vCritMPerYr = (mantle::SilicateThermalDiffusivity * astronomy::JulianYear) / hLidM;
+        if (fedSpeedMPerYr > vCritMPerYr) return false;
+    }
+    const double breakoffK = std::min(ambientK - 80.0, 1273.15);
+    double hotLen = 0.0;
+    for (const auto& parcel : path.pending) {
+        const bool hotEnough = parcel.intake.basaltKelvin >= breakoffK;
+        const bool spanDone = parcel.intake.basaltTemperatureSpanK <= 25.0
+            || (ambientK - parcel.intake.basaltKelvin) <= 50.0;
+        if (hotEnough && spanDone) hotLen += std::max(0.0, parcel.farM - parcel.nearM);
+    }
+    return hotLen >= 0.90 * totalLen;
+}
+
 void runSubductionStalledPhase(const SubductionContext& scx, double dtYears, std::size_t initialPaths,
                                bool hasCompression, bool finalizePaths, std::span<const double> compression,
                                core::Workers* workers, SubductionScratch& sc) {
@@ -46,6 +72,25 @@ void runSubductionStalledPhase(const SubductionContext& scx, double dtYears, std
     const int pathBlocks = int((initialPaths + PathBlockSize - 1) / PathBlockSize);
     if (sc.stalledBlocks.size() != std::size_t(pathBlocks)) sc.stalledBlocks.resize(std::size_t(pathBlocks));
     for (auto& sb : sc.stalledBlocks) sb.reset();
+
+    const bool hasMantleTemp = scx.mantleTemp.size() == std::size_t(grid.cells);
+    const auto ambientAt = [&](int cell) {
+        return scx.mantlePotentialKelvin + (hasMantleTemp ? double(scx.mantleTemp[std::size_t(cell)]) : 0.0);
+    };
+    const auto detachPath = [](SlabPath& path, SlabPathMaterial& dst) {
+        const auto rock = slabPathInventory(path);
+        dst.basalt += rock.basalt;
+        dst.basaltSediment += rock.basaltSediment;
+        dst.felsicSediment += rock.felsicSediment;
+        dst.residue += rock.residue;
+        dst.shallowWater += rock.shallowWater;
+        dst.buriedWater += rock.buriedWater;
+        dst.shallowFluidWater += rock.shallowFluidWater;
+        dst.buriedFluidWater += rock.buriedFluidWater;
+        dst.carbonateMol += rock.carbonateMol;
+        path.pending.clear();
+        path.signedAttachedKg = 0.0;
+    };
 
     const auto phase2Stalled = [&](int bBegin, int bEnd) {
         for (int b = bBegin; b < bEnd; ++b) {
@@ -60,7 +105,7 @@ void runSubductionStalledPhase(const SubductionContext& scx, double dtYears, std
                     sc.slotCachedWater[slot] = -1.0;
                     continue;
                 }
-                if (!sc.slotFed[slot]) {
+                if (!(sc.slotFedDepth[slot] > 0.0)) {
                     bool canQuickDefer = false;
                     if (!finalizePaths && !sc.slotDipChanged[slot] && path.signedAttachedKg >= 0.0) {
                         double sumThermal = 0.0;
@@ -82,7 +127,7 @@ void runSubductionStalledPhase(const SubductionContext& scx, double dtYears, std
                         continue;
                     }
                     const int i = contact.donor;
-                    const double ambientK = scx.mantlePotentialKelvin + scx.mantleTemp[std::size_t(i)];
+                    const double ambientK = ambientAt(i);
                     if (sc.slotDeferredSteps[slot] > 0) {
                         advanceSlabPathStalled(path, dtYears * double(sc.slotDeferredSteps[slot]), ambientK);
                         sc.slotDeferredSteps[slot] = 0;
@@ -117,41 +162,22 @@ void runSubductionStalledPhase(const SubductionContext& scx, double dtYears, std
                         bOut.retracts.push_back({i, ret});
                     } else {
                         const double remWater = advanceSlabPathStalled(path, dtYears, ambientK);
-                        // Thermal-equilibration slab breakoff for stalled slabs (Davies & von Blanckenburg 1995;
-                        // van Hunen & Allen 2011, credits/planet.md): once a non-feeding stalled slab heats
-                        // across its full length past the wet-silicate necking threshold, it detaches
-                        // conservatively into the mantle instead of persisting forever as a zombie path.
-                        const double breakoffK = std::min(ambientK - 80.0, 1273.15);
-                        bool thermallyEquilibrated = finalizePaths && !path.pending.empty() && path.signedAttachedKg >= 0.0;
-                        if (thermallyEquilibrated) {
-                            for (const auto& parcel : path.pending) {
-                                const bool hotEnough = parcel.intake.basaltKelvin >= breakoffK;
-                                const bool spanDone = parcel.intake.basaltTemperatureSpanK <= 25.0
-                                    || (ambientK - parcel.intake.basaltKelvin) <= 50.0;
-                                if (!hotEnough || !spanDone) { thermallyEquilibrated = false; break; }
-                            }
-                        }
-                        if (thermallyEquilibrated) {
-                            const auto rock = slabPathInventory(path);
-                            bOut.detached.basalt += rock.basalt;
-                            bOut.detached.basaltSediment += rock.basaltSediment;
-                            bOut.detached.felsicSediment += rock.felsicSediment;
-                            bOut.detached.residue += rock.residue;
-                            bOut.detached.shallowWater += rock.shallowWater;
-                            bOut.detached.buriedWater += rock.buriedWater;
-                            bOut.detached.shallowFluidWater += rock.shallowFluidWater;
-                            bOut.detached.buriedFluidWater += rock.buriedFluidWater;
-                            bOut.detached.carbonateMol += rock.carbonateMol;
-                            path.pending.clear();
-                            path.signedAttachedKg = 0.0;
+                        if (finalizePaths && slabThermallyBrokenOff(path, ambientK)) {
+                            detachPath(path, bOut.detached);
                         } else {
                             bOut.pathWater += remWater;
                         }
                     }
                 } else {
-                    for (const auto& parcel : path.pending) {
-                        const auto& pm = parcel.intake.material;
-                        bOut.pathWater += pm.shallowWater + pm.buriedWater + pm.shallowFluidWater + pm.buriedFluidWater;
+                    const double fedSpeedMPerYr = (finalizePaths && dtYears > 0.0)
+                        ? (sc.slotFedDepth[slot] / dtYears) : 0.0;
+                    if (finalizePaths && slabThermallyBrokenOff(path, ambientAt(contact.donor), fedSpeedMPerYr)) {
+                        detachPath(path, bOut.detached);
+                    } else {
+                        for (const auto& parcel : path.pending) {
+                            const auto& pm = parcel.intake.material;
+                            bOut.pathWater += pm.shallowWater + pm.buriedWater + pm.shallowFluidWater + pm.buriedFluidWater;
+                        }
                     }
                 }
             }

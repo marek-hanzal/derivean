@@ -163,6 +163,7 @@ LidMomentumGeometry buildGeometry(const grid::IcoGrid& grid, core::Workers* work
             const std::array endpoints{e.left, e.right};
             const double flankTol = 0.1 * length(grid.centre[size_t(e.right)] - grid.centre[size_t(e.left)]);
             EdgeSecondRing secondRing{};
+            const geometry::Vec3 edgeMid = normalized(grid.centre[size_t(e.left)] + grid.centre[size_t(e.right)]);
             for (int side = 0; side < 2; ++side) {
                 const int cell = endpoints[side];
                 const int other = endpoints[1 - side];
@@ -179,7 +180,10 @@ LidMomentumGeometry buildGeometry(const grid::IcoGrid& grid, core::Workers* work
                 }
                 geometry.contactFlanks[size_t(i)][size_t(side)] = mask;
 
-                // Precompute deduplicated 2nd-ring intact-plate triangles on this side of the edge.
+                // Precompute deduplicated 2nd-ring intact-plate triangles within the physical
+                // lithospheric flexural stress-transfer horizon (~250 km; Watts 2001) so flank
+                // contact compression stays metric rather than leaking 480 km across coarse L5 grids.
+                constexpr double MaxFlankStressChord = 250'000.0 / geometry::PlanetRadius;
                 uint8_t count = 0;
                 auto& dst = secondRing.tris[size_t(side)];
                 for (int k = 0; k < grid.degree[size_t(cell)]; ++k) {
@@ -191,6 +195,7 @@ LidMomentumGeometry buildGeometry(const grid::IcoGrid& grid, core::Workers* work
                         const int32_t fIdx = geometry.cellFaces[size_t(nb)][fk].face;
                         const auto [va, vb, vc] = grid.triangles[size_t(fIdx)].v;
                         if (va == cell || vb == cell || vc == cell || va == other || vb == other || vc == other) continue;
+                        if (length(grid.triangles[size_t(fIdx)].circumcentre - edgeMid) > MaxFlankStressChord) continue;
                         bool seen = false;
                         for (uint8_t s = 0; s < count; ++s) {
                             if (dst[s] == fIdx) { seen = true; break; }

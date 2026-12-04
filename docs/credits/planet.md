@@ -1001,7 +1001,9 @@ Davies, J. H., and von Blanckenburg, F. (1995). Slab breakoff: A model of lithos
 
 van Hunen, J., and Allen, M. B. (2011). Continental collision and slab break-off: A comparison of 3-D numerical models with observations. *Earth and Planetary Science Letters* 302(1–2), 27–37. [DOI](https://doi.org/10.1016/j.epsl.2010.11.035)
 
-- **Model:** after subduction stalls, conductive heating softens the stalled oceanic slab until necking and slab breakoff detach its remaining rock, water, and carbonate conservatively into the mantle on a ~10–25 Myr thermal-equilibration timescale (`@simulation/src/tectonics/fn/SubductionRetract.cpp`).
+Duretz, T., Gerya, T. V., and May, D. A. (2011). Numerical modelling of spontaneous slab breakoff and subsequent topographic response. *Tectonophysics* 502(1–2), 244–256. [DOI](https://doi.org/10.1016/j.tecto.2010.05.024)
+
+- **Model:** after subduction stalls or slows to low thermal Péclet number, conductive heating softens the descending oceanic slab until necking (>= 90% of down-dip extent thermally equilibrated past `breakoffK`) detaches its remaining rock, water, and carbonate conservatively into the mantle (`@simulation/src/tectonics/fn/SubductionRetract.cpp`).
 
 ### Lithospheric tensile stress-guide limit for slab pull
 

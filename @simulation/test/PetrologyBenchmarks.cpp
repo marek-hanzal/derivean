@@ -102,6 +102,14 @@ void checkKatzPeridotiteAndArcPetrology() {
     requireNear(wFast.thermalShare, 1.0, 1.0e-6, "England04 45deg supercritical thermalShare");
     const auto wSlow = petrology::arcCornerFlow(30'000.0, 0.05 * 1.0e10, 1.0e10, dip45);
     requireNear(wSlow.thermalShare, 0.818179, 5.0e-4, "England04 45deg 5cm/yr thermalShare");
+    // Wave 7 lock: default dipRad == 0 must match SlabDefaultDipRad bit-exact (no 2x atan2 bug).
+    const auto wDefZero = petrology::arcCornerFlow(30'000.0, 0.05 * 1.0e10, 1.0e10, 0.0);
+    const auto wDefExp = petrology::arcCornerFlow(30'000.0, 0.05 * 1.0e10, 1.0e10, petrology::SlabDefaultDipRad);
+    require(wDefZero.solidM3 == wDefExp.solidM3 && wDefZero.coreDepthM == wDefExp.coreDepthM
+            && wDefZero.thermalShare == wDefExp.thermalShare,
+            "England & Wilkins (2004): default arcCornerFlow dip matches SlabDefaultDipRad bit-exact");
+    require(wDefZero.thermalShare < wSlow.thermalShare,
+            "shallow default dip (23.7 deg) has higher critical speed and lower thermalShare than 45 deg slab");
 }
 
 void checkVolatilesHydrationAndDehydration() {

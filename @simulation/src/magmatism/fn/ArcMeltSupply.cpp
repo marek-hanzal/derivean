@@ -30,7 +30,8 @@ ArcMelt arcMelt(tectonics::ArcSupply arc, double potentialKelvin, double surface
         const double roofM = std::max(std::min(lidM, petrology::ArcDecouplingDepthM), crustM);
         const double apertureM = petrology::ArcDepthM - roofM;
         if (apertureM <= 0.0) return {};
-        const petrology::ArcCornerFlow flow = petrology::arcCornerFlow(apertureM, arc.sweptAreaM2, arc.activeLengthMYears);
+        const double dipRad = arc.dipLengthMYears > 0.0 ? (arc.dipLengthMYears / arc.activeLengthMYears) : 0.0;
+        const petrology::ArcCornerFlow flow = petrology::arcCornerFlow(apertureM, arc.sweptAreaM2, arc.activeLengthMYears, dipRad);
         if (flow.solidM3 <= 0.0) return {};
         const double sourceKg = petrology::MantleDensity * flow.solidM3;
         const double coreDepthM = roofM + flow.coreDepthM;

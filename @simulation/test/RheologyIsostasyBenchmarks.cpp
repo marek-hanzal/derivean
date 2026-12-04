@@ -117,6 +117,19 @@ void checkCrustalQuartzIsolationAndSymmetricPeierls() {
     const auto tinyWorkStep = rheology::lidDamageEvolution(zeroWorkProfile, 1.0e-18, 0.5, 288.0, 1500.0, 0.90, 1.0e5);
     requireNear(tinyWorkStep.nextDamage, dExpected, 5.0e-3,
                 "Rapid Zener healing in y=x^4 formulation has zero transient Newton lag as rDmg0 -> 0+");
+    // Wave 7 lock: radius-consistent Hiraga (2010) / Bercovici & Ricard (2014) healing at olivine BDT
+    // core T_core = 839 K (566 C) keeps intact plate interiors at D_eq == 0 while sustaining active
+    // oceanic rift recrystallization and annealing Venus >5,000x faster into a stagnant lid.
+    const double rHealVenus = rheology::lidDamageRecoveryPerYear(735.0, 1500.0);
+    require(rHeal0 > 1.0 / 1.0e8 && rHeal0 < 1.0 / 5.0e7,
+            "Hiraga (2010) / Bercovici & Ricard (2014) radius-consistent core healing rate at 839 K (~56.5 Myr intact)");
+    require(rHealVenus > 5.0e3 * rHeal0,
+            "Bercovici & Ricard (2014): Venusian surface temperature (735 K) heals >5,000x faster than Earth");
+    const double l5RiftStrainS = 0.05 / (223'160.0 * 31'557'600.0);
+    const auto activeRiftProf = rheology::prepareLidStrengthProfile(288.0, 50'000.0, 0.41, 0.0, 0.20, 1500.0, 0.0, 1.5e24);
+    const double dEqActiveRift = rheology::lidDamageEvolution(activeRiftProf, l5RiftStrainS, 1.0, 288.0, 1500.0, 0.20, 1.0e6).equilibrium;
+    require(dEqActiveRift > 0.16 && dEqActiveRift < 0.50,
+            "Bercovici & Ricard (2014) / Austin & Evans (2007): active 50 km L5 oceanic rift reaches D_eq in (0.16, 0.50)");
 }
 
 void checkSphericalFlexureAndFreeEdgeBC() {

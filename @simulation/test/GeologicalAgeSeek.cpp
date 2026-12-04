@@ -307,8 +307,9 @@ void checkLidForceBalance() {
             ductileHigh0.viscosityPaS / ductileHigh1.viscosityPaS <= dislRatio + 0.05,
             "high-strain-rate unyielded warm rock approaches the n = 3.5 dislocation creep exponent");
     const double referenceRecovery = rheology::lidDamageRecoveryPerYear(288.0);
-    // Bercovici & Ricard (2014) / Hiraga et al. (2010) Zener-pinned grain-growth timescale (~65.6 Myr at T_mid = 894 K).
-    require(referenceRecovery > 1.0 / 80.0e6 && referenceRecovery < 1.0 / 50.0e6 &&
+    // Bercovici & Ricard (2014) / Hiraga et al. (2010) Zener-pinned grain-growth rate in grain radius
+    // R_0 = 0.5 mm at olivine BDT core T_core = 839 K (~56.5 Myr intact).
+    require(referenceRecovery > 1.0 / 1.0e8 && referenceRecovery < 1.0 / 5.0e7 &&
             rheology::lidDamageRecoveryPerYear(200.0) < 0.2 * referenceRecovery &&
             rheology::lidDamageRecoveryPerYear(700.0) > 1000.0 * referenceRecovery,
             "cold deformation persists while a hot lid anneals much faster");

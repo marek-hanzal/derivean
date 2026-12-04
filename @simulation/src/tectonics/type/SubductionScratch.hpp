@@ -142,7 +142,7 @@ struct SubductionScratch {
     std::vector<std::vector<PathShadowHit>> pathShadowBlocks;
     std::vector<SubductionStagedJob> allStaged;
     std::vector<SlabPathAdvance> deliveries;
-    std::vector<uint8_t> slotFed;
+    std::vector<double> slotFedDepth;
     std::vector<uint8_t> slotDipChanged;
     std::vector<uint8_t> slotDeferredSteps;
     std::vector<double> slotCachedWater;

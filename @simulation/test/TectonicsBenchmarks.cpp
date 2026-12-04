@@ -3,7 +3,9 @@
 // Wu et al. (2008), Conrad & Molnar (1997), Athy sediment scraping parity, and megathrust symmetry.
 #include "carbon/fn/Carbon.hpp"
 #include "core/fn/Exact.hpp"
+#include "grid/fn/IcoGrid.hpp"
 #include "grid/type/IcoGrid.hpp"
+#include "magmatism/fn/MeltSupply.hpp"
 #include "mantle/constant/Mantle.hpp"
 #include "mantle/fn/SilicateThermal.hpp"
 #include "petrology/constant/Crust.hpp"
@@ -14,8 +16,11 @@
 #include "physics/constant/Water.hpp"
 #include "planet/fn/DeepEarthContext.hpp"
 #include "planet/fn/Planet.hpp"
+#include "planet/fn/PlanetWater.hpp"
 #include "planet/fn/SurfaceContext.hpp"
+#include "rheology/fn/LidMomentum.hpp"
 #include "rheology/fn/LidStrength.hpp"
+#include "rheology/type/LidMomentumState.hpp"
 #include "tectonics/fn/BasinSubsidence.hpp"
 #include "tectonics/fn/ColumnLoad.hpp"
 #include "tectonics/fn/Crust.hpp"
@@ -946,6 +951,164 @@ void checkWave6SlabGuideOuterRiseAndPullApart() {
         tectonics::stepBasinSubsidence(planet::planetCrustExchangeInput(pMatureOcn), 1.0e6, 1.0e6 * 31'557'600.0, 1.0, nullptr);
         require(pMatureOcn.lid.solidLid[0] < 59'000.0f,
                 "mature fault-damaged oceanic transform (damage=0.40) retains pull-apart thinning");
+    }
+
+    // 4. Wave 7 locks:
+    //    (a) Low-Peclet creeping slab breakoff (Davies & von Blanckenburg 1995; van Hunen & Allen 2011;
+    //        Duretz et al. 2011): a creeping trench (0.05 mm/yr) whose deep >=90% extent is thermally
+    //        equilibrated detaches conservatively into the mantle instead of surviving behind a tiny cold stub.
+    {
+        auto p = planet::evolvePlanet(42, 0.0, 2);
+        const auto& g = *p.grid;
+        const size_t n = size_t(g.cells);
+        p.state.magmaOceanClosed = true;
+        p.state.mantlePotentialKelvin = 1600.0;
+        p.climate.surfaceKelvin = 288.0;
+        p.state.surfaceThermalResponse = 0.0;
+        p.state.lithosphereM = 70'000.0;
+        p.lid.solidLid.assign(n, 70'000.0f);
+        p.lid.velocity.assign(n, geometry::Vec3{});
+        p.crust.magmaShare.assign(n, 0.0f);
+        p.crust.felsic.assign(n, 0.0);
+        p.crust.basalt.assign(n, 0.0);
+        for (size_t i = 0; i < n; ++i) {
+            const double addBas = 7'000.0 * g.area[i] - p.crust.basalt[i];
+            p.crust.basalt[i] += addBas;
+            p.ledger.initialBasalt += addBas;
+        }
+        p.crust.alteredCrust.assign(n, {});
+        p.mantleTemp.assign(n, 0.0f);
+        const int e0 = g.cellEdges[0][0];
+        const auto& edge0 = g.edges[size_t(e0)];
+        const int over0 = edge0.left == 0 ? edge0.right : edge0.left;
+        const double addFel = 35'000.0 * g.area[size_t(over0)] - p.crust.felsic[size_t(over0)];
+        p.crust.felsic[size_t(over0)] += addFel;
+        p.ledger.initialFelsic += addFel;
+        const geometry::Vec3 towardOver = edge0.normal * (edge0.left == 0 ? 1.0 : -1.0);
+        p.lid.velocity[0] = towardOver * 5.0e-5; // creeping 0.05 mm/yr
+        p.tectonics.damage.assign(n, 0.8f);
+        p.tectonics.underthrust.clear();
+        tectonics::SlabPathContact creeping{};
+        creeping.donor = 0;
+        creeping.edge = e0;
+        creeping.path.dipRad = petrology::SlabDefaultDipRad;
+        creeping.path.signedAttachedKg = 5.0e18;
+        tectonics::SlabPathParcel hotDeep{};
+        hotDeep.nearM = 4'000.0;
+        hotDeep.farM = 200'000.0;
+        hotDeep.intake.thermalThicknessM = 70'000.0;
+        hotDeep.intake.thermalExcessKg = 5.0e18;
+        hotDeep.intake.basaltTopPressurePa = 3.5e9;
+        hotDeep.intake.basaltBasePressurePa = 3.7e9;
+        hotDeep.intake.basaltKelvin = 1580.0;
+        hotDeep.intake.basaltTemperatureSpanK = 5.0;
+        hotDeep.intake.material.basalt = 2.0e13;
+        hotDeep.intake.material.buriedWater = 1.0e11;
+        // Pre-existing 4 km merged rear parcel (> vCrit * 1 Myr = 0.45 km, < arcPathM / 24)
+        // proves breakoff uses instantaneous job.depth / dtYears, not merged rear-parcel span.
+        tectonics::SlabPathParcel rearStub{};
+        rearStub.nearM = 0.0;
+        rearStub.farM = 4'000.0;
+        rearStub.intake.thermalThicknessM = 70'000.0;
+        rearStub.intake.basaltKelvin = 450.0;
+        rearStub.intake.material.basalt = 4.0e11;
+        creeping.path.pending.push_back(hotDeep);
+        creeping.path.pending.push_back(rearStub);
+        p.tectonics.underthrust.push_back(creeping);
+        p.ledger.slabWater += hotDeep.intake.material.buriedWater;
+        p.ledger.initialBasalt += hotDeep.intake.material.basalt + rearStub.intake.material.basalt;
+        p.ledger.waterInventory += hotDeep.intake.material.buriedWater;
+        const double basBefore = p.crust.basalt[0];
+        std::vector<double> comp(g.edges.size(), 0.0), locClose(g.edges.size(), 0.0);
+        comp[size_t(e0)] = 5.0e12;
+        locClose[size_t(e0)] = 5.0e-5;
+        tectonics::subductCrust(planet::planetSubductionContext(p), 1.0e6, nullptr, comp, {}, {}, locClose);
+        require(p.crust.basalt[0] < basBefore && p.tectonics.underthrust.empty(),
+                "van Hunen & Allen (2011) / Duretz et al. (2011): creeping low-Peclet fed slab thermally breaks off");
+        require(tectonics::rockBudgetError(planet::planetRockBudgetInput(p)) < 1.0e-12
+                && planet::waterBudgetError(p) < 1.0e-12,
+                "creeping low-Peclet slab breakoff conserves rock and water budgets to < 1e-12");
+    }
+
+    //    (b) Staged trench rotating into >79 deg strike-slip transform stops feeding (Lallemand et al. 2005).
+    {
+        auto p = planet::evolvePlanet(42, 0.0, 2);
+        const auto& g = *p.grid;
+        const size_t n = size_t(g.cells);
+        p.state.magmaOceanClosed = true;
+        p.state.mantlePotentialKelvin = 1580.0;
+        p.climate.surfaceKelvin = 288.0;
+        p.state.surfaceThermalResponse = 0.0;
+        p.state.lithosphereM = 80'000.0;
+        p.lid.solidLid.assign(n, 80'000.0f);
+        p.lid.velocity.assign(n, geometry::Vec3{});
+        p.crust.magmaShare.assign(n, 0.0f);
+        p.crust.felsic.assign(n, 0.0);
+        p.crust.basalt.assign(n, 0.0);
+        for (size_t i = 0; i < n; ++i) p.crust.basalt[i] = 7'000.0 * g.area[i];
+        const int e0 = g.cellEdges[0][0];
+        const auto& edge0 = g.edges[size_t(e0)];
+        const int over0 = edge0.left == 0 ? edge0.right : edge0.left;
+        p.crust.felsic[size_t(over0)] = 35'000.0 * g.area[size_t(over0)];
+        const geometry::Vec3 towardOver = edge0.normal * (edge0.left == 0 ? 1.0 : -1.0);
+        const geometry::Vec3 tangent = normalized(cross(g.centre[0], towardOver));
+        p.lid.velocity[0] = towardOver * 0.005 + tangent * 0.05; // 84 deg obliquity strike-slip
+        p.tectonics.damage.assign(n, 0.8f);
+        p.tectonics.underthrust.clear();
+        tectonics::SlabPathContact staged{};
+        staged.donor = 0;
+        staged.edge = e0;
+        staged.path.signedAttachedKg = 5.0e18;
+        tectonics::SlabPathParcel cold{};
+        cold.nearM = 0.0;
+        cold.farM = 50'000.0;
+        cold.intake.thermalThicknessM = 80'000.0;
+        cold.intake.basaltKelvin = 600.0;
+        cold.intake.basaltTemperatureSpanK = 200.0;
+        cold.intake.material.basalt = 1.0e12;
+        staged.path.pending.push_back(cold);
+        p.tectonics.underthrust.push_back(staged);
+        const double basBefore = p.crust.basalt[0];
+        std::vector<double> comp(g.edges.size(), 0.0), locClose(g.edges.size(), 0.0);
+        comp[size_t(e0)] = 5.0e12;
+        locClose[size_t(e0)] = 0.005;
+        tectonics::subductCrust(planet::planetSubductionContext(p), 1.0e6, nullptr, comp, {}, {}, locClose);
+        require(p.crust.basalt[0] == basBefore,
+                "Lallemand et al. (2005): staged trench rotating into >79 deg strike-slip transform stops feeding");
+    }
+
+    //    (c) Metric contactSecondRing cutoff (<= 250 km; Watts 2001): zero 2nd-ring flank leakage on L5.
+    {
+        const auto g5 = grid::makeIcoGrid(5);
+        const auto geom5 = rheology::prepareLidMomentumGeometry(g5, nullptr);
+        int secondRingTrisL5 = 0;
+        for (const auto& sr : geom5->contactSecondRing) secondRingTrisL5 += int(sr.count[0]) + int(sr.count[1]);
+        require(secondRingTrisL5 == 0,
+                "metric 250 km flexural stress horizon eliminates 480 km 2nd-ring flank compression leakage on L5");
+    }
+
+    //    (d) Dynamic slab dip propagates through ArcSupply into England & Wilkins (2004) arc melt supply.
+    {
+        auto pArc = planet::evolvePlanet(42, 0.0, 2);
+        const size_t n = size_t(pArc.grid->cells);
+        pArc.state.mantlePotentialKelvin = 1600.0;
+        pArc.climate.surfaceKelvin = 288.0;
+        pArc.state.surfaceThermalResponse = 0.0;
+        pArc.lid.solidLid.assign(n, 60'000.0f);
+        pArc.lid.divergence.assign(n, 0.0f);
+        pArc.crust.felsic.assign(n, 0.0);
+        pArc.crust.basalt.assign(n, 7'000.0 * pArc.grid->area[0]);
+        pArc.crust.sediment.assign(n, 0.0);
+        pArc.crust.basaltSediment.assign(n, 0.0);
+        std::fill(pArc.mantle.temp.begin(), pArc.mantle.temp.end(), 0.0);
+        std::fill(pArc.mantle.divergence.begin(), pArc.mantle.divergence.end(), 0.0);
+        const double activeLT = 1.0e10;
+        const tectonics::ArcSupply shallowArc{1.0e13, 2.0e11, 0.04 * activeLT, activeLT, petrology::SlabDefaultDipRad * activeLT};
+        const tectonics::ArcSupply steepArc{1.0e13, 2.0e11, 0.04 * activeLT, activeLT, (std::numbers::pi * 0.25) * activeLT};
+        const auto mShallow = magmatism::mantleMeltSupply(planet::planetMeltSupplyContext(pArc), 0, shallowArc, 1.0e6);
+        const auto mSteep = magmatism::mantleMeltSupply(planet::planetMeltSupplyContext(pArc), 0, steepArc, 1.0e6);
+        require(mSteep.arcVolume > mShallow.arcVolume,
+                "England & Wilkins (2004): steeper dynamic slab dip produces hotter corner flow and higher arc melt");
     }
 }
 

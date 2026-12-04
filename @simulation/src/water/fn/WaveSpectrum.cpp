@@ -96,12 +96,13 @@ WaveField computeWaveField(
     double hsWind = 0.0;
     double tpWind = 4.2;
     if (u10 > 0.25) {
-        // Dimensionless fetch X~ = g * F / U10^2; JONSWAP growth capped at Pierson-Moskowitz fully-developed sea.
+        // Pierson & Moskowitz (1964) fully-developed sea converted to U10 (U19.5/U10 = 1.07):
+        // Hs = 0.2092 * 1.07^2 * U10^2/g = 0.240 * U10^2/g, Tp = 7.163 * 1.07 * U10/g = 7.66 * U10/g.
         const double xTilde = (Gravity * fetch) / (u10 * u10);
         const double hsPm = 0.24 * (u10 * u10) / Gravity;
         const double hsJonswap = 0.0016 * (u10 * u10 / Gravity) * std::sqrt(xTilde);
         hsWind = std::min(hsJonswap, hsPm);
-        const double tpPm = 8.13 * (u10 / Gravity);
+        const double tpPm = 7.66 * (u10 / Gravity);
         const double tpJonswap = 0.286 * (u10 / Gravity) * core::exact::pow(xTilde, 0.33);
         tpWind = std::clamp(std::min(tpJonswap, tpPm), 2.2, 16.0);
     }
