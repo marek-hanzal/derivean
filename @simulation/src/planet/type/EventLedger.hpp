@@ -5,6 +5,7 @@
 #include "tectonics/type/MegathrustRupture.hpp"
 #include "weather/type/ExtremeStormEvent.hpp"
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <utility>
@@ -19,6 +20,10 @@ using EventPayload = std::variant<
     tectonics::MegathrustRupture,
     weather::ExtremeStormEvent>;
 
+inline double eventAgeYears(const EventPayload& payload) {
+    return std::visit([](const auto& p) { return p.ageYears; }, payload);
+}
+
 // Authoritative discriminated record of a major planetary shock for Deep-Time teleconnections and Day-Time tracking.
 struct PlanetaryEvent {
     uint64_t id{};
@@ -32,15 +37,28 @@ struct EventLedger {
 
     std::vector<PlanetaryEvent> events;
     uint64_t nextId{1};
+    double lastMegathrustAgeYears{-1.0e30};
+
+    static bool orderedBefore(const PlanetaryEvent& a, const PlanetaryEvent& b) {
+        const double ageA = eventAgeYears(a.payload);
+        const double ageB = eventAgeYears(b.payload);
+        if (ageA != ageB) return ageA < ageB;
+        return a.id < b.id;
+    }
+
+    void maintainOrderAndCap() {
+        std::sort(events.begin(), events.end(), orderedBefore);
+        if (events.size() > MaxStoredEvents) {
+            events.erase(events.begin(), events.begin() + std::ptrdiff_t(events.size() - MaxStoredEvents));
+        }
+    }
 
     void record(EventPayload payload) {
         events.push_back(PlanetaryEvent{
             .id = nextId++,
             .payload = std::move(payload),
         });
-        if (events.size() > MaxStoredEvents) {
-            events.erase(events.begin(), events.begin() + std::ptrdiff_t(events.size() - MaxStoredEvents));
-        }
+        maintainOrderAndCap();
     }
 
     // Spatial & temporal continuity clustering for multi-step volcanic provinces / LIPs / super-eruptions:
@@ -65,6 +83,7 @@ struct EventLedger {
                 existing->thermalEnergyJ += incoming.thermalEnergyJ;
                 existing->eruptedMassKg = totalMass;
                 existing->eruptedKm3 += incoming.eruptedKm3;
+                maintainOrderAndCap();
                 return true;
             }
         }
@@ -74,16 +93,18 @@ struct EventLedger {
     }
 
     // Records a great megathrust rupture subject to the slab-residence cooldown window.
+    // Tracks lastMegathrustAgeYears independently of MaxStoredEvents history trimming.
     bool recordMegathrust(const tectonics::MegathrustRupture& rupture,
                           double cooldownYears = tectonics::MegathrustCooldownYears) {
-        double lastQuakeAge = -1e30;
+        double lastQuakeAge = lastMegathrustAgeYears;
         for (auto it = events.rbegin(); it != events.rend(); ++it) {
             if (const auto* prev = std::get_if<tectonics::MegathrustRupture>(&it->payload)) {
-                lastQuakeAge = prev->ageYears;
+                lastQuakeAge = std::max(lastQuakeAge, prev->ageYears);
                 break;
             }
         }
         if (rupture.ageYears - lastQuakeAge < cooldownYears) return false;
+        lastMegathrustAgeYears = std::max(lastMegathrustAgeYears, rupture.ageYears);
         record(rupture);
         return true;
     }

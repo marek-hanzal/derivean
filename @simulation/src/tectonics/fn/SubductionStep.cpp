@@ -73,7 +73,8 @@ void subductCrustInto(const SubductionContext& scx, double dtYears, std::vector<
     double maficHost = 0.0;
     prepareSubductionColumns(scx, openedCells, cachedColumnLoads, workers, sc, anyDisconnectedCell, maficHost);
     const double drained = -core::exact::expm1(-dtYears / DeepSlabResidenceYears);
-    const double carbonatePerMafic = maficHost > 0.0 ? scx.carbonateMol / maficHost : 0.0;
+    const double carbonateBefore = scx.slabCarbon.carbonateMol ? *scx.slabCarbon.carbonateMol : 0.0;
+    const double carbonatePerMafic = maficHost > 0.0 ? carbonateBefore / maficHost : 0.0;
 
     SubductionTotals totals{};
     buildTrenchShadowMap(scx, compression, openedCells, anyDisconnectedCell, workers, sc, totals);
@@ -130,12 +131,12 @@ void subductCrustInto(const SubductionContext& scx, double dtYears, std::vector<
         }
     }
 
-    const double remainingCarbonate = scx.carbonateMol - totals.shallowCarbon;
+    const double remainingCarbonate = carbonateBefore - totals.shallowCarbon;
     const double directCarbon = maficHost > 0.0
         ? std::min(remainingCarbonate, initialCarbonate * (totals.sunkMaficHost / maficHost)) : 0.0;
     const double carbonateSinking = remainingCarbonate > 0.0 ? directCarbon / remainingCarbonate : 0.0;
-    if (scx.onSlabCarbon) {
-        scx.onSlabCarbon(scx.slabCarbonUser, {
+    if (scx.applySlabCarbon && scx.slabCarbon.carbonateMol) {
+        scx.applySlabCarbon(scx.slabCarbon, {
             .shallowRemovedMol = totals.shallowCarbon,
             .sinkingFraction = carbonateSinking,
             .drainedFraction = drained,

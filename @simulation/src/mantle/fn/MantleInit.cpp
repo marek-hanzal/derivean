@@ -29,10 +29,9 @@ double boundaryLayerRmsKelvin(double potentialKelvin, double surfaceKelvin) {
 }
 
 void updateDeepTimeState(MantleState& m, double timeYears) {
-    const double siderealSec = std::max(14400.0, astronomy::deepTimeAt(timeYears).siderealDay);
-    const double solarSec = std::max(14400.0, astronomy::solarDay(siderealSec));
-    m.dayHours = solarSec / 3600.0;
-    m.omega = 2.0 * std::numbers::pi / siderealSec;
+    const astronomy::PlanetaryRotation rot = astronomy::planetaryRotationAt(timeYears);
+    m.dayHours = rot.dayHours;
+    m.omega = rot.omegaRadPerSec;
     m.radiogenicHeat = radiogenicHeatAt(timeYears);
 }
 

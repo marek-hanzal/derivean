@@ -23,6 +23,7 @@ struct MacroDiagInput {
     const tectonics::TectonicsState& tectonics;
     const isostasy::TopographyState& topography;
     const ocean::OceanState& ocean;
+    std::span<const double> freshwaterLevel{};
     const mantle::MantleState* mantle{};
     double lithosphereM{};
     double ageYears{};
@@ -51,6 +52,8 @@ struct MacroDiagInput {
 
 // Connected mountain-belt geometry, structural basin/regime shares, and multi-scale relief sensors.
 struct OrogenBasinDiag {
+    double largestContiguousLandShare{}; // fraction of planet area in the largest connected subaerial land cluster
+    int largestContiguousLandCells{};    // Voronoi cell count of the largest connected subaerial land cluster
     int orogenBeltCount{};           // connected land components >= 1000 m above sea level
     double orogenCellShare{};        // fraction of land area in >= 1000 m belts
     double maxBeltLengthKm{};        // great-circle span of largest connected mountain belt

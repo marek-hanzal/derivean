@@ -288,13 +288,13 @@ void checkSlabRollbackAndBackArc() {
                 p.crust.basalt[size_t(i)] = 7'000.0 * area;
                 p.crust.felsic[size_t(i)] = 0.0;
             } else {
-                // Overriding plate: warm arc/back-arc margin (lon in [-0.45, 0]) backed by
-                // thicker stable continental/oceanic interior behind lon < -0.45.
+                // Overriding plate: warm hydrated arc/back-arc margin (lon in [-0.45, 0]) backed by
+                // thicker dry stable continental interior behind lon < -0.45.
                 const bool inBackArc = (lon <= 0.0 && lon > -0.45 && std::abs(c.z) <= 0.70);
                 p.lid.solidLid[size_t(i)] = inBackArc ? 40'000.0f : 90'000.0f;
                 p.crust.basalt[size_t(i)] = 7'000.0 * area;
                 p.crust.felsic[size_t(i)] = inBackArc ? 25'000.0 * area : 35'000.0 * area;
-                if (inBackArc) {
+                if (!inBackArc) {
                     p.topography.elevation[size_t(i)] = 200.0f;
                     p.ocean.oceanWet[size_t(i)] = 0;
                     p.ocean.marineCellM3[size_t(i)] = 0.0;

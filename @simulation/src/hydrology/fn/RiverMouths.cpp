@@ -128,7 +128,8 @@ void routeMarineMouths(HydrologyContext& ctx, RiverWorkspace& ws, double dtYears
                     const double wantedMud = area * bestDrop
                         * -core::approx::expm1(-mudRateMYr * hyperDtYears / std::max(bestDrop, 1.0));
                     if (wantedMud > 0.0) {
-                        const double priorRes = ctx.crust.alteredCrust.empty() ? 0.0 : ctx.crust.alteredCrust[cur].residue;
+                        const double priorRes = ctx.crust.alteredCrust.empty()
+                            ? 0.0 : ctx.crust.alteredCrust[cur].residue + ctx.crust.alteredCrust[cur].granulite;
                         const auto priorStocks = std::array{ctx.crust.felsic[cur], ctx.crust.basalt[cur] + priorRes,
                                                             ctx.crust.sediment[cur], ctx.crust.basaltSediment[cur]};
                         const auto coverCut = tectonics::cutCover(ctx.crust, cur, wantedMud);
@@ -139,7 +140,8 @@ void routeMarineMouths(HydrologyContext& ctx, RiverWorkspace& ws, double dtYears
                             : 0.0;
                         const auto rockCut = wantedRock > 0.0 ? tectonics::cutBedrock(ctx.crust, ctx.grid.area, cur, wantedRock) : tectonics::SurfaceCut{};
                         if (!exchange.empty()) {
-                            const double afterRes = ctx.crust.alteredCrust.empty() ? 0.0 : ctx.crust.alteredCrust[cur].residue;
+                            const double afterRes = ctx.crust.alteredCrust.empty()
+                                ? 0.0 : ctx.crust.alteredCrust[cur].residue + ctx.crust.alteredCrust[cur].granulite;
                             const auto afterStocks = std::array{ctx.crust.felsic[cur], ctx.crust.basalt[cur] + afterRes,
                                                                 ctx.crust.sediment[cur], ctx.crust.basaltSediment[cur]};
                             for (size_t part = 0; part < 4; ++part)

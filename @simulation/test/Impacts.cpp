@@ -837,26 +837,21 @@ void testImpacts() {
                 "window-integrated dust injection conserves total aerosol mass identically across 2h vs 15m steps");
     }
 
-    // 13. #57-3: CHILI radiative benchmark override enforces fixed Bond albedo (0.10 vs 0.30) and clouds=OFF.
+    // 13. #57-3: Explicit CHILI radiative benchmark option enforces fixed Bond albedo (0.10 vs 0.30) and clouds=OFF.
     {
-        const radiation::HeatContext ctx = planetHeatContext(drySurface);
+        radiation::HeatContext ctx = planetHeatContext(drySurface);
         const radiation::DryGasColumn dry{.carbonWeightPa = 1.96e7, .oxygenWeightPa = 0.0};
-        radiation::PlanetRadiativeState rad010{}, rad030{};
-        {
-            const radiation::ScopedRadiativeOverride guard(radiation::RadiativeBenchmarkOverride{.fixedBondAlbedo = 0.10, .disableClouds = true});
-            const radiation::PlanetClouds cl = radiation::preparePlanetClouds(ctx, dry, 1.0e4, 1500.0, 238.0, 100.0, true);
-            require(cl.stock.massKgM2() == 0.0, "CHILI override disables cloud deck formation");
-            rad010 = radiation::evaluatePlanetRadiation(ctx, cl, dry, 1.0e4, 0.0, 1500.0, 238.0, true);
-        }
-        {
-            const radiation::ScopedRadiativeOverride guard(radiation::RadiativeBenchmarkOverride{.fixedBondAlbedo = 0.30, .disableClouds = true});
-            const radiation::PlanetClouds cl = radiation::preparePlanetClouds(ctx, dry, 1.0e4, 1500.0, 238.0, 100.0, true);
-            rad030 = radiation::evaluatePlanetRadiation(ctx, cl, dry, 1.0e4, 0.0, 1500.0, 238.0, true);
-        }
+        ctx.benchmark = {.fixedBondAlbedo = 0.10, .disableClouds = true};
+        const radiation::PlanetClouds cl010 = radiation::preparePlanetClouds(ctx, dry, 1.0e4, 1500.0, 238.0, 100.0, true);
+        require(cl010.stock.massKgM2() == 0.0, "CHILI benchmark option disables cloud deck formation");
+        const radiation::PlanetRadiativeState rad010 = radiation::evaluatePlanetRadiation(ctx, cl010, dry, 1.0e4, 0.0, 1500.0, 238.0, true);
+        ctx.benchmark = {.fixedBondAlbedo = 0.30, .disableClouds = true};
+        const radiation::PlanetClouds cl030 = radiation::preparePlanetClouds(ctx, dry, 1.0e4, 1500.0, 238.0, 100.0, true);
+        const radiation::PlanetRadiativeState rad030 = radiation::evaluatePlanetRadiation(ctx, cl030, dry, 1.0e4, 0.0, 1500.0, 238.0, true);
         require(std::abs(rad010.bondAlbedo - 0.10) < 1e-12 && std::abs(rad030.bondAlbedo - 0.30) < 1e-12
                     && rad010.cloudLongwaveWm2 == 0.0 && rad030.cloudLongwaveWm2 == 0.0
                     && rad010.absorbedWm2 > rad030.absorbedWm2 + 40.0,
-                "CHILI radiative override strictly respects 0.10 vs 0.30 Bond albedo with clouds disabled");
+                "CHILI radiative benchmark option strictly respects 0.10 vs 0.30 Bond albedo with clouds disabled");
     }
 
     std::cout << "PASS [Impacts] chelyabinsk=" << chelyabinsk.airburstAltM * 0.001

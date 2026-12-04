@@ -43,9 +43,14 @@ void exchangeCrustCell(const CrustExchangeInput& in, std::size_t idx, const Crus
     const double hotRoot = std::clamp((column.basaltBaseM - rigidDepth)
         * (column.basaltDensityKgM3 / petrology::BasaltDensity), 0.0, std::min(basaltM, column.crustM));
     double remeltM = 0.0;
-    if (hotRoot > 0.0 && ctx.basalDiffSqM2 > 0.0) {
-        const double remSq = hotRoot * hotRoot - ctx.basalDiffSqM2;
-        remeltM = remSq > 0.0 ? ctx.basalDiffSqM2 / (hotRoot + std::sqrt(remSq)) : hotRoot;
+    if (hotRoot > 0.0 && ctx.seconds > 0.0) {
+        // Basal convective-conductive ablation of sub-lithospheric mafic roots immersed in
+        // asthenosphere across the ~8 km convective thermal boundary layer (Davies 1994;
+        // Sleep 1994; Turcotte & Schubert 2014 §4.15, credits/planet.md).
+        constexpr double BasalAblationLayerM = 8'000.0;
+        const double meltFrac = -core::approx::expm1(
+            -ctx.seconds * mantle::SilicateThermalDiffusivity / (BasalAblationLayerM * BasalAblationLayerM));
+        remeltM = hotRoot * meltFrac;
     }
     const double remelted = std::min(in.crust.basalt[idx], area * remeltM);
     auto* altered = ctx.hasAltered ? &in.crust.alteredCrust[idx] : nullptr;
@@ -193,14 +198,13 @@ void exchangeCrustCell(const CrustExchangeInput& in, std::size_t idx, const Crus
                     in.crust.basaltSediment[idx] -= bLith;
                     in.crust.basalt[idx] += bLith;
                 }
-                if (altered && altered->shallowWater > 0.0) {
+                if (altered && altered->sedimentPoreWater > 0.0) {
                     const double felAfterM = in.crust.sediment[idx] / area;
                     const double basAfterM = in.crust.basaltSediment.empty() ? 0.0 : in.crust.basaltSediment[idx] / area;
                     const auto after = petrology::compactSedimentColumn(felAfterM, basAfterM, 0.0);
-                    const double heldPore = std::min(altered->shallowWater, area * before.poreHeightM);
-                    const double expelledPore = std::max(0.0, heldPore - area * after.poreHeightM);
+                    const double expelledPore = std::max(0.0, altered->sedimentPoreWater - area * after.poreHeightM);
                     if (expelledPore > 0.0) {
-                        altered->shallowWater -= expelledPore;
+                        altered->sedimentPoreWater -= expelledPore;
                         localSurfaceWater += expelledPore;
                     }
                 }

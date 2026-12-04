@@ -29,8 +29,8 @@ void remeltOpenCrust(const RemeltCrustContext& ctx) {
         returnedFelsic += ctx.crust.felsic[i] + ctx.crust.sediment[i];
         if (!ctx.crust.alteredCrust.empty()) {
             auto& altered = ctx.crust.alteredCrust[i];
-            returnedBasalt += altered.residue;
-            dissolvedWater += altered.shallowWater + altered.buriedWater;
+            returnedBasalt += altered.residue + altered.granulite;
+            dissolvedWater += altered.shallowWater + altered.buriedWater + altered.sedimentPoreWater;
             altered = {};
         }
         ctx.crust.basalt[i] = ctx.crust.basaltSediment[i] = ctx.crust.felsic[i] = ctx.crust.sediment[i] = 0.0;
@@ -52,7 +52,6 @@ void exchangeCrust(const CrustExchangeInput& in, double dtYears, core::Workers* 
     const CrustExchangeContext ctx{
         .dtYears = dtYears,
         .seconds = seconds,
-        .basalDiffSqM2 = 2.0 * mantle::SilicateThermalDiffusivity * std::max(0.0, seconds),
         .radScale = mantle::radiogenicHeatAt(in.ageYears),
         .hasLid = !in.lid.solidLid.empty(),
         .hasAltered = !in.crust.alteredCrust.empty(),

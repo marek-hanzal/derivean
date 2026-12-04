@@ -123,11 +123,13 @@ bool readPlanetCore(BinReader& r, const CheckpointHeader& header, Planet& p) {
 
     r.vecPod(p.volcanism.feed);
     r.pod(p.events.nextId);
+    r.pod(p.events.lastMegathrustAgeYears);
     uint64_t eventCount = 0;
     r.pod(eventCount);
     if (!r.ok || eventCount > 65536) return false;
     p.events.events.resize(size_t(eventCount));
     for (auto& e : p.events.events) readEvent(r, e);
+    p.events.maintainOrderAndCap();
     return r.ok;
 }
 

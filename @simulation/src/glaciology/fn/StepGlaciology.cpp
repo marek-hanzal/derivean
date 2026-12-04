@@ -1,13 +1,17 @@
 #include "glaciology/fn/StepGlaciology.hpp"
 
+#include "astronomy/constant/Sky.hpp"
 #include "core/service/Workers.hpp"
 #include "glaciology/constant/Ice.hpp"
 #include "glaciology/fn/GiaRelaxation.hpp"
+#include "glaciology/fn/GlacialBasalHeat.hpp"
 #include "glaciology/fn/IceMassBalance.hpp"
 #include "glaciology/fn/ShallowIceFlow.hpp"
 #include "grid/type/IcoGrid.hpp"
 #include "ocean/constant/SeaLevel.hpp"
+#include "ocean/fn/Marine.hpp"
 #include "petrology/constant/Crust.hpp"
+#include "physics/constant/Earth.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -17,7 +21,8 @@ namespace derivean::glaciology {
 namespace {
 
 struct GlaciologyScratch {
-    std::vector<double> bedTempK, iceSurfTempK, bedPrecipMYr, geothermalWm2, hIceM, dhMbM;
+    std::vector<uint8_t> submergedMask;
+    std::vector<double> bedTempK, iceSurfTempK, bedPrecipMYr, geothermalWm2, hIceM, dhMbM, basalWarmFactor, basalMeltM;
     ShallowIceScratch sia;
 };
 
@@ -28,7 +33,6 @@ void ensureIceStateSize(IceState& ice, size_t n) {
     if (ice.fluxIntegralM2.size() != n) ice.fluxIntegralM2.assign(n, 0.0f);
 }
 
-// Reconciles marine cell volumes conservatively for a signed ocean->ice water transfer `deltaIceWaterM3`.
 void applyMarineWaterTransfer(ocean::OceanState& ocean, double deltaIceWaterM3, bool localSurface) {
     if (deltaIceWaterM3 == 0.0) return;
     if (localSurface && !ocean.marineCellM3.empty()) {
@@ -42,14 +46,30 @@ void applyMarineWaterTransfer(ocean::OceanState& ocean, double deltaIceWaterM3, 
             const double scale = std::max(0.0, 1.0 - deltaIceWaterM3 / marineSum);
             double newSum = 0.0;
             for (double& cell : ocean.marineCellM3) { cell *= scale; newSum += cell; }
-            const double residual = (marineSum - deltaIceWaterM3) - newSum;
-            ocean.marineCellM3[maxIdx] = std::max(0.0, ocean.marineCellM3[maxIdx] + residual);
+            ocean.marineCellM3[maxIdx] = std::max(0.0, ocean.marineCellM3[maxIdx] + ((marineSum - deltaIceWaterM3) - newSum));
         } else if (deltaIceWaterM3 < 0.0) {
             const double share = (-deltaIceWaterM3) / double(ocean.marineCellM3.size());
             for (double& cell : ocean.marineCellM3) cell += share;
         }
     }
     ocean.surfaceWater = std::max(0.0, ocean.surfaceWater - deltaIceWaterM3);
+}
+
+// Grounded continental ice sheets occupy subaerial land only; open ocean, isolated marine basins,
+// and deep inland lakes form floating sea/lake ice separately (ocean::seaIce, water::FreshwaterIce).
+bool isCellSubmerged(const GlaciologyContext& ctx, size_t i, bool hasOcean) {
+    const double elev = double(ctx.elevation[i]);
+    return (hasOcean && ctx.ocean.oceanWet[i] != 0)
+        || (ocean::marineLevelAt(ctx.ocean, ctx.elevation, i) > elev)
+        || (i < ctx.ocean.marineCellM3.size() && ctx.ocean.marineCellM3[i] > 0.0)
+        || (i < ctx.freshwaterLevel.size() && double(ctx.freshwaterLevel[i]) > elev)
+        || (i < ctx.freshwaterCellM3.size() && ctx.freshwaterCellM3[i] > 0.0);
+}
+
+template<class Fn>
+void forGlacierCells(size_t n, core::Workers* workers, Fn&& fn) {
+    if (workers && n >= 2048) workers->parallelFor(int(n), fn, 512);
+    else fn(0, int(n));
 }
 
 } // namespace
@@ -66,26 +86,19 @@ double stepGlaciology(GlaciologyContext& ctx, double dtYears, core::Workers* wor
     const size_t n = size_t(grid.cells);
     if (n == 0 || ctx.elevation.size() != n || !(dtYears > 0.0)) return 0.0;
     ensureIceStateSize(ctx.ice, n);
-
     if (!((ctx.ocean.surfaceWater + ctx.iceSheetWaterM3) > 0.0)) {
         relaxGiaLoad(ctx.ice, dtYears, ctx.mantlePotentialKelvin, workers);
         return 0.0;
     }
 
-    const bool hasOcean = ctx.ocean.surfaceWater > 0.0
-        && ctx.ocean.seaLevel != ocean::DryWaterLevel
-        && ctx.ocean.oceanWet.size() == n;
+    const bool hasOcean = ctx.ocean.surfaceWater > 0.0 && ctx.ocean.seaLevel != ocean::DryWaterLevel && ctx.ocean.oceanWet.size() == n;
     const double refElev = hasOcean ? ctx.ocean.seaLevel : 0.0;
     const MassBalanceForcing forcing = buildMassBalanceForcing(
         ctx.co2Bar, ctx.oxygenBar, ctx.surfacePressurePa, ctx.surfaceKelvin,
         ctx.tropopauseKelvin, refElev, ctx.surfaceThermalResponse, hasOcean);
-
-    bool useSpatialPrecip = (ctx.precipitation.size() == n);
-    if (useSpatialPrecip) {
-        double precipSum = 0.0;
-        for (size_t i = 0; i < n; ++i) precipSum += double(ctx.precipitation[i]);
-        if (!(precipSum > 0.0)) useSpatialPrecip = false;
-    }
+    // Authoritative spatial precipitation (including valid all-zero arid states) is respected;
+    // the analytic fallback applies only when no spatial precipitation field was supplied.
+    const bool useSpatialPrecip = (ctx.precipitation.size() == n);
     bool useSpatialTemp = (ctx.temperature.size() == n);
     if (useSpatialTemp) {
         double tempArea = 0.0, areaSum = 0.0;
@@ -96,35 +109,31 @@ double stepGlaciology(GlaciologyContext& ctx, double dtYears, core::Workers* wor
 
     static thread_local GlaciologyScratch tlsWs;
     GlaciologyScratch& ws = tlsWs;
+    ws.submergedMask.resize(n);
     ws.bedTempK.resize(n); ws.iceSurfTempK.resize(n); ws.bedPrecipMYr.resize(n);
-    ws.geothermalWm2.resize(n); ws.hIceM.resize(n); ws.dhMbM.resize(n);
+    ws.geothermalWm2.resize(n); ws.hIceM.resize(n); ws.dhMbM.resize(n); ws.basalWarmFactor.resize(n); ws.basalMeltM.resize(n);
 
     const bool hasMantleT = ctx.mantleTemp.size() == n;
     const bool hasGeotherm = ctx.geotherm.size() == n;
-    const auto prepCells = [&](int begin, int end) {
+    forGlacierCells(n, workers, [&](int begin, int end) {
         for (int c = begin; c < end; ++c) {
             const size_t i = size_t(c);
-            const bool wet = hasOcean && ctx.ocean.oceanWet[i] != 0;
-            const double bedT = useSpatialTemp
-                ? double(ctx.temperature[i])
-                : bedSurfaceTemperatureK(grid.centre[i].z, double(ctx.elevation[i]),
-                                         hasMantleT ? double(ctx.mantleTemp[i]) : 0.0, forcing);
+            const bool wet = isCellSubmerged(ctx, i, hasOcean);
+            ws.submergedMask[i] = wet ? 1u : 0u;
+            const double bedT = useSpatialTemp ? double(ctx.temperature[i])
+                : bedSurfaceTemperatureK(grid.centre[i].z, double(ctx.elevation[i]), hasMantleT ? double(ctx.mantleTemp[i]) : 0.0, forcing);
             ws.bedTempK[i] = bedT;
             ws.bedPrecipMYr[i] = wet ? 0.0
-                : (useSpatialPrecip ? std::max(0.0, double(ctx.precipitation[i]))
-                                    : (hasOcean ? fallbackPrecipitationMYr(bedT) : 0.0));
-            ws.geothermalWm2[i] = (hasGeotherm && ctx.geotherm[i] > 0.0f)
-                ? petrology::FelsicConductivity * double(ctx.geotherm[i]) : 0.065;
+                : (useSpatialPrecip ? std::max(0.0, double(ctx.precipitation[i])) : (hasOcean ? fallbackPrecipitationMYr(bedT) : 0.0));
+            ws.geothermalWm2[i] = (hasGeotherm && ctx.geotherm[i] > 0.0f) ? petrology::FelsicConductivity * double(ctx.geotherm[i]) : 0.065;
             ws.hIceM[i] = wet ? 0.0 : std::max(0.0, double(ctx.ice.thicknessM[i]));
         }
-    };
-    if (workers && n >= 2048) workers->parallelFor(int(n), prepCells, 512);
-    else prepCells(0, int(n));
+    });
 
     double maxInitialIce = 0.0, minDryTempK = 1.0e9, peakAccumRateMYr = 0.0;
     for (size_t i = 0; i < n; ++i) {
         maxInitialIce = std::max(maxInitialIce, ws.hIceM[i]);
-        if (!hasOcean || ctx.ocean.oceanWet[i] == 0) {
+        if (ws.submergedMask[i] == 0u) {
             minDryTempK = std::min(minDryTempK, ws.bedTempK[i]);
             peakAccumRateMYr = std::max(peakAccumRateMYr, ws.bedPrecipMYr[i]);
         }
@@ -139,24 +148,19 @@ double stepGlaciology(GlaciologyContext& ctx, double dtYears, core::Workers* wor
     const int substeps = std::clamp(int(std::ceil(std::max(peakAccumRateMYr, 0.05) * dtYears / TargetSubstepMaxDhM)), 1, MaxSubsteps);
     const double dtSub = dtYears / double(substeps);
     const double maxTotalIceWaterM3 = std::max(0.0, ctx.ocean.surfaceWater - ctx.freshwaterVolumeM3) + ctx.iceSheetWaterM3;
+    constexpr double RhoG = IceDensityKgM3 * physics::Gravity;
+    constexpr double CreepCoeff = 2.0 / (GlenExponentN + 2.0);
 
     for (int step = 0; step < substeps; ++step) {
-        const auto evalMb = [&](int begin, int end) {
+        forGlacierCells(n, workers, [&](int begin, int end) {
             for (int c = begin; c < end; ++c) {
                 const size_t i = size_t(c);
-                if (hasOcean && ctx.ocean.oceanWet[i] != 0) {
-                    ws.iceSurfTempK[i] = ws.bedTempK[i];
-                    ws.dhMbM[i] = 0.0;
-                    continue;
-                }
-                const auto mb = evaluateSurfaceMassBalance(
-                    ws.bedTempK[i], ws.hIceM[i], std::abs(grid.centre[i].z), ws.bedPrecipMYr[i], forcing);
+                if (ws.submergedMask[i] != 0u) { ws.iceSurfTempK[i] = ws.bedTempK[i]; ws.dhMbM[i] = 0.0; continue; }
+                const auto mb = evaluateSurfaceMassBalance(ws.bedTempK[i], ws.hIceM[i], std::abs(grid.centre[i].z), ws.bedPrecipMYr[i], forcing);
                 ws.iceSurfTempK[i] = mb.iceSurfaceKelvin;
                 ws.dhMbM[i] = mb.netBalanceIceMYr * dtSub;
             }
-        };
-        if (workers && n >= 2048) workers->parallelFor(int(n), evalMb, 512);
-        else evalMb(0, int(n));
+        });
 
         double currentIceWaterM3 = 0.0, requestedAccumWaterM3 = 0.0, meltReturnWaterM3 = 0.0;
         for (size_t i = 0; i < n; ++i) {
@@ -168,30 +172,58 @@ double stepGlaciology(GlaciologyContext& ctx, double dtYears, core::Workers* wor
         const double accumScale = requestedAccumWaterM3 > availForAccumM3 && requestedAccumWaterM3 > 0.0
             ? (availForAccumM3 / requestedAccumWaterM3) : 1.0;
 
-        const auto applyMb = [&](int begin, int end) {
+        // Pass A: commit surface mass balance into an immutable post-MB thickness field.
+        forGlacierCells(n, workers, [&](int begin, int end) {
             for (int c = begin; c < end; ++c) {
                 const size_t i = size_t(c);
-                if (hasOcean && ctx.ocean.oceanWet[i] != 0) continue;
+                if (ws.submergedMask[i] != 0u) { ws.hIceM[i] = 0.0; continue; }
                 const double dh = ws.dhMbM[i] > 0.0 ? (ws.dhMbM[i] * accumScale) : ws.dhMbM[i];
                 ws.hIceM[i] = std::max(0.0, ws.hIceM[i] + dh);
             }
-        };
-        if (workers && n >= 2048) workers->parallelFor(int(n), applyMb, 512);
-        else applyMb(0, int(n));
-
-        stepShallowIceFlow(grid, ctx.elevation,
-                           hasOcean ? std::span<const uint8_t>(ctx.ocean.oceanWet) : std::span<const uint8_t>{},
-                           refElev, ws.iceSurfTempK, ws.geothermalWm2, ws.hIceM,
-                           ctx.ice.fluxIntegralM2, dtSub, ws.sia, workers);
-
-        const auto accumOcc = [&](int begin, int end) {
+        });
+        // Pass B: read-only basal thermal & melt evaluation over the immutable post-MB field.
+        forGlacierCells(n, workers, [&](int begin, int end) {
             for (int c = begin; c < end; ++c) {
-                if (ws.hIceM[size_t(c)] > GroundedIceOccupancyThresholdM)
-                    ctx.ice.occupancyYears[size_t(c)] += float(dtSub);
+                const size_t i = size_t(c);
+                ws.basalWarmFactor[i] = 0.0;
+                ws.basalMeltM[i] = 0.0;
+                if (ws.submergedMask[i] != 0u || !(ws.hIceM[i] > 0.0)) continue;
+                const double hAfterMb = ws.hIceM[i];
+                const double sI = double(ctx.elevation[i]) + hAfterMb;
+                double maxSlope = 0.0;
+                for (uint8_t k = 0; k < grid.degree[i]; ++k) {
+                    const size_t nb = size_t(grid.neighbors[i][k]);
+                    const double sNb = ws.submergedMask[nb] != 0u
+                        ? std::max(double(ctx.elevation[nb]), refElev) : (double(ctx.elevation[nb]) + ws.hIceM[nb]);
+                    maxSlope = std::max(maxSlope, std::max(0.0, sI - sNb) / std::max(1.0, grid.edges[size_t(grid.cellEdges[i][k])].distance));
+                }
+                const double dh = ws.dhMbM[i] > 0.0 ? (ws.dhMbM[i] * accumScale) : ws.dhMbM[i];
+                const double tauBPa = std::min(IceBasalYieldStressPa, RhoG * hAfterMb * maxSlope);
+                const double aGlenYr = glenRateFactorPa3S(ws.iceSurfTempK[i]) * astronomy::JulianYear;
+                const double qDefWm2 = tauBPa * (CreepCoeff * aGlenYr * (tauBPa * tauBPa * tauBPa) * hAfterMb / astronomy::JulianYear);
+                const BasalThermalState basal = evaluateBasalThermalState({
+                    .iceThicknessM = hAfterMb, .surfaceKelvin = ws.iceSurfTempK[i],
+                    .geothermalFluxWm2 = ws.geothermalWm2[i], .frictionalFluxWm2 = qDefWm2,
+                    .netAccumMYr = dh > 0.0 ? (dh / dtSub) : 0.0,
+                });
+                ws.basalWarmFactor[i] = basal.warmBedFactor;
+                ws.basalMeltM[i] = std::min(hAfterMb, basal.basalMeltMPerYr * dtSub);
             }
-        };
-        if (workers && n >= 2048) workers->parallelFor(int(n), accumOcc, 512);
-        else accumOcc(0, int(n));
+        });
+        // Pass C: apply basal melt separately so Pass B never observes concurrent writes.
+        forGlacierCells(n, workers, [&](int begin, int end) {
+            for (int c = begin; c < end; ++c) {
+                const size_t i = size_t(c);
+                if (ws.basalMeltM[i] > 0.0) ws.hIceM[i] = std::max(0.0, ws.hIceM[i] - ws.basalMeltM[i]);
+            }
+        });
+
+        stepShallowIceFlow(grid, ctx.elevation, ws.submergedMask, refElev, ws.iceSurfTempK, ws.geothermalWm2,
+                           ws.hIceM, ctx.ice.fluxIntegralM2, dtSub, ws.sia, workers, ws.basalWarmFactor);
+        forGlacierCells(n, workers, [&](int begin, int end) {
+            for (int c = begin; c < end; ++c)
+                if (ws.hIceM[size_t(c)] > GroundedIceOccupancyThresholdM) ctx.ice.occupancyYears[size_t(c)] += float(dtSub);
+        });
     }
 
     double newIceWaterM3 = 0.0;
@@ -207,11 +239,9 @@ double stepGlaciology(GlaciologyContext& ctx, double dtYears, core::Workers* wor
             newIceWaterM3 += double(ctx.ice.thicknessM[i]) * grid.area[i] * IceToWaterRatio;
         }
     }
-
     const double deltaIceWaterM3 = newIceWaterM3 - ctx.iceSheetWaterM3;
     applyMarineWaterTransfer(ctx.ocean, deltaIceWaterM3, ctx.localSurface);
     ctx.iceSheetWaterM3 = newIceWaterM3;
-
     relaxGiaLoad(ctx.ice, dtYears, ctx.mantlePotentialKelvin, workers);
     return deltaIceWaterM3;
 }

@@ -31,7 +31,7 @@ Tackley, P. J. (2000). Self-consistent generation of tectonic plates in time-dep
 Parsons, B., Sclater, J. G. (1977). An analysis of the variation of ocean floor bathymetry and heat flow with age. *Journal of Geophysical Research* 82(5), 803–827. doi:10.1029/JB082i005p00803
 
 Stein, C. A., Stein, S. (1992). A model for the global variation in oceanic depth and heat flow with lithospheric age. *Nature* 359(6391), 123–129. doi:10.1038/359123a0
-- **Reference data:** bimodal continental/oceanic hypsometry (`> 1.8 km` peak separation; Earth `~4.5 km`), Tackley plateness `P1 = 1 - f_80 / 0.6` measuring strain-rate localization onto plate boundaries, and negative `sqrt(age)` oceanic bathymetry subsidence correlation.
+- **Reference data:** bimodal continental (`>= 0 m`) vs abyssal oceanic basin (`< -500 m`, below the continental shelf break; Cogley 1984) hypsometry (`> 1.8 km` peak separation; Earth `~4.5 km`), Tackley plateness `P1 = 1 - f_80 / 0.6` measuring strain-rate localization onto plate boundaries, and negative `sqrt(age)` bathymetry subsidence correlation evaluated on normal basaltic seafloor (`felsic < 1 km`, `1 < basalt <= 12 km`, excluding rifted continental margins and anomalous oceanic plateaus; Parsons & Sclater 1977 §2; Stein & Stein 1992).
 - **Compared by:** `@simulation/src/geomorphology/fn/MeasureTectonicDiag.cpp`, `@simulation/src/geomorphology/fn/MacroDiagnostics.cpp`, `@simulation/test/MacroGeomorphology.cpp`.
 
 ### Meybeck, Green and Vörösmarty 2001: relief classes

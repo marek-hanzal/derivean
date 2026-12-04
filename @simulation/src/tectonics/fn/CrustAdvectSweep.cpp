@@ -65,6 +65,8 @@ void gatherImpl(const CrustTransportContext& ctx, const grid::IcoGrid& mesh,
                     if (hasAltered) {
                         acc.tracers.shallowWater += se.tracers.shallowWater;
                         acc.tracers.buriedWater += se.tracers.buriedWater;
+                        acc.tracers.sedimentPoreWater += se.tracers.sedimentPoreWater;
+                        acc.tracers.granulite += se.tracers.granulite;
                     }
                     if (hasMelt && ws.edgeHasMelt[e]) {
                         const ColumnMelt& sm = ws.shippedMelt[e];
@@ -101,7 +103,7 @@ void gatherImpl(const CrustTransportContext& ctx, const grid::IcoGrid& mesh,
                 ctx.crust.sediment[idx] = acc.stock[FelsicSediment];
                 ctx.crust.basaltSediment[idx] = acc.stock[BasaltSediment];
                 if (hasLid) ctx.lid.solidLid[idx] = float(acc.stock[Lid] * invA);
-                if (hasAltered) ctx.crust.alteredCrust[idx] = {acc.tracers.shallowWater, acc.tracers.buriedWater, acc.stock[Residue]};
+                if (hasAltered) ctx.crust.alteredCrust[idx] = {acc.tracers.shallowWater, acc.tracers.buriedWater, acc.stock[Residue], acc.tracers.sedimentPoreWater, acc.tracers.granulite};
                 ctx.crust.crustAge[idx] = basalt > 0.0 ? float(acc.tracers.ageMoment / basalt) : 0.0f;
                 const double support = hasLid ? acc.stock[Lid] : (felsic + basalt);
                 ctx.tectonics.damage[idx] = support > 0.0

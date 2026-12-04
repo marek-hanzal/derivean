@@ -22,6 +22,7 @@ geomorphology::MacroDiagInput planetMacroDiagInput(const Planet& planet) {
         .tectonics = planet.tectonics,
         .topography = planet.topography,
         .ocean = planet.ocean,
+        .freshwaterLevel = planet.hydrology.freshwaterLevel,
         .mantle = &planet.mantle,
         .lithosphereM = planet.state.lithosphereM,
         .ageYears = planet.time,

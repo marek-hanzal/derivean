@@ -22,7 +22,7 @@ namespace derivean::weather {
 SpectralAir makeSpectralAir(const SpectralAirContext& ctx, int truncation) {
     SpectralAir air;
     air.basis = *spectral::sharedSpectralBasis(truncation);
-    air.rotation = 2.0 * std::numbers::pi / astronomy::deepTimeAt(ctx.time).siderealDay;
+    air.rotation = astronomy::planetaryRotationAt(ctx.time).omegaRadPerSec;
     air.volcanic.datumM = weatherDatum(ctx.climate);
 
     const spectral::SpectralBasis& b = air.basis;

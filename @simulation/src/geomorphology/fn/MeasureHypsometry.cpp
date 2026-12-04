@@ -2,6 +2,7 @@
 
 #include "grid/fn/IcoGrid.hpp"
 #include "ocean/constant/SeaLevel.hpp"
+#include "ocean/fn/Marine.hpp"
 #include "tectonics/fn/ColumnLoad.hpp"
 #include "tectonics/fn/LidCooling.hpp"
 #include "tectonics/fn/CrustCut.hpp"
@@ -27,13 +28,26 @@ double weightedQuantile(std::vector<std::pair<double, double>>& samples, double 
     return samples.back().first;
 }
 
+bool isMarineFlooded(const HypsometryInput& input, size_t idx, bool hasOcean) {
+    if (hasOcean && input.ocean.oceanWet[idx] != 0) return true;
+    const double elev = double(input.topography.elevation[idx]);
+    if (ocean::marineLevelAt(input.ocean, input.topography.elevation, idx) > elev) return true;
+    if (idx < input.ocean.marineCellM3.size() && input.ocean.marineCellM3[idx] > 0.0) return true;
+    return false;
+}
+
+bool isLakeFlooded(const HypsometryInput& input, size_t idx) {
+    return idx < input.freshwaterLevel.size()
+        && double(input.freshwaterLevel[idx]) > double(input.topography.elevation[idx]);
+}
+
 // Steepest-descent connectivity to ocean cells on the planet grid (Meybeck et al. 2001).
 std::vector<uint8_t> endsInland(const HypsometryInput& input, bool hasOcean) {
     const grid::IcoGrid& grid = *input.grid;
     const int n = grid.cells;
     std::vector<int32_t> next(size_t(n), -1);
     for (int i = 0; i < n; ++i) {
-        if (hasOcean && input.ocean.oceanWet[size_t(i)] != 0) continue;
+        if (isMarineFlooded(input, size_t(i), hasOcean)) continue;
         double lowest = double(input.topography.elevation[size_t(i)]);
         int32_t best = -1;
         const uint8_t deg = grid.degree[size_t(i)];
@@ -59,7 +73,7 @@ std::vector<uint8_t> endsInland(const HypsometryInput& input, bool hasOcean) {
         }
         const uint8_t ans = inland[size_t(cur)] != 2
             ? inland[size_t(cur)]
-            : uint8_t(!(hasOcean && input.ocean.oceanWet[size_t(cur)] != 0));
+            : uint8_t(!isMarineFlooded(input, size_t(cur), hasOcean));
         inland[size_t(cur)] = ans;
         for (int32_t c : path) inland[size_t(c)] = ans;
     }
@@ -96,7 +110,8 @@ Hypsometry measureHypsometry(const HypsometryInput& input) {
         const size_t idx = size_t(i);
         const double a = grid.area[idx];
         totalArea += a;
-        const bool isOcean = h.hasOcean && input.ocean.oceanWet[idx] != 0;
+        const bool isMarine = isMarineFlooded(input, idx, h.hasOcean);
+        const bool isLake = !isMarine && isLakeFlooded(input, idx);
         const double rel = h.hasOcean ? double(input.topography.elevation[idx]) - input.ocean.seaLevel : double(input.topography.elevation[idx]);
         const double fKm = (!input.crust.felsic.empty() ? input.crust.felsic[idx] / a : 0.0) / 1000.0;
         const double bKm = (!input.crust.basalt.empty() ? input.crust.basalt[idx] / a : 0.0) / 1000.0;
@@ -104,7 +119,7 @@ Hypsometry measureHypsometry(const HypsometryInput& input) {
         const double lidKm = tectonics::lithosphereDepthAt(input.lid, input.lithosphereM, idx) / 1000.0;
         const double keel = tectonics::cratonShareAt(input.crust, idx);
 
-        if (isOcean) {
+        if (isMarine) {
             oceanArea += a;
             oceanElevSum += a * rel;
             ocnBas += a * bKm;
@@ -116,7 +131,7 @@ Hypsometry measureHypsometry(const HypsometryInput& input) {
                 shelfBas += a * bKm;
                 shelfSed += a * sKm;
             }
-        } else {
+        } else if (!isLake) {
             landArea += a;
             landElevSum += a * rel;
             landFel += a * fKm;

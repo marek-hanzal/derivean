@@ -6,7 +6,7 @@
 namespace derivean::tectonics {
 
 // Barth-Jespersen / CICSAM column shipping with fused 8-lane SIMD neighbor stencil,
-// split 96 B core + sparse 72 B melt edges, and exact double remainder conservation.
+// split 112 B core + sparse 72 B melt edges, and exact double remainder conservation.
 void shipColumn(const grid::IcoGrid& mesh, const CrustTransportGeometry& geometry, int cell,
                 CrustTransportWorkspace& ws, const std::size_t* activeCoreHosts, std::size_t activeCoreCount,
                 bool hasLid, bool hasAltered, bool hasMelt, bool hasCraton, bool hasFaultSlip, bool hasFabric) {
@@ -133,6 +133,36 @@ void shipColumn(const grid::IcoGrid& mesh, const CrustTransportGeometry& geometr
                 const double buPart = std::min(rem.tracers.buriedWater, col.tracers.buriedWater * frac);
                 stTr.shallowWater = shPart; stTr.buriedWater = buPart;
                 rem.tracers.shallowWater -= shPart; rem.tracers.buriedWater -= buPart;
+            }
+        }
+    }
+    if (hasAltered && col.tracers.sedimentPoreWater > 0.0) {
+        const double donorSed = stock[FelsicSediment] + stock[BasaltSediment];
+        if (donorSed > 0.0) {
+            const double invSed = 1.0 / donorSed;
+            for (int o = 0; o < out.count; ++o) {
+                const double partSed = outBuf[o].stock[FelsicSediment] + outBuf[o].stock[BasaltSediment];
+                if (partSed <= 0.0) continue;
+                const double frac = std::min(1.0, partSed * invSed);
+                const double sedW = std::min(rem.tracers.sedimentPoreWater, col.tracers.sedimentPoreWater * frac);
+                outBuf[o].tracers.sedimentPoreWater = sedW;
+                rem.tracers.sedimentPoreWater -= sedW;
+            }
+        }
+    }
+    if (hasAltered && col.tracers.granulite > 0.0) {
+        const double donorHost = stock[Basalt] > 0.0 ? stock[Basalt] : donorSupport;
+        if (donorHost > 0.0) {
+            const double invHost = 1.0 / donorHost;
+            for (int o = 0; o < out.count; ++o) {
+                const double partHost = stock[Basalt] > 0.0
+                    ? outBuf[o].stock[Basalt]
+                    : (hasLid ? outBuf[o].stock[Lid] : (outBuf[o].stock[Felsic] + outBuf[o].stock[Basalt]));
+                if (partHost <= 0.0) continue;
+                const double frac = std::min(1.0, partHost * invHost);
+                const double gPart = std::min(rem.tracers.granulite, col.tracers.granulite * frac);
+                outBuf[o].tracers.granulite = gPart;
+                rem.tracers.granulite -= gPart;
             }
         }
     }

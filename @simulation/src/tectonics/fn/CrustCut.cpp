@@ -32,6 +32,10 @@ double sedimentVolume(const CrustState& crust, std::size_t cell) {
     return sedimentVolume(crust.sediment[cell], crust.basaltSediment.empty() ? 0.0 : crust.basaltSediment[cell]);
 }
 
+double granuliteVolume(double basaltEquivalentM3) {
+    return basaltEquivalentM3 * petrology::BasaltDensity / petrology::GarnetGranuliteDensity;
+}
+
 double residueVolume(double basaltEquivalentM3) {
     return basaltEquivalentM3 * petrology::BasaltDensity / petrology::ResidualDensity;
 }
@@ -55,6 +59,12 @@ SurfaceCut cutBedrock(CrustState& crust, std::span<const double> cellArea, std::
     SurfaceCut cut{felsic, basalt, 0.0, felsic + basalt};
     if (!crust.alteredCrust.empty()) {
         auto& altered = crust.alteredCrust[cell];
+        const double remGran = std::max(0.0, volume - cut.volume);
+        if (remGran > 0.0 && altered.granulite > 0.0) {
+            const double granEq = removeRockStock(altered.granulite, remGran * petrology::GarnetGranuliteDensity / petrology::BasaltDensity);
+            cut.basalt += granEq;
+            cut.volume += granuliteVolume(granEq);
+        }
         const double remaining = std::max(0.0, volume - cut.volume);
         const double basaltEquivalent = removeRockStock(altered.residue, remaining * petrology::ResidualDensity / petrology::BasaltDensity);
         cut.basalt += basaltEquivalent;
@@ -85,7 +95,7 @@ double rockBudgetError(const RockBudgetInput& input) {
             felsic += crust.magmaticCrust[i].felsic.volume;
             basalt += crust.magmaticCrust[i].intrusion.volume + crust.magmaticCrust[i].lava.volume;
         }
-        if (!crust.alteredCrust.empty()) basalt += crust.alteredCrust[i].residue;
+        if (!crust.alteredCrust.empty()) basalt += crust.alteredCrust[i].residue + crust.alteredCrust[i].granulite;
         if (!tectonics.slabBasalt.empty()) {
             const auto& attached = tectonics.slabBasalt[i];
             basalt += std::accumulate(attached.begin(), attached.end(), 0.0);

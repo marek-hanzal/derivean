@@ -16,6 +16,8 @@ HypsometryGate checkHypsometry(const Hypsometry& h) {
     };
     // Envelopes anchored on NOAA ETOPO1 conservatively regridded onto authoritative L5 (~223.2 km;
     // EarthL5Bedrock / EarthL5IceSurface in EarthL5Reference.hpp, docs/credits/reference-data.md).
+    require(h.icoLevel == EarthReferenceGridLevel,
+            "ETOPO1-on-L5 hypsometry gate is only applicable to authoritative L5 resolution (icoLevel == 5)");
     require(h.hasOcean, "planet must have a liquid ocean");
     require(h.landShare >= 0.12 && h.landShare <= 0.55,
             "land share outside Earth-like L5 12-55% (ETOPO1 L5 ~28-29%)");

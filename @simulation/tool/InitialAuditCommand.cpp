@@ -64,8 +64,10 @@ double magmaticEnthalpyJm2(const planet::Planet& p) {
 
 planet::Planet makeCustomStart(uint64_t seed, int level, double tpK, double waterM3, double co2Bar,
                              double albedo, double pertScale, core::Workers* workers,
-                             bool totalCarbonInventory = false) {
+                             bool totalCarbonInventory = false,
+                             radiation::RadiativeBenchmarkOverride radBenchmark = {}) {
     planet::Planet p = evolvePlanet(seed, 0.0, level, workers);
+    p.radiativeBenchmark = radBenchmark;
     p.state.mantlePotentialKelvin = tpK;
     p.state.co2Bar = co2Bar;
     p.state.bondAlbedo = albedo;
@@ -153,11 +155,11 @@ void runChiliBenchmark(uint64_t seed, core::Workers* workers) {
         {"3_EO_alb0.30",    3.0, 0.30, true},
     };
     for (const auto& c : cases) {
-        const radiation::ScopedRadiativeOverride radOverride(radiation::RadiativeBenchmarkOverride{
+        const radiation::RadiativeBenchmarkOverride radOverride{
             .fixedBondAlbedo = c.albedo,
             .disableClouds = c.disableClouds,
-        });
-        planet::Planet p = makeCustomStart(seed, BulkThermalAuditLevel, 4000.0, c.oceans * EarthOceanM3, ChiliCo2Bar, c.albedo, 1.0, workers, true);
+        };
+        planet::Planet p = makeCustomStart(seed, BulkThermalAuditLevel, 4000.0, c.oceans * EarthOceanM3, ChiliCo2Bar, c.albedo, 1.0, workers, true, radOverride);
         double tSolid = -1.0, tOcean = -1.0;
         const auto cb = [&](const EvolutionProgress& ep) {
             if (tSolid < 0.0 && ep.magmaOceanClosed) tSolid = ep.currentYears;

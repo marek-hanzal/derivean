@@ -128,34 +128,25 @@ StructuralContract sampleStructuralContract(const TerrainContext& ctx, const gri
 
     int32_t bestStructEdge = -1;
     double bestStructDist = std::numeric_limits<double>::infinity();
-    int32_t bestAnyEdge = -1;
-    double bestAnyDist = std::numeric_limits<double>::infinity();
     for (int c = 0; c < candCount; ++c) {
         const int32_t e = cand[std::size_t(c)];
+        if (!isStructuralEdge(edges[std::size_t(e)])) continue;
         const auto& edge = grid.edges[std::size_t(e)];
         const geometry::Vec3 pA = grid.triangles[std::size_t(edge.triA)].circumcentre;
         const geometry::Vec3 pB = grid.triangles[std::size_t(edge.triB)].circumcentre;
         const double d = arcDistanceM(u, pA, pB);
-        if (d < bestAnyDist || (d == bestAnyDist && e < bestAnyEdge)) {
-            bestAnyDist = d;
-            bestAnyEdge = e;
-        }
-        if (isStructuralEdge(edges[std::size_t(e)])) {
-            if (d < bestStructDist || (d == bestStructDist && e < bestStructEdge)) {
-                bestStructDist = d;
-                bestStructEdge = e;
-            }
+        if (d < bestStructDist || (d == bestStructDist && e < bestStructEdge)) {
+            bestStructDist = d;
+            bestStructEdge = e;
         }
     }
 
-    const int32_t chosen = bestStructEdge >= 0 ? bestStructEdge : bestAnyEdge;
-    if (chosen >= 0) {
-        const auto& edge = grid.edges[std::size_t(chosen)];
-        const auto& ek = edges[std::size_t(chosen)];
-        const double distM = bestStructEdge >= 0 ? bestStructDist : bestAnyDist;
+    if (bestStructEdge >= 0) {
+        const auto& edge = grid.edges[std::size_t(bestStructEdge)];
+        const auto& ek = edges[std::size_t(bestStructEdge)];
         const double side = dot(u, grid.centre[std::size_t(edge.left)] - grid.centre[std::size_t(edge.right)]);
-        out.nearestEdge = chosen;
-        out.signedEdgeDistanceM = side >= 0.0 ? distM : -distM;
+        out.nearestEdge = bestStructEdge;
+        out.signedEdgeDistanceM = side >= 0.0 ? bestStructDist : -bestStructDist;
         out.edgeThrowM = ek.cumulativeThrowM;
         out.edgeStrikeSlipM = ek.cumulativeStrikeSlipM;
         if (ek.boundary != tectonics::BoundaryClass::None) out.boundary = ek.boundary;

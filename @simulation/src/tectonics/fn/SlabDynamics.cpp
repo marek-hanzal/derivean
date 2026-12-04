@@ -39,8 +39,12 @@ double slabArcPathM(double dipRad) {
 }
 
 double slabBendRadiusM(double dipRad) {
+    // Wu et al. (2008, EPSL 272:412–421) global compilation of trench-hinge radii of curvature spans
+    // ~100–1200 km; bound only at the observed 100 km floor so steep slabs (e.g. 72 deg -> ~145 km)
+    // preserve their geometric curvature R_bend = H_arc / (1 - cos(dip)).
+    constexpr double MinSlabBendRadiusM = 100'000.0;
     const double d = clampDipRad(dipRad);
-    return petrology::SlabArcDepthM / (1.0 - core::exact::cos(d));
+    return std::max(MinSlabBendRadiusM, petrology::SlabArcDepthM / (1.0 - core::exact::cos(d)));
 }
 
 double slabPathBurialM(double acceptedDistanceM, double dipRad) {
@@ -115,23 +119,22 @@ double slabBendingForceNPerM(double intactElasticThicknessM, double donorLidM, d
     const double te = std::max(0.0, intactElasticThicknessM);
     const double h = std::max(0.0, donorLidM);
     if (!(te > 0.0) || !(h > 0.0)) return 0.0;
-    constexpr double BaseRadius = slabBendRadiusM();
-    const double r = (dipRad > 0.0) ? slabBendRadiusM(dipRad) : BaseRadius;
+    const double r = slabBendRadiusM(dipRad);
     // Elastic-plastic bending yield thickness T_e,bend (Lallemand et al. 2008 Eqs. 3-5;
     // Buffett & Rowley 2006; Turcotte & Schubert 2014 §3.18): equate elastic bending moment
     // M_e = E T_e,bend^3 / (12 (1 - nu^2) R_bend) to the force-balanced Byerlee-Anderson plastic
     // hinge moment M_p = (1/4) sigma_y_mean H^2 with hydrostatic pore pressure (Brace & Kohlstedt 1980).
-    static const double baseBendRatio = [] {
+    static const double bendCoeff = [] {
         const double muHyd = petrology::ByerleeHighFriction * (1.0 - physics::SeawaterDensity / petrology::MantleDensity);
         const double sinPhi = petrology::ByerleeHighFriction / std::sqrt(1.0 + petrology::ByerleeHighFriction * petrology::ByerleeHighFriction);
         const double extRatio = (1.0 - sinPhi) / (1.0 + sinPhi);
         const double coupleFactor = (2.0 * extRatio) / (1.0 + extRatio);
         const double muCouple = coupleFactor * muHyd;
         const double oneMinusNu2 = 1.0 - petrology::LithospherePoissonRatio * petrology::LithospherePoissonRatio;
-        return core::exact::cbrt((3.0 * oneMinusNu2 * BaseRadius * muCouple * petrology::MantleDensity * physics::Gravity)
-                           / (2.0 * petrology::LithosphereYoungsModulusPa));
+        return (3.0 * oneMinusNu2 * muCouple * petrology::MantleDensity * physics::Gravity)
+             / (2.0 * petrology::LithosphereYoungsModulusPa);
     }();
-    const double bendRatio = (dipRad > 0.0) ? baseBendRatio * core::exact::cbrt(r / BaseRadius) : baseBendRatio;
+    const double bendRatio = core::exact::cbrt(bendCoeff * r);
     const double bendTe = std::min(te, bendRatio * h);
     if (!(bendTe > 0.0)) return 0.0;
     const double rigidity = petrology::LithosphereYoungsModulusPa * (bendTe * bendTe * bendTe)
@@ -140,16 +143,19 @@ double slabBendingForceNPerM(double intactElasticThicknessM, double donorLidM, d
 }
 
 double slabHingeResistanceNPerM(double intactElasticThicknessM, double donorLidM, double dipRad) {
-    // Megathrust shear contact spans down-dip width min(H_lid, ArcDecouplingDepthM) / sin(dip)
-    // (Wada & Wang 2009 §4.1 70 km decoupling depth; Gao & Wang 2014 15 MPa megathrust stress).
-    const double descent = (dipRad > 0.0) ? slabDescent(dipRad) : petrology::SlabDescent;
-    const double contactWidthM = std::min(std::max(0.0, donorLidM), petrology::ArcDecouplingDepthM) / descent;
+    // Brittle locked seismogenic megathrust patch spans the cool upper ~25% of the coupled plate
+    // thickness (~15-30 km down-dip width at ~15 MPa -> ~0.25-0.45 TN/m total megathrust shear
+    // force, matching Gao & Wang 2014 Science 345:1038-1041 Fig. 3 and Conrad & Hager 1999;
+    // Wada & Wang 2009 §4.1 place weak ductile decoupling below the seismogenic zone down to 70 km).
+    constexpr double BrittleSeismogenicDepthM = 0.25 * petrology::ArcDecouplingDepthM;
+    const double descent = slabDescent(dipRad);
+    const double contactWidthM = std::min(0.25 * std::max(0.0, donorLidM), BrittleSeismogenicDepthM) / descent;
     return std::max(slabBendingForceNPerM(intactElasticThicknessM, donorLidM, dipRad),
                     rheology::MegathrustShearStressPa * contactWidthM);
 }
 
 double activeSlabPullThresholdKgPerM(double intactElasticThicknessM, double donorLidM, double dipRad) {
-    const double descent = (dipRad > 0.0) ? slabDescent(dipRad) : petrology::SlabDescent;
+    const double descent = slabDescent(dipRad);
     const double hinge = slabHingeResistanceNPerM(intactElasticThicknessM, donorLidM, dipRad);
     // Down-dip gravitational force at the trench hinge is (pullKg / L) * g * sin(dip);
     // a slab becomes self-sustaining once pull overcomes the weakened megathrust hinge

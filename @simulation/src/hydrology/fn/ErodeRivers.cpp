@@ -134,7 +134,10 @@ void erodeSurface(HydrologyContext& ctx, double dtYears, std::span<tectonics::Su
         ws.dirtySpillCells.clear();
         ws.activeMouths.clear();
         ws.iceFlux.assign(n, 0.0);
-        if (flow.rains && !ctx.precipitation.empty()) {
+        const bool hasSpatialIceField = ctx.iceThicknessM.size() == n;
+        // Precipitation-derived iceFlux proxy is reserved strictly for synthetic inputs without
+        // an authoritative spatial IceState (when IceState exists, thicknessM == 0 means zero ice).
+        if (!hasSpatialIceField && flow.rains && !ctx.precipitation.empty()) {
             for (size_t i = 0; i < n; ++i) {
                 const float kelvin = ctx.temperature.empty() ? 288.15f : ctx.temperature[i];
                 if (kelvin > 273.15f) continue;
@@ -153,10 +156,11 @@ void erodeSurface(HydrologyContext& ctx, double dtYears, std::span<tectonics::Su
             const detail::SedimentLoad incoming = ws.load[i];
             tectonics::SurfaceCut entrained;
             detail::SedimentLoad outgoing;
-            const bool hasSpatialIce = i < ctx.iceThicknessM.size() && ctx.iceThicknessM[i] > 0.0f;
-            if (below >= 0 && flow.discharge[i] > 0.0 && !hasSpatialIce) {
+            const bool hasSpatialIce = hasSpatialIceField && ctx.iceThicknessM[i] > 0.0f;
+            const bool isGlacial = hasSpatialIceField ? hasSpatialIce : (ws.iceFlux[i] > 0.0);
+            if (below >= 0 && flow.discharge[i] > 0.0 && !isGlacial) {
                 detail::routeFluvialCell(ctx, ws, i, below, dtYears, incoming, transfers, entrained, outgoing, releasedWater);
-            } else if (below >= 0 && (ws.iceFlux[i] > 0.0 || hasSpatialIce)) {
+            } else if (below >= 0 && isGlacial) {
                 detail::routeGlacialCell(ctx, ws, i, below, dtYears, incoming, transfers, entrained, outgoing, releasedWater);
             }
             // Record remaining pre-existing cover before in-step deposition so the subsequent

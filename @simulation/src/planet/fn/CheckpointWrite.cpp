@@ -81,6 +81,7 @@ std::vector<uint8_t> serializePlanet(const Planet& p, uint32_t physicsModelVersi
     for (const auto& c : p.impacts.craters) writeCrater(w, c);
     w.vecPod(p.volcanism.feed);
     w.pod(p.events.nextId);
+    w.pod(p.events.lastMegathrustAgeYears);
     w.pod(uint64_t(p.events.events.size()));
     for (const auto& e : p.events.events) writeEvent(w, e);
 

@@ -11,6 +11,21 @@ namespace derivean::profile {
 StepProfile* activeProfile();
 void setActiveProfile(StepProfile* profile);
 
+// Binds StepProfile instrumentation strictly to the current execution thread and RAII scope so
+// concurrent world evolutions on other threads never leak step counts or timings.
+class ScopedStepProfile {
+public:
+    explicit ScopedStepProfile(StepProfile* profile) : previous_(activeProfile()) {
+        setActiveProfile(profile);
+    }
+    ~ScopedStepProfile() { setActiveProfile(previous_); }
+    ScopedStepProfile(const ScopedStepProfile&) = delete;
+    ScopedStepProfile& operator=(const ScopedStepProfile&) = delete;
+
+private:
+    StepProfile* previous_{nullptr};
+};
+
 class ScopedTimer {
 public:
     explicit ScopedTimer(std::atomic<uint64_t>* field) : target_(field) {

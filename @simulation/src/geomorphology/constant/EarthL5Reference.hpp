@@ -2,6 +2,8 @@
 
 namespace derivean::geomorphology {
 
+inline constexpr int EarthReferenceGridLevel = 5;
+
 // Real Earth topographic & bathymetric reference metrics conservatively area-averaged from
 // NOAA ETOPO1 (1 arc-minute, 21600 x 10800; Amante & Eakins 2009, doi:10.7289/V5C8276M)
 // onto the exact authoritative L5 IcoGrid (10,242 Voronoi cells, ~223.2 km mean spacing)

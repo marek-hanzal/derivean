@@ -14,7 +14,16 @@ import {fileURLToPath} from "node:url";
 process.chdir(join(dirname(fileURLToPath(import.meta.url)), ".."));
 const args = process.argv.slice(2);
 let build = "../.out/simulation/build";
+let listFlag = "--fast-groups";
+if (args.length > 0 && args[0] === "--all") {
+    listFlag = "--groups";
+    args.shift();
+}
 if (args.length > 0 && existsSync(args[0]) && statSync(args[0]).isDirectory()) build = args.shift();
+if (args.length > 0 && args[0] === "--all") {
+    listFlag = "--groups";
+    args.shift();
+}
 
 // xmake puts the binary under <plat>/<arch>/release/.
 const name = process.platform === "win32" ? "simulation-tests.exe" : "simulation-tests";
@@ -41,7 +50,7 @@ if (!binary) {
     process.exit(2);
 }
 
-const listed = spawnSync(binary, ["--groups"], {encoding: "utf8"});
+const listed = spawnSync(binary, [listFlag], {encoding: "utf8"});
 const groups = listed.status === 0 ? listed.stdout.split(/\r?\n/).filter(Boolean) : [];
 if (groups.length === 0) {
     console.error(`${binary} lists no test groups${listed.error ? `: ${listed.error.message}` : listed.stderr ? `:\n${listed.stderr}` : ""}`);
@@ -51,9 +60,10 @@ if (groups.length === 0) {
 const seconds = (since) => Math.round((Date.now() - since) / 1000);
 const start = Date.now();
 const children = [];
+const fastArgs = listFlag === "--fast-groups" && !args.includes("--fast") ? ["--fast"] : [];
 const passed = groups.map((group) => {
     const begin = Date.now();
-    const child = spawn(binary, ["--group", group, ...args], {stdio: ["ignore", "pipe", "pipe"]});
+    const child = spawn(binary, [...fastArgs, "--group", group, ...args], {stdio: ["ignore", "pipe", "pipe"]});
     children.push(child);
     for (const stream of [child.stdout, child.stderr])
         createInterface({input: stream, crlfDelay: Infinity}).on("line", (line) => console.log(`[${group}] ${line}`));

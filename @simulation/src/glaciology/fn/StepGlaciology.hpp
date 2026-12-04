@@ -20,6 +20,8 @@ struct GlaciologyContext {
     std::span<const float> precipitation;    // m w.e./yr, optional spatial climate precipitation
     std::span<const float> temperature;      // K, optional spatial climate temperature (used when valid)
     ocean::OceanState& ocean;                // marineCellM3, oceanWet, seaLevel, surfaceWater
+    std::span<const double> freshwaterLevel{};  // m, optional standing freshwater surface level
+    std::span<const double> freshwaterCellM3{}; // m^3, optional per-cell standing freshwater volume
     double freshwaterVolumeM3{};             // m^3, non-marine liquid water excluded from marine drawdown
     IceState& ice;                           // spatially resolved ice thickness, GIA load, occupancy, flux
     double& iceSheetWaterM3;                 // m^3 liquid equivalent in global water ledger

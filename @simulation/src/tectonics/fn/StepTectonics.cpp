@@ -32,8 +32,8 @@ SubductionContext subductionViewFor(const TectonicsContext& ctx) {
         ctx.ocean, ctx.elevation, ctx.freshwaterCellM3, ctx.freshwaterLevel, ctx.freshwaterVolume,
         ctx.mantleTemp, ctx.ageYears, ctx.surfaceKelvin, ctx.surfaceThermalResponse,
         ctx.mantlePotentialKelvin, ctx.surfacePressurePa, ctx.lithosphereM, ctx.magmaOceanClosed,
-        ctx.interiorFelsic, ctx.interiorBasalt, ctx.water, ctx.carbonateMol,
-        ctx.onSlabCarbon, ctx.slabCarbonUser,
+        ctx.interiorFelsic, ctx.interiorBasalt, ctx.water,
+        ctx.slabCarbon, ctx.applySlabCarbon,
     };
 }
 

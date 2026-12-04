@@ -45,10 +45,13 @@ void prepareColumnsAndProfiles(const RheologyContext& ctx, double dtYears,
 
     const double refMantleViscRatio = std::max(1.0e-6, mantle::mantleSolidViscosityRatio(ctx.mantlePotentialKelvin));
     const double minLidMaxVisc = 100.0 * (mantle::BulkMantleRefViscosity * refMantleViscRatio);
-    // Poiseuille-Couette asthenospheric channel traction (Hoink & Lenardic 2010 §4.1 Eqs. 11-12;
+    // Poiseuille-Couette asthenospheric channel traction (Hoink & Lenardic 2009, 2010 §4.1 Eqs. 11-12;
     // Conrad & Lithgow-Bertelloni 2006; Paulson & Richards 2009; Mitrovica & Forte 2004;
     // Dziewonski & Anderson 1981 PREM; Stein & Stein 1992 GDH1; Hirth & Kohlstedt 2003 Table 1;
     // Turcotte & Schubert 2014 §6.21; Moresi & Solomatov 1998).
+    // Validity assumption: PoiseuilleCouetteFactor = 4.0 assumes zero net integrated channel return
+    // flux relative to the lower asthenosphere boundary (q_channel = 0 -> dp/dx = 6 mu u / h^2 ->
+    // tau_base = 4 mu u / h); zero pressure gradient (dp/dx = 0, pure Couette) would give 1.0.
     constexpr double PoiseuilleCouetteFactor = 4.0;
     constexpr double WetOlivineEffActK = 480'000.0 / (3.5 * physics::MolarGasConstant);
     constexpr double ReferenceDeltaT = mantle::ReferenceMantleKelvin - 288.0;

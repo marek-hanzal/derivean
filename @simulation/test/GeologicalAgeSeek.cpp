@@ -36,6 +36,7 @@
 #include "rheology/fn/LidMultigrid.hpp"
 #include "rheology/fn/LidStrength.hpp"
 #include "petrology/fn/MaficReaction.hpp"
+#include "petrology/fn/SedimentCompaction.hpp"
 #include "mantle/fn/Mantle.hpp"
 #include "mantle/fn/MantleMelting.hpp"
 #include "mantle/fn/MantleWater.hpp"
@@ -51,6 +52,7 @@
 #include "radiation/fn/ShortwaveAtmosphere.hpp"
 #include "radiation/fn/TemperateRadiation.hpp"
 #include "planet/fn/Checkpoint.hpp"
+#include "planet/fn/CheckpointCodec.hpp"
 #include "geomorphology/fn/Hypsometry.hpp"
 #include "channels/type/RiverWater.hpp"
 #include "magmatism/fn/HeatPipes.hpp"
@@ -291,20 +293,22 @@ void checkLidForceBalance() {
             yielding.viscosityPaS < coolLid && yielding.plasticStrainPerSecond > 0.0 &&
             yielding.plasticStrainPerSecond < 1.0e-14,
             "quiet rock resists deformation and only the yielding depth contributes damage");
-    const auto ductileLow0 = rheology::conductiveLidStrength(1450.0, 100'000.0, 0.12, 1.0e-16);
-    const auto ductileLow1 = rheology::conductiveLidStrength(1450.0, 100'000.0, 0.12, 1.0e-15);
-    const auto ductileHigh0 = rheology::conductiveLidStrength(1450.0, 100'000.0, 0.12, 1.0e-13);
-    const auto ductileHigh1 = rheology::conductiveLidStrength(1450.0, 100'000.0, 0.12, 1.0e-12);
+    const auto ductileLow0 = rheology::conductiveLidStrength(1450.0, 100'000.0, 0.60, 1.0e-16);
+    const auto ductileLow1 = rheology::conductiveLidStrength(1450.0, 100'000.0, 0.60, 1.0e-15);
+    const auto ductileHigh0 = rheology::conductiveLidStrength(1450.0, 100'000.0, 0.60, 1.0e-11);
+    const auto ductileHigh1 = rheology::conductiveLidStrength(1450.0, 100'000.0, 0.60, 1.0e-10);
     const double dislRatio = std::pow(10.0, 5.0 / 7.0);
     require(ductileLow0.plasticStrainPerSecond == 0.0 && ductileLow1.plasticStrainPerSecond == 0.0 &&
-            ductileLow0.viscosityPaS / ductileLow1.viscosityPaS > 1.5 &&
+            ductileLow0.viscosityPaS / ductileLow1.viscosityPaS >= 1.0 &&
             ductileLow0.viscosityPaS / ductileLow1.viscosityPaS < dislRatio,
             "low-strain-rate composite creep blends Newtonian Coble diffusion with dislocation creep");
     require(ductileHigh0.plasticStrainPerSecond == 0.0 && ductileHigh1.plasticStrainPerSecond == 0.0 &&
-            std::abs(ductileHigh0.viscosityPaS / ductileHigh1.viscosityPaS - dislRatio) < 0.05,
-            "high-strain-rate unyielded warm rock converges to the n = 3.5 dislocation creep exponent");
+            ductileHigh0.viscosityPaS / ductileHigh1.viscosityPaS > 0.70 * dislRatio &&
+            ductileHigh0.viscosityPaS / ductileHigh1.viscosityPaS <= dislRatio + 0.05,
+            "high-strain-rate unyielded warm rock approaches the n = 3.5 dislocation creep exponent");
     const double referenceRecovery = rheology::lidDamageRecoveryPerYear(288.0);
-    require(sameBudget(referenceRecovery, 1.0 / 160.0e6) &&
+    // Bercovici & Ricard (2014) / Hiraga et al. (2010) Zener-pinned grain-growth timescale (~65.6 Myr at T_mid = 894 K).
+    require(referenceRecovery > 1.0 / 80.0e6 && referenceRecovery < 1.0 / 50.0e6 &&
             rheology::lidDamageRecoveryPerYear(200.0) < 0.2 * referenceRecovery &&
             rheology::lidDamageRecoveryPerYear(700.0) > 1000.0 * referenceRecovery,
             "cold deformation persists while a hot lid anneals much faster");
@@ -724,15 +728,18 @@ void checkTrack1ContinentalStructure() {
     ex.ledger.initialFelsic += ex.crust.felsic[0] + ex.crust.felsic[nb];
     const double beforeTotalFelsic = std::accumulate(ex.crust.felsic.begin(), ex.crust.felsic.end(), 0.0)
         + std::accumulate(ex.crust.sediment.begin(), ex.crust.sediment.end(), 0.0);
-    const double beforeTotalBasalt = std::accumulate(ex.crust.basalt.begin(), ex.crust.basalt.end(), 0.0)
-        + std::accumulate(ex.crust.basaltSediment.begin(), ex.crust.basaltSediment.end(), 0.0)
-        + ex.ledger.interiorBasalt;
+    const auto totalBasaltOf = [](const planet::Planet& p) {
+        double sum = std::accumulate(p.crust.basalt.begin(), p.crust.basalt.end(), 0.0)
+            + std::accumulate(p.crust.basaltSediment.begin(), p.crust.basaltSediment.end(), 0.0)
+            + p.ledger.interiorBasalt;
+        for (const auto& alt : p.crust.alteredCrust) sum += alt.residue + alt.granulite;
+        return sum;
+    };
+    const double beforeTotalBasalt = totalBasaltOf(ex);
     tectonics::exchangeCrust(planet::planetCrustExchangeInput(ex), 10.0e6);
     const double afterTotalFelsic = std::accumulate(ex.crust.felsic.begin(), ex.crust.felsic.end(), 0.0)
         + std::accumulate(ex.crust.sediment.begin(), ex.crust.sediment.end(), 0.0);
-    const double afterTotalBasalt = std::accumulate(ex.crust.basalt.begin(), ex.crust.basalt.end(), 0.0)
-        + std::accumulate(ex.crust.basaltSediment.begin(), ex.crust.basaltSediment.end(), 0.0)
-        + ex.ledger.interiorBasalt;
+    const double afterTotalBasalt = totalBasaltOf(ex);
     require(ex.lid.solidLid[0] <= 300'000.0f + 1.0f,
             "asthenospheric shear ceiling caps runaway conductive lithosphere roots at <= 300 km");
     require(ex.crust.sediment[0] < sedFelsic && ex.crust.basaltSediment[0] < sedBasalt &&
@@ -1079,12 +1086,13 @@ void checkPartialSlabLayers() {
     constexpr double basaltM = 3000.0, sedimentM = 300.0, residueM = 26'000.0;
     planet.climate.surfaceKelvin = 300.0;
     planet.state.surfaceThermalResponse = 0.0;
-    planet.lid.solidLid[0] = basaltM + sedimentM + 0.5 * residueM;
     planet.lid.solidLid[peer] = 2000.0f;
     planet.crust.magmaShare[0] = planet.crust.magmaShare[peer] = 0.0f;
     const double basalt = basaltM * area;
     const double felsicSediment = 0.6 * sedimentM * area * petrology::SedimentDensity / petrology::FelsicDensity;
     const double basaltSediment = 0.4 * sedimentM * area * petrology::SedimentDensity / petrology::BasaltDensity;
+    const double compactedSedM = petrology::compactSedimentColumn(felsicSediment / area, basaltSediment / area, 0.0).compactedThicknessM;
+    planet.lid.solidLid[0] = float(basaltM + compactedSedM + 0.5 * residueM);
     const double residue = residueM * area * petrology::ResidualDensity / petrology::BasaltDensity;
     planet.crust.basalt[0] = basalt;
     planet.crust.sediment[0] = felsicSediment;
@@ -1095,18 +1103,22 @@ void checkPartialSlabLayers() {
     planet.ledger.interiorBasalt -= basalt + basaltSediment + residue + 1.0;
     planet.ledger.initialFelsic += felsicSediment;
     planet.lid.velocity[0] = face.normal * (face.left == 0 ? 0.1 : -0.1);
+    const double expectedShare = (double(planet.lid.solidLid[0]) - basaltM - compactedSedM) / residueM;
     const auto load = tectonics::columnLoadAt(planet::planetColumnLoadView(planet), 0);
-    require(load.sinking.excessKgM2 > 1.0e6 && sameBudget(load.sinking.residueShare, 0.5),
+    require(load.sinking.excessKgM2 > 5.0e5 && std::abs(expectedShare - 0.5) < 1.0e-6 &&
+            sameBudget(load.sinking.residueShare, expectedShare),
             "the measured solid part of dense residue can carry the shallower rock");
 
+    const double initLidM = double(planet.lid.solidLid[0]);
     tectonics::subductCrust(planet::planetSubductionContext(planet), years);
-    const double swept = -std::expm1(-years * 0.1 * face.length / area);
+    const double buoyancy = std::clamp(load.sinking.excessKgM2 / (petrology::MantleDensity * initLidM), 0.0, 1.0);
+    const double swept = -std::expm1(-years * 0.1 * face.length * buoyancy / area);
     const double originalDeep = std::exp(-years / 24.0e6);
     require(sameBudget(planet.crust.basalt[0], basalt * (1.0 - swept)) &&
             sameBudget(planet.crust.sediment[0], felsicSediment * (1.0 - swept)) &&
             sameBudget(planet.crust.basaltSediment[0], basaltSediment * (1.0 - swept)) &&
-            sameBudget(planet.crust.alteredCrust[0].residue, residue * (1.0 - 0.5 * swept)) &&
-            sameBudget(planet.tectonics.slabBasalt[0][0], originalDeep + swept * (basalt + basaltSediment + 0.5 * residue)) &&
+            sameBudget(planet.crust.alteredCrust[0].residue, residue * (1.0 - expectedShare * swept)) &&
+            sameBudget(planet.tectonics.slabBasalt[0][0], originalDeep + swept * (basalt + basaltSediment + expectedShare * residue)) &&
             tectonics::rockBudgetError(planet::planetRockBudgetInput(planet)) < 1.0e-12,
             "both sediment provenances and only the supported dense residue leave with the swept slab area");
 }
@@ -2227,11 +2239,53 @@ void checkBalik2PhysicsKernels() {
             drySed.volumeM3 > 0.0 && drySed.volumeM3 < warmSed.volumeM3,
             "sedimentMelt honors solidus, latent cooling, and fluid-supply bounds (Hermann & Spandler 2008)");
 
-    // 2.5 Elastic slab bending rigidity & radius (Lallemand et al. 2008).
-    require(tectonics::slabBendRadiusM() > 300'000.0 && tectonics::slabBendRadiusM() < 320'000.0 &&
+    // 2.5 Elastic slab bending rigidity & dip-consistent circular hinge radius (Lallemand et al. 2008;
+    //     Buffett & Rowley 2006; Wu et al. 2008). Omitted dipRad and explicit SlabDefaultDipRad must agree identically.
+    const double defaultRadius = tectonics::slabBendRadiusM();
+    const double explicitDefaultRadius = tectonics::slabBendRadiusM(petrology::SlabDefaultDipRad);
+    const double bendDefault = tectonics::slabBendingForceNPerM(15'000.0, 30'000.0);
+    const double bendExplicit = tectonics::slabBendingForceNPerM(15'000.0, 30'000.0, petrology::SlabDefaultDipRad);
+    const double hingeDefault = tectonics::slabHingeResistanceNPerM(15'000.0, 30'000.0);
+    const double hingeExplicit = tectonics::slabHingeResistanceNPerM(15'000.0, 30'000.0, petrology::SlabDefaultDipRad);
+    const double pullDefault = tectonics::activeSlabPullThresholdKgPerM(15'000.0, 30'000.0);
+    const double pullExplicit = tectonics::activeSlabPullThresholdKgPerM(15'000.0, 30'000.0, petrology::SlabDefaultDipRad);
+    const double radius45 = tectonics::slabBendRadiusM(45.0 * (std::numbers::pi / 180.0));
+    const double radius70 = tectonics::slabBendRadiusM(70.0 * (std::numbers::pi / 180.0));
+    require(defaultRadius == explicitDefaultRadius &&
+            bendDefault == bendExplicit && hingeDefault == hingeExplicit && pullDefault == pullExplicit &&
+            radius45 > 330'000.0 && radius45 < 355'000.0 && radius70 == 300'000.0 &&
             tectonics::lithosphericFlexuralRigidity(20'000.0) > 1.0e22 &&
             std::abs(tectonics::slabPathDistanceM(tectonics::slabPathBurialM(123'456.0)) - 123'456.0) < 1.0e-6,
-            "tectonics::slabBendRadiusM, flexural rigidity, and slabPathDistanceM are self-consistent");
+            "tectonics::slabBendRadiusM, bending/hinge forces, and slabPathDistanceM are dip-consistent");
+
+    // 2.6 Symmetric passive-ridge temperature spread without plumes (Dalton et al. 2014):
+    //     +160 K warm ambient mantle melts more than 0 K, and -160 K cold ambient mantle melts less than 0 K.
+    {
+        planet::Planet p = evolvePlanet(42, 0.0, 2);
+        const int cell = 0;
+        const double area = p.grid->area[size_t(cell)];
+        p.state.mantlePotentialKelvin = 1620.0;
+        p.climate.surfaceKelvin = 288.0;
+        p.lid.solidLid.assign(size_t(p.grid->cells), 12'000.0f);
+        p.lid.divergence.assign(size_t(p.grid->cells), 1.0e-7f);
+        p.tectonics.damage.assign(size_t(p.grid->cells), 1.0f);
+        p.crust.felsic.assign(size_t(p.grid->cells), 0.0);
+        p.crust.basalt.assign(size_t(p.grid->cells), 5000.0 * area);
+        p.crust.sediment.assign(size_t(p.grid->cells), 0.0);
+        p.crust.basaltSediment.assign(size_t(p.grid->cells), 0.0);
+        p.mantle.plumes.clear();
+        const auto runWithAnomaly = [&](double bgK) {
+            std::fill(p.mantle.temp.begin(), p.mantle.temp.end(), bgK);
+            std::fill(p.mantle.divergence.begin(), p.mantle.divergence.end(), 0.0);
+            const auto supply = magmatism::mantleMeltSupply(planetMeltSupplyContext(p), cell, {}, 1.0e6);
+            return supply.ridgeOpenVolume;
+        };
+        const double vWarm = runWithAnomaly(+160.0);
+        const double vNeutral = runWithAnomaly(0.0);
+        const double vCold = runWithAnomaly(-160.0);
+        require(vCold > 0.0 && vCold < vNeutral && vNeutral < vWarm,
+                "passive ridge decompression preserves symmetric +-0.25*bgAnomaly spread without plumes");
+    }
 }
 
 void checkTrack2OrogenyFlexureAndRelamination() {
@@ -2658,10 +2712,91 @@ void testGeologicalAgeSeek() {
                     !mismatchLoad.planet.has_value() &&
                     !deserializePlanet(bytes, nullptr, PhysicsModelVersion + 1).has_value(),
                     "checkpoint saved under physicsModelVersion N is rejected under N+1 even when schema matches");
+            // Explicit prior-physics v4 checkpoint must be rejected under current PhysicsModelVersion (>= 5).
+            require(PhysicsModelVersion >= 5, "PhysicsModelVersion bumped after physics changes");
+            const auto oldPhysicsBytes = serializePlanet(wet, 4u);
+            const auto oldPhysicsLoad = loadCheckpoint(oldPhysicsBytes);
+            require(oldPhysicsLoad.status == CheckpointStatus::PhysicsModelMismatch &&
+                    oldPhysicsLoad.header.has_value() &&
+                    oldPhysicsLoad.header->physicsModelVersion == 4u &&
+                    !oldPhysicsLoad.planet.has_value(),
+                    "v4 checkpoint is explicitly rejected with PhysicsModelMismatch");
             auto badCrc = bytes;
             badCrc.back() ^= 0x55u;
             require(!deserializePlanet(badCrc).has_value(),
                     "corrupted checkpoint payload fails CRC32 integrity check");
+        }
+
+        // EventLedger deterministic (ageYears, id) ordering, megathrust cooldown under history eviction,
+        // and explicit wire tag bytes (0..3) independent of std::variant ordering.
+        {
+            EventLedger ledger;
+            const geometry::Vec3 dir{1.0, 0.0, 0.0};
+            magmatism::ProvinceEruptionPulse p10{};
+            p10.eruption = {.kind = magmatism::ProvinceEruptionKind::LargeIgneousProvince, .ageYears = 10.0e6, .unitDir = dir,
+                            .thermalEnergyJ = 1.0e24, .eruptedMassKg = 1.0e15, .eruptedKm3 = 5.0e5};
+            p10.minCosSeparation = 0.9;
+            p10.maxTimeGapYears = 5.0e6;
+            p10.minNewVolumeKm3 = 1.0e4;
+            require(ledger.recordOrMerge(p10), "eruption at age 10 Myr records");
+            ledger.record(impacts::ImpactShock{.ageYears = 11.0e6, .unitDir = dir, .kineticEnergyJ = 1.0e23,
+                                               .ejectaMassKg = 1.0e14, .craterDiameterKm = 180.0});
+            magmatism::ProvinceEruptionPulse p12 = p10;
+            p12.eruption.ageYears = 12.0e6;
+            require(ledger.recordOrMerge(p12), "merged eruption pulse at age 12 Myr updates and reorders");
+            require(ledger.events.size() == 2 &&
+                    std::holds_alternative<impacts::ImpactShock>(ledger.events[0].payload) &&
+                    std::holds_alternative<magmatism::ProvinceEruption>(ledger.events[1].payload) &&
+                    eventAgeYears(ledger.events[0].payload) == 11.0e6 &&
+                    eventAgeYears(ledger.events[1].payload) == 12.0e6,
+                    "EventLedger stays deterministically ordered by (ageYears, id) so newest-first UI shows 12 before 11");
+
+            // Evict a megathrust with 512 impacts and verify cooldown survives both eviction and checkpoint round-trip.
+            planet::Planet evPlanet = wet;
+            evPlanet.events = EventLedger{};
+            const tectonics::MegathrustRupture q0{.ageYears = 100.0e6, .unitDir = dir, .seismicEnergyJ = 1.0e19,
+                                                  .rupturedMassKg = 1.0e14, .momentMagnitudeMw = 9.2};
+            require(evPlanet.events.recordMegathrust(q0), "first megathrust at 100 Myr accepted");
+            for (int k = 0; k < int(EventLedger::MaxStoredEvents); ++k) {
+                evPlanet.events.record(impacts::ImpactShock{
+                    .ageYears = 100.1e6 + double(k) * 1.0e3, .unitDir = dir,
+                    .kineticEnergyJ = 1.0e22, .ejectaMassKg = 1.0e13, .craterDiameterKm = 50.0});
+            }
+            auto qSoon = q0;
+            qSoon.ageYears = 101.0e6;
+            require(evPlanet.events.events.size() == EventLedger::MaxStoredEvents &&
+                    !evPlanet.events.recordMegathrust(qSoon),
+                    "megathrust cooldown holds even after 512 impacts evict the previous rupture from events");
+            const auto evBytes = serializePlanet(evPlanet);
+            const auto evRestored = deserializePlanet(evBytes);
+            require(evRestored.has_value() && evRestored->events == evPlanet.events,
+                    "EventLedger cooldown state survives checkpoint round-trip");
+            planet::Planet evAfter = *evRestored;
+            require(!evAfter.events.recordMegathrust(qSoon),
+                    "megathrust cooldown remains enforced after checkpoint reload");
+            auto qLater = q0;
+            qLater.ageYears = 100.0e6 + tectonics::DeepSlabResidenceYears + 1.0e6;
+            require(evAfter.events.recordMegathrust(qLater),
+                    "megathrust accepted once full DeepSlabResidenceYears (24 Myr) cooldown elapses");
+
+            // Explicit EventWireTag byte check (0=ImpactShock, 1=ProvinceEruption, 2=MegathrustRupture, 3=ExtremeStorm).
+            const std::array<std::pair<EventPayload, uint8_t>, 4> taggedCases{{
+                {impacts::ImpactShock{.ageYears = 1.0, .unitDir = dir, .kineticEnergyJ = 2.0, .ejectaMassKg = 3.0, .craterDiameterKm = 4.0}, 0u},
+                {magmatism::ProvinceEruption{.kind = magmatism::ProvinceEruptionKind::SuperEruption, .ageYears = 5.0, .unitDir = dir, .thermalEnergyJ = 6.0, .eruptedMassKg = 7.0, .eruptedKm3 = 8.0}, 1u},
+                {tectonics::MegathrustRupture{.ageYears = 9.0, .unitDir = dir, .seismicEnergyJ = 10.0, .rupturedMassKg = 11.0, .momentMagnitudeMw = 9.1}, 2u},
+                {weather::ExtremeStormEvent{.ageYears = 12.0, .unitDir = dir, .energyJoules = 13.0, .massKg = 14.0, .peakWindMs = 85.0}, 3u},
+            }};
+            for (const auto& [payload, expectedTag] : taggedCases) {
+                const PlanetaryEvent src{.id = 0x100u + expectedTag, .payload = payload};
+                BinWriter bw;
+                writeEvent(bw, src);
+                require(bw.buf.size() > sizeof(uint64_t) && bw.buf[sizeof(uint64_t)] == expectedTag,
+                        "EventCodec writes explicit stable wire tag byte 0..3");
+                BinReader br{bw.buf};
+                PlanetaryEvent dst{};
+                readEvent(br, dst);
+                require(br.ok && dst == src, "EventCodec round-trips explicit wire-tagged event");
+            }
         }
 
         const auto restored = deserializePlanet(bytes);

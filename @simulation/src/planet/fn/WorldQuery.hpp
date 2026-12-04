@@ -18,6 +18,13 @@ World makeWorld(uint64_t seed, double ageYears, int icoLevel = DefaultGridLevel,
 // Starts the same atmosphere and gameplay over pre-evolved geology.
 World makeWorld(Planet geology, double ageYears, int spectralT, core::Workers* workers = nullptr);
 
+// Advances one atmospheric weather interval (volcanic ash/forcing, window-integrated impact ejecta
+// dust, and T42 SpectralAir dynamics/moisture). Shared across boot spin-up, sync advance, and worker jobs.
+void stepWorldWeather(weather::SpectralAir& air, const Planet& planet,
+                      const std::vector<seismology::GeoSite>& geoSites,
+                      const astronomy::Instant& instant, double dtSeconds,
+                      core::Workers* workers = nullptr);
+
 // Advances the astronomical clock, continuous planetary physics and spectral atmosphere toward `calendarSeconds`.
 // Integrates complete quarter-hour weather intervals, up to `maxAirSteps` per call, retaining any lag.
 // Returns true if a geological surface step updated planet elevation / sea level.

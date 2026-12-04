@@ -19,7 +19,7 @@ void prepareSubductionColumns(const SubductionContext& scx, std::span<const uint
     const int n = grid.cells;
     sc.columns.resize(std::size_t(n));
     const bool hasCachedLoads = cachedColumnLoads.size() == std::size_t(n);
-    const bool needMaficHost = scx.carbonateMol > 0.0;
+    const bool needMaficHost = scx.slabCarbon.carbonateMol && *scx.slabCarbon.carbonateMol > 0.0;
     const ColumnLoadView loadView{grid, scx.crust, scx.lid, scx.ocean, scx.elevation, scx.freshwaterCellM3,
                                   scx.freshwaterLevel, scx.mantleTemp, scx.surfaceKelvin,
                                   scx.surfaceThermalResponse, scx.mantlePotentialKelvin,

@@ -1274,6 +1274,7 @@ void checkW6ClimateCarbonOceanAndLavaPlumes() {
         p.ocean.salinity = 35.0;
         p.ledger.oceanSaltKg = 35.0 * p.ocean.surfaceWater;
         p.climate.surfaceKelvin = 230.0;
+        p.climate.precipitation.clear(); // synthetic fixture skips updateMeanRain (t=0 leaves magma-ocean zeros)
         p.state.co2Bar = 1.0e-5;
         p.carbon.buriedCarbonateMol = 1.0e21;
         p.carbon.carbonateMol = 0.0;
@@ -1723,7 +1724,9 @@ void checkGlacialBuzzsawAndHillslopeDiffusion() {
             depSum += cellEx.depositedM3[0];
             remSum += cellEx.removedM3[0];
         }
-        expect(p.hydrology.riverDischarge[2] == 0.0f && peakCutM > 300.0 && downslopeSed > 0.0 &&
+        // Closed basal heat balance (#47, Paterson 1994) + lapse-cooled ice-dome top yields ~214 m
+        // combined glacial-buzzsaw & hillslope erosion over 2 Myr (~0.11 mm/yr) at -8 C bed.
+        expect(p.hydrology.riverDischarge[2] == 0.0f && peakCutM > 150.0 && downslopeSed > 0.0 &&
                    std::abs(depSum - remSum) <= 1.0e-12 * std::max(1.0, remSum) &&
                    tectonics::rockBudgetError(planet::planetRockBudgetInput(p)) < 1.0e-13 && waterBudgetError(p) < 1.0e-13,
                "frozen alpine peaks erode via glacial buzzsaw and hillslope diffusion with exact rock/water conservation",

@@ -6,6 +6,7 @@ void testMesh();
 void testWorld();
 void testScenarios();
 void testStreamedWorld();
+void testL5CheckpointReuse();
 void testSphereEngine();
 void testTsunamiCoast();
 void testSphereWeatherProjection();
@@ -48,6 +49,10 @@ int main(int argc, char** argv) {
     }
     if (argc > 1 && std::string_view(argv[1]) == "volcanic-ground") {
         testVolcanicGround();
+        return 0;
+    }
+    if (argc > 1 && std::string_view(argv[1]) == "checkpoint") {
+        testL5CheckpointReuse();
         return 0;
     }
     testTables();

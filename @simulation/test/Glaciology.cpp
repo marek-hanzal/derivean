@@ -4,6 +4,7 @@
 #include "glaciology/fn/GiaRelaxation.hpp"
 #include "glaciology/fn/GlacialBasalHeat.hpp"
 #include "glaciology/fn/IceMassBalance.hpp"
+#include "glaciology/fn/ShallowIceFlow.hpp"
 #include "glaciology/fn/StepGlaciology.hpp"
 #include "grid/fn/IcoGrid.hpp"
 #include "hydrology/fn/Rivers.hpp"
@@ -406,6 +407,224 @@ void probe6CheckpointAndStructuralContract() {
     std::cout << "  [Probe 6] contractIce=" << sc.iceThicknessM << " m, checkpointBytes=" << bytes.size() << "\n";
 }
 
+void probe7BasalMeltZeroPrecipSubmergedLakeAndZeroIceErosion() {
+    // (a) Flat 2 km ice sheet at 245 K: raising geothermal flux 0.001 -> 0.25 W/m^2 over 1000 yr
+    //     must subtract basal melt directly from ice.thicknessM and credit exact liquid water.
+    auto makeFlatIce = [](double qGeoWm2) {
+        planet::Planet p = planet::evolvePlanet(42, 0.0, 1);
+        const size_t n = size_t(p.grid->cells);
+        p.topography.elevation.assign(n, 500.0f);
+        p.ocean.oceanWet.assign(n, 0);
+        p.ocean.marinePoolLevel.assign(n, ocean::DryWaterLevel);
+        p.ocean.marineCellM3.assign(n, 0.0);
+        p.ocean.seaLevel = -1000.0;
+        p.hydrology.freshwaterLevel.assign(n, ocean::DryWaterLevel);
+        p.hydrology.freshwaterCellM3.assign(n, 0.0);
+        p.hydrology.freshwaterVolume = 0.0;
+        p.climate.surfaceKelvin = 245.0;
+        p.climate.temperature.assign(n, 245.0f);
+        p.climate.precipitation.assign(n, 0.0f);
+        p.state.surfaceThermalResponse = 0.0;
+        p.crust.geotherm.assign(n, float(qGeoWm2 / petrology::FelsicConductivity));
+        p.ice.thicknessM.assign(n, 2000.0f);
+        double iceWater = 0.0;
+        for (size_t i = 0; i < n; ++i) iceWater += 2000.0 * p.grid->area[i] * glaciology::IceToWaterRatio;
+        p.ledger.iceSheetWater = iceWater;
+        p.ocean.surfaceWater = 1.0e17;
+        p.ocean.marineCellM3[0] = 0.0;
+        p.ledger.waterInventory = p.ocean.surfaceWater + p.ledger.iceSheetWater;
+        p.ledger.dissolvedWater = 0.0;
+        return p;
+    };
+    planet::Planet coldGeo = makeFlatIce(0.001);
+    planet::Planet hotGeo = makeFlatIce(0.25);
+    const double dCold = planet::updateContinentalIceSheets(coldGeo, 0.001, false);
+    const double dHot = planet::updateContinentalIceSheets(hotGeo, 0.001, false);
+    const double hCold = double(coldGeo.ice.thicknessM[0]);
+    const double hHot = double(hotGeo.ice.thicknessM[0]);
+    const double meltedM = 2000.0 - hHot;
+    require(std::abs(hCold - 2000.0) < 0.05 && std::abs(dCold) < 1.0e12,
+            "cold-bed flat 2 km ice sheet at 0.001 W/m^2 retains full 2000 m thickness");
+    require(meltedM > 15.0 && meltedM < 30.0 && dHot < 0.0 &&
+            planet::waterBudgetError(hotGeo) < 1.0e-12,
+            "warm-bed flat 2 km ice sheet at 0.25 W/m^2 loses ~20-23 m to basal melt and conserves water to < 1e-12");
+
+    // (b) Authoritative all-zero precipitation vs missing precipitation vs positive snowfall,
+    //     plus submerged deep freshwater lake cell (2 km water depth, oceanWet == 0).
+    auto makeColdLand = [](bool supplyPrecip, float precipVal) {
+        planet::Planet p = planet::evolvePlanet(42, 0.0, 1);
+        const size_t n = size_t(p.grid->cells);
+        p.topography.elevation.assign(n, 500.0f);
+        p.topography.elevation[0] = -2000.0f;
+        p.ocean.seaLevel = 0.0;
+        p.ocean.oceanWet.assign(n, 0);
+        p.ocean.oceanWet[0] = 1;
+        p.ocean.marinePoolLevel.assign(n, ocean::DryWaterLevel);
+        p.ocean.marineCellM3.assign(n, 0.0);
+        p.ocean.marineCellM3[0] = 2000.0 * p.grid->area[0];
+        p.ocean.surfaceWater = p.ocean.marineCellM3[0];
+        p.hydrology.freshwaterLevel.assign(n, ocean::DryWaterLevel);
+        p.hydrology.freshwaterCellM3.assign(n, 0.0);
+        // Cell 1 sits under a 2 km deep inland freshwater lake (not in reference oceanWet).
+        p.hydrology.freshwaterLevel[1] = 2500.0f;
+        p.hydrology.freshwaterCellM3[1] = 2000.0 * p.grid->area[1];
+        p.hydrology.freshwaterVolume = p.hydrology.freshwaterCellM3[1];
+        p.ocean.surfaceWater += p.hydrology.freshwaterVolume;
+        p.ledger.waterInventory = p.ocean.surfaceWater;
+        p.ledger.dissolvedWater = 0.0;
+        p.climate.surfaceKelvin = 250.0;
+        p.climate.temperature.assign(n, 250.0f);
+        if (supplyPrecip) p.climate.precipitation.assign(n, precipVal);
+        else p.climate.precipitation.clear();
+        p.state.surfaceThermalResponse = 0.0;
+        return p;
+    };
+    planet::Planet pZero = makeColdLand(true, 0.0f);
+    planet::Planet pMissing = makeColdLand(false, 0.0f);
+    planet::Planet pSnow = makeColdLand(true, 0.5f);
+    planet::updateContinentalIceSheets(pZero, 0.01, true);
+    planet::updateContinentalIceSheets(pMissing, 0.01, true);
+    planet::updateContinentalIceSheets(pSnow, 0.01, true);
+    require(pZero.ledger.iceSheetWater == 0.0,
+            "authoritative all-zero precipitation field must grow zero ice (no silent fallback)");
+    require(pMissing.ledger.iceSheetWater > 1.0e14 && pSnow.ledger.iceSheetWater > 1.0e14,
+            "missing precipitation uses fallback while positive snowfall grows physical ice sheets");
+    require(pMissing.ice.thicknessM[1] == 0.0f && pSnow.ice.thicknessM[1] == 0.0f,
+            "grounded continental ice must never grow beneath a 2 km deep freshwater lake");
+
+    // (c) Hydrology erosion must never invent a proxy glacier when spatial IceState has thicknessM == 0.
+    auto alpGrid = std::make_shared<grid::IcoGrid>();
+    alpGrid->cells = 3;
+    alpGrid->area = {6.25e8, 6.25e8, 6.25e8};
+    alpGrid->meanSpacing = 25'000.0;
+    alpGrid->degree = {1, 2, 1};
+    alpGrid->neighbors = {{{1}}, {{0, 2}}, {{1}}};
+    alpGrid->cellEdges = {{{0}}, {{0, 1}}, {{1}}};
+    alpGrid->edges = {
+        {.left = 0, .right = 1, .length = 25'000.0, .distance = 25'000.0},
+        {.left = 1, .right = 2, .length = 25'000.0, .distance = 25'000.0},
+    };
+    planet::Planet alp;
+    alp.grid = alpGrid;
+    alp.topography.elevation = {3200.0f, 1600.0f, -200.0f};
+    alp.ocean.seaLevel = 0.0;
+    alp.ocean.surfaceWater = 1.0e15;
+    alp.ocean.oceanWet = {0, 0, 1};
+    alp.hydrology.freshwaterLevel = {ocean::DryWaterLevel, ocean::DryWaterLevel, ocean::DryWaterLevel};
+    alp.hydrology.freshwaterCellM3 = {0.0, 0.0, 0.0};
+    alp.hydrology.riverDischarge = {0.0f, 0.0f, 0.0f};
+    alp.hydrology.riverLevel = {ocean::DryWaterLevel, ocean::DryWaterLevel, ocean::DryWaterLevel};
+    alp.climate.temperature = {272.5f, 272.5f, 275.0f};
+    alp.climate.precipitation = {3.0f, 3.0f, 0.0f};
+    alp.crust.felsic = {25'000.0 * 6.25e8, 25'000.0 * 6.25e8, 0.0};
+    alp.crust.basalt = {0.0, 0.0, 7'000.0 * 6.25e8};
+    alp.crust.sediment = {0.0, 0.0, 0.0};
+    alp.crust.basaltSediment = {0.0, 0.0, 0.0};
+    alp.crust.basement = {petrology::Basement::Orogen, petrology::Basement::Orogen, petrology::Basement::Oceanic};
+    alp.crust.geotherm = {0.04f, 0.04f, 0.03f};
+    alp.ice.thicknessM = {0.0f, 0.0f, 0.0f}; // Authoritatively zero ice!
+    const double felsicBeforeZero = alp.crust.felsic[0];
+    auto hctxZero = planet::planetHydrologyContext(alp);
+    hydrology::erodeSurface(hctxZero, 2.0e6);
+    const double cutWithZeroIce = (felsicBeforeZero - alp.crust.felsic[0]) / alpGrid->area[0];
+
+    planet::Planet alpProxy = alp;
+    alpProxy.crust.felsic[0] = felsicBeforeZero;
+    alpProxy.crust.felsic[1] = 25'000.0 * 6.25e8;
+    alpProxy.crust.sediment = {0.0, 0.0, 0.0};
+    alpProxy.ice.thicknessM.clear(); // No spatial IceState -> fallback proxy allowed.
+    auto hctxProxy = planet::planetHydrologyContext(alpProxy);
+    hydrology::erodeSurface(hctxProxy, 2.0e6);
+    const double cutWithProxy = (felsicBeforeZero - alpProxy.crust.felsic[0]) / alpGrid->area[0];
+    require(cutWithProxy > cutWithZeroIce + 50.0,
+            "authoritative zero IceState suppresses glacial abrasion (only hillslope diffusion acts), whereas missing IceState uses proxy");
+    std::cout << "  [Probe 7] basalMelt=" << meltedM << " m | zeroPrecipIce=0 | lakeIce=0 | zeroIceCut="
+              << cutWithZeroIce << " m vs proxyCut=" << cutWithProxy << " m\n";
+}
+
+void probe8WarmSheetWorkerRaceAndSiaCflConvergence() {
+    // (a) Item 2a regression: L5 pre-existing warm uneven ice sheet with active basal melt across
+    //     thousands of cells must be bit-exact across 1 vs 4 workers AND repeated 4 vs 4 runs.
+    planet::Planet warmBase = makeGlaciologyTestPlanet(5, true);
+    const grid::IcoGrid& g = *warmBase.grid;
+    const size_t n = size_t(g.cells);
+    warmBase.climate.surfaceKelvin = 266.0;
+    warmBase.climate.temperature.assign(n, 266.0f);
+    warmBase.climate.precipitation.assign(n, 0.35f);
+    warmBase.crust.geotherm.assign(n, float(0.18 / petrology::FelsicConductivity));
+    double initialIceWater = 0.0;
+    for (size_t i = 0; i < n; ++i) {
+        if (warmBase.ocean.oceanWet[i] != 0) continue;
+        // Uneven 1.2–3.4 km warm ice dome so adjacent cells have steep slopes and strong basal melt.
+        const double h = 1200.0 + 2200.0 * std::abs(g.centre[i].z) + 400.0 * std::sin(7.0 * g.centre[i].x);
+        warmBase.ice.thicknessM[i] = float(std::max(500.0, h));
+        initialIceWater += double(warmBase.ice.thicknessM[i]) * g.area[i] * glaciology::IceToWaterRatio;
+    }
+    warmBase.ledger.iceSheetWater = initialIceWater;
+
+    core::Workers w1(1, core::WorkerQos::Interactive, "glac-w1");
+    core::Workers w4(4, core::WorkerQos::Interactive, "glac-w4");
+    planet::Planet run1 = warmBase;
+    const double d1 = planet::updateContinentalIceSheets(run1, 0.01, true, &w1);
+    for (int rep = 0; rep < 4; ++rep) {
+        planet::Planet run4 = warmBase;
+        const double d4 = planet::updateContinentalIceSheets(run4, 0.01, true, &w4);
+        require(d4 == d1, "L5 warm-sheet net ice transfer must be bit-exact across 1 vs 4 and repeated 4 vs 4");
+        require(run4.ice.thicknessM == run1.ice.thicknessM, "L5 warm-sheet thicknessM must be bit-exact (no basal-melt data race)");
+        require(run4.ice.fluxIntegralM2 == run1.ice.fluxIntegralM2, "L5 warm-sheet fluxIntegralM2 must be bit-exact");
+        require(run4.ledger.iceSheetWater == run1.ledger.iceSheetWater && run4.ocean.surfaceWater == run1.ocean.surfaceWater,
+                "L5 warm-sheet water reservoirs must be bit-exact");
+    }
+
+    // (b) Item 5c regression (Bueler & Brown 2009 Eq. 11): 3 km single-cell L5 ice dome evolved
+    //     over 31,250 yr in one SIA call vs 200 substeps must converge smoothly in shape without
+    //     emptying the dome center or reversing flow on a follow-up step.
+    planet::Planet dome = makeGlaciologyTestPlanet(5, true);
+    const size_t dn = size_t(dome.grid->cells);
+    dome.topography.elevation.assign(dn, 500.0f);
+    dome.ocean.oceanWet.assign(dn, 0);
+    dome.ocean.marinePoolLevel.assign(dn, ocean::DryWaterLevel);
+    dome.ocean.marineCellM3.assign(dn, 0.0);
+    size_t apex = 0;
+    for (size_t i = 0; i < dn; ++i)
+        if (dome.grid->centre[i].z > dome.grid->centre[apex].z) apex = i;
+    std::vector<uint8_t> dryMask(dn, 0u);
+    std::vector<double> surfT(dn, 260.0), geoQ(dn, 0.06), warmF(dn, 0.0);
+    std::vector<double> hSingle(dn, 0.0), hRef(dn, 0.0);
+    std::vector<float> fluxSingle(dn, 0.0f), fluxRef(dn, 0.0f);
+    hSingle[apex] = 3000.0;
+    hRef[apex] = 3000.0;
+    glaciology::ShallowIceScratch siaSc{};
+    constexpr double DtStepYr = 31250.0;
+    glaciology::stepShallowIceFlow(*dome.grid, dome.topography.elevation, dryMask, -1000.0,
+                                   surfT, geoQ, hSingle, fluxSingle, DtStepYr, siaSc, nullptr, warmF);
+    for (int s = 0; s < 200; ++s) {
+        glaciology::stepShallowIceFlow(*dome.grid, dome.topography.elevation, dryMask, -1000.0,
+                                       surfT, geoQ, hRef, fluxRef, DtStepYr / 200.0, siaSc, nullptr, warmF);
+    }
+    double volSingle = 0.0, volRef = 0.0, maxNbSingle = 0.0;
+    for (size_t i = 0; i < dn; ++i) {
+        volSingle += hSingle[i] * dome.grid->area[i];
+        volRef += hRef[i] * dome.grid->area[i];
+    }
+    for (uint8_t k = 0; k < dome.grid->degree[apex]; ++k)
+        maxNbSingle = std::max(maxNbSingle, hSingle[size_t(dome.grid->neighbors[apex][k])]);
+    const double initialVol = 3000.0 * dome.grid->area[apex];
+    require(std::abs(volSingle - initialVol) < 1.0e-12 * initialVol && std::abs(volRef - initialVol) < 1.0e-12 * initialVol,
+            "SIA CFL substepping must conserve ice volume to < 1e-12");
+    require(hSingle[apex] > maxNbSingle && hSingle[apex] > 1000.0,
+            "3 km dome over 31,250 yr must remain monotonically peaked at center (no center emptying or gradient flip)");
+    const double relShapeErr = std::abs(hSingle[apex] - hRef[apex]) / std::max(1.0, hRef[apex]);
+    std::cout << "  [Probe 8] L5 warm-sheet 1v4+4v4x4 bit-exact | 3km dome @ 31.25 kyr: single="
+              << hSingle[apex] << " m vs 200-step=" << hRef[apex] << " m (err=" << (100.0 * relShapeErr) << "%)\n";
+    require(relShapeErr < 0.05, "single 31,250 yr SIA call must match 200-substep reference shape within 5%");
+    // Second step must continue flattening monotonically (never reverse flow back into apex).
+    const double apexAfter1 = hSingle[apex];
+    glaciology::stepShallowIceFlow(*dome.grid, dome.topography.elevation, dryMask, -1000.0,
+                                   surfT, geoQ, hSingle, fluxSingle, DtStepYr, siaSc, nullptr, warmF);
+    require(hSingle[apex] <= apexAfter1, "follow-up SIA step must not reverse flow back into apex");
+}
+
 } // namespace
 
 void testGlaciology() {
@@ -415,4 +634,6 @@ void testGlaciology() {
     probe4WorkerDeterminism();
     probe5UnifiedClimateGlaciationAgreement();
     probe6CheckpointAndStructuralContract();
+    probe7BasalMeltZeroPrecipSubmergedLakeAndZeroIceErosion();
+    probe8WarmSheetWorkerRaceAndSiaCflConvergence();
 }

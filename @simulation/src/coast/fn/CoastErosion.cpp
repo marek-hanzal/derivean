@@ -135,12 +135,13 @@ void erodeCoasts(const CoastErosionInput& input, double dtYears, core::Workers* 
             const double area = grid.area[i];
             const double lavaM = crust.magmaticCrust.empty() ? 0.0 : crust.magmaticCrust[i].lava.volume / area;
             const double cover = tectonics::sedimentVolume(crust, size_t(i));
+            const double granVol = crust.alteredCrust.empty() ? 0.0 : tectonics::granuliteVolume(crust.alteredCrust[i].granulite);
             const double residue = crust.alteredCrust.empty() ? 0.0 : tectonics::residueVolume(crust.alteredCrust[i].residue);
             const material::Material rock = crust.felsic[i] > 0.0 ? material::Material::Granite
-                                : crust.basalt[i] > 0.0 ? material::Material::Basalt
+                                : (crust.basalt[i] + granVol) > 0.0 ? material::Material::Basalt
                                 : material::Material::Eclogite;
             const double availableRock = rock == material::Material::Granite ? crust.felsic[i]
-                                       : rock == material::Material::Basalt ? crust.basalt[i] : residue;
+                                       : rock == material::Material::Basalt ? (crust.basalt[i] + granVol) : residue;
             if (cover <= 0.0 && availableRock <= 0.0) continue;
             const double critical = cliffThreshold(input.damage, size_t(i), rock);
             auto& cut = cuts[i];
@@ -193,7 +194,8 @@ void erodeCoasts(const CoastErosionInput& input, double dtYears, core::Workers* 
     // A fixed order commits the independent face requests. Receivers were
     // marine at the start and are never donors during this interval.
     const auto cellStocks = [&](size_t cell) {
-        const double res = crust.alteredCrust.empty() ? 0.0 : crust.alteredCrust[cell].residue;
+        const double res = crust.alteredCrust.empty()
+            ? 0.0 : crust.alteredCrust[cell].residue + crust.alteredCrust[cell].granulite;
         return std::array{crust.felsic[cell], crust.basalt[cell] + res,
                           crust.sediment[cell], crust.basaltSediment[cell]};
     };

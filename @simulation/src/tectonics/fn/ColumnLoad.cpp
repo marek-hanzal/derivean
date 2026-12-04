@@ -20,8 +20,6 @@
 namespace derivean::tectonics {
 namespace {
 
-constexpr double GreenRingwoodGarnetInPa = 0.85e9; // Green & Ringwood (1967), credits/planet.md
-
 double basaltHydratedFraction(const CrustState& crust, std::size_t cell,
                               double basaltVolM3, bool& shallowHydration) {
     shallowHydration = false;
@@ -37,18 +35,10 @@ double basaltHydratedFraction(const CrustState& crust, std::size_t cell,
 }
 
 double sedimentPoreSaturation(const ColumnLoadView& view, std::size_t cell, double poreVolumeM3) {
-    if (view.ocean.surfaceWater > 0.0) {
-        if (!view.ocean.marineCellM3.empty()) {
-            const double fresh = view.freshwaterCellM3.empty() ? 0.0 : view.freshwaterCellM3[cell];
-            if (view.ocean.marineCellM3[cell] + fresh > 0.0) return 1.0;
-        } else if (!view.elevation.empty()) {
-            if (ocean::surfaceWaterDepth(view.ocean, view.grid.area, view.elevation,
-                                         view.freshwaterCellM3, view.freshwaterLevel, cell) > 0.0)
-                return 1.0;
-        }
-    }
-    if (!view.crust.alteredCrust.empty() && poreVolumeM3 > 0.0 && view.crust.alteredCrust[cell].shallowWater > 0.0)
-        return std::clamp(view.crust.alteredCrust[cell].shallowWater / poreVolumeM3, 0.0, 1.0);
+    // Strictly read recorded sediment pore water rather than fabricating water from surface depth;
+    // water enters and leaves pores conservatively via stepCrustWater (Athy 1930; Sclater & Christie 1980).
+    if (!view.crust.alteredCrust.empty() && poreVolumeM3 > 0.0 && view.crust.alteredCrust[cell].sedimentPoreWater > 0.0)
+        return std::clamp(view.crust.alteredCrust[cell].sedimentPoreWater / poreVolumeM3, 0.0, 1.0);
     return 0.0;
 }
 
@@ -80,9 +70,7 @@ double effectiveBasaltDensityAt(const ColumnLoadView& view, std::size_t cell, do
         : view.surfacePressurePa;
     const double midBasaltPressurePa = surfOver
         + physics::Gravity * (massAboveKgM2 + 0.5 * basaltRefM * petrology::BasaltDensity);
-    const bool cratonicUnderplate = cratonDepletionShare > 0.25 && felsicM > 25'000.0;
-    const double onsetPa = cratonicUnderplate ? GreenRingwoodGarnetInPa : petrology::MaficGarnetOnsetPa;
-    if (!(midBasaltPressurePa > onsetPa)) return petrology::BasaltDensity;
+    if (!(midBasaltPressurePa > petrology::MaficGarnetOnsetPa)) return petrology::BasaltDensity;
 
     bool shallowHydration = false;
     const double hydratedFraction = basaltHydratedFraction(view.crust, cell, view.crust.basalt[cell], shallowHydration);
@@ -90,12 +78,7 @@ double effectiveBasaltDensityAt(const ColumnLoadView& view, std::size_t cell, do
         ? crustalRadiogenicProductionWm3(mantle::radiogenicHeatAt(view.ageYears), cratonDepletionShare) : 0.0;
     const double midBasaltK = conductiveGeothermAt(crustAboveM + 0.5 * basaltRefM, lid, felsicM,
                                                    surfaceK, localMantleK, radProdWm3);
-    if (midBasaltPressurePa > petrology::MaficGarnetOnsetPa)
-        return petrology::maficEffectiveDensityKgM3(midBasaltPressurePa, midBasaltK, hydratedFraction, shallowHydration);
-    const double rxn = petrology::maficReactionFraction(midBasaltPressurePa, midBasaltK, hydratedFraction, shallowHydration);
-    if (!(rxn > 0.0)) return petrology::BasaltDensity;
-    const double blend = std::clamp((midBasaltPressurePa - GreenRingwoodGarnetInPa) / petrology::MaficGarnetRampPa, 0.0, 1.0);
-    return petrology::BasaltDensity / std::fma(rxn * blend, petrology::EclogiteThicknessRatio - 1.0, 1.0);
+    return petrology::maficEffectiveDensityKgM3(midBasaltPressurePa, midBasaltK, hydratedFraction, shallowHydration);
 }
 
 ColumnLoad evaluateColumnLoad(const ColumnLoadView& view, std::size_t cell, double lid, bool withIsostasy) {
@@ -152,8 +135,14 @@ ColumnLoad evaluateColumnLoad(const ColumnLoadView& view, std::size_t cell, doub
     const double basaltBaseM = crust, basaltBaseLoad = mass;
     addLayer(magma.felsic.volume * InvMoltenDensityFactor, petrology::FelsicDensity * petrology::MoltenDensityFactor, false);
     addLayer(magma.intrusion.volume * InvMoltenDensityFactor, petrology::BasaltDensity * petrology::MoltenDensityFactor, false);
-    if (!view.crust.alteredCrust.empty())
-        sinking.residueShare = addLayer(residueVolume(view.crust.alteredCrust[cell].residue), petrology::ResidualDensity, true);
+    if (!view.crust.alteredCrust.empty()) {
+        const auto& alt = view.crust.alteredCrust[cell];
+        if (alt.granulite > 0.0) {
+            const double granVol = alt.granulite * (petrology::BasaltDensity / petrology::GarnetGranuliteDensity);
+            addLayer(granVol, petrology::GarnetGranuliteDensity, true);
+        }
+        sinking.residueShare = addLayer(residueVolume(alt.residue), petrology::ResidualDensity, true);
+    }
 
     const double root = std::max(0.0, lid - crust);
     const double rootMidPressurePa = physics::Gravity * (mass + 0.5 * petrology::MantleDensity * root);

@@ -33,7 +33,6 @@ struct CrustExchangeBlockResult {
 struct CrustExchangeContext {
     double dtYears{};
     double seconds{};
-    double basalDiffSqM2{};
     double radScale{};
     bool hasLid{};
     bool hasAltered{};

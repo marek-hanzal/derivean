@@ -124,6 +124,9 @@ LidDamageEvolution lidDamageEvolution(const LidStrengthProfile& profile, double 
                                       double fabricYieldScale = 1.0);
 double basalLidViscosity();
 double lidRootViscosity(double cratonShare = 0.0);
+// Mei et al. (2010, JGR 115, B08204, Eq. 3) olivine Peierls uniaxial differential stress (Pa)
+// at temperature kelvin and axial strain rate strainRatePerSec.
+double peierlsUniaxialYieldPa(double kelvin, double strainRatePerSec = 1.0e-15);
 
 // First-order damage annealing rate at the midpoint of the conductive lid.
 double lidDamageRecoveryPerYear(double surfaceKelvin, double baseKelvin = 1500.0);

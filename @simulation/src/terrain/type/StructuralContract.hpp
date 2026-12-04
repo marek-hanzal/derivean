@@ -16,8 +16,8 @@ struct StructuralContract {
     tectonics::TectonicRegime regime{tectonics::TectonicRegime::Oceanic};
     float edgeThrowM{};                      // m signed cumulative dip-slip throw of nearest structural edge
     float edgeStrikeSlipM{};                 // m signed cumulative strike-slip displacement of nearest structural edge
-    double signedEdgeDistanceM{};            // m signed geodesic distance to nearest structural edge (+ left, - right)
-    int32_t nearestEdge{-1};                 // dual-edge index into IcoGrid::edges (-1 if none)
+    double signedEdgeDistanceM{};            // m signed geodesic distance to nearest local structural edge (+ left, - right)
+    int32_t nearestEdge{-1};                 // dual-edge index into IcoGrid::edges within local triangle-vertex 1-ring (-1 if none)
     float peakBurialM{};                     // m peak burial depth experienced by current surface column
     float cumulativeExhumationM{};           // m integrated exhumed rock thickness
     tectonics::FaciesShare facies{};         // normalized coarse depositional facies weights

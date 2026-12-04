@@ -11,6 +11,7 @@ inline constexpr double MoltenDensityFactor = 0.90;    // ~10% volume expansion 
 inline constexpr double BasaltLiquidDensityKgM3 = BasaltDensity * MoltenDensityFactor; // ~2691 kg/m³
 inline constexpr double FelsicDensity = 2835.0;        // kg/m³, whole continental crust mean, Christensen & Mooney (1995)
 inline constexpr double AsthenosphereDensity = 3200.0; // kg/m³, hot asthenospheric mantle (~1300 °C), Lachenbruch & Morgan (1990)
+inline constexpr double GarnetGranuliteDensity = 3200.0; // kg/m³, lower-crustal garnet granulite (buoyant vs mantle; Ito & Kennedy 1971; Green & Ringwood 1967)
 inline constexpr double ResidualDensity = material::definition::Eclogite.density; // kg/m³, eclogite residue, Jain et al. (2019), credits/planet.md
 // Extractable MORB fraction in NCFMAS-O pyrolite (Nakagawa et al. 2012, credits/planet.md).
 inline constexpr double PrimordialBasaltFraction = 0.17;

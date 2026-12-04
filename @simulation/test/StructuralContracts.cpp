@@ -404,6 +404,14 @@ void probe4AdvectionQueryAndDeterminism() {
     }
     require(qL1.signedEdgeDistanceM == qL4.signedEdgeDistanceM && qR1.signedEdgeDistanceM == qR4.signedEdgeDistanceM,
             "StructuralContract query bit-exact 1 vs 4 workers");
+
+    // Empty structural fabric (no active/fossil structural edges) must return nearestEdge == -1.
+    auto emptyPlanet = makeTestPlanet(2);
+    const auto emptyTctx = planet::planetTerrainContext(emptyPlanet);
+    const auto scEmpty = terrain::sampleStructuralContract(emptyTctx, emptyPlanet.grid->centre[0]);
+    require(scEmpty.nearestEdge == -1 && scEmpty.signedEdgeDistanceM == 0.0,
+            "empty structural fabric must report nearestEdge == -1 and zero signedEdgeDistanceM");
+
     std::cout << "  Probe4: maxAdvectedAniso=" << aniso1
               << " qLeftDistM=" << qL1.signedEdgeDistanceM
               << " qRightDistM=" << qR1.signedEdgeDistanceM

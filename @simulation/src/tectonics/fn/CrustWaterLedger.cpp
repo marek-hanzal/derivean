@@ -24,7 +24,8 @@ void debitBoundWater(std::span<const CrustAlteration> alteredCrust, double& stoc
     }
     // On exhaustion, the physical stocks resolve rounding from separate sums.
     double remaining = 0.0;
-    for (const auto& column : alteredCrust) remaining += column.shallowWater + column.buriedWater;
+    for (const auto& column : alteredCrust)
+        remaining += column.shallowWater + column.buriedWater + column.sedimentPoreWater;
     if (!(remaining >= 0.0 && remaining - after <= 1.0e-12 * released))
         throw std::logic_error("crustal water release exceeds its reservoir");
     stock = remaining;
@@ -34,7 +35,8 @@ void debitBoundWater(std::span<const CrustAlteration> alteredCrust, double& stoc
 
 double boundCrustWaterVolume(const CrustState& crust) {
     double water = 0.0;
-    for (const auto& column : crust.alteredCrust) water += column.shallowWater + column.buriedWater;
+    for (const auto& column : crust.alteredCrust)
+        water += column.shallowWater + column.buriedWater + column.sedimentPoreWater;
     return water;
 }
 

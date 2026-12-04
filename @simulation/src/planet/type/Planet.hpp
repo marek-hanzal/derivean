@@ -12,6 +12,7 @@
 #include "planet/type/EventLedger.hpp"
 #include "planet/type/PlanetLedger.hpp"
 #include "planet/type/PlanetaryState.hpp"
+#include "radiation/type/HeatContext.hpp"
 #include "rheology/type/LidState.hpp"
 #include "tectonics/type/CrustState.hpp"
 #include "tectonics/type/TectonicsState.hpp"
@@ -78,6 +79,7 @@ struct Planet {
     EventLedger events;
     PlanetLedger ledger;
     PlanetaryState state;
+    radiation::RadiativeBenchmarkOverride radiativeBenchmark{};
 
     // Remaining W4 opaque refinement snapshots.
     std::shared_ptr<const volcanism::VolcanicDepositSnapshot> volcanicDeposits;

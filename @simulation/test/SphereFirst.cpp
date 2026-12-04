@@ -356,18 +356,20 @@ void checkSphereWorld() {
            "multi-step stepPlanet preserves immutable copy isolation, closed budget and stable land share",
            liveLandShare, tectonics::rockBudgetError(planet::planetRockBudgetInput(liveCopy)));
 
-    // Check ocean volume closure.
+    // Check ocean volume closure (including brackish inland basins whose surface head
+    // in freshwaterLevel covers both freshwaterCellM3 and retained marineCellM3).
     const grid::IcoGrid& grid = *world.planet.grid;
-    double oceanVol = 0, landArea = 0;
+    double standingVol = 0, landArea = 0;
     for (size_t c = 0; c < size_t(grid.cells); ++c) {
         const double bed = world.planet.topography.elevation[c];
         const double fresh = world.planet.hydrology.freshwaterLevel[c];
         const double sea = ocean::marineLevelAt(world.planet.ocean, world.planet.topography.elevation, c);
-        oceanVol += std::max(0.0, sea - std::max(bed, fresh)) * grid.area[c];
-        if (std::max(sea, fresh) <= bed) landArea += grid.area[c];
+        const double head = std::max(sea, fresh);
+        standingVol += std::max(0.0, head - bed) * grid.area[c];
+        if (head <= bed) landArea += grid.area[c];
     }
     const double running = world.planet.riverWater ? world.planet.riverWater->volumeM3 : 0.0;
-    const double volErr = std::abs(oceanVol + world.planet.hydrology.freshwaterVolume + running - world.planet.ocean.surfaceWater) / world.planet.ocean.surfaceWater;
+    const double volErr = std::abs(standingVol + running - world.planet.ocean.surfaceWater) / world.planet.ocean.surfaceWater;
     expect(volErr < 1e-11, "connected sea, lakes and running rivers close the condensed water inventory", volErr);
     expect(world.planet.riverWater && !world.planet.riverWater->banks.empty(), "mature wet planet has resolved flowing river channels");
     const double landShare = landArea / (4.0 * std::numbers::pi * geometry::PlanetRadius * geometry::PlanetRadius);
@@ -752,8 +754,33 @@ void checkSphereWorld() {
         const double relMassErr = std::abs(wl.totalMassKg() - wl.initialMassKg) / std::max(1.0, wl.initialMassKg);
         expect(wl.initialMassKg > 1e18 && relMassErr < 1e-12,
                "global water-cycle mass ledger conserved across spin-up and 4-day stepping", relMassErr, wl.vapourMassKg);
-        expect(wl.vapourMassKg > 1e12 && wl.soilMassKg > 1e12 && wl.snowpackMassKg > 1e10,
-               "vapour, soil moisture and snowpack reservoirs hold physical mass", wl.vapourMassKg, wl.soilMassKg, wl.snowpackMassKg);
+        bool hasSubfreezingLand = false;
+        for (size_t k = 0; k < world.air.temperature.size(); ++k) {
+            if (world.air.landMask[k] > 0.5 && world.air.temperature[k] < 273.15) {
+                hasSubfreezingLand = true;
+                break;
+            }
+        }
+        expect(wl.vapourMassKg > 1e12 && wl.soilMassKg > 1e12 && (!hasSubfreezingLand || wl.snowpackMassKg > 1e10),
+               "vapour, soil moisture and (when sub-freezing land exists) snowpack reservoirs hold physical mass",
+               wl.vapourMassKg, wl.soilMassKg, wl.snowpackMassKg);
+        if (!hasSubfreezingLand) {
+            // Warm greenhouse worlds hold no standing snow above 273.15 K; verify snowpack physics and exact mass
+            // conservation on a cooled copy of the evolved planet with sub-freezing land.
+            planet::Planet coldPlanet = world.planet;
+            coldPlanet.climate.surfaceKelvin -= 40.0;
+            for (float& t : coldPlanet.climate.temperature) t -= 40.0f;
+            for (float& sst : coldPlanet.ocean.seaSurfaceTemp) sst = std::max(271.35f, sst - 30.0f);
+            const auto coldCtx = planet::planetSpectralAirContext(coldPlanet);
+            weather::SpectralAir coldAir = weather::makeSpectralAir(coldCtx, world.air.basis.truncation);
+            for (int step = 0; step < 48; ++step)
+                weather::stepSpectralAir(coldAir, coldCtx, world.instant, 1800.0);
+            const auto& cwl = coldAir.waterLedger;
+            const double coldErr = std::abs(cwl.totalMassKg() - cwl.initialMassKg) / std::max(1.0, cwl.initialMassKg);
+            expect(cwl.snowpackMassKg > 1e10 && coldErr < 1e-12,
+                   "sub-freezing planet accumulates physical snowpack while conserving global water mass",
+                   cwl.snowpackMassKg, coldErr);
+        }
         int freshCells = 0;
         double maxQ = 0.0;
         for (size_t i = 0; i < world.planet.hydrology.freshwaterLevel.size(); ++i) {

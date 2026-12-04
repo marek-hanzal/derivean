@@ -35,14 +35,19 @@ float cellTemperatureK(const HydrologyContext& ctx, size_t cell) {
 GlacialBasalState evaluateGlacialBasalState(const HydrologyContext& ctx, size_t cell,
                                             double iceFluxM3Yr, double slope, double reach,
                                             double surfaceK, double netAccumMYr) {
-    const double spatialIceM = cell < ctx.iceThicknessM.size() ? std::max(0.0, double(ctx.iceThicknessM[cell])) : 0.0;
-    if ((!(spatialIceM > 0.0) && !(iceFluxM3Yr > 0.0)) || !(slope > 0.0)) return {};
+    const bool hasSpatialIceField = ctx.iceThicknessM.size() == size_t(ctx.grid.cells);
+    const double spatialIceM = hasSpatialIceField ? std::max(0.0, double(ctx.iceThicknessM[cell])) : 0.0;
+    if (hasSpatialIceField) {
+        if (!(spatialIceM > 0.0) || !(slope > 0.0)) return {};
+    } else if (!(iceFluxM3Yr > 0.0) || !(slope > 0.0)) {
+        return {};
+    }
 
     const double rhoIceG = glaciology::IceDensityKgM3 * physics::Gravity;
     double hIceM = 0.0;
     double tauBPa = 0.0;
     double uTempMYr = 0.0;
-    if (spatialIceM > 0.0) {
+    if (hasSpatialIceField) {
         hIceM = spatialIceM;
         tauBPa = std::min(glaciology::IceBasalYieldStressPa, rhoIceG * hIceM * slope);
         uTempMYr = glaciology::WeertmanSlidingCoeff * tauBPa * tauBPa;
@@ -118,7 +123,8 @@ tectonics::SurfaceCut entrainGlacialBed(HydrologyContext& ctx, size_t cell, doub
     const double removed = area * std::min(deltaZ / fIso, 2.0 * drop);
     if (!(removed > 0.0)) return {};
     const auto stocks = [&] {
-        const double res = ctx.crust.alteredCrust.empty() ? 0.0 : ctx.crust.alteredCrust[cell].residue;
+        const double res = ctx.crust.alteredCrust.empty()
+            ? 0.0 : ctx.crust.alteredCrust[cell].residue + ctx.crust.alteredCrust[cell].granulite;
         return std::array{ctx.crust.felsic[cell], ctx.crust.basalt[cell] + res,
                           ctx.crust.sediment[cell], ctx.crust.basaltSediment[cell]};
     };

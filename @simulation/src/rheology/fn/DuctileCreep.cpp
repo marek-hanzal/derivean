@@ -26,28 +26,40 @@ double dislocationPrefactorPaS(double aMpa, double n, double fugacityFactor = 1.
 }
 
 double computePeierlsYieldPa(double kelvin) {
-    // Low-temperature olivine Peierls plasticity with quadratic stress prefactor
-    // (Evans & Goetze 1979; Kohlstedt et al. 1995; Mei et al. 2010 Eq. 4):
-    //   eps_P = A_P (sigma / sigma_P0)^2 exp[-(E_P / R T) (1 - sigma / sigma_P0)^2]
-    // Solving g(x) = 2 ln(x) - alpha (1 - x)^2 + ln(A_P / eps_ref) = 0 for x = sigma / sigma_P0 in (0, 1)
-    // yields a unique, C^inf-smooth, strictly positive yield stress for all T > 0.
-    constexpr double SigmaP0 = 8.5e9;
-    constexpr double EpOverR = 540'000.0 / physics::MolarGasConstant;
-    static const double LogRateRatio = core::exact::log(5.7e11 / ReferenceStrain);
-    const double alpha = EpOverR / std::max(150.0, kelvin);
-    double x = alpha > LogRateRatio ? std::max(0.05, 1.0 - std::sqrt(LogRateRatio / alpha)) : 0.05;
-    for (int it = 0; it < 12; ++it) {
-        const double omx = 1.0 - x;
-        const double g = 2.0 * core::exact::log(x) - alpha * omx * omx + LogRateRatio;
-        const double dg = 2.0 / x + 2.0 * alpha * omx;
-        const double next = std::clamp(x - g / dg, 1.0e-12, 0.999999);
-        if (std::abs(next - x) <= 1.0e-10 * x) { x = next; break; }
-        x = next;
-    }
-    return std::max(0.0, SigmaP0 * x);
+    // Convert axial Mei et al. (2010) Eq. (3) Peierls yield stress to second-invariant shear stress
+    // tau_II = sigma / sqrt(3) at axial equivalent strain rate eps_ax = (2 / sqrt(3)) * eps_II
+    // (Ranalli 1995; Gerya 2010), matching dislocationPrefactorPaS and byerleeThrustShearStressPa.
+    constexpr double InvSqrt3 = 0.57735026918962576451;
+    return peierlsUniaxialYieldPa(kelvin, (2.0 * InvSqrt3) * ReferenceStrain) * InvSqrt3;
 }
 
 } // namespace
+
+double peierlsUniaxialYieldPa(double kelvin, double strainRatePerSec) {
+    // Mei et al. (2010, JGR 115, B08204, Eq. 3; DOI 10.1029/2009JB006873):
+    //   eps_P = A_P * sigma_MPa^2 * exp[-(E_P / (R * T)) * (1 - sqrt(sigma / sigma_P))]
+    // with A_P = 1.4e-7 s^-1 MPa^-2, E_P = 320 kJ/mol, sigma_P = 5.9 GPa (p = 1/2, q = 1).
+    // In terms of u = sqrt(sigma / sigma_P) in (0, 1):
+    //   g(u) = 4 ln(u) - alpha * (1 - u) + ln(A_P * sigma_P_MPa^2 / eps) = 0, g'(u) = 4/u + alpha > 0.
+    constexpr double SigmaPMpa = 5900.0;
+    constexpr double SigmaPPa = 5.9e9;
+    constexpr double AP = 1.4e-7; // s^-1 MPa^-2
+    constexpr double EpOverR = 320'000.0 / physics::MolarGasConstant;
+    const double eps = std::max(1.0e-30, strainRatePerSec);
+    const double logRateRatio = core::exact::log((AP * SigmaPMpa * SigmaPMpa) / eps);
+    const double alpha = EpOverR / std::max(150.0, kelvin);
+    double u = alpha > logRateRatio
+        ? std::clamp(1.0 - logRateRatio / alpha, 0.05, 0.99)
+        : std::clamp(core::exact::exp(0.25 * (alpha - logRateRatio)), 1.0e-6, 0.25);
+    for (int it = 0; it < 20; ++it) {
+        const double g = 4.0 * core::exact::log(u) - alpha * (1.0 - u) + logRateRatio;
+        const double dg = 4.0 / u + alpha;
+        const double next = std::clamp(u - g / dg, 1.0e-12, 0.999999999);
+        if (std::abs(next - u) <= 1.0e-12 * u) { u = next; break; }
+        u = next;
+    }
+    return SigmaPPa * u * u;
+}
 
 double logGrainSpan() {
     static const double value = core::exact::log(IntactGrainDiamM / MyloniteGrainDiamM);

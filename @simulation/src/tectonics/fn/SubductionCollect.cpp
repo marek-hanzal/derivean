@@ -68,7 +68,7 @@ bool collectAndBoundStagedJobs(const SubductionContext& scx, std::size_t initial
 
     // Explicitly bound shallow-slab carbonate against available surface carbonateMol before
     // Phase 2 stages parcels into underthrust paths, eliminating any silent conservation clamp.
-    initialCarbonate = scx.carbonateMol;
+    initialCarbonate = scx.slabCarbon.carbonateMol ? *scx.slabCarbon.carbonateMol : 0.0;
     if (totals.shallowCarbon > initialCarbonate && totals.shallowCarbon > 0.0) {
         const double scale = initialCarbonate / totals.shallowCarbon;
         totals.shallowCarbon = 0.0;

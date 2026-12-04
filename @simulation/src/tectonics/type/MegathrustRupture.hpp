@@ -1,12 +1,13 @@
 #pragma once
 
 #include "geometry/type/Vec3.hpp"
+#include "tectonics/constant/Slab.hpp"
 
 namespace derivean::tectonics {
 
 // Record at most one great megathrust event per upper-mantle slab residence cycle
 // (DeepSlabResidenceYears = 24 Myr; Syracuse et al. 2010; Stein & Stein 1996).
-inline constexpr double MegathrustCooldownYears = 24.0e6;
+inline constexpr double MegathrustCooldownYears = DeepSlabResidenceYears;
 
 // Typed domain event for a great megathrust earthquake rupture along a convergent plate boundary
 // (Hanks & Kanamori 1979; Heuret et al. 2011; Wells & Coppersmith 1994).

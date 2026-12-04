@@ -44,7 +44,7 @@ void erodeHillslopes(HydrologyContext& ctx, RiverWorkspace& ws, std::span<const 
         const double freshI = hasFreshwater ? ctx.hydrology.freshwaterLevel[i] : ocean::DryWaterLevel;
         if (std::max(freshI, ocean::marineLevelAt(ctx.ocean, ctx.topography.elevation, i)) > elevI) continue;
         const double availCheck = ctx.crust.felsic[i] + ctx.crust.basalt[i] + preCover[i]
-            + (hasAltered ? ctx.crust.alteredCrust[i].residue : 0.0);
+            + (hasAltered ? ctx.crust.alteredCrust[i].residue + ctx.crust.alteredCrust[i].granulite : 0.0);
         if (!(availCheck > 0.0)) continue;
         const uint8_t deg = grid.degree[i];
         if (deg == 0) continue;
@@ -100,7 +100,8 @@ void erodeHillslopes(HydrologyContext& ctx, RiverWorkspace& ws, std::span<const 
         if (!(cutRequest > 0.0)) continue;
         const double maxRockRequest = cutRequest * (sumRockRate / sumRate);
         const auto stocks = [&] {
-            const double res = hasAltered ? ctx.crust.alteredCrust[i].residue : 0.0;
+            const double res = hasAltered
+                ? ctx.crust.alteredCrust[i].residue + ctx.crust.alteredCrust[i].granulite : 0.0;
             return std::array{ctx.crust.felsic[i], ctx.crust.basalt[i] + res,
                               ctx.crust.sediment[i], ctx.crust.basaltSediment[i]};
         };

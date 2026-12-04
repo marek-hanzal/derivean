@@ -33,6 +33,7 @@ SurfaceCut cutCover(CrustState& crust, std::size_t cell, double volume);
 SurfaceCut cutBedrock(CrustState& crust, std::span<const double> cellArea, std::size_t cell, double volume);
 double sedimentVolume(double felsic, double basalt);
 double sedimentVolume(const CrustState& crust, std::size_t cell);
+double granuliteVolume(double basaltEquivalentM3);
 double residueVolume(double basaltEquivalentM3);
 
 // Returns relative mass conservation error across felsic + sediment + basalt + mantle reservoirs.

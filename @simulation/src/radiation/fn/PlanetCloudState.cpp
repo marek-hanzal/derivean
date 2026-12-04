@@ -7,27 +7,13 @@
 #include <cmath>
 
 namespace derivean::radiation {
-namespace {
-
-thread_local RadiativeBenchmarkOverride tlsRadiativeOverride{};
-
-} // namespace
-
-ScopedRadiativeOverride::ScopedRadiativeOverride(RadiativeBenchmarkOverride next)
-    : previous_(tlsRadiativeOverride) {
-    tlsRadiativeOverride = next;
-}
-
-ScopedRadiativeOverride::~ScopedRadiativeOverride() {
-    tlsRadiativeOverride = previous_;
-}
 
 PlanetClouds preparePlanetClouds(const HeatContext& context, DryGasColumn dry,
                                  double vaporKgM2, double surfaceKelvin,
                                  double incidentWm2, double interiorWm2,
                                  bool hasCondensableWater) {
     PlanetClouds result;
-    if (tlsRadiativeOverride.disableClouds) return result;
+    if (context.benchmark.disableClouds) return result;
     if (!hasCondensableWater || !(vaporKgM2 > 0.0) || !(surfaceKelvin > 0.0) || !std::isfinite(vaporKgM2 + surfaceKelvin))
         return result;
 
@@ -194,7 +180,7 @@ PlanetRadiativeState evaluatePlanetRadiationBlended(const HeatContext& context,
         return deltaAbs;
     };
 
-    const RadiativeBenchmarkOverride overrideCfg = tlsRadiativeOverride;
+    const RadiativeBenchmarkOverride overrideCfg = context.benchmark;
     const double w = std::clamp(blendWeight, 0.0, 1.0);
     const bool hasLo = hasCondensableWater && !overrideCfg.disableClouds && cloudsLo.stock.massKgM2() > 0.0;
     const bool hasHi = hasCondensableWater && !overrideCfg.disableClouds && w > 0.0 && cloudsHi.stock.massKgM2() > 0.0;

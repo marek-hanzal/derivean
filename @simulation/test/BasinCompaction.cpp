@@ -2,6 +2,7 @@
 #include "core/fn/Exact.hpp"
 #include "core/service/Workers.hpp"
 #include "grid/type/IcoGrid.hpp"
+#include "hydrology/fn/Rivers.hpp"
 #include "mantle/constant/Mantle.hpp"
 #include "ocean/fn/SeaLevel.hpp"
 #include "petrology/constant/Crust.hpp"
@@ -10,11 +11,13 @@
 #include "planet/fn/DeepEarthContext.hpp"
 #include "planet/fn/Planet.hpp"
 #include "planet/fn/PlanetWater.hpp"
+#include "planet/fn/SurfaceContext.hpp"
 #include "tectonics/fn/BasinSubsidence.hpp"
 #include "tectonics/fn/ColumnLoad.hpp"
 #include "tectonics/fn/Crust.hpp"
 #include "tectonics/fn/CrustCut.hpp"
 #include "tectonics/fn/CrustWater.hpp"
+#include "tectonics/type/SurfaceExchange.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -150,13 +153,42 @@ void checkPoreWaterExpulsionConservation() {
         {p.hydrology.freshwaterCellM3, p.hydrology.freshwaterLevel, p.hydrology.freshwaterVolume},
         0.0, p.ledger.waterInventory, {}});
 
-    // Step 1: wet submarine sediment traps exact Athy pore water into alteredCrust.shallowWater.
+    // Step 1: wet submarine sediment traps exact Athy pore water into alteredCrust.sedimentPoreWater
+    // without fabricating phantom pore load before transfer or polluting basalt hydration (shallowWater).
     const auto compInit = petrology::compactSedimentColumn(initSedM, 0.0, physics::LiquidEquivalentDensity);
     const double expectedPoreVol = compInit.poreHeightM * area;
+    const auto loadBeforeTransfer = tectonics::columnLoadAt(planet::planetColumnLoadView(p), 0);
+    // Verify 1 m surface water cannot fabricate full pore load prior to conservative transfer.
+    {
+        auto thinWater = p;
+        thinWater.ocean.marineCellM3[0] = 1.0 * area;
+        thinWater.ocean.surfaceWater = thinWater.ocean.marineCellM3[0];
+        thinWater.ledger.waterInventory = thinWater.ocean.surfaceWater;
+        thinWater.ocean.marinePoolLevel.assign(n, ocean::DryWaterLevel);
+        thinWater.ocean.marinePoolLevel[0] = double(thinWater.topography.elevation[0]) + 1.0;
+        thinWater.ocean.oceanWet.assign(n, 0);
+        const auto loadThinBefore = tectonics::columnLoadAt(planet::planetColumnLoadView(thinWater), 0);
+        require(std::abs(loadThinBefore.airyM - loadBeforeTransfer.airyM) < 1.0e-9,
+                "1 m surface water must not fabricate full sediment pore load prior to stepCrustWater");
+        tectonics::stepCrustWater(planet::planetCrustWaterContext(thinWater), 1.0e5);
+        require(!thinWater.crust.alteredCrust.empty()
+                && thinWater.crust.alteredCrust[0].sedimentPoreWater <= 1.0 * area + 1.0
+                && thinWater.crust.alteredCrust[0].sedimentPoreWater > 0.99 * area
+                && thinWater.crust.alteredCrust[0].shallowWater == 0.0,
+                "partial water supply fills sedimentPoreWater only up to available surface water without touching basalt shallowWater");
+        const auto loadThinAfter = tectonics::columnLoadAt(planet::planetColumnLoadView(thinWater), 0);
+        require(loadThinAfter.airyM < loadThinBefore.airyM && (loadThinBefore.airyM - loadThinAfter.airyM) < 1.0,
+                "partial pore fill produces only proportional (~0.3 m) isostatic load, not full-column (~213 m) drop");
+        require(planet::waterBudgetError(thinWater) < 1.0e-12, "partial pore fill conserves water to < 1e-12");
+    }
     tectonics::stepCrustWater(planet::planetCrustWaterContext(p), 1.0e5);
     require(!p.crust.alteredCrust.empty() &&
-            std::abs(p.crust.alteredCrust[0].shallowWater - expectedPoreVol) <= 1.0e-9 * expectedPoreVol,
-            "fresh submerged sediment traps pore water up to area * poreHeightM");
+            std::abs(p.crust.alteredCrust[0].sedimentPoreWater - expectedPoreVol) <= 1.0e-9 * expectedPoreVol &&
+            p.crust.alteredCrust[0].shallowWater == 0.0,
+            "fresh submerged sediment traps pore water into sedimentPoreWater without contaminating basalt shallowWater");
+    const auto loadSaturated = tectonics::columnLoadAt(planet::planetColumnLoadView(p), 0);
+    require(loadSaturated.airyM < loadBeforeTransfer.airyM - 50.0,
+            "recorded saturated sedimentPoreWater produces physical isostatic load");
     require(planet::waterBudgetError(p) < 1.0e-12 &&
             tectonics::rockBudgetError(planet::planetRockBudgetInput(p)) < 1.0e-12,
             "pore-water trapping conserves global water and rock budgets to < 1e-12");
@@ -171,7 +203,7 @@ void checkPoreWaterExpulsionConservation() {
             "deeply buried sediment (> 4 km) lithifies smoothly into crystalline felsic rock");
     require(p.ocean.surfaceWater > surfBeforeDiag && p.ledger.boundWater < boundBeforeDiag,
             "diagenetic compaction expels excess pore water back to surface ocean");
-    require(std::abs(p.crust.alteredCrust[0].shallowWater - compAfter.poreHeightM * area) <= 1.0e-9 * expectedPoreVol,
+    require(std::abs(p.crust.alteredCrust[0].sedimentPoreWater - compAfter.poreHeightM * area) <= 1.0e-9 * expectedPoreVol,
             "remaining pore water matches post-diagenesis compacted pore height");
     require(planet::waterBudgetError(p) < 1.0e-12 &&
             tectonics::rockBudgetError(planet::planetRockBudgetInput(p)) < 1.0e-12,
@@ -185,7 +217,7 @@ void checkPoreWaterExpulsionConservation() {
     tectonics::stepCrustWater(planet::planetCrustWaterContext(p), 1.0e5);
     const auto compFinal = petrology::compactSedimentColumn(p.crust.sediment[0] / area, 0.0, physics::LiquidEquivalentDensity);
     require(p.ocean.surfaceWater > surfBeforeStep2 &&
-            std::abs(p.crust.alteredCrust[0].shallowWater - compFinal.poreHeightM * area) <= 1.0e-9 * expectedPoreVol &&
+            std::abs(p.crust.alteredCrust[0].sedimentPoreWater - compFinal.poreHeightM * area) <= 1.0e-9 * expectedPoreVol &&
             planet::waterBudgetError(p) < 1.0e-12,
             "stepCrustWater expels excess pore water conservatively when pore volume shrinks");
 
@@ -195,7 +227,7 @@ void checkPoreWaterExpulsionConservation() {
     p.ocean.oceanWet[dryCell] = 0;
     p.ocean.marineCellM3[dryCell] = 0.0;
     const double dryExcess = 200.0 * p.grid->area[dryCell];
-    p.crust.alteredCrust[dryCell].shallowWater = dryExcess;
+    p.crust.alteredCrust[dryCell].sedimentPoreWater = dryExcess;
     p.ledger.boundWater += dryExcess;
     p.ledger.waterInventory += dryExcess;
     const double freshBefore = p.hydrology.freshwaterVolume;
@@ -328,12 +360,13 @@ void checkIntracratonicSagBasin() {
 
     const double airyAfter = tectonics::columnLoadAt(planet::planetColumnLoadView(sag), 0).airyM;
     const double unloadedSagM = airyInitial - airyAfter;
+    const double granuliteM = sag.crust.alteredCrust[0].granulite / area0;
     const double residueM = sag.crust.alteredCrust[0].residue / area0;
     // Sediment-filled amplification factor for ~2450 kg/m^3 compacted clastics over 3200 kg/m^3 asthenosphere.
     const double estSedimentFilledBasinM = unloadedSagM * (petrology::AsthenosphereDensity / (petrology::AsthenosphereDensity - 2450.0));
 
-    require(residueM > 2'000.0 && sag.crust.basalt[0] < 10'000.0 * area0,
-            "cratonic mafic underplate progressively densifies into garnet-granulite/eclogite residue");
+    require(granuliteM > 2'000.0 && residueM == 0.0 && sag.crust.basalt[0] < 10'000.0 * area0,
+            "cratonic mafic underplate densifies into buoyant garnet granulite (separate from eclogite residue; Ito & Kennedy 1971)");
     require(unloadedSagM > 250.0 && estSedimentFilledBasinM > 1'000.0,
             "intracratonic mafic-underplate densification produces broad sag subsidence (~1-4 km sediment-filled)");
     require(sag.crust.cratonKeel[0] >= 0.79f && sag.lid.solidLid[0] >= 150'000.0f,
@@ -341,6 +374,20 @@ void checkIntracratonicSagBasin() {
     require(tectonics::rockBudgetError(planet::planetRockBudgetInput(sag)) < 1.0e-12 &&
             planet::waterBudgetError(sag) < 1.0e-12,
             "intracratonic sag densification conserves rock and water budgets to < 1e-12");
+
+    // Item 5a (Ito & Kennedy 1971): thinning the lithosphere above garnet-granulite (~1.123 GPa,
+    // 3200 kg/m^3 < 3300 kg/m^3 mantle) must NOT detach/founder granulite as eclogite residue.
+    auto thinned = sag;
+    thinned.lid.solidLid[0] = 60'000.0f;
+    thinned.crust.cratonKeel[0] = 0.0f;
+    const double interiorBeforeThin = thinned.ledger.interiorBasalt;
+    const double granBeforeThin = thinned.crust.alteredCrust[0].granulite;
+    thinned.time += 5.0e6;
+    tectonics::exchangeCrust(planet::planetCrustExchangeInput(thinned), 5.0e6);
+    require(thinned.crust.alteredCrust[0].granulite == granBeforeThin
+            && thinned.ledger.interiorBasalt == interiorBeforeThin
+            && tectonics::rockBudgetError(planet::planetRockBudgetInput(thinned)) < 1.0e-12,
+            "buoyant garnet granulite at ~1.12 GPa must never founder as dense eclogite residue");
 
     // Verify multithreaded parallelFor execution (n = 2562 >= 1024) across all worker blocks is crash-free and bit-exact vs serial.
     auto parSerial = makeCratonPlanet(10'000.0, 4);
@@ -360,14 +407,38 @@ void checkIntracratonicSagBasin() {
     tectonics::exchangeCrust(planet::planetCrustExchangeInput(parSerial), 10.0e6, nullptr);
     tectonics::exchangeCrust(planet::planetCrustExchangeInput(parMulti), 10.0e6, &workers);
     for (std::size_t i = 0; i < std::size_t(parSerial.grid->cells); i += 256) {
-        require(parSerial.crust.alteredCrust[i].residue > 0.0
-                && parSerial.crust.alteredCrust[i].residue == parMulti.crust.alteredCrust[i].residue
+        require(parSerial.crust.alteredCrust[i].granulite > 0.0
+                && parSerial.crust.alteredCrust[i].residue == 0.0
+                && parSerial.crust.alteredCrust[i].granulite == parMulti.crust.alteredCrust[i].granulite
                 && parSerial.crust.basalt[i] == parMulti.crust.basalt[i],
                 "multithreaded intracratonic sag must match serial execution bit-for-bit across all worker blocks");
     }
 
-    std::cout << "  Probe 4 (Intracratonic sag): residue=" << residueM
-              << " m, unloaded_sag=" << unloadedSagM
+    // Verify surface erosion SurfaceExchange accounts for exposed garnet granulite removal accurately.
+    auto granErode = makeCratonPlanet(0.0, 2);
+    const std::size_t nE = std::size_t(granErode.grid->cells);
+    granErode.crust.felsic[0] = 0.0;
+    granErode.crust.basalt[0] = 0.0;
+    granErode.crust.magmaShare.assign(nE, 0.0f);
+    granErode.ocean.seaLevel = -1'000.0;
+    granErode.hydrology.freshwaterLevel.assign(nE, -1.0e9);
+    const double granStock0 = 5'000.0 * granErode.grid->area[0];
+    granErode.crust.alteredCrust[0].granulite = granStock0;
+    granErode.ledger.interiorBasalt -= granStock0;
+    granErode.topography.elevation.assign(nE, 100.0f);
+    granErode.topography.elevation[0] = 5'000.0f;
+    granErode.climate.precipitation.assign(nE, 2.0f);
+    granErode.climate.temperature.assign(nE, 288.0f);
+    std::vector<tectonics::SurfaceExchange> exchange(nE);
+    auto hydroCtx = planet::planetHydrologyContext(granErode);
+    hydrology::erodeSurface(hydroCtx, 1.0e5, exchange);
+    const double granRemoved = granStock0 - granErode.crust.alteredCrust[0].granulite;
+    require(granRemoved > 0.0
+            && std::abs(exchange[0].removedM3[1] - granRemoved) <= 1.0e-6 * granRemoved,
+            "surface erosion must expose granulite and record removed granulite in SurfaceExchange mafic stock");
+
+    std::cout << "  Probe 4 (Intracratonic sag): granulite=" << granuliteM
+              << " m (residue=" << residueM << " m, thinnedFoundered=0), unloaded_sag=" << unloadedSagM
               << " m (sed-filled ~" << estSedimentFilledBasinM
               << " m), cratonKeel=" << sag.crust.cratonKeel[0]
               << ", lid=" << sag.lid.solidLid[0] << " m\n";

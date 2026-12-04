@@ -134,21 +134,32 @@ inline void readVent(BinReader& r, volcanism::VolcanicVent& v) {
     r.pod(s.chamberM3); r.pod(s.magmaSupplyM3S); r.pod(s.chamberBirthSeconds); r.pod(s.silicaMassFraction);
 }
 
+// Explicit stable wire tags for EventPayload variants (independent of std::variant alternative order).
+enum class EventWireTag : uint8_t {
+    ImpactShock = 0,
+    ProvinceEruption = 1,
+    MegathrustRupture = 2,
+    ExtremeStorm = 3,
+};
+
 inline void writeEvent(BinWriter& w, const PlanetaryEvent& e) {
     w.pod(e.id);
-    w.pod(uint8_t(e.payload.index()));
     std::visit([&](const auto& p) {
         using T = std::decay_t<decltype(p)>;
         if constexpr (std::is_same_v<T, impacts::ImpactShock>) {
+            w.pod(uint8_t(EventWireTag::ImpactShock));
             w.pod(p.ageYears); w.pod(p.unitDir); w.pod(p.kineticEnergyJ);
             w.pod(p.ejectaMassKg); w.pod(p.craterDiameterKm);
         } else if constexpr (std::is_same_v<T, magmatism::ProvinceEruption>) {
+            w.pod(uint8_t(EventWireTag::ProvinceEruption));
             w.pod(p.kind); w.pod(p.ageYears); w.pod(p.unitDir);
             w.pod(p.thermalEnergyJ); w.pod(p.eruptedMassKg); w.pod(p.eruptedKm3);
         } else if constexpr (std::is_same_v<T, tectonics::MegathrustRupture>) {
+            w.pod(uint8_t(EventWireTag::MegathrustRupture));
             w.pod(p.ageYears); w.pod(p.unitDir); w.pod(p.seismicEnergyJ);
             w.pod(p.rupturedMassKg); w.pod(p.momentMagnitudeMw);
         } else if constexpr (std::is_same_v<T, weather::ExtremeStormEvent>) {
+            w.pod(uint8_t(EventWireTag::ExtremeStorm));
             w.pod(p.ageYears); w.pod(p.unitDir); w.pod(p.energyJoules);
             w.pod(p.massKg); w.pod(p.peakWindMs);
         }
@@ -159,15 +170,15 @@ inline void readEvent(BinReader& r, PlanetaryEvent& e) {
     r.pod(e.id);
     uint8_t tag = 0;
     r.pod(tag);
-    switch (tag) {
-        case 0: {
+    switch (EventWireTag(tag)) {
+        case EventWireTag::ImpactShock: {
             impacts::ImpactShock p{};
             r.pod(p.ageYears); r.pod(p.unitDir); r.pod(p.kineticEnergyJ);
             r.pod(p.ejectaMassKg); r.pod(p.craterDiameterKm);
             e.payload = p;
             break;
         }
-        case 1: {
+        case EventWireTag::ProvinceEruption: {
             magmatism::ProvinceEruption p{};
             r.pod(p.kind); r.pod(p.ageYears); r.pod(p.unitDir);
             r.pod(p.thermalEnergyJ); r.pod(p.eruptedMassKg); r.pod(p.eruptedKm3);
@@ -175,14 +186,14 @@ inline void readEvent(BinReader& r, PlanetaryEvent& e) {
             e.payload = p;
             break;
         }
-        case 2: {
+        case EventWireTag::MegathrustRupture: {
             tectonics::MegathrustRupture p{};
             r.pod(p.ageYears); r.pod(p.unitDir); r.pod(p.seismicEnergyJ);
             r.pod(p.rupturedMassKg); r.pod(p.momentMagnitudeMw);
             e.payload = p;
             break;
         }
-        case 3: {
+        case EventWireTag::ExtremeStorm: {
             weather::ExtremeStormEvent p{};
             r.pod(p.ageYears); r.pod(p.unitDir); r.pod(p.energyJoules);
             r.pod(p.massKg); r.pod(p.peakWindMs);

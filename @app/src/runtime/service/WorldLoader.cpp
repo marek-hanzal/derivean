@@ -119,9 +119,9 @@ std::shared_ptr<const planet::Planet> makeGlobePreviewSnapshot(const planet::Pla
 }
 
 void syncRotationClock(planet::Planet& planet) {
-    const double secondsPerDay = std::max(14400.0, astronomy::solarDay(astronomy::deepTimeAt(planet.time).siderealDay));
-    planet.mantle.dayHours = secondsPerDay / 3600.0;
-    planet.mantle.omega = 2.0 * std::numbers::pi / secondsPerDay;
+    const astronomy::PlanetaryRotation rot = astronomy::planetaryRotationAt(planet.time);
+    planet.mantle.dayHours = rot.dayHours;
+    planet.mantle.omega = rot.omegaRadPerSec;
 }
 
 } // namespace
@@ -156,11 +156,13 @@ void WorldLoader::rememberCheckpointLocked(std::shared_ptr<const planet::Planet>
 
 void WorldLoader::launchEvolutionLocked(Request request, std::shared_ptr<const planet::Planet> resumeFrom) {
     join();
-    std::shared_ptr<const planet::Planet> ramCheckpoint = std::move(resumeFrom);
+    auto isUsableCheckpoint = [&](const std::shared_ptr<const planet::Planet>& p) {
+        return p && p->seed == request.seed && p->grid && p->grid->level == kDefaultIcoLevel && p->time <= request.ageYears;
+    };
+    std::shared_ptr<const planet::Planet> ramCheckpoint = isUsableCheckpoint(resumeFrom) ? std::move(resumeFrom) : nullptr;
     if (!ramCheckpoint) {
         for (const auto& saved : checkpoints_) {
-            if (saved->seed == request.seed && saved->time <= request.ageYears
-                && (!ramCheckpoint || saved->time > ramCheckpoint->time)) {
+            if (isUsableCheckpoint(saved) && (!ramCheckpoint || saved->time > ramCheckpoint->time)) {
                 ramCheckpoint = saved;
             }
         }
@@ -272,7 +274,10 @@ void WorldLoader::launchEvolutionLocked(Request request, std::shared_ptr<const p
                              "[checkpoint] Disk checkpoint cache bypassed (DERIVEAN_DISABLE_CHECKPOINT_CACHE); computing from t = 0\n");
             }
             std::shared_ptr<const planet::Planet> checkpoint = ramCheckpoint;
-            if (diskCheckpoint && (!checkpoint || diskCheckpoint->time > checkpoint->time)) {
+            if (diskCheckpoint && diskCheckpoint->seed == request.seed
+                && diskCheckpoint->grid && diskCheckpoint->grid->level == kDefaultIcoLevel
+                && diskCheckpoint->time <= request.ageYears
+                && (!checkpoint || diskCheckpoint->time > checkpoint->time)) {
                 checkpoint = diskCheckpoint;
             }
             startYears = checkpoint ? checkpoint->time : 0.0;
@@ -326,11 +331,16 @@ void WorldLoader::launchEvolutionLocked(Request request, std::shared_ptr<const p
                     };
                     planet = planet::seekPlanet(planet, request.ageYears, &pool, evoCb, &evoAbort_);
                     surfacePublished = !evoAbort_.load(std::memory_order_relaxed);
+                } else if (planet.time >= request.ageYears) {
+                    // Exact cache hit on committed checkpoint time: clear any stale pendingYears from an earlier target.
+                    planet.pendingYears = 0.0;
+                    syncRotationClock(planet);
                 }
 
                 if (!cancel_.load(std::memory_order_relaxed)) {
                     stopped = stopRequested_.load(std::memory_order_relaxed);
                     if (stopped || !surfacePublished) {
+                        if (stopped) planet.pendingYears = 0.0;
                         publishProgress(LoaderPhase::Evolving,
                                         request.ageYears > 0.0 ? float(std::clamp(planet.time / request.ageYears, 0.0, 1.0)) : 1.0f,
                                         "Finalizing planetary surface", planet.time, request.ageYears, &planet);

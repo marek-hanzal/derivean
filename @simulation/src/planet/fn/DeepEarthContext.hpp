@@ -28,7 +28,6 @@ isostasy::SurfaceElevationContext planetElevationContext(Planet& planet);
 magmatism::MeltSupplyContext planetMeltSupplyContext(const Planet& planet);
 magmatism::HeatPipesContext planetHeatPipesContext(Planet& planet);
 
-void applySubductionCarbon(Planet& planet, const tectonics::SubductionCarbonStep& step);
 void applyHeatPipeResult(Planet& planet, const magmatism::HeatPipeResult& result);
 
 } // namespace derivean::planet

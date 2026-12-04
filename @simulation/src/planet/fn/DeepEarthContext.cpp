@@ -16,8 +16,13 @@
 namespace derivean::planet {
 namespace {
 
-void subductionCarbonBridge(void* user, const tectonics::SubductionCarbonStep& step) {
-    applySubductionCarbon(*static_cast<Planet*>(user), step);
+tectonics::SlabCarbonLedger planetSlabCarbonLedger(Planet& planet) {
+    return {
+        &planet.carbon.carbonateMol, &planet.carbon.slabMol, &planet.carbon.mantleMol,
+        &planet.carbon.reactiveSeafloorCaMol, &planet.carbon.silicateCalciumMol,
+        &planet.state.co2Bar, planet.state.oxygenBar, vaporWaterVolume(planet),
+        &planet.state.surfacePressurePa, &planet.state.boilingKelvin,
+    };
 }
 
 std::span<const mantle::MantleInterpolation> mantleSamplesFor(const Planet& planet) {
@@ -127,7 +132,7 @@ tectonics::SubductionContext planetSubductionContext(Planet& planet) {
         planet.time, planet.climate.surfaceKelvin, planet.state.surfaceThermalResponse,
         planet.state.mantlePotentialKelvin, planet.state.surfacePressurePa, planet.state.lithosphereM,
         planet.state.magmaOceanClosed, planet.ledger.interiorFelsic, planet.ledger.interiorBasalt,
-        planetWaterLedger(planet), planet.carbon.carbonateMol, &subductionCarbonBridge, &planet,
+        planetWaterLedger(planet), planetSlabCarbonLedger(planet), &carbon::applySubductionCarbon,
     };
 }
 
@@ -149,7 +154,7 @@ tectonics::TectonicsContext planetTectonicsContext(Planet& planet) {
         planet.state.mantlePotentialKelvin, planet.state.surfacePressurePa, planet.state.boilingKelvin,
         planet.state.lithosphereM, planet.state.magmaOceanClosed,
         planet.ledger.interiorFelsic, planet.ledger.interiorBasalt,
-        planetWaterLedger(planet), planet.carbon.carbonateMol, &subductionCarbonBridge, &planet,
+        planetWaterLedger(planet), planetSlabCarbonLedger(planet), &carbon::applySubductionCarbon,
     };
 }
 
@@ -188,17 +193,6 @@ magmatism::HeatPipesContext planetHeatPipesContext(Planet& planet) {
         planet.ledger.felsicFromBasalt, planet.ledger.differentiated, planet.ledger.erupted,
         planetWaterLedger(planet), planet.carbon.mantleMol,
     };
-}
-
-void applySubductionCarbon(Planet& planet, const tectonics::SubductionCarbonStep& step) {
-    planet.carbon.carbonateMol -= step.shallowRemovedMol;
-    auto cctx = planetCarbonContext(planet);
-    carbon::stepSlabCarbon(cctx, step.sinkingFraction, step.drainedFraction,
-                           step.arcDissolvedMol, step.useFallbackReturn);
-    planet.carbon.carbonateMol += step.reattachedMol;
-    planet.carbon.slabMol += step.arrivingMol;
-    planet.carbon.mantleMol += step.detachedMol;
-    planet.carbon.silicateCalciumMol += step.detachedMol;
 }
 
 void applyHeatPipeResult(Planet& planet, const magmatism::HeatPipeResult& result) {

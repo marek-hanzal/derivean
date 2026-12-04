@@ -91,7 +91,13 @@ bool advanceGeology(Planet& planet, double targetYears, core::Workers* workers,
     };
     report();
     while (true) {
-        if (cancel && cancel->load(std::memory_order_relaxed)) return changed;
+        if (cancel && cancel->load(std::memory_order_relaxed)) {
+            planet.pendingYears = 0.0;
+            const astronomy::PlanetaryRotation rot = astronomy::planetaryRotationAt(planet.time);
+            planet.mantle.dayHours = rot.dayHours;
+            planet.mantle.omega = rot.omegaRadPerSec;
+            return changed;
+        }
         const double remaining = targetYears - planet.time;
         if (planet.nextStepYears <= 0.0) {
             const bool steamReservoir = vaporWaterVolume(planet) > 0.01 * planet.ledger.waterInventory;
@@ -129,11 +135,12 @@ bool advanceGeology(Planet& planet, double targetYears, core::Workers* workers,
         changed = true;
         report();
     }
-    planet.pendingYears = targetYears - planet.time;
-    const double siderealSec = std::max(14400.0, astronomy::deepTimeAt(targetYears).siderealDay);
-    const double solarSec = std::max(14400.0, astronomy::solarDay(siderealSec));
-    planet.mantle.dayHours = solarSec / 3600.0;
-    planet.mantle.omega = 2.0 * std::numbers::pi / siderealSec;
+    planet.pendingYears = std::max(0.0, targetYears - planet.time);
+    // Keep physical spin rate & solar day strictly tied to committed geological time so fresh,
+    // cached, resumed, and stopped evolutions share identical Omega and climate forcing.
+    const astronomy::PlanetaryRotation rot = astronomy::planetaryRotationAt(planet.time);
+    planet.mantle.dayHours = rot.dayHours;
+    planet.mantle.omega = rot.omegaRadPerSec;
     return changed;
 }
 

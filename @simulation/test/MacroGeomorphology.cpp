@@ -5,6 +5,7 @@
 #include "geomorphology/constant/EarthL5Reference.hpp"
 #include "geomorphology/fn/Hypsometry.hpp"
 #include "geomorphology/fn/MacroDiagnostics.hpp"
+#include "ocean/constant/SeaLevel.hpp"
 #include "planet/fn/MacroDiagContext.hpp"
 #include "planet/fn/Planet.hpp"
 #include "profile/fn/StepProfile.hpp"
@@ -25,6 +26,14 @@ namespace {
 void require(bool condition, const char* message) {
     if (condition) return;
     std::cerr << "FAIL [MacroGeomorphology]: " << message << '\n';
+    std::exit(1);
+}
+
+void requireGate(const geomorphology::MacroGateResult& gate, const char* label) {
+    if (gate.passed) return;
+    std::cerr << "FAIL [MacroGeomorphology]: " << label << ':';
+    for (const auto& f : gate.failures) std::cerr << "\n  - " << f;
+    std::cerr << '\n';
     std::exit(1);
 }
 
@@ -100,6 +109,8 @@ geomorphology::MacroDiagnostics makeEarthLikeBaseline() {
     h.hills = ref.hills;
     h.plateaus = ref.plateaus;
     h.mountains = ref.mountains;
+    d.orogens.largestContiguousLandShare = 0.08;
+    d.orogens.largestContiguousLandCells = 800;
     d.orogens.orogenBeltCount = ref.orogenBeltCount;
     d.orogens.orogenCellShare = ref.orogenCellShare;
     d.orogens.maxBeltLengthKm = ref.maxBeltLengthKm;
@@ -183,7 +194,54 @@ void probe1SyntheticDegenerateRejection() {
         d.tectonics.rmsPlateSpeedCmYr = 0.0;
         d.co2Bar = 45.0;
     });
-    std::cout << "  [Probe 1] ETOPO1-on-L5 baseline PASS + 14/14 degenerate worlds deterministically rejected\n";
+    mustFail("zero contiguous subaerial land cluster", P::Genesis100Myr, [](auto& d) {
+        d.hypsometry.landShare = 0.002;
+        d.orogens.largestContiguousLandShare = 0.0;
+        d.orogens.largestContiguousLandCells = 0;
+    });
+    // Item 4a: ETOPO1-on-L5 hypsometry gate must explicitly reject non-L5 grid levels (L4, L6, L8).
+    for (int nonL5 : {4, 6, 8}) {
+        auto wrongLevel = base.hypsometry;
+        wrongLevel.icoLevel = nonL5;
+        const auto res = geomorphology::checkHypsometry(wrongLevel);
+        require(!res.passed && !res.failures.empty(),
+                "ETOPO1-on-L5 hypsometry gate must explicitly fail for non-L5 resolutions");
+    }
+    // Verify flooded isolated marine basins are never misclassified as dry land and never bridge separate islands.
+    {
+        planet::Planet flooded = planet::evolvePlanet(42, 0.0, 1);
+        const size_t n = size_t(flooded.grid->cells);
+        flooded.topography.elevation.assign(n, -500.0f);
+        flooded.ocean.seaLevel = 0.0;
+        flooded.ocean.oceanWet.assign(n, 0);
+        flooded.ocean.oceanWet[0] = 1;
+        flooded.ocean.marinePoolLevel.assign(n, -100.0);
+        flooded.ocean.marinePoolLevel[0] = ocean::DryWaterLevel;
+        flooded.ocean.marineCellM3.assign(n, 400.0 * flooded.grid->area[0]);
+        flooded.ocean.surfaceWater = double(n) * 400.0 * flooded.grid->area[0];
+        const auto dFlooded = geomorphology::measureMacroDiagnostics(planet::planetMacroDiagInput(flooded));
+        require(dFlooded.hypsometry.landShare == 0.0 && dFlooded.orogens.largestContiguousLandCells == 0,
+                "fully flooded planet with isolated marine basins must report 0% land and 0 contiguous land cells");
+
+        // Place two dry islands separated by flooded isolated marine basins (non-adjacent cells on L1).
+        const size_t islA = 1;
+        size_t islB = 2;
+        for (size_t c = 2; c < n; ++c) {
+            bool adj = false;
+            for (uint8_t k = 0; k < flooded.grid->degree[islA]; ++k)
+                if (size_t(flooded.grid->neighbors[islA][k]) == c) adj = true;
+            if (!adj) { islB = c; break; }
+        }
+        for (size_t c : {islA, islB}) {
+            flooded.topography.elevation[c] = 500.0f;
+            flooded.ocean.marinePoolLevel[c] = ocean::DryWaterLevel;
+            flooded.ocean.marineCellM3[c] = 0.0;
+        }
+        const auto dIslands = geomorphology::measureMacroDiagnostics(planet::planetMacroDiagInput(flooded));
+        require(dIslands.orogens.largestContiguousLandCells == 1 && dIslands.hypsometry.landShare > 0.0 && dIslands.hypsometry.landShare < 0.1,
+                "flooded isolated marine basin between two islands must never merge them into one landmass");
+    }
+    std::cout << "  [Probe 1] ETOPO1-on-L5 baseline PASS + 15/15 degenerate worlds + flooded-basin isolation verified\n";
 }
 
 void probe2RealL5GenesisAndRunawayGates() {
@@ -191,19 +249,41 @@ void probe2RealL5GenesisAndRunawayGates() {
     const uint64_t seeds[3] = {42, 7, 2026};
     for (uint64_t seed : seeds) {
         profile::StepProfile prof{};
-        profile::setActiveProfile(&prof);
         StepMonitor mon{&prof};
         auto cb = [&](const planet::EvolutionProgress& ev) { mon.record(ev); };
-        const planet::Planet p = planet::evolvePlanet(seed, 1.0e8, planet::DefaultGridLevel, &workers, cb);
-        profile::setActiveProfile(nullptr);
+        // Stage 1 (100 Myr): Hadean magma-ocean lockup, ~77.5 Myr runaway-cost window, early ocean
+        // condensation, active seafloor spreading, subduction, CO2 drawdown (< 30 bar), and contiguous
+        // subaerial land nucleation (largestContiguousLandShare > 0.02%).
+        planet::Planet p100;
+        {
+            const profile::ScopedStepProfile profGuard(&prof);
+            p100 = planet::evolvePlanet(seed, 1.0e8, planet::DefaultGridLevel, &workers, cb);
+        }
 
-        const auto diag = geomorphology::measureMacroDiagnostics(mon.bind(p));
-        const auto genGate = geomorphology::checkMacroDiagnostics(diag, geomorphology::MacroGateProfile::Genesis100Myr);
-        const auto costGate = geomorphology::checkMacroDiagnostics(diag, geomorphology::MacroGateProfile::RunawayCost);
+        const auto diag100 = geomorphology::measureMacroDiagnostics(mon.bind(p100));
+        const auto genGate100 = geomorphology::checkMacroDiagnostics(diag100, geomorphology::MacroGateProfile::Genesis100Myr);
+        const auto costGate100 = geomorphology::checkMacroDiagnostics(diag100, geomorphology::MacroGateProfile::RunawayCost);
         std::printf("  [Probe 2/3] L5 seed=%llu @ 100 Myr:\n", static_cast<unsigned long long>(seed));
-        geomorphology::printMacroDiagnostics(diag, !genGate.passed ? &genGate : &costGate);
-        require(genGate.passed, "L5 100 Myr planet failed dead-tectonics / zero-genesis gate");
-        require(costGate.passed, "L5 100 Myr planet failed runaway-velocity / worst-step cost gate");
+        geomorphology::printMacroDiagnostics(diag100, !genGate100.passed ? &genGate100 : &costGate100);
+        requireGate(genGate100, "L5 100 Myr Genesis100Myr gate");
+        requireGate(costGate100, "L5 100 Myr RunawayCost gate");
+
+        // Stage 2 (200 Myr): sustained protocontinental growth, low steady CO2, and bounded CFL cost.
+        planet::Planet p200;
+        {
+            const profile::ScopedStepProfile profGuard(&prof);
+            p200 = planet::seekPlanet(p100, 2.0e8, &workers, cb);
+        }
+
+        const auto diag200 = geomorphology::measureMacroDiagnostics(mon.bind(p200));
+        const auto genGate200 = geomorphology::checkMacroDiagnostics(diag200, geomorphology::MacroGateProfile::Genesis100Myr);
+        const auto costGate200 = geomorphology::checkMacroDiagnostics(diag200, geomorphology::MacroGateProfile::RunawayCost);
+        std::printf("  [Probe 2/3] L5 seed=%llu @ 200 Myr:\n", static_cast<unsigned long long>(seed));
+        geomorphology::printMacroDiagnostics(diag200, !genGate200.passed ? &genGate200 : &costGate200);
+        requireGate(genGate200, "L5 200 Myr Genesis100Myr gate");
+        requireGate(costGate200, "L5 200 Myr RunawayCost gate");
+        require(diag200.orogens.largestContiguousLandCells >= 2,
+                "L5 200 Myr planet must grow multi-cell contiguous subaerial land (>= 2 cells)");
     }
 }
 
@@ -228,6 +308,10 @@ void probe4WorkerDeterminism() {
 
 } // namespace
 
+void testMacroHypsometryContracts() {
+    probe1SyntheticDegenerateRejection();
+}
+
 void testMacroGeomorphologyGates() {
     probe1SyntheticDegenerateRejection();
     probe2RealL5GenesisAndRunawayGates();
@@ -241,7 +325,7 @@ void testMacroGeomorphologyEpochs() {
     double landSum = 0.0, sepSum = 0.0, p1Sum = 0.0;
     for (uint64_t seed : seeds) {
         profile::StepProfile prof{};
-        profile::setActiveProfile(&prof);
+        const profile::ScopedStepProfile profGuard(&prof);
         StepMonitor mon{&prof};
         auto cb = [&](const planet::EvolutionProgress& ev) { mon.record(ev); };
         planet::Planet p = planet::evolvePlanet(seed, 0.0, planet::DefaultGridLevel, &workers);
@@ -254,15 +338,14 @@ void testMacroGeomorphologyEpochs() {
             const bool isFinal = epoch >= 4.5e9;
             const auto matGate = geomorphology::checkMacroDiagnostics(diag, geomorphology::MacroGateProfile::MatureEarthL5);
             geomorphology::printMacroDiagnostics(diag, isFinal ? &matGate : &costGate);
-            require(costGate.passed, "deep-time L5 epoch violated runaway/cost/conservation/pileup guardrails");
+            requireGate(costGate, "deep-time L5 RunawayCost gate");
             if (isFinal) {
-                require(matGate.passed, "4.6 Ga L5 planet failed MatureEarthL5 macro-geomorphology gate");
+                requireGate(matGate, "4.6 Ga L5 MatureEarthL5 gate");
                 landSum += diag.hypsometry.landShare;
                 sepSum += diag.tectonics.bimodalPeakSeparationM;
                 p1Sum += diag.tectonics.platenessP1;
             }
         }
-        profile::setActiveProfile(nullptr);
     }
     std::printf("  [Multi-Seed 4.6 Ga Mean (n=3)] land=%.1f%% (EarthL5 %.1f%%) bimodalSep=%.0f m (EarthL5 %.0f m) P1=%.2f\n",
         100.0 * landSum / 3.0, 100.0 * geomorphology::EarthL5Bedrock.landShare,

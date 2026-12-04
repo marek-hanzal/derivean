@@ -613,7 +613,7 @@ void recoverPlayer(Game& game) {
 
 Game::Game(const PlanetOptions& options, const planet::Planet* checkpoint,
            const NatureProgressCallback& onProgress, const std::atomic<bool>* cancel)
-    : nature(NatureOptions{options.seed, options.age, options.threads, 6, 42, options.checkpointPublished},
+    : nature(NatureOptions{options.seed, options.age, options.threads, planet::DefaultGridLevel, 42, options.checkpointPublished},
              checkpoint, onProgress, cancel),
       calendar{options.age, 0} {
     if (cancel && cancel->load(std::memory_order_relaxed)) return;
@@ -739,10 +739,7 @@ Frame advance(Game& game, const Command& command) {
                                           mailbox = std::move(mailbox)]() mutable {
                 for (int done = 0; done < 8 && (targetSec - airCopy->timeSeconds) >= weather::WeatherStepSeconds; ++done) {
                     const astronomy::Instant sub{.epoch = baseInstant.epoch, .seconds = airCopy->timeSeconds, .age = baseInstant.age};
-                    volcanism::advanceVolcanicForcing(*airCopy, planet::planetVolcanicAshContext(*planetSnap), geoSites, sub.seconds, weather::WeatherStepSeconds);
-                    const auto stepImp = impacts::activeImpactEvents(planet::planetImpactView(*planetSnap), sub.seconds);
-                    impacts::injectImpactEjectaDust(*airCopy, planet::planetImpactView(*planetSnap), stepImp, weather::WeatherStepSeconds);
-                    weather::stepSpectralAir(*airCopy, planet::planetSpectralAirContext(*planetSnap), sub, weather::WeatherStepSeconds);
+                    planet::stepWorldWeather(*airCopy, *planetSnap, geoSites, sub, weather::WeatherStepSeconds);
                 }
                 GlobalWeatherMap gw = packGlobalWeatherSnapshot(*airCopy);
                 mailbox->post(AirJobResult{ticket, std::move(*airCopy), std::move(gw)});

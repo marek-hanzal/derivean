@@ -33,6 +33,7 @@ struct HypsometryInput {
     const isostasy::TopographyState& topography;
     const ocean::OceanState& ocean;
     double lithosphereM{};
+    std::span<const double> freshwaterLevel{};
 };
 
 } // namespace derivean::geomorphology

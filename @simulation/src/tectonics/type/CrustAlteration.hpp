@@ -3,9 +3,11 @@
 namespace derivean::tectonics {
 
 struct CrustAlteration {
-    double shallowWater{}; // m³ liquid equivalent in basalt within reach of circulation
-    double buriedWater{};  // m³ liquid equivalent below the zone of circulation
-    double residue{};      // m³ basalt equivalent after felsic melt extraction
+    double shallowWater{};      // m³ liquid equivalent bound in upper altered basalt
+    double buriedWater{};       // m³ liquid equivalent bound in deep altered basalt / serpentinite
+    double residue{};           // m³ basalt equivalent of dense eclogite residue (> mantle density)
+    double sedimentPoreWater{}; // m³ liquid equivalent held in compacted sediment pores
+    double granulite{};         // m³ basalt equivalent of dense lower-crustal garnet granulite (~3200 kg/m³, Ito & Kennedy 1971)
 };
 
 } // namespace derivean::tectonics

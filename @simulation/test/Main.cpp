@@ -1,8 +1,8 @@
 // Each domain defines its checks in its own translation unit. A failed check reports to stderr and
 // exits non-zero, so reaching the end of main means every check passed. Arguments pick the tests
-// whose name contains any of them, ignoring case (`simulation-tests sphere waves`); none runs all.
+// whose name contains any of them, ignoring case (`simulation-tests plate glaciology`); none runs all.
 // `-word` leaves out the tests whose name contains it; `--group name` keeps one group's tests,
-// and `--groups` lists the groups.
+// `--groups` lists all groups, and `--fast-groups` lists the default < 30 s unit/paper-benchmark groups.
 #include <algorithm>
 #include <cctype>
 #include <chrono>
@@ -15,13 +15,15 @@ void testSphereFirst();
 void testMantleConvection();
 void testPlateMechanics();
 void testStructuralContracts();
+void testPurityAndContracts();
+void testMacroHypsometryContracts();
 void testSphereCoast();
 void testSphereLandform();
-void testGeologicalAgeSeek();
-void testSphereHydrology();
 void testSphereRiverWater();
 void testSphereWind();
 void testSphereWeather();
+void testGeologicalAgeSeek();
+void testSphereHydrology();
 void testSphereVolcanic();
 void testVolcanicFlow();
 void testMaterials();
@@ -45,36 +47,42 @@ struct Test {
     const char* name;
     void (*run)();
     const char* group;
+    bool fast; // true -> runs in default < 30 s unit & paper-benchmark loop
 };
 
 constexpr Test Tests[] = {
-    {"testSphereFirst", testSphereFirst, "sphere"},
-    {"testMantleConvection", testMantleConvection, "sphere"},
-    {"testPlateMechanics", testPlateMechanics, "sphere"},
-    {"testStructuralContracts", testStructuralContracts, "sphere"},
-    {"testSphereCoast", testSphereCoast, "sphere"},
-    {"testSphereLandform", testSphereLandform, "sphere"},
-    {"testGeologicalAgeSeek", testGeologicalAgeSeek, "sphere"},
-    {"testSphereHydrology", testSphereHydrology, "sphere"},
-    {"testSphereRiverWater", testSphereRiverWater, "sphere"},
-    {"testSphereWind", testSphereWind, "sphere"},
-    {"testSphereWeather", testSphereWeather, "sphere"},
-    {"testSphereVolcanic", testSphereVolcanic, "sphere"},
-    {"testVolcanicFlow", testVolcanicFlow, "sphere"},
-    {"testMaterials", testMaterials, "unit"},
-    {"testAstronomy", testAstronomy, "unit"},
-    {"testNightSky", testNightSky, "unit"},
-    {"testWaves", testWaves, "sphere"},
-    {"testTsunami", testTsunami, "sphere"},
-    {"testImpacts", testImpacts, "sphere"},
-    {"testGlaciology", testGlaciology, "unit"},
-    {"testWorkersClaim", testWorkersClaim, "unit"},
-    {"testWorkersCeiling", testWorkersCeiling, "unit"},
-    {"testExact", testExact, "unit"},
-    {"testApprox", testApprox, "unit"},
-    {"testBasinCompaction", testBasinCompaction, "unit"},
-    {"testMacroGeomorphologyGates", testMacroGeomorphologyGates, "macro"},
-    {"testMacroGeomorphologyEpochs", testMacroGeomorphologyEpochs, "macro-deep"},
+    // Default fast (< 30 s total) unit, paper-benchmark, and coupled micro-domain contract loop:
+    {"testMaterials", testMaterials, "unit", true},
+    {"testAstronomy", testAstronomy, "unit", true},
+    {"testNightSky", testNightSky, "unit", true},
+    {"testExact", testExact, "unit", true},
+    {"testApprox", testApprox, "unit", true},
+    {"testWorkersClaim", testWorkersClaim, "unit", true},
+    {"testWorkersCeiling", testWorkersCeiling, "unit", true},
+    {"testGlaciology", testGlaciology, "unit", true},
+    {"testBasinCompaction", testBasinCompaction, "unit", true},
+    {"testMantleConvection", testMantleConvection, "contracts", true},
+    {"testPlateMechanics", testPlateMechanics, "contracts", true},
+    {"testStructuralContracts", testStructuralContracts, "contracts", true},
+    {"testPurityAndContracts", testPurityAndContracts, "contracts", true},
+    {"testMacroHypsometryContracts", testMacroHypsometryContracts, "contracts", true},
+    {"testSphereCoast", testSphereCoast, "contracts", true},
+    {"testSphereLandform", testSphereLandform, "contracts", true},
+    {"testSphereRiverWater", testSphereRiverWater, "contracts", true},
+    {"testSphereWind", testSphereWind, "contracts", true},
+    {"testTsunami", testTsunami, "contracts", true},
+
+    // Explicit deep-time / emergent multi-Myr & 4.6 Ga suites (`mise -C @simulation run test-deep`):
+    {"testSphereFirst", testSphereFirst, "deep-sphere", false},
+    {"testGeologicalAgeSeek", testGeologicalAgeSeek, "deep-seek", false},
+    {"testSphereHydrology", testSphereHydrology, "deep-surface", false},
+    {"testSphereWeather", testSphereWeather, "deep-surface", false},
+    {"testWaves", testWaves, "deep-surface", false},
+    {"testSphereVolcanic", testSphereVolcanic, "deep-volcanic", false},
+    {"testVolcanicFlow", testVolcanicFlow, "deep-volcanic", false},
+    {"testImpacts", testImpacts, "deep-volcanic", false},
+    {"testMacroGeomorphologyGates", testMacroGeomorphologyGates, "macro", false},
+    {"testMacroGeomorphologyEpochs", testMacroGeomorphologyEpochs, "macro-deep", false},
 };
 
 std::string lower(std::string text) {
@@ -89,14 +97,21 @@ int main(int argc, char** argv) {
     std::cerr << std::unitbuf;
     std::vector<std::string> words, skipped;
     const char* group = nullptr;
+    bool fastOnly = false;
     for (int a = 1; a < argc; ++a) {
-        if (std::strcmp(argv[a], "--groups") == 0) {
-            for (const Test& test : Tests)
-                if (&test == &Tests[0] || std::none_of(Tests, &test, [&](const Test& before) { return std::strcmp(before.group, test.group) == 0; }))
+        if (std::strcmp(argv[a], "--groups") == 0 || std::strcmp(argv[a], "--fast-groups") == 0) {
+            const bool onlyFast = std::strcmp(argv[a], "--fast-groups") == 0;
+            for (const Test& test : Tests) {
+                if (onlyFast && !test.fast) continue;
+                if (&test == &Tests[0] || std::none_of(Tests, &test, [&](const Test& before) {
+                        return (!onlyFast || before.fast) && std::strcmp(before.group, test.group) == 0;
+                    }))
                     std::cout << test.group << '\n';
+            }
             return 0;
         }
-        if (std::strcmp(argv[a], "--group") == 0 && a + 1 < argc) group = argv[++a];
+        if (std::strcmp(argv[a], "--fast") == 0) fastOnly = true;
+        else if (std::strcmp(argv[a], "--group") == 0 && a + 1 < argc) group = argv[++a];
         else if (std::strncmp(argv[a], "--", 2) == 0) {
             std::cerr << "unknown option " << argv[a] << '\n';
             return 2;
@@ -109,6 +124,7 @@ int main(int argc, char** argv) {
         bool wanted = words.empty();
         for (const std::string& word : words) wanted = wanted || name.find(word) != std::string::npos;
         for (const std::string& word : skipped) wanted = wanted && name.find(word) == std::string::npos;
+        if (fastOnly && !test.fast) wanted = false;
         if (group && std::strcmp(group, test.group) != 0) wanted = false;
         if (wanted) chosen.push_back(&test);
     }

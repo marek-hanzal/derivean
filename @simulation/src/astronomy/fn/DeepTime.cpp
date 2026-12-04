@@ -199,4 +199,10 @@ DeepTime deepTimeAt(double age) {
 
 double solarDay(double siderealDay) { return siderealDay / (1 - siderealDay / TropicalYear); }
 
+PlanetaryRotation planetaryRotationAt(double ageYears) {
+    const double siderealSec = std::max(14400.0, deepTimeAt(ageYears).siderealDay);
+    const double solarSec = std::max(14400.0, solarDay(siderealSec));
+    return {siderealSec, solarSec, solarSec / 3600.0, 2.0 * std::numbers::pi / siderealSec};
+}
+
 } // namespace derivean::astronomy

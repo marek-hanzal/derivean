@@ -98,6 +98,7 @@ double mobileLidShareFor(const Planet& planet) {
 // from committed geometry (strictly seek-deterministic: never reads derived climate fields).
 radiation::HeatContext planetHeatContext(const Planet& planet) {
     radiation::HeatContext prof;
+    prof.benchmark = planet.radiativeBenchmark;
     prof.freezeK = std::clamp(273.15 - 0.054 * std::max(0.0, planet.ocean.salinity), 252.0, 273.15);
     prof.mobileLidShare = mobileLidShareFor(planet);
     prof.peakMantleAnomaly = planet.mantle.temp.empty()

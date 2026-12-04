@@ -60,6 +60,8 @@ void packAndBuildTransportSweeps(const CrustTransportContext& ctx, const grid::I
                 col.stock[Residue] = alt.residue; st.v[Residue] = alt.residue * invA;
                 col.tracers.shallowWater = alt.shallowWater;
                 col.tracers.buriedWater = alt.buriedWater;
+                col.tracers.sedimentPoreWater = alt.sedimentPoreWater;
+                col.tracers.granulite = alt.granulite;
             }
             const double lidVol = hasLid ? mesh.area[idx] * ctx.lid.solidLid[idx] : 0.0;
             if (hasLid) { col.stock[Lid] = lidVol; st.v[Lid] = lidVol * invA; }

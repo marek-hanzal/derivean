@@ -3,16 +3,16 @@
 namespace derivean::profile {
 namespace {
 
-std::atomic<StepProfile*> ActiveSlot{nullptr};
+thread_local StepProfile* ActiveSlot{nullptr};
 
 } // namespace
 
 StepProfile* activeProfile() {
-    return ActiveSlot.load(std::memory_order_relaxed);
+    return ActiveSlot;
 }
 
 void setActiveProfile(StepProfile* profile) {
-    ActiveSlot.store(profile, std::memory_order_relaxed);
+    ActiveSlot = profile;
 }
 
 } // namespace derivean::profile

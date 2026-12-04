@@ -2,6 +2,7 @@
 
 #include "carbon/type/CarbonContext.hpp"
 #include "tectonics/type/SurfaceExchange.hpp"
+#include "tectonics/type/TectonicsContext.hpp"
 
 #include <span>
 
@@ -25,6 +26,7 @@ double calciumBudgetError(const CarbonView& view);
 void emitMantleCarbon(CarbonContext& ctx, double emittedMol);
 void stepSlabCarbon(CarbonContext& ctx, double sinkingFraction, double drainedFraction,
                     double arcDissolvedMol = 0.0, bool useFallbackReturn = true);
+void applySubductionCarbon(const tectonics::SlabCarbonLedger& ledger, const tectonics::SubductionCarbonStep& step);
 void stepCarbon(CarbonContext& ctx, double dtYears, core::Workers* workers,
                 std::span<const tectonics::SurfaceExchange> stepExchange = {});
 

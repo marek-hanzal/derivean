@@ -73,7 +73,11 @@ TerrainColumn sampleTerrain(const TerrainContext& ctx, const grid::TriangleSampl
             column.felsicIntrusionM += weight * magma.felsic.volume;
             column.maficIntrusionM += weight * magma.intrusion.volume;
         }
-        if (!ctx.crust.alteredCrust.empty()) column.residueM += weight * tectonics::residueVolume(ctx.crust.alteredCrust[i].residue);
+        if (!ctx.crust.alteredCrust.empty()) {
+            const auto& alt = ctx.crust.alteredCrust[i];
+            column.basaltM += weight * tectonics::granuliteVolume(alt.granulite);
+            column.residueM += weight * tectonics::residueVolume(alt.residue);
+        }
     }
     column.temperatureK = grid::sampleField(ctx.climate.temperature, tri);
     column.precipitation = grid::sampleField(ctx.climate.precipitation, tri);

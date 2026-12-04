@@ -212,4 +212,32 @@ void stepSlabCarbon(CarbonContext& ctx, double sinkingFraction, double drainedFr
     if (totalReleased > 0.0) addAtmosphericCarbon(ctx, totalReleased);
 }
 
+void applySubductionCarbon(const tectonics::SlabCarbonLedger& ledger, const tectonics::SubductionCarbonStep& step) {
+    if (!ledger.carbonateMol || !ledger.slabMol || !ledger.mantleMol
+        || !ledger.reactiveSeafloorCaMol || !ledger.silicateCalciumMol)
+        return;
+    *ledger.carbonateMol -= step.shallowRemovedMol;
+    const double sinkFrac = std::clamp(step.sinkingFraction, 0.0, 1.0);
+    const double drained = (*ledger.slabMol) * step.drainedFraction;
+    const double sinking = (*ledger.carbonateMol) * sinkFrac;
+    *ledger.carbonateMol -= sinking;
+    *ledger.slabMol += sinking - drained;
+    *ledger.reactiveSeafloorCaMol *= 1.0 - sinkFrac;
+    const double fallbackReleased = step.useFallbackReturn ? drained * 0.5 : 0.0;
+    const double dissolved = std::max(0.0, step.arcDissolvedMol);
+    *ledger.silicateCalciumMol += drained + dissolved + step.detachedMol;
+    *ledger.mantleMol += drained - fallbackReleased + step.detachedMol;
+    *ledger.carbonateMol += step.reattachedMol;
+    *ledger.slabMol += step.arrivingMol;
+    const double totalReleased = dissolved + fallbackReleased;
+    if (totalReleased > 0.0 && ledger.co2Bar && ledger.surfacePressurePa && ledger.boilingKelvin) {
+        *ledger.co2Bar += totalReleased / CarbonMolPerBar;
+        const auto boiling = radiation::surfaceBoilingPoint(
+            {(*ledger.co2Bar) * CarbonPaPerBar, ledger.oxygenBar * CarbonPaPerBar},
+            ledger.vaporWaterM3 * (physics::LiquidEquivalentDensity / CarbonPlanetArea));
+        *ledger.surfacePressurePa = boiling.surfacePressurePa;
+        *ledger.boilingKelvin = boiling.boilingKelvin;
+    }
+}
+
 } // namespace derivean::carbon

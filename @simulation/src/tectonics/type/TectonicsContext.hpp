@@ -45,7 +45,23 @@ struct SubductionCarbonStep {
     bool useFallbackReturn{};
 };
 
-using SlabCarbonStepFn = void (*)(void* user, const SubductionCarbonStep& step);
+// Narrow typed carbon & pressure reservoir slice updated synchronously after each subduction
+// substep so the next substep immediately observes updated carbonateMol & surfacePressurePa
+// without exposing mutable Planet or type-erased void* callbacks to tectonics.
+struct SlabCarbonLedger {
+    double* carbonateMol{nullptr};
+    double* slabMol{nullptr};
+    double* mantleMol{nullptr};
+    double* reactiveSeafloorCaMol{nullptr};
+    double* silicateCalciumMol{nullptr};
+    double* co2Bar{nullptr};
+    double oxygenBar{};
+    double vaporWaterM3{};
+    double* surfacePressurePa{nullptr};
+    double* boilingKelvin{nullptr};
+};
+
+using SlabCarbonStepFn = void (*)(const SlabCarbonLedger& ledger, const SubductionCarbonStep& step);
 
 struct ColumnLoadView {
     const grid::IcoGrid& grid;
@@ -182,9 +198,8 @@ struct SubductionContext {
     double& interiorFelsic;
     double& interiorBasalt;
     WaterLedgerView water;
-    const double& carbonateMol;
-    SlabCarbonStepFn onSlabCarbon{nullptr};
-    void* slabCarbonUser{nullptr};
+    SlabCarbonLedger slabCarbon{};
+    SlabCarbonStepFn applySlabCarbon{nullptr};
 };
 
 struct MantleFeedbackInput {
@@ -226,9 +241,8 @@ struct TectonicsContext {
     double& interiorFelsic;
     double& interiorBasalt;
     WaterLedgerView water;
-    const double& carbonateMol;
-    SlabCarbonStepFn onSlabCarbon{nullptr};
-    void* slabCarbonUser{nullptr};
+    SlabCarbonLedger slabCarbon{};
+    SlabCarbonStepFn applySlabCarbon{nullptr};
 };
 
 } // namespace derivean::tectonics

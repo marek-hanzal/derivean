@@ -24,8 +24,7 @@
 namespace derivean::tectonics {
 namespace {
 
-// Green & Ringwood (1967) experimental garnet-in onset (~0.85 GPa; credits/planet.md)
-// beneath thick cratonic crust hosting mafic lower-crustal underplates (Baird et al. 1995).
+// Green & Ringwood (1967) / Ito & Kennedy (1971) garnet-in onset (~0.85 GPa; Baird et al. 1995).
 constexpr double GreenRingwoodGarnetInPa = 0.85e9;
 // Mann et al. (1983) Fig. 10 characteristic ~3:1 releasing-bend pull-apart step-over aspect ratio.
 constexpr double PullApartStepOverFactor = 3.0;
@@ -34,12 +33,8 @@ constexpr double MaxPullApartStepStretch = 0.35;
 void stepPullApartSubsidence(const CrustExchangeInput& in, double dtYears) {
     const grid::IcoGrid& grid = in.grid;
     const std::size_t n = std::size_t(grid.cells);
-    if (in.lid.shearRate.size() != n || in.lid.divergence.size() != n || in.lid.solidLid.size() != n)
-        return;
-
-    struct PullApartScratch {
-        std::vector<double> intensity, dFelsic, dBasalt, dResidue, dShallowW, dBuriedW;
-    };
+    if (in.lid.shearRate.size() != n || in.lid.divergence.size() != n || in.lid.solidLid.size() != n) return;
+    struct PullApartScratch { std::vector<double> intensity, dFelsic, dBasalt, dResidue, dGranulite, dShallowW, dBuriedW; };
     static thread_local PullApartScratch tlsPa;
     tlsPa.intensity.assign(n, 0.0);
     bool anyActive = false;
@@ -58,6 +53,7 @@ void stepPullApartSubsidence(const CrustExchangeInput& in, double dtYears) {
     if (hasBasalt) tlsPa.dBasalt.assign(n, 0.0);
     if (hasAltered) {
         tlsPa.dResidue.assign(n, 0.0);
+        tlsPa.dGranulite.assign(n, 0.0);
         tlsPa.dShallowW.assign(n, 0.0);
         tlsPa.dBuriedW.assign(n, 0.0);
     }
@@ -88,6 +84,7 @@ void stepPullApartSubsidence(const CrustExchangeInput& in, double dtYears) {
         const double felOut = hasFelsic ? in.crust.felsic[i] * stretchFrac : 0.0;
         const double basOut = hasBasalt ? in.crust.basalt[i] * stretchFrac : 0.0;
         const double resOut = hasAltered ? in.crust.alteredCrust[i].residue * stretchFrac : 0.0;
+        const double grnOut = hasAltered ? in.crust.alteredCrust[i].granulite * stretchFrac : 0.0;
         const double shwOut = hasAltered ? in.crust.alteredCrust[i].shallowWater * stretchFrac : 0.0;
         const double burOut = hasAltered ? in.crust.alteredCrust[i].buriedWater * stretchFrac : 0.0;
         for (uint8_t k = 0; k < deg; ++k) {
@@ -97,6 +94,7 @@ void stepPullApartSubsidence(const CrustExchangeInput& in, double dtYears) {
             if (felOut > 0.0) { const double x = felOut * frac; tlsPa.dFelsic[i] -= x; tlsPa.dFelsic[nb] += x; }
             if (basOut > 0.0) { const double x = basOut * frac; tlsPa.dBasalt[i] -= x; tlsPa.dBasalt[nb] += x; }
             if (resOut > 0.0) { const double x = resOut * frac; tlsPa.dResidue[i] -= x; tlsPa.dResidue[nb] += x; }
+            if (grnOut > 0.0) { const double x = grnOut * frac; tlsPa.dGranulite[i] -= x; tlsPa.dGranulite[nb] += x; }
             if (shwOut > 0.0) { const double x = shwOut * frac; tlsPa.dShallowW[i] -= x; tlsPa.dShallowW[nb] += x; }
             if (burOut > 0.0) { const double x = burOut * frac; tlsPa.dBuriedW[i] -= x; tlsPa.dBuriedW[nb] += x; }
         }
@@ -108,6 +106,7 @@ void stepPullApartSubsidence(const CrustExchangeInput& in, double dtYears) {
         if (hasBasalt) in.crust.basalt[i] = std::max(0.0, in.crust.basalt[i] + tlsPa.dBasalt[i]);
         if (hasAltered) {
             in.crust.alteredCrust[i].residue = std::max(0.0, in.crust.alteredCrust[i].residue + tlsPa.dResidue[i]);
+            in.crust.alteredCrust[i].granulite = std::max(0.0, in.crust.alteredCrust[i].granulite + tlsPa.dGranulite[i]);
             in.crust.alteredCrust[i].shallowWater = std::max(0.0, in.crust.alteredCrust[i].shallowWater + tlsPa.dShallowW[i]);
             in.crust.alteredCrust[i].buriedWater = std::max(0.0, in.crust.alteredCrust[i].buriedWater + tlsPa.dBuriedW[i]);
         }
@@ -149,22 +148,22 @@ void stepIntracratonicSag(const CrustExchangeInput& in, double seconds, double r
             const double basSedM = hasBasSed ? in.crust.basaltSediment[idx] / area : 0.0;
             double sedM = 0.0, sedMassKgM2 = 0.0;
             if (felSedM + basSedM > 0.0) {
-                const bool wet = in.ocean.surfaceWater > 0.0 && hasElev
-                    && ocean::surfaceWaterDepth(in.ocean, grid.area, in.elevation,
-                                                in.freshwaterCellM3, in.freshwaterLevel, idx) > 0.0;
-                const auto comp = petrology::compactSedimentColumn(
-                    felSedM, basSedM, wet ? physics::LiquidEquivalentDensity : 0.0);
+                const auto comp = petrology::compactSedimentColumn(felSedM, basSedM, 0.0);
                 sedM = comp.compactedThicknessM;
-                sedMassKgM2 = comp.solidMassKgM2 + comp.poreWaterMassKgM2;
+                const double poreW = (hasAltered && area > 0.0)
+                    ? std::min(in.crust.alteredCrust[idx].sedimentPoreWater, comp.poreHeightM * area) / area
+                    : 0.0;
+                sedMassKgM2 = comp.solidMassKgM2 + poreW * physics::LiquidEquivalentDensity;
             }
-            const double basaltM = basaltVol / area;
-            const double basaltBotM = sedM + felsicM + basaltM;
+            const double existingGranulite = hasAltered ? in.crust.alteredCrust[idx].granulite : 0.0;
+            const double totalMaficM = (basaltVol + existingGranulite) / area;
+            const double basaltBotM = sedM + felsicM + totalMaficM;
             const double surfPa = hasElev
                 ? ocean::surfaceOverburden(in.surfacePressurePa, in.ocean, grid.area, in.elevation,
                                            in.freshwaterCellM3, in.freshwaterLevel, idx)
                 : in.surfacePressurePa;
-            const double mohoPa = surfPa + physics::Gravity
-                * (sedMassKgM2 + felsicM * petrology::FelsicDensity + basaltM * petrology::BasaltDensity);
+            const double basaltTopPa = surfPa + physics::Gravity * (sedMassKgM2 + felsicM * petrology::FelsicDensity);
+            const double mohoPa = basaltTopPa + physics::Gravity * totalMaficM * petrology::BasaltDensity;
             if (!(mohoPa > GreenRingwoodGarnetInPa)) continue;
 
             const double mTemp = hasMantleTemp ? double(in.mantleTemp[idx]) : 0.0;
@@ -184,11 +183,10 @@ void stepIntracratonicSag(const CrustExchangeInput& in, double seconds, double r
                     * core::approx::exp(-elapsedSec / std::max(1.0, tauLithSec)));
             }
 
-            double hydFrac = 0.0, existingResidue = 0.0;
+            double hydFrac = 0.0;
             bool shallowHyd = false;
             if (hasAltered) {
                 const auto& alt = in.crust.alteredCrust[idx];
-                existingResidue = alt.residue;
                 const double waterVol = alt.shallowWater + alt.buriedWater;
                 shallowHyd = alt.shallowWater > alt.buriedWater;
                 const double satMassKg = basaltVol * petrology::BasaltDensity * petrology::EclogiteCatalyticWaterFraction;
@@ -198,16 +196,19 @@ void stepIntracratonicSag(const CrustExchangeInput& in, double seconds, double r
             const double rxn = petrology::maficReactionFraction(mohoPa, mohoK, hydFrac, shallowHyd);
             if (!(rxn > 0.0)) continue;
 
-            const double garnetRamp = std::clamp((mohoPa - GreenRingwoodGarnetInPa) / petrology::MaficGarnetRampPa, 0.0, 1.0);
-            const double targetResidue = rxn * garnetRamp * (basaltVol + existingResidue);
-            if (!(targetResidue > existingResidue)) continue;
+            // Depth-averaged gabbro -> garnet granulite (~3200 kg/m^3; Ito & Kennedy 1971; Green &
+            // Ringwood 1967; Baird et al. 1995), stored separately from foundering eclogite residue.
+            const double dp = mohoPa - basaltTopPa;
+            const double rEnd = GreenRingwoodGarnetInPa + petrology::MaficGarnetRampPa;
+            const double rA = std::clamp(basaltTopPa, GreenRingwoodGarnetInPa, rEnd), rB = std::clamp(mohoPa, GreenRingwoodGarnetInPa, rEnd);
+            const double rArea = rB > rA ? 0.5 * ((rA + rB) - 2.0 * GreenRingwoodGarnetInPa) / petrology::MaficGarnetRampPa * (rB - rA) : 0.0;
+            const double avgGarnetRamp = dp > 0.0 ? std::clamp((rArea + std::max(0.0, mohoPa - std::max(basaltTopPa, rEnd))) / dp, 0.0, 1.0) : 0.0;
+            const double targetGranulite = rxn * avgGarnetRamp * (basaltVol + existingGranulite);
+            if (!(targetGranulite > existingGranulite)) continue;
 
-            // Lower-crustal metamorphic densification timescale 4 * h_c^2 / (pi^2 * kappa)
-            // (~20-30 Myr for 40-50 km cratonic crust; Baird et al. 1995; Kaminski & Jaupart 2000).
-            const double tauMetaSec = (4.0 * basaltBotM * basaltBotM)
-                / (std::numbers::pi * std::numbers::pi * mantle::SilicateThermalDiffusivity);
-            deltaResidue[idx] = std::min(
-                basaltVol, (targetResidue - existingResidue) * (-core::approx::expm1(-seconds / std::max(1.0, tauMetaSec))));
+            // Lower-crustal metamorphic densification timescale 4*h_c^2 / (pi^2*kappa) (~20-30 Myr; Baird et al. 1995; Kaminski & Jaupart 2000).
+            const double tauMetaSec = (4.0 * basaltBotM * basaltBotM) / (std::numbers::pi * std::numbers::pi * mantle::SilicateThermalDiffusivity);
+            deltaResidue[idx] = std::min(basaltVol, (targetGranulite - existingGranulite) * (-core::approx::expm1(-seconds / std::max(1.0, tauMetaSec))));
         }
     };
     if (workers && grid.cells >= 1024) workers->parallelFor(grid.cells, evalSag, 256);
@@ -219,7 +220,7 @@ void stepIntracratonicSag(const CrustExchangeInput& in, double seconds, double r
         const double d = deltaResidue[i];
         if (!(d > 0.0)) continue;
         in.crust.basalt[i] -= d;
-        in.crust.alteredCrust[i].residue += d;
+        in.crust.alteredCrust[i].granulite += d;
     }
 }
 

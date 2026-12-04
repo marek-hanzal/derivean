@@ -60,6 +60,15 @@ void refreshTsunamis(World& world, bool bathymetryChanged = false) {
 
 } // namespace
 
+void stepWorldWeather(weather::SpectralAir& air, const Planet& planet,
+                      const std::vector<seismology::GeoSite>& geoSites,
+                      const astronomy::Instant& instant, double dtSeconds,
+                      core::Workers* workers) {
+    volcanism::advanceVolcanicForcing(air, planetVolcanicAshContext(planet), geoSites, instant.seconds, dtSeconds);
+    impacts::injectImpactEjectaDustForWindow(air, planetImpactView(planet), instant.seconds, dtSeconds);
+    weather::stepSpectralAir(air, planetSpectralAirContext(planet), instant, dtSeconds, workers);
+}
+
 World makeWorld(uint64_t seed, double ageYears, int icoLevel, int spectralT, core::Workers* workers) {
     return makeWorld(evolvePlanet(seed, ageYears, icoLevel, workers), ageYears, spectralT, workers);
 }
@@ -76,10 +85,8 @@ World makeWorld(Planet geology, double ageYears, int spectralT, core::Workers* w
     world.volcanicFlows.solvedSeconds = world.instant.seconds;
     // 3-day nonlinear T42 spin-up in CFL-safe 2-hour steps rolls moisture & vorticity into organic cyclone spirals.
     for (int s = 0; s < 36; ++s) {
-        volcanism::advanceVolcanicForcing(world.air, planetVolcanicAshContext(world.planet), world.geoSites, world.instant.seconds, 2.0 * 3600.0);
         advanceWorldVolcanicFlows(world, world.instant.seconds + 2.0 * 3600.0, 4096);
-        impacts::injectImpactEjectaDustForWindow(world.air, planetImpactView(world.planet), world.instant.seconds, 2.0 * 3600.0);
-        weather::stepSpectralAir(world.air, planetSpectralAirContext(world.planet), world.instant, 2.0 * 3600.0, workers);
+        stepWorldWeather(world.air, world.planet, world.geoSites, world.instant, 2.0 * 3600.0, workers);
         world.instant.seconds += 2.0 * 3600.0;
     }
     // Couple live baroclinic SpectralAir winds directly back into ocean gyres, upwelling, SST & climate precipitation.
@@ -115,9 +122,7 @@ bool advanceWorld(World& world, double calendarSeconds, int maxAirSteps) {
     const int limit = std::max(0, maxAirSteps);
     for (int done = 0; done < limit && target - world.air.timeSeconds >= weather::WeatherStepSeconds; ++done) {
         const astronomy::Instant sub{.epoch = world.instant.epoch, .seconds = world.air.timeSeconds, .age = world.instant.age};
-        volcanism::advanceVolcanicForcing(world.air, planetVolcanicAshContext(world.planet), world.geoSites, sub.seconds, weather::WeatherStepSeconds);
-        impacts::injectImpactEjectaDustForWindow(world.air, planetImpactView(world.planet), sub.seconds, weather::WeatherStepSeconds);
-        weather::stepSpectralAir(world.air, planetSpectralAirContext(world.planet), sub, weather::WeatherStepSeconds);
+        stepWorldWeather(world.air, world.planet, world.geoSites, sub, weather::WeatherStepSeconds);
     }
     refreshGeoEvents(world);
     world.activeImpacts = impacts::activeImpactEvents(planetImpactView(world.planet), world.instant.seconds);

@@ -46,7 +46,8 @@ tectonics::SurfaceCut entrainRiverBed(HydrologyContext& ctx, size_t cell, double
     // monotonic without overshooting downstream accommodation space in a single multi-Myr step.
     const double removed = area * std::min(deltaZ / fIso, 2.0 * drop);
     const auto stocks = [&] {
-        const double res = ctx.crust.alteredCrust.empty() ? 0.0 : ctx.crust.alteredCrust[cell].residue;
+        const double res = ctx.crust.alteredCrust.empty()
+            ? 0.0 : ctx.crust.alteredCrust[cell].residue + ctx.crust.alteredCrust[cell].granulite;
         return std::array{ctx.crust.felsic[cell], ctx.crust.basalt[cell] + res,
                           ctx.crust.sediment[cell], ctx.crust.basaltSediment[cell]};
     };

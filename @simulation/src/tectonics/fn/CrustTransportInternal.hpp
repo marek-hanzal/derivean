@@ -41,13 +41,15 @@ struct CoreTracers {
     double cratonMoment{};
     double shallowWater{};
     double buriedWater{};
+    double sedimentPoreWater{};
+    double granulite{};
 };
 
 struct ColumnCore {
     CoreStocks stock{};
     CoreTracers tracers{};
 };
-static_assert(sizeof(ColumnCore) == 96);
+static_assert(sizeof(ColumnCore) == 112);
 
 struct ColumnMelt {
     std::array<double, 3> volume{};
