@@ -11,6 +11,7 @@
 #include "ocean/fn/Marine.hpp"
 #include "ocean/fn/Ocean.hpp"
 #include "tectonics/fn/CrustWater.hpp"
+#include "tectonics/fn/GeologicalMemory.hpp"
 #include "tectonics/type/CrustState.hpp"
 
 #include <algorithm>
@@ -229,7 +230,11 @@ void erodeCoasts(const CoastErosionInput& input, double dtYears, core::Workers* 
             if (!fabric.empty() && cut.volume > 0.0) {
                 const double cutAreaM2 = result->volumeRate > 0.0 ? cut.volume * (result->areaRate / result->volumeRate) : 0.0;
                 if (shoreLenM > 0.0) fabric[idx].coastalRetreatM += float(cutAreaM2 / shoreLenM);
-                if (grid.area[idx] > 0.0) fabric[idx].cumulativeExhumationM += float(cut.volume / grid.area[idx]);
+                if (grid.area[idx] > 0.0) {
+                    const double cutM = cut.volume / grid.area[idx];
+                    fabric[idx].cumulativeExhumationM += float(cutM);
+                    tectonics::erodeStratigraphicColumn(fabric[idx], cutM);
+                }
             }
             releasedWater += cut.water;
             input.eroded += cut.volume;

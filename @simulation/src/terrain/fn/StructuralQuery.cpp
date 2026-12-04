@@ -3,7 +3,9 @@
 #include "core/fn/Exact.hpp"
 #include "geometry/constant/Sphere.hpp"
 #include "grid/fn/IcoGrid.hpp"
+#include "tectonics/fn/GeologicalMemory.hpp"
 #include "tectonics/fn/StructuralFabric.hpp"
+#include "terrain/fn/StratigraphicQuery.hpp"
 
 #include <algorithm>
 #include <array>
@@ -63,8 +65,9 @@ StructuralContract sampleStructuralContract(const TerrainContext& ctx, const gri
             out.glacialFluxIntegralM2 = grid::sampleField(ctx.ice->fluxIntegralM2, tri);
     }
     if (!ctx.structuralFabric) return out;
-    const auto& cells = ctx.structuralFabric->cells;
-    const auto& edges = ctx.structuralFabric->edges;
+    const auto& fabric = *ctx.structuralFabric;
+    const auto& cells = fabric.cells;
+    const auto& edges = fabric.edges;
     if (cells.size() != std::size_t(grid.cells)) return out;
 
     const geometry::Vec3 u = normalized(unitDir);
@@ -72,30 +75,52 @@ StructuralContract sampleStructuralContract(const TerrainContext& ctx, const gri
     const std::size_t domCell = std::size_t(tri.v[domIdx]);
 
     tectonics::NematicTensor qSum{};
-    double peakBurial = 0.0, exhum = 0.0, edifice = 0.0, retreat = 0.0;
+    std::array<double, tectonics::MaxStructuralFamilies> famWeights{};
+    double curBurial = 0.0, peakBurial = 0.0, peakP = 0.0, peakT = 0.0;
+    double exhum = 0.0, edifice = 0.0, retreat = 0.0, erodedTop = 0.0;
     double fCarb = 0.0, fClast = 0.0, fFlysch = 0.0, fRift = 0.0, fVolc = 0.0;
     for (int k = 0; k < 3; ++k) {
         const double w = tri.w[k];
         if (!(w > 0.0)) continue;
-        const auto& c = cells[std::size_t(tri.v[k])];
+        const std::size_t vi = std::size_t(tri.v[k]);
+        const auto& c = cells[vi];
         const auto qc = tectonics::nematicOuter(c.principalAxis, w * std::clamp(double(c.anisotropy), 0.0, 1.0));
         qSum.xx += qc.xx; qSum.yy += qc.yy; qSum.zz += qc.zz;
         qSum.xy += qc.xy; qSum.xz += qc.xz; qSum.yz += qc.yz;
+        curBurial += w * double(c.currentBurialM);
         peakBurial += w * double(c.peakBurialM);
+        peakP += w * double(c.peakPressurePa);
+        peakT += w * double(c.peakTempK);
         exhum += w * double(c.cumulativeExhumationM);
         edifice += w * double(c.volcanicEdificeM);
         retreat += w * double(c.coastalRetreatM);
+        erodedTop += w * double(c.erodedStrataTopM);
         fCarb += w * double(c.facies.marineCarbonate);
         fClast += w * double(c.facies.marineClastic);
         fFlysch += w * double(c.facies.forelandFlyschMolasse);
         fRift += w * double(c.facies.riftLacustrineEvaporite);
         fVolc += w * double(c.facies.volcanicEdifice);
+        const uint8_t fc = std::min<uint8_t>(c.familyCount, uint8_t(tectonics::MaxStructuralFamilies));
+        for (uint8_t fi = 0; fi < fc; ++fi) {
+            auto fam = c.families[fi];
+            fam.strikeAxis = tectonics::parallelTransportTangentS2(fam.strikeAxis, grid.centre[vi], u);
+            tectonics::mergeWeightedFamilies(out.families, famWeights, out.familyCount,
+                                             u, fam, w * std::clamp(double(fam.intensity), 0.0, 1.0));
+        }
     }
+    for (uint8_t fi = 0; fi < out.familyCount; ++fi)
+        out.families[fi].intensity = float(std::clamp(famWeights[fi], 0.0, 1.0));
+    tectonics::sortStructuralFamilies(out.families, out.familyCount);
+
     tectonics::decomposeTangentNematic(qSum, u, 1.0, out.principalAxis, out.anisotropy);
+    out.currentBurialM = float(curBurial);
     out.peakBurialM = float(peakBurial);
+    out.peakPressurePa = float(peakP);
+    out.peakTempK = float(peakT);
     out.cumulativeExhumationM = float(exhum);
     out.volcanicEdificeM = float(edifice);
     out.coastalRetreatM = float(retreat);
+    out.erodedStrataTopM = float(erodedTop);
     const double fSum = fCarb + fClast + fFlysch + fRift + fVolc;
     if (fSum > 0.0) {
         const double invF = 1.0 / fSum;
@@ -107,45 +132,103 @@ StructuralContract sampleStructuralContract(const TerrainContext& ctx, const gri
     out.regime = cells[domCell].regime;
     out.boundary = cells[domCell].boundary;
 
-    if (edges.size() != grid.edges.size()) return out;
+    sampleStratigraphicStack(grid, cells, tri, domCell, tri.w[domIdx], u,
+                             out.strata, out.strataCount, out.truncatedUnitId,
+                             out.surfaceCompetence, out.maxCompetenceContrast);
 
-    // Collect deduplicated candidate dual edges around the containing primal triangle (<= 15 edges)
-    // and select the nearest active/fossil structural edge without smearing by meanSpacing.
-    std::array<int32_t, 18> cand{};
-    int candCount = 0;
-    for (int k = 0; k < 3; ++k) {
-        const std::size_t v = std::size_t(tri.v[k]);
-        const uint8_t deg = grid.degree[v];
-        for (uint8_t s = 0; s < deg; ++s) {
-            const int32_t e = grid.cellEdges[v][s];
-            bool dup = false;
-            for (int c = 0; c < candCount; ++c) {
-                if (cand[std::size_t(c)] == e) { dup = true; break; }
+    // 1. Search nearest material-advected fault (O(1) via CSR index, fallback scan if unindexed)
+    //    and collect any static sourceEdges already owned by a live advected fault (prevents ghost duplicates).
+    int32_t bestFaultIdx = -1;
+    double bestFaultDist = std::numeric_limits<double>::infinity();
+    const double maxFaultRangeM = 1.2 * grid.meanSpacing;
+    std::array<int32_t, 32> ownedEdges{};
+    int ownedEdgeCount = 0;
+    if (!fabric.faults.empty()) {
+        const bool hasIndex = fabric.faultCellOffsets.size() == std::size_t(grid.cells) + 1;
+        const auto checkFault = [&](int32_t fi) {
+            if (fi < 0 || std::size_t(fi) >= fabric.faults.size()) return;
+            const auto& f = fabric.faults[std::size_t(fi)];
+            if (f.sourceEdge >= 0 && ownedEdgeCount < int(ownedEdges.size())) {
+                bool dup = false;
+                for (int o = 0; o < ownedEdgeCount; ++o) if (ownedEdges[std::size_t(o)] == f.sourceEdge) { dup = true; break; }
+                if (!dup) ownedEdges[std::size_t(ownedEdgeCount++)] = f.sourceEdge;
             }
-            if (!dup && candCount < int(cand.size())) cand[std::size_t(candCount++)] = e;
+            const double d = arcDistanceM(u, f.pA, f.pB);
+            if (d <= maxFaultRangeM
+                && (d < bestFaultDist || (d == bestFaultDist && (bestFaultIdx < 0 || f.id < fabric.faults[std::size_t(bestFaultIdx)].id)))) {
+                bestFaultDist = d;
+                bestFaultIdx = fi;
+            }
+        };
+        if (hasIndex) {
+            for (int k = 0; k < 3; ++k) {
+                const std::size_t v = std::size_t(tri.v[k]);
+                for (int32_t p = fabric.faultCellOffsets[v]; p < fabric.faultCellOffsets[v + 1]; ++p)
+                    checkFault(fabric.faultCellIndices[std::size_t(p)]);
+            }
+        } else {
+            for (std::size_t fi = 0; fi < fabric.faults.size(); ++fi) checkFault(int32_t(fi));
         }
     }
 
+    // 2. Search local dual-edge kinematics around the containing primal triangle (<= 18 edges),
+    //    skipping edges already represented by a material-advected fault.
     int32_t bestStructEdge = -1;
     double bestStructDist = std::numeric_limits<double>::infinity();
-    for (int c = 0; c < candCount; ++c) {
-        const int32_t e = cand[std::size_t(c)];
-        if (!isStructuralEdge(edges[std::size_t(e)])) continue;
-        const auto& edge = grid.edges[std::size_t(e)];
-        const geometry::Vec3 pA = grid.triangles[std::size_t(edge.triA)].circumcentre;
-        const geometry::Vec3 pB = grid.triangles[std::size_t(edge.triB)].circumcentre;
-        const double d = arcDistanceM(u, pA, pB);
-        if (d < bestStructDist || (d == bestStructDist && e < bestStructEdge)) {
-            bestStructDist = d;
-            bestStructEdge = e;
+    if (edges.size() == grid.edges.size()) {
+        std::array<int32_t, 18> cand{};
+        int candCount = 0;
+        for (int k = 0; k < 3; ++k) {
+            const std::size_t v = std::size_t(tri.v[k]);
+            const uint8_t deg = grid.degree[v];
+            for (uint8_t s = 0; s < deg; ++s) {
+                const int32_t e = grid.cellEdges[v][s];
+                bool dup = false;
+                for (int c = 0; c < candCount; ++c) if (cand[std::size_t(c)] == e) { dup = true; break; }
+                if (!dup && candCount < int(cand.size())) cand[std::size_t(candCount++)] = e;
+            }
+        }
+        for (int c = 0; c < candCount; ++c) {
+            const int32_t e = cand[std::size_t(c)];
+            if (!isStructuralEdge(edges[std::size_t(e)])) continue;
+            bool ownedByFault = false;
+            for (int o = 0; o < ownedEdgeCount; ++o) if (ownedEdges[std::size_t(o)] == e) { ownedByFault = true; break; }
+            if (ownedByFault) continue;
+            const auto& edge = grid.edges[std::size_t(e)];
+            const double d = arcDistanceM(u, grid.triangles[std::size_t(edge.triA)].circumcentre,
+                                          grid.triangles[std::size_t(edge.triB)].circumcentre);
+            if (d < bestStructDist || (d == bestStructDist && e < bestStructEdge)) {
+                bestStructDist = d;
+                bestStructEdge = e;
+            }
         }
     }
 
-    if (bestStructEdge >= 0) {
+    if (bestFaultIdx >= 0 && bestFaultDist <= bestStructDist + 1.0) {
+        const auto& f = fabric.faults[std::size_t(bestFaultIdx)];
+        const geometry::Vec3 mid = normalized(f.pA + f.pB);
+        const double side = dot(u - mid, f.hangNormal);
+        const geometry::Vec3 strikeRaw = f.pB - f.pA;
+        const geometry::Vec3 strikeMid = strikeRaw - mid * dot(strikeRaw, mid);
+        const geometry::Vec3 strikeUnit = length(strikeMid) > 1.0e-12 ? normalized(strikeMid) : geometry::Vec3{};
+        out.faultId = f.id;
+        out.faultStrike = length(strikeUnit) > 0.5
+            ? normalized(tectonics::parallelTransportTangentS2(strikeUnit, mid, u)) : geometry::Vec3{};
+        out.faultDipRad = f.dipRad;
+        out.faultActive = f.active;
+        out.nearestEdge = f.sourceEdge;
+        out.signedEdgeDistanceM = side >= 0.0 ? bestFaultDist : -bestFaultDist;
+        out.edgeThrowM = f.cumulativeThrowM;
+        out.edgeStrikeSlipM = f.cumulativeStrikeSlipM;
+        if (f.boundary != tectonics::BoundaryClass::None) out.boundary = f.boundary;
+    } else if (bestStructEdge >= 0) {
         const auto& edge = grid.edges[std::size_t(bestStructEdge)];
         const auto& ek = edges[std::size_t(bestStructEdge)];
         const double side = dot(u, grid.centre[std::size_t(edge.left)] - grid.centre[std::size_t(edge.right)]);
+        const geometry::Vec3 mid = normalized(grid.centre[std::size_t(edge.left)] + grid.centre[std::size_t(edge.right)]);
         out.nearestEdge = bestStructEdge;
+        out.faultDipRad = tectonics::andersonDipForBoundary(ek.boundary);
+        out.faultStrike = tectonics::parallelTransportTangentS2(normalized(cross(mid, edge.normal)), mid, u);
         out.signedEdgeDistanceM = side >= 0.0 ? bestStructDist : -bestStructDist;
         out.edgeThrowM = ek.cumulativeThrowM;
         out.edgeStrikeSlipM = ek.cumulativeStrikeSlipM;

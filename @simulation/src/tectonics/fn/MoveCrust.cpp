@@ -1,5 +1,6 @@
 #include "tectonics/fn/CrustTransport.hpp"
 #include "tectonics/fn/CrustTransportInternal.hpp"
+#include "tectonics/fn/GeologicalMemory.hpp"
 
 #include "grid/type/IcoGrid.hpp"
 #include "profile/fn/StepProfile.hpp"
@@ -159,6 +160,7 @@ void moveCrust(const CrustTransportContext& ctx, std::span<const double> flux, d
             }
         }
     }
+    if (!ctx.tectonics.fabric.faults.empty()) advectFaults(ctx, dtYears, workers);
 }
 
 } // namespace derivean::tectonics

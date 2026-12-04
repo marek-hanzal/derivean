@@ -12,6 +12,7 @@
 #include "petrology/fn/MagmaComposition.hpp"
 #include "petrology/fn/SedimentCompaction.hpp"
 #include "tectonics/fn/ColumnLoad.hpp"
+#include "terrain/fn/StratigraphicQuery.hpp"
 
 #include <algorithm>
 #include <numbers>
@@ -171,8 +172,17 @@ TerrainColumn sampleTerrain(const TerrainContext& ctx, const grid::TriangleSampl
         column.primordialCrustM = lidM;
     } else column.primordialExposure = 0.0;
 
+    if (!primordial && ctx.structuralFabric && ctx.structuralFabric->cells.size() == size_t(grid.cells)) {
+        uint32_t truncId = 0;
+        float contrast = 0.0f;
+        sampleStratigraphicStack(grid, ctx.structuralFabric->cells, tri, size_t(cell), tri.w[vertex], u,
+                                 column.strata, column.strataCount, truncId, column.surfaceCompetence, contrast);
+    }
+
     column.rock = column.ground - column.cover;
-    column.surface = rockAtDepth(column, 0.0);
+    column.surface = column.strataCount > 0
+        ? stratigraphicMaterialOf(column.strata[size_t(column.strataCount - 1)])
+        : rockAtDepth(column, 0.0);
     // Determine surficial sediment lithology from depositional provenance (abyssal oceanic
     // basin vs continental/arc/steep clastic cover) rather than instantaneous sea-level
     // flooding, so submerging an existing column never rewrites its subsurface rock/density.

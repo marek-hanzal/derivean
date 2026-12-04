@@ -9,6 +9,7 @@
 #include "petrology/constant/Crust.hpp"
 #include "rheology/type/LidState.hpp"
 #include "tectonics/fn/ColumnLoad.hpp"
+#include "tectonics/fn/GeologicalMemory.hpp"
 #include "tectonics/fn/LidCooling.hpp"
 #include "tectonics/type/CrustState.hpp"
 #include "tectonics/type/TectonicsState.hpp"
@@ -156,24 +157,30 @@ void classifyCellRegimeBasementAndFacies(const TectonicsContext& ctx, std::size_
         }
     }
 
-    // 3. Coarse depositional facies share update.
-    const FaciesShare target = computeTargetFacies(ctx, idx, cell.regime, dominantEdgeBoundary,
-                                                   double(cell.volcanicEdificeM));
-    const double curSum = double(cell.facies.marineCarbonate) + double(cell.facies.marineClastic)
-        + double(cell.facies.forelandFlyschMolasse) + double(cell.facies.riftLacustrineEvaporite)
-        + double(cell.facies.volcanicEdifice);
-    if (!(curSum > 0.0)) {
-        cell.facies = target;
+    // 3. Coarse depositional facies share: derive directly from persistent stratigraphic units
+    //    when deposited units exist (zero 20 Myr exponential amnesia); fall back to instantaneous
+    //    depositional environment only on bare unstratified crust.
+    if (cell.strataCount > 0) {
+        syncFaciesFromStrata(cell);
     } else {
-        const double alpha = dtYears > 0.0 ? -core::exact::expm1(-dtYears / FaciesTurnoverYears) : 0.0;
-        const auto blend = [&](float a, float b) { return float(double(a) + alpha * (double(b) - double(a))); };
-        cell.facies = normalizeFacies({
-            blend(cell.facies.marineCarbonate, target.marineCarbonate),
-            blend(cell.facies.marineClastic, target.marineClastic),
-            blend(cell.facies.forelandFlyschMolasse, target.forelandFlyschMolasse),
-            blend(cell.facies.riftLacustrineEvaporite, target.riftLacustrineEvaporite),
-            blend(cell.facies.volcanicEdifice, target.volcanicEdifice),
-        });
+        const FaciesShare target = computeTargetFacies(ctx, idx, cell.regime, dominantEdgeBoundary,
+                                                       double(cell.volcanicEdificeM));
+        const double curSum = double(cell.facies.marineCarbonate) + double(cell.facies.marineClastic)
+            + double(cell.facies.forelandFlyschMolasse) + double(cell.facies.riftLacustrineEvaporite)
+            + double(cell.facies.volcanicEdifice);
+        if (!(curSum > 0.0)) {
+            cell.facies = target;
+        } else {
+            const double alpha = dtYears > 0.0 ? -core::exact::expm1(-dtYears / FaciesTurnoverYears) : 0.0;
+            const auto blend = [&](float a, float b) { return float(double(a) + alpha * (double(b) - double(a))); };
+            cell.facies = normalizeFacies({
+                blend(cell.facies.marineCarbonate, target.marineCarbonate),
+                blend(cell.facies.marineClastic, target.marineClastic),
+                blend(cell.facies.forelandFlyschMolasse, target.forelandFlyschMolasse),
+                blend(cell.facies.riftLacustrineEvaporite, target.riftLacustrineEvaporite),
+                blend(cell.facies.volcanicEdifice, target.volcanicEdifice),
+            });
+        }
     }
 }
 

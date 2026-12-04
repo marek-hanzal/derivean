@@ -81,7 +81,7 @@ void packAndBuildTransportSweeps(const CrustTransportContext& ctx, const grid::I
                 col.tracers.faultSlipMoment = support * slipNorm;
                 ws.faultVal[idx] = support > 0.0 ? slipNorm : 0.0;
             }
-            if (hasFabric) ws.stateFabric[idx] = packFabricCell(ctx.tectonics.fabric.cells[idx], support);
+            if (hasFabric) ws.stateFabric[idx] = packFabricCell(ctx.tectonics.fabric.cells[idx], mesh.centre[idx], support);
             if (hasMelt) {
                 const auto& magma = ctx.crust.magmaticCrust[idx];
                 const double v0 = magma.intrusion.volume, v1 = magma.lava.volume, v2 = magma.felsic.volume;

@@ -25,6 +25,9 @@ struct MantleFeedbackScratch {
 
 void publishSurfaceInternal(Planet& planet, core::Workers* workers);
 
+void applySurfaceStratigraphyStep(Planet& planet, std::span<const tectonics::SurfaceExchange> stepExchange,
+                                  double dtYears);
+
 void runGeologicalStep(Planet& planet, double dtYears, core::Workers* workers,
                        tectonics::TectonicsScratch* tectonicsScratch, spectral::SpectralWorkspace* spectralWs,
                        MantleFeedbackScratch& feedback);

@@ -64,11 +64,24 @@ struct ColumnFabric {
     double thrustMoment{};
     double normalMoment{};
     double strikeSlipMoment{};
+    double currentBurialMoment{};
     double peakBurialMoment{};
+    double peakPressureMoment{};
+    double peakTempMoment{};
     double exhumationMoment{};
     double volcanicEdificeMoment{};
     double coastalRetreatMoment{};
+    double erodedStrataTopMoment{};
     std::array<double, 5> faciesMoment{};
+    std::array<StructuralFamily, MaxStructuralFamilies> families{};
+    std::array<double, MaxStructuralFamilies> familyWeight{};
+    uint8_t familyCount{};
+    std::array<StratigraphicUnit, MaxStratigraphicUnits> strata{};
+    std::array<double, MaxStratigraphicUnits> strataWeight{};
+    uint8_t strataCount{};
+    uint32_t truncatedUnitId{};
+    float truncatedAgeYears{-1.0f};
+    geometry::Vec3 sourceNormal{};
     double tagSupport{};
     BoundaryClass boundary{BoundaryClass::None};
     TectonicRegime regime{TectonicRegime::Oceanic};
@@ -142,13 +155,16 @@ void shipMeltColumn(std::size_t idx, const OutgoingFaces& out,
                     const CrustTransportGeometry::Face* faces, const int32_t* nbrs,
                     uint8_t deg, CrustTransportWorkspace& ws);
 
-ColumnFabric packFabricCell(const CellFabric& cell, double support);
+ColumnFabric packFabricCell(const CellFabric& cell, geometry::Vec3 cellNormal, double support);
 void shipFabricColumn(std::size_t idx, const OutgoingFaces& out,
                       const ColumnCore* outBuf, double donorSupport, double remSupport,
                       bool hasLid, CrustTransportWorkspace& ws);
 void gatherFabricColumn(const grid::IcoGrid& mesh, int cell, bool stationary,
                         double support, bool finalStep,
                         CrustTransportWorkspace& ws, CellFabric* outFinal);
+void splitFabricMemoryShare(ColumnFabric& rem, ColumnFabric& out, double frac);
+void mergeFabricMemoryInto(ColumnFabric& dst, const ColumnFabric& src, geometry::Vec3 dstNormal);
+void unpackFabricMemory(const ColumnFabric& acc, double invSupport, CellFabric& out);
 
 void shipColumn(const grid::IcoGrid& mesh, const CrustTransportGeometry& geometry, int cell,
                 CrustTransportWorkspace& ws, const std::size_t* activeCoreHosts, std::size_t activeCoreCount,

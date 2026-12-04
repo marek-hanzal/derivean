@@ -4,6 +4,7 @@
 #include "geometry/fn/Frame.hpp"
 #include "ocean/constant/SeaLevel.hpp"
 #include "petrology/fn/MagmaComposition.hpp"
+#include "terrain/fn/StratigraphicQuery.hpp"
 #include "volcanism/fn/VolcanicDeposit.hpp"
 #include "volcanism/fn/VolcanicFlow.hpp"
 
@@ -123,16 +124,46 @@ material::Material solidAt(const TerrainColumn& column, geometry::Vec3, double a
     const double depth = column.ground - deposit.lavaM - deposit.pyroclastM - altitude;
     const double rockDepth = depth - column.geologicalLavaM;
     // Below a shallow unconsolidated surficial veneer (~4 m), buried sediment compacts into
-    // lithified sedimentary rock determined strictly by provenance & burial depth
-    // (Sclater & Christie 1980, credits/planet.md), never by instantaneous surface flooding.
+    // lithified sedimentary rock determined strictly by ordered persistent stratigraphic units
+    // (when present) or provenance & burial depth (Sclater & Christie 1980, credits/planet.md).
     constexpr double UnconsolidatedCoverM = 4.0;
-    const auto sedimentAtDepth = [&]() -> material::Material {
-        if (rockDepth < UnconsolidatedCoverM) return column.preVolcanicSurface;
-        return column.preVolcanicSurface == material::Material::Silt ? material::Material::Mudstone : material::Material::Sandstone;
+    const auto resolveRockMaterial = [&]() -> material::Material {
+        if (column.strataCount > 0) {
+            double totalStrataM = 0.0;
+            for (uint8_t i = 0; i < column.strataCount; ++i)
+                totalStrataM += std::max(0.0, double(column.strata[i].thicknessM));
+            const double strataSpanM = column.preVolcanicCoverM > 0.0 ? column.preVolcanicCoverM : totalStrataM;
+            if (totalStrataM > 0.0 && rockDepth < strataSpanM) {
+                // Map compacted cover depth proportionally across solid stratigraphic units so
+                // basement and Moho remain 0 m-aligned with ColumnLoad.
+                double depthInStack = column.preVolcanicCoverM > 0.0
+                    ? rockDepth * (totalStrataM / column.preVolcanicCoverM) : rockDepth;
+                for (int i = int(column.strataCount) - 1; i >= 0; --i) {
+                    const auto& u = column.strata[size_t(i)];
+                    const double h = std::max(0.0, double(u.thicknessM));
+                    if (depthInStack < h || i == 0) {
+                        if (rockDepth < UnconsolidatedCoverM && column.preVolcanicCoverM > 0.0
+                            && u.lithology != tectonics::StratigraphicLithology::VolcanicBasalt
+                            && u.lithology != tectonics::StratigraphicLithology::VolcanicFelsic
+                            && u.cementation < 0.35f) {
+                            return column.preVolcanicSurface;
+                        }
+                        return stratigraphicMaterialOf(u);
+                    }
+                    depthInStack -= h;
+                }
+            }
+            return rockAtDepth(column, rockDepth);
+        }
+        if (rockDepth < column.preVolcanicCoverM) {
+            if (rockDepth < UnconsolidatedCoverM) return column.preVolcanicSurface;
+            return column.preVolcanicSurface == material::Material::Silt ? material::Material::Mudstone : material::Material::Sandstone;
+        }
+        return rockAtDepth(column, rockDepth);
     };
     const material::Material material = depth < 0.0 ? depositMaterialAt(deposit, column.ground - altitude)
         : rockDepth < 0.0 ? material::moltenMaterial(material::Material::Basalt)
-        : rockDepth < column.preVolcanicCoverM ? sedimentAtDepth() : rockAtDepth(column, rockDepth);
+        : resolveRockMaterial();
     return volcanicContactMaterial(material, altitude, column);
 }
 

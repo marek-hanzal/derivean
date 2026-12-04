@@ -1,0 +1,662 @@
+// Issue #67 ([MR-7]) Lossless Geological Memory Contract probes:
+//   Probe 1: Orthogonal multi-family fracture/bedding preservation through transport & query.
+//   Probe 2: Drifting continent material-advected fault (550 km rigid drift, polarity & identity).
+//   Probe 3: Four-episode stratigraphic chronology over 300+ Myr, cross-tile pinch-out, & non-regenerating truncation.
+//   Probe 4: True peak burial depth vs cumulative thrust slip (two 5 km burial/exhumation cycles).
+//   Probe 5: Hydrothermal & intrusive contact-metamorphic pulses without erasing depositional chronology.
+//   Probe 6: Checkpoint round-trip & 1-vs-4 worker bit-exact determinism.
+#include "core/fn/Exact.hpp"
+#include "core/service/Workers.hpp"
+#include "geometry/constant/Sphere.hpp"
+#include "grid/fn/IcoGrid.hpp"
+#include "material/constant/Materials.hpp"
+#include "planet/fn/Checkpoint.hpp"
+#include "planet/fn/DeepEarthContext.hpp"
+#include "planet/fn/Planet.hpp"
+#include "planet/fn/SurfaceContext.hpp"
+#include "tectonics/fn/CrustTransport.hpp"
+#include "tectonics/fn/GeologicalMemory.hpp"
+#include "tectonics/fn/StructuralFabric.hpp"
+#include "terrain/fn/StructuralQuery.hpp"
+#include "terrain/fn/Terrain.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdlib>
+#include <iostream>
+#include <numbers>
+#include <vector>
+
+using namespace derivean;
+
+namespace {
+
+void require(bool condition, const char* message) {
+    if (condition) return;
+    std::cerr << "GeologicalMemoryContracts check failed: " << message << '\n';
+    std::exit(1);
+}
+
+planet::Planet makeMemoryPlanet(int level) {
+    planet::Planet p = planet::evolvePlanet(6701, 0.0, level);
+    const std::size_t n = std::size_t(p.grid->cells);
+    p.state.magmaOceanClosed = true;
+    p.state.lithosphereM = 80'000.0;
+    p.state.mantlePotentialKelvin = 1600.0;
+    p.state.surfacePressurePa = 101'325.0;
+    p.climate.surfaceKelvin = 288.0;
+    p.tectonics.nucleated = true;
+    p.lid.solidLid.assign(n, 80'000.0f);
+    p.lid.velocity.assign(n, geometry::Vec3{});
+    p.crust.magmaShare.assign(n, 0.0f);
+    p.crust.basement.assign(n, petrology::Basement::Orogen);
+    p.crust.cratonKeel.assign(n, 0.0f);
+    p.crust.felsic.assign(n, 0.0);
+    p.crust.basalt.assign(n, 0.0);
+    p.crust.sediment.assign(n, 0.0);
+    p.crust.basaltSediment.assign(n, 0.0);
+    p.crust.geotherm.assign(n, 0.025f);
+    p.topography.elevation.assign(n, 600.0f);
+    p.tectonics.fabric = {};
+    p.tectonics.fabric.cells.assign(n, tectonics::CellFabric{});
+    p.tectonics.fabric.edges.assign(p.grid->edges.size(), tectonics::EdgeKinematics{});
+    for (std::size_t i = 0; i < n; ++i) {
+        p.crust.felsic[i] = 28'000.0 * p.grid->area[i];
+        p.crust.basalt[i] = 7'000.0 * p.grid->area[i];
+    }
+    return p;
+}
+
+std::vector<double> solidRotationFlux(const grid::IcoGrid& grid, geometry::Vec3 omega,
+                                      std::vector<geometry::Vec3>& outVel) {
+    outVel.resize(std::size_t(grid.cells));
+    for (int i = 0; i < grid.cells; ++i)
+        outVel[std::size_t(i)] = cross(omega, grid.centre[std::size_t(i)]) * geometry::PlanetRadius;
+    std::vector<double> flux(grid.edges.size(), 0.0);
+    for (std::size_t e = 0; e < grid.edges.size(); ++e) {
+        const auto& edge = grid.edges[e];
+        const geometry::Vec3 mid = normalized(grid.centre[std::size_t(edge.left)] + grid.centre[std::size_t(edge.right)]);
+        const geometry::Vec3 vMid = cross(omega, mid) * geometry::PlanetRadius;
+        flux[e] = dot(vMid, edge.normal) * edge.length;
+    }
+    return flux;
+}
+
+geometry::Vec3 rotateAroundZ(geometry::Vec3 v, double angleRad) {
+    const double c = core::exact::cos(angleRad);
+    const double s = core::exact::sin(angleRad);
+    return {v.x * c - v.y * s, v.x * s + v.y * c, v.z};
+}
+
+void probe1OrthogonalFractureFamilies() {
+    auto p = makeMemoryPlanet(3);
+    const auto& grid = *p.grid;
+    const std::size_t n = std::size_t(grid.cells);
+    const float deg = float(std::numbers::pi / 180.0);
+
+    // Stamp two perpendicular vertical joint sets (E-W and N-S) + gently dipping bedding on a continental patch.
+    for (std::size_t i = 0; i < n; ++i) {
+        const geometry::Vec3 u = grid.centre[i];
+        if (u.x > 0.35 && std::abs(u.z) < 0.45) {
+            const geometry::Vec3 east = normalized(cross(geometry::Vec3{0.0, 0.0, 1.0}, u));
+            const geometry::Vec3 north = normalized(cross(u, east));
+            auto& cf = p.tectonics.fabric.cells[i];
+            tectonics::recordStructuralFamily(cf, u, {
+                .strikeAxis = east, .dipRad = 88.0f * deg, .dipAzimuthSign = 1.0f,
+                .intensity = 0.88f, .spacingM = 3.5f, .continuity = 0.92f,
+                .competenceContrast = 0.72f, .phaseAgeYears = 120.0e6f,
+                .kind = tectonics::StructuralFamilyKind::JointSet,
+            });
+            tectonics::recordStructuralFamily(cf, u, {
+                .strikeAxis = north, .dipRad = 85.0f * deg, .dipAzimuthSign = 1.0f,
+                .intensity = 0.84f, .spacingM = 5.5f, .continuity = 0.86f,
+                .competenceContrast = 0.68f, .phaseAgeYears = 240.0e6f,
+                .kind = tectonics::StructuralFamilyKind::JointSet,
+            });
+            tectonics::recordStructuralFamily(cf, u, {
+                .strikeAxis = east, .dipRad = 12.0f * deg, .dipAzimuthSign = -1.0f,
+                .intensity = 0.75f, .spacingM = 18.0f, .continuity = 0.95f,
+                .competenceContrast = 0.80f, .phaseAgeYears = 80.0e6f,
+                .kind = tectonics::StructuralFamilyKind::Bedding,
+            });
+        }
+    }
+
+    // Rotate the continent eastward by ~450 km via conservative crust transport.
+    const double angleRad = 450'000.0 / geometry::PlanetRadius;
+    const double dtYears = 10.0e6;
+    const geometry::Vec3 omega{0.0, 0.0, angleRad / dtYears};
+    const auto flux = solidRotationFlux(grid, omega, p.lid.velocity);
+    auto trCtx = planet::planetCrustTransportContext(p);
+    tectonics::moveCrust(trCtx, flux, dtYears, nullptr, false);
+
+    // Sample at the rotated center of the patch.
+    const geometry::Vec3 queryDir = normalized(rotateAroundZ({1.0, 0.0, 0.0}, angleRad));
+    const auto sc = terrain::sampleStructuralContract(planet::planetTerrainContext(p), queryDir);
+    require(sc.familyCount >= 3, "two orthogonal joint sets + bedding must survive transport & query as 3 distinct families");
+
+    int steepJoints = 0, shallowBedding = 0;
+    std::vector<geometry::Vec3> jointStrikes;
+    for (uint8_t k = 0; k < sc.familyCount; ++k) {
+        const auto& f = sc.families[k];
+        require(f.intensity > 0.55f, "surviving orthogonal family must retain high intensity (no isotropic cancellation)");
+        require(std::abs(dot(f.strikeAxis, queryDir)) < 1.0e-4, "family strikeAxis must lie in tangent plane");
+        if (f.kind == tectonics::StructuralFamilyKind::JointSet && f.dipRad > 70.0f * deg) {
+            ++steepJoints;
+            jointStrikes.push_back(f.strikeAxis);
+            require(f.spacingM > 2.0f && f.spacingM < 8.0f, "joint set spacing preserved");
+            require(f.continuity > 0.75f && f.competenceContrast > 0.55f, "joint continuity and competence contrast preserved");
+        } else if (f.kind == tectonics::StructuralFamilyKind::Bedding && f.dipRad < 25.0f * deg) {
+            ++shallowBedding;
+        }
+    }
+    require(steepJoints >= 2, "both steep orthogonal joint sets must survive");
+    require(shallowBedding >= 1, "gently dipping bedding family must survive distinctly from vertical joints");
+    const double orthoDot = std::abs(dot(jointStrikes[0], jointStrikes[1]));
+    require(orthoDot < 0.20, "the two surviving joint families must remain nearly orthogonal");
+
+    // Reviewer regressions (#1 monotonic intensity & #2 conjugate opposite-dipping 3D planes):
+    tectonics::CellFabric monoCell{};
+    const geometry::Vec3 u0{1.0, 0.0, 0.0};
+    const geometry::Vec3 s0{0.0, 1.0, 0.0};
+    tectonics::recordStructuralFamily(monoCell, u0, {
+        .strikeAxis = s0, .dipRad = 45.0f * deg, .dipAzimuthSign = 1.0f,
+        .intensity = 0.85f, .spacingM = 5.0f, .continuity = 0.8f, .kind = tectonics::StructuralFamilyKind::JointSet,
+    });
+    tectonics::recordStructuralFamily(monoCell, u0, {
+        .strikeAxis = s0, .dipRad = 45.0f * deg, .dipAzimuthSign = 1.0f,
+        .intensity = 0.20f, .spacingM = 5.0f, .continuity = 0.8f, .kind = tectonics::StructuralFamilyKind::JointSet,
+    });
+    require(monoCell.familyCount == 1 && monoCell.families[0].intensity > 0.87f && monoCell.families[0].intensity <= 1.0f,
+            "repeated aligned deformation must monotonically increase intensity without dropping past w=1");
+    // Conjugate 45 deg dipping set (same strike, opposite dipAzimuthSign -> orthogonal 3D plane normals).
+    tectonics::recordStructuralFamily(monoCell, u0, {
+        .strikeAxis = s0, .dipRad = 45.0f * deg, .dipAzimuthSign = -1.0f,
+        .intensity = 0.80f, .spacingM = 6.0f, .continuity = 0.8f, .kind = tectonics::StructuralFamilyKind::JointSet,
+    });
+    require(monoCell.familyCount == 2 && monoCell.families[0].dipAzimuthSign * monoCell.families[1].dipAzimuthSign < 0.0f,
+            "conjugate opposite-dipping 3D fracture planes must survive as two distinct families");
+
+    std::cout << "  Probe1: familyCount=" << int(sc.familyCount) << " steepJoints=" << steepJoints
+              << " orthoDot=" << orthoDot << " bedding=" << shallowBedding
+              << " monoI=" << monoCell.families[0].intensity << " conjCount=" << int(monoCell.familyCount) << '\n';
+}
+
+void probe2DriftingContinentAdvectedFault() {
+    auto p = makeMemoryPlanet(3);
+    const auto& grid = *p.grid;
+    const std::size_t n = std::size_t(grid.cells);
+
+    // Build an E-W collisional suture around x > 0.55, z = 0 (north hanging wall thicker than south footwall).
+    for (std::size_t i = 0; i < n; ++i) {
+        const geometry::Vec3 u = grid.centre[i];
+        const geometry::Vec3 north = normalized(geometry::Vec3{0.0, 0.0, 1.0} - u * u.z);
+        if (u.x > 0.45 && std::abs(u.z) < 0.35) {
+            p.crust.felsic[i] = (u.z >= 0.0 ? 38'000.0 : 20'000.0) * grid.area[i];
+            p.topography.elevation[i] = u.z >= 0.0 ? 2400.0f : 500.0f;
+            p.lid.velocity[i] = north * (u.z >= 0.0 ? -0.05 : 0.05);
+        }
+    }
+    auto tctx = planet::planetTectonicsContext(p);
+    const std::vector<double> noSlip(grid.edges.size(), 0.0);
+    tectonics::updateStructuralFabric(tctx, 2.0e6, noSlip, nullptr);
+
+    // Pick a central suture advected fault near the equator at x > 0.85.
+    const tectonics::AdvectedFault* seedFault = nullptr;
+    for (const auto& f : p.tectonics.fabric.faults) {
+        if (f.boundary != tectonics::BoundaryClass::Suture) continue;
+        const geometry::Vec3 mid = normalized(f.pA + f.pB);
+        if (mid.x > 0.80 && std::abs(mid.z) < 0.20 && std::abs(f.cumulativeThrowM) > 10'000.0f) {
+            seedFault = &f;
+            break;
+        }
+    }
+    require(seedFault != nullptr, "collision must spawn an AdvectedFault suture segment");
+    const tectonics::AdvectedFault orig = *seedFault;
+    const geometry::Vec3 origMid = normalized(orig.pA + orig.pB);
+    const geometry::Vec3 origStrike = normalized(orig.pB - orig.pA);
+    const double origSign = orig.cumulativeThrowM >= 0.0f ? 1.0 : -1.0;
+
+    // Stop internal deformation and rigidly drift the entire continent 550 km eastward around Z.
+    const double driftM = 550'000.0;
+    const double driftAngle = driftM / geometry::PlanetRadius;
+    const double driftDt = 12.0e6;
+    const geometry::Vec3 omega{0.0, 0.0, driftAngle / driftDt};
+    const auto flux = solidRotationFlux(grid, omega, p.lid.velocity);
+    auto trCtx = planet::planetCrustTransportContext(p);
+    tectonics::moveCrust(trCtx, flux, driftDt, nullptr, false);
+
+    // Quiescent step after drift (zero relative velocity -> fault remains fossilized at new location).
+    p.lid.velocity.assign(n, geometry::Vec3{});
+    tectonics::updateStructuralFabric(tctx, 5.0e6, noSlip, nullptr);
+
+    // Locate the fault by persistent identity and verify >= 500 km displacement.
+    const tectonics::AdvectedFault* drifted = nullptr;
+    for (const auto& f : p.tectonics.fabric.faults) {
+        if (f.id == orig.id) { drifted = &f; break; }
+    }
+    require(drifted != nullptr, "advected fault must preserve its persistent identity after 550 km drift");
+    const geometry::Vec3 newMid = normalized(drifted->pA + drifted->pB);
+    const double actualDriftM = geometry::PlanetRadius * core::exact::atan2(length(cross(origMid, newMid)),
+                                                                            std::clamp(dot(origMid, newMid), -1.0, 1.0));
+    const geometry::Vec3 expectedMid = normalized(rotateAroundZ(origMid, driftAngle));
+    const double posErrM = geometry::PlanetRadius * length(newMid - expectedMid);
+    require(actualDriftM > 500'000.0 && posErrM < 5'000.0, "fault must travel ~550 km accurately with drifting crust");
+
+    // Sample hanging wall (+) and footwall (-) across the drifted fault.
+    const geometry::Vec3 expectedHang = normalized(rotateAroundZ(orig.hangNormal, driftAngle));
+    const geometry::Vec3 expectedStrike = normalized(rotateAroundZ(origStrike, driftAngle));
+    const double offsetRad = 1'500.0 / geometry::PlanetRadius;
+    const geometry::Vec3 hangPt = normalized(expectedMid + expectedHang * offsetRad);
+    const geometry::Vec3 footPt = normalized(expectedMid - expectedHang * offsetRad);
+    const auto tqCtx = planet::planetTerrainContext(p);
+    const auto qHang = terrain::sampleStructuralContract(tqCtx, hangPt);
+    const auto qFoot = terrain::sampleStructuralContract(tqCtx, footPt);
+
+    require(qHang.faultId == orig.id && qFoot.faultId == orig.id, "query at drifted continent returns original faultId");
+    require(qHang.boundary == tectonics::BoundaryClass::Suture, "drifted fault preserves Suture class");
+    require(qHang.edgeThrowM == orig.cumulativeThrowM, "drifted fault preserves exact cumulative throw");
+    require(qHang.faultDipRad == orig.dipRad, "drifted fault preserves 3D dip angle");
+    require(dot(drifted->hangNormal, expectedHang) > 0.98, "drifted fault hangNormal rotates rigidly with continent");
+    const geometry::Vec3 hangPtLocal = normalized(newMid + expectedHang * offsetRad);
+    const geometry::Vec3 footPtLocal = normalized(newMid - expectedHang * offsetRad);
+    const auto qHangL = terrain::sampleStructuralContract(tqCtx, hangPtLocal);
+    const auto qFootL = terrain::sampleStructuralContract(tqCtx, footPtLocal);
+    require(qHangL.faultId == orig.id && qFootL.faultId == orig.id, "local query around drifted fault returns original faultId");
+    require(qHangL.signedEdgeDistanceM > 1000.0 && qFootL.signedEdgeDistanceM < -1000.0,
+            "drifted fault preserves hanging-wall vs footwall throw polarity");
+    require((qHangL.edgeThrowM >= 0.0f ? 1.0 : -1.0) == origSign, "throw polarity sign preserved");
+    require(std::abs(dot(qHangL.faultStrike, expectedStrike)) > 0.98, "drifted fault strike rotates rigidly with continent");
+
+    // Verify vacated original grid edge no longer leaves a ghost fault behind.
+    const auto qOld = terrain::sampleStructuralContract(tqCtx, origMid);
+    require(qOld.faultId != orig.id && qOld.nearestEdge != orig.sourceEdge,
+            "vacated original grid edge must not retain a ghost of the drifted fault");
+    std::cout << "  Probe2: faultId=" << orig.id << " driftKm=" << (actualDriftM * 1.0e-3)
+              << " posErrM=" << posErrM << " strikeAlign=" << std::abs(dot(qHang.faultStrike, expectedStrike)) << '\n';
+}
+
+void probe3StratigraphicChronologyPinchOutAndTruncation() {
+    // Part A: 4 sequential depositional episodes survive 300 Myr + crust transport.
+    {
+        auto p = makeMemoryPlanet(3);
+        const auto& grid = *p.grid;
+        const std::size_t n = std::size_t(grid.cells);
+        const auto makeUnit = [](uint32_t id, tectonics::StratigraphicLithology lith,
+                                 tectonics::StratigraphicGrainClass grain, float age, float thick) {
+            tectonics::StratigraphicUnit u{};
+            u.unitId = id;
+            u.lithology = lith;
+            u.grainClass = grain;
+            u.depositionAgeYears = age;
+            u.thicknessM = thick;
+            u.provenanceFelsicShare = (grain == tectonics::StratigraphicGrainClass::FelsicCoarse
+                                       || grain == tectonics::StratigraphicGrainClass::FelsicFine) ? 0.9f : 0.1f;
+            u.cementation = 0.55f;
+            u.competence = tectonics::lithologyCompetence(lith, u.cementation, 320.0f, 0.0f);
+            return u;
+        };
+        for (std::size_t i = 0; i < n; ++i) {
+            auto& cf = p.tectonics.fabric.cells[i];
+            tectonics::depositStratigraphicUnit(cf, makeUnit(1001, tectonics::StratigraphicLithology::Limestone, tectonics::StratigraphicGrainClass::Chemical, 100.0e6f, 300.0f));
+            tectonics::depositStratigraphicUnit(cf, makeUnit(1002, tectonics::StratigraphicLithology::Mudstone, tectonics::StratigraphicGrainClass::FelsicFine, 200.0e6f, 220.0f));
+            tectonics::depositStratigraphicUnit(cf, makeUnit(1003, tectonics::StratigraphicLithology::Sandstone, tectonics::StratigraphicGrainClass::FelsicCoarse, 300.0e6f, 180.0f));
+            tectonics::depositStratigraphicUnit(cf, makeUnit(1004, tectonics::StratigraphicLithology::VolcanicBasalt, tectonics::StratigraphicGrainClass::Volcanic, 400.0e6f, 90.0f));
+        }
+
+        // Advance 300 Myr of quiescence (15x old 20 Myr decay time) + solid-body advection.
+        auto tctx = planet::planetTectonicsContext(p);
+        const std::vector<double> noSlip(grid.edges.size(), 0.0);
+        for (int step = 0; step < 6; ++step) {
+            p.time += 50.0e6;
+            tctx.ageYears = p.time;
+            tectonics::updateStructuralFabric(tctx, 50.0e6, noSlip, nullptr);
+        }
+        const double angleRad = 300'000.0 / geometry::PlanetRadius;
+        const auto flux = solidRotationFlux(grid, {0.0, 0.0, angleRad / 10.0e6}, p.lid.velocity);
+        auto trCtx = planet::planetCrustTransportContext(p);
+        tectonics::moveCrust(trCtx, flux, 10.0e6, nullptr, false);
+
+        const geometry::Vec3 probeDir = grid.centre[0];
+        const auto tqCtx = planet::planetTerrainContext(p);
+        const auto sc = terrain::sampleStructuralContract(tqCtx, probeDir);
+        require(sc.strataCount == 4, "all 4 stratigraphic episodes must survive 300 Myr + transport");
+        require(sc.strata[0].lithology == tectonics::StratigraphicLithology::Limestone
+                && sc.strata[0].grainClass == tectonics::StratigraphicGrainClass::Chemical
+                && std::abs(sc.strata[0].thicknessM - 300.0f) < 2.0f
+                && std::abs(sc.strata[0].depositionAgeYears - 100.0e6f) < 1.0e6f,
+                "bottom Limestone unit preserved");
+        require(sc.strata[1].lithology == tectonics::StratigraphicLithology::Mudstone
+                && sc.strata[1].grainClass == tectonics::StratigraphicGrainClass::FelsicFine
+                && std::abs(sc.strata[1].thicknessM - 220.0f) < 2.0f,
+                "second Mudstone unit preserved");
+        require(sc.strata[2].lithology == tectonics::StratigraphicLithology::Sandstone
+                && sc.strata[2].grainClass == tectonics::StratigraphicGrainClass::FelsicCoarse
+                && std::abs(sc.strata[2].thicknessM - 180.0f) < 2.0f,
+                "third Sandstone unit preserved");
+        require(sc.strata[3].lithology == tectonics::StratigraphicLithology::VolcanicBasalt
+                && sc.strata[3].grainClass == tectonics::StratigraphicGrainClass::Volcanic
+                && std::abs(sc.strata[3].thicknessM - 90.0f) < 2.0f,
+                "top VolcanicBasalt cap preserved");
+
+        const auto col = terrain::sampleTerrain(tqCtx, probeDir);
+        const double g = col.ground;
+        require(terrain::solidAt(col, probeDir, g - 30.0) == material::Material::Basalt, "depth 30 m hits volcanic basalt cap");
+        require(terrain::solidAt(col, probeDir, g - 150.0) == material::Material::Sandstone, "depth 150 m hits sandstone");
+        const auto mudMat = terrain::solidAt(col, probeDir, g - 350.0);
+        require(mudMat == material::Material::Mudstone || mudMat == material::Material::Shale, "depth 350 m hits mudstone/shale");
+        require(terrain::solidAt(col, probeDir, g - 600.0) == material::Material::Limestone, "depth 600 m hits basal limestone");
+    }
+
+    // Part B: Cross-tile continuity, genuine downstream pinch-out, and non-regenerating erosional truncation.
+    {
+        auto p = makeMemoryPlanet(3);
+        const auto& grid = *p.grid;
+        const int32_t cellA = 0;
+        const int32_t cellB = grid.neighbors[std::size_t(cellA)][0];
+        // Pick cellC as a neighbor of cellB that is NOT cellA.
+        int32_t cellC = -1;
+        for (uint8_t k = 0; k < grid.degree[std::size_t(cellB)]; ++k) {
+            const int32_t nb = grid.neighbors[std::size_t(cellB)][k];
+            if (nb != cellA) {
+                bool adjToA = false;
+                for (uint8_t j = 0; j < grid.degree[std::size_t(cellA)]; ++j)
+                    if (grid.neighbors[std::size_t(cellA)][j] == nb) adjToA = true;
+                if (!adjToA) { cellC = nb; break; }
+            }
+        }
+        require(cellC >= 0, "found 3-cell chain A-B-C");
+
+        const auto populateBase = [&](int32_t c, bool withSandstone) {
+            auto& cf = p.tectonics.fabric.cells[std::size_t(c)];
+            tectonics::StratigraphicUnit lim{};
+            lim.unitId = 701; lim.lithology = tectonics::StratigraphicLithology::Limestone;
+            lim.grainClass = tectonics::StratigraphicGrainClass::Chemical;
+            lim.depositionAgeYears = 100.0e6f; lim.thicknessM = 200.0f; lim.cementation = 0.6f;
+            tectonics::depositStratigraphicUnit(cf, lim);
+
+            tectonics::StratigraphicUnit mud{};
+            mud.unitId = 702; mud.lithology = tectonics::StratigraphicLithology::Mudstone;
+            mud.grainClass = tectonics::StratigraphicGrainClass::FelsicFine;
+            mud.depositionAgeYears = 160.0e6f; mud.thicknessM = 180.0f; mud.cementation = 0.25f;
+            tectonics::depositStratigraphicUnit(cf, mud);
+
+            if (withSandstone) {
+                tectonics::StratigraphicUnit sand{};
+                sand.unitId = 777; sand.lithology = tectonics::StratigraphicLithology::Sandstone;
+                sand.grainClass = tectonics::StratigraphicGrainClass::FelsicCoarse;
+                sand.depositionAgeYears = 220.0e6f; sand.thicknessM = 120.0f; sand.cementation = 0.78f;
+                tectonics::depositStratigraphicUnit(cf, sand);
+            }
+        };
+        // Populate A and B with the resistant sandstone cap (unitId=777); C and other neighbors lack it (pinch-out).
+        for (int c = 0; c < grid.cells; ++c) populateBase(c, c == cellA || c == cellB);
+
+        const auto tqCtx = planet::planetTerrainContext(p);
+        // 1. Midpoint across A-B boundary: sandstone unit 777 crosses continuously with knickpoint competence contrast.
+        const geometry::Vec3 abMid = normalized(grid.centre[std::size_t(cellA)] + grid.centre[std::size_t(cellB)]);
+        const auto scAB = terrain::sampleStructuralContract(tqCtx, abMid);
+        bool found777AtAB = false;
+        for (uint8_t k = 0; k < scAB.strataCount; ++k)
+            if (scAB.strata[k].unitId == 777 && scAB.strata[k].thicknessM > 100.0f) found777AtAB = true;
+        require(found777AtAB, "resistant sandstone unit 777 must cross tile boundary A-B continuously");
+        require(scAB.maxCompetenceContrast > 0.35f, "sandstone over mudstone provides sharp waterfall/knickpoint competence step");
+
+        // 2. Downstream at Cell C: unit 777 genuinely pinches out to 0 m.
+        const auto scC = terrain::sampleStructuralContract(tqCtx, grid.centre[std::size_t(cellC)]);
+        for (uint8_t k = 0; k < scC.strataCount; ++k)
+            require(scC.strata[k].unitId != 777, "sandstone unit 777 must genuinely pinch out downstream at cell C");
+
+        // 3. Erode completely through unit 777 in Cell B (150 m > 120 m sandstone).
+        tectonics::erodeStratigraphicColumn(p.tectonics.fabric.cells[std::size_t(cellB)], 150.0);
+        require(p.tectonics.fabric.cells[std::size_t(cellB)].truncatedUnitId == 777,
+                "erosion through unit 777 must stamp truncatedUnitId=777");
+
+        // Query inside Cell B AND on Cell B's side of the A-B boundary (65% B, 35% intact A):
+        // finer layer MUST NOT regenerate the eroded sandstone from intact parent Cell A!
+        const geometry::Vec3 nearB = normalized(grid.centre[std::size_t(cellB)] * 0.68 + grid.centre[std::size_t(cellA)] * 0.32);
+        const auto scNearB = terrain::sampleStructuralContract(tqCtx, nearB);
+        require(scNearB.truncatedUnitId == 777, "truncated unitId exposed on StructuralContract");
+        for (uint8_t k = 0; k < scNearB.strataCount; ++k)
+            require(scNearB.strata[k].unitId != 777, "eroded sandstone unit 777 must NEVER regenerate from intact neighbor cell A");
+        const auto colNearB = terrain::sampleTerrain(tqCtx, nearB);
+        const auto topMat = terrain::solidAt(colNearB, nearB, colNearB.ground - 15.0);
+        require(topMat == material::Material::Mudstone || topMat == material::Material::Shale,
+                "solidAt on truncated cell B exposes underlying mudstone, never regenerated sandstone");
+        require(colNearB.surface == material::Material::Mudstone || colNearB.surface == material::Material::Shale,
+                "bare outcrop column.surface agrees with exposed stratigraphic unit");
+
+        // 4. Reviewer regression (#5 multi-bed truncation & triple-junction truncation):
+        //    Erode Cell B completely through Mudstone 702 as well; verify NEITHER 777 nor 702 resurrects.
+        tectonics::erodeStratigraphicColumn(p.tectonics.fabric.cells[std::size_t(cellB)], 200.0);
+        const auto scMulti = terrain::sampleStructuralContract(tqCtx, nearB);
+        for (uint8_t k = 0; k < scMulti.strataCount; ++k) {
+            require(scMulti.strata[k].unitId != 777 && scMulti.strata[k].unitId != 702,
+                    "multi-bed erosional truncation must never resurrect earlier eroded cap unit 777 or 702");
+        }
+        // Triple-junction test: find a triangle containing cellA and cellB, erode its third vertex too,
+        // and sample at (0.25 A, 0.40 B, 0.35 C3) where domWeight = 0.40 < 0.50 but erodedWeight = 0.75 >= 0.50!
+        for (const auto& triObj : grid.triangles) {
+            int idxA = -1, idxB = -1, idxOther = -1;
+            for (int k = 0; k < 3; ++k) {
+                if (triObj.v[k] == cellA) idxA = k;
+                else if (triObj.v[k] == cellB) idxB = k;
+                else idxOther = k;
+            }
+            if (idxA >= 0 && idxB >= 0 && idxOther >= 0) {
+                const int32_t cellThird = triObj.v[idxOther];
+                tectonics::erodeStratigraphicColumn(p.tectonics.fabric.cells[std::size_t(cellThird)], 200.0);
+                const geometry::Vec3 triplePt = normalized(
+                    grid.centre[std::size_t(cellA)] * 0.25
+                    + grid.centre[std::size_t(cellB)] * 0.40
+                    + grid.centre[std::size_t(cellThird)] * 0.35);
+                const auto scTriple = terrain::sampleStructuralContract(tqCtx, triplePt);
+                for (uint8_t k = 0; k < scTriple.strataCount; ++k)
+                    require(scTriple.strata[k].unitId != 777 && scTriple.strata[k].unitId != 702,
+                            "triple-junction with 75% eroded barycentric support must suppress truncated beds");
+                break;
+            }
+        }
+
+        // 5. Reviewer regression (#6 volcanic cap stays Basalt & #8 exact 0 m Moho alignment):
+        const auto colA = terrain::sampleTerrain(tqCtx, grid.centre[std::size_t(cellA)]);
+        const double mohoDepthM = colA.preVolcanicCoverM + colA.felsicM + colA.basaltM;
+        require(terrain::solidAt(colA, grid.centre[std::size_t(cellA)], colA.ground - (mohoDepthM - 50.0)) == material::Material::Basalt,
+                "50 m above Moho must stay Basalt (0 m Moho shift)");
+        require(terrain::solidAt(colA, grid.centre[std::size_t(cellA)], colA.ground - (mohoDepthM + 50.0)) == material::Material::Peridotite,
+                "50 m below Moho must transition to Peridotite (0 m Moho shift)");
+        std::cout << "  Probe3: 4-episode chronology + A-B contrast=" << scAB.maxCompetenceContrast
+                  << " pinchOut=ok multiBedAndTripleTrunc=ok mohoAligned=0m\n";
+    }
+}
+
+void probe4TruePeakBurialVsCumulativeThrust() {
+    auto p = makeMemoryPlanet(3);
+    const auto& grid = *p.grid;
+    const std::size_t n = std::size_t(grid.cells);
+    const std::vector<double> noSlip(grid.edges.size(), 0.0);
+
+    // Choose a continental cell right next to the equator for two clean 5 km burial/exhumation cycles.
+    auto runCycle = [&](double signVel, double dtYears) {
+        for (std::size_t i = 0; i < n; ++i) {
+            const geometry::Vec3 u = grid.centre[i];
+            const geometry::Vec3 north = normalized(geometry::Vec3{0.0, 0.0, 1.0} - u * u.z);
+            p.lid.velocity[i] = (u.x > 0.45) ? north * (u.z >= 0.0 ? -signVel : signVel) : geometry::Vec3{};
+        }
+        auto tctx = planet::planetTectonicsContext(p);
+        tectonics::updateStructuralFabric(tctx, dtYears, noSlip, nullptr);
+    };
+
+    // Cycle 1: ~5 km tectonic burial, then full ~5 km exhumation.
+    runCycle(0.012, 0.45e6);
+    float peakAfter1 = 0.0f, thrustAfter1 = 0.0f;
+    std::size_t watchCell = n;
+    for (std::size_t i = 0; i < n; ++i) {
+        const auto& cf = p.tectonics.fabric.cells[i];
+        if (grid.centre[i].x > 0.65 && cf.peakBurialM > peakAfter1) {
+            peakAfter1 = cf.peakBurialM;
+            thrustAfter1 = cf.cumulativeThrustM;
+            watchCell = i;
+        }
+    }
+    require(watchCell < n && peakAfter1 > 3'500.0f && peakAfter1 < 7'500.0f,
+            "cycle 1 must record ~5 km tectonic burial");
+
+    // Exhume completely back to surface (0 m current burial).
+    runCycle(-0.016, 0.45e6);
+    require(p.tectonics.fabric.cells[watchCell].currentBurialM < 0.1f * peakAfter1,
+            "exhumation must reduce currentBurialM toward surface");
+    const float peakAfterExhum1 = p.tectonics.fabric.cells[watchCell].peakBurialM;
+    const float peakPAfter1 = p.tectonics.fabric.cells[watchCell].peakPressurePa;
+
+    // Cycle 2: identical ~5 km tectonic burial depth again!
+    runCycle(0.012, 0.45e6);
+    const auto& c2 = p.tectonics.fabric.cells[watchCell];
+    require(c2.cumulativeThrustM > 1.85f * thrustAfter1,
+            "cumulativeThrustM must accumulate both cycles (~2x)");
+    require(c2.peakBurialM <= 1.15f * peakAfterExhum1,
+            "two separate burial cycles must NOT sum peakBurialM to 2x depth");
+    require(c2.peakPressurePa <= 1.15f * peakPAfter1,
+            "peakPressurePa must track true max depth, not summed cycles");
+    std::cout << "  Probe4: peakAfter1=" << peakAfter1 << " peakAfter2=" << c2.peakBurialM
+              << " thrust1=" << thrustAfter1 << " thrust2=" << c2.cumulativeThrustM << '\n';
+}
+
+void probe5HydrothermalAndIntrusivePulses() {
+    auto p = makeMemoryPlanet(2);
+    const std::size_t c0 = 0;
+    auto& cf = p.tectonics.fabric.cells[c0];
+    const auto addUnit = [&](uint32_t id, tectonics::StratigraphicLithology lith, float age, float thick) {
+        tectonics::StratigraphicUnit u{};
+        u.unitId = id; u.lithology = lith; u.depositionAgeYears = age; u.thicknessM = thick; u.cementation = 0.5f;
+        tectonics::depositStratigraphicUnit(cf, u);
+    };
+    addUnit(501, tectonics::StratigraphicLithology::Limestone, 100.0e6f, 120.0f);
+    addUnit(502, tectonics::StratigraphicLithology::Mudstone, 180.0e6f, 120.0f);
+    addUnit(503, tectonics::StratigraphicLithology::Sandstone, 260.0e6f, 120.0f);
+
+    // Plutonic contact pulse from base (1080 K, 200 m thermal aureole -> bakes bottom Limestone & Mudstone, spares top Sandstone).
+    tectonics::applyHydrothermalIntrusivePulse(cf, 1080.0, 0.25, 310.0e6, 200.0, true);
+    require(cf.strataCount == 3, "intrusive pulse must preserve all 3 stratigraphic units");
+    require(cf.strata[0].intrusivePulseTempK >= 820.0f, "basal limestone receives contact-metamorphic pulse");
+    require(cf.strata[2].intrusivePulseTempK < 500.0f, "distant upper sandstone stays outside high-T hornfels aureole");
+
+    const auto col = terrain::sampleTerrain(planet::planetTerrainContext(p), p.grid->centre[c0]);
+    require(terrain::solidAt(col, p.grid->centre[c0], col.ground - 50.0) == material::Material::Sandstone,
+            "unbaked upper sandstone stays Sandstone");
+    require(terrain::solidAt(col, p.grid->centre[c0], col.ground - 300.0) == material::Material::Marble,
+            "contact-baked basal limestone transforms to Marble");
+
+    // Intense hydrothermal fluid pulse on top unit -> OreVein mineralization (#22, #23).
+    tectonics::applyHydrothermalIntrusivePulse(cf, 620.0, 0.90, 320.0e6, 300.0, false);
+    const auto colHydro = terrain::sampleTerrain(planet::planetTerrainContext(p), p.grid->centre[c0]);
+    require(terrain::solidAt(colHydro, p.grid->centre[c0], colHydro.ground - 40.0) == material::Material::OreVein,
+            "strong hydrothermal alteration produces OreVein while preserving depositional age");
+    require(cf.strata[2].depositionAgeYears == 260.0e6f, "hydrothermal pulse preserves depositional age");
+    std::cout << "  Probe5: contactMarble=ok hydroOreVein=ok\n";
+}
+
+void probe6CheckpointAndWorkerDeterminism() {
+    // Use L4 (2562 cells, >= 512 faults) so parallelFor paths in updateStructuralFabric,
+    // advectFaults, and moveCrust are all exercised under 1 vs 4 workers!
+    const auto runOnce = [](core::Workers* workers) {
+        auto p = makeMemoryPlanet(4);
+        const auto& grid = *p.grid;
+        const std::size_t n = std::size_t(grid.cells);
+        for (std::size_t i = 0; i < n; ++i) {
+            const geometry::Vec3 u = grid.centre[i];
+            const geometry::Vec3 north = normalized(geometry::Vec3{0.0, 0.0, 1.0} - u * u.z);
+            // Multi-latitude opposing convergence bands produce >= 512 active faults on L4.
+            const double band = (std::abs(u.z) < 0.25 || std::abs(u.z) > 0.55) ? 1.0 : -1.0;
+            p.lid.velocity[i] = north * (u.z >= 0.0 ? -0.04 * band : 0.04 * band);
+            auto& cf = p.tectonics.fabric.cells[i];
+            tectonics::StratigraphicUnit u1{};
+            u1.unitId = 901; u1.lithology = tectonics::StratigraphicLithology::Limestone;
+            u1.depositionAgeYears = 100.0e6f; u1.thicknessM = 150.0f;
+            tectonics::depositStratigraphicUnit(cf, u1);
+            tectonics::StratigraphicUnit u2{};
+            u2.unitId = 902; u2.lithology = tectonics::StratigraphicLithology::Sandstone;
+            u2.depositionAgeYears = 200.0e6f; u2.thicknessM = 100.0f;
+            tectonics::depositStratigraphicUnit(cf, u2);
+            if (i % 5 == 0) tectonics::erodeStratigraphicColumn(cf, 120.0);
+        }
+        auto tctx = planet::planetTectonicsContext(p);
+        const std::vector<double> noSlip(grid.edges.size(), 0.0);
+        tectonics::updateStructuralFabric(tctx, 2.0e6, noSlip, workers);
+
+        const auto flux = solidRotationFlux(grid, {0.0, 0.0, 0.04 / 10.0e6}, p.lid.velocity);
+        auto trCtx = planet::planetCrustTransportContext(p);
+        tectonics::moveCrust(trCtx, flux, 5.0e6, workers, false);
+        return p;
+    };
+
+    core::Workers w1(1), w4(4);
+    const auto p1 = runOnce(&w1);
+    const auto p4 = runOnce(&w4);
+    require(p1.tectonics.fabric.faults.size() >= 512,
+            "L4 determinism test must exceed 512 faults to exercise parallelFor in advectFaults");
+    require(p1.tectonics.fabric.faults == p4.tectonics.fabric.faults,
+            "AdvectedFaults must be bit-exact 1 vs 4 workers under parallelFor");
+    require(p1.tectonics.fabric.faultCellOffsets == p4.tectonics.fabric.faultCellOffsets
+            && p1.tectonics.fabric.faultCellIndices == p4.tectonics.fabric.faultCellIndices,
+            "Fault CSR index must be bit-exact 1 vs 4 workers");
+    for (std::size_t i = 0; i < p1.tectonics.fabric.cells.size(); ++i) {
+        const auto& a = p1.tectonics.fabric.cells[i];
+        const auto& b = p4.tectonics.fabric.cells[i];
+        require(a.familyCount == b.familyCount && a.families == b.families
+                && a.strataCount == b.strataCount && a.strata == b.strata
+                && a.currentBurialM == b.currentBurialM && a.peakBurialM == b.peakBurialM
+                && a.peakPressurePa == b.peakPressurePa && a.peakTempK == b.peakTempK
+                && a.erodedStrataTopM == b.erodedStrataTopM && a.truncatedUnitId == b.truncatedUnitId
+                && a.truncatedAgeYears == b.truncatedAgeYears,
+                "CellFabric geological memory must be bit-exact 1 vs 4 workers");
+    }
+
+    // Checkpoint round-trip bit-exactness.
+    const auto bytes = planet::serializePlanet(p1);
+    const auto loaded = planet::deserializePlanet(bytes);
+    require(loaded.has_value(), "checkpoint with #67 geological memory must deserialize");
+    require(loaded->tectonics.fabric.nextFaultId == p1.tectonics.fabric.nextFaultId, "nextFaultId round-trip");
+    require(loaded->tectonics.fabric.faults == p1.tectonics.fabric.faults, "AdvectedFaults round-trip bit-exact");
+    require(loaded->tectonics.fabric.faultCellOffsets == p1.tectonics.fabric.faultCellOffsets
+            && loaded->tectonics.fabric.faultCellIndices == p1.tectonics.fabric.faultCellIndices,
+            "Fault CSR index rebuilt identically after checkpoint load");
+    for (std::size_t i = 0; i < p1.tectonics.fabric.cells.size(); ++i) {
+        const auto& a = p1.tectonics.fabric.cells[i];
+        const auto& b = loaded->tectonics.fabric.cells[i];
+        require(a.familyCount == b.familyCount && a.families == b.families
+                && a.strataCount == b.strataCount && a.strata == b.strata
+                && a.currentBurialM == b.currentBurialM && a.peakBurialM == b.peakBurialM
+                && a.peakPressurePa == b.peakPressurePa && a.peakTempK == b.peakTempK
+                && a.erodedStrataTopM == b.erodedStrataTopM && a.truncatedUnitId == b.truncatedUnitId
+                && a.truncatedAgeYears == b.truncatedAgeYears,
+                "CellFabric geological memory must round-trip bit-exact through checkpoint");
+    }
+
+    // Reviewer regression (#9): corrupt geological-memory fields must be rejected on load.
+    {
+        auto badPeak = p1;
+        badPeak.tectonics.fabric.cells[0].currentBurialM = 8'000.0f;
+        badPeak.tectonics.fabric.cells[0].peakBurialM = 2'000.0f;
+        require(!planet::deserializePlanet(planet::serializePlanet(badPeak)).has_value(),
+                "checkpoint with peakBurialM < currentBurialM must be rejected");
+
+        auto badFault = p1;
+        badFault.tectonics.fabric.faults[0].id = badFault.tectonics.fabric.nextFaultId;
+        require(!planet::deserializePlanet(planet::serializePlanet(badFault)).has_value(),
+                "checkpoint with fault id >= nextFaultId must be rejected");
+    }
+    std::cout << "  Probe6: L4 faults=" << p1.tectonics.fabric.faults.size()
+              << " checkpointBytes=" << bytes.size() << " bitExact=true corruptRejected=true\n";
+}
+
+} // namespace
+
+void testGeologicalMemoryContracts() {
+    probe1OrthogonalFractureFamilies();
+    probe2DriftingContinentAdvectedFault();
+    probe3StratigraphicChronologyPinchOutAndTruncation();
+    probe4TruePeakBurialVsCumulativeThrust();
+    probe5HydrothermalAndIntrusivePulses();
+    probe6CheckpointAndWorkerDeterminism();
+}

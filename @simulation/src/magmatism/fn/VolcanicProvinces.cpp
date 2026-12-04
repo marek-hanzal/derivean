@@ -6,6 +6,7 @@
 #include "geometry/constant/Sphere.hpp"
 #include "grid/type/IcoGrid.hpp"
 #include "petrology/constant/Crust.hpp"
+#include "tectonics/fn/GeologicalMemory.hpp"
 #include "tectonics/type/TectonicsState.hpp"
 
 #include <algorithm>
@@ -23,8 +24,34 @@ void recordVolcanicEdificeFootprint(
             if (cell.cell < 0 || std::size_t(cell.cell) >= cells.size()) continue;
             const double volM3 = std::max(0.0, cell.plumeVolumeM3) + std::max(0.0, cell.silicicVolumeM3);
             const double area = ctx.grid.area[std::size_t(cell.cell)];
-            if (volM3 > 0.0 && area > 0.0)
-                cells[std::size_t(cell.cell)].volcanicEdificeM += float(volM3 / area);
+            if (volM3 > 0.0 && area > 0.0) {
+                auto& cf = cells[std::size_t(cell.cell)];
+                const double thickM = volM3 / area;
+                cf.volcanicEdificeM += float(thickM);
+                if (thickM >= 0.5) {
+                    const bool silicicDom = cell.silicicVolumeM3 > cell.plumeVolumeM3;
+                    const double contactTempK = silicicDom ? 1120.0 : 1380.0;
+                    tectonics::applyHydrothermalIntrusivePulse(
+                        cf, contactTempK, 0.25, ctx.ageYears, std::clamp(thickM * 2.0, 20.0, 400.0), false);
+                    const uint32_t epochBucket = uint32_t(std::max(0.0, ctx.ageYears) / 25.0e6);
+                    const auto lith = silicicDom ? tectonics::StratigraphicLithology::VolcanicFelsic
+                                                 : tectonics::StratigraphicLithology::VolcanicBasalt;
+                    tectonics::StratigraphicUnit cap{};
+                    cap.unitId = 0x56000000u | ((epochBucket & 0xFFFFu) << 4) | uint32_t(lith);
+                    cap.lithology = lith;
+                    cap.grainClass = tectonics::StratigraphicGrainClass::Volcanic;
+                    cap.depositionAgeYears = float(ctx.ageYears);
+                    cap.thicknessM = float(thickM);
+                    cap.provenanceFelsicShare = silicicDom ? 0.85f : 0.05f;
+                    cap.porosity = silicicDom ? 0.18f : 0.12f;
+                    cap.cementation = 0.85f;
+                    cap.competence = tectonics::lithologyCompetence(lith, cap.cementation, float(contactTempK), 0.0f);
+                    cap.peakTempK = float(contactTempK);
+                    cap.intrusivePulseTempK = 0.0f; // extrusive cap cooled at surface; underlying rock baked above
+                    cap.intrusivePulseAgeYears = float(ctx.ageYears);
+                    tectonics::depositStratigraphicUnit(cf, cap);
+                }
+            }
         }
     }
 }

@@ -5,11 +5,13 @@
 #include "core/service/Workers.hpp"
 #include "grid/type/IcoGrid.hpp"
 #include "petrology/constant/Crust.hpp"
-#include "petrology/fn/SedimentCompaction.hpp"
 #include "petrology/constant/Silicate.hpp"
+#include "petrology/fn/SedimentCompaction.hpp"
+#include "physics/constant/Earth.hpp"
 #include "rheology/type/LidState.hpp"
 #include "tectonics/fn/BasinSubsidence.hpp"
 #include "tectonics/fn/ColumnLoad.hpp"
+#include "tectonics/fn/GeologicalMemory.hpp"
 #include "tectonics/fn/LidCooling.hpp"
 #include "tectonics/type/CrustState.hpp"
 #include "tectonics/type/TectonicsState.hpp"
@@ -29,23 +31,14 @@ constexpr double DipSlipThrowRatio = 0.5;
 // (~40 km across a 30-50 km shear zone -> finite strain gamma ~ 1; Vauchez et al. 1998; Tommasi & Vauchez 2001).
 constexpr double FabricSaturationSlipM = 40'000.0;
 
-inline geometry::Vec3 parallelTransportTangent(geometry::Vec3 v, geometry::Vec3 from, geometry::Vec3 to) {
-    const double denom = 1.0 + dot(from, to);
-    return denom > 1.0e-12 ? (v - (from + to) * (dot(v, to) / denom)) : v;
-}
-
 inline NematicTensor addNematic(const NematicTensor& a, const NematicTensor& b) {
     return {a.xx + b.xx, a.yy + b.yy, a.zz + b.zz, a.xy + b.xy, a.xz + b.xz, a.yz + b.yz};
 }
-
 inline NematicTensor scaleNematic(const NematicTensor& a, double s) {
     return {a.xx * s, a.yy * s, a.zz * s, a.xy * s, a.xz * s, a.yz * s};
 }
-
 struct EdgeStepDelta {
-    double thrustM{};
-    double normalM{};
-    double strikeAbsM{};
+    double thrustM{}, normalM{}, strikeAbsM{};
     uint8_t activeFlags{}; // bit0=closing, bit1=opening, bit2=transform
 };
 
@@ -78,6 +71,7 @@ void updateStructuralFabric(const TectonicsContext& ctx, double dtYears,
     }
 
     std::vector<EdgeStepDelta> edgeDelta(nEdges);
+    std::vector<uint8_t> edgeActiveMask(nEdges, 0);
     const auto updateEdges = [&](int begin, int end) {
         for (int e = begin; e < end; ++e) {
             const std::size_t ei = std::size_t(e);
@@ -85,9 +79,8 @@ void updateStructuralFabric(const TectonicsContext& ctx, double dtYears,
             const std::size_t l = std::size_t(edge.left);
             const std::size_t r = std::size_t(edge.right);
             auto& ek = fabric.edges[ei];
-            const double lidL = lithosphereDepthAt(ctx.lid, ctx.lithosphereM, l);
-            const double lidR = lithosphereDepthAt(ctx.lid, ctx.lithosphereM, r);
-            if (lidL <= 0.0 || lidR <= 0.0) {
+            if (lithosphereDepthAt(ctx.lid, ctx.lithosphereM, l) <= 0.0
+                || lithosphereDepthAt(ctx.lid, ctx.lithosphereM, r) <= 0.0) {
                 ek = {};
                 continue;
             }
@@ -100,16 +93,15 @@ void updateStructuralFabric(const TectonicsContext& ctx, double dtYears,
             double vNormal = 0.0, vTangent = 0.0;
             if (hasVel) {
                 const geometry::Vec3 mid = normalized(grid.centre[l] + grid.centre[r]);
-                const geometry::Vec3 vL = parallelTransportTangent(ctx.lid.velocity[l], grid.centre[l], mid);
-                const geometry::Vec3 vR = parallelTransportTangent(ctx.lid.velocity[r], grid.centre[r], mid);
+                const geometry::Vec3 vL = parallelTransportTangentS2(ctx.lid.velocity[l], grid.centre[l], mid);
+                const geometry::Vec3 vR = parallelTransportTangentS2(ctx.lid.velocity[r], grid.centre[r], mid);
                 const geometry::Vec3 dv = vL - vR;
-                const geometry::Vec3 edgeStrike = normalized(cross(mid, edge.normal));
                 vNormal = dot(dv, edge.normal);
-                vTangent = dot(dv, edgeStrike);
+                vTangent = dot(dv, normalized(cross(mid, edge.normal)));
             }
             const double speed = std::sqrt(vNormal * vNormal + vTangent * vTangent);
-            const bool active = speed >= vThresh || subSlipM > 0.0 || overrideSign[ei] != 0;
-            if (active) {
+            if (speed >= vThresh || subSlipM > 0.0 || overrideSign[ei] != 0) {
+                edgeActiveMask[ei] = 1;
                 double hangSign = overrideSign[ei] != 0 ? double(overrideSign[ei]) : 0.0;
                 if (hangSign == 0.0) {
                     const double elevL = hasElev ? double(ctx.elevation[l]) : 0.0;
@@ -144,7 +136,6 @@ void updateStructuralFabric(const TectonicsContext& ctx, double dtYears,
                 else if (vNormal >= 0.5 * vThresh) ek.boundary = (leftCont && rightCont) ? BoundaryClass::Suture : BoundaryClass::ActiveTrench;
                 else if (absTan >= 0.5 * vThresh) ek.boundary = BoundaryClass::Transform;
             } else {
-                // Tectonic quiescence: preserve fossil structural boundaries (Suture, Rift, Transform, PullApart).
                 if (ek.boundary == BoundaryClass::ActiveTrench) {
                     if (leftCont && rightCont) ek.boundary = BoundaryClass::Suture;
                     else if (leftCont != rightCont) ek.boundary = BoundaryClass::PassiveMargin;
@@ -157,15 +148,17 @@ void updateStructuralFabric(const TectonicsContext& ctx, double dtYears,
     if (workers && int(nEdges) >= 8192) workers->parallelFor(int(nEdges), updateEdges, 4096);
     else updateEdges(0, int(nEdges));
 
+    syncAdvectedFaultsFromEdges(ctx, dt, edgeActiveMask);
+
     const bool hasSed = ctx.crust.sediment.size() == nCells;
     const bool hasBSed = ctx.crust.basaltSediment.size() == nCells;
+    const bool hasGeotherm = ctx.crust.geotherm.size() == nCells;
     const auto updateCells = [&](int begin, int end) {
         for (int i = begin; i < end; ++i) {
             const std::size_t idx = std::size_t(i);
             auto& cell = fabric.cells[idx];
-            const double lidM = lithosphereDepthAt(ctx.lid, ctx.lithosphereM, idx);
             const double magma = ctx.crust.magmaShare.size() == nCells ? double(ctx.crust.magmaShare[idx]) : 0.0;
-            if (lidM <= 0.0 || magma >= 1.0) {
+            if (lithosphereDepthAt(ctx.lid, ctx.lithosphereM, idx) <= 0.0 || magma >= 1.0) {
                 cell = {};
                 continue;
             }
@@ -174,10 +167,9 @@ void updateStructuralFabric(const TectonicsContext& ctx, double dtYears,
             double cellThrust = 0.0, cellNormal = 0.0, cellStrike = 0.0, slipSum = 0.0;
             bool activeClosing = false, activeOpening = false, activeTransform = false, passiveOceanNb = false;
             NematicTensor qNew{};
-            BoundaryClass bestActiveBnd = BoundaryClass::None;
-            double bestActiveWeight = 0.0;
-            BoundaryClass bestFossilBnd = BoundaryClass::None;
-            double bestFossilWeight = 0.0;
+            BoundaryClass bestActiveBnd = BoundaryClass::None, bestFossilBnd = BoundaryClass::None;
+            double bestActiveWeight = 0.0, bestFossilWeight = 0.0;
+            geometry::Vec3 tiltStrike{};
             for (uint8_t k = 0; k < deg; ++k) {
                 const std::size_t ei = std::size_t(grid.cellEdges[idx][k]);
                 const auto& edge = grid.edges[ei];
@@ -189,12 +181,16 @@ void updateStructuralFabric(const TectonicsContext& ctx, double dtYears,
                     cellNormal += 0.5 * ed.normalM;
                     cellStrike += 0.5 * ed.strikeAbsM;
                     const geometry::Vec3 mid = normalized(grid.centre[std::size_t(edge.left)] + grid.centre[std::size_t(edge.right)]);
-                    const geometry::Vec3 strikeAtCell = parallelTransportTangent(normalized(cross(mid, edge.normal)), mid, u);
+                    const geometry::Vec3 strikeAtCell = parallelTransportTangentS2(normalized(cross(mid, edge.normal)), mid, u);
                     qNew = addNematic(qNew, nematicOuter(strikeAtCell, eSlip));
                     slipSum += eSlip;
+                    const double edgeGain = -core::exact::expm1(-eSlip / FabricSaturationSlipM);
+                    recordEdgeDeformationFamily(cell, u, strikeAtCell, ek.boundary,
+                                                ek.cumulativeThrowM >= 0.0f ? 1.0f : -1.0f, edgeGain, ctx.ageYears);
                     if (ek.boundary != BoundaryClass::None && eSlip > bestActiveWeight) {
                         bestActiveWeight = eSlip;
                         bestActiveBnd = ek.boundary;
+                        tiltStrike = strikeAtCell;
                     }
                 }
                 activeClosing |= (ed.activeFlags & 1u) != 0u;
@@ -203,29 +199,36 @@ void updateStructuralFabric(const TectonicsContext& ctx, double dtYears,
                 if (ek.boundary == BoundaryClass::PassiveMargin) passiveOceanNb = true;
                 if (ek.boundary != BoundaryClass::None) {
                     const double wFossil = std::abs(double(ek.cumulativeThrowM)) + std::abs(double(ek.cumulativeStrikeSlipM)) + 1.0;
-                    if (wFossil > bestFossilWeight) {
-                        bestFossilWeight = wFossil;
-                        bestFossilBnd = ek.boundary;
-                    }
+                    if (wFossil > bestFossilWeight) { bestFossilWeight = wFossil; bestFossilBnd = ek.boundary; }
                 }
             }
             if (slipSum > 0.0) {
                 cell.cumulativeThrustM += float(cellThrust);
                 cell.cumulativeNormalM += float(cellNormal);
                 cell.cumulativeStrikeSlipM += float(cellStrike);
-                cell.peakBurialM += float(DipSlipThrowRatio * cellThrust);
-                cell.cumulativeExhumationM += float(DipSlipThrowRatio * cellNormal);
+                const double dBurialM = DipSlipThrowRatio * cellThrust;
+                const double dUnroofM = DipSlipThrowRatio * cellNormal;
+                cell.currentBurialM = float(std::max(0.0, double(cell.currentBurialM) + dBurialM - dUnroofM));
+                cell.peakBurialM = std::max(cell.peakBurialM, cell.currentBurialM);
+                cell.cumulativeExhumationM += float(dUnroofM);
                 const double gain = -core::exact::expm1(-slipSum / FabricSaturationSlipM);
                 const NematicTensor qOld = nematicOuter(cell.principalAxis, double(cell.anisotropy) * (1.0 - gain));
-                const NematicTensor qComb = addNematic(qOld, scaleNematic(qNew, gain / slipSum));
-                decomposeTangentNematic(qComb, u, 1.0, cell.principalAxis, cell.anisotropy);
+                decomposeTangentNematic(addNematic(qOld, scaleNematic(qNew, gain / slipSum)), u, 1.0, cell.principalAxis, cell.anisotropy);
             }
             const double area = grid.area[idx];
-            const double sedCoverM = area > 0.0
-                ? petrology::compactSedimentColumn(hasSed ? ctx.crust.sediment[idx] / area : 0.0,
-                                                   hasBSed ? ctx.crust.basaltSediment[idx] / area : 0.0, 0.0).compactedThicknessM
-                : 0.0;
-            if (sedCoverM > double(cell.peakBurialM)) cell.peakBurialM = float(sedCoverM);
+            const double sedSolidM = area > 0.0
+                ? ((hasSed ? ctx.crust.sediment[idx] : 0.0) + (hasBSed ? ctx.crust.basaltSediment[idx] : 0.0)) / area : 0.0;
+            if (sedSolidM > double(cell.currentBurialM)) cell.currentBurialM = float(sedSolidM);
+            cell.peakBurialM = std::max(cell.peakBurialM, cell.currentBurialM);
+            const double geotherm = (hasGeotherm && ctx.crust.geotherm[idx] > 0.0f) ? double(ctx.crust.geotherm[idx]) : 0.025;
+            const double curP = std::max(0.0, ctx.surfacePressurePa) + petrology::FelsicDensity * physics::Gravity * double(cell.currentBurialM);
+            const double curT = std::max(150.0, ctx.surfaceKelvin) + geotherm * double(cell.currentBurialM);
+            cell.peakPressurePa = std::max(cell.peakPressurePa, float(curP));
+            cell.peakTempK = std::max(cell.peakTempK, float(curT));
+            const double tiltRad = (cellThrust + cellNormal) > 0.0
+                ? std::clamp((cellThrust + 0.5 * cellNormal) / std::max(1.0, grid.meanSpacing), 0.0, 0.35) : 0.0;
+            updateStratigraphicBurialAndDiagenesis(cell, ctx.surfaceKelvin, geotherm, ctx.surfacePressurePa, tiltRad, tiltStrike, dt);
+
             if (bestActiveBnd != BoundaryClass::None) cell.boundary = bestActiveBnd;
             else if (cell.boundary == BoundaryClass::None && bestFossilBnd != BoundaryClass::None) cell.boundary = bestFossilBnd;
             else if (cell.boundary == BoundaryClass::ActiveTrench && bestFossilBnd == BoundaryClass::Suture) cell.boundary = BoundaryClass::Suture;
@@ -233,12 +236,9 @@ void updateStructuralFabric(const TectonicsContext& ctx, double dtYears,
                 && transtensionIntensity(double(ctx.lid.shearRate[idx]), double(ctx.lid.divergence[idx])) > 0.0) {
                 cell.boundary = BoundaryClass::PullApart;
             }
-
-            const double vThreshMean = 0.5 * TectonicRefStrainPerYear * grid.meanSpacing;
-            classifyCellRegimeBasementAndFacies(ctx, idx, dt, jamM, vThreshMean,
-                                                activeClosing, activeOpening, activeTransform,
-                                                passiveOceanNb, bestActiveBnd != BoundaryClass::None ? bestActiveBnd : bestFossilBnd,
-                                                cell);
+            classifyCellRegimeBasementAndFacies(ctx, idx, dt, jamM, 0.5 * TectonicRefStrainPerYear * grid.meanSpacing,
+                                                activeClosing, activeOpening, activeTransform, passiveOceanNb,
+                                                bestActiveBnd != BoundaryClass::None ? bestActiveBnd : bestFossilBnd, cell);
         }
     };
     if (workers && grid.cells >= 2048) workers->parallelFor(grid.cells, updateCells, 512);

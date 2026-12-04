@@ -4,7 +4,11 @@
 #include "material/type/MaterialDefinition.hpp"
 #include "ocean/constant/SeaLevel.hpp"
 #include "petrology/type/Basement.hpp"
+#include "tectonics/type/GeologicalMemory.hpp"
 #include "volcanism/type/VolcanicFlow.hpp"
+
+#include <array>
+#include <cstdint>
 
 namespace derivean::terrain {
 
@@ -43,6 +47,9 @@ struct TerrainColumn {
     double primordialExposure{1.0}; // continuous [0..1] melt exposure (0.5 = crust/magma shoreline)
     double primordialCrustM{};
     double impactHeatK{};        // K residual surface heating from cooling impact melt sheet (Carslaw & Jaeger 1959)
+    std::array<tectonics::StratigraphicUnit, tectonics::MaxStratigraphicUnits> strata{};
+    uint8_t strataCount{};       // ordered bottom [0] -> top [strataCount - 1] persistent stratigraphic units
+    float surfaceCompetence{0.75f};
 };
 
 } // namespace derivean::terrain

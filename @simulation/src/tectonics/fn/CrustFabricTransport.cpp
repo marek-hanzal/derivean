@@ -1,6 +1,7 @@
 #include "tectonics/fn/CrustTransportInternal.hpp"
 
 #include "grid/type/IcoGrid.hpp"
+#include "tectonics/fn/GeologicalMemory.hpp"
 #include "tectonics/fn/StructuralFabric.hpp"
 #include "tectonics/type/TectonicsState.hpp"
 
@@ -10,7 +11,7 @@
 namespace derivean::tectonics {
 namespace {
 
-inline void addFabricMoments(ColumnFabric& dst, const ColumnFabric& src) {
+inline void addFabricMoments(ColumnFabric& dst, const ColumnFabric& src, geometry::Vec3 dstNormal) {
     dst.nematic.xx += src.nematic.xx;
     dst.nematic.yy += src.nematic.yy;
     dst.nematic.zz += src.nematic.zz;
@@ -20,11 +21,16 @@ inline void addFabricMoments(ColumnFabric& dst, const ColumnFabric& src) {
     dst.thrustMoment += src.thrustMoment;
     dst.normalMoment += src.normalMoment;
     dst.strikeSlipMoment += src.strikeSlipMoment;
+    dst.currentBurialMoment += src.currentBurialMoment;
     dst.peakBurialMoment += src.peakBurialMoment;
+    dst.peakPressureMoment += src.peakPressureMoment;
+    dst.peakTempMoment += src.peakTempMoment;
     dst.exhumationMoment += src.exhumationMoment;
     dst.volcanicEdificeMoment += src.volcanicEdificeMoment;
     dst.coastalRetreatMoment += src.coastalRetreatMoment;
+    dst.erodedStrataTopMoment += src.erodedStrataTopMoment;
     for (std::size_t k = 0; k < 5; ++k) dst.faciesMoment[k] += src.faciesMoment[k];
+    mergeFabricMemoryInto(dst, src, dstNormal);
 }
 
 inline ColumnFabric takeFabricShareFromRem(ColumnFabric& rem, double frac) {
@@ -34,8 +40,6 @@ inline ColumnFabric takeFabricShareFromRem(ColumnFabric& rem, double frac) {
         r -= v;
         return v;
     };
-    // Scaling all 6 components of the symmetric PSD tensor by the same scalar frac in [0, 1]
-    // guarantees strict positive-semidefiniteness on both shipped and remainder tensors.
     out.nematic.xx = split(rem.nematic.xx);
     out.nematic.yy = split(rem.nematic.yy);
     out.nematic.zz = split(rem.nematic.zz);
@@ -45,28 +49,37 @@ inline ColumnFabric takeFabricShareFromRem(ColumnFabric& rem, double frac) {
     out.thrustMoment = split(rem.thrustMoment);
     out.normalMoment = split(rem.normalMoment);
     out.strikeSlipMoment = split(rem.strikeSlipMoment);
+    out.currentBurialMoment = split(rem.currentBurialMoment);
     out.peakBurialMoment = split(rem.peakBurialMoment);
+    out.peakPressureMoment = split(rem.peakPressureMoment);
+    out.peakTempMoment = split(rem.peakTempMoment);
     out.exhumationMoment = split(rem.exhumationMoment);
     out.volcanicEdificeMoment = split(rem.volcanicEdificeMoment);
     out.coastalRetreatMoment = split(rem.coastalRetreatMoment);
-    for (std::size_t k = 0; k < 5; ++k)
-        out.faciesMoment[k] = split(rem.faciesMoment[k]);
+    out.erodedStrataTopMoment = split(rem.erodedStrataTopMoment);
+    for (std::size_t k = 0; k < 5; ++k) out.faciesMoment[k] = split(rem.faciesMoment[k]);
+    splitFabricMemoryShare(rem, out, frac);
     return out;
 }
 
 } // namespace
 
-ColumnFabric packFabricCell(const CellFabric& cell, double support) {
+ColumnFabric packFabricCell(const CellFabric& cell, geometry::Vec3 cellNormal, double support) {
     ColumnFabric cf{};
+    cf.sourceNormal = cellNormal;
     if (!(support > 0.0)) return cf;
     cf.nematic = nematicOuter(cell.principalAxis, support * std::clamp(double(cell.anisotropy), 0.0, 1.0));
     cf.thrustMoment = support * std::max(0.0, double(cell.cumulativeThrustM));
     cf.normalMoment = support * std::max(0.0, double(cell.cumulativeNormalM));
     cf.strikeSlipMoment = support * std::max(0.0, double(cell.cumulativeStrikeSlipM));
+    cf.currentBurialMoment = support * std::max(0.0, double(cell.currentBurialM));
     cf.peakBurialMoment = support * std::max(0.0, double(cell.peakBurialM));
+    cf.peakPressureMoment = support * std::max(0.0, double(cell.peakPressurePa));
+    cf.peakTempMoment = support * std::max(0.0, double(cell.peakTempK));
     cf.exhumationMoment = support * std::max(0.0, double(cell.cumulativeExhumationM));
     cf.volcanicEdificeMoment = support * std::max(0.0, double(cell.volcanicEdificeM));
     cf.coastalRetreatMoment = support * std::max(0.0, double(cell.coastalRetreatM));
+    cf.erodedStrataTopMoment = support * std::max(0.0, double(cell.erodedStrataTopM));
     cf.faciesMoment = {
         support * std::max(0.0, double(cell.facies.marineCarbonate)),
         support * std::max(0.0, double(cell.facies.marineClastic)),
@@ -74,6 +87,18 @@ ColumnFabric packFabricCell(const CellFabric& cell, double support) {
         support * std::max(0.0, double(cell.facies.riftLacustrineEvaporite)),
         support * std::max(0.0, double(cell.facies.volcanicEdifice)),
     };
+    cf.familyCount = std::min<uint8_t>(cell.familyCount, uint8_t(MaxStructuralFamilies));
+    for (uint8_t k = 0; k < cf.familyCount; ++k) {
+        cf.families[k] = cell.families[k];
+        cf.familyWeight[k] = support * std::clamp(double(cell.families[k].intensity), 0.0, 1.0);
+    }
+    cf.strataCount = std::min<uint8_t>(cell.strataCount, uint8_t(MaxStratigraphicUnits));
+    for (uint8_t k = 0; k < cf.strataCount; ++k) {
+        cf.strata[k] = cell.strata[k];
+        cf.strataWeight[k] = support * std::max(0.0, double(cell.strata[k].thicknessM));
+    }
+    cf.truncatedUnitId = cell.truncatedUnitId;
+    cf.truncatedAgeYears = cell.truncatedAgeYears;
     cf.tagSupport = support;
     cf.boundary = cell.boundary;
     cf.regime = cell.regime;
@@ -96,6 +121,7 @@ void shipFabricColumn(std::size_t idx, const OutgoingFaces& out,
             sf.tagSupport = pSup;
             sf.boundary = col.boundary;
             sf.regime = col.regime;
+            sf.sourceNormal = col.sourceNormal;
             ws.shippedFabric[std::size_t(out.edge[o])] = sf;
         }
     } else {
@@ -105,6 +131,7 @@ void shipFabricColumn(std::size_t idx, const OutgoingFaces& out,
     rem.tagSupport = remSupport;
     rem.boundary = col.boundary;
     rem.regime = col.regime;
+    rem.sourceNormal = col.sourceNormal;
     ws.remFabric[idx] = rem;
 }
 
@@ -112,10 +139,14 @@ void gatherFabricColumn(const grid::IcoGrid& mesh, int cell, bool stationary,
                         double support, bool finalStep,
                         CrustTransportWorkspace& ws, CellFabric* outFinal) {
     const std::size_t idx = std::size_t(cell);
+    const geometry::Vec3 dstNormal = mesh.centre[idx];
     ColumnFabric acc = stationary ? ws.stateFabric[idx] : ws.remFabric[idx];
+    acc.sourceNormal = dstNormal;
     double bestTagSup = acc.tagSupport;
     BoundaryClass bestBnd = acc.boundary;
     TectonicRegime bestReg = acc.regime;
+    uint32_t bestTrunc = acc.truncatedUnitId;
+    float bestTruncAge = acc.truncatedAgeYears;
 
     const uint8_t deg = mesh.degree[idx];
     const auto& cEdges = mesh.cellEdges[idx];
@@ -124,17 +155,21 @@ void gatherFabricColumn(const grid::IcoGrid& mesh, int cell, bool stationary,
         const Sweep& sw = ws.sweeps[e];
         if (sw.area > 0.0 && sw.donor != cell) {
             const ColumnFabric& sf = ws.shippedFabric[e];
-            addFabricMoments(acc, sf);
+            addFabricMoments(acc, sf, dstNormal);
             if (sf.tagSupport > bestTagSup) {
                 bestTagSup = sf.tagSupport;
                 bestBnd = sf.boundary;
                 bestReg = sf.regime;
+                bestTrunc = sf.truncatedUnitId;
+                bestTruncAge = sf.truncatedAgeYears;
             }
         }
     }
     acc.tagSupport = support;
     acc.boundary = bestBnd;
     acc.regime = bestReg;
+    acc.truncatedUnitId = bestTrunc;
+    acc.truncatedAgeYears = bestTruncAge;
 
     if (!finalStep) {
         ws.nextStateFabric[idx] = acc;
@@ -147,25 +182,32 @@ void gatherFabricColumn(const grid::IcoGrid& mesh, int cell, bool stationary,
     }
     const double invSup = 1.0 / support;
     CellFabric out{};
-    decomposeTangentNematic(acc.nematic, mesh.centre[idx], support, out.principalAxis, out.anisotropy);
+    decomposeTangentNematic(acc.nematic, dstNormal, support, out.principalAxis, out.anisotropy);
     out.cumulativeThrustM = float(std::max(0.0, acc.thrustMoment * invSup));
     out.cumulativeNormalM = float(std::max(0.0, acc.normalMoment * invSup));
     out.cumulativeStrikeSlipM = float(std::max(0.0, acc.strikeSlipMoment * invSup));
-    out.peakBurialM = float(std::max(0.0, acc.peakBurialMoment * invSup));
+    out.currentBurialM = float(std::max(0.0, acc.currentBurialMoment * invSup));
+    out.peakBurialM = float(std::max(double(out.currentBurialM), acc.peakBurialMoment * invSup));
+    out.peakPressurePa = float(std::max(0.0, acc.peakPressureMoment * invSup));
+    out.peakTempK = float(std::max(0.0, acc.peakTempMoment * invSup));
     out.cumulativeExhumationM = float(std::max(0.0, acc.exhumationMoment * invSup));
     out.volcanicEdificeM = float(std::max(0.0, acc.volcanicEdificeMoment * invSup));
     out.coastalRetreatM = float(std::max(0.0, acc.coastalRetreatMoment * invSup));
-    const double fSum = acc.faciesMoment[0] + acc.faciesMoment[1] + acc.faciesMoment[2]
-        + acc.faciesMoment[3] + acc.faciesMoment[4];
-    if (fSum > 0.0) {
-        const double invF = 1.0 / fSum;
-        out.facies = {
-            float(acc.faciesMoment[0] * invF),
-            float(acc.faciesMoment[1] * invF),
-            float(acc.faciesMoment[2] * invF),
-            float(acc.faciesMoment[3] * invF),
-            float(acc.faciesMoment[4] * invF),
-        };
+    out.erodedStrataTopM = float(std::max(0.0, acc.erodedStrataTopMoment * invSup));
+    unpackFabricMemory(acc, invSup, out);
+    if (out.strataCount > 0) {
+        syncFaciesFromStrata(out);
+    } else {
+        const double fSum = acc.faciesMoment[0] + acc.faciesMoment[1] + acc.faciesMoment[2]
+            + acc.faciesMoment[3] + acc.faciesMoment[4];
+        if (fSum > 0.0) {
+            const double invF = 1.0 / fSum;
+            out.facies = {
+                float(acc.faciesMoment[0] * invF), float(acc.faciesMoment[1] * invF),
+                float(acc.faciesMoment[2] * invF), float(acc.faciesMoment[3] * invF),
+                float(acc.faciesMoment[4] * invF),
+            };
+        }
     }
     out.boundary = bestBnd;
     out.regime = bestReg;

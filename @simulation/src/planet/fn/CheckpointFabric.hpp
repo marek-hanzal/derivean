@@ -1,7 +1,9 @@
 #pragma once
 
 #include "planet/fn/CheckpointCodec.hpp"
+#include "planet/fn/CheckpointMemory.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 
@@ -15,7 +17,10 @@ inline void writeStructuralFabric(BinWriter& w, const tectonics::StructuralFabri
         w.pod(c.cumulativeThrustM);
         w.pod(c.cumulativeNormalM);
         w.pod(c.cumulativeStrikeSlipM);
+        w.pod(c.currentBurialM);
         w.pod(c.peakBurialM);
+        w.pod(c.peakPressurePa);
+        w.pod(c.peakTempK);
         w.pod(c.cumulativeExhumationM);
         w.pod(c.volcanicEdificeM);
         w.pod(c.coastalRetreatM);
@@ -26,6 +31,15 @@ inline void writeStructuralFabric(BinWriter& w, const tectonics::StructuralFabri
         w.pod(c.facies.forelandFlyschMolasse);
         w.pod(c.facies.riftLacustrineEvaporite);
         w.pod(c.facies.volcanicEdifice);
+        const uint8_t famCount = std::min<uint8_t>(c.familyCount, uint8_t(tectonics::MaxStructuralFamilies));
+        w.pod(famCount);
+        for (uint8_t fi = 0; fi < famCount; ++fi) writeStructuralFamily(w, c.families[fi]);
+        const uint8_t strCount = std::min<uint8_t>(c.strataCount, uint8_t(tectonics::MaxStratigraphicUnits));
+        w.pod(strCount);
+        for (uint8_t si = 0; si < strCount; ++si) writeStratigraphicUnit(w, c.strata[si]);
+        w.pod(c.erodedStrataTopM);
+        w.pod(c.truncatedUnitId);
+        w.pod(c.truncatedAgeYears);
     }
     w.pod(uint64_t(fabric.edges.size()));
     for (const auto& e : fabric.edges) {
@@ -33,6 +47,7 @@ inline void writeStructuralFabric(BinWriter& w, const tectonics::StructuralFabri
         w.pod(e.cumulativeStrikeSlipM);
         w.pod(uint8_t(e.boundary));
     }
+    writeAdvectedFaults(w, fabric);
 }
 
 inline bool readStructuralFabric(BinReader& r, tectonics::StructuralFabric& fabric,
@@ -42,12 +57,16 @@ inline bool readStructuralFabric(BinReader& r, tectonics::StructuralFabric& fabr
     if (!r.ok || (cellCount != 0 && cellCount != expectedCells)) return false;
     fabric.cells.resize(size_t(cellCount));
     for (auto& c : fabric.cells) {
+        c = {};
         r.pod(c.principalAxis);
         r.pod(c.anisotropy);
         r.pod(c.cumulativeThrustM);
         r.pod(c.cumulativeNormalM);
         r.pod(c.cumulativeStrikeSlipM);
+        r.pod(c.currentBurialM);
         r.pod(c.peakBurialM);
+        r.pod(c.peakPressurePa);
+        r.pod(c.peakTempK);
         r.pod(c.cumulativeExhumationM);
         r.pod(c.volcanicEdificeM);
         r.pod(c.coastalRetreatM);
@@ -64,14 +83,36 @@ inline bool readStructuralFabric(BinReader& r, tectonics::StructuralFabric& fabr
         r.pod(c.facies.forelandFlyschMolasse);
         r.pod(c.facies.riftLacustrineEvaporite);
         r.pod(c.facies.volcanicEdifice);
-        if (!std::isfinite(c.principalAxis.x) || !std::isfinite(c.principalAxis.y)
-            || !std::isfinite(c.principalAxis.z) || !std::isfinite(c.anisotropy)
-            || !std::isfinite(c.cumulativeThrustM) || !std::isfinite(c.cumulativeNormalM)
-            || !std::isfinite(c.cumulativeStrikeSlipM) || !std::isfinite(c.peakBurialM)
-            || !std::isfinite(c.cumulativeExhumationM) || !std::isfinite(c.volcanicEdificeM)
-            || !std::isfinite(c.coastalRetreatM) || !std::isfinite(c.facies.marineCarbonate)
-            || !std::isfinite(c.facies.marineClastic) || !std::isfinite(c.facies.forelandFlyschMolasse)
-            || !std::isfinite(c.facies.riftLacustrineEvaporite) || !std::isfinite(c.facies.volcanicEdifice))
+        r.pod(c.familyCount);
+        if (!r.ok || c.familyCount > tectonics::MaxStructuralFamilies) return false;
+        for (uint8_t fi = 0; fi < c.familyCount; ++fi)
+            if (!readStructuralFamily(r, c.families[fi])) return false;
+        r.pod(c.strataCount);
+        if (!r.ok || c.strataCount > tectonics::MaxStratigraphicUnits) return false;
+        for (uint8_t si = 0; si < c.strataCount; ++si)
+            if (!readStratigraphicUnit(r, c.strata[si])) return false;
+        r.pod(c.erodedStrataTopM);
+        r.pod(c.truncatedUnitId);
+        r.pod(c.truncatedAgeYears);
+        if (!isValidZeroOrUnitVec3(c.principalAxis)
+            || !std::isfinite(c.anisotropy) || c.anisotropy < 0.0f || c.anisotropy > 1.0f
+            || !std::isfinite(c.cumulativeThrustM) || c.cumulativeThrustM < 0.0f
+            || !std::isfinite(c.cumulativeNormalM) || c.cumulativeNormalM < 0.0f
+            || !std::isfinite(c.cumulativeStrikeSlipM)
+            || !std::isfinite(c.currentBurialM) || c.currentBurialM < 0.0f
+            || !std::isfinite(c.peakBurialM) || c.peakBurialM < c.currentBurialM
+            || !std::isfinite(c.peakPressurePa) || c.peakPressurePa < 0.0f
+            || !std::isfinite(c.peakTempK) || c.peakTempK < 0.0f
+            || !std::isfinite(c.cumulativeExhumationM) || c.cumulativeExhumationM < 0.0f
+            || !std::isfinite(c.volcanicEdificeM) || c.volcanicEdificeM < 0.0f
+            || !std::isfinite(c.coastalRetreatM) || c.coastalRetreatM < 0.0f
+            || !std::isfinite(c.erodedStrataTopM) || c.erodedStrataTopM < 0.0f
+            || !std::isfinite(c.truncatedAgeYears)
+            || !std::isfinite(c.facies.marineCarbonate) || c.facies.marineCarbonate < 0.0f
+            || !std::isfinite(c.facies.marineClastic) || c.facies.marineClastic < 0.0f
+            || !std::isfinite(c.facies.forelandFlyschMolasse) || c.facies.forelandFlyschMolasse < 0.0f
+            || !std::isfinite(c.facies.riftLacustrineEvaporite) || c.facies.riftLacustrineEvaporite < 0.0f
+            || !std::isfinite(c.facies.volcanicEdifice) || c.facies.volcanicEdifice < 0.0f)
             return false;
     }
     uint64_t edgeCount = 0;
@@ -88,7 +129,7 @@ inline bool readStructuralFabric(BinReader& r, tectonics::StructuralFabric& fabr
             return false;
         e.boundary = tectonics::BoundaryClass(bnd);
     }
-    return r.ok;
+    return readAdvectedFaults(r, fabric, expectedEdges);
 }
 
 inline void writeIceState(BinWriter& w, const glaciology::IceState& ice) {

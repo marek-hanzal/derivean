@@ -126,7 +126,7 @@ void runGeologicalStep(Planet& planet, double dtYears, core::Workers* workers,
     }
     tectonics::updateCrustGeotherm(planetCrustGeothermInput(planet), workers);
     const bool weathered = wasWet && planet.ocean.surfaceWater > 0.0;
-    thread_local std::vector<tectonics::SurfaceExchange> stepRiverExchange;
+    thread_local std::vector<tectonics::SurfaceExchange> stepRiverExchange, stepWindExchange;
     bool hasStepRiverExchange = false;
     bool postGeomChanged = false;
     if (weathered) {
@@ -150,13 +150,7 @@ void runGeologicalStep(Planet& planet, double dtYears, core::Workers* workers,
                 profile::ScopedTimer timer(prof ? &prof->riversUs : nullptr);
                 { auto hctx = planetHydrologyContext(planet); hydrology::erodeSurface(hctx, dtYears, stepRiverExchange); }
             }
-            const bool hasFabric = planet.tectonics.fabric.cells.size() == stepRiverExchange.size();
-            for (size_t i = 0; i < stepRiverExchange.size(); ++i) {
-                double cutM3 = 0.0;
-                for (size_t k = 0; k < 4; ++k) { planet.hydrology.landformExchange[i].removedM3[k] += stepRiverExchange[i].removedM3[k]; cutM3 += stepRiverExchange[i].removedM3[k]; }
-                for (size_t k = 0; k < 2; ++k) planet.hydrology.landformExchange[i].depositedM3[k] += stepRiverExchange[i].depositedM3[k];
-                if (hasFabric && cutM3 > 0.0) planet.tectonics.fabric.cells[i].cumulativeExhumationM += float(cutM3 / planet.grid->area[i]);
-            }
+            applySurfaceStratigraphyStep(planet, stepRiverExchange, dtYears);
             hasStepRiverExchange = true;
             {
                 profile::ScopedTimer timer(prof ? &prof->coastsUs : nullptr);
@@ -171,7 +165,9 @@ void runGeologicalStep(Planet& planet, double dtYears, core::Workers* workers,
             aeolian::AeolianWindStep wind{};
             {
                 profile::ScopedTimer timer(prof ? &prof->windUs : nullptr);
-                wind = transportPlanetSand(planet, dtYears, true, workers, planet.hydrology.landformExchange);
+                stepWindExchange.assign(size_t(planet.grid->cells), tectonics::SurfaceExchange{});
+                wind = transportPlanetSand(planet, dtYears, true, workers, stepWindExchange);
+                if (wind.moved) applySurfaceStratigraphyStep(planet, stepWindExchange, dtYears);
             }
             const bool eroded = (planet.ledger.eroded != priorEroded) || wind.moved;
             if (eroded) {
@@ -207,7 +203,9 @@ void runGeologicalStep(Planet& planet, double dtYears, core::Workers* workers,
         aeolian::AeolianWindStep wind{};
         {
             profile::ScopedTimer timer(prof ? &prof->windUs : nullptr);
-            wind = transportPlanetSand(planet, dtYears, false, workers, planet.hydrology.landformExchange);
+            stepWindExchange.assign(size_t(planet.grid->cells), tectonics::SurfaceExchange{});
+            wind = transportPlanetSand(planet, dtYears, false, workers, stepWindExchange);
+            if (wind.moved) applySurfaceStratigraphyStep(planet, stepWindExchange, dtYears);
         }
         if (wind.moved) {
             equilibrateElevationAndWater(planet, prof, workers, planet.ocean.surfaceWater > 0.0 || wasWet, false, settleWater);
