@@ -78,6 +78,7 @@ geomorphology::AdvanceLandformContext planetAdvanceLandformContext(Planet& plane
     return {
         planet.grid, planet.crust, planet.lid, planet.topography, planet.ocean, planet.hydrology,
         planet.climate.temperature, planet.climate.precipitation, planet.time, planet.landform,
+        planet.grids.catchmentDetail,
     };
 }
 

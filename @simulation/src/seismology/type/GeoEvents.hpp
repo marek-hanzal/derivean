@@ -1,6 +1,7 @@
 #pragma once
 
 #include "geometry/type/Vec3.hpp"
+#include "grid/type/GridTags.hpp"
 
 #include <cstdint>
 
@@ -25,6 +26,10 @@ struct GeoSite {
     double magmaSupplyM3S{};
     double chamberBirthSeconds{};
     double silicaMassFraction{};
+
+    [[nodiscard]] grid::CellId<grid::TectonicTag> cellId() const noexcept {
+        return grid::CellId<grid::TectonicTag>{cell};
+    }
 };
 
 // Deterministic live seismic rupture or volcanic eruption active at a given calendar instant.
@@ -49,6 +54,10 @@ struct GeoEvent {
     bool tsunamiSource{};  // submerged convergent fault with significant vertical slip proxy
     bool silicic{};
     double silicaMassFraction{};
+
+    [[nodiscard]] grid::CellId<grid::TectonicTag> cellId() const noexcept {
+        return grid::CellId<grid::TectonicTag>{cell};
+    }
 };
 
 // Local summary of globally active earthquakes and volcanic eruptions relative to an observer on S².

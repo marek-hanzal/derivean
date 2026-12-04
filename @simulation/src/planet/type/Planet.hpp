@@ -3,6 +3,7 @@
 #include "carbon/type/CarbonState.hpp"
 #include "glaciology/type/IceState.hpp"
 #include "grid/type/IcoGrid.hpp"
+#include "grid/type/PlanetaryGrids.hpp"
 #include "hydrology/type/HydrologyState.hpp"
 #include "impacts/type/ImpactState.hpp"
 #include "isostasy/type/TopographyState.hpp"
@@ -56,8 +57,9 @@ struct Planet {
     double nextStepYears{};                   // cached interval for this committed state, zero before evaluation
     double primitiveSilicaMassFraction{0.45}; // bulk silicate mantle seeded at planet formation
 
-    // Shared immutable geometry and mantle-to-cell coupling caches.
-    std::shared_ptr<const grid::IcoGrid> grid;
+    // Shared immutable multi-resolution geometry and mantle-to-cell coupling caches.
+    grid::PlanetaryGrids grids;
+    std::shared_ptr<const grid::IcoGrid> grid; // transitional alias of grids.tectonic during Phase 1
     std::shared_ptr<const tectonics::CrustTransportGeometry> crustTransport;
     std::shared_ptr<const std::vector<grid::TriangleSample>> mantleSurfaceSamples;
     std::shared_ptr<const std::vector<mantle::MantleInterpolation>> mantleCellSamples;

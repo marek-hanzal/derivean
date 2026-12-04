@@ -19,7 +19,6 @@ using Vertices = std::array<int32_t, 3>;
 using Weights = std::array<double, 3>;
 using Midpoints = std::unordered_map<uint64_t, int32_t>;
 constexpr int32_t Children = 4;
-constexpr int32_t Descendants = Children * Children;
 
 Weights anchorWeights(const DetailAnchor& anchor) {
     return {std::max(0.0, 1.0 - (anchor.weightB + anchor.weightC)), anchor.weightB, anchor.weightC};
@@ -109,7 +108,8 @@ Vertices splitFace(DetailGrid& grid, std::vector<double>& coefficientSum, Midpoi
 void buildSplits(DetailGrid& grid) {
     const auto& coarse = *grid.coarse;
     const int32_t faces = int32_t(coarse.triangles.size());
-    const size_t newVertices = size_t(faces) * 15 / 2;
+    const size_t newVertices = grid.subdivSteps == 0 ? 0
+        : (grid.subdivSteps == 1 ? size_t(faces) * 3 / 2 : size_t(faces) * 15 / 2);
     grid.centre = coarse.centre;
     grid.centre.reserve(coarse.cells + newVertices);
     grid.anchors.resize(coarse.cells);
@@ -117,7 +117,7 @@ void buildSplits(DetailGrid& grid) {
     grid.acrossSeam.assign(coarse.cells, -1);
     grid.acrossSeam.reserve(coarse.cells + newVertices);
     grid.chordLengths.reserve(newVertices);
-    grid.splits.resize(faces);
+    grid.splits.resize(grid.subdivSteps > 0 ? size_t(faces) : 0);
 
     std::vector<double> coefficientSum(coarse.cells, 1.0);
     coefficientSum.reserve(coarse.cells + newVertices);
@@ -127,11 +127,14 @@ void buildSplits(DetailGrid& grid) {
             if (grid.anchors[face[k]].triangle < 0)
                 grid.anchors[face[k]] = {face[k], i, double(k == 1), double(k == 2)};
     }
+    if (grid.subdivSteps == 0) return;
 
     Midpoints known;
     known.reserve(coarse.edges.size());
     for (int32_t i = 0; i < faces; ++i)
         grid.splits[i].edgeMidpoints = splitFace(grid, coefficientSum, known, coarse.triangles[i].v, i);
+    if (grid.subdivSteps == 1) return;
+
     known.clear();
     known.reserve(coarse.edges.size() * Children);
     for (int32_t i = 0; i < faces; ++i) {
@@ -143,22 +146,36 @@ void buildSplits(DetailGrid& grid) {
     }
 }
 
+geometry::Vec3 sphericalCircumcentre(geometry::Vec3 a, geometry::Vec3 b, geometry::Vec3 c) {
+    geometry::Vec3 n = cross(b - a, c - a);
+    if (dot(n, a) < 0.0) n = -n;
+    return normalized(n);
+}
+
 void buildGeometry(DetailGrid& grid) {
     const size_t vertices = grid.centre.size();
-    constexpr double areaFactor = geometry::PlanetRadius * geometry::PlanetRadius / 3.0;
-    grid.area.resize(vertices);
+    constexpr double r2 = geometry::PlanetRadius * geometry::PlanetRadius;
+    grid.area.assign(vertices, 0.0);
     grid.neighbors.assign(vertices, {-1, -1, -1, -1, -1, -1});
     grid.inverseDistance.resize(vertices);
     std::vector<uint8_t> degree(vertices);
-    for (int32_t i = 0; i < int32_t(grid.splits.size()) * Descendants; ++i) {
+    const int32_t totalFaces = int32_t(grid.coarse->triangles.size()) * grid.descendantsPerCoarseFace();
+    for (int32_t i = 0; i < totalFaces; ++i) {
         const auto face = detailFaceAt(grid, i);
-        const double area = areaFactor * geometry::sphericalExcess(grid.centre[face[0]], grid.centre[face[1]], grid.centre[face[2]]);
-        // A consistently oriented closed mesh visits each directed edge once.
+        const geometry::Vec3 a = grid.centre[face[0]], b = grid.centre[face[1]], c = grid.centre[face[2]];
+        // Exact spherical Voronoi area contribution inside acute triangle (a, b, c):
+        // splits each triangle into 6 right spherical triangles meeting at its circumcentre cc,
+        // matching BuildIcoGrid's circumcentre Voronoi polygon areas to machine precision.
+        const geometry::Vec3 cc = sphericalCircumcentre(a, b, c);
+        const std::array<geometry::Vec3, 3> p{a, b, c};
+        const std::array<geometry::Vec3, 3> mid{normalized(a + b), normalized(b + c), normalized(c + a)};
         for (int j = 0; j < 3; ++j) {
             const int32_t v = face[j];
             assert(degree[v] < grid.neighbors[v].size());
             grid.neighbors[v][degree[v]++] = face[(j + 1) % 3];
-            grid.area[v] += area;
+            const double sr = geometry::sphericalExcess(p[j], mid[j], cc)
+                            + geometry::sphericalExcess(p[j], cc, mid[(j + 2) % 3]);
+            grid.area[v] += r2 * sr;
         }
     }
     for (int32_t i = 0; i < int32_t(vertices); ++i) {
@@ -193,9 +210,11 @@ void groupOwners(DetailGrid& grid) {
 
 } // namespace
 
-std::shared_ptr<const DetailGrid> makeDetailGrid(std::shared_ptr<const IcoGrid> coarse) {
+std::shared_ptr<const DetailGrid> makeDetailGrid(std::shared_ptr<const IcoGrid> coarse, int targetLevel) {
     auto grid = std::make_shared<DetailGrid>();
     grid->coarse = std::move(coarse);
+    const int steps = targetLevel < 0 ? 2 : std::clamp(targetLevel - grid->coarse->level, 0, 2);
+    grid->subdivSteps = steps;
     double minimumDot = 1.0;
     for (const auto& edge : grid->coarse->edges)
         minimumDot = std::min(minimumDot, dot(grid->coarse->centre[edge.left], grid->coarse->centre[edge.right]));

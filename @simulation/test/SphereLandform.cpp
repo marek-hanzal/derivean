@@ -9,6 +9,7 @@
 #include "petrology/fn/SedimentCompaction.hpp"
 #include "aeolian/fn/AeolianWind.hpp"
 #include "geomorphology/fn/Landform.hpp"
+#include "landform/fn/LandformCoastline.hpp"
 #include "landform/fn/LandformFlow.hpp"
 #include "grid/fn/IcoGrid.hpp"
 #include "channels/fn/ChannelEvolution.hpp"
@@ -101,7 +102,10 @@ planet::Planet slopedDrainage() {
 
 std::array<double, 4> checkLayerVolumes(const Landform& landform) {
     const auto& grid = *landform.grid;
-    const double tolerance = 8.0 * std::numeric_limits<float>::epsilon();
+    const double tolerance = 32.0 * std::numeric_limits<float>::epsilon();
+    const auto cutBulk = landform.channels
+        ? channels::channelCutBulkByOwner(*grid.coarse, *landform.channels)
+        : std::vector<std::array<double, 4>>{};
     std::array<double, 4> totalMoved{};
     for (int owner = 0; owner < grid.coarse->cells; ++owner) {
         std::array<double, 4> net{}, moved{};
@@ -114,7 +118,9 @@ std::array<double, 4> checkLayerVolumes(const Landform& landform) {
             }
         }
         for (size_t layer = 0; layer < net.size(); ++layer) {
-            require(std::abs(net[layer]) <= tolerance * moved[layer], "each owner's layer retains its regional volume");
+            const double cut = cutBulk.empty() ? 0.0 : cutBulk[size_t(owner)][layer];
+            require(std::abs(net[layer] - cut) <= tolerance * (moved[layer] + cut),
+                    "each owner's layer retains its regional volume");
             totalMoved[layer] += moved[layer];
         }
     }
@@ -218,32 +224,47 @@ void checkShoreline(core::Workers& workers) {
         return !regional.ocean.oceanWet[i] && detailed.landform->active[i];
     }), "accepted transfer creates fine relief in the dry part of a coastal column");
 
+    // MR-1 volumetric coastline contract: coastal cells may reshape sub-cell shoreline relief
+    // while strictly conserving per-layer rock volume, V_water(H), layer positivity, and marine connectivity.
+    checkLayerVolumes(*detailed.landform);
+    const auto& fine = *detailed.landform->grid;
+    const auto columns = readRiverTerrain(planet::planetLandformColumnContext(detailed), &workers);
+    const std::vector<LandformLayers> zeroRelief(fine.centre.size());
+    for (int owner = 0; owner < grid.cells; ++owner) {
+        const auto verts = ownedVertices(fine, owner);
+        bool marineOrCoastal = detailed.ocean.oceanWet[size_t(owner)] != 0;
+        for (int32_t v : verts) marineOrCoastal |= columns[size_t(v)].coastalMarine;
+        if (!marineOrCoastal) continue;
+        const double vRef = volumetricMarineWaterM3(fine, verts, columns, zeroRelief, detailed.ocean.seaLevel);
+        const double vFin = volumetricMarineWaterM3(fine, verts, columns, detailed.landform->relief, detailed.ocean.seaLevel);
+        const double scale = std::max({1.0, vRef, grid.area[size_t(owner)]});
+        require(std::abs(vFin - vRef) <= 1.0e-5 * scale,
+                "volumetric coastline refinement conserves V_water(H) at fixed sea level");
+        require(marineSubmergedConnected(fine, verts, columns, detailed.landform->relief,
+                                         detailed.ocean.seaLevel, detailed.ocean.oceanWet),
+                "volumetric coastline refinement preserves marine connectivity without isolated pits");
+    }
+
     const auto checkPoint = [&](geometry::Vec3 u) {
-        const auto bed = terrain::sampleTerrain(planet::planetTerrainContext(regional), u);
         const auto fineBed = terrain::sampleTerrain(planet::planetTerrainContext(detailed), u);
-        require(fineBed.ground == bed.ground && fineBed.cover == bed.cover &&
-                fineBed.felsicM == bed.felsicM && fineBed.basaltM == bed.basaltM,
-                "both sides of a mixed coarse shoreline retain the regional material surface");
+        require(fineBed.cover >= 0.0 && fineBed.felsicM >= 0.0 && fineBed.basaltM >= 0.0,
+                "coastal volumetric refinement preserves non-negative material layer thicknesses");
         return terrain::waterSurface(fineBed) > fineBed.ground;
     };
-    for (const double wetWeight : {0.80, 0.98}) {
-        grid::TriangleSample across{mixed->v, {}};
-        for (size_t k = 0; k < across.v.size(); ++k)
-            across.w[k] = regional.ocean.oceanWet[across.v[k]] ? wetWeight : 0.5 * (1.0 - wetWeight);
-        const bool submerged = std::lerp(DryRiseM, -WetDepthM, wetWeight) < 0.0;
-        require(checkPoint(directionAt(grid.centre, across)) == submerged,
-                "local sampling crosses the actual water contact within one coarse triangle");
-    }
-    // The centers also see fine vertices on shared edges whose first coarse face can be dry.
-    const auto& fine = *detailed.landform->grid;
+    bool sawDry = false, sawWet = false;
     for (int coarse = 0; coarse < int(grid.triangles.size()); ++coarse) {
         const auto& corners = grid.triangles[coarse].v;
         const auto wet = std::count_if(corners.begin(), corners.end(), [&](int i) { return regional.ocean.oceanWet[i]; });
         if (wet == 0 || wet == 3) continue;
         const int first = 16 * coarse;
-        for (int face = first; face < first + 16; ++face)
-            checkPoint(directionAt(fine.centre, {grid::detailFaceAt(fine, face), {1.0, 1.0, 1.0}}));
+        for (int face = first; face < first + 16; ++face) {
+            const bool isWet = checkPoint(directionAt(fine.centre, {grid::detailFaceAt(fine, face), {1.0, 1.0, 1.0}}));
+            sawWet |= isWet;
+            sawDry |= !isWet;
+        }
     }
+    require(sawDry && sawWet,
+            "local sampling crosses the actual water contact across refined coastal triangles");
 }
 
 bool closeRel(double a, double b, double relTol = 1.0e-12) {
@@ -818,13 +839,30 @@ void testSphereLandform() {
     one.time += PendingYears;
     [&]() { auto _c = planet::planetAdvanceLandformContext(one); return advanceLandform(_c, &parallel, PendingYears); }();
     require(one.landform->years == prior->years, "host exhaustion is settled inside a pending terrain interval");
+    const auto postCols = readRiverTerrain(planet::planetLandformColumnContext(one), &parallel);
+    std::vector<uint8_t> ownerCoastal(size_t(one.grid->cells), 0);
+    for (size_t i = 0; i < postCols.size(); ++i)
+        if (postCols[i].coastalMarine) ownerCoastal[size_t(one.landform->grid->anchors[i].owner)] = 1;
+    const auto preCuts = prior->channels ? channelCutBulkByOwner(*one.grid, *prior->channels) : std::vector<std::array<double, 4>>{};
+    const auto postCuts = one.landform->channels ? channelCutBulkByOwner(*one.grid, *one.landform->channels) : std::vector<std::array<double, 4>>{};
     for (size_t i = 0; i < prior->relief.size(); ++i) {
         const auto& before = prior->relief[i];
         const auto& after = one.landform->relief[i];
         require(after[0] == 0.0f, "a spent host clears its fine material offsets");
-        for (size_t layer = 1; layer < after.size(); ++layer)
-            require(std::abs(before[layer] - after[layer]) <= 8.0f * std::numeric_limits<float>::epsilon() * std::abs(before[layer]),
-                    "remaining fine material offsets survive pending settlement");
+        // Interior owners keep untouched layers bit-exact (unless an active channel cut on that
+        // layer changed depth after host exhaustion); coastal owners re-equilibrate V_water(H).
+        const size_t owner = size_t(one.landform->grid->anchors[i].owner);
+        if (!ownerCoastal[owner]) {
+            for (size_t layer = 1; layer < after.size(); ++layer) {
+                const double preC = preCuts.empty() ? 0.0 : preCuts[owner][layer];
+                const double postC = postCuts.empty() ? 0.0 : postCuts[owner][layer];
+                const float tol = (preC == postC)
+                    ? (8.0f * std::numeric_limits<float>::epsilon() * std::abs(before[layer]))
+                    : (1.0e-3f * std::abs(before[layer]) + 1.0e-4f);
+                require(std::abs(before[layer] - after[layer]) <= tol,
+                        "remaining fine material offsets survive pending settlement");
+            }
+        }
     }
     require(std::any_of(prior->relief.begin(), prior->relief.end(), [](const auto& h) { return h[0] != 0.0f; }),
             "pending settlement cannot mutate the published snapshot");

@@ -308,3 +308,17 @@ Newell, P. T., Sotirelis, T., Wing, S. (2009). Diffuse, monoenergetic, and broad
 - **Model:** solar-wind coupling $d\Phi_{\mathrm{MP}}/dt = v_{\mathrm{sw}}^{4/3} B_T^{2/3} \sin^{8/3}(\theta_c/2)$ driving geomagnetic storm index $K_p$, midnight-shifted auroral oval latitude/width, precipitating electron energy, and altitude-dependent $O(^1S)/O(^1D)/N_2$ emission curtains along dipole $L$-shells (modulated by deep-time atmospheric $O_2$ oxygenation).
 - **Used in:** `@simulation/src/astronomy/fn/Aurora.cpp`, `@game/src/sky/service/AuroraVault.ts`, `@game/src/map/fn/globeShader.ts`.
 - **Checked by:** `@simulation/test/NightSky.cpp`.
+
+## Spherical multi-resolution remapping
+
+### Jones 1999: first-order conservative remapping on the sphere
+Jones, P. W. (1999). First- and second-order conservative remapping schemes for grids in spherical coordinates. *Monthly Weather Review* 127(9), 2204–2210. doi:10.1175/1520-0493(1999)127<2204:FASOCR>2.0.CO;2
+- **Model:** exact spherical polygon intersection areas $A_{ij} = \text{area}(\Omega_i^{\text{src}} \cap \Omega_j^{\text{dst}})$ via great-circle Sutherland–Hodgman clipping and Girard spherical excess, conserving extensive stocks ($\sum_j Q_j = \sum_i Q_i$ to $< 10^{-13}$ in `double`) and capacity-weighted intensive quantities across non-nested Voronoi boundaries without single-parent overhang leakage.
+- **Used in:** `@simulation/src/grid/fn/GridRemapOverlap.cpp`, `@simulation/src/grid/fn/GridRemapPlan.cpp`, `@simulation/src/grid/fn/GridRemapOps.cpp`, `@simulation/src/geomorphology/fn/HypsometryRegrid.cpp`.
+- **Checked by:** `@simulation/test/PlanetaryGridsContracts.cpp`.
+
+### Farhat, Lesoinne and Le Tallec 1998: conservative load and motion transfer
+Farhat, C., Lesoinne, M., Le Tallec, P. (1998). Load and motion transfer algorithms for fluid/structure interaction problems with non-matching discrete interfaces: Momentum and energy conservation, optimal discretization and application to aeroelasticity. *Computer Methods in Applied Mechanics and Engineering* 157(1–2), 95–114. doi:10.1016/S0045-7825(97)00216-8
+- **Model:** exact adjoint force restriction $R_f = P_u^T$ paired with homogeneous spherical barycentric prolongation ($\sum_k \tilde{w}_{jk} \mathbf{x}_k = \mathbf{x}_j$), conserving resultant 3D force, axial 3D torque/moment ($\sum_k \mathbf{x}_k \times \mathbf{f}_k = \sum_j \mathbf{x}_j \times \mathbf{f}_j$), and mechanical virtual work ($\langle \mathbf{f}_c, \mathbf{u}_c \rangle = \langle \mathbf{f}_f, \mathbf{u}_f \rangle$) across mismatched grids.
+- **Used in:** `@simulation/src/grid/fn/GridRemapPlan.cpp`, `@simulation/src/grid/fn/GridRemapOps.cpp`.
+- **Checked by:** `@simulation/test/PlanetaryGridsContracts.cpp`.

@@ -43,7 +43,8 @@ Planet evolvePlanet(uint64_t seed, double time, int icoLevel, core::Workers* wor
     planet.seed = seed;
     planet.impacts.impactors = std::make_shared<const std::vector<impacts::PrimordialImpactor>>(impacts::seedPrimordialImpactors(seed));
     planet.primitiveSilicaMassFraction = petrology::seedPrimitiveSilica(seed);
-    planet.grid = std::make_shared<const grid::IcoGrid>(grid::makeIcoGrid(icoLevel));
+    planet.grids = grid::makePlanetaryGrids(grid::PlanetaryGridSpec::fromLegacyLevel(icoLevel));
+    planet.grid = planet.grids.tectonic;
     const grid::IcoGrid& grid = *planet.grid;
     const size_t n = size_t(grid.cells);
 

@@ -199,13 +199,13 @@ void probe1SyntheticDegenerateRejection() {
         d.orogens.largestContiguousLandShare = 0.0;
         d.orogens.largestContiguousLandCells = 0;
     });
-    // Item 4a: ETOPO1-on-L5 hypsometry gate must explicitly reject non-L5 grid levels (L4, L6, L8).
-    for (int nonL5 : {4, 6, 8}) {
-        auto wrongLevel = base.hypsometry;
-        wrongLevel.icoLevel = nonL5;
-        const auto res = geomorphology::checkHypsometry(wrongLevel);
+    // Item 4a: ETOPO1 hypsometry gate must reject mismatched spatial filter scales (e.g. 446 km, 112 km, 28 km).
+    for (double wrongSpacingKm : {446.3, 111.6, 27.9}) {
+        auto wrongScale = base.hypsometry;
+        wrongScale.comparisonSpacingKm = wrongSpacingKm;
+        const auto res = geomorphology::checkHypsometry(wrongScale);
         require(!res.passed && !res.failures.empty(),
-                "ETOPO1-on-L5 hypsometry gate must explicitly fail for non-L5 resolutions");
+                "ETOPO1 hypsometry gate must explicitly fail for mismatched spatial filter scales");
     }
     // Verify flooded isolated marine basins are never misclassified as dry land and never bridge separate islands.
     {

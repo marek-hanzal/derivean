@@ -35,8 +35,9 @@ bool readPlanetCore(BinReader& r, const CheckpointHeader& header, Planet& p) {
     readState(r, p.state);
     r.pod(p.ocean.tideMoments);
 
-    // Reconstruct deterministic immutable geometry and mantle basis
-    p.grid = std::make_shared<const grid::IcoGrid>(grid::makeIcoGrid(icoLevel));
+    // Reconstruct deterministic immutable semantic grid hierarchy and mantle basis
+    p.grids = grid::makePlanetaryGrids(grid::PlanetaryGridSpec::fromLegacyLevel(icoLevel));
+    p.grid = p.grids.tectonic;
     p.impacts.impactors = std::make_shared<const std::vector<impacts::PrimordialImpactor>>(impacts::seedPrimordialImpactors(p.seed));
     p.mantle = mantle::makeMantle(p.seed);
     {
@@ -151,7 +152,7 @@ std::optional<CheckpointHeader> peekCheckpoint(std::span<const uint8_t> bytes) {
     r.pod(h.payloadCrc32);
     if (!r.ok || magic != kCheckpointMagic) return std::nullopt;
     if (h.schemaVersion != CheckpointSchemaVersion) return std::nullopt;
-    if (h.icoLevel < 0 || h.icoLevel > 8) return std::nullopt;
+    if (h.icoLevel < 0 || h.icoLevel > 7) return std::nullopt;
     if (h.rawPayloadBytes == 0 || h.rawPayloadBytes > kMaxCheckpointRawPayloadBytes) return std::nullopt;
     if (h.compressedBytes == 0) return std::nullopt;
     return h;

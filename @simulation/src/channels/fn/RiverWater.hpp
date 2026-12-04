@@ -12,7 +12,9 @@ namespace derivean::channels {
 
 // End the old steady interval at its downstream recipients before changing the bed.
 void drainRivers(RiverWaterContext& ctx);
-// Solve banked reaches on the committed bed and reserve a finite part of the year's runoff.
+// Reserve TectonicGrid's resolution-independent river water budget upstream before CatchmentGrid runs.
+void reserveRiverBudget(RiverWaterContext& ctx, const hydrology::RiverFunding& funding);
+// Allocate banked reaches on CatchmentGrid strictly within the pre-owned budget (never mutating upstream heads).
 void fillRivers(RiverWaterContext& ctx, const hydrology::RiverFunding& funding, double years, core::Workers* workers);
 
 struct RiverWaterSample {

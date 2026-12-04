@@ -77,39 +77,55 @@ int32_t coarseFaceOf(const IcoGrid& grid, const std::array<int32_t, 3>& vertices
 }
 
 std::array<int32_t, 3> detailFaceAt(const DetailGrid& grid, int32_t face) {
+    if (grid.subdivSteps == 0) return grid.coarse->triangles[size_t(face)].v;
+    if (grid.subdivSteps == 1) {
+        const int32_t root = face / Children, first = face % Children;
+        return childFace(grid.coarse->triangles[size_t(root)].v, grid.splits[size_t(root)].edgeMidpoints, first);
+    }
     const int32_t root = face / Descendants, first = (face / Children) % Children, second = face % Children;
-    const auto& split = grid.splits[root];
-    const auto parent = childFace(grid.coarse->triangles[root].v, split.edgeMidpoints, first);
-    return childFace(parent, split.childMidpoints[first], second);
+    const auto& split = grid.splits[size_t(root)];
+    const auto parent = childFace(grid.coarse->triangles[size_t(root)].v, split.edgeMidpoints, first);
+    return childFace(parent, split.childMidpoints[size_t(first)], second);
 }
 
 TriangleSample locateDetailTriangle(const DetailGrid& grid, const TriangleSample& coarseSample,
                                     int32_t* faceOut, int32_t coarseFace) {
     const auto& coarse = *grid.coarse;
     const int32_t root = coarseFace >= 0 ? coarseFace : coarseFaceOf(coarse, coarseSample.v);
-    const auto& face = coarse.triangles[root].v;
-    const auto& split = grid.splits[root];
+    const auto& face = coarse.triangles[size_t(root)].v;
     Weights weights;
     for (int k = 0; k < 3; ++k) {
-        const int32_t fk = face[k];
-        weights[k] = (coarseSample.v[0] == fk) ? coarseSample.w[0]
-                   : (coarseSample.v[1] == fk) ? coarseSample.w[1]
-                                               : coarseSample.w[2];
+        const int32_t fk = face[size_t(k)];
+        weights[size_t(k)] = (coarseSample.v[0] == fk) ? coarseSample.w[0]
+                           : (coarseSample.v[1] == fk) ? coarseSample.w[1]
+                                                       : coarseSample.w[2];
+    }
+    if (grid.subdivSteps == 0) {
+        const double invSum = 1.0 / (weights[0] + weights[1] + weights[2]);
+        weights[0] *= invSum; weights[1] *= invSum; weights[2] *= invSum;
+        if (faceOut) *faceOut = root;
+        return {face, weights};
     }
 
+    const auto& split = grid.splits[size_t(root)];
     // In homogeneous barycentrics a corner child contains weights whose corner exceeds the other
     // two together. Chord-length factors convert the midpoint basis before repeating in the next child.
     const int32_t first = containingChild(weights);
     const auto inside = childWeights(grid, split.edgeMidpoints, first, weights);
+    const auto parent = childFace(face, split.edgeMidpoints, first);
+    if (grid.subdivSteps == 1) {
+        const double invSum = 1.0 / (inside[0] + inside[1] + inside[2]);
+        if (faceOut) *faceOut = Children * root + first;
+        return {parent, {inside[0] * invSum, inside[1] * invSum, inside[2] * invSum}};
+    }
     const int32_t second = containingChild(inside);
-    weights = childWeights(grid, split.childMidpoints[first], second, inside);
+    weights = childWeights(grid, split.childMidpoints[size_t(first)], second, inside);
     const double invSum = 1.0 / (weights[0] + weights[1] + weights[2]);
     weights[0] *= invSum;
     weights[1] *= invSum;
     weights[2] *= invSum;
     if (faceOut) *faceOut = Descendants * root + Children * first + second;
-    const auto parent = childFace(face, split.edgeMidpoints, first);
-    return {childFace(parent, split.childMidpoints[first], second), weights};
+    return {childFace(parent, split.childMidpoints[size_t(first)], second), weights};
 }
 
 int32_t locateDetailVertex(const DetailGrid& grid, geometry::Vec3 direction, int32_t hint) {

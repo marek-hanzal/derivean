@@ -1,5 +1,6 @@
 #pragma once
 
+#include "grid/type/GridTags.hpp"
 #include "grid/type/IcoGrid.hpp"
 #include "hydrology/type/HydrologyState.hpp"
 #include "isostasy/type/TopographyState.hpp"
@@ -11,6 +12,18 @@
 #include <span>
 
 namespace derivean::weather {
+
+// Explicit boundary adapter coupling live Day-Time T42 SpectralAir (Gaussian lat-lon grid)
+// to SynopticGrid (climate/SST/sea-ice) and TectonicGrid (orography/land-mask/vents).
+struct SpectralSurfaceAdapter {
+    const grid::IcoGrid* synopticGrid{};
+    const grid::IcoGrid* tectonicGrid{};
+    grid::GridSpan<grid::SynopticTag, const float> climateTemperatureK{};
+    grid::GridSpan<grid::SynopticTag, const float> seaSurfaceTempK{};
+    grid::GridSpan<grid::SynopticTag, const float> seaIceShare{};
+    grid::GridSpan<grid::TectonicTag, const float> orographyM{};
+    grid::GridSpan<grid::TectonicTag, const uint8_t> oceanWet{};
+};
 
 struct WeatherSurfaceContext {
     const grid::IcoGrid* grid{};

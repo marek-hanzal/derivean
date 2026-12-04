@@ -34,6 +34,7 @@ void accumulateNetworkFlow(HydrologyContext& ctx, RiverWorkspace& ws, const Rout
     const LakeWater lakeWater{rainRunoff, flow.discharge, carried, lakeOf, pondOf};
     double marineTransferM3 = route.marineTransferM3;
     double toMarine = 0.0;
+    double tectonicChannelVolM3 = 0.0;
     for (auto it = flow.order.rbegin(); it != flow.order.rend(); ++it) {
         const int32_t cell = *it;
         const int32_t below = flow.downstream[cell];
@@ -71,15 +72,19 @@ void accumulateNetworkFlow(HydrologyContext& ctx, RiverWorkspace& ws, const Rout
         }
         // Channel depth follows Leopold & Maddock (1953) hydraulic width W_c = 4 sqrt(Q_s)
         // and Manning's equation h = (n Q_s / (W_c sqrt(S)))^(3/5) (credits/landscape.md).
-        if (!settling && below >= 0 && lakeIndex < 0 && water > 5e9) {
+        if (!settling && below >= 0 && lakeIndex < 0 && water > 0.0) {
             const int32_t edgeIdx = flow.downstreamEdge[size_t(cell)];
             const double reach = edgeIdx >= 0 ? grid.edges[size_t(edgeIdx)].distance : grid.meanSpacing;
             const double slope = std::max(1.0e-5,
                 (double(ctx.topography.elevation[size_t(cell)]) - double(ctx.topography.elevation[size_t(below)])) / std::max(reach, 1.0));
             const double qS = water / astronomy::JulianYear;
             const double widthM = std::max(1.0, FluvialChannelWidthCoeff * std::sqrt(qS));
-            const double stage = std::clamp(core::approx::pow(BedRoughness * qS / (widthM * std::sqrt(slope)), 0.6), 0.3, 18.0);
-            ctx.hydrology.riverLevel[size_t(cell)] = float(ctx.topography.elevation[size_t(cell)] + stage);
+            const double stageRaw = core::approx::pow(BedRoughness * qS / (widthM * std::sqrt(slope)), 0.6);
+            tectonicChannelVolM3 += widthM * std::clamp(stageRaw, 0.0, 18.0) * reach;
+            if (water > 5e9) {
+                const double stage = std::clamp(stageRaw, 0.3, 18.0);
+                ctx.hydrology.riverLevel[size_t(cell)] = float(ctx.topography.elevation[size_t(cell)] + stage);
+            }
         }
     }
     if (route.storing) {
@@ -98,6 +103,14 @@ void accumulateNetworkFlow(HydrologyContext& ctx, RiverWorkspace& ws, const Rout
             const double annualRunoff = std::accumulate(own.begin(), own.end(), 0.0);
             riverFunding->availableM3 = std::min(route.fundingExposedEvap, annualRunoff);
         }
+        double exposed = 0.0;
+        const size_t marineN = std::min(riverFunding->marineAllowanceM3.size(), ctx.ocean.marineCellM3.size());
+        for (size_t i = 0; i < marineN; ++i)
+            exposed += std::min(riverFunding->marineAllowanceM3[i], ctx.ocean.marineCellM3[i]);
+        // Authoritative TectonicGrid river budget: strictly independent of downstream CatchmentGrid resolution.
+        riverFunding->reservedBudgetM3 = std::min({tectonicChannelVolM3, riverFunding->availableM3, exposed});
+        ctx.hydrology.riverWaterBudgetM3 = riverFunding->reservedBudgetM3;
+        ctx.hydrology.riverWaterAllowanceM3 = riverFunding->marineAllowanceM3;
     }
 }
 
@@ -171,6 +184,32 @@ void erodeSurface(HydrologyContext& ctx, double dtYears, std::span<tectonics::Su
             detail::depositRiverLoad(ctx, ws, i, below, laidFelsic, laidBasalt, transfers);
         }
         detail::flushSinkRingSpill(ctx, ws, exchange);
+        // Publish authoritative TectonicGrid mouth discharge & composition x grain-size sediment
+        // budget before routeMarineMouths consumes/deposits the marine mouth loads.
+        ctx.hydrology.mouthDischargeM3Yr.assign(ws.marineMouthQ.begin(), ws.marineMouthQ.end());
+        ctx.hydrology.sedimentBudgetM3.assign(n, SedimentClassBudget{});
+        for (size_t i = 0; i < n; ++i) {
+            const double qYr = std::max(flow.discharge[i], ws.marineMouthQ[i]);
+            const double totF = ws.marineMouthLoad[i].felsic + (exchange.empty() ? 0.0 : exchange[i].depositedM3[0]);
+            const double totB = ws.marineMouthLoad[i].basalt + (exchange.empty() ? 0.0 : exchange[i].depositedM3[1]);
+            if (totF <= 0.0 && totB <= 0.0) continue;
+            // Rouse (1937) / Davy & Lague (2009) suspension partition between fine silt-clay
+            // and coarse sand-gravel bedload (credits/landscape.md).
+            const int32_t below = flow.downstream[i];
+            const double reach = (below >= 0 && flow.downstreamEdge[i] >= 0)
+                ? grid.edges[size_t(flow.downstreamEdge[i])].distance : grid.meanSpacing;
+            const double drop = below >= 0 ? std::max(0.0, double(ctx.topography.elevation[i]) - double(ctx.topography.elevation[size_t(below)])) : 0.0;
+            const double slope = std::max(1.0e-5, drop / std::max(reach, 1.0));
+            const double widthM = std::max(1.0, detail::riverChannelWidthM(qYr, grid.meanSpacing));
+            const double wEffMYr = detail::channelEffectiveSettlingMYr(qYr, widthM, slope);
+            const double wRefMYr = detail::channelEffectiveSettlingMYr(0.0, widthM, slope);
+            const double fineShare = wEffMYr > 0.0 ? std::clamp(wRefMYr / wEffMYr, 0.05, 0.95) : 0.5;
+            const double coarseShare = 1.0 - fineShare;
+            ctx.hydrology.sedimentBudgetM3[i].volumeM3 = {
+                totF * coarseShare, totF * fineShare,
+                totB * coarseShare, totB * fineShare,
+            };
+        }
         detail::routeMarineMouths(ctx, ws, dtYears, exchange, releasedWater);
     }
     detail::erodeHillslopes(ctx, ws, preCover, dtYears, exchange, releasedWater);

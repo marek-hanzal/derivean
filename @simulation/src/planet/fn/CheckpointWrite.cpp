@@ -106,6 +106,7 @@ std::vector<uint8_t> serializePlanet(const Planet& p, uint32_t physicsModelVersi
     w.flag(p.riverWater != nullptr);
     if (p.riverWater) {
         w.pod(p.riverWater->volumeM3);
+        w.pod(p.riverWater->allocatedM3);
         w.pod(p.riverWater->priorSurfaceWater);
         w.pod(p.riverWater->priorSeaLevel);
         w.pod(p.riverWater->priorFreshwaterVolume);

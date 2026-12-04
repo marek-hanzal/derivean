@@ -34,6 +34,7 @@ struct LandformColumn {
     float head{};
     float dryOrWetMargin{}; // Positive in air and negative beneath a verified standing head.
     bool stableBasin{};
+    bool coastalMarine{}; // Solid coastal vertex eligible for volumetric V_water(H) coastline refinement.
     bool submerged{};
     bool solid{};
 };

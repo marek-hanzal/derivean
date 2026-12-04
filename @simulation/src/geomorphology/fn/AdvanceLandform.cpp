@@ -58,25 +58,28 @@ void advanceLandform(AdvanceLandformContext& ctx, core::Workers* workers, double
         if (ctx.landform && ctx.landform->channels) {
             const auto& prevCuts = ctx.landform->channels->cuts;
             std::shared_ptr<channels::Channels> channels;
+            bool changed = false;
             if (stepYears > 0.0) {
                 channels = channels::evolveChannels(chCtx, *ctx.landform, ctx.landform->channels.get(), {}, nullptr, stepYears);
-                const bool changed = !channels || channels->cuts != prevCuts;
-                if (!changed) return;
-                if (channels && !channels->cuts.empty()) channels::indexChannels(*ctx.grid, *channels);
+                changed = !channels || channels->cuts != prevCuts;
+                if (changed && channels && !channels->cuts.empty()) channels::indexChannels(*ctx.grid, *channels);
             } else {
                 channels = std::make_shared<channels::Channels>(*ctx.landform->channels);
                 channels::limitChannels(chCtx, *ctx.landform, *channels);
-                if (channels->cuts == prevCuts) return;
+                changed = channels->cuts != prevCuts;
             }
-            auto next = std::make_shared<landform::Landform>(*ctx.landform);
-            next->channels = channels && !channels->cuts.empty() ? std::move(channels) : nullptr;
-            ctx.landform = std::move(next);
+            if (changed) {
+                auto next = std::make_shared<landform::Landform>(*ctx.landform);
+                next->channels = channels && !channels->cuts.empty() ? std::move(channels) : nullptr;
+                ctx.landform = std::move(next);
+                detail::reconcileLandform(ctx, workers);
+            }
         }
         return;
     }
 
     auto next = std::make_shared<landform::Landform>();
-    next->grid = previous ? previous->grid : grid::makeDetailGrid(ctx.grid);
+    next->grid = previous ? previous->grid : (ctx.catchmentDetail ? ctx.catchmentDetail : grid::makeDetailGrid(ctx.grid));
     const auto& detail = *next->grid;
     const int n = int(detail.centre.size());
     const int coarseCount = ctx.grid->cells;
@@ -142,7 +145,7 @@ void advanceLandform(AdvanceLandformContext& ctx, core::Workers* workers, double
         const int owner = detail.anchors[size_t(i)].owner;
         const auto anchor = grid::detailAnchorAt(detail, i);
         const auto column = landform::readColumn(colCtx, detail, regional, i, anchor);
-        if (!previous || !column.solid || !column.stableBasin) return column;
+        if (!previous || !column.solid || (!column.stableBasin && !column.coastalMarine)) return column;
         if (moving && affected[size_t(owner)]) {
             const geometry::Vec3 depart = normalized(detail.centre[size_t(i)] + interpolateVector(departure, anchor));
             int32_t coarseFace = -1;
@@ -155,7 +158,13 @@ void advanceLandform(AdvanceLandformContext& ctx, core::Workers* workers, double
         }
         auto& h = next->relief[size_t(i)];
         std::array<double, 4> limited{h[0], h[1], h[2], h[3]};
-        landform::limitVertexRelief(detail, column, limited);
+        if (column.coastalMarine) {
+            const double guard = detail.layerGuard * landform::LayerFloatGuard;
+            for (size_t layer = 0; layer < 4; ++layer)
+                limited[layer] = std::max(limited[layer], -double(column.base[layer]) * guard);
+        } else {
+            landform::limitVertexRelief(detail, column, limited);
+        }
         for (size_t layer = 0; layer < h.size(); ++layer) h[layer] = float(limited[layer]);
         return column;
     };
@@ -182,36 +191,53 @@ void advanceLandform(AdvanceLandformContext& ctx, core::Workers* workers, double
             flow = landform::routeLandformRunoff(detail, columns, next->relief, workers, &drainage);
         }
         channels = channels::evolveChannels(chCtx, *next, previousCuts, ctx.hydrology.landformExchange, &drainage, stepYears);
+        auto cutBulk = channels ? channels::channelCutBulkByOwner(*ctx.grid, *channels)
+                                : std::vector<std::array<double, 4>>{};
         parallel(coarseCount, 128, [&](int begin, int end) {
-            for (int i = begin; i < end; ++i)
-                detail::placeRegionalExchange(detail, columns, flow, ctx.hydrology.landformExchange[size_t(i)], *next, i);
+            for (int i = begin; i < end; ++i) {
+                const auto targetCut = cutBulk.empty() ? std::array<double, 4>{} : cutBulk[size_t(i)];
+                detail::placeRegionalExchange(detail, columns, flow, ctx.hydrology.landformExchange[size_t(i)],
+                                              *next, i, ctx.ocean.seaLevel, targetCut, ctx.ocean.oceanWet);
+            }
         });
         std::fill(ctx.hydrology.landformExchange.begin(), ctx.hydrology.landformExchange.end(), tectonics::SurfaceExchange{});
+        if (channels) detail::limitAndReconcileChannels(ctx, chCtx, detail, columns, {}, *next, *channels, cutBulk);
     } else {
         profile::ScopedTimer t(prof ? &prof->landformAdvectUs : nullptr);
+        ws.columns.resize(size_t(n));
+        auto& columns = ws.columns;
         auto& affectedOwners = ws.affectedOwners;
         affectedOwners.clear();
-        for (int i = 0; i < coarseCount; ++i)
-            if (affected[size_t(i)]) affectedOwners.push_back(i);
-        const int activeCount = int(affectedOwners.size());
-        parallel(activeCount, 32, [&](int begin, int end) {
-            std::vector<landform::LandformColumn> columns;
-            columns.reserve(24);
+        for (int i = 0; i < coarseCount; ++i) if (affected[size_t(i)]) affectedOwners.push_back(i);
+        // Advect relief FIRST so evolveChannels sees true advected bed.relief (never all-zeros).
+        parallel(int(affectedOwners.size()), 32, [&](int begin, int end) {
             for (int idx = begin; idx < end; ++idx) {
                 const int owner = affectedOwners[size_t(idx)];
-                columns.clear();
-                int32_t hint = sourceHint[size_t(owner)];
-                int32_t lastCoarseFace = -1;
-                for (int vertex : landform::ownedVertices(detail, owner))
-                    columns.push_back(prepareVertex(vertex, hint, lastCoarseFace));
-                detail::placeRegionalExchange(detail, columns, {}, {}, *next, owner);
+                int32_t hint = sourceHint[size_t(owner)], lastCoarseFace = -1;
+                for (int v : landform::ownedVertices(detail, owner))
+                    columns[size_t(v)] = prepareVertex(v, hint, lastCoarseFace);
             }
         });
         channels = channels::evolveChannels(chCtx, *next, previousCuts, {}, nullptr, stepYears);
-    }
-    if (channels) {
-        if (routing) channels::limitChannels(chCtx, *next, *channels);
-        else channels::indexChannels(*ctx.grid, *channels);
+        auto cutBulk = channels ? channels::channelCutBulkByOwner(*ctx.grid, *channels)
+                                : std::vector<std::array<double, 4>>{};
+        for (int i = 0; i < coarseCount; ++i) {
+            if (!affected[size_t(i)] && !cutBulk.empty() && cutBulk[size_t(i)] != std::array<double, 4>{}) {
+                affectedOwners.push_back(i);
+                int32_t hint = sourceHint[size_t(i)], lastCoarseFace = -1;
+                for (int v : landform::ownedVertices(detail, i))
+                    columns[size_t(v)] = prepareVertex(v, hint, lastCoarseFace);
+            }
+        }
+        parallel(int(affectedOwners.size()), 32, [&](int begin, int end) {
+            for (int idx = begin; idx < end; ++idx) {
+                const int owner = affectedOwners[size_t(idx)];
+                const auto targetCut = cutBulk.empty() ? std::array<double, 4>{} : cutBulk[size_t(owner)];
+                detail::placeRegionalExchange(detail, columns, {}, {}, *next, owner, ctx.ocean.seaLevel,
+                                              targetCut, ctx.ocean.oceanWet);
+            }
+        });
+        if (channels) detail::limitAndReconcileChannels(ctx, chCtx, detail, columns, affectedOwners, *next, *channels, cutBulk);
     }
     if (channels && !channels->cuts.empty()) next->channels = std::move(channels);
     ctx.landform = std::move(next);

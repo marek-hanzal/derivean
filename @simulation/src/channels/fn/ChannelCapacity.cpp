@@ -104,11 +104,17 @@ BedCapacity channelBedCapacity(const ChannelEvolutionContext& ctx, const landfor
             reliefLow = std::min(reliefLow, offset);
             reliefHigh = std::max(reliefHigh, offset);
         };
-        const auto& split = bed.grid->splits[size_t(face)];
         for (const int32_t i : grid.triangles[size_t(face)].v) visit(i);
-        for (const int32_t i : split.edgeMidpoints) visit(i);
-        for (int child = 0; child < 3; ++child)
-            for (const int32_t i : split.childMidpoints[size_t(child)]) visit(i);
+        if (bed.grid->subdivSteps >= 1 && size_t(face) < bed.grid->splits.size()) {
+            const auto& split = bed.grid->splits[size_t(face)];
+            for (const int32_t i : split.edgeMidpoints)
+                if (i >= 0) visit(i);
+            if (bed.grid->subdivSteps >= 2) {
+                for (int child = 0; child < 3; ++child)
+                    for (const int32_t i : split.childMidpoints[size_t(child)])
+                        if (i >= 0) visit(i);
+            }
+        }
         for (size_t layer = 0; layer < base.size(); ++layer)
             result.layers[layer] = std::min(result.layers[layer], LayerSampleGuard * std::max(0.0, base[layer] + relief[layer]));
         if (head != ocean::DryWaterLevel) result.wetMargin = std::min(result.wetMargin, head - (high + reliefHigh));
@@ -201,6 +207,25 @@ double channelWidth(double dischargeM3ps) {
     // Leopold & Maddock (1953), Eq. 1 with downstream exponent 0.5, unified with
     // RiverSettling.cpp (W_c = 4 * sqrt(Q_s)). See credits/hydrology.md and credits/landscape.md.
     return hydrology::FluvialChannelWidthCoeff * std::sqrt(std::max(0.0, dischargeM3ps));
+}
+
+std::vector<std::array<double, 4>> channelCutBulkByOwner(const grid::IcoGrid& grid, const Channels& channels) {
+    std::vector<std::array<double, 4>> bulk(size_t(grid.cells));
+    int32_t hint = -1;
+    for (const Channel& cut : channels.cuts) {
+        const geometry::Vec3 center = normalized(cut.rim[0] + cut.rim[1]);
+        const int32_t owner = grid::locateCellUnit(grid, center, hint);
+        hint = owner;
+        double cutArea = 0.0;
+        for (size_t side = 0; side < 2; ++side) {
+            const double faceArea = geometry::PlanetRadius * geometry::PlanetRadius *
+                geometry::sphericalExcess(cut.rim[0], cut.rim[1], cut.rim[2 + side]);
+            cutArea += faceArea * hydrology::channelCutShare(cut.fraction[side]);
+        }
+        for (size_t layer = 0; layer < 4; ++layer)
+            bulk[size_t(owner)][layer] += cut.depthM[layer] * cutArea;
+    }
+    return bulk;
 }
 
 void limitChannels(const ChannelEvolutionContext& ctx, const landform::Landform& bed, Channels& channels) {

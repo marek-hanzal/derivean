@@ -22,17 +22,28 @@ void publishSurfaceInternal(Planet& planet, core::Workers* workers) {
         ocean::publishMarineGeometry(*planet.grid, planet.ocean);
     }
     { auto cctx = planetClimateContext(planet); weather::updateMeanRain(cctx, workers); }
-    { auto hctx = planetHydrologyContext(planet); hydrology::erodeSurface(hctx, 0.0); }
-    // Circulation and mapped climate use the same heads that the player reads.
+    const bool hasMarineWater = planet.ocean.surfaceWater > 0.0 && !planet.ocean.marineCellM3.empty();
+    hydrology::RiverFunding riverFunding;
+    {
+        auto hctx = planetHydrologyContext(planet);
+        hydrology::erodeSurface(hctx, 0.0, {}, hasMarineWater ? &riverFunding : nullptr);
+    }
+    // TectonicGrid reserves its resolution-independent channel water budget upstream BEFORE
+    // climate/circulation finalize and BEFORE CatchmentGrid runs (strict one-way MR-1 contract).
+    if (hasMarineWater && riverFunding.reservedBudgetM3 > 0.0) {
+        { auto rctx = planetRiverWaterContext(planet); channels::reserveRiverBudget(rctx, riverFunding); }
+        if (planet.riverWater) ocean::publishMarineGeometry(*planet.grid, planet.ocean, true);
+    }
+    // Circulation and mapped climate use the same upstream heads that the player and makeWorld read.
     // Authoritative crustal geotherm/digFloor are owned exclusively by runGeologicalStep
     // so publishSurface never mutates geological state read by future evolution steps.
     { auto cctx = planetClimateContext(planet); weather::finalizeClimate(cctx, nullptr, workers); }
     { auto vctx = planetVolcanicVentContext(planet); volcanism::locateVolcanicVents(vctx); }
-    if (planet.ocean.surfaceWater > 0.0 && planet.landform && !planet.ocean.marineCellM3.empty()) {
-        hydrology::RiverFunding riverFunding;
-        { auto hctx = planetHydrologyContext(planet); hydrology::erodeSurface(hctx, 0.0, {}, &riverFunding); }
-        { auto rctx = planetRiverWaterContext(planet); channels::fillRivers(rctx, riverFunding, 1.0, workers); }
-        if (planet.riverWater) ocean::publishMarineGeometry(*planet.grid, planet.ocean, true);
+    // Downstream CatchmentGrid allocates fine river reaches strictly within the pre-owned
+    // TectonicGrid budget without touching ocean or lake heads.
+    if (hasMarineWater && planet.landform && planet.riverWater) {
+        auto rctx = planetRiverWaterContext(planet);
+        channels::fillRivers(rctx, riverFunding, 1.0, workers);
     }
 }
 

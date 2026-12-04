@@ -19,7 +19,7 @@ bool readPlanetSurface(BinReader& r, Planet& p) {
     r.flag(hasLandform);
     if (hasLandform) {
         auto lf = std::make_shared<landform::Landform>();
-        lf->grid = grid::makeDetailGrid(p.grid);
+        lf->grid = p.grids.catchmentDetail ? p.grids.catchmentDetail : grid::makeDetailGrid(p.grid);
         r.pod(lf->years);
         r.vecPod(lf->relief);
         r.vecPod(lf->active);
@@ -28,7 +28,8 @@ bool readPlanetSurface(BinReader& r, Planet& p) {
         if (hasChannels) {
             uint64_t cutCount = 0;
             r.pod(cutCount);
-            if (!r.ok || cutCount == 0 || cutCount > uint64_t(p.grid->triangles.size()) * 16ULL)
+            const uint64_t maxCuts = uint64_t(p.grid->triangles.size()) * uint64_t(lf->grid->descendantsPerCoarseFace());
+            if (!r.ok || cutCount == 0 || cutCount > maxCuts)
                 return false;
             auto ch = std::make_shared<channels::Channels>();
             ch->cuts.resize(size_t(cutCount));
@@ -62,11 +63,13 @@ bool readPlanetSurface(BinReader& r, Planet& p) {
     if (hasRiverWater) {
         auto rw = std::make_shared<channels::RiverWater>();
         r.pod(rw->volumeM3);
+        r.pod(rw->allocatedM3);
         r.pod(rw->priorSurfaceWater);
         r.pod(rw->priorSeaLevel);
         r.pod(rw->priorFreshwaterVolume);
         r.pod(rw->priorMarineSourceCell);
         if (!r.ok || !std::isfinite(rw->volumeM3) || rw->volumeM3 < 0.0
+            || !std::isfinite(rw->allocatedM3) || rw->allocatedM3 < 0.0 || rw->allocatedM3 > rw->volumeM3 * (1.0 + 1e-12)
             || !std::isfinite(rw->priorSurfaceWater) || rw->priorSurfaceWater < 0.0
             || !std::isfinite(rw->priorSeaLevel)
             || !std::isfinite(rw->priorFreshwaterVolume) || rw->priorFreshwaterVolume < 0.0
@@ -75,7 +78,10 @@ bool readPlanetSurface(BinReader& r, Planet& p) {
         uint64_t bankCount = 0;
         r.pod(bankCount);
         const size_t coarseTriCount = p.grid->triangles.size();
-        const uint64_t maxDetailFaces = uint64_t(coarseTriCount) * 16ULL;
+        const int32_t desc = (p.landform && p.landform->grid)
+            ? p.landform->grid->descendantsPerCoarseFace()
+            : (p.grids.catchmentDetail ? p.grids.catchmentDetail->descendantsPerCoarseFace() : 16);
+        const uint64_t maxDetailFaces = uint64_t(coarseTriCount) * uint64_t(desc);
         if (!r.ok || bankCount > maxDetailFaces) return false;
         rw->banks.resize(size_t(bankCount));
         rw->coarseFaces.resize(coarseTriCount + 1);
@@ -95,7 +101,7 @@ bool readPlanetSurface(BinReader& r, Planet& p) {
                 || !std::isfinite(bank.flowAxis.x) || !std::isfinite(bank.flowAxis.y) || !std::isfinite(bank.flowAxis.z))
                 return false;
             prevFace = bank.face;
-            const int32_t coarseFace = bank.face / 16;
+            const int32_t coarseFace = bank.face / desc;
             ++rw->coarseFaces[size_t(coarseFace + 1)];
             for (const int32_t corner : p.grid->triangles[size_t(coarseFace)].v)
                 rw->supported[size_t(corner)] = 1;
@@ -154,6 +160,7 @@ bool readPlanetSurface(BinReader& r, Planet& p) {
                 || !std::isfinite(restore.priorFreshLevel))
                 return false;
         }
+        rw->reachesFilled = !rw->banks.empty() || !rw->channels.empty() || rw->allocatedM3 > 0.0;
         p.riverWater = std::move(rw);
     }
 

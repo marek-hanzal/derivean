@@ -49,11 +49,13 @@ struct RiverWater {
     std::vector<RiverReceipt> receipts;
     std::vector<RiverMarineRestore> marineRestores;
     std::vector<RiverFreshRestore> freshwaterRestores;
-    double volumeM3{}; // Explicit liquid distinct from standing fresh and marine water.
+    double volumeM3{}; // Authoritative running-water budget reserved from standing marine water.
+    double allocatedM3{}; // Explicit liquid placed in resolved CatchmentGrid reaches (<= volumeM3).
     double priorSurfaceWater{};
     double priorSeaLevel{};
     double priorFreshwaterVolume{};
     int32_t priorMarineSourceCell{-1};
+    bool reachesFilled{};
 };
 
 } // namespace derivean::channels

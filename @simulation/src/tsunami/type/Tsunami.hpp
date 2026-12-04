@@ -1,6 +1,7 @@
 #pragma once
 
 #include "geometry/type/Vec3.hpp"
+#include "grid/type/GridTags.hpp"
 
 #include <cstddef>
 #include <cstdint>
@@ -13,6 +14,10 @@ struct TsunamiEvent {
     double startSeconds{};
     double magnitude{};
     int32_t cell{-1};
+
+    [[nodiscard]] grid::CellId<grid::TectonicTag> cellId() const noexcept {
+        return grid::CellId<grid::TectonicTag>{cell};
+    }
 };
 
 struct TsunamiArrival {
@@ -24,6 +29,10 @@ struct TsunamiArrival {
 struct TsunamiRoute {
     int32_t source{-1};
     std::vector<TsunamiArrival> arrival;
+
+    [[nodiscard]] grid::CellId<grid::TectonicTag> sourceId() const noexcept {
+        return grid::CellId<grid::TectonicTag>{source};
+    }
 };
 
 struct TsunamiSource {

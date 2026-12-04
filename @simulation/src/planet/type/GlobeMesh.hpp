@@ -7,6 +7,13 @@
 
 namespace derivean::planet {
 
+// Semantic display quality for planetary globe mesh generation (replaces grid.level branching).
+enum class GlobeMeshQuality : uint8_t {
+    Coarse,   // coarse overview mesh (direct tectonic vertices)
+    Standard, // surface detail mesh aligned with CatchmentGrid (~55 km)
+    High,     // highest available surface detail
+};
+
 // Ready-to-render 3D icosahedral mesh of the whole planet (for orbital/horizon view).
 struct GlobeMeshData {
     std::vector<float> positions;    // 3 * N floats, ECEF unit positions on S^2

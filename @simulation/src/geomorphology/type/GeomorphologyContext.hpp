@@ -1,5 +1,6 @@
 #pragma once
 
+#include "grid/type/DetailGrid.hpp"
 #include "grid/type/IcoGrid.hpp"
 #include "hydrology/type/HydrologyState.hpp"
 #include "isostasy/type/TopographyState.hpp"
@@ -24,6 +25,7 @@ struct AdvanceLandformContext {
     std::span<const float> precipitation;
     double time{};
     std::shared_ptr<const landform::Landform>& landform;
+    std::shared_ptr<const grid::DetailGrid> catchmentDetail{};
 };
 
 struct HypsometryInput {

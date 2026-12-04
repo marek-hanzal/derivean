@@ -13,6 +13,9 @@
 #include <vector>
 
 namespace derivean::geomorphology {
+namespace detail {
+Hypsometry measureRegriddedHypsometry(const HypsometryInput& src, Hypsometry (*measureFn)(const HypsometryInput&));
+} // namespace detail
 namespace {
 
 constexpr double ElevBands[6] = {200.0, 500.0, 1000.0, 2000.0, 3000.0, 4000.0};
@@ -85,9 +88,16 @@ std::vector<uint8_t> endsInland(const HypsometryInput& input, bool hasOcean) {
 Hypsometry measureHypsometry(const HypsometryInput& input) {
     Hypsometry h{};
     if (!input.grid || input.topography.elevation.empty()) return h;
+    // Conservatively restrict finer grids onto the ~223 km NOAA ETOPO1 comparison filter
+    // so legacy and multi-resolution grids are measured under the exact same spatial filter.
+    constexpr double EarthRefSpacingThresholdM = 160'000.0;
+    if (input.grid->meanSpacing < EarthRefSpacingThresholdM) {
+        return detail::measureRegriddedHypsometry(input, &measureHypsometry);
+    }
     const grid::IcoGrid& grid = *input.grid;
     const int n = grid.cells;
     h.icoLevel = grid.level;
+    h.comparisonSpacingKm = grid.meanSpacing / 1000.0;
     h.hasOcean = input.ocean.surfaceWater > 0.0 && input.ocean.seaLevel > ocean::DryWaterLevel * 0.5 && input.ocean.oceanWet.size() == size_t(n);
     h.surfaceWater1e18M3 = input.ocean.surfaceWater / 1.0e18;
 

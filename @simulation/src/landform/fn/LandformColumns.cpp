@@ -58,9 +58,17 @@ LandformColumn readColumn(const LandformColumnContext& ctx, const grid::DetailGr
     LandformColumn column;
     column.ground = float(grid::sampleField(ctx.topography.elevation, anchor));
     column.stableBasin = true;
+    const bool hasSea = ctx.ocean.seaLevel != ocean::DryWaterLevel;
+    bool marineCoastEligible = hasSea;
+    bool hasMarineSupport = false;
     const auto checkSupport = [&](int index) {
         const auto& source = regional[index];
         column.stableBasin &= source.stable && owner.head == source.head;
+        hasMarineSupport |= (hasSea && source.head == ctx.ocean.seaLevel);
+        // Only solid dry land above sea level (stable) or open ocean at seaLevel may participate
+        // in marine coastline refinement; dry endorheic depressions below sea level stay excluded.
+        marineCoastEligible &= source.solid > 0.0f &&
+            ((source.head == ocean::DryWaterLevel && source.stable) || (hasSea && source.head == ctx.ocean.seaLevel));
     };
     const size_t dominant = size_t(std::max_element(anchor.w.begin(), anchor.w.end()) - anchor.w.begin());
     double head = regional[anchor.v[dominant]].head;
@@ -97,6 +105,7 @@ LandformColumn readColumn(const LandformColumnContext& ctx, const grid::DetailGr
     if (!column.submerged && column.solid)
         column.runoff = float(owner.runoff * detail.area[vertex]);
     if (column.submerged != (owner.head != ocean::DryWaterLevel)) column.stableBasin = false;
+    column.coastalMarine = !column.stableBasin && column.solid && marineCoastEligible && hasMarineSupport;
     return column;
 }
 

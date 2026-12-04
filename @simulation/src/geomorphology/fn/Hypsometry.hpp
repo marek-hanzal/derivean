@@ -12,6 +12,8 @@ namespace derivean::geomorphology {
 struct Hypsometry {
     bool hasOcean{false};
     int icoLevel{};
+    double comparisonSpacingKm{223.162}; // spatial filter spacing (km) at which metrics were evaluated
+    bool regriddedToReference{false};    // true when a finer grid was conservatively filtered to ETOPO1 reference scale
     double landShare{};            // area share of non-ocean cells
     double drySubZeroShare{};      // share of land area below sea level
     double bands[7]{};             // land area shares: <200, 200-500, 500-1000, 1000-2000, 2000-3000, 3000-4000, >4000 m

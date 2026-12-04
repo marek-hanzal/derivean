@@ -1,91 +1,46 @@
 #include "geomorphology/fn/LandformInternal.hpp"
 
+#include "channels/fn/ChannelEvolution.hpp"
 #include "core/service/Workers.hpp"
 #include "grid/fn/DetailGrid.hpp"
+#include "landform/fn/LandformCoastline.hpp"
 
 #include <algorithm>
 #include <array>
+#include <cmath>
+#include <limits>
+#include <vector>
 
 namespace derivean::geomorphology::detail {
-namespace {
 
-double withdrawWeight(const landform::LandformColumn& column, const landform::LandformFlow& flow, size_t layer) {
-    if (column.base[layer] <= 0.0f) return 0.0;
-    return layer < 2 ? flow.rockCut : flow.coverCut;
-}
-
-} // namespace
-
-void placeRegionalExchange(const grid::DetailGrid& detail,
-                           std::span<const landform::LandformColumn> columns,
-                           std::span<const landform::LandformFlow> flow, const tectonics::SurfaceExchange& exchange,
-                           landform::Landform& output, int owner) {
-    const auto vertices = landform::ownedVertices(detail, owner);
-    const auto columnAt = [&](size_t i) -> const landform::LandformColumn& {
-        return columns[flow.empty() ? i : size_t(vertices[i])];
-    };
-    std::array<double, 4> withdrawal{};
-    double area = 0.0;
-    double depositArea = 0.0;
-    for (size_t i = 0; i < vertices.size(); ++i) {
-        const auto& column = columnAt(i);
-        if (!column.stableBasin || !column.solid) continue;
-        const int vertex = vertices[i];
-        const double a = detail.area[vertex];
-        area += a;
-        if (flow.empty()) continue;
-        for (size_t layer = 0; layer < withdrawal.size(); ++layer)
-            withdrawal[layer] += a * withdrawWeight(column, flow[vertex], layer);
-        depositArea += a * flow[vertex].deposit;
-    }
-    if (area <= 0.0) return;
-
-    std::array<double, 4> surplus{}, deficit{};
-    for (size_t i = 0; i < vertices.size(); ++i) {
-        const int vertex = vertices[i];
-        const auto& column = columnAt(i);
-        if (!column.stableBasin || !column.solid) continue;
-        auto& h = output.relief[vertex];
-        const auto flux = flow.empty() ? landform::LandformFlow{} : flow[vertex];
-        std::array<double, 4> change{h[0], h[1], h[2], h[3]};
-        for (size_t layer = 0; layer < change.size(); ++layer) {
-            // The regional bed already includes the full exchange. Subtract
-            // its uniform share and apply its spatial allocation in the reach.
-            if (withdrawal[layer] > 0.0)
-                change[layer] += exchange.removedM3[layer] * landform::BulkScale[layer]
-                    * (1.0 / area - withdrawWeight(column, flux, layer) / withdrawal[layer]);
-            if (layer >= 2 && depositArea > 0.0)
-                change[layer] += exchange.depositedM3[layer - 2] * landform::BulkScale[layer]
-                    * (flux.deposit / depositArea - 1.0 / area);
+void limitAndReconcileChannels(const AdvanceLandformContext& ctx,
+                               const channels::ChannelEvolutionContext& chCtx,
+                               const grid::DetailGrid& detail,
+                               std::span<const landform::LandformColumn> columns,
+                               std::span<const int32_t> ownersToCheck,
+                               landform::Landform& target,
+                               channels::Channels& channels,
+                               std::vector<std::array<double, 4>>& cutBulk) {
+    for (int pass = 0; pass < 2; ++pass) {
+        channels::limitChannels(chCtx, target, channels);
+        auto afterCutBulk = channels::channelCutBulkByOwner(*ctx.grid, channels);
+        bool changed = false;
+        const auto checkOwner = [&](int owner) {
+            const auto before = cutBulk.empty() ? std::array<double, 4>{} : cutBulk[size_t(owner)];
+            if (afterCutBulk[size_t(owner)] != before) {
+                placeRegionalExchange(detail, columns, {}, {}, target, owner, ctx.ocean.seaLevel,
+                                      afterCutBulk[size_t(owner)], ctx.ocean.oceanWet);
+                changed = true;
+            }
+        };
+        if (ownersToCheck.empty()) {
+            for (int i = 0; i < ctx.grid->cells; ++i) checkOwner(i);
+        } else {
+            for (int owner : ownersToCheck) checkOwner(owner);
         }
-        // Keep the existing basin partition. For a common head, a
-        // zero-mean correction conserves its volume without a second lake solve.
-        landform::limitVertexRelief(detail, column, change);
-        for (size_t layer = 0; layer < h.size(); ++layer) {
-            h[layer] = float(change[layer]);
-            const double volume = double(h[layer]) * detail.area[vertex];
-            surplus[layer] += std::max(0.0, volume);
-            deficit[layer] += std::max(0.0, -volume);
-        }
+        cutBulk = std::move(afterCutBulk);
+        if (!changed) break;
     }
-
-    // Limiting a local cut can leave a net surplus. Project its excess out
-    // of the same layer and owner. The new state only redistributes rock
-    // that the coarse ledger has already accounted for.
-    std::array<double, 4> shrinkPositive{}, shrinkNegative{};
-    for (size_t layer = 0; layer < surplus.size(); ++layer) {
-        shrinkPositive[layer] = surplus[layer] > 0.0 ? std::min(1.0, deficit[layer] / surplus[layer]) : 0.0;
-        shrinkNegative[layer] = deficit[layer] > 0.0 ? std::min(1.0, surplus[layer] / deficit[layer]) : 0.0;
-    }
-    bool nonzero = false;
-    for (int vertex : vertices) {
-        auto& h = output.relief[vertex];
-        for (size_t layer = 0; layer < h.size(); ++layer) {
-            h[layer] *= float(h[layer] > 0.0f ? shrinkPositive[layer] : shrinkNegative[layer]);
-            nonzero |= h[layer] != 0.0f;
-        }
-    }
-    output.active[owner] = nonzero;
 }
 
 void reconcileLandform(AdvanceLandformContext& ctx, core::Workers* workers) {
@@ -100,30 +55,50 @@ void reconcileLandform(AdvanceLandformContext& ctx, core::Workers* workers) {
     auto& ws = landform::landformWorkspace();
     landform::buildRegionalColumns(colCtx, detail, false, workers, ws.regional);
     const auto& regional = ws.regional;
+    const auto cutBulk = previous->channels
+        ? channels::channelCutBulkByOwner(*ctx.grid, *previous->channels)
+        : std::vector<std::array<double, 4>>{};
     ws.dirtyOwner.assign(size_t(owners), 0);
     auto& dirtyOwner = ws.dirtyOwner;
+    const double guard = detail.layerGuard * landform::LayerFloatGuard;
+    const double volTol = 32.0 * std::numeric_limits<float>::epsilon();
+
     const auto checkLimits = [&](int begin, int end) {
         for (int owner = begin; owner < end; ++owner) {
-            if (!previous->active[size_t(owner)]) continue;
+            const auto targetCut = cutBulk.empty() ? std::array<double, 4>{} : cutBulk[size_t(owner)];
+            if (!previous->active[size_t(owner)] && targetCut == std::array<double, 4>{}) continue;
+            std::array<double, 4> net{}, moved{};
             for (int k = detail.ownerOffsets[size_t(owner)]; k < detail.ownerOffsets[size_t(owner) + 1]; ++k) {
                 const int vertex = detail.ownedVertices[size_t(k)];
                 const auto& h = previous->relief[size_t(vertex)];
+                const double a = detail.area[size_t(vertex)];
+                for (size_t l = 0; l < 4; ++l) {
+                    const double v = double(h[l]) * a;
+                    net[l] += v;
+                    moved[l] += std::abs(v);
+                }
                 if (h == landform::LandformLayers{}) continue;
-                const auto anchor = grid::detailAnchorAt(detail, vertex);
-                const auto column = landform::readColumn(colCtx, detail, regional, vertex, anchor);
-                if (!column.solid || !column.stableBasin) {
+                const auto column = landform::readColumn(colCtx, detail, regional, vertex, grid::detailAnchorAt(detail, vertex));
+                if (!column.solid || (!column.stableBasin && !column.coastalMarine)) {
                     dirtyOwner[size_t(owner)] = 1;
                     break;
+                }
+                if (column.coastalMarine) {
+                    for (size_t l = 0; l < 4; ++l)
+                        if (double(h[l]) < -double(column.base[l]) * guard) { dirtyOwner[size_t(owner)] = 1; break; }
+                    if (dirtyOwner[size_t(owner)]) break;
+                    continue;
                 }
                 std::array<double, 4> clamped{h[0], h[1], h[2], h[3]};
                 landform::limitVertexRelief(detail, column, clamped);
                 bool changed = false;
-                for (size_t layer = 0; layer < h.size(); ++layer)
-                    changed |= float(clamped[layer]) != h[layer];
-                if (changed) {
-                    dirtyOwner[size_t(owner)] = 1;
-                    break;
-                }
+                for (size_t l = 0; l < 4; ++l) changed |= float(clamped[l]) != h[l];
+                if (changed) { dirtyOwner[size_t(owner)] = 1; break; }
+            }
+            if (!dirtyOwner[size_t(owner)]) {
+                for (size_t l = 0; l < 4; ++l)
+                    if (std::abs(net[l] - targetCut[l]) > volTol * (moved[l] + targetCut[l]))
+                        dirtyOwner[size_t(owner)] = 1;
             }
         }
     };
@@ -131,70 +106,60 @@ void reconcileLandform(AdvanceLandformContext& ctx, core::Workers* workers) {
     else checkLimits(0, owners);
     if (std::all_of(dirtyOwner.begin(), dirtyOwner.end(), [](uint8_t d) { return d == 0; })) return;
 
-    // Clamp only offending vertices locally, then project any residual layer excess
-    // onto the opposite sign within the same owner to preserve per-L5-cell conservation
-    // without uniformly flattening adjacent interfluves.
     const auto applyReconcile = [&](landform::Landform& target, int begin, int end) {
+        std::vector<landform::LandformColumn> localCols;
+        localCols.reserve(24);
         for (int owner = begin; owner < end; ++owner) {
             if (!dirtyOwner[size_t(owner)]) continue;
             const auto vertices = landform::ownedVertices(detail, owner);
+            localCols.clear();
+            bool hasCoastal = false;
+            for (int v : vertices) {
+                localCols.push_back(landform::readColumn(colCtx, detail, regional, v, grid::detailAnchorAt(detail, v)));
+                hasCoastal |= localCols.back().coastalMarine;
+            }
+            const auto targetCut = cutBulk.empty() ? std::array<double, 4>{} : cutBulk[size_t(owner)];
             std::array<bool, 4> layerChanged{};
-            for (int vertex : vertices) {
-                auto& h = target.relief[size_t(vertex)];
-                if (h == landform::LandformLayers{}) continue;
-                const auto anchor = grid::detailAnchorAt(detail, vertex);
-                const auto column = landform::readColumn(colCtx, detail, regional, vertex, anchor);
-                if (!column.solid || !column.stableBasin) {
-                    for (size_t layer = 0; layer < h.size(); ++layer) {
-                        if (h[layer] != 0.0f) {
-                            h[layer] = 0.0f;
-                            layerChanged[layer] = true;
-                        }
-                    }
+            for (size_t i = 0; i < vertices.size(); ++i) {
+                auto& h = target.relief[size_t(vertices[i])];
+                const auto& col = localCols[i];
+                if (!col.solid || (!col.stableBasin && !(hasCoastal && col.coastalMarine))) {
+                    for (size_t l = 0; l < 4; ++l) { layerChanged[l] |= h[l] != 0.0f; h[l] = 0.0f; }
                     continue;
                 }
                 std::array<double, 4> clamped{h[0], h[1], h[2], h[3]};
-                landform::limitVertexRelief(detail, column, clamped);
-                for (size_t layer = 0; layer < h.size(); ++layer) {
-                    const float nextVal = float(clamped[layer]);
-                    if (nextVal != h[layer]) {
-                        h[layer] = nextVal;
-                        layerChanged[layer] = true;
-                    }
+                if (hasCoastal) {
+                    for (size_t l = 0; l < 4; ++l) clamped[l] = std::max(clamped[l], -double(col.base[l]) * guard);
+                } else {
+                    landform::limitVertexRelief(detail, col, clamped);
+                }
+                for (size_t l = 0; l < 4; ++l) {
+                    const float nv = float(clamped[l]);
+                    layerChanged[l] |= nv != h[l];
+                    h[l] = nv;
                 }
             }
-            std::array<double, 4> surplus{}, deficit{};
-            for (int vertex : vertices) {
-                const auto& h = target.relief[size_t(vertex)];
-                const double a = detail.area[size_t(vertex)];
-                for (size_t layer = 0; layer < h.size(); ++layer) {
-                    if (!layerChanged[layer]) continue;
-                    const double volume = double(h[layer]) * a;
-                    surplus[layer] += std::max(0.0, volume);
-                    deficit[layer] += std::max(0.0, -volume);
+            for (size_t l = 0; l < 4; ++l) {
+                double net = 0.0, moved = 0.0;
+                for (int v : vertices) {
+                    const double vol = double(target.relief[size_t(v)][l]) * detail.area[size_t(v)];
+                    net += vol;
+                    moved += std::abs(vol);
                 }
+                if (std::abs(net - targetCut[l]) > volTol * (moved + targetCut[l]))
+                    layerChanged[l] = true;
             }
-            std::array<double, 4> shrinkPositive{1.0, 1.0, 1.0, 1.0};
-            std::array<double, 4> shrinkNegative{1.0, 1.0, 1.0, 1.0};
-            for (size_t layer = 0; layer < surplus.size(); ++layer) {
-                if (!layerChanged[layer]) continue;
-                shrinkPositive[layer] = surplus[layer] > 0.0 ? std::min(1.0, deficit[layer] / surplus[layer]) : 0.0;
-                shrinkNegative[layer] = deficit[layer] > 0.0 ? std::min(1.0, surplus[layer] / deficit[layer]) : 0.0;
+            if (hasCoastal && ctx.ocean.seaLevel != ocean::DryWaterLevel) {
+                landform::projectCoastalVolumetricEquilibrium(detail, owner, ctx.ocean.seaLevel, localCols, target.relief,
+                                                              targetCut, ctx.ocean.oceanWet);
+                bool nonzero = false;
+                for (int v : vertices) for (float val : target.relief[size_t(v)]) nonzero |= val != 0.0f;
+                target.active[size_t(owner)] = nonzero;
+            } else {
+                projectInteriorTarget(detail, vertices, localCols, false, targetCut, target, owner, layerChanged);
             }
-            bool nonzero = false;
-            for (int vertex : vertices) {
-                auto& h = target.relief[size_t(vertex)];
-                for (size_t layer = 0; layer < h.size(); ++layer) {
-                    if (layerChanged[layer])
-                        h[layer] *= float(h[layer] > 0.0f ? shrinkPositive[layer] : shrinkNegative[layer]);
-                    nonzero |= h[layer] != 0.0f;
-                }
-            }
-            target.active[size_t(owner)] = nonzero;
         }
     };
-    // Retain copy-on-write snapshot semantics (never mutate shared_ptr<const Landform>
-    // via relaxed use_count()) while parallelizing the per-owner reconciliation sweep.
     auto next = std::make_shared<landform::Landform>(*previous);
     if (workers && owners >= 1024) workers->parallelFor(owners, [&](int b, int e) { applyReconcile(*next, b, e); }, 256);
     else applyReconcile(*next, 0, owners);

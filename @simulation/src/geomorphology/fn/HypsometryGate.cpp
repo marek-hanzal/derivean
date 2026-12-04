@@ -2,6 +2,7 @@
 
 #include "geomorphology/constant/EarthL5Reference.hpp"
 
+#include <cmath>
 #include <cstdio>
 
 namespace derivean::geomorphology {
@@ -14,10 +15,11 @@ HypsometryGate checkHypsometry(const Hypsometry& h) {
             gate.failures.emplace_back(msg);
         }
     };
-    // Envelopes anchored on NOAA ETOPO1 conservatively regridded onto authoritative L5 (~223.2 km;
-    // EarthL5Bedrock / EarthL5IceSurface in EarthL5Reference.hpp, docs/credits/reference-data.md).
-    require(h.icoLevel == EarthReferenceGridLevel,
-            "ETOPO1-on-L5 hypsometry gate is only applicable to authoritative L5 resolution (icoLevel == 5)");
+    // Envelopes anchored on NOAA ETOPO1 conservatively regridded onto the ~223.2 km reference filter
+    // (EarthL5Bedrock / EarthL5IceSurface in EarthL5Reference.hpp, docs/credits/reference-data.md).
+    constexpr double EarthRefSpacingKm = 223.162;
+    require(std::abs(h.comparisonSpacingKm - EarthRefSpacingKm) <= 5.0,
+            "ETOPO1 hypsometry gate requires elevation filtered to the ~223 km reference spatial scale");
     require(h.hasOcean, "planet must have a liquid ocean");
     require(h.landShare >= 0.12 && h.landShare <= 0.55,
             "land share outside Earth-like L5 12-55% (ETOPO1 L5 ~28-29%)");

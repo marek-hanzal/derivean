@@ -17,13 +17,25 @@
 #include <cmath>
 
 namespace derivean::planet {
+namespace {
 
-GlobeMeshData buildGlobeMesh(const Planet& planet, core::Workers* workers, bool subdivide) {
+int globeSubdivideSteps(const grid::IcoGrid& grid, GlobeMeshQuality quality) {
+    if (quality == GlobeMeshQuality::Coarse) return 0;
+    const double targetSpacingM = quality == GlobeMeshQuality::High ? 30'000.0 : 60'000.0;
+    int steps = 0;
+    double spacing = grid.meanSpacing;
+    while (steps < 2 && spacing > targetSpacingM * 1.35) {
+        spacing *= 0.5;
+        ++steps;
+    }
+    return steps;
+}
+
+} // namespace
+
+GlobeMeshData buildGlobeMesh(const Planet& planet, GlobeMeshQuality quality, core::Workers* workers) {
     const grid::IcoGrid& grid = *planet.grid;
-
-    // Authoritative L5 (~223 km) subdivides 2x -> ~55.8 km (1:1 vertex-aligned with DetailGrid),
-    // L6 (~112 km) subdivides 1x -> ~55.8 km, and L7+ renders without extra subdivision.
-    const int subdivideSteps = !subdivide ? 0 : (grid.level <= 5 ? 2 : (grid.level == 6 ? 1 : 0));
+    const int subdivideSteps = globeSubdivideSteps(grid, quality);
     const auto topoPtr = cachedGlobeTopology(grid, subdivideSteps);
     const GlobeTopology& topo = *topoPtr;
     const auto& verts = topo.verts;
@@ -153,8 +165,12 @@ GlobeMeshData buildGlobeMesh(const Planet& planet, core::Workers* workers, bool 
     return mesh;
 }
 
+GlobeMeshData buildGlobeMesh(const Planet& planet, core::Workers* workers, bool subdivide) {
+    return buildGlobeMesh(planet, subdivide ? GlobeMeshQuality::Standard : GlobeMeshQuality::Coarse, workers);
+}
+
 GlobeMeshData buildGlobeMesh(const World& world, core::Workers* workers) {
-    return buildGlobeMesh(world.planet, workers, true);
+    return buildGlobeMesh(world.planet, GlobeMeshQuality::Standard, workers);
 }
 
 } // namespace derivean::planet

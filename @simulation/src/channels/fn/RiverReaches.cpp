@@ -61,7 +61,8 @@ bool overlapsIncision(const Channels& cuts, const grid::DetailGrid& detail, cons
     if (cuts.faceOffsets.empty()) return false;
     const auto& left = reach.banks[0];
     const auto& right = reach.banks[1];
-    const std::array faces{left.face / 16, right.face / 16};
+    const int32_t desc = detail.descendantsPerCoarseFace();
+    const std::array faces{left.face / desc, right.face / desc};
     const auto occupied = [&](int32_t f) { return cuts.faceOffsets[size_t(f)] != cuts.faceOffsets[size_t(f) + 1]; };
     if (!occupied(faces[0]) && !occupied(faces[1])) return false;
     const Channel footprint{{from, to,
@@ -90,7 +91,7 @@ std::vector<RiverReach> resolveRiverReaches(const RiverWaterContext& ctx, double
     const auto drainage = landform::routeLandformChannels(detail, columns, ctx.landform->relief, workers);
     const auto& z = drainage.elevation;
     const auto& cuts = ctx.landform->channels;
-    const int32_t faces = int32_t(detail.coarse->triangles.size() * 16);
+    const int32_t faces = int32_t(detail.coarse->triangles.size()) * detail.descendantsPerCoarseFace();
     std::vector<std::array<BankSlot, 2>> slots(columns.size());
     const auto scan = [&](int begin, int end) {
         for (int32_t f = begin; f < end; ++f) {
