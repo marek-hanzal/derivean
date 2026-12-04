@@ -1,6 +1,6 @@
 #pragma once
 
-#include "hydrology/type/RiverExchange.hpp"
+#include "tectonics/type/SurfaceExchange.hpp"
 
 #include <span>
 
@@ -29,6 +29,6 @@ void emitMantleCarbon(planet::Planet& planet, double emittedMol);
 void stepSlabCarbon(planet::Planet& planet, double sinkingFraction, double drainedFraction,
                     double arcDissolvedMol = 0.0, bool useFallbackReturn = true);
 void stepCarbon(planet::Planet& planet, double dtYears, core::Workers* workers,
-                std::span<const hydrology::RiverExchange> stepExchange = {});
+                std::span<const tectonics::SurfaceExchange> stepExchange = {});
 
 } // namespace derivean::carbon

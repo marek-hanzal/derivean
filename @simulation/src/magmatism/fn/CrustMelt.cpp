@@ -8,6 +8,7 @@
 #include "physics/constant/Earth.hpp"
 #include "physics/constant/Water.hpp"
 #include "tectonics/fn/LidCooling.hpp"
+#include "tectonics/type/CrustState.hpp"
 
 #include <algorithm>
 #include <array>
@@ -34,12 +35,14 @@ double fastErfc(double x) {
 
 } // namespace
 
-CrustMeltTransfer meltHydratedCrust(planet::Planet& planet, std::size_t i, const tectonics::MagmaticStock& cooling,
-                                    BasaltContact contact, double diffusionM, double surfaceK, double mantleK) {
-    if (planet.crust.alteredCrust.empty() || cooling.volume <= 0.0 || cooling.enthalpy <= 0.0) return {};
-    auto& altered = planet.crust.alteredCrust[i];
-    const double basalt = planet.crust.basalt[i];
-    const double area = planet.grid->area[i];
+CrustMeltTransfer meltHydratedCrust(tectonics::CrustState& crust, std::span<const double> cellArea,
+                                    const rheology::LidState& lid, double lithosphereM, std::size_t i,
+                                    const tectonics::MagmaticStock& cooling, BasaltContact contact,
+                                    double diffusionM, double surfaceK, double mantleK) {
+    if (crust.alteredCrust.empty() || cooling.volume <= 0.0 || cooling.enthalpy <= 0.0) return {};
+    auto& altered = crust.alteredCrust[i];
+    const double basalt = crust.basalt[i];
+    const double area = cellArea[i];
     // Integrate the Carslaw-Jaeger thermal pulse out to 3*diffusionM (erfc(1.5) = 0.034,
     // capturing >96% of conductive heat transfer instead of truncating at 1*diffusionM).
     const double reach = std::min({contact.depthM - contact.topM, 3.0 * diffusionM - contact.gapM, basalt / area});
@@ -53,7 +56,7 @@ CrustMeltTransfer meltHydratedCrust(planet::Planet& planet, std::size_t i, const
     // into a few slices from the intrusion to the edge of the diffusion layer
     // (Carslaw & Jaeger 1959, credits/planet.md). The hottest slice can leave
     // the felsic field even while cooler hydrated material beside it melts.
-    const double depth = tectonics::lithosphereDepthAt(planet, i);
+    const double depth = tectonics::lithosphereDepthAt(lid, lithosphereM, i);
     if (depth <= 0.0) return {};
     // The base of the conductive Stefan lid sits at PrimordialSolidusK (or cooler
     // if the mantle itself is below solidus), matching LidCooling and LidStrength.
@@ -112,7 +115,7 @@ CrustMeltTransfer meltHydratedCrust(planet::Planet& planet, std::size_t i, const
     // depletes m times (1 / yield - 1) as residue, leaving the rest fertile.
     const double reactedVolume = madeMass / (petrology::BasaltDensity * petrology::MaximumFelsicMelt);
     const double released = std::min(altered.buriedWater, reactedVolume * waterPerM3);
-    planet.crust.basalt[i] -= reactedVolume;
+    crust.basalt[i] -= reactedVolume;
     altered.residue += reactedVolume - madeMass / petrology::BasaltDensity;
     altered.buriedWater -= released;
     const double carried = std::min(cooling.enthalpy, meltEnergy * share);

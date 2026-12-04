@@ -3,9 +3,12 @@
 
 #include "astronomy/constant/Sky.hpp"
 #include "geometry/constant/Sphere.hpp"
+#include "grid/type/IcoGrid.hpp"
 #include "mantle/fn/Mantle.hpp"
 #include "mantle/fn/MantleMelting.hpp"
 #include "mantle/fn/SilicateThermal.hpp"
+#include "mantle/type/MantleState.hpp"
+#include "ocean/fn/Marine.hpp"
 #include "petrology/constant/Crust.hpp"
 #include "petrology/constant/Silicate.hpp"
 #include "petrology/fn/BasaltCarbonSolubility.hpp"
@@ -13,8 +16,9 @@
 #include "petrology/fn/MagmaticWater.hpp"
 #include "physics/constant/Earth.hpp"
 #include "physics/constant/Water.hpp"
-#include "ocean/fn/Marine.hpp"
-#include "isostasy/fn/SurfaceCut.hpp"
+#include "rheology/type/LidState.hpp"
+#include "tectonics/fn/CrustCut.hpp"
+#include "tectonics/type/CrustState.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -48,32 +52,32 @@ MeltSupply decompressionSupply(double sweptArea, double potentialKelvin, double 
 
 } // namespace
 
-double mantleBasaltFraction(const planet::Planet& planet) {
+double mantleBasaltFraction(double initialBasalt, double interiorBasalt, double mantlePotentialKelvin) {
     // Secular whole-mantle MORB depletion (Nakagawa et al. 2012 Table 1; Nielsen & Hopper 2004;
     // Xie & Tackley 2004; Dziewonski & Anderson 1981 PREM, credits/planet.md): compare extracted
     // crustal/slab basalt mass directly against the whole solid mantle (~4.01e24 kg).
-    if (!(planet.ledger.initialBasalt > 0.0)) return petrology::PrimordialBasaltFraction;
-    if (!(planet.ledger.interiorBasalt > 0.0)) return 0.0;
-    const double extractedBasalt = std::max(0.0, planet.ledger.initialBasalt - planet.ledger.interiorBasalt);
-    const double solidMantleMass = mantle::mantleSolidMassKgM2(planet.state.mantlePotentialKelvin)
+    if (!(initialBasalt > 0.0)) return petrology::PrimordialBasaltFraction;
+    if (!(interiorBasalt > 0.0)) return 0.0;
+    const double extractedBasalt = std::max(0.0, initialBasalt - interiorBasalt);
+    const double solidMantleMass = mantle::mantleSolidMassKgM2(mantlePotentialKelvin)
         * 4.0 * std::numbers::pi * geometry::PlanetRadius * geometry::PlanetRadius;
     return solidMantleMass > 0.0
         ? std::max(0.0, petrology::PrimordialBasaltFraction - (extractedBasalt * petrology::BasaltDensity) / solidMantleMass)
         : petrology::PrimordialBasaltFraction;
 }
 
-MeltSupply mantleMeltSupply(const planet::Planet& planet, int cell, tectonics::ArcSupply arc, double dtYears,
+MeltSupply mantleMeltSupply(const MeltSupplyContext& ctx, int cell, tectonics::ArcSupply arc, double dtYears,
                             const mantle::MantleWaterSliceLookup* externalWaterLookup,
                             double externalBasaltFraction) {
-    const double lid = planet.lid.solidLid[cell];
+    const double lid = ctx.lid.solidLid[cell];
     if (!(lid > 0.0) || !(dtYears > 0.0)) return {};
-    const auto& mantle = planet.mantle;
-    const auto& sample = (*planet.mantleCellSamples)[cell];
+    const auto& mantle = ctx.mantle;
+    const auto& sample = ctx.mantleCellSamples[cell];
     const double mantleDivergence = mantle::interpolateMantle(sample, mantle.divergence);
     // Passive ridge decompression is driven directly by lithospheric separation
     // (McKenzie & Bickle 1988, credits/planet.md). Continuity requires asthenosphere
     // to rise to fill the opening gap even if deep mantle flow is neutral.
-    const double lidRate = planet.lid.divergence[cell];
+    const double lidRate = ctx.lid.divergence[cell];
     const double opening = std::max(0.0, lidRate);
     const double passive = opening;
     // Exact adiabatic solidus-crossing decompression (Katz et al. 2003; White & McKenzie 1989;
@@ -81,24 +85,24 @@ MeltSupply mantleMeltSupply(const planet::Planet& planet, int cell, tectonics::A
     // convective mantle anomaly with any focused discrete deep-mantle plume conduit beneath this
     // cell without double-counting overlapping thermal excess or upwelling divergence.
     const double bgAnomaly = mantle::interpolateMantle(sample, mantle.temp);
-    const mantle::PlumeSample plumeHit = mantle::samplePlumeAt(mantle, planet.grid->centre[std::size_t(cell)]);
+    const mantle::PlumeSample plumeHit = mantle::samplePlumeAt(mantle, ctx.grid.centre[std::size_t(cell)]);
     const double anomaly = std::max(bgAnomaly, plumeHit.excessKelvin);
     const double bgBuoyant = bgAnomaly > 0.0 ? std::max(0.0, mantleDivergence - opening) : 0.0;
     const double buoyant = std::max(bgBuoyant, plumeHit.upwellingRatePerYr);
     if (passive <= 0.0 && buoyant <= 0.0 && arc.water <= 0.0) return {};
-    const double potential = planet.state.mantlePotentialKelvin + anomaly;
+    const double potential = ctx.mantlePotentialKelvin + anomaly;
     const double ridgePotential = potential;
-    const double surface = planet.climate.surfaceKelvin + planet.state.surfaceThermalResponse * bgAnomaly;
+    const double surface = ctx.surfaceKelvin + ctx.surfaceThermalResponse * bgAnomaly;
     // Radial source volumes are in metres per unit divergence. Convert the
     // mass through each source column to basalt-equivalent volume.
-    const double area = planet.grid->area[cell];
+    const double area = ctx.grid.area[cell];
     const double sweptArea = area * dtYears * (petrology::MantleDensity / petrology::BasaltDensity);
-    const double felsicM = planet.crust.felsic[cell] / area;
-    const double basaltM = planet.crust.basalt[cell] / area;
-    const double sedM = isostasy::sedimentVolume(planet, std::size_t(cell)) / area;
+    const double felsicM = ctx.crust.felsic[cell] / area;
+    const double basaltM = ctx.crust.basalt[cell] / area;
+    const double sedM = tectonics::sedimentVolume(ctx.crust, std::size_t(cell)) / area;
     const double crustM = felsicM + basaltM + sedM;
     const double crustLoadKgM2 = felsicM * petrology::FelsicDensity + basaltM * petrology::BasaltDensity + sedM * petrology::SedimentDensity;
-    const double surfaceOverburdenPa = ocean::surfaceOverburden(planet.state.surfacePressurePa, planet.ocean, planet.grid->area, planet.topography.elevation, planet.hydrology.freshwaterCellM3, planet.hydrology.freshwaterLevel, std::size_t(cell));
+    const double surfaceOverburdenPa = ocean::surfaceOverburden(ctx.surfacePressurePa, ctx.ocean, ctx.grid.area, ctx.elevation, ctx.freshwaterCellM3, ctx.freshwaterLevel, std::size_t(cell));
     const double surfaceOverburdenM = surfaceOverburdenPa / (physics::Gravity * petrology::MantleDensity);
     const double mohoDepthM = surfaceOverburdenM + crustLoadKgM2 / petrology::MantleDensity;
     // Localized plate-boundary rifting (damage) opens a spreading or continental-rift
@@ -106,15 +110,15 @@ MeltSupply mantleMeltSupply(const planet::Planet& planet, int cell, tectonics::A
     // crustal Moho load (White & McKenzie 1989; Bown & White 1994; Montési & Behn 2007).
     // Intact unfailed plates (damage == 0) do not generate mid-ocean ridge decompression
     // magma from elastic/viscous interior divergence noise (Hirschmann 2010).
-    const double riftShare = planet.tectonics.damage.empty()
-        ? 1.0 : std::clamp(double(planet.tectonics.damage[cell]), 0.0, 1.0);
+    const double riftShare = ctx.tectonics.damage.empty()
+        ? 1.0 : std::clamp(double(ctx.tectonics.damage[cell]), 0.0, 1.0);
     constexpr double ThermalDiffusivity = petrology::SilicateConductivity / (petrology::MantleDensity * petrology::SilicateHeatCapacity);
     // Mesh-independent half-spreading speed from actual edge opening velocity jumps when
     // velocity is available (falling back to passive * sqrt(area) for standalone unit tests).
     double openingSpeedMPerYr = passive * std::sqrt(area);
-    if (passive > 0.0 && planet.lid.velocity.size() == std::size_t(planet.grid->cells)) {
-        const auto& grid = *planet.grid;
-        const geometry::Vec3 vi = planet.lid.velocity[std::size_t(cell)];
+    if (passive > 0.0 && ctx.lid.velocity.size() == std::size_t(ctx.grid.cells)) {
+        const auto& grid = ctx.grid;
+        const geometry::Vec3 vi = ctx.lid.velocity[std::size_t(cell)];
         const geometry::Vec3 ci = grid.centre[std::size_t(cell)];
         double maxJump = 0.0;
         for (uint8_t k = 0; k < grid.degree[std::size_t(cell)]; ++k) {
@@ -122,7 +126,7 @@ MeltSupply mantleMeltSupply(const planet::Planet& planet, int cell, tectonics::A
             const geometry::Vec3 d = grid.centre[std::size_t(nb)] - ci;
             const double len = length(d);
             if (len > 0.0) {
-                const double jump = dot(planet.lid.velocity[std::size_t(nb)] - vi, d) / len;
+                const double jump = dot(ctx.lid.velocity[std::size_t(nb)] - vi, d) / len;
                 if (jump > maxJump) maxJump = jump;
             }
         }
@@ -138,15 +142,15 @@ MeltSupply mantleMeltSupply(const planet::Planet& planet, int cell, tectonics::A
     // from over-melting all the way to the seafloor).
     mantle::MantleWaterSliceLookup localWaterLookup;
     if (!externalWaterLookup) {
-        const double solidMantleMass = mantle::mantleSolidMassKgM2(planet.state.mantlePotentialKelvin)
+        const double solidMantleMass = mantle::mantleSolidMassKgM2(ctx.mantlePotentialKelvin)
             * 4.0 * std::numbers::pi * geometry::PlanetRadius * geometry::PlanetRadius;
         const double mantleWaterFraction = solidMantleMass > 0.0
-            ? std::clamp(planet.ledger.trappedWater * physics::LiquidEquivalentDensity / solidMantleMass, 0.0, 0.05)
+            ? std::clamp(ctx.trappedWater * physics::LiquidEquivalentDensity / solidMantleMass, 0.0, 0.05)
             : 0.0;
         localWaterLookup = mantle::prepareMantleWaterLookup(mantleWaterFraction);
     }
     const double basaltFraction = externalBasaltFraction >= 0.0
-        ? externalBasaltFraction : mantleBasaltFraction(planet);
+        ? externalBasaltFraction : mantleBasaltFraction(ctx.initialBasalt, ctx.interiorBasalt, ctx.mantlePotentialKelvin);
     const mantle::MantleWaterSliceLookup& waterLookup = externalWaterLookup ? *externalWaterLookup : localWaterLookup;
     double axialRoofM = std::max(mohoDepthM, conductiveRoofM);
     if (riftShare > 0.0 && passive > 0.0 && axialRoofM < lid)
@@ -178,7 +182,7 @@ MeltSupply mantleMeltSupply(const planet::Planet& planet, int cell, tectonics::A
     // Corner flow in the sub-arc mantle wedge draws ambient asthenosphere from
     // the back-arc side rather than the cold deep-slab anomaly beneath the trench
     // (Syracuse et al. 2010; Grove et al. 2012).
-    const double wedgePotential = std::max(potential, planet.state.mantlePotentialKelvin);
+    const double wedgePotential = std::max(potential, ctx.mantlePotentialKelvin);
     double wedgeThroughput = 0.0;
     const auto wedge = arcMelt(arc, wedgePotential, surface, lid, crustM, crustLoadKgM2,
                                surfaceOverburdenPa, basaltFraction, wedgeThroughput);

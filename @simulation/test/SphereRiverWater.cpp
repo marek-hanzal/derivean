@@ -263,7 +263,7 @@ void checkIncision() {
     const auto columns = readRiverTerrain(planet, nullptr);
     const auto flow = routeLandformChannels(*bed->grid, columns, bed->relief, nullptr);
 
-    std::vector<hydrology::RiverExchange> paid(size_t(planet.grid->cells));
+    std::vector<tectonics::SurfaceExchange> paid(size_t(planet.grid->cells));
     double budget = 0.0;
     for (size_t i = 0; i < paid.size(); ++i) {
         paid[i].removedM3[1] = 2.0e11;
@@ -386,7 +386,7 @@ void checkIncision() {
         }
         std::fill(pre->active.begin(), pre->active.end(), uint8_t(1));
         routed.landform = pre;
-        routed.hydrology.landformExchange.assign(size_t(routed.grid->cells), hydrology::RiverExchange{});
+        routed.hydrology.landformExchange.assign(size_t(routed.grid->cells), tectonics::SurfaceExchange{});
         for (int i = 0; i < routed.grid->cells; ++i)
             routed.hydrology.landformExchange[size_t(i)].removedM3[1] = 2.0e11;
         routed.time += 16.0e6;

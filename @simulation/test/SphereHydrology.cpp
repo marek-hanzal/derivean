@@ -30,6 +30,7 @@
 #include "ocean/fn/Marine.hpp"
 #include "ocean/fn/Ocean.hpp"
 #include "mantle/fn/Mantle.hpp"
+#include "planet/fn/DeepEarthContext.hpp"
 #include "planet/fn/Planet.hpp"
 #include "weather/fn/Climate.hpp"
 #include "planet/fn/WorldQuery.hpp"
@@ -39,7 +40,7 @@
 #include "weather/fn/WeatherWater.hpp"
 
 #include "ocean/constant/SeaLevel.hpp"
-#include "isostasy/fn/SurfaceCut.hpp"
+#include "tectonics/fn/CrustCut.hpp"
 #include "hydrology/type/RiverWater.hpp"
 #include "ocean/fn/SeaLevel.hpp"
 #include <algorithm>
@@ -872,7 +873,7 @@ void checkSediment() {
            "incoming and distributed sediment passage are invariant under subdividing a uniform reach");
     const auto stopped = hydrology::sedimentPassage(0.0, reachArea);
     expect(stopped.incoming == 0.0 && stopped.local == 0.0, "a reach without discharge retains its sediment");
-    expect(std::abs(isostasy::sedimentVolume(1.0, 1.0) * 2550.0 - 5825.0) < 1e-10, "bulk sediment volume follows source mass");
+    expect(std::abs(tectonics::sedimentVolume(1.0, 1.0) * 2550.0 - 5825.0) < 1e-10, "bulk sediment volume follows source mass");
 
     Basin fixture;
     auto& p = fixture.planet;
@@ -882,7 +883,7 @@ void checkSediment() {
     p.crust.basalt[src] = source;
     p.ledger.initialFelsic = std::accumulate(p.crust.felsic.begin(), p.crust.felsic.end(), 0.0);
     p.ledger.initialBasalt = source;
-    expect(isostasy::cutBedrock(p, src, 1.0).basalt == 0.0 && p.crust.basalt[src] == source,
+    expect(tectonics::cutBedrock(p.crust, p.grid->area, src, 1.0).basalt == 0.0 && p.crust.basalt[src] == source,
            "cuts below stock precision cannot add rock to the transported load");
     hydrology::erodeSurface(p, 1e5);
     expect(p.ocean.surfaceWater > 0.0 && p.crust.basalt[src] == source && p.ledger.eroded == 0.0,
@@ -893,11 +894,11 @@ void checkSediment() {
     sheltered.crust.sediment[src] = cover;
     sheltered.ledger.initialFelsic += cover;
     hydrology::erodeSurface(p, 1e5);
-    expect(p.crust.basalt[src] < source && p.crust.basaltSediment[src] > 0.0 && isostasy::rockBudgetError(p) < 1e-12,
+    expect(p.crust.basalt[src] < source && p.crust.basaltSediment[src] > 0.0 && tectonics::rockBudgetError(planet::planetRockBudgetInput(p)) < 1e-12,
            "bare basalt can erode and stays in the basalt inventory after deposition", p.crust.basalt[src], source);
-    std::vector<hydrology::RiverExchange> exchange(p.crust.felsic.size());
+    std::vector<tectonics::SurfaceExchange> exchange(p.crust.felsic.size());
     hydrology::erodeSurface(sheltered, 1e5, exchange);
-    expect(sheltered.crust.basalt[src] > p.crust.basalt[src] && sheltered.crust.sediment[src] < cover && isostasy::rockBudgetError(sheltered) < 1e-12,
+    expect(sheltered.crust.basalt[src] > p.crust.basalt[src] && sheltered.crust.sediment[src] < cover && tectonics::rockBudgetError(planet::planetRockBudgetInput(sheltered)) < 1e-12,
            "alluvial cover shields basalt while the same reach carries mixed-source load");
     hydrology::erodeSurface(sheltered, 1e5, exchange);
     const auto& window = exchange[src];
@@ -950,7 +951,7 @@ void checkLakeSedimentOutlet() {
     hydrology::erodeSurface(closed, 0.05);
     expect(closed.hydrology.riverDischarge[OtherFloor] > 0.0 && closed.hydrology.riverDischarge[Outlet] == 0.0 &&
                closed.hydrology.riverDischarge[OtherSill] == 0.0 && closed.hydrology.freshwaterLevel[OtherFloor] > 0.0 &&
-               closed.crust.sediment[OtherFloor] > 0.0 && closed.crust.sediment[OtherSill] == 0.0 && isostasy::rockBudgetError(closed) < 1e-12,
+               closed.crust.sediment[OtherFloor] > 0.0 && closed.crust.sediment[OtherSill] == 0.0 && tectonics::rockBudgetError(planet::planetRockBudgetInput(closed)) < 1e-12,
            "a filling lake intercepts sediment at the floor despite a second flood-tree outlet");
 
     spilling.ocean.surfaceWater += 10.0;
@@ -961,7 +962,7 @@ void checkLakeSedimentOutlet() {
                spilling.crust.basaltSediment[Outlet] > 0.0 &&
                spilling.crust.basaltSediment[OutletFloor] > 20.0 * spilling.crust.basaltSediment[Outlet] &&
                spilling.crust.sediment[OtherFloor] > 0.0 &&
-               spilling.crust.sediment[OtherSill] == 0.0 && isostasy::rockBudgetError(spilling) < 1e-12,
+               spilling.crust.sediment[OtherSill] == 0.0 && tectonics::rockBudgetError(planet::planetRockBudgetInput(spilling)) < 1e-12,
            "actual overflow traps >95% of incoming sediment in the lake while passing fine washload");
 }
 
@@ -1014,7 +1015,7 @@ void checkMeshIndependentFluvialErosion() {
         }
         p.ledger.initialBasalt = initialBasalt;
         hydrology::erodeSurface(p, 1.0e6);
-        expect(isostasy::rockBudgetError(p) < 1e-12, "mesh-independent fluvial erosion conserves rock budget");
+        expect(tectonics::rockBudgetError(planet::planetRockBudgetInput(p)) < 1e-12, "mesh-independent fluvial erosion conserves rock budget");
         double meanCutM = 0.0;
         for (int i = 1; i <= landCells; ++i)
             meanCutM += (5000.0 * grid->area[size_t(i)] - p.crust.basalt[size_t(i)]) / grid->area[size_t(i)];
@@ -1065,14 +1066,14 @@ void checkMeshIndependentFluvialErosion() {
         hydrology::erodeSurface(thin, 1.0e6);
         const double bareCut = 5000.0 * 1.0e10 - bare.crust.basalt[1];
         const double thinCut = 5000.0 * 1.0e10 - thin.crust.basalt[1];
-        expect(bareCut > 0.0 && thinCut <= bareCut && isostasy::rockBudgetError(thin) < 1e-12,
+        expect(bareCut > 0.0 && thinCut <= bareCut && tectonics::rockBudgetError(planet::planetRockBudgetInput(thin)) < 1e-12,
                "thin alluvial cover stripping never increases bedrock incision above bare rock", thinCut / bareCut);
 
         auto res = makeReach(0.0, true);
-        std::vector<hydrology::RiverExchange> ex(2);
+        std::vector<tectonics::SurfaceExchange> ex(2);
         hydrology::erodeSurface(res, 1.0e6, ex);
         const double resCut = 5000.0 * 1.0e10 - res.crust.alteredCrust[1].residue;
-        expect(resCut > 0.0 && std::abs(ex[1].removedM3[1] - resCut) < 1e-12 * resCut && isostasy::rockBudgetError(res) < 1e-12,
+        expect(resCut > 0.0 && std::abs(ex[1].removedM3[1] - resCut) < 1e-12 * resCut && tectonics::rockBudgetError(planet::planetRockBudgetInput(res)) < 1e-12,
                "fluvial exchange tracks removed alteredCrust residue in removedM3[1]", ex[1].removedM3[1], resCut);
     }
 
@@ -1129,9 +1130,9 @@ void checkMeshIndependentFluvialErosion() {
             }
             p.ledger.initialFelsic = p.crust.sediment[0];
             p.ledger.initialBasalt = p.crust.basalt[0] + initRock;
-            std::vector<hydrology::RiverExchange> ex(static_cast<size_t>(count));
+            std::vector<tectonics::SurfaceExchange> ex(static_cast<size_t>(count));
             hydrology::erodeSurface(p, 1.0e6, ex);
-            expect(isostasy::rockBudgetError(p) < 1e-12, "hyperpycnal turbidity incision conserves rock mass");
+            expect(tectonics::rockBudgetError(planet::planetRockBudgetInput(p)) < 1e-12, "hyperpycnal turbidity incision conserves rock mass");
             double slopeCutM = 0.0;
             for (int i = 1; i <= slopeCells; ++i) {
                 const double cutVol = ex[size_t(i)].removedM3[1] + ex[size_t(i)].removedM3[3];
@@ -1506,7 +1507,7 @@ void checkTrack1FluvialLowlandsAndDeltas() {
         const double cutShortM = (25'000.0 * 1.0e11 - pShort.crust.felsic[1]) / 1.0e11;
         const double cutLongM = (25'000.0 * 1.0e11 - pLong.crust.felsic[1]) / 1.0e11;
         expect(cutShortM > 1.0 && cutLongM > 2.0 * cutShortM && cutLongM <= 2.0 * 500.0 + 1.0e-6 &&
-                   isostasy::rockBudgetError(pShort) < 1e-12 && isostasy::rockBudgetError(pLong) < 1e-12,
+                   tectonics::rockBudgetError(planet::planetRockBudgetInput(pShort)) < 1e-12 && tectonics::rockBudgetError(planet::planetRockBudgetInput(pLong)) < 1e-12,
                "dt-invariant alluvial cover keeps downstream coastal bedrock incising within the 2*drop cap",
                cutShortM, cutLongM);
     }
@@ -1543,7 +1544,7 @@ void checkTrack1FluvialLowlandsAndDeltas() {
         p.crust.sediment = {0.0, 0.0, 0.0, 0.0, 0.0};
         p.crust.basaltSediment = {0.0, 0.0, 0.0, 0.0, 0.0};
         p.ledger.initialFelsic = std::accumulate(p.crust.felsic.begin(), p.crust.felsic.end(), 0.0);
-        std::vector<hydrology::RiverExchange> ex(5);
+        std::vector<tectonics::SurfaceExchange> ex(5);
         hydrology::erodeSurface(p, 5.0e6, ex);
         double depSum = 0.0, remSum = 0.0;
         for (const auto& cellEx : ex) {
@@ -1552,7 +1553,7 @@ void checkTrack1FluvialLowlandsAndDeltas() {
         }
         expect(p.crust.sediment[0] > p.crust.sediment[1] && p.crust.sediment[1] > 0.0 && p.crust.sediment[2] > 0.0 &&
                    p.crust.sediment[4] == 0.0 &&
-                   std::abs(depSum - remSum) <= 1.0e-11 * std::max(1.0, remSum) && isostasy::rockBudgetError(p) < 1e-12,
+                   std::abs(depSum - remSum) <= 1.0e-11 * std::max(1.0, remSum) && tectonics::rockBudgetError(planet::planetRockBudgetInput(p)) < 1e-12,
                "overfilled endorheic sink spreads alluvial fill onto low basin neighbors only, never uphill onto high rims",
                p.crust.sediment[0] / 1.0e10, p.crust.sediment[4] / 1.0e10);
     }
@@ -1582,7 +1583,7 @@ void checkTrack1FluvialLowlandsAndDeltas() {
         p.crust.sediment = {0.0, 0.0, 0.0};
         p.crust.basaltSediment = {0.0, 0.0, 0.0};
         p.ledger.initialFelsic = p.crust.felsic[2];
-        std::vector<hydrology::RiverExchange> ex(3);
+        std::vector<tectonics::SurfaceExchange> ex(3);
         hydrology::erodeSurface(p, 5.0e6, ex);
         double depSum = 0.0, remSum = 0.0;
         for (const auto& cellEx : ex) {
@@ -1590,7 +1591,7 @@ void checkTrack1FluvialLowlandsAndDeltas() {
             remSum += cellEx.removedM3[0];
         }
         expect(p.crust.sediment[1] > 0.0 && p.crust.sediment[0] > 0.0 &&
-                   std::abs(depSum - remSum) <= 1.0e-11 * std::max(1.0, remSum) && isostasy::rockBudgetError(p) < 1e-12,
+                   std::abs(depSum - remSum) <= 1.0e-11 * std::max(1.0, remSum) && tectonics::rockBudgetError(planet::planetRockBudgetInput(p)) < 1e-12,
                "hypopycnal coastal delta progrades excess sediment seaward with exact mass conservation",
                p.crust.sediment[1] / 1.0e10, p.crust.sediment[0] / 1.0e10);
     }
@@ -1627,7 +1628,7 @@ void checkTrack1FluvialLowlandsAndDeltas() {
         const double marineDep = p.crust.sediment[0] + p.crust.sediment[1] + p.crust.sediment[2];
         const double deepDep = p.crust.sediment[0] + p.crust.sediment[1];
         expect(marineDep > 0.0 && p.crust.sediment[2] > 0.85 * marineDep && deepDep > 0.0 && deepDep < 0.15 * marineDep &&
-                   isostasy::rockBudgetError(p) < 1e-12,
+                   tectonics::rockBudgetError(planet::planetRockBudgetInput(p)) < 1e-12,
                "flood-only-hyperpycnal rivers deposit >85% hypopycnally on the shelf and route only the flood share to deep fans",
                p.crust.sediment[2] / std::max(1.0, marineDep), deepDep / std::max(1.0, marineDep));
 
@@ -1644,9 +1645,9 @@ void checkTrack1FluvialLowlandsAndDeltas() {
         brine.ledger.initialFelsic = brine.crust.felsic[3];
         hydrology::erodeSurface(brine, 1.0e6);
         const double brineDep = brine.crust.sediment[0] + brine.crust.sediment[1] + brine.crust.sediment[2];
-        expect(brineDep > 0.0 && brine.crust.sediment[2] > 0.0 && isostasy::rockBudgetError(brine) < 1e-12,
+        expect(brineDep > 0.0 && brine.crust.sediment[2] > 0.0 && tectonics::rockBudgetError(planet::planetRockBudgetInput(brine)) < 1e-12,
                "hypersaline brine river mouths stay hypopycnal and conserve 100% of rock mass",
-               brineDep, isostasy::rockBudgetError(brine));
+               brineDep, tectonics::rockBudgetError(planet::planetRockBudgetInput(brine)));
 
         // 6. Continuous hyperpycnal flood-duty transition across meanConc == critConc (no 10x step
         //    jump) and no same-step canyon cannibalization of freshly deposited hypopycnal shelf mud.
@@ -1712,7 +1713,7 @@ void checkGlacialBuzzsawAndHillslopeDiffusion() {
         p.ledger.waterInventory = p.ocean.surfaceWater + p.ledger.boundWater;
         p.ledger.initialFelsic = p.crust.felsic[1] + p.crust.felsic[2];
         p.ledger.initialBasalt = p.crust.basalt[1] + p.crust.basalt[2];
-        std::vector<hydrology::RiverExchange> ex(3);
+        std::vector<tectonics::SurfaceExchange> ex(3);
         hydrology::erodeSurface(p, 2.0e6, ex);
         const double peakCutM = (40'000.0 * g->area[2] - p.crust.felsic[2]) / g->area[2];
         const double downslopeSed = p.crust.sediment[0] + p.crust.sediment[1];
@@ -1723,9 +1724,9 @@ void checkGlacialBuzzsawAndHillslopeDiffusion() {
         }
         expect(p.hydrology.riverDischarge[2] == 0.0f && peakCutM > 300.0 && downslopeSed > 0.0 &&
                    std::abs(depSum - remSum) <= 1.0e-12 * std::max(1.0, remSum) &&
-                   isostasy::rockBudgetError(p) < 1.0e-13 && waterBudgetError(p) < 1.0e-13,
+                   tectonics::rockBudgetError(planet::planetRockBudgetInput(p)) < 1.0e-13 && waterBudgetError(p) < 1.0e-13,
                "frozen alpine peaks erode via glacial buzzsaw and hillslope diffusion with exact rock/water conservation",
-               peakCutM, isostasy::rockBudgetError(p));
+               peakCutM, tectonics::rockBudgetError(planet::planetRockBudgetInput(p)));
 
         // 2. Flat cold polar craton (-33 C, low slope 0.001) remains protected (< 50 m cut over 10 Myr).
         planet::Planet polar = p;
@@ -1745,7 +1746,7 @@ void checkGlacialBuzzsawAndHillslopeDiffusion() {
         hydrology::erodeSurface(polar, 10.0e6);
         const double polarCutM = (35'000.0 * g->area[2] - polar.crust.felsic[2]) / g->area[2];
         expect(polarCutM < 50.0 && (peakCutM / 2.0) > 20.0 * (polarCutM / 10.0) &&
-                   isostasy::rockBudgetError(polar) < 1.0e-13,
+                   tectonics::rockBudgetError(planet::planetRockBudgetInput(polar)) < 1.0e-13,
                "flat cold polar cratons remain protected relative to steep temperate alpine peaks",
                polarCutM, peakCutM);
 
@@ -1773,7 +1774,7 @@ void checkGlacialBuzzsawAndHillslopeDiffusion() {
         const double spireCutM = (20'000.0 * g->area[2] - drySpire.crust.basalt[2]) / g->area[2];
         expect(spireCutM > 500.0 && drySpire.crust.basaltSediment[1] > 0.0 &&
                    drySpire.crust.alteredCrust[2].shallowWater < 20.0 * g->area[2] &&
-                   isostasy::rockBudgetError(drySpire) < 1.0e-13 && waterBudgetError(drySpire) < 1.0e-13,
+                   tectonics::rockBudgetError(planet::planetRockBudgetInput(drySpire)) < 1.0e-13 && waterBudgetError(drySpire) < 1.0e-13,
                "hyper-arid steep 1-cell spires shed talus via nonlinear hillslope diffusion with exact rock/water conservation",
                spireCutM, waterBudgetError(drySpire));
     }

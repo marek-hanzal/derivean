@@ -16,7 +16,7 @@ namespace derivean::hydrology {
 
 std::shared_ptr<Channels> evolveChannels(
     const planet::Planet& planet, const geomorphology::Landform& bed, const Channels* previous,
-    std::span<RiverExchange> exchange, const geomorphology::LandformDrainage* drainage, double years) {
+    std::span<tectonics::SurfaceExchange> exchange, const geomorphology::LandformDrainage* drainage, double years) {
     if (!previous && !drainage) return {};
     auto next = std::make_shared<Channels>();
     const auto& grid = *planet.grid;

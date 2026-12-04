@@ -19,7 +19,7 @@ double withdrawWeight(const LandformColumn& column, const LandformFlow& flow, si
 
 void placeRegionalExchange(const grid::DetailGrid& detail,
                            std::span<const LandformColumn> columns,
-                           std::span<const LandformFlow> flow, const hydrology::RiverExchange& exchange,
+                           std::span<const LandformFlow> flow, const tectonics::SurfaceExchange& exchange,
                            Landform& output, int owner) {
     const auto vertices = ownedVertices(detail, owner);
     const auto columnAt = [&](size_t i) -> const LandformColumn& {

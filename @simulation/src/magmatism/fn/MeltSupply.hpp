@@ -1,7 +1,19 @@
 #pragma once
 
 #include "mantle/fn/MantleMelting.hpp"
-#include "planet/type/Planet.hpp"
+#include "tectonics/type/MagmaticCrust.hpp"
+#include "tectonics/type/TectonicsState.hpp"
+
+#include <span>
+
+namespace derivean::grid { struct IcoGrid; }
+namespace derivean::mantle {
+struct MantleInterpolation;
+struct MantleState;
+} // namespace derivean::mantle
+namespace derivean::ocean { struct OceanState; }
+namespace derivean::rheology { struct LidState; }
+namespace derivean::tectonics { struct CrustState; }
 
 namespace derivean::magmatism {
 
@@ -20,8 +32,28 @@ struct MeltSupply {
     double arcDissolvedWaterM3{}; // m³ slab-derived H2O dissolved in primary hydrous arc melt
 };
 
-double mantleBasaltFraction(const planet::Planet& planet);
-MeltSupply mantleMeltSupply(const planet::Planet& planet, int cell, tectonics::ArcSupply arc, double dtYears,
+struct MeltSupplyContext {
+    const grid::IcoGrid& grid;
+    const tectonics::CrustState& crust;
+    const rheology::LidState& lid;
+    const tectonics::TectonicsState& tectonics;
+    const mantle::MantleState& mantle;
+    std::span<const mantle::MantleInterpolation> mantleCellSamples;
+    const ocean::OceanState& ocean;
+    std::span<const float> elevation;
+    std::span<const double> freshwaterCellM3;
+    std::span<const double> freshwaterLevel;
+    double surfaceKelvin{};
+    double surfaceThermalResponse{};
+    double mantlePotentialKelvin{};
+    double surfacePressurePa{};
+    double initialBasalt{};
+    double interiorBasalt{};
+    double trappedWater{};
+};
+
+double mantleBasaltFraction(double initialBasalt, double interiorBasalt, double mantlePotentialKelvin);
+MeltSupply mantleMeltSupply(const MeltSupplyContext& ctx, int cell, tectonics::ArcSupply arc, double dtYears,
                             const mantle::MantleWaterSliceLookup* waterLookup = nullptr,
                             double externalBasaltFraction = -1.0);
 

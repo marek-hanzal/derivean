@@ -4,8 +4,8 @@
 #include "chronology/constant/Timeline.hpp"
 #include "core/fn/Exact.hpp"
 #include "geometry/constant/Sphere.hpp"
+#include "grid/type/IcoGrid.hpp"
 #include "petrology/constant/Crust.hpp"
-#include "planet/type/Planet.hpp"
 
 #include <algorithm>
 #include <vector>
@@ -13,10 +13,10 @@
 namespace derivean::magmatism {
 
 std::vector<ProvinceEruptionPulse> clusterVolcanicProvinces(
-    const planet::Planet& planet, double dtYears,
+    const HeatPipesContext& ctx, double dtYears,
     std::span<const std::vector<ActiveVolcanicCell>> blockActive) {
     std::vector<ProvinceEruptionPulse> eruptions;
-    if (!planet.state.magmaOceanClosed) return eruptions;
+    if (!ctx.magmaOceanClosed) return eruptions;
 
     // Authoritative spatial & physical continuity volcanic clustering (Bryan & Ernst 2008 §2 & Table 1;
     // Richards et al. 1989; Mason et al. 2004): integrate ACTUAL erupted volume, mass, and enthalpy
@@ -31,8 +31,8 @@ std::vector<ProvinceEruptionPulse> clusterVolcanicProvinces(
     constexpr double SilicicClusterRadiusM = 500'000.0;   // volcanic arc / caldera complex scale
     const double cosLipSep = core::exact::cos(LipProvinceRadiusM / geometry::PlanetRadius);
     const double cosSilicicSep = core::exact::cos(SilicicClusterRadiusM / geometry::PlanetRadius);
-    const double eventAge = planet.time + dtYears;
-    const auto& grid = *planet.grid;
+    const double eventAge = ctx.ageYears + dtYears;
+    const auto& grid = ctx.grid;
 
     struct ProvinceCluster {
         uint64_t plumeId{};

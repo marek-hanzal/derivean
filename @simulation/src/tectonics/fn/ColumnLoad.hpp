@@ -1,10 +1,8 @@
 #pragma once
 
-#include <cstddef>
+#include "tectonics/type/TectonicsContext.hpp"
 
-namespace derivean::planet {
-struct Planet;
-} // namespace derivean::planet
+#include <cstddef>
 
 namespace derivean::tectonics {
 
@@ -31,7 +29,7 @@ struct ColumnLoad {
     SinkingLoad sinking;
 };
 
-double cratonShareAt(const planet::Planet& planet, std::size_t cell);
+double cratonShareAt(const CrustState& crust, std::size_t cell);
 // Cloos (1993) Fig. 6 & Table 1 collisional-jam felsic thickness (m) balancing a mature
 // oceanic plate (H_eq = 95 km, Stein & Stein 1992; h_bas = 7.1 km, White et al. 1992).
 double continentalJamThicknessM(double contrastK);
@@ -49,8 +47,8 @@ double crustalIsothermDepthM(double targetK, double lidM, double felsicM,
 // Pressure-dependent compositional density anomaly (negative = buoyant, kg/m³) of melt-depleted
 // cratonic lithospheric mantle (Schutt & Lesher 2006 §5.1 [20], credits/planet.md).
 double mantleRootDensityAnomalyKgM3(double meltDepletionPercent, double pressurePa);
-ColumnLoad columnLoadAt(const planet::Planet& planet, std::size_t cell);
+ColumnLoad columnLoadAt(const ColumnLoadView& view, std::size_t cell);
 // Lightweight column-load variant for subduction substeps: omits unused GPE/restoring moments.
-ColumnLoad subductionColumnAt(const planet::Planet& planet, std::size_t cell, double lid);
+ColumnLoad subductionColumnAt(const ColumnLoadView& view, std::size_t cell, double lid);
 
 } // namespace derivean::tectonics

@@ -2,27 +2,28 @@
 
 #include "core/fn/Approx.hpp"
 #include "core/service/Workers.hpp"
+#include "ocean/fn/Marine.hpp"
 #include "petrology/constant/Crust.hpp"
 #include "petrology/constant/Silicate.hpp"
 #include "petrology/fn/CrustHydration.hpp"
 #include "physics/constant/Earth.hpp"
-#include "planet/type/Planet.hpp"
-#include "ocean/fn/Marine.hpp"
-#include "isostasy/fn/SurfaceCut.hpp"
+#include "rheology/type/LidState.hpp"
+#include "tectonics/fn/CrustCut.hpp"
+#include "tectonics/type/CrustState.hpp"
 
 #include <algorithm>
 #include <cmath>
 
 namespace derivean::tectonics {
 
-void runSubductionIntakePhase(planet::Planet& planet, const SubductionIntakeContext& ctx,
+void runSubductionIntakePhase(const SubductionContext& scx, const SubductionIntakeContext& ctx,
                               core::Workers* workers, SubductionScratch& sc) {
-    const grid::IcoGrid& grid = *planet.grid;
+    const grid::IcoGrid& grid = *scx.grid;
     const int n = grid.cells;
     const int blockCount = (n + SubductionBlockSize - 1) / SubductionBlockSize;
-    auto& slabWater = planet.tectonics.slabWater;
-    auto& slabPullMass = planet.tectonics.slabPullMass;
-    const auto& paths = planet.tectonics.underthrust;
+    auto& slabWater = scx.tectonics.slabWater;
+    auto& slabPullMass = scx.tectonics.slabPullMass;
+    const auto& paths = scx.tectonics.underthrust;
 
     const auto phase1 = [&](int bBegin, int bEnd) {
         for (int b = bBegin; b < bEnd; ++b) {
@@ -30,7 +31,7 @@ void runSubductionIntakePhase(planet::Planet& planet, const SubductionIntakeCont
             const int first = b * SubductionBlockSize;
             const int last = std::min(first + SubductionBlockSize, n);
             for (int i = first; i < last; ++i) {
-                const auto sel = selectDonorEdges(planet, ctx, sc, i, out);
+                const auto sel = selectDonorEdges(scx, ctx, sc, i, out);
                 const SubductionColumn& column = sc.columns[std::size_t(i)];
                 const auto& rock = column.sinking;
                 const uint8_t deg = grid.degree[std::size_t(i)];
@@ -47,44 +48,44 @@ void runSubductionIntakePhase(planet::Planet& planet, const SubductionIntakeCont
                         : std::max(0.0, std::max(sel.entryExcessKgM2, rock.eclogiteExcessKgM2 - sel.scrapedSedExcessKgM2));
                     enteredMass = sinking * area * activeExcess;
                     if (ctx.hasLid) {
-                        planet.lid.solidLid[std::size_t(i)] = float(column.lidM - column.sinkingLidM * sinking);
-                        out.remainingLid += area * planet.lid.solidLid[std::size_t(i)];
+                        scx.lid.solidLid[std::size_t(i)] = float(column.lidM - column.sinkingLidM * sinking);
+                        out.remainingLid += area * scx.lid.solidLid[std::size_t(i)];
                         out.surfaceArea += area;
                     }
-                    preFelsicM = planet.crust.felsic[std::size_t(i)] / area;
-                    preSedM = isostasy::sedimentVolume(planet, std::size_t(i)) / area;
-                    fullBasaltM = planet.crust.basalt[std::size_t(i)] / area;
-                    attachedBasalt = planet.crust.basalt[std::size_t(i)] * rock.basaltShare;
+                    preFelsicM = scx.crust.felsic[std::size_t(i)] / area;
+                    preSedM = sedimentVolume(scx.crust, std::size_t(i)) / area;
+                    fullBasaltM = scx.crust.basalt[std::size_t(i)] / area;
+                    attachedBasalt = scx.crust.basalt[std::size_t(i)] * rock.basaltShare;
                     basalt = attachedBasalt * sinking;
                     const double sedimentShare = sinking * rock.sedimentShare;
-                    const double totalBasaltSediment = planet.crust.basaltSediment[std::size_t(i)] * sedimentShare;
-                    const double totalFelsicSediment = planet.crust.sediment[std::size_t(i)] * sedimentShare;
+                    const double totalBasaltSediment = scx.crust.basaltSediment[std::size_t(i)] * sedimentShare;
+                    const double totalFelsicSediment = scx.crust.sediment[std::size_t(i)] * sedimentShare;
                     scrapedBasaltSed = ctx.hasEdgeFlux ? sel.entryScrapedShare * totalBasaltSediment : 0.0;
                     const double scrapedFelsicSediment = ctx.hasEdgeFlux ? sel.entryScrapedShare * totalFelsicSediment : 0.0;
                     basaltSediment = totalBasaltSediment - scrapedBasaltSed;
                     felsicSediment = totalFelsicSediment - scrapedFelsicSediment;
-                    scrapedFelsic = ctx.hasEdgeFlux ? planet.crust.felsic[std::size_t(i)] * sinking + scrapedFelsicSediment : 0.0;
-                    if (ctx.hasEdgeFlux) planet.crust.felsic[std::size_t(i)] -= planet.crust.felsic[std::size_t(i)] * sinking;
+                    scrapedFelsic = ctx.hasEdgeFlux ? scx.crust.felsic[std::size_t(i)] * sinking + scrapedFelsicSediment : 0.0;
+                    if (ctx.hasEdgeFlux) scx.crust.felsic[std::size_t(i)] -= scx.crust.felsic[std::size_t(i)] * sinking;
                     if (ctx.hasAltered && sinking > 0.0) {
-                        auto& altered = planet.crust.alteredCrust[std::size_t(i)];
+                        auto& altered = scx.crust.alteredCrust[std::size_t(i)];
                         residue = altered.residue * (sinking * rock.residueShare);
                         altered.residue -= residue;
-                        withdrawn = withdrawSlabHydration(altered, area, planet.crust.basalt[std::size_t(i)], attachedBasalt, sinking);
+                        withdrawn = withdrawSlabHydration(altered, area, scx.crust.basalt[std::size_t(i)], attachedBasalt, sinking);
                         out.sinkingWater += withdrawn.shallow + withdrawn.buried;
                     }
-                    planet.crust.basalt[std::size_t(i)] -= basalt;
-                    planet.crust.basaltSediment[std::size_t(i)] -= totalBasaltSediment;
-                    planet.crust.sediment[std::size_t(i)] -= totalFelsicSediment;
+                    scx.crust.basalt[std::size_t(i)] -= basalt;
+                    scx.crust.basaltSediment[std::size_t(i)] -= totalBasaltSediment;
+                    scx.crust.sediment[std::size_t(i)] -= totalFelsicSediment;
                 } else {
                     if (ctx.hasLid) {
-                        out.remainingLid += area * planet.lid.solidLid[std::size_t(i)];
+                        out.remainingLid += area * scx.lid.solidLid[std::size_t(i)];
                         out.surfaceArea += area;
                     }
                     if (!sel.anyStaged && !sc.hasDeepSlab[std::size_t(i)]) continue;
                 }
 
                 for (uint8_t k = 0; k < deg; ++k) {
-                    double& slab = planet.tectonics.slabBasalt[std::size_t(i)][k];
+                    double& slab = scx.tectonics.slabBasalt[std::size_t(i)][k];
                     const double share = sel.closingArea > 0.0 ? sel.swept[k] / sel.closingArea : 0.0;
                     if (sel.staged[k]) {
                         const double recycled = slab * ctx.drained;
@@ -96,15 +97,15 @@ void runSubductionIntakePhase(planet::Planet& planet, const SubductionIntakeCont
                         const int edgeIndex = grid.cellEdges[std::size_t(i)][k];
                         const double depth = share > 0.0 ? sinking * area * share / grid.edges[std::size_t(edgeIndex)].length : 0.0;
                         if (depth > 0.0) {
-                            const double localMantleK = planet.state.mantlePotentialKelvin + planet.mantleTemp[std::size_t(i)];
+                            const double localMantleK = scx.mantlePotentialKelvin + scx.mantleTemp[std::size_t(i)];
                             const double compVal = ctx.hasCompression ? ctx.compression[std::size_t(edgeIndex)] : 0.0;
                             const double deepPullVal = ctx.hasSlabPull ? slabPullMass[std::size_t(i)][k] : 0.0;
-                            const double localSurface = planet.climate.surfaceKelvin + planet.state.surfaceThermalResponse * planet.mantleTemp[std::size_t(i)];
-                            const double lavaM = planet.crust.magmaticCrust.empty() ? 0.0 : (planet.crust.magmaticCrust[std::size_t(i)].lava.volume / area);
+                            const double localSurface = scx.surfaceKelvin + scx.surfaceThermalResponse * scx.mantleTemp[std::size_t(i)];
+                            const double lavaM = scx.crust.magmaticCrust.empty() ? 0.0 : (scx.crust.magmaticCrust[std::size_t(i)].lava.volume / area);
                             const double basaltTop = lavaM + preSedM + preFelsicM;
                             const double solidBasaltM = attachedBasalt / area;
                             const double overburdenMass = lavaM * (petrology::BasaltDensity * 0.90) + preSedM * petrology::SedimentDensity + preFelsicM * petrology::FelsicDensity;
-                            const double topPressure = ocean::surfaceOverburden(planet.state.surfacePressurePa, planet.ocean, planet.grid->area, planet.topography.elevation, planet.hydrology.freshwaterCellM3, planet.hydrology.freshwaterLevel, std::size_t(i)) + physics::Gravity * overburdenMass;
+                            const double topPressure = ocean::surfaceOverburden(scx.surfacePressurePa, scx.ocean, grid.area, scx.elevation, scx.freshwaterCellM3, scx.freshwaterLevel, std::size_t(i)) + physics::Gravity * overburdenMass;
                             const double lidBaseK = std::min(petrology::PrimordialSolidusK, std::max(localSurface, localMantleK));
                             const double topShare = column.lidM > 0.0 ? std::clamp(basaltTop / column.lidM, 0.0, 1.0) : 0.0;
                             const double baseShare = column.lidM > 0.0 ? std::clamp((basaltTop + solidBasaltM) / column.lidM, 0.0, 1.0) : 0.0;
@@ -206,7 +207,7 @@ void runSubductionIntakePhase(planet::Planet& planet, const SubductionIntakeCont
                             const int32_t edge = grid.cellEdges[std::size_t(i)][k];
                             const int side = grid.edges[std::size_t(edge)].left == i ? 0 : 1;
                             const double evDip = (ctx.hasCompression && column.lidM > 0.0)
-                                ? slabDynamicsForEdge(planet, ctx, sc, i, grid.neighbors[std::size_t(i)][k], grid.edges[std::size_t(edge)]).dipRad
+                                ? slabDynamicsForEdge(scx, ctx, sc, i, grid.neighbors[std::size_t(i)][k], grid.edges[std::size_t(edge)]).dipRad
                                 : petrology::SlabDefaultDipRad;
                             out.arcEvents.push_back({edge, side, recycled, released, evDip});
                         }

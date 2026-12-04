@@ -1,5 +1,6 @@
 #include "magmatism/fn/HeatPipesInternal.hpp"
 
+#include "mantle/type/MantlePlume.hpp"
 #include "mantle/type/MantleSample.hpp"
 #include "petrology/constant/Crust.hpp"
 #include "petrology/constant/Silicate.hpp"
@@ -7,7 +8,7 @@
 #include "petrology/fn/DikeAscent.hpp"
 #include "physics/constant/Earth.hpp"
 #include "physics/constant/Water.hpp"
-#include "planet/type/Planet.hpp"
+#include "tectonics/type/CrustState.hpp"
 
 #include <algorithm>
 #include <array>
@@ -17,7 +18,7 @@
 namespace derivean::magmatism {
 
 StreamExtrusionResult computeStreamExtrusion(
-    const planet::Planet& planet, int cell, const MeltSupply& supply, const mantle::PlumeSample& plumeHit,
+    const HeatPipesContext& ctx, int cell, const MeltSupply& supply, const mantle::PlumeSample& plumeHit,
     double volume, double enthalpy, double ridgeOpenPart, double arcPart, double bgPart,
     double ridgeMantleWater, double arcTotalWater, double arcSlabWater, double bgMantleWater,
     double area, double depth, double seconds, double localSurface, double surfacePressure,
@@ -27,8 +28,8 @@ StreamExtrusionResult computeStreamExtrusion(
 
     const double magmaK = localSurface
         + std::max(0.0, enthalpy / (volume * petrology::BasaltDensity) - petrology::SilicateFusionJkg) / petrology::SilicateHeatCapacity;
-    const double localMantleK = planet.state.mantlePotentialKelvin
-        + std::max(double(planet.mantleTemp[cell]), plumeHit.excessKelvin);
+    const double localMantleK = ctx.mantlePotentialKelvin
+        + std::max(double(ctx.mantleTemp[cell]), plumeHit.excessKelvin);
     const double lidBaseK = std::min(petrology::PrimordialSolidusK, std::max(localSurface, localMantleK));
     const auto streamExtrusive = [&](double partVol, double partWater, double streamArea, double roofM,
                                      double rSed, double rFel, double rBas,
@@ -66,7 +67,7 @@ StreamExtrusionResult computeStreamExtrusion(
         // actual slab-supplied water via ideal-mixing specific volume between basaltic
         // and silicic liquid (Bottinga & Weill 1970; Lange & Carmichael 1987; Nandedkar et al. 2014).
         const double mohoPrePa = surfacePressure + physics::Gravity * (
-            (felsicCover * petrology::FelsicDensity + sedimentCover * petrology::SedimentDensity + planet.crust.basalt[cell] * petrology::BasaltDensity) / area);
+            (felsicCover * petrology::FelsicDensity + sedimentCover * petrology::SedimentDensity + ctx.crust.basalt[cell] * petrology::BasaltDensity) / area);
         const petrology::ArcFractionation prePhase = petrology::arcFractionation(std::min(mohoPrePa, 1.0e9));
         const double preWaterPerDry = (arcSlabWater * physics::LiquidEquivalentDensity) / (arcPart * petrology::BasaltDensity);
         const double preEligibility = prePhase.waterPerDryMass > 0.0
@@ -90,7 +91,7 @@ StreamExtrusionResult computeStreamExtrusion(
 }
 
 ArcFractionationOutput fractionateArcIntrusive(
-    const planet::Planet& planet, int cell, const tectonics::MagmaticStock& intrusive,
+    const HeatPipesContext& ctx, int cell, const tectonics::MagmaticStock& intrusive,
     double arcIntrusiveVol, double arcIntrusiveSlabWater, double arcIntrusiveWater,
     double surfacePressure, double coverMass, double area, double localSurface,
     tectonics::CrustAlteration* alteration, MeltTransfer& transfer) {
@@ -104,7 +105,7 @@ ArcFractionationOutput fractionateArcIntrusive(
     if (!(arcIntrusiveVol > 0.0 && arcIntrusiveSlabWater > 0.0 && intrusive.volume > 0.0)) return out;
 
     const double mohoPressure = surfacePressure
-        + physics::Gravity * (coverMass + petrology::BasaltDensity * (planet.crust.basalt[cell] / area));
+        + physics::Gravity * (coverMass + petrology::BasaltDensity * (ctx.crust.basalt[cell] / area));
     constexpr double MaxArcFractionationPa = 1.0e9;
     const petrology::ArcFractionation phase = petrology::arcFractionation(std::min(mohoPressure, MaxArcFractionationPa));
     if (!(phase.liquidShare > 0.0)) return out;

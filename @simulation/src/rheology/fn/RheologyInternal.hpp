@@ -23,11 +23,7 @@ struct RheologyWorkspace {
     std::vector<LidStrain> rates;
     std::vector<geometry::Vec3> basalTarget;
     std::vector<LidColumnStress> columnStress;
-    std::vector<geometry::Vec3> slabPull;
     std::vector<double> basalDragScale;
-    std::vector<double> passiveDragScale;
-    std::vector<double> triCompliance;
-    std::vector<double> donorStressGuide;
     std::vector<double> cachedLid;
     std::vector<LidStrengthMeta> strengthMeta;
     std::vector<LidStrengthLayers> strengthLayers;
@@ -63,23 +59,19 @@ inline void forRheologyCells(int n, core::Workers* workers, const Work& fn) {
     else fn(0, n);
 }
 
-double effectiveColumnFriction(const planet::Planet& planet, std::size_t cell,
-                               bool planetHasOcean, bool hasElevation, bool hasAltered);
-
-void prepareColumnsAndProfiles(planet::Planet& planet, double dtYears, tectonics::LidHeat lidHeat,
-                               core::Workers* workers, LidFlow& flow, RheologyWorkspace& ws,
-                               SlabForcingFn slabForcing);
+void prepareColumnsAndProfiles(const RheologyContext& ctx, double dtYears,
+                               core::Workers* workers, RheologyWorkspace& ws);
 
 double applyAndersonStep(int n, int blocks, int pass, double error, double prevError,
                          int& aaCount, std::array<int, RheologyWorkspace::MaxAnderson>& aaOrder,
                          core::Workers* workers, core::Workers* workPool, RheologyWorkspace& ws);
 
-bool runAndersonPicard(planet::Planet& planet, const LidMomentumGeometry& geometry,
+bool runAndersonPicard(const RheologyContext& ctx, const LidMomentumGeometry& geometry,
                        const LidMomentumForcing& forcing, core::Workers* workers, RheologyWorkspace& ws);
 
-void updateDamageAndRates(planet::Planet& planet, double dtYears, core::Workers* workers, RheologyWorkspace& ws);
+void updateDamageAndRates(const RheologyContext& ctx, double dtYears, core::Workers* workers, RheologyWorkspace& ws);
 
-void projectEdgeFluxAndContact(const planet::Planet& planet, const LidMomentumGeometry& geometry,
+void projectEdgeFluxAndContact(const RheologyContext& ctx, const LidMomentumGeometry& geometry,
                                core::Workers* workers, RheologyWorkspace& ws, LidFlow& flow,
                                bool reuseCachedState);
 

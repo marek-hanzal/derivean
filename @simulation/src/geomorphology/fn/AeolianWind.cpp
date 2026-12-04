@@ -74,7 +74,7 @@ double sandMassFlux(double speed, double airDensity, double grainDensity) {
 } // namespace
 
 AeolianWindStep transportSand(planet::Planet& planet, double years, bool annualClimate, core::Workers* workers,
-                              std::span<hydrology::RiverExchange> exchange) {
+                              std::span<tectonics::SurfaceExchange> exchange) {
     if (!(years > 0.0 && std::isfinite(years) && planet.state.surfacePressurePa > 0.0 &&
           std::isfinite(planet.state.surfacePressurePa)) || !planet.grid || planet.crust.sediment.empty())
         return {};
@@ -126,7 +126,7 @@ AeolianWindStep transportSand(planet::Planet& planet, double years, bool annualC
             const double felsicSed = planet.crust.sediment[idx];
             const double basaltSed = hasBasaltSed ? planet.crust.basaltSediment[idx] : 0.0;
             const double totalSolid = felsicSed + basaltSed;
-            if (!(totalSolid > 0.0) || tectonics::lithosphereDepthAt(planet, idx) <= 0.0) continue;
+            if (!(totalSolid > 0.0) || tectonics::lithosphereDepthAt(planet.lid, planet.state.lithosphereM, idx) <= 0.0) continue;
             const double height = planet.topography.elevation[idx];
             if (ocean::marineLevelAt(planet.ocean, planet.topography.elevation, idx) > height || (hasLakes && planet.hydrology.freshwaterLevel[idx] > height)) continue;
             const float magma = hasMagma ? planet.crust.magmaShare[idx] : 0.0f;
@@ -164,7 +164,7 @@ AeolianWindStep transportSand(planet::Planet& planet, double years, bool annualC
                 const double outward = dot(heading, face.normal) * (face.left == i ? 1.0 : -1.0);
                 if (outward <= 0.0) continue;
                 const size_t next = size_t(grid.neighbors[idx][k]);
-                if (tectonics::lithosphereDepthAt(planet, next) <= 0.0 ||
+                if (tectonics::lithosphereDepthAt(planet.lid, planet.state.lithosphereM, next) <= 0.0 ||
                     (hasMagma && planet.crust.magmaShare[next] >= 0.35f)) continue;
                 request.width[k] = face.length * outward;
                 request.lastFace = k;

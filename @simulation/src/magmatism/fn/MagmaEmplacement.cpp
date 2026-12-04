@@ -1,39 +1,42 @@
 #include "magmatism/fn/HeatPipesInternal.hpp"
 
+#include "grid/type/IcoGrid.hpp"
 #include "magmatism/fn/CrustMelt.hpp"
 #include "mantle/constant/Mantle.hpp"
 #include "mantle/fn/Mantle.hpp"
 #include "material/definition/Basalt.hpp"
 #include "material/definition/Granite.hpp"
+#include "ocean/fn/Marine.hpp"
+#include "ocean/type/OceanState.hpp"
 #include "petrology/constant/Crust.hpp"
 #include "petrology/constant/Silicate.hpp"
 #include "petrology/fn/BasaltCarbonSolubility.hpp"
 #include "petrology/fn/CrustHydration.hpp"
 #include "petrology/fn/MagmaticWater.hpp"
 #include "physics/constant/Earth.hpp"
-#include "planet/type/Planet.hpp"
-#include "ocean/fn/Marine.hpp"
-#include "isostasy/fn/SurfaceCut.hpp"
+#include "rheology/type/LidState.hpp"
+#include "tectonics/fn/CrustCut.hpp"
 #include "tectonics/fn/CrustWater.hpp"
+#include "tectonics/type/CrustState.hpp"
 
 #include <algorithm>
 
 namespace derivean::magmatism {
 
-void emplaceHeatPipesBlock(planet::Planet& planet, int begin, int end,
+void emplaceHeatPipesBlock(const HeatPipesContext& ctx, int begin, int end,
                            std::span<const MeltSupply> arrival, std::span<const double> arcWaterAbsorbed,
                            double fraction, double waterPerSourceVolume, double carbonPerSourceVolume,
                            double dtYears, double seconds, double diffusionDepth,
                            MeltTransfer& transfer, std::vector<double>& waterAtVent,
                            double& localErupted, std::vector<ActiveVolcanicCell>& localActive) {
-    const auto& mantle = planet.mantle;
-    const auto& samples = *planet.mantleCellSamples;
-    const auto& grid = *planet.grid;
+    const auto& mantle = ctx.mantle;
+    const auto samples = ctx.mantleCellSamples;
+    const auto& grid = ctx.grid;
     const int cells = grid.cells;
 
     for (int i = begin; i < end; ++i) {
-        auto& hot = planet.crust.magmaticCrust[i];
-        const double depth = planet.lid.solidLid[i];
+        auto& hot = ctx.crust.magmaticCrust[i];
+        const double depth = ctx.lid.solidLid[i];
         if (depth <= 0.0) {
             transfer.volumeToMantle += hot.intrusion.volume + hot.lava.volume;
             transfer.felsicToMantle += hot.felsic.volume;
@@ -54,15 +57,15 @@ void emplaceHeatPipesBlock(planet::Planet& planet, int begin, int end,
         if (volume <= 0.0 && hot.intrusion.volume <= 0.0 && hot.lava.volume <= 0.0 && hot.felsic.volume <= 0.0
             && hot.intrusion.carbonMol <= 0.0 && hot.lava.carbonMol <= 0.0 && hot.felsic.carbonMol <= 0.0) continue;
 
-        const double surfacePressure = ocean::surfaceOverburden(planet.state.surfacePressurePa, planet.ocean, planet.grid->area, planet.topography.elevation, planet.hydrology.freshwaterCellM3, planet.hydrology.freshwaterLevel, std::size_t(i));
+        const double surfacePressure = ocean::surfaceOverburden(ctx.surfacePressurePa, ctx.ocean, grid.area, ctx.elevation, ctx.freshwaterCellM3, ctx.freshwaterLevel, std::size_t(i));
         const double anomaly = mantle::interpolateMantle(samples[i], mantle.temp);
-        const double localSurface = planet.climate.surfaceKelvin + planet.state.surfaceThermalResponse * anomaly;
-        const double felsicCover = planet.crust.felsic[i];
+        const double localSurface = ctx.surfaceKelvin + ctx.surfaceThermalResponse * anomaly;
+        const double felsicCover = ctx.crust.felsic[i];
         const double felsicMeltDepth = hot.felsic.volume / area;
-        const double sedimentCover = isostasy::sedimentVolume(planet, i);
+        const double sedimentCover = tectonics::sedimentVolume(ctx.crust, i);
         const double sedM = sedimentCover / area;
         const double felsicM = felsicCover / area;
-        const double basaltM = planet.crust.basalt[i] / area;
+        const double basaltM = ctx.crust.basalt[i] / area;
         const double arcPart = volume > 0.0 ? std::min(volume, fraction * arrival[i].arcVolume) : 0.0;
         const double plumePart = volume > 0.0 ? std::min(volume - arcPart, fraction * arrival[i].buoyantVolume) : 0.0;
         const double ridgePart = std::max(0.0, volume - arcPart - plumePart);
@@ -81,7 +84,7 @@ void emplaceHeatPipesBlock(planet::Planet& planet, int begin, int end,
         const mantle::PlumeSample plumeHit = volume > 0.0
             ? mantle::samplePlumeAt(mantle, grid.centre[std::size_t(i)]) : mantle::PlumeSample{};
         const auto ext = computeStreamExtrusion(
-            planet, i, arrival[i], plumeHit, volume, enthalpy, ridgeOpenPart, arcPart, bgPart,
+            ctx, i, arrival[i], plumeHit, volume, enthalpy, ridgeOpenPart, arcPart, bgPart,
             ridgeMantleWater, arcTotalWater, arcSlabWater, bgMantleWater,
             area, depth, seconds, localSurface, surfacePressure,
             sedM, felsicM, basaltM, felsicCover, sedimentCover);
@@ -101,7 +104,7 @@ void emplaceHeatPipesBlock(planet::Planet& planet, int begin, int end,
         const double arcIntrusiveWater = std::min(intrusive.water, arcTotalWater - arcExtrusiveWater);
         localErupted += extrusive.volume;
         if (extrusive.volume > 0.0)
-            planet.volcanism.feed[i] = {extrusive.volume / seconds, std::min(extrusive.volume, ext.arcExtrusiveVol) / seconds};
+            ctx.volcanicFeed[i] = {extrusive.volume / seconds, std::min(extrusive.volume, ext.arcExtrusiveVol) / seconds};
 
         const double lavaDepth = (hot.lava.volume + 0.5 * extrusive.volume) / area;
         const double basaltTop = (felsicCover + sedimentCover) / area + lavaDepth;
@@ -114,7 +117,7 @@ void emplaceHeatPipesBlock(planet::Planet& planet, int begin, int end,
             const double intrusiveCarbon = extractedCarbon - extrusiveCarbon;
             const double extrusiveCap = extrusive.volume * petrology::BasaltDensity * petrology::basaltCarbonCapacityMolPerKg(surfacePressure);
             const double intrusivePressure = surfacePressure
-                + physics::Gravity * (coverMass + 0.5 * petrology::BasaltDensity * (planet.crust.basalt[i] / area));
+                + physics::Gravity * (coverMass + 0.5 * petrology::BasaltDensity * (ctx.crust.basalt[i] / area));
             const double intrusiveCap = intrusive.volume * petrology::BasaltDensity * petrology::basaltCarbonCapacityMolPerKg(intrusivePressure);
             const double extrusiveDegassed = std::max(0.0, extrusiveCarbon - extrusiveCap);
             const double intrusiveDegassed = std::max(0.0, intrusiveCarbon - intrusiveCap);
@@ -122,9 +125,9 @@ void emplaceHeatPipesBlock(planet::Planet& planet, int begin, int end,
             extrusive.carbonMol = extrusiveCarbon - extrusiveDegassed;
             intrusive.carbonMol = intrusiveCarbon - intrusiveDegassed;
         }
-        auto* alteration = planet.crust.alteredCrust.empty() ? nullptr : &planet.crust.alteredCrust[i];
+        auto* alteration = ctx.crust.alteredCrust.empty() ? nullptr : &ctx.crust.alteredCrust[i];
         const auto fracOut = fractionateArcIntrusive(
-            planet, i, intrusive, arcIntrusiveVol, arcIntrusiveSlabWater, arcIntrusiveWater,
+            ctx, i, intrusive, arcIntrusiveVol, arcIntrusiveSlabWater, arcIntrusiveWater,
             surfacePressure, coverMass, area, localSurface, alteration, transfer);
 
         const double felsicBottom = basaltBottom + felsicMeltDepth;
@@ -133,7 +136,7 @@ void emplaceHeatPipesBlock(planet::Planet& planet, int begin, int end,
         constexpr double BasaltMeltSpanK = double(material::definition::Basalt.liquidus - material::definition::Basalt.solidus);
         constexpr double FelsicMeltSpanK = double(material::definition::Granite.liquidus - material::definition::Granite.solidus);
         const double coolingHaloM = std::min(depth, MaxChamberCoolingHaloM);
-        const double solidRoofM = std::min(depth, (sedimentCover + felsicCover + planet.crust.basalt[i]) / area);
+        const double solidRoofM = std::min(depth, (sedimentCover + felsicCover + ctx.crust.basalt[i]) / area);
         const double intrusionRoofM = std::clamp(
             solidRoofM > 0.0 ? solidRoofM : depth, std::min(1'000.0, depth), std::max(1'000.0, coolingHaloM));
         const double felsicRoofM = std::clamp(
@@ -146,8 +149,8 @@ void emplaceHeatPipesBlock(planet::Planet& planet, int begin, int end,
             SilicicLiquidDensityKgM3, FelsicMeltSpanK, felsicThickM, FelsicMushViscosityPaS);
         auto crystallizedIntrusion = coolStock(hot.intrusion, fracOut.maficIntrusive, intrusionRoofM, localSurface, seconds,
                                                petrology::PrimordialSolidusK, intrusionConvect);
-        const bool submarineCell = planet.ocean.surfaceWater > 0.0 && planet.climate.surfaceKelvin < planet.state.boilingKelvin
-            && planet.ocean.oceanWet.size() == std::size_t(cells) && planet.ocean.oceanWet[i] != 0;
+        const bool submarineCell = ctx.ocean.surfaceWater > 0.0 && ctx.surfaceKelvin < ctx.boilingKelvin
+            && ctx.ocean.oceanWet.size() == std::size_t(cells) && ctx.ocean.oceanWet[i] != 0;
         const double lavaRbNu = magmaChamberNusselt(
             petrology::BasaltLiquidDensityKgM3, BasaltMeltSpanK, lavaDepth, BasaltMushViscosityPaS);
         const double lavaHydroNu = submarineCell
@@ -161,9 +164,9 @@ void emplaceHeatPipesBlock(planet::Planet& planet, int begin, int end,
         const double contact = std::min(emplacementDepth, basaltBottom);
         const double gap = emplacementDepth - contact;
         const double reach = std::max(0.0, diffusionDepth - gap);
-        const auto reaction = meltHydratedCrust(planet, i, crystallizedIntrusion,
+        const auto reaction = meltHydratedCrust(ctx.crust, grid.area, ctx.lid, ctx.lithosphereM, i, crystallizedIntrusion,
                                                 {basaltTop, contact, gap, coverMass, surfacePressure}, diffusionDepth, localSurface,
-                                                planet.state.mantlePotentialKelvin + anomaly);
+                                                ctx.mantlePotentialKelvin + anomaly);
         crystallizedIntrusion.enthalpy -= reaction.felsic.enthalpy + reaction.conductedHeat;
         hot.felsic.volume += reaction.felsic.volume;
         hot.felsic.enthalpy += reaction.felsic.enthalpy;
@@ -173,17 +176,17 @@ void emplaceHeatPipesBlock(planet::Planet& planet, int begin, int end,
 
         const double layer = area * std::clamp(contact - basaltTop, 0.0, reach);
         const auto basalMelt = remeltBasalt(crystallizedIntrusion,
-                                            std::min(planet.crust.basalt[i], layer), localSurface);
+                                            std::min(ctx.crust.basalt[i], layer), localSurface);
         if (alteration && basalMelt.volume > 0.0) {
-            const double remelted = tectonics::cutCrustWater(*alteration, area, planet.crust.basalt[i], basalMelt.volume, tectonics::CrustSide::Base);
+            const double remelted = tectonics::cutCrustWater(*alteration, area, ctx.crust.basalt[i], basalMelt.volume, tectonics::CrustSide::Base);
             hot.intrusion.water += remelted;
             transfer.waterMelted += remelted;
         }
-        planet.crust.basalt[i] -= basalMelt.volume;
+        ctx.crust.basalt[i] -= basalMelt.volume;
         hot.intrusion.volume += basalMelt.volume;
         hot.intrusion.enthalpy += basalMelt.enthalpy;
 
-        exsolveAndCommitCellMagma(planet, i, hot, crystallizedIntrusion, crystallizedLava, crystallizedFelsic,
+        exsolveAndCommitCellMagma(ctx, i, hot, crystallizedIntrusion, crystallizedLava, crystallizedFelsic,
                                   fracOut.earlyMaficCumulate, basalMelt, reaction.conductedHeat,
                                   area, basaltTop, basaltBottom, contact, felsicMeltDepth, felsicBottom,
                                   emplacementDepth, coverMass, felsicCover, sedimentCover, surfacePressure,
@@ -194,10 +197,10 @@ void emplaceHeatPipesBlock(planet::Planet& planet, int begin, int end,
         transfer.molten |= hot.intrusion.volume > 0.0 || hot.lava.volume > 0.0 || hot.felsic.volume > 0.0;
 
         if (extrusive.volume > 0.0) {
-            planet.crust.meltTime[i] = float(planet.time + dtYears);
+            ctx.crust.meltTime[i] = float(ctx.ageYears + dtYears);
             const bool arcDominated = ext.arcExtrusiveVol > 0.5 * extrusive.volume;
-            if (arcDominated) planet.crust.basement[i] = petrology::Basement::Arc;
-            else if (planet.crust.basement[i] == petrology::Basement::Arc) planet.crust.basement[i] = petrology::Basement::Oceanic;
+            if (arcDominated) ctx.crust.basement[i] = petrology::Basement::Arc;
+            else if (ctx.crust.basement[i] == petrology::Basement::Arc) ctx.crust.basement[i] = petrology::Basement::Oceanic;
             const double totalRawExtr = ext.ridgeExtrusiveVol + ext.arcExtrusiveVol + ext.bgExtrusiveVol;
             const double extrRatio = totalRawExtr > 0.0 ? extrusive.volume / totalRawExtr : 0.0;
             const double hPerVol = extrusive.enthalpy / extrusive.volume;

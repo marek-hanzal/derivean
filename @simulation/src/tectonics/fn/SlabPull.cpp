@@ -8,7 +8,6 @@
 #include "mantle/fn/SilicateThermal.hpp"
 #include "petrology/constant/Crust.hpp"
 #include "physics/constant/Earth.hpp"
-#include "planet/type/Planet.hpp"
 #include "tectonics/fn/LidCooling.hpp"
 #include "tectonics/fn/SlabPath.hpp"
 
@@ -19,12 +18,13 @@
 
 namespace derivean::tectonics {
 
-geometry::Vec3 slabPullForceAt(const planet::Planet& planet, std::size_t cell, std::span<const uint8_t> openedCells) {
-    const auto& mass = planet.tectonics.slabPullMass;
-    const auto& paths = planet.tectonics.underthrust;
-    if ((mass.empty() && paths.empty()) || lithosphereDepthAt(planet, cell) <= 0.0 ||
+geometry::Vec3 slabPullForceAt(const grid::IcoGrid& grid, const rheology::LidState& lid,
+                               const TectonicsState& tectonics, double lithosphereM,
+                               std::size_t cell, std::span<const uint8_t> openedCells) {
+    const auto& mass = tectonics.slabPullMass;
+    const auto& paths = tectonics.underthrust;
+    if ((mass.empty() && paths.empty()) || lithosphereDepthAt(lid, lithosphereM, cell) <= 0.0 ||
         (!openedCells.empty() && openedCells[cell])) return {};
-    const auto& grid = *planet.grid;
     const geometry::Vec3 up = grid.centre[cell];
     std::array<double, 6> attached{};
     if (!mass.empty()) attached = mass[cell];
@@ -32,7 +32,7 @@ geometry::Vec3 slabPullForceAt(const planet::Planet& planet, std::size_t cell, s
     for (; next != paths.end() && next->donor == int32_t(cell); ++next) {
         const auto& edge = grid.edges[next->edge];
         const int other = edge.left == int32_t(cell) ? edge.right : edge.left;
-        if (lithosphereDepthAt(planet, std::size_t(other)) <= 0.0 || (!openedCells.empty() && openedCells[other])) continue;
+        if (lithosphereDepthAt(lid, lithosphereM, std::size_t(other)) <= 0.0 || (!openedCells.empty() && openedCells[other])) continue;
         for (int k = 0; k < grid.degree[cell]; ++k)
             if (grid.cellEdges[cell][k] == next->edge) attached[k] += next->path.signedAttachedKg;
     }
@@ -44,7 +44,7 @@ geometry::Vec3 slabPullForceAt(const planet::Planet& planet, std::size_t cell, s
     for (int k = 0; k < grid.degree[cell]; ++k) {
         if (attached[k] <= 0.0) continue;
         const int neighbor = grid.neighbors[cell][k];
-        if (lithosphereDepthAt(planet, std::size_t(neighbor)) <= 0.0
+        if (lithosphereDepthAt(lid, lithosphereM, std::size_t(neighbor)) <= 0.0
             || (!openedCells.empty() && openedCells[std::size_t(neighbor)])) continue;
         const double edgeLen = grid.edges[std::size_t(grid.cellEdges[cell][k])].length;
         const geometry::Vec3 across = grid.centre[std::size_t(neighbor)];
@@ -54,15 +54,15 @@ geometry::Vec3 slabPullForceAt(const planet::Planet& planet, std::size_t cell, s
     return pull;
 }
 
-void computeSlabForcing(planet::Planet& planet, const rheology::SlabForcingView& view,
-                        rheology::SlabForcingResult& out, core::Workers* workers) {
-    applyMegathrustCompliance(planet, view, out, workers);
+void computeSlabForcing(const SlabForcingContext& ctx, const SlabForcingView& view,
+                        SlabForcingResult& out, core::Workers* workers) {
+    applyMegathrustCompliance(ctx, view, out, workers);
     if (out.slabPull.empty()) return;
 
-    const grid::IcoGrid& grid = *planet.grid;
+    const grid::IcoGrid& grid = ctx.grid;
     const int n = grid.cells;
-    const auto& paths = planet.tectonics.underthrust;
-    const auto& mass = planet.tectonics.slabPullMass;
+    const auto& paths = ctx.tectonics.underthrust;
+    const auto& mass = ctx.tectonics.slabPullMass;
 
     struct SlabPullWorkspace {
         std::vector<uint32_t> pathStart;
@@ -79,7 +79,7 @@ void computeSlabForcing(planet::Planet& planet, const rheology::SlabForcingView&
     // Stokes boundary-layer terminal slab sinking velocity scaling v_term = v_ref / eta_ratio^(2/3)
     // (Goes et al. 2008 Fig. 2, v_ref = 15 cm/yr at modern Tp; Foley & Bercovici 2014 §3.1).
     constexpr double ReferenceTerminalSlabSpeedMYr = 0.15;
-    const double bulkViscRatio = std::max(1.0e-12, mantle::mantleSolidViscosityRatio(planet.state.mantlePotentialKelvin));
+    const double bulkViscRatio = std::max(1.0e-12, mantle::mantleSolidViscosityRatio(ctx.mantlePotentialKelvin));
     const double invBulkViscTwoThirds = 1.0 / core::approx::cbrt(bulkViscRatio * bulkViscRatio);
     const double terminalSlabSpeed = ReferenceTerminalSlabSpeedMYr * invBulkViscTwoThirds;
     const double refRollbackFloorSpeed = mantle::ReferenceMantleSpeedMPerYear * invBulkViscTwoThirds;
@@ -184,7 +184,7 @@ void computeSlabForcing(planet::Planet& planet, const rheology::SlabForcingView&
                                                       -MaxNetSlabPullNPerM * edge.length,
                                                       MaxNetSlabPullNPerM * edge.length);
                 if (!(cappedPullN > 0.0)) continue;
-                const SlabDynamics dyn = slabDynamicsForContact(planet, view, donor, j, edge);
+                const SlabDynamics dyn = slabDynamicsForContact(ctx, view, donor, j, edge);
                 const double suctionNPerM = slabTrenchSuctionNPerM(cappedPullN / edge.length, dyn.dipRad, dyn.rollbackPropensity);
                 if (!(suctionNPerM > 0.0)) continue;
                 const geometry::Vec3 towardDonor = grid.centre[std::size_t(donor)] - centreJ * dot(grid.centre[std::size_t(donor)], centreJ);

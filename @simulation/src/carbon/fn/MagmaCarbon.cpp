@@ -171,7 +171,7 @@ double carbonBudgetError(const planet::Planet& planet) {
     const auto& c = planet.carbon;
     const double total = atmosphericCarbonMol(planet) + c.mantleMol + c.dissolvedMol
                        + c.carbonateMol + c.buriedCarbonateMol + c.slabMol
-                       + shallowSlabCarbonMol(planet) + magmatism::magmaticCrustCarbonMol(planet);
+                       + shallowSlabCarbonMol(planet) + magmatism::magmaticCrustCarbonMol(planet.crust);
     return std::abs(total - c.inventoryMol) / std::max(1.0, c.inventoryMol);
 }
 

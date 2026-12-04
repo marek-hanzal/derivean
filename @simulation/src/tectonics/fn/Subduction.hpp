@@ -1,10 +1,10 @@
 #pragma once
 
 #include "geometry/type/Vec3.hpp"
-#include "rheology/fn/Rheology.hpp"
 #include "tectonics/fn/ColumnLoad.hpp"
 #include "tectonics/type/MegathrustRupture.hpp"
 #include "tectonics/type/SubductionScratch.hpp"
+#include "tectonics/type/TectonicsContext.hpp"
 #include "tectonics/type/TectonicsState.hpp"
 
 #include <cstddef>
@@ -13,31 +13,43 @@
 #include <span>
 #include <vector>
 
-namespace derivean::planet {
-struct Planet;
-} // namespace derivean::planet
-
 namespace derivean::core { class Workers; }
 
 namespace derivean::tectonics {
 
+struct SlabForcingView {
+    std::span<const double> cachedLid;
+    std::span<const geometry::Vec3> basalTarget;
+    std::span<const double> localMantleK;
+    std::span<const ColumnLoad> columnLoads;
+    std::span<const uint8_t> openedCells;
+};
+
+struct SlabForcingResult {
+    std::vector<geometry::Vec3>& slabPull;
+    std::vector<double>& passiveDragScale;
+    std::vector<double>& triCompliance;
+    std::vector<double>& donorStressGuide;
+};
+
 SubductionScratchPtr makeSubductionScratch();
 
 // Integrated tangential force (N) on the downgoing column at the start of the step.
-geometry::Vec3 slabPullForceAt(const planet::Planet& planet, std::size_t cell, std::span<const uint8_t> openedCells = {});
+geometry::Vec3 slabPullForceAt(const grid::IcoGrid& grid, const rheology::LidState& lid,
+                               const TectonicsState& tectonics, double lithosphereM,
+                               std::size_t cell, std::span<const uint8_t> openedCells = {});
 
-// Callback supplied to rheology::solveRheology to populate slab pull, overriding trench suction,
-// megathrust compliance, and donor stress-guide fields without creating a rheology -> tectonics cycle.
-void computeSlabForcing(planet::Planet& planet, const rheology::SlabForcingView& view,
-                        rheology::SlabForcingResult& out, core::Workers* workers);
+// Populates slab pull, overriding trench suction, megathrust compliance, and donor stress-guide fields.
+void computeSlabForcing(const SlabForcingContext& ctx, const SlabForcingView& view,
+                        SlabForcingResult& out, core::Workers* workers);
 
-std::vector<ArcSupply> subductCrust(planet::Planet& planet, double dtYears, core::Workers* workers = nullptr,
+std::vector<ArcSupply> subductCrust(const SubductionContext& ctx, double dtYears, core::Workers* workers = nullptr,
                                     std::span<const double> compression = {}, std::span<const uint8_t> openedCells = {},
                                     std::span<double> edgeFlux = {}, std::span<const double> localizedClosing = {},
                                     std::vector<double>* edgeSlipAccumM = nullptr,
                                     std::vector<MegathrustRupture>* outRuptures = nullptr);
 
-void subductCrustInto(planet::Planet& planet, double dtYears, std::vector<ArcSupply>& arcSupply,
+void subductCrustInto(const SubductionContext& ctx, double dtYears, std::vector<ArcSupply>& arcSupply,
                       core::Workers* workers = nullptr,
                       std::span<const double> compression = {}, std::span<const uint8_t> openedCells = {},
                       std::span<double> edgeFlux = {}, std::span<const double> localizedClosing = {},
@@ -51,11 +63,17 @@ void subductCrustInto(planet::Planet& planet, double dtYears, std::vector<ArcSup
                       std::vector<MegathrustRupture>* outRuptures = nullptr);
 
 // Pure detection of a great megathrust rupture (Mw >= 8.3) from accumulated edge slip.
-std::optional<MegathrustRupture> detectStepMegathrustRupture(const planet::Planet& planet,
+std::optional<MegathrustRupture> detectStepMegathrustRupture(const grid::IcoGrid* grid,
+                                                             const rheology::LidState& lid,
+                                                             double lithosphereM,
+                                                             double ageYears,
+                                                             bool magmaOceanClosed,
                                                              std::span<const double> edgeSlipM,
                                                              core::Workers* workers = nullptr);
 
-void recordStepMegathrustQuake(planet::Planet& planet, std::span<const double> edgeSlipM,
+void recordStepMegathrustQuake(const grid::IcoGrid* grid, const rheology::LidState& lid,
+                               double lithosphereM, double ageYears, bool magmaOceanClosed,
+                               std::span<const double> edgeSlipM,
                                core::Workers* workers = nullptr,
                                std::vector<MegathrustRupture>* outRuptures = nullptr);
 

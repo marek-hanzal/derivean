@@ -5,13 +5,17 @@
 #include "core/fn/Exact.hpp"
 #include "core/service/Workers.hpp"
 #include "geometry/constant/Sphere.hpp"
+#include "grid/type/IcoGrid.hpp"
+#include "mantle/type/MantleState.hpp"
 #include "petrology/constant/Crust.hpp"
 #include "petrology/constant/Silicate.hpp"
-#include "planet/type/Planet.hpp"
 #include "rheology/fn/LidStrength.hpp"
+#include "rheology/type/LidState.hpp"
 #include "spectral/fn/SpectralBasis.hpp"
 #include "tectonics/fn/LidCooling.hpp"
 #include "tectonics/fn/SlabGeometry.hpp"
+#include "tectonics/type/CrustState.hpp"
+#include "tectonics/type/TectonicsState.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -21,13 +25,13 @@
 
 namespace derivean::tectonics {
 
-void depositSlabCoolingToMantle(const planet::Planet& planet, std::vector<double>& slabCooling) {
-    const auto& samples = *planet.mantleSurfaceSamples;
-    const spectral::SpectralBasis& mb = planet.mantle.spectralBasis();
-    const grid::IcoGrid& grid = *planet.grid;
-    const bool hasSlabThermal = planet.tectonics.slabThermalDeficitJ.size() == std::size_t(grid.cells);
-    const double tp = planet.state.mantlePotentialKelvin;
-    const double ts = planet.climate.surfaceKelvin;
+void depositSlabCoolingToMantle(const MantleFeedbackInput& in, std::vector<double>& slabCooling) {
+    const auto samples = in.mantleSurfaceSamples;
+    const spectral::SpectralBasis& mb = in.mantle.spectralBasis();
+    const grid::IcoGrid& grid = *in.grid;
+    const bool hasSlabThermal = in.tectonics.slabThermalDeficitJ.size() == std::size_t(grid.cells);
+    const double tp = in.mantlePotentialKelvin;
+    const double ts = in.surfaceKelvin;
     const double lidBottomK = std::min(petrology::PrimordialSolidusK, tp);
     const double deltaTLid = std::max(0.0, tp - 0.5 * (ts + lidBottomK));
     if (!hasSlabThermal && !(deltaTLid > 0.0)) return;
@@ -72,10 +76,10 @@ void depositSlabCoolingToMantle(const planet::Planet& planet, std::vector<double
 
     for (int donor = 0; donor < grid.cells; ++donor) {
         const uint8_t deg = grid.degree[std::size_t(donor)];
-        const auto& donorSlabs = planet.tectonics.slabBasalt[std::size_t(donor)];
+        const auto& donorSlabs = in.tectonics.slabBasalt[std::size_t(donor)];
         bool anySlab = false;
         if (hasSlabThermal) {
-            const auto& donorDeficits = planet.tectonics.slabThermalDeficitJ[std::size_t(donor)];
+            const auto& donorDeficits = in.tectonics.slabThermalDeficitJ[std::size_t(donor)];
             for (uint8_t k = 0; k < deg; ++k) {
                 if (donorDeficits[k] > 0.0) { anySlab = true; break; }
             }
@@ -88,10 +92,10 @@ void depositSlabCoolingToMantle(const planet::Planet& planet, std::vector<double
 
         double legacyCoeff = 0.0;
         if (!hasSlabThermal) {
-            const double lidM = lithosphereDepthAt(planet, std::size_t(donor));
+            const double lidM = lithosphereDepthAt(in.lid, in.lithosphereM, std::size_t(donor));
             if (!(lidM > 0.0)) continue;
             const double area = grid.area[std::size_t(donor)];
-            const double rawBasaltM = (!planet.crust.basalt.empty() && area > 0.0) ? planet.crust.basalt[std::size_t(donor)] / area : 0.0;
+            const double rawBasaltM = (!in.crust.basalt.empty() && area > 0.0) ? in.crust.basalt[std::size_t(donor)] / area : 0.0;
             const double hb = std::max(StandardOceanBasaltM, rawBasaltM);
             legacyCoeff = UpperMantleSlabFraction * petrology::MantleDensity * petrology::SilicateHeatCapacity
                 * deltaTLid * (lidM / hb) / SlabDrainSec;
@@ -99,7 +103,7 @@ void depositSlabCoolingToMantle(const planet::Planet& planet, std::vector<double
 
         for (uint8_t k = 0; k < deg; ++k) {
             const double qDotW = hasSlabThermal
-                ? (UpperMantleSlabFraction * planet.tectonics.slabThermalDeficitJ[std::size_t(donor)][k] / SlabDrainSec)
+                ? (UpperMantleSlabFraction * in.tectonics.slabThermalDeficitJ[std::size_t(donor)][k] / SlabDrainSec)
                 : (legacyCoeff * donorSlabs[k]);
             if (!(qDotW > 0.0)) continue;
             const int overriding = grid.neighbors[std::size_t(donor)][k];
@@ -162,27 +166,27 @@ void depositSlabCoolingToMantle(const planet::Planet& planet, std::vector<double
     }
 }
 
-void updateFaultPlasticSlip(planet::Planet& planet, double dtYears,
+void updateFaultPlasticSlip(const TectonicsContext& ctx, double dtYears,
                             const rheology::LidFlow& flow, std::span<const double> edgeClosing,
                             core::Workers* workers) {
     if (flow.localizedClosing.empty() && flow.localizedOpening.empty()) return;
-    const grid::IcoGrid& grid = *planet.grid;
-    auto& history = planet.tectonics.faultPlasticSlipM;
+    const grid::IcoGrid& grid = *ctx.grid;
+    auto& history = ctx.tectonics.faultPlasticSlipM;
     if (history.size() != std::size_t(grid.cells)) history.assign(std::size_t(grid.cells), 0.0f);
     const bool hasClosing = flow.localizedClosing.size() == grid.edges.size();
     const bool hasOpening = flow.localizedOpening.size() == grid.edges.size();
-    const bool hasMantleTemp = planet.mantleTemp.size() == std::size_t(grid.cells);
-    const bool hasDamage = planet.tectonics.damage.size() == std::size_t(grid.cells);
+    const bool hasMantleTemp = ctx.mantleTemp.size() == std::size_t(grid.cells);
+    const bool hasDamage = ctx.tectonics.damage.size() == std::size_t(grid.cells);
     const auto updateFaultSlip = [&](int begin, int end) {
         for (int i = begin; i < end; ++i) {
-            const double lidM = lithosphereDepthAt(planet, std::size_t(i));
-            if (lidM <= 0.0 || planet.crust.magmaShare[std::size_t(i)] >= 1.0f) {
+            const double lidM = lithosphereDepthAt(ctx.lid, ctx.lithosphereM, std::size_t(i));
+            if (lidM <= 0.0 || ctx.crust.magmaShare[std::size_t(i)] >= 1.0f) {
                 history[std::size_t(i)] = 0.0f;
                 continue;
             }
             double rate = 0.0;
-            if (hasDamage && planet.tectonics.damage[std::size_t(i)] > 0.0f) {
-                const bool continentalRift = hasOpening && planet.crust.felsic[std::size_t(i)] > 0.0;
+            if (hasDamage && ctx.tectonics.damage[std::size_t(i)] > 0.0f) {
+                const bool continentalRift = hasOpening && ctx.crust.felsic[std::size_t(i)] > 0.0;
                 const uint8_t deg = grid.degree[std::size_t(i)];
                 const auto& cEdges = grid.cellEdges[std::size_t(i)];
                 for (uint8_t k = 0; k < deg; ++k) {
@@ -202,9 +206,9 @@ void updateFaultPlasticSlip(planet::Planet& planet, double dtYears,
                 }
             }
             if (history[std::size_t(i)] == 0.0f && rate == 0.0) continue;
-            const double anomaly = hasMantleTemp ? double(planet.mantleTemp[std::size_t(i)]) : 0.0;
-            const double localSurface = planet.climate.surfaceKelvin + planet.state.surfaceThermalResponse * anomaly;
-            const double ambientK = planet.state.mantlePotentialKelvin + anomaly;
+            const double anomaly = hasMantleTemp ? double(ctx.mantleTemp[std::size_t(i)]) : 0.0;
+            const double localSurface = ctx.surfaceKelvin + ctx.surfaceThermalResponse * anomaly;
+            const double ambientK = ctx.mantlePotentialKelvin + anomaly;
             const double interval = dtYears * rheology::lidDamageRecoveryPerYear(localSurface, ambientK);
             const double healed = -core::exact::expm1(-interval);
             const double added = rate * dtYears * (interval > 0.0 ? healed / interval : 1.0);

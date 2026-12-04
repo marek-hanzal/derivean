@@ -7,6 +7,7 @@
 #include "planet/fn/PlanetWater.hpp"
 #include "radiation/fn/PlanetClouds.hpp"
 #include "planet/fn/PlanetHeat.hpp"
+#include "planet/fn/DeepEarthContext.hpp"
 #include "planet/fn/Planet.hpp"
 #include "planet/fn/WorldQuery.hpp"
 #include "tectonics/fn/CrustWater.hpp"
@@ -20,7 +21,7 @@
 
 #include "ocean/constant/SeaLevel.hpp"
 #include "isostasy/fn/SurfaceElevation.hpp"
-#include "isostasy/fn/SurfaceCut.hpp"
+#include "tectonics/fn/CrustCut.hpp"
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -491,11 +492,11 @@ void testImpacts() {
         std::fill(basinTest.crust.magmaShare.begin(), basinTest.crust.magmaShare.end(), 0.0f);
         std::fill(basinTest.mantleTemp.begin(), basinTest.mantleTemp.end(), 0.0f);
         for (size_t i = 0; i < basinTest.crust.felsic.size(); ++i) basinTest.crust.felsic[i] = 20'000.0 * basinTest.grid->area[i];
-        isostasy::updateElevation(basinTest);
+        isostasy::updateElevation(planet::planetElevationContext(basinTest));
         const double elevBefore = basinTest.topography.elevation[0];
         basinTest.impacts.craters = {synthetic};
         require(impacts::applyCratersToPlanet(basinTest), "giant basin excavates onto L4 continental grid");
-        isostasy::updateElevation(basinTest);
+        isostasy::updateElevation(planet::planetElevationContext(basinTest));
         require(elevBefore - basinTest.topography.elevation[0] > 1400.0,
                 "giant basin post-Airy depression retains physical multi-km relief");
 
@@ -562,7 +563,7 @@ void testImpacts() {
                     coupled.tectonics.damage[0] >= 0.5f &&
                     vaporWaterVolume(coupled) > vaporBefore &&
                     coupled.ocean.surfaceWater + coupled.ledger.boundWater < surfaceAndBoundBefore &&
-                    isostasy::rockBudgetError(coupled) < 1e-12 && waterBudgetError(coupled) < 1e-12,
+                    tectonics::rockBudgetError(planet::planetRockBudgetInput(coupled)) < 1e-12 && waterBudgetError(coupled) < 1e-12,
                 "major impact emplaces conserved melt sheet, damages lithosphere, and vaporizes ocean water");
         // Verify melt sheet enthalpy encodes molten solidus+superheat (>1200 K above surface, not 200 K).
         const auto& mc0 = coupled.crust.magmaticCrust[0];

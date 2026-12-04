@@ -5,7 +5,7 @@
 #include "core/fn/Approx.hpp"
 #include "core/service/Workers.hpp"
 #include "grid/type/IcoGrid.hpp"
-#include "isostasy/fn/SurfaceCut.hpp"
+#include "tectonics/fn/CrustCut.hpp"
 #include "material/constant/Materials.hpp"
 #include "ocean/constant/SeaLevel.hpp"
 #include "ocean/fn/Marine.hpp"
@@ -54,7 +54,7 @@ double volumeAfter(const Retreat& retreat, double area, double exposed, double y
 } // namespace
 
 void erodeCoasts(const CoastErosionInput& input, double dtYears, core::Workers* workers,
-                 std::span<hydrology::RiverExchange> exchange) {
+                 std::span<tectonics::SurfaceExchange> exchange) {
     auto& ocean = input.ocean;
     if (dtYears <= 0.0 || ocean.surfaceWater <= 0.0) return;
     const auto& grid = input.grid;
@@ -131,8 +131,8 @@ void erodeCoasts(const CoastErosionInput& input, double dtYears, core::Workers* 
             if (solid <= 0.0) continue;
             const double area = grid.area[i];
             const double lavaM = crust.magmaticCrust.empty() ? 0.0 : crust.magmaticCrust[i].lava.volume / area;
-            const double cover = isostasy::sedimentVolume(crust, size_t(i));
-            const double residue = crust.alteredCrust.empty() ? 0.0 : isostasy::residueVolume(crust.alteredCrust[i].residue);
+            const double cover = tectonics::sedimentVolume(crust, size_t(i));
+            const double residue = crust.alteredCrust.empty() ? 0.0 : tectonics::residueVolume(crust.alteredCrust[i].residue);
             const material::Material rock = crust.felsic[i] > 0.0 ? material::Material::Granite
                                 : crust.basalt[i] > 0.0 ? material::Material::Basalt
                                 : material::Material::Eclogite;
@@ -200,7 +200,7 @@ void erodeCoasts(const CoastErosionInput& input, double dtYears, core::Workers* 
         for (const Retreat* result : {&cuts[i].cover, &cuts[i].bedrock}) {
             if (result->volume <= 0.0) continue;
             const auto prior = !exchange.empty() ? cellStocks(idx) : std::array<double, 4>{};
-            const auto cut = isostasy::cutSurface(crust, grid.area, idx, result->volume);
+            const auto cut = tectonics::cutSurface(crust, grid.area, idx, result->volume);
             if (!exchange.empty()) {
                 const auto after = cellStocks(idx);
                 for (size_t part = 0; part < prior.size(); ++part)
@@ -221,7 +221,7 @@ void erodeCoasts(const CoastErosionInput& input, double dtYears, core::Workers* 
             }
             releasedWater += cut.water;
             input.eroded += cut.volume;
-            input.deposited += isostasy::sedimentVolume(cut.felsic, cut.basalt);
+            input.deposited += tectonics::sedimentVolume(cut.felsic, cut.basalt);
         }
     }
     tectonics::releaseBoundWaterToSurface(crust.alteredCrust, input.boundWater, ocean.surfaceWater, releasedWater);

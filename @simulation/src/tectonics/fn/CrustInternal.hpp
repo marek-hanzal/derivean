@@ -1,12 +1,10 @@
 #pragma once
 
+#include "tectonics/type/TectonicsContext.hpp"
+
 #include <cstddef>
 #include <utility>
 #include <vector>
-
-namespace derivean::planet {
-struct Planet;
-} // namespace derivean::planet
 
 namespace derivean::core { class Workers; }
 
@@ -46,15 +44,15 @@ struct CrustExchangeContext {
 
 struct ColumnLoad;
 
-void evolveCratonKeelAndLid(planet::Planet& planet, std::size_t idx, const ColumnLoad& column,
+void evolveCratonKeelAndLid(const CrustExchangeInput& in, std::size_t idx, const ColumnLoad& column,
                             double area, double rigidDepth, double remelted, double founderedBasalt,
                             double founderedResidue, double mTemp, double ambientK, double surfaceK,
                             double lidBaseK, const CrustExchangeContext& ctx, CrustExchangeBlockResult& res);
 
-void exchangeCrustCell(planet::Planet& planet, std::size_t idx, const CrustExchangeContext& ctx,
+void exchangeCrustCell(const CrustExchangeInput& in, std::size_t idx, const CrustExchangeContext& ctx,
                        CrustExchangeBlockResult& res);
 
-void stepCrustChannelFlow(planet::Planet& planet, double dtYears, double seconds, double radScale,
+void stepCrustChannelFlow(const CrustExchangeInput& in, double dtYears, double seconds, double radScale,
                           core::Workers* workers);
 
 } // namespace derivean::tectonics

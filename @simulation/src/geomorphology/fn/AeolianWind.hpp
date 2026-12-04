@@ -1,6 +1,6 @@
 #pragma once
 
-#include "hydrology/type/RiverExchange.hpp"
+#include "tectonics/type/SurfaceExchange.hpp"
 
 #include <span>
 
@@ -21,6 +21,6 @@ struct AeolianWindStep {
 // If provided, exchanges accumulate cover deflation and deposition per cell.
 AeolianWindStep transportSand(planet::Planet& planet, double years, bool annualClimate,
                               core::Workers* workers = nullptr,
-                              std::span<hydrology::RiverExchange> exchange = {});
+                              std::span<tectonics::SurfaceExchange> exchange = {});
 
 } // namespace derivean::geomorphology

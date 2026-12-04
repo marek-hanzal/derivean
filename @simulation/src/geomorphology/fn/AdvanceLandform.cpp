@@ -40,7 +40,7 @@ void advanceLandform(planet::Planet& planet, core::Workers* workers, double step
     // authoritative fluvial, coastal, or aeolian exchange is present (no multi-Myr lag).
     const bool routing = runoffAvailable &&
         std::any_of(planet.hydrology.landformExchange.begin(), planet.hydrology.landformExchange.end(),
-            [](const hydrology::RiverExchange& cell) {
+            [](const tectonics::SurfaceExchange& cell) {
                 return cell.removedM3 != std::array<double, 4>{} || cell.depositedM3 != std::array<double, 2>{};
             });
     const bool moving = previous && stepYears > 0.0
@@ -179,7 +179,7 @@ void advanceLandform(planet::Planet& planet, core::Workers* workers, double step
             for (int i = begin; i < end; ++i)
                 detail::placeRegionalExchange(detail, columns, flow, planet.hydrology.landformExchange[size_t(i)], *next, i);
         });
-        std::fill(planet.hydrology.landformExchange.begin(), planet.hydrology.landformExchange.end(), hydrology::RiverExchange{});
+        std::fill(planet.hydrology.landformExchange.begin(), planet.hydrology.landformExchange.end(), tectonics::SurfaceExchange{});
     } else {
         profile::ScopedTimer t(prof ? &prof->landformAdvectUs : nullptr);
         auto& affectedOwners = ws.affectedOwners;

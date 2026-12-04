@@ -6,7 +6,7 @@
 #include "petrology/constant/Crust.hpp"
 #include "physics/constant/Earth.hpp"
 #include "ocean/fn/Marine.hpp"
-#include "isostasy/fn/SurfaceCut.hpp"
+#include "tectonics/fn/CrustCut.hpp"
 #include "weather/constant/Weather.hpp"
 
 #include <algorithm>
@@ -37,7 +37,7 @@ ImpactEnvironment impactEnvironment(const planet::Planet& planet, size_t cell) {
     double rockDensity = 2700.0;
     if (planet.grid && cell < n && planet.crust.felsic.size() == n && planet.crust.basalt.size() == n) {
         const double area = planet.grid->area[cell];
-        const double sedM = planet.crust.sediment.size() == n ? isostasy::sedimentVolume(planet, cell) / area : 0.0;
+        const double sedM = planet.crust.sediment.size() == n ? tectonics::sedimentVolume(planet.crust, cell) / area : 0.0;
         const double felM = planet.crust.felsic[cell] / area;
         const double basM = planet.crust.basalt[cell] / area;
         constexpr double SampleDepthM = 15'000.0;

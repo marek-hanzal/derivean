@@ -52,7 +52,7 @@ double estimateSeaIceFraction(const planet::Planet& planet) {
 } // namespace
 
 void stepCarbon(planet::Planet& planet, double dtYears, core::Workers* workers,
-                std::span<const hydrology::RiverExchange> stepExchange) {
+                std::span<const tectonics::SurfaceExchange> stepExchange) {
     auto& carbon = planet.carbon;
     if (carbon.inventoryMol <= 0.0) return;
 

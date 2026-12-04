@@ -1,7 +1,7 @@
 #include "tectonics/fn/SubductionInternal.hpp"
 
-#include "planet/type/Planet.hpp"
 #include "tectonics/fn/CrustWater.hpp"
+#include "tectonics/type/CrustState.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -9,11 +9,11 @@
 
 namespace derivean::tectonics {
 
-bool collectAndBoundStagedJobs(planet::Planet& planet, std::size_t initialPaths, std::span<double> edgeFlux,
+bool collectAndBoundStagedJobs(const SubductionContext& scx, std::size_t initialPaths, std::span<double> edgeFlux,
                                SubductionScratch& sc, SubductionTotals& totals, double& initialCarbonate) {
-    const int n = planet.grid->cells;
-    auto& paths = planet.tectonics.underthrust;
-    auto& slabPullMass = planet.tectonics.slabPullMass;
+    const int n = scx.grid->cells;
+    auto& paths = scx.tectonics.underthrust;
+    auto& slabPullMass = scx.tectonics.slabPullMass;
     sc.allStaged.clear();
     std::size_t stagedCount = 0;
     for (const auto& out : sc.blockOuts) stagedCount += out.staged.size();
@@ -38,8 +38,8 @@ bool collectAndBoundStagedJobs(planet::Planet& planet, std::size_t initialPaths,
                 edgeFlux[std::size_t(fd.edgeIndex)] = ef - efSign * std::min(std::abs(ef), fd.swept);
             }
         }
-        for (const auto& [cell, f] : out.accreted) planet.crust.felsic[std::size_t(cell)] += f;
-        for (const auto& [cell, bs] : out.accretedBasaltSed) planet.crust.basaltSediment[std::size_t(cell)] += bs;
+        for (const auto& [cell, f] : out.accreted) scx.crust.felsic[std::size_t(cell)] += f;
+        for (const auto& [cell, bs] : out.accretedBasaltSed) scx.crust.basaltSediment[std::size_t(cell)] += bs;
         for (const auto& pi : out.pullInits) {
             if (slabPullMass.empty()) slabPullMass.resize(std::size_t(n));
             slabPullMass[std::size_t(pi.cell)][pi.side] += pi.mass;
@@ -63,12 +63,12 @@ bool collectAndBoundStagedJobs(planet::Planet& planet, std::size_t initialPaths,
     }
 
     // Commit Phase 1 bound-water withdrawals before Phase 2 reattaches exhumed slab
-    // water to planet.crust.alteredCrust, so exhaustion rounding never inspects post-return stock.
-    releaseBoundWater(planet, totals.sinkingWater, CrustWaterDestination::Slab);
+    // water to crust.alteredCrust, so exhaustion rounding never inspects post-return stock.
+    releaseBoundWater(scx.crust.alteredCrust, scx.water, totals.sinkingWater, CrustWaterDestination::Slab);
 
     // Explicitly bound shallow-slab carbonate against available surface carbonateMol before
     // Phase 2 stages parcels into underthrust paths, eliminating any silent conservation clamp.
-    initialCarbonate = planet.carbon.carbonateMol;
+    initialCarbonate = scx.carbonateMol;
     if (totals.shallowCarbon > initialCarbonate && totals.shallowCarbon > 0.0) {
         const double scale = initialCarbonate / totals.shallowCarbon;
         totals.shallowCarbon = 0.0;

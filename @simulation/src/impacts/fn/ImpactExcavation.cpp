@@ -11,7 +11,7 @@
 #include "radiation/fn/WaterPhase.hpp"
 #include "tectonics/fn/CrustWater.hpp"
 #include "ocean/fn/Marine.hpp"
-#include "isostasy/fn/SurfaceCut.hpp"
+#include "tectonics/fn/CrustCut.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -140,9 +140,9 @@ bool applyCratersToPlanet(planet::Planet& planet) {
                 // The excavation solver transports solid sediment. It stops
                 // at an intrusion instead of taking the residue under it.
                 if (magma.intrusion.volume + magma.felsic.volume > 0.0)
-                    rockVolume = std::min(rockVolume, isostasy::sedimentVolume(planet, i) + planet.crust.felsic[i] + planet.crust.basalt[i]);
+                    rockVolume = std::min(rockVolume, tectonics::sedimentVolume(planet.crust, i) + planet.crust.felsic[i] + planet.crust.basalt[i]);
             }
-            const auto cut = isostasy::cutSurface(planet, i, rockVolume);
+            const auto cut = tectonics::cutSurface(planet.crust, planet.grid->area, i, rockVolume);
             double ejectFelsic = cut.felsic;
             double ejectBasalt = cut.basalt;
             // Authoritative impact melt sheet emplacement into magmaticCrust (Grieve & Cintala 1992):
@@ -180,7 +180,8 @@ bool applyCratersToPlanet(planet::Planet& planet) {
             releasedWater += cut.water;
             ocean::placeSurfaceWater(planet.ocean, planet.hydrology.freshwaterCellM3, planet.hydrology.freshwaterVolume, i, cut.water);
         }
-        tectonics::releaseBoundWater(planet, releasedWater, tectonics::CrustWaterDestination::Surface);
+        tectonics::releaseBoundWaterToSurface(planet.crust.alteredCrust, planet.ledger.boundWater,
+                                              planet.ocean.surfaceWater, releasedWater);
         // Giant impact ocean vaporization (Sleep et al. 1989; Zahnle & Sleep 2006):
         // ~15% of impact kinetic energy flash-boils ocean water into atmospheric vapor,
         // conserving total planetary water inventory identically and updating surface pressure.

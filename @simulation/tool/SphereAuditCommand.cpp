@@ -25,7 +25,8 @@
 #include "tectonics/fn/Tectonics.hpp"
 
 #include "ocean/constant/SeaLevel.hpp"
-#include "isostasy/fn/SurfaceCut.hpp"
+#include "planet/fn/DeepEarthContext.hpp"
+#include "tectonics/fn/CrustCut.hpp"
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -149,7 +150,7 @@ TerrainArtifactDiag measureTerrainArtifacts(const planet::Planet& p) {
 }
 
 std::string checkFailFastGuardrails(const planet::Planet& p, const TerrainArtifactDiag& td, double uLidCmYr, double felKm, double basMeanKm) {
-    const double rErr = isostasy::rockBudgetError(p), wErr = waterBudgetError(p);
+    const double rErr = tectonics::rockBudgetError(planetRockBudgetInput(p)), wErr = waterBudgetError(p);
     const double cErr = carbon::carbonBudgetError(p), caErr = carbon::calciumBudgetError(p);
     if (!std::isfinite(p.state.mantlePotentialKelvin) || !std::isfinite(p.climate.surfaceKelvin) || !std::isfinite(uLidCmYr))
         return "non-finite state detected";
@@ -185,7 +186,7 @@ void printRow(const planet::Planet& p, double wallSec, double* outULidCmYr = nul
     for (int i = 0; i < n; ++i) {
         const double a = grid.area[i];
         area += a;
-        const double lid = tectonics::lithosphereDepthAt(p, size_t(i));
+        const double lid = tectonics::lithosphereDepthAt(p.lid, p.state.lithosphereM, size_t(i));
         const double bM = p.crust.basalt[i] / a;
         const double fM = p.crust.felsic[i] / a;
         basKm[size_t(i)] = bM / 1000.0;
@@ -208,10 +209,10 @@ void printRow(const planet::Planet& p, double wallSec, double* outULidCmYr = nul
         const double v2 = dot(p.lid.velocity[i], p.lid.velocity[i]);
         u2 += a * v2;
         if (double(p.lid.strainRate[i]) / astronomy::JulianYear > 1.0e-15) deformArea += a;
-        const auto load = tectonics::columnLoadAt(p, size_t(i));
+        const auto load = tectonics::columnLoadAt(planetColumnLoadView(p), size_t(i));
         if (!load.sinking.continental && load.sinking.eclogiteExcessKgM2 > 0.0) subArea += a;
-        slabVol += tectonics::slabVolumeAt(p, size_t(i));
-        const geometry::Vec3 pull = tectonics::slabPullForceAt(p, size_t(i));
+        slabVol += tectonics::slabVolumeAt(p.tectonics, size_t(i));
+        const geometry::Vec3 pull = tectonics::slabPullForceAt(*p.grid, p.lid, p.tectonics, p.state.lithosphereM, size_t(i));
         pullSum += length(pull);
         const auto ms = mantle::sampleMantleAt(p.mantle, grid.centre[i], (*p.mantleCellSamples)[i]);
         dragSum += a * petrology::BasalDrag * length(ms.velocity - p.lid.velocity[i]) / astronomy::JulianYear;
@@ -350,7 +351,7 @@ int sphereAuditCommand(const Arguments& arguments) {
         const double bKm = (planet.crust.basalt[i] / a) / 1000.0;
         sedSum += planet.crust.sediment[i] / 1000.0;
         totalAreaSum += a;
-        deepSlabKm3 += tectonics::slabVolumeAt(planet, size_t(i)) / 1e9;
+        deepSlabKm3 += tectonics::slabVolumeAt(planet.tectonics, size_t(i)) / 1e9;
         maxFelKm = std::max(maxFelKm, fKm);
         if (fKm >= 8.0) { contFelSum += a * fKm; contAreaSum += a; }
         else {
@@ -387,7 +388,7 @@ int sphereAuditCommand(const Arguments& arguments) {
     size_t nVents = planet.volcanism.vents.size(), nDryVents = 0;
     for (const auto& v : planet.volcanism.vents) if (!v.site.submarine) ++nDryVents;
     std::printf("Final budgets: rock=%.3e water=%.3e carbon=%.3e calcium=%.3e underthrust=%zu vents=%zu(dry=%zu)\n",
-        isostasy::rockBudgetError(planet), waterBudgetError(planet), carbon::carbonBudgetError(planet), carbon::calciumBudgetError(planet),
+        tectonics::rockBudgetError(planetRockBudgetInput(planet)), waterBudgetError(planet), carbon::carbonBudgetError(planet), carbon::calciumBudgetError(planet),
         planet.tectonics.underthrust.size(), nVents, nDryVents);
     std::printf("Water split %%: surf=%.1f ice=%.1f vap=%.1f esc=%.1f mantle=%.1f bound=%.1f slab=%.1f magma=%.1f\n",
         planet.ocean.surfaceWater * invW, planet.ledger.iceSheetWater * invW, vaporWaterVolume(planet) * invW,
@@ -424,7 +425,7 @@ int sphereAuditCommand(const Arguments& arguments) {
             trenchCell[size_t(e.left)] = 1;
             trenchCell[size_t(e.right)] = 1;
         }
-        const double basaltFrac = magmatism::mantleBasaltFraction(planet);
+        const double basaltFrac = magmatism::mantleBasaltFraction(planet.ledger.initialBasalt, planet.ledger.interiorBasalt, planet.state.mantlePotentialKelvin);
         const double pot = planet.state.mantlePotentialKelvin;
         const double mantleMass = totalAreaSum * (mantle::mantleSolidMassKgM2(pot) + mantle::mantleMeltMassKgM2(pot));
         const double solidMass = totalAreaSum * mantle::mantleSolidMassKgM2(pot);
@@ -454,7 +455,7 @@ int sphereAuditCommand(const Arguments& arguments) {
                 if (adjTrench) trenchAdjDivKm2Yr += dA;
                 if (hasNegNbr) dipoleDivKm2Yr += dA;
             }
-            const auto ms = magmatism::mantleMeltSupply(planet, i, {}, 1.0, &wLookup, basaltFrac);
+            const auto ms = magmatism::mantleMeltSupply(planetMeltSupplyContext(planet), i, {}, 1.0, &wLookup, basaltFrac);
             riftRidgeKm3Yr += ms.ridgeOpenVolume / 1.0e9;
             intactRidgeKm3Yr += std::max(0.0, ms.magma.volume - ms.buoyantVolume - ms.ridgeOpenVolume) / 1.0e9;
             carbonSrcKm3Yr += ms.carbonSourceVolume / 1.0e9;

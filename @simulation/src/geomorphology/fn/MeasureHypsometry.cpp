@@ -5,7 +5,7 @@
 #include "planet/type/Planet.hpp"
 #include "tectonics/fn/ColumnLoad.hpp"
 #include "tectonics/fn/LidCooling.hpp"
-#include "isostasy/fn/SurfaceCut.hpp"
+#include "tectonics/fn/CrustCut.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -101,9 +101,9 @@ Hypsometry measureHypsometry(const planet::Planet& planet) {
         const double rel = h.hasOcean ? double(planet.topography.elevation[idx]) - planet.ocean.seaLevel : double(planet.topography.elevation[idx]);
         const double fKm = (!planet.crust.felsic.empty() ? planet.crust.felsic[idx] / a : 0.0) / 1000.0;
         const double bKm = (!planet.crust.basalt.empty() ? planet.crust.basalt[idx] / a : 0.0) / 1000.0;
-        const double sKm = (!planet.crust.sediment.empty() ? isostasy::sedimentVolume(planet, idx) / a : 0.0) / 1000.0;
-        const double lidKm = tectonics::lithosphereDepthAt(planet, idx) / 1000.0;
-        const double keel = tectonics::cratonShareAt(planet, idx);
+        const double sKm = (!planet.crust.sediment.empty() ? tectonics::sedimentVolume(planet.crust, idx) / a : 0.0) / 1000.0;
+        const double lidKm = tectonics::lithosphereDepthAt(planet.lid, planet.state.lithosphereM, idx) / 1000.0;
+        const double keel = tectonics::cratonShareAt(planet.crust, idx);
 
         if (isOcean) {
             oceanArea += a;
@@ -185,12 +185,12 @@ Hypsometry measureHypsometry(const planet::Planet& planet) {
             const double ma = grid.area[mi];
             h.maxCellFelKm = (!planet.crust.felsic.empty() ? planet.crust.felsic[mi] / ma : 0.0) / 1000.0;
             h.maxCellBasKm = (!planet.crust.basalt.empty() ? planet.crust.basalt[mi] / ma : 0.0) / 1000.0;
-            h.maxCellSedKm = (!planet.crust.sediment.empty() ? isostasy::sedimentVolume(planet, mi) / ma : 0.0) / 1000.0;
+            h.maxCellSedKm = (!planet.crust.sediment.empty() ? tectonics::sedimentVolume(planet.crust, mi) / ma : 0.0) / 1000.0;
             h.maxCellMagmaKm = (!planet.crust.magmaticCrust.empty()
                 ? (planet.crust.magmaticCrust[mi].lava.volume + planet.crust.magmaticCrust[mi].intrusion.volume
                    + planet.crust.magmaticCrust[mi].felsic.volume) / ma
                 : 0.0) / 1000.0;
-            h.maxCellLidKm = tectonics::lithosphereDepthAt(planet, mi) / 1000.0;
+            h.maxCellLidKm = tectonics::lithosphereDepthAt(planet.lid, planet.state.lithosphereM, mi) / 1000.0;
         }
     }
     if (oceanArea > 0.0) {

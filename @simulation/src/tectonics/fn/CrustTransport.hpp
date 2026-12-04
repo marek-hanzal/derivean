@@ -1,16 +1,14 @@
 #pragma once
 
-#include <span>
+#include "tectonics/type/TectonicsContext.hpp"
 
-namespace derivean::planet {
-struct Planet;
-} // namespace derivean::planet
+#include <span>
 
 namespace derivean::core { class Workers; }
 
 namespace derivean::tectonics {
 
-void moveCrust(planet::Planet& planet, std::span<const double> flux, double dtYears, core::Workers* workers,
-               bool writeDivergence = true);
+void moveCrust(const CrustTransportContext& ctx, std::span<const double> flux, double dtYears,
+               core::Workers* workers, bool writeDivergence = true);
 
 } // namespace derivean::tectonics

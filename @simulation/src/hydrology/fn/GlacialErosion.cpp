@@ -8,7 +8,7 @@
 #include "physics/constant/Earth.hpp"
 #include "planet/type/Planet.hpp"
 #include "ocean/fn/Marine.hpp"
-#include "isostasy/fn/SurfaceCut.hpp"
+#include "tectonics/fn/CrustCut.hpp"
 
 #include <algorithm>
 #include <array>
@@ -86,8 +86,8 @@ GlacialBasalState evaluateGlacialBasalState(const planet::Planet& planet, size_t
     return {uSlideMYr, hIceM, basalMeltMYr};
 }
 
-isostasy::SurfaceCut entrainGlacialBed(planet::Planet& planet, size_t cell, double drop,
-                                  double slideSpeedMYr, double dtYears, RiverExchange* exchange) {
+tectonics::SurfaceCut entrainGlacialBed(planet::Planet& planet, size_t cell, double drop,
+                                  double slideSpeedMYr, double dtYears, tectonics::SurfaceExchange* exchange) {
     if (!(drop > 0.0) || !(slideSpeedMYr > 0.0) || !(dtYears > 0.0)) return {};
     // Hallet (1979) / Herman et al. (2015) / Koppes et al. (2015) sliding-velocity abrasion law
     // E_g = K_g * u_s^2 with K_g = 2.7e-7 yr/m (Herman et al. 2015 Science, l ≈ 2.02).
@@ -107,8 +107,8 @@ isostasy::SurfaceCut entrainGlacialBed(planet::Planet& planet, size_t cell, doub
                           planet.crust.sediment[cell], planet.crust.basaltSediment[cell]};
     };
     const auto prior = exchange ? stocks() : std::array<double, 4>{};
-    const auto coverCut = isostasy::cutCover(planet, cell, removed);
-    const auto rockCut = isostasy::cutBedrock(planet, cell, std::max(0.0, removed - coverCut.volume));
+    const auto coverCut = tectonics::cutCover(planet.crust, cell, removed);
+    const auto rockCut = tectonics::cutBedrock(planet.crust, planet.grid->area, cell, std::max(0.0, removed - coverCut.volume));
     if (exchange) {
         const auto after = stocks();
         for (size_t part = 0; part < prior.size(); ++part) exchange->removedM3[part] += prior[part] - after[part];
@@ -132,8 +132,8 @@ double snowSublimationMYr(double kelvin) {
 }
 
 void routeGlacialCell(planet::Planet& planet, RiverWorkspace& ws, size_t i, int32_t below,
-                      double dtYears, const SedimentLoad& incoming, RiverExchange* transfers,
-                      isostasy::SurfaceCut& entrained, SedimentLoad& outgoing, double& releasedWater) {
+                      double dtYears, const SedimentLoad& incoming, tectonics::SurfaceExchange* transfers,
+                      tectonics::SurfaceCut& entrained, SedimentLoad& outgoing, double& releasedWater) {
     const grid::IcoGrid& grid = *planet.grid;
     const size_t j = size_t(below);
     const int32_t edgeIdx = ws.flow.downstreamEdge[i];

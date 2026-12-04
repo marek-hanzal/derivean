@@ -6,6 +6,7 @@
 #include "ocean/constant/SeaLevel.hpp"
 #include "petrology/constant/Crust.hpp"
 #include "physics/constant/Water.hpp"
+#include "planet/fn/DeepEarthContext.hpp"
 #include "profile/fn/StepProfile.hpp"
 
 #include <algorithm>
@@ -44,7 +45,7 @@ void equilibrateElevationAndWater(Planet& planet, profile::StepProfile* prof, co
                                   const SettleFn& settleWater, bool skipFirstElevation = false) {
     const auto runElevation = [&] {
         profile::ScopedTimer timer(prof ? &prof->elevationUs : nullptr);
-        isostasy::updateElevation(planet, workers);
+        isostasy::updateElevation(planetElevationContext(planet), workers);
     };
     if (!settleNeeded || planet.ocean.surfaceWater <= 0.0) {
         if (!skipFirstElevation) runElevation();

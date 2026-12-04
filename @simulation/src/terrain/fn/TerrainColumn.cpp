@@ -5,7 +5,8 @@
 #include "grid/fn/IcoGrid.hpp"
 #include "hydrology/fn/RiverWater.hpp"
 #include "impacts/fn/Impacts.hpp"
-#include "isostasy/fn/SurfaceCut.hpp"
+#include "planet/fn/DeepEarthContext.hpp"
+#include "tectonics/fn/CrustCut.hpp"
 #include "ocean/constant/SeaLevel.hpp"
 #include "ocean/fn/Marine.hpp"
 #include "petrology/constant/Crust.hpp"
@@ -64,7 +65,7 @@ TerrainColumn sampleTerrain(const planet::Planet& planet, const grid::TriangleSa
         const size_t i = size_t(tri.v[k]);
         const double weight = tri.w[k] / grid.area[i];
         const double basaltScale = (canEvalLoad && planet.crust.basalt[i] > 0.0)
-            ? (petrology::BasaltDensity / tectonics::columnLoadAt(planet, i).basaltDensityKgM3)
+            ? (petrology::BasaltDensity / tectonics::columnLoadAt(planet::planetColumnLoadView(planet), i).basaltDensityKgM3)
             : 1.0;
         column.basaltM += weight * planet.crust.basalt[i] * basaltScale;
         if (!planet.crust.magmaticCrust.empty()) {
@@ -73,7 +74,7 @@ TerrainColumn sampleTerrain(const planet::Planet& planet, const grid::TriangleSa
             column.felsicIntrusionM += weight * magma.felsic.volume;
             column.maficIntrusionM += weight * magma.intrusion.volume;
         }
-        if (!planet.crust.alteredCrust.empty()) column.residueM += weight * isostasy::residueVolume(planet.crust.alteredCrust[i].residue);
+        if (!planet.crust.alteredCrust.empty()) column.residueM += weight * tectonics::residueVolume(planet.crust.alteredCrust[i].residue);
     }
     column.temperatureK = grid::sampleField(planet.climate.temperature, tri);
     column.precipitation = grid::sampleField(planet.climate.precipitation, tri);

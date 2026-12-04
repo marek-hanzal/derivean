@@ -1,8 +1,10 @@
 #pragma once
 
+#include "magmatism/fn/HeatPipes.hpp"
 #include "magmatism/fn/MeltSupply.hpp"
 #include "magmatism/type/ProvinceEruption.hpp"
 #include "petrology/fn/DikeAscent.hpp"
+#include "tectonics/type/CrustAlteration.hpp"
 #include "tectonics/type/MagmaticCrust.hpp"
 
 #include <array>
@@ -18,10 +20,6 @@ struct PlumeSample;
 namespace derivean::core {
 class Workers;
 } // namespace derivean::core
-
-namespace derivean::planet {
-struct Planet;
-} // namespace derivean::planet
 
 namespace derivean::magmatism {
 
@@ -100,23 +98,23 @@ double exsolveWater(tectonics::MagmaticStock& melt, tectonics::MagmaticStock& cr
 double exsolveCarbon(tectonics::MagmaticStock& melt, double pressurePa, double densityKgM3);
 tectonics::MagmaticStock remeltBasalt(const tectonics::MagmaticStock& cooling, double layerVolume, double surfaceKelvin);
 
-double absorbArcSlabWater(planet::Planet& planet, std::span<const MeltSupply> arrival,
+double absorbArcSlabWater(const HeatPipesContext& ctx, std::span<const MeltSupply> arrival,
                           double fraction, std::vector<double>& arcWaterAbsorbed);
 
 StreamExtrusionResult computeStreamExtrusion(
-    const planet::Planet& planet, int cell, const MeltSupply& supply, const mantle::PlumeSample& plumeHit,
+    const HeatPipesContext& ctx, int cell, const MeltSupply& supply, const mantle::PlumeSample& plumeHit,
     double volume, double enthalpy, double ridgeOpenPart, double arcPart, double bgPart,
     double ridgeMantleWater, double arcTotalWater, double arcSlabWater, double bgMantleWater,
     double area, double depth, double seconds, double localSurface, double surfacePressure,
     double sedM, double felsicM, double basaltM, double felsicCover, double sedimentCover);
 
 ArcFractionationOutput fractionateArcIntrusive(
-    const planet::Planet& planet, int cell, const tectonics::MagmaticStock& intrusive,
+    const HeatPipesContext& ctx, int cell, const tectonics::MagmaticStock& intrusive,
     double arcIntrusiveVol, double arcIntrusiveSlabWater, double arcIntrusiveWater,
     double surfacePressure, double coverMass, double area, double localSurface,
     tectonics::CrustAlteration* alteration, MeltTransfer& transfer);
 
-MeltSupply collectAndScaleMeltDemand(const planet::Planet& planet,
+MeltSupply collectAndScaleMeltDemand(const HeatPipesContext& ctx,
                                      std::span<const tectonics::ArcSupply> arc,
                                      double dtYears, double seconds, double planetArea,
                                      int cellsPerBlock, int blocks, core::Workers* workers,
@@ -125,7 +123,7 @@ MeltSupply collectAndScaleMeltDemand(const planet::Planet& planet,
 void drainSubLidMagma(tectonics::MagmaticCrust& hot, double area, double depth, MeltTransfer& transfer);
 
 void exsolveAndCommitCellMagma(
-    planet::Planet& planet, int cell, tectonics::MagmaticCrust& hot,
+    const HeatPipesContext& ctx, int cell, tectonics::MagmaticCrust& hot,
     tectonics::MagmaticStock& crystallizedIntrusion, tectonics::MagmaticStock& crystallizedLava,
     tectonics::MagmaticStock& crystallizedFelsic, double earlyMaficCumulate,
     const tectonics::MagmaticStock& basalMelt, double reactionConductedHeat,
@@ -134,7 +132,7 @@ void exsolveAndCommitCellMagma(
     double coverMass, double felsicCover, double sedimentCover, double surfacePressure,
     tectonics::CrustAlteration* alteration, MeltTransfer& transfer, std::vector<double>& waterAtVent);
 
-void emplaceHeatPipesBlock(planet::Planet& planet, int begin, int end,
+void emplaceHeatPipesBlock(const HeatPipesContext& ctx, int begin, int end,
                            std::span<const MeltSupply> arrival, std::span<const double> arcWaterAbsorbed,
                            double fraction, double waterPerSourceVolume, double carbonPerSourceVolume,
                            double dtYears, double seconds, double diffusionDepth,
@@ -142,7 +140,7 @@ void emplaceHeatPipesBlock(planet::Planet& planet, int begin, int end,
                            double& localErupted, std::vector<ActiveVolcanicCell>& localActive);
 
 std::vector<ProvinceEruptionPulse> clusterVolcanicProvinces(
-    const planet::Planet& planet, double dtYears,
+    const HeatPipesContext& ctx, double dtYears,
     std::span<const std::vector<ActiveVolcanicCell>> blockActive);
 
 } // namespace derivean::magmatism

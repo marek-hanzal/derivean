@@ -8,7 +8,7 @@
 #include "petrology/fn/BasaltCarbonSolubility.hpp"
 #include "petrology/fn/MagmaticWater.hpp"
 #include "physics/constant/Earth.hpp"
-#include "planet/type/Planet.hpp"
+#include "tectonics/type/CrustState.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -110,9 +110,9 @@ tectonics::MagmaticStock remeltBasalt(const tectonics::MagmaticStock& cooling, d
     return {melted, melted * rockEnthalpy};
 }
 
-double magmaticCrustCarbonMol(const planet::Planet& planet) {
+double magmaticCrustCarbonMol(const tectonics::CrustState& crust) {
     double total = 0.0;
-    for (const auto& m : planet.crust.magmaticCrust)
+    for (const auto& m : crust.magmaticCrust)
         total += m.intrusion.carbonMol + m.lava.carbonMol + m.felsic.carbonMol;
     return total;
 }

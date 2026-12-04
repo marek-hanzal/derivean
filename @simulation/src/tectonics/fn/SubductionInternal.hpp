@@ -2,11 +2,12 @@
 
 #include "grid/type/IcoGrid.hpp"
 #include "mantle/fn/Mantle.hpp"
-#include "rheology/fn/Rheology.hpp"
 #include "tectonics/fn/SlabPath.hpp"
+#include "tectonics/fn/Subduction.hpp"
 #include "tectonics/type/CrustAlteration.hpp"
 #include "tectonics/type/MagmaticCrust.hpp"
 #include "tectonics/type/SubductionScratch.hpp"
+#include "tectonics/type/TectonicsContext.hpp"
 #include "tectonics/type/TectonicsState.hpp"
 
 #include <array>
@@ -15,10 +16,6 @@
 #include <memory>
 #include <span>
 #include <vector>
-
-namespace derivean::planet {
-struct Planet;
-} // namespace derivean::planet
 
 namespace derivean::core { class Workers; }
 
@@ -77,46 +74,46 @@ void supplySedimentMelt(std::span<MagmaticCrust> magma, const grid::TriangleSamp
 void relaminateFelsic(std::span<double> felsic, const grid::TriangleSample& wedge, double volume);
 SlabWater withdrawSlabHydration(CrustAlteration& crust, double area, double basalt, double attached, double swept);
 
-SlabDynamics slabDynamicsForContact(const planet::Planet& planet, const rheology::SlabForcingView& view,
+SlabDynamics slabDynamicsForContact(const SlabForcingContext& ctx, const SlabForcingView& view,
                                     int donor, int overriding, const grid::IcoEdge& edge);
-void applyMegathrustCompliance(planet::Planet& planet, const rheology::SlabForcingView& view,
-                               rheology::SlabForcingResult& out, core::Workers* workers);
+void applyMegathrustCompliance(const SlabForcingContext& ctx, const SlabForcingView& view,
+                               SlabForcingResult& out, core::Workers* workers);
 
-SlabDynamics slabDynamicsForEdge(const planet::Planet& planet, const SubductionIntakeContext& ctx,
+SlabDynamics slabDynamicsForEdge(const SubductionContext& scx, const SubductionIntakeContext& ctx,
                                  const SubductionScratch& sc, int donor, int overriding, const grid::IcoEdge& edge);
 double forcedSlideM(const grid::IcoEdge& edge, double compression, double donorLid, double intactElasticThicknessM,
                     double damage, double faultPlasticM, double massExcess, double attachedExcess, double wantedM,
                     double dipRad);
-DonorEdgeSelection selectDonorEdges(const planet::Planet& planet, const SubductionIntakeContext& ctx,
+DonorEdgeSelection selectDonorEdges(const SubductionContext& scx, const SubductionIntakeContext& ctx,
                                     const SubductionScratch& sc, int i, SubductionBlockOut& out);
 
-void prepareSubductionColumns(const planet::Planet& planet, std::span<const uint8_t> openedCells,
+void prepareSubductionColumns(const SubductionContext& scx, std::span<const uint8_t> openedCells,
                               std::span<const ColumnLoad> cachedColumnLoads, core::Workers* workers,
                               SubductionScratch& sc, bool& anyDisconnectedCell, double& maficHost);
-void buildTrenchShadowMap(planet::Planet& planet, std::span<const double> compression,
+void buildTrenchShadowMap(const SubductionContext& scx, std::span<const double> compression,
                           std::span<const uint8_t> openedCells, bool anyDisconnectedCell,
                           core::Workers* workers, SubductionScratch& sc, SubductionTotals& totals);
-void refreshSlabPathDynamics(planet::Planet& planet, const SubductionIntakeContext& ctx,
+void refreshSlabPathDynamics(const SubductionContext& scx, const SubductionIntakeContext& ctx,
                              std::size_t initialPaths, bool isFirstSubstep, core::Workers* workers,
                              SubductionScratch& sc);
 
-void runSubductionIntakePhase(planet::Planet& planet, const SubductionIntakeContext& ctx,
+void runSubductionIntakePhase(const SubductionContext& scx, const SubductionIntakeContext& ctx,
                               core::Workers* workers, SubductionScratch& sc);
 
-bool collectAndBoundStagedJobs(planet::Planet& planet, std::size_t initialPaths, std::span<double> edgeFlux,
+bool collectAndBoundStagedJobs(const SubductionContext& scx, std::size_t initialPaths, std::span<double> edgeFlux,
                                SubductionScratch& sc, SubductionTotals& totals, double& initialCarbonate);
-void runSubductionAdvancePhase(planet::Planet& planet, double dtYears, core::Workers* workers, SubductionScratch& sc);
-void deliverStagedSlabsAndFinalize(planet::Planet& planet, double dtYears, double drained,
+void runSubductionAdvancePhase(const SubductionContext& scx, double dtYears, core::Workers* workers, SubductionScratch& sc);
+void deliverStagedSlabsAndFinalize(const SubductionContext& scx, double dtYears, double drained,
                                    bool hasCompression, bool hasSlabWater, bool finalizePaths,
                                    bool anyArcEvents, std::vector<ArcSupply>& arcSupply,
                                    core::Workers* workers, SubductionScratch& sc, SubductionTotals& totals);
 
 double retractingSlideM(const grid::IcoEdge& edge, double compression, double deepExcessKg,
                         const SlabPath& path, double dtYears);
-void runSubductionStalledPhase(planet::Planet& planet, double dtYears, std::size_t initialPaths,
+void runSubductionStalledPhase(const SubductionContext& scx, double dtYears, std::size_t initialPaths,
                                bool hasCompression, bool finalizePaths, std::span<const double> compression,
                                core::Workers* workers, SubductionScratch& sc);
-void applyStalledRetractions(planet::Planet& planet, std::size_t initialPaths, bool hasLid,
+void applyStalledRetractions(const SubductionContext& scx, std::size_t initialPaths, bool hasLid,
                              SubductionScratch& sc, SubductionTotals& totals);
 
 } // namespace derivean::tectonics

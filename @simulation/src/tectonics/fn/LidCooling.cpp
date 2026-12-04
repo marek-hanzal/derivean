@@ -1,12 +1,15 @@
 #include "tectonics/fn/LidCooling.hpp"
 
 #include "core/fn/Approx.hpp"
+#include "grid/type/IcoGrid.hpp"
 #include "mantle/constant/Mantle.hpp"
 #include "mantle/fn/SilicateThermal.hpp"
 #include "petrology/constant/Crust.hpp"
 #include "petrology/constant/Silicate.hpp"
 #include "physics/constant/Earth.hpp"
-#include "planet/type/Planet.hpp"
+#include "rheology/type/LidState.hpp"
+#include "tectonics/type/CrustState.hpp"
+#include "tectonics/type/TectonicsState.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -14,8 +17,8 @@
 
 namespace derivean::tectonics {
 
-double lithosphereDepthAt(const planet::Planet& planet, std::size_t cell) {
-    return planet.lid.solidLid.empty() ? planet.state.lithosphereM : planet.lid.solidLid[cell];
+double lithosphereDepthAt(const rheology::LidState& lid, double lithosphereM, std::size_t cell) {
+    return lid.solidLid.empty() ? lithosphereM : double(lid.solidLid[cell]);
 }
 
 double unstableLidAfter(double thicknessM, double crustDepthM, double contrastK, double viscosityPaS, double seconds,
@@ -103,9 +106,9 @@ double unstableLidAfter(double thicknessM, double crustDepthM, double contrastK,
     return std::min(thickness, crust + stableRoot + remaining);
 }
 
-void stepLid(planet::Planet& planet, std::size_t cell, double surfaceKelvin, double energyJm2,
+void stepLid(const LidStepView& view, std::size_t cell, double surfaceKelvin, double energyJm2,
              double seconds, double localMantleKelvin, double plumeExcessK) {
-    if (seconds <= 0.0 || planet.lid.solidLid.empty()) return;
+    if (seconds <= 0.0 || view.lid.solidLid.empty()) return;
     // Open magma ocean: Stefan freezing removes both latent heat of fusion and
     // sensible cooling of the newly solidified crust (Turcotte & Schubert 2014, §4.18).
     // Once sealed, lithospheric thickening cools already-solid asthenosphere using the
@@ -114,13 +117,13 @@ void stepLid(planet::Planet& planet, std::size_t cell, double surfaceKelvin, dou
     // lithospheric root from below (Davies 1994; Sleep 1994), enabling continental rifting.
     const double baseKelvin = std::min(petrology::PrimordialSolidusK, std::max(surfaceKelvin, localMantleKelvin));
     const double deltaK = baseKelvin - surfaceKelvin;
-    const double coolingEnergy = planet.state.magmaOceanClosed
+    const double coolingEnergy = view.magmaOceanClosed
         ? petrology::MantleDensity * (0.5 * petrology::SilicateHeatCapacity * std::max(50.0, deltaK))
         : petrology::MantleDensity * (petrology::SilicateFusionJkg + 0.5 * petrology::SilicateHeatCapacity * std::max(0.0, deltaK));
     const double conduction = petrology::SilicateConductivity * deltaK;
-    const double thickness = planet.lid.solidLid[cell];
+    const double thickness = view.lid.solidLid[cell];
     double plumeErosionJm2 = 0.0;
-    if (planet.state.magmaOceanClosed && plumeExcessK > mantle::MantlePlumeExcessK && thickness > 0.0) {
+    if (view.magmaOceanClosed && plumeExcessK > mantle::MantlePlumeExcessK && thickness > 0.0) {
         const double activeExcessK = plumeExcessK - mantle::MantlePlumeExcessK;
         const double viscScale = std::max(0.05, core::approx::cbrt(mantle::mantleSolidViscosityRatio(localMantleKelvin)));
         constexpr double PlumeBoundaryM = 5'000.0; // Davies (1994); Sleep (1994) impinging plume-head TBL
@@ -145,24 +148,24 @@ void stepLid(planet::Planet& planet, std::size_t cell, double surfaceKelvin, dou
         next = heatedLid > 0.0 ? std::max(0.0, heatedLid - mantleHeat) : 0.0;
     }
 
-    planet.lid.solidLid[cell] = float(next);
-    const double solidDepth = planet.lid.solidLid[cell];
+    view.lid.solidLid[cell] = float(next);
+    const double solidDepth = view.lid.solidLid[cell];
     // Total remelting into open magma wipes mechanical fault memory; conductive basal
     // thickening at the bottom of a solid plate preserves shallow brittle rift/ridge damage.
-    if (!planet.tectonics.damage.empty() && solidDepth <= 0.0) {
-        planet.tectonics.damage[cell] = 0.0f;
+    if (!view.tectonics.damage.empty() && solidDepth <= 0.0) {
+        view.tectonics.damage[cell] = 0.0f;
     }
-    if (planet.tectonics.faultPlasticSlipM.size() == std::size_t(planet.grid->cells) && solidDepth <= 0.0) {
-        planet.tectonics.faultPlasticSlipM[cell] = 0.0f;
+    if (view.tectonics.faultPlasticSlipM.size() == std::size_t(view.grid.cells) && solidDepth <= 0.0) {
+        view.tectonics.faultPlasticSlipM[cell] = 0.0f;
     }
     // Quench a finite local mafic liquid stock. Only growth of the solid lid
     // can crystallize more of it, and it never supplies later ridge eruptions.
     const double addedM = std::max(0.0, solidDepth - thickness);
-    const double frozen = std::min(planet.crust.primordialMafic[cell], planet.grid->area[cell] * addedM);
-    const double oldBasalt = planet.crust.basalt[cell];
-    planet.crust.primordialMafic[cell] -= frozen;
-    planet.crust.basalt[cell] += frozen;
-    if (frozen > 0.0) planet.crust.crustAge[cell] *= float(oldBasalt / planet.crust.basalt[cell]);
+    const double frozen = std::min(view.crust.primordialMafic[cell], view.grid.area[cell] * addedM);
+    const double oldBasalt = view.crust.basalt[cell];
+    view.crust.primordialMafic[cell] -= frozen;
+    view.crust.basalt[cell] += frozen;
+    if (frozen > 0.0) view.crust.crustAge[cell] *= float(oldBasalt / view.crust.basalt[cell]);
 }
 
 } // namespace derivean::tectonics

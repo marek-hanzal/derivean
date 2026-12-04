@@ -4,7 +4,6 @@
 #include "geometry/constant/Sphere.hpp"
 #include "mantle/constant/Mantle.hpp"
 #include "petrology/constant/Crust.hpp"
-#include "planet/type/Planet.hpp"
 #include "tectonics/fn/SlabPath.hpp"
 
 #include <algorithm>
@@ -12,14 +11,14 @@
 
 namespace derivean::tectonics {
 
-void buildTrenchShadowMap(planet::Planet& planet, std::span<const double> compression,
+void buildTrenchShadowMap(const SubductionContext& scx, std::span<const double> compression,
                           std::span<const uint8_t> openedCells, bool anyDisconnectedCell,
                           core::Workers* workers, SubductionScratch& sc, SubductionTotals& totals) {
-    const grid::IcoGrid& grid = *planet.grid;
+    const grid::IcoGrid& grid = *scx.grid;
     const int n = grid.cells;
-    auto& paths = planet.tectonics.underthrust;
-    const auto& slabWater = planet.tectonics.slabWater;
-    const auto& slabPullMass = planet.tectonics.slabPullMass;
+    auto& paths = scx.tectonics.underthrust;
+    const auto& slabWater = scx.tectonics.slabWater;
+    const auto& slabPullMass = scx.tectonics.slabPullMass;
 
     const std::size_t pathSlotSize = (!compression.empty() || !paths.empty()) ? grid.edges.size() : 0;
     sc.pathSlot.resize(pathSlotSize);
@@ -66,7 +65,7 @@ void buildTrenchShadowMap(planet::Planet& planet, std::span<const double> compre
                 uint8_t mask = 0, deepFlag = 0, donor = 0;
                 geometry::Vec3 dirSum{};
                 for (uint8_t k = 0; k < deg; ++k) {
-                    const double slabBas = planet.tectonics.slabBasalt[std::size_t(i)][k];
+                    const double slabBas = scx.tectonics.slabBasalt[std::size_t(i)][k];
                     const double pullMass = hasSlabPullInit ? slabPullMass[std::size_t(i)][k] : 0.0;
                     if (slabBas > 0.0 || pullMass != 0.0
                         || (hasSlabWaterInit && (slabWater[std::size_t(i)][k].shallow != 0.0

@@ -9,7 +9,7 @@
 #include "planet/type/Planet.hpp"
 #include "tectonics/fn/CrustWater.hpp"
 #include "ocean/fn/Marine.hpp"
-#include "isostasy/fn/SurfaceCut.hpp"
+#include "tectonics/fn/CrustCut.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -114,7 +114,7 @@ void settleLakes(planet::Planet& planet) {
         planet.riverWater ? planet.riverWater->volumeM3 : 0.0, planet.ledger.waterInventory}, false);
 }
 
-void erodeSurface(planet::Planet& planet, double dtYears, std::span<RiverExchange> exchange,
+void erodeSurface(planet::Planet& planet, double dtYears, std::span<tectonics::SurfaceExchange> exchange,
                   RiverFunding* riverFunding) {
     const grid::IcoGrid& grid = *planet.grid;
     const size_t n = size_t(grid.cells);
@@ -127,7 +127,7 @@ void erodeSurface(planet::Planet& planet, double dtYears, std::span<RiverExchang
     double releasedWater = 0.0;
     auto& preCover = ws.filled; // reuse scratch vector (no longer needed after routeWater)
     preCover.resize(n);
-    for (size_t i = 0; i < n; ++i) preCover[i] = isostasy::sedimentVolume(planet, i);
+    for (size_t i = 0; i < n; ++i) preCover[i] = tectonics::sedimentVolume(planet.crust, i);
     if (!flow.order.empty()) {
         ws.load.assign(n, detail::SedimentLoad{});
         ws.marineMouthQ.assign(n, 0.0);
@@ -153,7 +153,7 @@ void erodeSurface(planet::Planet& planet, double dtYears, std::span<RiverExchang
             const int32_t below = flow.downstream[i];
             auto* transfers = exchange.empty() ? nullptr : &exchange[i];
             const detail::SedimentLoad incoming = ws.load[i];
-            isostasy::SurfaceCut entrained;
+            tectonics::SurfaceCut entrained;
             detail::SedimentLoad outgoing;
             if (below >= 0 && flow.discharge[i] > 0.0) {
                 detail::routeFluvialCell(planet, ws, i, below, dtYears, incoming, transfers, entrained, outgoing, releasedWater);
@@ -162,7 +162,7 @@ void erodeSurface(planet::Planet& planet, double dtYears, std::span<RiverExchang
             }
             // Record remaining pre-existing cover before in-step deposition so the subsequent
             // hillslope pass never cannibalizes freshly deposited same-step fluvial sediment.
-            preCover[i] = isostasy::sedimentVolume(planet, i);
+            preCover[i] = tectonics::sedimentVolume(planet.crust, i);
             const double laidFelsic = (incoming.felsic + entrained.felsic) - outgoing.felsic;
             const double laidBasalt = (incoming.basalt + entrained.basalt) - outgoing.basalt;
             detail::depositRiverLoad(planet, ws, i, below, laidFelsic, laidBasalt, transfers);
@@ -171,7 +171,7 @@ void erodeSurface(planet::Planet& planet, double dtYears, std::span<RiverExchang
         detail::routeMarineMouths(planet, ws, dtYears, exchange, releasedWater);
     }
     detail::erodeHillslopes(planet, ws, preCover, dtYears, exchange, releasedWater);
-    tectonics::releaseBoundWater(planet, releasedWater, tectonics::CrustWaterDestination::Surface);
+    tectonics::releaseBoundWaterToSurface(planet.crust.alteredCrust, planet.ledger.boundWater, planet.ocean.surfaceWater, releasedWater);
 }
 
 } // namespace derivean::hydrology

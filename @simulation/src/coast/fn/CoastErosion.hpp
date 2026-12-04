@@ -1,6 +1,6 @@
 #pragma once
 
-#include "hydrology/type/RiverExchange.hpp"
+#include "tectonics/type/SurfaceExchange.hpp"
 #include "ocean/fn/Marine.hpp"
 
 #include <span>
@@ -30,6 +30,6 @@ struct CoastErosionInput {
 // Retreat and subaqueous deposition on the committed marine shoreline.
 // If provided, exchanges accumulate source-equivalent cuts and deposits per cell.
 void erodeCoasts(const CoastErosionInput& input, double dtYears, core::Workers* workers = nullptr,
-                 std::span<hydrology::RiverExchange> exchange = {});
+                 std::span<tectonics::SurfaceExchange> exchange = {});
 
 } // namespace derivean::coast

@@ -43,8 +43,8 @@ double vaporWaterVolume(const Planet& planet) {
 
 double waterBudgetError(const Planet& planet) {
     const double inventory = planet.ledger.waterInventory;
-    const double bound = tectonics::boundCrustWaterVolume(planet);
-    const double slabs = tectonics::slabWaterVolume(planet);
+    const double bound = tectonics::boundCrustWaterVolume(planet.crust);
+    const double slabs = tectonics::slabWaterVolume(planet.tectonics);
     const double magma = magmaticWaterVolume(planet);
     const double residual = uncondensedWaterResidual(planet);
     const double total = mantleWaterVolume(planet) + planet.ocean.surfaceWater + planet.ledger.iceSheetWater

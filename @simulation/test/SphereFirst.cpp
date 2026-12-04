@@ -23,6 +23,7 @@
 #include "tectonics/fn/Crust.hpp"
 #include "tectonics/fn/CrustTransport.hpp"
 #include "magmatism/fn/HeatPipes.hpp"
+#include "planet/fn/DeepEarthContext.hpp"
 #include "planet/fn/Planet.hpp"
 #include "ocean/fn/Marine.hpp"
 #include "ocean/fn/Ocean.hpp"
@@ -40,8 +41,8 @@
 #include "volcanism/fn/VolcanicTerrain.hpp"
 
 #include "ocean/constant/SeaLevel.hpp"
-#include "isostasy/fn/ElasticThickness.hpp"
-#include "isostasy/fn/SurfaceCut.hpp"
+#include "tectonics/fn/ElasticThickness.hpp"
+#include "tectonics/fn/CrustCut.hpp"
 #include "ocean/fn/SeaLevel.hpp"
 #include <chrono>
 #include <cmath>
@@ -248,9 +249,9 @@ void checkSphereWorld() {
         const terrain::TerrainColumn col = terrain::sampleTerrain(yearZero, dir);
         maxZeroSlope = std::max(maxZeroSlope, col.slope);
     }
-    expect(maxZeroSlope < 0.02 && !yearZero.tectonics.nucleated && isostasy::rockBudgetError(yearZero) < 1e-12,
+    expect(maxZeroSlope < 0.02 && !yearZero.tectonics.nucleated && tectonics::rockBudgetError(planet::planetRockBudgetInput(yearZero)) < 1e-12,
            "Year 0 liquid magma ocean is a smooth equipotential sphere without rigid mountains or canyons",
-           maxZeroSlope, isostasy::rockBudgetError(yearZero));
+           maxZeroSlope, tectonics::rockBudgetError(planet::planetRockBudgetInput(yearZero)));
 
     // The early planet has a solid lid and a settled ocean. Its climate can
     // vary with gas transfer, ocean basins and the radiative energy balance.
@@ -266,7 +267,7 @@ void checkSphereWorld() {
     }
     expect(earlyOcean.tectonics.nucleated && earlyOcean.ocean.surfaceWater > 0.0 && wetEarly
                && earlyOcean.state.landFlora == 0.0 && earlyOcean.state.oxygenBar < 0.01
-               && isostasy::rockBudgetError(earlyOcean) < 1e-12,
+               && tectonics::rockBudgetError(planet::planetRockBudgetInput(earlyOcean)) < 1e-12,
            "100 Myr Hadean world has a solid lid, connected liquid ocean and abiotic atmosphere",
            earlyOcean.ocean.surfaceWater, earlyOcean.state.lithosphereM);
 
@@ -289,7 +290,7 @@ void checkSphereWorld() {
     // Verify 1.5 Gyr Proterozoic world: thick lithosphere ignited tectonics, still anoxic & barren of land plants!
     const planet::Planet protero = evolvePlanet(42, 1.5e9, 4);
     expect(protero.tectonics.nucleated && protero.ledger.differentiated > 0.0
-               && protero.state.landFlora < 0.05 && isostasy::rockBudgetError(protero) < 1e-12,
+               && protero.state.landFlora < 0.05 && tectonics::rockBudgetError(planet::planetRockBudgetInput(protero)) < 1e-12,
            "1.5 Gyr world has active plate tectonics and continents while remaining barren of terrestrial flora",
            protero.state.oxygenBar, protero.state.landFlora);
 
@@ -318,14 +319,14 @@ void checkSphereWorld() {
     expect(petrology::volcanicRock(petrology::chamberMeltSilica(0.45, 10'000.0, 0.0, 0.0, true)) == material::Material::Basalt &&
            petrology::volcanicRock(petrology::chamberMeltSilica(0.45, 10'000.0, 24'000.0, 0.0, true)) == material::Material::Andesite,
            "crustal melt mixed into mafic recharge shifts the extrusive product to andesite");
-    expect(isostasy::rockBudgetError(hadean) < 1e-12, "Hadean mass budget closed", isostasy::rockBudgetError(hadean));
+    expect(tectonics::rockBudgetError(planet::planetRockBudgetInput(hadean)) < 1e-12, "Hadean mass budget closed", tectonics::rockBudgetError(planet::planetRockBudgetInput(hadean)));
 
     // 2. Evolve continuously from molten Hadean (0 Ga) to present Earth (4.6 Ga) with ZERO Voronoi!
     const auto t0 = std::chrono::steady_clock::now();
     World world = makeWorld(42, 4.6e9, 5, 42);
     const double buildMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
 
-    const double err = isostasy::rockBudgetError(world.planet);
+    const double err = tectonics::rockBudgetError(planet::planetRockBudgetInput(world.planet));
     expect(err < 1e-12, "closed felsic/basalt/sediment finite mass budget holds", err);
     expect(world.planet.ledger.differentiated > 0.0, "continents emerged via hydrated subduction from 0 initial felsic", world.planet.ledger.differentiated);
     expect(world.planet.state.oxygenBar == 0.0 && world.planet.state.landFlora == 0.0
@@ -349,10 +350,10 @@ void checkSphereWorld() {
         if (double(liveCopy.topography.elevation[size_t(c)]) >= liveCopy.ocean.seaLevel) liveLandArea += liveCopy.grid->area[size_t(c)];
     }
     const double liveLandShare = liveLandArea / (4.0 * std::numbers::pi * geometry::PlanetRadius * geometry::PlanetRadius);
-    expect(allStepped && liveCopy.time > world.planet.time + 150.0e6 && isostasy::rockBudgetError(liveCopy) < 1e-12
+    expect(allStepped && liveCopy.time > world.planet.time + 150.0e6 && tectonics::rockBudgetError(planet::planetRockBudgetInput(liveCopy)) < 1e-12
                && world.planet.crust.felsic == originalCrust && liveCopy.crust.felsic != originalCrust,
            "multi-step stepPlanet preserves immutable copy isolation, closed budget and stable land share",
-           liveLandShare, isostasy::rockBudgetError(liveCopy));
+           liveLandShare, tectonics::rockBudgetError(planet::planetRockBudgetInput(liveCopy)));
 
     // Check ocean volume closure.
     const grid::IcoGrid& grid = *world.planet.grid;
@@ -1295,7 +1296,7 @@ void checkMagmaDrainageFlexureAndShelves() {
         const double storedBefore = intrH + felMagH;
         const double dtYears = 1.0e6;
         const double interiorBasaltBefore = p.ledger.interiorBasalt;
-        magmatism::stepHeatPipes(p, dtYears);
+        planet::applyHeatPipeResult(p, magmatism::stepHeatPipes(planet::planetHeatPipesContext(p), dtYears));
         const double magmaM = p.crust.magmaticCrust.empty() ? 0.0
             : (p.crust.magmaticCrust[0].intrusion.volume + p.crust.magmaticCrust[0].felsic.volume + p.crust.magmaticCrust[0].lava.volume) / area0;
         const double maficMagmaM = p.crust.magmaticCrust.empty() ? 0.0
@@ -1309,7 +1310,7 @@ void checkMagmaDrainageFlexureAndShelves() {
                    p.ledger.interiorBasalt > interiorBasaltBefore + 15'000.0 * area0 &&
                    p.crust.felsic[0] > fel0 + 1'000.0 * area0 && p.ledger.interiorFelsic == 0.0 &&
                    std::abs(heatBudget - storedBefore) <= 1.0e-12 * storedBefore &&
-                   isostasy::rockBudgetError(p) < 1.0e-13 && waterBudgetError(p) < 1.0e-13,
+                   tectonics::rockBudgetError(planet::planetRockBudgetInput(p)) < 1.0e-13 && waterBudgetError(p) < 1.0e-13,
                "excess sub-lid mafic magma drains conservatively while buoyant felsic melt crystallizes in crust",
                magmaM, std::abs(heatBudget - storedBefore) / storedBefore);
     }
@@ -1329,8 +1330,8 @@ void checkMagmaDrainageFlexureAndShelves() {
         flex.crust.cratonKeel.assign(n, 0.0f);
         flex.crust.felsic.assign(n, 45'000.0 * flex.grid->area[0]);
         flex.tectonics.damage.assign(n, 1.0f);
-        const double intactTe = isostasy::effectiveElasticThicknessM(flex, 0, false);
-        const double damagedTe = isostasy::effectiveElasticThicknessM(flex, 0, true);
+        const double intactTe = tectonics::effectiveElasticThicknessM(planet::planetElasticThicknessInput(flex), 0, false);
+        const double damagedTe = tectonics::effectiveElasticThicknessM(planet::planetElasticThicknessInput(flex), 0, true);
         const double intactMu = petrology::ByerleeHighFriction * (1.0 - physics::LiquidEquivalentDensity / petrology::FelsicDensity);
         const double expectedDamagedRatio = std::cbrt(petrology::MinFaultFriction / intactMu);
         expect(intactTe > 10'000.0 && std::abs(damagedTe / intactTe - expectedDamagedRatio) < 1.0e-5,
@@ -1368,9 +1369,9 @@ void checkMagmaDrainageFlexureAndShelves() {
         shelf.ledger.initialFelsic = shelf.crust.felsic[core] + shelf.crust.felsic[margin] + shelf.crust.sediment[margin];
         shelf.ledger.interiorBasalt = shelf.ledger.initialBasalt;
         const double marginBefore = shelf.crust.felsic[margin];
-        tectonics::exchangeCrust(shelf, 5.0e6);
+        tectonics::exchangeCrust(planet::planetCrustExchangeInput(shelf), 5.0e6);
         expect(shelf.crust.felsic[margin] > marginBefore + 1.0 && shelf.crust.felsic[abyss] == 0.0 &&
-                   isostasy::rockBudgetError(shelf) < 1.0e-13,
+                   tectonics::rockBudgetError(planet::planetRockBudgetInput(shelf)) < 1.0e-13,
                "passive-margin shelf taper spreads into thin warm shelf crust without smearing into abyssal ocean",
                shelf.crust.felsic[margin] / g.area[margin], shelf.crust.felsic[abyss]);
 
@@ -1403,7 +1404,7 @@ void checkMagmaDrainageFlexureAndShelves() {
             const geometry::Vec3 mid = normalized(ga.centre[size_t(edge.left)] + ga.centre[size_t(edge.right)]);
             rotFlux[e] = dot(cross(omega, mid) * geometry::PlanetRadius, edge.normal) * edge.length;
         }
-        for (int s = 0; s < 25; ++s) tectonics::moveCrust(adv, rotFlux, 1.0e6, nullptr);
+        for (int s = 0; s < 25; ++s) tectonics::moveCrust(planet::planetCrustTransportContext(adv), rotFlux, 1.0e6, nullptr);
         int shelfCells = 0, cleanAbyssCells = 0;
         double totalFelsicAfter = 0.0;
         for (size_t i = 0; i < na; ++i) {
@@ -1414,7 +1415,7 @@ void checkMagmaDrainageFlexureAndShelves() {
         }
         expect(shelfCells >= 20 && cleanAbyssCells >= int(na / 2) &&
                    std::abs(totalFelsicAfter - totalFelsicBefore) <= 1.0e-13 * totalFelsicBefore &&
-                   isostasy::rockBudgetError(adv) < 1.0e-13,
+                   tectonics::rockBudgetError(planet::planetRockBudgetInput(adv)) < 1.0e-13,
                "continental shelf advection preserves graded shelf cells and clean zero-felsic abyssal plains",
                double(shelfCells), double(cleanAbyssCells));
     }

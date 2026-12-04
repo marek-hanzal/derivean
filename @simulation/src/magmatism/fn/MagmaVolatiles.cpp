@@ -5,8 +5,8 @@
 #include "petrology/fn/CrustHydration.hpp"
 #include "petrology/fn/MagmaticWater.hpp"
 #include "physics/constant/Earth.hpp"
-#include "planet/type/Planet.hpp"
 #include "tectonics/fn/CrustWater.hpp"
+#include "tectonics/type/CrustState.hpp"
 
 #include <algorithm>
 
@@ -47,7 +47,7 @@ void drainSubLidMagma(tectonics::MagmaticCrust& hot, double area, double depth, 
 }
 
 void exsolveAndCommitCellMagma(
-    planet::Planet& planet, int cell, tectonics::MagmaticCrust& hot,
+    const HeatPipesContext& ctx, int cell, tectonics::MagmaticCrust& hot,
     tectonics::MagmaticStock& crystallizedIntrusion, tectonics::MagmaticStock& crystallizedLava,
     tectonics::MagmaticStock& crystallizedFelsic, double earlyMaficCumulate,
     const tectonics::MagmaticStock& basalMelt, double reactionConductedHeat,
@@ -63,7 +63,7 @@ void exsolveAndCommitCellMagma(
                                     + petrology::FelsicDensity * std::clamp(emplacementDepth - basaltBottom, 0.0, felsicMeltDepth)
                                     + petrology::MantleDensity * std::max(0.0, emplacementDepth - felsicBottom);
         const double aboveFelsic = (petrology::FelsicDensity * (felsicCover + crystallizedFelsic.volume + 0.5 * hot.felsic.volume)
-            + petrology::BasaltDensity * (planet.crust.basalt[cell] + crystallizedIntrusion.volume + crystallizedLava.volume
+            + petrology::BasaltDensity * (ctx.crust.basalt[cell] + crystallizedIntrusion.volume + crystallizedLava.volume
                                           + earlyMaficCumulate + hot.lava.volume)
             + petrology::SedimentDensity * sedimentCover) / area;
         const double intrusionPa = surfacePressure + physics::Gravity * aboveIntrusion;
@@ -90,12 +90,12 @@ void exsolveAndCommitCellMagma(
                             + crystallizedLava.enthalpy + crystallizedFelsic.enthalpy + reactionConductedHeat;
     const double solid = crystallizedIntrusion.volume + crystallizedLava.volume + earlyMaficCumulate;
     if (solid > 0.0 || crystallizedFelsic.volume > 0.0) {
-        const double oldBasalt = planet.crust.basalt[cell];
-        planet.crust.basalt[cell] += solid;
-        planet.crust.felsic[cell] += crystallizedFelsic.volume;
-        if (solid > 0.0) planet.crust.crustAge[cell] *= float(oldBasalt / planet.crust.basalt[cell]);
+        const double oldBasalt = ctx.crust.basalt[cell];
+        ctx.crust.basalt[cell] += solid;
+        ctx.crust.felsic[cell] += crystallizedFelsic.volume;
+        if (solid > 0.0) ctx.crust.crustAge[cell] *= float(oldBasalt / ctx.crust.basalt[cell]);
         if (alteration) {
-            tectonics::buryCrustWater(*alteration, area, crystallizedLava.volume, planet.crust.basalt[cell]);
+            tectonics::buryCrustWater(*alteration, area, crystallizedLava.volume, ctx.crust.basalt[cell]);
             alteration->shallowWater += crystallizedLava.water;
             double& hostWater = emplacementDepth <= petrology::CrustHydrationDepthM ? alteration->shallowWater : alteration->buriedWater;
             hostWater += crystallizedIntrusion.water;

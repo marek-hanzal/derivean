@@ -12,6 +12,7 @@
 #include "mantle/fn/SilicateThermal.hpp"
 #include "ocean/fn/Marine.hpp"
 #include "ocean/fn/SeaLevel.hpp"
+#include "planet/fn/DeepEarthContext.hpp"
 #include "planet/fn/PlanetEvolution.hpp"
 #include "planet/fn/PlanetHeat.hpp"
 #include "tectonics/fn/Crust.hpp"
@@ -39,7 +40,7 @@ void runGeologicalStep(Planet& planet, double dtYears, core::Workers* workers,
     const double surface = planet.climate.surfaceKelvin;
     {
         profile::ScopedTimer timer(prof ? &prof->mantleUs : nullptr);
-        tectonics::projectTectonicFeedbackToMantle(planet, mantle::mantleBoundaryDepth(potential, surface, mobileLidShareFor(planet)),
+        tectonics::projectTectonicFeedbackToMantle(planetMantleFeedbackInput(planet), mantle::mantleBoundaryDepth(potential, surface, mobileLidShareFor(planet)),
                                                    feedback.conductance, feedback.slabCooling,
                                                    &feedback.plateVelEast, &feedback.plateVelNorth,
                                                    &feedback.crustalHeatFlux, workers);
@@ -57,7 +58,7 @@ void runGeologicalStep(Planet& planet, double dtYears, core::Workers* workers,
     {
         profile::ScopedTimer timer(prof ? &prof->heatPipesUs : nullptr);
         std::vector<magmatism::ProvinceEruptionPulse> eruptions;
-        magmatism::stepHeatPipes(planet, dtYears, workers, &eruptions);
+        applyHeatPipeResult(planet, magmatism::stepHeatPipes(planetHeatPipesContext(planet), dtYears, workers, &eruptions));
         for (const auto& pulse : eruptions) planet.events.recordOrMerge(pulse);
     }
     tectonics::LidHeat lidHeat{};
@@ -69,7 +70,7 @@ void runGeologicalStep(Planet& planet, double dtYears, core::Workers* workers,
     planet.time += dtYears;
     {
         std::vector<tectonics::MegathrustRupture> ruptures;
-        tectonics::stepTectonics(planet, dtYears, lidHeat, workers, tectonicsScratch, &ruptures);
+        tectonics::stepTectonics(planetTectonicsContext(planet), dtYears, lidHeat, workers, tectonicsScratch, &ruptures);
         for (const auto& rupture : ruptures) planet.events.recordMegathrust(rupture);
     }
     // Measure once per geological commit. Live weather ticks only read the summary.
@@ -117,9 +118,9 @@ void runGeologicalStep(Planet& planet, double dtYears, core::Workers* workers,
         profile::ScopedTimer timer(prof ? &prof->climateUs : nullptr);
         weather::updateMeanRain(planet, workers);
     }
-    tectonics::updateCrustGeotherm(planet, workers);
+    tectonics::updateCrustGeotherm(planetCrustGeothermInput(planet), workers);
     const bool weathered = wasWet && planet.ocean.surfaceWater > 0.0;
-    thread_local std::vector<hydrology::RiverExchange> stepRiverExchange;
+    thread_local std::vector<tectonics::SurfaceExchange> stepRiverExchange;
     bool hasStepRiverExchange = false;
     bool postGeomChanged = false;
     if (weathered) {
@@ -138,7 +139,7 @@ void runGeologicalStep(Planet& planet, double dtYears, core::Workers* workers,
             const double priorEroded = planet.ledger.eroded;
             const double priorFresh = planet.hydrology.freshwaterVolume;
             const double priorSurf = planet.ocean.surfaceWater;
-            stepRiverExchange.assign(size_t(planet.grid->cells), hydrology::RiverExchange{});
+            stepRiverExchange.assign(size_t(planet.grid->cells), tectonics::SurfaceExchange{});
             {
                 profile::ScopedTimer timer(prof ? &prof->riversUs : nullptr);
                 hydrology::erodeSurface(planet, dtYears, stepRiverExchange);
@@ -166,13 +167,13 @@ void runGeologicalStep(Planet& planet, double dtYears, core::Workers* workers,
             const bool eroded = (planet.ledger.eroded != priorEroded) || wind.moved;
             if (eroded) {
                 profile::ScopedTimer timer(prof ? &prof->elevationUs : nullptr);
-                isostasy::updateElevation(planet, workers);
+                isostasy::updateElevation(planetElevationContext(planet), workers);
                 postGeomChanged = true;
             }
             const double beforeHydration = planet.ocean.surfaceWater;
             {
                 profile::ScopedTimer timer(prof ? &prof->crustWaterUs : nullptr);
-                tectonics::stepCrustWater(planet, dtYears, workers);
+                tectonics::stepCrustWater(planetCrustWaterContext(planet), dtYears, workers);
             }
             if (eroded || priorFresh > 0.0 || planet.hydrology.freshwaterVolume != priorFresh
                 || planet.ocean.surfaceWater != priorSurf || planet.ocean.surfaceWater != beforeHydration) {
@@ -186,7 +187,7 @@ void runGeologicalStep(Planet& planet, double dtYears, core::Workers* workers,
             const double beforeHydration = planet.ocean.surfaceWater;
             {
                 profile::ScopedTimer timer(prof ? &prof->crustWaterUs : nullptr);
-                tectonics::stepCrustWater(planet, dtYears, workers);
+                tectonics::stepCrustWater(planetCrustWaterContext(planet), dtYears, workers);
             }
             if (planet.ocean.surfaceWater != beforeHydration)
                 equilibrateElevationAndWater(planet, prof, workers, true, true, settleWater, true);
@@ -208,8 +209,8 @@ void runGeologicalStep(Planet& planet, double dtYears, core::Workers* workers,
     {
         profile::ScopedTimer timer(prof ? &prof->carbonUs : nullptr);
         carbon::stepCarbon(planet, carbonDtYears, workers,
-                         hasStepRiverExchange ? std::span<const hydrology::RiverExchange>(stepRiverExchange)
-                                              : std::span<const hydrology::RiverExchange>{});
+                         hasStepRiverExchange ? std::span<const tectonics::SurfaceExchange>(stepRiverExchange)
+                                              : std::span<const tectonics::SurfaceExchange>{});
     }
     // Erosion and chemistry for the elapsed interval precede its arrivals.
     bool impacted = false;
@@ -227,7 +228,7 @@ void runGeologicalStep(Planet& planet, double dtYears, core::Workers* workers,
             carbon::stepCarbon(planet, 0.0, workers);
         }
     }
-    if (postGeomChanged) tectonics::updateCrustGeotherm(planet, workers);
+    if (postGeomChanged) tectonics::updateCrustGeotherm(planetCrustGeothermInput(planet), workers);
     if (!planet.ocean.marineCellM3.empty() && (planet.ocean.surfaceWater > 0.0 || wasWet)) {
         profile::ScopedTimer timer(prof ? &prof->publishMarineUs : nullptr);
         ocean::publishMarineGeometry(*planet.grid, planet.ocean, false);

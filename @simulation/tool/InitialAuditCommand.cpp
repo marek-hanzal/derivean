@@ -25,7 +25,8 @@
 
 #include "ocean/constant/SeaLevel.hpp"
 #include "isostasy/fn/SurfaceElevation.hpp"
-#include "isostasy/fn/SurfaceCut.hpp"
+#include "planet/fn/DeepEarthContext.hpp"
+#include "tectonics/fn/CrustCut.hpp"
 #include "hydrology/type/RiverWater.hpp"
 #include "ocean/fn/SeaLevel.hpp"
 #include <algorithm>
@@ -93,8 +94,8 @@ planet::Planet makeCustomStart(uint64_t seed, int level, double tpK, double wate
     }
     initializePlanetHeat(p);
     mantle::refreshMantleStokesVelocity(p.mantle, p.state.mantlePotentialKelvin, p.climate.surfaceKelvin);
-    tectonics::stepTectonics(p, 0.0, {}, workers);
-    isostasy::updateElevation(p, workers);
+    tectonics::stepTectonics(planetTectonicsContext(p), 0.0, {}, workers);
+    isostasy::updateElevation(planetElevationContext(p), workers);
     ocean::solveSeaLevel({
         *p.grid, p.topography.elevation, p.ocean,
         {p.hydrology.freshwaterCellM3, p.hydrology.freshwaterLevel, p.hydrology.freshwaterVolume},
@@ -195,7 +196,7 @@ void runMeltFractionComparison(uint64_t seed, int level, core::Workers* workers)
                         p.state.lithosphereM / 1000.0, s.felKm, s.cntPct, s.lndPct, s.lndMax, s.ocnMed);
         }
         std::printf("  tSolid=%.1f kyr | tOcean=%.1f kyr | rockErr=%.2e waterErr=%.2e carbonErr=%.2e\n",
-                    tSolid / 1e3, tOcean / 1e3, isostasy::rockBudgetError(p), waterBudgetError(p), carbon::carbonBudgetError(p));
+                    tSolid / 1e3, tOcean / 1e3, tectonics::rockBudgetError(planetRockBudgetInput(p)), waterBudgetError(p), carbon::carbonBudgetError(p));
     }
 }
 
@@ -219,7 +220,7 @@ void runEnergyBalanceAudit(uint64_t seed, core::Workers* workers) {
             const double eSurf0 = surfaceEnthalpyJm2(p);
             const double eMag0 = magmaticEnthalpyJm2(p);
 
-            magmatism::stepHeatPipes(p, ph.dtYr, workers);
+            applyHeatPipeResult(p, magmatism::stepHeatPipes(planetHeatPipesContext(p), ph.dtYr, workers));
             const double eMag1 = magmaticEnthalpyJm2(p);
             const double hpAccount = (p.state.magmaExtractionFlux - p.state.heatPipeFlux) * dtSec;
             const double hpDiff = std::abs((eMag1 - eMag0) - hpAccount);
@@ -228,7 +229,7 @@ void runEnergyBalanceAudit(uint64_t seed, core::Workers* workers) {
             const auto cond = rheology::lidConductance(p.grid.get(), p.lid.solidLid, p.state.lithosphereM, workers);
             const auto flux = stepPlanetHeat(p, p.time + 0.5 * ph.dtYr, dtSec, cond);
             p.time += ph.dtYr;
-            tectonics::stepTectonics(p, ph.dtYr, {flux.conductive * dtSec, flux.mantleBoundaryM}, workers);
+            tectonics::stepTectonics(planetTectonicsContext(p), ph.dtYr, {flux.conductive * dtSec, flux.mantleBoundaryM}, workers);
 
             const double eMantle1 = mantle::mantleEnthalpyJm2(p.state.mantlePotentialKelvin);
             const double eSurf1 = surfaceEnthalpyJm2(p);

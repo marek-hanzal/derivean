@@ -1,6 +1,6 @@
 #pragma once
 
-#include "hydrology/type/RiverExchange.hpp"
+#include "tectonics/type/SurfaceExchange.hpp"
 #include "petrology/constant/Crust.hpp"
 
 #include <span>
@@ -51,7 +51,7 @@ struct CarbonWeatheringStep {
 };
 
 CarbonWeatheringCache prepareCarbonWeathering(const planet::Planet& planet, core::Workers* workers = nullptr,
-                                              std::span<const hydrology::RiverExchange> stepExchange = {},
+                                              std::span<const tectonics::SurfaceExchange> stepExchange = {},
                                               double exchangeDtYears = 0.0);
 CarbonWeatheringStep stepCarbonWeathering(const CarbonWeatheringCache& cache, double reactiveSeafloorCaMol,
                                           double carbonPa, double oceanPH,

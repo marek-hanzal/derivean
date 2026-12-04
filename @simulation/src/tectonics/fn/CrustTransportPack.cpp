@@ -1,14 +1,17 @@
 #include "tectonics/fn/CrustTransportInternal.hpp"
 
-#include "planet/type/Planet.hpp"
+#include "grid/type/IcoGrid.hpp"
 #include "rheology/fn/LidStrength.hpp"
+#include "rheology/type/LidState.hpp"
+#include "tectonics/type/CrustState.hpp"
+#include "tectonics/type/TectonicsState.hpp"
 
 #include <algorithm>
 #include <cmath>
 
 namespace derivean::tectonics {
 
-void packAndBuildTransportSweeps(const planet::Planet& planet, const grid::IcoGrid& mesh,
+void packAndBuildTransportSweeps(const CrustTransportContext& ctx, const grid::IcoGrid& mesh,
                                  const CrustTransportGeometry& geometry, std::span<const double> flux,
                                  double dtYears, double step, int steps, bool limitOutflow,
                                  bool hasLid, bool hasAltered, bool hasMelt, bool hasCraton, bool hasFaultSlip,
@@ -38,40 +41,40 @@ void packAndBuildTransportSweeps(const planet::Planet& planet, const grid::IcoGr
             const double invA = geometry.invArea[idx];
             ColumnCore col{};
             CellStencil st{};
-            const double felsic = planet.crust.felsic[idx];
-            const double basalt = planet.crust.basalt[idx];
-            const double sed = planet.crust.sediment[idx];
-            const double bSed = planet.crust.basaltSediment[idx];
+            const double felsic = ctx.crust.felsic[idx];
+            const double basalt = ctx.crust.basalt[idx];
+            const double sed = ctx.crust.sediment[idx];
+            const double bSed = ctx.crust.basaltSediment[idx];
             col.stock[Felsic] = felsic; st.v[Felsic] = felsic * invA;
             col.stock[Basalt] = basalt; st.v[Basalt] = basalt * invA;
             col.stock[FelsicSediment] = sed; st.v[FelsicSediment] = sed * invA;
             col.stock[BasaltSediment] = bSed; st.v[BasaltSediment] = bSed * invA;
             if (hasAltered) {
-                const auto& alt = planet.crust.alteredCrust[idx];
+                const auto& alt = ctx.crust.alteredCrust[idx];
                 col.stock[Residue] = alt.residue; st.v[Residue] = alt.residue * invA;
                 col.tracers.shallowWater = alt.shallowWater;
                 col.tracers.buriedWater = alt.buriedWater;
             }
-            const double lidVol = hasLid ? mesh.area[idx] * planet.lid.solidLid[idx] : 0.0;
+            const double lidVol = hasLid ? mesh.area[idx] * ctx.lid.solidLid[idx] : 0.0;
             if (hasLid) { col.stock[Lid] = lidVol; st.v[Lid] = lidVol * invA; }
-            col.tracers.ageMoment = basalt * (planet.crust.crustAge[idx] + dtYears);
+            col.tracers.ageMoment = basalt * (ctx.crust.crustAge[idx] + dtYears);
             const double support = hasLid ? lidVol : (felsic + basalt);
-            const double dmg = std::clamp(double(planet.tectonics.damage[idx]), 0.0, 1.0);
+            const double dmg = std::clamp(double(ctx.tectonics.damage[idx]), 0.0, 1.0);
             col.tracers.damageMoment = support * dmg;
             st.v[6] = support > 0.0 ? dmg : 0.0;
             if (hasCraton) {
-                const double crat = std::clamp(double(planet.crust.cratonKeel[idx]), 0.0, 1.0);
+                const double crat = std::clamp(double(ctx.crust.cratonKeel[idx]), 0.0, 1.0);
                 col.tracers.cratonMoment = support * crat;
                 st.v[7] = support > 0.0 ? crat : 0.0;
             }
             if (hasFaultSlip) {
                 const double slipNorm = std::clamp(
-                    double(planet.tectonics.faultPlasticSlipM[idx]) / rheology::FaultWeakeningSlipM, 0.0, 1.0);
+                    double(ctx.tectonics.faultPlasticSlipM[idx]) / rheology::FaultWeakeningSlipM, 0.0, 1.0);
                 col.tracers.faultSlipMoment = support * slipNorm;
                 ws.faultVal[idx] = support > 0.0 ? slipNorm : 0.0;
             }
             if (hasMelt) {
-                const auto& magma = planet.crust.magmaticCrust[idx];
+                const auto& magma = ctx.crust.magmaticCrust[idx];
                 const double v0 = magma.intrusion.volume, v1 = magma.lava.volume, v2 = magma.felsic.volume;
                 const bool present = v0 > 0.0 || v1 > 0.0 || v2 > 0.0
                     || magma.intrusion.enthalpy != 0.0 || magma.lava.enthalpy != 0.0 || magma.felsic.enthalpy != 0.0

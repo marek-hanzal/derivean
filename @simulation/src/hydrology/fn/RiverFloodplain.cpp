@@ -2,7 +2,7 @@
 
 #include "planet/type/Planet.hpp"
 #include "ocean/fn/Marine.hpp"
-#include "isostasy/fn/SurfaceCut.hpp"
+#include "tectonics/fn/CrustCut.hpp"
 
 #include <algorithm>
 #include <array>
@@ -10,7 +10,7 @@
 namespace derivean::hydrology::detail {
 
 void depositRiverLoad(planet::Planet& planet, RiverWorkspace& ws, size_t i, int32_t below,
-                      double laidFelsic, double laidBasalt, RiverExchange* transfers) {
+                      double laidFelsic, double laidBasalt, tectonics::SurfaceExchange* transfers) {
     const grid::IcoGrid& grid = *planet.grid;
     const auto placeLocal = [&](double f, double b, double vol) {
         const double priorF = planet.crust.sediment[i], priorB = planet.crust.basaltSediment[i];
@@ -25,7 +25,7 @@ void depositRiverLoad(planet::Planet& planet, RiverWorkspace& ws, size_t i, int3
     // If an endorheic land sink (below < 0, non-marine) receives more sediment in one step than
     // fits in a single basin floor cell, progressively fill {i} and its adjacent lower neighbors
     // to a common horizontal alluvial plain level H, buffered in sinkRingSpill for order invariance.
-    const double laidVol = isostasy::sedimentVolume(laidFelsic, laidBasalt);
+    const double laidVol = tectonics::sedimentVolume(laidFelsic, laidBasalt);
     const double sinkCapVol = 300.0 * grid.area[i];
     if (below < 0 && ocean::marineLevelAt(planet.ocean, planet.topography.elevation, i) <= planet.topography.elevation[i] && grid.degree[i] > 0
         && laidVol > sinkCapVol && laidVol > 0.0) {
@@ -102,7 +102,7 @@ void depositRiverLoad(planet::Planet& planet, RiverWorkspace& ws, size_t i, int3
     placeLocal(laidFelsic, laidBasalt, laidVol);
 }
 
-void flushSinkRingSpill(planet::Planet& planet, RiverWorkspace& ws, std::span<RiverExchange> exchange) {
+void flushSinkRingSpill(planet::Planet& planet, RiverWorkspace& ws, std::span<tectonics::SurfaceExchange> exchange) {
     for (uint32_t idx : ws.dirtySpillCells) {
         const size_t i = size_t(idx);
         const auto sp = ws.sinkRingSpill[i];

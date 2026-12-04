@@ -4,25 +4,26 @@
 #include "petrology/constant/Crust.hpp"
 #include "petrology/constant/Silicate.hpp"
 #include "physics/constant/Earth.hpp"
-#include "planet/type/Planet.hpp"
 #include "rheology/fn/LidStrength.hpp"
-#include "isostasy/fn/SurfaceCut.hpp"
+#include "rheology/type/LidState.hpp"
+#include "tectonics/fn/CrustCut.hpp"
 #include "tectonics/fn/SlabPath.hpp"
+#include "tectonics/type/CrustState.hpp"
 
 #include <algorithm>
 #include <array>
 
 namespace derivean::tectonics {
 
-SlabDynamics slabDynamicsForEdge(const planet::Planet& planet, const SubductionIntakeContext& ctx,
+SlabDynamics slabDynamicsForEdge(const SubductionContext& scx, const SubductionIntakeContext& ctx,
                                  const SubductionScratch& sc, int donor, int overriding, const grid::IcoEdge& edge) {
-    const grid::IcoGrid& grid = *planet.grid;
+    const grid::IcoGrid& grid = *scx.grid;
     const SubductionColumn& col = sc.columns[std::size_t(donor)];
     if (!(col.lidM > 0.0)) return {};
     const auto mantleVelAt = [&](int cell) -> geometry::Vec3 {
         if (!ctx.hasMantleSamples) return {};
-        return mantle::sampleMantleAt(planet.mantle, grid.centre[std::size_t(cell)],
-                                      (*planet.mantleCellSamples)[std::size_t(cell)], ctx.mantleCache).velocity;
+        return mantle::sampleMantleAt(scx.mantle, grid.centre[std::size_t(cell)],
+                                      scx.mantleCellSamples[std::size_t(cell)], ctx.mantleCache).velocity;
     };
     const geometry::Vec3 towardOver = edge.normal * (edge.left == donor ? 1.0 : -1.0);
     const geometry::Vec3 trenchMid = normalized(grid.centre[std::size_t(edge.left)] + grid.centre[std::size_t(edge.right)]);
@@ -36,13 +37,13 @@ SlabDynamics slabDynamicsForEdge(const planet::Planet& planet, const SubductionI
             if (nb == donor || sc.columns[std::size_t(nb)].lidM <= 0.0) continue;
             if (dot(grid.centre[std::size_t(nb)] - overPos, towardOver) <= 0.0) continue;
             const geometry::Vec3 rel = subductionParallelTransport(
-                planet.lid.velocity[std::size_t(nb)] - mantleVelAt(nb), grid.centre[std::size_t(nb)], trenchMid);
+                scx.lid.velocity[std::size_t(nb)] - mantleVelAt(nb), grid.centre[std::size_t(nb)], trenchMid);
             overTrenchwardSum += dot(rel, towardOver * -1.0);
             ++overInteriorCount;
         }
         if (overInteriorCount == 0 && sc.columns[std::size_t(overriding)].lidM > 0.0) {
             const geometry::Vec3 rel = subductionParallelTransport(
-                planet.lid.velocity[std::size_t(overriding)] - mantleVelAt(overriding), overPos, trenchMid);
+                scx.lid.velocity[std::size_t(overriding)] - mantleVelAt(overriding), overPos, trenchMid);
             overTrenchwardSum = dot(rel, towardOver * -1.0);
             overInteriorCount = 1;
         }
@@ -50,12 +51,12 @@ SlabDynamics slabDynamicsForEdge(const planet::Planet& planet, const SubductionI
     const double overTrenchwardMPerYr = overInteriorCount > 0 ? (overTrenchwardSum / double(overInteriorCount)) : 0.0;
     double convMPerYr = 0.0;
     if (ctx.hasVel) {
-        const geometry::Vec3 vDonor = subductionParallelTransport(planet.lid.velocity[std::size_t(donor)], grid.centre[std::size_t(donor)], trenchMid);
-        const geometry::Vec3 vOver = subductionParallelTransport(planet.lid.velocity[std::size_t(overriding)], grid.centre[std::size_t(overriding)], trenchMid);
+        const geometry::Vec3 vDonor = subductionParallelTransport(scx.lid.velocity[std::size_t(donor)], grid.centre[std::size_t(donor)], trenchMid);
+        const geometry::Vec3 vOver = subductionParallelTransport(scx.lid.velocity[std::size_t(overriding)], grid.centre[std::size_t(overriding)], trenchMid);
         convMPerYr = std::max(0.0, dot(vDonor - vOver, towardOver));
     }
-    const double ambientK = planet.state.mantlePotentialKelvin
-        + (ctx.hasMantleTemp ? double(planet.mantleTemp[std::size_t(donor)]) : 0.0);
+    const double ambientK = scx.mantlePotentialKelvin
+        + (ctx.hasMantleTemp ? double(scx.mantleTemp[std::size_t(donor)]) : 0.0);
     const double viscRatio = std::max(1.0e-6, mantle::mantleSolidViscosityRatio(ambientK));
     return computeSlabDynamics({col.lidM, col.intactTeM, col.sinking.excessKgM2,
                                 overTrenchwardMPerYr, convMPerYr, viscRatio});
@@ -83,23 +84,23 @@ double forcedSlideM(const grid::IcoEdge& edge, double compression, double donorL
     return addedResistancePerM > 0.0 ? std::min(wantedM, spare / addedResistancePerM) : wantedM;
 }
 
-DonorEdgeSelection selectDonorEdges(const planet::Planet& planet, const SubductionIntakeContext& ctx,
+DonorEdgeSelection selectDonorEdges(const SubductionContext& scx, const SubductionIntakeContext& ctx,
                                     const SubductionScratch& sc, int i, SubductionBlockOut& out) {
-    const grid::IcoGrid& grid = *planet.grid;
-    const auto& paths = planet.tectonics.underthrust;
-    const auto& slabPullMass = planet.tectonics.slabPullMass;
+    const grid::IcoGrid& grid = *scx.grid;
+    const auto& paths = scx.tectonics.underthrust;
+    const auto& slabPullMass = scx.tectonics.slabPullMass;
     const SubductionColumn& column = sc.columns[std::size_t(i)];
     const auto& rock = column.sinking;
-    const double solid = 1.0 - planet.crust.magmaShare[std::size_t(i)];
+    const double solid = 1.0 - scx.crust.magmaShare[std::size_t(i)];
     const double cellArea = grid.area[std::size_t(i)];
-    const double cellBasaltSed = planet.crust.basaltSediment.empty() ? 0.0 : planet.crust.basaltSediment[std::size_t(i)];
-    const double solidSedM = (planet.crust.sediment[std::size_t(i)] + cellBasaltSed) * rock.sedimentShare / cellArea;
+    const double cellBasaltSed = scx.crust.basaltSediment.empty() ? 0.0 : scx.crust.basaltSediment[std::size_t(i)];
+    const double solidSedM = (scx.crust.sediment[std::size_t(i)] + cellBasaltSed) * rock.sedimentShare / cellArea;
 
     DonorEdgeSelection sel{};
     sel.entryScrapedShare = (ctx.hasEdgeFlux && solidSedM > petrology::TrenchSedimentCapacityM)
         ? (1.0 - petrology::TrenchSedimentCapacityM / solidSedM) : 0.0;
     sel.scrapedSedExcessKgM2 = sel.entryScrapedShare
-        * (isostasy::sedimentVolume(planet, std::size_t(i)) * rock.sedimentShare / cellArea)
+        * (sedimentVolume(scx.crust, std::size_t(i)) * rock.sedimentShare / cellArea)
         * (petrology::SedimentDensity - petrology::MantleDensity);
     sel.entryExcessKgM2 = rock.excessKgM2 - sel.scrapedSedExcessKgM2;
     const double entryEclogiteExcessKgM2 = rock.eclogiteExcessKgM2 - sel.scrapedSedExcessKgM2;
@@ -168,7 +169,7 @@ DonorEdgeSelection selectDonorEdges(const planet::Planet& planet, const Subducti
         const auto& edge = grid.edges[std::size_t(edgeIndex)];
         const double closing = ctx.hasEdgeClosing
             ? preClosing
-            : dot(planet.lid.velocity[std::size_t(edge.left)] - planet.lid.velocity[std::size_t(edge.right)], edge.normal);
+            : dot(scx.lid.velocity[std::size_t(edge.left)] - scx.lid.velocity[std::size_t(edge.right)], edge.normal);
         if (closing <= 0.0) continue;
         const bool hasLocalized = !ctx.localizedClosing.empty();
         const double localClosing = hasLocalized ? ctx.localizedClosing[std::size_t(edgeIndex)] : closing;
@@ -177,15 +178,15 @@ DonorEdgeSelection selectDonorEdges(const planet::Planet& planet, const Subducti
         if (!ctx.hasCompression && !sel.staged[k] && established && buoyancy > 0.0) {
             sel.swept[k] = closing * edge.length * buoyancy;
         } else if (ctx.hasCompression && (sel.staged[k] || (column.sinkingLidM > 0.0 && (deepNegBuoyant || sel.entryExcessKgM2 > sc.columns[std::size_t(other)].sinking.excessKgM2)))) {
-            const double damage = std::max(planet.tectonics.damage[std::size_t(i)], planet.tectonics.damage[std::size_t(other)]);
+            const double damage = std::max(scx.tectonics.damage[std::size_t(i)], scx.tectonics.damage[std::size_t(other)]);
             const double faultSlip = ctx.hasFaultSlip
-                ? std::max(double(planet.tectonics.faultPlasticSlipM[std::size_t(i)]),
-                           double(planet.tectonics.faultPlasticSlipM[std::size_t(other)])) : 0.0;
+                ? std::max(double(scx.tectonics.faultPlasticSlipM[std::size_t(i)]),
+                           double(scx.tectonics.faultPlasticSlipM[std::size_t(other)])) : 0.0;
             const double attached = deepPull + (slot >= 0 ? paths[std::size_t(slot)].path.signedAttachedKg : 0.0);
             double slide = 0.0;
             if ((sel.staged[k] || canOpenNewSlot) &&
                 (sel.staged[k] || established || (localizedFault && (coherentSlab || rock.wholeColumnExcessKgM2 > sc.columns[std::size_t(other)].sinking.wholeColumnExcessKgM2)))) {
-                const SlabDynamics dyn = slabDynamicsForEdge(planet, ctx, sc, i, other, edge);
+                const SlabDynamics dyn = slabDynamicsForEdge(scx, ctx, sc, i, other, edge);
                 sel.candidateDyn[k] = dyn;
                 slide = forcedSlideM(edge, ctx.compression[std::size_t(edgeIndex)], column.lidM, column.intactTeM,
                                      damage, faultSlip, sel.entryExcessKgM2, attached,

@@ -1,13 +1,13 @@
 #include "tectonics/fn/SubductionInternal.hpp"
 
 #include "core/service/Workers.hpp"
+#include "ocean/type/OceanState.hpp"
 #include "petrology/constant/Crust.hpp"
 #include "petrology/constant/Silicate.hpp"
 #include "petrology/fn/SedimentMelting.hpp"
-#include "planet/type/Planet.hpp"
-#include "ocean/fn/Marine.hpp"
 #include "tectonics/fn/CrustWater.hpp"
 #include "tectonics/fn/SlabPath.hpp"
+#include "tectonics/type/CrustState.hpp"
 
 #include <algorithm>
 #include <iterator>
@@ -16,8 +16,8 @@
 
 namespace derivean::tectonics {
 
-void runSubductionAdvancePhase(planet::Planet& planet, double dtYears, core::Workers* workers, SubductionScratch& sc) {
-    auto& paths = planet.tectonics.underthrust;
+void runSubductionAdvancePhase(const SubductionContext& scx, double dtYears, core::Workers* workers, SubductionScratch& sc) {
+    auto& paths = scx.tectonics.underthrust;
     sc.deliveries.assign(sc.allStaged.size(), SlabPathAdvance{});
     const auto phase2Active = [&](int begin, int end) {
         for (int idx = begin; idx < end; ++idx) {
@@ -36,18 +36,18 @@ void runSubductionAdvancePhase(planet::Planet& planet, double dtYears, core::Wor
     else phase2Active(0, int(sc.allStaged.size()));
 }
 
-void deliverStagedSlabsAndFinalize(planet::Planet& planet, double dtYears, double drained,
+void deliverStagedSlabsAndFinalize(const SubductionContext& scx, double dtYears, double drained,
                                    bool hasCompression, bool hasSlabWater, bool finalizePaths,
                                    bool anyArcEvents, std::vector<ArcSupply>& arcSupply,
                                    core::Workers* workers, SubductionScratch& sc, SubductionTotals& totals) {
-    const grid::IcoGrid& grid = *planet.grid;
+    const grid::IcoGrid& grid = *scx.grid;
     const int n = grid.cells;
-    auto& paths = planet.tectonics.underthrust;
-    auto& slabPullMass = planet.tectonics.slabPullMass;
-    auto& slabWater = planet.tectonics.slabWater;
-    auto& arcGeometry = planet.tectonics.arcGeometry;
+    auto& paths = scx.tectonics.underthrust;
+    auto& slabPullMass = scx.tectonics.slabPullMass;
+    auto& slabWater = scx.tectonics.slabWater;
+    auto& arcGeometry = scx.tectonics.arcGeometry;
 
-    const bool placeMarineArcWater = !planet.ocean.marineCellM3.empty();
+    const bool placeMarineArcWater = !scx.ocean.marineCellM3.empty();
     if (placeMarineArcWater && sc.stepArcWater.size() != std::size_t(n)) sc.stepArcWater.assign(std::size_t(n), 0.0);
     sc.touchedArcCells.clear();
     std::vector<int32_t>* touchedPtr = placeMarineArcWater ? &sc.touchedArcCells : nullptr;
@@ -55,8 +55,8 @@ void deliverStagedSlabsAndFinalize(planet::Planet& planet, double dtYears, doubl
 
     const auto arcWedgeFor = [&](int32_t edgeIndex, int side, double dipRad) -> grid::TriangleSample {
         if (dipRad == petrology::SlabDefaultDipRad) {
-            if (!arcGeometry || arcGeometry->grid != planet.grid)
-                arcGeometry = buildArcGeometry(planet.grid, workers);
+            if (!arcGeometry || arcGeometry->grid != scx.grid)
+                arcGeometry = buildArcGeometry(scx.grid, workers);
             return arcGeometry->wedge[std::size_t(edgeIndex)][side];
         }
         return projectArcWedge(grid, edgeIndex, side, slabArcOffsetM(dipRad));
@@ -70,7 +70,7 @@ void deliverStagedSlabsAndFinalize(planet::Planet& planet, double dtYears, doubl
         const auto& material = delivery.delivered;
         totals.arrivingCarbon += material.carbonateMol;
         totals.arcDissolvedCarbon += delivery.dissolvedCarbonateMol;
-        planet.tectonics.slabBasalt[std::size_t(i)][k] += material.basalt + material.basaltSediment + material.residue - job.recycled;
+        scx.tectonics.slabBasalt[std::size_t(i)][k] += material.basalt + material.basaltSediment + material.residue - job.recycled;
         if (delivery.deliveredExcessKg != 0.0 && slabPullMass.empty()) slabPullMass.resize(std::size_t(n));
         if (!slabPullMass.empty()) {
             double& mass = slabPullMass[std::size_t(i)][k];
@@ -102,12 +102,12 @@ void deliverStagedSlabsAndFinalize(planet::Planet& planet, double dtYears, doubl
                 meltedSediment = sm.volumeM3;
                 released -= sm.waterM3;
                 totals.magmaticSedimentWater += sm.waterM3;
-                if (planet.crust.magmaticCrust.empty()) planet.crust.magmaticCrust.resize(std::size_t(n));
+                if (scx.crust.magmaticCrust.empty()) scx.crust.magmaticCrust.resize(std::size_t(n));
                 const int side = grid.edges[std::size_t(job.edgeIndex)].left == i ? 0 : 1;
                 const grid::TriangleSample wedge = arcWedgeFor(job.edgeIndex, side, activeDipRad);
                 const double meltEnthalpy = sm.volumeM3 * petrology::FelsicDensity
-                    * (petrology::SilicateFusionJkg + petrology::SilicateHeatCapacity * std::max(0.0, sm.kelvin - planet.climate.surfaceKelvin));
-                supplySedimentMelt(planet.crust.magmaticCrust, wedge, {sm.volumeM3, meltEnthalpy, sm.waterM3});
+                    * (petrology::SilicateFusionJkg + petrology::SilicateHeatCapacity * std::max(0.0, sm.kelvin - scx.surfaceKelvin));
+                supplySedimentMelt(scx.crust.magmaticCrust, wedge, {sm.volumeM3, meltEnthalpy, sm.waterM3});
                 const double meltFrac = meltedSediment / material.felsicSediment;
                 const double residualSed = std::max(0.0, material.felsicSediment - meltedSediment);
                 constexpr double RelaminationMeltThreshold = 0.25;
@@ -115,9 +115,9 @@ void deliverStagedSlabsAndFinalize(planet::Planet& planet, double dtYears, doubl
                 const double relamShare = MaxDiapirDetachmentShare
                     * std::clamp(meltFrac / RelaminationMeltThreshold, 0.0, 1.0);
                 if (relamShare > 0.0 && residualSed > 0.0) {
-                    if (planet.crust.felsic.empty()) planet.crust.felsic.resize(std::size_t(n), 0.0);
+                    if (scx.crust.felsic.empty()) scx.crust.felsic.resize(std::size_t(n), 0.0);
                     relaminatedSediment = residualSed * relamShare;
-                    relaminateFelsic(planet.crust.felsic, wedge, relaminatedSediment);
+                    relaminateFelsic(scx.crust.felsic, wedge, relaminatedSediment);
                 }
             }
         }

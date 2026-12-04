@@ -11,7 +11,7 @@
 #include "tectonics/fn/LidCooling.hpp"
 #include "ocean/fn/Marine.hpp"
 #include "ocean/fn/Ocean.hpp"
-#include "isostasy/fn/SurfaceCut.hpp"
+#include "tectonics/fn/CrustCut.hpp"
 #include "hydrology/fn/Rivers.hpp"
 
 #include <algorithm>
@@ -53,7 +53,7 @@ struct LandWeatheringSupply {
 LandWeatheringSupply landSupplyRateMolM2Yr(double lid, double felsicM, double basaltM,
                                            double felsicSedimentM, double basaltSedimentM, double coverM,
                                            double slope, double runoff, double area,
-                                           const hydrology::RiverExchange* ex, double exchangeDtYears) {
+                                           const tectonics::SurfaceExchange* ex, double exchangeDtYears) {
     const double access = std::min(lid, LandReactionDepth);
     if (access <= 0.0) return {};
     const double sedimentShare = coverM > 0.0 ? std::min(1.0, access / coverM) : 0.0;
@@ -83,7 +83,7 @@ LandWeatheringSupply landSupplyRateMolM2Yr(double lid, double felsicM, double ba
 } // namespace
 
 CarbonWeatheringCache prepareCarbonWeathering(const planet::Planet& planet, core::Workers* workers,
-                                              std::span<const hydrology::RiverExchange> stepExchange,
+                                              std::span<const tectonics::SurfaceExchange> stepExchange,
                                               double exchangeDtYears) {
     CarbonWeatheringCache cache;
     if (planet.ocean.surfaceWater <= 0.0 || !planet.grid) return cache;
@@ -123,7 +123,7 @@ CarbonWeatheringCache prepareCarbonWeathering(const planet::Planet& planet, core
             const int first = block * cellsPerBlock;
             const int last = std::min(first + cellsPerBlock, grid.cells);
             for (int i = first; i < last; ++i) {
-                const double lid = tectonics::lithosphereDepthAt(planet, size_t(i));
+                const double lid = tectonics::lithosphereDepthAt(planet.lid, planet.state.lithosphereM, size_t(i));
                 if (lid <= 0.0) continue;
                 const double area = grid.area[size_t(i)];
                 double solidShare = hasMagmaShare ? 1.0 - double(planet.crust.magmaShare[size_t(i)]) : 1.0;
@@ -138,7 +138,7 @@ CarbonWeatheringCache prepareCarbonWeathering(const planet::Planet& planet, core
                 const double felsic = planet.crust.felsic[size_t(i)] / area;
                 const double felsicSediment = planet.crust.sediment[size_t(i)] / area;
                 const double basaltSediment = hasBasaltSediment ? planet.crust.basaltSediment[size_t(i)] / area : 0.0;
-                const double cover = isostasy::sedimentVolume(felsicSediment, basaltSediment);
+                const double cover = tectonics::sedimentVolume(felsicSediment, basaltSediment);
                 const double ground = planet.topography.elevation[size_t(i)];
                 const double fresh = hasFreshwater ? planet.hydrology.freshwaterLevel[size_t(i)] : ocean::DryWaterLevel;
                 const double head = ocean::marineLevelAt(planet.ocean, planet.topography.elevation, size_t(i));

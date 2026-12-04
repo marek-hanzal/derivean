@@ -2,8 +2,8 @@
 
 #include "core/fn/Approx.hpp"
 #include "petrology/fn/CrustHydration.hpp"
-#include "planet/type/Planet.hpp"
 #include "tectonics/fn/SlabPath.hpp"
+#include "tectonics/type/CrustState.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -32,33 +32,34 @@ void debitBoundWater(std::span<const CrustAlteration> alteredCrust, double& stoc
 
 } // namespace
 
-double boundCrustWaterVolume(const planet::Planet& planet) {
+double boundCrustWaterVolume(const CrustState& crust) {
     double water = 0.0;
-    for (const auto& column : planet.crust.alteredCrust) water += column.shallowWater + column.buriedWater;
+    for (const auto& column : crust.alteredCrust) water += column.shallowWater + column.buriedWater;
     return water;
 }
 
-double slabWaterVolume(const planet::Planet& planet) {
+double slabWaterVolume(const TectonicsState& tectonics) {
     double water = 0.0;
-    for (const auto& contacts : planet.tectonics.slabWater)
+    for (const auto& contacts : tectonics.slabWater)
         for (const auto& slab : contacts) water += slab.shallow + slab.buried;
-    for (const auto& contact : planet.tectonics.underthrust) {
+    for (const auto& contact : tectonics.underthrust) {
         const auto stock = slabPathInventory(contact.path);
         water += stock.shallowWater + stock.buriedWater + stock.shallowFluidWater + stock.buriedFluidWater;
     }
     return water;
 }
 
-void releaseBoundWater(planet::Planet& planet, double released, CrustWaterDestination destination) {
+void releaseBoundWater(std::span<const CrustAlteration> alteredCrust, const WaterLedgerView& ledger,
+                       double released, CrustWaterDestination destination) {
     if (released == 0.0) return;
-    debitBoundWater(planet.crust.alteredCrust, planet.ledger.boundWater, released);
+    debitBoundWater(alteredCrust, ledger.boundWater, released);
     switch (destination) {
-        case CrustWaterDestination::Surface: planet.ocean.surfaceWater += released; break;
+        case CrustWaterDestination::Surface: ledger.surfaceWater += released; break;
         case CrustWaterDestination::Vapor: break;
-        case CrustWaterDestination::Mantle: planet.ledger.trappedWater += released; break;
-        case CrustWaterDestination::MantleMelt: planet.ledger.dissolvedWater += released; break;
-        case CrustWaterDestination::Slab: planet.ledger.slabWater += released; break;
-        case CrustWaterDestination::Magma: planet.ledger.magmaticWater += released; break;
+        case CrustWaterDestination::Mantle: ledger.trappedWater += released; break;
+        case CrustWaterDestination::MantleMelt: ledger.dissolvedWater += released; break;
+        case CrustWaterDestination::Slab: ledger.slabWater += released; break;
+        case CrustWaterDestination::Magma: ledger.magmaticWater += released; break;
     }
 }
 
@@ -69,9 +70,10 @@ void releaseBoundWaterToSurface(std::span<const CrustAlteration> alteredCrust, d
     surfaceWater += released;
 }
 
-void releaseSlabWater(planet::Planet& planet, double remaining, double returned, double retained,
+void releaseSlabWater(const TectonicsState& tectonics, const WaterLedgerView& ledger,
+                      double remaining, double returned, double retained,
                       double reattached, double magmatic) {
-    const double available = planet.ledger.slabWater;
+    const double available = ledger.slabWater;
     const double accounted = remaining + (returned + retained + reattached + magmatic);
     if (!(available >= 0.0 && remaining >= 0.0 && returned >= 0.0 && retained >= 0.0
           && reattached >= 0.0 && magmatic >= 0.0) ||
@@ -79,16 +81,16 @@ void releaseSlabWater(planet::Planet& planet, double remaining, double returned,
         throw std::logic_error("invalid slab water transfer");
     // Separate nonnegative sums cover the old and new contact stocks and
     // all destinations. Bound their rounding by the mesh and current mass.
-    double contacts = 6.0 * planet.tectonics.slabWater.size();
-    for (const auto& contact : planet.tectonics.underthrust) contacts += contact.path.pending.size();
+    double contacts = 6.0 * tectonics.slabWater.size();
+    for (const auto& contact : tectonics.underthrust) contacts += contact.path.pending.size();
     const double roundoff = std::numeric_limits<double>::epsilon() * (4.0 + 4.0 * contacts);
     if (std::abs(accounted - available) > roundoff * std::max(accounted, available))
         throw std::logic_error("slab water stocks do not balance");
-    planet.ledger.slabWater = remaining;
-    planet.ocean.surfaceWater += returned;
-    planet.ledger.trappedWater += retained;
-    planet.ledger.boundWater += reattached;
-    planet.ledger.magmaticWater += magmatic;
+    ledger.slabWater = remaining;
+    ledger.surfaceWater += returned;
+    ledger.trappedWater += retained;
+    ledger.boundWater += reattached;
+    ledger.magmaticWater += magmatic;
 }
 
 void buryCrustWater(CrustAlteration& crust, double areaM2, double placedBasaltM3, double totalBasaltM3) {

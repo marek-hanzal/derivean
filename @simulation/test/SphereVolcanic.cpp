@@ -11,13 +11,14 @@
 #include "seismology/fn/GeoEvents.hpp"
 #include "planet/fn/PlanetWater.hpp"
 #include "carbon/fn/Carbon.hpp"
-#include "isostasy/fn/SurfaceCut.hpp"
+#include "tectonics/fn/CrustCut.hpp"
 #include "isostasy/fn/SurfaceElevation.hpp"
 #include "magmatism/fn/HeatPipes.hpp"
 #include "ocean/fn/Marine.hpp"
 #include "hydrology/type/RiverWater.hpp"
 #include "ocean/fn/SeaLevel.hpp"
 #include "rheology/fn/Rheology.hpp"
+#include "planet/fn/DeepEarthContext.hpp"
 #include "planet/fn/Planet.hpp"
 #include "planet/fn/WorldQuery.hpp"
 #include "tectonics/fn/ColumnLoad.hpp"
@@ -346,8 +347,8 @@ void checkSlabRollbackAndBackArc() {
     double preBackArcFelsic = 0.0;
     for (int i : backArcCells) preBackArcFelsic += rollbackPlanet.crust.felsic[size_t(i)];
     for (int step = 0; step < 3; ++step) {
-        const rheology::LidFlow rbFlow = rheology::solveRheology(rollbackPlanet, 1.0e6, {}, nullptr, &tectonics::computeSlabForcing);
-        const rheology::LidFlow rbParFlow = rheology::solveRheology(rollbackParallel, 1.0e6, {}, &workers, &tectonics::computeSlabForcing);
+        const tectonics::PlateFlow rbFlow = tectonics::solvePlateRheology(planet::planetTectonicsContext(rollbackPlanet), 1.0e6, {}, nullptr);
+        const tectonics::PlateFlow rbParFlow = tectonics::solvePlateRheology(planet::planetTectonicsContext(rollbackParallel), 1.0e6, {}, &workers);
         expect(rollbackPlanet.tectonics.lastSolveConverged && rollbackPlanet.tectonics.lastForceError <= 1.0,
                "Mariana rollback rheology converges strictly", rollbackPlanet.tectonics.lastForceError);
         bool velSame = rollbackPlanet.lid.velocity.size() == rollbackParallel.lid.velocity.size();
@@ -356,12 +357,12 @@ void checkSlabRollbackAndBackArc() {
             velSame = (a.x == b.x && a.y == b.y && a.z == b.z);
         }
         expect(velSame && rollbackPlanet.lid.divergence == rollbackParallel.lid.divergence
-               && rbFlow.flux == rbParFlow.flux,
+               && rbFlow.flow.flux == rbParFlow.flow.flux,
                "trench-suction rheology is bit-identical between serial and parallel execution");
-        tectonics::moveCrust(rollbackPlanet, rbFlow.flux, 1.0e6, nullptr);
-        tectonics::moveCrust(rollbackParallel, rbParFlow.flux, 1.0e6, &workers);
+        tectonics::moveCrust(planet::planetCrustTransportContext(rollbackPlanet), rbFlow.flow.flux, 1.0e6, nullptr);
+        tectonics::moveCrust(planet::planetCrustTransportContext(rollbackParallel), rbParFlow.flow.flux, 1.0e6, &workers);
 
-        rheology::solveRheology(andeanPlanet, 1.0e6, {}, nullptr, &tectonics::computeSlabForcing);
+        tectonics::solvePlateRheology(planet::planetTectonicsContext(andeanPlanet), 1.0e6, {}, nullptr);
         expect(andeanPlanet.tectonics.lastSolveConverged && andeanPlanet.tectonics.lastForceError <= 1.0,
                "Andean compression rheology converges strictly", andeanPlanet.tectonics.lastForceError);
     }
@@ -417,7 +418,7 @@ void checkSlabRollbackAndBackArc() {
         double recordedDip = 0.0, recordedRollback = 0.0;
         bool delivered = false;
         for (int step = 0; step < 16 && !delivered; ++step) {
-            const auto arc = tectonics::subductCrust(p, 0.75e6, nullptr, compression);
+            const auto arc = tectonics::subductCrust(planet::planetSubductionContext(p), 0.75e6, nullptr, compression);
             if (!p.tectonics.underthrust.empty() && recordedDip == 0.0) {
                 recordedDip = p.tectonics.underthrust.front().path.dipRad;
                 recordedRollback = p.tectonics.underthrust.front().path.rollbackPropensity;
@@ -428,7 +429,7 @@ void checkSlabRollbackAndBackArc() {
                 totalArc[i].sweptAreaM2 += arc[i].sweptAreaM2;
                 if (arc[i].water > 0.0 || arc[i].sweptAreaM2 > 0.0) delivered = true;
             }
-            expect(isostasy::rockBudgetError(p) < 1.0e-12 && waterBudgetError(p) < 1.0e-12
+            expect(tectonics::rockBudgetError(planet::planetRockBudgetInput(p)) < 1.0e-12 && waterBudgetError(p) < 1.0e-12
                    && carbon::carbonBudgetError(p) < 1.0e-12 && carbon::calciumBudgetError(p) < 1.0e-12,
                    "dynamic-dip subduction preserves rock, water, carbon, and calcium budgets to < 1e-12");
         }
@@ -502,9 +503,9 @@ void checkArcWaterCarbonAndIntrusionSpecies() {
     planet::Planet dryArc = makeArcHost(0.0, 0.0);
     planet::Planet wetArc = makeArcHost(1.0e16, 0.0);
     planet::Planet mixedArc = makeArcHost(1.0e16, 2.0e-8);
-    magmatism::stepHeatPipes(dryArc, 1.0e6);
-    magmatism::stepHeatPipes(wetArc, 1.0e6);
-    magmatism::stepHeatPipes(mixedArc, 1.0e6);
+    planet::applyHeatPipeResult(dryArc, magmatism::stepHeatPipes(planet::planetHeatPipesContext(dryArc), 1.0e6));
+    planet::applyHeatPipeResult(wetArc, magmatism::stepHeatPipes(planet::planetHeatPipesContext(wetArc), 1.0e6));
+    planet::applyHeatPipeResult(mixedArc, magmatism::stepHeatPipes(planet::planetHeatPipesContext(mixedArc), 1.0e6));
 
     const double dryFelsic = dryArc.crust.felsic[0]
         + (dryArc.crust.magmaticCrust.empty() ? 0.0 : dryArc.crust.magmaticCrust[0].felsic.volume);
@@ -515,10 +516,10 @@ void checkArcWaterCarbonAndIntrusionSpecies() {
     expect(dryArc.ledger.felsicFromBasalt == 0.0 && dryFelsic == 0.0,
            "dry arc with zero actual supplied water yields 0 hydrous-fractionated felsic rock", dryFelsic);
     expect(wetArc.ledger.felsicFromBasalt > 0.0 && wetFelsic > 0.0
-           && isostasy::rockBudgetError(wetArc) < 1.0e-12 && waterBudgetError(wetArc) < 1.0e-12,
+           && tectonics::rockBudgetError(planet::planetRockBudgetInput(wetArc)) < 1.0e-12 && waterBudgetError(wetArc) < 1.0e-12,
            "hydrated arc yields positive felsic rock and closes rock/water ledgers to < 1e-12", wetFelsic);
     expect(mixedFelsic > 0.0 && mixedFelsic <= wetFelsic * 1.05
-           && isostasy::rockBudgetError(mixedArc) < 1.0e-12 && waterBudgetError(mixedArc) < 1.0e-12,
+           && tectonics::rockBudgetError(planet::planetRockBudgetInput(mixedArc)) < 1.0e-12 && waterBudgetError(mixedArc) < 1.0e-12,
            "co-located ridge opening does not fabricate extra arc felsic yield and conserves all species", mixedFelsic);
 
     // 2. Undegassed dissolved magmatic carbon transport & exact (< 1e-12) conservation (#58 Item 4).
@@ -543,13 +544,13 @@ void checkArcWaterCarbonAndIntrusionSpecies() {
     const auto fullCarbonErr = [](const planet::Planet& p) {
         const auto& c = p.carbon;
         const double total = carbon::atmosphericCarbonMol(p) + c.mantleMol + c.dissolvedMol
-            + c.carbonateMol + c.buriedCarbonateMol + c.slabMol + magmatism::magmaticCrustCarbonMol(p);
+            + c.carbonateMol + c.buriedCarbonateMol + c.slabMol + magmatism::magmaticCrustCarbonMol(p.crust);
         return std::abs(total - c.inventoryMol) / std::max(1.0, c.inventoryMol);
     };
     const double mantle0 = carb.carbon.mantleMol;
     const double atm0 = carbon::atmosphericCarbonMol(carb);
-    magmatism::stepHeatPipes(carb, 0.2e6);
-    const double magmaC = magmatism::magmaticCrustCarbonMol(carb);
+    planet::applyHeatPipeResult(carb, magmatism::stepHeatPipes(planet::planetHeatPipesContext(carb), 0.2e6));
+    const double magmaC = magmatism::magmaticCrustCarbonMol(carb.crust);
     const double dMantle = mantle0 - carb.carbon.mantleMol;
     const double dAtm = carbon::atmosphericCarbonMol(carb) - atm0;
     expect(magmaC > 0.0 && dMantle > dAtm
@@ -562,8 +563,8 @@ void checkArcWaterCarbonAndIntrusionSpecies() {
     drained.lid.divergence[0] = 0.0f;
     drained.lid.solidLid[0] = 0.0f;
     const double mantleBeforeDrain = drained.carbon.mantleMol;
-    magmatism::stepHeatPipes(drained, 1.0e6);
-    expect(magmatism::magmaticCrustCarbonMol(drained) == 0.0
+    planet::applyHeatPipeResult(drained, magmatism::stepHeatPipes(planet::planetHeatPipesContext(drained), 1.0e6));
+    expect(magmatism::magmaticCrustCarbonMol(drained.crust) == 0.0
            && std::abs((drained.carbon.mantleMol - mantleBeforeDrain) - magmaC) / std::max(1.0, mantleBeforeDrain) < 1.0e-12
            && fullCarbonErr(drained) < 1.0e-12,
            "lid opening returns dissolved magmatic carbon conservatively to the mantle");
@@ -576,27 +577,27 @@ void checkArcWaterCarbonAndIntrusionSpecies() {
     carb.lid.divergence[0] = 0.0f;
     const double atmBeforeCool = carbon::atmosphericCarbonMol(carb);
     const double mantleBeforeCool = carb.carbon.mantleMol;
-    for (int s = 0; s < 5 && magmatism::magmaticCrustCarbonMol(carb) > 0.0; ++s)
-        magmatism::stepHeatPipes(carb, 5.0e8);
-    expect(magmatism::magmaticCrustCarbonMol(carb) == 0.0
+    for (int s = 0; s < 5 && magmatism::magmaticCrustCarbonMol(carb.crust) > 0.0; ++s)
+        planet::applyHeatPipeResult(carb, magmatism::stepHeatPipes(planet::planetHeatPipesContext(carb), 5.0e8));
+    expect(magmatism::magmaticCrustCarbonMol(carb.crust) == 0.0
            && std::abs((carbon::atmosphericCarbonMol(carb) - atmBeforeCool) - lavaC) / std::max(1.0, atmBeforeCool + magmaC) < 1.0e-12
            && std::abs((carb.carbon.mantleMol - mantleBeforeCool) - intrC) / std::max(1.0, mantleBeforeCool) < 1.0e-12
            && fullCarbonErr(carb) < 1.0e-12,
            "deep solidification sequesters intrusion CO2 to mantle and vents lava CO2 to atmosphere",
-           magmatism::magmaticCrustCarbonMol(carb));
+           magmatism::magmaticCrustCarbonMol(carb.crust));
 
     // Branch C: shallow emplacement (<= CrustHydrationDepthM) vents all dissolved CO2 to atmosphere.
     shallow.lid.divergence[0] = 0.0f;
     shallow.crust.basalt[0] = 1'000.0 * g.area[0];
     shallow.ledger.initialBasalt -= 19'000.0 * g.area[0];
     const double atmBeforeShallow = carbon::atmosphericCarbonMol(shallow);
-    for (int s = 0; s < 5 && magmatism::magmaticCrustCarbonMol(shallow) > 0.0; ++s)
-        magmatism::stepHeatPipes(shallow, 5.0e8);
-    expect(magmatism::magmaticCrustCarbonMol(shallow) == 0.0
+    for (int s = 0; s < 5 && magmatism::magmaticCrustCarbonMol(shallow.crust) > 0.0; ++s)
+        planet::applyHeatPipeResult(shallow, magmatism::stepHeatPipes(planet::planetHeatPipesContext(shallow), 5.0e8));
+    expect(magmatism::magmaticCrustCarbonMol(shallow.crust) == 0.0
            && std::abs((carbon::atmosphericCarbonMol(shallow) - atmBeforeShallow) - magmaC) / std::max(1.0, atmBeforeShallow + magmaC) < 1.0e-12
            && fullCarbonErr(shallow) < 1.0e-12,
            "shallow crystallization exsolves dissolved magmatic carbon conservatively to the atmosphere",
-           magmatism::magmaticCrustCarbonMol(shallow));
+           magmatism::magmaticCrustCarbonMol(shallow.crust));
 
     std::printf("  [ArcWaterCarbon] dryFelsic=%.1f, wetFelsic=%.3g m³, dissolvedMagmaC=%.3g mol\n",
                 dryFelsic, wetFelsic, magmaC);
@@ -624,10 +625,10 @@ void checkMoltenColumnMassAndPressure() {
     lavaCol.crust.magmaticCrust.resize(size_t(base.grid->cells));
     lavaCol.crust.magmaticCrust[0].lava.volume = 10'000.0 * area;
 
-    const tectonics::ColumnLoad solidLoad = tectonics::columnLoadAt(solidCol, 0);
-    const tectonics::ColumnLoad lavaLoad = tectonics::columnLoadAt(lavaCol, 0);
-    const tectonics::ColumnLoad solidSub = tectonics::subductionColumnAt(solidCol, 0, 80'000.0);
-    const tectonics::ColumnLoad lavaSub = tectonics::subductionColumnAt(lavaCol, 0, 80'000.0);
+    const tectonics::ColumnLoad solidLoad = tectonics::columnLoadAt(planet::planetColumnLoadView(solidCol), 0);
+    const tectonics::ColumnLoad lavaLoad = tectonics::columnLoadAt(planet::planetColumnLoadView(lavaCol), 0);
+    const tectonics::ColumnLoad solidSub = tectonics::subductionColumnAt(planet::planetColumnLoadView(solidCol), 0, 80'000.0);
+    const tectonics::ColumnLoad lavaSub = tectonics::subductionColumnAt(planet::planetColumnLoadView(lavaCol), 0, 80'000.0);
     const double expectedExpandM = 10'000.0 * (1.0 / petrology::MoltenDensityFactor - 1.0);
     expect(std::abs(lavaLoad.basaltBaseLoadKgM2 - solidLoad.basaltBaseLoadKgM2)
                / solidLoad.basaltBaseLoadKgM2 < 1.0e-12
@@ -644,7 +645,7 @@ void checkMoltenColumnMassAndPressure() {
     intrCol.crust.basalt[0] = 10'000.0 * area;
     intrCol.crust.magmaticCrust.resize(size_t(base.grid->cells));
     intrCol.crust.magmaticCrust[0].intrusion.volume = 10'000.0 * area;
-    const tectonics::ColumnLoad intrLoad = tectonics::columnLoadAt(intrCol, 0);
+    const tectonics::ColumnLoad intrLoad = tectonics::columnLoadAt(planet::planetColumnLoadView(intrCol), 0);
     const double solidMass = (solidLoad.crustM - solidLoad.airyM) * petrology::AsthenosphereDensity;
     const double intrMass = (intrLoad.crustM - intrLoad.airyM) * petrology::AsthenosphereDensity;
     expect(std::abs(intrMass - solidMass) / solidMass < 1.0e-12
@@ -682,7 +683,7 @@ void checkHydroIsostaticClosureAndPublishReadOnly() {
     ocean.ledger.waterInventory = oceanVol;
     ocean.ocean.seaLevel = 0.0;
     ocean.ocean.oceanWet.assign(size_t(g.cells), 1);
-    isostasy::updateElevation(ocean);
+    isostasy::updateElevation(planet::planetElevationContext(ocean));
     ocean::settleStandingWater({
         *ocean.grid, ocean.topography.elevation, ocean.ocean,
         {ocean.hydrology.freshwaterCellM3, ocean.hydrology.freshwaterLevel, ocean.hydrology.freshwaterVolume},
@@ -695,7 +696,7 @@ void checkHydroIsostaticClosureAndPublishReadOnly() {
     expect(stepPlanet(ocean, 1.0e5), "oceanic hydro-isostatic probe advances one step");
     const double seaAfterStep = ocean.ocean.seaLevel;
     const std::vector<float> elevAfterStep = ocean.topography.elevation;
-    isostasy::updateElevation(ocean);
+    isostasy::updateElevation(planet::planetElevationContext(ocean));
     ocean::settleStandingWater({
         *ocean.grid, ocean.topography.elevation, ocean.ocean,
         {ocean.hydrology.freshwaterCellM3, ocean.hydrology.freshwaterLevel, ocean.hydrology.freshwaterVolume},
@@ -777,7 +778,7 @@ void checkSlabThermalStateOwnership() {
     for (int i = 0; i < g.cells; ++i) p.crust.basalt[size_t(i)] = 7'000.0 * g.area[size_t(i)];
     p.tectonics.slabBasalt[0][0] = 6'000.0 * g.area[0];
     // Run one tectonic step so stepSphereTectonics owns and populates slabThermalDeficitJ.
-    tectonics::stepTectonics(p, 1.0e6, {}, nullptr);
+    tectonics::stepTectonics(planet::planetTectonicsContext(p), 1.0e6, {}, nullptr);
     expect(p.tectonics.slabThermalDeficitJ.size() == size_t(g.cells)
            && p.tectonics.slabThermalDeficitJ[0][0] > 0.0,
            "tectonics::stepTectonics populates slab-owned thermal deficit stock");
@@ -796,13 +797,13 @@ void checkSlabThermalStateOwnership() {
     };
 
     std::vector<double> cond, coolingBefore, coolingAfter;
-    tectonics::projectTectonicFeedbackToMantle(p, 50'000.0, cond, coolingBefore);
+    tectonics::projectTectonicFeedbackToMantle(planet::planetMantleFeedbackInput(p), 50'000.0, cond, coolingBefore);
     const double powerBeforeGW = totalSlabPowerW(coolingBefore) * 1.0e-9;
 
     // Mutate the surface donor cell destructively (zero lid and zero basalt).
     p.lid.solidLid[0] = 0.0f;
     p.crust.basalt[0] = 0.0;
-    tectonics::projectTectonicFeedbackToMantle(p, 50'000.0, cond, coolingAfter);
+    tectonics::projectTectonicFeedbackToMantle(planet::planetMantleFeedbackInput(p), 50'000.0, cond, coolingAfter);
     const double powerAfterGW = totalSlabPowerW(coolingAfter) * 1.0e-9;
 
     expect(powerBeforeGW > 1.0 && coolingAfter == coolingBefore && powerAfterGW == powerBeforeGW,

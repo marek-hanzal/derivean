@@ -27,6 +27,7 @@
 #include "ocean/fn/Marine.hpp"
 #include "ocean/fn/Ocean.hpp"
 #include "tectonics/fn/ColumnLoad.hpp"
+#include "planet/fn/DeepEarthContext.hpp"
 #include "planet/fn/WorldQuery.hpp"
 #include "planet/fn/GlobeMesh.hpp"
 #include "weather/fn/Climate.hpp"
@@ -554,7 +555,7 @@ void checkMultiTributaryAndGorgeIncision(core::Workers& workers) {
 
         const auto columns = readRiverTerrain(world, &workers);
         const auto flow = routeLandformChannels(*bed->grid, columns, bed->relief, &workers);
-        std::vector<hydrology::RiverExchange> paid(size_t(grid.cells));
+        std::vector<tectonics::SurfaceExchange> paid(size_t(grid.cells));
         double budget = 0.0;
         for (size_t i = 0; i < paid.size(); ++i) {
             if (!world.ocean.oceanWet[i]) {
@@ -765,7 +766,7 @@ void checkSubsurfaceLithologyAndMohoAlignment() {
             "flooding an unchanged 100 m sediment column leaves surface and 50 m subsurface material/density identical");
 
     // Verify compressed mafic crust base and Moho match SphereColumnLoad to 0 m (< 1e-6 m).
-    const tectonics::ColumnLoad load = tectonics::columnLoadAt(world, 0);
+    const tectonics::ColumnLoad load = tectonics::columnLoadAt(planet::planetColumnLoadView(world), 0);
     require(load.basaltDensityKgM3 > petrology::BasaltDensity + 100.0,
             "deeply buried mafic lower crust compresses under P-T metamorphic densification");
     const double sampledBasaltBase = dryCol.geologicalLavaM + dryCol.cover + dryCol.felsicM + dryCol.basaltM;

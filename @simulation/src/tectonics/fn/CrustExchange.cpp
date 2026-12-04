@@ -3,57 +3,61 @@
 
 #include "astronomy/constant/Sky.hpp"
 #include "core/service/Workers.hpp"
+#include "grid/type/IcoGrid.hpp"
 #include "mantle/constant/Mantle.hpp"
 #include "mantle/fn/Mantle.hpp"
-#include "planet/type/Planet.hpp"
 #include "ocean/fn/Marine.hpp"
+#include "ocean/type/OceanState.hpp"
+#include "rheology/type/LidState.hpp"
 #include "tectonics/fn/CrustWater.hpp"
 #include "tectonics/fn/LidCooling.hpp"
+#include "tectonics/type/CrustState.hpp"
+#include "tectonics/type/TectonicsState.hpp"
 
 #include <algorithm>
 #include <vector>
 
 namespace derivean::tectonics {
 
-void remeltOpenCrust(planet::Planet& planet) {
+void remeltOpenCrust(const RemeltCrustContext& ctx) {
     double dissolvedWater = 0.0;
     double returnedBasalt = 0.0, returnedFelsic = 0.0;
-    for (int i = 0; i < planet.grid->cells; ++i) {
-        if (lithosphereDepthAt(planet, std::size_t(i)) > 0.0) continue;
-        returnedBasalt += planet.crust.basalt[i] + planet.crust.basaltSediment[i];
-        returnedFelsic += planet.crust.felsic[i] + planet.crust.sediment[i];
-        if (!planet.crust.alteredCrust.empty()) {
-            auto& altered = planet.crust.alteredCrust[i];
+    for (int i = 0; i < ctx.grid.cells; ++i) {
+        if (lithosphereDepthAt(ctx.lid, ctx.lithosphereM, std::size_t(i)) > 0.0) continue;
+        returnedBasalt += ctx.crust.basalt[i] + ctx.crust.basaltSediment[i];
+        returnedFelsic += ctx.crust.felsic[i] + ctx.crust.sediment[i];
+        if (!ctx.crust.alteredCrust.empty()) {
+            auto& altered = ctx.crust.alteredCrust[i];
             returnedBasalt += altered.residue;
             dissolvedWater += altered.shallowWater + altered.buriedWater;
             altered = {};
         }
-        planet.crust.basalt[i] = planet.crust.basaltSediment[i] = planet.crust.felsic[i] = planet.crust.sediment[i] = 0.0;
-        planet.crust.crustAge[i] = planet.tectonics.damage[i] = 0.0f;
-        if (planet.tectonics.faultPlasticSlipM.size() == planet.crust.basalt.size())
-            planet.tectonics.faultPlasticSlipM[i] = 0.0f;
-        if (!planet.crust.cratonKeel.empty()) planet.crust.cratonKeel[i] = 0.0f;
+        ctx.crust.basalt[i] = ctx.crust.basaltSediment[i] = ctx.crust.felsic[i] = ctx.crust.sediment[i] = 0.0;
+        ctx.crust.crustAge[i] = ctx.tectonics.damage[i] = 0.0f;
+        if (ctx.tectonics.faultPlasticSlipM.size() == ctx.crust.basalt.size())
+            ctx.tectonics.faultPlasticSlipM[i] = 0.0f;
+        if (!ctx.crust.cratonKeel.empty()) ctx.crust.cratonKeel[i] = 0.0f;
     }
-    planet.ledger.interiorBasalt += returnedBasalt;
-    planet.ledger.interiorFelsic += returnedFelsic;
-    releaseBoundWater(planet, dissolvedWater, CrustWaterDestination::MantleMelt);
+    ctx.interiorBasalt += returnedBasalt;
+    ctx.interiorFelsic += returnedFelsic;
+    releaseBoundWater(ctx.crust.alteredCrust, ctx.water, dissolvedWater, CrustWaterDestination::MantleMelt);
 }
 
-void exchangeCrust(planet::Planet& planet, double dtYears, core::Workers* workers) {
-    const grid::IcoGrid& grid = *planet.grid;
+void exchangeCrust(const CrustExchangeInput& in, double dtYears, core::Workers* workers) {
+    const grid::IcoGrid& grid = in.grid;
     const int n = grid.cells;
     const double seconds = dtYears * astronomy::JulianYear;
-    const bool liquidSurface = planet.ocean.surfaceWater > 0.0 && planet.climate.surfaceKelvin < planet.state.boilingKelvin;
+    const bool liquidSurface = in.ocean.surfaceWater > 0.0 && in.surfaceKelvin < in.boilingKelvin;
     const CrustExchangeContext ctx{
         .dtYears = dtYears,
         .seconds = seconds,
         .basalDiffSqM2 = 2.0 * mantle::SilicateThermalDiffusivity * std::max(0.0, seconds),
-        .radScale = mantle::radiogenicHeatAt(planet.time),
-        .hasLid = !planet.lid.solidLid.empty(),
-        .hasAltered = !planet.crust.alteredCrust.empty(),
-        .hasMantleTemp = !planet.mantleTemp.empty(),
-        .hasDamage = !planet.tectonics.damage.empty(),
-        .placeWater = liquidSurface && !planet.ocean.marineCellM3.empty(),
+        .radScale = mantle::radiogenicHeatAt(in.ageYears),
+        .hasLid = !in.lid.solidLid.empty(),
+        .hasAltered = !in.crust.alteredCrust.empty(),
+        .hasMantleTemp = !in.mantleTemp.empty(),
+        .hasDamage = !in.tectonics.damage.empty(),
+        .placeWater = liquidSurface && !in.ocean.marineCellM3.empty(),
     };
 
     const int blockSize = n <= 8192 ? 256 : 1024;
@@ -66,7 +70,7 @@ void exchangeCrust(planet::Planet& planet, double dtYears, core::Workers* worker
             const int first = b * blockSize;
             const int last = std::min(first + blockSize, n);
             for (int i = first; i < last; ++i)
-                exchangeCrustCell(planet, std::size_t(i), ctx, res);
+                exchangeCrustCell(in, std::size_t(i), ctx, res);
         }
     };
     if (workers && n >= 1024 && blockCount > 1) workers->parallelFor(blockCount, processBlocks);
@@ -81,17 +85,18 @@ void exchangeCrust(planet::Planet& planet, double dtYears, core::Workers* worker
         returnedBasalt += res.returnedBasalt;
         lidVolume += res.lidVolume;
         surfaceArea += res.surfaceArea;
-        for (const auto& [cell, w] : res.surfaceWater) ocean::placeSurfaceWater(planet.ocean, planet.hydrology.freshwaterCellM3, planet.hydrology.freshwaterVolume, cell, w);
+        for (const auto& [cell, w] : res.surfaceWater)
+            ocean::placeSurfaceWater(in.ocean, in.freshwaterCellM3, in.freshwaterVolume, cell, w);
     }
-    if (ctx.hasLid) planet.state.lithosphereM = lidVolume / surfaceArea;
-    planet.ledger.interiorBasalt += returnedBasalt;
-    releaseBoundWater(planet, dewateredSurface,
+    if (ctx.hasLid) in.lithosphereM = lidVolume / surfaceArea;
+    in.interiorBasalt += returnedBasalt;
+    releaseBoundWater(in.crust.alteredCrust, in.water, dewateredSurface,
                       liquidSurface ? CrustWaterDestination::Surface : CrustWaterDestination::Vapor);
-    releaseBoundWater(planet, remeltedWater, CrustWaterDestination::MantleMelt);
-    releaseBoundWater(planet, founderedWater, CrustWaterDestination::Mantle);
+    releaseBoundWater(in.crust.alteredCrust, in.water, remeltedWater, CrustWaterDestination::MantleMelt);
+    releaseBoundWater(in.crust.alteredCrust, in.water, founderedWater, CrustWaterDestination::Mantle);
 
-    if (dtYears > 0.0 && !planet.crust.felsic.empty())
-        stepCrustChannelFlow(planet, dtYears, seconds, ctx.radScale, workers);
+    if (dtYears > 0.0 && !in.crust.felsic.empty())
+        stepCrustChannelFlow(in, dtYears, seconds, ctx.radScale, workers);
 }
 
 } // namespace derivean::tectonics

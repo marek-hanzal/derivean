@@ -3,7 +3,7 @@
 #include "geometry/type/Vec3.hpp"
 #include "geomorphology/fn/Landform.hpp"
 #include "geomorphology/fn/LandformFlow.hpp"
-#include "hydrology/type/RiverExchange.hpp"
+#include "tectonics/type/SurfaceExchange.hpp"
 #include "ocean/constant/SeaLevel.hpp"
 #include "petrology/constant/Crust.hpp"
 
@@ -58,7 +58,7 @@ std::span<const int32_t> ownedVertices(const grid::DetailGrid& detail, int owner
 
 void placeRegionalExchange(const grid::DetailGrid& detail,
                            std::span<const LandformColumn> columns,
-                           std::span<const LandformFlow> flow, const hydrology::RiverExchange& exchange,
+                           std::span<const LandformFlow> flow, const tectonics::SurfaceExchange& exchange,
                            Landform& output, int owner);
 void reconcileLandform(planet::Planet& planet, core::Workers* workers);
 

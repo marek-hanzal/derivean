@@ -10,7 +10,7 @@
 #include "physics/constant/Water.hpp"
 #include "planet/type/Planet.hpp"
 #include "ocean/fn/Marine.hpp"
-#include "isostasy/fn/SurfaceCut.hpp"
+#include "tectonics/fn/CrustCut.hpp"
 
 #include <algorithm>
 #include <array>
@@ -25,7 +25,7 @@ namespace derivean::hydrology::detail {
 // Parker et al. 1986; Meiburg & Kneller 2010; Harris & Whiteway 2011, credits/coasts.md).
 // Hypopycnal plumes settle passively on coastal deltas and shelves.
 void routeMarineMouths(planet::Planet& planet, RiverWorkspace& ws, double dtYears,
-                       std::span<RiverExchange> exchange, double& releasedWater) {
+                       std::span<tectonics::SurfaceExchange> exchange, double& releasedWater) {
     const grid::IcoGrid& grid = *planet.grid;
     constexpr double BottomDragCoeff = 0.004;             // Parker et al. (1986) C_D
     constexpr double MaxTurbidityRunoutM = 1'500'000.0;   // 1500 km submarine fan runout (Pirmez & Imran 2003)
@@ -113,7 +113,7 @@ void routeMarineMouths(planet::Planet& planet, RiverWorkspace& ws, double dtYear
                         exchange[cur].depositedM3[0] += planet.crust.sediment[cur] - priorF;
                         exchange[cur].depositedM3[1] += planet.crust.basaltSediment[cur] - priorB;
                     }
-                    planet.ledger.deposited += isostasy::sedimentVolume(carried.felsic, carried.basalt);
+                    planet.ledger.deposited += tectonics::sedimentVolume(carried.felsic, carried.basalt);
                     break;
                 }
                 // Parker et al. (1986) equilibrium turbidity current velocity and Bagnold (1962) auto-suspension.
@@ -132,13 +132,13 @@ void routeMarineMouths(planet::Planet& planet, RiverWorkspace& ws, double dtYear
                         const double priorRes = planet.crust.alteredCrust.empty() ? 0.0 : planet.crust.alteredCrust[cur].residue;
                         const auto priorStocks = std::array{planet.crust.felsic[cur], planet.crust.basalt[cur] + priorRes,
                                                             planet.crust.sediment[cur], planet.crust.basaltSediment[cur]};
-                        const auto coverCut = isostasy::cutCover(planet, cur, wantedMud);
+                        const auto coverCut = tectonics::cutCover(planet.crust, cur, wantedMud);
                         const double remFrac = std::clamp((wantedMud - coverCut.volume) / wantedMud, 0.0, 1.0);
                         const double remDrop = std::max(0.0, bestDrop - coverCut.volume / area);
                         const double wantedRock = remDrop > 0.0
                             ? area * remDrop * -core::approx::expm1(-rockRateMYr * (remFrac * hyperDtYears) / remDrop)
                             : 0.0;
-                        const auto rockCut = wantedRock > 0.0 ? isostasy::cutBedrock(planet, cur, wantedRock) : isostasy::SurfaceCut{};
+                        const auto rockCut = wantedRock > 0.0 ? tectonics::cutBedrock(planet.crust, planet.grid->area, cur, wantedRock) : tectonics::SurfaceCut{};
                         if (!exchange.empty()) {
                             const double afterRes = planet.crust.alteredCrust.empty() ? 0.0 : planet.crust.alteredCrust[cur].residue;
                             const auto afterStocks = std::array{planet.crust.felsic[cur], planet.crust.basalt[cur] + afterRes,
@@ -167,7 +167,7 @@ void routeMarineMouths(planet::Planet& planet, RiverWorkspace& ws, double dtYear
                     exchange[cur].depositedM3[0] += planet.crust.sediment[cur] - priorF;
                     exchange[cur].depositedM3[1] += planet.crust.basaltSediment[cur] - priorB;
                 }
-                planet.ledger.deposited += isostasy::sedimentVolume(depF, depB);
+                planet.ledger.deposited += tectonics::sedimentVolume(depF, depB);
                 runoutM += bestReach;
                 cur = size_t(steepest);
             }
@@ -180,7 +180,7 @@ void routeMarineMouths(planet::Planet& planet, RiverWorkspace& ws, double dtYear
             double progradeM = 0.0;
             for (int guard = 0; guard < 32 && (hypo.felsic + hypo.basalt) > 0.0; ++guard) {
                 const double depthM = std::max(0.0, ocean::marineLevelAt(planet.ocean, planet.topography.elevation, cur) - double(planet.topography.elevation[cur]));
-                const double bulkVol = isostasy::sedimentVolume(hypo.felsic, hypo.basalt);
+                const double bulkVol = tectonics::sedimentVolume(hypo.felsic, hypo.basalt);
                 int32_t nextSea = -1;
                 double nextDist = grid.meanSpacing;
                 double deepestElev = double(planet.topography.elevation[cur]);
@@ -207,7 +207,7 @@ void routeMarineMouths(planet::Planet& planet, RiverWorkspace& ws, double dtYear
                     exchange[cur].depositedM3[0] += planet.crust.sediment[cur] - priorF;
                     exchange[cur].depositedM3[1] += planet.crust.basaltSediment[cur] - priorB;
                 }
-                planet.ledger.deposited += isostasy::sedimentVolume(depF, depB);
+                planet.ledger.deposited += tectonics::sedimentVolume(depF, depB);
                 hypo.felsic -= depF;
                 hypo.basalt -= depB;
                 if (!canPrograde) break;

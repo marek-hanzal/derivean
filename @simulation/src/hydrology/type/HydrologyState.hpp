@@ -1,6 +1,6 @@
 #pragma once
 
-#include "hydrology/type/RiverExchange.hpp"
+#include "tectonics/type/SurfaceExchange.hpp"
 
 #include <vector>
 
@@ -13,7 +13,7 @@ struct HydrologyState {
     std::vector<double> freshwaterLevel;      // m above PlanetRadius, derived standing freshwater head
     std::vector<float> riverDischarge;        // m³/yr persisted Priority-Flood river discharge (DREV-014)
     std::vector<float> riverLevel;            // m above PlanetRadius, channel stage only
-    std::vector<RiverExchange> landformExchange; // accepted fluvial exchange since the last refinement step
+    std::vector<tectonics::SurfaceExchange> landformExchange; // accepted fluvial exchange since the last refinement step
 };
 
 } // namespace derivean::hydrology

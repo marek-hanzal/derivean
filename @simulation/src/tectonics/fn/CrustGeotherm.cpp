@@ -2,7 +2,7 @@
 
 #include "petrology/constant/Crust.hpp"
 #include "petrology/constant/Silicate.hpp"
-#include "planet/type/Planet.hpp"
+#include "tectonics/type/CrustState.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -24,9 +24,9 @@ double continentalJamThicknessM(double contrastK) {
     return (refThermalExcess + refEclogiteExcess) / (petrology::MantleDensity - petrology::FelsicDensity);
 }
 
-double cratonShareAt(const planet::Planet& planet, std::size_t cell) {
-    if (cell >= planet.crust.cratonKeel.size()) return 0.0;
-    return std::clamp(double(planet.crust.cratonKeel[cell]), 0.0, 1.0);
+double cratonShareAt(const CrustState& crust, std::size_t cell) {
+    if (cell >= crust.cratonKeel.size()) return 0.0;
+    return std::clamp(double(crust.cratonKeel[cell]), 0.0, 1.0);
 }
 
 double crustalRadiogenicProductionWm3(double radScale, double cratonShare) {

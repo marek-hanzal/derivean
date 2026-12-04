@@ -4,19 +4,24 @@
 #include "core/fn/Approx.hpp"
 #include "core/service/Workers.hpp"
 #include "grid/type/IcoGrid.hpp"
-#include "isostasy/fn/ElasticThickness.hpp"
 #include "isostasy/fn/FlexuralSolver.hpp"
-#include "isostasy/fn/SurfaceCut.hpp"
+#include "isostasy/type/TopographyState.hpp"
 #include "mantle/fn/Mantle.hpp"
+#include "mantle/type/MantleState.hpp"
 #include "ocean/constant/SeaLevel.hpp"
 #include "ocean/fn/Marine.hpp"
+#include "ocean/type/OceanState.hpp"
 #include "petrology/constant/Crust.hpp"
 #include "petrology/constant/Silicate.hpp"
 #include "physics/constant/Earth.hpp"
 #include "physics/constant/Water.hpp"
+#include "rheology/type/LidState.hpp"
 #include "tectonics/fn/ColumnLoad.hpp"
+#include "tectonics/fn/CrustCut.hpp"
+#include "tectonics/fn/ElasticThickness.hpp"
 #include "tectonics/fn/SlabPath.hpp"
 #include "tectonics/fn/Tectonics.hpp"
+#include "tectonics/type/CrustState.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -26,37 +31,37 @@
 namespace derivean::isostasy {
 namespace {
 
-bool gatherSlabLoads(const planet::Planet& planet, FlexWorkspace& ws) {
-    const grid::IcoGrid& grid = *planet.grid;
+bool gatherSlabLoads(const SurfaceElevationContext& ctx, const tectonics::ElasticThicknessInput& teIn, FlexWorkspace& ws) {
+    const grid::IcoGrid& grid = ctx.grid;
     const int32_t n = grid.cells;
-    ws.slabMassKg.assign(size_t(n), 0.0);
+    ws.slabMassKg.assign(std::size_t(n), 0.0);
     ws.brokenEdge.assign(grid.edges.size(), 0);
     bool anyBroken = false;
     const auto activeBreakKgFor = [&](int donor) {
-        const double lid = planet.lid.solidLid.empty() ? planet.state.lithosphereM : double(planet.lid.solidLid[size_t(donor)]);
-        return tectonics::activeSlabPullThresholdKgPerM(effectiveElasticThicknessM(planet, size_t(donor), false), lid);
+        const double lid = ctx.lid.solidLid.empty() ? ctx.lithosphereM : double(ctx.lid.solidLid[std::size_t(donor)]);
+        return tectonics::activeSlabPullThresholdKgPerM(tectonics::effectiveElasticThicknessM(teIn, std::size_t(donor), false), lid);
     };
-    for (const auto& contact : planet.tectonics.underthrust) {
-        if (contact.donor < 0 || contact.donor >= n || contact.edge < 0 || size_t(contact.edge) >= grid.edges.size()) continue;
-        ws.slabMassKg[size_t(contact.donor)] += contact.path.signedAttachedKg;
-        if (contact.path.signedAttachedKg > activeBreakKgFor(contact.donor) * grid.edges[size_t(contact.edge)].length) {
-            ws.brokenEdge[size_t(contact.edge)] = 1;
+    for (const auto& contact : ctx.tectonics.underthrust) {
+        if (contact.donor < 0 || contact.donor >= n || contact.edge < 0 || std::size_t(contact.edge) >= grid.edges.size()) continue;
+        ws.slabMassKg[std::size_t(contact.donor)] += contact.path.signedAttachedKg;
+        if (contact.path.signedAttachedKg > activeBreakKgFor(contact.donor) * grid.edges[std::size_t(contact.edge)].length) {
+            ws.brokenEdge[std::size_t(contact.edge)] = 1;
             anyBroken = true;
         }
     }
-    if (planet.tectonics.slabPullMass.size() == size_t(n)) {
+    if (ctx.tectonics.slabPullMass.size() == std::size_t(n)) {
         for (int i = 0; i < n; ++i) {
-            const uint8_t deg = grid.degree[size_t(i)];
+            const uint8_t deg = grid.degree[std::size_t(i)];
             double cellBreakKgPerM = -1.0;
             for (uint8_t k = 0; k < deg; ++k) {
-                const double m = planet.tectonics.slabPullMass[size_t(i)][k];
+                const double m = ctx.tectonics.slabPullMass[std::size_t(i)][k];
                 if (m == 0.0) continue;
-                ws.slabMassKg[size_t(i)] += m;
+                ws.slabMassKg[std::size_t(i)] += m;
                 if (m > 0.0) {
-                    const int e = grid.cellEdges[size_t(i)][k];
+                    const int e = grid.cellEdges[std::size_t(i)][k];
                     if (cellBreakKgPerM < 0.0) cellBreakKgPerM = activeBreakKgFor(i);
-                    if (m > cellBreakKgPerM * grid.edges[size_t(e)].length) {
-                        ws.brokenEdge[size_t(e)] = 1;
+                    if (m > cellBreakKgPerM * grid.edges[std::size_t(e)].length) {
+                        ws.brokenEdge[std::size_t(e)] = 1;
                         anyBroken = true;
                     }
                 }
@@ -68,21 +73,28 @@ bool gatherSlabLoads(const planet::Planet& planet, FlexWorkspace& ws) {
 
 } // namespace
 
-void updateElevation(planet::Planet& planet, core::Workers* workers) {
-    const grid::IcoGrid& grid = *planet.grid;
+void updateElevation(const SurfaceElevationContext& ctx, core::Workers* workers) {
+    const grid::IcoGrid& grid = ctx.grid;
     const int32_t n = grid.cells;
-    const size_t nSize = size_t(n);
+    const std::size_t nSize = std::size_t(n);
     FlexWorkspace& ws = flexWorkspace();
+    const tectonics::ElasticThicknessInput teIn{grid, ctx.crust, ctx.lid, ctx.tectonics, ctx.mantleTemp,
+                                                ctx.surfaceKelvin, ctx.surfaceThermalResponse,
+                                                ctx.mantlePotentialKelvin, ctx.lithosphereM, ctx.ageYears};
+    const tectonics::ColumnLoadView loadView{grid, ctx.crust, ctx.lid, ctx.ocean, ctx.topography.elevation,
+                                             ctx.freshwaterCellM3, ctx.freshwaterLevel, ctx.mantleTemp,
+                                             ctx.surfaceKelvin, ctx.surfaceThermalResponse, ctx.mantlePotentialKelvin,
+                                             ctx.surfacePressurePa, ctx.lithosphereM, ctx.ageYears};
 
     // Gather signed attached slab mass excess per donor cell and mark active megathrust
     // edges for broken-plate free-edge flexure (Zhong & Gurnis 1994; Watts 2001).
-    const bool anyBroken = gatherSlabLoads(planet, ws);
-    const bool hasOcean = planet.ocean.surfaceWater > 0.0 && planet.ocean.seaLevel != ocean::DryWaterLevel && planet.ocean.oceanWet.size() == nSize;
-    const bool hasMagma = planet.crust.magmaticCrust.size() == nSize;
-    const bool canWarmStart = planet.topography.elevation.size() == nSize;
-    const double radScale = mantle::radiogenicHeatAt(planet.time);
-    const bool hasBasement = planet.crust.basement.size() == nSize;
-    const bool hasDivergence = planet.lid.divergence.size() == nSize;
+    const bool anyBroken = gatherSlabLoads(ctx, teIn, ws);
+    const bool hasOcean = ctx.ocean.surfaceWater > 0.0 && ctx.ocean.seaLevel != ocean::DryWaterLevel && ctx.ocean.oceanWet.size() == nSize;
+    const bool hasMagma = ctx.crust.magmaticCrust.size() == nSize;
+    const bool canWarmStart = ctx.topography.elevation.size() == nSize;
+    const double radScale = mantle::radiogenicHeatAt(ctx.ageYears);
+    const bool hasBasement = ctx.crust.basement.size() == nSize;
+    const bool hasDivergence = ctx.lid.divergence.size() == nSize;
 
     ws.externalM.resize(nSize);
     ws.kNorm.resize(nSize);
@@ -92,25 +104,25 @@ void updateElevation(planet::Planet& planet, core::Workers* workers) {
 
     // Exact wavelength-dependent spherical-shell Stokes surface dynamic topography (-tau_rr(1)/(rho_asth*g);
     // Hager & Richards 1989; Forte & Peltier 1987; Kramer et al. 2021). Skip when synthetic fixtures zero mantleTemp.
-    const bool hasMantleThermal = planet.mantleTemp.size() == nSize
-        && std::any_of(planet.mantleTemp.begin(), planet.mantleTemp.end(), [](float t) { return t != 0.0f; });
+    const bool hasMantleThermal = ctx.mantleTemp.size() == nSize
+        && std::any_of(ctx.mantleTemp.begin(), ctx.mantleTemp.end(), [](float t) { return t != 0.0f; });
     std::span<const double> dynTopoField;
     double northDynTopo = 0.0, southDynTopo = 0.0;
-    if (hasMantleThermal && planet.mantle.basis && planet.mantleCellSamples
-        && planet.mantleCellSamples->size() == nSize && !planet.mantle.temp.empty()) {
-        if (planet.mantle.dynamicTopographyM.size() == planet.mantle.temp.size()) {
-            dynTopoField = planet.mantle.dynamicTopographyM;
+    if (hasMantleThermal && ctx.mantle.basis
+        && ctx.mantleCellSamples.size() == nSize && !ctx.mantle.temp.empty()) {
+        if (ctx.mantle.dynamicTopographyM.size() == ctx.mantle.temp.size()) {
+            dynTopoField = ctx.mantle.dynamicTopographyM;
         } else {
-            mantle::computeMantleDynamicTopography(planet.mantle, ws.dynTopo);
-            if (ws.dynTopo.size() == planet.mantle.temp.size()) dynTopoField = ws.dynTopo;
+            mantle::computeMantleDynamicTopography(ctx.mantle, ws.dynTopo);
+            if (ws.dynTopo.size() == ctx.mantle.temp.size()) dynTopoField = ws.dynTopo;
         }
         if (!dynTopoField.empty()) {
-            const spectral::SpectralBasis& mb = planet.mantle.spectralBasis();
+            const spectral::SpectralBasis& mb = ctx.mantle.spectralBasis();
             const double invLon = mb.nLon > 0 ? 1.0 / double(mb.nLon) : 0.0;
             const int southBase = (mb.nLat - 1) * mb.nLon;
             for (int i = 0; i < mb.nLon; ++i) {
-                northDynTopo += dynTopoField[size_t(i)];
-                southDynTopo += dynTopoField[size_t(southBase + i)];
+                northDynTopo += dynTopoField[std::size_t(i)];
+                southDynTopo += dynTopoField[std::size_t(southBase + i)];
             }
             northDynTopo *= invLon;
             southDynTopo *= invLon;
@@ -119,25 +131,25 @@ void updateElevation(planet::Planet& planet, core::Workers* workers) {
 
     const auto evalElev = [&](int begin, int end) {
         for (int i = begin; i < end; ++i) {
-            const size_t idx = size_t(i);
+            const std::size_t idx = std::size_t(i);
             const double area = grid.area[idx];
-            const auto load = tectonics::columnLoadAt(planet, idx);
-            planet.crust.crust[idx] = float(load.crustM);
+            const auto load = tectonics::columnLoadAt(loadView, idx);
+            ctx.crust.crust[idx] = float(load.crustM);
 
-            const double te = effectiveElasticThicknessAt(planet, idx, true, radScale);
-            const double dFlex = FlexRigidityPerTe3 * te * te * te;
+            const double te = tectonics::effectiveElasticThicknessAt(teIn, idx, true, radScale);
+            const double dFlex = tectonics::FlexRigidityPerTe3 * te * te * te;
             ws.rigidityNorm[idx] = dFlex / (petrology::AsthenosphereDensity * physics::Gravity);
 
             // Exact 1-shot submarine restoring buoyancy (Watts 2001, Eq. 3.16).
-            const bool submarine = hasOcean && planet.ocean.oceanWet[idx] != 0;
+            const bool submarine = hasOcean && ctx.ocean.oceanWet[idx] != 0;
             const double restoringDensity = petrology::AsthenosphereDensity - (submarine ? physics::SeawaterDensity : 0.0);
             ws.kNorm[idx] = restoringDensity / petrology::AsthenosphereDensity;
 
             // Physical trench drawdown from attached slab mass excess normalized over pi * alpha
             // (Zhong & Gurnis 1994; Billen & Gurnis 2001). Falls back to eclogite contrast if needed.
             double attachedExcessKg = ws.slabMassKg[idx];
-            if (attachedExcessKg <= 0.0 && planet.tectonics.underthrust.empty() && planet.tectonics.slabPullMass.empty()) {
-                const double slabVol = tectonics::slabVolumeAt(planet, idx);
+            if (attachedExcessKg <= 0.0 && ctx.tectonics.underthrust.empty() && ctx.tectonics.slabPullMass.empty()) {
+                const double slabVol = tectonics::slabVolumeAt(ctx.tectonics, idx);
                 if (slabVol > 0.0)
                     attachedExcessKg = slabVol * (petrology::BasaltDensity / petrology::ResidualDensity) * (petrology::ResidualDensity - petrology::MantleDensity);
             }
@@ -153,12 +165,12 @@ void updateElevation(planet::Planet& planet, core::Workers* workers) {
 
             double thermal = 0.0;
             if (!dynTopoField.empty()) {
-                const spectral::SpectralBasis& mb = planet.mantle.spectralBasis();
-                thermal = mantle::interpolateMantle((*planet.mantleCellSamples)[idx], dynTopoField);
+                const spectral::SpectralBasis& mb = ctx.mantle.spectralBasis();
+                thermal = mantle::interpolateMantle(ctx.mantleCellSamples[idx], dynTopoField);
                 const geometry::Vec3 u = grid.centre[idx];
                 if (!mb.mu.empty() && (u.z > mb.mu.front() || u.z < mb.mu.back())) {
                     const bool north = u.z > 0.0;
-                    const double cosRing = mb.cosLat[size_t(north ? 0 : mb.nLat - 1)];
+                    const double cosRing = mb.cosLat[std::size_t(north ? 0 : mb.nLat - 1)];
                     const double cosU = std::sqrt(std::max(0.0, 1.0 - u.z * u.z));
                     const double poleWeight = cosRing > 0.0 ? std::clamp(1.0 - cosU / cosRing, 0.0, 1.0) : 1.0;
                     if (poleWeight > 0.0) thermal = std::lerp(thermal, north ? northDynTopo : southDynTopo, poleWeight);
@@ -167,33 +179,34 @@ void updateElevation(planet::Planet& planet, core::Workers* workers) {
 
             // Separate external surface loads resting atop the elastic plate (Christensen & Mooney 1995;
             // Beaumont 1981; Burov & Diament 1995; Watts 2001) from subsurface Moho loads.
-            const double sedM = sedimentVolume(planet, idx) / area;
-            const double lavaM = hasMagma ? (planet.crust.magmaticCrust[idx].lava.volume / area) / petrology::MoltenDensityFactor : 0.0;
+            const double sedM = tectonics::sedimentVolume(ctx.crust, idx) / area;
+            const double lavaM = hasMagma ? (ctx.crust.magmaticCrust[idx].lava.volume / area) / petrology::MoltenDensityFactor : 0.0;
             constexpr double PlatformFelsicM = 41'500.0; // Christensen & Mooney (1995) Table 3 shield/platform
             constexpr double TectonicRefStrainPerYear = 1.0e-15 * astronomy::JulianYear; // Kohlstedt et al. (1995)
-            const double felsicM = planet.crust.felsic.size() == nSize ? planet.crust.felsic[idx] / area : 0.0;
+            const double felsicM = ctx.crust.felsic.size() == nSize ? ctx.crust.felsic[idx] / area : 0.0;
             double orogenWeight = 0.0;
             if (hasDivergence) {
-                if (planet.lid.divergence[idx] < 0.0f)
-                    orogenWeight = std::clamp(-double(planet.lid.divergence[idx]) / TectonicRefStrainPerYear, 0.0, 1.0);
-            } else if (hasBasement && planet.crust.basement[idx] == petrology::Basement::Orogen) {
+                if (ctx.lid.divergence[idx] < 0.0f)
+                    orogenWeight = std::clamp(-double(ctx.lid.divergence[idx]) / TectonicRefStrainPerYear, 0.0, 1.0);
+            } else if (hasBasement && ctx.crust.basement[idx] == petrology::Basement::Orogen) {
                 orogenWeight = 1.0;
             }
             const double thrustLoadM = (orogenWeight > 0.0 && felsicM > PlatformFelsicM && te > 0.0)
-                ? orogenWeight * brittleCrustShareAt(planet, idx, felsicM, radScale) * (felsicM - PlatformFelsicM) : 0.0;
+                ? orogenWeight * tectonics::brittleCrustShareAt(teIn, idx, felsicM, radScale) * (felsicM - PlatformFelsicM) : 0.0;
             const double hExt = sedM + lavaM + thrustLoadM;
             ws.externalM[idx] = hExt;
             if (submarine) {
-                double seaHead = ocean::marineLevelAt(planet.ocean, planet.topography.elevation, idx);
-                if (seaHead == ocean::DryWaterLevel) seaHead = planet.ocean.seaLevel;
+                double seaHead = ocean::marineLevelAt(ctx.ocean, ctx.topography.elevation, idx);
+                if (seaHead == ocean::DryWaterLevel) seaHead = ctx.ocean.seaLevel;
                 ws.rhs[idx] = (load.airyM + thermal) - ws.kNorm[idx] * hExt - slabStressOverRhoM
-                    - (physics::SeawaterDensity / petrology::AsthenosphereDensity) * (seaHead - ReferenceDatum);
+                    - (physics::SeawaterDensity / petrology::AsthenosphereDensity) * (seaHead - tectonics::ReferenceDatum);
             } else {
-                const double waterLoad = (physics::LiquidEquivalentDensity / petrology::AsthenosphereDensity) * ocean::surfaceWaterDepth(planet.ocean, planet.grid->area, planet.topography.elevation, planet.hydrology.freshwaterCellM3, planet.hydrology.freshwaterLevel, idx);
+                const double waterLoad = (physics::LiquidEquivalentDensity / petrology::AsthenosphereDensity)
+                    * ocean::surfaceWaterDepth(ctx.ocean, grid.area, ctx.topography.elevation, ctx.freshwaterCellM3, ctx.freshwaterLevel, idx);
                 ws.rhs[idx] = (load.airyM - hExt) - slabStressOverRhoM + thermal - waterLoad;
             }
-            ws.flexed[idx] = (canWarmStart && std::isfinite(planet.topography.elevation[idx]))
-                ? (double(planet.topography.elevation[idx]) - ReferenceDatum - hExt)
+            ws.flexed[idx] = (canWarmStart && std::isfinite(ctx.topography.elevation[idx]))
+                ? (double(ctx.topography.elevation[idx]) - tectonics::ReferenceDatum - hExt)
                 : (ws.rhs[idx] / ws.kNorm[idx]);
         }
     };
@@ -204,28 +217,28 @@ void updateElevation(planet::Planet& planet, core::Workers* workers) {
     ws.height.resize(nSize);
     const auto writeHeight = [&](int begin, int end) {
         for (int i = begin; i < end; ++i) {
-            ws.height[size_t(i)] = ws.externalM[size_t(i)] + ws.flexed[size_t(i)];
-            planet.topography.elevation[size_t(i)] = float(ReferenceDatum + ws.height[size_t(i)]);
+            ws.height[std::size_t(i)] = ws.externalM[std::size_t(i)] + ws.flexed[std::size_t(i)];
+            ctx.topography.elevation[std::size_t(i)] = float(tectonics::ReferenceDatum + ws.height[std::size_t(i)]);
         }
     };
     if (workers && n >= 4096) workers->parallelFor(n, writeHeight, 1024);
     else writeHeight(0, n);
 
     // Gradients use the same rounded vertex elevations as the surface query.
-    planet.topography.curvature.resize(nSize);
-    planet.topography.macroGrad.resize(nSize);
+    ctx.topography.curvature.resize(nSize);
+    ctx.topography.macroGrad.resize(nSize);
     const auto evalRelief = [&](int begin, int end) {
         for (int i = begin; i < end; ++i) {
-            const double elevation = planet.topography.elevation[i];
+            const double elevation = ctx.topography.elevation[i];
             double curvature = 0.0;
             geometry::Vec3 slope{};
             for (int k = 0; k < grid.degree[i]; ++k) {
                 const int neighbor = grid.neighbors[i][k];
                 curvature += grid.edges[grid.cellEdges[i][k]].weight * (ws.height[neighbor] - ws.height[i]);
-                slope = slope + grid.slopeWeights[i][k] * (double(planet.topography.elevation[neighbor]) - elevation);
+                slope = slope + grid.slopeWeights[i][k] * (double(ctx.topography.elevation[neighbor]) - elevation);
             }
-            planet.topography.curvature[i] = float(curvature / grid.area[i]);
-            planet.topography.macroGrad[i] = slope;
+            ctx.topography.curvature[i] = float(curvature / grid.area[i]);
+            ctx.topography.macroGrad[i] = slope;
         }
     };
     if (workers && n >= 2048) workers->parallelFor(n, evalRelief, 512);

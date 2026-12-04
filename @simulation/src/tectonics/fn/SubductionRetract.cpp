@@ -2,11 +2,13 @@
 
 #include "astronomy/constant/Sky.hpp"
 #include "core/service/Workers.hpp"
+#include "ocean/fn/Marine.hpp"
+#include "ocean/type/OceanState.hpp"
 #include "petrology/constant/Crust.hpp"
 #include "physics/constant/Earth.hpp"
-#include "planet/type/Planet.hpp"
-#include "ocean/fn/Marine.hpp"
+#include "rheology/type/LidState.hpp"
 #include "tectonics/fn/SlabPath.hpp"
+#include "tectonics/type/CrustState.hpp"
 
 #include <algorithm>
 
@@ -33,11 +35,11 @@ double retractingSlideM(const grid::IcoEdge& edge, double compression, double de
     return std::min(available, dtYears * astronomy::JulianYear * (buoyLoad - opposing) / (petrology::BasalDrag * extent));
 }
 
-void runSubductionStalledPhase(planet::Planet& planet, double dtYears, std::size_t initialPaths,
+void runSubductionStalledPhase(const SubductionContext& scx, double dtYears, std::size_t initialPaths,
                                bool hasCompression, bool finalizePaths, std::span<const double> compression,
                                core::Workers* workers, SubductionScratch& sc) {
-    const grid::IcoGrid& grid = *planet.grid;
-    auto& paths = planet.tectonics.underthrust;
+    const grid::IcoGrid& grid = *scx.grid;
+    auto& paths = scx.tectonics.underthrust;
     constexpr std::size_t PathBlockSize = 64;
     const int pathBlocks = int((initialPaths + PathBlockSize - 1) / PathBlockSize);
     if (sc.stalledBlocks.size() != std::size_t(pathBlocks)) sc.stalledBlocks.resize(std::size_t(pathBlocks));
@@ -78,7 +80,7 @@ void runSubductionStalledPhase(planet::Planet& planet, double dtYears, std::size
                         continue;
                     }
                     const int i = contact.donor;
-                    const double ambientK = planet.state.mantlePotentialKelvin + planet.mantleTemp[std::size_t(i)];
+                    const double ambientK = scx.mantlePotentialKelvin + scx.mantleTemp[std::size_t(i)];
                     if (sc.slotDeferredSteps[slot] > 0) {
                         advanceSlabPathStalled(path, dtYears * double(sc.slotDeferredSteps[slot]), ambientK);
                         sc.slotDeferredSteps[slot] = 0;
@@ -127,11 +129,11 @@ void runSubductionStalledPhase(planet::Planet& planet, double dtYears, std::size
     else phase2Stalled(0, pathBlocks);
 }
 
-void applyStalledRetractions(planet::Planet& planet, std::size_t initialPaths, bool hasLid,
+void applyStalledRetractions(const SubductionContext& scx, std::size_t initialPaths, bool hasLid,
                              SubductionScratch& sc, SubductionTotals& totals) {
-    const grid::IcoGrid& grid = *planet.grid;
+    const grid::IcoGrid& grid = *scx.grid;
     const int n = grid.cells;
-    const auto& paths = planet.tectonics.underthrust;
+    const auto& paths = scx.tectonics.underthrust;
     for (const auto& sb : sc.stalledBlocks) {
         totals.remainingWater += sb.pathWater;
         for (const auto& item : sb.retracts) {
@@ -141,12 +143,12 @@ void applyStalledRetractions(planet::Planet& planet, std::size_t initialPaths, b
             const double retBoundWater = rm.shallowWater + rm.buriedWater;
             const double retFluidWater = rm.shallowFluidWater + rm.buriedFluidWater;
             if (rm != SlabPathMaterial{} || ret.lidVolumeM3 > 0.0) {
-                planet.crust.basalt[std::size_t(i)] += rm.basalt;
-                planet.crust.basaltSediment[std::size_t(i)] += rm.basaltSediment;
-                planet.crust.sediment[std::size_t(i)] += rm.felsicSediment;
+                scx.crust.basalt[std::size_t(i)] += rm.basalt;
+                scx.crust.basaltSediment[std::size_t(i)] += rm.basaltSediment;
+                scx.crust.sediment[std::size_t(i)] += rm.felsicSediment;
                 if (rm.residue > 0.0 || retBoundWater > 0.0) {
-                    if (planet.crust.alteredCrust.empty()) planet.crust.alteredCrust.resize(std::size_t(n));
-                    auto& altered = planet.crust.alteredCrust[std::size_t(i)];
+                    if (scx.crust.alteredCrust.empty()) scx.crust.alteredCrust.resize(std::size_t(n));
+                    auto& altered = scx.crust.alteredCrust[std::size_t(i)];
                     altered.residue += rm.residue;
                     altered.shallowWater += rm.shallowWater;
                     altered.buriedWater += rm.buriedWater;
@@ -154,14 +156,15 @@ void applyStalledRetractions(planet::Planet& planet, std::size_t initialPaths, b
                 totals.reattachedWater += retBoundWater;
                 if (retFluidWater > 0.0) {
                     totals.returnedWater += retFluidWater;
-                    if (!planet.ocean.marineCellM3.empty()) ocean::placeSurfaceWater(planet.ocean, planet.hydrology.freshwaterCellM3, planet.hydrology.freshwaterVolume, std::size_t(i), retFluidWater);
+                    if (!scx.ocean.marineCellM3.empty())
+                        ocean::placeSurfaceWater(scx.ocean, scx.freshwaterCellM3, scx.freshwaterVolume, std::size_t(i), retFluidWater);
                 }
                 totals.reattachedCarbon += rm.carbonateMol;
                 if (hasLid && ret.lidVolumeM3 > 0.0) {
                     const double area = grid.area[std::size_t(i)];
-                    const double prevLid = planet.lid.solidLid[std::size_t(i)];
-                    planet.lid.solidLid[std::size_t(i)] = float(prevLid + ret.lidVolumeM3 / area);
-                    totals.remainingLid += (double(planet.lid.solidLid[std::size_t(i)]) - prevLid) * area;
+                    const double prevLid = scx.lid.solidLid[std::size_t(i)];
+                    scx.lid.solidLid[std::size_t(i)] = float(prevLid + ret.lidVolumeM3 / area);
+                    totals.remainingLid += (double(scx.lid.solidLid[std::size_t(i)]) - prevLid) * area;
                 }
             }
         }

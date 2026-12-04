@@ -1,8 +1,9 @@
 #pragma once
 
 #include "core/service/Workers.hpp"
-#include "hydrology/type/RiverExchange.hpp"
 #include "tectonics/type/CrustTransportGeometry.hpp"
+#include "tectonics/type/SurfaceExchange.hpp"
+#include "tectonics/type/TectonicsContext.hpp"
 
 #include <array>
 #include <cmath>
@@ -11,10 +12,6 @@
 #include <memory>
 #include <span>
 #include <vector>
-
-namespace derivean::planet {
-struct Planet;
-} // namespace derivean::planet
 
 namespace derivean::tectonics {
 
@@ -77,7 +74,7 @@ struct CrustTransportWorkspace {
     std::vector<uint8_t> edgeHasMelt;
     std::vector<double> outflow;
     std::vector<Sweep> sweeps;
-    std::vector<hydrology::RiverExchange> nextExchange;
+    std::vector<SurfaceExchange> nextExchange;
     std::vector<double> blockFastest;
 };
 
@@ -127,13 +124,13 @@ void shipColumn(const grid::IcoGrid& mesh, const CrustTransportGeometry& geometr
                 CrustTransportWorkspace& ws, const std::size_t* activeCoreHosts, std::size_t activeCoreCount,
                 bool hasLid, bool hasAltered, bool hasMelt, bool hasCraton, bool hasFaultSlip);
 
-void packAndBuildTransportSweeps(const planet::Planet& planet, const grid::IcoGrid& mesh,
+void packAndBuildTransportSweeps(const CrustTransportContext& ctx, const grid::IcoGrid& mesh,
                                  const CrustTransportGeometry& geometry, std::span<const double> flux,
                                  double dtYears, double step, int steps, bool limitOutflow,
                                  bool hasLid, bool hasAltered, bool hasMelt, bool hasCraton, bool hasFaultSlip,
                                  core::Workers* workers, CrustTransportWorkspace& ws);
 
-void gatherTransportStep(planet::Planet& planet, const grid::IcoGrid& mesh,
+void gatherTransportStep(const CrustTransportContext& ctx, const grid::IcoGrid& mesh,
                          const CrustTransportGeometry& geometry,
                          const std::size_t* activeCoreHosts, std::size_t activeCoreCount,
                          bool hasLid, bool hasAltered, bool hasMelt, bool hasCraton, bool hasFaultSlip,

@@ -1,15 +1,13 @@
 #pragma once
 
-namespace derivean::planet {
-struct Planet;
-} // namespace derivean::planet
+#include "tectonics/type/TectonicsContext.hpp"
 
 namespace derivean::core { class Workers; }
 
 namespace derivean::tectonics {
 
-void remeltOpenCrust(planet::Planet& planet);
-void exchangeCrust(planet::Planet& planet, double dtYears, core::Workers* workers = nullptr);
-void updateCrustGeotherm(planet::Planet& planet, core::Workers* workers = nullptr);
+void remeltOpenCrust(const RemeltCrustContext& ctx);
+void exchangeCrust(const CrustExchangeInput& input, double dtYears, core::Workers* workers = nullptr);
+void updateCrustGeotherm(const CrustGeothermInput& input, core::Workers* workers = nullptr);
 
 } // namespace derivean::tectonics

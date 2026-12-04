@@ -1,7 +1,7 @@
 #include "rheology/fn/Rheology.hpp"
 #include "rheology/fn/RheologyInternal.hpp"
 
-#include "planet/type/Planet.hpp"
+#include "grid/type/IcoGrid.hpp"
 
 namespace derivean::rheology {
 
@@ -15,9 +15,9 @@ RheologyWorkspacePtr makeRheologyWorkspace() {
     return ws;
 }
 
-void solveRheology(planet::Planet& planet, double dtYears, tectonics::LidHeat lidHeat, core::Workers* workers,
-                   LidFlow& flow, RheologyWorkspace* externalWs, SlabForcingFn slabForcing) {
-    const grid::IcoGrid& grid = *planet.grid;
+void solveRheology(const RheologyContext& ctx, double dtYears, core::Workers* workers,
+                   LidFlow& flow, RheologyWorkspace* externalWs) {
+    const grid::IcoGrid& grid = ctx.grid;
     const int n = grid.cells;
     RheologyWorkspacePtr localWs;
     RheologyWorkspace* wsPtr = externalWs;
@@ -29,7 +29,7 @@ void solveRheology(planet::Planet& planet, double dtYears, tectonics::LidHeat li
     }
     auto& ws = *wsPtr;
 
-    prepareColumnsAndProfiles(planet, dtYears, lidHeat, workers, flow, ws, slabForcing);
+    prepareColumnsAndProfiles(ctx, dtYears, workers, ws);
 
     flow.flux.assign(grid.edges.size(), 0.0);
     double lidIntegral = 0.0, area = 0.0;
@@ -37,9 +37,9 @@ void solveRheology(planet::Planet& planet, double dtYears, tectonics::LidHeat li
         lidIntegral += ws.cachedLid[std::size_t(i)] * grid.area[std::size_t(i)];
         area += grid.area[std::size_t(i)];
     }
-    planet.state.lithosphereM = lidIntegral / area;
-    planet.tectonics.lastForceError = 0.0;
-    planet.tectonics.lastSolveConverged = true;
+    ctx.lithosphereM = lidIntegral / area;
+    ctx.lastForceError = 0.0;
+    ctx.lastSolveConverged = true;
     if (lidIntegral <= 0.0) {
         flow.compression.clear();
         flow.localizedClosing.clear();
@@ -47,20 +47,19 @@ void solveRheology(planet::Planet& planet, double dtYears, tectonics::LidHeat li
         return;
     }
 
-    auto& geometry = planet.tectonics.lidGeometry;
+    auto& geometry = ctx.lidGeometry;
     if (!geometry) geometry = prepareLidMomentumGeometry(grid, workers);
     const auto& forcing = prepareLidMomentumForcing(grid, ws.cachedLid, ws.basalTarget, ws.columnStress,
-                                                    ws.slabPull, *geometry, ws.basalDragScale, workers,
-                                                    *ws.lidWs, ws.passiveDragScale, ws.triCompliance);
-    const bool reuseCachedState = runAndersonPicard(planet, *geometry, forcing, workers, ws);
-    updateDamageAndRates(planet, dtYears, workers, ws);
-    projectEdgeFluxAndContact(planet, *geometry, workers, ws, flow, reuseCachedState);
+                                                    ctx.slabPull, *geometry, ws.basalDragScale, workers,
+                                                    *ws.lidWs, ctx.passiveDragScale, ctx.triCompliance);
+    const bool reuseCachedState = runAndersonPicard(ctx, *geometry, forcing, workers, ws);
+    updateDamageAndRates(ctx, dtYears, workers, ws);
+    projectEdgeFluxAndContact(ctx, *geometry, workers, ws, flow, reuseCachedState);
 }
 
-LidFlow solveRheology(planet::Planet& planet, double dtYears, tectonics::LidHeat lidHeat, core::Workers* workers,
-                      SlabForcingFn slabForcing) {
+LidFlow solveRheology(const RheologyContext& ctx, double dtYears, core::Workers* workers) {
     LidFlow flow;
-    solveRheology(planet, dtYears, lidHeat, workers, flow, nullptr, slabForcing);
+    solveRheology(ctx, dtYears, workers, flow, nullptr);
     return flow;
 }
 

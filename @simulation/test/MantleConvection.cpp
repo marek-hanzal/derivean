@@ -22,13 +22,14 @@
 #include "spectral/fn/SpectralBasis.hpp"
 #include "magmatism/fn/HeatPipes.hpp"
 #include "magmatism/fn/MeltSupply.hpp"
+#include "planet/fn/DeepEarthContext.hpp"
 #include "planet/fn/Planet.hpp"
 #include "tectonics/fn/CrustTransport.hpp"
 #include "tectonics/fn/Tectonics.hpp"
 
 #include "ocean/constant/SeaLevel.hpp"
 #include "isostasy/fn/SurfaceElevation.hpp"
-#include "isostasy/fn/SurfaceCut.hpp"
+#include "tectonics/fn/CrustCut.hpp"
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
@@ -171,7 +172,7 @@ void checkSupercontinentNoDipoleCollapse() {
     const double boundaryM = mantle::mantleBoundaryDepth(mantle::ReferenceMantleKelvin, 288.0);
     for (int step = 0; step < 200; ++step) {
         std::vector<double> cond, slab, velE, velN, rad;
-        tectonics::projectTectonicFeedbackToMantle(planet, boundaryM, cond, slab, &velE, &velN, &rad);
+        tectonics::projectTectonicFeedbackToMantle(planet::planetMantleFeedbackInput(planet), boundaryM, cond, slab, &velE, &velN, &rad);
         mantle::stepMantle(planet.mantle, {cond, mantle::ReferenceMantleKelvin - 288.0, mantle::ReferenceMantleKelvin, 288.0, true, rad},
                          slab, double(step) * 2.5e6, 2.5e6, velE, velN);
     }
@@ -210,7 +211,7 @@ void checkSupercontinentNoDipoleCollapse() {
     }
     for (int step = 0; step < 120; ++step) {
         std::vector<double> cond, slab, rad;
-        tectonics::projectTectonicFeedbackToMantle(statPlanet, boundaryM, cond, slab, nullptr, nullptr, &rad);
+        tectonics::projectTectonicFeedbackToMantle(planet::planetMantleFeedbackInput(statPlanet), boundaryM, cond, slab, nullptr, nullptr, &rad);
         mantle::stepMantle(statPlanet.mantle, {cond, mantle::ReferenceMantleKelvin - 288.0, mantle::ReferenceMantleKelvin, 288.0, true, rad},
                          slab, double(step) * 2.5e6, 2.5e6);
     }
@@ -327,7 +328,7 @@ void checkSubCratonicPlumeMelting() {
     p.lid.divergence[0] = 0.0f;
     std::fill(p.mantle.temp.begin(), p.mantle.temp.end(), 220.0);
     std::fill(p.mantle.divergence.begin(), p.mantle.divergence.end(), 1.0e-8);
-    const auto supply = magmatism::mantleMeltSupply(p, 0, {}, 1.0e6);
+    const auto supply = magmatism::mantleMeltSupply(planet::planetMeltSupplyContext(p), 0, {}, 1.0e6);
     require(supply.magma.volume > 0.0 && supply.buoyantVolume > 0.0 && supply.magma.enthalpy > 0.0,
             "mantleMeltSupply generates buoyant plume melt beneath a 180 km craton");
 }
@@ -380,7 +381,7 @@ void checkMagmaOceanWaterConvergenceAndSlabSink() {
     slabTest.crust.basalt[0] = 7'000.0 * slabTest.grid->area[0];
     slabTest.tectonics.slabBasalt[0][0] = 6'000.0 * slabTest.grid->area[0];
     std::vector<double> cond, slabCooling;
-    tectonics::projectTectonicFeedbackToMantle(slabTest, 50'000.0, cond, slabCooling);
+    tectonics::projectTectonicFeedbackToMantle(planet::planetMantleFeedbackInput(slabTest), 50'000.0, cond, slabCooling);
     const geometry::Vec3 cDonor = slabTest.grid->centre[0];
     const geometry::Vec3 cOver = slabTest.grid->centre[size_t(slabTest.grid->neighbors[0][0])];
     const geometry::Vec3 trenchMid = normalized(cDonor + cOver);
@@ -431,10 +432,10 @@ void checkSlabEnthalpyConservationAndContinentalBlanketing() {
     p.tectonics.slabBasalt[0][0] = 5'000.0 * p.grid->area[0];
 
     std::vector<double> cond, slabStd, slabThin;
-    tectonics::projectTectonicFeedbackToMantle(p, 50'000.0, cond, slabStd);
+    tectonics::projectTectonicFeedbackToMantle(planet::planetMantleFeedbackInput(p), 50'000.0, cond, slabStd);
     // Depleted 2 km donor basalt must NOT inflate slab enthalpy above the 7 km MORB floor.
     p.crust.basalt[0] = 2'000.0 * p.grid->area[0];
-    tectonics::projectTectonicFeedbackToMantle(p, 50'000.0, cond, slabThin);
+    tectonics::projectTectonicFeedbackToMantle(planet::planetMantleFeedbackInput(p), 50'000.0, cond, slabThin);
 
     const spectral::SpectralBasis& sb = p.mantle.spectralBasis();
     const double dLon = 2.0 * std::numbers::pi / double(sb.nLon);
@@ -486,7 +487,7 @@ void checkSlabEnthalpyConservationAndContinentalBlanketing() {
     const double boundaryM = mantle::mantleBoundaryDepth(mantle::ReferenceMantleKelvin, 288.0);
     for (int step = 0; step < 80; ++step) {
         std::vector<double> cFlux, sFlux, rFlux;
-        tectonics::projectTectonicFeedbackToMantle(blank, boundaryM, cFlux, sFlux, nullptr, nullptr, &rFlux);
+        tectonics::projectTectonicFeedbackToMantle(planet::planetMantleFeedbackInput(blank), boundaryM, cFlux, sFlux, nullptr, nullptr, &rFlux);
         mantle::stepMantle(blank.mantle, {cFlux, mantle::ReferenceMantleKelvin - 288.0, mantle::ReferenceMantleKelvin, 288.0, true, rFlux},
                          sFlux, double(step) * 2.5e6, 2.5e6);
     }
@@ -635,11 +636,11 @@ void checkStokesDynamicTopographyKernel() {
     dry.mantle = m;
     for (size_t i = 0; i < n; ++i)
         dry.mantleTemp[i] = float(mantle::sampleMantleAt(dry.mantle, g.centre[i], (*dry.mantleCellSamples)[i]).temp);
-    isostasy::updateElevation(dry);
+    isostasy::updateElevation(planet::planetElevationContext(dry));
 
     planet::Planet flat = dry;
     std::fill(flat.mantleTemp.begin(), flat.mantleTemp.end(), 0.0f);
-    isostasy::updateElevation(flat);
+    isostasy::updateElevation(planet::planetElevationContext(flat));
 
     int poleCell = 0, eqCell = 0;
     for (int i = 1; i < g.cells; ++i) {
@@ -656,12 +657,12 @@ void checkStokesDynamicTopographyKernel() {
     wet.ocean.surfaceWater = 1.0e18;
     wet.ocean.seaLevel = 0.0;
     wet.ocean.oceanWet.assign(n, 1);
-    isostasy::updateElevation(wet);
+    isostasy::updateElevation(planet::planetElevationContext(wet));
     planet::Planet wetFlat = flat;
     wetFlat.ocean.surfaceWater = 1.0e18;
     wetFlat.ocean.seaLevel = 0.0;
     wetFlat.ocean.oceanWet.assign(n, 1);
-    isostasy::updateElevation(wetFlat);
+    isostasy::updateElevation(planet::planetElevationContext(wetFlat));
     const double wetPoleDelta = double(wet.topography.elevation[size_t(poleCell)]) - double(wetFlat.topography.elevation[size_t(poleCell)]);
     const double expectedSubRatio = petrology::AsthenosphereDensity / (petrology::AsthenosphereDensity - physics::SeawaterDensity);
     require(wetPoleDelta > 1.30 * dryPoleDelta && std::abs(wetPoleDelta / dryPoleDelta - expectedSubRatio) < 0.12,
@@ -765,9 +766,9 @@ void checkDiscretePlumesHotspotTrackAndEventLedger() {
         edgeFlux[e] = dot(vel, edge.normal) * edge.length;
     }
     for (int step = 0; step < 5; ++step) {
-        magmatism::stepHeatPipes(track, 2.5e6);
+        planet::applyHeatPipeResult(track, magmatism::stepHeatPipes(planet::planetHeatPipesContext(track), 2.5e6));
         track.time += 2.5e6;
-        tectonics::moveCrust(track, edgeFlux, 2.5e6, nullptr, false);
+        tectonics::moveCrust(planet::planetCrustTransportContext(track), edgeFlux, 2.5e6, nullptr, false);
     }
     const geometry::Vec3 eastAtPlume = normalized(cross(geometry::Vec3{0.0, 0.0, 1.0}, plumePos));
     const geometry::Vec3 northAtPlume = normalized(cross(plumePos, eastAtPlume));
@@ -793,7 +794,7 @@ void checkDiscretePlumesHotspotTrackAndEventLedger() {
     const double upAvg = upstreamCount > 0.0 ? upstreamThickM / upstreamCount : 0.0;
     require(plumeAxisThickM > 7'200.0 && downstreamCount > 0.0 && upstreamCount > 0.0
             && downAvg > upAvg + 50.0
-            && isostasy::rockBudgetError(track) < 1.0e-12 && waterBudgetError(track) < 1.0e-12,
+            && tectonics::rockBudgetError(planet::planetRockBudgetInput(track)) < 1.0e-12 && waterBudgetError(track) < 1.0e-12,
             "stationary plume tail carves an asymmetric downstream hotspot track across a moving plate with < 1e-12 conservation");
 
     // 3. Simultaneous opposite-hemisphere plume-head LIP surges & authoritative EventLedger integrity:
@@ -839,7 +840,7 @@ void checkDiscretePlumesHotspotTrackAndEventLedger() {
     lip.ledger.erupted = 0.0;
 
     std::vector<magmatism::ProvinceEruptionPulse> pulses1;
-    magmatism::stepHeatPipes(lip, 1.5e6, nullptr, &pulses1);
+    planet::applyHeatPipeResult(lip, magmatism::stepHeatPipes(planet::planetHeatPipesContext(lip), 1.5e6, nullptr, &pulses1));
     for (const auto& pulse : pulses1) lip.events.recordOrMerge(pulse);
     lip.time += 1.5e6;
     require(lip.events.events.size() == 2,
@@ -855,12 +856,12 @@ void checkDiscretePlumesHotspotTrackAndEventLedger() {
             && std::abs(sumVol1M3 - lip.ledger.erupted) <= 1.0e-9 * std::max(1.0, lip.ledger.erupted)
             && std::abs(e0->eruptedMassKg - e0Km3 * 1.0e9 * petrology::BasaltDensity) <= 1.0e-9 * e0->eruptedMassKg
             && e0->thermalEnergyJ > 0.0 && e1->thermalEnergyJ > 0.0
-            && isostasy::rockBudgetError(lip) < 1.0e-12 && planet::waterBudgetError(lip) < 1.0e-12,
+            && tectonics::rockBudgetError(planet::planetRockBudgetInput(lip)) < 1.0e-12 && planet::waterBudgetError(lip) < 1.0e-12,
             "EventLedger records exact actual integrated erupted volume, mass, and energy (zero extrapolation)");
 
     // Step 2 on the same two active plume heads merges into the same 2 province entries.
     std::vector<magmatism::ProvinceEruptionPulse> pulses2;
-    magmatism::stepHeatPipes(lip, 1.5e6, nullptr, &pulses2);
+    planet::applyHeatPipeResult(lip, magmatism::stepHeatPipes(planet::planetHeatPipesContext(lip), 1.5e6, nullptr, &pulses2));
     for (const auto& pulse : pulses2) lip.events.recordOrMerge(pulse);
     lip.time += 1.5e6;
     const auto* m0 = std::get_if<magmatism::ProvinceEruption>(&lip.events.events[0].payload);
@@ -871,7 +872,7 @@ void checkDiscretePlumesHotspotTrackAndEventLedger() {
             && m0->eruptedKm3 > e0Km3
             && m1->eruptedKm3 > e1Km3
             && std::abs(sumVol2M3 - lip.ledger.erupted) <= 1.0e-9 * std::max(1.0, lip.ledger.erupted)
-            && isostasy::rockBudgetError(lip) < 1.0e-12 && planet::waterBudgetError(lip) < 1.0e-12,
+            && tectonics::rockBudgetError(planet::planetRockBudgetInput(lip)) < 1.0e-12 && planet::waterBudgetError(lip) < 1.0e-12,
             "consecutive steps of active LIP provinces merge actual integrated inventory into the same EventLedger entries");
 }
 } // namespace

@@ -18,6 +18,7 @@
 #include "ocean/fn/Marine.hpp"
 #include "profile/fn/StepProfile.hpp"
 #include "rheology/fn/Rheology.hpp"
+#include "planet/fn/DeepEarthContext.hpp"
 #include "planet/fn/Planet.hpp"
 #include "tectonics/fn/ColumnLoad.hpp"
 #include "tectonics/fn/Crust.hpp"
@@ -162,7 +163,7 @@ void checkNarrowFaultLocalizationAndPlateness() {
     // Run 8 consecutive rheological steps to verify Reuss recoverStrain keeps the fault
     // strictly localized (1-2 cells, zero smearing into flanking intact plate interiors).
     for (int step = 0; step < 8; ++step) {
-        rheology::solveRheology(p, 1.0e6, {}, nullptr, &tectonics::computeSlabForcing);
+        tectonics::solvePlateRheology(planet::planetTectonicsContext(p), 1.0e6, {}, nullptr);
         require(p.tectonics.lastSolveConverged && p.tectonics.lastForceError <= 1.0,
                 "Anderson-accelerated Picard converges strictly to force error <= 1.0 across multi-step fault evolution");
     }
@@ -227,7 +228,7 @@ void checkNarrowFaultLocalizationAndPlateness() {
         }
     }
     for (int step = 0; step < 10; ++step) {
-        rheology::solveRheology(l5, 2.0e6, {}, nullptr, &tectonics::computeSlabForcing);
+        tectonics::solvePlateRheology(planet::planetTectonicsContext(l5), 2.0e6, {}, nullptr);
         require(l5.tectonics.lastSolveConverged && l5.tectonics.lastForceError <= 1.0,
                 "native authoritative L5 GMG-PCG Anderson-Picard converges strictly to error <= 1.0 every step");
     }
@@ -310,12 +311,12 @@ void checkPlumeContinentalRiftingAndCoherentSlabPull() {
         }
     }
     // Check positive continental restoring stiffness (W3-C3) on a 35 km craton.
-    const auto cratonLoad = tectonics::columnLoadAt(r, size_t(cratonSampleCell));
+    const auto cratonLoad = tectonics::columnLoadAt(planet::planetColumnLoadView(r), size_t(cratonSampleCell));
     require(cratonLoad.restoringPotential > 1.0e12,
             "35 km craton retains strictly positive crustal thickening restoring stiffness");
 
     for (int step = 0; step < 30; ++step) {
-        rheology::solveRheology(r, 2.0e6, {}, nullptr, &tectonics::computeSlabForcing);
+        tectonics::solvePlateRheology(planet::planetTectonicsContext(r), 2.0e6, {}, nullptr);
     }
     double minRiftLid = 1.0e9, maxRiftDmg = 0.0, maxRiftDiv = 0.0;
     double eastSpeedSum = 0.0, westSpeedSum = 0.0;
@@ -400,7 +401,7 @@ void checkPlumeContinentalRiftingAndCoherentSlabPull() {
     // Run 6 consecutive steps: Reuss recoverStrain must keep trench donor cells intact
     // rather than damaging them on step 2+ and burning slab pull locally.
     for (int step = 0; step < 6; ++step) {
-        rheology::solveRheology(s, 1.0e6, {}, nullptr, &tectonics::computeSlabForcing);
+        tectonics::solvePlateRheology(planet::planetTectonicsContext(s), 1.0e6, {}, nullptr);
         require(s.tectonics.lastSolveConverged && s.tectonics.lastForceError <= 1.0,
                 "multi-step slab-pull rheology converges strictly to error <= 1.0");
     }
@@ -450,8 +451,8 @@ void checkPlumeContinentalRiftingAndCoherentSlabPull() {
         const geometry::Vec3 mid = normalized(gTr.centre[size_t(edge.left)] + gTr.centre[size_t(edge.right)]);
         trFlux[e] = dot(cross(rot, mid) * geometry::PlanetRadius, edge.normal) * edge.length;
     }
-    for (int step = 0; step < 1000; ++step) tectonics::moveCrust(tr, trFlux, 2.0e5, nullptr);
-    const double finalWater = tectonics::boundCrustWaterVolume(tr);
+    for (int step = 0; step < 1000; ++step) tectonics::moveCrust(planet::planetCrustTransportContext(tr), trFlux, 2.0e5, nullptr);
+    const double finalWater = tectonics::boundCrustWaterVolume(tr.crust);
     require(std::abs(finalWater - initWater) / initWater < 1.0e-12,
             "1,000+ transport substeps conserve boundWater to < 1e-12 even with basalt == 0 cells");
 
@@ -562,7 +563,7 @@ void checkP1BulkRegularizationAndAccordionSuppression() {
             p.mantle.velNorth[idx] = 0.0;
         }
     }
-    rheology::solveRheology(p, 0.25e6, {}, nullptr, &tectonics::computeSlabForcing);
+    tectonics::solvePlateRheology(planet::planetTectonicsContext(p), 0.25e6, {}, nullptr);
     require(p.tectonics.lastSolveConverged && p.tectonics.lastForceError <= 1.0,
             "converging continental orogen with Reuss-Voigt bulk regularization converges to <= 1.0");
     double beltDivSum = 0.0, flankDivAbs = 0.0;
@@ -812,7 +813,7 @@ void checkIssue53TractionDetachedSlabMeltAndCflBounds() {
         }
         const double scale = mantleRmsMPerYr / std::sqrt(velSqArea / areaSum);
         for (double& ve : p.mantle.velEast) ve *= scale;
-        rheology::solveRheology(p, 0.5e6, {}, nullptr, &tectonics::computeSlabForcing);
+        tectonics::solvePlateRheology(planet::planetTectonicsContext(p), 0.5e6, {}, nullptr);
         require(p.tectonics.lastSolveConverged && p.tectonics.lastForceError <= 1.0,
                 "16 km traction coupling probe converges strictly");
         double u2 = 0.0, area = 0.0, maxDmg = 0.0;
@@ -867,16 +868,16 @@ void checkIssue53TractionDetachedSlabMeltAndCflBounds() {
             p.tectonics.slabPullMass[size_t(donor)][0] = deepKg;
         }
         const double stepDt = refreezeOpened ? 1.0e5 : 0.0;
-        const rheology::LidFlow flow = rheology::solveRheology(p, stepDt, {}, nullptr, &tectonics::computeSlabForcing);
-        rheology::solveRheology(baseline, stepDt, {}, nullptr, &tectonics::computeSlabForcing);
+        const tectonics::PlateFlow flow = tectonics::solvePlateRheology(planet::planetTectonicsContext(p), stepDt, {}, nullptr);
+        tectonics::solvePlateRheology(planet::planetTectonicsContext(baseline), stepDt, {}, nullptr);
         double maxSpeed = 0.0, maxDiff = 0.0;
         for (int i = 0; i < g.cells; ++i) {
             maxSpeed = std::max(maxSpeed, length(p.lid.velocity[size_t(i)]));
             maxDiff = std::max(maxDiff, length(p.lid.velocity[size_t(i)] - baseline.lid.velocity[size_t(i)]));
         }
         require((refreezeOpened || maxSpeed == 0.0) && maxDiff == 0.0
-                && length(tectonics::slabPullForceAt(p, size_t(donor), flow.openedCells)) == 0.0
-                && length(tectonics::slabPullForceAt(p, size_t(over), flow.openedCells)) == 0.0,
+                && length(tectonics::slabPullForceAt(*p.grid, p.lid, p.tectonics, p.state.lithosphereM, size_t(donor), flow.openedCells)) == 0.0
+                && length(tectonics::slabPullForceAt(*p.grid, p.lid, p.tectonics, p.state.lithosphereM, size_t(over), flow.openedCells)) == 0.0,
                 "detached slab contact with open or refrozen donor/overriding host produces exact zero force and zero drift");
     };
     checkDetachedZeroDrift(+2.0e17, 0.0, true, false);   // positive shallow pull, open overriding
@@ -907,7 +908,7 @@ void checkIssue53TractionDetachedSlabMeltAndCflBounds() {
         const double expectedMohoM = (ocean::surfaceOverburden(
             m.state.surfacePressurePa, m.ocean, m.grid->area, m.topography.elevation,
             m.hydrology.freshwaterCellM3, m.hydrology.freshwaterLevel, 0) / physics::Gravity + 1'125.0 * petrology::BasaltDensity) / petrology::MantleDensity;
-        const magmatism::MeltSupply extreme = magmatism::mantleMeltSupply(m, 0, {}, dtYears);
+        const magmatism::MeltSupply extreme = magmatism::mantleMeltSupply(planet::planetMeltSupplyContext(m), 0, {}, dtYears);
         const double meltThicknessKm = (extreme.ridgeOpenVolume / area) * 1.0e-3;
         require(extreme.ridgeOpenRoofM >= expectedMohoM - 1.0e-6
                 && meltThicknessKm > 5.0 && meltThicknessKm < 50.0,
@@ -947,7 +948,7 @@ void checkIssue53TractionDetachedSlabMeltAndCflBounds() {
         }
         profile::StepProfile prof{};
         profile::setActiveProfile(&prof);
-        tectonics::moveCrust(tr, extremeFlux, 1.0e5, nullptr);
+        tectonics::moveCrust(planet::planetCrustTransportContext(tr), extremeFlux, 1.0e5, nullptr);
         profile::setActiveProfile(nullptr);
         double finBasalt = 0.0, finFelsic = 0.0, finLid = 0.0, finWater = 0.0, finEnthalpy = 0.0;
         for (int i = 0; i < g.cells; ++i) {

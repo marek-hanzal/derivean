@@ -1,6 +1,6 @@
 #pragma once
 
-namespace derivean::volcanism {
+namespace derivean::magmatism {
 
 struct VolcanicFeed {
     double extrusiveM3S{}; // basalt-equivalent m³/s of new magma supplied to surface in the committed step
@@ -9,4 +9,4 @@ struct VolcanicFeed {
     bool operator==(const VolcanicFeed&) const = default;
 };
 
-} // namespace derivean::volcanism
+} // namespace derivean::magmatism

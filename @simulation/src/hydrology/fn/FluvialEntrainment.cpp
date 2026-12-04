@@ -6,18 +6,18 @@
 #include "petrology/constant/Crust.hpp"
 #include "planet/type/Planet.hpp"
 #include "ocean/fn/Marine.hpp"
-#include "isostasy/fn/SurfaceCut.hpp"
+#include "tectonics/fn/CrustCut.hpp"
 
 #include <algorithm>
 #include <array>
 
 namespace derivean::hydrology::detail {
 
-isostasy::SurfaceCut entrainRiverBed(planet::Planet& planet, size_t cell, double drop, double reach,
+tectonics::SurfaceCut entrainRiverBed(planet::Planet& planet, size_t cell, double drop, double reach,
                                 double discharge, double incomingDepositDepthM, double dtYears,
-                                RiverExchange* exchange) {
+                                tectonics::SurfaceExchange* exchange) {
     const double area = planet.grid->area[cell];
-    const double cover = isostasy::sedimentVolume(planet, cell);
+    const double cover = tectonics::sedimentVolume(planet.crust, cell);
     const double coverSolid = planet.crust.sediment[cell] + planet.crust.basaltSediment[cell];
     const double coverExpansion = coverSolid > 0.0 ? cover / coverSolid : 1.0;
     const petrology::Basement basement = planet.crust.basement.empty() ? petrology::Basement::Oceanic : planet.crust.basement[cell];
@@ -49,8 +49,8 @@ isostasy::SurfaceCut entrainRiverBed(planet::Planet& planet, size_t cell, double
     const auto prior = exchange ? stocks() : std::array<double, 4>{};
     const double coverRequest = weight > 0.0 ? removed * (coverWeight / weight) : 0.0;
     const double rockRequest = weight > 0.0 ? removed * (rockWeight / weight) : 0.0;
-    const auto coverCut = isostasy::cutCover(planet, cell, coverRequest);
-    auto rockCut = isostasy::cutBedrock(planet, cell, rockRequest);
+    const auto coverCut = tectonics::cutCover(planet.crust, cell, coverRequest);
+    auto rockCut = tectonics::cutBedrock(planet.crust, planet.grid->area, cell, rockRequest);
     // If thin alluvial cover strips mid-step, reallocate only the newly gained bedrock
     // exposure over the remaining step fraction (never double-counting rockCut).
     if (cover > 0.0 && coverRequest > coverCut.volume && coverCut.volume >= 0.999999 * cover) {
@@ -63,7 +63,7 @@ isostasy::SurfaceCut entrainRiverBed(planet::Planet& planet, size_t cell, double
         const double maxExtraWanted = std::max(0.0, area * 2.0 * drop - (coverCut.volume + rockCut.volume));
         const double extraWanted = std::min(area * (extraDeltaZ / fIsoRock), maxExtraWanted);
         if (extraWanted > 0.0) {
-            const auto extraCut = isostasy::cutBedrock(planet, cell, extraWanted);
+            const auto extraCut = tectonics::cutBedrock(planet.crust, planet.grid->area, cell, extraWanted);
             rockCut.felsic += extraCut.felsic;
             rockCut.basalt += extraCut.basalt;
             rockCut.water += extraCut.water;
@@ -79,8 +79,8 @@ isostasy::SurfaceCut entrainRiverBed(planet::Planet& planet, size_t cell, double
 }
 
 void routeFluvialCell(planet::Planet& planet, RiverWorkspace& ws, size_t i, int32_t below,
-                      double dtYears, const SedimentLoad& incoming, RiverExchange* transfers,
-                      isostasy::SurfaceCut& entrained, SedimentLoad& outgoing, double& releasedWater) {
+                      double dtYears, const SedimentLoad& incoming, tectonics::SurfaceExchange* transfers,
+                      tectonics::SurfaceCut& entrained, SedimentLoad& outgoing, double& releasedWater) {
     const grid::IcoGrid& grid = *planet.grid;
     const auto& flow = ws.flow;
     const size_t j = size_t(below);
@@ -102,7 +102,7 @@ void routeFluvialCell(planet::Planet& planet, RiverWorkspace& ws, size_t i, int3
         // balance incoming deposition flux D = (1 - P_in) (Q_sed / dt) / A against alluvial
         // entrainment capacity E_s,max = K_s A^m S, solving 1 - exp(-H_eq / H*) = D / E_s,max
         // so bedrock exposure stays strictly dt-invariant without an invented residence clock.
-        const double incomingVol = isostasy::sedimentVolume(incoming.felsic, incoming.basalt);
+        const double incomingVol = tectonics::sedimentVolume(incoming.felsic, incoming.basalt);
         const double depRateMYr = dtYears > 0.0
             ? (1.0 - passage.incoming) * (incomingVol / dtYears) / grid.area[i] : 0.0;
         const double maxCoverEntrainMYr = CoverRelativeErodibility
@@ -130,7 +130,7 @@ void routeFluvialCell(planet::Planet& planet, RiverWorkspace& ws, size_t i, int3
         const double passFrac = 0.012 / (tauYr + 0.012);
         outgoing.felsic = passFrac * incoming.felsic;
         outgoing.basalt = passFrac * incoming.basalt;
-        const double trapVol = isostasy::sedimentVolume(incoming.felsic - outgoing.felsic, incoming.basalt - outgoing.basalt);
+        const double trapVol = tectonics::sedimentVolume(incoming.felsic - outgoing.felsic, incoming.basalt - outgoing.basalt);
         const double lakeCapVol = lakeVol;
         if (trapVol > lakeCapVol && trapVol > 0.0) {
             const double keep = lakeCapVol / trapVol;
@@ -147,7 +147,7 @@ void routeFluvialCell(planet::Planet& planet, RiverWorkspace& ws, size_t i, int3
         // building inverted sediment spires above their own feeder slopes.
         const double laidF = (incoming.felsic + entrained.felsic) - outgoing.felsic;
         const double laidB = (incoming.basalt + entrained.basalt) - outgoing.basalt;
-        const double laidVol = isostasy::sedimentVolume(laidF, laidB);
+        const double laidVol = tectonics::sedimentVolume(laidF, laidB);
         const double maxLayVol = grid.area[i] * std::max(1.0, 1.5 * drop);
         if (laidVol > maxLayVol && laidVol > 0.0) {
             const double keep = maxLayVol / laidVol;

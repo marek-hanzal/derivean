@@ -2,8 +2,9 @@
 
 #include "core/fn/Exact.hpp"
 #include "core/service/Workers.hpp"
+#include "grid/type/IcoGrid.hpp"
 #include "petrology/constant/Crust.hpp"
-#include "planet/type/Planet.hpp"
+#include "rheology/type/LidState.hpp"
 #include "tectonics/fn/LidCooling.hpp"
 #include "tectonics/fn/SlabGeometry.hpp"
 
@@ -22,12 +23,16 @@ struct MegathrustPeak {
 
 } // namespace
 
-std::optional<MegathrustRupture> detectStepMegathrustRupture(const planet::Planet& planet,
+std::optional<MegathrustRupture> detectStepMegathrustRupture(const grid::IcoGrid* gridPtr,
+                                                             const rheology::LidState& lid,
+                                                             double lithosphereM,
+                                                             double ageYears,
+                                                             bool magmaOceanClosed,
                                                              std::span<const double> edgeSlipM,
                                                              core::Workers* workers) {
-    if (!planet.state.magmaOceanClosed || !planet.grid || edgeSlipM.size() != planet.grid->edges.size())
+    if (!magmaOceanClosed || !gridPtr || edgeSlipM.size() != gridPtr->edges.size())
         return std::nullopt;
-    const grid::IcoGrid& grid = *planet.grid;
+    const grid::IcoGrid& grid = *gridPtr;
     const int edgeCount = int(edgeSlipM.size());
     // Crustal/megathrust shear rigidity (40 GPa; Hanks & Kanamori 1979; Heuret et al. 2011),
     // characteristic great-megathrust rupture length (200 km; Heuret et al. 2011; Wells & Coppersmith
@@ -39,7 +44,7 @@ std::optional<MegathrustRupture> detectStepMegathrustRupture(const planet::Plane
     constexpr double RadiatedEnergyToMomentRatio = 5.0e-5;
     static const double MaxWellsCoppersmithSlipM = core::exact::exp10(
         -1.38 + 1.02 * core::exact::log10(RefRuptureLengthM * 1.0e-3));
-    const bool hasVel = planet.lid.velocity.size() == std::size_t(grid.cells);
+    const bool hasVel = lid.velocity.size() == std::size_t(grid.cells);
     constexpr int EdgeBlock = 4096;
     const int blocks = (edgeCount + EdgeBlock - 1) / EdgeBlock;
     std::vector<MegathrustPeak> blockBest(static_cast<std::size_t>(blocks));
@@ -52,11 +57,11 @@ std::optional<MegathrustRupture> detectStepMegathrustRupture(const planet::Plane
                 if (!(edgeSlipM[std::size_t(e)] > 0.0)) continue;
                 const auto& edge = grid.edges[std::size_t(e)];
                 const int32_t cell = edge.left;
-                const double lidM = lithosphereDepthAt(planet, std::size_t(cell));
+                const double lidM = lithosphereDepthAt(lid, lithosphereM, std::size_t(cell));
                 const double lockWidth = 0.5 * std::min(std::max(0.0, lidM), petrology::ArcDecouplingDepthM) / petrology::SlabDescent;
                 if (!(lockWidth > 0.0)) continue;
                 const double closingMYr = hasVel
-                    ? std::abs(dot(planet.lid.velocity[std::size_t(edge.left)] - planet.lid.velocity[std::size_t(edge.right)], edge.normal))
+                    ? std::abs(dot(lid.velocity[std::size_t(edge.left)] - lid.velocity[std::size_t(edge.right)], edge.normal))
                     : 0.0;
                 const double slipM = std::min(MaxWellsCoppersmithSlipM, closingMYr * InterseismicRecurrenceYears);
                 const double moment = RigidityPa * RefRuptureLengthM * lockWidth * slipM;
@@ -80,7 +85,7 @@ std::optional<MegathrustRupture> detectStepMegathrustRupture(const planet::Plane
     const double mw = (2.0 / 3.0) * core::exact::log10(bestMoment) - 6.07;
     if (mw < 8.3) return std::nullopt;
     return MegathrustRupture{
-        .ageYears = planet.time,
+        .ageYears = ageYears,
         .unitDir = grid.centre[std::size_t(bestCell)],
         .seismicEnergyJ = RadiatedEnergyToMomentRatio * bestMoment,
         .rupturedMassKg = bestMass,
@@ -88,10 +93,12 @@ std::optional<MegathrustRupture> detectStepMegathrustRupture(const planet::Plane
     };
 }
 
-void recordStepMegathrustQuake(planet::Planet& planet, std::span<const double> edgeSlipM,
+void recordStepMegathrustQuake(const grid::IcoGrid* grid, const rheology::LidState& lid,
+                               double lithosphereM, double ageYears, bool magmaOceanClosed,
+                               std::span<const double> edgeSlipM,
                                core::Workers* workers, std::vector<MegathrustRupture>* outRuptures) {
     if (!outRuptures) return;
-    const auto rupture = detectStepMegathrustRupture(planet, edgeSlipM, workers);
+    const auto rupture = detectStepMegathrustRupture(grid, lid, lithosphereM, ageYears, magmaOceanClosed, edgeSlipM, workers);
     if (rupture) outRuptures->push_back(*rupture);
 }
 

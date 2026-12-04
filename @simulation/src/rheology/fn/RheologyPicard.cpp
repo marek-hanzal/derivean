@@ -1,7 +1,7 @@
 #include "rheology/fn/RheologyInternal.hpp"
 
 #include "core/fn/Approx.hpp"
-#include "planet/type/Planet.hpp"
+#include "grid/type/IcoGrid.hpp"
 #include "profile/fn/StepProfile.hpp"
 #include "rheology/fn/LidBlockSchedule.hpp"
 
@@ -14,9 +14,9 @@
 namespace derivean::rheology {
 
 // Returns true when ws.lidWs->tangentVelocity and triStrain match the final committed velocity.
-bool runAndersonPicard(planet::Planet& planet, const LidMomentumGeometry& geometry,
+bool runAndersonPicard(const RheologyContext& ctx, const LidMomentumGeometry& geometry,
                        const LidMomentumForcing& forcing, core::Workers* workers, RheologyWorkspace& ws) {
-    const grid::IcoGrid& grid = *planet.grid;
+    const grid::IcoGrid& grid = ctx.grid;
     const int n = grid.cells;
     const std::size_t nSize = std::size_t(n);
     auto& lidWs = *ws.lidWs;
@@ -55,12 +55,12 @@ bool runAndersonPicard(planet::Planet& planet, const LidMomentumGeometry& geomet
         });
 
         if (pass > 0) {
-            const double error = lidMomentumForceErrorPrepared(grid, ws.updated, planet.lid.velocity, workers,
+            const double error = lidMomentumForceErrorPrepared(grid, ws.updated, ctx.lid.velocity, workers,
                                                                geometry, forcing, lidWs, true);
             if (error <= 1.0) {
                 ws.lengthSquared.swap(ws.updated);
-                planet.tectonics.lastForceError = error;
-                planet.tectonics.lastSolveConverged = true;
+                ctx.lastForceError = error;
+                ctx.lastSolveConverged = true;
                 stateMatchesBest = true;
                 break;
             }
@@ -87,8 +87,8 @@ bool runAndersonPicard(planet::Planet& planet, const LidMomentumGeometry& geomet
                     ws.lengthSquared.swap(ws.bestLengths);
                     stateMatchesBest = false;
                 }
-                planet.tectonics.lastForceError = bestError;
-                planet.tectonics.lastSolveConverged = std::isfinite(bestError) && bestError <= 1.0;
+                ctx.lastForceError = bestError;
+                ctx.lastSolveConverged = std::isfinite(bestError) && bestError <= 1.0;
                 break;
             }
 
@@ -113,7 +113,7 @@ bool runAndersonPicard(planet::Planet& planet, const LidMomentumGeometry& geomet
                             || (pass == MaxPicardPasses - 1);
         if (rebuildMg) rmsDeltaLogSinceMg = 0.0;
         int cgIters = 0;
-        solveLidMomentumPrepared(grid, ws.lengthSquared, planet.lid.velocity, workers, ws.rates,
+        solveLidMomentumPrepared(grid, ws.lengthSquared, ctx.lid.velocity, workers, ws.rates,
                                  geometry, forcing, lidWs,
                                  {tolScale, rebuildMg, pass > 0, false, &cgIters, false});
         if (pass == 0) baseCgIters = std::max(4, cgIters);
@@ -122,7 +122,7 @@ bool runAndersonPicard(planet::Planet& planet, const LidMomentumGeometry& geomet
     }
 
     recoverLidShearRates(grid, geometry, forcing, lidWs, ws.lengthSquared, ws.rates, stateMatchesBest, workers);
-    projectLidVelocity(grid, geometry, lidWs, planet.lid.velocity, workers);
+    projectLidVelocity(grid, geometry, lidWs, ctx.lid.velocity, workers);
     return stateMatchesBest;
 }
 

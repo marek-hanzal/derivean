@@ -1,15 +1,16 @@
 #include "tectonics/fn/CrustInternal.hpp"
 
 #include "core/service/Workers.hpp"
+#include "grid/type/IcoGrid.hpp"
 #include "petrology/constant/Crust.hpp"
 #include "petrology/constant/Silicate.hpp"
 #include "petrology/fn/FelsicChannelProfile.hpp"
 #include "petrology/fn/FelsicCreep.hpp"
 #include "physics/constant/Earth.hpp"
-#include "planet/type/Planet.hpp"
-#include "isostasy/fn/SurfaceCut.hpp"
 #include "tectonics/fn/ColumnLoad.hpp"
+#include "tectonics/fn/CrustCut.hpp"
 #include "tectonics/fn/LidCooling.hpp"
+#include "tectonics/type/CrustState.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -17,19 +18,19 @@
 
 namespace derivean::tectonics {
 
-void stepCrustChannelFlow(planet::Planet& planet, double /*dtYears*/, double seconds, double radScale,
+void stepCrustChannelFlow(const CrustExchangeInput& in, double /*dtYears*/, double seconds, double radScale,
                           core::Workers* workers) {
     // Non-Newtonian lower-crustal ductile lateral channel flow (Wen et al. 2021 n=4.2, Q=260 kJ/mol;
     // Jones & Maclennan 2005 variable-viscosity channel profile; Beaumont et al. 2004 §9 exact
     // pressure-relaxation ODE; Jaupart & Mareschal 2015 radiogenic self-heating, credits/planet.md).
-    const grid::IcoGrid& grid = *planet.grid;
+    const grid::IcoGrid& grid = in.grid;
     const int n = grid.cells;
     constexpr double AiryShare = 1.0 - petrology::FelsicDensity / petrology::AsthenosphereDensity;
     constexpr double BuoyancyFactor = petrology::FelsicDensity * physics::Gravity * AiryShare;
     constexpr int FlowSubsteps = 2;
     const double subSeconds = seconds / double(FlowSubsteps);
-    const bool hasMagma = !planet.crust.magmaticCrust.empty();
-    const bool hasMantleTemp = !planet.mantleTemp.empty();
+    const bool hasMagma = !in.crust.magmaticCrust.empty();
+    const bool hasMantleTemp = !in.mantleTemp.empty();
     struct CellChannel {
         double solidM{};
         double mobilityK{};
@@ -58,24 +59,24 @@ void stepCrustChannelFlow(planet::Planet& planet, double /*dtYears*/, double sec
             for (int i = begin; i < end; ++i) {
                 const std::size_t idx = std::size_t(i);
                 const double area = grid.area[idx];
-                const double hf = planet.crust.felsic[idx] / area;
+                const double hf = in.crust.felsic[idx] / area;
                 if (!(hf > 0.0)) {
                     ch.cells[idx] = {};
                     continue;
                 }
-                const double lid = lithosphereDepthAt(planet, idx);
-                const double lavaM = hasMagma ? (planet.crust.magmaticCrust[idx].lava.volume / area) : 0.0;
-                const double coverM = isostasy::sedimentVolume(planet, idx) / area + lavaM;
+                const double lid = lithosphereDepthAt(in.lid, in.lithosphereM, idx);
+                const double lavaM = hasMagma ? (in.crust.magmaticCrust[idx].lava.volume / area) : 0.0;
+                const double coverM = sedimentVolume(in.crust, idx) / area + lavaM;
                 const double solidM = std::min(hf, std::max(0.0, lid - coverM));
                 if (!(solidM > 0.0)) {
                     ch.cells[idx] = {};
                     continue;
                 }
-                const double mTemp = hasMantleTemp ? double(planet.mantleTemp[idx]) : 0.0;
-                const double ambientK = planet.state.mantlePotentialKelvin + mTemp;
-                const double surfaceK = planet.climate.surfaceKelvin + planet.state.surfaceThermalResponse * mTemp;
+                const double mTemp = hasMantleTemp ? double(in.mantleTemp[idx]) : 0.0;
+                const double ambientK = in.mantlePotentialKelvin + mTemp;
+                const double surfaceK = in.surfaceKelvin + in.surfaceThermalResponse * mTemp;
                 const double lidBaseK = std::min(petrology::PrimordialSolidusK, std::max(surfaceK, ambientK));
-                const double craton = cratonShareAt(planet, idx);
+                const double craton = cratonShareAt(in.crust, idx);
                 const double cellRadProd = crustalRadiogenicProductionWm3(radScale, craton);
                 const double totalFelsicColM = coverM + solidM;
                 const double zQuartz = crustalIsothermDepthM(
@@ -113,8 +114,8 @@ void stepCrustChannelFlow(planet::Planet& planet, double /*dtYears*/, double sec
                     const auto& ca = ch.cells[a];
                     const auto& cb = ch.cells[bIdx];
                     if (ca.mobilityK <= 0.0 || cb.mobilityK <= 0.0) continue;
-                    const double ha = planet.crust.felsic[a] / grid.area[a];
-                    const double hb = planet.crust.felsic[bIdx] / grid.area[bIdx];
+                    const double ha = in.crust.felsic[a] / grid.area[a];
+                    const double hb = in.crust.felsic[bIdx] / grid.area[bIdx];
                     if (ha == hb) continue;
                     const double thickness = std::min(ca.solidM, cb.solidM);
                     if (!(thickness > 0.0)) continue;
@@ -131,7 +132,7 @@ void stepCrustChannelFlow(planet::Planet& planet, double /*dtYears*/, double sec
                     const std::size_t donor = leftToRight ? a : bIdx;
                     const std::size_t recv = leftToRight ? bIdx : a;
                     const double sweptCap = grid.area[donor] * thickness * ch.cells[donor].sweptShare;
-                    const double proposed = std::min(std::abs(request), std::min(sweptCap, planet.crust.felsic[donor]));
+                    const double proposed = std::min(std::abs(request), std::min(sweptCap, in.crust.felsic[donor]));
                     if (proposed > 0.0) out.push_back({donor, recv, proposed});
                 }
             }
@@ -152,7 +153,7 @@ void stepCrustChannelFlow(planet::Planet& planet, double /*dtYears*/, double sec
         for (int b = 0; b < edgeBlocks; ++b) {
             for (const auto& fe : ch.blockEdges[std::size_t(b)]) {
                 const double maxDonorOut = std::min(
-                    planet.crust.felsic[fe.donor],
+                    in.crust.felsic[fe.donor],
                     0.5 * grid.area[fe.donor] * ch.cells[fe.donor].solidM * ch.cells[fe.donor].sweptShare);
                 const double scale = ch.proposedOut[fe.donor] > maxDonorOut && ch.proposedOut[fe.donor] > 0.0
                     ? maxDonorOut / ch.proposedOut[fe.donor] : 1.0;
@@ -161,7 +162,7 @@ void stepCrustChannelFlow(planet::Planet& planet, double /*dtYears*/, double sec
                 ch.deltaFelsic[fe.recv] += transfer;
             }
         }
-        for (int i = 0; i < n; ++i) planet.crust.felsic[std::size_t(i)] += ch.deltaFelsic[std::size_t(i)];
+        for (int i = 0; i < n; ++i) in.crust.felsic[std::size_t(i)] += ch.deltaFelsic[std::size_t(i)];
     }
 }
 

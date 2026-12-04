@@ -1,7 +1,10 @@
 #include "tectonics/fn/CrustTransportInternal.hpp"
 
-#include "planet/type/Planet.hpp"
+#include "grid/type/IcoGrid.hpp"
 #include "rheology/fn/LidStrength.hpp"
+#include "rheology/type/LidState.hpp"
+#include "tectonics/type/CrustState.hpp"
+#include "tectonics/type/TectonicsState.hpp"
 
 #include <algorithm>
 #include <array>
@@ -12,7 +15,7 @@ namespace derivean::tectonics {
 namespace {
 
 template <bool WithExchange, bool FinalStep>
-void gatherImpl(planet::Planet& planet, const grid::IcoGrid& mesh,
+void gatherImpl(const CrustTransportContext& ctx, const grid::IcoGrid& mesh,
                 const CrustTransportGeometry& geometry,
                 const std::size_t* activeCoreHosts, std::size_t activeCoreCount,
                 bool hasLid, bool hasAltered, bool hasMelt, bool hasCraton, bool hasFaultSlip,
@@ -29,10 +32,10 @@ void gatherImpl(planet::Planet& planet, const grid::IcoGrid& mesh,
                 accMelt = stationary ? ws.stateMelt[idx] : ws.remMelt[idx];
                 anyMelt = true;
             }
-            hydrology::RiverExchange ex{};
+            SurfaceExchange ex{};
             if constexpr (WithExchange) {
                 const ColumnCore& dState = ws.stateCore[idx];
-                const auto& fromEx = planet.hydrology.landformExchange[idx];
+                const auto& fromEx = ctx.landformExchange[idx];
                 constexpr std::array<std::size_t, 4> exHosts{Felsic, Basalt, FelsicSediment, BasaltSediment};
                 for (std::size_t layer = 0; layer < 4; ++layer) {
                     const std::size_t h = exHosts[layer];
@@ -76,7 +79,7 @@ void gatherImpl(planet::Planet& planet, const grid::IcoGrid& mesh,
                     if constexpr (WithExchange) {
                         const std::size_t donor = std::size_t(sw.donor);
                         const ColumnCore& dState = ws.stateCore[donor];
-                        const auto& fromEx = planet.hydrology.landformExchange[donor];
+                        const auto& fromEx = ctx.landformExchange[donor];
                         constexpr std::array<std::size_t, 4> exHosts{Felsic, Basalt, FelsicSediment, BasaltSediment};
                         for (std::size_t layer = 0; layer < 4; ++layer) {
                             const std::size_t h = exHosts[layer];
@@ -93,27 +96,27 @@ void gatherImpl(planet::Planet& planet, const grid::IcoGrid& mesh,
             if constexpr (FinalStep) {
                 const double felsic = acc.stock[Felsic];
                 const double basalt = acc.stock[Basalt];
-                planet.crust.felsic[idx] = felsic;
-                planet.crust.basalt[idx] = basalt;
-                planet.crust.sediment[idx] = acc.stock[FelsicSediment];
-                planet.crust.basaltSediment[idx] = acc.stock[BasaltSediment];
-                if (hasLid) planet.lid.solidLid[idx] = float(acc.stock[Lid] * invA);
-                if (hasAltered) planet.crust.alteredCrust[idx] = {acc.tracers.shallowWater, acc.tracers.buriedWater, acc.stock[Residue]};
-                planet.crust.crustAge[idx] = basalt > 0.0 ? float(acc.tracers.ageMoment / basalt) : 0.0f;
+                ctx.crust.felsic[idx] = felsic;
+                ctx.crust.basalt[idx] = basalt;
+                ctx.crust.sediment[idx] = acc.stock[FelsicSediment];
+                ctx.crust.basaltSediment[idx] = acc.stock[BasaltSediment];
+                if (hasLid) ctx.lid.solidLid[idx] = float(acc.stock[Lid] * invA);
+                if (hasAltered) ctx.crust.alteredCrust[idx] = {acc.tracers.shallowWater, acc.tracers.buriedWater, acc.stock[Residue]};
+                ctx.crust.crustAge[idx] = basalt > 0.0 ? float(acc.tracers.ageMoment / basalt) : 0.0f;
                 const double support = hasLid ? acc.stock[Lid] : (felsic + basalt);
-                planet.tectonics.damage[idx] = support > 0.0
+                ctx.tectonics.damage[idx] = support > 0.0
                     ? float(std::clamp(acc.tracers.damageMoment / support, 0.0, 1.0)) : 0.0f;
                 if (hasFaultSlip) {
-                    planet.tectonics.faultPlasticSlipM[idx] = support > 0.0
+                    ctx.tectonics.faultPlasticSlipM[idx] = support > 0.0
                         ? float(std::clamp(acc.tracers.faultSlipMoment / support, 0.0, 1.0) * rheology::FaultWeakeningSlipM)
                         : 0.0f;
                 }
                 if (hasCraton) {
-                    planet.crust.cratonKeel[idx] = support > 0.0
+                    ctx.crust.cratonKeel[idx] = support > 0.0
                         ? float(std::clamp(acc.tracers.cratonMoment / support, 0.0, 1.0)) : 0.0f;
                 }
                 if (hasMelt) {
-                    auto& magma = planet.crust.magmaticCrust[idx];
+                    auto& magma = ctx.crust.magmaticCrust[idx];
                     if (anyMelt) {
                         magma.intrusion = {accMelt.volume[0], accMelt.enthalpy[0], accMelt.water[0], accMelt.carbonMol[0]};
                         magma.lava = {accMelt.volume[1], accMelt.enthalpy[1], accMelt.water[1], accMelt.carbonMol[1]};
@@ -157,22 +160,23 @@ void gatherImpl(planet::Planet& planet, const grid::IcoGrid& mesh,
             if constexpr (WithExchange) ws.nextExchange[idx] = ex;
         }
     });
-    if constexpr (WithExchange) planet.hydrology.landformExchange.swap(ws.nextExchange);
+    if constexpr (WithExchange)
+        std::copy(ws.nextExchange.begin(), ws.nextExchange.end(), ctx.landformExchange.begin());
 }
 
 } // namespace
 
-void gatherTransportStep(planet::Planet& planet, const grid::IcoGrid& mesh,
+void gatherTransportStep(const CrustTransportContext& ctx, const grid::IcoGrid& mesh,
                          const CrustTransportGeometry& geometry,
                          const std::size_t* activeCoreHosts, std::size_t activeCoreCount,
                          bool hasLid, bool hasAltered, bool hasMelt, bool hasCraton, bool hasFaultSlip,
                          bool withExchange, bool finalStep, core::Workers* workers, CrustTransportWorkspace& ws) {
     if (finalStep) {
-        if (withExchange) gatherImpl<true, true>(planet, mesh, geometry, activeCoreHosts, activeCoreCount, hasLid, hasAltered, hasMelt, hasCraton, hasFaultSlip, workers, ws);
-        else gatherImpl<false, true>(planet, mesh, geometry, activeCoreHosts, activeCoreCount, hasLid, hasAltered, hasMelt, hasCraton, hasFaultSlip, workers, ws);
+        if (withExchange) gatherImpl<true, true>(ctx, mesh, geometry, activeCoreHosts, activeCoreCount, hasLid, hasAltered, hasMelt, hasCraton, hasFaultSlip, workers, ws);
+        else gatherImpl<false, true>(ctx, mesh, geometry, activeCoreHosts, activeCoreCount, hasLid, hasAltered, hasMelt, hasCraton, hasFaultSlip, workers, ws);
     } else {
-        if (withExchange) gatherImpl<true, false>(planet, mesh, geometry, activeCoreHosts, activeCoreCount, hasLid, hasAltered, hasMelt, hasCraton, hasFaultSlip, workers, ws);
-        else gatherImpl<false, false>(planet, mesh, geometry, activeCoreHosts, activeCoreCount, hasLid, hasAltered, hasMelt, hasCraton, hasFaultSlip, workers, ws);
+        if (withExchange) gatherImpl<true, false>(ctx, mesh, geometry, activeCoreHosts, activeCoreCount, hasLid, hasAltered, hasMelt, hasCraton, hasFaultSlip, workers, ws);
+        else gatherImpl<false, false>(ctx, mesh, geometry, activeCoreHosts, activeCoreCount, hasLid, hasAltered, hasMelt, hasCraton, hasFaultSlip, workers, ws);
     }
 }
 

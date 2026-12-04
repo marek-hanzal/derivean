@@ -1,10 +1,8 @@
 #pragma once
 
-#include <cstddef>
+#include "tectonics/type/TectonicsContext.hpp"
 
-namespace derivean::planet {
-struct Planet;
-} // namespace derivean::planet
+#include <cstddef>
 
 namespace derivean::tectonics {
 
@@ -13,8 +11,8 @@ struct LidHeat {
     double meanEnergy{};  // J/m² conducted from mantle to lid during the interval
 };
 
-double lithosphereDepthAt(const planet::Planet& planet, std::size_t cell);
-void stepLid(planet::Planet& planet, std::size_t cell, double surfaceKelvin,
+double lithosphereDepthAt(const rheology::LidState& lid, double lithosphereM, std::size_t cell);
+void stepLid(const LidStepView& view, std::size_t cell, double surfaceKelvin,
              double energyJm2, double seconds, double localMantleKelvin = 1500.0,
              double plumeExcessK = 0.0);
 

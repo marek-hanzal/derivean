@@ -1,13 +1,14 @@
 #include "magmatism/fn/HeatPipesInternal.hpp"
 
-#include "planet/type/Planet.hpp"
+#include "grid/type/IcoGrid.hpp"
+#include "ocean/type/OceanState.hpp"
 
 #include <algorithm>
 #include <vector>
 
 namespace derivean::magmatism {
 
-double absorbArcSlabWater(planet::Planet& planet, std::span<const MeltSupply> arrival,
+double absorbArcSlabWater(const HeatPipesContext& ctx, std::span<const MeltSupply> arrival,
                           double fraction, std::vector<double>& arcWaterAbsorbed) {
     // Route slab-released arc water directly into ascending hydrous arc magmas
     // (Grove et al. 2012; Syracuse & Abers 2006) rather than bypassing them straight
@@ -15,14 +16,14 @@ double absorbArcSlabWater(planet::Planet& planet, std::span<const MeltSupply> ar
     // whose previous-step slab water ran off into the ocean during basin settling,
     // reclaim conservatively from marineCellM3 so both submarine and Andean arcs
     // receive their actual slab-supplied water while keeping surfaceWater exact.
-    const int cells = planet.grid->cells;
+    const int cells = ctx.grid.cells;
     arcWaterAbsorbed.assign(std::size_t(cells), 0.0);
-    if (!(planet.ocean.surfaceWater > 0.0)) return 0.0;
+    if (!(ctx.ocean.surfaceWater > 0.0)) return 0.0;
 
     double totalArcWaterAbsorbed = 0.0;
-    const bool hasLocalMarine = !planet.ocean.marineCellM3.empty();
-    const bool hasLocalFresh = !planet.hydrology.freshwaterCellM3.empty();
-    double availSurface = planet.ocean.surfaceWater;
+    const bool hasLocalMarine = !ctx.ocean.marineCellM3.empty();
+    const bool hasLocalFresh = !ctx.freshwaterCellM3.empty();
+    double availSurface = ctx.ocean.surfaceWater;
     static thread_local std::vector<double> arcShortfall;
     double totalShortfall = 0.0;
     if (hasLocalMarine) arcShortfall.assign(std::size_t(cells), 0.0);
@@ -33,18 +34,18 @@ double absorbArcSlabWater(planet::Planet& planet, std::span<const MeltSupply> ar
         const double cappedWant = std::min(want, availSurface);
         double taken = cappedWant;
         if (hasLocalMarine) {
-            const double localMarine = planet.ocean.marineCellM3[std::size_t(i)];
-            const double localFresh = hasLocalFresh ? planet.hydrology.freshwaterCellM3[std::size_t(i)] : 0.0;
+            const double localMarine = ctx.ocean.marineCellM3[std::size_t(i)];
+            const double localFresh = hasLocalFresh ? ctx.freshwaterCellM3[std::size_t(i)] : 0.0;
             taken = std::min(taken, localMarine + localFresh);
             if (taken > 0.0) {
                 const double fromFresh = std::min(taken, localFresh);
                 const double fromMarine = std::min(localMarine, taken - fromFresh);
                 taken = fromFresh + fromMarine;
                 if (fromFresh > 0.0) {
-                    planet.hydrology.freshwaterCellM3[std::size_t(i)] -= fromFresh;
-                    planet.hydrology.freshwaterVolume = std::max(0.0, planet.hydrology.freshwaterVolume - fromFresh);
+                    ctx.freshwaterCellM3[std::size_t(i)] -= fromFresh;
+                    ctx.freshwaterVolume = std::max(0.0, ctx.freshwaterVolume - fromFresh);
                 }
-                if (fromMarine > 0.0) planet.ocean.marineCellM3[std::size_t(i)] -= fromMarine;
+                if (fromMarine > 0.0) ctx.ocean.marineCellM3[std::size_t(i)] -= fromMarine;
             }
             const double miss = cappedWant - taken;
             if (miss > 0.0) {
@@ -64,7 +65,7 @@ double absorbArcSlabWater(planet::Planet& planet, std::span<const MeltSupply> ar
         int largestCell = -1;
         double largestMarine = 0.0;
         for (int j = 0; j < cells; ++j) {
-            const double m = planet.ocean.marineCellM3[std::size_t(j)];
+            const double m = ctx.ocean.marineCellM3[std::size_t(j)];
             if (m > 0.0) {
                 totalMarine += m;
                 if (m > largestMarine) { largestMarine = m; largestCell = j; }
@@ -76,16 +77,16 @@ double absorbArcSlabWater(planet::Planet& planet, std::span<const MeltSupply> ar
             double debited = 0.0;
             for (int j = 0; j < cells; ++j) {
                 if (j == largestCell) continue;
-                const double m = planet.ocean.marineCellM3[std::size_t(j)];
+                const double m = ctx.ocean.marineCellM3[std::size_t(j)];
                 if (m > 0.0) {
                     const double cut = std::min(m, m * marineScale);
-                    planet.ocean.marineCellM3[std::size_t(j)] -= cut;
+                    ctx.ocean.marineCellM3[std::size_t(j)] -= cut;
                     debited += cut;
                 }
             }
-            const double lastCut = std::min(planet.ocean.marineCellM3[std::size_t(largestCell)],
+            const double lastCut = std::min(ctx.ocean.marineCellM3[std::size_t(largestCell)],
                                             std::max(0.0, reclaim - debited));
-            planet.ocean.marineCellM3[std::size_t(largestCell)] -= lastCut;
+            ctx.ocean.marineCellM3[std::size_t(largestCell)] -= lastCut;
             debited += lastCut;
             if (debited > 0.0) {
                 const double creditScale = debited / totalShortfall;
@@ -106,7 +107,7 @@ double absorbArcSlabWater(planet::Planet& planet, std::span<const MeltSupply> ar
             }
         }
     }
-    planet.ocean.surfaceWater -= totalArcWaterAbsorbed;
+    ctx.ocean.surfaceWater -= totalArcWaterAbsorbed;
     return totalArcWaterAbsorbed;
 }
 

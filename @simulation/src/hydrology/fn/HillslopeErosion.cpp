@@ -7,7 +7,7 @@
 #include "physics/constant/Earth.hpp"
 #include "planet/type/Planet.hpp"
 #include "ocean/fn/Marine.hpp"
-#include "isostasy/fn/SurfaceCut.hpp"
+#include "tectonics/fn/CrustCut.hpp"
 
 #include <algorithm>
 #include <array>
@@ -22,7 +22,7 @@ namespace derivean::hydrology::detail {
 // while bare bedrock fails via threshold landsliding (K_ls = 2500 m²/yr) only where relief
 // exceeds the Culmann critical cohesive rock-slope height H_c = (4 c / (rho g)) tan(pi/4 + phi/2).
 void erodeHillslopes(planet::Planet& planet, RiverWorkspace& ws, std::span<const double> preCover,
-                     double dtYears, std::span<RiverExchange> exchange, double& releasedWater) {
+                     double dtYears, std::span<tectonics::SurfaceExchange> exchange, double& releasedWater) {
     const grid::IcoGrid& grid = *planet.grid;
     const size_t n = size_t(grid.cells);
     constexpr double SoilCreepDiffusivityM2Yr = 0.01;             // Fernandes & Dietrich (1997) Table 1
@@ -107,9 +107,9 @@ void erodeHillslopes(planet::Planet& planet, RiverWorkspace& ws, std::span<const
         };
         const auto prior = !exchange.empty() ? stocks() : std::array<double, 4>{};
         const auto coverCut = preCover[i] > 0.0
-            ? isostasy::cutCover(planet, i, std::min(cutRequest, preCover[i])) : isostasy::SurfaceCut{};
+            ? tectonics::cutCover(planet.crust, i, std::min(cutRequest, preCover[i])) : tectonics::SurfaceCut{};
         const double rockWanted = std::min(maxRockRequest, std::max(0.0, cutRequest - coverCut.volume));
-        const auto rockCut = rockWanted > 0.0 ? isostasy::cutBedrock(planet, i, rockWanted) : isostasy::SurfaceCut{};
+        const auto rockCut = rockWanted > 0.0 ? tectonics::cutBedrock(planet.crust, planet.grid->area, i, rockWanted) : tectonics::SurfaceCut{};
         if (!exchange.empty()) {
             const auto after = stocks();
             for (size_t part = 0; part < 4; ++part) exchange[i].removedM3[part] += prior[part] - after[part];
@@ -144,7 +144,7 @@ void erodeHillslopes(planet::Planet& planet, RiverWorkspace& ws, std::span<const
             exchange[i].depositedM3[0] += planet.crust.sediment[i] - pF;
             exchange[i].depositedM3[1] += planet.crust.basaltSediment[i] - pB;
         }
-        planet.ledger.deposited += isostasy::sedimentVolume(hillDep[i].felsic, hillDep[i].basalt);
+        planet.ledger.deposited += tectonics::sedimentVolume(hillDep[i].felsic, hillDep[i].basalt);
     }
 }
 

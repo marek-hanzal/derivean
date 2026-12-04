@@ -1,7 +1,7 @@
 #pragma once
 
 #include "geomorphology/type/Landform.hpp"
-#include "hydrology/type/RiverExchange.hpp"
+#include "tectonics/type/SurfaceExchange.hpp"
 
 #include <memory>
 #include <span>
@@ -18,7 +18,7 @@ double channelWidth(double dischargeM3ps);
 
 std::shared_ptr<Channels> evolveChannels(
     const planet::Planet& planet, const geomorphology::Landform& bed, const Channels* previous,
-    std::span<RiverExchange> exchange, const geomorphology::LandformDrainage* drainage, double years);
+    std::span<tectonics::SurfaceExchange> exchange, const geomorphology::LandformDrainage* drainage, double years);
 
 void limitChannels(const planet::Planet& planet, const geomorphology::Landform& bed, Channels& channels);
 

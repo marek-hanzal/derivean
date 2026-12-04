@@ -4,13 +4,14 @@
 #include "grid/fn/IcoGrid.hpp"
 #include "ocean/fn/Marine.hpp"
 #include "ocean/fn/Ocean.hpp"
+#include "planet/fn/DeepEarthContext.hpp"
 #include "planet/fn/Planet.hpp"
 #include "weather/fn/Climate.hpp"
 #include "weather/fn/Climate.hpp"
 #include "geomorphology/fn/AeolianWind.hpp"
 
 #include "ocean/constant/SeaLevel.hpp"
-#include "isostasy/fn/SurfaceCut.hpp"
+#include "tectonics/fn/CrustCut.hpp"
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -161,7 +162,7 @@ void testSphereWind() {
     require(downwindHit &&
             close(felsicSum, base.crust.sediment[size_t(donor)]) &&
             close(basaltSum, base.crust.basaltSediment[size_t(donor)]) &&
-            isostasy::rockBudgetError(serial) < 1.0e-14,
+            tectonics::rockBudgetError(planet::planetRockBudgetInput(serial)) < 1.0e-14,
             "wind moves sand strictly downwind while conserving felsic and basaltic sediment");
 
     // Worker-count determinism on a grid >= 4096 cells (L5 has 10242 cells).

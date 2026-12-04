@@ -11,6 +11,7 @@
 #include "petrology/fn/MagmaComposition.hpp"
 #include "planet/fn/Planet.hpp"
 #include "seismology/fn/GeoEvents.hpp"
+#include "planet/fn/DeepEarthContext.hpp"
 #include "tectonics/fn/Crust.hpp"
 #include "terrain/fn/Terrain.hpp"
 #include "tsunami/fn/Tsunami.hpp"
@@ -83,7 +84,7 @@ World makeWorld(Planet geology, double ageYears, int spectralT, core::Workers* w
     // Couple live baroclinic SpectralAir winds directly back into ocean gyres, upwelling, SST & climate precipitation.
     if (world.planet.ocean.surfaceWater > 0.0) {
         weather::finalizeClimate(world.planet, &world.air, workers);
-        tectonics::updateCrustGeotherm(world.planet, workers);
+        tectonics::updateCrustGeotherm(planetCrustGeothermInput(world.planet), workers);
         weather::syncSpectralAirSurface(world.air, world.planet);
     }
     world.air.timeSeconds = world.instant.seconds;
