@@ -1,6 +1,7 @@
 #pragma once
 
 #include "atmosphere/service/AtmospherePass.hpp"
+#include "planet/type/GlobeMesh.hpp"
 #include "camera/type/Camera.hpp"
 #include "cubes/service/TerrainRenderer.hpp"
 #include "fx/service/OverlayRenderer.hpp"
@@ -46,8 +47,8 @@ public:
     using UiDrawCallback = std::function<void(SDL_GPUCommandBuffer*, SDL_GPUTexture*, uint32_t, uint32_t)>;
 
     bool init(SDL_Window* window);
-    void setPlanet(const derivean::sim::SphereWorld& world);
-    void setPlanetMesh(const derivean::sim::GlobeMeshData& mesh);
+    void setPlanet(const derivean::planet::World& world);
+    void setPlanetMesh(const derivean::planet::GlobeMeshData& mesh);
     void resetWorld();
     void destroy();
 

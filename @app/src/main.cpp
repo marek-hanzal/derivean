@@ -6,7 +6,7 @@
 #include "runtime/service/WorldLoader.hpp"
 #include "service/AudioEngine.hpp"
 #include "service/WorldRenderer.hpp"
-#include "sphere/fn/SphereQuery.hpp"
+#include "planet/fn/WorldQuery.hpp"
 #include "threads/type/Threads.hpp"
 #include "ui/fn/WorldInputParse.hpp"
 #include "ui/service/GameUi.hpp"

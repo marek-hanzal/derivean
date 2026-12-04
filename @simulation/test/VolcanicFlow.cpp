@@ -1,10 +1,10 @@
 // Cohesive near-field verification (313 lines): timing, transport, thermal contact,
 // overlapping deposits and immutable terrain are exercised by the same eruption contract.
-#include "sphere/fn/PlanetWater.hpp"
+#include "planet/fn/PlanetWater.hpp"
 #include "terrain/fn/Terrain.hpp"
 #include "petrology/fn/MeltHeat.hpp"
-#include "sphere/fn/SpherePlanet.hpp"
-#include "sphere/fn/SphereQuery.hpp"
+#include "planet/fn/Planet.hpp"
+#include "planet/fn/WorldQuery.hpp"
 #include "isostasy/fn/SurfaceCut.hpp"
 #include "volcanism/fn/VolcanicFlow.hpp"
 #include "volcanism/fn/VolcanicFlowStep.hpp"
@@ -17,7 +17,7 @@
 #include <cstdlib>
 
 using namespace derivean;
-using namespace derivean::sim;
+using namespace derivean::planet;
 
 namespace {
 
@@ -228,7 +228,7 @@ void checkLayeredWeather() {
 }
 
 void checkFirstJump() {
-    auto world = makeSphereWorld(42, 4.6e9, 4, 8);
+    auto world = makeWorld(42, 4.6e9, 4, 8);
     require(world.volcanicFlows.initialized && world.volcanicFlows.solvedSeconds == world.instant.seconds,
             "a freshly evolved world owns a ground-flow clock before the first command");
     const auto ventSite = std::ranges::find_if(world.geoSites,

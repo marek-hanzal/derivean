@@ -3,7 +3,7 @@
 #include "core/service/Workers.hpp"
 #include "game/type/Frame.hpp"
 #include "geometry/fn/TangentAnchor.hpp"
-#include "sphere/type/SphereWorld.hpp"
+#include "planet/type/World.hpp"
 
 namespace derivean {
 
@@ -22,7 +22,7 @@ CloudProjection projectSphereClouds(
     std::span<const seismology::GeoEvent> events);
 
 CloudProjection projectSphereClouds(
-    const sim::SphereWorld& sphere,
+    const planet::World& sphere,
     const geometry::TangentAnchor& anchor,
     double centerX,
     double centerZ,

@@ -17,8 +17,8 @@
 #include "geomorphology/fn/LandformFlow.hpp"
 #include "grid/fn/IcoGrid.hpp"
 #include "ocean/fn/Marine.hpp"
-#include "sphere/fn/SphereCheckpoint.hpp"
-#include "sphere/fn/SphereQuery.hpp"
+#include "planet/fn/Checkpoint.hpp"
+#include "planet/fn/WorldQuery.hpp"
 #include "geomorphology/type/Landform.hpp"
 #include "hydrology/fn/RiverWater.hpp"
 #include "hydrology/type/Channels.hpp"
@@ -33,7 +33,7 @@
 #include <numeric>
 
 using namespace derivean;
-using namespace derivean::sim;
+using namespace derivean::planet;
 using namespace derivean::hydrology;
 using namespace derivean::geomorphology;
 
@@ -171,8 +171,8 @@ void checkRiverStorage() {
             "water::WaterFlowGrid carries the resolved channel velocity downstream");
 
     // Checkpoint round-trip preserves river storage and sampled channel state identically.
-    const auto bytes = serializeSpherePlanet(capped);
-    const auto restored = deserializeSpherePlanet(bytes);
+    const auto bytes = serializePlanet(capped);
+    const auto restored = deserializePlanet(bytes);
     require(restored.has_value() && restored->riverWater &&
             restored->riverWater->volumeM3 == river.volumeM3 &&
             restored->riverWater->banks.size() == river.banks.size() &&
@@ -347,8 +347,8 @@ void checkIncision() {
     require(std::abs(wet.riverLevel - wet.ground - planet.riverWater->channels[current].depthM) < 1e-6,
             "the flooded profile matches its paid axis depth");
 
-    const auto bytes = serializeSpherePlanet(planet);
-    const auto restored = deserializeSpherePlanet(bytes);
+    const auto bytes = serializePlanet(planet);
+    const auto restored = deserializePlanet(bytes);
     require(restored.has_value() && restored->landform && restored->landform->channels &&
             restored->landform->channels->cuts.size() == shapes->cuts.size() &&
             restored->riverWater && restored->riverWater->channels.size() == planet.riverWater->channels.size(),

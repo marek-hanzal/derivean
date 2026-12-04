@@ -4,7 +4,7 @@
 #include <array>
 #include <cstdio>
 
-namespace derivean::sim {
+namespace derivean::tool {
 namespace {
 
 uint32_t crc(const uint8_t* data, size_t size, uint32_t value = 0xffffffffu) {
@@ -77,4 +77,4 @@ bool writePng(const std::string& path, int width, int height, const std::vector<
     return std::fclose(output) == 0 && written;
 }
 
-} // namespace derivean::sim
+} // namespace derivean::tool

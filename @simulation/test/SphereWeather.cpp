@@ -3,7 +3,7 @@
 #include "weather/constant/Weather.hpp"
 #include "weather/fn/SpectralAir.hpp"
 #include "spectral/fn/SpectralBasis.hpp"
-#include "sphere/fn/SphereQuery.hpp"
+#include "planet/fn/WorldQuery.hpp"
 #include "weather/fn/WeatherTransport.hpp"
 #include "weather/fn/WeatherWater.hpp"
 
@@ -16,7 +16,7 @@
 #include <numeric>
 
 using namespace derivean;
-using namespace derivean::sim;
+using namespace derivean::planet;
 
 namespace {
 
@@ -39,7 +39,7 @@ void isolateAir(weather::SpectralAir& air) {
     fill(air.landMask, 1.0);
 }
 
-void checkPoles(const SphereWorld& world) {
+void checkPoles(const World& world) {
     auto air = world.air;
     // Give the polar wind a nearby storm too, so the base wind and vortex projection
     // must both converge in the physical ECEF frame.
@@ -68,7 +68,7 @@ void checkPoles(const SphereWorld& world) {
     }
 }
 
-void checkSignedAltitude(const SphereWorld& world) {
+void checkSignedAltitude(const World& world) {
     const geometry::Vec3 u{1.0, 0.0, 0.0};
     const double datum = weather::weatherDatum(world.planet);
     terrain::TerrainColumn col{};
@@ -76,23 +76,23 @@ void checkSignedAltitude(const SphereWorld& world) {
     col.ground = datum - 500.0;
     col.oceanConnected = false;
     const geometry::Vec3 feet = u * (geometry::PlanetRadius + col.ground);
-    const auto dry = sampleSphere(world, feet, nullptr, &col);
+    const auto dry = sampleWorld(world, feet, nullptr, &col);
     const auto expected = weather::sampleSpectralAir(world.air, u, -500.0);
     expect(std::abs(dry.pressure - expected.pressure) < 1e-5 && dry.pressure > dry.seaLevelPressure,
            "dry land below sea level uses signed pressure altitude", dry.pressure);
     expect(std::abs(dry.temperature - expected.temperature) < 1e-6, "dry land below sea level uses signed lapse",
            dry.temperature - expected.temperature);
     col.oceanConnected = true;
-    const auto ocean = sampleSphere(world, feet, nullptr, &col);
+    const auto ocean = sampleWorld(world, feet, nullptr, &col);
     expect(ocean.pressure == ocean.seaLevelPressure, "underwater air is sampled at the ocean surface");
     col.oceanConnected = false;
     col.freshwaterLevel = datum - 300.0;
-    const auto lake = sampleSphere(world, feet, nullptr, &col);
+    const auto lake = sampleWorld(world, feet, nullptr, &col);
     expect(std::abs(lake.pressure - weather::sampleSpectralAir(world.air, u, -300.0).pressure) < 1e-5,
            "underwater air is sampled at the lake surface", lake.pressure);
 }
 
-void checkOrographicAdvection(const SphereWorld& world) {
+void checkOrographicAdvection(const World& world) {
     auto planet = world.planet;
     planet.ocean.surfaceWater = 0.0;
     auto still = world.air;
@@ -113,7 +113,7 @@ void checkOrographicAdvection(const SphereWorld& world) {
     expect(std::abs(delta) < 1e-10, "horizontal advection leaves a uniform reference temperature over a ridge", delta);
 }
 
-void checkLakeExchange(const SphereWorld& world) {
+void checkLakeExchange(const World& world) {
     auto planet = world.planet;
     std::fill(planet.ocean.oceanWet.begin(), planet.ocean.oceanWet.end(), 0);
     std::fill(planet.hydrology.freshwaterLevel.begin(), planet.hydrology.freshwaterLevel.end(), float(ocean::DryWaterLevel));
@@ -233,7 +233,7 @@ void checkLocalTransport() {
     expect(weather::transportVapour(air, 900.0)[equator] > 0.0, "eastward transport wraps the longitude seam");
 }
 
-void checkW6LavaSteamPlumeAndEndorheicRunoff(const SphereWorld& world) {
+void checkW6LavaSteamPlumeAndEndorheicRunoff(const World& world) {
     // 1. Active lava-ocean contact cell generates a localized boiling steam plume & cloud boost
     //    while strictly conserving the closed WaterCycleLedger.
     auto air = world.air;
@@ -287,7 +287,7 @@ void checkW6LavaSteamPlumeAndEndorheicRunoff(const SphereWorld& world) {
 } // namespace
 
 void testSphereWeather() {
-    const auto world = makeSphereWorld(42, 4.6e9, 3, 42);
+    const auto world = makeWorld(42, 4.6e9, 3, 42);
     checkPoles(world);
     checkSignedAltitude(world);
     checkOrographicAdvection(world);

@@ -12,10 +12,10 @@
 
 namespace derivean::magmatism {
 
-std::vector<ProvinceEruption> clusterVolcanicProvinces(
+std::vector<ProvinceEruptionPulse> clusterVolcanicProvinces(
     const planet::Planet& planet, double dtYears,
     std::span<const std::vector<ActiveVolcanicCell>> blockActive) {
-    std::vector<ProvinceEruption> eruptions;
+    std::vector<ProvinceEruptionPulse> eruptions;
     if (!planet.state.magmaOceanClosed) return eruptions;
 
     // Authoritative spatial & physical continuity volcanic clustering (Bryan & Ernst 2008 §2 & Table 1;
@@ -85,12 +85,14 @@ std::vector<ProvinceEruption> clusterVolcanicProvinces(
     for (const auto& c : lipClusters) {
         if (!(c.volumeM3 > 0.0)) continue;
         eruptions.push_back({
-            .kind = ProvinceEruptionKind::LargeIgneousProvince,
-            .ageYears = eventAge,
-            .unitDir = c.unitDir(),
-            .energyJoules = std::max(0.0, c.enthalpyJ),
-            .emittedMassKg = c.volumeM3 * petrology::BasaltDensity,
-            .volumeKm3 = c.volumeM3 * 1.0e-9,
+            .eruption = {
+                .kind = ProvinceEruptionKind::LargeIgneousProvince,
+                .ageYears = eventAge,
+                .unitDir = c.unitDir(),
+                .thermalEnergyJ = std::max(0.0, c.enthalpyJ),
+                .eruptedMassKg = c.volumeM3 * petrology::BasaltDensity,
+                .eruptedKm3 = c.volumeM3 * 1.0e-9,
+            },
             .minCosSeparation = cosLipSep,
             .maxTimeGapYears = LipPulseWindowYr,
             .minNewVolumeKm3 = LipMinVolumeKm3,
@@ -99,28 +101,20 @@ std::vector<ProvinceEruption> clusterVolcanicProvinces(
     for (const auto& c : silicicClusters) {
         if (!(c.volumeM3 > 0.0)) continue;
         eruptions.push_back({
-            .kind = ProvinceEruptionKind::SuperEruption,
-            .ageYears = eventAge,
-            .unitDir = c.unitDir(),
-            .energyJoules = std::max(0.0, c.enthalpyJ),
-            .emittedMassKg = c.volumeM3 * petrology::BasaltDensity,
-            .volumeKm3 = c.volumeM3 * 1.0e-9,
+            .eruption = {
+                .kind = ProvinceEruptionKind::SuperEruption,
+                .ageYears = eventAge,
+                .unitDir = c.unitDir(),
+                .thermalEnergyJ = std::max(0.0, c.enthalpyJ),
+                .eruptedMassKg = c.volumeM3 * petrology::BasaltDensity,
+                .eruptedKm3 = c.volumeM3 * 1.0e-9,
+            },
             .minCosSeparation = cosSilicicSep,
             .maxTimeGapYears = SuperEruptionWindowYr,
             .minNewVolumeKm3 = SuperEruptionMinVolumeKm3,
         });
     }
     return eruptions;
-}
-
-void recordProvinceEruptions(planet::Planet& planet, std::span<const ProvinceEruption> eruptions) {
-    for (const auto& e : eruptions) {
-        const auto kind = e.kind == ProvinceEruptionKind::LargeIgneousProvince
-            ? planet::PlanetaryEventKind::LargeIgneousProvince
-            : planet::PlanetaryEventKind::SuperEruption;
-        planet.events.recordOrMerge(kind, e.ageYears, e.unitDir, e.energyJoules, e.emittedMassKg,
-                                    e.volumeKm3, e.minCosSeparation, e.maxTimeGapYears, e.minNewVolumeKm3);
-    }
 }
 
 } // namespace derivean::magmatism

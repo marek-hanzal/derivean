@@ -1,36 +1,30 @@
 #pragma once
 
-#include "geometry/type/Vec3.hpp"
+#include "impacts/type/ImpactShock.hpp"
+#include "magmatism/type/ProvinceEruption.hpp"
+#include "tectonics/type/MegathrustRupture.hpp"
+#include "weather/type/ExtremeStormEvent.hpp"
 
 #include <cstddef>
 #include <cstdint>
+#include <utility>
+#include <variant>
 #include <vector>
 
 namespace derivean::planet {
 
-enum class PlanetaryEventKind : uint8_t {
-    LargeImpact = 0,
-    SuperEruption = 1,
-    LargeIgneousProvince = 2,
-    MegathrustQuake = 3,
-    ExtremeStorm = 4,
-};
+using EventPayload = std::variant<
+    impacts::ImpactShock,
+    magmatism::ProvinceEruption,
+    tectonics::MegathrustRupture,
+    weather::ExtremeStormEvent>;
 
-// Authoritative record of a major planetary shock for Deep-Time teleconnections and Day-Time tracking.
+// Authoritative discriminated record of a major planetary shock for Deep-Time teleconnections and Day-Time tracking.
 struct PlanetaryEvent {
     uint64_t id{};
-    PlanetaryEventKind kind{PlanetaryEventKind::LargeImpact};
-    double ageYears{};       // Planetary age when the shock occurred (yr)
-    geometry::Vec3 unitDir{}; // ECEF unit direction on S²
-    double energyJoules{};   // Total kinetic, thermal, or seismic energy (J)
-    double emittedMassKg{};  // Ejecta, volcanic mass, or ruptured mass (kg)
-    double magnitude{};      // Kind-specific scale: crater km (Impact), erupted km³ (Volcanic/LIP), Mw (Quake)
+    EventPayload payload;
 
-    bool operator==(const PlanetaryEvent& o) const {
-        return id == o.id && kind == o.kind && ageYears == o.ageYears
-            && unitDir.x == o.unitDir.x && unitDir.y == o.unitDir.y && unitDir.z == o.unitDir.z
-            && energyJoules == o.energyJoules && emittedMassKg == o.emittedMassKg && magnitude == o.magnitude;
-    }
+    bool operator==(const PlanetaryEvent&) const = default;
 };
 
 struct EventLedger {
@@ -39,16 +33,10 @@ struct EventLedger {
     std::vector<PlanetaryEvent> events;
     uint64_t nextId{1};
 
-    void record(PlanetaryEventKind kind, double ageYears, geometry::Vec3 unitDir,
-                double energyJoules, double emittedMassKg, double magnitude) {
+    void record(EventPayload payload) {
         events.push_back(PlanetaryEvent{
             .id = nextId++,
-            .kind = kind,
-            .ageYears = ageYears,
-            .unitDir = unitDir,
-            .energyJoules = energyJoules,
-            .emittedMassKg = emittedMassKg,
-            .magnitude = magnitude,
+            .payload = std::move(payload),
         });
         if (events.size() > MaxStoredEvents) {
             events.erase(events.begin(), events.begin() + std::ptrdiff_t(events.size() - MaxStoredEvents));
@@ -56,31 +44,47 @@ struct EventLedger {
     }
 
     // Spatial & temporal continuity clustering for multi-step volcanic provinces / LIPs / super-eruptions:
-    // merges actual integrated energy, mass, and erupted volume (magnitude) into an existing event of the
-    // same kind within (minCosSeparation, maxTimeGapYears), or records a new event when magnitude >= minNewMagnitude.
-    bool recordOrMerge(PlanetaryEventKind kind, double ageYears, geometry::Vec3 unitDir,
-                       double energyJoules, double emittedMassKg, double magnitude,
-                       double minCosSeparation, double maxTimeGapYears, double minNewMagnitude) {
+    // merges actual integrated energy, mass, and erupted volume into an existing eruption of the
+    // same kind within (minCosSeparation, maxTimeGapYears), or records a new event when eruptedKm3 >= minNewVolumeKm3.
+    bool recordOrMerge(const magmatism::ProvinceEruptionPulse& pulse) {
+        const auto& incoming = pulse.eruption;
         for (auto it = events.rbegin(); it != events.rend(); ++it) {
-            if (it->kind != kind) continue;
-            const double dt = ageYears - it->ageYears;
-            if (dt < 0.0 || dt > maxTimeGapYears) continue;
-            if (dot(it->unitDir, unitDir) >= minCosSeparation) {
-                const double totalMass = it->emittedMassKg + emittedMassKg;
+            auto* existing = std::get_if<magmatism::ProvinceEruption>(&it->payload);
+            if (!existing || existing->kind != incoming.kind) continue;
+            const double dt = incoming.ageYears - existing->ageYears;
+            if (dt < 0.0 || dt > pulse.maxTimeGapYears) continue;
+            if (dot(existing->unitDir, incoming.unitDir) >= pulse.minCosSeparation) {
+                const double totalMass = existing->eruptedMassKg + incoming.eruptedMassKg;
                 if (totalMass > 0.0) {
-                    const geometry::Vec3 blended = it->unitDir * it->emittedMassKg + unitDir * emittedMassKg;
+                    const geometry::Vec3 blended = existing->unitDir * existing->eruptedMassKg
+                                                 + incoming.unitDir * incoming.eruptedMassKg;
                     const double len = length(blended);
-                    if (len > 0.0) it->unitDir = blended * (1.0 / len);
+                    if (len > 0.0) existing->unitDir = blended * (1.0 / len);
                 }
-                it->ageYears = ageYears;
-                it->energyJoules += energyJoules;
-                it->emittedMassKg = totalMass;
-                it->magnitude += magnitude;
+                existing->ageYears = incoming.ageYears;
+                existing->thermalEnergyJ += incoming.thermalEnergyJ;
+                existing->eruptedMassKg = totalMass;
+                existing->eruptedKm3 += incoming.eruptedKm3;
                 return true;
             }
         }
-        if (magnitude < minNewMagnitude) return false;
-        record(kind, ageYears, unitDir, energyJoules, emittedMassKg, magnitude);
+        if (incoming.eruptedKm3 < pulse.minNewVolumeKm3) return false;
+        record(incoming);
+        return true;
+    }
+
+    // Records a great megathrust rupture subject to the slab-residence cooldown window.
+    bool recordMegathrust(const tectonics::MegathrustRupture& rupture,
+                          double cooldownYears = tectonics::MegathrustCooldownYears) {
+        double lastQuakeAge = -1e30;
+        for (auto it = events.rbegin(); it != events.rend(); ++it) {
+            if (const auto* prev = std::get_if<tectonics::MegathrustRupture>(&it->payload)) {
+                lastQuakeAge = prev->ageYears;
+                break;
+            }
+        }
+        if (rupture.ageYears - lastQuakeAge < cooldownYears) return false;
+        record(rupture);
         return true;
     }
 

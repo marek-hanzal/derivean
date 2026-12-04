@@ -1,6 +1,6 @@
 #pragma once
 
-#include "sphere/fn/SphereQuery.hpp"
+#include "planet/fn/WorldQuery.hpp"
 #include "voxel/type/Mesh.hpp"
 
 namespace derivean {

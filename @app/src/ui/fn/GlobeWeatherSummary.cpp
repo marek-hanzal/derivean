@@ -166,7 +166,7 @@ GlobalWeatherDigest analyzeGlobalWeather(const derivean::GlobalWeatherMap& wx,
         }
     }
 
-    // 1b. Live tectonic earthquakes (EQ / TSUNAMI) & volcanic eruptions (VOLC) from SphereWorld::activeEvents.
+    // 1b. Live tectonic earthquakes (EQ / TSUNAMI) & volcanic eruptions (VOLC) from World::activeEvents.
     if (activeEvents) {
         for (const auto& ev : *activeEvents) {
             char pbuf[48], dbuf[64];
@@ -197,7 +197,7 @@ GlobalWeatherDigest analyzeGlobalWeather(const derivean::GlobalWeatherMap& wx,
         }
     }
 
-    // 1c. Live atmospheric bolides, airbursts & ground/ocean impactors from SphereWorld::activeImpacts.
+    // 1c. Live atmospheric bolides, airbursts & ground/ocean impactors from World::activeImpacts.
     if (activeImpacts) {
         for (const auto& imp : *activeImpacts) {
             ++out.impacts;
@@ -434,7 +434,7 @@ bool isSevereWeatherMarker(WeatherMarkerKind kind) {
 }
 
 GlobalWeatherDigest analyzeGlobalWeather(const derivean::GlobalWeatherMap& wx,
-                                         const derivean::sim::SphereWorld* sphereWorld,
+                                         const derivean::planet::World* sphereWorld,
                                          double calendarSeconds) {
     return analyzeGlobalWeather(
         wx,

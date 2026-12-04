@@ -10,7 +10,7 @@
 namespace {
 
 using namespace derivean;
-using namespace derivean::sim;
+using namespace derivean::planet;
 
 void expect(bool condition, const char* message) {
     if (condition) return;
@@ -18,8 +18,8 @@ void expect(bool condition, const char* message) {
     std::exit(1);
 }
 
-SphereWorld basin() {
-    SphereWorld world;
+World basin() {
+    World world;
     auto& planet = world.planet;
     planet.seed = 42;
     planet.ocean.surfaceWater = 1.0;

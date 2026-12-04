@@ -8,7 +8,7 @@
 #include "physics/constant/Codata.hpp"
 #include "physics/constant/Earth.hpp"
 #include "planet/type/Planet.hpp"
-#include "sphere/fn/PlanetHeat.hpp"
+#include "planet/fn/PlanetHeat.hpp"
 #include "magmatism/fn/HeatPipes.hpp"
 #include "tectonics/fn/SlabPath.hpp"
 
@@ -39,7 +39,7 @@ double shallowSlabCarbonMol(const planet::Planet& planet) {
 
 void addAtmosphericCarbon(planet::Planet& planet, double moles) {
     planet.state.co2Bar += moles / CarbonMolPerBar;
-    sim::updateSurfaceBoilingPoint(planet);
+    planet::updateSurfaceBoilingPoint(planet);
 }
 
 void stepUreyDecarbonation(planet::Planet& planet, double dtYears) {

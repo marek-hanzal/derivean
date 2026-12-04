@@ -8,8 +8,8 @@
 #include "physics/constant/Water.hpp"
 #include "radiation/fn/AirThermodynamics.hpp"
 #include "spectral/fn/SpectralBasis.hpp"
-#include "sphere/fn/PlanetHeat.hpp"
-#include "sphere/fn/PlanetWater.hpp"
+#include "planet/fn/PlanetHeat.hpp"
+#include "planet/fn/PlanetWater.hpp"
 #include "hydrology/type/RiverWater.hpp"
 #include "weather/constant/Weather.hpp"
 #include "weather/fn/StormSystems.hpp"
@@ -45,7 +45,7 @@ SpectralAir makeSpectralAir(const planet::Planet& planet, int truncation) {
     air.surfaceWater.assign(total, 0.0);
     air.referencePressurePa = planet.state.surfacePressurePa;
     air.gas = radiation::airColumnGas({planet.state.co2Bar * 1.0e5, planet.state.oxygenBar * 1.0e5});
-    air.tropopauseKelvin = sim::planetTropopauseKelvin(planet);
+    air.tropopauseKelvin = planet::planetTropopauseKelvin(planet);
     air.pressure.assign(total, air.referencePressurePa);
     air.precipitation.assign(total, 0.0);
     air.cloudCover.assign(total, 0.3);
@@ -135,7 +135,7 @@ SpectralAir makeSpectralAir(const planet::Planet& planet, int truncation) {
             ledger.soilMassKg += air.soilMoisture[idx] * cellArea;
         }
     }
-    const double uncondensed = sim::vaporWaterVolume(planet) * physics::LiquidEquivalentDensity;
+    const double uncondensed = planet::vaporWaterVolume(planet) * physics::LiquidEquivalentDensity;
     const double running = planet.riverWater ? planet.riverWater->volumeM3 * physics::LiquidEquivalentDensity : 0.0;
     const double exchangeableLiquid = std::max(0.0, air.condensedReferenceKg - running);
     const double available = exchangeableLiquid + uncondensed;
@@ -150,7 +150,7 @@ SpectralAir makeSpectralAir(const planet::Planet& planet, int truncation) {
         ledger.soilMassKg *= share;
     }
     const double active = ledger.totalMassKg();
-    ledger.interiorMassKg = (sim::rockWaterVolume(planet) + planet.ledger.iceSheetWater) * physics::LiquidEquivalentDensity;
+    ledger.interiorMassKg = (planet::rockWaterVolume(planet) + planet.ledger.iceSheetWater) * physics::LiquidEquivalentDensity;
     ledger.escapedMassKg = planet.ledger.escapedWater * physics::LiquidEquivalentDensity;
     ledger.uncondensedMassKg = std::max(0.0, uncondensed - active);
     ledger.oceanMassKg = std::max(0.0, exchangeableLiquid - std::max(0.0, active - uncondensed));
@@ -169,10 +169,10 @@ void syncSpectralAirSurface(SpectralAir& air, const planet::Planet& planet) {
     for (double& pressure : air.pressure) pressure *= pressureRatio;
     air.referencePressurePa = planet.state.surfacePressurePa;
     air.gas = radiation::airColumnGas({planet.state.co2Bar * 1.0e5, planet.state.oxygenBar * 1.0e5});
-    air.tropopauseKelvin = sim::planetTropopauseKelvin(planet);
+    air.tropopauseKelvin = planet::planetTropopauseKelvin(planet);
     projectWeatherSurface(air, planet);
     const GeologicalWaterTargets targets{
-        (sim::rockWaterVolume(planet) + planet.ledger.iceSheetWater) * physics::LiquidEquivalentDensity,
+        (planet::rockWaterVolume(planet) + planet.ledger.iceSheetWater) * physics::LiquidEquivalentDensity,
         std::max(0.0, planet.ocean.surfaceWater) * physics::LiquidEquivalentDensity,
         planet.riverWater ? planet.riverWater->volumeM3 * physics::LiquidEquivalentDensity : 0.0,
         planet.ledger.escapedWater * physics::LiquidEquivalentDensity,

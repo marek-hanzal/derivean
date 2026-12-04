@@ -13,7 +13,7 @@
 #include "planet/type/Planet.hpp"
 #include "carbon/fn/CarbonChemistry.hpp"
 #include "carbon/fn/Carbon.hpp"
-#include "sphere/fn/PlanetHeat.hpp"
+#include "planet/fn/PlanetHeat.hpp"
 #include "ocean/fn/Marine.hpp"
 #include "tectonics/fn/CrustWater.hpp"
 
@@ -28,7 +28,7 @@
 namespace derivean::magmatism {
 
 void stepHeatPipes(planet::Planet& planet, double dtYears, core::Workers* workers,
-                   std::vector<ProvinceEruption>* outEruptions) {
+                   std::vector<ProvinceEruptionPulse>* outEruptions) {
     if (dtYears <= 0.0) return;
     planet.state.heatPipeFlux = 0.0;
     planet.state.magmaExtractionFlux = 0.0;
@@ -155,7 +155,7 @@ void stepHeatPipes(planet::Planet& planet, double dtYears, core::Workers* worker
     if (carbonExsolved > 0.0) {
         constexpr double CarbonMolPerBar = 1.0e5 * planetArea / (physics::Gravity * carbon::CarbonDioxideMolarKg);
         planet.state.co2Bar += carbonExsolved / CarbonMolPerBar;
-        sim::updateSurfaceBoilingPoint(planet);
+        planet::updateSurfaceBoilingPoint(planet);
     }
     planet.ledger.erupted += erupted;
     planet.state.magmaExtractionFlux = (fraction * requested.magma.enthalpy - recycledHeat) / (planetArea * seconds);
@@ -166,11 +166,9 @@ void stepHeatPipes(planet::Planet& planet, double dtYears, core::Workers* worker
     planet.state.arcMagmaKm3Yr = arcVol / km3PerYear;
     planet.state.plumeMagmaKm3Yr = plumeVol / km3PerYear;
 
-    auto eruptions = clusterVolcanicProvinces(planet, dtYears, blockActive);
     if (outEruptions) {
+        auto eruptions = clusterVolcanicProvinces(planet, dtYears, blockActive);
         outEruptions->insert(outEruptions->end(), eruptions.begin(), eruptions.end());
-    } else if (!eruptions.empty()) {
-        recordProvinceEruptions(planet, eruptions);
     }
 }
 

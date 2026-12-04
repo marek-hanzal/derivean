@@ -11,16 +11,16 @@
 #include "mantle/fn/SilicateThermal.hpp"
 #include "petrology/constant/Crust.hpp"
 #include "rheology/fn/LidConductance.hpp"
-#include "sphere/fn/PlanetWater.hpp"
+#include "planet/fn/PlanetWater.hpp"
 #include "carbon/fn/Carbon.hpp"
 #include "radiation/fn/PlanetClouds.hpp"
-#include "sphere/fn/PlanetEvolution.hpp"
-#include "sphere/fn/PlanetHeat.hpp"
+#include "planet/fn/PlanetEvolution.hpp"
+#include "planet/fn/PlanetHeat.hpp"
 #include "magmatism/fn/HeatPipes.hpp"
 #include "tectonics/fn/LidCooling.hpp"
 #include "mantle/fn/Mantle.hpp"
 #include "ocean/fn/Marine.hpp"
-#include "sphere/fn/SpherePlanet.hpp"
+#include "planet/fn/Planet.hpp"
 #include "tectonics/fn/Tectonics.hpp"
 
 #include "ocean/constant/SeaLevel.hpp"
@@ -34,7 +34,7 @@
 #include <vector>
 
 using namespace derivean;
-using namespace derivean::sim;
+using namespace derivean::planet;
 
 namespace {
 
@@ -62,7 +62,7 @@ double magmaticEnthalpyJm2(const planet::Planet& p) {
 planet::Planet makeCustomStart(uint64_t seed, int level, double tpK, double waterM3, double co2Bar,
                              double albedo, double pertScale, core::Workers* workers,
                              bool totalCarbonInventory = false) {
-    planet::Planet p = evolveSpherePlanet(seed, 0.0, level, workers);
+    planet::Planet p = evolvePlanet(seed, 0.0, level, workers);
     p.state.mantlePotentialKelvin = tpK;
     p.state.co2Bar = co2Bar;
     p.state.bondAlbedo = albedo;
@@ -156,7 +156,7 @@ void runChiliBenchmark(uint64_t seed, core::Workers* workers) {
             if (tSolid < 0.0 && ep.magmaOceanClosed) tSolid = ep.currentYears;
             if (tOcean < 0.0 && ep.hasOcean) tOcean = ep.currentYears;
         };
-        p = seekSpherePlanet(p, 5.0 * chronology::Myr, workers, cb);
+        p = seekPlanet(p, 5.0 * chronology::Myr, workers, cb);
         const double surfPct = 100.0 * p.ocean.surfaceWater / p.ledger.waterInventory;
         const double trapPct = 100.0 * mantleWaterVolume(p) / p.ledger.waterInventory;
         std::printf("  %-18s  %4.2f   %10.1f  %10.1f  %7.1f  %7.1f  %7.2f  %5.1f  %5.1f  %.2e  %.2e\n",
@@ -181,7 +181,7 @@ void runMeltFractionComparison(uint64_t seed, int level, core::Workers* workers)
             if (tOcean < 0.0 && ep.hasOcean) tOcean = ep.currentYears;
         };
         for (double age : ages) {
-            p = seekSpherePlanet(p, age, workers, cb);
+            p = seekPlanet(p, age, workers, cb);
             const auto s = summarize(p);
             std::printf("  %8.3f  %6.0f  %6.1f  %7.3f  %5.1f  %5.1f  %5.1f  %5.2f  %4.1f  %4.1f  %6.0f  %6.0f\n",
                         p.time / chronology::Myr, p.state.mantlePotentialKelvin, p.climate.surfaceKelvin, p.state.co2Bar,
@@ -264,7 +264,7 @@ void runStepConvergence(uint64_t seed, core::Workers* workers) {
     planet::Planet p = makeCustomStart(seed, BulkThermalAuditLevel, 4000.0, 1.45e18, 60.0, 0.30, 1.0, workers);
     double tSolid = -1.0;
     int steps = 0;
-    p = seekSpherePlanet(p, 3.0 * chronology::Myr, workers, [&](const EvolutionProgress& ep) {
+    p = seekPlanet(p, 3.0 * chronology::Myr, workers, [&](const EvolutionProgress& ep) {
         if (ep.currentYears > ep.startYears) ++steps;
         if (tSolid < 0.0 && ep.magmaOceanClosed) tSolid = ep.currentYears;
     });
@@ -280,9 +280,9 @@ void runPerturbationSensitivity(uint64_t seed, int level, core::Workers* workers
     const double scales[] = {0.25, 1.0, 2.0};
     for (double sc : scales) {
         planet::Planet p = makeCustomStart(seed, level, 4000.0, 1.45e18, 60.0, 0.30, sc, workers);
-        p = seekSpherePlanet(p, 1.0e9, workers);
+        p = seekPlanet(p, 1.0e9, workers);
         const auto s1 = summarize(p);
-        p = seekSpherePlanet(p, 4.6e9, workers);
+        p = seekPlanet(p, 4.6e9, workers);
         const auto s46 = summarize(p);
         fel46.push_back(p.crust.felsic);
         std::printf("  amp x%.2f | 1Gyr: fel=%.2f cnt=%.1f%% lnd=%.1f%% | 4.6Gyr: fel=%.2f cnt=%.1f%% lnd=%.1f%% max=%.0fm\n",

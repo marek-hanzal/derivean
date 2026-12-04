@@ -146,7 +146,7 @@ WaterFlowGrid buildWaterFlowGrid(
 }
 
 WaterFlowGrid buildWaterFlowGrid(
-    const sim::SphereWorld& world,
+    const planet::World& world,
     const geometry::TangentAnchor& anchor,
     double centerX,
     double centerZ,

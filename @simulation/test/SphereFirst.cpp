@@ -16,20 +16,21 @@
 #include "physics/constant/Water.hpp"
 #include "seismology/fn/GeoEvents.hpp"
 #include "grid/fn/IcoGrid.hpp"
-#include "sphere/fn/PlanetWater.hpp"
+#include "planet/fn/PlanetWater.hpp"
+#include "planet/fn/GlobeMesh.hpp"
 #include "weather/fn/SpectralAir.hpp"
 #include "spectral/fn/SpectralBasis.hpp"
 #include "tectonics/fn/Crust.hpp"
 #include "tectonics/fn/CrustTransport.hpp"
 #include "magmatism/fn/HeatPipes.hpp"
-#include "sphere/fn/SpherePlanet.hpp"
+#include "planet/fn/Planet.hpp"
 #include "ocean/fn/Marine.hpp"
 #include "ocean/fn/Ocean.hpp"
-#include "sphere/fn/SphereQuery.hpp"
+#include "planet/fn/WorldQuery.hpp"
 #include "petrology/fn/MagmaComposition.hpp"
 #include "petrology/fn/MeltHeat.hpp"
-#include "sphere/fn/PlanetEvolution.hpp"
-#include "sphere/fn/PlanetHeat.hpp"
+#include "planet/fn/PlanetEvolution.hpp"
+#include "planet/fn/PlanetHeat.hpp"
 #include "tectonics/fn/Tectonics.hpp"
 #include "weather/fn/Climate.hpp"
 #include "weather/fn/StormSystems.hpp"
@@ -50,7 +51,7 @@
 #include <numbers>
 
 using namespace derivean;
-using namespace derivean::sim;
+using namespace derivean::planet;
 
 namespace {
 
@@ -160,7 +161,7 @@ void checkSpectralBasis() {
     expect(maxWindErr < 1e-12, "exact spectral curl wind for Y_10", maxWindErr);
 }
 
-void checkWeatherSteps(const SphereWorld& world) {
+void checkWeatherSteps(const World& world) {
     const auto sameWeather = [](const weather::SpectralAir& a, const weather::SpectralAir& b) {
         return a.timeSeconds == b.timeSeconds && a.temperature == b.temperature && a.cloudCover == b.cloudCover
             && a.moisture == b.moisture && a.precipitation == b.precipitation
@@ -171,27 +172,27 @@ void checkWeatherSteps(const SphereWorld& world) {
     const double start = world.instant.seconds;
     const double airStart = world.air.timeSeconds;
     const double shortTarget = start + 4070.0;
-    SphereWorld single = world;
-    SphereWorld irregular = world;
-    advanceSphereWorld(single, shortTarget);
+    World single = world;
+    World irregular = world;
+    advanceWorld(single, shortTarget);
     for (double elapsed : {43.0, 611.0, 1272.0, 1777.0, 2567.0, 3100.0, 4070.0})
-        advanceSphereWorld(irregular, start + elapsed);
+        advanceWorld(irregular, start + elapsed);
     expect(sameWeather(single.air, irregular.air), "irregular calendar updates give the same weather as a single jump");
     expect(single.air.timeSeconds == airStart + 3600.0 && single.instant.seconds == shortTarget,
            "weather keeps a partial interval on the calendar", shortTarget - single.air.timeSeconds);
-    advanceSphereWorld(single, shortTarget);
+    advanceWorld(single, shortTarget);
     expect(sameWeather(single.air, irregular.air), "repeating the target cannot advance a partial weather interval");
 
     // A long jump leaves real work pending, and catching up consumes the same intervals as hourly updates.
-    SphereWorld hourly = world;
-    SphereWorld jumped = world;
-    for (int h = 1; h <= 96; ++h) advanceSphereWorld(hourly, start + double(h) * 3600.0);
+    World hourly = world;
+    World jumped = world;
+    for (int h = 1; h <= 96; ++h) advanceWorld(hourly, start + double(h) * 3600.0);
     const double target = start + 96.0 * 3600.0;
-    advanceSphereWorld(jumped, target, 3);
+    advanceWorld(jumped, target, 3);
     expect(jumped.air.timeSeconds == airStart + 3 * 900.0,
            "catch-up respects the per-call budget", jumped.air.timeSeconds - airStart);
     for (int i = 0; i < 64 && target - jumped.air.timeSeconds >= 900.0; ++i)
-        advanceSphereWorld(jumped, target);
+        advanceWorld(jumped, target);
     expect(sameWeather(hourly.air, jumped.air) && target - jumped.air.timeSeconds < 900.0,
            "caught-up calendar jump matches hourly updates and retains only a partial interval", target - jumped.air.timeSeconds);
 }
@@ -215,7 +216,7 @@ void checkSphereWorld() {
            "enthalpy inverts through the crystallization range and a conduction-limited crust grows with square root of age");
 
     // Verify the molten initial world has no rigid relief.
-    const planet::Planet yearZero = evolveSpherePlanet(42, 0.0, 4);
+    const planet::Planet yearZero = evolvePlanet(42, 0.0, 4);
     double maxZeroSlope = 0.0;
     for (int i = 0; i < 64; ++i) {
         const geometry::Vec3 dir = yearZero.grid->centre[size_t(i * (yearZero.grid->cells / 64))];
@@ -228,7 +229,7 @@ void checkSphereWorld() {
 
     // The early planet has a solid lid and a settled ocean. Its climate can
     // vary with gas transfer, ocean basins and the radiative energy balance.
-    const planet::Planet earlyOcean = evolveSpherePlanet(42, 100.0e6, 4);
+    const planet::Planet earlyOcean = evolvePlanet(42, 100.0e6, 4);
     bool wetEarly = false;
     for (size_t i = 0; i < earlyOcean.ocean.oceanWet.size(); ++i) {
         if (!earlyOcean.ocean.oceanWet[i]) continue;
@@ -261,7 +262,7 @@ void checkSphereWorld() {
     }
 
     // Verify 1.5 Gyr Proterozoic world: thick lithosphere ignited tectonics, still anoxic & barren of land plants!
-    const planet::Planet protero = evolveSpherePlanet(42, 1.5e9, 4);
+    const planet::Planet protero = evolvePlanet(42, 1.5e9, 4);
     expect(protero.tectonics.nucleated && protero.ledger.differentiated > 0.0
                && protero.state.landFlora < 0.05 && isostasy::rockBudgetError(protero) < 1e-12,
            "1.5 Gyr world has active plate tectonics and continents while remaining barren of terrestrial flora",
@@ -296,7 +297,7 @@ void checkSphereWorld() {
 
     // 2. Evolve continuously from molten Hadean (0 Ga) to present Earth (4.6 Ga) with ZERO Voronoi!
     const auto t0 = std::chrono::steady_clock::now();
-    SphereWorld world = makeSphereWorld(42, 4.6e9, 5, 42);
+    World world = makeWorld(42, 4.6e9, 5, 42);
     const double buildMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
 
     const double err = isostasy::rockBudgetError(world.planet);
@@ -317,7 +318,7 @@ void checkSphereWorld() {
     const auto originalCrust = world.planet.crust.felsic;
     planet::Planet liveCopy = world.planet;
     bool allStepped = true;
-    for (int step = 0; step < 5; ++step) allStepped = allStepped && stepSpherePlanet(liveCopy, 40.0e6);
+    for (int step = 0; step < 5; ++step) allStepped = allStepped && stepPlanet(liveCopy, 40.0e6);
     double liveLandArea = 0;
     for (int32_t c = 0; c < liveCopy.grid->cells; ++c) {
         if (double(liveCopy.topography.elevation[size_t(c)]) >= liveCopy.ocean.seaLevel) liveLandArea += liveCopy.grid->area[size_t(c)];
@@ -325,7 +326,7 @@ void checkSphereWorld() {
     const double liveLandShare = liveLandArea / (4.0 * std::numbers::pi * geometry::PlanetRadius * geometry::PlanetRadius);
     expect(allStepped && liveCopy.time > world.planet.time + 150.0e6 && isostasy::rockBudgetError(liveCopy) < 1e-12
                && world.planet.crust.felsic == originalCrust && liveCopy.crust.felsic != originalCrust,
-           "multi-step stepSpherePlanet preserves immutable copy isolation, closed budget and stable land share",
+           "multi-step stepPlanet preserves immutable copy isolation, closed budget and stable land share",
            liveLandShare, isostasy::rockBudgetError(liveCopy));
 
     // Check ocean volume closure.
@@ -381,23 +382,23 @@ void checkSphereWorld() {
 
     // Minute advances accumulate on the same quarter-hour weather clock.
     const double airT0 = world.air.timeSeconds;
-    for (int s = 0; s < 20; ++s) advanceSphereWorld(world, world.instant.seconds + 60.0);
+    for (int s = 0; s < 20; ++s) advanceWorld(world, world.instant.seconds + 60.0);
     expect(world.air.timeSeconds == airT0 + 900.0, "incremental 60s steps complete one weather interval", world.air.timeSeconds - airT0);
     checkWeatherSteps(world);
 
     // Step spectral atmosphere 4 days and measure speed + stability.
     const auto a0 = std::chrono::steady_clock::now();
-    advanceSphereWorld(world, world.instant.seconds + 4.0 * 86400.0);
+    advanceWorld(world, world.instant.seconds + 4.0 * 86400.0);
     const double airMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - a0).count();
 
     // Verify default TangentAnchor is right-handed (det = +1).
     const geometry::TangentAnchor defAnchor{};
     expect(dot(cross(defAnchor.east, defAnchor.up), defAnchor.south) > 0.999999, "default TangentAnchor is right-handed");
 
-    // Verify pure 3D ECEF query + TangentAnchor + batched sampleSphereBlock exact consistency!
-    const geometry::Vec3 spawnDir = findSphereSpawn(world);
+    // Verify pure 3D ECEF query + TangentAnchor + batched sampleBlock exact consistency!
+    const geometry::Vec3 spawnDir = findSpawn(world);
     const geometry::TangentAnchor anchor = geometry::anchorAt(spawnDir);
-    const SphereSample surf = sampleSphereSurface(world, spawnDir);
+    const WorldSample surf = sampleSurface(world, spawnDir);
     expect(std::isfinite(surf.groundHeight) && std::isfinite(surf.temperature), "finite sphere sample");
     expect(std::abs(length(surf.gravity) - 9.81) < 1e-9, "radial gravity 9.81 m/s^2");
     expect(dot(surf.gravity, surf.unitDir) < -9.8, "gravity points toward centre");
@@ -406,22 +407,22 @@ void checkSphereWorld() {
     const auto spawnColumn = terrain::sampleTerrain(world.planet, spawnDir);
     expect(terrain::waterSurface(spawnColumn) <= surf.groundHeight && surf.waterDepth == 0.0 &&
                length(surf.oceanCurrent) == 0.0 && surf.oceanUpwelling == 0.0,
-           "dry coastal land reports zero oceanCurrent and oceanUpwelling in sampleSphere",
+           "dry coastal land reports zero oceanCurrent and oceanUpwelling in sampleWorld",
            length(surf.oceanCurrent), surf.oceanUpwelling);
 
     // DREV-028/029/030: canonical Instant{J2000, sec, age}, physical W/m² irradiance & topocentric Moon direction.
     expect(std::abs(world.instant.epoch - astronomy::J2000) < 1e-6 && std::abs(world.instant.age - 4.6e9) < 1.0,
            "world.instant keeps J2000 epoch and planet age separate", world.instant.epoch, world.instant.age);
     const geometry::Vec3 subsolar = astronomy::sunDirection(world.sky);
-    const SphereSample noonSample = sampleSphere(world, subsolar * geometry::PlanetRadius);
-    const SphereSample nightSample = sampleSphere(world, subsolar * (-geometry::PlanetRadius));
+    const WorldSample noonSample = sampleWorld(world, subsolar * geometry::PlanetRadius);
+    const WorldSample nightSample = sampleWorld(world, subsolar * (-geometry::PlanetRadius));
     const double authIrr = irradiance(world.sky);
     expect(std::abs(noonSample.solarIrradiance - authIrr) < 1e-6 && authIrr > 1200.0 && authIrr < 1500.0,
            "subsolar irradiance matches authority W/m²", noonSample.solarIrradiance, authIrr);
     expect(nightSample.solarIrradiance == 0.0, "antisolar irradiance is zero", nightSample.solarIrradiance);
     const geometry::Vec3 ecefSurf = surf.unitDir * (geometry::PlanetRadius + surf.groundHeight);
     const geometry::Vec3 wantMoon = astronomy::moonDirection(world.sky, ecefSurf);
-    expect(length(surf.moonDir - wantMoon) < 1e-12, "sampleSphere returns topocentric Moon direction", length(surf.moonDir - wantMoon));
+    expect(length(surf.moonDir - wantMoon) < 1e-12, "sampleWorld returns topocentric Moon direction", length(surf.moonDir - wantMoon));
 
     // DREV-015: coupled Priority-Flood sea level conserves volume exactly across sill overflow & excludes dry basins.
     {
@@ -472,16 +473,16 @@ void checkSphereWorld() {
     }
 
     // DREV-020: seaLevelPressure is invariant with altitude while local station pressure drops exponentially.
-    const SphereSample lowP = sampleSphere(world, surf.unitDir * (geometry::PlanetRadius + world.planet.ocean.seaLevel));
-    const SphereSample highP = sampleSphere(world, surf.unitDir * (geometry::PlanetRadius + world.planet.ocean.seaLevel + 1500.0));
+    const WorldSample lowP = sampleWorld(world, surf.unitDir * (geometry::PlanetRadius + world.planet.ocean.seaLevel));
+    const WorldSample highP = sampleWorld(world, surf.unitDir * (geometry::PlanetRadius + world.planet.ocean.seaLevel + 1500.0));
     expect(std::abs(lowP.seaLevelPressure - highP.seaLevelPressure) < 1e-6,
            "seaLevelPressure is invariant with altitude", lowP.seaLevelPressure, highP.seaLevelPressure);
     expect(highP.pressure < lowP.pressure * 0.86, "station pressure drops physically with altitude", lowP.pressure, highP.pressure);
 
     {
         planet::Planet grouped = world.planet, split = world.planet;
-        expect(stepSpherePlanet(grouped, 40.0e6), "grouped geological steps advance the surface");
-        for (int step = 0; step < 5; ++step) expect(stepSpherePlanet(split, 8.0e6), "one geological quantum advances");
+        expect(stepPlanet(grouped, 40.0e6), "grouped geological steps advance the surface");
+        for (int step = 0; step < 5; ++step) expect(stepPlanet(split, 8.0e6), "one geological quantum advances");
         expect(grouped.topography.elevation == split.topography.elevation && grouped.crust.felsic == split.crust.felsic
                    && grouped.crust.basalt == split.crust.basalt && grouped.crust.sediment == split.crust.sediment
                    && grouped.hydrology.freshwaterLevel == split.hydrology.freshwaterLevel && grouped.ocean.seaLevel == split.ocean.seaLevel,
@@ -761,19 +762,19 @@ void checkSphereWorld() {
         expect(seTx == 0.0 && seTz == 1.0, "SH cyclonic tangent mirrors CW swirl");
     }
 
-    // Check sampleSphereBlock agrees voxel-for-voxel with sampleSphere!
+    // Check sampleBlock agrees voxel-for-voxel with sampleWorld!
     constexpr int side = 8;
     const double step = 0.5;
     const double originY = surf.groundHeight - 2.0;
     std::vector<material::Material> block(side * side * side);
-    sampleSphereBlock(world, anchor, -2.0, originY, -2.0, step, side, side, side, block.data());
+    sampleBlock(world, anchor, -2.0, originY, -2.0, step, side, side, side, block.data());
     for (int y = 0; y < side; ++y)
         for (int z = 0; z < side; ++z)
             for (int x = 0; x < side; ++x) {
                 const geometry::Vec3 ecef = geometry::localToEcef(anchor, -2.0 + (x + 0.5) * step, originY + (y + 0.5) * step, -2.0 + (z + 0.5) * step);
-                const material::Material one = sampleSphere(world, ecef).material;
+                const material::Material one = sampleWorld(world, ecef).material;
                 const material::Material got = block[(size_t(y) * side + size_t(z)) * side + size_t(x)];
-                expect(got == one, "sampleSphereBlock matches sampleSphere voxel-for-voxel");
+                expect(got == one, "sampleBlock matches sampleWorld voxel-for-voxel");
             }
 
     // Check circulation and the sign of the temperature gradient in the evolved climate.
@@ -839,8 +840,8 @@ void checkSphereWorld() {
 void checkSphereBitDeterminism() {
     // CORE-MATH exact:: + thread-order-independent loops must make 1-thread and 4-thread worlds bit-identical.
     core::Workers pool(4);
-    const SphereWorld single = makeSphereWorld(77, 4.6e9, 4, 21, nullptr);
-    const SphereWorld multi = makeSphereWorld(77, 4.6e9, 4, 21, &pool);
+    const World single = makeWorld(77, 4.6e9, 4, 21, nullptr);
+    const World multi = makeWorld(77, 4.6e9, 4, 21, &pool);
 
     auto sameVec = [](const auto& a, const auto& b) {
         return a.size() == b.size()
@@ -1017,7 +1018,7 @@ void checkOceanGyresAndUpwelling() {
 }
 
 void checkLithology() {
-    const planet::Planet planet = evolveSpherePlanet(77, 300.0e6, 2);
+    const planet::Planet planet = evolvePlanet(77, 300.0e6, 2);
     const geometry::Vec3 direction = planet.grid->centre.front();
     terrain::TerrainColumn column = terrain::sampleTerrain(planet, direction);
     column.basement = petrology::Basement::Craton;
@@ -1147,7 +1148,7 @@ void checkGeoEvents() {
 
     // 2. An evolved L4 planet extracts spaced seismic zones and volcanic vents
     //    from the current terrain. Events follow Gutenberg–Richter and Kanamori.
-    SphereWorld w = makeSphereWorld(42, 4.6e9, 4, 21, nullptr);
+    World w = makeWorld(42, 4.6e9, 4, 21, nullptr);
     double extrusionM3S = 0.0;
     for (const auto& feed : w.planet.volcanism.feed) {
         expect(std::isfinite(feed.extrusiveM3S) && feed.extrusiveM3S >= feed.arcM3S && feed.arcM3S >= 0.0,
@@ -1225,7 +1226,7 @@ void checkMagmaDrainageFlexureAndShelves() {
     // 1. Sub-lid liquid magma drainage & convective cooling: excess liquid magma extending below
     //    solidLid drains back to the mantle with exact volume, enthalpy, and water conservation.
     {
-        planet::Planet p = evolveSpherePlanet(42, 0.0, 2);
+        planet::Planet p = evolvePlanet(42, 0.0, 2);
         const auto& g = *p.grid;
         const size_t n = size_t(g.cells);
         constexpr double planetArea = 4.0 * std::numbers::pi * geometry::PlanetRadius * geometry::PlanetRadius;
@@ -1291,7 +1292,7 @@ void checkMagmaDrainageFlexureAndShelves() {
     // 2. Bounded fractured-lithosphere elastic thickness (Burov & Diament 1995; Watts 2001):
     //    damaged orogens retain ~45% of intact effective elastic thickness (not 15% collapse).
     {
-        planet::Planet flex = evolveSpherePlanet(42, 0.0, 2);
+        planet::Planet flex = evolvePlanet(42, 0.0, 2);
         const size_t n = size_t(flex.grid->cells);
         flex.time = astronomy::PresentAge;
         flex.climate.surfaceKelvin = 288.0;
@@ -1316,7 +1317,7 @@ void checkMagmaDrainageFlexureAndShelves() {
     //    advection: spreads smoothly into thin shelf crust while keeping zero-felsic abyssal
     //    plains clean and preserving graded shelves under advection.
     {
-        planet::Planet shelf = evolveSpherePlanet(42, 0.0, 2);
+        planet::Planet shelf = evolvePlanet(42, 0.0, 2);
         const auto& g = *shelf.grid;
         const size_t n = size_t(g.cells);
         shelf.time = astronomy::PresentAge;
@@ -1350,7 +1351,7 @@ void checkMagmaDrainageFlexureAndShelves() {
 
         // Advect a graded continental shelf under rigid solid-body rotation: intermediate shelf
         // thicknesses survive smoothly without collapsing into a vertical 1-cell cliff or dissolving.
-        planet::Planet adv = evolveSpherePlanet(42, 0.0, 3);
+        planet::Planet adv = evolvePlanet(42, 0.0, 3);
         const auto& ga = *adv.grid;
         const size_t na = size_t(ga.cells);
         adv.lid.solidLid.assign(na, 80'000.0f);

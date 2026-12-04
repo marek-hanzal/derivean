@@ -30,7 +30,7 @@ geometry::Vec3 incomingDirection(const grid::IcoGrid& grid, const TsunamiArrival
     return normalized(up * dot(from, up) - from);
 }
 
-TsunamiSignal signalAt(const sim::SphereWorld& world, const TsunamiSource& source, const TsunamiRoute& route,
+TsunamiSignal signalAt(const planet::World& world, const TsunamiSource& source, const TsunamiRoute& route,
                        geometry::Vec3 u, const grid::TriangleSample& triangle, double calendarSeconds) {
     const auto& planet = world.planet;
     const auto& grid = *planet.grid;
@@ -113,7 +113,7 @@ TsunamiRoute routeTsunami(const planet::Planet& planet, int32_t source) {
     return route;
 }
 
-void updateTsunamis(sim::SphereWorld& world, bool bathymetryChanged) {
+void updateTsunamis(planet::World& world, bool bathymetryChanged) {
     auto& state = world.tsunamis;
     if (!bathymetryChanged && state.initialized && world.instant.seconds < state.nextCatalogueCheck) return;
     if (bathymetryChanged) state.routes.clear();
@@ -139,7 +139,7 @@ void updateTsunamis(sim::SphereWorld& world, bool bathymetryChanged) {
     }
 }
 
-std::vector<TsunamiSignal> tsunamiSignals(const sim::SphereWorld& world, geometry::Vec3 unitDir,
+std::vector<TsunamiSignal> tsunamiSignals(const planet::World& world, geometry::Vec3 unitDir,
                                           double calendarSeconds, double marginMeters) {
     std::vector<TsunamiSignal> signals;
     if (world.tsunamis.sources.empty() || !world.planet.grid) return signals;
@@ -154,7 +154,7 @@ std::vector<TsunamiSignal> tsunamiSignals(const sim::SphereWorld& world, geometr
     return signals;
 }
 
-TsunamiSample sampleTsunami(const sim::SphereWorld& world, geometry::Vec3 unitDir,
+TsunamiSample sampleTsunami(const planet::World& world, geometry::Vec3 unitDir,
                             double depth, double calendarSeconds) {
     TsunamiSample sample{};
     if (depth <= 0.0) return sample;

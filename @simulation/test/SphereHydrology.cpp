@@ -16,23 +16,23 @@
 #include "carbon/fn/CarbonWeathering.hpp"
 #include "grid/fn/IcoGrid.hpp"
 #include "rheology/fn/LidConductance.hpp"
-#include "sphere/fn/PlanetWater.hpp"
+#include "planet/fn/PlanetWater.hpp"
 #include "petrology/fn/BasaltCarbonSolubility.hpp"
 #include "petrology/fn/MeltHeat.hpp"
 #include "carbon/fn/Carbon.hpp"
-#include "sphere/fn/PlanetEvolution.hpp"
-#include "sphere/fn/PlanetHeat.hpp"
+#include "planet/fn/PlanetEvolution.hpp"
+#include "planet/fn/PlanetHeat.hpp"
 #include "radiation/fn/PlanetRadiation.hpp"
-#include "sphere/fn/SphereSurfacePhase.hpp"
+#include "planet/fn/SurfacePhase.hpp"
 #include "weather/fn/SpectralAir.hpp"
 #include "spectral/fn/SpectralBasis.hpp"
 #include "hydrology/fn/Lake.hpp"
 #include "ocean/fn/Marine.hpp"
 #include "ocean/fn/Ocean.hpp"
 #include "mantle/fn/Mantle.hpp"
-#include "sphere/fn/SpherePlanet.hpp"
+#include "planet/fn/Planet.hpp"
 #include "weather/fn/Climate.hpp"
-#include "sphere/fn/SphereQuery.hpp"
+#include "planet/fn/WorldQuery.hpp"
 #include "weather/fn/Climate.hpp"
 #include "radiation/fn/TemperateRadiation.hpp"
 #include "radiation/fn/WaterPhase.hpp"
@@ -51,7 +51,7 @@
 #include <vector>
 
 using namespace derivean;
-using namespace derivean::sim;
+using namespace derivean::planet;
 
 namespace {
 
@@ -62,9 +62,9 @@ void expect(bool pass, const char* message, double a = 0.0, double b = 0.0) {
 }
 
 void checkAge() {
-    const auto early = evolveSpherePlanet(42, 4.5e9 - 1.0, 3);
-    const auto boundary = evolveSpherePlanet(42, 4.5e9, 3);
-    const auto late = evolveSpherePlanet(42, 4.5e9 + 1.0, 3);
+    const auto early = evolvePlanet(42, 4.5e9 - 1.0, 3);
+    const auto boundary = evolvePlanet(42, 4.5e9, 3);
+    const auto late = evolvePlanet(42, 4.5e9 + 1.0, 3);
     double worst = 0.0;
     for (size_t c = 0; c < early.topography.elevation.size(); ++c) {
         const double height = boundary.topography.elevation[c];
@@ -140,7 +140,7 @@ void checkAtmosphericRadiation() {
     // W5-H3: SphereSurfacePhase evaporates overlying freshwater before marine water and
     // preferentially boils ocean water at active lava-pool contact edges.
     {
-        planet::Planet evap = evolveSpherePlanet(42, 0.0, 1);
+        planet::Planet evap = evolvePlanet(42, 0.0, 1);
         const size_t n = size_t(evap.grid->cells);
         evap.climate.surfaceKelvin = 300.0;
         evap.state.boilingKelvin = 373.15;
@@ -160,9 +160,9 @@ void checkAtmosphericRadiation() {
         evap.ledger.waterInventory = evap.ocean.surfaceWater + 1.0e14;
         evap.ledger.dissolvedWater = evap.ledger.trappedWater = evap.ledger.boundWater =
             evap.ledger.slabWater = evap.ledger.magmaticWater = evap.ledger.escapedWater = 0.0;
-        const auto before = sphereSurfacePhaseBoundary(evap);
+        const auto before = surfacePhaseBoundary(evap);
         evap.ocean.surfaceWater -= 5000.0;
-        exchangeSphereSurfacePhase(evap, before, nullptr);
+        exchangeSurfacePhase(evap, before, nullptr);
         // Find a cell far from hotCell (not hotCell and not a neighbor of hotCell).
         size_t farCell = 2;
         for (size_t c = 2; c < n; ++c) {
@@ -181,9 +181,9 @@ void checkAtmosphericRadiation() {
         evap.hydrology.freshwaterCellM3.assign(n, 0.0);
         evap.hydrology.freshwaterCellM3[0] = 500.0;
         evap.ocean.surfaceWater = 1000.0 * double(n) + 500.0;
-        const auto before2 = sphereSurfacePhaseBoundary(evap);
+        const auto before2 = surfacePhaseBoundary(evap);
         evap.ocean.surfaceWater -= 200.0 * double(n);
-        exchangeSphereSurfacePhase(evap, before2, nullptr);
+        exchangeSurfacePhase(evap, before2, nullptr);
         expect(evap.hydrology.freshwaterCellM3[0] < 500.0 && evap.ocean.marineCellM3[0] == 1000.0,
                "buoyant overlying freshwater evaporates before underlying denser marine water",
                evap.hydrology.freshwaterCellM3[0], evap.ocean.marineCellM3[0]);
@@ -236,7 +236,7 @@ void checkCondensation() {
     expect(radiation::waterVaporisationHeat(550.0) > 1.5e6 && radiation::waterVaporisationHeat(550.0) < 1.8e6,
            "condensation includes the IAPWS latent heat", radiation::waterVaporisationHeat(550.0));
 
-    auto thermal = evolveSpherePlanet(42, 0.0, 1);
+    auto thermal = evolvePlanet(42, 0.0, 1);
     const auto lid = rheology::lidConductance(thermal.grid.get(), thermal.lid.solidLid, thermal.state.lithosphereM);
     constexpr double IntervalYears = 1.0e5;
     constexpr double IntervalSeconds = IntervalYears * astronomy::JulianYear;
@@ -249,7 +249,7 @@ void checkCondensation() {
                "radiation and radiogenic heat account for both reservoirs", after - before, expected);
     }
     constexpr double YearSeconds = 365.2422 * 86400.0;
-    auto world = makeSphereWorld(42, 0.0, 2, 12);
+    auto world = makeWorld(42, 0.0, 2, 12);
     const double minimumAirK = *std::ranges::min_element(world.air.temperature);
     const double minimumSurfaceK = *std::ranges::min_element(world.planet.climate.temperature);
     expect(world.planet.ocean.surfaceWater == 0.0 && minimumAirK > world.planet.climate.surfaceKelvin - 110.0
@@ -271,7 +271,7 @@ void checkCondensation() {
     const double start = world.instant.seconds;
     bool stepped = false;
     for (double age = SearchStepYears; age <= SearchEndYears && world.planet.ocean.surfaceWater == 0.0; age += SearchStepYears)
-        stepped = advanceSphereWorld(world, start + age * YearSeconds, 0) || stepped;
+        stepped = advanceWorld(world, start + age * YearSeconds, 0) || stepped;
 
     const auto& water = world.air.waterLedger;
     const double liquid = world.planet.ocean.surfaceWater * physics::LiquidEquivalentDensity;
@@ -476,7 +476,7 @@ void checkFreshSpillAfterMarineRecession() {
 
 void checkReferenceOceanLabel() {
     Basin fixture;
-    auto p = evolveSpherePlanet(42, 0.0, 1);
+    auto p = evolvePlanet(42, 0.0, 1);
     p.topography.elevation = fixture.planet.topography.elevation;
     p.ocean.surfaceWater = fixture.planet.ocean.surfaceWater;
     p.ocean.marinePoolLevel[fixture.floor] = -4.0;
@@ -1124,7 +1124,7 @@ void checkMeshIndependentFluvialErosion() {
 }
 
 void checkDeepLake() {
-    auto p = evolveSpherePlanet(42, 0.0, 1);
+    auto p = evolvePlanet(42, 0.0, 1);
     p.ocean.surfaceWater = 1e16;
     const geometry::Vec3 centre = p.grid->centre[0];
     const double ground = terrain::sampleTerrain(p, centre).ground;
@@ -1215,7 +1215,7 @@ void checkW6ClimateCarbonOceanAndLavaPlumes() {
     // 1. W6-C1: Budyko-Sellers Snowball Earth bistability (seaIce == 1.0, bondAlbedo ~ 0.60-0.65)
     //    and clean deglaciation via volcanic CO₂ without buried limestone neutralizing CO₂.
     {
-        planet::Planet p = evolveSpherePlanet(42, 0.0, 2);
+        planet::Planet p = evolvePlanet(42, 0.0, 2);
         const size_t n = size_t(p.grid->cells);
         p.time = 4.5e9;
         p.state.magmaOceanClosed = true;
@@ -1313,7 +1313,7 @@ void checkW6ClimateCarbonOceanAndLavaPlumes() {
     // 2. W6-C2 & W6-C3: Continental weathering < 5% dt-invariant across 0.025, 0.5, 3.5 Myr,
     //    positive runoff & weathering feedback across 10 -> 35 C, and 0.0 seafloor carbonation at tectonic death.
     {
-        planet::Planet w = evolveSpherePlanet(42, 0.0, 2);
+        planet::Planet w = evolvePlanet(42, 0.0, 2);
         const size_t n = size_t(w.grid->cells);
         w.state.magmaOceanClosed = true;
         w.state.boilingKelvin = 373.15;
@@ -1390,7 +1390,7 @@ void checkW6ClimateCarbonOceanAndLavaPlumes() {
 
     // 3. W6-H1: Evaporating 90% of ocean volume concentrates conserved salinity by ~10x.
     {
-        planet::Planet s = evolveSpherePlanet(42, 0.0, 1);
+        planet::Planet s = evolvePlanet(42, 0.0, 1);
         s.time = 4.5e9;
         s.state.magmaOceanClosed = true;
         s.state.mantlePotentialKelvin = 1600.0;
@@ -1416,7 +1416,7 @@ void checkW6ClimateCarbonOceanAndLavaPlumes() {
 
     // 4. Lava-pool ocean SST plume heats adjacent ocean cell and melts local sea ice.
     {
-        planet::Planet lavaSea = evolveSpherePlanet(42, 0.0, 2);
+        planet::Planet lavaSea = evolvePlanet(42, 0.0, 2);
         const size_t n = size_t(lavaSea.grid->cells);
         lavaSea.ocean.surfaceWater = 1.0e18;
         lavaSea.climate.surfaceKelvin = 266.0;
@@ -1758,7 +1758,7 @@ void checkWave2WeatheringAlbedoSaltAndCarbon() {
     //    instantaneous ridgeMagmaKm3Yr, saturates smoothly as reactive stock depletes,
     //    replenishes with spreading, recycles on subduction, and conserves C/Ca < 1e-12.
     {
-        planet::Planet p = evolveSpherePlanet(42, 0.0, 2);
+        planet::Planet p = evolvePlanet(42, 0.0, 2);
         const size_t n = size_t(p.grid->cells);
         p.time = 4.5e9;
         p.state.magmaOceanClosed = true;
@@ -1847,7 +1847,7 @@ void checkWave2WeatheringAlbedoSaltAndCarbon() {
     //    world leaves planetary albedo and surface temperature bit-identically unchanged.
     {
         auto makeDryWorld = [] {
-            planet::Planet d = evolveSpherePlanet(42, 0.0, 1);
+            planet::Planet d = evolvePlanet(42, 0.0, 1);
             const size_t n = size_t(d.grid->cells);
             d.time = 4.5e9;
             d.state.magmaOceanClosed = true;
@@ -2000,7 +2000,7 @@ void checkWave2WeatheringAlbedoSaltAndCarbon() {
                "hot dry planet at 1838 K thermally decarbonates carbonates into CO2 with exact conservation",
                hotDry.state.co2Bar, hotDry.carbon.carbonateMol + hotDry.carbon.buriedCarbonateMol);
 
-        planet::Planet snowball = evolveSpherePlanet(42, 0.0, 1);
+        planet::Planet snowball = evolvePlanet(42, 0.0, 1);
         const size_t n = size_t(snowball.grid->cells);
         snowball.climate.surfaceKelvin = 230.0;
         snowball.ocean.salinity = 35.0;

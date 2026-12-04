@@ -13,8 +13,8 @@
 #include "planet/type/Planet.hpp"
 #include "radiation/fn/AirThermodynamics.hpp"
 #include "weather/constant/Weather.hpp"
-#include "sphere/fn/PlanetHeat.hpp"
-#include "sphere/fn/PlanetWater.hpp"
+#include "planet/fn/PlanetHeat.hpp"
+#include "planet/fn/PlanetWater.hpp"
 #include "tectonics/fn/LidCooling.hpp"
 #include "ocean/fn/Marine.hpp"
 #include "ocean/fn/Ocean.hpp"
@@ -101,11 +101,11 @@ AeolianWindStep transportSand(planet::Planet& planet, double years, bool annualC
     if (!annualClimate) weather::updateAtmosphericDatum(planet, workers);
     const double datum = weather::weatherDatum(planet);
     const auto gas = radiation::airColumnGas({planet.state.co2Bar * Bar, planet.state.oxygenBar * Bar});
-    const double vaporKgM2 = std::max(0.0, sim::vaporWaterVolume(planet) * physics::LiquidEquivalentDensity / PlanetArea);
+    const double vaporKgM2 = std::max(0.0, planet::vaporWaterVolume(planet) * physics::LiquidEquivalentDensity / PlanetArea);
     const double refKelvin = std::max(50.0, planet.climate.surfaceKelvin);
     const auto datumThermo = radiation::airPointThermodynamics(gas, planet.state.surfacePressurePa, refKelvin, vaporKgM2);
     const double envLapse = datumThermo.dryLapseKelvinPerM;
-    const double tropopauseK = sim::planetTropopauseKelvin(planet);
+    const double tropopauseK = planet::planetTropopauseKelvin(planet);
     const double seconds = years * astronomy::JulianYear;
     const bool hasLakes = planet.hydrology.freshwaterLevel.size() == count;
     const bool hasMagma = planet.crust.magmaShare.size() == count;

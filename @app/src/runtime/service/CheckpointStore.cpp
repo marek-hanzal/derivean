@@ -1,6 +1,6 @@
 #include "runtime/service/CheckpointStore.hpp"
 
-#include "sphere/fn/SphereCheckpoint.hpp"
+#include "planet/fn/Checkpoint.hpp"
 #include "planet/type/Planet.hpp"
 
 #include <SDL3/SDL.h>
@@ -27,8 +27,8 @@ bool isCheckpointCacheDisabledByEnv() {
 }
 
 std::filesystem::path resolveDefaultCheckpointDir() {
-    const std::string versionDir = "v" + std::to_string(sim::SphereCheckpointSchemaVersion)
-        + "_p" + std::to_string(sim::SpherePhysicsModelVersion);
+    const std::string versionDir = "v" + std::to_string(planet::CheckpointSchemaVersion)
+        + "_p" + std::to_string(planet::PhysicsModelVersion);
     if (char* pref = SDL_GetPrefPath("DeRivean", "DeRivean")) {
         std::filesystem::path base(reinterpret_cast<const char8_t*>(pref));
         SDL_free(pref);
@@ -67,7 +67,7 @@ CheckpointStore::CheckpointStore(std::filesystem::path directory, size_t maxFile
 
 bool CheckpointStore::save(const planet::Planet& planet) {
     if (!planet.grid) return false;
-    const std::vector<uint8_t> bytes = sim::serializeSpherePlanet(planet);
+    const std::vector<uint8_t> bytes = planet::serializePlanet(planet);
     if (bytes.empty()) return false;
 
     std::lock_guard lock(mutex_);
@@ -127,13 +127,13 @@ std::shared_ptr<const planet::Planet> CheckpointStore::loadNearest(
         const std::filesystem::path& p = entry.path();
         if (p.extension() != ".drvc") continue;
         if (!readFileBytes(p, headerBuf, 64)) continue;
-        const auto hdr = sim::peekSphereCheckpoint(headerBuf);
+        const auto hdr = planet::peekCheckpoint(headerBuf);
         if (!hdr) continue;
         if (hdr->seed != seed || hdr->icoLevel != icoLevel) continue;
-        if (hdr->physicsModelVersion != sim::SpherePhysicsModelVersion) {
+        if (hdr->physicsModelVersion != planet::PhysicsModelVersion) {
             std::fprintf(stderr,
                          "[checkpoint] Ignoring stale-physics checkpoint %s (cached physicsModelVersion=%u != current %u)\n",
-                         p.string().c_str(), hdr->physicsModelVersion, sim::SpherePhysicsModelVersion);
+                         p.string().c_str(), hdr->physicsModelVersion, planet::PhysicsModelVersion);
             continue;
         }
         if (hdr->ageYears > maxAgeYears || hdr->ageYears <= minAgeYears) continue;
@@ -147,14 +147,14 @@ std::shared_ptr<const planet::Planet> CheckpointStore::loadNearest(
     std::vector<uint8_t> payload;
     for (const Candidate& cand : candidates) {
         if (!readFileBytes(cand.path, payload)) continue;
-        auto loaded = sim::loadSphereCheckpoint(payload, workers, sim::SpherePhysicsModelVersion);
-        if (loaded.status == sim::SphereCheckpointStatus::Ok && loaded.planet) {
+        auto loaded = planet::loadCheckpoint(payload, workers, planet::PhysicsModelVersion);
+        if (loaded.status == planet::CheckpointStatus::Ok && loaded.planet) {
             return std::make_shared<const planet::Planet>(std::move(*loaded.planet));
         }
-        if (loaded.status == sim::SphereCheckpointStatus::PhysicsModelMismatch && loaded.header) {
+        if (loaded.status == planet::CheckpointStatus::PhysicsModelMismatch && loaded.header) {
             std::fprintf(stderr,
                          "[checkpoint] Ignoring stale-physics checkpoint %s (cached physicsModelVersion=%u != current %u)\n",
-                         cand.path.string().c_str(), loaded.header->physicsModelVersion, sim::SpherePhysicsModelVersion);
+                         cand.path.string().c_str(), loaded.header->physicsModelVersion, planet::PhysicsModelVersion);
         } else {
             std::fprintf(stderr, "[checkpoint] Skipping corrupt checkpoint %s\n", cand.path.string().c_str());
         }

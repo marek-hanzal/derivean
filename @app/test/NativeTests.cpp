@@ -14,8 +14,8 @@
 #include "service/AudioEngine.hpp"
 #include "sky/fn/SkyLight.hpp"
 #include "sky/type/CelestialFX.hpp"
-#include "sphere/fn/SphereCheckpoint.hpp"
-#include "sphere/fn/SpherePlanet.hpp"
+#include "planet/fn/Checkpoint.hpp"
+#include "planet/fn/Planet.hpp"
 #include "ui/fn/GlobeWeatherSummary.hpp"
 #include "ui/fn/InspectFormat.hpp"
 #include "ui/fn/WorldInputParse.hpp"
@@ -616,7 +616,7 @@ void testInspectorAndEpochs() {
 
     // Verify active Earthquake & Volcanic Eruption markers surface as severe EQ / VOLC pins on the 3D globe.
     derivean::GlobalWeatherMap emptyWx{};
-    derivean::sim::SphereWorld mockWorld{};
+    derivean::planet::World mockWorld{};
     derivean::seismology::GeoEvent eq{};
     eq.id = 1;
     eq.kind = derivean::seismology::GeoEventKind::Earthquake;
@@ -732,7 +732,7 @@ void testTsunamiWaterline() {
 
     // Active bolide/impactor surfaces as severe IMP pin on the 3D globe.
     derivean::GlobalWeatherMap impWx{};
-    derivean::sim::SphereWorld impWorld{};
+    derivean::planet::World impWorld{};
     derivean::impacts::ImpactEvent impEv{};
     impEv.id = 99;
     impEv.unitDir = {0.0, 0.0, 1.0};
@@ -850,8 +850,8 @@ void testCheckpointStoreAndGlobeLanding() {
 
     {
         derivean::app::CheckpointStore store(testDir, 4);
-        const auto p10 = derivean::sim::evolveSpherePlanet(777, 10.0e6, 2);
-        const auto p30 = derivean::sim::seekSpherePlanet(p10, 30.0e6);
+        const auto p10 = derivean::planet::evolvePlanet(777, 10.0e6, 2);
+        const auto p30 = derivean::planet::seekPlanet(p10, 30.0e6);
         expect(store.save(p10), "CheckpointStore saves 10 Myr checkpoint");
         expect(store.save(p30), "CheckpointStore saves 30 Myr checkpoint");
 
@@ -892,19 +892,19 @@ void testCheckpointStoreAndGlobeLanding() {
         expect(fallback != nullptr && fallback->time == p10.time,
                "Corrupt newest checkpoint skipped cleanly with fallback to prior valid checkpoint");
 
-        // Verify physicsModelVersion mismatch rejection even when SphereCheckpointSchemaVersion matches,
+        // Verify physicsModelVersion mismatch rejection even when CheckpointSchemaVersion matches,
         // plus bit-exact round-trip when both versions match.
         {
-            const uint32_t savedPhysicsVer = derivean::sim::SpherePhysicsModelVersion;
-            const auto bytes = derivean::sim::serializeSpherePlanet(p30, savedPhysicsVer);
-            const auto hdr = derivean::sim::peekSphereCheckpoint(bytes);
+            const uint32_t savedPhysicsVer = derivean::planet::PhysicsModelVersion;
+            const auto bytes = derivean::planet::serializePlanet(p30, savedPhysicsVer);
+            const auto hdr = derivean::planet::peekCheckpoint(bytes);
             expect(hdr.has_value()
-                       && hdr->schemaVersion == derivean::sim::SphereCheckpointSchemaVersion
+                       && hdr->schemaVersion == derivean::planet::CheckpointSchemaVersion
                        && hdr->physicsModelVersion == savedPhysicsVer,
                    "Checkpoint header exposes matching schemaVersion and physicsModelVersion");
 
-            const auto exact = derivean::sim::loadSphereCheckpoint(bytes, nullptr, savedPhysicsVer);
-            expect(exact.status == derivean::sim::SphereCheckpointStatus::Ok
+            const auto exact = derivean::planet::loadCheckpoint(bytes, nullptr, savedPhysicsVer);
+            expect(exact.status == derivean::planet::CheckpointStatus::Ok
                        && exact.planet.has_value()
                        && exact.planet->time == p30.time
                        && exact.planet->topography.elevation == p30.topography.elevation
@@ -912,17 +912,17 @@ void testCheckpointStoreAndGlobeLanding() {
                        && exact.planet->crust.basalt == p30.crust.basalt,
                    "Matching schema + physicsModelVersion round-trips bit-identically");
 
-            const auto mismatch = derivean::sim::loadSphereCheckpoint(bytes, nullptr, savedPhysicsVer + 1);
-            expect(mismatch.status == derivean::sim::SphereCheckpointStatus::PhysicsModelMismatch
+            const auto mismatch = derivean::planet::loadCheckpoint(bytes, nullptr, savedPhysicsVer + 1);
+            expect(mismatch.status == derivean::planet::CheckpointStatus::PhysicsModelMismatch
                        && mismatch.header.has_value()
                        && mismatch.header->physicsModelVersion == savedPhysicsVer
                        && !mismatch.planet.has_value()
-                       && !derivean::sim::deserializeSpherePlanet(bytes, nullptr, savedPhysicsVer + 1).has_value(),
+                       && !derivean::planet::deserializePlanet(bytes, nullptr, savedPhysicsVer + 1).has_value(),
                    "Checkpoint saved under physicsModelVersion N is rejected under N+1 even when schema matches");
 
             // Write a newer 30 Myr checkpoint with stale physicsModelVersion into testDir:
             // CheckpointStore must reject it and fall back to the valid 10 Myr checkpoint.
-            const auto staleBytes = derivean::sim::serializeSpherePlanet(p30, savedPhysicsVer + 1);
+            const auto staleBytes = derivean::planet::serializePlanet(p30, savedPhysicsVer + 1);
             const fs::path stalePath = testDir / "s777_l2_y30000000_stale.drvc";
             {
                 std::ofstream out(stalePath, std::ios::binary | std::ios::trunc);

@@ -5,7 +5,7 @@
 #include "astronomy/fn/Tide.hpp"
 #include "weather/constant/Weather.hpp"
 #include "weather/fn/SpectralAir.hpp"
-#include "sphere/fn/SphereQuery.hpp"
+#include "planet/fn/WorldQuery.hpp"
 #include "ocean/fn/Tsunami.hpp"
 #include "terrain/type/TerrainStream.hpp"
 #include "water/type/WaterTransfer.hpp"
@@ -303,7 +303,7 @@ void stepCoastalWaves(
     }
 }
 
-void stepTsunamiCoast(WaterState& water, const VoxelWorld& world, const sim::SphereWorld& sphere,
+void stepTsunamiCoast(WaterState& water, const VoxelWorld& world, const planet::World& sphere,
                       const geometry::TangentAnchor& anchor, double calendarSeconds) {
     if (sphere.tsunamis.sources.empty() || !sphere.planet.grid) return;
     const auto& planet = sphere.planet;

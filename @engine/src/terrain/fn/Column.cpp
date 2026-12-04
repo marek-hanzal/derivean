@@ -25,7 +25,7 @@ size_t slabIndex(Cell p) { return size_t((p.y * ChunkSide + p.z) * ChunkSide + p
 Slab sample(const planet::Planet& planet, const geometry::TangentAnchor& anchor, Bounds box) {
     const Cell size = box.size();
     Slab voxels(size_t(size.x) * size.y * size.z);
-    sim::sampleSphereBlock(planet, anchor,
+    planet::sampleBlock(planet, anchor,
                            box.min.x * double(VoxelSize), box.min.y * double(VoxelSize), box.min.z * double(VoxelSize),
                            VoxelSize, size.x, size.y, size.z, voxels.data());
     return voxels;

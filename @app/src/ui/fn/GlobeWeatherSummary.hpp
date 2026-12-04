@@ -1,7 +1,7 @@
 #pragma once
 
 #include "game/type/Frame.hpp"
-#include "sphere/type/SphereWorld.hpp"
+#include "planet/type/World.hpp"
 
 #include <string>
 #include <vector>
@@ -76,7 +76,7 @@ struct GlobalWeatherDigest {
                                                        const std::vector<derivean::impacts::ImpactEvent>* activeImpacts = nullptr);
 
 [[nodiscard]] GlobalWeatherDigest analyzeGlobalWeather(const derivean::GlobalWeatherMap& wx,
-                                                       const derivean::sim::SphereWorld* sphereWorld,
+                                                       const derivean::planet::World* sphereWorld,
                                                        double calendarSeconds);
 
 // Classifies the exact weather phenomenon at `dir` and locates the nearest live storm/weather system.

@@ -8,7 +8,7 @@
 #include "physics/constant/Earth.hpp"
 #include "profile/fn/StepProfile.hpp"
 #include "radiation/fn/AirThermodynamics.hpp"
-#include "sphere/fn/PlanetHeat.hpp"
+#include "planet/fn/PlanetHeat.hpp"
 #include "ocean/fn/Marine.hpp"
 #include "ocean/fn/Ocean.hpp"
 #include "weather/constant/Weather.hpp"
@@ -44,7 +44,7 @@ void evaluateClimate(planet::Planet& planet, const SpectralAir* air,
     const double vaporKgM2 = hasWater ? MeanSurfaceRH * radiation::airSaturationVaporKgM2(airGas, surfPa, surfK) : 0.0;
     const auto airThermo = radiation::airPointThermodynamics(airGas, surfPa, surfK, std::isfinite(vaporKgM2) ? vaporKgM2 : 0.0);
     const double envLapse = hasWater ? airThermo.pseudoadiabatKelvinPerM : airThermo.dryLapseKelvinPerM;
-    const double tropopauseK = sim::planetTropopauseKelvin(planet);
+    const double tropopauseK = planet::planetTropopauseKelvin(planet);
 
     const size_t nCells = size_t(grid.cells);
     const double omega = planet.mantle.omega > 0.0 ? planet.mantle.omega : 7.292115e-5;

@@ -7,7 +7,7 @@
 
 namespace derivean::volcanism {
 
-std::vector<VolcanicFlowSample> volcanicFlowsNear(const sim::SphereWorld& world, geometry::Vec3 observer,
+std::vector<VolcanicFlowSample> volcanicFlowsNear(const planet::World& world, geometry::Vec3 observer,
                                                   double maxRangeM, size_t limit) {
     std::vector<VolcanicFlowSample> samples;
     const auto& state = world.volcanicFlows;

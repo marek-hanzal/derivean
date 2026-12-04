@@ -5,7 +5,7 @@
 #include "game/type/TerrainEdits.hpp"
 #include "game/type/WorldProjection.hpp"
 #include "granular/type/Sand.hpp"
-#include "sphere/fn/SphereQuery.hpp"
+#include "planet/fn/WorldQuery.hpp"
 #include "voxel/constant/Materials.hpp"
 
 #include <algorithm>

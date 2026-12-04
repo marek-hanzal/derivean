@@ -1,8 +1,8 @@
 #pragma once
 
 #include "core/service/Workers.hpp"
-#include "sphere/fn/SphereQuery.hpp"
-#include "sphere/type/SphereWorld.hpp"
+#include "planet/fn/WorldQuery.hpp"
+#include "planet/type/World.hpp"
 
 #include <atomic>
 #include <cstdint>
@@ -32,7 +32,7 @@ struct NatureOptions {
 // The simulated sphere-first planet as the engine holds it.
 // `planetSnapshot` is an immutable copy-on-write snapshot captured by value by worker tasks on `crew`
 // and by libuv `ChartWork`, guaranteeing 100% lock-free, race-free concurrent reads even when
-// `sphere.planet` advances continuously on the game thread via `advanceSphereWorld`.
+// `sphere.planet` advances continuously on the game thread via `advanceWorld`.
 class Nature {
 public:
     explicit Nature(NatureOptions options, const planet::Planet* checkpoint = nullptr,
@@ -53,7 +53,7 @@ public:
 
     // Immutable geology captured before atmospheric spin-up and gameplay.
     std::shared_ptr<const planet::Planet> initialGeology;
-    sim::SphereWorld sphere;
+    planet::World sphere;
     std::shared_ptr<const planet::Planet> planetSnapshot;
     std::shared_ptr<const weather::SpectralAir> airSnapshot;
     std::optional<core::Workers> crew;

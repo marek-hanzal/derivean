@@ -1,6 +1,7 @@
 // Cohesive 1:1 3D orbital globe & 2:1 flat equirectangular map renderer (563 lines).
 #include "map/service/GlobeRenderer.hpp"
-#include "sphere/fn/SphereQuery.hpp"
+#include "planet/fn/WorldQuery.hpp"
+#include "planet/fn/GlobeMesh.hpp"
 
 #include "ocean/constant/SeaLevel.hpp"
 #include <glm/gtc/matrix_transform.hpp>
@@ -207,13 +208,13 @@ void GlobeRenderer::destroy(SDL_GPUDevice* device) {
     flatIndexCount_ = 0;
 }
 
-void GlobeRenderer::bakePlanet(SDL_GPUDevice* device, const derivean::sim::SphereWorld& world) {
+void GlobeRenderer::bakePlanet(SDL_GPUDevice* device, const derivean::planet::World& world) {
     if (!device) return;
-    const derivean::sim::GlobeMeshData mesh = derivean::sim::buildGlobeMesh(world);
+    const derivean::planet::GlobeMeshData mesh = derivean::planet::buildGlobeMesh(world);
     uploadPlanetMesh(device, mesh);
 }
 
-void GlobeRenderer::uploadPlanetMesh(SDL_GPUDevice* device, const derivean::sim::GlobeMeshData& mesh) {
+void GlobeRenderer::uploadPlanetMesh(SDL_GPUDevice* device, const derivean::planet::GlobeMeshData& mesh) {
     if (!device) return;
     const size_t nVerts = mesh.elevations.size();
     if (nVerts == 0 || mesh.indices.empty()) return;

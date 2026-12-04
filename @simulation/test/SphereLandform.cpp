@@ -28,7 +28,8 @@
 #include "ocean/fn/Marine.hpp"
 #include "ocean/fn/Ocean.hpp"
 #include "tectonics/fn/ColumnLoad.hpp"
-#include "sphere/fn/SphereQuery.hpp"
+#include "planet/fn/WorldQuery.hpp"
+#include "planet/fn/GlobeMesh.hpp"
 #include "weather/fn/Climate.hpp"
 
 #include "ocean/constant/SeaLevel.hpp"
@@ -41,7 +42,7 @@
 #include <vector>
 
 using namespace derivean;
-using namespace derivean::sim;
+using namespace derivean::planet;
 using namespace derivean::hydrology;
 using namespace derivean::geomorphology;
 

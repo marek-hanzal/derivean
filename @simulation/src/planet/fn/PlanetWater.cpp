@@ -1,38 +1,38 @@
-#include "sphere/fn/PlanetWater.hpp"
+#include "planet/fn/PlanetWater.hpp"
 
-#include "tectonics/fn/CrustWater.hpp"
 #include "planet/type/Planet.hpp"
+#include "tectonics/fn/CrustWater.hpp"
 
 #include <algorithm>
 #include <cassert>
 #include <cmath>
 
-namespace derivean::sim {
+namespace derivean::planet {
 namespace {
 
-double uncondensedWaterResidual(const planet::Planet& planet) {
+double uncondensedWaterResidual(const Planet& planet) {
     return planet.ledger.waterInventory - rockWaterVolume(planet) - planet.ocean.surfaceWater
          - planet.ledger.iceSheetWater - planet.ledger.escapedWater;
 }
 
 } // namespace
 
-double mantleWaterVolume(const planet::Planet& planet) {
+double mantleWaterVolume(const Planet& planet) {
     return planet.ledger.dissolvedWater + planet.ledger.trappedWater;
 }
 
-double magmaticWaterVolume(const planet::Planet& planet) {
+double magmaticWaterVolume(const Planet& planet) {
     double water = 0.0;
     for (const auto& column : planet.crust.magmaticCrust)
         water += column.intrusion.water + column.lava.water + column.felsic.water;
     return water;
 }
 
-double rockWaterVolume(const planet::Planet& planet) {
+double rockWaterVolume(const Planet& planet) {
     return mantleWaterVolume(planet) + planet.ledger.boundWater + planet.ledger.slabWater + planet.ledger.magmaticWater;
 }
 
-double vaporWaterVolume(const planet::Planet& planet) {
+double vaporWaterVolume(const Planet& planet) {
     const double residual = uncondensedWaterResidual(planet);
     // Queries and thermal predictors read complete reservoir ledgers. Some
     // geometry fixtures provide only the condensed stock without a ledger.
@@ -41,7 +41,7 @@ double vaporWaterVolume(const planet::Planet& planet) {
     return std::max(0.0, residual);
 }
 
-double waterBudgetError(const planet::Planet& planet) {
+double waterBudgetError(const Planet& planet) {
     const double inventory = planet.ledger.waterInventory;
     const double bound = tectonics::boundCrustWaterVolume(planet);
     const double slabs = tectonics::slabWaterVolume(planet);
@@ -54,7 +54,7 @@ double waterBudgetError(const planet::Planet& planet) {
     return inventory > 0.0 ? error / inventory : error;
 }
 
-mantle::MantleWaterInput planetMantleWaterInput(const planet::Planet& planet) {
+mantle::MantleWaterInput planetMantleWaterInput(const Planet& planet) {
     return {
         .equilibratingMeltKgM2 = planet.state.equilibratingMeltKgM2,
         .dissolvedWaterVolume = planet.ledger.dissolvedWater,
@@ -65,4 +65,4 @@ mantle::MantleWaterInput planetMantleWaterInput(const planet::Planet& planet) {
     };
 }
 
-} // namespace derivean::sim
+} // namespace derivean::planet

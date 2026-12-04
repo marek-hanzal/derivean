@@ -12,8 +12,8 @@ using namespace derivean;
 
 namespace {
 
-sim::SphereWorld incidentWave(geometry::TangentAnchor& anchor) {
-    sim::SphereWorld sphere;
+planet::World incidentWave(geometry::TangentAnchor& anchor) {
+    planet::World sphere;
     auto& planet = sphere.planet;
     planet.ocean.surfaceWater = 1.0;
     planet.grid = std::make_shared<const grid::IcoGrid>(grid::makeIcoGrid(2));

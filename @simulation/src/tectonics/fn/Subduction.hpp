@@ -55,9 +55,6 @@ std::optional<MegathrustRupture> detectStepMegathrustRupture(const planet::Plane
                                                              std::span<const double> edgeSlipM,
                                                              core::Workers* workers = nullptr);
 
-// Records a detected megathrust rupture into planet.events subject to the 24 Myr residence cooldown.
-void recordMegathrustRupture(planet::Planet& planet, const MegathrustRupture& rupture);
-
 void recordStepMegathrustQuake(planet::Planet& planet, std::span<const double> edgeSlipM,
                                core::Workers* workers = nullptr,
                                std::vector<MegathrustRupture>* outRuptures = nullptr);

@@ -82,35 +82,17 @@ std::optional<MegathrustRupture> detectStepMegathrustRupture(const planet::Plane
     return MegathrustRupture{
         .ageYears = planet.time,
         .unitDir = grid.centre[std::size_t(bestCell)],
-        .energyJoules = RadiatedEnergyToMomentRatio * bestMoment,
+        .seismicEnergyJ = RadiatedEnergyToMomentRatio * bestMoment,
         .rupturedMassKg = bestMass,
-        .momentMagnitude = mw,
+        .momentMagnitudeMw = mw,
     };
-}
-
-void recordMegathrustRupture(planet::Planet& planet, const MegathrustRupture& rupture) {
-    double lastQuakeAge = -1e30;
-    for (auto it = planet.events.events.rbegin(); it != planet.events.events.rend(); ++it) {
-        if (it->kind == planet::PlanetaryEventKind::MegathrustQuake) {
-            lastQuakeAge = it->ageYears;
-            break;
-        }
-    }
-    // Record at most one great megathrust event per upper-mantle slab residence cycle
-    // (DeepSlabResidenceYears = 24 Myr; Syracuse et al. 2010; Stein & Stein 1996).
-    if (rupture.ageYears - lastQuakeAge >= DeepSlabResidenceYears) {
-        planet.events.record(planet::PlanetaryEventKind::MegathrustQuake, rupture.ageYears,
-                             rupture.unitDir, rupture.energyJoules, rupture.rupturedMassKg,
-                             rupture.momentMagnitude);
-    }
 }
 
 void recordStepMegathrustQuake(planet::Planet& planet, std::span<const double> edgeSlipM,
                                core::Workers* workers, std::vector<MegathrustRupture>* outRuptures) {
+    if (!outRuptures) return;
     const auto rupture = detectStepMegathrustRupture(planet, edgeSlipM, workers);
-    if (!rupture) return;
-    if (outRuptures) outRuptures->push_back(*rupture);
-    else recordMegathrustRupture(planet, *rupture);
+    if (rupture) outRuptures->push_back(*rupture);
 }
 
 } // namespace derivean::tectonics

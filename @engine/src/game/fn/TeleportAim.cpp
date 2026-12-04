@@ -1,7 +1,7 @@
 #include "game/fn/TeleportAim.hpp"
 #include "terrain/fn/Terrain.hpp"
 
-#include "sphere/fn/SphereQuery.hpp"
+#include "planet/fn/WorldQuery.hpp"
 #include "geometry/fn/TangentAnchor.hpp"
 
 #include <algorithm>

@@ -4,11 +4,11 @@
 #include "radiation/type/HeatContext.hpp"
 #include "impacts/fn/Impacts.hpp"
 #include "impacts/fn/ImpactTransport.hpp"
-#include "sphere/fn/PlanetWater.hpp"
+#include "planet/fn/PlanetWater.hpp"
 #include "radiation/fn/PlanetClouds.hpp"
-#include "sphere/fn/PlanetHeat.hpp"
-#include "sphere/fn/SpherePlanet.hpp"
-#include "sphere/fn/SphereQuery.hpp"
+#include "planet/fn/PlanetHeat.hpp"
+#include "planet/fn/Planet.hpp"
+#include "planet/fn/WorldQuery.hpp"
 #include "tectonics/fn/CrustWater.hpp"
 #include "tectonics/fn/Tectonics.hpp"
 #include "weather/fn/SpectralAir.hpp"
@@ -30,7 +30,7 @@
 #include <numeric>
 
 using namespace derivean;
-using namespace derivean::sim;
+using namespace derivean::planet;
 
 namespace {
 
@@ -89,9 +89,9 @@ void testImpacts() {
 
     // 3. Conservative finite-volume crustal excavation on IcoGrid preserves exact felsic & basalt ledgers.
     // Verify 4.6 Gyr deep-time crater retention on L2 and use a fast 200 Myr L4 evolved globe for spatial L4 checks.
-    const planet::Planet ancient = evolveSpherePlanet(42, 4.6e9, 2);
+    const planet::Planet ancient = evolvePlanet(42, 4.6e9, 2);
     require(!ancient.impacts.craters.empty(), "evolved 4.6 Gyr planet preserves deep-time impact craters");
-    planet::Planet planet = evolveSpherePlanet(42, 200.0e6, 4);
+    planet::Planet planet = evolvePlanet(42, 200.0e6, 4);
     require(!planet.impacts.craters.empty(), "evolved L4 planet preserves deep-time impact craters");
     planet::Planet impactColumn = planet;
     impactColumn.ocean.surfaceWater = 1.0;
@@ -483,7 +483,7 @@ void testImpacts() {
 
         // Post-Airy giant-basin relief: excavating a 640 km basin into 20 km felsic crust
         // leaves >1500 m post-Airy depression (not rebounding to ~450 m).
-        planet::Planet basinTest = evolveSpherePlanet(42, 0.0, 4);
+        planet::Planet basinTest = evolvePlanet(42, 0.0, 4);
         basinTest.climate.surfaceKelvin = 288.0;
         basinTest.state.surfaceThermalResponse = 0.0;
         basinTest.state.lithosphereM = 50'000.0;
@@ -753,17 +753,21 @@ void testImpacts() {
             .diameterM = 300'000.0, .velocityKmS = 20.0, .angleDeg = 45.0, .kind = impacts::ImpactorKind::Stony
         };
         molten.impacts.impactors = std::make_shared<const std::vector<impacts::PrimordialImpactor>>(std::vector{giantMolten});
-        impacts::stepPlanetaryImpacts(molten, molten.time, molten.time + 2.0e5);
+        std::vector<impacts::ImpactShock> shocks;
+        impacts::stepPlanetaryImpacts(molten, molten.time, molten.time + 2.0e5, nullptr, &shocks);
+        for (const auto& shock : shocks) molten.events.record(shock);
         const double hAfter = mantle::mantleEnthalpyJm2(molten.state.mantlePotentialKelvin);
         const double expectedMass = (std::numbers::pi / 6.0) * 3000.0 * std::pow(300'000.0, 3.0);
         const double expectedE = 0.5 * expectedMass * 20'000.0 * 20'000.0;
         const double sphereArea = 4.0 * std::numbers::pi * geometry::PlanetRadius * geometry::PlanetRadius;
         const double expectedDH = 0.30 * expectedE / sphereArea;
+        const auto* recordedShock = molten.events.events.size() == 1
+            ? std::get_if<impacts::ImpactShock>(&molten.events.events.front().payload)
+            : nullptr;
         require(molten.state.mantlePotentialKelvin > tpBefore
                     && std::abs((hAfter - hBefore) - expectedDH) < 0.02 * expectedDH
-                    && molten.events.events.size() == 1
-                    && molten.events.events.front().kind == planet::PlanetaryEventKind::LargeImpact
-                    && molten.events.events.front().energyJoules > 8.0e27,
+                    && recordedShock != nullptr
+                    && recordedShock->kineticEnergyJ > 8.0e27,
                 "300 km impactor on fully molten surface deposits conserved kinetic heat and records EventLedger entry");
 
         // 12b. Step-batching invariance of crater freshness: [t0, t0+4Myr] == [t0, t0+1Myr] + [t0+1Myr, t0+4Myr].

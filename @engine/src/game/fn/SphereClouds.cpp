@@ -9,7 +9,7 @@
 #include "weather/constant/Weather.hpp"
 #include "grid/fn/IcoGrid.hpp"
 #include "weather/fn/SpectralAir.hpp"
-#include "sphere/fn/SphereQuery.hpp"
+#include "planet/fn/WorldQuery.hpp"
 #include "geometry/fn/TangentAnchor.hpp"
 #include "volcanism/fn/VolcanicAsh.hpp"
 #include "weather/constant/SnowLadder.hpp"
@@ -458,7 +458,7 @@ CloudProjection projectSphereClouds(
 }
 
 CloudProjection projectSphereClouds(
-    const sim::SphereWorld& sphere,
+    const planet::World& sphere,
     const geometry::TangentAnchor& anchor,
     double centerX,
     double centerZ,

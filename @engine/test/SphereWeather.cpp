@@ -1,5 +1,5 @@
 #include "game/fn/SphereClouds.hpp"
-#include "sphere/fn/SphereQuery.hpp"
+#include "planet/fn/WorldQuery.hpp"
 #include "Expect.hpp"
 
 #include <algorithm>
@@ -8,7 +8,7 @@
 using namespace derivean;
 
 void testSphereWeatherProjection() {
-    auto world = sim::makeSphereWorld(42, 4.6e9, 3, 12);
+    auto world = planet::makeWorld(42, 4.6e9, 3, 12);
     std::fill(world.air.precipitation.begin(), world.air.precipitation.end(), 5e-7);
     const auto anchor = geometry::anchorAt(geometry::normalized(geometry::Vec3{-0.2, -0.8, 0.6}));
     const double time = world.instant.seconds;

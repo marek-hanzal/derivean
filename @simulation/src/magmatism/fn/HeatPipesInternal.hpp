@@ -141,7 +141,7 @@ void emplaceHeatPipesBlock(planet::Planet& planet, int begin, int end,
                            MeltTransfer& transfer, std::vector<double>& waterAtVent,
                            double& localErupted, std::vector<ActiveVolcanicCell>& localActive);
 
-std::vector<ProvinceEruption> clusterVolcanicProvinces(
+std::vector<ProvinceEruptionPulse> clusterVolcanicProvinces(
     const planet::Planet& planet, double dtYears,
     std::span<const std::vector<ActiveVolcanicCell>> blockActive);
 

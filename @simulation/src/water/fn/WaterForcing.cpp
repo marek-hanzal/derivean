@@ -130,7 +130,7 @@ WaveForcing computeWaveForcing(
 }
 
 WaveForcing computeWaveForcing(
-    const sim::SphereWorld& world,
+    const planet::World& world,
     const geometry::TangentAnchor& anchor,
     double eyeX,
     double eyeZ,

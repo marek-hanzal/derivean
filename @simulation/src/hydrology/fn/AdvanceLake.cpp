@@ -2,7 +2,7 @@
 
 #include "planet/type/Planet.hpp"
 #include "ocean/fn/Marine.hpp"
-#include "sphere/fn/SphereSurfacePhase.hpp"
+#include "planet/fn/SurfacePhase.hpp"
 
 #include <algorithm>
 #include <deque>
@@ -105,7 +105,7 @@ void exchangeLakeWater(planet::Planet& planet, std::span<double> evaporation,
     auto& marine = planet.ocean.marineCellM3;
     if (netToLand > 0.0) {
         const auto before = riverAllowance.empty() ? std::vector<double>{} : marine;
-        const double taken = sim::withdrawSphereLiquid(marine, evaporation, netToLand);
+        const double taken = planet::withdrawLiquid(marine, evaporation, netToLand);
         for (size_t i = 0; i < before.size(); ++i)
             riverAllowance[i] = std::max(0.0, riverAllowance[i] - (before[i] - marine[i]));
         if (netToLand - taken > 1.0e-12 * planet.ocean.surfaceWater)

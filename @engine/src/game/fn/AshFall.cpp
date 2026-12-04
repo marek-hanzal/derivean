@@ -4,7 +4,7 @@
 #include "game/type/Game.hpp"
 #include "game/type/TerrainCover.hpp"
 #include "game/type/WorldProjection.hpp"
-#include "sphere/fn/SphereQuery.hpp"
+#include "planet/fn/WorldQuery.hpp"
 #include "volcanism/fn/VolcanicAsh.hpp"
 
 #include <algorithm>

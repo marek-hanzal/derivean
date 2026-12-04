@@ -2,7 +2,7 @@
 #include "terrain/fn/Terrain.hpp"
 
 #include "game/type/Game.hpp"
-#include "sphere/fn/SphereQuery.hpp"
+#include "planet/fn/WorldQuery.hpp"
 
 #include <cmath>
 

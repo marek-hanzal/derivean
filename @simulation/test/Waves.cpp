@@ -4,7 +4,7 @@
 #include "geometry/constant/Sphere.hpp"
 #include "weather/constant/Weather.hpp"
 #include "grid/fn/IcoGrid.hpp"
-#include "sphere/fn/SphereQuery.hpp"
+#include "planet/fn/WorldQuery.hpp"
 #include "geometry/fn/TangentAnchor.hpp"
 #include "water/fn/FreshwaterIce.hpp"
 #include "water/fn/WaterFlow.hpp"
@@ -18,7 +18,7 @@
 #include <numbers>
 
 using namespace derivean;
-using namespace derivean::sim;
+using namespace derivean::planet;
 
 namespace {
 
@@ -400,8 +400,8 @@ void testWaves() {
                 && std::abs(-centerSide.normalX / centerSide.normalY - (right - left) / (2.0 * slopeStep)) < 1e-6,
             "the funnel surface rises outward and its normal tilts inward");
 
-    // 8. End-to-end SphereWorld water::WaterFlowGrid & water::WaveForcing build + bilinear sampling.
-    const SphereWorld world = makeSphereWorld(42, 4.54e9, 4, 21);
+    // 8. End-to-end World water::WaterFlowGrid & water::WaveForcing build + bilinear sampling.
+    const World world = makeWorld(42, 4.54e9, 4, 21);
     const geometry::Vec3 uProbe = normalized(geometry::Vec3{1.0, 0.25, 0.4});
     const geometry::TangentAnchor anchor = geometry::anchorAt(uProbe);
     const water::WaterFlowGrid grid = water::buildWaterFlowGrid(
@@ -422,7 +422,7 @@ void testWaves() {
     require(dryForcing.fetchMeters == 0.0 && dryForcing.swellHeight == 0.0,
             "the dry query cannot acquire open-water fetch or swell");
 
-    SphereWorld openSea = world;
+    World openSea = world;
     std::fill(openSea.planet.topography.elevation.begin(), openSea.planet.topography.elevation.end(), float(world.planet.ocean.seaLevel - 2600.0));
     std::fill(openSea.planet.ocean.oceanMask.begin(), openSea.planet.ocean.oceanMask.end(), 1.0f);
     std::fill(openSea.planet.ocean.oceanWet.begin(), openSea.planet.ocean.oceanWet.end(), 1);

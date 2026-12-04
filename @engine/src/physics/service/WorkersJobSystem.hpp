@@ -14,7 +14,7 @@
 
 namespace derivean {
 
-// Bridges Jolt Physics jobs directly onto the engine's Interactive P-core `sim::Workers` pool
+// Bridges Jolt Physics jobs directly onto the engine's Interactive P-core `planet::Workers` pool
 // without inheriting from Jolt's RTTI-free `JobSystemWithBarrier` (eliminating dedicated Jolt
 // worker threads while scaling physics across all performance cores).
 class WorkersJobSystem final : public JPH::JobSystem {

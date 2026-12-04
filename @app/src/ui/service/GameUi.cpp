@@ -3,7 +3,7 @@
 #include "terrain/fn/Terrain.hpp"
 #include "calendar/type/Clock.hpp"
 #include "map/service/GlobeRenderer.hpp"
-#include "sphere/fn/SphereQuery.hpp"
+#include "planet/fn/WorldQuery.hpp"
 #include "ui/fn/WorldInputParse.hpp"
 #include "voxel/constant/Materials.hpp"
 
@@ -483,40 +483,37 @@ void GameUi::updatePlanetaryEvents(const derivean::planet::Planet* planet) {
     int row = 0;
     for (int idx = int(evs.size()) - 1; idx >= 0 && row < 6; --idx, ++row) {
         const auto& ev = evs[size_t(idx)];
-        eventTargets_[row] = ev.unitDir;
-        eventHasTarget_[row] = true;
-
         const char* badge = "EVT";
         const char* cls = "wx-badge wx-b-eq";
         char detail[96];
-        const std::string ageStr = formatEpochLabel(ev.ageYears);
-        switch (ev.kind) {
-            case derivean::planet::PlanetaryEventKind::LargeImpact:
+        std::visit([&](const auto& payload) {
+            using T = std::decay_t<decltype(payload)>;
+            eventTargets_[row] = payload.unitDir;
+            eventHasTarget_[row] = true;
+            const std::string ageStr = formatEpochLabel(payload.ageYears);
+            if constexpr (std::is_same_v<T, derivean::impacts::ImpactShock>) {
                 badge = "IMP";
                 cls = "wx-badge wx-b-imp";
-                std::snprintf(detail, sizeof(detail), "%s · %.0f km crater", ageStr.c_str(), ev.magnitude);
-                break;
-            case derivean::planet::PlanetaryEventKind::SuperEruption:
-                badge = "SUP";
-                cls = "wx-badge wx-b-volc";
-                std::snprintf(detail, sizeof(detail), "%s · %.0f km3", ageStr.c_str(), ev.magnitude);
-                break;
-            case derivean::planet::PlanetaryEventKind::LargeIgneousProvince:
-                badge = "LIP";
-                cls = "wx-badge wx-b-hurr";
-                std::snprintf(detail, sizeof(detail), "%s · %.0f km3", ageStr.c_str(), ev.magnitude);
-                break;
-            case derivean::planet::PlanetaryEventKind::MegathrustQuake:
+                std::snprintf(detail, sizeof(detail), "%s · %.0f km crater", ageStr.c_str(), payload.craterDiameterKm);
+            } else if constexpr (std::is_same_v<T, derivean::magmatism::ProvinceEruption>) {
+                if (payload.isLip()) {
+                    badge = "LIP";
+                    cls = "wx-badge wx-b-hurr";
+                } else {
+                    badge = "SUP";
+                    cls = "wx-badge wx-b-volc";
+                }
+                std::snprintf(detail, sizeof(detail), "%s · %.0f km3", ageStr.c_str(), payload.eruptedKm3);
+            } else if constexpr (std::is_same_v<T, derivean::tectonics::MegathrustRupture>) {
                 badge = "EQ";
                 cls = "wx-badge wx-b-eq";
-                std::snprintf(detail, sizeof(detail), "%s · Mw %.1f", ageStr.c_str(), ev.magnitude);
-                break;
-            case derivean::planet::PlanetaryEventKind::ExtremeStorm:
+                std::snprintf(detail, sizeof(detail), "%s · Mw %.1f", ageStr.c_str(), payload.momentMagnitudeMw);
+            } else if constexpr (std::is_same_v<T, derivean::weather::ExtremeStormEvent>) {
                 badge = "STRM";
                 cls = "wx-badge wx-b-tstorm";
-                std::snprintf(detail, sizeof(detail), "%s · %.0f m/s", ageStr.c_str(), ev.magnitude);
-                break;
-        }
+                std::snprintf(detail, sizeof(detail), "%s · %.0f m/s", ageStr.c_str(), payload.peakWindMs);
+            }
+        }, ev.payload);
         char rid[28], bid[28], tid[28];
         std::snprintf(rid, sizeof(rid), "globe-evt-row-%d", row);
         std::snprintf(bid, sizeof(bid), "globe-evt-badge-%d", row);

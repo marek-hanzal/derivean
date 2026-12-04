@@ -1,4 +1,5 @@
 #include "game/type/Game.hpp"
+#include "planet/type/WorldSample.hpp"
 #include "volcanism/fn/VolcanicAsh.hpp"
 
 #include <cmath>
@@ -22,7 +23,7 @@ const char* basementName(petrology::Basement b) {
 
 Inspection inspect(Game& game, double x, double z) {
     const geometry::Vec3 u = geometry::normalized(game.anchor.up * game.anchor.radius + game.anchor.east * x + game.anchor.south * z);
-    const sim::SphereSample s = sim::sampleSphereSurface(game.nature.sphere, u);
+    const planet::WorldSample s = planet::sampleSurface(game.nature.sphere, u);
     const geometry::Vec3 windLocal = geometry::ecefVectorToLocal(game.anchor, s.wind);
     const double radToDeg = 180.0 / std::numbers::pi;
     const double precipMmH = s.precipitation * 3.6e6;

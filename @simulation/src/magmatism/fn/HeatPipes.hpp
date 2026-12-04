@@ -15,12 +15,9 @@ namespace derivean::magmatism {
 
 // Move mantle melt into hot crust and publish the energy exchanged by both
 // the mantle and the surface over the interval. If `outEruptions` is provided,
-// province-scale volcanic events are appended there instead of mutating planet.events.
+// province-scale volcanic pulses are appended there for the composition root to record.
 void stepHeatPipes(planet::Planet& planet, double dtYears, core::Workers* workers = nullptr,
-                   std::vector<ProvinceEruption>* outEruptions = nullptr);
-
-// Record typed province eruptions into planet.events via spatial/temporal continuity merging.
-void recordProvinceEruptions(planet::Planet& planet, std::span<const ProvinceEruption> eruptions);
+                   std::vector<ProvinceEruptionPulse>* outEruptions = nullptr);
 
 // Total dissolved CO₂ currently stored across all crustal magmatic stocks (mol).
 double magmaticCrustCarbonMol(const planet::Planet& planet);

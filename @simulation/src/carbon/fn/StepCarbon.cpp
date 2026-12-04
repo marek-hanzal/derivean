@@ -7,8 +7,8 @@
 #include "physics/constant/Water.hpp"
 #include "planet/type/Planet.hpp"
 #include "radiation/fn/WaterPhase.hpp"
-#include "sphere/fn/PlanetHeat.hpp"
-#include "sphere/fn/PlanetWater.hpp"
+#include "planet/fn/PlanetHeat.hpp"
+#include "planet/fn/PlanetWater.hpp"
 #include "ocean/fn/Ocean.hpp"
 
 #include <algorithm>
@@ -60,7 +60,7 @@ void stepCarbon(planet::Planet& planet, double dtYears, core::Workers* workers,
     stepUreyDecarbonation(planet, dtYears);
 
     double mobile = atmosphericCarbonMol(planet) + carbon.dissolvedMol;
-    const double steam = sim::vaporWaterVolume(planet) * physics::LiquidEquivalentDensity / CarbonPlanetArea;
+    const double steam = planet::vaporWaterVolume(planet) * physics::LiquidEquivalentDensity / CarbonPlanetArea;
     const double oxygenWeight = planet.state.oxygenBar * CarbonPaPerBar;
     const double marineWater = std::max(0.0, planet.ocean.surfaceWater - planet.hydrology.freshwaterVolume);
     const double waterKg = marineWater * physics::LiquidEquivalentDensity;
@@ -82,7 +82,7 @@ void stepCarbon(planet::Planet& planet, double dtYears, core::Workers* workers,
     // consistently for both dtYears > 0 and instantaneous dtYears == 0 post-event calls so
     // volcanic CO₂ accumulates in the atmosphere and cannot equilibrate through solid sea ice.
     if (waterKg > 0.0 && lidOpen <= 0.0) {
-        sim::updateSurfaceBoilingPoint(planet);
+        planet::updateSurfaceBoilingPoint(planet);
         return;
     }
 
@@ -216,7 +216,7 @@ void stepCarbon(planet::Planet& planet, double dtYears, core::Workers* workers,
     }
     carbon.oceanPH = solution.pH;
     carbon.calciteSaturation = solution.calciteSaturation;
-    sim::updateSurfaceBoilingPoint(planet);
+    planet::updateSurfaceBoilingPoint(planet);
 }
 
 } // namespace derivean::carbon

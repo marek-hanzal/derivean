@@ -1,0 +1,225 @@
+#include "planet/fn/PlanetHeatInternal.hpp"
+
+#include "astronomy/constant/DeepTime.hpp"
+#include "astronomy/constant/Sky.hpp"
+#include "astronomy/fn/DeepTime.hpp"
+#include "carbon/fn/CarbonChemistry.hpp"
+#include "core/fn/Approx.hpp"
+#include "core/fn/Exact.hpp"
+#include "mantle/constant/Mantle.hpp"
+#include "mantle/fn/SilicateThermal.hpp"
+#include "physics/constant/Codata.hpp"
+#include "physics/constant/Earth.hpp"
+#include "planet/fn/PlanetWater.hpp"
+#include "radiation/fn/PlanetRadiation.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <numbers>
+
+namespace derivean::planet {
+namespace {
+
+// Thermodynamically exact specific enthalpy of water phases referenced to liquid at TripleKelvin (273.16 K):
+//   - Vapor / supercritical steam: h_vap(T) = L_v(273.16) + c_p_vap * (T - 273.16)
+//   - Liquid (T >= 273.16 K):      h_liq(T) = h_vap(T) - L_v(T)  -> exact L_v(T) jump & C^0 at T_crit (L_v = 0)!
+//   - Ice (T < 273.16 K):          h_ice(T) = -L_f + c_p_ice * (T - 273.16) with smooth 2 K melt ramp [271.16, 273.16].
+double vaporSpecificEnthalpyJkg(double kelvin) {
+    static const double lvTriple = radiation::waterVaporisationHeat(TripleKelvin);
+    return lvTriple + VaporHeatCapacity * (kelvin - TripleKelvin);
+}
+
+double condensedWaterSpecificEnthalpyJkg(double kelvin) {
+    if (kelvin >= TripleKelvin) {
+        return vaporSpecificEnthalpyJkg(kelvin) - radiation::waterVaporisationHeat(kelvin);
+    }
+    const double meltW = heatSmooth01((kelvin - (TripleKelvin - 2.0)) / 2.0);
+    const double hIce = -radiation::IceFusionJkg + IceHeatCapacity * (kelvin - TripleKelvin);
+    const double hLiq = 4184.0 * (kelvin - TripleKelvin);
+    return std::lerp(hIce, hLiq, meltW);
+}
+
+} // namespace
+
+SurfaceColumn surfaceColumn(const Planet& planet) {
+    const radiation::DryGasColumn dry = dryGases(planet);
+    const double dissolvedCarbonMass = planet.carbon.dissolvedMol * carbon::CarbonDioxideMolarKg / HeatPlanetArea;
+    const double bound = planet.ledger.boundWater * WaterToColumnMass;
+    const double crustAndSlab = (planet.ledger.slabWater + planet.ledger.magmaticWater + planet.ledger.iceSheetWater) * WaterToColumnMass;
+    const double escaped = planet.ledger.escapedWater * WaterToColumnMass;
+    return {dry, planet.ledger.waterInventory * WaterToColumnMass - bound - crustAndSlab - escaped,
+            dissolvedCarbonMass, bound + crustAndSlab, !planet.state.magmaOceanClosed};
+}
+
+// Total active surface + equilibrating-volatile enthalpy per m^2.
+// Uses the actual atmospheric dry gas column (N2 + CO2 + O2 + dissolved ocean carbon) without
+// carrying the unexchanged solid-mantle carbon stock at surface temperature (which would inflate
+// dry-atmosphere heat capacity by ~154x). Every non-escaped condensed/interior water stock uses
+// condensedWaterSpecificEnthalpyJkg(T) which equals vaporSpecificEnthalpyJkg(T) above T_crit.
+double atmosphereEnthalpy(const SurfaceColumn& column, radiation::DryGasColumn dry,
+                          double vaporKgM2, double liquidKgM2,
+                          double dissolvedAndTrappedKgM2, double surfaceKelvin) {
+    const double dryTotalMass = std::max(0.0, radiation::gasPressures(dry, 0.0).totalPa / physics::Gravity + column.dissolvedCarbonKgM2);
+    const double dryEnthalpy = DryHeatCapacity * dryTotalMass * surfaceKelvin;
+    const double condensedKgM2 = liquidKgM2 + column.interiorCondensedKgM2 + std::max(0.0, dissolvedAndTrappedKgM2);
+    const double waterEnthalpy = vaporKgM2 * vaporSpecificEnthalpyJkg(surfaceKelvin)
+                               + condensedKgM2 * condensedWaterSpecificEnthalpyJkg(surfaceKelvin);
+    return dryEnthalpy + waterEnthalpy;
+}
+
+double surfaceEnthalpyJm2(const Planet& planet) {
+    const auto column = surfaceColumn(planet);
+    const double dissolvedAndTrapped = (planet.ledger.dissolvedWater + planet.ledger.trappedWater) * WaterToColumnMass;
+    return atmosphereEnthalpy(column, column.dry, vaporWaterVolume(planet) * WaterToColumnMass,
+                              planet.ocean.surfaceWater * WaterToColumnMass, dissolvedAndTrapped,
+                              planet.climate.surfaceKelvin);
+}
+
+SurfacePartition surfacePartitionAt(const SurfaceColumn& column, mantle::MantleWaterPartition mantle,
+                                    carbon::MagmaCarbonPartition carbon, double kelvin) {
+    const double capacity = column.magmaOceanOpen ? mantle::dissolvedWaterCapacity(mantle.meltKgM2) : 0.0;
+    const double heldInMantle = mantle.trappedKgM2 + mantle.isolatedKgM2;
+    const double rawAvailable = column.waterKgM2 - heldInMantle;
+    const double available = rawAvailable > 1.0e-12 * heldInMantle ? rawAvailable : 0.0;
+    if (carbon.mobileKgM2 <= 0.0)
+        return {radiation::partitionWater(column.dry, kelvin, available, capacity), column.dry, 0.0};
+    const auto phase = radiation::partitionMagmaVolatiles(column.dry.oxygenWeightPa, kelvin, available, capacity,
+                                                          carbon.mobileKgM2, carbon.solubilityPerPa);
+    return {phase.water, {phase.carbonGasKgM2 * physics::Gravity, column.dry.oxygenWeightPa},
+            phase.carbonRockKgM2 * carbon.liquidShare};
+}
+
+void setSurface(Planet& planet, const SurfaceColumn& column, const rheology::LidConductance& lid,
+                const radiation::HeatContext& ctx, const radiation::PlanetClouds& clouds,
+                mantle::MantleWaterPartition mantleWater, carbon::MagmaCarbonPartition carbon, double kelvin,
+                double incidentWm2, bool hasIceSheet, double mobileShare, double peakAnomaly) {
+    const auto surface = surfacePartitionAt(column, mantleWater, carbon, kelvin);
+    const auto& water = surface.water;
+    // Linearize the flux balance at the solved boundary, including atmospheric horizontal
+    // heat-transport conductance g_atm ~ P^(2/3) (Showman et al. 2013; Koll & Abbot 2016) so thick
+    // steam plateaus never spike surfaceThermalResponse to 1.0 (+-200 K surface swings).
+    const double mantleK = planet.state.mantlePotentialKelvin;
+    const double conduction = interiorFlux(mantleK, kelvin - 1.0, lid, mobileShare)
+                            - interiorFlux(mantleK, kelvin + 1.0, lid, mobileShare);
+    const auto surfHi = surfacePartitionAt(column, mantleWater, carbon, kelvin + 1.0);
+    const auto surfLo = surfacePartitionAt(column, mantleWater, carbon, kelvin - 1.0);
+    const bool hasWaterHi = surfHi.water.vaporKgM2 > 0.0 || surfHi.water.liquidKgM2 > 0.0 || hasIceSheet;
+    const bool hasWaterLo = surfLo.water.vaporKgM2 > 0.0 || surfLo.water.liquidKgM2 > 0.0 || hasIceSheet;
+    const double rad =
+        radiation::evaluatePlanetRadiation(ctx, clouds, surfHi.dry, surfHi.water.vaporKgM2, surfHi.water.liquidKgM2,
+                                           kelvin + 1.0, incidentWm2, hasWaterHi).outgoingWm2
+      - radiation::evaluatePlanetRadiation(ctx, clouds, surfLo.dry, surfLo.water.vaporKgM2, surfLo.water.liquidKgM2,
+                                           kelvin - 1.0, incidentWm2, hasWaterLo).outgoingWm2;
+    const auto gp = radiation::gasPressures(surface.dry, water.vaporKgM2);
+    const double pTotalPa = std::max(0.0, gp.totalPa);
+    // Horizontal atmospheric baroclinic eddy conductance (Stone 1972; Held 1999; Pierrehumbert 2010 §9.4;
+    // Koll & Abbot 2016 Eqs. 7-11).
+    double atmHorizontalConductance = 0.0;
+    if (pTotalPa > 0.0) {
+        constexpr double WaterMolarKg = 0.01801528;
+        constexpr double SurfaceDragCd = 1.5e-3;        // Koll & Abbot (2016) Table 1
+        constexpr double HeatEngineEfficiency = 0.01;   // Lorenz (1967); Koll & Abbot (2016) §2.2
+        constexpr double BaroclinicEddyCoeff = 0.25;    // Stone (1972); Held (1999); Pierrehumbert (2010) §9.4
+        constexpr double EarthOmegaRadS = 7.292115e-5;  // rad/s fallback if mantle.omega is unset
+        const double totalMass = pTotalPa / physics::Gravity;
+        const double vaporShare = totalMass > 0.0 ? std::clamp(water.vaporKgM2 / totalMass, 0.0, 1.0) : 0.0;
+        const double cpAtm = std::lerp(DryHeatCapacity, VaporHeatCapacity, vaporShare);
+        const double meanMolarKg = std::max(0.002, WaterMolarKg * gp.waterWeightToPartial);
+        const double rGas = physics::MolarGasConstant / meanMolarKg;
+        const double tAtm = std::max(100.0, kelvin);
+        const double omega = planet.mantle.omega > 0.0 ? planet.mantle.omega : EarthOmegaRadS;
+        const double fMidLat = std::numbers::sqrt2 * omega; // 2 * Omega * sin(45 deg)
+        const double rossbyL = std::min(geometry::PlanetRadius, std::sqrt((rGas / cpAtm) * rGas * tAtm) / fMidLat);
+        const double forcingWm2 = std::max(1.0, incidentWm2);
+        const double windScale = core::approx::cbrt((HeatEngineEfficiency * forcingWm2 * rGas * tAtm) / SurfaceDragCd);
+        atmHorizontalConductance = BaroclinicEddyCoeff * (cpAtm / (physics::Gravity * geometry::PlanetRadius * geometry::PlanetRadius))
+            * rossbyL * windScale * core::approx::cbrt(pTotalPa * pTotalPa);
+    }
+    planet.state.surfaceThermalResponse = conduction > 0.0
+        ? conduction / (conduction + std::max(0.0, rad) + 2.0 * atmHorizontalConductance)
+        : 0.0;
+    planet.climate.surfaceKelvin = kelvin;
+    planet.state.equilibratingMeltKgM2 = mantleWater.meltKgM2;
+    planet.ledger.dissolvedWater = (water.dissolvedKgM2 + mantleWater.isolatedKgM2) / WaterToColumnMass;
+    planet.ledger.trappedWater = mantleWater.trappedKgM2 / WaterToColumnMass;
+    planet.ocean.surfaceWater = water.liquidKgM2 / WaterToColumnMass;
+    if (carbon.mobileKgM2 > 0.0)
+        carbon::commitMagmaCarbon(planet, surface.dry.carbonWeightPa / physics::Gravity, surface.mantleCarbonKgM2);
+
+    // Reversible magma-ocean rheological lock-up unified at phi_c = 0.35 (Monteux et al. 2016):
+    // closes once shallow melt drops below 0.35 and peak surface cools below the 0.35 melt boundary,
+    // and reopens during Red Giant remelting (melt > 0.40 or surface >= liquidus).
+    const double shallowMelt = mantle::shallowMeltFraction(mantleK);
+    constexpr double StiffBoundaryK = mantle::PrimordialSolidusK + 0.35 * (mantle::PrimordialLiquidusK - mantle::PrimordialSolidusK);
+    if (!planet.state.magmaOceanClosed) {
+        planet.state.magmaOceanClosed = shallowMelt <= 0.35
+            && kelvin + planet.state.surfaceThermalResponse * peakAnomaly <= StiffBoundaryK;
+    } else if (shallowMelt > 0.40 || kelvin >= mantle::PrimordialLiquidusK) {
+        planet.state.magmaOceanClosed = false;
+    }
+    if (planet.state.magmaOceanClosed) planet.carbon.equilibratingMol = 0.0;
+}
+
+// Hunten (1973) diffusion-limited + Watson et al. (1981) / Ribas et al. (2005) XUV/EUV
+// energy-limited H escape driven by actual tropopause H2O mixing ratio f_H2O(T_strat, P_total),
+// conserving stoichiometric O2 (8/9 of escaped H2O mass) against magma-ocean and volcanic FeO sinks.
+double applyAtmosphericEscapeAndScrubbing(Planet& planet, double midAge, double seconds,
+                                          double skinKelvin, double outgoingFlux) {
+    if (!(seconds > 0.0)) return outgoingFlux;
+    const double vaporM3 = vaporWaterVolume(planet);
+    if (vaporM3 > 0.0) {
+        const double vaporKgM2 = vaporM3 * WaterToColumnMass;
+        const auto pressures = radiation::gasPressures(dryGases(planet), vaporKgM2);
+        const double totalPa = std::max(1.0, pressures.totalPa);
+        const double surfMixing = pressures.vaporPa / totalPa;
+        // Cold-trap mixing ratio at the radiative tropopause (Murphy & Koop 2005; Kasting 1988;
+        // Wordsworth & Pierrehumbert 2013).
+        const double tropSatPa = radiation::saturatedWaterPressurePa(std::max(180.0, skinKelvin));
+        const double coldTrapMixing = std::min(surfMixing, tropSatPa / totalPa);
+        const double moistOpen = heatSmooth01((surfMixing - 0.10) / 0.35);
+        const double tropMixing = std::min(surfMixing, std::max(coldTrapMixing, surfMixing * moistOpen));
+
+        const double diffLimitKgM2s = 3.0e-9 * tropMixing;
+        const astronomy::DeepTime sky = astronomy::deepTimeAt(midAge);
+        const double xuvAgeRatio = std::max(0.08e9, sky.sunAge) / astronomy::SunAgeToday;
+        const double orbitRatio = astronomy::EarthOrbitAxis / std::max(astronomy::EarthOrbitAxis, sky.earthOrbitAxis);
+        const double lumRatio = sky.luminosity / astronomy::SolarLuminosity;
+        const double xuvScale = core::exact::pow(xuvAgeRatio, -1.23) * (orbitRatio * orbitRatio);
+        const double euvScale = std::max(xuvScale, 3.0 * lumRatio * orbitRatio * orbitRatio);
+        const double xuvLimitKgM2s = 2.2e-11 * euvScale;
+        const double escapeRate = (diffLimitKgM2s > 0.0 && xuvLimitKgM2s > 0.0)
+            ? (diffLimitKgM2s * xuvLimitKgM2s) / (diffLimitKgM2s + xuvLimitKgM2s)
+            : 0.0;
+        const double lostKgM2 = std::min(vaporKgM2, escapeRate * seconds);
+        if (lostKgM2 > 0.0) {
+            const double energyBefore = surfaceEnthalpyJm2(planet);
+            planet.ledger.escapedWater += lostKgM2 / WaterToColumnMass;
+            constexpr double O2PerH2OMass = 15.999 / 18.015;
+            const double producedO2KgM2 = lostKgM2 * O2PerH2OMass;
+            const double magmaSinkShare = planet.state.magmaOceanClosed ? 0.0 : 0.98;
+            const double netO2KgM2 = producedO2KgM2 * (1.0 - magmaSinkShare);
+            const double currentO2KgM2 = planet.state.oxygenBar * HeatBar / physics::Gravity;
+            planet.state.oxygenBar = std::max(0.0, currentO2KgM2 + netO2KgM2) * physics::Gravity / HeatBar;
+            const double energyAfter = surfaceEnthalpyJm2(planet);
+            outgoingFlux += (energyBefore - energyAfter) / seconds;
+        }
+    }
+    if (!planet.state.magmaOceanClosed && planet.state.oxygenBar > 0.0) {
+        const double energyBefore = surfaceEnthalpyJm2(planet);
+        const double scrubFrac = -core::exact::expm1(-seconds / (1.0e5 * astronomy::JulianYear));
+        planet.state.oxygenBar = std::max(0.0, planet.state.oxygenBar * (1.0 - scrubFrac));
+        const double energyAfter = surfaceEnthalpyJm2(planet);
+        outgoingFlux += (energyBefore - energyAfter) / seconds;
+    }
+    if (planet.state.oxygenBar > 0.0 && planet.state.volcanicExtrusionKgM2s > 0.0) {
+        const double energyBefore = surfaceEnthalpyJm2(planet);
+        const double volcFeOSinkKgM2 = 0.009 * planet.state.volcanicExtrusionKgM2s * seconds;
+        const double currentO2KgM2 = planet.state.oxygenBar * HeatBar / physics::Gravity;
+        planet.state.oxygenBar = std::max(0.0, currentO2KgM2 - volcFeOSinkKgM2) * physics::Gravity / HeatBar;
+        const double energyAfter = surfaceEnthalpyJm2(planet);
+        outgoingFlux += (energyBefore - energyAfter) / seconds;
+    }
+    return outgoingFlux;
+}
+
+} // namespace derivean::planet

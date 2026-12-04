@@ -3,7 +3,7 @@
 #include "core/service/Workers.hpp"
 #include "core/type/Vec.hpp"
 #include "geometry/fn/TangentAnchor.hpp"
-#include "sphere/type/SphereWorld.hpp"
+#include "planet/type/World.hpp"
 #include "water/type/WaveState.hpp"
 
 #include "ocean/constant/SeaLevel.hpp"
@@ -50,7 +50,7 @@ WaveForcing computeWaveForcing(
     double localBedDepth = 40.0);
 
 WaveForcing computeWaveForcing(
-    const sim::SphereWorld& world,
+    const planet::World& world,
     const geometry::TangentAnchor& anchor,
     double eyeX,
     double eyeZ,
@@ -81,7 +81,7 @@ WaterFlowGrid buildWaterFlowGrid(
     double refElevM = 0.0);
 
 WaterFlowGrid buildWaterFlowGrid(
-    const sim::SphereWorld& world,
+    const planet::World& world,
     const geometry::TangentAnchor& anchor,
     double centerX,
     double centerZ,

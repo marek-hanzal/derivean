@@ -5,7 +5,7 @@
 #include "game/type/Game.hpp"
 #include "game/type/WorldProjection.hpp"
 #include "particles/type/VoxelContact.hpp"
-#include "sphere/fn/SpherePlanet.hpp"
+#include "planet/fn/Planet.hpp"
 #include "volcanism/fn/VolcanicDeposit.hpp"
 
 #include "ocean/constant/SeaLevel.hpp"
@@ -51,7 +51,7 @@ void moltenRockKeepsItsLithology() {
     expect(solids.size() == 1 && solids.front().min == Cell{2, 0, 0},
            "Only solidified rock enters the Jolt terrain mesh");
 
-    const auto primordial = sim::evolveSpherePlanet(42, 0.0, 2);
+    const auto primordial = planet::evolvePlanet(42, 0.0, 2);
     bool visible = false;
     for (const geometry::Vec3 dir : primordial.grid->centre) {
         const Material surface = terrain::sampleTerrain(primordial, dir).surface;
@@ -69,7 +69,7 @@ void moltenRockKeepsItsLithology() {
 }
 
 void horizonSamplesGeologicalLavaThickness() {
-    auto planet = sim::evolveSpherePlanet(42, 0.0, 1);
+    auto planet = planet::evolvePlanet(42, 0.0, 1);
     const auto& grid = *planet.grid;
     planet.climate.surfaceKelvin = 250.0;
     planet.ocean.surfaceWater = 0.0;

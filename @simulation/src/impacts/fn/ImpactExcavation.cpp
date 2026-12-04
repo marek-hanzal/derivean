@@ -7,7 +7,7 @@
 #include "mantle/constant/Mantle.hpp"
 #include "petrology/constant/Crust.hpp"
 #include "physics/constant/Water.hpp"
-#include "sphere/fn/PlanetHeat.hpp"
+#include "planet/fn/PlanetHeat.hpp"
 #include "tectonics/fn/CrustWater.hpp"
 #include "ocean/fn/Marine.hpp"
 #include "isostasy/fn/SurfaceCut.hpp"
@@ -207,7 +207,7 @@ bool applyCratersToPlanet(planet::Planet& planet) {
             }
             if (boiled > 0.0) {
                 planet.ocean.surfaceWater = std::max(0.0, planet.ocean.surfaceWater - boiled);
-                sim::updateSurfaceBoilingPoint(planet);
+                planet::updateSurfaceBoilingPoint(planet);
             }
         }
         if (totalFelsicExc == 0.0 && totalBasaltExc == 0.0 && totalMeltMoved == 0.0 && boiled == 0.0) continue;

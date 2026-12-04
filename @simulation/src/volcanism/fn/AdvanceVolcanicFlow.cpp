@@ -112,7 +112,7 @@ VolcanicFlowUpdate advanceVolcanicFlows(VolcanicFlowState& state, planet::Planet
     return out;
 }
 
-VolcanicFlowUpdate advanceVolcanicFlows(sim::SphereWorld& world, double target, int maxQuanta) {
+VolcanicFlowUpdate advanceVolcanicFlows(planet::World& world, double target, int maxQuanta) {
     return advanceVolcanicFlows(world.volcanicFlows, world.planet, world.geoSites, target, maxQuanta, &world.air);
 }
 

@@ -30,7 +30,7 @@ struct CloudFormSpec {
     float streak;
 };
 
-// Matches CloudForms in @game/src/clouds/constant/forms.ts in derivean::sim::Genus order.
+// Matches CloudForms in @game/src/clouds/constant/forms.ts in derivean::planet::Genus order.
 constexpr std::array<CloudFormSpec, 10> kCloudForms = {{
     {1.00f, 0.00f, 0.00f}, // Cumulus
     {1.00f, 1.00f, 0.00f}, // Cumulonimbus

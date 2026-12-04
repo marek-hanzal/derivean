@@ -1,8 +1,9 @@
 #pragma once
 
 #include "game/type/Game.hpp"
+#include "planet/type/GlobeMesh.hpp"
 #include "runtime/service/CheckpointStore.hpp"
-#include "sphere/type/SphereWorld.hpp"
+#include "planet/type/World.hpp"
 
 #include <atomic>
 #include <chrono>
@@ -42,7 +43,7 @@ struct LoadProgress {
 };
 
 struct LiveGlobeUpdate {
-    sim::GlobeMeshData mesh;
+    planet::GlobeMeshData mesh;
     std::shared_ptr<const planet::Planet> planet;
     bool fullDetail{};
 };
@@ -53,7 +54,7 @@ class WorldLoader {
 public:
     struct LoadedWorld {
         std::unique_ptr<Game> game;
-        sim::GlobeMeshData globeMesh;
+        planet::GlobeMeshData globeMesh;
         double loadMs{};
         uint64_t seed{};
         double ageYears{};
@@ -98,7 +99,7 @@ private:
 
     void launchEvolutionLocked(Request request, std::shared_ptr<const planet::Planet> resumeFrom);
     void launchLandingLocked(std::shared_ptr<const planet::Planet> planet,
-                             sim::GlobeMeshData fullMesh,
+                             planet::GlobeMeshData fullMesh,
                              std::optional<geometry::Vec3> landingDir);
     void rememberCheckpointLocked(std::shared_ptr<const planet::Planet> saved);
 
@@ -110,7 +111,7 @@ private:
     std::optional<LiveGlobeUpdate> liveGlobe_;
     std::optional<Request> pending_;
     std::shared_ptr<const planet::Planet> pausedPlanet_;
-    sim::GlobeMeshData pausedGlobeMesh_;
+    planet::GlobeMeshData pausedGlobeMesh_;
     double pausedTargetAge_{};
     double resumeTargetAge_{};
     uint64_t pausedSeed_{};

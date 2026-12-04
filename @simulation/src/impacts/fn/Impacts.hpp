@@ -1,5 +1,6 @@
 #pragma once
 
+#include "impacts/type/ImpactShock.hpp"
 #include "impacts/type/Impacts.hpp"
 #include "planet/type/Planet.hpp"
 
@@ -36,8 +37,9 @@ CraterScaling computeImpactScaling(
 
 std::vector<PrimordialImpactor> seedPrimordialImpactors(uint64_t seed);
 // Advances retained scars and resolves the impacts arriving in (fromYears, toYears].
-// Returns whether any arrival excavated the committed surface.
-bool stepPlanetaryImpacts(planet::Planet& planet, double fromYears, double toYears, core::Workers* workers = nullptr);
+// Appends major impact shocks to `outShocks` when provided. Returns whether any arrival excavated the committed surface.
+bool stepPlanetaryImpacts(planet::Planet& planet, double fromYears, double toYears, core::Workers* workers = nullptr,
+                          std::vector<ImpactShock>* outShocks = nullptr);
 
 // Conservatively excavates large fresh basins on the IcoGrid (moving felsic/basalt mass from cavity
 // to sediment/ejecta collar with exact zero net mass change).

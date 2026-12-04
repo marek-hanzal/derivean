@@ -12,14 +12,14 @@ constexpr double StandOff = 0.1;
 
 } // namespace
 
-SphereStart findSphereStart(const sim::SphereWorld& sphere, const std::optional<std::array<double, 2>>& wish,
+SphereStart findSphereStart(const planet::World& sphere, const std::optional<std::array<double, 2>>& wish,
                             double floorMeters, core::Workers* workers,
                             const std::optional<geometry::Vec3>& landingSphere) {
     geometry::Vec3 startDir{};
     if (landingSphere && geometry::length(*landingSphere) > 1e-6) {
         startDir = geometry::normalized(*landingSphere);
     } else {
-        startDir = sim::findSphereSpawn(sphere, workers);
+        startDir = planet::findSpawn(sphere, workers);
     }
     geometry::TangentAnchor anchor = geometry::anchorAt(startDir);
     double lx = 0, lz = 0;

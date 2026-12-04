@@ -9,7 +9,7 @@
 #include "grid/fn/IcoGrid.hpp"
 #include "ocean/fn/Marine.hpp"
 #include "weather/fn/SpectralAir.hpp"
-#include "sphere/fn/SphereQuery.hpp"
+#include "planet/fn/WorldQuery.hpp"
 #include "ocean/fn/Tsunami.hpp"
 #include "water/fn/CoastalWaves.hpp"
 #include "water/fn/WaterFlow.hpp"
@@ -110,10 +110,10 @@ double sampleMarineSeaIce(const planet::Planet& planet, const geometry::TangentA
 } // namespace
 
 void prepareWater(Game& game, Frame& frame, const terrain::TerrainColumn& column) {
-    const sim::SphereWorld& sw = game.nature.sphere;
+    const planet::World& sw = game.nature.sphere;
     const Position eye = game.physics.eye();
     const geometry::Vec3 ecefGround = geometry::localToEcef(game.anchor, eye[0], column.ground, eye[2]);
-    const sim::SphereSample sample = sim::sampleSphere(sw, ecefGround, &game.terrainCellHint, &column);
+    const planet::WorldSample sample = planet::sampleWorld(sw, ecefGround, &game.terrainCellHint, &column);
     const geometry::Vec3 windLocal = geometry::ecefVectorToLocal(game.anchor, sample.wind);
     const bool hasOcean = game.nature.sphere.planet.ocean.surfaceWater > 0.0 && sample.seaLevel > -50000.0;
     const double liquidRainMmH = sample.precipitation * 3.6e6 * (1.0 - sample.snowShare);
@@ -378,7 +378,7 @@ void projectWaterState(const Game& game, Frame& frame) {
         game.lastFreshwaterIceThicknessM,
     };
     // Project the world signal around the camera for drawing only. The calendar,
-    // propagation and all gameplay queries stay in SphereWorld.
+    // propagation and all gameplay queries stay in World.
     const auto& world = game.nature.sphere;
     const Position eye = game.physics.eye();
     const auto& anchor = game.anchor;

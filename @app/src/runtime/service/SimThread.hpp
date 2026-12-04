@@ -3,7 +3,7 @@
 #include "game/type/Command.hpp"
 #include "game/type/Frame.hpp"
 #include "game/type/Game.hpp"
-#include "sphere/type/SphereWorld.hpp"
+#include "planet/type/World.hpp"
 
 #include <condition_variable>
 #include <memory>

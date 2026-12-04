@@ -1,5 +1,6 @@
 // Cohesive public `@render` frame orchestrator (live swapchain + deterministic offscreen PNG verification capture, 395 lines).
 #include "service/WorldRenderer.hpp"
+#include "planet/type/GlobeMesh.hpp"
 #include "weather/fn/LavaLight.hpp"
 
 #define STB_IMAGE_WRITE_IMPLEMENTATION
@@ -22,11 +23,11 @@ bool WorldRenderer::init(SDL_Window* window) {
     return true;
 }
 
-void WorldRenderer::setPlanet(const derivean::sim::SphereWorld& world) {
+void WorldRenderer::setPlanet(const derivean::planet::World& world) {
     globe_.bakePlanet(gpu_.device(), world);
 }
 
-void WorldRenderer::setPlanetMesh(const derivean::sim::GlobeMeshData& mesh) {
+void WorldRenderer::setPlanetMesh(const derivean::planet::GlobeMeshData& mesh) {
     globe_.uploadPlanetMesh(gpu_.device(), mesh);
 }
 

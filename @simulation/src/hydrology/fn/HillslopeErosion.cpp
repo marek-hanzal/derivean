@@ -8,7 +8,7 @@
 #include "planet/type/Planet.hpp"
 #include "ocean/fn/Marine.hpp"
 #include "isostasy/fn/SurfaceCut.hpp"
-#include "sphere/fn/SphereSurfacePhase.hpp"
+#include "planet/fn/SurfacePhase.hpp"
 
 #include <algorithm>
 #include <array>

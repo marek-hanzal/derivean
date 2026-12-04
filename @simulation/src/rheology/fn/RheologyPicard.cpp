@@ -104,7 +104,7 @@ bool runAndersonPicard(planet::Planet& planet, const LidMomentumGeometry& geomet
 
         ws.lengthSquared.swap(ws.updated);
         // Eisenstat-Walker adaptive linear tolerance (including loose pass 0) & lazy SPD GMG reuse.
-        // Pass 0 always rebuilds GMG deterministically so seekSpherePlanet is bit-identical to evolve.
+        // Pass 0 always rebuilds GMG deterministically so seekPlanet is bit-identical to evolve.
         const double tolScale = (pass == 0) ? 12.0
             : (pass < MaxPicardPasses - 1 && prevError > 2.0) ? std::clamp(0.30 * prevError, 1.0, 16.0)
             : 1.0;

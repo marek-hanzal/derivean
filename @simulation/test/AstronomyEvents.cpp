@@ -15,7 +15,7 @@
 
 using namespace derivean;
 using namespace derivean::astronomy;
-using namespace derivean::sim::astronomytest;
+using namespace derivean::astronomytest;
 
 namespace {
 

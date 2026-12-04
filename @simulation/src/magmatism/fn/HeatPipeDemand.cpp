@@ -6,7 +6,7 @@
 #include "mantle/fn/SilicateThermal.hpp"
 #include "physics/constant/Water.hpp"
 #include "planet/type/Planet.hpp"
-#include "sphere/fn/PlanetHeat.hpp"
+#include "planet/fn/PlanetHeat.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -74,7 +74,7 @@ MeltSupply collectAndScaleMeltDemand(const planet::Planet& planet,
         const double cmbFluxW = planet.state.cmbHeatFlux > 0.0
             ? std::min(mantleFluxW, planet.state.cmbHeatFlux)
             : mantleFluxW;
-        const double availablePlumeFluxW = std::lerp(mantleFluxW, cmbFluxW, sim::mobileLidShareFor(planet));
+        const double availablePlumeFluxW = std::lerp(mantleFluxW, cmbFluxW, planet::mobileLidShareFor(planet));
         const double requestedPlumeFluxW = requested.buoyantEnthalpy / (planetArea * seconds);
         const double maxPlumeFluxW = availablePlumeFluxW > 0.0
             ? availablePlumeFluxW * (requestedPlumeFluxW / (availablePlumeFluxW + requestedPlumeFluxW))

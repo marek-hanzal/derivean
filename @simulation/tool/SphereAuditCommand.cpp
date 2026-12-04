@@ -11,14 +11,14 @@
 #include "petrology/constant/Crust.hpp"
 #include "carbon/fn/CarbonWeathering.hpp"
 #include "grid/fn/IcoGrid.hpp"
-#include "sphere/fn/PlanetWater.hpp"
+#include "planet/fn/PlanetWater.hpp"
 #include "carbon/fn/Carbon.hpp"
 #include "geomorphology/fn/Hypsometry.hpp"
 #include "magmatism/fn/MeltSupply.hpp"
 #include "mantle/fn/Mantle.hpp"
 #include "ocean/fn/Marine.hpp"
 #include "profile/fn/StepProfile.hpp"
-#include "sphere/fn/SpherePlanet.hpp"
+#include "planet/fn/Planet.hpp"
 #include "tectonics/fn/ColumnLoad.hpp"
 #include "tectonics/fn/LidCooling.hpp"
 #include "tectonics/fn/Subduction.hpp"
@@ -36,7 +36,7 @@
 #include <vector>
 
 using namespace derivean;
-using namespace derivean::sim;
+using namespace derivean::planet;
 
 namespace {
 
@@ -80,7 +80,7 @@ void renderMap(const planet::Planet& planet, const std::string& path, int mode) 
             rgb[idx] = r; rgb[idx + 1] = g; rgb[idx + 2] = b;
         }
     }
-    writePng(path, W, H, rgb);
+    derivean::tool::writePng(path, W, H, rgb);
 }
 
 struct TerrainArtifactDiag {
@@ -282,7 +282,7 @@ int sphereAuditCommand(const Arguments& arguments) {
         "cnt%", "lnd%", "lndM", "ocnM", "uMnt", "uLid", "def%", "sub%", "pl/dg", "corr", "sec");
 
     auto t0 = std::chrono::steady_clock::now();
-    planet::Planet planet = evolveSpherePlanet(seed, 0.0, level, &workers);
+    planet::Planet planet = evolvePlanet(seed, 0.0, level, &workers);
     printRow(planet, std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count());
 
     int traceStep = 0;
@@ -309,7 +309,7 @@ int sphereAuditCommand(const Arguments& arguments) {
     for (size_t k = 1; k < ages.size(); ++k) {
         if (ages[k] > maxAge + 1.0) break;
         const auto s0 = std::chrono::steady_clock::now();
-        planet = seekSpherePlanet(planet, ages[k], &workers, traceCb);
+        planet = seekPlanet(planet, ages[k], &workers, traceCb);
         const double sec = std::chrono::duration<double>(std::chrono::steady_clock::now() - s0).count();
         double rowULid = 0.0, rowFelKm = 0.0, rowBasKm = 0.0;
         printRow(planet, sec, &rowULid, &rowFelKm, &rowBasKm);

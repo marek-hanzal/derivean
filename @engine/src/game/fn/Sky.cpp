@@ -2,6 +2,7 @@
 // Bridges authoritative S² atmosphere, clouds, global weather atlas, J2000 night sky, coastal wave spectrum,
 // dust-storm saltation, convective lightning rate, supercell tornado telemetry, and local acoustics into Frame.
 #include "game/type/WorldProjection.hpp"
+#include "planet/type/WorldSample.hpp"
 #include "terrain/fn/Terrain.hpp"
 
 #include "astronomy/fn/DeepTime.hpp"
@@ -170,7 +171,7 @@ void projectSky(Game& game, Frame& frame, std::optional<double> standing, bool r
     frame.calendar = calendar;
     frame.dayOfYear = chronology::dayOfYear(calendar);
     frame.hour = chronology::hourOfDay(calendar);
-    const sim::SphereWorld& sw = game.nature.sphere;
+    const planet::World& sw = game.nature.sphere;
     frame.calendarEpoch = sw.instant.epoch;
     frame.utcHour = astronomy::meanSolarTime(sw.sky, {1.0, 0.0, 0.0});
     frame.equationOfTime = astronomy::equationOfTime(sw.sky);
@@ -179,7 +180,7 @@ void projectSky(Game& game, Frame& frame, std::optional<double> standing, bool r
     const double groundY = standing.value_or(frame.eye[1] - PlayerEyeHeight);
     const geometry::Vec3 ecefEye = geometry::localToEcef(game.anchor, frame.eye[0], frame.eye[1], frame.eye[2]);
     const geometry::Vec3 ecefGround = geometry::localToEcef(game.anchor, frame.eye[0], groundY, frame.eye[2]);
-    const sim::SphereSample sample = sim::sampleSphere(game.nature.sphere, ecefGround, &game.terrainCellHint, groundColumn);
+    const planet::WorldSample sample = planet::sampleWorld(game.nature.sphere, ecefGround, &game.terrainCellHint, groundColumn);
     const double eyeAlt = geometry::length(ecefEye) - geometry::PlanetRadius;
     const geometry::Vec3 uEye = geometry::normalized(ecefEye);
     const auto atEye = game.flying

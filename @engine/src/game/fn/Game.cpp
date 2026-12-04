@@ -14,7 +14,7 @@
 #include "seismology/fn/GeoEvents.hpp"
 #include "impacts/fn/ImpactTransport.hpp"
 #include "weather/fn/SpectralAir.hpp"
-#include "sphere/fn/SphereQuery.hpp"
+#include "planet/fn/WorldQuery.hpp"
 #include "volcanism/fn/VolcanicAsh.hpp"
 #include "water/fn/CoastalWaves.hpp"
 #include "water/type/WaterTransfer.hpp"
@@ -83,7 +83,7 @@ bool isSolidAfterReanchor(const Game& game, const geometry::TangentAnchor& ancho
             return m != Material::Air && materialInfo(m).matter != Matter::Liquid;
         }
     }
-    // Match `sampleSphereBlock` exact `(u, alt = ly)` projection so natural-terrain check agrees voxel-for-voxel
+    // Match `sampleBlock` exact `(u, alt = ly)` projection so natural-terrain check agrees voxel-for-voxel
     // with streamed columns at all distances from the anchor (DREV-012).
     const double lx = (double(point.x) + 0.5) * double(VoxelSize);
     const double ly = (double(point.y) + 0.5) * double(VoxelSize);
@@ -713,15 +713,15 @@ Frame advance(Game& game, const Command& command) {
         game.airJobs.inFlight = false;
         game.pendingGlobalWeather.reset();
         const double prevAirT = game.nature.sphere.air.timeSeconds;
-        geologyChanged = sim::advanceSphereWorld(game.nature.sphere, game.calendar.seconds);
+        geologyChanged = planet::advanceWorld(game.nature.sphere, game.calendar.seconds);
         if (geologyChanged || game.nature.sphere.air.timeSeconds != prevAirT) game.nature.publishAirSnapshot();
     } else {
-        geologyChanged = sim::advanceSphereWorld(game.nature.sphere, game.calendar.seconds, 0);
+        geologyChanged = planet::advanceWorld(game.nature.sphere, game.calendar.seconds, 0);
         if (geologyChanged) {
             ++game.airJobs.tickets;
             game.airJobs.inFlight = false;
             game.pendingGlobalWeather.reset();
-            sim::advanceSphereWorld(game.nature.sphere, game.calendar.seconds);
+            planet::advanceWorld(game.nature.sphere, game.calendar.seconds);
             game.nature.publishAirSnapshot();
         } else if (!game.airJobs.inFlight
                    && (game.calendar.seconds - game.nature.sphere.air.timeSeconds) >= weather::WeatherStepSeconds) {

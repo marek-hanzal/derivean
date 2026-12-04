@@ -17,7 +17,7 @@
 #include "ocean/fn/Marine.hpp"
 #include "profile/fn/StepProfile.hpp"
 #include "rheology/fn/Rheology.hpp"
-#include "sphere/fn/SpherePlanet.hpp"
+#include "planet/fn/Planet.hpp"
 #include "tectonics/fn/ColumnLoad.hpp"
 #include "tectonics/fn/Crust.hpp"
 #include "tectonics/fn/CrustTransport.hpp"
@@ -36,7 +36,7 @@
 #include <vector>
 
 using namespace derivean;
-using namespace derivean::sim;
+using namespace derivean::planet;
 
 namespace {
 
@@ -126,7 +126,7 @@ void checkRheologyLawsAndContinuity() {
 
 void checkNarrowFaultLocalizationAndPlateness() {
     // Set up an L4 sphere with two hemispheres rotating oppositely across a single 1-cell equatorial fault ring.
-    planet::Planet p = evolveSpherePlanet(42, 0.0, 4);
+    planet::Planet p = evolvePlanet(42, 0.0, 4);
     const grid::IcoGrid& grid = *p.grid;
     p.state.magmaOceanClosed = true;
     p.state.mantlePotentialKelvin = mantle::ReferenceMantleKelvin;
@@ -197,7 +197,7 @@ void checkNarrowFaultLocalizationAndPlateness() {
     // Native authoritative L5 emergent localization WITHOUT pre-seeding damage = 0.95: a narrow thermally
     // thinned equatorial band (20 km vs 85 km plates) under opposite hemisphere forcing must
     // converge natively on L5 (error <= 1.0) and emerge with P1 >= 0.80 and rigid interiors.
-    planet::Planet l5 = evolveSpherePlanet(42, 0.0, planet::DefaultGridLevel);
+    planet::Planet l5 = evolvePlanet(42, 0.0, planet::DefaultGridLevel);
     const grid::IcoGrid& g5 = *l5.grid;
     l5.state.magmaOceanClosed = true;
     l5.state.mantlePotentialKelvin = mantle::ReferenceMantleKelvin;
@@ -261,7 +261,7 @@ void checkNarrowFaultLocalizationAndPlateness() {
 
 void checkPlumeContinentalRiftingAndCoherentSlabPull() {
     // 1. Plume (+220 K) + ambient extension splits a mature 180 km supercontinent cap surrounded by ocean.
-    planet::Planet r = evolveSpherePlanet(42, 0.0, 3);
+    planet::Planet r = evolvePlanet(42, 0.0, 3);
     const grid::IcoGrid& grid = *r.grid;
     r.state.magmaOceanClosed = true;
     r.state.mantlePotentialKelvin = mantle::ReferenceMantleKelvin;
@@ -349,7 +349,7 @@ void checkPlumeContinentalRiftingAndCoherentSlabPull() {
     //    trench arc at lon = 0, a weak spreading ridge at lon = 2*pi/3, and transform caps
     //    moves coherently when pulled by slab buoyancy while the megathrust decouples the
     //    overriding plate across the trench.
-    planet::Planet s = evolveSpherePlanet(42, 0.0, 3);
+    planet::Planet s = evolvePlanet(42, 0.0, 3);
     const grid::IcoGrid& sGrid = *s.grid;
     s.state.magmaOceanClosed = true;
     s.state.mantlePotentialKelvin = mantle::ReferenceMantleKelvin;
@@ -431,7 +431,7 @@ void checkPlumeContinentalRiftingAndCoherentSlabPull() {
 
     // 4. W3-C5 & W3-H1 invariants: zero water drift over 1,000 transport steps (including basalt==0 cell)
     //    and dt/mesh-independent dikeExtrusiveShare (Giordano 2008 + steady Lister 1994).
-    planet::Planet tr = evolveSpherePlanet(42, 0.0, 2);
+    planet::Planet tr = evolvePlanet(42, 0.0, 2);
     const grid::IcoGrid& gTr = *tr.grid;
     tr.crust.alteredCrust.assign(size_t(gTr.cells), {});
     double initWater = 0.0;
@@ -531,7 +531,7 @@ void checkP1BulkRegularizationAndAccordionSuppression() {
     // 1. A damaged thrust belt relaxes bulk locking relative to undamaged continental flanks.
     // 2. Shortening localizes cleanly inside the converging thrust belt without alternating-sign
     //    period-2 Nyquist divergence oscillations across adjacent cells.
-    planet::Planet p = evolveSpherePlanet(42, 0.0, 4);
+    planet::Planet p = evolvePlanet(42, 0.0, 4);
     const grid::IcoGrid& grid = *p.grid;
     p.state.magmaOceanClosed = true;
     p.state.mantlePotentialKelvin = mantle::ReferenceMantleKelvin;
@@ -776,7 +776,7 @@ void checkIssue53TractionDetachedSlabMeltAndCflBounds() {
     //    convective mantle flow achieves realistic plate coupling (>> 0.1%, >= 1 cm/yr) and
     //    initiates yielding/plate motion across both modern (Tp = 1600 K) and hot Archean (Tp = 1790 K) states.
     auto runTractionProbe = [](double potentialK, double surfaceK, double mantleRmsMPerYr) {
-        planet::Planet p = evolveSpherePlanet(42, 0.0, 3);
+        planet::Planet p = evolvePlanet(42, 0.0, 3);
         const grid::IcoGrid& g = *p.grid;
         p.state.magmaOceanClosed = true;
         p.state.mantlePotentialKelvin = potentialK;
@@ -835,7 +835,7 @@ void checkIssue53TractionDetachedSlabMeltAndCflBounds() {
     //    existing shallow underthrust (positive or negative buoyancy) or deep slabPullMass contact
     //    must immediately yield exact 0 slab pull, 0 trench suction, and 0 spurious drift in solveSphereRheology.
     auto checkDetachedZeroDrift = [](double signedShallowKg, double deepKg, bool openOverriding, bool refreezeOpened) {
-        planet::Planet p = evolveSpherePlanet(42, 0.0, 2);
+        planet::Planet p = evolvePlanet(42, 0.0, 2);
         const grid::IcoGrid& g = *p.grid;
         p.state.magmaOceanClosed = true;
         p.state.mantlePotentialKelvin = mantle::ReferenceMantleKelvin;
@@ -888,7 +888,7 @@ void checkIssue53TractionDetachedSlabMeltAndCflBounds() {
     //    with 1.125 km basalt overburden and near-zero residual lid respects mohoDepthM and produces
     //    bounded realistic basaltic melt (<< 50 km, never ~1,600 km).
     {
-        planet::Planet m = evolveSpherePlanet(42, 0.0, planet::DefaultGridLevel);
+        planet::Planet m = evolvePlanet(42, 0.0, planet::DefaultGridLevel);
         const grid::IcoGrid& g = *m.grid;
         const double area = g.area[0];
         m.state.magmaOceanClosed = true;
@@ -914,7 +914,7 @@ void checkIssue53TractionDetachedSlabMeltAndCflBounds() {
     // 4. Bounded CFL transport substep probe: extreme synthetic flux (dt * fastest / 0.7 > 10,000)
     //    caps inner transport substeps strictly (<= 64) and conserves rock, lid, water, and magma to < 1e-12.
     {
-        planet::Planet tr = evolveSpherePlanet(42, 0.0, 2);
+        planet::Planet tr = evolvePlanet(42, 0.0, 2);
         const grid::IcoGrid& g = *tr.grid;
         tr.crust.alteredCrust.assign(size_t(g.cells), {});
         tr.crust.magmaticCrust.assign(size_t(g.cells), {});

@@ -13,7 +13,7 @@
 #include <iostream>
 #include <numbers>
 
-namespace derivean::sim::astronomytest {
+namespace derivean::astronomytest {
 
 inline constexpr double Degree = std::numbers::pi / 180;
 inline constexpr double Minute = 60.0;
@@ -56,4 +56,4 @@ double rising(F f, double from, double span, double level) {
     return (low + high) / 2;
 }
 
-} // namespace derivean::sim::astronomytest
+} // namespace derivean::astronomytest

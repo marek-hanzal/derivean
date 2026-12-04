@@ -4,7 +4,7 @@
 #include "grid/fn/IcoGrid.hpp"
 #include "ocean/fn/Marine.hpp"
 #include "ocean/fn/Ocean.hpp"
-#include "sphere/fn/SpherePlanet.hpp"
+#include "planet/fn/Planet.hpp"
 #include "weather/fn/Climate.hpp"
 #include "weather/fn/Climate.hpp"
 #include "geomorphology/fn/AeolianWind.hpp"
@@ -19,7 +19,7 @@
 #include <vector>
 
 using namespace derivean;
-using namespace derivean::sim;
+using namespace derivean::planet;
 
 namespace {
 

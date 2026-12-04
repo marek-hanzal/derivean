@@ -15,13 +15,13 @@
 #include "mantle/fn/MantleMelting.hpp"
 #include "mantle/fn/MantleStokes.hpp"
 #include "rheology/fn/LidConductance.hpp"
-#include "sphere/fn/PlanetWater.hpp"
-#include "sphere/fn/PlanetHeat.hpp"
-#include "sphere/fn/PlanetWater.hpp"
+#include "planet/fn/PlanetWater.hpp"
+#include "planet/fn/PlanetHeat.hpp"
+#include "planet/fn/PlanetWater.hpp"
 #include "spectral/fn/SpectralBasis.hpp"
 #include "magmatism/fn/HeatPipes.hpp"
 #include "magmatism/fn/MeltSupply.hpp"
-#include "sphere/fn/SpherePlanet.hpp"
+#include "planet/fn/Planet.hpp"
 #include "tectonics/fn/CrustTransport.hpp"
 #include "tectonics/fn/Tectonics.hpp"
 
@@ -36,7 +36,7 @@
 #include <vector>
 
 using namespace derivean;
-using namespace derivean::sim;
+using namespace derivean::planet;
 
 namespace {
 
@@ -148,7 +148,7 @@ void checkStokesScalingAndMagmaDecay() {
 }
 
 void checkSupercontinentNoDipoleCollapse() {
-    planet::Planet planet = evolveSpherePlanet(42, 0.0, 3);
+    planet::Planet planet = evolvePlanet(42, 0.0, 3);
     planet.state.magmaOceanClosed = true;
     planet.state.mantlePotentialKelvin = mantle::ReferenceMantleKelvin;
     planet.climate.surfaceKelvin = 288.0;
@@ -195,7 +195,7 @@ void checkSupercontinentNoDipoleCollapse() {
 
     // Stationary supercontinent (plateVel = 0) and purely poloidal plateVel must also sustain
     // l=2..6 convection without collapsing into an l=1 dipole (Helmholtz zeroes poloidal velocity).
-    planet::Planet statPlanet = evolveSpherePlanet(42, 0.0, 3);
+    planet::Planet statPlanet = evolvePlanet(42, 0.0, 3);
     statPlanet.state.magmaOceanClosed = true;
     statPlanet.state.mantlePotentialKelvin = mantle::ReferenceMantleKelvin;
     statPlanet.climate.surfaceKelvin = 288.0;
@@ -315,7 +315,7 @@ void checkSubCratonicPlumeMelting() {
     require(pocket80.meltColumnM > 0.0 && pocket140.meltColumnM > 0.0 &&
             pocket220.meltColumnM > 0.0 && pocket500.meltColumnM > 0.0,
             "dense shallow hydrous scan resolves melting pockets across 80-500 ppmw mantle water");
-    planet::Planet p = evolveSpherePlanet(42, 0.0, 1);
+    planet::Planet p = evolvePlanet(42, 0.0, 1);
     p.state.magmaOceanClosed = true;
     p.state.mantlePotentialKelvin = 1600.0;
     p.climate.surfaceKelvin = 288.0;
@@ -331,7 +331,7 @@ void checkSubCratonicPlumeMelting() {
             "mantleMeltSupply generates buoyant plume melt beneath a 180 km craton");
 }
 void checkMagmaOceanWaterConvergenceAndSlabSink() {
-    planet::Planet base = evolveSpherePlanet(42, 0.0, 1);
+    planet::Planet base = evolvePlanet(42, 0.0, 1);
     base.time = 4.5e9;
     base.state.magmaOceanClosed = true;
     base.state.mantlePotentialKelvin = 1585.0;
@@ -371,7 +371,7 @@ void checkMagmaOceanWaterConvergenceAndSlabSink() {
     // Verify exact down-dip spatial placement of slabCooling beneath the overriding plate
     // (centroid on overriding side > 0.5 * SlabArcOffsetM and within 3 degrees of dipCenter)
     // and confirm stepMantle treats slabCooling as zero-mean lateral redistribution.
-    planet::Planet slabTest = evolveSpherePlanet(42, 0.0, 2);
+    planet::Planet slabTest = evolvePlanet(42, 0.0, 2);
     slabTest.state.magmaOceanClosed = true;
     slabTest.state.mantlePotentialKelvin = 1600.0;
     slabTest.climate.surfaceKelvin = 300.0;
@@ -421,7 +421,7 @@ void checkMagmaOceanWaterConvergenceAndSlabSink() {
 void checkSlabEnthalpyConservationAndContinentalBlanketing() {
     // 1. Exact 24 Myr residence-time slab thermal conservation with 35% upper-mantle fraction
     //    and 7 km standard oceanic crust floor (McKenzie 1969; Stein & Stein 1996; Syracuse et al. 2010).
-    planet::Planet p = evolveSpherePlanet(42, 0.0, 2);
+    planet::Planet p = evolvePlanet(42, 0.0, 2);
     p.state.magmaOceanClosed = true;
     p.state.mantlePotentialKelvin = 1600.0;
     p.climate.surfaceKelvin = 300.0;
@@ -456,7 +456,7 @@ void checkSlabEnthalpyConservationAndContinentalBlanketing() {
 
     // 2. Stationary supercontinent bordered by an active trench warms its continental interior
     //    via thermal blanketing (Gurnis 1988; Coltice et al. 2007) instead of freezing under slab spill.
-    planet::Planet blank = evolveSpherePlanet(42, 0.0, 3);
+    planet::Planet blank = evolvePlanet(42, 0.0, 3);
     blank.state.magmaOceanClosed = true;
     blank.state.mantlePotentialKelvin = mantle::ReferenceMantleKelvin;
     blank.climate.surfaceKelvin = 288.0;
@@ -615,7 +615,7 @@ void checkStokesDynamicTopographyKernel() {
             "Stokes dynamic topography field is zero-mean, uplifts hot upwellings (~1 km), and matches exact H_2 mode");
 
     // 3. SphereSurface coupling: hot upwelling uplifts dry crust by ~h_dyn,air and submarine crust by ~h_dyn,air / kNorm.
-    planet::Planet dry = evolveSpherePlanet(42, 0.0, 2);
+    planet::Planet dry = evolvePlanet(42, 0.0, 2);
     const grid::IcoGrid& g = *dry.grid;
     const size_t n = size_t(g.cells);
     dry.state.magmaOceanClosed = true;
@@ -707,7 +707,7 @@ void checkDiscretePlumesHotspotTrackAndEventLedger() {
             "plume head narrows smoothly into a steady narrow plume tail after head impingement");
 
     // 2. Age-progressive Hawaiian-style hotspot track across a moving oceanic plate (exact mass conservation).
-    planet::Planet track = evolveSpherePlanet(42, 0.0, 4);
+    planet::Planet track = evolvePlanet(42, 0.0, 4);
     const grid::IcoGrid& tg = *track.grid;
     const size_t tn = size_t(tg.cells);
     track.state.magmaOceanClosed = true;
@@ -799,7 +799,7 @@ void checkDiscretePlumesHotspotTrackAndEventLedger() {
     //    - Both opposite-hemisphere LIPs record simultaneously (NO global 15 Myr cooldown).
     //    - Recorded volume/mass/energy are ACTUAL integrated erupted inventory (NO pulseScale extrapolation).
     //    - Consecutive steps of the same active province merge cleanly into the existing EventLedger entries.
-    planet::Planet lip = evolveSpherePlanet(42, 0.0, 4);
+    planet::Planet lip = evolvePlanet(42, 0.0, 4);
     const grid::IcoGrid& lg = *lip.grid;
     const size_t ln = size_t(lg.cells);
     lip.state.magmaOceanClosed = true;
@@ -837,30 +837,40 @@ void checkDiscretePlumesHotspotTrackAndEventLedger() {
     for (size_t i = 0; i < ln; ++i) lip.ledger.initialBasalt += lip.crust.basalt[i];
     lip.ledger.erupted = 0.0;
 
-    magmatism::stepHeatPipes(lip, 1.5e6);
+    std::vector<magmatism::ProvinceEruptionPulse> pulses1;
+    magmatism::stepHeatPipes(lip, 1.5e6, nullptr, &pulses1);
+    for (const auto& pulse : pulses1) lip.events.recordOrMerge(pulse);
     lip.time += 1.5e6;
     require(lip.events.events.size() == 2,
             "two simultaneous opposite-hemisphere plume-head LIPs both record in EventLedger without global cooldown");
-    const auto e0 = lip.events.events[0];
-    const auto e1 = lip.events.events[1];
-    const double sumVol1M3 = (e0.magnitude + e1.magnitude) * 1.0e9;
-    require(e0.kind == planet::PlanetaryEventKind::LargeIgneousProvince && e1.kind == planet::PlanetaryEventKind::LargeIgneousProvince
-            && dot(e0.unitDir, e1.unitDir) < -0.9
+    const auto* e0 = std::get_if<magmatism::ProvinceEruption>(&lip.events.events[0].payload);
+    const auto* e1 = std::get_if<magmatism::ProvinceEruption>(&lip.events.events[1].payload);
+    require(e0 != nullptr && e1 != nullptr, "LIP events store typed magmatism::ProvinceEruption payloads");
+    const double e0Km3 = e0->eruptedKm3;
+    const double e1Km3 = e1->eruptedKm3;
+    const double sumVol1M3 = (e0Km3 + e1Km3) * 1.0e9;
+    require(e0->isLip() && e1->isLip()
+            && dot(e0->unitDir, e1->unitDir) < -0.9
             && std::abs(sumVol1M3 - lip.ledger.erupted) <= 1.0e-9 * std::max(1.0, lip.ledger.erupted)
-            && std::abs(e0.emittedMassKg - e0.magnitude * 1.0e9 * petrology::BasaltDensity) <= 1.0e-9 * e0.emittedMassKg
-            && e0.energyJoules > 0.0 && e1.energyJoules > 0.0
-            && isostasy::rockBudgetError(lip) < 1.0e-12 && waterBudgetError(lip) < 1.0e-12,
+            && std::abs(e0->eruptedMassKg - e0Km3 * 1.0e9 * petrology::BasaltDensity) <= 1.0e-9 * e0->eruptedMassKg
+            && e0->thermalEnergyJ > 0.0 && e1->thermalEnergyJ > 0.0
+            && isostasy::rockBudgetError(lip) < 1.0e-12 && planet::waterBudgetError(lip) < 1.0e-12,
             "EventLedger records exact actual integrated erupted volume, mass, and energy (zero extrapolation)");
 
     // Step 2 on the same two active plume heads merges into the same 2 province entries.
-    magmatism::stepHeatPipes(lip, 1.5e6);
+    std::vector<magmatism::ProvinceEruptionPulse> pulses2;
+    magmatism::stepHeatPipes(lip, 1.5e6, nullptr, &pulses2);
+    for (const auto& pulse : pulses2) lip.events.recordOrMerge(pulse);
     lip.time += 1.5e6;
-    const double sumVol2M3 = (lip.events.events[0].magnitude + lip.events.events[1].magnitude) * 1.0e9;
+    const auto* m0 = std::get_if<magmatism::ProvinceEruption>(&lip.events.events[0].payload);
+    const auto* m1 = std::get_if<magmatism::ProvinceEruption>(&lip.events.events[1].payload);
+    const double sumVol2M3 = ((m0 ? m0->eruptedKm3 : 0.0) + (m1 ? m1->eruptedKm3 : 0.0)) * 1.0e9;
     require(lip.events.events.size() == 2
-            && lip.events.events[0].magnitude > e0.magnitude
-            && lip.events.events[1].magnitude > e1.magnitude
+            && m0 != nullptr && m1 != nullptr
+            && m0->eruptedKm3 > e0Km3
+            && m1->eruptedKm3 > e1Km3
             && std::abs(sumVol2M3 - lip.ledger.erupted) <= 1.0e-9 * std::max(1.0, lip.ledger.erupted)
-            && isostasy::rockBudgetError(lip) < 1.0e-12 && waterBudgetError(lip) < 1.0e-12,
+            && isostasy::rockBudgetError(lip) < 1.0e-12 && planet::waterBudgetError(lip) < 1.0e-12,
             "consecutive steps of active LIP provinces merge actual integrated inventory into the same EventLedger entries");
 }
 } // namespace

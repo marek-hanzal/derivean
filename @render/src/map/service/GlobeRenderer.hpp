@@ -1,8 +1,9 @@
 #pragma once
 
 #include "game/type/Frame.hpp"
+#include "planet/type/GlobeMesh.hpp"
 #include "gpu/type/GpuContext.hpp"
-#include "sphere/type/SphereWorld.hpp"
+#include "planet/type/World.hpp"
 
 #include <glm/glm.hpp>
 
@@ -43,11 +44,11 @@ public:
     void reset(SDL_GPUDevice* device);
     void destroy(SDL_GPUDevice* device);
 
-    // Builds and uploads the 2x-subdivided ~55 km relief-displaced icosahedral mesh directly from `SphereWorld`.
-    void bakePlanet(SDL_GPUDevice* device, const derivean::sim::SphereWorld& world);
+    // Builds and uploads the 2x-subdivided ~55 km relief-displaced icosahedral mesh directly from `World`.
+    void bakePlanet(SDL_GPUDevice* device, const derivean::planet::World& world);
 
     // Uploads a pre-built `GlobeMeshData` (baked off-thread during world load) with zero main-thread CPU cost.
-    void uploadPlanetMesh(SDL_GPUDevice* device, const derivean::sim::GlobeMeshData& mesh);
+    void uploadPlanetMesh(SDL_GPUDevice* device, const derivean::planet::GlobeMeshData& mesh);
     [[nodiscard]] bool hasMesh() const noexcept { return indexCount_ > 0; }
 
     // Uploads live 2-half stacked GlobalWeatherMap atlas in-place into `copy` (reusing GPU texture & staging buffer).

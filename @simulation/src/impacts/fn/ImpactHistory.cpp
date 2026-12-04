@@ -62,7 +62,8 @@ void advanceCrater(const planet::Planet& planet, ImpactCrater& crater, double dt
 
 } // namespace
 
-bool stepPlanetaryImpacts(planet::Planet& planet, double fromYears, double toYears, core::Workers* workers) {
+bool stepPlanetaryImpacts(planet::Planet& planet, double fromYears, double toYears, core::Workers* workers,
+                          std::vector<ImpactShock>* outShocks) {
     if (!planet.grid || toYears <= fromYears) return false;
     const grid::IcoGrid& grid = *planet.grid;
     const double dt = toYears - fromYears;
@@ -105,10 +106,14 @@ bool stepPlanetaryImpacts(planet::Planet& planet, double fromYears, double toYea
             const double beforeH = mantle::mantleEnthalpyJm2(planet.state.mantlePotentialKelvin);
             planet.state.mantlePotentialKelvin = mantle::mantlePotentialFromEnthalpy(beforeH + dEnthalpyJm2);
         }
-        if (sc.finalDiameterM >= 20'000.0 || sc.energyJoules >= 1.0e20) {
-            planet.events.record(planet::PlanetaryEventKind::LargeImpact, body.arrivalYears, body.direction,
-                                      sc.energyJoules, sc.impactorMassKg + sc.ejectaDustKg,
-                                      sc.finalDiameterM * 0.001);
+        if (outShocks && (sc.finalDiameterM >= 20'000.0 || sc.energyJoules >= 1.0e20)) {
+            outShocks->push_back(ImpactShock{
+                .ageYears = body.arrivalYears,
+                .unitDir = body.direction,
+                .kineticEnergyJ = sc.energyJoules,
+                .ejectaMassKg = sc.impactorMassKg + sc.ejectaDustKg,
+                .craterDiameterKm = sc.finalDiameterM * 0.001,
+            });
         }
         if (melt >= 1.0 || sc.finalDiameterM < 2000.0) continue;
         if (melt > 0.78 && sc.finalDiameterM < 60'000.0) continue;

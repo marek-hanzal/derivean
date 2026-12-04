@@ -3,8 +3,9 @@
 
 #include "astronomy/fn/DeepTime.hpp"
 #include "core/service/Workers.hpp"
-#include "sphere/fn/SpherePlanet.hpp"
-#include "sphere/fn/SphereQuery.hpp"
+#include "planet/fn/Planet.hpp"
+#include "planet/fn/GlobeMesh.hpp"
+#include "planet/fn/WorldQuery.hpp"
 #include "threads/type/Threads.hpp"
 
 #include <algorithm>
@@ -235,7 +236,7 @@ void WorldLoader::launchEvolutionLocked(Request request, std::shared_ptr<const p
         };
 
         auto publishGlobe = [&](const planet::Planet& pl, core::Workers* pool, bool fullDetail) {
-            sim::GlobeMeshData mesh = sim::buildGlobeMesh(pl, pool, fullDetail);
+            planet::GlobeMeshData mesh = planet::buildGlobeMesh(pl, pool, fullDetail);
             auto snap = fullDetail
                 ? std::make_shared<const planet::Planet>(pl)
                 : makeGlobePreviewSnapshot(pl);
@@ -247,7 +248,7 @@ void WorldLoader::launchEvolutionLocked(Request request, std::shared_ptr<const p
 
         std::optional<LoadedWorld> builtWorld;
         std::shared_ptr<const planet::Planet> finalPlanet;
-        sim::GlobeMeshData finalMesh;
+        planet::GlobeMeshData finalMesh;
         bool stopped = false;
 
         try {
@@ -281,7 +282,7 @@ void WorldLoader::launchEvolutionLocked(Request request, std::shared_ptr<const p
             if (checkpoint) {
                 planet = *checkpoint;
             } else {
-                planet = sim::evolveSpherePlanet(request.seed, 0.0, kDefaultIcoLevel, &pool, {}, &evoAbort_);
+                planet = planet::evolvePlanet(request.seed, 0.0, kDefaultIcoLevel, &pool, {}, &evoAbort_);
                 surfacePublished = !evoAbort_.load(std::memory_order_relaxed);
             }
 
@@ -298,7 +299,7 @@ void WorldLoader::launchEvolutionLocked(Request request, std::shared_ptr<const p
                 double lastSavedAge = planet.time;
 
                 if (planet.time < request.ageYears && !evoAbort_.load(std::memory_order_relaxed)) {
-                    const sim::EvolutionProgressCallback evoCb = [&](const sim::EvolutionProgress& p) {
+                    const planet::EvolutionProgressCallback evoCb = [&](const planet::EvolutionProgress& p) {
                         const double absRatio = p.targetYears > 0.0
                             ? std::clamp(p.currentYears / p.targetYears, 0.0, 1.0)
                             : 1.0;
@@ -323,7 +324,7 @@ void WorldLoader::launchEvolutionLocked(Request request, std::shared_ptr<const p
                             }
                         }
                     };
-                    planet = sim::seekSpherePlanet(planet, request.ageYears, &pool, evoCb, &evoAbort_);
+                    planet = planet::seekPlanet(planet, request.ageYears, &pool, evoCb, &evoAbort_);
                     surfacePublished = !evoAbort_.load(std::memory_order_relaxed);
                 }
 
@@ -334,7 +335,7 @@ void WorldLoader::launchEvolutionLocked(Request request, std::shared_ptr<const p
                                         request.ageYears > 0.0 ? float(std::clamp(planet.time / request.ageYears, 0.0, 1.0)) : 1.0f,
                                         "Finalizing planetary surface", planet.time, request.ageYears, &planet);
                         syncRotationClock(planet);
-                        sim::publishSpherePlanetSurface(planet, &pool);
+                        planet::publishPlanetSurface(planet, &pool);
                     }
 
                     if (!cacheDisabledByEnv && planet.time > 0.0) {
@@ -345,7 +346,7 @@ void WorldLoader::launchEvolutionLocked(Request request, std::shared_ptr<const p
                                     request.autoLand ? 0.88f
                                                      : (request.ageYears > 0.0 ? float(std::clamp(planet.time / request.ageYears, 0.0, 1.0)) : 1.0f),
                                     "Building high-detail globe", planet.time, request.ageYears, &planet);
-                    finalMesh = sim::buildGlobeMesh(planet, &pool, /*fullDetail=*/true);
+                    finalMesh = planet::buildGlobeMesh(planet, &pool, /*fullDetail=*/true);
                     finalPlanet = std::make_shared<const planet::Planet>(std::move(planet));
 
                     if (!request.autoLand || stopped) {
@@ -427,7 +428,7 @@ void WorldLoader::launchEvolutionLocked(Request request, std::shared_ptr<const p
 }
 
 void WorldLoader::launchLandingLocked(std::shared_ptr<const planet::Planet> planet,
-                                      sim::GlobeMeshData fullMesh,
+                                      planet::GlobeMeshData fullMesh,
                                       std::optional<geometry::Vec3> landingDir) {
     join();
     built_.reset();
@@ -569,7 +570,7 @@ bool WorldLoader::landAt(std::optional<geometry::Vec3> landingDir) {
     std::lock_guard lock(mutex_);
     if (loading_ || phase_ != LoaderPhase::PausedOnGlobe || !pausedPlanet_) return false;
     auto planet = pausedPlanet_;
-    sim::GlobeMeshData mesh = pausedGlobeMesh_;
+    planet::GlobeMeshData mesh = pausedGlobeMesh_;
     launchLandingLocked(std::move(planet), std::move(mesh), landingDir);
     return true;
 }
