@@ -151,6 +151,7 @@ struct SubductionScratch {
     std::vector<SlabPathContact> mergeBuf;
     std::vector<double> stepArcWater;
     std::vector<int32_t> touchedArcCells;
+    std::vector<double> donorSubductedBasalt;
 };
 
 struct SubductionScratchDeleter {

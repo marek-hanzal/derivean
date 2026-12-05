@@ -22,8 +22,10 @@
 #include "ocean/fn/Ocean.hpp"
 #include "physics/constant/Earth.hpp"
 #include "planet/fn/Checkpoint.hpp"
+#include "planet/fn/DeepEarthContext.hpp"
 #include "planet/fn/Planet.hpp"
 #include "planet/fn/SurfaceContext.hpp"
+#include "tectonics/fn/Subduction.hpp"
 #include "weather/fn/Climate.hpp"
 #include "weather/fn/DirectionalOrography.hpp"
 
@@ -705,6 +707,50 @@ void probe3SpatialBasaltWeathering() {
                     && pSub.carbon.reactiveSeafloorCaCellMol[1] == 6.0e15,
                 "stepSlabCarbon debits locally on underthrust donor cell 0 without touching remote passive cell 1",
                 pSub.carbon.reactiveSeafloorCaCellMol[0], pSub.carbon.reactiveSeafloorCaCellMol[1]);
+
+        // Live tectonics::subductCrustInto -> applySlabCarbon passes per-cell donor subducted basalt weights
+        // so only active subducting donor cells are debited while remote passive cells stay bit-exact untouched.
+        planet::Planet pLive = makeOceanBasaltWorld(true);
+        const auto& gLive = *pLive.grid;
+        const size_t nLive = size_t(gLive.cells);
+        pLive.state.lithosphereM = 90'000.0;
+        pLive.state.mantlePotentialKelvin = 1620.0;
+        pLive.climate.surfaceKelvin = 285.0;
+        pLive.lid.solidLid.assign(nLive, 90'000.0f);
+        pLive.crust.magmaShare.assign(nLive, 0.0f);
+        pLive.crust.sediment.assign(nLive, 0.0);
+        pLive.crust.basaltSediment.assign(nLive, 0.0);
+        pLive.crust.felsic.assign(nLive, 0.0);
+        pLive.crust.basalt.assign(nLive, 0.0);
+        pLive.tectonics.slabBasalt.assign(nLive, {});
+        pLive.tectonics.slabBasalt[0][0] = 1.0;
+        pLive.tectonics.underthrust.clear();
+        pLive.lid.velocity.assign(nLive, geometry::Vec3{});
+        const auto& face0 = gLive.edges[size_t(gLive.cellEdges[0][0])];
+        pLive.lid.velocity[0] = face0.normal * (face0.left == 0 ? 0.1 : -0.1);
+        // Make cell 0 dense oceanic basalt while all other cells are buoyant felsic continents so only cell 0 subducts.
+        const size_t passiveIdx = nLive - 1;
+        for (size_t i = 0; i < nLive; ++i) {
+            if (i == 0) {
+                pLive.crust.basalt[i] = gLive.area[i] * 7'000.0;
+            } else {
+                pLive.crust.felsic[i] = gLive.area[i] * 35'000.0;
+                pLive.crust.basalt[i] = gLive.area[i] * 1'000.0;
+            }
+        }
+        pLive.carbon.carbonateMol = 1.0e20;
+        pLive.carbon.reactiveSeafloorCaCellMol.assign(nLive, 0.0);
+        pLive.carbon.reactiveSeafloorCaCellMol[0] = 4.0e15;
+        pLive.carbon.reactiveSeafloorCaCellMol[passiveIdx] = 6.0e15;
+        pLive.carbon.reactiveSeafloorCaMol = 1.0e16;
+        tectonics::subductCrust(planet::planetSubductionContext(pLive), 5.0e6);
+        double liveSum = 0.0;
+        for (double v : pLive.carbon.reactiveSeafloorCaCellMol) liveSum += v;
+        require(pLive.carbon.reactiveSeafloorCaCellMol[0] < 4.0e15
+                    && pLive.carbon.reactiveSeafloorCaCellMol[passiveIdx] == 6.0e15
+                    && std::abs(liveSum - pLive.carbon.reactiveSeafloorCaMol) <= 1.0e-12 * 1.0e16,
+                "Live subductCrustInto debits reactiveSeafloorCaCellMol locally on subducting donor cell 0 only",
+                pLive.carbon.reactiveSeafloorCaCellMol[0], pLive.carbon.reactiveSeafloorCaCellMol[passiveIdx]);
     }
 
     // EXT-P1-C: Emergent dry cell preserves its dormant rock stock across emergence & re-flooding

@@ -118,7 +118,7 @@ World makeWorld(Planet geology, double ageYears, int spectralT, core::Workers* w
     }
     // Couple live baroclinic SpectralAir winds directly back into ocean gyres, upwelling, SST & climate precipitation.
     if (world.planet.ocean.surfaceWater > 0.0) {
-        { auto cctx = planetClimateContext(world.planet); weather::finalizeClimate(cctx, &world.air, workers); }
+        { auto cctx = planetClimateContext(world.planet); weather::finalizeClimate(cctx, &world.air, workers, 36.0 * 2.0 * 3600.0); }
         tectonics::updateCrustGeotherm(planetCrustGeothermInput(world.planet), workers);
         weather::syncSpectralAirSurface(world.air, planetSpectralAirContext(world.planet));
     }

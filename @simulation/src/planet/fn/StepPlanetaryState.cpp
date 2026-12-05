@@ -62,6 +62,7 @@ void seedInitialPlanetaryState(Planet& planet) {
 
 tectonics::LidHeat stepPlanetaryState(Planet& planet, double dtYears, core::Workers* workers) {
     if (dtYears <= 0.0) return {};
+    planet.ice.lastSolveConverged = true;
     const auto conductance = rheology::lidConductance(planet.grid.get(), planet.lid.solidLid, planet.state.lithosphereM, workers);
     tectonics::LidHeat heat;
     const bool localSurface = planet.grid && planet.ocean.marineCellM3.size() == size_t(planet.grid->cells)
@@ -111,6 +112,7 @@ tectonics::LidHeat stepPlanetaryState(Planet& planet, double dtYears, core::Work
         // remelting reopens the magma ocean, vaporize/melt any remaining continental ice immediately.
         if (planet.state.magmaOceanClosed) {
             updateContinentalIceSheets(planet, dtMyr, localSurface, workers);
+            if (!planet.ice.lastSolveConverged) return heat;
         } else if (planet.ledger.iceSheetWater > 0.0 || !planet.ice.thicknessM.empty()) {
             if (planet.ledger.iceSheetWater > 0.0) {
                 if (planet.climate.surfaceKelvin >= radiation::WaterCriticalKelvin) {

@@ -72,6 +72,8 @@ GeologicalStepAttempt runGeologicalStep(Planet& planet, double dtYears, core::Wo
         profile::ScopedTimer timer(prof ? &prof->planetHeatUs : nullptr);
         lidHeat = stepPlanetaryState(planet, dtYears, workers);
     }
+    if (fault == GeologyFaultKind::GlaciologyNonConvergent) planet.ice.lastSolveConverged = false;
+    if (!planet.ice.lastSolveConverged) return {false, GeologyFailureReason::GlaciologyDidNotConverge};
     mantle::rescaleMantleStokesVelocity(planet.mantle, planet.state.mantlePotentialKelvin, planet.climate.surfaceKelvin);
     planet.time += dtYears;
     {

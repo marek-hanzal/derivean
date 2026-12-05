@@ -12,6 +12,7 @@ enum class GeologyFailureReason : uint8_t {
     FlexureDidNotConverge = 3,
     CrustCflExhausted = 4,
     NonFiniteState = 5,
+    GlaciologyDidNotConverge = 6,
 };
 
 inline const char* geologyFailureReasonLabel(GeologyFailureReason reason) noexcept {
@@ -22,6 +23,7 @@ inline const char* geologyFailureReasonLabel(GeologyFailureReason reason) noexce
         case GeologyFailureReason::FlexureDidNotConverge: return "Flexure solver did not converge";
         case GeologyFailureReason::CrustCflExhausted: return "Crust transport CFL budget exhausted";
         case GeologyFailureReason::NonFiniteState: return "Non-finite geological state detected";
+        case GeologyFailureReason::GlaciologyDidNotConverge: return "Glaciology solver did not converge";
     }
     return "Unknown geological failure";
 }
@@ -52,6 +54,7 @@ enum class GeologyFaultKind : uint8_t {
     FlexureNonConvergent = 2,
     CrustCflExhausted = 3,
     NonFiniteElevation = 4,
+    GlaciologyNonConvergent = 5,
 };
 
 struct GeologyFaultInjection {

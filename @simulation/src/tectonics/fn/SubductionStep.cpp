@@ -136,6 +136,8 @@ void subductCrustInto(const SubductionContext& scx, double dtYears, std::vector<
         ? std::min(remainingCarbonate, initialCarbonate * (totals.sunkMaficHost / maficHost)) : 0.0;
     const double carbonateSinking = remainingCarbonate > 0.0 ? directCarbon / remainingCarbonate : 0.0;
     if (scx.applySlabCarbon && scx.slabCarbon.carbonateMol) {
+        const bool hasLocalSubduction = std::any_of(sc.donorSubductedBasalt.begin(), sc.donorSubductedBasalt.end(),
+                                                    [](double w) { return w > 0.0; });
         scx.applySlabCarbon(scx.slabCarbon, {
             .shallowRemovedMol = totals.shallowCarbon,
             .sinkingFraction = carbonateSinking,
@@ -145,7 +147,7 @@ void subductCrustInto(const SubductionContext& scx, double dtYears, std::vector<
             .arrivingMol = totals.arrivingCarbon,
             .detachedMol = totals.detachedCarbon,
             .useFallbackReturn = !ctx.hasCompression,
-        });
+        }, hasLocalSubduction ? std::span<const double>(sc.donorSubductedBasalt) : std::span<const double>{});
     }
     if (hasLid) scx.lithosphereM = totals.remainingLid / totals.surfaceArea;
 

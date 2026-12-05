@@ -25,6 +25,7 @@ void runSubductionIntakePhase(const SubductionContext& scx, const SubductionInta
     auto& slabWater = scx.tectonics.slabWater;
     auto& slabPullMass = scx.tectonics.slabPullMass;
     const auto& paths = scx.tectonics.underthrust;
+    sc.donorSubductedBasalt.assign(std::size_t(n), 0.0);
 
     const auto phase1 = [&](int bBegin, int bEnd) {
         for (int b = bBegin; b < bEnd; ++b) {
@@ -79,6 +80,7 @@ void runSubductionIntakePhase(const SubductionContext& scx, const SubductionInta
                     scx.crust.basalt[std::size_t(i)] -= basalt;
                     scx.crust.basaltSediment[std::size_t(i)] -= totalBasaltSediment;
                     scx.crust.sediment[std::size_t(i)] -= totalFelsicSediment;
+                    sc.donorSubductedBasalt[std::size_t(i)] = basalt + basaltSediment;
                 } else {
                     if (ctx.hasLid) {
                         out.remainingLid += area * scx.lid.solidLid[std::size_t(i)];

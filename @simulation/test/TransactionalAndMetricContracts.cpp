@@ -174,6 +174,32 @@ void testTransactionalRollbackAndPolicies() {
         require(!stNan.committed && stNan.reason == planet::GeologyFailureReason::NonFiniteState
                 && planetsEqualIgnoringStatus(pNan, beforeNan),
                 "(d4) non-finite elevation triggers rollback instead of writing NaN terrain");
+
+        // Transactional GlaciologyNonConvergent (lastSolveConverged == false): retryable then permanent.
+        planet::Planet pIceRetry = base;
+        pIceRetry.faultInjection = std::make_shared<planet::GeologyFaultInjection>(
+            planet::GeologyFaultInjection{planet::GeologyFaultKind::GlaciologyNonConvergent, 1});
+        const auto stIceRetry = planet::commitTransactionalStep(pIceRetry, dt, nullptr, buf, nullptr);
+        require(stIceRetry.committed && stIceRetry.reason == planet::GeologyFailureReason::None
+                && stIceRetry.retriesUsed == 1 && stIceRetry.committedDtYears == 0.5 * dt
+                && pIceRetry.ice.lastSolveConverged,
+                "(d5) single glaciology non-convergence rolls back and succeeds on dt/2");
+
+        planet::Planet pIceDirect = base;
+        planet::GeologicalStepBuffers bufIceDirect;
+        const auto stIceDirect = planet::commitTransactionalStep(pIceDirect, 0.5 * dt, nullptr, bufIceDirect, nullptr);
+        require(stIceDirect.committed && planetsEqualIgnoringStatus(pIceRetry, pIceDirect),
+                "(d5) retried dt/2 commit after glaciology non-convergence is bit-identical to clean direct dt/2");
+
+        planet::Planet pIceFail = base;
+        pIceFail.geologyPolicy = {.minDtYears = 1.0, .maxRetryHalvings = 1};
+        const planet::Planet beforeIce = pIceFail;
+        pIceFail.faultInjection = std::make_shared<planet::GeologyFaultInjection>(
+            planet::GeologyFaultInjection{planet::GeologyFaultKind::GlaciologyNonConvergent, -1});
+        const auto stIceFail = planet::commitTransactionalStep(pIceFail, dt, nullptr, buf, nullptr);
+        require(!stIceFail.committed && stIceFail.reason == planet::GeologyFailureReason::GlaciologyDidNotConverge
+                && pIceFail.ice.lastSolveConverged && planetsEqualIgnoringStatus(pIceFail, beforeIce),
+                "(d6) permanent glaciology non-convergence rolls back and preserves Planet bit-identically");
     }
 
     // (e1) Caller policy: seekPlanet halts cleanly on permanent failure and stays checkpoint-valid.
@@ -194,8 +220,8 @@ void testTransactionalRollbackAndPolicies() {
         require(!bytes.empty() && loaded.status == planet::CheckpointStatus::Ok
                 && loaded.planet && loaded.planet->time == base.time,
                 "(e1) halted seekPlanet state remains checkpoint-valid");
-        require(planet::PhysicsModelVersion >= 15u,
-                "(e1) PhysicsModelVersion bumped to >= 15 after rheology/runtime contract updates");
+        require(planet::CheckpointSchemaVersion >= 31u && planet::PhysicsModelVersion >= 15u,
+                "(e1) CheckpointSchemaVersion >= 31 (double StratigraphicUnit::thicknessM) and PhysicsModelVersion >= 15");
         const auto staleV14 = planet::loadCheckpoint(planet::serializePlanet(out, 14u));
         require(staleV14.status == planet::CheckpointStatus::PhysicsModelMismatch && !staleV14.planet.has_value(),
                 "(e1) prior v14 checkpoints are rejected cleanly with PhysicsModelMismatch");

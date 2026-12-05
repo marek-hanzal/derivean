@@ -63,7 +63,7 @@ struct SlabCarbonLedger {
     std::vector<double>* reactiveSeafloorCaCellMol{nullptr};
 };
 
-using SlabCarbonStepFn = void (*)(const SlabCarbonLedger& ledger, const SubductionCarbonStep& step);
+using SlabCarbonStepFn = void (*)(const SlabCarbonLedger&, const SubductionCarbonStep&, std::span<const double>);
 
 struct ColumnLoadView {
     const grid::IcoGrid& grid;
