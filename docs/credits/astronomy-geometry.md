@@ -168,8 +168,9 @@ Veach, E., et al. (2005 onwards). *S2 Geometry*, C++ library, Google, Apache-2.0
 Sadourny, R. (1972). Conservative finite-difference approximations of the primitive equations on quasi-uniform spherical grids. *Monthly Weather Review* 100(2), 136–144. doi:10.1175/1520-0493(1972)100<0136:CFAOTP>2.3.CO;2
 
 Ronchi, C., Iacono, R., Paolucci, P. S. (1996). The "cubed sphere": a new method for the solution of partial differential equations in spherical geometry. *Journal of Computational Physics* 124(1), 93–114. doi:10.1006/jcph.1996.0047
-- **Model:** the gnomonic cube grid, and its equiangular mapping u = tan(π/4 · (2s − 1)).
-- **Used in:** `@simulation/src/geometry/fn/Projection.hpp:9`; `docs/handoff/geometry.md:13`, `:97`, `:98`.
+- **Model:** the gnomonic cube grid, and its equiangular mapping $u = \tan(\frac{\pi}{4}\,\xi)$, $v = \tan(\frac{\pi}{4}\,\eta)$ ($\xi = 2s - 1$) across six S2-oriented faces, extended smoothly into 3D ECEF aprons across cube-face edges and corners for the hierarchical terrain cascade.
+- **Used in:** `@simulation/src/geometry/type/CubedSphere.hpp`, `@simulation/src/geometry/fn/CubedSphere.hpp`, `@simulation/src/geometry/fn/CubedSphere.cpp`, `@simulation/src/geomorphology/fn/CascadeBuild.cpp`, `@simulation/src/geomorphology/fn/CascadeSample.cpp`; legacy `docs/handoff/geometry.md:13`, `:97`, `:98`.
+- **Checked by:** `@simulation/test/CascadeContracts.cpp` (`testCubedSphereProjection`, `testCubeFaceSeamContinuity`, `< 1e-12` round-trip and cross-face edge/corner continuity).
 
 ### Rančić, Purser and Mesinger 1996; Putman and Lin 2007; Lin 2004: why gnomonic, why equiangular
 Rančić, M., Purser, R. J., Mesinger, F. (1996). A global shallow-water model using an expanded spherical cube: gnomonic versus conformal coordinates. *Quarterly Journal of the Royal Meteorological Society* 122(532), 959–982. doi:10.1002/qj.49712253209

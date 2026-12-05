@@ -21,6 +21,7 @@ void testEncapsulationAndCausalityContracts();
 void testMultiResPreGatesContracts();
 void testTransactionalAndMetricContracts();
 void testGeologyPipelineContracts();
+void testCascadeContracts();
 void testMeshIndependence();
 void testLandscapeReconstructability();
 void testPurityAndContracts();
@@ -93,6 +94,7 @@ constexpr Test Tests[] = {
     {"testMultiResPreGatesContracts", testMultiResPreGatesContracts, "contracts", true},
     {"testTransactionalAndMetricContracts", testTransactionalAndMetricContracts, "contracts", true},
     {"testGeologyPipelineContracts", testGeologyPipelineContracts, "contracts", true},
+    {"testCascadeContracts", testCascadeContracts, "contracts", true},
     {"testMeshIndependence", testMeshIndependence, "invariance", true},
     {"testLandscapeReconstructability", testLandscapeReconstructability, "invariance", true},
     {"testPurityAndContracts", testPurityAndContracts, "contracts", true},
