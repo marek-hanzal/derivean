@@ -737,20 +737,47 @@ void recoverPlayer(Game& game) {
     if (lost) game.physics.returnPlayer(game.spawn);
 }
 
+constexpr uint64_t packHorizonTerrainRevision(uint64_t geologyRev,
+                                              uint64_t snapshotRev,
+                                              uint64_t depositRev) noexcept {
+    // Packs monotonic authoritative terrain revisions into a single 64-bit fence:
+    // [63..44] geologyRevision (20 bits), [43..22] planetSnapshotRevision (22 bits), [21..0] volcanicDepositRevision (22 bits).
+    return ((geologyRev & 0xFFFFFu) << 44)
+         | ((snapshotRev & 0x3FFFFFu) << 22)
+         | (depositRev & 0x3FFFFFu);
+}
+
 // Publishes the latest immutable concentric distant terrain LOD mesh and schedules non-blocking background rebuilds
-// on landing, teleport, geology commit, anchor shift, or horizontal travel > 96 m (zero frame-thread stall).
+// on landing, teleport, geology/snapshot/deposit update, cascade refinement, anchor shift, or travel > 96 m.
 void advanceHorizonMesh(Game& game, Frame& frame, bool forceRebuild) {
     constexpr double RebuildMoveMeters = 96.0;
     constexpr double CenterSnapMeters = 16.0;
 
+    // Publish any unthrottled planet snapshot update BEFORE revision comparison so stationary observers
+    // immediately observe authoritative surface/deposit updates without breaking GroundFlows' publication cadence.
+    if (!game.nature.planetSnapshot
+        || (game.groundFlows.pending.empty()
+            && game.nature.planetSnapshotRevision != game.nature.sphere.snapshotRevision)) {
+        game.nature.publishPlanetSnapshot();
+    }
+
     auto& hq = game.horizonJobs;
     const uint64_t geoRev = game.nature.sphere.geologyRevision;
+    const uint64_t snapRev = game.nature.planetSnapshotRevision;
+    const auto* snapDeposits = game.nature.planetSnapshot
+        ? planet::planetVolcanicDeposits(*game.nature.planetSnapshot)
+        : nullptr;
+    const uint64_t depRev = snapDeposits ? snapDeposits->revision : 0u;
+    const uint64_t terrainRev = packHorizonTerrainRevision(geoRev, snapRev, depRev);
     const uint64_t casRev = game.cascadeRevision;
+
     if (hq.finished) {
         for (auto& res : hq.finished->collect()) {
             if (res.ticket != hq.tickets) continue;
             hq.inFlight = false;
-            if (res.anchorEpoch == game.anchorEpoch && res.geologyRevision == geoRev
+            if (res.anchorEpoch == game.anchorEpoch
+                && res.geologyRevision == terrainRev
+                && res.cascadeRevision == casRev
                 && res.mesh && !res.mesh->empty()) {
                 hq.latest = std::move(res.mesh);
                 ++hq.publishedRevision;
@@ -761,15 +788,12 @@ void advanceHorizonMesh(Game& game, Frame& frame, bool forceRebuild) {
     const double eyeX = frame.eye[0];
     const double eyeZ = frame.eye[2];
     const double moved = std::hypot(eyeX - hq.lastCenterX, eyeZ - hq.lastCenterZ);
-    const bool hardStale = forceRebuild || hq.dirty || (hq.lastEpoch != game.anchorEpoch)
-                        || (hq.lastGeologyRevision != geoRev);
+    const bool snapshotStale = (hq.lastGeologyRevision != terrainRev);
     const bool cascadeStale = (hq.lastCascadeRevision != casRev);
+    const bool hardStale = forceRebuild || hq.dirty || (hq.lastEpoch != game.anchorEpoch) || snapshotStale;
     const bool needBuild = hardStale || cascadeStale || moved > RebuildMoveMeters;
 
     if (needBuild && (!hq.inFlight || hardStale)) {
-        if (game.nature.planetSnapshotRevision != game.nature.sphere.snapshotRevision || !game.nature.planetSnapshot) {
-            game.nature.publishPlanetSnapshot();
-        }
         if (auto planetSnap = game.nature.planetSnapshot) {
             const double cx = std::floor(eyeX / CenterSnapMeters + 0.5) * CenterSnapMeters;
             const double cz = std::floor(eyeZ / CenterSnapMeters + 0.5) * CenterSnapMeters;
@@ -781,7 +805,7 @@ void advanceHorizonMesh(Game& game, Frame& frame, bool forceRebuild) {
             hq.lastCenterX = cx;
             hq.lastCenterZ = cz;
             hq.lastEpoch = epoch;
-            hq.lastGeologyRevision = geoRev;
+            hq.lastGeologyRevision = terrainRev;
             hq.lastCascadeRevision = casRev;
 
             core::Workers* pool = game.nature.crew ? &*game.nature.crew : game.nature.bgCrew();
@@ -789,13 +813,13 @@ void advanceHorizonMesh(Game& game, Frame& frame, bool forceRebuild) {
                 hq.inFlight = true;
                 auto mailbox = hq.finished;
                 pool->submit([planetSnap = std::move(planetSnap), cascadeSnap = std::move(cascadeSnap),
-                              anchor, cx, cz, ticket, epoch, geoRev, casRev,
+                              anchor, cx, cz, ticket, epoch, terrainRev, casRev,
                               mailbox = std::move(mailbox)]() mutable {
                     auto mesh = std::make_shared<HorizonMeshData>(
                         buildHorizonMesh(*planetSnap, anchor, cx, cz, HorizonMeshConfig{}, cascadeSnap.get()));
                     mesh->anchorEpoch = epoch;
                     mesh->revision = ticket;
-                    mailbox->post(HorizonMeshJobResult{ticket, epoch, geoRev, casRev, std::move(mesh)});
+                    mailbox->post(HorizonMeshJobResult{ticket, epoch, terrainRev, casRev, std::move(mesh)});
                 }, 2);
             } else {
                 auto mesh = std::make_shared<HorizonMeshData>(

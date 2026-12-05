@@ -1,11 +1,17 @@
 // The binary mesher and collider boxes against a cell-by-cell walk, the oracle: the
 // same voxels must give the same quads and boxes in the same order, over chunks of every kind of ground.
 #include "voxel/type/Mesh.hpp"
+#include "game/type/Game.hpp"
+#include "geomorphology/fn/CascadeSample.hpp"
 #include "geometry/fn/TangentAnchor.hpp"
+#include "horizon/fn/HorizonHandoff.hpp"
+#include "horizon/type/CubeChunk.hpp"
 #include "planet/fn/Planet.hpp"
 #include "planet/fn/WorldQuery.hpp"
 #include "terrain/fn/BuildHorizonMesh.hpp"
 #include "terrain/fn/Terrain.hpp"
+#include "volcanism/fn/VolcanicDeposit.hpp"
+#include "voxel/constant/Materials.hpp"
 
 #include "Expect.hpp"
 
@@ -15,6 +21,7 @@
 #include <cstdlib>
 #include <iostream>
 #include <random>
+#include <thread>
 #include <unordered_set>
 
 using namespace derivean;
@@ -400,5 +407,371 @@ void testMesh() {
                   << ((mesh.indices.size() - mesh.terrainIndexCount) / 3) << " skirt), build="
                   << mesh.buildMs << " ms, curvErr50km=" << maxCurvErr50km << " m (land=" << landCount
                   << ", ocean=" << waterCount << ", ice=" << iceCount << "), 0 inter-ring cracks\n";
+
+        // 5. Verify live CascadeSampleProvider feeds into near-field FarCubes (`buildCubes`).
+        {
+            struct OffsetCascade final : geomorphology::CascadeSampleProvider {
+                const planet::Planet* basePlanet{};
+                double deltaM{40.0};
+                geomorphology::CascadeSurfaceSample sampleCascade(geometry::Vec3 u, double) const noexcept override {
+                    const terrain::TerrainColumn base = planet::samplePlanetTerrain(*basePlanet, u, nullptr, 0.0, nullptr);
+                    geomorphology::CascadeSurfaceSample s{};
+                    s.valid = true;
+                    s.elevationM = base.ground + deltaM;
+                    s.bedrockM = base.ground + deltaM;
+                    s.iceThicknessM = base.iceThicknessM;
+                    s.seaLevelM = base.seaLevel;
+                    return s;
+                }
+                uint64_t cascadeRevision() const noexcept override { return 1u; }
+            };
+            OffsetCascade mockCascade{};
+            mockCascade.basePlanet = &p;
+            const auto maxTopFaceY = [](const CubeColumn& col, int level) {
+                const double yEdge = yEdgeOf(level);
+                double best = -1e9;
+                for (const CubeChunk& ch : col.chunks) {
+                    const double baseY = double(ch.at.y) * CubeSide * yEdge;
+                    for (size_t i = 0; i < ch.faces.size(); i += FaceWords) {
+                        if (ch.faces[i] == 1 && ch.faces[i + 1] > 0) {
+                            best = std::max(best, baseY + double(ch.faces[i + 2]) * yEdge);
+                        }
+                    }
+                }
+                return best;
+            };
+            const CubeColumn bareCubes = buildCubes(p, anchor, {FinestCubes, 0, 0}, nullptr);
+            const CubeColumn casCubes = buildCubes(p, anchor, {FinestCubes, 0, 0}, &mockCascade);
+            const double topBare = maxTopFaceY(bareCubes, FinestCubes);
+            const double topCas = maxTopFaceY(casCubes, FinestCubes);
+            expect(topCas > topBare + 35.0 && topCas < topBare + 45.0,
+                   "Near-field FarCubes must sample live CascadeSampleProvider elevation deltas");
+        }
+    }
+
+    // 6. Authoritative FarCubes <-> HorizonTerrain handoff (moving, loading, partly loaded, fully settled)
+    //    AND stationary-observer invalidation + stale-job rejection on planetSnapshotRevision/deposit updates.
+    {
+        planet::Planet p = planet::evolveStandardPlanet(42, 0.0);
+        const auto& g = *p.grid;
+        const size_t n = size_t(g.cells);
+        p.state.magmaOceanClosed = true;
+        p.crust.magmaShare.assign(n, 0.0f);
+        p.crust.primordialMafic.assign(n, 0.0);
+        p.crust.felsic.resize(n);
+        p.crust.basalt.resize(n);
+        p.crust.sediment.resize(n);
+        p.crust.basaltSediment.assign(n, 0.0);
+        p.climate.surfaceKelvin = 288.0;
+        p.climate.temperature.assign(n, 288.0f);
+        p.climate.precipitation.assign(n, 0.8f);
+        p.ocean.seaLevel = 0.0;
+        p.ocean.surfaceWater = 0.0;
+        p.ocean.oceanWet.assign(n, 0u);
+        p.ocean.oceanMask.assign(n, 0.0f);
+        p.ocean.seaIce.assign(n, 0.0f);
+        p.ice.thicknessM.assign(n, 0.0f);
+        p.landform.reset();
+        p.riverWater.reset();
+        for (size_t i = 0; i < n; ++i) {
+            p.topography.elevation[i] = 450.0f;
+            p.crust.felsic[i] = 28'000.0 * g.area[i];
+            p.crust.basalt[i] = 8'000.0 * g.area[i];
+            p.crust.sediment[i] = 2.0 * g.area[i];
+        }
+
+        PlanetOptions opts{};
+        opts.seed = 42;
+        opts.age = p.time + p.pendingYears;
+        opts.cubeReach = 192;
+        opts.checkpointPublished = true;
+        opts.landingSphere = geometry::normalized({0.65, 0.55, 0.52});
+        Game game(opts, &p);
+        game.nature.sphere.geoSites.clear();
+        game.nature.sphere.volcanicFlows = {};
+        game.nature.sphere.volcanicFlows.initialized = true;
+        game.nature.sphere.volcanicFlows.solvedSeconds = game.calendar.seconds;
+        game.nature.sphere.planet.volcanicDeposits.reset();
+        game.nature.publishPlanetSnapshot();
+
+        const auto countVisibleVerts = [](const HorizonMeshData& m, const HorizonInnerClipBox& clip, double& maxVisDist) {
+            size_t vis = 0;
+            maxVisDist = 0.0;
+            for (const HorizonVertex& v : m.vertices) {
+                const double wx = m.origin[0] + double(v.pos[0]);
+                const double wz = m.origin[2] + double(v.pos[2]);
+                if (!clip.containsXZ(wx, wz)) {
+                    ++vis;
+                    maxVisDist = std::max(maxVisDist, std::hypot(double(v.pos[0]), double(v.pos[2])));
+                }
+            }
+            return vis;
+        };
+
+        Command cmd{};
+        cmd.active = true;
+        cmd.elapsed = 1.0 / 60.0;
+        cmd.direction = {0.0, 0.0, -1.0};
+
+        // Advance until horizon mesh arrives and FarCubes fully settles.
+        Frame frame{};
+        bool sawLoadingOrPartial = false;
+        size_t settledSteps = 0;
+        for (int i = 0; i < 600; ++i) {
+            frame = advance(game, cmd);
+            if (!frame.farReady) {
+                sawLoadingOrPartial = true;
+                const HorizonInnerClipBox partialClip = computeHorizonInnerClipBox(frame);
+                if (partialClip.active()) {
+                    const double halfX = 0.5 * (partialClip.maxX - partialClip.minX);
+                    const double halfZ = 0.5 * (partialClip.maxZ - partialClip.minZ);
+                    expect(halfX <= HorizonHandoffHalfExtentM + 1e-6 && halfZ <= HorizonHandoffHalfExtentM + 1e-6,
+                           "Loading/partial clip box must never exceed HorizonHandoffHalfExtentM");
+                }
+            }
+            if (frame.farReady && frame.horizonMesh && frame.horizonMeshRevision > 0 && frame.voxelBox) {
+                settledSteps = size_t(i + 1);
+                break;
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
+        expect(frame.farReady && frame.horizonMesh != nullptr && frame.horizonMeshRevision > 0 && frame.voxelBox,
+               "Landed Game must settle FarCubes and publish HorizonMeshData");
+        expect(frame.cubeLevels.size() == size_t(CubeLevelCount),
+               "Frame must publish only near-field FarCubes levels FinestCubes..CoarsestCubes");
+
+        double maxCubeHalfExtent = 0.0;
+        for (const auto& lv : frame.cubeLevels) {
+            expect(lv.level >= FinestCubes && lv.level <= CoarsestCubes,
+                   "FarCubes levels must stay capped at CoarsestCubes");
+            if (lv.box) {
+                maxCubeHalfExtent = std::max(maxCubeHalfExtent, 0.5 * (lv.box->max[0] - lv.box->min[0]));
+                maxCubeHalfExtent = std::max(maxCubeHalfExtent, 0.5 * (lv.box->max[2] - lv.box->min[2]));
+            }
+        }
+        expect(maxCubeHalfExtent <= HorizonHandoffHalfExtentM + 1e-6 && maxCubeHalfExtent >= HorizonHandoffHalfExtentM - 64.0,
+               "Settled FarCubes must span the near-field bridge up to HorizonHandoffHalfExtentM");
+
+        // Exercise synthetic empty/loading, voxel-only, partly-loaded, and oversized-level-14 frames.
+        {
+            const HorizonMeshData& hm = *frame.horizonMesh;
+            double maxD = 0.0;
+            Frame emptyF{};
+            emptyF.eye = frame.eye;
+            const HorizonInnerClipBox emptyClip = computeHorizonInnerClipBox(emptyF);
+            expect(!emptyClip.active() && countVisibleVerts(hm, emptyClip, maxD) == hm.vertices.size(),
+                   "Empty loading frame must leave 100% of HorizonMesh vertices visible");
+
+            Frame voxelOnlyF = emptyF;
+            voxelOnlyF.voxelBox = frame.voxelBox;
+            const HorizonInnerClipBox voxelClip = computeHorizonInnerClipBox(voxelOnlyF);
+            expect(voxelClip.active() && countVisibleVerts(hm, voxelClip, maxD) == hm.vertices.size(),
+                   "Voxel-only loading frame must fall back to voxelBox and keep all HorizonMesh vertices visible");
+
+            Frame partialF = voxelOnlyF;
+            partialF.cubeLevels.push_back({CoarsestCubes, 10, 5, 5,
+                LevelBox{{frame.eye[0] - 320.0, frame.eye[1] - 320.0, frame.eye[2] - 320.0},
+                         {frame.eye[0] + 320.0, frame.eye[1] + 320.0, frame.eye[2] + 320.0}}});
+            const HorizonInnerClipBox partClip = computeHorizonInnerClipBox(partialF);
+            expect(partClip.active() && (partClip.maxX - partClip.minX) < 650.0
+                       && countVisibleVerts(hm, partClip, maxD) > 18000,
+                   "Partly loaded frame must clip only the partial FarCubes box and render distant HorizonMesh");
+
+            Frame giantF = frame;
+            giantF.cubeLevels.push_back({14, 1, 1, 1,
+                LevelBox{{frame.eye[0] - 260e3, frame.eye[1] - 260e3, frame.eye[2] - 260e3},
+                         {frame.eye[0] + 260e3, frame.eye[1] + 260e3, frame.eye[2] + 260e3}}});
+            const HorizonInnerClipBox cappedClip = computeHorizonInnerClipBox(giantF);
+            expect(cappedClip.active() && 0.5 * (cappedClip.maxX - cappedClip.minX) <= HorizonHandoffHalfExtentM + 1e-6
+                       && countVisibleVerts(hm, cappedClip, maxD) > 15000,
+                   "HorizonInnerClipBox must reject/cap any oversized cube level to HorizonHandoffHalfExtentM");
+        }
+
+        // Fully settled landed frame: majority of 23,520 vertices (> 10,000, all outer rings out to 114.7 km) MUST be visible!
+        const HorizonInnerClipBox settledClip = computeHorizonInnerClipBox(frame);
+        expect(settledClip.active(), "Fully settled landed frame must have an active inner clip box");
+        expect(0.5 * (settledClip.maxX - settledClip.minX) <= HorizonHandoffHalfExtentM + 1e-6
+                   && 0.5 * (settledClip.maxZ - settledClip.minZ) <= HorizonHandoffHalfExtentM + 1e-6,
+               "Fully settled inner clip box half-extent must stay <= HorizonHandoffHalfExtentM");
+        double settledMaxVisDist = 0.0;
+        const size_t settledVisVerts = countVisibleVerts(*frame.horizonMesh, settledClip, settledMaxVisDist);
+        expect(frame.horizonMesh->vertices.size() == 23520, "Default HorizonMesh must have 23,520 vertices");
+        expect(settledVisVerts > 15000 && settledMaxVisDist >= 110000.0,
+               "Fully settled landed frame must render the majority (> 15,000 of 23,520) horizon vertices out to 114.7 km");
+
+        // Moving player: sub-threshold (64 m) keeps inner cutout sealed inside FarCubes; > 96 m (160 m) rebuilds.
+        {
+            const uint64_t revBeforeMove = frame.horizonMeshRevision;
+            Command moveNear = cmd;
+            moveNear.teleport = {frame.eye[0] + 64.0, frame.eye[1], frame.eye[2]};
+            Frame movedFrame = advance(game, moveNear);
+            for (int i = 0; i < 300 && !movedFrame.farReady; ++i) {
+                movedFrame = advance(game, cmd);
+                std::this_thread::sleep_for(std::chrono::milliseconds(5));
+            }
+            const HorizonInnerClipBox movedClip = computeHorizonInnerClipBox(movedFrame);
+            double movedMaxD = 0.0;
+            const size_t movedVis = countVisibleVerts(*movedFrame.horizonMesh, movedClip, movedMaxD);
+            expect(movedVis > 15000 && movedMaxD >= 110000.0,
+                   "Moving player frame must keep > 15,000 distant horizon vertices visible");
+            // Verify the 112 m inner cutout around mesh.origin remains enclosed by settled FarCubes.
+            const auto& hm = *movedFrame.horizonMesh;
+            expect(movedClip.minX < hm.origin[0] - hm.innerHalfExtentM
+                       && movedClip.maxX > hm.origin[0] + hm.innerHalfExtentM
+                       && movedClip.minZ < hm.origin[2] - hm.innerHalfExtentM
+                       && movedClip.maxZ > hm.origin[2] + hm.innerHalfExtentM,
+                   "Settled near-field FarCubes must fully enclose the HorizonMesh inner cutout during movement");
+
+            Command moveFar = cmd;
+            moveFar.teleport = {movedFrame.eye[0] + 160.0, movedFrame.eye[1], movedFrame.eye[2]};
+            frame = advance(game, moveFar);
+            for (int i = 0; i < 300; ++i) {
+                if (frame.farReady && frame.horizonMesh && frame.horizonMeshRevision > revBeforeMove) break;
+                frame = advance(game, cmd);
+                std::this_thread::sleep_for(std::chrono::milliseconds(5));
+            }
+            expect(frame.horizonMeshRevision > revBeforeMove,
+                   "Horizontal travel > 96 m must rebuild and re-center HorizonMesh");
+        }
+
+        // Stationary observer + authoritative surface/deposit update (`planetSnapshotRevision`) + stale-job rejection.
+        {
+            const Position eyeBefore = frame.eye;
+            const uint64_t geoRevBefore = game.nature.sphere.geologyRevision;
+            const uint64_t casRevBefore = game.cascadeRevision;
+            const uint64_t horizonRevBefore = frame.horizonMeshRevision;
+            const auto preMesh = frame.horizonMesh;
+            expect(preMesh != nullptr, "Pre-deposit horizon mesh must exist");
+
+            // Locate a non-skirt vertex inside the visible distant band (~2000 m east of mesh origin, outside 768 m clip).
+            const HorizonInnerClipBox preClip = computeHorizonInnerClipBox(frame);
+            size_t targetIdx = preMesh->vertices.size();
+            double bestDistSq = 1e30;
+            for (size_t i = 0; i < preMesh->vertices.size(); ++i) {
+                const HorizonVertex& v = preMesh->vertices[i];
+                if ((v.flags & HorizonFlagSkirt) != 0u) continue;
+                const double wx = preMesh->origin[0] + double(v.pos[0]);
+                const double wz = preMesh->origin[2] + double(v.pos[2]);
+                if (preClip.containsXZ(wx, wz)) continue;
+                const double d2 = (double(v.pos[0]) - 2000.0) * (double(v.pos[0]) - 2000.0)
+                                + double(v.pos[2]) * double(v.pos[2]);
+                if (d2 < bestDistSq) {
+                    bestDistSq = d2;
+                    targetIdx = i;
+                }
+            }
+            expect(targetIdx < preMesh->vertices.size(), "Must find a visible distant vertex near +2000 m east");
+            const HorizonVertex vBefore = preMesh->vertices[targetIdx];
+            expect((vBefore.flags & HorizonFlagMolten) == 0u, "Pre-deposit distant vertex must not be molten");
+            const double targetWx = preMesh->origin[0] + double(vBefore.pos[0]);
+            const double targetWz = preMesh->origin[2] + double(vBefore.pos[2]);
+            const geometry::Vec3 depDir = geometry::normalized(
+                game.anchor.up * game.anchor.radius + game.anchor.east * targetWx + game.anchor.south * targetWz);
+
+            // Publish an authoritative molten volcanic deposit patch at that visible distant vertex.
+            auto deposited = std::make_shared<volcanism::VolcanicDepositSnapshot>();
+            deposited->revision = 1;
+            auto region = std::make_shared<volcanism::VolcanicDepositRegion>();
+            region->anchor = geometry::anchorAt(depDir);
+            const Material moltenBasalt = material::moltenMaterial(Material::Basalt);
+            for (int dz = -2; dz <= 2; ++dz) {
+                for (int dx = -2; dx <= 2; ++dx) {
+                    auto& cell = volcanism::editVolcanicDepositCell(*region, volcanism::volcanicFlowCell(dx, dz));
+                    cell.lavaM = 35.0f;
+                    cell.lavaMaterial = moltenBasalt;
+                    cell.surfaceMaterial = moltenBasalt;
+                    cell.contactSeconds = 200.0f;
+                    cell.peakContactK = 1420.0f;
+                }
+            }
+            deposited->regions.push_back(std::move(region));
+            game.nature.sphere.volcanicFlows.deposits = deposited;
+            game.nature.sphere.planet.volcanicDeposits = deposited;
+            ++game.nature.sphere.snapshotRevision;
+            game.nature.publishPlanetSnapshot();
+
+            // Inject a stale pre-deposit job result matching the old ticket & revision: MUST be rejected!
+            auto staleSentinel = std::make_shared<HorizonMeshData>(*preMesh);
+            staleSentinel->origin[1] = -9999.0;
+            game.horizonJobs.inFlight = true;
+            game.horizonJobs.finished->post(HorizonMeshJobResult{
+                game.horizonJobs.tickets,
+                game.anchorEpoch,
+                game.horizonJobs.lastGeologyRevision,
+                game.cascadeRevision,
+                staleSentinel,
+            });
+
+            // Step stationary frames (zero movement, zero teleport, unchanged geologyRevision & cascadeRevision).
+            Command stationary{};
+            stationary.active = true;
+            stationary.elapsed = 1.0 / 60.0;
+            stationary.direction = {0.0, 0.0, -1.0};
+            for (int i = 0; i < 200; ++i) {
+                frame = advance(game, stationary);
+                expect(frame.horizonMesh && frame.horizonMesh->origin[1] != -9999.0,
+                       "Stale pre-deposit HorizonMeshJobResult must be rejected and never published");
+                if (frame.horizonMeshRevision > horizonRevBefore) break;
+                std::this_thread::sleep_for(std::chrono::milliseconds(5));
+            }
+
+            expect(std::hypot(frame.eye[0] - eyeBefore[0], frame.eye[2] - eyeBefore[2]) < 1e-2,
+                   "Observer must remain stationary during deposit invalidation test");
+            expect(game.nature.sphere.geologyRevision == geoRevBefore && game.cascadeRevision == casRevBefore,
+                   "Deposit update test must invalidate via planetSnapshotRevision without geology or cascade bump");
+            expect(frame.horizonMeshRevision > horizonRevBefore,
+                   "Stationary observer must automatically rebuild HorizonMesh when planetSnapshotRevision/deposit updates");
+
+            // Locate the corresponding vertex in the rebuilt mesh and verify the new molten deposit appears!
+            const auto& postMesh = *frame.horizonMesh;
+            double bestPostD2 = 1e30;
+            HorizonVertex vAfter{};
+            for (const HorizonVertex& v : postMesh.vertices) {
+                if ((v.flags & HorizonFlagSkirt) != 0u) continue;
+                const double wx = postMesh.origin[0] + double(v.pos[0]);
+                const double wz = postMesh.origin[2] + double(v.pos[2]);
+                const double d2 = (wx - targetWx) * (wx - targetWx) + (wz - targetWz) * (wz - targetWz);
+                if (d2 < bestPostD2) {
+                    bestPostD2 = d2;
+                    vAfter = v;
+                }
+            }
+            expect(bestPostD2 < 4.0 && (vAfter.flags & HorizonFlagMolten) != 0u
+                       && vAfter.color != vBefore.color,
+                   "Rebuilt HorizonMesh must reflect the newly published molten volcanic deposit at the visible distant location");
+
+            // Also verify stale cascadeRevision results are rejected and trigger a fresh rebuild.
+            const uint64_t revBeforeCascadeStale = frame.horizonMeshRevision;
+            const uint64_t oldCasRev = game.cascadeRevision;
+            auto staleCascadeMesh = std::make_shared<HorizonMeshData>(postMesh);
+            staleCascadeMesh->origin[1] = -8888.0;
+            game.cascade->setFocus(game.anchor.up, game.cascadeSource);
+            game.horizonJobs.inFlight = true;
+            game.horizonJobs.finished->post(HorizonMeshJobResult{
+                game.horizonJobs.tickets,
+                game.anchorEpoch,
+                game.horizonJobs.lastGeologyRevision,
+                oldCasRev,
+                staleCascadeMesh,
+            });
+            for (int i = 0; i < 200; ++i) {
+                frame = advance(game, stationary);
+                expect(frame.horizonMesh && frame.horizonMesh->origin[1] != -8888.0,
+                       "Stale pre-cascade HorizonMeshJobResult must be rejected and never published");
+                if (frame.horizonMeshRevision > revBeforeCascadeStale) break;
+                std::this_thread::sleep_for(std::chrono::milliseconds(5));
+            }
+            expect(frame.horizonMeshRevision > revBeforeCascadeStale,
+                   "Stationary observer must rebuild HorizonMesh when cascadeRevision advances");
+
+            std::cout << "horizon-handoff: settledSteps=" << settledSteps
+                      << " (sawLoading=" << (sawLoadingOrPartial ? "yes" : "no") << ")"
+                      << ", maxCubeHalf=" << maxCubeHalfExtent << " m"
+                      << ", settledVisibleVerts=" << settledVisVerts << "/" << frame.horizonMesh->vertices.size()
+                      << " (maxDist=" << settledMaxVisDist << " m)"
+                      << ", stationaryDepositFlags=" << vBefore.flags << "->" << vAfter.flags
+                      << " (rev " << horizonRevBefore << "->" << revBeforeCascadeStale
+                      << "->" << frame.horizonMeshRevision << ")\n";
+        }
     }
 }

@@ -51,7 +51,8 @@ uint8_t cornerOcc(bool e1, bool e2, bool diag) {
 
 } // namespace
 
-CubeColumn buildCubes(const planet::Planet& planet, const geometry::TangentAnchor& anchor, CubeKey key) {
+CubeColumn buildCubes(const planet::Planet& planet, const geometry::TangentAnchor& anchor, CubeKey key,
+                      const geomorphology::CascadeSampleProvider* cascade) {
     const auto start = std::chrono::steady_clock::now();
     CubeColumn result;
     result.key = key;
@@ -81,7 +82,7 @@ CubeColumn buildCubes(const planet::Planet& planet, const geometry::TangentAncho
             const double lx = originX + (i + 0.5) * edge;
             CubeColumnSample& cell = at(i, j);
             cell.dir = geometry::normalized(anchor.up * anchor.radius + anchor.east * lx + anchor.south * lz);
-            cell.col = planet::samplePlanetTerrain(planet, cell.dir, &hint, edge);
+            cell.col = planet::samplePlanetTerrain(planet, cell.dir, &hint, edge, cascade);
             cell.wet = cell.col.oceanConnected && cell.col.ground < sea - WetDepth;
             cell.top = int(std::floor(cell.col.ground / yEdge + 0.5));
             if (!cell.wet && cell.col.riverLevel > cell.col.ground) {

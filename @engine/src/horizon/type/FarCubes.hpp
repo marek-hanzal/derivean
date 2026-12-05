@@ -15,7 +15,11 @@ namespace derivean {
 
 class Nature;
 
-inline constexpr double CubeView = 260e3;   // m, coarsest horizon (fits cleanly inside HeightBlocks = 16 ring at CoarsestCubes = 14)
+// Shared authoritative handoff boundary (half-extent from observer, m) between near-field FarCubes
+// (levels FinestCubes..CoarsestCubes, up to 1536 m per side) and the smooth distant 3D HorizonMesh
+// (768 m .. 114.7 km). Both FarCubes and HorizonTerrainRenderer obey this single source of truth.
+inline constexpr double HorizonHandoffHalfExtentM = 768.0;
+inline constexpr double CubeView = HorizonHandoffHalfExtentM;
 inline constexpr int CubeBand = 4;          // overlap cubes beyond a level's box
 
 struct CubeSlot {

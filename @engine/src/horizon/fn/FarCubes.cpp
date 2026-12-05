@@ -1,4 +1,5 @@
 #include "horizon/type/FarCubes.hpp"
+#include "geomorphology/fn/CascadeSample.hpp"
 #include "nature/service/Nature.hpp"
 
 #include <algorithm>
@@ -13,7 +14,9 @@ constexpr double Foresight = 0.70;
 constexpr size_t MaxAddedPerFrame = 64;
 constexpr int BelowVoxels = 64;
 
-double reachOf(const FarCubes& far, int level) { return level == CoarsestCubes ? CubeView : far.reach * edgeOf(level); }
+double reachOf(const FarCubes& far, int level) {
+    return level == CoarsestCubes ? CubeView : std::min(far.reach * edgeOf(level), CubeView);
+}
 double sightOf(const FarCubes& far, int level) { return reachOf(far, level) + CubeBand * edgeOf(level); }
 CubeLevel& levelOf(FarCubes& far, int level) { return far.levels[size_t(level - FinestCubes)]; }
 int ringOf(Cell a, Cell b) { return std::max(std::abs(a.x - b.x), std::abs(a.z - b.z)); }
@@ -96,9 +99,9 @@ void build(FarCubes& far, Nature& nature, const geometry::TangentAnchor& anchor)
             slot->second.dirty = false;
             slot->second.ticket = ++far.tickets;
             ++far.flying;
-            pool->submit([planet = nature.planetSnapshot, anchor, box = far.finished,
+            pool->submit([planet = nature.planetSnapshot, cascade = nature.sphere.cascade, anchor, box = far.finished,
                           key = CubeKey{index, chunk.x, chunk.z}, ticket = far.tickets, epoch = far.epoch] {
-                CubeColumn built = buildCubes(*planet, anchor, key);
+                CubeColumn built = buildCubes(*planet, anchor, key, cascade.get());
                 built.ticket = ticket;
                 built.epoch = epoch;
                 box->post(std::move(built));
@@ -141,7 +144,10 @@ void advanceCubes(FarCubes& far, Nature& nature, const geometry::TangentAnchor& 
     for (int index = CoarsestCubes; index >= FinestCubes; --index) {
         CubeLevel& level = levelOf(far, index);
         const double reach = reachOf(far, index) * (level.active ? KeepFactor : 1.0);
-        if (clearance < reach && speed * Foresight < reach) plan(far, index, eye, delta);
+        // Keep the coarsest near-field bridge active under high-flying cameras so the 112 m HorizonMesh
+        // inner cutout directly beneath the camera stays covered while finer cube levels rest.
+        const bool keepBridge = (index == CoarsestCubes) && (clearance < 50e3) && (speed * Foresight < 2000.0);
+        if (keepBridge || (clearance < reach && speed * Foresight < reach)) plan(far, index, eye, delta);
         else if (level.active) rest(far, level, delta);
     }
     build(far, nature, anchor);

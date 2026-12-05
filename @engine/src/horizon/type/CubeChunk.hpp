@@ -7,7 +7,7 @@ namespace derivean {
 
 inline constexpr int CubeSide = 32;          // cubes along every edge of a chunk
 inline constexpr int FinestCubes = 1;        // 0.25 m; gentle 2x step from 0.125 m voxels
-inline constexpr int CoarsestCubes = 14;     // 2048 m cubes reaching 260 km horizon within HeightBlocks = 16 ring
+inline constexpr int CoarsestCubes = 5;      // 4 m cubes (0.5 m vertical step) bridging local voxels to distant HorizonMesh
 inline constexpr int CubeLevelCount = CoarsestCubes - FinestCubes + 1;
 inline constexpr size_t FarDataLevels = 5;   // 0..4 compatibility bucket array for Frame/HUD
 
@@ -51,7 +51,12 @@ struct CubeColumn {
     double milliseconds{};
 };
 
+namespace geomorphology {
+struct CascadeSampleProvider;
+} // namespace geomorphology
+
 // Direct lock-free 3D spherical cube column builder in the active ENU tangent frame.
-CubeColumn buildCubes(const planet::Planet& planet, const geometry::TangentAnchor& anchor, CubeKey key);
+CubeColumn buildCubes(const planet::Planet& planet, const geometry::TangentAnchor& anchor, CubeKey key,
+                      const geomorphology::CascadeSampleProvider* cascade = nullptr);
 
 } // namespace derivean

@@ -1,6 +1,5 @@
-// Cohesive authoritative concentric distant 3D terrain & ocean LOD renderer: SDL_GPU pipeline lifecycle,
-// cycling vertex/index buffer sync, settled inner cutout clip-box, and reversed-Z draw pass (274 lines).
 #include "horizon/service/HorizonTerrainRenderer.hpp"
+#include "horizon/fn/HorizonHandoff.hpp"
 
 #include <algorithm>
 #include <cstdio>
@@ -43,42 +42,18 @@ struct alignas(16) HorizonUniforms {
 };
 static_assert(sizeof(HorizonUniforms) == 11 * 16);
 
-// Computes the outermost contiguous settled box owned by TerrainRenderer (voxels + settled FarCubes) so
-// HorizonTerrain seamlessly fills everything outside it without z-fighting or interfering with WaterSheet bedDepth.
+// Translates the shared authoritative inner cutout box (local voxels + settled near-field FarCubes,
+// capped to HorizonHandoffHalfExtentM) into render space so HorizonTerrain owns [handoff .. 114.7 km].
 glm::vec4 computeSettledClipBox(const derivean::Frame& frame, const CameraMatrices& cam) {
-    struct Box2 {
-        double minX{1e9}, maxX{-1e9}, minZ{1e9}, maxZ{-1e9};
-        bool valid() const noexcept { return minX < maxX && minZ < maxZ; }
-    };
-    const auto holds = [](const Box2& outer, const Box2& inner) noexcept {
-        return outer.minX <= inner.minX && outer.minZ <= inner.minZ &&
-               outer.maxX >= inner.maxX && outer.maxZ >= inner.maxZ;
-    };
-
-    Box2 settled{};
-    if (frame.voxelBox) {
-        Box2 b{frame.voxelBox->min[0], frame.voxelBox->max[0], frame.voxelBox->min[2], frame.voxelBox->max[2]};
-        if (b.valid()) settled = b;
-    }
-    for (const auto& lv : frame.cubeLevels) {
-        if (lv.level < 1 || !lv.box) continue;
-        Box2 b{lv.box->min[0], lv.box->max[0], lv.box->min[2], lv.box->max[2]};
-        if (!b.valid()) continue;
-        if (!settled.valid() || holds(b, settled)) {
-            settled = b;
-        }
-    }
-    if (!settled.valid()) {
+    const derivean::HorizonInnerClipBox box = derivean::computeHorizonInnerClipBox(frame);
+    if (!box.active()) {
         return glm::vec4(1.0f, 1.0f, -1.0f, -1.0f); // inactive clip box
     }
-    // Inset slightly so a narrow overlap band seals any seam while reversed-Z depth bias lets settled cubes win.
-    const double span = std::min(settled.maxX - settled.minX, settled.maxZ - settled.minZ);
-    const double inset = std::min(2.0, span * 0.05);
     return glm::vec4(
-        float(settled.minX + inset - cam.renderOrigin[0]),
-        float(settled.minZ + inset - cam.renderOrigin[2]),
-        float(settled.maxX - inset - cam.renderOrigin[0]),
-        float(settled.maxZ - inset - cam.renderOrigin[2]));
+        float(box.minX - cam.renderOrigin[0]),
+        float(box.minZ - cam.renderOrigin[2]),
+        float(box.maxX - cam.renderOrigin[0]),
+        float(box.maxZ - cam.renderOrigin[2]));
 }
 
 } // namespace
