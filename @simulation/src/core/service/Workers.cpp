@@ -101,7 +101,15 @@ void Workers::TeamBarrier::sync(int teamSize) {
         arrived.store(0, std::memory_order_relaxed);
         epoch.store(next, std::memory_order_release);
     } else {
-        while (epoch.load(std::memory_order_acquire) < next) detail::cpuPause();
+        int spins = 0;
+        while (epoch.load(std::memory_order_acquire) < next) {
+            if (++spins >= 4096) {
+                spins = 0;
+                std::this_thread::yield();
+            } else {
+                detail::cpuPause();
+            }
+        }
     }
 }
 

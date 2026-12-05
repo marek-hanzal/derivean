@@ -9,7 +9,10 @@ namespace derivean {
 
 Nature::Nature(NatureOptions options, const planet::Planet* checkpoint,
                const NatureProgressCallback& onProgress, const std::atomic<bool>* cancel) {
-    const unsigned fastCount = options.threads ? options.threads : backgroundThreads();
+    const unsigned pCores = backgroundThreads();
+    // Workers participates on the calling thread, so reserve 1 P-core for main/UI/Metal.
+    const unsigned defaultFast = pCores >= 4 ? (pCores - 2) : (pCores > 1 ? pCores - 1 : 1);
+    const unsigned fastCount = options.threads ? options.threads : defaultFast;
     crew.emplace(fastCount, core::WorkerQos::Interactive, "derivean-fast");
     if (options.threads != 1) {
         const unsigned bgCount = options.threads ? std::clamp(options.threads, 1u, 2u) : efficiencyThreads();

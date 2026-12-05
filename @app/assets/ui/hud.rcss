@@ -384,12 +384,13 @@ button.danger:hover {
 .globe-sidebar {
     position: absolute;
     top: 16dp;
-    max-height: 95%;
+    bottom: 16dp;
+    padding: 2dp;
     width: 26%;
     max-width: 304dp;
     display: block;
     overflow-y: auto;
-    pointer-events: auto;
+    pointer-events: none;
 }
 
 #globe-controls {

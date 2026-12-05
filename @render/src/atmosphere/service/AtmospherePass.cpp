@@ -154,8 +154,8 @@ std::optional<float> cloudBaseAt(const CloudFieldCache& c, double x, double z) {
 bool AtmospherePass::init(GpuContext& gpu) {
     SDL_GPUDevice* dev = gpu.device();
 
-    noise_ = createCloudNoiseVolumes(dev);
-    if (!noise_.shapes || !noise_.details || !noise_.levels) return false;
+    // Defer 3D cloud noise volume baking until the first non-globe world render frame so startup
+    // on the interactive orbital globe avoids P-core contention and opens immediately.
     if (!field_.init(dev)) return false;
 
     shadowCascades_[0] = {14000.0f, 12.0, -1e9, glm::vec3(0.0f), glm::vec3(0.0f, 1.0f, 0.0f), 0.0};
@@ -265,6 +265,13 @@ bool AtmospherePass::init(GpuContext& gpu) {
     SDL_ReleaseGPUShader(dev, pVs);
     SDL_ReleaseGPUShader(dev, pFs);
     return precipPipeline_ != nullptr;
+}
+
+bool AtmospherePass::ensureNoiseVolumes(SDL_GPUDevice* device) {
+    if (noise_.shapes && noise_.details && noise_.levels) return true;
+    if (!device) return false;
+    noise_ = createCloudNoiseVolumes(device);
+    return noise_.shapes != nullptr && noise_.details != nullptr && noise_.levels != nullptr;
 }
 
 void AtmospherePass::reset() {
@@ -439,6 +446,12 @@ void AtmospherePass::updateCloudShadows(SDL_GPUCommandBuffer* cmd, const GpuCont
         return;
     }
 
+    if (!ensureNoiseVolumes(gpu.device())) {
+        ioShadow.cloudPlace0 = glm::vec4(0.0f);
+        ioShadow.cloudPlace1 = glm::vec4(0.0f);
+        return;
+    }
+
     const glm::vec3 activeLightDir = sunLit ? sunDir : (moonLit ? moonDir : glm::vec3(0.0f, 1.0f, 0.0f));
     const float groundY = float(frame.ground.value_or(frame.sphere.seaLevel));
     const glm::vec4 vortex = makeTornadoVortex(frame, cam, elapsedSec);
@@ -598,8 +611,10 @@ void AtmospherePass::drawHalfResAtmosphere(SDL_GPUCommandBuffer* cmd, const GpuC
         SDL_EndGPURenderPass(pass);
     }
 
+    const bool hasNoise = ensureNoiseVolumes(gpu.device());
+
     // 1. Half-res 1:1 3D Volumetric Cloud Raymarch + Temporal Reprojection Resolve.
-    if (cloudsActive_) {
+    if (cloudsActive_ && hasNoise) {
         const float sunElev = sky.sunDirAndEclipse.y;
         const float nightMix = std::clamp((0.04f - sunElev) / 0.14f, 0.0f, 1.0f);
         const float auStr = sky.auroraParams.w * nightMix;
@@ -715,14 +730,14 @@ void AtmospherePass::drawHalfResAtmosphere(SDL_GPUCommandBuffer* cmd, const GpuC
     }
 
     // 2. Optional 3D Volumetric Supercell Tornado & Plinian Volcanic Eruption Column into half-res gpu.fogColor() (0 ms when inactive).
-    const bool drewTornado = stormFx.drawTornado(
+    const bool drewTornado = hasNoise && stormFx.drawTornado(
         cmd, gpu, frame, cam, sky, currentSky_, cloudsActive_, elapsedSec,
         field_.bandsTexture(), noise_.shapes, noise_.details, noise_.levels);
-    const bool drewVolcano = stormFx.drawVolcanoPlume(
+    const bool drewVolcano = hasNoise && stormFx.drawVolcanoPlume(
         cmd, gpu, cam, sky, currentSky_, cloudsActive_, elapsedSec, drewTornado,
         field_.bandsTexture(), noise_.shapes, noise_.details, noise_.levels, resolvedCloudsTexture(gpu));
-    const bool drewCurrent = flows.drawCurrent(cmd, gpu, cam, sky, currentSky_, cloudsActive_,
-                                               drewTornado || drewVolcano, noise_.shapes, resolvedCloudsTexture(gpu), elapsedSec);
+    const bool drewCurrent = hasNoise && flows.drawCurrent(cmd, gpu, cam, sky, currentSky_, cloudsActive_,
+                                                           drewTornado || drewVolcano, noise_.shapes, resolvedCloudsTexture(gpu), elapsedSec);
     const bool hasVolumetricFx = drewTornado || drewVolcano || drewCurrent;
 
     // 3. Half-res Heterogeneous Wispy Valley Fog & Rainbow pass (layered over tornado/volcano when active).

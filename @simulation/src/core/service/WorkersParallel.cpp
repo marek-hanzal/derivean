@@ -59,9 +59,9 @@ bool Workers::tryWorkSlot(int ceiling) {
                     if (tid + 1 == team_.maxThreads)
                         activeSlotsMask_.fetch_and(~TeamSlotBit, std::memory_order_release);
                     uint32_t e = team_.enroll.load(std::memory_order_acquire);
-                    while ((e & 0x80000000u) == 0) {
-                        detail::cpuPause();
-                        e = team_.enroll.load(std::memory_order_acquire);
+                    for (int spins = 0; (e & 0x80000000u) == 0; e = team_.enroll.load(std::memory_order_acquire)) {
+                        if (++spins >= 4096) { spins = 0; std::this_thread::yield(); }
+                        else detail::cpuPause();
                     }
                     const int teamSize = int(e & 0x7FFFFFFFu);
                     {
@@ -201,7 +201,10 @@ void Workers::runTeamRaw(int maxThreads, const void* body,
         [&]() noexcept { invoke(body, 0, 1, local); }();
         return;
     }
-    while ((team_.header.load(std::memory_order_acquire) & 0x3FFFFULL) != 0) detail::cpuPause();
+    for (int spins = 0; (team_.header.load(std::memory_order_acquire) & 0x3FFFFULL) != 0; ) {
+        if (++spins >= 4096) { spins = 0; std::this_thread::yield(); }
+        else detail::cpuPause();
+    }
     team_.header.fetch_add((1ULL << 18) + 2ULL, std::memory_order_relaxed);
     team_.maxThreads = maxP;
     team_.priority = priority;
@@ -228,7 +231,10 @@ void Workers::runTeamRaw(int maxThreads, const void* body,
     [&]() noexcept { invoke(body, 0, teamSize, team_.barrier); }();
 
     const int helpers = teamSize - 1;
-    while (team_.finished.load(std::memory_order_acquire) < helpers) detail::cpuPause();
+    for (int spins = 0; team_.finished.load(std::memory_order_acquire) < helpers; ) {
+        if (++spins >= 4096) { spins = 0; std::this_thread::yield(); }
+        else detail::cpuPause();
+    }
     team_.header.fetch_and(~3ULL, std::memory_order_release);
     teamBusy_.store(false, std::memory_order_release);
 }

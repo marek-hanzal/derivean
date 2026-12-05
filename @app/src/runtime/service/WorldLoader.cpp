@@ -32,8 +32,7 @@ bool isCheckpointCacheDisabledByEnv() {
         && std::strcmp(val, "FALSE") != 0;
 }
 
-void populateTelemetry(LoadProgress& out, const planet::Planet& planet) {
-    const planet::PlanetSummary s = planet::summarizePlanet(planet);
+void applyTelemetry(LoadProgress& out, const planet::PlanetSummary& s) {
     out.surfaceKelvin = s.surfaceKelvin;
     out.co2Bar = s.co2Bar;
     out.landPct = 100.0 * s.landFraction;
@@ -41,6 +40,10 @@ void populateTelemetry(LoadProgress& out, const planet::Planet& planet) {
     out.hasOcean = s.hasOcean;
     out.magmaOceanClosed = s.magmaOceanClosed;
     out.eventCount = s.eventCount;
+}
+
+void populateTelemetry(LoadProgress& out, const planet::Planet& planet) {
+    applyTelemetry(out, planet::summarizePlanet(planet));
 }
 
 } // namespace
@@ -154,6 +157,9 @@ void WorldLoader::launchEvolutionLocked(Request request, std::shared_ptr<const p
                 const double rate = emaRate > 0.0 ? (0.65 * emaRate + 0.35 * avgRate) : avgRate;
                 if (rate > 1e-6) eta = std::max(0.0, (1.0 - runFrac) / rate);
             }
+            const std::optional<planet::PlanetSummary> summary = planet
+                ? std::optional{planet::summarizePlanet(*planet)}
+                : std::nullopt;
             std::lock_guard lock(mutex_);
             progress_.phase = ph;
             progress_.fraction = clamped;
@@ -163,7 +169,7 @@ void WorldLoader::launchEvolutionLocked(Request request, std::shared_ptr<const p
             progress_.etaSeconds = eta;
             progress_.active = (ph == LoaderPhase::Evolving || ph == LoaderPhase::Landing);
             progress_.stopRequested = stopRequested_.load(std::memory_order_relaxed);
-            if (planet) populateTelemetry(progress_, *planet);
+            if (summary) applyTelemetry(progress_, *summary);
             lastProgressAt_ = now;
         };
 
@@ -186,10 +192,12 @@ void WorldLoader::launchEvolutionLocked(Request request, std::shared_ptr<const p
         try {
             // Match coordinator thread QoS to Interactive pool workers so tid=0 stays on P-cores.
             core::Workers::setCurrentThreadHints(core::WorkerQos::Interactive, "derivean-ldr");
-            // Workers participates on the calling thread, so spawn P-1 helpers (total P threads = P-cores)
-            // instead of P+1 to prevent an E-core straggler from stalling every multigrid/CG barrier.
+            // Workers participates on the calling thread; during interactive live-globe evolution (!autoLand)
+            // reserve 1 P-core for main/UI/Metal to avoid P-core oversubscription against spin barriers.
             const unsigned threads = backgroundThreads();
-            const unsigned workerThreads = threads > 1 ? threads - 1 : 0;
+            const unsigned workerThreads = (!request.autoLand && threads >= 4)
+                ? (threads - 2)
+                : (threads > 1 ? threads - 1 : 0);
             core::Workers pool(workerThreads, core::WorkerQos::Interactive, "derivean-evo");
 
             // Check on-disk checkpoint store only when disk cache reads are enabled and strictly newer than
@@ -250,8 +258,15 @@ void WorldLoader::launchEvolutionLocked(Request request, std::shared_ptr<const p
                             if (!request.autoLand) {
                                 const auto now = std::chrono::steady_clock::now();
                                 if (std::chrono::duration<double>(now - lastMeshAt).count() >= kLiveGlobeIntervalSec) {
-                                    publishGlobe(*p.planet, &pool, /*fullDetail=*/false);
-                                    lastMeshAt = now;
+                                    bool pendingUnconsumed = false;
+                                    {
+                                        std::lock_guard lock(mutex_);
+                                        pendingUnconsumed = liveGlobe_.has_value();
+                                    }
+                                    if (!pendingUnconsumed) {
+                                        publishGlobe(*p.planet, &pool, /*fullDetail=*/false);
+                                        lastMeshAt = std::chrono::steady_clock::now();
+                                    }
                                 }
                             }
                             const double stepAge = p.currentYears;
@@ -339,6 +354,9 @@ void WorldLoader::launchEvolutionLocked(Request request, std::shared_ptr<const p
             std::fprintf(stderr, "[loader] Planet evolution failed with unknown exception\n");
         }
 
+        const std::optional<planet::PlanetSummary> finalSummary = finalPlanet
+            ? std::optional{planet::summarizePlanet(*finalPlanet)}
+            : std::nullopt;
         std::lock_guard lock(mutex_);
         const bool wasCancelled = cancel_.load(std::memory_order_relaxed);
         if (builtWorld && !wasCancelled) {
@@ -352,7 +370,7 @@ void WorldLoader::launchEvolutionLocked(Request request, std::shared_ptr<const p
             progress_.active = false;
             progress_.stopRequested = false;
         } else if (finalPlanet && !wasCancelled && !discarded_) {
-            const planet::PlanetSummary fSum = planet::planetMeta(*finalPlanet);
+            const planet::PlanetSummary& fSum = *finalSummary;
             rememberCheckpointLocked(finalPlanet);
             pausedPlanet_ = finalPlanet;
             pausedGlobeMesh_ = std::move(finalMesh);
@@ -380,7 +398,7 @@ void WorldLoader::launchEvolutionLocked(Request request, std::shared_ptr<const p
             progress_.etaSeconds = 0.0;
             progress_.active = false;
             progress_.stopRequested = false;
-            populateTelemetry(progress_, *finalPlanet);
+            applyTelemetry(progress_, fSum);
         } else {
             failed_ = !discarded_ && !wasCancelled;
             phase_ = LoaderPhase::Idle;

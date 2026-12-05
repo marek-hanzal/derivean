@@ -1,8 +1,9 @@
-// IEEE 802.3 CRC-32 and sliding-window LZ77 block compression (Ziv & Lempel 1977; docs/credits/numerics.md).
+// IEEE 802.3 CRC-32 (slicing-by-8) and sliding-window LZ77 block compression (Ziv & Lempel 1977; docs/credits/numerics.md).
 #include "core/fn/ByteCodec.hpp"
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cstring>
 
 namespace derivean::core {
@@ -19,74 +20,124 @@ inline uint32_t readU32(const uint8_t* p) {
     return v;
 }
 
+inline uint64_t readU64(const uint8_t* p) {
+    uint64_t v;
+    std::memcpy(&v, p, sizeof(v));
+    return v;
+}
+
 inline uint32_t hash4(uint32_t v) {
     return (v * 2654435761u) >> (32u - HashBits);
 }
 
-inline void writeExtraLength(std::vector<uint8_t>& out, size_t extra) {
+inline uint8_t* writeExtraLength(uint8_t* op, size_t extra) {
     while (extra >= 255) {
-        out.push_back(255);
+        *op++ = 255;
         extra -= 255;
     }
-    out.push_back(uint8_t(extra));
+    *op++ = uint8_t(extra);
+    return op;
+}
+
+inline size_t extendMatch(const uint8_t* ref, const uint8_t* cur, size_t maxLen) {
+    size_t len = MinMatch;
+    if constexpr (std::endian::native == std::endian::little) {
+        while (len + 8 <= maxLen) {
+            const uint64_t diff = readU64(ref + len) ^ readU64(cur + len);
+            if (diff != 0) return len + size_t(std::countr_zero(diff) >> 3);
+            len += 8;
+        }
+    }
+    while (len < maxLen && ref[len] == cur[len]) ++len;
+    return len;
 }
 
 } // namespace
 
 uint32_t crc32Bytes(std::span<const uint8_t> data) {
     static const auto table = [] {
-        std::array<uint32_t, 256> t{};
+        std::array<std::array<uint32_t, 256>, 8> t{};
         for (uint32_t i = 0; i < 256; ++i) {
             uint32_t c = i;
             for (int b = 0; b < 8; ++b)
                 c = (c & 1u) ? (0xEDB88320u ^ (c >> 1)) : (c >> 1);
-            t[i] = c;
+            t[0][i] = c;
+        }
+        for (size_t k = 1; k < 8; ++k) {
+            for (uint32_t i = 0; i < 256; ++i) {
+                const uint32_t prev = t[k - 1][i];
+                t[k][i] = (prev >> 8) ^ t[0][prev & 0xFFu];
+            }
         }
         return t;
     }();
     uint32_t crc = 0xFFFFFFFFu;
-    for (uint8_t byte : data) crc = table[(crc ^ byte) & 0xFFu] ^ (crc >> 8);
+    const uint8_t* p = data.data();
+    const size_t n = data.size();
+    size_t i = 0;
+    if constexpr (std::endian::native == std::endian::little) {
+        while (i + 8 <= n) {
+            const uint32_t lo = crc ^ readU32(p + i);
+            const uint32_t hi = readU32(p + i + 4);
+            crc = table[7][lo & 0xFFu]
+                ^ table[6][(lo >> 8) & 0xFFu]
+                ^ table[5][(lo >> 16) & 0xFFu]
+                ^ table[4][(lo >> 24) & 0xFFu]
+                ^ table[3][hi & 0xFFu]
+                ^ table[2][(hi >> 8) & 0xFFu]
+                ^ table[1][(hi >> 16) & 0xFFu]
+                ^ table[0][(hi >> 24) & 0xFFu];
+            i += 8;
+        }
+    }
+    for (; i < n; ++i) crc = table[0][(crc ^ p[i]) & 0xFFu] ^ (crc >> 8);
     return crc ^ 0xFFFFFFFFu;
 }
 
 std::vector<uint8_t> compressBlock(std::span<const uint8_t> raw) {
     std::vector<uint8_t> out;
     if (raw.empty()) return out;
-    out.reserve(raw.size() / 2 + 64);
+    const size_t n = raw.size();
+    // Exact worst-case bound for this token format (matches consume >=4B for <=3B overhead; only extra-length runs expand).
+    out.resize(n + n / 255 + 64);
+    uint8_t* const outBase = out.data();
+    uint8_t* op = outBase;
 
     std::vector<uint32_t> table(HashSize, 0);
-    const uint8_t* src = raw.data();
-    const size_t n = raw.size();
+    const uint8_t* const src = raw.data();
     const size_t limit = n > 12 ? n - 12 : 0;
 
     size_t anchor = 0;
     size_t pos = 0;
 
     while (pos < limit) {
-        const uint32_t h = hash4(readU32(src + pos));
+        const uint32_t cur = readU32(src + pos);
+        const uint32_t h = hash4(cur);
         const size_t ref = table[h];
         table[h] = uint32_t(pos);
 
-        if (ref >= pos || (pos - ref) > MaxDistance || readU32(src + ref) != readU32(src + pos)) {
+        if (ref >= pos || (pos - ref) > MaxDistance || readU32(src + ref) != cur) {
             ++pos;
             continue;
         }
 
-        size_t matchLen = MinMatch;
-        while (pos + matchLen < n && src[ref + matchLen] == src[pos + matchLen]) ++matchLen;
+        const size_t matchLen = extendMatch(src + ref, src + pos, n - pos);
 
         const size_t litLen = pos - anchor;
         const size_t dist = pos - ref;
         const uint8_t litTok = uint8_t(std::min<size_t>(litLen, 15));
         const uint8_t matTok = uint8_t(std::min<size_t>(matchLen - MinMatch, 15));
-        out.push_back(uint8_t((litTok << 4) | matTok));
+        *op++ = uint8_t((litTok << 4) | matTok);
 
-        if (litLen >= 15) writeExtraLength(out, litLen - 15);
-        if (litLen > 0) out.insert(out.end(), src + anchor, src + pos);
+        if (litLen >= 15) op = writeExtraLength(op, litLen - 15);
+        if (litLen > 0) {
+            std::memcpy(op, src + anchor, litLen);
+            op += litLen;
+        }
 
-        out.push_back(uint8_t(dist & 0xFFu));
-        out.push_back(uint8_t((dist >> 8) & 0xFFu));
-        if (matchLen - MinMatch >= 15) writeExtraLength(out, matchLen - MinMatch - 15);
+        *op++ = uint8_t(dist & 0xFFu);
+        *op++ = uint8_t((dist >> 8) & 0xFFu);
+        if (matchLen - MinMatch >= 15) op = writeExtraLength(op, matchLen - MinMatch - 15);
 
         pos += matchLen;
         anchor = pos;
@@ -95,9 +146,13 @@ std::vector<uint8_t> compressBlock(std::span<const uint8_t> raw) {
 
     const size_t tailLen = n - anchor;
     const uint8_t litTok = uint8_t(std::min<size_t>(tailLen, 15));
-    out.push_back(uint8_t(litTok << 4));
-    if (tailLen >= 15) writeExtraLength(out, tailLen - 15);
-    if (tailLen > 0) out.insert(out.end(), src + anchor, src + n);
+    *op++ = uint8_t(litTok << 4);
+    if (tailLen >= 15) op = writeExtraLength(op, tailLen - 15);
+    if (tailLen > 0) {
+        std::memcpy(op, src + anchor, tailLen);
+        op += tailLen;
+    }
+    out.resize(size_t(op - outBase));
     return out;
 }
 
@@ -147,7 +202,18 @@ std::optional<std::vector<uint8_t>> decompressBlock(std::span<const uint8_t> com
             }
         }
         if (matchLen > expectedSize - dp) return std::nullopt;
-        for (size_t k = 0; k < matchLen; ++k) dst[dp + k] = dst[dp - dist + k];
+        if (dist >= matchLen) {
+            std::memcpy(dst + dp, dst + dp - dist, matchLen);
+        } else if (dist >= 8) {
+            size_t k = 0;
+            while (k + 8 <= matchLen) {
+                std::memcpy(dst + dp + k, dst + dp - dist + k, 8);
+                k += 8;
+            }
+            for (; k < matchLen; ++k) dst[dp + k] = dst[dp - dist + k];
+        } else {
+            for (size_t k = 0; k < matchLen; ++k) dst[dp + k] = dst[dp - dist + k];
+        }
         dp += matchLen;
     }
 

@@ -69,9 +69,12 @@ void WorldRenderer::recordScene(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* outTa
                                 std::vector<SDL_GPUTransferBuffer*>& frameStaging) {
     SDL_GPUDevice* dev = gpu_.device();
     if (opts.globeMode && (frame || globe_.hasMesh())) {
-        if (frame && frame->globalWeather) {
+        const bool needMesh = globe_.needsMeshSync(opts.globeView.flatMap);
+        const bool needWx = frame && frame->globalWeather;
+        if (needMesh || needWx) {
             SDL_GPUCopyPass* copy = SDL_BeginGPUCopyPass(cmd);
-            globe_.syncWeather(dev, copy, *frame->globalWeather);
+            if (needMesh) globe_.syncMesh(dev, copy, opts.globeView.flatMap);
+            if (needWx) globe_.syncWeather(dev, copy, *frame->globalWeather);
             SDL_EndGPUCopyPass(copy);
         }
         stormFx_.reset();
@@ -111,6 +114,9 @@ void WorldRenderer::recordScene(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* outTa
     }
     const CameraMatrices cam = buildCameraMatrices(adjustedCam, renderOrigin_);
     renderOrigin_ = cam.renderOrigin;
+
+    // Lazily bake 3D cloud noise volumes once on the first landed world frame (never during globe startup/evolution).
+    atmosphere_.ensureNoiseVolumes(dev);
 
     // Consolidate ALL per-frame GPU buffer & texture uploads into a single pre-pass copy pass (zero mid-frame command buffers).
     SDL_GPUCopyPass* copy = SDL_BeginGPUCopyPass(cmd);

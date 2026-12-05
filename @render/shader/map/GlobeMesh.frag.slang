@@ -158,13 +158,16 @@ float4 fsMain(FSIn input) : SV_Target0 {
     waterColor = lerp(waterColor, float3(0.24, 0.48, 0.52), marginLine * 0.32);
 
     float seaIce = saturate(input.oceanFlow.z) * isWater;
-    float floeTex = noise3(sphereN * 140.0) * 0.55 + noise3(rotOctave(sphereN) * 320.0) * 0.45;
-    float iceField = seaIce + (floeTex - 0.5) * 0.16 * smoothstep(0.08, 0.45, seaIce);
-    float packIce = smoothstep(0.32, 0.58, iceField) * isWater;
-    float iceMargin = (1.0 - smoothstep(0.0, 0.09, abs(iceField - 0.42))) * isWater * smoothstep(0.15, 0.35, seaIce);
-    float3 packIceCol = lerp(float3(0.30, 0.49, 0.64), float3(0.66, 0.78, 0.87), smoothstep(0.35, 0.92, seaIce));
-    waterColor = lerp(waterColor, packIceCol, packIce * 0.76);
-    waterColor = lerp(waterColor, float3(0.74, 0.88, 0.96), iceMargin * 0.35);
+    float packIce = 0.0;
+    if (seaIce > 0.001) {
+        float floeTex = noise3(sphereN * 140.0) * 0.55 + noise3(rotOctave(sphereN) * 320.0) * 0.45;
+        float iceField = seaIce + (floeTex - 0.5) * 0.16 * smoothstep(0.08, 0.45, seaIce);
+        packIce = smoothstep(0.32, 0.58, iceField) * isWater;
+        float iceMargin = (1.0 - smoothstep(0.0, 0.09, abs(iceField - 0.42))) * isWater * smoothstep(0.15, 0.35, seaIce);
+        float3 packIceCol = lerp(float3(0.30, 0.49, 0.64), float3(0.66, 0.78, 0.87), smoothstep(0.35, 0.92, seaIce));
+        waterColor = lerp(waterColor, packIceCol, packIce * 0.76);
+        waterColor = lerp(waterColor, float3(0.74, 0.88, 0.96), iceMargin * 0.35);
+    }
 
     float3 landColor = srgbToLin(inColor);
     float3 baseAlbedo = lerp(landColor, waterColor, isWater);
@@ -433,22 +436,25 @@ float4 fsMain(FSIn input) : SV_Target0 {
     float shore = exp(-abs(aboveWater) / 40.0) * waterMask * ((lens == 0) ? 0.22 : 0.26);
 
     // OVATION Prime auroral ovals on the night hemisphere (Natural lit mode).
-    float3 magDipole = u.auroraDipole.xyz;
-    float magLat = abs(asin(clamp(dot(sphereN, magDipole), -1.0, 1.0)));
-    float3 rawNoon = u.sun.xyz - magDipole * dot(u.sun.xyz, magDipole);
-    float3 noonDir = rawNoon / max(length(rawNoon), 1e-4);
-    float3 magHoriz = sphereN - magDipole * dot(sphereN, magDipole);
-    float3 magUnit = magHoriz / max(length(magHoriz), 1e-4);
-    float midnight = -dot(magUnit, noonDir);
-    float targetLat = u.auroraDipole.w - 0.061 * midnight;
-    float dLat = (magLat - targetLat) / max(u.auroraParams.x, 0.025);
-    float magLon = atan2(dot(magUnit, cross(magDipole, noonDir)), dot(magUnit, noonDir));
-    float shimmer = 0.65 + 0.35 * sin(magLon * 11.0 + u.auroraParams.w * 0.55 + sin(magLon * 5.0 - u.auroraParams.w * 0.3) * 1.6);
-    float mltGain = 0.38 + 0.92 * saturate(midnight * 0.5 + 0.5);
-    float ovalMask = exp(-dLat * dLat) * (1.0 - smoothstep(-0.18, 0.06, sunSphere)) * mltGain * shimmer;
-    float3 auroraCol = lerp(float3(0.08, 0.18, 0.95), float3(0.03, 0.88, 0.20), u.auroraParams.z)
-                     + float3(0.55, 0.02, 0.05) * smoothstep(0.6, 1.6, abs(dLat)) * 0.35;
-    float3 auroraGlow = auroraCol * ovalMask * saturate(u.auroraParams.y * 0.38) * ((lens == 0 && !flatLit) ? 1.0 : 0.0);
+    float3 auroraGlow = float3(0.0);
+    if (u.auroraParams.y > 0.001 && lens == 0 && !flatLit) {
+        float3 magDipole = u.auroraDipole.xyz;
+        float magLat = abs(asin(clamp(dot(sphereN, magDipole), -1.0, 1.0)));
+        float3 rawNoon = u.sun.xyz - magDipole * dot(u.sun.xyz, magDipole);
+        float3 noonDir = rawNoon / max(length(rawNoon), 1e-4);
+        float3 magHoriz = sphereN - magDipole * dot(sphereN, magDipole);
+        float3 magUnit = magHoriz / max(length(magHoriz), 1e-4);
+        float midnight = -dot(magUnit, noonDir);
+        float targetLat = u.auroraDipole.w - 0.061 * midnight;
+        float dLat = (magLat - targetLat) / max(u.auroraParams.x, 0.025);
+        float magLon = atan2(dot(magUnit, cross(magDipole, noonDir)), dot(magUnit, noonDir));
+        float shimmer = 0.65 + 0.35 * sin(magLon * 11.0 + u.auroraParams.w * 0.55 + sin(magLon * 5.0 - u.auroraParams.w * 0.3) * 1.6);
+        float mltGain = 0.38 + 0.92 * saturate(midnight * 0.5 + 0.5);
+        float ovalMask = exp(-dLat * dLat) * (1.0 - smoothstep(-0.18, 0.06, sunSphere)) * mltGain * shimmer;
+        float3 auroraCol = lerp(float3(0.08, 0.18, 0.95), float3(0.03, 0.88, 0.20), u.auroraParams.z)
+                         + float3(0.55, 0.02, 0.05) * smoothstep(0.6, 1.6, abs(dLat)) * 0.35;
+        auroraGlow = auroraCol * ovalMask * saturate(u.auroraParams.y * 0.38);
+    }
 
     float3 rgb = baseAlbedo * ((dayLight + nightLight) * sunTint + twilightGlow) + magmaGlow + auroraGlow + diagEmissive + rim;
     float dayVis = 0.35 + 0.65 * dayMask;

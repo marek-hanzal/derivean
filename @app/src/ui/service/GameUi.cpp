@@ -255,6 +255,15 @@ void GameUi::destroy() {
     activeCache_.clear();
     lastScaleBarDp_ = -1.0;
     lastLegendLens_ = -1;
+    lastEvoRefresh_ = -1.0;
+    lastEvoPhase_ = LoaderPhase::Idle;
+    lastEvoStopReq_ = false;
+    lastEvoHasMesh_ = false;
+    lastEvoBarWidth_.clear();
+    lastLoadingBarWidth_.clear();
+    lastEventCount_ = 0;
+    lastEventSeed_ = 0;
+    lastEventTailAge_ = -1.0;
     hasHoverTerrain_ = false;
     globeHoverHint_ = {};
     pinPosCache_.fill({});
@@ -421,10 +430,13 @@ void GameUi::updateEvolutionBar(const LoadProgress* loadProgress, uint64_t world
     }
     setText("evo-eta", etaBuf);
 
-    if (auto* fill = doc_->GetElementById("evo-bar-fill")) {
-        char wbuf[24];
-        std::snprintf(wbuf, sizeof(wbuf), "%.1f%%", pct);
-        fill->SetProperty("width", wbuf);
+    char wbuf[24];
+    std::snprintf(wbuf, sizeof(wbuf), "%.1f%%", pct);
+    if (lastEvoBarWidth_ != wbuf) {
+        if (auto* fill = doc_->GetElementById("evo-bar-fill")) {
+            fill->SetProperty("width", wbuf);
+            lastEvoBarWidth_ = wbuf;
+        }
     }
 
     char telBuf[200];
@@ -475,10 +487,21 @@ void GameUi::updatePlanetaryEvents(const derivean::planet::Planet* planet) {
     if (!planet || derivean::planet::planetEvents(*planet).empty()) {
         setVisible("globe-events-card", false);
         eventHasTarget_.fill(false);
+        lastEventCount_ = 0;
+        lastEventSeed_ = 0;
+        lastEventTailAge_ = -1.0;
         return;
     }
     setVisible("globe-events-card", true);
     const auto& evs = derivean::planet::planetEvents(*planet);
+    const auto meta = derivean::planet::planetMeta(*planet);
+    const double tailAge = std::visit([](const auto& p) { return p.ageYears; }, evs.back().payload);
+    if (evs.size() == lastEventCount_ && meta.seed == lastEventSeed_ && tailAge == lastEventTailAge_) {
+        return;
+    }
+    lastEventCount_ = evs.size();
+    lastEventSeed_ = meta.seed;
+    lastEventTailAge_ = tailAge;
     setText("globe-events-count", std::to_string(evs.size()));
 
     int row = 0;
@@ -593,7 +616,8 @@ void GameUi::update(const derivean::Frame* frame, const derivean::planet::Planet
     setVisible("globe-geology-card", ready && inspectorMode);
     setVisible("globe-time-card", ready && inspectorMode);
     setVisible("globe-weather-card", ready && inspectorMode && !input.globeVolcanoes);
-    setVisible("globe-events-card", globeVisible && inspectorMode);
+    const bool hasPlanetaryEvents = spherePlanet && !derivean::planet::planetEvents(*spherePlanet).empty();
+    setVisible("globe-events-card", globeVisible && inspectorMode && hasPlanetaryEvents);
     setVisible("btn-globe-pins", ready);
     setVisible("btn-globe-scale", ready);
     setVisible("btn-globe-centre", ready);
@@ -605,16 +629,30 @@ void GameUi::update(const derivean::Frame* frame, const derivean::planet::Planet
         setVisible("globe-volcano-pin", false);
         setVisible("globe-volcano-card", false);
     }
-    if (!ready && !liveGlobeActive) {
+    const double now = sys_.GetElapsedTime();
+    const LoaderPhase curEvoPhase = loadProgress ? loadProgress->phase : LoaderPhase::Idle;
+    const bool curEvoStopReq = loadProgress ? loadProgress->stopRequested : false;
+    const bool evoStateChanged = (curEvoPhase != lastEvoPhase_) || (curEvoStopReq != lastEvoStopReq_) || (hasPlanetMesh != lastEvoHasMesh_);
+    const bool evoRefreshDue = !ready && ((now - lastEvoRefresh_ >= 0.08) || evoStateChanged || input.menuOpen);
+    if (evoRefreshDue) {
+        lastEvoRefresh_ = now;
+        lastEvoPhase_ = curEvoPhase;
+        lastEvoStopReq_ = curEvoStopReq;
+        lastEvoHasMesh_ = hasPlanetMesh;
+    }
+    if (!ready && !liveGlobeActive && evoRefreshDue) {
         char lbuf[160];
         std::snprintf(lbuf, sizeof(lbuf), "Evolving Seed %llu (%s) &amp; atmosphere...",
                       static_cast<unsigned long long>(worldSeed), formatEpochLabel(worldAge).c_str());
         setText("loading-status", lbuf);
         const float pct = loadProgress ? std::clamp(loadProgress->fraction * 100.0f, 0.0f, 100.0f) : 0.0f;
-        if (auto* fill = doc_->GetElementById("loading-bar-fill")) {
-            char wbuf[24];
-            std::snprintf(wbuf, sizeof(wbuf), "%.1f%%", pct);
-            fill->SetProperty("width", wbuf);
+        char wbuf[24];
+        std::snprintf(wbuf, sizeof(wbuf), "%.1f%%", pct);
+        if (lastLoadingBarWidth_ != wbuf) {
+            if (auto* fill = doc_->GetElementById("loading-bar-fill")) {
+                fill->SetProperty("width", wbuf);
+                lastLoadingBarWidth_ = wbuf;
+            }
         }
         char etaBuf[40]{};
         if (loadProgress && loadProgress->etaSeconds >= 0.0) {
@@ -647,12 +685,14 @@ void GameUi::update(const derivean::Frame* frame, const derivean::planet::Planet
         setText("loading-detail", dbuf);
     }
     if (!ready) {
-        char mbuf[96];
-        std::snprintf(mbuf, sizeof(mbuf), "Seed %llu · %s",
-                      static_cast<unsigned long long>(worldSeed),
-                      formatEpochLabel(loadProgress ? loadProgress->currentYears : worldAge).c_str());
-        setText("menu-world-info", mbuf);
-        setText("btn-toggle-audio", audio.muted ? "Audio: Muted" : "Audio: On");
+        if (evoRefreshDue) {
+            char mbuf[96];
+            std::snprintf(mbuf, sizeof(mbuf), "Seed %llu · %s",
+                          static_cast<unsigned long long>(worldSeed),
+                          formatEpochLabel(loadProgress ? loadProgress->currentYears : worldAge).c_str());
+            setText("menu-world-info", mbuf);
+            setText("btn-toggle-audio", audio.muted ? "Audio: Muted" : "Audio: On");
+        }
 
         if (liveGlobeActive && !input.menuOpen) {
             constexpr double kRadToDeg = 180.0 / 3.14159265358979323846;
@@ -736,15 +776,16 @@ void GameUi::update(const derivean::Frame* frame, const derivean::planet::Planet
                             ? "Hover globe to inspect.<br/>Click any point to land there."
                             : "Hover globe to inspect.<br/>Press Space to pause &amp; choose landing site.");
             }
-            if (inspectorMode) updatePlanetaryEvents(spherePlanet);
-            if (showEvoBar) updateEvolutionBar(loadProgress, worldSeed);
+            if (evoRefreshDue) {
+                if (inspectorMode) updatePlanetaryEvents(spherePlanet);
+                if (showEvoBar) updateEvolutionBar(loadProgress, worldSeed);
+            }
         }
     }
 
     const bool inspectRising = input.showInspect && !wasInspectOpen_;
     wasInspectOpen_ = input.showInspect;
 
-    const double now = sys_.GetElapsedTime();
     if (ready && (now - lastHudRefresh_ >= 0.08 || input.menuOpen || input.globeOpen || inspectRising)) {
         lastHudRefresh_ = now;
         constexpr double kRadToDeg = 180.0 / 3.14159265358979323846;
@@ -1143,16 +1184,9 @@ void GameUi::update(const derivean::Frame* frame, const derivean::planet::Planet
 
 void GameUi::render(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* swapchain, uint32_t pxW, uint32_t pxH) {
     if (!ctx_) return;
-    SDL_GPUColorTargetInfo target{};
-    target.texture = swapchain;
-    target.load_op = SDL_GPU_LOADOP_LOAD;
-    target.store_op = SDL_GPU_STOREOP_STORE;
-
-    SDL_GPURenderPass* pass = SDL_BeginGPURenderPass(cmd, &target, 1, nullptr);
-    renderer_.beginFrame(cmd, pass, pxW, pxH);
+    renderer_.beginRecord(pxW, pxH);
     ctx_->Render();
-    renderer_.endFrame();
-    SDL_EndGPURenderPass(pass);
+    renderer_.flushAndDraw(cmd, swapchain);
 }
 
 } // namespace derivean::app

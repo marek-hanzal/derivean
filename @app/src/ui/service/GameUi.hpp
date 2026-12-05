@@ -151,6 +151,15 @@ private:
     uint32_t lastH_{};
     float lastScale_{1.0f};
     double lastHudRefresh_{};
+    double lastEvoRefresh_{-1.0};
+    LoaderPhase lastEvoPhase_{LoaderPhase::Idle};
+    bool lastEvoStopReq_{false};
+    bool lastEvoHasMesh_{false};
+    std::string lastEvoBarWidth_;
+    std::string lastLoadingBarWidth_;
+    size_t lastEventCount_{0};
+    uint64_t lastEventSeed_{0};
+    double lastEventTailAge_{-1.0};
 };
 
 } // namespace derivean::app

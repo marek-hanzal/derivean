@@ -22,7 +22,7 @@ namespace {
 
 double thickness(const grid::IcoGrid& grid, const std::vector<double>& amount, const grid::TriangleSample& tri) {
     double total = 0.0;
-    for (int k = 0; k < 3; ++k) total += tri.w[k] * amount[tri.v[k]] / grid.area[tri.v[k]];
+    for (int k = 0; k < 3; ++k) if (tri.w[k] > 0.0) total += tri.w[k] * amount[tri.v[k]] / grid.area[tri.v[k]];
     return total;
 }
 
@@ -62,6 +62,7 @@ TerrainColumn sampleTerrain(const TerrainContext& ctx, const grid::TriangleSampl
                           && ctx.topography.elevation.size() == size_t(grid.cells);
     column.basaltM = 0.0;
     for (int k = 0; k < 3; ++k) {
+        if (tri.w[k] <= 0.0) continue;
         const size_t i = size_t(tri.v[k]);
         const double weight = tri.w[k] / grid.area[i];
         const double basaltScale = (canEvalLoad && ctx.crust.basalt[i] > 0.0)
@@ -85,11 +86,12 @@ TerrainColumn sampleTerrain(const TerrainContext& ctx, const grid::TriangleSampl
 
     geometry::Vec3 gradient;
     if (!ctx.topography.macroGrad.empty())
-        for (int k = 0; k < 3; ++k) gradient = gradient + ctx.topography.macroGrad[tri.v[k]] * tri.w[k];
+        for (int k = 0; k < 3; ++k) if (tri.w[k] > 0.0) gradient = gradient + ctx.topography.macroGrad[tri.v[k]] * tri.w[k];
     if (!primordial) {
         const bool hasBSed = !ctx.crust.basaltSediment.empty();
         double compactedCover = 0.0;
         for (int k = 0; k < 3; ++k) {
+            if (tri.w[k] <= 0.0) continue;
             const size_t i = size_t(tri.v[k]);
             const double invA = 1.0 / grid.area[i];
             const double felSolidM = ctx.crust.sediment[i] * invA;

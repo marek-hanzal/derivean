@@ -35,6 +35,8 @@ struct CloudFieldCache {
 class AtmospherePass {
 public:
     bool init(GpuContext& gpu);
+    // Lazily bakes the 3D cloud Worley/Perlin noise volumes on the first non-globe world frame.
+    bool ensureNoiseVolumes(SDL_GPUDevice* device);
     void reset();
     void destroy(SDL_GPUDevice* device);
 

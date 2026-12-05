@@ -1,4 +1,4 @@
-// Cohesive RmlUi 6.3 SystemInterface (SDL3), FileInterface (embedded binary), and RenderInterface (SDL_GPU) (~330 lines).
+// Cohesive RmlUi 6.3 SystemInterface (SDL3), FileInterface (embedded binary), and batched SDL_GPU RenderInterface (456 lines).
 #include "ui/service/RmlGpuBackend.hpp"
 #include "gpu/type/GpuContext.hpp"
 #include "resource/fn/AppResources.hpp"
@@ -21,6 +21,10 @@ struct alignas(16) UiVertUniforms {
 struct alignas(16) UiFragUniforms {
     glm::vec4 flags{};
 };
+
+inline uint32_t align16(uint32_t v) {
+    return (v + 15u) & ~15u;
+}
 
 std::string normalizePath(const Rml::String& raw) {
     std::string s = raw;
@@ -200,50 +204,177 @@ void RmlGpuRenderer::destroy() {
         if (t) SDL_ReleaseGPUTexture(device_, t);
     }
     textures_.clear();
+    for (auto* b : deferredReleaseBufs_) SDL_ReleaseGPUBuffer(device_, b);
+    deferredReleaseBufs_.clear();
+    for (auto* b : prevReleaseBufs_) SDL_ReleaseGPUBuffer(device_, b);
+    prevReleaseBufs_.clear();
+    for (auto* t : deferredReleaseTexs_) SDL_ReleaseGPUTexture(device_, t);
+    deferredReleaseTexs_.clear();
+    for (auto* t : prevReleaseTexs_) SDL_ReleaseGPUTexture(device_, t);
+    prevReleaseTexs_.clear();
+    pendingBufUploads_.clear();
+    pendingBufBytes_.clear();
+    pendingTexUploads_.clear();
+    pendingTexBytes_.clear();
+    frameDraws_.clear();
+    if (uploadStaging_) { SDL_ReleaseGPUTransferBuffer(device_, uploadStaging_); uploadStaging_ = nullptr; }
+    uploadStagingCap_ = 0;
     if (whiteTex_) { SDL_ReleaseGPUTexture(device_, whiteTex_); whiteTex_ = nullptr; }
     if (sampler_) { SDL_ReleaseGPUSampler(device_, sampler_); sampler_ = nullptr; }
     if (pipeline_) { SDL_ReleaseGPUGraphicsPipeline(device_, pipeline_); pipeline_ = nullptr; }
     device_ = nullptr;
 }
 
-void RmlGpuRenderer::beginFrame(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, uint32_t width, uint32_t height) {
-    activeCmd_ = cmd;
-    activePass_ = pass;
+void RmlGpuRenderer::beginRecord(uint32_t width, uint32_t height) {
     viewW_ = std::max(width, 1u);
     viewH_ = std::max(height, 1u);
     proj_ = glm::orthoRH_ZO(0.0f, float(viewW_), float(viewH_), 0.0f, -1.0f, 1.0f);
     scissorEnabled_ = false;
     scissorRect_ = {0, 0, int(viewW_), int(viewH_)};
-
-    SDL_BindGPUGraphicsPipeline(activePass_, pipeline_);
-    SDL_SetGPUScissor(activePass_, &scissorRect_);
+    frameDraws_.clear();
 }
 
-void RmlGpuRenderer::endFrame() {
-    activeCmd_ = nullptr;
-    activePass_ = nullptr;
+void RmlGpuRenderer::flushAndDraw(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* swapchain) {
+    if (!device_ || !cmd || !swapchain) return;
+
+    // 1. Batch all pending CompileGeometry & GenerateTexture uploads into ONE pre-pass copy pass on `cmd`.
+    if (!pendingBufUploads_.empty() || !pendingTexUploads_.empty()) {
+        const uint32_t bufBytes = align16(uint32_t(pendingBufBytes_.size()));
+        const uint32_t texBytes = uint32_t(pendingTexBytes_.size());
+        const uint32_t totalBytes = bufBytes + texBytes;
+        if (totalBytes > 0) {
+            if (!uploadStaging_ || uploadStagingCap_ < totalBytes) {
+                if (uploadStaging_) SDL_ReleaseGPUTransferBuffer(device_, uploadStaging_);
+                const uint32_t allocBytes = std::max<uint32_t>({totalBytes, uploadStagingCap_ * 2u, 256u * 1024u});
+                SDL_GPUTransferBufferCreateInfo tbinfo{SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD, allocBytes, 0};
+                uploadStaging_ = SDL_CreateGPUTransferBuffer(device_, &tbinfo);
+                uploadStagingCap_ = uploadStaging_ ? allocBytes : 0u;
+            }
+            if (uploadStaging_) {
+                if (auto* dst = static_cast<uint8_t*>(SDL_MapGPUTransferBuffer(device_, uploadStaging_, true))) {
+                    if (!pendingBufBytes_.empty()) {
+                        std::memcpy(dst, pendingBufBytes_.data(), pendingBufBytes_.size());
+                    }
+                    if (!pendingTexBytes_.empty()) {
+                        std::memcpy(dst + bufBytes, pendingTexBytes_.data(), pendingTexBytes_.size());
+                    }
+                    SDL_UnmapGPUTransferBuffer(device_, uploadStaging_);
+
+                    SDL_GPUCopyPass* copy = SDL_BeginGPUCopyPass(cmd);
+                    for (const auto& u : pendingBufUploads_) {
+                        SDL_GPUTransferBufferLocation src{uploadStaging_, u.srcOffset};
+                        SDL_GPUBufferRegion region{u.dst, 0, u.size};
+                        SDL_UploadToGPUBuffer(copy, &src, &region, false);
+                    }
+                    for (const auto& t : pendingTexUploads_) {
+                        SDL_GPUTextureTransferInfo src{};
+                        src.transfer_buffer = uploadStaging_;
+                        src.offset = bufBytes + t.srcOffset;
+                        src.pixels_per_row = t.width;
+                        src.rows_per_layer = t.height;
+                        SDL_GPUTextureRegion region{};
+                        region.texture = t.dst;
+                        region.w = t.width;
+                        region.h = t.height;
+                        region.d = 1;
+                        SDL_UploadToGPUTexture(copy, &src, &region, false);
+                    }
+                    SDL_EndGPUCopyPass(copy);
+                }
+            }
+        }
+        pendingBufUploads_.clear();
+        pendingBufBytes_.clear();
+        pendingTexUploads_.clear();
+        pendingTexBytes_.clear();
+    }
+
+    // 2. Replay all recorded UI draw calls inside a single render pass.
+    if (!frameDraws_.empty()) {
+        SDL_GPUColorTargetInfo target{};
+        target.texture = swapchain;
+        target.load_op = SDL_GPU_LOADOP_LOAD;
+        target.store_op = SDL_GPU_STOREOP_STORE;
+
+        SDL_GPURenderPass* pass = SDL_BeginGPURenderPass(cmd, &target, 1, nullptr);
+        SDL_BindGPUGraphicsPipeline(pass, pipeline_);
+
+        SDL_Rect activeScissor{-1, -1, -1, -1};
+        SDL_GPUTexture* activeTex = nullptr;
+
+        for (const auto& d : frameDraws_) {
+            if (d.scissor.w <= 0 || d.scissor.h <= 0) continue;
+            if (d.scissor.x != activeScissor.x || d.scissor.y != activeScissor.y ||
+                d.scissor.w != activeScissor.w || d.scissor.h != activeScissor.h) {
+                activeScissor = d.scissor;
+                SDL_SetGPUScissor(pass, &activeScissor);
+            }
+            if (d.tex != activeTex) {
+                activeTex = d.tex;
+                SDL_GPUTextureSamplerBinding bind{activeTex, sampler_};
+                SDL_BindGPUFragmentSamplers(pass, 0, &bind, 1);
+            }
+
+            UiVertUniforms vu{};
+            vu.proj = proj_;
+            vu.translateAndFlags = glm::vec4(d.tx, d.ty, d.hasTex, 0.0f);
+            UiFragUniforms fu{glm::vec4(d.hasTex, 0.0f, 0.0f, 0.0f)};
+            SDL_PushGPUVertexUniformData(cmd, 0, &vu, sizeof(vu));
+            SDL_PushGPUFragmentUniformData(cmd, 0, &fu, sizeof(fu));
+
+            SDL_GPUBufferBinding vbind{d.vbo, 0};
+            SDL_BindGPUVertexBuffers(pass, 0, &vbind, 1);
+            SDL_GPUBufferBinding ibind{d.ibo, 0};
+            SDL_BindGPUIndexBuffer(pass, &ibind, SDL_GPU_INDEXELEMENTSIZE_32BIT);
+            SDL_DrawGPUIndexedPrimitives(pass, d.indexCount, 1, 0, 0, 0);
+        }
+        SDL_EndGPURenderPass(pass);
+    }
+
+    // 3. Release resources retired on the previous frame (safely past `cmd` submission) and stage this frame's releases.
+    for (auto* b : prevReleaseBufs_) SDL_ReleaseGPUBuffer(device_, b);
+    prevReleaseBufs_.clear();
+    for (auto* t : prevReleaseTexs_) SDL_ReleaseGPUTexture(device_, t);
+    prevReleaseTexs_.clear();
+    prevReleaseBufs_.swap(deferredReleaseBufs_);
+    prevReleaseTexs_.swap(deferredReleaseTexs_);
 }
 
 Rml::CompiledGeometryHandle RmlGpuRenderer::CompileGeometry(Rml::Span<const Rml::Vertex> vertices, Rml::Span<const int> indices) {
     if (!device_ || vertices.empty() || indices.empty()) return 0;
-    GpuGeometry g{};
-    g.vbo = derivean::render::createBufferWithData(device_, SDL_GPU_BUFFERUSAGE_VERTEX,
-                                                   vertices.data(), uint32_t(vertices.size() * sizeof(Rml::Vertex)));
-    g.ibo = derivean::render::createBufferWithData(device_, SDL_GPU_BUFFERUSAGE_INDEX,
-                                                   indices.data(), uint32_t(indices.size() * sizeof(int)));
-    g.indexCount = uint32_t(indices.size());
-    if (!g.vbo || !g.ibo) {
-        if (g.vbo) SDL_ReleaseGPUBuffer(device_, g.vbo);
-        if (g.ibo) SDL_ReleaseGPUBuffer(device_, g.ibo);
+    const uint32_t vbBytes = uint32_t(vertices.size() * sizeof(Rml::Vertex));
+    const uint32_t ibBytes = uint32_t(indices.size() * sizeof(int));
+
+    SDL_GPUBufferCreateInfo vinfo{};
+    vinfo.usage = SDL_GPU_BUFFERUSAGE_VERTEX;
+    vinfo.size = vbBytes;
+    SDL_GPUBuffer* vbo = SDL_CreateGPUBuffer(device_, &vinfo);
+
+    SDL_GPUBufferCreateInfo iinfo{};
+    iinfo.usage = SDL_GPU_BUFFERUSAGE_INDEX;
+    iinfo.size = ibBytes;
+    SDL_GPUBuffer* ibo = SDL_CreateGPUBuffer(device_, &iinfo);
+
+    if (!vbo || !ibo) {
+        if (vbo) SDL_ReleaseGPUBuffer(device_, vbo);
+        if (ibo) SDL_ReleaseGPUBuffer(device_, ibo);
         return 0;
     }
+
+    const uint32_t vbOff = align16(uint32_t(pendingBufBytes_.size()));
+    const uint32_t ibOff = align16(vbOff + vbBytes);
+    pendingBufBytes_.resize(size_t(ibOff) + ibBytes);
+    std::memcpy(pendingBufBytes_.data() + vbOff, vertices.data(), vbBytes);
+    std::memcpy(pendingBufBytes_.data() + ibOff, indices.data(), ibBytes);
+    pendingBufUploads_.push_back({vbo, vbOff, vbBytes});
+    pendingBufUploads_.push_back({ibo, ibOff, ibBytes});
+
     const Rml::CompiledGeometryHandle id = nextGeomId_++;
-    geoms_[id] = g;
+    geoms_[id] = {vbo, ibo, uint32_t(indices.size())};
     return id;
 }
 
 void RmlGpuRenderer::RenderGeometry(Rml::CompiledGeometryHandle geometry, Rml::Vector2f translation, Rml::TextureHandle texture) {
-    if (!activeCmd_ || !activePass_) return;
     auto it = geoms_.find(geometry);
     if (it == geoms_.end()) return;
     const GpuGeometry& g = it->second;
@@ -256,31 +387,16 @@ void RmlGpuRenderer::RenderGeometry(Rml::CompiledGeometryHandle geometry, Rml::V
             hasTex = 1.0f;
         }
     }
-
-    UiVertUniforms vu{};
-    vu.proj = proj_;
-    vu.translateAndFlags = glm::vec4(translation.x, translation.y, hasTex, 0.0f);
-    UiFragUniforms fu{glm::vec4(hasTex, 0.0f, 0.0f, 0.0f)};
-
-    SDL_PushGPUVertexUniformData(activeCmd_, 0, &vu, sizeof(vu));
-    SDL_PushGPUFragmentUniformData(activeCmd_, 0, &fu, sizeof(fu));
-
-    SDL_GPUTextureSamplerBinding bind{tex, sampler_};
-    SDL_BindGPUFragmentSamplers(activePass_, 0, &bind, 1);
-
-    SDL_GPUBufferBinding vbind{g.vbo, 0};
-    SDL_BindGPUVertexBuffers(activePass_, 0, &vbind, 1);
-    SDL_GPUBufferBinding ibind{g.ibo, 0};
-    SDL_BindGPUIndexBuffer(activePass_, &ibind, SDL_GPU_INDEXELEMENTSIZE_32BIT);
-    SDL_DrawGPUIndexedPrimitives(activePass_, g.indexCount, 1, 0, 0, 0);
+    const SDL_Rect scissor = scissorEnabled_ ? scissorRect_ : SDL_Rect{0, 0, int(viewW_), int(viewH_)};
+    frameDraws_.push_back({g.vbo, g.ibo, g.indexCount, tex, hasTex, translation.x, translation.y, scissor});
 }
 
 void RmlGpuRenderer::ReleaseGeometry(Rml::CompiledGeometryHandle geometry) {
     auto it = geoms_.find(geometry);
     if (it == geoms_.end()) return;
     if (device_) {
-        if (it->second.vbo) SDL_ReleaseGPUBuffer(device_, it->second.vbo);
-        if (it->second.ibo) SDL_ReleaseGPUBuffer(device_, it->second.ibo);
+        if (it->second.vbo) deferredReleaseBufs_.push_back(it->second.vbo);
+        if (it->second.ibo) deferredReleaseBufs_.push_back(it->second.ibo);
     }
     geoms_.erase(it);
 }
@@ -291,8 +407,28 @@ Rml::TextureHandle RmlGpuRenderer::LoadTexture(Rml::Vector2i&, const Rml::String
 
 Rml::TextureHandle RmlGpuRenderer::GenerateTexture(Rml::Span<const Rml::byte> source, Rml::Vector2i dims) {
     if (!device_ || dims.x <= 0 || dims.y <= 0) return 0;
-    SDL_GPUTexture* tex = derivean::render::createTextureRgba8(device_, source.data(), uint32_t(dims.x), uint32_t(dims.y), false);
+    const uint32_t w = uint32_t(dims.x);
+    const uint32_t h = uint32_t(dims.y);
+    const uint32_t byteSize = w * h * 4u;
+    if (source.size() < byteSize) return 0;
+
+    SDL_GPUTextureCreateInfo tinfo{};
+    tinfo.type = SDL_GPU_TEXTURETYPE_2D;
+    tinfo.format = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
+    tinfo.usage = SDL_GPU_TEXTUREUSAGE_SAMPLER;
+    tinfo.width = w;
+    tinfo.height = h;
+    tinfo.layer_count_or_depth = 1;
+    tinfo.num_levels = 1;
+    tinfo.sample_count = SDL_GPU_SAMPLECOUNT_1;
+    SDL_GPUTexture* tex = SDL_CreateGPUTexture(device_, &tinfo);
     if (!tex) return 0;
+
+    const uint32_t off = align16(uint32_t(pendingTexBytes_.size()));
+    pendingTexBytes_.resize(size_t(off) + byteSize);
+    std::memcpy(pendingTexBytes_.data() + off, source.data(), byteSize);
+    pendingTexUploads_.push_back({tex, off, w, h});
+
     const Rml::TextureHandle id = nextTexId_++;
     textures_[id] = tex;
     return id;
@@ -301,19 +437,12 @@ Rml::TextureHandle RmlGpuRenderer::GenerateTexture(Rml::Span<const Rml::byte> so
 void RmlGpuRenderer::ReleaseTexture(Rml::TextureHandle texture) {
     auto it = textures_.find(texture);
     if (it == textures_.end()) return;
-    if (device_ && it->second) SDL_ReleaseGPUTexture(device_, it->second);
+    if (device_ && it->second) deferredReleaseTexs_.push_back(it->second);
     textures_.erase(it);
 }
 
 void RmlGpuRenderer::EnableScissorRegion(bool enable) {
     scissorEnabled_ = enable;
-    if (!activePass_) return;
-    if (!enable) {
-        SDL_Rect full{0, 0, int(viewW_), int(viewH_)};
-        SDL_SetGPUScissor(activePass_, &full);
-    } else {
-        SDL_SetGPUScissor(activePass_, &scissorRect_);
-    }
 }
 
 void RmlGpuRenderer::SetScissorRegion(Rml::Rectanglei region) {
@@ -322,9 +451,6 @@ void RmlGpuRenderer::SetScissorRegion(Rml::Rectanglei region) {
     const int r = std::clamp(region.Right(), x, int(viewW_));
     const int b = std::clamp(region.Bottom(), y, int(viewH_));
     scissorRect_ = {x, y, std::max(0, r - x), std::max(0, b - y)};
-    if (activePass_ && scissorEnabled_) {
-        SDL_SetGPUScissor(activePass_, &scissorRect_);
-    }
 }
 
 } // namespace derivean::app

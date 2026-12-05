@@ -9,6 +9,7 @@
 
 #include <cstdint>
 #include <optional>
+#include <vector>
 
 namespace derivean::render {
 
@@ -44,12 +45,15 @@ public:
     void reset(SDL_GPUDevice* device);
     void destroy(SDL_GPUDevice* device);
 
-    // Builds and uploads the 2x-subdivided ~55 km relief-displaced icosahedral mesh directly from `World`.
+    // Builds and stages the 2x-subdivided ~55 km relief-displaced icosahedral mesh directly from `World`.
     void bakePlanet(SDL_GPUDevice* device, const derivean::planet::World& world);
 
-    // Uploads a pre-built `GlobeMeshData` (baked off-thread during world load) with zero main-thread CPU cost.
+    // Packs a pre-built `GlobeMeshData` into CPU staging (reusing cached topology/lonLat and deferring flat-map split
+    // & GPU copy into the frame's copy pass with zero standalone Metal command buffers).
     void uploadPlanetMesh(SDL_GPUDevice* device, const derivean::planet::GlobeMeshData& mesh);
-    [[nodiscard]] bool hasMesh() const noexcept { return indexCount_ > 0; }
+    [[nodiscard]] bool hasMesh() const noexcept { return stagedIndexCount_ > 0 || indexCount_ > 0; }
+    [[nodiscard]] bool needsMeshSync(bool flatMap) const noexcept;
+    void syncMesh(SDL_GPUDevice* device, SDL_GPUCopyPass* copy, bool flatMap);
 
     // Uploads live 2-half stacked GlobalWeatherMap atlas in-place into `copy` (reusing GPU texture & staging buffer).
     void syncWeather(SDL_GPUDevice* device, SDL_GPUCopyPass* copy, const derivean::GlobalWeatherMap& weather);
@@ -68,15 +72,57 @@ public:
               const GlobeView& view, float aspect, float elapsedSec);
 
 private:
+    struct alignas(16) VertexGpu {
+        glm::vec4 posElev{};     // xyz = unitPos, w = elev (m)
+        glm::vec4 normWater{};   // xyz = smoothN, w = standing water head or DryWaterLevel
+        glm::vec4 colCrust{};    // rgb = linear biome albedo, w = crust (m)
+        glm::vec4 diag{};        // x = slope, y = tpi, z = tempC (SST on ocean), w = precip
+        glm::vec4 deformation{}; // compression, extension, dominant shear, surface melt share
+        glm::vec4 oceanFlow{};   // x = curEast m/s, y = curNorth m/s, z = seaIce 0..1, w = upwelling m/day
+        glm::vec4 mapMeta{};     // x = lon (rad), y = lat (rad), z = 0, w = 0
+    };
+    static_assert(sizeof(VertexGpu) == 112);
+
+    struct FlatDup {
+        uint32_t srcIdx{};
+        float lon{};
+        float lat{};
+    };
+
+    void buildFlatTopology();
+
     SDL_GPUGraphicsPipeline* backdropPipeline_{};
     SDL_GPUGraphicsPipeline* meshPipeline_{};
     SDL_GPUGraphicsPipeline* flatMeshPipeline_{};
+
     SDL_GPUBuffer* vertexBuf_{};
+    uint32_t vertexBufCap_{};
     SDL_GPUBuffer* indexBuf_{};
+    uint32_t indexBufCap_{};
     uint32_t indexCount_{};
     SDL_GPUBuffer* flatVertexBuf_{};
+    uint32_t flatVertexBufCap_{};
     SDL_GPUBuffer* flatIndexBuf_{};
+    uint32_t flatIndexBufCap_{};
     uint32_t flatIndexCount_{};
+    SDL_GPUTransferBuffer* meshStaging_{};
+    uint32_t meshStagingCap_{};
+
+    std::vector<VertexGpu> cpuVerts_;
+    std::vector<uint32_t> cpuIndices_;
+    std::vector<glm::vec2> cachedLonLat_;
+    std::vector<FlatDup> flatDups_;
+    std::vector<uint32_t> flatIndicesCache_;
+    std::vector<VertexGpu> cpuFlatVerts_;
+    uint32_t stagedVertCount_{};
+    uint32_t stagedIndexCount_{};
+    uint32_t cachedTopoVerts_{};
+    uint32_t cachedTopoIndices_{};
+    bool vertsDirty_{false};
+    bool indicesDirty_{false};
+    bool flatTopoBuilt_{false};
+    bool flatVertsDirty_{false};
+    bool flatIndicesDirty_{false};
 
     SDL_GPUTexture* weatherAtlas_{};
     SDL_GPUTransferBuffer* weatherStaging_{};
