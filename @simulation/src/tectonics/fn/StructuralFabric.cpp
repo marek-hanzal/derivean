@@ -19,16 +19,18 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <numbers>
 #include <vector>
 
 namespace derivean::tectonics {
 namespace {
 
 constexpr double TectonicRefStrainPerYear = 1.0e-15 * astronomy::JulianYear;
-// Andersonian thrust/normal dip-slip vertical throw ratio sin(30 deg) = 0.5 (Anderson 1951; Byerlee 1978).
-constexpr double DipSlipThrowRatio = 0.5;
-// Characteristic finite shear/shortening slip for lithospheric LPO fabric saturation
-// (~40 km across a 30-50 km shear zone -> finite strain gamma ~ 1; Vauchez et al. 1998; Tommasi & Vauchez 2001).
+// Andersonian (1951) & USGS fault kinematics throw-to-heave ratios tan(dip):
+// ~30 deg thrust/reverse (tan 30 = 1/sqrt(3), hanging wall UP +) vs ~60 deg normal (tan 60 = sqrt(3), DOWN -).
+constexpr double ThrustThrowRatio = std::numbers::inv_sqrt3;
+constexpr double NormalThrowRatio = std::numbers::sqrt3;
+// Characteristic finite shear/shortening slip for LPO fabric saturation (~40 km; Vauchez et al. 1998; Tommasi & Vauchez 2001).
 constexpr double FabricSaturationSlipM = 40'000.0;
 
 inline NematicTensor addNematic(const NematicTensor& a, const NematicTensor& b) {
@@ -37,10 +39,7 @@ inline NematicTensor addNematic(const NematicTensor& a, const NematicTensor& b) 
 inline NematicTensor scaleNematic(const NematicTensor& a, double s) {
     return {a.xx * s, a.yy * s, a.zz * s, a.xy * s, a.xz * s, a.yz * s};
 }
-struct EdgeStepDelta {
-    double thrustM{}, normalM{}, strikeAbsM{};
-    uint8_t activeFlags{}; // bit0=closing, bit1=opening, bit2=transform
-};
+struct EdgeStepDelta { double thrustM{}, normalM{}, strikeAbsM{}; uint8_t activeFlags{}; }; // bit0=close,1=open,2=transform
 
 } // namespace
 
@@ -76,14 +75,10 @@ void updateStructuralFabric(const TectonicsContext& ctx, double dtYears,
         for (int e = begin; e < end; ++e) {
             const std::size_t ei = std::size_t(e);
             const auto& edge = grid.edges[ei];
-            const std::size_t l = std::size_t(edge.left);
-            const std::size_t r = std::size_t(edge.right);
+            const std::size_t l = std::size_t(edge.left), r = std::size_t(edge.right);
             auto& ek = fabric.edges[ei];
             if (lithosphereDepthAt(ctx.lid, ctx.lithosphereM, l) <= 0.0
-                || lithosphereDepthAt(ctx.lid, ctx.lithosphereM, r) <= 0.0) {
-                ek = {};
-                continue;
-            }
+                || lithosphereDepthAt(ctx.lid, ctx.lithosphereM, r) <= 0.0) { ek = {}; continue; }
             const double fL = hasFelsic ? ctx.crust.felsic[l] / grid.area[l] : 0.0;
             const double fR = hasFelsic ? ctx.crust.felsic[r] / grid.area[r] : 0.0;
             const bool leftCont = fL >= jamM || cratonShareAt(ctx.crust, l) > CratonStabilityKeelThreshold;
@@ -102,30 +97,32 @@ void updateStructuralFabric(const TectonicsContext& ctx, double dtYears,
             const double speed = std::sqrt(vNormal * vNormal + vTangent * vTangent);
             if (speed >= vThresh || subSlipM > 0.0 || overrideSign[ei] != 0) {
                 edgeActiveMask[ei] = 1;
-                double hangSign = overrideSign[ei] != 0 ? double(overrideSign[ei]) : 0.0;
-                if (hangSign == 0.0) {
+                int8_t hangSign = overrideSign[ei] != 0 ? overrideSign[ei] : ek.hangingWallSign;
+                if (hangSign == 0) {
                     const double elevL = hasElev ? double(ctx.elevation[l]) : 0.0;
                     const double elevR = hasElev ? double(ctx.elevation[r]) : 0.0;
-                    if (std::abs(fL - fR) > 100.0) hangSign = fL > fR ? 1.0 : -1.0;
-                    else if (std::abs(elevL - elevR) > 1.0) hangSign = elevL > elevR ? 1.0 : -1.0;
-                    else hangSign = 1.0;
+                    if (std::abs(fL - fR) > 100.0) hangSign = fL > fR ? 1 : -1;
+                    else if (std::abs(elevL - elevR) > 1.0) hangSign = elevL > elevR ? 1 : -1;
+                    else hangSign = 1;
                 }
+                if (ek.hangingWallSign != 0 && ek.hangingWallSign != hangSign) ek.cumulativeThrowM = -ek.cumulativeThrowM;
+                ek.hangingWallSign = hangSign;
                 const double dShortM = std::max(subSlipM, std::max(0.0, vNormal) * dt);
                 const double dExtM = std::max(0.0, -vNormal) * dt;
                 const double dStrikeM = vTangent * dt;
                 if (dShortM > 0.0 && (vNormal >= 0.5 * vThresh || subSlipM > 0.0)) {
-                    ek.cumulativeThrowM += float(hangSign * DipSlipThrowRatio * dShortM);
-                    edgeDelta[ei].thrustM = dShortM;
-                    edgeDelta[ei].activeFlags |= 1u;
+                    ek.cumulativeThrowM += float(ThrustThrowRatio * dShortM);
+                    ek.cumulativeThrustM += float(dShortM);
+                    edgeDelta[ei].thrustM = dShortM; edgeDelta[ei].activeFlags |= 1u;
                 } else if (dExtM > 0.0 && -vNormal >= 0.5 * vThresh) {
-                    ek.cumulativeThrowM += float(hangSign * DipSlipThrowRatio * dExtM);
-                    edgeDelta[ei].normalM = dExtM;
-                    edgeDelta[ei].activeFlags |= 2u;
+                    ek.cumulativeThrowM -= float(NormalThrowRatio * dExtM);
+                    ek.cumulativeNormalM += float(dExtM);
+                    edgeDelta[ei].normalM = dExtM; edgeDelta[ei].activeFlags |= 2u;
                 }
                 if (std::abs(vTangent) >= vThresh && dt > 0.0) {
                     ek.cumulativeStrikeSlipM += float(dStrikeM);
-                    edgeDelta[ei].strikeAbsM = std::abs(dStrikeM);
-                    edgeDelta[ei].activeFlags |= 4u;
+                    ek.cumulativeStrikeSlipAbsM += float(std::abs(dStrikeM));
+                    edgeDelta[ei].strikeAbsM = std::abs(dStrikeM); edgeDelta[ei].activeFlags |= 4u;
                 }
                 const double absTan = std::abs(vTangent);
                 if ((subSlipM > 0.0 || overrideSign[ei] != 0) && !(leftCont && rightCont)) ek.boundary = BoundaryClass::ActiveTrench;
@@ -186,7 +183,7 @@ void updateStructuralFabric(const TectonicsContext& ctx, double dtYears,
                     slipSum += eSlip;
                     const double edgeGain = -core::exact::expm1(-eSlip / FabricSaturationSlipM);
                     recordEdgeDeformationFamily(cell, u, strikeAtCell, ek.boundary,
-                                                ek.cumulativeThrowM >= 0.0f ? 1.0f : -1.0f, edgeGain, ctx.ageYears);
+                                                ek.hangingWallSign < 0 ? -1.0f : 1.0f, edgeGain, ctx.ageYears);
                     if (ek.boundary != BoundaryClass::None && eSlip > bestActiveWeight) {
                         bestActiveWeight = eSlip;
                         bestActiveBnd = ek.boundary;
@@ -198,7 +195,9 @@ void updateStructuralFabric(const TectonicsContext& ctx, double dtYears,
                 activeTransform |= (ed.activeFlags & 4u) != 0u;
                 if (ek.boundary == BoundaryClass::PassiveMargin) passiveOceanNb = true;
                 if (ek.boundary != BoundaryClass::None) {
-                    const double wFossil = std::abs(double(ek.cumulativeThrowM)) + std::abs(double(ek.cumulativeStrikeSlipM)) + 1.0;
+                    const double wFossil = std::max(std::abs(double(ek.cumulativeThrowM)),
+                                                    double(ek.cumulativeThrustM) + double(ek.cumulativeNormalM))
+                        + std::max(std::abs(double(ek.cumulativeStrikeSlipM)), double(ek.cumulativeStrikeSlipAbsM)) + 1.0;
                     if (wFossil > bestFossilWeight) { bestFossilWeight = wFossil; bestFossilBnd = ek.boundary; }
                 }
             }
@@ -206,8 +205,8 @@ void updateStructuralFabric(const TectonicsContext& ctx, double dtYears,
                 cell.cumulativeThrustM += float(cellThrust);
                 cell.cumulativeNormalM += float(cellNormal);
                 cell.cumulativeStrikeSlipM += float(cellStrike);
-                const double dBurialM = DipSlipThrowRatio * cellThrust;
-                const double dUnroofM = DipSlipThrowRatio * cellNormal;
+                const double dBurialM = ThrustThrowRatio * cellThrust;
+                const double dUnroofM = NormalThrowRatio * cellNormal;
                 cell.currentBurialM = float(std::max(0.0, double(cell.currentBurialM) + dBurialM - dUnroofM));
                 cell.peakBurialM = std::max(cell.peakBurialM, cell.currentBurialM);
                 cell.cumulativeExhumationM += float(dUnroofM);

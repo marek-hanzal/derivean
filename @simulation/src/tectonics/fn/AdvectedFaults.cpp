@@ -73,7 +73,8 @@ void rotateFault(AdvectedFault& fault, geometry::Vec3 rate, double years) {
 }
 
 bool isStructuralEdge(const EdgeKinematics& ek) {
-    return ek.boundary != BoundaryClass::None || ek.cumulativeThrowM != 0.0f || ek.cumulativeStrikeSlipM != 0.0f;
+    return ek.boundary != BoundaryClass::None || ek.cumulativeThrowM != 0.0f || ek.cumulativeStrikeSlipM != 0.0f
+        || ek.cumulativeThrustM != 0.0f || ek.cumulativeNormalM != 0.0f || ek.cumulativeStrikeSlipAbsM != 0.0f;
 }
 int32_t faultSeedHint(const grid::IcoGrid& grid, const AdvectedFault& f) {
     return (f.sourceEdge >= 0 && std::size_t(f.sourceEdge) < grid.edges.size())
@@ -171,32 +172,33 @@ void syncAdvectedFaultsFromEdges(const TectonicsContext& ctx, double /*dtYears*/
         const geometry::Vec3 pA = grid.triangles[std::size_t(edge.triA)].circumcentre;
         const geometry::Vec3 pB = grid.triangles[std::size_t(edge.triB)].circumcentre;
         const geometry::Vec3 mid = normalized(pA + pB);
-        const geometry::Vec3 hangNormal = projectUnitTangent(
-            grid.centre[std::size_t(edge.left)] - grid.centre[std::size_t(edge.right)], mid);
-
+        const double pol = ek.hangingWallSign < 0 ? -1.0 : 1.0;
+        const geometry::Vec3 hangRaw = projectUnitTangent((grid.centre[std::size_t(edge.left)] - grid.centre[std::size_t(edge.right)]) * pol, mid);
+        const geometry::Vec3 hangNormal = length(hangRaw) > 0.5 ? hangRaw : projectUnitTangent(-edge.normal * pol, mid);
         if (const int32_t existing = faultBySourceEdge[e]; existing >= 0) {
             auto& f = fabric.faults[std::size_t(existing)];
             f.cumulativeThrowM = ek.cumulativeThrowM; f.cumulativeStrikeSlipM = ek.cumulativeStrikeSlipM;
+            f.cumulativeThrustM = ek.cumulativeThrustM; f.cumulativeNormalM = ek.cumulativeNormalM; f.cumulativeStrikeSlipAbsM = ek.cumulativeStrikeSlipAbsM;
             f.boundary = ek.boundary; f.dipRad = andersonDipForBoundary(ek.boundary); f.active = isActive;
             if (isActive) { f.pA = pA; f.pB = pB; if (length(hangNormal) > 0.5) f.hangNormal = hangNormal; }
             continue;
         }
-        if (!isActive && ek.cumulativeThrowM == 0.0f && ek.cumulativeStrikeSlipM == 0.0f) continue;
-
+        const bool hasSlip = ek.cumulativeThrowM != 0.0f || ek.cumulativeStrikeSlipM != 0.0f
+            || ek.cumulativeThrustM != 0.0f || ek.cumulativeNormalM != 0.0f || ek.cumulativeStrikeSlipAbsM != 0.0f;
+        if (!isActive && !hasSlip) continue;
         faultBySourceEdge[e] = int32_t(fabric.faults.size());
-        fabric.faults.push_back({
-            fabric.nextFaultId++, pA, pB,
-            length(hangNormal) > 0.5 ? hangNormal : projectUnitTangent(-edge.normal, mid),
-            ek.cumulativeThrowM, ek.cumulativeStrikeSlipM, andersonDipForBoundary(ek.boundary),
-            float(ctx.ageYears), int32_t(e), ek.boundary, isActive,
-        });
+        fabric.faults.push_back({fabric.nextFaultId++, pA, pB, hangNormal, ek.cumulativeThrowM, ek.cumulativeStrikeSlipM,
+            ek.cumulativeThrustM, ek.cumulativeNormalM, ek.cumulativeStrikeSlipAbsM,
+            andersonDipForBoundary(ek.boundary), float(ctx.ageYears), int32_t(e), ek.boundary, isActive});
     }
-
     if (fabric.faults.size() > MaxAdvectedFaults) {
-        std::sort(fabric.faults.begin(), fabric.faults.end(), [](const AdvectedFault& a, const AdvectedFault& b) {
+        const auto faultSlip = [](const AdvectedFault& f) {
+            return std::max(std::abs(double(f.cumulativeThrowM)), double(f.cumulativeThrustM) + double(f.cumulativeNormalM))
+                 + std::max(std::abs(double(f.cumulativeStrikeSlipM)), double(f.cumulativeStrikeSlipAbsM));
+        };
+        std::sort(fabric.faults.begin(), fabric.faults.end(), [&](const AdvectedFault& a, const AdvectedFault& b) {
             if (a.active != b.active) return a.active > b.active;
-            const double dA = std::abs(double(a.cumulativeThrowM)) + std::abs(double(a.cumulativeStrikeSlipM));
-            const double dB = std::abs(double(b.cumulativeThrowM)) + std::abs(double(b.cumulativeStrikeSlipM));
+            const double dA = faultSlip(a), dB = faultSlip(b);
             return dA != dB ? dA > dB : a.id < b.id;
         });
         fabric.faults.resize(MaxAdvectedFaults);

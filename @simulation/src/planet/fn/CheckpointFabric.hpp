@@ -45,6 +45,10 @@ inline void writeStructuralFabric(BinWriter& w, const tectonics::StructuralFabri
     for (const auto& e : fabric.edges) {
         w.pod(e.cumulativeThrowM);
         w.pod(e.cumulativeStrikeSlipM);
+        w.pod(e.cumulativeThrustM);
+        w.pod(e.cumulativeNormalM);
+        w.pod(e.cumulativeStrikeSlipAbsM);
+        w.pod(e.hangingWallSign);
         w.pod(uint8_t(e.boundary));
     }
     writeAdvectedFaults(w, fabric);
@@ -122,9 +126,17 @@ inline bool readStructuralFabric(BinReader& r, tectonics::StructuralFabric& fabr
     for (auto& e : fabric.edges) {
         r.pod(e.cumulativeThrowM);
         r.pod(e.cumulativeStrikeSlipM);
+        r.pod(e.cumulativeThrustM);
+        r.pod(e.cumulativeNormalM);
+        r.pod(e.cumulativeStrikeSlipAbsM);
+        r.pod(e.hangingWallSign);
         uint8_t bnd = 0;
         r.pod(bnd);
         if (!r.ok || !std::isfinite(e.cumulativeThrowM) || !std::isfinite(e.cumulativeStrikeSlipM)
+            || !std::isfinite(e.cumulativeThrustM) || e.cumulativeThrustM < 0.0f
+            || !std::isfinite(e.cumulativeNormalM) || e.cumulativeNormalM < 0.0f
+            || !std::isfinite(e.cumulativeStrikeSlipAbsM) || e.cumulativeStrikeSlipAbsM < 0.0f
+            || e.hangingWallSign < -1 || e.hangingWallSign > 1
             || bnd > uint8_t(tectonics::BoundaryClass::PullApart))
             return false;
         e.boundary = tectonics::BoundaryClass(bnd);

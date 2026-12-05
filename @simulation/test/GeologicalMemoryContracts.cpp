@@ -229,6 +229,8 @@ void probe2DriftingContinentAdvectedFault() {
     const tectonics::AdvectedFault orig = *seedFault;
     const geometry::Vec3 origMid = normalized(orig.pA + orig.pB);
     const geometry::Vec3 origStrike = normalized(orig.pB - orig.pA);
+    require(orig.hangNormal.z > 0.0 && orig.cumulativeThrowM > 0.0f,
+            "suture fault hangNormal must physically point toward thicker north hanging wall with positive reverse throw");
     const double origSign = orig.cumulativeThrowM >= 0.0f ? 1.0 : -1.0;
 
     // Stop internal deformation and rigidly drift the entire continent 550 km eastward around Z.
@@ -1232,7 +1234,11 @@ void probe8AuditStratifiedCutAdvectionAndSubduction() {
         const auto& e0 = gF.edges[0];
         const geometry::Vec3 pA = gF.triangles[std::size_t(e0.triA)].circumcentre;
         const geometry::Vec3 pB = gF.triangles[std::size_t(e0.triB)].circumcentre;
-        pF.tectonics.fabric.faults.push_back({1, pA, pB, e0.normal, 1000.0f, 0.0f, 0.52f, 0.0f, 0, tectonics::BoundaryClass::Suture, true});
+        pF.tectonics.fabric.faults.push_back({
+            .id = 1, .pA = pA, .pB = pB, .hangNormal = e0.normal,
+            .cumulativeThrowM = 1000.0f, .dipRad = 0.52f, .sourceEdge = 0,
+            .boundary = tectonics::BoundaryClass::Suture, .active = true,
+        });
         solidRotationFlux(gF, {0.0, 0.0, 0.05 / 1.0e6}, pF.lid.velocity);
         const std::vector<double> zeroFlux(gF.edges.size(), 0.0);
         auto trCtx = planet::planetCrustTransportContext(pF);

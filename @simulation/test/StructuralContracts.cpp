@@ -15,6 +15,7 @@
 #include "planet/fn/SurfaceContext.hpp"
 #include "rheology/fn/Rheology.hpp"
 #include "tectonics/fn/CrustTransport.hpp"
+#include "tectonics/fn/GeologicalMemory.hpp"
 #include "tectonics/fn/StructuralFabric.hpp"
 #include "terrain/fn/StructuralQuery.hpp"
 
@@ -23,6 +24,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <iostream>
+#include <numbers>
 #include <vector>
 
 using namespace derivean;
@@ -97,8 +99,10 @@ void probe1CollisionRiftingStrikeSlipPersistence() {
         if (uL.x > 0.55 && uR.x > 0.55 && (uL.z * uR.z < 0.0)) {
             if (ek.boundary == tectonics::BoundaryClass::Suture) ++sutureEdges;
             const bool leftThicker = uL.z >= 0.0;
-            require((leftThicker && ek.cumulativeThrowM > 0.0f) || (!leftThicker && ek.cumulativeThrowM < 0.0f),
-                    "suture edgeThrowM polarity must point toward thicker hanging-wall block");
+            require((leftThicker && ek.hangingWallSign == 1) || (!leftThicker && ek.hangingWallSign == -1),
+                    "suture hangingWallSign must select the thicker hanging-wall block");
+            require(ek.cumulativeThrowM > 0.0f && ek.cumulativeThrustM > 0.0f && ek.cumulativeNormalM == 0.0f,
+                    "suture reverse shortening must accumulate positive hanging-wall throw and thrust history");
             ++polarityChecked;
         }
         if (uL.x < -0.55 && uR.x < -0.55 && (uL.z * uR.z < 0.0)) {
@@ -360,7 +364,15 @@ void probe4AdvectionQueryAndDeterminism() {
             if (mid.x > 0.7 && std::abs(mid.z) < 0.2) { testEdge = int32_t(e); break; }
         }
         require(testEdge >= 0, "found equatorial test dual edge");
-        p.tectonics.fabric.edges[std::size_t(testEdge)] = {4500.0f, -12000.0f, tectonics::BoundaryClass::Suture};
+        p.tectonics.fabric.edges[std::size_t(testEdge)] = {
+            .cumulativeThrowM = 4500.0f,
+            .cumulativeStrikeSlipM = -12000.0f,
+            .cumulativeThrustM = 7800.0f,
+            .cumulativeNormalM = 0.0f,
+            .cumulativeStrikeSlipAbsM = 12000.0f,
+            .hangingWallSign = 1,
+            .boundary = tectonics::BoundaryClass::Suture,
+        };
         const auto& te = grid.edges[std::size_t(testEdge)];
         const geometry::Vec3 pMid = normalized(grid.triangles[std::size_t(te.triA)].circumcentre
                                                + grid.triangles[std::size_t(te.triB)].circumcentre);
@@ -373,6 +385,8 @@ void probe4AdvectionQueryAndDeterminism() {
         require(qLeft.nearestEdge == testEdge && qRight.nearestEdge == testEdge, "query selects exact nearest structural edge");
         require(qLeft.edgeThrowM == 4500.0f && qRight.edgeThrowM == 4500.0f, "edgeThrowM is exact and unsmeared");
         require(qLeft.edgeStrikeSlipM == -12000.0f && qRight.edgeStrikeSlipM == -12000.0f, "edgeStrikeSlipM is exact");
+        require(qLeft.edgeThrustM == 7800.0f && qLeft.edgeNormalM == 0.0f && qLeft.edgeStrikeSlipAbsM == 12000.0f,
+                "fallback edge query exposes exact per-mode cumulative histories");
         require(qLeft.boundary == tectonics::BoundaryClass::Suture, "query preserves Suture tag");
         require(qLeft.signedEdgeDistanceM > 900.0 && qLeft.signedEdgeDistanceM < 1100.0, "left signed distance ~ +1000 m");
         require(qRight.signedEdgeDistanceM < -900.0 && qRight.signedEdgeDistanceM > -1100.0, "right signed distance ~ -1000 m");
@@ -437,7 +451,15 @@ void probe5CheckpointRoundTrip() {
         cf.facies = {0.15f, 0.25f, 0.30f, 0.20f, 0.10f};
     }
     for (std::size_t e = 0; e < p.tectonics.fabric.edges.size(); e += 11) {
-        p.tectonics.fabric.edges[e] = {2450.0f, -8300.0f, tectonics::BoundaryClass::Transform};
+        p.tectonics.fabric.edges[e] = {
+            .cumulativeThrowM = (e % 22 == 0) ? 2450.0f : -1350.0f,
+            .cumulativeStrikeSlipM = -8300.0f,
+            .cumulativeThrustM = 4200.0f,
+            .cumulativeNormalM = 1100.0f,
+            .cumulativeStrikeSlipAbsM = 9500.0f,
+            .hangingWallSign = int8_t((e % 22 == 0) ? 1 : -1),
+            .boundary = tectonics::BoundaryClass::Transform,
+        };
     }
     const auto bytes = planet::serializePlanet(p);
     const auto loaded = planet::deserializePlanet(bytes);
@@ -460,7 +482,318 @@ void probe5CheckpointRoundTrip() {
         require(loaded->tectonics.fabric.edges[e] == p.tectonics.fabric.edges[e],
                 "EdgeKinematics must round-trip bit-exact through checkpoint");
     }
+    // Reject corrupt edge polarity or negative mode magnitudes on checkpoint load.
+    {
+        auto badPol = p;
+        badPol.tectonics.fabric.edges[0].hangingWallSign = 2;
+        require(!planet::deserializePlanet(planet::serializePlanet(badPol)).has_value(),
+                "checkpoint with invalid hangingWallSign must be rejected");
+        auto badThrust = p;
+        badThrust.tectonics.fabric.edges[0].cumulativeThrustM = -10.0f;
+        require(!planet::deserializePlanet(planet::serializePlanet(badThrust)).has_value(),
+                "checkpoint with negative edge cumulativeThrustM must be rejected");
+    }
     std::cout << "  Probe5: fabricCheckpointBytes=" << bytes.size() << " bitExact=true\n";
+}
+
+geometry::Vec3 rotateZ(geometry::Vec3 v, double rad) {
+    const double c = core::exact::cos(rad), s = core::exact::sin(rad);
+    return {v.x * c - v.y * s, v.x * s + v.y * c, v.z};
+}
+
+void probe6UnderthrustLeftAndRightDonorPolarity() {
+    auto p = makeTestPlanet(3);
+    const auto& grid = *p.grid;
+    const std::size_t n = std::size_t(grid.cells);
+    for (std::size_t i = 0; i < n; ++i) {
+        p.crust.felsic[i] = 0.0;
+        p.crust.basalt[i] = 7'000.0 * grid.area[i];
+        p.topography.elevation[i] = -3000.0f;
+    }
+
+    // Select two well-separated equatorial dual edges:
+    //   edgeLeftDonor:  edge.left  is subducting donor -> edge.right is the physical hanging wall (hangingWallSign = -1)
+    //   edgeRightDonor: edge.right is subducting donor -> edge.left  is the physical hanging wall (hangingWallSign = +1)
+    int32_t edgeLeftDonor = -1, edgeRightDonor = -1;
+    for (std::size_t e = 0; e < grid.edges.size(); ++e) {
+        const auto& edge = grid.edges[e];
+        const geometry::Vec3 mid = normalized(grid.centre[std::size_t(edge.left)] + grid.centre[std::size_t(edge.right)]);
+        if (edgeLeftDonor < 0 && mid.x > 0.85 && std::abs(mid.z) < 0.15) {
+            edgeLeftDonor = int32_t(e);
+        } else if (edgeRightDonor < 0 && mid.x < -0.85 && std::abs(mid.z) < 0.15) {
+            edgeRightDonor = int32_t(e);
+        }
+    }
+    require(edgeLeftDonor >= 0 && edgeRightDonor >= 0, "found well-separated left-donor and right-donor test edges");
+
+    const auto& eLD = grid.edges[std::size_t(edgeLeftDonor)];
+    const auto& eRD = grid.edges[std::size_t(edgeRightDonor)];
+    p.tectonics.underthrust.clear();
+    p.tectonics.underthrust.push_back({.donor = eLD.left, .edge = edgeLeftDonor, .path = {}});
+    p.tectonics.underthrust.push_back({.donor = eRD.right, .edge = edgeRightDonor, .path = {}});
+
+    std::vector<double> stepSlip(grid.edges.size(), 0.0);
+    stepSlip[std::size_t(edgeLeftDonor)] = 2'000.0;
+    stepSlip[std::size_t(edgeRightDonor)] = 2'000.0;
+    auto tctx = planet::planetTectonicsContext(p);
+    tectonics::updateStructuralFabric(tctx, 1.0e6, stepSlip, nullptr);
+
+    const auto checkCase = [&](int32_t edgeIdx, bool expectRightHanging, const char* label) {
+        const auto& edge = grid.edges[std::size_t(edgeIdx)];
+        const auto& ek = p.tectonics.fabric.edges[std::size_t(edgeIdx)];
+        const int8_t expectedSign = expectRightHanging ? int8_t(-1) : int8_t(1);
+        require(ek.hangingWallSign == expectedSign, label);
+        const double expectedThrow = 2'000.0 * std::numbers::inv_sqrt3;
+        require(std::abs(double(ek.cumulativeThrowM) - expectedThrow) < 1.0,
+                "underthrust convergence must accumulate positive hanging-wall throw = slip * tan(30 deg)");
+        require(std::abs(double(ek.cumulativeThrustM) - 2'000.0) < 1.0 && ek.cumulativeNormalM == 0.0f,
+                "underthrust convergence must record thrust mode history");
+
+        const tectonics::AdvectedFault* fault = nullptr;
+        for (const auto& f : p.tectonics.fabric.faults)
+            if (f.sourceEdge == edgeIdx) { fault = &f; break; }
+        require(fault != nullptr, "active underthrust edge must spawn an AdvectedFault");
+
+        const geometry::Vec3 hangCell = grid.centre[std::size_t(expectRightHanging ? edge.right : edge.left)];
+        const geometry::Vec3 footCell = grid.centre[std::size_t(expectRightHanging ? edge.left : edge.right)];
+        require(dot(fault->hangNormal, hangCell - footCell) > 0.0,
+                "AdvectedFault::hangNormal must point physically toward the overriding hanging wall");
+
+        const geometry::Vec3 pMid = normalized(grid.triangles[std::size_t(edge.triA)].circumcentre
+                                               + grid.triangles[std::size_t(edge.triB)].circumcentre);
+        const geometry::Vec3 toHang = normalized((hangCell - footCell) - pMid * dot(hangCell - footCell, pMid));
+        const double stepRad = 1'500.0 / geometry::PlanetRadius;
+        const geometry::Vec3 hangPt = normalized(pMid + toHang * stepRad);
+        const geometry::Vec3 footPt = normalized(pMid - toHang * stepRad);
+
+        // (a) AdvectedFault query before advection
+        const auto tqCtx = planet::planetTerrainContext(p);
+        const auto qHang = terrain::sampleStructuralContract(tqCtx, hangPt);
+        const auto qFoot = terrain::sampleStructuralContract(tqCtx, footPt);
+        require(qHang.faultId == fault->id && qFoot.faultId == fault->id, "query hits AdvectedFault before advection");
+        require(qHang.signedEdgeDistanceM > 1000.0 && qFoot.signedEdgeDistanceM < -1000.0,
+                "AdvectedFault query must return +distance on hanging wall and -distance on footwall");
+        require(std::abs(double(qHang.edgeThrowM) - expectedThrow) < 1.0
+                && std::abs(double(qHang.edgeThrustM) - 2'000.0) < 1.0,
+                "AdvectedFault query must expose positive hanging-wall throw and thrust history");
+
+        // (b) Fallback EdgeKinematics query (with faults cleared on a copy)
+        auto pFallback = p;
+        pFallback.tectonics.fabric.faults.clear();
+        pFallback.tectonics.fabric.faultCellOffsets.clear();
+        pFallback.tectonics.fabric.faultCellIndices.clear();
+        const auto fbCtx = planet::planetTerrainContext(pFallback);
+        const auto fbHang = terrain::sampleStructuralContract(fbCtx, hangPt);
+        const auto fbFoot = terrain::sampleStructuralContract(fbCtx, footPt);
+        require(fbHang.faultId == 0 && fbHang.nearestEdge == edgeIdx && fbFoot.nearestEdge == edgeIdx,
+                "fallback query selects static edge when faults are absent");
+        require(fbHang.signedEdgeDistanceM > 1000.0 && fbFoot.signedEdgeDistanceM < -1000.0,
+                "fallback edge query must preserve physical hanging-wall (+) vs footwall (-) polarity");
+        return std::tuple{fault->id, pMid, toHang};
+    };
+
+    const auto [idLD, midLD, hangLD] = checkCase(edgeLeftDonor, true, "left-donor underthrust sets hangingWallSign = -1 (right hanging wall)");
+    const auto [idRD, midRD, hangRD] = checkCase(edgeRightDonor, false, "right-donor underthrust sets hangingWallSign = +1 (left hanging wall)");
+
+    // (c) Rigidly advect both faults by ~550 km around Z and detach from static edges.
+    p.tectonics.underthrust.clear();
+    const double driftAngle = 550'000.0 / geometry::PlanetRadius;
+    const double driftDt = 10.0e6;
+    const geometry::Vec3 omega{0.0, 0.0, driftAngle / driftDt};
+    for (std::size_t i = 0; i < n; ++i)
+        p.lid.velocity[i] = cross(omega, grid.centre[i]) * geometry::PlanetRadius;
+    tectonics::advectFaults(planet::planetCrustTransportContext(p), driftDt);
+    p.lid.velocity.assign(n, geometry::Vec3{});
+    const std::vector<double> noSlip(grid.edges.size(), 0.0);
+    tectonics::updateStructuralFabric(tctx, 2.0e6, noSlip, nullptr);
+
+    const auto checkDrifted = [&](const planet::Planet& planetRef, uint64_t fid,
+                                  geometry::Vec3 origMid, geometry::Vec3 origToHang, const char* stage) {
+        const geometry::Vec3 rotMid = normalized(rotateZ(origMid, driftAngle));
+        const geometry::Vec3 rotHang = normalized(rotateZ(origToHang, driftAngle));
+        const double stepRad = 4'000.0 / geometry::PlanetRadius;
+        const auto tqCtx = planet::planetTerrainContext(planetRef);
+        const auto qH = terrain::sampleStructuralContract(tqCtx, normalized(rotMid + rotHang * stepRad));
+        const auto qF = terrain::sampleStructuralContract(tqCtx, normalized(rotMid - rotHang * stepRad));
+        require(qH.faultId == fid && qF.faultId == fid, stage);
+        require(qH.signedEdgeDistanceM > 1000.0 && qF.signedEdgeDistanceM < -1000.0, stage);
+        require(qH.edgeThrowM > 1000.0f && qH.edgeThrustM > 1900.0f, stage);
+    };
+    checkDrifted(p, idLD, midLD, hangLD, "left-donor fault preserves physical hanging-wall polarity after advection");
+    checkDrifted(p, idRD, midRD, hangRD, "right-donor fault preserves physical hanging-wall polarity after advection");
+
+    // (d) Checkpoint serialization round-trip preserves polarity and mode histories bit-exact.
+    const auto bytes = planet::serializePlanet(p);
+    const auto loaded = planet::deserializePlanet(bytes);
+    require(loaded.has_value(), "underthrust polarity checkpoint must deserialize");
+    require(loaded->tectonics.fabric.faults == p.tectonics.fabric.faults, "advected faults bit-exact after checkpoint");
+    require(loaded->tectonics.fabric.edges == p.tectonics.fabric.edges, "edge kinematics bit-exact after checkpoint");
+    checkDrifted(*loaded, idLD, midLD, hangLD, "left-donor fault preserves physical hanging-wall polarity after checkpoint");
+    checkDrifted(*loaded, idRD, midRD, hangRD, "right-donor fault preserves physical hanging-wall polarity after checkpoint");
+    std::cout << "  Probe6: leftDonorId=" << idLD << " rightDonorId=" << idRD
+              << " polarityPrePostAdvectAndCheckpoint=ok\n";
+}
+
+void probe7NormalReverseReversalAndModeHistories() {
+    auto p = makeTestPlanet(3);
+    const auto& grid = *p.grid;
+    const std::size_t n = std::size_t(grid.cells);
+    for (std::size_t i = 0; i < n; ++i) {
+        p.crust.felsic[i] = 26'000.0 * grid.area[i];
+        p.topography.elevation[i] = 500.0f;
+    }
+
+    // Pick two isolated equatorial edges to test:
+    //   edgeRev:    1 km horizontal shortening followed by 1 km normal extension (+ strike-slip reversal), right hanging wall.
+    //   edgeCancel: 1 km horizontal shortening followed by 1/3 km normal extension -> net throw ~ 0, modes preserved!
+    int32_t edgeRev = -1, edgeCancel = -1;
+    for (std::size_t e = 0; e < grid.edges.size(); ++e) {
+        const auto& edge = grid.edges[e];
+        const geometry::Vec3 mid = normalized(grid.centre[std::size_t(edge.left)] + grid.centre[std::size_t(edge.right)]);
+        if (edgeRev < 0 && mid.x > 0.85 && std::abs(mid.z) < 0.15) edgeRev = int32_t(e);
+        else if (edgeCancel < 0 && mid.x < -0.85 && std::abs(mid.z) < 0.15) edgeCancel = int32_t(e);
+    }
+    require(edgeRev >= 0 && edgeCancel >= 0, "found isolated reversal and exact-cancellation test edges");
+
+    const auto setEdgeMotion = [&](int32_t edgeIdx, double vNorm, double vTan) {
+        const auto& edge = grid.edges[std::size_t(edgeIdx)];
+        const std::size_t l = std::size_t(edge.left), r = std::size_t(edge.right);
+        const geometry::Vec3 mid = normalized(grid.centre[l] + grid.centre[r]);
+        const geometry::Vec3 tanDir = normalized(cross(mid, edge.normal));
+        const geometry::Vec3 dvMid = edge.normal * vNorm + tanDir * vTan;
+        p.lid.velocity[l] = tectonics::parallelTransportTangentS2(dvMid * 0.5, mid, grid.centre[l]);
+        p.lid.velocity[r] = tectonics::parallelTransportTangentS2(dvMid * -0.5, mid, grid.centre[r]);
+    };
+
+    // Make edgeRev have thicker right block (so right is hanging wall: hangingWallSign = -1),
+    // and edgeCancel have thicker left block (so left is hanging wall: hangingWallSign = +1).
+    p.crust.felsic[std::size_t(grid.edges[std::size_t(edgeRev)].right)] = 36'000.0 * grid.area[std::size_t(grid.edges[std::size_t(edgeRev)].right)];
+    p.crust.felsic[std::size_t(grid.edges[std::size_t(edgeCancel)].left)] = 36'000.0 * grid.area[std::size_t(grid.edges[std::size_t(edgeCancel)].left)];
+
+    const double dt = 1.0e4; // 10 kyr -> 0.10 m/yr gives 1,000 m displacement (strictly above TectonicRefStrainPerYear * distance)
+    const std::vector<double> noSlip(grid.edges.size(), 0.0);
+    auto tctx = planet::planetTectonicsContext(p);
+
+    // Phase 1: 1 km horizontal shortening (+ 500 m dextral strike-slip on edgeRev); 900 m shortening on edgeCancel.
+    p.lid.velocity.assign(n, geometry::Vec3{});
+    setEdgeMotion(edgeRev, 0.10, 0.05);
+    setEdgeMotion(edgeCancel, 0.09, 0.0);
+    tectonics::updateStructuralFabric(tctx, dt, noSlip, nullptr);
+
+    const double expectedShortThrow = 1'000.0 * std::numbers::inv_sqrt3; // +577.35 m (hanging wall UP)
+    const double expectedNormalDrop = 1'000.0 * std::numbers::sqrt3;     // -1732.05 m (hanging wall DOWN)
+    {
+        const auto& ekRev = p.tectonics.fabric.edges[std::size_t(edgeRev)];
+        require(ekRev.hangingWallSign == -1, "edgeRev establishes right hanging wall (hangingWallSign = -1)");
+        require(std::abs(double(ekRev.cumulativeThrowM) - expectedShortThrow) < 1.0,
+                "1 km shortening raises hanging wall by +1000 * tan(30 deg) m");
+        require(std::abs(double(ekRev.cumulativeThrustM) - 1'000.0) < 1.0 && ekRev.cumulativeNormalM == 0.0f,
+                "phase 1 records 1 km thrust and 0 normal history");
+        require(std::abs(double(ekRev.cumulativeStrikeSlipM) - 500.0) < 1.0
+                && std::abs(double(ekRev.cumulativeStrikeSlipAbsM) - 500.0) < 1.0,
+                "phase 1 records 500 m signed & abs strike-slip");
+    }
+
+    // Phase 2: Reversal on the same contacts!
+    //   edgeRev:    1 km normal extension + 500 m opposite strike-slip (sinistral) -> net strike-slip ~ 0, abs ~ 1000 m.
+    //   edgeCancel: 300 m normal extension -> +900*tan(30 deg) - 300*tan(60 deg) = 0 -> exact net throw cancellation!
+    p.lid.velocity.assign(n, geometry::Vec3{});
+    setEdgeMotion(edgeRev, -0.10, -0.05);
+    setEdgeMotion(edgeCancel, -0.03, 0.0);
+    tectonics::updateStructuralFabric(tctx, dt, noSlip, nullptr);
+
+    const double expectedNetRevThrow = expectedShortThrow - expectedNormalDrop; // -1154.70 m
+    const auto& eRev = grid.edges[std::size_t(edgeRev)];
+    const auto& ekRev = p.tectonics.fabric.edges[std::size_t(edgeRev)];
+    const auto& ekCancel = p.tectonics.fabric.edges[std::size_t(edgeCancel)];
+    require(ekRev.hangingWallSign == -1, "reversal preserves established hanging-wall plane polarity");
+    require(std::abs(double(ekRev.cumulativeThrowM) - expectedNetRevThrow) < 2.0,
+            "1 km shortening + 1 km normal extension must yield opposite-sense net throw = 1000*(tan30 - tan60)");
+    require(std::abs(double(ekRev.cumulativeThrustM) - 1'000.0) < 1.0
+            && std::abs(double(ekRev.cumulativeNormalM) - 1'000.0) < 1.0,
+            "per-mode shortening & extension histories remain preserved separately on reversal");
+    require(std::abs(double(ekRev.cumulativeStrikeSlipM)) < 1.0
+            && std::abs(double(ekRev.cumulativeStrikeSlipAbsM) - 1'000.0) < 2.0,
+            "reversed strike-slip cancels signed net slip while preserving cumulative strike-slip magnitude");
+    require(std::abs(double(ekCancel.cumulativeThrowM)) < 2.0
+            && std::abs(double(ekCancel.cumulativeThrustM) - 900.0) < 1.0
+            && std::abs(double(ekCancel.cumulativeNormalM) - 300.0) < 1.0,
+            "exact throw cancellation yields ~0 net throw while preserving non-zero thrust and normal mode histories");
+
+    // Verify public StructuralContract query exposes signed net throw AND per-mode edge + cell histories.
+    const geometry::Vec3 pMidRev = normalized(grid.triangles[std::size_t(eRev.triA)].circumcentre
+                                              + grid.triangles[std::size_t(eRev.triB)].circumcentre);
+    const geometry::Vec3 toHangRev = normalized((grid.centre[std::size_t(eRev.right)] - grid.centre[std::size_t(eRev.left)])
+                                                - pMidRev * dot(grid.centre[std::size_t(eRev.right)] - grid.centre[std::size_t(eRev.left)], pMidRev));
+    const double stepRad = 1'500.0 / geometry::PlanetRadius;
+    const auto tqCtx = planet::planetTerrainContext(p);
+    const auto qHang = terrain::sampleStructuralContract(tqCtx, normalized(pMidRev + toHangRev * stepRad));
+    const auto qFoot = terrain::sampleStructuralContract(tqCtx, normalized(pMidRev - toHangRev * stepRad));
+    require(qHang.faultId != 0 && qHang.faultId == qFoot.faultId, "query returns reversed AdvectedFault");
+    require(qHang.signedEdgeDistanceM > 1000.0 && qFoot.signedEdgeDistanceM < -1000.0,
+            "reversed fault still reports +distance on right hanging wall and -distance on left footwall");
+    require(std::abs(double(qHang.edgeThrowM) - expectedNetRevThrow) < 2.0,
+            "StructuralContract::edgeThrowM exposes negative net vertical throw after normal reversal");
+    require(std::abs(double(qHang.edgeThrustM) - 1'000.0) < 1.0
+            && std::abs(double(qHang.edgeNormalM) - 1'000.0) < 1.0
+            && std::abs(double(qHang.edgeStrikeSlipM)) < 1.0
+            && std::abs(double(qHang.edgeStrikeSlipAbsM) - 1'000.0) < 2.0,
+            "StructuralContract exposes fault per-mode thrust, normal, and strike-slip histories");
+    require(qHang.cumulativeThrustM > 100.0f && qHang.cumulativeNormalM > 100.0f && qHang.cumulativeStrikeSlipM > 100.0f,
+            "StructuralContract exposes barycentrically sampled cell-level per-mode cumulative histories");
+
+    // Verify exact-cancellation fault is still queryable (not silently dropped when net throw ~ 0).
+    const auto& eCan = grid.edges[std::size_t(edgeCancel)];
+    const geometry::Vec3 pMidCan = normalized(grid.triangles[std::size_t(eCan.triA)].circumcentre
+                                              + grid.triangles[std::size_t(eCan.triB)].circumcentre);
+    const auto qCan = terrain::sampleStructuralContract(tqCtx, pMidCan);
+    require(qCan.faultId != 0 && std::abs(double(qCan.edgeThrowM)) < 2.0
+            && std::abs(double(qCan.edgeThrustM) - 900.0) < 1.0
+            && std::abs(double(qCan.edgeNormalM) - 300.0) < 1.0,
+            "exact-cancellation fault remains queryable with ~0 net throw and preserved mode histories");
+
+    // Advect + checkpoint round-trip -> verify reversed fault & cell mode histories persist cleanly.
+    const uint64_t revFaultId = qHang.faultId;
+    const double driftAngle = 500'000.0 / geometry::PlanetRadius;
+    const double driftDt = 10.0e6;
+    const geometry::Vec3 omega{0.0, 0.0, driftAngle / driftDt};
+    std::vector<double> flux(grid.edges.size(), 0.0);
+    for (std::size_t i = 0; i < n; ++i)
+        p.lid.velocity[i] = cross(omega, grid.centre[i]) * geometry::PlanetRadius;
+    for (std::size_t e = 0; e < grid.edges.size(); ++e) {
+        const auto& edge = grid.edges[e];
+        const geometry::Vec3 mid = normalized(grid.centre[std::size_t(edge.left)] + grid.centre[std::size_t(edge.right)]);
+        flux[e] = dot(cross(omega, mid) * geometry::PlanetRadius, edge.normal) * edge.length;
+    }
+    auto trCtx = planet::planetCrustTransportContext(p);
+    tectonics::moveCrust(trCtx, flux, driftDt, nullptr, false);
+
+    const auto bytes = planet::serializePlanet(p);
+    const auto loaded = planet::deserializePlanet(bytes);
+    require(loaded.has_value(), "reversed fault checkpoint must deserialize");
+    const geometry::Vec3 rotMid = normalized(rotateZ(pMidRev, driftAngle));
+    const geometry::Vec3 rotHang = normalized(rotateZ(toHangRev, driftAngle));
+    const double rotStep = 4'000.0 / geometry::PlanetRadius;
+    const auto loadedCtx = planet::planetTerrainContext(*loaded);
+    const auto qDriftH = terrain::sampleStructuralContract(loadedCtx, normalized(rotMid + rotHang * rotStep));
+    const auto qDriftF = terrain::sampleStructuralContract(loadedCtx, normalized(rotMid - rotHang * rotStep));
+    require(qDriftH.faultId == revFaultId && qDriftF.faultId == revFaultId,
+            "drifted + checkpointed reversed fault preserves persistent faultId");
+    require(qDriftH.signedEdgeDistanceM > 1000.0 && qDriftF.signedEdgeDistanceM < -1000.0,
+            "drifted + checkpointed reversed fault preserves hanging-wall polarity");
+    require(std::abs(double(qDriftH.edgeThrowM) - expectedNetRevThrow) < 2.0
+            && std::abs(double(qDriftH.edgeThrustM) - 1'000.0) < 1.0
+            && std::abs(double(qDriftH.edgeNormalM) - 1'000.0) < 1.0
+            && std::abs(double(qDriftH.edgeStrikeSlipM)) < 1.0
+            && std::abs(double(qDriftH.edgeStrikeSlipAbsM) - 1'000.0) < 2.0,
+            "drifted + checkpointed reversed fault preserves net throw and all per-mode histories");
+    require(qDriftH.cumulativeThrustM > 0.0f && qDriftH.cumulativeNormalM > 0.0f && qDriftH.cumulativeStrikeSlipM > 0.0f,
+            "drifted + checkpointed cell fabric preserves per-mode histories via StructuralContract");
+    std::cout << "  Probe7: netRevThrowM=" << qDriftH.edgeThrowM
+              << " edgeThrustM=" << qDriftH.edgeThrustM
+              << " edgeNormalM=" << qDriftH.edgeNormalM
+              << " edgeStrikeAbsM=" << qDriftH.edgeStrikeSlipAbsM
+              << " cancelThrowM=" << qCan.edgeThrowM << '\n';
 }
 
 } // namespace
@@ -471,4 +804,6 @@ void testStructuralContracts() {
     probe3CratonBasementDecoupling();
     probe4AdvectionQueryAndDeterminism();
     probe5CheckpointRoundTrip();
+    probe6UnderthrustLeftAndRightDonorPolarity();
+    probe7NormalReverseReversalAndModeHistories();
 }

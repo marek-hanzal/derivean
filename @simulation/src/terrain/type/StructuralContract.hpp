@@ -22,10 +22,16 @@ struct StructuralContract {
     geometry::Vec3 faultStrike{};            // unit tangent strike vector of nearest fault on S^2
     float faultDipRad{};                     // rad 3D dip angle of nearest fault plane
     bool faultActive{};                      // true while nearest fault is actively slipping
-    float edgeThrowM{};                      // m signed cumulative dip-slip throw of nearest fault/edge
-    float edgeStrikeSlipM{};                 // m signed cumulative strike-slip displacement of nearest fault/edge
-    double signedEdgeDistanceM{};            // m signed geodesic distance to nearest fault/edge (+ hanging wall)
+    float edgeThrowM{};                      // m signed net vertical throw of nearest fault/edge (+ hanging wall up/reverse, - down/normal)
+    float edgeStrikeSlipM{};                 // m signed net strike-slip displacement of nearest fault/edge
+    float edgeThrustM{};                     // m cumulative shortening/reverse displacement on nearest fault/edge
+    float edgeNormalM{};                     // m cumulative extension/normal displacement on nearest fault/edge
+    float edgeStrikeSlipAbsM{};              // m cumulative strike-slip displacement magnitude on nearest fault/edge
+    double signedEdgeDistanceM{};            // m signed geodesic distance to nearest fault/edge (+ hanging wall, - footwall)
     int32_t nearestEdge{-1};                 // dual-edge index into IcoGrid::edges (-1 if advected off-edge or none)
+    float cumulativeThrustM{};               // m cell-integrated convergent shortening/thrust displacement
+    float cumulativeNormalM{};               // m cell-integrated extensional/normal displacement
+    float cumulativeStrikeSlipM{};           // m cell-integrated strike-slip displacement magnitude
     float currentBurialM{};                  // m current burial depth of surface column
     float peakBurialM{};                     // m true historical maximum burial depth
     float peakPressurePa{};                  // Pa true historical maximum lithostatic pressure

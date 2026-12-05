@@ -127,7 +127,9 @@ bool checkCellRangeFinite(const Planet& p, size_t lo, size_t hi) noexcept {
             || !std::isfinite(f.pB.x) || !std::isfinite(f.pB.y) || !std::isfinite(f.pB.z)
             || !std::isfinite(f.hangNormal.x) || !std::isfinite(f.hangNormal.y)
             || !std::isfinite(f.hangNormal.z) || !std::isfinite(f.dipRad)
-            || !std::isfinite(f.cumulativeThrowM) || !std::isfinite(f.cumulativeStrikeSlipM)) return false;
+            || !std::isfinite(f.cumulativeThrowM) || !std::isfinite(f.cumulativeStrikeSlipM)
+            || !std::isfinite(f.cumulativeThrustM) || !std::isfinite(f.cumulativeNormalM)
+            || !std::isfinite(f.cumulativeStrikeSlipAbsM)) return false;
     }
     return true;
 }

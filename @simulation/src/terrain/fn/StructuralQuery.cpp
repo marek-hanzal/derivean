@@ -37,9 +37,9 @@ double arcDistanceM(geometry::Vec3 u, geometry::Vec3 pA, geometry::Vec3 pB) {
 }
 
 bool isStructuralEdge(const tectonics::EdgeKinematics& ek) {
-    return ek.boundary != tectonics::BoundaryClass::None
-        || ek.cumulativeThrowM != 0.0f
-        || ek.cumulativeStrikeSlipM != 0.0f;
+    return ek.boundary != tectonics::BoundaryClass::None || ek.cumulativeThrowM != 0.0f
+        || ek.cumulativeStrikeSlipM != 0.0f || ek.cumulativeThrustM != 0.0f
+        || ek.cumulativeNormalM != 0.0f || ek.cumulativeStrikeSlipAbsM != 0.0f;
 }
 
 } // namespace
@@ -85,6 +85,7 @@ StructuralContract sampleStructuralContract(const TerrainContext& ctx, const gri
 
     tectonics::NematicTensor qSum{};
     std::array<double, tectonics::MaxStructuralFamilies> famWeights{};
+    double cumThrust = 0.0, cumNormal = 0.0, cumStrike = 0.0;
     double curBurial = 0.0, peakBurial = 0.0, peakP = 0.0, peakT = 0.0;
     double exhum = 0.0, edifice = 0.0, retreat = 0.0, erodedTop = 0.0;
     double fCarb = 0.0, fClast = 0.0, fFlysch = 0.0, fRift = 0.0, fVolc = 0.0;
@@ -96,19 +97,15 @@ StructuralContract sampleStructuralContract(const TerrainContext& ctx, const gri
         const auto qc = tectonics::nematicOuter(c.principalAxis, w * std::clamp(double(c.anisotropy), 0.0, 1.0));
         qSum.xx += qc.xx; qSum.yy += qc.yy; qSum.zz += qc.zz;
         qSum.xy += qc.xy; qSum.xz += qc.xz; qSum.yz += qc.yz;
-        curBurial += w * double(c.currentBurialM);
-        peakBurial += w * double(c.peakBurialM);
-        peakP += w * double(c.peakPressurePa);
-        peakT += w * double(c.peakTempK);
-        exhum += w * double(c.cumulativeExhumationM);
-        edifice += w * double(c.volcanicEdificeM);
-        retreat += w * double(c.coastalRetreatM);
-        erodedTop += w * double(c.erodedStrataTopM);
-        fCarb += w * double(c.facies.marineCarbonate);
-        fClast += w * double(c.facies.marineClastic);
+        cumThrust += w * double(c.cumulativeThrustM); cumNormal += w * double(c.cumulativeNormalM);
+        cumStrike += w * double(c.cumulativeStrikeSlipM);
+        curBurial += w * double(c.currentBurialM); peakBurial += w * double(c.peakBurialM);
+        peakP += w * double(c.peakPressurePa); peakT += w * double(c.peakTempK);
+        exhum += w * double(c.cumulativeExhumationM); edifice += w * double(c.volcanicEdificeM);
+        retreat += w * double(c.coastalRetreatM); erodedTop += w * double(c.erodedStrataTopM);
+        fCarb += w * double(c.facies.marineCarbonate); fClast += w * double(c.facies.marineClastic);
         fFlysch += w * double(c.facies.forelandFlyschMolasse);
-        fRift += w * double(c.facies.riftLacustrineEvaporite);
-        fVolc += w * double(c.facies.volcanicEdifice);
+        fRift += w * double(c.facies.riftLacustrineEvaporite); fVolc += w * double(c.facies.volcanicEdifice);
         const uint8_t fc = std::min<uint8_t>(c.familyCount, uint8_t(tectonics::MaxStructuralFamilies));
         for (uint8_t fi = 0; fi < fc; ++fi) {
             auto fam = c.families[fi];
@@ -122,14 +119,12 @@ StructuralContract sampleStructuralContract(const TerrainContext& ctx, const gri
     tectonics::sortStructuralFamilies(out.families, out.familyCount);
 
     tectonics::decomposeTangentNematic(qSum, u, 1.0, out.principalAxis, out.anisotropy);
-    out.currentBurialM = float(curBurial);
-    out.peakBurialM = float(peakBurial);
-    out.peakPressurePa = float(peakP);
-    out.peakTempK = float(peakT);
-    out.cumulativeExhumationM = float(exhum);
-    out.volcanicEdificeM = float(edifice);
-    out.coastalRetreatM = float(retreat);
-    out.erodedStrataTopM = float(erodedTop);
+    out.cumulativeThrustM = float(cumThrust); out.cumulativeNormalM = float(cumNormal);
+    out.cumulativeStrikeSlipM = float(cumStrike);
+    out.currentBurialM = float(curBurial); out.peakBurialM = float(peakBurial);
+    out.peakPressurePa = float(peakP); out.peakTempK = float(peakT);
+    out.cumulativeExhumationM = float(exhum); out.volcanicEdificeM = float(edifice);
+    out.coastalRetreatM = float(retreat); out.erodedStrataTopM = float(erodedTop);
     const double fSum = fCarb + fClast + fFlysch + fRift + fVolc;
     if (fSum > 0.0) {
         const double invF = 1.0 / fSum;
@@ -228,20 +223,23 @@ StructuralContract sampleStructuralContract(const TerrainContext& ctx, const gri
         out.faultActive = f.active;
         out.nearestEdge = f.sourceEdge;
         out.signedEdgeDistanceM = side >= 0.0 ? bestFaultDist : -bestFaultDist;
-        out.edgeThrowM = f.cumulativeThrowM;
-        out.edgeStrikeSlipM = f.cumulativeStrikeSlipM;
+        out.edgeThrowM = f.cumulativeThrowM; out.edgeStrikeSlipM = f.cumulativeStrikeSlipM;
+        out.edgeThrustM = f.cumulativeThrustM; out.edgeNormalM = f.cumulativeNormalM;
+        out.edgeStrikeSlipAbsM = f.cumulativeStrikeSlipAbsM;
         if (f.boundary != tectonics::BoundaryClass::None) out.boundary = f.boundary;
     } else if (bestStructEdge >= 0) {
         const auto& edge = grid.edges[std::size_t(bestStructEdge)];
         const auto& ek = edges[std::size_t(bestStructEdge)];
-        const double side = dot(u, grid.centre[std::size_t(edge.left)] - grid.centre[std::size_t(edge.right)]);
+        const double pol = ek.hangingWallSign < 0 ? -1.0 : 1.0;
+        const double side = pol * dot(u, grid.centre[std::size_t(edge.left)] - grid.centre[std::size_t(edge.right)]);
         const geometry::Vec3 mid = normalized(grid.centre[std::size_t(edge.left)] + grid.centre[std::size_t(edge.right)]);
         out.nearestEdge = bestStructEdge;
         out.faultDipRad = tectonics::andersonDipForBoundary(ek.boundary);
         out.faultStrike = tectonics::parallelTransportTangentS2(normalized(cross(mid, edge.normal)), mid, u);
         out.signedEdgeDistanceM = side >= 0.0 ? bestStructDist : -bestStructDist;
-        out.edgeThrowM = ek.cumulativeThrowM;
-        out.edgeStrikeSlipM = ek.cumulativeStrikeSlipM;
+        out.edgeThrowM = ek.cumulativeThrowM; out.edgeStrikeSlipM = ek.cumulativeStrikeSlipM;
+        out.edgeThrustM = ek.cumulativeThrustM; out.edgeNormalM = ek.cumulativeNormalM;
+        out.edgeStrikeSlipAbsM = ek.cumulativeStrikeSlipAbsM;
         if (ek.boundary != tectonics::BoundaryClass::None) out.boundary = ek.boundary;
     }
     return out;

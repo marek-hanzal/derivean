@@ -61,9 +61,12 @@ struct AdvectedFault {
     uint64_t id{};                   // deterministic persistent fault identity
     geometry::Vec3 pA{};             // unit vector on S^2 for arc endpoint A
     geometry::Vec3 pB{};             // unit vector on S^2 for arc endpoint B
-    geometry::Vec3 hangNormal{};     // unit tangent at arc midpoint pointing toward +throw hanging wall
-    float cumulativeThrowM{};        // m signed cumulative dip-slip throw (+ along hangNormal)
-    float cumulativeStrikeSlipM{};   // m signed cumulative strike-slip displacement along strike
+    geometry::Vec3 hangNormal{};     // unit tangent at arc midpoint pointing toward the physical hanging wall
+    float cumulativeThrowM{};        // m signed net vertical throw of hanging wall (+ reverse/up, - normal/down)
+    float cumulativeStrikeSlipM{};   // m signed net strike-slip displacement along strike
+    float cumulativeThrustM{};       // m cumulative convergent shortening/reverse horizontal displacement (>= 0)
+    float cumulativeNormalM{};       // m cumulative extensional/normal horizontal displacement (>= 0)
+    float cumulativeStrikeSlipAbsM{};// m cumulative strike-slip displacement magnitude (>= 0)
     float dipRad{0.5235988f};        // rad Andersonian fault dip angle (30 deg thrust, 60 deg normal, 88 deg transform)
     float formationAgeYears{};       // yr planet age when fault nucleated
     int32_t sourceEdge{-1};          // originating IcoGrid edge index while pinned (-1 once advected off-edge)
@@ -72,7 +75,9 @@ struct AdvectedFault {
     bool operator==(const AdvectedFault& o) const noexcept {
         return id == o.id && vec3BitEqual(pA, o.pA) && vec3BitEqual(pB, o.pB)
             && vec3BitEqual(hangNormal, o.hangNormal) && cumulativeThrowM == o.cumulativeThrowM
-            && cumulativeStrikeSlipM == o.cumulativeStrikeSlipM && dipRad == o.dipRad
+            && cumulativeStrikeSlipM == o.cumulativeStrikeSlipM
+            && cumulativeThrustM == o.cumulativeThrustM && cumulativeNormalM == o.cumulativeNormalM
+            && cumulativeStrikeSlipAbsM == o.cumulativeStrikeSlipAbsM && dipRad == o.dipRad
             && formationAgeYears == o.formationAgeYears && sourceEdge == o.sourceEdge
             && boundary == o.boundary && active == o.active;
     }

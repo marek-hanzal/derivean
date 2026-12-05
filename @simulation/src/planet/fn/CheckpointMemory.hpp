@@ -128,6 +128,9 @@ inline void writeAdvectedFaults(BinWriter& w, const tectonics::StructuralFabric&
         w.pod(f.hangNormal);
         w.pod(f.cumulativeThrowM);
         w.pod(f.cumulativeStrikeSlipM);
+        w.pod(f.cumulativeThrustM);
+        w.pod(f.cumulativeNormalM);
+        w.pod(f.cumulativeStrikeSlipAbsM);
         w.pod(f.dipRad);
         w.pod(f.formationAgeYears);
         w.pod(f.sourceEdge);
@@ -153,6 +156,9 @@ inline bool readAdvectedFaults(BinReader& r, tectonics::StructuralFabric& fabric
         r.pod(f.hangNormal);
         r.pod(f.cumulativeThrowM);
         r.pod(f.cumulativeStrikeSlipM);
+        r.pod(f.cumulativeThrustM);
+        r.pod(f.cumulativeNormalM);
+        r.pod(f.cumulativeStrikeSlipAbsM);
         r.pod(f.dipRad);
         r.pod(f.formationAgeYears);
         r.pod(f.sourceEdge);
@@ -172,6 +178,9 @@ inline bool readAdvectedFaults(BinReader& r, tectonics::StructuralFabric& fabric
         if (!isValidUnitVec3(f.pA) || !isValidUnitVec3(f.pB) || !isValidUnitVec3(f.hangNormal)
             || dot(f.pA, f.pB) <= -0.9999
             || !std::isfinite(f.cumulativeThrowM) || !std::isfinite(f.cumulativeStrikeSlipM)
+            || !std::isfinite(f.cumulativeThrustM) || f.cumulativeThrustM < 0.0f
+            || !std::isfinite(f.cumulativeNormalM) || f.cumulativeNormalM < 0.0f
+            || !std::isfinite(f.cumulativeStrikeSlipAbsM) || f.cumulativeStrikeSlipAbsM < 0.0f
             || !std::isfinite(f.dipRad) || f.dipRad < 0.0f || f.dipRad > MaxDipRad
             || !std::isfinite(f.formationAgeYears) || f.formationAgeYears < 0.0f)
             return false;

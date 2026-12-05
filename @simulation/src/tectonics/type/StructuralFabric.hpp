@@ -63,8 +63,12 @@ struct CellFabric {
 
 // Persistent per-dual-edge fault/boundary kinematics on TectonicGrid.
 struct EdgeKinematics {
-    float cumulativeThrowM{};        // m signed cumulative dip-slip throw (+: left hanging wall/uplifted, -: right)
-    float cumulativeStrikeSlipM{};   // m signed cumulative strike-slip displacement along edge tangent
+    float cumulativeThrowM{};        // m signed net vertical throw of hanging wall (+ reverse/up, - normal/down)
+    float cumulativeStrikeSlipM{};   // m signed net strike-slip displacement along edge tangent
+    float cumulativeThrustM{};       // m cumulative convergent shortening/reverse horizontal displacement (>= 0)
+    float cumulativeNormalM{};       // m cumulative extensional/normal horizontal displacement (>= 0)
+    float cumulativeStrikeSlipAbsM{};// m cumulative strike-slip displacement magnitude (>= 0)
+    int8_t hangingWallSign{0};       // +1: edge.left is hanging wall, -1: edge.right is hanging wall, 0: unset
     BoundaryClass boundary{BoundaryClass::None};
     bool operator==(const EdgeKinematics&) const = default;
 };
