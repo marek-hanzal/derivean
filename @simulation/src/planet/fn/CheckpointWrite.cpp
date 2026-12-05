@@ -183,6 +183,7 @@ std::vector<uint8_t> serializePlanet(const Planet& p, uint32_t physicsModelVersi
     w.vecPod(p.climate.precipitation);
     w.vecPod(p.crust.geotherm);
     w.vecPod(p.crust.digFloor);
+    w.vecPod(p.crust.surfaceGrainShares);
     w.vecPod(p.hydrology.riverDischarge);
     w.vecPod(p.hydrology.freshwaterLevel);
     w.vecPod(p.hydrology.riverLevel);
@@ -190,11 +191,15 @@ std::vector<uint8_t> serializePlanet(const Planet& p, uint32_t physicsModelVersi
     w.vecPod(p.hydrology.riverWaterAllowanceM3);
     w.vecPod(p.hydrology.mouthDischargeM3Yr);
     w.vecPod(p.hydrology.sedimentBudgetM3);
+    w.vecPod(p.hydrology.downstreamCell);
+    w.vecPod(p.hydrology.transportedSedimentM3);
     w.vecPod(p.ocean.oceanCurrent);
     w.vecPod(p.ocean.seaSurfaceTemp);
     w.vecPod(p.ocean.oceanSalinity);
     w.vecPod(p.ocean.oceanUpwelling);
     w.vecPod(p.ocean.seaIce);
+    w.vecPod(p.ocean.saltMassKg);
+    w.vecPod(p.ocean.prevMarineDepthM);
     writeIceState(w, p.ice);
     writeStructuralFabric(w, p.tectonics.fabric);
 

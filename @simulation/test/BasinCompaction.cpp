@@ -501,6 +501,44 @@ void checkDeepBurialDiagenesisStability() {
     require(coldFinal > hotFinal + 5'000.0,
             "cold (315 K) vs hot (525 K) burial regimes leave physically distinct unlithified thicknesses after 1 Myr");
 
+    // End-to-end Walderhaug (1996) burial-geotherm coupling in tectonics::exchangeCrust:
+    // cold (Ts=230 K, Tp=1250 K) vs hot (Ts=430 K, Tp=1800 K) geotherms must produce distinct
+    // diagenesis and exact substep invariance (1 vs 16 substeps) on a steady cratonic column.
+    const auto runExchangeGeotherm = [](double ageYears, double keel, double surfaceK, double mantleK, int steps) {
+        auto gp = planet::evolvePlanet(42, 0.0, 2);
+        const std::size_t gn = std::size_t(gp.grid->cells);
+        const double ga = gp.grid->area[0];
+        gp.time = ageYears;
+        gp.lid.solidLid.assign(gn, 250'000.0f);
+        gp.crust.cratonKeel.assign(gn, float(keel));
+        gp.climate.surfaceKelvin = surfaceK;
+        gp.state.mantlePotentialKelvin = mantleK;
+        gp.state.surfaceThermalResponse = 0.0;
+        gp.topography.elevation.assign(gn, 1000.0f);
+        gp.crust.felsic[0] = 35'000.0 * ga;
+        gp.crust.sediment[0] = 15'000.0 * ga;
+        gp.crust.alteredCrust.assign(gn, {});
+        for (int s = 0; s < steps; ++s) {
+            const double dt = 1.0e6 / double(steps);
+            tectonics::exchangeCrust(planet::planetCrustExchangeInput(gp), dt);
+        }
+        return gp.crust.sediment[0] / ga;
+    };
+    const double cratCold1 = runExchangeGeotherm(4.54e9, 1.0, 230.0, 1250.0, 1);
+    const double cratCold16 = runExchangeGeotherm(4.54e9, 1.0, 230.0, 1250.0, 16);
+    const double cratHot1 = runExchangeGeotherm(4.54e9, 1.0, 430.0, 1800.0, 1);
+    const double cratHot16 = runExchangeGeotherm(4.54e9, 1.0, 430.0, 1800.0, 16);
+    const double modCold = runExchangeGeotherm(4.54e9, 0.0, 230.0, 1250.0, 1);
+    const double modHot = runExchangeGeotherm(4.54e9, 0.0, 430.0, 1800.0, 1);
+    const double hadCold = runExchangeGeotherm(0.0, 0.0, 230.0, 1250.0, 1);
+    const double hadHot = runExchangeGeotherm(0.0, 0.0, 430.0, 1800.0, 1);
+    require(cratCold1 > 14'000.0 && cratHot1 < 3'000.0
+            && std::abs(cratCold1 - cratCold16) < 1.0e-6
+            && std::abs(cratHot1 - cratHot16) < 0.05
+            && modCold > modHot + 9'000.0
+            && hadCold > hadHot + 1.0,
+            "tectonics::exchangeCrust wires local burial geotherm into Walderhaug (1996) diagenesis with substep invariance");
+
     // End-to-end dynamical stability under sustained strong convergent-suture thickening
     // (c = 3.0e-7 /yr = 30%/Myr, representative of collisional belts): a 15 km initial sediment
     // column must converge monotonically to a bounded equilibrium (< 7 km) while conserving

@@ -64,23 +64,7 @@ struct HydrologyBudgetState {
     [[nodiscard]] grid::GridSpan<grid::TectonicTag, const SedimentClassBudget> transportedSedimentSpan() const noexcept {
         return grid::GridSpan<grid::TectonicTag, const SedimentClassBudget>{transportedSedimentM3};
     }
-    bool operator==(const HydrologyBudgetState& o) const noexcept {
-        // Compare downstreamCell & transportedSedimentM3 bit-for-bit whenever both sides are populated;
-        // tolerate one empty side until post-merge checkpoint serialization wires these fields in planet/.
-        return freshwaterVolume == o.freshwaterVolume
-            && freshwaterCellM3 == o.freshwaterCellM3
-            && freshwaterLevel == o.freshwaterLevel
-            && riverDischarge == o.riverDischarge
-            && riverLevel == o.riverLevel
-            && landformExchange == o.landformExchange
-            && riverWaterBudgetM3 == o.riverWaterBudgetM3
-            && riverWaterAllowanceM3 == o.riverWaterAllowanceM3
-            && mouthDischargeM3Yr == o.mouthDischargeM3Yr
-            && sedimentBudgetM3 == o.sedimentBudgetM3
-            && (downstreamCell.empty() || o.downstreamCell.empty() || downstreamCell == o.downstreamCell)
-            && (transportedSedimentM3.empty() || o.transportedSedimentM3.empty()
-                || transportedSedimentM3 == o.transportedSedimentM3);
-    }
+    bool operator==(const HydrologyBudgetState&) const = default;
 };
 
 // Continental standing freshwater, Priority-Flood fluvial discharge, and landform erosion exchange.

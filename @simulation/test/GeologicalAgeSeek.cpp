@@ -2834,12 +2834,15 @@ void testGeologicalAgeSeek() {
         const auto zeroWedge = petrology::arcCornerFlow(0.0, 1.0e10, 1.0e11);
         require(zeroWedge.solidM3 == 0.0 && zeroWedge.thermalShare == 0.0,
                 "ArcWedge returns zero flow when mantle aperture is closed");
-        const auto slowWedge = petrology::arcCornerFlow(50'000.0, 1.0e9, 1.0e11);   // 0.01 m/yr
-        const auto fastWedge = petrology::arcCornerFlow(50'000.0, 8.0e9, 1.0e11);   // 0.08 m/yr
-        require(slowWedge.solidM3 > 0.0 && fastWedge.solidM3 > 7.5 * slowWedge.solidM3 &&
-                slowWedge.thermalShare > 0.5 && slowWedge.thermalShare < 0.85 &&
+        const auto slowWedge = petrology::arcCornerFlow(50'000.0, 1.0e9, 1.0e11);   // 0.01 m/yr (subcritical)
+        const auto midWedge = petrology::arcCornerFlow(50'000.0, 8.0e9, 1.0e11);    // 0.08 m/yr (v_c ≈ 0.258 m/yr at r = aperture/sin(dip))
+        const auto fastWedge = petrology::arcCornerFlow(50'000.0, 3.0e10, 1.0e11);  // 0.30 m/yr (supercritical)
+        require(slowWedge.solidM3 > 0.0 && midWedge.solidM3 > 7.5 * slowWedge.solidM3 &&
+                fastWedge.solidM3 > 29.0 * slowWedge.solidM3 &&
+                slowWedge.thermalShare > 0.30 && slowWedge.thermalShare < 0.45 &&
+                midWedge.thermalShare > 0.70 && midWedge.thermalShare < 0.85 &&
                 fastWedge.thermalShare == 1.0,
-                "ArcWedge corner throughput scales with slab advance and thermal contrast rises to adiabat at high speed");
+                "ArcWedge corner throughput scales with slab advance and thermal contrast rises to adiabat above v_c(r = aperture/sin(dip))");
 
         // 2. ArcFractionation (Nandedkar 2014; Nandedkar et al. 2014; Ulmer et al. 2018; Müntener & Ulmer 2006).
         require(petrology::arcFractionation(0.35e9).liquidShare == 0.0 && petrology::arcFractionation(1.05e9).liquidShare == 0.0,

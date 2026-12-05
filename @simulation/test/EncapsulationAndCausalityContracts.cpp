@@ -468,6 +468,8 @@ void testSnapshotSharingMemoryAndLandFraction() {
         rp.hydrology.riverLevel.assign(rn, 500.0f);
         rp.hydrology.riverDischarge.assign(rn, 0.0f);
         rp.hydrology.mouthDischargeM3Yr.assign(rn, 0.0);
+        rp.hydrology.downstreamCell.clear();
+        rp.hydrology.transportedSedimentM3.clear();
         const int cA = 0;
         const int cB = rg.neighbors[size_t(cA)][0];
         auto isNeighborOf = [&](int u, int v) {
@@ -560,19 +562,31 @@ void testSemanticCheckpointGridSpecContracts() {
                && !planet::matchesProductionProfile(p),
            "evolvePlanet(PlanetaryGridSpec) stamps exact multi-grid hierarchy");
 
-    // Populate all 4 authoritative HydrologyBudgetState fields + river discharge to verify
-    // checkpoint parity of HydrologyBudgetState & WorldSnapshot RiverCrossingContract (isMarineOutlet, sedimentBudgetM3).
+    // Populate all authoritative HydrologyBudgetState, CrustState grain-memory, and OceanState
+    // salt-mass fields to verify checkpoint v32 parity & WorldSnapshot RiverCrossingContract
+    // (transportedSedimentM3 preferred over local sedimentBudgetM3, plus authoritative downstreamCell).
     const size_t nCells = size_t(p.grid->cells);
     p.hydrology.riverWaterBudgetM3 = 4.25e12;
     p.hydrology.riverWaterAllowanceM3.assign(nCells, 0.0);
     p.hydrology.mouthDischargeM3Yr.assign(nCells, 0.0);
     p.hydrology.sedimentBudgetM3.assign(nCells, {});
+    p.hydrology.transportedSedimentM3.assign(nCells, {});
+    p.hydrology.downstreamCell.assign(nCells, -1);
     p.hydrology.riverDischarge.assign(nCells, 0.0f);
     p.hydrology.riverWaterAllowanceM3[0] = 1.5e11;
     p.hydrology.mouthDischargeM3Yr[0] = 8.2e10;
     p.hydrology.sedimentBudgetM3[0].volumeM3 = {1.25e8, 2.5e8, 0.75e8, 0.5e8};
+    p.hydrology.transportedSedimentM3[0].volumeM3 = {3.1e8, 4.2e8, 0.9e8, 0.6e8};
     p.hydrology.riverDischarge[1] = 3.1e10f;
     p.hydrology.sedimentBudgetM3[1].volumeM3 = {4.0e7, 6.0e7, 1.0e7, 2.0e7};
+    p.hydrology.transportedSedimentM3[1].volumeM3 = {8.0e7, 9.5e7, 2.0e7, 3.5e7};
+    p.hydrology.downstreamCell[1] = 0;
+    p.crust.surfaceGrainShares.assign(nCells, {0.25f, 0.25f, 0.25f, 0.25f});
+    p.crust.surfaceGrainShares[0] = {0.1f, 0.2f, 0.3f, 0.4f};
+    p.ocean.saltMassKg.assign(nCells, 0.0);
+    p.ocean.prevMarineDepthM.assign(nCells, 0.0);
+    p.ocean.saltMassKg[0] = 1.75e15;
+    p.ocean.prevMarineDepthM[0] = 420.5;
 
     const std::vector<uint8_t> bytes = planet::serializePlanet(p);
     const auto hdr = planet::peekCheckpoint(bytes);
@@ -586,8 +600,11 @@ void testSemanticCheckpointGridSpecContracts() {
     expect(ok.status == planet::CheckpointStatus::Ok && ok.planet.has_value()
                && planet::planetGridSpec(*ok.planet) == asymSpec
                && ok.planet->topography.elevation == p.topography.elevation
-               && ok.planet->hydrology == p.hydrology,
-           "checkpoint round-trips asymmetric PlanetaryGridSpec and full HydrologyBudgetState bit-identically");
+               && ok.planet->hydrology == p.hydrology
+               && ok.planet->crust.surfaceGrainShares == p.crust.surfaceGrainShares
+               && ok.planet->ocean.saltMassKg == p.ocean.saltMassKg
+               && ok.planet->ocean.prevMarineDepthM == p.ocean.prevMarineDepthM,
+           "checkpoint round-trips asymmetric PlanetaryGridSpec, HydrologyBudgetState, grain shares, and ocean salt mass bit-identically");
 
     planet::World wBefore = planet::makeWorld(p, p.time, 16);
     planet::World wAfter = planet::makeWorld(*ok.planet, ok.planet->time, 16);
@@ -598,18 +615,24 @@ void testSemanticCheckpointGridSpecContracts() {
                && snapBefore.riverCrossings->size() >= 2,
            "WorldSnapshot RiverCrossingContract count survives checkpoint save/load");
     bool checkedMarineOutlet = false;
+    bool checkedDownstream = false;
     for (size_t i = 0; i < snapBefore.riverCrossings->size(); ++i) {
         const auto& a = (*snapBefore.riverCrossings)[i];
         const auto& b = (*snapAfter.riverCrossings)[i];
         expect(a.reachId == b.reachId && a.isMarineOutlet == b.isMarineOutlet
+                   && a.downstreamCell == b.downstreamCell
                    && a.dischargeM3Yr == b.dischargeM3Yr
                    && a.sedimentBudgetM3 == b.sedimentBudgetM3,
-               "WorldSnapshot RiverCrossingContract (isMarineOutlet, discharge, sedimentBudgetM3) survives checkpoint bit-identically");
-        if (a.reachId == 1 && a.isMarineOutlet && a.sedimentBudgetM3 == p.hydrology.sedimentBudgetM3[0]) {
+               "WorldSnapshot RiverCrossingContract (isMarineOutlet, downstreamCell, discharge, sedimentBudgetM3) survives checkpoint bit-identically");
+        if (a.reachId == 1 && a.isMarineOutlet && a.sedimentBudgetM3 == p.hydrology.transportedSedimentM3[0]) {
             checkedMarineOutlet = true;
         }
+        if (a.reachId == 2 && a.downstreamCell == 0 && a.sedimentBudgetM3 == p.hydrology.transportedSedimentM3[1]) {
+            checkedDownstream = true;
+        }
     }
-    expect(checkedMarineOutlet, "marine outlet RiverCrossingContract with sedimentBudgetM3 verified across checkpoint");
+    expect(checkedMarineOutlet && checkedDownstream,
+           "marine outlet transportedSedimentM3 and authoritative downstreamCell verified across checkpoint");
 
     const auto badGrid = planet::loadCheckpoint(bytes, nullptr, planet::PhysicsModelVersion, planet::productionGridSpec());
     expect(badGrid.status == planet::CheckpointStatus::GridSpecMismatch && !badGrid.planet.has_value(),

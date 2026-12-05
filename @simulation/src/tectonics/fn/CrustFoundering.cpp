@@ -188,17 +188,21 @@ void exchangeCrustCell(const CrustExchangeInput& in, std::size_t idx, const Crus
     res.returnedBasalt += founderedBasalt + founderedResidue;
 
     if (ctx.dtYears > 0.0) {
-        // Continuous Athy (1930) / Sclater & Christie (1980) burial diagenesis above
-        // SedimentDiagenesisDepthM (4000 m), conserving 100% of solid-grain rock mass
+        // Continuous Athy (1930) / Sclater & Christie (1980) / Walderhaug (1996) burial diagenesis
+        // above SedimentDiagenesisDepthM (4000 m), conserving 100% of solid-grain rock mass
         // and expelling liberated pore water conservatively back to surface water.
         const double felSedM = in.crust.sediment.empty() ? 0.0 : in.crust.sediment[idx] / area;
         const double basSedM = in.crust.basaltSediment.empty() ? 0.0 : in.crust.basaltSediment[idx] / area;
         if (felSedM + basSedM > 0.0) {
             const auto params = petrology::sedimentCompactionParams(felSedM, basSedM);
             const auto before = petrology::compactSedimentColumn(felSedM + basSedM, params, 0.0);
+            const double burialK = conductiveGeothermAt(
+                petrology::SedimentDiagenesisDepthM, thermalLidM, felsicM0 + felSedM,
+                surfaceK, lidBaseK, cellRadProd);
             const double lithifiedShare = petrology::sedimentDiagenesisShare(
                 before.compactedThicknessM, params.compactionScaleM,
-                mantle::SilicateThermalDiffusivity, ctx.seconds);
+                mantle::SilicateThermalDiffusivity, ctx.seconds,
+                burialK, params.surfacePorosity);
             if (lithifiedShare > 0.0) {
                 const double fLith = in.crust.sediment[idx] * lithifiedShare;
                 in.crust.sediment[idx] -= fLith;

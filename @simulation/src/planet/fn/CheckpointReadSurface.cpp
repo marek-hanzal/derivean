@@ -197,6 +197,7 @@ bool readPlanetSurface(BinReader& r, Planet& p) {
     r.vecPod(p.climate.precipitation);
     r.vecPod(p.crust.geotherm);
     r.vecPod(p.crust.digFloor);
+    r.vecPod(p.crust.surfaceGrainShares);
     r.vecPod(p.hydrology.riverDischarge);
     r.vecPod(p.hydrology.freshwaterLevel);
     r.vecPod(p.hydrology.riverLevel);
@@ -204,11 +205,15 @@ bool readPlanetSurface(BinReader& r, Planet& p) {
     r.vecPod(p.hydrology.riverWaterAllowanceM3);
     r.vecPod(p.hydrology.mouthDischargeM3Yr);
     r.vecPod(p.hydrology.sedimentBudgetM3);
+    r.vecPod(p.hydrology.downstreamCell);
+    r.vecPod(p.hydrology.transportedSedimentM3);
     r.vecPod(p.ocean.oceanCurrent);
     r.vecPod(p.ocean.seaSurfaceTemp);
     r.vecPod(p.ocean.oceanSalinity);
     r.vecPod(p.ocean.oceanUpwelling);
     r.vecPod(p.ocean.seaIce);
+    r.vecPod(p.ocean.saltMassKg);
+    r.vecPod(p.ocean.prevMarineDepthM);
 
     if (!r.ok) return false;
     const size_t n = size_t(p.grid->cells);
@@ -216,11 +221,18 @@ bool readPlanetSurface(BinReader& r, Planet& p) {
     if (!readStructuralFabric(r, p.tectonics.fabric, n, p.grid->edges.size())) return false;
     tectonics::rebuildFaultIndex(*p.grid, p.tectonics.fabric);
     if (p.crust.felsic.size() != n || p.crust.basalt.size() != n || p.topography.elevation.size() != n) return false;
+    if (!p.crust.surfaceGrainShares.empty() && p.crust.surfaceGrainShares.size() != n) return false;
     if (!p.ocean.marineCellM3.empty() && p.ocean.marineCellM3.size() != n) return false;
+    if (!p.ocean.saltMassKg.empty() && p.ocean.saltMassKg.size() != n) return false;
+    if (!p.ocean.prevMarineDepthM.empty() && p.ocean.prevMarineDepthM.size() != n) return false;
     if (!std::isfinite(p.hydrology.riverWaterBudgetM3) || p.hydrology.riverWaterBudgetM3 < 0.0) return false;
     if (!p.hydrology.riverWaterAllowanceM3.empty() && p.hydrology.riverWaterAllowanceM3.size() != n) return false;
     if (!p.hydrology.mouthDischargeM3Yr.empty() && p.hydrology.mouthDischargeM3Yr.size() != n) return false;
     if (!p.hydrology.sedimentBudgetM3.empty() && p.hydrology.sedimentBudgetM3.size() != n) return false;
+    if (!p.hydrology.downstreamCell.empty() && p.hydrology.downstreamCell.size() != n) return false;
+    for (int32_t d : p.hydrology.downstreamCell)
+        if (d < -1 || d >= p.grid->cells) return false;
+    if (!p.hydrology.transportedSedimentM3.empty() && p.hydrology.transportedSedimentM3.size() != n) return false;
     if (!p.tectonics.faultPlasticSlipM.empty() && p.tectonics.faultPlasticSlipM.size() != n) return false;
     return true;
 }

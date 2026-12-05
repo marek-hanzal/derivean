@@ -141,14 +141,15 @@ std::shared_ptr<const std::vector<RiverCrossingContract>> buildPlanetRiverCrossi
     const size_t n = size_t(p.grid->cells);
     const bool hasQ = p.hydrology.riverDischarge.size() == n;
     const bool hasMouth = p.hydrology.mouthDischargeM3Yr.size() == n;
+    const bool hasTransportedSed = p.hydrology.transportedSedimentM3.size() == n;
     const bool hasSed = p.hydrology.sedimentBudgetM3.size() == n;
+    const bool hasAuthDown = p.hydrology.downstreamCell.size() == n;
     const bool hasElev = p.topography.elevation.size() == n;
     const bool hasRiverLvl = p.hydrology.riverLevel.size() == n;
     if (!hasQ && !hasMouth) return list;
 
-    // Fallback Priority-Flood reconstruction; once HydrologyBudgetState carries authoritative
-    // downstreamCell & transportedSedimentM3 post-merge, prefer those directly when sized == n.
-    const std::vector<int32_t> downstream = resolvePriorityFloodDownstream(p);
+    const std::vector<int32_t> fallbackDown = hasAuthDown ? std::vector<int32_t>{} : resolvePriorityFloodDownstream(p);
+    const std::vector<int32_t>& downstream = hasAuthDown ? p.hydrology.downstreamCell : fallbackDown;
     for (size_t i = 0; i < n; ++i) {
         const double mouthQ = hasMouth ? p.hydrology.mouthDischargeM3Yr[i] : 0.0;
         const double chanQ = hasQ ? double(p.hydrology.riverDischarge[i]) : 0.0;
@@ -166,7 +167,8 @@ std::shared_ptr<const std::vector<RiverCrossingContract>> buildPlanetRiverCrossi
         c.waterSurfaceElevationM = waterLvl;
         c.bedElevationM = bed;
         c.dischargeM3Yr = q;
-        if (hasSed) c.sedimentBudgetM3 = p.hydrology.sedimentBudgetM3[i];
+        if (hasTransportedSed) c.sedimentBudgetM3 = p.hydrology.transportedSedimentM3[i];
+        else if (hasSed) c.sedimentBudgetM3 = p.hydrology.sedimentBudgetM3[i];
         c.isMarineOutlet = mouthQ > 0.0;
         c.downstreamCell = down;
         if (down >= 0 && size_t(down) < n) c.downstreamDir = p.grid->centre[size_t(down)];
@@ -195,6 +197,7 @@ std::shared_ptr<const std::vector<RiverCrossingContract>> buildIntervalMeanRiver
 
     const bool hasPrevElev = prev.topography.elevation.size() == n;
     const bool hasCurrElev = curr.topography.elevation.size() == n;
+    const bool hasCurrTransportedSed = curr.hydrology.transportedSedimentM3.size() == n;
     const bool hasCurrSed = curr.hydrology.sedimentBudgetM3.size() == n;
     merged->reserve(std::max(prevCrossings->size(), currCrossings.size()));
     for (size_t i = 0; i < n; ++i) {
@@ -212,7 +215,8 @@ std::shared_ptr<const std::vector<RiverCrossingContract>> buildIntervalMeanRiver
                 + currCrossings[size_t(ci)].bedElevationM);
         } else if (pi >= 0) {
             if (hasCurrElev) c.bedElevationM = 0.5 * ((*prevCrossings)[size_t(pi)].bedElevationM + double(curr.topography.elevation[i]));
-            if (hasCurrSed) c.sedimentBudgetM3 = curr.hydrology.sedimentBudgetM3[i];
+            if (hasCurrTransportedSed) c.sedimentBudgetM3 = curr.hydrology.transportedSedimentM3[i];
+            else if (hasCurrSed) c.sedimentBudgetM3 = curr.hydrology.sedimentBudgetM3[i];
         } else if (hasPrevElev) {
             c.bedElevationM = 0.5 * (double(prev.topography.elevation[i]) + currCrossings[size_t(ci)].bedElevationM);
         }
