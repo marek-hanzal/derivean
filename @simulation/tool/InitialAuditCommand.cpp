@@ -66,7 +66,8 @@ planet::Planet makeCustomStart(uint64_t seed, int level, double tpK, double wate
                              double albedo, double pertScale, core::Workers* workers,
                              bool totalCarbonInventory = false,
                              radiation::RadiativeBenchmarkOverride radBenchmark = {}) {
-    planet::Planet p = evolvePlanet(seed, 0.0, level, workers);
+    const int catchLvl = level <= 5 ? level + 2 : (level == 6 ? 7 : level);
+    planet::Planet p = evolvePlanet(seed, 0.0, grid::PlanetaryGridSpec::fromLevels(level, level, catchLvl), workers);
     p.radiativeBenchmark = radBenchmark;
     p.state.mantlePotentialKelvin = tpK;
     p.state.co2Bar = co2Bar;
@@ -316,7 +317,7 @@ void runPerturbationSensitivity(uint64_t seed, int level, core::Workers* workers
 
 int initialAuditCommand(const Arguments& arguments) {
     const uint64_t seed = arguments.seed();
-    const int spatialLevel = std::clamp(int(arguments.number("level", planet::DefaultGridLevel)), 2, 6);
+    const int spatialLevel = std::clamp(int(arguments.number("level", grid::PlanetaryGridSpec::standard().tectonicLevel)), 2, 6);
     const std::string only = arguments.text("only", "");
     core::Workers workers;
     if (only.empty() || only == "chili") runChiliBenchmark(seed, &workers);

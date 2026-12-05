@@ -554,7 +554,7 @@ void probe2GateBOrographyAndDiffusion() {
     const auto oroRidge = weather::buildDirectionalOrography(fg, hFineRidge, cg, &plan.srcToDst);
 
     auto runClimateOnCoarse = [&](const std::vector<double>& cElev, const std::vector<weather::DirectionalOrographyCell>& oro) {
-        planet::Planet p = planet::evolvePlanet(7, 0.0, 3);
+        planet::Planet p = planet::evolvePlanet(7, 0.0, grid::PlanetaryGridSpec::fromLevels(3, 3, 5));
         p.mantle.omega = 7.292115e-5;
         p.state.co2Bar = 4.0e-4; p.state.oxygenBar = 0.21;
         p.ocean.surfaceWater = 1.0e18; p.ocean.seaLevel = 0.0; p.ocean.salinity = 35.0;
@@ -588,7 +588,7 @@ void probe2GateBOrographyAndDiffusion() {
     const grid::IcoGrid g4 = grid::makeIcoGrid(4);
     const size_t n4 = size_t(g4.cells);
     auto runRotatedRidge = [&](bool northSouth) {
-        planet::Planet p = planet::evolvePlanet(9, 0.0, 4);
+        planet::Planet p = planet::evolvePlanet(9, 0.0, grid::PlanetaryGridSpec::fromLevels(4, 4, 6));
         p.mantle.omega = 7.292115e-5; // modern 24h rotation -> westerly belt at 43°N
         p.state.co2Bar = 4.0e-4; p.state.oxygenBar = 0.21;
         p.ocean.surfaceWater = 1.0e18; p.ocean.seaLevel = 0.0; p.ocean.salinity = 35.0;
@@ -673,7 +673,7 @@ void probe2GateBOrographyAndDiffusion() {
 // Probe 3 — Spatial reactive basalt/Ca memory, warm vs cold kinetics, commit-only debit, checkpoint v28.
 void probe3SpatialBasaltWeathering() {
     auto makeOceanBasaltWorld = [&](bool warmStockOnly) {
-        planet::Planet p = planet::evolvePlanet(11, 0.0, 3);
+        planet::Planet p = planet::evolvePlanet(11, 0.0, grid::PlanetaryGridSpec::fromLevels(3, 3, 5));
         const size_t n = size_t(p.grid->cells);
         p.ocean.surfaceWater = 1.4e18; p.ocean.seaLevel = 0.0; p.ocean.salinity = 35.0;
         p.climate.surfaceKelvin = 292.0; p.state.boilingKelvin = 373.15; p.state.surfacePressurePa = 101325.0;

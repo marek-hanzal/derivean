@@ -48,7 +48,10 @@ grid::PlanetaryGridSpec productionGridSpec() noexcept {
 
 grid::PlanetaryGridSpec planetGridSpec(const Planet& planet) noexcept {
     if (planet.grids.tectonic) return planet.grids.spec;
-    if (planet.grid) return grid::PlanetaryGridSpec::fromLegacyLevel(planet.grid->level);
+    if (planet.grid) {
+        const int32_t lvl = planet.grid->level;
+        return grid::PlanetaryGridSpec::fromLevels(lvl, lvl, lvl <= 5 ? lvl + 2 : (lvl == 6 ? 7 : lvl));
+    }
     return productionGridSpec();
 }
 

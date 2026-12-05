@@ -252,7 +252,7 @@ void checkCarbonRecycling(const planet::Planet& firstBasins) {
 }
 
 void checkParallelLidConductance() {
-    auto planet = evolvePlanet(42, 0.0, 1);
+    auto planet = evolvePlanet(42, 0.0, grid::PlanetaryGridSpec::fromLevels(1, 1, 3));
     constexpr double boundary = 2'000.0;
     constexpr float thick = 98'000.0f;
     std::fill(planet.lid.solidLid.begin(), planet.lid.solidLid.end(), thick);
@@ -313,7 +313,7 @@ void checkLidForceBalance() {
             rheology::lidDamageRecoveryPerYear(200.0) < 0.2 * referenceRecovery &&
             rheology::lidDamageRecoveryPerYear(700.0) > 1000.0 * referenceRecovery,
             "cold deformation persists while a hot lid anneals much faster");
-    const auto planet = evolvePlanet(42, 0.0, 1);
+    const auto planet = evolvePlanet(42, 0.0, grid::PlanetaryGridSpec::fromLevels(1, 1, 3));
     const grid::IcoGrid& grid = *planet.grid;
     constexpr double LengthSquared = 2.0e12;
     std::vector<double> lengthSquared(size_t(grid.cells), LengthSquared);
@@ -536,7 +536,7 @@ void checkEarlyThermalReplay(const planet::Planet& molten) {
     constexpr double interval = 10.0e6;
     const auto ten = seekPlanet(molten, interval);
     const auto twenty = seekPlanet(ten, 2.0 * interval);
-    const auto direct = evolvePlanet(molten.seed, 2.0 * interval, molten.grid->level);
+    const auto direct = evolvePlanet(molten.seed, 2.0 * interval, molten.grids.spec);
     require(direct.climate.surfaceKelvin < molten.climate.surfaceKelvin &&
             direct.state.equilibratingMeltKgM2 < molten.state.equilibratingMeltKgM2,
             "the first 20 Myr exercise actual surface cooling and mantle solidification");
@@ -619,7 +619,7 @@ int wetCells(const planet::Planet& planet) {
 }
 
 void checkConductiveColumnLoad() {
-    auto planet = evolvePlanet(42, 0.0, 1);
+    auto planet = evolvePlanet(42, 0.0, grid::PlanetaryGridSpec::fromLevels(1, 1, 3));
     constexpr double crust = 6000.0, lid = 90'000.0;
     constexpr double contrast = 1200.0, root = lid - crust;
     planet.crust.basalt[0] = crust * planet.grid->area[0];
@@ -655,7 +655,7 @@ void checkConductiveColumnLoad() {
 }
 
 void checkTrack1ContinentalStructure() {
-    auto planet = evolvePlanet(42, 0.0, 2);
+    auto planet = evolvePlanet(42, 0.0, grid::PlanetaryGridSpec::fromLevels(2, 2, 4));
     const grid::IcoGrid& grid = *planet.grid;
     const double area0 = grid.area[0];
     planet.state.surfaceThermalResponse = 0.0;
@@ -709,7 +709,7 @@ void checkTrack1ContinentalStructure() {
 
     // 3. Burial diagenesis (>4 km sediment compacts into crystalline rock with exact mass conservation),
     //    MaxLithosphereDepthM = 300 km ceiling, and lower-crustal Poiseuille channel flow conservation.
-    auto ex = evolvePlanet(42, 0.0, 2);
+    auto ex = evolvePlanet(42, 0.0, grid::PlanetaryGridSpec::fromLevels(2, 2, 4));
     const auto& eg = *ex.grid;
     ex.state.surfaceThermalResponse = 0.0;
     ex.state.mantlePotentialKelvin = 1600.0;
@@ -757,7 +757,6 @@ void checkTrack1ContinentalStructure() {
     // 4. Hypsometry measurement and gate contract check.
     geomorphology::Hypsometry ideal{};
     ideal.hasOcean = true;
-    ideal.icoLevel = planet::DefaultGridLevel;
     ideal.landShare = 0.28;
     ideal.bands[0] = 0.26;
     ideal.bands[1] = 0.14;
@@ -838,7 +837,7 @@ void checkBalik1PhysicsKernels() {
 }
 
 void checkFlexuralLoad() {
-    auto planet = evolvePlanet(42, 0.0, 5);
+    auto planet = evolveStandardPlanet(42, 0.0);
     const auto& grid = *planet.grid;
     planet.state.surfaceThermalResponse = 0.0;
     planet.state.lithosphereM = 85'000.0;
@@ -928,7 +927,7 @@ void checkFlexuralLoad() {
     //    without kNorm^2 double-counting, caps trench drawdown at <= 6500 m, and cold cratons flex
     //    more stiffly (Te 60-100 km) than warm decoupled orogens (Te 5-15 km).
     {
-        auto sea = evolvePlanet(42, 0.0, 5);
+        auto sea = evolveStandardPlanet(42, 0.0);
         sea.state.surfaceThermalResponse = 0.0;
         sea.state.lithosphereM = 85'000.0;
         sea.climate.surfaceKelvin = 288.0;
@@ -987,7 +986,7 @@ void checkFlexuralLoad() {
 }
 
 void checkSlabContact() {
-    auto planet = evolvePlanet(42, 0.0, 1);
+    auto planet = evolvePlanet(42, 0.0, grid::PlanetaryGridSpec::fromLevels(1, 1, 3));
     const auto& grid = *planet.grid;
     const auto& neighbors = grid.neighbors[0];
     const auto& wetFace = grid.edges[grid.cellEdges[0][0]];
@@ -1090,7 +1089,7 @@ void checkSlabContact() {
 }
 
 void checkPartialSlabLayers() {
-    auto planet = evolvePlanet(42, 0.0, 1);
+    auto planet = evolvePlanet(42, 0.0, grid::PlanetaryGridSpec::fromLevels(1, 1, 3));
     const auto& grid = *planet.grid;
     const auto& face = grid.edges[grid.cellEdges[0][0]];
     const int peer = grid.neighbors[0][0];
@@ -1137,7 +1136,7 @@ void checkPartialSlabLayers() {
 }
 
 void checkForcedUnderthrust() {
-    auto planet = evolvePlanet(42, 0.0, 1);
+    auto planet = evolvePlanet(42, 0.0, grid::PlanetaryGridSpec::fromLevels(1, 1, 3));
     const auto& grid = *planet.grid;
     const int edgeIndex = grid.cellEdges[0][0];
     const int peer = grid.neighbors[0][0];
@@ -1245,7 +1244,7 @@ void checkForcedUnderthrust() {
 }
 
 void checkArcProjection() {
-    auto planet = evolvePlanet(42, 0.0, 6);
+    auto planet = evolvePlanet(42, 0.0, grid::PlanetaryGridSpec::fromLevels(6, 6, 7));
     const auto& grid = *planet.grid;
     const auto& edge = grid.edges[grid.cellEdges[0][0]];
     const geometry::Vec3 toward = edge.normal * (edge.left == 0 ? 1.0 : -1.0);
@@ -1277,7 +1276,7 @@ void checkArcProjection() {
 }
 
 void checkSlabWaterExhaustion() {
-    auto planet = evolvePlanet(42, 0.0, 1);
+    auto planet = evolvePlanet(42, 0.0, grid::PlanetaryGridSpec::fromLevels(1, 1, 3));
     constexpr double initialWater = 3.0e12;
     constexpr double residenceYears = 24.0e6;
     planet.ledger.dissolvedWater = 0.0;
@@ -1311,7 +1310,7 @@ void checkSlabWaterExhaustion() {
 }
 
 void checkMantleFeedback() {
-    auto planet = evolvePlanet(42, 0.0, 2);
+    auto planet = evolvePlanet(42, 0.0, grid::PlanetaryGridSpec::fromLevels(2, 2, 4));
     const auto& crust = *planet.grid;
     const auto& mantle = planet.mantle.spectralBasis();
     const geometry::Vec3 gradient = normalized(geometry::Vec3{1.0, 1.0, 1.0});
@@ -1361,7 +1360,7 @@ void checkMantleFeedback() {
 }
 
 void checkCrustHydration() {
-    auto planet = evolvePlanet(42, 0.0, 1);
+    auto planet = evolvePlanet(42, 0.0, grid::PlanetaryGridSpec::fromLevels(1, 1, 3));
     const double area = planet.grid->area[0];
     planet.crust.basalt[0] = 1000.0 * area;
     planet.ledger.interiorBasalt -= planet.crust.basalt[0];
@@ -1448,7 +1447,7 @@ double storedMagmaticHeat(const planet::Planet& planet) {
 }
 
 void checkHydratedArcMelting() {
-    auto dry = evolvePlanet(42, 0.0, 1);
+    auto dry = evolvePlanet(42, 0.0, grid::PlanetaryGridSpec::fromLevels(1, 1, 3));
     constexpr int overriding = 0;
     constexpr double years = 1.0e6;
     dry.climate.surfaceKelvin = 600.0;
@@ -1549,7 +1548,7 @@ void checkCrustFaceTransport() {
 }
 
 void checkLidDamageCarrier() {
-    auto planet = evolvePlanet(42, 0.0, 1);
+    auto planet = evolvePlanet(42, 0.0, grid::PlanetaryGridSpec::fromLevels(1, 1, 3));
     const auto& grid = *planet.grid;
     const int source = 0;
     const int edgeIndex = grid.cellEdges[source][0];
@@ -1581,7 +1580,7 @@ void checkLidDamageCarrier() {
 }
 
 void checkSteadyMeltDegassing() {
-    auto planet = evolvePlanet(42, 0.0, 1);
+    auto planet = evolvePlanet(42, 0.0, grid::PlanetaryGridSpec::fromLevels(1, 1, 3));
     constexpr int vent = 0;
     constexpr double years = 1.0e6;
     constexpr double potential = 1450.0;
@@ -1642,7 +1641,7 @@ void checkSteadyMeltDegassing() {
 }
 
 void checkPassiveRidgeMelting() {
-    auto planet = evolvePlanet(42, 0.0, 1);
+    auto planet = evolvePlanet(42, 0.0, grid::PlanetaryGridSpec::fromLevels(1, 1, 3));
     constexpr int ridge = 0;
     constexpr double years = 1.0e6;
     constexpr double opening = 2.0e-8;
@@ -1693,7 +1692,7 @@ void checkPassiveRidgeMelting() {
 
     // External-audit ridge probe: an intact 100 km lid with 6 km basalt and weak
     // positive divergence produces zero melt and zero lava.
-    auto thickProbe = evolvePlanet(42, 0.0, 1);
+    auto thickProbe = evolvePlanet(42, 0.0, grid::PlanetaryGridSpec::fromLevels(1, 1, 3));
     thickProbe.state.lithosphereM = 100'000.0;
     thickProbe.state.mantlePotentialKelvin = 1570.0;
     thickProbe.state.surfaceThermalResponse = 0.0;
@@ -1711,7 +1710,7 @@ void checkPassiveRidgeMelting() {
     // Ultraslow localized spreading (~1.0 mm/yr on authoritative L5) is shut off by axial conductive cooling
     // (2*kappa/U0 > 100 km; Bown & White 1994; Montési & Behn 2007), whereas fast localized
     // spreading (~4 cm/yr) opens a Moho-limited axial rift that delivers finite dike lava.
-    auto ridgeGrid = evolvePlanet(42, 0.0, planet::DefaultGridLevel);
+    auto ridgeGrid = evolveStandardPlanet(42, 0.0);
     const double cellArea = ridgeGrid.grid->area[0];
     ridgeGrid.state.lithosphereM = 100'000.0;
     ridgeGrid.state.mantlePotentialKelvin = 1605.0;
@@ -1835,7 +1834,7 @@ void checkUnstableLid() {
 
     constexpr double cratonThick = 200'000.0;
     const double fertileAtCraton = tectonics::unstableLidAfter(cratonThick, crust, contrast, basal, duration);
-    auto planet = evolvePlanet(42, 0.0, 1);
+    auto planet = evolvePlanet(42, 0.0, grid::PlanetaryGridSpec::fromLevels(1, 1, 3));
     planet.climate.surfaceKelvin = petrology::PrimordialSolidusK - contrast;
     planet.state.surfaceThermalResponse = 0.0;
     planet.state.mantlePotentialKelvin = mantle::ReferenceMantleKelvin;
@@ -1863,7 +1862,7 @@ void checkUnstableLid() {
 }
 
 void checkMaficFoundering() {
-    auto planet = evolvePlanet(42, 0.0, 1);
+    auto planet = evolvePlanet(42, 0.0, grid::PlanetaryGridSpec::fromLevels(1, 1, 3));
     const auto& grid = *planet.grid;
     constexpr double years = 8.0e6;
     constexpr double felsic = 65'000.0, basalt = 5000.0;
@@ -1898,7 +1897,7 @@ void checkMaficFoundering() {
 void checkUniformMagmaEmplacement() {
     // Uniform positive divergence is a transfer fixture: on L5 the mantle
     // nodes cannot scatter to every whole cell, even before any cooling.
-    auto planet = evolvePlanet(42, 0.0, 5);
+    auto planet = evolveStandardPlanet(42, 0.0);
     planet.climate.surfaceKelvin = 600.0;
     planet.state.surfaceThermalResponse = 0.0;
     planet.state.mantlePotentialKelvin = 1800.0;
@@ -1935,7 +1934,7 @@ void checkUniformMagmaEmplacement() {
 }
 
 void checkGravitationalSpreading() {
-    auto planet = evolvePlanet(42, 0.0, 2);
+    auto planet = evolvePlanet(42, 0.0, grid::PlanetaryGridSpec::fromLevels(2, 2, 4));
     const auto& grid = *planet.grid;
     const geometry::Vec3 pole = normalized(geometry::Vec3{0.47, 0.12, -0.68});
     double initialMoment = 0.0, rock = 0.0;
@@ -1971,7 +1970,7 @@ void checkGravitationalSpreading() {
 }
 
 void checkHydratedCrustMelt() {
-    auto warm = evolvePlanet(42, 0.0, 1);
+    auto warm = evolvePlanet(42, 0.0, grid::PlanetaryGridSpec::fromLevels(1, 1, 3));
     warm.climate.surfaceKelvin = 450.0;
     warm.state.surfaceThermalResponse = 0.0;
     warm.state.surfacePressurePa = 101325.0;
@@ -2093,14 +2092,14 @@ void checkPostTheiaYearZeroAndEnergyBalance(const planet::Planet& molten) {
 }
 
 void checkAuthoritativeLidMechanics() {
-    // 1. Authoritative L5 solves plate mechanics natively via exact O(N) GMG-PCG.
-    const grid::IcoGrid grid5 = grid::makeIcoGrid(planet::DefaultGridLevel);
+    // 1. Authoritative Standard grid solves plate mechanics natively via exact O(N) GMG-PCG.
+    const grid::IcoGrid grid5 = grid::makeIcoGrid(grid::PlanetaryGridSpec::standard().tectonicLevel);
     const auto geo5 = rheology::prepareLidMomentumGeometry(grid5, nullptr);
-    require(geo5 != nullptr, "authoritative L5 mechanics prepares native GMG-PCG hierarchy");
+    require(geo5 != nullptr, "authoritative Standard mechanics prepares native GMG-PCG hierarchy");
 
-    // 2. Rigid-rotation invariance on authoritative L5 GMG-PCG:
+    // 2. Rigid-rotation invariance on authoritative Standard GMG-PCG:
     // uniform solid lid forced by omega x x must reproduce omega x x with zero strain.
-    planet::Planet rigid = evolvePlanet(42, 0.0, planet::DefaultGridLevel);
+    planet::Planet rigid = evolveStandardPlanet(42, 0.0);
     rigid.climate.surfaceKelvin = 300.0;
     rigid.state.surfaceThermalResponse = 0.0;
     rigid.state.mantlePotentialKelvin = 1600.0;
@@ -2165,8 +2164,8 @@ void checkAuthoritativeLidMechanics() {
 
     // 5. Bit-exact 1 vs 4 worker determinism on authoritative L5 evolution.
     core::Workers pool(4);
-    const planet::Planet serial = evolvePlanet(42, 6.0e6, planet::DefaultGridLevel, nullptr);
-    const planet::Planet parallel = evolvePlanet(42, 6.0e6, planet::DefaultGridLevel, &pool);
+    const planet::Planet serial = evolveStandardPlanet(42, 6.0e6, nullptr);
+    const planet::Planet parallel = evolveStandardPlanet(42, 6.0e6, &pool);
     bool sameVel = serial.lid.velocity.size() == parallel.lid.velocity.size();
     for (size_t i = 0; sameVel && i < serial.lid.velocity.size(); ++i)
         sameVel = serial.lid.velocity[i].x == parallel.lid.velocity[i].x &&
@@ -2274,7 +2273,7 @@ void checkBalik2PhysicsKernels() {
     // 2.6 Symmetric passive-ridge temperature spread without plumes (Dalton et al. 2014):
     //     +160 K warm ambient mantle melts more than 0 K, and -160 K cold ambient mantle melts less than 0 K.
     {
-        planet::Planet p = evolvePlanet(42, 0.0, 2);
+        planet::Planet p = evolvePlanet(42, 0.0, grid::PlanetaryGridSpec::fromLevels(2, 2, 4));
         const int cell = 0;
         const double area = p.grid->area[size_t(cell)];
         p.state.mantlePotentialKelvin = 1620.0;
@@ -2322,7 +2321,7 @@ void checkTrack2OrogenyFlexureAndRelamination() {
     // 2. Radiogenic craton-vs-orogen elastic thickness (Burov & Diament 1995; Jaupart & Mareschal
     //    2015 Table 4) and supracrustal thrust-wedge foreland flexural moats (Beaumont 1981; Jordan 1981).
     {
-        auto planet = evolvePlanet(42, 0.0, 5);
+        auto planet = evolveStandardPlanet(42, 0.0);
         planet.time = astronomy::PresentAge;
         const auto& grid = *planet.grid;
         const size_t n = size_t(grid.cells);
@@ -2397,7 +2396,7 @@ void checkTrack2OrogenyFlexureAndRelamination() {
                 "maficEffectiveDensityKgM3 keeps buoyant gabbro and wet amphibolite <= MantleDensity");
 
         auto makeRootPlanet = [&](double lidM, double cratonKeelVal, double felsicM, double basaltM, double waterFrac) {
-            auto p = evolvePlanet(42, 0.0, 1);
+            auto p = evolvePlanet(42, 0.0, grid::PlanetaryGridSpec::fromLevels(1, 1, 3));
             p.time = astronomy::PresentAge;
             const auto& g = *p.grid;
             const double area0 = g.area[0];
@@ -2473,7 +2472,7 @@ void checkTrack2OrogenyFlexureAndRelamination() {
     // 4. Sub-arc pelitic sediment melting + buoyant metasediment relamination (Hacker, Kelemen &
     //    Behn 2011; Behn et al. 2011; Hermann & Spandler 2008) conserves rock and water exactly.
     {
-        auto planet = evolvePlanet(42, 0.0, 1);
+        auto planet = evolvePlanet(42, 0.0, grid::PlanetaryGridSpec::fromLevels(1, 1, 3));
         const auto& grid = *planet.grid;
         const int edgeIndex = grid.cellEdges[0][0];
         const int peer = grid.neighbors[0][0];
@@ -2514,7 +2513,7 @@ void checkTrack2OrogenyFlexureAndRelamination() {
 } // namespace
 
 void testGeologicalAgeSeek() {
-    const auto molten = evolvePlanet(42, 0.0, 3);
+    const auto molten = evolvePlanet(42, 0.0, grid::PlanetaryGridSpec::fromLevels(3, 3, 5));
     require(molten.ocean.surfaceWater == 0.0 && molten.state.lithosphereM == 0.0 &&
             std::accumulate(molten.crust.basalt.begin(), molten.crust.basalt.end(), 0.0) == 0.0 &&
             std::accumulate(molten.crust.primordialMafic.begin(), molten.crust.primordialMafic.end(), 0.0) > 0.0,
@@ -2549,7 +2548,7 @@ void testGeologicalAgeSeek() {
     require(fullerBasins.ocean.surfaceWater > firstBasins.ocean.surfaceWater && wetCells(fullerBasins) > firstWetCells &&
             wetCells(fullerBasins) < fullerBasins.grid->cells,
             "fine steps resolve progressive basin flooding before the global ocean");
-    equalGeology(fullerBasins, evolvePlanet(42, fullerBasins.time + fullerBasins.pendingYears, 3));
+    equalGeology(fullerBasins, evolvePlanet(42, fullerBasins.time + fullerBasins.pendingYears, grid::PlanetaryGridSpec::fromLevels(3, 3, 5)));
     const double laterAge = 2.0 * firstBasins.time;
     const auto wet = seekPlanet(fullerBasins, laterAge);
     require(firstBasins.ocean.surfaceWater < wet.ocean.surfaceWater,
@@ -2568,12 +2567,12 @@ void testGeologicalAgeSeek() {
             std::accumulate(remelted.crust.basalt.begin(), remelted.crust.basalt.end(), 0.0) == 0.0 &&
             tectonics::rockBudgetError(planet::planetRockBudgetInput(remelted)) < 1.0e-12 && waterBudgetError(remelted) < 1.0e-12,
             "loss of the lid returns crust to the melt without losing rock");
-    equalGeology(wet, evolvePlanet(42, laterAge, 3));
+    equalGeology(wet, evolvePlanet(42, laterAge, grid::PlanetaryGridSpec::fromLevels(3, 3, 5)));
     equalGeology(seekPlanet(wet, beforeRain.time), beforeRain);
 
     constexpr double target = 4.0e9;
-    const planet::Planet direct = evolvePlanet(42, target, 3);
-    const planet::Planet before = evolvePlanet(42, target - 85.0e6, 3);
+    const planet::Planet direct = evolvePlanet(42, target, grid::PlanetaryGridSpec::fromLevels(3, 3, 5));
+    const planet::Planet before = evolvePlanet(42, target - 85.0e6, grid::PlanetaryGridSpec::fromLevels(3, 3, 5));
     checkLidDisplacementClock(before);
     const planet::Planet ten = seekPlanet(before, target - 75.0e6);
     const planet::Planet twentyFive = seekPlanet(ten, target - 50.0e6);

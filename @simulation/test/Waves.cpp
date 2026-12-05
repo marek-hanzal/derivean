@@ -402,7 +402,7 @@ void testWaves() {
             "the funnel surface rises outward and its normal tilts inward");
 
     // 8. End-to-end World water::WaterFlowGrid & water::WaveForcing build + bilinear sampling.
-    const World world = makeWorld(42, 4.54e9, 4, 21);
+    const World world = makeWorld(42, 4.54e9, grid::PlanetaryGridSpec::fromLevels(4, 4, 6), 21);
     const geometry::Vec3 uProbe = normalized(geometry::Vec3{1.0, 0.25, 0.4});
     const geometry::TangentAnchor anchor = geometry::anchorAt(uProbe);
     const water::WaterFlowGrid grid = water::buildWaterFlowGrid(

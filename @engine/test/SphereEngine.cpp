@@ -466,7 +466,7 @@ void testSphereBootAndStreaming() {
     expect(winterSun.z < -0.35, "Half-year later (~Day 358) Sun must sit over Southern Hemisphere (-23° S, North Pole polar night)");
 
     // Verify a 5.0 Gyr deep-time sphere world ALSO keeps Instant.epoch = J2000 & North Pole in polar day at mid-year!
-    const planet::World future = planet::makeWorld(1995, 5.0e9, 2, 16);
+    const planet::World future = planet::makeWorld(1995, 5.0e9, grid::PlanetaryGridSpec::fromLevels(2, 2, 4), 16);
     expect(future.instant.epoch == astronomy::J2000, "5 Gyr world Instant.epoch must remain J2000");
     expect(future.instant.age == 5.0e9, "5 Gyr world Instant.age must preserve 5.0e9");
     expect(geometry::normalized(future.sky.sun).z > 0.35, "5 Gyr world mid-year Sun must illuminate North Pole (not inverted)");

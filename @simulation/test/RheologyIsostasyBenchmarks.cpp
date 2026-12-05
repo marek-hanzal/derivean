@@ -203,7 +203,7 @@ void checkSphericalFlexureAndFreeEdgeBC() {
 void checkAiryIsostasyBenchmarks() {
     // Lachenbruch & Morgan (1990) Eq. 12 freeboard datum & exact Airy elevations.
     requireNear(tectonics::ReferenceDatum, -2165.156250, 1.0e-7, "LM90 Eq. 12 ReferenceDatum");
-    auto p = planet::evolvePlanet(42, 0.0, 1);
+    auto p = planet::evolvePlanet(42, 0.0, grid::PlanetaryGridSpec::fromLevels(1, 1, 3));
     const size_t n = size_t(p.grid->cells);
     p.crust.magmaShare.assign(n, 0.0f);
     p.crust.felsic.assign(n, 0.0);
@@ -235,7 +235,7 @@ void checkAiryIsostasyBenchmarks() {
     // 3. External-audit P2 #7 lock: vertical trench load conserves exact integrated force sum(A_i k_i dw_i)
     //    across LODs (L4 vs L5) with zero area-dependent nodal tanh distortion, capping per-edge at MaxNetSlabPullNPerM.
     const auto runTrenchIntegral = [](int level, double fixedForceN, bool saturate) {
-        auto pl = planet::evolvePlanet(42, 0.0, level);
+        auto pl = planet::evolvePlanet(42, 0.0, grid::PlanetaryGridSpec::fromLevels(level, level, level <= 5 ? level + 2 : (level == 6 ? 7 : level)));
         const size_t nc = size_t(pl.grid->cells);
         pl.state.surfaceThermalResponse = 0.0;
         pl.state.lithosphereM = 85'000.0;
@@ -279,7 +279,7 @@ void checkAiryIsostasyBenchmarks() {
     // Multi-edge trench junction on cell 0 (all 5/6 edges saturated) caps at effective cell
     // diameter 2*sqrt(A/pi) rather than summing deg * edgeLen.
     {
-        auto plM = planet::evolvePlanet(42, 0.0, 4);
+        auto plM = planet::evolvePlanet(42, 0.0, grid::PlanetaryGridSpec::fromLevels(4, 4, 6));
         const size_t nc = size_t(plM.grid->cells);
         plM.state.surfaceThermalResponse = 0.0;
         plM.state.lithosphereM = 85'000.0;

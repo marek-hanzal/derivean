@@ -656,7 +656,7 @@ void checkOneWayCatchmentBudgetAndFjordCoastline() {
     // Part A: Vary CatchmentGrid resolution (nullptr, subdivSteps=1, subdivSteps=2) on a wet planet
     // and verify upstream ocean/lake/climate/circulation/HydrologyBudgetState are BIT-FOR-BIT IDENTICAL.
     auto makeWetPlanet = [&](int catchmentSteps) {
-        planet::Planet p = planet::evolvePlanet(123, 0.0, 2);
+        planet::Planet p = planet::evolvePlanet(123, 0.0, grid::PlanetaryGridSpec::fromLevels(2, 2, 4));
         const int targetLvl = catchmentSteps >= 0 ? (2 + catchmentSteps) : 4;
         p.grids = grid::makePlanetaryGrids({2, 2, targetLvl});
         const auto& g = *p.grid;
@@ -824,7 +824,7 @@ void checkOneWayCatchmentBudgetAndFjordCoastline() {
 
 void checkGeneralizedHypsometryAndGlobeMesh() {
     // Generalized HypsometryGate: an L6 (~112 km) synthetic planet is conservatively regridded to ~223 km ETOPO1 scale.
-    planet::Planet p6 = planet::evolvePlanet(123, 0.0, 6);
+    planet::Planet p6 = planet::evolvePlanet(123, 0.0, grid::PlanetaryGridSpec::fromLevels(6, 6, 7));
     const size_t n6 = size_t(p6.grid->cells);
     p6.crust.sediment.assign(n6, 0.0);
     p6.crust.basaltSediment.assign(n6, 0.0);
@@ -841,7 +841,7 @@ void checkGeneralizedHypsometryAndGlobeMesh() {
         p6.ocean.oceanWet[i] = land ? 0 : 1;
     }
     const auto hyps = geomorphology::measureHypsometry(planet::planetHypsometryInput(p6));
-    require(hyps.regriddedToReference && hyps.icoLevel == 6 &&
+    require(hyps.regriddedToReference &&
             hyps.comparisonSpacingKm > 180.0 && hyps.comparisonSpacingKm < 260.0,
             "measureHypsometry conservatively regrids finer L6 grid onto ~223 km ETOPO1 comparison scale");
 
@@ -852,7 +852,7 @@ void checkGeneralizedHypsometryAndGlobeMesh() {
 
     // GlobeMeshQuality selects subdivision purely by physical target spacing (60 km Standard / 30 km High):
     // L2 (~1800 km) uses 2 steps (16x faces) for Standard, while L6 (~112 km) uses 1 step (4x faces) for Standard!
-    planet::Planet p2 = planet::evolvePlanet(123, 0.0, 2);
+    planet::Planet p2 = planet::evolvePlanet(123, 0.0, grid::PlanetaryGridSpec::fromLevels(2, 2, 4));
     const auto coarse2 = planet::buildGlobeMesh(p2, planet::GlobeMeshQuality::Coarse);
     const auto std2 = planet::buildGlobeMesh(p2, planet::GlobeMeshQuality::Standard);
     require(std2.indices.size() == 16 * coarse2.indices.size(),
@@ -867,7 +867,7 @@ void checkGeneralizedHypsometryAndGlobeMesh() {
 void checkReviewerRegressions() {
     // R1. subdivSteps = 0 and 1 through advanceLandform & ChannelCapacity (zero OOB / zero vertex-0 corruption).
     for (int steps : {0, 1}) {
-        planet::Planet p = planet::evolvePlanet(77, 0.0, 2);
+        planet::Planet p = planet::evolvePlanet(77, 0.0, grid::PlanetaryGridSpec::fromLevels(2, 2, 4));
         p.grids = grid::makePlanetaryGrids({2, 2, 2 + steps});
         const auto& g = *p.grid;
         const size_t n = size_t(g.cells);
@@ -897,7 +897,7 @@ void checkReviewerRegressions() {
 
     // R2. Dry inland endorheic depression below sea level (oceanMask=0) must NOT be classified as coastalMarine.
     {
-        planet::Planet p = planet::evolvePlanet(99, 0.0, 2);
+        planet::Planet p = planet::evolvePlanet(99, 0.0, grid::PlanetaryGridSpec::fromLevels(2, 2, 4));
         const auto& g = *p.grid;
         const size_t n = size_t(g.cells);
         p.crust.magmaShare.assign(n, 0.0f);
@@ -973,7 +973,7 @@ void checkReviewerRegressions() {
 
     // R4. moving && !routing channel advection respects advected relief & runs limitChannels.
     {
-        planet::Planet p = planet::evolvePlanet(42, 0.0, 2);
+        planet::Planet p = planet::evolvePlanet(42, 0.0, grid::PlanetaryGridSpec::fromLevels(2, 2, 4));
         const auto& g = *p.grid;
         const size_t n = size_t(g.cells);
         p.crust.felsic.assign(n, 0.0);
@@ -1018,7 +1018,7 @@ void checkReviewerRegressions() {
 
     // R5. HypsometryRegrid with populated marineCellM3 must not misclassify coastal land cells as flooded.
     {
-        planet::Planet p6 = planet::evolvePlanet(123, 0.0, 6);
+        planet::Planet p6 = planet::evolvePlanet(123, 0.0, grid::PlanetaryGridSpec::fromLevels(6, 6, 7));
         const size_t n6 = size_t(p6.grid->cells);
         p6.ocean.seaLevel = 0.0;
         p6.ocean.surfaceWater = 1.0e18;
@@ -1042,7 +1042,7 @@ void checkReviewerRegressions() {
     {
         require(planet::CheckpointSchemaVersion >= 25u && planet::PhysicsModelVersion >= 10u,
                 "CheckpointSchemaVersion and PhysicsModelVersion bumped for MR-1 wire & physics changes");
-        planet::Planet p = planet::evolvePlanet(123, 0.0, 2);
+        planet::Planet p = planet::evolvePlanet(123, 0.0, grid::PlanetaryGridSpec::fromLevels(2, 2, 4));
         const auto& g = *p.grid;
         const size_t n = size_t(g.cells);
         p.crust.magmaShare.assign(n, 0.0f);

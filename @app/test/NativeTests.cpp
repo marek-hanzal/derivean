@@ -857,7 +857,7 @@ void testCheckpointStoreAndGlobeLanding() {
 
     {
         derivean::app::CheckpointStore store(testDir, 4);
-        const auto testSpec = derivean::grid::PlanetaryGridSpec::fromLegacyLevel(2);
+        const auto testSpec = derivean::grid::PlanetaryGridSpec::fromLevels(2, 2, 4);
         const auto p10 = derivean::planet::evolvePlanet(777, 10.0e6, testSpec);
         const auto p30 = derivean::planet::seekPlanet(p10, 30.0e6);
         expect(store.save(p10), "CheckpointStore saves 10 Myr checkpoint");
@@ -1007,7 +1007,7 @@ void testCheckpointStoreAndGlobeLanding() {
     {
         expect(derivean::planet::productionGridSpec() == derivean::grid::PlanetaryGridSpec::standard(),
                "productionGridSpec matches PlanetaryGridSpec::standard()");
-        auto p = derivean::planet::evolvePlanet(778, 10.0e6, derivean::grid::PlanetaryGridSpec::fromLegacyLevel(2));
+        auto p = derivean::planet::evolvePlanet(778, 10.0e6, derivean::grid::PlanetaryGridSpec::fromLevels(2, 2, 4));
         auto w = derivean::planet::makeWorld(std::move(p), 10.0e6, 16);
         const auto snap = derivean::planet::publishWorldSnapshot(w);
         const auto patch = derivean::planet::sampleRegionalPatch(w, {1.0, 0.0, 0.0}, 300'000.0);

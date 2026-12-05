@@ -37,11 +37,6 @@ Planet evolvePlanet(uint64_t seed, double time, grid::PlanetaryGridSpec gridSpec
                     const EvolutionProgressCallback& onProgress = {},
                     const std::atomic<bool>* cancel = nullptr);
 
-// Legacy single-level overload kept for internal simulation tests and terra diagnostics.
-Planet evolvePlanet(uint64_t seed, double time, int icoLevel = DefaultGridLevel, core::Workers* workers = nullptr,
-                    const EvolutionProgressCallback& onProgress = {},
-                    const std::atomic<bool>* cancel = nullptr);
-
 // Continues an unplayed geological checkpoint to an absolute age. The same
 // committed steps are taken as when building that age from formation.
 Planet seekPlanet(const Planet& checkpoint, double time, core::Workers* workers = nullptr,

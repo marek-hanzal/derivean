@@ -96,7 +96,6 @@ Hypsometry measureHypsometry(const HypsometryInput& input) {
     }
     const grid::IcoGrid& grid = *input.grid;
     const int n = grid.cells;
-    h.icoLevel = grid.level;
     h.comparisonSpacingKm = grid.meanSpacing / 1000.0;
     h.hasOcean = input.ocean.surfaceWater > 0.0 && input.ocean.seaLevel > ocean::DryWaterLevel * 0.5 && input.ocean.oceanWet.size() == size_t(n);
     h.surfaceWater1e18M3 = input.ocean.surfaceWater / 1.0e18;

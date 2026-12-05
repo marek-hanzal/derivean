@@ -29,15 +29,10 @@ struct PlanetaryGridSpec {
 
     constexpr bool operator==(const PlanetaryGridSpec&) const noexcept = default;
 
-    static constexpr PlanetaryGridSpec legacyMatched() noexcept { return {5, 5, 7}; }
     static constexpr PlanetaryGridSpec standard() noexcept { return {5, 5, 7}; }
     static constexpr PlanetaryGridSpec fineTectonic() noexcept { return {5, 6, 7}; }
     static constexpr PlanetaryGridSpec fromLevels(int32_t synoptic, int32_t tectonic, int32_t catchment) noexcept {
         return {synoptic, tectonic, catchment};
-    }
-    static constexpr PlanetaryGridSpec fromLegacyLevel(int32_t level) noexcept {
-        const int32_t catchLvl = level <= 5 ? level + 2 : (level == 6 ? 7 : level);
-        return {level, level, catchLvl};
     }
 };
 

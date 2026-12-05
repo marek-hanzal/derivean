@@ -261,7 +261,7 @@ void checkSlabRollbackAndBackArc() {
     //    drives overriding back-arc extension & crustal thinning vs young buoyant 25 km
     //    slab driving Andean-style overriding compression, with solver error <= 1.0.
     auto makeMarginPlanet = [](float donorLidM, bool addMaturePull, double donorMantlePushEast) {
-        planet::Planet p = evolvePlanet(42, 0.0, 4);
+        planet::Planet p = evolvePlanet(42, 0.0, grid::PlanetaryGridSpec::fromLevels(4, 4, 6));
         const grid::IcoGrid& g = *p.grid;
         p.state.magmaOceanClosed = true;
         p.state.mantlePotentialKelvin = mantle::ReferenceMantleKelvin;
@@ -384,7 +384,7 @@ void checkSlabRollbackAndBackArc() {
     //    steep 90 km Mariana slab delivers volcanic-arc water/rock strictly closer to the
     //    trench than a shallow 25 km Andean slab, with < 1e-12 rock/water/carbon/calcium drift.
     auto runArcOffsetExperiment = [](float donorLidM) {
-        planet::Planet p = evolvePlanet(42, 0.0, 5);
+        planet::Planet p = evolveStandardPlanet(42, 0.0);
         const grid::IcoGrid& g = *p.grid;
         const int edgeIndex = g.cellEdges[0][0];
         const int over = g.neighbors[0][0];
@@ -467,7 +467,7 @@ void checkSlabRollbackAndBackArc() {
 
 void checkArcWaterCarbonAndIntrusionSpecies() {
     auto makeArcHost = [](double surfaceWaterM3, double divergencePerYr) {
-        planet::Planet p = evolvePlanet(42, 0.0, 3);
+        planet::Planet p = evolvePlanet(42, 0.0, grid::PlanetaryGridSpec::fromLevels(3, 3, 5));
         const grid::IcoGrid& g = *p.grid;
         p.state.magmaOceanClosed = true;
         p.state.mantlePotentialKelvin = 1580.0;
@@ -524,7 +524,7 @@ void checkArcWaterCarbonAndIntrusionSpecies() {
            "co-located ridge opening does not fabricate extra arc felsic yield and conserves all species", mixedFelsic);
 
     // 2. Undegassed dissolved magmatic carbon transport & exact (< 1e-12) conservation (#58 Item 4).
-    planet::Planet carb = evolvePlanet(42, 0.0, 3);
+    planet::Planet carb = evolvePlanet(42, 0.0, grid::PlanetaryGridSpec::fromLevels(3, 3, 5));
     const grid::IcoGrid& g = *carb.grid;
     carb.state.magmaOceanClosed = true;
     carb.state.mantlePotentialKelvin = 1620.0;
@@ -605,7 +605,7 @@ void checkArcWaterCarbonAndIntrusionSpecies() {
 }
 
 void checkMoltenColumnMassAndPressure() {
-    planet::Planet base = evolvePlanet(42, 0.0, 2);
+    planet::Planet base = evolvePlanet(42, 0.0, grid::PlanetaryGridSpec::fromLevels(2, 2, 4));
     const double area = base.grid->area[0];
     base.state.magmaOceanClosed = true;
     base.state.mantlePotentialKelvin = 1600.0;
@@ -660,7 +660,7 @@ void checkMoltenColumnMassAndPressure() {
 
 void checkHydroIsostaticClosureAndPublishReadOnly() {
     // 1. Oceanic hydro-isostatic flexure <-> sea-level fixed-point convergence (#54 Item 3).
-    planet::Planet ocean = evolvePlanet(42, 0.0, 3);
+    planet::Planet ocean = evolvePlanet(42, 0.0, grid::PlanetaryGridSpec::fromLevels(3, 3, 5));
     const grid::IcoGrid& g = *ocean.grid;
     ocean.state.magmaOceanClosed = true;
     ocean.state.mantlePotentialKelvin = mantle::ReferenceMantleKelvin;
@@ -711,8 +711,8 @@ void checkHydroIsostaticClosureAndPublishReadOnly() {
            std::max(residualSeaM, residualElevM));
 
     // 2. Read-only publishSurface & bit-identical continuous vs interrupted geotherm (#56 Item 1).
-    const planet::Planet continuous = evolvePlanet(42, 2.0e6, 2);
-    planet::Planet mid = evolvePlanet(42, 1.0e6, 2);
+    const planet::Planet continuous = evolvePlanet(42, 2.0e6, grid::PlanetaryGridSpec::fromLevels(2, 2, 4));
+    planet::Planet mid = evolvePlanet(42, 1.0e6, grid::PlanetaryGridSpec::fromLevels(2, 2, 4));
     const std::vector<float> geothermBefore = mid.crust.geotherm;
     const std::vector<float> digFloorBefore = mid.crust.digFloor;
     publishPlanetSurface(mid);
@@ -724,7 +724,7 @@ void checkHydroIsostaticClosureAndPublishReadOnly() {
            "continuous vs published/resumed evolution is bit-identical for geotherm, elevation, and erosion");
 
     // 3. Hot dry thermal decarbonation runs during normal evolution when surfaceWater == 0 (#58 Item 3a).
-    planet::Planet hotDry = evolvePlanet(42, 0.0, 2);
+    planet::Planet hotDry = evolvePlanet(42, 0.0, grid::PlanetaryGridSpec::fromLevels(2, 2, 4));
     hotDry.state.magmaOceanClosed = true;
     hotDry.state.mantlePotentialKelvin = 1600.0;
     hotDry.climate.surfaceKelvin = 1150.0;
@@ -767,7 +767,7 @@ void checkSlabThermalStateOwnership() {
 
     // 2. Slab cooling in projectTectonicFeedbackToMantle is owned by the subducted slab
     //    and stays strictly unchanged when the surface donor cell is mutated afterward (#56 Item 2).
-    planet::Planet p = evolvePlanet(42, 0.0, 3);
+    planet::Planet p = evolvePlanet(42, 0.0, grid::PlanetaryGridSpec::fromLevels(3, 3, 5));
     const grid::IcoGrid& g = *p.grid;
     p.state.magmaOceanClosed = true;
     p.state.mantlePotentialKelvin = mantle::ReferenceMantleKelvin;
@@ -824,7 +824,7 @@ void testSphereVolcanic() {
     checkSlabRollbackAndBackArc();
     checkChamber();
     checkFallStorage();
-    const planet::Planet planet = evolvePlanet(42, 4.6e9, 4);
+    const planet::Planet planet = evolvePlanet(42, 4.6e9, grid::PlanetaryGridSpec::fromLevels(4, 4, 6));
     const std::vector<seismology::GeoSite> sites = planet::extractWorldGeoSites(planet);
     const auto vent = std::find_if(sites.begin(), sites.end(), [](const seismology::GeoSite& site) {
         return site.kind == seismology::GeoEventKind::Eruption && !site.submarine;

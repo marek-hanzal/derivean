@@ -233,7 +233,7 @@ void probe2CatchmentInvarianceAndCausalCommits(core::Workers& workers) {
     }
 
     // Causal weather/geology commit splitting including dt/2 halved geological step commits.
-    planet::World base = planet::makeWorld(planet::evolvePlanet(6402, 10.0e6, 2), 10.0e6, 16);
+    planet::World base = planet::makeWorld(planet::evolvePlanet(6402, 10.0e6, grid::PlanetaryGridSpec::fromLevels(2, 2, 4)), 10.0e6, 16);
     const double probeCommit = planet::nextGeologyCommitSeconds(base, base.instant.seconds + 10.0e6 * astronomy::JulianYear);
     require(std::isfinite(probeCommit) && base.planet.nextStepYears > 0.0,
             "nextGeologyCommitSeconds computes natural next geological step", base.planet.nextStepYears);
@@ -348,7 +348,7 @@ void probe3OceanOrographyAndCarbonGates() {
             "Directional orography distinguishes rotated N-S vs E-W ridges", blockNS, blockEW);
 
     // 3c. Spatial reactive basalt weathering kinetics (warm > 5x cold) + conservation.
-    planet::Planet pWarm = planet::evolvePlanet(6403, 0.0, 3);
+    planet::Planet pWarm = planet::evolvePlanet(6403, 0.0, grid::PlanetaryGridSpec::fromLevels(3, 3, 5));
     pWarm.state.magmaOceanClosed = true;
     pWarm.state.co2Bar = 0.05;
     pWarm.state.surfacePressurePa = 101325.0;
@@ -421,7 +421,7 @@ void probe4ThreeResolutionConvergence(core::Workers& workers) {
 
     // 4b. Viscoplastic lid + thin-sheet craton validity across L3, L4, L5 + 1v4 bit-exactness.
     auto runRheology = [&](int level, core::Workers* w) -> std::pair<double, double> {
-        planet::Planet p = planet::evolvePlanet(6404, 0.0, level);
+        planet::Planet p = planet::evolvePlanet(6404, 0.0, grid::PlanetaryGridSpec::fromLevels(level, level, level <= 5 ? level + 2 : (level == 6 ? 7 : level)));
         const auto& g = *p.grid;
         const size_t n = size_t(g.cells);
         p.state.magmaOceanClosed = true;
@@ -481,7 +481,7 @@ void probe4ThreeResolutionConvergence(core::Workers& workers) {
 
     // 4c. SubductionShadow pure SI reach across L4, L5, L6 (zero 1-ring distortion).
     auto checkShadow = [](int level, double lidM, double minChordM, double maxChordM) -> bool {
-        planet::Planet p = planet::evolvePlanet(6404, 0.0, level);
+        planet::Planet p = planet::evolvePlanet(6404, 0.0, grid::PlanetaryGridSpec::fromLevels(level, level, level <= 5 ? level + 2 : (level == 6 ? 7 : level)));
         const auto& g = *p.grid;
         const size_t n = size_t(g.cells);
         p.state.magmaOceanClosed = true;
@@ -678,7 +678,7 @@ void probe5ImpactPhaseShiftInvariance() {
             + g->centre[size_t(g->neighbors[size_t(c0)][0])]
             + g->centre[size_t(g->neighbors[size_t(c0)][1])]);
         for (const geometry::Vec3& dir : {centreDir, edgeDir}) {
-            planet::Planet p = planet::evolvePlanet(6405, 0.0, level);
+            planet::Planet p = planet::evolvePlanet(6405, 0.0, grid::PlanetaryGridSpec::fromLevels(level, level, level <= 5 ? level + 2 : (level == 6 ? 7 : level)));
             const size_t n = size_t(g->cells);
             p.crust.magmaShare.assign(n, 0.0f);
             p.crust.felsic.assign(n, 0.0);
@@ -763,7 +763,7 @@ void probe6TimeStepRefinementAndTransactionalRollback() {
     require(moistDtErr < 0.02, "Moisture IMEX dt vs 2 * dt/2 relative L2 error < 2%", moistDtErr);
 
     // 6b. Whole-Planet transactional rollback across all 4 modes (recovery, exhaustion, mid-retry cancel, flexure).
-    planet::Planet base = planet::evolvePlanet(6406, 5.0e6, 3);
+    planet::Planet base = planet::evolvePlanet(6406, 5.0e6, grid::PlanetaryGridSpec::fromLevels(3, 3, 5));
     const double dtReq = 5.0e4;
     planet::GeologicalStepBuffers buffers;
 

@@ -163,7 +163,7 @@ void verifyCausalPathsMatch(const planet::World& base, double commitOffsetSec, c
 }
 
 void testCausalWeatherGeologySplitting() {
-    planet::Planet p = planet::evolvePlanet(42, 10.0e6, 2);
+    planet::Planet p = planet::evolvePlanet(42, 10.0e6, grid::PlanetaryGridSpec::fromLevels(2, 2, 4));
     planet::World base = planet::makeWorld(std::move(p), 10.0e6, 16);
     // Let the geological stepper choose its own physically valid step for this committed epoch.
     const double probeCommit = planet::nextGeologyCommitSeconds(base, base.instant.seconds + 10.0e6 * astronomy::JulianYear);
@@ -254,7 +254,7 @@ void testCausalWeatherGeologySplitting() {
 }
 
 void testSnapshotSharingMemoryAndLandFraction() {
-    planet::Planet p = planet::evolvePlanet(4242, 10.0e6, 2);
+    planet::Planet p = planet::evolvePlanet(4242, 10.0e6, grid::PlanetaryGridSpec::fromLevels(2, 2, 4));
     // Seed a synthetic advected fault, stratigraphic unit, and fluvial discharge so all 3 memory
     // categories + river crossing contract are deterministically exercised.
     const geometry::Vec3 probeDir = geometry::normalized({1.0, 0.2, 0.1});
@@ -382,7 +382,7 @@ void testSnapshotSharingMemoryAndLandFraction() {
 
     // True IntervalMean block & historical WorldSnapshot direct patch sampling across a real step.
     {
-        planet::World dated = planet::makeWorld(planet::evolvePlanet(42, 15.0e6, 2), 15.0e6, 16);
+        planet::World dated = planet::makeWorld(planet::evolvePlanet(42, 15.0e6, grid::PlanetaryGridSpec::fromLevels(2, 2, 4)), 15.0e6, 16);
         dated.planet.pendingYears = 0.0;
         const auto oldSnap = planet::publishWorldSnapshot(dated);
         const auto oldPatchLive = planet::sampleRegionalPatch(dated, {1.0, 0.0, 0.0}, 200'000.0);
@@ -420,7 +420,7 @@ void testSnapshotSharingMemoryAndLandFraction() {
     // 3-cell chain net outflow (3 B, not 6 B), and 2 km edge-cap midpoint crossing detection.
     {
         // (a) Flat plateau: Priority-Flood routes all 161 dry plateau cells into single ocean cell 0.
-        planet::Planet flat = planet::evolvePlanet(42, 0.0, 2);
+        planet::Planet flat = planet::evolvePlanet(42, 0.0, grid::PlanetaryGridSpec::fromLevels(2, 2, 4));
         const size_t fn = size_t(flat.grid->cells);
         flat.topography.elevation.assign(fn, 100.0f);
         flat.topography.elevation[0] = -100.0f;
@@ -454,7 +454,7 @@ void testSnapshotSharingMemoryAndLandFraction() {
 
         // (b) 3-cell chain A -> B -> C (with C non-adjacent to A so A->B is an authoritative routed edge):
         //     broad patch reports net outflow 3 B (not 6 B) and 2 km patch over midpoint(A, B) detects crossing.
-        planet::Planet rp = planet::evolvePlanet(4242, 10.0e6, 2);
+        planet::Planet rp = planet::evolvePlanet(4242, 10.0e6, grid::PlanetaryGridSpec::fromLevels(2, 2, 4));
         const auto& rg = *rp.grid;
         const size_t rn = size_t(rg.cells);
         rp.ocean.seaLevel = ocean::DryWaterLevel;
@@ -519,7 +519,7 @@ void testSnapshotSharingMemoryAndLandFraction() {
     }
 
     // Verify Voronoi-area-weighted landFraction differs from unweighted cell count when cell areas vary.
-    planet::Planet areaProbe = planet::evolvePlanet(77, 10.0e6, 2);
+    planet::Planet areaProbe = planet::evolvePlanet(77, 10.0e6, grid::PlanetaryGridSpec::fromLevels(2, 2, 4));
     areaProbe.ocean.surfaceWater = 1.0e18;
     areaProbe.ocean.seaLevel = 0.0;
     const size_t n = size_t(areaProbe.grid->cells);
@@ -654,7 +654,7 @@ void testSemanticCheckpointGridSpecContracts() {
 }
 
 void testRuntimeVolcanoHaltOceanAndRiverContracts() {
-    planet::Planet base = planet::evolvePlanet(42, 15.0e6, 2);
+    planet::Planet base = planet::evolvePlanet(42, 15.0e6, grid::PlanetaryGridSpec::fromLevels(2, 2, 4));
 
     // 1. Staged geology commit preserves live volcanic rock ledger, pyroclastic deposits, and rock conservation.
     {

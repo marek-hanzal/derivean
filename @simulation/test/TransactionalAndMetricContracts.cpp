@@ -56,7 +56,7 @@ bool planetsEqualIgnoringStatus(const planet::Planet& a, const planet::Planet& b
 }
 
 void testTransactionalRollbackAndPolicies() {
-    planet::Planet base = planet::evolvePlanet(42, 15.0e6, 4);
+    planet::Planet base = planet::evolvePlanet(42, 15.0e6, grid::PlanetaryGridSpec::fromLevels(4, 4, 6));
     const double dt = 1.0e6;
 
     // (a) First attempt fails (rheology) -> bit-identical rollback -> dt/2 succeeds & matches direct dt/2 bit-exactly.
@@ -284,7 +284,7 @@ void testTransactionalRollbackAndPolicies() {
 }
 
 void testCrustCflNoSilentCap() {
-    planet::Planet p = planet::evolvePlanet(42, 20.0e6, 4);
+    planet::Planet p = planet::evolvePlanet(42, 20.0e6, grid::PlanetaryGridSpec::fromLevels(4, 4, 6));
     const auto& g = *p.grid;
     // Choose a dt large enough to demand > 16 substeps (old silent cap) but <= 128, and one > 128.
     double maxOutRate = 0.0;
@@ -354,7 +354,7 @@ void testBinghamSmoothKneeAndL6ThinSheetValidity() {
 
     // (b) 2D thin-sheet validity audit at L6 (~111 km, 40,962 cells) with a deep 200 km cratonic root
     //     plus strict 1-vs-4 worker bit-exactness.
-    planet::Planet p1 = planet::evolvePlanet(77, 0.0, 6);
+    planet::Planet p1 = planet::evolvePlanet(77, 0.0, grid::PlanetaryGridSpec::fromLevels(6, 6, 7));
     const auto& g = *p1.grid;
     const size_t n = size_t(g.cells);
     require(n == 40962, "L6 tectonic grid has 40,962 cells (~111 km spacing)");
@@ -448,7 +448,7 @@ void testMetricStencilsShadowAnd40kmImpact() {
     //     while a mature 85 km plate (pi*alpha ~ 295 km) DOES shadow trailing cells strictly inside pi*alpha.
     for (int level : {5, 6}) {
         auto checkAtLid = [&](double lidM, double minChordM, double maxChordM) -> bool {
-            planet::Planet p = planet::evolvePlanet(42, 0.0, level);
+            planet::Planet p = planet::evolvePlanet(42, 0.0, grid::PlanetaryGridSpec::fromLevels(level, level, level <= 5 ? level + 2 : (level == 6 ? 7 : level)));
             const auto& g = *p.grid;
             const size_t n = size_t(g.cells);
             p.state.magmaOceanClosed = true;
@@ -516,7 +516,7 @@ void testMetricStencilsShadowAnd40kmImpact() {
     // (b) 40 km ImpactExcavation centre-vs-edge excavation & ejecta conservation across L4/L5/L6:
     double refExcavatedM3 = -1.0;
     for (int level : {4, 5, 6}) {
-        planet::Planet tpl = planet::evolvePlanet(42, 0.0, level);
+        planet::Planet tpl = planet::evolvePlanet(42, 0.0, grid::PlanetaryGridSpec::fromLevels(level, level, level <= 5 ? level + 2 : (level == 6 ? 7 : level)));
         const auto& g = *tpl.grid;
         const size_t n = size_t(g.cells);
         tpl.state.magmaOceanClosed = true;
@@ -599,7 +599,7 @@ void testL6HadeanAndersonRegimeConvergence() {
     // (b) L6 (~111 km, 40,962 cells) intact Hadean oceanic lithosphere (~35 km, Tp=1788 K, Ts=385 K,
     //     dmg=0, inherited fabric aniso=0.35) under a ~500 km wide divergent mantle upwelling belt (~30 cm/yr):
     //     must converge cleanly across consecutive steps (both 500 kyr and 8 kyr) and remain 1-vs-4 bit-exact.
-    planet::Planet p1 = planet::evolvePlanet(42, 0.0, 6);
+    planet::Planet p1 = planet::evolvePlanet(42, 0.0, grid::PlanetaryGridSpec::fromLevels(6, 6, 7));
     const auto& g = *p1.grid;
     const size_t n = size_t(g.cells);
     p1.state.magmaOceanClosed = true;

@@ -6,11 +6,11 @@ inline constexpr int EarthReferenceGridLevel = 5;
 
 // Real Earth topographic & bathymetric reference metrics conservatively area-averaged from
 // NOAA ETOPO1 (1 arc-minute, 21600 x 10800; Amante & Eakins 2009, doi:10.7289/V5C8276M)
-// onto the exact authoritative L5 IcoGrid (10,242 Voronoi cells, ~223.2 km mean spacing)
-// with connected world-ocean flood-fill and evaluated by the identical measureHypsometry /
+// onto the ~223.2 km reference Voronoi grid (10,242 cells) with connected world-ocean
+// flood-fill and evaluated by the identical measureHypsometry /
 // measureOrogensAndBasins / measureMacroDiagnostics pipeline.
 // See docs/credits/reference-data.md for provenance and dataset credits.
-struct EarthL5Metrics {
+struct EarthReferenceMetrics {
     double landShare{};
     double shelfShareOfOcean{};
     double shelfShareOfPlanet{};
@@ -27,13 +27,13 @@ struct EarthL5Metrics {
     double oceanModeM{};
     double landModeM{};
     double bimodalPeakSeparationM{};
-    // Meybeck et al. (2001) relief classes evaluated at L5 ~223.2 km spacing.
+    // Meybeck et al. (2001) relief classes evaluated at ~223.2 km reference spacing.
     double plains{};
     double lowlands{};
     double hills{};
     double plateaus{};
     double mountains{};
-    // Connected >= 1000 m orogen belts & multi-scale L5 relief.
+    // Connected >= 1000 m orogen belts & multi-scale ~223 km reference relief.
     int orogenBeltCount{};
     double orogenCellShare{};
     double maxBeltLengthKm{};
@@ -46,8 +46,8 @@ struct EarthL5Metrics {
 };
 
 // NOAA ETOPO1 Bedrock (ice-free solid surface; raw 1-arcmin land=27.77%, shelfOfOcean=7.82%)
-// conservatively area-averaged onto L5 IcoGrid (10,242 Voronoi cells).
-inline constexpr EarthL5Metrics EarthL5Bedrock{
+// conservatively area-averaged onto the ~223 km reference Voronoi grid (10,242 cells).
+inline constexpr EarthReferenceMetrics EarthReference220kmBedrock{
     .landShare = 0.280864,
     .shelfShareOfOcean = 0.048814,
     .shelfShareOfPlanet = 0.035104,
@@ -81,8 +81,8 @@ inline constexpr EarthL5Metrics EarthL5Bedrock{
 };
 
 // NOAA ETOPO1 Ice Surface (Antarctica & Greenland ice included; raw 1-arcmin land=29.07%, shelfOfOcean=7.41%)
-// conservatively area-averaged onto L5 IcoGrid (10,242 Voronoi cells).
-inline constexpr EarthL5Metrics EarthL5IceSurface{
+// conservatively area-averaged onto the ~223 km reference Voronoi grid (10,242 cells).
+inline constexpr EarthReferenceMetrics EarthReference220kmIceSurface{
     .landShare = 0.293195,
     .shelfShareOfOcean = 0.045460,
     .shelfShareOfPlanet = 0.032132,

@@ -277,11 +277,13 @@ void printRow(const planet::Planet& p, double wallSec, double* outULidCmYr = nul
 
 int sphereAuditCommand(const Arguments& arguments) {
     const uint64_t seed = arguments.seed();
-    const int level = int(arguments.number("level", planet::DefaultGridLevel));
+    const auto stdSpec = grid::PlanetaryGridSpec::standard();
+    const int level = int(arguments.number("level", stdSpec.tectonicLevel));
     const bool useStandard = arguments.number("standard", 0) != 0;
+    const int catchLvl = level <= 5 ? level + 2 : (level == 6 ? 7 : level);
     grid::PlanetaryGridSpec gridSpec = useStandard
-        ? grid::PlanetaryGridSpec::standard()
-        : grid::PlanetaryGridSpec::fromLegacyLevel(level);
+        ? stdSpec
+        : grid::PlanetaryGridSpec::fromLevels(level, level, catchLvl);
     if (arguments.number("synoptic", -1) >= 0) gridSpec.synopticLevel = int(arguments.number("synoptic", gridSpec.synopticLevel));
     if (arguments.number("tectonic", -1) >= 0) gridSpec.tectonicLevel = int(arguments.number("tectonic", gridSpec.tectonicLevel));
     if (arguments.number("catchment", -1) >= 0) gridSpec.catchmentLevel = int(arguments.number("catchment", gridSpec.catchmentLevel));
@@ -457,7 +459,7 @@ int sphereAuditCommand(const Arguments& arguments) {
     const geomorphology::HypsometryGate hypsoGate = geomorphology::checkHypsometry(hypso);
     geomorphology::printHypsometry(hypso, checkHypso ? &hypsoGate : nullptr);
     const geomorphology::MacroGateResult macroGate = geomorphology::checkMacroDiagnostics(
-        macro, planet.time >= 1.0e9 ? geomorphology::MacroGateProfile::MatureEarthL5 : geomorphology::MacroGateProfile::Genesis100Myr);
+        macro, planet.time >= 1.0e9 ? geomorphology::MacroGateProfile::MatureEarth : geomorphology::MacroGateProfile::Genesis100Myr);
     geomorphology::printMacroDiagnostics(macro, checkHypso ? &macroGate : nullptr);
     const TerrainArtifactDiag td = measureTerrainArtifacts(planet);
     std::printf("Terrain diag: max1CellSpike=%.0f m (p95=%.0f m) | nyquist2Cell=%.1f%% | maxMagma=%.2f km (landCells=%d)\n",

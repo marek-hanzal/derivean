@@ -149,7 +149,7 @@ void checkTwoAndThreeLayerStokesKernels() {
                 1.0e-4, "Sleep (1990) Eq. 1 plume divergence preserves 2x shear-taper volume continuity");
 
     // Dalton et al. (2014) passive-ridge thermal spread: negative bgAnomaly must NOT be clamped to 0 when no plume is present.
-    auto pRidge = planet::evolvePlanet(42, 0.0, 1);
+    auto pRidge = planet::evolvePlanet(42, 0.0, grid::PlanetaryGridSpec::fromLevels(1, 1, 3));
     const size_t nr = size_t(pRidge.grid->cells);
     pRidge.state.mantlePotentialKelvin = 1620.0;
     pRidge.climate.surfaceKelvin = 288.0;
@@ -172,7 +172,7 @@ void checkTwoAndThreeLayerStokesKernels() {
 
     // Wave 6 lock: McKenzie & Bickle (1988) / Bown & White (1994) / Montesi & Behn (2007) smooth
     // riftRoofM necking and trench-dipole exclusion in DecompressionSupply.cpp.
-    auto pNeck = planet::evolvePlanet(42, 0.0, 2);
+    auto pNeck = planet::evolvePlanet(42, 0.0, grid::PlanetaryGridSpec::fromLevels(2, 2, 4));
     const size_t nn = size_t(pNeck.grid->cells);
     pNeck.state.mantlePotentialKelvin = 1600.0; // modern dry MORB (Katz et al. 2003; sourceDepth ~66.7 km)
     pNeck.state.surfacePressurePa = 101'325.0;

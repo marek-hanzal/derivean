@@ -230,7 +230,7 @@ void checkLayeredWeather() {
 }
 
 void checkFirstJump() {
-    auto world = makeWorld(42, 4.6e9, 4, 8);
+    auto world = makeWorld(42, 4.6e9, grid::PlanetaryGridSpec::fromLevels(4, 4, 6), 8);
     require(world.volcanicFlows.initialized && world.volcanicFlows.solvedSeconds == world.instant.seconds,
             "a freshly evolved world owns a ground-flow clock before the first command");
     const auto ventSite = std::ranges::find_if(world.geoSites,

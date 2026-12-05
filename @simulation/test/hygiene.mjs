@@ -4,10 +4,11 @@
 //
 // Enforces:
 //   1. Exact 34 acyclic micro-domains in @simulation/src/ (zero Tarjan SCC cycles).
-//   2. Handwritten @simulation/src/ files <= 250 lines (excluding EarthL5Reference.hpp).
+//   2. Handwritten @simulation/src/ files <= 250 lines.
 //   3. Zero `using namespace` in @simulation/src/**/*.hpp.
 //   4. Zero `std::` transcendentals (including std::hypot) in @simulation/src/.
-//   5. Zero `grid.level`, `->level`, or `icoLevel` inside domain physics.
+//   5. Zero `DefaultGridLevel`, `icoLevel`, `fromLegacyLevel`, or `EarthL5Reference` in @simulation/src/,
+//      and zero `grid.level` / `->level` inside domain physics.
 //   6. Zero unapproved `meanSpacing` physical gates inside domain physics.
 //   7. Full external encapsulation in @engine/src/, @render/src/, and @app/src/.
 import {existsSync, readdirSync, readFileSync} from "node:fs";
@@ -113,19 +114,13 @@ const domainSet = new Set(domains);
 
 if (domains.length !== 34) failures.push(`Expected 34 micro-domains in @simulation/src/, found ${domains.length}`);
 
-// Allowed level references: grid/ ownership, geomorphology/ diagnostic telemetry, nested-icosahedral
-// geometric multigrid hierarchy setup, and explicit planet/ legacy-entry, checkpoint, & globe cache files.
+// Allowed level references: grid/ ownership, geomorphology/ reference regrid, nested-icosahedral
+// geometric multigrid hierarchy setup, and explicit planet/ checkpoint & globe cache files.
 const levelAllowedFiles = new Set([
-    "geomorphology/fn/Hypsometry.hpp",
-    "geomorphology/fn/MeasureHypsometry.cpp",
     "geomorphology/fn/HypsometryRegrid.cpp",
     "isostasy/fn/FlexuralMultigridSetup.cpp",
     "rheology/fn/LidMultigridHierarchy.cpp",
-    "planet/fn/Planet.hpp",
-    "planet/fn/EvolvePlanet.cpp",
     "planet/fn/GlobeTopology.cpp",
-    "planet/fn/WorldLifecycle.cpp",
-    "planet/fn/WorldQuery.hpp",
     "planet/fn/PlanetSummary.cpp",
 ]);
 
@@ -155,6 +150,8 @@ const transRe =
 // Catch grid-named `.level` accesses regardless of local variable name (not water-surface `.level`),
 // plus any `->level` or `icoLevel` identifier.
 const levelRe = /\b([A-Za-z0-9_]*[Gg]rid|g|mesh|coarse|fine|src|dst|tectonic|synoptic)\.level\b|\bicoLevel\b|->level\b/g;
+// Legacy single-level / L5 symbols strictly forbidden across ALL of @simulation/src/.
+const legacyGridSymbolRe = /\b(DefaultGridLevel|icoLevel|fromLegacyLevel|EarthL5Reference)\b/g;
 const meanSpacingRe = /\bmeanSpacing\b/g;
 const includeRe = /^\s*#include\s+"([^/]+)\//;
 
@@ -168,7 +165,7 @@ for (const file of simFiles) {
     const rawLines = raw.split(/\r?\n/);
     if (rawLines.length > 0 && rawLines[rawLines.length - 1] === "") rawLines.pop();
 
-    if (rawLines.length > 250 && rel !== "geomorphology/constant/EarthL5Reference.hpp") {
+    if (rawLines.length > 250) {
         failures.push(`Line limit (>250): @simulation/src/${rel} (${rawLines.length} lines)`);
     }
 
@@ -188,6 +185,9 @@ for (const file of simFiles) {
         }
         for (const m of line.matchAll(transRe)) {
             failures.push(`Forbidden std transcendental ${m[0]}: @simulation/src/${rel}:${i + 1}`);
+        }
+        for (const m of line.matchAll(legacyGridSymbolRe)) {
+            failures.push(`Forbidden legacy grid symbol '${m[0]}': @simulation/src/${rel}:${i + 1}`);
         }
         if (domain !== "grid" && !levelAllowedFiles.has(rel) && !rel.startsWith("planet/fn/Checkpoint")) {
             for (const m of line.matchAll(levelRe)) {
@@ -253,7 +253,7 @@ const externalForbiddenPatterns = [
     {re: /\b(makeIcoGrid|cachedIcoGrid)\b/g, label: "IcoGrid constructor/cache"},
     {re: /\bplanet(\.|->)grid\b/g, label: "planet.grid"},
     {re: /\b(locateTriangle\w*|locateCell(Unit)?)\b/g, label: "IcoGrid locator"},
-    {re: /\bicoLevel\b/g, label: "icoLevel"},
+    {re: /\b(DefaultGridLevel|icoLevel|fromLegacyLevel|EarthL5Reference)\b/g, label: "legacy grid/L5 symbol"},
     {re: /#include\s+"planet\/(type\/Planet\.hpp|fn\/PlanetInternal\.hpp|fn\/TransactionalStep\.hpp)"/g, label: "internal Planet header"},
     {
         re: /\bplanet(\.|->)(crust|tectonics|lid|topography|ocean|hydrology|ice|mantle|volcanism|impacts|climate|carbon|state|ledger|grids|landform|riverWater|volcanicDeposits|events|geologyPolicy|faultInjection)\b/g,

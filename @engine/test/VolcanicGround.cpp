@@ -52,7 +52,7 @@ void moltenRockKeepsItsLithology() {
     expect(solids.size() == 1 && solids.front().min == Cell{2, 0, 0},
            "Only solidified rock enters the Jolt terrain mesh");
 
-    const auto primordial = planet::evolvePlanet(42, 0.0, 2);
+    const auto primordial = planet::evolvePlanet(42, 0.0, grid::PlanetaryGridSpec::fromLevels(2, 2, 4));
     bool visible = false;
     for (const geometry::Vec3 dir : primordial.grid->centre) {
         const Material surface = terrain::sampleTerrain(planet::planetTerrainContext(primordial), dir).surface;
@@ -70,7 +70,7 @@ void moltenRockKeepsItsLithology() {
 }
 
 void horizonSamplesGeologicalLavaThickness() {
-    auto planet = planet::evolvePlanet(42, 0.0, 1);
+    auto planet = planet::evolvePlanet(42, 0.0, grid::PlanetaryGridSpec::fromLevels(1, 1, 3));
     const auto& grid = *planet.grid;
     planet.climate.surfaceKelvin = 250.0;
     planet.ocean.surfaceWater = 0.0;

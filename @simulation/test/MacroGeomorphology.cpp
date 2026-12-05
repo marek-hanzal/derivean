@@ -2,7 +2,7 @@
 // validation suite, ETOPO1-on-L5 reference gates, dead-tectonics & seed-2026 runaway-cost
 // regression gates, local pileup guardrails, and 1-vs-4 worker bit-exact determinism.
 #include "core/service/Workers.hpp"
-#include "geomorphology/constant/EarthL5Reference.hpp"
+#include "geomorphology/constant/EarthReference220km.hpp"
 #include "geomorphology/fn/Hypsometry.hpp"
 #include "geomorphology/fn/MacroDiagnostics.hpp"
 #include "ocean/constant/SeaLevel.hpp"
@@ -80,9 +80,9 @@ struct StepMonitor {
     }
 };
 
-// Construct an Earth-like baseline MacroDiagnostics matching ETOPO1-on-L5 for synthetic rejection checks.
+// Construct an Earth-like baseline MacroDiagnostics matching 220 km ETOPO1 reference for synthetic rejection checks.
 geomorphology::MacroDiagnostics makeEarthLikeBaseline() {
-    const auto& ref = geomorphology::EarthL5Bedrock;
+    const auto& ref = geomorphology::EarthReference220kmBedrock;
     geomorphology::MacroDiagnostics d{};
     d.ageYears = 4.6e9;
     d.mantlePotentialKelvin = 1600.0;
@@ -90,7 +90,6 @@ geomorphology::MacroDiagnostics makeEarthLikeBaseline() {
     d.co2Bar = 0.0004;
     auto& h = d.hypsometry;
     h.hasOcean = true;
-    h.icoLevel = planet::DefaultGridLevel;
     h.landShare = ref.landShare;
     h.shelfShareOfOcean = ref.shelfShareOfOcean;
     h.shelfShareOfPlanet = ref.shelfShareOfPlanet;
@@ -148,8 +147,8 @@ geomorphology::MacroDiagnostics makeEarthLikeBaseline() {
 
 void probe1SyntheticDegenerateRejection() {
     const auto base = makeEarthLikeBaseline();
-    require(geomorphology::checkMacroDiagnostics(base, geomorphology::MacroGateProfile::MatureEarthL5).passed,
-            "ETOPO1-on-L5 Earth baseline must pass MatureEarthL5 gate");
+    require(geomorphology::checkMacroDiagnostics(base, geomorphology::MacroGateProfile::MatureEarth).passed,
+            "ETOPO1 220 km reference Earth baseline must pass MatureEarth gate");
 
     const auto mustFail = [&](const char* label, geomorphology::MacroGateProfile prof, auto mutate) {
         auto bad = base;
@@ -162,19 +161,19 @@ void probe1SyntheticDegenerateRejection() {
     };
 
     using P = geomorphology::MacroGateProfile;
-    mustFail("unimodal hypsometry", P::MatureEarthL5, [](auto& d) {
+    mustFail("unimodal hypsometry", P::MatureEarth, [](auto& d) {
         d.tectonics.isBimodal = false;
         d.tectonics.bimodalPeakSeparationM = 500.0;
     });
-    mustFail("<5% waterworld", P::MatureEarthL5, [](auto& d) { d.hypsometry.landShare = 0.02; });
-    mustFail(">80% desert world", P::MatureEarthL5, [](auto& d) { d.hypsometry.landShare = 0.85; });
-    mustFail("missing continental shelf", P::MatureEarthL5, [](auto& d) { d.hypsometry.shelfShareOfOcean = 0.002; });
-    mustFail("broken bimodal crust", P::MatureEarthL5, [](auto& d) {
+    mustFail("<5% waterworld", P::MatureEarth, [](auto& d) { d.hypsometry.landShare = 0.02; });
+    mustFail(">80% desert world", P::MatureEarth, [](auto& d) { d.hypsometry.landShare = 0.85; });
+    mustFail("missing continental shelf", P::MatureEarth, [](auto& d) { d.hypsometry.shelfShareOfOcean = 0.002; });
+    mustFail("broken bimodal crust", P::MatureEarth, [](auto& d) {
         d.tectonics.contAreaShare = 0.01;
         d.tectonics.contMeanFelsicKm = 2.0;
     });
-    mustFail("collapsed P1 plateness", P::MatureEarthL5, [](auto& d) { d.tectonics.platenessP1 = 0.04; });
-    mustFail("1509 km local basalt pileup at 1e-15 global rockErr", P::MatureEarthL5, [](auto& d) {
+    mustFail("collapsed P1 plateness", P::MatureEarth, [](auto& d) { d.tectonics.platenessP1 = 0.04; });
+    mustFail("1509 km local basalt pileup at 1e-15 global rockErr", P::MatureEarth, [](auto& d) {
         d.rockBudgetErr = 1.0e-15;
         d.tectonics.maxCellBasaltKm = 1509.0;
     });
@@ -185,10 +184,10 @@ void probe1SyntheticDegenerateRejection() {
         d.maxCrustSubsteps = 200;
         d.totalCrustSubsteps = 120'000;
     });
-    mustFail("rock conservation drift", P::MatureEarthL5, [](auto& d) { d.rockBudgetErr = 2.0e-11; });
-    mustFail("water conservation drift", P::MatureEarthL5, [](auto& d) { d.waterBudgetErr = 2.0e-11; });
-    mustFail("carbon conservation drift", P::MatureEarthL5, [](auto& d) { d.carbonBudgetErr = 2.0e-11; });
-    mustFail("calcium conservation drift", P::MatureEarthL5, [](auto& d) { d.calciumBudgetErr = 2.0e-11; });
+    mustFail("rock conservation drift", P::MatureEarth, [](auto& d) { d.rockBudgetErr = 2.0e-11; });
+    mustFail("water conservation drift", P::MatureEarth, [](auto& d) { d.waterBudgetErr = 2.0e-11; });
+    mustFail("carbon conservation drift", P::MatureEarth, [](auto& d) { d.carbonBudgetErr = 2.0e-11; });
+    mustFail("calcium conservation drift", P::MatureEarth, [](auto& d) { d.calciumBudgetErr = 2.0e-11; });
     mustFail("dead genesis tectonics + runaway CO2", P::Genesis100Myr, [](auto& d) {
         d.tectonics.rmsMantleSpeedCmYr = 0.0;
         d.tectonics.rmsPlateSpeedCmYr = 0.0;
@@ -209,7 +208,7 @@ void probe1SyntheticDegenerateRejection() {
     }
     // Verify flooded isolated marine basins are never misclassified as dry land and never bridge separate islands.
     {
-        planet::Planet flooded = planet::evolvePlanet(42, 0.0, 1);
+        planet::Planet flooded = planet::evolvePlanet(42, 0.0, grid::PlanetaryGridSpec::fromLevels(1, 1, 3));
         const size_t n = size_t(flooded.grid->cells);
         flooded.topography.elevation.assign(n, -500.0f);
         flooded.ocean.seaLevel = 0.0;
@@ -257,7 +256,7 @@ void probe2RealL5GenesisAndRunawayGates() {
         planet::Planet p100;
         {
             const profile::ScopedStepProfile profGuard(&prof);
-            p100 = planet::evolvePlanet(seed, 1.0e8, planet::DefaultGridLevel, &workers, cb);
+            p100 = planet::evolveStandardPlanet(seed, 1.0e8, &workers, cb);
         }
 
         const auto diag100 = geomorphology::measureMacroDiagnostics(mon.bind(p100));
@@ -290,7 +289,7 @@ void probe2RealL5GenesisAndRunawayGates() {
 void probe4WorkerDeterminism() {
     core::Workers w1(1, core::WorkerQos::Interactive, "macro-w1");
     core::Workers w4(4, core::WorkerQos::Interactive, "macro-w4");
-    const planet::Planet base = planet::evolvePlanet(42, 1.0e7, planet::DefaultGridLevel, &w4);
+    const planet::Planet base = planet::evolveStandardPlanet(42, 1.0e7, &w4);
     const planet::Planet p1 = planet::seekPlanet(base, 1.1e7, &w1);
     const planet::Planet p4 = planet::seekPlanet(base, 1.1e7, &w4);
     const auto d1 = geomorphology::measureMacroDiagnostics(planet::planetMacroDiagInput(p1));
@@ -328,26 +327,26 @@ void testMacroGeomorphologyEpochs() {
         const profile::ScopedStepProfile profGuard(&prof);
         StepMonitor mon{&prof};
         auto cb = [&](const planet::EvolutionProgress& ev) { mon.record(ev); };
-        planet::Planet p = planet::evolvePlanet(seed, 0.0, planet::DefaultGridLevel, &workers);
+        planet::Planet p = planet::evolveStandardPlanet(seed, 0.0, &workers);
         for (double epoch : epochs) {
             p = planet::seekPlanet(p, epoch, &workers, cb);
             const auto diag = geomorphology::measureMacroDiagnostics(mon.bind(p));
             const auto costGate = geomorphology::checkMacroDiagnostics(diag, geomorphology::MacroGateProfile::RunawayCost);
-            std::printf("  [Epoch] L5 seed=%llu @ %.1f Ga:\n", static_cast<unsigned long long>(seed), epoch / 1.0e9);
+            std::printf("  [Epoch] Standard seed=%llu @ %.1f Ga:\n", static_cast<unsigned long long>(seed), epoch / 1.0e9);
             geomorphology::printHypsometry(diag.hypsometry);
             const bool isFinal = epoch >= 4.5e9;
-            const auto matGate = geomorphology::checkMacroDiagnostics(diag, geomorphology::MacroGateProfile::MatureEarthL5);
+            const auto matGate = geomorphology::checkMacroDiagnostics(diag, geomorphology::MacroGateProfile::MatureEarth);
             geomorphology::printMacroDiagnostics(diag, isFinal ? &matGate : &costGate);
-            requireGate(costGate, "deep-time L5 RunawayCost gate");
+            requireGate(costGate, "deep-time Standard RunawayCost gate");
             if (isFinal) {
-                requireGate(matGate, "4.6 Ga L5 MatureEarthL5 gate");
+                requireGate(matGate, "4.6 Ga MatureEarth gate");
                 landSum += diag.hypsometry.landShare;
                 sepSum += diag.tectonics.bimodalPeakSeparationM;
                 p1Sum += diag.tectonics.platenessP1;
             }
         }
     }
-    std::printf("  [Multi-Seed 4.6 Ga Mean (n=3)] land=%.1f%% (EarthL5 %.1f%%) bimodalSep=%.0f m (EarthL5 %.0f m) P1=%.2f\n",
-        100.0 * landSum / 3.0, 100.0 * geomorphology::EarthL5Bedrock.landShare,
-        sepSum / 3.0, geomorphology::EarthL5Bedrock.bimodalPeakSeparationM, p1Sum / 3.0);
+    std::printf("  [Multi-Seed 4.6 Ga Mean (n=3)] land=%.1f%% (Earth220km %.1f%%) bimodalSep=%.0f m (Earth220km %.0f m) P1=%.2f\n",
+        100.0 * landSum / 3.0, 100.0 * geomorphology::EarthReference220kmBedrock.landShare,
+        sepSum / 3.0, geomorphology::EarthReference220kmBedrock.bimodalPeakSeparationM, p1Sum / 3.0);
 }

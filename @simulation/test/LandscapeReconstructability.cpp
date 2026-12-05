@@ -59,7 +59,7 @@ void require(bool ok, const char* msg, double a = 0.0, double b = 0.0) {
 }
 
 planet::Planet makeContinentPlanet(int level, uint64_t seed) {
-    planet::Planet p = planet::evolvePlanet(seed, 0.0, level);
+    planet::Planet p = planet::evolvePlanet(seed, 0.0, grid::PlanetaryGridSpec::fromLevels(level, level, level <= 5 ? level + 2 : (level == 6 ? 7 : level)));
     const size_t n = size_t(p.grid->cells);
     p.state.magmaOceanClosed = true;
     p.state.lithosphereM = 90'000.0;

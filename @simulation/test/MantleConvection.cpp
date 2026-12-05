@@ -150,7 +150,7 @@ void checkStokesScalingAndMagmaDecay() {
 }
 
 void checkSupercontinentNoDipoleCollapse() {
-    planet::Planet planet = evolvePlanet(42, 0.0, 3);
+    planet::Planet planet = evolvePlanet(42, 0.0, grid::PlanetaryGridSpec::fromLevels(3, 3, 5));
     planet.state.magmaOceanClosed = true;
     planet.state.mantlePotentialKelvin = mantle::ReferenceMantleKelvin;
     planet.climate.surfaceKelvin = 288.0;
@@ -197,7 +197,7 @@ void checkSupercontinentNoDipoleCollapse() {
 
     // Stationary supercontinent (plateVel = 0) and purely poloidal plateVel must also sustain
     // l=2..6 convection without collapsing into an l=1 dipole (Helmholtz zeroes poloidal velocity).
-    planet::Planet statPlanet = evolvePlanet(42, 0.0, 3);
+    planet::Planet statPlanet = evolvePlanet(42, 0.0, grid::PlanetaryGridSpec::fromLevels(3, 3, 5));
     statPlanet.state.magmaOceanClosed = true;
     statPlanet.state.mantlePotentialKelvin = mantle::ReferenceMantleKelvin;
     statPlanet.climate.surfaceKelvin = 288.0;
@@ -317,7 +317,7 @@ void checkSubCratonicPlumeMelting() {
     require(pocket80.meltColumnM > 0.0 && pocket140.meltColumnM > 0.0 &&
             pocket220.meltColumnM > 0.0 && pocket500.meltColumnM > 0.0,
             "dense shallow hydrous scan resolves melting pockets across 80-500 ppmw mantle water");
-    planet::Planet p = evolvePlanet(42, 0.0, 1);
+    planet::Planet p = evolvePlanet(42, 0.0, grid::PlanetaryGridSpec::fromLevels(1, 1, 3));
     p.state.magmaOceanClosed = true;
     p.state.mantlePotentialKelvin = 1600.0;
     p.climate.surfaceKelvin = 288.0;
@@ -333,7 +333,7 @@ void checkSubCratonicPlumeMelting() {
             "mantleMeltSupply generates buoyant plume melt beneath a 180 km craton");
 }
 void checkMagmaOceanWaterConvergenceAndSlabSink() {
-    planet::Planet base = evolvePlanet(42, 0.0, 1);
+    planet::Planet base = evolvePlanet(42, 0.0, grid::PlanetaryGridSpec::fromLevels(1, 1, 3));
     base.time = 4.5e9;
     base.state.magmaOceanClosed = true;
     base.state.mantlePotentialKelvin = 1585.0;
@@ -373,7 +373,7 @@ void checkMagmaOceanWaterConvergenceAndSlabSink() {
     // Verify exact down-dip spatial placement of slabCooling beneath the overriding plate
     // (centroid on overriding side > 0.5 * SlabArcOffsetM and within 3 degrees of dipCenter)
     // and confirm stepMantle treats slabCooling as zero-mean lateral redistribution.
-    planet::Planet slabTest = evolvePlanet(42, 0.0, 2);
+    planet::Planet slabTest = evolvePlanet(42, 0.0, grid::PlanetaryGridSpec::fromLevels(2, 2, 4));
     slabTest.state.magmaOceanClosed = true;
     slabTest.state.mantlePotentialKelvin = 1600.0;
     slabTest.climate.surfaceKelvin = 300.0;
@@ -423,7 +423,7 @@ void checkMagmaOceanWaterConvergenceAndSlabSink() {
 void checkSlabEnthalpyConservationAndContinentalBlanketing() {
     // 1. Exact 24 Myr residence-time slab thermal conservation with 35% upper-mantle fraction
     //    and 7 km standard oceanic crust floor (McKenzie 1969; Stein & Stein 1996; Syracuse et al. 2010).
-    planet::Planet p = evolvePlanet(42, 0.0, 2);
+    planet::Planet p = evolvePlanet(42, 0.0, grid::PlanetaryGridSpec::fromLevels(2, 2, 4));
     p.state.magmaOceanClosed = true;
     p.state.mantlePotentialKelvin = 1600.0;
     p.climate.surfaceKelvin = 300.0;
@@ -458,7 +458,7 @@ void checkSlabEnthalpyConservationAndContinentalBlanketing() {
 
     // 2. Stationary supercontinent bordered by an active trench warms its continental interior
     //    via thermal blanketing (Gurnis 1988; Coltice et al. 2007) instead of freezing under slab spill.
-    planet::Planet blank = evolvePlanet(42, 0.0, 3);
+    planet::Planet blank = evolvePlanet(42, 0.0, grid::PlanetaryGridSpec::fromLevels(3, 3, 5));
     blank.state.magmaOceanClosed = true;
     blank.state.mantlePotentialKelvin = mantle::ReferenceMantleKelvin;
     blank.climate.surfaceKelvin = 288.0;
@@ -617,7 +617,7 @@ void checkStokesDynamicTopographyKernel() {
             "Stokes dynamic topography field is zero-mean, uplifts hot upwellings (~2 km at +150 K), and matches exact H_2 mode");
 
     // 3. SphereSurface coupling: hot upwelling uplifts dry crust by ~h_dyn,air and submarine crust by ~h_dyn,air / kNorm.
-    planet::Planet dry = evolvePlanet(42, 0.0, 2);
+    planet::Planet dry = evolvePlanet(42, 0.0, grid::PlanetaryGridSpec::fromLevels(2, 2, 4));
     const grid::IcoGrid& g = *dry.grid;
     const size_t n = size_t(g.cells);
     dry.state.magmaOceanClosed = true;
@@ -709,7 +709,7 @@ void checkDiscretePlumesHotspotTrackAndEventLedger() {
             "plume head narrows smoothly into a steady narrow plume tail after head impingement");
 
     // 2. Age-progressive Hawaiian-style hotspot track across a moving oceanic plate (exact mass conservation).
-    planet::Planet track = evolvePlanet(42, 0.0, 4);
+    planet::Planet track = evolvePlanet(42, 0.0, grid::PlanetaryGridSpec::fromLevels(4, 4, 6));
     const grid::IcoGrid& tg = *track.grid;
     const size_t tn = size_t(tg.cells);
     track.state.magmaOceanClosed = true;
@@ -801,7 +801,7 @@ void checkDiscretePlumesHotspotTrackAndEventLedger() {
     //    - Both opposite-hemisphere LIPs record simultaneously (NO global 15 Myr cooldown).
     //    - Recorded volume/mass/energy are ACTUAL integrated erupted inventory (NO pulseScale extrapolation).
     //    - Consecutive steps of the same active province merge cleanly into the existing EventLedger entries.
-    planet::Planet lip = evolvePlanet(42, 0.0, 4);
+    planet::Planet lip = evolvePlanet(42, 0.0, grid::PlanetaryGridSpec::fromLevels(4, 4, 6));
     const grid::IcoGrid& lg = *lip.grid;
     const size_t ln = size_t(lg.cells);
     lip.state.magmaOceanClosed = true;

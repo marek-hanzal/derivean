@@ -156,7 +156,7 @@ void checkOceanCarbonChemistryAndMantleRemelting() {
     requireNear(-std::log10(sea25.calciteSolubility), 6.3693, 1.0e-3, "Mucci83 seawater calcite pKsp 25C S=35");
 
     // Bug 1.5 lock: remelting a fully solidified mantle must expose ONLY 16.6% oxidized upper-mantle carbon, never 100%.
-    auto p = planet::evolvePlanet(42, 0.0, 1);
+    auto p = planet::evolvePlanet(42, 0.0, grid::PlanetaryGridSpec::fromLevels(1, 1, 3));
     p.state.magmaOceanClosed = false;
     p.state.co2Bar = 0.0;
     p.carbon.mantleMol = 1.5e22;
@@ -186,7 +186,7 @@ void checkOceanCarbonChemistryAndMantleRemelting() {
     // External-audit P2 #3 lock: partial sea-ice cover (0 < lidOpen < 1) must store oceanPH and
     // calciteSaturation consistent with charge balance of stored dissolvedMol and 2 * dissolvedCalciumMol.
     {
-        auto pIce = planet::evolvePlanet(42, 0.0, 1);
+        auto pIce = planet::evolvePlanet(42, 0.0, grid::PlanetaryGridSpec::fromLevels(1, 1, 3));
         const size_t n = size_t(pIce.grid->cells);
         pIce.state.magmaOceanClosed = true;
         pIce.ocean.surfaceWater = 1.35e18;
@@ -237,7 +237,7 @@ void checkOceanCarbonChemistryAndMantleRemelting() {
     // to < 1e-12, and preserve Snowball Earth volcanic CO2 accumulation under a sealed ice lid.
     {
         auto makeWetEarth = [] {
-            auto p = planet::evolvePlanet(42, 0.0, 1);
+            auto p = planet::evolvePlanet(42, 0.0, grid::PlanetaryGridSpec::fromLevels(1, 1, 3));
             const size_t n = size_t(p.grid->cells);
             p.state.magmaOceanClosed = true;
             p.ocean.surfaceWater = 1.35e18;

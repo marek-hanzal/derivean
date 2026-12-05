@@ -39,7 +39,7 @@ void require(bool condition, const char* message) {
 void checkUnifiedWeatherStepMidStepImpact() {
     // Item 2b: Both sync advanceWorld and worker-style stepWorldWeather must integrate an impact
     // starting inside a 900 s weather interval (inactive at t0) identically.
-    planet::Planet base = planet::evolvePlanet(42, 0.0, 2);
+    planet::Planet base = planet::evolvePlanet(42, 0.0, grid::PlanetaryGridSpec::fromLevels(2, 2, 4));
     base.time = 0.1e9; // Hadean bombardment rate provides procedural mid-step impacts
     planet::World wSync = planet::makeWorld(base, 0.1e9, 21);
     double t0 = 14'866'200.0;
@@ -92,7 +92,7 @@ void checkProfilerThreadIsolationAndPureRadiation() {
     std::atomic<bool> otherDone{false};
     std::thread other([&] {
         while (!scopeEntered.load(std::memory_order_acquire)) std::this_thread::yield();
-        const planet::Planet p = planet::evolvePlanet(7, 4.0e6, 1);
+        const planet::Planet p = planet::evolvePlanet(7, 4.0e6, grid::PlanetaryGridSpec::fromLevels(1, 1, 3));
         require(p.time > 0.0, "concurrent background planet evolved");
         otherDone.store(true, std::memory_order_release);
     });
@@ -102,7 +102,7 @@ void checkProfilerThreadIsolationAndPureRadiation() {
         while (!otherDone.load(std::memory_order_acquire)) std::this_thread::yield();
         require(prof.steps.load() == 0,
                 "concurrent world evolution on another thread must leak ZERO steps into profiled thread");
-        const planet::Planet own = planet::evolvePlanet(42, 4.0e6, 1);
+        const planet::Planet own = planet::evolvePlanet(42, 4.0e6, grid::PlanetaryGridSpec::fromLevels(1, 1, 3));
         require(own.time > 0.0 && prof.steps.load() > 0,
                 "profiled thread records its own geological steps inside ScopedStepProfile");
     }
@@ -110,7 +110,7 @@ void checkProfilerThreadIsolationAndPureRadiation() {
     require(profile::activeProfile() == nullptr, "ScopedStepProfile restores previous null profile on exit");
 
     // Item 2c (Radiation): Identical HeatContext arguments produce identical outputs with no hidden globals.
-    const planet::Planet p = planet::evolvePlanet(42, 0.0, 1);
+    const planet::Planet p = planet::evolvePlanet(42, 0.0, grid::PlanetaryGridSpec::fromLevels(1, 1, 3));
     const radiation::HeatContext ctxBase = planet::planetHeatContext(p);
     radiation::HeatContext ctxBench = ctxBase;
     ctxBench.benchmark = {.fixedBondAlbedo = 0.15, .disableClouds = true};
@@ -130,7 +130,7 @@ void checkProfilerThreadIsolationAndPureRadiation() {
 void checkNarrowTypedSlabCarbonSubstepSequence() {
     // Item 3: Verify narrow typed SlabCarbonLedger updates carbonateMol synchronously after each
     // substep so substep 2 observes substep 1's reduced carbonateMol, with < 1e-12 carbon closure.
-    planet::Planet p = planet::evolvePlanet(42, 0.0, 2);
+    planet::Planet p = planet::evolvePlanet(42, 0.0, grid::PlanetaryGridSpec::fromLevels(2, 2, 4));
     const grid::IcoGrid& g = *p.grid;
     const size_t n = size_t(g.cells);
     p.state.magmaOceanClosed = true;
@@ -183,12 +183,12 @@ void checkFreshResumeStopRotationAndClimateParity() {
     // Item 4b: Fresh, resume, and Stop (cancel + finalize + resume) must agree bit-for-bit on
     // committed time, pendingYears, sidereal Omega, solar dayHours, and subsequent climate step.
     constexpr double TargetAge = 1.2e7;
-    const planet::Planet fresh = planet::evolvePlanet(42, TargetAge, 2);
-    const planet::Planet mid = planet::evolvePlanet(42, 6.0e6, 2);
+    const planet::Planet fresh = planet::evolvePlanet(42, TargetAge, grid::PlanetaryGridSpec::fromLevels(2, 2, 4));
+    const planet::Planet mid = planet::evolvePlanet(42, 6.0e6, grid::PlanetaryGridSpec::fromLevels(2, 2, 4));
     const planet::Planet resumed = planet::seekPlanet(mid, TargetAge);
 
     std::atomic<bool> stopFlag{false};
-    const planet::Planet stopped = planet::evolvePlanet(42, TargetAge, 2, nullptr,
+    const planet::Planet stopped = planet::evolvePlanet(42, TargetAge, grid::PlanetaryGridSpec::fromLevels(2, 2, 4), nullptr,
         [&](const planet::EvolutionProgress& ev) {
             if (ev.currentYears >= 5.0e6) stopFlag.store(true, std::memory_order_relaxed);
         }, &stopFlag);
@@ -217,7 +217,7 @@ void checkFreshResumeStopRotationAndClimateParity() {
                 "fresh, resume, and resumed-from-Stop must produce bit-exact elevation and climate");
     }
     // Verify subsequent climate step after Stop matches an identical fresh snapshot at stopped.time.
-    planet::Planet freshAtStop = planet::evolvePlanet(42, stopped.time, 2);
+    planet::Planet freshAtStop = planet::evolvePlanet(42, stopped.time, grid::PlanetaryGridSpec::fromLevels(2, 2, 4));
     auto cStop = planet::planetClimateContext(stoppedPublished);
     auto cFresh = planet::planetClimateContext(freshAtStop);
     weather::updateMeanRain(cStop);
@@ -232,7 +232,7 @@ void checkFreshResumeStopRotationAndClimateParity() {
 void checkCheckpointVersioningEventLedgerAndSlabDefaultDip() {
     // Prior-physics checkpoints (v4 and v5) must be explicitly rejected under PhysicsModelVersion >= 6.
     require(planet::PhysicsModelVersion >= 6u, "PhysicsModelVersion bumped to >= 6 after physics model changes");
-    planet::Planet p = planet::evolvePlanet(42, 0.0, 1);
+    planet::Planet p = planet::evolvePlanet(42, 0.0, grid::PlanetaryGridSpec::fromLevels(1, 1, 3));
     for (uint32_t oldVer : {4u, planet::PhysicsModelVersion - 1u}) {
         const auto oldPhysicsBytes = planet::serializePlanet(p, oldVer);
         const auto mismatch = planet::loadCheckpoint(oldPhysicsBytes);

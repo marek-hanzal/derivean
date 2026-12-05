@@ -149,9 +149,9 @@ struct MacroDiagnostics {
 };
 
 enum class MacroGateProfile : uint8_t {
-    Genesis100Myr,   // Dead-tectonics / zero-genesis gate on early L5 (~100 Myr)
+    Genesis100Myr,   // Dead-tectonics / zero-genesis gate on early ~100 Myr evolution
     RunawayCost,     // Velocity spike / CFL substep explosion / local pileup gate
-    MatureEarthL5,   // Mature Gyr L5 Earth-like macro-geomorphology envelope
+    MatureEarth,     // Mature Gyr Earth-like macro-geomorphology envelope (~223 km ETOPO1 reference)
 };
 
 struct MacroGateResult {

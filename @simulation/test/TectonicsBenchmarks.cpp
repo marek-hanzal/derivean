@@ -104,7 +104,7 @@ void checkSlabGeometryFlexureAndRT() {
 
 void checkAthySedimentScrapingAndMegathrustSymmetry() {
     // Bug T3 lock: ColumnLoad stores exact Athy-compacted sedimentExcessKgM2 so 100% scraping leaves 0 phantom buoyancy.
-    auto p = planet::evolvePlanet(42, 0.0, 1);
+    auto p = planet::evolvePlanet(42, 0.0, grid::PlanetaryGridSpec::fromLevels(1, 1, 3));
     const size_t n = size_t(p.grid->cells);
     p.crust.magmaShare.assign(n, 0.0f);
     p.crust.felsic.assign(n, 0.0);
@@ -129,7 +129,7 @@ void checkAthySedimentScrapingAndMegathrustSymmetry() {
                 "100% Athy sediment scraping leaves exact zero phantom buoyancy");
 
     // Bug T4 lock: detectStepMegathrustRupture must be symmetric to edge.left vs edge.right orientation.
-    auto pA = planet::evolvePlanet(42, 0.0, 2);
+    auto pA = planet::evolvePlanet(42, 0.0, grid::PlanetaryGridSpec::fromLevels(2, 2, 4));
     auto pB = pA;
     const auto& g = *pA.grid;
     const int eIdx = 0;
@@ -164,7 +164,7 @@ void checkAthySedimentScrapingAndMegathrustSymmetry() {
                 "activeSlabPullThresholdKgPerM has zero MinFaultFriction double-weakening");
 
     // 2. Exact step-size-invariant LidCooling integral (H = 2 * sqrt(kappa * t) for zero mantleHeat, eliminating -29.3% BE error).
-    auto pCool1 = planet::evolvePlanet(42, 0.0, 1);
+    auto pCool1 = planet::evolvePlanet(42, 0.0, grid::PlanetaryGridSpec::fromLevels(1, 1, 3));
     pCool1.state.magmaOceanClosed = true;
     pCool1.lid.solidLid.assign(size_t(pCool1.grid->cells), 0.0f);
     pCool1.crust.primordialMafic.assign(size_t(pCool1.grid->cells), 0.0);
@@ -226,7 +226,7 @@ void checkAthySedimentScrapingAndMegathrustSymmetry() {
             "computeSlabDynamics converges to exact self-consistent dynamic dip even for stiff slabs in warm mantle");
 
     // 2d. ColumnLoad straddling mafic layer thermal contraction & cratonic thermalExcessKgM2 depletion offset.
-    auto pStrad = planet::evolvePlanet(42, 0.0, 1);
+    auto pStrad = planet::evolvePlanet(42, 0.0, grid::PlanetaryGridSpec::fromLevels(1, 1, 3));
     const size_t ns = size_t(pStrad.grid->cells);
     const double a0 = pStrad.grid->area[0];
     pStrad.crust.magmaShare.assign(ns, 0.0f);
@@ -260,7 +260,7 @@ void checkAthySedimentScrapingAndMegathrustSymmetry() {
     // 2e. External-audit P2 #4 lock: SubductionIntake uses Athy-compacted saturated sediment height
     //     and overburden (matching ColumnLoad bit-exact), never uncompacted solid height * 2500 kg/m^3.
     {
-        auto pSed = planet::evolvePlanet(42, 0.0, 1);
+        auto pSed = planet::evolvePlanet(42, 0.0, grid::PlanetaryGridSpec::fromLevels(1, 1, 3));
         const size_t n = size_t(pSed.grid->cells);
         const double area = pSed.grid->area[0];
         pSed.state.magmaOceanClosed = true;
@@ -323,7 +323,7 @@ void checkAthySedimentScrapingAndMegathrustSymmetry() {
             "Parabolic radiogenic geotherm captures warm lower-crust channel mobility in 60 km orogens");
 
     // 4. Archean craton dry-olivine Te (Burov & Diament 1995): 200 km depleted craton Te ~ 70-95 km (> 40 km ocean!).
-    auto pCrat = planet::evolvePlanet(42, 0.0, 1);
+    auto pCrat = planet::evolvePlanet(42, 0.0, grid::PlanetaryGridSpec::fromLevels(1, 1, 3));
     const size_t nc = size_t(pCrat.grid->cells);
     pCrat.time = 4.5e9;
     pCrat.lid.solidLid.assign(nc, 200'000.0f);
@@ -343,7 +343,7 @@ void checkAthySedimentScrapingAndMegathrustSymmetry() {
     //        (Davies & von Blanckenburg 1995; van Hunen & Allen 2011) with zero zombie underthrust paths
     //        and < 1e-12 rock/water/carbon conservation; tiny decaying deep slabPullMass flushes to 0.
     {
-        auto pBrk = planet::evolvePlanet(42, 0.0, 1);
+        auto pBrk = planet::evolvePlanet(42, 0.0, grid::PlanetaryGridSpec::fromLevels(1, 1, 3));
         const size_t n = size_t(pBrk.grid->cells);
         pBrk.state.magmaOceanClosed = true;
         pBrk.state.mantlePotentialKelvin = 1550.0;
@@ -407,7 +407,7 @@ void checkAthySedimentScrapingAndMegathrustSymmetry() {
 
         // Sub-flush legacy slabWater release (< 100 m^3) with populated marineCellM3 must still
         // place 100% of returnedWater into marineCellM3/freshwaterCellM3 (exact surfaceWater parity).
-        auto pSubW = planet::evolvePlanet(42, 0.0, 1);
+        auto pSubW = planet::evolvePlanet(42, 0.0, grid::PlanetaryGridSpec::fromLevels(1, 1, 3));
         const size_t nw = size_t(pSubW.grid->cells);
         pSubW.state.magmaOceanClosed = true;
         pSubW.lid.solidLid.assign(nw, 85'000.0f);
@@ -432,7 +432,7 @@ void checkAthySedimentScrapingAndMegathrustSymmetry() {
     //        overthickened 95 km hydrated arc basalt (even under thick transient convergence lid)
     //        founders >20% over 20 Myr, whereas cold dry cratonized lithosphere resists foundering.
     {
-        auto pFnd = planet::evolvePlanet(42, 0.0, 1);
+        auto pFnd = planet::evolvePlanet(42, 0.0, grid::PlanetaryGridSpec::fromLevels(1, 1, 3));
         const size_t n = size_t(pFnd.grid->cells);
         const double a = pFnd.grid->area[0];
         pFnd.state.magmaOceanClosed = true;
@@ -471,7 +471,7 @@ void checkAthySedimentScrapingAndMegathrustSymmetry() {
         // Continental shield (41.5 km felsic, initial keel=0.0, lid=140 km, Tp=1560 K, mTemp=0):
         // must bootstrap and sustain cratonKeel > 0.6 over 800 Myr (Lee et al. 2011 craton stabilization)
         // while Archean Tp=1650 K with mTemp=0 does NOT erode it, and a +200 K mantle plume DOES.
-        auto pSh = planet::evolvePlanet(42, 0.0, 1);
+        auto pSh = planet::evolvePlanet(42, 0.0, grid::PlanetaryGridSpec::fromLevels(1, 1, 3));
         const size_t n = size_t(pSh.grid->cells);
         pSh.state.magmaOceanClosed = true;
         pSh.state.mantlePotentialKelvin = 1560.0;
@@ -512,7 +512,7 @@ void checkAthySedimentScrapingAndMegathrustSymmetry() {
     //        lower-crustal channel flow on L5 (~223 km Tibetan margin scale): hot 60 km plateau
     //        next to 32 km margin collapses >8 km in 50 Myr, while cold 38 km craton stays frozen.
     {
-        auto pPlat = planet::evolvePlanet(42, 0.0, 5);
+        auto pPlat = planet::evolveStandardPlanet(42, 0.0);
         const size_t n = size_t(pPlat.grid->cells);
         pPlat.time = 4.0e9;
         pPlat.state.magmaOceanClosed = true;
@@ -565,7 +565,7 @@ void checkWave6SlabGuideOuterRiseAndPullApart() {
     //    (c) thin 35 km donor caps at plateTensileGuideNPerM(35 km), and (d) multi-edge concave donor
     //    caps at effective trench diameter 2*sqrt(A/pi).
     auto runSlabCase = [](double lidM, std::initializer_list<std::pair<int, double>> edgeMasses) {
-        auto p = planet::evolvePlanet(42, 0.0, 2);
+        auto p = planet::evolvePlanet(42, 0.0, grid::PlanetaryGridSpec::fromLevels(2, 2, 4));
         const auto& grid = *p.grid;
         const size_t n = size_t(grid.cells);
         p.state.magmaOceanClosed = true;
@@ -650,7 +650,7 @@ void checkWave6SlabGuideOuterRiseAndPullApart() {
     //      trench suction respects both plateTensileGuideNPerM and terminalSlabSpeed drag cap.
     {
         auto evalGuideAndComp = [](double lidM) {
-            auto p = planet::evolvePlanet(42, 0.0, 2);
+            auto p = planet::evolvePlanet(42, 0.0, grid::PlanetaryGridSpec::fromLevels(2, 2, 4));
             const auto& grid = *p.grid;
             const size_t n = size_t(grid.cells);
             p.state.magmaOceanClosed = true;
@@ -698,7 +698,7 @@ void checkWave6SlabGuideOuterRiseAndPullApart() {
 
         // Overriding trench suction cap (MaxTrenchSuctionShare * plateTensileGuide * 2*sqrt(A/pi)) &
         // rollback vCap <= terminalSlabSpeed (Goes et al. 2008; Schellart et al. 2007), plus empty optional spans.
-        auto pSuc = planet::evolvePlanet(42, 0.0, 2);
+        auto pSuc = planet::evolvePlanet(42, 0.0, grid::PlanetaryGridSpec::fromLevels(2, 2, 4));
         const auto& grid = *pSuc.grid;
         const size_t n = size_t(grid.cells);
         const int over = 0;
@@ -749,7 +749,7 @@ void checkWave6SlabGuideOuterRiseAndPullApart() {
     //      donor open at most 1 new trench edge.
     {
         auto runNucleation = [](double vNormalMPerYr, double vTanMPerYr, bool twoCompetingEdges = false) {
-            auto p = planet::evolvePlanet(42, 0.0, 2);
+            auto p = planet::evolvePlanet(42, 0.0, grid::PlanetaryGridSpec::fromLevels(2, 2, 4));
             const auto& g = *p.grid;
             const size_t n = size_t(g.cells);
             p.state.magmaOceanClosed = true;
@@ -799,7 +799,7 @@ void checkWave6SlabGuideOuterRiseAndPullApart() {
     //      an out-of-range 1-ring neighbor.
     {
         auto testShadowForLid = [](double lidM) -> bool {
-            auto p = planet::evolvePlanet(42, 0.0, 5);
+            auto p = planet::evolveStandardPlanet(42, 0.0);
             const auto& g = *p.grid;
             const size_t n = size_t(g.cells);
             p.state.magmaOceanClosed = true;
@@ -865,7 +865,7 @@ void checkWave6SlabGuideOuterRiseAndPullApart() {
     //      orogenic channel-flow thermal lid cap on L5 (~223 km Tibetan scale): actively shortening orogen
     //      does not grow cratonKeel, and advectively thickened 190 km non-cratonic plateau still collapses >6 km in 50 Myr.
     {
-        auto pAct = planet::evolvePlanet(42, 0.0, 5);
+        auto pAct = planet::evolveStandardPlanet(42, 0.0);
         const size_t n = size_t(pAct.grid->cells);
         pAct.time = 4.0e9;
         pAct.state.magmaOceanClosed = true;
@@ -916,7 +916,7 @@ void checkWave6SlabGuideOuterRiseAndPullApart() {
     //    while continental strike-slip belts and mature oceanic transforms still subside & conserve crust.
     {
         auto makeTranstensionPlanet = [](double felsicM, float damage) {
-            auto p = planet::evolvePlanet(42, 0.0, 2);
+            auto p = planet::evolvePlanet(42, 0.0, grid::PlanetaryGridSpec::fromLevels(2, 2, 4));
             const size_t n = size_t(p.grid->cells);
             p.lid.solidLid.assign(n, 60'000.0f);
             p.lid.shearRate.assign(n, 0.0f);
@@ -960,7 +960,7 @@ void checkWave6SlabGuideOuterRiseAndPullApart() {
     //        Duretz et al. 2011): a creeping trench (0.05 mm/yr) whose deep >=90% extent is thermally
     //        equilibrated detaches conservatively into the mantle instead of surviving behind a tiny cold stub.
     {
-        auto p = planet::evolvePlanet(42, 0.0, 2);
+        auto p = planet::evolvePlanet(42, 0.0, grid::PlanetaryGridSpec::fromLevels(2, 2, 4));
         const auto& g = *p.grid;
         const size_t n = size_t(g.cells);
         p.state.magmaOceanClosed = true;
@@ -1034,7 +1034,7 @@ void checkWave6SlabGuideOuterRiseAndPullApart() {
 
     //    (b) Staged trench rotating into >79 deg strike-slip transform stops feeding (Lallemand et al. 2005).
     {
-        auto p = planet::evolvePlanet(42, 0.0, 2);
+        auto p = planet::evolvePlanet(42, 0.0, grid::PlanetaryGridSpec::fromLevels(2, 2, 4));
         const auto& g = *p.grid;
         const size_t n = size_t(g.cells);
         p.state.magmaOceanClosed = true;
@@ -1091,7 +1091,7 @@ void checkWave6SlabGuideOuterRiseAndPullApart() {
 
     //    (d) Dynamic slab dip propagates through ArcSupply into England & Wilkins (2004) arc melt supply.
     {
-        auto pArc = planet::evolvePlanet(42, 0.0, 2);
+        auto pArc = planet::evolvePlanet(42, 0.0, grid::PlanetaryGridSpec::fromLevels(2, 2, 4));
         const size_t n = size_t(pArc.grid->cells);
         pArc.state.mantlePotentialKelvin = 1600.0;
         pArc.climate.surfaceKelvin = 288.0;

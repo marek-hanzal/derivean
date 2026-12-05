@@ -17,8 +17,14 @@ namespace derivean::core { class Workers; }
 
 namespace derivean::planet {
 
-// Evolves the planet, initialises the spectral atmosphere and steps it to warm spin-up.
-World makeWorld(uint64_t seed, double ageYears, int icoLevel = DefaultGridLevel, int spectralT = 42,
+// Evolves the planet on the standard production grid profile, initialises the spectral atmosphere
+// and steps it to warm spin-up.
+World makeStandardWorld(uint64_t seed, double ageYears, int spectralT = 42,
+                        core::Workers* workers = nullptr);
+
+// Evolves the planet on an explicit PlanetaryGridSpec, initialises the spectral atmosphere
+// and steps it to warm spin-up.
+World makeWorld(uint64_t seed, double ageYears, grid::PlanetaryGridSpec gridSpec, int spectralT = 42,
                 core::Workers* workers = nullptr);
 
 // Starts the same atmosphere and gameplay over pre-evolved geology.

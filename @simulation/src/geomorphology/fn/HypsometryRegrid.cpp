@@ -2,7 +2,7 @@
 // reference scale via Jones (1999) spherical Voronoi overlap remapping.
 #include "geomorphology/fn/Hypsometry.hpp"
 
-#include "geomorphology/constant/EarthL5Reference.hpp"
+#include "geomorphology/constant/EarthReference220km.hpp"
 #include "grid/fn/GridRemap.hpp"
 #include "grid/type/PlanetaryGrids.hpp"
 #include "ocean/constant/SeaLevel.hpp"
@@ -93,7 +93,6 @@ FilteredHypsometryStorage regridToEarthReferenceFilter(const HypsometryInput& sr
 Hypsometry measureRegriddedHypsometry(const HypsometryInput& src, Hypsometry (*measureFn)(const HypsometryInput&)) {
     const auto filtered = regridToEarthReferenceFilter(src);
     Hypsometry h = measureFn(filtered.view());
-    h.icoLevel = src.grid->level;
     h.regriddedToReference = true;
     return h;
 }

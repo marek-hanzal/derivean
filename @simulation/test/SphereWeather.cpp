@@ -288,7 +288,7 @@ void checkW6LavaSteamPlumeAndEndorheicRunoff(const World& world) {
 } // namespace
 
 void testSphereWeather() {
-    const auto world = makeWorld(42, 4.6e9, 3, 42);
+    const auto world = makeWorld(42, 4.6e9, grid::PlanetaryGridSpec::fromLevels(3, 3, 5), 42);
     checkPoles(world);
     checkSignedAltitude(world);
     checkOrographicAdvection(world);

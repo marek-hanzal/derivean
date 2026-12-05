@@ -88,7 +88,7 @@ void checkAthyCompactionAndBackstripping() {
             "diagenesis turns on smoothly above 4000 m without a discontinuous cliff");
 
     // L5 column loading produces nonlinear compaction-enhanced subsidence with exact conservation.
-    auto p = planet::evolvePlanet(42, 0.0, 5);
+    auto p = planet::evolveStandardPlanet(42, 0.0);
     const double area = p.grid->area[0];
     p.lid.solidLid.assign(std::size_t(p.grid->cells), 80'000.0f);
     p.crust.basalt[0] = 7'000.0 * area;
@@ -128,7 +128,7 @@ void checkAthyCompactionAndBackstripping() {
 }
 
 void checkPoreWaterExpulsionConservation() {
-    auto p = planet::evolvePlanet(42, 0.0, 1);
+    auto p = planet::evolvePlanet(42, 0.0, grid::PlanetaryGridSpec::fromLevels(1, 1, 3));
     const std::size_t n = std::size_t(p.grid->cells);
     const double area = p.grid->area[0];
     p.lid.solidLid.assign(n, 90'000.0f);
@@ -259,7 +259,7 @@ void checkTranstensionalPullApartSubsidence() {
             "active releasing-bend transtension returns bounded positive intensity in (0, 1)");
 
     const auto makeBeltPlanet = [](double shear, double div) {
-        auto p = planet::evolvePlanet(42, 0.0, 2);
+        auto p = planet::evolvePlanet(42, 0.0, grid::PlanetaryGridSpec::fromLevels(2, 2, 4));
         const std::size_t n = std::size_t(p.grid->cells);
         p.lid.solidLid.assign(n, 100'000.0f);
         p.lid.shearRate.assign(n, 0.0f);
@@ -317,7 +317,7 @@ void checkTranstensionalPullApartSubsidence() {
 
 void checkIntracratonicSagBasin() {
     const auto makeCratonPlanet = [](double underplateBasaltM, int level = 2) {
-        auto p = planet::evolvePlanet(42, 0.0, level);
+        auto p = planet::evolvePlanet(42, 0.0, grid::PlanetaryGridSpec::fromLevels(level, level, level <= 5 ? level + 2 : (level == 6 ? 7 : level)));
         const std::size_t n = std::size_t(p.grid->cells);
         p.time = 2.0e9;
         p.lid.solidLid.assign(n, 160'000.0f);
@@ -505,7 +505,7 @@ void checkDeepBurialDiagenesisStability() {
     // cold (Ts=230 K, Tp=1250 K) vs hot (Ts=430 K, Tp=1800 K) geotherms must produce distinct
     // diagenesis and exact substep invariance (1 vs 16 substeps) on a steady cratonic column.
     const auto runExchangeGeotherm = [](double ageYears, double keel, double surfaceK, double mantleK, int steps) {
-        auto gp = planet::evolvePlanet(42, 0.0, 2);
+        auto gp = planet::evolvePlanet(42, 0.0, grid::PlanetaryGridSpec::fromLevels(2, 2, 4));
         const std::size_t gn = std::size_t(gp.grid->cells);
         const double ga = gp.grid->area[0];
         gp.time = ageYears;
@@ -543,7 +543,7 @@ void checkDeepBurialDiagenesisStability() {
     // (c = 3.0e-7 /yr = 30%/Myr, representative of collisional belts): a 15 km initial sediment
     // column must converge monotonically to a bounded equilibrium (< 7 km) while conserving
     // exact rock and water mass (< 1e-13) and expelling pore water cleanly.
-    auto p = planet::evolvePlanet(42, 0.0, 2);
+    auto p = planet::evolvePlanet(42, 0.0, grid::PlanetaryGridSpec::fromLevels(2, 2, 4));
     const std::size_t n = std::size_t(p.grid->cells);
     const double area = p.grid->area[0];
     p.lid.solidLid.assign(n, 250'000.0f);
@@ -587,7 +587,7 @@ void checkDeepBurialDiagenesisStability() {
             "convergent-suture burial diagenesis must conserve rock and water budgets to < 1e-13");
 
     // Verify 1-vs-4 worker bit-exactness of deep-burial diagenesis on an L4 grid (n = 2562 >= 1024).
-    auto parSerial = planet::evolvePlanet(42, 0.0, 4);
+    auto parSerial = planet::evolvePlanet(42, 0.0, grid::PlanetaryGridSpec::fromLevels(4, 4, 6));
     const std::size_t n4 = std::size_t(parSerial.grid->cells);
     parSerial.lid.solidLid.assign(n4, 150'000.0f);
     parSerial.climate.surfaceKelvin = 290.0;

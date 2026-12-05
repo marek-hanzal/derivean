@@ -370,7 +370,7 @@ void probe5UnifiedClimateGlaciationAgreement() {
 }
 
 void probe6CheckpointAndStructuralContract() {
-    planet::Planet p = planet::evolvePlanet(42, 0.0, 3);
+    planet::Planet p = planet::evolvePlanet(42, 0.0, grid::PlanetaryGridSpec::fromLevels(3, 3, 5));
     const std::size_t n = std::size_t(p.grid->cells);
     std::size_t poleCell = 0;
     double bestZ = -2.0;
@@ -411,7 +411,7 @@ void probe7BasalMeltZeroPrecipSubmergedLakeAndZeroIceErosion() {
     // (a) Flat 2 km ice sheet at 245 K: raising geothermal flux 0.001 -> 0.25 W/m^2 over 1000 yr
     //     must subtract basal melt directly from ice.thicknessM and credit exact liquid water.
     auto makeFlatIce = [](double qGeoWm2) {
-        planet::Planet p = planet::evolvePlanet(42, 0.0, 1);
+        planet::Planet p = planet::evolvePlanet(42, 0.0, grid::PlanetaryGridSpec::fromLevels(1, 1, 3));
         const size_t n = size_t(p.grid->cells);
         p.topography.elevation.assign(n, 500.0f);
         p.ocean.oceanWet.assign(n, 0);
@@ -452,7 +452,7 @@ void probe7BasalMeltZeroPrecipSubmergedLakeAndZeroIceErosion() {
     // (b) Authoritative all-zero precipitation vs missing precipitation vs positive snowfall,
     //     plus submerged deep freshwater lake cell (2 km water depth, oceanWet == 0).
     auto makeColdLand = [](bool supplyPrecip, float precipVal) {
-        planet::Planet p = planet::evolvePlanet(42, 0.0, 1);
+        planet::Planet p = planet::evolvePlanet(42, 0.0, grid::PlanetaryGridSpec::fromLevels(1, 1, 3));
         const size_t n = size_t(p.grid->cells);
         p.topography.elevation.assign(n, 500.0f);
         p.topography.elevation[0] = -2000.0f;

@@ -39,7 +39,7 @@ void require(bool condition, const char* message) {
 }
 
 planet::Planet makeMemoryPlanet(int level) {
-    planet::Planet p = planet::evolvePlanet(6701, 0.0, level);
+    planet::Planet p = planet::evolvePlanet(6701, 0.0, grid::PlanetaryGridSpec::fromLevels(level, level, level <= 5 ? level + 2 : (level == 6 ? 7 : level)));
     const std::size_t n = std::size_t(p.grid->cells);
     p.state.magmaOceanClosed = true;
     p.state.lithosphereM = 80'000.0;

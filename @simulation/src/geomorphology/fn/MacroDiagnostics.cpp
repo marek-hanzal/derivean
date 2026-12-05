@@ -1,6 +1,6 @@
 #include "geomorphology/fn/MacroDiagnostics.hpp"
 
-#include "geomorphology/constant/EarthL5Reference.hpp"
+#include "geomorphology/constant/EarthReference220km.hpp"
 #include "ocean/constant/SeaLevel.hpp"
 #include "ocean/fn/Marine.hpp"
 
@@ -175,7 +175,7 @@ MacroGateResult checkMacroDiagnostics(const MacroDiagnostics& d, MacroGateProfil
         return res;
     }
 
-    // MatureEarthL5: multi-Gyr emergent planetary macro-geomorphology envelope grounded on L5 ETOPO1.
+    // MatureEarth: multi-Gyr emergent planetary macro-geomorphology envelope grounded on 220 km ETOPO1 reference.
     const auto hGate = checkHypsometry(d.hypsometry);
     for (const auto& f : hGate.failures) {
         res.passed = false;
@@ -204,9 +204,9 @@ void printMacroDiagnostics(const MacroDiagnostics& d, const MacroGateResult* gat
     const auto& o = d.orogens;
     std::printf("MacroDiag (age=%.0f Myr, Ts=%.1f K, Tp=%.0f K, CO2=%.3f bar):\n",
         d.ageYears / 1.0e6, d.surfaceKelvin, d.mantlePotentialKelvin, d.co2Bar);
-    std::printf("  Bimodal: oceanMode=%.0f m landMode=%.0f m sep=%.0f m (%s) | EarthL5 sep=%.0f m\n",
+    std::printf("  Bimodal: oceanMode=%.0f m landMode=%.0f m sep=%.0f m (%s) | Earth220km sep=%.0f m\n",
         t.oceanModeM, t.landModeM, t.bimodalPeakSeparationM, t.isBimodal ? "BIMODAL" : "UNIMODAL",
-        EarthL5Bedrock.bimodalPeakSeparationM);
+        EarthReference220kmBedrock.bimodalPeakSeparationM);
     std::printf("  Tectonics: P1=%.2f def=%.1f%% tor/pol=%.2f uLid=%.2f(max %.1f) uMnt=%.2f cm/yr | forceErr=%.2e\n",
         t.platenessP1, 100.0 * t.deformingAreaShare, t.toroidalPoloidalRatio,
         t.rmsPlateSpeedCmYr, t.maxPlateSpeedCmYr, t.rmsMantleSpeedCmYr, t.lastForceError);

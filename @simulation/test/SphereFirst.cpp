@@ -243,7 +243,7 @@ void checkSphereWorld() {
            "enthalpy inverts through the crystallization range and a conduction-limited crust grows with square root of age");
 
     // Verify the molten initial world has no rigid relief.
-    const planet::Planet yearZero = evolvePlanet(42, 0.0, 4);
+    const planet::Planet yearZero = evolvePlanet(42, 0.0, grid::PlanetaryGridSpec::fromLevels(4, 4, 6));
     double maxZeroSlope = 0.0;
     for (int i = 0; i < 64; ++i) {
         const geometry::Vec3 dir = yearZero.grid->centre[size_t(i * (yearZero.grid->cells / 64))];
@@ -256,7 +256,7 @@ void checkSphereWorld() {
 
     // The early planet has a solid lid and a settled ocean. Its climate can
     // vary with gas transfer, ocean basins and the radiative energy balance.
-    const planet::Planet earlyOcean = evolvePlanet(42, 100.0e6, 4);
+    const planet::Planet earlyOcean = evolvePlanet(42, 100.0e6, grid::PlanetaryGridSpec::fromLevels(4, 4, 6));
     bool wetEarly = false;
     for (size_t i = 0; i < earlyOcean.ocean.oceanWet.size(); ++i) {
         if (!earlyOcean.ocean.oceanWet[i]) continue;
@@ -289,7 +289,7 @@ void checkSphereWorld() {
     }
 
     // Verify 1.5 Gyr Proterozoic world: thick lithosphere ignited tectonics, still anoxic & barren of land plants!
-    const planet::Planet protero = evolvePlanet(42, 1.5e9, 4);
+    const planet::Planet protero = evolvePlanet(42, 1.5e9, grid::PlanetaryGridSpec::fromLevels(4, 4, 6));
     expect(protero.tectonics.nucleated && protero.ledger.differentiated > 0.0
                && protero.state.landFlora < 0.05 && tectonics::rockBudgetError(planet::planetRockBudgetInput(protero)) < 1e-12,
            "1.5 Gyr world has active plate tectonics and continents while remaining barren of terrestrial flora",
@@ -324,7 +324,7 @@ void checkSphereWorld() {
 
     // 2. Evolve continuously from molten Hadean (0 Ga) to present Earth (4.6 Ga) with ZERO Voronoi!
     const auto t0 = std::chrono::steady_clock::now();
-    World world = makeWorld(42, 4.6e9, 5, 42);
+    World world = makeStandardWorld(42, 4.6e9, 42);
     const double buildMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
 
     const double err = tectonics::rockBudgetError(planet::planetRockBudgetInput(world.planet));
@@ -894,8 +894,8 @@ void checkSphereWorld() {
 void checkSphereBitDeterminism() {
     // CORE-MATH exact:: + thread-order-independent loops must make 1-thread and 4-thread worlds bit-identical.
     core::Workers pool(4);
-    const World single = makeWorld(77, 4.6e9, 4, 21, nullptr);
-    const World multi = makeWorld(77, 4.6e9, 4, 21, &pool);
+    const World single = makeWorld(77, 4.6e9, grid::PlanetaryGridSpec::fromLevels(4, 4, 6), 21, nullptr);
+    const World multi = makeWorld(77, 4.6e9, grid::PlanetaryGridSpec::fromLevels(4, 4, 6), 21, &pool);
 
     auto sameVec = [](const auto& a, const auto& b) {
         return a.size() == b.size()
@@ -1072,7 +1072,7 @@ void checkOceanGyresAndUpwelling() {
 }
 
 void checkLithology() {
-    const planet::Planet planet = evolvePlanet(77, 300.0e6, 2);
+    const planet::Planet planet = evolvePlanet(77, 300.0e6, grid::PlanetaryGridSpec::fromLevels(2, 2, 4));
     const geometry::Vec3 direction = planet.grid->centre.front();
     terrain::TerrainColumn column = terrain::sampleTerrain(planet::planetTerrainContext(planet), direction);
     column.basement = petrology::Basement::Craton;
@@ -1203,7 +1203,7 @@ void checkGeoEvents() {
 
     // 2. An evolved L4 planet extracts spaced seismic zones and volcanic vents
     //    from the current terrain. Events follow Gutenberg–Richter and Kanamori.
-    World w = makeWorld(42, 4.6e9, 4, 21, nullptr);
+    World w = makeWorld(42, 4.6e9, grid::PlanetaryGridSpec::fromLevels(4, 4, 6), 21, nullptr);
     double extrusionM3S = 0.0;
     for (const auto& feed : w.planet.volcanism.feed) {
         expect(std::isfinite(feed.extrusiveM3S) && feed.extrusiveM3S >= feed.arcM3S && feed.arcM3S >= 0.0,
@@ -1281,7 +1281,7 @@ void checkMagmaDrainageFlexureAndShelves() {
     // 1. Sub-lid liquid magma drainage & convective cooling: excess liquid magma extending below
     //    solidLid drains back to the mantle with exact volume, enthalpy, and water conservation.
     {
-        planet::Planet p = evolvePlanet(42, 0.0, 2);
+        planet::Planet p = evolvePlanet(42, 0.0, grid::PlanetaryGridSpec::fromLevels(2, 2, 4));
         const auto& g = *p.grid;
         const size_t n = size_t(g.cells);
         constexpr double planetArea = 4.0 * std::numbers::pi * geometry::PlanetRadius * geometry::PlanetRadius;
@@ -1347,7 +1347,7 @@ void checkMagmaDrainageFlexureAndShelves() {
     // 2. Bounded fractured-lithosphere elastic thickness (Burov & Diament 1995; Watts 2001):
     //    damaged orogens retain ~45% of intact effective elastic thickness (not 15% collapse).
     {
-        planet::Planet flex = evolvePlanet(42, 0.0, 2);
+        planet::Planet flex = evolvePlanet(42, 0.0, grid::PlanetaryGridSpec::fromLevels(2, 2, 4));
         const size_t n = size_t(flex.grid->cells);
         flex.time = astronomy::PresentAge;
         flex.climate.surfaceKelvin = 288.0;
@@ -1372,7 +1372,7 @@ void checkMagmaDrainageFlexureAndShelves() {
     //    advection: spreads smoothly into thin shelf crust while keeping zero-felsic abyssal
     //    plains clean and preserving graded shelves under advection.
     {
-        planet::Planet shelf = evolvePlanet(42, 0.0, 2);
+        planet::Planet shelf = evolvePlanet(42, 0.0, grid::PlanetaryGridSpec::fromLevels(2, 2, 4));
         const auto& g = *shelf.grid;
         const size_t n = size_t(g.cells);
         shelf.time = astronomy::PresentAge;
@@ -1406,7 +1406,7 @@ void checkMagmaDrainageFlexureAndShelves() {
 
         // Advect a graded continental shelf under rigid solid-body rotation: intermediate shelf
         // thicknesses survive smoothly without collapsing into a vertical 1-cell cliff or dissolving.
-        planet::Planet adv = evolvePlanet(42, 0.0, 3);
+        planet::Planet adv = evolvePlanet(42, 0.0, grid::PlanetaryGridSpec::fromLevels(3, 3, 5));
         const auto& ga = *adv.grid;
         const size_t na = size_t(ga.cells);
         adv.lid.solidLid.assign(na, 80'000.0f);

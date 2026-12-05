@@ -36,7 +36,7 @@ void require(bool condition, const char* message) {
 }
 
 planet::Planet makeTestPlanet(int level) {
-    planet::Planet p = planet::evolvePlanet(4301, 0.0, level);
+    planet::Planet p = planet::evolvePlanet(4301, 0.0, grid::PlanetaryGridSpec::fromLevels(level, level, level <= 5 ? level + 2 : (level == 6 ? 7 : level)));
     const std::size_t n = std::size_t(p.grid->cells);
     p.state.magmaOceanClosed = true;
     p.state.lithosphereM = 80'000.0;
@@ -419,7 +419,7 @@ void probe4AdvectionQueryAndDeterminism() {
 }
 
 void probe5CheckpointRoundTrip() {
-    auto p = planet::evolvePlanet(42, 0.0, 3);
+    auto p = planet::evolvePlanet(42, 0.0, grid::PlanetaryGridSpec::fromLevels(3, 3, 5));
     const std::size_t n = std::size_t(p.grid->cells);
     for (std::size_t i = 0; i < n; i += 7) {
         auto& cf = p.tectonics.fabric.cells[i];

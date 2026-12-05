@@ -96,8 +96,12 @@ void stepWorldWeather(weather::SpectralAir& air, const Planet& planet,
     weather::stepSpectralAir(air, planetSpectralAirContext(planet), instant, dtSeconds, workers);
 }
 
-World makeWorld(uint64_t seed, double ageYears, int icoLevel, int spectralT, core::Workers* workers) {
-    return makeWorld(evolvePlanet(seed, ageYears, icoLevel, workers), ageYears, spectralT, workers);
+World makeStandardWorld(uint64_t seed, double ageYears, int spectralT, core::Workers* workers) {
+    return makeWorld(evolveStandardPlanet(seed, ageYears, workers), ageYears, spectralT, workers);
+}
+
+World makeWorld(uint64_t seed, double ageYears, grid::PlanetaryGridSpec gridSpec, int spectralT, core::Workers* workers) {
+    return makeWorld(evolvePlanet(seed, ageYears, gridSpec, workers), ageYears, spectralT, workers);
 }
 
 World makeWorld(Planet geology, double ageYears, int spectralT, core::Workers* workers) {

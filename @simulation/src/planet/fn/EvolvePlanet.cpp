@@ -43,13 +43,6 @@ Planet evolveStandardPlanet(uint64_t seed, double time, core::Workers* workers,
     return evolvePlanet(seed, time, productionGridSpec(), workers, onProgress, cancel);
 }
 
-Planet evolvePlanet(uint64_t seed, double time, int icoLevel, core::Workers* workers,
-                    const EvolutionProgressCallback& onProgress,
-                    const std::atomic<bool>* cancel) {
-    return evolvePlanet(seed, time, grid::PlanetaryGridSpec::fromLegacyLevel(icoLevel),
-                        workers, onProgress, cancel);
-}
-
 Planet evolvePlanet(uint64_t seed, double time, grid::PlanetaryGridSpec gridSpec,
                     core::Workers* workers,
                     const EvolutionProgressCallback& onProgress,

@@ -91,9 +91,9 @@ void testImpacts() {
 
     // 3. Conservative finite-volume crustal excavation on IcoGrid preserves exact felsic & basalt ledgers.
     // Verify 4.6 Gyr deep-time crater retention on L2 and use a fast 200 Myr L4 evolved globe for spatial L4 checks.
-    const planet::Planet ancient = evolvePlanet(42, 4.6e9, 2);
+    const planet::Planet ancient = evolvePlanet(42, 4.6e9, grid::PlanetaryGridSpec::fromLevels(2, 2, 4));
     require(!ancient.impacts.craters.empty(), "evolved 4.6 Gyr planet preserves deep-time impact craters");
-    planet::Planet planet = evolvePlanet(42, 200.0e6, 4);
+    planet::Planet planet = evolvePlanet(42, 200.0e6, grid::PlanetaryGridSpec::fromLevels(4, 4, 6));
     require(!planet.impacts.craters.empty(), "evolved L4 planet preserves deep-time impact craters");
     planet::Planet impactColumn = planet;
     impactColumn.ocean.surfaceWater = 1.0;
@@ -485,7 +485,7 @@ void testImpacts() {
 
         // Post-Airy giant-basin relief: excavating a 640 km basin into 20 km felsic crust
         // leaves >1500 m post-Airy depression (not rebounding to ~450 m).
-        planet::Planet basinTest = evolvePlanet(42, 0.0, 4);
+        planet::Planet basinTest = evolvePlanet(42, 0.0, grid::PlanetaryGridSpec::fromLevels(4, 4, 6));
         basinTest.climate.surfaceKelvin = 288.0;
         basinTest.state.surfaceThermalResponse = 0.0;
         basinTest.state.lithosphereM = 50'000.0;
