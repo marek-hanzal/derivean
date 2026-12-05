@@ -163,8 +163,11 @@ Planet seekPlanet(const Planet& checkpoint, double time, core::Workers* workers,
         return evolvePlanet(checkpoint.seed, time, planetGridSpec(checkpoint), workers, onProgress, cancel);
 
     Planet planet = checkpoint;
-    advanceGeology(planet, time, workers, onProgress, cancel);
-    if (!cancel || !cancel->load(std::memory_order_relaxed)) publishSurfaceInternal(planet, workers);
+    const bool changed = advanceGeology(planet, time, workers, onProgress, cancel);
+    if ((changed || planet.lastGeologyStatus.committed)
+        && (!cancel || !cancel->load(std::memory_order_relaxed))) {
+        publishSurfaceInternal(planet, workers);
+    }
     return planet;
 }
 

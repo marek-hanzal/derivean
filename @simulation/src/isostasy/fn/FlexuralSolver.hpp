@@ -1,5 +1,7 @@
 #pragma once
 
+#include "isostasy/type/FlexureSolveStatus.hpp"
+
 #include <array>
 #include <cstdint>
 #include <memory>
@@ -12,12 +14,6 @@ namespace derivean::grid { struct IcoGrid; }
 namespace derivean::isostasy {
 
 struct FlexMultigridHierarchy;
-
-struct FlexureSolveStatus {
-    bool converged{true};
-    int iterations{};
-    double relativeResidual{};
-};
 
 struct FlexWorkspace {
     int cachedLevel{-1};

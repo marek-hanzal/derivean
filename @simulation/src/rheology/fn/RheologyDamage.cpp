@@ -85,12 +85,9 @@ void updateDamageAndRates(const RheologyContext& ctx, double dtYears, core::Work
         ws.damageScratch.assign(std::size_t(n), 0.0f);
         ws.damageActive.assign(std::size_t(n), 0);
     }
-    // Continuum nonlocal strain regularization over local lithospheric thickness H
-    // (Bazant & Jirasek 2002 §2.1 Eq. 5, Gaussian weight alpha(r) = exp(-(2 r / H)^2);
-    // Bercovici & Ricard 2014, credits/planet.md), without arbitrary mesh or strain cutoffs.
-    const double hSpacing = std::max(1.0, grid.meanSpacing);
-    const double h2 = hSpacing * hSpacing;
-    const double invH2 = 1.0 / h2;
+    // Continuum nonlocal strain regularization over local lithospheric thickness H using exact
+    // metric edge distances r_ij (Bazant & Jirasek 2002 §2.1 Eq. 5, alpha(r) = exp(-(2 r / H)^2);
+    // Bercovici & Ricard 2014, credits/planet.md), suppressing sub-sheet k*H > 1 localization.
     forRheologyCells(n, workers, [&](int begin, int end) {
         for (int i = begin; i < end; ++i) {
             const std::size_t idx = std::size_t(i);
@@ -101,18 +98,20 @@ void updateDamageAndRates(const RheologyContext& ctx, double dtYears, core::Work
             ctx.lid.shearRate[idx] = float(r.shear);
             ctx.lid.divergence[idx] = float(r.divergence);
             ctx.lid.viscosity[idx] = float(ws.lengthSquared[idx] * petrology::BasalDrag / (thickness * petrology::LithosphereViscosity));
-            double nbrStrainSum = 0.0;
-            int nbrSolid = 0;
+            const double invH2 = 1.0 / (thickness * thickness);
+            double nbrStrainWeighted = 0.0;
+            double nbrWeightSum = 0.0;
             const uint8_t deg = grid.degree[idx];
             for (uint8_t k = 0; k < deg; ++k) {
                 const int nb = grid.neighbors[idx][k];
                 if (ws.cachedLid[std::size_t(nb)] <= 0.0) continue;
-                nbrStrainSum += ws.rates[std::size_t(nb)].strain;
-                ++nbrSolid;
+                const double dist = grid.edges[std::size_t(grid.cellEdges[idx][k])].distance;
+                const double w = core::approx::exp(-4.0 * dist * dist * invH2);
+                nbrStrainWeighted += w * ws.rates[std::size_t(nb)].strain;
+                nbrWeightSum += w;
             }
-            const double gaussWeight = core::approx::exp(-4.0 * h2 / (thickness * thickness));
-            const double effStrain = nbrSolid > 0
-                ? (r.strain + gaussWeight * nbrStrainSum) / (1.0 + double(nbrSolid) * gaussWeight)
+            const double effStrain = nbrWeightSum > 0.0
+                ? (r.strain + nbrStrainWeighted) / (1.0 + nbrWeightSum)
                 : r.strain;
             const double extShare = extensionShareFor(r);
             const double old = hasDamage ? std::clamp(double(ctx.damage[idx]), 0.0, 1.0) : 0.0;
@@ -145,8 +144,8 @@ void updateDamageAndRates(const RheologyContext& ctx, double dtYears, core::Work
         }
     }
     if (hasDamage && dtYears > 0.0) {
-        // Nonlocal damage diffusion over local lithospheric thickness H at its own Bercovici & Ricard (2014)
-        // healing rate, bounded strictly by the exact explicit graph-Laplacian CFL stability limit 1 / deg.
+        // Metric Voronoi finite-volume nonlocal damage diffusion over local lithospheric thickness H
+        // at its Bercovici & Ricard (2014) healing rate, bounded by exact explicit parabolic CFL.
         forRheologyCells(n, workers, [&](int begin, int end) {
             for (int i = begin; i < end; ++i) {
                 const std::size_t idx = std::size_t(i);
@@ -156,17 +155,18 @@ void updateDamageAndRates(const RheologyContext& ctx, double dtYears, core::Work
                 if (ws.damageActive[idx]) {
                     const uint8_t deg = grid.degree[idx];
                     const double recRate = lidDamageRecoveryPerYear(ws.surfaceKelvin[idx], ws.localMantleK[idx]);
-                    const double regWeight = std::min(1.0 / double(deg), (thickness * thickness) * invH2 * recRate * dtYears);
-                    if (regWeight > 0.0) {
-                        double nbrSum = 0.0;
-                        int nbrCount = 0;
-                        for (uint8_t k = 0; k < deg; ++k) {
-                            const int nb = grid.neighbors[idx][k];
-                            if (ws.cachedLid[std::size_t(nb)] <= 0.0 || !ws.damageActive[std::size_t(nb)]) continue;
-                            nbrSum += double(ws.damageScratch[std::size_t(nb)]);
-                            ++nbrCount;
-                        }
-                        if (nbrCount > 0) d = flerp(d, nbrSum / double(nbrCount), regWeight);
+                    const double diffusivity = (thickness * thickness) * recRate;
+                    double wSum = 0.0, flux = 0.0;
+                    for (uint8_t k = 0; k < deg; ++k) {
+                        const int nb = grid.neighbors[idx][k];
+                        if (ws.cachedLid[std::size_t(nb)] <= 0.0 || !ws.damageActive[std::size_t(nb)]) continue;
+                        const double w = grid.edges[std::size_t(grid.cellEdges[idx][k])].weight;
+                        wSum += w;
+                        flux += w * (double(ws.damageScratch[std::size_t(nb)]) - d);
+                    }
+                    if (wSum > 0.0 && diffusivity > 0.0) {
+                        const double stepScale = std::min(0.5 / wSum, diffusivity * dtYears / grid.area[idx]);
+                        d += stepScale * flux;
                     }
                 }
                 ctx.damage[idx] = float(std::clamp(d, 0.0, 1.0));

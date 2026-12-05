@@ -168,15 +168,13 @@ void buildTrenchShadowMap(const SubductionContext& scx, std::span<const double> 
                 const int nb = grid.neighbors[std::size_t(i)][k];
                 const geometry::Vec3 step = grid.centre[std::size_t(nb)] - grid.centre[std::size_t(i)];
                 const double sLen = length(step);
-                // Watts (2001) §3.6 / Turcotte & Schubert (2014) §3.16: any positive flexural outer-rise
-                // half-wave always shadows the immediately trailing 1-ring neighbor (preventing sub-grid
-                // parallel trench duplication on thin plates where pi*alpha < chord), while multi-hop
-                // propagation below enforces the exact chord radius srcMaxChord.
-                if (sLen <= 0.0 || dot(step, dir) >= 0.0) continue;
+                // Watts (2001) §3.6 / Turcotte & Schubert (2014) §3.16: enforce the pure SI flexural
+                // outer-rise half-wave chord radius srcMaxChord uniformly on 1-ring and multi-hop cells.
+                if (sLen <= 0.0 || sLen > srcMaxChord || dot(step, dir) >= 0.0) continue;
                 if (!sc.shadowed[std::size_t(nb)] || srcStrength > sc.shadowStrength[std::size_t(nb)]) {
                     sc.shadowed[std::size_t(nb)] = 1;
                     sc.shadowStrength[std::size_t(nb)] = std::max(sc.shadowStrength[std::size_t(nb)], srcStrength);
-                    if (sLen <= srcMaxChord) sc.waveFrontier.push_back({nb, i, srcStrength});
+                    sc.waveFrontier.push_back({nb, i, srcStrength});
                 }
                 sc.shadowDir[std::size_t(nb)] = sc.shadowDir[std::size_t(nb)] + dir;
             }

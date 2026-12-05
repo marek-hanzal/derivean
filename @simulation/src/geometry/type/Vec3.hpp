@@ -10,6 +10,7 @@ namespace derivean::geometry {
 // longitude 0, Y to latitude 0 longitude 90 E.
 struct Vec3 {
     double x{}, y{}, z{};
+    constexpr bool operator==(const Vec3&) const noexcept = default;
 };
 
 inline Vec3 operator+(Vec3 a, Vec3 b) { return {a.x + b.x, a.y + b.y, a.z + b.z}; }

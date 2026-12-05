@@ -11,6 +11,7 @@ namespace derivean::volcanism {
 struct VolcanicState {
     std::vector<VolcanicVent> vents;
     std::vector<magmatism::VolcanicFeed> feed; // per-cell rates, empty when no fresh surface magma was supplied
+    bool operator==(const VolcanicState&) const = default;
 };
 
 } // namespace derivean::volcanism

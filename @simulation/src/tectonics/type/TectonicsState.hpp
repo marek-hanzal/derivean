@@ -53,6 +53,7 @@ struct TectonicsState {
     std::shared_ptr<const rheology::LidMomentumGeometry> lidGeometry;
     double lastForceError{};      // latest viscoplastic nonlinear force residual (<= 1.0 converged)
     bool lastSolveConverged{true}; // true when nonlinear solver met force error <= 1.0
+    bool operator==(const TectonicsState&) const = default;
 };
 
 } // namespace derivean::tectonics

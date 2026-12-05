@@ -1,4 +1,4 @@
-// Cohesive background world evolution, live 3D globe preview streaming, disk checkpointing, and landing orchestrator (545 lines).
+// Cohesive background world evolution, live 3D globe preview streaming, disk checkpointing, and landing orchestrator (604 lines).
 #include "runtime/service/WorldLoader.hpp"
 
 #include "core/service/Workers.hpp"
@@ -297,14 +297,21 @@ void WorldLoader::launchEvolutionLocked(Request request, std::shared_ptr<const p
                     finalMesh = planet::buildGlobeMesh(planet, &pool, /*fullDetail=*/true);
                     finalPlanet = std::make_shared<const planet::Planet>(std::move(planet));
 
-                    if (!request.autoLand || stopped) {
+                    const bool geologyHalted = !curSum.lastGeologyStatus.committed
+                        && curSum.lastGeologyStatus.reason != planet::GeologyFailureReason::Cancelled;
+                    if (geologyHalted) {
+                        std::fprintf(stderr, "[loader] Geology halted at %.2f Myr: %s\n",
+                                     curSum.ageYears / 1.0e6,
+                                     planet::geologyFailureReasonLabel(curSum.lastGeologyStatus.reason));
+                    }
+                    if (!request.autoLand || stopped || geologyHalted) {
                         std::lock_guard lock(mutex_);
                         if (!discarded_ && !cancel_.load(std::memory_order_relaxed)) {
                             liveGlobe_ = LiveGlobeUpdate{finalMesh, finalPlanet, /*fullDetail=*/true};
                         }
                     }
 
-                    if (request.autoLand && !stopped && !cancel_.load(std::memory_order_relaxed)) {
+                    if (request.autoLand && !stopped && !geologyHalted && !cancel_.load(std::memory_order_relaxed)) {
                         const planet::PlanetSummary fSum = planet::planetMeta(*finalPlanet);
                         const double effectiveAge = fSum.ageYears + fSum.pendingYears;
                         PlanetOptions options{};
@@ -361,7 +368,15 @@ void WorldLoader::launchEvolutionLocked(Request request, std::shared_ptr<const p
                 : 1.0f;
             progress_.currentYears = effectiveAge;
             progress_.targetYears = displayTarget;
-            progress_.stage = stopped ? "Paused on globe" : "Ready to land";
+            const bool geologyHalted = !fSum.lastGeologyStatus.committed
+                && fSum.lastGeologyStatus.reason != planet::GeologyFailureReason::Cancelled;
+            progress_.geologyHalted = geologyHalted;
+            progress_.geologyFailureReason = geologyHalted
+                ? planet::geologyFailureReasonLabel(fSum.lastGeologyStatus.reason)
+                : "";
+            progress_.stage = geologyHalted
+                ? ("Geology halted: " + progress_.geologyFailureReason)
+                : (stopped ? "Paused on globe" : "Ready to land");
             progress_.etaSeconds = 0.0;
             progress_.active = false;
             progress_.stopRequested = false;
@@ -400,6 +415,8 @@ void WorldLoader::launchLandingLocked(std::shared_ptr<const planet::Planet> plan
     progress_.etaSeconds = -1.0;
     progress_.active = true;
     progress_.stopRequested = false;
+    progress_.geologyHalted = false;
+    progress_.geologyFailureReason.clear();
     populateTelemetry(progress_, *planet);
     lastProgressAt_ = std::chrono::steady_clock::now();
 

@@ -30,6 +30,7 @@ struct GeoSite {
     [[nodiscard]] grid::CellId<grid::TectonicTag> cellId() const noexcept {
         return grid::CellId<grid::TectonicTag>{cell};
     }
+    bool operator==(const GeoSite&) const = default;
 };
 
 // Deterministic live seismic rupture or volcanic eruption active at a given calendar instant.
@@ -58,6 +59,7 @@ struct GeoEvent {
     [[nodiscard]] grid::CellId<grid::TectonicTag> cellId() const noexcept {
         return grid::CellId<grid::TectonicTag>{cell};
     }
+    bool operator==(const GeoEvent&) const = default;
 };
 
 // Local summary of globally active earthquakes and volcanic eruptions relative to an observer on S².

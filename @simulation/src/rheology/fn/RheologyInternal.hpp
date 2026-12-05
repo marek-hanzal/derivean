@@ -15,7 +15,7 @@
 namespace derivean::rheology {
 
 struct RheologyWorkspace {
-    static constexpr int MaxAnderson = 6;
+    static constexpr int MaxAnderson = 8;
     static constexpr int GramEntries = MaxAnderson + (MaxAnderson * (MaxAnderson + 1)) / 2;
     LidMomentumWorkspacePtr lidWs;
     std::vector<double> surfaceKelvin;

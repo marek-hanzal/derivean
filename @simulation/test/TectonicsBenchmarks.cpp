@@ -793,70 +793,72 @@ void checkWave6SlabGuideOuterRiseAndPullApart() {
                 "Lallemand et al. (2005) obliquity gate rejects >63 deg strike-slip edges and opens at most 1 bestEdge");
     }
 
-    // (b4) Watts (2001) §3.6 / Turcotte & Schubert (2014) §3.16 flexural shadow 1-ring coverage on L5:
-    //      thin 38 km oceanic donor on an interior hexagonal cell whose trailing edge exceeds 1.15*meanSpacing
-    //      still shadows its immediately trailing 1-ring neighbor from nucleating a duplicate trench.
+    // (b4) Watts (2001) §3.6 / Turcotte & Schubert (2014) §3.16 pure SI flexural shadow chord radius:
+    //      a mature 85 km oceanic plate (pi*alpha > 1.15*meanSpacing) shadows its trailing neighbor by
+    //      exact chord radius, whereas a thin 25 km plate (pi*alpha < chord) does NOT artificially shadow
+    //      an out-of-range 1-ring neighbor.
     {
-        auto p = planet::evolvePlanet(42, 0.0, 5);
-        const auto& g = *p.grid;
-        const size_t n = size_t(g.cells);
-        p.state.magmaOceanClosed = true;
-        p.state.mantlePotentialKelvin = 1580.0;
-        p.climate.surfaceKelvin = 288.0;
-        p.state.surfaceThermalResponse = 0.0;
-        p.state.lithosphereM = 38'000.0;
-        p.lid.solidLid.assign(n, 38'000.0f);
-        p.lid.velocity.assign(n, geometry::Vec3{});
-        p.crust.magmaShare.assign(n, 0.0f);
-        p.crust.felsic.assign(n, 0.0);
-        p.crust.basalt.assign(n, 0.0);
-        for (size_t i = 0; i < n; ++i) p.crust.basalt[i] = 6'000.0 * g.area[i];
-        // Pick an interior hexagonal donor cell whose trailing 1-ring neighbor has chord > 1.15 * meanSpacing.
-        int donor = -1, over = -1, e0 = -1, back = -1;
-        for (int c = 12; c < g.cells && back < 0; ++c) {
-            if (g.degree[size_t(c)] != 6) continue;
-            const int candOver = g.neighbors[size_t(c)][0];
-            const geometry::Vec3 dir0 = normalized(g.centre[size_t(candOver)] - g.centre[size_t(c)]);
-            for (uint8_t k = 0; k < g.degree[size_t(c)]; ++k) {
-                const int nb = g.neighbors[size_t(c)][k];
-                const geometry::Vec3 step = g.centre[size_t(nb)] - g.centre[size_t(c)];
-                const double chordM = length(step) * 6'371'000.0;
-                if (dot(step, dir0) < 0.0 && chordM > 1.15 * g.meanSpacing) {
-                    donor = c; over = candOver; e0 = g.cellEdges[size_t(c)][0]; back = nb; break;
+        auto testShadowForLid = [](double lidM) -> bool {
+            auto p = planet::evolvePlanet(42, 0.0, 5);
+            const auto& g = *p.grid;
+            const size_t n = size_t(g.cells);
+            p.state.magmaOceanClosed = true;
+            p.state.mantlePotentialKelvin = 1580.0;
+            p.climate.surfaceKelvin = 288.0;
+            p.state.surfaceThermalResponse = 0.0;
+            p.state.lithosphereM = lidM;
+            p.lid.solidLid.assign(n, float(lidM));
+            p.lid.velocity.assign(n, geometry::Vec3{});
+            p.crust.magmaShare.assign(n, 0.0f);
+            p.crust.felsic.assign(n, 0.0);
+            p.crust.basalt.assign(n, 0.0);
+            for (size_t i = 0; i < n; ++i) p.crust.basalt[i] = 6'000.0 * g.area[i];
+            int donor = -1, over = -1, e0 = -1, back = -1;
+            for (int c = 12; c < g.cells && back < 0; ++c) {
+                if (g.degree[size_t(c)] != 6) continue;
+                const int candOver = g.neighbors[size_t(c)][0];
+                const geometry::Vec3 dir0 = normalized(g.centre[size_t(candOver)] - g.centre[size_t(c)]);
+                for (uint8_t k = 0; k < g.degree[size_t(c)]; ++k) {
+                    const int nb = g.neighbors[size_t(c)][k];
+                    const geometry::Vec3 step = g.centre[size_t(nb)] - g.centre[size_t(c)];
+                    const double chordM = length(step) * 6'371'000.0;
+                    if (dot(step, dir0) < 0.0 && chordM > 1.15 * g.meanSpacing) {
+                        donor = c; over = candOver; e0 = g.cellEdges[size_t(c)][0]; back = nb; break;
+                    }
                 }
             }
-        }
-        require(back >= 0, "found interior hexagonal L5 donor with trailing 1-ring chord > 1.15*meanSpacing");
-        int backEdge = -1;
-        for (uint8_t k = 0; k < g.degree[size_t(back)]; ++k) {
-            const int nb = g.neighbors[size_t(back)][k];
-            if (nb != donor && nb != over) { backEdge = g.cellEdges[size_t(back)][k]; break; }
-        }
-        require(backEdge >= 0, "found candidate duplicate ocean edge on trailing neighbor");
-        p.lid.solidLid[size_t(back)] = 42'000.0f;
-        p.tectonics.damage.assign(n, 0.8f);
-        p.tectonics.underthrust.clear();
-        tectonics::SlabPathContact existing{};
-        existing.donor = donor;
-        existing.edge = e0;
-        existing.path.signedAttachedKg = 1.0e20;
-        tectonics::SlabPathParcel parcel{};
-        parcel.farM = 250'000.0;
-        parcel.intake.material.basalt = 1.0e12;
-        existing.path.pending.push_back(parcel);
-        p.tectonics.underthrust.push_back(existing);
-        const auto& be = g.edges[size_t(backEdge)];
-        const geometry::Vec3 towardBackOver = be.normal * (be.left == back ? 1.0 : -1.0);
-        p.lid.velocity[size_t(back)] = towardBackOver * 0.05;
-        std::vector<double> comp(g.edges.size(), 0.0), locClose(g.edges.size(), 0.0);
-        comp[size_t(backEdge)] = 5.0e12;
-        locClose[size_t(backEdge)] = 0.05;
-        tectonics::subductCrust(planet::planetSubductionContext(p), 1.0e6, nullptr, comp, {}, {}, locClose);
-        bool backNucleated = false;
-        for (const auto& c : p.tectonics.underthrust)
-            if (c.edge == backEdge) backNucleated = true;
-        require(!backNucleated,
-                "Watts (2001) §3.6 L5 flexural shadow blocks duplicate parallel trench on >1.15*meanSpacing hex cell");
+            require(back >= 0, "found interior hexagonal L5 donor with trailing 1-ring chord > 1.15*meanSpacing");
+            int backEdge = -1;
+            for (uint8_t k = 0; k < g.degree[size_t(back)]; ++k) {
+                const int nb = g.neighbors[size_t(back)][k];
+                if (nb != donor && nb != over) { backEdge = g.cellEdges[size_t(back)][k]; break; }
+            }
+            require(backEdge >= 0, "found candidate duplicate ocean edge on trailing neighbor");
+            p.lid.solidLid[size_t(back)] = float(std::max(lidM, 42'000.0));
+            p.tectonics.damage.assign(n, 0.8f);
+            p.tectonics.underthrust.clear();
+            tectonics::SlabPathContact existing{};
+            existing.donor = donor;
+            existing.edge = e0;
+            existing.path.signedAttachedKg = 1.0e20;
+            tectonics::SlabPathParcel parcel{};
+            parcel.farM = 250'000.0;
+            parcel.intake.material.basalt = 1.0e12;
+            existing.path.pending.push_back(parcel);
+            p.tectonics.underthrust.push_back(existing);
+            const auto& be = g.edges[size_t(backEdge)];
+            const geometry::Vec3 towardBackOver = be.normal * (be.left == back ? 1.0 : -1.0);
+            p.lid.velocity[size_t(back)] = towardBackOver * 0.05;
+            std::vector<double> comp(g.edges.size(), 0.0), locClose(g.edges.size(), 0.0);
+            comp[size_t(backEdge)] = 5.0e12;
+            locClose[size_t(backEdge)] = 0.05;
+            tectonics::subductCrust(planet::planetSubductionContext(p), 1.0e6, nullptr, comp, {}, {}, locClose);
+            for (const auto& c : p.tectonics.underthrust)
+                if (c.edge == backEdge) return true;
+            return false;
+        };
+        require(!testShadowForLid(85'000.0) && testShadowForLid(25'000.0),
+                "Watts (2001) §3.6 pure SI flexural shadow blocks in-range mature plate and never artificially shadows out-of-range thin plate");
     }
 
     // (b5) Jordan (1978) / Lee et al. (2011) quiescent craton maturation & Vanderhaeghe & Teyssier (2001)

@@ -21,6 +21,7 @@ struct IceState {
     [[nodiscard]] grid::GridSpan<grid::TectonicTag, const float> giaLoadSpan() const noexcept {
         return grid::GridSpan<grid::TectonicTag, const float>{giaEffectiveLoadM};
     }
+    bool operator==(const IceState&) const = default;
 };
 
 } // namespace derivean::glaciology

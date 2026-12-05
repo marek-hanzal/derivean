@@ -31,6 +31,7 @@ struct WetTideMoments {
     double m1[3]{};             // <u_p>
     double m2[3][3]{};          // <u_p u_q>
     double m3[3][3][3]{};       // <u_p u_q u_r>
+    bool operator==(const WetTideMoments&) const = default;
 };
 
 // m: exact area-weighted mean of `equilibriumTide(sky, u_i * m.radius)` over the wet ocean mask (DREV-041).

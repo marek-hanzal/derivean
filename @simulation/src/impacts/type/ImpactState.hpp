@@ -12,6 +12,7 @@ namespace derivean::impacts {
 struct ImpactState {
     std::shared_ptr<const std::vector<PrimordialImpactor>> impactors;
     std::vector<ImpactCrater> craters;
+    bool operator==(const ImpactState&) const = default;
 };
 
 } // namespace derivean::impacts

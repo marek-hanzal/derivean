@@ -223,17 +223,17 @@ void testImpacts() {
                 && std::abs(sEdgeIn.offset) < 1e-3 && sFar.offset == 0.0,
             "simple bowl crater has deep cavity, raised rim, decaying ejecta, and continuous zero boundary at ejectaRadiusM");
 
-    // Verify sub-grid crater without ejecta collar cells does NOT falsely mark excavatedOnGrid = true.
+    // Verify sub-macro crater (< 25 km SI cutoff) does NOT falsely mark excavatedOnGrid = true.
     planet::Planet subGridPlanet = planet;
     subGridPlanet.impacts.craters.clear();
     impacts::ImpactCrater tinyBasin{};
     tinyBasin.id = 0x50B621D1ULL;
     tinyBasin.unitDir = {0.0, 1.0, 0.0};
     tinyBasin.formedAtYears = subGridPlanet.time - 1.0e6;
-    tinyBasin.radiusM = 26000.0; // smaller than L4 (~500 km) spacing -> zero collar cells
+    tinyBasin.radiusM = 15000.0; // below fixed 25 km SI macro-excavation threshold
     tinyBasin.depthM = 1200.0;
     tinyBasin.rimHeightM = 350.0;
-    tinyBasin.ejectaRadiusM = 65000.0;
+    tinyBasin.ejectaRadiusM = 38000.0;
     tinyBasin.cosReach = std::cos(tinyBasin.ejectaRadiusM / geometry::PlanetRadius);
     tinyBasin.freshness = 1.0;
     tinyBasin.excavatedOnGrid = false;

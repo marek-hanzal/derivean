@@ -169,16 +169,13 @@ double lidViscosityForStrain(const LidStrengthMeta& meta, const LidStrengthLayer
     // in extension) rather than over-weakening by the intact mu = 0.60 ratio (~0.321).
     const double gougeStrike = andersonStrikeSlipRatioFor(petrology::MinFaultFriction);
     const double gougeExt = andersonExtensionRatioFor(petrology::MinFaultFriction);
-    const double extClamped = std::clamp(extensionShare, 0.0, 1.0);
-    const double gougeAnderson = extClamped <= 0.5
-        ? flerp(1.0, gougeStrike, 2.0 * extClamped)
-        : flerp(gougeStrike, gougeExt, 2.0 * (extClamped - 0.5));
+    const double gougeAnderson = smoothAndersonBlend(1.0, gougeStrike, gougeExt, extensionShare);
     const double intactBlend = double(meta.intactBlend);
     const double fabricScale = std::clamp(fabricYieldScale, 0.0, 1.0);
-    // Bit-identical cap fast-path: conservative lower bound across all 8 layers without touching cold arrays.
+    // Bit-identical cap fast-path matching smoothMinP8's r <= 0.125 exact cutoff across all 8 layers.
     const double minYieldRatio = std::min(anderson, gougeAnderson);
-    if (double(meta.minYield) * minYieldRatio * fabricScale >= sigmaCap
-        && evalDuctileCreepRates(sigmaCap, double(meta.minEtaDiff),
+    if (double(meta.minYield) * minYieldRatio * fabricScale >= 8.0 * sigmaCap
+        && evalDuctileCreepRates(2.5 * sigmaCap, double(meta.minEtaDiff),
                                  double(meta.minEtaDisl), double(meta.minEtaQuartz)).total() <= rate) {
         return cap;
     }

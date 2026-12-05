@@ -25,6 +25,7 @@ struct CrustState {
     std::vector<float> geotherm;            // K/m crustal geothermal gradient
     std::vector<float> digFloor;            // m below surface (physical brittle-ductile limit)
     std::vector<float> cratonKeel;          // 0..1 advected depleted lithospheric keel / cratonization state (Jordan 1978)
+    bool operator==(const CrustState&) const = default;
 };
 
 } // namespace derivean::tectonics

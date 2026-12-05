@@ -84,17 +84,32 @@ inline bool decodeMetaDamaged(uint32_t valid) { return (valid & (1u << 31)) != 0
 inline double decodeMagmaAssist(uint32_t valid) { return double((valid >> 1) & 0x7FFFu) * (1.0 / 32767.0); }
 inline double decodeAndersonExt(uint32_t valid) { return double((valid >> 16) & 0x7FFFu) * (1.0 / 32767.0); }
 
+// Strictly monotone C^1 Fritsch-Carlson cubic Hermite blend through the exact Anderson (1951)
+// thrust (ext=0), strike-slip (ext=0.5), and normal-fault (ext=1) yield ratios, removing the C^0
+// corner at ext=0.5 without overshoot or flat clamping.
+inline double smoothAndersonBlend(double yThrust, double yStrike, double yNormal, double ext) noexcept {
+    const double t = std::clamp(ext, 0.0, 1.0);
+    const double d0 = yStrike - yThrust;
+    const double d1 = yNormal - yStrike;
+    const double mMid = (d0 * d1 > 0.0) ? (2.0 * d0 * d1) / (d0 + d1) : 0.0;
+    const auto hermite = [](double a, double b, double ma, double mb, double u) noexcept {
+        const double u2 = u * u, u3 = u2 * u;
+        return (2.0 * u3 - 3.0 * u2 + 1.0) * a + (u3 - 2.0 * u2 + u) * ma
+             + (-2.0 * u3 + 3.0 * u2) * b + (u3 - u2) * mb;
+    };
+    return t <= 0.5
+        ? hermite(yThrust, yStrike, d0, mMid, 2.0 * t)
+        : hermite(yStrike, yNormal, mMid, d1, 2.0 * (t - 0.5));
+}
+
 inline double effectiveExtensionRatio(const LidStrengthMeta& meta, double extensionShare) {
-    const double ext = std::clamp(extensionShare, 0.0, 1.0);
     const double baseExt = decodeAndersonExt(meta.valid);
     static const double strikeSlipRatio = andersonStrikeSlipRatioFor(petrology::ByerleeHighFriction);
-    if (ext <= 0.5) return flerp(1.0, strikeSlipRatio, 2.0 * ext);
-    const double extOnly = 2.0 * (ext - 0.5);
     const double assist = decodeMagmaAssist(meta.valid);
     const double normalTarget = assist > 0.0
         ? flerp(baseExt, std::min(baseExt, MagmaDikeTensionRatio), assist)
         : baseExt;
-    return flerp(strikeSlipRatio, normalTarget, extOnly);
+    return smoothAndersonBlend(1.0, strikeSlipRatio, normalTarget, extensionShare);
 }
 
 inline double blendOlivineEta(double wetEta, double dryEta, double craton) {

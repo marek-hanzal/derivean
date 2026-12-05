@@ -225,8 +225,10 @@ void updateStructuralFabric(const TectonicsContext& ctx, double dtYears,
             const double curT = std::max(150.0, ctx.surfaceKelvin) + geotherm * double(cell.currentBurialM);
             cell.peakPressurePa = std::max(cell.peakPressurePa, float(curP));
             cell.peakTempK = std::max(cell.peakTempK, float(curT));
+            // Bedding dip tilt across a ~100 km fold-belt ramp (Suppe 1983), independent of mesh spacing.
+            constexpr double FoldBeltRampWidthM = 100'000.0;
             const double tiltRad = (cellThrust + cellNormal) > 0.0
-                ? std::clamp((cellThrust + 0.5 * cellNormal) / std::max(1.0, grid.meanSpacing), 0.0, 0.35) : 0.0;
+                ? std::clamp((cellThrust + 0.5 * cellNormal) / FoldBeltRampWidthM, 0.0, 0.35) : 0.0;
             updateStratigraphicBurialAndDiagenesis(cell, ctx.surfaceKelvin, geotherm, ctx.surfacePressurePa, tiltRad, tiltStrike, dt);
 
             if (bestActiveBnd != BoundaryClass::None) cell.boundary = bestActiveBnd;
@@ -236,7 +238,7 @@ void updateStructuralFabric(const TectonicsContext& ctx, double dtYears,
                 && transtensionIntensity(double(ctx.lid.shearRate[idx]), double(ctx.lid.divergence[idx])) > 0.0) {
                 cell.boundary = BoundaryClass::PullApart;
             }
-            classifyCellRegimeBasementAndFacies(ctx, idx, dt, jamM, 0.5 * TectonicRefStrainPerYear * grid.meanSpacing,
+            classifyCellRegimeBasementAndFacies(ctx, idx, dt, jamM,
                                                 activeClosing, activeOpening, activeTransform, passiveOceanNb,
                                                 bestActiveBnd != BoundaryClass::None ? bestActiveBnd : bestFossilBnd, cell);
         }

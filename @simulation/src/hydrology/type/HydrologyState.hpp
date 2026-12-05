@@ -24,6 +24,7 @@ struct SedimentClassBudget {
     [[nodiscard]] double totalFelsicM3() const noexcept { return volumeM3[0] + volumeM3[1]; }
     [[nodiscard]] double totalBasaltM3() const noexcept { return volumeM3[2] + volumeM3[3]; }
     [[nodiscard]] double totalM3() const noexcept { return volumeM3[0] + volumeM3[1] + volumeM3[2] + volumeM3[3]; }
+    bool operator==(const SedimentClassBudget&) const = default;
 };
 
 // Remaining annual runoff funding and TectonicGrid-owned channel budget after the standing-water solve.
@@ -58,9 +59,12 @@ struct HydrologyBudgetState {
     [[nodiscard]] grid::GridSpan<grid::TectonicTag, const SedimentClassBudget> sedimentBudgetSpan() const noexcept {
         return grid::GridSpan<grid::TectonicTag, const SedimentClassBudget>{sedimentBudgetM3};
     }
+    bool operator==(const HydrologyBudgetState&) const = default;
 };
 
 // Continental standing freshwater, Priority-Flood fluvial discharge, and landform erosion exchange.
-struct HydrologyState : HydrologyBudgetState {};
+struct HydrologyState : HydrologyBudgetState {
+    bool operator==(const HydrologyState&) const = default;
+};
 
 } // namespace derivean::hydrology

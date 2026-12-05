@@ -39,8 +39,9 @@ SubductionContext subductionViewFor(const TectonicsContext& ctx) {
 
 } // namespace
 
-void stepTectonics(const TectonicsContext& ctx, double dtYears, LidHeat lidHeat, core::Workers* workers,
-                   TectonicsScratch* externalScratch, std::vector<MegathrustRupture>* outRuptures) {
+TectonicsStepStatus stepTectonics(const TectonicsContext& ctx, double dtYears, LidHeat lidHeat, core::Workers* workers,
+                                  TectonicsScratch* externalScratch, std::vector<MegathrustRupture>* outRuptures) {
+    TectonicsStepStatus status{};
     profile::StepProfile* prof = profile::activeProfile();
     TectonicsScratch localScratch;
     TectonicsScratch& sc = externalScratch ? *externalScratch : localScratch;
@@ -51,24 +52,26 @@ void stepTectonics(const TectonicsContext& ctx, double dtYears, LidHeat lidHeat,
         profile::ScopedTimer timer(prof ? &prof->rheologyUs : nullptr);
         solvePlateRheology(ctx, dtYears, lidHeat, workers, sc);
     }
+    status.rheologyForceError = ctx.tectonics.lastForceError;
+    status.rheologyConverged = ctx.tectonics.lastSolveConverged && std::isfinite(ctx.tectonics.lastForceError);
+    if (!status.rheologyConverged) { status.ok = false; status.nonFinite = !std::isfinite(ctx.tectonics.lastForceError); return status; }
     ctx.tectonics.nucleated = ctx.lithosphereM > 0.0;
-    if (dtYears <= 0.0) return;
+    if (dtYears <= 0.0) return status;
     remeltOpenCrust({*ctx.grid, ctx.crust, ctx.lid, ctx.tectonics, ctx.lithosphereM,
                      ctx.interiorBasalt, ctx.interiorFelsic, ctx.water});
     const SubductionContext subCtx = subductionViewFor(ctx);
     if (!ctx.tectonics.nucleated) {
-        ctx.tectonics.slabPullMass.clear();
-        ctx.tectonics.slabThermalDeficitJ.clear();
+        ctx.tectonics.slabPullMass.clear(); ctx.tectonics.slabThermalDeficitJ.clear();
         if (!ctx.tectonics.underthrust.empty()) {
             profile::ScopedTimer timer(prof ? &prof->subductionUs : nullptr);
             subductCrustInto(subCtx, dtYears, ctx.tectonics.arcSupply, workers, {}, sc.plate.openedCells,
                              {}, {}, nullptr, sc.subduction.get(), {}, true, {}, true, false, outRuptures);
         }
-        return;
+        return status;
     }
 
-    // Couple subduction withdrawal and finite-volume crust transport in substeps
-    // keeping per-substep outflow CFL <= 0.5 so trench donor cells replenish smoothly.
+    // Couple subduction withdrawal and finite-volume crust transport in substeps keeping per-substep
+    // outflow CFL <= 0.5 strictly (zero silent CFL cap; abort for transactional step-halving if exceeded).
     const grid::IcoGrid& grid = *ctx.grid;
     const auto& flow = sc.plate.flow;
     double maxOutflowFrac = 0.0;
@@ -78,12 +81,22 @@ void stepTectonics(const TectonicsContext& ctx, double dtYears, LidHeat lidHeat,
         for (uint8_t k = 0; k < deg; ++k) {
             const int e = grid.cellEdges[std::size_t(i)][k];
             const double outward = grid.edges[std::size_t(e)].left == i ? flow.flux[std::size_t(e)] : -flow.flux[std::size_t(e)];
+            if (!std::isfinite(outward)) { status.ok = false; status.cflExhausted = true; status.nonFinite = true; return status; }
             if (outward > 0.0) out += outward;
         }
-        maxOutflowFrac = std::max(maxOutflowFrac, out * dtYears / grid.area[std::size_t(i)]);
+        const double cellFrac = out * dtYears / grid.area[std::size_t(i)];
+        if (!std::isfinite(cellFrac)) { status.ok = false; status.cflExhausted = true; status.nonFinite = true; return status; }
+        maxOutflowFrac = std::max(maxOutflowFrac, cellFrac);
     }
-    const int substeps = std::isfinite(maxOutflowFrac)
-        ? std::clamp(int(std::ceil(maxOutflowFrac / 0.5)), 1, 16) : 16;
+    constexpr int MaxCrustSubsteps = 128;
+    const double requiredSubsteps = std::ceil(maxOutflowFrac / 0.5);
+    if (!std::isfinite(requiredSubsteps) || requiredSubsteps > double(MaxCrustSubsteps)) {
+        status.ok = false; status.cflExhausted = true; status.maxOutflowCfl = maxOutflowFrac;
+        return status;
+    }
+    const int substeps = std::max(1, int(requiredSubsteps));
+    status.crustSubsteps = substeps;
+    status.maxOutflowCfl = maxOutflowFrac / double(substeps);
     const double subDt = dtYears / double(substeps);
     sc.flux.resize(flow.flux.size());
     sc.stepEdgeSlip.assign(grid.edges.size(), 0.0);
@@ -127,17 +140,14 @@ void stepTectonics(const TectonicsContext& ctx, double dtYears, LidHeat lidHeat,
         }
     }
     struct SlabThermalScratch {
-        std::vector<std::array<double, 6>> prevBasalt;
-        std::vector<std::array<double, 6>> pathPerM3;
+        std::vector<std::array<double, 6>> prevBasalt, pathPerM3;
         std::vector<double> cellPerM3;
     };
     static thread_local SlabThermalScratch tlsSlab;
     const bool trackSlabThermal = ctx.tectonics.slabBasalt.size() == nCells
         && ctx.tectonics.slabThermalDeficitJ.size() == nCells;
     if (trackSlabThermal) {
-        tlsSlab.prevBasalt.resize(nCells);
-        tlsSlab.pathPerM3.resize(nCells);
-        tlsSlab.cellPerM3.resize(nCells);
+        tlsSlab.prevBasalt.resize(nCells); tlsSlab.pathPerM3.resize(nCells); tlsSlab.cellPerM3.resize(nCells);
     }
 
     const CrustTransportContext transportCtx{ctx.grid, ctx.crustTransport, ctx.crust, ctx.lid,
@@ -232,6 +242,7 @@ void stepTectonics(const TectonicsContext& ctx, double dtYears, LidHeat lidHeat,
                       dtYears, workers);
     }
     updateStructuralFabric(ctx, dtYears, sc.stepEdgeSlip, workers);
+    return status;
 }
 
 } // namespace derivean::tectonics

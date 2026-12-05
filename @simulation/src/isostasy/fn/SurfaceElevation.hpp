@@ -1,5 +1,7 @@
 #pragma once
 
+#include "isostasy/type/FlexureSolveStatus.hpp"
+
 #include <span>
 
 namespace derivean::core { class Workers; }
@@ -40,6 +42,6 @@ struct SurfaceElevationContext {
     std::span<const float> giaIceLoadM{};
 };
 
-void updateElevation(const SurfaceElevationContext& ctx, core::Workers* workers = nullptr);
+FlexureSolveStatus updateElevation(const SurfaceElevationContext& ctx, core::Workers* workers = nullptr);
 
 } // namespace derivean::isostasy

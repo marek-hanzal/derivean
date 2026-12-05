@@ -35,6 +35,7 @@ struct PlanetaryGrids {
     std::shared_ptr<const IcoGrid> tectonic;
     std::shared_ptr<const IcoGrid> catchment;
     std::shared_ptr<const DetailGrid> catchmentDetail;
+    bool operator==(const PlanetaryGrids&) const = default;
 };
 
 // Returns a cached immutable IcoGrid for the given subdivision level (thread-safe).

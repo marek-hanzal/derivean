@@ -26,6 +26,8 @@ struct MantleState {
     double dayHours{24.0};                  // h, current solar day length
     double radiogenicHeat{1.0};             // dimensionless internal heat production relative to present Earth
 
+    bool operator==(const MantleState&) const = default;
+
     const spectral::SpectralBasis& spectralBasis() const { return *basis; }
 };
 

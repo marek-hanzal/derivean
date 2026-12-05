@@ -23,14 +23,28 @@ struct MantleFeedbackScratch {
     std::vector<double> conductance, slabCooling, plateVelEast, plateVelNorth, crustalHeatFlux;
 };
 
+struct GeologicalStepAttempt {
+    bool ok{true};
+    GeologyFailureReason reason{GeologyFailureReason::None};
+    double rheologyForceError{};
+    double flexureResidual{};
+};
+
 void publishSurfaceInternal(Planet& planet, core::Workers* workers);
 
 void applySurfaceStratigraphyStep(Planet& planet, std::span<const tectonics::SurfaceExchange> stepExchange,
                                   double dtYears);
 
-void runGeologicalStep(Planet& planet, double dtYears, core::Workers* workers,
-                       tectonics::TectonicsScratch* tectonicsScratch, spectral::SpectralWorkspace* spectralWs,
-                       MantleFeedbackScratch& feedback);
+void measureLidSpeedSummary(Planet& planet) noexcept;
+
+void settlePlanetStandingWater(Planet& planet, profile::StepProfile* prof, core::Workers* workers,
+                               bool fastDrawdown);
+
+GeologicalStepAttempt runGeologicalStep(Planet& planet, double dtYears, core::Workers* workers,
+                                        tectonics::TectonicsScratch* tectonicsScratch,
+                                        spectral::SpectralWorkspace* spectralWs,
+                                        MantleFeedbackScratch& feedback,
+                                        GeologyFaultKind fault = GeologyFaultKind::None);
 
 // Computes and caches `planet.nextStepYears` from committed state if a step could trigger by `targetYears`.
 // Returns 0.0 when no step can trigger by `targetYears`.
@@ -51,17 +65,27 @@ bool advanceGeology(Planet& planet, double targetYears, core::Workers* workers,
 // and converges max(|dS|, |delev|) < 0.5 m in 2-4 passes while always ending on settleWater
 // to preserve exact (< 1e-12) water volume conservation.
 template <typename SettleFn>
-void equilibrateElevationAndWater(Planet& planet, profile::StepProfile* prof, core::Workers* workers,
-                                  bool settleNeeded, bool fastDrawdownFirst,
-                                  const SettleFn& settleWater, bool skipFirstElevation = false) {
-    const auto runElevation = [&] {
+isostasy::FlexureSolveStatus equilibrateElevationAndWater(Planet& planet, profile::StepProfile* prof,
+                                                          core::Workers* workers, bool settleNeeded,
+                                                          bool fastDrawdownFirst, const SettleFn& settleWater,
+                                                          bool skipFirstElevation = false) {
+    isostasy::FlexureSolveStatus worstStatus{};
+    const auto runElevation = [&]() -> bool {
         profile::ScopedTimer timer(prof ? &prof->elevationUs : nullptr);
-        isostasy::updateElevation(planetElevationContext(planet), workers);
+        const isostasy::FlexureSolveStatus st = isostasy::updateElevation(planetElevationContext(planet), workers);
+        worstStatus.iterations += st.iterations;
+        if (!std::isfinite(st.relativeResidual) || st.relativeResidual > worstStatus.relativeResidual)
+            worstStatus.relativeResidual = st.relativeResidual;
+        if (!st.converged) {
+            worstStatus.converged = false;
+            return false;
+        }
+        return true;
     };
     if (!settleNeeded || planet.ocean.surfaceWater <= 0.0) {
-        if (!skipFirstElevation) runElevation();
+        if (!skipFirstElevation && !runElevation()) return worstStatus;
         if (settleNeeded) settleWater(fastDrawdownFirst);
-        return;
+        return worstStatus;
     }
     constexpr int MaxHydroIsostaticIters = 4;
     constexpr double HydroTolM = 0.5;
@@ -71,7 +95,7 @@ void equilibrateElevationAndWater(Planet& planet, profile::StepProfile* prof, co
         const double seaIn = planet.ocean.seaLevel;
         const bool hadOcean = seaIn != ocean::DryWaterLevel && planet.ocean.oceanWet.size() == planet.topography.elevation.size();
         prevWet.assign(planet.ocean.oceanWet.begin(), planet.ocean.oceanWet.end());
-        if (iter > 0 || !skipFirstElevation) runElevation();
+        if ((iter > 0 || !skipFirstElevation) && !runElevation()) return worstStatus;
         settleWater(iter == 0 && fastDrawdownFirst);
         const double seaOut = planet.ocean.seaLevel;
         if (seaOut == ocean::DryWaterLevel) break;
@@ -83,6 +107,7 @@ void equilibrateElevationAndWater(Planet& planet, profile::StepProfile* prof, co
             planet.ocean.seaLevel = std::fma(RelaxationOmega, seaOut - seaIn, seaIn);
         }
     }
+    return worstStatus;
 }
 
 } // namespace derivean::planet

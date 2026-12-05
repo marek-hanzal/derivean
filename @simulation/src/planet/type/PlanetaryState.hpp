@@ -31,6 +31,7 @@ struct PlanetaryState {
     double marineBio{};                   // 0..1 marine photosynthetic productivity
     double landFlora{};                   // 0..1 terrestrial vegetation cover
     double pelagicChalk{};                // 0..1 biogenic carbonate production
+    bool operator==(const PlanetaryState&) const = default;
 };
 
 } // namespace derivean::planet

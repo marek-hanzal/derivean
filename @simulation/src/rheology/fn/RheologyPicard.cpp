@@ -26,7 +26,7 @@ bool runAndersonPicard(const RheologyContext& ctx, const LidMomentumGeometry& ge
     ws.aaPrevX.resize(nSize);
     ws.aaPrevF.resize(nSize);
     ws.aaActive.assign(nSize, 0);
-    constexpr int MaxPicardPasses = 192;
+    constexpr int MaxPicardPasses = 384;
     constexpr int AndersonM = RheologyWorkspace::MaxAnderson;
     ws.aaX.resize(nSize);
     ws.aaF.resize(nSize);
@@ -55,7 +55,7 @@ bool runAndersonPicard(const RheologyContext& ctx, const LidMomentumGeometry& ge
         // Freeze fabric orientation coupling after pass 24 once macroscopic principal stress
         // directions have settled, flushing stale pre-freeze Anderson history on pass 25.
         if (hasFabric && pass > 0 && pass <= 24) updateFabricYieldScale(ctx, geometry, workers, ws);
-        if ((hasFabric && pass == 25) || (pass >= 64 && (pass % 24 == 0 || pass % 24 == 4))) aaCount = 0;
+        if ((hasFabric && pass == 25) || (pass >= 64 && prevError >= bestError * 0.98 && (pass % 24 == 0 || pass % 24 == 4))) aaCount = 0;
         const double* fabricPtr = ws.fabricYieldScale.size() == nSize ? ws.fabricYieldScale.data() : nullptr;
         forRheologyCells(n, workers, [&](int begin, int end) {
             computeLidLengthSquaredBatch(begin, end, ws.cachedLid.data(), ws.rates.data(),
@@ -73,10 +73,6 @@ bool runAndersonPicard(const RheologyContext& ctx, const LidMomentumGeometry& ge
                 stateMatchesBest = true;
                 break;
             }
-            // Defer saving 3x N-cell backup arrays until pass >= 20 so the >95% of steps
-            // converging in < 20 passes never pay per-pass memcpy traffic. Gate bestError
-            // tracking to pass >= 20 as well so an unsaved earlier minimum cannot prevent
-            // saving a valid pass-20..47 fallback.
             const bool improved = (pass >= 20) && (error < bestError);
             if (improved) {
                 bestError = error;
@@ -115,6 +111,7 @@ bool runAndersonPicard(const RheologyContext& ctx, const LidMomentumGeometry& ge
         // Eisenstat-Walker adaptive linear tolerance (including loose pass 0) & lazy SPD GMG reuse.
         // Pass 0 always rebuilds GMG deterministically so seekPlanet is bit-identical to evolve.
         const double tolScale = (pass == 0) ? 12.0
+            : (pass >= 96) ? 0.10
             : (pass >= 48) ? 0.15
             : (pass < MaxPicardPasses - 1 && prevError > 2.0) ? std::clamp(0.30 * prevError, 1.0, 16.0)
             : (pass >= 16 ? 0.25 : 1.0);

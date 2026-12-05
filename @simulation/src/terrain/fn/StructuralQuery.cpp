@@ -140,7 +140,8 @@ StructuralContract sampleStructuralContract(const TerrainContext& ctx, const gri
     //    and collect any static sourceEdges already owned by a live advected fault (prevents ghost duplicates).
     int32_t bestFaultIdx = -1;
     double bestFaultDist = std::numeric_limits<double>::infinity();
-    const double maxFaultRangeM = 1.2 * grid.meanSpacing;
+    // Physical lithospheric fault-zone search radius (independent of tectonic mesh spacing).
+    constexpr double MaxFaultQueryRangeM = 250'000.0;
     std::array<int32_t, 32> ownedEdges{};
     int ownedEdgeCount = 0;
     if (!fabric.faults.empty()) {
@@ -154,7 +155,7 @@ StructuralContract sampleStructuralContract(const TerrainContext& ctx, const gri
                 if (!dup) ownedEdges[std::size_t(ownedEdgeCount++)] = f.sourceEdge;
             }
             const double d = arcDistanceM(u, f.pA, f.pB);
-            if (d <= maxFaultRangeM
+            if (d <= MaxFaultQueryRangeM
                 && (d < bestFaultDist || (d == bestFaultDist && (bestFaultIdx < 0 || f.id < fabric.faults[std::size_t(bestFaultIdx)].id)))) {
                 bestFaultDist = d;
                 bestFaultIdx = fi;

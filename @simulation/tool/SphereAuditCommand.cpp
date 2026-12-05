@@ -318,6 +318,14 @@ int sphereAuditCommand(const Arguments& arguments) {
         const double sec = std::chrono::duration<double>(std::chrono::steady_clock::now() - s0).count();
         double rowULid = 0.0, rowFelKm = 0.0, rowBasKm = 0.0;
         printRow(planet, sec, &rowULid, &rowFelKm, &rowBasKm);
+        if (!planet.lastGeologyStatus.committed) {
+            const auto& gs = planet.lastGeologyStatus;
+            std::fprintf(stderr, "GEOLOGY HALT at %.2f Myr: %s (retries=%d, lastDt=%.1f yr, forceErr=%.3g, flexRes=%.3g)\n",
+                         planet.time / 1.0e6, geologyFailureReasonLabel(gs.reason),
+                         gs.retriesUsed, gs.lastAttemptDtYears, gs.lastRheologyForceError, gs.lastFlexureResidual);
+            std::fflush(stderr);
+            break;
+        }
         if (failFast) {
             const TerrainArtifactDiag td = measureTerrainArtifacts(planet);
             const std::string failReason = checkFailFastGuardrails(planet, td, rowULid, rowFelKm, rowBasKm);

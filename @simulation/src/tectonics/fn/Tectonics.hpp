@@ -59,8 +59,18 @@ void solvePlateRheology(const TectonicsContext& ctx, double dtYears, LidHeat lid
 PlateFlow solvePlateRheology(const TectonicsContext& ctx, double dtYears, LidHeat lidHeat = {},
                              core::Workers* workers = nullptr);
 
-void stepTectonics(const TectonicsContext& ctx, double dtYears, LidHeat lidHeat, core::Workers* workers,
-                   TectonicsScratch* scratch = nullptr,
-                   std::vector<MegathrustRupture>* outRuptures = nullptr);
+struct TectonicsStepStatus {
+    bool ok{true};
+    bool rheologyConverged{true};
+    bool cflExhausted{false};
+    bool nonFinite{false};
+    double rheologyForceError{};
+    double maxOutflowCfl{};
+    int crustSubsteps{};
+};
+
+TectonicsStepStatus stepTectonics(const TectonicsContext& ctx, double dtYears, LidHeat lidHeat, core::Workers* workers,
+                                  TectonicsScratch* scratch = nullptr,
+                                  std::vector<MegathrustRupture>* outRuptures = nullptr);
 
 } // namespace derivean::tectonics

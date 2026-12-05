@@ -93,7 +93,7 @@ FaciesShare computeTargetFacies(const TectonicsContext& ctx, std::size_t idx,
 
 void classifyCellRegimeBasementAndFacies(const TectonicsContext& ctx, std::size_t idx,
                                          double dtYears, double jamThicknessM,
-                                         double /*vThreshEdge*/, bool hasActiveClosing,
+                                         bool hasActiveClosing,
                                          bool hasActiveOpening, bool hasActiveTransform,
                                          bool hasPassiveOceanNeighbor,
                                          BoundaryClass dominantEdgeBoundary,

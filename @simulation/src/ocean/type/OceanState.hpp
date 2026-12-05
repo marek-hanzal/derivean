@@ -36,6 +36,7 @@ struct MarineBasinState {
     [[nodiscard]] grid::GridSpan<grid::TectonicTag, const uint8_t> oceanWetSpan() const noexcept {
         return grid::GridSpan<grid::TectonicTag, const uint8_t>{oceanWet};
     }
+    bool operator==(const MarineBasinState&) const = default;
 };
 
 // Diagnostics from the last barotropic gyre & island-rule solve.
@@ -46,6 +47,7 @@ struct OceanSolveDiagnostics {
     int32_t basinCount{};
     int32_t islandCount{};
     double maxPeclet{};
+    bool operator==(const OceanSolveDiagnostics&) const = default;
 };
 
 // Coupled ocean circulation fields (Stommel gyres with Godfrey island rule, Ekman upwelling,
@@ -71,9 +73,12 @@ struct OceanCirculationState {
     [[nodiscard]] grid::GridSpan<Tag, const float> seaIceSpan() const noexcept {
         return grid::GridSpan<Tag, const float>{seaIce};
     }
+    bool operator==(const OceanCirculationState&) const = default;
 };
 
 // Combined marine state exposing distinct MarineBasinState and OceanCirculationState sub-objects.
-struct OceanState : MarineBasinState, OceanCirculationState {};
+struct OceanState : MarineBasinState, OceanCirculationState {
+    bool operator==(const OceanState&) const = default;
+};
 
 } // namespace derivean::ocean

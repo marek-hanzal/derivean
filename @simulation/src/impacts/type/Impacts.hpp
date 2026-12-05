@@ -73,6 +73,7 @@ struct ImpactCrater {
     double freshness{1.0};      // 0..1 preservation state after viscous relaxation & fluvial erosion
     bool excavationAttempted{}; // a coarse footprint is considered only when the impact arrives
     bool excavatedOnGrid{};     // True once conservatively excavated into planet::Planet crustal reservoirs
+    bool operator==(const ImpactCrater&) const = default;
 };
 
 // High-resolution analytic crater relief, shock-lithology, and cooling thermal anomaly at a point on S^2.

@@ -16,6 +16,7 @@ struct LidState {
     std::vector<float> strainRate;        // 1/yr second strain-rate invariant ε̇_II
     double peakLidSpeedMPerYear{};        // peak committed velocity on conductive solid lid cells
     double rmsLidSpeedMPerYear{};         // area-weighted RMS committed velocity on conductive solid lid cells
+    bool operator==(const LidState&) const = default;
 };
 
 } // namespace derivean::rheology

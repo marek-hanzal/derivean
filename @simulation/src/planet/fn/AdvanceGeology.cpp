@@ -1,4 +1,5 @@
 #include "planet/fn/PlanetInternal.hpp"
+#include "planet/fn/TransactionalStep.hpp"
 
 #include "astronomy/constant/Sky.hpp"
 #include "astronomy/fn/DeepTime.hpp"
@@ -112,26 +113,23 @@ double ensureNextGeologyStepYears(Planet& planet, double targetYears, core::Work
 double commitSingleGeologyStep(Planet& planet, core::Workers* workers, bool publishSurface) {
     const double dtYears = planet.nextStepYears;
     if (!(dtYears > 0.0)) return 0.0;
-    tectonics::TectonicsScratch tectonicsScratch;
-    spectral::SpectralWorkspace spectralWs;
-    MantleFeedbackScratch feedbackScratch;
-    runGeologicalStep(planet, dtYears, workers, &tectonicsScratch, &spectralWs, feedbackScratch);
+    GeologicalStepBuffers buffers;
+    const GeologyStepStatus status = commitTransactionalStep(planet, dtYears, workers, buffers, nullptr);
+    if (!status.committed) return 0.0;
     planet.nextStepYears = 0.0;
     planet.pendingYears = 0.0;
     const astronomy::PlanetaryRotation rot = astronomy::planetaryRotationAt(planet.time);
     planet.mantle.dayHours = rot.dayHours;
     planet.mantle.omega = rot.omegaRadPerSec;
     if (publishSurface) publishSurfaceInternal(planet, workers);
-    return dtYears;
+    return status.committedDtYears;
 }
 
 bool advanceGeology(Planet& planet, double targetYears, core::Workers* workers,
                     const EvolutionProgressCallback& onProgress,
                     const std::atomic<bool>* cancel) {
     bool changed = false;
-    tectonics::TectonicsScratch tectonicsScratch;
-    spectral::SpectralWorkspace spectralWs;
-    MantleFeedbackScratch feedbackScratch;
+    GeologicalStepBuffers buffers;
     const double startYears = planet.time;
     const auto report = [&] {
         if (!onProgress) return;
@@ -141,16 +139,33 @@ bool advanceGeology(Planet& planet, double targetYears, core::Workers* workers,
     report();
     while (true) {
         if (cancel && cancel->load(std::memory_order_relaxed)) {
+            planet.lastGeologyStatus = {false, GeologyFailureReason::Cancelled, 0.0, 0.0, 0, 0.0, 0.0};
             planet.pendingYears = 0.0;
             const astronomy::PlanetaryRotation rot = astronomy::planetaryRotationAt(planet.time);
             planet.mantle.dayHours = rot.dayHours;
             planet.mantle.omega = rot.omegaRadPerSec;
             return changed;
         }
+        const double savedNextStepYears = planet.nextStepYears;
         const double nextYears = ensureNextGeologyStepYears(planet, targetYears, workers);
         if (nextYears <= 0.0 || planet.time + nextYears > targetYears) break;
-        runGeologicalStep(planet, nextYears, workers, &tectonicsScratch, &spectralWs, feedbackScratch);
+        const GeologyStepStatus status = commitTransactionalStep(planet, nextYears, workers, buffers, cancel);
+        if (!status.committed) {
+            planet.nextStepYears = savedNextStepYears;
+            if (status.reason == GeologyFailureReason::Cancelled) {
+                planet.pendingYears = 0.0;
+                const astronomy::PlanetaryRotation rot = astronomy::planetaryRotationAt(planet.time);
+                planet.mantle.dayHours = rot.dayHours;
+                planet.mantle.omega = rot.omegaRadPerSec;
+            } else if (changed) {
+                const astronomy::PlanetaryRotation rot = astronomy::planetaryRotationAt(planet.time);
+                planet.mantle.dayHours = rot.dayHours;
+                planet.mantle.omega = rot.omegaRadPerSec;
+            }
+            return changed;
+        }
         planet.nextStepYears = 0.0;
+        planet.pendingYears = 0.0;
         changed = true;
         report();
     }

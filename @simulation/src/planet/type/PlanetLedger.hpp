@@ -24,6 +24,7 @@ struct PlanetLedger {
     double deposited{};          // m³ sediment transported & deposited
     double liveVolcanicFelsic{}; // m³ felsic rock debited into live volcanic deposits and airborne ash
     double liveVolcanicBasalt{}; // m³ basalt rock debited into live volcanic deposits and airborne ash
+    bool operator==(const PlanetLedger&) const = default;
 };
 
 } // namespace derivean::planet

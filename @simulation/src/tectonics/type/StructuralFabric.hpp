@@ -58,6 +58,7 @@ struct CellFabric {
     float erodedStrataTopM{};        // m cumulative stratigraphic thickness eroded off the top of this cell
     uint32_t truncatedUnitId{};      // regional unitId most recently eroded completely through (prevents regeneration)
     float truncatedAgeYears{-1.0f};  // yr lowest depositionAgeYears among completely eroded units (< 0 if none)
+    bool operator==(const CellFabric&) const = default;
 };
 
 // Persistent per-dual-edge fault/boundary kinematics on TectonicGrid.
@@ -77,6 +78,7 @@ struct StructuralFabric {
     // Deterministic CSR spatial index from IcoGrid cell -> indices into `faults` (rebuilt on sync/advect/load).
     std::vector<int32_t> faultCellOffsets;
     std::vector<int32_t> faultCellIndices;
+    bool operator==(const StructuralFabric&) const = default;
 };
 
 } // namespace derivean::tectonics

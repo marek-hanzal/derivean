@@ -140,6 +140,7 @@ bool advanceWorld(World& world, double calendarSeconds, int maxAirSteps) {
     int airDone = 0;
     bool geologyChanged = false;
     bool deferredGeology = false;
+    bool geologyFailed = false;
 
     auto stepAirUpTo = [&](double horizonSec) {
         while (airDone < limit && horizonSec - world.air.timeSeconds >= weather::WeatherStepSeconds) {
@@ -155,6 +156,7 @@ bool advanceWorld(World& world, double calendarSeconds, int maxAirSteps) {
     // Split calendar advances cleanly at every geological commit boundary so every pre-commit
     // weather interval evaluates on the pre-commit surface across smooth, jumped, and throttled runs.
     while (true) {
+        const double savedNextStepYears = world.planet.nextStepYears;
         const double targetYears = world.planet.time
             + std::max(0.0, (target - world.geologyOriginSeconds) / SecondsPerYear);
         const double nextStepYears = ensureNextGeologyStepYears(world.planet, targetYears, nullptr);
@@ -170,9 +172,17 @@ bool advanceWorld(World& world, double calendarSeconds, int maxAirSteps) {
             }
         }
 
-        world.previousGeologyTimeYears = world.planet.time;
+        const double prevGeoTime = world.planet.time;
         const double committedYears = commitSingleGeologyStep(world.planet, nullptr, limit > 0);
-        if (committedYears <= 0.0) break;
+        world.lastGeologyStatus = world.planet.lastGeologyStatus;
+        if (committedYears <= 0.0) {
+            if (!world.lastGeologyStatus.committed) {
+                world.planet.nextStepYears = savedNextStepYears;
+                geologyFailed = true;
+            }
+            break;
+        }
+        world.previousGeologyTimeYears = prevGeoTime;
         world.geologyOriginSeconds += committedYears * SecondsPerYear;
         world.geologySyncedPendingYears = 0.0;
         world.instant.age = world.planet.time;
@@ -190,7 +200,11 @@ bool advanceWorld(World& world, double calendarSeconds, int maxAirSteps) {
         world.geoSites = extractWorldGeoSites(world.planet);
     }
 
-    if (!deferredGeology) {
+    if (geologyFailed) {
+        // Retain last valid committed geology untouched while allowing live weather to continue
+        // safely against the committed surface without partial geological mutation.
+        if (limit > 0) stepAirUpTo(target);
+    } else if (!deferredGeology) {
         world.planet.pendingYears = std::max(0.0, (target - world.geologyOriginSeconds) / SecondsPerYear);
         world.geologySyncedPendingYears = world.planet.pendingYears;
         if (limit > 0) stepAirUpTo(target);

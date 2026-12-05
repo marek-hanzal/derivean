@@ -40,6 +40,8 @@ struct LoadProgress {
     size_t eventCount{};
     bool active{};
     bool stopRequested{};
+    bool geologyHalted{};
+    std::string geologyFailureReason;
 };
 
 struct LiveGlobeUpdate {

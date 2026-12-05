@@ -11,6 +11,7 @@
 #include "mantle/type/MantleState.hpp"
 #include "ocean/type/OceanState.hpp"
 #include "planet/type/EventLedger.hpp"
+#include "planet/type/GeologyStatus.hpp"
 #include "planet/type/PlanetLedger.hpp"
 #include "planet/type/PlanetaryState.hpp"
 #include "radiation/type/HeatContext.hpp"
@@ -87,6 +88,13 @@ struct Planet {
     std::shared_ptr<const volcanism::VolcanicDepositSnapshot> volcanicDeposits;
     std::shared_ptr<const landform::Landform> landform;
     std::shared_ptr<const channels::RiverWater> riverWater;
+
+    // Transactional geological step policy, last outcome, and optional test fault injection hook.
+    GeologyStepPolicy geologyPolicy{};
+    GeologyStepStatus lastGeologyStatus{};
+    std::shared_ptr<GeologyFaultInjection> faultInjection;
+
+    bool operator==(const Planet&) const = default;
 };
 
 } // namespace derivean::planet

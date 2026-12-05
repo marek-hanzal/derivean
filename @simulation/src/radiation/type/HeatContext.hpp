@@ -11,6 +11,7 @@ namespace derivean::radiation {
 struct RadiativeBenchmarkOverride {
     double fixedBondAlbedo{-1.0}; // >= 0 overrides planetary Bond albedo in [0, 1]
     bool disableClouds{false};    // true disables cloud SW/LW radiative effects
+    bool operator==(const RadiativeBenchmarkOverride&) const = default;
 };
 
 struct HeatContext {

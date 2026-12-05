@@ -4,6 +4,7 @@
 #include "geometry/type/Vec3.hpp"
 #include "grid/type/PlanetaryGrids.hpp"
 #include "hydrology/type/HydrologyState.hpp"
+#include "planet/type/GeologyStatus.hpp"
 #include "tectonics/type/CrustState.hpp"
 #include "tectonics/type/GeologicalMemory.hpp"
 #include "tectonics/type/StructuralFabric.hpp"
@@ -69,6 +70,7 @@ struct PlanetSummary {
     astronomy::WetTideMoments tideMoments{};
     const char* stageLabel{""};
     size_t eventCount{};
+    GeologyStepStatus lastGeologyStatus{};
 };
 
 // Macro-scale elevation & climate sample returned by encapsulated planet queries.

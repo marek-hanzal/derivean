@@ -85,6 +85,7 @@ PlanetSummary planetMeta(const Planet& planet) noexcept {
     s.tideMoments = planet.ocean.tideMoments;
     s.stageLabel = classifyStageLabel(planet);
     s.eventCount = planet.events.events.size();
+    s.lastGeologyStatus = planet.lastGeologyStatus;
     return s;
 }
 

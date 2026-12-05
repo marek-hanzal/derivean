@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 
 namespace derivean::isostasy {
 namespace {
@@ -66,16 +67,22 @@ FlexureSolveStatus solveFlexuralPlate(const grid::IcoGrid& grid, FlexWorkspace& 
     FlexureSolveStatus status{true, 0, 0.0};
     const int n = grid.cells;
     if (rigidityNorm.size() != size_t(n) || kNorm.size() != size_t(n) || rhsIn.size() != size_t(n)) {
-        ws.lastStatus = status;
-        return status;
+        ws.lastStatus = status; return status;
     }
     ensureFlexGridCache(grid, ws);
     bool anyFlex = false;
-    for (int i = 0; i < n; ++i) anyFlex |= rigidityNorm[size_t(i)] > 0.0;
+    for (int i = 0; i < n; ++i) {
+        if (!std::isfinite(rigidityNorm[size_t(i)])) { status = {false, 0, std::numeric_limits<double>::infinity()}; ws.lastStatus = status; return status; }
+        anyFlex |= rigidityNorm[size_t(i)] > 0.0;
+    }
     if (!anyFlex) {
-        for (int i = 0; i < n; ++i) solution[size_t(i)] = rhsIn[size_t(i)] / kNorm[size_t(i)];
-        ws.lastStatus = status;
-        return status;
+        bool finiteOk = true;
+        for (int i = 0; i < n; ++i) {
+            const double v = rhsIn[size_t(i)] / kNorm[size_t(i)];
+            solution[size_t(i)] = v; finiteOk &= std::isfinite(v);
+        }
+        status = {finiteOk, 0, finiteOk ? 0.0 : std::numeric_limits<double>::infinity()};
+        ws.lastStatus = status; return status;
     }
 
     const bool useBroken = anyBroken && brokenEdge.size() == grid.edges.size();
@@ -127,10 +134,8 @@ FlexureSolveStatus solveFlexuralPlate(const grid::IcoGrid& grid, FlexWorkspace& 
                 const double diag = kPtr[i] + rig[i] * selfTerm * selfTerm + nbrDiag * invA[i];
                 ws.invDiag[size_t(i)] = 1.0 / std::max(kPtr[i], diag);
                 const double a = area[i], r = rhsPtr[i];
-                rhsInt += a * r;
-                solInt += a * kPtr[i] * solution[size_t(i)];
-                kInt += a * kPtr[i];
-                rhsL2 += a * r * r;
+                rhsInt += a * r; solInt += a * kPtr[i] * solution[size_t(i)];
+                kInt += a * kPtr[i]; rhsL2 += a * r * r;
             }
             ws.partial4[size_t(bi)] = {rhsInt, solInt, kInt, rhsL2};
         }
@@ -146,17 +151,16 @@ FlexureSolveStatus solveFlexuralPlate(const grid::IcoGrid& grid, FlexWorkspace& 
         if (std::isfinite(meanShift) && std::abs(meanShift) > 0.0)
             for (int i = 0; i < n; ++i) solution[size_t(i)] += meanShift;
     }
+    if (!std::isfinite(rhsL2) || !std::isfinite(kInt)) {
+        status = {false, 0, std::numeric_limits<double>::infinity()}; ws.lastStatus = status; return status;
+    }
     if (!(rhsL2 > 1.0e-30)) {
-        ws.lastStatus = status;
-        return status;
+        bool finiteOk = true;
+        for (int i = 0; finiteOk && i < n; ++i) finiteOk &= std::isfinite(solution[size_t(i)]);
+        status = {finiteOk, 0, finiteOk ? 0.0 : std::numeric_limits<double>::infinity()}; ws.lastStatus = status; return status;
     }
-
-    // Build nested Geometric Multigrid V-cycle preconditioner for L > 2 (Briggs et al. 2000).
     auto mg = ensureFlexMultigrid(grid, ws.mg);
-    if (mg) {
-        prepareFlexMultigridOperators(*mg, kNorm, std::span<const double>(rig, size_t(n)),
-                                      ws.invDiag, brokenEdge, useBroken, workers);
-    }
+    if (mg) prepareFlexMultigridOperators(*mg, kNorm, std::span<const double>(rig, size_t(n)), ws.invDiag, brokenEdge, useBroken, workers);
 
     auto applyOp = [&](const double* inPtr, double* outPtr) {
         auto p1 = [&](int b, int e) {
@@ -233,7 +237,9 @@ FlexureSolveStatus solveFlexuralPlate(const grid::IcoGrid& grid, FlexWorkspace& 
         if (workers && n >= 2048) workers->parallelFor(n, updDir, 256); else updDir(0, n);
         rz = rzNext;
     }
-    status = {relRes <= 1.0e-6 && std::isfinite(relRes), iter, relRes};
+    bool finiteSol = std::isfinite(relRes);
+    for (int i = 0; finiteSol && i < n; ++i) finiteSol &= std::isfinite(solution[size_t(i)]);
+    status = {finiteSol && relRes <= 1.0e-6, iter, finiteSol ? relRes : std::numeric_limits<double>::infinity()};
     ws.lastStatus = status;
     return status;
 }

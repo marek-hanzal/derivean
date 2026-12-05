@@ -8,6 +8,7 @@ struct CrustAlteration {
     double residue{};           // m³ basalt equivalent of dense eclogite residue (> mantle density)
     double sedimentPoreWater{}; // m³ liquid equivalent held in compacted sediment pores
     double granulite{};         // m³ basalt equivalent of dense lower-crustal garnet granulite (~3200 kg/m³, Ito & Kennedy 1971)
+    bool operator==(const CrustAlteration&) const = default;
 };
 
 } // namespace derivean::tectonics

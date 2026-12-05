@@ -89,7 +89,7 @@ bool gatherSlabLoads(const SurfaceElevationContext& ctx, const tectonics::Elasti
 
 } // namespace
 
-void updateElevation(const SurfaceElevationContext& ctx, core::Workers* workers) {
+FlexureSolveStatus updateElevation(const SurfaceElevationContext& ctx, core::Workers* workers) {
     const grid::IcoGrid& grid = ctx.grid;
     const int32_t n = grid.cells;
     const std::size_t nSize = std::size_t(n);
@@ -216,7 +216,7 @@ void updateElevation(const SurfaceElevationContext& ctx, core::Workers* workers)
     };
     if (workers && n >= 2048) workers->parallelFor(n, evalElev, 512); else evalElev(0, n);
 
-    solveFlexuralPlate(grid, ws, ws.flexed, ws.rhs, ws.kNorm, ws.rigidityNorm, ws.brokenEdge, anyBroken, workers);
+    FlexureSolveStatus flexStatus = solveFlexuralPlate(grid, ws, ws.flexed, ws.rhs, ws.kNorm, ws.rigidityNorm, ws.brokenEdge, anyBroken, workers);
     ws.height.resize(nSize);
     const auto writeHeight = [&](int begin, int end) {
         for (int i = begin; i < end; ++i) {
@@ -225,8 +225,7 @@ void updateElevation(const SurfaceElevationContext& ctx, core::Workers* workers)
         }
     };
     if (workers && n >= 4096) workers->parallelFor(n, writeHeight, 1024); else writeHeight(0, n);
-
-    // Gradients use the same rounded vertex elevations as the surface query.
+    for (int i = 0; i < n; ++i) if (!std::isfinite(ctx.topography.elevation[std::size_t(i)])) { flexStatus.converged = false; break; }
     ctx.topography.curvature.resize(nSize);
     ctx.topography.macroGrad.resize(nSize);
     const auto evalRelief = [&](int begin, int end) {
@@ -244,6 +243,7 @@ void updateElevation(const SurfaceElevationContext& ctx, core::Workers* workers)
         }
     };
     if (workers && n >= 2048) workers->parallelFor(n, evalRelief, 512); else evalRelief(0, n);
+    return flexStatus;
 }
 
 } // namespace derivean::isostasy
