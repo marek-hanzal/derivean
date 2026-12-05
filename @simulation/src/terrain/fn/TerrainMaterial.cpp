@@ -2,13 +2,18 @@
 
 #include "geometry/constant/Sphere.hpp"
 #include "geometry/fn/Frame.hpp"
+#include "glaciology/constant/Ice.hpp"
+#include "grid/fn/IcoGrid.hpp"
 #include "ocean/constant/SeaLevel.hpp"
+#include "ocean/fn/Marine.hpp"
 #include "petrology/fn/MagmaComposition.hpp"
+#include "physics/constant/Water.hpp"
 #include "terrain/fn/StratigraphicQuery.hpp"
 #include "volcanism/fn/VolcanicDeposit.hpp"
 #include "volcanism/fn/VolcanicFlow.hpp"
 
 #include <algorithm>
+#include <cmath>
 
 namespace derivean::terrain {
 namespace {
@@ -107,6 +112,48 @@ double marineSurface(const TerrainColumn& column) {
     return head > column.ground ? head : ocean::DryWaterLevel;
 }
 
+double solidSurface(const TerrainColumn& column) {
+    return column.seaIceThicknessM > 0.0 ? std::max(column.ground, column.seaIceTopM) : column.ground;
+}
+
+material::Material surfaceMaterial(const TerrainColumn& column) {
+    return (column.seaIceThicknessM > 0.0 && column.seaIceTopM >= column.ground)
+        ? material::Material::Ice : column.surface;
+}
+
+void applyFloatingSeaIce(TerrainColumn& column, const TerrainContext& ctx,
+                         const grid::TriangleSample& tri, bool primordial) {
+    if (primordial || column.geologicalLavaM > 0.0 || column.volcanicDeposit.lavaM > 0.0
+        || ctx.ocean.surfaceWater <= 0.0 || ctx.ocean.seaIce.size() != size_t(ctx.grid.cells)) return;
+    const double marineHead = marineSurface(column);
+    const double waterDepthM = marineHead != ocean::DryWaterLevel ? (marineHead - column.ground) : 0.0;
+    if (waterDepthM <= 0.0) return;
+
+    grid::TriangleSample marineTri = tri;
+    if (!ocean::restrictMarineTriangle(ctx.ocean, ctx.topography.elevation, marineHead, marineTri)) return;
+    const double seaIceFrac = std::clamp(grid::sampleField(ctx.ocean.seaIce, marineTri), 0.0, 1.0);
+    column.seaIceFraction = seaIceFrac;
+    // Consolidated marine pack ice (seaIce >= 0.50) forms a continuous load-bearing floating slab.
+    constexpr double PackConsolidationMin = 0.50;
+    if (seaIceFrac < PackConsolidationMin) return;
+
+    const double salinity = ctx.ocean.oceanSalinity.size() == size_t(ctx.grid.cells)
+        ? std::max(0.0, grid::sampleField(ctx.ocean.oceanSalinity, marineTri)) : std::max(0.0, ctx.ocean.salinity);
+    // Seawater freezing depression (Millero 1978), sqrt(DeltaT) pack thickness (Stefan 1891; Maykut 1982),
+    // and Gold (1971) load-bearing onset ramp.
+    const double coldK = std::max(0.0, (273.15 - 0.054 * salinity) - column.temperatureK);
+    const double eqThicknessM = std::clamp(2.0 + 0.55 * std::sqrt(coldK), 2.0, 6.0);
+    const double packShare = std::clamp((seaIceFrac - PackConsolidationMin) / (1.0 - PackConsolidationMin), 0.0, 1.0);
+    // Archimedes hydrostatic buoyancy (Cuffey & Paterson 2010 rho_ice = 917; UNESCO 1981 rho_sw = 1025).
+    constexpr double DraftRatio = glaciology::IceDensityKgM3 / physics::SeawaterDensity;
+    constexpr double FreeboardRatio = 1.0 - DraftRatio;
+    const double thicknessM = std::min(eqThicknessM * (0.10 + 0.90 * packShare), waterDepthM / DraftRatio);
+    if (thicknessM <= 0.0) return;
+    column.seaIceThicknessM = thicknessM;
+    column.seaIceTopM = marineHead + thicknessM * FreeboardRatio;
+    column.seaIceBottomM = marineHead - thicknessM * DraftRatio;
+}
+
 double snowCover(double tempK, double aboveSea, double slope, double precip) {
     if (aboveSea <= 0.0) return 0.0;
     const double coldSnow = std::clamp((273.15 - tempK) / 3.5, 0.0, 1.0);
@@ -128,6 +175,11 @@ material::Material volcanicContactMaterial(material::Material material, double a
 }
 
 material::Material solidAt(const TerrainColumn& column, geometry::Vec3, double altitude) {
+    if (column.seaIceThicknessM > 0.0
+        && altitude >= column.seaIceBottomM
+        && altitude <= column.seaIceTopM) {
+        return material::Material::Ice;
+    }
     if (altitude > column.ground) return material::Material::Air;
     const auto& deposit = column.volcanicDeposit;
     const double depth = column.ground - deposit.lavaM - deposit.pyroclastM - altitude;

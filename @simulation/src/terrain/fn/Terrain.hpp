@@ -19,6 +19,12 @@ double waterSurface(const TerrainColumn& column);
 // The local saline surface, including retained seawater at its own head.
 double marineSurface(const TerrainColumn& column);
 
+// Highest solid natural surface elevation (ground, or floating sea-ice freeboard when present).
+double solidSurface(const TerrainColumn& column);
+
+// Material at the highest solid natural surface (Material::Ice on floating sea ice, else column.surface).
+material::Material surfaceMaterial(const TerrainColumn& column);
+
 // Unified snow cover fraction [0..1] shared identically by WorldQuery (3D terrain cover & Snow/Ice),
 // GlobeMesh (3D globe map), and SphereClouds (snowline parity).
 double snowCover(double tempK, double aboveSea, double slope, double precip);

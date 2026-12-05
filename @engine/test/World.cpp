@@ -1,13 +1,24 @@
 // Cohesive voxel-world, contact, sediment and water regression scenes (about 260 lines).
 #include "game/type/Frame.hpp"
+#include "game/type/Game.hpp"
+#include "game/type/Player.hpp"
 #include "granular/type/Sand.hpp"
+#include "ocean/constant/SeaLevel.hpp"
 #include "particles/type/VoxelContact.hpp"
 #include "physics/service/JoltRuntime.hpp"
+#include "planet/fn/Planet.hpp"
+#include "planet/fn/WorldQuery.hpp"
 #include "planet/type/World.hpp"
+#include "terrain/fn/Terrain.hpp"
+#include "terrain/type/Column.hpp"
 #include "voxel/type/Mesh.hpp"
 #include "water/fn/CoastalWaves.hpp"
 #include "water/type/Water.hpp"
 #include "water/type/WaterTransfer.hpp"
+
+#include <chrono>
+#include <iostream>
+#include <thread>
 
 #include "WaterChecks.hpp"
 
@@ -342,6 +353,148 @@ void activeGlobalEventFrameProjection() {
            "Frame::activeGlobalEvents carries propagating M8+ quake and tsunami ETA for HUD radar");
 }
 
+void frozenOceanSpawnAndSeaIceCollision() {
+    planet::World sw{};
+    sw.planet = planet::evolvePlanet(77, 0.0, grid::PlanetaryGridSpec::fromLevels(2, 2, 4));
+    const auto& g = *sw.planet.grid;
+    const size_t n = size_t(g.cells);
+    sw.planet.crust.magmaShare.assign(n, 0.0f);
+    sw.planet.crust.basement.assign(n, petrology::Basement::Oceanic);
+    sw.planet.topography.elevation.assign(n, -3000.0f);
+    sw.planet.crust.felsic.assign(n, 0.0);
+    sw.planet.crust.basalt.resize(n);
+    sw.planet.crust.sediment.assign(n, 0.0);
+    sw.planet.crust.basaltSediment.assign(n, 0.0);
+    sw.planet.climate.temperature.assign(n, 240.0f);
+    sw.planet.climate.precipitation.assign(n, 0.2f);
+    sw.planet.ocean.seaLevel = 0.0;
+    sw.planet.ocean.salinity = 35.0;
+    sw.planet.ocean.oceanSalinity.assign(n, 35.0f);
+    sw.planet.ocean.oceanWet.assign(n, 1);
+    sw.planet.ocean.oceanMask.assign(n, 1.0f);
+    sw.planet.ocean.marinePoolLevel.assign(n, ocean::DryWaterLevel);
+    sw.planet.ocean.marineCellM3.resize(n);
+    double totalMarine = 0.0;
+    for (size_t i = 0; i < n; ++i) {
+        sw.planet.crust.basalt[i] = 7'000.0 * g.area[i];
+        sw.planet.ocean.marineCellM3[i] = 3000.0 * g.area[i];
+        totalMarine += sw.planet.ocean.marineCellM3[i];
+    }
+    sw.planet.ocean.surfaceWater = totalMarine;
+    sw.planet.hydrology.freshwaterLevel.assign(n, ocean::DryWaterLevel);
+    sw.planet.ice.thicknessM.assign(n, 0.0f);
+    sw.planet.ocean.seaIce.assign(n, 1.0f);
+
+    const geometry::Vec3 targetDir = g.centre[0];
+    const terrain::TerrainColumn col = planet::samplePlanetTerrain(sw, targetDir);
+    expect(col.iceThicknessM == 0.0 && col.seaIceThicknessM >= 2.0 && col.seaIceTopM > col.seaLevel,
+           "Frozen deep ocean must materialize floating sea-ice slab with positive freeboard");
+
+    const SphereStart start = findSphereStart(sw, std::nullopt, WorldFloor, nullptr, targetDir);
+    expect(start.feet[1] > col.seaLevel && start.feet[1] >= col.seaIceTopM,
+           "findSphereStart on frozen deep ocean must spawn player above seaLevel on sea-ice freeboard");
+
+    // Generate the voxel column at the spawn point and verify compact floating Ice slab + Jolt support.
+    VoxelWorld vw;
+    vw.streamed.emplace();
+    JoltRuntime physics;
+    for (int cz = -1; cz <= 0; ++cz) {
+        for (int cx = -1; cx <= 0; ++cx) {
+            ColumnRequest req{cx, cz, 1, 1, start.anchor, true, -2, 1, WorldFloorLevel, false, {}, {}};
+            ColumnResult res = generateColumn(sw.planet, req);
+            expect(res.chunks.size() <= 8,
+                   "Floating sea-ice column over 3 km abyssal ocean must generate a compact slab band, not km of water");
+            for (ColumnChunk& ch : res.chunks) {
+                const Cell key = ch.voxels.key;
+                const bool occupied = ch.voxels.occupied != 0;
+                loadChunk(vw, std::move(ch.voxels));
+                if (occupied) physics.addTerrain(sampleWorld(vw, chunkBounds(key)));
+            }
+        }
+    }
+
+    const Cell freeboardCell = cellAt({0.0, col.seaLevel + 0.5 * double(VoxelSize), 0.0});
+    const Cell deepWaterCell = cellAt({0.0, col.seaIceBottomM - 1.0, 0.0});
+    expect(materialAt(vw, freeboardCell) == Material::Ice,
+           "Frozen ocean voxel column must contain solid Material::Ice above seaLevel");
+    expect(materialAt(vw, deepWaterCell) == Material::Air,
+           "Water column below floating sea-ice draft must remain open (non-solid)");
+
+    physics.returnPlayer(start.feet);
+    PlayerMove idle{};
+    for (int step = 0; step < 90; ++step) physics.movePlayer(1.0f / 120.0f, idle);
+    const Position settledFeet = physics.feet();
+    const Cell supportCell = cellAt({settledFeet[0], settledFeet[1] - 0.05, settledFeet[2]});
+    expect(physics.onGround() && settledFeet[1] > col.seaLevel && materialAt(vw, supportCell) == Material::Ice,
+           "Player spawned on frozen deep ocean must settle dry above seaLevel supported by solid Material::Ice");
+
+    // Contrast: warm open ocean (seaIce == 0.0) stays open water with no floating ice slab.
+    sw.planet.ocean.seaIce.assign(n, 0.0f);
+    const SphereStart openStart = findSphereStart(sw, std::nullopt, WorldFloor, nullptr, targetDir);
+    expect(openStart.feet[1] < sw.planet.ocean.seaLevel,
+           "Warm open deep ocean without sea ice must retain swimming spawn height");
+
+    // End-to-end Game boot, voxel streaming, collider settle & dry standing on frozen deep ocean.
+    core::Workers workers(std::max(1u, std::thread::hardware_concurrency()));
+    planet::Planet frozenL5 = planet::evolveStandardPlanet(77, 1.0e6, &workers);
+    const auto& g5 = *frozenL5.grid;
+    const size_t n5 = size_t(g5.cells);
+    frozenL5.state.magmaOceanClosed = true;
+    frozenL5.crust.magmaShare.assign(n5, 0.0f);
+    frozenL5.crust.basement.assign(n5, petrology::Basement::Oceanic);
+    frozenL5.lid.solidLid.assign(n5, 80'000.0f);
+    frozenL5.topography.elevation.assign(n5, -3000.0f);
+    frozenL5.crust.felsic.assign(n5, 0.0);
+    frozenL5.crust.sediment.assign(n5, 0.0);
+    frozenL5.crust.basaltSediment.assign(n5, 0.0);
+    frozenL5.climate.surfaceKelvin = 225.0;
+    frozenL5.climate.temperature.assign(n5, 225.0f);
+    frozenL5.ocean.seaLevel = 0.0;
+    frozenL5.ocean.salinity = 35.0;
+    frozenL5.ocean.seaSurfaceTemp.assign(n5, 270.0f);
+    frozenL5.ocean.oceanSalinity.assign(n5, 35.0f);
+    frozenL5.ocean.oceanWet.assign(n5, 1);
+    frozenL5.ocean.oceanMask.assign(n5, 1.0f);
+    frozenL5.ocean.marinePoolLevel.assign(n5, ocean::DryWaterLevel);
+    frozenL5.ocean.marineCellM3.resize(n5);
+    double totalMarine5 = 0.0;
+    for (size_t i = 0; i < n5; ++i) {
+        frozenL5.ocean.marineCellM3[i] = 3000.0 * g5.area[i];
+        totalMarine5 += frozenL5.ocean.marineCellM3[i];
+    }
+    frozenL5.ocean.surfaceWater = totalMarine5;
+    frozenL5.hydrology.freshwaterLevel.assign(n5, ocean::DryWaterLevel);
+    frozenL5.ice.thicknessM.assign(n5, 0.0f);
+    frozenL5.ocean.seaIce.assign(n5, 1.0f);
+    frozenL5.landform.reset();
+
+    PlanetOptions opts{};
+    opts.seed = 77;
+    opts.age = frozenL5.time + frozenL5.pendingYears;
+    opts.cubeReach = 64;
+    opts.checkpointPublished = true;
+    opts.landingSphere = g5.centre[0];
+    Game game(opts, &frozenL5);
+    expect(game.spawn[1] > 0.0, "Game frozen-ocean spawn must start above seaLevel");
+
+    Command cmd{};
+    cmd.active = true;
+    cmd.elapsed = 1.0 / 60.0;
+    cmd.direction = {0, 0, -1};
+    Frame frame{};
+    for (int i = 0; i < 400; ++i) {
+        frame = advance(game, cmd);
+        if (frame.streamingReady) break;
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    expect(frame.streamingReady, "Frozen-ocean Game session must finish streaming sea-ice chunks & colliders");
+    for (int i = 0; i < 60; ++i) frame = advance(game, cmd);
+    const Position gameFeet = game.physics.feet();
+    expect(frame.onGround && game.physics.onGround() && gameFeet[1] > 0.0
+               && frame.groundSubstrate == Material::Ice && !frame.waterDepth.has_value(),
+           "Game player landed on frozen deep ocean must stand dry above seaLevel on solid Material::Ice");
+}
+
 } // namespace
 
 void testWorld() {
@@ -355,4 +508,6 @@ void testWorld() {
     contactsAndSediment();
     coastalSwash();
     activeGlobalEventFrameProjection();
+    frozenOceanSpawnAndSeaIceCollision();
+    std::cout << "world: passed (incl. frozenOceanSpawnAndSeaIceCollision)\n";
 }

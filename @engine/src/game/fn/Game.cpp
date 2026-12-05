@@ -507,10 +507,13 @@ void projectNature(Game& game, Frame& frame, bool recentered, bool teleported,
                    const terrain::TerrainColumn* cachedColumn, double elapsed) {
     const auto start = Clock::now();
     const Footing footing = footingAt(game, frame.eye, cachedColumn);
-    const double clearance = footing.ground ? frame.eye[1] - *footing.ground : 0.0;
+    const std::optional<double> solidGround = footing.ground
+        ? std::optional<double>(std::max(*footing.ground, terrain::solidSurface(footing.column)))
+        : std::nullopt;
+    const double clearance = solidGround ? frame.eye[1] - *solidGround : 0.0;
     const Position velocity = game.physics.velocity();
 
-    frame.ground = footing.ground;
+    frame.ground = solidGround;
     frame.playerVelocity = velocity;
     // Clear ocean waterLevel only when player is actually beneath a solid cave roof below the natural bed.
     const Position feetNow = game.physics.feet();
@@ -528,7 +531,7 @@ void projectNature(Game& game, Frame& frame, bool recentered, bool teleported,
         && feetNow[1] <= *footing.water + 0.06
         && feetNow[1] >= *footing.water - 0.15;
     const auto surfaceCover = coverAt(game.world.cover, underFeet);
-    frame.groundSubstrate = voxelUnder != Material::Air ? voxelUnder : footing.column.surface;
+    frame.groundSubstrate = voxelUnder != Material::Air ? voxelUnder : terrain::surfaceMaterial(footing.column);
     frame.groundCoverSteps = onFrozenLake ? 0 : surfaceCover.steps;
     frame.groundSecondary = onFrozenLake ? Material::Air : surfaceCover.secondary;
     frame.groundSecondarySteps = onFrozenLake ? 0 : surfaceCover.secondarySteps;
@@ -587,7 +590,7 @@ void projectNature(Game& game, Frame& frame, bool recentered, bool teleported,
     frame.farData = game.cubes.shownByData;
     frame.streamingReady = !game.held;
     projectWaterState(game, frame);
-    projectSky(game, frame, footing.ground, recentered, &footing.column, teleported);
+    projectSky(game, frame, solidGround, recentered, &footing.column, teleported);
 }
 
 bool turnCalendar(Game& game, const Command& command) {
@@ -599,6 +602,29 @@ bool turnCalendar(Game& game, const Command& command) {
     const bool jumped = game.calendar.seconds - before > 60.0;
     if (command.active) game.calendar.seconds += std::clamp(command.timeRate, 0.0, 1.0) * std::clamp(command.elapsed, 0.0, 0.1);
     return jumped;
+}
+
+bool awaitsSeaIce(const Game& game) {
+    if (game.flying) return false;
+    const Position feet = game.physics.feet();
+    const Cell here = chunkOf(cellAt({feet[0], feet[1] + 0.5 * PlayerHeight, feet[2]}));
+    bool settled = true;
+    for (int y = -1; y <= 1 && settled; ++y)
+        for (int z = -1; z <= 1 && settled; ++z)
+            for (int x = -1; x <= 1 && settled; ++x) {
+                const Cell key = here + Cell{x, y, z};
+                settled = known(game.world, key) && (!game.world.chunks.contains(key) || game.terrain.contains(key));
+            }
+    if (settled) return false;
+    planet::QueryHint hint{};
+    for (int dz = -1; dz <= 1; ++dz)
+        for (int dx = -1; dx <= 1; ++dx) {
+            const double lx = feet[0] + dx * ChunkMeters, lz = feet[2] + dz * ChunkMeters;
+            const geometry::Vec3 u = geometry::normalized(game.anchor.up * game.anchor.radius + game.anchor.east * lx + game.anchor.south * lz);
+            const terrain::TerrainColumn col = planet::samplePlanetTerrain(game.nature.sphere, u, &hint);
+            if (col.seaIceThicknessM > 0.0 && feet[1] - col.seaIceTopM <= 10.0) return true;
+        }
+    return false;
 }
 
 void recoverPlayer(Game& game) {
@@ -659,7 +685,7 @@ Frame advance(Game& game, const Command& command) {
         flushEdits(game);
         const geometry::Vec3 u = geometry::normalized(*command.teleportSphere);
         const terrain::TerrainColumn col = planet::samplePlanetTerrain(game.nature.sphere, u);
-        const double surface = std::max(col.ground, terrain::waterSurface(col));
+        const double surface = std::max(terrain::solidSurface(col), terrain::waterSurface(col));
         ensurePlayableFloor(game.world, surface);
         const double feetY = surface + (game.flying ? 60.0 : 2.5);
         game.anchor = geometry::anchorAt(u);
@@ -858,7 +884,7 @@ Frame advance(Game& game, const Command& command) {
     streamTerrain(game, frame, teleported || recentered);
     advanceAshFall(game);
     streamColliders(game);
-    game.held = awaitsGround(game);
+    game.held = awaitsGround(game) || awaitsSeaIce(game);
     if (command.active && (command.dig || command.place)) {
         if (const auto hit = game.physics.aim(command.direction)) editTerrain(game, frame, *hit, command);
         streamColliders(game);
@@ -877,7 +903,7 @@ Frame advance(Game& game, const Command& command) {
         while (game.accumulator + 1e-9 >= FixedStep) {
             const Position feet = game.physics.feet();
             const double movedH = std::hypot(feet[0] - cachedPoint[0], feet[2] - cachedPoint[2]);
-            if (movedH >= (feet[1] - cachedColumn.ground > 16.0 ? 2.0 : 0.20)) {
+            if (movedH >= (feet[1] - terrain::solidSurface(cachedColumn) > 16.0 ? 2.0 : 0.20)) {
                 cachedColumn = footingColumnAt(game, feet);
                 cachedPoint = feet;
             }
@@ -976,7 +1002,9 @@ Frame advance(Game& game, const Command& command) {
     const bool standingOnFrozenLake = frame.waterLevel.has_value() && !frame.overOcean
         && frame.waves.freshwaterIceThicknessM >= 0.10
         && (frame.eye[1] - PlayerEyeHeight) >= *frame.waterLevel - 0.55;
-    if (frame.waterLevel.has_value() && !standingOnFrozenLake) {
+    const bool standingOnSeaIce = column.seaIceThicknessM > 0.0
+        && (frame.eye[1] - PlayerEyeHeight) >= column.seaIceTopM - double(VoxelSize);
+    if (frame.waterLevel.has_value() && !standingOnFrozenLake && !standingOnSeaIce) {
         if (const auto vw = sampleVoxelWaveSurface(game.voxelWaves, frame.eye[0], frame.eye[2])) {
             const double feetY = frame.eye[1] - (PlayerEyeHeight - 0.035);
             if (vw->surfaceY > feetY) {

@@ -43,6 +43,10 @@ struct TerrainColumn {
     material::Material preVolcanicSurface{material::Material::Air};
     double preVolcanicCoverM{};
     double iceThicknessM{};       // m of spatial glacier ice (IceState::thicknessM) remaining after volcanic melt
+    double seaIceFraction{};      // 0..1 authoritative marine sea-ice concentration (ocean.seaIce; Millero 1978)
+    double seaIceThicknessM{};    // m floating marine sea-ice slab thickness (> 0 for consolidated pack)
+    double seaIceTopM{ocean::DryWaterLevel};    // m Archimedes freeboard elevation above marine surface
+    double seaIceBottomM{ocean::DryWaterLevel}; // m Archimedes submerged draft elevation below marine surface
     double sedimentCoverM{};      // m of compacted sub-glacial/pre-volcanic sediment cover
     material::Material sedimentSurface{material::Material::Bedrock};
     double primordialSilicaMassFraction{};

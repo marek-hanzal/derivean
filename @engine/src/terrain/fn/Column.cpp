@@ -215,24 +215,40 @@ ColumnResult generateColumn(const planet::Planet& planet, const ColumnRequest& r
     if (request.surface) {
         planet::QueryHint hint{};
         double lowest = 1e30, highest = -1e30;
+        double iceLowest = 1e30, iceHighest = -1e30;
+        bool anySeaIce = false, anyNonIce = false;
         for (int j = 0; j < ChunkSide; j += 4)
             for (int i = 0; i < ChunkSide; i += 4) {
                 const double lx = x0 + (i + 0.5) * VoxelSize, lz = z0 + (j + 0.5) * VoxelSize;
                 const geometry::Vec3 u = geometry::normalized(request.anchor.up * request.anchor.radius + request.anchor.east * lx + request.anchor.south * lz);
-                const double ground = planet::samplePlanetTerrain(planet, u, &hint).ground;
-                lowest = std::min(lowest, ground);
-                highest = std::max(highest, ground);
+                const terrain::TerrainColumn col = planet::samplePlanetTerrain(planet, u, &hint);
+                lowest = std::min(lowest, col.ground);
+                highest = std::max(highest, col.ground);
+                if (col.seaIceThicknessM > 0.0) {
+                    anySeaIce = true;
+                    iceLowest = std::min(iceLowest, col.seaIceBottomM);
+                    iceHighest = std::max(iceHighest, col.seaIceTopM);
+                } else {
+                    anyNonIce = true;
+                }
             }
-        result.low = std::max(floor, levelOf(lowest) - 1);
-        result.high = std::max(result.low, levelOf(highest + FormRise));
+        // Over deep frozen ocean, materialize the floating sea-ice slab band rather than
+        // spanning kilometres of open liquid ocean down to the abyssal floor.
+        const bool floatingSeaIceOnly = anySeaIce && !anyNonIce && (iceLowest - highest > ChunkMeters * 2.0);
+        const double bandLow = floatingSeaIceOnly ? iceLowest : (anySeaIce ? std::min(lowest, iceLowest) : lowest);
+        const double bandHigh = anySeaIce ? std::max(highest, iceHighest) : highest;
+        result.low = std::max(floor, levelOf(bandLow) - 1);
+        result.high = std::max(result.low, levelOf(bandHigh + FormRise));
         for (int level = result.low; level <= result.high; ++level) slabs[level] = untouched(level);
         for (int grown = 0; grown < MaxBandGrowth && !layerIs(slabs[result.high], ChunkSide - 1, true); ++grown) {
             ++result.high;
             slabs[result.high] = untouched(result.high);
         }
-        for (int grown = 0; grown < MaxBandGrowth && result.low > floor && !layerIs(slabs[result.low], 0, false); ++grown) {
-            --result.low;
-            slabs[result.low] = untouched(result.low);
+        if (!floatingSeaIceOnly) {
+            for (int grown = 0; grown < MaxBandGrowth && result.low > floor && !layerIs(slabs[result.low], 0, false); ++grown) {
+                --result.low;
+                slabs[result.low] = untouched(result.low);
+            }
         }
         result.sky = result.high + 1;
     }

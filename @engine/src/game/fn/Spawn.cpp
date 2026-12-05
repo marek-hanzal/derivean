@@ -32,7 +32,8 @@ SphereStart findSphereStart(const planet::World& sphere, const std::optional<std
         lx = lz = 0;
     }
     const terrain::TerrainColumn col = planet::samplePlanetTerrain(sphere, anchor.up);
-    double feet = std::max(col.ground, terrain::waterSurface(col) - FloatingFeet);
+    const double solidTop = terrain::solidSurface(col);
+    double feet = std::max(solidTop, terrain::waterSurface(col) - FloatingFeet);
     // Never spawn below the shared voxel floor boundary (DREV-036).
     feet = std::max(feet, floorMeters + 2.0);
     return {anchor, {lx, feet + StandOff, lz}};

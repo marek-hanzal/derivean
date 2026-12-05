@@ -104,7 +104,7 @@ void prepareWater(Game& game, Frame& frame, const terrain::TerrainColumn& column
     const planet::World& sw = game.nature.sphere;
     const planet::PlanetSummary pSum = planet::planetMeta(sw.planet);
     const Position eye = game.physics.eye();
-    const geometry::Vec3 ecefGround = geometry::localToEcef(game.anchor, eye[0], column.ground, eye[2]);
+    const geometry::Vec3 ecefGround = geometry::localToEcef(game.anchor, eye[0], terrain::solidSurface(column), eye[2]);
     const planet::WorldSample sample = planet::sampleWorld(sw, ecefGround, game.terrainHint, &column);
     const geometry::Vec3 windLocal = geometry::ecefVectorToLocal(game.anchor, sample.wind);
     const bool hasOcean = pSum.hasOcean && sample.seaLevel > -50000.0;
@@ -190,7 +190,7 @@ void prepareWater(Game& game, Frame& frame, const terrain::TerrainColumn& column
 
     const double airTempC = sample.temperature - 273.15;
     // sample.temperature is evaluated at max(ground, sphereWaterSurface(column)) in SphereQuery.cpp (never at submerged seabed).
-    const double refAirElev = std::max(column.ground, terrain::waterSurface(column));
+    const double refAirElev = std::max(terrain::solidSurface(column), terrain::waterSurface(column));
     game.lastFreshwaterIce = sample.freshwaterIce;
     game.lastFreshwaterIceThicknessM = sample.freshwaterIceThicknessM;
     const double moved = std::hypot(eye[0] - game.waterFlowOrigin[0], eye[2] - game.waterFlowOrigin[2]);
@@ -299,12 +299,20 @@ void prepareWater(Game& game, Frame& frame, const terrain::TerrainColumn& column
         seaScale, pressureAnomalyPa, liquidRainMmH, chem, tideMean, game.waveForcing);
     // Pack ice damps wind-sea and ocean swell (Squire et al. 1995) while floating freely on astronomical tides.
     // Reuses the cached marine-point sea ice refreshed alongside waveForcing (zero per-frame terrain probes).
-    const double waveSeaIce = std::max(column.oceanConnected ? sample.seaIce : 0.0, game.waveForcingSeaIce);
+    const double waveSeaIce = std::max({column.oceanConnected ? sample.seaIce : 0.0, column.seaIceFraction, game.waveForcingSeaIce});
     if (waveSeaIce > 1e-4) {
-        const double iceAtten = 1.0 - 0.85 * std::clamp(waveSeaIce, 0.0, 1.0);
+        const double iceAtten = column.seaIceThicknessM > 0.0
+            ? std::clamp(1.0 - 0.96 * std::clamp(waveSeaIce, 0.0, 1.0), 0.02, 1.0)
+            : (1.0 - 0.85 * std::clamp(waveSeaIce, 0.0, 1.0));
         for (auto& band : next.components) band.amplitude *= iceAtten;
         next.significantHeight *= iceAtten;
         next.waveEnergy *= iceAtten * iceAtten;
+    }
+    if (column.seaIceThicknessM > 0.0) {
+        // Floating pack ice rides with the tide; clamp the liquid waterline at or below the
+        // slab's static seaLevel datum so high tides never flood over dry sea-ice freeboard.
+        next.tideHeight = std::min(next.tideHeight, 0.0);
+        next.barometricSurge = std::min(next.barometricSurge, 0.0);
     }
     if (game.waveAnchor && geometry::dot(game.waveAnchor->up, game.anchor.up) > 0.99985) {
         const geometry::Vec3 prev = geometry::ecefToLocal(*game.waveAnchor, ecefGround);

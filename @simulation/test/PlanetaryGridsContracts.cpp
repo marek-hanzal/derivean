@@ -1473,6 +1473,101 @@ void checkReviewerRegressions() {
                 std::abs(vSamp.preVolcanicCoverM - 450.0) < 1.0e-4,
                 "R9: planetVolcanicSurfaceSampler exposes real spatial glacier thickness to VolcanicCooling");
     }
+
+    // R10. Floating marine sea-ice slab (Archimedes buoyancy, open water below draft, TerrainBreakdown preservation).
+    {
+        planet::Planet p = planet::evolvePlanet(77, 0.0, grid::PlanetaryGridSpec::fromLevels(2, 2, 4));
+        const auto& g = *p.grid;
+        const size_t n = size_t(g.cells);
+        p.crust.magmaShare.assign(n, 0.0f);
+        p.crust.basement.assign(n, petrology::Basement::Oceanic);
+        p.topography.elevation.assign(n, -3000.0f);
+        p.crust.felsic.assign(n, 0.0);
+        p.crust.basalt.resize(n);
+        p.crust.sediment.resize(n);
+        p.crust.basaltSediment.assign(n, 0.0);
+        p.climate.temperature.assign(n, 245.0f);
+        p.climate.precipitation.assign(n, 0.2f);
+        p.ocean.seaLevel = 0.0;
+        p.ocean.salinity = 35.0;
+        p.ocean.oceanSalinity.assign(n, 35.0f);
+        p.ocean.oceanWet.assign(n, 1);
+        p.ocean.oceanMask.assign(n, 1.0f);
+        p.ocean.marinePoolLevel.assign(n, ocean::DryWaterLevel);
+        p.ocean.marineCellM3.resize(n);
+        double totalMarine = 0.0;
+        for (size_t i = 0; i < n; ++i) {
+            p.crust.basalt[i] = 7'000.0 * g.area[i];
+            p.crust.sediment[i] = 10.0 * (petrology::SedimentDensity / petrology::FelsicDensity) * g.area[i];
+            p.ocean.marineCellM3[i] = 3000.0 * g.area[i];
+            totalMarine += p.ocean.marineCellM3[i];
+        }
+        p.ocean.surfaceWater = totalMarine;
+        p.hydrology.freshwaterLevel.assign(n, ocean::DryWaterLevel);
+        p.ice.thicknessM.assign(n, 0.0f);
+        p.ocean.seaIce.assign(n, 1.0f);
+
+        const geometry::Vec3 u0 = g.centre[0];
+        terrain::TerrainBreakdown bd{};
+        const auto frozenCol = terrain::sampleTerrain(planet::planetTerrainContext(p), u0, nullptr, 0.0, &bd);
+        const double bdSum = bd.macroElevationM + bd.landformDFelsicM + bd.landformDBasaltM + bd.landformDCoverM
+                           + bd.impactOffsetM + bd.glacierIceM + bd.volcanicDepositOffsetM;
+        require(std::abs(frozenCol.ground - (-3000.0)) < 1.0e-4 &&
+                std::abs(bdSum - bd.finalGroundM) <= 1.0e-9 &&
+                std::abs(bd.finalGroundM - frozenCol.ground) <= 1.0e-9,
+                "R10: deep frozen ocean preserves seabed ground elevation and TerrainBreakdown layer-sum identity");
+        require(frozenCol.iceThicknessM == 0.0 &&
+                std::abs(frozenCol.seaIceFraction - 1.0) < 1.0e-6 &&
+                frozenCol.seaIceThicknessM >= 2.0 &&
+                frozenCol.seaIceTopM > frozenCol.seaLevel &&
+                frozenCol.seaIceBottomM < frozenCol.seaLevel &&
+                frozenCol.seaIceBottomM > frozenCol.ground + 2900.0 &&
+                std::abs(terrain::solidSurface(frozenCol) - frozenCol.seaIceTopM) < 1.0e-9 &&
+                terrain::surfaceMaterial(frozenCol) == material::Material::Ice,
+                "R10: consolidated seaIce=1.0 forms a floating Archimedes Ice slab above seaLevel over deep ocean");
+        const double freeboardFrac = (frozenCol.seaIceTopM - frozenCol.seaLevel) / frozenCol.seaIceThicknessM;
+        const double draftFrac = (frozenCol.seaLevel - frozenCol.seaIceBottomM) / frozenCol.seaIceThicknessM;
+        require(std::abs(draftFrac - (917.0 / 1025.0)) < 1.0e-6 &&
+                std::abs(freeboardFrac - (108.0 / 1025.0)) < 1.0e-6,
+                "R10: sea-ice freeboard and draft obey exact Archimedes hydrostatic buoyancy (917/1025)");
+        require(terrain::solidAt(frozenCol, u0, frozenCol.seaIceTopM + 0.1) == material::Material::Air &&
+                terrain::solidAt(frozenCol, u0, frozenCol.seaIceTopM - 0.05) == material::Material::Ice &&
+                terrain::solidAt(frozenCol, u0, frozenCol.seaLevel) == material::Material::Ice &&
+                terrain::solidAt(frozenCol, u0, frozenCol.seaIceBottomM + 0.05) == material::Material::Ice &&
+                terrain::solidAt(frozenCol, u0, frozenCol.seaIceBottomM - 0.25) == material::Material::Air &&
+                terrain::solidAt(frozenCol, u0, -1500.0) == material::Material::Air &&
+                terrain::solidAt(frozenCol, u0, -3005.0) != material::Material::Air &&
+                terrain::solidAt(frozenCol, u0, -3005.0) != material::Material::Ice,
+                "R10: solidAt returns Ice inside [seaIceBottomM, seaIceTopM], open Air/water below draft, and rock at seabed");
+
+        // Marginal unconsolidated brash ice (< 0.50) does not materialize a solid walkable slab.
+        p.ocean.seaIce.assign(n, 0.25f);
+        const auto brashCol = terrain::sampleTerrain(planet::planetTerrainContext(p), u0);
+        require(std::abs(brashCol.seaIceFraction - 0.25) < 1.0e-6 &&
+                brashCol.seaIceThicknessM == 0.0 &&
+                terrain::solidAt(brashCol, u0, 0.0) == material::Material::Air,
+                "R10: sparse brash seaIce=0.25 remains open non-solid ocean");
+
+        // Open warm ocean (seaIce = 0.0) remains completely open liquid water above seafloor.
+        p.ocean.seaIce.assign(n, 0.0f);
+        const auto openCol = terrain::sampleTerrain(planet::planetTerrainContext(p), u0);
+        require(openCol.seaIceFraction == 0.0 &&
+                openCol.seaIceThicknessM == 0.0 &&
+                openCol.seaIceTopM == ocean::DryWaterLevel &&
+                std::abs(terrain::solidSurface(openCol) - openCol.ground) < 1.0e-9 &&
+                terrain::solidAt(openCol, u0, 0.0) == material::Material::Air &&
+                terrain::solidAt(openCol, u0, -1.0) == material::Material::Air,
+                "R10: seaIce=0.0 stays completely open ocean with zero floating ice");
+
+        // Shallow shelf caps draft at seafloor without overlapping rock.
+        p.topography.elevation.assign(n, -0.5f);
+        p.ocean.seaIce.assign(n, 1.0f);
+        const auto shallowCol = terrain::sampleTerrain(planet::planetTerrainContext(p), u0);
+        require(shallowCol.seaIceThicknessM > 0.0 &&
+                shallowCol.seaIceTopM > shallowCol.seaLevel &&
+                shallowCol.seaIceBottomM >= shallowCol.ground - 1.0e-9,
+                "R10: shallow frozen shelf caps floating sea-ice draft cleanly at seabed");
+    }
 }
 
 } // namespace
