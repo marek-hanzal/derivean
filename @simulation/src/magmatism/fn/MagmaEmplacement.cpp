@@ -34,7 +34,10 @@ void emplaceHeatPipesBlock(const HeatPipesContext& ctx, int begin, int end,
     const auto& grid = ctx.grid;
     const int cells = grid.cells;
 
+    const bool hasWaterAtVent = !waterAtVent.empty();
+    const bool hasArcWater = !arcWaterAbsorbed.empty();
     for (int i = begin; i < end; ++i) {
+        if (hasWaterAtVent) waterAtVent[std::size_t(i)] = 0.0;
         auto& hot = ctx.crust.magmaticCrust[i];
         const double depth = ctx.lid.solidLid[i];
         if (depth <= 0.0) {
@@ -52,7 +55,7 @@ void emplaceHeatPipesBlock(const HeatPipesContext& ctx, int begin, int end,
         const double volume = fraction * arrival[i].magma.volume;
         const double enthalpy = fraction * arrival[i].magma.enthalpy;
         const double mantleWater = waterPerSourceVolume * arrival[i].waterSourceVolume;
-        const double arcSlabWater = arcWaterAbsorbed[std::size_t(i)];
+        const double arcSlabWater = hasArcWater ? arcWaterAbsorbed[std::size_t(i)] : 0.0;
         const double water = mantleWater + arcSlabWater;
         if (volume <= 0.0 && hot.intrusion.volume <= 0.0 && hot.lava.volume <= 0.0 && hot.felsic.volume <= 0.0
             && hot.intrusion.carbonMol <= 0.0 && hot.lava.carbonMol <= 0.0 && hot.felsic.carbonMol <= 0.0) continue;
@@ -81,8 +84,10 @@ void emplaceHeatPipesBlock(const HeatPipesContext& ctx, int begin, int end,
         const double arcMantleWater = volume > 0.0 ? mantleWater * (arcPart / volume) : 0.0;
         const double bgMantleWater = std::max(0.0, mantleWater - ridgeMantleWater - arcMantleWater);
         const double arcTotalWater = arcMantleWater + arcSlabWater;
-        const mantle::PlumeSample plumeHit = volume > 0.0
-            ? mantle::samplePlumeAt(mantle, grid.centre[std::size_t(i)]) : mantle::PlumeSample{};
+        const mantle::PlumeSample plumeHit{
+            .excessKelvin = arrival[i].plumeExcessK,
+            .plumeId = arrival[i].plumeId,
+        };
         const auto ext = computeStreamExtrusion(
             ctx, i, arrival[i], plumeHit, volume, enthalpy, ridgeOpenPart, arcPart, bgPart,
             ridgeMantleWater, arcTotalWater, arcSlabWater, bgMantleWater,

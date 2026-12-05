@@ -45,6 +45,7 @@ struct RegionalColumn {
     double runoff{};
     float solid{};
     bool stable{};
+    bool deepOceanOwner{}; // true when owner and its 2-ring are uniformly open ocean below seaLevel - 1 m
 };
 
 struct LandformFlow {
@@ -68,6 +69,7 @@ struct LandformWorkspace {
     std::vector<int32_t> sourceHint;
     std::vector<uint8_t> trace;
     std::vector<uint8_t> affected;
+    std::vector<uint8_t> pureOceanSkipped;
     std::vector<int32_t> affectedOwners;
     std::vector<LandformColumn> columns;
     std::vector<uint8_t> dirtyOwner;

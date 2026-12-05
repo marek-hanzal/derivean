@@ -29,6 +29,9 @@ struct FlowGraph {
     std::vector<uint8_t> visited;
     std::vector<std::pair<double, int32_t>> heap;
     std::vector<int32_t> pitQueue;
+    std::vector<std::vector<std::pair<double, int32_t>>> blockSeeds;
+    std::vector<int32_t> blockDrains;
+    int32_t totalDrains{};
 };
 
 template<class Fn>

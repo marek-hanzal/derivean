@@ -33,9 +33,9 @@ MeltSupply collectAndScaleMeltDemand(const HeatPipesContext& ctx,
 
     auto& arrival = ws.arrival;
     auto& demand = ws.demand;
-    arrival.assign(std::size_t(cells), MeltSupply{});
     demand.assign(std::size_t(blocks), MeltSupply{});
     if (canExtract) {
+        arrival.resize(std::size_t(cells));
         const double solidMantleMass = mantle::mantleSolidMassKgM2(ctx.mantlePotentialKelvin) * planetArea;
         const double mantleWaterFraction = solidMantleMass > 0.0
             ? std::clamp(ctx.water.trappedWater * physics::LiquidEquivalentDensity / solidMantleMass, 0.0, 0.05)
@@ -64,8 +64,11 @@ MeltSupply collectAndScaleMeltDemand(const HeatPipesContext& ctx,
                 total.carbonSourceVolume += arrival[i].carbonSourceVolume;
                 total.buoyantVolume += arrival[i].buoyantVolume;
                 total.buoyantEnthalpy += arrival[i].buoyantEnthalpy;
+                total.arcDissolvedWaterM3 += arrival[i].arcDissolvedWaterM3;
             }
         });
+    } else {
+        arrival.assign(std::size_t(cells), MeltSupply{});
     }
     MeltSupply requested;
     for (const auto& part : demand) {
@@ -75,6 +78,7 @@ MeltSupply collectAndScaleMeltDemand(const HeatPipesContext& ctx,
         requested.carbonSourceVolume += part.carbonSourceVolume;
         requested.buoyantVolume += part.buoyantVolume;
         requested.buoyantEnthalpy += part.buoyantEnthalpy;
+        requested.arcDissolvedWaterM3 += part.arcDissolvedWaterM3;
     }
     if (requested.buoyantVolume > 0.0 && requested.buoyantEnthalpy > 0.0) {
         const double mantleFluxW = std::max(0.0, ctx.mantleHeatFlux);
@@ -118,6 +122,7 @@ MeltSupply collectAndScaleMeltDemand(const HeatPipesContext& ctx,
                     total.carbonSourceVolume += s.carbonSourceVolume;
                     total.buoyantVolume += s.buoyantVolume;
                     total.buoyantEnthalpy += s.buoyantEnthalpy;
+                    total.arcDissolvedWaterM3 += s.arcDissolvedWaterM3;
                 }
             });
             for (const auto& part : demand) {
@@ -127,6 +132,7 @@ MeltSupply collectAndScaleMeltDemand(const HeatPipesContext& ctx,
                 requested.carbonSourceVolume += part.carbonSourceVolume;
                 requested.buoyantVolume += part.buoyantVolume;
                 requested.buoyantEnthalpy += part.buoyantEnthalpy;
+                requested.arcDissolvedWaterM3 += part.arcDissolvedWaterM3;
             }
         }
     }

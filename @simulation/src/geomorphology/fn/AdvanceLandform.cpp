@@ -60,7 +60,7 @@ void advanceLandform(AdvanceLandformContext& ctx, core::Workers* workers, double
             std::shared_ptr<channels::Channels> channels;
             bool changed = false;
             if (stepYears > 0.0) {
-                channels = channels::evolveChannels(chCtx, *ctx.landform, ctx.landform->channels.get(), {}, nullptr, stepYears);
+                channels = channels::evolveChannels(chCtx, *ctx.landform, ctx.landform->channels.get(), {}, nullptr, stepYears, workers);
                 changed = !channels || channels->cuts != prevCuts;
                 if (changed && channels && !channels->cuts.empty()) channels::indexChannels(*ctx.grid, *channels);
             } else {
@@ -115,28 +115,16 @@ void advanceLandform(AdvanceLandformContext& ctx, core::Workers* workers, double
             const int source = grid::locateCellUnit(*ctx.grid, p, i);
             sourceHint[size_t(i)] = source;
             uint8_t hit = previous->active[size_t(source)];
-            if (!hit) {
-                for (int neighbor : ctx.grid->neighbors[size_t(source)]) {
-                    if (neighbor >= 0 && previous->active[size_t(neighbor)]) {
-                        hit = 1;
-                        break;
-                    }
-                }
-            }
+            if (!hit) for (int nb : ctx.grid->neighbors[size_t(source)])
+                if (nb >= 0 && previous->active[size_t(nb)]) { hit = 1; break; }
             trace[size_t(i)] = hit;
         }
     });
     if (moving) parallel(coarseCount, 512, [&](int begin, int end) {
         for (int i = begin; i < end; ++i) {
             uint8_t hit = trace[size_t(i)];
-            if (!hit) {
-                for (int neighbor : ctx.grid->neighbors[size_t(i)]) {
-                    if (neighbor >= 0 && trace[size_t(neighbor)]) {
-                        hit = 1;
-                        break;
-                    }
-                }
-            }
+            if (!hit) for (int nb : ctx.grid->neighbors[size_t(i)])
+                if (nb >= 0 && trace[size_t(nb)]) { hit = 1; break; }
             affected[size_t(i)] = hit;
         }
     });
@@ -172,13 +160,23 @@ void advanceLandform(AdvanceLandformContext& ctx, core::Workers* workers, double
     const auto previousCuts = previous ? previous->channels.get() : nullptr;
     if (routing) {
         ws.columns.resize(size_t(n));
+        ws.pureOceanSkipped.assign(size_t(coarseCount), 0);
         auto& columns = ws.columns;
+        const landform::LandformColumn deepOceanCol{
+            {}, float(ctx.ocean.seaLevel) - 1.0f, 0.0f, float(ctx.ocean.seaLevel), -1.0f, true, false, true, true};
         {
             profile::ScopedTimer t(prof ? &prof->landformAdvectUs : nullptr);
             parallel(coarseCount, 128, [&](int begin, int end) {
                 for (int owner = begin; owner < end; ++owner) {
-                    int32_t hint = moving ? sourceHint[size_t(owner)] : owner;
-                    int32_t lastCoarseFace = -1;
+                    const auto& ex = ctx.hydrology.landformExchange[size_t(owner)];
+                    const bool noEx = ex.removedM3 == std::array<double, 4>{} && ex.depositedM3 == std::array<double, 2>{};
+                    const bool noPrev = !previous || (moving ? !affected[size_t(owner)] : !previous->active[size_t(owner)]);
+                    if (regional[size_t(owner)].deepOceanOwner && noEx && noPrev) {
+                        ws.pureOceanSkipped[size_t(owner)] = 1;
+                        for (int vertex : landform::ownedVertices(detail, owner)) columns[size_t(vertex)] = deepOceanCol;
+                        continue;
+                    }
+                    int32_t hint = moving ? sourceHint[size_t(owner)] : owner, lastCoarseFace = -1;
                     for (int vertex : landform::ownedVertices(detail, owner))
                         columns[size_t(vertex)] = prepareVertex(vertex, hint, lastCoarseFace);
                 }
@@ -190,12 +188,16 @@ void advanceLandform(AdvanceLandformContext& ctx, core::Workers* workers, double
             profile::ScopedTimer t(prof ? &prof->landformRouteUs : nullptr);
             flow = landform::routeLandformRunoff(detail, columns, next->relief, workers, &drainage);
         }
-        channels = channels::evolveChannels(chCtx, *next, previousCuts, ctx.hydrology.landformExchange, &drainage, stepYears);
-        auto cutBulk = channels ? channels::channelCutBulkByOwner(*ctx.grid, *channels)
-                                : std::vector<std::array<double, 4>>{};
+        channels = channels::evolveChannels(chCtx, *next, previousCuts, ctx.hydrology.landformExchange, &drainage, stepYears, workers);
+        auto cutBulk = channels ? channels::channelCutBulkByOwner(*ctx.grid, *channels) : std::vector<std::array<double, 4>>{};
         parallel(coarseCount, 128, [&](int begin, int end) {
             for (int i = begin; i < end; ++i) {
                 const auto targetCut = cutBulk.empty() ? std::array<double, 4>{} : cutBulk[size_t(i)];
+                if (ws.pureOceanSkipped[size_t(i)]) {
+                    if (targetCut == std::array<double, 4>{}) continue;
+                    for (int v : landform::ownedVertices(detail, i))
+                        columns[size_t(v)] = landform::readColumn(colCtx, detail, regional, v, grid::detailAnchorAt(detail, v));
+                }
                 detail::placeRegionalExchange(detail, columns, flow, ctx.hydrology.landformExchange[size_t(i)],
                                               *next, i, ctx.ocean.seaLevel, targetCut, ctx.ocean.oceanWet);
             }
@@ -209,16 +211,14 @@ void advanceLandform(AdvanceLandformContext& ctx, core::Workers* workers, double
         auto& affectedOwners = ws.affectedOwners;
         affectedOwners.clear();
         for (int i = 0; i < coarseCount; ++i) if (affected[size_t(i)]) affectedOwners.push_back(i);
-        // Advect relief FIRST so evolveChannels sees true advected bed.relief (never all-zeros).
         parallel(int(affectedOwners.size()), 32, [&](int begin, int end) {
             for (int idx = begin; idx < end; ++idx) {
                 const int owner = affectedOwners[size_t(idx)];
                 int32_t hint = sourceHint[size_t(owner)], lastCoarseFace = -1;
-                for (int v : landform::ownedVertices(detail, owner))
-                    columns[size_t(v)] = prepareVertex(v, hint, lastCoarseFace);
+                for (int v : landform::ownedVertices(detail, owner)) columns[size_t(v)] = prepareVertex(v, hint, lastCoarseFace);
             }
         });
-        channels = channels::evolveChannels(chCtx, *next, previousCuts, {}, nullptr, stepYears);
+        channels = channels::evolveChannels(chCtx, *next, previousCuts, {}, nullptr, stepYears, workers);
         auto cutBulk = channels ? channels::channelCutBulkByOwner(*ctx.grid, *channels)
                                 : std::vector<std::array<double, 4>>{};
         for (int i = 0; i < coarseCount; ++i) {

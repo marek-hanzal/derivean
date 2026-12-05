@@ -5,12 +5,13 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <vector>
 
 namespace derivean::isostasy {
 namespace {
 
-constexpr int BaseMgLevel = 2;
+constexpr int BaseMgLevel = 1;
 
 void initLevelTopology(FlexMgLevel& lv, const std::shared_ptr<const grid::IcoGrid>& g) {
     lv.grid = g;
@@ -74,6 +75,74 @@ void buildTransferMaps(FlexMgLevel& fine, const FlexMgLevel& coarse) {
     }
 }
 
+void factorizeCoarseCholesky(FlexMgLevel& lv) {
+    const int n = lv.grid->cells;
+    const size_t ns = size_t(n);
+    lv.cholL.assign(ns * ns, 0.0);
+    lv.cholInvDiag.resize(ns);
+    lv.choleskyReady = false;
+    const auto& wArr = lv.useBroken ? lv.weights : lv.baseWeights;
+    const double* area = lv.grid->area.data();
+    const double* invA = lv.invArea.data();
+    const double* rig = lv.rigidity.data();
+    const double* kNorm = lv.kNorm.data();
+    double* L = lv.cholL.data();
+
+    // Assemble symmetric positive-definite M = diag(A) K + G diag(R / A) G into lower triangle.
+    for (int i = 0; i < n; ++i) L[size_t(i) * ns + size_t(i)] = area[i] * kNorm[i];
+    for (int k = 0; k < n; ++k) {
+        const double coeff = rig[k] * invA[k];
+        if (!(coeff > 0.0)) continue;
+        int idx[7];
+        double val[7];
+        int cnt = 1;
+        idx[0] = k;
+        double sumW = 0.0;
+        const auto& w = wArr[size_t(k)];
+        const auto& nb = lv.nbrs[size_t(k)];
+        const int deg = lv.grid->degree[size_t(k)];
+        for (int m = 0; m < deg; ++m) {
+            const double wm = w[size_t(m)];
+            if (wm == 0.0) continue;
+            sumW += wm;
+            idx[cnt] = nb[size_t(m)];
+            val[cnt] = -wm;
+            ++cnt;
+        }
+        if (cnt == 1) continue;
+        val[0] = sumW;
+        for (int a = 0; a < cnt; ++a) {
+            const double ca = coeff * val[a];
+            const int ia = idx[a];
+            for (int b = a; b < cnt; ++b) {
+                const int ib = idx[b];
+                const int r = ia >= ib ? ia : ib;
+                const int c = ia >= ib ? ib : ia;
+                L[size_t(r) * ns + size_t(c)] += ca * val[b];
+            }
+        }
+    }
+
+    // Row-major LL^T Cholesky factorization (vectorizable contiguous inner products).
+    double* invD = lv.cholInvDiag.data();
+    for (int i = 0; i < n; ++i) {
+        double* Li = L + size_t(i) * ns;
+        for (int j = 0; j < i; ++j) {
+            const double* Lj = L + size_t(j) * ns;
+            double sum = Li[j];
+            for (int k = 0; k < j; ++k) sum -= Li[k] * Lj[k];
+            Li[j] = sum * invD[j];
+        }
+        double diag = Li[i];
+        for (int k = 0; k < i; ++k) diag -= Li[k] * Li[k];
+        if (!(diag > 0.0) || !std::isfinite(diag)) return;
+        const double d = std::sqrt(diag);
+        Li[i] = d;
+        invD[i] = 1.0 / d;
+    }
+    lv.choleskyReady = true;
+}
+
 } // namespace
 
 std::shared_ptr<FlexMultigridHierarchy> ensureFlexMultigrid(const grid::IcoGrid& fineGrid,
@@ -94,20 +163,24 @@ std::shared_ptr<FlexMultigridHierarchy> ensureFlexMultigrid(const grid::IcoGrid&
 
 void prepareFlexMultigridOperators(FlexMultigridHierarchy& mg, std::span<const double> fineK,
                                    std::span<const double> fineRig, std::span<const double> fineInvDiag,
+                                   std::span<const std::array<double, 6>> fineWeights,
                                    std::span<const uint8_t> fineBroken, bool anyBroken, core::Workers* workers) {
     auto& f0 = mg.levels[0];
     const size_t n0 = size_t(f0.grid->cells);
+    const bool useBroken = anyBroken && fineBroken.size() == f0.grid->edges.size();
+    if (mg.operatorValid && f0.useBroken == useBroken
+        && std::memcmp(f0.kNorm.data(), fineK.data(), n0 * sizeof(double)) == 0
+        && std::memcmp(f0.rigidity.data(), fineRig.data(), n0 * sizeof(double)) == 0
+        && (!useBroken || std::memcmp(f0.broken.data(), fineBroken.data(), fineBroken.size()) == 0)) {
+        return;
+    }
     std::copy_n(fineK.data(), n0, f0.kNorm.data());
     std::copy_n(fineRig.data(), n0, f0.rigidity.data());
     std::copy_n(fineInvDiag.data(), n0, f0.invDiag.data());
-    f0.useBroken = anyBroken && fineBroken.size() == f0.grid->edges.size();
+    f0.useBroken = useBroken;
     if (f0.useBroken) {
         std::copy_n(fineBroken.data(), fineBroken.size(), f0.broken.data());
-        for (int i = 0; i < f0.grid->cells; ++i) {
-            f0.weights[size_t(i)] = f0.baseWeights[size_t(i)];
-            for (int k = 0; k < f0.grid->degree[size_t(i)]; ++k)
-                if (f0.broken[size_t(f0.grid->cellEdges[size_t(i)][size_t(k)])]) f0.weights[size_t(i)][size_t(k)] = 0.0;
-        }
+        std::copy_n(fineWeights.data(), n0, f0.weights.data());
     }
     for (size_t idx = 0; idx + 1 < mg.levels.size(); ++idx) {
         const auto& fl = mg.levels[idx];
@@ -163,6 +236,8 @@ void prepareFlexMultigridOperators(FlexMultigridHierarchy& mg, std::span<const d
             cl.invDiag[ui] = 1.0 / std::max(cl.kNorm[ui], diag);
         }
     }
+    factorizeCoarseCholesky(mg.levels.back());
+    mg.operatorValid = true;
 }
 
 } // namespace derivean::isostasy

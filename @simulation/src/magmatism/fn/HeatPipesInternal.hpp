@@ -99,7 +99,8 @@ double exsolveCarbon(tectonics::MagmaticStock& melt, double pressurePa, double d
 tectonics::MagmaticStock remeltBasalt(const tectonics::MagmaticStock& cooling, double layerVolume, double surfaceKelvin);
 
 double absorbArcSlabWater(const HeatPipesContext& ctx, std::span<const MeltSupply> arrival,
-                          double fraction, std::vector<double>& arcWaterAbsorbed);
+                          double fraction, double totalArcWant, int cellsPerBlock, int blocks,
+                          core::Workers* workers, std::vector<double>& arcWaterAbsorbed);
 
 StreamExtrusionResult computeStreamExtrusion(
     const HeatPipesContext& ctx, int cell, const MeltSupply& supply, const mantle::PlumeSample& plumeHit,

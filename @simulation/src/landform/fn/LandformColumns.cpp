@@ -26,7 +26,15 @@ std::span<const int32_t> ownedVertices(const grid::DetailGrid& detail, int owner
 void buildRegionalColumns(const LandformColumnContext& ctx, const grid::DetailGrid& detail,
                           bool routing, core::Workers* workers, std::vector<RegionalColumn>& columns) {
     const auto& grid = ctx.grid;
-    columns.resize(size_t(grid.cells));
+    const int n = grid.cells;
+    columns.resize(size_t(n));
+    const bool hasSea = ctx.ocean.seaLevel != ocean::DryWaterLevel;
+    const double deepSeaCutoff = ctx.ocean.seaLevel - 1.0;
+    static thread_local std::vector<uint8_t> tlsOpenOcean, tlsRingOcean;
+    auto& openOcean = tlsOpenOcean;
+    auto& ringOcean = tlsRingOcean;
+    openOcean.resize(size_t(n));
+    ringOcean.resize(size_t(n));
     const auto build = [&](int begin, int end) {
         for (int i = begin; i < end; ++i) {
             const double inverseArea = 1.0 / grid.area[i];
@@ -41,6 +49,9 @@ void buildRegionalColumns(const LandformColumnContext& ctx, const grid::DetailGr
             column.solid = ctx.crust.magmaShare[i] < 0.35f ? 1.0f : 0.0f;
             column.stable = column.solid > 0.0f && (column.head != ocean::DryWaterLevel
                 || ctx.ocean.seaLevel == ocean::DryWaterLevel || ctx.topography.elevation[i] > ctx.ocean.seaLevel);
+            column.deepOceanOwner = false;
+            openOcean[size_t(i)] = (hasSea && column.stable && column.head == ctx.ocean.seaLevel
+                && double(ctx.topography.elevation[i]) < deepSeaCutoff) ? 1 : 0;
             column.runoff = 0.0;
             if (!routing) continue;
             const float kelvin = ctx.temperature[i];
@@ -48,8 +59,36 @@ void buildRegionalColumns(const LandformColumnContext& ctx, const grid::DetailGr
             column.runoff = hydrology::runoffOf(ctx.precipitation[i], kelvin - 273.15f) * detail.runoffAreaScale[i];
         }
     };
-    if (workers && grid.cells >= 1024) workers->parallelFor(grid.cells, build, 256);
-    else build(0, grid.cells);
+    if (workers && n >= 1024) workers->parallelFor(n, build, 256);
+    else build(0, n);
+    if (!hasSea) return;
+    const auto passRing = [&](int begin, int end) {
+        for (int i = begin; i < end; ++i) {
+            uint8_t ok = openOcean[size_t(i)];
+            if (ok) {
+                for (int k = 0; k < grid.degree[size_t(i)]; ++k)
+                    if (!openOcean[size_t(grid.neighbors[size_t(i)][size_t(k)])]) { ok = 0; break; }
+            }
+            ringOcean[size_t(i)] = ok;
+        }
+    };
+    const auto passDeep = [&](int begin, int end) {
+        for (int i = begin; i < end; ++i) {
+            bool ok = ringOcean[size_t(i)] != 0;
+            if (ok) {
+                for (int k = 0; k < grid.degree[size_t(i)]; ++k)
+                    if (!ringOcean[size_t(grid.neighbors[size_t(i)][size_t(k)])]) { ok = false; break; }
+            }
+            columns[size_t(i)].deepOceanOwner = ok;
+        }
+    };
+    if (workers && n >= 2048) {
+        workers->parallelFor(n, passRing, 256);
+        workers->parallelFor(n, passDeep, 256);
+    } else {
+        passRing(0, n);
+        passDeep(0, n);
+    }
 }
 
 LandformColumn readColumn(const LandformColumnContext& ctx, const grid::DetailGrid& detail,
@@ -57,6 +96,22 @@ LandformColumn readColumn(const LandformColumnContext& ctx, const grid::DetailGr
     const auto& owner = regional[detail.anchors[vertex].owner];
     LandformColumn column;
     column.ground = float(grid::sampleField(ctx.topography.elevation, anchor));
+    if (owner.deepOceanOwner) {
+        for (size_t k = 0; k < anchor.v.size(); ++k) {
+            const double weight = anchor.w[k];
+            if (weight <= 0.0) continue;
+            const auto& source = regional[anchor.v[k]];
+            for (size_t layer = 0; layer < column.base.size(); ++layer)
+                column.base[layer] += float(weight * source.base[layer]);
+        }
+        column.head = float(ctx.ocean.seaLevel);
+        column.dryOrWetMargin = column.ground - column.head;
+        column.submerged = true;
+        column.solid = true;
+        column.stableBasin = true;
+        column.coastalMarine = false;
+        return column;
+    }
     column.stableBasin = true;
     const bool hasSea = ctx.ocean.seaLevel != ocean::DryWaterLevel;
     bool marineCoastEligible = hasSea;
@@ -70,7 +125,9 @@ LandformColumn readColumn(const LandformColumnContext& ctx, const grid::DetailGr
         marineCoastEligible &= source.solid > 0.0f &&
             ((source.head == ocean::DryWaterLevel && source.stable) || (hasSea && source.head == ctx.ocean.seaLevel));
     };
-    const size_t dominant = size_t(std::max_element(anchor.w.begin(), anchor.w.end()) - anchor.w.begin());
+    size_t dominant = 0;
+    if (anchor.w[1] > anchor.w[dominant]) dominant = 1;
+    if (anchor.w[2] > anchor.w[dominant]) dominant = 2;
     double head = regional[anchor.v[dominant]].head;
     double solid = 0.0;
     double wetWeight = 0.0;

@@ -36,7 +36,7 @@ HeatPipeResult stepHeatPipes(const HeatPipesContext& ctx, double dtYears, core::
     const auto& grid = ctx.grid;
     const int cells = grid.cells;
     constexpr double planetArea = 4.0 * std::numbers::pi * geometry::PlanetRadius * geometry::PlanetRadius;
-    const int cellsPerBlock = cells <= 8192 ? 256 : 1024;
+    const int cellsPerBlock = cells <= 16384 ? 256 : 512;
     const int blocks = (cells + cellsPerBlock - 1) / cellsPerBlock;
     // Both reductions use fixed spatial blocks and a fixed merge order.
     const auto forBlocks = [&](const auto& work) {
@@ -76,8 +76,9 @@ HeatPipeResult stepHeatPipes(const HeatPipesContext& ctx, double dtYears, core::
 
     auto& arcWaterAbsorbed = tlsHp.arcWaterAbsorbed;
     const double totalArcWaterAbsorbed = canExtract
-        ? absorbArcSlabWater(ctx, arrival, fraction, arcWaterAbsorbed)
-        : (arcWaterAbsorbed.assign(std::size_t(cells), 0.0), 0.0);
+        ? absorbArcSlabWater(ctx, arrival, fraction, requested.arcDissolvedWaterM3,
+                             cellsPerBlock, blocks, workers, arcWaterAbsorbed)
+        : (arcWaterAbsorbed.clear(), 0.0);
 
     const double diffusionDepth = std::sqrt(mantle::SilicateThermalDiffusivity * seconds);
     ctx.crust.magmaticCrust.resize(cells);
@@ -89,7 +90,7 @@ HeatPipeResult stepHeatPipes(const HeatPipesContext& ctx, double dtYears, core::
     auto& blockErupted = tlsHp.blockErupted;
     auto& blockActive = tlsHp.blockActive;
     transfers.assign(std::size_t(blocks), MeltTransfer{});
-    waterAtVent.assign(ctx.ocean.marineCellM3.size(), 0.0);
+    waterAtVent.resize(ctx.ocean.marineCellM3.size());
     blockErupted.assign(std::size_t(blocks), 0.0);
     blockActive.resize(std::size_t(blocks));
     for (auto& v : blockActive) v.clear();
@@ -134,7 +135,8 @@ HeatPipeResult stepHeatPipes(const HeatPipesContext& ctx, double dtYears, core::
     ctx.ocean.surfaceWater += waterExsolved;
     if (waterExsolved > 0.0)
         for (std::size_t cell = 0; cell < waterAtVent.size(); ++cell)
-            ocean::placeSurfaceWater(ctx.ocean, ctx.freshwaterCellM3, ctx.freshwaterVolume, cell, waterAtVent[cell]);
+            if (waterAtVent[cell] > 0.0)
+                ocean::placeSurfaceWater(ctx.ocean, ctx.freshwaterCellM3, ctx.freshwaterVolume, cell, waterAtVent[cell]);
 
     const double carbonAvailable = carbonBeforeMagma + drawnCarbon;
     const double carbonAccounted = carbonInMagma + carbonExsolved + carbonToMantle;

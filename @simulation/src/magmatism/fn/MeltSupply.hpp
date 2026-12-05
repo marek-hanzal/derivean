@@ -4,6 +4,7 @@
 #include "tectonics/type/MagmaticCrust.hpp"
 #include "tectonics/type/TectonicsState.hpp"
 
+#include <cstdint>
 #include <span>
 
 namespace derivean::grid { struct IcoGrid; }
@@ -30,6 +31,8 @@ struct MeltSupply {
     double ridgeOpenRoofM{};      // m axial melting roof depth (max of Moho load and conductive lid)
     double ridgeDikeRoofM{};      // m axial brittle dike roof above the spreading-axis magma lens
     double arcDissolvedWaterM3{}; // m³ slab-derived H2O dissolved in primary hydrous arc melt
+    uint64_t plumeId{};           // dominant discrete plume conduit ID sampled at this cell (0 if none)
+    double plumeExcessK{};        // K sampled discrete plume thermal excess at this cell
 };
 
 struct MeltSupplyContext {

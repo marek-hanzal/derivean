@@ -1,6 +1,8 @@
 #include "isostasy/fn/FlexuralMultigrid.hpp"
 
 #include "core/service/Workers.hpp"
+#include "isostasy/fn/FlexuralKernels.hpp"
+#include "rheology/fn/LidBlockSchedule.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -8,87 +10,37 @@
 namespace derivean::isostasy {
 namespace {
 
-constexpr double SmootherOmega = 0.45; // < 2 / rho(D^{-1} A) (~0.62 for 4th-order biharmonic) -> strictly SPD
-
-void applyLevelOp(const FlexMgLevel& lv, const double* in, double* tmp, double* out, core::Workers* workers) {
-    const int n = lv.grid->cells;
-    const auto& wArr = lv.useBroken ? lv.weights : lv.baseWeights;
-    const auto* nbrPtr = lv.nbrs.data();
-    const auto* wPtr = wArr.data();
-    const double* invA = lv.invArea.data();
-    const double* rig = lv.rigidity.data();
-    const double* k = lv.kNorm.data();
-
-    auto pass1 = [&](int begin, int end) {
-        for (int i = begin; i < end; ++i) {
-            const auto& nb = nbrPtr[i];
-            const auto& w = wPtr[i];
-            const double ci = in[i];
-            const double s = w[0] * (in[nb[0]] - ci) + w[1] * (in[nb[1]] - ci) + w[2] * (in[nb[2]] - ci)
-                           + w[3] * (in[nb[3]] - ci) + w[4] * (in[nb[4]] - ci) + w[5] * (in[nb[5]] - ci);
-            tmp[i] = rig[i] * (s * invA[i]);
-        }
-    };
-    auto pass2 = [&](int begin, int end) {
-        for (int i = begin; i < end; ++i) {
-            const auto& nb = nbrPtr[i];
-            const auto& w = wPtr[i];
-            const double si = tmp[i];
-            const double s = w[0] * (tmp[nb[0]] - si) + w[1] * (tmp[nb[1]] - si) + w[2] * (tmp[nb[2]] - si)
-                           + w[3] * (tmp[nb[3]] - si) + w[4] * (tmp[nb[4]] - si) + w[5] * (tmp[nb[5]] - si);
-            out[i] = k[i] * in[i] + s * invA[i];
-        }
-    };
-    if (workers && n >= 2048) {
-        workers->parallelFor(n, pass1, 256);
-        workers->parallelFor(n, pass2, 256);
-    } else {
-        pass1(0, n);
-        pass2(0, n);
-    }
+void applyLevelPass1(const FlexMgLevel& lv, const double* in, double* tmp, int b, int e) {
+    detail::flexPass1Range(lv.nbrs.data(), (lv.useBroken ? lv.weights : lv.baseWeights).data(),
+                           lv.invArea.data(), lv.rigidity.data(), in, tmp, b, e);
 }
 
-void smoothJacobi(FlexMgLevel& lv, bool zeroInitial, core::Workers* workers) {
+void solveCoarseExactCg(FlexMgLevel& lv, const double* __restrict rhs, double* __restrict u) {
     const int n = lv.grid->cells;
-    if (zeroInitial) {
-        auto s0 = [&](int b, int e) {
-            for (int i = b; i < e; ++i) lv.u[size_t(i)] = SmootherOmega * lv.invDiag[size_t(i)] * lv.rhs[size_t(i)];
-        };
-        if (workers && n >= 2048) workers->parallelFor(n, s0, 256); else s0(0, n);
-    } else {
-        applyLevelOp(lv, lv.u.data(), lv.tmp.data(), lv.ap.data(), workers);
-        auto s1 = [&](int b, int e) {
-            for (int i = b; i < e; ++i)
-                lv.u[size_t(i)] += SmootherOmega * lv.invDiag[size_t(i)] * (lv.rhs[size_t(i)] - lv.ap[size_t(i)]);
-        };
-        if (workers && n >= 2048) workers->parallelFor(n, s1, 256); else s1(0, n);
-    }
-}
-
-void solveCoarseExactCg(FlexMgLevel& lv) {
-    const int n = lv.grid->cells;
-    const double* area = lv.grid->area.data();
-    lv.u.assign(size_t(n), 0.0);
+    const double* __restrict area = lv.grid->area.data();
+    const auto* __restrict wPtr = (lv.useBroken ? lv.weights : lv.baseWeights).data();
+    std::fill_n(u, n, 0.0);
     double err = 0.0, rhsScale = 0.0;
     for (int i = 0; i < n; ++i) {
         const size_t ui = size_t(i);
-        lv.res[ui] = lv.rhs[ui];
-        lv.z[ui] = lv.res[ui] * lv.invDiag[ui];
+        lv.res[ui] = rhs[ui];
+        lv.z[ui] = rhs[ui] * lv.invDiag[ui];
         lv.p[ui] = lv.z[ui];
         err += area[ui] * lv.res[ui] * lv.z[ui];
-        rhsScale += area[ui] * lv.rhs[ui] * lv.rhs[ui] * lv.invDiag[ui];
+        rhsScale += area[ui] * rhs[ui] * rhs[ui] * lv.invDiag[ui];
     }
     const double target = rhsScale * 1.0e-20;
     for (int it = 0; it < 128 && err > target && std::isfinite(err); ++it) {
-        applyLevelOp(lv, lv.p.data(), lv.tmp.data(), lv.ap.data(), nullptr);
-        double denom = 0.0;
-        for (int i = 0; i < n; ++i) denom += area[size_t(i)] * lv.p[size_t(i)] * lv.ap[size_t(i)];
+        applyLevelPass1(lv, lv.p.data(), lv.tmp.data(), 0, n);
+        const double denom = detail::flexPass2DotRange(
+            lv.nbrs.data(), wPtr, lv.invArea.data(), lv.kNorm.data(),
+            lv.p.data(), lv.tmp.data(), lv.ap.data(), area, true, 0, n);
         if (!(denom > 0.0)) break;
         const double alpha = err / denom;
         double next = 0.0;
         for (int i = 0; i < n; ++i) {
             const size_t ui = size_t(i);
-            lv.u[ui] += alpha * lv.p[ui];
+            u[ui] += alpha * lv.p[ui];
             lv.res[ui] -= alpha * lv.ap[ui];
             lv.z[ui] = lv.res[ui] * lv.invDiag[ui];
             next += area[ui] * lv.res[ui] * lv.z[ui];
@@ -99,63 +51,139 @@ void solveCoarseExactCg(FlexMgLevel& lv) {
     }
 }
 
-void vcycleRecurse(FlexMultigridHierarchy& mg, size_t idx, core::Workers* workers) {
-    FlexMgLevel& lv = mg.levels[idx];
-    if (idx + 1 >= mg.levels.size()) {
-        solveCoarseExactCg(lv);
-        return;
+void solveCoarseDirect(FlexMgLevel& lv, const double* __restrict rhs, double* __restrict u) {
+    if (!lv.choleskyReady) { solveCoarseExactCg(lv, rhs, u); return; }
+    const int n = lv.grid->cells;
+    const size_t ns = size_t(n);
+    const double* __restrict area = lv.grid->area.data();
+    const double* __restrict L = lv.cholL.data();
+    const double* __restrict invD = lv.cholInvDiag.data();
+    double* __restrict y = lv.z.data();
+    for (int i = 0; i < n; ++i) {
+        const double* __restrict Li = L + size_t(i) * ns;
+        double sum = area[i] * rhs[i];
+        for (int k = 0; k < i; ++k) sum -= Li[k] * y[k];
+        y[i] = sum * invD[i];
     }
+    for (int i = n - 1; i >= 0; --i) {
+        const double ui = y[i] * invD[i];
+        u[i] = ui;
+        const double* __restrict Li = L + size_t(i) * ns;
+        for (int k = 0; k < i; ++k) y[k] -= Li[k] * ui;
+    }
+}
+
+void vcycleSerial(FlexMultigridHierarchy& mg, size_t idx, const double* __restrict rhs,
+                  double* __restrict u, bool preSmooth0Done) {
+    FlexMgLevel& lv = mg.levels[idx];
+    if (idx + 1 >= mg.levels.size()) { solveCoarseDirect(lv, rhs, u); return; }
+    const int nf = lv.grid->cells;
     FlexMgLevel& coarse = mg.levels[idx + 1];
-    // 2 pre-smoothing damped Jacobi sweeps (symmetric with 2 post-smoothing sweeps -> SPD M^{-1}).
-    smoothJacobi(lv, true, workers);
-    smoothJacobi(lv, false, workers);
-    applyLevelOp(lv, lv.u.data(), lv.tmp.data(), lv.ap.data(), workers);
-    const int nf = lv.grid->cells, nc = coarse.grid->cells;
-    auto evalRes = [&](int b, int e) {
-        for (int i = b; i < e; ++i) lv.res[size_t(i)] = lv.rhs[size_t(i)] - lv.ap[size_t(i)];
-    };
-    if (workers && nf >= 2048) workers->parallelFor(nf, evalRes, 256); else evalRes(0, nf);
+    const int nc = coarse.grid->cells;
+    if (!preSmooth0Done) {
+        const double* __restrict invD = lv.invDiag.data();
+        for (int i = 0; i < nf; ++i) u[i] = FlexSmootherOmega * invD[i] * rhs[i];
+    }
+    applyLevelPass1(lv, u, lv.tmp.data(), 0, nf);
+    detail::flexSmoothPass2Range(lv, rhs, u, lv.tmp.data(), nullptr, false, 0, nf);
+    applyLevelPass1(lv, u, lv.tmp.data(), 0, nf);
+    detail::flexResidualPass2Range(lv, rhs, u, lv.tmp.data(), lv.res.data(), 0, nf);
+    detail::flexRestrictRange(lv, coarse, 0, nc);
+    vcycleSerial(mg, idx + 1, coarse.rhs.data(), coarse.u.data(), false);
+    detail::flexProlongRange(lv, coarse, u, 0, nf);
+    applyLevelPass1(lv, u, lv.tmp.data(), 0, nf);
+    detail::flexSmoothPass2Range(lv, rhs, u, lv.tmp.data(), nullptr, false, 0, nf);
+    applyLevelPass1(lv, u, lv.tmp.data(), 0, nf);
+    detail::flexSmoothPass2Range(lv, rhs, u, lv.tmp.data(), nullptr, false, 0, nf);
+}
 
-    // Exact area-weighted adjoint restriction R = A_c^{-1} P^T A_f (gather per coarse vertex -> bit-exact).
-    const auto& fArea = lv.grid->area;
-    const auto& cDeg = coarse.grid->degree;
-    auto restrictFn = [&](int b, int e) {
-        for (int i = b; i < e; ++i) {
-            const size_t ui = size_t(i);
-            double acc = fArea[ui] * lv.res[ui];
-            const auto& mids = lv.coarseChildMids[ui];
-            for (int k = 0; k < cDeg[ui]; ++k) acc += 0.5 * fArea[size_t(mids[size_t(k)])] * lv.res[size_t(mids[size_t(k)])];
-            coarse.rhs[ui] = acc * coarse.invArea[ui];
-        }
-    };
-    if (workers && nc >= 2048) workers->parallelFor(nc, restrictFn, 256); else restrictFn(0, nc);
-
-    vcycleRecurse(mg, idx + 1, workers);
-
-    // Exact linear prolongation u_f += P u_c.
-    auto prolongFn = [&](int b, int e) {
-        for (int i = b; i < e; ++i) {
-            if (i < nc) lv.u[size_t(i)] += coarse.u[size_t(i)];
-            else {
-                const auto [p0, p1] = lv.midParents[size_t(i - nc)];
-                lv.u[size_t(i)] += 0.5 * (coarse.u[size_t(p0)] + coarse.u[size_t(p1)]);
+void vcycleTeamRecurse(FlexMultigridHierarchy& mg, size_t idx, const double* __restrict rhs, double* __restrict u,
+                       const double* __restrict areaFine, double* __restrict partialDot, bool preSmooth0Done,
+                       int tid, int teamSize, core::Workers::TeamBarrier& barrier) {
+    FlexMgLevel& lv = mg.levels[idx];
+    const int nf = lv.grid->cells;
+    if (nf < FlexMgTeamParallelCells || idx + 1 >= mg.levels.size()) {
+        if (tid == 0) {
+            vcycleSerial(mg, idx, rhs, u, preSmooth0Done);
+            if (idx == 0 && partialDot) {
+                const int bs = rheology::lidBlockSize(nf), blocks = rheology::lidBlockCount(nf);
+                for (int bi = 0; bi < blocks; ++bi) {
+                    const int first = bi * bs, last = std::min(first + bs, nf);
+                    double acc = 0.0;
+                    for (int i = first; i < last; ++i) acc += areaFine[i] * rhs[i] * u[i];
+                    partialDot[size_t(bi)] = acc;
+                }
             }
         }
-    };
-    if (workers && nf >= 2048) workers->parallelFor(nf, prolongFn, 256); else prolongFn(0, nf);
+        barrier.sync(teamSize);
+        return;
+    }
 
-    smoothJacobi(lv, false, workers);
-    smoothJacobi(lv, false, workers);
+    FlexMgLevel& coarse = mg.levels[idx + 1];
+    const int nc = coarse.grid->cells;
+    if (!preSmooth0Done) {
+        const double* __restrict invD = lv.invDiag.data();
+        rheology::forLidBlocksTeam(nf, tid, teamSize, [&](int, int b, int e) {
+            for (int i = b; i < e; ++i) u[i] = FlexSmootherOmega * invD[i] * rhs[i];
+        });
+        barrier.sync(teamSize);
+    }
+    rheology::forLidBlocksTeam(nf, tid, teamSize, [&](int, int b, int e) { applyLevelPass1(lv, u, lv.tmp.data(), b, e); });
+    barrier.sync(teamSize);
+    rheology::forLidBlocksTeam(nf, tid, teamSize, [&](int, int b, int e) { detail::flexSmoothPass2Range(lv, rhs, u, lv.tmp.data(), nullptr, false, b, e); });
+    barrier.sync(teamSize);
+    rheology::forLidBlocksTeam(nf, tid, teamSize, [&](int, int b, int e) { applyLevelPass1(lv, u, lv.tmp.data(), b, e); });
+    barrier.sync(teamSize);
+    rheology::forLidBlocksTeam(nf, tid, teamSize, [&](int, int b, int e) { detail::flexResidualPass2Range(lv, rhs, u, lv.tmp.data(), lv.res.data(), b, e); });
+    barrier.sync(teamSize);
+
+    if (nc >= FlexMgTeamParallelCells) {
+        rheology::forLidBlocksTeam(nc, tid, teamSize, [&](int, int b, int e) { detail::flexRestrictRange(lv, coarse, b, e); });
+        barrier.sync(teamSize);
+        vcycleTeamRecurse(mg, idx + 1, coarse.rhs.data(), coarse.u.data(), nullptr, nullptr, false, tid, teamSize, barrier);
+    } else {
+        if (tid == 0) {
+            detail::flexRestrictRange(lv, coarse, 0, nc);
+            vcycleSerial(mg, idx + 1, coarse.rhs.data(), coarse.u.data(), false);
+        }
+        barrier.sync(teamSize);
+    }
+
+    rheology::forLidBlocksTeam(nf, tid, teamSize, [&](int, int b, int e) { detail::flexProlongRange(lv, coarse, u, b, e); });
+    barrier.sync(teamSize);
+    rheology::forLidBlocksTeam(nf, tid, teamSize, [&](int, int b, int e) { applyLevelPass1(lv, u, lv.tmp.data(), b, e); });
+    barrier.sync(teamSize);
+    rheology::forLidBlocksTeam(nf, tid, teamSize, [&](int, int b, int e) { detail::flexSmoothPass2Range(lv, rhs, u, lv.tmp.data(), nullptr, false, b, e); });
+    barrier.sync(teamSize);
+    rheology::forLidBlocksTeam(nf, tid, teamSize, [&](int, int b, int e) { applyLevelPass1(lv, u, lv.tmp.data(), b, e); });
+    barrier.sync(teamSize);
+    const bool doDot = (idx == 0 && partialDot != nullptr);
+    rheology::forLidBlocksTeam(nf, tid, teamSize, [&](int block, int b, int e) {
+        const double acc = detail::flexSmoothPass2Range(lv, rhs, u, lv.tmp.data(), areaFine, doDot, b, e);
+        if (doDot) partialDot[size_t(block)] = acc;
+    });
+    barrier.sync(teamSize);
 }
 
 } // namespace
 
+void applyFlexVcycleTeam(FlexMultigridHierarchy& mg, const double* rhsFine, double* outFine,
+                         const double* areaFine, double* partialDot, bool preSmooth0Done,
+                         int tid, int teamSize, core::Workers::TeamBarrier& barrier) {
+    vcycleTeamRecurse(mg, 0, rhsFine, outFine, areaFine, partialDot, preSmooth0Done, tid, teamSize, barrier);
+}
+
 void applyFlexVcycle(FlexMultigridHierarchy& mg, std::span<const double> rhsFine,
                      std::span<double> outFine, core::Workers* workers) {
-    auto& f0 = mg.levels[0];
-    std::copy_n(rhsFine.data(), rhsFine.size(), f0.rhs.data());
-    vcycleRecurse(mg, 0, workers);
-    std::copy_n(f0.u.data(), outFine.size(), outFine.data());
+    const int n = mg.levels[0].grid->cells;
+    if (workers && n >= FlexMgTeamParallelCells) {
+        const int maxP = std::min(8, int(workers->threads()) + 1);
+        workers->runTeam(maxP, [&](int tid, int teamSize, core::Workers::TeamBarrier& barrier) {
+            vcycleTeamRecurse(mg, 0, rhsFine.data(), outFine.data(), nullptr, nullptr, false, tid, teamSize, barrier);
+        });
+    } else {
+        vcycleSerial(mg, 0, rhsFine.data(), outFine.data(), false);
+    }
 }
 
 } // namespace derivean::isostasy

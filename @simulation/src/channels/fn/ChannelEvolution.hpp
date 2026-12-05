@@ -9,6 +9,7 @@
 #include <span>
 #include <vector>
 
+namespace derivean::core { class Workers; }
 namespace derivean::landform { struct LandformDrainage; }
 
 namespace derivean::channels {
@@ -23,7 +24,8 @@ std::vector<std::array<double, 4>> channelCutBulkByOwner(const grid::IcoGrid& gr
 
 std::shared_ptr<Channels> evolveChannels(
     const ChannelEvolutionContext& ctx, const landform::Landform& bed, const Channels* previous,
-    std::span<tectonics::SurfaceExchange> exchange, const landform::LandformDrainage* drainage, double years);
+    std::span<tectonics::SurfaceExchange> exchange, const landform::LandformDrainage* drainage,
+    double years, core::Workers* workers = nullptr);
 
 void limitChannels(const ChannelEvolutionContext& ctx, const landform::Landform& bed, Channels& channels);
 

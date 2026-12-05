@@ -36,25 +36,61 @@ void routeLandformInto(detail::FlowGraph& graph, const grid::DetailGrid& grid, s
     auto& z = graph.elevation;
     auto& links = graph.links;
     auto& drains = graph.drains;
-    discharge.resize(size_t(n));
-    z.resize(size_t(n));
-    drains.assign(size_t(n), 0);
-    links.resize(size_t(n));
+    auto& visited = graph.visited;
+    auto& filled = graph.filled;
+    auto& spillDown = graph.spillDown;
+    auto& spillSlot = graph.spillSlot;
+    auto& spillOutlet = graph.spillOutlet;
+    discharge.resize(size_t(n)); z.resize(size_t(n)); drains.resize(size_t(n));
+    visited.resize(size_t(n)); filled.resize(size_t(n)); spillDown.resize(size_t(n));
+    spillSlot.resize(size_t(n)); spillOutlet.resize(size_t(n)); links.resize(size_t(n));
 
-    const auto surface = [&](int begin, int end) {
-        for (int i = begin; i < end; ++i) {
-            const auto& c = column[size_t(i)];
-            const auto& h = relief[size_t(i)];
-            z[size_t(i)] = std::max(c.head, c.ground + h[0] + h[1] + h[2] + h[3]);
-            drains[size_t(i)] = c.solid && !c.submerged;
-            discharge[size_t(i)] = drains[size_t(i)] ? double(c.runoff) : 0.0;
+    constexpr int BlockSize = 4096;
+    const int blocks = (n + BlockSize - 1) / BlockSize;
+    graph.blockSeeds.resize(size_t(blocks));
+    graph.blockDrains.assign(size_t(blocks), 0);
+
+    const auto initBlock = [&](int b0, int b1) {
+        for (int bi = b0; bi < b1; ++bi) {
+            const int begin = bi * BlockSize, end = std::min(begin + BlockSize, n);
+            auto& seeds = graph.blockSeeds[size_t(bi)];
+            seeds.clear();
+            int32_t localDrains = 0;
+            for (int i = begin; i < end; ++i) {
+                const size_t ui = size_t(i);
+                const auto& c = column[ui];
+                const auto& h = relief[ui];
+                const float zi = std::max(c.head, c.ground + h[0] + h[1] + h[2] + h[3]);
+                z[ui] = zi;
+                const uint8_t d = (c.solid && !c.submerged) ? 1 : 0;
+                drains[ui] = d; localDrains += d;
+                discharge[ui] = d ? double(c.runoff) : 0.0;
+                spillDown[ui] = -1; spillSlot[ui] = -1;
+                if (c.submerged) {
+                    visited[ui] = 1; filled[ui] = double(zi); spillOutlet[ui] = i;
+                    for (int32_t j : grid.neighbors[ui]) {
+                        if (j < 0) break;
+                        if (column[size_t(j)].solid && !column[size_t(j)].submerged) {
+                            seeds.emplace_back(double(zi), i); break;
+                        }
+                    }
+                } else {
+                    visited[ui] = 0; filled[ui] = 0.0; spillOutlet[ui] = -1;
+                }
+            }
+            graph.blockDrains[size_t(bi)] = localDrains;
         }
     };
-    detail::forLandformVertices(workers, n, surface);
+    if (workers && blocks > 1) workers->parallelFor(blocks, initBlock, 1);
+    else initBlock(0, blocks);
+
+    int32_t totalDrains = 0;
+    for (int bi = 0; bi < blocks; ++bi) totalDrains += graph.blockDrains[size_t(bi)];
+    graph.totalDrains = totalDrains;
+    if (totalDrains == 0) { graph.pfOrder.clear(); return; }
+
     detail::runPriorityFlood(graph, grid, column);
 
-    const auto& filled = graph.filled;
-    const auto& spillSlot = graph.spillSlot;
     const auto prepare = [&](int begin, int end) {
         for (int i = begin; i < end; ++i) {
             auto& link = links[size_t(i)];
@@ -111,18 +147,22 @@ void routeLandformInto(detail::FlowGraph& graph, const grid::DetailGrid& grid, s
 }
 
 LandformDrainage collectDrainage(const grid::DetailGrid& grid, std::span<const LandformColumn> column,
-                                 const detail::FlowGraph& graph) {
-    const size_t n = column.size();
-    LandformDrainage result{graph.elevation, std::vector<LandformDrain>(n)};
-    for (size_t i = 0; i < n; ++i) {
-        if (column[i].submerged) {
-            result.reach[i].outlet = int32_t(i);
-            result.reach[i].downstream = -1;
-            result.reach[i].dischargeM3Yr = 0.0;
-        } else if (graph.drains[i]) {
-            result.reach[i].dischargeM3Yr = double(column[i].runoff);
+                                 const detail::FlowGraph& graph, core::Workers* workers) {
+    const int n = int(column.size());
+    LandformDrainage result{graph.elevation, std::vector<LandformDrain>(size_t(n))};
+    detail::forLandformVertices(workers, n, [&](int begin, int end) {
+        for (int i = begin; i < end; ++i) {
+            const size_t ui = size_t(i);
+            if (column[ui].submerged) {
+                result.reach[ui].outlet = i;
+                result.reach[ui].downstream = -1;
+                result.reach[ui].dischargeM3Yr = 0.0;
+            } else if (graph.drains[ui]) {
+                result.reach[ui].dischargeM3Yr = double(column[ui].runoff);
+            }
         }
-    }
+    });
+    if (graph.totalDrains == 0) return result;
 
     // Build a strictly acyclic single-flow drainage tree from the Priority-Flood surface
     // (steepest downhill neighbor, tie-broken by vertex index, falling back to spillDown
@@ -171,10 +211,11 @@ std::vector<LandformFlow> routeLandformRunoff(const grid::DetailGrid& grid,
                                               LandformDrainage* drainageOut) {
     auto& tlsGraph = detail::sharedFlowGraph();
     routeLandformInto(tlsGraph, grid, column, advected, workers);
-    if (drainageOut) *drainageOut = collectDrainage(grid, column, tlsGraph);
+    if (drainageOut) *drainageOut = collectDrainage(grid, column, tlsGraph, workers);
+    std::vector<LandformFlow> result(column.size());
+    if (tlsGraph.totalDrains == 0) return result;
     const auto& discharge = tlsGraph.discharge;
     const auto& links = tlsGraph.links;
-    std::vector<LandformFlow> result(column.size());
 
     detail::forLandformVertices(workers, int(column.size()), [&](int begin, int end) {
         const double inverseWidth = 1.0 / grid.meanSpacing;
@@ -185,8 +226,6 @@ std::vector<LandformFlow> routeLandformRunoff(const grid::DetailGrid& grid,
             const auto& h = advected[size_t(i)];
             const double cover = std::max(0.0, double(c.base[2] + c.base[3] + h[2] + h[3]));
             const double exposure = exposedRock(cover);
-            // Unit-discharge stream power weights within a parent reach.
-            // The accepted source volume still comes from the regional solve.
             const double power = std::sqrt(q * inverseWidth) * links[size_t(i)].slope;
             const double settling = hydrology::FluvialSettlingMPerYear * grid.area[size_t(i)];
             const double deposit = links[size_t(i)].slope > 0.0f ? q * (settling / (q + settling)) : q;
@@ -201,7 +240,7 @@ LandformDrainage routeLandformChannels(const grid::DetailGrid& grid, std::span<c
                                        std::span<const LandformLayers> relief, core::Workers* workers) {
     auto& tlsGraph = detail::sharedFlowGraph();
     routeLandformInto(tlsGraph, grid, column, relief, workers);
-    return collectDrainage(grid, column, tlsGraph);
+    return collectDrainage(grid, column, tlsGraph, workers);
 }
 
 } // namespace derivean::landform

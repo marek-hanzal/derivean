@@ -30,11 +30,6 @@ void runPriorityFlood(FlowGraph& graph, const grid::DetailGrid& grid, std::span<
     const auto& z = graph.elevation;
     const auto& drains = graph.drains;
 
-    visited.assign(size_t(n), 0);
-    filled.assign(size_t(n), 0.0);
-    spillDown.assign(size_t(n), -1);
-    spillSlot.assign(size_t(n), -1);
-    spillOutlet.assign(size_t(n), -1);
     pfOrder.clear();
     if (pfOrder.capacity() < size_t(n)) pfOrder.reserve(size_t(n));
     heap.clear();
@@ -95,22 +90,12 @@ void runPriorityFlood(FlowGraph& graph, const grid::DetailGrid& grid, std::span<
         }
     };
 
-    for (int32_t i = 0; i < n; ++i) {
-        if (!column[size_t(i)].submerged) continue;
-        visited[size_t(i)] = 1;
-        const double zi = double(z[size_t(i)]);
-        filled[size_t(i)] = zi;
-        spillOutlet[size_t(i)] = i;
-        for (int32_t j : grid.neighbors[size_t(i)]) {
-            if (j < 0) break;
-            if (drains[size_t(j)]) {
-                heap.push_back({zi, i});
-                break;
-            }
-        }
-    }
+    // Concatenate pre-collected ascending-block coastal outlet seeds (bit-exact order).
+    for (const auto& seeds : graph.blockSeeds)
+        heap.insert(heap.end(), seeds.begin(), seeds.end());
     heapBuild();
 
+    int32_t visitedDrains = 0;
     const auto drainQueues = [&]() {
         size_t pitHead = 0;
         while (pitHead < pitQueue.size() || !heap.empty()) {
@@ -122,6 +107,7 @@ void runPriorityFlood(FlowGraph& graph, const grid::DetailGrid& grid, std::span<
                 if (j < 0) break;
                 if (visited[size_t(j)] || !drains[size_t(j)]) continue;
                 visited[size_t(j)] = 1;
+                ++visitedDrains;
                 spillDown[size_t(j)] = c;
                 spillOutlet[size_t(j)] = outlet;
                 const auto& jNbrs = grid.neighbors[size_t(j)];
@@ -148,7 +134,7 @@ void runPriorityFlood(FlowGraph& graph, const grid::DetailGrid& grid, std::span<
 
     // Fallback for dry planets or magma-isolated solid islands with no submerged boundary:
     // anchor each remaining component at its lowest vertex (tie-broken by index).
-    for (;;) {
+    while (visitedDrains < graph.totalDrains) {
         int32_t seed = -1;
         double bestZ = 0.0;
         for (int32_t i = 0; i < n; ++i) {
@@ -161,6 +147,7 @@ void runPriorityFlood(FlowGraph& graph, const grid::DetailGrid& grid, std::span<
         }
         if (seed < 0) break;
         visited[size_t(seed)] = 1;
+        ++visitedDrains;
         filled[size_t(seed)] = bestZ;
         heapPush({bestZ, seed});
         drainQueues();

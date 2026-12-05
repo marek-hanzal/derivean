@@ -26,6 +26,7 @@ struct FlexWorkspace {
     std::vector<std::array<double, 6>> slabEdgeMassKg, slabEdgeSinDip;
     std::vector<double> slabForceN, externalM, kNorm, rigidityNorm, rhs, flexed, height, dynTopo;
     std::vector<uint8_t> brokenEdge;
+    std::vector<uint8_t> cellBrokenMask;
     std::shared_ptr<FlexMultigridHierarchy> mg;
     FlexureSolveStatus lastStatus{};
 };
