@@ -20,8 +20,13 @@ Cuffey, K. M., Paterson, W. S. B. (2010). *The Physics of Glaciers* (4th ed.). A
 Hock, R. (2003). Temperature index melt modelling in mountain areas. *Journal of Hydrology* 282(1–4), 104–115. doi:10.1016/S0022-1694(03)00257-9
 
 Reeh, N. (1991). Parameterization of melt rate and surface temperature on the Greenland ice sheet. *Polarforschung* 59(3), 113–128.
-- **Model:** annual sinusoidal positive-degree-day (PDD) snow-vs-rain partition and sequential snow/ice melt factors ($f_{\text{snow}} = 4\text{ mm w.e./(day}\cdot\text{K)}$, $f_{\text{ice}} = 8\text{ mm w.e./(day}\cdot\text{K)}$, Hock 2003 Table 2).
+- **Model:** annual sinusoidal positive-degree-day (PDD) snow-vs-rain partition, sequential snow/ice melt factors ($f_{\text{snow}} = 4\text{ mm w.e./(day}\cdot\text{K)}$, $f_{\text{ice}} = 8\text{ mm w.e./(day}\cdot\text{K)}$, Hock 2003 Table 2), and radiation-enhanced summer melt from local orbital summer-solstice shortwave anomalies (Hock 2003 Eq. 5 with melting glacier surface absorptivity $1 - \alpha \approx 0.55$, Cuffey & Paterson 2010 Table 5.2).
 - **Used in:** `@simulation/src/glaciology/constant/Ice.hpp`, `@simulation/src/glaciology/fn/IceMassBalance.cpp`.
+
+### Huybers 2006: integrated summer insolation and obliquity pacing of glacial cycles
+Huybers, P. (2006). Early Pleistocene glacial cycles and the integrated summer insolation forcing. *Science* 313(5786), 508–511. doi:10.1126/science.1125249
+- **Model:** seasonal/regional obliquity redistribution and integrated summer ablation forcing drive glacial–interglacial ice-sheet swings without altering global annual-mean TOA insolation.
+- **Used in:** `@simulation/src/glaciology/fn/IceMassBalance.cpp`, `@simulation/src/glaciology/fn/IceMassBalance.hpp`, `@simulation/src/glaciology/fn/StepGlaciology.cpp`.
 
 ### Peltier 1974; Lambeck 1993; Haskell 1935: viscoelastic Glacial Isostatic Adjustment (GIA)
 Peltier, W. R. (1974). The impulse response of a Maxwell Earth. *Reviews of Geophysics* 12(4), 649–669. doi:10.1029/RG012i004p00649
@@ -85,7 +90,12 @@ Herron, M. M., Langway, C. C. (1980). Firn densification: an empirical model. *J
 ### Millero 1978: freezing point of seawater
 Millero, F. J. (1978). Freezing point of seawater. Annex 6 in *Eighth Report of the Joint Panel on Oceanographic Tables and Standards*, UNESCO Technical Papers in Marine Science 28, 29–35.
 - **Model:** salinity-dependent seawater freezing-point depression $T_f(S) \approx 273.15 - 0.054\,S$ K for ocean salinity $S$ in g/kg.
-- **Used in:** `@simulation/src/sphere/fn/SphereOcean.cpp`; `@simulation/src/water/fn/FreshwaterIce.cpp`; `@render/shader/water/Water.frag.slang`.
+- **Used in:** `@simulation/src/sphere/fn/SphereOcean.cpp`; `@simulation/src/water/fn/FreshwaterIce.cpp`; `@simulation/src/terrain/fn/TerrainMaterial.cpp`; `@simulation/src/terrain/type/TerrainColumn.hpp`; `@render/shader/water/Water.frag.slang`.
+
+### Maykut 1982: Arctic pack-ice heat exchange and equilibrium thickness
+Maykut, G. A. (1982). Large-scale heat exchange and ice production in the central Arctic. *Journal of Geophysical Research: Oceans* 87(C10), 7971–7984. doi:10.1029/JC087iC10p07971
+- **Model:** thermodynamic equilibrium thickness scaling of consolidated Arctic pack ice ($2\text{--}6\text{ m}$ slab growing as $\sqrt{\Delta T}$ below $T_f(S)$ alongside Stefan 1891) and hydrostatic Archimedes buoyancy ($\rho_{\text{ice}} = 917\text{ kg/m}^3$, Cuffey & Paterson 2010; $\rho_{\text{sw}} = 1025\text{ kg/m}^3$, UNESCO 1981); also informs the 10 K seasonal-to-perennial sea-ice transition and compact pack-ice lead fraction in `planet.md`.
+- **Used in:** `@simulation/src/terrain/fn/TerrainMaterial.cpp` (`applyFloatingSeaIce`); `@engine/src/terrain/fn/Column.cpp`; `@engine/src/game/fn/Spawn.cpp`; `@engine/src/game/fn/Game.cpp`.
 
 ### Budyko 1969; Sellers 1969: ice–albedo climate feedback
 Budyko, M. I. (1969). The effect of solar radiation variations on the climate of the Earth. *Tellus* 21(5), 611–619. doi:10.3402/tellusa.v21i5.10109
@@ -108,8 +118,8 @@ Squire, V. A., Dugan, J. P., Wadhams, P., Rottier, P. J., Liu, A. K. (1995). Of 
 
 ### Stefan 1891: freezing-degree-day ice thickness growth
 Stefan, J. (1891). Über die Theorie der Eisbildung, insbesondere über die Eisbildung im Polarmeere. *Annalen der Physik* 278(2), 269–286. doi:10.1002/andp.18912780206
-- **Model:** conductive freshwater ice sheet thickness grows proportionally to the square root of accumulated freezing degree-days, $h_i = \alpha \sqrt{\mathrm{FDD}}$.
-- **Used in:** `@simulation/src/water/fn/FreshwaterIce.cpp`.
+- **Model:** conductive ice sheet thickness grows proportionally to the square root of accumulated freezing degree-days ($h_i = \alpha \sqrt{\mathrm{FDD}}$) and undercooling $\sqrt{\Delta T}$ for marine pack ice.
+- **Used in:** `@simulation/src/water/fn/FreshwaterIce.cpp`; `@simulation/src/terrain/fn/TerrainMaterial.cpp` (`applyFloatingSeaIce`).
 
 ### Ashton 1986: river and lake ice engineering
 Ashton, G. D. (Ed.) (1986). *River and Lake Ice Engineering*. Water Resources Publications, Littleton, CO. ISBN 0-918334-59-4.
@@ -118,8 +128,8 @@ Ashton, G. D. (Ed.) (1986). *River and Lake Ice Engineering*. Water Resources Pu
 
 ### Gold 1971: safe bearing capacity of freshwater black ice
 Gold, L. W. (1971). Use of ice covers for transportation. *Canadian Geotechnical Journal* 8(2), 170–181. doi:10.1139/t71-018
-- **Model:** safe foot-bearing black-ice thickness threshold ($h_i \ge 0.10\text{ m}$) separating thin unsafe skim ice from walkable frozen lakes and rivers.
-- **Used in:** `@simulation/src/water/fn/FreshwaterIce.cpp`; `@engine/src/game/fn/Player.cpp`; `@engine/src/physics/service/JoltPlayer.cpp`.
+- **Model:** safe foot-bearing black-ice thickness threshold ($h_i \ge 0.10\text{ m}$) separating thin unsafe skim ice from walkable frozen lakes, rivers, and consolidated marine pack-ice onset.
+- **Used in:** `@simulation/src/water/fn/FreshwaterIce.cpp`; `@simulation/src/terrain/fn/TerrainMaterial.cpp` (`applyFloatingSeaIce`); `@engine/src/game/fn/Player.cpp`; `@engine/src/physics/service/JoltPlayer.cpp`.
 
 ### Bueler et al. 2005: exact similarity solutions and verification of the Shallow Ice Approximation
 Bueler, E., Lingle, C. S., Kallen-Brown, J. A., Covey, D. N., and Bowman, L. N. (2005). Exact solutions and verification of numerical models for isothermal ice sheets. *Journal of Glaciology* 51(173), 291–306. doi:10.3189/172756505781829449

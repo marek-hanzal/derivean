@@ -141,8 +141,8 @@ Schröder, K.-P., Connon Smith, R. (2008). Distant future of the Sun and Earth r
 
 ### Berger 1978: daily insolation and Milankovitch series
 Berger, A. (1978). Long-term variations of daily insolation and Quaternary climatic changes. *Journal of the Atmospheric Sciences* 35(12), 2362–2367. doi:10.1175/1520-0469(1978)035<2362:LTVODI>2.0.CO;2
-- **Model:** the daily mean insolation at the top of the air, W = (S / π)(h₀ sin φ sin δ + cos φ cos δ sin h₀), with cos h₀ = −tan φ tan δ, h₀ = π in polar day and 0 in polar night; summer-solstice 65°N insolation anomaly under secular obliquity, eccentricity, and climatic precession (`summerSolsticeInsolationWm2`, `milankovitchAt`).
-- **Used in:** `@simulation/src/astronomy/fn/Place.hpp:38`, `@simulation/src/astronomy/fn/Place.cpp:57`, `@simulation/src/astronomy/fn/Orbit.cpp`, `@simulation/src/astronomy/fn/Milankovitch.cpp`, `@simulation/src/planet/fn/StepPlanetHeat.cpp`, `@simulation/src/planet/fn/IceSheets.cpp`.
+- **Model:** the daily mean insolation at the top of the air, W = (S / π)(h₀ sin φ sin δ + cos φ cos δ sin h₀), with cos h₀ = −tan φ tan δ, h₀ = π in polar day and 0 in polar night; exact Keplerian global annual-mean TOA factor $(1 - e^2)^{-1/2}$ (`orbitalForcingFactor`), and regional/hemispheric summer-solstice TOA insolation anomalies (`summerSolsticeInsolationWm2`, `localSummerSolsticeWm2`, `milankovitchAt`).
+- **Used in:** `@simulation/src/astronomy/fn/Place.hpp:38`, `@simulation/src/astronomy/fn/Place.cpp:57`, `@simulation/src/astronomy/fn/Orbit.cpp`, `@simulation/src/astronomy/fn/Milankovitch.cpp`, `@simulation/src/glaciology/fn/IceMassBalance.cpp`, `@simulation/src/planet/fn/StepPlanetHeat.cpp`, `@simulation/src/planet/fn/IceSheets.cpp`.
 - **Checked by:** `@simulation/test/Astronomy.cpp:198` and `@simulation/test/AstronomySeasons.cpp` (41 kyr / 100 kyr / 405 kyr spectral peaks and glacial–interglacial swings).
 - **Approximations:** the declination and the Sun's distance are held at the instant's for the whole day (they move by up to 0.4° and 0.03 % in a day).
 
