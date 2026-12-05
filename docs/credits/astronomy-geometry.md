@@ -314,7 +314,7 @@ Newell, P. T., Sotirelis, T., Wing, S. (2009). Diffuse, monoenergetic, and broad
 ### Jones 1999: first-order conservative remapping on the sphere
 Jones, P. W. (1999). First- and second-order conservative remapping schemes for grids in spherical coordinates. *Monthly Weather Review* 127(9), 2204–2210. doi:10.1175/1520-0493(1999)127<2204:FASOCR>2.0.CO;2
 - **Model:** exact spherical polygon intersection areas $A_{ij} = \text{area}(\Omega_i^{\text{src}} \cap \Omega_j^{\text{dst}})$ via great-circle Sutherland–Hodgman clipping and Girard spherical excess, conserving extensive stocks ($\sum_j Q_j = \sum_i Q_i$ to $< 10^{-13}$ in `double`) and capacity-weighted intensive quantities across non-nested Voronoi boundaries without single-parent overhang leakage.
-- **Used in:** `@simulation/src/grid/fn/GridRemapOverlap.cpp`, `@simulation/src/grid/fn/GridRemapPlan.cpp`, `@simulation/src/grid/fn/GridRemapOps.cpp`, `@simulation/src/geomorphology/fn/HypsometryRegrid.cpp`.
+- **Used in:** `@simulation/src/grid/fn/GridRemapOverlap.cpp`, `@simulation/src/grid/fn/GridRemapPlan.cpp`, `@simulation/src/grid/fn/GridRemapOps.cpp`, `@simulation/src/geomorphology/fn/HypsometryRegrid.cpp`, `@simulation/src/weather/fn/SynopticClimate.cpp`.
 - **Checked by:** `@simulation/test/PlanetaryGridsContracts.cpp`.
 
 ### Farhat, Lesoinne and Le Tallec 1998: conservative load and motion transfer

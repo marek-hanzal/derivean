@@ -1,5 +1,6 @@
 #pragma once
 
+#include "grid/type/GridRemap.hpp"
 #include "grid/type/GridTags.hpp"
 #include "grid/type/IcoGrid.hpp"
 #include "hydrology/type/HydrologyState.hpp"
@@ -54,6 +55,8 @@ struct ClimateContext {
     double tropopauseKelvin{};
     const tectonics::StructuralFabric* structuralFabric{};
     std::span<const DirectionalOrographyCell> orography{};
+    const grid::IcoGrid* synopticGrid{};
+    const grid::RemapPlan* tectonicToSynoptic{};
 };
 
 struct SpectralAirContext {

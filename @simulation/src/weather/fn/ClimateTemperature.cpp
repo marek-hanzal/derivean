@@ -21,10 +21,10 @@
 #include <vector>
 
 namespace derivean::weather {
-namespace {
 
-void evaluateClimate(ClimateContext& ctx, const SpectralAir* air,
-                     const std::vector<float>* oceanTemperature, core::Workers* workers) {
+void evaluateClimateGrid(ClimateContext& ctx, const SpectralAir* air,
+                         const std::vector<float>* oceanTemperature, core::Workers* workers,
+                         std::vector<double>* outDatumTemp) {
     const grid::IcoGrid& grid = *ctx.grid;
     const bool hasWater = ctx.ocean.surfaceWater > 0.0;
     const bool hasFreshwater = ctx.hydrology.freshwaterVolume > 0.0 && !ctx.hydrology.freshwaterLevel.empty();
@@ -125,35 +125,29 @@ void evaluateClimate(ClimateContext& ctx, const SpectralAir* air,
         else buildWind(0, grid.cells);
     }
 
+    if (outDatumTemp) outDatumTemp->resize(nCells);
     const auto evalClimate = [&](int begin, int end) {
         for (int c = begin; c < end; ++c) {
             const size_t i = size_t(c);
             const geometry::Vec3 u = grid.centre[i];
-            const double sinLat = u.z;
-            const double cosLat = std::sqrt(std::max(0.0, 1.0 - sinLat * sinLat));
-            const double absSin = std::abs(sinLat);
-            const double bed = ctx.topography.elevation[i];
-            const double alt = bed - datum;
+            const double cosLat = std::sqrt(std::max(0.0, 1.0 - u.z * u.z));
+            const double bed = ctx.topography.elevation[i], alt = bed - datum;
             const bool isWetMarine = ws.cellMarineHead[i] != ocean::DryWaterLevel;
 
             const UpwindFetch fetch = hasWater
                 ? traceUpwindFetch(ctx, i, datum, hasFreshwater, useStaticUpwind, staticTable,
                                    ws.cellWindDir, ws.cellMarineHead, ws.cellRefSst, oceanTemperature, orography)
                 : UpwindFetch{.maxUpwindGround = -std::numeric_limits<double>::infinity(), .sourceHead = datum};
-            const double oceanFetch = fetch.oceanFetch;
-            const double upwindSstAnom = fetch.upwindSstAnom;
-            const double maxUpwindGround = fetch.maxUpwindGround;
-            const double sourceHead = fetch.sourceHead;
-            const int landSteps = fetch.landSteps;
 
             // North (1975) P_2(sin phi) meridional temperature profile (zero area-weighted global mean).
             const double zonalK = ocean::oceanTemperatureForInsolation(cosLat, ctx.climate.surfaceKelvin);
+            const double oceanAdvect = hasWater ? (fetch.oceanFetch * fetch.upwindSstAnom) : 0.0;
+            const double refK = zonalK + ctx.surfaceThermalResponse * ctx.mantleTemp[i] + oceanAdvect;
+            if (outDatumTemp) (*outDatumTemp)[i] = refK;
             if (isWetMarine) {
                 ctx.climate.temperature[i] = oceanTemperature ? (*oceanTemperature)[i]
                     : float(ocean::equilibriumOceanSst(cosLat, ctx.climate.surfaceKelvin, ctx.boilingKelvin, ctx.ocean.salinity));
             } else {
-                const double oceanAdvect = hasWater ? (oceanFetch * upwindSstAnom) : 0.0;
-                const double refK = zonalK + ctx.surfaceThermalResponse * ctx.mantleTemp[i] + oceanAdvect;
                 ctx.climate.temperature[i] = float(radiation::airTemperatureAtHeight(refK, envLapse, alt, tropopauseK));
             }
 
@@ -161,26 +155,26 @@ void evaluateClimate(ClimateContext& ctx, const SpectralAir* air,
                 // Atmospheric moisture-budget precipitation (Held & Soden 2006; Trenberth 1998, 1999;
                 // van der Ent et al. 2010; Roe 2005; Smith & Barstad 2004).
                 const double circFactor = staticTable ? staticTable->convergence[i]
-                                                      : zonalConvergenceFactor(absSin, effHadleyRad);
+                                                      : zonalConvergenceFactor(std::abs(u.z), effHadleyRad);
                 const double localSatPa = std::max(1.0e-3, radiation::saturatedWaterPressurePa(
                     std::clamp(zonalK, 150.0, radiation::WaterCriticalKelvin - 1.0)));
                 const double zonalMoistureScale = std::sqrt(localSatPa / meanSatPa);
-                const double sstEvapScale = upwindSstAnom == 0.0 ? 1.0
-                    : core::approx::exp(0.5 * ccSlopePerK * std::clamp(upwindSstAnom, -10.0, 10.0));
-                const double continentality = continentalityTable[size_t(landSteps)];
-                const double upwindRelief = std::max(0.0, maxUpwindGround - sourceHead);
+                const double sstEvapScale = fetch.upwindSstAnom == 0.0 ? 1.0
+                    : core::approx::exp(0.5 * ccSlopePerK * std::clamp(fetch.upwindSstAnom, -10.0, 10.0));
+                const double continentality = continentalityTable[size_t(fetch.landSteps)];
+                const double upwindRelief = std::max(0.0, fetch.maxUpwindGround - fetch.sourceHead);
                 const geometry::Vec3 wLocal = useStaticUpwind ? staticTable->tradeWind[i] : ws.cellWindDir[i];
                 const double dirBlock = orography.size() == nCells ? directionalRidgeBlocking(orography[i], wLocal) : 1.0;
                 const double subLiftM = orography.size() == nCells ? directionalSubgridBarrierM(orography[i], u, wLocal) : 0.0;
-                const double localRelief = isWetMarine ? 0.0 : (std::max(0.0, bed - sourceHead) * dirBlock + subLiftM);
+                const double localRelief = isWetMarine ? 0.0 : (std::max(0.0, bed - fetch.sourceHead) * dirBlock + subLiftM);
                 const double rainShadow = upwindRelief > 0.0 ? core::approx::exp(-upwindRelief / vaporScaleHeightM) : 1.0;
                 const double moistureSupply = isWetMarine
                     ? sstEvapScale
-                    : ((1.0 - TerrestrialRecyclingShare) * oceanFetch * sstEvapScale
+                    : ((1.0 - TerrestrialRecyclingShare) * fetch.oceanFetch * sstEvapScale
                        + TerrestrialRecyclingShare * continentality) * rainShadow;
                 const double orographicFactor = isWetMarine
                     ? 1.0
-                    : (1.0 + (-core::approx::expm1(-localRelief / vaporScaleHeightM)) * oceanFetch);
+                    : (1.0 + (-core::approx::expm1(-localRelief / vaporScaleHeightM)) * fetch.oceanFetch);
                 const double rain = thermoPrecipScale * zonalMoistureScale * circFactor
                     * moistureSupply * orographicFactor;
                 ctx.climate.precipitation[i] = float(std::max(0.0, rain));
@@ -195,11 +189,12 @@ void evaluateClimate(ClimateContext& ctx, const SpectralAir* air,
     if (hasWater) diffuseAndClosePrecipitation(ctx, ws.cellMarineHead, omega, tMarineFreeze, workers);
 }
 
-} // namespace
-
 void updateMeanRain(ClimateContext& ctx, core::Workers* workers) {
     updateAtmosphericDatum(ctx, workers);
-    evaluateClimate(ctx, nullptr, nullptr, workers);
+    if (ctx.synopticGrid && ctx.synopticGrid != ctx.grid && ctx.tectonicToSynoptic)
+        evaluateClimateOnSynoptic(ctx, nullptr, nullptr, workers);
+    else
+        evaluateClimateGrid(ctx, nullptr, nullptr, workers);
     if (ctx.ocean.surfaceWater <= 0.0) return;
     const bool hasFreshwater = ctx.hydrology.freshwaterLevel.size() == ctx.topography.elevation.size();
     const double tMarineFreeze = radiation::seawaterFreezeKelvin(ctx.ocean.salinity);
@@ -241,7 +236,10 @@ void finalizeClimate(ClimateContext& ctx, const SpectralAir* air, core::Workers*
         .surfacePressurePa = ctx.surfacePressurePa,
         .dryGases = {ctx.co2Bar * 1.0e5, ctx.oxygenBar * 1.0e5},
     }, surfaceWind, workers);
-    evaluateClimate(ctx, air, &ctx.ocean.seaSurfaceTemp, workers);
+    if (ctx.synopticGrid && ctx.synopticGrid != ctx.grid && ctx.tectonicToSynoptic)
+        evaluateClimateOnSynoptic(ctx, air, &ctx.ocean.seaSurfaceTemp, workers);
+    else
+        evaluateClimateGrid(ctx, air, &ctx.ocean.seaSurfaceTemp, workers);
 }
 
 } // namespace derivean::weather

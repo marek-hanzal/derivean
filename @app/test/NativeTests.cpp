@@ -16,6 +16,8 @@
 #include "sky/type/CelestialFX.hpp"
 #include "planet/fn/Checkpoint.hpp"
 #include "planet/fn/Planet.hpp"
+#include "planet/fn/WorldQuery.hpp"
+#include "planet/fn/WorldSnapshot.hpp"
 #include "ui/fn/GlobeWeatherSummary.hpp"
 #include "ui/fn/InspectFormat.hpp"
 #include "ui/fn/WorldInputParse.hpp"
@@ -994,6 +996,21 @@ void testCheckpointStoreAndGlobeLanding() {
     // While PausedOnGlobe (canLandOnGlobe = true), clicking globe picks landing coordinate.
     sendClickCenter(false, true);
     expect(in.queuedLandingSphere.has_value(), "Clicking globe while PausedOnGlobe queues landing coordinate");
+
+    // Verify downstream @app / DayTime consumption of WorldSnapshot & RegionalFieldPatch
+    // with current PhysicsModelVersion and production Standard PlanetaryGridSpec.
+    {
+        expect(derivean::planet::productionGridSpec() == derivean::grid::PlanetaryGridSpec::standard(),
+               "productionGridSpec matches PlanetaryGridSpec::standard()");
+        auto p = derivean::planet::evolvePlanet(778, 10.0e6, derivean::grid::PlanetaryGridSpec::fromLegacyLevel(2));
+        auto w = derivean::planet::makeWorld(std::move(p), 10.0e6, 16);
+        const auto snap = derivean::planet::publishWorldSnapshot(w);
+        const auto patch = derivean::planet::sampleRegionalPatch(w, {1.0, 0.0, 0.0}, 300'000.0);
+        expect(snap.materialMemory && snap.structuralMemory && snap.processMemory
+                   && snap.metadata.physicsModelVersion == derivean::planet::PhysicsModelVersion
+                   && patch.materialMemory == snap.materialMemory && std::isfinite(patch.meanElevationM),
+               "Downstream WorldSnapshot & RegionalFieldPatch expose immutable 3-memory blocks cleanly");
+    }
 }
 
 } // namespace

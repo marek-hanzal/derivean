@@ -107,6 +107,7 @@ weather::ClimateContext planetClimateContext(Planet& planet) {
         planet.state.co2Bar, planet.state.oxygenBar, planet.state.surfacePressurePa,
         planet.state.boilingKelvin, planet.state.surfaceThermalResponse, planetTropopauseKelvin(planet),
         &planet.tectonics.fabric, {},
+        planet.grids.synoptic.get(), planet.grids.tectonicToSynoptic.get(),
     };
 }
 

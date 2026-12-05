@@ -1,6 +1,7 @@
 #include "grid/type/PlanetaryGrids.hpp"
 
 #include "grid/fn/DetailGrid.hpp"
+#include "grid/fn/GridRemap.hpp"
 #include "grid/fn/IcoGrid.hpp"
 
 #include <array>
@@ -30,6 +31,8 @@ PlanetaryGrids makePlanetaryGrids(PlanetaryGridSpec spec) {
     grids.tectonic = cachedIcoGrid(spec.tectonicLevel);
     grids.catchment = cachedIcoGrid(spec.catchmentLevel);
     grids.catchmentDetail = makeDetailGrid(grids.tectonic, spec.catchmentLevel);
+    if (spec.synopticLevel != spec.tectonicLevel)
+        grids.tectonicToSynoptic = cachedRemapPlan(grids.tectonic, grids.synoptic);
     return grids;
 }
 

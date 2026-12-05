@@ -43,7 +43,7 @@ double computeWeightedLandFraction(const Planet& planet) noexcept {
 } // namespace
 
 grid::PlanetaryGridSpec productionGridSpec() noexcept {
-    return grid::PlanetaryGridSpec::legacyMatched();
+    return grid::PlanetaryGridSpec::standard();
 }
 
 grid::PlanetaryGridSpec planetGridSpec(const Planet& planet) noexcept {

@@ -15,6 +15,8 @@ namespace derivean::core { class Workers; }
 
 namespace derivean::weather {
 
+struct SpectralAir;
+
 inline constexpr double TroposphereDepthM = 10'000.0;        // m, troposphere scale depth H (Held & Hou 1980 §3; Holton & Hakim 2012)
 inline constexpr double BruntVaisalaFreqS = 0.01;            // 1/s, standard tropospheric buoyancy frequency N (Holton & Hakim 2012 §2.7.2)
 inline constexpr double MoistureResidenceSec = 9.0 * 86400.0; // s, atmospheric water-vapor residence time τ_q ≈ 9 days (Trenberth 1998 §3)
@@ -56,5 +58,10 @@ UpwindFetch traceUpwindFetch(const ClimateContext& ctx, size_t cellIndex, double
                              std::span<const DirectionalOrographyCell> orography = {});
 void diffuseAndClosePrecipitation(ClimateContext& ctx, std::span<const double> cellMarineHead,
                                   double omega, double tMarineFreeze, core::Workers* workers);
+void evaluateClimateGrid(ClimateContext& ctx, const SpectralAir* air,
+                         const std::vector<float>* oceanTemperature, core::Workers* workers,
+                         std::vector<double>* outDatumTemp = nullptr);
+void evaluateClimateOnSynoptic(ClimateContext& ctx, const SpectralAir* air,
+                               const std::vector<float>* oceanTemperature, core::Workers* workers);
 
 } // namespace derivean::weather

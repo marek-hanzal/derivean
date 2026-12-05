@@ -24,14 +24,17 @@
 #include "impacts/fn/Impacts.hpp"
 #include "isostasy/fn/FlexuralSolver.hpp"
 #include "ocean/constant/SeaLevel.hpp"
+#include "ocean/fn/Marine.hpp"
 #include "ocean/fn/Ocean.hpp"
 #include "physics/constant/Earth.hpp"
+#include "planet/fn/Checkpoint.hpp"
 #include "planet/fn/DeepEarthContext.hpp"
 #include "planet/fn/Planet.hpp"
 #include "planet/fn/PlanetInternal.hpp"
 #include "planet/fn/SurfaceContext.hpp"
 #include "planet/fn/TransactionalStep.hpp"
 #include "planet/fn/WorldQuery.hpp"
+#include "planet/fn/WorldSnapshot.hpp"
 #include "rheology/fn/Rheology.hpp"
 #include "tectonics/fn/Tectonics.hpp"
 #include "weather/constant/Weather.hpp"
@@ -41,6 +44,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -823,6 +827,151 @@ void probe6TimeStepRefinementAndTransactionalRollback() {
               << "%) & 4-mode transactional rollback PASS\n";
 }
 
+// 7. Stage D SynopticClimate split ({4, 5, 5}) conservation & 1v4 bit-exactness, plus
+//    #65 Desktop Performance & Memory SLO Gate on Standard {5, 5, 7} (Planet + World +
+//    WorldSnapshot + RegionalFieldPatch footprint and advanceWorld live frame budget).
+void probe7SynopticSplitAndDesktopSlo(core::Workers& workers) {
+    // 7a. Stage D SynopticGrid climate split (synopticLevel=4 vs tectonicLevel=5):
+    //     Verifies positive area-weighted precipitation, physical lapse-rate cooling on mountain peaks,
+    //     exact marine SST preservation, zero dry-cell FreezeTemp coastal contamination, zero spurious
+    //     tropopause-clamp inversion warming, updateMeanRain empty-oceanWet path, and 1v4 bit-exactness.
+    planet::Planet p1 = planet::evolvePlanet(6501, 0.0, grid::PlanetaryGridSpec{4, 5, 5});
+    const auto& g = *p1.grid;
+    const size_t n = size_t(g.cells);
+    p1.state.magmaOceanClosed = true;
+    p1.climate.surfaceKelvin = 290.0;
+    p1.climate.weatherDatumM = 0.0;
+    p1.state.boilingKelvin = 373.15;
+    p1.state.surfacePressurePa = 101'325.0;
+    p1.state.co2Bar = 0.001;
+    p1.ocean.surfaceWater = 1.35e18;
+    p1.ocean.seaLevel = 0.0;
+    p1.ocean.salinity = 35.0;
+    p1.ocean.oceanWet.assign(n, 1);
+    p1.ocean.marinePoolLevel.assign(n, ocean::DryWaterLevel);
+    p1.ocean.seaSurfaceTemp.assign(n, 302.0f);
+    p1.topography.elevation.assign(n, -3000.0f);
+    p1.crust.magmaShare.assign(n, 0.0f);
+    p1.mantleTemp.assign(n, 0.0f);
+    int peakCell = -1, lowlandCell = -1, coastLandCell = -1, polarPeakCell = -1;
+    for (size_t i = 0; i < n; ++i) {
+        const auto u = g.centre[i];
+        if (u.x > 0.35 && std::abs(u.z) < 0.45) {
+            p1.ocean.oceanWet[i] = 0;
+            p1.ocean.seaSurfaceTemp[i] = 271.35f; // dry-cell FreezeTemp sentinel (must not bleed into coastal SST!)
+            const bool isPeak = (u.x > 0.92 && std::abs(u.z) < 0.12);
+            p1.topography.elevation[i] = isPeak ? 4200.0f : 200.0f;
+            if (isPeak && peakCell < 0) peakCell = int(i);
+            if (!isPeak && lowlandCell < 0 && u.x > 0.70 && std::abs(u.z) < 0.12) lowlandCell = int(i);
+            if (!isPeak && coastLandCell < 0 && u.x > 0.36 && u.x < 0.45 && std::abs(u.z) < 0.12) coastLandCell = int(i);
+        } else if (u.z > 0.88) {
+            // Polar high plateau (> tropopause clamp altitude) to test zero inversion-warming artifact.
+            p1.ocean.oceanWet[i] = 0;
+            p1.ocean.seaSurfaceTemp[i] = 271.35f;
+            p1.topography.elevation[i] = 6500.0f;
+            if (polarPeakCell < 0) polarPeakCell = int(i);
+        }
+    }
+    require(peakCell >= 0 && lowlandCell >= 0 && coastLandCell >= 0 && polarPeakCell >= 0,
+            "Stage D climate probe located peak, lowland, coastal & polar plateau cells");
+    planet::Planet p4 = p1;
+    // Reference unsplit L5 climate on identical TectonicGrid fields (synopticLevel == tectonicLevel == 5).
+    planet::Planet pRef = p1;
+    pRef.grids = grid::makePlanetaryGrids({5, 5, 5});
+    { auto c1 = planet::planetClimateContext(p1); weather::finalizeClimate(c1, nullptr, nullptr); }
+    { auto c4 = planet::planetClimateContext(p4); weather::finalizeClimate(c4, nullptr, &workers); }
+    { auto cR = planet::planetClimateContext(pRef); weather::finalizeClimate(cR, nullptr, nullptr); }
+    require(p1.climate.precipitation == p4.climate.precipitation
+                && p1.climate.temperature == p4.climate.temperature,
+            "Stage D SynopticClimate split is 1-vs-4 worker bit-exact");
+    require(p1.climate.temperature[size_t(peakCell)] + 15.0f < p1.climate.temperature[size_t(lowlandCell)],
+            "Stage D SynopticClimate applies fine TectonicGrid lapse-rate cooling on peaks",
+            p1.climate.temperature[size_t(peakCell)], p1.climate.temperature[size_t(lowlandCell)]);
+    require(std::abs(p1.climate.temperature[size_t(coastLandCell)] - pRef.climate.temperature[size_t(coastLandCell)]) < 3.0f
+                && p1.climate.temperature[size_t(coastLandCell)] > 285.0f,
+            "Stage D coastal land matches unsplit L5 climate without FreezeTemp SST bleed",
+            p1.climate.temperature[size_t(coastLandCell)], pRef.climate.temperature[size_t(coastLandCell)]);
+    require(std::abs(p1.climate.temperature[size_t(polarPeakCell)] - pRef.climate.temperature[size_t(polarPeakCell)]) < 3.0f
+                && p1.climate.temperature[size_t(polarPeakCell)] < 255.0f,
+            "Stage D polar high plateau matches unsplit L5 climate with zero tropopause-clamp warming",
+            p1.climate.temperature[size_t(polarPeakCell)], pRef.climate.temperature[size_t(polarPeakCell)]);
+    double meanPrecip = 0.0, areaSum = 0.0;
+    size_t wetMarineChecked = 0;
+    for (size_t i = 0; i < n; ++i) {
+        require(std::isfinite(p1.climate.precipitation[i]) && p1.climate.precipitation[i] >= 0.0f,
+                "Stage D remapped precipitation is finite and non-negative");
+        if (ocean::marineWetAt(p1.ocean, p1.topography.elevation, i)) {
+            require(p1.climate.temperature[i] == p1.ocean.seaSurfaceTemp[i],
+                    "Stage D preserves exact marine SST on wet cells",
+                    p1.climate.temperature[i], p1.ocean.seaSurfaceTemp[i]);
+            ++wetMarineChecked;
+        }
+        meanPrecip += double(p1.climate.precipitation[i]) * g.area[i];
+        areaSum += g.area[i];
+    }
+    require(wetMarineChecked > n / 2, "Stage D verified exact marine SST across ocean cells", double(wetMarineChecked));
+    meanPrecip /= areaSum;
+    require(meanPrecip > 0.3 && meanPrecip < 3.0, "Stage D global mean precipitation stays in Earth range", meanPrecip);
+
+    // 7a-ii. updateMeanRain (oceanTemperature == nullptr, empty oceanWet fallback path):
+    planet::Planet pRain1 = p1;
+    pRain1.ocean.oceanWet.clear();
+    planet::Planet pRain4 = pRain1;
+    { auto c1 = planet::planetClimateContext(pRain1); weather::updateMeanRain(c1, nullptr); }
+    { auto c4 = planet::planetClimateContext(pRain4); weather::updateMeanRain(c4, &workers); }
+    require(pRain1.climate.precipitation == pRain4.climate.precipitation
+                && pRain1.climate.temperature == pRain4.climate.temperature,
+            "Stage D updateMeanRain (empty oceanWet) is 1-vs-4 worker bit-exact");
+    double rainMean = 0.0;
+    for (size_t i = 0; i < n; ++i) {
+        rainMean += double(pRain1.climate.precipitation[i]) * g.area[i];
+        if (ocean::marineWetAt(pRain1.ocean, pRain1.topography.elevation, i)) {
+            const double cosLat = std::sqrt(std::max(0.0, 1.0 - g.centre[i].z * g.centre[i].z));
+            const float expectedSst = float(ocean::equilibriumOceanSst(
+                cosLat, pRain1.climate.surfaceKelvin, pRain1.state.boilingKelvin, pRain1.ocean.salinity));
+            require(pRain1.climate.temperature[i] == expectedSst,
+                    "Stage D updateMeanRain preserves exact equilibriumOceanSst on marine cells",
+                    pRain1.climate.temperature[i], expectedSst);
+        }
+    }
+    rainMean /= areaSum;
+    require(rainMean > 0.3 && rainMean < 3.0, "Stage D updateMeanRain mean precip stays in Earth range", rainMean);
+
+    // 7b. Desktop Performance & Memory SLO Gate on production Standard profile ({5, 5, 7}):
+    //     Measure serialized Planet size (incl. #67 memory), zero-copy WorldSnapshot & RegionalFieldPatch
+    //     latency, and live advanceWorld non-commit frame-step budget (< 16.6 ms per 60 Hz frame).
+    require(planet::productionGridSpec() == grid::PlanetaryGridSpec::standard()
+                && grid::PlanetaryGridSpec::standard() == grid::PlanetaryGridSpec{5, 5, 7},
+            "Production profile matches verified desktop-SLO Standard {5, 5, 7}");
+    planet::Planet stdP = planet::evolveStandardPlanet(6502, 1.0e6, &workers);
+    const auto ckptBytes = planet::serializePlanet(stdP);
+    const double ckptMb = double(ckptBytes.size()) / (1024.0 * 1024.0);
+    require(ckptMb > 0.1 && ckptMb < 32.0, "Standard {5,5,7} Planet checkpoint stays compact (< 32 MB)", ckptMb);
+
+    planet::World w = planet::makeWorld(std::move(stdP), 1.0e6, 42, &workers);
+    const auto snap0 = planet::publishWorldSnapshot(w);
+    const auto tPatch0 = std::chrono::steady_clock::now();
+    const auto patch = planet::sampleRegionalPatch(w, {1.0, 0.0, 0.0}, 250'000.0);
+    const double patchMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - tPatch0).count();
+    require(snap0.materialMemory && snap0.structuralMemory && snap0.processMemory
+                && patch.materialMemory == snap0.materialMemory && patch.structuralMemory == snap0.structuralMemory
+                && patch.processMemory == snap0.processMemory && std::isfinite(patch.meanElevationM)
+                && snap0.metadata.gridSpec == grid::PlanetaryGridSpec::standard()
+                && snap0.metadata.physicsModelVersion == planet::PhysicsModelVersion,
+            "Standard {5,5,7} WorldSnapshot & RegionalFieldPatch share immutable memory blocks cleanly");
+    require(patchMs < 50.0, "RegionalFieldPatch 250 km build latency < 50 ms", patchMs);
+
+    // Live frame-budget check: 60 non-commit 1/60s calendar ticks (1 simulated second at 1x) must average << 16.6 ms.
+    const double baseSec = w.instant.seconds;
+    const auto tAdv0 = std::chrono::steady_clock::now();
+    for (int f = 1; f <= 60; ++f) planet::advanceWorld(w, baseSec + double(f) / 60.0, 1);
+    const double advMeanMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - tAdv0).count() / 60.0;
+    require(advMeanMs < 5.0, "Live advanceWorld 60 Hz non-commit tick latency << 16.6 ms frame budget", advMeanMs);
+
+    std::cout << "  [7] Stage D SynopticClimate (precip=" << meanPrecip << " m/yr, 1v4 bit-exact) & Desktop SLO "
+              << "(ckpt=" << ckptMb << " MB, patch=" << patchMs << " ms, advanceWorld=" << advMeanMs << " ms/frame) PASS\n";
+}
+
 } // namespace
 
 void testMeshIndependence() {
@@ -833,5 +982,6 @@ void testMeshIndependence() {
     probe4ThreeResolutionConvergence(workers);
     probe5ImpactPhaseShiftInvariance();
     probe6TimeStepRefinementAndTransactionalRollback();
-    std::cout << "  [MR-5] testMeshIndependence (3 invariance classes, 3-res convergence, phase-shift & rollback) PASS\n";
+    probe7SynopticSplitAndDesktopSlo(workers);
+    std::cout << "  [MR-5] testMeshIndependence (3 invariance classes, 3-res convergence, phase-shift, rollback & SLO) PASS\n";
 }

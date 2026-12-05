@@ -1,4 +1,4 @@
-// Planetary geology audit CLI (534 lines): runs deep-time evolution, prints
+// Planetary geology audit CLI (592 lines): runs deep-time evolution, prints
 // physical Earth-reference diagnostics, honeycomb/Nyquist terrain sensors,
 // optional --fail-fast guardrails, and renders equirectangular PNG maps.
 #include "planet/fn/SurfaceContext.hpp"
@@ -39,9 +39,27 @@
 #include <numbers>
 #include <string>
 #include <vector>
+#if defined(__APPLE__) || defined(__linux__)
+#include <sys/resource.h>
+#endif
 
 using namespace derivean;
 using namespace derivean::planet;
+
+namespace {
+
+double currentPeakRssMb() {
+#if defined(__APPLE__)
+    struct rusage ru{};
+    if (getrusage(RUSAGE_SELF, &ru) == 0) return double(ru.ru_maxrss) / (1024.0 * 1024.0);
+#elif defined(__linux__)
+    struct rusage ru{};
+    if (getrusage(RUSAGE_SELF, &ru) == 0) return double(ru.ru_maxrss) / 1024.0;
+#endif
+    return 0.0;
+}
+
+} // namespace
 
 namespace {
 
@@ -260,6 +278,13 @@ void printRow(const planet::Planet& p, double wallSec, double* outULidCmYr = nul
 int sphereAuditCommand(const Arguments& arguments) {
     const uint64_t seed = arguments.seed();
     const int level = int(arguments.number("level", planet::DefaultGridLevel));
+    const bool useStandard = arguments.number("standard", 0) != 0;
+    grid::PlanetaryGridSpec gridSpec = useStandard
+        ? grid::PlanetaryGridSpec::standard()
+        : grid::PlanetaryGridSpec::fromLegacyLevel(level);
+    if (arguments.number("synoptic", -1) >= 0) gridSpec.synopticLevel = int(arguments.number("synoptic", gridSpec.synopticLevel));
+    if (arguments.number("tectonic", -1) >= 0) gridSpec.tectonicLevel = int(arguments.number("tectonic", gridSpec.tectonicLevel));
+    if (arguments.number("catchment", -1) >= 0) gridSpec.catchmentLevel = int(arguments.number("catchment", gridSpec.catchmentLevel));
     const double maxAge = arguments.number("max-age", 4.6e9);
     const std::string out = arguments.text("out", "");
     if (!out.empty()) std::filesystem::create_directories(out);
@@ -281,13 +306,16 @@ int sphereAuditCommand(const Arguments& arguments) {
         if (ages.back() < maxAge - 1.0) ages.push_back(maxAge);
     }
 
-    std::printf("SphereAudit seed=%llu L=%d maxAge=%.3g\n", static_cast<unsigned long long>(seed), level, maxAge);
+    std::printf("SphereAudit seed=%llu spec=%d/%d/%d maxAge=%.3g threads=%u\n",
+                static_cast<unsigned long long>(seed), gridSpec.synopticLevel, gridSpec.tectonicLevel,
+                gridSpec.catchmentLevel, maxAge, threads);
     std::printf("%7s %6s %6s %6s %6s %6s %5s %5s %5s %5s %5s %5s %5s %6s %6s %5s %5s %5s %5s %6s %5s %5s\n",
         "ageMyr", "TpK", "TsK", "qInt", "qHP", "co2", "liq%", "lidKm", "basKm", "bP95", "felKm",
         "cnt%", "lnd%", "lndM", "ocnM", "uMnt", "uLid", "def%", "sub%", "pl/dg", "corr", "sec");
 
-    auto t0 = std::chrono::steady_clock::now();
-    planet::Planet planet = evolvePlanet(seed, 0.0, level, &workers);
+    const auto totalStart = std::chrono::steady_clock::now();
+    auto t0 = totalStart;
+    planet::Planet planet = evolvePlanet(seed, 0.0, gridSpec, &workers);
     printRow(planet, std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count());
 
     int traceStep = 0;
@@ -554,5 +582,11 @@ int sphereAuditCommand(const Arguments& arguments) {
             static_cast<unsigned long long>(profile.crustSubsteps.load()),
             static_cast<unsigned long long>(profile.seaLevelCalls.load()));
     }
+    const double totalWallSec = std::chrono::duration<double>(std::chrono::steady_clock::now() - totalStart).count();
+    const double totalAgeMyr = planet.time / 1.0e6;
+    std::printf("SLO Summary: spec=%d/%d/%d age=%.2f Myr wall=%.2fs (%.1f ms/Myr) peakRSS=%.1f MB\n",
+                gridSpec.synopticLevel, gridSpec.tectonicLevel, gridSpec.catchmentLevel,
+                totalAgeMyr, totalWallSec, totalAgeMyr > 0.0 ? (1000.0 * totalWallSec / totalAgeMyr) : 0.0,
+                currentPeakRssMb());
     return (checkHypso && !hypsoGate.passed) ? 1 : 0;
 }
