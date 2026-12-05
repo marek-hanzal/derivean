@@ -33,7 +33,7 @@ Every phase below must uphold six non-negotiable invariants:
 Each phase is independently playable, verifiable against real Earth references, and establishes clean coupling seams for the next phase without requiring rewrites of earlier layers.
 
 ### Phase 0 — Global Planetary Core *(implemented on `main`)*
-- Material-first planetary evolution (`0 → 12.2 Gyr`): coupled thermal/radiative/volatile ODE with explicit Fe–Ni core reservoir and dynamo, continuum viscoplastic mobile-lid tectonics (`LidMomentum` + `LidMultigrid` on authoritative `L5`, 10,242 cells, ~223 km spacing), subduction, MASH/TTG crust differentiation, elastic flexure, abiotic carbon cycle, dynamic ice-albedo / Snowball bistability, Fill–Spill–Merge oceans/lakes, `SpectralAir` weather, and `SphereLandform` (`~55 km` fine mesh, 2× subdivided from L5).
+- Material-first planetary evolution (`0 → 12.2 Gyr`): coupled thermal/radiative/volatile ODE with explicit Fe–Ni core reservoir and dynamo, continuum viscoplastic mobile-lid tectonics (`LidMomentum` + `LidMultigrid` on `TectonicGrid`, `Standard` `PlanetaryGridSpec` `{5, 5, 7}`, ~223 km spacing, with `fineTectonic()` `{5, 6, 7}` ready once L6 SLOs are met), subduction, MASH/TTG crust differentiation, elastic flexure, abiotic carbon cycle, dynamic ice-albedo / Snowball bistability, Fill–Spill–Merge oceans/lakes, `SpectralAir` weather on `SynopticGrid`, and `landform::Landform` on `CatchmentGrid` (~55.8 km decoupled catchment mesh).
 
 ---
 
@@ -45,7 +45,7 @@ Each phase is independently playable, verifiable against real Earth references, 
   - Publish throttled `GlobeMesh` updates from committed geological steps so the player watches magma oceans cool, oceans condense, continents assemble/rift, and mountain belts rise in real time.
   - Support **"Stop & Land Here"** (`PausedOnGlobe`) at any committed step, finishing the current step cleanly, running surface/atmosphere spin-up, and letting the player pick a landing site on the globe.
 - **Versioned Disk Checkpoints (`@simulation`, `@app`):**
-  - `CheckpointStore` + `SphereCheckpoint` store versioned, compressed `.drvc` physical snapshots keyed by `(seed, icoLevel, schemaVersion, committedAge)`.
+  - `CheckpointStore` + `planet::Checkpoint` store versioned, compressed `.drvc` physical snapshots keyed by `(seed, gridSpec, schemaVersion, physicsModelVersion, committedAge)`.
   - Seeking `500 Myr → 1 Gyr` or resuming across sessions continues directly from the nearest prior checkpoint with bit-identical history.
 - **Global `EventLedger` (`@simulation`):**
   - Record major planetary shocks (supereruptions, Large Igneous Provinces, M8+ megathrust quakes, large impacts, extreme storms) with coordinates, time, energy, and emitted mass so both Deep-Time teleconnections and Day-Time tracking read one authoritative source.
@@ -62,7 +62,7 @@ Each phase is independently playable, verifiable against real Earth references, 
 - **Linear Mountain Belts, Continental Faulting & Foreland / Sub-Zero Basins (`SphereRheology`, `LidStrength`, `SphereSurface`, `SphereSubduction`):**
   - Enable brittle-plastic fault damage nucleation along hydrated continental margins, collision sutures, and extensional rifts (resolving the intact continental strength ceiling where `F_int >> driving force`) so shortening localizes into narrow cordilleras and collision belts rather than diffuse central domes.
   - Couple orogenic thrust loading as downward flexural load on adjacent foreland lithosphere with realistic weakened orogenic `Te` (`~15–25 km`), creating sharp linear ranges, deep foreland flexural moats, and dry sub-sea-level (`< 0 m`) rift/endorheic basins.
-  - Surface `SphereLandform` (`~55 km`) valley networks on the 2×-subdivided authoritative L5 globe/flat map (vertex-aligned 1:1 with `SphereDetailGrid` at Nyquist half-spacing without sub-Nyquist aliasing, and avoiding hard-zeroing coastal/lake-margin landform relief).
+  - Surface `landform::Landform` (`CatchmentGrid`, ~55.8 km) valley networks on the globe/flat map (vertex-aligned 1:1 with `CatchmentGrid`'s `DetailGrid` at Nyquist half-spacing without sub-Nyquist aliasing, and avoiding hard-zeroing coastal/lake-margin landform relief).
 
 ---
 

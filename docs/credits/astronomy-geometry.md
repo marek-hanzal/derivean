@@ -233,15 +233,6 @@ Williamson, D. L., Drake, J. B., Hack, J. J., Jakob, R., Swarztrauber, P. N. (19
 - **Used in:** planned, `docs/handoff/geometry.md:90`, `:109`.
 - **Checked by (atmosphere on the sphere):** case 1 (cosine bell) `@simulation/test/AtmosphereSphereFlow.cpp:26`, `:152`; case 6 (Rossby–Haurwitz wave) `@simulation/test/AtmosphereSphereFixture.hpp:59`; cases 2 and 5 need the shallow-water equations (`docs/handoff/atmosphere-sphere.md:218`).
 
-### Jones 1999: conservative remapping
-Jones, P. W. (1999). First- and second-order conservative remapping schemes for grids in spherical coordinates. *Monthly Weather Review* 127(9), 2204–2210. doi:10.1175/1520-0493(1999)127<2204:FASOCR>2.0.CO;2
-- **Model:** moving extensive stocks between grids by intersecting spherical areas.
-- **Used in:** planned, `.out/lead/handover/PLANET.md:207`.
-- **Used in (S3a):** the overlap of two convex geodesic polygons, the weight of a crust piece's footprint in a mantle cell, `@simulation/src/geometry/fn/Overlap.hpp:7`.
-- **Checked by:** `@simulation/test/GeometrySphereOverlap.cpp:57`, `:114`: a cell with itself, its parent and its neighbours; the overlaps over the candidates summing to the footprint's area to 1e-12 before any normalisation.
-- **Used in (S3b):** the coupling of crust pieces and mantle cells, exact in the boundary band and cloud-in-cell normalised inside plates, `@simulation/src/planet/type/Globe.hpp:17`, `@simulation/src/planet/fn/Coupling.hpp:13`. Surface processes, arcs, rifts, plumes and the flow of thick crust book their volumes into the pieces over a cell by the same weights (`forPiecesOver`, `@simulation/src/planet/fn/Coupling.hpp:28`), and the flat view reads cell views by them (`@simulation/src/planet/fn/FlatView.cpp`).
-- **Checked by (S3b):** `@simulation/test/GlobeCoupling.cpp` (identity at rest, the sum in every substep of a rigid turn).
-
 ### Lauritzen, Nair and Ullrich 2010: CSLAM, overlaps on the cubed sphere
 Lauritzen, P. H., Nair, R. D., Ullrich, P. A. (2010). A conservative semi-Lagrangian multi-tracer transport scheme (CSLAM) on the cubed-sphere grid. *Journal of Computational Physics* 229(5), 1401–1424. doi:10.1016/j.jcp.2009.10.036
 - **Model:** the overlaps of a moved cell with the grid's cells computed in gnomonic coordinates, where the cubed sphere's cell edges are straight lines.
@@ -313,8 +304,8 @@ Newell, P. T., Sotirelis, T., Wing, S. (2009). Diffuse, monoenergetic, and broad
 
 ### Jones 1999: first-order conservative remapping on the sphere
 Jones, P. W. (1999). First- and second-order conservative remapping schemes for grids in spherical coordinates. *Monthly Weather Review* 127(9), 2204–2210. doi:10.1175/1520-0493(1999)127<2204:FASOCR>2.0.CO;2
-- **Model:** exact spherical polygon intersection areas $A_{ij} = \text{area}(\Omega_i^{\text{src}} \cap \Omega_j^{\text{dst}})$ via great-circle Sutherland–Hodgman clipping and Girard spherical excess, conserving extensive stocks ($\sum_j Q_j = \sum_i Q_i$ to $< 10^{-13}$ in `double`) and capacity-weighted intensive quantities across non-nested Voronoi boundaries without single-parent overhang leakage.
-- **Used in:** `@simulation/src/grid/fn/GridRemapOverlap.cpp`, `@simulation/src/grid/fn/GridRemapPlan.cpp`, `@simulation/src/grid/fn/GridRemapOps.cpp`, `@simulation/src/geomorphology/fn/HypsometryRegrid.cpp`, `@simulation/src/weather/fn/SynopticClimate.cpp`.
+- **Model:** exact spherical polygon intersection areas $A_{ij} = \text{area}(\Omega_i^{\text{src}} \cap \Omega_j^{\text{dst}})$ via great-circle Sutherland–Hodgman clipping and Girard spherical excess, conserving extensive stocks ($\sum_j Q_j = \sum_i Q_i$ to $< 10^{-13}$ in `double`) and capacity-weighted intensive quantities across non-nested Voronoi boundaries without single-parent overhang leakage; also informs convex geodesic polygon overlap weights in legacy cubed-sphere/mantle coupling.
+- **Used in:** `@simulation/src/grid/fn/GridRemapOverlap.cpp`, `@simulation/src/grid/fn/GridRemapPlan.cpp`, `@simulation/src/grid/fn/GridRemapOps.cpp`, `@simulation/src/geomorphology/fn/HypsometryRegrid.cpp`, `@simulation/src/weather/fn/SynopticClimate.cpp`; legacy S3a/S3b overlap coupling (`@simulation/src/geometry/fn/Overlap.hpp`).
 - **Checked by:** `@simulation/test/PlanetaryGridsContracts.cpp`.
 
 ### Farhat, Lesoinne and Le Tallec 1998: conservative load and motion transfer
