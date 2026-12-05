@@ -223,3 +223,41 @@ Godfrey, J. S. (1989). A Sverdrup model of the depth-integrated flow for the wor
 - **Model:** disconnected islands inside an ocean basin admit independent constant boundary streamfunctions $\psi_m$ closed by integrating the steady barotropic momentum equation around each island coastline $\partial\Omega_m$, $\sum_{e\in\partial\Omega_m} r w_e (\psi_m - \psi_{i(e)}) = \sum_{e\in\partial\Omega_m} (\boldsymbol{\tau}_{i(e)}\cdot(\hat{\mathbf{r}}\times\mathbf{n}_{i\to m})) L_e / (\rho_0 H)$, yielding a strictly diagonally dominant M-matrix coupled to the basin interior and permitting nonzero net volume/heat/salt transport around islands and through straits.
 - **Used in:** `@simulation/src/ocean/fn/OceanIslandRule.cpp` (`solveBasinGyres`), `@simulation/src/ocean/fn/OceanGyres.cpp` (`measureOceanTransect`).
 - **Checked by:** `@simulation/test/MultiResPreGatesContracts.cpp` (Gate A island-rule transect, strait vs isthmus, and per-basin closing/reopening tests).
+
+### IOC, SCOR and IAPSO 2010 (TEOS-10): surface seawater density equation of state
+IOC, SCOR, and IAPSO (2010). *The international thermodynamic equation of seawater – 2010: Calculation and use of thermodynamic properties*. Intergovernmental Oceanographic Commission, Manuals and Guides No. 56, UNESCO, 196 pp. https://www.teos-10.org/pubs/TEOS-10_Manual.pdf
+- **Model:** linearized surface seawater equation of state $\rho(T, S) = \rho_0 [1 - \alpha_T (T - T_{\text{ref}}) + \beta_S (S - S_{\text{ref}})]$ anchored at $T_{\text{ref}} = 283.15\text{ K}$ ($10\,^\circ\text{C}$), $S_{\text{ref}} = 35\text{ kg/m}^3$, $\rho_0 = 1027\text{ kg/m}^3$, $\alpha_T = 1.67\times 10^{-4}\text{ K}^{-1}$, and $\beta_S = 7.6\times 10^{-4}\text{ m}^3/\text{kg}$.
+- **Used in:** `@simulation/src/ocean/fn/OceanThermohaline.cpp` (`seawaterDensityKgM3`), `@simulation/src/ocean/fn/OceanForcing.cpp`, `@simulation/src/ocean/fn/OceanGyres.cpp`.
+- **Checked by:** `checkThermohalineAmocAndAnoxia` in `@simulation/test/WeatherOceanBenchmarks.cpp`.
+
+### Notz and Worster 2009: sea-ice brine rejection and desalination
+Notz, D., and Worster, M. G. (2009). Desalination processes of sea ice revisited. *Journal of Geophysical Research: Oceans* 114(C5), C05006. doi:10.1029/2008JC004885
+- **Model:** growing polar sea ice retains ~15% of seawater salinity and expels ~85% as dense brine into the underlying surface mixed layer, increasing high-latitude surface density while preserving closed global ocean salt mass; melting sea ice dilutes the mixed layer symmetrically.
+- **Used in:** `@simulation/src/ocean/fn/OceanRedoxForcing.cpp` (`updateBasinTargetSalinity`), `@simulation/src/ocean/fn/OceanInternal.hpp` (`SeaIceEffectiveDepthM`, `SeaIceSaltRetention`).
+- **Checked by:** `checkThermohalineAmocAndAnoxia` in `@simulation/test/WeatherOceanBenchmarks.cpp`.
+
+### Campin et al. 2004: conservative ocean heat and salt transport
+Campin, J.-M., Adcroft, A., Hill, C., and Marshall, J. (2004). Conservation of properties in a free-surface model. *Ocean Modelling* 6(3–4), 221–244. doi:10.1016/S1463-5003(03)00009-X
+- **Model:** equal-and-opposite finite-volume lateral heat and salt fluxes paired with cell-wise continuity-matched vertical sinking/upwelling and adiabatic abyssal return strictly conserve global ocean heat and dissolved + evaporite salt mass to $< 10^{-12}$ across unequal column depths and bathymetric drawdown.
+- **Used in:** `@simulation/src/ocean/fn/OceanThermalSalt.cpp` (`solveOceanThermalSalt`), `@simulation/src/ocean/fn/OceanSalinityBudget.cpp`, `@simulation/src/ocean/fn/OceanRedoxForcing.cpp`.
+- **Checked by:** `checkThermohalineAmocAndAnoxia` in `@simulation/test/WeatherOceanBenchmarks.cpp`, Gate A heat & salt conservation tests in `@simulation/test/MultiResPreGatesContracts.cpp`.
+
+### Stommel and Arons 1960; Broecker et al. 1990; Rahmstorf 2002: directional 2-layer AMOC and Younger Dryas freshwater shutdown
+Stommel, H., and Arons, A. B. (1960). On the abyssal circulation of the world ocean—I. Stationary planetary flow patterns on a sphere. *Deep-Sea Research* 6, 140–154. doi:10.1016/0146-6313(59)90065-6
+
+Broecker, W. S., Bond, G., Klas, M., Bonani, G., and Wölfli, W. (1990). A salt oscillator in the glacial Atlantic? 1. The concept. *Paleoceanography* 5(4), 469–477. doi:10.1029/PA005i004p00469
+
+Rahmstorf, S. (2002). Ocean circulation and climate during the past 120,000 years. *Nature* 419(6903), 207–214. doi:10.1038/nature01090
+- **Model:** high-latitude dense-water formation above the abyssal density barrier drives a directional 2-layer thermohaline overturning loop (poleward upper-layer transport + sinking-driven cyclonic subpolar baroclinic gyre delivering warm Atlantic Drift water to 55–68° eastern coasts paired with cold equatorward western-boundary return and broad low-latitude abyssal upwelling); polar freshwater dilution from river runoff and glacial meltwater pulses suppresses polar surface density and collapses overturning strength, triggering 5–10 °C downwind regional coastal cooling.
+- **Used in:** `@simulation/src/ocean/fn/OceanThermohaline.cpp` (`solveBasinOverturningFlow`), `@simulation/src/ocean/fn/OceanRedoxForcing.cpp`, `@simulation/src/ocean/fn/OceanThermalSalt.cpp`.
+- **Checked by:** `checkThermohalineAmocAndAnoxia` in `@simulation/test/WeatherOceanBenchmarks.cpp`.
+
+### Weiss 1970; Demaison and Moore 1980; Jenkyns 2010: dissolved oxygen solubility, deep-ocean anoxia, and seafloor black shales
+Weiss, R. F. (1970). The solubility of nitrogen, oxygen and argon in water and seawater. *Deep-Sea Research and Oceanographic Abstracts* 17(4), 721–735. doi:10.1016/0011-7471(70)90037-9
+
+Demaison, G. J., and Moore, G. T. (1980). Anoxic environments and oil source bed genesis. *AAPG Bulletin* 64(8), 1179–1209. doi:10.1306/2F91945E-16CE-11D7-8645000102C1865D
+
+Jenkyns, H. C. (2010). Geochemistry of oceanic anoxic events. *Geochemistry, Geophysics, Geosystems* 11(3), Q03004. doi:10.1029/2009GC002788
+- **Model:** deep-ocean ventilation balances overturning $\text{O}_2$ supply (temperature- and salinity-dependent Weiss 1970 Bunsen solubility scaled by atmospheric $p_{\text{O}_2}$) against $Q_{10} = 2$ microbial remineralization and export productivity; sluggish hothouse oceans with weak overturning and warm bottom waters cross below the dysoxic ventilation threshold (`anoxiaIndex > 0`) and accumulate organic-rich pelagic seafloor black shales (~15 m/Myr at full anoxia).
+- **Used in:** `@simulation/src/ocean/fn/OceanRedoxForcing.cpp` (`finalizeOceanDiagnosticsAndRedox`), `@simulation/src/ocean/type/OceanState.hpp` (`deepVentilation`, `anoxiaIndex`, `blackShaleDepositedM`).
+- **Checked by:** `checkThermohalineAmocAndAnoxia` in `@simulation/test/WeatherOceanBenchmarks.cpp`.

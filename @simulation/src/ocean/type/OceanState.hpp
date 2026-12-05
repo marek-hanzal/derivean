@@ -51,17 +51,21 @@ struct OceanSolveDiagnostics {
 };
 
 // Coupled ocean circulation fields (Stommel gyres with Godfrey island rule, Ekman upwelling,
-// per-basin thermohaline SST/salinity, sea ice). Designed to stay cleanly extensible for
-// Phase 1 (#13) 2-layer overturning and deep redox fields without breaking existing accessors.
+// directional 2-layer thermohaline overturning, sea-ice brine rejection, convergence fog, and deep redox).
 struct OceanCirculationState {
-    std::vector<geometry::Vec3> oceanCurrent; // m/s surface ocean velocity in ECEF ℝ³ (zero on dry land)
-    std::vector<float> seaSurfaceTemp;        // K coupled sea surface temperature
-    std::vector<float> oceanSalinity;         // kg/m³ surface salinity
-    std::vector<float> oceanUpwelling;        // m/s Ekman vertical upwelling (>0 cold deep water rising)
-    std::vector<float> seaIce;                // 0..1 polar sea-ice concentration on wet ocean cells (Millero 1978)
+    std::vector<geometry::Vec3> oceanCurrent;  // m/s surface ocean velocity in ECEF ℝ³ (zero on dry land)
+    std::vector<float> seaSurfaceTemp;         // K coupled sea surface temperature
+    std::vector<float> oceanSalinity;          // kg/m³ surface salinity
+    std::vector<float> oceanUpwelling;         // m/s Ekman vertical upwelling (>0 cold deep water rising)
+    std::vector<float> seaIce;                 // 0..1 polar sea-ice concentration on wet ocean cells (Millero 1978)
     std::vector<double> barotropicEdgeFluxM3S; // m³/s exact streamfunction volume flux across IcoGrid::edges (left -> right)
     std::vector<double> saltMassKg;            // kg authoritative per-cell dissolved salt mass conserved across depth changes
     std::vector<double> prevMarineDepthM;      // m marine water column depth from the prior ocean solve (0 on dry cells)
+    float overturningStrength{};               // normalized global thermohaline overturning intensity (~1.0 modern AMOC)
+    std::vector<float> convergenceFog;         // 0..1 warm/cold surface current convergence fog flag (Phase 4 coastal fog)
+    std::vector<float> deepVentilation;        // 0..1 deep-ocean oxygen ventilation index (Demaison & Moore 1980)
+    std::vector<float> anoxiaIndex;            // 0..1 deep seafloor anoxia index (Jenkyns 2010)
+    std::vector<float> blackShaleDepositedM;   // m accumulated organic-rich seafloor black shale precursor
     OceanSolveDiagnostics diagnostics{};
 
     [[nodiscard]] grid::GridSpan<grid::TectonicTag, const float> sstSpan() const noexcept {
@@ -72,6 +76,18 @@ struct OceanCirculationState {
     }
     [[nodiscard]] grid::GridSpan<grid::TectonicTag, const float> seaIceSpan() const noexcept {
         return grid::GridSpan<grid::TectonicTag, const float>{seaIce};
+    }
+    [[nodiscard]] grid::GridSpan<grid::TectonicTag, const float> convergenceFogSpan() const noexcept {
+        return grid::GridSpan<grid::TectonicTag, const float>{convergenceFog};
+    }
+    [[nodiscard]] grid::GridSpan<grid::TectonicTag, const float> deepVentilationSpan() const noexcept {
+        return grid::GridSpan<grid::TectonicTag, const float>{deepVentilation};
+    }
+    [[nodiscard]] grid::GridSpan<grid::TectonicTag, const float> anoxiaIndexSpan() const noexcept {
+        return grid::GridSpan<grid::TectonicTag, const float>{anoxiaIndex};
+    }
+    [[nodiscard]] grid::GridSpan<grid::TectonicTag, const float> blackShaleSpan() const noexcept {
+        return grid::GridSpan<grid::TectonicTag, const float>{blackShaleDepositedM};
     }
     bool operator==(const OceanCirculationState&) const = default;
 };

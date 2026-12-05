@@ -200,7 +200,7 @@ OceanTransectFlux measureOceanTransect(const grid::IcoGrid& grid, const OceanSta
         const double tA = double(ocean.seaSurfaceTemp[size_t(a)]), tB = double(ocean.seaSurfaceTemp[size_t(b)]);
         const double sA = double(ocean.oceanSalinity[size_t(a)]), sB = double(ocean.oceanSalinity[size_t(b)]);
         const double tEdge = 0.5 * (tA + tB), sEdge = 0.5 * (sA + sB);
-        const double rhoW = std::clamp(1000.0 + 0.78 * sEdge - 0.20 * (tEdge - 277.15), 900.0, 1300.0);
+        const double rhoW = seawaterDensityKgM3(tEdge, sEdge);
         const double diffT = -EddyLateralDiffusivity * hEff * (tB - tA) * e.weight;
         const double diffS = -EddyLateralDiffusivity * hEff * (sB - sA) * e.weight;
         out.volumeTransportM3S += qEdge;

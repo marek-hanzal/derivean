@@ -28,9 +28,14 @@ struct OceanSolveInput {
     double boilingKelvin{};
     double surfacePressurePa{};
     radiation::DryGasColumn dryGases{};
-    double dtSec{};            // s, optional finite thermal evolution step (0 => default mixed-layer relaxation step)
-    double ledgerSaltKg{-1.0}; // kg, optional authoritative global marine salt ledger (>= 0 overrides scalar salinity * wetVol)
+    double dtSec{};                              // s, optional finite thermal evolution step (0 => default mixed-layer relaxation step)
+    double ledgerSaltKg{-1.0};                   // kg, optional authoritative global marine salt ledger (>= 0 overrides scalar salinity * wetVol)
+    std::span<const double> riverRunoffM3Yr{};   // m³/yr coastal river mouth freshwater discharge (optional)
+    std::span<const double> ablationMeltM3Yr{};  // m³/yr glacial ablation meltwater / meltwater pulses (optional)
 };
+
+// Linearized UNESCO/TEOS-10 surface seawater density rho(T, S) in kg/m³ (IOC, SCOR & IAPSO 2010).
+double seawaterDensityKgM3(double tempK, double salinityKgM3);
 
 // Abyssal deep-ocean temperature (K) coupled to surface temperature and salinity-dependent freezing/density.
 double abyssalOceanKelvin(double surfaceKelvin, double boilingKelvin, double salinity = MatureSalinity);

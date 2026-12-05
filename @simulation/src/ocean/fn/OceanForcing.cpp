@@ -192,6 +192,16 @@ void solveOcean(const OceanSolveInput& input, std::span<const geometry::Vec3> su
     ocean.oceanSalinity.assign(n, 0.0f);
     ocean.oceanUpwelling.assign(n, 0.0f);
     ocean.seaIce.assign(n, 0.0f);
+    ocean.overturningStrength = 0.0f;
+    ocean.convergenceFog.assign(n, 0.0f);
+    ocean.deepVentilation.assign(n, 0.0f);
+    ocean.anoxiaIndex.assign(n, 0.0f);
+    if (input.dtSec > 0.0 && ocean.blackShaleDepositedM.size() == n) {
+        for (size_t i = 0; i < n; ++i)
+            ocean.blackShaleDepositedM[i] = std::isfinite(ocean.blackShaleDepositedM[i]) ? std::max(0.0f, ocean.blackShaleDepositedM[i]) : 0.0f;
+    } else {
+        ocean.blackShaleDepositedM.assign(n, 0.0f);
+    }
     ocean.barotropicEdgeFluxM3S.assign(grid.edges.size(), 0.0);
     // Preserve dormant evaporite salt mass on dry cells across desiccation/early-return unless
     // caller explicitly cleared oceanSalinity on a previously solved state to force re-init.
@@ -219,7 +229,7 @@ void solveOcean(const OceanSolveInput& input, std::span<const geometry::Vec3> su
     const double refT = std::max(180.0, input.surfaceKelvin);
     const auto airThermo = radiation::airPointThermodynamics(airGas, surfP, refT, 0.0);
     const double rhoAir = std::clamp(airThermo.densityKgM3, 0.05, 200.0);
-    const double rhoWater = std::clamp(1000.0 + 0.78 * meanSal - 0.20 * (input.surfaceKelvin - 277.15), 900.0, 1300.0);
+    const double rhoWater = seawaterDensityKgM3(input.surfaceKelvin, meanSal);
 
     solveOceanGyres(input, ws, surfaceWind, omega, rhoAir, rhoWater, workers);
     solveOceanThermalSalt(input, ws, meanSal, rhoWater, workers);

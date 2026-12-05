@@ -119,8 +119,8 @@ void prepareBasinSalinityBudgets(const grid::IcoGrid& grid, OceanWorkspace& ws, 
                 }
             }
             ws.basinTargetSal[b] = clampedMean;
-            ws.basinSalLo[b] = std::max(0.0, clampedMean * 0.70);
-            ws.basinSalHi[b] = std::min(350.0, clampedMean * 1.26);
+            ws.basinSalLo[b] = std::max(0.0, clampedMean * 0.40);
+            ws.basinSalHi[b] = std::min(350.0, clampedMean * 1.30);
             ws.basinDeepTemp[b] = abyssalOceanKelvin(surfaceKelvin, maxSst, clampedMean);
         }
         return;
@@ -179,8 +179,8 @@ void prepareBasinSalinityBudgets(const grid::IcoGrid& grid, OceanWorkspace& ws, 
         ws.basinTargetDissolved[b] = targetDiss;
         const double bm = bVol > 0.0 ? std::clamp(targetDiss / bVol, 0.0, 350.0) : 0.0;
         ws.basinTargetSal[b] = bm;
-        ws.basinSalLo[b] = std::max(0.0, bm * 0.70);
-        ws.basinSalHi[b] = std::min(350.0, bm * 1.26);
+        ws.basinSalLo[b] = std::max(0.0, bm * 0.40);
+        ws.basinSalHi[b] = std::min(350.0, bm * 1.30);
         ws.basinDeepTemp[b] = abyssalOceanKelvin(surfaceKelvin, maxSst, bm);
     }
 }

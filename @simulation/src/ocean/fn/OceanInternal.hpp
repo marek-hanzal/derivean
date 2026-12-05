@@ -27,8 +27,18 @@ inline constexpr double HydrothermalLavaFluxWm2 = 2900.0 * (1200.0 * 1000.0 + 4.
 inline constexpr double LavaQuenchSkinM = 10.0;            // m, active hydrothermal quench crust thickness (Hardee 1980, Fig. 2)
 inline constexpr double DeepTemp = 275.5;                  // K, abyssal cold water temperature (~2.3 °C)
 inline constexpr double FreezeTemp = 271.35;               // K, seawater freezing point (~-1.8 °C)
-inline constexpr double AlphaT = 2.0e-4;                   // 1/K thermal expansion coefficient
-inline constexpr double BetaS = 7.6e-4;                    // m³/kg haline contraction coefficient
+inline constexpr double TeosRefDensityKgM3 = 1027.0;       // kg/m³, IOC/SCOR/IAPSO (2010) TEOS-10 reference at 10 °C, 35 kg/m³
+inline constexpr double TeosRefTempK = 283.15;             // K (10 °C), TEOS-10 linearization anchor
+inline constexpr double TeosRefSalinityKgM3 = 35.0;        // kg/m³, TEOS-10 linearization anchor
+inline constexpr double AlphaT = 1.67e-4;                  // 1/K, TEOS-10 thermal expansion at 10 °C, 35 kg/m³
+inline constexpr double BetaS = 7.6e-4;                    // m³/kg, TEOS-10 haline contraction at 10 °C, 35 kg/m³
+inline constexpr double SeaIceEffectiveDepthM = 3.6;       // m, seasonal sea-ice brine rejection equivalent depth (Notz & Worster 2009)
+inline constexpr double SeaIceSaltRetention = 0.15;        // retained brine fraction in sea ice (Notz & Worster 2009)
+inline constexpr double PolarHaloclineDepthM = 20.0;       // m, polar freshwater halocline lid depth (Rahmstorf 2002)
+inline constexpr double FreshwaterResidenceSec = 2.0 * 365.25 * 86400.0; // s, polar halocline freshwater residence time
+inline constexpr double RefOverturnVelocityMs = 1.0e-7;    // m/s, global mean abyssal ventilation speed (~36 Sv / 3.6e14 m²)
+inline constexpr double BlackShaleMaxRateMYr = 1.5e-5;     // m/yr (15 m/Myr), OAE pelagic black shale accumulation (Jenkyns 2010)
+inline constexpr double NominalOaeEpochYr = 1.0e4;         // yr, characteristic diagnostic OAE epoch when dtSec == 0
 inline constexpr double ThermalRelaxSec = 110.0 * 86400.0; // bulk air-sea heat damping (~35 W/m²/K over upper layer)
 inline constexpr double SalinityRelaxSec = 180.0 * 86400.0; // E-P freshwater restoring timescale
 
@@ -41,12 +51,6 @@ struct MarineCell {
     std::array<int32_t, 6> psiIdx; // streamfunction slot: wet cell [0..n), ref land n, or island [n+1..)
     std::array<uint8_t, 6> openFaces;
     uint8_t openCount{};
-};
-
-struct PolarSinking {
-    double excessDensity{};
-    double area{};
-    double speed{};
 };
 
 struct SweepRow {
@@ -75,12 +79,14 @@ struct OceanWorkspace {
     std::vector<double> psi, gyreDiagonal;
     std::vector<std::array<double, 6>> gyreNeighbor;
     std::vector<double> sst, sal, priorSst, priorSal, priorSaltMassKg, priorDissolvedKg, priorEvaporiteKg, priorSalEff;
-    std::vector<double> eqSst, targetSal, tUnclamped, lavaPlumeHeat;
-    std::vector<double> rawSaltMassKg, rawPrevDepthM;
+    std::vector<double> eqSst, targetSal, baseTargetSal, tUnclamped, lavaPlumeHeat;
+    std::vector<double> rawSaltMassKg, rawPrevDepthM, freshwaterFluxMs;
     std::vector<double> bSalArea, bSalSum, basinTargetSal, basinPriorSalt, basinPriorDissolved, basinTargetDissolved, basinSalLo, basinSalHi, basinDeepTemp;
+    std::vector<double> basinOverturnPsiM3S, overturnEdgeFluxM3S, mocUpwellM3S, mocDownwellM3S;
+    std::vector<double> mocPhi, mocPsi, pcgR, pcgZ, pcgP, pcgAp, pcgInvDiag, pcgRhs;
+    std::vector<int32_t> cellToLocal;
     std::vector<geometry::Vec3> overturnVel;
-    std::vector<double> ice, basinMeanSst, basinArea, iceCool, basinIceCoolMean;
-    std::vector<std::array<PolarSinking, 2>> overturning;
+    std::vector<double> ice, iceCool;
     std::vector<SweepRow> sweepRows;
 };
 
@@ -111,6 +117,10 @@ void prepareBasinSalinityBudgets(const grid::IcoGrid& grid, OceanWorkspace& ws, 
                                  double surfaceKelvin, double maxSst, bool finiteSalt, double ledgerSaltKg = -1.0);
 void closeBasinSalinityMass(const grid::IcoGrid& grid, OceanWorkspace& ws, size_t basin,
                             double targetSalt, double sLo, double sHi);
+void computeFreshwaterRunoffMs(const OceanSolveInput& input, OceanWorkspace& ws);
+void updateBasinTargetSalinity(const grid::IcoGrid& grid, OceanWorkspace& ws, size_t basin, bool finiteSalt);
+void solveBasinOverturningFlow(const grid::IcoGrid& grid, OceanWorkspace& ws, size_t basin, double omega, bool blendPrev);
+void finalizeOceanDiagnosticsAndRedox(const OceanSolveInput& input, OceanWorkspace& ws);
 void solveOceanThermalSalt(const OceanSolveInput& input, OceanWorkspace& ws, double meanSal, double rhoWater,
                            core::Workers* workers);
 
