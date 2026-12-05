@@ -697,8 +697,10 @@ void GameUi::updateGlobalEventAlerts(const derivean::Frame& frame) {
                 cls = "wx-badge wx-b-eq";
                 if (ev.arrived) {
                     std::snprintf(detail, sizeof(detail), "%.0f km · WAVES ARRIVED", ev.distanceKm);
-                } else {
+                } else if (ev.hasEta) {
                     std::snprintf(detail, sizeof(detail), "%.0f km · ETA %s", ev.distanceKm, etaBuf);
+                } else {
+                    std::snprintf(detail, sizeof(detail), "%.0f km", ev.distanceKm);
                 }
                 break;
             case derivean::planet::ActiveGlobalEventKind::Eruption:

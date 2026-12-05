@@ -105,20 +105,51 @@ GeoEventSummary summarizeGeoEvents(const std::vector<GeoEvent>& events, geometry
     return sum;
 }
 
+SeismicArrival querySeismicArrival(const GeoEvent& ev, geometry::Vec3 unitDir, double calendarSeconds) {
+    SeismicArrival out{};
+    if (ev.kind != GeoEventKind::Earthquake) return out;
+    const geometry::Vec3 obs = normalized(unitDir);
+    const geometry::Vec3 src = normalized(ev.unitDir);
+    out.angularDistRad = core::exact::acos(std::clamp(dot(obs, src), -1.0, 1.0));
+    out.distanceKm = out.angularDistRad * geometry::PlanetRadius * 0.001;
+    out.travelSeconds = out.distanceKm / SeismicShearWaveKmS;
+
+    if (!std::isfinite(calendarSeconds) || !std::isfinite(ev.startSeconds)
+        || !std::isfinite(ev.durationSec) || ev.durationSec < 0.0) {
+        return out;
+    }
+
+    const double endSec = ev.startSeconds + ev.durationSec;
+    const double arrivalSec = ev.startSeconds + out.travelSeconds;
+    if (out.distanceKm > SeismicMaxFeltDistKm || arrivalSec > endSec
+        || calendarSeconds < ev.startSeconds || calendarSeconds > endSec) {
+        return out;
+    }
+
+    out.eligible = true;
+    const double tau = calendarSeconds - arrivalSec;
+    if (tau >= 0.0) {
+        out.arrived = true;
+        out.etaSeconds = 0.0;
+        out.elapsedSinceArrivalSec = tau;
+    } else {
+        out.arrived = false;
+        out.etaSeconds = -tau;
+        out.elapsedSinceArrivalSec = 0.0;
+    }
+    return out;
+}
+
 SeismicShaking seismicShakingAt(const std::vector<GeoEvent>& events, geometry::Vec3 unitDir, double calendarSeconds) {
     SeismicShaking out{};
     if (events.empty() || !std::isfinite(calendarSeconds)) return out;
-    const geometry::Vec3 u = normalized(unitDir);
-    constexpr double ShearWaveKmS = 3.5;     // crustal S-wave arrival speed (km/s)
-    constexpr double FocalDepthKm = 7.3;     // Joyner & Boore (1981) effective shallow fault depth h = 7.3 km
-    constexpr double MaxFeltDistKm = 650.0;
+    constexpr double FocalDepthKm = 7.3; // Joyner & Boore (1981) effective shallow fault depth h = 7.3 km
 
     for (const GeoEvent& ev : events) {
-        if (ev.kind != GeoEventKind::Earthquake) continue;
-        const double distKm = core::exact::acos(std::clamp(dot(u, ev.unitDir), -1.0, 1.0)) * geometry::PlanetRadius * 0.001;
-        if (distKm > MaxFeltDistKm) continue;
-        const double tau = calendarSeconds - (ev.startSeconds + distKm / ShearWaveKmS);
-        if (tau < 0.0 || calendarSeconds > ev.startSeconds + ev.durationSec) continue;
+        const SeismicArrival arrival = querySeismicArrival(ev, unitDir, calendarSeconds);
+        if (!arrival.arrived) continue;
+        const double distKm = arrival.distanceKm;
+        const double tau = arrival.elapsedSinceArrivalSec;
 
         // Joyner & Boore (1981): log10(PGA/g) = -1.02 + 0.249*Mw - log10(R) - 0.00255*R, R = sqrt(d^2 + h^2).
         const double r = std::sqrt(distKm * distKm + FocalDepthKm * FocalDepthKm);

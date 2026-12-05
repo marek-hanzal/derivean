@@ -11,6 +11,9 @@
 
 namespace derivean::seismology {
 
+inline constexpr double SeismicShearWaveKmS = 3.5;    // crustal S-wave arrival speed (km/s)
+inline constexpr double SeismicMaxFeltDistKm = 650.0; // authoritative Joyner-Boore felt shaking horizon (km)
+
 struct SeismicSiteInput {
     const grid::IcoGrid* grid{};
     const rheology::LidState& lid;
@@ -32,6 +35,9 @@ std::vector<GeoEvent> recentTsunamiSources(uint64_t seed, const std::vector<GeoS
 
 // Computes active global counts and nearest earthquake / volcanic eruption distance (km) relative to `unitDir`.
 GeoEventSummary summarizeGeoEvents(const std::vector<GeoEvent>& events, geometry::Vec3 unitDir);
+
+// Evaluates authoritative S-wave receiver eligibility, ETA, and arrival state for a single earthquake at `unitDir`.
+[[nodiscard]] SeismicArrival querySeismicArrival(const GeoEvent& ev, geometry::Vec3 unitDir, double calendarSeconds);
 
 // Computes local peak ground acceleration (Joyner & Boore 1981 GMPE) and normalized shake intensity at `unitDir`.
 SeismicShaking seismicShakingAt(const std::vector<GeoEvent>& events, geometry::Vec3 unitDir, double calendarSeconds);

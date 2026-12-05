@@ -81,4 +81,15 @@ struct SeismicShaking {
     uint64_t eventId{};    // dominant felt earthquake ID (0 when calm)
 };
 
+// Authoritative seismic shear-wave arrival and felt-domain eligibility relative to an observer on S².
+struct SeismicArrival {
+    double angularDistRad{};         // great-circle angular separation from observer [0, pi] (rad)
+    double distanceKm{};             // great-circle epicentral distance (km)
+    double travelSeconds{};          // S-wave propagation time distanceKm / SeismicShearWaveKmS (s)
+    double etaSeconds{};             // remaining seconds until arrival (0 when arrived or !eligible)
+    double elapsedSinceArrivalSec{}; // calendarSeconds - (startSeconds + travelSeconds) when arrived
+    bool eligible{};                 // true when within SeismicMaxFeltDistKm and wave arrives within active lifetime
+    bool arrived{};                  // true when eligible and wave has reached the observer within active lifetime
+};
+
 } // namespace derivean::seismology

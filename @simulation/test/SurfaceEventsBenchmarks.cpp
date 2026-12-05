@@ -305,12 +305,13 @@ void checkActiveGlobalEventsAntipodalEruptionAndTsunami() {
     require(events == eventsAgain, "queryActiveGlobalEvents is bit-exact deterministic");
     require(events.size() == 4, "queryActiveGlobalEvents aggregates Quake, Tsunami, Storm, and Eruption");
 
-    // Deterministic order: soonest propagating ETA first (M8.4 Quake -> Tsunami), then closest non-ETA (Storm -> Eruption).
-    require(events[0].kind == planet::ActiveGlobalEventKind::MajorEarthquake
-                && events[1].kind == planet::ActiveGlobalEventKind::Tsunami
-                && events[2].kind == planet::ActiveGlobalEventKind::MajorStorm
-                && events[3].kind == planet::ActiveGlobalEventKind::Eruption,
-            "queryActiveGlobalEvents sorts propagating waves by soonest ETA ahead of non-ETA events by distance");
+    // Deterministic order: propagating wave with valid physical ETA first (Tsunami), then non-ETA markers
+    // by distance and intensity (90 deg Storm -> antipodal Eruption VEI 5.4 -> antipodal M8.4 Quake).
+    require(events[0].kind == planet::ActiveGlobalEventKind::Tsunami
+                && events[1].kind == planet::ActiveGlobalEventKind::MajorStorm
+                && events[2].kind == planet::ActiveGlobalEventKind::Eruption
+                && events[3].kind == planet::ActiveGlobalEventKind::MajorEarthquake,
+            "queryActiveGlobalEvents sorts valid propagating wave ETA ahead of non-ETA markers by distance/intensity");
 
     const auto authProp = tsunami::queryTsunamiPropagation(
         world.planet.grid.get(), world.planet.ocean, world.planet.topography.elevation, antipodeCell, observer);
@@ -319,31 +320,182 @@ void checkActiveGlobalEventsAntipodalEruptionAndTsunami() {
     const double expectedAntipodeKm = expectedAntipodeM * 0.001;
     const double expectedTsunamiSpeedMs = std::sqrt(physics::Gravity * 4000.0);
     const double gcTsunamiTravelSec = expectedAntipodeM / expectedTsunamiSpeedMs;
-    const double expectedQuakeEtaSec = expectedAntipodeM / 3500.0 - 1000.0;
 
-    requireNear(events[0].distanceKm, expectedAntipodeKm, 1.0e-6, "antipodal M8.4 quake distance pi*R");
-    require(events[0].hasEta && !events[0].arrived, "antipodal M8.4 quake wave still propagating at t=1000s");
-    requireNear(events[0].etaSeconds, expectedQuakeEtaSec, 1.0e-3, "antipodal M8.4 quake seismic ETA");
-
-    require(events[1].hasEta && !events[1].arrived, "antipodal tsunami still propagating at t=1000s");
-    requireNear(events[1].etaSeconds, authProp.travelSeconds - 1000.0, 1.0e-9,
+    require(events[0].hasEta && !events[0].arrived, "antipodal tsunami still propagating at t=1000s");
+    requireNear(events[0].etaSeconds, authProp.travelSeconds - 1000.0, 1.0e-9,
                 "antipodal tsunami radar ETA matches authoritative wet-graph propagation bit-exactly");
     require(authProp.travelSeconds >= gcTsunamiTravelSec * 0.99 && authProp.travelSeconds <= gcTsunamiTravelSec * 1.12,
             "antipodal wet-graph tsunami travel time agrees with continuous sphere pi*R/sqrt(g*4000m) within mesh bound");
 
-    requireNear(events[3].angularDistRad, std::numbers::pi, 1.0e-9, "antipodal eruption angular distance pi");
-    requireNear(events[3].distanceKm, expectedAntipodeKm, 1.0e-6, "antipodal eruption distance pi*R");
+    requireNear(events[2].angularDistRad, std::numbers::pi, 1.0e-9, "antipodal eruption angular distance pi");
+    requireNear(events[2].distanceKm, expectedAntipodeKm, 1.0e-6, "antipodal eruption distance pi*R");
 
-    // Advance calendar past tsunami arrival and verify arrived state.
+    requireNear(events[3].distanceKm, expectedAntipodeKm, 1.0e-6, "antipodal M8.4 quake distance pi*R");
+    require(!events[3].hasEta && !events[3].arrived && events[3].etaSeconds == 0.0,
+            "antipodal M8.4 quake keeps global marker without promising an out-of-domain seismic ETA");
+
+    // Advance calendar past tsunami arrival and verify arrived state (while expired antipodal quake stays non-arrived).
     world.instant.seconds = authProp.travelSeconds + 120.0;
     const auto arrivedEvs = planet::queryActiveGlobalEvents(world, observer);
     bool foundArrivedTsunami = false;
+    bool antipodalQuakeStillNonArrived = false;
     for (const auto& e : arrivedEvs) {
         if (e.kind == planet::ActiveGlobalEventKind::Tsunami && e.arrived && e.etaSeconds == 0.0) {
             foundArrivedTsunami = true;
         }
+        if (e.kind == planet::ActiveGlobalEventKind::MajorEarthquake
+            && !e.hasEta && !e.arrived && e.etaSeconds == 0.0) {
+            antipodalQuakeStillNonArrived = true;
+        }
     }
     require(foundArrivedTsunami, "propagating tsunami transitions to arrived=true with etaSeconds=0 after travel time");
+    require(antipodalQuakeStillNonArrived,
+            "antipodal M8.4 quake never transitions to arrived=true outside the shaking domain");
+}
+
+void checkSeismicRadarAntipodalAndFeltDomain() {
+    // (a) Production activeEarthquakes + queryActiveGlobalEvents antipodal fixture:
+    //     seed-42 land fault at (1, 0, 0) yields an M8+ rupture whose lifetime expires before any antipodal wave.
+    seismology::GeoSite landFault{};
+    landFault.unitDir = {1.0, 0.0, 0.0};
+    landFault.cell = 0;
+    landFault.kind = seismology::GeoEventKind::Earthquake;
+    landFault.submarine = false;
+    landFault.activity = 1.0;
+    landFault.thrust = false;
+    const std::vector<seismology::GeoSite> sites{landFault};
+
+    seismology::GeoEvent majorQuake{};
+    bool foundMajor = false;
+    for (int step = 0; step < 50000 && !foundMajor; ++step) {
+        const double sampleT = double(step) * 2700.0;
+        const auto active = seismology::activeEarthquakes(42, sites, sampleT);
+        for (const auto& ev : active) {
+            if (ev.magnitude >= 8.0) {
+                majorQuake = ev;
+                foundMajor = true;
+                break;
+            }
+        }
+    }
+    require(foundMajor, "seed-42 land fault at (1,0,0) produces a deterministic Mw >= 8.0 earthquake");
+    const double antipodeKm = std::numbers::pi * geometry::PlanetRadius * 0.001;
+    require(majorQuake.durationSec < antipodeKm / seismology::SeismicShearWaveKmS,
+            "production Mw >= 8.0 rupture expires before a 3.5 km/s wave could ever reach the antipode");
+
+    const geometry::Vec3 antipode{-1.0, 0.0, 0.0};
+    {
+        planet::World world{};
+        world.instant.seconds = majorQuake.startSeconds + 600.0;
+        world.activeEvents = seismology::activeEarthquakes(42, sites, world.instant.seconds);
+        require(!world.activeEvents.empty() && world.activeEvents[0].id == majorQuake.id,
+                "production activeEarthquakes reports the M8+ land quake during its active rupture lifetime");
+
+        const auto radar = planet::queryActiveGlobalEvents(world, antipode);
+        require(radar.size() == 1 && radar[0].kind == planet::ActiveGlobalEventKind::MajorEarthquake
+                    && radar[0].id == majorQuake.id,
+                "antipodal observer retains the global MajorEarthquake marker");
+        requireNear(radar[0].distanceKm, antipodeKm, 1.0e-6, "production antipodal quake distance pi*R");
+        require(!radar[0].hasEta && !radar[0].arrived && radar[0].etaSeconds == 0.0,
+                "antipodal quake never promises an ETA or arrived state outside the 650 km shaking domain");
+        require(seismology::seismicShakingAt(world.activeEvents, antipode, world.instant.seconds).pgaG == 0.0,
+                "authoritative seismicShakingAt produces zero shaking at the antipode");
+
+        // At expiration, activeEarthquakes drops the event; even if stale, radar must never claim arrived/ETA.
+        world.instant.seconds = majorQuake.startSeconds + majorQuake.durationSec + 1.0;
+        const auto afterExpiry = seismology::activeEarthquakes(42, sites, world.instant.seconds);
+        bool stillPresent = false;
+        for (const auto& ev : afterExpiry) {
+            if (ev.id == majorQuake.id) stillPresent = true;
+        }
+        require(!stillPresent, "production activeEarthquakes expires the rupture after durationSec");
+        const auto staleRadar = planet::queryActiveGlobalEvents(world, antipode);
+        require(staleRadar.size() == 1 && !staleRadar[0].hasEta && !staleRadar[0].arrived
+                    && staleRadar[0].etaSeconds == 0.0,
+                "expired antipodal quake marker never reports hasEta or arrived");
+    }
+
+    // (b) Near-field observer inside authoritative 650 km shaking domain (210 km -> 60 s S-wave travel):
+    //     radar ETA matches querySeismicArrival / seismicShakingAt and transitions to arrived when shaking begins.
+    auto dirAtKm = [](double km) -> geometry::Vec3 {
+        const double ang = (km * 1000.0) / geometry::PlanetRadius;
+        return {std::cos(ang), std::sin(ang), 0.0};
+    };
+    {
+        const geometry::Vec3 obsNear = dirAtKm(210.0);
+        const double travelSec = 210.0 / seismology::SeismicShearWaveKmS;
+
+        planet::World world{};
+        world.instant.seconds = majorQuake.startSeconds + 20.0;
+        world.activeEvents = seismology::activeEarthquakes(42, sites, world.instant.seconds);
+        const auto preArrival = planet::queryActiveGlobalEvents(world, obsNear);
+        const auto authPre = seismology::querySeismicArrival(majorQuake, obsNear, world.instant.seconds);
+        require(preArrival.size() == 1 && preArrival[0].kind == planet::ActiveGlobalEventKind::MajorEarthquake,
+                "near-field observer receives MajorEarthquake alert");
+        require(preArrival[0].hasEta && !preArrival[0].arrived && authPre.eligible && !authPre.arrived,
+                "near-field quake reports propagating ETA before S-wave arrival");
+        requireNear(preArrival[0].etaSeconds, travelSec - 20.0, 1.0e-6,
+                    "near-field quake ETA equals distKm / 3.5 - elapsed");
+        require(preArrival[0].etaSeconds == authPre.etaSeconds,
+                "radar seismic ETA matches authoritative querySeismicArrival bit-exactly");
+        require(seismology::seismicShakingAt(world.activeEvents, obsNear, world.instant.seconds).pgaG == 0.0,
+                "no ground shaking occurs before S-wave arrival");
+
+        world.instant.seconds = majorQuake.startSeconds + travelSec + 2.5;
+        world.activeEvents = seismology::activeEarthquakes(42, sites, world.instant.seconds);
+        const auto postArrival = planet::queryActiveGlobalEvents(world, obsNear);
+        const auto shake = seismology::seismicShakingAt(world.activeEvents, obsNear, world.instant.seconds);
+        require(postArrival.size() == 1 && postArrival[0].hasEta && postArrival[0].arrived
+                    && postArrival[0].etaSeconds == 0.0,
+                "near-field quake transitions to arrived=true with etaSeconds=0 once S-wave arrives");
+        require(shake.pgaG > 0.0 && shake.eventId == majorQuake.id,
+                "authoritative seismicShakingAt is active when radar reports WAVES ARRIVED");
+    }
+
+    // (c) Felt-domain horizon boundary (640 km eligible vs 660 km ineligible around SeismicMaxFeltDistKm = 650 km).
+    {
+        planet::World world{};
+        world.instant.seconds = majorQuake.startSeconds + 50.0;
+        world.activeEvents = {majorQuake};
+
+        const auto inside = planet::queryActiveGlobalEvents(world, dirAtKm(640.0));
+        require(inside.size() == 1 && inside[0].hasEta && !inside[0].arrived,
+                "640 km receiver inside 650 km horizon receives physical seismic ETA");
+        requireNear(inside[0].etaSeconds, 640.0 / seismology::SeismicShearWaveKmS - 50.0, 1.0e-6,
+                    "640 km seismic ETA matches authoritative S-wave arrival");
+
+        const auto outside = planet::queryActiveGlobalEvents(world, dirAtKm(660.0));
+        require(outside.size() == 1 && !outside[0].hasEta && !outside[0].arrived && outside[0].etaSeconds == 0.0,
+                "660 km receiver beyond 650 km horizon keeps marker with hasEta=false, arrived=false");
+    }
+
+    // (d) Wave lifetime boundary inside felt domain (350 km -> 100 s travel):
+    //     rupture expiring before arrival or already expired must never promise an ETA or arrived state.
+    {
+        seismology::GeoEvent shortRupture{};
+        shortRupture.id = 901;
+        shortRupture.kind = seismology::GeoEventKind::Earthquake;
+        shortRupture.unitDir = {1.0, 0.0, 0.0};
+        shortRupture.startSeconds = 100.0;
+        shortRupture.durationSec = 80.0; // expires at t=180 before 350 km S-wave arrival at t=200
+        shortRupture.magnitude = 8.2;
+        shortRupture.energyJoules = core::exact::pow(10.0, 1.5 * 8.2 + 4.8);
+
+        planet::World world{};
+        world.instant.seconds = 120.0;
+        world.activeEvents = {shortRupture};
+        const auto unarrivable = planet::queryActiveGlobalEvents(world, dirAtKm(350.0));
+        require(unarrivable.size() == 1 && !unarrivable[0].hasEta && !unarrivable[0].arrived
+                    && unarrivable[0].etaSeconds == 0.0,
+                "in-domain receiver whose S-wave arrives after rupture expiration reports hasEta=false, arrived=false");
+
+        shortRupture.durationSec = 200.0; // active through t=300, arrival at t=200
+        world.activeEvents = {shortRupture};
+        world.instant.seconds = 350.0; // past expiration
+        const auto expired = planet::queryActiveGlobalEvents(world, dirAtKm(350.0));
+        require(expired.size() == 1 && !expired[0].hasEta && !expired[0].arrived && expired[0].etaSeconds == 0.0,
+                "expired in-domain quake never reports hasEta=true or arrived=true");
+    }
 }
 
 void checkTsunamiRadarBasinConnectivityNonSourceAndVariableDepth() {
@@ -524,6 +676,7 @@ void testSurfaceEventsBenchmarks() {
     checkSeismologyJoynerBooreAndKanamori();
     checkDeepTimeShocksAndDeterminism();
     checkActiveGlobalEventsAntipodalEruptionAndTsunami();
+    checkSeismicRadarAntipodalAndFeltDomain();
     checkTsunamiRadarBasinConnectivityNonSourceAndVariableDepth();
-    std::cout << "  [Papers] SurfaceEventsBenchmarks PASS (Collins05/Holsapple93 craters+I_f+Eq.55, VolcanicOptics Gaussian, Joyner-Boore81, EventLedger DeepTimeShocks + Antipodal & Wet-Graph Tsunami Radar)\n";
+    std::cout << "  [Papers] SurfaceEventsBenchmarks PASS (Collins05/Holsapple93 craters+I_f+Eq.55, VolcanicOptics Gaussian, Joyner-Boore81, EventLedger DeepTimeShocks + Antipodal Quake & Wet-Graph Tsunami Radar)\n";
 }

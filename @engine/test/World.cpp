@@ -346,8 +346,9 @@ void activeGlobalEventFrameProjection() {
 
     // Without a connected wet ocean grid, tsunami radar must never fabricate a synthetic tsunami ETA.
     const auto dryEvents = planet::queryActiveGlobalEvents(w, {1.0, 0.0, 0.0});
-    expect(dryEvents.size() == 1 && dryEvents[0].kind == planet::ActiveGlobalEventKind::MajorEarthquake,
-           "Dry/gridless world must not fabricate synthetic tsunami radar alerts");
+    expect(dryEvents.size() == 1 && dryEvents[0].kind == planet::ActiveGlobalEventKind::MajorEarthquake
+               && !dryEvents[0].hasEta && !dryEvents[0].arrived && dryEvents[0].etaSeconds == 0.0,
+           "Dry/gridless world keeps far-field M8+ quake marker without synthetic tsunami or out-of-domain seismic ETA");
 
     // Populate a connected wet ocean grid so shared wet-graph tsunami routing resolves a physical ETA.
     w.planet.grid = grid::makePlanetaryGrids(grid::PlanetaryGridSpec::fromLevels(2, 2, 4)).tectonic;
@@ -360,10 +361,11 @@ void activeGlobalEventFrameProjection() {
     Frame frame{};
     frame.activeGlobalEvents = planet::queryActiveGlobalEvents(w, {1.0, 0.0, 0.0});
     expect(frame.activeGlobalEvents.size() == 2
-               && frame.activeGlobalEvents[0].kind == planet::ActiveGlobalEventKind::MajorEarthquake
-               && frame.activeGlobalEvents[1].kind == planet::ActiveGlobalEventKind::Tsunami
-               && frame.activeGlobalEvents[1].hasEta && !frame.activeGlobalEvents[1].arrived,
-           "Frame::activeGlobalEvents carries propagating M8+ quake and tsunami ETA for HUD radar");
+               && frame.activeGlobalEvents[0].kind == planet::ActiveGlobalEventKind::Tsunami
+               && frame.activeGlobalEvents[0].hasEta && !frame.activeGlobalEvents[0].arrived
+               && frame.activeGlobalEvents[1].kind == planet::ActiveGlobalEventKind::MajorEarthquake
+               && !frame.activeGlobalEvents[1].hasEta && !frame.activeGlobalEvents[1].arrived,
+           "Frame::activeGlobalEvents ranks propagating tsunami ETA ahead of far-field M8+ quake marker");
 }
 
 void frozenOceanSpawnAndSeaIceCollision() {

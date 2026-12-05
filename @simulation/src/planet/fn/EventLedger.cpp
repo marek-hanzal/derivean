@@ -5,6 +5,7 @@
 #include "grid/fn/IcoGrid.hpp"
 #include "planet/type/Planet.hpp"
 #include "planet/type/World.hpp"
+#include "seismology/fn/GeoEvents.hpp"
 #include "tsunami/fn/Tsunami.hpp"
 
 #include <algorithm>
@@ -16,7 +17,6 @@
 namespace derivean::planet {
 namespace {
 
-constexpr double SeismicWaveSpeedMs = 3500.0;    // crustal/surface shear-wave speed (m/s)
 constexpr double LocalEruptionRadiusKm = 250.0;  // near-field volcanic plume / fallout horizon (km)
 constexpr double MajorHurricaneMinWindMs = 33.0; // Saffir-Simpson Cat 1 threshold (Schott et al. 2012)
 
@@ -98,9 +98,11 @@ std::vector<ActiveGlobalEvent> queryActiveGlobalEvents(const World& world, geome
         const double ang = greatCircleAngle(obs, src);
         const double distM = ang * geometry::PlanetRadius;
         if (ev.magnitude >= 8.0) {
-            const double rem = (distM / SeismicWaveSpeedMs) - (now - ev.startSeconds);
+            // Keep the global M8+ event marker everywhere, but derive S-wave ETA and arrival state
+            // strictly from the authoritative shaking domain and rupture lifetime (seismology::querySeismicArrival).
+            const auto arrival = seismology::querySeismicArrival(ev, obs, now);
             out.push_back({ev.id, ActiveGlobalEventKind::MajorEarthquake, src, ang, distM * 0.001, ev.magnitude,
-                           ev.energyJoules, rem > 0.0 ? rem : 0.0, true, rem <= 0.0,
+                           ev.energyJoules, arrival.etaSeconds, arrival.eligible, arrival.arrived,
                            std::clamp((ev.magnitude - 7.5) / 1.5, 0.40, 1.0), uint8_t(ev.submarine ? 1u : 0u)});
         }
         // Only physical tsunami sources (ev.tsunamiSource == true) with a connected wet path are reported;
