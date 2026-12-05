@@ -689,13 +689,16 @@ Frame advance(Game& game, const Command& command) {
     frame.timeJumped = turnCalendar(game, command);
 
     // Collect any completed background T42 atmospheric & global-weather atlas step before advancing.
+    // Enforce (ticket, baseGeologyRevision) fence so stale pre-commit weather jobs are cleanly discarded.
     if (game.airJobs.finished) {
         auto done = game.airJobs.finished->collect();
         std::optional<AirJobResult> latest;
         for (auto& res : done) {
             if (res.ticket == game.airJobs.tickets) {
                 game.airJobs.inFlight = false;
-                latest = std::move(res);
+                if (res.baseGeologyRevision == game.nature.sphere.snapshotRevision) {
+                    latest = std::move(res);
+                }
             }
         }
         if (latest) {
@@ -729,6 +732,7 @@ Frame advance(Game& game, const Command& command) {
         } else if (!game.airJobs.inFlight
                    && (game.calendar.seconds - game.nature.sphere.air.timeSeconds) >= weather::WeatherStepSeconds) {
             const uint64_t ticket = ++game.airJobs.tickets;
+            const uint64_t baseGeoRev = game.nature.sphere.snapshotRevision;
             const double targetSec = game.calendar.seconds;
             const astronomy::Instant baseInstant = game.nature.sphere.instant;
             auto planetSnap = game.nature.planetSnapshot;
@@ -736,7 +740,7 @@ Frame advance(Game& game, const Command& command) {
             auto geoSites = game.nature.sphere.geoSites;
             auto mailbox = game.airJobs.finished;
             game.airJobs.inFlight = true;
-            game.nature.bgCrew()->submit([ticket, targetSec, baseInstant, planetSnap = std::move(planetSnap),
+            game.nature.bgCrew()->submit([ticket, baseGeoRev, targetSec, baseInstant, planetSnap = std::move(planetSnap),
                                           airCopy = std::move(airCopy), geoSites = std::move(geoSites),
                                           mailbox = std::move(mailbox)]() mutable {
                 for (int done = 0; done < 8 && (targetSec - airCopy->timeSeconds) >= weather::WeatherStepSeconds; ++done) {
@@ -744,7 +748,7 @@ Frame advance(Game& game, const Command& command) {
                     planet::stepWorldWeather(*airCopy, *planetSnap, geoSites, sub, weather::WeatherStepSeconds);
                 }
                 GlobalWeatherMap gw = packGlobalWeatherSnapshot(*airCopy);
-                mailbox->post(AirJobResult{ticket, std::move(*airCopy), std::move(gw)});
+                mailbox->post(AirJobResult{ticket, baseGeoRev, std::move(*airCopy), std::move(gw)});
             }, -6);
         }
     }

@@ -75,19 +75,25 @@ SnapshotMetadata buildMetadata(const World& world, double requestedTimeYears, Fi
 
 } // namespace
 
-WorldSnapshot publishWorldSnapshot(World& world, FieldValidityKind validityKind) {
-    if (world.cachedSnapshotRevision != world.snapshotRevision || !world.cachedMaterialMemory) {
-        const uint64_t rev = world.snapshotRevision;
-        world.cachedMaterialMemory = buildMaterialBlock(world.planet, rev);
-        world.cachedStructuralMemory = buildStructuralBlock(world.planet, rev);
-        world.cachedProcessMemory = buildProcessBlock(world.planet, rev);
-        world.cachedRiverCrossings = buildPlanetRiverCrossings(world.planet, rev);
-        world.cachedSnapshotRevision = rev;
-    }
-    return publishWorldSnapshot(static_cast<const World&>(world), validityKind);
+StagedSnapshotBlocks prepareWorldSnapshotBlocks(const Planet& p, uint64_t rev) {
+    return StagedSnapshotBlocks{
+        .revision = rev,
+        .materialMemory = buildMaterialBlock(p, rev),
+        .structuralMemory = buildStructuralBlock(p, rev),
+        .processMemory = buildProcessBlock(p, rev),
+        .riverCrossings = buildPlanetRiverCrossings(p, rev),
+    };
 }
 
-WorldSnapshot publishWorldSnapshot(const World& world, FieldValidityKind validityKind) {
+void applyWorldSnapshotBlocks(World& world, StagedSnapshotBlocks&& blocks) noexcept {
+    world.cachedMaterialMemory = std::move(blocks.materialMemory);
+    world.cachedStructuralMemory = std::move(blocks.structuralMemory);
+    world.cachedProcessMemory = std::move(blocks.processMemory);
+    world.cachedRiverCrossings = std::move(blocks.riverCrossings);
+    world.cachedSnapshotRevision = blocks.revision;
+}
+
+WorldSnapshot currentWorldSnapshot(const World& world, FieldValidityKind validityKind) {
     WorldSnapshot snap{};
     snap.metadata = buildMetadata(world, -1.0, validityKind);
     snap.summary = summarizePlanet(world.planet);
@@ -97,19 +103,32 @@ WorldSnapshot publishWorldSnapshot(const World& world, FieldValidityKind validit
         snap.processMemory = world.cachedProcessMemory;
         snap.riverCrossings = world.cachedRiverCrossings;
     } else {
-        const uint64_t rev = world.snapshotRevision;
-        snap.materialMemory = buildMaterialBlock(world.planet, rev);
-        snap.structuralMemory = buildStructuralBlock(world.planet, rev);
-        snap.processMemory = buildProcessBlock(world.planet, rev);
-        snap.riverCrossings = buildPlanetRiverCrossings(world.planet, rev);
+        auto blocks = prepareWorldSnapshotBlocks(world.planet, world.snapshotRevision);
+        snap.materialMemory = std::move(blocks.materialMemory);
+        snap.structuralMemory = std::move(blocks.structuralMemory);
+        snap.processMemory = std::move(blocks.processMemory);
+        snap.riverCrossings = std::move(blocks.riverCrossings);
     }
     return snap;
 }
 
+WorldSnapshot publishWorldSnapshot(const World& world, FieldValidityKind validityKind) {
+    return currentWorldSnapshot(world, validityKind);
+}
+
+WorldSnapshot publishWorldSnapshot(World& world, FieldValidityKind validityKind) {
+    if (world.cachedSnapshotRevision != world.snapshotRevision || !world.cachedMaterialMemory) {
+        applyWorldSnapshotBlocks(world, prepareWorldSnapshotBlocks(world.planet, world.snapshotRevision));
+    }
+    return currentWorldSnapshot(static_cast<const World&>(world), validityKind);
+}
+
 void republishRiverCrossing(World& world, const RiverCrossingContract& updated) {
-    (void)publishWorldSnapshot(world);
+    if (world.cachedSnapshotRevision != world.snapshotRevision || !world.cachedMaterialMemory) {
+        applyWorldSnapshotBlocks(world, prepareWorldSnapshotBlocks(world.planet, world.snapshotRevision));
+    }
     auto nextList = std::make_shared<std::vector<RiverCrossingContract>>(*world.cachedRiverCrossings);
-    const uint64_t nextRev = ++world.snapshotRevision;
+    const uint64_t nextRev = world.snapshotRevision + 1;
     RiverCrossingContract entry = updated;
     entry.revision = nextRev;
     bool replaced = false;
@@ -121,14 +140,14 @@ void republishRiverCrossing(World& world, const RiverCrossingContract& updated) 
         }
     }
     if (!replaced) nextList->push_back(entry);
-    // Keep immutable material/structural/process blocks shared; swap only the crossing block.
+    // Keep immutable material/structural/process blocks shared; swap only the crossing block atomically.
+    world.snapshotRevision = nextRev;
     world.cachedRiverCrossings = std::move(nextList);
     world.cachedSnapshotRevision = nextRev;
 }
 
 RegionalFieldPatch sampleRegionalPatch(World& world, geometry::Vec3 centerDir, double radiusM,
                                        double requestedTimeYears, FieldValidityKind validityKind) {
-    (void)publishWorldSnapshot(world, validityKind);
     return sampleRegionalPatch(static_cast<const World&>(world), centerDir, radiusM, requestedTimeYears, validityKind);
 }
 
@@ -139,7 +158,7 @@ RegionalFieldPatch sampleRegionalPatch(const World& world, geometry::Vec3 center
     patch.radiusM = std::max(0.0, radiusM);
     if (patch.metadata.temporalStatus != SnapshotTemporalStatus::Valid) return patch;
 
-    const WorldSnapshot snap = publishWorldSnapshot(world, validityKind);
+    const WorldSnapshot snap = currentWorldSnapshot(world, validityKind);
     patch.seaLevelM = snap.summary.seaLevel;
     patch.materialMemory = snap.materialMemory;
     patch.structuralMemory = snap.structuralMemory;

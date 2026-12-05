@@ -133,6 +133,7 @@ struct WaterFlowQueue {
 
 struct AirJobResult {
     uint64_t ticket{};
+    uint64_t baseGeologyRevision{}; // snapshotRevision fence: adopt only if world geology revision still matches
     weather::SpectralAir air;
     GlobalWeatherMap globalWeather;
 };

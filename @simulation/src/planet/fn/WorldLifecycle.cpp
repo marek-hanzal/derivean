@@ -109,6 +109,7 @@ World makeWorld(Planet geology, double ageYears, int spectralT, core::Workers* w
     refreshGeoEvents(world);
     world.activeImpacts = impacts::activeImpactEvents(planetImpactView(world.planet), world.instant.seconds);
     refreshTsunamis(world);
+    applyWorldSnapshotBlocks(world, prepareWorldSnapshotBlocks(world.planet, world.snapshotRevision));
     return world;
 }
 
@@ -197,6 +198,9 @@ bool advanceWorld(World& world, double calendarSeconds, int maxAirSteps) {
             }
         }
 
+        const uint64_t nextRev = world.snapshotRevision + 1;
+        StagedSnapshotBlocks stagedBlocks = limit > 0
+            ? prepareWorldSnapshotBlocks(staged, nextRev) : StagedSnapshotBlocks{};
         const double prevGeoTime = world.planet.time;
         std::swap(world.planet, staged);
         world.lastGeologyStatus = world.planet.lastGeologyStatus;
@@ -204,16 +208,18 @@ bool advanceWorld(World& world, double calendarSeconds, int maxAirSteps) {
         world.geologyOriginSeconds += committedYears * SecondsPerYear;
         world.geologySyncedPendingYears = 0.0;
         world.instant.age = world.planet.time;
+        world.snapshotRevision = nextRev;
         if (limit > 0) {
+            applyWorldSnapshotBlocks(world, std::move(stagedBlocks));
             weather::syncSpectralAirSurface(world.air, planetSpectralAirContext(world.planet));
             world.geoSites = extractWorldGeoSites(world.planet);
         }
-        ++world.snapshotRevision;
         geologyChanged = true;
     }
 
     if (geologyChanged && limit == 0) {
         publishSurfaceInternal(world.planet, nullptr);
+        applyWorldSnapshotBlocks(world, prepareWorldSnapshotBlocks(world.planet, world.snapshotRevision));
         weather::syncSpectralAirSurface(world.air, planetSpectralAirContext(world.planet));
         world.geoSites = extractWorldGeoSites(world.planet);
     }

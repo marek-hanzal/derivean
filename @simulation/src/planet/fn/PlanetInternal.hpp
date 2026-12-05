@@ -65,6 +65,19 @@ bool advanceGeology(Planet& planet, double targetYears, core::Workers* workers,
                     const EvolutionProgressCallback& onProgress = {},
                     const std::atomic<bool>* cancel = nullptr);
 
+struct World;
+
+struct StagedSnapshotBlocks {
+    uint64_t revision{};
+    std::shared_ptr<const MaterialMemoryBlock> materialMemory;
+    std::shared_ptr<const StructuralMemoryBlock> structuralMemory;
+    std::shared_ptr<const ProcessMemoryBlock> processMemory;
+    std::shared_ptr<const std::vector<RiverCrossingContract>> riverCrossings;
+};
+
+StagedSnapshotBlocks prepareWorldSnapshotBlocks(const Planet& p, uint64_t rev);
+void applyWorldSnapshotBlocks(World& world, StagedSnapshotBlocks&& blocks) noexcept;
+
 std::shared_ptr<const std::vector<RiverCrossingContract>> buildPlanetRiverCrossings(const Planet& p, uint64_t rev);
 
 void collectPatchBoundaryRiverCrossings(const Planet& p, std::span<const RiverCrossingContract> allCrossings,

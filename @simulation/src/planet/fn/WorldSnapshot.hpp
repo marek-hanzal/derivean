@@ -47,12 +47,16 @@ void resetPlanetPendingYears(Planet& planet) noexcept;
 [[nodiscard]] const std::vector<volcanism::VolcanicVent>& planetVolcanicVents(const Planet& planet) noexcept;
 [[nodiscard]] const volcanism::VolcanicDepositSnapshot* planetVolcanicDeposits(const Planet& planet) noexcept;
 
-// Publishes an immutable, cheap-to-share WorldSnapshot with complete temporal provenance metadata.
-// Mutable overload caches immutable blocks on `world` keyed by `snapshotRevision`.
-[[nodiscard]] WorldSnapshot publishWorldSnapshot(
-    World& world, FieldValidityKind validityKind = FieldValidityKind::Instantaneous);
+// Returns the eagerly published immutable WorldSnapshot with complete temporal provenance metadata.
+// Strictly const with zero lazy cache mutation on read (populated at makeWorld and each geology commit).
+[[nodiscard]] WorldSnapshot currentWorldSnapshot(
+    const World& world, FieldValidityKind validityKind = FieldValidityKind::Instantaneous);
+
+// Compatibility aliases for `currentWorldSnapshot`.
 [[nodiscard]] WorldSnapshot publishWorldSnapshot(
     const World& world, FieldValidityKind validityKind = FieldValidityKind::Instantaneous);
+[[nodiscard]] WorldSnapshot publishWorldSnapshot(
+    World& world, FieldValidityKind validityKind = FieldValidityKind::Instantaneous);
 
 // Re-publishes a parent-basin/regional river crossing contract (e.g. impoundment, damming, breach),
 // producing a new immutable crossing block and advancing `world.snapshotRevision` without mutating prior snapshots.

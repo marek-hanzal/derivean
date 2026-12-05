@@ -240,14 +240,15 @@ void testSnapshotSharingMemoryAndLandFraction() {
         p.hydrology.sedimentBudgetM3[0].volumeM3 = {1.0e8, 2.0e8, 0.5e8, 0.25e8};
     }
 
-    planet::World w = planet::makeWorld(std::move(p), 400.0e6, 16);
-    const auto s1 = planet::publishWorldSnapshot(w, planet::FieldValidityKind::Instantaneous);
-    const auto s2 = planet::publishWorldSnapshot(w, planet::FieldValidityKind::IntervalMean);
+    const planet::World wConst = planet::makeWorld(std::move(p), 400.0e6, 16);
+    const auto s1 = planet::currentWorldSnapshot(wConst, planet::FieldValidityKind::Instantaneous);
+    const auto s2 = planet::currentWorldSnapshot(wConst, planet::FieldValidityKind::IntervalMean);
     expect(s1.materialMemory != nullptr && s1.materialMemory.get() == s2.materialMemory.get()
                && s1.structuralMemory != nullptr && s1.structuralMemory.get() == s2.structuralMemory.get()
                && s1.processMemory != nullptr && s1.processMemory.get() == s2.processMemory.get()
                && s1.riverCrossings != nullptr && s1.riverCrossings.get() == s2.riverCrossings.get(),
-           "repeated publishWorldSnapshot calls share immutable shared_ptr blocks with zero copy");
+           "const currentWorldSnapshot calls share eagerly published immutable shared_ptr blocks with zero copy");
+    planet::World w = wConst;
     expect(s1.metadata.validity.kind == planet::FieldValidityKind::Instantaneous
                && s2.metadata.validity.kind == planet::FieldValidityKind::IntervalMean
                && s2.metadata.validity.startYears <= s2.metadata.validity.endYears,
