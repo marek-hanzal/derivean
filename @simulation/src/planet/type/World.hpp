@@ -25,6 +25,7 @@ struct StagedVolcanicBaseline {
     double interiorFelsic{};
     double interiorBasalt{};
     double magmaticWater{};
+    double co2Bar{};
     std::shared_ptr<const volcanism::VolcanicDepositSnapshot> volcanicDeposits;
     uint64_t volcanicDepositRevision{};
 };
@@ -64,6 +65,7 @@ struct World {
     GeologyStepStatus lastGeologyStatus{};  // outcome of most recent live geological step attempt
     bool geologyHalted{false};              // latched true after permanent live geology failure; cleared on reset/new world
     GeologyFailureReason geologyHaltReason{GeologyFailureReason::None};
+    uint64_t geologyRevision{1};            // monotonically incremented on geology commits (invalidates volcanic ground cache)
     uint64_t snapshotRevision{1};           // monotonically incremented on geology commit or contract republication
     uint64_t cachedSnapshotRevision{0};
     bool volcanicMaterialDirty{false};      // true while deferred volcanic flow batches await a single material block refresh

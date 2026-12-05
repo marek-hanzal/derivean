@@ -20,6 +20,7 @@ bool hasLiveVolcanicMutations(const Planet& livePlanet, const StagedVolcanicBase
         || livePlanet.ledger.interiorFelsic != base.interiorFelsic
         || livePlanet.ledger.interiorBasalt != base.interiorBasalt
         || livePlanet.ledger.magmaticWater != base.magmaticWater
+        || livePlanet.state.co2Bar != base.co2Bar
         || livePlanet.volcanicDeposits != base.volcanicDeposits
         || liveRev != base.volcanicDepositRevision;
 }
@@ -33,6 +34,7 @@ StagedVolcanicBaseline captureStagedVolcanicBaseline(const Planet& planet) noexc
         .interiorFelsic = planet.ledger.interiorFelsic,
         .interiorBasalt = planet.ledger.interiorBasalt,
         .magmaticWater = planet.ledger.magmaticWater,
+        .co2Bar = planet.state.co2Bar,
         .volcanicDeposits = planet.volcanicDeposits,
         .volcanicDepositRevision = planet.volcanicDeposits ? planet.volcanicDeposits->revision : 0,
     };
@@ -72,7 +74,7 @@ StagedVolcanicSyncResult syncStagedGeologyWithLiveVolcanism(
 volcanism::VolcanicFlowUpdate advanceWorldVolcanicFlows(World& world, double targetSeconds, int maxQuanta,
                                                         bool deferSnapshotRefresh) {
     const StagedVolcanicBaseline before = captureStagedVolcanicBaseline(world.planet);
-    auto ctx = planetVolcanicFlowContext(world.planet);
+    auto ctx = planetVolcanicFlowContext(world.planet, world.geologyRevision);
     auto update = volcanism::advanceVolcanicFlows(
         world.volcanicFlows, ctx, world.geoSites, targetSeconds, maxQuanta, &world.air);
     if (world.planet.ledger.magmaticWater != before.magmaticWater && !world.planet.crust.magmaticCrust.empty()) {

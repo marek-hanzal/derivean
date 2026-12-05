@@ -64,7 +64,8 @@ CloudProjection projectSphereClouds(
     double centerZ,
     double calendarSeconds,
     core::Workers* pool,
-    std::span<const seismology::GeoEvent> events) {
+    std::span<const seismology::GeoEvent> events,
+    const volcanism::VolcanicFlowState* flowState) {
     CloudProjection proj;
     // Snap projection center to the player's current 12 km cell so the 384 km domain stays centered without jitter.
     const double snapX = std::floor(centerX / CellMetres) * CellMetres;
@@ -136,7 +137,8 @@ CloudProjection projectSphereClouds(
                 const geometry::Vec3 uDir = geometry::normalized(ecef);
                 const terrain::TerrainColumn col = planet::samplePlanetTerrain(planet, uDir, &rowHint, CellMetres);
                 const double localGround = std::max(terrain::waterSurface(col), col.ground);
-                const weather::AirSample air = volcanism::sampleVolcanicSpectralAir(airState, uDir, localGround - sea, events, calendarSeconds);
+                const weather::AirSample air = volcanism::sampleVolcanicSpectralAir(
+                    airState, uDir, localGround - sea, events, calendarSeconds, flowState);
                 const geometry::Vec3 wind = geometry::ecefVectorToLocal(anchor, air.wind);
                 const planet::PlanetMacroClimate macro = planet::samplePlanetMacroClimate(planet, uDir, &rowHint);
                 const double macroElev = macro.elevationM;
@@ -465,7 +467,8 @@ CloudProjection projectSphereClouds(
     double centerZ,
     double calendarSeconds,
     core::Workers* pool) {
-    return projectSphereClouds(sphere.planet, sphere.air, anchor, centerX, centerZ, calendarSeconds, pool, sphere.activeEvents);
+    return projectSphereClouds(sphere.planet, sphere.air, anchor, centerX, centerZ, calendarSeconds, pool,
+                               sphere.activeEvents, &sphere.volcanicFlows);
 }
 
 } // namespace derivean

@@ -71,7 +71,7 @@ void checkUnifiedWeatherStepMidStepImpact() {
     planet::advanceWorld(wSync, t0 + weather::WeatherStepSeconds, 1);
 
     const astronomy::Instant sub{.epoch = wWorker.instant.epoch, .seconds = wWorker.air.timeSeconds, .age = wWorker.instant.age};
-    planet::stepWorldWeather(wWorker.air, wWorker.planet, wWorker.geoSites, sub, weather::WeatherStepSeconds);
+    planet::stepWorldWeather(wWorker.air, wWorker.planet, wWorker.geoSites, sub, weather::WeatherStepSeconds, nullptr, &wWorker.volcanicFlows);
 
     const double syncDust = std::accumulate(wSync.air.dust.begin(), wSync.air.dust.end(), 0.0);
     const double workerDust = std::accumulate(wWorker.air.dust.begin(), wWorker.air.dust.end(), 0.0);

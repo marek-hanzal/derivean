@@ -59,7 +59,7 @@ WorldSample sampleWorld(const World& world, geometry::Vec3 ecefPos, int32_t* cel
     if (!precomputedCol) adjustTerrainColumnForLiveLakes(world, u, col);
     const double airHeight = std::max(altitude, terrain::waterSurface(col));
     const weather::AirSample air = volcanism::sampleVolcanicSpectralAir(world.air, u, airHeight - weather::weatherDatum(world.planet.climate),
-                                             world.activeEvents, world.instant.seconds);
+                                             world.activeEvents, world.instant.seconds, &world.volcanicFlows);
     // Topocentric Sun and Moon directions from ecefPos match sunCoverage() and moonAngularRadius() exactly (DREV-030).
     const geometry::Vec3 sunDir = normalized(world.sky.sun - ecefPos);
     const geometry::Vec3 moonDir = astronomy::moonDirection(world.sky, ecefPos);

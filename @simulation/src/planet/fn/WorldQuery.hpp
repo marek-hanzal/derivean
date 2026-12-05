@@ -35,7 +35,8 @@ World makeWorld(Planet geology, double ageYears, int spectralT, core::Workers* w
 void stepWorldWeather(weather::SpectralAir& air, const Planet& planet,
                       const std::vector<seismology::GeoSite>& geoSites,
                       const astronomy::Instant& instant, double dtSeconds,
-                      core::Workers* workers = nullptr);
+                      core::Workers* workers = nullptr,
+                      const volcanism::VolcanicFlowState* flowState = nullptr);
 
 // Reports whether a geological commit occurs at or before `calendarSeconds` (used by async weather dispatch
 // so background workers never step across a geological commit boundary).

@@ -749,14 +749,15 @@ Frame advance(Game& game, const Command& command) {
                 auto planetSnap = game.nature.planetSnapshot;
                 auto airCopy = std::make_shared<weather::SpectralAir>(game.nature.sphere.air);
                 auto geoSites = game.nature.sphere.geoSites;
+                volcanism::VolcanicFlowState ashSnap{.ashDebits = game.nature.sphere.volcanicFlows.ashDebits};
                 auto mailbox = game.airJobs.finished;
                 game.airJobs.inFlight = true;
                 game.nature.bgCrew()->submit([ticket, baseGeoRev, targetSec, baseInstant, planetSnap = std::move(planetSnap),
                                               airCopy = std::move(airCopy), geoSites = std::move(geoSites),
-                                              mailbox = std::move(mailbox)]() mutable {
+                                              ashSnap = std::move(ashSnap), mailbox = std::move(mailbox)]() mutable {
                     for (int done = 0; done < 8 && (targetSec - airCopy->timeSeconds) >= weather::WeatherStepSeconds; ++done) {
                         const astronomy::Instant sub{.epoch = baseInstant.epoch, .seconds = airCopy->timeSeconds, .age = baseInstant.age};
-                        planet::stepWorldWeather(*airCopy, *planetSnap, geoSites, sub, weather::WeatherStepSeconds);
+                        planet::stepWorldWeather(*airCopy, *planetSnap, geoSites, sub, weather::WeatherStepSeconds, nullptr, &ashSnap);
                     }
                     GlobalWeatherMap gw = packGlobalWeatherSnapshot(*airCopy);
                     mailbox->post(AirJobResult{ticket, baseGeoRev, std::move(*airCopy), std::move(gw)});

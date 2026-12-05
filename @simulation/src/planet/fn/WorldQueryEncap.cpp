@@ -100,7 +100,7 @@ weather::AirSample sampleWorldVolcanicAir(const World& world, geometry::Vec3 uni
                                           double altitudeAboveRadiusM, double calendarSeconds) {
     return volcanism::sampleVolcanicSpectralAir(
         world.air, unitDir, altitudeAboveRadiusM - weather::weatherDatum(world.planet.climate),
-        world.activeEvents, calendarSeconds);
+        world.activeEvents, calendarSeconds, &world.volcanicFlows);
 }
 
 const volcanism::VolcanicDepositSnapshot* activeVolcanicDeposits(const World& world) noexcept {

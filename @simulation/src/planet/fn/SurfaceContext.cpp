@@ -43,7 +43,7 @@ hydrology::HydrologyContext planetHydrologyContext(Planet& planet) {
         planet.climate.temperature, planet.climate.precipitation,
         planet.ledger.boundWater, planet.ledger.eroded, planet.ledger.deposited,
         planet.ledger.waterInventory, planet.riverWater ? planet.riverWater->volumeM3 : 0.0,
-        planet.ice.thicknessM, lapseKPerM, tropoK,
+        planet.ice.thicknessM, lapseKPerM, tropoK, &planet.tectonics.fabric,
     };
 }
 
@@ -192,14 +192,17 @@ volcanism::VolcanicVentContext planetVolcanicVentContext(Planet& planet) {
     return {planetVolcanicSiteInput(planet), planet.volcanism, planetVolcanicSurfaceSampler(planet)};
 }
 
-volcanism::VolcanicAshContext planetVolcanicAshContext(const Planet& planet) {
-    return {planet.climate.weatherDatumM, planet.volcanicDeposits.get(), planetVolcanicSurfaceSampler(planet)};
+volcanism::VolcanicAshContext planetVolcanicAshContext(const Planet& planet,
+                                                       const volcanism::VolcanicFlowState* flowState) {
+    return {planet.climate.weatherDatumM, planet.volcanicDeposits.get(),
+            planetVolcanicSurfaceSampler(planet), flowState};
 }
 
-volcanism::VolcanicFlowContext planetVolcanicFlowContext(Planet& planet) {
+volcanism::VolcanicFlowContext planetVolcanicFlowContext(Planet& planet, uint64_t geologyRevision) {
     return {planet.grid.get(), planet.crust, planet.ledger.magmaticWater, planet.ledger.interiorFelsic,
             planet.ledger.interiorBasalt, planet.ledger.liveVolcanicFelsic, planet.ledger.liveVolcanicBasalt,
-            planet.climate.weatherDatumM, planet.volcanicDeposits, planetVolcanicSurfaceSampler(planet)};
+            planet.climate.weatherDatumM, planet.volcanicDeposits, planetVolcanicSurfaceSampler(planet),
+            &planet.state.co2Bar, nullptr, geologyRevision};
 }
 
 terrain::TerrainContext planetTerrainContext(const Planet& planet) {

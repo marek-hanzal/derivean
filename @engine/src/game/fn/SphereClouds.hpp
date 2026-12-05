@@ -19,7 +19,8 @@ CloudProjection projectSphereClouds(
     double centerZ,
     double calendarSeconds,
     core::Workers* pool,
-    std::span<const seismology::GeoEvent> events);
+    std::span<const seismology::GeoEvent> events,
+    const volcanism::VolcanicFlowState* flowState = nullptr);
 
 CloudProjection projectSphereClouds(
     const planet::World& sphere,

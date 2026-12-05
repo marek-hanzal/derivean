@@ -73,11 +73,13 @@ bool advanceWorld(World& world, double calendarSeconds, int maxAirSteps, core::W
 
     auto stepAirUpTo = [&](double horizonSec) {
         while (airDone < limit && horizonSec - world.air.timeSeconds >= weather::WeatherStepSeconds) {
+            auto flowCtx = planetVolcanicFlowContext(world.planet, world.geologyRevision);
+            volcanism::recordVolcanicFlowWeather(world.volcanicFlows, flowCtx, world.geoSites, world.air);
             const astronomy::Instant sub{
                 .epoch = world.instant.epoch,
                 .seconds = world.air.timeSeconds,
                 .age = world.instant.age};
-            stepWorldWeather(world.air, world.planet, world.geoSites, sub, weather::WeatherStepSeconds, workers);
+            stepWorldWeather(world.air, world.planet, world.geoSites, sub, weather::WeatherStepSeconds, workers, &world.volcanicFlows);
             ++airDone;
         }
     };
@@ -189,6 +191,8 @@ bool advanceWorld(World& world, double calendarSeconds, int maxAirSteps, core::W
         world.geologySyncedPendingYears = 0.0;
         world.instant.age = world.planet.time;
         world.snapshotRevision = nextRev;
+        ++world.geologyRevision;
+        volcanism::invalidateVolcanicGroundCache(world.volcanicFlows, world.geologyRevision);
         if (limit > 0) {
             applyWorldSnapshotBlocks(world, std::move(committing.stagedBlocks));
             weather::syncSpectralAirSurface(world.air, planetSpectralAirContext(world.planet));

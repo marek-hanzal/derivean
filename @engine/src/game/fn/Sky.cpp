@@ -114,14 +114,16 @@ void prepareClouds(Game& game, Frame& frame, bool recentered) {
             // Zero-copy immutable air snapshot (avoids copying 2.1 MB SpectralAir + Legendre tables on SimThread).
             auto airSnap = game.nature.airSnapshot;
             auto events = game.nature.sphere.activeEvents;
+            volcanism::VolcanicFlowState ashSnap{.ashDebits = game.nature.sphere.volcanicFlows.ashDebits};
             const double airTime = airSnap->timeSeconds;
             auto mailbox = game.cloudJobs.finished;
             game.cloudJobs.inFlight = true;
             pool->submit([ticket, epoch, calSec, airTime, anchor, feetNow, planetSnap = std::move(planetSnap),
-                          airSnap = std::move(airSnap), events = std::move(events), mailbox = std::move(mailbox)]() mutable {
+                          airSnap = std::move(airSnap), events = std::move(events), ashSnap = std::move(ashSnap),
+                          mailbox = std::move(mailbox)]() mutable {
                 mailbox->post(CloudJobResult{
                     ticket, epoch, calSec, airTime,
-                    projectSphereClouds(*planetSnap, *airSnap, anchor, feetNow[0], feetNow[2], calSec, nullptr, events),
+                    projectSphereClouds(*planetSnap, *airSnap, anchor, feetNow[0], feetNow[2], calSec, nullptr, events, &ashSnap),
                 });
             }, 0);
             if (game.cloudsEpoch == game.anchorEpoch) sampleMesoCloudsAt(game, feetNow);

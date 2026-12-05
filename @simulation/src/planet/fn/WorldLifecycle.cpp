@@ -90,8 +90,9 @@ double earliestPossibleCommitYears(const Planet& planet, double nominalDtYears) 
 void stepWorldWeather(weather::SpectralAir& air, const Planet& planet,
                       const std::vector<seismology::GeoSite>& geoSites,
                       const astronomy::Instant& instant, double dtSeconds,
-                      core::Workers* workers) {
-    volcanism::advanceVolcanicForcing(air, planetVolcanicAshContext(planet), geoSites, instant.seconds, dtSeconds);
+                      core::Workers* workers,
+                      const volcanism::VolcanicFlowState* flowState) {
+    volcanism::advanceVolcanicForcing(air, planetVolcanicAshContext(planet, flowState), geoSites, instant.seconds, dtSeconds);
     impacts::injectImpactEjectaDustForWindow(air, planetImpactView(planet), instant.seconds, dtSeconds);
     weather::stepSpectralAir(air, planetSpectralAirContext(planet), instant, dtSeconds, workers);
 }
@@ -113,12 +114,14 @@ World makeWorld(Planet geology, double ageYears, int spectralT, core::Workers* w
     world.instant = astronomy::Instant{.epoch = astronomy::J2000, .seconds = 86400.0 * 172.0, .age = ageYears};
     world.air.timeSeconds = world.instant.seconds;
     world.sky = astronomy::skyAt(world.instant);
+    world.geologyRevision = 1;
     world.volcanicFlows.initialized = true;
     world.volcanicFlows.solvedSeconds = world.instant.seconds;
+    world.volcanicFlows.geologyRevision = world.geologyRevision;
     // 3-day nonlinear T42 spin-up in CFL-safe 2-hour steps rolls moisture & vorticity into organic cyclone spirals.
     for (int s = 0; s < 36; ++s) {
         advanceWorldVolcanicFlows(world, world.instant.seconds + 2.0 * 3600.0, 4096);
-        stepWorldWeather(world.air, world.planet, world.geoSites, world.instant, 2.0 * 3600.0, workers);
+        stepWorldWeather(world.air, world.planet, world.geoSites, world.instant, 2.0 * 3600.0, workers, &world.volcanicFlows);
         world.instant.seconds += 2.0 * 3600.0;
     }
     // Couple live baroclinic SpectralAir winds directly back into ocean gyres, upwelling, SST & climate precipitation.

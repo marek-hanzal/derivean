@@ -16,9 +16,12 @@
 #include "planet/fn/WorldSnapshot.hpp"
 #include "profile/fn/StepProfile.hpp"
 #include "tectonics/fn/CrustCut.hpp"
+#include "terrain/fn/Terrain.hpp"
+#include "volcanism/fn/VolcanicAsh.hpp"
 #include "volcanism/fn/VolcanicFlow.hpp"
 #include "volcanism/fn/VolcanicSource.hpp"
 #include "weather/constant/Weather.hpp"
+#include "weather/fn/SpectralAir.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -93,7 +96,7 @@ void verifyCausalPathsMatch(const planet::World& base, double commitOffsetSec, c
             .epoch = broken.instant.epoch,
             .seconds = broken.air.timeSeconds,
             .age = broken.instant.age};
-        planet::stepWorldWeather(broken.air, broken.planet, broken.geoSites, sub, step);
+        planet::stepWorldWeather(broken.air, broken.planet, broken.geoSites, sub, step, nullptr, &broken.volcanicFlows);
     }
     double maxBrokenTempDiff = 0.0;
     for (size_t i = 0; i < smooth.air.temperature.size(); ++i) {
@@ -116,7 +119,7 @@ void verifyCausalPathsMatch(const planet::World& base, double commitOffsetSec, c
             .epoch = worker.instant.epoch,
             .seconds = worker.air.timeSeconds,
             .age = worker.instant.age};
-        planet::stepWorldWeather(worker.air, worker.planet, worker.geoSites, sub, step);
+        planet::stepWorldWeather(worker.air, worker.planet, worker.geoSites, sub, step, nullptr, &worker.volcanicFlows);
     }
     const bool workerCommitted = planet::advanceWorld(worker, t45, 8);
 
@@ -780,7 +783,9 @@ void testRuntimeVolcanoHaltOceanAndRiverContracts() {
                depositDuring);
 
         const astronomy::Instant sub{serial.instant.epoch, serial.air.timeSeconds, serial.instant.age};
-        planet::stepWorldWeather(serial.air, serial.planet, serial.geoSites, sub, weather::WeatherStepSeconds);
+        auto serialFlowCtx = planet::planetVolcanicFlowContext(serial.planet, serial.geologyRevision);
+        volcanism::recordVolcanicFlowWeather(serial.volcanicFlows, serialFlowCtx, serial.geoSites, serial.air);
+        planet::stepWorldWeather(serial.air, serial.planet, serial.geoSites, sub, weather::WeatherStepSeconds, nullptr, &serial.volcanicFlows);
         planet::advanceWorldVolcanicFlows(serial, t0 + 180.0, 1000);
         const bool serialCommit = planet::advanceWorld(serial, horizon, 8);
         const bool queuedCommit = planet::advanceWorld(world, horizon, 8);
@@ -1298,6 +1303,216 @@ void testAuditStratigraphyCrossingPublishAndCheckpointContracts() {
     }
 }
 
+void testProductionAuditWiringContracts() {
+    auto p = planet::evolvePlanet(42, 10.0e6, grid::PlanetaryGridSpec::fromLevels(2, 2, 4));
+    const auto& g = *p.grid;
+    const size_t n = size_t(g.cells);
+
+    // (c) Production HydrologyContext receives &planet.tectonics.fabric and cuts top-down without double-erosion.
+    {
+        auto ph = p;
+        auto hctx = planet::planetHydrologyContext(ph);
+        expect(hctx.fabric == &ph.tectonics.fabric,
+               "production planetHydrologyContext wires ctx.fabric = &planet.tectonics.fabric");
+
+        const size_t cell = 0;
+        const size_t nb = size_t(g.neighbors[cell][0]);
+        ph.ocean.surfaceWater = 1.0e18;
+        ph.ocean.seaLevel = -1000.0;
+        ph.ocean.oceanWet.assign(n, 0);
+        ph.ocean.marineCellM3.assign(n, 0.0);
+        ph.ocean.marinePoolLevel.clear();
+        ph.hydrology.freshwaterLevel.assign(n, ocean::DryWaterLevel);
+        ph.hydrology.freshwaterCellM3.assign(n, 0.0);
+        ph.hydrology.freshwaterVolume = 0.0;
+        ph.hydrology.landformExchange.assign(n, tectonics::SurfaceExchange{});
+        ph.climate.temperature.assign(n, 290.0f);
+        ph.climate.precipitation.assign(n, 1.5f);
+        ph.ice.thicknessM.assign(n, 0.0f);
+        ph.topography.elevation.assign(n, 500.0f);
+        ph.topography.elevation[cell] = 1200.0f;
+        ph.topography.elevation[nb] = 200.0f;
+        ph.crust.magmaShare.assign(n, 0.0f);
+        ph.crust.sediment.assign(n, 0.0);
+        ph.crust.basaltSediment.assign(n, 0.0);
+        ph.crust.surfaceGrainShares.assign(n, {});
+        ph.crust.basaltSurfaceGrainShares.assign(n, {});
+        const double area = g.area[cell];
+        // Bottom 100 m felsic sandstone + top 20 m basaltic mudstone.
+        ph.crust.sediment[cell] = 100.0 * area;
+        ph.crust.basaltSediment[cell] = 20.0 * area;
+        ph.tectonics.fabric.cells.assign(n, tectonics::CellFabric{});
+        auto& cf = ph.tectonics.fabric.cells[cell];
+        cf.strataCount = 2;
+        cf.strata[0] = {.unitId = 1, .lithology = tectonics::StratigraphicLithology::Sandstone,
+                        .grainClass = tectonics::StratigraphicGrainClass::FelsicCoarse,
+                        .thicknessM = 100.0f, .provenanceFelsicShare = 1.0f};
+        cf.strata[1] = {.unitId = 2, .lithology = tectonics::StratigraphicLithology::Mudstone,
+                        .grainClass = tectonics::StratigraphicGrainClass::BasaltFine,
+                        .thicknessM = 20.0f, .provenanceFelsicShare = 0.0f};
+
+        std::vector<tectonics::SurfaceExchange> ex(n);
+        {
+            auto runCtx = planet::planetHydrologyContext(ph);
+            hydrology::erodeSurface(runCtx, 2.0e5, ex);
+        }
+        const double removedBasalt = ex[cell].removedM3[3];
+        const double removedFelsic = ex[cell].removedM3[2];
+        const double cutM = (ex[cell].removedM3[0] + ex[cell].removedM3[1] + removedFelsic + removedBasalt) / area;
+        expect(removedBasalt > 0.0 && removedBasalt > removedFelsic
+                   && cf.strataCount == 2 && cf.strata[1].thicknessM == 20.0f,
+               "erodeSurface cuts top basaltic stratum first via ctx.fabric without mutating fabric directly",
+               removedBasalt, removedFelsic);
+        planet::applySurfaceStratigraphyStep(ph, ex, 2.0e5, planet::StratigraphicProducer::Fluvial);
+        const double remainingStrataM = (cf.strataCount > 0 ? double(cf.strata[0].thicknessM) : 0.0)
+            + (cf.strataCount > 1 ? double(cf.strata[1].thicknessM) : 0.0);
+        expect(std::abs((120.0 - remainingStrataM) - cutM) < 1.0e-3
+                   && std::abs(double(cf.cumulativeExhumationM) - cutM) < 1.0e-3,
+               "applySurfaceStratigraphyStep erodes fabric once with zero double-erosion",
+               120.0 - remainingStrataM, cutM);
+    }
+
+    // (a), (b), (d), (e): Production TerrainContext.ice, VolcanicAsh flowState debit, CO2 debit,
+    // geologyRevision ground-cache invalidation, and multi-step recordVolcanicFlowWeather.
+    auto world = planet::makeWorld(p, p.time, 8);
+    const auto highest = std::max_element(world.planet.topography.elevation.begin(), world.planet.topography.elevation.end());
+    const int32_t siteCell = int32_t(highest - world.planet.topography.elevation.begin());
+    const size_t siteIdx = size_t(siteCell);
+    const geometry::Vec3 siteDir = world.planet.grid->centre[siteIdx];
+
+    // (d) Production TerrainContext wires &planet.ice and surface/volcanic samplers see glaciers.
+    {
+        auto wIce = world;
+        auto tctx = planet::planetTerrainContext(wIce.planet);
+        expect(tctx.ice == &wIce.planet.ice,
+               "production planetTerrainContext wires ctx.ice = &planet.ice");
+        wIce.planet.crust.magmaShare.assign(n, 0.0f);
+        wIce.planet.crust.magmaticCrust.assign(n, tectonics::MagmaticCrust{});
+        wIce.planet.ocean.oceanWet.assign(n, 0);
+        wIce.planet.hydrology.freshwaterLevel.assign(n, ocean::DryWaterLevel);
+        wIce.planet.ice.thicknessM.assign(n, 0.0f);
+        wIce.planet.ice.thicknessM[siteIdx] = 250.0f;
+        const auto col = planet::samplePlanetTerrain(wIce, siteDir);
+        const auto surf = planet::sampleSurface(wIce, siteDir);
+        const auto vSamp = planet::planetVolcanicSurfaceSampler(wIce.planet)(siteDir, 0.0);
+        expect(col.iceThicknessM > 200.0 && col.surface == material::Material::Ice
+                   && surf.surface == material::Material::Ice
+                   && vSamp.surface == material::Material::Ice && vSamp.coverM > 200.0,
+               "production TerrainContext / sampleSurface / volcanic sampler expose spatial IceState glaciers",
+               col.iceThicknessM, vSamp.coverM);
+    }
+
+    seismology::GeoSite source{
+        .unitDir = siteDir,
+        .cell = siteCell,
+        .kind = seismology::GeoEventKind::Eruption,
+        .activity = 1.0,
+        .ventElevationM = *highest,
+        .silicic = true,
+        .chamberM3 = 20.0e9,
+        .magmaSupplyM3S = 10000.0,
+        .chamberBirthSeconds = world.instant.seconds,
+        .silicaMassFraction = 0.63,
+    };
+    const auto forecast = volcanism::volcanicForecast(source, world.instant.seconds);
+    expect(forecast.has_value(), "production volcanic wiring fixture produces eruption forecast");
+    const double t0 = forecast->event.startSeconds;
+
+    // (a1) Empty chamber (s == 0): production World ash emission & plume queries yield strictly 0 ash/warming.
+    {
+        auto wEmpty = world;
+        wEmpty.planet.crust.magmaticCrust.assign(n, tectonics::MagmaticCrust{});
+        wEmpty.planet.ledger.magmaticWater = 0.0;
+        wEmpty.planet.ledger.interiorFelsic = 0.0;
+        wEmpty.planet.ledger.interiorBasalt = 0.0;
+        wEmpty.planet.volcanicDeposits.reset();
+        wEmpty.planet.pendingYears = 0.0;
+        wEmpty.geologyOriginInitialized = false;
+        wEmpty.instant.seconds = t0;
+        wEmpty.air.timeSeconds = t0;
+        wEmpty.air.volcanic = {};
+        wEmpty.geoSites.assign(1, source);
+        wEmpty.volcanicFlows = volcanism::VolcanicFlowState{
+            .solvedSeconds = t0, .initialized = true, .geologyRevision = wEmpty.geologyRevision};
+
+        planet::advanceWorldVolcanicFlows(wEmpty, t0 + weather::WeatherStepSeconds, 4000);
+        planet::advanceWorld(wEmpty, t0 + weather::WeatherStepSeconds, 1);
+        wEmpty.activeEvents.assign(1, forecast->event);
+        const double queryTime = t0 + 120.0;
+        const double altAboveDatum = double(*highest) + 40.0 - weather::weatherDatum(wEmpty.planet.climate);
+        const auto ambient = weather::sampleAmbientSpectralAir(wEmpty.air, siteDir, altAboveDatum);
+        const auto prodAir = planet::sampleWorldVolcanicAir(wEmpty, siteDir, double(*highest) + 40.0, queryTime);
+        const auto undebitedAir = volcanism::sampleVolcanicSpectralAir(
+            wEmpty.air, siteDir, altAboveDatum, wEmpty.activeEvents, queryTime, nullptr);
+        expect(wEmpty.air.volcanic.emittedKg == 0.0 && wEmpty.air.volcanic.puffs.empty()
+                   && prodAir.temperature == ambient.temperature
+                   && prodAir.volcanicAshOpticalDepth == 0.0
+                   && undebitedAir.temperature > ambient.temperature,
+               "production World ash forcing & sampleWorldVolcanicAir obey flowState debit (s == 0 -> 0 ash/warming)",
+               prodAir.temperature - ambient.temperature, undebitedAir.temperature - ambient.temperature);
+    }
+
+    // (a2) Stocked chamber (s > 0): CO2 debit flows into planet.state.co2Bar, debited ash enters SpectralAir,
+    // (b) geology commit bumps geologyRevision & invalidates volcanic ground cache, and
+    // (e) multi-step advanceWorld weather batch records causal per-site weatherHistory.
+    {
+        auto wLive = world;
+        wLive.planet.crust.magmaticCrust.resize(n);
+        auto& stock = wLive.planet.crust.magmaticCrust[siteIdx].felsic;
+        const double prevFelsic = stock.volume;
+        const double prevWater = stock.water;
+        const double prevCarbon = stock.carbonMol;
+        stock = {.volume = 2.0e8, .enthalpy = 2.0e14, .water = 2.0e6, .carbonMol = 5.0e15};
+        wLive.planet.ledger.initialFelsic += stock.volume - prevFelsic;
+        wLive.planet.ledger.magmaticWater = planet::magmaticWaterVolume(wLive.planet);
+        wLive.planet.ledger.waterInventory += stock.water - prevWater;
+        wLive.planet.carbon.inventoryMol += stock.carbonMol - prevCarbon;
+        wLive.planet.volcanicDeposits.reset();
+        wLive.instant.seconds = t0;
+        wLive.air.timeSeconds = t0;
+        wLive.air.volcanic = {};
+        wLive.geoSites.assign(1, source);
+        wLive.volcanicFlows = volcanism::VolcanicFlowState{
+            .solvedSeconds = t0, .initialized = true, .geologyRevision = wLive.geologyRevision};
+
+        auto fctx = planet::planetVolcanicFlowContext(wLive.planet, wLive.geologyRevision);
+        expect(fctx.co2Bar == &wLive.planet.state.co2Bar && fctx.geologyRevision == wLive.geologyRevision,
+               "production planetVolcanicFlowContext wires &planet.state.co2Bar and world.geologyRevision");
+
+        const double co2Before = wLive.planet.state.co2Bar;
+        const double stagesEnd = std::max(t0 + weather::WeatherStepSeconds,
+                                          volcanism::volcanicFlowStages(forecast->event).pyroclastStartSeconds + 120.0);
+        planet::advanceWorldVolcanicFlows(wLive, stagesEnd, 4000);
+        expect(wLive.volcanicFlows.debitedCarbonMol > 0.0 && wLive.planet.state.co2Bar > co2Before
+                   && wLive.volcanicFlows.regions.contains(siteCell)
+                   && !wLive.volcanicFlows.regions.at(siteCell).ground.empty(),
+               "stocked live eruption outgasses debited CO2 to planet.state.co2Bar and populates ground cache",
+               wLive.planet.state.co2Bar - co2Before, double(wLive.volcanicFlows.regions.at(siteCell).ground.size()));
+
+        const uint64_t revBefore = wLive.geologyRevision;
+        // Multi-step weather batch (3 steps) + geology commit inside advanceWorld.
+        wLive.planet.nextStepYears = 500000.0;
+        const double commitDelaySec = 2.5 * weather::WeatherStepSeconds;
+        wLive.geologyOriginSeconds = t0 + commitDelaySec - wLive.planet.nextStepYears * astronomy::JulianYear;
+        wLive.geologySyncedPendingYears = wLive.planet.pendingYears =
+            wLive.planet.nextStepYears - commitDelaySec / astronomy::JulianYear;
+        wLive.geologyOriginInitialized = true;
+        wLive.stagedGeology.reset();
+
+        const bool committed = planet::advanceWorld(wLive, t0 + 3.0 * weather::WeatherStepSeconds, 8);
+        const auto histIt = wLive.volcanicFlows.weatherHistory.find(siteCell);
+        expect(committed && wLive.air.volcanic.emittedKg > 0.0
+                   && wLive.geologyRevision == revBefore + 1
+                   && wLive.volcanicFlows.geologyRevision == wLive.geologyRevision
+                   && wLive.volcanicFlows.regions.at(siteCell).ground.empty()
+                   && histIt != wLive.volcanicFlows.weatherHistory.end() && histIt->second.size() >= 3
+                   && histIt->second[0].timeSeconds < histIt->second[1].timeSeconds
+                   && histIt->second[1].timeSeconds < histIt->second[2].timeSeconds,
+               "advanceWorld emits debited ash, bumps geologyRevision & invalidates volcanic ground cache, and records multi-step weatherHistory",
+               double(wLive.geologyRevision), histIt != wLive.volcanicFlows.weatherHistory.end() ? double(histIt->second.size()) : 0.0);
+    }
+}
+
 } // namespace
 
 void testEncapsulationAndCausalityContracts() {
@@ -1311,5 +1526,7 @@ void testEncapsulationAndCausalityContracts() {
     testRuntimeVolcanoHaltOceanAndRiverContracts();
     std::cerr << "  [5] audit stratigraphy, closed-lake crossings, publishSurface & checkpoint v34/p18...\n";
     testAuditStratigraphyCrossingPublishAndCheckpointContracts();
+    std::cerr << "  [6] production audit wiring (hydrology fabric, volcanic ash debit/CO2/rev/weather, terrain ice)...\n";
+    testProductionAuditWiringContracts();
     std::cerr << "  [MR-2] Encapsulation, causal weather/geology split, snapshot/patch & semantic checkpoints PASS\n";
 }

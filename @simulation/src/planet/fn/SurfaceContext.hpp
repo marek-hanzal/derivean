@@ -39,8 +39,9 @@ seismology::SeismicSiteInput planetSeismicSiteInput(const Planet& planet);
 volcanism::VolcanicSiteInput planetVolcanicSiteInput(const Planet& planet);
 volcanism::SurfaceSampler planetVolcanicSurfaceSampler(const Planet& planet);
 volcanism::VolcanicVentContext planetVolcanicVentContext(Planet& planet);
-volcanism::VolcanicAshContext planetVolcanicAshContext(const Planet& planet);
-volcanism::VolcanicFlowContext planetVolcanicFlowContext(Planet& planet);
+volcanism::VolcanicAshContext planetVolcanicAshContext(const Planet& planet,
+                                                       const volcanism::VolcanicFlowState* flowState = nullptr);
+volcanism::VolcanicFlowContext planetVolcanicFlowContext(Planet& planet, uint64_t geologyRevision = 0);
 terrain::TerrainContext planetTerrainContext(const Planet& planet);
 
 std::vector<seismology::GeoSite> extractWorldGeoSites(const Planet& planet);
