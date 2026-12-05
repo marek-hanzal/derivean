@@ -232,7 +232,8 @@ PlanetHeatFlux stepPlanetHeatWithPriorEnthalpy(Planet& planet, double midAge, do
     planet.state.milankovitchForcing = mil.orbitalForcingFactor;
     planet.state.milankovitch65NAnomalyWm2 = mil.insolation65NAnomalyWm2;
     planet.state.coreKelvin = newCoreK; planet.state.innerCoreRadiusM = newIcR; planet.state.cmbHeatFlux = cmbFlux;
-    const GeodynamoState dynamo = evaluateGeodynamo(planet.seed, midAge, newCoreK, cmbFlux, newIcR, dIcMassKgS);
+    // Commit public magnetic fields at the step end epoch while escape integrates across [midAge - dt/2, midAge + dt/2].
+    const GeodynamoState dynamo = evaluateGeodynamo(planet.seed, midAge + 0.5 * dtYears, newCoreK, cmbFlux, newIcR, dIcMassKgS);
     planet.state.magneticFieldMicroT = dynamo.dipoleFieldMicroT;
     planet.state.magneticPolarity = dynamo.magneticPolarity;
     planet.state.reversalFactor = dynamo.reversalFactor;
@@ -240,7 +241,7 @@ PlanetHeatFlux stepPlanetHeatWithPriorEnthalpy(Planet& planet, double midAge, do
     setSurface(planet, column, lid, localCtx, clouds, exchange.mantle, exchange.carbon, kelvin,
                incidentWm2, hasIceSheet, mobileShare, localCtx.peakMantleAnomaly);
     updateSnowballState(planet, localCtx.freezeK);
-    const double outgoingFlux = applyAtmosphericEscapeAndScrubbing(planet, midAge, seconds, exchange.skinKelvin, exchange.outgoing);
+    const double outgoingFlux = applyAtmosphericEscapeAndScrubbing(planet, midAge, seconds, exchange.skinKelvin, exchange.outgoing, dynamo);
     updateSurfaceBoilingPoint(planet);
     return {exchange.absorbed, outgoingFlux, planet.state.mantleHeatFlux, totalInteriorSource, exchange.conductive,
             mantle::mantleBoundaryDepth(exchange.potential, kelvin, mobileShare)};

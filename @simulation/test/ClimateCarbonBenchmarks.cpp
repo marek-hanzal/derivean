@@ -11,12 +11,14 @@
 #include "core/service/Workers.hpp"
 #include "magmatism/fn/HeatPipes.hpp"
 #include "mantle/fn/CoreHeat.hpp"
+#include "planet/fn/Checkpoint.hpp"
 #include "planet/fn/DeepEarthContext.hpp"
 #include "planet/fn/Planet.hpp"
 #include "planet/fn/PlanetEvolution.hpp"
 #include "planet/fn/PlanetHeat.hpp"
 #include "planet/fn/StepPlanetHeat.hpp"
 #include "planet/fn/SurfaceContext.hpp"
+#include "planet/fn/WorldSnapshot.hpp"
 #include "radiation/fn/AirThermodynamics.hpp"
 #include "radiation/fn/CloudRadiation.hpp"
 #include "radiation/fn/MarineCloud.hpp"
@@ -487,7 +489,9 @@ void checkGeodynamoAndMagnetosphericEscape() {
     require(pWeak.state.oxygenBar < pStrong.state.oxygenBar,
             "unmagnetized planet loses more atmospheric O2 via non-thermal heavy-ion stripping");
 
-    // 5b. 1 Myr single-step StepPlanetHeat escape matches 200 x 5 kyr substeps across reversal windows.
+    // 5b. 1 Myr single-step StepPlanetHeat integrates escape across reversal windows while
+    //     committing public magnetic fields at the step end epoch (tStart + stepYr), not midpoint.
+    double revAt4Gyr = 4.0e9;
     {
         auto pEq = makeEscapePlanet(4080.0); // steady Earth-like inner-core crystallization dynamo (~30 uT)
         const auto lidEq = rheology::lidConductance(pEq.grid.get(), pEq.lid.solidLid, pEq.state.lithosphereM);
@@ -502,7 +506,6 @@ void checkGeodynamoAndMagnetosphericEscape() {
         const auto lidC = rheology::lidConductance(pCoarse.grid.get(), pCoarse.lid.solidLid, pCoarse.state.lithosphereM);
         const auto lidF = rheology::lidConductance(pFine.grid.get(), pFine.lid.solidLid, pFine.state.lithosphereM);
         // Pick a 1 Myr interval near 4.0 Gyr guaranteed to traverse a geomagnetic reversal window.
-        double revAt4Gyr = 4.0e9;
         int prevSign4 = 0;
         for (int i = 0; i < 2000; ++i) {
             const double t = 4.0e9 + double(i) * 5000.0;
@@ -510,17 +513,109 @@ void checkGeodynamoAndMagnetosphericEscape() {
             if (prevSign4 != 0 && d.magneticPolarity != prevSign4) { revAt4Gyr = t; break; }
             prevSign4 = d.magneticPolarity;
         }
-        const double tStart = revAt4Gyr - 0.5e6, stepYr = 1.0e6;
-        // Midpoint `tStart + 0.5 * stepYr == revAt4Gyr` lands directly on a reversal peak (reversalFactor == 1.0):
-        // single-point sampling would inflate escape by ~2x, whereas time-averaged exposure matches 200 x 5 kyr substeps!
-        planet::stepPlanetHeat(pCoarse, tStart + 0.5 * stepYr, stepYr * astronomy::JulianYear, lidC);
+        const double tStart = revAt4Gyr - 0.5e6, stepYr = 1.0e6, tEnd = tStart + stepYr;
+        const double oldIcR = pCoarse.state.innerCoreRadiusM;
+        const double stepSec = stepYr * astronomy::JulianYear;
+        // Midpoint `tStart + 0.5 * stepYr == revAt4Gyr` lands directly on a reversal peak (reversalFactor > 0.9):
+        // escape still integrates across [tStart, tEnd], while persisted dipole/polarity/reversal commit at `tEnd`.
+        const auto dMid = planet::evaluateGeodynamo(42, revAt4Gyr, pEq.state.coreKelvin, pEq.state.cmbHeatFlux, oldIcR, 0.0);
+        require(dMid.reversalFactor > 0.90, "interval midpoint lands on active reversal peak");
+        planet::stepPlanetHeat(pCoarse, tStart + 0.5 * stepYr, stepSec, lidC);
         constexpr int NSub = 200;
         const double subYr = stepYr / double(NSub);
         for (int i = 0; i < NSub; ++i)
             planet::stepPlanetHeat(pFine, tStart + (double(i) + 0.5) * subYr, subYr * astronomy::JulianYear, lidF);
-        require(pCoarse.state.reversalFactor > 0.90, "coarse midpoint lands on active reversal peak");
+        const double newIcR = pCoarse.state.innerCoreRadiusM;
+        const double rc = mantle::CoreRadiusM;
+        const double dIcMassKgS = mantle::CoreMassKg * std::max(0.0, (newIcR * newIcR * newIcR - oldIcR * oldIcR * oldIcR) / (rc * rc * rc)) / stepSec;
+        const auto dEnd = planet::evaluateGeodynamo(42, tEnd, pCoarse.state.coreKelvin, pCoarse.state.cmbHeatFlux, newIcR, dIcMassKgS);
+        require(pCoarse.state.magneticPolarity == dEnd.magneticPolarity && pCoarse.state.magneticPolarity == pFine.state.magneticPolarity,
+                "1 Myr StepPlanetHeat commits endpoint polarity matching 200 x 5 kyr substeps");
+        requireNear(pCoarse.state.reversalFactor, dEnd.reversalFactor, 1.0e-12,
+                    "1 Myr StepPlanetHeat commits endpoint reversalFactor");
+        requireNear(pCoarse.state.magneticFieldMicroT, dEnd.dipoleFieldMicroT, 1.0e-12,
+                    "1 Myr StepPlanetHeat commits endpoint dipoleFieldMicroT");
         requireNear(pCoarse.ledger.escapedWater, pFine.ledger.escapedWater, 0.035,
                     "1 Myr StepPlanetHeat water escape matches 200 x 5 kyr substeps across reversal windows");
+
+        // When the committed endpoint itself lands on the reversal peak, persisted state reports the reversal window.
+        auto pPeak = pEq;
+        const auto lidP = rheology::lidConductance(pPeak.grid.get(), pPeak.lid.solidLid, pPeak.state.lithosphereM);
+        planet::stepPlanetHeat(pPeak, revAt4Gyr - 0.5 * stepYr, stepSec, lidP);
+        const double peakIcR = pPeak.state.innerCoreRadiusM;
+        const double dIcPeakKgS = mantle::CoreMassKg * std::max(0.0, (peakIcR * peakIcR * peakIcR - oldIcR * oldIcR * oldIcR) / (rc * rc * rc)) / stepSec;
+        const auto dPeak = planet::evaluateGeodynamo(42, revAt4Gyr, pPeak.state.coreKelvin, pPeak.state.cmbHeatFlux, peakIcR, dIcPeakKgS);
+        require(pPeak.state.reversalFactor > 0.90 && pPeak.state.magneticPolarity == dPeak.magneticPolarity,
+                "1 Myr StepPlanetHeat ending inside reversal window commits active reversalFactor > 0.90");
+        requireNear(pPeak.state.magneticFieldMicroT, dPeak.dipoleFieldMicroT, 1.0e-12,
+                    "1 Myr StepPlanetHeat ending inside reversal window commits attenuated endpoint dipole");
+    }
+
+    // 5c. Production-path committed geological step + PlanetSummary + checkpoint save/load across
+    //     both a polarity-chron transition (seed 42, core 4150 K, mantle 1600 K, 4,001,123,400 -> 4,002,123,400 yr)
+    //     and an active reversal window: committed state and round-tripped checkpoints match evaluateGeodynamo(planet.time).
+    {
+        const auto spec = grid::PlanetaryGridSpec::fromLevels(1, 1, 3);
+        auto runCommittedStepAndRoundTrip = [&](double tStart, double dtYr, bool expectFlipFromMid, bool expectActiveReversal) {
+            auto p = makeEscapePlanet(4150.0);
+            const size_t n = size_t(p.grid->cells);
+            double totalArea = 0.0;
+            for (double a : p.grid->area) totalArea += a;
+            p.ocean.marineCellM3.assign(n, 0.0);
+            for (size_t i = 0; i < n; ++i) p.ocean.marineCellM3[i] = p.ocean.surfaceWater * (p.grid->area[i] / totalArea);
+            p.hydrology.freshwaterCellM3.assign(n, 0.0);
+            p.hydrology.freshwaterVolume = 0.0;
+            p.ledger.oceanSaltKg = p.ocean.salinity * p.ocean.surfaceWater;
+            p.time = tStart;
+            p.nextStepYears = dtYr;
+            p.pendingYears = 0.0;
+            const double oldIcR = p.state.innerCoreRadiusM;
+            const double dtStepSec = dtYr * astronomy::JulianYear;
+            const auto dMidCheck = planet::evaluateGeodynamo(p.seed, tStart + 0.5 * dtYr, p.state.coreKelvin,
+                                                             mantle::cmbHeatFluxSurfaceWm2(p.state.coreKelvin, p.state.mantlePotentialKelvin),
+                                                             oldIcR, 0.0);
+            require(planet::stepPlanet(p, dtYr), "production stepPlanet commits 1 Myr step across magnetic transition");
+            const double tCommitted = tStart + dtYr;
+            require(p.time == tCommitted, "production stepPlanet commits exact interval end as planet.time");
+            const double newIcR = p.state.innerCoreRadiusM;
+            const double rc = mantle::CoreRadiusM;
+            const double dIcMassKgS = mantle::CoreMassKg * std::max(0.0, (newIcR * newIcR * newIcR - oldIcR * oldIcR * oldIcR) / (rc * rc * rc)) / dtStepSec;
+            const auto dCommitted = planet::evaluateGeodynamo(p.seed, p.time, p.state.coreKelvin, p.state.cmbHeatFlux, newIcR, dIcMassKgS);
+            if (expectFlipFromMid) {
+                require(dMidCheck.magneticPolarity == 1 && dCommitted.magneticPolarity == -1,
+                        "4,001,123,400 -> 4,002,123,400 yr fixture spans +1 midpoint to -1 committed endpoint");
+            }
+            if (expectActiveReversal) {
+                require(dCommitted.reversalFactor > 0.90, "reversal-endpoint fixture lands inside active reversal window");
+            }
+            require(p.state.magneticPolarity == dCommitted.magneticPolarity,
+                    "committed planet.state.magneticPolarity matches chron schedule at committed planet.time");
+            requireNear(p.state.reversalFactor, dCommitted.reversalFactor, 1.0e-12,
+                        "committed planet.state.reversalFactor matches evaluateGeodynamo at planet.time");
+            requireNear(p.state.magneticFieldMicroT, dCommitted.dipoleFieldMicroT, 1.0e-12,
+                        "committed planet.state.magneticFieldMicroT matches evaluateGeodynamo at planet.time");
+            const auto sum = planet::summarizePlanet(p);
+            require(sum.ageYears == tCommitted
+                        && sum.magneticPolarity == dCommitted.magneticPolarity
+                        && sum.reversalFactor == p.state.reversalFactor
+                        && sum.magneticFieldMicroT == p.state.magneticFieldMicroT,
+                    "PlanetSummary publishes committed endpoint magnetic fields");
+            const auto bytes = planet::serializePlanet(p);
+            const auto loaded = planet::deserializePlanet(bytes, nullptr, planet::PhysicsModelVersion, spec);
+            require(loaded.has_value(), "checkpoint across polarity transition deserializes cleanly");
+            const auto loadedSum = planet::summarizePlanet(*loaded);
+            require(loaded->time == tCommitted
+                        && loaded->state.magneticPolarity == dCommitted.magneticPolarity
+                        && loaded->state.reversalFactor == p.state.reversalFactor
+                        && loaded->state.magneticFieldMicroT == p.state.magneticFieldMicroT
+                        && loadedSum.magneticPolarity == dCommitted.magneticPolarity
+                        && loadedSum.reversalFactor == p.state.reversalFactor
+                        && loadedSum.magneticFieldMicroT == p.state.magneticFieldMicroT,
+                    "checkpoint save/load snapshot preserves committed endpoint magnetic fields");
+        };
+        runCommittedStepAndRoundTrip(4'001'123'400.0, 1.0e6, true, false);
+        runCommittedStepAndRoundTrip(4'002'123'400.0 - 2.5e6, 2.5e6, false, false);
+        runCommittedStepAndRoundTrip(revAt4Gyr - 1.0e6, 1.0e6, false, true);
     }
 
     // 6. Exact Keplerian global annual-mean TOA conservation in StepPlanetHeat (< 1e-12):

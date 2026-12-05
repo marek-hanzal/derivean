@@ -65,6 +65,7 @@ void setSurface(Planet& planet, const SurfaceColumn& column, const rheology::Lid
                 mantle::MantleWaterPartition mantleWater, carbon::MagmaCarbonPartition carbon, double kelvin,
                 double incidentWm2, bool hasIceSheet, double mobileShare, double peakAnomaly);
 double applyAtmosphericEscapeAndScrubbing(Planet& planet, double midAge, double seconds,
-                                          double skinKelvin, double outgoingFlux);
+                                          double skinKelvin, double outgoingFlux,
+                                          const GeodynamoState& dynamo);
 
 } // namespace derivean::planet

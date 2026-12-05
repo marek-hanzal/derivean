@@ -182,7 +182,8 @@ void setSurface(Planet& planet, const SurfaceColumn& column, const rheology::Lid
 // Hunten (1973) diffusion-limited + Watson et al. (1981) / Ribas et al. (2005) XUV/EUV H escape
 // coupled with Gunell et al. (2018) magnetopause-shielded non-thermal solar-wind ion escape.
 double applyAtmosphericEscapeAndScrubbing(Planet& planet, double midAge, double seconds,
-                                          double skinKelvin, double outgoingFlux) {
+                                          double skinKelvin, double outgoingFlux,
+                                          const GeodynamoState& dynamo) {
     if (!(seconds > 0.0)) return outgoingFlux;
     const astronomy::DeepTime sky = astronomy::deepTimeAt(midAge);
     const double xuvAgeRatio = std::max(0.08e9, sky.sunAge) / astronomy::SunAgeToday;
@@ -192,11 +193,9 @@ double applyAtmosphericEscapeAndScrubbing(Planet& planet, double midAge, double 
     const double euvScale = std::max(xuvScale, 3.0 * lumRatio * orbitRatio * orbitRatio);
     const double pSwRatio = std::clamp(xuvScale, 0.25, 25.0);
     const double dtYears = seconds / astronomy::JulianYear;
-    const double baseDipole = planet.state.magneticFieldMicroT / std::max(0.18, 1.0 - 0.82 * planet.state.reversalFactor);
-    const double qAd = 10.0e12 * (std::max(0.0, planet.state.coreKelvin) / 4000.0);
-    const double supCrit = qAd > 0.0 ? (std::max(0.0, planet.state.cmbHeatFlux) * HeatPlanetArea / qAd) : 0.0;
     const double nonThermalExposure = meanNonThermalEscapeExposure(
-        planet.seed, midAge - 0.5 * dtYears, midAge + 0.5 * dtYears, baseDipole, supCrit, pSwRatio);
+        planet.seed, midAge - 0.5 * dtYears, midAge + 0.5 * dtYears,
+        dynamo.unreversedDipoleMicroT, dynamo.supercriticality, pSwRatio);
     const auto adjustO2 = [&](double nextO2Bar) {
         const double e0 = surfaceEnthalpyJm2(planet);
         planet.state.oxygenBar = std::max(0.0, nextO2Bar);
