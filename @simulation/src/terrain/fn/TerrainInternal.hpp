@@ -12,4 +12,8 @@ void applyVolcanicDeposit(TerrainColumn& column, const volcanism::VolcanicDeposi
 void applyFloatingSeaIce(TerrainColumn& column, const TerrainContext& ctx,
                          const grid::TriangleSample& tri, bool primordial);
 
+void applyCascadeSample(TerrainColumn& column, const TerrainContext& ctx,
+                        geometry::Vec3 u, double filterMeters, bool primordial,
+                        TerrainBreakdown* breakdown);
+
 } // namespace derivean::terrain

@@ -13,6 +13,7 @@
 #include "horizon/type/FarCubes.hpp"
 #include "nature/service/Nature.hpp"
 #include "structure/type/Collapse.hpp"
+#include "terrain/service/CascadeCacheService.hpp"
 #include "terrain/type/HorizonMesh.hpp"
 #include "terrain/type/TerrainStream.hpp"
 #include "water/fn/WaterFlow.hpp"
@@ -151,6 +152,7 @@ struct HorizonMeshJobResult {
     uint64_t ticket{};
     uint64_t anchorEpoch{};
     uint64_t geologyRevision{};
+    uint64_t cascadeRevision{};
     std::shared_ptr<const HorizonMeshData> mesh;
 };
 
@@ -164,6 +166,7 @@ struct HorizonMeshQueue {
     double lastCenterZ{1e30};
     uint64_t lastEpoch{};
     uint64_t lastGeologyRevision{};
+    uint64_t lastCascadeRevision{};
     std::shared_ptr<const HorizonMeshData> latest;
 };
 
@@ -217,6 +220,12 @@ struct Game {
     uint64_t lastWaterProjection{};
     uint16_t buildStock{128};
     bool jumpQueued{};
+
+    // Declared before nature so nature's worker pools join before cascade storage releases.
+    std::shared_ptr<CascadeCacheService> cascade;
+    std::shared_ptr<const geomorphology::CascadeParentSource> cascadeSource;
+    uint64_t cascadeRevision{};
+    const geomorphology::CascadeTile* lastPlayerSiteTile{nullptr};
 
     // Declared after physics: collider shapes and terrain chunks are built on nature's worker pool.
     Nature nature;

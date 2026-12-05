@@ -15,6 +15,10 @@
 #include <optional>
 #include <vector>
 
+namespace derivean::geomorphology {
+struct CascadeSampleProvider;
+} // namespace derivean::geomorphology
+
 namespace derivean::planet {
 
 // Baseline live-volcanic inventory captured when staging a geological step so eruptions
@@ -76,6 +80,8 @@ struct World {
     std::shared_ptr<const std::vector<RiverCrossingContract>> cachedRiverCrossings;
     std::shared_ptr<const std::vector<RiverCrossingContract>> cachedIntervalMeanRiverCrossings;
     std::optional<StagedGeologyCommit> stagedGeology;
+    // Optional live cubed-sphere cascade provider attached when landed (`nullptr` in Deep-Time / terra / tests).
+    std::shared_ptr<const geomorphology::CascadeSampleProvider> cascade;
 };
 
 } // namespace derivean::planet

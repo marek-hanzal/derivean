@@ -42,7 +42,9 @@ volcanism::VolcanicVentContext planetVolcanicVentContext(Planet& planet);
 volcanism::VolcanicAshContext planetVolcanicAshContext(const Planet& planet,
                                                        const volcanism::VolcanicFlowState* flowState = nullptr);
 volcanism::VolcanicFlowContext planetVolcanicFlowContext(Planet& planet, uint64_t geologyRevision = 0);
-terrain::TerrainContext planetTerrainContext(const Planet& planet);
+terrain::TerrainContext planetTerrainContext(const Planet& planet,
+                                             const geomorphology::CascadeSampleProvider* cascade = nullptr);
+terrain::TerrainContext planetTerrainContext(const World& world);
 
 std::vector<seismology::GeoSite> extractWorldGeoSites(const Planet& planet);
 std::vector<seismology::GeoEvent> activeWorldGeoEvents(const Planet& planet,

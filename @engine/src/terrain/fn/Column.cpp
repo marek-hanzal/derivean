@@ -24,12 +24,13 @@ constexpr int MaxBandGrowth = 64;
 int levelOf(double y) { return int(std::floor(y / ChunkMeters)); }
 size_t slabIndex(Cell p) { return size_t((p.y * ChunkSide + p.z) * ChunkSide + p.x); }
 
-Slab sample(const planet::Planet& planet, const geometry::TangentAnchor& anchor, Bounds box) {
+Slab sample(const planet::Planet& planet, const geometry::TangentAnchor& anchor, Bounds box,
+            const geomorphology::CascadeSampleProvider* cascade) {
     const Cell size = box.size();
     Slab voxels(size_t(size.x) * size.y * size.z);
     planet::sampleBlock(planet, anchor,
                            box.min.x * double(VoxelSize), box.min.y * double(VoxelSize), box.min.z * double(VoxelSize),
-                           VoxelSize, size.x, size.y, size.z, voxels.data());
+                           VoxelSize, size.x, size.y, size.z, voxels.data(), cascade);
     return voxels;
 }
 
@@ -98,7 +99,8 @@ Bounds faceBox(Bounds area, Cell normal) {
 }
 
 FaceMesh mesh(const planet::Planet& planet, const geometry::TangentAnchor& anchor,
-              const std::map<int, Slab>& slabs, Cell key, const Slab& voxels) {
+              const std::map<int, Slab>& slabs, Cell key, const Slab& voxels,
+              const geomorphology::CascadeSampleProvider* cascade) {
     const Bounds area = chunkBounds(key);
     Voxels padded(area.padded(1));
     for (int y = 0; y < ChunkSide; ++y)
@@ -117,7 +119,7 @@ FaceMesh mesh(const planet::Planet& planet, const geometry::TangentAnchor& ancho
                             padded.cells.begin() + padded.index({area.min.x, face.min.y, area.min.z + z}));
             continue;
         }
-        const Slab outside = sample(planet, anchor, face);
+        const Slab outside = sample(planet, anchor, face, cascade);
         const Cell size = face.size();
         for (int y = 0; y < size.y; ++y)
             for (int z = 0; z < size.z; ++z)
@@ -147,7 +149,7 @@ FaceMesh mesh(const planet::Planet& planet, const geometry::TangentAnchor& ancho
             for (int lx = 0; lx < ChunkSide; ++lx) {
                 const double cx = (double(area.min.x + lx) + 0.5) * double(VoxelSize);
                 const geometry::Vec3 u = geometry::normalized(anchor.up * anchor.radius + anchor.east * cx + anchor.south * cz);
-                const terrain::TerrainColumn c = planet::samplePlanetTerrain(planet, u, &hint);
+                const terrain::TerrainColumn c = planet::samplePlanetTerrain(planet, u, &hint, 0.0, cascade);
                 colExposure[size_t(lz * ChunkSide + lx)] = c.primordialExposure;
                 const bool p = c.primordialMeltFraction > 0.35;
                 colPrimordial[size_t(lz * ChunkSide + lx)] = p ? 1 : 0;
@@ -206,10 +208,11 @@ ColumnResult generateColumn(const planet::Planet& planet, const ColumnRequest& r
     result.epoch = request.epoch;
     result.surface = request.surface;
 
+    const geomorphology::CascadeSampleProvider* cascade = request.cascade.get();
     std::map<int, Slab> slabs;
     const int floor = request.floorLevel;
     const auto untouched = [&](int level) {
-        return sample(planet, request.anchor, chunkBounds({request.x, level, request.z}));
+        return sample(planet, request.anchor, chunkBounds({request.x, level, request.z}), cascade);
     };
 
     if (request.surface) {
@@ -221,7 +224,7 @@ ColumnResult generateColumn(const planet::Planet& planet, const ColumnRequest& r
             for (int i = 0; i < ChunkSide; i += 4) {
                 const double lx = x0 + (i + 0.5) * VoxelSize, lz = z0 + (j + 0.5) * VoxelSize;
                 const geometry::Vec3 u = geometry::normalized(request.anchor.up * request.anchor.radius + request.anchor.east * lx + request.anchor.south * lz);
-                const terrain::TerrainColumn col = planet::samplePlanetTerrain(planet, u, &hint);
+                const terrain::TerrainColumn col = planet::samplePlanetTerrain(planet, u, &hint, 0.0, cascade);
                 lowest = std::min(lowest, col.ground);
                 highest = std::max(highest, col.ground);
                 if (col.seaIceThicknessM > 0.0) {
@@ -280,7 +283,8 @@ ColumnResult generateColumn(const planet::Planet& planet, const ColumnRequest& r
                     const double x = x0 + (double(column % ChunkSide) + 0.5) * VoxelSize;
                     const double z = z0 + (double(column / ChunkSide) + 0.5) * VoxelSize;
                     const auto& a = request.anchor;
-                    terrain = planet::samplePlanetTerrain(planet, geometry::normalized(a.up * a.radius + a.east * x + a.south * z));
+                    terrain = planet::samplePlanetTerrain(
+                        planet, geometry::normalized(a.up * a.radius + a.east * x + a.south * z), nullptr, 0.0, cascade);
                 }
                 const auto& deposit = terrain->volcanicDeposit;
                 const double floor = terrain->ground - deposit.lavaM - deposit.pyroclastM;
@@ -299,7 +303,7 @@ ColumnResult generateColumn(const planet::Planet& planet, const ColumnRequest& r
     for (const auto& [level, voxels] : slabs) {
         result.chunks.push_back({compress({request.x, level, request.z}, voxels), request.mesh, {}});
         if (request.mesh && result.chunks.back().voxels.occupied)
-            result.chunks.back().faces = mesh(planet, request.anchor, slabs, result.chunks.back().voxels.key, voxels);
+            result.chunks.back().faces = mesh(planet, request.anchor, slabs, result.chunks.back().voxels.key, voxels, cascade);
     }
     result.milliseconds = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
     return result;

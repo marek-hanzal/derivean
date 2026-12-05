@@ -64,12 +64,13 @@ HorizonVertex sampleHorizonVertex(const planet::Planet& planet,
                                   double filterMeters,
                                   double innerHalfM,
                                   double outerHalfM,
-                                  planet::QueryHint& hint) {
+                                  planet::QueryHint& hint,
+                                  const geomorphology::CascadeSampleProvider* cascade) {
     const double R = localAnchor.radius;
     const double wx = centerX + dx;
     const double wz = centerZ + dz;
     const geometry::Vec3 u = geometry::normalized(anchor.up * R + anchor.east * wx + anchor.south * wz);
-    const terrain::TerrainColumn col = planet::samplePlanetTerrain(planet, u, &hint, filterMeters);
+    const terrain::TerrainColumn col = planet::samplePlanetTerrain(planet, u, &hint, filterMeters, cascade);
 
     const double solidRaw = terrain::solidSurface(col);
     const double waterRaw = terrain::waterSurface(col);
@@ -200,7 +201,8 @@ HorizonMeshData buildHorizonMesh(const planet::Planet& planet,
                                  const geometry::TangentAnchor& anchor,
                                  double centerX,
                                  double centerZ,
-                                 const HorizonMeshConfig& config) {
+                                 const HorizonMeshConfig& config,
+                                 const geomorphology::CascadeSampleProvider* cascade) {
     const auto startTime = std::chrono::steady_clock::now();
 
     const int M = (std::max(2, config.cellsPerHalfRing) + 1) & ~1; // even >= 2
@@ -261,7 +263,7 @@ HorizonMeshData buildHorizonMesh(const planet::Planet& planet,
                 out.vertices.push_back(sampleHorizonVertex(
                     planet, anchor, localAnchor, centerX, centerZ,
                     double(ix) * step, double(iz) * step,
-                    filterM, innerHalfM, outerHalfM, hint));
+                    filterM, innerHalfM, outerHalfM, hint, cascade));
                 cur[gridPos(ix, iz)] = vIdx;
             }
         }

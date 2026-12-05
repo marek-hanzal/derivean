@@ -1,5 +1,7 @@
 // Cohesive real-time game loop & floating-origin ENU world session coordinator (1007 lines).
 #include "game/fn/DebrisSplash.hpp"
+#include "geometry/constant/Sphere.hpp"
+#include "ocean/constant/SeaLevel.hpp"
 #include "planet/fn/WorldSnapshot.hpp"
 #include "terrain/fn/BuildHorizonMesh.hpp"
 #include "terrain/fn/Terrain.hpp"
@@ -32,6 +34,71 @@ namespace {
 
 constexpr double FixedStep = 1.0 / 120.0;
 constexpr double RecenterThreshold = 98304.0;   // m horizontal offset (~0.88° arc) before floating-origin ENU anchor shifts
+
+struct PlanetCascadeSource final : geomorphology::CascadeParentSource {
+    std::shared_ptr<const planet::Planet> planet;
+};
+
+geomorphology::CascadeSurfaceSample samplePlanetForCascade(const void* ctx, geometry::Vec3 unitDir) noexcept {
+    const auto* planet = static_cast<const planet::Planet*>(ctx);
+    if (!planet) return {};
+    const terrain::TerrainColumn col = planet::samplePlanetTerrain(*planet, unitDir, nullptr, 0.0, nullptr);
+    geomorphology::CascadeSurfaceSample out{};
+    out.elevationM = col.ground;
+    const bool hasVolc = (col.volcanicDeposit.lavaM + col.volcanicDeposit.pyroclastM) > 0.0;
+    const bool molten = col.geologicalLavaM > 0.0 || col.basement == petrology::Basement::Primordial;
+    out.iceThicknessM = (!molten && col.iceThicknessM > 0.0) ? col.iceThicknessM : 0.0;
+    out.sedimentM = (!molten && !hasVolc && col.sedimentCoverM > 0.0) ? col.sedimentCoverM : 0.0;
+    out.bedrockM = out.elevationM - out.sedimentM - out.iceThicknessM;
+    const double wSurf = terrain::waterSurface(col);
+    out.waterDepthM = (wSurf > col.ground && wSurf > ocean::DryWaterLevel * 0.5) ? (wSurf - col.ground) : 0.0;
+    out.riverDischargeM3Yr = std::max(0.0, col.riverDischarge);
+    out.slope = std::max(0.0, col.slope);
+    out.seaLevelM = col.seaLevel;
+
+    double felsic = std::max(0.0, col.felsicM);
+    double mafic = std::max(0.0, col.basaltM + col.geologicalLavaM + col.volcanicDeposit.lavaM);
+    double sed = std::max(0.0, col.sedimentCoverM * 40.0);
+    double meta = 0.0;
+    if (col.basement == petrology::Basement::Orogen) {
+        meta = 0.65 * felsic;
+        felsic *= 0.35;
+    }
+    const double sum = felsic + mafic + sed + meta;
+    if (sum > 1.0e-9) {
+        const double inv = 1.0 / sum;
+        out.lithology.shares = {felsic * inv, mafic * inv, sed * inv, meta * inv};
+    }
+    out.valid = true;
+    return out;
+}
+
+std::shared_ptr<const geomorphology::CascadeParentSource> makeCascadeParentSource(const Nature& nature) {
+    if (!nature.planetSnapshot) return nullptr;
+    const planet::WorldSnapshot snap = planet::currentWorldSnapshot(nature.sphere);
+    const planet::PlanetSummary meta = planet::planetMeta(*nature.planetSnapshot);
+    auto src = std::make_shared<PlanetCascadeSource>();
+    src->planet = nature.planetSnapshot;
+    src->seed = meta.seed;
+    src->snapshotRevision = snap.metadata.snapshotRevision;
+    src->physicsModelVersion = snap.metadata.physicsModelVersion;
+    src->seaLevelM = meta.seaLevel;
+    src->planetRadiusM = geometry::PlanetRadius;
+    src->ageYears = snap.metadata.committedGeologyTimeYears;
+    src->sampleCtx = src->planet.get();
+    src->sampleFn = &samplePlanetForCascade;
+    if (snap.riverCrossings) {
+        src->riverCrossings.reserve(snap.riverCrossings->size());
+        for (const planet::RiverCrossingContract& rc : *snap.riverCrossings) {
+            src->riverCrossings.push_back(geomorphology::CascadeRiverCrossing{
+                rc.reachId, rc.revision, rc.crossingDir, rc.downstreamDir,
+                rc.waterSurfaceElevationM, rc.bedElevationM, rc.dischargeM3Yr,
+                rc.isMarineOutlet, rc.impounded, rc.isBoundaryInflow,
+            });
+        }
+    }
+    return src;
+}
 
 geometry::Vec3 rotateByQuat(Rotation q, geometry::Vec3 v) {
     const geometry::Vec3 u{double(q[0]), double(q[1]), double(q[2])};
@@ -449,6 +516,11 @@ bool maybeRecenter(Game& game, Frame& frame) {
     ensurePlayableFloor(game.world, localFeet.y);
     game.anchor = next;
     ++game.anchorEpoch;
+    if (game.cascade && game.cascadeSource) {
+        game.cascade->setFocus(next.up, game.cascadeSource);
+        game.cascadeRevision = game.cascade->cascadeRevision();
+        game.lastPlayerSiteTile = game.cascade->tryGetActiveTile(next.up, geomorphology::CascadeTier::Site).get();
+    }
     game.physics.returnPlayer({localFeet.x, localFeet.y, localFeet.z});
     game.spawn = {0.0, localFeet.y, 0.0};
     reanchorLoadedFrame(game, prevAnchor, frame);
@@ -590,7 +662,15 @@ void projectNature(Game& game, Frame& frame, bool recentered, bool teleported,
         frame.overOcean = !inRoofedCave && footing.overOcean;
         frame.overMarinePool = frame.waterLevel.has_value() && !frame.overOcean && footing.overMarinePool;
     }
-    frame.siteReady = frame.localReady = frame.regionReady = true;
+    if (game.cascade) {
+        const geometry::Vec3 eyeDir = geometry::normalized(
+            game.anchor.up * game.anchor.radius + game.anchor.east * frame.eye[0] + game.anchor.south * frame.eye[2]);
+        frame.regionReady = game.cascade->hasReadyTile(eyeDir, geomorphology::CascadeTier::Region);
+        frame.localReady = game.cascade->hasReadyTile(eyeDir, geomorphology::CascadeTier::Local);
+        frame.siteReady = game.cascade->hasReadyTile(eyeDir, geomorphology::CascadeTier::Site);
+    } else {
+        frame.siteReady = frame.localReady = frame.regionReady = true;
+    }
     frame.pendingChunks = game.stream.missing + game.stream.arrived.size() + game.view.queue.size();
     frame.pendingCubes = game.cubes.missing;
     frame.farReady = game.cubes.whole;
@@ -652,6 +732,7 @@ void advanceHorizonMesh(Game& game, Frame& frame, bool forceRebuild) {
 
     auto& hq = game.horizonJobs;
     const uint64_t geoRev = game.nature.sphere.geologyRevision;
+    const uint64_t casRev = game.cascadeRevision;
     if (hq.finished) {
         for (auto& res : hq.finished->collect()) {
             if (res.ticket != hq.tickets) continue;
@@ -667,11 +748,12 @@ void advanceHorizonMesh(Game& game, Frame& frame, bool forceRebuild) {
     const double eyeX = frame.eye[0];
     const double eyeZ = frame.eye[2];
     const double moved = std::hypot(eyeX - hq.lastCenterX, eyeZ - hq.lastCenterZ);
-    const bool staleState = forceRebuild || hq.dirty || (hq.lastEpoch != game.anchorEpoch)
-                         || (hq.lastGeologyRevision != geoRev);
-    const bool needBuild = staleState || moved > RebuildMoveMeters;
+    const bool hardStale = forceRebuild || hq.dirty || (hq.lastEpoch != game.anchorEpoch)
+                        || (hq.lastGeologyRevision != geoRev);
+    const bool cascadeStale = (hq.lastCascadeRevision != casRev);
+    const bool needBuild = hardStale || cascadeStale || moved > RebuildMoveMeters;
 
-    if (needBuild && (!hq.inFlight || staleState)) {
+    if (needBuild && (!hq.inFlight || hardStale)) {
         if (game.nature.planetSnapshotRevision != game.nature.sphere.snapshotRevision || !game.nature.planetSnapshot) {
             game.nature.publishPlanetSnapshot();
         }
@@ -681,24 +763,30 @@ void advanceHorizonMesh(Game& game, Frame& frame, bool forceRebuild) {
             const uint64_t ticket = ++hq.tickets;
             const uint64_t epoch = game.anchorEpoch;
             const geometry::TangentAnchor anchor = game.anchor;
+            auto cascadeSnap = game.cascade;
             hq.dirty = false;
             hq.lastCenterX = cx;
             hq.lastCenterZ = cz;
             hq.lastEpoch = epoch;
             hq.lastGeologyRevision = geoRev;
+            hq.lastCascadeRevision = casRev;
 
-            if (core::Workers* pool = game.nature.bgCrew(); pool && hq.finished) {
+            core::Workers* pool = game.nature.crew ? &*game.nature.crew : game.nature.bgCrew();
+            if (pool && hq.finished) {
                 hq.inFlight = true;
                 auto mailbox = hq.finished;
-                pool->submit([planetSnap = std::move(planetSnap), anchor, cx, cz, ticket, epoch, geoRev,
+                pool->submit([planetSnap = std::move(planetSnap), cascadeSnap = std::move(cascadeSnap),
+                              anchor, cx, cz, ticket, epoch, geoRev, casRev,
                               mailbox = std::move(mailbox)]() mutable {
-                    auto mesh = std::make_shared<HorizonMeshData>(buildHorizonMesh(*planetSnap, anchor, cx, cz));
+                    auto mesh = std::make_shared<HorizonMeshData>(
+                        buildHorizonMesh(*planetSnap, anchor, cx, cz, HorizonMeshConfig{}, cascadeSnap.get()));
                     mesh->anchorEpoch = epoch;
                     mesh->revision = ticket;
-                    mailbox->post(HorizonMeshJobResult{ticket, epoch, geoRev, std::move(mesh)});
-                }, -4);
+                    mailbox->post(HorizonMeshJobResult{ticket, epoch, geoRev, casRev, std::move(mesh)});
+                }, 2);
             } else {
-                auto mesh = std::make_shared<HorizonMeshData>(buildHorizonMesh(*planetSnap, anchor, cx, cz));
+                auto mesh = std::make_shared<HorizonMeshData>(
+                    buildHorizonMesh(*planetSnap, anchor, cx, cz, HorizonMeshConfig{}, cascadeSnap.get()));
                 mesh->anchorEpoch = epoch;
                 mesh->revision = ticket;
                 hq.latest = std::move(mesh);
@@ -735,6 +823,30 @@ Game::Game(const PlanetOptions& options, const planet::Planet* checkpoint,
     // keep WorldFloor (-8192 m) on mature worlds and extend smoothly when young Hadean surfaces sit deeper (DREV-036).
     core::Workers* fastPool = nature.crew ? &*nature.crew : nullptr;
     SphereStart start = findSphereStart(nature.sphere, options.spawn, -1e9, fastPool, options.landingSphere);
+
+    // Initialize the cubed-sphere cascade cache, build the Region -> Local -> Site landing stack on P-cores,
+    // precompute surrounding tiles on E-cores, and attach live queries before computing final spawn elevation.
+    CascadeCacheConfig casCfg{};
+    casCfg.backgroundThreads = options.threads == 1 ? 1u : 2u;
+    cascade = std::make_shared<CascadeCacheService>(casCfg);
+    cascadeSource = makeCascadeParentSource(nature);
+    if (cascadeSource) {
+        CascadeProgressCallback casProgress{};
+        if (onProgress) {
+            casProgress = [&](const CascadeLandingProgress& p) {
+                onProgress({0.95f + 0.04f * std::clamp(p.fraction, 0.0f, 1.0f), "Refining landing terrain", options.age, options.age});
+            };
+        }
+        (void)cascade->buildLandingStack(start.anchor.up, cascadeSource, fastPool, std::move(casProgress));
+        nature.sphere.cascade = cascade;
+        cascadeRevision = cascade->cascadeRevision();
+        lastPlayerSiteTile = cascade->tryGetActiveTile(start.anchor.up, geomorphology::CascadeTier::Site).get();
+
+        const terrain::TerrainColumn landedCol = planet::samplePlanetTerrain(nature.sphere, start.anchor.up);
+        const double solidTop = terrain::solidSurface(landedCol);
+        start.feet[1] = std::max(solidTop, terrain::waterSurface(landedCol) - 1.3) + 0.1;
+    }
+
     world.voidLevel = start.feet[1] < WorldFloor + 256.0
         ? std::min(WorldFloorLevel, int(std::floor((start.feet[1] - 512.0) / ChunkMeters)))
         : WorldFloorLevel;
@@ -747,6 +859,8 @@ Game::Game(const PlanetOptions& options, const planet::Planet* checkpoint,
 }
 
 Game::~Game() {
+    if (cascade) cascade->stop();
+    nature.sphere.cascade.reset();
     physics.bindWorkers(nullptr);
 }
 
@@ -759,6 +873,12 @@ Frame advance(Game& game, const Command& command) {
         const geometry::TangentAnchor prevAnchor = game.anchor;
         flushEdits(game);
         const geometry::Vec3 u = geometry::normalized(*command.teleportSphere);
+        if (game.cascade && game.cascadeSource) {
+            core::Workers* fastPool = game.nature.crew ? &*game.nature.crew : nullptr;
+            (void)game.cascade->buildLandingStack(u, game.cascadeSource, fastPool);
+            game.cascadeRevision = game.cascade->cascadeRevision();
+            game.lastPlayerSiteTile = game.cascade->tryGetActiveTile(u, geomorphology::CascadeTier::Site).get();
+        }
         const terrain::TerrainColumn col = planet::samplePlanetTerrain(game.nature.sphere, u);
         const double surface = std::max(terrain::solidSurface(col), terrain::waterSurface(col));
         ensurePlayableFloor(game.world, surface);
@@ -778,6 +898,11 @@ Frame advance(Game& game, const Command& command) {
             if (dest->recenter) {
                 const geometry::TangentAnchor prevAnchor = game.anchor;
                 flushEdits(game);
+                if (game.cascade && game.cascadeSource) {
+                    game.cascade->setFocus(dest->sphereDir, game.cascadeSource);
+                    game.cascadeRevision = game.cascade->cascadeRevision();
+                    game.lastPlayerSiteTile = game.cascade->tryGetActiveTile(dest->sphereDir, geomorphology::CascadeTier::Site).get();
+                }
                 game.anchor = geometry::transportAnchor(prevAnchor, dest->sphereDir);
                 ++game.anchorEpoch;
                 game.spawn = dest->localFeet;
@@ -926,6 +1051,12 @@ Frame advance(Game& game, const Command& command) {
         const geometry::TangentAnchor prevAnchor = game.anchor;
         flushEdits(game);
         game.nature.publishPlanetSnapshot();
+        game.cascadeSource = makeCascadeParentSource(game.nature);
+        if (game.cascade && game.cascadeSource) {
+            (void)game.cascade->buildLandingStack(game.anchor.up, game.cascadeSource, syncWorkers);
+            game.cascadeRevision = game.cascade->cascadeRevision();
+            game.lastPlayerSiteTile = game.cascade->tryGetActiveTile(game.anchor.up, geomorphology::CascadeTier::Site).get();
+        }
         ++game.anchorEpoch;
         reanchorLoadedFrame(game, prevAnchor, frame);
     } else if (!groundFlowsAdvanced) {
@@ -955,6 +1086,22 @@ Frame advance(Game& game, const Command& command) {
     if (teleported || recentered) {
         game.lastOnGround = true;
         game.lastVelY = 0.0;
+    }
+    if (game.cascade) {
+        const uint64_t liveRev = game.cascade->cascadeRevision();
+        if (liveRev != game.cascadeRevision) {
+            game.cascadeRevision = liveRev;
+            const Position feetNow = game.physics.feet();
+            const geometry::Vec3 playerDir = geometry::normalized(
+                game.anchor.up * game.anchor.radius + game.anchor.east * feetNow[0] + game.anchor.south * feetNow[2]);
+            const auto siteTile = game.cascade->tryGetActiveTile(playerDir, geomorphology::CascadeTier::Site);
+            if (siteTile && siteTile.get() != game.lastPlayerSiteTile) {
+                game.lastPlayerSiteTile = siteTile.get();
+                const double r = double(LoadRadius) * ChunkMeters;
+                const std::array<TerrainRegion, 1> localRegion{{{feetNow[0] - r, feetNow[0] + r, feetNow[2] - r, feetNow[2] + r}}};
+                invalidateTerrain(game.stream, localRegion);
+            }
+        }
     }
     streamTerrain(game, frame, teleported || recentered);
     advanceAshFall(game);

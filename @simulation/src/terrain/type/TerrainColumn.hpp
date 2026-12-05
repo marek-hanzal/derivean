@@ -48,7 +48,9 @@ struct TerrainColumn {
     double seaIceTopM{ocean::DryWaterLevel};    // m Archimedes freeboard elevation above marine surface
     double seaIceBottomM{ocean::DryWaterLevel}; // m Archimedes submerged draft elevation below marine surface
     double sedimentCoverM{};      // m of compacted sub-glacial/pre-volcanic sediment cover
+    double basaltSedimentM{};     // m mafic/basaltic fraction of surficial sediment cover
     material::Material sedimentSurface{material::Material::Bedrock};
+    material::Material cascadeLithology{material::Material::Air}; // active cascade bedrock lithology when valid
     double primordialSilicaMassFraction{};
     double primordialMeltFraction{};
     double primordialExposure{1.0}; // continuous [0..1] melt exposure (0.5 = crust/magma shoreline)

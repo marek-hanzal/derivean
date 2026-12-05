@@ -205,7 +205,7 @@ volcanism::VolcanicFlowContext planetVolcanicFlowContext(Planet& planet, uint64_
             &planet.state.co2Bar, nullptr, geologyRevision};
 }
 
-terrain::TerrainContext planetTerrainContext(const Planet& planet) {
+terrain::TerrainContext planetTerrainContext(const Planet& planet, const geomorphology::CascadeSampleProvider* cascade) {
     return {
         *planet.grid, planet.crust, planet.lid, planet.topography, planet.ocean,
         planet.hydrology, planet.climate, planet.impacts, planet.mantleTemp,
@@ -213,9 +213,10 @@ terrain::TerrainContext planetTerrainContext(const Planet& planet) {
         planet.seed, planet.time, planet.state.surfaceThermalResponse,
         planet.state.mantlePotentialKelvin, planet.state.surfacePressurePa,
         planet.state.lithosphereM, planet.primitiveSilicaMassFraction,
-        &planet.tectonics.fabric, &planet.ice,
+        &planet.tectonics.fabric, &planet.ice, cascade,
     };
 }
+terrain::TerrainContext planetTerrainContext(const World& world) { return planetTerrainContext(world.planet, world.cascade.get()); }
 
 std::vector<seismology::GeoSite> extractWorldGeoSites(const Planet& planet) {
     auto sites = seismology::extractSeismicSites(planetSeismicSiteInput(planet));

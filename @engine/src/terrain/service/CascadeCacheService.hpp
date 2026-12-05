@@ -2,6 +2,7 @@
 
 #include "geometry/type/CubedSphere.hpp"
 #include "geometry/type/Vec3.hpp"
+#include "geomorphology/fn/CascadeSample.hpp"
 #include "geomorphology/type/CascadePipeline.hpp"
 #include "geomorphology/type/CascadeTile.hpp"
 
@@ -13,6 +14,7 @@
 #include <functional>
 #include <memory>
 #include <mutex>
+#include <shared_mutex>
 #include <string>
 #include <thread>
 #include <unordered_map>
@@ -56,17 +58,19 @@ struct CascadeCacheStats {
     uint64_t builds{};
     uint64_t diskBytes{};
     size_t memoryTiles{};
+    size_t activeTiles{};
     size_t pendingBackgroundJobs{};
     uint64_t focusGeneration{};
+    uint64_t cascadeRevision{};
 };
 
 // Manages priority P-core landing builds, background E-core precomputation (`QOS_CLASS_BACKGROUND` on macOS,
-// `THREAD_PRIORITY_LOWEST` on Windows), compressed atomic disk caching, LRU eviction, and instant teleport
-// reprioritization for the sphere-native cubed-sphere cascade.
-class CascadeCacheService {
+// `THREAD_PRIORITY_LOWEST` on Windows), compressed atomic disk caching, LRU eviction, instant teleport
+// reprioritization, and concurrent shared-lock `CascadeSampleProvider` reads for the cubed-sphere cascade.
+class CascadeCacheService final : public geomorphology::CascadeSampleProvider {
 public:
     explicit CascadeCacheService(CascadeCacheConfig config = {});
-    ~CascadeCacheService();
+    ~CascadeCacheService() override;
     CascadeCacheService(const CascadeCacheService&) = delete;
     CascadeCacheService& operator=(const CascadeCacheService&) = delete;
 
@@ -80,10 +84,29 @@ public:
         core::Workers* pCoreWorkers = nullptr,
         CascadeProgressCallback onProgress = {});
 
-    // Instant teleport reprioritization: bumps generation, discards stale background queue entries,
-    // and schedules surrounding tiles around the new `unitDir` on E-cores.
+    // Instant teleport reprioritization: bumps generation & cascadeRevision, discards stale background
+    // queue entries, and schedules surrounding Region/Local/Site tiles around `unitDir` on E-cores.
     void setFocus(geometry::Vec3 unitDir,
                   std::shared_ptr<const geomorphology::CascadeParentSource> source);
+
+    void precomputeNeighborhood(geometry::Vec3 unitDir,
+                                std::shared_ptr<const geomorphology::CascadeParentSource> source) {
+        setFocus(unitDir, std::move(source));
+    }
+
+    // Fast shared-lock read lookup across ready `Site -> Local -> Region` tiles (safe on worker threads).
+    [[nodiscard]] geomorphology::CascadeSurfaceSample sampleCascade(
+        geometry::Vec3 unitDir, double filterMeters = 0.0) const noexcept override;
+
+    [[nodiscard]] uint64_t cascadeRevision() const noexcept override {
+        return cascadeRevision_.load(std::memory_order_acquire);
+    }
+
+    [[nodiscard]] bool hasReadyTile(geometry::Vec3 unitDir,
+                                    geomorphology::CascadeTier tier) const noexcept;
+
+    [[nodiscard]] std::shared_ptr<const geomorphology::CascadeTile> tryGetActiveTile(
+        geometry::Vec3 unitDir, geomorphology::CascadeTier tier) const noexcept;
 
     // Non-blocking lookup in memory cache, falling back to validated disk cache if present.
     std::shared_ptr<const geomorphology::CascadeTile> tryGetCached(
@@ -126,6 +149,7 @@ private:
         core::Workers* workers,
         geomorphology::CascadeObserver* observer);
 
+    void activateIdentityLocked(uint64_t seed, uint64_t snapshotRevision, uint32_t physicsModelVersion);
     void storeMemory(const CacheId& id, std::shared_ptr<const geomorphology::CascadeTile> tile);
     void persistDisk(const geomorphology::CascadeTile& tile);
     void scanExistingDiskCache();
@@ -138,14 +162,21 @@ private:
     std::filesystem::path cacheDir_;
     geomorphology::CompiledCascadePipeline pipeline_;
 
+    // Lock order: always acquire `mutex_` before `readMutex_` when holding both.
     mutable std::mutex mutex_;
+    mutable std::shared_mutex readMutex_;
     std::condition_variable wake_;
     std::vector<std::thread> workers_;
     bool stopping_{false};
 
     uint64_t accessTick_{0};
     uint64_t focusGeneration_{0};
+    uint64_t activeSeed_{0};
+    uint64_t activeSnapshotRevision_{0};
+    uint32_t activePhysicsVersion_{0};
+    bool activeIdentitySet_{false};
     std::unordered_map<CacheId, MemoryEntry, CacheIdHash> memoryCache_;
+    std::unordered_map<uint64_t, std::shared_ptr<const geomorphology::CascadeTile>> activeTiles_;
     std::unordered_map<std::string, DiskEntry> diskIndex_;
     uint64_t totalDiskBytes_{0};
     std::vector<uint64_t> pinnedKeys_;
@@ -154,6 +185,7 @@ private:
     std::atomic<uint64_t> memoryHits_{0};
     std::atomic<uint64_t> diskHits_{0};
     std::atomic<uint64_t> builds_{0};
+    std::atomic<uint64_t> cascadeRevision_{0};
 };
 
 } // namespace derivean

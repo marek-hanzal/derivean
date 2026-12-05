@@ -8,8 +8,10 @@
 #include "geomorphology/fn/CascadeBuild.hpp"
 #include "geomorphology/fn/CascadeCache.hpp"
 #include "geomorphology/fn/CascadePipeline.hpp"
+#include "geomorphology/fn/CascadeSample.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 
 #if defined(__APPLE__)
@@ -111,6 +113,7 @@ CascadeLandingStack CascadeCacheService::buildLandingStack(
 
     {
         std::lock_guard<std::mutex> lock(mutex_);
+        activateIdentityLocked(source->seed, source->snapshotRevision, source->physicsModelVersion);
         pinnedKeys_ = {geometry::packTileKey(regKey), geometry::packTileKey(locKey), geometry::packTileKey(siteKey)};
     }
 
@@ -140,11 +143,59 @@ void CascadeCacheService::setFocus(geometry::Vec3 unitDir,
     {
         std::lock_guard<std::mutex> lock(mutex_);
         if (stopping_) return;
+        activateIdentityLocked(source->seed, source->snapshotRevision, source->physicsModelVersion);
         const uint64_t gen = ++focusGeneration_;
         pendingJobs_.clear();
         enqueueFocusRingLocked(gen, dir, source);
+        cascadeRevision_.fetch_add(1u, std::memory_order_release);
     }
     wake_.notify_all();
+}
+
+geomorphology::CascadeSurfaceSample CascadeCacheService::sampleCascade(
+    geometry::Vec3 unitDir, double filterMeters) const noexcept {
+    const geometry::Vec3 dir = geometry::normalized(unitDir);
+    const geometry::TileKey siteKey = geometry::tileKeyForUnitDir(dir, uint8_t(geometry::SiteLevel));
+    const geometry::TileKey locKey = geometry::tileAncestor(siteKey, uint8_t(geometry::LocalLevel));
+    const geometry::TileKey regKey = geometry::tileAncestor(siteKey, uint8_t(geometry::RegionLevel));
+
+    std::shared_ptr<const geomorphology::CascadeTile> tile;
+    {
+        std::shared_lock<std::shared_mutex> rlock(readMutex_);
+        if (activeTiles_.empty()) return {};
+        if (filterMeters < 600.0) {
+            if (const auto it = activeTiles_.find(geometry::packTileKey(siteKey)); it != activeTiles_.end()) {
+                tile = it->second;
+            }
+        }
+        if (!tile && filterMeters < 8000.0) {
+            if (const auto it = activeTiles_.find(geometry::packTileKey(locKey)); it != activeTiles_.end()) {
+                tile = it->second;
+            }
+        }
+        if (!tile) {
+            if (const auto it = activeTiles_.find(geometry::packTileKey(regKey)); it != activeTiles_.end()) {
+                tile = it->second;
+            }
+        }
+    }
+    if (!tile) return {};
+    return geomorphology::sampleCascadeTile(*tile, dir);
+}
+
+bool CascadeCacheService::hasReadyTile(geometry::Vec3 unitDir,
+                                       geomorphology::CascadeTier tier) const noexcept {
+    return tryGetActiveTile(unitDir, tier) != nullptr;
+}
+
+std::shared_ptr<const geomorphology::CascadeTile> CascadeCacheService::tryGetActiveTile(
+    geometry::Vec3 unitDir, geomorphology::CascadeTier tier) const noexcept {
+    const geometry::Vec3 dir = geometry::normalized(unitDir);
+    const geometry::TileKey key = geometry::tileKeyForUnitDir(dir, geomorphology::cascadeTierLevel(tier));
+    const uint64_t packed = geometry::packTileKey(key);
+    std::shared_lock<std::shared_mutex> rlock(readMutex_);
+    const auto it = activeTiles_.find(packed);
+    return it != activeTiles_.end() ? it->second : nullptr;
 }
 
 std::shared_ptr<const geomorphology::CascadeTile> CascadeCacheService::tryGetCached(
@@ -158,6 +209,7 @@ std::shared_ptr<const geomorphology::CascadeTile> CascadeCacheService::tryGetCac
             return it->second.tile;
         }
     }
+    if (config_.maxDiskBytes == 0u) return nullptr;
     const std::filesystem::path file = geomorphology::cascadeTileCachePath(
         cacheDir_, seed, snapshotRevision, physicsModelVersion, key);
     auto loaded = geomorphology::readCascadeTileFile(file, physicsModelVersion);
@@ -172,14 +224,17 @@ std::shared_ptr<const geomorphology::CascadeTile> CascadeCacheService::tryGetCac
 
 CascadeCacheStats CascadeCacheService::stats() const {
     std::lock_guard<std::mutex> lock(mutex_);
+    std::shared_lock<std::shared_mutex> rlock(readMutex_);
     return {
         memoryHits_.load(std::memory_order_relaxed),
         diskHits_.load(std::memory_order_relaxed),
         builds_.load(std::memory_order_relaxed),
         totalDiskBytes_,
         memoryCache_.size(),
+        activeTiles_.size(),
         pendingJobs_.size(),
         focusGeneration_,
+        cascadeRevision_.load(std::memory_order_acquire),
     };
 }
 
@@ -187,7 +242,31 @@ std::shared_ptr<const geomorphology::CascadeTile> CascadeCacheService::resolveTi
     geometry::TileKey key, const geomorphology::CascadeParentSource& source,
     const geomorphology::CascadeTile* parentTile, core::Workers* workers,
     geomorphology::CascadeObserver* observer) {
-    if (auto hit = tryGetCached(key, source.seed, source.snapshotRevision, source.physicsModelVersion)) return hit;
+    const CacheId id{source.seed, source.snapshotRevision, source.physicsModelVersion, geometry::packTileKey(key)};
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (const auto it = memoryCache_.find(id); it != memoryCache_.end()
+            && std::abs(it->second.tile->ageYears - source.ageYears) <= 1.0
+            && std::abs(it->second.tile->seaLevelM - source.seaLevelM) <= 1.0e-3) {
+            it->second.lastUse = ++accessTick_;
+            memoryHits_.fetch_add(1u, std::memory_order_relaxed);
+            return it->second.tile;
+        }
+    }
+    if (config_.maxDiskBytes > 0u) {
+        const std::filesystem::path file = geomorphology::cascadeTileCachePath(
+            cacheDir_, source.seed, source.snapshotRevision, source.physicsModelVersion, key);
+        if (auto loaded = geomorphology::readCascadeTileFile(file, source.physicsModelVersion);
+            loaded && std::abs(loaded->ageYears - source.ageYears) <= 1.0
+            && std::abs(loaded->seaLevelM - source.seaLevelM) <= 1.0e-3) {
+            diskHits_.fetch_add(1u, std::memory_order_relaxed);
+            auto ptr = std::make_shared<const geomorphology::CascadeTile>(std::move(*loaded));
+            storeMemory(id, ptr);
+            std::lock_guard<std::mutex> lock(mutex_);
+            if (const auto dit = diskIndex_.find(file.string()); dit != diskIndex_.end()) dit->second.lastUse = ++accessTick_;
+            return ptr;
+        }
+    }
 
     geomorphology::CascadeTile built = parentTile
         ? geomorphology::buildCascadeChildTile(key, *parentTile, config_.buildOptions, &pipeline_, observer, workers)
@@ -197,20 +276,62 @@ std::shared_ptr<const geomorphology::CascadeTile> CascadeCacheService::resolveTi
     builds_.fetch_add(1u, std::memory_order_relaxed);
     persistDisk(built);
     auto ptr = std::make_shared<const geomorphology::CascadeTile>(std::move(built));
-    storeMemory({source.seed, source.snapshotRevision, source.physicsModelVersion, geometry::packTileKey(key)}, ptr);
+    storeMemory(id, ptr);
     return ptr;
+}
+
+void CascadeCacheService::activateIdentityLocked(
+    uint64_t seed, uint64_t snapshotRevision, uint32_t physicsModelVersion) {
+    std::unique_lock<std::shared_mutex> rlock(readMutex_);
+    if (activeIdentitySet_ && activeSeed_ == seed && activeSnapshotRevision_ == snapshotRevision
+        && activePhysicsVersion_ == physicsModelVersion) {
+        return;
+    }
+    activeIdentitySet_ = true;
+    activeSeed_ = seed;
+    activeSnapshotRevision_ = snapshotRevision;
+    activePhysicsVersion_ = physicsModelVersion;
+    activeTiles_.clear();
+    for (const auto& [id, entry] : memoryCache_) {
+        if (id.seed == seed && id.revision == snapshotRevision && id.physicsVersion == physicsModelVersion) {
+            activeTiles_[id.packedKey] = entry.tile;
+        }
+    }
+    cascadeRevision_.fetch_add(1u, std::memory_order_release);
 }
 
 void CascadeCacheService::storeMemory(const CacheId& id, std::shared_ptr<const geomorphology::CascadeTile> tile) {
     std::lock_guard<std::mutex> lock(mutex_);
-    memoryCache_[id] = MemoryEntry{std::move(tile), ++accessTick_};
+    memoryCache_[id] = MemoryEntry{tile, ++accessTick_};
+    std::vector<CacheId> evicted;
     while (config_.maxMemoryTiles > 0u && memoryCache_.size() > config_.maxMemoryTiles) {
-        auto oldest = memoryCache_.begin();
+        auto oldest = memoryCache_.end();
         for (auto it = memoryCache_.begin(); it != memoryCache_.end(); ++it) {
-            if (it->second.lastUse < oldest->second.lastUse) oldest = it;
+            const bool pinned = std::find(pinnedKeys_.begin(), pinnedKeys_.end(), it->first.packedKey) != pinnedKeys_.end();
+            if (pinned) continue;
+            if (oldest == memoryCache_.end() || it->second.lastUse < oldest->second.lastUse) oldest = it;
         }
+        if (oldest == memoryCache_.end()) break;
+        evicted.push_back(oldest->first);
         memoryCache_.erase(oldest);
     }
+    std::unique_lock<std::shared_mutex> rlock(readMutex_);
+    bool activeChanged = false;
+    for (const CacheId& ev : evicted) {
+        if (activeIdentitySet_ && ev.seed == activeSeed_ && ev.revision == activeSnapshotRevision_
+            && ev.physicsVersion == activePhysicsVersion_) {
+            if (activeTiles_.erase(ev.packedKey) > 0u) activeChanged = true;
+        }
+    }
+    if (activeIdentitySet_ && id.seed == activeSeed_ && id.revision == activeSnapshotRevision_
+        && id.physicsVersion == activePhysicsVersion_) {
+        auto it = activeTiles_.find(id.packedKey);
+        if (it == activeTiles_.end() || it->second.get() != tile.get()) {
+            activeTiles_[id.packedKey] = std::move(tile);
+            activeChanged = true;
+        }
+    }
+    if (activeChanged) cascadeRevision_.fetch_add(1u, std::memory_order_release);
 }
 
 void CascadeCacheService::persistDisk(const geomorphology::CascadeTile& tile) {
@@ -233,6 +354,7 @@ void CascadeCacheService::persistDisk(const geomorphology::CascadeTile& tile) {
 }
 
 void CascadeCacheService::scanExistingDiskCache() {
+    if (config_.maxDiskBytes == 0u) return;
     std::error_code ec;
     if (!std::filesystem::exists(cacheDir_, ec)) return;
     for (const auto& entry : std::filesystem::recursive_directory_iterator(cacheDir_, ec)) {

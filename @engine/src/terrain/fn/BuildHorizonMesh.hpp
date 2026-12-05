@@ -3,6 +3,10 @@
 #include "planet/type/World.hpp"
 #include "terrain/type/HorizonMesh.hpp"
 
+namespace derivean::geomorphology {
+struct CascadeSampleProvider;
+} // namespace derivean::geomorphology
+
 namespace derivean {
 
 // Builds an authoritative concentric stepped-ring 3D distant terrain & ocean horizon mesh centered on
@@ -13,6 +17,7 @@ HorizonMeshData buildHorizonMesh(const planet::Planet& planet,
                                  const geometry::TangentAnchor& anchor,
                                  double centerX,
                                  double centerZ,
-                                 const HorizonMeshConfig& config = {});
+                                 const HorizonMeshConfig& config = {},
+                                 const geomorphology::CascadeSampleProvider* cascade = nullptr);
 
 } // namespace derivean

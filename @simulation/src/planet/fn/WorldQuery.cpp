@@ -43,7 +43,7 @@ void adjustTerrainColumnForLiveLakes(const World& world, geometry::Vec3 unitDir,
 
 WorldSample sampleSurface(const World& world, geometry::Vec3 unitDir, int32_t* cellHint) {
     const geometry::Vec3 u = normalized(unitDir);
-    terrain::TerrainColumn col = terrain::sampleTerrain(planetTerrainContext(world.planet), u, cellHint);
+    terrain::TerrainColumn col = terrain::sampleTerrain(planetTerrainContext(world), u, cellHint);
     adjustTerrainColumnForLiveLakes(world, u, col);
     return sampleWorld(world, u * (geometry::PlanetRadius + col.ground), cellHint, &col);
 }
@@ -55,7 +55,7 @@ WorldSample sampleWorld(const World& world, geometry::Vec3 ecefPos, int32_t* cel
     const double altitude = r - geometry::PlanetRadius;
     terrain::TerrainColumn col = precomputedCol
         ? *precomputedCol
-        : terrain::sampleTerrain(planetTerrainContext(world.planet), u, cellHint);
+        : terrain::sampleTerrain(planetTerrainContext(world), u, cellHint);
     if (!precomputedCol) adjustTerrainColumnForLiveLakes(world, u, col);
     const double airHeight = std::max(altitude, terrain::waterSurface(col));
     const weather::AirSample air = volcanism::sampleVolcanicSpectralAir(world.air, u, airHeight - weather::weatherDatum(world.planet.climate),
@@ -168,14 +168,16 @@ WorldSample sampleWorld(const World& world, geometry::Vec3 ecefPos, int32_t* cel
 
 void sampleBlock(const Planet& planet, const geometry::TangentAnchor& anchor,
                  double originX, double originY, double originZ, double step,
-                 int countX, int countY, int countZ, material::Material* out) {
+                 int countX, int countY, int countZ, material::Material* out,
+                 const geomorphology::CascadeSampleProvider* cascade) {
+    const terrain::TerrainContext ctx = planetTerrainContext(planet, cascade);
     int32_t hint = -1;
     for (int z = 0; z < countZ; ++z) {
         const double lz = originZ + (double(z) + 0.5) * step;
         for (int x = 0; x < countX; ++x) {
             const double lx = originX + (double(x) + 0.5) * step;
             const geometry::Vec3 u = normalized(anchor.up * anchor.radius + anchor.east * lx + anchor.south * lz);
-            const terrain::TerrainColumn col = terrain::sampleTerrain(planetTerrainContext(planet), u, &hint);
+            const terrain::TerrainColumn col = terrain::sampleTerrain(ctx, u, &hint);
             for (int y = 0; y < countY; ++y) {
                 const double alt = originY + (double(y) + 0.5) * step;
                 out[(size_t(y) * size_t(countZ) + size_t(z)) * size_t(countX) + size_t(x)] =
@@ -188,7 +190,7 @@ void sampleBlock(const Planet& planet, const geometry::TangentAnchor& anchor,
 void sampleBlock(const World& world, const geometry::TangentAnchor& anchor,
                  double originX, double originY, double originZ, double step,
                  int countX, int countY, int countZ, material::Material* out) {
-    sampleBlock(world.planet, anchor, originX, originY, originZ, step, countX, countY, countZ, out);
+    sampleBlock(world.planet, anchor, originX, originY, originZ, step, countX, countY, countZ, out, world.cascade.get());
 }
 
 } // namespace derivean::planet

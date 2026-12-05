@@ -4,6 +4,12 @@
 #include "terrain/type/Edits.hpp"
 #include "voxel/type/Mesh.hpp"
 
+#include <memory>
+
+namespace derivean::geomorphology {
+struct CascadeSampleProvider;
+} // namespace derivean::geomorphology
+
 namespace derivean {
 
 inline constexpr double ChunkMeters = ChunkSide * double(VoxelSize);
@@ -20,6 +26,7 @@ struct ColumnRequest {
     bool mesh{};
     std::vector<std::pair<int, ChunkEdits>> edits;
     std::vector<int> refreshLevels;  // regenerate these existing chunks from the same natural snapshot
+    std::shared_ptr<const geomorphology::CascadeSampleProvider> cascade;
 };
 
 struct ColumnChunk {

@@ -9,8 +9,10 @@
 #include "planet/fn/Planet.hpp"
 #include "planet/fn/WorldQuery.hpp"
 #include "planet/type/World.hpp"
+#include "terrain/fn/BuildHorizonMesh.hpp"
 #include "terrain/fn/Terrain.hpp"
 #include "terrain/type/Column.hpp"
+#include "terrain/type/TerrainBreakdown.hpp"
 #include "voxel/type/Mesh.hpp"
 #include "water/fn/CoastalWaves.hpp"
 #include "water/type/Water.hpp"
@@ -510,6 +512,166 @@ void frozenOceanSpawnAndSeaIceCollision() {
            "Game player landed on frozen deep ocean must stand dry above seaLevel on solid Material::Ice");
 }
 
+void liveCascadeWiringAndHorizonLod() {
+    core::Workers workers(std::max(1u, std::thread::hardware_concurrency()));
+    planet::Planet land = planet::evolveStandardPlanet(1401, 1.0e6, &workers);
+    const auto& g = *land.grid;
+    const size_t n = size_t(g.cells);
+    land.state.magmaOceanClosed = true;
+    land.crust.magmaShare.assign(n, 0.0f);
+    land.crust.basement.assign(n, petrology::Basement::Craton);
+    land.lid.solidLid.assign(n, 90'000.0f);
+    land.topography.elevation.resize(n);
+    land.crust.felsic.resize(n);
+    land.crust.basalt.resize(n);
+    land.crust.sediment.resize(n);
+    land.crust.basaltSediment.assign(n, 0.0);
+    land.climate.surfaceKelvin = 286.0;
+    land.climate.temperature.assign(n, 286.0f);
+    land.climate.precipitation.assign(n, 1.1f);
+    land.ocean.seaLevel = 0.0;
+    land.ocean.salinity = 35.0;
+    land.ocean.surfaceWater = 0.0;
+    land.ocean.oceanWet.assign(n, 0);
+    land.ocean.oceanMask.assign(n, 0.0f);
+    land.ocean.marinePoolLevel.assign(n, ocean::DryWaterLevel);
+    land.ocean.marineCellM3.assign(n, 0.0);
+    land.ocean.seaIce.assign(n, 0.0f);
+    land.hydrology.freshwaterLevel.assign(n, ocean::DryWaterLevel);
+    land.hydrology.riverDischarge.assign(n, 2.0e8f);
+    land.ice.thicknessM.assign(n, 0.0f);
+    land.landform.reset();
+    for (size_t i = 0; i < n; ++i) {
+        const double elev = 420.0 + 180.0 * g.centre[i].z;
+        land.topography.elevation[i] = float(elev);
+        land.crust.felsic[i] = 28'000.0 * g.area[i];
+        land.crust.basalt[i] = 8'000.0 * g.area[i];
+        land.crust.sediment[i] = 3.5 * g.area[i];
+    }
+
+    const geometry::Vec3 startDir = geometry::normalized({0.65, 0.55, 0.52});
+    const geometry::Vec3 teleportDir = geometry::normalized({-0.62, -0.58, 0.53});
+
+    PlanetOptions opts{};
+    opts.seed = 1401;
+    opts.age = land.time + land.pendingYears;
+    opts.cubeReach = 64;
+    opts.checkpointPublished = true;
+    opts.landingSphere = startDir;
+    Game game(opts, &land);
+
+    expect(game.cascade != nullptr && game.nature.sphere.cascade.get() == game.cascade.get(),
+           "Landed Game must own CascadeCacheService and attach it to planet::World::cascade");
+    expect(game.cascade->hasReadyTile(game.anchor.up, geomorphology::CascadeTier::Region)
+               && game.cascade->hasReadyTile(game.anchor.up, geomorphology::CascadeTier::Local)
+               && game.cascade->hasReadyTile(game.anchor.up, geomorphology::CascadeTier::Site),
+           "Landed Game must synchronously populate Region -> Local -> Site cascade tiles");
+
+    const auto centerSample = game.cascade->sampleCascade(game.anchor.up);
+    expect(centerSample.valid && std::isfinite(centerSample.elevationM),
+           "Live CascadeCacheService::sampleCascade must return a valid sample at landing site");
+
+    // Verify TerrainBreakdown layer-sum identity (<= 1e-9 m) and live cascade refinement across offsets.
+    double maxBreakdownErr = 0.0;
+    double maxAbsCascadeDelta = 0.0;
+    bool sawCascadeLith = false;
+    const std::array<std::pair<double, double>, 12> offsets{{
+        {0.0, 0.0}, {120.0, 80.0}, {-180.0, 140.0}, {260.0, -210.0},
+        {420.0, 310.0}, {-350.0, -290.0}, {1800.0, 1200.0}, {-2400.0, 1900.0},
+        {6500.0, -4200.0}, {18000.0, 11000.0}, {-32000.0, 24000.0}, {52000.0, -38000.0},
+    }};
+    for (const auto& [ox, oz] : offsets) {
+        const geometry::Vec3 u = geometry::normalized(
+            game.anchor.up * game.anchor.radius + game.anchor.east * ox + game.anchor.south * oz);
+        terrain::TerrainBreakdown bdLive{};
+        terrain::TerrainBreakdown bdPlain{};
+        const terrain::TerrainColumn colLive = planet::samplePlanetTerrain(
+            game.nature.sphere, u, nullptr, 0.0, &bdLive);
+        const terrain::TerrainColumn colPlain = planet::samplePlanetTerrain(
+            game.nature.sphere.planet, u, nullptr, 0.0, nullptr, &bdPlain);
+        expect(bdPlain.cascadeDeltaM == 0.0, "Null cascade provider must leave cascadeDeltaM at 0");
+        const double sumLive = bdLive.macroElevationM + bdLive.landformDFelsicM + bdLive.landformDBasaltM
+                             + bdLive.landformDCoverM + bdLive.impactOffsetM + bdLive.glacierIceM
+                             + bdLive.volcanicDepositOffsetM + bdLive.cascadeDeltaM;
+        const double err = std::abs(sumLive - bdLive.finalGroundM);
+        maxBreakdownErr = std::max(maxBreakdownErr, err);
+        maxAbsCascadeDelta = std::max(maxAbsCascadeDelta, std::abs(bdLive.cascadeDeltaM));
+        if (colLive.cascadeLithology != Material::Air) sawCascadeLith = true;
+        expect(err <= 1.0e-9 && std::abs(bdLive.finalGroundM - colLive.ground) <= 1.0e-9,
+               "TerrainBreakdown with live cascade must satisfy sum(layers) + cascadeDeltaM == finalGroundM <= 1e-9 m");
+        expect(std::abs((colLive.ground - colPlain.ground) - bdLive.cascadeDeltaM) <= 1.0e-9,
+               "Live cascade elevation delta must match colLive.ground - colPlain.ground");
+    }
+    expect(maxAbsCascadeDelta > 1.0e-3 && sawCascadeLith,
+           "Live cascade tiles must visibly refine elevation and propagate surface lithology");
+
+    // Verify Column.cpp voxel generation consumes live cascade samples cleanly.
+    ColumnRequest colReq{0, 0, 1, 1, game.anchor, true, 0, -1, game.world.voidLevel, false, {}, {}, game.cascade};
+    const ColumnResult colRes = generateColumn(*game.nature.planetSnapshot, colReq);
+    size_t totalOccupied = 0;
+    for (const ColumnChunk& ch : colRes.chunks) totalOccupied += ch.voxels.occupied;
+    expect(!colRes.chunks.empty() && totalOccupied > 0,
+           "generateColumn with live cascade must materialize occupied terrain voxels");
+
+    // Verify BuildHorizonMesh (114 km distant LOD) consumes live cascade and differs from bare parent mesh.
+    HorizonMeshConfig hCfg{};
+    hCfg.ringCount = 6;
+    hCfg.cellsPerHalfRing = 8;
+    const HorizonMeshData meshLive = buildHorizonMesh(
+        *game.nature.planetSnapshot, game.anchor, 0.0, 0.0, hCfg, game.cascade.get());
+    const HorizonMeshData meshPlain = buildHorizonMesh(
+        *game.nature.planetSnapshot, game.anchor, 0.0, 0.0, hCfg, nullptr);
+    expect(!meshLive.empty() && meshLive.vertices.size() == meshPlain.vertices.size(),
+           "Cascade-backed horizon mesh must preserve exact topology and vertex count");
+    double maxVertDelta = 0.0;
+    for (size_t i = 0; i < meshLive.vertices.size(); ++i) {
+        for (int c = 0; c < 3; ++c) {
+            expect(std::isfinite(meshLive.vertices[i].pos[size_t(c)]), "Horizon vertex position must be finite");
+        }
+        maxVertDelta = std::max(maxVertDelta, std::abs(double(meshLive.vertices[i].pos[1]) - double(meshPlain.vertices[i].pos[1])));
+    }
+    expect(maxVertDelta > 1.0e-3,
+           "Live cascade must feed real refined relief into distant 3D horizon LOD vertices");
+
+    // Verify Game::advance publishes horizon mesh and teleport reprioritizes cascade + bumps cascadeRevision.
+    Command cmd{};
+    cmd.active = true;
+    cmd.elapsed = 1.0 / 60.0;
+    cmd.direction = {0, 0, -1};
+    Frame frame{};
+    for (int i = 0; i < 120; ++i) {
+        frame = advance(game, cmd);
+        if (frame.horizonMesh && frame.horizonMeshRevision > 0) break;
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    expect(frame.horizonMesh != nullptr && frame.horizonMeshRevision > 0
+               && frame.regionReady && frame.localReady && frame.siteReady,
+           "Landed Game must publish cascade-backed HorizonMeshData and report Region/Local/Site ready");
+
+    const uint64_t revBefore = game.cascadeRevision;
+    const uint64_t focusBefore = game.cascade->stats().focusGeneration;
+    const uint64_t horizonRevBefore = frame.horizonMeshRevision;
+
+    Command tp = cmd;
+    tp.teleportSphere = teleportDir;
+    frame = advance(game, tp);
+    expect(game.cascadeRevision > revBefore, "Teleport must bump Game::cascadeRevision");
+    expect(game.cascade->stats().focusGeneration > focusBefore,
+           "Teleport must reprioritize CascadeCacheService focusGeneration");
+    expect(game.cascade->hasReadyTile(teleportDir, geomorphology::CascadeTier::Region)
+               && game.cascade->hasReadyTile(teleportDir, geomorphology::CascadeTier::Local)
+               && game.cascade->hasReadyTile(teleportDir, geomorphology::CascadeTier::Site),
+           "Teleport must populate ready Region -> Local -> Site cascade tiles at the new landing zone");
+
+    for (int i = 0; i < 120; ++i) {
+        frame = advance(game, cmd);
+        if (frame.horizonMesh && frame.horizonMeshRevision > horizonRevBefore) break;
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    expect(frame.horizonMesh != nullptr && frame.horizonMeshRevision > horizonRevBefore,
+           "Teleport must trigger an async distant HorizonMeshData rebuild against the new cascade tiles");
+}
+
 } // namespace
 
 void testWorld() {
@@ -524,5 +686,6 @@ void testWorld() {
     coastalSwash();
     activeGlobalEventFrameProjection();
     frozenOceanSpawnAndSeaIceCollision();
-    std::cout << "world: passed (incl. frozenOceanSpawnAndSeaIceCollision)\n";
+    liveCascadeWiringAndHorizonLod();
+    std::cout << "world: passed (incl. frozenOceanSpawnAndSeaIceCollision, liveCascadeWiringAndHorizonLod)\n";
 }

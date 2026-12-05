@@ -31,14 +31,18 @@ WorldSample sampleSurface(const World& world, geometry::Vec3 unitDir, QueryHint&
 }
 
 terrain::TerrainColumn samplePlanetTerrain(const Planet& planet, geometry::Vec3 unitDir,
-                                           QueryHint* hint, double filterMeters) {
-    return terrain::sampleTerrain(planetTerrainContext(planet), unitDir,
-                                  hint ? &hint->token : nullptr, filterMeters);
+                                           QueryHint* hint, double filterMeters,
+                                           const geomorphology::CascadeSampleProvider* cascade,
+                                           terrain::TerrainBreakdown* breakdown) {
+    return terrain::sampleTerrain(planetTerrainContext(planet, cascade), unitDir,
+                                  hint ? &hint->token : nullptr, filterMeters, breakdown);
 }
 
 terrain::TerrainColumn samplePlanetTerrain(const World& world, geometry::Vec3 unitDir,
-                                           QueryHint* hint, double filterMeters) {
-    terrain::TerrainColumn col = samplePlanetTerrain(world.planet, unitDir, hint, filterMeters);
+                                           QueryHint* hint, double filterMeters,
+                                           terrain::TerrainBreakdown* breakdown) {
+    terrain::TerrainColumn col = samplePlanetTerrain(
+        world.planet, unitDir, hint, filterMeters, world.cascade.get(), breakdown);
     adjustTerrainColumnForLiveLakes(world, geometry::normalized(unitDir), col);
     return col;
 }

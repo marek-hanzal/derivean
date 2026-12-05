@@ -23,10 +23,10 @@ using Clock = std::chrono::steady_clock;
 int chebyshev(Cell a, Cell b) { return std::max(std::abs(a.x - b.x), std::abs(a.z - b.z)); }
 Cell columnOf(Cell chunk) { return {chunk.x, 0, chunk.z}; }
 
-double groundAtColumn(const planet::Planet& planet, const geometry::TangentAnchor& anchor, Cell column, planet::QueryHint& hint) {
+double groundAtColumn(const planet::World& world, const geometry::TangentAnchor& anchor, Cell column, planet::QueryHint& hint) {
     const double lx = (column.x + 0.5) * ChunkMeters, lz = (column.z + 0.5) * ChunkMeters;
     const geometry::Vec3 u = geometry::normalized(anchor.up * anchor.radius + anchor.east * lx + anchor.south * lz);
-    return terrain::solidSurface(planet::samplePlanetTerrain(planet, u, &hint));
+    return terrain::solidSurface(planet::samplePlanetTerrain(world, u, &hint));
 }
 
 void drop(TerrainStream& stream, VoxelWorld& world, Cell column, StreamColumn& state) {
@@ -95,6 +95,7 @@ void submit(TerrainStream& stream, Nature& nature, const geometry::TangentAnchor
         }
     }
     if (refresh) request.refreshLevels = state.levels;
+    request.cascade = nature.sphere.cascade;
     if (surface) state.dirty = false;
     state.refreshing = refresh;
     state.requestedEditRevision = state.editRevision;
@@ -184,7 +185,7 @@ void plan(TerrainStream& stream, Nature& nature, const geometry::TangentAnchor& 
             const auto found = stream.columns.find(column);
             if (found != stream.columns.end() && found->second.resolved) {
                 if (found->second.dirty && !found->second.ticket) {
-                    const double ground = groundAtColumn(nature.sphere.planet, anchor, column, hint);
+                    const double ground = groundAtColumn(nature.sphere, anchor, column, hint);
                     wanted.push_back({dx * dx + dz * dz, {column, float(ground), true}});
                     continue;
                 }
@@ -194,7 +195,7 @@ void plan(TerrainStream& stream, Nature& nature, const geometry::TangentAnchor& 
                     submit(stream, nature, anchor, edits, column, found->second, false, low, high, world.voidLevel);
                 continue;
             }
-            const double ground = groundAtColumn(nature.sphere.planet, anchor, column, hint);
+            const double ground = groundAtColumn(nature.sphere, anchor, column, hint);
             if (feet[1] - ground > LoadHeight) continue;
             ++stream.missing;
             if (found == stream.columns.end()) wanted.push_back({dx * dx + dz * dz, {column, float(ground)}});

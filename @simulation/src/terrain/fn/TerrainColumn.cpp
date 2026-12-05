@@ -241,6 +241,7 @@ TerrainColumn sampleTerrain(const TerrainContext& ctx, const grid::TriangleSampl
             if (breakdown) breakdown->riverDepthM = channel.depthM;
         }
     }
+    applyCascadeSample(column, ctx, u, filterMeters, primordial, breakdown);
     applyFloatingSeaIce(column, ctx, tri, primordial);
     if (breakdown) breakdown->finalGroundM = column.ground;
     return column;

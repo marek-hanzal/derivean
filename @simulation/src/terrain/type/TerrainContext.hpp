@@ -17,6 +17,10 @@
 
 #include <span>
 
+namespace derivean::geomorphology {
+struct CascadeSampleProvider;
+} // namespace derivean::geomorphology
+
 namespace derivean::terrain {
 
 struct TerrainContext {
@@ -41,6 +45,7 @@ struct TerrainContext {
     double primitiveSilicaMassFraction{0.45};
     const tectonics::StructuralFabric* structuralFabric{};
     const glaciology::IceState* ice{};
+    const geomorphology::CascadeSampleProvider* cascade{nullptr};
 
     tectonics::ColumnLoadView columnLoadView() const {
         return {

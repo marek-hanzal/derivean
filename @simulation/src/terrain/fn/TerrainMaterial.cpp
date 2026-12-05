@@ -34,6 +34,7 @@ material::Material rockAtDepth(const TerrainColumn& column, double depth) {
     const double coverSpan = column.iceThicknessM > 0.0
         ? (column.iceThicknessM + column.sedimentCoverM) : column.preVolcanicCoverM;
     double bedDepth = std::max(0.0, depth - coverSpan);
+    if (column.cascadeLithology != material::Material::Air && bedDepth < 32.0) return column.cascadeLithology;
     if (bedDepth < column.felsicM)
         return column.basement == petrology::Basement::Orogen ? material::Material::Gneiss : material::Material::Granite;
     bedDepth -= column.felsicM;

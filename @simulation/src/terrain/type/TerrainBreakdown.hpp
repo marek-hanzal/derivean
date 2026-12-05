@@ -7,7 +7,7 @@ namespace derivean::terrain {
 // Optional layer-by-layer surface elevation & buoyancy breakdown populated by `sampleTerrain`
 // only when a caller passes a non-null pointer (`nullptr` on the hot voxel/cube streaming path).
 // Satisfies: macroElevationM + landformDFelsicM + landformDBasaltM + landformDCoverM
-//            + impactOffsetM + glacierIceM + volcanicDepositOffsetM == finalGroundM.
+//            + impactOffsetM + glacierIceM + volcanicDepositOffsetM + cascadeDeltaM == finalGroundM.
 struct TerrainBreakdown {
     int32_t dominantCell{-1};
     bool primordial{false};
@@ -19,6 +19,7 @@ struct TerrainBreakdown {
     double impactOffsetM{};
     double glacierIceM{};
     double volcanicDepositOffsetM{};
+    double cascadeDeltaM{};
     double riverDepthM{};
     double finalGroundM{};
 

@@ -14,6 +14,7 @@
 #include <vector>
 
 namespace derivean::core { class Workers; }
+namespace derivean::terrain { struct TerrainBreakdown; }
 
 namespace derivean::planet {
 
@@ -81,9 +82,12 @@ WorldSample sampleSurface(const World& world, geometry::Vec3 unitDir, QueryHint&
 // Encapsulated terrain, climate, sea-ice, volcanic-air, and tsunami queries for external modules
 // (`@engine`, `@app`, `@render`) without exposing `IcoGrid`, `locateTriangle`, or internal Planet fields.
 terrain::TerrainColumn samplePlanetTerrain(const Planet& planet, geometry::Vec3 unitDir,
-                                           QueryHint* hint = nullptr, double filterMeters = 0.0);
+                                           QueryHint* hint = nullptr, double filterMeters = 0.0,
+                                           const geomorphology::CascadeSampleProvider* cascade = nullptr,
+                                           terrain::TerrainBreakdown* breakdown = nullptr);
 terrain::TerrainColumn samplePlanetTerrain(const World& world, geometry::Vec3 unitDir,
-                                           QueryHint* hint = nullptr, double filterMeters = 0.0);
+                                           QueryHint* hint = nullptr, double filterMeters = 0.0,
+                                           terrain::TerrainBreakdown* breakdown = nullptr);
 double sampleWorldMeanTemperatureK(const World& world, geometry::Vec3 unitDir, QueryHint* hint = nullptr);
 PlanetMacroClimate samplePlanetMacroClimate(const Planet& planet, geometry::Vec3 unitDir, QueryHint* hint = nullptr);
 double samplePlanetMarineSeaIce(const Planet& planet, geometry::Vec3 unitDir, double seaLevel, QueryHint* hint = nullptr);
@@ -114,7 +118,8 @@ water::WaterFlowGrid buildPlanetWaterFlowGrid(
 // Thread-safe: reads only immutable `planet`. Returns Air above ground (ocean is represented via `seaLevel`).
 void sampleBlock(const Planet& planet, const geometry::TangentAnchor& anchor,
                  double originX, double originY, double originZ, double step,
-                 int countX, int countY, int countZ, material::Material* out);
+                 int countX, int countY, int countZ, material::Material* out,
+                 const geomorphology::CascadeSampleProvider* cascade = nullptr);
 void sampleBlock(const World& world, const geometry::TangentAnchor& anchor,
                  double originX, double originY, double originZ, double step,
                  int countX, int countY, int countZ, material::Material* out);
