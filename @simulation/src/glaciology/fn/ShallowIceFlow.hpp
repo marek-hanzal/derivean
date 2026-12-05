@@ -1,5 +1,7 @@
 #pragma once
 
+#include "geometry/type/Vec3.hpp"
+
 #include <cstdint>
 #include <span>
 #include <vector>
@@ -52,6 +54,7 @@ ShallowIceStepResult stepShallowIceFlow(const grid::IcoGrid& grid,
                                         double dtYears,
                                         ShallowIceScratch& scratch,
                                         core::Workers* workers = nullptr,
-                                        std::span<const double> basalWarmFactor = {});
+                                        std::span<const double> basalWarmFactor = {},
+                                        std::span<geometry::Vec3> flowFluxVecM2 = {});
 
 } // namespace derivean::glaciology

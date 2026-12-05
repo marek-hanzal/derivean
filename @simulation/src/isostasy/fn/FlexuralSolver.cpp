@@ -15,8 +15,8 @@ namespace {
 
 void ensureFlexGridCache(const grid::IcoGrid& grid, FlexWorkspace& ws) {
     const int n = grid.cells;
-    if (ws.cachedLevel == grid.level && ws.baseWeights.size() == size_t(n)) return;
-    ws.cachedLevel = grid.level;
+    if (ws.cachedCells == n && ws.baseWeights.size() == size_t(n)) return;
+    ws.cachedCells = n;
     ws.nbrs.resize(size_t(n));
     ws.baseWeights.resize(size_t(n));
     ws.weights.resize(size_t(n));

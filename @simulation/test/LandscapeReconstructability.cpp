@@ -1,0 +1,657 @@
+// Issue #64 ([MR-5]) Mandatory Landscape-Reconstructability Architectural Gate.
+// Ensures global-to-local layers never silently destroy geological prerequisites from
+// docs/reference-landscapes.md across all 9 required scenarios:
+//   1. Two orthogonal fracture sets survive transport & query without collapsing to isotropic average.
+//   2. Sandstone over mudstone: layer order, thickness, grain size, competence, & age survive transport/compaction.
+//   3. Stratigraphic pinch-out & erosional truncation (docs/reference-landscapes.md:249): resistant sandstone
+//      crosses tile boundary, holds knickpoint contrast, genuinely pinches out downstream, never regenerated.
+//   4. Advected fossil fault: identity, drifted location (>500 km), throw polarity & orientation survive drift.
+//   5. Multi-region mountain belt / geological object continuity across region boundaries.
+//   6. River & canyon across layers: discharge, bed profile, composition+grain-size load, zero double-counting, contacts.
+//   7. Fjord at fixed sea level: sub-cell coastline preserves allocated V_water(H) and marine connectivity.
+//   8. Ancient glaciation memory: occupancy, flux, AND paleoglacial flow direction survive complete meltdown + checkpoint.
+//   9. Order-independent materialization & structural distinguishability for regions with identical coarse scalars.
+#include "channels/fn/ChannelEvolution.hpp"
+#include "channels/type/Channels.hpp"
+#include "core/fn/Exact.hpp"
+#include "core/service/Workers.hpp"
+#include "geometry/constant/Sphere.hpp"
+#include "geometry/fn/Frame.hpp"
+#include "geomorphology/fn/Landform.hpp"
+#include "glaciology/fn/StepGlaciology.hpp"
+#include "grid/fn/DetailGrid.hpp"
+#include "grid/fn/IcoGrid.hpp"
+#include "grid/type/PlanetaryGrids.hpp"
+#include "hydrology/fn/Rivers.hpp"
+#include "hydrology/type/HydrologyState.hpp"
+#include "landform/fn/LandformCoastline.hpp"
+#include "landform/fn/LandformFlow.hpp"
+#include "ocean/constant/SeaLevel.hpp"
+#include "planet/fn/Checkpoint.hpp"
+#include "planet/fn/DeepEarthContext.hpp"
+#include "planet/fn/Planet.hpp"
+#include "planet/fn/SurfaceContext.hpp"
+#include "tectonics/fn/CrustTransport.hpp"
+#include "tectonics/fn/GeologicalMemory.hpp"
+#include "terrain/fn/StructuralQuery.hpp"
+#include "terrain/fn/Terrain.hpp"
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <iostream>
+#include <numbers>
+#include <vector>
+
+using namespace derivean;
+
+namespace {
+
+void require(bool ok, const char* msg, double a = 0.0, double b = 0.0) {
+    if (ok) return;
+    std::fprintf(stderr, "testLandscapeReconstructability FAILED: %s (a=%.12g, b=%.12g)\n", msg, a, b);
+    std::exit(1);
+}
+
+planet::Planet makeContinentPlanet(int level, uint64_t seed) {
+    planet::Planet p = planet::evolvePlanet(seed, 0.0, level);
+    const size_t n = size_t(p.grid->cells);
+    p.state.magmaOceanClosed = true;
+    p.state.lithosphereM = 90'000.0;
+    p.state.mantlePotentialKelvin = 1600.0;
+    p.state.surfacePressurePa = 101'325.0;
+    p.climate.surfaceKelvin = 288.0;
+    p.tectonics.nucleated = true;
+    p.lid.solidLid.assign(n, 90'000.0f);
+    p.lid.velocity.assign(n, geometry::Vec3{});
+    p.crust.magmaShare.assign(n, 0.0f);
+    p.crust.basement.assign(n, petrology::Basement::Orogen);
+    p.crust.cratonKeel.assign(n, 0.0f);
+    p.crust.felsic.assign(n, 0.0);
+    p.crust.basalt.assign(n, 0.0);
+    p.crust.sediment.assign(n, 0.0);
+    p.crust.basaltSediment.assign(n, 0.0);
+    p.crust.geotherm.assign(n, 0.025f);
+    p.topography.elevation.assign(n, 600.0f);
+    p.tectonics.fabric = {};
+    p.tectonics.fabric.cells.assign(n, tectonics::CellFabric{});
+    p.tectonics.fabric.edges.assign(p.grid->edges.size(), tectonics::EdgeKinematics{});
+    for (size_t i = 0; i < n; ++i) {
+        p.crust.felsic[i] = 28'000.0 * p.grid->area[i];
+        p.crust.basalt[i] = 7'000.0 * p.grid->area[i];
+    }
+    return p;
+}
+
+std::vector<double> solidRotationFlux(const grid::IcoGrid& g, geometry::Vec3 omega,
+                                      std::vector<geometry::Vec3>& outVel) {
+    outVel.resize(size_t(g.cells));
+    for (int i = 0; i < g.cells; ++i)
+        outVel[size_t(i)] = cross(omega, g.centre[size_t(i)]) * geometry::PlanetRadius;
+    std::vector<double> flux(g.edges.size(), 0.0);
+    for (size_t e = 0; e < g.edges.size(); ++e) {
+        const auto& edge = g.edges[e];
+        const geometry::Vec3 mid = normalized(g.centre[size_t(edge.left)] + g.centre[size_t(edge.right)]);
+        flux[e] = dot(cross(omega, mid) * geometry::PlanetRadius, edge.normal) * edge.length;
+    }
+    return flux;
+}
+
+geometry::Vec3 rotateZ(geometry::Vec3 v, double rad) {
+    const double c = core::exact::cos(rad), s = core::exact::sin(rad);
+    return {v.x * c - v.y * s, v.x * s + v.y * c, v.z};
+}
+
+// 1. Two orthogonal fracture sets survive transport & query without collapsing to isotropic average.
+void gate1OrthogonalFractureSets() {
+    auto p = makeContinentPlanet(3, 6411);
+    const auto& g = *p.grid;
+    const float deg = float(std::numbers::pi / 180.0);
+    for (int i = 0; i < g.cells; ++i) {
+        const auto u = g.centre[size_t(i)];
+        if (u.x > 0.35 && std::abs(u.z) < 0.45) {
+            const auto east = normalized(cross(geometry::Vec3{0.0, 0.0, 1.0}, u));
+            const auto north = normalized(cross(u, east));
+            auto& cf = p.tectonics.fabric.cells[size_t(i)];
+            tectonics::recordStructuralFamily(cf, u, {
+                .strikeAxis = east, .dipRad = 88.0f * deg, .dipAzimuthSign = 1.0f,
+                .intensity = 0.90f, .spacingM = 3.0f, .continuity = 0.92f,
+                .competenceContrast = 0.72f, .phaseAgeYears = 120.0e6f,
+                .kind = tectonics::StructuralFamilyKind::JointSet,
+            });
+            tectonics::recordStructuralFamily(cf, u, {
+                .strikeAxis = north, .dipRad = 86.0f * deg, .dipAzimuthSign = 1.0f,
+                .intensity = 0.85f, .spacingM = 6.0f, .continuity = 0.88f,
+                .competenceContrast = 0.68f, .phaseAgeYears = 240.0e6f,
+                .kind = tectonics::StructuralFamilyKind::JointSet,
+            });
+        }
+    }
+    const geometry::Vec3 omega{0.0, 0.0, 4.0e-9};
+    const auto flux = solidRotationFlux(g, omega, p.lid.velocity);
+    tectonics::moveCrust(planet::planetCrustTransportContext(p), flux, 15.0e6, nullptr);
+
+    const geometry::Vec3 probe = rotateZ(normalized(geometry::Vec3{1.0, 0.0, 0.02}), omega.z * 15.0e6);
+    const auto sc = terrain::sampleStructuralContract(planet::planetTerrainContext(p), probe);
+    int joints = 0;
+    geometry::Vec3 s0{}, s1{};
+    for (uint8_t k = 0; k < sc.familyCount; ++k) {
+        if (sc.families[k].kind == tectonics::StructuralFamilyKind::JointSet && sc.families[k].intensity > 0.25f) {
+            if (joints == 0) s0 = sc.families[k].strikeAxis;
+            else if (joints == 1) s1 = sc.families[k].strikeAxis;
+            ++joints;
+        }
+    }
+    require(joints >= 2, "Gate 1: both orthogonal fracture sets survive transport & query", double(joints));
+    const double orthoDot = std::abs(dot(s0, s1));
+    require(orthoDot < 0.15, "Gate 1: orthogonal fracture sets do not collapse to isotropic average", orthoDot);
+}
+
+// 2. Sandstone over mudstone: layer order, thickness, grain size, competence, & age survive transport & compaction.
+void gate2SandstoneOverMudstone() {
+    auto p = makeContinentPlanet(3, 6412);
+    const auto& g = *p.grid;
+    for (int i = 0; i < g.cells; ++i) {
+        if (g.centre[size_t(i)].x <= 0.30) continue;
+        auto& cf = p.tectonics.fabric.cells[size_t(i)];
+        tectonics::depositStratigraphicUnit(cf, {
+            .unitId = 201, .lithology = tectonics::StratigraphicLithology::Mudstone,
+            .grainClass = tectonics::StratigraphicGrainClass::FelsicFine,
+            .depositionAgeYears = 2.0e8f, .thicknessM = 600.0f,
+            .provenanceFelsicShare = 0.85f, .porosity = 0.42f, .cementation = 0.20f,
+        });
+        tectonics::depositStratigraphicUnit(cf, {
+            .unitId = 202, .lithology = tectonics::StratigraphicLithology::Sandstone,
+            .grainClass = tectonics::StratigraphicGrainClass::FelsicCoarse,
+            .depositionAgeYears = 3.2e8f, .thicknessM = 240.0f,
+            .provenanceFelsicShare = 0.95f, .porosity = 0.26f, .cementation = 0.72f,
+        });
+        tectonics::updateStratigraphicBurialAndDiagenesis(cf, 288.0, 0.025, 101325.0, 0.02, {0, 1, 0}, 5.0e7);
+        tectonics::syncFaciesFromStrata(cf);
+    }
+    const geometry::Vec3 omega{0.0, 0.0, 3.0e-9};
+    const auto flux = solidRotationFlux(g, omega, p.lid.velocity);
+    tectonics::moveCrust(planet::planetCrustTransportContext(p), flux, 12.0e6, nullptr);
+
+    const geometry::Vec3 probe = rotateZ(normalized(geometry::Vec3{1.0, 0.0, 0.0}), omega.z * 12.0e6);
+    const auto sc = terrain::sampleStructuralContract(planet::planetTerrainContext(p), probe);
+    require(sc.strataCount >= 2, "Gate 2: both sandstone and mudstone units survive compaction & transport", double(sc.strataCount));
+    const auto& baseUnit = sc.strata[0];
+    const auto& capUnit = sc.strata[sc.strataCount - 1];
+    require(baseUnit.lithology == tectonics::StratigraphicLithology::Mudstone
+                && baseUnit.grainClass == tectonics::StratigraphicGrainClass::FelsicFine
+                && capUnit.lithology == tectonics::StratigraphicLithology::Sandstone
+                && capUnit.grainClass == tectonics::StratigraphicGrainClass::FelsicCoarse,
+            "Gate 2: sandstone remains atop mudstone with preserved grain-size provenance");
+    require(capUnit.depositionAgeYears > baseUnit.depositionAgeYears
+                && capUnit.thicknessM > 150.0f && baseUnit.thicknessM > 400.0f
+                && capUnit.competence > baseUnit.competence + 0.15f,
+            "Gate 2: layer chronology, thickness, and sandstone>mudstone competence contrast preserved",
+            capUnit.competence, baseUnit.competence);
+}
+
+// 3. Stratigraphic pinch-out & erosional truncation (docs/reference-landscapes.md:249):
+//    Resistant sandstone crosses tile boundary, holds knickpoint contrast upstream, genuinely terminates
+//    downstream after erosion, and finer layers never regenerate eroded sandstone from coarse averages.
+void gate3PinchOutAndErosionalTruncation() {
+    auto p = makeContinentPlanet(4, 6413);
+    const auto& g = *p.grid;
+    const int upCell = grid::locateCellUnit(g, normalized(geometry::Vec3{1.0, 0.0, 0.0}));
+    const int midCell = g.neighbors[size_t(upCell)][0];
+    int downCell = -1;
+    for (uint8_t k = 0; k < g.degree[size_t(midCell)]; ++k) {
+        const int nb = g.neighbors[size_t(midCell)][k];
+        if (nb != upCell && dot(g.centre[size_t(nb)], g.centre[size_t(upCell)]) < dot(g.centre[size_t(midCell)], g.centre[size_t(upCell)])) {
+            downCell = nb;
+            break;
+        }
+    }
+    require(downCell >= 0, "Gate 3: located 3-cell upstream->mid->downstream transect");
+
+    // Upstream & mid cells host resistant sandstone caprock (unitId=302) over weak mudstone (unitId=301).
+    // Downstream cell also originally had unit 302, then river/canyon erosion strips 300 m, truncating unit 302!
+    for (int c : {upCell, midCell, downCell}) {
+        auto& cf = p.tectonics.fabric.cells[size_t(c)];
+        tectonics::depositStratigraphicUnit(cf, {
+            .unitId = 301, .lithology = tectonics::StratigraphicLithology::Mudstone,
+            .grainClass = tectonics::StratigraphicGrainClass::FelsicFine,
+            .depositionAgeYears = 1.0e8f, .thicknessM = 500.0f, .cementation = 0.15f,
+        });
+        tectonics::depositStratigraphicUnit(cf, {
+            .unitId = 302, .lithology = tectonics::StratigraphicLithology::Sandstone,
+            .grainClass = tectonics::StratigraphicGrainClass::FelsicCoarse,
+            .depositionAgeYears = 2.0e8f, .thicknessM = (c == midCell ? 90.0f : 180.0f), .cementation = 0.85f,
+        });
+        tectonics::updateStratigraphicBurialAndDiagenesis(cf, 288.0, 0.025, 101325.0, 0.0, {0, 1, 0}, 2.0e7);
+    }
+    // Truncate sandstone caprock completely on downCell.
+    tectonics::erodeStratigraphicColumn(p.tectonics.fabric.cells[size_t(downCell)], 260.0);
+
+    const auto tCtx = planet::planetTerrainContext(p);
+    // Sample strictly at upstream cell, across the shared upCell-midCell boundary, and in eroded downCell.
+    const auto scUp = terrain::sampleStructuralContract(tCtx, g.centre[size_t(upCell)]);
+    const geometry::Vec3 bndDir = normalized(g.centre[size_t(upCell)] * 0.55 + g.centre[size_t(midCell)] * 0.45);
+    const auto scBnd = terrain::sampleStructuralContract(tCtx, bndDir);
+    const auto scDown = terrain::sampleStructuralContract(tCtx, g.centre[size_t(downCell)]);
+    // Probe inside downCell's Voronoi half where midCell still has 0.35 barycentric weight —
+    // proves cellTruncatedUnit prevents regenerating eroded sandstone from adjacent intact parent cells.
+    const geometry::Vec3 truncBndDir = normalized(g.centre[size_t(downCell)] * 0.65 + g.centre[size_t(midCell)] * 0.35);
+    const auto scTruncBnd = terrain::sampleStructuralContract(tCtx, truncBndDir);
+
+    require(scUp.strataCount == 2 && scUp.strata[1].unitId == 302 && scUp.maxCompetenceContrast > 0.20f,
+            "Gate 3: upstream hosts intact resistant sandstone caprock with knickpoint contrast", scUp.maxCompetenceContrast);
+    require(scBnd.strataCount >= 2 && scBnd.strata[scBnd.strataCount - 1].unitId == 302,
+            "Gate 3: resistant sandstone unit 302 continues smoothly across cell boundary");
+    bool downHasSandstone = false, truncBndHasSandstone = false;
+    for (uint8_t k = 0; k < scDown.strataCount; ++k)
+        if (scDown.strata[k].unitId == 302) downHasSandstone = true;
+    for (uint8_t k = 0; k < scTruncBnd.strataCount; ++k)
+        if (scTruncBnd.strata[k].unitId == 302) truncBndHasSandstone = true;
+    require(!downHasSandstone && !truncBndHasSandstone && scDown.truncatedUnitId == 302 && scDown.erodedStrataTopM >= 250.0f
+                && scDown.surfaceCompetence < scUp.surfaceCompetence - 0.15f,
+            "Gate 3: downstream truncation permanently removes sandstone across boundary (never regenerated)",
+            scDown.surfaceCompetence, scUp.surfaceCompetence);
+}
+
+// 4. Advected fossil fault: identity, location (>500 km drift), throw polarity & orientation survive drift.
+void gate4AdvectedFossilFault() {
+    auto p = makeContinentPlanet(4, 6414);
+    const auto& g = *p.grid;
+    const geometry::Vec3 mid0 = normalized(geometry::Vec3{1.0, 0.0, 0.1});
+    const geometry::Vec3 north0 = normalized(cross(mid0, normalized(cross(geometry::Vec3{0, 0, 1}, mid0))));
+    const geometry::Vec3 east0 = normalized(cross(north0, mid0));
+    const double halfArc = 120'000.0 / geometry::PlanetRadius;
+    tectonics::AdvectedFault f{};
+    f.id = 64001;
+    f.pA = normalized(mid0 - north0 * halfArc);
+    f.pB = normalized(mid0 + north0 * halfArc);
+    f.hangNormal = east0;
+    f.cumulativeThrowM = 4200.0f;
+    f.cumulativeStrikeSlipM = -1500.0f;
+    f.dipRad = 0.55f;
+    f.boundary = tectonics::BoundaryClass::Suture;
+    f.active = false;
+    p.tectonics.fabric.faults.push_back(f);
+    tectonics::rebuildFaultIndex(g, p.tectonics.fabric);
+
+    // Drift 560 km eastward via rigid rotation around Z.
+    const double driftRad = 560'000.0 / geometry::PlanetRadius;
+    const double dtYears = 14.0e6;
+    const geometry::Vec3 omega{0.0, 0.0, driftRad / dtYears};
+    solidRotationFlux(g, omega, p.lid.velocity);
+    tectonics::advectFaults(planet::planetCrustTransportContext(p), dtYears);
+
+    const geometry::Vec3 expectedMid = rotateZ(mid0, driftRad);
+    const geometry::Vec3 expectedHang = rotateZ(east0, driftRad);
+    const geometry::Vec3 expectedStrike = rotateZ(north0, driftRad);
+    const geometry::Vec3 probeHang = normalized(expectedMid + expectedHang * (8'000.0 / geometry::PlanetRadius));
+    const geometry::Vec3 probeFoot = normalized(expectedMid - expectedHang * (8'000.0 / geometry::PlanetRadius));
+
+    const auto tCtx = planet::planetTerrainContext(p);
+    const auto scHang = terrain::sampleStructuralContract(tCtx, probeHang);
+    const auto scFoot = terrain::sampleStructuralContract(tCtx, probeFoot);
+    require(scHang.faultId == 64001 && scFoot.faultId == 64001, "Gate 4: advected fossil fault keeps persistent ID after 560 km drift");
+    require(scHang.signedEdgeDistanceM > 0.0 && scFoot.signedEdgeDistanceM < 0.0,
+            "Gate 4: hanging-wall vs footwall throw polarity preserved across drift",
+            scHang.signedEdgeDistanceM, scFoot.signedEdgeDistanceM);
+    require(std::abs(dot(scHang.faultStrike, expectedStrike)) > 0.99 && std::abs(scHang.edgeThrowM - 4200.0f) < 1.0f,
+            "Gate 4: parallel-transported strike orientation & throw magnitude preserved",
+            std::abs(dot(scHang.faultStrike, expectedStrike)), scHang.edgeThrowM);
+}
+
+// 5. Multi-region mountain belt / geological object continuity across region boundaries.
+void gate5MultiRegionMountainBeltContinuity() {
+    auto p = makeContinentPlanet(4, 6415);
+    const auto& g = *p.grid;
+    // Stamp a continuous 900 km E-W orogenic belt (shared unitId=501 + continuous multi-segment fault).
+    const geometry::Vec3 p0 = normalized(geometry::Vec3{1.0, -0.07, 0.05});
+    const geometry::Vec3 p1 = normalized(geometry::Vec3{1.0, 0.00, 0.05});
+    const geometry::Vec3 p2 = normalized(geometry::Vec3{1.0, 0.07, 0.05});
+    for (int i = 0; i < g.cells; ++i) {
+        const auto u = g.centre[size_t(i)];
+        if (u.x > 0.90 && std::abs(u.y) < 0.25 && std::abs(u.z - 0.05) < 0.20) {
+            auto& cf = p.tectonics.fabric.cells[size_t(i)];
+            tectonics::depositStratigraphicUnit(cf, {
+                .unitId = 501, .lithology = tectonics::StratigraphicLithology::Metamorphic,
+                .grainClass = tectonics::StratigraphicGrainClass::FelsicCoarse,
+                .depositionAgeYears = 1.5e8f, .thicknessM = 1800.0f, .cementation = 0.90f,
+            });
+            cf.regime = tectonics::TectonicRegime::CollisionalOrogen;
+        }
+    }
+    const geometry::Vec3 north{0.0, 0.0, 1.0};
+    p.tectonics.fabric.faults.push_back({
+        .id = 50001, .pA = p0, .pB = p1, .hangNormal = north,
+        .cumulativeThrowM = 6000.0f, .dipRad = 0.52f, .boundary = tectonics::BoundaryClass::Suture, .active = true,
+    });
+    p.tectonics.fabric.faults.push_back({
+        .id = 50001, .pA = p1, .pB = p2, .hangNormal = north,
+        .cumulativeThrowM = 6000.0f, .dipRad = 0.52f, .boundary = tectonics::BoundaryClass::Suture, .active = true,
+    });
+    tectonics::rebuildFaultIndex(g, p.tectonics.fabric);
+
+    const auto tCtx = planet::planetTerrainContext(p);
+    int distinctCellsVisited = 0;
+    int32_t lastCell = -1;
+    for (int s = 0; s <= 12; ++s) {
+        const double y = -0.06 + 0.12 * (double(s) / 12.0);
+        const geometry::Vec3 dir = normalized(geometry::Vec3{1.0, y, 0.052});
+        const int32_t cell = grid::locateCellUnit(g, dir);
+        if (cell != lastCell) { ++distinctCellsVisited; lastCell = cell; }
+        const auto sc = terrain::sampleStructuralContract(tCtx, dir);
+        require(sc.faultId == 50001 && sc.strataCount >= 1 && sc.strata[0].unitId == 501
+                    && sc.signedEdgeDistanceM > 0.0,
+                "Gate 5: shared mountain belt unitId & suture faultId persist across region boundaries", double(s), sc.signedEdgeDistanceM);
+    }
+    require(distinctCellsVisited >= 3, "Gate 5: transect crossed >= 3 distinct coarse regions", double(distinctCellsVisited));
+}
+
+// 6. River & canyon across layers: discharge monotonicity, continuous bed profile, composition + grain-size
+//    sediment load, zero double-counting of materialized erosion, and exposed bedrock contacts.
+void gate6RiverAndCanyonAcrossLayers() {
+    planet::Planet p = planet::evolvePlanet(6416, 0.0, grid::PlanetaryGridSpec{2, 2, 4});
+    const auto& g = *p.grid;
+    const size_t n = size_t(g.cells);
+    p.crust.felsic.assign(n, 0.0);
+    p.crust.basalt.assign(n, 0.0);
+    p.crust.sediment.assign(n, 0.0);
+    p.crust.basaltSediment.assign(n, 0.0);
+    p.crust.magmaShare.assign(n, 0.0f);
+    p.climate.temperature.assign(n, 290.0f);
+    p.climate.precipitation.assign(n, 2.5f);
+    p.ocean.seaLevel = 0.0;
+    p.ocean.surfaceWater = 1.0e18;
+    p.ocean.oceanWet.assign(n, 0);
+    p.ocean.oceanMask.assign(n, 0.0f);
+    p.ocean.marinePoolLevel.assign(n, ocean::DryWaterLevel);
+    p.hydrology.freshwaterCellM3.assign(n, 0.0);
+    p.hydrology.freshwaterLevel.assign(n, ocean::DryWaterLevel);
+    p.hydrology.landformExchange.assign(n, tectonics::SurfaceExchange{});
+    p.hydrology.sedimentBudgetM3.assign(n, hydrology::SedimentClassBudget{});
+    p.tectonics.fabric.cells.assign(n, tectonics::CellFabric{});
+    for (size_t i = 0; i < n; ++i) {
+        const auto u = g.centre[i];
+        if (u.x < -0.35) {
+            p.ocean.oceanWet[i] = 1;
+            p.ocean.oceanMask[i] = 1.0f;
+            p.topography.elevation[i] = -2000.0f;
+            p.crust.basalt[i] = 7'000.0 * g.area[i];
+        } else {
+            p.topography.elevation[i] = float(250.0 + 3200.0 * (u.x + 0.35) + 1200.0 * std::abs(u.z));
+            p.crust.felsic[i] = 15'000.0 * g.area[i];
+            p.crust.basalt[i] = 8'000.0 * g.area[i];
+            tectonics::depositStratigraphicUnit(p.tectonics.fabric.cells[i], {
+                .unitId = 601, .lithology = tectonics::StratigraphicLithology::Sandstone,
+                .grainClass = tectonics::StratigraphicGrainClass::FelsicCoarse,
+                .depositionAgeYears = 1.0e8f, .thicknessM = 300.0f, .cementation = 0.8f,
+            });
+        }
+    }
+    // Run live fluvial erosion solver to populate composition x grain-size sedimentBudgetM3 & landformExchange.
+    {
+        auto hctx = planet::planetHydrologyContext(p);
+        hydrology::erodeSurface(hctx, 2.0e5, p.hydrology.landformExchange);
+    }
+    p.time = 16.0e6;
+    { auto ctx = planet::planetAdvanceLandformContext(p); geomorphology::advanceLandform(ctx, nullptr, 0.0); }
+    require(p.landform && p.landform->channels && !p.landform->channels->cuts.empty(),
+            "Gate 6: canyon river channel materialized over layered bedrock");
+
+    // Verify discharge increases monotonically along active drainage reach & mass balance has zero double-counting.
+    const auto cols = landform::readRiverTerrain(planet::planetLandformColumnContext(p), nullptr);
+    const auto drain = landform::routeLandformChannels(*p.landform->grid, cols, p.landform->relief, nullptr);
+    int monotonicLinks = 0;
+    for (size_t v = 0; v < drain.reach.size(); ++v) {
+        const int32_t d = drain.reach[v].downstream;
+        if (d >= 0 && drain.reach[v].dischargeM3Yr > 0.0) {
+            require(drain.reach[size_t(d)].dischargeM3Yr + 1e-6 >= drain.reach[v].dischargeM3Yr,
+                    "Gate 6: river discharge non-decreasing downstream",
+                    drain.reach[v].dischargeM3Yr, drain.reach[size_t(d)].dischargeM3Yr);
+            ++monotonicLinks;
+        }
+    }
+    const auto cutByOwner = channels::channelCutBulkByOwner(g, *p.landform->channels);
+    double totalCut = 0.0, reliefSum = 0.0, totalSedClass = 0.0, coarseSum = 0.0, fineSum = 0.0;
+    for (const auto& c : cutByOwner) for (int l = 0; l < 4; ++l) totalCut += c[size_t(l)];
+    for (size_t v = 0; v < p.landform->grid->centre.size(); ++v)
+        for (int l = 0; l < 4; ++l)
+            reliefSum += double(p.landform->relief[v][size_t(l)]) * p.landform->grid->area[v];
+    for (const auto& sb : p.hydrology.sedimentBudgetM3) {
+        totalSedClass += sb.totalM3();
+        coarseSum += sb.volumeM3[0] + sb.volumeM3[2];
+        fineSum += sb.volumeM3[1] + sb.volumeM3[3];
+    }
+    const int landCell = grid::locateCellUnit(g, {1.0, 0.0, 0.0});
+    const auto sc = terrain::sampleStructuralContract(planet::planetTerrainContext(p), g.centre[size_t(landCell)]);
+    require(monotonicLinks > 100 && totalCut > 1.0e8 && std::abs(reliefSum - totalCut) <= 1.0e-4 * totalCut
+                && totalSedClass > 1.0e8 && coarseSum > 0.0 && fineSum > 0.0 && sc.strataCount == 1,
+            "Gate 6: live river/canyon discharge, zero double-erosion, grain-size budget, & bedrock contact verified",
+            totalSedClass, totalCut);
+}
+
+// 7. Fjord at fixed sea level: sub-cell coastline preserves allocated V_water(H) and marine connectivity.
+void gate7FjordVolumetricCoastline() {
+    const auto coarse = grid::cachedIcoGrid(3);
+    const auto detail = grid::makeDetailGrid(coarse, 5);
+    const int owner = grid::locateCellUnit(*coarse, normalized(geometry::Vec3{1.0, 0.0, 0.0}));
+    const int oceanNbr = coarse->neighbors[size_t(owner)][0];
+    std::vector<uint8_t> coarseWet(size_t(coarse->cells), 0);
+    coarseWet[size_t(oceanNbr)] = 1;
+
+    const size_t nv = detail->centre.size();
+    std::vector<landform::LandformColumn> cols(nv);
+    std::vector<landform::LandformLayers> relief(nv, landform::LandformLayers{});
+    const double seaLevel = 0.0;
+    const geometry::Vec3 seaDir = normalized(coarse->centre[size_t(oceanNbr)] - coarse->centre[size_t(owner)]);
+    for (size_t v = 0; v < nv; ++v) {
+        const int ow = detail->anchors[v].owner;
+        cols[v].solid = true;
+        cols[v].base = {5000.0f, 3000.0f, 100.0f, 50.0f};
+        if (ow == oceanNbr) {
+            cols[v].ground = -200.0f;
+            cols[v].submerged = true;
+        } else if (ow == owner) {
+            const double proj = dot(detail->centre[v] - coarse->centre[size_t(owner)], seaDir);
+            cols[v].ground = float(proj > 0.0 ? -40.0 : 120.0);
+            cols[v].coastalMarine = true;
+            cols[v].submerged = false;
+        } else {
+            cols[v].ground = 300.0f;
+        }
+    }
+    const auto owned = landform::ownedVertices(*detail, owner);
+    const double vAllocBefore = landform::volumetricMarineWaterM3(*detail, owned, cols, relief, seaLevel);
+    require(vAllocBefore > 1.0e9, "Gate 7: coastal cell starts with positive allocated marine water volume", vAllocBefore);
+
+    // Carve a deep fjord embayment into the landward side + uplift headland on the opposite flank.
+    for (int32_t v : owned) {
+        const double proj = dot(detail->centre[size_t(v)] - coarse->centre[size_t(owner)], seaDir);
+        relief[size_t(v)][0] = float(proj > -0.01 ? -110.0 : 95.0);
+    }
+    landform::projectCoastalVolumetricEquilibrium(*detail, owner, seaLevel, cols, relief, {}, coarseWet);
+    const double vAllocAfter = landform::volumetricMarineWaterM3(*detail, owned, cols, relief, seaLevel);
+    const bool connected = landform::marineSubmergedConnected(*detail, owned, cols, relief, seaLevel, coarseWet);
+    double netRock = 0.0;
+    for (int32_t v : owned) netRock += double(relief[size_t(v)][0]) * detail->area[size_t(v)];
+    const double volRelErr = std::abs(vAllocAfter - vAllocBefore) / vAllocBefore;
+    require(volRelErr < 1.0e-4 && std::abs(netRock) < 1.0e6 && connected,
+            "Gate 7: fjord preserves V_water(H), rock volume, and marine connectivity at fixed sea level",
+            volRelErr, netRock);
+}
+
+// 8. Ancient glaciation memory: occupancy, flux, AND paleoglacial ice-flow direction survive complete meltdown + checkpoint.
+void gate8AncientGlaciationMemory() {
+    auto p = makeContinentPlanet(3, 6418);
+    const auto& g = *p.grid;
+    const size_t n = size_t(g.cells);
+    p.ocean.seaLevel = -5000.0;
+    p.ocean.surfaceWater = 1.0e18;
+    p.ocean.oceanWet.assign(n, 0);
+    p.ocean.marinePoolLevel.assign(n, ocean::DryWaterLevel);
+    p.climate.precipitation.assign(n, 1.5f);
+    p.climate.temperature.assign(n, 245.0f);
+    p.climate.surfaceKelvin = 245.0;
+    p.state.co2Bar = 0.0003;
+    p.state.oxygenBar = 0.21;
+    p.ledger.iceSheetWater = 0.0;
+    p.ice.thicknessM.assign(n, 0.0f);
+    p.ice.giaEffectiveLoadM.assign(n, 0.0f);
+    p.ice.occupancyYears.assign(n, 0.0f);
+    p.ice.fluxIntegralM2.assign(n, 0.0f);
+    p.ice.flowFluxVecM2.assign(n, geometry::Vec3{});
+
+    // High polar dome sloping southward so ice flows strictly equatorward (-z tangent).
+    for (size_t i = 0; i < n; ++i) {
+        p.topography.elevation[i] = float(200.0 + 3200.0 * std::max(0.0, g.centre[i].z));
+        if (g.centre[i].z > 0.78) p.ice.thicknessM[i] = 1800.0f;
+    }
+    for (size_t i = 0; i < n; ++i)
+        p.ledger.iceSheetWater += double(p.ice.thicknessM[i]) * g.area[i] * (917.0 / 1000.0);
+
+    auto makeGlacCtx = [&]() -> glaciology::GlaciologyContext {
+        return {
+            .grid = g, .elevation = p.topography.elevation, .mantleTemp = {},
+            .geotherm = p.crust.geotherm, .precipitation = p.climate.precipitation,
+            .temperature = p.climate.temperature, .ocean = p.ocean,
+            .ice = p.ice, .iceSheetWaterM3 = p.ledger.iceSheetWater,
+            .co2Bar = p.state.co2Bar, .oxygenBar = p.state.oxygenBar,
+            .surfacePressurePa = p.state.surfacePressurePa, .surfaceKelvin = p.climate.surfaceKelvin,
+            .tropopauseKelvin = 200.0, .surfaceThermalResponse = 0.0,
+            .mantlePotentialKelvin = p.state.mantlePotentialKelvin,
+        };
+    };
+
+    // Phase 1: glacial advance & flow down the polar dome slope.
+    auto ctx1 = makeGlacCtx();
+    glaciology::stepGlaciology(ctx1, 3.0e4);
+    const geometry::Vec3 flankDir = normalized(geometry::Vec3{0.55, 0.0, 0.835});
+    const auto scGlaciated = terrain::sampleStructuralContract(planet::planetTerrainContext(p), flankDir);
+    // Expected downslope equatorward unit tangent at flankDir (decreasing z):
+    const geometry::Vec3 southRaw{0.0, 0.0, -1.0};
+    const geometry::Vec3 expectedDownslope = normalized(southRaw - flankDir * dot(southRaw, flankDir));
+    const double alignCold = dot(scGlaciated.glacialFlowDirection, expectedDownslope);
+    require(scGlaciated.iceThicknessM > 200.0f && scGlaciated.glacialOccupancyYears > 1.0e4f
+                && scGlaciated.glacialFluxIntegralM2 > 1.0e5f && alignCold > 0.85,
+            "Gate 8: active ice sheet records occupancy, flux, and downslope flow direction",
+            alignCold, scGlaciated.glacialFluxIntegralM2);
+
+    // Phase 2: warm greenhouse -> complete meltdown (thicknessM -> 0), memory MUST survive!
+    p.climate.temperature.assign(n, 318.0f);
+    p.climate.surfaceKelvin = 318.0;
+    for (int k = 0; k < 4; ++k) {
+        auto ctxWarm = makeGlacCtx();
+        glaciology::stepGlaciology(ctxWarm, 5.0e4);
+    }
+    const auto scMelted = terrain::sampleStructuralContract(planet::planetTerrainContext(p), flankDir);
+    const double alignMelted = dot(scMelted.glacialFlowDirection, expectedDownslope);
+    require(scMelted.iceThicknessM < 1.0e-3f, "Gate 8: ice sheet completely melted in warm phase", scMelted.iceThicknessM);
+    require(scMelted.glacialOccupancyYears >= scGlaciated.glacialOccupancyYears
+                && scMelted.glacialFluxIntegralM2 >= scGlaciated.glacialFluxIntegralM2
+                && alignMelted > 0.85,
+            "Gate 8: occupancy, flux, and paleoglacial flow direction survive complete meltdown",
+            alignMelted, scMelted.glacialOccupancyYears);
+
+    // Checkpoint round-trip preserves flowFluxVecM2 bit-identically.
+    const auto bytes = planet::serializePlanet(p);
+    const auto loaded = planet::deserializePlanet(bytes);
+    require(loaded.has_value() && loaded->ice.flowFluxVecM2 == p.ice.flowFluxVecM2,
+            "Gate 8: checkpoint round-trips paleoglacial ice-flow direction memory bit-identically");
+}
+
+// 9. Order-independent materialization & structural distinguishability for two regions with
+//    IDENTICAL coarse scalar averages (elevation, felsic, basalt, sediment, solidLid, temperature).
+void gate9OrderIndependenceAndDistinguishability() {
+    auto p = makeContinentPlanet(4, 6419);
+    const auto& g = *p.grid;
+    const geometry::Vec3 dirA = normalized(geometry::Vec3{1.0, 0.0, 0.0});
+    const geometry::Vec3 dirB = normalized(geometry::Vec3{-1.0, 0.0, 0.0});
+    const float deg = float(std::numbers::pi / 180.0);
+
+    // Both hemispheres have IDENTICAL coarse scalar averages (already set identically by makeContinentPlanet),
+    // but Region A (+x) carries orthogonal sandstone joint sets + layered sandstone/mudstone caprock,
+    // while Region B (-x) is unfractured homogeneous mudstone.
+    for (int i = 0; i < g.cells; ++i) {
+        const auto u = g.centre[size_t(i)];
+        auto& cf = p.tectonics.fabric.cells[size_t(i)];
+        if (u.x > 0.7) {
+            const auto east = normalized(cross(geometry::Vec3{0, 0, 1}, u));
+            const auto north = normalized(cross(u, east));
+            tectonics::recordStructuralFamily(cf, u, {
+                .strikeAxis = east, .dipRad = 88.0f * deg, .intensity = 0.90f,
+                .spacingM = 4.0f, .continuity = 0.92f, .kind = tectonics::StructuralFamilyKind::JointSet,
+            });
+            tectonics::recordStructuralFamily(cf, u, {
+                .strikeAxis = north, .dipRad = 87.0f * deg, .intensity = 0.85f,
+                .spacingM = 6.0f, .continuity = 0.88f, .kind = tectonics::StructuralFamilyKind::JointSet,
+            });
+            cf.principalAxis = east;
+            cf.anisotropy = 0.82f;
+            tectonics::depositStratigraphicUnit(cf, {
+                .unitId = 901, .lithology = tectonics::StratigraphicLithology::Mudstone,
+                .grainClass = tectonics::StratigraphicGrainClass::FelsicFine,
+                .depositionAgeYears = 1.0e8f, .thicknessM = 500.0f, .cementation = 0.15f,
+            });
+            tectonics::depositStratigraphicUnit(cf, {
+                .unitId = 902, .lithology = tectonics::StratigraphicLithology::Sandstone,
+                .grainClass = tectonics::StratigraphicGrainClass::FelsicCoarse,
+                .depositionAgeYears = 2.0e8f, .thicknessM = 200.0f, .cementation = 0.85f,
+            });
+            tectonics::updateStratigraphicBurialAndDiagenesis(cf, 288.0, 0.025, 101325.0, 0.0, east, 1.0e7);
+        } else if (u.x < -0.7) {
+            tectonics::depositStratigraphicUnit(cf, {
+                .unitId = 903, .lithology = tectonics::StratigraphicLithology::Mudstone,
+                .grainClass = tectonics::StratigraphicGrainClass::FelsicFine,
+                .depositionAgeYears = 1.0e8f, .thicknessM = 700.0f, .cementation = 0.15f,
+            });
+            tectonics::updateStratigraphicBurialAndDiagenesis(cf, 288.0, 0.025, 101325.0, 0.0, {0, 1, 0}, 1.0e7);
+        }
+    }
+
+    const int cA = grid::locateCellUnit(g, dirA), cB = grid::locateCellUnit(g, dirB);
+    require(p.topography.elevation[size_t(cA)] == p.topography.elevation[size_t(cB)]
+                && std::abs(p.crust.felsic[size_t(cA)] / g.area[size_t(cA)] - p.crust.felsic[size_t(cB)] / g.area[size_t(cB)]) < 1.0e-9
+                && p.lid.solidLid[size_t(cA)] == p.lid.solidLid[size_t(cB)],
+            "Gate 9: Region A and Region B share identical coarse scalar averages");
+
+    const auto tCtx = planet::planetTerrainContext(p);
+    // Query order 1: A then B
+    const auto scA1 = terrain::sampleStructuralContract(tCtx, dirA);
+    const auto scB1 = terrain::sampleStructuralContract(tCtx, dirB);
+    const auto colA1 = terrain::sampleTerrain(tCtx, dirA);
+    const auto colB1 = terrain::sampleTerrain(tCtx, dirB);
+    // Query order 2: B then A (strictly order-independent)
+    const auto scB2 = terrain::sampleStructuralContract(tCtx, dirB);
+    const auto scA2 = terrain::sampleStructuralContract(tCtx, dirA);
+    const auto colB2 = terrain::sampleTerrain(tCtx, dirB);
+    const auto colA2 = terrain::sampleTerrain(tCtx, dirA);
+
+    require(scA1.familyCount == scA2.familyCount && scA1.strataCount == scA2.strataCount
+                && scA1.surfaceCompetence == scA2.surfaceCompetence && scA1.anisotropy == scA2.anisotropy
+                && scB1.familyCount == scB2.familyCount && scB1.strataCount == scB2.strataCount
+                && colA1.ground == colA2.ground && colB1.ground == colB2.ground,
+            "Gate 9: materialization & structural queries are strictly order-independent");
+    require(scA1.familyCount >= 2 && scB1.familyCount == 0
+                && scA1.strataCount == 2 && scB1.strataCount == 1
+                && scA1.maxCompetenceContrast > 0.20f && scB1.maxCompetenceContrast < 0.01f
+                && scA1.surfaceCompetence > scB1.surfaceCompetence + 0.20f
+                && scA1.anisotropy > 0.70f && scB1.anisotropy < 0.05f,
+            "Gate 9: finer layers sharply distinguish Region A vs Region B despite identical coarse scalars",
+            scA1.surfaceCompetence, scB1.surfaceCompetence);
+}
+
+} // namespace
+
+void testLandscapeReconstructability() {
+    gate1OrthogonalFractureSets();
+    gate2SandstoneOverMudstone();
+    gate3PinchOutAndErosionalTruncation();
+    gate4AdvectedFossilFault();
+    gate5MultiRegionMountainBeltContinuity();
+    gate6RiverAndCanyonAcrossLayers();
+    gate7FjordVolumetricCoastline();
+    gate8AncientGlaciationMemory();
+    gate9OrderIndependenceAndDistinguishability();
+    std::cout << "  [MR-5] testLandscapeReconstructability (all 9 reference-landscape prerequisites) PASS\n";
+}

@@ -128,6 +128,7 @@ Planet evolvePlanet(uint64_t seed, double time, grid::PlanetaryGridSpec gridSpec
     planet.ice.giaEffectiveLoadM.assign(n, 0.0f);
     planet.ice.occupancyYears.assign(n, 0.0f);
     planet.ice.fluxIntegralM2.assign(n, 0.0f);
+    planet.ice.flowFluxVecM2.assign(n, geometry::Vec3{});
 
     planet.ledger.waterInventory = EarthOceanVolume * core::ranged(core::hash(core::stream(seed, 0x57415452), 1), 0.96, 1.04);
     planet.ledger.initialFelsic = 0.0;

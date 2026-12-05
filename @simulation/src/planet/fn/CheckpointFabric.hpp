@@ -137,6 +137,7 @@ inline void writeIceState(BinWriter& w, const glaciology::IceState& ice) {
     w.vecPod(ice.giaEffectiveLoadM);
     w.vecPod(ice.occupancyYears);
     w.vecPod(ice.fluxIntegralM2);
+    w.vecPod(ice.flowFluxVecM2);
 }
 
 inline bool readIceState(BinReader& r, glaciology::IceState& ice, size_t expectedCells) {
@@ -144,14 +145,21 @@ inline bool readIceState(BinReader& r, glaciology::IceState& ice, size_t expecte
     r.vecPod(ice.giaEffectiveLoadM);
     r.vecPod(ice.occupancyYears);
     r.vecPod(ice.fluxIntegralM2);
+    r.vecPod(ice.flowFluxVecM2);
     if (!r.ok) return false;
     const auto validField = [&](const std::vector<float>& v) {
         if (!v.empty() && v.size() != expectedCells) return false;
         for (float x : v) if (!std::isfinite(x)) return false;
         return true;
     };
+    const auto validVec = [&](const std::vector<geometry::Vec3>& v) {
+        if (!v.empty() && v.size() != expectedCells) return false;
+        for (const auto& q : v) if (!std::isfinite(q.x) || !std::isfinite(q.y) || !std::isfinite(q.z)) return false;
+        return true;
+    };
     return validField(ice.thicknessM) && validField(ice.giaEffectiveLoadM)
-        && validField(ice.occupancyYears) && validField(ice.fluxIntegralM2);
+        && validField(ice.occupancyYears) && validField(ice.fluxIntegralM2)
+        && validVec(ice.flowFluxVecM2);
 }
 
 } // namespace derivean::planet

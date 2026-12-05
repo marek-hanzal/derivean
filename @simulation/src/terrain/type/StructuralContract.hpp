@@ -43,6 +43,7 @@ struct StructuralContract {
     float iceThicknessM{};                   // m current grounded continental ice-sheet thickness
     float glacialOccupancyYears{};           // yr cumulative grounded ice-sheet occupancy duration
     float glacialFluxIntegralM2{};           // m^2 cumulative integrated ice flux / sliding work
+    geometry::Vec3 glacialFlowDirection{};   // unit tangent paleoglacial flow azimuth on S^2 (survives melt)
 };
 
 } // namespace derivean::terrain

@@ -51,8 +51,12 @@ OceanBiCGSTABResult solveOceanBiCGSTAB(const OceanLinearOp& op, const std::vecto
     for (size_t i = 0; i < n; ++i) r[i] = rHat[i] = rhs[i] * invNormB;
 
     constexpr double Tol = 1.0e-8;
-    constexpr int MaxIters = 400;
-    double rho = 1.0, alpha = 1.0, omega = 1.0, relRes = 1.0;
+    // Krylov condition number scales with linear basin diameter O(sqrt(N)); scale iteration cap
+    // smoothly with mesh size (zero grid.level branching) and track the best iterate against spikes.
+    const int maxIters = std::max(400, int(16.0 * std::sqrt(double(n))));
+    constexpr int MaxRestarts = 16;
+    std::vector<double> bestX(n, 0.0);
+    double rho = 1.0, alpha = 1.0, omega = 1.0, relRes = 1.0, bestRes = 1.0;
     int restarts = 0;
 
     auto restart = [&]() {
@@ -65,14 +69,15 @@ OceanBiCGSTABResult solveOceanBiCGSTAB(const OceanLinearOp& op, const std::vecto
         ++restarts;
     };
     auto finish = [&](bool conv, int iter, double res) {
+        if (!std::isfinite(res) || bestRes < res) { x = bestX; res = bestRes; conv = (res <= 1.0e-6); }
         for (size_t i = 0; i < n; ++i) x[i] *= normB;
         return OceanBiCGSTABResult{conv, iter, res};
     };
 
-    for (int iter = 1; iter <= MaxIters; ++iter) {
+    for (int iter = 1; iter <= maxIters; ++iter) {
         const double rhoNew = detDot(rHat, r, partial, workers);
         if (std::abs(rhoNew) <= 1.0e-30) {
-            if (restarts >= 4) return finish(relRes <= 1.0e-6, iter, relRes);
+            if (restarts >= MaxRestarts) return finish(relRes <= 1.0e-6, iter, relRes);
             restart();
             continue;
         }
@@ -84,7 +89,7 @@ OceanBiCGSTABResult solveOceanBiCGSTAB(const OceanLinearOp& op, const std::vecto
         op.applyFn(op.ctx, y, v, workers);
         const double rHatV = detDot(rHat, v, partial, workers);
         if (std::abs(rHatV) <= 1.0e-30) {
-            if (restarts >= 4) return finish(relRes <= 1.0e-6, iter, relRes);
+            if (restarts >= MaxRestarts) return finish(relRes <= 1.0e-6, iter, relRes);
             restart();
             continue;
         }
@@ -93,6 +98,8 @@ OceanBiCGSTABResult solveOceanBiCGSTAB(const OceanLinearOp& op, const std::vecto
         const double normS = std::sqrt(detDot(s, s, partial, workers));
         if (normS <= Tol) {
             for (size_t i = 0; i < n; ++i) x[i] += alpha * y[i];
+            bestRes = normS;
+            bestX = x;
             return finish(true, iter, normS);
         }
         for (size_t i = 0; i < n; ++i) z[i] = invDiag[i] * s[i];
@@ -105,13 +112,23 @@ OceanBiCGSTABResult solveOceanBiCGSTAB(const OceanLinearOp& op, const std::vecto
         }
         rho = rhoNew;
         relRes = std::sqrt(detDot(r, r, partial, workers));
+        if (relRes < bestRes) {
+            bestRes = relRes;
+            bestX = x;
+        }
         if (relRes <= Tol) return finish(true, iter, relRes);
-        if (std::abs(omega) <= 1.0e-30) {
-            if (restarts >= 4) return finish(relRes <= 1.0e-6, iter, relRes);
+        if (std::abs(omega) <= 1.0e-30 || (!std::isfinite(relRes) || relRes > 1.0e6 * bestRes)) {
+            if (restarts >= MaxRestarts) return finish(relRes <= 1.0e-6, iter, relRes);
+            if (!std::isfinite(relRes) || relRes > 1.0e6 * bestRes) {
+                x = bestX;
+                op.applyFn(op.ctx, x, v, workers);
+                for (size_t i = 0; i < n; ++i) r[i] = rhs[i] * invNormB - v[i];
+                relRes = std::sqrt(detDot(r, r, partial, workers));
+            }
             restart();
         }
     }
-    return finish(relRes <= 1.0e-6, MaxIters, relRes);
+    return finish(relRes <= 1.0e-6, maxIters, relRes);
 }
 
 } // namespace derivean::ocean

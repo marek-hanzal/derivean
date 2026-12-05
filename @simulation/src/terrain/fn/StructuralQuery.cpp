@@ -56,6 +56,7 @@ StructuralContract sampleStructuralContract(const TerrainContext& ctx, const gri
                                             geometry::Vec3 unitDir) {
     StructuralContract out{};
     const grid::IcoGrid& grid = ctx.grid;
+    const geometry::Vec3 u = normalized(unitDir);
     if (ctx.ice) {
         if (ctx.ice->thicknessM.size() == std::size_t(grid.cells))
             out.iceThicknessM = grid::sampleField(ctx.ice->thicknessM, tri);
@@ -63,14 +64,22 @@ StructuralContract sampleStructuralContract(const TerrainContext& ctx, const gri
             out.glacialOccupancyYears = grid::sampleField(ctx.ice->occupancyYears, tri);
         if (ctx.ice->fluxIntegralM2.size() == std::size_t(grid.cells))
             out.glacialFluxIntegralM2 = grid::sampleField(ctx.ice->fluxIntegralM2, tri);
+        if (ctx.ice->flowFluxVecM2.size() == std::size_t(grid.cells)) {
+            geometry::Vec3 qSum{};
+            for (int k = 0; k < 3; ++k) {
+                const geometry::Vec3 v = ctx.ice->flowFluxVecM2[std::size_t(tri.v[k])];
+                if (tri.w[k] > 0.0 && dot(v, v) > 0.0)
+                    qSum = qSum + tectonics::parallelTransportTangentS2(v, grid.centre[std::size_t(tri.v[k])], u) * tri.w[k];
+            }
+            const geometry::Vec3 qTan = qSum - u * dot(qSum, u);
+            if (dot(qTan, qTan) > 1.0e-24) out.glacialFlowDirection = normalized(qTan);
+        }
     }
     if (!ctx.structuralFabric) return out;
     const auto& fabric = *ctx.structuralFabric;
     const auto& cells = fabric.cells;
     const auto& edges = fabric.edges;
     if (cells.size() != std::size_t(grid.cells)) return out;
-
-    const geometry::Vec3 u = normalized(unitDir);
     const int domIdx = int(std::max_element(tri.w.begin(), tri.w.end()) - tri.w.begin());
     const std::size_t domCell = std::size_t(tri.v[domIdx]);
 

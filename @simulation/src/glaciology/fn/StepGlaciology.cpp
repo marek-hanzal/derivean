@@ -31,6 +31,7 @@ void ensureIceStateSize(IceState& ice, size_t n) {
     if (ice.giaEffectiveLoadM.size() != n) ice.giaEffectiveLoadM.assign(n, 0.0f);
     if (ice.occupancyYears.size() != n) ice.occupancyYears.assign(n, 0.0f);
     if (ice.fluxIntegralM2.size() != n) ice.fluxIntegralM2.assign(n, 0.0f);
+    if (ice.flowFluxVecM2.size() != n) ice.flowFluxVecM2.assign(n, geometry::Vec3{});
 }
 
 void applyMarineWaterTransfer(ocean::OceanState& ocean, double deltaIceWaterM3, bool localSurface) {
@@ -79,6 +80,7 @@ void clearIceState(IceState& ice, size_t cellCount) {
     ice.giaEffectiveLoadM.assign(cellCount, 0.0f);
     ice.occupancyYears.assign(cellCount, 0.0f);
     ice.fluxIntegralM2.assign(cellCount, 0.0f);
+    ice.flowFluxVecM2.assign(cellCount, geometry::Vec3{});
 }
 
 double stepGlaciology(GlaciologyContext& ctx, double dtYears, core::Workers* workers) {
@@ -213,7 +215,8 @@ double stepGlaciology(GlaciologyContext& ctx, double dtYears, core::Workers* wor
         });
 
         stepShallowIceFlow(grid, ctx.elevation, ws.submergedMask, refElev, ws.iceSurfTempK, ws.geothermalWm2,
-                           ws.hIceM, ctx.ice.fluxIntegralM2, dtSub, ws.sia, workers, ws.basalWarmFactor);
+                           ws.hIceM, ctx.ice.fluxIntegralM2, dtSub, ws.sia, workers, ws.basalWarmFactor,
+                           ctx.ice.flowFluxVecM2);
         forGlacierCells(n, workers, [&](int begin, int end) {
             for (int c = begin; c < end; ++c)
                 if (ws.hIceM[size_t(c)] > GroundedIceOccupancyThresholdM) ctx.ice.occupancyYears[size_t(c)] += float(dtSub);

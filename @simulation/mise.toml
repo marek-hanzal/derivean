@@ -33,9 +33,13 @@ description = "Build the standalone world simulation, its diagnostics tool and i
 depends = ["configure"]
 run = "xmake build --yes terra simulation-tests"
 
+[tasks.hygiene]
+description = "Run the static architectural hygiene gate across all 34 domains and @engine/@render/@app"
+run = "node test/hygiene.mjs"
+
 [tasks.test]
-description = "Run the fast (< 30 s) unit, paper-benchmark, and coupled micro-domain contract checks"
-depends = ["build"]
+description = "Run the static hygiene gate and fast (< 25 s) unit, paper-benchmark, contract, and invariance suites"
+depends = ["build", "hygiene"]
 run = "node test/groups.mjs ../.out/simulation/build"
 
 [tasks.test-deep]

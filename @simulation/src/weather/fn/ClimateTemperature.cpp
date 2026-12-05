@@ -47,7 +47,7 @@ void evaluateClimate(ClimateContext& ctx, const SpectralAir* air,
     const double omega = ctx.mantleOmega > 0.0 ? ctx.mantleOmega : 7.292115e-5;
     const double hadleyRad = std::max(0.02, ocean::hadleyLatitudeRad(omega));
     const std::shared_ptr<const StaticClimateTable> climateTablePtr =
-        (grid.level >= 0 && grid.level <= 7) ? climateTableFor(grid, hadleyRad, workers) : nullptr;
+        (grid.cells > 0) ? climateTableFor(grid, hadleyRad, workers) : nullptr;
     const StaticClimateTable* staticTable = climateTablePtr.get();
     const double effHadleyRad = staticTable ? staticTable->hadleyRad : hadleyRad;
     const bool useStaticUpwind = (air == nullptr) && (staticTable != nullptr);

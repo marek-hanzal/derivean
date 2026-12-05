@@ -15,6 +15,7 @@
 #include <array>
 #include <cmath>
 #include <mutex>
+#include <unordered_map>
 #include <numbers>
 #include <vector>
 
@@ -119,11 +120,10 @@ std::shared_ptr<const StaticClimateTable> climateTableFor(const grid::IcoGrid& g
     };
     static std::mutex tableMutex;
     static uint64_t lruClock = 0;
-    static std::array<LevelCache, 8> caches;
-    const size_t lvl = size_t(std::clamp(grid.level, 0, 7));
+    static std::unordered_map<int, LevelCache> caches;
     {
         std::lock_guard<std::mutex> lock(tableMutex);
-        auto& cache = caches[lvl];
+        auto& cache = caches[grid.cells];
         if (bucket == ModernBucket) {
             if (cache.modern) return cache.modern;
         } else {
@@ -172,7 +172,7 @@ std::shared_ptr<const StaticClimateTable> climateTableFor(const grid::IcoGrid& g
     else traceUpwind(0, grid.cells);
 
     std::lock_guard<std::mutex> lock(tableMutex);
-    auto& cache = caches[lvl];
+    auto& cache = caches[grid.cells];
     if (bucket == ModernBucket) {
         if (!cache.modern) cache.modern = tbl;
         return cache.modern;

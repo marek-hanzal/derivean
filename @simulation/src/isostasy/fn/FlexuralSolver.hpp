@@ -16,7 +16,7 @@ namespace derivean::isostasy {
 struct FlexMultigridHierarchy;
 
 struct FlexWorkspace {
-    int cachedLevel{-1};
+    int cachedCells{-1};
     std::vector<std::array<int32_t, 6>> nbrs;
     std::vector<std::array<double, 6>> baseWeights;
     std::vector<std::array<double, 6>> weights;

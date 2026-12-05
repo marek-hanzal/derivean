@@ -26,6 +26,9 @@ bool isPlanetStateFinite(const Planet& p) noexcept {
     for (const auto& v : p.lid.velocity) {
         if (!std::isfinite(v.x) || !std::isfinite(v.y) || !std::isfinite(v.z)) return false;
     }
+    for (const auto& q : p.ice.flowFluxVecM2) {
+        if (!std::isfinite(q.x) || !std::isfinite(q.y) || !std::isfinite(q.z)) return false;
+    }
     return true;
 }
 

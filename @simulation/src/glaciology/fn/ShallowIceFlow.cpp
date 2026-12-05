@@ -85,7 +85,8 @@ void evaluateConductances(const grid::IcoGrid& grid, std::span<const float> bedE
 double applyImplicitFluxes(const grid::IcoGrid& grid, std::span<const float> bedElevationM,
                            std::span<const uint8_t> oceanWet, double seaLevelM, double dtSub,
                            ShallowIceScratch& sc, std::span<double> hOut,
-                           std::span<float> fluxIntegralM2, bool recordMetrics, core::Workers* workers) {
+                           std::span<float> fluxIntegralM2, std::span<geometry::Vec3> flowFluxVecM2,
+                           bool recordMetrics, core::Workers* workers) {
     const size_t n = size_t(grid.cells), nEdges = grid.edges.size();
     const bool hasWet = oceanWet.size() == n;
     auto evalEdgeVol = [&](int begin, int end) {
@@ -130,7 +131,9 @@ double applyImplicitFluxes(const grid::IcoGrid& grid, std::span<const float> bed
         for (int c = begin; c < end; ++c) {
             const size_t i = size_t(c);
             const bool wetI = hasWet && oceanWet[i] != 0;
+            const geometry::Vec3 u = grid.centre[i];
             double netVol = 0.0, unitFluxM2 = 0.0;
+            geometry::Vec3 fluxVec{};
             for (uint8_t k = 0; k < grid.degree[i]; ++k) {
                 const size_t eIdx = size_t(grid.cellEdges[i][k]);
                 const grid::IcoEdge& e = grid.edges[eIdx];
@@ -139,7 +142,11 @@ double applyImplicitFluxes(const grid::IcoGrid& grid, std::span<const float> bed
                 const size_t donor = raw > 0.0 ? size_t(e.left) : size_t(e.right);
                 const double scaled = raw * sc.cellScale[donor];
                 netVol += (e.left == c) ? -scaled : scaled;
-                if (recordMetrics) unitFluxM2 += std::abs(scaled) / std::max(1.0, e.length);
+                if (recordMetrics) {
+                    const double qLen = scaled / std::max(1.0, e.length);
+                    unitFluxM2 += std::abs(qLen);
+                    fluxVec = fluxVec + (e.normal - u * dot(e.normal, u)) * (0.5 * qLen);
+                }
             }
             if (wetI) {
                 sc.calvedByCell[i] = recordMetrics ? std::max(0.0, netVol) : 0.0;
@@ -149,6 +156,8 @@ double applyImplicitFluxes(const grid::IcoGrid& grid, std::span<const float> bed
                 hOut[i] = std::max(0.0, sc.hPrev[i] + netVol / grid.area[i]);
                 if (recordMetrics && fluxIntegralM2.size() == n && unitFluxM2 > 0.0)
                     fluxIntegralM2[i] += float(0.5 * unitFluxM2);
+                if (recordMetrics && flowFluxVecM2.size() == n && unitFluxM2 > 0.0)
+                    flowFluxVecM2[i] = flowFluxVecM2[i] + fluxVec;
             }
         }
     };
@@ -167,7 +176,8 @@ ShallowIceStepResult stepShallowIceFlow(const grid::IcoGrid& grid, std::span<con
                                         std::span<const double> iceSurfTempK, std::span<const double> geothermalWm2,
                                         std::span<double> hIceM, std::span<float> fluxIntegralM2, double dtYears,
                                         ShallowIceScratch& sc, core::Workers* workers,
-                                        std::span<const double> basalWarmFactor) {
+                                        std::span<const double> basalWarmFactor,
+                                        std::span<geometry::Vec3> flowFluxVecM2) {
     const size_t n = size_t(grid.cells), nEdges = grid.edges.size();
     if (!(dtYears > 0.0) || n == 0 || nEdges == 0) return {};
 
@@ -219,14 +229,14 @@ ShallowIceStepResult stepShallowIceFlow(const grid::IcoGrid& grid, std::span<con
 
         // Picard predictor (implicit Backward Euler at h^n) -> midpoint conductance -> implicit corrector.
         result.totalCgIterations += solveShallowIceImplicitStep(grid, bedElevationM, oceanWet, seaLevelM, dtSub, sc, workers);
-        applyImplicitFluxes(grid, bedElevationM, oceanWet, seaLevelM, dtSub, sc, sc.hTrial, {}, false, workers);
+        applyImplicitFluxes(grid, bedElevationM, oceanWet, seaLevelM, dtSub, sc, sc.hTrial, {}, {}, false, workers);
         for (size_t i = 0; i < n; ++i) sc.hMid[i] = 0.5 * (sc.hPrev[i] + sc.hTrial[i]);
 
         evaluateConductances(grid, bedElevationM, oceanWet, seaLevelM, iceSurfTempK, geothermalWm2,
                              sc.hMid, basalWarmFactor, sc, workers);
         result.totalCgIterations += solveShallowIceImplicitStep(grid, bedElevationM, oceanWet, seaLevelM, dtSub, sc, workers);
         result.calvedIceVolM3 += applyImplicitFluxes(grid, bedElevationM, oceanWet, seaLevelM, dtSub, sc, hIceM,
-                                                     fluxIntegralM2, true, workers);
+                                                     fluxIntegralM2, flowFluxVecM2, true, workers);
         ++result.substepsUsed;
     }
     return result;

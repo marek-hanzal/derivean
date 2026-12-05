@@ -8,33 +8,35 @@
 #include "grid/fn/IcoGrid.hpp"
 
 #include <algorithm>
-#include <array>
 #include <cmath>
+#include <memory>
 #include <mutex>
 #include <numbers>
+#include <unordered_map>
 
 namespace derivean::coast {
 
 const std::vector<FetchSegment>& cachedFetchSegments(const grid::IcoGrid& grid) {
-    static std::array<std::once_flag, 8> flags;
-    static std::array<std::vector<FetchSegment>, 8> table;
-    const size_t lvl = size_t(std::clamp(grid.level, 0, 7));
-    std::call_once(flags[lvl], [&] {
+    static std::mutex tableMutex;
+    static std::unordered_map<int, std::unique_ptr<std::vector<FetchSegment>>> table;
+    std::lock_guard<std::mutex> lock(tableMutex);
+    auto& entry = table[grid.cells];
+    if (!entry) {
+        entry = std::make_unique<std::vector<FetchSegment>>();
         const double halfCircle = std::numbers::pi * geometry::PlanetRadius;
         // Nyquist sampling of the Voronoi grid (Δs = 0.5 h; Shannon 1949) resolves every
         // discrete island and strait represented on the mesh without arbitrary fixed cutoffs.
         const double step = 0.5 * grid.meanSpacing;
-        auto& segments = table[lvl];
-        segments.reserve(size_t(halfCircle / step) + 1);
+        entry->reserve(size_t(halfCircle / step) + 1);
         for (double distance = 0.0; distance < halfCircle;) {
             const double length = std::min(step, halfCircle - distance);
             double sine, cosine;
             core::exact::sincos((distance + 0.5 * length) / geometry::PlanetRadius, sine, cosine);
-            segments.push_back({length, sine, cosine});
+            entry->push_back({length, sine, cosine});
             distance += length;
         }
-    });
-    return table[lvl];
+    }
+    return *entry;
 }
 
 double traceFetch(const grid::IcoGrid& grid, const std::vector<MarineSurface>& sea,

@@ -477,9 +477,9 @@ void probe3SpatialBasaltWeathering() {
     const auto bytes = planet::serializePlanet(pWarm);
     const auto hdr = planet::peekCheckpoint(bytes);
     const auto loaded = planet::deserializePlanet(bytes);
-    require(hdr.has_value() && hdr->schemaVersion == 28 && loaded.has_value()
+    require(hdr.has_value() && hdr->schemaVersion == planet::CheckpointSchemaVersion && loaded.has_value()
                 && loaded->carbon.reactiveSeafloorCaCellMol == pWarm.carbon.reactiveSeafloorCaCellMol,
-            "Checkpoint v28 round-trips reactiveSeafloorCaCellMol bit-identically",
+            "Checkpoint round-trips reactiveSeafloorCaCellMol bit-identically",
             hdr ? double(hdr->schemaVersion) : -1.0);
     std::cout << "  [Carbon] SpatialBasalt PASS (warm/cold ratio=" << (stepWarm.marineMol / stepCold.marineMol)
               << "x, schema=v" << hdr->schemaVersion << ")\n";
