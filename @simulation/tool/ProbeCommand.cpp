@@ -127,11 +127,12 @@ int probeCommand(const Arguments& args) {
     }
     const double requestedAge = (!explicitCkpt || hasExplicitAge) ? targetAge : planet.time;
     const bool shouldAdvance = !args.has("no-advance") && (!explicitCkpt || hasExplicitAge);
+    const bool exactHit = !shouldAdvance || !(planet.time + 1.0 < targetAge);
     bool completed = true;
     bool changed = false;
     double elapsedYears = 0.0;
     std::string haltReason;
-    if (shouldAdvance && planet.time + 1.0 < targetAge) {
+    if (!exactHit) {
         changed = planet::advanceGeology(planet, targetAge, &workers, {}, nullptr, &elapsedYears);
         if (!planet.lastGeologyStatus.committed && planet.lastGeologyStatus.reason != planet::GeologyFailureReason::None) {
             completed = false;
@@ -140,9 +141,10 @@ int probeCommand(const Arguments& args) {
     }
     if (!args.has("no-publish")) {
         // Share the exact publish policy with seekPlanet and WorldLoader: preserve genuine
-        // epoch-matched published surfaces, publish stale/raw cadence checkpoints, and keep
+        // epoch-matched published surfaces, keep inter-step pendingYears on zero-commit forward
+        // seeks (resetting only on exactHit), publish stale/raw cadence checkpoints, and keep
         // SST thermal memory on short forward seeks.
-        planet::publishSurfaceForSeek(planet, changed, elapsedYears, &workers);
+        planet::publishSurfaceForSeek(planet, changed, elapsedYears, exactHit, &workers);
     }
     if (completed) {
         if (const std::string savePath = args.text("save-checkpoint", ""); !savePath.empty())

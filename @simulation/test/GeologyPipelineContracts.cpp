@@ -2,6 +2,7 @@
 #include "core/service/Workers.hpp"
 #include "geometry/constant/Sphere.hpp"
 #include "grid/fn/IcoGrid.hpp"
+#include "isostasy/fn/SurfaceElevation.hpp"
 #include "planet/fn/Checkpoint.hpp"
 #include "planet/fn/DeepEarthContext.hpp"
 #include "planet/fn/GeologyPipeline.hpp"
@@ -13,11 +14,14 @@
 #include "tectonics/fn/Crust.hpp"
 #include "terrain/fn/Terrain.hpp"
 #include "../tool/Arguments.hpp"
+#include "../tool/ForensicCheckpoint.hpp"
 #include "../tool/ForensicSample.hpp"
 #include "../tool/TraceObserver.hpp"
 
 #include <cmath>
 #include <cstdio>
+#include <cstring>
+#include <filesystem>
 #include <iostream>
 #include <set>
 #include <string>
@@ -89,7 +93,7 @@ void testContractVerifier() {
 
     const auto& def = planet::defaultGeologyPipeline();
     require(def.valid, "default canonical pipeline must validate");
-    require(def.nodes.size() == 32, "canonical pipeline must have 32 nodes");
+    require(def.nodes.size() == 33, "canonical pipeline must have 33 nodes");
     require(!planet::formatGeologyPipeline(def, false).empty(), "text dump must be non-empty");
     require(planet::formatGeologyPipeline(def, true).find("flowchart TD") == 0, "mermaid dump must start with flowchart TD");
 
@@ -258,8 +262,44 @@ void testBitExactAndSubStagesAndAblation() {
         require(st.committed && st.retriesUsed == 1, "fault-injected step must succeed on dt/2 retry");
         require(robs.attemptsStarted == 2 && robs.attemptsRolledBack == 1 && robs.attemptsCommitted == 1,
                 "observer must receive 1 rolled-back attempt and 1 committed attempt");
-        require(robs.committedNodes > 0 && robs.committedNodes <= 32, "committed attempt records single-step nodes only");
+        require(robs.committedNodes > 0 && robs.committedNodes <= 33, "committed attempt records single-step nodes only");
         checkConservation(pRetry, "retry-committed");
+    }
+
+    // 4b. Snowball deglaciation without impact through commit: shelf sediment transfer MUST trigger
+    // equilibrate.postSnowballCap so committed topography/water match the new crustal load.
+    {
+        planet::Planet pSnow = base;
+        pSnow.state.snowballActive = true;
+        const size_t nCells = size_t(pSnow.grid->cells);
+        for (size_t i = 0; i < nCells; ++i) {
+            const double depth = pSnow.ocean.seaLevel - double(pSnow.topography.elevation[i]);
+            if (depth <= 0.0) {
+                pSnow.ice.occupancyYears[i] = std::max(pSnow.ice.occupancyYears[i], 2.0e5f);
+                const double addF = std::min(pSnow.ledger.interiorFelsic * 0.01, 200.0 * pSnow.grid->area[i]);
+                if (addF > 0.0) { pSnow.crust.sediment[i] += addF; pSnow.ledger.interiorFelsic -= addF; }
+                const double addB = std::min(pSnow.ledger.interiorBasalt * 1e-4, 200.0 * pSnow.grid->area[i]);
+                if (addB > 0.0) { pSnow.crust.basaltSediment[i] += addB; pSnow.ledger.interiorBasalt -= addB; }
+            }
+        }
+        const auto noImpPlan = planet::compileGeologyPipeline({{"impacts"}});
+        require(noImpPlan.valid, "no-impacts plan must compile");
+        RecordingObserver snowObs;
+        const auto st = planet::stepSingleGeologyWithPipeline(pSnow, 3.5e6, noImpPlan, &snowObs, &w4);
+        require(st.committed, "no-impact snowball deglaciation step must commit");
+        const bool ranCap = std::find(snowObs.executedIds.begin(), snowObs.executedIds.end(), "carbon.snowballCap") != snowObs.executedIds.end();
+        const bool ranEq = std::find(snowObs.executedIds.begin(), snowObs.executedIds.end(), "equilibrate.postSnowballCap") != snowObs.executedIds.end();
+        const bool ranImpEq = std::find(snowObs.executedIds.begin(), snowObs.executedIds.end(), "equilibrate.postImpact") != snowObs.executedIds.end();
+        require(ranCap && ranEq && !ranImpEq, "no-impact snowball deglaciation must execute carbon.snowballCap + equilibrate.postSnowballCap");
+        checkConservation(pSnow, "snowball-deglaciation-no-impact");
+        // Verify committed elevation already reflects the post-transfer load (re-solving flexure changes elevation <= 1 m).
+        const auto elevBefore = pSnow.topography.elevation;
+        planet::Planet pCheck = pSnow;
+        const auto fl = isostasy::updateElevation(planet::planetElevationContext(pCheck), &w4);
+        double maxElevDrift = 0.0;
+        for (size_t i = 0; i < elevBefore.size(); ++i)
+            maxElevDrift = std::max(maxElevDrift, std::abs(double(pCheck.topography.elevation[i]) - double(elevBefore[i])));
+        require(fl.converged && maxElevDrift <= 1.0, "post-snowball-cap elevation must already be equilibrated with transferred shelf sediment");
     }
 
     // 5. Process-node ablation conservation gate (<= 1e-12 across every Process group).
@@ -298,7 +338,7 @@ void testBitExactAndSubStagesAndAblation() {
         require(std::isfinite(bd.dominantCellElevM) && std::isfinite(bd.triAiryM),
                 "TerrainBreakdown must populate matched-support dominantCellElevM and triAiryM");
     }
-    std::cout << "  [MR-8] GeologyPipelineContracts PASS (32 nodes, subStages=" << obs4.subStages.size()
+    std::cout << "  [MR-8] GeologyPipelineContracts PASS (33 nodes, subStages=" << obs4.subStages.size()
               << ", maxLfSubDelta=" << obs4.maxLandformSubstageAbsDeltaM << " m, 9 process ablations <=1e-12, 1v4 bit-exact, maxBreakdownErr=" << maxSumErr << " m)\n";
 }
 
@@ -411,7 +451,7 @@ void testCliArgumentsAndStagedLandformSampling() {
             && std::abs(moveObs.accum.at("landform.reconcile").lagDChannelM) < 1e-6,
             "reconcile must not record fictitious infill or re-excavation when indexing moved cut");
 
-    // Verify basalt-only and sediment-only stages pass per-commit timeline filter and export exact deltas.
+    // Verify basalt-only, felsic-sediment-only, and basaltic-sediment-only stages pass per-commit timeline filter and Lagrangian accounting.
     forensic::TraceObserver matObs;
     matObs.eulerCell = 0; matObs.eulerU = uA;
     matObs.lagCell = 0; matObs.lagU = uA;
@@ -426,36 +466,81 @@ void testCliArgumentsAndStagedLandformSampling() {
         matObs.beforeNode(p, evS);
         p.crust.sediment[0] += 0.125 * cellAreaKm;
         matObs.afterNode(p, evS);
+        planet::GeologyNodeEvent evBS{"coast.erodeCoasts", "surface_wet_land", planet::GeologyNodeKind::Process, false, true, 0, 1.0e6, -1, nullptr};
+        matObs.beforeNode(p, evBS);
+        p.crust.basaltSediment[0] += 0.15 * cellAreaKm;
+        matObs.afterNode(p, evBS);
     }
     matObs.onAttemptEnd(p, true);
-    require(matObs.lastStepStages.size() == 2
+    require(matObs.lastStepStages.size() == 3
             && std::abs(matObs.lastStepStages[0].eulDBasaltKm - 0.25) < 1e-6
-            && std::abs(matObs.lastStepStages[1].eulDSedKm - 0.125) < 1e-6,
-            "basalt-only and sediment-only stages must be retained in sparse per-commit timeline with exact deltas");
+            && std::abs(matObs.lastStepStages[1].eulDSedKm - 0.125) < 1e-6
+            && std::abs(matObs.lastStepStages[2].eulDBasaltSedKm - 0.15) < 1e-6
+            && std::abs(matObs.accum.at("coast.erodeCoasts").lagDBasaltSedKm - 0.15) < 1e-6,
+            "basalt-only, felsic-sediment-only, and basaltic-sediment-only stages must be retained with exact deltas");
+    forensic::TransportDelta td{};
+    td.add(forensic::sampleCellForensic(p, 1, p.grid->centre[1]), forensic::sampleCellForensic(p, 0, p.grid->centre[0]));
+    require(td.dBasaltSedKm > 0.14, "TransportDelta must account for basaltic sediment cell-shift transport");
 
-    // Verify raw cadence checkpoint (stale publishedSurfaceAgeYears) vs published exact-hit checkpoint round-trip.
+    // Verify raw cadence checkpoint vs published exact-hit vs zero-commit forward seek (preserving pendingYears).
     planet::Planet pBase = planet::evolvePlanet(42, 0.0, grid::PlanetaryGridSpec{2, 2, 4});
     require(planet::hasPublishedSurface(pBase) && pBase.publishedSurfaceAgeYears == 0.0,
             "fresh evolvePlanet(t=0) must mark publishedSurfaceAgeYears == 0");
     planet::Planet pRaw = pBase;
-    pRaw.time = 5.0e6; // simulates raw cadence checkpoint saved mid-evolution before publishSurfaceInternal
+    pRaw.time = 5.0e6;
     const auto rawRt = planet::deserializePlanet(planet::serializePlanet(pRaw));
     require(rawRt.has_value() && !planet::hasPublishedSurface(*rawRt),
             "raw cadence checkpoint with stale publishedSurfaceAgeYears must NOT report hasPublishedSurface");
     planet::Planet pRawPub = *rawRt;
-    planet::publishSurfaceForSeek(pRawPub, false, 0.0);
+    planet::publishSurfaceForSeek(pRawPub, false, 0.0, true);
     require(planet::hasPublishedSurface(pRawPub) && pRawPub.publishedSurfaceAgeYears == 5.0e6,
             "publishSurfaceForSeek must publish stale raw cadence checkpoint and stamp publishedSurfaceAgeYears");
 
     planet::Planet pExact = pRawPub;
-    pExact.ocean.seaSurfaceTemp[0] = 311.25f; // distinct non-equilibrium published SST marker
+    pExact.ocean.seaSurfaceTemp[0] = 311.25f;
+    pExact.nextStepYears = 3.5e6;
     const auto exactRt = planet::deserializePlanet(planet::serializePlanet(pExact));
     require(exactRt.has_value() && planet::hasPublishedSurface(*exactRt),
             "published checkpoint round-trip must retain publishedSurfaceAgeYears == time");
-    planet::Planet pExactAfter = *exactRt;
-    planet::publishSurfaceForSeek(pExactAfter, false, 0.0);
-    require(pExactAfter.ocean.seaSurfaceTemp[0] == 311.25f,
-            "exact-hit publishSurfaceForSeek must preserve already-published surface without zero-time overwrite");
+    // Forward seek between steps (0 commits): pendingYears must match seekPlanet rather than being wiped.
+    const double betweenTarget = pExact.time + 1.0e6;
+    const planet::Planet gameSeek = planet::seekPlanet(*exactRt, betweenTarget);
+    planet::Planet probeSeek = *exactRt;
+    double elapsed = 0.0;
+    const bool probeChanged = planet::advanceGeology(probeSeek, betweenTarget, nullptr, {}, nullptr, &elapsed);
+    planet::publishSurfaceForSeek(probeSeek, probeChanged, elapsed, false);
+    require(!probeChanged && std::abs(probeSeek.pendingYears - 1.0e6) < 1.0
+            && std::abs(probeSeek.pendingYears - gameSeek.pendingYears) < 1.0
+            && probeSeek.ocean.seaSurfaceTemp[0] == 311.25f,
+            "zero-commit forward probe must preserve inter-step pendingYears identically to seekPlanet");
+    // Genuine exact hit clears stale pendingYears while preserving the published surface.
+    planet::Planet pExactAfter = probeSeek;
+    planet::publishSurfaceForSeek(pExactAfter, false, 0.0, true);
+    require(pExactAfter.pendingYears == 0.0 && pExactAfter.ocean.seaSurfaceTemp[0] == 311.25f,
+            "exact-hit publishSurfaceForSeek must clear stale pendingYears while preserving published surface");
+
+    // Verify v35 upgrade cache fails closed with actionable error instead of silent t=0 full replay.
+    namespace fs = std::filesystem;
+    const fs::path legacyDir = fs::path(".out") / "tmp_mr8_v35_cache";
+    std::error_code ec;
+    fs::remove_all(legacyDir, ec);
+    {
+        std::vector<uint8_t> fakeV35(64, 0);
+        std::memcpy(fakeV35.data(), "DRVC", 4);
+        const uint32_t oldSchema = 35u, phys = planet::PhysicsModelVersion;
+        const uint64_t seed42 = 42u;
+        std::memcpy(fakeV35.data() + 4, &oldSchema, 4);
+        std::memcpy(fakeV35.data() + 8, &phys, 4);
+        std::memcpy(fakeV35.data() + 12, &seed42, 8);
+        require(forensic::writeBytes(legacyDir / "v35_p19" / "s42_y100000000.drvc", fakeV35), "write synthetic v35 file");
+        const std::string dirStr = legacyDir.string();
+        const Arguments aLegacy = parseArgs({"terra", "probe", "--seed", "42", "--age", "1e8", "--checkpoint-dir", dirStr.c_str()});
+        std::string errMsg;
+        const auto res = forensic::resolvePlanetForForensics(aLegacy, 1.0e8, nullptr, errMsg);
+        require(!res.has_value() && errMsg.find("v35") != std::string::npos && errMsg.find("--fresh") != std::string::npos,
+                "v35-only upgrade cache must fail closed with actionable v35 + --fresh message instead of silent replay");
+    }
+    fs::remove_all(legacyDir, ec);
 }
 
 } // namespace

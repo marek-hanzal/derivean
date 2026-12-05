@@ -162,7 +162,7 @@ Planet seekPlanet(const Planet& checkpoint, double time, core::Workers* workers,
     const bool changed = advanceGeology(planet, time, workers, onProgress, cancel, &elapsedYears);
     if (!cancel || !cancel->load(std::memory_order_relaxed)) {
         if (changed) {
-            publishSurfaceForSeek(planet, true, elapsedYears, workers);
+            publishSurfaceForSeek(planet, true, elapsedYears, false, workers);
         } else if (!hasPublishedSurface(planet)) {
             publishSurfaceInternal(planet, workers, 0.0);
         }

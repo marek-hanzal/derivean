@@ -17,19 +17,20 @@ struct StageDeltaAccum {
     bool isSubStage{false};
     int calls{0};
     uint64_t totalUs{0};
-    double eulDElevM{}, eulDFelsicKm{}, eulDBasaltKm{}, eulDSedKm{}, eulDDamage{}, eulDLandformM{}, eulDChannelM{};
-    double lagDElevM{}, lagDFelsicKm{}, lagDBasaltKm{}, lagDSedKm{}, lagDDamage{}, lagDLandformM{}, lagDChannelM{};
+    double eulDElevM{}, eulDFelsicKm{}, eulDBasaltKm{}, eulDSedKm{}, eulDBasaltSedKm{}, eulDDamage{}, eulDLandformM{}, eulDChannelM{};
+    double lagDElevM{}, lagDFelsicKm{}, lagDBasaltKm{}, lagDSedKm{}, lagDBasaltSedKm{}, lagDDamage{}, lagDLandformM{}, lagDChannelM{};
     double maxConsErr{};
 };
 
 struct TransportDelta {
-    double dElevM{}, dFelsicKm{}, dBasaltKm{}, dSedKm{}, dDamage{}, dLandformM{}, dChannelM{};
+    double dElevM{}, dFelsicKm{}, dBasaltKm{}, dSedKm{}, dBasaltSedKm{}, dDamage{}, dLandformM{}, dChannelM{};
 
     void add(const CellForensicSample& before, const CellForensicSample& after) noexcept {
         dElevM += (after.elevationM - before.elevationM);
         dFelsicKm += (after.felsicKm - before.felsicKm);
         dBasaltKm += (after.basaltKm - before.basaltKm);
         dSedKm += (after.sedimentKm - before.sedimentKm);
+        dBasaltSedKm += (after.basaltSedimentKm - before.basaltSedimentKm);
         dDamage += (after.damage - before.damage);
         dLandformM += (after.landformReliefM - before.landformReliefM);
         dChannelM += (after.channelReliefM - before.channelReliefM);
@@ -40,8 +41,8 @@ struct TimelineStageDelta {
     std::string id;
     std::string parent;
     bool sub{false};
-    double eulDElevM{}, eulDFelsicKm{}, eulDBasaltKm{}, eulDSedKm{}, eulDDamage{}, eulDLandformM{}, eulDChannelM{};
-    double lagDElevM{}, lagDFelsicKm{}, lagDBasaltKm{}, lagDSedKm{}, lagDDamage{}, lagDLandformM{}, lagDChannelM{};
+    double eulDElevM{}, eulDFelsicKm{}, eulDBasaltKm{}, eulDSedKm{}, eulDBasaltSedKm{}, eulDDamage{}, eulDLandformM{}, eulDChannelM{};
+    double lagDElevM{}, lagDFelsicKm{}, lagDBasaltKm{}, lagDSedKm{}, lagDBasaltSedKm{}, lagDDamage{}, lagDLandformM{}, lagDChannelM{};
 };
 
 struct StepTimelineEntry {
@@ -87,6 +88,7 @@ struct TraceObserver final : planet::GeologyObserver {
             || std::abs(s.eulDFelsicKm) > 1e-7 || std::abs(s.lagDFelsicKm) > 1e-7
             || std::abs(s.eulDBasaltKm) > 1e-7 || std::abs(s.lagDBasaltKm) > 1e-7
             || std::abs(s.eulDSedKm) > 1e-7 || std::abs(s.lagDSedKm) > 1e-7
+            || std::abs(s.eulDBasaltSedKm) > 1e-7 || std::abs(s.lagDBasaltSedKm) > 1e-7
             || std::abs(s.eulDDamage) > 1e-6 || std::abs(s.lagDDamage) > 1e-6;
     }
 
@@ -123,6 +125,7 @@ struct TraceObserver final : planet::GeologyObserver {
         a.eulDFelsicKm += (eulAfter.felsicKm - prev.eulBefore.felsicKm);
         a.eulDBasaltKm += (eulAfter.basaltKm - prev.eulBefore.basaltKm);
         a.eulDSedKm += (eulAfter.sedimentKm - prev.eulBefore.sedimentKm);
+        a.eulDBasaltSedKm += (eulAfter.basaltSedimentKm - prev.eulBefore.basaltSedimentKm);
         a.eulDDamage += (eulAfter.damage - prev.eulBefore.damage);
         a.eulDLandformM += (eulAfter.landformReliefM - prev.eulBefore.landformReliefM);
         a.eulDChannelM += (eulAfter.channelReliefM - prev.eulBefore.channelReliefM);
@@ -130,6 +133,7 @@ struct TraceObserver final : planet::GeologyObserver {
         a.lagDFelsicKm += (lagAfter.felsicKm - prev.lagBefore.felsicKm);
         a.lagDBasaltKm += (lagAfter.basaltKm - prev.lagBefore.basaltKm);
         a.lagDSedKm += (lagAfter.sedimentKm - prev.lagBefore.sedimentKm);
+        a.lagDBasaltSedKm += (lagAfter.basaltSedimentKm - prev.lagBefore.basaltSedimentKm);
         a.lagDDamage += (lagAfter.damage - prev.lagBefore.damage);
         a.lagDLandformM += (lagAfter.landformReliefM - prev.lagBefore.landformReliefM);
         a.lagDChannelM += (lagAfter.channelReliefM - prev.lagBefore.channelReliefM);
@@ -159,8 +163,8 @@ struct TraceObserver final : planet::GeologyObserver {
             if (isSignificantDelta(src)) {
                 lastStepStages.push_back({
                     src.id, src.parent, src.isSubStage,
-                    src.eulDElevM, src.eulDFelsicKm, src.eulDBasaltKm, src.eulDSedKm, src.eulDDamage, src.eulDLandformM, src.eulDChannelM,
-                    src.lagDElevM, src.lagDFelsicKm, src.lagDBasaltKm, src.lagDSedKm, src.lagDDamage, src.lagDLandformM, src.lagDChannelM,
+                    src.eulDElevM, src.eulDFelsicKm, src.eulDBasaltKm, src.eulDSedKm, src.eulDBasaltSedKm, src.eulDDamage, src.eulDLandformM, src.eulDChannelM,
+                    src.lagDElevM, src.lagDFelsicKm, src.lagDBasaltKm, src.lagDSedKm, src.lagDBasaltSedKm, src.lagDDamage, src.lagDLandformM, src.lagDChannelM,
                 });
             }
             auto it = accum.find(key);
@@ -171,10 +175,10 @@ struct TraceObserver final : planet::GeologyObserver {
                 auto& dst = it->second;
                 dst.calls += src.calls; dst.totalUs += src.totalUs;
                 dst.eulDElevM += src.eulDElevM; dst.eulDFelsicKm += src.eulDFelsicKm;
-                dst.eulDBasaltKm += src.eulDBasaltKm; dst.eulDSedKm += src.eulDSedKm;
+                dst.eulDBasaltKm += src.eulDBasaltKm; dst.eulDSedKm += src.eulDSedKm; dst.eulDBasaltSedKm += src.eulDBasaltSedKm;
                 dst.eulDDamage += src.eulDDamage; dst.eulDLandformM += src.eulDLandformM; dst.eulDChannelM += src.eulDChannelM;
                 dst.lagDElevM += src.lagDElevM; dst.lagDFelsicKm += src.lagDFelsicKm;
-                dst.lagDBasaltKm += src.lagDBasaltKm; dst.lagDSedKm += src.lagDSedKm;
+                dst.lagDBasaltKm += src.lagDBasaltKm; dst.lagDSedKm += src.lagDSedKm; dst.lagDBasaltSedKm += src.lagDBasaltSedKm;
                 dst.lagDDamage += src.lagDDamage; dst.lagDLandformM += src.lagDLandformM; dst.lagDChannelM += src.lagDChannelM;
                 dst.maxConsErr = std::max(dst.maxConsErr, src.maxConsErr);
             }

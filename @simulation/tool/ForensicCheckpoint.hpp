@@ -1,93 +1,25 @@
 #pragma once
 
-#include "Arguments.hpp"
+#include "ForensicArgs.hpp"
 
 #include "core/service/Workers.hpp"
-#include "geometry/type/Vec3.hpp"
 #include "planet/fn/Checkpoint.hpp"
 #include "planet/fn/Planet.hpp"
 #include "planet/fn/WorldSnapshot.hpp"
 
 #include <algorithm>
-#include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
-#include <numbers>
 #include <optional>
+#include <set>
 #include <string>
 #include <string_view>
 #include <vector>
 
 namespace derivean::forensic {
-
-inline constexpr double kDegToRad = std::numbers::pi / 180.0;
-inline constexpr double kRadToDeg = 180.0 / std::numbers::pi;
-
-inline geometry::Vec3 latLonToUnit(double latDeg, double lonDeg) noexcept {
-    const double lat = latDeg * kDegToRad;
-    const double lon = lonDeg * kDegToRad;
-    const double cl = std::cos(lat);
-    return {cl * std::cos(lon), cl * std::sin(lon), std::sin(lat)};
-}
-
-inline void unitToLatLon(geometry::Vec3 u, double& latDeg, double& lonDeg) noexcept {
-    const double r = geometry::length(u);
-    if (r <= 1e-12) { latDeg = 0.0; lonDeg = 0.0; return; }
-    const geometry::Vec3 n = u * (1.0 / r);
-    latDeg = std::asin(std::clamp(n.z, -1.0, 1.0)) * kRadToDeg;
-    lonDeg = std::atan2(n.y, n.x) * kRadToDeg;
-}
-
-inline bool parseStrictDouble(const std::string& s, double& out) noexcept {
-    if (s.empty()) return false;
-    char* end = nullptr;
-    const double v = std::strtod(s.c_str(), &end);
-    if (end == s.c_str() || *end != '\0' || !std::isfinite(v)) return false;
-    out = v;
-    return true;
-}
-
-inline bool parseOptionalDouble(const Arguments& args, const std::string& key, double fallback,
-                                double& out, std::string& errOut) {
-    if (!args.has(key)) { out = fallback; return true; }
-    if (!parseStrictDouble(args.text(key, ""), out)) {
-        errOut = "invalid numeric value for --" + key + ": '" + args.text(key, "") + "'";
-        return false;
-    }
-    return true;
-}
-
-inline bool parseLatLon(const Arguments& args, double& latDeg, double& lonDeg) {
-    const std::string at = args.text("at", "");
-    if (!at.empty()) {
-        const size_t comma = at.find(',');
-        if (comma == std::string::npos || at.find(',', comma + 1) != std::string::npos) return false;
-        if (!parseStrictDouble(at.substr(0, comma), latDeg) || !parseStrictDouble(at.substr(comma + 1), lonDeg)) return false;
-        return latDeg >= -90.0 && latDeg <= 90.0 && lonDeg >= -360.0 && lonDeg <= 360.0;
-    }
-    if (args.has("lat") && !parseStrictDouble(args.text("lat", ""), latDeg)) return false;
-    else if (!args.has("lat")) latDeg = 0.0;
-    if (args.has("lon") && !parseStrictDouble(args.text("lon", ""), lonDeg)) return false;
-    else if (!args.has("lon")) lonDeg = 0.0;
-    return latDeg >= -90.0 && latDeg <= 90.0 && lonDeg >= -360.0 && lonDeg <= 360.0;
-}
-
-inline std::vector<std::string> parseCsvList(const std::string& csv) {
-    std::vector<std::string> out;
-    size_t pos = 0;
-    while (pos < csv.size()) {
-        size_t end = csv.find(',', pos);
-        if (end == std::string::npos) end = csv.size();
-        std::string tok = csv.substr(pos, end - pos);
-        while (!tok.empty() && tok.front() == ' ') tok.erase(tok.begin());
-        while (!tok.empty() && tok.back() == ' ') tok.pop_back();
-        if (!tok.empty()) out.push_back(std::move(tok));
-        pos = end + 1;
-    }
-    return out;
-}
 
 inline bool readBytes(const std::filesystem::path& path, std::vector<uint8_t>& out, size_t maxBytes = 0) {
     std::ifstream in(path, std::ios::binary | std::ios::ate);
@@ -110,41 +42,57 @@ inline bool writeBytes(const std::filesystem::path& path, const std::vector<uint
     return out.good();
 }
 
-inline std::vector<std::filesystem::path> candidateCheckpointDirs(const Arguments& args, bool allowStalePhysics) {
-    std::vector<std::filesystem::path> dirs;
+// Reads the fixed 20-byte DRVC prefix (magic + schemaVersion + physicsVersion + seed) so CLI diagnostics
+// can distinguish legacy schema upgrades (e.g. v35 -> v36) without weakening runtime strict checks.
+inline bool peekRawDrvcPrefix(const std::vector<uint8_t>& bytes, uint32_t& schemaOut, uint64_t& seedOut) noexcept {
+    if (bytes.size() < 20 || std::memcmp(bytes.data(), "DRVC", 4) != 0) return false;
+    std::memcpy(&schemaOut, bytes.data() + 4, sizeof(uint32_t));
+    std::memcpy(&seedOut, bytes.data() + 12, sizeof(uint64_t));
+    return true;
+}
+
+inline std::vector<std::filesystem::path> checkpointRoots(const Arguments& args) {
+    std::vector<std::filesystem::path> roots;
     if (const std::string explicitDir = args.text("checkpoint-dir", ""); !explicitDir.empty()) {
-        dirs.emplace_back(explicitDir);
-        return dirs;
+        roots.emplace_back(explicitDir);
+        return roots;
     }
+#if defined(__APPLE__)
+    if (const char* home = std::getenv("HOME"); home && home[0] != '\0')
+        roots.push_back(std::filesystem::path(home) / "Library" / "Application Support" / "DeRivean" / "DeRivean" / "checkpoints");
+#elif defined(_WIN32)
+    if (const char* appdata = std::getenv("APPDATA"); appdata && appdata[0] != '\0')
+        roots.push_back(std::filesystem::path(appdata) / "DeRivean" / "DeRivean" / "checkpoints");
+#else
+    if (const char* home = std::getenv("HOME"); home && home[0] != '\0')
+        roots.push_back(std::filesystem::path(home) / ".local" / "share" / "DeRivean" / "checkpoints");
+#endif
+    roots.push_back(std::filesystem::path(".out") / "checkpoints");
+    return roots;
+}
+
+inline void collectCheckpointDirs(const Arguments& args, bool allowStalePhysics,
+                                  std::vector<std::filesystem::path>& currentDirs,
+                                  std::vector<std::filesystem::path>& legacyDirs) {
+    const bool explicitDir = !args.text("checkpoint-dir", "").empty();
     const std::string exactSub = "v" + std::to_string(planet::CheckpointSchemaVersion)
         + "_p" + std::to_string(planet::PhysicsModelVersion);
     const std::string schemaPrefix = "v" + std::to_string(planet::CheckpointSchemaVersion) + "_p";
-    auto addRoot = [&](const std::filesystem::path& root) {
+    for (const auto& root : checkpointRoots(args)) {
         std::error_code ec;
-        if (!std::filesystem::exists(root, ec) || ec) return;
+        if (!std::filesystem::exists(root, ec) || ec) continue;
+        if (explicitDir) currentDirs.push_back(root);
         const auto exact = root / exactSub;
-        if (std::filesystem::exists(exact, ec) && !ec) dirs.push_back(exact);
-        if (allowStalePhysics) {
-            for (const auto& entry : std::filesystem::directory_iterator(root, ec)) {
-                if (ec) break;
-                if (!entry.is_directory(ec) || ec) { ec.clear(); continue; }
-                const std::string name = entry.path().filename().string();
-                if (name != exactSub && name.rfind(schemaPrefix, 0) == 0) dirs.push_back(entry.path());
-            }
+        if (std::filesystem::exists(exact, ec) && !ec) currentDirs.push_back(exact);
+        for (const auto& entry : std::filesystem::directory_iterator(root, ec)) {
+            if (ec) break;
+            if (!entry.is_directory(ec) || ec) { ec.clear(); continue; }
+            const std::string name = entry.path().filename().string();
+            if (name == exactSub) continue;
+            if (name.rfind(schemaPrefix, 0) == 0) { if (allowStalePhysics) currentDirs.push_back(entry.path()); }
+            else if (name.size() >= 4 && name[0] == 'v' && name.find("_p") != std::string::npos) legacyDirs.push_back(entry.path());
         }
-    };
-#if defined(__APPLE__)
-    if (const char* home = std::getenv("HOME"); home && home[0] != '\0')
-        addRoot(std::filesystem::path(home) / "Library" / "Application Support" / "DeRivean" / "DeRivean" / "checkpoints");
-#elif defined(_WIN32)
-    if (const char* appdata = std::getenv("APPDATA"); appdata && appdata[0] != '\0')
-        addRoot(std::filesystem::path(appdata) / "DeRivean" / "DeRivean" / "checkpoints");
-#else
-    if (const char* home = std::getenv("HOME"); home && home[0] != '\0')
-        addRoot(std::filesystem::path(home) / ".local" / "share" / "DeRivean" / "checkpoints");
-#endif
-    addRoot(std::filesystem::path(".out") / "checkpoints");
-    return dirs;
+    }
 }
 
 struct LoadedPlanetSource {
@@ -158,69 +106,93 @@ struct LoadedPlanetSource {
 inline std::optional<LoadedPlanetSource> resolvePlanetForForensics(const Arguments& args, double maxAgeYears,
                                                                    core::Workers* workers, std::string& errorOut) {
     const bool allowStale = args.has("allow-stale-physics");
+    const bool explicitFresh = args.has("fresh") || args.has("no-checkpoint");
     const std::string explicitCkpt = args.text("checkpoint", "");
     const auto loadOne = [&](const std::filesystem::path& path, std::optional<LoadedPlanetSource>& out) -> bool {
         std::vector<uint8_t> bytes;
         if (!readBytes(path, bytes)) { errorOut = "cannot read checkpoint: " + path.string(); return false; }
         const auto hdr = planet::peekCheckpoint(bytes);
-        if (!hdr) { errorOut = "invalid checkpoint header: " + path.string(); return false; }
+        if (!hdr) {
+            uint32_t rawSchema = 0; uint64_t rawSeed = 0;
+            if (peekRawDrvcPrefix(bytes, rawSchema, rawSeed) && rawSchema != planet::CheckpointSchemaVersion) {
+                errorOut = "checkpoint schemaVersion=" + std::to_string(rawSchema) + " != current "
+                         + std::to_string(planet::CheckpointSchemaVersion) + " (" + path.string()
+                         + "); refresh checkpoints or pass --fresh / --no-checkpoint to evolve from t=0";
+            } else {
+                errorOut = "invalid checkpoint header: " + path.string();
+            }
+            return false;
+        }
         if (!allowStale && hdr->physicsModelVersion != planet::PhysicsModelVersion) {
             errorOut = "checkpoint physicsModelVersion=" + std::to_string(hdr->physicsModelVersion)
                      + " != current " + std::to_string(planet::PhysicsModelVersion)
                      + " (pass --allow-stale-physics for CLI-only dev replay)";
             return false;
         }
-        const uint32_t expectPhys = allowStale ? hdr->physicsModelVersion : planet::PhysicsModelVersion;
-        const auto loaded = planet::loadCheckpoint(bytes, workers, expectPhys, std::nullopt);
+        const auto loaded = planet::loadCheckpoint(bytes, workers, allowStale ? hdr->physicsModelVersion : planet::PhysicsModelVersion, std::nullopt);
         if (loaded.status != planet::CheckpointStatus::Ok || !loaded.planet) {
             errorOut = "failed to load checkpoint " + path.string() + " (status=" + std::to_string(int(loaded.status)) + ")";
             return false;
         }
-        LoadedPlanetSource src;
-        src.planet = std::move(*loaded.planet);
-        src.sourcePath = path.string();
-        src.loadedFromCheckpoint = true;
-        src.stalePhysicsLoaded = hdr->physicsModelVersion != planet::PhysicsModelVersion;
-        src.checkpointPhysicsVersion = hdr->physicsModelVersion;
-        out = std::move(src);
+        out = LoadedPlanetSource{std::move(*loaded.planet), path.string(), true,
+                                 hdr->physicsModelVersion != planet::PhysicsModelVersion, hdr->physicsModelVersion};
         return true;
     };
 
     if (args.has("checkpoint")) {
         if (explicitCkpt.empty()) { errorOut = "--checkpoint requires a non-empty file path"; return std::nullopt; }
         std::optional<LoadedPlanetSource> out;
-        if (!loadOne(explicitCkpt, out)) return std::nullopt;
-        return out;
+        return loadOne(explicitCkpt, out) ? out : std::nullopt;
     }
 
     const uint64_t seed = args.seed();
     const grid::PlanetaryGridSpec spec = planet::productionGridSpec();
-    if (!args.has("no-checkpoint")) {
+    if (!explicitFresh) {
+        std::vector<std::filesystem::path> currentDirs, legacyDirs;
+        collectCheckpointDirs(args, allowStale, currentDirs, legacyDirs);
         struct Cand { std::filesystem::path path; double age{}; bool exactPhys{}; };
         std::vector<Cand> cands;
         std::vector<uint8_t> hdrBuf;
-        for (const auto& dir : candidateCheckpointDirs(args, allowStale)) {
+        std::set<uint32_t> legacySchemas;
+        size_t legacyCount = 0;
+        const auto scanDir = [&](const std::filesystem::path& dir, bool acceptCurrent) {
             std::error_code ec;
             for (const auto& entry : std::filesystem::directory_iterator(dir, ec)) {
                 if (ec) break;
                 if (!entry.is_regular_file(ec) || ec) { ec.clear(); continue; }
                 const auto& p = entry.path();
-                if (p.extension() != ".drvc") continue;
-                if (!readBytes(p, hdrBuf, planet::CheckpointHeaderBytes)) continue;
-                const auto hdr = planet::peekCheckpoint(hdrBuf);
-                if (!hdr || hdr->seed != seed || hdr->gridSpec != spec) continue;
-                const bool exactPhys = hdr->physicsModelVersion == planet::PhysicsModelVersion;
-                if (!allowStale && !exactPhys) continue;
-                if (!(hdr->ageYears <= maxAgeYears + 1.0)) continue;
-                cands.push_back({p, hdr->ageYears, exactPhys});
+                if (p.extension() != ".drvc" || !readBytes(p, hdrBuf, planet::CheckpointHeaderBytes)) continue;
+                if (acceptCurrent) {
+                    if (const auto hdr = planet::peekCheckpoint(hdrBuf)) {
+                        const bool exactPhys = hdr->physicsModelVersion == planet::PhysicsModelVersion;
+                        if (hdr->seed == seed && hdr->gridSpec == spec && (allowStale || exactPhys) && hdr->ageYears <= maxAgeYears + 1.0)
+                            cands.push_back({p, hdr->ageYears, exactPhys});
+                        continue;
+                    }
+                }
+                uint32_t rawSchema = 0; uint64_t rawSeed = 0;
+                if (peekRawDrvcPrefix(hdrBuf, rawSchema, rawSeed) && rawSeed == seed && rawSchema != planet::CheckpointSchemaVersion) {
+                    legacySchemas.insert(rawSchema); ++legacyCount;
+                }
             }
-        }
+        };
+        for (const auto& d : currentDirs) scanDir(d, true);
         std::sort(cands.begin(), cands.end(), [](const Cand& a, const Cand& b) {
             return a.exactPhys != b.exactPhys ? a.exactPhys > b.exactPhys : a.age > b.age;
         });
-        for (const auto& c : cands) {
-            std::optional<LoadedPlanetSource> out;
-            if (loadOne(c.path, out)) return out;
+        for (const auto& c : cands) { std::optional<LoadedPlanetSource> out; if (loadOne(c.path, out)) return out; }
+        for (const auto& d : legacyDirs) scanDir(d, false);
+        if (legacyCount > 0) {
+            errorOut = "no compatible v" + std::to_string(planet::CheckpointSchemaVersion) + " checkpoint for seed "
+                     + std::to_string(seed) + " (found " + std::to_string(legacyCount) + " legacy v"
+                     + std::to_string(*legacySchemas.rbegin()) + " file(s) in cache); refresh checkpoints or pass --fresh / --no-checkpoint to evolve from t=0";
+            return std::nullopt;
+        }
+        if (maxAgeYears > 0.0) {
+            errorOut = "no cached v" + std::to_string(planet::CheckpointSchemaVersion) + " checkpoint for seed "
+                     + std::to_string(seed) + " at <= " + std::to_string(maxAgeYears)
+                     + " yr; pass --fresh (or --no-checkpoint) to explicitly evolve from t=0";
+            return std::nullopt;
         }
     }
 

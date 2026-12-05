@@ -12,7 +12,7 @@ using F = GeologyField;
 using K = GeologyNodeKind;
 using B = GeologyBranch;
 
-constexpr std::array<GeologyNodeSpec, 32> CanonicalNodes{{
+constexpr std::array<GeologyNodeSpec, 33> CanonicalNodes{{
     {"rivers.drain", "tectonics_phase", K::Boundary, B::Always, F::Rivers | F::Ocean | F::Hydrology, F::Rivers | F::Ocean | F::Hydrology, {}, false, false},
     {"mantle.step", "tectonics_phase", K::Process, B::Always, F::Mantle | F::CrustLoad | F::Lid | F::Tectonics | F::Climate, F::Mantle | F::StepScratch, {"rivers.drain"}, false, false},
     {"magmatism.heatPipes", "tectonics_phase", K::Process, B::Always, F::Mantle | F::CrustLoad | F::Ocean | F::Climate, F::Mantle | F::CrustLoad | F::Events | F::Ledger | F::StepScratch, {"mantle.step"}, false, false},
@@ -38,8 +38,9 @@ constexpr std::array<GeologyNodeSpec, 32> CanonicalNodes{{
     {"aeolian.transportDry", "surface_dry", K::Process, B::Dry, F::Elevation | F::CrustLoad | F::Climate | F::Fabric, F::CrustLoad | F::Hydrology | F::Fabric | F::Ledger | F::StepScratch, {"climate.dryDatum"}, false, false},
     {"equilibrate.postDryAeolian", "surface_dry", K::Equilibration, B::Dry, F::CrustLoad | F::Ice | F::Mantle | F::Ocean | F::Hydrology | F::Ledger, F::Elevation | F::Ocean | F::Hydrology, {"aeolian.transportDry"}, true, false},
     {"carbon.step", "carbon_impacts", K::Boundary, B::Always, F::CrustLoad | F::Ocean | F::Climate | F::Carbon | F::Ice | F::StepScratch | F::Ledger, F::Carbon | F::Climate | F::CrustThermal | F::Ledger | F::StepScratch, {"equilibrate.postErosion", "equilibrate.postOceanHydration", "equilibrate.postDryAeolian"}, false, false},
-    {"carbon.snowballCap", "carbon_impacts", K::Boundary, B::Always, F::CrustLoad | F::Fabric | F::StepScratch, F::CrustThermal | F::Fabric | F::Ledger, {"carbon.step"}, false, false},
-    {"impacts.step", "carbon_impacts", K::Process, B::Always, F::Impacts | F::CrustLoad | F::Elevation | F::Ocean | F::Clock, F::Impacts | F::CrustLoad | F::Ocean | F::Events | F::Ledger | F::StepScratch, {"carbon.snowballCap"}, false, false},
+    {"carbon.snowballCap", "carbon_impacts", K::Boundary, B::PostSnowballCap, F::CrustLoad | F::Elevation | F::Ocean | F::Ice | F::Fabric | F::Climate | F::StepScratch, F::CrustLoad | F::Fabric | F::Ledger, {"carbon.step"}, false, false},
+    {"equilibrate.postSnowballCap", "carbon_impacts", K::Equilibration, B::PostSnowballCap, F::CrustLoad | F::Ice | F::Mantle | F::Ocean | F::Hydrology | F::Ledger, F::Elevation | F::Ocean | F::Hydrology, {"carbon.snowballCap"}, true, false},
+    {"impacts.step", "carbon_impacts", K::Process, B::Always, F::Impacts | F::CrustLoad | F::Elevation | F::Ocean | F::Clock, F::Impacts | F::CrustLoad | F::Ocean | F::Events | F::Ledger | F::StepScratch, {"carbon.step", "equilibrate.postSnowballCap"}, false, false},
     {"equilibrate.postImpact", "carbon_impacts", K::Equilibration, B::PostImpact, F::CrustLoad | F::Ice | F::Mantle | F::Ocean | F::Hydrology | F::Ledger, F::Elevation | F::Ocean | F::Hydrology, {"impacts.step"}, true, false},
     {"carbon.postImpact", "carbon_impacts", K::Boundary, B::PostImpact, F::CrustLoad | F::Ocean | F::Climate | F::Carbon, F::Carbon | F::Climate | F::Ledger, {"equilibrate.postImpact"}, false, false},
     {"tectonics.geothermPost", "publish", K::Boundary, B::Always, F::CrustLoad | F::Lid | F::Mantle | F::Climate, F::CrustThermal, {"carbon.postImpact"}, false, false},
@@ -80,13 +81,14 @@ const char* kindName(GeologyNodeKind kind) noexcept {
 }
 
 bool verifyPathContracts(std::span<const GeologyNodeSpec> specs, const std::vector<uint8_t>& enabled,
-                         GeologyBranch surfBranch, bool withImpact, std::string& errorOut) {
+                         GeologyBranch surfBranch, bool withSnowballCap, bool withImpact, std::string& errorOut) {
     bool elevDirty = false, oceanDirty = false;
     std::string_view elevDirtyParent, oceanDirtyParent, elevWriter, oceanWriter;
     for (size_t i = 0; i < specs.size(); ++i) {
         if (!enabled[i]) continue;
         const auto& n = specs[i];
         const bool activeOnPath = (n.branch == B::Always) || (n.branch == surfBranch)
+                               || (withSnowballCap && n.branch == B::PostSnowballCap)
                                || (withImpact && n.branch == B::PostImpact);
         if (!activeOnPath) continue;
 
@@ -183,10 +185,13 @@ CompiledGeologyPipeline validateGeologyPipeline(std::span<const GeologyNodeSpec>
         }
     }
 
-    // Verify reads/writes & equilibration contracts across all 6 concrete execution paths.
+    // Verify reads/writes & equilibration contracts across all 12 concrete execution paths
+    // ({WetLand, WetOcean, Dry} x {NoSnowballCap, WithSnowballCap} x {NoImpact, WithImpact}).
     for (GeologyBranch sb : {B::WetLand, B::WetOcean, B::Dry}) {
-        for (bool withImpact : {false, true}) {
-            if (!verifyPathContracts(specs, out.enabled, sb, withImpact, out.error)) return out;
+        for (bool withSnowballCap : {false, true}) {
+            for (bool withImpact : {false, true}) {
+                if (!verifyPathContracts(specs, out.enabled, sb, withSnowballCap, withImpact, out.error)) return out;
+            }
         }
     }
 

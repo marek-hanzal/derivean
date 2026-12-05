@@ -28,8 +28,11 @@ void publishPlanetSurface(Planet& planet, core::Workers* workers = nullptr, doub
 
 // Shared surface publication rule for seekPlanet, WorldLoader, and terra probe:
 // preserves already-published surfaces whose committed epoch matches `planet.time`,
-// publishes stale/missing snapshots at equilibrium (dtSec = 0), and preserves SST memory on short forward seeks.
-void publishSurfaceForSeek(Planet& planet, bool geologyAdvanced, double elapsedYears, core::Workers* workers = nullptr);
+// resets stale `pendingYears` ONLY on a genuine `exactHit` (preserving inter-step `pendingYears`
+// on zero-commit forward seeks), publishes stale/missing snapshots at equilibrium (dtSec = 0),
+// and preserves SST thermal memory on short forward seeks.
+void publishSurfaceForSeek(Planet& planet, bool geologyAdvanced, double elapsedYears,
+                           bool exactHit = false, core::Workers* workers = nullptr);
 
 // Evolves the planet using the single authoritative production grid profile.
 Planet evolveStandardPlanet(uint64_t seed, double time, core::Workers* workers = nullptr,

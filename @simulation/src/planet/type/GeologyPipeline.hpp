@@ -65,6 +65,7 @@ enum class GeologyBranch : uint8_t {
     WetOcean = 2,
     Dry = 3,
     PostImpact = 4,
+    PostSnowballCap = 5,
 };
 
 struct GeologyNodeSpec {

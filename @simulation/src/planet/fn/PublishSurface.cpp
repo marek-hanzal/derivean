@@ -62,7 +62,8 @@ void publishPlanetSurface(Planet& planet, core::Workers* workers, double dtSec) 
     publishSurfaceInternal(planet, workers, dtSec);
 }
 
-void publishSurfaceForSeek(Planet& planet, bool geologyAdvanced, double elapsedYears, core::Workers* workers) {
+void publishSurfaceForSeek(Planet& planet, bool geologyAdvanced, double elapsedYears,
+                           bool exactHit, core::Workers* workers) {
     if (geologyAdvanced) {
         // Beyond ~1e5 yr (>2e5 ocean mixed-layer relaxation timescales), prior SST/salinity
         // memory decays below the 1e-5 solver tolerance; use exact equilibrium (dtSec=0) so
@@ -71,7 +72,7 @@ void publishSurfaceForSeek(Planet& planet, bool geologyAdvanced, double elapsedY
         const double dtSec = elapsedYears < OceanEquilibriumYears ? elapsedYears * astronomy::JulianYear : 0.0;
         publishPlanetSurface(planet, workers, dtSec);
     } else {
-        resetPlanetPendingYears(planet);
+        if (exactHit) resetPlanetPendingYears(planet);
         syncPlanetRotationClock(planet);
         if (!hasPublishedSurface(planet)) publishPlanetSurface(planet, workers, 0.0);
     }

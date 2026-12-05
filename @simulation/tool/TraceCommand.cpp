@@ -203,11 +203,13 @@ int traceCommand(const Arguments& args) {
 
     double lagEndLat = 0.0, lagEndLon = 0.0;
     unitToLatLon(lagU, lagEndLat, lagEndLon);
-    double lagLocalDElev = 0.0, lagLocalDFelsic = 0.0, lagLocalDDamage = 0.0, lagLocalDLF = 0.0, lagLocalDChan = 0.0;
+    double lagLocalDElev = 0.0, lagLocalDFelsic = 0.0, lagLocalDBasalt = 0.0, lagLocalDSed = 0.0, lagLocalDBasaltSed = 0.0;
+    double lagLocalDDamage = 0.0, lagLocalDLF = 0.0, lagLocalDChan = 0.0;
     for (const std::string& id : obs.order) {
         const auto& a = obs.accum.at(id);
         if (!a.isSubStage) {
             lagLocalDElev += a.lagDElevM; lagLocalDFelsic += a.lagDFelsicKm;
+            lagLocalDBasalt += a.lagDBasaltKm; lagLocalDSed += a.lagDSedKm; lagLocalDBasaltSed += a.lagDBasaltSedKm;
             lagLocalDDamage += a.lagDDamage; lagLocalDLF += a.lagDLandformM; lagLocalDChan += a.lagDChannelM;
         }
     }
@@ -219,7 +221,8 @@ int traceCommand(const Arguments& args) {
         lagStartLat, lagStartLon, lagEndLat, lagEndLon,
         std::acos(std::clamp(geometry::dot(latLonToUnit(lagStartLat, lagStartLon), lagU), -1.0, 1.0)) * geometry::PlanetRadius * 1e-3,
         lagStart, sampleCellForensic(planet, obs.lagCell, obs.lagU),
-        lagLocalDElev, lagLocalDFelsic, lagLocalDDamage, lagLocalDLF, lagLocalDChan, lagTransport, measureConservation(planet),
+        lagLocalDElev, lagLocalDFelsic, lagLocalDBasalt, lagLocalDSed, lagLocalDBasaltSed,
+        lagLocalDDamage, lagLocalDLF, lagLocalDChan, lagTransport, measureConservation(planet),
     };
     if (args.has("json")) printTraceJson(report, obs, timeline);
     else printTraceText(report, obs);

@@ -47,6 +47,9 @@ struct TraceReport {
     CellForensicSample lagEnd{};
     double lagLocalDElev{};
     double lagLocalDFelsic{};
+    double lagLocalDBasalt{};
+    double lagLocalDSed{};
+    double lagLocalDBasaltSed{};
     double lagLocalDDamage{};
     double lagLocalDLF{};
     double lagLocalDChan{};
@@ -64,10 +67,12 @@ inline void printTraceJson(const TraceReport& r, const TraceObserver& obs,
         stages.push_back({
             {"id", a.id}, {"parent", a.parent}, {"sub", a.isSubStage}, {"calls", a.calls}, {"ms", double(a.totalUs) * 1e-3},
             {"eulDElevM", num(a.eulDElevM)}, {"eulDFelsicKm", num(a.eulDFelsicKm)}, {"eulDBasaltKm", num(a.eulDBasaltKm)},
-            {"eulDSedKm", num(a.eulDSedKm)}, {"eulDDamage", num(a.eulDDamage)}, {"eulDLandformM", num(a.eulDLandformM)},
+            {"eulDSedKm", num(a.eulDSedKm)}, {"eulDBasaltSedKm", num(a.eulDBasaltSedKm)},
+            {"eulDDamage", num(a.eulDDamage)}, {"eulDLandformM", num(a.eulDLandformM)},
             {"eulDChannelM", num(a.eulDChannelM)},
             {"lagDElevM", num(a.lagDElevM)}, {"lagDFelsicKm", num(a.lagDFelsicKm)}, {"lagDBasaltKm", num(a.lagDBasaltKm)},
-            {"lagDSedKm", num(a.lagDSedKm)}, {"lagDDamage", num(a.lagDDamage)}, {"lagDLandformM", num(a.lagDLandformM)},
+            {"lagDSedKm", num(a.lagDSedKm)}, {"lagDBasaltSedKm", num(a.lagDBasaltSedKm)},
+            {"lagDDamage", num(a.lagDDamage)}, {"lagDLandformM", num(a.lagDLandformM)},
             {"lagDChannelM", num(a.lagDChannelM)},
             {"maxConsErr", num(a.maxConsErr)},
         });
@@ -79,10 +84,10 @@ inline void printTraceJson(const TraceReport& r, const TraceObserver& obs,
             stepStages.push_back({
                 {"id", sd.id}, {"parent", sd.parent}, {"sub", sd.sub},
                 {"eulDElevM", num(sd.eulDElevM)}, {"eulDFelsicKm", num(sd.eulDFelsicKm)},
-                {"eulDBasaltKm", num(sd.eulDBasaltKm)}, {"eulDSedKm", num(sd.eulDSedKm)},
+                {"eulDBasaltKm", num(sd.eulDBasaltKm)}, {"eulDSedKm", num(sd.eulDSedKm)}, {"eulDBasaltSedKm", num(sd.eulDBasaltSedKm)},
                 {"eulDDamage", num(sd.eulDDamage)}, {"eulDLandformM", num(sd.eulDLandformM)}, {"eulDChannelM", num(sd.eulDChannelM)},
                 {"lagDElevM", num(sd.lagDElevM)}, {"lagDFelsicKm", num(sd.lagDFelsicKm)},
-                {"lagDBasaltKm", num(sd.lagDBasaltKm)}, {"lagDSedKm", num(sd.lagDSedKm)},
+                {"lagDBasaltKm", num(sd.lagDBasaltKm)}, {"lagDSedKm", num(sd.lagDSedKm)}, {"lagDBasaltSedKm", num(sd.lagDBasaltSedKm)},
                 {"lagDDamage", num(sd.lagDDamage)}, {"lagDLandformM", num(sd.lagDLandformM)}, {"lagDChannelM", num(sd.lagDChannelM)},
             });
         }
@@ -122,6 +127,9 @@ inline void printTraceJson(const TraceReport& r, const TraceObserver& obs,
             {"startElevM", num(r.eulStart.elevationM)}, {"endElevM", num(r.eulEnd.elevationM)},
             {"dElevM", num(r.eulEnd.elevationM - r.eulStart.elevationM)},
             {"dFelsicKm", num(r.eulEnd.felsicKm - r.eulStart.felsicKm)},
+            {"dBasaltKm", num(r.eulEnd.basaltKm - r.eulStart.basaltKm)},
+            {"dSedKm", num(r.eulEnd.sedimentKm - r.eulStart.sedimentKm)},
+            {"dBasaltSedKm", num(r.eulEnd.basaltSedimentKm - r.eulStart.basaltSedimentKm)},
             {"dDamage", num(r.eulEnd.damage - r.eulStart.damage)},
         }},
         {"lagrangian", {
@@ -133,6 +141,12 @@ inline void printTraceJson(const TraceReport& r, const TraceObserver& obs,
             {"localTendencyDElevM", num(r.lagLocalDElev)}, {"cellShiftTransportDElevM", num(r.lagTransport.dElevM)},
             {"dFelsicKm", num(r.lagEnd.felsicKm - r.lagStart.felsicKm)},
             {"localTendencyDFelsicKm", num(r.lagLocalDFelsic)}, {"cellShiftTransportDFelsicKm", num(r.lagTransport.dFelsicKm)},
+            {"dBasaltKm", num(r.lagEnd.basaltKm - r.lagStart.basaltKm)},
+            {"localTendencyDBasaltKm", num(r.lagLocalDBasalt)}, {"cellShiftTransportDBasaltKm", num(r.lagTransport.dBasaltKm)},
+            {"dSedKm", num(r.lagEnd.sedimentKm - r.lagStart.sedimentKm)},
+            {"localTendencyDSedKm", num(r.lagLocalDSed)}, {"cellShiftTransportDSedKm", num(r.lagTransport.dSedKm)},
+            {"dBasaltSedKm", num(r.lagEnd.basaltSedimentKm - r.lagStart.basaltSedimentKm)},
+            {"localTendencyDBasaltSedKm", num(r.lagLocalDBasaltSed)}, {"cellShiftTransportDBasaltSedKm", num(r.lagTransport.dBasaltSedKm)},
             {"dDamage", num(r.lagEnd.damage - r.lagStart.damage)},
             {"localTendencyDDamage", num(r.lagLocalDDamage)}, {"cellShiftTransportDDamage", num(r.lagTransport.dDamage)},
             {"dLandformM", num(r.lagEnd.landformReliefM - r.lagStart.landformReliefM)},

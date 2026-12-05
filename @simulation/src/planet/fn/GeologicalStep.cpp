@@ -148,6 +148,12 @@ void execCarbonStep(StepExec& e) {
 
 bool predSnowballCap(const StepExec& e) noexcept { return e.ctx.snowballTerminated && e.ctx.capCarbMol > 0.0; }
 void execSnowballCap(StepExec& e) { depositSnowballCapCarbonatePulse(e.planet, e.ctx.capCarbMol); }
+// Re-equilibrate elevation/water after shelf sediment transfer (Beaumont 1981, credits/planet.md) or impact.
+void execEquilibratePostSurfaceEvent(StepExec& e) {
+    const auto settleWater = [&](bool fast) { e.settleWater(fast); };
+    if (e.checkFlex(equilibrateElevationAndWater(e.planet, e.prof, e.workers, e.planet.ocean.surfaceWater > 0.0 || e.ctx.wasWet, false, settleWater)))
+        e.ctx.postGeomChanged = true;
+}
 
 void execImpactsStep(StepExec& e) {
     profile::ScopedTimer timer(e.prof ? &e.prof->impactsUs : nullptr);
@@ -158,32 +164,14 @@ void execImpactsStep(StepExec& e) {
 }
 
 bool predImpacted(const StepExec& e) noexcept { return e.ctx.impacted; }
-void execEquilibratePostImpact(StepExec& e) {
-    const auto settleWater = [&](bool fast) { e.settleWater(fast); };
-    if (e.checkFlex(equilibrateElevationAndWater(e.planet, e.prof, e.workers, e.planet.ocean.surfaceWater > 0.0 || e.ctx.wasWet, false, settleWater)))
-        e.ctx.postGeomChanged = true;
-}
-void execCarbonPostImpact(StepExec& e) {
-    profile::ScopedTimer timer(e.prof ? &e.prof->carbonUs : nullptr);
-    auto cctx = planetCarbonContext(e.planet);
-    carbon::stepCarbon(cctx, 0.0, e.workers);
-}
+void execCarbonPostImpact(StepExec& e) { profile::ScopedTimer t(e.prof ? &e.prof->carbonUs : nullptr); auto c = planetCarbonContext(e.planet); carbon::stepCarbon(c, 0.0, e.workers); }
 bool predGeothermPost(const StepExec& e) noexcept { return e.ctx.postGeomChanged; }
 void execGeothermPost(StepExec& e) { tectonics::updateCrustGeotherm(planetCrustGeothermInput(e.planet), e.workers); }
-bool predPublishMarine(const StepExec& e) noexcept {
-    return !e.planet.ocean.marineCellM3.empty() && (e.planet.ocean.surfaceWater > 0.0 || e.ctx.wasWet);
-}
-void execPublishMarine(StepExec& e) {
-    profile::ScopedTimer timer(e.prof ? &e.prof->publishMarineUs : nullptr);
-    ocean::publishMarineGeometry(*e.planet.grid, e.planet.ocean, false);
-}
-void execAdvanceLandform(StepExec& e) {
-    profile::ScopedTimer landTimer(e.prof ? &e.prof->landformUs : nullptr);
-    auto lctx = planetAdvanceLandformContext(e.planet);
-    geomorphology::advanceLandform(lctx, e.workers, e.dtYears, e.ctx.weathered);
-}
+bool predPublishMarine(const StepExec& e) noexcept { return !e.planet.ocean.marineCellM3.empty() && (e.planet.ocean.surfaceWater > 0.0 || e.ctx.wasWet); }
+void execPublishMarine(StepExec& e) { profile::ScopedTimer t(e.prof ? &e.prof->publishMarineUs : nullptr); ocean::publishMarineGeometry(*e.planet.grid, e.planet.ocean, false); }
+void execAdvanceLandform(StepExec& e) { profile::ScopedTimer t(e.prof ? &e.prof->landformUs : nullptr); auto l = planetAdvanceLandformContext(e.planet); geomorphology::advanceLandform(l, e.workers, e.dtYears, e.ctx.weathered); }
 
-constexpr std::array<NodeBinding, 32> NodeBindings{{
+constexpr std::array<NodeBinding, 33> NodeBindings{{
     {"rivers.drain", alwaysRun, execRiversDrain}, {"mantle.step", alwaysRun, execMantleStep},
     {"magmatism.heatPipes", alwaysRun, execHeatPipes}, {"state.planetary", alwaysRun, execPlanetaryState},
     {"mantle.rescaleStokes", alwaysRun, execRescaleStokes}, {"clock.advance", alwaysRun, execClockAdvance},
@@ -197,7 +185,8 @@ constexpr std::array<NodeBinding, 32> NodeBindings{{
     {"equilibrate.postOceanHydration", detail::predWetOceanEquil, detail::execEquilibratePostOceanHydration}, {"climate.dryDatum", detail::predDry, detail::execDryDatum},
     {"aeolian.transportDry", detail::predDry, detail::execAeolianDry}, {"equilibrate.postDryAeolian", detail::predDryEquil, detail::execEquilibratePostDryAeolian},
     {"carbon.step", alwaysRun, execCarbonStep}, {"carbon.snowballCap", predSnowballCap, execSnowballCap},
-    {"impacts.step", alwaysRun, execImpactsStep}, {"equilibrate.postImpact", predImpacted, execEquilibratePostImpact},
+    {"equilibrate.postSnowballCap", predSnowballCap, execEquilibratePostSurfaceEvent},
+    {"impacts.step", alwaysRun, execImpactsStep}, {"equilibrate.postImpact", predImpacted, execEquilibratePostSurfaceEvent},
     {"carbon.postImpact", predImpacted, execCarbonPostImpact}, {"tectonics.geothermPost", predGeothermPost, execGeothermPost},
     {"ocean.publishMarine", predPublishMarine, execPublishMarine}, {"landform.advance", alwaysRun, execAdvanceLandform},
 }};
