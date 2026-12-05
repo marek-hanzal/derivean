@@ -12,10 +12,10 @@ namespace derivean::core { class Workers; }
 namespace derivean::planet {
 
 // Binary serialization format version (bumped strictly when the wire layout changes).
-inline constexpr uint32_t CheckpointSchemaVersion = 34;
+inline constexpr uint32_t CheckpointSchemaVersion = 35;
 // Planetary physics model version (bumped whenever planetary physics equations, constants,
 // or order-of-operations change so stale disk checkpoints are never silently resumed).
-inline constexpr uint32_t PhysicsModelVersion = 18;
+inline constexpr uint32_t PhysicsModelVersion = 19;
 // Fixed byte size of the binary checkpoint header preceding the compressed payload.
 inline constexpr size_t CheckpointHeaderBytes = 60;
 

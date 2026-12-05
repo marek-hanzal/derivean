@@ -138,6 +138,7 @@ inline void writeIceState(BinWriter& w, const glaciology::IceState& ice) {
     w.vecPod(ice.occupancyYears);
     w.vecPod(ice.fluxIntegralM2);
     w.vecPod(ice.flowFluxVecM2);
+    w.vecPod(ice.ablationMeltM3Yr);
 }
 
 inline bool readIceState(BinReader& r, glaciology::IceState& ice, size_t expectedCells) {
@@ -146,10 +147,16 @@ inline bool readIceState(BinReader& r, glaciology::IceState& ice, size_t expecte
     r.vecPod(ice.occupancyYears);
     r.vecPod(ice.fluxIntegralM2);
     r.vecPod(ice.flowFluxVecM2);
+    r.vecPod(ice.ablationMeltM3Yr);
     if (!r.ok) return false;
     const auto validField = [&](const std::vector<float>& v) {
         if (!v.empty() && v.size() != expectedCells) return false;
         for (float x : v) if (!std::isfinite(x)) return false;
+        return true;
+    };
+    const auto validDoubleField = [&](const std::vector<double>& v) {
+        if (!v.empty() && v.size() != expectedCells) return false;
+        for (double x : v) if (!std::isfinite(x) || x < 0.0) return false;
         return true;
     };
     const auto validVec = [&](const std::vector<geometry::Vec3>& v) {
@@ -159,7 +166,47 @@ inline bool readIceState(BinReader& r, glaciology::IceState& ice, size_t expecte
     };
     return validField(ice.thicknessM) && validField(ice.giaEffectiveLoadM)
         && validField(ice.occupancyYears) && validField(ice.fluxIntegralM2)
-        && validVec(ice.flowFluxVecM2);
+        && validVec(ice.flowFluxVecM2) && validDoubleField(ice.ablationMeltM3Yr);
+}
+
+inline void writeOceanCirculation(BinWriter& w, const ocean::OceanCirculationState& oc) {
+    w.vecPod(oc.oceanCurrent);
+    w.vecPod(oc.seaSurfaceTemp);
+    w.vecPod(oc.oceanSalinity);
+    w.vecPod(oc.oceanUpwelling);
+    w.vecPod(oc.seaIce);
+    w.vecPod(oc.saltMassKg);
+    w.vecPod(oc.prevMarineDepthM);
+    w.pod(oc.overturningStrength);
+    w.vecPod(oc.convergenceFog);
+    w.vecPod(oc.deepVentilation);
+    w.vecPod(oc.anoxiaIndex);
+    w.vecPod(oc.blackShaleDepositedM);
+}
+
+inline bool readOceanCirculation(BinReader& r, ocean::OceanCirculationState& oc, size_t expectedCells) {
+    r.vecPod(oc.oceanCurrent);
+    r.vecPod(oc.seaSurfaceTemp);
+    r.vecPod(oc.oceanSalinity);
+    r.vecPod(oc.oceanUpwelling);
+    r.vecPod(oc.seaIce);
+    r.vecPod(oc.saltMassKg);
+    r.vecPod(oc.prevMarineDepthM);
+    r.pod(oc.overturningStrength);
+    r.vecPod(oc.convergenceFog);
+    r.vecPod(oc.deepVentilation);
+    r.vecPod(oc.anoxiaIndex);
+    r.vecPod(oc.blackShaleDepositedM);
+    if (!r.ok || !std::isfinite(oc.overturningStrength) || oc.overturningStrength < 0.0f) return false;
+    if (!oc.saltMassKg.empty() && oc.saltMassKg.size() != expectedCells) return false;
+    if (!oc.prevMarineDepthM.empty() && oc.prevMarineDepthM.size() != expectedCells) return false;
+    const auto validFloatField = [&](const std::vector<float>& v, bool nonNegative) {
+        if (!v.empty() && v.size() != expectedCells) return false;
+        for (float x : v) if (!std::isfinite(x) || (nonNegative && x < 0.0f)) return false;
+        return true;
+    };
+    return validFloatField(oc.convergenceFog, true) && validFloatField(oc.deepVentilation, true)
+        && validFloatField(oc.anoxiaIndex, true) && validFloatField(oc.blackShaleDepositedM, true);
 }
 
 } // namespace derivean::planet

@@ -53,6 +53,7 @@
 #include "radiation/fn/TemperateRadiation.hpp"
 #include "planet/fn/Checkpoint.hpp"
 #include "planet/fn/CheckpointCodec.hpp"
+#include "planet/fn/CheckpointEvents.hpp"
 #include "planet/fn/CheckpointFabric.hpp"
 #include "planet/fn/CheckpointVolcanic.hpp"
 #include "geomorphology/fn/Hypsometry.hpp"
@@ -2804,23 +2805,31 @@ void testGeologicalAgeSeek() {
             require(evAfter.events.recordMegathrust(qLater),
                     "megathrust accepted once full DeepSlabResidenceYears (24 Myr) cooldown elapses");
 
-            // Explicit EventWireTag byte check (0=ImpactShock, 1=ProvinceEruption, 2=MegathrustRupture, 3=ExtremeStorm).
-            const std::array<std::pair<EventPayload, uint8_t>, 4> taggedCases{{
+            // Explicit EventWireTag byte check (0=ImpactShock, 1=ProvinceEruption, 2=MegathrustRupture, 3=ExtremeStorm, 4=MegafloodOutburst).
+            const std::array<std::pair<EventPayload, uint8_t>, 5> taggedCases{{
                 {impacts::ImpactShock{.ageYears = 1.0, .unitDir = dir, .kineticEnergyJ = 2.0, .ejectaMassKg = 3.0, .craterDiameterKm = 4.0}, 0u},
                 {magmatism::ProvinceEruption{.kind = magmatism::ProvinceEruptionKind::SuperEruption, .ageYears = 5.0, .unitDir = dir, .thermalEnergyJ = 6.0, .eruptedMassKg = 7.0, .eruptedKm3 = 8.0}, 1u},
                 {tectonics::MegathrustRupture{.ageYears = 9.0, .unitDir = dir, .seismicEnergyJ = 10.0, .rupturedMassKg = 11.0, .momentMagnitudeMw = 9.1}, 2u},
                 {weather::ExtremeStormEvent{.ageYears = 12.0, .unitDir = dir, .energyJoules = 13.0, .massKg = 14.0, .peakWindMs = 85.0}, 3u},
+                {MegafloodOutburst{.ageYears = 15.0, .unitDir = dir, .energyJoules = 3.6e22, .volumeM3 = 3.7e15, .peakDischargeM3S = 1.0e8, .radiusM = 340'000.0}, 4u},
             }};
             for (const auto& [payload, expectedTag] : taggedCases) {
-                const PlanetaryEvent src{.id = 0x100u + expectedTag, .payload = payload};
+                const PlanetaryEvent src{
+                    .id = 0x100u + expectedTag,
+                    .payload = payload,
+                    .emittedAshKg = 1.25e12 * double(expectedTag + 1),
+                    .emittedCo2Mol = 2.5e14 * double(expectedTag + 1),
+                    .radiusM = 50'000.0 * double(expectedTag + 1),
+                };
                 BinWriter bw;
                 writeEvent(bw, src);
                 require(bw.buf.size() > sizeof(uint64_t) && bw.buf[sizeof(uint64_t)] == expectedTag,
-                        "EventCodec writes explicit stable wire tag byte 0..3");
+                        "EventCodec writes explicit stable wire tag byte 0..4");
                 BinReader br{bw.buf};
                 PlanetaryEvent dst{};
                 readEvent(br, dst);
-                require(br.ok && dst == src, "EventCodec round-trips explicit wire-tagged event");
+                require(br.ok && br.pos == bw.buf.size() && dst == src,
+                        "EventCodec round-trips explicit wire-tagged event with ash/CO2/radius");
             }
         }
 
@@ -3167,6 +3176,11 @@ PlanetStateHash128 computeFullPlanetHash(const planet::Planet& p) {
     h.vecPod(p.ocean.seaIce);
     h.vecPod(p.ocean.saltMassKg);
     h.vecPod(p.ocean.prevMarineDepthM);
+    h.pod(p.ocean.overturningStrength);
+    h.vecPod(p.ocean.convergenceFog);
+    h.vecPod(p.ocean.deepVentilation);
+    h.vecPod(p.ocean.anoxiaIndex);
+    h.vecPod(p.ocean.blackShaleDepositedM);
 
     // Hydrology
     h.pod(p.hydrology.freshwaterVolume);
@@ -3405,4 +3419,74 @@ void testCheckpointGolden() {
     require(wireResumed == wireDirect,
             "0 -> 500 Myr -> save -> load -> 1 Gyr serialized bytes MUST be bit-identical to direct 0 -> 1 Gyr");
     equalGeology(resumed1G, direct1G);
+
+    // 5. Wave 3 Phase-1 v35 bit-identical round-trip proof for ALL new PlanetaryState,
+    //    OceanCirculationState, IceState::ablationMeltM3Yr, and EventLedger/MegafloodOutburst fields.
+    {
+        planet::Planet p35 = *loaded500;
+        const size_t n = size_t(p35.grid->cells);
+        p35.state.magneticPolarity = -1;
+        p35.state.reversalFactor = 0.625;
+        p35.state.milankovitchForcing = 0.94375;
+        p35.state.milankovitch65NAnomalyWm2 = -28.125;
+        p35.state.snowballActive = true;
+        p35.state.capCarbonatePulseM = 14.375;
+        p35.ocean.overturningStrength = 0.735f;
+        p35.ocean.convergenceFog.assign(n, 0.0f);
+        p35.ocean.deepVentilation.assign(n, 0.0f);
+        p35.ocean.anoxiaIndex.assign(n, 0.0f);
+        p35.ocean.blackShaleDepositedM.assign(n, 0.0f);
+        p35.ice.ablationMeltM3Yr.assign(n, 0.0);
+        for (size_t i = 0; i < n; ++i) {
+            p35.ocean.convergenceFog[i] = float(i % 7) * 0.125f;
+            p35.ocean.deepVentilation[i] = float((i + 2) % 9) * 0.1f;
+            p35.ocean.anoxiaIndex[i] = float((i + 5) % 11) * 0.08f;
+            p35.ocean.blackShaleDepositedM[i] = float(i % 13) * 0.375f;
+            p35.ice.ablationMeltM3Yr[i] = double(i % 17) * 1.25e9;
+        }
+        p35.events.recordMegafloodShock(p35.time + 1.0e6, {0.2, -0.4, 0.89442719}, 3.7e15, 1.0e8, 3.6e22, 420'000.0);
+        require(std::holds_alternative<MegafloodOutburst>(p35.events.events.back().payload),
+                "newly recorded future-age MegafloodOutburst sorts to tail of EventLedger");
+        p35.events.events.back().emittedAshKg = 9.5e11;
+        p35.events.events.back().emittedCo2Mol = 4.25e13;
+        p35.events.events.back().radiusM = 420'000.0;
+
+        const auto bytes35 = serializePlanet(p35);
+        const auto rt35 = deserializePlanet(bytes35, &workers, PhysicsModelVersion, spec);
+        require(rt35.has_value(), "Phase-1 v35 full-field checkpoint deserializes cleanly");
+        require(rt35->state == p35.state
+                    && rt35->state.magneticPolarity == -1
+                    && rt35->state.reversalFactor == 0.625
+                    && rt35->state.milankovitchForcing == 0.94375
+                    && rt35->state.milankovitch65NAnomalyWm2 == -28.125
+                    && rt35->state.snowballActive
+                    && rt35->state.capCarbonatePulseM == 14.375,
+                "v35 checkpoint preserves all PlanetaryState geomagnetic/Milankovitch/Snowball fields bit-identically");
+        require(rt35->ocean.overturningStrength == p35.ocean.overturningStrength
+                    && rt35->ocean.convergenceFog == p35.ocean.convergenceFog
+                    && rt35->ocean.deepVentilation == p35.ocean.deepVentilation
+                    && rt35->ocean.anoxiaIndex == p35.ocean.anoxiaIndex
+                    && rt35->ocean.blackShaleDepositedM == p35.ocean.blackShaleDepositedM,
+                "v35 checkpoint preserves all OceanCirculationState AMOC/fog/anoxia/blackShale fields bit-identically");
+        require(rt35->ice.ablationMeltM3Yr == p35.ice.ablationMeltM3Yr,
+                "v35 checkpoint preserves IceState::ablationMeltM3Yr bit-identically");
+        require(rt35->events == p35.events
+                    && std::holds_alternative<MegafloodOutburst>(rt35->events.events.back().payload)
+                    && rt35->events.events.back().emittedAshKg == 9.5e11
+                    && rt35->events.events.back().emittedCo2Mol == 4.25e13
+                    && rt35->events.events.back().radiusM == 420'000.0,
+                "v35 checkpoint preserves EventLedger MegafloodOutburst & emittedAshKg/Co2Mol/radiusM bit-identically");
+        require(computeFullPlanetHash(*rt35) == computeFullPlanetHash(p35),
+                "v35 checkpoint 128-bit full-state hash matches bit-identically across all Phase-1 fields");
+
+        // Reject malformed v35 vector sizes cleanly.
+        planet::Planet badOcean = p35;
+        badOcean.ocean.blackShaleDepositedM.push_back(1.0f);
+        require(!deserializePlanet(serializePlanet(badOcean), &workers, PhysicsModelVersion, spec).has_value(),
+                "v35 checkpoint rejects mismatched OceanCirculationState vector size");
+        planet::Planet badAbl = p35;
+        badAbl.ice.ablationMeltM3Yr.push_back(1.0);
+        require(!deserializePlanet(serializePlanet(badAbl), &workers, PhysicsModelVersion, spec).has_value(),
+                "v35 checkpoint rejects mismatched IceState::ablationMeltM3Yr vector size");
+    }
 }

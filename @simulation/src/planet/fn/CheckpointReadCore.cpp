@@ -1,4 +1,5 @@
 #include "planet/fn/CheckpointCodec.hpp"
+#include "planet/fn/CheckpointEvents.hpp"
 
 #include "core/fn/ByteCodec.hpp"
 #include "grid/fn/IcoGrid.hpp"

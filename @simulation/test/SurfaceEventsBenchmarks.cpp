@@ -11,6 +11,7 @@
 #include "impacts/fn/ImpactTransport.hpp"
 #include "impacts/fn/Impacts.hpp"
 #include "physics/constant/Earth.hpp"
+#include "planet/fn/Checkpoint.hpp"
 #include "planet/fn/EventLedger.hpp"
 #include "planet/fn/Planet.hpp"
 #include "planet/type/World.hpp"
@@ -208,6 +209,15 @@ void checkDeepTimeShocksAndDeterminism() {
     require(f1 == f4 && f1.kind == planet::ShockKind::MegafloodOutburst
                 && f1.volumeM3 == 3.7e15 && f1.energyJ == 3.6e22 && f1.radiusM > 0.0,
             "recordMegafloodShock produces bit-exact MegafloodOutburst with physical footprint radius");
+
+    // Verify full EventLedger (including MegafloodOutburst + emittedAshKg/emittedCo2Mol/radiusM)
+    // survives v35 checkpoint round-trip bit-identically.
+    const auto ckptBytes = planet::serializePlanet(p1a);
+    const auto ckptRestored = planet::deserializePlanet(ckptBytes, &workers4);
+    require(ckptRestored.has_value()
+                && ckptRestored->events == p1a.events
+                && planet::planetDeepTimeShocks(*ckptRestored) == planet::planetDeepTimeShocks(p1a),
+            "EventLedger including MegafloodOutburst and derived ash/CO2/radius survives checkpoint round-trip bit-identically");
 
     // Flood ledger with 120 SuperEruptions after an Impact, a LIP, and a Megaflood: balanced view must keep all 4 kinds.
     planet::Planet bal{};

@@ -209,16 +209,10 @@ bool readPlanetSurface(BinReader& r, Planet& p) {
     r.vecPod(p.hydrology.sedimentBudgetM3);
     r.vecPod(p.hydrology.downstreamCell);
     r.vecPod(p.hydrology.transportedSedimentM3);
-    r.vecPod(p.ocean.oceanCurrent);
-    r.vecPod(p.ocean.seaSurfaceTemp);
-    r.vecPod(p.ocean.oceanSalinity);
-    r.vecPod(p.ocean.oceanUpwelling);
-    r.vecPod(p.ocean.seaIce);
-    r.vecPod(p.ocean.saltMassKg);
-    r.vecPod(p.ocean.prevMarineDepthM);
 
     if (!r.ok) return false;
     const size_t n = size_t(p.grid->cells);
+    if (!readOceanCirculation(r, p.ocean, n)) return false;
     if (!readIceState(r, p.ice, n)) return false;
     if (!readStructuralFabric(r, p.tectonics.fabric, n, p.grid->edges.size())) return false;
     if (!readVolcanicDeposits(r, p.volcanicDeposits)) return false;
@@ -227,8 +221,6 @@ bool readPlanetSurface(BinReader& r, Planet& p) {
     if (!p.crust.surfaceGrainShares.empty() && p.crust.surfaceGrainShares.size() != n) return false;
     if (!p.crust.basaltSurfaceGrainShares.empty() && p.crust.basaltSurfaceGrainShares.size() != n) return false;
     if (!p.ocean.marineCellM3.empty() && p.ocean.marineCellM3.size() != n) return false;
-    if (!p.ocean.saltMassKg.empty() && p.ocean.saltMassKg.size() != n) return false;
-    if (!p.ocean.prevMarineDepthM.empty() && p.ocean.prevMarineDepthM.size() != n) return false;
     if (!std::isfinite(p.hydrology.riverWaterBudgetM3) || p.hydrology.riverWaterBudgetM3 < 0.0) return false;
     if (!p.hydrology.riverWaterAllowanceM3.empty() && p.hydrology.riverWaterAllowanceM3.size() != n) return false;
     if (!p.hydrology.mouthDischargeM3Yr.empty() && p.hydrology.mouthDischargeM3Yr.size() != n) return false;

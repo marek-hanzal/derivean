@@ -1294,10 +1294,10 @@ void testAuditStratigraphyCrossingPublishAndCheckpointContracts() {
                double(dryMarineOutlets), p.hydrology.mouthDischargeM3Yr[shallowCell]);
     }
 
-    // Task 5c & 5d: Checkpoint v34 / PhysicsModelVersion 18 + exception-safe parallel copyPlanetParallel (L4 >= 2048).
+    // Task 5c & 5d: Checkpoint v35 / PhysicsModelVersion 19 + exception-safe parallel copyPlanetParallel (L4 >= 2048).
     {
-        expect(planet::CheckpointSchemaVersion == 34u && planet::PhysicsModelVersion == 18u,
-               "CheckpointSchemaVersion bumped to 34 and PhysicsModelVersion bumped to 18",
+        expect(planet::CheckpointSchemaVersion == 35u && planet::PhysicsModelVersion == 19u,
+               "CheckpointSchemaVersion bumped to 35 and PhysicsModelVersion bumped to 19",
                double(planet::CheckpointSchemaVersion), double(planet::PhysicsModelVersion));
         auto pSerial = planet::evolvePlanet(42, 0.0, grid::PlanetaryGridSpec::fromLevels(4, 3, 4));
         auto pPar = pSerial;

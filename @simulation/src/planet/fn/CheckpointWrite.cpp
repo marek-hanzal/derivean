@@ -1,4 +1,5 @@
 #include "planet/fn/CheckpointCodec.hpp"
+#include "planet/fn/CheckpointEvents.hpp"
 #include "planet/fn/CheckpointFabric.hpp"
 #include "planet/fn/CheckpointVolcanic.hpp"
 #include "planet/fn/WorldSnapshot.hpp"
@@ -195,13 +196,7 @@ std::vector<uint8_t> serializePlanet(const Planet& p, uint32_t physicsModelVersi
     w.vecPod(p.hydrology.sedimentBudgetM3);
     w.vecPod(p.hydrology.downstreamCell);
     w.vecPod(p.hydrology.transportedSedimentM3);
-    w.vecPod(p.ocean.oceanCurrent);
-    w.vecPod(p.ocean.seaSurfaceTemp);
-    w.vecPod(p.ocean.oceanSalinity);
-    w.vecPod(p.ocean.oceanUpwelling);
-    w.vecPod(p.ocean.seaIce);
-    w.vecPod(p.ocean.saltMassKg);
-    w.vecPod(p.ocean.prevMarineDepthM);
+    writeOceanCirculation(w, p.ocean);
     writeIceState(w, p.ice);
     writeStructuralFabric(w, p.tectonics.fabric);
     writeVolcanicDeposits(w, p.volcanicDeposits);

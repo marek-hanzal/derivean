@@ -7,7 +7,6 @@
 #include <cstring>
 #include <span>
 #include <type_traits>
-#include <variant>
 #include <vector>
 
 namespace derivean::planet {
@@ -100,24 +99,32 @@ inline void readCarbon(BinReader& r, carbon::CarbonState& c) {
 inline void writeState(BinWriter& w, const PlanetaryState& s) {
     w.pod(s.co2Bar); w.pod(s.oxygenBar); w.pod(s.mantlePotentialKelvin);
     w.pod(s.coreKelvin); w.pod(s.innerCoreRadiusM); w.pod(s.magneticFieldMicroT);
+    w.pod(s.magneticPolarity); w.pod(s.reversalFactor);
     w.pod(s.cmbHeatFlux); w.pod(s.equilibratingMeltKgM2);
     w.flag(s.magmaOceanClosed);
     w.pod(s.heatPipeFlux); w.pod(s.magmaExtractionFlux); w.pod(s.volcanicExtrusionKgM2s);
     w.pod(s.ridgeMagmaKm3Yr); w.pod(s.arcMagmaKm3Yr); w.pod(s.plumeMagmaKm3Yr);
     w.pod(s.mantleHeatFlux); w.pod(s.surfaceThermalResponse); w.pod(s.surfacePressurePa);
-    w.pod(s.boilingKelvin); w.pod(s.bondAlbedo); w.pod(s.lithosphereM); w.pod(s.felsicMaturity);
+    w.pod(s.boilingKelvin); w.pod(s.bondAlbedo);
+    w.pod(s.milankovitchForcing); w.pod(s.milankovitch65NAnomalyWm2);
+    w.flag(s.snowballActive); w.pod(s.capCarbonatePulseM);
+    w.pod(s.lithosphereM); w.pod(s.felsicMaturity);
     w.pod(s.marineBio); w.pod(s.landFlora); w.pod(s.pelagicChalk);
 }
 
 inline void readState(BinReader& r, PlanetaryState& s) {
     r.pod(s.co2Bar); r.pod(s.oxygenBar); r.pod(s.mantlePotentialKelvin);
     r.pod(s.coreKelvin); r.pod(s.innerCoreRadiusM); r.pod(s.magneticFieldMicroT);
+    r.pod(s.magneticPolarity); r.pod(s.reversalFactor);
     r.pod(s.cmbHeatFlux); r.pod(s.equilibratingMeltKgM2);
     r.flag(s.magmaOceanClosed);
     r.pod(s.heatPipeFlux); r.pod(s.magmaExtractionFlux); r.pod(s.volcanicExtrusionKgM2s);
     r.pod(s.ridgeMagmaKm3Yr); r.pod(s.arcMagmaKm3Yr); r.pod(s.plumeMagmaKm3Yr);
     r.pod(s.mantleHeatFlux); r.pod(s.surfaceThermalResponse); r.pod(s.surfacePressurePa);
-    r.pod(s.boilingKelvin); r.pod(s.bondAlbedo); r.pod(s.lithosphereM); r.pod(s.felsicMaturity);
+    r.pod(s.boilingKelvin); r.pod(s.bondAlbedo);
+    r.pod(s.milankovitchForcing); r.pod(s.milankovitch65NAnomalyWm2);
+    r.flag(s.snowballActive); r.pod(s.capCarbonatePulseM);
+    r.pod(s.lithosphereM); r.pod(s.felsicMaturity);
     r.pod(s.marineBio); r.pod(s.landFlora); r.pod(s.pelagicChalk);
 }
 
@@ -151,78 +158,6 @@ inline void readVent(BinReader& r, volcanism::VolcanicVent& v) {
     r.pod(s.unitDir); r.pod(s.cell); r.pod(s.kind); r.flag(s.submarine);
     r.pod(s.activity); r.flag(s.thrust); r.pod(s.ventElevationM); r.flag(s.silicic);
     r.pod(s.chamberM3); r.pod(s.magmaSupplyM3S); r.pod(s.chamberBirthSeconds); r.pod(s.silicaMassFraction);
-}
-
-// Explicit stable wire tags for EventPayload variants (independent of std::variant alternative order).
-enum class EventWireTag : uint8_t {
-    ImpactShock = 0,
-    ProvinceEruption = 1,
-    MegathrustRupture = 2,
-    ExtremeStorm = 3,
-};
-
-inline void writeEvent(BinWriter& w, const PlanetaryEvent& e) {
-    w.pod(e.id);
-    std::visit([&](const auto& p) {
-        using T = std::decay_t<decltype(p)>;
-        if constexpr (std::is_same_v<T, impacts::ImpactShock>) {
-            w.pod(uint8_t(EventWireTag::ImpactShock));
-            w.pod(p.ageYears); w.pod(p.unitDir); w.pod(p.kineticEnergyJ);
-            w.pod(p.ejectaMassKg); w.pod(p.craterDiameterKm);
-        } else if constexpr (std::is_same_v<T, magmatism::ProvinceEruption>) {
-            w.pod(uint8_t(EventWireTag::ProvinceEruption));
-            w.pod(p.kind); w.pod(p.ageYears); w.pod(p.unitDir);
-            w.pod(p.thermalEnergyJ); w.pod(p.eruptedMassKg); w.pod(p.eruptedKm3);
-        } else if constexpr (std::is_same_v<T, tectonics::MegathrustRupture>) {
-            w.pod(uint8_t(EventWireTag::MegathrustRupture));
-            w.pod(p.ageYears); w.pod(p.unitDir); w.pod(p.seismicEnergyJ);
-            w.pod(p.rupturedMassKg); w.pod(p.momentMagnitudeMw);
-        } else if constexpr (std::is_same_v<T, weather::ExtremeStormEvent>) {
-            w.pod(uint8_t(EventWireTag::ExtremeStorm));
-            w.pod(p.ageYears); w.pod(p.unitDir); w.pod(p.energyJoules);
-            w.pod(p.massKg); w.pod(p.peakWindMs);
-        }
-    }, e.payload);
-}
-
-inline void readEvent(BinReader& r, PlanetaryEvent& e) {
-    r.pod(e.id);
-    uint8_t tag = 0;
-    r.pod(tag);
-    switch (EventWireTag(tag)) {
-        case EventWireTag::ImpactShock: {
-            impacts::ImpactShock p{};
-            r.pod(p.ageYears); r.pod(p.unitDir); r.pod(p.kineticEnergyJ);
-            r.pod(p.ejectaMassKg); r.pod(p.craterDiameterKm);
-            e.payload = p;
-            break;
-        }
-        case EventWireTag::ProvinceEruption: {
-            magmatism::ProvinceEruption p{};
-            r.pod(p.kind); r.pod(p.ageYears); r.pod(p.unitDir);
-            r.pod(p.thermalEnergyJ); r.pod(p.eruptedMassKg); r.pod(p.eruptedKm3);
-            if (uint8_t(p.kind) > 1) r.ok = false;
-            e.payload = p;
-            break;
-        }
-        case EventWireTag::MegathrustRupture: {
-            tectonics::MegathrustRupture p{};
-            r.pod(p.ageYears); r.pod(p.unitDir); r.pod(p.seismicEnergyJ);
-            r.pod(p.rupturedMassKg); r.pod(p.momentMagnitudeMw);
-            e.payload = p;
-            break;
-        }
-        case EventWireTag::ExtremeStorm: {
-            weather::ExtremeStormEvent p{};
-            r.pod(p.ageYears); r.pod(p.unitDir); r.pod(p.energyJoules);
-            r.pod(p.massKg); r.pod(p.peakWindMs);
-            e.payload = p;
-            break;
-        }
-        default:
-            r.ok = false;
-            break;
-    }
 }
 
 bool readPlanetSurface(BinReader& r, Planet& p);
