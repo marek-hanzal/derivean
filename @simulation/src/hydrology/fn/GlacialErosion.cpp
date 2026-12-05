@@ -35,10 +35,20 @@ float cellTemperatureK(const HydrologyContext& ctx, size_t cell) {
 GlacialBasalState evaluateGlacialBasalState(const HydrologyContext& ctx, size_t cell,
                                             double iceFluxM3Yr, double slope, double reach,
                                             double surfaceK, double netAccumMYr) {
-    const bool hasSpatialIceField = ctx.iceThicknessM.size() == size_t(ctx.grid.cells);
+    const size_t n = size_t(ctx.grid.cells);
+    const bool hasSpatialIceField = ctx.iceThicknessM.size() == n;
     const double spatialIceM = hasSpatialIceField ? std::max(0.0, double(ctx.iceThicknessM[cell])) : 0.0;
     if (hasSpatialIceField) {
         if (!(spatialIceM > 0.0) || !(slope > 0.0)) return {};
+        // Consume the exact accepted basal sliding & melt state computed and mass-debited by
+        // StepGlaciology whenever present (Rezvanbehbahani et al. 2019 §5, docs/credits/ice.md).
+        if (ctx.glacialBasalSlideMYr.size() == n && ctx.glacialBasalMeltMYr.size() == n) {
+            return {
+                std::max(0.0, double(ctx.glacialBasalSlideMYr[cell])),
+                spatialIceM,
+                std::max(0.0, double(ctx.glacialBasalMeltMYr[cell])),
+            };
+        }
     } else if (!(iceFluxM3Yr > 0.0) || !(slope > 0.0)) {
         return {};
     }
@@ -46,11 +56,10 @@ GlacialBasalState evaluateGlacialBasalState(const HydrologyContext& ctx, size_t 
     const double rhoIceG = glaciology::IceDensityKgM3 * physics::Gravity;
     double hIceM = 0.0;
     double tauBPa = 0.0;
-    double uTempMYr = 0.0;
+    double maxSlideMYr = -1.0;
     if (hasSpatialIceField) {
         hIceM = spatialIceM;
         tauBPa = std::min(glaciology::IceBasalYieldStressPa, rhoIceG * hIceM * slope);
-        uTempMYr = glaciology::WeertmanSlidingCoeff * tauBPa * tauBPa;
     } else {
         // Fallback steady shallow-ice flux balance for synthetic fixtures without spatial IceState.
         const double area = ctx.grid.area[cell];
@@ -58,13 +67,13 @@ GlacialBasalState evaluateGlacialBasalState(const HydrologyContext& ctx, size_t 
         const double unitIceFluxM2Yr = iceFluxM3Yr / cellWidthM;
         const double hPlasticCapM = std::sqrt((2.0 * glaciology::IceBasalYieldStressPa * std::max(reach, 1.0)) / rhoIceG);
         const double cbrtQs = core::approx::cbrt(unitIceFluxM2Yr * slope);
-        uTempMYr = core::approx::cbrt(glaciology::WeertmanSlidingCoeff * rhoIceG * rhoIceG) * cbrtQs * cbrtQs;
+        double uTempMYr = core::approx::cbrt(glaciology::WeertmanSlidingCoeff * rhoIceG * rhoIceG) * cbrtQs * cbrtQs;
         if (!(uTempMYr > 0.0)) return {};
-        const double maxSlideMYr = glaciology::WeertmanSlidingCoeff * glaciology::IceBasalYieldStressPa * glaciology::IceBasalYieldStressPa;
-        uTempMYr = std::min(uTempMYr, maxSlideMYr);
+        const double yieldSlideMYr = glaciology::WeertmanSlidingCoeff * glaciology::IceBasalYieldStressPa * glaciology::IceBasalYieldStressPa;
+        uTempMYr = std::min(uTempMYr, yieldSlideMYr);
         hIceM = std::min(unitIceFluxM2Yr / uTempMYr, hPlasticCapM);
         tauBPa = std::min(glaciology::IceBasalYieldStressPa, rhoIceG * hIceM * slope);
-        uTempMYr = std::min(uTempMYr, glaciology::WeertmanSlidingCoeff * tauBPa * tauBPa);
+        maxSlideMYr = uTempMYr;
     }
 
     // Geothermal heat flux from local geotherm or Jaupart & Mareschal (2015) Table 1 fallback.
@@ -80,25 +89,11 @@ GlacialBasalState evaluateGlacialBasalState(const HydrologyContext& ctx, size_t 
     const double iceTopK = radiation::airTemperatureAtHeight(
         surfaceK, ctx.lapseKelvinPerM, hIceM, ctx.tropopauseKelvin);
 
-    // Shared basal thermal balance with internal Glen creep dissipation prior to sliding onset
-    // (Paterson 1994 Ch. 10; Cuffey & Paterson 2010 §8.2 & §9.2; single owner in GlacialBasalHeat).
-    const double qDefWm2 = glaciology::glenDeformationHeatFluxWm2(hIceM, iceTopK, qGeoWm2, tauBPa, netAccumMYr);
-    const auto preSlide = glaciology::evaluateBasalThermalState({
-        .iceThicknessM = hIceM, .surfaceKelvin = iceTopK,
-        .geothermalFluxWm2 = qGeoWm2, .frictionalFluxWm2 = qDefWm2, .netAccumMYr = netAccumMYr,
-    });
-    if (preSlide.warmBedFactor <= 0.0) return {0.0, hIceM, 0.0};
-
-    const double uSlideMYr = uTempMYr * preSlide.warmBedFactor;
-    const double fricFluxWm2 = tauBPa * (uSlideMYr / astronomy::JulianYear);
-    const auto postSlide = glaciology::evaluateBasalThermalState({
-        .iceThicknessM = hIceM,
-        .surfaceKelvin = iceTopK,
-        .geothermalFluxWm2 = qGeoWm2,
-        .frictionalFluxWm2 = fricFluxWm2 + qDefWm2,
-        .netAccumMYr = netAccumMYr,
-    });
-    return {uSlideMYr, hIceM, postSlide.basalMeltMPerYr};
+    // Unified basal thermal + sliding heat evaluator shared with StepGlaciology
+    // (Paterson 1994 Ch. 10; Cuffey & Paterson 2010 §8.2 & §9.2; Rezvanbehbahani et al. 2019 §5).
+    const auto basal = glaciology::evaluateBasalThermalWithSliding(
+        hIceM, iceTopK, qGeoWm2, tauBPa, netAccumMYr, false, maxSlideMYr);
+    return {basal.slideSpeedMYr, hIceM, basal.thermal.basalMeltMPerYr};
 }
 
 EntrainedLoad entrainGlacialBed(HydrologyContext& ctx, RiverWorkspace& ws, size_t cell, double drop,

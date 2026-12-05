@@ -26,6 +26,7 @@ struct ShallowIceScratch {
     std::vector<double> hWork;
     std::vector<float> fluxWork;
     std::vector<geometry::Vec3> flowWork;
+    std::vector<double> calvedWork;
     std::vector<double> rhs;
     std::vector<double> sol;
     std::vector<double> res;
@@ -61,6 +62,8 @@ ShallowIceStepResult stepShallowIceFlow(const grid::IcoGrid& grid,
                                         core::Workers* workers = nullptr,
                                         std::span<const double> basalWarmFactor = {},
                                         std::span<geometry::Vec3> flowFluxVecM2 = {},
-                                        int maxCgIters = 192);
+                                        int maxCgIters = 192,
+                                        std::span<const double> waterSurfaceM = {},
+                                        std::span<double> calvedIceByCellM3 = {});
 
 } // namespace derivean::glaciology

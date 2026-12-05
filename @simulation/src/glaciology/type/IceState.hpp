@@ -17,6 +17,8 @@ struct IceState {
     std::vector<float> fluxIntegralM2;    // m^2 cumulative integrated unit ice flux / sliding work for glacial morphology memory
     std::vector<geometry::Vec3> flowFluxVecM2; // m^2 cumulative flux-weighted tangent ice-flow vector on S^2 (survives melt)
     std::vector<double> ablationMeltM3Yr; // m^3/yr per-cell terrestrial ablation & basal meltwater runoff routed to local rivers
+    std::vector<float> basalSlideSpeedMYr; // m/yr accepted basal sliding speed from last glaciology step (empty if unset)
+    std::vector<float> basalMeltMYr;       // m/yr accepted basal melt rate (q_geo + q_def + q_slide) debited from ice
     bool lastSolveConverged{true};        // true iff the most recent implicit SIA solve converged cleanly
 
     [[nodiscard]] grid::GridSpan<grid::TectonicTag, const float> thicknessSpan() const noexcept {

@@ -45,4 +45,22 @@ BasalThermalState evaluateBasalThermalWithCreep(double iceThicknessM, double sur
                                                 double geothermalFluxWm2, double basalShearStressPa,
                                                 double netAccumMYr = 0.0, bool airSaturated = false);
 
+// Unified basal thermal + Weertman sliding state (Weertman 1957; Paterson 1994 Ch. 10;
+// Cuffey & Paterson 2010 §8.2 & §9.2; Rezvanbehbahani et al. 2019 §5, docs/credits/ice.md).
+// On frozen beds (pre-sliding q_geo + q_def <= q_cond), sliding speed, sliding frictional heat,
+// and basal melt are strictly zero. On temperate beds, frictional sliding dissipation
+// q_slide = tau_b * u_slide is included in basalMeltMPerYr so mass balance and erosion match.
+struct BasalSlidingThermalState {
+    BasalThermalState thermal{};
+    double basalShearStressPa{};     // Pa, clamped <= IceBasalYieldStressPa
+    double deformationHeatFluxWm2{}; // W/m^2, internal Glen creep dissipation q_def
+    double slideSpeedMYr{};          // m/yr, Weertman basal sliding velocity (0 on frozen beds)
+    double slidingHeatFluxWm2{};     // W/m^2, basal sliding dissipation tau_b * u_slide
+};
+
+BasalSlidingThermalState evaluateBasalThermalWithSliding(double iceThicknessM, double surfaceKelvin,
+                                                         double geothermalFluxWm2, double basalShearStressPa,
+                                                         double netAccumMYr = 0.0, bool airSaturated = false,
+                                                         double maxSlideSpeedMYr = -1.0);
+
 } // namespace derivean::glaciology

@@ -29,6 +29,8 @@ struct HydrologyContext {
     double tropopauseKelvin{216.65};
     const tectonics::StructuralFabric* fabric{nullptr};
     std::span<const double> glacialMeltM3Yr{};
+    std::span<const float> glacialBasalSlideMYr{}; // m/yr accepted basal sliding speed from StepGlaciology (optional)
+    std::span<const float> glacialBasalMeltMYr{};  // m/yr accepted basal melt rate from StepGlaciology (optional)
 };
 
 } // namespace derivean::hydrology

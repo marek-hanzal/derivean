@@ -1,3 +1,6 @@
+// Cohesive single-purpose Shallow Ice Approximation (SIA) flux & Picard-midpoint solver (~258 lines):
+// evaluates Glen creep + Weertman sliding conductances, applies conservative implicit fluxes, and
+// stages per-cell calving/flux metrics atomically across adaptive substeps.
 #include "glaciology/fn/ShallowIceFlow.hpp"
 #include "glaciology/fn/ShallowIceImplicit.hpp"
 
@@ -18,30 +21,34 @@ constexpr double RhoG = IceDensityKgM3 * physics::Gravity;
 constexpr double RhoG3 = RhoG * RhoG * RhoG;
 constexpr double CreepCoeff = 2.0 / (GlenExponentN + 2.0); // 2/(n+2) = 2/5 for n = 3 (Glen 1955)
 
+inline double wetSurfaceAt(std::span<const float> bedElevationM, std::span<const double> waterSurfaceM,
+                           double seaLevelM, size_t idx) noexcept {
+    return std::max(double(bedElevationM[idx]), waterSurfaceM.empty() ? seaLevelM : waterSurfaceM[idx]);
+}
+
 void evaluateConductances(const grid::IcoGrid& grid, std::span<const float> bedElevationM,
                           std::span<const uint8_t> oceanWet, double seaLevelM,
+                          std::span<const double> waterSurfaceM,
                           std::span<const double> iceSurfTempK, std::span<const double> geothermalWm2,
                           std::span<const double> hState, std::span<const double> basalWarmFactor,
                           ShallowIceScratch& sc, core::Workers* workers) {
     const size_t n = size_t(grid.cells), nEdges = grid.edges.size();
     const bool hasWet = oceanWet.size() == n;
+    const auto wsSpan = waterSurfaceM.size() == n ? waterSurfaceM : std::span<const double>{};
     auto evalEdges = [&](int begin, int end) {
         for (int idx = begin; idx < end; ++idx) {
             const size_t eIdx = size_t(idx);
-            sc.edgeRateM3Yr[eIdx] = 0.0;
-            sc.edgeConductanceM2Yr[eIdx] = 0.0;
-            sc.edgeCalvingM2Yr[eIdx] = 0.0;
+            sc.edgeRateM3Yr[eIdx] = 0.0; sc.edgeConductanceM2Yr[eIdx] = 0.0; sc.edgeCalvingM2Yr[eIdx] = 0.0;
             const grid::IcoEdge& e = grid.edges[eIdx];
             const size_t a = size_t(e.left), b = size_t(e.right);
-            const bool wetA = hasWet && oceanWet[a] != 0;
-            const bool wetB = hasWet && oceanWet[b] != 0;
+            const bool wetA = hasWet && oceanWet[a] != 0, wetB = hasWet && oceanWet[b] != 0;
             if (wetA && wetB) continue;
 
             const double hA = wetA ? 0.0 : std::max(0.0, hState[a]);
             const double hB = wetB ? 0.0 : std::max(0.0, hState[b]);
             if (!(hA > 0.0) && !(hB > 0.0)) continue;
-            const double sA = wetA ? std::max(double(bedElevationM[a]), seaLevelM) : (double(bedElevationM[a]) + hA);
-            const double sB = wetB ? std::max(double(bedElevationM[b]), seaLevelM) : (double(bedElevationM[b]) + hB);
+            const double sA = wetA ? wetSurfaceAt(bedElevationM, wsSpan, seaLevelM, a) : (double(bedElevationM[a]) + hA);
+            const double sB = wetB ? wetSurfaceAt(bedElevationM, wsSpan, seaLevelM, b) : (double(bedElevationM[b]) + hB);
             const double dS = sA - sB;
             if (dS == 0.0) continue;
             const bool leftToRight = dS > 0.0;
@@ -74,12 +81,14 @@ void evaluateConductances(const grid::IcoGrid& grid, std::span<const float> bedE
 // Converts implicit solution `sc.sol` into strictly conservative, positivity-preserving fluxes
 // and writes updated grounded thicknesses into `hOut` (optionally recording calving & fluxIntegral).
 double applyImplicitFluxes(const grid::IcoGrid& grid, std::span<const float> bedElevationM,
-                           std::span<const uint8_t> oceanWet, double seaLevelM, double dtSub,
+                           std::span<const uint8_t> oceanWet, double seaLevelM,
+                           std::span<const double> waterSurfaceM, double dtSub,
                            ShallowIceScratch& sc, std::span<double> hOut,
                            std::span<float> fluxIntegralM2, std::span<geometry::Vec3> flowFluxVecM2,
-                           bool recordMetrics, core::Workers* workers) {
+                           std::span<double> calvedAccM3, bool recordMetrics, core::Workers* workers) {
     const size_t n = size_t(grid.cells), nEdges = grid.edges.size();
     const bool hasWet = oceanWet.size() == n;
+    const auto wsSpan = waterSurfaceM.size() == n ? waterSurfaceM : std::span<const double>{};
     auto evalEdgeVol = [&](int begin, int end) {
         for (int idx = begin; idx < end; ++idx) {
             const size_t eIdx = size_t(idx);
@@ -88,10 +97,10 @@ double applyImplicitFluxes(const grid::IcoGrid& grid, std::span<const float> bed
             const grid::IcoEdge& e = grid.edges[eIdx];
             const size_t a = size_t(e.left), b = size_t(e.right);
             const bool wetA = hasWet && oceanWet[a] != 0, wetB = hasWet && oceanWet[b] != 0;
-            const double sA = wetA ? std::max(double(bedElevationM[a]), seaLevelM) : (double(bedElevationM[a]) + sc.sol[a]);
-            const double sB = wetB ? std::max(double(bedElevationM[b]), seaLevelM) : (double(bedElevationM[b]) + sc.sol[b]);
+            const double sA = wetA ? wetSurfaceAt(bedElevationM, wsSpan, seaLevelM, a) : (double(bedElevationM[a]) + sc.sol[a]);
+            const double sB = wetB ? wetSurfaceAt(bedElevationM, wsSpan, seaLevelM, b) : (double(bedElevationM[b]) + sc.sol[b]);
             double vol = (cDry > 0.0 ? cDry : cCalv) * (sA - sB) * dtSub;
-            if (wetB && vol < 0.0) vol = 0.0; // calving is strictly one-way (land -> ocean)
+            if (wetB && vol < 0.0) vol = 0.0; // calving is strictly one-way (land -> water)
             if (wetA && vol > 0.0) vol = 0.0;
             sc.edgeVolM3[eIdx] = vol;
         }
@@ -140,15 +149,15 @@ double applyImplicitFluxes(const grid::IcoGrid& grid, std::span<const float> bed
                 }
             }
             if (wetI) {
-                sc.calvedByCell[i] = recordMetrics ? std::max(0.0, netVol) : 0.0;
+                const double calvedCell = recordMetrics ? std::max(0.0, netVol) : 0.0;
+                sc.calvedByCell[i] = calvedCell;
+                if (recordMetrics && calvedAccM3.size() == n && calvedCell > 0.0) calvedAccM3[i] += calvedCell;
                 hOut[i] = 0.0;
             } else {
                 sc.calvedByCell[i] = 0.0;
                 hOut[i] = std::max(0.0, sc.hPrev[i] + netVol / grid.area[i]);
-                if (recordMetrics && fluxIntegralM2.size() == n && unitFluxM2 > 0.0)
-                    fluxIntegralM2[i] += float(0.5 * unitFluxM2);
-                if (recordMetrics && flowFluxVecM2.size() == n && unitFluxM2 > 0.0)
-                    flowFluxVecM2[i] = flowFluxVecM2[i] + fluxVec;
+                if (recordMetrics && fluxIntegralM2.size() == n && unitFluxM2 > 0.0) fluxIntegralM2[i] += float(0.5 * unitFluxM2);
+                if (recordMetrics && flowFluxVecM2.size() == n && unitFluxM2 > 0.0) flowFluxVecM2[i] = flowFluxVecM2[i] + fluxVec;
             }
         }
     };
@@ -168,7 +177,9 @@ ShallowIceStepResult stepShallowIceFlow(const grid::IcoGrid& grid, std::span<con
                                         std::span<double> hIceM, std::span<float> fluxIntegralM2, double dtYears,
                                         ShallowIceScratch& sc, core::Workers* workers,
                                         std::span<const double> basalWarmFactor,
-                                        std::span<geometry::Vec3> flowFluxVecM2, int maxCgIters) {
+                                        std::span<geometry::Vec3> flowFluxVecM2, int maxCgIters,
+                                        std::span<const double> waterSurfaceM,
+                                        std::span<double> calvedIceByCellM3) {
     const size_t n = size_t(grid.cells), nEdges = grid.edges.size();
     if (!(dtYears > 0.0) || n == 0 || nEdges == 0) return {};
 
@@ -177,10 +188,13 @@ ShallowIceStepResult stepShallowIceFlow(const grid::IcoGrid& grid, std::span<con
     sc.hPrev.resize(n); sc.hMid.resize(n); sc.hTrial.resize(n); sc.hWork.resize(n);
     std::copy_n(hIceM.data(), n, sc.hWork.data());
     const bool trackFlux = fluxIntegralM2.size() == n, trackFlow = flowFluxVecM2.size() == n;
+    const bool trackCalved = calvedIceByCellM3.size() == n;
     if (trackFlux) sc.fluxWork.assign(fluxIntegralM2.begin(), fluxIntegralM2.end());
     if (trackFlow) sc.flowWork.assign(flowFluxVecM2.begin(), flowFluxVecM2.end());
+    if (trackCalved) sc.calvedWork.assign(calvedIceByCellM3.begin(), calvedIceByCellM3.end());
     const std::span<float> fluxSpan = trackFlux ? std::span<float>(sc.fluxWork) : std::span<float>{};
     const std::span<geometry::Vec3> flowSpan = trackFlow ? std::span<geometry::Vec3>(sc.flowWork) : std::span<geometry::Vec3>{};
+    const std::span<double> calvedSpan = trackCalved ? std::span<double>(sc.calvedWork) : std::span<double>{};
 
     const bool hasWet = oceanWet.size() == n;
     // Adaptive implicit Backward-Euler + midpoint Picard stepping: enforces <= 15% fractional change
@@ -192,7 +206,7 @@ ShallowIceStepResult stepShallowIceFlow(const grid::IcoGrid& grid, std::span<con
     double remYears = dtYears;
     for (int sub = 0; sub < MaxImplicitSubsteps && remYears > 0.0; ++sub) {
         std::copy_n(sc.hWork.data(), n, sc.hPrev.data());
-        evaluateConductances(grid, bedElevationM, oceanWet, seaLevelM, iceSurfTempK, geothermalWm2,
+        evaluateConductances(grid, bedElevationM, oceanWet, seaLevelM, waterSurfaceM, iceSurfTempK, geothermalWm2,
                              sc.hPrev, basalWarmFactor, sc, workers);
         auto evalDrain = [&](int begin, int end) {
             for (int c = begin; c < end; ++c) {
@@ -217,17 +231,17 @@ ShallowIceStepResult stepShallowIceFlow(const grid::IcoGrid& grid, std::span<con
         const double dtSub = std::min(remYears, AccuracyTargetFrac / maxDrainRateYr);
         remYears = std::max(0.0, remYears - dtSub);
 
-        const auto pred = solveShallowIceImplicitStep(grid, bedElevationM, oceanWet, seaLevelM, dtSub, sc, workers, maxCgIters);
+        const auto pred = solveShallowIceImplicitStep(grid, bedElevationM, oceanWet, seaLevelM, dtSub, sc, workers, maxCgIters, waterSurfaceM);
         result.totalCgIterations += pred.iterations; result.maxRelativeResidual = std::max(result.maxRelativeResidual, pred.relativeResidual);
         if (!pred.converged) { result.converged = false; break; }
-        applyImplicitFluxes(grid, bedElevationM, oceanWet, seaLevelM, dtSub, sc, sc.hTrial, {}, {}, false, workers);
+        applyImplicitFluxes(grid, bedElevationM, oceanWet, seaLevelM, waterSurfaceM, dtSub, sc, sc.hTrial, {}, {}, {}, false, workers);
         for (size_t i = 0; i < n; ++i) sc.hMid[i] = 0.5 * (sc.hPrev[i] + sc.hTrial[i]);
-        evaluateConductances(grid, bedElevationM, oceanWet, seaLevelM, iceSurfTempK, geothermalWm2, sc.hMid, basalWarmFactor, sc, workers);
-        const auto corr = solveShallowIceImplicitStep(grid, bedElevationM, oceanWet, seaLevelM, dtSub, sc, workers, maxCgIters);
+        evaluateConductances(grid, bedElevationM, oceanWet, seaLevelM, waterSurfaceM, iceSurfTempK, geothermalWm2, sc.hMid, basalWarmFactor, sc, workers);
+        const auto corr = solveShallowIceImplicitStep(grid, bedElevationM, oceanWet, seaLevelM, dtSub, sc, workers, maxCgIters, waterSurfaceM);
         result.totalCgIterations += corr.iterations; result.maxRelativeResidual = std::max(result.maxRelativeResidual, corr.relativeResidual);
         if (!corr.converged) { result.converged = false; break; }
-        result.calvedIceVolM3 += applyImplicitFluxes(grid, bedElevationM, oceanWet, seaLevelM, dtSub, sc, sc.hWork,
-                                                     fluxSpan, flowSpan, true, workers);
+        result.calvedIceVolM3 += applyImplicitFluxes(grid, bedElevationM, oceanWet, seaLevelM, waterSurfaceM, dtSub, sc, sc.hWork,
+                                                     fluxSpan, flowSpan, calvedSpan, true, workers);
         ++result.substepsUsed;
     }
     if (result.converged && remYears > 1.0e-12 * dtYears) result.converged = false;
@@ -235,6 +249,7 @@ ShallowIceStepResult stepShallowIceFlow(const grid::IcoGrid& grid, std::span<con
         std::copy_n(sc.hWork.data(), n, hIceM.data());
         if (trackFlux) std::copy_n(sc.fluxWork.data(), n, fluxIntegralM2.data());
         if (trackFlow) std::copy_n(sc.flowWork.data(), n, flowFluxVecM2.data());
+        if (trackCalved) std::copy_n(sc.calvedWork.data(), n, calvedIceByCellM3.data());
     } else {
         result.calvedIceVolM3 = 0.0;
     }

@@ -3197,13 +3197,15 @@ PlanetStateHash128 computeFullPlanetHash(const planet::Planet& p) {
     h.vecPod(p.hydrology.downstreamCell);
     h.vecPod(p.hydrology.transportedSedimentM3);
 
-    // Glaciology (all IceState fields including ablationMeltM3Yr & lastSolveConverged)
+    // Glaciology (all IceState fields including ablationMeltM3Yr, basal thermal/sliding & lastSolveConverged)
     h.vecPod(p.ice.thicknessM);
     h.vecPod(p.ice.giaEffectiveLoadM);
     h.vecPod(p.ice.occupancyYears);
     h.vecPod(p.ice.fluxIntegralM2);
     h.vecPod(p.ice.flowFluxVecM2);
     h.vecPod(p.ice.ablationMeltM3Yr);
+    h.vecPod(p.ice.basalSlideSpeedMYr);
+    h.vecPod(p.ice.basalMeltMYr);
     h.flag(p.ice.lastSolveConverged);
 
     // Climate, Carbon, Impacts, Volcanism, Events, Ledger, State

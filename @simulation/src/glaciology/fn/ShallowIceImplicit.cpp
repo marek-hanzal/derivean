@@ -35,9 +35,10 @@ double detDot(const std::vector<double>& a, const std::vector<double>& b,
 ShallowIceImplicitResult solveShallowIceImplicitStep(const grid::IcoGrid& grid, std::span<const float> bedElevationM,
                                                      std::span<const uint8_t> oceanWet, double seaLevelM,
                                                      double dtSub, ShallowIceScratch& sc, core::Workers* workers,
-                                                     int maxIters) {
+                                                     int maxIters, std::span<const double> waterSurfaceM) {
     const size_t n = size_t(grid.cells);
     const bool hasWet = oceanWet.size() == n;
+    const bool hasWaterSurf = waterSurfaceM.size() == n;
     const double invDt = 1.0 / dtSub;
     sc.rhs.resize(n); sc.sol.resize(n); sc.res.resize(n);
     sc.z.resize(n); sc.p.resize(n); sc.ap.resize(n); sc.invDiag.resize(n);
@@ -60,7 +61,9 @@ ShallowIceImplicitResult solveShallowIceImplicitStep(const grid::IcoGrid& grid, 
                 const bool nbWet = hasWet && oceanWet[nb] != 0;
                 const double ce = nbWet ? sc.edgeCalvingM2Yr[eIdx] : sc.edgeConductanceM2Yr[eIdx];
                 if (ce <= 0.0) continue;
-                const double bNb = nbWet ? std::max(double(bedElevationM[nb]), seaLevelM) : double(bedElevationM[nb]);
+                const double bNb = nbWet
+                    ? std::max(double(bedElevationM[nb]), hasWaterSurf ? waterSurfaceM[nb] : seaLevelM)
+                    : double(bedElevationM[nb]);
                 cSum += ce;
                 bedRhs += ce * (bNb - bi);
             }

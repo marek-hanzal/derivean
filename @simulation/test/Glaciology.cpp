@@ -323,6 +323,9 @@ void probe4WorkerDeterminism() {
     require(serial.ice.giaEffectiveLoadM == parallel.ice.giaEffectiveLoadM, "giaEffectiveLoadM must be bit-exact");
     require(serial.ice.occupancyYears == parallel.ice.occupancyYears, "occupancyYears must be bit-exact");
     require(serial.ice.fluxIntegralM2 == parallel.ice.fluxIntegralM2, "fluxIntegralM2 must be bit-exact");
+    require(serial.ice.basalSlideSpeedMYr == parallel.ice.basalSlideSpeedMYr
+                && serial.ice.basalMeltMYr == parallel.ice.basalMeltMYr,
+            "basalSlideSpeedMYr and basalMeltMYr must be bit-exact across 1 vs 4 workers");
     require(serial.ocean.marineCellM3 == parallel.ocean.marineCellM3, "marineCellM3 must be bit-exact");
     std::cout << "  [Probe 4] L5 (" << serial.grid->cells << " cells) 1-vs-4 workers bit-exact match, deltaIce="
               << (dSerial / 1e15) << "e15 m^3\n";
@@ -374,6 +377,8 @@ void probe6CheckpointAndStructuralContract() {
     const std::size_t n = std::size_t(p.grid->cells);
     std::size_t poleCell = 0;
     double bestZ = -2.0;
+    p.ice.basalSlideSpeedMYr.assign(n, 0.0f);
+    p.ice.basalMeltMYr.assign(n, 0.0f);
     for (std::size_t i = 0; i < n; ++i) {
         if (p.grid->centre[i].z > bestZ) {
             bestZ = p.grid->centre[i].z;
@@ -384,6 +389,8 @@ void probe6CheckpointAndStructuralContract() {
             p.ice.giaEffectiveLoadM[i] = 1220.0f;
             p.ice.occupancyYears[i] = 42'500.0f;
             p.ice.fluxIntegralM2[i] = 9.5e6f;
+            p.ice.basalSlideSpeedMYr[i] = 42.5f;
+            p.ice.basalMeltMYr[i] = 0.0327f;
         }
     }
     const auto tCtx = planet::planetTerrainContext(p);
@@ -404,6 +411,9 @@ void probe6CheckpointAndStructuralContract() {
     require(loaded->ice.giaEffectiveLoadM == p.ice.giaEffectiveLoadM, "ice.giaEffectiveLoadM must round-trip bit-exact");
     require(loaded->ice.occupancyYears == p.ice.occupancyYears, "ice.occupancyYears must round-trip bit-exact");
     require(loaded->ice.fluxIntegralM2 == p.ice.fluxIntegralM2, "ice.fluxIntegralM2 must round-trip bit-exact");
+    require(loaded->ice.basalSlideSpeedMYr == p.ice.basalSlideSpeedMYr
+                && loaded->ice.basalMeltMYr == p.ice.basalMeltMYr,
+            "ice.basalSlideSpeedMYr and ice.basalMeltMYr must round-trip bit-exact");
     std::cout << "  [Probe 6] contractIce=" << sc.iceThicknessM << " m, checkpointBytes=" << bytes.size() << "\n";
 }
 
@@ -649,6 +659,347 @@ void probe9SharedBasalThermalCreepParity() {
               << " W/m^2), warmBed=" << withCreep.warmBedFactor << "\n";
 }
 
+void probe10BasalSlidingHeatMassBalanceAndErosionParity() {
+    // Issue #47 audit #1 (Rezvanbehbahani et al. 2019 §5): basal sliding frictional heat tau_b * u_slide
+    // melts the corresponding ice mass, routes that meltwater consistently (conserving ice + water),
+    // and drives glacial erosion from the exact same accepted basal thermal/sliding state.
+    constexpr double hTest = 2000.0, surfK = 260.0, qGeo = 0.12, tauYield = glaciology::IceBasalYieldStressPa;
+    const auto creepOnly = glaciology::evaluateBasalThermalWithCreep(hTest, surfK, qGeo, tauYield, 0.0);
+    const auto withSlide = glaciology::evaluateBasalThermalWithSliding(hTest, surfK, qGeo, tauYield, 0.0);
+    const double expectedQSlide = tauYield * (100.0 / astronomy::JulianYear);
+    const double expectedExtraMeltMYr = (expectedQSlide / (glaciology::IceDensityKgM3 * glaciology::IceLatentHeatJkg)) * astronomy::JulianYear;
+    require(withSlide.thermal.warmBedFactor == 1.0 && std::abs(withSlide.slideSpeedMYr - 100.0) < 1.0e-12,
+            "temperate bed at 100 kPa slides at 100 m/yr");
+    require(std::abs(withSlide.slidingHeatFluxWm2 - expectedQSlide) < 1.0e-12,
+            "sliding frictional heating equals tau_b * u_slide (~0.317 W/m^2 at 100 kPa, 100 m/yr)");
+    require(std::abs((withSlide.thermal.basalMeltMPerYr - creepOnly.basalMeltMPerYr) - expectedExtraMeltMYr) < 1.0e-12,
+            "sliding heat adds ~32.7 mm/yr of basal melt on a temperate bed");
+
+    auto makeSlidingFixture = [](bool sloped) {
+        auto g = std::make_shared<grid::IcoGrid>();
+        g->cells = 3;
+        g->area = {2.5e9, 2.5e9, 2.5e9};
+        g->meanSpacing = 50'000.0;
+        g->centre = {{0.0, 0.0, 1.0}, {0.01, 0.0, 0.99995}, {0.02, 0.0, 0.9998}};
+        g->degree = {1, 2, 1};
+        g->neighbors = {{{1}}, {{0, 2}}, {{1}}};
+        g->cellEdges = {{{0}}, {{0, 1}}, {{1}}};
+        g->edges = {
+            {.left = 0, .right = 1, .length = 50'000.0, .distance = 50'000.0, .weight = 1.0, .normal = {1.0, 0.0, 0.0}},
+            {.left = 1, .right = 2, .length = 50'000.0, .distance = 50'000.0, .weight = 1.0, .normal = {1.0, 0.0, 0.0}},
+        };
+        planet::Planet p;
+        p.grid = g;
+        p.state.co2Bar = 4.0e-4; p.state.oxygenBar = 0.21; p.state.surfacePressurePa = 101'325.0;
+        p.state.mantlePotentialKelvin = 1600.0; p.state.magmaOceanClosed = true;
+        p.climate.surfaceKelvin = 266.0;
+        p.climate.temperature = {266.0f, 266.0f, 276.0f};
+        p.climate.precipitation = {0.0f, 0.0f, 0.0f}; // Zero rain/snowfall: only basal meltwater exists.
+        p.topography.elevation = sloped ? std::vector<float>{2500.0f, 1000.0f, -500.0f}
+                                        : std::vector<float>{2500.0f, 2500.0f, -500.0f};
+        p.ocean.seaLevel = 0.0;
+        p.ocean.oceanWet = {0, 0, 1};
+        p.ocean.marinePoolLevel = {ocean::DryWaterLevel, ocean::DryWaterLevel, ocean::DryWaterLevel};
+        p.ocean.marineCellM3 = {0.0, 0.0, 500.0 * g->area[2]};
+        p.ocean.surfaceWater = p.ocean.marineCellM3[2];
+        p.hydrology.freshwaterLevel = {ocean::DryWaterLevel, ocean::DryWaterLevel, ocean::DryWaterLevel};
+        p.hydrology.freshwaterCellM3 = {0.0, 0.0, 0.0};
+        p.hydrology.riverDischarge = {0.0f, 0.0f, 0.0f};
+        p.hydrology.riverLevel = {ocean::DryWaterLevel, ocean::DryWaterLevel, ocean::DryWaterLevel};
+        p.crust.basement = {petrology::Basement::Orogen, petrology::Basement::Orogen, petrology::Basement::Oceanic};
+        p.crust.felsic = {25'000.0 * g->area[0], 25'000.0 * g->area[1], 0.0};
+        p.crust.basalt = {5'000.0 * g->area[0], 5'000.0 * g->area[1], 7'000.0 * g->area[2]};
+        p.crust.sediment = {0.0, 0.0, 0.0};
+        p.crust.basaltSediment = {0.0, 0.0, 0.0};
+        p.crust.geotherm = {float(qGeo / petrology::FelsicConductivity),
+                            float(qGeo / petrology::FelsicConductivity), 0.025f};
+        glaciology::clearIceState(p.ice, 3);
+        p.ice.thicknessM = sloped ? std::vector<float>{2000.0f, 0.0f, 0.0f}
+                                  : std::vector<float>{2000.0f, 2000.0f, 0.0f};
+        p.ledger.iceSheetWater = 0.0;
+        for (size_t i = 0; i < 3; ++i)
+            p.ledger.iceSheetWater += double(p.ice.thicknessM[i]) * g->area[i] * glaciology::IceToWaterRatio;
+        p.ledger.waterInventory = p.ocean.surfaceWater + p.ledger.iceSheetWater;
+        return p;
+    };
+
+    planet::Planet sloped = makeSlidingFixture(true);
+    planet::Planet flat = makeSlidingFixture(false);
+    constexpr double DtYr = 100.0;
+    const double dSloped = planet::updateContinentalIceSheets(sloped, DtYr / 1.0e6, true);
+    const double dFlat = planet::updateContinentalIceSheets(flat, DtYr / 1.0e6, true);
+    require(dSloped < 0.0 && dFlat < 0.0, "both temperate beds lose ice mass to basal melt");
+    require(sloped.ice.basalSlideSpeedMYr.size() == 3 && sloped.ice.basalMeltMYr.size() == 3,
+            "stepGlaciology publishes accepted per-cell basal sliding and melt rates");
+    require(std::abs(double(sloped.ice.basalSlideSpeedMYr[0]) - 100.0) < 0.5 && flat.ice.basalSlideSpeedMYr[0] == 0.0f,
+            "sloped temperate glacier slides at ~100 m/yr while flat interior has zero sliding");
+    const auto mfSloped = glaciology::buildMassBalanceForcing(
+        sloped.state.co2Bar, sloped.state.oxygenBar, sloped.state.surfacePressurePa,
+        266.0, planet::planetTropopauseKelvin(sloped), 0.0, 0.0, true);
+    const double iceTopSlopedK = glaciology::iceSurfaceTemperatureK(266.0, 2000.0, mfSloped);
+    const auto analyticSloped = glaciology::evaluateBasalThermalWithSliding(2000.0, iceTopSlopedK, qGeo, tauYield, 0.0);
+    const auto analyticCreepOnly = glaciology::evaluateBasalThermalWithCreep(2000.0, iceTopSlopedK, qGeo, tauYield, 0.0);
+    const double slideOnlyDeltaMYr = double(sloped.ice.basalMeltMYr[0]) - analyticCreepOnly.basalMeltMPerYr;
+    require(std::abs(double(sloped.ice.basalMeltMYr[0]) - analyticSloped.thermal.basalMeltMPerYr) < 1.0e-4,
+            "sloped temperate bed basal melt matches exact q_geo + q_def + tau_b * u_slide budget");
+    require(std::abs(slideOnlyDeltaMYr - expectedExtraMeltMYr) < 1.0e-4
+                && double(sloped.ice.basalMeltMYr[0]) > double(flat.ice.basalMeltMYr[0]) + expectedExtraMeltMYr,
+            "sliding frictional heat tau_b * u_slide melts ~32.7 mm/yr extra ice beyond geothermal + Glen creep");
+    const double expectedAblM3Yr = double(sloped.ice.basalMeltMYr[0]) * sloped.grid->area[0] * glaciology::IceToWaterRatio;
+    require(std::abs(sloped.ice.ablationMeltM3Yr[0] - expectedAblM3Yr) <= 1.0e-5 * expectedAblM3Yr,
+            "basal meltwater routed in ablationMeltM3Yr matches exact debited basal ice mass");
+    require(planet::waterBudgetError(sloped) < 1.0e-12,
+            "basal sliding melt conserves total ice + liquid water mass to < 1e-12");
+
+    // Verify GlacialErosion consumes the exact accepted basal state and routes basal meltwater.
+    const double felsicBefore = sloped.crust.felsic[0];
+    {
+        auto hctx = planet::planetHydrologyContext(sloped);
+        hydrology::erodeSurface(hctx, 1.0e4);
+    }
+    const double cutSlidingM = (felsicBefore - sloped.crust.felsic[0]) / sloped.grid->area[0];
+    require(sloped.hydrology.riverDischarge[0] >= float(sloped.ice.ablationMeltM3Yr[0] * 0.999)
+                && sloped.hydrology.mouthDischargeM3Yr[2] >= sloped.ice.ablationMeltM3Yr[0] * 0.999,
+            "basal sliding meltwater routes cleanly downslope into local rivers and ocean mouth");
+    require(cutSlidingM > 15.0, "accepted basal sliding speed drives substantial wet-bed glacial abrasion");
+
+    // Verify accepted zero-sliding state (frozen bed) suppresses wet-bed abrasion even on the same slope.
+    planet::Planet frozenAccepted = sloped;
+    frozenAccepted.crust.felsic[0] = felsicBefore;
+    frozenAccepted.crust.sediment = {0.0, 0.0, 0.0};
+    frozenAccepted.ice.basalSlideSpeedMYr = {0.0f, 0.0f, 0.0f};
+    frozenAccepted.ice.basalMeltMYr = {0.0f, 0.0f, 0.0f};
+    {
+        auto hctx = planet::planetHydrologyContext(frozenAccepted);
+        hydrology::erodeSurface(hctx, 1.0e4);
+    }
+    const double cutFrozenAcceptedM = (felsicBefore - frozenAccepted.crust.felsic[0]) / frozenAccepted.grid->area[0];
+    require(cutSlidingM > cutFrozenAcceptedM + 10.0,
+            "glacial erosion uses the accepted StepGlaciology sliding state rather than inventing unmelted sliding");
+    std::cout << "  [Probe 10] uSlide=" << sloped.ice.basalSlideSpeedMYr[0] << " m/yr, slideMeltDelta="
+              << slideOnlyDeltaMYr * 1e3 << " mm/yr (analytic " << expectedExtraMeltMYr * 1e3
+              << " mm/yr), cut=" << cutSlidingM << " m vs frozen=" << cutFrozenAcceptedM << " m\n";
+}
+
+void probe11TimeDependentGiaRampAndHistoryFlexure() {
+    // Issue #47 audit #2 (Peltier 1974): GIA integrates time-dependent ice loads over accepted
+    // substeps. Starting in equilibrium at H0, a linear unload to 0 over 1 * tau_GIA gives
+    // (1 - e^-1) * H0 ≈ 0.63212 * H0, NOT endpoint e^-1 * H0 ≈ 0.36788 * H0.
+    const double tauModernYr = glaciology::giaRelaxationYears(1600.0);
+    const double analyticRampFrac = 1.0 - std::exp(-1.0); // 0.6321205588...
+    const double endpointWrongFrac = std::exp(-1.0);       // 0.3678794412...
+
+    // (a) Analytical piecewise-linear integrator check: 1 step vs 100 substeps both give exact 0.63212 * H0.
+    const double wOne = glaciology::relaxGiaLoadLinearScalar(2000.0, 2000.0, 0.0, tauModernYr, tauModernYr);
+    double wSub = 2000.0;
+    for (int k = 0; k < 100; ++k) {
+        const double h0 = 2000.0 * (1.0 - double(k) / 100.0);
+        const double h1 = 2000.0 * (1.0 - double(k + 1) / 100.0);
+        wSub = glaciology::relaxGiaLoadLinearScalar(wSub, h0, h1, tauModernYr / 100.0, tauModernYr);
+    }
+    require(std::abs(wOne / 2000.0 - analyticRampFrac) < 1.0e-12
+                && std::abs(wSub / 2000.0 - analyticRampFrac) < 1.0e-12,
+            "piecewise-linear GIA integrator must match (1 - e^-1) * H0 = 0.63212 * H0 identically");
+
+    // (b) End-to-end geology/glaciology/flexure path: linear unload from equilibrium H0 = 2000 m to 0
+    //     over 1 * tau_GIA using uniform ice-surface temperature (tropopause == bedT so melt rate is constant).
+    planet::Planet p = makeGlaciologyTestPlanet(5, false);
+    const grid::IcoGrid& g = *p.grid;
+    const size_t n = size_t(g.cells);
+    p.lid.solidLid.assign(n, 200'000.0f);
+    p.state.lithosphereM = 200'000.0;
+    p.topography.elevation.assign(n, 500.0f);
+    p.crust.geotherm.assign(n, float(0.001 / petrology::FelsicConductivity)); // negligible basal melt
+    p.climate.precipitation.assign(n, 0.0f);
+
+    size_t poleCell = 0;
+    for (size_t i = 0; i < n; ++i)
+        if (g.centre[i].z > g.centre[poleCell].z) poleCell = i;
+    constexpr double H0 = 2000.0;
+
+    // Bisect bedTempK so evaluateSurfaceMassBalance gives exact constant melt rate -H0 / tauModernYr
+    // when tropopauseKelvin == bedTempK (zero lapse gradient across h -> strictly linear unload).
+    const double targetMeltIceMYr = H0 / tauModernYr;
+    double loT = 240.0, hiT = 295.0;
+    for (int it = 0; it < 60; ++it) {
+        const double midT = 0.5 * (loT + hiT);
+        const auto mf = glaciology::buildMassBalanceForcing(
+            p.state.co2Bar, p.state.oxygenBar, p.state.surfacePressurePa,
+            midT, midT, 0.0, 0.0, false);
+        const double meltRate = -glaciology::evaluateSurfaceMassBalance(midT, H0, g.centre[poleCell].z, 0.0, mf).netBalanceIceMYr;
+        if (meltRate < targetMeltIceMYr) loT = midT; else hiT = midT;
+    }
+    const double poleRampTempK = 0.5 * (loT + hiT);
+    p.climate.surfaceKelvin = poleRampTempK; // keep lithosphere thermal baseline identical across base, eq, and ramp
+    isostasy::updateElevation(planet::planetElevationContext(p));
+    const std::vector<float> baseElev = p.topography.elevation;
+
+    for (size_t i = 0; i < n; ++i) {
+        if (g.centre[i].z > 0.96) {
+            p.ice.thicknessM[i] = float(H0);
+            p.ice.giaEffectiveLoadM[i] = float(H0);
+            p.ledger.iceSheetWater += H0 * g.area[i] * glaciology::IceToWaterRatio;
+        }
+    }
+    p.ocean.surfaceWater = 1.0e17;
+    p.ledger.waterInventory = p.ocean.surfaceWater + p.ledger.iceSheetWater;
+    isostasy::updateElevation(planet::planetElevationContext(p));
+    const double depEq = double(p.topography.elevation[poleCell]) - double(baseElev[poleCell]);
+    require(depEq < -300.0, "equilibrium 2 km polar cap must depress shield (> 300 m)");
+
+    planet::Planet rampP = p;
+    rampP.climate.temperature.assign(n, float(poleRampTempK));
+    {
+        glaciology::GlaciologyContext gctx{
+            .grid = g, .elevation = rampP.topography.elevation, .mantleTemp = rampP.mantleTemp,
+            .geotherm = rampP.crust.geotherm, .precipitation = rampP.climate.precipitation,
+            .temperature = rampP.climate.temperature, .ocean = rampP.ocean,
+            .freshwaterLevel = rampP.hydrology.freshwaterLevel, .freshwaterCellM3 = rampP.hydrology.freshwaterCellM3,
+            .freshwaterVolumeM3 = &rampP.hydrology.freshwaterVolume,
+            .ice = rampP.ice, .iceSheetWaterM3 = rampP.ledger.iceSheetWater,
+            .co2Bar = rampP.state.co2Bar, .oxygenBar = rampP.state.oxygenBar,
+            .surfacePressurePa = rampP.state.surfacePressurePa, .surfaceKelvin = poleRampTempK,
+            .tropopauseKelvin = poleRampTempK, .surfaceThermalResponse = 0.0,
+            .mantlePotentialKelvin = rampP.state.mantlePotentialKelvin, .localSurface = false,
+        };
+        glaciology::stepGlaciology(gctx, tauModernYr);
+    }
+    isostasy::updateElevation(planet::planetElevationContext(rampP));
+    const double depRamp = double(rampP.topography.elevation[poleCell]) - double(baseElev[poleCell]);
+    const double loadFrac = double(rampP.ice.giaEffectiveLoadM[poleCell]) / H0;
+    const double depFrac = depRamp / depEq;
+    require(rampP.ice.thicknessM[poleCell] < 5.0f, "linear unload ramp over 1*tau must empty the cap at t=tau");
+    require(std::abs(loadFrac - analyticRampFrac) < 0.01 && std::abs(loadFrac - endpointWrongFrac) > 0.25,
+            "substep GIA effective load after 1*tau linear unload must match ~0.632*H0 (NOT 0.368*H0)");
+    require(std::abs(depFrac - analyticRampFrac) < 0.025 && std::abs(depFrac - endpointWrongFrac) > 0.20,
+            "flexural depression through updateElevation must reflect ~0.632*depEq (NOT 0.368*depEq)");
+
+    // (c) Early vs Late unloading history over identical 4*tau interval through stepPlanetaryState +
+    //     updateElevation: both end with h == 0, yet early unload rebounds near baseline while late
+    //     unload retains strong flexural depression (~0.632 * depEq).
+    planet::Planet earlyP = p, lateP = p;
+    earlyP.climate.surfaceKelvin = 305.0;
+    earlyP.climate.temperature.assign(n, 305.0f);
+    planet::stepPlanetaryState(earlyP, 4.0 * tauModernYr);
+    earlyP.climate.surfaceKelvin = poleRampTempK;
+    isostasy::updateElevation(planet::planetElevationContext(earlyP));
+    const double depEarly = double(earlyP.topography.elevation[poleCell]) - double(baseElev[poleCell]);
+
+    lateP.climate.surfaceKelvin = 250.0;
+    lateP.climate.temperature.assign(n, 250.0f);
+    planet::stepPlanetaryState(lateP, 3.0 * tauModernYr);
+    lateP.climate.surfaceKelvin = poleRampTempK;
+    lateP.climate.temperature.assign(n, float(poleRampTempK));
+    {
+        glaciology::GlaciologyContext gctx{
+            .grid = g, .elevation = lateP.topography.elevation, .mantleTemp = lateP.mantleTemp,
+            .geotherm = lateP.crust.geotherm, .precipitation = lateP.climate.precipitation,
+            .temperature = lateP.climate.temperature, .ocean = lateP.ocean,
+            .freshwaterLevel = lateP.hydrology.freshwaterLevel, .freshwaterCellM3 = lateP.hydrology.freshwaterCellM3,
+            .freshwaterVolumeM3 = &lateP.hydrology.freshwaterVolume,
+            .ice = lateP.ice, .iceSheetWaterM3 = lateP.ledger.iceSheetWater,
+            .co2Bar = lateP.state.co2Bar, .oxygenBar = lateP.state.oxygenBar,
+            .surfacePressurePa = lateP.state.surfacePressurePa, .surfaceKelvin = poleRampTempK,
+            .tropopauseKelvin = poleRampTempK, .surfaceThermalResponse = 0.0,
+            .mantlePotentialKelvin = lateP.state.mantlePotentialKelvin, .localSurface = false,
+        };
+        glaciology::stepGlaciology(gctx, tauModernYr);
+    }
+    isostasy::updateElevation(planet::planetElevationContext(lateP));
+    const double depLate = double(lateP.topography.elevation[poleCell]) - double(baseElev[poleCell]);
+
+    require(earlyP.ice.thicknessM[poleCell] == 0.0f && lateP.ice.thicknessM[poleCell] < 5.0f,
+            "both early and late unload histories end ice-free at pole");
+    require(std::abs(depEarly / depEq) < 0.12 && (depLate / depEq) > 0.55,
+            "early unload rebounds (>88%) while late unload retains strong GIA depression (>55%)");
+    std::cout << "  [Probe 11] linear 1*tau ramp: giaLoad=" << loadFrac << "*H0, flexDep=" << depFrac
+              << "*depEq (analytic " << analyticRampFrac << ") | early=" << (depEarly / depEq)
+              << " vs late=" << (depLate / depEq) << "\n";
+}
+
+void probe12InlandLakeCalvingHeadAndBasinTransfer() {
+    // Issue #47 audit #3: calving into an elevated inland lake (bed 800 m, head 1200 m, sea level 0 m)
+    // must use the 100 m glacier-to-lake surface drop (NOT 500 m to bed/sea level), credit the lake's
+    // freshwater volume, leave the disconnected ocean unchanged, and conserve total ice + water mass.
+    auto makeLakeCalvingFixture = [](double lakeHeadM) {
+        auto g = std::make_shared<grid::IcoGrid>();
+        g->cells = 3; // 0 = elevated glacier, 1 = inland lake, 2 = distant ocean
+        g->area = {2.5e9, 2.5e9, 2.5e9};
+        g->meanSpacing = 50'000.0;
+        g->centre = {{0.0, 0.0, 1.0}, {0.01, 0.0, 0.99995}, {0.02, 0.0, 0.9998}};
+        g->degree = {1, 2, 1};
+        g->neighbors = {{{1}}, {{0, 2}}, {{1}}};
+        g->cellEdges = {{{0}}, {{0, 1}}, {{1}}};
+        g->edges = {
+            {.left = 0, .right = 1, .length = 50'000.0, .distance = 50'000.0, .weight = 1.0, .normal = {1.0, 0.0, 0.0}},
+            {.left = 1, .right = 2, .length = 50'000.0, .distance = 50'000.0, .weight = 1.0, .normal = {1.0, 0.0, 0.0}},
+        };
+        planet::Planet p;
+        p.grid = g;
+        p.state.co2Bar = 4.0e-4; p.state.oxygenBar = 0.21; p.state.surfacePressurePa = 101'325.0;
+        p.state.mantlePotentialKelvin = 1600.0; p.state.magmaOceanClosed = true;
+        p.climate.surfaceKelvin = 250.0;
+        p.climate.temperature = {250.0f, 250.0f, 275.0f}; // Cold glacier: zero surface melt
+        p.climate.precipitation = {0.0f, 0.0f, 0.0f};     // Zero snowfall
+        p.crust.geotherm = {0.002f, 0.002f, 0.025f};      // Frozen bed: zero basal melt
+        p.topography.elevation = {1000.0f, 800.0f, -2000.0f};
+        p.ocean.seaLevel = 0.0;
+        p.ocean.oceanWet = {0, 0, 1};
+        p.ocean.marinePoolLevel = {ocean::DryWaterLevel, ocean::DryWaterLevel, ocean::DryWaterLevel};
+        p.ocean.marineCellM3 = {0.0, 0.0, 2000.0 * g->area[2]};
+        const double lakeDepthM = std::max(0.01, lakeHeadM - 800.0);
+        p.hydrology.freshwaterLevel = {ocean::DryWaterLevel, lakeHeadM, ocean::DryWaterLevel};
+        p.hydrology.freshwaterCellM3 = {0.0, lakeDepthM * g->area[1], 0.0};
+        p.hydrology.freshwaterVolume = p.hydrology.freshwaterCellM3[1];
+        p.ocean.surfaceWater = p.ocean.marineCellM3[2] + p.hydrology.freshwaterVolume;
+        glaciology::clearIceState(p.ice, 3);
+        p.ice.thicknessM = {300.0f, 0.0f, 0.0f}; // Glacier surface = 1000 + 300 = 1300 m
+        p.ledger.iceSheetWater = 300.0 * g->area[0] * glaciology::IceToWaterRatio;
+        p.ledger.waterInventory = p.ocean.surfaceWater + p.ledger.iceSheetWater;
+        return p;
+    };
+
+    planet::Planet lakeHigh = makeLakeCalvingFixture(1200.0); // 100 m drop (1300 -> 1200 m)
+    planet::Planet lakeLow = makeLakeCalvingFixture(800.01);  // ~500 m drop (1300 -> 800 m, matching old sea-datum bug)
+    const double lakeBefore = lakeHigh.hydrology.freshwaterCellM3[1];
+    const double marineBefore = lakeHigh.ocean.marineCellM3[2];
+    const double iceWaterBefore = lakeHigh.ledger.iceSheetWater;
+
+    constexpr double DtYr = 5000.0;
+    const double dHigh = planet::updateContinentalIceSheets(lakeHigh, DtYr / 1.0e6, true);
+    const double dLow = planet::updateContinentalIceSheets(lakeLow, DtYr / 1.0e6, true);
+    const double calvedHighM3 = -dHigh;
+    const double calvedLowM3 = -dLow;
+    const double ratioLowOverHigh = calvedLowM3 / std::max(1.0, calvedHighM3);
+
+    // (a) With 100 m drop vs 500 m drop, Glen creep flux scales as (500/100)^3 = 125x (slightly
+    //     attenuated by finite-step drawdown of H over 5 kyr, still >> 50x).
+    require(calvedHighM3 > 0.0 && ratioLowOverHigh > 60.0 && ratioLowOverHigh < 140.0,
+            "inland lake calving must use actual 100 m lake-head drop (~125x less raw Glen flux than 500 m sea-datum drop)");
+
+    // (b) Inland lake receives the exact calved water volume.
+    const double lakeGainCell = lakeHigh.hydrology.freshwaterCellM3[1] - lakeBefore;
+    const double lakeGainVol = lakeHigh.hydrology.freshwaterVolume - lakeBefore;
+    const double iceWaterLost = iceWaterBefore - lakeHigh.ledger.iceSheetWater;
+    require(std::abs(lakeGainCell - iceWaterLost) <= 1.0e-12 * iceWaterBefore
+                && std::abs(lakeGainVol - iceWaterLost) <= 1.0e-12 * iceWaterBefore,
+            "inland lake freshwaterCellM3 and freshwaterVolume must receive exact calved ice water equivalent");
+
+    // (c) Disconnected ocean volume does NOT gain the inland lake's calved ice.
+    require(lakeHigh.ocean.marineCellM3[2] == marineBefore,
+            "disconnected ocean marineCellM3 must remain untouched by inland lake calving");
+
+    // (d) Total ice + ocean + inland lake water mass is strictly conserved (< 1e-12).
+    const double spatialLiquid = lakeHigh.ocean.marineCellM3[2] + lakeHigh.hydrology.freshwaterCellM3[1];
+    const double liquidErr = std::abs(spatialLiquid - lakeHigh.ocean.surfaceWater) / lakeHigh.ledger.waterInventory;
+    require(liquidErr < 1.0e-12 && planet::waterBudgetError(lakeHigh) < 1.0e-12,
+            "inland lake calving must conserve total ice + ocean + freshwater mass to < 1e-12");
+    std::cout << "  [Probe 12] lakeCalved=" << (calvedHighM3 / 1e9) << " km^3 vs 500m-drop=" << (calvedLowM3 / 1e9)
+              << " km^3 (ratio=" << ratioLowOverHigh << "x), oceanDelta="
+              << (lakeHigh.ocean.marineCellM3[2] - marineBefore) << " m^3, budgetErr="
+              << planet::waterBudgetError(lakeHigh) << "\n";
+}
+
 } // namespace
 
 void testGlaciology() {
@@ -661,4 +1012,7 @@ void testGlaciology() {
     probe7BasalMeltZeroPrecipSubmergedLakeAndZeroIceErosion();
     probe8WarmSheetWorkerRaceAndSiaCflConvergence();
     probe9SharedBasalThermalCreepParity();
+    probe10BasalSlidingHeatMassBalanceAndErosionParity();
+    probe11TimeDependentGiaRampAndHistoryFlexure();
+    probe12InlandLakeCalvingHeadAndBasinTransfer();
 }

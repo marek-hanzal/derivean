@@ -38,7 +38,7 @@ double updateContinentalIceSheets(Planet& planet, double dtMyr, bool localSurfac
         .ocean = planet.ocean,
         .freshwaterLevel = planet.hydrology.freshwaterLevel,
         .freshwaterCellM3 = planet.hydrology.freshwaterCellM3,
-        .freshwaterVolumeM3 = planet.hydrology.freshwaterVolume,
+        .freshwaterVolumeM3 = &planet.hydrology.freshwaterVolume,
         .ice = planet.ice,
         .iceSheetWaterM3 = planet.ledger.iceSheetWater,
         .co2Bar = planet.state.co2Bar,

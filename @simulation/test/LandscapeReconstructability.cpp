@@ -1139,7 +1139,7 @@ void gate8AncientGlaciationMemory() {
                 .geotherm = pm.crust.geotherm, .precipitation = pm.climate.precipitation,
                 .temperature = pm.climate.temperature, .ocean = pm.ocean,
                 .freshwaterLevel = pm.hydrology.freshwaterLevel, .freshwaterCellM3 = pm.hydrology.freshwaterCellM3,
-                .freshwaterVolumeM3 = pm.hydrology.freshwaterVolume,
+                .freshwaterVolumeM3 = &pm.hydrology.freshwaterVolume,
                 .ice = pm.ice, .iceSheetWaterM3 = pm.ledger.iceSheetWater,
                 .co2Bar = pm.state.co2Bar, .oxygenBar = pm.state.oxygenBar,
                 .surfacePressurePa = pm.state.surfacePressurePa, .surfaceKelvin = pm.climate.surfaceKelvin,

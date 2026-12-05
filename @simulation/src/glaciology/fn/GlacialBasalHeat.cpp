@@ -92,4 +92,41 @@ BasalThermalState evaluateBasalThermalWithCreep(double iceThicknessM, double sur
     });
 }
 
+BasalSlidingThermalState evaluateBasalThermalWithSliding(double iceThicknessM, double surfaceKelvin,
+                                                         double geothermalFluxWm2, double basalShearStressPa,
+                                                         double netAccumMYr, bool airSaturated,
+                                                         double maxSlideSpeedMYr) {
+    const double h = std::max(0.0, iceThicknessM);
+    const double tauB = std::clamp(basalShearStressPa, 0.0, IceBasalYieldStressPa);
+    const double qDefWm2 = glenDeformationHeatFluxWm2(
+        h, surfaceKelvin, geothermalFluxWm2, tauB, netAccumMYr, airSaturated);
+    const BasalThermalState preSlide = evaluateBasalThermalState({
+        .iceThicknessM = h,
+        .surfaceKelvin = surfaceKelvin,
+        .geothermalFluxWm2 = geothermalFluxWm2,
+        .frictionalFluxWm2 = qDefWm2,
+        .netAccumMYr = netAccumMYr,
+        .airSaturated = airSaturated,
+    });
+    if (!(h > 0.0) || !(preSlide.warmBedFactor > 0.0)) {
+        return {preSlide, tauB, qDefWm2, 0.0, 0.0};
+    }
+
+    // Temperate bed at T_pmp: Weertman basal sliding dissipates q_slide = tau_b * u_slide
+    // directly as basal latent heat (Rezvanbehbahani et al. 2019 §5; Cuffey & Paterson 2010 §9.2).
+    double uTempMYr = WeertmanSlidingCoeff * tauB * tauB;
+    if (maxSlideSpeedMYr >= 0.0) uTempMYr = std::min(uTempMYr, maxSlideSpeedMYr);
+    const double uSlideMYr = uTempMYr * preSlide.warmBedFactor;
+    const double qSlideWm2 = tauB * (uSlideMYr / astronomy::JulianYear);
+    const BasalThermalState postSlide = evaluateBasalThermalState({
+        .iceThicknessM = h,
+        .surfaceKelvin = surfaceKelvin,
+        .geothermalFluxWm2 = geothermalFluxWm2,
+        .frictionalFluxWm2 = qDefWm2 + qSlideWm2,
+        .netAccumMYr = netAccumMYr,
+        .airSaturated = airSaturated,
+    });
+    return {postSlide, tauB, qDefWm2, uSlideMYr, qSlideWm2};
+}
+
 } // namespace derivean::glaciology

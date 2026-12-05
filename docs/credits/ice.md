@@ -28,14 +28,19 @@ Huybers, P. (2006). Early Pleistocene glacial cycles and the integrated summer i
 - **Model:** seasonal/regional obliquity redistribution and integrated summer ablation forcing drive glacial–interglacial ice-sheet swings without altering global annual-mean TOA insolation.
 - **Used in:** `@simulation/src/glaciology/fn/IceMassBalance.cpp`, `@simulation/src/glaciology/fn/IceMassBalance.hpp`, `@simulation/src/glaciology/fn/StepGlaciology.cpp`.
 
+### Rezvanbehbahani et al. 2019: ice-sheet basal thermal profile and sliding frictional heat
+Rezvanbehbahani, S., van der Veen, C. J., Stearns, L. A. (2019). An improved analytical solution for the temperature profile of ice sheets. *Journal of Geophysical Research: Earth Surface* 124(2), 271–286. doi:10.1029/2018JF004774
+- **Model:** closed basal heat budget (§5) combining geothermal flux, internal Glen creep dissipation, and basal sliding frictional heating ($q_{\text{slide}} = \tau_b u_{\text{slide}}$) on temperate beds so ice-sheet basal melt, meltwater runoff, and subglacial erosion consume a single consistent basal thermal/sliding state.
+- **Used in:** `@simulation/src/glaciology/fn/GlacialBasalHeat.cpp`, `@simulation/src/glaciology/fn/StepGlaciology.cpp`, `@simulation/src/hydrology/fn/GlacialErosion.cpp`.
+
 ### Peltier 1974; Lambeck 1993; Haskell 1935: viscoelastic Glacial Isostatic Adjustment (GIA)
 Peltier, W. R. (1974). The impulse response of a Maxwell Earth. *Reviews of Geophysics* 12(4), 649–669. doi:10.1029/RG012i004p00649
 
 Lambeck, K. (1993). Glacial rebound of the British Isles—II. A high-resolution, high-precision model. *Geophysical Journal International* 115(3), 960–990. doi:10.1111/j.1365-246X.1993.tb01504.x
 
 Haskell, N. A. (1935). The motion of a viscous fluid under a surface load. *Physics* 6(8), 265–269. doi:10.1063/1.1745329
-- **Model:** upper-mantle viscoelastic relaxation timescale $\tau_{\text{GIA}} = 2 \eta_{\text{um}}(T_p) k / (\rho_a g)$ ($\eta_{\text{GIA},0} = 10^{21}\text{ Pa}\cdot\text{s}$ Haskell upper-mantle viscosity, $\tau_{\text{GIA}} \approx 4.9\text{ kyr}$ at continental ice-sheet wavelengths $\lambda \approx 2.5 \times 10^6\text{ m}$; cf. Turcotte & Schubert 2014 §6.10 Eq. 6.191), viscoelastic exponential load lag, and flexural lithospheric ice-overburden depression with peripheral forebulge and post-glacial rebound.
-- **Used in:** `@simulation/src/glaciology/fn/GiaRelaxation.cpp`, `@simulation/src/isostasy/fn/SurfaceElevation.cpp`.
+- **Model:** upper-mantle viscoelastic relaxation timescale $\tau_{\text{GIA}} = 2 \eta_{\text{um}}(T_p) k / (\rho_a g)$ ($\eta_{\text{GIA},0} = 10^{21}\text{ Pa}\cdot\text{s}$ Haskell upper-mantle viscosity, $\tau_{\text{GIA}} \approx 4.9\text{ kyr}$ at continental ice-sheet wavelengths $\lambda \approx 2.5 \times 10^6\text{ m}$; cf. Turcotte & Schubert 2014 §6.10 Eq. 6.191), exact analytical piecewise-linear time-dependent load relaxation ($\dot{w} = (h(t) - w)/\tau_{\text{GIA}}$) integrated over accepted ice substeps, and flexural lithospheric ice-overburden depression with peripheral forebulge and post-glacial rebound.
+- **Used in:** `@simulation/src/glaciology/fn/GiaRelaxation.cpp`, `@simulation/src/glaciology/fn/StepGlaciology.cpp`, `@simulation/src/isostasy/fn/SurfaceElevation.cpp`.
 
 ### Herman et al. 2015: erosion by sliding ice
 Herman, F., Beyssac, O., Brughelli, M., et al. (2015). Erosion by an Alpine glacier. *Science* 350(6257), 193–195. doi:10.1126/science.aab2386

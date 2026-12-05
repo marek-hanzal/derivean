@@ -151,6 +151,8 @@ inline void writeIceState(BinWriter& w, const glaciology::IceState& ice) {
     w.vecPod(ice.fluxIntegralM2);
     w.vecPod(ice.flowFluxVecM2);
     w.vecPod(ice.ablationMeltM3Yr);
+    w.vecPod(ice.basalSlideSpeedMYr);
+    w.vecPod(ice.basalMeltMYr);
 }
 
 inline bool readIceState(BinReader& r, glaciology::IceState& ice, size_t expectedCells) {
@@ -160,10 +162,12 @@ inline bool readIceState(BinReader& r, glaciology::IceState& ice, size_t expecte
     r.vecPod(ice.fluxIntegralM2);
     r.vecPod(ice.flowFluxVecM2);
     r.vecPod(ice.ablationMeltM3Yr);
+    r.vecPod(ice.basalSlideSpeedMYr);
+    r.vecPod(ice.basalMeltMYr);
     if (!r.ok) return false;
-    const auto validField = [&](const std::vector<float>& v) {
+    const auto validField = [&](const std::vector<float>& v, bool nonNegative = false) {
         if (!v.empty() && v.size() != expectedCells) return false;
-        for (float x : v) if (!std::isfinite(x)) return false;
+        for (float x : v) if (!std::isfinite(x) || (nonNegative && x < 0.0f)) return false;
         return true;
     };
     const auto validDoubleField = [&](const std::vector<double>& v) {
@@ -178,7 +182,8 @@ inline bool readIceState(BinReader& r, glaciology::IceState& ice, size_t expecte
     };
     return validField(ice.thicknessM) && validField(ice.giaEffectiveLoadM)
         && validField(ice.occupancyYears) && validField(ice.fluxIntegralM2)
-        && validVec(ice.flowFluxVecM2) && validDoubleField(ice.ablationMeltM3Yr);
+        && validVec(ice.flowFluxVecM2) && validDoubleField(ice.ablationMeltM3Yr)
+        && validField(ice.basalSlideSpeedMYr, true) && validField(ice.basalMeltMYr, true);
 }
 
 inline void writeOceanCirculation(BinWriter& w, const ocean::OceanCirculationState& oc) {
