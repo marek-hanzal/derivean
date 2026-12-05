@@ -98,12 +98,14 @@ double sedimentDiagenesisShare(double compactedThicknessM, double compactionScal
     if (!(compactedThicknessM > SedimentDiagenesisDepthM) || !(compactionScaleM > 0.0)
         || !(thermalDiffusivityM2S > 0.0) || !(seconds > 0.0))
         return 0.0;
-    // C1-smooth burial diagenesis / low-grade metamorphic lithification above SedimentDiagenesisDepthM
-    // (4000 m): conversion rate scales smoothly with excess compacted burial depth and conductive
-    // thermal diffusion timescale (Sclater & Christie 1980, credits/planet.md).
+    // C1-smooth burial diagenesis / low-grade metamorphic lithification below SedimentDiagenesisDepthM
+    // (4000 m): thermal equilibration across the fixed diagenetic transition horizon z_d^2 / kappa
+    // (~0.53 Myr; Turcotte & Schubert 2014 §4.15; Sclater & Christie 1980, credits/planet.md).
+    // Scaling by z_d^2 (rather than H^2) keeps deep burial strictly stabilizing against tectonic
+    // convergence instead of slowing as 1/H^2 into a runaway unlithified sediment column.
     const double excessM = compactedThicknessM - SedimentDiagenesisDepthM;
     const double progress = -core::exact::expm1(-excessM / compactionScaleM);
-    const double condRatePerSec = thermalDiffusivityM2S / (compactedThicknessM * compactedThicknessM);
+    const double condRatePerSec = thermalDiffusivityM2S / (SedimentDiagenesisDepthM * SedimentDiagenesisDepthM);
     const double share = (excessM / compactedThicknessM)
         * (-core::exact::expm1(-progress * condRatePerSec * seconds));
     return std::clamp(share, 0.0, 1.0);

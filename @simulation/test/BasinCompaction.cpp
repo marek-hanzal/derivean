@@ -1,3 +1,4 @@
+#include "astronomy/constant/Sky.hpp"
 #include "chronology/constant/Timeline.hpp"
 #include "core/fn/Exact.hpp"
 #include "core/service/Workers.hpp"
@@ -444,6 +445,105 @@ void checkIntracratonicSagBasin() {
               << ", lid=" << sag.lid.solidLid[0] << " m\n";
 }
 
+void checkDeepBurialDiagenesisStability() {
+    // Regression lock against 1/H^2 runaway unlithified sediment pileup in convergent sutures:
+    // burial diagenesis below SedimentDiagenesisDepthM (4000 m) equilibrates on the fixed
+    // transition-horizon timescale z_d^2 / kappa (~0.53 Myr), so both lithified share and
+    // lithified thickness increase strictly monotonically with burial depth across 4 -> 30 km.
+    const auto sandParams = petrology::sedimentCompactionParams(1.0, 0.0);
+    const double oneMyrSec = 1.0e6 * astronomy::JulianYear;
+    const double depthsM[] = {4010.0, 7000.0, 12000.0, 20000.0, 30000.0};
+    double prevShare = 0.0;
+    double prevLithM = 0.0;
+    for (double hM : depthsM) {
+        const double share = petrology::sedimentDiagenesisShare(
+            hM, sandParams.compactionScaleM, mantle::SilicateThermalDiffusivity, oneMyrSec);
+        const double lithM = hM * share;
+        require(share > prevShare && lithM > prevLithM,
+                "deep-burial diagenesis share and lithified thickness must increase strictly monotonically with depth");
+        prevShare = share;
+        prevLithM = lithM;
+    }
+    const double share30km = petrology::sedimentDiagenesisShare(
+        30'000.0, sandParams.compactionScaleM, mantle::SilicateThermalDiffusivity, oneMyrSec);
+    require(share30km > 0.50,
+            "30 km buried sediment column must lithify rapidly (>50%/Myr) rather than stalling at 1/H^2");
+
+    // End-to-end dynamical stability under sustained strong convergent-suture thickening
+    // (c = 3.0e-7 /yr = 30%/Myr, representative of collisional belts): a 15 km initial sediment
+    // column must converge monotonically to a bounded equilibrium (< 7 km) while conserving
+    // exact rock and water mass (< 1e-13) and expelling pore water cleanly.
+    auto p = planet::evolvePlanet(42, 0.0, 2);
+    const std::size_t n = std::size_t(p.grid->cells);
+    const double area = p.grid->area[0];
+    p.lid.solidLid.assign(n, 250'000.0f);
+    p.climate.surfaceKelvin = 290.0;
+    p.state.surfaceThermalResponse = 0.0;
+    p.state.surfacePressurePa = 101325.0;
+    p.state.boilingKelvin = 373.15;
+    p.topography.elevation.assign(n, 1000.0f);
+    p.crust.felsic[0] = 35'000.0 * area;
+    p.crust.sediment[0] = 15'000.0 * area;
+    p.ledger.initialFelsic += p.crust.felsic[0] + p.crust.sediment[0];
+    p.crust.alteredCrust.assign(n, {});
+    const auto initComp = petrology::compactSedimentColumn(15'000.0, 0.0, physics::LiquidEquivalentDensity);
+    p.crust.alteredCrust[0].sedimentPoreWater = initComp.poreHeightM * area;
+    p.ledger.boundWater = p.crust.alteredCrust[0].sedimentPoreWater;
+    p.ocean.surfaceWater = 1000.0 * area;
+    p.ocean.marineCellM3.assign(n, 0.0);
+    p.ocean.marineCellM3[1] = p.ocean.surfaceWater;
+    p.ledger.waterInventory = p.ocean.surfaceWater + p.ledger.boundWater;
+    p.ledger.dissolvedWater = 0.0;
+
+    constexpr double ConvRatePerYr = 3.0e-7;
+    constexpr double DtYears = 0.5e6;
+    const double thickenFactor = core::exact::exp(ConvRatePerYr * DtYears);
+    for (int step = 0; step < 40; ++step) {
+        const double inflow = p.crust.sediment[0] * (thickenFactor - 1.0);
+        p.crust.sediment[0] += inflow;
+        p.ledger.initialFelsic += inflow;
+        p.time += DtYears;
+        tectonics::exchangeCrust(planet::planetCrustExchangeInput(p), DtYears);
+    }
+    const double finalSedM = p.crust.sediment[0] / area;
+    const double finalFelM = p.crust.felsic[0] / area;
+    const auto finalComp = petrology::compactSedimentColumn(finalSedM, 0.0, physics::LiquidEquivalentDensity);
+    require(finalSedM < 7'000.0 && finalFelM > 50'000.0,
+            "convergent-suture sediment column must stabilize below 7 km by lithifying excess into crystalline felsic crust");
+    require(p.crust.alteredCrust[0].sedimentPoreWater <= finalComp.poreHeightM * area + 1.0e-6 * area,
+            "diagenesis must expel excess pore water as deep sediment lithifies");
+    require(tectonics::rockBudgetError(planet::planetRockBudgetInput(p)) < 1.0e-13
+            && planet::waterBudgetError(p) < 1.0e-13,
+            "convergent-suture burial diagenesis must conserve rock and water budgets to < 1e-13");
+
+    // Verify 1-vs-4 worker bit-exactness of deep-burial diagenesis on an L4 grid (n = 2562 >= 1024).
+    auto parSerial = planet::evolvePlanet(42, 0.0, 4);
+    const std::size_t n4 = std::size_t(parSerial.grid->cells);
+    parSerial.lid.solidLid.assign(n4, 150'000.0f);
+    parSerial.climate.surfaceKelvin = 290.0;
+    parSerial.state.surfaceThermalResponse = 0.0;
+    parSerial.crust.alteredCrust.assign(n4, {});
+    for (std::size_t i = 0; i < n4; i += 128) {
+        const double a = parSerial.grid->area[i];
+        parSerial.crust.sediment[i] = (6'000.0 + double(i % 1024) * 20.0) * a;
+        parSerial.ledger.initialFelsic += parSerial.crust.sediment[i];
+    }
+    auto parMulti = parSerial;
+    core::Workers workers(4);
+    tectonics::exchangeCrust(planet::planetCrustExchangeInput(parSerial), 1.0e6, nullptr);
+    tectonics::exchangeCrust(planet::planetCrustExchangeInput(parMulti), 1.0e6, &workers);
+    for (std::size_t i = 0; i < n4; i += 128) {
+        require(parSerial.crust.sediment[i] == parMulti.crust.sediment[i]
+                && parSerial.crust.felsic[i] == parMulti.crust.felsic[i],
+                "deep-burial diagenesis must be bit-exact between 1 and 4 workers");
+    }
+
+    std::cout << "  Probe 5 (Deep-burial diagenesis stability): share_30km=" << share30km
+              << ", suture_eq_sed=" << (finalSedM / 1000.0) << " km, felsic=" << (finalFelM / 1000.0)
+              << " km, rockErr=" << tectonics::rockBudgetError(planet::planetRockBudgetInput(p))
+              << ", waterErr=" << planet::waterBudgetError(p) << '\n';
+}
+
 } // namespace
 
 void testBasinCompaction() {
@@ -451,4 +551,5 @@ void testBasinCompaction() {
     checkPoreWaterExpulsionConservation();
     checkTranstensionalPullApartSubsidence();
     checkIntracratonicSagBasin();
+    checkDeepBurialDiagenesisStability();
 }
