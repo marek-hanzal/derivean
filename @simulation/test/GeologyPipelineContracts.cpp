@@ -218,7 +218,10 @@ void testBitExactAndSubStagesAndAblation() {
     require(obs4.subStages.contains("tectonics.moveCrust"), "sub-stage tectonics.moveCrust must fire");
     require(obs4.subStages.contains("tectonics.exchangeCrust"), "sub-stage tectonics.exchangeCrust must fire");
     require(obs4.subStages.contains("tectonics.structuralFabric"), "sub-stage tectonics.structuralFabric must fire");
-    require(obs4.subStages.contains("landform.advect") && obs4.subStages.contains("landform.reconcile"),
+    require(obs4.subStages.contains("landform.advect")
+            && obs4.subStages.contains("landform.routeRunoff")
+            && obs4.subStages.contains("landform.evolveChannels")
+            && obs4.subStages.contains("landform.placeExchange"),
             "landform substages must fire on active wet planet");
     require(obs4.maxLandformSubstageAbsDeltaM > 1e-6,
             "landform substages must observe non-zero stagedLandform relief deltas before atomic commit");
