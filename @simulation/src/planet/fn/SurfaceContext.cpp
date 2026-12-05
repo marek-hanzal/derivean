@@ -110,7 +110,7 @@ weather::ClimateContext planetClimateContext(Planet& planet) {
         planet.state.boilingKelvin, planet.state.surfaceThermalResponse, planetTropopauseKelvin(planet),
         &planet.tectonics.fabric, {},
         planet.grids.synoptic.get(), planet.grids.tectonicToSynoptic.get(),
-        0.0, ledgerSaltKg,
+        0.0, ledgerSaltKg, planet.ice.ablationMeltM3Yr,
     };
 }
 

@@ -224,22 +224,22 @@ void finalizeClimate(ClimateContext& ctx, const SpectralAir* air, core::Workers*
         for (size_t i = 0; i < lavaVolumeM3.size(); ++i) lavaVolumeM3[i] = ctx.crust.magmaticCrust[i].lava.volume;
     }
     const double oceanDtSec = dtSec > 0.0 ? dtSec : ctx.oceanDtSec;
+    if (!(oceanDtSec > 0.0)) {
+        // Deep-time equilibrium publish (dtSec == 0): clear stale spatial salt memory from any
+        // earlier epoch's publishPlanetSurface so deep-time resume is bit-identical to continuous runs.
+        ctx.ocean.oceanSalinity.clear();
+        ctx.ocean.saltMassKg.clear();
+        ctx.ocean.prevMarineDepthM.clear();
+    }
     ocean::solveOcean({
-        .grid = *ctx.grid,
-        .elevation = ctx.topography.elevation,
-        .ocean = ctx.ocean,
-        .freshwaterLevel = ctx.hydrology.freshwaterLevel,
-        .precipitation = ctx.climate.precipitation,
-        .magmaShare = ctx.crust.magmaShare,
-        .lavaVolumeM3 = lavaVolumeM3,
-        .timeYears = ctx.time,
-        .omega = ctx.mantleOmega,
-        .surfaceKelvin = ctx.climate.surfaceKelvin,
-        .boilingKelvin = ctx.boilingKelvin,
-        .surfacePressurePa = ctx.surfacePressurePa,
-        .dryGases = {ctx.co2Bar * 1.0e5, ctx.oxygenBar * 1.0e5},
-        .dtSec = oceanDtSec,
-        .ledgerSaltKg = ctx.oceanSaltKg,
+        .grid = *ctx.grid, .elevation = ctx.topography.elevation, .ocean = ctx.ocean,
+        .freshwaterLevel = ctx.hydrology.freshwaterLevel, .precipitation = ctx.climate.precipitation,
+        .magmaShare = ctx.crust.magmaShare, .lavaVolumeM3 = lavaVolumeM3,
+        .timeYears = ctx.time, .omega = ctx.mantleOmega,
+        .surfaceKelvin = ctx.climate.surfaceKelvin, .boilingKelvin = ctx.boilingKelvin,
+        .surfacePressurePa = ctx.surfacePressurePa, .dryGases = {ctx.co2Bar * 1.0e5, ctx.oxygenBar * 1.0e5},
+        .dtSec = oceanDtSec, .ledgerSaltKg = ctx.oceanSaltKg,
+        .riverRunoffM3Yr = ctx.hydrology.mouthDischargeM3Yr, .ablationMeltM3Yr = ctx.ablationMeltM3Yr,
     }, surfaceWind, workers);
     if (ctx.synopticGrid && ctx.synopticGrid != ctx.grid && ctx.tectonicToSynoptic)
         evaluateClimateOnSynoptic(ctx, air, &ctx.ocean.seaSurfaceTemp, workers);

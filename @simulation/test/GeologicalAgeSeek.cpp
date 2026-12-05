@@ -1469,9 +1469,12 @@ void checkHydratedArcMelting() {
     std::fill(dry.mantle.divergence.begin(), dry.mantle.divergence.end(), 0.0);
     dry.tectonics.arcSupply.resize(size_t(dry.grid->cells));
     const double slab = 100.0 * dry.grid->area[overriding];
+    const double arcWater = 0.01 * slab * petrology::BasaltDensity / physics::LiquidEquivalentDensity;
+    dry.ocean.surfaceWater = 10.0 * arcWater;
+    dry.ocean.marineCellM3[overriding] = dry.ocean.surfaceWater;
     dry.tectonics.arcSupply[overriding].basalt = slab;
     auto wet = dry;
-    wet.tectonics.arcSupply[overriding].water = 0.01 * slab * petrology::BasaltDensity / physics::LiquidEquivalentDensity;
+    wet.tectonics.arcSupply[overriding].water = arcWater;
 
     const double basaltBefore = dry.ledger.interiorBasalt;
     const double felsicBefore = dry.ledger.interiorFelsic;
@@ -1484,10 +1487,12 @@ void checkHydratedArcMelting() {
     const auto& magma = wet.crust.magmaticCrust[overriding];
     const double acquired = magma.intrusion.volume + magma.lava.volume + wet.crust.basalt[overriding];
     constexpr double areaTime = 4.0 * std::numbers::pi * geometry::PlanetRadius * geometry::PlanetRadius * years * astronomy::JulianYear;
+    const double wetTrackedWater = wet.ocean.surfaceWater + wet.ledger.magmaticWater + wet.ledger.boundWater + wet.ledger.dissolvedWater;
     require(acquired > 0.0 && sameBudget(wet.ledger.interiorBasalt + acquired, basaltBefore) &&
             sameBudget(storedMagmaticHeat(wet) + areaTime * wet.state.heatPipeFlux, areaTime * wet.state.magmaExtractionFlux) &&
             wet.ledger.interiorFelsic == felsicBefore && wet.crust.felsic[overriding] == 0.0 && magma.felsic.volume == 0.0 &&
-            wet.ocean.surfaceWater == dry.ocean.surfaceWater && waterBudgetError(wet) < 1.0e-12 && tectonics::rockBudgetError(planet::planetRockBudgetInput(wet)) < 1.0e-12,
+            wet.ocean.surfaceWater <= dry.ocean.surfaceWater && sameBudget(wetTrackedWater, dry.ocean.surfaceWater) &&
+            waterBudgetError(wet) < 1.0e-12 && tectonics::rockBudgetError(planet::planetRockBudgetInput(wet)) < 1.0e-12,
             "hydrated wedge melting transfers mafic volume and enthalpy without duplicating water or granting felsic rock");
     require(wet.tectonics.arcSupply.empty() && dry.tectonics.arcSupply.empty(),
             "the magmatic step consumes the preceding interval's arc throughput once");

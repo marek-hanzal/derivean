@@ -23,6 +23,7 @@
 #include "radiation/fn/WaterPhase.hpp"
 #include "water/fn/Waves.hpp"
 #include "weather/constant/Weather.hpp"
+#include "weather/fn/Climate.hpp"
 #include "weather/fn/SpectralAir.hpp"
 #include "weather/fn/WeatherGrid.hpp"
 #include "weather/fn/WeatherWater.hpp"
@@ -745,6 +746,131 @@ void checkThermohalineAmocAndAnoxia() {
     }
 }
 
+void checkProductionOceanGlueAndPublishedDeepTimeResume() {
+    // Wave-2 Glue (#178 & #174):
+    // 1. Production weather::finalizeClimate wires hydrology.mouthDischargeM3Yr and
+    //    ice.ablationMeltM3Yr into ocean::solveOcean with exact salt conservation & 1-vs-4 determinism.
+    // 2. Publishing mid-run (populating spatial ocean.saltMassKg / oceanSalinity) and resuming across
+    //    deep time (dtSec == 0) produces bit-exact ocean & climate state vs continuous deep-time evolution.
+    constexpr double SecPerYear = 365.25 * 86400.0;
+    const auto sumSalt = [](const ocean::OceanState& oc) {
+        double s = 0.0;
+        for (double m : oc.saltMassKg) s += m;
+        return s;
+    };
+
+    // (1) Production finalizeClimate river runoff & glacial ablation freshwater dilution wiring (#178).
+    {
+        planet::Planet base = planet::evolvePlanet(42, 0.0, grid::PlanetaryGridSpec::fromLevels(2, 2, 4));
+        const auto& g = *base.grid;
+        const size_t n = size_t(g.cells);
+        base.time = astronomy::PresentAge;
+        base.mantle.omega = 7.292115e-5;
+        base.state.magmaOceanClosed = true;
+        base.state.co2Bar = 4.0e-4;
+        base.state.oxygenBar = 0.21;
+        base.state.surfacePressurePa = 101325.0;
+        base.state.boilingKelvin = 373.15;
+        base.climate.surfaceKelvin = 288.0;
+        base.climate.temperature.assign(n, 288.0f);
+        base.climate.precipitation.assign(n, 1.0f);
+        base.topography.elevation.assign(n, 500.0f);
+        base.crust.magmaShare.assign(n, 0.0f);
+        base.crust.magmaticCrust.clear();
+        base.ocean.seaLevel = 0.0;
+        base.ocean.salinity = 35.0;
+        base.ocean.oceanWet.assign(n, 0);
+        base.ocean.marinePoolLevel.assign(n, ocean::DryWaterLevel);
+        base.hydrology.freshwaterLevel.assign(n, ocean::DryWaterLevel);
+        base.hydrology.freshwaterCellM3.assign(n, 0.0);
+        base.hydrology.freshwaterVolume = 0.0;
+        base.hydrology.mouthDischargeM3Yr.assign(n, 0.0);
+        base.ice.ablationMeltM3Yr.assign(n, 0.0);
+
+        double wetVol = 0.0;
+        for (size_t i = 0; i < n; ++i) {
+            const double latDeg = std::asin(std::clamp(g.centre[i].z, -1.0, 1.0)) * (180.0 / std::numbers::pi);
+            const double lonDeg = std::atan2(g.centre[i].y, g.centre[i].x) * (180.0 / std::numbers::pi);
+            if (lonDeg >= -60.0 && lonDeg <= 15.0 && latDeg >= -58.0 && latDeg <= 80.0) {
+                base.ocean.oceanWet[i] = 1;
+                base.topography.elevation[i] = -3500.0f;
+                wetVol += 3500.0 * g.area[i];
+            }
+        }
+        base.ocean.surfaceWater = wetVol;
+        base.ledger.oceanSaltKg = 35.0 * wetVol;
+
+        planet::Planet forced = base;
+        int polarCoastLand = 0, polarWet = 0;
+        for (size_t i = 0; i < n; ++i) {
+            const double latDeg = std::asin(std::clamp(g.centre[i].z, -1.0, 1.0)) * (180.0 / std::numbers::pi);
+            if (latDeg < 52.0) continue;
+            if (forced.ocean.oceanWet[i]) {
+                ++polarWet;
+            } else {
+                for (uint8_t k = 0; k < g.degree[i]; ++k) {
+                    if (forced.ocean.oceanWet[size_t(g.neighbors[i][k])]) { ++polarCoastLand; break; }
+                }
+            }
+        }
+        for (size_t i = 0; i < n; ++i) {
+            const double latDeg = std::asin(std::clamp(g.centre[i].z, -1.0, 1.0)) * (180.0 / std::numbers::pi);
+            if (latDeg < 52.0) continue;
+            if (forced.ocean.oceanWet[i]) {
+                forced.hydrology.mouthDischargeM3Yr[i] = (0.15e6 * SecPerYear) / double(polarWet);
+            } else {
+                for (uint8_t k = 0; k < g.degree[i]; ++k) {
+                    if (forced.ocean.oceanWet[size_t(g.neighbors[i][k])]) {
+                        forced.ice.ablationMeltM3Yr[i] = (0.20e6 * SecPerYear) / double(polarCoastLand);
+                        break;
+                    }
+                }
+            }
+        }
+
+        planet::Planet forced4 = forced;
+        core::Workers w4(4);
+        { auto c = planet::planetClimateContext(base); weather::finalizeClimate(c, nullptr, nullptr); }
+        { auto c = planet::planetClimateContext(forced); weather::finalizeClimate(c, nullptr, nullptr); }
+        { auto c = planet::planetClimateContext(forced4); weather::finalizeClimate(c, nullptr, &w4); }
+
+        require(forced.ocean.overturningStrength < 0.5f * base.ocean.overturningStrength,
+                "Production finalizeClimate wires mouthDischargeM3Yr + ablationMeltM3Yr into AMOC freshwater dilution");
+        requireNear(sumSalt(forced.ocean), forced.ledger.oceanSaltKg, 1.0e-12,
+                    "Production finalizeClimate with river runoff + glacial melt conserves global ocean salt (< 1e-12)");
+        require(forced.ocean == forced4.ocean && forced.climate.temperature == forced4.climate.temperature,
+                "Production finalizeClimate with river runoff + glacial melt is 1-vs-4 worker bit-exact");
+    }
+
+    // (2) Bit-exact deep-time resume from a published checkpoint with an active saline ocean (#174).
+    {
+        const auto spec = grid::PlanetaryGridSpec::fromLevels(1, 1, 3);
+        constexpr double MidAge = 250.0e6;
+        constexpr double EndAge = 350.0e6;
+        const planet::Planet direct = planet::evolvePlanet(42, EndAge, spec);
+        const planet::Planet midPublished = planet::evolvePlanet(42, MidAge, spec);
+        require(midPublished.ocean.surfaceWater > 0.0 && midPublished.ocean.salinity > 0.0
+                    && !midPublished.ocean.saltMassKg.empty() && sumSalt(midPublished.ocean) > 0.0,
+                "Mid-run published checkpoint carries an active saline ocean with populated spatial saltMassKg");
+        const planet::Planet resumed = planet::seekPlanet(midPublished, EndAge);
+        require(resumed.ocean == direct.ocean,
+                "Deep-time seekPlanet from published mid-run checkpoint matches continuous evolvePlanet ocean state bit-for-bit");
+        require(resumed.climate.temperature == direct.climate.temperature
+                    && resumed.climate.precipitation == direct.climate.precipitation,
+                "Deep-time seekPlanet from published mid-run checkpoint matches continuous evolvePlanet climate bit-for-bit");
+        requireNear(sumSalt(resumed.ocean), resumed.ledger.oceanSaltKg, 1.0e-12,
+                    "Deep-time resumed ocean conserves global planetary marine salt ledger (< 1e-12)");
+
+        planet::Planet republished = resumed;
+        planet::publishPlanetSurface(republished);
+        require(republished.ocean == resumed.ocean,
+                "Repeated equilibrium publishPlanetSurface (dtSec == 0) is bit-exact idempotent on ocean state");
+        std::cout << "  [OceanGlue] Published mid-run (" << (MidAge / 1e6) << " Myr) -> " << (EndAge / 1e6)
+                  << " Myr resume == continuous deep-time bit-exact (S=" << resumed.ocean.salinity
+                  << " kg/m^3, str=" << resumed.ocean.overturningStrength << ")\n";
+    }
+}
+
 } // namespace
 
 void testWeatherOceanBenchmarks() {
@@ -755,5 +881,6 @@ void testWeatherOceanBenchmarks() {
     checkPlanetaryEnthalpyPhaseAndIceSheetLatentHeat();
     checkWeatherLatentHeatingLakeCoherenceAndMagmaticSync();
     checkThermohalineAmocAndAnoxia();
-    std::cout << "  [Papers] WeatherOceanBenchmarks PASS (Peixoto92 3-cell winds, North75/Flannery84 EBM, Millero78, Gaspar97 IB, PM64/JONSWAP, WeatherGrid wrap, PhaseEnthalpy, LatentHeat+LakeCoherence, TEOS10+AMOC+YoungerDryas+BlackShale)\n";
+    checkProductionOceanGlueAndPublishedDeepTimeResume();
+    std::cout << "  [Papers] WeatherOceanBenchmarks PASS (Peixoto92 3-cell winds, North75/Flannery84 EBM, Millero78, Gaspar97 IB, PM64/JONSWAP, WeatherGrid wrap, PhaseEnthalpy, LatentHeat+LakeCoherence, TEOS10+AMOC+YoungerDryas+BlackShale, OceanGlue+PublishedResume)\n";
 }

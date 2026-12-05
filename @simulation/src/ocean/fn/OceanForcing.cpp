@@ -179,7 +179,7 @@ void solveOcean(const OceanSolveInput& input, std::span<const geometry::Vec3> su
     const bool hadPrevDepthArray = ocean.prevMarineDepthM.size() == n;
     if (hadPrevDepthArray) ws.rawPrevDepthM.assign(ocean.prevMarineDepthM.begin(), ocean.prevMarineDepthM.end());
     ws.priorSst.assign(n, 0.0);
-    if (ocean.seaSurfaceTemp.size() == n) {
+    if (input.dtSec > 0.0 && ocean.seaSurfaceTemp.size() == n) {
         for (size_t i = 0; i < n; ++i) {
             const double t = double(ocean.seaSurfaceTemp[i]);
             if (std::isfinite(t) && t > 100.0 && (t != double(float(FreezeTemp)) || ws.priorSal[i] > 0.0))
