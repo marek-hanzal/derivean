@@ -713,21 +713,22 @@ Frame advance(Game& game, const Command& command) {
                         && planet::geologyCommitDueBefore(game.nature.sphere, game.calendar.seconds);
     const bool syncAirDue = commitDue || frame.timeJumped || game.weatherMapAirTime < -1e17 || !game.nature.bgCrew()
                          || !game.nature.planetSnapshot || !game.airJobs.finished;
+    core::Workers* syncWorkers = game.nature.crew ? &*game.nature.crew : nullptr;
     bool geologyChanged = false;
     if (syncAirDue) {
         ++game.airJobs.tickets;
         game.airJobs.inFlight = false;
         game.pendingGlobalWeather.reset();
         const double prevAirT = game.nature.sphere.air.timeSeconds;
-        geologyChanged = planet::advanceWorld(game.nature.sphere, game.calendar.seconds);
+        geologyChanged = planet::advanceWorld(game.nature.sphere, game.calendar.seconds, 8, syncWorkers);
         if (geologyChanged || game.nature.sphere.air.timeSeconds != prevAirT) game.nature.publishAirSnapshot();
     } else {
-        geologyChanged = planet::advanceWorld(game.nature.sphere, game.calendar.seconds, 0);
+        geologyChanged = planet::advanceWorld(game.nature.sphere, game.calendar.seconds, 0, syncWorkers);
         if (geologyChanged) {
             ++game.airJobs.tickets;
             game.airJobs.inFlight = false;
             game.pendingGlobalWeather.reset();
-            planet::advanceWorld(game.nature.sphere, game.calendar.seconds);
+            planet::advanceWorld(game.nature.sphere, game.calendar.seconds, 8, syncWorkers);
             game.nature.publishAirSnapshot();
         } else if (!game.airJobs.inFlight
                    && (game.calendar.seconds - game.nature.sphere.air.timeSeconds) >= weather::WeatherStepSeconds) {

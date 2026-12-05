@@ -46,7 +46,8 @@ void resetGeologyHalt(World& world) noexcept;
 // Splits calendar advances cleanly at every geological commit boundary so every pre-commit weather interval
 // evaluates on the pre-commit surface regardless of step size or `maxAirSteps` budget.
 // Returns true if a geological surface step updated planet elevation / sea level.
-bool advanceWorld(World& world, double calendarSeconds, int maxAirSteps = 8);
+bool advanceWorld(World& world, double calendarSeconds, int maxAirSteps = 8,
+                  core::Workers* workers = nullptr);
 
 // Picks a habitable coastal/land spawn direction on S^2 for a given seed.
 geometry::Vec3 findSpawn(const World& world, core::Workers* workers = nullptr);

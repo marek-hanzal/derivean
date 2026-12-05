@@ -53,8 +53,8 @@ void stepSpectralAirMoisture(SpectralAir& air, const SpectralAirContext& ctx, Ai
     const double* __restrict northPtr = air.northWind.data();
     const double* __restrict landPtr = air.landMask.data();
     const double* __restrict lakeCoverPtr = air.lakeCover.data();
-    const double* __restrict magmaPtr = air.magma.size() == total ? air.magma.data() : nullptr;
-    const double* __restrict seaIcePtr = air.seaIce.size() == total ? air.seaIce.data() : nullptr;
+    const double* __restrict magmaPtr = activeGridPtr(air.magma, total, 0.01);
+    const double* __restrict seaIcePtr = activeGridPtr(air.seaIce, total, 0.0);
     double* __restrict nextMoistPtr = aws.nextMoist.data();
     double* __restrict nextCloudPtr = aws.nextCloud.data();
     double* __restrict nextDustPtr = aws.nextDust.data();
@@ -79,12 +79,11 @@ void stepSpectralAirMoisture(SpectralAir& air, const SpectralAirContext& ctx, Ai
     const auto evalMoistureRows = [&](int beginJ, int endJ) {
         std::vector<const PreparedStormPrecip*> rowStorms;
         if (hasActiveStorms) rowStorms.reserve(aws.preparedStorms.size());
-        std::array<double, 256> capStack, stormStack, rawCovStack, steamStack;
-        std::vector<double> capHeap, stormHeap, rawCovHeap, steamHeap;
-        double* __restrict rowCap = nLon <= 256 ? capStack.data() : (capHeap.resize(size_t(nLon)), capHeap.data());
-        double* __restrict rowStorm = nLon <= 256 ? stormStack.data() : (stormHeap.resize(size_t(nLon)), stormHeap.data());
-        double* __restrict rowRawCov = nLon <= 256 ? rawCovStack.data() : (rawCovHeap.resize(size_t(nLon)), rawCovHeap.data());
-        double* __restrict rowSteam = nLon <= 256 ? steamStack.data() : (steamHeap.resize(size_t(nLon)), steamHeap.data());
+        std::array<double, 256 * 4> rowBufStack;
+        std::vector<double> rowBufHeap;
+        double* rowBuf = nLon <= 256 ? rowBufStack.data() : (rowBufHeap.resize(size_t(nLon) * 4), rowBufHeap.data());
+        double* __restrict rowCap = rowBuf, * __restrict rowStorm = rowBuf + nLon;
+        double* __restrict rowRawCov = rowBuf + nLon * 2, * __restrict rowSteam = rowBuf + nLon * 3;
 
         for (int j = beginJ; j < endJ; ++j) {
             const double cellArea = b.weight[size_t(j)] * areaScale;
@@ -103,15 +102,17 @@ void stepSpectralAirMoisture(SpectralAir& air, const SpectralAirContext& ctx, Ai
             }
             const bool rowHasStorms = !rowStorms.empty();
             if (rowHasStorms) {
-                for (int i = 0; i < nLon; ++i) {
-                    const geometry::Vec3 uDir{cosL * cosLonPtr[i], cosL * sinLonPtr[i], sinL};
-                    double stormMmH = 0.0;
-                    for (const PreparedStormPrecip* ps : rowStorms) {
-                        const double cDot = dot(uDir, ps->center);
-                        if (cDot >= ps->cosMaxAng) stormMmH += evalStormPrecipMmH(*ps, uDir, cDot);
+                std::fill_n(rowStorm, nLon, 0.0);
+                for (const PreparedStormPrecip* ps : rowStorms) {
+                    const double px = ps->center.x, py = ps->center.y, cz = sinL * ps->center.z;
+                    const double thresh = ps->cosMaxAng;
+                    for (int i = 0; i < nLon; ++i) {
+                        const double ux = cosL * cosLonPtr[i], uy = cosL * sinLonPtr[i];
+                        const double cDot = ux * px + uy * py + cz;
+                        if (cDot >= thresh) rowStorm[i] += evalStormPrecipMmH(*ps, {ux, uy, sinL}, cDot);
                     }
-                    rowStorm[i] = stormMmH * dtOver3600;
                 }
+                for (int i = 0; i < nLon; ++i) rowStorm[i] *= dtOver3600;
             }
 
             // Pass 3: branch-minimal column water balance (zero pow/exp/calls -> full register retention).

@@ -9,10 +9,12 @@
 #include "radiation/fn/WaterPhase.hpp"
 #include "water/fn/Waves.hpp"
 #include "weather/constant/Weather.hpp"
+#include "weather/fn/WeatherGrid.hpp"
 
 #include <cmath>
 #include <cstdlib>
 #include <iostream>
+#include <limits>
 #include <numbers>
 
 using namespace derivean;
@@ -113,11 +115,47 @@ void checkInverseBarometerAndJonswap() {
     requireNear(wf.dominantPeriod, 7.8110, 1.0e-2, "PM64 peak period at 10 m/s (7.811 s)");
 }
 
+void checkWeatherColumnsWraparound() {
+    constexpr size_t nLon = 128;
+    const auto checkInRange = [](weather::WeatherColumns c, const char* label) {
+        require(c.west < nLon && c.east < nLon && c.east == (c.west + 1) % nLon
+                    && c.eastWeight >= 0.0 && c.eastWeight < 1.0,
+                label);
+    };
+    const auto negTiny = weather::weatherColumnsFromIndex(nLon, -1e-16);
+    checkInRange(negTiny, "weatherColumnsFromIndex(128, -1e-16) stays in [0, 1) without extrapolation");
+    require(negTiny.west == 0 && negTiny.east == 1 && negTiny.eastWeight == 0.0,
+            "weatherColumnsFromIndex(128, -1e-16) wraps cleanly to {0, 1, 0.0}");
+
+    const auto negMin = weather::weatherColumnsFromIndex(nLon, -std::numeric_limits<double>::min());
+    checkInRange(negMin, "weatherColumnsFromIndex(128, -DBL_MIN) stays in [0, 1)");
+    require(negMin.west == 0 && negMin.east == 1 && negMin.eastWeight == 0.0,
+            "weatherColumnsFromIndex(128, -DBL_MIN) wraps cleanly to {0, 1, 0.0}");
+
+    const auto atUpper = weather::weatherColumnsFromIndex(nLon, 128.0);
+    checkInRange(atUpper, "weatherColumnsFromIndex(128, 128.0) stays in [0, 1)");
+    require(atUpper.west == 0 && atUpper.east == 1 && atUpper.eastWeight == 0.0,
+            "weatherColumnsFromIndex(128, 128.0) wraps cleanly to {0, 1, 0.0}");
+
+    const auto nearUpperRounded = weather::weatherColumnsFromIndex(nLon, 128.0 - 1e-15);
+    checkInRange(nearUpperRounded, "weatherColumnsFromIndex(128, 128.0 - 1e-15) stays in [0, 1)");
+
+    const auto justBelowUpper = weather::weatherColumnsFromIndex(nLon, std::nextafter(128.0, 0.0));
+    checkInRange(justBelowUpper, "weatherColumnsFromIndex(128, nextafter(128.0, 0.0)) stays in [0, 1)");
+    require(justBelowUpper.west == 127 && justBelowUpper.east == 0,
+            "weatherColumnsFromIndex(128, nextafter(128.0, 0.0)) selects seam pair {127, 0}");
+
+    for (const double x : {-256.0 - 1e-16, -128.0 - 1e-16, -0.25, -0.0, 0.0, 0.25, 127.75, 128.25, 256.0}) {
+        checkInRange(weather::weatherColumnsFromIndex(nLon, x), "weatherColumnsFromIndex boundary invariant");
+    }
+}
+
 } // namespace
 
 void testWeatherOceanBenchmarks() {
     checkThreeCellWindBeltsAndCoriolis();
     checkAtmosphericScalesAndEBM();
     checkInverseBarometerAndJonswap();
-    std::cout << "  [Papers] WeatherOceanBenchmarks PASS (Peixoto92 3-cell winds, North75/Flannery84 EBM, Millero78, Gaspar97 IB, PM64/JONSWAP)\n";
+    checkWeatherColumnsWraparound();
+    std::cout << "  [Papers] WeatherOceanBenchmarks PASS (Peixoto92 3-cell winds, North75/Flannery84 EBM, Millero78, Gaspar97 IB, PM64/JONSWAP, WeatherGrid wrap)\n";
 }

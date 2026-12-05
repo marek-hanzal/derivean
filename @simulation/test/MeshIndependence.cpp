@@ -1005,25 +1005,24 @@ void probe7SynopticSplitAndDesktopSlo(core::Workers& workers) {
     // (b) Honest T42 Day-Time frame SLO gate: 8 completed synchronous T42 weather steps per advanceWorld call
     //     must stay strictly below the 16.6 ms 60 Hz desktop frame budget (and remain 1-vs-4 worker bit-exact).
     {
-        auto air1 = w.air;
-        auto air4 = w.air;
-        const auto airCtx = planet::planetSpectralAirContext(w.planet);
-        const astronomy::Instant sub{.epoch = w.instant.epoch, .seconds = air1.timeSeconds, .age = w.instant.age};
-        weather::stepSpectralAir(air1, airCtx, sub, weather::WeatherStepSeconds, nullptr);
-        weather::stepSpectralAir(air4, airCtx, sub, weather::WeatherStepSeconds, &workers);
-        require(air1.vorticity == air4.vorticity && air1.temperature == air4.temperature
-                    && air1.moisture == air4.moisture && air1.precipitation == air4.precipitation
-                    && air1.cloudCover == air4.cloudCover && air1.dust == air4.dust
-                    && air1.waterLedger.oceanMassKg == air4.waterLedger.oceanMassKg
-                    && air1.waterLedger.vapourMassKg == air4.waterLedger.vapourMassKg,
-                "T42 stepSpectralAir is 1-vs-4 worker bit-exact across advection, moisture, and water ledger");
+        auto w1 = w;
+        auto w4 = w;
+        const double targetSec = w1.air.timeSeconds + weather::WeatherStepSeconds;
+        const bool g1 = planet::advanceWorld(w1, targetSec, 1, nullptr);
+        const bool g4 = planet::advanceWorld(w4, targetSec, 1, &workers);
+        require(g1 == g4 && w1.air.vorticity == w4.air.vorticity && w1.air.temperature == w4.air.temperature
+                    && w1.air.moisture == w4.air.moisture && w1.air.precipitation == w4.air.precipitation
+                    && w1.air.cloudCover == w4.air.cloudCover && w1.air.dust == w4.air.dust
+                    && w1.air.waterLedger.oceanMassKg == w4.air.waterLedger.oceanMassKg
+                    && w1.air.waterLedger.vapourMassKg == w4.air.waterLedger.vapourMassKg,
+                "T42 advanceWorld is 1-vs-4 worker bit-exact across advection, moisture, and water ledger");
     }
     std::vector<double> t42BatchMs;
     t42BatchMs.reserve(9);
     for (int trial = 0; trial < 9; ++trial) {
         const double airBefore = w.air.timeSeconds;
         const auto tBatch0 = std::chrono::steady_clock::now();
-        const bool geoChanged = planet::advanceWorld(w, airBefore + 8.0 * weather::WeatherStepSeconds, 8);
+        const bool geoChanged = planet::advanceWorld(w, airBefore + 8.0 * weather::WeatherStepSeconds, 8, &workers);
         t42BatchMs.push_back(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - tBatch0).count());
         require(!geoChanged && w.air.timeSeconds - airBefore == 8.0 * weather::WeatherStepSeconds,
                 "T42 Day-Time SLO gate executes 8 full synchronous weather steps per advanceWorld call",

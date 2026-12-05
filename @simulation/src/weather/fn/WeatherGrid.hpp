@@ -81,10 +81,23 @@ inline WeatherRows weatherRowsHint(const spectral::SpectralBasis& b, double lat,
 
 inline WeatherColumns weatherColumnsFromIndex(size_t nLon, double x) {
     const double nLonD = double(nLon);
-    if (x < 0.0) x += nLonD;
-    else if (x >= nLonD) x -= nLonD;
+    if (x < 0.0) {
+        x += nLonD;
+        if (x < 0.0) {
+            x = std::fmod(x, nLonD);
+            if (x < 0.0) x += nLonD;
+        }
+        if (x >= nLonD) x = 0.0;
+    } else if (x >= nLonD) {
+        x -= nLonD;
+        if (x >= nLonD) x = std::fmod(x, nLonD);
+        if (x >= nLonD) x = 0.0;
+    }
     size_t west = size_t(x);
-    if (west >= nLon) west = 0;
+    if (west >= nLon) {
+        west = 0;
+        x = 0.0;
+    }
     const size_t east = west + 1 < nLon ? west + 1 : 0;
     return {west, east, x - double(west)};
 }

@@ -51,6 +51,12 @@ struct AirStepWorkspace {
     std::vector<double> modeDamp, modeCos, modeSin;
 };
 
+inline const double* activeGridPtr(const std::vector<double>& values, size_t total, double thresh) {
+    if (values.size() != total) return nullptr;
+    for (double v : values) if (v > thresh) return values.data();
+    return nullptr;
+}
+
 void ensureBasisCaches(const spectral::SpectralBasis& b, AirStepWorkspace& aws);
 void prepareStormPrecip(const SpectralAir& air, std::vector<PreparedStormPrecip>& out);
 double evalStormPrecipMmH(const PreparedStormPrecip& s, geometry::Vec3 u, double cDot);

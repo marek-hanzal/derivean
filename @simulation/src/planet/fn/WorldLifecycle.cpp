@@ -134,7 +134,7 @@ bool geologyCommitDueBefore(World& world, double calendarSeconds) {
     return std::isfinite(nextGeologyCommitSeconds(world, calendarSeconds));
 }
 
-bool advanceWorld(World& world, double calendarSeconds, int maxAirSteps) {
+bool advanceWorld(World& world, double calendarSeconds, int maxAirSteps, core::Workers* workers) {
     if (!std::isfinite(calendarSeconds)) return false;
     constexpr double SecondsPerYear = astronomy::JulianYear;
     const double prev = world.instant.seconds;
@@ -154,7 +154,7 @@ bool advanceWorld(World& world, double calendarSeconds, int maxAirSteps) {
                 .epoch = world.instant.epoch,
                 .seconds = world.air.timeSeconds,
                 .age = world.instant.age};
-            stepWorldWeather(world.air, world.planet, world.geoSites, sub, weather::WeatherStepSeconds);
+            stepWorldWeather(world.air, world.planet, world.geoSites, sub, weather::WeatherStepSeconds, workers);
             ++airDone;
         }
     };
@@ -167,14 +167,14 @@ bool advanceWorld(World& world, double calendarSeconds, int maxAirSteps) {
         const double savedNextStepYears = world.planet.nextStepYears;
         const double targetYears = world.planet.time
             + std::max(0.0, (target - world.geologyOriginSeconds) / SecondsPerYear);
-        const double nextStepYears = ensureNextGeologyStepYears(world.planet, targetYears, nullptr);
+        const double nextStepYears = ensureNextGeologyStepYears(world.planet, targetYears, workers);
         if (nextStepYears <= 0.0) break;
         const double nominalCommitSec = world.geologyOriginSeconds + nextStepYears * SecondsPerYear;
         if (nominalCommitSec > target) break;
 
         Planet staged;
         GeologyStepStatus status{};
-        const double committedYears = stageSingleGeologyStep(world.planet, staged, status, nullptr, limit > 0);
+        const double committedYears = stageSingleGeologyStep(world.planet, staged, status, workers, limit > 0);
         if (committedYears <= 0.0) {
             world.planet.lastGeologyStatus = status;
             world.lastGeologyStatus = status;
@@ -218,7 +218,7 @@ bool advanceWorld(World& world, double calendarSeconds, int maxAirSteps) {
     }
 
     if (geologyChanged && limit == 0) {
-        publishSurfaceInternal(world.planet, nullptr);
+        publishSurfaceInternal(world.planet, workers);
         applyWorldSnapshotBlocks(world, prepareWorldSnapshotBlocks(world.planet, world.snapshotRevision));
         weather::syncSpectralAirSurface(world.air, planetSpectralAirContext(world.planet));
         world.geoSites = extractWorldGeoSites(world.planet);
