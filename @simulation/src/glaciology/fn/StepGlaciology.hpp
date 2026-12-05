@@ -33,6 +33,7 @@ struct GlaciologyContext {
     double surfaceThermalResponse{};
     double mantlePotentialKelvin{};
     bool localSurface{false};
+    int maxSiaCgIters{192};                  // Jacobi-PCG iteration budget for implicit SIA step
 };
 
 // Advances continental ice-sheet mass balance, conservative SIA flow, marine calving,

@@ -171,7 +171,8 @@ void solveOcean(const OceanSolveInput& input, std::span<const geometry::Vec3> su
     const size_t n = size_t(grid.cells);
     auto& ws = oceanWorkspace();
     ws.priorSal.assign(n, 0.0);
-    if (ocean.oceanSalinity.size() == n)
+    const bool hadPriorSalArray = ocean.oceanSalinity.size() == n;
+    if (hadPriorSalArray)
         for (size_t i = 0; i < n; ++i) ws.priorSal[i] = std::max(0.0, double(ocean.oceanSalinity[i]));
     ws.priorSst.assign(n, 0.0);
     if (ocean.seaSurfaceTemp.size() == n) {
@@ -195,6 +196,14 @@ void solveOcean(const OceanSolveInput& input, std::span<const geometry::Vec3> su
         (!ocean.marinePoolLevel.empty() && ocean.marinePoolLevel.size() != n)) return;
 
     prepareOcean(input, ws);
+    // Distinguish an uninitialized all-zero fresh-planet array from an initialized spatial
+    // salinity field where one or more closed basins legitimately carry 0 kg/m³.
+    ws.hasPriorSal = false;
+    if (hadPriorSalArray) {
+        for (int32_t c : ws.wet) {
+            if (ws.priorSal[size_t(c)] > 0.0) { ws.hasPriorSal = true; break; }
+        }
+    }
 
     const double omega = std::max(1.0e-6, input.omega);
     // Actual state-dependent gas-mixture air density and seawater EOS ρ_w(T, S).

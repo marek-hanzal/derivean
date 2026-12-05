@@ -177,7 +177,7 @@ ShallowIceStepResult stepShallowIceFlow(const grid::IcoGrid& grid, std::span<con
                                         std::span<double> hIceM, std::span<float> fluxIntegralM2, double dtYears,
                                         ShallowIceScratch& sc, core::Workers* workers,
                                         std::span<const double> basalWarmFactor,
-                                        std::span<geometry::Vec3> flowFluxVecM2) {
+                                        std::span<geometry::Vec3> flowFluxVecM2, int maxCgIters) {
     const size_t n = size_t(grid.cells), nEdges = grid.edges.size();
     if (!(dtYears > 0.0) || n == 0 || nEdges == 0) return {};
 
@@ -228,13 +228,15 @@ ShallowIceStepResult stepShallowIceFlow(const grid::IcoGrid& grid, std::span<con
         remYears = finalSub ? 0.0 : std::max(0.0, remYears - dtSub);
 
         // Picard predictor (implicit Backward Euler at h^n) -> midpoint conductance -> implicit corrector.
-        result.totalCgIterations += solveShallowIceImplicitStep(grid, bedElevationM, oceanWet, seaLevelM, dtSub, sc, workers);
+        const auto pred = solveShallowIceImplicitStep(grid, bedElevationM, oceanWet, seaLevelM, dtSub, sc, workers, maxCgIters);
+        result.totalCgIterations += pred.iterations; result.maxRelativeResidual = std::max(result.maxRelativeResidual, pred.relativeResidual);
+        if (!pred.converged) { result.converged = false; break; }
         applyImplicitFluxes(grid, bedElevationM, oceanWet, seaLevelM, dtSub, sc, sc.hTrial, {}, {}, false, workers);
         for (size_t i = 0; i < n; ++i) sc.hMid[i] = 0.5 * (sc.hPrev[i] + sc.hTrial[i]);
-
-        evaluateConductances(grid, bedElevationM, oceanWet, seaLevelM, iceSurfTempK, geothermalWm2,
-                             sc.hMid, basalWarmFactor, sc, workers);
-        result.totalCgIterations += solveShallowIceImplicitStep(grid, bedElevationM, oceanWet, seaLevelM, dtSub, sc, workers);
+        evaluateConductances(grid, bedElevationM, oceanWet, seaLevelM, iceSurfTempK, geothermalWm2, sc.hMid, basalWarmFactor, sc, workers);
+        const auto corr = solveShallowIceImplicitStep(grid, bedElevationM, oceanWet, seaLevelM, dtSub, sc, workers, maxCgIters);
+        result.totalCgIterations += corr.iterations; result.maxRelativeResidual = std::max(result.maxRelativeResidual, corr.relativeResidual);
+        if (!corr.converged) { result.converged = false; break; }
         result.calvedIceVolM3 += applyImplicitFluxes(grid, bedElevationM, oceanWet, seaLevelM, dtSub, sc, hIceM,
                                                      fluxIntegralM2, flowFluxVecM2, true, workers);
         ++result.substepsUsed;

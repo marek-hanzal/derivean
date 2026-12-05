@@ -24,7 +24,8 @@ namespace derivean::weather {
 
 void evaluateClimateGrid(ClimateContext& ctx, const SpectralAir* air,
                          const std::vector<float>* oceanTemperature, core::Workers* workers,
-                         std::vector<double>* outDatumTemp) {
+                         std::vector<double>* outDatumTemp,
+                         std::span<const SynopticWaterCover> synopticCover) {
     const grid::IcoGrid& grid = *ctx.grid;
     const bool hasWater = ctx.ocean.surfaceWater > 0.0;
     const bool hasFreshwater = ctx.hydrology.freshwaterVolume > 0.0 && !ctx.hydrology.freshwaterLevel.empty();
@@ -186,7 +187,8 @@ void evaluateClimateGrid(ClimateContext& ctx, const SpectralAir* air,
     if (workers && grid.cells >= 1024) workers->parallelFor(grid.cells, evalClimate, 256);
     else evalClimate(0, grid.cells);
 
-    if (hasWater) diffuseAndClosePrecipitation(ctx, ws.cellMarineHead, omega, tMarineFreeze, workers);
+    if (hasWater) diffuseAndClosePrecipitation(ctx, ws.cellMarineHead, omega, tMarineFreeze, workers, synopticCover,
+        outDatumTemp ? std::span<const double>(*outDatumTemp) : std::span<const double>{}, datum, envLapse, tropopauseK);
 }
 
 void updateMeanRain(ClimateContext& ctx, core::Workers* workers) {
@@ -208,7 +210,7 @@ void updateMeanRain(ClimateContext& ctx, core::Workers* workers) {
     std::fill(ctx.climate.precipitation.begin(), ctx.climate.precipitation.end(), 0.0f);
 }
 
-void finalizeClimate(ClimateContext& ctx, const SpectralAir* air, core::Workers* workers) {
+void finalizeClimate(ClimateContext& ctx, const SpectralAir* air, core::Workers* workers, double dtSec) {
     std::vector<geometry::Vec3> surfaceWind;
     if (air && !air->eastWind.empty() && ctx.grid) {
         const auto& grid = *ctx.grid;
@@ -221,6 +223,7 @@ void finalizeClimate(ClimateContext& ctx, const SpectralAir* air, core::Workers*
         lavaVolumeM3.resize(ctx.crust.magmaticCrust.size());
         for (size_t i = 0; i < lavaVolumeM3.size(); ++i) lavaVolumeM3[i] = ctx.crust.magmaticCrust[i].lava.volume;
     }
+    const double oceanDtSec = dtSec > 0.0 ? dtSec : ctx.oceanDtSec;
     ocean::solveOcean({
         .grid = *ctx.grid,
         .elevation = ctx.topography.elevation,
@@ -235,6 +238,7 @@ void finalizeClimate(ClimateContext& ctx, const SpectralAir* air, core::Workers*
         .boilingKelvin = ctx.boilingKelvin,
         .surfacePressurePa = ctx.surfacePressurePa,
         .dryGases = {ctx.co2Bar * 1.0e5, ctx.oxygenBar * 1.0e5},
+        .dtSec = oceanDtSec,
     }, surfaceWind, workers);
     if (ctx.synopticGrid && ctx.synopticGrid != ctx.grid && ctx.tectonicToSynoptic)
         evaluateClimateOnSynoptic(ctx, air, &ctx.ocean.seaSurfaceTemp, workers);

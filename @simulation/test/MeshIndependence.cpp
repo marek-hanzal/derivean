@@ -970,6 +970,59 @@ void probe7SynopticSplitAndDesktopSlo(core::Workers& workers) {
             "Stage D SynopticClimate preserves inland freshwater open-water evaporation & precipitation",
             freshRainMean);
 
+    // 7a-iv. Narrow sub-50% freshwater lake (7 cells on L4 TectonicGrid mapped onto L3 SynopticGrid):
+    //        Conservative fractional lake coverage must prevent evaporation cliff (split ~ unsplit).
+    {
+        planet::Planet pNarrowSplit = planet::evolvePlanet(6501, 0.0, grid::PlanetaryGridSpec{3, 4, 4});
+        const auto& tg = *pNarrowSplit.grid;
+        const size_t tn = size_t(tg.cells);
+        pNarrowSplit.state.magmaOceanClosed = true;
+        pNarrowSplit.climate.surfaceKelvin = 290.0;
+        pNarrowSplit.climate.weatherDatumM = 0.0;
+        pNarrowSplit.state.boilingKelvin = 373.15;
+        pNarrowSplit.state.surfacePressurePa = 101325.0;
+        pNarrowSplit.state.co2Bar = 0.001;
+        pNarrowSplit.ocean.seaLevel = 0.0;
+        pNarrowSplit.ocean.salinity = 35.0;
+        pNarrowSplit.ocean.oceanWet.assign(tn, 0);
+        pNarrowSplit.ocean.marinePoolLevel.assign(tn, ocean::DryWaterLevel);
+        pNarrowSplit.topography.elevation.assign(tn, 100.0f);
+        pNarrowSplit.crust.magmaShare.assign(tn, 0.0f);
+        pNarrowSplit.mantleTemp.assign(tn, 0.0f);
+        pNarrowSplit.hydrology.freshwaterLevel.assign(tn, ocean::DryWaterLevel);
+        pNarrowSplit.hydrology.freshwaterCellM3.assign(tn, 0.0);
+        pNarrowSplit.hydrology.freshwaterVolume = 0.0;
+        int lakeCells = 0;
+        for (size_t i = 0; i < tn; ++i) {
+            if (tg.centre[i].x > 0.9 && std::abs(tg.centre[i].z) < 0.025) {
+                pNarrowSplit.hydrology.freshwaterLevel[i] = 150.0;
+                pNarrowSplit.hydrology.freshwaterCellM3[i] = 50.0 * tg.area[i];
+                pNarrowSplit.hydrology.freshwaterVolume += pNarrowSplit.hydrology.freshwaterCellM3[i];
+                ++lakeCells;
+            }
+        }
+        pNarrowSplit.ocean.surfaceWater = pNarrowSplit.hydrology.freshwaterVolume;
+        planet::Planet pNarrowSplit4 = pNarrowSplit;
+        planet::Planet pNarrowUnsplit = pNarrowSplit;
+        pNarrowUnsplit.grids = grid::makePlanetaryGrids({4, 4, 4});
+        { auto c = planet::planetClimateContext(pNarrowUnsplit); weather::updateMeanRain(c, nullptr); }
+        { auto c = planet::planetClimateContext(pNarrowSplit); weather::updateMeanRain(c, nullptr); }
+        { auto c = planet::planetClimateContext(pNarrowSplit4); weather::updateMeanRain(c, &workers); }
+        require(pNarrowSplit.climate.precipitation == pNarrowSplit4.climate.precipitation,
+                "Stage D narrow sub-50% lake split climate is 1-vs-4 worker bit-exact");
+        auto meanRain = [&](const planet::Planet& p) {
+            double s = 0.0, a = 0.0;
+            for (size_t i = 0; i < tn; ++i) { s += double(p.climate.precipitation[i]) * tg.area[i]; a += tg.area[i]; }
+            return s / a;
+        };
+        const double unsplitRain = meanRain(pNarrowUnsplit);
+        const double splitRain = meanRain(pNarrowSplit);
+        const double relDiff = std::abs(splitRain - unsplitRain) / std::max(1.0e-9, unsplitRain);
+        require(lakeCells > 0 && lakeCells <= 12 && unsplitRain > 0.03 && splitRain > 0.03 && relDiff < 0.15,
+                "Stage D narrow sub-50% lake preserves open-water evaporation across split vs unsplit (<15% diff)",
+                unsplitRain, splitRain);
+    }
+
     // 7b. Desktop Performance & Memory SLO Gate on production Standard profile ({5, 5, 7}):
     //     Measure serialized Planet size (incl. #67 memory), zero-copy WorldSnapshot & RegionalFieldPatch
     //     latency, and live advanceWorld non-commit frame-step budget (< 16.6 ms per 60 Hz frame).

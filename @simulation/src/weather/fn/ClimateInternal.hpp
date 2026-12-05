@@ -45,6 +45,13 @@ struct UpwindFetch {
     int landSteps{};
 };
 
+struct SynopticWaterCover {
+    float marineShare{}; // [0, 1] conservative marine area fraction in synoptic cell
+    float freshShare{};  // [0, 1] conservative inland freshwater area fraction in synoptic cell
+    float freshElevM{};  // m, area-weighted freshwater lake surface elevation
+    float marineSstK{};  // K, wet-area-weighted marine SST (0 => equilibrium SST)
+};
+
 geometry::Vec3 beltWindDirection(geometry::Vec3 u, double hadleyRad);
 double zonalConvergenceFactor(double absSinLat, double hadleyRad);
 std::shared_ptr<const StaticClimateTable> climateTableFor(const grid::IcoGrid& grid, double hadleyRad, core::Workers* workers);
@@ -57,10 +64,14 @@ UpwindFetch traceUpwindFetch(const ClimateContext& ctx, size_t cellIndex, double
                              const std::vector<float>* oceanTemperature,
                              std::span<const DirectionalOrographyCell> orography = {});
 void diffuseAndClosePrecipitation(ClimateContext& ctx, std::span<const double> cellMarineHead,
-                                  double omega, double tMarineFreeze, core::Workers* workers);
+                                  double omega, double tMarineFreeze, core::Workers* workers,
+                                  std::span<const SynopticWaterCover> synopticCover = {},
+                                  std::span<const double> datumTemp = {},
+                                  double datum = 0.0, double envLapse = 0.0065, double tropopauseK = 216.65);
 void evaluateClimateGrid(ClimateContext& ctx, const SpectralAir* air,
                          const std::vector<float>* oceanTemperature, core::Workers* workers,
-                         std::vector<double>* outDatumTemp = nullptr);
+                         std::vector<double>* outDatumTemp = nullptr,
+                         std::span<const SynopticWaterCover> synopticCover = {});
 void evaluateClimateOnSynoptic(ClimateContext& ctx, const SpectralAir* air,
                                const std::vector<float>* oceanTemperature, core::Workers* workers);
 

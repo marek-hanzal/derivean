@@ -14,6 +14,7 @@
 #include "geometry/constant/Sphere.hpp"
 #include "geometry/fn/Frame.hpp"
 #include "glaciology/fn/ShallowIceFlow.hpp"
+#include "glaciology/fn/StepGlaciology.hpp"
 #include "grid/fn/GridRemap.hpp"
 #include "grid/fn/IcoGrid.hpp"
 #include "isostasy/fn/FlexuralSolver.hpp"
@@ -279,6 +280,114 @@ void probe1GateAOcean() {
         require(lassoFlux.wetEdges > 0 && std::abs(lassoFlux.volumeTransportM3S) < 1.0e-6,
                 "EXT-P1-B3 closed interior contour inside a wet basin has zero net barotropic volume flux",
                 double(lassoFlux.wetEdges), lassoFlux.volumeTransportM3S);
+
+        // 1f-i: Explicit 0 kg/m³ closed basin NEVER steals salt from another basin (dtSec = 1 s and 0 s).
+        ocean::OceanState zeroBasin = uneven;
+        std::vector<float> zbElev(n, -100.0f);
+        double zbNum = 0.0, zbDen = 0.0;
+        for (size_t i = 0; i < n; ++i) {
+            if (!zeroBasin.oceanWet[i]) { zbElev[i] = 100.0f; continue; }
+            zbElev[i] = g.centre[i].y > 0.0 ? -100.0f : -900.0f;
+            zeroBasin.oceanSalinity[i] = g.centre[i].y > 0.0 ? 50.0f : 0.0f;
+            const double v = double(-zbElev[i]) * g.area[i];
+            zbNum += v * double(zeroBasin.oceanSalinity[i]);
+            zbDen += v;
+        }
+        zeroBasin.salinity = zbNum / zbDen;
+        for (const double dtTest : {1.0, 0.0}) {
+            ocean::OceanState zbRun = zeroBasin;
+            auto zbIn = makeOceanInput(g, zbElev, zbRun, uniformPrecip);
+            zbIn.dtSec = dtTest;
+            ocean::solveOcean(zbIn, noWind);
+            double freshGain = 0.0, totalAfter = 0.0;
+            for (size_t i = 0; i < n; ++i) {
+                if (!zbRun.oceanWet[i]) continue;
+                const double sMass = double(-zbElev[i]) * g.area[i] * double(zbRun.oceanSalinity[i]);
+                totalAfter += sMass;
+                if (g.centre[i].y < 0.0) freshGain += sMass;
+            }
+            require(freshGain == 0.0 && std::abs(totalAfter - zbNum) <= 1.0e-6 * zbNum,
+                    "Closed zero-salinity basin gains zero salt and global salt mass is preserved",
+                    freshGain, totalAfter / zbNum);
+        }
+
+        // 1f-ii: 1-second reopened narrow strait does NOT instantaneously equilibrate far-field salinities.
+        ocean::OceanState strait1s = uneven;
+        std::vector<float> straitElev(n, -60.0f);
+        double straitSaltPre = 0.0;
+        for (size_t i = 0; i < n; ++i) {
+            const auto u = g.centre[i];
+            if (std::abs(u.y) < 0.20) {
+                if (u.x > 0.85 && std::abs(u.z) < 0.05) {
+                    strait1s.oceanWet[i] = 1; straitElev[i] = -60.0f; strait1s.oceanSalinity[i] = 35.0f;
+                } else {
+                    strait1s.oceanWet[i] = 0; straitElev[i] = 100.0f; strait1s.oceanSalinity[i] = 0.0f;
+                }
+            } else {
+                strait1s.oceanWet[i] = 1; straitElev[i] = -60.0f;
+                strait1s.oceanSalinity[i] = u.y > 0.0 ? 50.0f : 20.0f;
+            }
+            if (strait1s.oceanWet[i]) straitSaltPre += double(-straitElev[i]) * g.area[i] * double(strait1s.oceanSalinity[i]);
+        }
+        strait1s.salinity = 35.0;
+        auto straitIn = makeOceanInput(g, straitElev, strait1s, uniformPrecip);
+        straitIn.dtSec = 1.0;
+        ocean::solveOcean(straitIn, noWind);
+        double ffPosS = 0.0, ffPosV = 0.0, ffNegS = 0.0, ffNegV = 0.0, straitSaltPost = 0.0;
+        for (size_t i = 0; i < n; ++i) {
+            if (!strait1s.oceanWet[i]) continue;
+            const double v = double(-straitElev[i]) * g.area[i];
+            straitSaltPost += v * double(strait1s.oceanSalinity[i]);
+            if (std::abs(g.centre[i].y) <= 0.60) continue;
+            if (g.centre[i].y > 0.0) { ffPosS += v * double(strait1s.oceanSalinity[i]); ffPosV += v; }
+            else { ffNegS += v * double(strait1s.oceanSalinity[i]); ffNegV += v; }
+        }
+        const double ffNorth = ffPosS / ffPosV, ffSouth = ffNegS / ffNegV;
+        require(strait1s.diagnostics.basinCount == 1 && std::abs(ffNorth - 50.0) < 0.01 && std::abs(ffSouth - 20.0) < 0.01
+                    && std::abs(straitSaltPost - straitSaltPre) <= 1.0e-5 * straitSaltPre,
+                "1-second reopened narrow strait preserves far-field 50/20 salinities and conserves salt",
+                ffNorth, ffSouth);
+
+        // 1f-iii: Production weather::finalizeClimate wires finite dtSec -> solveOcean while keeping dtSec==0 idempotent.
+        auto prodA = planet::evolvePlanet(11, 0.0, grid::PlanetaryGridSpec{3, 3, 3});
+        const size_t pn = size_t(prodA.grid->cells);
+        prodA.ocean.surfaceWater = 1.4e18; prodA.ocean.seaLevel = 0.0; prodA.ocean.salinity = 35.0;
+        prodA.climate.surfaceKelvin = 292.0; prodA.state.boilingKelvin = 373.15;
+        prodA.state.surfacePressurePa = 101325.0; prodA.state.co2Bar = 0.1;
+        prodA.topography.elevation.assign(pn, -25.0f);
+        prodA.ocean.oceanWet.assign(pn, 1);
+        prodA.ocean.marinePoolLevel.assign(pn, ocean::DryWaterLevel);
+        prodA.hydrology.freshwaterLevel.assign(pn, ocean::DryWaterLevel);
+        prodA.crust.magmaShare.assign(pn, 0.0f);
+        prodA.climate.precipitation.assign(pn, 1.0f);
+        auto prodB = prodA;
+        prodA.ocean.seaSurfaceTemp.assign(pn, 300.0f);
+        prodB.ocean.seaSurfaceTemp.assign(pn, 280.0f);
+        auto prodA0 = prodA, prodB0 = prodB;
+        {
+            auto cxA = planet::planetClimateContext(prodA);
+            auto cxB = planet::planetClimateContext(prodB);
+            weather::finalizeClimate(cxA, nullptr, nullptr, 30.0 * 86400.0);
+            weather::finalizeClimate(cxB, nullptr, nullptr, 30.0 * 86400.0);
+        }
+        double prodMeanA = 0.0, prodMeanB = 0.0;
+        for (size_t i = 0; i < pn; ++i) {
+            prodMeanA += double(prodA.ocean.seaSurfaceTemp[i]);
+            prodMeanB += double(prodB.ocean.seaSurfaceTemp[i]);
+        }
+        prodMeanA /= double(pn); prodMeanB /= double(pn);
+        require(prodA.ocean.seaSurfaceTemp != prodB.ocean.seaSurfaceTemp && (prodMeanA - prodMeanB) > 5.0
+                    && prodA.climate.temperature != prodB.climate.temperature,
+                "Production finalizeClimate with finite dtSec preserves distinct 300K vs 280K SST history",
+                prodMeanA, prodMeanB);
+        {
+            auto cxA0 = planet::planetClimateContext(prodA0);
+            auto cxB0 = planet::planetClimateContext(prodB0);
+            weather::finalizeClimate(cxA0);
+            weather::finalizeClimate(cxB0);
+        }
+        require(prodA0.ocean.seaSurfaceTemp == prodB0.ocean.seaSurfaceTemp,
+                "Production finalizeClimate with dtSec==0 remains steady-state idempotent for publishSurface");
     }
 
     // 1d: 1-vs-4 worker bit-exactness on ocean solve.
@@ -558,7 +667,48 @@ void probe3SpatialBasaltWeathering() {
             "applySubductionCarbon scales reactiveSeafloorCaCellMol in lockstep with reactiveSeafloorCaMol",
             postSubCellSum, pWarm.carbon.reactiveSeafloorCaMol);
 
-    // EXT-P1-C: Emergent dry cell must NOT teleport reactive seafloor Ca into distant empty marine cells.
+    // Local subduction debit: applySubductionCarbon(ledger, step, localWeights) & stepSlabCarbon debit ONLY
+    // locally subducting cells and leave passive remote seafloor cells bit-exact untouched.
+    {
+        planet::Planet pSub = makeOceanBasaltWorld(true);
+        const size_t n = size_t(pSub.grid->cells);
+        pSub.carbon.reactiveSeafloorCaCellMol.assign(n, 0.0);
+        pSub.carbon.reactiveSeafloorCaCellMol[0] = 4.0e15;
+        pSub.carbon.reactiveSeafloorCaCellMol[1] = 6.0e15;
+        pSub.carbon.reactiveSeafloorCaMol = 1.0e16;
+        std::vector<double> localWeights(n, 0.0);
+        localWeights[0] = 1.0e12; // only cell 0 is subducting
+        tectonics::SlabCarbonLedger localLedger{
+            &pSub.carbon.carbonateMol, &pSub.carbon.slabMol, &pSub.carbon.mantleMol,
+            &pSub.carbon.reactiveSeafloorCaMol, &pSub.carbon.silicateCalciumMol,
+            &pSub.state.co2Bar, pSub.state.oxygenBar, 0.0,
+            &pSub.state.surfacePressurePa, &pSub.state.boilingKelvin,
+            nullptr, &pSub.carbon.reactiveSeafloorCaCellMol,
+        };
+        carbon::applySubductionCarbon(localLedger, {.sinkingFraction = 0.05, .drainedFraction = 0.0}, localWeights);
+        require(std::abs(pSub.carbon.reactiveSeafloorCaCellMol[0] - 3.5e15) <= 1.0e-9 * 3.5e15
+                    && pSub.carbon.reactiveSeafloorCaCellMol[1] == 6.0e15
+                    && std::abs(pSub.carbon.reactiveSeafloorCaMol - 9.5e15) <= 1.0e-9 * 9.5e15,
+                "Local applySubductionCarbon debits strictly on subducting cell 0 while leaving passive cell 1 untouched",
+                pSub.carbon.reactiveSeafloorCaCellMol[0], pSub.carbon.reactiveSeafloorCaCellMol[1]);
+
+        // Also verify stepSlabCarbon derives local weights from tectonics.underthrust donor cells.
+        tectonics::SlabPathContact contact{};
+        contact.donor = 0;
+        tectonics::SlabPathParcel parcel{};
+        parcel.intake.material.basalt = 1.0e12;
+        contact.path.pending.push_back(parcel);
+        pSub.tectonics.underthrust.push_back(contact);
+        auto scCtx = planet::planetCarbonContext(pSub);
+        carbon::stepSlabCarbon(scCtx, 0.10, 0.0);
+        require(pSub.carbon.reactiveSeafloorCaCellMol[0] < 3.5e15
+                    && pSub.carbon.reactiveSeafloorCaCellMol[1] == 6.0e15,
+                "stepSlabCarbon debits locally on underthrust donor cell 0 without touching remote passive cell 1",
+                pSub.carbon.reactiveSeafloorCaCellMol[0], pSub.carbon.reactiveSeafloorCaCellMol[1]);
+    }
+
+    // EXT-P1-C: Emergent dry cell preserves its dormant rock stock across emergence & re-flooding
+    // without weathering while dry or teleporting Ca into distant empty marine cells.
     {
         planet::Planet pDry = makeOceanBasaltWorld(true);
         const size_t n = size_t(pDry.grid->cells);
@@ -569,16 +719,26 @@ void probe3SpatialBasaltWeathering() {
         pDry.topography.elevation[0] = 100.0f;
         const auto wc = carbon::prepareCarbonWeathering(planet::planetCarbonView(pDry));
         require(wc.initialReactiveSeafloorCaMol == 0.0,
-                "EXT-P1-C emergent dry cell stock is not redistributed into empty marine cells at prepare",
+                "EXT-P1-C emergent dry cell stock is excluded from marine weathering and not redistributed at prepare",
                 wc.initialReactiveSeafloorCaMol);
         auto cc = planet::planetCarbonContext(pDry);
         carbon::stepCarbon(cc, 1.0e3, nullptr);
-        const auto nonzeroCells = std::count_if(pDry.carbon.reactiveSeafloorCaCellMol.begin(),
-                                                pDry.carbon.reactiveSeafloorCaCellMol.end(),
-                                                [](double x) { return x > 0.0; });
-        require(nonzeroCells == 0 && pDry.carbon.reactiveSeafloorCaMol == 0.0,
-                "EXT-P1-C stepCarbon with zero ridge supply teleports zero reactive Ca into remote marine cells",
-                double(nonzeroCells), pDry.carbon.reactiveSeafloorCaMol);
+        double remoteSum = 0.0;
+        size_t remoteNonzero = 0;
+        for (size_t i = 1; i < n; ++i) {
+            if (pDry.carbon.reactiveSeafloorCaCellMol[i] > 0.0) { ++remoteNonzero; remoteSum += pDry.carbon.reactiveSeafloorCaCellMol[i]; }
+        }
+        require(remoteNonzero == 0 && remoteSum == 0.0
+                    && pDry.carbon.reactiveSeafloorCaCellMol[0] == 1.0e15
+                    && pDry.carbon.reactiveSeafloorCaMol == 1.0e15,
+                "EXT-P1-C stepCarbon preserves dormant dry cell stock and teleports zero Ca to remote marine cells",
+                pDry.carbon.reactiveSeafloorCaCellMol[0], remoteSum);
+        pDry.ocean.oceanWet[0] = 1;
+        pDry.topography.elevation[0] = -25.0f;
+        const auto wetReload = carbon::prepareCarbonWeathering(planet::planetCarbonView(pDry));
+        require(std::abs(wetReload.initialReactiveSeafloorCaMol - 1.0e15) <= 1.0e-12 * 1.0e15,
+                "EXT-P1-C re-flooded basalt cell retains its full 1e15 mol reactive Ca stock without ridge supply",
+                wetReload.initialReactiveSeafloorCaMol);
     }
 
     // Checkpoint v28 bit-exact round-trip of spatial reactiveSeafloorCaCellMol.
@@ -701,8 +861,53 @@ void probe5GlaciologyImplicitSia() {
     require(res1.calvedIceVolM3 > 0.0 && std::abs((remVol + res1.calvedIceVolM3) - calvInitVol) < 1.0e-12 * calvInitVol,
             "Implicit SIA conserves grounded ice + calved volume to <1e-12",
             std::abs((remVol + res1.calvedIceVolM3) - calvInitVol) / calvInitVol, res1.calvedIceVolM3);
+    require(res1.converged && res4.converged && res1.maxRelativeResidual < 1.0e-7,
+            "Implicit SIA calving solve reports converged status", res1.maxRelativeResidual);
     require(hc1 == hc4 && res1.calvedIceVolM3 == res4.calvedIceVolM3,
             "Implicit SIA calving solve is 1-vs-4 worker bit-exact");
+
+    // 5d: Implicit SIA non-convergence status propagation through ShallowIceFlow -> StepGlaciology -> IceState.
+    {
+        std::vector<double> hFail(n, 0.0);
+        for (size_t i = 0; i < n; ++i) if (g.centre[i].z > 0.70) hFail[i] = 3500.0;
+        std::vector<float> fFail(n, 0.0f);
+        glaciology::ShallowIceScratch scFail{};
+        const auto failRes = glaciology::stepShallowIceFlow(
+            g, bed, dryMask, -1000.0, surfT, geoQ, hFail, fFail, 2.0e6, scFail, nullptr, warmF, {}, 1);
+        require(!failRes.converged && failRes.maxRelativeResidual > 1.0e-7,
+                "Implicit SIA reports non-convergence when PCG iteration budget is exhausted",
+                failRes.maxRelativeResidual);
+
+        ocean::OceanState ocIce{};
+        ocIce.surfaceWater = 1.0e17; ocIce.seaLevel = -1000.0; ocIce.oceanWet.assign(n, 0u);
+        glaciology::IceState ice{};
+        ice.thicknessM.assign(n, 0.0f);
+        double iceWater = 0.0;
+        for (size_t i = 0; i < n; ++i) {
+            if (g.centre[i].z > 0.70) {
+                ice.thicknessM[i] = 3500.0f;
+                iceWater += double(ice.thicknessM[i]) * g.area[i] * 0.917;
+            }
+        }
+        const auto savedThick = ice.thicknessM;
+        const double savedOcean = ocIce.surfaceWater, savedIceWater = iceWater;
+        std::vector<float> coldT(n, 260.0f), zeroPrecip(n, 0.0f);
+        glaciology::GlaciologyContext gCtx{
+            .grid = g, .elevation = bed, .precipitation = zeroPrecip, .temperature = coldT,
+            .ocean = ocIce, .ice = ice, .iceSheetWaterM3 = iceWater,
+            .co2Bar = 0.0003, .oxygenBar = 0.21, .surfacePressurePa = 101325.0,
+            .surfaceKelvin = 260.0, .tropopauseKelvin = 200.0, .mantlePotentialKelvin = 1600.0,
+            .maxSiaCgIters = 1,
+        };
+        const double dWaterFail = glaciology::stepGlaciology(gCtx, 2.0e6);
+        require(!ice.lastSolveConverged && dWaterFail == 0.0 && ice.thicknessM == savedThick
+                    && ocIce.surfaceWater == savedOcean && iceWater == savedIceWater,
+                "stepGlaciology propagates lastSolveConverged=false and aborts without mutating ice/ocean on PCG failure",
+                dWaterFail);
+        gCtx.maxSiaCgIters = 192;
+        glaciology::stepGlaciology(gCtx, 1.0e4);
+        require(ice.lastSolveConverged, "stepGlaciology resets lastSolveConverged=true on converged solve");
+    }
     std::cout << "  [Glaciology] ImplicitSIA PASS (2Myr apex=" << hHuge[apex] << " m, dt/2dt err="
               << (100.0 * err1) << "%/" << (100.0 * err2) << "%, calved=" << (res1.calvedIceVolM3 * 1e-12) << "e12 m^3)\n";
 }

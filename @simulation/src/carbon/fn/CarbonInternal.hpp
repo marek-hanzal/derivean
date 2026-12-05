@@ -20,5 +20,8 @@ void stepUreyDecarbonation(CarbonContext& ctx, double dtYears);
 double calciteExtent(const OceanCarbonEquilibrium& ocean, CarbonSolution initial,
                      double mobile, double calcium, double calcite,
                      double closedOceanDissMol = -1.0, double lidOpen = 1.0);
+struct CarbonWeatheringCache;
+void commitReactiveSeafloorCellStocks(CarbonContext& ctx, const CarbonWeatheringCache& cache,
+                                      std::span<const double> marineStocks);
 
 } // namespace derivean::carbon

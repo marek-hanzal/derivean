@@ -37,6 +37,7 @@ struct SynopticClimateScratch {
     grid::GridField<grid::SynopticTag, double> synBuf;
     grid::GridField<grid::SynopticTag, double> synDatumTemp;
     grid::GridField<grid::SynopticTag, grid::BoolCoverage> wetCov;
+    std::vector<SynopticWaterCover> waterCover;
 };
 
 void remapFloatToSynoptic(const grid::TypedRemapPlan<grid::TectonicTag, grid::SynopticTag>& plan,
@@ -93,6 +94,7 @@ void evaluateClimateOnSynoptic(ClimateContext& ctx, const SpectralAir* air,
     sc.ocean.salinity = ctx.ocean.salinity;
     sc.ocean.oceanWet.assign(nSyn, 0);
     sc.ocean.marinePoolLevel.assign(nSyn, ocean::DryWaterLevel);
+    sc.waterCover.assign(nSyn, SynopticWaterCover{});
     if (hasWater) {
         sc.wetCov.resize(nSyn);
         grid::remapBoolCoverage(tecToSyn, sc.tecMarineMask.cspan(), sc.wetCov.span(), workers);
@@ -101,6 +103,7 @@ void evaluateClimateOnSynoptic(ClimateContext& ctx, const SpectralAir* air,
         grid::remapCapacityWeighted(tecToSyn, sc.tecMarineCap.cspan(), sc.tecBuf.cspan(),
                                     sc.synMarineCap.span(), sc.synBuf.span(), workers);
         for (size_t j = 0; j < nSyn; ++j) {
+            sc.waterCover[j].marineShare = float(sc.wetCov.raw()[j].share);
             if (sc.wetCov.raw()[j].share >= 0.5) {
                 sc.ocean.oceanWet[j] = 1;
                 if (sc.synMarineCap.raw()[j] > 0.0 && sc.synBuf.raw()[j] > double(sc.topography.elevation[j]))
@@ -119,13 +122,15 @@ void evaluateClimateOnSynoptic(ClimateContext& ctx, const SpectralAir* air,
         grid::remapCapacityWeighted(tecToSyn, sc.tecMarineCap.cspan(), sc.tecBuf.cspan(),
                                     sc.synMarineCap.span(), sc.synBuf.span(), workers);
         sc.synSst.resize(nSyn);
-        for (size_t j = 0; j < nSyn; ++j)
+        for (size_t j = 0; j < nSyn; ++j) {
             sc.synSst[j] = float(sc.synMarineCap.raw()[j] > 0.0 ? sc.synBuf.raw()[j] : tMarineFreeze);
+            if (sc.synMarineCap.raw()[j] > 0.0) sc.waterCover[j].marineSstK = sc.synSst[j];
+        }
         synSstPtr = &sc.synSst;
     }
 
-    // Conservatively project inland standing freshwater onto SynopticGrid so inland open-water
-    // evaporation and freshwater fetch work in split mode without zeroing inland seas/lakes.
+    // Conservatively project inland standing freshwater area fraction & surface elevation onto
+    // SynopticGrid so sub-50% small lakes evaporate proportionally to their true open-water area.
     sc.hydrology.freshwaterVolume = hasFresh ? ctx.hydrology.freshwaterVolume : 0.0;
     sc.hydrology.freshwaterLevel.assign(nSyn, ocean::DryWaterLevel);
     sc.hydrology.freshwaterCellM3.clear();
@@ -139,11 +144,12 @@ void evaluateClimateOnSynoptic(ClimateContext& ctx, const SpectralAir* air,
         sc.tecMarineCap.assign(nTec, 0.0);
         sc.tecBuf.assign(nTec, 0.0);
         for (size_t i = 0; i < nTec; ++i) {
-            const double depth = ctx.hydrology.freshwaterLevel[i] - double(ctx.topography.elevation[i]);
+            const double level = ctx.hydrology.freshwaterLevel[i];
+            const double depth = level - double(ctx.topography.elevation[i]);
             if (!sc.tecMarineMask.raw()[i] && depth > 0.0) {
                 sc.tecFreshMask.raw()[i] = 1;
                 sc.tecMarineCap.raw()[i] = tec.area[i];
-                sc.tecBuf.raw()[i] = depth;
+                sc.tecBuf.raw()[i] = level;
             }
         }
         sc.wetCov.resize(nSyn);
@@ -153,9 +159,12 @@ void evaluateClimateOnSynoptic(ClimateContext& ctx, const SpectralAir* air,
         grid::remapCapacityWeighted(tecToSyn, sc.tecMarineCap.cspan(), sc.tecBuf.cspan(),
                                     sc.synMarineCap.span(), sc.synBuf.span(), workers);
         for (size_t j = 0; j < nSyn; ++j) {
-            if (!sc.ocean.oceanWet[j] && sc.wetCov.raw()[j].share >= 0.5 && sc.synMarineCap.raw()[j] > 0.0) {
-                sc.hydrology.freshwaterLevel[j] = double(sc.topography.elevation[j])
-                                                + std::max(sc.synBuf.raw()[j], 1.0e-3);
+            const double fShare = sc.wetCov.raw()[j].share;
+            if (fShare > 0.0 && sc.synMarineCap.raw()[j] > 0.0) {
+                sc.waterCover[j].freshShare = float(fShare);
+                sc.waterCover[j].freshElevM = float(sc.synBuf.raw()[j]);
+                if (!sc.ocean.oceanWet[j] && fShare >= 0.5)
+                    sc.hydrology.freshwaterLevel[j] = std::max(sc.synBuf.raw()[j], double(sc.topography.elevation[j]) + 1.0e-3);
             }
         }
     }
@@ -174,7 +183,7 @@ void evaluateClimateOnSynoptic(ClimateContext& ctx, const SpectralAir* air,
         ctx.boilingKelvin, ctx.surfaceThermalResponse, ctx.tropopauseKelvin,
         nullptr, sc.orography, nullptr, nullptr,
     };
-    evaluateClimateGrid(synCtx, air, synSstPtr, workers, &sc.synDatumTemp.raw());
+    evaluateClimateGrid(synCtx, air, synSstPtr, workers, &sc.synDatumTemp.raw(), sc.waterCover);
 
     // 3. Conservatively remap SynopticGrid precipitation back onto TectonicGrid (Jones 1999).
     sc.synBuf.resize(nSyn);

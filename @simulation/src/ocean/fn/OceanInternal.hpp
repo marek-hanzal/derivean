@@ -50,6 +50,7 @@ struct PolarSinking {
 
 struct SweepRow {
     std::array<double, 6> cij{};
+    std::array<double, 6> sij{};
     double tBaseRhs{};
     double tBaseDiag{};
     double sBaseRhs{};
@@ -66,14 +67,15 @@ struct OceanWorkspace {
     std::vector<int32_t> dryCompSize;
     int32_t basinCount{};
     int32_t dryCompCount{};
+    bool hasPriorSal{false};
 
     std::vector<geometry::Vec3> tau, ekman, eastDir, northDir;
     std::vector<double> cosLatV, sinLatV, curlRhs;
     std::vector<double> psi, gyreDiagonal;
     std::vector<std::array<double, 6>> gyreNeighbor;
     std::vector<double> sst, sal, priorSst, priorSal, eqSst, targetSal, tUnclamped, lavaPlumeHeat;
-    std::vector<double> bSalArea, bSalSum, basinTargetSal, basinSalLo, basinSalHi, basinDeepTemp;
-    std::vector<geometry::Vec3> totalVel;
+    std::vector<double> bSalArea, bSalSum, basinTargetSal, basinPriorSalt, basinSalLo, basinSalHi, basinDeepTemp;
+    std::vector<geometry::Vec3> overturnVel;
     std::vector<double> ice, basinMeanSst, basinArea, iceCool, basinIceCoolMean;
     std::vector<std::array<PolarSinking, 2>> overturning;
     std::vector<SweepRow> sweepRows;
@@ -100,6 +102,10 @@ void solveBasinGyres(const OceanSolveInput& input, OceanWorkspace& ws, double om
                      double rhoWater, core::Workers* workers);
 void solveOceanGyres(const OceanSolveInput& input, OceanWorkspace& ws, std::span<const geometry::Vec3> surfaceWind,
                      double omega, double rhoAir, double rhoWater, core::Workers* workers);
+void prepareBasinSalinityBudgets(const grid::IcoGrid& grid, OceanWorkspace& ws, double meanSal,
+                                 double surfaceKelvin, double maxSst);
+void closeBasinSalinityMass(const grid::IcoGrid& grid, OceanWorkspace& ws, size_t basin,
+                            double targetSalt, double sLo, double sHi);
 void solveOceanThermalSalt(const OceanSolveInput& input, OceanWorkspace& ws, double meanSal, double rhoWater,
                            core::Workers* workers);
 

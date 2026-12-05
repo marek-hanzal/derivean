@@ -6,6 +6,8 @@
 #include "grid/fn/IcoGrid.hpp"
 #include "hydrology/fn/Evaporation.hpp"
 #include "ocean/constant/SeaLevel.hpp"
+#include "ocean/fn/Ocean.hpp"
+#include "radiation/fn/AirThermodynamics.hpp"
 #include "weather/fn/Climate.hpp"
 #include "weather/fn/DirectionalOrography.hpp"
 
@@ -123,7 +125,10 @@ UpwindFetch traceUpwindFetch(const ClimateContext& ctx, size_t cellIndex, double
 }
 
 void diffuseAndClosePrecipitation(ClimateContext& ctx, std::span<const double> cellMarineHead,
-                                  double omega, double tMarineFreeze, core::Workers* workers) {
+                                  double omega, double tMarineFreeze, core::Workers* workers,
+                                  std::span<const SynopticWaterCover> synopticCover,
+                                  std::span<const double> datumTemp,
+                                  double datum, double envLapse, double tropopauseK) {
     const grid::IcoGrid& grid = *ctx.grid;
     const size_t nCells = size_t(grid.cells);
     static thread_local MoistureWorkspace tlsWs;
@@ -142,6 +147,7 @@ void diffuseAndClosePrecipitation(ClimateContext& ctx, std::span<const double> c
     // unfrozen marine and freshwater surfaces. On ocean-rich planets this is slack
     // (scale = 1); on arid or single-basin planets it prevents unphysical runoff creation.
     const bool hasFresh = ctx.hydrology.freshwaterLevel.size() == nCells;
+    const bool hasSynCover = synopticCover.size() == nCells;
     double openEvapM3Yr = 0.0;
     double landRunoffM3Yr = 0.0;
     ws.dryWarm.clear();
@@ -150,20 +156,50 @@ void diffuseAndClosePrecipitation(ClimateContext& ctx, std::span<const double> c
         return rain * (hydrology::StormShare + (1.0f - hydrology::StormShare) * float(core::approx::exp(-double(demand) / double(rain))));
     };
     for (size_t i = 0; i < nCells; ++i) {
-        const double fresh = hasFresh ? ctx.hydrology.freshwaterLevel[i] : ocean::DryWaterLevel;
         const float tK = ctx.climate.temperature[i];
+        const double area = grid.area[i];
+        if (hasSynCover) {
+            const auto& cov = synopticCover[i];
+            const double mFrac = std::clamp(double(cov.marineShare), 0.0, 1.0);
+            const double fFrac = std::clamp(double(cov.freshShare), 0.0, 1.0 - mFrac);
+            const double lFrac = std::max(0.0, 1.0 - mFrac - fFrac);
+            if (mFrac > 0.0) {
+                double tMar = double(cov.marineSstK);
+                if (!(tMar > 0.0)) {
+                    const double cosLat = std::sqrt(std::max(0.0, 1.0 - grid.centre[i].z * grid.centre[i].z));
+                    tMar = ocean::equilibriumOceanSst(cosLat, ctx.climate.surfaceKelvin, ctx.boilingKelvin, ctx.ocean.salinity);
+                }
+                if (tMar > tMarineFreeze)
+                    openEvapM3Yr += double(hydrology::evaporativeDemand(float(tMar) - 273.15f)) * (area * mFrac);
+            }
+            if (fFrac > 0.0) {
+                const double tFresh = datumTemp.size() == nCells
+                    ? radiation::airTemperatureAtHeight(datumTemp[i], envLapse, double(cov.freshElevM) - datum, tropopauseK)
+                    : double(tK);
+                if (tFresh > 273.15)
+                    openEvapM3Yr += double(hydrology::evaporativeDemand(float(tFresh) - 273.15f)) * (area * fFrac);
+            }
+            if (lFrac > 0.0 && tK > 273.15f) {
+                const float p = ctx.climate.precipitation[i];
+                const float demand = hydrology::evaporativeDemand(tK - 273.15f);
+                const double aLand = area * lFrac;
+                landRunoffM3Yr += double(runoffFromDemand(p, demand)) * aLand;
+                if (p > 0.0f) ws.dryWarm.push_back({p, demand, aLand});
+            }
+            continue;
+        }
+        const double fresh = hasFresh ? ctx.hydrology.freshwaterLevel[i] : ocean::DryWaterLevel;
         const bool wetMarine = cellMarineHead[i] != ocean::DryWaterLevel;
         const bool wetFresh = !wetMarine && fresh > double(ctx.topography.elevation[i]);
         if (wetMarine) {
-            if (double(tK) > tMarineFreeze) openEvapM3Yr += double(hydrology::evaporativeDemand(tK - 273.15f)) * grid.area[i];
+            if (double(tK) > tMarineFreeze) openEvapM3Yr += double(hydrology::evaporativeDemand(tK - 273.15f)) * area;
         } else if (wetFresh) {
-            if (tK > 273.15f) openEvapM3Yr += double(hydrology::evaporativeDemand(tK - 273.15f)) * grid.area[i];
+            if (tK > 273.15f) openEvapM3Yr += double(hydrology::evaporativeDemand(tK - 273.15f)) * area;
         } else if (tK > 273.15f) {
             const float p = ctx.climate.precipitation[i];
             const float demand = hydrology::evaporativeDemand(tK - 273.15f);
-            const double a = grid.area[i];
-            landRunoffM3Yr += double(runoffFromDemand(p, demand)) * a;
-            if (p > 0.0f) ws.dryWarm.push_back({p, demand, a});
+            landRunoffM3Yr += double(runoffFromDemand(p, demand)) * area;
+            if (p > 0.0f) ws.dryWarm.push_back({p, demand, area});
         }
     }
     if (openEvapM3Yr <= 0.0) {

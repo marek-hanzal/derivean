@@ -34,9 +34,11 @@ struct ShallowIceScratch {
 };
 
 struct ShallowIceStepResult {
-    double calvedIceVolM3{}; // m^3 of glacier ice calved across dry-to-wet margins into ocean cells
-    int substepsUsed{};      // number of adaptive implicit substeps executed
-    int totalCgIterations{}; // cumulative Jacobi-PCG iterations across substeps
+    double calvedIceVolM3{};     // m^3 of glacier ice calved across dry-to-wet margins into ocean cells
+    int substepsUsed{};          // number of adaptive implicit substeps executed
+    int totalCgIterations{};     // cumulative Jacobi-PCG iterations across substeps
+    bool converged{true};        // true iff every predictor & corrector implicit PCG solve converged
+    double maxRelativeResidual{}; // worst PCG relative residual across substeps
 };
 
 // Advances grounded ice thickness `hIceM` by one unconditionally stable, conservative,
@@ -55,6 +57,7 @@ ShallowIceStepResult stepShallowIceFlow(const grid::IcoGrid& grid,
                                         ShallowIceScratch& scratch,
                                         core::Workers* workers = nullptr,
                                         std::span<const double> basalWarmFactor = {},
-                                        std::span<geometry::Vec3> flowFluxVecM2 = {});
+                                        std::span<geometry::Vec3> flowFluxVecM2 = {},
+                                        int maxCgIters = 192);
 
 } // namespace derivean::glaciology

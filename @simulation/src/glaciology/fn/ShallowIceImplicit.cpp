@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 
 namespace derivean::glaciology {
 namespace {
@@ -31,9 +32,10 @@ double detDot(const std::vector<double>& a, const std::vector<double>& b,
 
 } // namespace
 
-int solveShallowIceImplicitStep(const grid::IcoGrid& grid, std::span<const float> bedElevationM,
-                                std::span<const uint8_t> oceanWet, double seaLevelM,
-                                double dtSub, ShallowIceScratch& sc, core::Workers* workers) {
+ShallowIceImplicitResult solveShallowIceImplicitStep(const grid::IcoGrid& grid, std::span<const float> bedElevationM,
+                                                     std::span<const uint8_t> oceanWet, double seaLevelM,
+                                                     double dtSub, ShallowIceScratch& sc, core::Workers* workers,
+                                                     int maxIters) {
     const size_t n = size_t(grid.cells);
     const bool hasWet = oceanWet.size() == n;
     const double invDt = 1.0 / dtSub;
@@ -94,7 +96,8 @@ int solveShallowIceImplicitStep(const grid::IcoGrid& grid, std::span<const float
     };
 
     const double rhsNorm2 = detDot(sc.rhs, sc.rhs, sc.partial, workers);
-    if (rhsNorm2 <= 1.0e-30) return 0;
+    if (!std::isfinite(rhsNorm2)) return {0, false, std::numeric_limits<double>::infinity()};
+    if (rhsNorm2 <= 1.0e-30) return {0, true, 0.0};
 
     applyOp(sc.sol, sc.ap);
     for (size_t i = 0; i < n; ++i) {
@@ -104,10 +107,13 @@ int solveShallowIceImplicitStep(const grid::IcoGrid& grid, std::span<const float
     }
     double rz = detDot(sc.res, sc.z, sc.partial, workers);
     const double tol2 = 1.0e-20 * rhsNorm2;
-    constexpr int MaxIters = 192;
+    const double acceptTol2 = 1.0e-14 * rhsNorm2;
+    const int limit = std::max(0, maxIters);
     int iter = 0;
-    for (; iter < MaxIters; ++iter) {
-        if (detDot(sc.res, sc.res, sc.partial, workers) <= tol2) break;
+    for (; iter < limit; ++iter) {
+        const double resNorm2 = detDot(sc.res, sc.res, sc.partial, workers);
+        if (!std::isfinite(resNorm2)) return {iter, false, std::numeric_limits<double>::infinity()};
+        if (resNorm2 <= tol2) return {iter, true, std::sqrt(resNorm2 / rhsNorm2)};
         applyOp(sc.p, sc.ap);
         const double pap = detDot(sc.p, sc.ap, sc.partial, workers);
         if (!(pap > 0.0) || !std::isfinite(pap)) break;
@@ -123,7 +129,11 @@ int solveShallowIceImplicitStep(const grid::IcoGrid& grid, std::span<const float
         for (size_t i = 0; i < n; ++i) sc.p[i] = sc.z[i] + beta * sc.p[i];
         rz = rzNew;
     }
-    return iter;
+    const double finalRes2 = detDot(sc.res, sc.res, sc.partial, workers);
+    bool finiteSol = std::isfinite(finalRes2);
+    for (size_t i = 0; finiteSol && i < n; ++i) finiteSol = std::isfinite(sc.sol[i]);
+    const double relRes = finiteSol ? std::sqrt(finalRes2 / rhsNorm2) : std::numeric_limits<double>::infinity();
+    return {iter, finiteSol && finalRes2 <= acceptTol2, relRes};
 }
 
 } // namespace derivean::glaciology

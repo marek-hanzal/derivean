@@ -211,11 +211,8 @@ void stepCarbon(CarbonContext& ctx, double dtYears, core::Workers* workers,
                 carbon.carbonateMol = totalCarbPool - carbon.buriedCarbonateMol;
             }
         }
-        if (weatheringCache.valid && weatheringCache.gridCells > 0) {
-            carbon.reactiveSeafloorCaCellMol.assign(size_t(weatheringCache.gridCells), 0.0);
-            for (size_t i = 0; i < weatheringCache.marineCells.size(); ++i)
-                carbon.reactiveSeafloorCaCellMol[size_t(weatheringCache.marineCells[i].cell)] = marineStocks[i];
-        }
+        if (weatheringCache.valid && weatheringCache.gridCells > 0)
+            commitReactiveSeafloorCellStocks(ctx, weatheringCache, marineStocks);
     } else {
         if (addedOutgas > 0.0) {
             mobile += addedOutgas;

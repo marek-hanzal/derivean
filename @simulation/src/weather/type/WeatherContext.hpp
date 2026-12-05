@@ -57,6 +57,7 @@ struct ClimateContext {
     std::span<const DirectionalOrographyCell> orography{};
     const grid::IcoGrid* synopticGrid{};
     const grid::TypedRemapPlan<grid::TectonicTag, grid::SynopticTag>* tectonicToSynoptic{};
+    double oceanDtSec{0.0}; // s, optional finite ocean thermal/salinity step (0 => steady-state equilibrium)
 };
 
 struct SpectralAirContext {
