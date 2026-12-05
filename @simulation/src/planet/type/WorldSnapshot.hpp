@@ -84,6 +84,8 @@ struct CellStratigraphy {
     std::array<tectonics::StratigraphicUnit, tectonics::MaxStratigraphicUnits> units{};
     uint8_t count{};
     float erodedTopM{};
+    uint32_t truncatedUnitId{};
+    float truncatedAgeYears{-1.0f};
 };
 
 // Category 1 (Persistent Material Memory): immutable shared block of stratigraphic columns and crustal lithology.

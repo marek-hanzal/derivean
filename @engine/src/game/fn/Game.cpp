@@ -706,7 +706,8 @@ Frame advance(Game& game, const Command& command) {
         }
     }
 
-    const bool commitDue = planet::geologyCommitDueBefore(game.nature.sphere, game.calendar.seconds);
+    const bool commitDue = !game.nature.sphere.geologyHalted
+                        && planet::geologyCommitDueBefore(game.nature.sphere, game.calendar.seconds);
     const bool syncAirDue = commitDue || frame.timeJumped || game.weatherMapAirTime < -1e17 || !game.nature.bgCrew()
                          || !game.nature.planetSnapshot || !game.airJobs.finished;
     bool geologyChanged = false;

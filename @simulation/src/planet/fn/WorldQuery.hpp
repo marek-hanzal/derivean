@@ -36,8 +36,11 @@ void stepWorldWeather(weather::SpectralAir& air, const Planet& planet,
 bool geologyCommitDueBefore(World& world, double calendarSeconds);
 
 // Returns the calendar second of the next geological commit at or before `horizonSeconds`,
-// or +infinity if no commit occurs by `horizonSeconds`.
+// or +infinity if no commit occurs by `horizonSeconds` (or if live geology is halted).
 double nextGeologyCommitSeconds(World& world, double horizonSeconds);
+
+// Clears a latched permanent live-geology halt (e.g. after external reset, seek, or recovery).
+void resetGeologyHalt(World& world) noexcept;
 
 // Advances the astronomical clock, continuous planetary physics and spectral atmosphere toward `calendarSeconds`.
 // Splits calendar advances cleanly at every geological commit boundary so every pre-commit weather interval

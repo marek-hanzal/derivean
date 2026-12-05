@@ -22,7 +22,9 @@ std::shared_ptr<const MaterialMemoryBlock> buildMaterialBlock(const Planet& p, u
     b->crust = p.crust;
     b->stratigraphy.reserve(p.tectonics.fabric.cells.size());
     for (const auto& cell : p.tectonics.fabric.cells) {
-        b->stratigraphy.push_back(CellStratigraphy{cell.strata, cell.strataCount, cell.erodedStrataTopM});
+        b->stratigraphy.push_back(CellStratigraphy{
+            cell.strata, cell.strataCount, cell.erodedStrataTopM,
+            cell.truncatedUnitId, cell.truncatedAgeYears});
     }
     return b;
 }
@@ -175,16 +177,13 @@ RegionalFieldPatch sampleRegionalPatch(const World& world, geometry::Vec3 center
     const geometry::Vec3 center = geometry::normalized(centerDir);
     patch.centerDir = center;
     patch.structural = terrain::sampleStructuralContract(planetTerrainContext(p), center);
+    // Derive patch.stratigraphicUnits from the truncation-guarded StructuralContract stack
+    // (never copy raw nearest-cell strata that bypass the non-regenerating erodedWeight >= 0.5 guard).
+    const uint8_t strataN = std::min<uint8_t>(patch.structural.strataCount, uint8_t(tectonics::MaxStratigraphicUnits));
+    patch.stratigraphicUnits.reserve(strataN);
+    for (uint8_t u = 0; u < strataN; ++u)
+        patch.stratigraphicUnits.push_back(patch.structural.strata[u]);
     const grid::TriangleSample tri = grid::locateTriangle(*p.grid, center);
-    int bestK = 0;
-    if (tri.w[1] > tri.w[bestK]) bestK = 1;
-    if (tri.w[2] > tri.w[bestK]) bestK = 2;
-    const int32_t nearestCell = tri.v[bestK];
-    if (nearestCell >= 0 && size_t(nearestCell) < p.tectonics.fabric.cells.size()) {
-        const auto& cell = p.tectonics.fabric.cells[size_t(nearestCell)];
-        for (uint8_t u = 0; u < cell.strataCount && u < tectonics::MaxStratigraphicUnits; ++u)
-            patch.stratigraphicUnits.push_back(cell.strata[u]);
-    }
     const double arcRad = std::min(3.14159265358979323846, patch.radiusM / geometry::PlanetRadius);
     const double cosRad = core::exact::cos(arcRad);
     double wSum = 0.0, elevSum = 0.0, tempSum = 0.0, precSum = 0.0, runoffSum = 0.0;

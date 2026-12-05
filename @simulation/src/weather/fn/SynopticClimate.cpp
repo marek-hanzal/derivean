@@ -30,6 +30,7 @@ struct SynopticClimateScratch {
     std::vector<float> synSst;
     std::vector<DirectionalOrographyCell> orography;
     std::vector<uint8_t> tecMarineMask;
+    std::vector<uint8_t> tecFreshMask;
     std::vector<double> tecMarineCap;
     std::vector<double> synMarineCap;
     std::vector<double> tecBuf;
@@ -117,8 +118,41 @@ void evaluateClimateOnSynoptic(ClimateContext& ctx, const SpectralAir* air,
         synSstPtr = &sc.synSst;
     }
 
-    sc.hydrology.freshwaterVolume = 0.0;
-    sc.hydrology.freshwaterLevel.clear();
+    // Conservatively project inland standing freshwater onto SynopticGrid so inland open-water
+    // evaporation and freshwater fetch work in split mode without zeroing inland seas/lakes.
+    sc.hydrology.freshwaterVolume = hasFresh ? ctx.hydrology.freshwaterVolume : 0.0;
+    sc.hydrology.freshwaterLevel.assign(nSyn, ocean::DryWaterLevel);
+    sc.hydrology.freshwaterCellM3.clear();
+    if (hasFresh) {
+        if (ctx.hydrology.freshwaterCellM3.size() == nTec) {
+            sc.hydrology.freshwaterCellM3.resize(nSyn);
+            grid::remapExtensiveRaw(plan.srcToDst, ctx.hydrology.freshwaterCellM3,
+                                    sc.hydrology.freshwaterCellM3, workers);
+        }
+        sc.tecFreshMask.assign(nTec, 0);
+        sc.tecMarineCap.assign(nTec, 0.0);
+        sc.tecBuf.assign(nTec, 0.0);
+        for (size_t i = 0; i < nTec; ++i) {
+            const double depth = ctx.hydrology.freshwaterLevel[i] - double(ctx.topography.elevation[i]);
+            if (!sc.tecMarineMask[i] && depth > 0.0) {
+                sc.tecFreshMask[i] = 1;
+                sc.tecMarineCap[i] = tec.area[i];
+                sc.tecBuf[i] = depth;
+            }
+        }
+        sc.wetCov.resize(nSyn);
+        grid::remapBoolCoverageRaw(plan.srcToDst, sc.tecFreshMask, sc.wetCov, workers);
+        sc.synMarineCap.resize(nSyn);
+        sc.synBuf.resize(nSyn);
+        grid::remapCapacityWeightedRaw(plan.srcToDst, sc.tecMarineCap, sc.tecBuf,
+                                       sc.synMarineCap, sc.synBuf, workers);
+        for (size_t j = 0; j < nSyn; ++j) {
+            if (!sc.ocean.oceanWet[j] && sc.wetCov[j].share >= 0.5 && sc.synMarineCap[j] > 0.0) {
+                sc.hydrology.freshwaterLevel[j] = double(sc.topography.elevation[j])
+                                                + std::max(sc.synBuf[j], 1.0e-3);
+            }
+        }
+    }
     sc.climate.surfaceKelvin = ctx.climate.surfaceKelvin;
     sc.climate.weatherDatumM = ctx.climate.weatherDatumM;
     sc.climate.temperature.assign(nSyn, float(ctx.climate.surfaceKelvin));

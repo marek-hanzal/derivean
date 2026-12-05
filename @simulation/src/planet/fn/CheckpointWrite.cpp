@@ -186,6 +186,10 @@ std::vector<uint8_t> serializePlanet(const Planet& p, uint32_t physicsModelVersi
     w.vecPod(p.hydrology.riverDischarge);
     w.vecPod(p.hydrology.freshwaterLevel);
     w.vecPod(p.hydrology.riverLevel);
+    w.pod(p.hydrology.riverWaterBudgetM3);
+    w.vecPod(p.hydrology.riverWaterAllowanceM3);
+    w.vecPod(p.hydrology.mouthDischargeM3Yr);
+    w.vecPod(p.hydrology.sedimentBudgetM3);
     w.vecPod(p.ocean.oceanCurrent);
     w.vecPod(p.ocean.seaSurfaceTemp);
     w.vecPod(p.ocean.oceanSalinity);

@@ -31,6 +31,7 @@
 #include "planet/fn/DeepEarthContext.hpp"
 #include "planet/fn/Planet.hpp"
 #include "planet/fn/SurfaceContext.hpp"
+#include "planet/fn/WorldSnapshot.hpp"
 #include "tectonics/fn/CrustTransport.hpp"
 #include "tectonics/fn/GeologicalMemory.hpp"
 #include "terrain/fn/StructuralQuery.hpp"
@@ -253,6 +254,49 @@ void gate3PinchOutAndErosionalTruncation() {
                 && scDown.surfaceCompetence < scUp.surfaceCompetence - 0.15f,
             "Gate 3: downstream truncation permanently removes sandstone across boundary (never regenerated)",
             scDown.surfaceCompetence, scUp.surfaceCompetence);
+
+    // Also verify RegionalFieldPatch::stratigraphicUnits respects the non-regenerating erodedWeight >= 0.5
+    // truncation guard even at a triple junction where the intact cell is the nearestCell (w=0.45 vs 0.30+0.25),
+    // and that MaterialMemoryBlock::stratigraphy preserves truncatedUnitId & truncatedAgeYears.
+    int thirdCell = -1;
+    for (uint8_t k = 0; k < g.degree[size_t(midCell)]; ++k) {
+        const int nb = g.neighbors[size_t(midCell)][k];
+        if (nb == downCell) continue;
+        for (uint8_t j = 0; j < g.degree[size_t(downCell)]; ++j) {
+            if (g.neighbors[size_t(downCell)][j] == nb) { thirdCell = nb; break; }
+        }
+        if (thirdCell >= 0) break;
+    }
+    require(thirdCell >= 0, "Gate 3: located shared triple-junction neighbor of midCell and downCell");
+    {
+        auto& cf3 = p.tectonics.fabric.cells[size_t(thirdCell)];
+        tectonics::depositStratigraphicUnit(cf3, {
+            .unitId = 301, .lithology = tectonics::StratigraphicLithology::Mudstone,
+            .grainClass = tectonics::StratigraphicGrainClass::FelsicFine,
+            .depositionAgeYears = 1.0e8f, .thicknessM = 500.0f, .cementation = 0.15f,
+        });
+        tectonics::depositStratigraphicUnit(cf3, {
+            .unitId = 302, .lithology = tectonics::StratigraphicLithology::Sandstone,
+            .grainClass = tectonics::StratigraphicGrainClass::FelsicCoarse,
+            .depositionAgeYears = 2.0e8f, .thicknessM = 180.0f, .cementation = 0.85f,
+        });
+        tectonics::erodeStratigraphicColumn(cf3, 260.0);
+    }
+    const geometry::Vec3 tripleDir = normalized(
+        g.centre[size_t(midCell)] * 0.45 + g.centre[size_t(downCell)] * 0.30 + g.centre[size_t(thirdCell)] * 0.25);
+    planet::World w{};
+    w.planet = p;
+    const auto patch = planet::sampleRegionalPatch(w, tripleDir, 50'000.0);
+    bool patchHasSandstone = false;
+    for (const auto& u : patch.stratigraphicUnits)
+        if (u.unitId == 302) patchHasSandstone = true;
+    require(!patchHasSandstone && patch.stratigraphicUnits.size() == patch.structural.strataCount,
+            "Gate 3: RegionalFieldPatch::stratigraphicUnits enforces non-regenerating erodedWeight >= 0.5 guard",
+            double(patch.stratigraphicUnits.size()), double(patch.structural.strataCount));
+    require(patch.materialMemory && size_t(downCell) < patch.materialMemory->stratigraphy.size()
+                && patch.materialMemory->stratigraphy[size_t(downCell)].truncatedUnitId == 302
+                && patch.materialMemory->stratigraphy[size_t(downCell)].truncatedAgeYears > 0.0f,
+            "Gate 3: MaterialMemoryBlock::stratigraphy preserves truncatedUnitId and truncatedAgeYears");
 }
 
 // 4. Advected fossil fault: identity, location (>500 km drift), throw polarity & orientation survive drift.

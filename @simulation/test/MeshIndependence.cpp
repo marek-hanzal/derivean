@@ -937,6 +937,38 @@ void probe7SynopticSplitAndDesktopSlo(core::Workers& workers) {
     rainMean /= areaSum;
     require(rainMean > 0.3 && rainMean < 3.0, "Stage D updateMeanRain mean precip stays in Earth range", rainMean);
 
+    // 7a-iii. Stage D inland freshwater preservation (zero marine cells, 100% of surfaceWater in warm inland freshwater sea):
+    //         Must conservatively preserve freshwater onto SynopticGrid so open-water evaporation drives rain.
+    planet::Planet pFresh1 = p1;
+    pFresh1.ocean.oceanWet.assign(n, 0);
+    pFresh1.ocean.marinePoolLevel.assign(n, ocean::DryWaterLevel);
+    pFresh1.topography.elevation.assign(n, 200.0f);
+    pFresh1.hydrology.freshwaterLevel.assign(n, ocean::DryWaterLevel);
+    pFresh1.hydrology.freshwaterCellM3.assign(n, 0.0);
+    double freshVol = 0.0;
+    for (size_t i = 0; i < n; ++i) {
+        const auto u = g.centre[i];
+        if (u.x > 0.40 && std::abs(u.z) < 0.45) {
+            pFresh1.hydrology.freshwaterLevel[i] = double(pFresh1.topography.elevation[i]) + 50.0;
+            pFresh1.hydrology.freshwaterCellM3[i] = 50.0 * g.area[i];
+            freshVol += pFresh1.hydrology.freshwaterCellM3[i];
+        }
+    }
+    pFresh1.hydrology.freshwaterVolume = freshVol;
+    pFresh1.ocean.surfaceWater = freshVol;
+    planet::Planet pFresh4 = pFresh1;
+    { auto c1 = planet::planetClimateContext(pFresh1); weather::finalizeClimate(c1, nullptr, nullptr); }
+    { auto c4 = planet::planetClimateContext(pFresh4); weather::finalizeClimate(c4, nullptr, &workers); }
+    require(pFresh1.climate.precipitation == pFresh4.climate.precipitation
+                && pFresh1.climate.temperature == pFresh4.climate.temperature,
+            "Stage D inland freshwater split climate is 1-vs-4 worker bit-exact");
+    double freshRainMean = 0.0;
+    for (size_t i = 0; i < n; ++i) freshRainMean += double(pFresh1.climate.precipitation[i]) * g.area[i];
+    freshRainMean /= areaSum;
+    require(freshRainMean > 0.05,
+            "Stage D SynopticClimate preserves inland freshwater open-water evaporation & precipitation",
+            freshRainMean);
+
     // 7b. Desktop Performance & Memory SLO Gate on production Standard profile ({5, 5, 7}):
     //     Measure serialized Planet size (incl. #67 memory), zero-copy WorldSnapshot & RegionalFieldPatch
     //     latency, and live advanceWorld non-commit frame-step budget (< 16.6 ms per 60 Hz frame).

@@ -29,6 +29,38 @@ bool isPlanetStateFinite(const Planet& p) noexcept {
     for (const auto& q : p.ice.flowFluxVecM2) {
         if (!std::isfinite(q.x) || !std::isfinite(q.y) || !std::isfinite(q.z)) return false;
     }
+    for (float h : p.ice.thicknessM) if (!std::isfinite(h)) return false;
+    for (double m : p.ocean.marineCellM3) if (!std::isfinite(m)) return false;
+    for (double fw : p.hydrology.freshwaterCellM3) if (!std::isfinite(fw)) return false;
+    for (double mt : p.mantle.temp) if (!std::isfinite(mt)) return false;
+    for (float dmg : p.tectonics.damage) if (!std::isfinite(dmg)) return false;
+    for (const auto& cf : p.tectonics.fabric.cells) {
+        if (!std::isfinite(cf.principalAxis.x) || !std::isfinite(cf.principalAxis.y)
+            || !std::isfinite(cf.principalAxis.z) || !std::isfinite(cf.anisotropy)
+            || !std::isfinite(cf.currentBurialM) || !std::isfinite(cf.peakBurialM)
+            || !std::isfinite(cf.peakPressurePa) || !std::isfinite(cf.peakTempK)
+            || !std::isfinite(cf.cumulativeExhumationM) || !std::isfinite(cf.erodedStrataTopM)
+            || !std::isfinite(cf.truncatedAgeYears)) {
+            return false;
+        }
+        const uint8_t sn = std::min<uint8_t>(cf.strataCount, uint8_t(tectonics::MaxStratigraphicUnits));
+        for (uint8_t s = 0; s < sn; ++s) {
+            const auto& u = cf.strata[s];
+            if (!std::isfinite(u.thicknessM) || !std::isfinite(u.competence)
+                || !std::isfinite(u.beddingDipRad) || !std::isfinite(u.depositionAgeYears)) {
+                return false;
+            }
+        }
+    }
+    for (const auto& f : p.tectonics.fabric.faults) {
+        if (!std::isfinite(f.pA.x) || !std::isfinite(f.pA.y) || !std::isfinite(f.pA.z)
+            || !std::isfinite(f.pB.x) || !std::isfinite(f.pB.y) || !std::isfinite(f.pB.z)
+            || !std::isfinite(f.hangNormal.x) || !std::isfinite(f.hangNormal.y)
+            || !std::isfinite(f.hangNormal.z) || !std::isfinite(f.dipRad)
+            || !std::isfinite(f.cumulativeThrowM) || !std::isfinite(f.cumulativeStrikeSlipM)) {
+            return false;
+        }
+    }
     return true;
 }
 

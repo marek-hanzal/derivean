@@ -36,6 +36,8 @@ struct World {
     double geologySyncedPendingYears{};     // last planet.pendingYears synced with geologyOriginSeconds
     double previousGeologyTimeYears{};      // prior committed geological age for FieldValidityInterval
     GeologyStepStatus lastGeologyStatus{};  // outcome of most recent live geological step attempt
+    bool geologyHalted{false};              // latched true after permanent live geology failure; cleared on reset/new world
+    GeologyFailureReason geologyHaltReason{GeologyFailureReason::None};
     uint64_t snapshotRevision{1};           // monotonically incremented on geology commit or contract republication
     uint64_t cachedSnapshotRevision{0};
     std::shared_ptr<const MaterialMemoryBlock> cachedMaterialMemory;

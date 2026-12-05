@@ -208,14 +208,17 @@ void testTransactionalRollbackAndPolicies() {
 
         const double prevGeoBefore = w.previousGeologyTimeYears;
         w.planet.faultInjection = std::make_shared<planet::GeologyFaultInjection>(
-            planet::GeologyFaultInjection{planet::GeologyFaultKind::RheologyNonConvergent, -1});
+            planet::GeologyFaultInjection{planet::GeologyFaultKind::RheologyNonConvergent, 10});
         // Force nextStepYears small so a geology commit triggers inside a 4-step weather window.
         w.planet.nextStepYears = 1.0e-4; // ~3155 s -> due before 4 weather steps (28800 s)
         const double targetShortSec = w.instant.seconds + 4.0 * weather::WeatherStepSeconds;
         const bool geoChanged = planet::advanceWorld(w, targetShortSec, 4);
         require(!geoChanged && !w.lastGeologyStatus.committed
-                && w.lastGeologyStatus.reason == planet::GeologyFailureReason::RheologyDidNotConverge,
-                "(e2) advanceWorld surfaces permanent geology failure without committing");
+                && w.lastGeologyStatus.reason == planet::GeologyFailureReason::RheologyDidNotConverge
+                && w.geologyHalted && w.geologyHaltReason == planet::GeologyFailureReason::RheologyDidNotConverge,
+                "(e2) advanceWorld surfaces permanent geology failure and latches geologyHalted");
+        require(w.planet.faultInjection->remainingFailures == 9,
+                "(e2) first failing advanceWorld attempts once before minDtYears floor halts");
         require(w.geologyOriginSeconds == originBefore && w.snapshotRevision == revBefore
                 && w.previousGeologyTimeYears == prevGeoBefore && w.planet.time == committedBefore.time,
                 "(e2) advanceWorld preserves geologyOriginSeconds, previousGeologyTimeYears, snapshotRevision, and Planet time");
@@ -225,6 +228,24 @@ void testTransactionalRollbackAndPolicies() {
                 "(e2) advanceWorld leaves committed Planet bit-identical on failure");
         require(w.air.timeSeconds > airBefore && std::isfinite(w.air.timeSeconds),
                 "(e2) live SpectralAir weather continues safely against committed surface after geology failure");
+
+        // Subsequent frames must NOT re-trigger failing geology retries while live weather continues smoothly.
+        const double futureHorizon = targetShortSec + 100.0 * weather::WeatherStepSeconds;
+        require(!planet::geologyCommitDueBefore(w, futureHorizon)
+                && !std::isfinite(planet::nextGeologyCommitSeconds(w, futureHorizon)),
+                "(e2) geologyCommitDueBefore/nextGeologyCommitSeconds report halted geology cleanly");
+        const double airAfterCall1 = w.air.timeSeconds;
+        const bool geoChanged2 = planet::advanceWorld(w, targetShortSec + 2.0 * weather::WeatherStepSeconds, 4);
+        const double airAfterCall2 = w.air.timeSeconds;
+        const bool geoChanged3 = planet::advanceWorld(w, targetShortSec + 4.0 * weather::WeatherStepSeconds, 4);
+        require(!geoChanged2 && !geoChanged3 && w.geologyHalted
+                && w.planet.faultInjection->remainingFailures == 9,
+                "(e2) 2nd+ advanceWorld calls skip halted geology without re-running failing attempts");
+        require(airAfterCall2 > airAfterCall1 && w.air.timeSeconds > airAfterCall2,
+                "(e2) live SpectralAir continues advancing smoothly across halted subsequent advanceWorld calls");
+        planet::resetGeologyHalt(w);
+        require(!w.geologyHalted && w.geologyHaltReason == planet::GeologyFailureReason::None,
+                "(e2) resetGeologyHalt clears halt latch cleanly");
     }
 
     std::cout << "  [1] Transactional staging, rollback (operator==), flexure status, cancel & caller policies PASS\n";

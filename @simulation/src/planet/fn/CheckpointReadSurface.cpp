@@ -200,6 +200,10 @@ bool readPlanetSurface(BinReader& r, Planet& p) {
     r.vecPod(p.hydrology.riverDischarge);
     r.vecPod(p.hydrology.freshwaterLevel);
     r.vecPod(p.hydrology.riverLevel);
+    r.pod(p.hydrology.riverWaterBudgetM3);
+    r.vecPod(p.hydrology.riverWaterAllowanceM3);
+    r.vecPod(p.hydrology.mouthDischargeM3Yr);
+    r.vecPod(p.hydrology.sedimentBudgetM3);
     r.vecPod(p.ocean.oceanCurrent);
     r.vecPod(p.ocean.seaSurfaceTemp);
     r.vecPod(p.ocean.oceanSalinity);
@@ -213,6 +217,10 @@ bool readPlanetSurface(BinReader& r, Planet& p) {
     tectonics::rebuildFaultIndex(*p.grid, p.tectonics.fabric);
     if (p.crust.felsic.size() != n || p.crust.basalt.size() != n || p.topography.elevation.size() != n) return false;
     if (!p.ocean.marineCellM3.empty() && p.ocean.marineCellM3.size() != n) return false;
+    if (!std::isfinite(p.hydrology.riverWaterBudgetM3) || p.hydrology.riverWaterBudgetM3 < 0.0) return false;
+    if (!p.hydrology.riverWaterAllowanceM3.empty() && p.hydrology.riverWaterAllowanceM3.size() != n) return false;
+    if (!p.hydrology.mouthDischargeM3Yr.empty() && p.hydrology.mouthDischargeM3Yr.size() != n) return false;
+    if (!p.hydrology.sedimentBudgetM3.empty() && p.hydrology.sedimentBudgetM3.size() != n) return false;
     if (!p.tectonics.faultPlasticSlipM.empty() && p.tectonics.faultPlasticSlipM.size() != n) return false;
     return true;
 }

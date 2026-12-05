@@ -325,10 +325,24 @@ void testSnapshotSharingMemoryAndLandFraction() {
 
 void testSemanticCheckpointGridSpecContracts() {
     const grid::PlanetaryGridSpec asymSpec{1, 2, 4};
-    const planet::Planet p = planet::evolvePlanet(31415, 10.0e6, asymSpec);
+    planet::Planet p = planet::evolvePlanet(31415, 10.0e6, asymSpec);
     expect(planet::planetGridSpec(p) == asymSpec && planet::matchesGridSpec(p, asymSpec)
                && !planet::matchesProductionProfile(p),
            "evolvePlanet(PlanetaryGridSpec) stamps exact multi-grid hierarchy");
+
+    // Populate all 4 authoritative HydrologyBudgetState fields + river discharge to verify
+    // checkpoint parity of HydrologyBudgetState & WorldSnapshot RiverCrossingContract (isMarineOutlet, sedimentBudgetM3).
+    const size_t nCells = size_t(p.grid->cells);
+    p.hydrology.riverWaterBudgetM3 = 4.25e12;
+    p.hydrology.riverWaterAllowanceM3.assign(nCells, 0.0);
+    p.hydrology.mouthDischargeM3Yr.assign(nCells, 0.0);
+    p.hydrology.sedimentBudgetM3.assign(nCells, {});
+    p.hydrology.riverDischarge.assign(nCells, 0.0f);
+    p.hydrology.riverWaterAllowanceM3[0] = 1.5e11;
+    p.hydrology.mouthDischargeM3Yr[0] = 8.2e10;
+    p.hydrology.sedimentBudgetM3[0].volumeM3 = {1.25e8, 2.5e8, 0.75e8, 0.5e8};
+    p.hydrology.riverDischarge[1] = 3.1e10f;
+    p.hydrology.sedimentBudgetM3[1].volumeM3 = {4.0e7, 6.0e7, 1.0e7, 2.0e7};
 
     const std::vector<uint8_t> bytes = planet::serializePlanet(p);
     const auto hdr = planet::peekCheckpoint(bytes);
@@ -341,8 +355,31 @@ void testSemanticCheckpointGridSpecContracts() {
     const auto ok = planet::loadCheckpoint(bytes, nullptr, planet::PhysicsModelVersion, asymSpec);
     expect(ok.status == planet::CheckpointStatus::Ok && ok.planet.has_value()
                && planet::planetGridSpec(*ok.planet) == asymSpec
-               && ok.planet->topography.elevation == p.topography.elevation,
-           "checkpoint round-trips asymmetric PlanetaryGridSpec bit-identically");
+               && ok.planet->topography.elevation == p.topography.elevation
+               && ok.planet->hydrology == p.hydrology,
+           "checkpoint round-trips asymmetric PlanetaryGridSpec and full HydrologyBudgetState bit-identically");
+
+    planet::World wBefore = planet::makeWorld(p, p.time, 16);
+    planet::World wAfter = planet::makeWorld(*ok.planet, ok.planet->time, 16);
+    const auto snapBefore = planet::publishWorldSnapshot(wBefore);
+    const auto snapAfter = planet::publishWorldSnapshot(wAfter);
+    expect(snapBefore.riverCrossings && snapAfter.riverCrossings
+               && snapBefore.riverCrossings->size() == snapAfter.riverCrossings->size()
+               && snapBefore.riverCrossings->size() >= 2,
+           "WorldSnapshot RiverCrossingContract count survives checkpoint save/load");
+    bool checkedMarineOutlet = false;
+    for (size_t i = 0; i < snapBefore.riverCrossings->size(); ++i) {
+        const auto& a = (*snapBefore.riverCrossings)[i];
+        const auto& b = (*snapAfter.riverCrossings)[i];
+        expect(a.reachId == b.reachId && a.isMarineOutlet == b.isMarineOutlet
+                   && a.dischargeM3Yr == b.dischargeM3Yr
+                   && a.sedimentBudgetM3 == b.sedimentBudgetM3,
+               "WorldSnapshot RiverCrossingContract (isMarineOutlet, discharge, sedimentBudgetM3) survives checkpoint bit-identically");
+        if (a.reachId == 1 && a.isMarineOutlet && a.sedimentBudgetM3 == p.hydrology.sedimentBudgetM3[0]) {
+            checkedMarineOutlet = true;
+        }
+    }
+    expect(checkedMarineOutlet, "marine outlet RiverCrossingContract with sedimentBudgetM3 verified across checkpoint");
 
     const auto badGrid = planet::loadCheckpoint(bytes, nullptr, planet::PhysicsModelVersion, planet::productionGridSpec());
     expect(badGrid.status == planet::CheckpointStatus::GridSpecMismatch && !badGrid.planet.has_value(),

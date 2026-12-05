@@ -112,8 +112,13 @@ World makeWorld(Planet geology, double ageYears, int spectralT, core::Workers* w
     return world;
 }
 
+void resetGeologyHalt(World& world) noexcept {
+    world.geologyHalted = false;
+    world.geologyHaltReason = GeologyFailureReason::None;
+}
+
 double nextGeologyCommitSeconds(World& world, double horizonSeconds) {
-    if (!std::isfinite(horizonSeconds)) return std::numeric_limits<double>::infinity();
+    if (world.geologyHalted || !std::isfinite(horizonSeconds)) return std::numeric_limits<double>::infinity();
     const double target = std::max(world.instant.seconds, horizonSeconds);
     syncGeologyClock(world, world.instant.seconds);
     const double targetYears = world.planet.time
@@ -155,7 +160,7 @@ bool advanceWorld(World& world, double calendarSeconds, int maxAirSteps) {
 
     // Split calendar advances cleanly at every geological commit boundary so every pre-commit
     // weather interval evaluates on the pre-commit surface across smooth, jumped, and throttled runs.
-    while (true) {
+    while (!world.geologyHalted) {
         const double savedNextStepYears = world.planet.nextStepYears;
         const double targetYears = world.planet.time
             + std::max(0.0, (target - world.geologyOriginSeconds) / SecondsPerYear);
@@ -179,6 +184,10 @@ bool advanceWorld(World& world, double calendarSeconds, int maxAirSteps) {
             if (!world.lastGeologyStatus.committed) {
                 world.planet.nextStepYears = savedNextStepYears;
                 geologyFailed = true;
+                if (world.lastGeologyStatus.reason != GeologyFailureReason::Cancelled) {
+                    world.geologyHalted = true;
+                    world.geologyHaltReason = world.lastGeologyStatus.reason;
+                }
             }
             break;
         }
@@ -200,7 +209,7 @@ bool advanceWorld(World& world, double calendarSeconds, int maxAirSteps) {
         world.geoSites = extractWorldGeoSites(world.planet);
     }
 
-    if (geologyFailed) {
+    if (geologyFailed || world.geologyHalted) {
         // Retain last valid committed geology untouched while allowing live weather to continue
         // safely against the committed surface without partial geological mutation.
         if (limit > 0) stepAirUpTo(target);
