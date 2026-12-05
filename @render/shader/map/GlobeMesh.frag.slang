@@ -22,7 +22,14 @@ struct GlobeUniforms {
     float4 flatScale;
 };
 
+struct GlobeShockUniforms {
+    float4 header;        // x = count (0..12), y = elapsedSec, z = showPulses (0/1), w = 0
+    float4 posKind[12];   // xyz = unitDir ECEF, w = ShockKind (0=IMP,1=SUP,2=LIP,3=EQ,4=STRM,5=FLOOD)
+    float4 radiusAge[12]; // x = angularRadiusRad, y = phaseOffset, z = strength, w = recency
+};
+
 [[vk::binding(0, 3)]] ConstantBuffer<GlobeUniforms> u : register(b0, space3);
+[[vk::binding(1, 3)]] ConstantBuffer<GlobeShockUniforms> uShocks : register(b1, space3);
 [[vk::binding(0, 2)]] Sampler2D weatherTex : register(t0, space2) : register(s0, space2);
 
 struct FSIn {
@@ -467,6 +474,34 @@ float4 fsMain(FSIn input) : SV_Target0 {
     rgb = lerp(rgb, float3(0.58, 0.68, 0.86), gridAlpha * (0.42 + 0.58 * dayMask));
     rgb = lerp(rgb, float3(0.95, 0.80, 0.42), primeMeridian * 0.34 * (0.45 + 0.55 * dayMask));
     rgb = lerp(rgb, float3(0.92, 0.52, 0.58), dateLine * 0.30 * (0.45 + 0.55 * dayMask));
+
+    // Crisp expanding Deep-Time shock pulse rings & beacons on the 3D evolving genesis globe and flat map.
+    if (uShocks.header.z > 0.5) {
+        int shockCount = min(int(round(uShocks.header.x)), 12);
+        for (int i = 0; i < shockCount; ++i) {
+            float4 pk = uShocks.posKind[i];
+            float4 ra = uShocks.radiusAge[i];
+            float ang = acos(clamp(dot(sphereN, pk.xyz), -1.0, 1.0));
+            float baseRad = clamp(max(ra.x, camAlt * 0.015), 0.010, 0.14);
+            float ringW = clamp(max(baseRad * 0.18, camAlt * 0.0042), 0.0022, 0.016);
+            if (ang > baseRad * 2.6 + ringW * 3.0) continue;
+            float cycle = frac(uShocks.header.y * 0.38 + ra.y);
+            float ringR = baseRad * (0.35 + 1.95 * cycle);
+            float pulseFade = (1.0 - cycle) * (1.0 - cycle) * ra.z;
+            float waveRing = exp(-pow((ang - ringR) / ringW, 2.0)) * pulseFade;
+            float staticRim = exp(-pow((ang - baseRad * 0.65) / (ringW * 0.72), 2.0)) * (0.35 + 0.40 * ra.w);
+            float coreDot = (1.0 - smoothstep(ringW * 0.55, ringW * 1.25, ang)) * (0.55 + 0.45 * ra.w);
+            int sk = int(round(pk.w));
+            float3 sCol = float3(0.28, 0.90, 1.00);
+            if (sk == 1) sCol = float3(1.00, 0.30, 0.09);
+            else if (sk == 2) sCol = float3(1.00, 0.58, 0.12);
+            else if (sk == 3) sCol = float3(1.00, 0.82, 0.16);
+            else if (sk == 4) sCol = float3(0.72, 0.42, 1.00);
+            else if (sk == 5) sCol = float3(0.16, 0.78, 1.00);
+            float halo = saturate(waveRing * 0.95 + staticRim * 0.65 + coreDot * 0.90);
+            rgb = lerp(rgb, sCol * 1.15, halo * 0.82) + sCol * (waveRing * 0.55 + coreDot * 0.35);
+        }
+    }
 
     // Crisp player location beacon on the globe surface.
     if (u.playerEcef.w > 0.5) {

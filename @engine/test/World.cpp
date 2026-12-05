@@ -1,7 +1,9 @@
 // Cohesive voxel-world, contact, sediment and water regression scenes (about 260 lines).
+#include "game/type/Frame.hpp"
 #include "granular/type/Sand.hpp"
 #include "particles/type/VoxelContact.hpp"
 #include "physics/service/JoltRuntime.hpp"
+#include "planet/type/World.hpp"
 #include "voxel/type/Mesh.hpp"
 #include "water/fn/CoastalWaves.hpp"
 #include "water/type/Water.hpp"
@@ -317,6 +319,29 @@ void coastalSwash() {
            "A verified wet crest can overtop a dry receiver above the mean waterline");
 }
 
+void activeGlobalEventFrameProjection() {
+    planet::World w{};
+    w.instant.seconds = 600.0;
+    seismology::GeoEvent eq{};
+    eq.id = 77;
+    eq.kind = seismology::GeoEventKind::Earthquake;
+    eq.unitDir = {0.0, 1.0, 0.0};
+    eq.startSeconds = 0.0;
+    eq.durationSec = 3600.0;
+    eq.magnitude = 8.6;
+    eq.submarine = true;
+    eq.tsunamiSource = true;
+    w.activeEvents.push_back(eq);
+
+    Frame frame{};
+    frame.activeGlobalEvents = planet::queryActiveGlobalEvents(w, {1.0, 0.0, 0.0});
+    expect(frame.activeGlobalEvents.size() == 2
+               && frame.activeGlobalEvents[0].kind == planet::ActiveGlobalEventKind::MajorEarthquake
+               && frame.activeGlobalEvents[1].kind == planet::ActiveGlobalEventKind::Tsunami
+               && frame.activeGlobalEvents[1].hasEta && !frame.activeGlobalEvents[1].arrived,
+           "Frame::activeGlobalEvents carries propagating M8+ quake and tsunami ETA for HUD radar");
+}
+
 } // namespace
 
 void testWorld() {
@@ -329,4 +354,5 @@ void testWorld() {
     weakBearingFails();
     contactsAndSediment();
     coastalSwash();
+    activeGlobalEventFrameProjection();
 }

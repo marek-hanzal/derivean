@@ -105,6 +105,7 @@ private:
     void selectVolcano(int step);
     void updateEvolutionBar(const LoadProgress* loadProgress, uint64_t worldSeed);
     void updatePlanetaryEvents(const derivean::planet::Planet* planet);
+    void updateGlobalEventAlerts(const derivean::Frame& frame);
 
     struct PinPos { float x{-1e6f}; float y{-1e6f}; float halfW{-1.0f}; };
 
@@ -167,6 +168,7 @@ private:
     std::string lastLoadingBarWidth_;
     size_t lastEventCount_{0};
     uint64_t lastEventSeed_{0};
+    uint64_t lastEventTailId_{0};
     double lastEventTailAge_{-1.0};
 };
 

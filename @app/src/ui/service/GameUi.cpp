@@ -2,6 +2,7 @@
 #include "ui/service/GameUi.hpp"
 #include "calendar/type/Clock.hpp"
 #include "map/service/GlobeRenderer.hpp"
+#include "planet/fn/EventLedger.hpp"
 #include "planet/fn/WorldQuery.hpp"
 #include "planet/fn/WorldSnapshot.hpp"
 #include "terrain/fn/Terrain.hpp"
@@ -545,59 +546,100 @@ void GameUi::updateEvolutionBar(const LoadProgress* loadProgress, uint64_t world
 
 void GameUi::updatePlanetaryEvents(const derivean::planet::Planet* planet) {
     if (!planet || derivean::planet::planetEvents(*planet).empty()) {
+        derivean::render::GlobeRenderer::setDeepTimeShocks({});
         setVisible("globe-events-card", false);
         eventHasTarget_.fill(false);
         lastEventCount_ = 0;
         lastEventSeed_ = 0;
+        lastEventTailId_ = 0;
         lastEventTailAge_ = -1.0;
         return;
     }
-    setVisible("globe-events-card", true);
     const auto& evs = derivean::planet::planetEvents(*planet);
     const auto meta = derivean::planet::planetMeta(*planet);
+    const uint64_t tailId = evs.back().id;
     const double tailAge = std::visit([](const auto& p) { return p.ageYears; }, evs.back().payload);
-    if (evs.size() == lastEventCount_ && meta.seed == lastEventSeed_ && tailAge == lastEventTailAge_) {
+    if (evs.size() == lastEventCount_ && meta.seed == lastEventSeed_
+        && tailId == lastEventTailId_ && tailAge == lastEventTailAge_) {
         return;
     }
     lastEventCount_ = evs.size();
     lastEventSeed_ = meta.seed;
+    lastEventTailId_ = tailId;
     lastEventTailAge_ = tailAge;
     setText("globe-events-count", std::to_string(evs.size()));
 
+    // Publish category-balanced recent shocks as expanding pulse rings on the 3D evolving genesis globe.
+    const auto pulseShocks = derivean::planet::balancedDeepTimeShocks(*planet, derivean::render::GlobeRenderer::kMaxShockMarkers);
+    std::vector<derivean::render::GlobeShockMarker> markers;
+    markers.reserve(pulseShocks.size());
+    for (const auto& s : pulseShocks) {
+        const double angRad = std::clamp(s.radiusM / derivean::geometry::PlanetRadius, 0.012, 0.12);
+        const double ageDelta = std::max(0.0, meta.ageYears - s.timeYears);
+        const float recency = float(std::clamp(1.0 / (1.0 + ageDelta / 50.0e6), 0.25, 1.0));
+        const float strength = float(std::clamp(0.55 + 0.45 * recency, 0.45, 1.0));
+        const float phase = float(((s.id * 2654435761ULL) >> 16) & 0xFFFFu) / 65536.0f;
+        markers.push_back({
+            .unitDir = s.unitDir,
+            .kind = uint8_t(s.kind),
+            .angularRadiusRad = float(angRad),
+            .phaseOffset = phase,
+            .strength = strength,
+            .recency = recency,
+        });
+    }
+    derivean::render::GlobeRenderer::setDeepTimeShocks(markers);
+
+    // Populate the 6-row PLANETARY EVENTS card with category-balanced shocks so abundant early
+    // super-eruptions never drown out meteor impacts, LIPs, megathrust quakes, or megafloods.
+    const auto cardShocks = derivean::planet::balancedDeepTimeShocks(*planet, 6);
     int row = 0;
-    for (int idx = int(evs.size()) - 1; idx >= 0 && row < 6; --idx, ++row) {
-        const auto& ev = evs[size_t(idx)];
+    for (const auto& shock : cardShocks) {
+        if (row >= 6) break;
         const char* badge = "EVT";
         const char* cls = "wx-badge wx-b-eq";
-        char detail[96];
-        std::visit([&](const auto& payload) {
-            using T = std::decay_t<decltype(payload)>;
-            eventTargets_[row] = payload.unitDir;
-            eventHasTarget_[row] = true;
-            const std::string ageStr = formatEpochLabel(payload.ageYears);
-            if constexpr (std::is_same_v<T, derivean::impacts::ImpactShock>) {
-                badge = "IMP";
-                cls = "wx-badge wx-b-imp";
-                std::snprintf(detail, sizeof(detail), "%s · %.0f km crater", ageStr.c_str(), payload.craterDiameterKm);
-            } else if constexpr (std::is_same_v<T, derivean::magmatism::ProvinceEruption>) {
-                if (payload.isLip()) {
-                    badge = "LIP";
-                    cls = "wx-badge wx-b-hurr";
-                } else {
-                    badge = "SUP";
-                    cls = "wx-badge wx-b-volc";
+        char detail[96]{};
+        eventTargets_[row] = shock.unitDir;
+        eventHasTarget_[row] = true;
+        const std::string ageStr = formatEpochLabel(shock.timeYears);
+
+        const derivean::planet::PlanetaryEvent* rawEv = nullptr;
+        for (auto it = evs.rbegin(); it != evs.rend(); ++it) {
+            if (it->id == shock.id) { rawEv = &(*it); break; }
+        }
+        if (rawEv) {
+            std::visit([&](const auto& payload) {
+                using T = std::decay_t<decltype(payload)>;
+                if constexpr (std::is_same_v<T, derivean::impacts::ImpactShock>) {
+                    badge = "IMP";
+                    cls = "wx-badge wx-b-imp";
+                    std::snprintf(detail, sizeof(detail), "%s · %.0f km crater", ageStr.c_str(), payload.craterDiameterKm);
+                } else if constexpr (std::is_same_v<T, derivean::magmatism::ProvinceEruption>) {
+                    if (payload.isLip()) {
+                        badge = "LIP";
+                        cls = "wx-badge wx-b-hurr";
+                    } else {
+                        badge = "SUP";
+                        cls = "wx-badge wx-b-volc";
+                    }
+                    std::snprintf(detail, sizeof(detail), "%s · %.0f km3", ageStr.c_str(), payload.eruptedKm3);
+                } else if constexpr (std::is_same_v<T, derivean::tectonics::MegathrustRupture>) {
+                    badge = "EQ";
+                    cls = "wx-badge wx-b-eq";
+                    std::snprintf(detail, sizeof(detail), "%s · Mw %.1f", ageStr.c_str(), payload.momentMagnitudeMw);
+                } else if constexpr (std::is_same_v<T, derivean::weather::ExtremeStormEvent>) {
+                    badge = "STRM";
+                    cls = "wx-badge wx-b-tstorm";
+                    std::snprintf(detail, sizeof(detail), "%s · %.0f m/s", ageStr.c_str(), payload.peakWindMs);
+                } else if constexpr (std::is_same_v<T, derivean::planet::MegafloodOutburst>) {
+                    badge = "FLOD";
+                    cls = "wx-badge wx-b-flood";
+                    std::snprintf(detail, sizeof(detail), "%s · %.0f km3 flood", ageStr.c_str(), payload.volumeM3 * 1.0e-9);
                 }
-                std::snprintf(detail, sizeof(detail), "%s · %.0f km3", ageStr.c_str(), payload.eruptedKm3);
-            } else if constexpr (std::is_same_v<T, derivean::tectonics::MegathrustRupture>) {
-                badge = "EQ";
-                cls = "wx-badge wx-b-eq";
-                std::snprintf(detail, sizeof(detail), "%s · Mw %.1f", ageStr.c_str(), payload.momentMagnitudeMw);
-            } else if constexpr (std::is_same_v<T, derivean::weather::ExtremeStormEvent>) {
-                badge = "STRM";
-                cls = "wx-badge wx-b-tstorm";
-                std::snprintf(detail, sizeof(detail), "%s · %.0f m/s", ageStr.c_str(), payload.peakWindMs);
-            }
-        }, ev.payload);
+            }, rawEv->payload);
+        } else {
+            std::snprintf(detail, sizeof(detail), "%s · %.0f km", ageStr.c_str(), shock.radiusM * 0.001);
+        }
         char rid[28], bid[28], tid[28];
         std::snprintf(rid, sizeof(rid), "globe-evt-row-%d", row);
         std::snprintf(bid, sizeof(bid), "globe-evt-badge-%d", row);
@@ -606,11 +648,85 @@ void GameUi::updatePlanetaryEvents(const derivean::planet::Planet* planet) {
         setText(bid, badge);
         setClassAttr(bid, cls);
         setText(tid, detail);
+        ++row;
     }
     for (; row < 6; ++row) {
         eventHasTarget_[row] = false;
         char rid[28];
         std::snprintf(rid, sizeof(rid), "globe-evt-row-%d", row);
+        setVisible(rid, false);
+    }
+}
+
+void GameUi::updateGlobalEventAlerts(const derivean::Frame& frame) {
+    auto formatEta = [](double sec, char* out, size_t n) {
+        const int total = std::max(1, int(std::lround(sec)));
+        if (total >= 3600) std::snprintf(out, n, "%dh %02dm", total / 3600, (total % 3600) / 60);
+        else if (total >= 60) std::snprintf(out, n, "%dm %02ds", total / 60, total % 60);
+        else std::snprintf(out, n, "%ds", total);
+    };
+    int row = 0;
+    for (const auto& ev : frame.activeGlobalEvents) {
+        if (row >= 3) break;
+        char badge[28]{};
+        char detail[96]{};
+        const char* cls = "wx-badge wx-b-eq";
+        char etaBuf[24]{};
+        if (ev.hasEta && !ev.arrived) formatEta(ev.etaSeconds, etaBuf, sizeof(etaBuf));
+
+        switch (ev.kind) {
+            case derivean::planet::ActiveGlobalEventKind::Tsunami:
+                std::snprintf(badge, sizeof(badge), "TSUNAMI");
+                cls = "wx-badge wx-b-tsunami";
+                if (ev.arrived) {
+                    std::snprintf(detail, sizeof(detail), "M%.1f · %.0f km · ARRIVED", ev.magnitudeOrEnergy, ev.distanceKm);
+                } else {
+                    std::snprintf(detail, sizeof(detail), "%.0f km · ETA %s", ev.distanceKm, etaBuf);
+                }
+                break;
+            case derivean::planet::ActiveGlobalEventKind::MajorEarthquake:
+                std::snprintf(badge, sizeof(badge), "M%.1f QUAKE", ev.magnitudeOrEnergy);
+                cls = "wx-badge wx-b-eq";
+                if (ev.arrived) {
+                    std::snprintf(detail, sizeof(detail), "%.0f km · WAVES ARRIVED", ev.distanceKm);
+                } else {
+                    std::snprintf(detail, sizeof(detail), "%.0f km · ETA %s", ev.distanceKm, etaBuf);
+                }
+                break;
+            case derivean::planet::ActiveGlobalEventKind::Eruption:
+                std::snprintf(badge, sizeof(badge), "ERUPTION");
+                cls = "wx-badge wx-b-volc";
+                std::snprintf(detail, sizeof(detail), ev.arrived ? "VEI %.1f · %.0f km · NEAR" : "VEI %.1f · %.0f km",
+                              ev.magnitudeOrEnergy, ev.distanceKm);
+                break;
+            case derivean::planet::ActiveGlobalEventKind::MajorStorm:
+                if (ev.subtype == 0u) {
+                    std::snprintf(badge, sizeof(badge), "HURRICANE");
+                    cls = "wx-badge wx-b-hurr";
+                } else if (ev.subtype == 1u) {
+                    std::snprintf(badge, sizeof(badge), "CYCLONE");
+                    cls = "wx-badge wx-b-cyclone";
+                } else {
+                    std::snprintf(badge, sizeof(badge), "SUPERCELL");
+                    cls = "wx-badge wx-b-supercell";
+                }
+                std::snprintf(detail, sizeof(detail), ev.arrived ? "%.0f m/s · %.0f km · NEAR" : "%.0f m/s · %.0f km",
+                              ev.magnitudeOrEnergy, ev.distanceKm);
+                break;
+        }
+        char rid[28], bid[28], tid[28];
+        std::snprintf(rid, sizeof(rid), "hud-alert-row-%d", row);
+        std::snprintf(bid, sizeof(bid), "hud-alert-badge-%d", row);
+        std::snprintf(tid, sizeof(tid), "hud-alert-text-%d", row);
+        setVisible(rid, true);
+        setText(bid, badge);
+        setClassAttr(bid, cls);
+        setText(tid, detail);
+        ++row;
+    }
+    for (; row < 3; ++row) {
+        char rid[28];
+        std::snprintf(rid, sizeof(rid), "hud-alert-row-%d", row);
         setVisible(rid, false);
     }
 }
@@ -673,6 +789,7 @@ void GameUi::update(const derivean::Frame* frame, const derivean::planet::Planet
 
     setVisible("loading-overlay", !ready && !liveGlobeActive && loaderRunning);
     setVisible("topbar", ready && !input.globeOpen);
+    setVisible("global-event-alerts", ready && !input.globeOpen && !input.menuOpen && !frame->activeGlobalEvents.empty());
     setVisible("crosshair", ready && !input.menuOpen && !input.globeOpen);
     setVisible("hint-bar", ready && !input.menuOpen && !input.globeOpen);
     setVisible("menu-overlay", input.menuOpen);
@@ -853,7 +970,7 @@ void GameUi::update(const derivean::Frame* frame, const derivean::planet::Planet
                             : "Hover globe to inspect.<br/>Press Space to pause &amp; choose landing site.");
             }
             if (evoRefreshDue) {
-                if (inspectorMode) updatePlanetaryEvents(spherePlanet);
+                updatePlanetaryEvents(spherePlanet);
                 if (showEvoBar) updateEvolutionBar(loadProgress, worldSeed);
             }
         }
@@ -897,9 +1014,10 @@ void GameUi::update(const derivean::Frame* frame, const derivean::planet::Planet
                       static_cast<unsigned long long>(worldSeed), formatEpochLabel(worldAge).c_str());
         setText("menu-world-info", buf);
         setText("btn-toggle-audio", audio.muted ? "Audio: Muted" : "Audio: On");
+        updateGlobalEventAlerts(*frame);
 
         if (input.globeOpen) {
-            if (inspectorMode) updatePlanetaryEvents(spherePlanet);
+            updatePlanetaryEvents(spherePlanet);
             if (showEvoBar) updateEvolutionBar(loadProgress, worldSeed);
             setText("globe-time-rate", formatTimeRate(input.timeRate));
             char geologicalAge[64];

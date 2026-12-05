@@ -28,6 +28,12 @@
         </div>
     </div>
 
+    <div id="global-event-alerts" class="hidden">
+        <div id="hud-alert-row-0" class="alert-pill hidden"><span id="hud-alert-badge-0" class="wx-badge wx-b-tsunami">TSUNAMI</span><span id="hud-alert-text-0" class="alert-text mono"></span></div>
+        <div id="hud-alert-row-1" class="alert-pill hidden"><span id="hud-alert-badge-1" class="wx-badge wx-b-eq">M8.4 QUAKE</span><span id="hud-alert-text-1" class="alert-text mono"></span></div>
+        <div id="hud-alert-row-2" class="alert-pill hidden"><span id="hud-alert-badge-2" class="wx-badge wx-b-volc">ERUPTION</span><span id="hud-alert-text-2" class="alert-text mono"></span></div>
+    </div>
+
     <div id="crosshair">
         <div id="crosshair-h"></div>
         <div id="crosshair-v"></div>

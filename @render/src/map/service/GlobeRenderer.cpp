@@ -7,9 +7,11 @@
 #include <glm/gtc/matrix_transform.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <mutex>
 #include <vector>
 
 namespace derivean::render {
@@ -63,6 +65,16 @@ struct alignas(16) GlobeUniforms {
     glm::vec4 flatParams{};
     glm::vec4 flatScale{};
 };
+
+struct alignas(16) GlobeShockUniforms {
+    glm::vec4 header{}; // x = count (0..12), y = elapsedSec, z = showPulses (0/1), w = 0
+    glm::vec4 posKind[GlobeRenderer::kMaxShockMarkers]{};   // xyz = unitDir, w = ShockKind
+    glm::vec4 radiusAge[GlobeRenderer::kMaxShockMarkers]{}; // x = angRad, y = phase, z = strength, w = recency
+};
+
+std::mutex gShockMutex;
+std::array<GlobeShockMarker, GlobeRenderer::kMaxShockMarkers> gShockMarkers{};
+size_t gShockCount{0};
 
 void globeBasis(const GlobeView& view, glm::vec3& pos, glm::vec3& right, glm::vec3& up, glm::vec3& fwd) {
     const float pitch = std::clamp(view.pitch, -1.52f, 1.52f);
@@ -134,7 +146,7 @@ bool GlobeRenderer::init(GpuContext& gpu) {
 
     // 2. Relief-displaced icosahedral planet mesh pipeline (reversed-Z GREATER, back-face culled).
     SDL_GPUShader* mVs = loadEmbeddedShader(dev, {"shader/map/GlobeMesh.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 0, 0, 1});
-    SDL_GPUShader* mFs = loadEmbeddedShader(dev, {"shader/map/GlobeMesh.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 1, 0, 0, 1});
+    SDL_GPUShader* mFs = loadEmbeddedShader(dev, {"shader/map/GlobeMesh.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 1, 0, 0, 2});
     if (!mVs || !mFs) {
         if (mVs) SDL_ReleaseGPUShader(dev, mVs);
         if (mFs) SDL_ReleaseGPUShader(dev, mFs);
@@ -192,7 +204,29 @@ bool GlobeRenderer::init(GpuContext& gpu) {
     return weatherAtlas_ != nullptr;
 }
 
+void GlobeRenderer::setDeepTimeShocks(std::span<const GlobeShockMarker> shocks) {
+    std::lock_guard<std::mutex> lock(gShockMutex);
+    const size_t n = std::min(shocks.size(), kMaxShockMarkers);
+    gShockCount = n;
+    for (size_t i = 0; i < n; ++i) {
+        GlobeShockMarker m = shocks[i];
+        const double len = std::sqrt(m.unitDir.x * m.unitDir.x + m.unitDir.y * m.unitDir.y + m.unitDir.z * m.unitDir.z);
+        if (len > 1e-12) {
+            m.unitDir.x /= len;
+            m.unitDir.y /= len;
+            m.unitDir.z /= len;
+        } else {
+            m.unitDir = {0.0, 0.0, 1.0};
+        }
+        gShockMarkers[i] = m;
+    }
+}
+
 void GlobeRenderer::reset(SDL_GPUDevice* device) {
+    {
+        std::lock_guard<std::mutex> lock(gShockMutex);
+        gShockCount = 0;
+    }
     hasWeather_ = false;
     lastWeatherPtr_ = nullptr;
     lastWeatherRevision_ = 0;
@@ -648,6 +682,18 @@ void GlobeRenderer::draw(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* swapchain, c
     gu.flatParams = glm::vec4(view.flatMap ? 1.0f : 0.0f, wrapPi(view.flatCenterLon), view.flatCenterLat, 0.0f);
     gu.flatScale = glm::vec4(fScale.x, fScale.y, std::clamp(view.flatZoom, 1.0f, 8.0f), 0.0f);
 
+    GlobeShockUniforms shockU{};
+    {
+        std::lock_guard<std::mutex> lock(gShockMutex);
+        const bool showPulses = gShockCount > 0 && (!frame || view.showWeatherPins);
+        shockU.header = glm::vec4(float(gShockCount), elapsedSec, showPulses ? 1.0f : 0.0f, 0.0f);
+        for (size_t i = 0; i < gShockCount; ++i) {
+            const auto& m = gShockMarkers[i];
+            shockU.posKind[i] = glm::vec4(float(m.unitDir.x), float(m.unitDir.y), float(m.unitDir.z), float(m.kind));
+            shockU.radiusAge[i] = glm::vec4(m.angularRadiusRad, m.phaseOffset, m.strength, m.recency);
+        }
+    }
+
     SDL_GPUColorTargetInfo colorTarget{};
     colorTarget.texture = swapchain;
     colorTarget.load_op = SDL_GPU_LOADOP_DONT_CARE;
@@ -688,6 +734,7 @@ void GlobeRenderer::draw(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* swapchain, c
                 gu.flatParams.w = shifts[s];
                 SDL_PushGPUVertexUniformData(cmd, 0, &gu, sizeof(gu));
                 SDL_PushGPUFragmentUniformData(cmd, 0, &gu, sizeof(gu));
+                SDL_PushGPUFragmentUniformData(cmd, 1, &shockU, sizeof(shockU));
                 SDL_DrawGPUIndexedPrimitives(pass, flatIndexCount_, 1, 0, 0, 0);
             }
         }
@@ -697,6 +744,7 @@ void GlobeRenderer::draw(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* swapchain, c
             SDL_BindGPUGraphicsPipeline(pass, meshPipeline_);
             SDL_PushGPUVertexUniformData(cmd, 0, &gu, sizeof(gu));
             SDL_PushGPUFragmentUniformData(cmd, 0, &gu, sizeof(gu));
+            SDL_PushGPUFragmentUniformData(cmd, 1, &shockU, sizeof(shockU));
             SDL_GPUTextureSamplerBinding wxBind{weatherAtlas_, gpu.linearClamp()};
             SDL_BindGPUFragmentSamplers(pass, 0, &wxBind, 1);
             SDL_GPUBufferBinding vbind{vertexBuf_, 0};

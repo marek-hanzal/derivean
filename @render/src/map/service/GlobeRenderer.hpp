@@ -9,6 +9,7 @@
 
 #include <cstdint>
 #include <optional>
+#include <span>
 #include <vector>
 
 namespace derivean::render {
@@ -35,11 +36,24 @@ struct GlobeScreenPin {
     bool visible{};
 };
 
+struct GlobeShockMarker {
+    derivean::geometry::Vec3 unitDir{}; // ECEF unit direction on S^2
+    uint8_t kind{};                     // 0=IMP, 1=SUP, 2=LIP, 3=EQ, 4=STRM, 5=FLOOD
+    float angularRadiusRad{0.025f};     // physical footprint angular radius on unit sphere (rad)
+    float phaseOffset{};                // [0..1) deterministic animation phase offset
+    float strength{1.0f};               // [0..1] pulse strength
+    float recency{1.0f};                // [0..1] 1.0 = newest shock, lower = older
+};
+
 // 1:1 3D Orbital Globe renderer: 8K NASA Gaia Milky Way backdrop + relief-displaced icosahedral planet mesh
 // with all 8 analytical lenses, live 2-half stacked weather/radar/LIC wind atlas, ocean/ice LIC, plates & OVATION aurora.
 class GlobeRenderer {
 public:
     static constexpr float kTanHalfFov = 0.46630766f; // ~50 deg orbital FOV (shared by drag & geodesic scale bar)
+    static constexpr size_t kMaxShockMarkers = 12;
+
+    // Publishes recent Deep-Time shock markers to render as expanding pulse rings on the 3D globe & flat map.
+    static void setDeepTimeShocks(std::span<const GlobeShockMarker> shocks);
 
     bool init(GpuContext& gpu);
     void reset(SDL_GPUDevice* device);

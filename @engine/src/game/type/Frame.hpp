@@ -8,6 +8,7 @@
 #include "horizon/type/FarCubes.hpp"
 #include "particles/type/Particles.hpp"
 #include "physics/service/JoltRuntime.hpp"
+#include "planet/fn/EventLedger.hpp"
 #include "voxel/type/Mesh.hpp"
 #include "water/type/VoxelWaveField.hpp"
 #include "water/type/Water.hpp"
@@ -368,6 +369,7 @@ struct Frame {
     std::optional<WaterFlowProjection> waterFlow;
     StormFrame storm;
     GeodynamicFrame geodynamics;
+    std::vector<planet::ActiveGlobalEvent> activeGlobalEvents;
     AcousticEnvironment acoustics;
     std::vector<LightningBolt> lightningBolts;
     std::optional<VolcanicBlastArrival> volcanicBlast;

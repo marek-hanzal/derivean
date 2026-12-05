@@ -15,6 +15,7 @@
 #include "seismology/fn/GeoEvents.hpp"
 #include "impacts/fn/ImpactTransport.hpp"
 #include "weather/fn/SpectralAir.hpp"
+#include "planet/fn/EventLedger.hpp"
 #include "planet/fn/WorldQuery.hpp"
 #include "volcanism/fn/VolcanicAsh.hpp"
 #include "volcanism/fn/VolcanicFlow.hpp"
@@ -903,6 +904,13 @@ Frame advance(Game& game, const Command& command) {
     const bool reuseColumn = std::hypot(frame.eye[0] - footingAtPos[0], frame.eye[2] - footingAtPos[2]) < 1e-4;
     const double activeDt = command.active ? std::clamp(command.elapsed, 0.0, 0.1) : 0.0;
     projectNature(game, frame, recentered, teleported, reuseColumn ? &column : nullptr, activeDt);
+    {
+        const geometry::Vec3 obsEcef = geometry::localToEcef(game.anchor, frame.eye[0], frame.eye[1], frame.eye[2]);
+        const geometry::Vec3 obsDir = geometry::length(obsEcef) > 1e-6
+            ? geometry::normalized(obsEcef)
+            : game.anchor.up;
+        frame.activeGlobalEvents = planet::queryActiveGlobalEvents(game.nature.sphere, obsDir);
+    }
     projectGroundFlows(game, frame);
     projectPrimordialLight(game, frame);
     if (command.active && frame.geodynamics.seismicPgaG >= 0.06) {

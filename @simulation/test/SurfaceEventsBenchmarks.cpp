@@ -3,10 +3,17 @@
 // Davy & Lague (2009) / Ferguson & Church (2004) fluvial settling, VolcanicOptics exact Gaussian ray integral,
 // and Joyner & Boore (1981) PGA attenuation.
 #include "core/fn/Exact.hpp"
+#include "core/service/Workers.hpp"
+#include "geometry/constant/Sphere.hpp"
+#include "grid/fn/IcoGrid.hpp"
 #include "hydrology/constant/Fluvial.hpp"
 #include "hydrology/fn/RiversInternal.hpp"
 #include "impacts/fn/ImpactTransport.hpp"
 #include "impacts/fn/Impacts.hpp"
+#include "physics/constant/Earth.hpp"
+#include "planet/fn/EventLedger.hpp"
+#include "planet/fn/Planet.hpp"
+#include "planet/type/World.hpp"
 #include "seismology/fn/GeoEvents.hpp"
 #include "volcanism/fn/VolcanicAsh.hpp"
 #include "weather/type/SpectralAir.hpp"
@@ -168,11 +175,165 @@ void checkSeismologyJoynerBooreAndKanamori() {
     require(passDelta.incoming < 0.20, "flat L5 coastal delta traps >80% of incoming fluvial silt");
 }
 
+void checkDeepTimeShocksAndDeterminism() {
+    const auto spec = grid::PlanetaryGridSpec::fromLevels(2, 2, 4);
+    planet::Planet p1a = planet::evolvePlanet(42, 20.0e6, spec, nullptr);
+    planet::Planet p1b = planet::evolvePlanet(42, 20.0e6, spec, nullptr);
+    core::Workers workers4(4);
+    planet::Planet p4 = planet::evolvePlanet(42, 20.0e6, spec, &workers4);
+
+    const auto shocks1a = planet::planetDeepTimeShocks(p1a);
+    const auto shocks1b = planet::planetDeepTimeShocks(p1b);
+    const auto shocks4 = planet::planetDeepTimeShocks(p4);
+    require(!shocks1a.empty(), "20 Myr evolution populates DeepTimeShock records");
+    require(shocks1a == shocks1b && shocks1a == shocks4 && p1a.events == p4.events,
+            "DeepTimeShock list is bit-exact deterministic across repeated runs and 1-vs-4 workers");
+
+    bool sawImpact = false;
+    for (const auto& s : shocks1a) {
+        if (s.kind == planet::ShockKind::LargeImpact) {
+            sawImpact = true;
+            require(s.radiusM > 0.0 && s.emittedAshKg > 0.0 && s.emittedCo2Mol > 0.0 && s.energyJ > 0.0,
+                    "LargeImpact shock populates positive radiusM, emittedAshKg, emittedCo2Mol, and energyJ");
+        } else if (s.kind == planet::ShockKind::SuperEruption || s.kind == planet::ShockKind::LargeIgneousProvince) {
+            require(s.radiusM > 0.0 && s.emittedAshKg > 0.0 && s.emittedCo2Mol > 0.0 && s.volumeM3 > 0.0,
+                    "Volcanic shock populates positive radiusM, emittedAshKg, emittedCo2Mol, and volumeM3");
+        }
+    }
+    require(sawImpact, "Hadean 20 Myr evolution records at least one LargeImpact shock");
+
+    // Verify deterministic MegafloodOutburst hook and category-balanced selection under heavy SUP flooding.
+    const auto f1 = planet::recordMegafloodShock(p1a, 21.0e6, {0.0, 1.0, 0.0}, 3.7e15, 1.0e8, 3.6e22);
+    const auto f4 = planet::recordMegafloodShock(p4, 21.0e6, {0.0, 1.0, 0.0}, 3.7e15, 1.0e8, 3.6e22);
+    require(f1 == f4 && f1.kind == planet::ShockKind::MegafloodOutburst
+                && f1.volumeM3 == 3.7e15 && f1.energyJ == 3.6e22 && f1.radiusM > 0.0,
+            "recordMegafloodShock produces bit-exact MegafloodOutburst with physical footprint radius");
+
+    // Flood ledger with 120 SuperEruptions after an Impact, a LIP, and a Megaflood: balanced view must keep all 4 kinds.
+    planet::Planet bal{};
+    bal.events.record(impacts::ImpactShock{
+        .ageYears = 1.0e6, .unitDir = {1.0, 0.0, 0.0}, .kineticEnergyJ = 3.0e23,
+        .ejectaMassKg = 2.0e15, .craterDiameterKm = 180.0});
+    bal.events.record(magmatism::ProvinceEruption{
+        .kind = magmatism::ProvinceEruptionKind::LargeIgneousProvince, .ageYears = 2.0e6,
+        .unitDir = {0.0, 1.0, 0.0}, .thermalEnergyJ = 5.0e24, .eruptedMassKg = 3.0e17, .eruptedKm3 = 1.0e5});
+    planet::recordMegafloodShock(bal, 3.0e6, {0.0, 0.0, 1.0}, 2.0e15, 5.0e7, 2.0e22);
+    for (int i = 0; i < 120; ++i) {
+        bal.events.record(magmatism::ProvinceEruption{
+            .kind = magmatism::ProvinceEruptionKind::SuperEruption, .ageYears = 4.0e6 + double(i) * 1.0e4,
+            .unitDir = {-1.0, 0.0, 0.0}, .thermalEnergyJ = 1.0e22, .eruptedMassKg = 3.0e15, .eruptedKm3 = 1.2e3});
+    }
+    const auto balanced = planet::balancedDeepTimeShocks(bal, 6);
+    require(balanced.size() == 6, "balancedDeepTimeShocks returns 6 shocks");
+    bool hasImp = false, hasLip = false, hasSup = false, hasFlood = false;
+    for (const auto& s : balanced) {
+        if (s.kind == planet::ShockKind::LargeImpact) hasImp = true;
+        if (s.kind == planet::ShockKind::LargeIgneousProvince) hasLip = true;
+        if (s.kind == planet::ShockKind::SuperEruption) hasSup = true;
+        if (s.kind == planet::ShockKind::MegafloodOutburst) hasFlood = true;
+    }
+    require(hasImp && hasLip && hasSup && hasFlood,
+            "balancedDeepTimeShocks preserves IMP, LIP, SUP, and MegafloodOutburst under 120 SUP eruptions");
+}
+
+void checkActiveGlobalEventsAntipodalEruptionAndTsunami() {
+    planet::World world{};
+    world.planet.grid = grid::makePlanetaryGrids(grid::PlanetaryGridSpec::fromLevels(2, 2, 4)).tectonic;
+    const size_t n = size_t(world.planet.grid->cells);
+    world.planet.ocean.surfaceWater = 1.335e18;
+    world.planet.ocean.seaLevel = 0.0;
+    world.planet.ocean.oceanWet.assign(n, 1);
+    world.planet.topography.elevation.assign(n, -4000.0f); // uniform 4000 m abyssal ocean
+    world.instant.seconds = 1000.0;
+
+    const geometry::Vec3 observer{1.0, 0.0, 0.0};
+    const geometry::Vec3 antipode{-1.0, 0.0, 0.0};
+
+    // 1. Antipodal active volcanic eruption.
+    seismology::GeoEvent eruption{};
+    eruption.id = 101;
+    eruption.kind = seismology::GeoEventKind::Eruption;
+    eruption.unitDir = antipode;
+    eruption.startSeconds = 0.0;
+    eruption.durationSec = 7200.0;
+    eruption.magnitude = 5.4;
+    eruption.ashRateKgS = 2.5e6;
+    world.activeEvents.push_back(eruption);
+
+    // 2. Antipodal M8.4 submarine tsunami-generating earthquake.
+    seismology::GeoEvent quake{};
+    quake.id = 202;
+    quake.kind = seismology::GeoEventKind::Earthquake;
+    quake.unitDir = antipode;
+    quake.startSeconds = 0.0;
+    quake.durationSec = 3600.0;
+    quake.magnitude = 8.4;
+    quake.energyJoules = core::exact::pow(10.0, 1.5 * 8.4 + 4.8);
+    quake.submarine = true;
+    quake.tsunamiSource = true;
+    world.activeEvents.push_back(quake);
+
+    // 3. Major Cat 4 hurricane 90 degrees away.
+    weather::StormCell hurr{};
+    hurr.kind = weather::StormKind::Hurricane;
+    hurr.center = {0.0, 1.0, 0.0};
+    hurr.maxWind = 68.0;
+    hurr.intensity = 0.95;
+    hurr.radiusMax = 45'000.0;
+    hurr.radiusOuter = 450'000.0;
+    hurr.seed = 303;
+    world.air.storms.push_back(hurr);
+
+    const auto events = planet::queryActiveGlobalEvents(world, observer);
+    const auto eventsAgain = planet::queryActiveGlobalEvents(world, observer);
+    require(events == eventsAgain, "queryActiveGlobalEvents is bit-exact deterministic");
+    require(events.size() == 4, "queryActiveGlobalEvents aggregates Quake, Tsunami, Storm, and Eruption");
+
+    // Deterministic order: soonest propagating ETA first (M8.4 Quake -> Tsunami), then closest non-ETA (Storm -> Eruption).
+    require(events[0].kind == planet::ActiveGlobalEventKind::MajorEarthquake
+                && events[1].kind == planet::ActiveGlobalEventKind::Tsunami
+                && events[2].kind == planet::ActiveGlobalEventKind::MajorStorm
+                && events[3].kind == planet::ActiveGlobalEventKind::Eruption,
+            "queryActiveGlobalEvents sorts propagating waves by soonest ETA ahead of non-ETA events by distance");
+
+    const double expectedAntipodeM = std::numbers::pi * geometry::PlanetRadius;
+    const double expectedAntipodeKm = expectedAntipodeM * 0.001;
+    const double expectedTsunamiSpeedMs = std::sqrt(physics::Gravity * 4000.0);
+    const double expectedTsunamiEtaSec = expectedAntipodeM / expectedTsunamiSpeedMs - 1000.0;
+    const double expectedQuakeEtaSec = expectedAntipodeM / 3500.0 - 1000.0;
+
+    requireNear(events[0].distanceKm, expectedAntipodeKm, 1.0e-6, "antipodal M8.4 quake distance pi*R");
+    require(events[0].hasEta && !events[0].arrived, "antipodal M8.4 quake wave still propagating at t=1000s");
+    requireNear(events[0].etaSeconds, expectedQuakeEtaSec, 1.0e-3, "antipodal M8.4 quake seismic ETA");
+
+    requireNear(events[1].angularDistRad, std::numbers::pi, 1.0e-9, "antipodal tsunami angular distance pi");
+    requireNear(events[1].distanceKm, expectedAntipodeKm, 1.0e-6, "antipodal tsunami great-circle distance pi*R");
+    require(events[1].hasEta && !events[1].arrived, "antipodal tsunami still propagating at t=1000s");
+    requireNear(events[1].etaSeconds, expectedTsunamiEtaSec, 1.0e-3,
+                "antipodal tsunami shallow-water ETA = pi*R / sqrt(g * 4000m) - elapsed");
+
+    requireNear(events[3].angularDistRad, std::numbers::pi, 1.0e-9, "antipodal eruption angular distance pi");
+    requireNear(events[3].distanceKm, expectedAntipodeKm, 1.0e-6, "antipodal eruption distance pi*R");
+
+    // Advance calendar past tsunami arrival and verify arrived state.
+    world.instant.seconds = expectedAntipodeM / expectedTsunamiSpeedMs + 120.0;
+    const auto arrivedEvs = planet::queryActiveGlobalEvents(world, observer);
+    bool foundArrivedTsunami = false;
+    for (const auto& e : arrivedEvs) {
+        if (e.kind == planet::ActiveGlobalEventKind::Tsunami && e.arrived && e.etaSeconds == 0.0) {
+            foundArrivedTsunami = true;
+        }
+    }
+    require(foundArrivedTsunami, "propagating tsunami transitions to arrived=true with etaSeconds=0 after travel time");
+}
+
 } // namespace
 
 void testSurfaceEventsBenchmarks() {
     checkCollinsImpactScalingAndAirblast();
     checkVolcanicOpticsGaussianIntegral();
     checkSeismologyJoynerBooreAndKanamori();
-    std::cout << "  [Papers] SurfaceEventsBenchmarks PASS (Collins05/Holsapple93 craters+I_f+Eq.55, VolcanicOptics Gaussian, Joyner-Boore81)\n";
+    checkDeepTimeShocksAndDeterminism();
+    checkActiveGlobalEventsAntipodalEruptionAndTsunami();
+    std::cout << "  [Papers] SurfaceEventsBenchmarks PASS (Collins05/Holsapple93 craters+I_f+Eq.55, VolcanicOptics Gaussian, Joyner-Boore81, EventLedger DeepTimeShocks + Antipodal ActiveGlobalEvents)\n";
 }
