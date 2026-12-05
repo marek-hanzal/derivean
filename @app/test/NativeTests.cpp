@@ -1,6 +1,7 @@
 #include "astronomy/constant/Sky.hpp"
 #include "calendar/type/Clock.hpp"
 #include "codec/fn/OpusDecode.hpp"
+#include "core/service/Workers.hpp"
 #include "cubes/type/CubeBatch.hpp"
 #include "game/type/Game.hpp"
 #include "input/type/InputState.hpp"
@@ -14,14 +15,17 @@
 #include "resource/fn/Resources.hpp"
 #include "runtime/fn/CheckpointCadence.hpp"
 #include "runtime/service/CheckpointStore.hpp"
+#include "runtime/service/WorldLoader.hpp"
 #include "scene/fn/FrameToAcoustics.hpp"
 #include "service/AudioEngine.hpp"
 #include "sky/fn/SkyLight.hpp"
 #include "sky/type/CelestialFX.hpp"
 #include "planet/fn/Checkpoint.hpp"
+#include "planet/fn/GlobeMesh.hpp"
 #include "planet/fn/Planet.hpp"
 #include "planet/fn/WorldQuery.hpp"
 #include "planet/fn/WorldSnapshot.hpp"
+#include "terrain/fn/Terrain.hpp"
 #include "ui/fn/GlobeWeatherSummary.hpp"
 #include "ui/fn/InspectFormat.hpp"
 #include "ui/fn/WorldInputParse.hpp"
@@ -1263,6 +1267,198 @@ void testCheckpointCadenceAndSavedWorlds() {
     fs::remove_all(lruDir, ec);
 }
 
+void testClickToLandSpawnAccuracyAndLivePreview() {
+    using namespace derivean::app;
+    namespace fs = std::filesystem;
+
+    const fs::path landDir = fs::path(".out") / "test-click-to-land-native";
+    const fs::path liveDir = fs::path(".out") / "test-live-preview-native";
+    std::error_code ec;
+    fs::remove_all(landDir, ec);
+    fs::remove_all(liveDir, ec);
+
+    // 1. Seed a production-profile planet with distinct continents, ocean, and coastlines at 100 Myr.
+    constexpr uint64_t kSeed = 779;
+    constexpr double kAgeYears = 100.0e6;
+    derivean::core::Workers pool(3);
+    derivean::planet::Planet seeded = derivean::planet::evolveStandardPlanet(kSeed, 0.0, &pool);
+    const auto& g = *seeded.grid;
+    const size_t n = size_t(g.cells);
+    seeded.time = kAgeYears;
+    seeded.pendingYears = 0.0;
+    seeded.nextStepYears = 0.0;
+    seeded.state.magmaOceanClosed = true;
+    seeded.climate.surfaceKelvin = 288.0;
+    seeded.ocean.surfaceWater = 0.50 * seeded.ledger.waterInventory;
+    seeded.ocean.marineCellM3.clear();
+    seeded.ocean.oceanWet.clear();
+    seeded.ocean.oceanMask.clear();
+    seeded.hydrology.freshwaterCellM3.assign(n, 0.0);
+    seeded.hydrology.freshwaterVolume = 0.0;
+    seeded.crust.magmaShare.assign(n, 0.0f);
+    seeded.lid.solidLid.assign(n, 70000.0f);
+    seeded.topography.elevation.assign(n, -4200.0f);
+    seeded.crust.felsic.assign(n, 0.0);
+    seeded.crust.basalt.assign(n, 0.0);
+    for (size_t i = 0; i < n; ++i) {
+        const auto u = g.centre[i];
+        // Two separated continents: NE hemisphere lobe and SW hemisphere lobe.
+        const double lobeA = u.x * 0.75 + u.y * 0.45 + u.z * 0.48;
+        const double lobeB = -u.x * 0.60 - u.y * 0.55 - u.z * 0.58;
+        const double peak = std::max(lobeA, lobeB);
+        const bool land = peak > 0.35;
+        const double elev = land ? (400.0 + 3200.0 * (peak - 0.35)) : (-4200.0 + 1800.0 * std::max(0.0, peak + 0.4));
+        seeded.topography.elevation[i] = float(elev);
+        seeded.crust.basalt[i] = 7000.0 * g.area[i];
+        seeded.crust.felsic[i] = land ? (34000.0 * g.area[i]) : 0.0;
+        seeded.crust.basement[i] = land ? derivean::petrology::Basement::Craton : derivean::petrology::Basement::Oceanic;
+    }
+    derivean::planet::syncPlanetRotationClock(seeded);
+    derivean::planet::publishPlanetSurface(seeded, &pool);
+
+    // Pick 4 distinct target directions: 2 inland sites (opposite hemispheres) + 2 coastal sites.
+    std::vector<std::pair<const char*, derivean::geometry::Vec3>> targets;
+    auto findSite = [&](bool wantCoastal, bool wantNorthEast) -> std::optional<derivean::geometry::Vec3> {
+        for (size_t i = 0; i < n; ++i) {
+            if (seeded.ocean.oceanWet[i] != 0 || double(seeded.topography.elevation[i]) <= seeded.ocean.seaLevel + 40.0) continue;
+            const auto u = g.centre[i];
+            if (wantNorthEast && !(u.x > 0.25 && u.z > 0.20)) continue;
+            if (!wantNorthEast && !(u.x < -0.25 && u.z < -0.20)) continue;
+            bool hasWetNb = false;
+            for (uint8_t k = 0; k < g.degree[i]; ++k) {
+                if (seeded.ocean.oceanWet[size_t(g.neighbors[i][k])] != 0) { hasWetNb = true; break; }
+            }
+            if (hasWetNb == wantCoastal) return u;
+        }
+        return std::nullopt;
+    };
+    const auto landNE = findSite(/*wantCoastal=*/false, /*wantNorthEast=*/true);
+    const auto landSW = findSite(/*wantCoastal=*/false, /*wantNorthEast=*/false);
+    const auto coastNE = findSite(/*wantCoastal=*/true, /*wantNorthEast=*/true);
+    const auto coastSW = findSite(/*wantCoastal=*/true, /*wantNorthEast=*/false);
+    expect(landNE.has_value() && landSW.has_value() && coastNE.has_value() && coastSW.has_value(),
+           "located distinct inland and coastal S^2 landing sites across both hemispheres");
+    if (landNE) targets.emplace_back("NE inland", *landNE);
+    if (landSW) targets.emplace_back("SW inland", *landSW);
+    if (coastNE) targets.emplace_back("NE coast", *coastNE);
+    if (coastSW) targets.emplace_back("SW coast", *coastSW);
+
+    {
+        CheckpointStore store(landDir, 8);
+        expect(store.save(seeded), "saved production-profile land/coast checkpoint for click-to-land test");
+    }
+
+    auto waitUntilPhase = [](WorldLoader& loader, LoaderPhase want, int timeoutMs = 15000) {
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeoutMs);
+        while (std::chrono::steady_clock::now() < deadline) {
+            if (loader.phase() == want) return true;
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
+        return loader.phase() == want;
+    };
+
+    // 2. Drive the full project -> raycast -> WorldLoader::landAt -> LoadedWorld::game->anchor.up path
+    //    across all 4 distinct inland & coastal sites.
+    {
+        WorldLoader loader(landDir, /*readDiskCache=*/true);
+        constexpr float kAspect = 16.0f / 9.0f;
+        for (size_t idx = 0; idx < targets.size(); ++idx) {
+            const auto [label, targetDir] = targets[idx];
+            loader.start(kSeed, kAgeYears, /*autoLand=*/false);
+            expect(waitUntilPhase(loader, LoaderPhase::PausedOnGlobe),
+                   "WorldLoader pauses on interactive globe from checkpoint");
+
+            // Aim camera with an intentional off-center offset so raycast exercises full perspective math.
+            derivean::render::GlobeView view{};
+            view.yaw = float(std::atan2(targetDir.y, targetDir.x)) + 0.14f;
+            view.pitch = std::clamp(float(std::asin(std::clamp(targetDir.z, -1.0, 1.0))) - 0.10f, -1.35f, 1.35f);
+            view.distance = 2.6f;
+
+            const auto projected = derivean::render::GlobeRenderer::project(targetDir, kAspect, view);
+            expect(projected.visible, "target landing site projects visibly onto 3D globe");
+            const auto clicked = derivean::render::GlobeRenderer::raycast(projected.normX, projected.normY, kAspect, view);
+            expect(clicked.has_value(), "globe click raycast hits S^2 at projected site");
+            if (!clicked) continue;
+
+            expect(loader.landAt(*clicked), "WorldLoader::landAt accepts clicked S^2 direction from PausedOnGlobe");
+
+            std::optional<WorldLoader::LoadedWorld> loaded;
+            const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(20);
+            while (std::chrono::steady_clock::now() < deadline) {
+                if ((loaded = loader.takeIfReady()).has_value()) break;
+                std::this_thread::sleep_for(std::chrono::milliseconds(5));
+            }
+            expect(loaded.has_value() && loaded->game != nullptr,
+                   "WorldLoader completes click-to-land transition and produces Game");
+            if (!loaded || !loaded->game) continue;
+
+            const derivean::geometry::Vec3 spawnedDir = derivean::geometry::normalized(loaded->game->anchor.up);
+            const derivean::geometry::Vec3 clickedUnit = derivean::geometry::normalized(*clicked);
+            const double exactDot = derivean::geometry::dot(spawnedDir, clickedUnit);
+            const double roundTripDot = derivean::geometry::dot(spawnedDir, targetDir);
+            const auto col = derivean::planet::samplePlanetTerrain(loaded->game->nature.sphere, spawnedDir);
+            const double minFeet = std::max(col.ground, derivean::terrain::waterSurface(col) - 1.3);
+            expect(exactDot > 1.0 - 1e-12,
+                   "Game spawn anchor.up matches WorldLoader::landAt(clickedDir) to 1e-12 on S^2");
+            expect(roundTripDot > 1.0 - 1e-6,
+                   "Full project -> raycast -> landAt -> spawn round-trip matches clicked land/coastal site");
+            expect(std::isfinite(loaded->game->spawn[1]) && loaded->game->spawn[1] >= minFeet,
+                   "Spawn vertical height sits cleanly on terrain/coastal surface without void drop");
+            (void)label;
+        }
+        loader.cancel();
+        loader.join();
+    }
+
+    // 3. Verify live mid-evolution buildPreviewGlobeMesh publication -> requestStop -> refined fullDetail -> landAt.
+    {
+        WorldLoader liveLoader(liveDir, /*readDiskCache=*/false);
+        liveLoader.start(780, 10.0e6, /*autoLand=*/false);
+
+        std::optional<LiveGlobeUpdate> preview;
+        const auto previewDeadline = std::chrono::steady_clock::now() + std::chrono::seconds(15);
+        while (std::chrono::steady_clock::now() < previewDeadline) {
+            if (auto upd = liveLoader.takeLiveGlobe()) {
+                if (!upd->fullDetail) {
+                    preview = std::move(upd);
+                    break;
+                }
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
+        expect(preview.has_value() && preview->planet != nullptr && !preview->fullDetail
+                   && preview->mesh.elevations.size() == size_t(preview->planet->grid->cells),
+               "WorldLoader streams 1:1 buildPreviewGlobeMesh update during live evolution");
+
+        liveLoader.requestStop();
+        expect(waitUntilPhase(liveLoader, LoaderPhase::PausedOnGlobe, 20000),
+               "WorldLoader::requestStop finishes current committed step and enters PausedOnGlobe");
+
+        std::optional<LiveGlobeUpdate> finalUpdate;
+        if (auto upd = liveLoader.takeLiveGlobe()) finalUpdate = std::move(upd);
+        expect(finalUpdate.has_value() && finalUpdate->fullDetail && preview.has_value()
+                   && finalUpdate->mesh.elevations.size() > preview->mesh.elevations.size(),
+               "Stopping live evolution publishes refined full-detail buildGlobeMesh");
+
+        const derivean::geometry::Vec3 stopLandDir = derivean::geometry::normalized({0.35, -0.70, 0.62});
+        expect(liveLoader.landAt(stopLandDir), "WorldLoader::landAt succeeds immediately after requestStop");
+        std::optional<WorldLoader::LoadedWorld> stoppedWorld;
+        const auto landDeadline = std::chrono::steady_clock::now() + std::chrono::seconds(20);
+        while (std::chrono::steady_clock::now() < landDeadline) {
+            if ((stoppedWorld = liveLoader.takeIfReady()).has_value()) break;
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
+        expect(stoppedWorld.has_value() && stoppedWorld->game != nullptr
+                   && derivean::geometry::dot(stoppedWorld->game->anchor.up, stopLandDir) > 1.0 - 1e-12,
+               "Stop & Land spawns accurately at clicked S^2 direction");
+        liveLoader.cancel();
+        liveLoader.join();
+    }
+
+    fs::remove_all(landDir, ec);
+    fs::remove_all(liveDir, ec);
+}
+
 } // namespace
 
 int main() {
@@ -1285,8 +1481,9 @@ int main() {
     testAsyncGameRetryCausality();
     testStartupMenuAndNoLiveSpeedUp();
     testCheckpointCadenceAndSavedWorlds();
+    testClickToLandSpawnAccuracyAndLivePreview();
     if (gFailures == 0) {
-        std::printf("All DeRivean native C++20 tests PASSED (19 suites, 0 failures).\n");
+        std::printf("All DeRivean native C++20 tests PASSED (20 suites, 0 failures).\n");
         return 0;
     }
     std::fprintf(stderr, "%d test assertions FAILED.\n", gFailures);

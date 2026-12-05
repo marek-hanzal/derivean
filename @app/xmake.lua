@@ -141,7 +141,7 @@ target("derivean-tests")
         set_policy("build.optimization.lto", true)
     end
     add_files("test/NativeTests.cpp", "src/calendar/fn/CalendarFormat.cpp", "src/input/fn/Input.cpp",
-              "src/runtime/service/CheckpointStore.cpp",
+              "src/runtime/service/CheckpointStore.cpp", "src/runtime/service/WorldLoader.cpp",
               "src/ui/fn/GlobeWeatherSummary.cpp", "src/ui/fn/InspectFormat.cpp", "src/ui/fn/WorldInputParse.cpp")
     add_includedirs("src")
     add_deps("derivean-engine", "derivean-render", "derivean-audio", "derivean")

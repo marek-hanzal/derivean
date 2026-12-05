@@ -1,4 +1,4 @@
-// Cohesive background world evolution, live 3D globe preview streaming, disk checkpointing, and landing orchestrator (604 lines).
+// Cohesive background world evolution, live 3D globe preview streaming, disk checkpointing, and landing orchestrator (627 lines).
 #include "runtime/service/WorldLoader.hpp"
 
 #include "core/service/Workers.hpp"
@@ -22,7 +22,8 @@
 namespace derivean::app {
 namespace {
 
-constexpr double kLiveGlobeIntervalSec = 0.28;
+// Target ~5 Hz (200 ms) mid-evolution live globe preview cadence (4-6 Hz band).
+constexpr double kLiveGlobeIntervalSec = 0.20;
 
 bool isCheckpointCacheDisabledByEnv() {
     const char* val = std::getenv("DERIVEAN_DISABLE_CHECKPOINT_CACHE");
@@ -174,13 +175,20 @@ void WorldLoader::launchEvolutionLocked(Request request, std::shared_ptr<const p
         };
 
         auto publishGlobe = [&](const planet::Planet& pl, core::Workers* pool, bool fullDetail) {
-            planet::GlobeMeshData mesh = planet::buildGlobeMesh(pl, pool, fullDetail);
+            planet::GlobeMeshData mesh = fullDetail
+                ? planet::buildGlobeMesh(pl, pool, /*subdivide=*/true)
+                : planet::buildPreviewGlobeMesh(pl, pool);
             auto snap = fullDetail
                 ? std::make_shared<const planet::Planet>(pl)
                 : planet::makeGlobePreviewSnapshot(pl);
-            std::lock_guard lock(mutex_);
-            if (!discarded_ && !cancel_.load(std::memory_order_relaxed)) {
-                liveGlobe_ = LiveGlobeUpdate{std::move(mesh), std::move(snap), fullDetail};
+            // Latest-only preview slot: overwrite any unconsumed preview and drop it outside the lock
+            // so the UI render loop never stalls on heap teardown under `mutex_`.
+            std::optional<LiveGlobeUpdate> dropped;
+            {
+                std::lock_guard lock(mutex_);
+                if (!discarded_ && !cancel_.load(std::memory_order_relaxed)) {
+                    dropped = std::exchange(liveGlobe_, LiveGlobeUpdate{std::move(mesh), std::move(snap), fullDetail});
+                }
             }
         };
 
@@ -258,15 +266,8 @@ void WorldLoader::launchEvolutionLocked(Request request, std::shared_ptr<const p
                             if (!request.autoLand) {
                                 const auto now = std::chrono::steady_clock::now();
                                 if (std::chrono::duration<double>(now - lastMeshAt).count() >= kLiveGlobeIntervalSec) {
-                                    bool pendingUnconsumed = false;
-                                    {
-                                        std::lock_guard lock(mutex_);
-                                        pendingUnconsumed = liveGlobe_.has_value();
-                                    }
-                                    if (!pendingUnconsumed) {
-                                        publishGlobe(*p.planet, &pool, /*fullDetail=*/false);
-                                        lastMeshAt = std::chrono::steady_clock::now();
-                                    }
+                                    publishGlobe(*p.planet, &pool, /*fullDetail=*/false);
+                                    lastMeshAt = std::chrono::steady_clock::now();
                                 }
                             }
                             const double stepAge = p.currentYears;
@@ -320,9 +321,13 @@ void WorldLoader::launchEvolutionLocked(Request request, std::shared_ptr<const p
                                      planet::geologyFailureReasonLabel(curSum.lastGeologyStatus.reason));
                     }
                     if (!request.autoLand || stopped || geologyHalted) {
-                        std::lock_guard lock(mutex_);
-                        if (!discarded_ && !cancel_.load(std::memory_order_relaxed)) {
-                            liveGlobe_ = LiveGlobeUpdate{finalMesh, finalPlanet, /*fullDetail=*/true};
+                        LiveGlobeUpdate fullUpdate{finalMesh, finalPlanet, /*fullDetail=*/true};
+                        std::optional<LiveGlobeUpdate> dropped;
+                        {
+                            std::lock_guard lock(mutex_);
+                            if (!discarded_ && !cancel_.load(std::memory_order_relaxed)) {
+                                dropped = std::exchange(liveGlobe_, std::move(fullUpdate));
+                            }
                         }
                     }
 

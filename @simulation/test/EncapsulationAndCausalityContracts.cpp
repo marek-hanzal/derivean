@@ -1,4 +1,5 @@
 #include "astronomy/constant/Sky.hpp"
+#include "core/fn/ByteCodec.hpp"
 #include "core/service/Workers.hpp"
 #include "geometry/constant/Sphere.hpp"
 #include "grid/type/PlanetaryGrids.hpp"
@@ -7,6 +8,7 @@
 #include "ocean/fn/Marine.hpp"
 #include "planet/fn/Checkpoint.hpp"
 #include "planet/fn/DeepEarthContext.hpp"
+#include "planet/fn/GlobeMesh.hpp"
 #include "planet/fn/Planet.hpp"
 #include "planet/fn/PlanetInternal.hpp"
 #include "planet/fn/PlanetWater.hpp"
@@ -24,6 +26,8 @@
 #include "weather/fn/SpectralAir.hpp"
 
 #include <algorithm>
+#include <atomic>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
@@ -1545,6 +1549,202 @@ void testProductionAuditWiringContracts() {
     }
 }
 
+void testL6PreviewGlobeMeshBenchmarkAndDeterminism() {
+    core::Workers workers4(3); // caller + 3 workers = 4 threads
+    planet::Planet p6 = planet::evolvePlanet(1234, 0.0, grid::PlanetaryGridSpec::fineTectonic(), &workers4);
+    const size_t n = size_t(p6.grid->cells);
+    expect(n == 40962, "L6 fineTectonic planet has exactly 40,962 vertices", double(n), 40962.0);
+
+    // Populate diverse realistic physical fields across all 40,962 L6 cells so every preview branch
+    // (ocean, continental crust, ice sheets, snow, sediment, lava, magma, tectonics, ocean flow) executes.
+    p6.ocean.surfaceWater = 1.33e18;
+    p6.ocean.seaLevel = 0.0;
+    p6.climate.surfaceKelvin = 288.0;
+    p6.ocean.oceanWet.assign(n, 0);
+    p6.ocean.seaSurfaceTemp.assign(n, 285.0f);
+    p6.ocean.seaIce.assign(n, 0.0f);
+    p6.ocean.oceanUpwelling.assign(n, 0.0f);
+    p6.ocean.oceanCurrent.assign(n, geometry::Vec3{});
+    p6.topography.curvature.assign(n, 0.0f);
+    p6.topography.macroGrad.assign(n, geometry::Vec3{});
+    p6.crust.magmaticCrust.resize(n);
+    p6.ice.thicknessM.assign(n, 0.0f);
+    for (size_t i = 0; i < n; ++i) {
+        const geometry::Vec3 u = p6.grid->centre[i];
+        const double area = p6.grid->area[i];
+        const bool land = (u.x * 0.7 + u.y * 0.5 + u.z * 0.3) > 0.12;
+        p6.topography.elevation[i] = land ? float(400.0 + 3200.0 * std::max(0.0, u.x + u.z * 0.4))
+                                          : float(-3400.0 + 1800.0 * u.y);
+        p6.ocean.oceanWet[i] = land ? 0 : 1;
+        p6.crust.felsic[i] = land ? (32000.0 * area) : 0.0;
+        p6.crust.basalt[i] = 7000.0 * area;
+        p6.crust.sediment[i] = (land && (i % 3 == 0)) ? (45.0 * area) : (120.0 * area);
+        p6.crust.basaltSediment[i] = (i % 5 == 0) ? (15.0 * area) : 0.0;
+        p6.crust.magmaShare[i] = (i % 97 == 0) ? 0.65f : 0.0f;
+        p6.lid.solidLid[i] = (i % 97 == 0) ? 0.0f : 65000.0f;
+        p6.lid.divergence[i] = float((double(int(i % 19) - 9)) * 1.0e-9);
+        p6.lid.shearRate[i] = float((double(i % 11)) * 1.2e-9);
+        p6.crust.basement[i] = land ? petrology::Basement::Craton : petrology::Basement::Oceanic;
+        p6.climate.temperature[i] = float(302.0 - 48.0 * std::abs(u.z));
+        p6.climate.precipitation[i] = float(0.25 + 1.4 * std::max(0.0, 1.0 - std::abs(u.z)));
+        p6.topography.curvature[i] = float((double(int(i % 17) - 8)) * 1.0e-8);
+        p6.topography.macroGrad[i] = {0.01 * u.y, -0.01 * u.x, 0.005 * u.z};
+        if (land && std::abs(u.z) > 0.85) p6.ice.thicknessM[i] = 1200.0f;
+        if (!land) {
+            p6.ocean.seaSurfaceTemp[i] = float(300.0 - 30.0 * std::abs(u.z));
+            p6.ocean.seaIce[i] = std::abs(u.z) > 0.88 ? 0.85f : 0.0f;
+            p6.ocean.oceanCurrent[i] = {-0.3 * u.y, 0.3 * u.x, 0.0};
+            p6.ocean.oceanUpwelling[i] = 2.0e-6f;
+        }
+        if (i % 251 == 0) {
+            p6.crust.magmaticCrust[i].lava.volume = 5.0e9;
+            p6.crust.magmaticCrust[i].lava.enthalpy = 5.0e18;
+        }
+    }
+
+    // Warm the cached L6 topology once (matches live evolution where topology is built once per session).
+    const auto warm = planet::buildPreviewGlobeMesh(p6, &workers4);
+    expect(warm.elevations.size() == 40962 && warm.indices.size() == 81920 * 3,
+           "buildPreviewGlobeMesh warms L6 topology with 40,962 vertices and 81,920 triangles");
+
+    // Time 4-thread and 1-thread L6 preview builds.
+    constexpr int kIters = 7;
+    double bestMs4 = 1e9;
+    double sumMs4 = 0.0;
+    planet::GlobeMeshData mesh4;
+    for (int it = 0; it < kIters; ++it) {
+        const auto t0 = std::chrono::steady_clock::now();
+        mesh4 = planet::buildPreviewGlobeMesh(p6, &workers4);
+        const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+        bestMs4 = std::min(bestMs4, ms);
+        sumMs4 += ms;
+    }
+    const double avgMs4 = sumMs4 / double(kIters);
+
+    const auto t0Single = std::chrono::steady_clock::now();
+    const planet::GlobeMeshData mesh1 = planet::buildPreviewGlobeMesh(p6, nullptr);
+    const double ms1 = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0Single).count();
+
+    std::cerr << "    [P1-2 bench] L6 buildPreviewGlobeMesh (40,962 verts): 4-thread avg="
+              << avgMs4 << " ms (best=" << bestMs4 << " ms), 1-thread=" << ms1 << " ms\n";
+
+    expect(avgMs4 < 5.0, "L6 buildPreviewGlobeMesh 4-thread avg < 5.0 ms", avgMs4, 5.0);
+    expect(mesh4.positions.size() == 40962 * 3 && mesh4.normals.size() == 40962 * 3
+               && mesh4.elevations.size() == 40962 && mesh4.waterLevel.size() == 40962
+               && mesh4.crust.size() == 40962 && mesh4.meltShare.size() == 40962
+               && mesh4.tectonics.size() == 40962 * 3 && mesh4.diagnostics.size() == 40962 * 4
+               && mesh4.oceanFlow.size() == 40962 * 4 && mesh4.colors.size() == 40962 * 3
+               && mesh4.indices.size() == 81920 * 3,
+           "L6 preview globe mesh sizes match 40,962 vertices and 81,920 triangles");
+
+    auto allFinite = [](const std::vector<float>& v) {
+        for (float x : v) {
+            if (!std::isfinite(x)) return false;
+        }
+        return true;
+    };
+    expect(allFinite(mesh4.positions) && allFinite(mesh4.normals) && allFinite(mesh4.elevations)
+               && allFinite(mesh4.waterLevel) && allFinite(mesh4.crust) && allFinite(mesh4.meltShare)
+               && allFinite(mesh4.tectonics) && allFinite(mesh4.diagnostics) && allFinite(mesh4.oceanFlow)
+               && allFinite(mesh4.colors),
+           "all L6 preview globe mesh attributes are finite");
+
+    bool validRanges = true;
+    for (size_t i = 0; i < 40962; ++i) {
+        const float nx = mesh4.normals[i * 3 + 0];
+        const float ny = mesh4.normals[i * 3 + 1];
+        const float nz = mesh4.normals[i * 3 + 2];
+        const float nLen = std::sqrt(nx * nx + ny * ny + nz * nz);
+        if (std::abs(nLen - 1.0f) > 1e-3f) validRanges = false;
+        if (mesh4.meltShare[i] < 0.0f || mesh4.meltShare[i] > 1.0f) validRanges = false;
+        for (int c = 0; c < 3; ++c) {
+            const float rgb = mesh4.colors[i * 3 + c];
+            if (rgb < -1e-5f || rgb > 1.0f + 1e-5f) validRanges = false;
+        }
+    }
+    expect(validRanges, "L6 preview globe normals are unit length and meltShare/colors are bounded in [0, 1]");
+
+    // 1-vs-4 bit-exact equality across every attribute vector and scalar header field.
+    expect(mesh1.positions == mesh4.positions && mesh1.normals == mesh4.normals
+               && mesh1.elevations == mesh4.elevations && mesh1.waterLevel == mesh4.waterLevel
+               && mesh1.crust == mesh4.crust && mesh1.meltShare == mesh4.meltShare
+               && mesh1.tectonics == mesh4.tectonics && mesh1.diagnostics == mesh4.diagnostics
+               && mesh1.oceanFlow == mesh4.oceanFlow && mesh1.colors == mesh4.colors
+               && mesh1.indices == mesh4.indices && mesh1.radius == mesh4.radius
+               && mesh1.seaLevel == mesh4.seaLevel && mesh1.surfaceKelvin == mesh4.surfaceKelvin,
+           "buildPreviewGlobeMesh is 100% bit-exact across 1 vs 4 threads");
+
+    const planet::GlobeMeshData coarse4 = planet::buildGlobeMesh(p6, planet::GlobeMeshQuality::Coarse, &workers4);
+    expect(coarse4.elevations == mesh4.elevations && coarse4.colors == mesh4.colors
+               && coarse4.normals == mesh4.normals && coarse4.indices == mesh4.indices,
+           "buildGlobeMesh(Coarse) delegates bit-identically to buildPreviewGlobeMesh");
+}
+
+void testBitExactStopEarlyVsDirectRun() {
+    core::Workers workers(3);
+    const auto spec = grid::PlanetaryGridSpec::fromLevels(2, 2, 4);
+    constexpr uint64_t kSeed = 4242;
+    constexpr double kFullTarget = 50.0e6;
+    constexpr int kStopAfterSteps = 5;
+
+    // Path A: evolvePlanet stopped early at committed step 5 via cancel (simulating Stop & Land).
+    std::atomic<bool> cancelA{false};
+    int committedStepsA = 0;
+    planet::Planet stoppedA = planet::evolvePlanet(
+        kSeed, kFullTarget, spec, &workers,
+        [&](const planet::EvolutionProgress& p) {
+            if (p.currentYears > 0.0 && ++committedStepsA >= kStopAfterSteps) {
+                cancelA.store(true, std::memory_order_relaxed);
+            }
+        },
+        &cancelA);
+    planet::resetPlanetPendingYears(stoppedA);
+    planet::syncPlanetRotationClock(stoppedA);
+    planet::publishPlanetSurface(stoppedA, &workers);
+
+    // Path B: WorldLoader's exact evolve(0) -> seekPlanet(target, ..., &cancel) -> publishPlanetSurface flow.
+    planet::Planet p0 = planet::evolvePlanet(kSeed, 0.0, spec, &workers);
+    std::atomic<bool> cancelB{false};
+    int committedStepsB = 0;
+    planet::Planet stoppedB = planet::seekPlanet(
+        p0, kFullTarget, &workers,
+        [&](const planet::EvolutionProgress& p) {
+            if (p.currentYears > 0.0 && ++committedStepsB >= kStopAfterSteps) {
+                cancelB.store(true, std::memory_order_relaxed);
+            }
+        },
+        &cancelB);
+    planet::resetPlanetPendingYears(stoppedB);
+    planet::syncPlanetRotationClock(stoppedB);
+    planet::publishPlanetSurface(stoppedB, &workers);
+
+    // Path C: Direct fresh evolution to the exact stopped committed epoch `stoppedA.time`.
+    expect(stoppedA.time > 0.0 && stoppedA.time < kFullTarget && stoppedA.time == stoppedB.time,
+           "stop-early halts cleanly at an intermediate committed step < target age",
+           stoppedA.time, stoppedB.time);
+    const planet::Planet direct = planet::evolvePlanet(kSeed, stoppedA.time, spec, &workers);
+
+    const std::vector<uint8_t> bytesA = planet::serializePlanet(stoppedA);
+    const std::vector<uint8_t> bytesB = planet::serializePlanet(stoppedB);
+    const std::vector<uint8_t> bytesDirect = planet::serializePlanet(direct);
+    const uint32_t hashA = core::crc32Bytes(bytesA);
+    const uint32_t hashB = core::crc32Bytes(bytesB);
+    const uint32_t hashDirect = core::crc32Bytes(bytesDirect);
+
+    expect(!bytesA.empty() && bytesA == bytesDirect && hashA == hashDirect,
+           "stop-early evolvePlanet + publishPlanetSurface matches direct fresh evolvePlanet(stopped.time) bit-for-bit",
+           double(hashA), double(hashDirect));
+    expect(bytesB == bytesDirect && hashB == hashDirect,
+           "WorldLoader evolve(0)+seekPlanet stop-early matches direct fresh evolvePlanet(stopped.time) bit-for-bit",
+           double(hashB), double(hashDirect));
+
+    const auto prevA = planet::buildPreviewGlobeMesh(stoppedA, &workers);
+    const auto prevDirect = planet::buildPreviewGlobeMesh(direct, &workers);
+    expect(prevA.elevations == prevDirect.elevations && prevA.colors == prevDirect.colors
+               && prevA.normals == prevDirect.normals,
+           "preview globe mesh from stop-early planet matches direct run bit-for-bit");
+}
+
 } // namespace
 
 void testEncapsulationAndCausalityContracts() {
@@ -1560,5 +1760,9 @@ void testEncapsulationAndCausalityContracts() {
     testAuditStratigraphyCrossingPublishAndCheckpointContracts();
     std::cerr << "  [6] production audit wiring (hydrology fabric, volcanic ash debit/CO2/rev/weather, terrain ice)...\n";
     testProductionAuditWiringContracts();
+    std::cerr << "  [7] L6 preview globe mesh benchmark (<5 ms) & 1-vs-4 bit-exact determinism...\n";
+    testL6PreviewGlobeMeshBenchmarkAndDeterminism();
+    std::cerr << "  [8] bit-exact stop-early vs direct-run full-state parity...\n";
+    testBitExactStopEarlyVsDirectRun();
     std::cerr << "  [MR-2] Encapsulation, causal weather/geology split, snapshot/patch & semantic checkpoints PASS\n";
 }

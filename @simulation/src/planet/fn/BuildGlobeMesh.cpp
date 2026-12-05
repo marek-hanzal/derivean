@@ -34,6 +34,7 @@ int globeSubdivideSteps(const grid::IcoGrid& grid, GlobeMeshQuality quality) {
 } // namespace
 
 GlobeMeshData buildGlobeMesh(const Planet& planet, GlobeMeshQuality quality, core::Workers* workers) {
+    if (quality == GlobeMeshQuality::Coarse) return buildPreviewGlobeMesh(planet, workers);
     const grid::IcoGrid& grid = *planet.grid;
     const int subdivideSteps = globeSubdivideSteps(grid, quality);
     const auto topoPtr = cachedGlobeTopology(grid, subdivideSteps);
