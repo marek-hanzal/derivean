@@ -19,13 +19,15 @@ void gatherImpl(const CrustTransportContext& ctx, const grid::IcoGrid& mesh,
                 const CrustTransportGeometry& geometry,
                 const std::size_t* activeCoreHosts, std::size_t activeCoreCount,
                 bool hasLid, bool hasAltered, bool hasMelt, bool hasCraton, bool hasFaultSlip,
-                bool hasFabric, core::Workers* workers, CrustTransportWorkspace& ws) {
+                bool hasFabric, bool hasGrainShares, core::Workers* workers, CrustTransportWorkspace& ws) {
     forTransportCells(mesh, workers, [&](int begin, int end) {
         for (int i = begin; i < end; ++i) {
             const std::size_t idx = std::size_t(i);
             const double invA = geometry.invArea[idx];
             const bool stationary = ws.outflow[idx] == 0.0;
             ColumnCore acc = stationary ? ws.stateCore[idx] : ws.remCore[idx];
+            std::array<double, 4> accGrain{};
+            if (hasGrainShares) accGrain = stationary ? ws.stateGrainVol[idx] : ws.remGrainVol[idx];
             ColumnMelt accMelt{};
             bool anyMelt = false;
             if (hasMelt && ws.cellHasMelt[idx]) {
@@ -68,6 +70,10 @@ void gatherImpl(const CrustTransportContext& ctx, const grid::IcoGrid& mesh,
                         acc.tracers.sedimentPoreWater += se.tracers.sedimentPoreWater;
                         acc.tracers.granulite += se.tracers.granulite;
                     }
+                    if (hasGrainShares) {
+                        const auto& sg = ws.shippedGrainVol[e];
+                        for (std::size_t c = 0; c < 4; ++c) accGrain[c] += sg[c];
+                    }
                     if (hasMelt && ws.edgeHasMelt[e]) {
                         const ColumnMelt& sm = ws.shippedMelt[e];
                         for (std::size_t m = 0; m < 3; ++m) {
@@ -102,6 +108,18 @@ void gatherImpl(const CrustTransportContext& ctx, const grid::IcoGrid& mesh,
                 ctx.crust.basalt[idx] = basalt;
                 ctx.crust.sediment[idx] = acc.stock[FelsicSediment];
                 ctx.crust.basaltSediment[idx] = acc.stock[BasaltSediment];
+                if (hasGrainShares) {
+                    const double gSum = accGrain[0] + accGrain[1] + accGrain[2] + accGrain[3];
+                    if (gSum > 0.0 && (acc.stock[FelsicSediment] + acc.stock[BasaltSediment]) > 0.0) {
+                        const double invG = 1.0 / gSum;
+                        ctx.crust.surfaceGrainShares[idx] = {
+                            float(accGrain[0] * invG), float(accGrain[1] * invG),
+                            float(accGrain[2] * invG), float(accGrain[3] * invG),
+                        };
+                    } else {
+                        ctx.crust.surfaceGrainShares[idx] = {};
+                    }
+                }
                 if (hasLid) ctx.lid.solidLid[idx] = float(acc.stock[Lid] * invA);
                 if (hasAltered) ctx.crust.alteredCrust[idx] = {acc.tracers.shallowWater, acc.tracers.buriedWater, acc.stock[Residue], acc.tracers.sedimentPoreWater, acc.tracers.granulite};
                 ctx.crust.crustAge[idx] = basalt > 0.0 ? float(acc.tracers.ageMoment / basalt) : 0.0f;
@@ -146,6 +164,7 @@ void gatherImpl(const CrustTransportContext& ctx, const grid::IcoGrid& mesh,
                         ? std::clamp(acc.tracers.faultSlipMoment / nextSup, 0.0, 1.0) : 0.0;
                 }
                 if (hasFabric) gatherFabricColumn(mesh, i, stationary, nextSup, false, ws, nullptr);
+                if (hasGrainShares) ws.nextStateGrainVol[idx] = accGrain;
                 if (hasMelt) {
                     const bool meltAlive = anyMelt && (
                         accMelt.volume[0] > 0.0 || accMelt.volume[1] > 0.0 || accMelt.volume[2] > 0.0 ||
@@ -175,14 +194,14 @@ void gatherTransportStep(const CrustTransportContext& ctx, const grid::IcoGrid& 
                          const CrustTransportGeometry& geometry,
                          const std::size_t* activeCoreHosts, std::size_t activeCoreCount,
                          bool hasLid, bool hasAltered, bool hasMelt, bool hasCraton, bool hasFaultSlip,
-                         bool hasFabric, bool withExchange, bool finalStep,
+                         bool hasFabric, bool hasGrainShares, bool withExchange, bool finalStep,
                          core::Workers* workers, CrustTransportWorkspace& ws) {
     if (finalStep) {
-        if (withExchange) gatherImpl<true, true>(ctx, mesh, geometry, activeCoreHosts, activeCoreCount, hasLid, hasAltered, hasMelt, hasCraton, hasFaultSlip, hasFabric, workers, ws);
-        else gatherImpl<false, true>(ctx, mesh, geometry, activeCoreHosts, activeCoreCount, hasLid, hasAltered, hasMelt, hasCraton, hasFaultSlip, hasFabric, workers, ws);
+        if (withExchange) gatherImpl<true, true>(ctx, mesh, geometry, activeCoreHosts, activeCoreCount, hasLid, hasAltered, hasMelt, hasCraton, hasFaultSlip, hasFabric, hasGrainShares, workers, ws);
+        else gatherImpl<false, true>(ctx, mesh, geometry, activeCoreHosts, activeCoreCount, hasLid, hasAltered, hasMelt, hasCraton, hasFaultSlip, hasFabric, hasGrainShares, workers, ws);
     } else {
-        if (withExchange) gatherImpl<true, false>(ctx, mesh, geometry, activeCoreHosts, activeCoreCount, hasLid, hasAltered, hasMelt, hasCraton, hasFaultSlip, hasFabric, workers, ws);
-        else gatherImpl<false, false>(ctx, mesh, geometry, activeCoreHosts, activeCoreCount, hasLid, hasAltered, hasMelt, hasCraton, hasFaultSlip, hasFabric, workers, ws);
+        if (withExchange) gatherImpl<true, false>(ctx, mesh, geometry, activeCoreHosts, activeCoreCount, hasLid, hasAltered, hasMelt, hasCraton, hasFaultSlip, hasFabric, hasGrainShares, workers, ws);
+        else gatherImpl<false, false>(ctx, mesh, geometry, activeCoreHosts, activeCoreCount, hasLid, hasAltered, hasMelt, hasCraton, hasFaultSlip, hasFabric, hasGrainShares, workers, ws);
     }
 }
 

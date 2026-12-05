@@ -73,17 +73,22 @@ struct EntrainedLoad {
 };
 
 // Partition a scalar rock volume across the 4 grain classes with exact mass conservation
-// (sum == volume to machine epsilon by assigning the exact residual to the coarsest class).
+// (sum == volume to machine epsilon by assigning the exact residual to the coarsest active class).
 inline void addPartitionedGrain(std::array<double, GrainClassCount>& dst, double volume,
                                 const std::array<double, GrainClassCount>& shares) noexcept {
     if (!(volume > 0.0)) return;
+    size_t lastActive = GrainClassCount - 1;
+    for (size_t c = GrainClassCount; c-- > 0;) {
+        if (shares[c] > 0.0) { lastActive = c; break; }
+    }
     double rem = volume;
-    for (size_t c = 0; c + 1 < GrainClassCount; ++c) {
+    for (size_t c = 0; c < GrainClassCount; ++c) {
+        if (c == lastActive || !(shares[c] > 0.0)) continue;
         const double part = std::min(rem, volume * shares[c]);
         dst[c] += part;
         rem -= part;
     }
-    dst[GrainClassCount - 1] += std::max(0.0, rem);
+    dst[lastActive] += std::max(0.0, rem);
 }
 
 inline SedimentLoad addLoad(const SedimentLoad& a, const SedimentLoad& b) noexcept {

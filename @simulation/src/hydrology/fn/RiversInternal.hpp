@@ -30,7 +30,7 @@ struct RiverWorkspace {
     std::vector<uint8_t> visited;
     std::vector<int32_t> lakeOf, pondOf;
     std::vector<LakeBasin> lakes;
-    std::vector<SedimentLoad> load, marineMouthLoad, sinkRingSpill, hillDep, depositedLoad;
+    std::vector<SedimentLoad> load, marineMouthLoad, sinkRingSpill, hillDep, depositedLoad, transportedLoad;
     std::vector<double> marineMouthQ;
     std::vector<uint32_t> dirtySpillCells, activeMouths;
 };
@@ -147,6 +147,9 @@ void routeGlacialCell(HydrologyContext& ctx, RiverWorkspace& ws, size_t i, int32
                       double dtYears, const SedimentLoad& incoming, tectonics::SurfaceExchange* transfers,
                       EntrainedLoad& entrained, SedimentLoad& outgoing, double& releasedWater);
 
+std::array<double, GrainClassCount> coverGrainSharesAt(const HydrologyContext& ctx, size_t cell, bool basalt);
+void recordSurfaceGrainDeposit(HydrologyContext& ctx, size_t cell, double priorFelsic, double priorBasalt,
+                               const SedimentLoad& dep);
 void depositRiverLoad(HydrologyContext& ctx, RiverWorkspace& ws, size_t i, int32_t below,
                       const SedimentLoad& laid, tectonics::SurfaceExchange* transfers);
 void flushSinkRingSpill(HydrologyContext& ctx, RiverWorkspace& ws, std::span<tectonics::SurfaceExchange> exchange);

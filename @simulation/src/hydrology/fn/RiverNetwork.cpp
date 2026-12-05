@@ -33,6 +33,7 @@ RiverNetwork& routeWater(HydrologyContext& ctx, double dtYears, bool settling,
     if (!settling) {
         ctx.hydrology.riverDischarge.assign(n, 0.0f);
         ctx.hydrology.riverLevel.assign(n, float(ocean::DryWaterLevel));
+        ctx.hydrology.downstreamCell.assign(n, -1);
     }
     if (ctx.hydrology.freshwaterLevel.empty()) ctx.hydrology.freshwaterLevel.assign(n, ocean::DryWaterLevel);
     if (ctx.ocean.surfaceWater <= 0.0 || n == 0) return flow;

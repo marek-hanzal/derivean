@@ -38,6 +38,7 @@ void routeMarineMouths(HydrologyContext& ctx, RiverWorkspace& ws, double dtYears
         const double priorF = ctx.crust.sediment[cell], priorB = ctx.crust.basaltSediment[cell];
         ctx.crust.sediment[cell] = priorF + f;
         ctx.crust.basaltSediment[cell] = priorB + b;
+        recordSurfaceGrainDeposit(ctx, cell, priorF, priorB, dep);
         if (!exchange.empty()) {
             exchange[cell].depositedM3[0] += ctx.crust.sediment[cell] - priorF;
             exchange[cell].depositedM3[1] += ctx.crust.basaltSediment[cell] - priorB;
@@ -142,6 +143,8 @@ void routeMarineMouths(HydrologyContext& ctx, RiverWorkspace& ws, double dtYears
                             ? 0.0 : ctx.crust.alteredCrust[cur].residue + ctx.crust.alteredCrust[cur].granulite;
                         const auto priorStocks = std::array{ctx.crust.felsic[cur], ctx.crust.basalt[cur] + priorRes,
                                                             ctx.crust.sediment[cur], ctx.crust.basaltSediment[cur]};
+                        const auto felsicCoverShares = coverGrainSharesAt(ctx, cur, false);
+                        const auto basaltCoverShares = coverGrainSharesAt(ctx, cur, true);
                         const auto coverCut = tectonics::cutCover(ctx.crust, cur, wantedMud);
                         const double remFrac = std::clamp((wantedMud - coverCut.volume) / wantedMud, 0.0, 1.0);
                         const double remDrop = std::max(0.0, bestDrop - coverCut.volume / area);
@@ -157,8 +160,8 @@ void routeMarineMouths(HydrologyContext& ctx, RiverWorkspace& ws, double dtYears
                             for (size_t part = 0; part < 4; ++part)
                                 exchange[cur].removedM3[part] += priorStocks[part] - afterStocks[part];
                         }
-                        addPartitionedGrain(carried.felsic, coverCut.felsic, FelsicCoverGrainShare);
-                        addPartitionedGrain(carried.basalt, coverCut.basalt, BasaltCoverGrainShare);
+                        addPartitionedGrain(carried.felsic, coverCut.felsic, felsicCoverShares);
+                        addPartitionedGrain(carried.basalt, coverCut.basalt, basaltCoverShares);
                         addPartitionedGrain(carried.felsic, rockCut.felsic, FelsicBedrockGrainShare);
                         addPartitionedGrain(carried.basalt, rockCut.basalt, BasaltBedrockGrainShare);
                         releasedWater += rockCut.water;

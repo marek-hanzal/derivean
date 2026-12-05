@@ -109,6 +109,7 @@ void moveCrust(const CrustTransportContext& ctx, std::span<const double> flux, d
     const bool hasCraton = !ctx.crust.cratonKeel.empty();
     const bool hasFaultSlip = ctx.tectonics.faultPlasticSlipM.size() == count;
     const bool hasFabric = ctx.tectonics.fabric.cells.size() == count;
+    const bool hasGrainShares = ctx.crust.surfaceGrainShares.size() == count;
     std::array<std::size_t, CoreHostCount> activeCoreHosts{};
     std::size_t activeCoreCount = 0;
     activeCoreHosts[activeCoreCount++] = Felsic;
@@ -128,7 +129,7 @@ void moveCrust(const CrustTransportContext& ctx, std::span<const double> flux, d
     {
         profile::ScopedTimer packTimer(prof ? &prof->ctPackUs : nullptr);
         packAndBuildTransportSweeps(ctx, mesh, geometry, flux, dtYears, step, steps, limitOutflow,
-                                    hasLid, hasAltered, hasMelt, hasCraton, hasFaultSlip, hasFabric, workers, ws);
+                                    hasLid, hasAltered, hasMelt, hasCraton, hasFaultSlip, hasFabric, hasGrainShares, workers, ws);
     }
     if (hasExchange) ws.nextExchange.resize(count);
 
@@ -138,20 +139,21 @@ void moveCrust(const CrustTransportContext& ctx, std::span<const double> flux, d
             forTransportCells(mesh, workers, [&](int begin, int end) {
                 for (int i = begin; i < end; ++i)
                     shipColumn(mesh, geometry, i, ws, activeCoreHosts.data(), activeCoreCount,
-                               hasLid, hasAltered, hasMelt, hasCraton, hasFaultSlip, hasFabric);
+                               hasLid, hasAltered, hasMelt, hasCraton, hasFaultSlip, hasFabric, hasGrainShares);
             });
         }
         const bool isFinal = (s + 1 == steps);
         {
             profile::ScopedTimer gatherTimer(prof ? &prof->ctGatherUs : nullptr);
             gatherTransportStep(ctx, mesh, geometry, activeCoreHosts.data(), activeCoreCount,
-                                hasLid, hasAltered, hasMelt, hasCraton, hasFaultSlip, hasFabric,
+                                hasLid, hasAltered, hasMelt, hasCraton, hasFaultSlip, hasFabric, hasGrainShares,
                                 hasExchange, isFinal, workers, ws);
             if (!isFinal) {
                 ws.stateCore.swap(ws.nextStateCore);
                 ws.stencil.swap(ws.nextStencil);
                 if (hasFaultSlip) ws.faultVal.swap(ws.nextFaultVal);
                 if (hasFabric) ws.stateFabric.swap(ws.nextStateFabric);
+                if (hasGrainShares) ws.stateGrainVol.swap(ws.nextStateGrainVol);
                 if (hasMelt) {
                     ws.stateMelt.swap(ws.nextStateMelt);
                     ws.cellHasMelt.swap(ws.nextCellHasMelt);

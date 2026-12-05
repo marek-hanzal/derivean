@@ -106,6 +106,8 @@ void erodeHillslopes(HydrologyContext& ctx, RiverWorkspace& ws, std::span<const 
                               ctx.crust.sediment[i], ctx.crust.basaltSediment[i]};
         };
         const auto prior = !exchange.empty() ? stocks() : std::array<double, 4>{};
+        const auto felsicCoverShares = preCover[i] > 0.0 ? coverGrainSharesAt(ctx, i, false) : FelsicCoverGrainShare;
+        const auto basaltCoverShares = preCover[i] > 0.0 ? coverGrainSharesAt(ctx, i, true) : BasaltCoverGrainShare;
         const auto coverCut = preCover[i] > 0.0
             ? tectonics::cutCover(ctx.crust, i, std::min(cutRequest, preCover[i])) : tectonics::SurfaceCut{};
         const double rockWanted = std::min(maxRockRequest, std::max(0.0, cutRequest - coverCut.volume));
@@ -120,8 +122,8 @@ void erodeHillslopes(HydrologyContext& ctx, RiverWorkspace& ws, std::span<const 
         ocean::placeSurfaceWater(ctx.ocean, ctx.hydrology.freshwaterCellM3, ctx.hydrology.freshwaterVolume, i, rockCut.water);
         ctx.eroded += cutVol;
         SedimentLoad cutLoad{};
-        addPartitionedGrain(cutLoad.felsic, coverCut.felsic, FelsicCoverGrainShare);
-        addPartitionedGrain(cutLoad.basalt, coverCut.basalt, BasaltCoverGrainShare);
+        addPartitionedGrain(cutLoad.felsic, coverCut.felsic, felsicCoverShares);
+        addPartitionedGrain(cutLoad.basalt, coverCut.basalt, basaltCoverShares);
         addPartitionedGrain(cutLoad.felsic, rockCut.felsic, HillslopeRockGrainShare);
         addPartitionedGrain(cutLoad.basalt, rockCut.basalt, HillslopeRockGrainShare);
         SedimentLoad rem = cutLoad;
@@ -146,6 +148,7 @@ void erodeHillslopes(HydrologyContext& ctx, RiverWorkspace& ws, std::span<const 
         const double pF = ctx.crust.sediment[i], pB = ctx.crust.basaltSediment[i];
         ctx.crust.sediment[i] = pF + hF;
         ctx.crust.basaltSediment[i] = pB + hB;
+        recordSurfaceGrainDeposit(ctx, i, pF, pB, hillDep[i]);
         if (!exchange.empty()) {
             exchange[i].depositedM3[0] += ctx.crust.sediment[i] - pF;
             exchange[i].depositedM3[1] += ctx.crust.basaltSediment[i] - pB;

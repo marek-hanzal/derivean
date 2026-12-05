@@ -58,11 +58,13 @@ void runSubductionIntakePhase(const SubductionContext& scx, const SubductionInta
                     const auto preSed = compactedSedimentAt(scx.crust, std::size_t(i), area);
                     preSedM = preSed.compactedThicknessM;
                     preSedMassKgM2 = preSed.solidMassKgM2 + preSed.poreWaterMassKgM2;
-                    fullBasaltM = scx.crust.basalt[std::size_t(i)] / area;
-                    attachedBasalt = scx.crust.basalt[std::size_t(i)] * rock.basaltShare;
+                    const double initialBasalt = scx.crust.basalt[std::size_t(i)];
+                    const double initialBasaltSed = scx.crust.basaltSediment[std::size_t(i)];
+                    fullBasaltM = initialBasalt / area;
+                    attachedBasalt = initialBasalt * rock.basaltShare;
                     basalt = attachedBasalt * sinking;
                     const double sedimentShare = sinking * rock.sedimentShare;
-                    const double totalBasaltSediment = scx.crust.basaltSediment[std::size_t(i)] * sedimentShare;
+                    const double totalBasaltSediment = initialBasaltSed * sedimentShare;
                     const double totalFelsicSediment = scx.crust.sediment[std::size_t(i)] * sedimentShare;
                     scrapedBasaltSed = ctx.hasEdgeFlux ? sel.entryScrapedShare * totalBasaltSediment : 0.0;
                     const double scrapedFelsicSediment = ctx.hasEdgeFlux ? sel.entryScrapedShare * totalFelsicSediment : 0.0;
@@ -74,13 +76,15 @@ void runSubductionIntakePhase(const SubductionContext& scx, const SubductionInta
                         auto& altered = scx.crust.alteredCrust[std::size_t(i)];
                         residue = altered.residue * (sinking * rock.residueShare);
                         altered.residue -= residue;
-                        withdrawn = withdrawSlabHydration(altered, area, scx.crust.basalt[std::size_t(i)], attachedBasalt, sinking);
+                        withdrawn = withdrawSlabHydration(altered, area, initialBasalt, attachedBasalt, sinking);
                         out.sinkingWater += withdrawn.shallow + withdrawn.buried;
                     }
                     scx.crust.basalt[std::size_t(i)] -= basalt;
                     scx.crust.basaltSediment[std::size_t(i)] -= totalBasaltSediment;
                     scx.crust.sediment[std::size_t(i)] -= totalFelsicSediment;
-                    sc.donorSubductedBasalt[std::size_t(i)] = basalt + basaltSediment;
+                    sc.donorSubductedBasalt[std::size_t(i)] = initialBasalt > 0.0
+                        ? std::clamp(basalt / initialBasalt, 0.0, 1.0)
+                        : (initialBasaltSed > 0.0 ? std::clamp(basaltSediment / initialBasaltSed, 0.0, 1.0) : 0.0);
                 } else {
                     if (ctx.hasLid) {
                         out.remainingLid += area * scx.lid.solidLid[std::size_t(i)];

@@ -55,6 +55,8 @@ EntrainedLoad entrainRiverBed(HydrologyContext& ctx, size_t cell, double drop, d
     const auto prior = exchange ? stocks() : std::array<double, 4>{};
     const double coverRequest = weight > 0.0 ? removed * (coverWeight / weight) : 0.0;
     const double rockRequest = weight > 0.0 ? removed * (rockWeight / weight) : 0.0;
+    const auto felsicCoverShares = coverGrainSharesAt(ctx, cell, false);
+    const auto basaltCoverShares = coverGrainSharesAt(ctx, cell, true);
     const auto coverCut = tectonics::cutCover(ctx.crust, cell, coverRequest);
     auto rockCut = tectonics::cutBedrock(ctx.crust, ctx.grid.area, cell, rockRequest);
     // If thin alluvial cover strips mid-step, reallocate only the newly gained bedrock
@@ -81,8 +83,8 @@ EntrainedLoad entrainRiverBed(HydrologyContext& ctx, size_t cell, double drop, d
         for (size_t part = 0; part < prior.size(); ++part) exchange->removedM3[part] += prior[part] - after[part];
     }
     EntrainedLoad out{};
-    addPartitionedGrain(out.load.felsic, coverCut.felsic, FelsicCoverGrainShare);
-    addPartitionedGrain(out.load.basalt, coverCut.basalt, BasaltCoverGrainShare);
+    addPartitionedGrain(out.load.felsic, coverCut.felsic, felsicCoverShares);
+    addPartitionedGrain(out.load.basalt, coverCut.basalt, basaltCoverShares);
     addPartitionedGrain(out.load.felsic, rockCut.felsic, FelsicBedrockGrainShare);
     addPartitionedGrain(out.load.basalt, rockCut.basalt, BasaltBedrockGrainShare);
     out.water = rockCut.water;

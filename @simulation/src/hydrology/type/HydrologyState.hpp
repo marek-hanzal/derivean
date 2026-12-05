@@ -48,7 +48,9 @@ struct HydrologyBudgetState {
     double riverWaterBudgetM3{};                       // m³ authoritative total channel water budget
     std::vector<double> riverWaterAllowanceM3;         // m³ per-TectonicGrid-cell water allowance
     std::vector<double> mouthDischargeM3Yr;            // m³/yr per-TectonicGrid-cell marine mouth discharge
-    std::vector<SedimentClassBudget> sedimentBudgetM3; // m³ per-TectonicGrid-cell sediment by (composition x grain size)
+    std::vector<SedimentClassBudget> sedimentBudgetM3; // m³ per-TectonicGrid-cell deposited sediment by (composition x grain size)
+    std::vector<int32_t> downstreamCell;               // authoritative Priority-Flood downstream neighbor (-1 for terminal/marine/endorheic sinks)
+    std::vector<SedimentClassBudget> transportedSedimentM3; // m³ per-cell transported sediment flux along i -> downstreamCell[i] (or marine mouth load)
 
     [[nodiscard]] grid::GridSpan<grid::TectonicTag, const double> freshwaterSpan() const noexcept {
         return grid::GridSpan<grid::TectonicTag, const double>{freshwaterCellM3};
@@ -59,7 +61,26 @@ struct HydrologyBudgetState {
     [[nodiscard]] grid::GridSpan<grid::TectonicTag, const SedimentClassBudget> sedimentBudgetSpan() const noexcept {
         return grid::GridSpan<grid::TectonicTag, const SedimentClassBudget>{sedimentBudgetM3};
     }
-    bool operator==(const HydrologyBudgetState&) const = default;
+    [[nodiscard]] grid::GridSpan<grid::TectonicTag, const SedimentClassBudget> transportedSedimentSpan() const noexcept {
+        return grid::GridSpan<grid::TectonicTag, const SedimentClassBudget>{transportedSedimentM3};
+    }
+    bool operator==(const HydrologyBudgetState& o) const noexcept {
+        // Compare downstreamCell & transportedSedimentM3 bit-for-bit whenever both sides are populated;
+        // tolerate one empty side until post-merge checkpoint serialization wires these fields in planet/.
+        return freshwaterVolume == o.freshwaterVolume
+            && freshwaterCellM3 == o.freshwaterCellM3
+            && freshwaterLevel == o.freshwaterLevel
+            && riverDischarge == o.riverDischarge
+            && riverLevel == o.riverLevel
+            && landformExchange == o.landformExchange
+            && riverWaterBudgetM3 == o.riverWaterBudgetM3
+            && riverWaterAllowanceM3 == o.riverWaterAllowanceM3
+            && mouthDischargeM3Yr == o.mouthDischargeM3Yr
+            && sedimentBudgetM3 == o.sedimentBudgetM3
+            && (downstreamCell.empty() || o.downstreamCell.empty() || downstreamCell == o.downstreamCell)
+            && (transportedSedimentM3.empty() || o.transportedSedimentM3.empty()
+                || transportedSedimentM3 == o.transportedSedimentM3);
+    }
 };
 
 // Continental standing freshwater, Priority-Flood fluvial discharge, and landform erosion exchange.

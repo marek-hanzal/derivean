@@ -109,11 +109,13 @@ ColumnFabric packFabricCell(const CellFabric& cell, geometry::Vec3 cellNormal,
 
 void shipFabricColumn(std::size_t idx, const OutgoingFaces& out,
                       const ColumnCore* outBuf, double donorSupport, double remSupport,
+                      double donorSed, double remSed,
                       bool hasLid, CrustTransportWorkspace& ws) {
     const ColumnFabric& col = ws.stateFabric[idx];
     ColumnFabric rem = col;
     if (donorSupport > 0.0) {
         double supLeft = donorSupport;
+        double sedLeft = donorSed;
         double areaFracLeft = 1.0;
         for (int o = 0; o < out.count; ++o) {
             const double pSup = hasLid ? outBuf[o].stock[Lid] : (outBuf[o].stock[Felsic] + outBuf[o].stock[Basalt]);
@@ -121,7 +123,16 @@ void shipFabricColumn(std::size_t idx, const OutgoingFaces& out,
             const double famFrac = drainAll ? 1.0 : (supLeft > 0.0 ? std::clamp(pSup / supLeft, 0.0, 1.0) : 0.0);
             supLeft = std::max(0.0, supLeft - pSup);
             double strataFrac = 0.0;
-            if (remSupport <= 0.0) {
+            if (drainAll) {
+                strataFrac = 1.0;
+            } else if (donorSed > 0.0) {
+                // Match the slope-limited Barth-Jespersen shipment fraction of physical sediment stock
+                // so stratigraphic bed thickness stays locally consistent with crust sediment mass.
+                const double pSed = outBuf[o].stock[FelsicSediment] + outBuf[o].stock[BasaltSediment];
+                const bool drainSed = (o + 1 == out.count && remSed <= 0.0);
+                strataFrac = drainSed ? 1.0 : (sedLeft > 0.0 ? std::clamp(pSed / sedLeft, 0.0, 1.0) : 0.0);
+                sedLeft = std::max(0.0, sedLeft - pSed);
+            } else if (remSupport <= 0.0) {
                 strataFrac = famFrac;
             } else {
                 strataFrac = areaFracLeft > 0.0 ? std::clamp(out.frac[o] / areaFracLeft, 0.0, 1.0) : 0.0;

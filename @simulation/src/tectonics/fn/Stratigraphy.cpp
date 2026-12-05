@@ -90,18 +90,28 @@ void depositStratigraphicUnit(CellFabric& cell, const StratigraphicUnit& deposit
     }
 
     if (cell.strataCount == MaxStratigraphicUnits) {
-        // Prefer merging same-lithology beds (adjacent first, then closest/oldest non-adjacent)
-        // to preserve exact rock-type thickness totals; merge dissimilar adjacent beds only when
-        // all existing units have distinct lithologies.
+        // Include the incoming 7th bed in the same-lithology merge search (adjacent first,
+        // then closest/oldest non-adjacent) to preserve exact rock-type thickness totals;
+        // merge dissimilar adjacent beds only when all 7 beds have distinct lithologies.
+        constexpr std::size_t Total = MaxStratigraphicUnits + 1;
+        std::array<StratigraphicUnit, Total> all{};
+        for (std::size_t k = 0; k < MaxStratigraphicUnits; ++k) all[k] = cell.strata[k];
+        std::size_t ins = MaxStratigraphicUnits;
+        while (ins > 0 && all[ins - 1].depositionAgeYears > clean.depositionAgeYears) {
+            all[ins] = all[ins - 1];
+            --ins;
+        }
+        all[ins] = clean;
+
         std::size_t bestI = 0, bestJ = 1;
         double bestCost = std::numeric_limits<double>::infinity();
         bool foundSameLith = false;
-        for (std::size_t i = 0; i < MaxStratigraphicUnits; ++i) {
-            for (std::size_t j = i + 1; j < MaxStratigraphicUnits; ++j) {
-                if (cell.strata[i].lithology != cell.strata[j].lithology) continue;
+        for (std::size_t i = 0; i < Total; ++i) {
+            for (std::size_t j = i + 1; j < Total; ++j) {
+                if (all[i].lithology != all[j].lithology) continue;
                 const double gapPen = 10.0 * double(j - i - 1);
-                const double grainPen = (cell.strata[i].grainClass == cell.strata[j].grainClass) ? 0.0 : 5.0;
-                const double compPen = 20.0 * std::abs(double(cell.strata[i].competence) - double(cell.strata[j].competence));
+                const double grainPen = (all[i].grainClass == all[j].grainClass) ? 0.0 : 5.0;
+                const double compPen = 20.0 * std::abs(double(all[i].competence) - double(all[j].competence));
                 const double cost = gapPen + grainPen + compPen + 0.5 * double(i);
                 if (!foundSameLith || cost < bestCost) {
                     foundSameLith = true;
@@ -112,19 +122,19 @@ void depositStratigraphicUnit(CellFabric& cell, const StratigraphicUnit& deposit
             }
         }
         if (!foundSameLith) {
-            for (std::size_t k = 0; k + 1 < MaxStratigraphicUnits; ++k) {
-                const auto& a = cell.strata[k];
-                const auto& b = cell.strata[k + 1];
+            for (std::size_t k = 0; k + 1 < Total; ++k) {
+                const auto& a = all[k];
+                const auto& b = all[k + 1];
                 const double cost = 20.0 * std::abs(double(a.competence) - double(b.competence))
                     + 0.5 * double(k);
                 if (cost < bestCost) { bestCost = cost; bestI = k; bestJ = k + 1; }
             }
         }
-        const StratigraphicUnit merged = mergeAdjacentUnits(cell.strata[bestI], cell.strata[bestJ]);
+        const StratigraphicUnit merged = mergeAdjacentUnits(all[bestI], all[bestJ]);
         std::array<StratigraphicUnit, MaxStratigraphicUnits> kept{};
         std::size_t keptCount = 0;
-        for (std::size_t k = 0; k < MaxStratigraphicUnits; ++k)
-            if (k != bestI && k != bestJ) kept[keptCount++] = cell.strata[k];
+        for (std::size_t k = 0; k < Total; ++k)
+            if (k != bestI && k != bestJ) kept[keptCount++] = all[k];
         std::size_t pos = keptCount;
         while (pos > 0 && kept[pos - 1].depositionAgeYears >= merged.depositionAgeYears) {
             kept[pos] = kept[pos - 1];
@@ -133,8 +143,11 @@ void depositStratigraphicUnit(CellFabric& cell, const StratigraphicUnit& deposit
         kept[pos] = merged;
         ++keptCount;
         for (std::size_t k = 0; k < keptCount; ++k) cell.strata[k] = kept[k];
-        cell.strata[keptCount] = {};
         cell.strataCount = uint8_t(keptCount);
+        cell.currentBurialM += float(clean.thicknessM);
+        cell.peakBurialM = std::max(cell.peakBurialM, cell.currentBurialM);
+        syncFaciesFromStrata(cell);
+        return;
     }
 
     cell.strata[cell.strataCount++] = clean;

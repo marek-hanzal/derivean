@@ -17,6 +17,7 @@
 #include "tectonics/fn/CrustTransport.hpp"
 #include "tectonics/fn/GeologicalMemory.hpp"
 #include "tectonics/fn/StructuralFabric.hpp"
+#include "tectonics/fn/Subduction.hpp"
 #include "terrain/fn/StructuralQuery.hpp"
 #include "terrain/fn/Terrain.hpp"
 
@@ -762,8 +763,164 @@ void probe7StratigraphicVolumeConservationAndSeventhLayerMerge() {
                 && adj.strata[1].lithology == tectonics::StratigraphicLithology::Mudstone
                 && adj.strata[5].lithology == tectonics::StratigraphicLithology::Evaporite,
                 "adjacent same-lithology beds merge first, keeping all 5 other distinct lithologies intact");
+
+        // Regression (seventh_layer.cpp): 6 distinct 25 m lithologies + 7th 25 m Sandstone must merge
+        // the two Sandstones (50 m Sandstone, 25 m Limestone), NOT dissimilar Sandstone + Limestone!
+        tectonics::CellFabric sev{};
+        const std::array<tectonics::StratigraphicLithology, 7> sevSeq{
+            tectonics::StratigraphicLithology::Sandstone,
+            tectonics::StratigraphicLithology::Limestone,
+            tectonics::StratigraphicLithology::Mudstone,
+            tectonics::StratigraphicLithology::Conglomerate,
+            tectonics::StratigraphicLithology::VolcanicBasalt,
+            tectonics::StratigraphicLithology::Evaporite,
+            tectonics::StratigraphicLithology::Sandstone,
+        };
+        for (std::size_t e = 0; e < sevSeq.size(); ++e) {
+            tectonics::StratigraphicUnit u{};
+            u.unitId = uint32_t(e + 1);
+            u.depositionAgeYears = float(40.0e6 * double(e + 1));
+            u.lithology = sevSeq[e];
+            u.thicknessM = 25.0;
+            tectonics::depositStratigraphicUnit(sev, u);
+        }
+        require(sev.strataCount == tectonics::MaxStratigraphicUnits,
+                "seventh_layer regression produces 6 stored stratigraphic units");
+        std::array<double, 9> lithTot{};
+        for (uint8_t k = 0; k < sev.strataCount; ++k) {
+            lithTot[std::size_t(sev.strata[k].lithology)] += sev.strata[k].thicknessM;
+            if (k + 1 < sev.strataCount)
+                require(sev.strata[k].depositionAgeYears <= sev.strata[k + 1].depositionAgeYears,
+                        "seventh_layer regression keeps ascending depositional ages");
+        }
+        require(std::abs(lithTot[std::size_t(tectonics::StratigraphicLithology::Sandstone)] - 50.0) < 1.0e-12
+                && std::abs(lithTot[std::size_t(tectonics::StratigraphicLithology::Limestone)] - 25.0) < 1.0e-12
+                && std::abs(lithTot[std::size_t(tectonics::StratigraphicLithology::Mudstone)] - 25.0) < 1.0e-12
+                && std::abs(lithTot[std::size_t(tectonics::StratigraphicLithology::Conglomerate)] - 25.0) < 1.0e-12
+                && std::abs(lithTot[std::size_t(tectonics::StratigraphicLithology::VolcanicBasalt)] - 25.0) < 1.0e-12
+                && std::abs(lithTot[std::size_t(tectonics::StratigraphicLithology::Evaporite)] - 25.0) < 1.0e-12,
+                "seventh_layer regression merges incoming Sandstone with older Sandstone (50 m Sandstone, 25 m each other)");
     }
-    std::cout << "  Probe7: strataVolConservation(<1e-12)=ok seventhLayerSameLithMerge=ok\n";
+
+    // Part C: Gradient-consistent stratigraphic advection (repro of transport_gradient.cpp) +
+    //         conservative advection of 4-class surfaceGrainShares across moveCrust.
+    {
+        auto p = planet::evolvePlanet(42, 0.0, grid::PlanetaryGridSpec{2, 2, 2});
+        const auto& g = *p.grid;
+        const std::size_t n = std::size_t(g.cells);
+        p.crust.felsic.assign(n, 0.0);
+        p.crust.basalt.assign(n, 0.0);
+        p.crust.basaltSediment.assign(n, 0.0);
+        p.crust.sediment.assign(n, 0.0);
+        p.crust.surfaceGrainShares.assign(n, {1.0f, 0.0f, 0.0f, 0.0f});
+        p.lid.solidLid.assign(n, 1000.0f);
+        p.tectonics.fabric.cells.assign(n, {});
+        const auto maxGrad = std::max_element(g.edges.begin(), g.edges.end(), [&](const auto& ea, const auto& eb) {
+            return std::abs(g.centre[std::size_t(ea.left)].y - g.centre[std::size_t(ea.right)].y)
+                 < std::abs(g.centre[std::size_t(eb.left)].y - g.centre[std::size_t(eb.right)].y);
+        });
+        const std::size_t a = std::size_t(maxGrad->left);
+        const std::size_t b = std::size_t(maxGrad->right);
+        for (std::size_t i = 0; i < n; ++i) {
+            tectonics::StratigraphicUnit u{};
+            u.unitId = 12;
+            u.thicknessM = 100.0 + 80.0 * g.centre[i].y;
+            u.lithology = tectonics::StratigraphicLithology::Sandstone;
+            p.crust.sediment[i] = g.area[i] * u.thicknessM;
+            tectonics::depositStratigraphicUnit(p.tectonics.fabric.cells[i], u);
+        }
+        p.crust.surfaceGrainShares[a] = {0.0f, 0.0f, 0.0f, 1.0f}; // pure gravel on donor a, pure clay on receiver b
+        const double before = p.crust.sediment[a] + p.crust.sediment[b];
+        const double gravelBefore = p.crust.sediment[a];
+        const double clayBefore = p.crust.sediment[b];
+        std::vector<double> flux(g.edges.size(), 0.0);
+        flux[std::size_t(maxGrad - g.edges.begin())] = g.area[a] * 0.25;
+        auto ctx = planet::planetCrustTransportContext(p);
+        tectonics::moveCrust(ctx, flux, 1.0, nullptr);
+
+        const auto& src = p.tectonics.fabric.cells[a];
+        const auto& dst = p.tectonics.fabric.cells[b];
+        const double bedAfter = g.area[a] * src.strata[0].thicknessM + g.area[b] * dst.strata[0].thicknessM;
+        const double donorErr = std::abs(src.strata[0].thicknessM - p.crust.sediment[a] / g.area[a]);
+        const double recvErr = std::abs(dst.strata[0].thicknessM - p.crust.sediment[b] / g.area[b]);
+        require(std::abs(bedAfter - before) / before < 1.0e-12
+                && donorErr < 1.0e-11 && recvErr < 1.0e-11,
+                "gradient-consistent stratigraphic advection matches physical sediment thickness locally & globally");
+        // Verify conservative advection of 4-class surfaceGrainShares.
+        const double gravelAfter = p.crust.sediment[a] * double(p.crust.surfaceGrainShares[a][3])
+            + p.crust.sediment[b] * double(p.crust.surfaceGrainShares[b][3]);
+        const double clayAfter = p.crust.sediment[a] * double(p.crust.surfaceGrainShares[a][0])
+            + p.crust.sediment[b] * double(p.crust.surfaceGrainShares[b][0]);
+        require(p.crust.surfaceGrainShares[a][3] > 0.999f && p.crust.surfaceGrainShares[a][0] < 1.0e-6f
+                && p.crust.surfaceGrainShares[b][3] > 0.10f && p.crust.surfaceGrainShares[b][0] > 0.50f
+                && std::abs(gravelAfter - gravelBefore) / gravelBefore < 1.0e-6
+                && std::abs(clayAfter - clayBefore) / clayBefore < 1.0e-6,
+                "moveCrust conservatively advects 4-class surfaceGrainShares without blurring donor or losing class mass");
+    }
+
+    // Part D: SubductionStep passes local subducted basalt fraction in [0, 1] across BOTH direct
+    //         sink AND newly formed staged slab segments (zero on remote non-subducting cells).
+    {
+        auto p = planet::evolvePlanet(6709, 0.0, grid::PlanetaryGridSpec{2, 2, 2});
+        const auto& g = *p.grid;
+        const std::size_t n = std::size_t(g.cells);
+        p.state.magmaOceanClosed = true;
+        p.state.lithosphereM = 90'000.0;
+        p.state.mantlePotentialKelvin = 1600.0;
+        p.state.surfacePressurePa = 101'325.0;
+        p.climate.surfaceKelvin = 288.0;
+        p.tectonics.nucleated = true;
+        p.tectonics.underthrust.clear();
+        p.tectonics.slabBasalt.assign(n, {});
+        p.tectonics.slabPullMass.assign(n, {});
+        p.tectonics.damage.assign(n, 0.8f);
+        p.lid.solidLid.assign(n, 90'000.0f);
+        p.lid.velocity.assign(n, geometry::Vec3{});
+        p.crust.magmaShare.assign(n, 0.0f);
+        p.crust.felsic.assign(n, 0.0);
+        p.crust.basalt.assign(n, 0.0);
+        p.crust.sediment.assign(n, 0.0);
+        p.crust.basaltSediment.assign(n, 0.0);
+        p.crust.crustAge.assign(n, 150.0e6f);
+        p.crust.basement.assign(n, petrology::Basement::Oceanic);
+        p.topography.elevation.assign(n, -4000.0f);
+        p.mantleTemp.assign(n, 0.0f);
+        p.ocean.seaLevel = 0.0;
+        p.ocean.surfaceWater = 1.0e18;
+        p.ocean.oceanWet.assign(n, 1);
+        p.ocean.marinePoolLevel.assign(n, ocean::DryWaterLevel);
+        for (std::size_t i = 0; i < n; ++i) p.crust.basalt[i] = 7'000.0 * g.area[i];
+        const std::size_t donor = std::size_t(g.edges[0].left);
+        const std::size_t over = std::size_t(g.edges[0].right);
+        p.crust.felsic[over] = 35'000.0 * g.area[over];
+        p.crust.basement[over] = petrology::Basement::Craton;
+        p.topography.elevation[over] = 1000.0f;
+        p.ocean.oceanWet[over] = 0;
+        const geometry::Vec3 dir = g.edges[0].normal;
+        p.lid.velocity[donor] = dir * 0.06;
+        p.lid.velocity[over] = dir * -0.06;
+        std::vector<double> compression(g.edges.size(), 0.0);
+        compression[0] = 5.0e13;
+        std::vector<double> edgeFlux(g.edges.size(), 0.0);
+        edgeFlux[0] = 0.12 * g.edges[0].length;
+        const double initialDonorBasalt = p.crust.basalt[donor];
+        p.carbon.carbonateMol = 1.0e18;
+
+        static std::vector<double> capturedFracs;
+        capturedFracs.clear();
+        auto scx = planet::planetSubductionContext(p);
+        scx.applySlabCarbon = [](const tectonics::SlabCarbonLedger&, const tectonics::SubductionCarbonStep&,
+                                 std::span<const double> localFracs) {
+            capturedFracs.assign(localFracs.begin(), localFracs.end());
+        };
+        tectonics::subductCrust(scx, 1.0e5, nullptr, compression, {}, edgeFlux);
+        const double expectedFrac = (initialDonorBasalt - p.crust.basalt[donor]) / initialDonorBasalt;
+        require(!p.tectonics.underthrust.empty() && capturedFracs.size() == n
+                && expectedFrac > 0.0 && std::abs(capturedFracs[donor] - expectedFrac) < 1.0e-12
+                && capturedFracs[over] == 0.0,
+                "SubductionStep passes exact local subducted basalt fraction in [0,1] for newly formed slab segments");
+    }
+    std::cout << "  Probe7: strataVolConservation(<1e-12)=ok seventhLayerSameLithMerge=ok gradientSync=ok subductLocalFrac=ok\n";
 }
 
 } // namespace

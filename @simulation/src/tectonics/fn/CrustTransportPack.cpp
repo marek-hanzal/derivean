@@ -15,7 +15,7 @@ void packAndBuildTransportSweeps(const CrustTransportContext& ctx, const grid::I
                                  const CrustTransportGeometry& geometry, std::span<const double> flux,
                                  double dtYears, double step, int steps, bool limitOutflow,
                                  bool hasLid, bool hasAltered, bool hasMelt, bool hasCraton, bool hasFaultSlip,
-                                 bool hasFabric, core::Workers* workers, CrustTransportWorkspace& ws) {
+                                 bool hasFabric, bool hasGrainShares, core::Workers* workers, CrustTransportWorkspace& ws) {
     const std::size_t count = std::size_t(mesh.cells);
     const std::size_t edgeCount = flux.size();
     ws.stateCore.resize(count);
@@ -26,6 +26,11 @@ void packAndBuildTransportSweeps(const CrustTransportContext& ctx, const grid::I
         ws.remFabric.resize(count);
         ws.shippedFabric.resize(edgeCount);
     }
+    if (hasGrainShares) {
+        ws.stateGrainVol.resize(count);
+        ws.remGrainVol.resize(count);
+        ws.shippedGrainVol.resize(edgeCount);
+    }
     if (hasMelt) {
         ws.stateMelt.resize(count); ws.cellHasMelt.resize(count); ws.meltDens.resize(count);
         ws.remMelt.resize(count); ws.shippedMelt.resize(edgeCount); ws.edgeHasMelt.resize(edgeCount);
@@ -34,6 +39,7 @@ void packAndBuildTransportSweeps(const CrustTransportContext& ctx, const grid::I
         ws.nextStateCore.resize(count); ws.nextStencil.resize(count);
         if (hasFaultSlip) ws.nextFaultVal.resize(count);
         if (hasFabric) ws.nextStateFabric.resize(count);
+        if (hasGrainShares) ws.nextStateGrainVol.resize(count);
         if (hasMelt) {
             ws.nextStateMelt.resize(count); ws.nextCellHasMelt.resize(count); ws.nextMeltDens.resize(count);
         }
@@ -82,6 +88,19 @@ void packAndBuildTransportSweeps(const CrustTransportContext& ctx, const grid::I
                 ws.faultVal[idx] = support > 0.0 ? slipNorm : 0.0;
             }
             if (hasFabric) ws.stateFabric[idx] = packFabricCell(ctx.tectonics.fabric.cells[idx], mesh.centre[idx], support, mesh.area[idx]);
+            if (hasGrainShares) {
+                const double sedTot = sed + bSed;
+                const auto& sh = ctx.crust.surfaceGrainShares[idx];
+                const double s0 = std::max(0.0, double(sh[0])), s1 = std::max(0.0, double(sh[1]));
+                const double s2 = std::max(0.0, double(sh[2])), s3 = std::max(0.0, double(sh[3]));
+                const double sSum = s0 + s1 + s2 + s3;
+                if (sedTot > 0.0 && sSum > 0.0) {
+                    const double scale = sedTot / sSum;
+                    ws.stateGrainVol[idx] = {s0 * scale, s1 * scale, s2 * scale, s3 * scale};
+                } else {
+                    ws.stateGrainVol[idx] = {};
+                }
+            }
             if (hasMelt) {
                 const auto& magma = ctx.crust.magmaticCrust[idx];
                 const double v0 = magma.intrusion.volume, v1 = magma.lava.volume, v2 = magma.felsic.volume;

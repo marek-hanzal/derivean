@@ -641,8 +641,133 @@ void gate6RiverAndCanyonAcrossLayers() {
         const auto p1 = planet::seekPlanet(p, p.time + 2.0e5, &w1);
         const auto p4 = planet::seekPlanet(p, p.time + 2.0e5, &w4);
         require(p1.hydrology.mouthDischargeM3Yr == p4.hydrology.mouthDischargeM3Yr
-                    && p1.hydrology.sedimentBudgetM3 == p4.hydrology.sedimentBudgetM3,
-                "Gate 6c: 4-class sedimentBudgetM3 and mouthDischargeM3Yr are bit-exact across 1 vs 4 workers");
+                    && p1.hydrology.sedimentBudgetM3 == p4.hydrology.sedimentBudgetM3
+                    && p1.hydrology.downstreamCell == p4.hydrology.downstreamCell
+                    && p1.hydrology.transportedSedimentM3 == p4.hydrology.transportedSedimentM3
+                    && p1.crust.surfaceGrainShares == p4.crust.surfaceGrainShares,
+                "Gate 6c: 4-class sediment budgets, transported flux, downstreamCell, and surfaceGrainShares are bit-exact 1 vs 4 workers");
+
+        // 6d. Persistent 4-class surface grain-size memory across re-entrainment steps:
+        //     Verify both persisted surfaceGrainShares from Step 1 (coarse upstream vs fine downstream)
+        //     AND pure gravel vs pure clay (and sedimentBudgetM3 fallback from rivers.cpp sortedCover).
+        require(tr.crust.surfaceGrainShares.size() == 6,
+                "Gate 6d: erodeSurface populates persistent 4-class crust.surfaceGrainShares");
+        const auto& upShares = tr.crust.surfaceGrainShares[0];
+        const auto& seaShares = tr.crust.surfaceGrainShares[5];
+        const double upSum = double(upShares[0]) + double(upShares[1]) + double(upShares[2]) + double(upShares[3]);
+        const double seaSum = double(seaShares[0]) + double(seaShares[1]) + double(seaShares[2]) + double(seaShares[3]);
+        require(std::abs(upSum - 1.0) < 1.0e-5 && std::abs(seaSum - 1.0) < 1.0e-5
+                    && (upShares[2] + upShares[3]) > (seaShares[2] + seaShares[3]) + 0.15f,
+                "Gate 6d: persisted surfaceGrainShares is normalized and coarser upstream than at marine shelf",
+                double(upShares[2] + upShares[3]), double(seaShares[2] + seaShares[3]));
+        // Re-entrain persisted upstream vs persisted downstream cover under identical hydraulic conditions.
+        tr.crust.felsic.assign(6, 0.0);
+        tr.crust.sediment[0] = 1.0e14;
+        tr.crust.sediment[5] = 1.0e14;
+        tr.ocean.oceanWet[5] = 0;
+        tr.topography.elevation[5] = 1200.0f;
+        {
+            auto hctx = planet::planetHydrologyContext(tr);
+            const auto reUp = hydrology::detail::entrainRiverBed(hctx, 0, 1200.0, 100'000.0, 1.0e10, 0.0, 1.0e5, nullptr).load;
+            const auto reSea = hydrology::detail::entrainRiverBed(hctx, 5, 1200.0, 100'000.0, 1.0e10, 0.0, 1.0e5, nullptr).load;
+            const double reUpCoarse = reUp.felsicCoarse() / std::max(1.0, reUp.totalFelsic());
+            const double reSeaCoarse = reSea.felsicCoarse() / std::max(1.0, reSea.totalFelsic());
+            require(reUpCoarse > reSeaCoarse + 0.15,
+                    "Gate 6d: step-2 re-entrainment retains distinct upstream-coarse vs downstream-fine grain composition",
+                    reUpCoarse, reSeaCoarse);
+        }
+        // Pure coarse vs pure fine fallback (rivers.cpp sortedCover regression) + direct 4-class gravel vs clay.
+        {
+            planet::Planet coarseP = tr;
+            coarseP.crust.surfaceGrainShares.clear();
+            coarseP.hydrology.sedimentBudgetM3.assign(6, {});
+            coarseP.hydrology.sedimentBudgetM3[0].volumeM3 = {1.0e14, 0.0, 0.0, 0.0};
+            planet::Planet fineP = coarseP;
+            fineP.hydrology.sedimentBudgetM3[0].volumeM3 = {0.0, 1.0e14, 0.0, 0.0};
+            auto hc = planet::planetHydrologyContext(coarseP);
+            auto hf = planet::planetHydrologyContext(fineP);
+            const auto scLoad = hydrology::detail::entrainRiverBed(hc, 0, 1200.0, 100'000.0, 1.0e10, 0.0, 1.0e5, nullptr).load;
+            const auto sfLoad = hydrology::detail::entrainRiverBed(hf, 0, 1200.0, 100'000.0, 1.0e10, 0.0, 1.0e5, nullptr).load;
+            require(scLoad.felsicCoarse() > 1.0e11 && scLoad.felsicFine() == 0.0
+                        && sfLoad.felsicFine() > 1.0e11 && sfLoad.felsicCoarse() == 0.0
+                        && scLoad.felsic != sfLoad.felsic,
+                    "Gate 6d: re-entraining 100% coarse vs 100% fine cover produces distinct grain-class loads",
+                    scLoad.felsicCoarse(), sfLoad.felsicFine());
+            // Direct 4-class Wentworth persistence: pure gravel vs pure clay.
+            coarseP.crust.surfaceGrainShares.assign(6, {});
+            coarseP.crust.surfaceGrainShares[0] = {0.0f, 0.0f, 0.0f, 1.0f};
+            fineP.crust.surfaceGrainShares.assign(6, {});
+            fineP.crust.surfaceGrainShares[0] = {1.0f, 0.0f, 0.0f, 0.0f};
+            const auto gLoad = hydrology::detail::entrainRiverBed(hc, 0, 1200.0, 100'000.0, 1.0e10, 0.0, 1.0e5, nullptr).load;
+            const auto cLoad = hydrology::detail::entrainRiverBed(hf, 0, 1200.0, 100'000.0, 1.0e10, 0.0, 1.0e5, nullptr).load;
+            require(gLoad.felsic[hydrology::detail::GrainGravel] > 1.0e11
+                        && gLoad.felsic[hydrology::detail::GrainClay] == 0.0
+                        && cLoad.felsic[hydrology::detail::GrainClay] > 1.0e11
+                        && cLoad.felsic[hydrology::detail::GrainGravel] == 0.0,
+                    "Gate 6d: pure gravel vs pure clay surfaceGrainShares re-entrain with exact Wentworth class fidelity");
+        }
+
+        // 6e. Authoritative downstreamCell and transportedSedimentM3 on HydrologyBudgetState
+        //     (repro of rivers.cpp coastal mouth flux vs local deposit & dry endorheic topology).
+        {
+            auto g3 = std::make_shared<grid::IcoGrid>();
+            g3->cells = 3;
+            g3->area = {1.0e10, 1.0e10, 1.0e10};
+            g3->degree = {1, 2, 1};
+            g3->neighbors = {{{1}}, {{0, 2}}, {{1}}};
+            g3->cellEdges = {{{0}}, {{0, 1}}, {{1}}};
+            g3->edges = {
+                {.left = 0, .right = 1, .length = 100'000.0, .distance = 100'000.0},
+                {.left = 1, .right = 2, .length = 100'000.0, .distance = 100'000.0},
+            };
+            g3->meanSpacing = 100'000.0;
+            planet::Planet c3{};
+            c3.grid = g3;
+            c3.ocean.seaLevel = 0.0;
+            c3.ocean.surfaceWater = 1.0e15;
+            c3.ocean.salinity = 35.0;
+            c3.ocean.oceanWet = {0, 1, 1};
+            c3.topography.elevation = {1200.0f, -0.01f, -2000.0f};
+            c3.climate.temperature = {290.0f, 290.0f, 290.0f};
+            c3.climate.precipitation = {2.0f, 0.0f, 0.0f};
+            c3.crust.felsic = {1.0e14, 0.0, 0.0};
+            c3.crust.basalt.assign(3, 0.0);
+            c3.crust.sediment.assign(3, 0.0);
+            c3.crust.basaltSediment.assign(3, 0.0);
+            c3.hydrology.freshwaterLevel.assign(3, ocean::DryWaterLevel);
+            c3.hydrology.freshwaterCellM3.assign(3, 0.0);
+            std::array<tectonics::SurfaceExchange, 3> ex3{};
+            {
+                auto hctx = planet::planetHydrologyContext(c3);
+                hydrology::erodeSurface(hctx, 1.0e5, ex3);
+            }
+            const auto& ws3 = hydrology::detail::riverWorkspace();
+            const double mouthLoad = ws3.marineMouthLoad[1].total();
+            require(c3.hydrology.downstreamCell == std::vector<int32_t>({1, -1, -1})
+                        && c3.hydrology.transportedSedimentM3.size() == 3
+                        && std::abs(c3.hydrology.transportedSedimentM3[0].totalM3() - mouthLoad) <= 1.0e-12 * mouthLoad
+                        && std::abs(c3.hydrology.transportedSedimentM3[1].totalM3() - mouthLoad) <= 1.0e-12 * mouthLoad
+                        && c3.hydrology.transportedSedimentM3[2].totalM3() == 0.0
+                        && c3.hydrology.transportedSedimentM3[1].totalM3() > c3.hydrology.sedimentBudgetM3[1].totalM3() + 1.0e10,
+                    "Gate 6e: HydrologyBudgetState publishes authoritative downstreamCell and transportedSedimentM3 distinct from deposited sedimentBudgetM3",
+                    c3.hydrology.transportedSedimentM3.size() == 3 ? c3.hydrology.transportedSedimentM3[1].totalM3() : 0.0,
+                    mouthLoad);
+
+            // Endorheic dry topology: routeWater publishes exact downstreamCell {1, 2, -1}.
+            planet::Planet d3 = c3;
+            d3.ocean.seaLevel = ocean::DryWaterLevel;
+            d3.ocean.oceanWet = {0, 0, 0};
+            d3.ocean.marineSourceCell = 2;
+            d3.topography.elevation = {0.0f, 100.0f, 10.0f};
+            d3.climate.precipitation = {2.0f, 2.0f, 2.0f};
+            d3.hydrology.freshwaterLevel[2] = 11.0;
+            d3.hydrology.freshwaterCellM3[2] = g3->area[2];
+            auto hdry = planet::planetHydrologyContext(d3);
+            const auto actualDry = hydrology::detail::routeWater(hdry, 0.0);
+            require(d3.hydrology.downstreamCell == actualDry.downstream
+                        && d3.hydrology.downstreamCell == std::vector<int32_t>({1, 2, -1}),
+                    "Gate 6e: HydrologyBudgetState::downstreamCell matches authoritative endorheic Priority-Flood route");
+        }
     }
 }
 

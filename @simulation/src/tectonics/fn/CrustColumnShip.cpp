@@ -9,7 +9,8 @@ namespace derivean::tectonics {
 // split 112 B core + sparse 72 B melt edges, and exact double remainder conservation.
 void shipColumn(const grid::IcoGrid& mesh, const CrustTransportGeometry& geometry, int cell,
                 CrustTransportWorkspace& ws, const std::size_t* activeCoreHosts, std::size_t activeCoreCount,
-                bool hasLid, bool hasAltered, bool hasMelt, bool hasCraton, bool hasFaultSlip, bool hasFabric) {
+                bool hasLid, bool hasAltered, bool hasMelt, bool hasCraton, bool hasFaultSlip, bool hasFabric,
+                bool hasGrainShares) {
     const std::size_t idx = std::size_t(cell);
     const double sweptFraction = ws.outflow[idx];
     if (sweptFraction == 0.0) return;
@@ -166,9 +167,34 @@ void shipColumn(const grid::IcoGrid& mesh, const CrustTransportGeometry& geometr
             }
         }
     }
+    const double donorSed = stock[FelsicSediment] + stock[BasaltSediment];
+    const double remSed = rem.stock[FelsicSediment] + rem.stock[BasaltSediment];
+    if (hasGrainShares) {
+        std::array<double, 4> remG = ws.stateGrainVol[idx];
+        if (donorSed > 0.0) {
+            double sedLeft = donorSed;
+            for (int o = 0; o < out.count; ++o) {
+                const double partSed = outBuf[o].stock[FelsicSediment] + outBuf[o].stock[BasaltSediment];
+                const bool drain = (o + 1 == out.count && remSed <= 0.0);
+                const double frac = drain ? 1.0 : (sedLeft > 0.0 ? std::clamp(partSed / sedLeft, 0.0, 1.0) : 0.0);
+                sedLeft = std::max(0.0, sedLeft - partSed);
+                std::array<double, 4> shipG{};
+                for (std::size_t c = 0; c < 4; ++c) {
+                    const double part = drain ? remG[c] : std::min(remG[c], remG[c] * frac);
+                    shipG[c] = part;
+                    remG[c] -= part;
+                }
+                ws.shippedGrainVol[std::size_t(out.edge[o])] = shipG;
+            }
+        } else {
+            remG = {};
+            for (int o = 0; o < out.count; ++o) ws.shippedGrainVol[std::size_t(out.edge[o])] = {};
+        }
+        ws.remGrainVol[idx] = remG;
+    }
     ws.remCore[idx] = rem;
     for (int o = 0; o < out.count; ++o) ws.shippedCore[std::size_t(out.edge[o])] = outBuf[o];
-    if (hasFabric) shipFabricColumn(idx, out, outBuf, donorSupport, remSupport, hasLid, ws);
+    if (hasFabric) shipFabricColumn(idx, out, outBuf, donorSupport, remSupport, donorSed, remSed, hasLid, ws);
     if (hasMelt) shipMeltColumn(idx, out, faces.data(), nbrs.data(), deg, ws);
 }
 

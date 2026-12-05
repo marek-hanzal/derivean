@@ -66,18 +66,35 @@ void mergeStrataSlot(ColumnFabric& dst, const StratigraphicUnit& srcUnit, double
     if (length(clean.beddingStrike) > 0.5 && length(srcNormal) > 0.5)
         clean.beddingStrike = parallelTransportTangentS2(clean.beddingStrike, srcNormal, dstNormal);
 
-    // 2. If full, prefer merging same-lithology beds (adjacent first, then closest/oldest
-    // non-adjacent) to preserve rock-type volume totals; merge dissimilar beds only as a last resort.
+    // 2. If full, include the incoming 7th bed in the same-lithology merge search (adjacent first,
+    // then closest/oldest non-adjacent) to preserve rock-type volume totals; merge dissimilar beds
+    // only when all 7 beds have distinct lithologies.
     if (dst.strataCount == MaxStratigraphicUnits) {
+        constexpr std::size_t Total = MaxStratigraphicUnits + 1;
+        std::array<StratigraphicUnit, Total> all{};
+        std::array<double, Total> allW{};
+        for (std::size_t k = 0; k < MaxStratigraphicUnits; ++k) {
+            all[k] = dst.strata[k];
+            allW[k] = dst.strataWeight[k];
+        }
+        std::size_t ins = MaxStratigraphicUnits;
+        while (ins > 0 && all[ins - 1].depositionAgeYears > clean.depositionAgeYears) {
+            all[ins] = all[ins - 1];
+            allW[ins] = allW[ins - 1];
+            --ins;
+        }
+        all[ins] = clean;
+        allW[ins] = srcWeight;
+
         std::size_t bestI = 0, bestJ = 1;
         double bestCost = std::numeric_limits<double>::infinity();
         bool foundSameLith = false;
-        for (std::size_t i = 0; i < MaxStratigraphicUnits; ++i) {
-            for (std::size_t j = i + 1; j < MaxStratigraphicUnits; ++j) {
-                if (dst.strata[i].lithology != dst.strata[j].lithology) continue;
+        for (std::size_t i = 0; i < Total; ++i) {
+            for (std::size_t j = i + 1; j < Total; ++j) {
+                if (all[i].lithology != all[j].lithology) continue;
                 const double gapPen = 10.0 * double(j - i - 1);
-                const double compPen = 20.0 * std::abs(double(dst.strata[i].competence) - double(dst.strata[j].competence));
-                const double agePen = std::abs(double(dst.strata[i].depositionAgeYears) - double(dst.strata[j].depositionAgeYears)) * 1.0e-8;
+                const double compPen = 20.0 * std::abs(double(all[i].competence) - double(all[j].competence));
+                const double agePen = std::abs(double(all[i].depositionAgeYears) - double(all[j].depositionAgeYears)) * 1.0e-8;
                 const double cost = gapPen + compPen + agePen + 0.5 * double(i);
                 if (!foundSameLith || cost < bestCost) {
                     foundSameLith = true;
@@ -88,23 +105,23 @@ void mergeStrataSlot(ColumnFabric& dst, const StratigraphicUnit& srcUnit, double
             }
         }
         if (!foundSameLith) {
-            for (std::size_t k = 0; k + 1 < MaxStratigraphicUnits; ++k) {
-                const double compPen = 20.0 * std::abs(double(dst.strata[k].competence) - double(dst.strata[k + 1].competence));
-                const double agePen = std::abs(double(dst.strata[k].depositionAgeYears) - double(dst.strata[k + 1].depositionAgeYears)) * 1.0e-8;
+            for (std::size_t k = 0; k + 1 < Total; ++k) {
+                const double compPen = 20.0 * std::abs(double(all[k].competence) - double(all[k + 1].competence));
+                const double agePen = std::abs(double(all[k].depositionAgeYears) - double(all[k + 1].depositionAgeYears)) * 1.0e-8;
                 const double cost = compPen + agePen + 0.5 * double(k);
                 if (cost < bestCost) { bestCost = cost; bestI = k; bestJ = k + 1; }
             }
         }
-        StratigraphicUnit merged = dst.strata[bestI];
-        double mergedW = dst.strataWeight[bestI];
-        mergeStrataUnitInto(merged, mergedW, dst.strata[bestJ], dst.strataWeight[bestJ], dstNormal, dstNormal);
+        StratigraphicUnit merged = all[bestI];
+        double mergedW = allW[bestI];
+        mergeStrataUnitInto(merged, mergedW, all[bestJ], allW[bestJ], dstNormal, dstNormal);
         std::array<StratigraphicUnit, MaxStratigraphicUnits> kept{};
         std::array<double, MaxStratigraphicUnits> keptW{};
         std::size_t keptCount = 0;
-        for (std::size_t k = 0; k < MaxStratigraphicUnits; ++k) {
+        for (std::size_t k = 0; k < Total; ++k) {
             if (k == bestI || k == bestJ) continue;
-            kept[keptCount] = dst.strata[k];
-            keptW[keptCount] = dst.strataWeight[k];
+            kept[keptCount] = all[k];
+            keptW[keptCount] = allW[k];
             ++keptCount;
         }
         std::size_t mpos = keptCount;
@@ -121,6 +138,7 @@ void mergeStrataSlot(ColumnFabric& dst, const StratigraphicUnit& srcUnit, double
             dst.strataWeight[k] = keptW[k];
         }
         dst.strataCount = uint8_t(keptCount);
+        return;
     }
 
     // 3. Insert in chronological bottom-to-top order (ascending depositionAgeYears).
