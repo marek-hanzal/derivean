@@ -63,6 +63,30 @@ void relaxGiaLoadLinear(std::span<double> giaLoadM, std::span<const double> hSta
     else relaxRange(0, int(n));
 }
 
+void advanceGiaSubstep(std::span<double> giaLoadM, std::span<float> occupancyYears,
+                       std::span<const double> hStartM, std::span<const double> hEndM,
+                       std::span<const double> meltDemandM, double dtSub, double tauGiaYears,
+                       core::Workers* workers) {
+    const size_t n = giaLoadM.size();
+    if (!(dtSub > 0.0) || n == 0) return;
+    const auto stepRange = [&](int begin, int end) {
+        for (int c = begin; c < end; ++c) {
+            const size_t i = size_t(c);
+            const double h0 = hStartM[i], h1 = hEndM[i];
+            if (h1 > GroundedIceOccupancyThresholdM) occupancyYears[i] += float(dtSub);
+            if (h0 > 0.0 && h1 == 0.0 && meltDemandM[i] > h0) {
+                const double dtUnload = dtSub * (h0 / meltDemandM[i]);
+                const double wMid = relaxGiaLoadLinearScalar(giaLoadM[i], h0, 0.0, dtUnload, tauGiaYears);
+                giaLoadM[i] = relaxGiaLoadLinearScalar(wMid, 0.0, 0.0, dtSub - dtUnload, tauGiaYears);
+            } else {
+                giaLoadM[i] = relaxGiaLoadLinearScalar(giaLoadM[i], h0, h1, dtSub, tauGiaYears);
+            }
+        }
+    };
+    if (workers && n >= 2048) workers->parallelFor(int(n), stepRange, 512);
+    else stepRange(0, int(n));
+}
+
 void relaxGiaLoad(IceState& ice, double dtYears, double mantlePotentialKelvin,
                   core::Workers* workers, double wavelengthM) {
     const size_t n = ice.thicknessM.size();

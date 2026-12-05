@@ -26,6 +26,13 @@ void relaxGiaLoadLinear(std::span<double> giaLoadM, std::span<const double> hSta
                         double mantlePotentialKelvin, core::Workers* workers = nullptr,
                         double wavelengthM = GiaRefWavelengthM);
 
+// Advances GIA load & grounded-ice occupancy over an accepted ice substep, splitting any
+// mid-substep melt-out (h0 -> 0 with meltDemand > h0) into unload + unloaded relaxation (Peltier 1974).
+void advanceGiaSubstep(std::span<double> giaLoadM, std::span<float> occupancyYears,
+                       std::span<const double> hStartM, std::span<const double> hEndM,
+                       std::span<const double> meltDemandM, double dtSub, double tauGiaYears,
+                       core::Workers* workers = nullptr);
+
 // Relaxes ice.giaEffectiveLoadM toward constant ice.thicknessM over dtYears using exact exponential
 // viscoelastic relaxation 1 - exp(-dt / tau_GIA) = -expm1(-dt / tau_GIA).
 void relaxGiaLoad(IceState& ice, double dtYears, double mantlePotentialKelvin,

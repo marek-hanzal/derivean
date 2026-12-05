@@ -1,6 +1,3 @@
-// Cohesive single-purpose Shallow Ice Approximation (SIA) flux & Picard-midpoint solver (~258 lines):
-// evaluates Glen creep + Weertman sliding conductances, applies conservative implicit fluxes, and
-// stages per-cell calving/flux metrics atomically across adaptive substeps.
 #include "glaciology/fn/ShallowIceFlow.hpp"
 #include "glaciology/fn/ShallowIceImplicit.hpp"
 
@@ -21,14 +18,12 @@ constexpr double RhoG = IceDensityKgM3 * physics::Gravity;
 constexpr double RhoG3 = RhoG * RhoG * RhoG;
 constexpr double CreepCoeff = 2.0 / (GlenExponentN + 2.0); // 2/(n+2) = 2/5 for n = 3 (Glen 1955)
 
-inline double wetSurfaceAt(std::span<const float> bedElevationM, std::span<const double> waterSurfaceM,
-                           double seaLevelM, size_t idx) noexcept {
+inline double wetSurfaceAt(std::span<const float> bedElevationM, std::span<const double> waterSurfaceM, double seaLevelM, size_t idx) noexcept {
     return std::max(double(bedElevationM[idx]), waterSurfaceM.empty() ? seaLevelM : waterSurfaceM[idx]);
 }
 
 void evaluateConductances(const grid::IcoGrid& grid, std::span<const float> bedElevationM,
-                          std::span<const uint8_t> oceanWet, double seaLevelM,
-                          std::span<const double> waterSurfaceM,
+                          std::span<const uint8_t> oceanWet, double seaLevelM, std::span<const double> waterSurfaceM,
                           std::span<const double> iceSurfTempK, std::span<const double> geothermalWm2,
                           std::span<const double> hState, std::span<const double> basalWarmFactor,
                           ShallowIceScratch& sc, core::Workers* workers) {
@@ -74,17 +69,13 @@ void evaluateConductances(const grid::IcoGrid& grid, std::span<const float> bedE
             sc.edgeRateM3Yr[eIdx] = leftToRight ? qM3Yr : -qM3Yr;
         }
     };
-    if (workers && nEdges >= 2048) workers->parallelFor(int(nEdges), evalEdges, 512);
-    else evalEdges(0, int(nEdges));
+    if (workers && nEdges >= 2048) workers->parallelFor(int(nEdges), evalEdges, 512); else evalEdges(0, int(nEdges));
 }
 
-// Converts implicit solution `sc.sol` into strictly conservative, positivity-preserving fluxes
-// and writes updated grounded thicknesses into `hOut` (optionally recording calving & fluxIntegral).
-double applyImplicitFluxes(const grid::IcoGrid& grid, std::span<const float> bedElevationM,
-                           std::span<const uint8_t> oceanWet, double seaLevelM,
-                           std::span<const double> waterSurfaceM, double dtSub,
-                           ShallowIceScratch& sc, std::span<double> hOut,
-                           std::span<float> fluxIntegralM2, std::span<geometry::Vec3> flowFluxVecM2,
+// Converts implicit solution `sc.sol` into strictly conservative, positivity-preserving fluxes.
+double applyImplicitFluxes(const grid::IcoGrid& grid, std::span<const float> bedElevationM, std::span<const uint8_t> oceanWet,
+                           double seaLevelM, std::span<const double> waterSurfaceM, double dtSub, ShallowIceScratch& sc,
+                           std::span<double> hOut, std::span<float> fluxIntegralM2, std::span<geometry::Vec3> flowFluxVecM2,
                            std::span<double> calvedAccM3, bool recordMetrics, core::Workers* workers) {
     const size_t n = size_t(grid.cells), nEdges = grid.edges.size();
     const bool hasWet = oceanWet.size() == n;
@@ -250,9 +241,7 @@ ShallowIceStepResult stepShallowIceFlow(const grid::IcoGrid& grid, std::span<con
         if (trackFlux) std::copy_n(sc.fluxWork.data(), n, fluxIntegralM2.data());
         if (trackFlow) std::copy_n(sc.flowWork.data(), n, flowFluxVecM2.data());
         if (trackCalved) std::copy_n(sc.calvedWork.data(), n, calvedIceByCellM3.data());
-    } else {
-        result.calvedIceVolM3 = 0.0;
-    }
+    } else result.calvedIceVolM3 = 0.0;
     return result;
 }
 

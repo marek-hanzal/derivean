@@ -33,12 +33,8 @@ constexpr double NormalThrowRatio = std::numbers::sqrt3;
 // Characteristic finite shear/shortening slip for LPO fabric saturation (~40 km; Vauchez et al. 1998; Tommasi & Vauchez 2001).
 constexpr double FabricSaturationSlipM = 40'000.0;
 
-inline NematicTensor addNematic(const NematicTensor& a, const NematicTensor& b) {
-    return {a.xx + b.xx, a.yy + b.yy, a.zz + b.zz, a.xy + b.xy, a.xz + b.xz, a.yz + b.yz};
-}
-inline NematicTensor scaleNematic(const NematicTensor& a, double s) {
-    return {a.xx * s, a.yy * s, a.zz * s, a.xy * s, a.xz * s, a.yz * s};
-}
+inline NematicTensor addNematic(const NematicTensor& a, const NematicTensor& b) { return {a.xx + b.xx, a.yy + b.yy, a.zz + b.zz, a.xy + b.xy, a.xz + b.xz, a.yz + b.yz}; }
+inline NematicTensor scaleNematic(const NematicTensor& a, double s) { return {a.xx * s, a.yy * s, a.zz * s, a.xy * s, a.xz * s, a.yz * s}; }
 struct EdgeStepDelta { double thrustM{}, normalM{}, strikeAbsM{}; uint8_t activeFlags{}; }; // bit0=close,1=open,2=transform
 
 } // namespace
@@ -155,10 +151,7 @@ void updateStructuralFabric(const TectonicsContext& ctx, double dtYears,
             const std::size_t idx = std::size_t(i);
             auto& cell = fabric.cells[idx];
             const double magma = ctx.crust.magmaShare.size() == nCells ? double(ctx.crust.magmaShare[idx]) : 0.0;
-            if (lithosphereDepthAt(ctx.lid, ctx.lithosphereM, idx) <= 0.0 || magma >= 1.0) {
-                cell = {};
-                continue;
-            }
+            if (lithosphereDepthAt(ctx.lid, ctx.lithosphereM, idx) <= 0.0 || magma >= 1.0) { cell = {}; continue; }
             const geometry::Vec3 u = grid.centre[idx];
             const uint8_t deg = grid.degree[idx];
             double cellThrust = 0.0, cellNormal = 0.0, cellStrike = 0.0, slipSum = 0.0;
