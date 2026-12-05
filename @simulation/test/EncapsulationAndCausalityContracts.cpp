@@ -1786,10 +1786,18 @@ void testBitExactStopEarlyVsDirectRun() {
     const auto bOceanStop = planet::serializePlanet(oceanStop);
     const auto bOceanSaveLoad = planet::serializePlanet(oceanSaveLoad);
     const auto bOceanRepub = planet::serializePlanet(oceanRepub);
-    expect(oceanDirect.ocean.blackShaleDepositedM == oceanBase.ocean.blackShaleDepositedM
-               && oceanStop.ocean.blackShaleDepositedM == oceanBase.ocean.blackShaleDepositedM
-               && oceanRepub.ocean.blackShaleDepositedM == oceanBase.ocean.blackShaleDepositedM,
-           "direct, Stop, save/load, and repeated publish preserve existing blackShaleDepositedM identically");
+    bool shalePreserved = oceanDirect.ocean.blackShaleDepositedM.size() == oceanBase.ocean.blackShaleDepositedM.size();
+    double maxShaleGain = 0.0;
+    for (size_t i = 0; shalePreserved && i < oceanBase.ocean.blackShaleDepositedM.size(); ++i) {
+        if (oceanDirect.ocean.blackShaleDepositedM[i] < oceanBase.ocean.blackShaleDepositedM[i]) shalePreserved = false;
+        maxShaleGain = std::max(maxShaleGain,
+            double(oceanDirect.ocean.blackShaleDepositedM[i]) - double(oceanBase.ocean.blackShaleDepositedM[i]));
+    }
+    expect(shalePreserved && maxShaleGain > 0.0
+               && oceanStop.ocean.blackShaleDepositedM == oceanDirect.ocean.blackShaleDepositedM
+               && oceanSaveLoad.ocean.blackShaleDepositedM == oceanDirect.ocean.blackShaleDepositedM
+               && oceanRepub.ocean.blackShaleDepositedM == oceanDirect.ocean.blackShaleDepositedM,
+           "direct, Stop, save/load, and repeated publish preserve prior black shale and accumulate committed deposition identically");
     expect(bOceanStop == bOceanDirect && bOceanSaveLoad == bOceanDirect && bOceanRepub == bOceanDirect,
            "evolved ocean with blackShaleDepositedM > 0 matches bit-for-bit across direct == Stop == save/load == repeated publish");
 }

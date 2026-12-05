@@ -171,7 +171,7 @@ bool predPublishMarine(const StepExec& e) noexcept { return !e.planet.ocean.mari
 void execPublishMarine(StepExec& e) { profile::ScopedTimer t(e.prof ? &e.prof->publishMarineUs : nullptr); ocean::publishMarineGeometry(*e.planet.grid, e.planet.ocean, false); }
 void execAdvanceLandform(StepExec& e) { profile::ScopedTimer t(e.prof ? &e.prof->landformUs : nullptr); auto l = planetAdvanceLandformContext(e.planet); geomorphology::advanceLandform(l, e.workers, e.dtYears, e.ctx.weathered); }
 
-constexpr std::array<NodeBinding, 33> NodeBindings{{
+constexpr std::array<NodeBinding, 34> NodeBindings{{
     {"rivers.drain", alwaysRun, execRiversDrain}, {"mantle.step", alwaysRun, execMantleStep},
     {"magmatism.heatPipes", alwaysRun, execHeatPipes}, {"state.planetary", alwaysRun, execPlanetaryState},
     {"mantle.rescaleStokes", alwaysRun, execRescaleStokes}, {"clock.advance", alwaysRun, execClockAdvance},
@@ -188,7 +188,8 @@ constexpr std::array<NodeBinding, 33> NodeBindings{{
     {"equilibrate.postSnowballCap", predSnowballCap, execEquilibratePostSurfaceEvent},
     {"impacts.step", alwaysRun, execImpactsStep}, {"equilibrate.postImpact", predImpacted, execEquilibratePostSurfaceEvent},
     {"carbon.postImpact", predImpacted, execCarbonPostImpact}, {"tectonics.geothermPost", predGeothermPost, execGeothermPost},
-    {"ocean.publishMarine", predPublishMarine, execPublishMarine}, {"landform.advance", alwaysRun, execAdvanceLandform},
+    {"ocean.publishMarine", predPublishMarine, execPublishMarine}, {"ocean.depositBlackShale", detail::predDepositBlackShale, detail::execDepositBlackShale},
+    {"landform.advance", alwaysRun, execAdvanceLandform},
 }};
 
 } // namespace

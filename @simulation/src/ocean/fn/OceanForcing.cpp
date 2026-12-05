@@ -34,20 +34,29 @@ OceanWorkspace& oceanWorkspace() {
     return tlsOceanWs;
 }
 
-void prepareOcean(const OceanSolveInput& input, OceanWorkspace& ws) {
-    const auto& grid = input.grid;
+void sanitizeBlackShaleField(OceanState& ocean, size_t n) {
+    if (ocean.blackShaleDepositedM.size() == n) {
+        for (size_t i = 0; i < n; ++i)
+            ocean.blackShaleDepositedM[i] = std::isfinite(ocean.blackShaleDepositedM[i]) ? std::max(0.0f, ocean.blackShaleDepositedM[i]) : 0.0f;
+    } else {
+        ocean.blackShaleDepositedM.assign(n, 0.0f);
+    }
+}
+
+void prepareMarineBasins(const grid::IcoGrid& grid, std::span<const float> elevation, const OceanState& ocean,
+                         std::span<const double> freshwaterLevel, OceanWorkspace& ws) {
     const size_t n = size_t(grid.cells);
     ws.cells.assign(n, MarineCell{});
     ws.wet.clear();
     ws.wet.reserve(n);
     ws.basinCount = 0;
     ws.heads.resize(n);
-    const bool hasFresh = input.freshwaterLevel.size() == n;
+    const bool hasFresh = freshwaterLevel.size() == n;
     for (int32_t i = 0; i < grid.cells; ++i) {
-        ws.heads[size_t(i)] = marineLevelAt(input.ocean, input.elevation, size_t(i));
+        ws.heads[size_t(i)] = marineLevelAt(ocean, elevation, size_t(i));
         if (ws.heads[size_t(i)] == DryWaterLevel) continue;
-        const double bed = input.elevation[size_t(i)];
-        const double floor = hasFresh ? std::max(bed, input.freshwaterLevel[size_t(i)]) : bed;
+        const double bed = elevation[size_t(i)];
+        const double floor = hasFresh ? std::max(bed, freshwaterLevel[size_t(i)]) : bed;
         if (ws.heads[size_t(i)] <= floor) {
             ws.heads[size_t(i)] = DryWaterLevel;
             continue;
@@ -84,6 +93,10 @@ void prepareOcean(const OceanSolveInput& input, OceanWorkspace& ws) {
     }
     ws.basinWet.assign(size_t(ws.basinCount), {});
     for (int32_t c : ws.wet) ws.basinWet[size_t(ws.cells[size_t(c)].basin)].push_back(c);
+}
+
+void prepareOcean(const OceanSolveInput& input, OceanWorkspace& ws) {
+    prepareMarineBasins(input.grid, input.elevation, input.ocean, input.freshwaterLevel, ws);
 }
 
 // Analytic three-cell wind (m/s, ECEF tangent): Held & Hou (1980) Eqs. 16-17 Hadley boundary φ_H,
@@ -196,14 +209,9 @@ void solveOcean(const OceanSolveInput& input, std::span<const geometry::Vec3> su
     ocean.convergenceFog.assign(n, 0.0f);
     ocean.deepVentilation.assign(n, 0.0f);
     ocean.anoxiaIndex.assign(n, 0.0f);
-    // Preserve accumulated persistent seafloor black shale thickness across dtSec == 0 publishes
-    // and desiccation; only integrate new deposition on committed positive-dt intervals.
-    if (ocean.blackShaleDepositedM.size() == n) {
-        for (size_t i = 0; i < n; ++i)
-            ocean.blackShaleDepositedM[i] = std::isfinite(ocean.blackShaleDepositedM[i]) ? std::max(0.0f, ocean.blackShaleDepositedM[i]) : 0.0f;
-    } else {
-        ocean.blackShaleDepositedM.assign(n, 0.0f);
-    }
+    // Surface publication never deposits or zeroes persistent seafloor black shale;
+    // committed-time geological deposition is owned exclusively by depositBlackShale.
+    sanitizeBlackShaleField(ocean, n);
     ocean.barotropicEdgeFluxM3S.assign(grid.edges.size(), 0.0);
     // Preserve dormant evaporite salt mass on dry cells across desiccation/early-return unless
     // caller explicitly cleared oceanSalinity on a previously solved state to force re-init.

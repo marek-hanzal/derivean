@@ -117,6 +117,7 @@ bool predWetOcean(const StepExec& e) noexcept;
 bool predWetOceanEquil(const StepExec& e) noexcept;
 bool predDry(const StepExec& e) noexcept;
 bool predDryEquil(const StepExec& e) noexcept;
+bool predDepositBlackShale(const StepExec& e) noexcept;
 
 void execErodeSurface(StepExec& e);
 void execErodeCoasts(StepExec& e);
@@ -130,5 +131,6 @@ void execEquilibratePostOceanHydration(StepExec& e);
 void execDryDatum(StepExec& e);
 void execAeolianDry(StepExec& e);
 void execEquilibratePostDryAeolian(StepExec& e);
+void execDepositBlackShale(StepExec& e);
 
 } // namespace derivean::planet::detail

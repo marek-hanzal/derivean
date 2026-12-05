@@ -12,7 +12,7 @@ using F = GeologyField;
 using K = GeologyNodeKind;
 using B = GeologyBranch;
 
-constexpr std::array<GeologyNodeSpec, 33> CanonicalNodes{{
+constexpr std::array<GeologyNodeSpec, 34> CanonicalNodes{{
     {"rivers.drain", "tectonics_phase", K::Boundary, B::Always, F::Rivers | F::Ocean | F::Hydrology, F::Rivers | F::Ocean | F::Hydrology, {}, false, false},
     {"mantle.step", "tectonics_phase", K::Process, B::Always, F::Mantle | F::CrustLoad | F::Lid | F::Tectonics | F::Climate, F::Mantle | F::StepScratch, {"rivers.drain"}, false, false},
     {"magmatism.heatPipes", "tectonics_phase", K::Process, B::Always, F::Mantle | F::CrustLoad | F::Ocean | F::Climate, F::Mantle | F::CrustLoad | F::Events | F::Ledger | F::StepScratch, {"mantle.step"}, false, false},
@@ -45,6 +45,7 @@ constexpr std::array<GeologyNodeSpec, 33> CanonicalNodes{{
     {"carbon.postImpact", "carbon_impacts", K::Boundary, B::PostImpact, F::CrustLoad | F::Ocean | F::Climate | F::Carbon, F::Carbon | F::Climate | F::Ledger, {"equilibrate.postImpact"}, false, false},
     {"tectonics.geothermPost", "publish", K::Boundary, B::Always, F::CrustLoad | F::Lid | F::Mantle | F::Climate, F::CrustThermal, {"carbon.postImpact"}, false, false},
     {"ocean.publishMarine", "publish", K::Boundary, B::Always, F::Ocean | F::Elevation, F::Ocean, {"tectonics.geothermPost"}, false, false},
+    {"ocean.depositBlackShale", "publish", K::Process, B::Always, F::Elevation | F::Ocean | F::Hydrology | F::Ice | F::Climate | F::Carbon | F::CrustLoad | F::Ledger | F::Clock, F::Ocean, {"ocean.publishMarine"}, false, false},
     {"landform.advance", "publish", K::Process, B::Always, F::CrustLoad | F::Lid | F::Elevation | F::Ocean | F::Hydrology | F::Climate | F::Landform, F::Landform | F::Hydrology, {"ocean.publishMarine"}, false, false},
 }};
 
@@ -54,6 +55,7 @@ std::vector<std::string_view> expandDisableAlias(std::string_view token) {
     if (token == "fluvial" || token == "rivers") return {"hydrology.erodeSurface"};
     if (token == "coast" || token == "coasts") return {"coast.erodeCoasts"};
     if (token == "impacts") return {"impacts.step"};
+    if (token == "blackShale" || token == "anoxia") return {"ocean.depositBlackShale"};
     if (token == "landform") return {"landform.advance"};
     if (token == "tectonics") return {"tectonics.step"};
     if (token == "mantle") return {"mantle.step"};

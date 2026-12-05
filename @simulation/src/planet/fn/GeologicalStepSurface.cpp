@@ -1,9 +1,11 @@
 #include "planet/fn/GeologicalStepInternal.hpp"
 
 #include "aeolian/fn/AeolianWind.hpp"
+#include "astronomy/fn/DeepTime.hpp"
 #include "coast/fn/CoastErosion.hpp"
 #include "hydrology/fn/Rivers.hpp"
 #include "ocean/fn/Marine.hpp"
+#include "ocean/fn/Ocean.hpp"
 #include "planet/fn/SurfaceContext.hpp"
 #include "tectonics/fn/CrustWater.hpp"
 #include "weather/fn/Climate.hpp"
@@ -129,6 +131,30 @@ void execEquilibratePostDryAeolian(StepExec& e) {
     if (e.checkFlex(equilibrateElevationAndWater(
             e.planet, e.prof, e.workers, e.planet.ocean.surfaceWater > 0.0 || e.ctx.wasWet, false, settleWater)))
         e.ctx.postGeomChanged = true;
+}
+
+bool predDepositBlackShale(const StepExec& e) noexcept {
+    return e.planet.ocean.surfaceWater > 0.0 && e.dtYears > 0.0;
+}
+
+void execDepositBlackShale(StepExec& e) {
+    std::vector<double> lavaM3;
+    if (!e.planet.crust.magmaticCrust.empty()) {
+        lavaM3.resize(e.planet.crust.magmaticCrust.size());
+        for (size_t i = 0; i < lavaM3.size(); ++i) lavaM3[i] = e.planet.crust.magmaticCrust[i].lava.volume;
+    }
+    const double ledgerSalt = (e.planet.ledger.oceanSaltKg > 0.0 || e.planet.ocean.salinity <= 0.0)
+        ? e.planet.ledger.oceanSaltKg : -1.0;
+    const auto riverQ = e.ctx.hasStepRiverExchange
+        ? std::span<const double>(e.planet.hydrology.mouthDischargeM3Yr) : std::span<const double>{};
+    ocean::depositBlackShale({
+        *e.planet.grid, e.planet.topography.elevation, e.planet.ocean, e.planet.hydrology.freshwaterLevel,
+        e.planet.climate.precipitation, e.planet.crust.magmaShare, lavaM3,
+        astronomy::planetaryRotationAt(e.planet.time).omegaRadPerSec,
+        e.planet.climate.surfaceKelvin, e.planet.state.boilingKelvin, e.planet.state.surfacePressurePa,
+        {e.planet.state.co2Bar * 1.0e5, e.planet.state.oxygenBar * 1.0e5},
+        ledgerSalt, riverQ, e.planet.ice.ablationMeltM3Yr, e.dtYears,
+    });
 }
 
 } // namespace derivean::planet::detail

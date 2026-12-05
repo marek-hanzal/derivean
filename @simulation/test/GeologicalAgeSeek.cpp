@@ -3525,11 +3525,18 @@ void testCheckpointGolden() {
         const auto wStop = serializePlanet(shaleStopped);
         const auto wDisk = serializePlanet(shaleFromDisk);
         const auto wRepub = serializePlanet(shaleRepub);
-        require(shaleDirect.ocean.blackShaleDepositedM == shaleBase.ocean.blackShaleDepositedM
+        bool shalePreserved = shaleDirect.ocean.blackShaleDepositedM.size() == shaleBase.ocean.blackShaleDepositedM.size();
+        double maxShaleGain = 0.0;
+        for (size_t i = 0; shalePreserved && i < shaleBase.ocean.blackShaleDepositedM.size(); ++i) {
+            if (shaleDirect.ocean.blackShaleDepositedM[i] < shaleBase.ocean.blackShaleDepositedM[i]) shalePreserved = false;
+            maxShaleGain = std::max(maxShaleGain,
+                double(shaleDirect.ocean.blackShaleDepositedM[i]) - double(shaleBase.ocean.blackShaleDepositedM[i]));
+        }
+        require(shalePreserved && maxShaleGain > 0.0
                     && wStop == wDirect && wDisk == wDirect && wRepub == wDirect
                     && computeFullPlanetHash(shaleStopped) == computeFullPlanetHash(shaleDirect)
                     && computeFullPlanetHash(shaleFromDisk) == computeFullPlanetHash(shaleDirect)
                     && computeFullPlanetHash(shaleRepub) == computeFullPlanetHash(shaleDirect),
-                "evolved ocean with blackShaleDepositedM > 0 is bit-identical across direct == Stop == save/load == repeated publish");
+                "evolved ocean with blackShaleDepositedM > 0 preserves prior shale, accumulates committed deposition, and is bit-identical across direct == Stop == save/load == repeated publish");
     }
 }

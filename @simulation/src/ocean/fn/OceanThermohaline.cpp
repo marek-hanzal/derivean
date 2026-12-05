@@ -11,7 +11,6 @@
 namespace derivean::ocean {
 namespace {
 
-constexpr double RefHemisphereAreaM2 = 4.2e13; // m², North Atlantic basin reference area (Rahmstorf 2002)
 constexpr double BaroclinicDragLenM = 2.0e6;   // m, planetary baroclinic subpolar gyre length scale
 
 void solveBasinPoissonPCG(const grid::IcoGrid& grid, OceanWorkspace& ws, const std::vector<int32_t>& bWet,
@@ -115,38 +114,11 @@ void solveBasinOverturningFlow(const grid::IcoGrid& grid, OceanWorkspace& ws, si
         }
     }
     if (m < 2) return;
-
-    double bArea = 0.0, rhoSum = 0.0;
-    for (size_t li = 0; li < m; ++li) {
-        const size_t ci = size_t(bWet[li]);
-        ws.cellToLocal[ci] = int32_t(li);
-        bArea += grid.area[ci];
-        rhoSum += grid.area[ci] * seawaterDensityKgM3(ws.sst[ci], ws.sal[ci]);
-    }
-    const double rhoBar = bArea > 0.0 ? (rhoSum / bArea) : TeosRefDensityKgM3;
-    const double rhoAbyss = seawaterDensityKgM3(ws.basinDeepTemp[basin], ws.basinTargetSal[basin]);
-    const double rhoSinkRef = std::max(rhoBar, rhoAbyss);
-
-    std::array<double, 2> hemArea{}, polarArea{}, polarExcess{}, psiHem{};
-    for (int32_t c : bWet) {
-        const size_t ci = size_t(c);
-        const size_t h = ws.sinLatV[ci] < 0.0 ? 1u : 0u;
-        const double mLat = std::clamp((std::abs(ws.sinLatV[ci]) - 0.74) / 0.12, 0.0, 1.0);
-        const double dRho = std::max(0.0, seawaterDensityKgM3(ws.sst[ci], ws.sal[ci]) - rhoSinkRef);
-        hemArea[h] += grid.area[ci];
-        polarArea[h] += grid.area[ci] * mLat;
-        polarExcess[h] += grid.area[ci] * mLat * dRho;
-    }
-    const double fRef = std::max(2.0e-5, 2.0 * omega * 0.82);
-    for (size_t h = 0; h < 2; ++h) {
-        if (!(polarArea[h] > 0.0) || !(polarExcess[h] > 0.0)) continue;
-        const double meanDRho = polarExcess[h] / polarArea[h];
-        const double gPrime = physics::Gravity * (meanDRho / TeosRefDensityKgM3);
-        const double psiGeo = 0.85 * (gPrime * ThermoclineDepth * ThermoclineDepth) / fRef;
-        const double areaScale = std::min(1.8, hemArea[h] / RefHemisphereAreaM2);
-        psiHem[h] = std::min(psiGeo * areaScale, 7.5e-7 * hemArea[h]);
-    }
-    const double psiTotal = psiHem[0] + psiHem[1];
+    for (size_t li = 0; li < m; ++li) ws.cellToLocal[size_t(bWet[li])] = int32_t(li);
+    const BasinOverturnSummary ov = evaluateBasinOverturning(grid, ws, basin, omega);
+    const double bArea = ov.bArea, rhoBar = ov.rhoBar, rhoSinkRef = ov.rhoSinkRef, psiTotal = ov.psiTotal;
+    const auto& polarExcess = ov.polarExcess;
+    const auto& psiHem = ov.psiHem;
     ws.basinOverturnPsiM3S[basin] = blendPrev ? (0.5 * prevPsi + 0.5 * psiTotal) : psiTotal;
     if (psiTotal <= 1.0) {
         if (!blendPrev || prevPsi <= 1.0) {

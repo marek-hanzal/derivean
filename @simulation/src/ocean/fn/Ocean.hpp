@@ -62,8 +62,33 @@ struct OceanTransectFlux {
 // Jacobi-BiCGSTAB (van der Vorst 1992), coastal & equatorial Ekman upwelling (Ekman 1905), and per-basin
 // thermohaline overturning + coupled SST, salinity & sea ice (Stommel 1961; Millero 1978; Budyko 1969).
 // Pass per-cell surface marine winds in `surfaceWind`, or an empty span to fall back to `prevailingWind`.
+// Computes instantaneous redox diagnostics (deepVentilation, anoxiaIndex) without mutating persistent blackShaleDepositedM.
 void solveOcean(const OceanSolveInput& input, std::span<const geometry::Vec3> surfaceWind = {},
                 core::Workers* workers = nullptr);
+
+struct BlackShaleDepositInput {
+    const grid::IcoGrid& grid;
+    std::span<const float> elevation;
+    OceanState& ocean;                           // reads MarineBasinState only; appends persistent blackShaleDepositedM
+    std::span<const double> freshwaterLevel{};
+    std::span<const float> precipitation{};      // optional committed step annual precipitation
+    std::span<const float> magmaShare{};         // optional committed magma share
+    std::span<const double> lavaVolumeM3{};      // optional committed submarine lava volume
+    double omega{};                              // rad/s planetary rotation rate at committed epoch
+    double surfaceKelvin{};                      // K committed planetary surface temperature
+    double boilingKelvin{};                      // K committed water boiling point
+    double surfacePressurePa{};                  // Pa committed surface atmospheric pressure
+    radiation::DryGasColumn dryGases{};          // Pa committed CO2 & O2 partial pressures
+    double ledgerSaltKg{-1.0};                   // kg committed global marine salt ledger
+    std::span<const double> riverRunoffM3Yr{};   // m³/yr committed step river mouth discharge (optional)
+    std::span<const double> ablationMeltM3Yr{};  // m³/yr committed step glacial ablation meltwater (optional)
+    double dtYears{};                            // yr committed geological step duration
+};
+
+// Committed-time geological owner for persistent seafloor black shale deposition (Weiss 1970;
+// Demaison & Moore 1980; Jenkyns 2010). Evaluates equilibrium basin overturning, Ekman upwelling
+// export productivity, and deep-ocean redox strictly from committed geological state.
+void depositBlackShale(const BlackShaleDepositInput& input);
 
 // Measures net volume, heat, and salt transport across all connected wet edges separating
 // side 1 (`transectSides[c] == 1`) from side 2 (`transectSides[c] == 2`).

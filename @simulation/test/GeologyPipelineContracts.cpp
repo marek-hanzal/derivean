@@ -93,7 +93,7 @@ void testContractVerifier() {
 
     const auto& def = planet::defaultGeologyPipeline();
     require(def.valid, "default canonical pipeline must validate");
-    require(def.nodes.size() == 33, "canonical pipeline must have 33 nodes");
+    require(def.nodes.size() == 34, "canonical pipeline must have 34 nodes");
     require(!planet::formatGeologyPipeline(def, false).empty(), "text dump must be non-empty");
     require(planet::formatGeologyPipeline(def, true).find("flowchart TD") == 0, "mermaid dump must start with flowchart TD");
 
@@ -262,7 +262,7 @@ void testBitExactAndSubStagesAndAblation() {
         require(st.committed && st.retriesUsed == 1, "fault-injected step must succeed on dt/2 retry");
         require(robs.attemptsStarted == 2 && robs.attemptsRolledBack == 1 && robs.attemptsCommitted == 1,
                 "observer must receive 1 rolled-back attempt and 1 committed attempt");
-        require(robs.committedNodes > 0 && robs.committedNodes <= 33, "committed attempt records single-step nodes only");
+        require(robs.committedNodes > 0 && robs.committedNodes <= 34, "committed attempt records single-step nodes only");
         checkConservation(pRetry, "retry-committed");
     }
 
@@ -446,7 +446,7 @@ void testBitExactAndSubStagesAndAblation() {
 
     // 5. Process-node ablation conservation gate (<= 1e-12 across every Process group).
     const std::vector<std::string> disableGroups{
-        "aeolian", "coast", "fluvial", "impacts", "landform", "crustWater", "tectonics", "mantle", "magmatism"
+        "aeolian", "coast", "fluvial", "impacts", "blackShale", "landform", "crustWater", "tectonics", "mantle", "magmatism"
     };
     for (const std::string& grp : disableGroups) {
         const auto plan = planet::compileGeologyPipeline({{grp}});
@@ -480,8 +480,8 @@ void testBitExactAndSubStagesAndAblation() {
         require(std::isfinite(bd.dominantCellElevM) && std::isfinite(bd.triAiryM),
                 "TerrainBreakdown must populate matched-support dominantCellElevM and triAiryM");
     }
-    std::cout << "  [MR-8] GeologyPipelineContracts PASS (33 nodes, subStages=" << obs4.subStages.size()
-              << ", maxLfSubDelta=" << obs4.maxLandformSubstageAbsDeltaM << " m, 9 process ablations <=1e-12, 1v4 bit-exact, maxBreakdownErr=" << maxSumErr << " m)\n";
+    std::cout << "  [MR-8] GeologyPipelineContracts PASS (34 nodes, subStages=" << obs4.subStages.size()
+              << ", maxLfSubDelta=" << obs4.maxLandformSubstageAbsDeltaM << " m, 10 process ablations <=1e-12, 1v4 bit-exact, maxBreakdownErr=" << maxSumErr << " m)\n";
 }
 
 void testCliArgumentsAndStagedLandformSampling() {

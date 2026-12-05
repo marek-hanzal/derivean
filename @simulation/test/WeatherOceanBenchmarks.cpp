@@ -15,9 +15,11 @@
 #include "ocean/fn/OceanInternal.hpp"
 #include "physics/constant/Earth.hpp"
 #include "physics/constant/Water.hpp"
+#include "planet/fn/Checkpoint.hpp"
 #include "planet/fn/Planet.hpp"
 #include "planet/fn/PlanetEvolution.hpp"
 #include "planet/fn/PlanetHeat.hpp"
+#include "planet/fn/PlanetInternal.hpp"
 #include "planet/fn/SurfaceContext.hpp"
 #include "planet/fn/WorldQuery.hpp"
 #include "radiation/fn/WaterPhase.hpp"
@@ -707,10 +709,28 @@ void checkThermohalineAmocAndAnoxia() {
         requireNear(sumSalt(brineOc), initSaltKg, 1.0e-12, "Sea-ice brine rejection conserves total ocean salt (< 1e-12)");
     }
 
-    // (e) Sluggish hothouse anoxia deposits seafloor black shale whereas well-ventilated cold oceans do not.
+    // (e) Sluggish hothouse anoxia: surface solveOcean computes instantaneous ventilation/anoxia WITHOUT
+    //     synthesizing persistent blackShaleDepositedM (even on positive dtSec); committed-time depositBlackShale
+    //     deposits seafloor black shale on the hothouse ocean and zero on the well-ventilated cold ocean.
     {
         auto [hotOc, hotElev, hotVol, _] = makeAtlantic(314.0, 3500.0);
         ocean::solveOcean(makeIn(hotOc, hotElev, 314.0, 1.0e5 * SecPerYear));
+        double hotPubShaleMax = 0.0;
+        for (float s : hotOc.blackShaleDepositedM) hotPubShaleMax = std::max(hotPubShaleMax, double(s));
+        require(hotPubShaleMax == 0.0,
+                "Surface solveOcean never deposits persistent blackShaleDepositedM even on positive dtSec");
+
+        auto makeDepositIn = [&](ocean::OceanState& oc, const std::vector<float>& elev, double surfK, double dtYr) {
+            return ocean::BlackShaleDepositInput{
+                .grid = g, .elevation = elev, .ocean = oc, .precipitation = precip,
+                .omega = OmegaEarth, .surfaceKelvin = surfK, .boilingKelvin = 373.15,
+                .surfacePressurePa = 101325.0, .dryGases = {40.0, 21'000.0}, .dtYears = dtYr,
+            };
+        };
+        ocean::OceanState coldDeposit = atlBase;
+        ocean::depositBlackShale(makeDepositIn(coldDeposit, atlElev, 288.0, 1.0e5));
+        ocean::depositBlackShale(makeDepositIn(hotOc, hotElev, 314.0, 1.0e5));
+
         double coldVent = 0.0, coldAnoxMax = 0.0, coldShaleMax = 0.0;
         double hotVent = 0.0, hotAnox = 0.0, hotShale = 0.0, wetA = 0.0;
         for (size_t i = 0; i < n; ++i) {
@@ -718,7 +738,7 @@ void checkThermohalineAmocAndAnoxia() {
             wetA += g.area[i];
             coldVent += g.area[i] * atlBase.deepVentilation[i];
             coldAnoxMax = std::max(coldAnoxMax, double(atlBase.anoxiaIndex[i]));
-            coldShaleMax = std::max(coldShaleMax, double(atlBase.blackShaleDepositedM[i]));
+            coldShaleMax = std::max(coldShaleMax, double(coldDeposit.blackShaleDepositedM[i]));
             hotVent += g.area[i] * hotOc.deepVentilation[i];
             hotAnox += g.area[i] * hotOc.anoxiaIndex[i];
             hotShale += g.area[i] * hotOc.blackShaleDepositedM[i];
@@ -732,12 +752,11 @@ void checkThermohalineAmocAndAnoxia() {
         require(coldVent > 0.55 && coldAnoxMax == 0.0 && coldShaleMax == 0.0,
                 "Well-ventilated cold ocean remains oxic with zero seafloor black shale");
         require(hotVent < 0.25 && hotAnox > 0.50 && hotShale > 0.5,
-                "Sluggish hothouse ocean becomes anoxic and deposits organic-rich seafloor black shale");
+                "Committed-time depositBlackShale deposits organic-rich seafloor black shale under sluggish hothouse anoxia");
 
-        // (e2) Black shale history preservation & dtSec == 0 idempotency:
-        //  - Existing 1.0 m blackShaleDepositedM on a cell whose bottom water becomes oxic (anoxia == 0)
-        //    MUST be preserved identically at 1.0 m across repeated dtSec == 0 publishes (never zeroed).
-        //  - Fresh anoxic cell at dtSec == 0 MUST stay 0.0 m (never synthesize a 10 kyr deposit without clock advance).
+        // (e2) Black shale history preservation across ALL surface publish dtSec (>= 0) & idempotency:
+        //  - Existing 1.0 m blackShaleDepositedM on oxic or anoxic cells MUST be preserved identically at 1.0 m
+        //    across repeated dtSec == 0 AND positive-dtSec publishes (never zeroed or mutated by solveOcean).
         auto [histOc, histElev, histVol, _h] = makeAtlantic(288.0, 3500.0);
         histOc.blackShaleDepositedM.assign(n, 0.0f);
         size_t testWetCell = n;
@@ -758,22 +777,24 @@ void checkThermohalineAmocAndAnoxia() {
                 "Repeated dtSec==0 publish on oxic ocean with 1.0 m black shale is 100% bit-exact idempotent");
 
         auto [freshHot, freshHotElev, freshHotVol, _fh] = makeAtlantic(314.0, 3500.0);
+        freshHot.blackShaleDepositedM.assign(n, 0.0f);
+        freshHot.blackShaleDepositedM[testWetCell] = 1.0f;
         ocean::solveOcean(makeIn(freshHot, freshHotElev, 314.0, 0.0));
-        double freshAnoxMax = 0.0, freshShaleMax = 0.0;
-        for (size_t i = 0; i < n; ++i) {
-            if (!freshHot.oceanWet[i]) continue;
-            freshAnoxMax = std::max(freshAnoxMax, double(freshHot.anoxiaIndex[i]));
-            freshShaleMax = std::max(freshShaleMax, double(freshHot.blackShaleDepositedM[i]));
-        }
-        require(freshAnoxMax > 0.50 && freshShaleMax == 0.0,
-                "Fresh anoxic cell at dtSec==0 reports instantaneous anoxiaIndex > 0.50 with 0.0 m black shale");
+        double freshAnoxMax = 0.0;
+        for (size_t i = 0; i < n; ++i)
+            if (freshHot.oceanWet[i]) freshAnoxMax = std::max(freshAnoxMax, double(freshHot.anoxiaIndex[i]));
+        require(freshAnoxMax > 0.50 && freshHot.blackShaleDepositedM[testWetCell] == 1.0f,
+                "Fresh anoxic publish at dtSec==0 reports anoxiaIndex > 0.50 while preserving existing black shale");
         const auto freshHotFirst = freshHot;
         freshHot.oceanSalinity.clear();
         freshHot.saltMassKg.clear();
         freshHot.prevMarineDepthM.clear();
         ocean::solveOcean(makeIn(freshHot, freshHotElev, 314.0, 0.0));
         require(freshHot == freshHotFirst,
-                "Repeated dtSec==0 publish on fresh anoxic ocean is 100% bit-exact idempotent");
+                "Repeated dtSec==0 publish on anoxic ocean is 100% bit-exact idempotent");
+        ocean::solveOcean(makeIn(freshHot, freshHotElev, 314.0, 1.0e5 * SecPerYear));
+        require(freshHot.blackShaleDepositedM == freshHotFirst.blackShaleDepositedM,
+                "Positive-dtSec solveOcean on anoxic ocean preserves existing blackShaleDepositedM identically");
     }
 
     // (b3) Time-series Younger Dryas transient test over sequential positive-dt steps:
@@ -974,6 +995,67 @@ void checkProductionOceanGlueAndPublishedDeepTimeResume() {
         std::cout << "  [OceanGlue] Published mid-run (" << (MidAge / 1e6) << " Myr) -> " << (EndAge / 1e6)
                   << " Myr resume == continuous deep-time bit-exact (S=" << resumed.ocean.salinity
                   << " kg/m^3, str=" << resumed.ocean.overturningStrength << ")\n";
+
+        // (3) Committed-time black shale path-independent parity (Issue #13):
+        //     Seed-42, grid 1/1/3, base evolved toward 250 Myr. Verify genesis, split/checkpoint seek,
+        //     live stageSingleGeologyStep (with publication), and makeWorld spin-up all produce
+        //     bit-exact identical blackShaleDepositedM > 0.
+        planet::Planet stepBase = midPublished;
+        const double nextDt = planet::ensureNextGeologyStepYears(stepBase, stepBase.time + 10.0e6, nullptr);
+        require(nextDt > 0.0, "Seed-42 250 Myr fixture has positive natural next geological step");
+
+        planet::Planet stagedLive;
+        planet::GeologyStepStatus stagedStatus{};
+        const double committedDt = planet::stageSingleGeologyStep(stepBase, stagedLive, stagedStatus, nullptr, true);
+        require(stagedStatus.committed && committedDt > 0.0, "Live stageSingleGeologyStep with publication commits cleanly");
+
+        const planet::Planet seekOne = planet::seekPlanet(stepBase, stagedLive.time);
+        const auto rtBase = planet::deserializePlanet(planet::serializePlanet(stepBase));
+        require(rtBase.has_value(), "Seed-42 250 Myr checkpoint round-trips cleanly");
+        const planet::Planet saveLoadSeek = planet::seekPlanet(*rtBase, stagedLive.time);
+        const planet::Planet directOne = planet::evolvePlanet(42, stagedLive.time, spec);
+
+        // Weather spin-up (36 x 2h steps + positive-dt finalizeClimate) MUST NOT mutate persistent black shale,
+        // and committing the next step from that live World MUST match seek & genesis bit-for-bit.
+        planet::World liveWorld = planet::makeWorld(stepBase, stepBase.time, 8);
+        require(liveWorld.planet.ocean.blackShaleDepositedM == stepBase.ocean.blackShaleDepositedM,
+                "makeWorld positive-dt weather spin-up never mutates persistent blackShaleDepositedM");
+        planet::Planet worldStaged;
+        planet::GeologyStepStatus worldStatus{};
+        const double worldDt = planet::stageSingleGeologyStep(liveWorld.planet, worldStaged, worldStatus, nullptr, true);
+        require(worldStatus.committed && worldDt == committedDt,
+                "Live World stageSingleGeologyStep commits identical step duration");
+
+        // Positive-dt and zero-dt surface publishes MUST NOT mutate persistent black shale.
+        planet::Planet pubPos = stagedLive;
+        planet::publishPlanetSurface(pubPos, nullptr, committedDt * SecPerYear);
+        planet::publishPlanetSurface(pubPos, nullptr, 0.0);
+        require(pubPos.ocean.blackShaleDepositedM == stagedLive.ocean.blackShaleDepositedM,
+                "publishPlanetSurface at positive or zero dtSec never mutates blackShaleDepositedM");
+
+        double basePeakShale = 0.0, stepPeakDelta = 0.0, endPeakAnox = 0.0;
+        for (size_t i = 0; i < stagedLive.ocean.blackShaleDepositedM.size(); ++i) {
+            basePeakShale = std::max(basePeakShale, double(stepBase.ocean.blackShaleDepositedM[i]));
+            stepPeakDelta = std::max(stepPeakDelta,
+                double(stagedLive.ocean.blackShaleDepositedM[i]) - double(stepBase.ocean.blackShaleDepositedM[i]));
+            endPeakAnox = std::max(endPeakAnox, double(stagedLive.ocean.anoxiaIndex[i]));
+        }
+        std::cout << "  [BlackShaleParity] dt=" << committedDt << " yr | basePeak=" << basePeakShale
+                  << " m | stepPeakDelta=" << stepPeakDelta << " m | peakAnox=" << endPeakAnox << "\n";
+        require(endPeakAnox > 0.5 && stepPeakDelta > 0.5,
+                "Seed-42 250 Myr anoxic step deposits strictly positive seafloor black shale (> 0.5 m)");
+        require(seekOne.time == stagedLive.time && directOne.time == stagedLive.time && saveLoadSeek.time == stagedLive.time,
+                "Live staged step, seekPlanet, save/load seek, and continuous genesis reach identical geological epoch");
+        require(stagedLive.ocean.blackShaleDepositedM == seekOne.ocean.blackShaleDepositedM,
+                "Live stageSingleGeologyStep matches seekPlanet blackShaleDepositedM bit-for-bit");
+        require(stagedLive.ocean.blackShaleDepositedM == saveLoadSeek.ocean.blackShaleDepositedM,
+                "Live stageSingleGeologyStep matches checkpoint save/load + seekPlanet blackShaleDepositedM bit-for-bit");
+        require(stagedLive.ocean.blackShaleDepositedM == directOne.ocean.blackShaleDepositedM,
+                "Live stageSingleGeologyStep matches continuous genesis blackShaleDepositedM bit-for-bit");
+        require(worldStaged.ocean.blackShaleDepositedM == stagedLive.ocean.blackShaleDepositedM,
+                "Post-spinup live World commit matches seek & genesis blackShaleDepositedM bit-for-bit");
+        require(resumed.ocean.blackShaleDepositedM == direct.ocean.blackShaleDepositedM,
+                "Long 250->350 Myr split resume matches continuous genesis blackShaleDepositedM bit-for-bit");
     }
 }
 

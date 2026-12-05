@@ -259,5 +259,5 @@ Demaison, G. J., and Moore, G. T. (1980). Anoxic environments and oil source bed
 
 Jenkyns, H. C. (2010). Geochemistry of oceanic anoxic events. *Geochemistry, Geophysics, Geosystems* 11(3), Q03004. doi:10.1029/2009GC002788
 - **Model:** deep-ocean ventilation balances overturning $\text{O}_2$ supply (temperature- and salinity-dependent Weiss 1970 Bunsen solubility scaled by atmospheric $p_{\text{O}_2}$) against $Q_{10} = 2$ microbial remineralization and export productivity; sluggish hothouse oceans with weak overturning and warm bottom waters cross below the dysoxic ventilation threshold (`anoxiaIndex > 0`) and accumulate organic-rich pelagic seafloor black shales (~15 m/Myr at full anoxia).
-- **Used in:** `@simulation/src/ocean/fn/OceanRedoxForcing.cpp` (`finalizeOceanDiagnosticsAndRedox`), `@simulation/src/ocean/type/OceanState.hpp` (`deepVentilation`, `anoxiaIndex`, `blackShaleDepositedM`).
+- **Used in:** `@simulation/src/ocean/fn/OceanRedoxForcing.cpp` (`evaluateCellRedox`, `finalizeOceanDiagnosticsAndRedox`), `@simulation/src/ocean/fn/OceanBlackShale.cpp` (`depositBlackShale`), `@simulation/src/ocean/type/OceanState.hpp` (`deepVentilation`, `anoxiaIndex`, `blackShaleDepositedM`).
 - **Checked by:** `checkThermohalineAmocAndAnoxia` in `@simulation/test/WeatherOceanBenchmarks.cpp`.

@@ -102,9 +102,27 @@ struct OceanLinearOp {
     const void* ctx{};
 };
 
+struct BasinOverturnSummary {
+    double bArea{};
+    double rhoBar{TeosRefDensityKgM3};
+    double rhoSinkRef{TeosRefDensityKgM3};
+    std::array<double, 2> polarExcess{};
+    std::array<double, 2> psiHem{};
+    double psiTotal{};
+};
+
+struct CellRedoxState {
+    double ventilation{};  // 0..1 deep-ocean oxygen ventilation (Demaison & Moore 1980)
+    double anoxia{};       // 0..1 deep seafloor anoxia index (Jenkyns 2010)
+    double productivity{}; // normalized surface export productivity factor
+};
+
 OceanWorkspace& oceanWorkspace();
 OceanBiCGSTABResult solveOceanBiCGSTAB(const OceanLinearOp& op, const std::vector<double>& rhs,
                                        std::vector<double>& x, core::Workers* workers);
+void sanitizeBlackShaleField(OceanState& ocean, size_t n);
+void prepareMarineBasins(const grid::IcoGrid& grid, std::span<const float> elevation, const OceanState& ocean,
+                         std::span<const double> freshwaterLevel, OceanWorkspace& ws);
 void prepareOcean(const OceanSolveInput& input, OceanWorkspace& ws);
 void solveBasinGyres(const OceanSolveInput& input, OceanWorkspace& ws, double omega, double rStommel,
                      double rhoWater, core::Workers* workers);
@@ -116,9 +134,16 @@ void prepareBasinSalinityBudgets(const grid::IcoGrid& grid, OceanWorkspace& ws, 
                                  double surfaceKelvin, double maxSst, bool finiteSalt, double ledgerSaltKg = -1.0);
 void closeBasinSalinityMass(const grid::IcoGrid& grid, OceanWorkspace& ws, size_t basin,
                             double targetSalt, double sLo, double sHi);
-void computeFreshwaterRunoffMs(const OceanSolveInput& input, OceanWorkspace& ws);
+void computeFreshwaterRunoffMs(const grid::IcoGrid& grid, std::span<const double> riverRunoffM3Yr,
+                               std::span<const double> ablationMeltM3Yr, OceanWorkspace& ws);
 void updateBasinTargetSalinity(const grid::IcoGrid& grid, OceanWorkspace& ws, size_t basin, bool finiteSalt);
+BasinOverturnSummary evaluateBasinOverturning(const grid::IcoGrid& grid, const OceanWorkspace& ws,
+                                              size_t basin, double omega);
 void solveBasinOverturningFlow(const grid::IcoGrid& grid, OceanWorkspace& ws, size_t basin, double omega, bool blendPrev);
+double redoxOxygenRatio(radiation::DryGasColumn dryGases);
+CellRedoxState evaluateCellRedox(double depthM, double sstK, double salKgM3, double iceFrac,
+                                 double upwellingMs, double localDownwellMs,
+                                 double sBasin, double o2Ratio, double o2SolDeep, double respDemand);
 void finalizeOceanDiagnosticsAndRedox(const OceanSolveInput& input, OceanWorkspace& ws);
 void solveOceanThermalSalt(const OceanSolveInput& input, OceanWorkspace& ws, double meanSal, double rhoWater,
                            core::Workers* workers);

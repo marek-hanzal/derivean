@@ -35,7 +35,7 @@ void solveOceanThermalSalt(const OceanSolveInput& input, OceanWorkspace& ws, dou
     const double safeMaxSst = std::max(radiation::seawaterFreezeKelvin(meanSal), maxSst);
     const bool finiteSalt = input.dtSec > 0.0 && ws.hasPriorSal;
     prepareBasinSalinityBudgets(grid, ws, meanSal, input.surfaceKelvin, maxSst, finiteSalt, input.ledgerSaltKg);
-    computeFreshwaterRunoffMs(input, ws);
+    computeFreshwaterRunoffMs(grid, input.riverRunoffM3Yr, input.ablationMeltM3Yr, ws);
 
     const bool hasMagmaShare = input.magmaShare.size() == n, hasLavaStock = input.lavaVolumeM3.size() == n;
     ws.lavaPlumeHeat.assign(n, 0.0);
