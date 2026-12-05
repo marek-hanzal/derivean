@@ -9,18 +9,18 @@
 
 namespace derivean::magmatism {
 
-double absorbArcSlabWater(const HeatPipesContext& ctx, std::span<const MeltSupply> arrival,
-                          double fraction, double totalArcWant, int cellsPerBlock, int blocks,
-                          core::Workers* workers, std::vector<double>& arcWaterAbsorbed) {
-    // Route slab-released arc water directly into ascending hydrous arc magmas
-    // (Grove et al. 2012; Syracuse & Abers 2006) rather than bypassing them straight
-    // to surfaceWater. Debit local standing water first; for emergent subaerial arcs
-    // whose previous-step slab water ran off into the ocean during basin settling,
-    // reclaim conservatively from marineCellM3 so both submarine and Andean arcs
-    // receive their actual slab-supplied water while keeping surfaceWater exact.
+double absorbArcSlabWater(const HeatPipesContext& ctx, std::span<const tectonics::ArcSupply> arc,
+                          int cellsPerBlock, int blocks, core::Workers* workers,
+                          std::vector<double>& preArcWater, ArcWaterReceipts& receipts) {
+    // Fund slab-dehydrated arc water from standing surface water BEFORE computing hydrous
+    // arc melt (Katz et al. 2003; Grove et al. 2012; Syracuse & Abers 2006) so no hydrous
+    // wedge melt is ever produced from unfunded water. Local standing water is debited first;
+    // emergent subaerial arcs whose prior-step slab water drained to the sea reclaim from
+    // marineCellM3 while recording exact per-origin receipts for post-melt reconciliation.
     const int cells = ctx.grid.cells;
-    if (!(ctx.ocean.surfaceWater > 0.0) || !(fraction > 0.0) || !(totalArcWant > 0.0)) {
-        arcWaterAbsorbed.clear();
+    receipts.totalRemoteDebited = 0.0;
+    if (!(ctx.ocean.surfaceWater > 0.0) || arc.size() != std::size_t(cells)) {
+        preArcWater.clear();
         return 0.0;
     }
 
@@ -36,34 +36,48 @@ double absorbArcSlabWater(const HeatPipesContext& ctx, std::span<const MeltSuppl
     };
 
     struct ArcWaterScratch {
-        std::vector<double> arcShortfall;
-        std::vector<double> bA, bB, bC;
+        std::vector<double> arcShortfall, bA, bB, bC;
         std::vector<int> bIdx;
     };
     static thread_local ArcWaterScratch tlsStorage;
     auto& tls = tlsStorage;
+    tls.bA.resize(std::size_t(blocks)); tls.bB.resize(std::size_t(blocks));
+    tls.bC.resize(std::size_t(blocks)); tls.bIdx.resize(std::size_t(blocks));
+
+    forBlocks([&](int block, int first, int last) {
+        double sum = 0.0;
+        for (int i = first; i < last; ++i)
+            if (arc[std::size_t(i)].water > 0.0) sum += arc[std::size_t(i)].water;
+        tls.bA[std::size_t(block)] = sum;
+    });
+    double totalArcWant = 0.0;
+    for (int b = 0; b < blocks; ++b) totalArcWant += tls.bA[std::size_t(b)];
+    if (!(totalArcWant > 0.0)) { preArcWater.clear(); return 0.0; }
 
     const bool hasLocalMarine = !ctx.ocean.marineCellM3.empty();
     const bool hasLocalFresh = !ctx.freshwaterCellM3.empty();
-    arcWaterAbsorbed.resize(std::size_t(cells));
-    if (hasLocalMarine) tls.arcShortfall.resize(std::size_t(cells));
-    tls.bA.resize(std::size_t(blocks));
-    tls.bB.resize(std::size_t(blocks));
-    tls.bC.resize(std::size_t(blocks));
-    tls.bIdx.resize(std::size_t(blocks));
+    preArcWater.resize(std::size_t(cells));
+    if (hasLocalMarine) {
+        tls.arcShortfall.resize(std::size_t(cells)); receipts.fromFresh.resize(std::size_t(cells));
+        receipts.fromLocalMarine.resize(std::size_t(cells)); receipts.fromRemoteMarine.resize(std::size_t(cells));
+    }
 
-    double totalArcWaterAbsorbed = 0.0;
-    double totalShortfall = 0.0;
+    double totalAbsorbed = 0.0, totalShortfall = 0.0;
     double availSurface = ctx.ocean.surfaceWater;
 
-    if (fraction * totalArcWant <= availSurface) {
+    if (totalArcWant <= availSurface) {
         forBlocks([&](int block, int first, int last) {
             double bTaken = 0.0, bShort = 0.0, bFresh = 0.0;
             for (int i = first; i < last; ++i) {
                 const std::size_t ui = std::size_t(i);
-                arcWaterAbsorbed[ui] = 0.0;
-                if (hasLocalMarine) tls.arcShortfall[ui] = 0.0;
-                const double want = fraction * arrival[ui].arcDissolvedWaterM3;
+                preArcWater[ui] = 0.0;
+                if (hasLocalMarine) {
+                    tls.arcShortfall[ui] = 0.0;
+                    receipts.fromFresh[ui] = 0.0;
+                    receipts.fromLocalMarine[ui] = 0.0;
+                    receipts.fromRemoteMarine[ui] = 0.0;
+                }
+                const double want = arc[ui].water;
                 if (!(want > 0.0)) continue;
                 double taken = want;
                 if (hasLocalMarine) {
@@ -76,20 +90,18 @@ double absorbArcSlabWater(const HeatPipesContext& ctx, std::span<const MeltSuppl
                         taken = fromFresh + fromMarine;
                         if (fromFresh > 0.0) {
                             ctx.freshwaterCellM3[ui] -= fromFresh;
+                            receipts.fromFresh[ui] = fromFresh;
                             bFresh += fromFresh;
                         }
-                        if (fromMarine > 0.0) ctx.ocean.marineCellM3[ui] -= fromMarine;
+                        if (fromMarine > 0.0) {
+                            ctx.ocean.marineCellM3[ui] -= fromMarine;
+                            receipts.fromLocalMarine[ui] = fromMarine;
+                        }
                     }
                     const double miss = want - taken;
-                    if (miss > 0.0) {
-                        tls.arcShortfall[ui] = miss;
-                        bShort += miss;
-                    }
+                    if (miss > 0.0) { tls.arcShortfall[ui] = miss; bShort += miss; }
                 }
-                if (taken > 0.0) {
-                    arcWaterAbsorbed[ui] = taken;
-                    bTaken += taken;
-                }
+                if (taken > 0.0) { preArcWater[ui] = taken; bTaken += taken; }
             }
             tls.bA[std::size_t(block)] = bTaken;
             tls.bB[std::size_t(block)] = bShort;
@@ -97,19 +109,24 @@ double absorbArcSlabWater(const HeatPipesContext& ctx, std::span<const MeltSuppl
         });
         double totalFresh = 0.0;
         for (int b = 0; b < blocks; ++b) {
-            totalArcWaterAbsorbed += tls.bA[std::size_t(b)];
+            totalAbsorbed += tls.bA[std::size_t(b)];
             totalShortfall += tls.bB[std::size_t(b)];
             totalFresh += tls.bC[std::size_t(b)];
         }
         if (hasLocalFresh && totalFresh > 0.0)
             ctx.freshwaterVolume = std::max(0.0, ctx.freshwaterVolume - totalFresh);
-        availSurface = std::max(0.0, availSurface - totalArcWaterAbsorbed);
+        availSurface = std::max(0.0, availSurface - totalAbsorbed);
     } else {
-        std::fill(arcWaterAbsorbed.begin(), arcWaterAbsorbed.end(), 0.0);
-        if (hasLocalMarine) std::fill(tls.arcShortfall.begin(), tls.arcShortfall.end(), 0.0);
+        std::fill(preArcWater.begin(), preArcWater.end(), 0.0);
+        if (hasLocalMarine) {
+            std::fill(tls.arcShortfall.begin(), tls.arcShortfall.end(), 0.0);
+            std::fill(receipts.fromFresh.begin(), receipts.fromFresh.end(), 0.0);
+            std::fill(receipts.fromLocalMarine.begin(), receipts.fromLocalMarine.end(), 0.0);
+            std::fill(receipts.fromRemoteMarine.begin(), receipts.fromRemoteMarine.end(), 0.0);
+        }
         for (int i = 0; i < cells; ++i) {
             const std::size_t ui = std::size_t(i);
-            const double want = fraction * arrival[ui].arcDissolvedWaterM3;
+            const double want = arc[ui].water;
             if (!(want > 0.0) || !(availSurface > 0.0)) continue;
             const double cappedWant = std::min(want, availSurface);
             double taken = cappedWant;
@@ -123,21 +140,18 @@ double absorbArcSlabWater(const HeatPipesContext& ctx, std::span<const MeltSuppl
                     taken = fromFresh + fromMarine;
                     if (fromFresh > 0.0) {
                         ctx.freshwaterCellM3[ui] -= fromFresh;
+                        receipts.fromFresh[ui] = fromFresh;
                         ctx.freshwaterVolume = std::max(0.0, ctx.freshwaterVolume - fromFresh);
                     }
-                    if (fromMarine > 0.0) ctx.ocean.marineCellM3[ui] -= fromMarine;
+                    if (fromMarine > 0.0) {
+                        ctx.ocean.marineCellM3[ui] -= fromMarine;
+                        receipts.fromLocalMarine[ui] = fromMarine;
+                    }
                 }
                 const double miss = cappedWant - taken;
-                if (miss > 0.0) {
-                    tls.arcShortfall[ui] = miss;
-                    totalShortfall += miss;
-                }
+                if (miss > 0.0) { tls.arcShortfall[ui] = miss; totalShortfall += miss; }
             }
-            if (taken > 0.0) {
-                arcWaterAbsorbed[ui] = taken;
-                availSurface -= taken;
-                totalArcWaterAbsorbed += taken;
-            }
+            if (taken > 0.0) { preArcWater[ui] = taken; availSurface -= taken; totalAbsorbed += taken; }
         }
     }
 
@@ -167,6 +181,7 @@ double absorbArcSlabWater(const HeatPipesContext& ctx, std::span<const MeltSuppl
         }
         const double reclaim = std::min({totalShortfall, availSurface, totalMarine});
         if (reclaim > 0.0 && largestCell >= 0) {
+            receipts.remoteMarineDebited.assign(std::size_t(cells), 0.0);
             const double marineScale = reclaim / totalMarine;
             forBlocks([&](int block, int first, int last) {
                 double bDeb = 0.0;
@@ -176,6 +191,7 @@ double absorbArcSlabWater(const HeatPipesContext& ctx, std::span<const MeltSuppl
                     if (m > 0.0) {
                         const double cut = std::min(m, m * marineScale);
                         ctx.ocean.marineCellM3[std::size_t(j)] -= cut;
+                        receipts.remoteMarineDebited[std::size_t(j)] = cut;
                         bDeb += cut;
                     }
                 }
@@ -186,7 +202,9 @@ double absorbArcSlabWater(const HeatPipesContext& ctx, std::span<const MeltSuppl
             const double lastCut = std::min(ctx.ocean.marineCellM3[std::size_t(largestCell)],
                                             std::max(0.0, reclaim - debited));
             ctx.ocean.marineCellM3[std::size_t(largestCell)] -= lastCut;
+            receipts.remoteMarineDebited[std::size_t(largestCell)] = lastCut;
             debited += lastCut;
+            receipts.totalRemoteDebited = debited;
             if (debited > 0.0) {
                 const double creditScale = debited / totalShortfall;
                 forBlocks([&](int block, int first, int last) {
@@ -196,7 +214,8 @@ double absorbArcSlabWater(const HeatPipesContext& ctx, std::span<const MeltSuppl
                         const double miss = tls.arcShortfall[std::size_t(i)];
                         if (miss > 0.0) {
                             const double add = miss * creditScale;
-                            arcWaterAbsorbed[std::size_t(i)] += add;
+                            preArcWater[std::size_t(i)] += add;
+                            receipts.fromRemoteMarine[std::size_t(i)] += add;
                             bCred += add;
                             bLast = i;
                         }
@@ -210,13 +229,16 @@ double absorbArcSlabWater(const HeatPipesContext& ctx, std::span<const MeltSuppl
                     credited += tls.bA[std::size_t(b)];
                     if (tls.bIdx[std::size_t(b)] >= 0) lastArc = tls.bIdx[std::size_t(b)];
                 }
-                if (lastArc >= 0) arcWaterAbsorbed[std::size_t(lastArc)] += (debited - credited);
-                totalArcWaterAbsorbed += debited;
+                if (lastArc >= 0) {
+                    preArcWater[std::size_t(lastArc)] += (debited - credited);
+                    receipts.fromRemoteMarine[std::size_t(lastArc)] += (debited - credited);
+                }
+                totalAbsorbed += debited;
             }
         }
     }
-    ctx.ocean.surfaceWater -= totalArcWaterAbsorbed;
-    return totalArcWaterAbsorbed;
+    ctx.ocean.surfaceWater -= totalAbsorbed;
+    return totalAbsorbed;
 }
 
 } // namespace derivean::magmatism

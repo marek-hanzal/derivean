@@ -43,7 +43,7 @@ hydrology::HydrologyContext planetHydrologyContext(Planet& planet) {
         planet.climate.temperature, planet.climate.precipitation,
         planet.ledger.boundWater, planet.ledger.eroded, planet.ledger.deposited,
         planet.ledger.waterInventory, planet.riverWater ? planet.riverWater->volumeM3 : 0.0,
-        planet.ice.thicknessM, lapseKPerM, tropoK, &planet.tectonics.fabric,
+        planet.ice.thicknessM, lapseKPerM, tropoK, &planet.tectonics.fabric, planet.ice.ablationMeltM3Yr,
     };
 }
 

@@ -11,6 +11,7 @@
 #include "physics/constant/Earth.hpp"
 #include "physics/constant/Water.hpp"
 #include "radiation/fn/AirThermodynamics.hpp"
+#include "tectonics/fn/CrustCut.hpp"
 #include "tectonics/fn/LidCooling.hpp"
 #include "ocean/fn/Marine.hpp"
 #include "ocean/fn/Ocean.hpp"
@@ -69,7 +70,8 @@ double sandMassFlux(double speed, double airDensity, double grainDensity) {
 } // namespace
 
 AeolianWindStep transportSand(AeolianContext& ctx, double years, bool annualClimate, core::Workers* workers,
-                              std::span<tectonics::SurfaceExchange> exchange) {
+                              std::span<tectonics::SurfaceExchange> exchange,
+                              std::span<const tectonics::CellFabric> fabric) {
     if (!(years > 0.0 && std::isfinite(years) && ctx.surfacePressurePa > 0.0 &&
           std::isfinite(ctx.surfacePressurePa)) || !ctx.grid || ctx.crust.sediment.empty())
         return {};
@@ -77,6 +79,8 @@ AeolianWindStep transportSand(AeolianContext& ctx, double years, bool annualClim
     const size_t count = size_t(grid.cells);
     if (!exchange.empty() && exchange.size() != count)
         throw std::invalid_argument("aeolian exchanges must have one entry per cell");
+    if (!fabric.empty() && fabric.size() != count)
+        throw std::invalid_argument("aeolian fabric span must have one entry per cell");
     if (ctx.crust.sediment.size() != count || ctx.topography.elevation.size() != count) return {};
     const bool hasBasaltSed = ctx.crust.basaltSediment.size() == count;
     const double bare = 1.0 - std::clamp(ctx.landFlora, 0.0, 1.0);
@@ -188,15 +192,22 @@ AeolianWindStep transportSand(AeolianContext& ctx, double years, bool annualClim
             if (hasBasaltSed) arrivingBasalt.assign(count, 0.0);
             allocated = true;
         }
-        const double reqFelsic = std::min(ctx.crust.sediment[idx], ctx.crust.sediment[idx] * request.share);
-        const double reqBasalt = hasBasaltSed
-            ? std::min(ctx.crust.basaltSediment[idx], ctx.crust.basaltSediment[idx] * request.share) : 0.0;
+        const double priorF = ctx.crust.sediment[idx];
+        const double priorB = hasBasaltSed ? ctx.crust.basaltSediment[idx] : 0.0;
+        double reqFelsic = 0.0, reqBasalt = 0.0;
+        const bool stratified = !fabric.empty() && fabric[idx].strataCount > 0;
+        if (stratified) {
+            const double bulkReq = tectonics::sedimentVolume(priorF, priorB) * request.share;
+            const auto cut = tectonics::cutCoverProfiled(ctx.crust, idx, bulkReq, grid.area[idx], fabric[idx]);
+            reqFelsic = cut.felsic;
+            reqBasalt = hasBasaltSed ? cut.basalt : 0.0;
+        } else {
+            reqFelsic = std::min(priorF, priorF * request.share);
+            reqBasalt = hasBasaltSed ? std::min(priorB, priorB * request.share) : 0.0;
+        }
         if (!(reqFelsic > 0.0 || reqBasalt > 0.0)) continue;
 
-        double remFelsic = reqFelsic;
-        double remBasalt = reqBasalt;
-        double sentFelsic = 0.0;
-        double sentBasalt = 0.0;
+        double remFelsic = reqFelsic, remBasalt = reqBasalt, sentFelsic = 0.0, sentBasalt = 0.0;
         for (unsigned k = 0; k <= request.lastFace; ++k) {
             if (request.width[k] <= 0.0) continue;
             const double df = k == request.lastFace ? remFelsic : std::min(remFelsic, reqFelsic * request.width[k]);
@@ -209,10 +220,10 @@ AeolianWindStep transportSand(AeolianContext& ctx, double years, bool annualClim
             sentFelsic += df;
             sentBasalt += db;
         }
-        const double priorF = ctx.crust.sediment[idx];
-        const double priorB = hasBasaltSed ? ctx.crust.basaltSediment[idx] : 0.0;
-        ctx.crust.sediment[idx] = std::max(0.0, ctx.crust.sediment[idx] - sentFelsic);
-        if (hasBasaltSed) ctx.crust.basaltSediment[idx] = std::max(0.0, ctx.crust.basaltSediment[idx] - sentBasalt);
+        if (!stratified) {
+            ctx.crust.sediment[idx] = std::max(0.0, priorF - sentFelsic);
+            if (hasBasaltSed) ctx.crust.basaltSediment[idx] = std::max(0.0, priorB - sentBasalt);
+        }
         if (!exchange.empty()) {
             exchange[idx].removedM3[2] += priorF - ctx.crust.sediment[idx];
             if (hasBasaltSed) exchange[idx].removedM3[3] += priorB - ctx.crust.basaltSediment[idx];

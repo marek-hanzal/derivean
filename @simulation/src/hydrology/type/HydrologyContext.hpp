@@ -28,6 +28,7 @@ struct HydrologyContext {
     double lapseKelvinPerM{0.0065};
     double tropopauseKelvin{216.65};
     const tectonics::StructuralFabric* fabric{nullptr};
+    std::span<const double> glacialMeltM3Yr{};
 };
 
 } // namespace derivean::hydrology

@@ -6,6 +6,7 @@
 #include "ocean/type/OceanState.hpp"
 #include "rheology/type/LidState.hpp"
 #include "tectonics/type/CrustState.hpp"
+#include "tectonics/type/StructuralFabric.hpp"
 #include "tectonics/type/SurfaceExchange.hpp"
 
 #include <span>
@@ -46,6 +47,7 @@ struct AeolianWindStep {
 // Caller must ensure ctx.weatherDatumM reflects the current hydrostatic datum.
 AeolianWindStep transportSand(AeolianContext& ctx, double years, bool annualClimate,
                               core::Workers* workers = nullptr,
-                              std::span<tectonics::SurfaceExchange> exchange = {});
+                              std::span<tectonics::SurfaceExchange> exchange = {},
+                              std::span<const tectonics::CellFabric> fabric = {});
 
 } // namespace derivean::aeolian

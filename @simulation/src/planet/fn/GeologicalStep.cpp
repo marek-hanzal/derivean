@@ -163,7 +163,8 @@ GeologicalStepAttempt runGeologicalStep(Planet& planet, double dtYears, core::Wo
             {
                 profile::ScopedTimer timer(prof ? &prof->windUs : nullptr);
                 stepWindExchange.assign(size_t(planet.grid->cells), tectonics::SurfaceExchange{});
-                wind = transportPlanetSand(planet, dtYears, true, workers, stepWindExchange);
+                auto actx = planetAeolianContext(planet);
+                wind = aeolian::transportSand(actx, dtYears, true, workers, stepWindExchange, planet.tectonics.fabric.cells);
                 if (wind.moved) applySurfaceStratigraphyStep(planet, stepWindExchange, dtYears, StratigraphicProducer::Aeolian);
             }
             const bool eroded = (planet.ledger.eroded != priorEroded) || wind.moved;
@@ -201,7 +202,9 @@ GeologicalStepAttempt runGeologicalStep(Planet& planet, double dtYears, core::Wo
         {
             profile::ScopedTimer timer(prof ? &prof->windUs : nullptr);
             stepWindExchange.assign(size_t(planet.grid->cells), tectonics::SurfaceExchange{});
-            wind = transportPlanetSand(planet, dtYears, false, workers, stepWindExchange);
+            { auto cctx = planetClimateContext(planet); weather::updateAtmosphericDatum(cctx, workers); }
+            auto actx = planetAeolianContext(planet);
+            wind = aeolian::transportSand(actx, dtYears, false, workers, stepWindExchange, planet.tectonics.fabric.cells);
             if (wind.moved) applySurfaceStratigraphyStep(planet, stepWindExchange, dtYears, StratigraphicProducer::Aeolian);
         }
         if (wind.moved) {

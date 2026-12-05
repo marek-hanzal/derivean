@@ -58,94 +58,6 @@ BarycentricWorkMap buildWorkMap(const IcoGrid& coarse, const IcoGrid& fine) {
     return map;
 }
 
-// Conservative oriented boundary flux mapping: direct 1-hop coarse edge when adjacent, symmetric
-// 2-hop split or shortest coarse dual path when non-adjacent (e.g. rotated meshes), guaranteeing
-// exact telescoping discrete divergence conservation across every inter-owner fine edge.
-BoundaryEdgeMap buildBoundaryEdgeMap(const IcoGrid& coarse, const IcoGrid& fine, const RemapOverlapCsr& coarseToFine) {
-    BoundaryEdgeMap map;
-    map.coarseEdges = int32_t(coarse.edges.size());
-    map.fineEdges = int32_t(fine.edges.size());
-    std::vector<int32_t> owner(std::size_t(fine.cells), 0);
-    for (int32_t j = 0; j < fine.cells; ++j) {
-        int32_t best = 0;
-        double bestArea = -1.0;
-        for (int32_t k = coarseToFine.rowOffsets[std::size_t(j)]; k < coarseToFine.rowOffsets[std::size_t(j + 1)]; ++k)
-            if (coarseToFine.overlapAreaM2[std::size_t(k)] > bestArea) {
-                bestArea = coarseToFine.overlapAreaM2[std::size_t(k)];
-                best = coarseToFine.srcCols[std::size_t(k)];
-            }
-        owner[std::size_t(j)] = best;
-    }
-    const auto findCoarseEdge = [&](int32_t a, int32_t b, double& sign) -> int32_t {
-        for (uint8_t k = 0; k < coarse.degree[std::size_t(a)]; ++k)
-            if (coarse.neighbors[std::size_t(a)][k] == b) {
-                const int32_t e = coarse.cellEdges[std::size_t(a)][k];
-                sign = coarse.edges[std::size_t(e)].left == a ? 1.0 : -1.0;
-                return e;
-            }
-        return -1;
-    };
-    std::vector<std::vector<std::pair<int32_t, double>>> perCoarse(coarse.edges.size());
-    std::vector<int32_t> stamp, parent, queue;
-    int32_t curStamp = 0;
-    const auto routeNonAdjacent = [&](int32_t fe, int32_t src, int32_t dst) {
-        std::array<int32_t, 6> mids{};
-        int midCount = 0;
-        for (uint8_t k = 0; k < coarse.degree[std::size_t(src)]; ++k) {
-            const int32_t m = coarse.neighbors[std::size_t(src)][k];
-            double s2 = 1.0;
-            if (findCoarseEdge(m, dst, s2) >= 0) mids[std::size_t(midCount++)] = m;
-        }
-        if (midCount > 0) {
-            const double w = 1.0 / double(midCount);
-            for (int i = 0; i < midCount; ++i) {
-                double s1 = 1.0, s2 = 1.0;
-                const int32_t e1 = findCoarseEdge(src, mids[std::size_t(i)], s1);
-                const int32_t e2 = findCoarseEdge(mids[std::size_t(i)], dst, s2);
-                perCoarse[std::size_t(e1)].emplace_back(fe, w * s1);
-                perCoarse[std::size_t(e2)].emplace_back(fe, w * s2);
-            }
-            return;
-        }
-        if (stamp.empty()) { stamp.assign(std::size_t(coarse.cells), 0); parent.assign(std::size_t(coarse.cells), -1); }
-        ++curStamp;
-        queue.assign(1, src);
-        stamp[std::size_t(src)] = curStamp;
-        parent[std::size_t(src)] = -1;
-        for (std::size_t head = 0; head < queue.size() && stamp[std::size_t(dst)] != curStamp; ++head) {
-            const int32_t u = queue[head];
-            for (uint8_t k = 0; k < coarse.degree[std::size_t(u)]; ++k) {
-                const int32_t v = coarse.neighbors[std::size_t(u)][k];
-                if (stamp[std::size_t(v)] == curStamp) continue;
-                stamp[std::size_t(v)] = curStamp; parent[std::size_t(v)] = u; queue.push_back(v);
-                if (v == dst) break;
-            }
-        }
-        if (stamp[std::size_t(dst)] != curStamp) return;
-        for (int32_t v = dst; v != src; v = parent[std::size_t(v)]) {
-            double s = 1.0;
-            if (const int32_t ce = findCoarseEdge(parent[std::size_t(v)], v, s); ce >= 0)
-                perCoarse[std::size_t(ce)].emplace_back(fe, s);
-        }
-    };
-    for (int32_t fe = 0; fe < map.fineEdges; ++fe) {
-        const auto& e = fine.edges[std::size_t(fe)];
-        const int32_t oL = owner[std::size_t(e.left)], oR = owner[std::size_t(e.right)];
-        if (oL == oR) continue;
-        double sign = 1.0;
-        if (const int32_t ce = findCoarseEdge(oL, oR, sign); ce >= 0) perCoarse[std::size_t(ce)].emplace_back(fe, sign);
-        else routeNonAdjacent(fe, oL, oR);
-    }
-    map.coarseOffsets.assign(coarse.edges.size() + 1, 0);
-    for (std::size_t ce = 0; ce < coarse.edges.size(); ++ce) {
-        map.coarseOffsets[ce] = int32_t(map.fineEdgeIdx.size());
-        for (const auto& [fe, s] : perCoarse[ce]) { map.fineEdgeIdx.push_back(fe); map.signedShare.push_back(s); }
-    }
-    map.coarseOffsets[coarse.edges.size()] = int32_t(map.fineEdgeIdx.size());
-    map.fineOwner = std::move(owner);
-    return map;
-}
-
 struct GridGeomHash { uint64_t lo{}, hi{}; bool operator==(const GridGeomHash&) const = default; };
 
 uint64_t mix64(uint64_t x) noexcept {
@@ -240,7 +152,7 @@ std::shared_ptr<const RemapPlan> cachedRemapPlan(std::shared_ptr<const IcoGrid> 
     const IcoGrid& fine = plan->srcIsCoarser ? *plan->dst : *plan->src;
     const RemapOverlapCsr& c2f = plan->srcIsCoarser ? plan->srcToDst : plan->dstToSrc;
     plan->coarseToFineWork = buildWorkMap(coarse, fine);
-    plan->fineToCoarseEdges = buildBoundaryEdgeMap(coarse, fine, c2f);
+    plan->fineToCoarseEdges = detail::buildBoundaryEdgeMap(coarse, fine, c2f);
     std::lock_guard<std::mutex> lock(cacheMutex);
     return cache.emplace(key, std::move(plan)).first->second;
 }

@@ -69,11 +69,9 @@ RiverNetwork& routeWater(HydrologyContext& ctx, double dtYears, bool settling,
     evaporation.assign(hasMarineStock && dtYears > 0.0 ? n : 0, 0.0);
     const double fundingYears = dtYears > 0.0 ? dtYears : 1.0;
     if (riverFunding) riverFunding->marineAllowanceM3.assign(hasMarineStock ? n : 0, 0.0);
-    double marineEvaporation = 0.0;
-    double exposedEvaporation = 0.0;
-    double fundingExposedEvap = 0.0;
-    bool exposedFreshwater = false;
-    bool hasAnyMarine = false;
+    double marineEvaporation = 0.0, exposedEvaporation = 0.0, fundingExposedEvap = 0.0;
+    bool exposedFreshwater = false, hasAnyMarine = false, hasGlacialMeltwater = false;
+    const bool hasGlacialMelt = ctx.glacialMeltM3Yr.size() == n;
     auto& marineHead = ws.marineHead;
     marineHead.assign(n, ocean::DryWaterLevel);
     for (int32_t c = 0; c < grid.cells; ++c) {
@@ -91,19 +89,21 @@ RiverNetwork& routeWater(HydrologyContext& ctx, double dtYears, bool settling,
                 marineEvaporation += demand;
                 if (hasMarineStock && demand > 0.0) {
                     const double cap = std::min(ctx.ocean.marineCellM3[i], demand * fundingYears);
-                    if (!evaporation.empty()) {
-                        evaporation[i] = demand;
-                        exposedEvaporation += cap;
-                    }
-                    if (riverFunding) {
-                        riverFunding->marineAllowanceM3[i] = cap;
-                        fundingExposedEvap += cap;
-                    }
+                    if (!evaporation.empty()) { evaporation[i] = demand; exposedEvaporation += cap; }
+                    if (riverFunding) { riverFunding->marineAllowanceM3[i] = cap; fundingExposedEvap += cap; }
                 }
             }
-        } else if (!settling && kelvin > 273.15f) {
-            own[i] = double(runoffOf(ctx.precipitation[i], kelvin - 273.15f)) * grid.area[i];
-            exposedFreshwater = exposedFreshwater || carried[i] > 0.0;
+        } else if (!settling) {
+            double runoff = 0.0;
+            if (kelvin > 273.15f) {
+                runoff = double(runoffOf(ctx.precipitation[i], kelvin - 273.15f)) * grid.area[i];
+                exposedFreshwater = exposedFreshwater || carried[i] > 0.0;
+            }
+            if (hasGlacialMelt && ctx.glacialMeltM3Yr[i] > 0.0) {
+                runoff += ctx.glacialMeltM3Yr[i];
+                hasGlacialMeltwater = true;
+            }
+            own[i] = runoff;
         }
     }
     if (hasAnyMarine) {
@@ -114,10 +114,7 @@ RiverNetwork& routeWater(HydrologyContext& ctx, double dtYears, bool settling,
             if (!needSeed) {
                 const uint8_t deg = grid.degree[i];
                 for (uint8_t k = 0; k < deg; ++k) {
-                    if (!visited[size_t(grid.neighbors[i][k])]) {
-                        needSeed = true;
-                        break;
-                    }
+                    if (!visited[size_t(grid.neighbors[i][k])]) { needSeed = true; break; }
                 }
             }
             if (needSeed) heap.push_back({marineHead[i], c});
@@ -125,8 +122,12 @@ RiverNetwork& routeWater(HydrologyContext& ctx, double dtYears, bool settling,
         heap4Build(heap);
     }
     const bool rains = marineEvaporation > 0.0 || exposedFreshwater;
-    flow.rains = rains;
-    if (!rains) std::fill(own.begin(), own.end(), 0.0);
+    flow.rains = rains || hasGlacialMeltwater;
+    if (!rains) {
+        for (size_t i = 0; i < n; ++i)
+            own[i] = (!settling && hasGlacialMelt && marineHead[i] == ocean::DryWaterLevel)
+                ? std::max(0.0, ctx.glacialMeltM3Yr[i]) : 0.0;
+    }
     int32_t dryOutlet = -1;
     if (!hasAnyMarine) {
         // Closed freshwater storage can evaporate or drain before the next

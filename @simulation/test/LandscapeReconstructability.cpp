@@ -1080,6 +1080,142 @@ void gate8AncientGlaciationMemory() {
     const auto loaded = planet::deserializePlanet(bytes);
     require(loaded.has_value() && loaded->ice.flowFluxVecM2 == p.ice.flowFluxVecM2,
             "Gate 8: checkpoint round-trips paleoglacial ice-flow direction memory bit-identically");
+
+    // 8b. Glacial ablation meltwater routes into local catchment rivers (Review.md P2):
+    //     (i) pure ablation with zero rain drives positive local & downstream river discharge,
+    //     (ii) balanced ablation + simultaneous accumulation (net deltaIceWater ≈ 0) still feeds
+    //          the ablating catchment's rivers while conserving global water to < 1e-14,
+    //     (iii) 1-vs-4 worker bit-exactness of ablationMeltM3Yr on L4 (>= 2048 cells).
+    {
+        auto gt = std::make_shared<grid::IcoGrid>();
+        gt->cells = 4;
+        gt->area = {1.0e10, 1.0e10, 1.0e10, 1.0e10};
+        gt->degree = {1, 2, 2, 1};
+        gt->neighbors = {{{1}}, {{0, 2}}, {{1, 3}}, {{2}}};
+        gt->cellEdges = {{{0}}, {{0, 1}}, {{1, 2}}, {{2}}};
+        gt->edges = {
+            {.left = 0, .right = 1, .length = 100'000.0, .distance = 100'000.0, .weight = 1.0},
+            {.left = 1, .right = 2, .length = 100'000.0, .distance = 100'000.0, .weight = 1.0},
+            {.left = 2, .right = 3, .length = 100'000.0, .distance = 100'000.0, .weight = 1.0},
+        };
+        gt->centre = {{0.0, 0.0, 0.99}, {0.1, 0.0, 0.95}, {0.2, 0.0, 0.90}, {0.3, 0.0, 0.85}};
+        gt->meanSpacing = 100'000.0;
+
+        auto makeAblationCase = [&](bool withColdAccum) {
+            planet::Planet pm{};
+            pm.grid = gt;
+            pm.state.co2Bar = 0.0003;
+            pm.state.oxygenBar = 0.21;
+            pm.state.surfacePressurePa = 101'325.0;
+            pm.state.mantlePotentialKelvin = 1600.0;
+            pm.ocean.seaLevel = 0.0;
+            pm.ocean.oceanWet = {0, 0, 1, 0};
+            pm.ocean.marinePoolLevel.assign(4, ocean::DryWaterLevel);
+            pm.ocean.marineCellM3 = {0.0, 0.0, 1.0e15, 0.0};
+            pm.ocean.surfaceWater = 1.0e15;
+            pm.ocean.salinity = 35.0;
+            pm.topography.elevation = {800.0f, 300.0f, -500.0f, 900.0f};
+            pm.climate.temperature = {284.0f, 284.0f, 270.0f, withColdAccum ? 250.0f : 284.0f};
+            pm.climate.surfaceKelvin = withColdAccum ? 275.0 : 284.0;
+            pm.climate.precipitation = {0.0f, 0.0f, 0.0f, withColdAccum ? 1.5f : 0.0f};
+            pm.crust.felsic.assign(4, 1.0e13);
+            pm.crust.basalt.assign(4, 1.0e13);
+            pm.crust.sediment.assign(4, 0.0);
+            pm.crust.basaltSediment.assign(4, 0.0);
+            pm.crust.geotherm.assign(4, 0.025f);
+            pm.hydrology.freshwaterLevel.assign(4, ocean::DryWaterLevel);
+            pm.hydrology.freshwaterCellM3.assign(4, 0.0);
+            glaciology::clearIceState(pm.ice, 4);
+            pm.ice.thicknessM[0] = 500.0f;
+            pm.ledger.iceSheetWater = double(pm.ice.thicknessM[0]) * gt->area[0] * (917.0 / 1000.0);
+            return pm;
+        };
+
+        for (bool balanced : {false, true}) {
+            auto pm = makeAblationCase(balanced);
+            const double wBefore = pm.ocean.surfaceWater + pm.ledger.iceSheetWater;
+            glaciology::GlaciologyContext gctx{
+                .grid = *gt, .elevation = pm.topography.elevation, .mantleTemp = {},
+                .geotherm = pm.crust.geotherm, .precipitation = pm.climate.precipitation,
+                .temperature = pm.climate.temperature, .ocean = pm.ocean,
+                .freshwaterLevel = pm.hydrology.freshwaterLevel, .freshwaterCellM3 = pm.hydrology.freshwaterCellM3,
+                .freshwaterVolumeM3 = pm.hydrology.freshwaterVolume,
+                .ice = pm.ice, .iceSheetWaterM3 = pm.ledger.iceSheetWater,
+                .co2Bar = pm.state.co2Bar, .oxygenBar = pm.state.oxygenBar,
+                .surfacePressurePa = pm.state.surfacePressurePa, .surfaceKelvin = pm.climate.surfaceKelvin,
+                .tropopauseKelvin = 200.0, .surfaceThermalResponse = 0.0,
+                .mantlePotentialKelvin = pm.state.mantlePotentialKelvin, .localSurface = true,
+            };
+            const double dtYr = 200.0;
+            const double deltaIce = glaciology::stepGlaciology(gctx, dtYr);
+            const double wAfter = pm.ocean.surfaceWater + pm.ledger.iceSheetWater;
+            require(std::abs(wAfter - wBefore) <= 1.0e-14 * wBefore,
+                    "Gate 8b: glaciology ablation/accumulation conserves ocean + iceSheetWater to < 1e-14",
+                    wAfter - wBefore, wBefore);
+            require(pm.ice.ablationMeltM3Yr.size() == 4 && pm.ice.ablationMeltM3Yr[0] > 1.0e9
+                        && pm.ice.ablationMeltM3Yr[3] == 0.0,
+                    "Gate 8b: ablating cell records positive ablationMeltM3Yr while accumulating/ice-free cells stay 0",
+                    pm.ice.ablationMeltM3Yr[0], deltaIce);
+            if (balanced) {
+                require(pm.ice.thicknessM[3] > 0.0f && pm.ice.thicknessM[0] < 500.0f,
+                        "Gate 8b: balanced scenario simultaneously ablates cell 0 and accumulates on cold cell 3");
+            }
+            std::vector<tectonics::SurfaceExchange> ex(4);
+            {
+                auto hctx = planet::planetHydrologyContext(pm);
+                hydrology::erodeSurface(hctx, dtYr, ex);
+            }
+            require(pm.hydrology.riverDischarge[0] >= float(pm.ice.ablationMeltM3Yr[0] * 0.999)
+                        && pm.hydrology.riverDischarge[1] >= pm.hydrology.riverDischarge[0]
+                        && pm.hydrology.mouthDischargeM3Yr[2] >= pm.ice.ablationMeltM3Yr[0] * 0.999
+                        && pm.hydrology.riverDischarge[3] == 0.0f,
+                    "Gate 8b: glacial ablation meltwater routes into local catchment rivers and marine mouth even with zero rain",
+                    double(pm.hydrology.riverDischarge[0]), pm.hydrology.mouthDischargeM3Yr[2]);
+        }
+
+        // L4 (>= 2048 cells) 1-vs-4 worker bit-exactness of ablationMeltM3Yr.
+        auto makeL4Melt = []() {
+            auto pm = makeContinentPlanet(4, 6488);
+            const size_t n4 = size_t(pm.grid->cells);
+            pm.ocean.seaLevel = -5000.0;
+            pm.ocean.surfaceWater = 1.0e18;
+            pm.ocean.oceanWet.assign(n4, 0);
+            pm.ocean.marinePoolLevel.assign(n4, ocean::DryWaterLevel);
+            pm.climate.precipitation.assign(n4, 0.0f);
+            pm.climate.temperature.assign(n4, 286.0f);
+            pm.climate.surfaceKelvin = 286.0;
+            pm.state.co2Bar = 0.0003; pm.state.oxygenBar = 0.21;
+            glaciology::clearIceState(pm.ice, n4);
+            pm.ledger.iceSheetWater = 0.0;
+            for (size_t i = 0; i < n4; ++i) {
+                if (pm.grid->centre[i].z > 0.3) {
+                    pm.ice.thicknessM[i] = 800.0f;
+                    pm.ledger.iceSheetWater += 800.0 * pm.grid->area[i] * (917.0 / 1000.0);
+                }
+            }
+            return pm;
+        };
+        auto m1 = makeL4Melt(), m4 = makeL4Melt();
+        core::Workers w1(1), w4(4);
+        auto runMelt = [](planet::Planet& pm, core::Workers* wk) {
+            glaciology::GlaciologyContext gc{
+                .grid = *pm.grid, .elevation = pm.topography.elevation, .mantleTemp = {},
+                .geotherm = pm.crust.geotherm, .precipitation = pm.climate.precipitation,
+                .temperature = pm.climate.temperature, .ocean = pm.ocean,
+                .ice = pm.ice, .iceSheetWaterM3 = pm.ledger.iceSheetWater,
+                .co2Bar = pm.state.co2Bar, .oxygenBar = pm.state.oxygenBar,
+                .surfacePressurePa = pm.state.surfacePressurePa, .surfaceKelvin = pm.climate.surfaceKelvin,
+                .tropopauseKelvin = 200.0, .surfaceThermalResponse = 0.0,
+                .mantlePotentialKelvin = pm.state.mantlePotentialKelvin,
+            };
+            glaciology::stepGlaciology(gc, 500.0, wk);
+        };
+        runMelt(m1, &w1);
+        runMelt(m4, &w4);
+        require(m1.ice.ablationMeltM3Yr == m4.ice.ablationMeltM3Yr
+                    && *std::max_element(m1.ice.ablationMeltM3Yr.begin(), m1.ice.ablationMeltM3Yr.end()) > 0.0,
+                "Gate 8b: L4 glacial ablationMeltM3Yr is bit-exact across 1 vs 4 workers");
+    }
 }
 
 // 9. Order-independent materialization & structural distinguishability for two regions with

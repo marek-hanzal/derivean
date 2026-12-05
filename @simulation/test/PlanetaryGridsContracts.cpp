@@ -464,7 +464,9 @@ void checkJonesAndFarhatRemapping() {
     require(std::any_of(straitMask2.raw().begin(), straitMask2.raw().end(), [](const grid::BoolCoverage& c) { return c.any; }),
             "bool coverage mask preserves narrow sub-cell strait connectivity");
 
-    // Boundary edge flux divergence conservation across macro-domains.
+    // Boundary edge flux divergence conservation: exact area-edge control-volume parity
+    // B_C * R_edge(q_F) == R_area * B_F(q_F) across all edges, including intra-owner edges
+    // whose endpoints have asymmetric overlap with a neighboring coarse cell.
     std::vector<double> fineEdgeFlux(g4->edges.size(), 0.0);
     for (size_t e = 0; e < g4->edges.size(); ++e) fineEdgeFlux[e] = double((e * 37) % 19) - 9.0;
     std::vector<double> coarseEdgeFlux(g3->edges.size(), 0.0);
@@ -478,13 +480,46 @@ void checkJonesAndFarhatRemapping() {
         coarseDiv[size_t(g3->edges[e].left)] += coarseEdgeFlux[e];
         coarseDiv[size_t(g3->edges[e].right)] -= coarseEdgeFlux[e];
     }
-    std::vector<double> macroFineDiv(size_t(g3->cells), 0.0);
-    for (int j = 0; j < g4->cells; ++j)
-        macroFineDiv[size_t(p34->raw().fineToCoarseEdges.fineOwner[size_t(j)])] += fineDiv[size_t(j)];
+    std::vector<double> areaCoarseDiv(size_t(g3->cells), 0.0);
+    grid::remapExtensiveRaw(p34->backwardCsr(), fineDiv, areaCoarseDiv);
     double maxDivErr = 0.0;
     for (int k = 0; k < g3->cells; ++k)
-        maxDivErr = std::max(maxDivErr, std::abs(macroFineDiv[size_t(k)] - coarseDiv[size_t(k)]));
-    require(maxDivErr < 1e-12, "oriented boundary flux restriction conserves exact macro-domain divergence (< 1e-12)");
+        maxDivErr = std::max(maxDivErr, std::abs(areaCoarseDiv[size_t(k)] - coarseDiv[size_t(k)]));
+    require(maxDivErr < 1e-12, "oriented boundary flux restriction matches area-remapped divergence identically (< 1e-12)");
+
+    // Intra-owner fine edge with asymmetric neighbor area overlap (Review.md P2):
+    // same fineOwner on both endpoints, yet non-zero area-remapped divergence on neighbor coarse cell.
+    {
+        const auto& em = p34->raw().fineToCoarseEdges;
+        const auto& c2f = p34->forwardCsr();
+        int32_t asymIntraEdge = -1;
+        for (size_t fe = 0; fe < g4->edges.size(); ++fe) {
+            const auto& e = g4->edges[fe];
+            if (em.fineOwner[size_t(e.left)] != em.fineOwner[size_t(e.right)]) continue;
+            const int32_t degL = c2f.rowOffsets[size_t(e.left + 1)] - c2f.rowOffsets[size_t(e.left)];
+            const int32_t degR = c2f.rowOffsets[size_t(e.right + 1)] - c2f.rowOffsets[size_t(e.right)];
+            if (degL != degR) { asymIntraEdge = int32_t(fe); break; }
+        }
+        require(asymIntraEdge >= 0, "L3->L4 has an intra-owner fine edge with asymmetric neighbor overlap");
+        std::vector<double> uFine(g4->edges.size(), 0.0), uCoarse(g3->edges.size(), 0.0);
+        uFine[size_t(asymIntraEdge)] = 1.0;
+        grid::restrictBoundaryFluxRaw(em, uFine, uCoarse);
+        std::vector<double> uFineDiv(size_t(g4->cells), 0.0), uCoarseDiv(size_t(g3->cells), 0.0), uAreaDiv(size_t(g3->cells), 0.0);
+        uFineDiv[size_t(g4->edges[size_t(asymIntraEdge)].left)] = 1.0;
+        uFineDiv[size_t(g4->edges[size_t(asymIntraEdge)].right)] = -1.0;
+        grid::remapExtensiveRaw(p34->backwardCsr(), uFineDiv, uAreaDiv);
+        for (size_t ce = 0; ce < g3->edges.size(); ++ce) {
+            uCoarseDiv[size_t(g3->edges[ce].left)] += uCoarse[ce];
+            uCoarseDiv[size_t(g3->edges[ce].right)] -= uCoarse[ce];
+        }
+        double maxAbsArea = 0.0, maxIntraErr = 0.0;
+        for (int k = 0; k < g3->cells; ++k) {
+            maxAbsArea = std::max(maxAbsArea, std::abs(uAreaDiv[size_t(k)]));
+            maxIntraErr = std::max(maxIntraErr, std::abs(uAreaDiv[size_t(k)] - uCoarseDiv[size_t(k)]));
+        }
+        require(maxAbsArea > 1.0e-3 && maxIntraErr < 1.0e-13,
+                "intra-owner fine edge with asymmetric neighbor overlap matches area-remapped divergence (< 1e-13)");
+    }
 
     // 6. Jones (1999) L5 <-> L6 local constant-field accuracy (< 1e-14 on ALL cells) and
     //    geometry-hashed cache key + identity check on rotated same-level grids.
@@ -1255,7 +1290,7 @@ void checkReviewerRegressions() {
         require(interOwner > 0 && dropped == 0 && nonAdjEdge >= 0,
                 "R7: rotated L5->L5 boundary edge map preserves 100% of inter-owner edges (0 dropped)");
 
-        // Unit flux on a non-adjacent rotated edge must conserve +1 on oL, -1 on oR, 0 elsewhere.
+        // Unit flux on a non-adjacent rotated edge matches area-remapped divergence identically.
         std::vector<double> unitFine(rotated->edges.size(), 0.0), unitCoarse(coarse->edges.size(), 0.0);
         unitFine[size_t(nonAdjEdge)] = 1.0;
         grid::restrictBoundaryFluxRaw(em, unitFine, unitCoarse);
@@ -1265,15 +1300,16 @@ void checkReviewerRegressions() {
             unitDiv[size_t(coarse->edges[ce].right)] -= unitCoarse[ce];
         }
         const auto& ne = rotated->edges[size_t(nonAdjEdge)];
-        const int32_t oL = em.fineOwner[size_t(ne.left)], oR = em.fineOwner[size_t(ne.right)];
+        std::vector<double> unitFineDiv(size_t(rotated->cells), 0.0), unitAreaDiv(size_t(coarse->cells), 0.0);
+        unitFineDiv[size_t(ne.left)] = 1.0;
+        unitFineDiv[size_t(ne.right)] = -1.0;
+        grid::remapExtensiveRaw(plan->dstToSrc, unitFineDiv, unitAreaDiv);
         double maxUnitErr = 0.0;
-        for (int32_t c = 0; c < coarse->cells; ++c) {
-            const double expected = (c == oL) ? 1.0 : ((c == oR) ? -1.0 : 0.0);
-            maxUnitErr = std::max(maxUnitErr, std::abs(unitDiv[size_t(c)] - expected));
-        }
-        require(maxUnitErr < 1e-13, "R7: unit flux on non-adjacent rotated edge conserves exact +1/-1 divergence");
+        for (int32_t c = 0; c < coarse->cells; ++c)
+            maxUnitErr = std::max(maxUnitErr, std::abs(unitDiv[size_t(c)] - unitAreaDiv[size_t(c)]));
+        require(maxUnitErr < 1e-13, "R7: unit flux on non-adjacent rotated edge matches area-remapped divergence (< 1e-13)");
 
-        // Arbitrary fine flux field across the entire rotated mesh satisfies discrete Gauss divergence.
+        // Arbitrary fine flux field across the entire rotated mesh satisfies B_C * R_edge == R_area * B_F.
         std::vector<double> fineFlux(rotated->edges.size(), 0.0), coarseFlux(coarse->edges.size(), 0.0);
         for (size_t fe = 0; fe < rotated->edges.size(); ++fe) fineFlux[fe] = double((fe * 41) % 23) - 11.0;
         grid::restrictBoundaryFluxRaw(em, fineFlux, coarseFlux);
@@ -1286,13 +1322,12 @@ void checkReviewerRegressions() {
             coarseDiv[size_t(coarse->edges[ce].left)] += coarseFlux[ce];
             coarseDiv[size_t(coarse->edges[ce].right)] -= coarseFlux[ce];
         }
-        std::vector<double> macroFineDiv(size_t(coarse->cells), 0.0);
-        for (int32_t j = 0; j < rotated->cells; ++j)
-            macroFineDiv[size_t(em.fineOwner[size_t(j)])] += fineDiv[size_t(j)];
+        std::vector<double> areaFineDiv(size_t(coarse->cells), 0.0);
+        grid::remapExtensiveRaw(plan->dstToSrc, fineDiv, areaFineDiv);
         double maxDivErr = 0.0;
         for (int32_t c = 0; c < coarse->cells; ++c)
-            maxDivErr = std::max(maxDivErr, std::abs(macroFineDiv[size_t(c)] - coarseDiv[size_t(c)]));
-        require(maxDivErr < 1e-12, "R7: full rotated L5->L5 boundary flux restriction conserves discrete divergence");
+            maxDivErr = std::max(maxDivErr, std::abs(areaFineDiv[size_t(c)] - coarseDiv[size_t(c)]));
+        require(maxDivErr < 1e-12, "R7: full rotated L5->L5 boundary flux restriction matches area-remapped divergence (< 1e-12)");
     }
 
     // R8. Coastline volumetric water projection vs TerrainColumn query predicate parity + marineCellM3 authority.

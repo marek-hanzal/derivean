@@ -5,14 +5,22 @@
 //   Probe 4: True peak burial depth vs cumulative thrust slip (two 5 km burial/exhumation cycles).
 //   Probe 5: Hydrothermal & intrusive contact-metamorphic pulses without erasing depositional chronology.
 //   Probe 6: Checkpoint round-trip & 1-vs-4 worker bit-exact determinism.
+#include "aeolian/fn/AeolianWind.hpp"
+#include "coast/fn/CoastErosion.hpp"
 #include "core/fn/Exact.hpp"
 #include "core/service/Workers.hpp"
 #include "geometry/constant/Sphere.hpp"
 #include "grid/fn/IcoGrid.hpp"
+#include "magmatism/fn/HeatPipes.hpp"
 #include "material/constant/Materials.hpp"
+#include "ocean/constant/SeaLevel.hpp"
+#include "petrology/constant/Crust.hpp"
+#include "physics/constant/Water.hpp"
 #include "planet/fn/Checkpoint.hpp"
 #include "planet/fn/DeepEarthContext.hpp"
 #include "planet/fn/Planet.hpp"
+#include "planet/fn/PlanetEvolution.hpp"
+#include "planet/fn/PlanetInternal.hpp"
 #include "planet/fn/SurfaceContext.hpp"
 #include "tectonics/fn/CrustCut.hpp"
 #include "tectonics/fn/CrustTransport.hpp"
@@ -30,6 +38,7 @@
 #include <cstdlib>
 #include <iostream>
 #include <numbers>
+#include <numeric>
 #include <vector>
 
 using namespace derivean;
@@ -1234,6 +1243,265 @@ void probe8AuditStratifiedCutAdvectionAndSubduction() {
     std::cout << "  Probe8: stratifiedCut=ok mixedAdvect=ok retractDefer=ok zeroFluxFaultSkip=ok\n";
 }
 
+void probe9CoastAeolianStratifiedAndArcOrdering() {
+    const auto stackTopFelsicOverBasalt = [](planet::Planet& p, double felsicM, double basaltM) {
+        const auto& g = *p.grid;
+        const std::size_t n = std::size_t(g.cells);
+        p.crust.sediment.assign(n, 0.0);
+        p.crust.basaltSediment.assign(n, 0.0);
+        p.crust.surfaceGrainShares.assign(n, {0.0f, 0.0f, 0.8f, 0.2f});
+        p.crust.basaltSurfaceGrainShares.assign(n, {0.4375f, 0.5625f, 0.0f, 0.0f});
+        p.tectonics.fabric.cells.assign(n, tectonics::CellFabric{});
+        for (std::size_t i = 0; i < n; ++i) {
+            p.crust.sediment[i] = felsicM * g.area[i];
+            p.crust.basaltSediment[i] = basaltM * g.area[i];
+            tectonics::StratigraphicUnit bot{};
+            bot.unitId = 951; bot.lithology = tectonics::StratigraphicLithology::Mudstone;
+            bot.grainClass = tectonics::StratigraphicGrainClass::BasaltFine;
+            bot.depositionAgeYears = 100.0e6f; bot.thicknessM = basaltM; bot.provenanceFelsicShare = 0.0f;
+            tectonics::depositStratigraphicUnit(p.tectonics.fabric.cells[i], bot);
+            tectonics::StratigraphicUnit top{};
+            top.unitId = 952; top.lithology = tectonics::StratigraphicLithology::Sandstone;
+            top.grainClass = tectonics::StratigraphicGrainClass::FelsicCoarse;
+            top.depositionAgeYears = 200.0e6f; top.thicknessM = felsicM; top.provenanceFelsicShare = 1.0f;
+            tectonics::depositStratigraphicUnit(p.tectonics.fabric.cells[i], top);
+        }
+    };
+
+    // Part A: CoastErosion top-down stratified cut removes strictly the top felsic sandstone layer
+    // (buried basalt mudstone untouched) and matches fabric strata thickness to < 1e-12 with zero double-erosion.
+    {
+        auto p = makeMemoryPlanet(2);
+        const auto& g = *p.grid;
+        const std::size_t n = std::size_t(g.cells);
+        stackTopFelsicOverBasalt(p, 100.0, 100.0);
+        p.ocean.seaLevel = 0.0;
+        p.ocean.surfaceWater = 1.0e18;
+        p.ocean.salinity = 35.0;
+        p.ocean.oceanWet.assign(n, 0);
+        p.ocean.marinePoolLevel.assign(n, ocean::DryWaterLevel);
+        p.hydrology.freshwaterCellM3.assign(n, 0.0);
+        p.hydrology.freshwaterLevel.assign(n, ocean::DryWaterLevel);
+        p.climate.temperature.assign(n, 292.0f);
+        p.climate.surfaceKelvin = 292.0;
+        p.mantle.omega = 7.2921e-5;
+        p.tectonics.damage.assign(n, 0.0f);
+        for (std::size_t i = 0; i < n; ++i) {
+            const bool isSea = g.centre[i].x < 0.0;
+            p.ocean.oceanWet[i] = isSea ? 1 : 0;
+            p.topography.elevation[i] = isSea ? -2000.0f : 60.0f;
+            if (isSea) {
+                p.crust.sediment[i] = 0.0;
+                p.crust.basaltSediment[i] = 0.0;
+                p.tectonics.fabric.cells[i] = {};
+            }
+        }
+        const double beforeF = std::accumulate(p.crust.sediment.begin(), p.crust.sediment.end(), 0.0);
+        const double beforeB = std::accumulate(p.crust.basaltSediment.begin(), p.crust.basaltSediment.end(), 0.0);
+        std::vector<tectonics::SurfaceExchange> ex(n);
+        coast::erodeCoasts({g, p.topography.elevation, p.ocean,
+                            {p.hydrology.freshwaterCellM3, p.hydrology.freshwaterLevel, p.hydrology.freshwaterVolume},
+                            p.crust, p.tectonics.damage, p.climate.temperature,
+                            p.climate.surfaceKelvin, p.mantle.omega,
+                            p.ledger.boundWater, p.ledger.eroded, p.ledger.deposited},
+                           500.0, nullptr, ex, p.tectonics.fabric.cells);
+        int checkedCoasts = 0;
+        for (std::size_t i = 0; i < n; ++i) {
+            if (p.ocean.oceanWet[i] != 0 || !(ex[i].removedM3[2] > 0.0)) continue;
+            const double removedFM = ex[i].removedM3[2] / g.area[i];
+            require(removedFM > 0.0 && removedFM < 99.0, "CoastErosion fixture erodes strictly within top 100 m felsic layer");
+            require(ex[i].removedM3[3] == 0.0 && std::abs(p.crust.basaltSediment[i] / g.area[i] - 100.0) < 1.0e-12,
+                    "CoastErosion top-down cut leaves buried lower basalt layer completely untouched");
+            const auto& cf = p.tectonics.fabric.cells[i];
+            double strataF = 0.0, strataB = 0.0;
+            for (uint8_t k = 0; k < cf.strataCount; ++k) {
+                const double pf = std::clamp(double(cf.strata[k].provenanceFelsicShare), 0.0, 1.0);
+                strataF += cf.strata[k].thicknessM * pf;
+                strataB += cf.strata[k].thicknessM * (1.0 - pf);
+            }
+            require(std::abs(strataF - p.crust.sediment[i] / g.area[i]) < 1.0e-12
+                    && std::abs(strataB - p.crust.basaltSediment[i] / g.area[i]) < 1.0e-12,
+                    "CoastErosion fabric strata thickness matches physical crust stocks to < 1e-12 (no double-erosion)");
+            ++checkedCoasts;
+        }
+        const double afterF = std::accumulate(p.crust.sediment.begin(), p.crust.sediment.end(), 0.0);
+        const double afterB = std::accumulate(p.crust.basaltSediment.begin(), p.crust.basaltSediment.end(), 0.0);
+        require(checkedCoasts > 0 && std::abs(afterF - beforeF) <= 1.0e-12 * beforeF
+                && std::abs(afterB - beforeB) <= 1.0e-12 * beforeB,
+                "CoastErosion stratified cut exercises coastal cells and conserves global felsic/basalt sediment");
+    }
+
+    // Part B: AeolianWind top-down cut + StratigraphicStep removes strictly top felsic layer without double-erosion.
+    {
+        auto p = makeMemoryPlanet(2);
+        const auto& g = *p.grid;
+        const std::size_t n = std::size_t(g.cells);
+        stackTopFelsicOverBasalt(p, 100.0, 100.0);
+        // Clear all cells except one isolated equatorial donor so no upwind arrival masks exact < 1e-12 erosion parity.
+        std::size_t donor = 0;
+        for (std::size_t i = 0; i < n; ++i)
+            if (std::abs(g.centre[i].z) < std::abs(g.centre[donor].z)) donor = i;
+        for (std::size_t i = 0; i < n; ++i) {
+            if (i == donor) continue;
+            p.crust.sediment[i] = 0.0;
+            p.crust.basaltSediment[i] = 0.0;
+            p.tectonics.fabric.cells[i] = {};
+        }
+        p.ocean.seaLevel = ocean::DryWaterLevel;
+        p.ocean.surfaceWater = 0.0;
+        p.ocean.oceanWet.assign(n, 0);
+        p.ocean.marinePoolLevel.assign(n, ocean::DryWaterLevel);
+        p.hydrology.freshwaterCellM3.assign(n, 0.0);
+        p.hydrology.freshwaterLevel.assign(n, ocean::DryWaterLevel);
+        p.hydrology.landformExchange.assign(n, tectonics::SurfaceExchange{});
+        p.climate.temperature.assign(n, 295.0f);
+        p.climate.precipitation.assign(n, 0.0f);
+        p.climate.surfaceKelvin = 295.0;
+        p.climate.weatherDatumM = 0.0;
+        p.state.surfacePressurePa = 101'325.0;
+        p.state.co2Bar = 0.0004;
+        p.state.oxygenBar = 0.21;
+        p.state.landFlora = 0.0;
+        p.mantle.omega = 7.2921e-5;
+
+        const double beforeF = std::accumulate(p.crust.sediment.begin(), p.crust.sediment.end(), 0.0);
+        const double beforeB = std::accumulate(p.crust.basaltSediment.begin(), p.crust.basaltSediment.end(), 0.0);
+        std::vector<tectonics::SurfaceExchange> windEx(n);
+        auto actx = planet::planetAeolianContext(p);
+        const auto step = aeolian::transportSand(actx, 5.0e4, false, nullptr, windEx, p.tectonics.fabric.cells);
+        require(step.moved, "AeolianWind stratified fixture transports sand");
+        planet::applySurfaceStratigraphyStep(p, windEx, 5.0e4, planet::StratigraphicProducer::Aeolian);
+
+        const double removedFM = windEx[donor].removedM3[2] / g.area[donor];
+        require(removedFM > 0.0 && removedFM < 99.0, "AeolianWind fixture erodes strictly within top 100 m felsic layer");
+        require(windEx[donor].removedM3[3] == 0.0 && windEx[donor].depositedM3[0] == 0.0 && windEx[donor].depositedM3[1] == 0.0
+                && std::abs(p.crust.basaltSediment[donor] / g.area[donor] - 100.0) < 1.0e-12,
+                "AeolianWind top-down cut removes strictly top felsic layer and leaves buried basalt untouched");
+        const auto& cf = p.tectonics.fabric.cells[donor];
+        double strataF = 0.0, strataB = 0.0;
+        for (uint8_t k = 0; k < cf.strataCount; ++k) {
+            const double pf = std::clamp(double(cf.strata[k].provenanceFelsicShare), 0.0, 1.0);
+            strataF += cf.strata[k].thicknessM * pf;
+            strataB += cf.strata[k].thicknessM * (1.0 - pf);
+        }
+        require(std::abs(strataF - p.crust.sediment[donor] / g.area[donor]) < 1.0e-12
+                && std::abs(strataB - p.crust.basaltSediment[donor] / g.area[donor]) < 1.0e-12,
+                "AeolianWind + StratigraphicStep matches physical felsic & basalt cover thickness to < 1e-12");
+        const double afterF = std::accumulate(p.crust.sediment.begin(), p.crust.sediment.end(), 0.0);
+        const double afterB = std::accumulate(p.crust.basaltSediment.begin(), p.crust.basaltSediment.end(), 0.0);
+        require(std::abs(afterF - beforeF) <= 1.0e-12 * beforeF
+                && std::abs(afterB - beforeB) <= 1.0e-12 * beforeB,
+                "AeolianWind stratified cut conserves global felsic & basalt sediment to < 1e-12");
+    }
+
+    // Part C: Hydrous arc melt ordering (Review.md P2):
+    //   absorbArcSlabWater runs BEFORE hydrous arc melt so zero surface water yields 0 hydrous melt,
+    //   partial surface water scales melt to debited water, well-funded wet arc preserves A47 wedge
+    //   physics & exact water conservation, and L4 is 1-vs-4 worker bit-exact.
+    {
+        const auto makeArcPlanet = [](int level, double surfaceWaterM3, bool withLocalMarine) {
+            auto p = makeMemoryPlanet(level);
+            const auto& g = *p.grid;
+            const std::size_t n = std::size_t(g.cells);
+            p.state.mantlePotentialKelvin = 1620.0;
+            p.state.lithosphereM = 55'000.0;
+            p.state.surfaceThermalResponse = 0.0;
+            p.climate.surfaceKelvin = 290.0;
+            p.ledger.dissolvedWater = 0.0;
+            p.ledger.trappedWater = 0.0;
+            p.ledger.magmaticWater = 0.0;
+            p.ledger.boundWater = 0.0;
+            p.ledger.interiorBasalt = 1.0e20;
+            p.lid.solidLid.assign(n, 55'000.0f);
+            p.lid.divergence.assign(n, 0.0f);
+            p.tectonics.damage.assign(n, 0.0f);
+            p.crust.felsic.assign(n, 0.0);
+            p.crust.basalt.assign(n, 0.0);
+            for (std::size_t i = 0; i < n; ++i) p.crust.basalt[i] = 8'000.0 * g.area[i];
+            p.crust.alteredCrust.assign(n, {});
+            std::fill(p.mantle.temp.begin(), p.mantle.temp.end(), 0.0);
+            std::fill(p.mantle.divergence.begin(), p.mantle.divergence.end(), 0.0);
+            p.ocean.surfaceWater = surfaceWaterM3;
+            p.ocean.oceanWet.assign(n, 0);
+            if (withLocalMarine) {
+                p.ocean.marineCellM3.assign(n, 0.0);
+                p.hydrology.freshwaterCellM3.assign(n, 0.0);
+                p.hydrology.freshwaterVolume = 0.0;
+                // Cell 0 is an emergent dry Andean arc; all standing water sits in marine cell 1.
+                p.ocean.marineCellM3[1] = surfaceWaterM3;
+                p.ocean.oceanWet[1] = 1;
+            } else {
+                p.ocean.marineCellM3.clear();
+                p.hydrology.freshwaterCellM3.clear();
+                p.hydrology.freshwaterVolume = 0.0;
+            }
+            p.tectonics.arcSupply.assign(n, {});
+            const double swept = 0.30 * 1.0e6 * 100'000.0; // fast 30 cm/yr subduction along 100 km arc -> supercritical A47 wedge
+            const double activeLen = 100'000.0 * 1.0e6;
+            const double slabWater = 1.0e13;
+            p.tectonics.arcSupply[0] = {
+                .basalt = swept * 7'100.0,
+                .water = slabWater,
+                .sweptAreaM2 = swept,
+                .activeLengthMYears = activeLen,
+                .dipLengthMYears = activeLen * 0.45,
+            };
+            return p;
+        };
+
+        // 1) Zero surface water -> 0 hydrous arc melt (no phantom melt without water).
+        auto pDry = makeArcPlanet(2, 0.0, false);
+        const double dryBasaltBefore = pDry.ledger.interiorBasalt;
+        const auto dryRes = magmatism::stepHeatPipes(planet::planetHeatPipesContext(pDry), 1.0e6);
+        require(dryRes.arcMagmaKm3Yr == 0.0 && pDry.ledger.interiorBasalt == dryBasaltBefore
+                && pDry.crust.magmaticCrust.empty() && pDry.ocean.surfaceWater == 0.0,
+                "zero surface water produces strictly 0 hydrous arc melt");
+
+        // 2) Partially funded vs well-funded wet arc (with local marineCellM3 on remote ocean cell 1).
+        auto pPart = makeArcPlanet(2, 2.0e12, true);
+        auto pFull = makeArcPlanet(2, 1.0e15, true);
+        const auto partRes = magmatism::stepHeatPipes(planet::planetHeatPipesContext(pPart), 1.0e6);
+        const auto fullRes = magmatism::stepHeatPipes(planet::planetHeatPipesContext(pFull), 1.0e6);
+        const auto totalWaterOf = [](const planet::Planet& pl) {
+            return pl.ocean.surfaceWater + pl.ledger.magmaticWater + pl.ledger.boundWater
+                 + pl.ledger.dissolvedWater + pl.ledger.trappedWater;
+        };
+        const double partSumLocal = std::accumulate(pPart.ocean.marineCellM3.begin(), pPart.ocean.marineCellM3.end(), 0.0)
+                                  + pPart.hydrology.freshwaterVolume;
+        const double fullSumLocal = std::accumulate(pFull.ocean.marineCellM3.begin(), pFull.ocean.marineCellM3.end(), 0.0)
+                                  + pFull.hydrology.freshwaterVolume;
+        require(partRes.arcMagmaKm3Yr > 0.0 && fullRes.arcMagmaKm3Yr > partRes.arcMagmaKm3Yr,
+                "partially funded arc produces positive but strictly lower hydrous melt than well-funded arc");
+        require(std::abs(totalWaterOf(pPart) - 2.0e12) <= 1.0e-12 * 2.0e12
+                && std::abs(totalWaterOf(pFull) - 1.0e15) <= 1.0e-12 * 1.0e15
+                && std::abs(partSumLocal - pPart.ocean.surfaceWater) <= 1.0e-12 * 2.0e12
+                && std::abs(fullSumLocal - pFull.ocean.surfaceWater) <= 1.0e-12 * 1.0e15,
+                "pre-melt arc uptake & origin-preserving reconciliation conserve global and local water to < 1e-12");
+
+        // Closed wedge aperture (crust > 100 km -> 0 arc melt): 100% of pre-debited remote marine water
+        // must refund cleanly to marineCellM3[1] with zero saltwater leaked into freshwaterCellM3[0].
+        auto pClosed = makeArcPlanet(2, 1.0e15, true);
+        pClosed.crust.basalt[0] = 110'000.0 * pClosed.grid->area[0];
+        const auto closedRes = magmatism::stepHeatPipes(planet::planetHeatPipesContext(pClosed), 1.0e6);
+        require(closedRes.arcMagmaKm3Yr == 0.0
+                && std::abs(pClosed.ocean.marineCellM3[1] - 1.0e15) <= 1.0e-12 * 1.0e15
+                && std::abs(pClosed.ocean.surfaceWater - 1.0e15) <= 1.0e-12 * 1.0e15
+                && pClosed.hydrology.freshwaterCellM3[0] == 0.0 && pClosed.hydrology.freshwaterVolume == 0.0,
+                "closed-aperture arc refunds 100% of pre-debited remote marine water to origin without leaking to land");
+
+        // 3) 1-vs-4 worker bit-exactness on L4.
+        auto pW1 = makeArcPlanet(4, 1.0e15, true);
+        auto pW4 = makeArcPlanet(4, 1.0e15, true);
+        core::Workers w1(1), w4(4);
+        const auto r1 = magmatism::stepHeatPipes(planet::planetHeatPipesContext(pW1), 1.0e6, &w1);
+        const auto r4 = magmatism::stepHeatPipes(planet::planetHeatPipesContext(pW4), 1.0e6, &w4);
+        require(r1.arcMagmaKm3Yr == r4.arcMagmaKm3Yr && pW1.ocean.surfaceWater == pW4.ocean.surfaceWater
+                && pW1.ocean.marineCellM3 == pW4.ocean.marineCellM3 && pW1.ledger.magmaticWater == pW4.ledger.magmaticWater,
+                "L4 pre-melt arc water uptake & reconciliation are bit-exact across 1 vs 4 workers");
+    }
+    std::cout << "  Probe9: coastStratified=ok aeolianStratified=ok arcMeltOrdering=ok\n";
+}
+
 } // namespace
 
 void testGeologicalMemoryContracts() {
@@ -1245,4 +1513,5 @@ void testGeologicalMemoryContracts() {
     probe6CheckpointAndWorkerDeterminism();
     probe7StratigraphicVolumeConservationAndSeventhLayerMerge();
     probe8AuditStratifiedCutAdvectionAndSubduction();
+    probe9CoastAeolianStratifiedAndArcOrdering();
 }

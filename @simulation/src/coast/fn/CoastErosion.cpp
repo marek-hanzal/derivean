@@ -206,7 +206,9 @@ void erodeCoasts(const CoastErosionInput& input, double dtYears, core::Workers* 
         for (const Retreat* result : {&cuts[i].cover, &cuts[i].bedrock}) {
             if (result->volume <= 0.0) continue;
             const auto prior = !exchange.empty() ? cellStocks(idx) : std::array<double, 4>{};
-            const auto cut = tectonics::cutSurface(crust, grid.area, idx, result->volume);
+            const auto cut = !fabric.empty()
+                ? tectonics::cutSurface(crust, grid.area, idx, result->volume, fabric[idx])
+                : tectonics::cutSurface(crust, grid.area, idx, result->volume);
             if (!exchange.empty()) {
                 const auto after = cellStocks(idx);
                 for (size_t part = 0; part < prior.size(); ++part)
@@ -230,11 +232,8 @@ void erodeCoasts(const CoastErosionInput& input, double dtYears, core::Workers* 
             if (!fabric.empty() && cut.volume > 0.0) {
                 const double cutAreaM2 = result->volumeRate > 0.0 ? cut.volume * (result->areaRate / result->volumeRate) : 0.0;
                 if (shoreLenM > 0.0) fabric[idx].coastalRetreatM += float(cutAreaM2 / shoreLenM);
-                if (grid.area[idx] > 0.0) {
-                    const double cutM = cut.volume / grid.area[idx];
-                    fabric[idx].cumulativeExhumationM += float(cutM);
-                    tectonics::erodeStratigraphicColumn(fabric[idx], cutM);
-                }
+                if (grid.area[idx] > 0.0)
+                    fabric[idx].cumulativeExhumationM += float((cut.felsic + cut.basalt) / grid.area[idx]);
             }
             releasedWater += cut.water;
             input.eroded += cut.volume;

@@ -52,15 +52,33 @@ HeatPipeResult stepHeatPipes(const HeatPipesContext& ctx, double dtYears, core::
 
     static thread_local HeatPipesWorkspace tlsHp;
     const double seconds = dtYears * astronomy::JulianYear;
+    auto& fundedArc = tlsHp.fundedArc;
+    auto& preArcWater = tlsHp.preArcWater;
+    double totalPreAbsorbed = 0.0;
+    if (canExtract && !arc.empty()) {
+        totalPreAbsorbed = absorbArcSlabWater(ctx, arc, cellsPerBlock, blocks, workers, preArcWater, tlsHp.arcReceipts);
+        fundedArc.assign(arc.begin(), arc.end());
+        for (int i = 0; i < cells; ++i)
+            fundedArc[std::size_t(i)].water = preArcWater.empty() ? 0.0 : preArcWater[std::size_t(i)];
+    } else {
+        fundedArc.clear();
+        preArcWater.clear();
+    }
     const MeltSupply requested = collectAndScaleMeltDemand(
-        ctx, arc, dtYears, seconds, planetArea, cellsPerBlock, blocks, workers, canExtract, tlsHp);
-    if (requested.magma.volume <= 0.0 && ctx.crust.magmaticCrust.empty()) return result;
+        ctx, fundedArc, dtYears, seconds, planetArea, cellsPerBlock, blocks, workers, canExtract, tlsHp);
     auto& arrival = tlsHp.arrival;
 
     const double potential = ctx.mantlePotentialKelvin;
 
     const double extracted = std::min(ctx.interiorBasalt, requested.magma.volume);
     const double fraction = requested.magma.volume > 0.0 ? extracted / requested.magma.volume : 0.0;
+    auto& arcWaterAbsorbed = tlsHp.arcWaterAbsorbed;
+    const double totalArcWaterAbsorbed = totalPreAbsorbed > 0.0
+        ? reconcileArcSlabWater(ctx, arrival, fraction, preArcWater, tlsHp.arcReceipts,
+                                cellsPerBlock, blocks, workers, arcWaterAbsorbed)
+        : (arcWaterAbsorbed.clear(), 0.0);
+    if (requested.magma.volume <= 0.0 && ctx.crust.magmaticCrust.empty()) return result;
+
     const double mantleMass = planetArea * (mantle::mantleSolidMassKgM2(potential) + mantle::mantleMeltMassKgM2(potential));
     const double mantleCarbonShare = mantleMass > 0.0
         ? std::min(1.0, fraction * requested.carbonSourceVolume * petrology::BasaltDensity / mantleMass) : 0.0;
@@ -73,12 +91,6 @@ HeatPipeResult stepHeatPipes(const HeatPipesContext& ctx, double dtYears, core::
     const double drawnTrapped = ctx.water.trappedWater * mantleWaterShare;
     const double waterPerSourceVolume = requested.waterSourceVolume > 0.0
         ? (drawnDissolved + drawnTrapped) / requested.waterSourceVolume : 0.0;
-
-    auto& arcWaterAbsorbed = tlsHp.arcWaterAbsorbed;
-    const double totalArcWaterAbsorbed = canExtract
-        ? absorbArcSlabWater(ctx, arrival, fraction, requested.arcDissolvedWaterM3,
-                             cellsPerBlock, blocks, workers, arcWaterAbsorbed)
-        : (arcWaterAbsorbed.clear(), 0.0);
 
     const double diffusionDepth = std::sqrt(mantle::SilicateThermalDiffusivity * seconds);
     ctx.crust.magmaticCrust.resize(cells);

@@ -67,9 +67,19 @@ struct ActiveVolcanicCell {
     double silicicEnthalpyJ{};
 };
 
+struct ArcWaterReceipts {
+    std::vector<double> fromFresh;
+    std::vector<double> fromLocalMarine;
+    std::vector<double> fromRemoteMarine;
+    std::vector<double> remoteMarineDebited;
+    double totalRemoteDebited{};
+};
+
 struct HeatPipesWorkspace {
+    std::vector<tectonics::ArcSupply> fundedArc;
     std::vector<MeltSupply> arrival, demand;
-    std::vector<double> arcWaterAbsorbed, waterAtVent, blockErupted;
+    std::vector<double> preArcWater, arcWaterAbsorbed, waterAtVent, blockErupted;
+    ArcWaterReceipts arcReceipts;
     std::vector<MeltTransfer> transfers;
     std::vector<std::vector<ActiveVolcanicCell>> blockActive;
 };
@@ -98,9 +108,14 @@ double exsolveWater(tectonics::MagmaticStock& melt, tectonics::MagmaticStock& cr
 double exsolveCarbon(tectonics::MagmaticStock& melt, double pressurePa, double densityKgM3);
 tectonics::MagmaticStock remeltBasalt(const tectonics::MagmaticStock& cooling, double layerVolume, double surfaceKelvin);
 
-double absorbArcSlabWater(const HeatPipesContext& ctx, std::span<const MeltSupply> arrival,
-                          double fraction, double totalArcWant, int cellsPerBlock, int blocks,
-                          core::Workers* workers, std::vector<double>& arcWaterAbsorbed);
+double absorbArcSlabWater(const HeatPipesContext& ctx, std::span<const tectonics::ArcSupply> arc,
+                          int cellsPerBlock, int blocks, core::Workers* workers,
+                          std::vector<double>& preArcWater, ArcWaterReceipts& receipts);
+
+double reconcileArcSlabWater(const HeatPipesContext& ctx, std::span<const MeltSupply> arrival,
+                             double fraction, std::span<const double> preArcWater,
+                             const ArcWaterReceipts& receipts, int cellsPerBlock, int blocks,
+                             core::Workers* workers, std::vector<double>& arcWaterAbsorbed);
 
 StreamExtrusionResult computeStreamExtrusion(
     const HeatPipesContext& ctx, int cell, const MeltSupply& supply, const mantle::PlumeSample& plumeHit,
