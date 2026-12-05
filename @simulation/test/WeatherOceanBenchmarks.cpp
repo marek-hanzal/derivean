@@ -733,6 +733,112 @@ void checkThermohalineAmocAndAnoxia() {
                 "Well-ventilated cold ocean remains oxic with zero seafloor black shale");
         require(hotVent < 0.25 && hotAnox > 0.50 && hotShale > 0.5,
                 "Sluggish hothouse ocean becomes anoxic and deposits organic-rich seafloor black shale");
+
+        // (e2) Black shale history preservation & dtSec == 0 idempotency:
+        //  - Existing 1.0 m blackShaleDepositedM on a cell whose bottom water becomes oxic (anoxia == 0)
+        //    MUST be preserved identically at 1.0 m across repeated dtSec == 0 publishes (never zeroed).
+        //  - Fresh anoxic cell at dtSec == 0 MUST stay 0.0 m (never synthesize a 10 kyr deposit without clock advance).
+        auto [histOc, histElev, histVol, _h] = makeAtlantic(288.0, 3500.0);
+        histOc.blackShaleDepositedM.assign(n, 0.0f);
+        size_t testWetCell = n;
+        for (size_t i = 0; i < n; ++i) {
+            if (histOc.oceanWet[i]) { testWetCell = i; histOc.blackShaleDepositedM[i] = 1.0f; break; }
+        }
+        require(testWetCell < n, "Found wet cell for black shale history preservation check");
+        ocean::solveOcean(makeIn(histOc, histElev, 288.0, 0.0));
+        require(histOc.anoxiaIndex[testWetCell] == 0.0f && histOc.blackShaleDepositedM[testWetCell] == 1.0f,
+                "Oxic dtSec==0 publish preserves existing 1.0 m blackShaleDepositedM without zeroing");
+        const auto histAfterFirst = histOc;
+        // Equilibrium publish clears spatial salt cache (matching weather::finalizeClimate) while keeping blackShaleDepositedM.
+        histOc.oceanSalinity.clear();
+        histOc.saltMassKg.clear();
+        histOc.prevMarineDepthM.clear();
+        ocean::solveOcean(makeIn(histOc, histElev, 288.0, 0.0));
+        require(histOc == histAfterFirst && histOc.blackShaleDepositedM[testWetCell] == 1.0f,
+                "Repeated dtSec==0 publish on oxic ocean with 1.0 m black shale is 100% bit-exact idempotent");
+
+        auto [freshHot, freshHotElev, freshHotVol, _fh] = makeAtlantic(314.0, 3500.0);
+        ocean::solveOcean(makeIn(freshHot, freshHotElev, 314.0, 0.0));
+        double freshAnoxMax = 0.0, freshShaleMax = 0.0;
+        for (size_t i = 0; i < n; ++i) {
+            if (!freshHot.oceanWet[i]) continue;
+            freshAnoxMax = std::max(freshAnoxMax, double(freshHot.anoxiaIndex[i]));
+            freshShaleMax = std::max(freshShaleMax, double(freshHot.blackShaleDepositedM[i]));
+        }
+        require(freshAnoxMax > 0.50 && freshShaleMax == 0.0,
+                "Fresh anoxic cell at dtSec==0 reports instantaneous anoxiaIndex > 0.50 with 0.0 m black shale");
+        const auto freshHotFirst = freshHot;
+        freshHot.oceanSalinity.clear();
+        freshHot.saltMassKg.clear();
+        freshHot.prevMarineDepthM.clear();
+        ocean::solveOcean(makeIn(freshHot, freshHotElev, 314.0, 0.0));
+        require(freshHot == freshHotFirst,
+                "Repeated dtSec==0 publish on fresh anoxic ocean is 100% bit-exact idempotent");
+    }
+
+    // (b3) Time-series Younger Dryas transient test over sequential positive-dt steps:
+    //      baseline strong AMOC -> polar meltwater pulse -> AMOC collapse & coastal cooling ->
+    //      pulse stops -> AMOC recovery & re-warming (strict salt conservation at every step).
+    {
+        auto [trOc, trElev, trVol, _] = makeAtlantic(288.0, 3500.0);
+        const double trSaltKg = 35.0 * trVol;
+        auto norwayMean = [&](const ocean::OceanState& oc) {
+            double s = 0.0, a = 0.0;
+            for (size_t i = 0; i < n; ++i) {
+                if (!oc.oceanWet[i]) continue;
+                const double latDeg = std::asin(std::clamp(g.centre[i].z, -1.0, 1.0)) * (180.0 / std::numbers::pi);
+                const double lonDeg = std::atan2(g.centre[i].y, g.centre[i].x) * (180.0 / std::numbers::pi);
+                if (latDeg >= 55.0 && latDeg <= 68.0 && lonDeg >= -5.0 && lonDeg <= 15.0) {
+                    s += g.area[i] * oc.seaSurfaceTemp[i];
+                    a += g.area[i];
+                }
+            }
+            return s / a;
+        };
+        constexpr double DtStepSec = 90.0 * 86400.0; // 90-day sequential transient step
+        // Spin up baseline strong AMOC.
+        {
+            auto in = makeIn(trOc, trElev, 288.0, 0.0);
+            in.ledgerSaltKg = trSaltKg;
+            ocean::solveOcean(in);
+        }
+        const float baseStr = trOc.overturningStrength;
+        const double baseNorway = norwayMean(trOc);
+        require(baseStr > 0.35f, "Transient Younger Dryas starts from strong baseline AMOC");
+
+        // Phase 1: apply 0.35 Sv polar meltwater pulse across 10 sequential positive-dt steps.
+        float minPulseStr = baseStr;
+        double minPulseNorway = baseNorway;
+        for (int step = 0; step < 10; ++step) {
+            auto in = makeIn(trOc, trElev, 288.0, DtStepSec);
+            in.ledgerSaltKg = trSaltKg;
+            in.ablationMeltM3Yr = meltPulseM3Yr;
+            ocean::solveOcean(in);
+            requireNear(sumSalt(trOc), trSaltKg, 1.0e-12, "Younger Dryas pulse step conserves global salt (< 1e-12)");
+            minPulseStr = std::min(minPulseStr, trOc.overturningStrength);
+            minPulseNorway = std::min(minPulseNorway, norwayMean(trOc));
+        }
+        const float collapsedStr = trOc.overturningStrength;
+        const double collapsedNorway = norwayMean(trOc);
+        const double transientCoolingK = baseNorway - collapsedNorway;
+
+        // Phase 2: turn meltwater pulse off across 12 sequential positive-dt steps -> AMOC recovery & re-warming.
+        for (int step = 0; step < 12; ++step) {
+            auto in = makeIn(trOc, trElev, 288.0, DtStepSec);
+            in.ledgerSaltKg = trSaltKg;
+            ocean::solveOcean(in);
+            requireNear(sumSalt(trOc), trSaltKg, 1.0e-12, "Younger Dryas recovery step conserves global salt (< 1e-12)");
+        }
+        const float recoveredStr = trOc.overturningStrength;
+        const double recoveredNorway = norwayMean(trOc);
+        std::cout << "  [YD-Transient] str: " << baseStr << " -> " << collapsedStr << " -> " << recoveredStr
+                  << " | Norway: " << (baseNorway - 273.15) << " C -> " << (collapsedNorway - 273.15)
+                  << " C -> " << (recoveredNorway - 273.15) << " C\n";
+        require(collapsedStr < 0.5f * baseStr && transientCoolingK >= 5.0,
+                "Sequential meltwater pulse collapses AMOC and cools downwind Norway coast by >= 5 K");
+        require(recoveredStr > 0.85f * baseStr && recoveredNorway > collapsedNorway + 4.0
+                    && std::abs(recoveredNorway - baseNorway) < 1.5,
+                "Ending meltwater pulse allows AMOC to recover and Norway coast to re-warm toward baseline");
     }
 
     // (f) 1-vs-4 worker bit-exact determinism across all OceanState fields.

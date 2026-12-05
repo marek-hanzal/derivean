@@ -1226,6 +1226,57 @@ void testCheckpointCadenceAndSavedWorlds() {
         }
         expect(store.listSavedWorlds(derivean::planet::productionGridSpec()).empty(),
                "listSavedWorlds filters out mismatched PlanetaryGridSpec profiles");
+
+        // Regression test (#9 Finding #8): corrupt the 25 Myr checkpoint payload IN PLACE with the EXACT same byte length,
+        // plus drop a standalone same-length corrupted checkpoint for seed 404. Both pass header & file-size checks
+        // and MUST be rejected by payload CRC32 integrity verification in listSavedWorlds() and findNearestPath().
+        const fs::path path101_25 = store.findNearestPath(101, 30.0e6, testSpec);
+        expect(!path101_25.empty(), "findNearestPath locates valid 25 Myr checkpoint prior to corruption");
+        if (!path101_25.empty()) {
+            std::vector<uint8_t> bytes;
+            {
+                std::ifstream in(path101_25, std::ios::binary | std::ios::ate);
+                const auto sz = in.tellg();
+                in.seekg(0, std::ios::beg);
+                bytes.resize(size_t(sz));
+                in.read(reinterpret_cast<char*>(bytes.data()), sz);
+            }
+            const size_t origSize = bytes.size();
+            expect(origSize > derivean::planet::CheckpointHeaderBytes + 8,
+                   "25 Myr checkpoint has non-trivial compressed payload");
+            bytes[derivean::planet::CheckpointHeaderBytes + (origSize - derivean::planet::CheckpointHeaderBytes) / 2] ^= 0x5Au;
+            {
+                std::ofstream out(path101_25, std::ios::binary | std::ios::trunc);
+                out.write(reinterpret_cast<const char*>(bytes.data()), std::streamsize(bytes.size()));
+            }
+            expect(fs::file_size(path101_25) == origSize, "corrupted payload keeps exact original byte length");
+
+            // Standalone same-length corrupted file for seed 404.
+            auto bad404 = derivean::planet::serializePlanet(s202_10);
+            bad404[derivean::planet::CheckpointHeaderBytes + 4] ^= 0xA5u;
+            {
+                std::ofstream out(testDir / "s404_g2-2-4_y10000000.drvc", std::ios::binary | std::ios::trunc);
+                out.write(reinterpret_cast<const char*>(bad404.data()), std::streamsize(bad404.size()));
+            }
+
+            const auto worldsAfter = store.listSavedWorlds(testSpec);
+            expect(worldsAfter.size() == 2, "listSavedWorlds excludes standalone same-length corrupted checkpoint");
+            bool found101Valid = false;
+            for (const auto& w : worldsAfter) {
+                if (w.seed == 101) {
+                    found101Valid = (w.checkpointAges.size() == 1
+                                     && w.latestAgeYears == s101_10.time
+                                     && w.earliestAgeYears == s101_10.time);
+                }
+            }
+            expect(found101Valid,
+                   "listSavedWorlds rejects same-length corrupted 25 Myr payload and reports real latest valid age (10 Myr)");
+            const fs::path nearestAfter = store.findNearestPath(101, 30.0e6, testSpec);
+            const std::string wantAgeTag = "y" + std::to_string(static_cast<unsigned long long>(std::llround(s101_10.time))) + ".drvc";
+            expect(!nearestAfter.empty() && nearestAfter != path101_25
+                       && nearestAfter.filename().string().find(wantAgeTag) != std::string::npos,
+                   "findNearestPath rejects same-length corrupted 25 Myr payload and falls back to valid 10 Myr file");
+        }
     }
 
     // 3. LRU byte cap eviction: cap so any 2 checkpoints fit cleanly while 3 exceed the byte cap,
@@ -1535,6 +1586,63 @@ void testCheckpointNearestPathAndLocator() {
         const std::string noCkpt = derivean::app::formatDiagnosticLocator(77, targetAge, targetLat, targetLon, {});
         expect(noCkpt.find("--seed 77 --age ") != std::string::npos && noCkpt.find("--checkpoint") == std::string::npos,
                "formatDiagnosticLocator falls back to --seed + --age when no checkpoint exists");
+    }
+
+    // Explicit Resume fallback notice: when Resume targets an age whose checkpoint is corrupted/missing
+    // and falls back to an older valid checkpoint (or fresh 0 yr start), WorldLoader exposes statusNotice.
+    {
+        const fs::path noticeDir = fs::path(".out") / "test_resume_fallback_notice";
+        fs::remove_all(noticeDir, ec);
+        derivean::core::Workers pool(3);
+        const auto spec = derivean::planet::productionGridSpec();
+        auto p0 = derivean::planet::evolvePlanet(781, 0.0, spec, &pool);
+        p0.time = 5.0e6;
+        derivean::app::CheckpointStore store(noticeDir, 8);
+        expect(store.save(p0), "saved valid 5 Myr fallback checkpoint for explicit Resume test");
+        p0.time = 10.0e6;
+        auto corrupt10 = derivean::planet::serializePlanet(p0);
+        corrupt10[derivean::planet::CheckpointHeaderBytes + 8] ^= 0xFFu;
+        {
+            std::ofstream out(noticeDir / "s781_g2-5-7_y10000000.drvc", std::ios::binary | std::ios::trunc);
+            out.write(reinterpret_cast<const char*>(corrupt10.data()), std::streamsize(corrupt10.size()));
+        }
+
+        // Fallback to older valid 5 Myr checkpoint on explicit Resume to 10 Myr.
+        {
+            derivean::app::WorldLoader loader(noticeDir, /*readDiskCache=*/true);
+            loader.start(781, 10.0e6, /*autoLand=*/false, /*forceReadDiskCache=*/true);
+            const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(15);
+            std::string seenNotice;
+            while (std::chrono::steady_clock::now() < deadline) {
+                const auto prog = loader.progress();
+                if (!prog.statusNotice.empty()) { seenNotice = prog.statusNotice; break; }
+                if (prog.phase == derivean::app::LoaderPhase::PausedOnGlobe) break;
+                std::this_thread::sleep_for(std::chrono::milliseconds(5));
+            }
+            loader.cancel();
+            loader.join();
+            expect(!seenNotice.empty() && seenNotice.find("5.0 Myr") != std::string::npos,
+                   "Explicit Resume fallback to older valid checkpoint exposes user-visible resumed-age statusNotice");
+        }
+
+        // Fallback to fresh 0 yr start when no valid checkpoint exists for seed 782.
+        {
+            derivean::app::WorldLoader loader(noticeDir, /*readDiskCache=*/true);
+            loader.start(782, 10.0e6, /*autoLand=*/false, /*forceReadDiskCache=*/true);
+            const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(15);
+            std::string seenNotice;
+            while (std::chrono::steady_clock::now() < deadline) {
+                const auto prog = loader.progress();
+                if (!prog.statusNotice.empty()) { seenNotice = prog.statusNotice; break; }
+                if (prog.phase == derivean::app::LoaderPhase::PausedOnGlobe) break;
+                std::this_thread::sleep_for(std::chrono::milliseconds(5));
+            }
+            loader.cancel();
+            loader.join();
+            expect(!seenNotice.empty() && seenNotice.find("0 yr") != std::string::npos,
+                   "Explicit Resume fallback to fresh start exposes user-visible 0 yr statusNotice");
+        }
+        fs::remove_all(noticeDir, ec);
     }
     derivean::app::InputState inMenu{};
     inMenu.menuOpen = true;

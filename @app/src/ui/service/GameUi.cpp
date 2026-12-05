@@ -272,6 +272,7 @@ void GameUi::destroy() {
     lastEvoPhase_ = LoaderPhase::Idle;
     lastEvoStopReq_ = false;
     lastEvoHasMesh_ = false;
+    lastEvoNotice_.clear();
     lastEvoBarWidth_.clear();
     lastLoadingBarWidth_.clear();
     lastEventCount_ = 0;
@@ -539,7 +540,10 @@ void GameUi::updateEvolutionBar(const LoadProgress* loadProgress, uint64_t world
         }
     }
 
-    if (isPaused) {
+    if (!loadProgress->statusNotice.empty()) {
+        const std::string notice = escapeRml(loadProgress->statusNotice);
+        setText("evo-hint", isPaused ? (notice + " · Click map to land") : notice);
+    } else if (isPaused) {
         setText("evo-hint", "Click anywhere on the map to land there · P Flat/Globe · I Panels");
     } else if (ph == LoaderPhase::Landing) {
         setText("evo-hint", "Spinning up global atmosphere &amp; ocean at landing site...");
@@ -825,19 +829,26 @@ void GameUi::update(const derivean::Frame* frame, const derivean::planet::Planet
     const double now = sys_.GetElapsedTime();
     const LoaderPhase curEvoPhase = loadProgress ? loadProgress->phase : LoaderPhase::Idle;
     const bool curEvoStopReq = loadProgress ? loadProgress->stopRequested : false;
-    const bool evoStateChanged = (curEvoPhase != lastEvoPhase_) || (curEvoStopReq != lastEvoStopReq_) || (hasPlanetMesh != lastEvoHasMesh_);
+    const std::string_view curEvoNotice = loadProgress ? std::string_view(loadProgress->statusNotice) : std::string_view{};
+    const bool evoStateChanged = (curEvoPhase != lastEvoPhase_) || (curEvoStopReq != lastEvoStopReq_)
+        || (hasPlanetMesh != lastEvoHasMesh_) || (curEvoNotice != lastEvoNotice_);
     const bool evoRefreshDue = !ready && ((now - lastEvoRefresh_ >= 0.08) || evoStateChanged || input.menuOpen);
     if (evoRefreshDue) {
         lastEvoRefresh_ = now;
         lastEvoPhase_ = curEvoPhase;
         lastEvoStopReq_ = curEvoStopReq;
         lastEvoHasMesh_ = hasPlanetMesh;
+        lastEvoNotice_.assign(curEvoNotice);
     }
     if (!ready && !liveGlobeActive && loaderRunning && evoRefreshDue) {
-        char lbuf[160];
-        std::snprintf(lbuf, sizeof(lbuf), "Evolving Seed %llu (%s) &amp; atmosphere...",
-                      static_cast<unsigned long long>(worldSeed), formatEpochLabel(worldAge).c_str());
-        setText("loading-status", lbuf);
+        if (loadProgress && !loadProgress->statusNotice.empty()) {
+            setText("loading-status", escapeRml(loadProgress->statusNotice));
+        } else {
+            char lbuf[160];
+            std::snprintf(lbuf, sizeof(lbuf), "Evolving Seed %llu (%s) &amp; atmosphere...",
+                          static_cast<unsigned long long>(worldSeed), formatEpochLabel(worldAge).c_str());
+            setText("loading-status", lbuf);
+        }
         const float pct = loadProgress ? std::clamp(loadProgress->fraction * 100.0f, 0.0f, 100.0f) : 0.0f;
         char wbuf[24];
         std::snprintf(wbuf, sizeof(wbuf), "%.1f%%", pct);

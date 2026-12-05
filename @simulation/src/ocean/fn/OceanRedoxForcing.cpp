@@ -93,7 +93,7 @@ void finalizeOceanDiagnosticsAndRedox(const OceanSolveInput& input, OceanWorkspa
     }
     const double o2Ratio = (input.dryGases.oxygenWeightPa > 0.0 || input.dryGases.carbonWeightPa > 0.0)
         ? std::clamp(input.dryGases.oxygenWeightPa / 21'000.0, 0.0, 2.0) : 1.0;
-    const double dtYr = (input.dtSec > 0.0 && std::isfinite(input.dtSec)) ? (input.dtSec / SecPerYear) : NominalOaeEpochYr;
+    const double dtYr = (input.dtSec > 0.0 && std::isfinite(input.dtSec)) ? (input.dtSec / SecPerYear) : 0.0;
 
     for (size_t b = 0; b < size_t(ws.basinCount); ++b) {
         const auto& bWet = ws.basinWet[b];
@@ -139,9 +139,9 @@ void finalizeOceanDiagnosticsAndRedox(const OceanSolveInput& input, OceanWorkspa
             const double anoxia = deepFrac * std::clamp((0.35 - vent) / 0.35, 0.0, 1.0);
             ocean.deepVentilation[ci] = float(std::clamp(vent, 0.0, 1.0));
             ocean.anoxiaIndex[ci] = float(anoxia);
-            const double dShale = (ws.sst[ci] < 350.0 && anoxia > 0.0) ? (BlackShaleMaxRateMYr * anoxia * prod * dtYr) : 0.0;
-            if (input.dtSec > 0.0) ocean.blackShaleDepositedM[ci] += float(dShale);
-            else ocean.blackShaleDepositedM[ci] = float(dShale);
+            if (dtYr > 0.0 && ws.sst[ci] < 350.0 && anoxia > 0.0) {
+                ocean.blackShaleDepositedM[ci] += float(BlackShaleMaxRateMYr * anoxia * prod * dtYr);
+            }
         }
     }
 }

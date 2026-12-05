@@ -1,6 +1,7 @@
-// Cohesive disk checkpoint store: atomic save, LRU file/byte pruning, verified loadNearest, nearest path lookup, and saved-world listing (305 lines).
+// Cohesive disk checkpoint store: atomic save, LRU file/byte pruning, verified loadNearest, nearest path lookup, and saved-world listing (322 lines).
 #include "runtime/service/CheckpointStore.hpp"
 
+#include "core/fn/ByteCodec.hpp"
 #include "planet/fn/Checkpoint.hpp"
 #include "planet/fn/WorldSnapshot.hpp"
 
@@ -59,6 +60,19 @@ bool readFileBytes(const std::filesystem::path& path, std::vector<uint8_t>& out,
     out.resize(want);
     in.read(reinterpret_cast<char*>(out.data()), static_cast<std::streamsize>(want));
     return in.good() && static_cast<size_t>(in.gcount()) == want;
+}
+
+bool verifyCheckpointFileIntegrity(const std::filesystem::path& path,
+                                   const planet::CheckpointHeader& hdr,
+                                   uintmax_t fileSize,
+                                   std::vector<uint8_t>& payloadBuf) {
+    const uint64_t expectedBytes = uint64_t(planet::CheckpointHeaderBytes) + hdr.compressedBytes;
+    if (fileSize != expectedBytes) return false;
+    if (!readFileBytes(path, payloadBuf) || payloadBuf.size() != expectedBytes) return false;
+    const auto compressed = std::span<const uint8_t>(payloadBuf).subspan(
+        planet::CheckpointHeaderBytes, size_t(hdr.compressedBytes));
+    const auto raw = core::decompressBlock(compressed, size_t(hdr.rawPayloadBytes));
+    return raw.has_value() && core::crc32Bytes(*raw) == hdr.payloadCrc32;
 }
 
 } // namespace
@@ -184,6 +198,7 @@ std::filesystem::path CheckpointStore::findNearestPath(
     std::filesystem::path bestPath;
     double bestAge = -1.0;
     std::vector<uint8_t> headerBuf;
+    std::vector<uint8_t> payloadBuf;
     for (const auto& entry : std::filesystem::directory_iterator(dir_, ec)) {
         if (ec) break;
         if (!entry.is_regular_file(ec) || ec) { ec.clear(); continue; }
@@ -195,9 +210,10 @@ std::filesystem::path CheckpointStore::findNearestPath(
         const auto hdr = planet::peekCheckpoint(headerBuf);
         if (!hdr || hdr->seed != seed || hdr->gridSpec != gridSpec) continue;
         if (hdr->physicsModelVersion != planet::PhysicsModelVersion) continue;
-        if (fileSize < planet::CheckpointHeaderBytes + hdr->compressedBytes) continue;
-        if (!(hdr->ageYears <= maxAgeYears + 1.0)) continue;
-        if (hdr->ageYears > bestAge) { bestAge = hdr->ageYears; bestPath = p; }
+        if (!(hdr->ageYears <= maxAgeYears + 1.0) || !(hdr->ageYears > bestAge)) continue;
+        if (!verifyCheckpointFileIntegrity(p, *hdr, fileSize, payloadBuf)) continue;
+        bestAge = hdr->ageYears;
+        bestPath = p;
     }
     return bestPath;
 }
@@ -209,6 +225,7 @@ std::vector<SavedWorldInfo> CheckpointStore::listSavedWorlds(grid::PlanetaryGrid
 
     std::unordered_map<uint64_t, SavedWorldInfo> bySeed;
     std::vector<uint8_t> headerBuf;
+    std::vector<uint8_t> payloadBuf;
 
     for (const auto& entry : std::filesystem::directory_iterator(dir_, ec)) {
         if (ec) break;
@@ -224,7 +241,7 @@ std::vector<SavedWorldInfo> CheckpointStore::listSavedWorlds(grid::PlanetaryGrid
         if (!hdr) continue;
         if (hdr->physicsModelVersion != planet::PhysicsModelVersion) continue;
         if (hdr->gridSpec != gridSpec) continue;
-        if (fileSize < planet::CheckpointHeaderBytes + hdr->compressedBytes) continue;
+        if (!verifyCheckpointFileIntegrity(p, *hdr, fileSize, payloadBuf)) continue;
 
         const auto mt = entry.last_write_time(ec);
         if (ec) { ec.clear(); continue; }

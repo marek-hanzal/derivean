@@ -1,6 +1,7 @@
 // Cohesive geological replay and material-budget suite (2812 lines). The
 // reaction fixtures exercise the same evolving inventories as the seek test.
 #include "planet/fn/SurfaceContext.hpp"
+#include "planet/fn/WorldSnapshot.hpp"
 #include "astronomy/constant/DeepTime.hpp"
 #include "astronomy/constant/Sky.hpp"
 #include "chemistry/constant/MolarMass.hpp"
@@ -3488,5 +3489,47 @@ void testCheckpointGolden() {
         badAbl.ice.ablationMeltM3Yr.push_back(1.0);
         require(!deserializePlanet(serializePlanet(badAbl), &workers, PhysicsModelVersion, spec).has_value(),
                 "v35 checkpoint rejects mismatched IceState::ablationMeltM3Yr vector size");
+
+        // 6. Evolved-ocean black shale history invariance across direct == Stop == save/load == repeated publish.
+        planet::Planet shaleBase = *loaded500;
+        require(shaleBase.ocean.surfaceWater > 0.0, "500 Myr golden checkpoint has an active surface ocean");
+        publishPlanetSurface(shaleBase, &workers);
+        shaleBase.ocean.blackShaleDepositedM.assign(n, 0.0f);
+        for (size_t i = 0; i < n; ++i) {
+            if (shaleBase.ocean.oceanWet[i]) shaleBase.ocean.blackShaleDepositedM[i] = 1.0f + float(i % 7) * 0.25f;
+        }
+        const auto shaleBaseBytes = serializePlanet(shaleBase);
+        const auto shaleLoaded = deserializePlanet(shaleBaseBytes, &workers, PhysicsModelVersion, spec);
+        require(shaleLoaded.has_value(), "evolved ocean with blackShaleDepositedM > 0 deserializes cleanly");
+
+        const double shaleTarget = shaleBase.time + 15.0e6;
+        std::atomic<bool> stopFlag{false};
+        int stepsDone = 0;
+        planet::Planet shaleStopped = seekPlanet(
+            shaleBase, shaleTarget, &workers,
+            [&](const EvolutionProgress& p) {
+                if (p.currentYears > shaleBase.time && ++stepsDone >= 3) stopFlag.store(true, std::memory_order_relaxed);
+            },
+            &stopFlag);
+        resetPlanetPendingYears(shaleStopped);
+        syncPlanetRotationClock(shaleStopped);
+        publishPlanetSurface(shaleStopped, &workers);
+
+        const planet::Planet shaleDirect = seekPlanet(shaleBase, shaleStopped.time, &workers);
+        const planet::Planet shaleFromDisk = seekPlanet(*shaleLoaded, shaleStopped.time, &workers);
+        planet::Planet shaleRepub = shaleDirect;
+        publishPlanetSurface(shaleRepub, &workers);
+        publishPlanetSurface(shaleRepub, &workers);
+
+        const auto wDirect = serializePlanet(shaleDirect);
+        const auto wStop = serializePlanet(shaleStopped);
+        const auto wDisk = serializePlanet(shaleFromDisk);
+        const auto wRepub = serializePlanet(shaleRepub);
+        require(shaleDirect.ocean.blackShaleDepositedM == shaleBase.ocean.blackShaleDepositedM
+                    && wStop == wDirect && wDisk == wDirect && wRepub == wDirect
+                    && computeFullPlanetHash(shaleStopped) == computeFullPlanetHash(shaleDirect)
+                    && computeFullPlanetHash(shaleFromDisk) == computeFullPlanetHash(shaleDirect)
+                    && computeFullPlanetHash(shaleRepub) == computeFullPlanetHash(shaleDirect),
+                "evolved ocean with blackShaleDepositedM > 0 is bit-identical across direct == Stop == save/load == repeated publish");
     }
 }

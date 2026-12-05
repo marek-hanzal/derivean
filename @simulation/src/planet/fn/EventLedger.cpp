@@ -3,7 +3,6 @@
 #include "core/fn/Exact.hpp"
 #include "geometry/constant/Sphere.hpp"
 #include "grid/fn/IcoGrid.hpp"
-#include "physics/constant/Earth.hpp"
 #include "planet/type/Planet.hpp"
 #include "planet/type/World.hpp"
 #include "tsunami/fn/Tsunami.hpp"
@@ -18,7 +17,6 @@ namespace derivean::planet {
 namespace {
 
 constexpr double SeismicWaveSpeedMs = 3500.0;    // crustal/surface shear-wave speed (m/s)
-constexpr double DefaultAbyssalDepthM = 3700.0;  // Charette & Smith (2010) mean Earth ocean depth (m)
 constexpr double LocalEruptionRadiusKm = 250.0;  // near-field volcanic plume / fallout horizon (km)
 constexpr double MajorHurricaneMinWindMs = 33.0; // Saffir-Simpson Cat 1 threshold (Schott et al. 2012)
 
@@ -29,48 +27,6 @@ geometry::Vec3 unitOrDefault(geometry::Vec3 v) {
 
 double greatCircleAngle(geometry::Vec3 a, geometry::Vec3 b) {
     return core::exact::acos(std::clamp(dot(a, b), -1.0, 1.0));
-}
-
-// Samples wet ocean depth along the great-circle arc from `src` to `obs` for Airy shallow-water c = sqrt(g * H).
-double meanOceanDepthAlongArc(const Planet& planet, geometry::Vec3 src, geometry::Vec3 obs, double fallbackDepthM) {
-    if (planet.grid && planet.ocean.surfaceWater > 0.0) {
-        const size_t n = size_t(planet.grid->cells);
-        if (planet.ocean.oceanWet.size() == n && planet.topography.elevation.size() == n) {
-            const double ang = greatCircleAngle(src, obs);
-            geometry::Vec3 tangent{};
-            if (ang > 1e-6 && ang < std::numbers::pi - 1e-6) {
-                tangent = unitOrDefault(obs - src * dot(src, obs));
-            } else {
-                const geometry::Vec3 ref = std::abs(src.z) < 0.9 ? geometry::Vec3{0.0, 0.0, 1.0} : geometry::Vec3{1.0, 0.0, 0.0};
-                tangent = unitOrDefault(cross(src, ref));
-            }
-            constexpr int ArcSamples = 32;
-            int32_t hint = -1;
-            double depthSum = 0.0;
-            int wetCount = 0;
-            for (int k = 0; k < ArcSamples; ++k) {
-                const double theta = ang * ((double(k) + 0.5) / double(ArcSamples));
-                const geometry::Vec3 p = unitOrDefault(src * core::exact::cos(theta) + tangent * core::exact::sin(theta));
-                const int32_t cell = grid::locateCell(*planet.grid, p, hint);
-                hint = cell;
-                if (planet.ocean.oceanWet[size_t(cell)] != 0) {
-                    depthSum += std::max(1.0, planet.ocean.seaLevel - double(planet.topography.elevation[size_t(cell)]));
-                    ++wetCount;
-                }
-            }
-            if (wetCount > 0) return depthSum / double(wetCount);
-            double globalSum = 0.0;
-            size_t globalWet = 0;
-            for (size_t i = 0; i < n; ++i) {
-                if (planet.ocean.oceanWet[i] != 0) {
-                    globalSum += std::max(1.0, planet.ocean.seaLevel - double(planet.topography.elevation[i]));
-                    ++globalWet;
-                }
-            }
-            if (globalWet > 0) return globalSum / double(globalWet);
-        }
-    }
-    return fallbackDepthM > 0.0 ? fallbackDepthM : DefaultAbyssalDepthM;
 }
 
 bool shockNewer(const DeepTimeShock& a, const DeepTimeShock& b) {
@@ -86,14 +42,16 @@ std::vector<ActiveGlobalEvent> queryActiveGlobalEvents(const World& world, geome
     std::unordered_set<uint64_t> seenTsunamis, seenEruptions;
     std::unordered_set<int32_t> seenEruptionCells;
 
-    auto pushTsunami = [&](uint64_t id, geometry::Vec3 srcDir, double startSec, double mw, double ampM, double srcDepthM) {
+    // Shared authoritative wet-graph propagation query (tsunami::queryTsunamiPropagation):
+    // strictly follows connected wet edges (blocked by dry land) with exact edge travel times.
+    auto pushTsunami = [&](uint64_t id, geometry::Vec3 srcDir, double startSec, double mw, double ampM,
+                           const tsunami::TsunamiPropagation& prop) {
+        if (!prop.reachable) return;
         const double elapsed = now - startSec;
         if (elapsed < 0.0 || elapsed > tsunami::TsunamiHistorySeconds) return;
         const double ang = greatCircleAngle(obs, srcDir);
         const double distM = ang * geometry::PlanetRadius;
-        const double meanDepth = meanOceanDepthAlongArc(world.planet, srcDir, obs, srcDepthM);
-        const double travelSec = distM / std::sqrt(physics::Gravity * std::max(1.0, meanDepth));
-        const double rem = travelSec - elapsed;
+        const double rem = prop.travelSeconds - elapsed;
         seenTsunamis.insert(id);
         out.push_back({id, ActiveGlobalEventKind::Tsunami, srcDir, ang, distM * 0.001, mw, ampM,
                        rem > 0.0 ? rem : 0.0, true, rem <= 0.0, std::clamp((mw - 6.5) / 2.5, 0.35, 1.0), 1u});
@@ -102,8 +60,13 @@ std::vector<ActiveGlobalEvent> queryActiveGlobalEvents(const World& world, geome
     if (world.planet.grid) {
         for (const auto& src : world.tsunamis.sources) {
             if (src.route >= world.tsunamis.routes.size()) continue;
-            const int32_t cell = world.tsunamis.routes[src.route].source;
+            const auto& route = world.tsunamis.routes[src.route];
+            const int32_t cell = route.source;
             if (cell < 0 || cell >= world.planet.grid->cells) continue;
+            seenTsunamis.insert(src.id);
+            const auto prop = tsunami::queryTsunamiPropagation(
+                route, world.planet.grid.get(), world.planet.ocean, world.planet.topography.elevation, obs);
+            if (!prop.reachable) continue;
             double mw = 0.0;
             for (const auto& ev : world.activeEvents) {
                 if (ev.id == src.id) { mw = ev.magnitude; break; }
@@ -113,7 +76,7 @@ std::vector<ActiveGlobalEvent> queryActiveGlobalEvents(const World& world, geome
                 mw = std::clamp((core::exact::log10(areaKm2) + 3.99) / 0.98, 6.5, 9.5);
             }
             pushTsunami(src.id, unitOrDefault(world.planet.grid->centre[size_t(cell)]),
-                        src.start, mw, src.amplitude, src.depth);
+                        src.start, mw, src.amplitude, prop);
         }
     }
 
@@ -140,8 +103,15 @@ std::vector<ActiveGlobalEvent> queryActiveGlobalEvents(const World& world, geome
                            ev.energyJoules, rem > 0.0 ? rem : 0.0, true, rem <= 0.0,
                            std::clamp((ev.magnitude - 7.5) / 1.5, 0.40, 1.0), uint8_t(ev.submarine ? 1u : 0u)});
         }
-        if (ev.submarine && (ev.tsunamiSource || ev.magnitude >= 7.0) && !seenTsunamis.contains(ev.id)) {
-            pushTsunami(ev.id, src, ev.startSeconds, ev.magnitude, 0.0, DefaultAbyssalDepthM);
+        // Only physical tsunami sources (ev.tsunamiSource == true) with a connected wet path are reported;
+        // non-tsunamigenic submarine quakes (even Mw >= 7) never fabricate radar alerts.
+        if (ev.submarine && ev.tsunamiSource && !seenTsunamis.contains(ev.id) && world.planet.grid) {
+            const int32_t srcCell = (ev.cell >= 0 && ev.cell < world.planet.grid->cells)
+                ? ev.cell
+                : grid::locateCell(*world.planet.grid, src);
+            const auto prop = tsunami::queryTsunamiPropagation(
+                world.planet.grid.get(), world.planet.ocean, world.planet.topography.elevation, srcCell, obs);
+            pushTsunami(ev.id, src, ev.startSeconds, ev.magnitude, 0.0, prop);
         }
     }
 

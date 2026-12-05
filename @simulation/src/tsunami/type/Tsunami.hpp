@@ -63,4 +63,10 @@ struct TsunamiSample {
     geometry::Vec3 velocity; // m/s, depth-averaged horizontal velocity on the sphere
 };
 
+struct TsunamiPropagation {
+    bool reachable{};
+    double travelSeconds{};  // s, authoritative wet-graph shortest-path travel time
+    double pathDistanceM{};  // m, connected wet-graph propagation path length
+};
+
 } // namespace derivean::tsunami

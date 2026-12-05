@@ -168,6 +168,7 @@ private:
     LoaderPhase lastEvoPhase_{LoaderPhase::Idle};
     bool lastEvoStopReq_{false};
     bool lastEvoHasMesh_{false};
+    std::string lastEvoNotice_;
     std::string lastEvoBarWidth_;
     std::string lastLoadingBarWidth_;
     size_t lastEventCount_{0};

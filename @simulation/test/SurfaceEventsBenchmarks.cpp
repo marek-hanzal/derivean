@@ -16,6 +16,7 @@
 #include "planet/fn/Planet.hpp"
 #include "planet/type/World.hpp"
 #include "seismology/fn/GeoEvents.hpp"
+#include "tsunami/fn/Tsunami.hpp"
 #include "volcanism/fn/VolcanicAsh.hpp"
 #include "weather/type/SpectralAir.hpp"
 
@@ -258,6 +259,7 @@ void checkActiveGlobalEventsAntipodalEruptionAndTsunami() {
 
     const geometry::Vec3 observer{1.0, 0.0, 0.0};
     const geometry::Vec3 antipode{-1.0, 0.0, 0.0};
+    const int32_t antipodeCell = grid::locateCell(*world.planet.grid, antipode);
 
     // 1. Antipodal active volcanic eruption.
     seismology::GeoEvent eruption{};
@@ -270,11 +272,12 @@ void checkActiveGlobalEventsAntipodalEruptionAndTsunami() {
     eruption.ashRateKgS = 2.5e6;
     world.activeEvents.push_back(eruption);
 
-    // 2. Antipodal M8.4 submarine tsunami-generating earthquake.
+    // 2. Antipodal M8.4 submarine tsunami-generating earthquake (routed via physical tsunami solver).
     seismology::GeoEvent quake{};
     quake.id = 202;
     quake.kind = seismology::GeoEventKind::Earthquake;
     quake.unitDir = antipode;
+    quake.cell = antipodeCell;
     quake.startSeconds = 0.0;
     quake.durationSec = 3600.0;
     quake.magnitude = 8.4;
@@ -282,6 +285,9 @@ void checkActiveGlobalEventsAntipodalEruptionAndTsunami() {
     quake.submarine = true;
     quake.tsunamiSource = true;
     world.activeEvents.push_back(quake);
+    const tsunami::TsunamiEvent tEv{quake.id, quake.startSeconds, quake.magnitude, antipodeCell};
+    tsunami::updateTsunamis(world.tsunamis, world.planet.grid.get(), world.planet.ocean,
+                            world.planet.topography.elevation, world.instant.seconds, {&tEv, 1}, true);
 
     // 3. Major Cat 4 hurricane 90 degrees away.
     weather::StormCell hurr{};
@@ -306,27 +312,30 @@ void checkActiveGlobalEventsAntipodalEruptionAndTsunami() {
                 && events[3].kind == planet::ActiveGlobalEventKind::Eruption,
             "queryActiveGlobalEvents sorts propagating waves by soonest ETA ahead of non-ETA events by distance");
 
+    const auto authProp = tsunami::queryTsunamiPropagation(
+        world.planet.grid.get(), world.planet.ocean, world.planet.topography.elevation, antipodeCell, observer);
+    require(authProp.reachable, "connected global ocean has reachable antipodal tsunami path");
     const double expectedAntipodeM = std::numbers::pi * geometry::PlanetRadius;
     const double expectedAntipodeKm = expectedAntipodeM * 0.001;
     const double expectedTsunamiSpeedMs = std::sqrt(physics::Gravity * 4000.0);
-    const double expectedTsunamiEtaSec = expectedAntipodeM / expectedTsunamiSpeedMs - 1000.0;
+    const double gcTsunamiTravelSec = expectedAntipodeM / expectedTsunamiSpeedMs;
     const double expectedQuakeEtaSec = expectedAntipodeM / 3500.0 - 1000.0;
 
     requireNear(events[0].distanceKm, expectedAntipodeKm, 1.0e-6, "antipodal M8.4 quake distance pi*R");
     require(events[0].hasEta && !events[0].arrived, "antipodal M8.4 quake wave still propagating at t=1000s");
     requireNear(events[0].etaSeconds, expectedQuakeEtaSec, 1.0e-3, "antipodal M8.4 quake seismic ETA");
 
-    requireNear(events[1].angularDistRad, std::numbers::pi, 1.0e-9, "antipodal tsunami angular distance pi");
-    requireNear(events[1].distanceKm, expectedAntipodeKm, 1.0e-6, "antipodal tsunami great-circle distance pi*R");
     require(events[1].hasEta && !events[1].arrived, "antipodal tsunami still propagating at t=1000s");
-    requireNear(events[1].etaSeconds, expectedTsunamiEtaSec, 1.0e-3,
-                "antipodal tsunami shallow-water ETA = pi*R / sqrt(g * 4000m) - elapsed");
+    requireNear(events[1].etaSeconds, authProp.travelSeconds - 1000.0, 1.0e-9,
+                "antipodal tsunami radar ETA matches authoritative wet-graph propagation bit-exactly");
+    require(authProp.travelSeconds >= gcTsunamiTravelSec * 0.99 && authProp.travelSeconds <= gcTsunamiTravelSec * 1.12,
+            "antipodal wet-graph tsunami travel time agrees with continuous sphere pi*R/sqrt(g*4000m) within mesh bound");
 
     requireNear(events[3].angularDistRad, std::numbers::pi, 1.0e-9, "antipodal eruption angular distance pi");
     requireNear(events[3].distanceKm, expectedAntipodeKm, 1.0e-6, "antipodal eruption distance pi*R");
 
     // Advance calendar past tsunami arrival and verify arrived state.
-    world.instant.seconds = expectedAntipodeM / expectedTsunamiSpeedMs + 120.0;
+    world.instant.seconds = authProp.travelSeconds + 120.0;
     const auto arrivedEvs = planet::queryActiveGlobalEvents(world, observer);
     bool foundArrivedTsunami = false;
     for (const auto& e : arrivedEvs) {
@@ -337,6 +346,176 @@ void checkActiveGlobalEventsAntipodalEruptionAndTsunami() {
     require(foundArrivedTsunami, "propagating tsunami transitions to arrived=true with etaSeconds=0 after travel time");
 }
 
+void checkTsunamiRadarBasinConnectivityNonSourceAndVariableDepth() {
+    const auto grid = grid::makePlanetaryGrids(grid::PlanetaryGridSpec::fromLevels(3, 3, 4)).tectonic;
+    const size_t n = size_t(grid->cells);
+
+    // (a) Separated wet basins divided by a dry meridian continent: observer in western basin MUST see 0 tsunami.
+    {
+        planet::World world{};
+        world.planet.grid = grid;
+        world.planet.ocean.surfaceWater = 1.0e18;
+        world.planet.ocean.seaLevel = 0.0;
+        world.planet.ocean.oceanWet.assign(n, 0);
+        world.planet.topography.elevation.assign(n, 1500.0f); // dry continent everywhere by default
+        for (size_t i = 0; i < n; ++i) {
+            // East basin (x > 0.35) and West basin (x < -0.35), completely separated by dry belt |x| <= 0.35.
+            if (grid->centre[i].x > 0.35 || grid->centre[i].x < -0.35) {
+                world.planet.ocean.oceanWet[i] = 1;
+                world.planet.topography.elevation[i] = -4000.0f;
+            }
+        }
+        const int32_t eastSrc = grid::locateCell(*grid, {1.0, 0.0, 0.0});
+        const geometry::Vec3 westObs = {-1.0, 0.0, 0.0};
+        const geometry::Vec3 eastObs = normalized(geometry::Vec3{0.85, 0.52, 0.0});
+        require(world.planet.ocean.oceanWet[size_t(eastSrc)] != 0, "east basin source cell is wet");
+
+        seismology::GeoEvent quake{};
+        quake.id = 501;
+        quake.kind = seismology::GeoEventKind::Earthquake;
+        quake.unitDir = grid->centre[size_t(eastSrc)];
+        quake.cell = eastSrc;
+        quake.startSeconds = 0.0;
+        quake.durationSec = 3600.0;
+        quake.magnitude = 8.6;
+        quake.submarine = true;
+        quake.tsunamiSource = true;
+        world.activeEvents.push_back(quake);
+        world.instant.seconds = 500.0;
+
+        // First test without cached world.tsunamis, then with cached world.tsunamis via updateTsunamis.
+        for (int pass = 0; pass < 2; ++pass) {
+            if (pass == 1) {
+                const tsunami::TsunamiEvent tev{quake.id, quake.startSeconds, quake.magnitude, eastSrc};
+                tsunami::updateTsunamis(world.tsunamis, grid.get(), world.planet.ocean,
+                                        world.planet.topography.elevation, world.instant.seconds, {&tev, 1}, true);
+            }
+            const auto westEvents = planet::queryActiveGlobalEvents(world, westObs);
+            int westTsunamis = 0;
+            for (const auto& e : westEvents) {
+                if (e.kind == planet::ActiveGlobalEventKind::Tsunami) ++westTsunamis;
+            }
+            require(westTsunamis == 0,
+                    "Separated wet basins divided by dry continent report 0 tsunami in disconnected basin");
+
+            const auto eastEvents = planet::queryActiveGlobalEvents(world, eastObs);
+            int eastTsunamis = 0;
+            for (const auto& e : eastEvents) {
+                if (e.kind == planet::ActiveGlobalEventKind::Tsunami) ++eastTsunamis;
+            }
+            require(eastTsunamis == 1,
+                    "Observer inside the same connected wet basin still receives physical tsunami alert");
+        }
+    }
+
+    // (b) Submarine Mw >= 7 (M8.2 strike-slip) earthquake with tsunamiSource == false MUST report 0 tsunami.
+    {
+        planet::World world{};
+        world.planet.grid = grid;
+        world.planet.ocean.surfaceWater = 1.335e18;
+        world.planet.ocean.seaLevel = 0.0;
+        world.planet.ocean.oceanWet.assign(n, 1);
+        world.planet.topography.elevation.assign(n, -4000.0f);
+        world.instant.seconds = 300.0;
+
+        seismology::GeoEvent nonTsunamiQuake{};
+        nonTsunamiQuake.id = 601;
+        nonTsunamiQuake.kind = seismology::GeoEventKind::Earthquake;
+        nonTsunamiQuake.unitDir = {0.0, 1.0, 0.0};
+        nonTsunamiQuake.cell = grid::locateCell(*grid, nonTsunamiQuake.unitDir);
+        nonTsunamiQuake.startSeconds = 0.0;
+        nonTsunamiQuake.durationSec = 3600.0;
+        nonTsunamiQuake.magnitude = 8.2;
+        nonTsunamiQuake.energyJoules = core::exact::pow(10.0, 1.5 * 8.2 + 4.8);
+        nonTsunamiQuake.submarine = true;
+        nonTsunamiQuake.tsunamiSource = false; // non-tsunamigenic strike-slip rupture
+        world.activeEvents.push_back(nonTsunamiQuake);
+
+        const auto evs = planet::queryActiveGlobalEvents(world, {1.0, 0.0, 0.0});
+        int tsunamiCount = 0, quakeCount = 0;
+        for (const auto& e : evs) {
+            if (e.kind == planet::ActiveGlobalEventKind::Tsunami) ++tsunamiCount;
+            if (e.kind == planet::ActiveGlobalEventKind::MajorEarthquake) ++quakeCount;
+        }
+        require(tsunamiCount == 0 && quakeCount == 1,
+                "Mw >= 7 submarine quake with tsunamiSource==false reports 0 tsunami (still reports MajorEarthquake)");
+    }
+
+    // (c) Two-segment variable-depth wet path (100 m shallow shelf + 4000 m abyssal basin):
+    //     radar ETA MUST match exact wet-graph Σ l_i / sqrt(g * h_i) (not arithmetic-mean depth 2050 m!).
+    {
+        planet::World world{};
+        world.planet.grid = grid;
+        world.planet.ocean.surfaceWater = 1.0e18;
+        world.planet.ocean.seaLevel = 0.0;
+        world.planet.ocean.oceanWet.assign(n, 0);
+        world.planet.topography.elevation.assign(n, 1000.0f);
+
+        // Build a narrow equatorial wet channel spanning lon in [-25 deg, +25 deg], |lat| <= 9 deg:
+        // western half (lon < 0) = 100 m shelf, eastern half (lon >= 0) = 4000 m abyss.
+        for (size_t i = 0; i < n; ++i) {
+            const double lat = std::asin(std::clamp(grid->centre[i].z, -1.0, 1.0));
+            const double lon = std::atan2(grid->centre[i].y, grid->centre[i].x);
+            if (std::abs(lat) <= 0.16 && lon >= -0.45 && lon <= 0.45) {
+                world.planet.ocean.oceanWet[i] = 1;
+                world.planet.topography.elevation[i] = (lon < 0.0) ? -100.0f : -4000.0f;
+            }
+        }
+        const int32_t srcCell = grid::locateCell(*grid, normalized(geometry::Vec3{std::cos(-0.40), std::sin(-0.40), 0.0}));
+        const int32_t obsCell = grid::locateCell(*grid, normalized(geometry::Vec3{std::cos(0.40), std::sin(0.40), 0.0}));
+        require(world.planet.ocean.oceanWet[size_t(srcCell)] != 0 && world.planet.ocean.oceanWet[size_t(obsCell)] != 0,
+                "variable-depth two-segment endpoints are wet");
+
+        const tsunami::TsunamiRoute route = tsunami::routeTsunami(
+            grid.get(), world.planet.ocean, world.planet.topography.elevation, srcCell);
+        require(route.arrival.size() == n && route.arrival[size_t(obsCell)].upstream >= 0,
+                "two-segment variable-depth channel is connected");
+
+        // Independently sum edge travel times along the exact shortest-path predecessor chain.
+        double exactPathSec = 0.0;
+        double shallowLenM = 0.0, deepLenM = 0.0, totalLenM = 0.0;
+        int32_t cur = obsCell;
+        while (cur != srcCell) {
+            const int32_t prev = route.arrival[size_t(cur)].upstream;
+            require(prev >= 0 && prev != cur, "valid predecessor chain along variable-depth wet path");
+            double edgeLen = 0.0;
+            for (uint8_t k = 0; k < grid->degree[size_t(prev)]; ++k) {
+                if (grid->neighbors[size_t(prev)][k] == cur) {
+                    edgeLen = grid->edges[size_t(grid->cellEdges[size_t(prev)][k])].distance;
+                    break;
+                }
+            }
+            const double h0 = -double(world.planet.topography.elevation[size_t(prev)]);
+            const double h1 = -double(world.planet.topography.elevation[size_t(cur)]);
+            const double c0 = std::sqrt(physics::Gravity * h0);
+            const double c1 = std::sqrt(physics::Gravity * h1);
+            exactPathSec += 2.0 * edgeLen / (c0 + c1);
+            totalLenM += edgeLen;
+            if (h0 == 100.0 && h1 == 100.0) shallowLenM += edgeLen;
+            else if (h0 == 4000.0 && h1 == 4000.0) deepLenM += edgeLen;
+            cur = prev;
+        }
+        require(shallowLenM > 0.0 && deepLenM > 0.0,
+                "two-segment path traverses both 100 m shallow and 4000 m deep wet segments");
+
+        const double elapsedSec = 600.0;
+        world.instant.seconds = elapsedSec;
+        const tsunami::TsunamiEvent tev{701, 0.0, 8.0, srcCell};
+        tsunami::updateTsunamis(world.tsunamis, grid.get(), world.planet.ocean,
+                                world.planet.topography.elevation, world.instant.seconds, {&tev, 1}, true);
+
+        const auto evs = planet::queryActiveGlobalEvents(world, grid->centre[size_t(obsCell)]);
+        require(evs.size() == 1 && evs[0].kind == planet::ActiveGlobalEventKind::Tsunami,
+                "two-segment variable-depth channel reports the connected tsunami");
+        const double radarTravelSec = evs[0].etaSeconds + elapsedSec;
+        const double wrongMeanDepthTravelSec = totalLenM / std::sqrt(physics::Gravity * 2050.0);
+        requireNear(radarTravelSec, exactPathSec, 1.0e-9,
+                    "two-segment variable-depth radar ETA matches exact Σ l_i / sqrt(g * h_i) wet-graph integral");
+        require(radarTravelSec > 2.0 * wrongMeanDepthTravelSec,
+                "variable-depth radar travel time reflects slow 100 m shelf (> 2x arithmetic-mean-depth cheat)");
+    }
+}
+
 } // namespace
 
 void testSurfaceEventsBenchmarks() {
@@ -345,5 +524,6 @@ void testSurfaceEventsBenchmarks() {
     checkSeismologyJoynerBooreAndKanamori();
     checkDeepTimeShocksAndDeterminism();
     checkActiveGlobalEventsAntipodalEruptionAndTsunami();
-    std::cout << "  [Papers] SurfaceEventsBenchmarks PASS (Collins05/Holsapple93 craters+I_f+Eq.55, VolcanicOptics Gaussian, Joyner-Boore81, EventLedger DeepTimeShocks + Antipodal ActiveGlobalEvents)\n";
+    checkTsunamiRadarBasinConnectivityNonSourceAndVariableDepth();
+    std::cout << "  [Papers] SurfaceEventsBenchmarks PASS (Collins05/Holsapple93 craters+I_f+Eq.55, VolcanicOptics Gaussian, Joyner-Boore81, EventLedger DeepTimeShocks + Antipodal & Wet-Graph Tsunami Radar)\n";
 }

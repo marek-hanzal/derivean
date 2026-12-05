@@ -42,6 +42,7 @@ struct LoadProgress {
     bool stopRequested{};
     bool geologyHalted{};
     std::string geologyFailureReason;
+    std::string statusNotice;
 };
 
 struct LiveGlobeUpdate {

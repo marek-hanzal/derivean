@@ -196,7 +196,9 @@ void solveOcean(const OceanSolveInput& input, std::span<const geometry::Vec3> su
     ocean.convergenceFog.assign(n, 0.0f);
     ocean.deepVentilation.assign(n, 0.0f);
     ocean.anoxiaIndex.assign(n, 0.0f);
-    if (input.dtSec > 0.0 && ocean.blackShaleDepositedM.size() == n) {
+    // Preserve accumulated persistent seafloor black shale thickness across dtSec == 0 publishes
+    // and desiccation; only integrate new deposition on committed positive-dt intervals.
+    if (ocean.blackShaleDepositedM.size() == n) {
         for (size_t i = 0; i < n; ++i)
             ocean.blackShaleDepositedM[i] = std::isfinite(ocean.blackShaleDepositedM[i]) ? std::max(0.0f, ocean.blackShaleDepositedM[i]) : 0.0f;
     } else {

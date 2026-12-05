@@ -1743,6 +1743,55 @@ void testBitExactStopEarlyVsDirectRun() {
     expect(prevA.elevations == prevDirect.elevations && prevA.colors == prevDirect.colors
                && prevA.normals == prevDirect.normals,
            "preview globe mesh from stop-early planet matches direct run bit-for-bit");
+
+    // Evolved-ocean black shale history contract: start from an evolved saline ocean carrying
+    // existing blackShaleDepositedM > 0, and prove direct evolution == Stop == save/load == repeated publish bit-for-bit.
+    planet::Planet oceanBase = planet::evolvePlanet(42, 300.0e6, spec, &workers);
+    expect(oceanBase.ocean.surfaceWater > 0.0 && oceanBase.ocean.blackShaleDepositedM.size() == size_t(oceanBase.grid->cells),
+           "evolved 300 Myr planet has active ocean and blackShaleDepositedM field");
+    double seededShaleSum = 0.0;
+    for (size_t i = 0; i < size_t(oceanBase.grid->cells); ++i) {
+        if (oceanBase.ocean.oceanWet[i]) {
+            oceanBase.ocean.blackShaleDepositedM[i] = 1.0f + float(i % 5) * 0.25f;
+            seededShaleSum += oceanBase.ocean.blackShaleDepositedM[i];
+        }
+    }
+    expect(seededShaleSum > 0.0, "seeded non-zero persistent blackShaleDepositedM on wet ocean cells");
+
+    constexpr int kOceanStopSteps = 3;
+    const double oceanTarget = oceanBase.time + 20.0e6;
+    std::atomic<bool> cancelOcean{false};
+    int oceanSteps = 0;
+    planet::Planet oceanStop = planet::seekPlanet(
+        oceanBase, oceanTarget, &workers,
+        [&](const planet::EvolutionProgress& p) {
+            if (p.currentYears > oceanBase.time && ++oceanSteps >= kOceanStopSteps) {
+                cancelOcean.store(true, std::memory_order_relaxed);
+            }
+        },
+        &cancelOcean);
+    planet::resetPlanetPendingYears(oceanStop);
+    planet::syncPlanetRotationClock(oceanStop);
+    planet::publishPlanetSurface(oceanStop, &workers);
+
+    const planet::Planet oceanDirect = planet::seekPlanet(oceanBase, oceanStop.time, &workers);
+    const auto oceanLoadedBase = planet::deserializePlanet(planet::serializePlanet(oceanBase), &workers);
+    expect(oceanLoadedBase.has_value(), "evolved ocean checkpoint with blackShaleDepositedM > 0 round-trips");
+    const planet::Planet oceanSaveLoad = planet::seekPlanet(*oceanLoadedBase, oceanStop.time, &workers);
+    planet::Planet oceanRepub = oceanDirect;
+    planet::publishPlanetSurface(oceanRepub, &workers);
+    planet::publishPlanetSurface(oceanRepub, &workers);
+
+    const auto bOceanDirect = planet::serializePlanet(oceanDirect);
+    const auto bOceanStop = planet::serializePlanet(oceanStop);
+    const auto bOceanSaveLoad = planet::serializePlanet(oceanSaveLoad);
+    const auto bOceanRepub = planet::serializePlanet(oceanRepub);
+    expect(oceanDirect.ocean.blackShaleDepositedM == oceanBase.ocean.blackShaleDepositedM
+               && oceanStop.ocean.blackShaleDepositedM == oceanBase.ocean.blackShaleDepositedM
+               && oceanRepub.ocean.blackShaleDepositedM == oceanBase.ocean.blackShaleDepositedM,
+           "direct, Stop, save/load, and repeated publish preserve existing blackShaleDepositedM identically");
+    expect(bOceanStop == bOceanDirect && bOceanSaveLoad == bOceanDirect && bOceanRepub == bOceanDirect,
+           "evolved ocean with blackShaleDepositedM > 0 matches bit-for-bit across direct == Stop == save/load == repeated publish");
 }
 
 } // namespace

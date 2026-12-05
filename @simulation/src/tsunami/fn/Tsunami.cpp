@@ -5,6 +5,7 @@
 #include "grid/fn/IcoGrid.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <limits>
 #include <numbers>
@@ -17,6 +18,14 @@ constexpr double Gravity = 9.81;
 constexpr double TwoPi = 2.0 * std::numbers::pi;
 constexpr double PulseNormalization = 8.0 / (3.0 * 1.7320508075688772);
 
+struct RouteSample {
+    bool reachable{};
+    double travelSeconds{};
+    double pathDistanceM{};
+    double depthM{};
+    geometry::Vec3 slowness{};
+};
+
 double waterDepth(const ocean::OceanState& ocean, std::span<const float> elevation, int32_t cell) {
     if (!ocean.oceanWet[size_t(cell)]) return 0.0;
     return std::max(0.0, ocean.seaLevel - double(elevation[size_t(cell)]));
@@ -28,16 +37,19 @@ geometry::Vec3 incomingDirection(const grid::IcoGrid& grid, const TsunamiArrival
     return normalized(up * dot(from, up) - from);
 }
 
-TsunamiSignal signalAt(const grid::IcoGrid& grid, const ocean::OceanState& ocean, std::span<const float> elevation,
-                       const TsunamiSource& source, const TsunamiRoute& route,
-                       geometry::Vec3 u, const grid::TriangleSample& triangle, double calendarSeconds) {
+RouteSample sampleRouteAt(const grid::IcoGrid& grid, const ocean::OceanState& ocean,
+                          std::span<const float> elevation, const TsunamiRoute& route,
+                          geometry::Vec3 u, const grid::TriangleSample& triangle) {
+    if (route.arrival.size() != size_t(grid.cells)) return {};
     double weight = 0.0, travel = 0.0, range = 0.0, depth = 0.0;
     geometry::Vec3 slowness{};
     for (size_t i = 0; i < triangle.v.size(); ++i) {
         const int32_t cell = triangle.v[i];
+        if (cell < 0 || cell >= grid.cells) continue;
         const auto& a = route.arrival[size_t(cell)];
         if (a.upstream < 0 || triangle.w[i] <= 0.0) continue;
         const double h = waterDepth(ocean, elevation, cell);
+        if (h <= 0.0) continue;
         const double c = std::sqrt(Gravity * std::max(1.0, h));
         const geometry::Vec3 delta = (u - grid.centre[size_t(cell)]) * geometry::PlanetRadius;
         const geometry::Vec3 dir = a.upstream == cell ? normalized(delta) : incomingDirection(grid, a, cell);
@@ -50,15 +62,69 @@ TsunamiSignal signalAt(const grid::IcoGrid& grid, const ocean::OceanState& ocean
         slowness = slowness + dir * (w / c);
     }
     if (weight <= 0.0) return {};
-    travel /= weight;
-    range /= weight;
-    depth /= weight;
-    slowness = (slowness - u * dot(slowness, u)) * (1.0 / weight);
+    const double invW = 1.0 / weight;
+    return {true, travel * invW, range * invW, depth * invW, (slowness - u * dot(slowness, u)) * invW};
+}
 
-    const double spreading = std::sqrt(source.radius / (source.radius + range));
-    return {calendarSeconds - source.start - travel, source.period,
-            source.amplitude * spreading * std::sqrt(std::sqrt(source.depth / std::max(1.0, depth))),
-            std::max(1.0, depth), slowness};
+TsunamiSignal signalAt(const grid::IcoGrid& grid, const ocean::OceanState& ocean, std::span<const float> elevation,
+                       const TsunamiSource& source, const TsunamiRoute& route,
+                       geometry::Vec3 u, const grid::TriangleSample& triangle, double calendarSeconds) {
+    const RouteSample s = sampleRouteAt(grid, ocean, elevation, route, u, triangle);
+    if (!s.reachable) return {};
+    const double spreading = std::sqrt(source.radius / (source.radius + s.pathDistanceM));
+    return {calendarSeconds - source.start - s.travelSeconds, source.period,
+            source.amplitude * spreading * std::sqrt(std::sqrt(source.depth / std::max(1.0, s.depthM))),
+            std::max(1.0, s.depthM), s.slowness};
+}
+
+TsunamiRoute routeTsunamiInternal(const grid::IcoGrid* gridPtr, const ocean::OceanState& ocean,
+                                  std::span<const float> elevation, int32_t source,
+                                  const std::array<int32_t, 3>* stopCells) {
+    TsunamiRoute route{.source = source, .arrival = {}};
+    if (!gridPtr || source < 0 || source >= gridPtr->cells || ocean.oceanWet.size() != size_t(gridPtr->cells)
+        || elevation.size() != size_t(gridPtr->cells) || waterDepth(ocean, elevation, source) <= 0.0) return route;
+    const auto& grid = *gridPtr;
+    int remainingStops = 0;
+    std::array<int32_t, 3> targets{-1, -1, -1};
+    if (stopCells) {
+        for (int32_t c : *stopCells) {
+            if (c >= 0 && c < grid.cells && waterDepth(ocean, elevation, c) > 0.0
+                && std::find(targets.begin(), targets.begin() + remainingStops, c) == targets.begin() + remainingStops)
+                targets[size_t(remainingStops++)] = c;
+        }
+        if (remainingStops == 0) return route;
+    }
+    route.arrival.resize(size_t(grid.cells), {std::numeric_limits<double>::infinity(), 0.0, -1});
+    using Entry = std::pair<double, int32_t>;
+    std::priority_queue<Entry, std::vector<Entry>, std::greater<>> pending;
+    route.arrival[size_t(source)] = {0.0, 0.0, source};
+    pending.emplace(0.0, source);
+    while (!pending.empty()) {
+        const auto [seconds, cell] = pending.top();
+        pending.pop();
+        const auto& head = route.arrival[size_t(cell)];
+        if (seconds != head.seconds) continue;
+        if (stopCells) {
+            for (int k = 0; k < remainingStops; ++k)
+                if (targets[size_t(k)] == cell) { targets[size_t(k)] = targets[size_t(--remainingStops)]; break; }
+            if (remainingStops == 0) break;
+        }
+        const double c0 = std::sqrt(Gravity * std::max(1.0, waterDepth(ocean, elevation, cell)));
+        for (uint8_t i = 0; i < grid.degree[size_t(cell)]; ++i) {
+            const int32_t next = grid.neighbors[size_t(cell)][i];
+            const double h1 = waterDepth(ocean, elevation, next);
+            if (h1 <= 0.0) continue;
+            const double length = grid.edges[size_t(grid.cellEdges[size_t(cell)][i])].distance;
+            const double c1 = std::sqrt(Gravity * std::max(1.0, h1));
+            // Integral of ds/sqrt(g*h) along an edge with linearly varying depth (NOAA shallow-water c = sqrt(g*h)).
+            const double t = seconds + 2.0 * length / (c0 + c1);
+            auto& nextArrival = route.arrival[size_t(next)];
+            if (t >= nextArrival.seconds || t >= TsunamiHistorySeconds) continue;
+            nextArrival = {t, head.distance + length, cell};
+            pending.emplace(t, next);
+        }
+    }
+    return route;
 }
 
 TsunamiSource sourceFrom(const ocean::OceanState& ocean, std::span<const float> elevation,
@@ -79,37 +145,31 @@ TsunamiSource sourceFrom(const ocean::OceanState& ocean, std::span<const float> 
 
 TsunamiRoute routeTsunami(const grid::IcoGrid* gridPtr, const ocean::OceanState& ocean,
                           std::span<const float> elevation, int32_t source) {
-    TsunamiRoute route{.source = source, .arrival = {}};
-    if (!gridPtr || source < 0 || source >= gridPtr->cells
-        || ocean.oceanWet.size() != size_t(gridPtr->cells)
-        || elevation.size() != size_t(gridPtr->cells) || waterDepth(ocean, elevation, source) <= 0.0) return route;
-    const auto& grid = *gridPtr;
-    route.arrival.resize(size_t(grid.cells), {std::numeric_limits<double>::infinity(), 0.0, -1});
-    using Entry = std::pair<double, int32_t>;
-    std::priority_queue<Entry, std::vector<Entry>, std::greater<>> pending;
-    route.arrival[size_t(source)] = {0.0, 0.0, source};
-    pending.emplace(0.0, source);
-    while (!pending.empty()) {
-        const auto [seconds, cell] = pending.top();
-        pending.pop();
-        const auto& head = route.arrival[size_t(cell)];
-        if (seconds != head.seconds) continue;
-        const double c0 = std::sqrt(Gravity * std::max(1.0, waterDepth(ocean, elevation, cell)));
-        for (uint8_t i = 0; i < grid.degree[size_t(cell)]; ++i) {
-            const int32_t next = grid.neighbors[size_t(cell)][i];
-            const double h1 = waterDepth(ocean, elevation, next);
-            if (h1 <= 0.0) continue;
-            const double length = grid.edges[size_t(grid.cellEdges[size_t(cell)][i])].distance;
-            const double c1 = std::sqrt(Gravity * std::max(1.0, h1));
-            // Integral of ds/sqrt(g*h) along an edge with linearly varying depth.
-            const double t = seconds + 2.0 * length / (c0 + c1);
-            auto& nextArrival = route.arrival[size_t(next)];
-            if (t >= nextArrival.seconds || t >= TsunamiHistorySeconds) continue;
-            nextArrival = {t, head.distance + length, cell};
-            pending.emplace(t, next);
-        }
-    }
-    return route;
+    return routeTsunamiInternal(gridPtr, ocean, elevation, source, nullptr);
+}
+
+TsunamiPropagation queryTsunamiPropagation(const TsunamiRoute& route, const grid::IcoGrid* grid,
+                                           const ocean::OceanState& ocean, std::span<const float> elevation,
+                                           geometry::Vec3 observerUnitDir) {
+    if (!grid || route.arrival.size() != size_t(grid->cells)
+        || ocean.oceanWet.size() != size_t(grid->cells)
+        || elevation.size() != size_t(grid->cells)) return {};
+    const geometry::Vec3 u = normalized(observerUnitDir);
+    const auto triangle = grid::locateTriangle(*grid, u);
+    const RouteSample s = sampleRouteAt(*grid, ocean, elevation, route, u, triangle);
+    return {s.reachable, s.travelSeconds, s.pathDistanceM};
+}
+
+TsunamiPropagation queryTsunamiPropagation(const grid::IcoGrid* grid, const ocean::OceanState& ocean,
+                                           std::span<const float> elevation, int32_t sourceCell,
+                                           geometry::Vec3 observerUnitDir) {
+    if (!grid || ocean.oceanWet.size() != size_t(grid->cells)
+        || elevation.size() != size_t(grid->cells)) return {};
+    const geometry::Vec3 u = normalized(observerUnitDir);
+    const auto triangle = grid::locateTriangle(*grid, u);
+    const TsunamiRoute route = routeTsunamiInternal(grid, ocean, elevation, sourceCell, &triangle.v);
+    const RouteSample s = sampleRouteAt(*grid, ocean, elevation, route, u, triangle);
+    return {s.reachable, s.travelSeconds, s.pathDistanceM};
 }
 
 void updateTsunamis(TsunamiState& state, const grid::IcoGrid* grid, const ocean::OceanState& ocean,

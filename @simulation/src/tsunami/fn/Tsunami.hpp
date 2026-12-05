@@ -22,6 +22,18 @@ inline bool tsunamiCatalogueDue(const TsunamiState& state, double calendarSecond
 TsunamiRoute routeTsunami(const grid::IcoGrid* grid, const ocean::OceanState& ocean,
                           std::span<const float> elevation, int32_t source);
 
+// Queries authoritative wet-graph shortest-path travel time from a precomputed TsunamiRoute
+// to `observerUnitDir` (returns reachable=false on dry land or in a disconnected basin).
+TsunamiPropagation queryTsunamiPropagation(const TsunamiRoute& route, const grid::IcoGrid* grid,
+                                           const ocean::OceanState& ocean, std::span<const float> elevation,
+                                           geometry::Vec3 observerUnitDir);
+
+// Computes authoritative wet-graph shortest-path propagation from `sourceCell` to `observerUnitDir`
+// using the same wet-edge Dijkstra solver as `routeTsunami` (strictly blocked by dry land).
+TsunamiPropagation queryTsunamiPropagation(const grid::IcoGrid* grid, const ocean::OceanState& ocean,
+                                           std::span<const float> elevation, int32_t sourceCell,
+                                           geometry::Vec3 observerUnitDir);
+
 void updateTsunamis(TsunamiState& state, const grid::IcoGrid* grid, const ocean::OceanState& ocean,
                     std::span<const float> elevation, double calendarSeconds,
                     std::span<const TsunamiEvent> events, bool bathymetryChanged = false);

@@ -1,4 +1,4 @@
-// Cohesive background world evolution, live 3D globe preview streaming, disk checkpointing, and landing orchestrator (627 lines).
+// Cohesive background world evolution, live 3D globe preview streaming, disk checkpointing, and landing orchestrator (652 lines).
 #include "runtime/service/WorldLoader.hpp"
 
 #include "core/service/Workers.hpp"
@@ -45,6 +45,15 @@ void applyTelemetry(LoadProgress& out, const planet::PlanetSummary& s) {
 
 void populateTelemetry(LoadProgress& out, const planet::Planet& planet) {
     applyTelemetry(out, planet::summarizePlanet(planet));
+}
+
+std::string formatNoticeAge(double years) {
+    char buf[48];
+    if (years >= 1.0e9) std::snprintf(buf, sizeof(buf), "%.2f Gyr", years * 1.0e-9);
+    else if (years >= 1.0e6) std::snprintf(buf, sizeof(buf), "%.1f Myr", years * 1.0e-6);
+    else if (years >= 1.0e3) std::snprintf(buf, sizeof(buf), "%.1f kyr", years * 1.0e-3);
+    else std::snprintf(buf, sizeof(buf), "%.0f yr", std::max(0.0, years));
+    return buf;
 }
 
 } // namespace
@@ -229,6 +238,21 @@ void WorldLoader::launchEvolutionLocked(Request request, std::shared_ptr<const p
                 }
             }
             startYears = checkpoint ? planet::planetMeta(*checkpoint).ageYears : 0.0;
+            if (request.forceReadDiskCache && request.ageYears > 0.0) {
+                std::string notice;
+                if (!checkpoint) {
+                    notice = "Saved checkpoint unavailable; restarting from 0 yr toward "
+                        + formatNoticeAge(request.ageYears);
+                } else if (startYears + 1.0 < request.ageYears) {
+                    notice = "Resumed from earlier valid checkpoint at " + formatNoticeAge(startYears)
+                        + " (requested " + formatNoticeAge(request.ageYears) + ")";
+                }
+                if (!notice.empty()) {
+                    std::fprintf(stderr, "[loader] %s\n", notice.c_str());
+                    std::lock_guard lock(mutex_);
+                    progress_.statusNotice = std::move(notice);
+                }
+            }
 
             planet::Planet planet;
             bool surfacePublished = false;
@@ -440,6 +464,7 @@ void WorldLoader::launchLandingLocked(std::shared_ptr<const planet::Planet> plan
     progress_.stopRequested = false;
     progress_.geologyHalted = false;
     progress_.geologyFailureReason.clear();
+    progress_.statusNotice.clear();
     populateTelemetry(progress_, *planet);
     lastProgressAt_ = std::chrono::steady_clock::now();
 

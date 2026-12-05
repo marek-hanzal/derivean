@@ -38,7 +38,6 @@ inline constexpr double PolarHaloclineDepthM = 20.0;       // m, polar freshwate
 inline constexpr double FreshwaterResidenceSec = 2.0 * 365.25 * 86400.0; // s, polar halocline freshwater residence time
 inline constexpr double RefOverturnVelocityMs = 1.0e-7;    // m/s, global mean abyssal ventilation speed (~36 Sv / 3.6e14 m²)
 inline constexpr double BlackShaleMaxRateMYr = 1.5e-5;     // m/yr (15 m/Myr), OAE pelagic black shale accumulation (Jenkyns 2010)
-inline constexpr double NominalOaeEpochYr = 1.0e4;         // yr, characteristic diagnostic OAE epoch when dtSec == 0
 inline constexpr double ThermalRelaxSec = 110.0 * 86400.0; // bulk air-sea heat damping (~35 W/m²/K over upper layer)
 inline constexpr double SalinityRelaxSec = 180.0 * 86400.0; // E-P freshwater restoring timescale
 
