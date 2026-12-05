@@ -10,8 +10,9 @@ namespace derivean::hydrology::detail {
 
 std::array<double, GrainClassCount> coverGrainSharesAt(const HydrologyContext& ctx, size_t cell, bool basalt) {
     const auto& fallback = basalt ? BasaltCoverGrainShare : FelsicCoverGrainShare;
-    if (cell < ctx.crust.surfaceGrainShares.size()) {
-        const auto& s = ctx.crust.surfaceGrainShares[cell];
+    const auto& sharesVec = basalt ? ctx.crust.basaltSurfaceGrainShares : ctx.crust.surfaceGrainShares;
+    if (cell < sharesVec.size()) {
+        const auto& s = sharesVec[cell];
         const double s0 = std::max(0.0, double(s[0])), s1 = std::max(0.0, double(s[1]));
         const double s2 = std::max(0.0, double(s[2])), s3 = std::max(0.0, double(s[3]));
         const double sum = s0 + s1 + s2 + s3;
@@ -19,14 +20,9 @@ std::array<double, GrainClassCount> coverGrainSharesAt(const HydrologyContext& c
     }
     if (cell < ctx.hydrology.sedimentBudgetM3.size()) {
         const auto& b = ctx.hydrology.sedimentBudgetM3[cell].volumeM3;
-        double coarse = basalt ? std::max(0.0, b[2]) : std::max(0.0, b[0]);
-        double fine = basalt ? std::max(0.0, b[3]) : std::max(0.0, b[1]);
-        double tot = coarse + fine;
-        if (!(tot > 0.0)) {
-            coarse = std::max(0.0, b[0]) + std::max(0.0, b[2]);
-            fine = std::max(0.0, b[1]) + std::max(0.0, b[3]);
-            tot = coarse + fine;
-        }
+        const double coarse = basalt ? std::max(0.0, b[2]) : std::max(0.0, b[0]);
+        const double fine = basalt ? std::max(0.0, b[3]) : std::max(0.0, b[1]);
+        const double tot = coarse + fine;
         if (tot > 0.0) {
             const double fineFrac = fine / tot;
             const double coarseFrac = coarse / tot;
@@ -45,27 +41,28 @@ std::array<double, GrainClassCount> coverGrainSharesAt(const HydrologyContext& c
 
 void recordSurfaceGrainDeposit(HydrologyContext& ctx, size_t cell, double priorFelsic, double priorBasalt,
                                const SedimentLoad& dep) {
-    const double depTot = dep.total();
-    if (!(depTot > 0.0)) return;
     const size_t n = size_t(ctx.grid.cells);
-    if (ctx.crust.surfaceGrainShares.size() != n) ctx.crust.surfaceGrainShares.assign(n, {});
-    std::array<double, GrainClassCount> vol{};
-    if (priorFelsic > 0.0) {
-        const auto pf = coverGrainSharesAt(ctx, cell, false);
-        for (size_t c = 0; c < GrainClassCount; ++c) vol[c] += priorFelsic * pf[c];
-    }
-    if (priorBasalt > 0.0) {
-        const auto pb = coverGrainSharesAt(ctx, cell, true);
-        for (size_t c = 0; c < GrainClassCount; ++c) vol[c] += priorBasalt * pb[c];
-    }
-    for (size_t c = 0; c < GrainClassCount; ++c) vol[c] += dep.felsic[c] + dep.basalt[c];
-    const double sum = vol[0] + vol[1] + vol[2] + vol[3];
-    if (sum > 0.0) {
-        const double inv = 1.0 / sum;
-        ctx.crust.surfaceGrainShares[cell] = {
-            float(vol[0] * inv), float(vol[1] * inv), float(vol[2] * inv), float(vol[3] * inv),
-        };
-    }
+    const auto updateSpecies = [&](std::vector<std::array<float, 4>>& sharesVec, double priorVol,
+                                   const std::array<double, GrainClassCount>& depClasses, bool basalt) {
+        const double depSum = depClasses[0] + depClasses[1] + depClasses[2] + depClasses[3];
+        if (!(depSum > 0.0)) return;
+        if (sharesVec.size() != n) sharesVec.assign(n, {});
+        std::array<double, GrainClassCount> vol{};
+        if (priorVol > 0.0) {
+            const auto prev = coverGrainSharesAt(ctx, cell, basalt);
+            for (size_t c = 0; c < GrainClassCount; ++c) vol[c] += priorVol * prev[c];
+        }
+        for (size_t c = 0; c < GrainClassCount; ++c) vol[c] += depClasses[c];
+        const double sum = vol[0] + vol[1] + vol[2] + vol[3];
+        if (sum > 0.0) {
+            const double inv = 1.0 / sum;
+            sharesVec[cell] = {
+                float(vol[0] * inv), float(vol[1] * inv), float(vol[2] * inv), float(vol[3] * inv),
+            };
+        }
+    };
+    updateSpecies(ctx.crust.surfaceGrainShares, priorFelsic, dep.felsic, false);
+    updateSpecies(ctx.crust.basaltSurfaceGrainShares, priorBasalt, dep.basalt, true);
 }
 
 void depositRiverLoad(HydrologyContext& ctx, RiverWorkspace& ws, size_t i, int32_t below,

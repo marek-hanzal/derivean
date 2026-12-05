@@ -800,6 +800,11 @@ void probe7StratigraphicVolumeConservationAndSeventhLayerMerge() {
                 && std::abs(lithTot[std::size_t(tectonics::StratigraphicLithology::VolcanicBasalt)] - 25.0) < 1.0e-12
                 && std::abs(lithTot[std::size_t(tectonics::StratigraphicLithology::Evaporite)] - 25.0) < 1.0e-12,
                 "seventh_layer regression merges incoming Sandstone with older Sandstone (50 m Sandstone, 25 m each other)");
+        require(sev.strata[5].lithology == tectonics::StratigraphicLithology::Sandstone
+                && sev.strata[5].depositionAgeYears == 280.0e6f
+                && sev.strata[4].lithology == tectonics::StratigraphicLithology::Evaporite
+                && sev.strata[4].depositionAgeYears == 240.0e6f,
+                "seventh_layer same-lithology merge keeps fresh youngest Sandstone at the surface above Evaporite");
     }
 
     // Part C: Gradient-consistent stratigraphic advection (repro of transport_gradient.cpp) +
@@ -856,6 +861,90 @@ void probe7StratigraphicVolumeConservationAndSeventhLayerMerge() {
                 && std::abs(gravelAfter - gravelBefore) / gravelBefore < 1.0e-6
                 && std::abs(clayAfter - clayBefore) / clayBefore < 1.0e-6,
                 "moveCrust conservatively advects 4-class surfaceGrainShares without blurring donor or losing class mass");
+
+        // Regression (grain_advect.cpp): advecting known gravel into unclassified receiver sediment
+        // weights existing receiver sediment with default shares instead of overwriting the full column.
+        {
+            auto pG = planet::evolvePlanet(42, 0.0, grid::PlanetaryGridSpec{2, 2, 2});
+            const auto& gG = *pG.grid;
+            const std::size_t nG = std::size_t(gG.cells);
+            pG.crust.felsic.assign(nG, 0.0);
+            pG.crust.basalt.assign(nG, 0.0);
+            pG.crust.sediment.assign(nG, 0.0);
+            pG.crust.basaltSediment.assign(nG, 0.0);
+            pG.lid.solidLid.assign(nG, 1000.0f);
+            pG.crust.surfaceGrainShares.assign(nG, {});
+            pG.crust.basaltSurfaceGrainShares.assign(nG, {});
+            const std::size_t ga = std::size_t(gG.edges[0].left), gb = std::size_t(gG.edges[0].right);
+            pG.crust.sediment[ga] = gG.area[ga] * 100.0;
+            pG.crust.sediment[gb] = gG.area[gb] * 100.0;
+            pG.crust.surfaceGrainShares[ga] = {0.0f, 0.0f, 0.0f, 1.0f}; // gb left unclassified {0,0,0,0}
+            pG.crust.basaltSediment[ga] = gG.area[ga] * 100.0;
+            pG.crust.basaltSediment[gb] = gG.area[gb] * 100.0;
+            pG.crust.basaltSurfaceGrainShares[ga] = {1.0f, 0.0f, 0.0f, 0.0f}; // pure basalt clay on donor
+            const double expectedGravel = pG.crust.sediment[ga] * 1.0 + pG.crust.sediment[gb] * 0.05;
+            const double expectedBasaltClay = pG.crust.basaltSediment[ga] * 1.0 + pG.crust.basaltSediment[gb] * 0.35;
+            std::vector<double> gFlux(gG.edges.size(), 0.0);
+            gFlux[0] = gG.area[ga] * 0.25;
+            auto gCtx = planet::planetCrustTransportContext(pG);
+            tectonics::moveCrust(gCtx, gFlux, 1.0, nullptr);
+            const double gotGravel = pG.crust.sediment[ga] * double(pG.crust.surfaceGrainShares[ga][3])
+                + pG.crust.sediment[gb] * double(pG.crust.surfaceGrainShares[gb][3]);
+            const double gotBasaltClay = pG.crust.basaltSediment[ga] * double(pG.crust.basaltSurfaceGrainShares[ga][0])
+                + pG.crust.basaltSediment[gb] * double(pG.crust.basaltSurfaceGrainShares[gb][0]);
+            require(pG.crust.surfaceGrainShares[gb][3] < 0.30f
+                    && std::abs(gotGravel - expectedGravel) / expectedGravel < 1.0e-6
+                    && pG.crust.basaltSurfaceGrainShares[gb][0] < 0.55f
+                    && std::abs(gotBasaltClay - expectedBasaltClay) / expectedBasaltClay < 1.0e-6,
+                    "unclassified receiver sediment is weighted by default cover shares during advection");
+        }
+
+        // Regression (transport_composition_gradient.cpp): opposite felsic Sandstone vs basalt Mudstone
+        // gradients advect each unit with its own host composition fraction (<1e-11 m local error).
+        {
+            auto pC = planet::evolvePlanet(42, 0.0, grid::PlanetaryGridSpec{2, 2, 2});
+            const auto& gC = *pC.grid;
+            const std::size_t nC = std::size_t(gC.cells);
+            pC.crust.felsic.assign(nC, 0.0);
+            pC.crust.basalt.assign(nC, 0.0);
+            pC.crust.sediment.assign(nC, 0.0);
+            pC.crust.basaltSediment.assign(nC, 0.0);
+            pC.lid.solidLid.assign(nC, 1000.0f);
+            pC.tectonics.fabric.cells.assign(nC, {});
+            const auto mg = std::max_element(gC.edges.begin(), gC.edges.end(), [&](const auto& ea, const auto& eb) {
+                return std::abs(gC.centre[std::size_t(ea.left)].y - gC.centre[std::size_t(ea.right)].y)
+                     < std::abs(gC.centre[std::size_t(eb.left)].y - gC.centre[std::size_t(eb.right)].y);
+            });
+            const std::size_t ca = std::size_t(mg->left), cb = std::size_t(mg->right);
+            for (std::size_t i = 0; i < nC; ++i) {
+                tectonics::StratigraphicUnit u{};
+                u.unitId = 12; u.thicknessM = 100.0 + 80.0 * gC.centre[i].y;
+                u.lithology = tectonics::StratigraphicLithology::Sandstone;
+                u.provenanceFelsicShare = 1.0f;
+                pC.crust.sediment[i] = gC.area[i] * u.thicknessM;
+                tectonics::depositStratigraphicUnit(pC.tectonics.fabric.cells[i], u);
+                u.unitId = 13; u.thicknessM = 100.0 - 80.0 * gC.centre[i].y;
+                u.lithology = tectonics::StratigraphicLithology::Mudstone;
+                u.provenanceFelsicShare = 0.0f; u.depositionAgeYears = 1.0e6f;
+                pC.crust.basaltSediment[i] = gC.area[i] * u.thicknessM;
+                tectonics::depositStratigraphicUnit(pC.tectonics.fabric.cells[i], u);
+            }
+            std::vector<double> cFlux(gC.edges.size(), 0.0);
+            cFlux[std::size_t(mg - gC.edges.begin())] = gC.area[ca] * 0.25;
+            auto cCtx = planet::planetCrustTransportContext(pC);
+            tectonics::moveCrust(cCtx, cFlux, 1.0, nullptr);
+            for (std::size_t i : {ca, cb}) {
+                double sand = 0.0, mud = 0.0;
+                const auto& cf = pC.tectonics.fabric.cells[i];
+                for (uint8_t k = 0; k < cf.strataCount; ++k) {
+                    if (cf.strata[k].unitId == 12) sand += cf.strata[k].thicknessM;
+                    if (cf.strata[k].unitId == 13) mud += cf.strata[k].thicknessM;
+                }
+                require(std::abs(sand - pC.crust.sediment[i] / gC.area[i]) < 1.0e-11
+                        && std::abs(mud - pC.crust.basaltSediment[i] / gC.area[i]) < 1.0e-11,
+                        "per-composition stratigraphic advection matches physical felsic & basalt sediment to <1e-11 m");
+            }
+        }
     }
 
     // Part D: SubductionStep passes local subducted basalt fraction in [0, 1] across BOTH direct

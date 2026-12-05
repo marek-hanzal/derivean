@@ -133,9 +133,16 @@ void erodeSurface(HydrologyContext& ctx, double dtYears, std::span<tectonics::Su
     const size_t n = size_t(grid.cells);
     if (dtYears > 0.0 && !exchange.empty() && exchange.size() != n)
         throw std::invalid_argument("river exchanges must have one entry per cell");
-    const detail::RiverNetwork& flow = detail::routeWater(ctx, dtYears, false, riverFunding);
-    if (dtYears <= 0.0 || ctx.topography.elevation.size() != n) return;
     detail::RiverWorkspace& ws = detail::riverWorkspace();
+    if (dtYears <= 0.0) {
+        ws.prevDownstream.assign(ctx.hydrology.downstreamCell.begin(), ctx.hydrology.downstreamCell.end());
+        ws.prevMouthQ.assign(ctx.hydrology.mouthDischargeM3Yr.begin(), ctx.hydrology.mouthDischargeM3Yr.end());
+    }
+    const detail::RiverNetwork& flow = detail::routeWater(ctx, dtYears, false, riverFunding);
+    if (dtYears <= 0.0 || ctx.topography.elevation.size() != n) {
+        detail::reconcileZeroDtHydrology(ctx, ws, flow);
+        return;
+    }
     if (ctx.crust.basaltSediment.empty()) ctx.crust.basaltSediment.assign(n, 0.0);
     double releasedWater = 0.0;
     auto& preCover = ws.filled; // reuse scratch vector (no longer needed after routeWater)

@@ -151,7 +151,7 @@ TectonicsStepStatus stepTectonics(const TectonicsContext& ctx, double dtYears, L
     }
 
     const CrustTransportContext transportCtx{ctx.grid, ctx.crustTransport, ctx.crust, ctx.lid,
-                                             ctx.tectonics, ctx.landformExchange};
+                                             ctx.tectonics, ctx.landformExchange, ctx.slabCarbon.reactiveSeafloorCaCellMol};
     for (int s = 0; s < substeps; ++s) {
         std::copy(flow.flux.begin(), flow.flux.end(), sc.flux.begin());
         if (trackSlabThermal) {

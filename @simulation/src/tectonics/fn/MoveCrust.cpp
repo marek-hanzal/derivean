@@ -104,20 +104,25 @@ void moveCrust(const CrustTransportContext& ctx, std::span<const double> flux, d
         return;
     }
 
-    const bool hasAltered = !ctx.crust.alteredCrust.empty();
-    const bool hasMelt = !ctx.crust.magmaticCrust.empty();
-    const bool hasCraton = !ctx.crust.cratonKeel.empty();
-    const bool hasFaultSlip = ctx.tectonics.faultPlasticSlipM.size() == count;
-    const bool hasFabric = ctx.tectonics.fabric.cells.size() == count;
-    const bool hasGrainShares = ctx.crust.surfaceGrainShares.size() == count;
+    const TransportFeatures feat{
+        .hasLid = hasLid,
+        .hasAltered = !ctx.crust.alteredCrust.empty(),
+        .hasMelt = !ctx.crust.magmaticCrust.empty(),
+        .hasCraton = !ctx.crust.cratonKeel.empty(),
+        .hasFaultSlip = ctx.tectonics.faultPlasticSlipM.size() == count,
+        .hasFabric = ctx.tectonics.fabric.cells.size() == count,
+        .hasFelsicGrainShares = ctx.crust.surfaceGrainShares.size() == count,
+        .hasBasaltGrainShares = ctx.crust.basaltSurfaceGrainShares.size() == count,
+        .hasReactiveCa = ctx.reactiveSeafloorCaCellMol != nullptr && ctx.reactiveSeafloorCaCellMol->size() == count,
+    };
     std::array<std::size_t, CoreHostCount> activeCoreHosts{};
     std::size_t activeCoreCount = 0;
     activeCoreHosts[activeCoreCount++] = Felsic;
     activeCoreHosts[activeCoreCount++] = Basalt;
     activeCoreHosts[activeCoreCount++] = FelsicSediment;
     activeCoreHosts[activeCoreCount++] = BasaltSediment;
-    if (hasAltered) activeCoreHosts[activeCoreCount++] = Residue;
-    if (hasLid) activeCoreHosts[activeCoreCount++] = Lid;
+    if (feat.hasAltered) activeCoreHosts[activeCoreCount++] = Residue;
+    if (feat.hasLid) activeCoreHosts[activeCoreCount++] = Lid;
 
     constexpr int MaxTransportSubsteps = 64;
     const double neededSteps = std::isfinite(fastest) ? std::ceil(dtYears * fastest / MaxTransportOutflow) : double(MaxTransportSubsteps);
@@ -128,8 +133,7 @@ void moveCrust(const CrustTransportContext& ctx, std::span<const double> flux, d
     const double step = dtYears / steps;
     {
         profile::ScopedTimer packTimer(prof ? &prof->ctPackUs : nullptr);
-        packAndBuildTransportSweeps(ctx, mesh, geometry, flux, dtYears, step, steps, limitOutflow,
-                                    hasLid, hasAltered, hasMelt, hasCraton, hasFaultSlip, hasFabric, hasGrainShares, workers, ws);
+        packAndBuildTransportSweeps(ctx, mesh, geometry, flux, dtYears, step, steps, limitOutflow, feat, workers, ws);
     }
     if (hasExchange) ws.nextExchange.resize(count);
 
@@ -138,23 +142,22 @@ void moveCrust(const CrustTransportContext& ctx, std::span<const double> flux, d
             profile::ScopedTimer shipTimer(prof ? &prof->ctShipUs : nullptr);
             forTransportCells(mesh, workers, [&](int begin, int end) {
                 for (int i = begin; i < end; ++i)
-                    shipColumn(mesh, geometry, i, ws, activeCoreHosts.data(), activeCoreCount,
-                               hasLid, hasAltered, hasMelt, hasCraton, hasFaultSlip, hasFabric, hasGrainShares);
+                    shipColumn(mesh, geometry, i, ws, activeCoreHosts.data(), activeCoreCount, feat);
             });
         }
         const bool isFinal = (s + 1 == steps);
         {
             profile::ScopedTimer gatherTimer(prof ? &prof->ctGatherUs : nullptr);
             gatherTransportStep(ctx, mesh, geometry, activeCoreHosts.data(), activeCoreCount,
-                                hasLid, hasAltered, hasMelt, hasCraton, hasFaultSlip, hasFabric, hasGrainShares,
-                                hasExchange, isFinal, workers, ws);
+                                feat, hasExchange, isFinal, workers, ws);
             if (!isFinal) {
                 ws.stateCore.swap(ws.nextStateCore);
                 ws.stencil.swap(ws.nextStencil);
-                if (hasFaultSlip) ws.faultVal.swap(ws.nextFaultVal);
-                if (hasFabric) ws.stateFabric.swap(ws.nextStateFabric);
-                if (hasGrainShares) ws.stateGrainVol.swap(ws.nextStateGrainVol);
-                if (hasMelt) {
+                if (feat.hasFaultSlip) ws.faultVal.swap(ws.nextFaultVal);
+                if (feat.hasFabric) ws.stateFabric.swap(ws.nextStateFabric);
+                if (feat.hasFelsicGrainShares) ws.stateFelsicGrainVol.swap(ws.nextStateFelsicGrainVol);
+                if (feat.hasBasaltGrainShares) ws.stateBasaltGrainVol.swap(ws.nextStateBasaltGrainVol);
+                if (feat.hasMelt) {
                     ws.stateMelt.swap(ws.nextStateMelt);
                     ws.cellHasMelt.swap(ws.nextCellHasMelt);
                     ws.meltDens.swap(ws.nextMeltDens);

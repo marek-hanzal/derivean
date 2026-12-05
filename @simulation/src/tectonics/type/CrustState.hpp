@@ -26,7 +26,8 @@ struct CrustState {
     std::vector<float> geotherm;            // K/m crustal geothermal gradient
     std::vector<float> digFloor;            // m below surface (physical brittle-ductile limit)
     std::vector<float> cratonKeel;          // 0..1 advected depleted lithospheric keel / cratonization state (Jordan 1978)
-    std::vector<std::array<float, 4>> surfaceGrainShares; // normalized 4-class Wentworth (clay, silt, sand, gravel) cover grain shares
+    std::vector<std::array<float, 4>> surfaceGrainShares;       // normalized 4-class Wentworth (clay, silt, sand, gravel) felsic cover grain shares
+    std::vector<std::array<float, 4>> basaltSurfaceGrainShares; // normalized 4-class Wentworth (clay, silt, sand, gravel) basalt cover grain shares
     bool operator==(const CrustState&) const = default;
 };
 

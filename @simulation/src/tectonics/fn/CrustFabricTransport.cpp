@@ -33,7 +33,8 @@ inline void addFabricMoments(ColumnFabric& dst, const ColumnFabric& src, geometr
     mergeFabricMemoryInto(dst, src, dstNormal);
 }
 
-inline ColumnFabric takeFabricShareFromRem(ColumnFabric& rem, double familyFrac, double strataFrac) {
+inline ColumnFabric takeFabricShareFromRem(const ColumnFabric& initialCol, ColumnFabric& rem,
+                                           double familyFrac, const StrataShipFracs& strataFracs) {
     ColumnFabric out{};
     const auto split = [&](double& r) {
         const double v = r * familyFrac;
@@ -58,7 +59,7 @@ inline ColumnFabric takeFabricShareFromRem(ColumnFabric& rem, double familyFrac,
     out.coastalRetreatMoment = split(rem.coastalRetreatMoment);
     out.erodedStrataTopMoment = split(rem.erodedStrataTopMoment);
     for (std::size_t k = 0; k < 5; ++k) out.faciesMoment[k] = split(rem.faciesMoment[k]);
-    splitFabricMemoryShare(rem, out, familyFrac, strataFrac);
+    splitFabricMemoryShare(initialCol, rem, out, familyFrac, strataFracs);
     return out;
 }
 
@@ -108,38 +109,44 @@ ColumnFabric packFabricCell(const CellFabric& cell, geometry::Vec3 cellNormal,
 }
 
 void shipFabricColumn(std::size_t idx, const OutgoingFaces& out,
+                      const ColumnCore& donorCol, const ColumnCore& remCol,
                       const ColumnCore* outBuf, double donorSupport, double remSupport,
-                      double donorSed, double remSed,
                       bool hasLid, CrustTransportWorkspace& ws) {
     const ColumnFabric& col = ws.stateFabric[idx];
     ColumnFabric rem = col;
     if (donorSupport > 0.0) {
+        const double dFSed = donorCol.stock[FelsicSediment], dBSed = donorCol.stock[BasaltSediment];
+        const double dFRock = donorCol.stock[Felsic], dBRock = donorCol.stock[Basalt];
+        const double donorSed = dFSed + dBSed;
         double supLeft = donorSupport;
-        double sedLeft = donorSed;
-        double areaFracLeft = 1.0;
         for (int o = 0; o < out.count; ++o) {
+            const bool last = (o + 1 == out.count);
             const double pSup = hasLid ? outBuf[o].stock[Lid] : (outBuf[o].stock[Felsic] + outBuf[o].stock[Basalt]);
-            const bool drainAll = (o + 1 == out.count && remSupport <= 0.0);
+            const bool drainAll = (last && remSupport <= 0.0);
             const double famFrac = drainAll ? 1.0 : (supLeft > 0.0 ? std::clamp(pSup / supLeft, 0.0, 1.0) : 0.0);
             supLeft = std::max(0.0, supLeft - pSup);
-            double strataFrac = 0.0;
-            if (drainAll) {
-                strataFrac = 1.0;
-            } else if (donorSed > 0.0) {
-                // Match the slope-limited Barth-Jespersen shipment fraction of physical sediment stock
-                // so stratigraphic bed thickness stays locally consistent with crust sediment mass.
-                const double pSed = outBuf[o].stock[FelsicSediment] + outBuf[o].stock[BasaltSediment];
-                const bool drainSed = (o + 1 == out.count && remSed <= 0.0);
-                strataFrac = drainSed ? 1.0 : (sedLeft > 0.0 ? std::clamp(pSed / sedLeft, 0.0, 1.0) : 0.0);
-                sedLeft = std::max(0.0, sedLeft - pSed);
-            } else if (remSupport <= 0.0) {
-                strataFrac = famFrac;
-            } else {
-                strataFrac = areaFracLeft > 0.0 ? std::clamp(out.frac[o] / areaFracLeft, 0.0, 1.0) : 0.0;
-                areaFracLeft = std::max(0.0, areaFracLeft - out.frac[o]);
-            }
-            ColumnFabric sf = (famFrac > 0.0 || strataFrac > 0.0)
-                ? takeFabricShareFromRem(rem, famFrac, strataFrac) : ColumnFabric{};
+            const double pSed = outBuf[o].stock[FelsicSediment] + outBuf[o].stock[BasaltSediment];
+            const double fallback = drainAll ? 1.0
+                : (donorSed > 0.0 ? std::clamp(pSed / donorSed, 0.0, 1.0)
+                   : (remSupport <= 0.0 ? std::clamp(pSup / donorSupport, 0.0, 1.0) : std::clamp(out.frac[o], 0.0, 1.0)));
+            // Match per-composition Barth-Jespersen shipment fractions so opposing felsic vs mafic
+            // gradients conserve each stratigraphic bed's exact local physical thickness.
+            const StrataShipFracs sFracs{
+                .felsicSed = dFSed > 0.0 ? std::clamp(outBuf[o].stock[FelsicSediment] / dFSed, 0.0, 1.0) : fallback,
+                .basaltSed = dBSed > 0.0 ? std::clamp(outBuf[o].stock[BasaltSediment] / dBSed, 0.0, 1.0) : fallback,
+                .felsicRock = dFRock > 0.0 ? std::clamp(outBuf[o].stock[Felsic] / dFRock, 0.0, 1.0) : fallback,
+                .basaltRock = dBRock > 0.0 ? std::clamp(outBuf[o].stock[Basalt] / dBRock, 0.0, 1.0) : fallback,
+                .fallback = fallback,
+                .drainAll = drainAll,
+                .drainFelsicSed = last && dFSed > 0.0 && remCol.stock[FelsicSediment] <= 0.0,
+                .drainBasaltSed = last && dBSed > 0.0 && remCol.stock[BasaltSediment] <= 0.0,
+                .drainFelsicRock = last && dFRock > 0.0 && remCol.stock[Felsic] <= 0.0,
+                .drainBasaltRock = last && dBRock > 0.0 && remCol.stock[Basalt] <= 0.0,
+            };
+            const bool anyStrata = sFracs.drainAll || sFracs.felsicSed > 0.0 || sFracs.basaltSed > 0.0
+                || sFracs.felsicRock > 0.0 || sFracs.basaltRock > 0.0 || sFracs.fallback > 0.0;
+            ColumnFabric sf = (famFrac > 0.0 || anyStrata)
+                ? takeFabricShareFromRem(col, rem, famFrac, sFracs) : ColumnFabric{};
             sf.tagSupport = pSup;
             sf.boundary = col.boundary;
             sf.regime = col.regime;

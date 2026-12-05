@@ -11,36 +11,59 @@
 
 namespace derivean::tectonics {
 
+namespace {
+
+std::array<double, 4> packSpeciesGrainVol(double speciesSed, const std::array<float, 4>& sh,
+                                          const std::array<double, 4>& defaultShare) {
+    if (!(speciesSed > 0.0)) return {};
+    const double s0 = std::max(0.0, double(sh[0])), s1 = std::max(0.0, double(sh[1]));
+    const double s2 = std::max(0.0, double(sh[2])), s3 = std::max(0.0, double(sh[3]));
+    const double sSum = s0 + s1 + s2 + s3;
+    if (sSum > 0.0) {
+        const double scale = speciesSed / sSum;
+        return {s0 * scale, s1 * scale, s2 * scale, s3 * scale};
+    }
+    return {speciesSed * defaultShare[0], speciesSed * defaultShare[1],
+            speciesSed * defaultShare[2], speciesSed * defaultShare[3]};
+}
+
+} // namespace
+
 void packAndBuildTransportSweeps(const CrustTransportContext& ctx, const grid::IcoGrid& mesh,
                                  const CrustTransportGeometry& geometry, std::span<const double> flux,
                                  double dtYears, double step, int steps, bool limitOutflow,
-                                 bool hasLid, bool hasAltered, bool hasMelt, bool hasCraton, bool hasFaultSlip,
-                                 bool hasFabric, bool hasGrainShares, core::Workers* workers, CrustTransportWorkspace& ws) {
+                                 const TransportFeatures& feat, core::Workers* workers, CrustTransportWorkspace& ws) {
     const std::size_t count = std::size_t(mesh.cells);
     const std::size_t edgeCount = flux.size();
     ws.stateCore.resize(count);
     ws.stencil.resize(count);
-    if (hasFaultSlip) ws.faultVal.resize(count);
-    if (hasFabric) {
+    if (feat.hasFaultSlip) ws.faultVal.resize(count);
+    if (feat.hasFabric) {
         ws.stateFabric.resize(count);
         ws.remFabric.resize(count);
         ws.shippedFabric.resize(edgeCount);
     }
-    if (hasGrainShares) {
-        ws.stateGrainVol.resize(count);
-        ws.remGrainVol.resize(count);
-        ws.shippedGrainVol.resize(edgeCount);
+    if (feat.hasFelsicGrainShares) {
+        ws.stateFelsicGrainVol.resize(count);
+        ws.remFelsicGrainVol.resize(count);
+        ws.shippedFelsicGrainVol.resize(edgeCount);
     }
-    if (hasMelt) {
+    if (feat.hasBasaltGrainShares) {
+        ws.stateBasaltGrainVol.resize(count);
+        ws.remBasaltGrainVol.resize(count);
+        ws.shippedBasaltGrainVol.resize(edgeCount);
+    }
+    if (feat.hasMelt) {
         ws.stateMelt.resize(count); ws.cellHasMelt.resize(count); ws.meltDens.resize(count);
         ws.remMelt.resize(count); ws.shippedMelt.resize(edgeCount); ws.edgeHasMelt.resize(edgeCount);
     }
     if (steps > 1) {
         ws.nextStateCore.resize(count); ws.nextStencil.resize(count);
-        if (hasFaultSlip) ws.nextFaultVal.resize(count);
-        if (hasFabric) ws.nextStateFabric.resize(count);
-        if (hasGrainShares) ws.nextStateGrainVol.resize(count);
-        if (hasMelt) {
+        if (feat.hasFaultSlip) ws.nextFaultVal.resize(count);
+        if (feat.hasFabric) ws.nextStateFabric.resize(count);
+        if (feat.hasFelsicGrainShares) ws.nextStateFelsicGrainVol.resize(count);
+        if (feat.hasBasaltGrainShares) ws.nextStateBasaltGrainVol.resize(count);
+        if (feat.hasMelt) {
             ws.nextStateMelt.resize(count); ws.nextCellHasMelt.resize(count); ws.nextMeltDens.resize(count);
         }
     }
@@ -61,7 +84,7 @@ void packAndBuildTransportSweeps(const CrustTransportContext& ctx, const grid::I
             col.stock[Basalt] = basalt; st.v[Basalt] = basalt * invA;
             col.stock[FelsicSediment] = sed; st.v[FelsicSediment] = sed * invA;
             col.stock[BasaltSediment] = bSed; st.v[BasaltSediment] = bSed * invA;
-            if (hasAltered) {
+            if (feat.hasAltered) {
                 const auto& alt = ctx.crust.alteredCrust[idx];
                 col.stock[Residue] = alt.residue; st.v[Residue] = alt.residue * invA;
                 col.tracers.shallowWater = alt.shallowWater;
@@ -69,39 +92,32 @@ void packAndBuildTransportSweeps(const CrustTransportContext& ctx, const grid::I
                 col.tracers.sedimentPoreWater = alt.sedimentPoreWater;
                 col.tracers.granulite = alt.granulite;
             }
-            const double lidVol = hasLid ? mesh.area[idx] * ctx.lid.solidLid[idx] : 0.0;
-            if (hasLid) { col.stock[Lid] = lidVol; st.v[Lid] = lidVol * invA; }
+            if (feat.hasReactiveCa)
+                col.tracers.reactiveSeafloorCa = std::max(0.0, (*ctx.reactiveSeafloorCaCellMol)[idx]);
+            const double lidVol = feat.hasLid ? mesh.area[idx] * ctx.lid.solidLid[idx] : 0.0;
+            if (feat.hasLid) { col.stock[Lid] = lidVol; st.v[Lid] = lidVol * invA; }
             col.tracers.ageMoment = basalt * (ctx.crust.crustAge[idx] + dtYears);
-            const double support = hasLid ? lidVol : (felsic + basalt);
+            const double support = feat.hasLid ? lidVol : (felsic + basalt);
             const double dmg = std::clamp(double(ctx.tectonics.damage[idx]), 0.0, 1.0);
             col.tracers.damageMoment = support * dmg;
             st.v[6] = support > 0.0 ? dmg : 0.0;
-            if (hasCraton) {
+            if (feat.hasCraton) {
                 const double crat = std::clamp(double(ctx.crust.cratonKeel[idx]), 0.0, 1.0);
                 col.tracers.cratonMoment = support * crat;
                 st.v[7] = support > 0.0 ? crat : 0.0;
             }
-            if (hasFaultSlip) {
+            if (feat.hasFaultSlip) {
                 const double slipNorm = std::clamp(
                     double(ctx.tectonics.faultPlasticSlipM[idx]) / rheology::FaultWeakeningSlipM, 0.0, 1.0);
                 col.tracers.faultSlipMoment = support * slipNorm;
                 ws.faultVal[idx] = support > 0.0 ? slipNorm : 0.0;
             }
-            if (hasFabric) ws.stateFabric[idx] = packFabricCell(ctx.tectonics.fabric.cells[idx], mesh.centre[idx], support, mesh.area[idx]);
-            if (hasGrainShares) {
-                const double sedTot = sed + bSed;
-                const auto& sh = ctx.crust.surfaceGrainShares[idx];
-                const double s0 = std::max(0.0, double(sh[0])), s1 = std::max(0.0, double(sh[1]));
-                const double s2 = std::max(0.0, double(sh[2])), s3 = std::max(0.0, double(sh[3]));
-                const double sSum = s0 + s1 + s2 + s3;
-                if (sedTot > 0.0 && sSum > 0.0) {
-                    const double scale = sedTot / sSum;
-                    ws.stateGrainVol[idx] = {s0 * scale, s1 * scale, s2 * scale, s3 * scale};
-                } else {
-                    ws.stateGrainVol[idx] = {};
-                }
-            }
-            if (hasMelt) {
+            if (feat.hasFabric) ws.stateFabric[idx] = packFabricCell(ctx.tectonics.fabric.cells[idx], mesh.centre[idx], support, mesh.area[idx]);
+            if (feat.hasFelsicGrainShares)
+                ws.stateFelsicGrainVol[idx] = packSpeciesGrainVol(sed, ctx.crust.surfaceGrainShares[idx], DefaultFelsicCoverGrainShare);
+            if (feat.hasBasaltGrainShares)
+                ws.stateBasaltGrainVol[idx] = packSpeciesGrainVol(bSed, ctx.crust.basaltSurfaceGrainShares[idx], DefaultBasaltCoverGrainShare);
+            if (feat.hasMelt) {
                 const auto& magma = ctx.crust.magmaticCrust[idx];
                 const double v0 = magma.intrusion.volume, v1 = magma.lava.volume, v2 = magma.felsic.volume;
                 const bool present = v0 > 0.0 || v1 > 0.0 || v2 > 0.0

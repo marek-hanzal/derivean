@@ -644,8 +644,9 @@ void gate6RiverAndCanyonAcrossLayers() {
                     && p1.hydrology.sedimentBudgetM3 == p4.hydrology.sedimentBudgetM3
                     && p1.hydrology.downstreamCell == p4.hydrology.downstreamCell
                     && p1.hydrology.transportedSedimentM3 == p4.hydrology.transportedSedimentM3
-                    && p1.crust.surfaceGrainShares == p4.crust.surfaceGrainShares,
-                "Gate 6c: 4-class sediment budgets, transported flux, downstreamCell, and surfaceGrainShares are bit-exact 1 vs 4 workers");
+                    && p1.crust.surfaceGrainShares == p4.crust.surfaceGrainShares
+                    && p1.crust.basaltSurfaceGrainShares == p4.crust.basaltSurfaceGrainShares,
+                "Gate 6c: 4-class sediment budgets, transported flux, downstreamCell, and felsic/basalt grain shares are bit-exact 1 vs 4 workers");
 
         // 6d. Persistent 4-class surface grain-size memory across re-entrainment steps:
         //     Verify both persisted surfaceGrainShares from Step 1 (coarse upstream vs fine downstream)
@@ -705,6 +706,30 @@ void gate6RiverAndCanyonAcrossLayers() {
                         && cLoad.felsic[hydrology::detail::GrainClay] > 1.0e11
                         && cLoad.felsic[hydrology::detail::GrainGravel] == 0.0,
                     "Gate 6d: pure gravel vs pure clay surfaceGrainShares re-entrain with exact Wentworth class fidelity");
+
+            // Separate felsic vs basalt 4-class histograms (repro of rivers.cpp sortedComposition):
+            // pure felsic gravel + pure basalt clay must NEVER cross-contaminate into felsic clay or basalt gravel.
+            planet::Planet mixP = tr;
+            mixP.crust.felsic.assign(6, 0.0);
+            mixP.crust.basalt.assign(6, 0.0);
+            mixP.crust.sediment.assign(6, 0.0);
+            mixP.crust.basaltSediment.assign(6, 0.0);
+            mixP.crust.surfaceGrainShares.clear();
+            mixP.crust.basaltSurfaceGrainShares.clear();
+            auto hMix = planet::planetHydrologyContext(mixP);
+            hydrology::detail::SedimentLoad mixed{};
+            mixed.felsic[hydrology::detail::GrainGravel] = 1.0e14;
+            mixed.basalt[hydrology::detail::GrainClay] = 1.0e14;
+            hydrology::detail::RiverWorkspace mixWs{};
+            mixWs.depositedLoad.resize(6);
+            hydrology::detail::depositRiverLoad(hMix, mixWs, 0, 1, mixed, nullptr);
+            const auto mixCut = hydrology::detail::entrainRiverBed(hMix, 0, 1200.0, 100'000.0, 1.0e10, 0.0, 1.0e5, nullptr).load;
+            require(mixCut.felsic[hydrology::detail::GrainGravel] > 1.0e11
+                        && mixCut.felsic[hydrology::detail::GrainClay] == 0.0
+                        && mixCut.basalt[hydrology::detail::GrainClay] > 1.0e11
+                        && mixCut.basalt[hydrology::detail::GrainGravel] == 0.0,
+                    "Gate 6d: separate felsic/basalt 4-class grain histograms prevent cross-composition contamination",
+                    mixCut.felsic[hydrology::detail::GrainClay], mixCut.basalt[hydrology::detail::GrainGravel]);
         }
 
         // 6e. Authoritative downstreamCell and transportedSedimentM3 on HydrologyBudgetState
@@ -767,6 +792,28 @@ void gate6RiverAndCanyonAcrossLayers() {
             require(d3.hydrology.downstreamCell == actualDry.downstream
                         && d3.hydrology.downstreamCell == std::vector<int32_t>({1, 2, -1}),
                     "Gate 6e: HydrologyBudgetState::downstreamCell matches authoritative endorheic Priority-Flood route");
+
+            // Coastline retreat + zero-dt publication consistency (repro of rivers.cpp stalePublishedRoute):
+            // retreating seaLevel from 0 to -1000 and calling erodeSurface(ctx, 0.0) must move marine outlet
+            // from newly dry cell 1 to wet cell 2 and clear stale transportedSedimentM3 on changed reaches.
+            planet::Planet ret = c3;
+            ret.ocean.seaLevel = -1000.0;
+            ret.ocean.oceanWet = {0, 0, 1};
+            ret.climate.precipitation = {2.0f, 2.0f, 0.0f};
+            {
+                auto hret = planet::planetHydrologyContext(ret);
+                hydrology::erodeSurface(hret, 0.0, {});
+            }
+            require(ret.hydrology.downstreamCell == std::vector<int32_t>({1, 2, -1})
+                        && ret.hydrology.mouthDischargeM3Yr.size() == 3
+                        && ret.hydrology.mouthDischargeM3Yr[0] == 0.0
+                        && ret.hydrology.mouthDischargeM3Yr[1] == 0.0
+                        && ret.hydrology.mouthDischargeM3Yr[2] > 1.0e10
+                        && ret.hydrology.transportedSedimentM3.size() == 3
+                        && ret.hydrology.transportedSedimentM3[1].totalM3() == 0.0,
+                    "Gate 6e: zero-dt erodeSurface after coastline retreat updates mouthDischargeM3Yr and clears stale sediment",
+                    ret.hydrology.mouthDischargeM3Yr.size() == 3 ? ret.hydrology.mouthDischargeM3Yr[1] : -1.0,
+                    ret.hydrology.mouthDischargeM3Yr.size() == 3 ? ret.hydrology.mouthDischargeM3Yr[2] : -1.0);
         }
     }
 }

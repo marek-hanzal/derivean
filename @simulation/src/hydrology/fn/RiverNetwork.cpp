@@ -211,4 +211,37 @@ RiverNetwork& routeWater(HydrologyContext& ctx, double dtYears, bool settling,
     return flow;
 }
 
+void reconcileZeroDtHydrology(HydrologyContext& ctx, const RiverWorkspace& ws, const RiverNetwork& flow) {
+    const size_t n = size_t(ctx.grid.cells);
+    ctx.hydrology.mouthDischargeM3Yr.assign(n, 0.0);
+    if (ctx.topography.elevation.size() == n) {
+        for (size_t i = 0; i < n; ++i) {
+            const int32_t below = flow.downstream[i];
+            if (below < 0 || size_t(below) >= n || !(flow.discharge[i] > 0.0)) continue;
+            const size_t j = size_t(below);
+            if (ocean::marineLevelAt(ctx.ocean, ctx.topography.elevation, i) <= ctx.topography.elevation[i]
+                && ocean::marineLevelAt(ctx.ocean, ctx.topography.elevation, j) > ctx.topography.elevation[j])
+                ctx.hydrology.mouthDischargeM3Yr[j] += flow.discharge[i];
+        }
+    }
+    if (ctx.hydrology.transportedSedimentM3.size() != n) {
+        ctx.hydrology.transportedSedimentM3.assign(n, SedimentClassBudget{});
+        return;
+    }
+    const bool hadDown = ws.prevDownstream.size() == n;
+    const bool hadMouth = ws.prevMouthQ.size() == n;
+    for (size_t i = 0; i < n; ++i) {
+        const bool wasMouth = hadMouth && ws.prevMouthQ[i] > 0.0;
+        const bool isMouth = ctx.hydrology.mouthDischargeM3Yr[i] > 0.0;
+        const int32_t oldDown = hadDown ? ws.prevDownstream[i] : -1;
+        const int32_t newDown = flow.downstream[i];
+        const bool sameDownMouth = (newDown < 0 || size_t(newDown) >= n)
+            || ((hadMouth && ws.prevMouthQ[size_t(newDown)] > 0.0)
+                == (ctx.hydrology.mouthDischargeM3Yr[size_t(newDown)] > 0.0));
+        const bool valid = (wasMouth == isMouth) && (isMouth
+            || (oldDown == newDown && newDown >= 0 && flow.discharge[i] > 0.0 && sameDownMouth));
+        if (!valid) ctx.hydrology.transportedSedimentM3[i] = {};
+    }
+}
+
 } // namespace derivean::hydrology::detail

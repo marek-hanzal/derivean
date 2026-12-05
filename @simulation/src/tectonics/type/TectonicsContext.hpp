@@ -5,16 +5,8 @@
 #include <span>
 #include <vector>
 
-namespace derivean::grid {
-struct IcoGrid;
-struct TriangleSample;
-} // namespace derivean::grid
-
-namespace derivean::mantle {
-struct MantleInterpolation;
-struct MantleState;
-} // namespace derivean::mantle
-
+namespace derivean::grid { struct IcoGrid; struct TriangleSample; }
+namespace derivean::mantle { struct MantleInterpolation; struct MantleState; }
 namespace derivean::ocean { struct OceanState; }
 namespace derivean::rheology { struct LidState; }
 
@@ -97,6 +89,7 @@ struct CrustTransportContext {
     rheology::LidState& lid;
     TectonicsState& tectonics;
     std::span<SurfaceExchange> landformExchange{};
+    std::vector<double>* reactiveSeafloorCaCellMol{nullptr};
 };
 
 struct CrustWaterStepContext {

@@ -28,10 +28,10 @@ struct RiverWorkspace {
     std::vector<double> carried, filled, own, evaporation, marineHead, iceFlux;
     std::vector<std::pair<double, int32_t>> heap;
     std::vector<uint8_t> visited;
-    std::vector<int32_t> lakeOf, pondOf;
+    std::vector<int32_t> lakeOf, pondOf, prevDownstream;
     std::vector<LakeBasin> lakes;
     std::vector<SedimentLoad> load, marineMouthLoad, sinkRingSpill, hillDep, depositedLoad, transportedLoad;
-    std::vector<double> marineMouthQ;
+    std::vector<double> marineMouthQ, prevMouthQ;
     std::vector<uint32_t> dirtySpillCells, activeMouths;
 };
 
@@ -118,6 +118,7 @@ inline constexpr double MarineMudOverRockErodibility =
 RiverWorkspace& riverWorkspace();
 RiverNetwork& routeWater(HydrologyContext& ctx, double dtYears, bool settling = false,
                          RiverFunding* riverFunding = nullptr);
+void reconcileZeroDtHydrology(HydrologyContext& ctx, const RiverWorkspace& ws, const RiverNetwork& flow);
 void accumulateNetworkFlow(HydrologyContext& ctx, RiverWorkspace& ws, const RouteContext& route,
                            double dtYears, bool settling, RiverFunding* riverFunding);
 

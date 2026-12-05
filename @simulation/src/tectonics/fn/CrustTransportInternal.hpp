@@ -18,8 +18,36 @@
 namespace derivean::tectonics {
 
 inline constexpr double MaxTransportOutflow = 0.7;
+// Default Wentworth 4-class (clay, silt, sand, gravel) cover partitions matching hydrology/fn/FluvialGrainLoad.hpp.
+inline constexpr std::array<double, 4> DefaultFelsicCoverGrainShare{0.25, 0.50, 0.20, 0.05};
+inline constexpr std::array<double, 4> DefaultBasaltCoverGrainShare{0.35, 0.45, 0.15, 0.05};
 
 inline double ctFlerp(double a, double b, double t) { return std::fma(t, b - a, a); }
+
+struct TransportFeatures {
+    bool hasLid{};
+    bool hasAltered{};
+    bool hasMelt{};
+    bool hasCraton{};
+    bool hasFaultSlip{};
+    bool hasFabric{};
+    bool hasFelsicGrainShares{};
+    bool hasBasaltGrainShares{};
+    bool hasReactiveCa{};
+};
+
+struct StrataShipFracs {
+    double felsicSed{};
+    double basaltSed{};
+    double felsicRock{};
+    double basaltRock{};
+    double fallback{};
+    bool drainAll{};
+    bool drainFelsicSed{};
+    bool drainBasaltSed{};
+    bool drainFelsicRock{};
+    bool drainBasaltRock{};
+};
 
 enum CoreHost : std::size_t {
     Felsic = 0, Basalt = 1, FelsicSediment = 2, BasaltSediment = 3, Residue = 4, Lid = 5, CoreHostCount = 6
@@ -43,13 +71,14 @@ struct CoreTracers {
     double buriedWater{};
     double sedimentPoreWater{};
     double granulite{};
+    double reactiveSeafloorCa{};
 };
 
 struct ColumnCore {
     CoreStocks stock{};
     CoreTracers tracers{};
 };
-static_assert(sizeof(ColumnCore) == 112);
+static_assert(sizeof(ColumnCore) == 120);
 
 struct ColumnMelt {
     std::array<double, 3> volume{};
@@ -106,8 +135,10 @@ struct CrustTransportWorkspace {
     std::vector<ColumnCore> shippedCore;
     std::vector<ColumnMelt> shippedMelt;
     std::vector<ColumnFabric> shippedFabric;
-    std::vector<std::array<double, 4>> stateGrainVol, nextStateGrainVol;
-    std::vector<std::array<double, 4>> remGrainVol, shippedGrainVol;
+    std::vector<std::array<double, 4>> stateFelsicGrainVol, nextStateFelsicGrainVol;
+    std::vector<std::array<double, 4>> remFelsicGrainVol, shippedFelsicGrainVol;
+    std::vector<std::array<double, 4>> stateBasaltGrainVol, nextStateBasaltGrainVol;
+    std::vector<std::array<double, 4>> remBasaltGrainVol, shippedBasaltGrainVol;
     std::vector<uint8_t> edgeHasMelt;
     std::vector<double> outflow;
     std::vector<Sweep> sweeps;
@@ -160,32 +191,30 @@ void shipMeltColumn(std::size_t idx, const OutgoingFaces& out,
 ColumnFabric packFabricCell(const CellFabric& cell, geometry::Vec3 cellNormal,
                             double support, double cellArea);
 void shipFabricColumn(std::size_t idx, const OutgoingFaces& out,
+                      const ColumnCore& donorCol, const ColumnCore& remCol,
                       const ColumnCore* outBuf, double donorSupport, double remSupport,
-                      double donorSed, double remSed,
                       bool hasLid, CrustTransportWorkspace& ws);
 void gatherFabricColumn(const grid::IcoGrid& mesh, int cell, bool stationary,
                         double support, bool finalStep,
                         CrustTransportWorkspace& ws, CellFabric* outFinal);
-void splitFabricMemoryShare(ColumnFabric& rem, ColumnFabric& out, double familyFrac, double strataFrac);
+void splitFabricMemoryShare(const ColumnFabric& initialCol, ColumnFabric& rem, ColumnFabric& out,
+                            double familyFrac, const StrataShipFracs& strataFracs);
 void mergeFabricMemoryInto(ColumnFabric& dst, const ColumnFabric& src, geometry::Vec3 dstNormal);
 void unpackFabricMemory(const ColumnFabric& acc, double invSupport, double invArea, CellFabric& out);
 
 void shipColumn(const grid::IcoGrid& mesh, const CrustTransportGeometry& geometry, int cell,
                 CrustTransportWorkspace& ws, const std::size_t* activeCoreHosts, std::size_t activeCoreCount,
-                bool hasLid, bool hasAltered, bool hasMelt, bool hasCraton, bool hasFaultSlip, bool hasFabric,
-                bool hasGrainShares);
+                const TransportFeatures& feat);
 
 void packAndBuildTransportSweeps(const CrustTransportContext& ctx, const grid::IcoGrid& mesh,
                                  const CrustTransportGeometry& geometry, std::span<const double> flux,
                                  double dtYears, double step, int steps, bool limitOutflow,
-                                 bool hasLid, bool hasAltered, bool hasMelt, bool hasCraton, bool hasFaultSlip,
-                                 bool hasFabric, bool hasGrainShares, core::Workers* workers, CrustTransportWorkspace& ws);
+                                 const TransportFeatures& feat, core::Workers* workers, CrustTransportWorkspace& ws);
 
 void gatherTransportStep(const CrustTransportContext& ctx, const grid::IcoGrid& mesh,
                          const CrustTransportGeometry& geometry,
                          const std::size_t* activeCoreHosts, std::size_t activeCoreCount,
-                         bool hasLid, bool hasAltered, bool hasMelt, bool hasCraton, bool hasFaultSlip,
-                         bool hasFabric, bool hasGrainShares, bool withExchange, bool finalStep,
+                         const TransportFeatures& feat, bool withExchange, bool finalStep,
                          core::Workers* workers, CrustTransportWorkspace& ws);
 
 } // namespace derivean::tectonics

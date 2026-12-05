@@ -109,10 +109,11 @@ void depositStratigraphicUnit(CellFabric& cell, const StratigraphicUnit& deposit
         for (std::size_t i = 0; i < Total; ++i) {
             for (std::size_t j = i + 1; j < Total; ++j) {
                 if (all[i].lithology != all[j].lithology) continue;
+                const double surfacePen = (j == Total - 1) ? 1000.0 : 0.0;
                 const double gapPen = 10.0 * double(j - i - 1);
                 const double grainPen = (all[i].grainClass == all[j].grainClass) ? 0.0 : 5.0;
                 const double compPen = 20.0 * std::abs(double(all[i].competence) - double(all[j].competence));
-                const double cost = gapPen + grainPen + compPen + 0.5 * double(i);
+                const double cost = surfacePen + gapPen + grainPen + compPen + 0.5 * double(i);
                 if (!foundSameLith || cost < bestCost) {
                     foundSameLith = true;
                     bestCost = cost;
@@ -122,7 +123,9 @@ void depositStratigraphicUnit(CellFabric& cell, const StratigraphicUnit& deposit
             }
         }
         if (!foundSameLith) {
-            for (std::size_t k = 0; k + 1 < Total; ++k) {
+            // Merge buried adjacent dissimilar beds first so a fresh youngest surface bed is never
+            // collapsed into an older dissimilar bed beneath it.
+            for (std::size_t k = 0; k + 2 < Total; ++k) {
                 const auto& a = all[k];
                 const auto& b = all[k + 1];
                 const double cost = 20.0 * std::abs(double(a.competence) - double(b.competence))
@@ -130,13 +133,19 @@ void depositStratigraphicUnit(CellFabric& cell, const StratigraphicUnit& deposit
                 if (cost < bestCost) { bestCost = cost; bestI = k; bestJ = k + 1; }
             }
         }
-        const StratigraphicUnit merged = mergeAdjacentUnits(all[bestI], all[bestJ]);
+        StratigraphicUnit merged = mergeAdjacentUnits(all[bestI], all[bestJ]);
+        if (bestJ == Total - 1) {
+            // Preserve surface superposition order: a same-lithology merge involving the youngest
+            // surface bed stays on top rather than being demoted beneath an older dissimilar bed.
+            merged.depositionAgeYears = all[bestJ].depositionAgeYears;
+            if (all[bestJ].unitId != 0) merged.unitId = all[bestJ].unitId;
+        }
         std::array<StratigraphicUnit, MaxStratigraphicUnits> kept{};
         std::size_t keptCount = 0;
         for (std::size_t k = 0; k < Total; ++k)
             if (k != bestI && k != bestJ) kept[keptCount++] = all[k];
         std::size_t pos = keptCount;
-        while (pos > 0 && kept[pos - 1].depositionAgeYears >= merged.depositionAgeYears) {
+        while (pos > 0 && kept[pos - 1].depositionAgeYears > merged.depositionAgeYears) {
             kept[pos] = kept[pos - 1];
             --pos;
         }

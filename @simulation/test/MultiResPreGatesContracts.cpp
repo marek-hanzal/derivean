@@ -20,11 +20,13 @@
 #include "isostasy/fn/FlexuralSolver.hpp"
 #include "ocean/constant/SeaLevel.hpp"
 #include "ocean/fn/Ocean.hpp"
+#include "ocean/fn/OceanInternal.hpp"
 #include "physics/constant/Earth.hpp"
 #include "planet/fn/Checkpoint.hpp"
 #include "planet/fn/DeepEarthContext.hpp"
 #include "planet/fn/Planet.hpp"
 #include "planet/fn/SurfaceContext.hpp"
+#include "tectonics/fn/CrustTransport.hpp"
 #include "tectonics/fn/Subduction.hpp"
 #include "weather/fn/Climate.hpp"
 #include "weather/fn/DirectionalOrography.hpp"
@@ -441,6 +443,88 @@ void probe1GateAOcean() {
                         "Basin A 100m->50m drawdown retains 100% salt (doubles conc to 100) while isolated B gains 0%",
                         fracA, fracB);
             }
+
+            // 1f-iv-b: Basin A complete desiccation + re-flooding AND 100 m -> 1 m halite-saturation
+            // drawdown conserve 100% of total saltMassKg (dissolved <= 350 kg/m^3 + crystallized evaporite).
+            const auto sumSaltKg = [](const ocean::OceanState& st) {
+                double s = 0.0;
+                for (double v : st.saltMassKg) s += v;
+                return s;
+            };
+            {
+                ocean::OceanState toDry = ddBase;
+                std::vector<float> dryElev(n, -100.0f);
+                for (size_t i = 0; i < n; ++i) {
+                    if (!toDry.oceanWet[i]) { dryElev[i] = 100.0f; continue; }
+                    if (g.centre[i].y > 0.0) { toDry.oceanWet[i] = 0; dryElev[i] = 10.0f; }
+                }
+                toDry.salinity = (preSaltA + preSaltB) / (preSaltB / 20.0);
+                auto dryIn = makeOceanInput(g, dryElev, toDry, uniformPrecip);
+                dryIn.dtSec = 1.0;
+                ocean::solveOcean(dryIn, noWind);
+                const double dryRatio = sumSaltKg(toDry) / (preSaltA + preSaltB);
+                require(std::abs(dryRatio - 1.0) < 1.0e-12,
+                        "Basin A complete desiccation preserves 100% of total saltMassKg as dormant evaporite",
+                        dryRatio, sumSaltKg(toDry));
+
+                // Re-flood Basin A to 100 m -> 100% of its original salt re-dissolves!
+                for (size_t i = 0; i < n; ++i) {
+                    if (ddBase.oceanWet[i] && g.centre[i].y > 0.0) { toDry.oceanWet[i] = 1; dryElev[i] = -100.0f; }
+                }
+                toDry.salinity = 35.0;
+                auto refloodIn = makeOceanInput(g, dryElev, toDry, uniformPrecip);
+                refloodIn.dtSec = 1.0;
+                ocean::solveOcean(refloodIn, noWind);
+                double regainedA = 0.0, dissA = 0.0;
+                for (size_t i = 0; i < n; ++i) {
+                    if (ddBase.oceanWet[i] && g.centre[i].y > 0.0) {
+                        regainedA += toDry.saltMassKg[i];
+                        dissA += 100.0 * g.area[i] * double(toDry.oceanSalinity[i]);
+                    }
+                }
+                require(std::abs(regainedA / preSaltA - 1.0) < 1.0e-12
+                            && std::abs(dissA / preSaltA - 1.0) < 1.0e-5,
+                        "Re-flooding desiccated Basin A re-dissolves 100% of its dormant evaporite salt",
+                        regainedA / preSaltA, dissA / preSaltA);
+
+                // Halite saturation drawdown: 100 m -> 1 m keeps dissolved oceanSalinity <= 350 kg/m^3
+                // while conserving 100% of excess crystallized salt in saltMassKg, and re-dissolves on re-flood.
+                ocean::OceanState brine = ddBase;
+                std::vector<float> brineElev(n, 100.0f);
+                double brineVol = 0.0;
+                for (size_t i = 0; i < n; ++i) {
+                    if (!brine.oceanWet[i]) continue;
+                    brineElev[i] = g.centre[i].y > 0.0 ? -1.0f : -100.0f;
+                    brineVol += double(-brineElev[i]) * g.area[i];
+                }
+                brine.salinity = (preSaltA + preSaltB) / brineVol;
+                auto brineIn = makeOceanInput(g, brineElev, brine, uniformPrecip);
+                brineIn.dtSec = 1.0;
+                ocean::solveOcean(brineIn, noWind);
+                double brineA = 0.0;
+                float maxDiss = 0.0f;
+                for (size_t i = 0; i < n; ++i) {
+                    if (brine.oceanWet[i]) maxDiss = std::max(maxDiss, brine.oceanSalinity[i]);
+                    if (g.centre[i].y > 0.0) brineA += brine.saltMassKg[i];
+                }
+                require(maxDiss <= 350.0f && std::abs(brineA / preSaltA - 1.0) < 1.0e-12
+                            && std::abs(sumSaltKg(brine) / (preSaltA + preSaltB) - 1.0) < 1.0e-12,
+                        "Saturated 1 m basin caps dissolved salinity <= 350 kg/m^3 while conserving 100% total saltMassKg",
+                        brineA / preSaltA, double(maxDiss));
+
+                // Re-flood saturated 1 m basin back to 100 m -> 100% of crystallized salt re-dissolves!
+                for (size_t i = 0; i < n; ++i) if (brine.oceanWet[i]) brineElev[i] = -100.0f;
+                auto unbrineIn = makeOceanInput(g, brineElev, brine, uniformPrecip);
+                unbrineIn.dtSec = 1.0;
+                ocean::solveOcean(unbrineIn, noWind);
+                double unbrineDissA = 0.0;
+                for (size_t i = 0; i < n; ++i)
+                    if (brine.oceanWet[i] && g.centre[i].y > 0.0)
+                        unbrineDissA += 100.0 * g.area[i] * double(brine.oceanSalinity[i]);
+                require(std::abs(unbrineDissA / preSaltA - 1.0) < 1.0e-5,
+                        "Re-flooding saturated 1 m basin to 100 m re-dissolves 100% of crystallized evaporite",
+                        unbrineDissA / preSaltA);
+            }
         }
 
         // 1f-v: Shallow-water mixed-layer thermal capacity scales with min(60 m, depth):
@@ -468,6 +552,40 @@ void probe1GateAOcean() {
                         && heatRatio > 0.99 && heatRatio < 1.01,
                     "10 m shallow water heats ~6x faster than 60 m water under identical 928 W/m^2 forcing",
                     dT10 / dT60, heatRatio);
+
+            // 1f-vi: Conservative equal-and-opposite lateral heat flux between unequal depths (10 m + 60 m).
+            const size_t ca = k;
+            const size_t cb = size_t(g.neighbors[ca][1]);
+            const double areaA = g.area[ca], areaB = g.area[cb];
+            constexpr double dtPair = 20.0 * 86400.0;
+            const auto runHeatPair = [&](bool perturb) {
+                ocean::OceanState q{};
+                q.seaLevel = 0.0; q.surfaceWater = 1.0e18; q.salinity = 35.0;
+                q.oceanWet.assign(n, 0); q.marinePoolLevel.assign(n, ocean::DryWaterLevel);
+                q.seaSurfaceTemp.assign(n, 0.0f); q.oceanSalinity.assign(n, 0.0f);
+                std::vector<float> z(n, 100.0f);
+                q.oceanWet[ca] = q.oceanWet[cb] = 1;
+                q.oceanSalinity[ca] = q.oceanSalinity[cb] = 35.0f;
+                z[ca] = -10.0f; z[cb] = -60.0f;
+                q.seaSurfaceTemp[ca] = perturb ? 310.0f : 290.0f;
+                q.seaSurfaceTemp[cb] = 290.0f;
+                auto in = makeOceanInput(g, z, q, uniformPrecip);
+                in.dtSec = dtPair;
+                ocean::solveOcean(in, noWind);
+                const auto& ws = ocean::oceanWorkspace();
+                return std::array<double, 4>{ws.sst[ca], ws.sst[cb], double(q.seaSurfaceTemp[ca]), double(q.seaSurfaceTemp[cb])};
+            };
+            const auto h0 = runHeatPair(false), h1 = runHeatPair(true);
+            const double priorHeat = areaA * 10.0 * 20.0;
+            const double dTaD = h1[0] - h0[0], dTbD = h1[1] - h0[1];
+            const double errDouble = std::abs(areaA * 10.0 * dTaD + areaB * 60.0 * dTbD
+                + (areaA * dTaD + areaB * dTbD) * 60.0 * dtPair / (110.0 * 86400.0) - priorHeat) / priorHeat;
+            const double dTaF = h1[2] - h0[2], dTbF = h1[3] - h0[3];
+            const double errFloat = std::abs(areaA * 10.0 * dTaF + areaB * 60.0 * dTbF
+                + (areaA * dTaF + areaB * dTbF) * 60.0 * dtPair / (110.0 * 86400.0) - priorHeat) / priorHeat;
+            require(errDouble < 1.0e-12 && errFloat < 1.0e-5,
+                    "Isolated 10 m + 60 m pair conserves total lateral heat exchange to <1e-12 (double) / <1e-5 (float)",
+                    errDouble, errFloat);
         }
     }
 
@@ -794,6 +912,45 @@ void probe3SpatialBasaltWeathering() {
         require(d0 == 75.0 && d1 == 75.0 && d2 == 75.0 && r0 == 0.0 && r1 == 9900.0 && r2 == 9900.0,
                 "Local Ca subduction debit is strictly independent of remote cell stock and carbonate fraction",
                 d1, d2);
+
+        // Basalt-host advection of reactiveSeafloorCaCellMol (repro of ca_advection.cpp):
+        // advecting 25% of homogeneous basalt moves exact 25% (2.5e14 mol) of reactive Ca to receiver,
+        // conserves global Ca to <1e-13, and is 1-vs-4 worker bit-exact.
+        {
+            auto pAdv = planet::evolvePlanet(42, 0.0, grid::PlanetaryGridSpec{2, 2, 2});
+            const auto& gA = *pAdv.grid;
+            const size_t nA = size_t(gA.cells);
+            pAdv.crust.felsic.assign(nA, 0.0);
+            pAdv.crust.basalt.assign(nA, 0.0);
+            pAdv.crust.basaltSediment.assign(nA, 0.0);
+            pAdv.crust.sediment.assign(nA, 0.0);
+            pAdv.lid.solidLid.assign(nA, 1000.0f);
+            pAdv.carbon.reactiveSeafloorCaCellMol.assign(nA, 0.0);
+            const size_t donor = size_t(gA.edges.front().left), receiver = size_t(gA.edges.front().right);
+            const double initBasalt = 100.0 * gA.area[donor];
+            pAdv.crust.basalt[donor] = initBasalt;
+            pAdv.carbon.reactiveSeafloorCaCellMol[donor] = 1.0e15;
+            pAdv.carbon.reactiveSeafloorCaMol = 1.0e15;
+            std::vector<double> flux(gA.edges.size(), 0.0);
+            flux[0] = gA.area[donor] * 0.25;
+            auto pAdv4 = pAdv;
+            core::Workers w4Ca(4);
+            auto ctx1 = planet::planetCrustTransportContext(pAdv);
+            ctx1.reactiveSeafloorCaCellMol = &pAdv.carbon.reactiveSeafloorCaCellMol;
+            tectonics::moveCrust(ctx1, flux, 1.0, nullptr);
+            auto ctx4 = planet::planetCrustTransportContext(pAdv4);
+            ctx4.reactiveSeafloorCaCellMol = &pAdv4.carbon.reactiveSeafloorCaCellMol;
+            tectonics::moveCrust(ctx4, flux, 1.0, &w4Ca);
+            double totalCa = 0.0;
+            for (double v : pAdv.carbon.reactiveSeafloorCaCellMol) totalCa += v;
+            require(std::abs(pAdv.crust.basalt[receiver] / initBasalt - 0.25) < 1.0e-12
+                        && std::abs(pAdv.carbon.reactiveSeafloorCaCellMol[donor] - 7.5e14) < 1.0e-13 * 1.0e15
+                        && std::abs(pAdv.carbon.reactiveSeafloorCaCellMol[receiver] - 2.5e14) < 1.0e-13 * 1.0e15
+                        && std::abs(totalCa - 1.0e15) <= 1.0e-13 * 1.0e15
+                        && pAdv.carbon.reactiveSeafloorCaCellMol == pAdv4.carbon.reactiveSeafloorCaCellMol,
+                    "moveCrust advects reactiveSeafloorCaCellMol with exact basalt host fraction (<1e-13, 1v4 bit-exact)",
+                    pAdv.carbon.reactiveSeafloorCaCellMol[donor], pAdv.carbon.reactiveSeafloorCaCellMol[receiver]);
+        }
 
         // Also verify stepSlabCarbon derives local fractions from tectonics.underthrust donor cells.
         tectonics::SlabPathContact contact{};

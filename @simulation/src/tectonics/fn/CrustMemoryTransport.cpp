@@ -92,10 +92,11 @@ void mergeStrataSlot(ColumnFabric& dst, const StratigraphicUnit& srcUnit, double
         for (std::size_t i = 0; i < Total; ++i) {
             for (std::size_t j = i + 1; j < Total; ++j) {
                 if (all[i].lithology != all[j].lithology) continue;
+                const double surfacePen = (j == Total - 1) ? 1000.0 : 0.0;
                 const double gapPen = 10.0 * double(j - i - 1);
                 const double compPen = 20.0 * std::abs(double(all[i].competence) - double(all[j].competence));
                 const double agePen = std::abs(double(all[i].depositionAgeYears) - double(all[j].depositionAgeYears)) * 1.0e-8;
-                const double cost = gapPen + compPen + agePen + 0.5 * double(i);
+                const double cost = surfacePen + gapPen + compPen + agePen + 0.5 * double(i);
                 if (!foundSameLith || cost < bestCost) {
                     foundSameLith = true;
                     bestCost = cost;
@@ -105,7 +106,7 @@ void mergeStrataSlot(ColumnFabric& dst, const StratigraphicUnit& srcUnit, double
             }
         }
         if (!foundSameLith) {
-            for (std::size_t k = 0; k + 1 < Total; ++k) {
+            for (std::size_t k = 0; k + 2 < Total; ++k) {
                 const double compPen = 20.0 * std::abs(double(all[k].competence) - double(all[k + 1].competence));
                 const double agePen = std::abs(double(all[k].depositionAgeYears) - double(all[k + 1].depositionAgeYears)) * 1.0e-8;
                 const double cost = compPen + agePen + 0.5 * double(k);
@@ -115,6 +116,10 @@ void mergeStrataSlot(ColumnFabric& dst, const StratigraphicUnit& srcUnit, double
         StratigraphicUnit merged = all[bestI];
         double mergedW = allW[bestI];
         mergeStrataUnitInto(merged, mergedW, all[bestJ], allW[bestJ], dstNormal, dstNormal);
+        if (bestJ == Total - 1) {
+            merged.depositionAgeYears = all[bestJ].depositionAgeYears;
+            if (all[bestJ].unitId != 0) merged.unitId = all[bestJ].unitId;
+        }
         std::array<StratigraphicUnit, MaxStratigraphicUnits> kept{};
         std::array<double, MaxStratigraphicUnits> keptW{};
         std::size_t keptCount = 0;
@@ -125,7 +130,7 @@ void mergeStrataSlot(ColumnFabric& dst, const StratigraphicUnit& srcUnit, double
             ++keptCount;
         }
         std::size_t mpos = keptCount;
-        while (mpos > 0 && kept[mpos - 1].depositionAgeYears >= merged.depositionAgeYears) {
+        while (mpos > 0 && kept[mpos - 1].depositionAgeYears > merged.depositionAgeYears) {
             kept[mpos] = kept[mpos - 1];
             keptW[mpos] = keptW[mpos - 1];
             --mpos;
@@ -155,7 +160,8 @@ void mergeStrataSlot(ColumnFabric& dst, const StratigraphicUnit& srcUnit, double
 
 } // namespace
 
-void splitFabricMemoryShare(ColumnFabric& rem, ColumnFabric& out, double familyFrac, double strataFrac) {
+void splitFabricMemoryShare(const ColumnFabric& initialCol, ColumnFabric& rem, ColumnFabric& out,
+                            double familyFrac, const StrataShipFracs& strataFracs) {
     out.familyCount = rem.familyCount;
     for (uint8_t k = 0; k < rem.familyCount; ++k) {
         out.families[k] = rem.families[k];
@@ -165,8 +171,23 @@ void splitFabricMemoryShare(ColumnFabric& rem, ColumnFabric& out, double familyF
     }
     out.strataCount = rem.strataCount;
     for (uint8_t k = 0; k < rem.strataCount; ++k) {
-        out.strata[k] = rem.strata[k];
-        const double v = rem.strataWeight[k] * strataFrac;
+        const auto& u = rem.strata[k];
+        out.strata[k] = u;
+        double frac = strataFracs.fallback;
+        bool drain = strataFracs.drainAll;
+        if (u.lithology == StratigraphicLithology::VolcanicFelsic) {
+            frac = strataFracs.felsicRock;
+            drain = drain || strataFracs.drainFelsicRock;
+        } else if (u.lithology == StratigraphicLithology::VolcanicBasalt) {
+            frac = strataFracs.basaltRock;
+            drain = drain || strataFracs.drainBasaltRock;
+        } else {
+            const double f = std::clamp(double(u.provenanceFelsicShare), 0.0, 1.0);
+            frac = f * strataFracs.felsicSed + (1.0 - f) * strataFracs.basaltSed;
+            drain = drain || ((f <= 0.0 || strataFracs.drainFelsicSed) && (f >= 1.0 || strataFracs.drainBasaltSed));
+        }
+        const double v = drain ? rem.strataWeight[k]
+            : std::min(rem.strataWeight[k], initialCol.strataWeight[k] * frac);
         rem.strataWeight[k] -= v;
         out.strataWeight[k] = v;
     }

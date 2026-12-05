@@ -193,7 +193,14 @@ void solveOcean(const OceanSolveInput& input, std::span<const geometry::Vec3> su
     ocean.oceanUpwelling.assign(n, 0.0f);
     ocean.seaIce.assign(n, 0.0f);
     ocean.barotropicEdgeFluxM3S.assign(grid.edges.size(), 0.0);
-    ocean.saltMassKg.assign(n, 0.0);
+    // Preserve dormant evaporite salt mass on dry cells across desiccation/early-return unless
+    // caller explicitly cleared oceanSalinity on a previously solved state to force re-init.
+    if (!hadSaltMassArray || (!hadPriorSalArray && hadPrevDepthArray)) {
+        ocean.saltMassKg.assign(n, 0.0);
+    } else {
+        for (size_t i = 0; i < n; ++i)
+            ocean.saltMassKg[i] = std::isfinite(ws.rawSaltMassKg[i]) ? std::max(0.0, ws.rawSaltMassKg[i]) : 0.0;
+    }
     ocean.prevMarineDepthM.assign(n, 0.0);
     ocean.diagnostics = {};
 
