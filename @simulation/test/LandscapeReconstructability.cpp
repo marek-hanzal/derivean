@@ -46,6 +46,7 @@
 #include <cstdlib>
 #include <iostream>
 #include <numbers>
+#include <numeric>
 #include <vector>
 
 using namespace derivean;
@@ -722,7 +723,7 @@ void gate6RiverAndCanyonAcrossLayers() {
             mixed.basalt[hydrology::detail::GrainClay] = 1.0e14;
             hydrology::detail::RiverWorkspace mixWs{};
             mixWs.depositedLoad.resize(6);
-            hydrology::detail::depositRiverLoad(hMix, mixWs, 0, 1, mixed, nullptr);
+            hydrology::detail::depositRiverLoad(hMix, mixWs, 0, 1, mixed, {});
             const auto mixCut = hydrology::detail::entrainRiverBed(hMix, 0, 1200.0, 100'000.0, 1.0e10, 0.0, 1.0e5, nullptr).load;
             require(mixCut.felsic[hydrology::detail::GrainGravel] > 1.0e11
                         && mixCut.felsic[hydrology::detail::GrainClay] == 0.0
@@ -814,6 +815,140 @@ void gate6RiverAndCanyonAcrossLayers() {
                     "Gate 6e: zero-dt erodeSurface after coastline retreat updates mouthDischargeM3Yr and clears stale sediment",
                     ret.hydrology.mouthDischargeM3Yr.size() == 3 ? ret.hydrology.mouthDischargeM3Yr[1] : -1.0,
                     ret.hydrology.mouthDischargeM3Yr.size() == 3 ? ret.hydrology.mouthDischargeM3Yr[2] : -1.0);
+        }
+
+        // 6f. Multi-inlet Brune (1953) open lake sediment routing invariance & exact mass conservation:
+        //     a 2-cell open lake {2 (outlet), 3 (non-outlet wet member)} spilling over sill 1 to ocean 0.
+        //     Moving the river inlet from outlet cell 2 to non-outlet wet cell 3 (or splitting across both)
+        //     must yield identical Brune clay passage (~55% at V/Q = 0.01 yr) and <1e-13 mass error.
+        {
+            struct LakeRun {
+                double incomingClay{};
+                double outletClay{};
+                double lakeDep2{};
+                double lakeDep3{};
+                double totalErodedF{};
+                double totalDepositedF{};
+                double lakeVol{};
+                double outletQ{};
+                double expectedBrune{};
+            };
+            const auto runLake = [](int mode) -> LakeRun {
+                // mode 0: single inlet -> outlet cell 2
+                // mode 1: single inlet -> non-outlet wet lake cell 3
+                // mode 2: two equal inlets -> cell 2 AND cell 3 (multi-inlet)
+                const bool split = (mode == 2);
+                auto g = std::make_shared<grid::IcoGrid>();
+                const size_t n = split ? 6 : 5;
+                g->cells = int32_t(n);
+                g->meanSpacing = 100'000.0;
+                // Lake cells 2 & 3: 1 m deep x 1e8 m² each -> total lake V = 2e8 m³.
+                // Highland inlet(s) deliver ~2.0e10 m³/yr -> V / Q ≈ 0.01 yr -> Brune clay pass ≈ 0.54955.
+                const double inletArea = split ? 5.0e9 : 1.0e10;
+                g->area = split
+                    ? std::vector<double>{1.0e10, 1.0e10, 1.0e8, 1.0e8, inletArea, inletArea}
+                    : std::vector<double>{1.0e10, 1.0e10, 1.0e8, 1.0e8, inletArea};
+                g->degree.assign(n, 0);
+                g->neighbors.assign(n, {});
+                g->cellEdges.assign(n, {});
+                const auto addEdge = [&](int32_t a, int32_t b) {
+                    const int32_t ei = int32_t(g->edges.size());
+                    g->edges.push_back({.left = a, .right = b, .length = 100'000.0, .distance = 100'000.0});
+                    g->neighbors[size_t(a)][g->degree[size_t(a)]] = b;
+                    g->cellEdges[size_t(a)][g->degree[size_t(a)]++] = ei;
+                    g->neighbors[size_t(b)][g->degree[size_t(b)]] = a;
+                    g->cellEdges[size_t(b)][g->degree[size_t(b)]++] = ei;
+                };
+                addEdge(0, 1);
+                addEdge(1, 2);
+                addEdge(2, 3);
+                if (mode == 0) addEdge(2, 4);
+                else if (mode == 1) addEdge(3, 4);
+                else { addEdge(2, 4); addEdge(3, 5); }
+
+                planet::Planet p{};
+                p.grid = g;
+                p.ocean.seaLevel = 0.0;
+                p.ocean.surfaceWater = 1.0e16;
+                p.ocean.salinity = 35.0;
+                p.ocean.oceanWet.assign(n, 0);
+                p.ocean.oceanWet[0] = 1;
+                p.topography.elevation = split
+                    ? std::vector<float>{-1000.0f, 100.0f, 99.0f, 99.0f, 200.0f, 200.0f}
+                    : std::vector<float>{-1000.0f, 100.0f, 99.0f, 99.0f, 200.0f};
+                p.climate.temperature.assign(n, 274.15f); // 1 C -> low evaporation
+                p.climate.precipitation.assign(n, 0.0f);
+                p.climate.precipitation[4] = 2.38f; // runoffOf(2.38, 1C) ≈ 2.00 m/yr -> Q ≈ 2.0e10 m³/yr
+                if (split) p.climate.precipitation[5] = 2.38f;
+                p.crust.felsic.assign(n, 0.0);
+                p.crust.basalt.assign(n, 0.0);
+                p.crust.sediment.assign(n, 0.0);
+                p.crust.basaltSediment.assign(n, 0.0);
+                p.crust.surfaceGrainShares.assign(n, {1.0f, 0.0f, 0.0f, 0.0f}); // 100% clay cover
+                p.crust.sediment[4] = 1.0e8 * (split ? 0.5 : 1.0); // < 0.5 * lakeVol so Brune never saturates basin
+                if (split) p.crust.sediment[5] = 1.0e8 * 0.5;
+                const double beforeF = std::accumulate(p.crust.sediment.begin(), p.crust.sediment.end(), 0.0);
+                p.hydrology.freshwaterLevel.assign(n, ocean::DryWaterLevel);
+                p.hydrology.freshwaterCellM3.assign(n, 0.0);
+                p.hydrology.freshwaterLevel[2] = 100.0; p.hydrology.freshwaterCellM3[2] = 1.0e8;
+                p.hydrology.freshwaterLevel[3] = 100.0; p.hydrology.freshwaterCellM3[3] = 1.0e8;
+
+                std::vector<tectonics::SurfaceExchange> ex(n);
+                {
+                    auto hctx = planet::planetHydrologyContext(p);
+                    hydrology::erodeSurface(hctx, 1000.0, ex);
+                }
+                const double afterF = std::accumulate(p.crust.sediment.begin(), p.crust.sediment.end(), 0.0);
+                const auto& ws = hydrology::detail::riverWorkspace();
+                double erF = 0.0, depF = 0.0;
+                for (size_t i = 0; i < n; ++i) {
+                    erF += ex[i].removedM3[2];
+                    depF += ex[i].depositedM3[0];
+                }
+                require(std::abs(afterF - beforeF) <= 1.0e-15 * beforeF,
+                        "Gate 6f: global crust.sediment stock conserved to <1e-15",
+                        afterF - beforeF, beforeF);
+                const double incomingClay = ws.transportedLoad[4].felsic[hydrology::detail::GrainClay]
+                    + (split ? ws.transportedLoad[5].felsic[hydrology::detail::GrainClay] : 0.0);
+                const double lakeVol = ws.flow.lakeVolumeM3[2];
+                const double q = ws.flow.discharge[2];
+                const double tau = lakeVol / q;
+                return {
+                    incomingClay,
+                    ws.transportedLoad[2].felsic[hydrology::detail::GrainClay],
+                    ex[2].depositedM3[0],
+                    ex[3].depositedM3[0],
+                    erF, depF, lakeVol, q,
+                    (0.012 + 0.02 * tau) / (0.012 + 1.02 * tau),
+                };
+            };
+
+            const auto rOutlet = runLake(0);
+            const auto rMember = runLake(1);
+            const auto rMulti = runLake(2);
+            const double passOutlet = rOutlet.outletClay / rOutlet.incomingClay;
+            const double passMember = rMember.outletClay / rMember.incomingClay;
+            const double passMulti = rMulti.outletClay / rMulti.incomingClay;
+            require(rOutlet.incomingClay > 0.0 && std::abs(rOutlet.lakeVol / rOutlet.outletQ - 0.01) < 0.001,
+                    "Gate 6f: multi-cell open lake achieves V/Q ≈ 0.01 yr",
+                    rOutlet.lakeVol / rOutlet.outletQ, rOutlet.incomingClay);
+            require(std::abs(passOutlet - rOutlet.expectedBrune) <= 1.0e-13
+                        && std::abs(passOutlet - 0.55) < 0.02
+                        && std::abs(passMember - rMember.expectedBrune) <= 1.0e-13
+                        && std::abs(passMulti - rMulti.expectedBrune) <= 1.0e-13,
+                    "Gate 6f: Brune (1953) clay passage matches (0.012+0.02*tau)/(0.012+1.02*tau) (~55%) for outlet, member, and multi-inlet",
+                    passOutlet, rOutlet.expectedBrune);
+            require(std::abs(rOutlet.outletClay - rMember.outletClay) <= 1.0e-13 * rOutlet.outletClay
+                        && std::abs((rOutlet.lakeDep2 + rOutlet.lakeDep3) - (rMember.lakeDep2 + rMember.lakeDep3))
+                            <= 1.0e-13 * (rOutlet.lakeDep2 + rOutlet.lakeDep3),
+                    "Gate 6f: moving river inlet from outlet cell 2 to non-outlet wet cell 3 yields identical clay passage & total lake deposit",
+                    rOutlet.outletClay, rMember.outletClay);
+            require(std::abs(rOutlet.totalErodedF - rOutlet.totalDepositedF) <= 1.0e-13 * rOutlet.totalErodedF
+                        && std::abs(rMember.totalErodedF - rMember.totalDepositedF) <= 1.0e-13 * rMember.totalErodedF
+                        && std::abs(rMulti.totalErodedF - rMulti.totalDepositedF) <= 1.0e-13 * rMulti.totalErodedF,
+                    "Gate 6f: exact sediment mass conservation (<1e-13) across all lake inlet configurations",
+                    std::abs(rMember.totalErodedF - rMember.totalDepositedF) / rMember.totalErodedF,
+                    std::abs(rMulti.totalErodedF - rMulti.totalDepositedF) / rMulti.totalErodedF);
         }
     }
 }

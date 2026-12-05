@@ -15,7 +15,7 @@ namespace derivean::hydrology::detail {
 
 EntrainedLoad entrainRiverBed(HydrologyContext& ctx, size_t cell, double drop, double reach,
                               double discharge, double incomingDepositDepthM, double dtYears,
-                              tectonics::SurfaceExchange* exchange) {
+                              tectonics::SurfaceExchange* exchange, RiverWorkspace* ws) {
     const double area = ctx.grid.area[cell];
     const double cover = tectonics::sedimentVolume(ctx.crust, cell);
     const double coverSolid = ctx.crust.sediment[cell] + ctx.crust.basaltSediment[cell];
@@ -55,9 +55,8 @@ EntrainedLoad entrainRiverBed(HydrologyContext& ctx, size_t cell, double drop, d
     const auto prior = exchange ? stocks() : std::array<double, 4>{};
     const double coverRequest = weight > 0.0 ? removed * (coverWeight / weight) : 0.0;
     const double rockRequest = weight > 0.0 ? removed * (rockWeight / weight) : 0.0;
-    const auto felsicCoverShares = coverGrainSharesAt(ctx, cell, false);
-    const auto basaltCoverShares = coverGrainSharesAt(ctx, cell, true);
-    const auto coverCut = tectonics::cutCover(ctx.crust, cell, coverRequest);
+    EntrainedLoad out{};
+    const auto coverCut = cutCoverForHydrology(ctx, ws, cell, coverRequest, out.load);
     auto rockCut = tectonics::cutBedrock(ctx.crust, ctx.grid.area, cell, rockRequest);
     // If thin alluvial cover strips mid-step, reallocate only the newly gained bedrock
     // exposure over the remaining step fraction (never double-counting rockCut).
@@ -82,9 +81,6 @@ EntrainedLoad entrainRiverBed(HydrologyContext& ctx, size_t cell, double drop, d
         const auto after = stocks();
         for (size_t part = 0; part < prior.size(); ++part) exchange->removedM3[part] += prior[part] - after[part];
     }
-    EntrainedLoad out{};
-    addPartitionedGrain(out.load.felsic, coverCut.felsic, felsicCoverShares);
-    addPartitionedGrain(out.load.basalt, coverCut.basalt, basaltCoverShares);
     addPartitionedGrain(out.load.felsic, rockCut.felsic, FelsicBedrockGrainShare);
     addPartitionedGrain(out.load.basalt, rockCut.basalt, BasaltBedrockGrainShare);
     out.water = rockCut.water;
@@ -130,7 +126,7 @@ void routeFluvialCell(HydrologyContext& ctx, RiverWorkspace& ws, size_t i, int32
                 ? std::min(0.99, depRateMYr / maxCoverEntrainMYr) : 0.99;
             activeIncomingCoverM = -FluvialCoverShieldingM * core::exact::log(1.0 - loadRatio);
         }
-        entrained = entrainRiverBed(ctx, i, drop, reach, flow.discharge[i], activeIncomingCoverM, dtYears, transfers);
+        entrained = entrainRiverBed(ctx, i, drop, reach, flow.discharge[i], activeIncomingCoverM, dtYears, transfers, &ws);
         releasedWater += entrained.water;
         ocean::placeSurfaceWater(ctx.ocean, ctx.hydrology.freshwaterCellM3, ctx.hydrology.freshwaterVolume, i, entrained.water);
         ctx.eroded += entrained.volume;

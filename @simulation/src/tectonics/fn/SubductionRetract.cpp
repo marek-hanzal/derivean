@@ -9,6 +9,7 @@
 #include "physics/constant/Earth.hpp"
 #include "rheology/type/LidState.hpp"
 #include "tectonics/fn/SlabPath.hpp"
+#include "tectonics/fn/SlabPathInternal.hpp"
 #include "tectonics/type/CrustState.hpp"
 
 #include <algorithm>
@@ -96,9 +97,7 @@ void runSubductionStalledPhase(const SubductionContext& scx, double dtYears, std
                 auto& contact = paths[slot];
                 auto& path = contact.path;
                 if (path.pending.empty()) {
-                    sc.slotDeferredSteps[slot] = 0;
-                    sc.slotCachedWater[slot] = -1.0;
-                    continue;
+                    sc.slotDeferredSteps[slot] = 0; sc.slotCachedWater[slot] = -1.0; continue;
                 }
                 if (!(sc.slotFedDepth[slot] > 0.0)) {
                     const int i = contact.donor;
@@ -136,7 +135,11 @@ void runSubductionStalledPhase(const SubductionContext& scx, double dtYears, std
                             const double maxBuoy = physics::Gravity * slope * (-minAttached) / edgeLen;
                             const double opposing = std::max(0.0, effComp)
                                 + physics::Gravity * slope * std::max(0.0, deepExcessKg) / edgeLen;
-                            canQuickDefer = (maxBuoy <= opposing);
+                            const auto& front = path.pending.front();
+                            const bool maySoften = effComp > 0.0 && deepExcessKg <= 0.0
+                                && front.farM < slabArcPathM(path.dipRad)
+                                && projectedStalledBasaltKelvin(front.intake, dtYears * double(sc.slotDeferredSteps[slot] + 1), ambientAt(i)) >= 1072.15;
+                            canQuickDefer = (maxBuoy <= opposing) && !maySoften;
                         }
                     }
                     if (canQuickDefer) {
@@ -169,15 +172,11 @@ void runSubductionStalledPhase(const SubductionContext& scx, double dtYears, std
                         bOut.retracts.push_back({i, ret});
                     } else {
                         const double remWater = advanceSlabPathStalled(path, dtYears, ambientK);
-                        if (finalizePaths && slabThermallyBrokenOff(path, ambientK)) {
-                            detachPath(path, bOut.detached);
-                        } else {
-                            bOut.pathWater += remWater;
-                        }
+                        if (finalizePaths && slabThermallyBrokenOff(path, ambientK)) detachPath(path, bOut.detached);
+                        else bOut.pathWater += remWater;
                     }
                 } else {
-                    const double fedSpeedMPerYr = (finalizePaths && dtYears > 0.0)
-                        ? (sc.slotFedDepth[slot] / dtYears) : 0.0;
+                    const double fedSpeedMPerYr = (finalizePaths && dtYears > 0.0) ? (sc.slotFedDepth[slot] / dtYears) : 0.0;
                     if (finalizePaths && slabThermallyBrokenOff(path, ambientAt(contact.donor), fedSpeedMPerYr)) {
                         detachPath(path, bOut.detached);
                     } else {

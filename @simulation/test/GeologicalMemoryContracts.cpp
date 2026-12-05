@@ -14,10 +14,14 @@
 #include "planet/fn/DeepEarthContext.hpp"
 #include "planet/fn/Planet.hpp"
 #include "planet/fn/SurfaceContext.hpp"
+#include "tectonics/fn/CrustCut.hpp"
 #include "tectonics/fn/CrustTransport.hpp"
+#include "tectonics/fn/CrustTransportInternal.hpp"
 #include "tectonics/fn/GeologicalMemory.hpp"
+#include "tectonics/fn/SlabPath.hpp"
 #include "tectonics/fn/StructuralFabric.hpp"
 #include "tectonics/fn/Subduction.hpp"
+#include "tectonics/fn/SubductionInternal.hpp"
 #include "terrain/fn/StructuralQuery.hpp"
 #include "terrain/fn/Terrain.hpp"
 
@@ -1012,6 +1016,224 @@ void probe7StratigraphicVolumeConservationAndSeventhLayerMerge() {
     std::cout << "  Probe7: strataVolConservation(<1e-12)=ok seventhLayerSameLithMerge=ok gradientSync=ok subductLocalFrac=ok\n";
 }
 
+void probe8AuditStratifiedCutAdvectionAndSubduction() {
+    // Part A: Top-down vertical erosion slice consistency between cutCover and stratigraphy.
+    // 100 m felsic sandstone over 100 m basalt mudstone: eroding 50% bulk cover (or exact top 100 m)
+    // removes the top felsic layer first in BOTH physical crust AND strata, leaving 100% basalt in BOTH.
+    {
+        const double area = 1.0e10;
+        const auto makeStacked = [&]() {
+            tectonics::CrustState crust{};
+            crust.sediment = {100.0 * area};
+            crust.basaltSediment = {100.0 * area};
+            crust.surfaceGrainShares = {{0.0f, 0.0f, 0.8f, 0.2f}};
+            crust.basaltSurfaceGrainShares = {{0.4375f, 0.5625f, 0.0f, 0.0f}};
+            tectonics::CellFabric cf{};
+            tectonics::StratigraphicUnit bot{};
+            bot.unitId = 801; bot.lithology = tectonics::StratigraphicLithology::Mudstone;
+            bot.grainClass = tectonics::StratigraphicGrainClass::BasaltFine;
+            bot.depositionAgeYears = 100.0e6f; bot.thicknessM = 100.0; bot.provenanceFelsicShare = 0.0f;
+            tectonics::depositStratigraphicUnit(cf, bot);
+            tectonics::StratigraphicUnit top{};
+            top.unitId = 802; top.lithology = tectonics::StratigraphicLithology::Sandstone;
+            top.grainClass = tectonics::StratigraphicGrainClass::FelsicCoarse;
+            top.depositionAgeYears = 200.0e6f; top.thicknessM = 100.0; top.provenanceFelsicShare = 1.0f;
+            tectonics::depositStratigraphicUnit(cf, top);
+            return std::pair{crust, cf};
+        };
+
+        // 1) Exact 50% bulk volume cut (Review.md #66 P1): leaves 0 m felsic and identical basalt in BOTH.
+        {
+            auto [crust, cf] = makeStacked();
+            const double halfBulk = 0.5 * tectonics::sedimentVolume(crust, 0);
+            std::array<double, 4> fG{}, bG{};
+            const auto cut = tectonics::cutCover(crust, 0, halfBulk, area, cf, &fG, &bG);
+            double strataF = 0.0, strataB = 0.0;
+            for (uint8_t k = 0; k < cf.strataCount; ++k) {
+                const double p = std::clamp(double(cf.strata[k].provenanceFelsicShare), 0.0, 1.0);
+                strataF += cf.strata[k].thicknessM * p;
+                strataB += cf.strata[k].thicknessM * (1.0 - p);
+            }
+            const double physF = crust.sediment[0] / area;
+            const double physB = crust.basaltSediment[0] / area;
+            require(physF == 0.0 && strataF == 0.0 && cf.strataCount == 1 && cf.strata[0].unitId == 801
+                    && std::abs(physB - strataB) < 1.0e-12 && std::abs(cut.volume - halfBulk) < 1.0e-9 * halfBulk
+                    && std::abs((fG[2] + fG[3]) - cut.felsic) < 1.0e-12 * cut.felsic
+                    && std::abs((bG[0] + bG[1]) - cut.basalt) < 1.0e-12 * cut.basalt,
+                    "50% cover cut removes top felsic layer first and leaves 100% basalt identically in crust and strata");
+        }
+
+        // 2) Exact top 100 m felsic bulk volume cut: leaves exact 0 m felsic and 100 m basalt in BOTH.
+        {
+            auto [crust, cf] = makeStacked();
+            const double topBulk = tectonics::sedimentVolume(100.0 * area, 0.0);
+            const auto cut = tectonics::cutCover(crust, 0, topBulk, area, cf);
+            require(std::abs(cut.felsic - 100.0 * area) < 1.0e-12 * (100.0 * area) && cut.basalt == 0.0
+                    && crust.sediment[0] == 0.0 && std::abs(crust.basaltSediment[0] - 100.0 * area) < 1.0e-12 * (100.0 * area)
+                    && cf.strataCount == 1 && cf.strata[0].unitId == 801 && std::abs(cf.strata[0].thicknessM - 100.0) < 1.0e-12,
+                    "top-100m cut removes 100 m felsic and 0 m basalt identically in crust and strata");
+        }
+
+        // 3) Same-lithology grain-size horizon: 100 m felsic coarse Sandstone over 100 m felsic fine Mudstone.
+        {
+            tectonics::CrustState crust{};
+            crust.sediment = {200.0 * area};
+            crust.basaltSediment = {0.0};
+            crust.surfaceGrainShares = {{0.1667f, 0.3333f, 0.40f, 0.10f}};
+            tectonics::CellFabric cf{};
+            tectonics::StratigraphicUnit fine{};
+            fine.unitId = 803; fine.lithology = tectonics::StratigraphicLithology::Mudstone;
+            fine.grainClass = tectonics::StratigraphicGrainClass::FelsicFine;
+            fine.depositionAgeYears = 100.0e6f; fine.thicknessM = 100.0; fine.provenanceFelsicShare = 1.0f;
+            tectonics::depositStratigraphicUnit(cf, fine);
+            tectonics::StratigraphicUnit coarse{};
+            coarse.unitId = 804; coarse.lithology = tectonics::StratigraphicLithology::Sandstone;
+            coarse.grainClass = tectonics::StratigraphicGrainClass::FelsicCoarse;
+            coarse.depositionAgeYears = 200.0e6f; coarse.thicknessM = 100.0; coarse.provenanceFelsicShare = 1.0f;
+            tectonics::depositStratigraphicUnit(cf, coarse);
+            std::array<double, 4> fG{}, bG{};
+            const auto cut = tectonics::cutCover(crust, 0, tectonics::sedimentVolume(100.0 * area, 0.0), area, cf, &fG, &bG);
+            require(fG[0] == 0.0 && fG[1] == 0.0 && std::abs((fG[2] + fG[3]) - cut.felsic) < 1.0e-12 * cut.felsic
+                    && crust.surfaceGrainShares[0][2] == 0.0f && crust.surfaceGrainShares[0][3] == 0.0f
+                    && crust.surfaceGrainShares[0][0] > 0.3f && crust.surfaceGrainShares[0][1] > 0.6f,
+                    "top-down cut extracts coarse sandstone grains first and exposes fine mudstone shares");
+        }
+    }
+
+    // Part B: Mixed-layer advection composition preservation (50:50 layer with 20% felsic / 30% basalt outflow).
+    {
+        tectonics::ColumnFabricMemory initMem{}, remMem{}, outMem{};
+        initMem.strata[0].unitId = 810;
+        initMem.strata[0].lithology = tectonics::StratigraphicLithology::Mudstone;
+        initMem.strata[0].thicknessM = 100.0;
+        initMem.strata[0].provenanceFelsicShare = 0.5f;
+        initMem.strataWeight[0] = 100.0;
+        remMem = initMem;
+        std::array<double, tectonics::MaxStratigraphicUnits> remF{50.0}, remB{50.0};
+        tectonics::StrataShipFracs fracs{};
+        fracs.felsicSed = 0.20;
+        fracs.basaltSed = 0.30;
+        tectonics::splitFabricMemoryShare(initMem, remMem, outMem, 0, 1, 0.25, fracs, &remF, &remB);
+        const double shipF = outMem.strataWeight[0] * double(outMem.strata[0].provenanceFelsicShare);
+        const double shipB = outMem.strataWeight[0] * (1.0 - double(outMem.strata[0].provenanceFelsicShare));
+        const double stayF = remMem.strataWeight[0] * double(remMem.strata[0].provenanceFelsicShare);
+        const double stayB = remMem.strataWeight[0] * (1.0 - double(remMem.strata[0].provenanceFelsicShare));
+        require(std::abs(outMem.strataWeight[0] - 25.0) < 1.0e-12 && std::abs(remMem.strataWeight[0] - 75.0) < 1.0e-12
+                && std::abs(shipF - 10.0) < 1.0e-6 && std::abs(shipB - 15.0) < 1.0e-6
+                && std::abs(stayF - 40.0) < 1.0e-5 && std::abs(stayB - 35.0) < 1.0e-5,
+                "mixed 50:50 layer with 20%/30% outflow ships 10:15 (40%/60%) and leaves 40:35 on donor");
+
+        // End-to-end moveCrust with a single 50:50 mixed layer under opposing felsic/basalt spatial gradients.
+        auto pM = planet::evolvePlanet(43, 0.0, grid::PlanetaryGridSpec{2, 2, 2});
+        const auto& gM = *pM.grid;
+        const std::size_t nM = std::size_t(gM.cells);
+        pM.crust.felsic.assign(nM, 0.0); pM.crust.basalt.assign(nM, 0.0);
+        pM.crust.sediment.assign(nM, 0.0); pM.crust.basaltSediment.assign(nM, 0.0);
+        pM.lid.solidLid.assign(nM, 1000.0f);
+        pM.tectonics.fabric.cells.assign(nM, {});
+        const auto mg = std::max_element(gM.edges.begin(), gM.edges.end(), [&](const auto& ea, const auto& eb) {
+            return std::abs(gM.centre[std::size_t(ea.left)].y - gM.centre[std::size_t(ea.right)].y)
+                 < std::abs(gM.centre[std::size_t(eb.left)].y - gM.centre[std::size_t(eb.right)].y);
+        });
+        const std::size_t ca = std::size_t(mg->left), cb = std::size_t(mg->right);
+        for (std::size_t i = 0; i < nM; ++i) {
+            const double fM = 50.0 + 40.0 * gM.centre[i].y;
+            const double bM = 50.0 - 40.0 * gM.centre[i].y;
+            pM.crust.sediment[i] = gM.area[i] * fM;
+            pM.crust.basaltSediment[i] = gM.area[i] * bM;
+            tectonics::StratigraphicUnit u{};
+            u.unitId = 811; u.lithology = tectonics::StratigraphicLithology::Mudstone;
+            u.thicknessM = fM + bM; u.provenanceFelsicShare = float(fM / (fM + bM));
+            tectonics::depositStratigraphicUnit(pM.tectonics.fabric.cells[i], u);
+        }
+        std::vector<double> mFlux(gM.edges.size(), 0.0);
+        mFlux[std::size_t(mg - gM.edges.begin())] = gM.area[ca] * 0.25;
+        auto mCtx = planet::planetCrustTransportContext(pM);
+        require(tectonics::moveCrust(mCtx, mFlux, 1.0, nullptr), "moveCrust returns true on active outflow");
+        for (std::size_t i : {ca, cb}) {
+            const auto& u = pM.tectonics.fabric.cells[i].strata[0];
+            const double sf = u.thicknessM * double(u.provenanceFelsicShare);
+            const double sb = u.thicknessM * (1.0 - double(u.provenanceFelsicShare));
+            require(std::abs(sf - pM.crust.sediment[i] / gM.area[i]) < 1.0e-4
+                    && std::abs(sb - pM.crust.basaltSediment[i] / gM.area[i]) < 1.0e-4,
+                    "end-to-end mixed-layer moveCrust matches physical felsic & basalt sediment on donor and receiver");
+        }
+    }
+
+    // Part C: SubductionRetract canQuickDefer must NOT defer shallow buoyant slab within heating reach of 1073.15 K.
+    {
+        const auto makeStalledCase = []() {
+            auto p = makeMemoryPlanet(2);
+            const auto& g = *p.grid;
+            const std::size_t n = std::size_t(g.cells);
+            p.state.mantlePotentialKelvin = 1600.0;
+            p.mantleTemp.assign(n, 0.0f);
+            p.tectonics.slabBasalt.assign(n, {});
+            p.tectonics.slabPullMass.assign(n, {});
+            p.crust.crustAge.assign(n, 50.0e6f);
+            const int edgeIdx = 0;
+            const int donor = g.edges[edgeIdx].left;
+            tectonics::SlabPathIntake intake{};
+            intake.material.basalt = 5'000.0 * g.area[std::size_t(donor)];
+            intake.material.felsicSediment = 4'000.0 * g.area[std::size_t(donor)];
+            intake.thermalThicknessM = 30'000.0;
+            intake.thermalExcessKg = 0.0;
+            intake.basaltTopPressurePa = 1.0e8;
+            intake.basaltBasePressurePa = 2.5e8;
+            intake.basaltKelvin = 1070.0; // just below 1073.15 K thermal softening threshold!
+            intake.basaltTemperatureSpanK = 10.0;
+            tectonics::SlabPath path{};
+            path.dipRad = petrology::SlabDefaultDipRad;
+            path.pending.push_back({0.0, 20'000.0, intake});
+            path.signedAttachedKg = -5.0e14; // strongly buoyant shallow slab
+            p.tectonics.underthrust.push_back({edgeIdx, donor, path});
+            return p;
+        };
+
+        auto pDefer = makeStalledCase();
+        auto pExact = makeStalledCase();
+        const auto& g = *pDefer.grid;
+        std::vector<double> comp(g.edges.size(), 0.0);
+        comp[0] = 5.0e13; // > maxBuoy so compression holds slab ONLY while T < 1073.15 K
+        std::vector<double> zeroFlux(g.edges.size(), 0.0);
+        auto scDefer = tectonics::makeSubductionScratch();
+        auto scExact = tectonics::makeSubductionScratch();
+        const double subDt = 1.0e5; // heats 1070 K past 1073.15 K on substep 1!
+        for (int s = 0; s < 4; ++s) {
+            std::vector<tectonics::ArcSupply> arcA, arcB;
+            auto scxA = planet::planetSubductionContext(pDefer);
+            tectonics::subductCrustInto(scxA, subDt, arcA, nullptr, comp, {}, zeroFlux, {}, nullptr,
+                                        scDefer.get(), {}, s == 3, {}, s == 0, s > 0);
+            auto scxB = planet::planetSubductionContext(pExact);
+            tectonics::subductCrustInto(scxB, subDt, arcB, nullptr, comp, {}, zeroFlux, {}, nullptr,
+                                        scExact.get(), {}, true, {}, true, false);
+        }
+        const int donor = g.edges[0].left;
+        const double farDefer = pDefer.tectonics.underthrust.empty() ? 0.0 : pDefer.tectonics.underthrust[0].path.pending.front().farM;
+        const double farExact = pExact.tectonics.underthrust.empty() ? 0.0 : pExact.tectonics.underthrust[0].path.pending.front().farM;
+        require(farExact < 20'000.0 && std::abs(farDefer - farExact) < 1.0e-6
+                && std::abs(pDefer.crust.basalt[std::size_t(donor)] - pExact.crust.basalt[std::size_t(donor)]) < 1.0e-6,
+                "canQuickDefer matches non-deferred exhumation when shallow buoyant slab crosses 1073.15 K");
+    }
+
+    // Part D: moveCrust with zero actual outflow returns false and skips advectFaults even with non-zero velocity.
+    {
+        auto pF = makeMemoryPlanet(2);
+        const auto& gF = *pF.grid;
+        const auto& e0 = gF.edges[0];
+        const geometry::Vec3 pA = gF.triangles[std::size_t(e0.triA)].circumcentre;
+        const geometry::Vec3 pB = gF.triangles[std::size_t(e0.triB)].circumcentre;
+        pF.tectonics.fabric.faults.push_back({1, pA, pB, e0.normal, 1000.0f, 0.0f, 0.52f, 0.0f, 0, tectonics::BoundaryClass::Suture, true});
+        solidRotationFlux(gF, {0.0, 0.0, 0.05 / 1.0e6}, pF.lid.velocity);
+        const std::vector<double> zeroFlux(gF.edges.size(), 0.0);
+        auto trCtx = planet::planetCrustTransportContext(pF);
+        const bool moved = tectonics::moveCrust(trCtx, zeroFlux, 1.0e6, nullptr, false, true);
+        require(!moved && pF.tectonics.fabric.faults[0].pA.x == pA.x && pF.tectonics.fabric.faults[0].pB.x == pB.x,
+                "moveCrust returns false and skips advectFaults when net crust outflow is zero");
+    }
+    std::cout << "  Probe8: stratifiedCut=ok mixedAdvect=ok retractDefer=ok zeroFluxFaultSkip=ok\n";
+}
+
 } // namespace
 
 void testGeologicalMemoryContracts() {
@@ -1022,4 +1244,5 @@ void testGeologicalMemoryContracts() {
     probe5HydrothermalAndIntrusivePulses();
     probe6CheckpointAndWorkerDeterminism();
     probe7StratigraphicVolumeConservationAndSeventhLayerMerge();
+    probe8AuditStratifiedCutAdvectionAndSubduction();
 }

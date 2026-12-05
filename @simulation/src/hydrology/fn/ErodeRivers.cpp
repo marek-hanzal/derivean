@@ -52,14 +52,8 @@ void accumulateNetworkFlow(HydrologyContext& ctx, RiverWorkspace& ws, const Rout
                 continue;
             }
             const auto release = advanceLake(ctx, lake, lakeWater, dtYears, marineTransferM3, settling);
-            double basinVol = 0.0;
-            for (int32_t member : lake.floor) {
-                const size_t mi = size_t(member);
-                basinVol += std::max(0.0, ctx.hydrology.freshwaterLevel[mi] - double(ctx.topography.elevation[mi])) * grid.area[mi];
-            }
-            flow.lakeVolumeM3[size_t(cell)] = basinVol;
-            // Only this outlet carries the solved outer-basin overflow. Loads
-            // intercepted on other floors stay there at this resolution.
+            flow.lakeVolumeM3[size_t(cell)] = registerOpenLakeMembers(
+                ctx, ws, cell, lakeIndex, below, release.overflow, settling);
             water = release.overflow;
             stock = release.drainage;
         }
@@ -150,6 +144,7 @@ void erodeSurface(HydrologyContext& ctx, double dtYears, std::span<tectonics::Su
     for (size_t i = 0; i < n; ++i) preCover[i] = tectonics::sedimentVolume(ctx.crust, i);
     ws.depositedLoad.assign(n, detail::SedimentLoad{});
     ws.transportedLoad.assign(n, detail::SedimentLoad{});
+    ws.strataCutOffsetM.assign(n, 0.0);
     if (!flow.order.empty()) {
         ws.load.assign(n, detail::SedimentLoad{});
         ws.marineMouthQ.assign(n, 0.0);
@@ -178,6 +173,13 @@ void erodeSurface(HydrologyContext& ctx, double dtYears, std::span<tectonics::Su
             const int32_t below = flow.downstream[i];
             auto* transfers = exchange.empty() ? nullptr : &exchange[i];
             const detail::SedimentLoad incoming = ws.load[i];
+            if (below < 0 && flow.lakeOutlet[i] >= 0 && flow.lakeOutlet[i] != int32_t(i)) {
+                // Route incoming sediment from any wet open-lake member into its shared lake outlet
+                // so Brune (1953) trapping depends strictly on basin V / Q.
+                ws.load[size_t(flow.lakeOutlet[i])] += incoming;
+                preCover[i] = tectonics::sedimentVolume(ctx.crust, i);
+                continue;
+            }
             detail::EntrainedLoad entrained{};
             detail::SedimentLoad outgoing{};
             const bool hasSpatialIce = hasSpatialIceField && ctx.iceThicknessM[i] > 0.0f;
@@ -192,7 +194,7 @@ void erodeSurface(HydrologyContext& ctx, double dtYears, std::span<tectonics::Su
             // hillslope pass never cannibalizes freshly deposited same-step fluvial sediment.
             preCover[i] = tectonics::sedimentVolume(ctx.crust, i);
             const detail::SedimentLoad laid = detail::subtractLoad(detail::addLoad(incoming, entrained.load), outgoing);
-            detail::depositRiverLoad(ctx, ws, i, below, laid, transfers);
+            detail::depositRiverLoad(ctx, ws, i, below, laid, exchange);
         }
         detail::flushSinkRingSpill(ctx, ws, exchange);
         for (uint32_t mouthIdx : ws.activeMouths) {

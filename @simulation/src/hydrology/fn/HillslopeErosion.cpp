@@ -106,10 +106,9 @@ void erodeHillslopes(HydrologyContext& ctx, RiverWorkspace& ws, std::span<const 
                               ctx.crust.sediment[i], ctx.crust.basaltSediment[i]};
         };
         const auto prior = !exchange.empty() ? stocks() : std::array<double, 4>{};
-        const auto felsicCoverShares = preCover[i] > 0.0 ? coverGrainSharesAt(ctx, i, false) : FelsicCoverGrainShare;
-        const auto basaltCoverShares = preCover[i] > 0.0 ? coverGrainSharesAt(ctx, i, true) : BasaltCoverGrainShare;
+        SedimentLoad cutLoad{};
         const auto coverCut = preCover[i] > 0.0
-            ? tectonics::cutCover(ctx.crust, i, std::min(cutRequest, preCover[i])) : tectonics::SurfaceCut{};
+            ? cutCoverForHydrology(ctx, &ws, i, std::min(cutRequest, preCover[i]), cutLoad) : tectonics::SurfaceCut{};
         const double rockWanted = std::min(maxRockRequest, std::max(0.0, cutRequest - coverCut.volume));
         const auto rockCut = rockWanted > 0.0 ? tectonics::cutBedrock(ctx.crust, ctx.grid.area, i, rockWanted) : tectonics::SurfaceCut{};
         if (!exchange.empty()) {
@@ -121,9 +120,6 @@ void erodeHillslopes(HydrologyContext& ctx, RiverWorkspace& ws, std::span<const 
         releasedWater += rockCut.water;
         ocean::placeSurfaceWater(ctx.ocean, ctx.hydrology.freshwaterCellM3, ctx.hydrology.freshwaterVolume, i, rockCut.water);
         ctx.eroded += cutVol;
-        SedimentLoad cutLoad{};
-        addPartitionedGrain(cutLoad.felsic, coverCut.felsic, felsicCoverShares);
-        addPartitionedGrain(cutLoad.basalt, coverCut.basalt, basaltCoverShares);
         addPartitionedGrain(cutLoad.felsic, rockCut.felsic, HillslopeRockGrainShare);
         addPartitionedGrain(cutLoad.basalt, rockCut.basalt, HillslopeRockGrainShare);
         SedimentLoad rem = cutLoad;

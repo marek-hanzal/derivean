@@ -10,6 +10,7 @@ SlabPathIntake takeSlabPortion(SlabPathIntake& intake, double share);
 bool evolveSlabWaterAndHeat(SlabPathIntake& intake, double years, double ambientKelvin,
                             double oldNearM, double oldFarM, double newNearM, double newFarM,
                             double descent);
+double projectedStalledBasaltKelvin(const SlabPathIntake& intake, double years, double ambientKelvin);
 double attachedSlabExcess(const SlabPathIntake& intake, double nearM, double farM, double descent);
 
 } // namespace derivean::tectonics

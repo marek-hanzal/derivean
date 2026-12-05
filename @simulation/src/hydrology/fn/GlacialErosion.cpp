@@ -101,7 +101,7 @@ GlacialBasalState evaluateGlacialBasalState(const HydrologyContext& ctx, size_t 
     return {uSlideMYr, hIceM, postSlide.basalMeltMPerYr};
 }
 
-EntrainedLoad entrainGlacialBed(HydrologyContext& ctx, size_t cell, double drop,
+EntrainedLoad entrainGlacialBed(HydrologyContext& ctx, RiverWorkspace& ws, size_t cell, double drop,
                                 double slideSpeedMYr, double dtYears, tectonics::SurfaceExchange* exchange) {
     if (!(drop > 0.0) || !(slideSpeedMYr > 0.0) || !(dtYears > 0.0)) return {};
     // Hallet (1979) / Herman et al. (2015) / Koppes et al. (2015) sliding-velocity abrasion law
@@ -123,15 +123,15 @@ EntrainedLoad entrainGlacialBed(HydrologyContext& ctx, size_t cell, double drop,
                           ctx.crust.sediment[cell], ctx.crust.basaltSediment[cell]};
     };
     const auto prior = exchange ? stocks() : std::array<double, 4>{};
-    const auto coverCut = tectonics::cutCover(ctx.crust, cell, removed);
+    EntrainedLoad out{};
+    const auto coverCut = cutCoverForHydrology(ctx, &ws, cell, removed, out.load, &GlacialTillGrainShare);
     const auto rockCut = tectonics::cutBedrock(ctx.crust, ctx.grid.area, cell, std::max(0.0, removed - coverCut.volume));
     if (exchange) {
         const auto after = stocks();
         for (size_t part = 0; part < prior.size(); ++part) exchange->removedM3[part] += prior[part] - after[part];
     }
-    EntrainedLoad out{};
-    addPartitionedGrain(out.load.felsic, coverCut.felsic + rockCut.felsic, GlacialTillGrainShare);
-    addPartitionedGrain(out.load.basalt, coverCut.basalt + rockCut.basalt, GlacialTillGrainShare);
+    addPartitionedGrain(out.load.felsic, rockCut.felsic, GlacialTillGrainShare);
+    addPartitionedGrain(out.load.basalt, rockCut.basalt, GlacialTillGrainShare);
     out.water = rockCut.water;
     out.volume = coverCut.volume + rockCut.volume;
     return out;
@@ -168,7 +168,7 @@ void routeGlacialCell(HydrologyContext& ctx, RiverWorkspace& ws, size_t i, int32
     GlacialBasalState glac{};
     if (!submerged && drop > 0.0) {
         glac = evaluateGlacialBasalState(ctx, i, ws.iceFlux[i], slope, reach, surfK, localAccumMYr);
-        entrained = entrainGlacialBed(ctx, i, drop, glac.slideSpeedMYr, dtYears, transfers);
+        entrained = entrainGlacialBed(ctx, ws, i, drop, glac.slideSpeedMYr, dtYears, transfers);
         releasedWater += entrained.water;
         ocean::placeSurfaceWater(ctx.ocean, ctx.hydrology.freshwaterCellM3, ctx.hydrology.freshwaterVolume, i, entrained.water);
         ctx.eroded += entrained.volume;

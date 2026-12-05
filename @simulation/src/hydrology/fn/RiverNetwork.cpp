@@ -25,6 +25,8 @@ RiverNetwork& routeWater(HydrologyContext& ctx, double dtYears, bool settling,
     RiverNetwork& flow = ws.flow;
     flow.downstream.assign(n, -1);
     flow.downstreamEdge.assign(n, -1);
+    flow.lakeOutlet.assign(n, -1); flow.lakeWetMembers.clear();
+    flow.lakeMemberBegin.assign(n, 0); flow.lakeMemberEnd.assign(n, 0);
     flow.order.clear();
     if (flow.order.capacity() < n) flow.order.reserve(n);
     flow.discharge.assign(n, 0.0);

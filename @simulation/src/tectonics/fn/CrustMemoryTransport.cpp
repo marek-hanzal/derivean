@@ -171,33 +171,39 @@ void mergeStrataSlot(ColumnFabricMemory& dstMem, uint8_t& dstStrataCount,
 
 void splitFabricMemoryShare(const ColumnFabricMemory& initialMem, ColumnFabricMemory& remMem,
                             ColumnFabricMemory& outMem, uint8_t familyCount, uint8_t strataCount,
-                            double familyFrac, const StrataShipFracs& strataFracs) {
+                            double familyFrac, const StrataShipFracs& strataFracs,
+                            std::array<double, MaxStratigraphicUnits>* remStrataF,
+                            std::array<double, MaxStratigraphicUnits>* remStrataB) {
     for (uint8_t k = 0; k < familyCount; ++k) {
         outMem.families[k] = remMem.families[k];
         const double v = remMem.familyWeight[k] * familyFrac;
-        remMem.familyWeight[k] -= v;
-        outMem.familyWeight[k] = v;
+        remMem.familyWeight[k] -= v; outMem.familyWeight[k] = v;
     }
     for (uint8_t k = 0; k < strataCount; ++k) {
-        const auto& u = remMem.strata[k];
-        outMem.strata[k] = u;
-        double frac = strataFracs.fallback;
-        bool drain = strataFracs.drainAll;
-        if (u.lithology == StratigraphicLithology::VolcanicFelsic) {
-            frac = strataFracs.felsicRock;
-            drain = drain || strataFracs.drainFelsicRock;
-        } else if (u.lithology == StratigraphicLithology::VolcanicBasalt) {
-            frac = strataFracs.basaltRock;
-            drain = drain || strataFracs.drainBasaltRock;
+        outMem.strata[k] = remMem.strata[k];
+        const auto lith = remMem.strata[k].lithology;
+        if (lith == StratigraphicLithology::VolcanicFelsic || lith == StratigraphicLithology::VolcanicBasalt) {
+            const bool isF = (lith == StratigraphicLithology::VolcanicFelsic);
+            const double frac = isF ? strataFracs.felsicRock : strataFracs.basaltRock;
+            const bool drain = strataFracs.drainAll || (isF ? strataFracs.drainFelsicRock : strataFracs.drainBasaltRock);
+            const double v = drain ? remMem.strataWeight[k] : std::min(remMem.strataWeight[k], initialMem.strataWeight[k] * frac);
+            remMem.strataWeight[k] -= v; outMem.strataWeight[k] = v;
         } else {
-            const double f = std::clamp(double(u.provenanceFelsicShare), 0.0, 1.0);
-            frac = f * strataFracs.felsicSed + (1.0 - f) * strataFracs.basaltSed;
-            drain = drain || ((f <= 0.0 || strataFracs.drainFelsicSed) && (f >= 1.0 || strataFracs.drainBasaltSed));
+            const double f0 = std::clamp(double(initialMem.strata[k].provenanceFelsicShare), 0.0, 1.0);
+            const double initW = initialMem.strataWeight[k];
+            const double curShare = std::clamp(double(remMem.strata[k].provenanceFelsicShare), 0.0, 1.0);
+            const double curF = remStrataF ? (*remStrataF)[k] : remMem.strataWeight[k] * curShare;
+            const double curB = remStrataB ? (*remStrataB)[k] : remMem.strataWeight[k] * (1.0 - curShare);
+            const double sF = (strataFracs.drainAll || strataFracs.drainFelsicSed) ? curF : std::min(curF, initW * f0 * strataFracs.felsicSed);
+            const double sB = (strataFracs.drainAll || strataFracs.drainBasaltSed) ? curB : std::min(curB, initW * (1.0 - f0) * strataFracs.basaltSed);
+            const double newRemF = curF - sF, newRemB = curB - sB;
+            if (remStrataF) (*remStrataF)[k] = newRemF;
+            if (remStrataB) (*remStrataB)[k] = newRemB;
+            const double shipW = sF + sB, remW = newRemF + newRemB;
+            outMem.strataWeight[k] = shipW; remMem.strataWeight[k] = remW;
+            if (shipW > 0.0) outMem.strata[k].provenanceFelsicShare = float(std::clamp(sF / shipW, 0.0, 1.0));
+            if (remW > 0.0) remMem.strata[k].provenanceFelsicShare = float(std::clamp(newRemF / remW, 0.0, 1.0));
         }
-        const double v = drain ? remMem.strataWeight[k]
-            : std::min(remMem.strataWeight[k], initialMem.strataWeight[k] * frac);
-        remMem.strataWeight[k] -= v;
-        outMem.strataWeight[k] = v;
     }
 }
 
@@ -211,39 +217,32 @@ void mergeFabricMemoryInto(ColumnFabricMemory& dstMem, uint8_t& dstFamCount, uin
         StructuralFamily transported = srcMem.families[k];
         transported.strikeAxis = parallelTransportTangentS2(transported.strikeAxis, fromNormal, dstNormal);
         mergeWeightedFamiliesCached(dstMem.families, dstMem.familyWeight, dstFamCount,
-                                    dstFamNormals, cachedNormalCount, dstNormal,
-                                    transported, srcMem.familyWeight[k]);
+                                    dstFamNormals, cachedNormalCount, dstNormal, transported, srcMem.familyWeight[k]);
     }
-    for (uint8_t k = 0; k < srcStrataCount; ++k) {
-        if (!(srcMem.strataWeight[k] > 0.0)) continue;
-        mergeStrataSlot(dstMem, dstStrataCount, srcMem.strata[k], srcMem.strataWeight[k], fromNormal, dstNormal);
-    }
+    for (uint8_t k = 0; k < srcStrataCount; ++k)
+        if (srcMem.strataWeight[k] > 0.0)
+            mergeStrataSlot(dstMem, dstStrataCount, srcMem.strata[k], srcMem.strataWeight[k], fromNormal, dstNormal);
 }
 
 void unpackFabricMemory(const ColumnFabricCore& accCore, const ColumnFabricMemory* accMem,
                         double invSupport, double invArea, CellFabric& out) {
-    out.familyCount = 0;
-    out.strataCount = 0;
+    out.familyCount = 0; out.strataCount = 0;
     if (accMem) {
         for (uint8_t k = 0; k < accCore.familyCount && k < MaxStructuralFamilies; ++k) {
             const float inten = float(std::clamp(accMem->familyWeight[k] * invSupport, 0.0, 1.0));
             if (!(inten > 1.0e-4f)) continue;
-            StructuralFamily f = accMem->families[k];
-            f.intensity = inten;
+            StructuralFamily f = accMem->families[k]; f.intensity = inten;
             out.families[out.familyCount++] = f;
         }
         sortStructuralFamilies(out.families, out.familyCount);
-
         for (uint8_t k = 0; k < accCore.strataCount && k < MaxStratigraphicUnits; ++k) {
             const double thick = std::max(0.0, accMem->strataWeight[k] * invArea);
             if (!(thick > 1.0e-4)) continue;
-            StratigraphicUnit u = accMem->strata[k];
-            u.thicknessM = thick;
+            StratigraphicUnit u = accMem->strata[k]; u.thicknessM = thick;
             out.strata[out.strataCount++] = u;
         }
     }
-    out.truncatedUnitId = accCore.truncatedUnitId;
-    out.truncatedAgeYears = accCore.truncatedAgeYears;
+    out.truncatedUnitId = accCore.truncatedUnitId; out.truncatedAgeYears = accCore.truncatedAgeYears;
 }
 
 } // namespace derivean::tectonics

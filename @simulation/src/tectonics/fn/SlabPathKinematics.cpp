@@ -31,6 +31,19 @@ bool compatibleHydration(const SlabPathIntake& a, const SlabPathIntake& b) {
     return (a.shallowBasaltShare == 1.0) == (b.shallowBasaltShare == 1.0);
 }
 
+constexpr double SlabDiffusivity = petrology::SilicateConductivity / (petrology::MantleDensity * petrology::SilicateHeatCapacity);
+constexpr double SlabConductiveCooling = 0.25 * std::numbers::pi * std::numbers::pi * SlabDiffusivity * astronomy::JulianYear;
+constexpr double InvBasaltDensityGravity = 1.0 / (petrology::BasaltDensity * physics::Gravity);
+constexpr double MaxHydratedCrustM = petrology::CrustHydrationDepthM + petrology::BendFaultHydrationDepthM;
+
+double slabCrustInterfaceDepthM(const SlabPathIntake& intake) {
+    const double crustSpanM = (intake.basaltBasePressurePa > intake.basaltTopPressurePa)
+        ? (intake.basaltBasePressurePa - intake.basaltTopPressurePa) * InvBasaltDensityGravity
+        : MaxHydratedCrustM;
+    const double hydratedSpanM = std::min(crustSpanM, MaxHydratedCrustM);
+    return std::min(intake.thermalThicknessM, std::max(2.0 * hydratedSpanM, 2.0 * petrology::CrustHydrationDepthM));
+}
+
 } // namespace
 
 void addSlabMaterial(SlabPathMaterial& sum, const SlabPathMaterial& addition) {
@@ -116,17 +129,9 @@ bool evolveSlabWaterAndHeat(SlabPathIntake& intake, double years, double ambient
     }
     if (!needDehydrate && thermalAtEq && intake.thermalExcessKg == 0.0) return false;
 
-    constexpr double diffusivity = petrology::SilicateConductivity / (petrology::MantleDensity * petrology::SilicateHeatCapacity);
-    constexpr double cooling = 0.25 * std::numbers::pi * std::numbers::pi * diffusivity * astronomy::JulianYear;
-    constexpr double InvBasaltDensityGravity = 1.0 / (petrology::BasaltDensity * physics::Gravity);
-    constexpr double MaxHydratedCrustM = petrology::CrustHydrationDepthM + petrology::BendFaultHydrationDepthM;
     const double rootDepth = intake.thermalThicknessM;
-    const double crustSpanM = (intake.basaltBasePressurePa > intake.basaltTopPressurePa)
-        ? (intake.basaltBasePressurePa - intake.basaltTopPressurePa) * InvBasaltDensityGravity
-        : MaxHydratedCrustM;
-    const double hydratedSpanM = std::min(crustSpanM, MaxHydratedCrustM);
-    const double interfaceDepth = std::min(rootDepth, std::max(2.0 * hydratedSpanM, 2.0 * petrology::CrustHydrationDepthM));
-    const double negCoolingYears = -cooling * years;
+    const double interfaceDepth = slabCrustInterfaceDepthM(intake);
+    const double negCoolingYears = -SlabConductiveCooling * years;
     const double crustExponent = negCoolingYears / (interfaceDepth * interfaceDepth);
     const bool needRootExp = intake.thermalExcessKg != 0.0
         || (interfaceDepth == rootDepth && (!thermalAtEq || needDehydrate));
@@ -164,6 +169,14 @@ bool evolveSlabWaterAndHeat(SlabPathIntake& intake, double years, double ambient
         if (intake.basaltTemperatureSpanK <= 1.0e-6) intake.basaltTemperatureSpanK = 0.0;
     }
     return true;
+}
+
+double projectedStalledBasaltKelvin(const SlabPathIntake& intake, double years, double ambientKelvin) {
+    if (!(years > 0.0) || !(intake.thermalThicknessM > 0.0)) return intake.basaltKelvin;
+    if (std::abs(intake.basaltKelvin - ambientKelvin) <= 1.0e-6) return ambientKelvin;
+    const double interfaceDepth = slabCrustInterfaceDepthM(intake);
+    const double retained = core::approx::exp((-SlabConductiveCooling * years) / (interfaceDepth * interfaceDepth));
+    return flerp(ambientKelvin, intake.basaltKelvin, retained);
 }
 
 } // namespace derivean::tectonics

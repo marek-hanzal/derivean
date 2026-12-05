@@ -39,6 +39,37 @@ std::array<double, GrainClassCount> coverGrainSharesAt(const HydrologyContext& c
     return fallback;
 }
 
+tectonics::SurfaceCut cutCoverForHydrology(HydrologyContext& ctx, RiverWorkspace* ws, size_t cell,
+                                           double volume, SedimentLoad& outCoverLoad,
+                                           const std::array<double, GrainClassCount>* overrideShares) {
+    if (!(volume > 0.0)) return {};
+    if (ctx.fabric && cell < ctx.fabric->cells.size() && ctx.fabric->cells[cell].strataCount > 0) {
+        std::array<double, 4> fGrains{}, bGrains{};
+        const double offsetM = (ws && cell < ws->strataCutOffsetM.size()) ? ws->strataCutOffsetM[cell] : 0.0;
+        const auto cut = tectonics::cutCoverProfiled(
+            ctx.crust, cell, volume, ctx.grid.area[cell], ctx.fabric->cells[cell], offsetM,
+            overrideShares ? nullptr : &fGrains, overrideShares ? nullptr : &bGrains);
+        if (ws && cell < ws->strataCutOffsetM.size() && ctx.grid.area[cell] > 0.0)
+            ws->strataCutOffsetM[cell] += (cut.felsic + cut.basalt) / ctx.grid.area[cell];
+        if (overrideShares) {
+            addPartitionedGrain(outCoverLoad.felsic, cut.felsic, *overrideShares);
+            addPartitionedGrain(outCoverLoad.basalt, cut.basalt, *overrideShares);
+        } else {
+            for (size_t c = 0; c < GrainClassCount; ++c) {
+                outCoverLoad.felsic[c] += fGrains[c];
+                outCoverLoad.basalt[c] += bGrains[c];
+            }
+        }
+        return cut;
+    }
+    const auto fSh = overrideShares ? *overrideShares : coverGrainSharesAt(ctx, cell, false);
+    const auto bSh = overrideShares ? *overrideShares : coverGrainSharesAt(ctx, cell, true);
+    const auto cut = tectonics::cutCover(ctx.crust, cell, volume);
+    addPartitionedGrain(outCoverLoad.felsic, cut.felsic, fSh);
+    addPartitionedGrain(outCoverLoad.basalt, cut.basalt, bSh);
+    return cut;
+}
+
 void recordSurfaceGrainDeposit(HydrologyContext& ctx, size_t cell, double priorFelsic, double priorBasalt,
                                const SedimentLoad& dep) {
     const size_t n = size_t(ctx.grid.cells);
@@ -66,7 +97,9 @@ void recordSurfaceGrainDeposit(HydrologyContext& ctx, size_t cell, double priorF
 }
 
 void depositRiverLoad(HydrologyContext& ctx, RiverWorkspace& ws, size_t i, int32_t below,
-                      const SedimentLoad& laid, tectonics::SurfaceExchange* transfers) {
+                      const SedimentLoad& laid, std::span<tectonics::SurfaceExchange> exchange) {
+    if (depositOpenLakeLoad(ctx, ws, i, laid, exchange)) return;
+    tectonics::SurfaceExchange* transfers = exchange.empty() ? nullptr : &exchange[i];
     const grid::IcoGrid& grid = ctx.grid;
     const auto placeLocal = [&](const SedimentLoad& local, double vol) {
         const double f = local.totalFelsic(), b = local.totalBasalt();

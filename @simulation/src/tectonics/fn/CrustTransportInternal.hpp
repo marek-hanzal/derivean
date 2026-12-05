@@ -206,7 +206,9 @@ void gatherFabricColumn(const grid::IcoGrid& mesh, int cell, bool stationary,
                         CrustTransportWorkspace& ws, CellFabric* outFinal);
 void splitFabricMemoryShare(const ColumnFabricMemory& initialMem, ColumnFabricMemory& remMem,
                             ColumnFabricMemory& outMem, uint8_t familyCount, uint8_t strataCount,
-                            double familyFrac, const StrataShipFracs& strataFracs);
+                            double familyFrac, const StrataShipFracs& strataFracs,
+                            std::array<double, MaxStratigraphicUnits>* remStrataF = nullptr,
+                            std::array<double, MaxStratigraphicUnits>* remStrataB = nullptr);
 void mergeFabricMemoryInto(ColumnFabricMemory& dstMem, uint8_t& dstFamCount, uint8_t& dstStrataCount,
                            std::array<geometry::Vec3, MaxStructuralFamilies>& dstFamNormals, uint8_t& cachedNormalCount,
                            const ColumnFabricMemory& srcMem, uint8_t srcFamCount, uint8_t srcStrataCount,

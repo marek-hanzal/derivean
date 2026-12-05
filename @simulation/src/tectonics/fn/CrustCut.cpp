@@ -48,10 +48,11 @@ SurfaceCut cutCover(CrustState& crust, std::size_t cell, double volume) {
     const double felsic = removeRockStock(crust.sediment[cell], crust.sediment[cell] * fraction);
     const double basalt = crust.basaltSediment.empty() ? 0.0
         : removeRockStock(crust.basaltSediment[cell], crust.basaltSediment[cell] * fraction);
-    if (cell < crust.surfaceGrainShares.size()
-        && crust.sediment[cell] + (crust.basaltSediment.empty() ? 0.0 : crust.basaltSediment[cell]) <= 0.0) {
+    if (cell < crust.surfaceGrainShares.size() && crust.sediment[cell] <= 0.0)
         crust.surfaceGrainShares[cell] = {};
-    }
+    if (cell < crust.basaltSurfaceGrainShares.size()
+        && (crust.basaltSediment.empty() || crust.basaltSediment[cell] <= 0.0))
+        crust.basaltSurfaceGrainShares[cell] = {};
     return {felsic, basalt, 0.0, sedimentVolume(felsic, basalt)};
 }
 

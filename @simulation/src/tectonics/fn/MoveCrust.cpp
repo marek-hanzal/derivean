@@ -23,7 +23,7 @@ CrustTransportWorkspace& transportWorkspace() {
 
 } // namespace
 
-void moveCrust(const CrustTransportContext& ctx, std::span<const double> flux, double dtYears, core::Workers* workers,
+bool moveCrust(const CrustTransportContext& ctx, std::span<const double> flux, double dtYears, core::Workers* workers,
                bool writeDivergence, bool advectFaultsFlag) {
     const grid::IcoGrid& mesh = *ctx.grid;
     const std::size_t count = std::size_t(mesh.cells);
@@ -106,7 +106,7 @@ void moveCrust(const CrustTransportContext& ctx, std::span<const double> flux, d
                 ctx.landformExchange[std::size_t(i)] = attached;
             }
         });
-        return;
+        return false;
     }
 
     const TransportFeatures feat{
@@ -174,6 +174,7 @@ void moveCrust(const CrustTransportContext& ctx, std::span<const double> flux, d
         }
     }
     if (advectFaultsFlag && !ctx.tectonics.fabric.faults.empty()) advectFaults(ctx, dtYears, workers);
+    return true;
 }
 
 } // namespace derivean::tectonics

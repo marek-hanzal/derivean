@@ -17,7 +17,8 @@
 namespace derivean::hydrology::detail {
 
 struct RiverNetwork {
-    std::vector<int32_t> downstream, downstreamEdge, order;
+    std::vector<int32_t> downstream, downstreamEdge, order, lakeOutlet, lakeWetMembers;
+    std::vector<uint32_t> lakeMemberBegin, lakeMemberEnd;
     std::vector<double> discharge;
     std::vector<double> lakeVolumeM3;
     bool rains{};
@@ -25,10 +26,10 @@ struct RiverNetwork {
 
 struct RiverWorkspace {
     RiverNetwork flow;
-    std::vector<double> carried, filled, own, evaporation, marineHead, iceFlux;
+    std::vector<double> carried, filled, own, evaporation, marineHead, iceFlux, strataCutOffsetM;
     std::vector<std::pair<double, int32_t>> heap;
-    std::vector<uint8_t> visited;
-    std::vector<int32_t> lakeOf, pondOf, prevDownstream;
+    std::vector<uint8_t> visited, lakeVisited;
+    std::vector<int32_t> lakeOf, pondOf, prevDownstream, lakeBfsQueue;
     std::vector<LakeBasin> lakes;
     std::vector<SedimentLoad> load, marineMouthLoad, sinkRingSpill, hillDep, depositedLoad, transportedLoad;
     std::vector<double> marineMouthQ, prevMouthQ;
@@ -138,7 +139,7 @@ void channelGrainPassages(double dischargeM3Yr, double widthM, double reach, dou
 
 EntrainedLoad entrainRiverBed(HydrologyContext& ctx, size_t cell, double drop, double reach,
                               double discharge, double incomingDepositDepthM, double dtYears,
-                              tectonics::SurfaceExchange* exchange);
+                              tectonics::SurfaceExchange* exchange, RiverWorkspace* ws = nullptr);
 void routeFluvialCell(HydrologyContext& ctx, RiverWorkspace& ws, size_t i, int32_t below,
                       double dtYears, const SedimentLoad& incoming, tectonics::SurfaceExchange* transfers,
                       EntrainedLoad& entrained, SedimentLoad& outgoing, double& releasedWater);
@@ -149,10 +150,18 @@ void routeGlacialCell(HydrologyContext& ctx, RiverWorkspace& ws, size_t i, int32
                       EntrainedLoad& entrained, SedimentLoad& outgoing, double& releasedWater);
 
 std::array<double, GrainClassCount> coverGrainSharesAt(const HydrologyContext& ctx, size_t cell, bool basalt);
+tectonics::SurfaceCut cutCoverForHydrology(HydrologyContext& ctx, RiverWorkspace* ws, size_t cell,
+                                           double volume, SedimentLoad& outCoverLoad,
+                                           const std::array<double, GrainClassCount>* overrideShares = nullptr);
 void recordSurfaceGrainDeposit(HydrologyContext& ctx, size_t cell, double priorFelsic, double priorBasalt,
                                const SedimentLoad& dep);
 void depositRiverLoad(HydrologyContext& ctx, RiverWorkspace& ws, size_t i, int32_t below,
-                      const SedimentLoad& laid, tectonics::SurfaceExchange* transfers);
+                      const SedimentLoad& laid, std::span<tectonics::SurfaceExchange> exchange);
+double registerOpenLakeMembers(const HydrologyContext& ctx, RiverWorkspace& ws,
+                               int32_t outlet, int32_t lakeIndex, int32_t below,
+                               double overflow, bool settling);
+bool depositOpenLakeLoad(HydrologyContext& ctx, RiverWorkspace& ws, size_t outlet,
+                         const SedimentLoad& laid, std::span<tectonics::SurfaceExchange> exchange);
 void flushSinkRingSpill(HydrologyContext& ctx, RiverWorkspace& ws, std::span<tectonics::SurfaceExchange> exchange);
 void erodeHillslopes(HydrologyContext& ctx, RiverWorkspace& ws, std::span<const double> preCover,
                      double dtYears, std::span<tectonics::SurfaceExchange> exchange, double& releasedWater);

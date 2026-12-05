@@ -5,6 +5,7 @@
 #include "isostasy/type/TopographyState.hpp"
 #include "ocean/type/OceanState.hpp"
 #include "tectonics/type/CrustState.hpp"
+#include "tectonics/type/StructuralFabric.hpp"
 
 #include <span>
 
@@ -26,6 +27,7 @@ struct HydrologyContext {
     std::span<const float> iceThicknessM{};
     double lapseKelvinPerM{0.0065};
     double tropopauseKelvin{216.65};
+    const tectonics::StructuralFabric* fabric{nullptr};
 };
 
 } // namespace derivean::hydrology

@@ -207,11 +207,11 @@ TectonicsStepStatus stepTectonics(const TectonicsContext& ctx, double dtYears, L
                 }
             }
         }
-        { profile::ScopedTimer timer(prof ? &prof->crustTransportUs : nullptr); moveCrust(transportCtx, sc.flux, subDt, workers, false, false); }
-    }
-    if (maxOutflowFrac > 0.0 && !ctx.tectonics.fabric.faults.empty()) {
-        profile::ScopedTimer timer(prof ? &prof->crustTransportUs : nullptr);
-        advectFaults(transportCtx, dtYears, workers, false);
+        {
+            profile::ScopedTimer timer(prof ? &prof->crustTransportUs : nullptr);
+            if (moveCrust(transportCtx, sc.flux, subDt, workers, false, false) && !ctx.tectonics.fabric.faults.empty())
+                advectFaults(transportCtx, subDt, workers, false);
+        }
     }
 
     // Restore true kinematic surface divergence from the undeducted plate flux.

@@ -103,6 +103,15 @@ void shipFabricColumn(std::size_t idx, const OutgoingFaces& out,
         copyActiveFabricMemory(remMem, ws.stateFabricMem[idx], col.familyCount, col.strataCount);
 
     if (donorSupport > 0.0) {
+        std::array<double, MaxStratigraphicUnits> remStrataF{}, remStrataB{};
+        for (uint8_t k = 0; k < col.strataCount; ++k) {
+            const auto& u = ws.stateFabricMem[idx].strata[k];
+            const double w = ws.stateFabricMem[idx].strataWeight[k];
+            const double f = u.lithology == StratigraphicLithology::VolcanicFelsic ? 1.0
+                : u.lithology == StratigraphicLithology::VolcanicBasalt ? 0.0
+                : std::clamp(double(u.provenanceFelsicShare), 0.0, 1.0);
+            remStrataF[k] = w * f; remStrataB[k] = w * (1.0 - f);
+        }
         const double dFSed = donorCol.stock[FelsicSediment], dBSed = donorCol.stock[BasaltSediment];
         const double dFRock = donorCol.stock[Felsic], dBRock = donorCol.stock[Basalt];
         const double donorSed = dFSed + dBSed;
@@ -122,9 +131,7 @@ void shipFabricColumn(std::size_t idx, const OutgoingFaces& out,
                     if (rem.familyCount != 0)
                         splitFabricMemoryShare(ws.stateFabricMem[idx], remMem, ws.shippedFabricMem[edgeIdx],
                                                rem.familyCount, 0, famFrac, {});
-                } else {
-                    sf = {};
-                }
+                } else sf = {};
             } else {
                 const double pSed = outBuf[o].stock[FelsicSediment] + outBuf[o].stock[BasaltSediment];
                 const double fallback = drainAll ? 1.0
@@ -146,19 +153,14 @@ void shipFabricColumn(std::size_t idx, const OutgoingFaces& out,
                     || sFracs.felsicRock > 0.0 || sFracs.basaltRock > 0.0 || sFracs.fallback > 0.0;
                 if (famFrac > 0.0 || anyStrata) {
                     splitFabricCoreShare(rem, sf, famFrac);
-                    sf.familyCount = rem.familyCount;
-                    sf.strataCount = rem.strataCount;
+                    sf.familyCount = rem.familyCount; sf.strataCount = rem.strataCount;
                     splitFabricMemoryShare(ws.stateFabricMem[idx], remMem, ws.shippedFabricMem[edgeIdx],
-                                           rem.familyCount, rem.strataCount, famFrac, sFracs);
-                } else {
-                    sf = {};
-                }
+                                           rem.familyCount, rem.strataCount, famFrac, sFracs, &remStrataF, &remStrataB);
+                } else sf = {};
             }
             sf.tagSupport = pSup; sf.boundary = col.boundary; sf.regime = col.regime; sf.sourceNormal = col.sourceNormal;
         }
-    } else {
-        for (int o = 0; o < out.count; ++o) ws.shippedFabricCore[std::size_t(out.edge[o])] = {};
-    }
+    } else for (int o = 0; o < out.count; ++o) ws.shippedFabricCore[std::size_t(out.edge[o])] = {};
     if (!(remSupport > 0.0)) rem = {};
     rem.tagSupport = remSupport; rem.boundary = col.boundary; rem.regime = col.regime; rem.sourceNormal = col.sourceNormal;
     ws.remFabricCore[idx] = rem;
