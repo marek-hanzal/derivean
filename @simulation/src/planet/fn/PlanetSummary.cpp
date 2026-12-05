@@ -115,7 +115,9 @@ void resetPlanetPendingYears(Planet& planet) noexcept {
 bool hasPublishedSurface(const Planet& planet) noexcept {
     if (!planet.grid) return false;
     const size_t n = size_t(planet.grid->cells);
-    return !planet.ocean.seaSurfaceTemp.empty() && planet.ocean.seaSurfaceTemp.size() == n;
+    return planet.publishedSurfaceAgeYears >= 0.0
+        && planet.publishedSurfaceAgeYears == planet.time
+        && planet.ocean.seaSurfaceTemp.size() == n;
 }
 
 std::shared_ptr<const Planet> makeGlobePreviewSnapshot(const Planet& pl) {
@@ -125,6 +127,7 @@ std::shared_ptr<const Planet> makeGlobePreviewSnapshot(const Planet& pl) {
     snap->seed = pl.seed;
     snap->time = pl.time;
     snap->pendingYears = pl.pendingYears;
+    snap->publishedSurfaceAgeYears = pl.publishedSurfaceAgeYears;
     snap->ocean.seaLevel = pl.ocean.seaLevel;
     snap->ocean.surfaceWater = pl.ocean.surfaceWater;
     snap->ocean.oceanWet = pl.ocean.oceanWet;

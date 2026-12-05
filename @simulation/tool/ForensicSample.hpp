@@ -132,8 +132,10 @@ inline CellForensicSample sampleCellForensic(const planet::Planet& p, int cell,
             broadM = double(lf[0]) + double(lf[1]) + double(lf[2]) + double(lf[3]);
         }
         double channelM = 0.0;
-        if (lfPtr->channels && !lfPtr->channels->cuts.empty() && lfPtr->grid->coarse) {
-            const auto ch = channels::sampleChannelTerrain(*lfPtr->channels, *lfPtr->grid->coarse, tri, u, 0.0, coarseFace, 1.0);
+        if (lfPtr->channels && !lfPtr->channels->cuts.empty()) {
+            const auto ch = (!lfPtr->channels->supported.empty() && lfPtr->grid->coarse)
+                ? channels::sampleChannelTerrain(*lfPtr->channels, *lfPtr->grid->coarse, tri, u, 0.0, coarseFace, 1.0)
+                : channels::sampleStagedChannelTerrain(*lfPtr->channels, u, 0.0, 1.0);
             channelM = double(ch.layers[0]) + double(ch.layers[1]) + double(ch.layers[2]) + double(ch.layers[3]);
         }
         s.channelReliefM = channelM;

@@ -28,6 +28,7 @@ bool readPlanetCore(BinReader& r, const CheckpointHeader& header, Planet& p) {
     r.pod(p.time);
     r.pod(p.pendingYears);
     r.pod(p.nextStepYears);
+    r.pod(p.publishedSurfaceAgeYears);
     r.pod(p.ocean.seaLevel);
     r.pod(p.ocean.marineSourceCell);
     r.pod(p.ocean.surfaceWater);

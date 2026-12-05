@@ -162,15 +162,8 @@ Planet seekPlanet(const Planet& checkpoint, double time, core::Workers* workers,
     const bool changed = advanceGeology(planet, time, workers, onProgress, cancel, &elapsedYears);
     if (!cancel || !cancel->load(std::memory_order_relaxed)) {
         if (changed) {
-            // Beyond ~1e5 yr (>2e5 ocean mixed-layer relaxation timescales), prior SST/salinity
-            // memory decays below the 1e-5 solver tolerance; use exact equilibrium (dtSec=0) so
-            // deep-time seekPlanet matches evolvePlanet bit-for-bit while short resumes preserve SST.
-            constexpr double OceanEquilibriumYears = 1.0e5;
-            const double dtSec = elapsedYears < OceanEquilibriumYears
-                ? elapsedYears * astronomy::JulianYear
-                : 0.0;
-            publishSurfaceInternal(planet, workers, dtSec);
-        } else if (planet.lastGeologyStatus.committed && planet.ocean.seaSurfaceTemp.empty()) {
+            publishSurfaceForSeek(planet, true, elapsedYears, workers);
+        } else if (!hasPublishedSurface(planet)) {
             publishSurfaceInternal(planet, workers, 0.0);
         }
     }

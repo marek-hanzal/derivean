@@ -32,6 +32,11 @@ landform::LandformSample sampleChannelTerrain(const Channels& channels, const gr
                                               double footprintM, int32_t coarseFace = -1,
                                               double broadResolved = 1.0);
 
+// Read-only diagnostic exact-point sampler for live staged Channels before `indexChannels`
+// populates `supported`/`faceOffsets`/`widthM` (zero allocation, zero state mutation).
+landform::LandformSample sampleStagedChannelTerrain(const Channels& channels, geometry::Vec3 direction,
+                                                    double footprintM = 0.0, double broadResolved = 1.0);
+
 // Total and footprint-attenuated bulk rock volume (m^3 per layer) of analytical cuts owned by
 // `owner`, so broad landform compensation attenuates identically with the cuts.
 landform::OwnerChannelAttenuation attenuatedChannelBulkForOwner(const Channels& channels, int32_t owner, double footprintM);

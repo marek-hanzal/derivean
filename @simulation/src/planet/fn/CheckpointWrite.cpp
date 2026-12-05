@@ -26,6 +26,7 @@ std::vector<uint8_t> serializePlanet(const Planet& p, uint32_t physicsModelVersi
     w.pod(p.time);
     w.pod(p.pendingYears);
     w.pod(p.nextStepYears);
+    w.pod(p.publishedSurfaceAgeYears);
     w.pod(p.ocean.seaLevel);
     w.pod(p.ocean.marineSourceCell);
     w.pod(p.ocean.surfaceWater);

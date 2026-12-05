@@ -78,10 +78,12 @@ inline void printTraceJson(const TraceReport& r, const TraceObserver& obs,
         for (const auto& sd : t.stages) {
             stepStages.push_back({
                 {"id", sd.id}, {"parent", sd.parent}, {"sub", sd.sub},
-                {"eulDElevM", num(sd.eulDElevM)}, {"eulDFelsicKm", num(sd.eulDFelsicKm)}, {"eulDDamage", num(sd.eulDDamage)},
-                {"eulDLandformM", num(sd.eulDLandformM)}, {"eulDChannelM", num(sd.eulDChannelM)},
-                {"lagDElevM", num(sd.lagDElevM)}, {"lagDFelsicKm", num(sd.lagDFelsicKm)}, {"lagDDamage", num(sd.lagDDamage)},
-                {"lagDLandformM", num(sd.lagDLandformM)}, {"lagDChannelM", num(sd.lagDChannelM)},
+                {"eulDElevM", num(sd.eulDElevM)}, {"eulDFelsicKm", num(sd.eulDFelsicKm)},
+                {"eulDBasaltKm", num(sd.eulDBasaltKm)}, {"eulDSedKm", num(sd.eulDSedKm)},
+                {"eulDDamage", num(sd.eulDDamage)}, {"eulDLandformM", num(sd.eulDLandformM)}, {"eulDChannelM", num(sd.eulDChannelM)},
+                {"lagDElevM", num(sd.lagDElevM)}, {"lagDFelsicKm", num(sd.lagDFelsicKm)},
+                {"lagDBasaltKm", num(sd.lagDBasaltKm)}, {"lagDSedKm", num(sd.lagDSedKm)},
+                {"lagDDamage", num(sd.lagDDamage)}, {"lagDLandformM", num(sd.lagDLandformM)}, {"lagDChannelM", num(sd.lagDChannelM)},
             });
         }
         tl.push_back({

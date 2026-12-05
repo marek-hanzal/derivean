@@ -53,6 +53,27 @@ double channelRimWidth(const Channel& channel) {
     return width;
 }
 
+void accumulateChannelCut(const Channel& cut, double width, geometry::Vec3 direction,
+                          double footprintM, double broadResolved, landform::LandformSample& result) {
+    if (!(width > 0.0) || footprintM >= 2.0 * width) return;
+    // The narrow cut and its broad compensation represent zero net rock.
+    // Fade both toward the regional average using the matched broad * channel factor.
+    const double resolved = broadResolved * std::clamp(2.0 - footprintM / width, 0.0, 1.0);
+    for (int side = 0; side < 2; ++side) {
+        const auto local = channelWeights(cut, side, direction);
+        if (!local.inside) continue;
+        const auto profile = hydrology::sampleChannelProfile(local.bary, cut.fraction[size_t(side)]);
+        double depthSum = 0.0;
+        for (size_t layer = 0; layer < cut.depthM.size(); ++layer) {
+            result.layers[layer] += float(cut.depthM[layer] * resolved * profile.value);
+            depthSum += cut.depthM[layer];
+        }
+        for (size_t k = 0; k < local.gradient.size(); ++k)
+            result.gradient = result.gradient + local.gradient[k] * (depthSum * resolved * profile.gradient[k]);
+        break;
+    }
+}
+
 } // namespace
 
 ChannelWeights channelWeights(const Channel& channel, int side, geometry::Vec3 direction) {
@@ -153,25 +174,19 @@ landform::LandformSample sampleChannelTerrain(const Channels& channels, const gr
     const int32_t face = coarseFace >= 0 ? coarseFace : grid::coarseFaceOf(grid, coarse.v);
     for (uint32_t i = channels.faceOffsets[size_t(face)]; i < channels.faceOffsets[size_t(face) + 1]; ++i) {
         const uint32_t index = channels.faceIndices[i];
-        const auto& cut = channels.cuts[index];
-        const double width = channels.widthM[index];
-        if (!(width > 0.0) || footprintM >= 2.0 * width) continue;
-        // The narrow cut and its broad compensation represent zero net rock.
-        // Fade both toward the regional average using the matched broad * channel factor.
-        const double resolved = broadResolved * std::clamp(2.0 - footprintM / width, 0.0, 1.0);
-        for (int side = 0; side < 2; ++side) {
-            const auto local = channelWeights(cut, side, direction);
-            if (!local.inside) continue;
-            const auto profile = hydrology::sampleChannelProfile(local.bary, cut.fraction[size_t(side)]);
-            double depthSum = 0.0;
-            for (size_t layer = 0; layer < cut.depthM.size(); ++layer) {
-                result.layers[layer] += float(cut.depthM[layer] * resolved * profile.value);
-                depthSum += cut.depthM[layer];
-            }
-            for (size_t k = 0; k < local.gradient.size(); ++k)
-                result.gradient = result.gradient + local.gradient[k] * (depthSum * resolved * profile.gradient[k]);
-            break;
-        }
+        accumulateChannelCut(channels.cuts[index], channels.widthM[index], direction, footprintM, broadResolved, result);
+    }
+    return result;
+}
+
+landform::LandformSample sampleStagedChannelTerrain(const Channels& channels, geometry::Vec3 direction,
+                                                    double footprintM, double broadResolved) {
+    landform::LandformSample result;
+    if (!(broadResolved > 0.0) || channels.cuts.empty()) return result;
+    for (size_t i = 0; i < channels.cuts.size(); ++i) {
+        const auto& cut = channels.cuts[i];
+        const double width = i < channels.widthM.size() ? channels.widthM[i] : channelRimWidth(cut);
+        accumulateChannelCut(cut, width, direction, footprintM, broadResolved, result);
     }
     return result;
 }

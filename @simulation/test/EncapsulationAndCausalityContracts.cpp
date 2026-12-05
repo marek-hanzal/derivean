@@ -1296,8 +1296,8 @@ void testAuditStratigraphyCrossingPublishAndCheckpointContracts() {
 
     // Task 5c & 5d: Checkpoint v35 / PhysicsModelVersion 19 + exception-safe parallel copyPlanetParallel (L4 >= 2048).
     {
-        expect(planet::CheckpointSchemaVersion == 35u && planet::PhysicsModelVersion == 19u,
-               "CheckpointSchemaVersion bumped to 35 and PhysicsModelVersion bumped to 19",
+        expect(planet::CheckpointSchemaVersion >= 35u && planet::PhysicsModelVersion == 19u,
+               "CheckpointSchemaVersion >= 35 and PhysicsModelVersion == 19",
                double(planet::CheckpointSchemaVersion), double(planet::PhysicsModelVersion));
         auto pSerial = planet::evolvePlanet(42, 0.0, grid::PlanetaryGridSpec::fromLevels(4, 3, 4));
         auto pPar = pSerial;

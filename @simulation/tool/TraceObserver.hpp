@@ -40,8 +40,8 @@ struct TimelineStageDelta {
     std::string id;
     std::string parent;
     bool sub{false};
-    double eulDElevM{}, eulDFelsicKm{}, eulDDamage{}, eulDLandformM{}, eulDChannelM{};
-    double lagDElevM{}, lagDFelsicKm{}, lagDDamage{}, lagDLandformM{}, lagDChannelM{};
+    double eulDElevM{}, eulDFelsicKm{}, eulDBasaltKm{}, eulDSedKm{}, eulDDamage{}, eulDLandformM{}, eulDChannelM{};
+    double lagDElevM{}, lagDFelsicKm{}, lagDBasaltKm{}, lagDSedKm{}, lagDDamage{}, lagDLandformM{}, lagDChannelM{};
 };
 
 struct StepTimelineEntry {
@@ -85,6 +85,8 @@ struct TraceObserver final : planet::GeologyObserver {
             || std::abs(s.eulDLandformM) > 1e-6 || std::abs(s.lagDLandformM) > 1e-6
             || std::abs(s.eulDChannelM) > 1e-6 || std::abs(s.lagDChannelM) > 1e-6
             || std::abs(s.eulDFelsicKm) > 1e-7 || std::abs(s.lagDFelsicKm) > 1e-7
+            || std::abs(s.eulDBasaltKm) > 1e-7 || std::abs(s.lagDBasaltKm) > 1e-7
+            || std::abs(s.eulDSedKm) > 1e-7 || std::abs(s.lagDSedKm) > 1e-7
             || std::abs(s.eulDDamage) > 1e-6 || std::abs(s.lagDDamage) > 1e-6;
     }
 
@@ -157,8 +159,8 @@ struct TraceObserver final : planet::GeologyObserver {
             if (isSignificantDelta(src)) {
                 lastStepStages.push_back({
                     src.id, src.parent, src.isSubStage,
-                    src.eulDElevM, src.eulDFelsicKm, src.eulDDamage, src.eulDLandformM, src.eulDChannelM,
-                    src.lagDElevM, src.lagDFelsicKm, src.lagDDamage, src.lagDLandformM, src.lagDChannelM,
+                    src.eulDElevM, src.eulDFelsicKm, src.eulDBasaltKm, src.eulDSedKm, src.eulDDamage, src.eulDLandformM, src.eulDChannelM,
+                    src.lagDElevM, src.lagDFelsicKm, src.lagDBasaltKm, src.lagDSedKm, src.lagDDamage, src.lagDLandformM, src.lagDChannelM,
                 });
             }
             auto it = accum.find(key);

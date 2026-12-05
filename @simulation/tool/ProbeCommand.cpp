@@ -139,18 +139,10 @@ int probeCommand(const Arguments& args) {
         }
     }
     if (!args.has("no-publish")) {
-        if (changed) {
-            // Share seekPlanet/WorldLoader surface publish policy: preserve SST/salinity memory on short seeks.
-            constexpr double OceanEquilibriumYears = 1.0e5;
-            const double dtSec = elapsedYears < OceanEquilibriumYears ? elapsedYears * astronomy::JulianYear : 0.0;
-            planet::publishPlanetSurface(planet, &workers, dtSec);
-        } else {
-            // Exact checkpoint hit (or --no-advance): preserve the checkpoint's published surface identically to WorldLoader.
-            planet::resetPlanetPendingYears(planet);
-            planet::syncPlanetRotationClock(planet);
-            if (!planet::hasPublishedSurface(planet))
-                planet::publishPlanetSurface(planet, &workers, 0.0);
-        }
+        // Share the exact publish policy with seekPlanet and WorldLoader: preserve genuine
+        // epoch-matched published surfaces, publish stale/raw cadence checkpoints, and keep
+        // SST thermal memory on short forward seeks.
+        planet::publishSurfaceForSeek(planet, changed, elapsedYears, &workers);
     }
     if (completed) {
         if (const std::string savePath = args.text("save-checkpoint", ""); !savePath.empty())

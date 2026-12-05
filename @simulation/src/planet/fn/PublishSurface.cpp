@@ -1,6 +1,8 @@
 #include "planet/fn/SurfaceContext.hpp"
 #include "planet/fn/PlanetInternal.hpp"
+#include "planet/fn/WorldSnapshot.hpp"
 
+#include "astronomy/constant/Sky.hpp"
 #include "channels/fn/RiverWater.hpp"
 #include "hydrology/fn/Rivers.hpp"
 #include "ocean/fn/Marine.hpp"
@@ -51,12 +53,28 @@ void publishSurfaceInternal(Planet& planet, core::Workers* workers, double dtSec
         auto rctx = planetRiverWaterContext(planet);
         channels::fillRivers(rctx, riverFunding, 1.0, workers);
     }
+    planet.publishedSurfaceAgeYears = planet.time;
 }
 
 void publishPlanetSurface(Planet& planet, core::Workers* workers, double dtSec) {
     profile::StepProfile* prof = profile::activeProfile();
     profile::ScopedTimer timer(prof ? &prof->publishSurfaceUs : nullptr);
     publishSurfaceInternal(planet, workers, dtSec);
+}
+
+void publishSurfaceForSeek(Planet& planet, bool geologyAdvanced, double elapsedYears, core::Workers* workers) {
+    if (geologyAdvanced) {
+        // Beyond ~1e5 yr (>2e5 ocean mixed-layer relaxation timescales), prior SST/salinity
+        // memory decays below the 1e-5 solver tolerance; use exact equilibrium (dtSec=0) so
+        // deep-time seeks match evolvePlanet bit-for-bit while short resumes preserve SST.
+        constexpr double OceanEquilibriumYears = 1.0e5;
+        const double dtSec = elapsedYears < OceanEquilibriumYears ? elapsedYears * astronomy::JulianYear : 0.0;
+        publishPlanetSurface(planet, workers, dtSec);
+    } else {
+        resetPlanetPendingYears(planet);
+        syncPlanetRotationClock(planet);
+        if (!hasPublishedSurface(planet)) publishPlanetSurface(planet, workers, 0.0);
+    }
 }
 
 } // namespace derivean::planet

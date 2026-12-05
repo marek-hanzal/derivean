@@ -9,10 +9,12 @@
 #include "planet/fn/PlanetInternal.hpp"
 #include "planet/fn/PlanetWater.hpp"
 #include "planet/fn/SurfaceContext.hpp"
+#include "planet/fn/WorldSnapshot.hpp"
 #include "tectonics/fn/Crust.hpp"
 #include "terrain/fn/Terrain.hpp"
 #include "../tool/Arguments.hpp"
 #include "../tool/ForensicSample.hpp"
+#include "../tool/TraceObserver.hpp"
 
 #include <cmath>
 #include <cstdio>
@@ -349,6 +351,111 @@ void testCliArgumentsAndStagedLandformSampling() {
     const auto sB = forensic::sampleCellForensic(p, 0, uB, &staged);
     require(sA.landformReliefM > 80.0 && sB.landformReliefM < 10.0,
             "two positions in the same tectonic cell must sample distinct fine-grid relief at their actual coordinates");
+
+    // Verify unindexed staged channel cut attribution for both a NEW cut and a MOVED cut:
+    // channel depth must register under `landform.evolveChannels` (before `indexChannels`) and zero under `reconcile`.
+    auto makeCutAt = [](geometry::Vec3 center, double depthM) {
+        const geometry::Vec3 up = geometry::normalized(center);
+        const geometry::Vec3 ref = std::abs(up.z) < 0.9 ? geometry::Vec3{0, 0, 1} : geometry::Vec3{1, 0, 0};
+        const geometry::Vec3 east = geometry::normalized(geometry::cross(ref, up));
+        const geometry::Vec3 north = geometry::cross(up, east);
+        const double ang = 0.008; // ~50 km span, localized around one fine vertex inside cell 0
+        channels::Channel c{};
+        c.rim = {
+            geometry::normalized(up + north * ang),
+            geometry::normalized(up - north * ang),
+            geometry::normalized(up - east * ang),
+            geometry::normalized(up + east * ang),
+        };
+        c.fraction = {0.2, 0.2};
+        c.depthM = {depthM, 0.0, 0.0, 0.0};
+        return c;
+    };
+    const auto runChannelStep = [&](forensic::TraceObserver& obs, const std::shared_ptr<channels::Channels>& newCh) {
+        obs.onAttemptBegin(p, 1.0e6, 0);
+        planet::GeologyNodeEvent evEv{"landform.evolveChannels", "landform.advance", planet::GeologyNodeKind::Process, true, true, 0, 1.0e6, -1, &staged};
+        obs.beforeNode(p, evEv);
+        staged.channels = newCh; // unindexed: supported.empty() == true
+        obs.afterNode(p, evEv);
+        planet::GeologyNodeEvent evRec{"landform.reconcile", "landform.advance", planet::GeologyNodeKind::Process, true, true, 0, 1.0e6, -1, &staged};
+        obs.beforeNode(p, evRec);
+        if (newCh) channels::indexChannels(*p.grid, *newCh);
+        obs.afterNode(p, evRec);
+        obs.onAttemptEnd(p, true);
+    };
+    staged.relief.assign(staged.grid->centre.size(), {0.0f, 0.0f, 0.0f, 0.0f});
+    staged.channels.reset();
+    forensic::TraceObserver chObs;
+    chObs.eulerCell = 0; chObs.eulerU = uA;
+    chObs.lagCell = 0; chObs.lagU = uB;
+    auto chNew = std::make_shared<channels::Channels>();
+    chNew->cuts.push_back(makeCutAt(uA, 20.0));
+    runChannelStep(chObs, chNew);
+    require(chObs.accum.at("landform.evolveChannels").eulDChannelM < -10.0
+            && std::abs(chObs.accum.at("landform.evolveChannels").lagDChannelM) < 1e-6,
+            "new unindexed channel cut must attribute to evolveChannels at uA (and 0 at uB in same cell)");
+    require(std::abs(chObs.accum.at("landform.reconcile").eulDChannelM) < 1e-6,
+            "indexing unchanged cut in reconcile must record zero channel delta");
+
+    // Now MOVE the cut from uA to uB (still unindexed at evolveChannels end, indexed at reconcile):
+    forensic::TraceObserver moveObs;
+    moveObs.eulerCell = 0; moveObs.eulerU = uA;
+    moveObs.lagCell = 0; moveObs.lagU = uB;
+    auto chMoved = std::make_shared<channels::Channels>();
+    chMoved->cuts.push_back(makeCutAt(uB, 20.0));
+    runChannelStep(moveObs, chMoved);
+    require(moveObs.accum.at("landform.evolveChannels").eulDChannelM > 10.0
+            && moveObs.accum.at("landform.evolveChannels").lagDChannelM < -10.0,
+            "moved unindexed cut must register removal at uA and new incision at uB under evolveChannels");
+    require(std::abs(moveObs.accum.at("landform.reconcile").eulDChannelM) < 1e-6
+            && std::abs(moveObs.accum.at("landform.reconcile").lagDChannelM) < 1e-6,
+            "reconcile must not record fictitious infill or re-excavation when indexing moved cut");
+
+    // Verify basalt-only and sediment-only stages pass per-commit timeline filter and export exact deltas.
+    forensic::TraceObserver matObs;
+    matObs.eulerCell = 0; matObs.eulerU = uA;
+    matObs.lagCell = 0; matObs.lagU = uA;
+    const double cellAreaKm = p.grid->area[0] * 1000.0;
+    matObs.onAttemptBegin(p, 1.0e6, 0);
+    {
+        planet::GeologyNodeEvent evB{"magmatism.heatPipes", "tectonics_phase", planet::GeologyNodeKind::Process, false, true, 0, 1.0e6, -1, nullptr};
+        matObs.beforeNode(p, evB);
+        p.crust.basalt[0] += 0.25 * cellAreaKm;
+        matObs.afterNode(p, evB);
+        planet::GeologyNodeEvent evS{"aeolian.transportDry", "surface_dry", planet::GeologyNodeKind::Process, false, true, 0, 1.0e6, -1, nullptr};
+        matObs.beforeNode(p, evS);
+        p.crust.sediment[0] += 0.125 * cellAreaKm;
+        matObs.afterNode(p, evS);
+    }
+    matObs.onAttemptEnd(p, true);
+    require(matObs.lastStepStages.size() == 2
+            && std::abs(matObs.lastStepStages[0].eulDBasaltKm - 0.25) < 1e-6
+            && std::abs(matObs.lastStepStages[1].eulDSedKm - 0.125) < 1e-6,
+            "basalt-only and sediment-only stages must be retained in sparse per-commit timeline with exact deltas");
+
+    // Verify raw cadence checkpoint (stale publishedSurfaceAgeYears) vs published exact-hit checkpoint round-trip.
+    planet::Planet pBase = planet::evolvePlanet(42, 0.0, grid::PlanetaryGridSpec{2, 2, 4});
+    require(planet::hasPublishedSurface(pBase) && pBase.publishedSurfaceAgeYears == 0.0,
+            "fresh evolvePlanet(t=0) must mark publishedSurfaceAgeYears == 0");
+    planet::Planet pRaw = pBase;
+    pRaw.time = 5.0e6; // simulates raw cadence checkpoint saved mid-evolution before publishSurfaceInternal
+    const auto rawRt = planet::deserializePlanet(planet::serializePlanet(pRaw));
+    require(rawRt.has_value() && !planet::hasPublishedSurface(*rawRt),
+            "raw cadence checkpoint with stale publishedSurfaceAgeYears must NOT report hasPublishedSurface");
+    planet::Planet pRawPub = *rawRt;
+    planet::publishSurfaceForSeek(pRawPub, false, 0.0);
+    require(planet::hasPublishedSurface(pRawPub) && pRawPub.publishedSurfaceAgeYears == 5.0e6,
+            "publishSurfaceForSeek must publish stale raw cadence checkpoint and stamp publishedSurfaceAgeYears");
+
+    planet::Planet pExact = pRawPub;
+    pExact.ocean.seaSurfaceTemp[0] = 311.25f; // distinct non-equilibrium published SST marker
+    const auto exactRt = planet::deserializePlanet(planet::serializePlanet(pExact));
+    require(exactRt.has_value() && planet::hasPublishedSurface(*exactRt),
+            "published checkpoint round-trip must retain publishedSurfaceAgeYears == time");
+    planet::Planet pExactAfter = *exactRt;
+    planet::publishSurfaceForSeek(pExactAfter, false, 0.0);
+    require(pExactAfter.ocean.seaSurfaceTemp[0] == 311.25f,
+            "exact-hit publishSurfaceForSeek must preserve already-published surface without zero-time overwrite");
 }
 
 } // namespace

@@ -49,6 +49,7 @@ struct Planet {
     double time{};                            // yr since planet formation (0 = molten Hadean)
     double pendingYears{};                    // yr accumulated during real-time play toward next geological update
     double nextStepYears{};                   // cached interval for this committed state, zero before evaluation
+    double publishedSurfaceAgeYears{-1.0};    // committed planet.time owning the published surface (-1 = unpublished)
     double primitiveSilicaMassFraction{0.45}; // bulk silicate mantle seeded at planet formation
 
     // Shared immutable multi-resolution geometry and mantle-to-cell coupling caches.
