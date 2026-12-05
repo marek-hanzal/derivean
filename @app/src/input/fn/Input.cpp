@@ -85,6 +85,10 @@ void handleInputEvent(InputState& in, const SDL_Event& ev, SDL_Window* window,
             return;
         }
         if (in.menuOpen) return;
+        if (key == SDLK_F8) {
+            in.copyLocatorRequested = true;
+            return;
+        }
         if (in.globeOpen) {
             const bool inspector = (in.globeMode == GlobeMode::Inspector);
             switch (key) {

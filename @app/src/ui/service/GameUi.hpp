@@ -53,6 +53,7 @@ struct UiCallbacks {
     std::function<void()> onResumeEvolution;
     std::function<void(double)> onStepEvolutionAge;
     std::function<void()> onLandAuto;
+    std::function<std::string(uint64_t, double)> onFindNearestCheckpoint;
 };
 
 // Manages the embedded RmlUi HUD, loading overlay, F3 diagnostics, and Pause/World/Clock menu.
@@ -77,6 +78,9 @@ public:
                 const LoadProgress* loadProgress = nullptr,
                 bool hasPlanetMesh = false);
     void render(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* swapchain, uint32_t pxW, uint32_t pxH);
+
+    // Formats and copies a single-line `terra probe` diagnostic locator to the system clipboard.
+    std::string copyDiagnosticLocator();
 
 private:
     class EventFnListener final : public Rml::EventListener {
@@ -159,7 +163,7 @@ private:
     uint32_t lastW_{};
     uint32_t lastH_{};
     float lastScale_{1.0f};
-    double lastHudRefresh_{};
+    double lastHudRefresh_{-1.0};
     double lastEvoRefresh_{-1.0};
     LoaderPhase lastEvoPhase_{LoaderPhase::Idle};
     bool lastEvoStopReq_{false};
@@ -170,6 +174,12 @@ private:
     uint64_t lastEventSeed_{0};
     uint64_t lastEventTailId_{0};
     double lastEventTailAge_{-1.0};
+    bool hasDiagTarget_{false};
+    uint64_t lastDiagSeed_{42};
+    double lastDiagAge_{4.6e9};
+    double lastDiagLat_{0.0};
+    double lastDiagLon_{0.0};
+    double copyToastUntilSec_{-1.0};
 };
 
 } // namespace derivean::app

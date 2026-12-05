@@ -240,6 +240,9 @@ int main(int argc, char** argv) {
         startPlanetLoad(nextSeed == 0 ? 1 : nextSeed, nextAge, /*forceReadDiskCache=*/true);
     };
     uiCb.onQuerySavedWorlds = [&] { return loader.listSavedWorlds(); };
+    uiCb.onFindNearestCheckpoint = [&](uint64_t seed, double age) {
+        return loader.findNearestCheckpointPath(seed, age).string();
+    };
     uiCb.onJumpToSeasonDay = [&](double targetDay) {
         double deltaDays = targetDay - lastDayOfYear;
         if (deltaDays <= 1.0) deltaDays += 365.2422;
@@ -510,6 +513,10 @@ int main(int argc, char** argv) {
         const derivean::app::LoadProgress loadProg = loader.progress();
         ui.update(framePtr, planetPtr, stormsPtr, eventsPtr, impactsPtr, inspPtr, input, renderer.diagnostics(), audio.stats(), worldSeed, worldAge,
                   smoothFps, smoothMs, uint32_t(pxW), uint32_t(pxH), pixelScale, &loadProg, renderer.hasPlanetMesh());
+        if (input.copyLocatorRequested) {
+            input.copyLocatorRequested = false;
+            ui.copyDiagnosticLocator();
+        }
 
         renderer.renderFrame(framePtr, camIn, rOpts, dt,
                              [&](SDL_GPUCommandBuffer* cmdBuf, SDL_GPUTexture* swap, uint32_t sw, uint32_t sh) {

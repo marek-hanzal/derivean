@@ -1,4 +1,4 @@
-// Cohesive disk checkpoint store: atomic save, LRU file/byte pruning, verified loadNearest, and saved-world listing (278 lines).
+// Cohesive disk checkpoint store: atomic save, LRU file/byte pruning, verified loadNearest, nearest path lookup, and saved-world listing (305 lines).
 #include "runtime/service/CheckpointStore.hpp"
 
 #include "planet/fn/Checkpoint.hpp"
@@ -173,6 +173,33 @@ std::shared_ptr<const planet::Planet> CheckpointStore::loadNearest(
         }
     }
     return nullptr;
+}
+
+std::filesystem::path CheckpointStore::findNearestPath(
+    uint64_t seed, double maxAgeYears, grid::PlanetaryGridSpec gridSpec) const {
+    if (!std::isfinite(maxAgeYears)) return {};
+    std::lock_guard lock(mutex_);
+    std::error_code ec;
+    if (!std::filesystem::exists(dir_, ec) || ec) return {};
+    std::filesystem::path bestPath;
+    double bestAge = -1.0;
+    std::vector<uint8_t> headerBuf;
+    for (const auto& entry : std::filesystem::directory_iterator(dir_, ec)) {
+        if (ec) break;
+        if (!entry.is_regular_file(ec) || ec) { ec.clear(); continue; }
+        const std::filesystem::path& p = entry.path();
+        if (p.extension() != ".drvc") continue;
+        const uintmax_t fileSize = entry.file_size(ec);
+        if (ec || fileSize < planet::CheckpointHeaderBytes) { ec.clear(); continue; }
+        if (!readFileBytes(p, headerBuf, planet::CheckpointHeaderBytes)) continue;
+        const auto hdr = planet::peekCheckpoint(headerBuf);
+        if (!hdr || hdr->seed != seed || hdr->gridSpec != gridSpec) continue;
+        if (hdr->physicsModelVersion != planet::PhysicsModelVersion) continue;
+        if (fileSize < planet::CheckpointHeaderBytes + hdr->compressedBytes) continue;
+        if (!(hdr->ageYears <= maxAgeYears + 1.0)) continue;
+        if (hdr->ageYears > bestAge) { bestAge = hdr->ageYears; bestPath = p; }
+    }
+    return bestPath;
 }
 
 std::vector<SavedWorldInfo> CheckpointStore::listSavedWorlds(grid::PlanetaryGridSpec gridSpec) const {

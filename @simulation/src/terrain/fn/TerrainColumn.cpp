@@ -29,17 +29,18 @@ double thickness(const grid::IcoGrid& grid, const std::vector<double>& amount, c
 
 } // namespace
 
-TerrainColumn sampleTerrain(const TerrainContext& ctx, geometry::Vec3 unitDir, int32_t* cellHint, double filterMeters) {
+TerrainColumn sampleTerrain(const TerrainContext& ctx, geometry::Vec3 unitDir, int32_t* cellHint,
+                            double filterMeters, TerrainBreakdown* breakdown) {
     const geometry::Vec3 u = normalized(unitDir);
     const grid::IcoGrid& grid = ctx.grid;
     int32_t coarseFace = -1;
     const grid::TriangleSample tri = grid::locateTriangleUnit(grid, u, cellHint ? *cellHint : -1, &coarseFace);
     if (cellHint) *cellHint = tri.v[0];
-    return sampleTerrain(ctx, tri, u, filterMeters, coarseFace);
+    return sampleTerrain(ctx, tri, u, filterMeters, coarseFace, breakdown);
 }
 
 TerrainColumn sampleTerrain(const TerrainContext& ctx, const grid::TriangleSample& tri, geometry::Vec3 unitDir,
-                            double filterMeters, int32_t coarseFace) {
+                            double filterMeters, int32_t coarseFace, TerrainBreakdown* breakdown) {
     const geometry::Vec3 u = normalized(unitDir);
     const grid::IcoGrid& grid = ctx.grid;
     const int vertex = int(std::max_element(tri.w.begin(), tri.w.end()) - tri.w.begin());
@@ -50,6 +51,12 @@ TerrainColumn sampleTerrain(const TerrainContext& ctx, const grid::TriangleSampl
 
     TerrainColumn column;
     column.ground = grid::sampleField(ctx.topography.elevation, tri);
+    if (breakdown) {
+        *breakdown = TerrainBreakdown{};
+        breakdown->dominantCell = cell;
+        breakdown->primordial = primordial;
+        breakdown->macroElevationM = column.ground;
+    }
     column.seaLevel = ctx.ocean.seaLevel;
     column.geotherm = grid::sampleField(ctx.crust.geotherm, tri);
     column.digFloor = grid::sampleField(ctx.crust.digFloor, tri);
@@ -61,6 +68,17 @@ TerrainColumn sampleTerrain(const TerrainContext& ctx, const grid::TriangleSampl
     // and Moho align identically with mechanical column load (0 m mismatch).
     const bool canEvalLoad = !primordial && ctx.mantleTemp.size() == size_t(grid.cells)
                           && ctx.topography.elevation.size() == size_t(grid.cells);
+    if (breakdown && canEvalLoad) {
+        const tectonics::ColumnLoad cl = tectonics::columnLoadAt(ctx.columnLoadView(), size_t(cell));
+        breakdown->hasColumnLoad = true;
+        breakdown->columnLoadCrustM = cl.crustM;
+        breakdown->columnLoadAiryM = cl.airyM;
+        breakdown->columnLoadBasaltDensityKgM3 = cl.basaltDensityKgM3;
+        breakdown->columnLoadExcessKgM2 = cl.sinking.excessKgM2;
+        breakdown->columnLoadThermalExcessKgM2 = cl.sinking.thermalExcessKgM2;
+        breakdown->columnLoadEclogiteExcessKgM2 = cl.sinking.eclogiteExcessKgM2;
+        breakdown->columnLoadContinental = cl.sinking.continental;
+    }
     column.basaltM = 0.0;
     for (int k = 0; k < 3; ++k) {
         if (tri.w[k] <= 0.0) continue;
@@ -100,6 +118,7 @@ TerrainColumn sampleTerrain(const TerrainContext& ctx, const grid::TriangleSampl
             compactedCover += tri.w[k] * petrology::compactSedimentColumn(felSolidM, basSolidM, 0.0).compactedThicknessM;
         }
         column.cover = compactedCover;
+        if (breakdown) breakdown->compactedSedimentM = compactedCover;
         if (ctx.landform) {
             const auto detail = geomorphology::sampleLandform(*ctx.landform, tri, u, filterMeters, coarseFace);
             const double dFelsic = std::max(-column.felsicM, double(detail.layers[0]));
@@ -110,6 +129,7 @@ TerrainColumn sampleTerrain(const TerrainContext& ctx, const grid::TriangleSampl
             column.cover += dCover;
             column.ground += dFelsic + dBasalt + dCover;
             gradient = gradient + detail.gradient;
+            if (breakdown) { breakdown->landformDFelsicM = dFelsic; breakdown->landformDBasaltM = dBasalt; breakdown->landformDCoverM = dCover; }
         }
     }
     const auto water = landform::evaluateMarineStillWater(ctx.ocean, ctx.hydrology, tri);
@@ -144,6 +164,7 @@ TerrainColumn sampleTerrain(const TerrainContext& ctx, const grid::TriangleSampl
             column.ground += impact.offset * craterScale;
             gradient = gradient + impact.grad * craterScale;
             column.impactHeatK = impact.residualHeatK;
+            if (breakdown) breakdown->impactOffsetM = impact.offset * craterScale;
         }
     }
     column.slope = length(gradient - u * dot(gradient, u));
@@ -195,6 +216,7 @@ TerrainColumn sampleTerrain(const TerrainContext& ctx, const grid::TriangleSampl
             column.cover = iceM;
             column.surface = material::Material::Ice;
             if (column.freshwaterLevel <= column.ground) column.freshwaterLevel = ocean::DryWaterLevel;
+            if (breakdown) breakdown->glacierIceM = iceM;
         }
     }
     column.preVolcanicSurface = column.surface;
@@ -205,13 +227,16 @@ TerrainColumn sampleTerrain(const TerrainContext& ctx, const grid::TriangleSampl
     }
     const double naturalBed = column.ground;
     applyVolcanicDeposit(column, ctx.volcanicDeposits, u, filterMeters, gradient);
+    if (breakdown) breakdown->volcanicDepositOffsetM = column.ground - naturalBed;
     if (!primordial && waterSurface(column) == ocean::DryWaterLevel && ctx.riverWater) {
         const auto channel = channels::sampleRiver({ctx.grid, ctx.landform, ctx.riverWater}, tri, u, filterMeters, coarseFace);
         if (channel.depthM > 0.0 && naturalBed + channel.depthM > column.ground) {
             column.riverLevel = naturalBed + channel.depthM;
             column.riverVelocity = channel.velocity;
+            if (breakdown) breakdown->riverDepthM = channel.depthM;
         }
     }
+    if (breakdown) breakdown->finalGroundM = column.ground;
     return column;
 }
 

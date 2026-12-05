@@ -7,6 +7,7 @@
 #include "petrology/constant/Crust.hpp"
 #include "petrology/constant/Silicate.hpp"
 #include "physics/constant/Earth.hpp"
+#include "profile/fn/StageTrace.hpp"
 #include "profile/fn/StepProfile.hpp"
 #include "rheology/fn/Rheology.hpp"
 #include "rheology/type/LidState.hpp"
@@ -51,6 +52,7 @@ TectonicsStepStatus stepTectonics(const TectonicsContext& ctx, double dtYears, L
 
     {
         profile::ScopedTimer timer(prof ? &prof->rheologyUs : nullptr);
+        profile::ScopedStageTrace trace("tectonics.rheology", "tectonics.step");
         solvePlateRheology(ctx, dtYears, lidHeat, workers, sc);
     }
     status.rheologyForceError = ctx.tectonics.lastForceError;
@@ -58,13 +60,13 @@ TectonicsStepStatus stepTectonics(const TectonicsContext& ctx, double dtYears, L
     if (!status.rheologyConverged) { status.ok = false; status.nonFinite = !std::isfinite(ctx.tectonics.lastForceError); return status; }
     ctx.tectonics.nucleated = ctx.lithosphereM > 0.0;
     if (dtYears <= 0.0) return status;
-    remeltOpenCrust({*ctx.grid, ctx.crust, ctx.lid, ctx.tectonics, ctx.lithosphereM,
-                     ctx.interiorBasalt, ctx.interiorFelsic, ctx.water});
+    { profile::ScopedStageTrace trace("tectonics.remelt", "tectonics.step"); remeltOpenCrust({*ctx.grid, ctx.crust, ctx.lid, ctx.tectonics, ctx.lithosphereM, ctx.interiorBasalt, ctx.interiorFelsic, ctx.water}); }
     const SubductionContext subCtx = subductionViewFor(ctx);
     if (!ctx.tectonics.nucleated) {
         ctx.tectonics.slabPullMass.clear(); ctx.tectonics.slabThermalDeficitJ.clear();
         if (!ctx.tectonics.underthrust.empty()) {
             profile::ScopedTimer timer(prof ? &prof->subductionUs : nullptr);
+            profile::ScopedStageTrace trace("tectonics.subduction", "tectonics.step");
             subductCrustInto(subCtx, dtYears, ctx.tectonics.arcSupply, workers, {}, sc.plate.openedCells,
                              {}, {}, nullptr, sc.subduction.get(), {}, true, {}, true, false, outRuptures);
         }
@@ -112,11 +114,8 @@ TectonicsStepStatus stepTectonics(const TectonicsContext& ctx, double dtYears, L
     };
     if (workers && edgeCount >= 8192) workers->parallelFor(edgeCount, computeClosing, 4096);
     else computeClosing(0, edgeCount);
-
-    const double tp = ctx.mantlePotentialKelvin;
-    const double ts = ctx.surfaceKelvin;
-    const double lidBottomK = std::min(petrology::PrimordialSolidusK, tp);
-    const double deltaTLid = std::max(0.0, tp - 0.5 * (ts + lidBottomK));
+    const double tp = ctx.mantlePotentialKelvin, ts = ctx.surfaceKelvin;
+    const double deltaTLid = std::max(0.0, tp - 0.5 * (ts + std::min(petrology::PrimordialSolidusK, tp)));
     constexpr double StandardOceanBasaltM = 7000.0;
     const double thermalScale = petrology::MantleDensity * petrology::SilicateHeatCapacity * deltaTLid;
     const double subDrained = -core::exact::expm1(-subDt / DeepSlabResidenceYears);
@@ -184,6 +183,7 @@ TectonicsStepStatus stepTectonics(const TectonicsContext& ctx, double dtYears, L
         }
         {
             profile::ScopedTimer timer(prof ? &prof->subductionUs : nullptr);
+            profile::ScopedStageTrace trace("tectonics.subduction", "tectonics.step", s);
             subductCrustInto(subCtx, subDt, sc.totalArc, workers, flow.compression, sc.plate.openedCells,
                              sc.flux, flow.localizedClosing, &sc.stepEdgeSlip, sc.subduction.get(),
                              s == 0 ? std::span<const ColumnLoad>(sc.plate.columnLoads) : std::span<const ColumnLoad>{},
@@ -202,15 +202,15 @@ TectonicsStepStatus stepTectonics(const TectonicsContext& ctx, double dtYears, L
                     const double newVol = newSlabs[k];
                     if (!(newVol > 0.0)) { deficits[k] = 0.0; continue; }
                     const double deliveredVol = std::max(0.0, newVol - oldSlabs[k] * keep);
-                    const double perM3 = pathRate[k] > 0.0 ? pathRate[k] : cellRate;
-                    deficits[k] = deficits[k] * keep + deliveredVol * perM3;
+                    deficits[k] = deficits[k] * keep + deliveredVol * (pathRate[k] > 0.0 ? pathRate[k] : cellRate);
                 }
             }
         }
         {
             profile::ScopedTimer timer(prof ? &prof->crustTransportUs : nullptr);
-            if (moveCrust(transportCtx, sc.flux, subDt, workers, false, false) && !ctx.tectonics.fabric.faults.empty())
-                advectFaults(transportCtx, subDt, workers, false);
+            bool moved = false;
+            { profile::ScopedStageTrace trace("tectonics.moveCrust", "tectonics.step", s); moved = moveCrust(transportCtx, sc.flux, subDt, workers, false, false); }
+            if (moved && !ctx.tectonics.fabric.faults.empty()) { profile::ScopedStageTrace trace("tectonics.advectFaults", "tectonics.step", s); advectFaults(transportCtx, subDt, workers, false); }
         }
     }
 
@@ -231,19 +231,18 @@ TectonicsStepStatus stepTectonics(const TectonicsContext& ctx, double dtYears, L
         if (workers && grid.cells >= 4096) workers->parallelFor(grid.cells, restoreDiv, 512);
         else restoreDiv(0, grid.cells);
     }
-    recordStepMegathrustQuake(ctx.grid.get(), ctx.lid, ctx.lithosphereM, ctx.ageYears,
-                              ctx.magmaOceanClosed, sc.stepEdgeSlip, workers, outRuptures);
-    updateFaultPlasticSlip(ctx, dtYears, flow, sc.edgeClosing, workers);
+    recordStepMegathrustQuake(ctx.grid.get(), ctx.lid, ctx.lithosphereM, ctx.ageYears, ctx.magmaOceanClosed, sc.stepEdgeSlip, workers, outRuptures);
+    { profile::ScopedStageTrace trace("tectonics.plasticSlip", "tectonics.step"); updateFaultPlasticSlip(ctx, dtYears, flow, sc.edgeClosing, workers); }
     ctx.tectonics.arcSupply.swap(sc.totalArc);
     {
         profile::ScopedTimer timer(prof ? &prof->crustExchangeUs : nullptr);
-        exchangeCrust({grid, ctx.crust, ctx.lid, ctx.tectonics, ctx.ocean, ctx.elevation,
-                       ctx.freshwaterCellM3, ctx.freshwaterLevel, ctx.freshwaterVolume, ctx.mantleTemp,
-                       ctx.ageYears, ctx.surfaceKelvin, ctx.surfaceThermalResponse, ctx.mantlePotentialKelvin,
-                       ctx.surfacePressurePa, ctx.boilingKelvin, ctx.lithosphereM, ctx.interiorBasalt, ctx.water},
-                      dtYears, workers);
+        profile::ScopedStageTrace trace("tectonics.exchangeCrust", "tectonics.step");
+        exchangeCrust({grid, ctx.crust, ctx.lid, ctx.tectonics, ctx.ocean, ctx.elevation, ctx.freshwaterCellM3,
+                       ctx.freshwaterLevel, ctx.freshwaterVolume, ctx.mantleTemp, ctx.ageYears, ctx.surfaceKelvin,
+                       ctx.surfaceThermalResponse, ctx.mantlePotentialKelvin, ctx.surfacePressurePa,
+                       ctx.boilingKelvin, ctx.lithosphereM, ctx.interiorBasalt, ctx.water}, dtYears, workers);
     }
-    updateStructuralFabric(ctx, dtYears, sc.stepEdgeSlip, workers);
+    { profile::ScopedStageTrace trace("tectonics.structuralFabric", "tectonics.step"); updateStructuralFabric(ctx, dtYears, sc.stepEdgeSlip, workers); }
     return status;
 }
 

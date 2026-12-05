@@ -201,7 +201,10 @@
         <div class="globe-card">
             <div class="globe-head">
                 <span class="section-label" style="margin-top: 0;">LOCATION</span>
-                <span id="globe-subject" class="badge">PLAYER</span>
+                <div style="display: flex; align-items: center; gap: 6dp;">
+                    <button id="btn-copy-locator" class="chip">Copy Terra (F8)</button>
+                    <span id="globe-subject" class="badge">PLAYER</span>
+                </div>
             </div>
             <div id="globe-readout" class="globe-readout mono">0.00°N 0.00°E</div>
         </div>

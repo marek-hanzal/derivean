@@ -25,6 +25,8 @@ struct GeologicalStepBuffers {
 GeologyStepStatus commitTransactionalStep(Planet& committed, double requestedDtYears,
                                           core::Workers* workers,
                                           GeologicalStepBuffers& buffers,
-                                          const std::atomic<bool>* cancel = nullptr);
+                                          const std::atomic<bool>* cancel = nullptr,
+                                          const CompiledGeologyPipeline* pipeline = nullptr,
+                                          GeologyObserver* observer = nullptr);
 
 } // namespace derivean::planet

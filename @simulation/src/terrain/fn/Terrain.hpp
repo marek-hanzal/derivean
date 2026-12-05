@@ -1,5 +1,6 @@
 #pragma once
 
+#include "terrain/type/TerrainBreakdown.hpp"
 #include "terrain/type/TerrainColumn.hpp"
 #include "terrain/type/TerrainContext.hpp"
 
@@ -25,9 +26,10 @@ double snowCover(double tempK, double aboveSea, double slope, double precip);
 // Lock-free terrain column evaluation on S^2.
 // `filterMeters` > 0 applies smooth analytic Nyquist low-pass filtering for coarse LOD grids.
 TerrainColumn sampleTerrain(const TerrainContext& ctx, geometry::Vec3 unitDir, int32_t* cellHint = nullptr,
-                            double filterMeters = 0.0);
+                            double filterMeters = 0.0, TerrainBreakdown* breakdown = nullptr);
 TerrainColumn sampleTerrain(const TerrainContext& ctx, const grid::TriangleSample& tri, geometry::Vec3 unitDir,
-                            double filterMeters = 0.0, int32_t coarseFace = -1);
+                            double filterMeters = 0.0, int32_t coarseFace = -1,
+                            TerrainBreakdown* breakdown = nullptr);
 
 // Solid terrain material at `(unitDir, altitude)` from a pre-evaluated terrain column (Air above ground).
 material::Material solidAt(const TerrainColumn& col, geometry::Vec3 unitDir, double altitude);

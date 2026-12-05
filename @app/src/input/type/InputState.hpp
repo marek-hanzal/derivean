@@ -37,6 +37,7 @@ struct InputState {
 
     bool showPerf{false};
     bool showInspect{false};
+    bool copyLocatorRequested{false};
     bool zoomHold{false};
     derivean::render::FlashlightMode flashlight{derivean::render::FlashlightMode::Off};
 

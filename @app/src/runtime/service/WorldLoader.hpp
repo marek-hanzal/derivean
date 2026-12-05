@@ -74,6 +74,11 @@ public:
     // Enumerates valid saved worlds on disk matching the production grid & physics version.
     [[nodiscard]] std::vector<SavedWorldInfo> listSavedWorlds() const { return store_.listSavedWorlds(); }
 
+    // Locates the newest on-disk `.drvc` checkpoint path for `(seed, maxAgeYears)` for forensic handoff.
+    [[nodiscard]] std::filesystem::path findNearestCheckpointPath(uint64_t seed, double maxAgeYears) const {
+        return store_.findNearestPath(seed, maxAgeYears);
+    }
+
     // Finishes the current committed geological step, publishes surface & full-detail globe mesh,
     // persists a disk checkpoint, and pauses in `PausedOnGlobe` without landing.
     void requestStop();

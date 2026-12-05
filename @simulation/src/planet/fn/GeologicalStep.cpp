@@ -1,247 +1,210 @@
+#include "planet/fn/GeologicalStepInternal.hpp"
 #include "planet/fn/SurfaceContext.hpp"
-#include "planet/fn/PlanetInternal.hpp"
 
 #include "carbon/fn/Carbon.hpp"
-#include "coast/fn/CoastErosion.hpp"
-#include "aeolian/fn/AeolianWind.hpp"
-#include "geomorphology/fn/Landform.hpp"
 #include "channels/fn/RiverWater.hpp"
-#include "hydrology/fn/Rivers.hpp"
+#include "geomorphology/fn/Landform.hpp"
 #include "impacts/fn/Impacts.hpp"
 #include "magmatism/fn/HeatPipes.hpp"
 #include "mantle/fn/Mantle.hpp"
 #include "mantle/fn/SilicateThermal.hpp"
 #include "ocean/fn/Marine.hpp"
-#include "ocean/fn/SeaLevel.hpp"
 #include "planet/fn/DeepEarthContext.hpp"
 #include "planet/fn/PlanetEvolution.hpp"
 #include "planet/fn/PlanetHeat.hpp"
+#include "profile/fn/StageTrace.hpp"
 #include "tectonics/fn/Crust.hpp"
-#include "tectonics/fn/CrustWater.hpp"
 #include "tectonics/fn/Tectonics.hpp"
 #include "weather/fn/Climate.hpp"
 
 #include <algorithm>
-#include <cmath>
 #include <limits>
 #include <span>
 #include <utility>
 #include <vector>
 
 namespace derivean::planet {
+namespace {
+
+using detail::GeologyStepContext;
+using detail::NodeIdx;
+using detail::StepRunner;
+
+struct ObserverStageBridge final : profile::StageTraceSink {
+    ObserverStageBridge(const Planet* p, GeologyObserver* obs, double dt) noexcept : planet(p), observer(obs), dtYears(dt) {}
+    const Planet* planet{nullptr};
+    GeologyObserver* observer{nullptr};
+    double dtYears{0.0};
+
+    void onStageBegin(std::string_view stageId, std::string_view parentId, int substep) noexcept override {
+        if (!observer || !planet) return;
+        observer->beforeNode(*planet, {stageId, parentId, GeologyNodeKind::Process, true, true, 0, dtYears, substep});
+    }
+    void onStageEnd(std::string_view stageId, std::string_view parentId, uint64_t elapsedUs, int substep) noexcept override {
+        if (!observer || !planet) return;
+        observer->afterNode(*planet, {stageId, parentId, GeologyNodeKind::Process, true, true, elapsedUs, dtYears, substep});
+    }
+};
+
+} // namespace
 
 GeologicalStepAttempt runGeologicalStep(Planet& planet, double dtYears, core::Workers* workers,
                                         tectonics::TectonicsScratch* tectonicsScratch,
                                         spectral::SpectralWorkspace* spectralWs,
                                         MantleFeedbackScratch& feedback,
-                                        GeologyFaultKind fault) {
+                                        GeologyFaultKind fault,
+                                        const CompiledGeologyPipeline* pipelinePtr,
+                                        GeologyObserver* observer) {
+    if (pipelinePtr && (!pipelinePtr->valid || !pipelinePtr->canonical)) {
+        return {false, GeologyFailureReason::NonFiniteState};
+    }
+    const CompiledGeologyPipeline& plan = pipelinePtr ? *pipelinePtr : defaultGeologyPipeline();
+    assert(detail::verifyNodeIdxAlignment(plan));
     GeologicalStepAttempt attempt{};
     profile::StepProfile* prof = profile::activeProfile();
     if (prof) prof->steps.fetch_add(1, std::memory_order_relaxed);
-    { auto rctx = planetRiverWaterContext(planet); channels::drainRivers(rctx); }
-    const double previous = planet.time;
-    const bool wasWet = planet.ocean.surfaceWater > 0.0;
-    const double potential = planet.state.mantlePotentialKelvin;
-    const double surface = planet.climate.surfaceKelvin;
-    {
+
+    ObserverStageBridge stageBridge{&planet, observer, dtYears};
+    profile::ScopedStageTraceSink stageGuard(observer ? &stageBridge : nullptr);
+    const StepRunner runner{planet, dtYears, workers, prof, plan, observer, attempt};
+    const auto settleWater = [&](bool fastDrawdown) { runner.settleWater(fastDrawdown); };
+
+    GeologyStepContext ctx{};
+    runner.run(NodeIdx::RiversDrain, true, [&] {
+        auto rctx = planetRiverWaterContext(planet);
+        channels::drainRivers(rctx);
+    });
+    ctx.previous = planet.time;
+    ctx.wasWet = planet.ocean.surfaceWater > 0.0;
+    ctx.potential = planet.state.mantlePotentialKelvin;
+    ctx.surface = planet.climate.surfaceKelvin;
+    ctx.deferOutgas = ctx.wasWet && planet.state.magmaOceanClosed;
+
+    runner.run(NodeIdx::MantleStep, true, [&] {
         profile::ScopedTimer timer(prof ? &prof->mantleUs : nullptr);
-        tectonics::projectTectonicFeedbackToMantle(planetMantleFeedbackInput(planet), mantle::mantleBoundaryDepth(potential, surface, mobileLidShareFor(planet)),
-                                                   feedback.conductance, feedback.slabCooling,
-                                                   &feedback.plateVelEast, &feedback.plateVelNorth,
-                                                   &feedback.crustalHeatFlux, workers);
-        mantle::MantleLidCooling cooling{{}, 0.0, potential, surface, planet.state.magmaOceanClosed, {}};
+        tectonics::projectTectonicFeedbackToMantle(
+            planetMantleFeedbackInput(planet), mantle::mantleBoundaryDepth(ctx.potential, ctx.surface, mobileLidShareFor(planet)),
+            feedback.conductance, feedback.slabCooling, &feedback.plateVelEast, &feedback.plateVelNorth,
+            &feedback.crustalHeatFlux, workers);
+        mantle::MantleLidCooling cooling{{}, 0.0, ctx.potential, ctx.surface, planet.state.magmaOceanClosed, {}};
         if (planet.state.magmaOceanClosed) {
             cooling.conductance = feedback.conductance;
-            cooling.contrastKelvin = potential - surface;
+            cooling.contrastKelvin = ctx.potential - ctx.surface;
             cooling.crustalHeatFlux = feedback.crustalHeatFlux;
         }
-        mantle::stepMantle(planet.mantle, cooling, feedback.slabCooling, previous, dtYears,
+        mantle::stepMantle(planet.mantle, cooling, feedback.slabCooling, ctx.previous, dtYears,
                            feedback.plateVelEast, feedback.plateVelNorth, spectralWs, workers);
-    }
-    double stepOutgassedMol = 0.0;
-    const bool deferOutgas = wasWet && planet.state.magmaOceanClosed;
-    {
+    });
+    runner.run(NodeIdx::HeatPipes, true, [&] {
         profile::ScopedTimer timer(prof ? &prof->heatPipesUs : nullptr);
         std::vector<magmatism::ProvinceEruptionPulse> eruptions;
         applyHeatPipeResult(planet, magmatism::stepHeatPipes(planetHeatPipesContext(planet), dtYears, workers, &eruptions),
-                            deferOutgas ? &stepOutgassedMol : nullptr);
+                            ctx.deferOutgas ? &ctx.stepOutgassedMol : nullptr);
         for (const auto& pulse : eruptions) planet.events.recordOrMerge(pulse);
-    }
-    const bool wasSnowball = planet.state.snowballActive;
-    tectonics::LidHeat lidHeat{};
-    { profile::ScopedTimer timer(prof ? &prof->planetHeatUs : nullptr); lidHeat = stepPlanetaryState(planet, dtYears, workers); }
-    const bool snowballTerminated = wasSnowball && !planet.state.snowballActive && planet.state.magmaOceanClosed && planet.ocean.surfaceWater > 0.0;
+    });
+    ctx.wasSnowball = planet.state.snowballActive;
+    runner.run(NodeIdx::PlanetaryState, true, [&] {
+        profile::ScopedTimer timer(prof ? &prof->planetHeatUs : nullptr);
+        ctx.lidHeat = stepPlanetaryState(planet, dtYears, workers);
+    });
+    ctx.snowballTerminated = ctx.wasSnowball && !planet.state.snowballActive
+                          && planet.state.magmaOceanClosed && planet.ocean.surfaceWater > 0.0;
     if (fault == GeologyFaultKind::GlaciologyNonConvergent) planet.ice.lastSolveConverged = false;
     if (!planet.ice.lastSolveConverged) return {false, GeologyFailureReason::GlaciologyDidNotConverge};
-    mantle::rescaleMantleStokesVelocity(planet.mantle, planet.state.mantlePotentialKelvin, planet.climate.surfaceKelvin);
-    planet.time += dtYears;
-    {
+
+    runner.run(NodeIdx::RescaleStokes, true, [&] {
+        mantle::rescaleMantleStokesVelocity(planet.mantle, planet.state.mantlePotentialKelvin, planet.climate.surfaceKelvin);
+    });
+    runner.run(NodeIdx::ClockAdvance, true, [&] { planet.time += dtYears; });
+    runner.run(NodeIdx::TectonicsStep, true, [&] {
         std::vector<tectonics::MegathrustRupture> ruptures;
         auto tctx = planetTectonicsContext(planet);
-        if (deferOutgas) tctx.slabCarbon.deferredOutgasMol = &stepOutgassedMol;
-        tectonics::TectonicsStepStatus tec = tectonics::stepTectonics(tctx, dtYears, lidHeat, workers, tectonicsScratch, &ruptures);
-        if (fault == GeologyFaultKind::RheologyNonConvergent) {
-            tec.ok = false; tec.rheologyConverged = false; tec.rheologyForceError = 2.5;
-        } else if (fault == GeologyFaultKind::CrustCflExhausted) {
-            tec.ok = false; tec.cflExhausted = true;
-        }
+        if (ctx.deferOutgas) tctx.slabCarbon.deferredOutgasMol = &ctx.stepOutgassedMol;
+        tectonics::TectonicsStepStatus tec = tectonics::stepTectonics(
+            tctx, dtYears, ctx.lidHeat, workers, tectonicsScratch, &ruptures);
+        if (fault == GeologyFaultKind::RheologyNonConvergent) { tec.ok = false; tec.rheologyConverged = false; tec.rheologyForceError = 2.5; }
+        else if (fault == GeologyFaultKind::CrustCflExhausted) { tec.ok = false; tec.cflExhausted = true; }
         attempt.rheologyForceError = tec.rheologyForceError;
         if (!tec.ok) {
             attempt.ok = false;
             attempt.reason = tec.nonFinite ? GeologyFailureReason::NonFiniteState
                 : (tec.cflExhausted ? GeologyFailureReason::CrustCflExhausted : GeologyFailureReason::RheologyDidNotConverge);
-            return attempt;
+            return;
         }
         for (const auto& rupture : ruptures) planet.events.recordMegathrust(rupture);
-    }
-    measureLidSpeedSummary(planet);
-    const bool hasMarineAfter = std::any_of(planet.ocean.marineCellM3.begin(), planet.ocean.marineCellM3.end(),
-                                            [](double v) { return v > 0.0; });
-    if (planet.ocean.surfaceWater > 0.0 && (!wasWet || (!hasMarineAfter && planet.ledger.oceanSaltKg > 0.0))) {
-        for (size_t i = 0; i < planet.ocean.marineCellM3.size(); ++i)
-            planet.ocean.marineCellM3[i] += std::exchange(planet.hydrology.freshwaterCellM3[i], 0.0);
-    }
-    const auto settleWater = [&](bool fastDrawdown) {
-        settlePlanetStandingWater(planet, prof, workers, fastDrawdown);
-    };
-    const auto checkFlex = [&](const isostasy::FlexureSolveStatus& st) -> bool {
-        if (!std::isfinite(st.relativeResidual) || st.relativeResidual > attempt.flexureResidual)
-            attempt.flexureResidual = st.relativeResidual;
-        if (!st.converged) {
-            attempt.ok = false; attempt.reason = GeologyFailureReason::FlexureDidNotConverge;
-            return false;
-        }
-        return true;
-    };
-    isostasy::FlexureSolveStatus flex0 = equilibrateElevationAndWater(planet, prof, workers, planet.ocean.surfaceWater > 0.0 || wasWet, false, settleWater);
-    if (fault == GeologyFaultKind::FlexureNonConvergent) { flex0.converged = false; flex0.relativeResidual = 1.0; }
-    if (!checkFlex(flex0)) return attempt;
-    {
+    });
+    if (!attempt.ok) return attempt;
+
+    runner.run(NodeIdx::MeasureLid, true, [&] { measureLidSpeedSummary(planet); });
+    runner.run(NodeIdx::PromoteMarine, true, [&] {
+        const bool hasMarineAfter = std::any_of(planet.ocean.marineCellM3.begin(), planet.ocean.marineCellM3.end(),
+                                                [](double v) { return v > 0.0; });
+        if (planet.ocean.surfaceWater > 0.0 && (!ctx.wasWet || (!hasMarineAfter && planet.ledger.oceanSaltKg > 0.0)))
+            for (size_t i = 0; i < planet.ocean.marineCellM3.size(); ++i)
+                planet.ocean.marineCellM3[i] += std::exchange(planet.hydrology.freshwaterCellM3[i], 0.0);
+    });
+    runner.run(NodeIdx::EquilibratePostTectonics, true, [&] {
+        isostasy::FlexureSolveStatus flex0 = equilibrateElevationAndWater(
+            planet, prof, workers, planet.ocean.surfaceWater > 0.0 || ctx.wasWet, false, settleWater);
+        if (fault == GeologyFaultKind::FlexureNonConvergent) { flex0.converged = false; flex0.relativeResidual = 1.0; }
+        runner.checkFlex(flex0);
+    });
+    if (!attempt.ok) return attempt;
+    runner.run(NodeIdx::MeanRain, true, [&] {
         profile::ScopedTimer timer(prof ? &prof->climateUs : nullptr);
-        { auto cctx = planetClimateContext(planet); weather::updateMeanRain(cctx, workers); }
-    }
-    tectonics::updateCrustGeotherm(planetCrustGeothermInput(planet), workers);
-    const bool weathered = wasWet && planet.ocean.surfaceWater > 0.0;
+        auto cctx = planetClimateContext(planet);
+        weather::updateMeanRain(cctx, workers);
+    });
+    runner.run(NodeIdx::GeothermPre, true, [&] { tectonics::updateCrustGeotherm(planetCrustGeothermInput(planet), workers); });
+
+    ctx.weathered = ctx.wasWet && planet.ocean.surfaceWater > 0.0;
     thread_local std::vector<tectonics::SurfaceExchange> stepRiverExchange, stepWindExchange;
-    bool hasStepRiverExchange = false;
-    bool postGeomChanged = false;
-    if (weathered) {
-        planet.hydrology.landformExchange.resize(size_t(planet.grid->cells));
-        bool hasDryOrFresh = planet.hydrology.freshwaterVolume > 0.0;
-        if (!hasDryOrFresh) {
-            for (size_t i = 0; i < planet.topography.elevation.size(); ++i) {
-                const double head = ocean::marineLevelAt(planet.ocean, planet.topography.elevation, i);
-                if (head == ocean::DryWaterLevel || planet.topography.elevation[i] >= head) {
-                    hasDryOrFresh = true;
-                    break;
-                }
-            }
-        }
-        if (hasDryOrFresh) {
-            const double priorEroded = planet.ledger.eroded;
-            const double priorFresh = planet.hydrology.freshwaterVolume;
-            const double priorSurf = planet.ocean.surfaceWater;
-            stepRiverExchange.assign(size_t(planet.grid->cells), tectonics::SurfaceExchange{});
-            {
-                profile::ScopedTimer timer(prof ? &prof->riversUs : nullptr);
-                { auto hctx = planetHydrologyContext(planet); hydrology::erodeSurface(hctx, dtYears, stepRiverExchange); }
-            }
-            applySurfaceStratigraphyStep(planet, stepRiverExchange, dtYears, StratigraphicProducer::Fluvial);
-            hasStepRiverExchange = true;
-            {
-                profile::ScopedTimer timer(prof ? &prof->coastsUs : nullptr);
-                coast::erodeCoasts({*planet.grid, planet.topography.elevation, planet.ocean,
-                                    {planet.hydrology.freshwaterCellM3, planet.hydrology.freshwaterLevel,
-                                     planet.hydrology.freshwaterVolume},
-                                    planet.crust, planet.tectonics.damage, planet.climate.temperature,
-                                    planet.climate.surfaceKelvin, planet.mantle.omega,
-                                    planet.ledger.boundWater, planet.ledger.eroded, planet.ledger.deposited},
-                                   dtYears, workers, planet.hydrology.landformExchange, planet.tectonics.fabric.cells);
-            }
-            aeolian::AeolianWindStep wind{};
-            {
-                profile::ScopedTimer timer(prof ? &prof->windUs : nullptr);
-                stepWindExchange.assign(size_t(planet.grid->cells), tectonics::SurfaceExchange{});
-                auto actx = planetAeolianContext(planet);
-                wind = aeolian::transportSand(actx, dtYears, true, workers, stepWindExchange, planet.tectonics.fabric.cells);
-                if (wind.moved) applySurfaceStratigraphyStep(planet, stepWindExchange, dtYears, StratigraphicProducer::Aeolian);
-            }
-            const bool eroded = (planet.ledger.eroded != priorEroded) || wind.moved;
-            if (eroded) {
-                profile::ScopedTimer timer(prof ? &prof->elevationUs : nullptr);
-                if (!checkFlex(isostasy::updateElevation(planetElevationContext(planet), workers))) return attempt;
-                postGeomChanged = true;
-            }
-            const double beforeHydration = planet.ocean.surfaceWater;
-            {
-                profile::ScopedTimer timer(prof ? &prof->crustWaterUs : nullptr);
-                tectonics::stepCrustWater(planetCrustWaterContext(planet), dtYears, workers);
-            }
-            if (eroded || priorFresh > 0.0 || planet.hydrology.freshwaterVolume != priorFresh
-                || planet.ocean.surfaceWater != priorSurf || planet.ocean.surfaceWater != beforeHydration) {
-                if (!checkFlex(equilibrateElevationAndWater(planet, prof, workers, true,
-                               !eroded && priorFresh == 0.0 && planet.hydrology.freshwaterVolume == 0.0,
-                               settleWater, true))) return attempt;
-            }
-        } else {
-            std::fill(planet.hydrology.riverDischarge.begin(), planet.hydrology.riverDischarge.end(), 0.0f);
-            std::fill(planet.hydrology.riverLevel.begin(), planet.hydrology.riverLevel.end(), ocean::DryWaterLevel);
-            const double beforeHydration = planet.ocean.surfaceWater;
-            {
-                profile::ScopedTimer timer(prof ? &prof->crustWaterUs : nullptr);
-                tectonics::stepCrustWater(planetCrustWaterContext(planet), dtYears, workers);
-            }
-            if (planet.ocean.surfaceWater != beforeHydration)
-                if (!checkFlex(equilibrateElevationAndWater(planet, prof, workers, true, true, settleWater, true))) return attempt;
-        }
-    } else {
-        std::fill(planet.hydrology.riverDischarge.begin(), planet.hydrology.riverDischarge.end(), 0.0f);
-        planet.hydrology.landformExchange.resize(size_t(planet.grid->cells));
-        aeolian::AeolianWindStep wind{};
-        {
-            profile::ScopedTimer timer(prof ? &prof->windUs : nullptr);
-            stepWindExchange.assign(size_t(planet.grid->cells), tectonics::SurfaceExchange{});
-            { auto cctx = planetClimateContext(planet); weather::updateAtmosphericDatum(cctx, workers); }
-            auto actx = planetAeolianContext(planet);
-            wind = aeolian::transportSand(actx, dtYears, false, workers, stepWindExchange, planet.tectonics.fabric.cells);
-            if (wind.moved) applySurfaceStratigraphyStep(planet, stepWindExchange, dtYears, StratigraphicProducer::Aeolian);
-        }
-        if (wind.moved) {
-            if (!checkFlex(equilibrateElevationAndWater(planet, prof, workers, planet.ocean.surfaceWater > 0.0 || wasWet, false, settleWater))) return attempt;
-            postGeomChanged = true;
-        }
-    }
-    const double carbonDtYears = (weathered || planet.ocean.surfaceWater <= 0.0) ? dtYears : 0.0;
-    double capCarbMol = 0.0;
-    {
+    detail::runGeologicalSurfacePhase(runner, ctx, stepRiverExchange, stepWindExchange);
+    if (!attempt.ok) return attempt;
+
+    const double carbonDtYears = (ctx.weathered || planet.ocean.surfaceWater <= 0.0) ? dtYears : 0.0;
+    runner.run(NodeIdx::CarbonStep, true, [&] {
         profile::ScopedTimer timer(prof ? &prof->carbonUs : nullptr);
         auto cctx = planetCarbonContext(planet);
-        const auto riverSpan = hasStepRiverExchange ? std::span<const tectonics::SurfaceExchange>(stepRiverExchange) : std::span<const tectonics::SurfaceExchange>{};
-        carbon::stepCarbon(cctx, carbonDtYears, workers, riverSpan, stepOutgassedMol, planet.ice.thicknessM, snowballTerminated, &capCarbMol);
-    }
-    if (snowballTerminated && capCarbMol > 0.0) depositSnowballCapCarbonatePulse(planet, capCarbMol);
-    bool impacted = false;
-    {
+        const auto riverSpan = ctx.hasStepRiverExchange
+            ? std::span<const tectonics::SurfaceExchange>(stepRiverExchange)
+            : std::span<const tectonics::SurfaceExchange>{};
+        carbon::stepCarbon(cctx, carbonDtYears, workers, riverSpan, ctx.stepOutgassedMol,
+                           planet.ice.thicknessM, ctx.snowballTerminated, &ctx.capCarbMol);
+    });
+    runner.run(NodeIdx::SnowballCap, ctx.snowballTerminated && ctx.capCarbMol > 0.0, [&] {
+        depositSnowballCapCarbonatePulse(planet, ctx.capCarbMol);
+    });
+    runner.run(NodeIdx::ImpactsStep, true, [&] {
         profile::ScopedTimer timer(prof ? &prof->impactsUs : nullptr);
         std::vector<impacts::ImpactShock> shocks;
         auto ictx = planetImpactContext(planet);
-        impacted = impacts::stepPlanetaryImpacts(ictx, previous, planet.time, workers, &shocks);
+        ctx.impacted = impacts::stepPlanetaryImpacts(ictx, ctx.previous, planet.time, workers, &shocks);
         for (const auto& shock : shocks) planet.events.record(shock);
-    }
-    if (impacted) {
-        if (!checkFlex(equilibrateElevationAndWater(planet, prof, workers, planet.ocean.surfaceWater > 0.0 || wasWet, false, settleWater))) return attempt;
-        postGeomChanged = true;
+    });
+    runner.run(NodeIdx::EquilibratePostImpact, ctx.impacted, [&] {
+        if (runner.checkFlex(equilibrateElevationAndWater(
+                planet, prof, workers, planet.ocean.surfaceWater > 0.0 || ctx.wasWet, false, settleWater)))
+            ctx.postGeomChanged = true;
+    });
+    if (!attempt.ok) return attempt;
+    runner.run(NodeIdx::CarbonPostImpact, ctx.impacted, [&] {
         profile::ScopedTimer timer(prof ? &prof->carbonUs : nullptr);
-        auto cctx = planetCarbonContext(planet); carbon::stepCarbon(cctx, 0.0, workers);
-    }
-    if (postGeomChanged) tectonics::updateCrustGeotherm(planetCrustGeothermInput(planet), workers);
-    if (!planet.ocean.marineCellM3.empty() && (planet.ocean.surfaceWater > 0.0 || wasWet)) {
+        auto cctx = planetCarbonContext(planet);
+        carbon::stepCarbon(cctx, 0.0, workers);
+    });
+    runner.run(NodeIdx::GeothermPost, ctx.postGeomChanged, [&] {
+        tectonics::updateCrustGeotherm(planetCrustGeothermInput(planet), workers);
+    });
+    runner.run(NodeIdx::PublishMarine, !planet.ocean.marineCellM3.empty() && (planet.ocean.surfaceWater > 0.0 || ctx.wasWet), [&] {
         profile::ScopedTimer timer(prof ? &prof->publishMarineUs : nullptr);
         ocean::publishMarineGeometry(*planet.grid, planet.ocean, false);
-    }
-    profile::ScopedTimer landTimer(prof ? &prof->landformUs : nullptr);
-    auto lctx = planetAdvanceLandformContext(planet);
-    geomorphology::advanceLandform(lctx, workers, dtYears, weathered);
+    });
+    runner.run(NodeIdx::AdvanceLandform, true, [&] {
+        profile::ScopedTimer landTimer(prof ? &prof->landformUs : nullptr);
+        auto lctx = planetAdvanceLandformContext(planet);
+        geomorphology::advanceLandform(lctx, workers, dtYears, ctx.weathered);
+    });
     if (fault == GeologyFaultKind::NonFiniteElevation && !planet.topography.elevation.empty())
         planet.topography.elevation[0] = std::numeric_limits<float>::quiet_NaN();
     return attempt;

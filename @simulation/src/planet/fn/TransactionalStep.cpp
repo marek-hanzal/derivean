@@ -1,4 +1,5 @@
 #include "planet/fn/TransactionalStep.hpp"
+#include "planet/type/GeologyPipeline.hpp"
 
 #include "channels/type/RiverWater.hpp"
 #include "core/service/Workers.hpp"
@@ -56,16 +57,11 @@ void copyPlanetParallel(Planet& dst, Planet& src, core::Workers* workers) {
     DetachedVecPair faultOff(src.tectonics.fabric.faultCellOffsets, dst.tectonics.fabric.faultCellOffsets);
     DetachedVecPair faultIdx(src.tectonics.fabric.faultCellIndices, dst.tectonics.fabric.faultCellIndices);
 
-    fabCells.dst.resize(fabCells.src.size());
-    slabBas.dst.resize(slabBas.src.size());
-    slabPull.dst.resize(slabPull.src.size());
-    slabTherm.dst.resize(slabTherm.src.size());
-    slabWat.dst.resize(slabWat.src.size());
-    magma.dst.resize(magma.src.size());
-    altered.dst.resize(altered.src.size());
-    faults.dst.resize(faults.src.size());
-    edges.dst.resize(edges.src.size());
-    faultOff.dst.resize(faultOff.src.size());
+    fabCells.dst.resize(fabCells.src.size()); slabBas.dst.resize(slabBas.src.size());
+    slabPull.dst.resize(slabPull.src.size()); slabTherm.dst.resize(slabTherm.src.size());
+    slabWat.dst.resize(slabWat.src.size()); magma.dst.resize(magma.src.size());
+    altered.dst.resize(altered.src.size()); faults.dst.resize(faults.src.size());
+    edges.dst.resize(edges.src.size()); faultOff.dst.resize(faultOff.src.size());
     faultIdx.dst.resize(faultIdx.src.size());
     dst = src;
 
@@ -205,8 +201,14 @@ void settlePlanetStandingWater(Planet& planet, profile::StepProfile* prof, core:
 
 GeologyStepStatus commitTransactionalStep(Planet& committed, double requestedDtYears,
                                           core::Workers* workers, GeologicalStepBuffers& buffers,
-                                          const std::atomic<bool>* cancel) {
+                                          const std::atomic<bool>* cancel,
+                                          const CompiledGeologyPipeline* pipeline,
+                                          GeologyObserver* observer) {
     if (!(requestedDtYears > 0.0) || !std::isfinite(requestedDtYears)) {
+        committed.lastGeologyStatus = {false, GeologyFailureReason::NonFiniteState, 0.0, requestedDtYears, 0, 0.0, 0.0};
+        return committed.lastGeologyStatus;
+    }
+    if (pipeline && (!pipeline->valid || !pipeline->canonical)) {
         committed.lastGeologyStatus = {false, GeologyFailureReason::NonFiniteState, 0.0, requestedDtYears, 0, 0.0, 0.0};
         return committed.lastGeologyStatus;
     }
@@ -220,11 +222,13 @@ GeologyStepStatus commitTransactionalStep(Planet& committed, double requestedDtY
         }
         const GeologyFaultKind fault = consumeFaultInjection(committed.faultInjection);
         copyPlanetParallel(buffers.trial, committed, workers);
+        if (observer) observer->onAttemptBegin(buffers.trial, attemptDt, attempt);
         GeologicalStepAttempt out = runGeologicalStep(buffers.trial, attemptDt, workers, &buffers.tectonicsScratch,
-                                                      &buffers.spectralWs, buffers.feedbackScratch, fault);
+                                                      &buffers.spectralWs, buffers.feedbackScratch, fault, pipeline, observer);
         if (out.ok && !isPlanetStateFinite(buffers.trial, workers)) {
             out.ok = false; out.reason = GeologyFailureReason::NonFiniteState;
         }
+        if (observer) observer->onAttemptEnd(buffers.trial, out.ok);
         lastRheoErr = out.rheologyForceError; lastFlexRes = out.flexureResidual;
         if (out.ok) {
             buffers.trial.lastGeologyStatus = {true, GeologyFailureReason::None, attemptDt, attemptDt, attempt, lastRheoErr, lastFlexRes};

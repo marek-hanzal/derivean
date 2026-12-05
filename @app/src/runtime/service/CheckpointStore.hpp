@@ -49,6 +49,11 @@ public:
     [[nodiscard]] std::vector<SavedWorldInfo> listSavedWorlds(
         grid::PlanetaryGridSpec gridSpec = planet::productionGridSpec()) const;
 
+    // Returns the path to the newest compatible on-disk `.drvc` checkpoint for `(seed, gridSpec)` at or before `maxAgeYears`.
+    [[nodiscard]] std::filesystem::path findNearestPath(
+        uint64_t seed, double maxAgeYears,
+        grid::PlanetaryGridSpec gridSpec = planet::productionGridSpec()) const;
+
 private:
     void pruneLocked();
 

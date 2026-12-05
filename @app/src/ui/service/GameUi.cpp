@@ -217,6 +217,7 @@ bool GameUi::init(SDL_GPUDevice* device, SDL_GPUTextureFormat swapchainFormat, u
     bindClick("btn-player-centre", [this] { if (callbacks_.onGlobeCentre) callbacks_.onGlobeCentre(); });
     bindClick("btn-player-inspect", [this] { if (callbacks_.onToggleGlobeMode) callbacks_.onToggleGlobeMode(); });
     bindClick("btn-evo-proj", [this] { if (callbacks_.onToggleGlobeProjection) callbacks_.onToggleGlobeProjection(); });
+    bindClick("btn-copy-locator", [this] { copyDiagnosticLocator(); });
     bindVolcanoInspector();
 
     bindClick("btn-wx-all", [this] { wxFilter_ = 0; });
@@ -280,6 +281,9 @@ void GameUi::destroy() {
     lastStartupMode_ = false;
     savedWorldCount_ = 0;
     hasHoverTerrain_ = false;
+    hasDiagTarget_ = false;
+    copyToastUntilSec_ = -1.0;
+    lastHudRefresh_ = -1.0;
     globeHoverHint_ = {};
     pinPosCache_.fill({});
     renderer_.destroy();
@@ -874,6 +878,9 @@ void GameUi::update(const derivean::Frame* frame, const derivean::planet::Planet
         setText("loading-detail", dbuf);
     }
     if (!ready) {
+        if (!liveGlobeActive) {
+            hasDiagTarget_ = false;
+        }
         if (evoRefreshDue) {
             if (startupMenu) {
                 setText("menu-world-info", "Planetary Physics Sandbox · Select seed &amp; target age");
@@ -962,12 +969,26 @@ void GameUi::update(const derivean::Frame* frame, const derivean::planet::Planet
                               lastHoverElevAsl_, planetHasOcean ? "m ASL" : "m", lastHoverSurfName_,
                               formatEpochLabel(pSum->ageYears).c_str());
                 setText("globe-readout", gbuf);
+                hasDiagTarget_ = true;
+                lastDiagSeed_ = pSum->seed;
+                lastDiagAge_ = pSum->ageYears;
+                lastDiagLat_ = gLat;
+                lastDiagLon_ = gLon;
             } else {
                 setText("globe-subject", "ORBIT");
                 setText("globe-readout",
                         loadProgress && loadProgress->phase == LoaderPhase::PausedOnGlobe
                             ? "Hover globe to inspect.<br/>Click any point to land there."
                             : "Hover globe to inspect.<br/>Press Space to pause &amp; choose landing site.");
+                if (spherePlanet && pSum) {
+                    if (!hasDiagTarget_ || lastDiagSeed_ != pSum->seed) {
+                        lastDiagLat_ = 0.0;
+                        lastDiagLon_ = 0.0;
+                    }
+                    hasDiagTarget_ = true;
+                    lastDiagSeed_ = pSum->seed;
+                    lastDiagAge_ = pSum->ageYears;
+                }
             }
             if (evoRefreshDue) {
                 updatePlanetaryEvents(spherePlanet);
@@ -993,6 +1014,11 @@ void GameUi::update(const derivean::Frame* frame, const derivean::planet::Planet
                       std::abs(lat), lat >= 0.0 ? 'N' : 'S',
                       std::abs(lon), lon >= 0.0 ? 'E' : 'W');
         setText("hud-coords", buf);
+        hasDiagTarget_ = true;
+        lastDiagSeed_ = worldSeed;
+        lastDiagAge_ = worldAge;
+        lastDiagLat_ = lat;
+        lastDiagLon_ = lon;
 
         std::snprintf(buf, sizeof(buf), "%.0f m", alt);
         setText("hud-alt", buf);
@@ -1156,6 +1182,11 @@ void GameUi::update(const derivean::Frame* frame, const derivean::planet::Planet
 
             const double gLat = std::asin(std::clamp(dir.z, -1.0, 1.0)) * kRadToDeg;
             const double gLon = std::atan2(dir.y, dir.x) * kRadToDeg;
+            hasDiagTarget_ = true;
+            lastDiagSeed_ = (spherePlanet && pSum) ? pSum->seed : worldSeed;
+            lastDiagAge_ = (spherePlanet && pSum) ? pSum->ageYears : worldAge;
+            lastDiagLat_ = gLat;
+            lastDiagLon_ = gLon;
             double gElevAsl = alt;
             const char* surfName = "Terrain";
             bool globeHasOcean = frameHasOcean;
@@ -1370,7 +1401,38 @@ void GameUi::update(const derivean::Frame* frame, const derivean::planet::Planet
         }
     }
 
+    if (copyToastUntilSec_ > 0.0) {
+        if (now >= copyToastUntilSec_) {
+            copyToastUntilSec_ = -1.0;
+            setText("btn-copy-locator", "Copy Terra (F8)");
+        }
+    }
     ctx_->Update();
+}
+
+std::string GameUi::copyDiagnosticLocator() {
+    if (!hasDiagTarget_) return {};
+    const uint64_t seed = lastDiagSeed_;
+    const double age = lastDiagAge_;
+    const double lat = lastDiagLat_;
+    const double lon = lastDiagLon_;
+    const std::string ckpt = callbacks_.onFindNearestCheckpoint
+        ? callbacks_.onFindNearestCheckpoint(seed, age) : std::string{};
+    char tail[160];
+    std::string out;
+    if (!ckpt.empty()) {
+        std::snprintf(tail, sizeof(tail), "\" --at %.4f,%.4f  # seed=%llu age=%.6g",
+                      lat, lon, static_cast<unsigned long long>(seed), age);
+        out = "terra probe --checkpoint \"" + ckpt + tail;
+    } else {
+        std::snprintf(tail, sizeof(tail), "terra probe --seed %llu --age %.6g --at %.4f,%.4f",
+                      static_cast<unsigned long long>(seed), age, lat, lon);
+        out = tail;
+    }
+    SDL_SetClipboardText(out.c_str());
+    copyToastUntilSec_ = double(SDL_GetTicksNS()) * 1e-9 + 1.5;
+    if (doc_) setText("btn-copy-locator", "Copied!");
+    return out;
 }
 
 void GameUi::render(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* swapchain, uint32_t pxW, uint32_t pxH) {

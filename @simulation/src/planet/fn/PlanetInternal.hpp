@@ -49,11 +49,16 @@ void measureLidSpeedSummary(Planet& planet) noexcept;
 void settlePlanetStandingWater(Planet& planet, profile::StepProfile* prof, core::Workers* workers,
                                bool fastDrawdown);
 
+struct CompiledGeologyPipeline;
+struct GeologyObserver;
+
 GeologicalStepAttempt runGeologicalStep(Planet& planet, double dtYears, core::Workers* workers,
                                         tectonics::TectonicsScratch* tectonicsScratch,
                                         spectral::SpectralWorkspace* spectralWs,
                                         MantleFeedbackScratch& feedback,
-                                        GeologyFaultKind fault = GeologyFaultKind::None);
+                                        GeologyFaultKind fault = GeologyFaultKind::None,
+                                        const CompiledGeologyPipeline* pipeline = nullptr,
+                                        GeologyObserver* observer = nullptr);
 
 // Computes and caches `planet.nextStepYears` from committed state if a step could trigger by `targetYears`.
 // Returns 0.0 when no step can trigger by `targetYears`.

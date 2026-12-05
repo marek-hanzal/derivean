@@ -1459,6 +1459,58 @@ void testClickToLandSpawnAccuracyAndLivePreview() {
     fs::remove_all(liveDir, ec);
 }
 
+void testCheckpointNearestPathAndLocator() {
+    namespace fs = std::filesystem;
+    std::error_code ec;
+    const fs::path dir = fs::path(".out") / "test_mr8_nearest_ckpt";
+    fs::remove_all(dir, ec);
+    {
+        derivean::app::CheckpointStore store(dir);
+        const auto spec = derivean::planet::productionGridSpec();
+        auto p1 = derivean::planet::evolvePlanet(77, 0.0, spec);
+        expect(store.save(p1), "CheckpointStore saves seed 77 t=0 checkpoint");
+        p1.time = 5.0e8;
+        expect(store.save(p1), "CheckpointStore saves seed 77 t=500 Myr checkpoint");
+
+        const fs::path found500 = store.findNearestPath(77, 1.0e9, spec);
+        expect(!found500.empty() && found500.filename().string().find("y500000000") != std::string::npos,
+               "findNearestPath selects newest checkpoint below maxAgeYears");
+        const fs::path found0 = store.findNearestPath(77, 1.0e6, spec);
+        expect(!found0.empty() && found0.filename().string().find("y0.drvc") != std::string::npos,
+               "findNearestPath respects maxAgeYears ceiling");
+        expect(store.findNearestPath(77, std::numeric_limits<double>::quiet_NaN(), spec).empty(),
+               "findNearestPath rejects NaN maxAgeYears");
+        expect(store.findNearestPath(999, 1.0e9, spec).empty(), "findNearestPath returns empty for unmatched seed");
+
+        // Truncate the 500 Myr file after header and verify findNearestPath skips it cleanly.
+        {
+            std::vector<char> hdr(derivean::planet::CheckpointHeaderBytes);
+            std::ifstream in(found500, std::ios::binary);
+            in.read(hdr.data(), std::streamsize(hdr.size()));
+            in.close();
+            std::ofstream out(found500, std::ios::binary | std::ios::trunc);
+            out.write(hdr.data(), std::streamsize(hdr.size()));
+        }
+        const fs::path afterTrunc = store.findNearestPath(77, 1.0e9, spec);
+        expect(!afterTrunc.empty() && afterTrunc.filename().string().find("y0.drvc") != std::string::npos,
+               "findNearestPath skips truncated checkpoint and falls back to valid earlier file");
+    }
+    derivean::app::InputState inMenu{};
+    inMenu.menuOpen = true;
+    SDL_Event ev{};
+    ev.type = SDL_EVENT_KEY_DOWN;
+    ev.key.key = SDLK_F8;
+    ev.key.repeat = false;
+    derivean::app::handleInputEvent(inMenu, ev, nullptr, false, true, false, true);
+    expect(!inMenu.copyLocatorRequested, "F8 hotkey is ignored while startup/pause menu is open");
+
+    derivean::app::InputState inPlay{};
+    inPlay.menuOpen = false;
+    derivean::app::handleInputEvent(inPlay, ev, nullptr, false, true, false, true);
+    expect(inPlay.copyLocatorRequested, "F8 hotkey triggers diagnostic locator clipboard copy when active");
+    fs::remove_all(dir, ec);
+}
+
 } // namespace
 
 int main() {
@@ -1482,8 +1534,9 @@ int main() {
     testStartupMenuAndNoLiveSpeedUp();
     testCheckpointCadenceAndSavedWorlds();
     testClickToLandSpawnAccuracyAndLivePreview();
+    testCheckpointNearestPathAndLocator();
     if (gFailures == 0) {
-        std::printf("All DeRivean native C++20 tests PASSED (20 suites, 0 failures).\n");
+        std::printf("All DeRivean native C++20 tests PASSED (21 suites, 0 failures).\n");
         return 0;
     }
     std::fprintf(stderr, "%d test assertions FAILED.\n", gFailures);
