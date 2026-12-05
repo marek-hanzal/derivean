@@ -136,3 +136,33 @@ Bueler, E., Lingle, C. S., Kallen-Brown, J. A., Covey, D. N., and Bowman, L. N. 
 - **Model:** isothermal Glen ($n = 3$) Halfar/Bueler similarity ice-dome evolution verifying nonlinear diffusivity $D \propto H^5 |\nabla S|^2$, mass conservation, and temporal convergence of the unconditionally stable Backward-Euler + midpoint Picard SIA solver.
 - **Used in:** `@simulation/src/glaciology/fn/ShallowIceFlow.cpp`, `@simulation/src/glaciology/fn/ShallowIceImplicit.cpp`.
 - **Checked by:** `@simulation/test/Glaciology.cpp` (Probe 8), `@simulation/test/MultiResPreGatesContracts.cpp` (Bueler dome, `dt` vs `2 × dt/2`, and large-`dt` unconditional stability).
+
+## Alpine glaciers, U-shaped troughs, snow shedding and periglacial patterned ground
+
+### Hallet 1979; Harbor 1992; MacGregor et al. 2000: sliding abrasion, U-shaped glacial troughs, and hanging valleys
+
+Hallet, B. (1979). A theoretical model of glacial abrasion. *Journal of Glaciology* 23(89), 39–50. [DOI](https://doi.org/10.3189/S0022143000029725)
+
+Harbor, J. M. (1992). Numerical modeling of the development of U-shaped valleys by glacial erosion. *Geological Society of America Bulletin* 104(10), 1364–1375. [DOI](https://doi.org/10.1130/0016-7606(1992)104<1364:NMOTDO>2.3.CO;2)
+
+MacGregor, K. R., Anderson, R. S., Anderson, S. P., Waddington, E. D. (2000). Numerical simulations of glacial-valley longitudinal profile evolution. *Geology* 28(11), 1031–1034. [DOI](https://doi.org/10.1130/0091-7613(2000)28<1031:NSOGLP>2.0.CO;2)
+
+- **Model:** basal sliding-velocity-squared abrasion ($E_g \propto u_s^2$) scaled by ice flux and thickness widens and flattens trunk valleys into U-shaped glacial troughs, carves concave cirques, deposits lateral/terminal moraines, and leaves less-incised tributaries perched as hanging valleys above trunk trough floors.
+- **Used in:** `@simulation/src/geomorphology/fn/CascadeGlacial.hpp`, `@simulation/src/geomorphology/fn/CascadeGlacial.cpp`.
+- **Checked by:** `testGlacialTroughHangingValleyAndSnowShedding` in `@simulation/test/CascadeReliefContracts.cpp`.
+
+### Gruber 2007: mass-conserving snow shedding off steep headwalls
+
+Gruber, S. (2007). A mass-conserving fast algorithm to parameterize gravitational transport and deposition using digital elevation models. *Water Resources Research* 43(6), W06412. [DOI](https://doi.org/10.1029/2006WR004868)
+
+- **Model:** mass-conserving gravitational snow avalanching strips snow off steep $> 40^\circ$ alpine headwalls and routes it onto valley glaciers and cirque floors below.
+- **Used in:** `@simulation/src/geomorphology/fn/CascadeGlacial.cpp`.
+- **Checked by:** `testGlacialTroughHangingValleyAndSnowShedding` in `@simulation/test/CascadeReliefContracts.cpp`.
+
+### Kessler and Werner 2003: self-organization of periglacial sorted patterned ground
+
+Kessler, M. A., Werner, B. T. (2003). Self-organization of sorted patterned ground. *Science* 299(5605), 380–383. [DOI](https://doi.org/10.1126/science.1077309)
+
+- **Model:** active-layer freeze–thaw lateral frost-heave sorting in permafrost separates coarse rock clasts from fine frost-susceptible regolith, producing isotropic stone circles/polygons on flat ground ($< 5^\circ$) and downslope-aligned stone stripes on inclined permafrost slopes ($5\text{--}25^\circ$) while conserving sediment and lithology mass.
+- **Used in:** `@simulation/src/geomorphology/fn/CascadeGlacial.hpp`, `@simulation/src/geomorphology/fn/CascadeGlacial.cpp`.
+- **Checked by:** `testPeriglacialPatternedGround` in `@simulation/test/CascadeReliefContracts.cpp`.

@@ -4,9 +4,12 @@
 #include "core/service/Workers.hpp"
 #include "geometry/fn/CubedSphere.hpp"
 #include "geometry/fn/Metric.hpp"
+#include "geomorphology/fn/CascadeGlacial.hpp"
 #include "geomorphology/fn/CascadePasses.hpp"
 #include "geomorphology/fn/CascadePipeline.hpp"
+#include "geomorphology/fn/CascadeRelief.hpp"
 #include "geomorphology/fn/CascadeSample.hpp"
+#include "geomorphology/fn/CascadeStability.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -46,6 +49,7 @@ void allocateTileBuffers(CascadeTile& tile, CascadeBuildScratch& scratch, size_t
     tile.nodeWeight.assign(n, 0.0);
     scratch.unitDirs.resize(n);
     scratch.boundaryMask.assign(n, 0.0);
+    scratch.cellSpacingM.assign(n, 1.0);
     scratch.baseBedrockM.assign(n, 0.0);
     scratch.baseSedimentM.assign(n, 0.0);
     scratch.baseWaterDepthM.assign(n, 0.0);
@@ -112,6 +116,22 @@ void prepareTileGeometryAndParent(CascadeTile& tile, CascadeBuildScratch& scratc
     if (workers && workers->threads() > 0 && s > 1u) workers->parallelFor(int(s), fillRows, 1);
     else fillRows(0, int(s));
 
+    const double radiusScale = tile.planetRadiusM / geometry::PlanetRadius;
+    auto fillSpacing = [&](int zBegin, int zEnd) {
+        for (int gz = zBegin; gz < zEnd; ++gz) {
+            const int z1 = (gz + 1 < int(s)) ? (gz + 1) : std::max(0, gz - 1);
+            for (int gx = 0; gx < int(s); ++gx) {
+                const int x1 = (gx + 1 < int(s)) ? (gx + 1) : std::max(0, gx - 1);
+                const size_t i = size_t(gz) * size_t(s) + size_t(gx);
+                const double dx = geometry::distanceBetween(scratch.unitDirs[i], scratch.unitDirs[size_t(gz) * size_t(s) + size_t(x1)]) * radiusScale;
+                const double dz = geometry::distanceBetween(scratch.unitDirs[i], scratch.unitDirs[size_t(z1) * size_t(s) + size_t(gx)]) * radiusScale;
+                scratch.cellSpacingM[i] = std::max(1.0e-3, 0.5 * (dx + dz));
+            }
+        }
+    };
+    if (workers && workers->threads() > 0 && s > 1u) workers->parallelFor(int(s), fillSpacing, 1);
+    else fillSpacing(0, int(s));
+
     tile.riverCrossings.clear();
     const geometry::Vec3 center = geometry::tileCenterUnit(tile.key);
     const double arcRad = std::min(std::numbers::pi, (geometry::tileChordRadiusM(tile.key) * 1.35) / geometry::PlanetRadius);
@@ -139,6 +159,7 @@ void dispatchCascadeNode(std::string_view id, CascadeTile& tile, CascadeBuildScr
     else if (id == "process.relief") detail::runCascadeReliefPass(tile, scratch, options, workers);
     else if (id == "process.fluvial") detail::runCascadeFluvialPass(tile, scratch, options, workers);
     else if (id == "process.glacial") detail::runCascadeGlacialPass(tile, scratch, options, workers);
+    else if (id == "process.stability") detail::runCascadeStabilityPass(tile, scratch, options, workers);
     else if (id == "process.coastal") detail::runCascadeCoastalPass(tile, scratch, options, workers);
     else if (id == "process.volcanic") detail::runCascadeVolcanicPass(tile, scratch, options, workers);
     else if (id == "equilibrate.conserve") detail::runCascadeConservePass(tile, scratch, workers);
@@ -154,6 +175,7 @@ CascadeTile executeCascadeBuild(CascadeTile tile, const ParentSampler& sampler,
     tile.intervals = std::max(2u, options.intervals);
     tile.apron = std::max(1u, options.apron);
     CascadeBuildScratch scratch;
+    scratch.hasExplicitStabilityNode = (plan.indexOf("process.stability") >= 0);
     std::vector<double> beforeElev;
 
     for (size_t i = 0; i < plan.nodes.size(); ++i) {

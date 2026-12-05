@@ -146,3 +146,39 @@ Parker, G. (2004). *1D Sediment Transport Morphodynamics with Applications to Ri
 
 - **Model:** weights instantaneous bankfull Rouse/Ferguson–Church suspended-silt settling velocity (`channelEffectiveSettlingMYr`) by bankfull flood intermittency `BankfullFloodIntermittency = 0.005` (~1.8 days/yr of active bankfull transport), yielding physical mountain transport lengths (`L_s ~ 600–1600 km`, Davy & Lague 2009 §4.1) while retaining strong alluvial trapping on flat coastal deltas.
 - **Used in:** `@simulation/src/hydrology/constant/Fluvial.hpp`, `@simulation/src/hydrology/fn/FluvialEntrainment.cpp`.
+
+### Schmidt and Montgomery 1995; Carson and Kirkby 1972; Burbank et al. 1996: Culmann cohesive rock-wall stability and talus repose aprons
+
+Schmidt, K. M., Montgomery, D. R. (1995). Limits to relief. *Science* 270(5236), 617–620. [DOI](https://doi.org/10.1126/science.270.5236.617)
+
+Carson, M. A., Kirkby, M. J. (1972). *Hillslope Form and Process*. Cambridge University Press, Cambridge. ISBN 978-0-521-08234-1.
+
+Burbank, D. W., Leland, J., Fielding, E., Anderson, R. S., Brozovic, N., Reid, M. R., Duncan, C. (1996). Bedrock incision, rock uplift and threshold hillslopes in the northwestern Himalayas. *Nature* 379(6565), 505–510. [DOI](https://doi.org/10.1038/379505a0)
+
+- **Model:** Culmann cohesive wedge stability $H_c(\beta) = \frac{4 c}{\rho g} \frac{\sin\beta \cos\phi}{1 - \cos(\beta - \phi)}$ (reducing to $H_c = \frac{4 c \cos\phi}{\rho g (1 - \sin\phi)}$ for vertical rock walls) with lithology-dependent macro-scale rock-mass cohesion $c$, internal friction $\phi$, and density $\rho$; strong granite/quartzite/basalt holds sustained $> 60^\circ$ rock faces while weak shale and loose regolith collapse mass-conservingly into $32\text{--}38^\circ$ talus/scree repose aprons.
+- **Used in:** `@simulation/src/geomorphology/fn/CascadeStability.hpp`, `@simulation/src/geomorphology/fn/CascadeStability.cpp`.
+- **Checked by:** `testCulmannRockStabilityAndScree` and `testCollisionalHighRangeA1` in `@simulation/test/CascadeReliefContracts.cpp`.
+
+### Roering, Kirchner and Dietrich 1999: nonlinear hillslope creep on crystalline uplands
+
+Roering, J. J., Kirchner, J. W., Dietrich, W. E. (1999). Evidence for nonlinear, diffusive sediment transport on hillslopes and implications for landscape morphology. *Water Resources Research* 35(3), 853–870. [DOI](https://doi.org/10.1029/1998WR900090)
+
+- **Model:** nonlinear slope-dependent hillslope sediment flux $q_s = -D \nabla z / (1 - (|\nabla z|/S_c)^2)$ smoothing old worn crystalline uplands into convex summit swells and gentle $8\text{--}18^\circ$ slopes.
+- **Used in:** `@simulation/src/geomorphology/fn/CascadeRelief.cpp`.
+- **Checked by:** `testOldCrystallineUplandB1B3` in `@simulation/test/CascadeReliefContracts.cpp`.
+
+### Petit et al. 2009: normal-fault range fronts, triangular facets, and coalescing alluvial fans
+
+Petit, C., Gunnell, Y., Gonga-Saholiariliva, N., Meyer, B., Séguinot, J. (2009). Faceted spurs at normal fault scarps: Insights from numerical modeling. *Journal of Geophysical Research: Solid Earth* 114(B5), B05403. [DOI](https://doi.org/10.1029/2008JB005955)
+
+- **Model:** perpendicular mountain-front catchments spaced along straight normal-fault range fronts incise V-shaped canyons leaving triangular faceted spurs between canyon mouths and coalescing alluvial fans on the subsiding basin floor.
+- **Used in:** `@simulation/src/geomorphology/fn/CascadeRelief.cpp`.
+- **Checked by:** `testFaultBlockRangeFrontA4` in `@simulation/test/CascadeReliefContracts.cpp`.
+
+### Haviv et al. 2010: resistant caprock waterfalls and vertical knickpoints
+
+Haviv, I., Enzel, Y., Whipple, K. X., Zilberman, E., Matmon, A., Stone, J., Fifield, K. L. (2010). Evolution of vertical knickpoints (waterfalls) with resistant caprock: Insights from numerical modeling. *Journal of Geophysical Research: Earth Surface* 115(F3), F03028. [DOI](https://doi.org/10.1029/2008JF001187)
+
+- **Model:** differential fluvial incision across a resistant caprock-over-weak-shale lithologic contact pins sharp waterfall knickpoints at the resistant lip while undercutting the downstream weak-shale gorge without spurious debris spikes.
+- **Used in:** `@simulation/src/geomorphology/fn/CascadePasses.cpp`, `@simulation/src/geomorphology/fn/CascadeRelief.cpp`.
+- **Checked by:** `testCaprockOverShaleWaterfall` in `@simulation/test/CascadeReliefContracts.cpp`.

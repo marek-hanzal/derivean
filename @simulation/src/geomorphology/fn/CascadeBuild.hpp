@@ -16,12 +16,14 @@ namespace derivean::geomorphology {
 struct CascadeBuildScratch {
     std::vector<geometry::Vec3> unitDirs;
     std::vector<double> boundaryMask; // C^1 smooth interior weight in [0, 1], exact 0 on tile boundary & apron
+    std::vector<double> cellSpacingM; // local geodesic node spacing (m) from spherical cardinal neighbors
     std::vector<double> baseBedrockM;
     std::vector<double> baseSedimentM;
     std::vector<double> baseWaterDepthM;
     std::vector<double> baseIceThicknessM;
     std::vector<double> baseDischargeM3Yr;
     std::vector<CascadeLithology> baseLithology;
+    bool hasExplicitStabilityNode{false};
 };
 
 // Extensible process kernel hook allowing downstream relief/glacial/coastal/volcanic modules
