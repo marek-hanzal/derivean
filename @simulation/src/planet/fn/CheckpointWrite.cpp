@@ -1,5 +1,6 @@
 #include "planet/fn/CheckpointCodec.hpp"
 #include "planet/fn/CheckpointFabric.hpp"
+#include "planet/fn/CheckpointVolcanic.hpp"
 #include "planet/fn/WorldSnapshot.hpp"
 
 #include "core/fn/ByteCodec.hpp"
@@ -202,6 +203,7 @@ std::vector<uint8_t> serializePlanet(const Planet& p, uint32_t physicsModelVersi
     w.vecPod(p.ocean.prevMarineDepthM);
     writeIceState(w, p.ice);
     writeStructuralFabric(w, p.tectonics.fabric);
+    writeVolcanicDeposits(w, p.volcanicDeposits);
 
     const uint32_t crc = core::crc32Bytes(w.buf);
     const std::vector<uint8_t> compressed = core::compressBlock(w.buf);

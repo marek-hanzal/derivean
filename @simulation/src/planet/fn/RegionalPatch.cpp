@@ -16,27 +16,28 @@ namespace derivean::planet {
 namespace {
 
 struct CapChord {
-    bool hasEnter{};
-    bool hasExit{};
-    geometry::Vec3 enterDir{};
-    geometry::Vec3 exitDir{};
+    bool hasEnter{}, hasExit{}, intersects{};
+    geometry::Vec3 enterDir{}, exitDir{};
 };
 
 // Exact spherical minor great-circle segment [p, q] intersection with cap {x : dot(x, center) >= cosRad}.
 CapChord intersectGeodesicWithCap(geometry::Vec3 p, geometry::Vec3 q,
                                   geometry::Vec3 center, double cosRad) noexcept {
     CapChord hit{};
+    const double a = geometry::dot(p, center);
+    hit.intersects = (a >= cosRad || geometry::dot(q, center) >= cosRad);
     const double cosTheta = std::clamp(geometry::dot(p, q), -1.0, 1.0);
     const geometry::Vec3 perp = q - p * cosTheta;
     const double sinTheta = geometry::length(perp);
     if (!(sinTheta > 1.0e-15)) return hit;
     const geometry::Vec3 u = perp * (1.0 / sinTheta);
     const double theta = core::exact::atan2(sinTheta, cosTheta);
-    const double a = geometry::dot(p, center);
     const double b = geometry::dot(u, center);
     const double m = std::sqrt(a * a + b * b);
-    if (!(m > 1.0e-15) || m <= cosRad) return hit;
+    if (!(m > 1.0e-15)) return hit;
     const double phi = core::exact::atan2(b, a);
+    if (m >= cosRad && phi > 0.0 && phi < theta) hit.intersects = true;
+    if (m <= cosRad) return hit;
     const double delta = core::exact::acos(std::clamp(cosRad / m, -1.0, 1.0));
     if (!(delta > 0.0)) return hit;
     const auto wrapInSegment = [&](double t) noexcept -> double {
@@ -232,10 +233,7 @@ RegionalFieldPatch sampleRegionalPatch(const WorldSnapshot& snap, geometry::Vec3
 
     if (const auto* struc = snap.structuralMemory.get()) {
         for (const auto& fault : struc->fabric.faults) {
-            const geometry::Vec3 sum = fault.pA + fault.pB;
-            const bool midInside = geometry::dot(sum, sum) > 1e-12
-                && geometry::dot(geometry::normalized(sum), center) >= cosRad;
-            if (midInside || geometry::dot(fault.pA, center) >= cosRad || geometry::dot(fault.pB, center) >= cosRad)
+            if (intersectGeodesicWithCap(fault.pA, fault.pB, center, cosRad).intersects)
                 patch.nearbyFaults.push_back(fault);
         }
     }

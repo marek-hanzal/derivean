@@ -1,6 +1,7 @@
 #include "planet/fn/SurfaceContext.hpp"
 #include "planet/fn/PlanetInternal.hpp"
 
+#include "astronomy/constant/Sky.hpp"
 #include "core/fn/Hash.hpp"
 #include "grid/fn/IcoGrid.hpp"
 #include "impacts/fn/Impacts.hpp"
@@ -157,10 +158,22 @@ Planet seekPlanet(const Planet& checkpoint, double time, core::Workers* workers,
         return evolvePlanet(checkpoint.seed, time, planetGridSpec(checkpoint), workers, onProgress, cancel);
 
     Planet planet = checkpoint;
+    const double startTime = planet.time;
     const bool changed = advanceGeology(planet, time, workers, onProgress, cancel);
-    if ((changed || planet.lastGeologyStatus.committed)
-        && (!cancel || !cancel->load(std::memory_order_relaxed))) {
-        publishSurfaceInternal(planet, workers);
+    if (!cancel || !cancel->load(std::memory_order_relaxed)) {
+        if (changed) {
+            const double elapsedYears = std::max(0.0, planet.time - startTime);
+            // Beyond ~1e5 yr (>2e5 ocean mixed-layer relaxation timescales), prior SST/salinity
+            // memory decays below the 1e-5 solver tolerance; use exact equilibrium (dtSec=0) so
+            // deep-time seekPlanet matches evolvePlanet bit-for-bit while short resumes preserve SST.
+            constexpr double OceanEquilibriumYears = 1.0e5;
+            const double dtSec = elapsedYears < OceanEquilibriumYears
+                ? elapsedYears * astronomy::JulianYear
+                : 0.0;
+            publishSurfaceInternal(planet, workers, dtSec);
+        } else if (planet.lastGeologyStatus.committed && planet.ocean.seaSurfaceTemp.empty()) {
+            publishSurfaceInternal(planet, workers, 0.0);
+        }
     }
     return planet;
 }

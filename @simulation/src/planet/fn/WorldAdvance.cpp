@@ -66,6 +66,7 @@ bool advanceWorld(World& world, double calendarSeconds, int maxAirSteps, core::W
     bool geologyChanged = false;
     bool deferredGeology = false;
     bool geologyFailed = false;
+    bool needsSurfacePublish = false;
     double committedDtSecTotal = 0.0;
     Planet lastPreCommit;
     bool hasLastPreCommit = false;
@@ -146,8 +147,19 @@ bool advanceWorld(World& world, double calendarSeconds, int maxAirSteps, core::W
             }
         }
 
-        if (preserveLiveVolcanicMutations(world.planet, staged)) {
-            staged.stagedBlocks.materialMemory.reset();
+        GeologyStepStatus restageFailure{};
+        const StagedVolcanicSyncResult syncResult = syncStagedGeologyWithLiveVolcanism(
+            world.planet, staged, restageFailure, workers, limit > 0);
+        if (syncResult == StagedVolcanicSyncResult::Failed) {
+            world.stagedGeology.reset();
+            world.planet.lastGeologyStatus = restageFailure;
+            world.lastGeologyStatus = restageFailure;
+            geologyFailed = true;
+            if (restageFailure.reason != GeologyFailureReason::Cancelled) {
+                world.geologyHalted = true;
+                world.geologyHaltReason = restageFailure.reason;
+            }
+            break;
         }
         const uint64_t nextRev = world.snapshotRevision + 1;
         if (limit > 0) {
@@ -166,7 +178,10 @@ bool advanceWorld(World& world, double calendarSeconds, int maxAirSteps, core::W
         if (limit == 0) {
             lastPreCommit = std::move(committing.stagedPlanet);
             hasLastPreCommit = true;
-            committedDtSecTotal += committing.committedDtYears * SecondsPerYear;
+            if (!committing.surfacePublished) {
+                committedDtSecTotal += committing.committedDtYears * SecondsPerYear;
+                needsSurfacePublish = true;
+            }
         }
         world.lastGeologyStatus = world.planet.lastGeologyStatus;
         world.previousGeologyTimeYears = prevGeoTime;
@@ -183,7 +198,9 @@ bool advanceWorld(World& world, double calendarSeconds, int maxAirSteps, core::W
     }
 
     if (geologyChanged && limit == 0) {
-        publishSurfaceInternal(world.planet, workers, committedDtSecTotal);
+        if (needsSurfacePublish) {
+            publishSurfaceInternal(world.planet, workers, committedDtSecTotal);
+        }
         applyWorldSnapshotBlocks(world, prepareWorldSnapshotBlocks(
             world.planet, world.snapshotRevision, hasLastPreCommit ? &lastPreCommit : nullptr));
         weather::syncSpectralAirSurface(world.air, planetSpectralAirContext(world.planet));

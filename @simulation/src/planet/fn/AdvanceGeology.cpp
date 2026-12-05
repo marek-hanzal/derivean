@@ -110,16 +110,19 @@ double ensureNextGeologyStepYears(Planet& planet, double targetYears, core::Work
     return planet.nextStepYears;
 }
 
-double stageSingleGeologyStep(const Planet& committed, Planet& stagedOut, GeologyStepStatus& statusOut,
-                              core::Workers* workers, bool publishSurface) {
-    const double dtYears = committed.nextStepYears;
+double stageSingleGeologyStepAtDt(const Planet& committed, double dtYears, bool allowRetryHalvings,
+                                  Planet& stagedOut, GeologyStepStatus& statusOut,
+                                  core::Workers* workers, bool publishSurface) {
     if (!(dtYears > 0.0)) {
         statusOut = committed.lastGeologyStatus;
         return 0.0;
     }
     stagedOut = committed;
+    const int savedHalvings = stagedOut.geologyPolicy.maxRetryHalvings;
+    if (!allowRetryHalvings) stagedOut.geologyPolicy.maxRetryHalvings = 0;
     GeologicalStepBuffers buffers;
     statusOut = commitTransactionalStep(stagedOut, dtYears, workers, buffers, nullptr);
+    stagedOut.geologyPolicy.maxRetryHalvings = savedHalvings;
     if (!statusOut.committed) return 0.0;
     stagedOut.nextStepYears = 0.0;
     stagedOut.pendingYears = 0.0;
@@ -130,6 +133,12 @@ double stageSingleGeologyStep(const Planet& committed, Planet& stagedOut, Geolog
         publishSurfaceInternal(stagedOut, workers, statusOut.committedDtYears * astronomy::JulianYear);
     }
     return statusOut.committedDtYears;
+}
+
+double stageSingleGeologyStep(const Planet& committed, Planet& stagedOut, GeologyStepStatus& statusOut,
+                              core::Workers* workers, bool publishSurface) {
+    return stageSingleGeologyStepAtDt(
+        committed, committed.nextStepYears, true, stagedOut, statusOut, workers, publishSurface);
 }
 
 double commitSingleGeologyStep(Planet& planet, core::Workers* workers, bool publishSurface) {

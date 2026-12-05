@@ -227,15 +227,6 @@ std::vector<seismology::GeoEvent> activeWorldGeoEvents(const Planet& planet,
     return events;
 }
 
-volcanism::VolcanicFlowUpdate advanceWorldVolcanicFlows(World& world, double targetSeconds, int maxQuanta) {
-    const double prevMagmaWater = world.planet.ledger.magmaticWater;
-    auto ctx = planetVolcanicFlowContext(world.planet);
-    auto update = volcanism::advanceVolcanicFlows(world.volcanicFlows, ctx, world.geoSites, targetSeconds, maxQuanta, &world.air);
-    if (world.planet.ledger.magmaticWater != prevMagmaWater && !world.planet.crust.magmaticCrust.empty())
-        world.planet.ledger.magmaticWater = magmaticWaterVolume(world.planet);
-    return update;
-}
-
 aeolian::AeolianWindStep transportPlanetSand(Planet& planet, double years, bool annualClimate,
                                              core::Workers* workers,
                                              std::span<tectonics::SurfaceExchange> exchange) {

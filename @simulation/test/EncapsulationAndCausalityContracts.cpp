@@ -7,6 +7,7 @@
 #include "planet/fn/DeepEarthContext.hpp"
 #include "planet/fn/Planet.hpp"
 #include "planet/fn/PlanetInternal.hpp"
+#include "planet/fn/PlanetWater.hpp"
 #include "planet/fn/SurfaceContext.hpp"
 #include "planet/fn/WorldQuery.hpp"
 #include "planet/fn/WorldSnapshot.hpp"
@@ -16,6 +17,7 @@
 #include "volcanism/fn/VolcanicSource.hpp"
 #include "weather/constant/Weather.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
@@ -706,6 +708,90 @@ void testRuntimeVolcanoHaltOceanAndRiverContracts() {
                debitAfter, debitDuring);
     }
 
+    // 1b. Staged vs serial volcanic ordering invariance, live snapshot magma refresh, and v33 volcanicDeposits checkpoint.
+    {
+        auto pMag = base;
+        const auto highest = std::max_element(pMag.topography.elevation.begin(), pMag.topography.elevation.end());
+        const int32_t siteCell = int32_t(highest - pMag.topography.elevation.begin());
+        const size_t siteIdx = size_t(siteCell);
+        pMag.crust.magmaticCrust.resize(size_t(pMag.grid->cells));
+        auto& stock = pMag.crust.magmaticCrust[siteIdx].felsic;
+        pMag.ledger.initialFelsic += 2.0e6 - stock.volume;
+        stock = {.volume = 2.0e6, .enthalpy = 2.0e12, .water = 2.0e5, .carbonMol = 5.0e12};
+        pMag.ledger.magmaticWater = planet::magmaticWaterVolume(pMag);
+
+        auto world = planet::makeWorld(pMag, pMag.time, 8);
+        auto& pl = world.planet;
+        seismology::GeoSite source{
+            .unitDir = pl.grid->centre[siteIdx],
+            .cell = siteCell,
+            .kind = seismology::GeoEventKind::Eruption,
+            .activity = 1.0,
+            .ventElevationM = *highest,
+            .silicic = true,
+            .chamberM3 = 20.0e9,
+            .magmaSupplyM3S = 10000.0,
+            .chamberBirthSeconds = world.instant.seconds,
+            .silicaMassFraction = 0.63,
+        };
+        const auto forecast = volcanism::volcanicForecast(source, world.instant.seconds);
+        expect(forecast.has_value(), "ordering invariance fixture produces eruption forecast");
+        const auto stages = volcanism::volcanicFlowStages(forecast->event);
+        const double t0 = stages.pyroclastStartSeconds - 60.0;
+        constexpr double GeoDtYr = 500000.0;
+        world.instant.seconds = t0;
+        world.air.timeSeconds = t0;
+        world.geologyOriginSeconds = t0 + 3650.0 - GeoDtYr * astronomy::JulianYear;
+        world.geologySyncedPendingYears = pl.pendingYears = GeoDtYr - 3650.0 / astronomy::JulianYear;
+        pl.nextStepYears = GeoDtYr;
+        pl.geologyPolicy = {.minDtYears = 1.0e-6, .maxRetryHalvings = 0};
+        pl.volcanicDeposits.reset();
+        world.volcanicFlows = volcanism::VolcanicFlowState{.solvedSeconds = t0, .initialized = true};
+        world.geoSites.assign(1, source);
+        const double horizon = t0 + 3650.01;
+
+        auto serial = world;
+        const auto snapBefore = planet::currentWorldSnapshot(world);
+        const bool firstCommit = planet::advanceWorld(world, horizon, 1);
+        expect(!firstCommit && world.stagedGeology.has_value(), "ordering fixture stages geology before eruption");
+        const auto volcanic = planet::advanceWorldVolcanicFlows(world, t0 + 180.0, 1000);
+        const auto snapAfter = planet::currentWorldSnapshot(world);
+        const double liveMagmaDuring = pl.crust.magmaticCrust[siteIdx].felsic.volume;
+        const double depositDuring = volcanism::volcanicFlowDepositAt(pl.volcanicDeposits.get(), source.unitDir).pyroclastM;
+        expect(!volcanic.changedPatches.empty() && liveMagmaDuring < 2.0e6 && depositDuring > 0.0
+                   && snapAfter.metadata.snapshotRevision > snapBefore.metadata.snapshotRevision
+                   && snapAfter.summary.hasVolcanicDeposits
+                   && snapAfter.materialMemory->crust.magmaticCrust[siteIdx].felsic.volume == liveMagmaDuring,
+               "live eruption refreshes WorldSnapshot revision & materialMemory magma pocket immediately",
+               snapAfter.materialMemory->crust.magmaticCrust[siteIdx].felsic.volume, liveMagmaDuring);
+
+        const auto ckpt = planet::loadCheckpoint(planet::serializePlanet(pl));
+        expect(planet::CheckpointSchemaVersion >= 33u && ckpt.planet.has_value()
+                   && ckpt.planet->ledger.liveVolcanicFelsic == pl.ledger.liveVolcanicFelsic
+                   && volcanism::volcanicFlowDepositAt(ckpt.planet->volcanicDeposits.get(), source.unitDir).pyroclastM == depositDuring,
+               "checkpoint round-trip (schema v33+) preserves live volcanic debit and volcanicDeposits bit-exact",
+               ckpt.planet ? volcanism::volcanicFlowDepositAt(ckpt.planet->volcanicDeposits.get(), source.unitDir).pyroclastM : -1.0,
+               depositDuring);
+
+        const astronomy::Instant sub{serial.instant.epoch, serial.air.timeSeconds, serial.instant.age};
+        planet::stepWorldWeather(serial.air, serial.planet, serial.geoSites, sub, weather::WeatherStepSeconds);
+        planet::advanceWorldVolcanicFlows(serial, t0 + 180.0, 1000);
+        const bool serialCommit = planet::advanceWorld(serial, horizon, 8);
+        const bool queuedCommit = planet::advanceWorld(world, horizon, 8);
+        double maxAirDelta = 0.0;
+        for (size_t i = 0; i < world.air.temperature.size(); ++i)
+            maxAirDelta = std::max(maxAirDelta, std::abs(world.air.temperature[i] - serial.air.temperature[i]));
+        expect(serialCommit && queuedCommit && pl.time == serial.planet.time
+                   && pl.crust.felsic[siteIdx] == serial.planet.crust.felsic[siteIdx]
+                   && pl.crust.magmaticCrust[siteIdx].felsic.carbonMol == serial.planet.crust.magmaticCrust[siteIdx].felsic.carbonMol
+                   && pl.state.co2Bar == serial.planet.state.co2Bar
+                   && pl.ledger.liveVolcanicFelsic == serial.planet.ledger.liveVolcanicFelsic
+                   && pl.ledger.interiorFelsic == serial.planet.ledger.interiorFelsic
+                   && maxAirDelta == 0.0,
+               "staging before vs after live eruption yields bit-identical felsic rock, magmatic CO2, ledger, and air",
+               pl.crust.felsic[siteIdx], serial.planet.crust.felsic[siteIdx]);
+    }
+
     // 2a. resetGeologyHalt rebases geology origin to current atmosphere time (no retroactive commits).
     {
         auto world = planet::makeWorld(base, base.time, 16);
@@ -790,6 +876,46 @@ void testRuntimeVolcanoHaltOceanAndRiverContracts() {
         planet::publishPlanetSurface(eqB);
         expect(eqA.ocean.seaSurfaceTemp == eqB.ocean.seaSurfaceTemp,
                "explicit bootstrap/resume publishPlanetSurface (dtSec=0) remains equilibrium-idempotent");
+
+        // 3b. Checkpoint reload (seekPlanet) preserves ocean thermal history at dt=0 and 1-day forward,
+        //     and mixed maxAirSteps=1 then 0 never applies double-dt ocean publication.
+        auto maxWetSstDiff = [](const planet::Planet& a, const planet::Planet& b) {
+            double d = 0.0;
+            for (size_t i = 0; i < a.ocean.oceanWet.size(); ++i)
+                if (a.ocean.oceanWet[i] && b.ocean.oceanWet[i])
+                    d = std::max(d, std::abs(double(a.ocean.seaSurfaceTemp[i]) - double(b.ocean.seaSurfaceTemp[i])));
+            return d;
+        };
+        auto wInit = planet::makeWorld(base, base.time, 8);
+        wInit.planet.ocean.seaSurfaceTemp.assign(n, 280.0f);
+        wInit.planet.pendingYears = 0.0;
+        wInit.geologyOriginInitialized = false;
+        wInit.planet.nextStepYears = 86400.0 / astronomy::JulianYear;
+        auto wHotInit = wInit;
+        wHotInit.planet.ocean.seaSurfaceTemp.assign(n, 300.0f);
+        const auto coldCkpt = planet::loadCheckpoint(planet::serializePlanet(wInit.planet));
+        const auto hotCkpt = planet::loadCheckpoint(planet::serializePlanet(wHotInit.planet));
+        expect(coldCkpt.planet.has_value() && hotCkpt.planet.has_value(), "ocean thermal checkpoints load cleanly");
+        const double targetYr = wInit.planet.time + wInit.planet.nextStepYears;
+        const auto coldZero = planet::seekPlanet(*coldCkpt.planet, wInit.planet.time);
+        const auto hotZero = planet::seekPlanet(*hotCkpt.planet, wHotInit.planet.time);
+        const auto coldFwd = planet::seekPlanet(*coldCkpt.planet, targetYr);
+        const auto hotFwd = planet::seekPlanet(*hotCkpt.planet, targetYr);
+        auto wMixed = wInit;
+        const double t1Day = wInit.instant.seconds + 86400.0;
+        const bool directOk = planet::advanceWorld(wInit, t1Day, 0);
+        const bool mixFirst = planet::advanceWorld(wMixed, t1Day, 1);
+        const bool mixSecond = planet::advanceWorld(wMixed, t1Day, 0);
+        expect(maxWetSstDiff(coldZero, hotZero) == 20.0
+                   && maxWetSstDiff(coldFwd, hotFwd) > 15.0
+                   && maxWetSstDiff(wInit.planet, coldFwd) == 0.0,
+               "seekPlanet preserves 20 K checkpoint SST on zero-time reload and matches 1-day live evolution bit-exact",
+               maxWetSstDiff(coldZero, hotZero), maxWetSstDiff(wInit.planet, coldFwd));
+        expect(directOk && !mixFirst && mixSecond
+                   && wMixed.planet.time == wInit.planet.time
+                   && maxWetSstDiff(wMixed.planet, wInit.planet) == 0.0,
+               "mixed maxAirSteps=1 then 0 avoids double-dt publishSurface (0 K SST delta vs direct)",
+               maxWetSstDiff(wMixed.planet, wInit.planet), 0.0);
     }
 
     // 4a/4b/4c. IntervalMean river crossings (9e13 -> 0 => ~4.5e13), endorheic dryTopology direction,
@@ -850,6 +976,72 @@ void testRuntimeVolcanoHaltOceanAndRiverContracts() {
                    "endorheic RiverCrossingContract downstreamCell matches authoritative routeWater",
                    double(c.downstreamCell), double(actual.downstream[size_t(c.reachId - 1)]));
         }
+
+        // 4d. Directed-edge IntervalMean river crossings (50/50 on branch switch) & immutable sealed historical block.
+        auto rFrom = base;
+        auto rTo = base;
+        const auto& rg = *rFrom.grid;
+        const size_t rn = size_t(rg.cells);
+        const int32_t oldDown = rg.neighbors[0][0], newDown = rg.neighbors[0][1];
+        auto setRoute = [&](planet::Planet& pl, int32_t down) {
+            pl.hydrology.riverDischarge.assign(rn, 0.0f);
+            pl.hydrology.mouthDischargeM3Yr.assign(rn, 0.0);
+            pl.hydrology.downstreamCell.assign(rn, -1);
+            pl.hydrology.riverDischarge[0] = 100.0f;
+            pl.hydrology.downstreamCell[0] = down;
+        };
+        setRoute(rFrom, oldDown);
+        setRoute(rTo, newDown);
+        const auto curX = planet::buildPlanetRiverCrossings(rTo, 2);
+        const auto meanX = planet::buildIntervalMeanRiverCrossings(rFrom, rTo, 2, *curX);
+        double oldEdgeQ = 0.0, newEdgeQ = 0.0;
+        for (const auto& c : *meanX) {
+            if (c.downstreamCell == oldDown) oldEdgeQ += c.dischargeM3Yr;
+            if (c.downstreamCell == newDown) newEdgeQ += c.dischargeM3Yr;
+        }
+        expect(oldEdgeQ == 50.0 && newEdgeQ == 50.0,
+               "IntervalMean river crossings key by directed edge (50/50 on branch switch)",
+               oldEdgeQ, newEdgeQ);
+
+        const uint64_t syntheticDamId = uint64_t(rn + 50);
+        auto hasDam = [syntheticDamId](const planet::WorldSnapshot& s) {
+            return std::ranges::any_of(*s.riverCrossings,
+                                       [syntheticDamId](const auto& c) { return c.reachId == syntheticDamId; });
+        };
+        planet::republishRiverCrossing(dated, {.reachId = syntheticDamId, .crossingDir = rg.centre[0],
+            .waterSurfaceElevationM = 120.0, .bedElevationM = 100.0, .dischargeM3Yr = 10000.0, .impounded = true});
+        const auto curAfterDam = planet::currentWorldSnapshot(dated, planet::FieldValidityKind::Instantaneous);
+        const auto meanAfterDam = planet::currentWorldSnapshot(dated, planet::FieldValidityKind::IntervalMean);
+        expect(hasDam(curAfterDam) && !hasDam(meanAfterDam) && meanAfterDam.riverCrossings == avgSnap.riverCrossings,
+               "republishRiverCrossing updates current crossings without mutating sealed historical IntervalMean block");
+
+        // 4e. Exact spherical great-circle segment-vs-cap intersection for AdvectedFault in RegionalFieldPatch.
+        planet::WorldSnapshot fSnap{};
+        fSnap.metadata.gridSpec = grid::PlanetaryGridSpec::fromLevels(2, 2, 2);
+        auto struc = std::make_shared<planet::StructuralMemoryBlock>();
+        auto arcAt = [](double km) {
+            const double a = 1000.0 * km / geometry::PlanetRadius;
+            return geometry::Vec3{std::cos(a), std::sin(a), 0.0};
+        };
+        tectonics::AdvectedFault longFault{};
+        longFault.id = 1;
+        longFault.pA = arcAt(0.0);
+        longFault.pB = arcAt(340.0);
+        struc->fabric.faults.push_back(longFault);
+        fSnap.structuralMemory = std::move(struc);
+        const auto atQuarter = planet::sampleRegionalPatch(fSnap, arcAt(85.0), 10000.0);
+        const auto atMid = planet::sampleRegionalPatch(fSnap, arcAt(170.0), 10000.0);
+        const auto beforeStart = planet::sampleRegionalPatch(fSnap, arcAt(-50.0), 10000.0);
+        const auto pastEnd = planet::sampleRegionalPatch(fSnap, arcAt(390.0), 10000.0);
+        const double latOff = 50000.0 / geometry::PlanetRadius;
+        const geometry::Vec3 northOfQuarter = geometry::normalized(
+            arcAt(85.0) * std::cos(latOff) + geometry::Vec3{0.0, 0.0, std::sin(latOff)});
+        const auto offLateral = planet::sampleRegionalPatch(fSnap, northOfQuarter, 10000.0);
+        expect(atQuarter.nearbyFaults.size() == 1 && atMid.nearbyFaults.size() == 1
+                   && beforeStart.nearbyFaults.empty() && pastEnd.nearbyFaults.empty()
+                   && offLateral.nearbyFaults.empty(),
+               "sampleRegionalPatch uses exact spherical segment-vs-cap intersection for AdvectedFault",
+               double(atQuarter.nearbyFaults.size()), double(atMid.nearbyFaults.size()));
     }
 }
 

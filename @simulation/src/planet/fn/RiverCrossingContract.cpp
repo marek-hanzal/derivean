@@ -203,6 +203,23 @@ std::shared_ptr<const std::vector<RiverCrossingContract>> buildIntervalMeanRiver
     for (size_t i = 0; i < n; ++i) {
         const int32_t pi = prevIdx[i], ci = currIdx[i];
         if (pi < 0 && ci < 0) continue;
+        // Key IntervalMean crossings by directed edge (srcCell, dstCell): when a reach switches
+        // downstream branches across the interval, emit both edges at half endpoint discharge.
+        if (pi >= 0 && ci >= 0 && (*prevCrossings)[size_t(pi)].downstreamCell != currCrossings[size_t(ci)].downstreamCell) {
+            RiverCrossingContract oldEdge = (*prevCrossings)[size_t(pi)];
+            oldEdge.revision = rev;
+            oldEdge.dischargeM3Yr = 0.5 * oldEdge.dischargeM3Yr;
+            if (hasCurrElev) oldEdge.bedElevationM = 0.5 * (oldEdge.bedElevationM + double(curr.topography.elevation[i]));
+            oldEdge.sedimentBudgetM3 = {};
+            if (oldEdge.dischargeM3Yr > 0.0) merged->push_back(oldEdge);
+
+            RiverCrossingContract newEdge = currCrossings[size_t(ci)];
+            newEdge.revision = rev;
+            newEdge.dischargeM3Yr = 0.5 * newEdge.dischargeM3Yr;
+            if (hasPrevElev) newEdge.bedElevationM = 0.5 * (double(prev.topography.elevation[i]) + newEdge.bedElevationM);
+            if (newEdge.dischargeM3Yr > 0.0) merged->push_back(newEdge);
+            continue;
+        }
         RiverCrossingContract c = (ci >= 0) ? currCrossings[size_t(ci)] : (*prevCrossings)[size_t(pi)];
         c.revision = rev;
         const double pQ = pi >= 0 ? (*prevCrossings)[size_t(pi)].dischargeM3Yr : 0.0;

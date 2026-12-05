@@ -51,6 +51,12 @@ GeologicalStepAttempt runGeologicalStep(Planet& planet, double dtYears, core::Wo
 // Returns 0.0 when no step can trigger by `targetYears`.
 double ensureNextGeologyStepYears(Planet& planet, double targetYears, core::Workers* workers);
 
+// Stages a single geological step of explicit length `dtYears` into `stagedOut` without mutating
+// `committed`. When `allowRetryHalvings` is false, the exact boundary `dtYears` is enforced.
+double stageSingleGeologyStepAtDt(const Planet& committed, double dtYears, bool allowRetryHalvings,
+                                  Planet& stagedOut, GeologyStepStatus& statusOut,
+                                  core::Workers* workers, bool publishSurface = true);
+
 // Stages a single geological step of length `committed.nextStepYears` into `stagedOut` without
 // mutating `committed`, so live callers discover actual `committedDt` (after any dt/2 retry halvings)
 // before advancing pre-commit weather. Returns committed dtYears (0.0 on failure).
@@ -69,10 +75,19 @@ struct World;
 struct StagedVolcanicBaseline;
 struct StagedGeologyCommit;
 
+enum class StagedVolcanicSyncResult : uint8_t {
+    Unchanged = 0,
+    Restaged = 1,
+    Failed = 2,
+};
+
 void syncGeologyClock(World& world, double refSeconds) noexcept;
 double earliestPossibleCommitYears(const Planet& planet, double nominalDtYears) noexcept;
-StagedVolcanicBaseline captureStagedVolcanicBaseline(const Planet& planet);
-bool preserveLiveVolcanicMutations(const Planet& livePlanet, StagedGeologyCommit& staged);
+StagedVolcanicBaseline captureStagedVolcanicBaseline(const Planet& planet) noexcept;
+StagedVolcanicSyncResult syncStagedGeologyWithLiveVolcanism(
+    const Planet& livePlanet, StagedGeologyCommit& staged,
+    GeologyStepStatus& failureStatusOut, core::Workers* workers, bool publishSurface);
+void refreshWorldVolcanicMaterialSnapshot(World& world);
 
 StagedSnapshotBlocks prepareWorldSnapshotBlocks(const Planet& p, uint64_t rev,
                                                 const Planet* prevPlanet = nullptr);

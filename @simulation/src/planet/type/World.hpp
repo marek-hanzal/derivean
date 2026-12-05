@@ -18,12 +18,15 @@
 namespace derivean::planet {
 
 // Baseline live-volcanic inventory captured when staging a geological step so eruptions
-// arriving while pre-commit weather catches up survive the staged commit with exact conservation.
+// arriving while pre-commit weather catches up trigger an exact re-stage from post-eruption state.
 struct StagedVolcanicBaseline {
     double liveVolcanicFelsic{};
     double liveVolcanicBasalt{};
-    std::vector<tectonics::MagmaticCrust> magmaticCrust;
+    double interiorFelsic{};
+    double interiorBasalt{};
+    double magmaticWater{};
     std::shared_ptr<const volcanism::VolcanicDepositSnapshot> volcanicDeposits;
+    uint64_t volcanicDepositRevision{};
 };
 
 // Persisted staged geological commit held across maxAirSteps-limited frames so pre-commit weather

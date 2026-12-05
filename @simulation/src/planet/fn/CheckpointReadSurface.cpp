@@ -1,5 +1,6 @@
 #include "planet/fn/CheckpointCodec.hpp"
 #include "planet/fn/CheckpointFabric.hpp"
+#include "planet/fn/CheckpointVolcanic.hpp"
 #include "tectonics/fn/GeologicalMemory.hpp"
 
 #include "landform/type/Landform.hpp"
@@ -219,6 +220,7 @@ bool readPlanetSurface(BinReader& r, Planet& p) {
     const size_t n = size_t(p.grid->cells);
     if (!readIceState(r, p.ice, n)) return false;
     if (!readStructuralFabric(r, p.tectonics.fabric, n, p.grid->edges.size())) return false;
+    if (!readVolcanicDeposits(r, p.volcanicDeposits)) return false;
     tectonics::rebuildFaultIndex(*p.grid, p.tectonics.fabric);
     if (p.crust.felsic.size() != n || p.crust.basalt.size() != n || p.topography.elevation.size() != n) return false;
     if (!p.crust.surfaceGrainShares.empty() && p.crust.surfaceGrainShares.size() != n) return false;

@@ -134,6 +134,15 @@ void applyWorldSnapshotBlocks(World& world, StagedSnapshotBlocks&& blocks) noexc
     world.cachedSnapshotRevision = blocks.revision;
 }
 
+void refreshWorldVolcanicMaterialSnapshot(World& world) {
+    const uint64_t nextRev = world.snapshotRevision + 1;
+    world.snapshotRevision = nextRev;
+    if (world.cachedMaterialMemory && world.cachedSnapshotRevision == nextRev - 1) {
+        world.cachedMaterialMemory = buildMaterialBlock(world.planet, nextRev);
+        world.cachedSnapshotRevision = nextRev;
+    }
+}
+
 WorldSnapshot currentWorldSnapshot(const World& world, FieldValidityKind validityKind) {
     WorldSnapshot snap{};
     snap.metadata = buildMetadata(world, -1.0, validityKind);
@@ -182,30 +191,27 @@ void republishRiverCrossing(World& world, const RiverCrossingContract& updated) 
         applyWorldSnapshotBlocks(world, prepareWorldSnapshotBlocks(world.planet, world.snapshotRevision));
     }
     const uint64_t nextRev = world.snapshotRevision + 1;
-    auto updateList = [&](const std::shared_ptr<const std::vector<RiverCrossingContract>>& src) {
-        auto nextList = std::make_shared<std::vector<RiverCrossingContract>>(*src);
-        RiverCrossingContract entry = updated;
-        entry.revision = nextRev;
-        bool replaced = false;
-        for (auto& existing : *nextList) {
-            if (existing.reachId == entry.reachId) {
-                existing = entry;
-                replaced = true;
-                break;
-            }
+    auto nextList = std::make_shared<std::vector<RiverCrossingContract>>(*world.cachedRiverCrossings);
+    RiverCrossingContract entry = updated;
+    entry.revision = nextRev;
+    bool replaced = false;
+    for (auto& existing : *nextList) {
+        if (existing.reachId == entry.reachId) {
+            existing = entry;
+            replaced = true;
+            break;
         }
-        if (!replaced) nextList->push_back(entry);
-        return nextList;
-    };
-    const bool sharedMean = world.cachedIntervalMeanRiverCrossings == world.cachedRiverCrossings;
-    auto nextList = updateList(world.cachedRiverCrossings);
-    auto nextMean = (sharedMean || !world.cachedIntervalMeanRiverCrossings)
-        ? nextList
-        : updateList(world.cachedIntervalMeanRiverCrossings);
-    // Keep immutable material/structural/process blocks shared; swap only the crossing blocks atomically.
+    }
+    if (!replaced) nextList->push_back(entry);
+    // Keep immutable material/structural/process blocks and any sealed historical IntervalMean
+    // block intact; swap only the instantaneous crossing block atomically.
+    const bool sealedHistoricalInterval = world.previousGeologyTimeYears < world.planet.time
+        && world.cachedIntervalMeanRiverCrossings != nullptr;
     world.snapshotRevision = nextRev;
     world.cachedRiverCrossings = std::move(nextList);
-    world.cachedIntervalMeanRiverCrossings = std::move(nextMean);
+    if (!sealedHistoricalInterval) {
+        world.cachedIntervalMeanRiverCrossings = world.cachedRiverCrossings;
+    }
     world.cachedSnapshotRevision = nextRev;
 }
 
