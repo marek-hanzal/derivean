@@ -1083,6 +1083,7 @@ void checkLithology() {
     column.maficIntrusionM = 6.0;
     column.residueM = 4.0;
     column.digFloor = 200.0;
+    column.strataCount = 0; // synthetic unstratified veneer check (clear sampled #67 lithified strata)
     column.preVolcanicCoverM = 3.0;
     column.preVolcanicSurface = material::Material::Gravel;
     expect(terrain::solidAt(column, direction, column.ground - 1.0) == material::Material::Gravel,

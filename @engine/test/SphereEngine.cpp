@@ -1,6 +1,7 @@
 // Shared spherical engine fixtures exercise boot, streaming, terrain, water and frame reanchoring (~940 lines).
 #include "planet/fn/Planet.hpp"
 #include "planet/fn/SurfaceContext.hpp"
+#include "planet/fn/WorldSnapshot.hpp"
 #include "game/fn/GameWater.hpp"
 #include "terrain/fn/Terrain.hpp"
 #include "game/fn/ImpactExcavation.hpp"
@@ -37,7 +38,7 @@ Command idleCommand(double dt = 1.0 / 60.0) {
 const planet::Planet& sharedL5Planet() {
     static const planet::Planet planet = [] {
         core::Workers workers(std::max(1u, std::thread::hardware_concurrency()));
-        return planet::evolvePlanet(42, 4.6e9, planet::DefaultGridLevel, &workers);
+        return planet::evolveStandardPlanet(42, 4.6e9, &workers);
     }();
     return planet;
 }
@@ -515,7 +516,7 @@ void testSphereBootAndStreaming() {
 
 void testColumnDeterminism() {
     const planet::Planet& shared = sharedL5Planet();
-    Nature nature(NatureOptions{42, 4.6e9, 2, planet::DefaultGridLevel, 42, true}, &shared);
+    Nature nature(NatureOptions{42, 4.6e9, 2, 42, true}, &shared);
     const geometry::TangentAnchor anchor = geometry::anchorAt(planet::findSpawn(nature.sphere));
     const ColumnRequest req{0, 0, 1, 1, anchor, true, 0, -1, true, {}};
     const ColumnResult a = generateColumn(nature.sphere.planet, req);
@@ -962,7 +963,7 @@ void testL5CheckpointReuse() {
     // (proven by shared IcoGrid pointer identity and zero evolution progress callbacks) instead
     // of rejecting it and recomputing from scratch.
     core::Workers workers(std::max(1u, std::thread::hardware_concurrency()));
-    const planet::Planet l5 = planet::evolvePlanet(77, 1.0e6, planet::DefaultGridLevel, &workers);
+    const planet::Planet l5 = planet::evolveStandardPlanet(77, 1.0e6, &workers);
     PlanetOptions opts{};
     opts.seed = 77;
     opts.age = l5.time + l5.pendingYears;
@@ -977,11 +978,11 @@ void testL5CheckpointReuse() {
     expect(game.nature.initialGeology != nullptr
                && game.nature.initialGeology->grid != nullptr
                && game.nature.initialGeology->grid.get() == l5.grid.get()
-               && game.nature.initialGeology->grid->level == planet::DefaultGridLevel
+               && planet::matchesProductionProfile(*game.nature.initialGeology)
                && game.nature.initialGeology->seed == l5.seed
                && game.nature.initialGeology->time == l5.time
                && evoProgressCount == 0,
-           "Game must adopt the exact passed L5 checkpoint (shared grid identity, zero evolution callbacks)");
+           "Game must adopt the exact passed standard-profile checkpoint (shared grid identity, zero evolution callbacks)");
     std::printf("  [SphereEngine] L5 checkpoint adoption verified (grid=%p, level=%d, evoCbs=%d, boot=%.1f ms)\n",
                 static_cast<const void*>(game.nature.initialGeology->grid.get()),
                 game.nature.initialGeology->grid->level, evoProgressCount, ms);
