@@ -18,4 +18,9 @@ tectonics::LidHeat stepPlanetaryState(Planet& planet, double dtYears, core::Work
 // Conservatively advances spatial SIA ice sheets and viscoelastic GIA load over `dtMyr`.
 double updateContinentalIceSheets(Planet& planet, double dtMyr, bool localSurface, core::Workers* workers = nullptr);
 
+// Deposits glacial tillite (Conglomerate glacial facies) followed directly by a global
+// cap-carbonate (Limestone, Chemical) pulse sized strictly from conservatively precipitated
+// `precipitatedCarbonateMol` (Hoffman et al. 1998). Returns mean deposited cap thickness (m).
+double depositSnowballCapCarbonatePulse(Planet& planet, double precipitatedCarbonateMol);
+
 } // namespace derivean::planet

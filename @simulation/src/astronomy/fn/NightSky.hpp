@@ -13,6 +13,8 @@ namespace derivean::astronomy {
 // Standish JPL planets with Mallama & Hilton 2018 magnitudes, periodic + statistical long-period comets,
 // active IMO meteor showers, S2 Moon illumination/eclipse geometry, and OVATION Prime geomagnetic aurora)
 // at `instant` for `observerEcef`.
-NightSkyState nightSkyAt(const Instant& instant, const Sky& sky, geometry::Vec3 observerEcef, double planetRadius, uint64_t seed = 42);
+NightSkyState nightSkyAt(const Instant& instant, const Sky& sky, geometry::Vec3 observerEcef, double planetRadius,
+                         uint64_t seed = 42, double magneticFieldMicroT = 30.0, int magneticPolarity = 1,
+                         double reversalFactor = 0.0);
 
 } // namespace derivean::astronomy

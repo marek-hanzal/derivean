@@ -10,6 +10,7 @@ namespace derivean::astronomy {
 Sky skyAt(const Instant& instant) {
     Sky sky;
     sky.deep = deepTimeAt(instant.age);
+    sky.milankovitch = milankovitchAt(0, instant.age);
     const MeanElements elements = meanElementsAt(instant, sky.deep);
     const geometry::Vec3 moon = moonFromEarth(elements, sky.deep);
     // The Earth swings about the pair's barycentre by 1/82 of the Moon's distance (4 700 km),

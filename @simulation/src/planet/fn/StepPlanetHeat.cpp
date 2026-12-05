@@ -2,6 +2,8 @@
 #include "planet/fn/SurfaceContext.hpp"
 #include "planet/fn/PlanetHeatInternal.hpp"
 
+#include "astronomy/constant/Sky.hpp"
+#include "astronomy/fn/DeepTime.hpp"
 #include "core/fn/RootFind.hpp"
 #include "mantle/fn/CoreHeat.hpp"
 #include "mantle/fn/SilicateThermal.hpp"
@@ -47,7 +49,16 @@ PlanetHeatFlux stepPlanetHeatWithPriorEnthalpy(Planet& planet, double midAge, do
     const double oldSurfaceE = priorSurfaceEnthalpyJm2 ? *priorSurfaceEnthalpyJm2 : surfaceEnthalpyJm2(planet);
     const double oldMantleE = mantle::mantleEnthalpyJm2(oldPotential);
     const double mobileShare = localCtx.mobileLidShare;
-    const double incidentWm2 = incidentShortwaveWm2(midAge);
+    const double dtYears = (seconds > 0.0 && std::isfinite(seconds)) ? (seconds / astronomy::JulianYear) : 0.0;
+    const astronomy::MilankovitchState mil = astronomy::milankovitchAveraged(planet.seed, midAge, dtYears);
+    const double eccGain = 1.0 / std::sqrt(std::max(0.5, 1.0 - mil.eccentricity * mil.eccentricity));
+    const double coolMask = (planet.state.magmaOceanClosed && (planet.ocean.surfaceWater > 0.0 || hasIceSheet))
+        ? heatSmooth01((320.0 - planet.climate.surfaceKelvin) / 30.0)
+        : 0.0;
+    const double orbitalScale = localCtx.benchmark.fixedBondAlbedo >= 0.0
+        ? 1.0
+        : std::lerp(eccGain, mil.orbitalForcingFactor, coolMask);
+    const double incidentWm2 = incidentShortwaveWm2(midAge) * orbitalScale;
 
     const auto cloudsAt = [&](double refKelvin, double refPotential, double refInteriorWm2) {
         const auto mW = mantle::mantleWaterAt(planetMantleWaterInput(planet), refPotential);
@@ -184,13 +195,19 @@ PlanetHeatFlux stepPlanetHeatWithPriorEnthalpy(Planet& planet, double midAge, do
     }
     planet.state.mantlePotentialKelvin = exchange.potential;
     planet.state.bondAlbedo = exchange.albedo;
+    planet.state.milankovitchForcing = mil.orbitalForcingFactor;
+    planet.state.milankovitch65NAnomalyWm2 = mil.insolation65NAnomalyWm2;
     planet.state.coreKelvin = newCoreK;
     planet.state.innerCoreRadiusM = newIcR;
     planet.state.cmbHeatFlux = cmbFlux;
-    planet.state.magneticFieldMicroT = geodynamoFieldMicroT(newCoreK, cmbFlux, newIcR, dIcMassKgS);
+    const GeodynamoState dynamo = evaluateGeodynamo(planet.seed, midAge, newCoreK, cmbFlux, newIcR, dIcMassKgS);
+    planet.state.magneticFieldMicroT = dynamo.dipoleFieldMicroT;
+    planet.state.magneticPolarity = dynamo.magneticPolarity;
+    planet.state.reversalFactor = dynamo.reversalFactor;
     planet.state.mantleHeatFlux = exchange.conductive + crustalRad + advected;
     setSurface(planet, column, lid, localCtx, clouds, exchange.mantle, exchange.carbon, kelvin,
                incidentWm2, hasIceSheet, mobileShare, localCtx.peakMantleAnomaly);
+    updateSnowballState(planet, localCtx.freezeK);
     const double outgoingFlux = applyAtmosphericEscapeAndScrubbing(planet, midAge, seconds, exchange.skinKelvin, exchange.outgoing);
     updateSurfaceBoilingPoint(planet);
     return {exchange.absorbed, outgoingFlux, planet.state.mantleHeatFlux, totalInteriorSource, exchange.conductive,

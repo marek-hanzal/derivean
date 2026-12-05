@@ -3,11 +3,16 @@
 #include "AstronomyFixture.hpp"
 
 #include "astronomy/constant/Sky.hpp"
+#include "astronomy/fn/DeepTime.hpp"
+#include "astronomy/fn/Orbit.hpp"
 #include "astronomy/fn/Place.hpp"
+#include "planet/fn/Planet.hpp"
+#include "planet/fn/PlanetEvolution.hpp"
 
 #include <algorithm>
 #include <cmath>
 #include <iostream>
+#include <numbers>
 #include <vector>
 
 using namespace derivean;
@@ -213,10 +218,148 @@ void testAnalemma() {
     expect(degreesBetween(firstDir, afterFourYears) < 0.05, "Analemma does not close after a 4-year leap cycle (deg)", degreesBetween(firstDir, afterFourYears));
 }
 
+// Milankovitch orbital forcing (Berger 1978; Laskar et al. 2004):
+// verifies 41 kyr obliquity, 100/405 kyr eccentricity, and 19/23 kyr precession spectral peaks,
+// coarse-step anti-aliasing via milankovitchAveraged, and glacial-interglacial climate/ice swings.
+void testMilankovitchSpectralAndGlacialSwings() {
+    constexpr int N = 1200; // 1.2 Myr sampled every 1 kyr
+    constexpr double DtKyr = 1.0;
+    std::vector<double> ecc(N), obl(N), insol(N), force(N);
+    double minEcc = 1e9, maxEcc = -1e9, minOblDeg = 1e9, maxOblDeg = -1e9, minInsol = 1e9, maxInsol = -1e9;
+    for (int i = 0; i < N; ++i) {
+        const MilankovitchState m = milankovitchAt(42, double(i) * DtKyr * 1000.0);
+        ecc[i] = m.eccentricity;
+        obl[i] = m.obliquityRad;
+        insol[i] = m.insolation65NAnomalyWm2;
+        force[i] = m.orbitalForcingFactor;
+        minEcc = std::min(minEcc, m.eccentricity);
+        maxEcc = std::max(maxEcc, m.eccentricity);
+        minOblDeg = std::min(minOblDeg, m.obliquityRad / Degree);
+        maxOblDeg = std::max(maxOblDeg, m.obliquityRad / Degree);
+        minInsol = std::min(minInsol, m.insolation65NAnomalyWm2);
+        maxInsol = std::max(maxInsol, m.insolation65NAnomalyWm2);
+    }
+    expect(minEcc >= 0.0 && maxEcc > 0.04 && maxEcc < 0.075, "Milankovitch eccentricity envelope out of range", maxEcc);
+    expect(minOblDeg > 21.5 && minOblDeg < 22.8 && maxOblDeg > 23.9 && maxOblDeg < 25.0,
+           "Milankovitch obliquity envelope out of range (deg)", maxOblDeg - minOblDeg);
+    expect(maxInsol - minInsol > 50.0, "65°N summer insolation swing too small (W/m^2)", maxInsol - minInsol);
+
+    // Zero-mean DFT power at period P (kyr).
+    const auto dftPower = [](const std::vector<double>& x, double periodKyr) {
+        double mean = 0.0;
+        for (double v : x) mean += v;
+        mean /= double(x.size());
+        double re = 0.0, im = 0.0;
+        const double omega = 2.0 * std::numbers::pi / periodKyr;
+        for (size_t i = 0; i < x.size(); ++i) {
+            const double dx = x[i] - mean;
+            re += dx * std::cos(omega * double(i));
+            im += dx * std::sin(omega * double(i));
+        }
+        return (re * re + im * im) / (double(x.size()) * double(x.size()));
+    };
+
+    // Obliquity dominant spectral peak near 41 kyr.
+    const double pObl41 = dftPower(obl, 41.0);
+    const double pOblBg = dftPower(obl, 70.0);
+    expect(pObl41 > pOblBg * 25.0, "obliquity lacks dominant 41 kyr spectral peak", pObl41 / std::max(1e-30, pOblBg));
+
+    // Eccentricity dominant spectral peaks near ~100 kyr (95-125 kyr band) and ~405 kyr.
+    const double pEcc100 = std::max({dftPower(ecc, 95.0), dftPower(ecc, 100.0), dftPower(ecc, 124.0)});
+    const double pEcc405 = dftPower(ecc, 405.0);
+    const double pEccBg = dftPower(ecc, 55.0);
+    expect(pEcc100 > pEccBg * 15.0, "eccentricity lacks ~100 kyr spectral peak", pEcc100 / std::max(1e-30, pEccBg));
+    expect(pEcc405 > pEccBg * 15.0, "eccentricity lacks ~405 kyr spectral peak", pEcc405 / std::max(1e-30, pEccBg));
+
+    // 65°N insolation & orbital forcing carry strong 41 kyr, 19/23 kyr precession, and ~100 kyr peaks.
+    const double pIns41 = dftPower(insol, 41.0);
+    const double pIns23 = std::max(dftPower(insol, 22.4), dftPower(insol, 23.7));
+    const double pIns19 = dftPower(insol, 19.0);
+    const double pInsBg = dftPower(insol, 65.0);
+    expect(pIns41 > pInsBg * 15.0, "65°N insolation lacks 41 kyr obliquity peak", pIns41 / std::max(1e-30, pInsBg));
+    expect(pIns23 > pInsBg * 15.0 && pIns19 > pInsBg * 5.0, "65°N insolation lacks 19/23 kyr precession peaks", pIns23 / std::max(1e-30, pInsBg));
+    const double pFor41 = dftPower(force, 41.0);
+    const double pFor100 = std::max({dftPower(force, 95.0), dftPower(force, 100.0), dftPower(force, 124.0)});
+    const double pForBg = dftPower(force, 65.0);
+    expect(pFor41 > pForBg * 10.0 && pFor100 > pForBg * 5.0,
+           "orbitalForcingFactor lacks combined 41 kyr & ~100 kyr glacial pacing peaks", pFor100 / std::max(1e-30, pForBg));
+
+    // Coarse 1 Myr geological averaging stays smooth and alias-free near secular mean.
+    double maxCoarseAnom = 0.0;
+    for (int s = 0; s < 20; ++s) {
+        const MilankovitchState avg = milankovitchAveraged(42, (double(s) + 0.5) * 1.0e6, 1.0e6);
+        maxCoarseAnom = std::max(maxCoarseAnom, std::abs(avg.insolation65NAnomalyWm2));
+        expect(avg.orbitalForcingFactor > 0.995 && avg.orbitalForcingFactor < 1.006,
+               "1 Myr averaged orbitalForcingFactor drifted or aliased", avg.orbitalForcingFactor);
+    }
+    expect(maxCoarseAnom < 5.0, "1 Myr averaged 65°N insolation anomaly aliased (W/m^2)", maxCoarseAnom);
+
+    // Glacial-interglacial climate & ice-sheet response over 120 kyr (5 kyr steps) on a cool Earth.
+    auto p = planet::evolvePlanet(42, 0.0, grid::PlanetaryGridSpec::fromLevels(1, 1, 3));
+    const size_t nCells = size_t(p.grid->cells);
+    p.time = 4.35e9; // Pleistocene-like insolation where polar/high-lat ice sheets actively breathe
+    p.state.magmaOceanClosed = true;
+    p.state.mantlePotentialKelvin = 1600.0;
+    p.state.coreKelvin = 4110.0;
+    p.state.co2Bar = 0.00022;
+    p.state.oxygenBar = 0.21;
+    p.state.lithosphereM = 95'000.0;
+    p.lid.solidLid.assign(nCells, 95'000.0f);
+    p.crust.magmaShare.assign(nCells, 0.0f);
+    p.ocean.surfaceWater = 1.335e18;
+    p.ocean.salinity = 35.0;
+    p.ocean.seaLevel = 0.0;
+    p.ocean.oceanWet.assign(nCells, 1);
+    p.ocean.marinePoolLevel.clear();
+    p.ocean.marineCellM3.clear();
+    p.hydrology.freshwaterLevel.clear();
+    p.hydrology.freshwaterCellM3.clear();
+    p.hydrology.freshwaterVolume = 0.0;
+    p.topography.elevation.assign(nCells, -3000.0f);
+    p.crust.felsic.assign(nCells, 0.0);
+    p.crust.basalt.assign(nCells, 0.0);
+    p.crust.sediment.assign(nCells, 0.0);
+    for (size_t i = 0; i < nCells; ++i) {
+        const double a = p.grid->area[i];
+        if (std::abs(p.grid->centre[i].z) > 0.72) {
+            p.ocean.oceanWet[i] = 0;
+            p.topography.elevation[i] = 1400.0f;
+            p.crust.felsic[i] = 35'000.0 * a;
+        } else {
+            p.crust.basalt[i] = 7100.0 * a;
+        }
+    }
+    p.climate.surfaceKelvin = 282.0;
+    p.climate.temperature.clear();
+    p.climate.precipitation.assign(nCells, 0.6f);
+    p.ledger.waterInventory = p.ocean.surfaceWater + p.ledger.boundWater + p.ledger.dissolvedWater
+                            + p.ledger.trappedWater + p.ledger.slabWater + p.ledger.magmaticWater
+                            + p.ledger.iceSheetWater + p.ledger.escapedWater;
+    // Spin up 50 kyr to reach radiative equilibrium before measuring Milankovitch swings.
+    for (int s = 0; s < 10; ++s) {
+        planet::stepPlanetaryState(p, 5000.0, nullptr);
+        p.time += 5000.0;
+    }
+    double tMin = 1e9, tMax = -1e9, iceMin = 1e30, iceMax = -1.0;
+    for (int s = 0; s < 24; ++s) {
+        planet::stepPlanetaryState(p, 5000.0, nullptr);
+        p.time += 5000.0;
+        tMin = std::min(tMin, p.climate.surfaceKelvin);
+        tMax = std::max(tMax, p.climate.surfaceKelvin);
+        iceMin = std::min(iceMin, p.ledger.iceSheetWater);
+        iceMax = std::max(iceMax, p.ledger.iceSheetWater);
+    }
+    expect(tMax - tMin > 0.8 && tMax - tMin < 20.0,
+           "Milankovitch glacial-interglacial temperature swing out of physical range (K)", tMax - tMin);
+    expect(iceMax > 0.0 && iceMax > iceMin,
+           "continental ice sheets did not respond to Milankovitch orbital forcing");
+}
+
 } // namespace
 
 void testAstronomySeasons() {
     testDayLengthsAcrossLatitudes();
     testSolsticeSunriseSunsetShift();
     testAnalemma();
+    testMilankovitchSpectralAndGlacialSwings();
 }

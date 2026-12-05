@@ -67,11 +67,10 @@ GeologicalStepAttempt runGeologicalStep(Planet& planet, double dtYears, core::Wo
                             deferOutgas ? &stepOutgassedMol : nullptr);
         for (const auto& pulse : eruptions) planet.events.recordOrMerge(pulse);
     }
+    const bool wasSnowball = planet.state.snowballActive;
     tectonics::LidHeat lidHeat{};
-    {
-        profile::ScopedTimer timer(prof ? &prof->planetHeatUs : nullptr);
-        lidHeat = stepPlanetaryState(planet, dtYears, workers);
-    }
+    { profile::ScopedTimer timer(prof ? &prof->planetHeatUs : nullptr); lidHeat = stepPlanetaryState(planet, dtYears, workers); }
+    const bool snowballTerminated = wasSnowball && !planet.state.snowballActive && planet.state.magmaOceanClosed && planet.ocean.surfaceWater > 0.0;
     if (fault == GeologyFaultKind::GlaciologyNonConvergent) planet.ice.lastSolveConverged = false;
     if (!planet.ice.lastSolveConverged) return {false, GeologyFailureReason::GlaciologyDidNotConverge};
     mantle::rescaleMantleStokesVelocity(planet.mantle, planet.state.mantlePotentialKelvin, planet.climate.surfaceKelvin);
@@ -213,13 +212,14 @@ GeologicalStepAttempt runGeologicalStep(Planet& planet, double dtYears, core::Wo
         }
     }
     const double carbonDtYears = (weathered || planet.ocean.surfaceWater <= 0.0) ? dtYears : 0.0;
+    double capCarbMol = 0.0;
     {
         profile::ScopedTimer timer(prof ? &prof->carbonUs : nullptr);
         auto cctx = planetCarbonContext(planet);
-        carbon::stepCarbon(cctx, carbonDtYears, workers,
-            hasStepRiverExchange ? std::span<const tectonics::SurfaceExchange>(stepRiverExchange) : std::span<const tectonics::SurfaceExchange>{},
-            stepOutgassedMol);
+        const auto riverSpan = hasStepRiverExchange ? std::span<const tectonics::SurfaceExchange>(stepRiverExchange) : std::span<const tectonics::SurfaceExchange>{};
+        carbon::stepCarbon(cctx, carbonDtYears, workers, riverSpan, stepOutgassedMol, planet.ice.thicknessM, snowballTerminated, &capCarbMol);
     }
+    if (snowballTerminated && capCarbMol > 0.0) depositSnowballCapCarbonatePulse(planet, capCarbMol);
     bool impacted = false;
     {
         profile::ScopedTimer timer(prof ? &prof->impactsUs : nullptr);

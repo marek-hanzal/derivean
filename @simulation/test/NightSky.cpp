@@ -110,6 +110,34 @@ void testNightSky() {
     const NightSkyState nsEq = nightSkyAt(j2000, sky0, eqObs, geometry::PlanetRadius, 42);
     require(nsOval.aurora.localIntensity > nsEq.aurora.localIntensity * 5.0, "aurora peaks inside magnetic oval");
 
+    // 6. Live geodynamo dipole coupling (P1-5): colat ∝ B^(-1/6), polarity flip, reversal widening, dead dynamo = 0.
+    const NightSkyState nsStrong = nightSkyAt(j2000, sky0, observer, geometry::PlanetRadius, 42, 60.0, 1, 0.0);
+    const NightSkyState nsWeak = nightSkyAt(j2000, sky0, observer, geometry::PlanetRadius, 42, 7.5, 1, 0.0);
+    const double halfPi = 0.5 * std::numbers::pi;
+    const double colatStrong = halfPi - nsStrong.aurora.ovalLatRad;
+    const double colatBase = halfPi - ns0.aurora.ovalLatRad;
+    const double colatWeak = halfPi - nsWeak.aurora.ovalLatRad;
+    require(colatStrong < colatBase && colatBase < colatWeak,
+            "stronger dipole contracts auroral oval poleward; weaker dipole expands equatorward");
+    const double expectedWeakRatio = std::pow(7.5 / 30.0, -1.0 / 6.0);
+    require(std::abs((colatWeak / colatBase) - expectedWeakRatio) < 1.0e-3,
+            "auroral oval colatitude obeys B^(-1/6) dipole scaling");
+
+    const NightSkyState nsFlipped = nightSkyAt(j2000, sky0, observer, geometry::PlanetRadius, 42, 30.0, -1, 0.0);
+    require(dot(nsFlipped.aurora.dipoleNorthEcef, ns0.aurora.dipoleNorthEcef) < -0.999999,
+            "magnetic polarity reversal flips dipoleNorthEcef to opposite hemisphere");
+
+    const NightSkyState nsReversal = nightSkyAt(j2000, sky0, observer, geometry::PlanetRadius, 42, 8.0, 1, 0.85);
+    require(nsReversal.aurora.ovalWidthRad > ns0.aurora.ovalWidthRad * 1.4 &&
+            nsReversal.aurora.ovalLatRad < ns0.aurora.ovalLatRad &&
+            nsReversal.aurora.intensity > ns0.aurora.intensity * 1.2,
+            "low-dipole reversal window widens oval equatorward and enhances auroral precipitation");
+
+    const NightSkyState nsDead = nightSkyAt(j2000, sky0, ovalObs, geometry::PlanetRadius, 42, 0.0, 1, 0.0);
+    require(nsDead.aurora.intensity == 0.0 && nsDead.aurora.localIntensity == 0.0,
+            "dead core dynamo produces zero dipolar aurora");
+
     std::cout << "PASS [NightSky]: J2000 frame, 7 Standish planets, 12.9 kyr precession ("
-              << poleTiltDeg << " deg), IMO Perseids, 1P/Halley tails, OVATION aurora (Kp=" << ns0.aurora.kp << ")\n";
+              << poleTiltDeg << " deg), IMO Perseids, 1P/Halley tails, OVATION aurora (Kp=" << ns0.aurora.kp
+              << ", colat30=" << (colatBase * 180.0 / std::numbers::pi) << " deg)\n";
 }

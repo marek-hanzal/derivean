@@ -139,21 +139,22 @@ Schröder, K.-P., Connon Smith, R. (2008). Distant future of the Sun and Earth r
 - **Used in:** `@simulation/src/astronomy/fn/DeepTime.cpp` (`solarLuminosityAt`, `solarMassRatioAt`), `@simulation/src/sphere/fn/PlanetHeat.cpp` (`absorbedShortwave`).
 - **Checked by:** `@simulation/test/AstronomyEvents.cpp`: $C^1$ join at 9.5 Gyr, monotonic brightening, 2,730 L☉ and $\sim 1.50\text{ AU}$ orbital expansion at 12.17 Gyr.
 
-### Berger 1978: daily insolation
+### Berger 1978: daily insolation and Milankovitch series
 Berger, A. (1978). Long-term variations of daily insolation and Quaternary climatic changes. *Journal of the Atmospheric Sciences* 35(12), 2362–2367. doi:10.1175/1520-0469(1978)035<2362:LTVODI>2.0.CO;2
-- **Model:** the daily mean insolation at the top of the air, W = (S / π)(h₀ sin φ sin δ + cos φ cos δ sin h₀), with cos h₀ = −tan φ tan δ, h₀ = π in polar day and 0 in polar night.
-- **Used in:** `@simulation/src/astronomy/fn/Place.hpp:38`, `@simulation/src/astronomy/fn/Place.cpp:57`.
-- **Checked by:** `@simulation/test/Astronomy.cpp:198`, against the minute-sampled mean of `insolation` over the 24 h around the instant (within 8.4 × 10⁻⁴ of the irradiance), and the pole's polar day S sin δ.
+- **Model:** the daily mean insolation at the top of the air, W = (S / π)(h₀ sin φ sin δ + cos φ cos δ sin h₀), with cos h₀ = −tan φ tan δ, h₀ = π in polar day and 0 in polar night; summer-solstice 65°N insolation anomaly under secular obliquity, eccentricity, and climatic precession (`summerSolsticeInsolationWm2`, `milankovitchAt`).
+- **Used in:** `@simulation/src/astronomy/fn/Place.hpp:38`, `@simulation/src/astronomy/fn/Place.cpp:57`, `@simulation/src/astronomy/fn/Orbit.cpp`, `@simulation/src/astronomy/fn/Milankovitch.cpp`, `@simulation/src/planet/fn/StepPlanetHeat.cpp`, `@simulation/src/planet/fn/IceSheets.cpp`.
+- **Checked by:** `@simulation/test/Astronomy.cpp:198` and `@simulation/test/AstronomySeasons.cpp` (41 kyr / 100 kyr / 405 kyr spectral peaks and glacial–interglacial swings).
 - **Approximations:** the declination and the Sun's distance are held at the instant's for the whole day (they move by up to 0.4° and 0.03 % in a day).
 
-### Laskar et al. 2004, 2011; Milankovitch 1941: orbital cycles (planned, S4b)
+### Laskar et al. 2004, 2011; Milankovitch 1941: orbital cycles
 Laskar, J., Robutel, P., Joutel, F., et al. (2004). A long-term numerical solution for the insolation quantities of the Earth. *Astronomy & Astrophysics* 428(1), 261–285. doi:10.1051/0004-6361:20041335
 
 Laskar, J., Fienga, A., Gastineau, M., Manche, H. (2011). La2010: a new orbital solution for the long-term motion of the Earth. *Astronomy & Astrophysics* 532, A89. doi:10.1051/0004-6361/201116836
 
 Milankovitch, M. (1941). *Kanon der Erdbestrahlung und seine Anwendung auf das Eiszeitenproblem*. Königlich Serbische Akademie, Belgrade. (unverified: publisher series)
-- **Model:** eccentricity, obliquity and precession cycles (41 kyr, 19/23 kyr, 100/405 kyr) pacing the ice; La2010 is an exact ephemeris only to about 50 Myr, so they are left as cycles to S4b.
-- **Used in:** `@simulation/src/astronomy/type/DeepTime.hpp:16`, `:17` (why they are not there yet); `docs/handoff/astronomy.md:58`, `:205`; `.out/lead/handover/PLANET.md:77`.
+- **Model:** dominant secular Laplace–Lagrange eccentricity eigenmodes (405 kyr and ~95–131 kyr beats), obliquity precession–inclination cycles (~41 kyr around 23.32°), and climatic precession (~19/23 kyr), analytically sinc-averaged across coarse geological substeps (`milankovitchAveraged`) to avoid multi-Myr aliasing while driving deep-time glacial–interglacial pacing.
+- **Used in:** `@simulation/src/astronomy/type/DeepTime.hpp` (`MilankovitchState`), `@simulation/src/astronomy/type/Sky.hpp`, `@simulation/src/astronomy/fn/Milankovitch.cpp`, `@simulation/src/planet/fn/StepPlanetHeat.cpp`, `@simulation/src/planet/fn/StepPlanetaryState.cpp`, `@simulation/src/planet/fn/IceSheets.cpp`.
+- **Checked by:** `@simulation/test/AstronomySeasons.cpp` (DFT spectral peaks at 41 kyr & ~100 kyr and glacial–interglacial temperature/ice response).
 
 ## The sphere and its grid
 
@@ -292,12 +293,14 @@ Ballesteros, F. J. (2012). New insights into black bodies. *EPL (Europhysics Let
 - **Used in:** `@game/src/sky/fn/starColor.ts` (`bvToLinearRgb`).
 - **Checked by:** `@game/test/nightSky.test.ts`.
 
-### Newell et al. 2007, 2009: OVATION Prime auroral precipitation & solar-wind coupling
+### Newell et al. 2007, 2009; Siscoe and Chen 1975: OVATION Prime auroral precipitation & dipole oval scaling
 Newell, P. T., Sotirelis, T., Liou, K., Meng, C.-I., Rich, F. J. (2007). A nearly universal solar wind–magnetosphere coupling function inferred from 10 magnetospheric state variables. *Journal of Geophysical Research* 112, A01206. doi:10.1029/2006JA012015
 
 Newell, P. T., Sotirelis, T., Wing, S. (2009). Diffuse, monoenergetic, and broadband aurora: The global precipitation budget. *Journal of Geophysical Research* 114, A09207. doi:10.1029/2009JA014326
-- **Model:** solar-wind coupling $d\Phi_{\mathrm{MP}}/dt = v_{\mathrm{sw}}^{4/3} B_T^{2/3} \sin^{8/3}(\theta_c/2)$ driving geomagnetic storm index $K_p$, midnight-shifted auroral oval latitude/width, precipitating electron energy, and altitude-dependent $O(^1S)/O(^1D)/N_2$ emission curtains along dipole $L$-shells (modulated by deep-time atmospheric $O_2$ oxygenation).
-- **Used in:** `@simulation/src/astronomy/fn/Aurora.cpp`, `@game/src/sky/service/AuroraVault.ts`, `@game/src/map/fn/globeShader.ts`.
+
+Siscoe, G. L., Chen, C.-K. (1975). The paleomagnetosphere. *Journal of Geophysical Research* 80(34), 4675–4680. doi:10.1029/JA080i034p04675
+- **Model:** solar-wind coupling $d\Phi_{\mathrm{MP}}/dt = v_{\mathrm{sw}}^{4/3} B_T^{2/3} \sin^{8/3}(\theta_c/2)$ driving geomagnetic storm index $K_p$, midnight-shifted auroral oval latitude/width scaled by live planetary dipole intensity ($\text{colat} \propto B^{-1/6}$), polarity reversal dipole flip, reversal-window widening/brightening, and dead-dynamo shutoff, plus altitude-dependent $O(^1S)/O(^1D)/N_2$ emission curtains (modulated by deep-time atmospheric $O_2$ oxygenation).
+- **Used in:** `@simulation/src/astronomy/fn/Aurora.cpp`, `@simulation/src/astronomy/fn/NightSky.cpp`, `@engine/src/game/fn/Sky.cpp`.
 - **Checked by:** `@simulation/test/NightSky.cpp`.
 
 ## Spherical multi-resolution remapping

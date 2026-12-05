@@ -61,7 +61,9 @@ struct CarbonWeatheringStep {
 
 CarbonWeatheringCache prepareCarbonWeathering(const CarbonView& view, core::Workers* workers = nullptr,
                                               std::span<const tectonics::SurfaceExchange> stepExchange = {},
-                                              double exchangeDtYears = 0.0);
+                                              double exchangeDtYears = 0.0,
+                                              std::span<const float> iceThicknessM = {},
+                                              double landKineticBoost = 1.0);
 // Pure read-only spatial weathering evaluation when `nextMarineStocks == nullptr`; writes updated
 // per-cell stocks into `*nextMarineStocks` only when committing an accepted substep.
 CarbonWeatheringStep stepCarbonWeatheringSpatial(const CarbonWeatheringCache& cache,

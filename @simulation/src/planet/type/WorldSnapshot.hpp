@@ -73,6 +73,10 @@ struct PlanetSummary {
     double marineBio{};
     double weatherDatumM{};
     double primitiveSilicaMassFraction{0.45};
+    double magneticFieldMicroT{};
+    int magneticPolarity{1};
+    double reversalFactor{};
+    bool snowballActive{};
     bool hasOcean{};
     bool magmaOceanClosed{};
     bool nucleated{};

@@ -40,7 +40,8 @@ double unitRand(uint64_t seed) {
 
 } // namespace
 
-NightSkyState nightSkyAt(const Instant& instant, const Sky& sky, geometry::Vec3 observerEcef, double planetRadius, uint64_t seed) {
+NightSkyState nightSkyAt(const Instant& instant, const Sky& sky, geometry::Vec3 observerEcef, double planetRadius,
+                         uint64_t seed, double magneticFieldMicroT, int magneticPolarity, double reversalFactor) {
     NightSkyState state;
     state.meanSunLongitude = sky.meanSunLongitude;
 
@@ -141,8 +142,8 @@ NightSkyState nightSkyAt(const Instant& instant, const Sky& sky, geometry::Vec3 
         state.showers.push_back({uint8_t(i), ecefRad, activeZhr, sh.speedKmS, sh.popIndex});
     }
 
-    // 5. OVATION Prime geomagnetic aurora (Newell et al. 2009 coupling + deep-time O2/N2 composition).
-    state.aurora = auroraAt(seed, instant, sky, observerEcef);
+    // 5. OVATION Prime geomagnetic aurora (Newell et al. 2009 coupling + live dipole + deep-time O2/N2).
+    state.aurora = auroraAt(seed, instant, sky, observerEcef, magneticFieldMicroT, magneticPolarity, reversalFactor);
 
     return state;
 }

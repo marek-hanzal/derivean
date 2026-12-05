@@ -81,6 +81,10 @@ PlanetSummary planetMeta(const Planet& planet) noexcept {
     s.marineBio = planet.state.marineBio;
     s.weatherDatumM = weather::weatherDatum(planet.climate);
     s.primitiveSilicaMassFraction = planet.primitiveSilicaMassFraction;
+    s.magneticFieldMicroT = planet.state.magneticFieldMicroT;
+    s.magneticPolarity = planet.state.magneticPolarity;
+    s.reversalFactor = planet.state.reversalFactor;
+    s.snowballActive = planet.state.snowballActive;
     s.hasOcean = planet.ocean.surfaceWater > 0.0 && planet.ocean.seaLevel > -50000.0;
     s.magmaOceanClosed = planet.state.magmaOceanClosed;
     s.nucleated = planet.tectonics.nucleated;

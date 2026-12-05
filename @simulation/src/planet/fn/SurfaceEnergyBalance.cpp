@@ -178,64 +178,66 @@ void setSurface(Planet& planet, const SurfaceColumn& column, const rheology::Lid
     if (planet.state.magmaOceanClosed) planet.carbon.equilibratingMol = 0.0;
 }
 
-// Hunten (1973) diffusion-limited + Watson et al. (1981) / Ribas et al. (2005) XUV/EUV
-// energy-limited H escape driven by actual tropopause H2O mixing ratio f_H2O(T_strat, P_total),
-// conserving stoichiometric O2 (8/9 of escaped H2O mass) against magma-ocean and volcanic FeO sinks.
+// Hunten (1973) diffusion-limited + Watson et al. (1981) / Ribas et al. (2005) XUV/EUV H escape
+// coupled with Gunell et al. (2018) magnetopause-shielded non-thermal solar-wind ion escape.
 double applyAtmosphericEscapeAndScrubbing(Planet& planet, double midAge, double seconds,
                                           double skinKelvin, double outgoingFlux) {
     if (!(seconds > 0.0)) return outgoingFlux;
+    const astronomy::DeepTime sky = astronomy::deepTimeAt(midAge);
+    const double xuvAgeRatio = std::max(0.08e9, sky.sunAge) / astronomy::SunAgeToday;
+    const double orbitRatio = astronomy::EarthOrbitAxis / std::max(astronomy::EarthOrbitAxis, sky.earthOrbitAxis);
+    const double lumRatio = sky.luminosity / astronomy::SolarLuminosity;
+    const double xuvScale = core::exact::pow(xuvAgeRatio, -1.23) * (orbitRatio * orbitRatio);
+    const double euvScale = std::max(xuvScale, 3.0 * lumRatio * orbitRatio * orbitRatio);
+    const double pSwRatio = std::clamp(xuvScale, 0.25, 25.0);
+    const double rMp = magnetopauseStandoffRp(planet.state.magneticFieldMicroT, pSwRatio);
+    const double openFrac = std::clamp(1.0 / std::max(1.0, rMp), 0.0, 1.0), nonThermalExposure = openFrac * openFrac;
+    const auto adjustO2 = [&](double nextO2Bar) {
+        const double e0 = surfaceEnthalpyJm2(planet);
+        planet.state.oxygenBar = std::max(0.0, nextO2Bar);
+        outgoingFlux += (e0 - surfaceEnthalpyJm2(planet)) / seconds;
+    };
     const double vaporM3 = vaporWaterVolume(planet);
     if (vaporM3 > 0.0) {
         const double vaporKgM2 = vaporM3 * WaterToColumnMass;
         const auto pressures = radiation::gasPressures(dryGases(planet), vaporKgM2);
-        const double totalPa = std::max(1.0, pressures.totalPa);
-        const double surfMixing = pressures.vaporPa / totalPa;
-        // Cold-trap mixing ratio at the radiative tropopause (Murphy & Koop 2005; Kasting 1988;
-        // Wordsworth & Pierrehumbert 2013).
+        const double totalPa = std::max(1.0, pressures.totalPa), surfMixing = pressures.vaporPa / totalPa;
         const double tropSatPa = radiation::saturatedWaterPressurePa(std::max(180.0, skinKelvin));
         const double coldTrapMixing = std::min(surfMixing, tropSatPa / totalPa);
-        const double moistOpen = heatSmooth01((surfMixing - 0.10) / 0.35);
-        const double tropMixing = std::min(surfMixing, std::max(coldTrapMixing, surfMixing * moistOpen));
-
-        const double diffLimitKgM2s = 3.0e-9 * tropMixing;
-        const astronomy::DeepTime sky = astronomy::deepTimeAt(midAge);
-        const double xuvAgeRatio = std::max(0.08e9, sky.sunAge) / astronomy::SunAgeToday;
-        const double orbitRatio = astronomy::EarthOrbitAxis / std::max(astronomy::EarthOrbitAxis, sky.earthOrbitAxis);
-        const double lumRatio = sky.luminosity / astronomy::SolarLuminosity;
-        const double xuvScale = core::exact::pow(xuvAgeRatio, -1.23) * (orbitRatio * orbitRatio);
-        const double euvScale = std::max(xuvScale, 3.0 * lumRatio * orbitRatio * orbitRatio);
-        const double xuvLimitKgM2s = 2.2e-11 * euvScale;
-        const double escapeRate = (diffLimitKgM2s > 0.0 && xuvLimitKgM2s > 0.0)
-            ? (diffLimitKgM2s * xuvLimitKgM2s) / (diffLimitKgM2s + xuvLimitKgM2s)
-            : 0.0;
+        const double tropMixing = std::min(surfMixing, std::max(coldTrapMixing, surfMixing * heatSmooth01((surfMixing - 0.10) / 0.35)));
+        const double diffLimitKgM2s = 3.0e-9 * tropMixing, xuvLimitKgM2s = 2.2e-11 * euvScale;
+        const double thermalRate = (diffLimitKgM2s > 0.0 && xuvLimitKgM2s > 0.0)
+            ? (diffLimitKgM2s * xuvLimitKgM2s) / (diffLimitKgM2s + xuvLimitKgM2s) : 0.0;
+        const double surfHumid = std::min(1.0, surfMixing / 0.02);
+        const double nonThermalRate = std::min(std::max(diffLimitKgM2s, 2.0e-12 * surfHumid),
+            2.5e-13 * pSwRatio * nonThermalExposure * (0.15 + 0.85 * surfHumid));
+        const double escapeRate = thermalRate + nonThermalRate;
         const double lostKgM2 = std::min(vaporKgM2, escapeRate * seconds);
         if (lostKgM2 > 0.0) {
             const double energyBefore = surfaceEnthalpyJm2(planet);
             planet.ledger.escapedWater += lostKgM2 / WaterToColumnMass;
             constexpr double O2PerH2OMass = 15.999 / 18.015;
-            const double producedO2KgM2 = lostKgM2 * O2PerH2OMass;
-            const double magmaSinkShare = planet.state.magmaOceanClosed ? 0.0 : 0.98;
-            const double netO2KgM2 = producedO2KgM2 * (1.0 - magmaSinkShare);
+            const double thermalShare = escapeRate > 0.0 ? (thermalRate / escapeRate) : 1.0;
+            const double netO2KgM2 = lostKgM2 * O2PerH2OMass * (thermalShare + 0.25 * (1.0 - thermalShare)) * (planet.state.magmaOceanClosed ? 1.0 : 0.02);
             const double currentO2KgM2 = planet.state.oxygenBar * HeatBar / physics::Gravity;
             planet.state.oxygenBar = std::max(0.0, currentO2KgM2 + netO2KgM2) * physics::Gravity / HeatBar;
-            const double energyAfter = surfaceEnthalpyJm2(planet);
-            outgoingFlux += (energyBefore - energyAfter) / seconds;
+            outgoingFlux += (energyBefore - surfaceEnthalpyJm2(planet)) / seconds;
         }
     }
+    if (planet.state.oxygenBar > 0.0) {
+        const double o2KgM2 = planet.state.oxygenBar * HeatBar / physics::Gravity;
+        const double pTot = std::max(1.0, radiation::gasPressures(dryGases(planet), vaporWaterVolume(planet) * WaterToColumnMass).totalPa);
+        const double heavyLossKgM2 = std::min(o2KgM2, 3.0e-14 * pSwRatio * nonThermalExposure * std::clamp(planet.state.oxygenBar * HeatBar / pTot, 0.0, 1.0) * seconds);
+        if (heavyLossKgM2 > 0.0) adjustO2((o2KgM2 - heavyLossKgM2) * physics::Gravity / HeatBar);
+    }
     if (!planet.state.magmaOceanClosed && planet.state.oxygenBar > 0.0) {
-        const double energyBefore = surfaceEnthalpyJm2(planet);
         const double scrubFrac = -core::exact::expm1(-seconds / (1.0e5 * astronomy::JulianYear));
-        planet.state.oxygenBar = std::max(0.0, planet.state.oxygenBar * (1.0 - scrubFrac));
-        const double energyAfter = surfaceEnthalpyJm2(planet);
-        outgoingFlux += (energyBefore - energyAfter) / seconds;
+        adjustO2(planet.state.oxygenBar * (1.0 - scrubFrac));
     }
     if (planet.state.oxygenBar > 0.0 && planet.state.volcanicExtrusionKgM2s > 0.0) {
-        const double energyBefore = surfaceEnthalpyJm2(planet);
         const double volcFeOSinkKgM2 = 0.009 * planet.state.volcanicExtrusionKgM2s * seconds;
         const double currentO2KgM2 = planet.state.oxygenBar * HeatBar / physics::Gravity;
-        planet.state.oxygenBar = std::max(0.0, currentO2KgM2 - volcFeOSinkKgM2) * physics::Gravity / HeatBar;
-        const double energyAfter = surfaceEnthalpyJm2(planet);
-        outgoingFlux += (energyBefore - energyAfter) / seconds;
+        adjustO2((currentO2KgM2 - volcFeOSinkKgM2) * physics::Gravity / HeatBar);
     }
     return outgoingFlux;
 }

@@ -263,7 +263,8 @@ void projectSky(Game& game, Frame& frame, std::optional<double> standing, bool r
 
     // Authoritative S2 night-sky projection (J2000 vault, planets, comets, IMO meteor showers, Moon eclipses, OVATION aurora).
     const astronomy::NightSkyState ns = astronomy::nightSkyAt(
-        game.nature.sphere.instant, game.nature.sphere.sky, ecefEye, geometry::PlanetRadius, pSum.seed);
+        game.nature.sphere.instant, game.nature.sphere.sky, ecefEye, geometry::PlanetRadius, pSum.seed,
+        pSum.magneticFieldMicroT, pSum.magneticPolarity, pSum.reversalFactor);
     CelestialFrame& c = frame.celestial;
     c.j2000X = toPos(geometry::ecefVectorToLocal(game.anchor, ns.j2000X));
     c.j2000Y = toPos(geometry::ecefVectorToLocal(game.anchor, ns.j2000Y));

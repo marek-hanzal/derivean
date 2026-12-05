@@ -49,6 +49,7 @@ struct SurfacePartition {
 
 double interiorFlux(double potentialKelvin, double surfaceKelvin, const rheology::LidConductance& lid, double mobileShare);
 double geodynamoFieldMicroT(double coreCmbK, double qCmbSurfaceWm2, double innerCoreRadiusM, double dInnerCoreMassKgS);
+void updateSnowballState(Planet& planet, double freezeK);
 double incidentShortwaveWm2(double age);
 double absorbedShortwave(double age, double albedo);
 double bseRadiogenicFlux(double age);

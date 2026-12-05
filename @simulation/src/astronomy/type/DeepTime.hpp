@@ -12,10 +12,18 @@ namespace derivean::astronomy {
 //     also brake the spin, are left out); the Sun (Gough 1981) is good to a few per cent.
 //   - Older than 2450 Ma and after today: extrapolations of the same laws, with no record to meet. The
 //     world's ages end at 12 Gyr; the spin would meet the month (lock) only near 20 Gyr.
-//   - Held at today's at every age: the axis's precession rate (it depends on the spin and the Moon),
-//     the obliquity and the eccentricities. Their slow cycles (Laskar et al. 2004) are not an exact
-//     ephemeris beyond about 50 Myr (La2010, Laskar et al. 2011), so glacial pacing (S4b) treats them as
-//     cycles.
+//   - Held at today's for short-term J2000 ephemeris: the axis's precession rate (it depends on the
+//     spin and the Moon). Long-term orbital cycles (eccentricity ~100/405 kyr, obliquity ~41 kyr,
+//     climatic precession ~19/23 kyr; Berger 1978; Laskar et al. 2004) are provided by MilankovitchState.
+struct MilankovitchState {
+    double eccentricity{0.016708634}; // orbital eccentricity e in [0, ~0.068]
+    double obliquityRad{0.4090928};   // axial tilt epsilon (rad, ~22.1°..24.5° around 23.32°)
+    double precessionPhaseRad{};      // climatic precession longitude varpi from moving vernal equinox (rad)
+    double insolation65NAnomalyWm2{}; // W/m², 65°N summer-solstice daily insolation anomaly vs modern baseline
+    double orbitalForcingFactor{1.0}; // dimensionless effective orbital insolation multiplier for glacial pacing
+    bool operator==(const MilankovitchState&) const = default;
+};
+
 struct DeepTime {
     double moonAxis{};          // m, semi-major axis of the Moon's orbit
     double siderealMonth{};     // s

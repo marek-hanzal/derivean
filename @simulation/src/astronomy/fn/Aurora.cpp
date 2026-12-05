@@ -45,18 +45,20 @@ double smoothstep(double edge0, double edge1, double x) {
 
 } // namespace
 
-AuroraState auroraAt(uint64_t seed, const Instant& instant, const Sky& sky, geometry::Vec3 observerEcef) {
+AuroraState auroraAt(uint64_t seed, const Instant& instant, const Sky& sky, geometry::Vec3 observerEcef,
+                     double magneticFieldMicroT, int magneticPolarity, double reversalFactor) {
     AuroraState st;
     const uint64_t magSeed = mix64(seed ^ 0xA0505A17C0FFEE42ULL);
 
-    // 1. Planet's tilted magnetic dipole axis (8°..14° tilt from geographic north pole, deterministic per seed).
+    // 1. Planet's tilted magnetic dipole axis (8°..14° tilt from geographic pole, flipped when reversed).
     const double tiltRad = (8.5 + 5.0 * unitRand(magSeed + 1)) * Deg;
     const double lonRad = TwoPi * unitRand(magSeed + 2);
+    const double polaritySign = magneticPolarity < 0 ? -1.0 : 1.0;
     st.dipoleNorthEcef = geometry::normalized({
         core::exact::sin(tiltRad) * core::exact::cos(lonRad),
         core::exact::sin(tiltRad) * core::exact::sin(lonRad),
         core::exact::cos(tiltRad),
-    });
+    }) * polaritySign;
 
     // 2. Deterministic solar activity: 11-yr Schwabe cycle + 27.27-day Carrington coronal-hole streams
     //    + rare CME geomagnetic storms (heavy-tailed Poisson arrivals over 3-day slots).
@@ -118,14 +120,27 @@ AuroraState auroraAt(uint64_t seed, const Instant& instant, const Sky& sky, geom
     const double activity = st.newellCoupling / NewellReference;
     st.kp = std::clamp(0.7 + 2.35 * core::exact::log2(1.0 + activity), 0.0, 9.0);
 
-    // OVATION Prime empirical oval geometry (midnight sector):
-    // Quiet (Kp ~ 1): ~68° magnetic lat, narrow ~3.4° belt.
-    // Moderate (Kp ~ 4): ~61° magnetic lat, ~5.3° belt.
-    // Severe G5 storm (Kp ~ 9): ~49.5° magnetic lat, wide ~8.4° belt!
-    st.ovalLatRad = std::clamp((70.5 - 2.32 * st.kp) * Deg, 46.0 * Deg, 74.0 * Deg);
-    st.ovalWidthRad = (2.8 + 0.62 * st.kp) * Deg;
-    st.intensity = std::clamp(0.18 + 0.72 * core::exact::pow(activity, 0.78), 0.12, 3.6);
-    st.electronEnergyKeV = std::clamp(1.2 + 0.95 * st.kp, 1.0, 12.0);
+    // OVATION Prime empirical oval geometry (midnight sector) coupled to live planetary dipole:
+    // Polar-cap colatitude scales as B^(-1/6) (Siscoe & Chen 1975; Newell et al. 2009), widening and
+    // shifting equatorward with enhanced precipitation during low-dipole reversal windows, and fading
+    // smoothly to zero when the core dynamo dies completely (B -> 0).
+    constexpr double ReferenceDipoleMicroT = 30.0;
+    const double bMicroT = std::max(0.0, magneticFieldMicroT);
+    const double rev = std::clamp(reversalFactor, 0.0, 1.0);
+    const double dynamoMask = smoothstep(0.1, 1.5, bMicroT);
+    const double baseLatDeg = std::clamp(70.5 - 2.32 * st.kp, 46.0, 74.0);
+    const double baseColatDeg = 90.0 - baseLatDeg;
+    const double bScale = core::exact::pow(std::max(bMicroT, 0.5) / ReferenceDipoleMicroT, -1.0 / 6.0);
+    const double scaledColatDeg = baseColatDeg * bScale * (1.0 + 0.12 * rev);
+    const double ovalLatDeg = std::clamp(90.0 - scaledColatDeg, 20.0, 82.0);
+    const double widthScale = bScale * (1.0 + 0.45 * rev);
+    const double precBoost = 1.0 + 0.35 * rev + 0.25 * std::max(0.0, bScale - 1.0);
+
+    st.ovalLatRad = dynamoMask > 0.0 ? ovalLatDeg * Deg : 0.0;
+    st.ovalWidthRad = dynamoMask > 0.0 ? std::clamp((2.8 + 0.62 * st.kp) * widthScale, 2.0, 22.0) * Deg : 0.0;
+    const double baseIntensity = std::clamp(0.18 + 0.72 * core::exact::pow(activity, 0.78), 0.12, 3.6);
+    st.intensity = dynamoMask > 0.0 ? std::clamp(baseIntensity * precBoost, 0.0, 4.5) * dynamoMask : 0.0;
+    st.electronEnergyKeV = dynamoMask > 0.0 ? std::clamp(1.2 + 0.95 * st.kp, 1.0, 12.0) * dynamoMask : 0.0;
 
     // 4. Deep-time atmospheric composition from planet's age (yr since formation):
     //    - Hadean / Archean (< 2.3 Ga): anoxic N2/CO2 atmosphere -> trace O, dominant N2 blue-violet aurora!
@@ -147,7 +162,7 @@ AuroraState auroraAt(uint64_t seed, const Instant& instant, const Sky& sky, geom
     const double targetLat = st.ovalLatRad - 3.5 * Deg * midnight;
     const double dLat = (std::abs(magLat) - targetLat) / std::max(st.ovalWidthRad, 0.02);
     const double mltGain = 0.40 + 0.95 * std::clamp(midnight * 0.5 + 0.5, 0.0, 1.0);
-    st.localIntensity = st.intensity * mltGain * core::exact::exp(-dLat * dLat);
+    st.localIntensity = st.intensity > 0.0 ? st.intensity * mltGain * core::exact::exp(-dLat * dLat) : 0.0;
 
     return st;
 }

@@ -36,6 +36,9 @@ void applySubductionCarbon(const tectonics::SlabCarbonLedger& ledger, const tect
                            std::span<const double> localSubductedFraction);
 void stepCarbon(CarbonContext& ctx, double dtYears, core::Workers* workers,
                 std::span<const tectonics::SurfaceExchange> stepExchange = {},
-                double outgassedMol = 0.0);
+                double outgassedMol = 0.0,
+                std::span<const float> iceThicknessM = {},
+                bool snowballDeglaciation = false,
+                double* precipitatedCarbonateMolOut = nullptr);
 
 } // namespace derivean::carbon

@@ -52,7 +52,9 @@ double estimateSeaIceFraction(const CarbonView& view) {
 
 void stepCarbon(CarbonContext& ctx, double dtYears, core::Workers* workers,
                 std::span<const tectonics::SurfaceExchange> stepExchange,
-                double outgassedMol) {
+                double outgassedMol, std::span<const float> iceThicknessM,
+                bool snowballDeglaciation, double* precipitatedCarbonateMolOut) {
+    if (precipitatedCarbonateMolOut) *precipitatedCarbonateMolOut = 0.0;
     auto& carbon = ctx.carbon;
     const double addedOutgas = std::max(0.0, outgassedMol);
     if (carbon.inventoryMol <= 0.0) {
@@ -108,20 +110,20 @@ void stepCarbon(CarbonContext& ctx, double dtYears, core::Workers* workers,
         return speciateOceanCarbon(oc, actualDic, 2.0 * ca, ca, std::max(0.0, mob - actualDic));
     };
     CarbonSolution solution{};
+    const double carbStartMol = carbon.carbonateMol + carbon.buriedCarbonateMol;
     if (dtYears > 0.0 && ocean.solutionKg > 0.0
         && (carbon.silicateCalciumMol > 0.0 || carbon.carbonateMol > 0.0
             || carbon.buriedCarbonateMol > 0.0 || carbon.dissolvedCalciumMol > 0.0 || addedOutgas > 0.0)) {
-        // Implicit backward-Euler substepping (<= 500 kyr) coupling continuous volcanic/arc CO₂
-        // outgassing, silicate weathering (Walker et al. 1981; Krissansen-Totton et al. 2018),
-        // kinetic calcite precipitation (Zhong & Mucci 1989; Zeebe & Westbroek 2003), and
-        // radiative CO₂-T feedback (Myhre et al. 1998; Charney et al. 1979) without artificial
-        // operator-splitting floors or mid-step CO₂ spikes.
+        // Implicit backward-Euler substepping (<= 500 kyr) coupling volcanic CO₂, silicate weathering
+        // (Walker et al. 1981; Krissansen-Totton et al. 2018), kinetic calcite precipitation (Zhong &
+        // Mucci 1989; Hoffman et al. 1998 cap carbonates), and radiative CO₂-T feedback.
         constexpr double MaxCarbonSubstepYears = 5.0e5;
         constexpr double CalcitePrecipOrder = 1.9;
         constexpr double InvOceanCarbonateTau = 1.0 / 1.0e5; // Broecker & Peng (1982)
         constexpr double CarbonateHalfMassAgeYr = 150.0e6;   // Veizer & Jansen (1985); Berner (2004)
         constexpr double ExhumationTauYr = CarbonateHalfMassAgeYr / std::numbers::ln2;
         constexpr double BurialTauYr = 0.25 * ExhumationTauYr;
+        const double precipRateScale = snowballDeglaciation ? 5.0 : 1.0;
         const int substeps = std::clamp(int(std::ceil(dtYears / MaxCarbonSubstepYears)), 1, 8);
         const double subDt = dtYears / double(substeps);
         const double effSubDt = subDt * lidOpen;
@@ -130,17 +132,17 @@ void stepCarbon(CarbonContext& ctx, double dtYears, core::Workers* workers,
             : 1.0;
         const double outgasSub = addedOutgas / double(substeps);
         const double initialCo2Bar = std::max(1.0e-7, ctx.co2Bar);
-        const double maxTempK = std::min(
-            radiation::WaterCriticalKelvin - 1.0,
-            std::max({280.0, ctx.climate.surfaceKelvin, ctx.boilingKelvin}));
+        const double maxTempK = std::min(radiation::WaterCriticalKelvin - 1.0, std::max({280.0, ctx.climate.surfaceKelvin, ctx.boilingKelvin}));
         const auto tempForAtmMol = [&](double atmMol) {
             const double curCo2Bar = std::max(1.0e-7, atmMol / CarbonMolPerBar);
             const double dT = std::clamp(5.35 * 0.8 * core::exact::log(curCo2Bar / initialCo2Bar), -40.0, 40.0);
             return std::clamp(ctx.climate.surfaceKelvin + dT, 200.0, maxTempK);
         };
+        const auto iceSpan = snowballDeglaciation ? std::span<const float>{} : iceThicknessM;
         const CarbonWeatheringCache weatheringCache = carbon.silicateCalciumMol > 0.0
             && (mobile > 0.0 || addedOutgas > 0.0 || ctx.ridgeMagmaKm3Yr > 0.0)
-            ? prepareCarbonWeathering(ctx.view(), workers, stepExchange, dtYears) : CarbonWeatheringCache{};
+            ? prepareCarbonWeathering(ctx.view(), workers, stepExchange, dtYears, iceSpan, snowballDeglaciation ? 4.0 : 1.0)
+            : CarbonWeatheringCache{};
         std::vector<double> marineStocks(weatheringCache.marineCells.size(), 0.0);
         for (size_t i = 0; i < weatheringCache.marineCells.size(); ++i)
             marineStocks[i] = weatheringCache.marineCells[i].initialStockMol;
@@ -163,7 +165,7 @@ void stepCarbon(CarbonContext& ctx, double dtYears, core::Workers* workers,
                 double ext = 0.0;
                 if (eqExt > 0.0) {
                     const double exc = std::max(0.0, solPre.calciteSaturation - 1.0);
-                    ext = eqExt * std::clamp(-core::exact::expm1(-effSubDt * InvOceanCarbonateTau * core::exact::pow(exc, CalcitePrecipOrder)), 0.0, 1.0);
+                    ext = eqExt * std::clamp(-core::exact::expm1(-effSubDt * InvOceanCarbonateTau * precipRateScale * core::exact::pow(exc, CalcitePrecipOrder)), 0.0, 1.0);
                 } else if (eqExt < 0.0 && openSeaFrac > 0.0) {
                     const double und = std::max(0.0, 1.0 - solPre.calciteSaturation);
                     ext = eqExt * std::clamp(-core::exact::expm1(-effSubDt * InvOceanCarbonateTau * und * openSeaFrac), 0.0, 1.0);
@@ -224,6 +226,8 @@ void stepCarbon(CarbonContext& ctx, double dtYears, core::Workers* workers,
         }
         if (weatheringCache.valid && weatheringCache.gridCells > 0)
             commitReactiveSeafloorCellStocks(ctx, weatheringCache, marineStocks);
+        if (precipitatedCarbonateMolOut)
+            *precipitatedCarbonateMolOut = std::max(0.0, (carbon.carbonateMol + carbon.buriedCarbonateMol) - carbStartMol);
     } else {
         // Timeless (dt == 0) or non-reactive call: equilibrate gas-aqueous speciation (CO2 <-> DIC/pH)
         // only; mineral calcite precipitation/dissolution is strictly 0 in the dt -> 0+ kinetic limit

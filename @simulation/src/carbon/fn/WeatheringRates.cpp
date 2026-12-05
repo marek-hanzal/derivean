@@ -99,13 +99,17 @@ void assignInitialMarineStocks(const CarbonView& view, CarbonWeatheringCache& ca
 
 CarbonWeatheringCache prepareCarbonWeathering(const CarbonView& view, core::Workers* workers,
                                               std::span<const tectonics::SurfaceExchange> stepExchange,
-                                              double exchangeDtYears) {
+                                              double exchangeDtYears,
+                                              std::span<const float> iceThicknessM,
+                                              double landKineticBoost) {
     CarbonWeatheringCache cache;
     if (view.ocean.surfaceWater <= 0.0 || !view.grid) return cache;
     const auto& grid = *view.grid;
     const size_t n = size_t(grid.cells);
     cache.gridCells = grid.cells;
     const bool hasStepExchange = stepExchange.size() == n && exchangeDtYears > 0.0;
+    const bool hasIce = iceThicknessM.size() == n;
+    const double landBoost = std::max(1.0, landKineticBoost);
     const bool hasRain = view.climate.precipitation.size() == n;
     const bool hasTemperature = view.climate.temperature.size() == n;
     const bool hasFreshwater = view.hydrology.freshwaterLevel.size() == n;
@@ -178,6 +182,12 @@ CarbonWeatheringCache prepareCarbonWeathering(const CarbonView& view, core::Work
                     localSupplyW += supplyW;
                     localMarine.push_back({int32_t(i), cellCap, 0.0, cellKin, supplyW, poreK});
                 } else if (fresh <= ground && hasRain && kelvin > 273.15 && kelvin <= view.boilingKelvin) {
+                    const double iceM = hasIce ? std::max(0.0, double(iceThicknessM[size_t(i)])) : 0.0;
+                    // Grounded continental ice sheets strongly suppress sub-ice silicate weathering
+                    // (Hoffman et al. 1998; Pierrehumbert 2004).
+                    const double iceShield = iceM > 0.0 ? core::approx::exp(-iceM / 25.0) : 1.0;
+                    const double effSolid = solidShare * iceShield;
+                    if (effSolid <= 1.0e-9) continue;
                     const double runoff = hydrology::runoffOf(view.climate.precipitation[size_t(i)], float(kelvin - 273.15));
                     if (runoff <= 0.0) continue;
                     const double slope = hasSlope ? length(view.topography.macroGrad[size_t(i)]) : 0.0;
@@ -186,8 +196,8 @@ CarbonWeatheringCache prepareCarbonWeathering(const CarbonView& view, core::Work
                         area, hasStepExchange ? &stepExchange[size_t(i)] : nullptr, exchangeDtYears);
                     if (supplyRate <= 0.0 || caConc <= 0.0) continue;
                     const double kineticBase = (caConc / FelsicReferenceMolM3) * (runoff / ReferenceRunoff)
-                        * core::approx::exp((kelvin - ReferenceSurfaceK) / ContinentalTemperatureScale);
-                    if (kineticBase > 0.0) localLand.push_back({area * solidShare, supplyRate, kineticBase});
+                        * core::approx::exp((kelvin - ReferenceSurfaceK) / ContinentalTemperatureScale) * landBoost;
+                    if (kineticBase > 0.0) localLand.push_back({area * effSolid, supplyRate * landBoost, kineticBase});
                 }
             }
             partialMarineBase[size_t(block)] = localMarineBase;

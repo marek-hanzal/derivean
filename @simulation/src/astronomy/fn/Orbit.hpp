@@ -32,4 +32,10 @@ geometry::Vec3 sunFromBarycentre(const MeanElements& elements);
 // perturbations keep today's amplitudes at every age.
 geometry::Vec3 moonFromEarth(const MeanElements& elements, const DeepTime& deep);
 
+// Daily mean insolation (W/m²) at northern summer solstice for latitude `latitudeRad` under
+// obliquity `obliquityRad`, eccentricity `eccentricity`, and moving longitude of perihelion
+// `precessionPhaseRad` (Berger 1978, JAS 35, 2362–2367, Eqs. 1–6).
+double summerSolsticeInsolationWm2(double latitudeRad, double obliquityRad, double eccentricity,
+                                   double precessionPhaseRad, double solarConstantWm2 = 1361.0);
+
 } // namespace derivean::astronomy

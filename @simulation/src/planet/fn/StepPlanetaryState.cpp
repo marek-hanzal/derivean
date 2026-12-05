@@ -2,6 +2,7 @@
 #include "planet/fn/PlanetEvolution.hpp"
 
 #include "astronomy/constant/Sky.hpp"
+#include "astronomy/fn/DeepTime.hpp"
 #include "carbon/fn/Carbon.hpp"
 #include "chronology/constant/Timeline.hpp"
 #include "core/fn/Exact.hpp"
@@ -74,8 +75,14 @@ void seedInitialPlanetaryState(Planet& planet) {
     st.coreKelvin = core::ranged(core::hash(s, 3), 5150.0, 5350.0); // post-Theia superheated liquid Fe-Ni core at CMB (Nimmo 2015)
     st.innerCoreRadiusM = mantle::innerCoreRadiusM(st.coreKelvin);
     st.magneticFieldMicroT = 0.0;
+    st.magneticPolarity = 1;
+    st.reversalFactor = 0.0;
     st.cmbHeatFlux = 0.0;
     st.bondAlbedo = 0.10; // CHILI Protocol v1.0 molten magma ocean baseline before initializePlanetHeat
+    st.milankovitchForcing = 1.0;
+    st.milankovitch65NAnomalyWm2 = 0.0;
+    st.snowballActive = false;
+    st.capCarbonatePulseM = 0.0;
     st.magmaOceanClosed = false;
     st.oxygenBar = 0.0;
     st.lithosphereM = 0.0;
@@ -125,6 +132,9 @@ tectonics::LidHeat stepPlanetaryState(Planet& planet, double dtYears, core::Work
         const double dtMyr = dtYr / chronology::Myr;
         const double dtSec = dtYr * astronomy::JulianYear;
         const double midTime = curTime + 0.5 * dtYr;
+        const astronomy::MilankovitchState mil = astronomy::milankovitchAveraged(planet.seed, midTime, dtYr);
+        planet.state.milankovitchForcing = mil.orbitalForcingFactor;
+        planet.state.milankovitch65NAnomalyWm2 = mil.insolation65NAnomalyWm2;
         // Snapshot pre-melt surface enthalpy before exchanging glacial ice-sheet water with the
         // ocean so stepPlanetHeat draws/releases the exact fusion + meltwater enthalpy of
         // deltaIceWaterM3 without double-counting on the next substep.

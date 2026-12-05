@@ -3,6 +3,7 @@
 
 #include "astronomy/constant/Sky.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <numbers>
 
@@ -128,6 +129,26 @@ geometry::Vec3 moonFromEarth(const MeanElements& elements, const DeepTime& deep)
     latitude += series(Latitude, d, m, moon, f, false) * Degree;
     const double distance = deep.moonAxis * orbit.radius + series(Distance, d, m, moon, f, true) * 1e3 * deep.moonAxis / MoonOrbitAxis;
     return spherical(longitude, latitude, distance);
+}
+
+// Berger (1978), JAS 35(12), 2362–2367, Eqs. 1–6: daily mean top-of-atmosphere insolation at
+// northern summer solstice (solar longitude = pi/2, declination = obliquityRad) with exact
+// Earth-Sun distance ratio r/a = (1 - e^2) / (1 + e sin varpi).
+double summerSolsticeInsolationWm2(double latitudeRad, double obliquityRad, double eccentricity,
+                                   double precessionPhaseRad, double solarConstantWm2) {
+    const double e = std::clamp(eccentricity, 0.0, 0.25);
+    const double oneMinusE2 = std::max(0.5, 1.0 - e * e);
+    const double invR = (1.0 + e * core::exact::sin(precessionPhaseRad)) / oneMinusE2;
+    const double sinPhi = core::exact::sin(latitudeRad);
+    const double cosPhi = core::exact::cos(latitudeRad);
+    const double sinEps = core::exact::sin(obliquityRad);
+    const double cosEps = core::exact::cos(obliquityRad);
+    const double denom = std::max(1.0e-12, cosPhi * cosEps);
+    const double cosH0 = std::clamp(-(sinPhi * sinEps) / denom, -1.0, 1.0);
+    const double h0 = core::exact::acos(cosH0);
+    const double sinH0 = std::sqrt(std::max(0.0, 1.0 - cosH0 * cosH0));
+    return (solarConstantWm2 / std::numbers::pi) * (invR * invR)
+         * (h0 * sinPhi * sinEps + cosPhi * cosEps * sinH0);
 }
 
 } // namespace derivean::astronomy

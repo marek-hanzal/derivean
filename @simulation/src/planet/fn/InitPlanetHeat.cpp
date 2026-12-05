@@ -89,8 +89,12 @@ void initializePlanetHeat(Planet& planet) {
     planet.state.mantleHeatFlux = interiorFlux(potentialK, kelvin, lid, mobileShare);
     planet.state.innerCoreRadiusM = mantle::innerCoreRadiusM(planet.state.coreKelvin);
     planet.state.cmbHeatFlux = mantle::cmbHeatFluxSurfaceWm2(planet.state.coreKelvin, potentialK);
-    planet.state.magneticFieldMicroT = geodynamoFieldMicroT(planet.state.coreKelvin, planet.state.cmbHeatFlux,
-                                                            planet.state.innerCoreRadiusM, 0.0);
+    const GeodynamoState dynamo = evaluateGeodynamo(planet.seed, 0.0, planet.state.coreKelvin,
+                                                    planet.state.cmbHeatFlux, planet.state.innerCoreRadiusM, 0.0);
+    planet.state.magneticFieldMicroT = dynamo.dipoleFieldMicroT;
+    planet.state.magneticPolarity = dynamo.magneticPolarity;
+    planet.state.reversalFactor = dynamo.reversalFactor;
+    updateSnowballState(planet, ctx.freezeK);
     updateSurfaceBoilingPoint(planet);
 }
 

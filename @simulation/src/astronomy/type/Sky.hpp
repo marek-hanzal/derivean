@@ -17,6 +17,7 @@ struct Sky {
     double precession{};                // rad, general precession in longitude since J2000
     double meanSunLongitude{};          // rad, the mean Sun's longitude against the equinox of date
     DeepTime deep;
+    MilankovitchState milankovitch;
 };
 
 } // namespace derivean::astronomy

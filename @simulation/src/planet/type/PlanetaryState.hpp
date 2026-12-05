@@ -11,6 +11,8 @@ struct PlanetaryState {
     double coreKelvin{5250.0};            // K, core temperature at the core-mantle boundary (Nimmo 2015)
     double innerCoreRadiusM{};            // m, crystallized solid Fe-Ni inner core radius (Barnes et al. 2020)
     double magneticFieldMicroT{};         // µT, surface geodynamo dipole intensity (Christensen & Aubert 2006)
+    int magneticPolarity{1};              // +1 normal, -1 reversed geomagnetic dipole polarity (Driscoll & Bercovici 2014)
+    double reversalFactor{0.0};           // 0..1 geomagnetic reversal/excursion intensity (attenuates dipole in window)
     double cmbHeatFlux{};                 // W/m², CMB heat flux into the mantle (per planet surface area)
     double equilibratingMeltKgM2{};       // kg/m² mantle melt in the last volatile partition
     bool magmaOceanClosed{};              // connected magma ocean has acquired a stiff boundary
@@ -25,6 +27,10 @@ struct PlanetaryState {
     double surfacePressurePa{101325.0};   // Pa, dry gases and the uncondensed water column
     double boilingKelvin{373.0};          // K, liquid stability limit at surface pressure
     double bondAlbedo{0.30};              // planetary Bond albedo (0.10 magma ocean / 0.30 temperate Earth)
+    double milankovitchForcing{1.0};      // dimensionless orbital forcing multiplier (Berger 1978; Laskar et al. 2004)
+    double milankovitch65NAnomalyWm2{};   // W/m², 65°N summer-solstice insolation anomaly
+    bool snowballActive{false};           // global Snowball Earth ice-albedo glaciation active (Hoffman et al. 1998)
+    double capCarbonatePulseM{0.0};       // m, global cap-carbonate thickness deposited at latest Snowball termination
     double lithosphereM{85000.0};         // m area-weighted conductive lid thickness
     double felsicMaturity{1.0};           // 0..1 cumulative felsic differentiation progress
     // Feedback from a future biosphere step. Abiotic evolution leaves these at zero.
