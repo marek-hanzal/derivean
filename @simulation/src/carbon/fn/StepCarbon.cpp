@@ -176,7 +176,7 @@ void stepCarbon(CarbonContext& ctx, double dtYears, core::Workers* workers,
                     trialPh = mobEnd > 0.0 ? solEnd.pH : std::numeric_limits<double>::quiet_NaN();
                     // Pure read-only spatial evaluation during root-finder trials (commit-only debit below).
                     wStep = stepCarbonWeatheringSpatial(weatheringCache, marineStocks, trialCarbonPa, trialPh,
-                        effSubDt, tempEnd - ctx.climate.surfaceKelvin, nullptr);
+                        effSubDt, tempEnd - ctx.climate.surfaceKelvin, nullptr, workers);
                 }
                 return {ext, mobEnd, caEnd, netCalcEnd, tempEnd, trialCarbonPa, trialPh, solEnd, wStep};
             };
@@ -187,11 +187,16 @@ void stepCarbon(CarbonContext& ctx, double dtYears, core::Workers* workers,
             if (wMax > 0.0) {
                 const double w0 = chosen.wStep.landMol + chosen.wStep.marineMol;
                 if (w0 > 0.0) {
-                    const auto res = [&](double w) { const auto ev = evalCandidate(w); return (ev.wStep.landMol + ev.wStep.marineMol) - w; };
+                    double lastW = -1.0;
+                    SubstepEval lastEv{};
+                    const auto res = [&](double w) {
+                        lastEv = evalCandidate(w); lastW = w;
+                        return (lastEv.wStep.landMol + lastEv.wStep.marineMol) - w;
+                    };
                     double lo = 0.0, fLo = w0, hi = std::min(wMax, w0), fHi = res(hi);
                     while (fHi > 0.0 && hi < wMax) { lo = hi; fLo = fHi; hi = std::min(wMax, 2.0 * hi); fHi = res(hi); }
                     weathered = (fHi >= 0.0) ? hi : core::illinoisRoot(lo, hi, fLo, fHi, res, 32, std::max(1.0e-12 * hi, 1.0));
-                    chosen = evalCandidate(weathered);
+                    chosen = (weathered == lastW) ? lastEv : evalCandidate(weathered);
                 }
             }
             const double cations = chosen.wStep.landMol + chosen.wStep.marineMol;
@@ -200,7 +205,7 @@ void stepCarbon(CarbonContext& ctx, double dtYears, core::Workers* workers,
             if (weatheringCache.valid) {
                 carbon.reactiveSeafloorCaMol = commitMarineWeatheringStep(
                     weatheringCache, marineStocks, chosen.carbonPa, chosen.oceanPH, effSubDt,
-                    chosen.tempEnd - ctx.climate.surfaceKelvin, weathered, cations, carbon.silicateCalciumMol);
+                    chosen.tempEnd - ctx.climate.surfaceKelvin, weathered, cations, carbon.silicateCalciumMol, workers);
             }
             solution = chosen.solEnd; stepTempK = chosen.tempEnd;
             const double totalCarbPool = carbon.carbonateMol + carbon.buriedCarbonateMol;

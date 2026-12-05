@@ -88,7 +88,7 @@ struct ColumnMelt {
 };
 static_assert(sizeof(ColumnMelt) == 96);
 
-struct ColumnFabric {
+struct ColumnFabricCore {
     NematicTensor nematic{};
     double thrustMoment{};
     double normalMoment{};
@@ -102,18 +102,21 @@ struct ColumnFabric {
     double coastalRetreatMoment{};
     double erodedStrataTopMoment{};
     std::array<double, 5> faciesMoment{};
-    std::array<StructuralFamily, MaxStructuralFamilies> families{};
-    std::array<double, MaxStructuralFamilies> familyWeight{};
-    uint8_t familyCount{};
-    std::array<StratigraphicUnit, MaxStratigraphicUnits> strata{};
-    std::array<double, MaxStratigraphicUnits> strataWeight{};
-    uint8_t strataCount{};
-    uint32_t truncatedUnitId{};
-    float truncatedAgeYears{-1.0f};
     geometry::Vec3 sourceNormal{};
     double tagSupport{};
+    uint32_t truncatedUnitId{};
+    float truncatedAgeYears{-1.0f};
     BoundaryClass boundary{BoundaryClass::None};
     TectonicRegime regime{TectonicRegime::Oceanic};
+    uint8_t familyCount{};
+    uint8_t strataCount{};
+};
+
+struct ColumnFabricMemory {
+    std::array<StructuralFamily, MaxStructuralFamilies> families{};
+    std::array<double, MaxStructuralFamilies> familyWeight{};
+    std::array<StratigraphicUnit, MaxStratigraphicUnits> strata{};
+    std::array<double, MaxStratigraphicUnits> strataWeight{};
 };
 
 struct Sweep {
@@ -124,17 +127,21 @@ struct Sweep {
 struct CrustTransportWorkspace {
     std::vector<ColumnCore> stateCore, nextStateCore;
     std::vector<ColumnMelt> stateMelt, nextStateMelt;
-    std::vector<ColumnFabric> stateFabric, nextStateFabric;
+    std::vector<ColumnFabricCore> stateFabricCore, nextStateFabricCore;
+    std::vector<ColumnFabricMemory> stateFabricMem, nextStateFabricMem;
     std::vector<uint8_t> cellHasMelt, nextCellHasMelt;
+    std::vector<uint8_t> cellFabricActive;
     std::vector<CellStencil> stencil, nextStencil;
     std::vector<std::array<double, 3>> meltDens, nextMeltDens;
     std::vector<double> faultVal, nextFaultVal;
     std::vector<ColumnCore> remCore;
     std::vector<ColumnMelt> remMelt;
-    std::vector<ColumnFabric> remFabric;
+    std::vector<ColumnFabricCore> remFabricCore;
+    std::vector<ColumnFabricMemory> remFabricMem;
     std::vector<ColumnCore> shippedCore;
     std::vector<ColumnMelt> shippedMelt;
-    std::vector<ColumnFabric> shippedFabric;
+    std::vector<ColumnFabricCore> shippedFabricCore;
+    std::vector<ColumnFabricMemory> shippedFabricMem;
     std::vector<std::array<double, 4>> stateFelsicGrainVol, nextStateFelsicGrainVol;
     std::vector<std::array<double, 4>> remFelsicGrainVol, shippedFelsicGrainVol;
     std::vector<std::array<double, 4>> stateBasaltGrainVol, nextStateBasaltGrainVol;
@@ -149,8 +156,7 @@ struct CrustTransportWorkspace {
 template <class Work>
 inline void forTransportCells(const grid::IcoGrid& grid, core::Workers* workers, const Work& work) {
     if (workers && grid.cells >= 2048) {
-        const int grain = grid.cells <= 8192 ? 256 : 512;
-        workers->parallelFor(grid.cells, work, grain);
+        workers->parallelFor(grid.cells, work, 256);
     } else {
         work(0, grid.cells);
     }
@@ -188,8 +194,9 @@ void shipMeltColumn(std::size_t idx, const OutgoingFaces& out,
                     const CrustTransportGeometry::Face* faces, const int32_t* nbrs,
                     uint8_t deg, CrustTransportWorkspace& ws);
 
-ColumnFabric packFabricCell(const CellFabric& cell, geometry::Vec3 cellNormal,
-                            double support, double cellArea);
+void packFabricCell(const CellFabric& cell, geometry::Vec3 cellNormal,
+                    double support, double cellArea,
+                    ColumnFabricCore& outCore, ColumnFabricMemory& outMem);
 void shipFabricColumn(std::size_t idx, const OutgoingFaces& out,
                       const ColumnCore& donorCol, const ColumnCore& remCol,
                       const ColumnCore* outBuf, double donorSupport, double remSupport,
@@ -197,10 +204,15 @@ void shipFabricColumn(std::size_t idx, const OutgoingFaces& out,
 void gatherFabricColumn(const grid::IcoGrid& mesh, int cell, bool stationary,
                         double support, bool finalStep,
                         CrustTransportWorkspace& ws, CellFabric* outFinal);
-void splitFabricMemoryShare(const ColumnFabric& initialCol, ColumnFabric& rem, ColumnFabric& out,
+void splitFabricMemoryShare(const ColumnFabricMemory& initialMem, ColumnFabricMemory& remMem,
+                            ColumnFabricMemory& outMem, uint8_t familyCount, uint8_t strataCount,
                             double familyFrac, const StrataShipFracs& strataFracs);
-void mergeFabricMemoryInto(ColumnFabric& dst, const ColumnFabric& src, geometry::Vec3 dstNormal);
-void unpackFabricMemory(const ColumnFabric& acc, double invSupport, double invArea, CellFabric& out);
+void mergeFabricMemoryInto(ColumnFabricMemory& dstMem, uint8_t& dstFamCount, uint8_t& dstStrataCount,
+                           std::array<geometry::Vec3, MaxStructuralFamilies>& dstFamNormals, uint8_t& cachedNormalCount,
+                           const ColumnFabricMemory& srcMem, uint8_t srcFamCount, uint8_t srcStrataCount,
+                           geometry::Vec3 srcNormal, geometry::Vec3 dstNormal);
+void unpackFabricMemory(const ColumnFabricCore& accCore, const ColumnFabricMemory* accMem,
+                        double invSupport, double invArea, CellFabric& out);
 
 void shipColumn(const grid::IcoGrid& mesh, const CrustTransportGeometry& geometry, int cell,
                 CrustTransportWorkspace& ws, const std::size_t* activeCoreHosts, std::size_t activeCoreCount,

@@ -152,6 +152,10 @@ struct SubductionScratch {
     std::vector<double> stepArcWater;
     std::vector<int32_t> touchedArcCells;
     std::vector<double> donorSubductedBasalt;
+    std::vector<grid::TriangleSample> stagedWedges;
+    std::vector<uint8_t> stagedHasWedge;
+    std::vector<SubductionArcEvent> flatArcEvents;
+    std::vector<grid::TriangleSample> arcEventWedges;
 };
 
 struct SubductionScratchDeleter {

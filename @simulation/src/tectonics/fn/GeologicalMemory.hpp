@@ -36,6 +36,14 @@ void mergeWeightedFamilies(std::array<StructuralFamily, MaxStructuralFamilies>& 
                            geometry::Vec3 targetNormal,
                            const StructuralFamily& src,
                            double srcWeight);
+void mergeWeightedFamiliesCached(std::array<StructuralFamily, MaxStructuralFamilies>& dst,
+                                 std::array<double, MaxStructuralFamilies>& dstWeight,
+                                 uint8_t& dstCount,
+                                 std::array<geometry::Vec3, MaxStructuralFamilies>& dstNormals,
+                                 uint8_t& cachedNormalCount,
+                                 geometry::Vec3 targetNormal,
+                                 const StructuralFamily& src,
+                                 double srcWeight);
 
 // Deterministic sort by descending intensity, tie-breaking on (kind, dipRad).
 void sortStructuralFamilies(std::array<StructuralFamily, MaxStructuralFamilies>& fams, uint8_t count);
@@ -43,14 +51,15 @@ void sortStructuralFamilies(std::array<StructuralFamily, MaxStructuralFamilies>&
 // Synchronizes material-advected fault segments from active dual-edge kinematics while preserving
 // fossil advected faults and rebuilding the deterministic cell->fault CSR lookup index.
 void syncAdvectedFaultsFromEdges(const TectonicsContext& ctx, double dtYears,
-                                 std::span<const uint8_t> edgeActiveMask);
+                                 std::span<const uint8_t> edgeActiveMask, core::Workers* workers = nullptr);
 
 // Rigidly advects all material-bound faults on S^2 with the plate velocity field (midpoint RK2),
 // detaching migrated faults from static grid edges so fossil faults travel with drifting continents.
-void advectFaults(const CrustTransportContext& ctx, double dtYears, core::Workers* workers = nullptr);
+void advectFaults(const CrustTransportContext& ctx, double dtYears, core::Workers* workers = nullptr,
+                  bool rebuildIndex = true);
 
 // Rebuilds the deterministic CSR cell->fault index on `fabric` (called after sync, advect, and load).
-void rebuildFaultIndex(const grid::IcoGrid& grid, StructuralFabric& fabric);
+void rebuildFaultIndex(const grid::IcoGrid& grid, StructuralFabric& fabric, core::Workers* workers = nullptr);
 
 // Deposits a stratigraphic unit onto the top of `cell.strata`, merging adjacent compatible episodes
 // when full while conserving total solid-rock equivalent thickness.

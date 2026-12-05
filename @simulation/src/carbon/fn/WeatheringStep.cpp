@@ -3,6 +3,7 @@
 
 #include "core/fn/Approx.hpp"
 #include "core/fn/Exact.hpp"
+#include "core/service/Workers.hpp"
 #include "physics/constant/Codata.hpp"
 
 #include <algorithm>
@@ -21,17 +22,14 @@ constexpr double MarineDissolution = 0.45e12; // mol/yr, modern basalt dissoluti
 constexpr double LandDissolution = 8.0e12 - MarineDissolution;
 constexpr double SeafloorEaOverR = 80'000.0 / physics::MolarGasConstant;
 constexpr double RefPoreK = 284.5;
+constexpr size_t WeatheringBlockSize = 512;
 
 double weatheredRateMolM2Yr(double supplyRate, double kineticRate) {
     if (supplyRate <= 0.0 || kineticRate <= 0.0) return 0.0;
     return supplyRate * -core::approx::expm1(-kineticRate / supplyRate);
 }
 
-struct CellOdeOut {
-    double weathered{};
-    double replenished{};
-    double nextStock{};
-};
+struct CellOdeOut { double weathered{}, replenished{}, nextStock{}; };
 
 // Analytical integration of dR/dt = supply - (kKin / cap) * R on [0, dtYears] with 0 <= R <= cap
 // (Coogan & Gillis 2013; Krissansen-Totton et al. 2018): unconditionally stable and step-invariant.
@@ -45,8 +43,11 @@ CellOdeOut integrateReactiveBasaltOde(double r0, double cap, double kKin, double
     const double alpha = kKin / cap;
     const auto integrateUnbounded = [&](double dur) -> std::pair<double, double> {
         const double x = alpha * dur;
-        const double oneMinusExp = -core::exact::expm1(-x);
-        const double expNegX = core::exact::exp(-x);
+        // Exact (<0.5 ULP) Taylor expansion for x < 1e-3 and saturation for x >= 40.
+        const double oneMinusExp = (x < 1.0e-3)
+            ? x * (1.0 - x * (0.5 - x * ((1.0 / 6.0) - x * ((1.0 / 24.0) - x * (1.0 / 120.0)))))
+            : (x >= 40.0 ? 1.0 : -core::exact::expm1(-x));
+        const double expNegX = std::max(0.0, 1.0 - oneMinusExp);
         const double phi = (x < 1.0e-4)
             ? x * (0.5 - x * ((1.0 / 6.0) - x * ((1.0 / 24.0) - x * (1.0 / 120.0))))
             : std::max(0.0, 1.0 - oneMinusExp / x);
@@ -65,23 +66,37 @@ CellOdeOut integrateReactiveBasaltOde(double r0, double cap, double kKin, double
         const auto [w, nextR] = integrateUnbounded(dtYears);
         return {w, std::max(0.0, nextR - r0 + w), nextR};
     }
-    const auto [w1, unusedR1] = (tHit > 0.0) ? integrateUnbounded(tHit) : std::pair{0.0, cap};
-    (void)unusedR1;
+    const double w1 = (tHit > 0.0) ? integrateUnbounded(tHit).first : 0.0;
     const double w = w1 + kKin * (dtYears - tHit);
     return {w, std::max(0.0, cap - r0 + w), cap};
 }
 
 double computeLandWeatheringMol(const CarbonWeatheringCache& cache, double carbonPa,
-                                double dtYears, double tempDriftK) {
+                                double dtYears, double tempDriftK, core::Workers* workers = nullptr) {
     if (cache.landCells.empty() || !std::isfinite(carbonPa)) return 0.0;
     const double tempScale = (tempDriftK != 0.0 && std::isfinite(tempDriftK))
         ? core::approx::exp(std::clamp(tempDriftK / ContinentalTemperatureScale, -4.0, 4.0)) : 1.0;
     const double landRate = cache.landShare * LandDissolution / WeatheringReferenceLandArea
         * core::approx::pow(std::max(0.0, carbonPa) / ReferenceCarbonPa, ContinentalCarbonExponent) * tempScale;
     if (!(landRate > 0.0)) return 0.0;
+    const size_t nL = cache.landCells.size();
+    const int blocks = int((nL + WeatheringBlockSize - 1) / WeatheringBlockSize);
+    static thread_local std::vector<double> tlsLandBlocks;
+    tlsLandBlocks.resize(size_t(blocks));
+    double* landBlockPtr = tlsLandBlocks.data();
+    const auto runBlocks = [&](int bBegin, int bEnd) {
+        for (int b = bBegin; b < bEnd; ++b) {
+            const size_t first = size_t(b) * WeatheringBlockSize, last = std::min(first + WeatheringBlockSize, nL);
+            double sum = 0.0;
+            for (size_t i = first; i < last; ++i)
+                sum += cache.landCells[i].areaSolid * weatheredRateMolM2Yr(cache.landCells[i].supplyRate, landRate * cache.landCells[i].kineticBase) * dtYears;
+            landBlockPtr[size_t(b)] = sum;
+        }
+    };
+    if (workers && nL >= 1024 && blocks > 1) workers->parallelFor(blocks, runBlocks, 1);
+    else runBlocks(0, blocks);
     double total = 0.0;
-    for (const auto& c : cache.landCells)
-        total += c.areaSolid * weatheredRateMolM2Yr(c.supplyRate, landRate * c.kineticBase) * dtYears;
+    for (int b = 0; b < blocks; ++b) total += tlsLandBlocks[size_t(b)];
     return total;
 }
 
@@ -91,59 +106,76 @@ CarbonWeatheringStep stepCarbonWeatheringSpatial(const CarbonWeatheringCache& ca
                                                  std::span<const double> marineStocks,
                                                  double carbonPa, double oceanPH,
                                                  double dtYears, double tempDriftK,
-                                                 std::vector<double>* nextMarineStocks) {
+                                                 std::vector<double>* nextMarineStocks,
+                                                 core::Workers* workers) {
     CarbonWeatheringStep out{};
     const size_t nM = cache.marineCells.size();
     if (nextMarineStocks) nextMarineStocks->resize(nM);
-    double stockSum = 0.0;
-    for (size_t i = 0; i < nM; ++i) {
-        const double r0 = i < marineStocks.size()
-            ? std::clamp(marineStocks[i], 0.0, cache.marineCells[i].capacityMol)
-            : cache.marineCells[i].initialStockMol;
-        stockSum += r0;
-        if (nextMarineStocks) (*nextMarineStocks)[i] = r0;
+    if (!cache.valid || !(dtYears > 0.0) || !std::isfinite(dtYears)) {
+        double stockSum = 0.0;
+        for (size_t i = 0; i < nM; ++i) {
+            const double r0 = i < marineStocks.size()
+                ? std::clamp(marineStocks[i], 0.0, cache.marineCells[i].capacityMol) : cache.marineCells[i].initialStockMol;
+            stockSum += r0;
+            if (nextMarineStocks) (*nextMarineStocks)[i] = r0;
+        }
+        out.nextReactiveSeafloorCaMol = stockSum;
+        return out;
     }
-    out.nextReactiveSeafloorCaMol = stockSum;
-    if (!cache.valid || !(dtYears > 0.0) || !std::isfinite(dtYears)) return out;
 
-    out.landMol = computeLandWeatheringMol(cache, carbonPa, dtYears, tempDriftK);
+    out.landMol = computeLandWeatheringMol(cache, carbonPa, dtYears, tempDriftK, workers);
     if (nM == 0) return out;
 
     const double basePhRate = std::isfinite(oceanPH)
         ? (MarineDissolution / WeatheringReferenceOceanArea)
-            * core::approx::exp10(SeaPorePHExponent * (ReferenceOceanPH - oceanPH))
-        : 0.0;
+            * core::approx::exp10(SeaPorePHExponent * (ReferenceOceanPH - oceanPH)) : 0.0;
     const bool hasDrift = tempDriftK != 0.0 && std::isfinite(tempDriftK);
+    const double poreDriftK = 0.85 * tempDriftK;
 
-    double totalWeathered = 0.0, totalReplenished = 0.0, totalNext = 0.0;
-    for (size_t i = 0; i < nM; ++i) {
-        const auto& m = cache.marineCells[i];
-        const double r0 = i < marineStocks.size() ? std::clamp(marineStocks[i], 0.0, m.capacityMol) : m.initialStockMol;
-        double driftScale = 1.0;
-        if (hasDrift) {
-            const double t0 = std::clamp(m.poreKelvin > 0.0 ? m.poreKelvin : RefPoreK, 250.0, 500.0);
-            const double t1 = std::clamp(t0 + 0.85 * tempDriftK, 250.0, 500.0);
-            driftScale = core::approx::exp(std::clamp(SeafloorEaOverR * (1.0 / t0 - 1.0 / t1), -6.0, 6.0));
+    struct MarineBlockSum { double weathered{}, replenished{}, nextStock{}; };
+    const int blocks = int((nM + WeatheringBlockSize - 1) / WeatheringBlockSize);
+    static thread_local std::vector<MarineBlockSum> tlsMarineBlocks;
+    tlsMarineBlocks.resize(size_t(blocks));
+    MarineBlockSum* marineBlockPtr = tlsMarineBlocks.data();
+    double* nextPtr = nextMarineStocks ? nextMarineStocks->data() : nullptr;
+    const auto runMarineBlocks = [&](int bBegin, int bEnd) {
+        for (int b = bBegin; b < bEnd; ++b) {
+            const size_t first = size_t(b) * WeatheringBlockSize, last = std::min(first + WeatheringBlockSize, nM);
+            double bWeathered = 0.0, bReplenished = 0.0, bNext = 0.0;
+            for (size_t i = first; i < last; ++i) {
+                const auto& m = cache.marineCells[i];
+                const double r0 = i < marineStocks.size() ? std::clamp(marineStocks[i], 0.0, m.capacityMol) : m.initialStockMol;
+                double driftScale = 1.0;
+                if (hasDrift) {
+                    const double t0 = std::clamp(m.poreKelvin > 0.0 ? m.poreKelvin : RefPoreK, 250.0, 500.0);
+                    const double t1 = std::clamp(t0 + poreDriftK, 250.0, 500.0);
+                    driftScale = core::approx::exp(std::clamp(SeafloorEaOverR * (1.0 / t0 - 1.0 / t1), -6.0, 6.0));
+                }
+                const double kKin = std::max(0.0, basePhRate * m.kineticBase * driftScale);
+                const CellOdeOut res = integrateReactiveBasaltOde(r0, m.capacityMol, kKin, std::max(0.0, m.supplyMolYr), dtYears);
+                bWeathered += res.weathered; bReplenished += res.replenished; bNext += res.nextStock;
+                if (nextPtr) nextPtr[i] = res.nextStock;
+            }
+            marineBlockPtr[size_t(b)] = {bWeathered, bReplenished, bNext};
         }
-        const double kKin = std::max(0.0, basePhRate * m.kineticBase * driftScale);
-        const CellOdeOut res = integrateReactiveBasaltOde(r0, m.capacityMol, kKin, std::max(0.0, m.supplyMolYr), dtYears);
-        totalWeathered += res.weathered;
-        totalReplenished += res.replenished;
-        totalNext += res.nextStock;
-        if (nextMarineStocks) (*nextMarineStocks)[i] = res.nextStock;
+    };
+    if (workers && nM >= 1024 && blocks > 1) workers->parallelFor(blocks, runMarineBlocks, 1);
+    else runMarineBlocks(0, blocks);
+    for (int b = 0; b < blocks; ++b) {
+        out.marineMol += tlsMarineBlocks[size_t(b)].weathered;
+        out.marineReplenishedMol += tlsMarineBlocks[size_t(b)].replenished;
+        out.nextReactiveSeafloorCaMol += tlsMarineBlocks[size_t(b)].nextStock;
     }
-    out.marineMol = totalWeathered;
-    out.marineReplenishedMol = totalReplenished;
-    out.nextReactiveSeafloorCaMol = totalNext;
     return out;
 }
 
 double commitMarineWeatheringStep(const CarbonWeatheringCache& cache, std::vector<double>& marineStocks,
                                   double carbonPa, double oceanPH, double dtYears, double tempDriftK,
-                                  double weatheredMol, double cationsMol, double silicateCalciumMol) {
+                                  double weatheredMol, double cationsMol, double silicateCalciumMol,
+                                  core::Workers* workers) {
     std::vector<double> nextStocks;
     const auto commitStep = stepCarbonWeatheringSpatial(cache, marineStocks, carbonPa, oceanPH,
-                                                        dtYears, tempDriftK, &nextStocks);
+                                                        dtYears, tempDriftK, &nextStocks, workers);
     const double maxReactive = std::min(cache.marineReactiveCapacityMol, std::max(0.0, silicateCalciumMol));
     double nextSum = commitStep.nextReactiveSeafloorCaMol;
     if (std::abs(weatheredMol - cationsMol) > 1.0e-9 * std::max(1.0, cationsMol) && cationsMol > 0.0) {
@@ -201,21 +233,16 @@ CarbonWeatheringStep stepCarbonWeathering(const CarbonWeatheringCache& cache, do
         * core::approx::exp10(SeaPorePHExponent * (ReferenceOceanPH - oceanPH)) * marineTempScale : 0.0;
     const CellOdeOut res = integrateReactiveBasaltOde(r0, cap, std::max(0.0, marineRate * cache.marineBaseTotal),
                                                       std::max(0.0, cache.marineRidgeSupplyMolYr), dtYears);
-    out.marineMol = res.weathered;
-    out.marineReplenishedMol = res.replenished;
-    out.nextReactiveSeafloorCaMol = res.nextStock;
+    out.marineMol = res.weathered; out.marineReplenishedMol = res.replenished; out.nextReactiveSeafloorCaMol = res.nextStock;
     return out;
 }
 
-double weatherableCationsMol(const CarbonWeatheringCache& cache, double carbonPa, double oceanPH,
-                             double dtYears, double tempDriftK) {
-    const auto step = stepCarbonWeathering(cache, cache.initialReactiveSeafloorCaMol,
-                                           carbonPa, oceanPH, dtYears, tempDriftK);
+double weatherableCationsMol(const CarbonWeatheringCache& cache, double carbonPa, double oceanPH, double dtYears, double tempDriftK) {
+    const auto step = stepCarbonWeathering(cache, cache.initialReactiveSeafloorCaMol, carbonPa, oceanPH, dtYears, tempDriftK);
     return step.landMol + step.marineMol;
 }
 
-double weatherableCationsMol(const CarbonView& view, double carbonPa, double oceanPH,
-                             double dtYears, core::Workers* workers) {
+double weatherableCationsMol(const CarbonView& view, double carbonPa, double oceanPH, double dtYears, core::Workers* workers) {
     if (view.ocean.surfaceWater <= 0.0 || !(dtYears > 0.0) || !std::isfinite(dtYears)) return 0.0;
     return weatherableCationsMol(prepareCarbonWeathering(view, workers), carbonPa, oceanPH, dtYears);
 }

@@ -9,6 +9,6 @@ namespace derivean::core { class Workers; }
 namespace derivean::tectonics {
 
 void moveCrust(const CrustTransportContext& ctx, std::span<const double> flux, double dtYears,
-               core::Workers* workers, bool writeDivergence = true);
+               core::Workers* workers, bool writeDivergence = true, bool advectFaultsFlag = true);
 
 } // namespace derivean::tectonics

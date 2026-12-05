@@ -68,7 +68,7 @@ void runSubductionStalledPhase(const SubductionContext& scx, double dtYears, std
                                core::Workers* workers, SubductionScratch& sc) {
     const grid::IcoGrid& grid = *scx.grid;
     auto& paths = scx.tectonics.underthrust;
-    constexpr std::size_t PathBlockSize = 64;
+    constexpr std::size_t PathBlockSize = 32;
     const int pathBlocks = int((initialPaths + PathBlockSize - 1) / PathBlockSize);
     if (sc.stalledBlocks.size() != std::size_t(pathBlocks)) sc.stalledBlocks.resize(std::size_t(pathBlocks));
     for (auto& sb : sc.stalledBlocks) sb.reset();
@@ -79,17 +79,12 @@ void runSubductionStalledPhase(const SubductionContext& scx, double dtYears, std
     };
     const auto detachPath = [](SlabPath& path, SlabPathMaterial& dst) {
         const auto rock = slabPathInventory(path);
-        dst.basalt += rock.basalt;
-        dst.basaltSediment += rock.basaltSediment;
-        dst.felsicSediment += rock.felsicSediment;
-        dst.residue += rock.residue;
-        dst.shallowWater += rock.shallowWater;
-        dst.buriedWater += rock.buriedWater;
-        dst.shallowFluidWater += rock.shallowFluidWater;
-        dst.buriedFluidWater += rock.buriedFluidWater;
+        dst.basalt += rock.basalt; dst.basaltSediment += rock.basaltSediment;
+        dst.felsicSediment += rock.felsicSediment; dst.residue += rock.residue;
+        dst.shallowWater += rock.shallowWater; dst.buriedWater += rock.buriedWater;
+        dst.shallowFluidWater += rock.shallowFluidWater; dst.buriedFluidWater += rock.buriedFluidWater;
         dst.carbonateMol += rock.carbonateMol;
-        path.pending.clear();
-        path.signedAttachedKg = 0.0;
+        path.pending.clear(); path.signedAttachedKg = 0.0;
     };
 
     const auto phase2Stalled = [&](int bBegin, int bEnd) {
@@ -106,12 +101,43 @@ void runSubductionStalledPhase(const SubductionContext& scx, double dtYears, std
                     continue;
                 }
                 if (!(sc.slotFedDepth[slot] > 0.0)) {
+                    const int i = contact.donor;
+                    double effComp = 0.0, edgeLen = 0.0, deepExcessKg = 0.0;
+                    const auto evalEffComp = [&]() {
+                        const auto& edge = grid.edges[std::size_t(contact.edge)];
+                        edgeLen = edge.length;
+                        deepExcessKg = sc.stalledDeepPull[slot];
+                        const double rawComp = compression[std::size_t(contact.edge)];
+                        if (rawComp > 0.0) {
+                            const int other = edge.left == i ? edge.right : edge.left;
+                            const double ownFarM = path.pending.front().farM;
+                            const bool thermallySoftened = ownFarM < slabArcPathM(path.dipRad)
+                                && path.pending.front().intake.basaltKelvin >= 1073.15;
+                            const bool superseded = deepExcessKg <= 0.0
+                                && (thermallySoftened
+                                    || sc.overridingStrength[std::size_t(i)] > ownFarM
+                                    || (!sc.columns[std::size_t(other)].sinking.continental
+                                        && sc.shadowStrength[std::size_t(i)] > ownFarM
+                                        && sc.overridingStrength[std::size_t(other)] <= ownFarM));
+                            if (!superseded) effComp = rawComp;
+                        }
+                    };
                     bool canQuickDefer = false;
-                    if (!finalizePaths && !sc.slotDipChanged[slot] && path.signedAttachedKg >= 0.0) {
+                    if (!finalizePaths && !sc.slotDipChanged[slot]) {
                         double sumThermal = 0.0;
                         for (const auto& parcel : path.pending)
                             sumThermal += std::max(0.0, parcel.intake.thermalExcessKg);
-                        canQuickDefer = (path.signedAttachedKg - sumThermal) >= 0.0;
+                        const double minAttached = path.signedAttachedKg - sumThermal;
+                        if (minAttached >= 0.0 || !hasCompression) {
+                            canQuickDefer = true;
+                        } else {
+                            evalEffComp();
+                            const double slope = slabDescent(path.dipRad);
+                            const double maxBuoy = physics::Gravity * slope * (-minAttached) / edgeLen;
+                            const double opposing = std::max(0.0, effComp)
+                                + physics::Gravity * slope * std::max(0.0, deepExcessKg) / edgeLen;
+                            canQuickDefer = (maxBuoy <= opposing);
+                        }
                     }
                     if (canQuickDefer) {
                         if (sc.slotCachedWater[slot] < 0.0) {
@@ -126,7 +152,6 @@ void runSubductionStalledPhase(const SubductionContext& scx, double dtYears, std
                         bOut.pathWater += sc.slotCachedWater[slot];
                         continue;
                     }
-                    const int i = contact.donor;
                     const double ambientK = ambientAt(i);
                     if (sc.slotDeferredSteps[slot] > 0) {
                         advanceSlabPathStalled(path, dtYears * double(sc.slotDeferredSteps[slot]), ambientK);
@@ -134,27 +159,9 @@ void runSubductionStalledPhase(const SubductionContext& scx, double dtYears, std
                     }
                     sc.slotCachedWater[slot] = -1.0;
                     double retractM = 0.0;
-                    double edgeLen = 0.0;
                     if (hasCompression && path.signedAttachedKg < 0.0) {
-                        const auto& edge = grid.edges[std::size_t(contact.edge)];
-                        edgeLen = edge.length;
-                        const double rawComp = compression[std::size_t(contact.edge)];
-                        const double deepExcessKg = sc.stalledDeepPull[slot];
-                        double effComp = 0.0;
-                        if (rawComp > 0.0) {
-                            const int other = edge.left == i ? edge.right : edge.left;
-                            const double ownFarM = path.pending.front().farM;
-                            const bool thermallySoftened = ownFarM < slabArcPathM(path.dipRad)
-                                && path.pending.front().intake.basaltKelvin >= 1073.15;
-                            const bool superseded = deepExcessKg <= 0.0
-                                && (thermallySoftened
-                                    || sc.overridingStrength[std::size_t(i)] > ownFarM
-                                    || (!sc.columns[std::size_t(other)].sinking.continental
-                                        && sc.shadowStrength[std::size_t(i)] > ownFarM
-                                        && sc.overridingStrength[std::size_t(other)] <= ownFarM));
-                            if (!superseded) effComp = rawComp;
-                        }
-                        retractM = retractingSlideM(edge, effComp, deepExcessKg, path, dtYears);
+                        if (edgeLen == 0.0) evalEffComp();
+                        retractM = retractingSlideM(grid.edges[std::size_t(contact.edge)], effComp, deepExcessKg, path, dtYears);
                     }
                     if (retractM > 0.0) {
                         auto ret = retreatSlabPath(path, retractM, edgeLen, dtYears, ambientK);

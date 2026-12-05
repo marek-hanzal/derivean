@@ -23,8 +23,8 @@ geometry::Vec3 projectUnitTangent(geometry::Vec3 v, geometry::Vec3 normal) {
 
 geometry::Vec3 planeNormal3D(geometry::Vec3 u, geometry::Vec3 strikeAxis, float dipRad, float dipAzimuthSign) {
     const double dip = std::clamp(double(dipRad), 0.0, HalfPi);
-    const double c = core::exact::cos(dip);
-    const double s = core::exact::sin(dip);
+    double s = 0.0, c = 1.0;
+    core::exact::sincos(dip, s, c);
     const double sgn = dipAzimuthSign >= 0.0f ? 1.0 : -1.0;
     const geometry::Vec3 dipDir = cross(u, strikeAxis) * sgn;
     return normalized(u * c + dipDir * s);
@@ -92,30 +92,39 @@ void mergeFamilyImpl(std::array<StructuralFamily, MaxStructuralFamilies>& dst,
                      geometry::Vec3 targetNormal,
                      const StructuralFamily& src,
                      double srcWeight,
-                     bool saturatingUnion) {
+                     bool saturatingUnion,
+                     std::array<geometry::Vec3, MaxStructuralFamilies>* dstNormals = nullptr,
+                     uint8_t* cachedNormalCount = nullptr) {
     if (!(srcWeight > 0.0)) return;
     const geometry::Vec3 srcStrike = projectUnitTangent(src.strikeAxis, targetNormal);
     if (length(srcStrike) < 0.5) return;
     const geometry::Vec3 nSrc = planeNormal3D(targetNormal, srcStrike, src.dipRad, src.dipAzimuthSign);
+    if (dstNormals && cachedNormalCount) {
+        while (*cachedNormalCount < dstCount) {
+            const auto& d = dst[*cachedNormalCount];
+            (*dstNormals)[*cachedNormalCount] = planeNormal3D(targetNormal, d.strikeAxis, d.dipRad, d.dipAzimuthSign);
+            ++(*cachedNormalCount);
+        }
+    }
 
     int bestMatch = -1;
     double bestAlign = CosMergePlaneAngle;
     for (int i = 0; i < int(dstCount); ++i) {
         const auto& d = dst[std::size_t(i)];
-        const geometry::Vec3 nDst = planeNormal3D(targetNormal, d.strikeAxis, d.dipRad, d.dipAzimuthSign);
-        const double align3D = std::abs(dot(nDst, nSrc));
         const bool kindCompatible = d.kind == src.kind
             || ((d.kind == StructuralFamilyKind::Foliation || d.kind == StructuralFamilyKind::ShearZone)
                 && (src.kind == StructuralFamilyKind::Foliation || src.kind == StructuralFamilyKind::ShearZone));
-        if (kindCompatible && align3D >= bestAlign) {
-            bestAlign = align3D;
-            bestMatch = i;
-        }
+        if (!kindCompatible) continue;
+        const geometry::Vec3 nDst = dstNormals ? (*dstNormals)[std::size_t(i)]
+            : planeNormal3D(targetNormal, d.strikeAxis, d.dipRad, d.dipAzimuthSign);
+        const double align3D = std::abs(dot(nDst, nSrc));
+        if (align3D >= bestAlign) { bestAlign = align3D; bestMatch = i; }
     }
 
     if (bestMatch >= 0) {
-        blendFamilyInto(dst[std::size_t(bestMatch)], dstWeight[std::size_t(bestMatch)],
-                        src, srcWeight, targetNormal, srcStrike, saturatingUnion);
+        auto& dm = dst[std::size_t(bestMatch)];
+        blendFamilyInto(dm, dstWeight[std::size_t(bestMatch)], src, srcWeight, targetNormal, srcStrike, saturatingUnion);
+        if (dstNormals) (*dstNormals)[std::size_t(bestMatch)] = planeNormal3D(targetNormal, dm.strikeAxis, dm.dipRad, dm.dipAzimuthSign);
         return;
     }
 
@@ -129,18 +138,16 @@ void mergeFamilyImpl(std::array<StructuralFamily, MaxStructuralFamilies>& dst,
 
     if (dstCount < MaxStructuralFamilies) {
         const std::size_t slot = dstCount++;
-        dst[slot] = clean;
-        dstWeight[slot] = srcWeight;
+        dst[slot] = clean; dstWeight[slot] = srcWeight;
+        if (dstNormals && cachedNormalCount) { (*dstNormals)[slot] = nSrc; *cachedNormalCount = dstCount; }
         return;
     }
-
     std::size_t minSlot = 0;
-    for (std::size_t i = 1; i < MaxStructuralFamilies; ++i) {
+    for (std::size_t i = 1; i < MaxStructuralFamilies; ++i)
         if (dstWeight[i] < dstWeight[minSlot]) minSlot = i;
-    }
     if (srcWeight > dstWeight[minSlot]) {
-        dst[minSlot] = clean;
-        dstWeight[minSlot] = srcWeight;
+        dst[minSlot] = clean; dstWeight[minSlot] = srcWeight;
+        if (dstNormals) (*dstNormals)[minSlot] = nSrc;
     }
 }
 
@@ -149,17 +156,10 @@ void mergeFamilyImpl(std::array<StructuralFamily, MaxStructuralFamilies>& dst,
 float andersonDipForBoundary(BoundaryClass boundary) {
     // Anderson (1951) fault mechanics: ~30 deg thrust, ~60 deg normal, ~88 deg strike-slip.
     switch (boundary) {
-    case BoundaryClass::Suture:
-    case BoundaryClass::ActiveTrench:
-        return float(30.0 * std::numbers::pi / 180.0);
-    case BoundaryClass::Rift:
-    case BoundaryClass::PassiveMargin:
-    case BoundaryClass::PullApart:
-        return float(60.0 * std::numbers::pi / 180.0);
-    case BoundaryClass::Transform:
-        return float(88.0 * std::numbers::pi / 180.0);
-    case BoundaryClass::None:
-        break;
+    case BoundaryClass::Suture: case BoundaryClass::ActiveTrench: return float(30.0 * std::numbers::pi / 180.0);
+    case BoundaryClass::Rift: case BoundaryClass::PassiveMargin: case BoundaryClass::PullApart: return float(60.0 * std::numbers::pi / 180.0);
+    case BoundaryClass::Transform: return float(88.0 * std::numbers::pi / 180.0);
+    case BoundaryClass::None: break;
     }
     return float(45.0 * std::numbers::pi / 180.0);
 }
@@ -190,11 +190,18 @@ void sortStructuralFamilies(std::array<StructuralFamily, MaxStructuralFamilies>&
 
 void mergeWeightedFamilies(std::array<StructuralFamily, MaxStructuralFamilies>& dst,
                            std::array<double, MaxStructuralFamilies>& dstWeight,
-                           uint8_t& dstCount,
-                           geometry::Vec3 targetNormal,
-                           const StructuralFamily& src,
-                           double srcWeight) {
+                           uint8_t& dstCount, geometry::Vec3 targetNormal,
+                           const StructuralFamily& src, double srcWeight) {
     mergeFamilyImpl(dst, dstWeight, dstCount, targetNormal, src, srcWeight, false);
+}
+
+void mergeWeightedFamiliesCached(std::array<StructuralFamily, MaxStructuralFamilies>& dst,
+                                 std::array<double, MaxStructuralFamilies>& dstWeight,
+                                 uint8_t& dstCount,
+                                 std::array<geometry::Vec3, MaxStructuralFamilies>& dstNormals,
+                                 uint8_t& cachedNormalCount, geometry::Vec3 targetNormal,
+                                 const StructuralFamily& src, double srcWeight) {
+    mergeFamilyImpl(dst, dstWeight, dstCount, targetNormal, src, srcWeight, false, &dstNormals, &cachedNormalCount);
 }
 
 void recordStructuralFamily(CellFabric& cell, geometry::Vec3 cellNormal, const StructuralFamily& incoming) {

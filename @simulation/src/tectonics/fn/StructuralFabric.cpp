@@ -148,7 +148,7 @@ void updateStructuralFabric(const TectonicsContext& ctx, double dtYears,
     if (workers && int(nEdges) >= 8192) workers->parallelFor(int(nEdges), updateEdges, 4096);
     else updateEdges(0, int(nEdges));
 
-    syncAdvectedFaultsFromEdges(ctx, dt, edgeActiveMask);
+    syncAdvectedFaultsFromEdges(ctx, dt, edgeActiveMask, workers);
 
     const bool hasSed = ctx.crust.sediment.size() == nCells;
     const bool hasBSed = ctx.crust.basaltSediment.size() == nCells;

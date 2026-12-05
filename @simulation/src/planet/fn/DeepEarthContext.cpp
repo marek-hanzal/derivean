@@ -85,7 +85,8 @@ tectonics::LidStepView planetLidStepView(Planet& planet) {
 
 tectonics::CrustTransportContext planetCrustTransportContext(Planet& planet) {
     return {planet.grid, planet.crustTransport, planet.crust, planet.lid,
-            planet.tectonics, planet.hydrology.landformExchange};
+            planet.tectonics, planet.hydrology.landformExchange,
+            &planet.carbon.reactiveSeafloorCaCellMol};
 }
 
 tectonics::CrustWaterStepContext planetCrustWaterContext(Planet& planet) {

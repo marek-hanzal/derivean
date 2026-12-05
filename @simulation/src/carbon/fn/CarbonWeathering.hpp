@@ -68,11 +68,13 @@ CarbonWeatheringStep stepCarbonWeatheringSpatial(const CarbonWeatheringCache& ca
                                                  std::span<const double> marineStocks,
                                                  double carbonPa, double oceanPH,
                                                  double dtYears, double tempDriftK = 0.0,
-                                                 std::vector<double>* nextMarineStocks = nullptr);
+                                                 std::vector<double>* nextMarineStocks = nullptr,
+                                                 core::Workers* workers = nullptr);
 // Commits accepted substep marine weathering onto `marineStocks`, clamping to silicate reserve.
 double commitMarineWeatheringStep(const CarbonWeatheringCache& cache, std::vector<double>& marineStocks,
                                   double carbonPa, double oceanPH, double dtYears, double tempDriftK,
-                                  double weatheredMol, double cationsMol, double silicateCalciumMol);
+                                  double weatheredMol, double cationsMol, double silicateCalciumMol,
+                                  core::Workers* workers = nullptr);
 CarbonWeatheringStep stepCarbonWeathering(const CarbonWeatheringCache& cache, double reactiveSeafloorCaMol,
                                           double carbonPa, double oceanPH,
                                           double dtYears, double tempDriftK = 0.0);

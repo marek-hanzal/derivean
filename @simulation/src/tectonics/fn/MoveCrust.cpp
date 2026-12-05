@@ -24,7 +24,7 @@ CrustTransportWorkspace& transportWorkspace() {
 } // namespace
 
 void moveCrust(const CrustTransportContext& ctx, std::span<const double> flux, double dtYears, core::Workers* workers,
-               bool writeDivergence) {
+               bool writeDivergence, bool advectFaultsFlag) {
     const grid::IcoGrid& mesh = *ctx.grid;
     const std::size_t count = std::size_t(mesh.cells);
     const bool hasLid = !ctx.lid.solidLid.empty();
@@ -38,19 +38,22 @@ void moveCrust(const CrustTransportContext& ctx, std::span<const double> flux, d
 
     auto& ws = transportWorkspace();
     ws.outflow.resize(count);
-    constexpr int OutflowBlock = 512;
+    ws.cellFabricActive.resize(count);
+    constexpr int OutflowBlock = 256;
     const int blocks = (mesh.cells + OutflowBlock - 1) / OutflowBlock;
     ws.blockFastest.assign(std::size_t(blocks), 0.0);
     const auto computeOutflow = [&](int bBegin, int bEnd) {
         const uint8_t* __restrict leftMaskPtr = geometry.leftMask.data();
         const double* __restrict invAPtr = geometry.invArea.data();
         const double* __restrict fluxPtr = flux.data();
+        uint8_t* __restrict activePtr = ws.cellFabricActive.data();
         for (int b = bBegin; b < bEnd; ++b) {
             const int first = b * OutflowBlock;
             const int last = std::min(first + OutflowBlock, mesh.cells);
             double localFast = 0.0;
             for (int i = first; i < last; ++i) {
                 double net = 0.0, out = 0.0;
+                bool hasIn = false;
                 const uint8_t deg = mesh.degree[std::size_t(i)];
                 const auto& cEdges = mesh.cellEdges[std::size_t(i)];
                 const uint8_t lMask = leftMaskPtr[i];
@@ -59,10 +62,12 @@ void moveCrust(const CrustTransportContext& ctx, std::span<const double> flux, d
                     const double outward = (lMask & (1u << k)) ? f : -f;
                     net += outward;
                     if (outward > 0.0) out += outward;
+                    else if (outward < 0.0 && std::isfinite(f)) hasIn = true;
                 }
                 const double invA = invAPtr[i];
                 const double outFrac = out * invA;
                 ws.outflow[std::size_t(i)] = outFrac;
+                activePtr[i] = (out > 0.0 || hasIn) ? 1 : 0;
                 if (writeDivergence) ctx.lid.divergence[std::size_t(i)] = float(net * invA);
                 if (outFrac > localFast) localFast = outFrac;
             }
@@ -154,7 +159,10 @@ void moveCrust(const CrustTransportContext& ctx, std::span<const double> flux, d
                 ws.stateCore.swap(ws.nextStateCore);
                 ws.stencil.swap(ws.nextStencil);
                 if (feat.hasFaultSlip) ws.faultVal.swap(ws.nextFaultVal);
-                if (feat.hasFabric) ws.stateFabric.swap(ws.nextStateFabric);
+                if (feat.hasFabric) {
+                    ws.stateFabricCore.swap(ws.nextStateFabricCore);
+                    ws.stateFabricMem.swap(ws.nextStateFabricMem);
+                }
                 if (feat.hasFelsicGrainShares) ws.stateFelsicGrainVol.swap(ws.nextStateFelsicGrainVol);
                 if (feat.hasBasaltGrainShares) ws.stateBasaltGrainVol.swap(ws.nextStateBasaltGrainVol);
                 if (feat.hasMelt) {
@@ -165,7 +173,7 @@ void moveCrust(const CrustTransportContext& ctx, std::span<const double> flux, d
             }
         }
     }
-    if (!ctx.tectonics.fabric.faults.empty()) advectFaults(ctx, dtYears, workers);
+    if (advectFaultsFlag && !ctx.tectonics.fabric.faults.empty()) advectFaults(ctx, dtYears, workers);
 }
 
 } // namespace derivean::tectonics

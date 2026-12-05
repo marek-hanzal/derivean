@@ -50,8 +50,8 @@ struct HostPath {
         // O(1) fast-path for fully suprasolidus deep eclogite (>= 3.0 GPa, T >= 790 C):
         // across p >= 5 (3.0-4.0 GPa) and its 4.0 GPa continuation, every corner >= 700 C is 0.03 wt%.
         if (minP >= 3.0e9 && std::min(upperK, lowerK) >= 790.0 + CelsiusZeroK) {
-            if (maxP <= MineralWaterMaxPressurePa) return {1.0, AnhydrousEclogiteWaterFraction, 0.0, 0.0};
             if (minP >= MineralWaterMaxPressurePa) return {0.0, 0.0, 1.0, AnhydrousEclogiteWaterFraction};
+            return {1.0, AnhydrousEclogiteWaterFraction, 0.0, 0.0};
         }
 
         const double centre = 0.5 * (nearM + farM);
@@ -61,7 +61,7 @@ struct HostPath {
             return crustMineralWaterInterval(topPa + burial, basePa + burial, upperK, lowerK);
         };
         const auto first = capacity(centre - shift);
-        if (shift == 0.0) return first;
+        if (shift == 0.0 || minP >= MineralWaterMaxPressurePa) return first;
         const auto second = capacity(centre + shift);
         return {0.5 * (first.supportedShare + second.supportedShare),
                 0.5 * (first.capacityFraction + second.capacityFraction),

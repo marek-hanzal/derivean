@@ -27,7 +27,7 @@ void prepareSubductionColumns(const SubductionContext& scx, std::span<const uint
     const ElasticThicknessInput teIn{grid, scx.crust, scx.lid, scx.tectonics, scx.mantleTemp,
                                      scx.surfaceKelvin, scx.surfaceThermalResponse,
                                      scx.mantlePotentialKelvin, scx.lithosphereM, scx.ageYears};
-    constexpr int ColBlockSize = 2048;
+    constexpr int ColBlockSize = 256;
     const int colBlocks = (n + ColBlockSize - 1) / ColBlockSize;
     sc.blockHasOpen.assign(std::size_t(colBlocks), 0);
     sc.blockMaficHost.assign(std::size_t(colBlocks), 0.0);

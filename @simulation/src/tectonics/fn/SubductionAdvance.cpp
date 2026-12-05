@@ -32,7 +32,7 @@ void runSubductionAdvancePhase(const SubductionContext& scx, double dtYears, cor
                                                               dtYears, job.ambientK);
         }
     };
-    if (workers && sc.allStaged.size() >= 64) workers->parallelFor(int(sc.allStaged.size()), phase2Active, 32);
+    if (workers && sc.allStaged.size() >= 32) workers->parallelFor(int(sc.allStaged.size()), phase2Active, 16);
     else phase2Active(0, int(sc.allStaged.size()));
 }
 
@@ -53,16 +53,75 @@ void deliverStagedSlabsAndFinalize(const SubductionContext& scx, double dtYears,
     std::vector<int32_t>* touchedPtr = placeMarineArcWater ? &sc.touchedArcCells : nullptr;
     std::vector<double>* stepWaterPtr = placeMarineArcWater ? &sc.stepArcWater : nullptr;
 
-    const auto arcWedgeFor = [&](int32_t edgeIndex, int side, double dipRad) -> grid::TriangleSample {
-        if (dipRad == petrology::SlabDefaultDipRad) {
-            if (!arcGeometry || arcGeometry->grid != scx.grid)
-                arcGeometry = buildArcGeometry(scx.grid, workers);
-            return arcGeometry->wedge[std::size_t(edgeIndex)][side];
-        }
-        return projectArcWedge(grid, edgeIndex, side, slabArcOffsetM(dipRad));
+    sc.flatArcEvents.clear();
+    if (anyArcEvents) {
+        std::size_t totalEv = 0;
+        for (const auto& out : sc.blockOuts) totalEv += out.arcEvents.size();
+        sc.flatArcEvents.reserve(totalEv);
+        for (const auto& out : sc.blockOuts)
+            sc.flatArcEvents.insert(sc.flatArcEvents.end(), out.arcEvents.begin(), out.arcEvents.end());
+    }
+    bool needDefaultGeom = false;
+    for (const auto& job : sc.allStaged)
+        if (paths[std::size_t(job.slot)].path.dipRad == petrology::SlabDefaultDipRad) { needDefaultGeom = true; break; }
+    for (const auto& ev : sc.flatArcEvents)
+        if (!needDefaultGeom && ev.dipRad == petrology::SlabDefaultDipRad) { needDefaultGeom = true; break; }
+    if (needDefaultGeom && (!arcGeometry || arcGeometry->grid != scx.grid))
+        arcGeometry = buildArcGeometry(scx.grid, workers);
+
+    const auto arcWedgeRO = [&](int32_t edgeIndex, int side, double dipRad) -> grid::TriangleSample {
+        return dipRad == petrology::SlabDefaultDipRad
+            ? arcGeometry->wedge[std::size_t(edgeIndex)][side]
+            : projectArcWedge(grid, edgeIndex, side, slabArcOffsetM(dipRad));
     };
 
-    for (std::size_t idx = 0; idx < sc.allStaged.size(); ++idx) {
+    const std::size_t nStaged = sc.allStaged.size();
+    sc.stagedWedges.resize(nStaged);
+    sc.stagedHasWedge.assign(nStaged, 0);
+    if (nStaged > 0) {
+        const auto prepStaged = [&](int begin, int end) {
+            for (int idx = begin; idx < end; ++idx) {
+                const auto& job = sc.allStaged[std::size_t(idx)];
+                const auto& delivery = sc.deliveries[std::size_t(idx)];
+                const auto& material = delivery.delivered;
+                const auto& edge = grid.edges[std::size_t(job.edgeIndex)];
+                const int other = edge.left == job.cell ? edge.right : edge.left;
+                const auto& path = paths[std::size_t(job.slot)].path;
+                const double activeDipRad = path.dipRad;
+                const bool reachesArc = (material != SlabPathMaterial{})
+                    || (!path.pending.empty() && path.pending.front().farM >= slabArcPathM(activeDipRad) - 1.0);
+                const bool drivesWedge = job.depth > 0.0 && dtYears > 0.0 && reachesArc && sc.columns[std::size_t(other)].lidM > 0.0;
+                const bool hasLegacyWater = !hasCompression && hasSlabWater
+                    && (slabWater[std::size_t(job.cell)][job.side].shallow != 0.0
+                        || slabWater[std::size_t(job.cell)][job.side].buried != 0.0);
+                if (job.recycled > SlabBasaltFlushM3
+                    || material.shallowFluidWater + material.buriedFluidWater > 0.0
+                    || drivesWedge || hasLegacyWater
+                    || (material.felsicSediment > 0.0 && delivery.arcTopPressurePa >= 2.5e9)) {
+                    const int side = edge.left == job.cell ? 0 : 1;
+                    sc.stagedWedges[std::size_t(idx)] = arcWedgeRO(job.edgeIndex, side, activeDipRad);
+                    sc.stagedHasWedge[std::size_t(idx)] = 1;
+                }
+            }
+        };
+        if (workers && nStaged >= 64) workers->parallelFor(int(nStaged), prepStaged, 32);
+        else prepStaged(0, int(nStaged));
+    }
+    const std::size_t nArcEv = sc.flatArcEvents.size();
+    sc.arcEventWedges.resize(nArcEv);
+    if (nArcEv > 0) {
+        const auto prepEvents = [&](int begin, int end) {
+            for (int idx = begin; idx < end; ++idx)
+                sc.arcEventWedges[std::size_t(idx)] = arcWedgeRO(
+                    sc.flatArcEvents[std::size_t(idx)].edge,
+                    sc.flatArcEvents[std::size_t(idx)].side,
+                    sc.flatArcEvents[std::size_t(idx)].dipRad);
+        };
+        if (workers && nArcEv >= 64) workers->parallelFor(int(nArcEv), prepEvents, 32);
+        else prepEvents(0, int(nArcEv));
+    }
+
+    for (std::size_t idx = 0; idx < nStaged; ++idx) {
         const auto& job = sc.allStaged[idx];
         const int i = job.cell;
         const uint8_t k = job.side;
@@ -82,18 +141,15 @@ void deliverStagedSlabsAndFinalize(const SubductionContext& scx, double dtYears,
         double released = material.shallowFluidWater + material.buriedFluidWater;
         if (hasSlabWater) {
             auto& water = slabWater[std::size_t(i)][k];
-            const double bShallow = water.shallow * drained;
-            const double bBuried = water.buried * drained;
+            const double bShallow = water.shallow * drained, bBuried = water.buried * drained;
             water.shallow += material.shallowWater - bShallow;
             water.buried += material.buriedWater - bBuried;
             if (water.shallow + water.buried <= SlabWaterFlushM3) {
-                totals.retainedWater += water.shallow + water.buried;
-                water = {};
+                totals.retainedWater += water.shallow + water.buried; water = {};
             } else {
                 totals.remainingWater += water.shallow + water.buried;
             }
-            const double legacyReturned = hasCompression
-                ? 0.0 : (bShallow * ShallowSlabWaterReturn + bBuried * BuriedSlabWaterReturn);
+            const double legacyReturned = hasCompression ? 0.0 : (bShallow * ShallowSlabWaterReturn + bBuried * BuriedSlabWaterReturn);
             released += legacyReturned;
             totals.retainedWater += (bShallow + bBuried) - legacyReturned;
         } else if (material.shallowWater > 0.0 || material.buriedWater > 0.0) {
@@ -102,6 +158,14 @@ void deliverStagedSlabsAndFinalize(const SubductionContext& scx, double dtYears,
 
         double meltedSediment = 0.0, relaminatedSediment = 0.0;
         const double activeDipRad = paths[std::size_t(job.slot)].path.dipRad;
+        const auto& edge = grid.edges[std::size_t(job.edgeIndex)];
+        const auto stagedWedge = [&]() -> const grid::TriangleSample& {
+            if (!sc.stagedHasWedge[idx]) {
+                sc.stagedWedges[idx] = arcWedgeRO(job.edgeIndex, edge.left == i ? 0 : 1, activeDipRad);
+                sc.stagedHasWedge[idx] = 1;
+            }
+            return sc.stagedWedges[idx];
+        };
         if (material.felsicSediment > 0.0 && released > 0.0 && delivery.arcTopPressurePa >= 2.5e9) {
             const double meltPa = std::min(delivery.arcTopPressurePa, petrology::WetPeliteMaximumPressurePa);
             const petrology::SedimentMelt sm = petrology::sedimentMelt(meltPa, delivery.arcTopKelvin,
@@ -111,8 +175,7 @@ void deliverStagedSlabsAndFinalize(const SubductionContext& scx, double dtYears,
                 released -= sm.waterM3;
                 totals.magmaticSedimentWater += sm.waterM3;
                 if (scx.crust.magmaticCrust.empty()) scx.crust.magmaticCrust.resize(std::size_t(n));
-                const int side = grid.edges[std::size_t(job.edgeIndex)].left == i ? 0 : 1;
-                const grid::TriangleSample wedge = arcWedgeFor(job.edgeIndex, side, activeDipRad);
+                const grid::TriangleSample& wedge = stagedWedge();
                 const double meltEnthalpy = sm.volumeM3 * petrology::FelsicDensity
                     * (petrology::SilicateFusionJkg + petrology::SilicateHeatCapacity * std::max(0.0, sm.kelvin - scx.surfaceKelvin));
                 supplySedimentMelt(scx.crust.magmaticCrust, wedge, {sm.volumeM3, meltEnthalpy, sm.waterM3});
@@ -132,7 +195,6 @@ void deliverStagedSlabsAndFinalize(const SubductionContext& scx, double dtYears,
         totals.sinkingFelsic += material.felsicSediment - meltedSediment - relaminatedSediment;
         totals.returnedWater += released;
 
-        const auto& edge = grid.edges[std::size_t(job.edgeIndex)];
         const int other = edge.left == i ? edge.right : edge.left;
         const auto& pathPending = paths[std::size_t(job.slot)].path.pending;
         const double arcPathM = slabArcPathM(activeDipRad);
@@ -141,9 +203,7 @@ void deliverStagedSlabsAndFinalize(const SubductionContext& scx, double dtYears,
         const bool drivesWedge = job.depth > 0.0 && dtYears > 0.0 && reachesArc && sc.columns[std::size_t(other)].lidM > 0.0;
         if (job.recycled > SlabBasaltFlushM3 || released > 0.0 || drivesWedge) {
             anyArcEvents = true;
-            const int side = edge.left == i ? 0 : 1;
-            const grid::TriangleSample wedge = arcWedgeFor(job.edgeIndex, side, activeDipRad);
-            supplyWedge(arcSupply, wedge,
+            supplyWedge(arcSupply, stagedWedge(),
                         {job.recycled, released,
                          drivesWedge ? job.depth * edge.length : 0.0,
                          drivesWedge ? dtYears * edge.length : 0.0,
@@ -153,11 +213,9 @@ void deliverStagedSlabsAndFinalize(const SubductionContext& scx, double dtYears,
     }
 
     if (anyArcEvents) {
-        for (const auto& out : sc.blockOuts) {
-            for (const auto& ev : out.arcEvents) {
-                const grid::TriangleSample wedge = arcWedgeFor(ev.edge, ev.side, ev.dipRad);
-                supplyWedge(arcSupply, wedge, {ev.recycled, ev.released}, touchedPtr, stepWaterPtr);
-            }
+        for (std::size_t k = 0; k < nArcEv; ++k) {
+            const auto& ev = sc.flatArcEvents[k];
+            supplyWedge(arcSupply, sc.arcEventWedges[k], {ev.recycled, ev.released}, touchedPtr, stepWaterPtr);
         }
     }
 

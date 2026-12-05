@@ -119,7 +119,7 @@ CarbonWeatheringCache prepareCarbonWeathering(const CarbonView& view, core::Work
         * (SeafloorReactionDepthM / ReferenceOceanicCrustM) * MaficCaMolM3 * SeafloorAlterationEfficiency;
     const double deepK = ocean::abyssalOceanKelvin(view.climate.surfaceKelvin, view.boilingKelvin, view.ocean.salinity);
     constexpr double FelsicReferenceMolM3 = FelsicCaMolM3;
-    const int cellsPerBlock = grid.cells <= 8192 ? 256 : 1024;
+    constexpr int cellsPerBlock = 256;
     const int blocks = (grid.cells + cellsPerBlock - 1) / cellsPerBlock;
     std::vector<double> partialMarineBase(size_t(blocks), 0.0);
     std::vector<double> partialMarineCap(size_t(blocks), 0.0);

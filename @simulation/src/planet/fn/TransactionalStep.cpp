@@ -1,81 +1,165 @@
 #include "planet/fn/TransactionalStep.hpp"
 
 #include "channels/type/RiverWater.hpp"
+#include "core/service/Workers.hpp"
 #include "ocean/fn/SeaLevel.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
+#include <cstring>
 #include <span>
+#include <type_traits>
 #include <utility>
 
 namespace derivean::planet {
 namespace {
 
-bool isPlanetStateFinite(const Planet& p) noexcept {
-    if (!std::isfinite(p.time) || !std::isfinite(p.climate.surfaceKelvin)
-        || !std::isfinite(p.ocean.surfaceWater) || !std::isfinite(p.ocean.seaLevel)
-        || !std::isfinite(p.state.co2Bar) || !std::isfinite(p.state.mantlePotentialKelvin)
-        || !std::isfinite(p.state.lithosphereM)) {
+template <class T>
+void memcpySlice(std::vector<T>& dst, const std::vector<T>& src, size_t begin, size_t end) noexcept {
+    static_assert(std::is_trivially_copyable_v<T>);
+    if (end > begin) std::memcpy(dst.data() + begin, src.data() + begin, (end - begin) * sizeof(T));
+}
+
+template <class T>
+void copyTrivialVec(std::vector<T>& dst, const std::vector<T>& src) {
+    static_assert(std::is_trivially_copyable_v<T>);
+    dst.resize(src.size());
+    if (!src.empty()) std::memcpy(dst.data(), src.data(), src.size() * sizeof(T));
+}
+
+template <class T>
+struct DetachedVecPair {
+    std::vector<T>& srcRef;
+    std::vector<T>& dstRef;
+    std::vector<T> src;
+    std::vector<T> dst;
+    DetachedVecPair(std::vector<T>& s, std::vector<T>& d) noexcept
+        : srcRef(s), dstRef(d), src(std::move(s)), dst(std::move(d)) {}
+    ~DetachedVecPair() noexcept { srcRef = std::move(src); dstRef = std::move(dst); }
+};
+
+void copyPlanetParallel(Planet& dst, Planet& src, core::Workers* workers) {
+    if (!workers || src.tectonics.fabric.cells.size() < 2048) { dst = src; return; }
+    // RAII-detach the largest flat buffers (preserving dst capacities) so `dst = src`
+    // automatically covers every remaining Planet field while large buffers copy in parallel.
+    DetachedVecPair fabCells(src.tectonics.fabric.cells, dst.tectonics.fabric.cells);
+    DetachedVecPair slabBas(src.tectonics.slabBasalt, dst.tectonics.slabBasalt);
+    DetachedVecPair slabPull(src.tectonics.slabPullMass, dst.tectonics.slabPullMass);
+    DetachedVecPair slabTherm(src.tectonics.slabThermalDeficitJ, dst.tectonics.slabThermalDeficitJ);
+    DetachedVecPair slabWat(src.tectonics.slabWater, dst.tectonics.slabWater);
+    DetachedVecPair magma(src.crust.magmaticCrust, dst.crust.magmaticCrust);
+    DetachedVecPair altered(src.crust.alteredCrust, dst.crust.alteredCrust);
+    DetachedVecPair faults(src.tectonics.fabric.faults, dst.tectonics.fabric.faults);
+    DetachedVecPair edges(src.tectonics.fabric.edges, dst.tectonics.fabric.edges);
+    DetachedVecPair faultOff(src.tectonics.fabric.faultCellOffsets, dst.tectonics.fabric.faultCellOffsets);
+    DetachedVecPair faultIdx(src.tectonics.fabric.faultCellIndices, dst.tectonics.fabric.faultCellIndices);
+    DetachedVecPair under(src.tectonics.underthrust, dst.tectonics.underthrust);
+
+    fabCells.dst.resize(fabCells.src.size());
+    under.dst.resize(under.src.size());
+    constexpr int FabSlices = 8, UnderSlices = 4;
+    const size_t nFab = fabCells.src.size(), nUnder = under.src.size();
+
+    workers->parallelFor(16, [&](int bBegin, int bEnd) {
+        for (int task = bBegin; task < bEnd; ++task) {
+            if (task == 0) {
+                dst = src;
+            } else if (task >= 1 && task <= FabSlices) {
+                const size_t s = size_t(task - 1);
+                memcpySlice(fabCells.dst, fabCells.src, (nFab * s) / FabSlices, (nFab * (s + 1)) / FabSlices);
+            } else if (task == 9) {
+                copyTrivialVec(slabBas.dst, slabBas.src);
+                copyTrivialVec(slabPull.dst, slabPull.src);
+                copyTrivialVec(slabTherm.dst, slabTherm.src);
+                copyTrivialVec(slabWat.dst, slabWat.src);
+            } else if (task == 10) {
+                copyTrivialVec(magma.dst, magma.src);
+                copyTrivialVec(altered.dst, altered.src);
+            } else if (task == 11) {
+                copyTrivialVec(faults.dst, faults.src);
+                copyTrivialVec(edges.dst, edges.src);
+                copyTrivialVec(faultOff.dst, faultOff.src);
+                copyTrivialVec(faultIdx.dst, faultIdx.src);
+            } else {
+                const size_t s = size_t(task - 12);
+                for (size_t i = (nUnder * s) / UnderSlices, hi = (nUnder * (s + 1)) / UnderSlices; i < hi; ++i)
+                    under.dst[i] = under.src[i];
+            }
+        }
+    }, 1);
+}
+
+bool checkCellRangeFinite(const Planet& p, size_t lo, size_t hi) noexcept {
+    const auto checkF = [&](const auto& v) {
+        for (size_t i = lo, e = std::min(hi, v.size()); i < e; ++i) if (!std::isfinite(v[i])) return false;
+        return true;
+    };
+    const auto checkV = [&](const auto& v) {
+        for (size_t i = lo, e = std::min(hi, v.size()); i < e; ++i)
+            if (!std::isfinite(v[i].x) || !std::isfinite(v[i].y) || !std::isfinite(v[i].z)) return false;
+        return true;
+    };
+    if (!checkF(p.topography.elevation) || !checkF(p.crust.felsic) || !checkF(p.crust.basalt)
+        || !checkF(p.crust.sediment) || !checkF(p.crust.basaltSediment) || !checkV(p.lid.velocity)
+        || !checkV(p.ice.flowFluxVecM2) || !checkF(p.ice.thicknessM) || !checkF(p.ocean.marineCellM3)
+        || !checkF(p.hydrology.freshwaterCellM3) || !checkF(p.mantle.temp) || !checkF(p.tectonics.damage))
         return false;
-    }
-    for (float elev : p.topography.elevation) if (!std::isfinite(elev)) return false;
-    for (double f : p.crust.felsic) if (!std::isfinite(f)) return false;
-    for (double b : p.crust.basalt) if (!std::isfinite(b)) return false;
-    for (double s : p.crust.sediment) if (!std::isfinite(s)) return false;
-    for (double bs : p.crust.basaltSediment) if (!std::isfinite(bs)) return false;
-    for (const auto& v : p.lid.velocity) {
-        if (!std::isfinite(v.x) || !std::isfinite(v.y) || !std::isfinite(v.z)) return false;
-    }
-    for (const auto& q : p.ice.flowFluxVecM2) {
-        if (!std::isfinite(q.x) || !std::isfinite(q.y) || !std::isfinite(q.z)) return false;
-    }
-    for (float h : p.ice.thicknessM) if (!std::isfinite(h)) return false;
-    for (double m : p.ocean.marineCellM3) if (!std::isfinite(m)) return false;
-    for (double fw : p.hydrology.freshwaterCellM3) if (!std::isfinite(fw)) return false;
-    for (double mt : p.mantle.temp) if (!std::isfinite(mt)) return false;
-    for (float dmg : p.tectonics.damage) if (!std::isfinite(dmg)) return false;
-    for (const auto& cf : p.tectonics.fabric.cells) {
+    for (size_t i = lo, e = std::min(hi, p.tectonics.fabric.cells.size()); i < e; ++i) {
+        const auto& cf = p.tectonics.fabric.cells[i];
         if (!std::isfinite(cf.principalAxis.x) || !std::isfinite(cf.principalAxis.y)
             || !std::isfinite(cf.principalAxis.z) || !std::isfinite(cf.anisotropy)
             || !std::isfinite(cf.currentBurialM) || !std::isfinite(cf.peakBurialM)
             || !std::isfinite(cf.peakPressurePa) || !std::isfinite(cf.peakTempK)
             || !std::isfinite(cf.cumulativeExhumationM) || !std::isfinite(cf.erodedStrataTopM)
-            || !std::isfinite(cf.truncatedAgeYears)) {
-            return false;
-        }
+            || !std::isfinite(cf.truncatedAgeYears)) return false;
         const uint8_t sn = std::min<uint8_t>(cf.strataCount, uint8_t(tectonics::MaxStratigraphicUnits));
         for (uint8_t s = 0; s < sn; ++s) {
             const auto& u = cf.strata[s];
             if (!std::isfinite(u.thicknessM) || !std::isfinite(u.competence)
-                || !std::isfinite(u.beddingDipRad) || !std::isfinite(u.depositionAgeYears)) {
-                return false;
-            }
+                || !std::isfinite(u.beddingDipRad) || !std::isfinite(u.depositionAgeYears)) return false;
         }
     }
-    for (const auto& f : p.tectonics.fabric.faults) {
+    for (size_t i = lo, e = std::min(hi, p.tectonics.fabric.faults.size()); i < e; ++i) {
+        const auto& f = p.tectonics.fabric.faults[i];
         if (!std::isfinite(f.pA.x) || !std::isfinite(f.pA.y) || !std::isfinite(f.pA.z)
             || !std::isfinite(f.pB.x) || !std::isfinite(f.pB.y) || !std::isfinite(f.pB.z)
             || !std::isfinite(f.hangNormal.x) || !std::isfinite(f.hangNormal.y)
             || !std::isfinite(f.hangNormal.z) || !std::isfinite(f.dipRad)
-            || !std::isfinite(f.cumulativeThrowM) || !std::isfinite(f.cumulativeStrikeSlipM)) {
-            return false;
-        }
+            || !std::isfinite(f.cumulativeThrowM) || !std::isfinite(f.cumulativeStrikeSlipM)) return false;
     }
     return true;
 }
 
+bool isPlanetStateFinite(const Planet& p, core::Workers* workers) noexcept {
+    if (!std::isfinite(p.time) || !std::isfinite(p.climate.surfaceKelvin)
+        || !std::isfinite(p.ocean.surfaceWater) || !std::isfinite(p.ocean.seaLevel)
+        || !std::isfinite(p.state.co2Bar) || !std::isfinite(p.state.mantlePotentialKelvin)
+        || !std::isfinite(p.state.lithosphereM)) return false;
+    const size_t maxN = std::max({
+        p.topography.elevation.size(), p.crust.felsic.size(), p.crust.basalt.size(),
+        p.crust.sediment.size(), p.crust.basaltSediment.size(), p.lid.velocity.size(),
+        p.ice.flowFluxVecM2.size(), p.ice.thicknessM.size(), p.ocean.marineCellM3.size(),
+        p.hydrology.freshwaterCellM3.size(), p.mantle.temp.size(), p.tectonics.damage.size(),
+        p.tectonics.fabric.cells.size(), p.tectonics.fabric.faults.size()});
+    if (!workers || maxN < 2048) return checkCellRangeFinite(p, 0, maxN);
+    constexpr size_t Block = 512;
+    const int blocks = int((maxN + Block - 1) / Block);
+    std::atomic<uint8_t> ok{1};
+    workers->parallelFor(blocks, [&](int bBegin, int bEnd) {
+        for (int b = bBegin; b < bEnd && ok.load(std::memory_order_relaxed); ++b) {
+            const size_t lo = size_t(b) * Block;
+            if (!checkCellRangeFinite(p, lo, std::min(lo + Block, maxN))) ok.store(0, std::memory_order_relaxed);
+        }
+    }, 1);
+    return ok.load(std::memory_order_relaxed) != 0;
+}
+
 GeologyFaultKind consumeFaultInjection(const std::shared_ptr<GeologyFaultInjection>& fault) noexcept {
-    if (!fault || fault->kind == GeologyFaultKind::None) return GeologyFaultKind::None;
-    if (fault->remainingFailures < 0) {
-        if (fault->triggerCancelAfterFailure) fault->triggerCancelAfterFailure->store(true, std::memory_order_relaxed);
-        return fault->kind;
-    }
-    if (fault->remainingFailures > 0) {
-        --fault->remainingFailures;
-        if (fault->triggerCancelAfterFailure) fault->triggerCancelAfterFailure->store(true, std::memory_order_relaxed);
-        return fault->kind;
-    }
-    return GeologyFaultKind::None;
+    if (!fault || fault->kind == GeologyFaultKind::None || fault->remainingFailures == 0) return GeologyFaultKind::None;
+    if (fault->remainingFailures > 0) --fault->remainingFailures;
+    if (fault->triggerCancelAfterFailure) fault->triggerCancelAfterFailure->store(true, std::memory_order_relaxed);
+    return fault->kind;
 }
 
 } // namespace
@@ -95,8 +179,7 @@ void measureLidSpeedSummary(Planet& planet) noexcept {
     planet.lid.rmsLidSpeedMPerYear = lidAreaSum > 0.0 ? std::sqrt(rmsLidSpeedSum / lidAreaSum) : 0.0;
 }
 
-void settlePlanetStandingWater(Planet& planet, profile::StepProfile* prof, core::Workers* workers,
-                               bool fastDrawdown) {
+void settlePlanetStandingWater(Planet& planet, profile::StepProfile* prof, core::Workers* workers, bool fastDrawdown) {
     profile::ScopedTimer timer(prof ? &prof->seaLevelUs : nullptr);
     if (prof) prof->seaLevelCalls.fetch_add(1, std::memory_order_relaxed);
     const ocean::FreshwaterStorage fresh{planet.hydrology.freshwaterCellM3, planet.hydrology.freshwaterLevel,
@@ -116,57 +199,36 @@ void settlePlanetStandingWater(Planet& planet, profile::StepProfile* prof, core:
 }
 
 GeologyStepStatus commitTransactionalStep(Planet& committed, double requestedDtYears,
-                                          core::Workers* workers,
-                                          GeologicalStepBuffers& buffers,
+                                          core::Workers* workers, GeologicalStepBuffers& buffers,
                                           const std::atomic<bool>* cancel) {
     if (!(requestedDtYears > 0.0) || !std::isfinite(requestedDtYears)) {
-        committed.lastGeologyStatus = {false, GeologyFailureReason::NonFiniteState, 0.0,
-                                       requestedDtYears, 0, 0.0, 0.0};
+        committed.lastGeologyStatus = {false, GeologyFailureReason::NonFiniteState, 0.0, requestedDtYears, 0, 0.0, 0.0};
         return committed.lastGeologyStatus;
     }
-
     const double minDtYears = std::max(1.0e-6, committed.geologyPolicy.minDtYears);
     const int maxRetryHalvings = std::max(0, committed.geologyPolicy.maxRetryHalvings);
-    double attemptDt = requestedDtYears;
-    double lastRheoErr = 0.0;
-    double lastFlexRes = 0.0;
-
+    double attemptDt = requestedDtYears, lastRheoErr = 0.0, lastFlexRes = 0.0;
     for (int attempt = 0;; ++attempt) {
         if (cancel && cancel->load(std::memory_order_relaxed)) {
-            committed.lastGeologyStatus = {false, GeologyFailureReason::Cancelled, 0.0,
-                                           attemptDt, attempt, lastRheoErr, lastFlexRes};
+            committed.lastGeologyStatus = {false, GeologyFailureReason::Cancelled, 0.0, attemptDt, attempt, lastRheoErr, lastFlexRes};
             return committed.lastGeologyStatus;
         }
-
         const GeologyFaultKind fault = consumeFaultInjection(committed.faultInjection);
-
-        // Reuse existing vector capacities inside `buffers.trial` while sharing immutable
-        // geometry/sample shared_ptrs, guaranteeing 100% rollback coverage across all domains.
-        buffers.trial = committed;
-
-        GeologicalStepAttempt out = runGeologicalStep(
-            buffers.trial, attemptDt, workers, &buffers.tectonicsScratch,
-            &buffers.spectralWs, buffers.feedbackScratch, fault);
-
-        if (out.ok && !isPlanetStateFinite(buffers.trial)) {
-            out.ok = false;
-            out.reason = GeologyFailureReason::NonFiniteState;
+        copyPlanetParallel(buffers.trial, committed, workers);
+        GeologicalStepAttempt out = runGeologicalStep(buffers.trial, attemptDt, workers, &buffers.tectonicsScratch,
+                                                      &buffers.spectralWs, buffers.feedbackScratch, fault);
+        if (out.ok && !isPlanetStateFinite(buffers.trial, workers)) {
+            out.ok = false; out.reason = GeologyFailureReason::NonFiniteState;
         }
-
-        lastRheoErr = out.rheologyForceError;
-        lastFlexRes = out.flexureResidual;
-
+        lastRheoErr = out.rheologyForceError; lastFlexRes = out.flexureResidual;
         if (out.ok) {
-            buffers.trial.lastGeologyStatus = {true, GeologyFailureReason::None, attemptDt,
-                                               attemptDt, attempt, lastRheoErr, lastFlexRes};
+            buffers.trial.lastGeologyStatus = {true, GeologyFailureReason::None, attemptDt, attemptDt, attempt, lastRheoErr, lastFlexRes};
             std::swap(committed, buffers.trial);
             return committed.lastGeologyStatus;
         }
-
         const double nextDt = 0.5 * attemptDt;
         if (attempt >= maxRetryHalvings || nextDt < minDtYears) {
-            committed.lastGeologyStatus = {false, out.reason, 0.0, attemptDt, attempt,
-                                           lastRheoErr, lastFlexRes};
+            committed.lastGeologyStatus = {false, out.reason, 0.0, attemptDt, attempt, lastRheoErr, lastFlexRes};
             return committed.lastGeologyStatus;
         }
         attemptDt = nextDt;

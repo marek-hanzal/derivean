@@ -39,9 +39,12 @@ void packAndBuildTransportSweeps(const CrustTransportContext& ctx, const grid::I
     ws.stencil.resize(count);
     if (feat.hasFaultSlip) ws.faultVal.resize(count);
     if (feat.hasFabric) {
-        ws.stateFabric.resize(count);
-        ws.remFabric.resize(count);
-        ws.shippedFabric.resize(edgeCount);
+        ws.stateFabricCore.resize(count);
+        ws.remFabricCore.resize(count);
+        ws.shippedFabricCore.resize(edgeCount);
+        ws.stateFabricMem.resize(count);
+        ws.remFabricMem.resize(count);
+        ws.shippedFabricMem.resize(edgeCount);
     }
     if (feat.hasFelsicGrainShares) {
         ws.stateFelsicGrainVol.resize(count);
@@ -60,7 +63,10 @@ void packAndBuildTransportSweeps(const CrustTransportContext& ctx, const grid::I
     if (steps > 1) {
         ws.nextStateCore.resize(count); ws.nextStencil.resize(count);
         if (feat.hasFaultSlip) ws.nextFaultVal.resize(count);
-        if (feat.hasFabric) ws.nextStateFabric.resize(count);
+        if (feat.hasFabric) {
+            ws.nextStateFabricCore.resize(count);
+            ws.nextStateFabricMem.resize(count);
+        }
         if (feat.hasFelsicGrainShares) ws.nextStateFelsicGrainVol.resize(count);
         if (feat.hasBasaltGrainShares) ws.nextStateBasaltGrainVol.resize(count);
         if (feat.hasMelt) {
@@ -112,7 +118,9 @@ void packAndBuildTransportSweeps(const CrustTransportContext& ctx, const grid::I
                 col.tracers.faultSlipMoment = support * slipNorm;
                 ws.faultVal[idx] = support > 0.0 ? slipNorm : 0.0;
             }
-            if (feat.hasFabric) ws.stateFabric[idx] = packFabricCell(ctx.tectonics.fabric.cells[idx], mesh.centre[idx], support, mesh.area[idx]);
+            if (feat.hasFabric && ws.cellFabricActive[idx])
+                packFabricCell(ctx.tectonics.fabric.cells[idx], mesh.centre[idx], support, mesh.area[idx],
+                               ws.stateFabricCore[idx], ws.stateFabricMem[idx]);
             if (feat.hasFelsicGrainShares)
                 ws.stateFelsicGrainVol[idx] = packSpeciesGrainVol(sed, ctx.crust.surfaceGrainShares[idx], DefaultFelsicCoverGrainShare);
             if (feat.hasBasaltGrainShares)

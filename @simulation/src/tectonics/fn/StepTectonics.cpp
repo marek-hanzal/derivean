@@ -12,6 +12,7 @@
 #include "rheology/type/LidState.hpp"
 #include "tectonics/fn/Crust.hpp"
 #include "tectonics/fn/CrustTransport.hpp"
+#include "tectonics/fn/GeologicalMemory.hpp"
 #include "tectonics/fn/LidCooling.hpp"
 #include "tectonics/fn/SlabGeometry.hpp"
 #include "tectonics/fn/StructuralFabric.hpp"
@@ -206,10 +207,11 @@ TectonicsStepStatus stepTectonics(const TectonicsContext& ctx, double dtYears, L
                 }
             }
         }
-        {
-            profile::ScopedTimer timer(prof ? &prof->crustTransportUs : nullptr);
-            moveCrust(transportCtx, sc.flux, subDt, workers, false);
-        }
+        { profile::ScopedTimer timer(prof ? &prof->crustTransportUs : nullptr); moveCrust(transportCtx, sc.flux, subDt, workers, false, false); }
+    }
+    if (maxOutflowFrac > 0.0 && !ctx.tectonics.fabric.faults.empty()) {
+        profile::ScopedTimer timer(prof ? &prof->crustTransportUs : nullptr);
+        advectFaults(transportCtx, dtYears, workers, false);
     }
 
     // Restore true kinematic surface divergence from the undeducted plate flux.

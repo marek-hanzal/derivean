@@ -199,6 +199,7 @@ bool readPlanetSurface(BinReader& r, Planet& p) {
     r.vecPod(p.crust.geotherm);
     r.vecPod(p.crust.digFloor);
     r.vecPod(p.crust.surfaceGrainShares);
+    r.vecPod(p.crust.basaltSurfaceGrainShares);
     r.vecPod(p.hydrology.riverDischarge);
     r.vecPod(p.hydrology.freshwaterLevel);
     r.vecPod(p.hydrology.riverLevel);
@@ -224,6 +225,7 @@ bool readPlanetSurface(BinReader& r, Planet& p) {
     tectonics::rebuildFaultIndex(*p.grid, p.tectonics.fabric);
     if (p.crust.felsic.size() != n || p.crust.basalt.size() != n || p.topography.elevation.size() != n) return false;
     if (!p.crust.surfaceGrainShares.empty() && p.crust.surfaceGrainShares.size() != n) return false;
+    if (!p.crust.basaltSurfaceGrainShares.empty() && p.crust.basaltSurfaceGrainShares.size() != n) return false;
     if (!p.ocean.marineCellM3.empty() && p.ocean.marineCellM3.size() != n) return false;
     if (!p.ocean.saltMassKg.empty() && p.ocean.saltMassKg.size() != n) return false;
     if (!p.ocean.prevMarineDepthM.empty() && p.ocean.prevMarineDepthM.size() != n) return false;

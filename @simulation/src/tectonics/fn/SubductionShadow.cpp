@@ -106,7 +106,7 @@ void buildTrenchShadowMap(const SubductionContext& scx, std::span<const double> 
         }
     }
     if (!paths.empty()) {
-        constexpr std::size_t ScanBlockSize = 1024;
+        constexpr std::size_t ScanBlockSize = 256;
         const int scanBlocks = int((paths.size() + ScanBlockSize - 1) / ScanBlockSize);
         if (sc.pathShadowBlocks.size() != std::size_t(scanBlocks)) sc.pathShadowBlocks.resize(std::size_t(scanBlocks));
         for (auto& v : sc.pathShadowBlocks) v.clear();
@@ -133,7 +133,7 @@ void buildTrenchShadowMap(const SubductionContext& scx, std::span<const double> 
                 }
             }
         };
-        if (workers && paths.size() >= 1024 && scanBlocks > 1) workers->parallelFor(scanBlocks, scanPaths);
+        if (workers && paths.size() >= 512 && scanBlocks > 1) workers->parallelFor(scanBlocks, scanPaths);
         else scanPaths(0, scanBlocks);
         for (const auto& hits : sc.pathShadowBlocks) {
             for (const auto& h : hits) {

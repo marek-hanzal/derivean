@@ -7,6 +7,7 @@
 #include "petrology/fn/CrustHydration.hpp"
 #include "petrology/fn/SlabDehydration.hpp"
 #include "physics/constant/Earth.hpp"
+#include "physics/constant/Water.hpp"
 
 #include <algorithm>
 #include <array>
@@ -94,6 +95,27 @@ bool evolveSlabWaterAndHeat(SlabPathIntake& intake, double years, double ambient
         && intake.basaltTemperatureSpanK == 0.0;
     if (!moved && thermalAtEq && intake.thermalExcessKg == 0.0) return false;
 
+    bool needDehydrate = false;
+    if (intake.shallowBasaltShare >= 0.0 && intake.material.basalt > 0.0
+        && (intake.material.shallowWater > 0.0 || intake.material.buriedWater > 0.0)) {
+        constexpr double WaterToBasaltVolumeRatio = petrology::BasaltDensity / physics::LiquidEquivalentDensity;
+        const double upper = std::clamp(intake.shallowBasaltShare, 0.0, 1.0);
+        if (upper == 1.0) {
+            const double minRet = petrology::AnhydrousEclogiteWaterFraction
+                * (intake.material.basalt * WaterToBasaltVolumeRatio);
+            needDehydrate = (intake.material.shallowWater + intake.material.buriedWater) > minRet;
+        } else {
+            constexpr double MaxBuriedHydratedRatio = petrology::BendFaultHydrationDepthM / petrology::CrustHydrationDepthM;
+            const double buriedEnd = upper > 0.0 ? std::min(1.0, upper * (1.0 + MaxBuriedHydratedRatio)) : 1.0;
+            const double minSh = petrology::AnhydrousEclogiteWaterFraction
+                * ((intake.material.basalt * upper) * WaterToBasaltVolumeRatio);
+            const double minBu = petrology::AnhydrousEclogiteWaterFraction
+                * ((intake.material.basalt * (buriedEnd - upper)) * WaterToBasaltVolumeRatio);
+            needDehydrate = (intake.material.shallowWater > minSh) || (intake.material.buriedWater > minBu);
+        }
+    }
+    if (!needDehydrate && thermalAtEq && intake.thermalExcessKg == 0.0) return false;
+
     constexpr double diffusivity = petrology::SilicateConductivity / (petrology::MantleDensity * petrology::SilicateHeatCapacity);
     constexpr double cooling = 0.25 * std::numbers::pi * std::numbers::pi * diffusivity * astronomy::JulianYear;
     constexpr double InvBasaltDensityGravity = 1.0 / (petrology::BasaltDensity * physics::Gravity);
@@ -106,8 +128,6 @@ bool evolveSlabWaterAndHeat(SlabPathIntake& intake, double years, double ambient
     const double interfaceDepth = std::min(rootDepth, std::max(2.0 * hydratedSpanM, 2.0 * petrology::CrustHydrationDepthM));
     const double negCoolingYears = -cooling * years;
     const double crustExponent = negCoolingYears / (interfaceDepth * interfaceDepth);
-    const bool needDehydrate = intake.shallowBasaltShare >= 0.0 && intake.material.basalt > 0.0
-        && (intake.material.shallowWater > 0.0 || intake.material.buriedWater > 0.0);
     const bool needRootExp = intake.thermalExcessKg != 0.0
         || (interfaceDepth == rootDepth && (!thermalAtEq || needDehydrate));
     const double rootRetained = needRootExp ? core::approx::exp(negCoolingYears / (rootDepth * rootDepth)) : 1.0;

@@ -585,6 +585,8 @@ void testSemanticCheckpointGridSpecContracts() {
     p.hydrology.downstreamCell[1] = 0;
     p.crust.surfaceGrainShares.assign(nCells, {0.25f, 0.25f, 0.25f, 0.25f});
     p.crust.surfaceGrainShares[0] = {0.1f, 0.2f, 0.3f, 0.4f};
+    p.crust.basaltSurfaceGrainShares.assign(nCells, {0.35f, 0.45f, 0.15f, 0.05f});
+    p.crust.basaltSurfaceGrainShares[0] = {0.05f, 0.15f, 0.35f, 0.45f};
     p.ocean.saltMassKg.assign(nCells, 0.0);
     p.ocean.prevMarineDepthM.assign(nCells, 0.0);
     p.ocean.saltMassKg[0] = 1.75e15;
@@ -604,6 +606,7 @@ void testSemanticCheckpointGridSpecContracts() {
                && ok.planet->topography.elevation == p.topography.elevation
                && ok.planet->hydrology == p.hydrology
                && ok.planet->crust.surfaceGrainShares == p.crust.surfaceGrainShares
+               && ok.planet->crust.basaltSurfaceGrainShares == p.crust.basaltSurfaceGrainShares
                && ok.planet->ocean.saltMassKg == p.ocean.saltMassKg
                && ok.planet->ocean.prevMarineDepthM == p.ocean.prevMarineDepthM,
            "checkpoint round-trips asymmetric PlanetaryGridSpec, HydrologyBudgetState, grain shares, and ocean salt mass bit-identically");

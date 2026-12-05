@@ -185,6 +185,7 @@ std::vector<uint8_t> serializePlanet(const Planet& p, uint32_t physicsModelVersi
     w.vecPod(p.crust.geotherm);
     w.vecPod(p.crust.digFloor);
     w.vecPod(p.crust.surfaceGrainShares);
+    w.vecPod(p.crust.basaltSurfaceGrainShares);
     w.vecPod(p.hydrology.riverDischarge);
     w.vecPod(p.hydrology.freshwaterLevel);
     w.vecPod(p.hydrology.riverLevel);
