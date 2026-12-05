@@ -174,6 +174,10 @@ void solveOcean(const OceanSolveInput& input, std::span<const geometry::Vec3> su
     const bool hadPriorSalArray = ocean.oceanSalinity.size() == n;
     if (hadPriorSalArray)
         for (size_t i = 0; i < n; ++i) ws.priorSal[i] = std::max(0.0, double(ocean.oceanSalinity[i]));
+    const bool hadSaltMassArray = ocean.saltMassKg.size() == n;
+    if (hadSaltMassArray) ws.rawSaltMassKg.assign(ocean.saltMassKg.begin(), ocean.saltMassKg.end());
+    const bool hadPrevDepthArray = ocean.prevMarineDepthM.size() == n;
+    if (hadPrevDepthArray) ws.rawPrevDepthM.assign(ocean.prevMarineDepthM.begin(), ocean.prevMarineDepthM.end());
     ws.priorSst.assign(n, 0.0);
     if (ocean.seaSurfaceTemp.size() == n) {
         for (size_t i = 0; i < n; ++i) {
@@ -189,6 +193,8 @@ void solveOcean(const OceanSolveInput& input, std::span<const geometry::Vec3> su
     ocean.oceanUpwelling.assign(n, 0.0f);
     ocean.seaIce.assign(n, 0.0f);
     ocean.barotropicEdgeFluxM3S.assign(grid.edges.size(), 0.0);
+    ocean.saltMassKg.assign(n, 0.0);
+    ocean.prevMarineDepthM.assign(n, 0.0);
     ocean.diagnostics = {};
 
     if (ocean.surfaceWater <= 0.0 || input.elevation.size() != n ||
@@ -196,14 +202,7 @@ void solveOcean(const OceanSolveInput& input, std::span<const geometry::Vec3> su
         (!ocean.marinePoolLevel.empty() && ocean.marinePoolLevel.size() != n)) return;
 
     prepareOcean(input, ws);
-    // Distinguish an uninitialized all-zero fresh-planet array from an initialized spatial
-    // salinity field where one or more closed basins legitimately carry 0 kg/m³.
-    ws.hasPriorSal = false;
-    if (hadPriorSalArray) {
-        for (int32_t c : ws.wet) {
-            if (ws.priorSal[size_t(c)] > 0.0) { ws.hasPriorSal = true; break; }
-        }
-    }
+    initializePriorSaltMass(input, ws, hadPriorSalArray, hadSaltMassArray, hadPrevDepthArray);
 
     const double omega = std::max(1.0e-6, input.omega);
     // Actual state-dependent gas-mixture air density and seawater EOS ρ_w(T, S).

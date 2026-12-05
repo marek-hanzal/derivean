@@ -1,6 +1,7 @@
 #include "petrology/fn/SedimentCompaction.hpp"
 
 #include "core/fn/Exact.hpp"
+#include "physics/constant/Codata.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -94,20 +95,40 @@ CompactedSediment compactSedimentColumn(double felsicSolidM, double basaltSolidM
 }
 
 double sedimentDiagenesisShare(double compactedThicknessM, double compactionScaleM,
-                               double thermalDiffusivityM2S, double seconds) {
+                               double thermalDiffusivityM2S, double seconds,
+                               double burialKelvin, double surfacePorosity) {
     if (!(compactedThicknessM > SedimentDiagenesisDepthM) || !(compactionScaleM > 0.0)
         || !(thermalDiffusivityM2S > 0.0) || !(seconds > 0.0))
         return 0.0;
-    // C1-smooth burial diagenesis / low-grade metamorphic lithification below SedimentDiagenesisDepthM
-    // (4000 m): thermal equilibration across the fixed diagenetic transition horizon z_d^2 / kappa
-    // (~0.53 Myr; Turcotte & Schubert 2014 §4.15; Sclater & Christie 1980, credits/planet.md).
-    // Scaling by z_d^2 (rather than H^2) keeps deep burial strictly stabilizing against tectonic
-    // convergence instead of slowing as 1/H^2 into a runaway unlithified sediment column.
-    const double excessM = compactedThicknessM - SedimentDiagenesisDepthM;
-    const double progress = -core::exact::expm1(-excessM / compactionScaleM);
-    const double condRatePerSec = thermalDiffusivityM2S / (SedimentDiagenesisDepthM * SedimentDiagenesisDepthM);
-    const double share = (excessM / compactedThicknessM)
-        * (-core::exact::expm1(-progress * condRatePerSec * seconds));
+    // Smooth C1-onset burial diagenesis below SedimentDiagenesisDepthM (4000 m) combining
+    // Walderhaug (1996, AAPG Bull. 80(5), credits/numerics.md) Arrhenius quartz cementation
+    // kinetics at burial temperature T with thermal conduction timescale z_d^2 / kappa.
+    // Integrating the exact separable ODE dE/dt = -k(T) * E^2 / z_c yields
+    //   E(t + dt) = E(t) / (1 + (E(t) / z_c) * k(T) * dt),
+    // which is C1-smooth at E = 0, strictly stabilizing against deep tectonic burial, and
+    // analytically invariant under arbitrary timestep subdivision (1 vs N substeps).
+    const double tempK = (std::isfinite(burialKelvin) && burialKelvin > 0.0)
+        ? std::clamp(burialKelvin, 150.0, 2000.0) : SedimentDiagenesisRefKelvin;
+    const double arrheniusExp = std::clamp(
+        (QuartzCementActivationJ / physics::MolarGasConstant)
+            * (1.0 / SedimentDiagenesisRefKelvin - 1.0 / tempK),
+        -12.0, 12.0);
+    const double ratePerSec = (thermalDiffusivityM2S / (SedimentDiagenesisDepthM * SedimentDiagenesisDepthM))
+        * core::exact::exp(arrheniusExp);
+
+    double excessM = compactedThicknessM - SedimentDiagenesisDepthM;
+    double denomH = compactedThicknessM;
+    if (surfacePorosity > 0.0 && std::isfinite(surfacePorosity)) {
+        const double phi0Zc = std::clamp(surfacePorosity, 0.0, 0.95) * compactionScaleM;
+        const double solidH = compactedThicknessM + phi0Zc * core::exact::expm1(-compactedThicknessM / compactionScaleM);
+        const double threshSolidH = SedimentDiagenesisDepthM
+            + phi0Zc * core::exact::expm1(-SedimentDiagenesisDepthM / compactionScaleM);
+        if (!(solidH > threshSolidH) || !(solidH > 0.0)) return 0.0;
+        excessM = solidH - threshSolidH;
+        denomH = solidH;
+    }
+    const double tau = (excessM / compactionScaleM) * ratePerSec * seconds;
+    const double share = (excessM / denomH) * (tau / (1.0 + tau));
     return std::clamp(share, 0.0, 1.0);
 }
 

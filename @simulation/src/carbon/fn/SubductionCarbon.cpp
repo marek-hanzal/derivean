@@ -45,38 +45,25 @@ void commitReactiveSeafloorCellStocks(CarbonContext& ctx, const CarbonWeathering
 }
 
 double debitSubductedReactiveCa(std::vector<double>& cellStocks, double sinkFrac,
-                                std::span<const double> localSubductionWeight) {
+                                std::span<const double> localSubductedFraction) {
     const double frac = std::clamp(sinkFrac, 0.0, 1.0);
-    double totalBefore = 0.0;
-    for (double& s : cellStocks) { s = std::max(0.0, s); totalBefore += s; }
-    if (!(totalBefore > 0.0) || !(frac > 0.0)) return totalBefore;
-    if (localSubductionWeight.size() != cellStocks.size()) {
-        double totalAfter = 0.0;
-        for (double& s : cellStocks) { s *= (1.0 - frac); totalAfter += s; }
+    double totalAfter = 0.0;
+    if (localSubductedFraction.size() == cellStocks.size()) {
+        // Debit each subducting cell strictly by its own local subducted basalt fraction in [0, 1],
+        // independent of remote cells' reactive Ca stocks or global carbonate sinking fraction
+        // (Krissansen-Totton et al. 2018, SI S3-S4).
+        for (size_t i = 0; i < cellStocks.size(); ++i) {
+            const double s = std::max(0.0, cellStocks[i]);
+            const double localFrac = std::clamp(localSubductedFraction[i], 0.0, 1.0);
+            cellStocks[i] = s * (1.0 - localFrac);
+            totalAfter += cellStocks[i];
+        }
         return totalAfter;
     }
-    // Debit reactive basalt Ca strictly on locally subducting/convergent cells (weight > 0),
-    // leaving remote passive seafloor cells untouched.
-    double targetDebit = totalBefore * frac;
-    for (int pass = 0; pass < 8 && targetDebit > 1.0e-15 * totalBefore; ++pass) {
-        double wStock = 0.0;
-        for (size_t i = 0; i < cellStocks.size(); ++i)
-            if (localSubductionWeight[i] > 0.0 && cellStocks[i] > 0.0)
-                wStock += localSubductionWeight[i] * cellStocks[i];
-        if (!(wStock > 0.0)) break;
-        double debited = 0.0;
-        for (size_t i = 0; i < cellStocks.size(); ++i) {
-            if (!(localSubductionWeight[i] > 0.0) || !(cellStocks[i] > 0.0)) continue;
-            const double share = (localSubductionWeight[i] * cellStocks[i]) / wStock;
-            const double take = std::min(cellStocks[i], targetDebit * share);
-            cellStocks[i] -= take;
-            debited += take;
-        }
-        if (!(debited > 0.0)) break;
-        targetDebit -= debited;
+    for (double& s : cellStocks) {
+        s = std::max(0.0, s) * (1.0 - frac);
+        totalAfter += s;
     }
-    double totalAfter = 0.0;
-    for (double s : cellStocks) totalAfter += s;
     return totalAfter;
 }
 
@@ -92,30 +79,37 @@ void stepSlabCarbon(CarbonContext& ctx, double sinkingFraction, double drainedFr
     // the bulk interior silicate pool (subset of silicateCalciumMol; zero bulk Ca change).
     if (!carbon.reactiveSeafloorCaCellMol.empty()) {
         const size_t n = carbon.reactiveSeafloorCaCellMol.size();
-        std::vector<double> localWeights(n, 0.0);
-        bool hasLocalWeight = false;
+        std::vector<double> subductedBasalt(n, 0.0);
+        bool hasLocalSubduction = false;
         for (const auto& contact : ctx.tectonics.underthrust) {
             if (contact.donor >= 0 && size_t(contact.donor) < n) {
-                const double w = std::max(1.0, tectonics::slabPathInventory(contact.path).basalt);
-                localWeights[size_t(contact.donor)] += w;
-                hasLocalWeight = true;
+                const double w = tectonics::slabPathInventory(contact.path).basalt;
+                if (w > 0.0) { subductedBasalt[size_t(contact.donor)] += w; hasLocalSubduction = true; }
             }
         }
         if (ctx.tectonics.slabBasalt.size() == n) {
             for (size_t i = 0; i < n; ++i) {
                 double sb = 0.0;
                 for (double v : ctx.tectonics.slabBasalt[i]) sb += std::max(0.0, v);
-                if (sb > 0.0) { localWeights[i] += sb; hasLocalWeight = true; }
+                if (sb > 0.0) { subductedBasalt[i] += sb; hasLocalSubduction = true; }
             }
         }
-        if (!hasLocalWeight && ctx.grid && ctx.lid.divergence.size() == n) {
+        std::vector<double> localFractions(n, 0.0);
+        if (hasLocalSubduction) {
+            const bool hasCrustBasalt = ctx.crust.basalt.size() == n;
             for (size_t i = 0; i < n; ++i) {
-                const double conv = std::max(0.0, -double(ctx.lid.divergence[i])) * ctx.grid->area[i];
-                if (conv > 0.0) { localWeights[i] = conv; hasLocalWeight = true; }
+                if (!(subductedBasalt[i] > 0.0)) continue;
+                const double remBasalt = hasCrustBasalt ? std::max(0.0, ctx.crust.basalt[i]) : 0.0;
+                localFractions[i] = remBasalt > 0.0
+                    ? std::clamp(subductedBasalt[i] / (remBasalt + subductedBasalt[i]), 0.0, 1.0) : sinkFrac;
+            }
+        } else if (ctx.grid && ctx.lid.divergence.size() == n) {
+            for (size_t i = 0; i < n; ++i) {
+                if (ctx.lid.divergence[i] < 0.0f) { localFractions[i] = sinkFrac; hasLocalSubduction = true; }
             }
         }
-        carbon.reactiveSeafloorCaMol = hasLocalWeight
-            ? debitSubductedReactiveCa(carbon.reactiveSeafloorCaCellMol, sinkFrac, localWeights)
+        carbon.reactiveSeafloorCaMol = hasLocalSubduction
+            ? debitSubductedReactiveCa(carbon.reactiveSeafloorCaCellMol, sinkFrac, localFractions)
             : debitSubductedReactiveCa(carbon.reactiveSeafloorCaCellMol, sinkFrac);
     } else {
         carbon.reactiveSeafloorCaMol *= 1.0 - sinkFrac;
@@ -136,7 +130,7 @@ void applySubductionCarbon(const tectonics::SlabCarbonLedger& ledger, const tect
 }
 
 void applySubductionCarbon(const tectonics::SlabCarbonLedger& ledger, const tectonics::SubductionCarbonStep& step,
-                           std::span<const double> localSubductionWeight) {
+                           std::span<const double> localSubductedFraction) {
     if (!ledger.carbonateMol || !ledger.slabMol || !ledger.mantleMol
         || !ledger.reactiveSeafloorCaMol || !ledger.silicateCalciumMol) return;
     *ledger.carbonateMol -= step.shallowRemovedMol;
@@ -147,7 +141,7 @@ void applySubductionCarbon(const tectonics::SlabCarbonLedger& ledger, const tect
     *ledger.slabMol += sinking - drained;
     if (ledger.reactiveSeafloorCaCellMol && !ledger.reactiveSeafloorCaCellMol->empty()) {
         *ledger.reactiveSeafloorCaMol = debitSubductedReactiveCa(
-            *ledger.reactiveSeafloorCaCellMol, sinkFrac, localSubductionWeight);
+            *ledger.reactiveSeafloorCaCellMol, sinkFrac, localSubductedFraction);
     } else {
         *ledger.reactiveSeafloorCaMol *= 1.0 - sinkFrac;
     }

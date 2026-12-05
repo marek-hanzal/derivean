@@ -23,6 +23,8 @@ namespace {
 struct GlaciologyScratch {
     std::vector<uint8_t> submergedMask;
     std::vector<double> bedTempK, iceSurfTempK, bedPrecipMYr, geothermalWm2, hIceM, dhMbM, basalWarmFactor, basalMeltM;
+    std::vector<float> fluxIntegralM2, occupancyYears;
+    std::vector<geometry::Vec3> flowFluxVecM2;
     ShallowIceScratch sia;
 };
 
@@ -33,7 +35,6 @@ void ensureIceStateSize(IceState& ice, size_t n) {
     if (ice.fluxIntegralM2.size() != n) ice.fluxIntegralM2.assign(n, 0.0f);
     if (ice.flowFluxVecM2.size() != n) ice.flowFluxVecM2.assign(n, geometry::Vec3{});
 }
-
 void applyMarineWaterTransfer(ocean::OceanState& ocean, double deltaIceWaterM3, bool localSurface) {
     if (deltaIceWaterM3 == 0.0) return;
     if (localSurface && !ocean.marineCellM3.empty()) {
@@ -76,12 +77,9 @@ void forGlacierCells(size_t n, core::Workers* workers, Fn&& fn) {
 } // namespace
 
 void clearIceState(IceState& ice, size_t cellCount) {
-    ice.thicknessM.assign(cellCount, 0.0f);
-    ice.giaEffectiveLoadM.assign(cellCount, 0.0f);
-    ice.occupancyYears.assign(cellCount, 0.0f);
-    ice.fluxIntegralM2.assign(cellCount, 0.0f);
-    ice.flowFluxVecM2.assign(cellCount, geometry::Vec3{});
-    ice.lastSolveConverged = true;
+    ice.thicknessM.assign(cellCount, 0.0f); ice.giaEffectiveLoadM.assign(cellCount, 0.0f);
+    ice.occupancyYears.assign(cellCount, 0.0f); ice.fluxIntegralM2.assign(cellCount, 0.0f);
+    ice.flowFluxVecM2.assign(cellCount, geometry::Vec3{}); ice.lastSolveConverged = true;
 }
 
 double stepGlaciology(GlaciologyContext& ctx, double dtYears, core::Workers* workers) {
@@ -113,12 +111,10 @@ double stepGlaciology(GlaciologyContext& ctx, double dtYears, core::Workers* wor
 
     static thread_local GlaciologyScratch tlsWs;
     GlaciologyScratch& ws = tlsWs;
-    ws.submergedMask.resize(n);
-    ws.bedTempK.resize(n); ws.iceSurfTempK.resize(n); ws.bedPrecipMYr.resize(n);
+    ws.submergedMask.resize(n); ws.bedTempK.resize(n); ws.iceSurfTempK.resize(n); ws.bedPrecipMYr.resize(n);
     ws.geothermalWm2.resize(n); ws.hIceM.resize(n); ws.dhMbM.resize(n); ws.basalWarmFactor.resize(n); ws.basalMeltM.resize(n);
 
-    const bool hasMantleT = ctx.mantleTemp.size() == n;
-    const bool hasGeotherm = ctx.geotherm.size() == n;
+    const bool hasMantleT = ctx.mantleTemp.size() == n, hasGeotherm = ctx.geotherm.size() == n;
     forGlacierCells(n, workers, [&](int begin, int end) {
         for (int c = begin; c < end; ++c) {
             const size_t i = size_t(c);
@@ -147,12 +143,15 @@ double stepGlaciology(GlaciologyContext& ctx, double dtYears, core::Workers* wor
         return 0.0;
     }
 
-    constexpr double TargetSubstepMaxDhM = 250.0;
+    constexpr double TargetSubstepMaxDhM = 250.0, RhoG = IceDensityKgM3 * physics::Gravity;
     constexpr int MaxSubsteps = 32;
     const int substeps = std::clamp(int(std::ceil(std::max(peakAccumRateMYr, 0.05) * dtYears / TargetSubstepMaxDhM)), 1, MaxSubsteps);
     const double dtSub = dtYears / double(substeps);
     const double maxTotalIceWaterM3 = std::max(0.0, ctx.ocean.surfaceWater - ctx.freshwaterVolumeM3) + ctx.iceSheetWaterM3;
-    constexpr double RhoG = IceDensityKgM3 * physics::Gravity;
+    // Stage mutable IceState history in scratch and commit atomically only if every substep converges.
+    ws.fluxIntegralM2.assign(ctx.ice.fluxIntegralM2.begin(), ctx.ice.fluxIntegralM2.end());
+    ws.occupancyYears.assign(ctx.ice.occupancyYears.begin(), ctx.ice.occupancyYears.end());
+    ws.flowFluxVecM2.assign(ctx.ice.flowFluxVecM2.begin(), ctx.ice.flowFluxVecM2.end());
 
     for (int step = 0; step < substeps; ++step) {
         forGlacierCells(n, workers, [&](int begin, int end) {
@@ -188,11 +187,9 @@ double stepGlaciology(GlaciologyContext& ctx, double dtYears, core::Workers* wor
         forGlacierCells(n, workers, [&](int begin, int end) {
             for (int c = begin; c < end; ++c) {
                 const size_t i = size_t(c);
-                ws.basalWarmFactor[i] = 0.0;
-                ws.basalMeltM[i] = 0.0;
+                ws.basalWarmFactor[i] = 0.0; ws.basalMeltM[i] = 0.0;
                 if (ws.submergedMask[i] != 0u || !(ws.hIceM[i] > 0.0)) continue;
-                const double hAfterMb = ws.hIceM[i];
-                const double sI = double(ctx.elevation[i]) + hAfterMb;
+                const double hAfterMb = ws.hIceM[i], sI = double(ctx.elevation[i]) + hAfterMb;
                 double maxSlope = 0.0;
                 for (uint8_t k = 0; k < grid.degree[i]; ++k) {
                     const size_t nb = size_t(grid.neighbors[i][k]);
@@ -210,26 +207,27 @@ double stepGlaciology(GlaciologyContext& ctx, double dtYears, core::Workers* wor
         });
         // Pass C: apply basal melt separately so Pass B never observes concurrent writes.
         forGlacierCells(n, workers, [&](int begin, int end) {
-            for (int c = begin; c < end; ++c) {
-                const size_t i = size_t(c);
-                if (ws.basalMeltM[i] > 0.0) ws.hIceM[i] = std::max(0.0, ws.hIceM[i] - ws.basalMeltM[i]);
-            }
+            for (int c = begin; c < end; ++c)
+                if (ws.basalMeltM[size_t(c)] > 0.0) ws.hIceM[size_t(c)] = std::max(0.0, ws.hIceM[size_t(c)] - ws.basalMeltM[size_t(c)]);
         });
 
         const ShallowIceStepResult sia = stepShallowIceFlow(
             grid, ctx.elevation, ws.submergedMask, refElev, ws.iceSurfTempK, ws.geothermalWm2,
-            ws.hIceM, ctx.ice.fluxIntegralM2, dtSub, ws.sia, workers, ws.basalWarmFactor,
-            ctx.ice.flowFluxVecM2, ctx.maxSiaCgIters);
+            ws.hIceM, ws.fluxIntegralM2, dtSub, ws.sia, workers, ws.basalWarmFactor,
+            ws.flowFluxVecM2, ctx.maxSiaCgIters);
         if (!sia.converged) { ctx.ice.lastSolveConverged = false; return 0.0; }
         forGlacierCells(n, workers, [&](int begin, int end) {
             for (int c = begin; c < end; ++c)
-                if (ws.hIceM[size_t(c)] > GroundedIceOccupancyThresholdM) ctx.ice.occupancyYears[size_t(c)] += float(dtSub);
+                if (ws.hIceM[size_t(c)] > GroundedIceOccupancyThresholdM) ws.occupancyYears[size_t(c)] += float(dtSub);
         });
     }
 
     double newIceWaterM3 = 0.0;
     for (size_t i = 0; i < n; ++i) {
         ctx.ice.thicknessM[i] = ws.hIceM[i] > 1.0e-6 ? float(ws.hIceM[i]) : 0.0f;
+        ctx.ice.fluxIntegralM2[i] = ws.fluxIntegralM2[i];
+        ctx.ice.occupancyYears[i] = ws.occupancyYears[i];
+        ctx.ice.flowFluxVecM2[i] = ws.flowFluxVecM2[i];
         newIceWaterM3 += double(ctx.ice.thicknessM[i]) * grid.area[i] * IceToWaterRatio;
     }
     if (newIceWaterM3 > maxTotalIceWaterM3 && newIceWaterM3 > 0.0) {

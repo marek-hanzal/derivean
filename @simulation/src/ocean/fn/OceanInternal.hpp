@@ -18,6 +18,7 @@ inline constexpr double DragSaturationWindMs = 33.0;       // m/s, Category-1 hu
 inline constexpr double ThermoclineDepth = 600.0;          // m, main pycnocline depth H (Pedlosky 1996)
 inline constexpr double SurfaceModeGain = 5.5;             // 1st-baroclinic-mode surface intensification over 600 m pycnocline
 inline constexpr double MixedDepth = OceanMixedLayerDepthM; // m, surface mixed-layer depth for upwelling & hydrothermal heat exchange
+inline constexpr double MinMixedDepthM = 1.0;               // m, shallow-water thermal capacity floor to avoid shoreline singularity
 inline constexpr double LiquidWaterHeatCapacityJkgK = 4184.0; // J/(kg·K), UNESCO (1981)
 // Lister (1974), Geophys. J. R. Astron. Soc. 39(3), §5–6: hydrothermal cracking-front heat flux
 // Q = ρ_b (c_b ΔT + L_b) v_c for seawater quenching submarine basaltic lava (v_c = 2e-6 m/s -> 9280 W/m²,
@@ -73,7 +74,8 @@ struct OceanWorkspace {
     std::vector<double> cosLatV, sinLatV, curlRhs;
     std::vector<double> psi, gyreDiagonal;
     std::vector<std::array<double, 6>> gyreNeighbor;
-    std::vector<double> sst, sal, priorSst, priorSal, eqSst, targetSal, tUnclamped, lavaPlumeHeat;
+    std::vector<double> sst, sal, priorSst, priorSal, priorSaltMassKg, priorSalEff, eqSst, targetSal, tUnclamped, lavaPlumeHeat;
+    std::vector<double> rawSaltMassKg, rawPrevDepthM;
     std::vector<double> bSalArea, bSalSum, basinTargetSal, basinPriorSalt, basinSalLo, basinSalHi, basinDeepTemp;
     std::vector<geometry::Vec3> overturnVel;
     std::vector<double> ice, basinMeanSst, basinArea, iceCool, basinIceCoolMean;
@@ -102,6 +104,8 @@ void solveBasinGyres(const OceanSolveInput& input, OceanWorkspace& ws, double om
                      double rhoWater, core::Workers* workers);
 void solveOceanGyres(const OceanSolveInput& input, OceanWorkspace& ws, std::span<const geometry::Vec3> surfaceWind,
                      double omega, double rhoAir, double rhoWater, core::Workers* workers);
+void initializePriorSaltMass(const OceanSolveInput& input, OceanWorkspace& ws,
+                             bool hadPriorSalArray, bool hadSaltMassArray, bool hadPrevDepthArray);
 void prepareBasinSalinityBudgets(const grid::IcoGrid& grid, OceanWorkspace& ws, double meanSal,
                                  double surfaceKelvin, double maxSst);
 void closeBasinSalinityMass(const grid::IcoGrid& grid, OceanWorkspace& ws, size_t basin,

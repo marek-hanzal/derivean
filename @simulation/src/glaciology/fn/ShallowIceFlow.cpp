@@ -40,39 +40,30 @@ void evaluateConductances(const grid::IcoGrid& grid, std::span<const float> bedE
             const double hA = wetA ? 0.0 : std::max(0.0, hState[a]);
             const double hB = wetB ? 0.0 : std::max(0.0, hState[b]);
             if (!(hA > 0.0) && !(hB > 0.0)) continue;
-
             const double sA = wetA ? std::max(double(bedElevationM[a]), seaLevelM) : (double(bedElevationM[a]) + hA);
             const double sB = wetB ? std::max(double(bedElevationM[b]), seaLevelM) : (double(bedElevationM[b]) + hB);
             const double dS = sA - sB;
             if (dS == 0.0) continue;
-
             const bool leftToRight = dS > 0.0;
             const size_t donor = leftToRight ? a : b;
-            const bool donorWet = leftToRight ? wetA : wetB;
-            const bool recvWet = leftToRight ? wetB : wetA;
+            const bool donorWet = leftToRight ? wetA : wetB, recvWet = leftToRight ? wetB : wetA;
             const double hDonor = leftToRight ? hA : hB;
             if (donorWet || !(hDonor > 0.0)) continue;
-
             const double hEdge = recvWet ? hDonor : 0.5 * (hA + hB);
             const double absSlope = std::abs(dS) / std::max(1.0, e.distance);
             const double tEdge = recvWet ? iceSurfTempK[donor] : 0.5 * (iceSurfTempK[a] + iceSurfTempK[b]);
-
             // Glen (1955) / Bueler et al. (2005) / Cuffey & Paterson (2010 Eq. 8.35) SIA diffusivity.
             const double aGlenYr = glenRateFactorPa3S(tEdge) * astronomy::JulianYear;
             const double h2 = hEdge * hEdge;
             const double dCreep = CreepCoeff * aGlenYr * RhoG3 * (h2 * h2 * hEdge) * absSlope * absSlope;
-
             const double tauBPa = std::min(IceBasalYieldStressPa, RhoG * hEdge * absSlope);
             const double warmFactor = basalWarmFactor.size() == n ? basalWarmFactor[donor]
                 : evaluateBasalThermalWithCreep(hEdge, iceSurfTempK[donor], geothermalWm2[donor], tauBPa).warmBedFactor;
-            double dSlide = 0.0;
-            if (warmFactor > 0.0 && absSlope > 0.0)
-                dSlide = (hEdge * WeertmanSlidingCoeff * tauBPa * tauBPa * warmFactor) / absSlope;
-
+            const double dSlide = (warmFactor > 0.0 && absSlope > 0.0)
+                ? (hEdge * WeertmanSlidingCoeff * tauBPa * tauBPa * warmFactor) / absSlope : 0.0;
             const double condM2Yr = (dCreep + dSlide) * e.weight;
             const double qM3Yr = condM2Yr * std::abs(dS);
-            if (recvWet) sc.edgeCalvingM2Yr[eIdx] = condM2Yr;
-            else sc.edgeConductanceM2Yr[eIdx] = condM2Yr;
+            (recvWet ? sc.edgeCalvingM2Yr[eIdx] : sc.edgeConductanceM2Yr[eIdx]) = condM2Yr;
             sc.edgeRateM3Yr[eIdx] = leftToRight ? qM3Yr : -qM3Yr;
         }
     };
@@ -183,51 +174,49 @@ ShallowIceStepResult stepShallowIceFlow(const grid::IcoGrid& grid, std::span<con
 
     sc.edgeRateM3Yr.resize(nEdges); sc.edgeConductanceM2Yr.resize(nEdges); sc.edgeCalvingM2Yr.resize(nEdges);
     sc.edgeVolM3.resize(nEdges); sc.cellRateYr.resize(n); sc.cellScale.resize(n); sc.calvedByCell.resize(n);
-    sc.hPrev.resize(n); sc.hMid.resize(n); sc.hTrial.resize(n);
+    sc.hPrev.resize(n); sc.hMid.resize(n); sc.hTrial.resize(n); sc.hWork.resize(n);
+    std::copy_n(hIceM.data(), n, sc.hWork.data());
+    const bool trackFlux = fluxIntegralM2.size() == n, trackFlow = flowFluxVecM2.size() == n;
+    if (trackFlux) sc.fluxWork.assign(fluxIntegralM2.begin(), fluxIntegralM2.end());
+    if (trackFlow) sc.flowWork.assign(flowFluxVecM2.begin(), flowFluxVecM2.end());
+    const std::span<float> fluxSpan = trackFlux ? std::span<float>(sc.fluxWork) : std::span<float>{};
+    const std::span<geometry::Vec3> flowSpan = trackFlow ? std::span<geometry::Vec3>(sc.flowWork) : std::span<geometry::Vec3>{};
 
     const bool hasWet = oceanWet.size() == n;
-    // Unconditionally stable adaptive implicit Backward-Euler + midpoint Picard stepping:
-    // targets <= 15% fractional thickness change per substep for nonlinear H^5 accuracy while
-    // solving EVERY substep (including the final one) implicitly with zero CFL limit.
+    // Adaptive implicit Backward-Euler + midpoint Picard stepping: enforces <= 15% fractional change
+    // per substep for nonlinear H^5 accuracy and commits staged state atomically only on full convergence.
     constexpr double AccuracyTargetFrac = 0.15;
-    constexpr int MaxImplicitSubsteps = 32;
+    constexpr int MaxImplicitSubsteps = 128;
 
     ShallowIceStepResult result{};
     double remYears = dtYears;
     for (int sub = 0; sub < MaxImplicitSubsteps && remYears > 0.0; ++sub) {
-        std::copy_n(hIceM.data(), n, sc.hPrev.data());
+        std::copy_n(sc.hWork.data(), n, sc.hPrev.data());
         evaluateConductances(grid, bedElevationM, oceanWet, seaLevelM, iceSurfTempK, geothermalWm2,
                              sc.hPrev, basalWarmFactor, sc, workers);
-
         auto evalDrain = [&](int begin, int end) {
             for (int c = begin; c < end; ++c) {
                 const size_t i = size_t(c);
-                if (hasWet && oceanWet[i] != 0) { sc.cellRateYr[i] = 0.0; continue; }
-                const double avail = sc.hPrev[i] * grid.area[i];
+                const double avail = (hasWet && oceanWet[i] != 0) ? 0.0 : sc.hPrev[i] * grid.area[i];
                 if (!(avail > 0.0)) { sc.cellRateYr[i] = 0.0; continue; }
                 double outRate = 0.0;
                 for (uint8_t k = 0; k < grid.degree[i]; ++k) {
                     const size_t eIdx = size_t(grid.cellEdges[i][k]);
-                    const double r = sc.edgeRateM3Yr[eIdx];
-                    const double sOut = (grid.edges[eIdx].left == c) ? r : -r;
+                    const double sOut = (grid.edges[eIdx].left == c) ? sc.edgeRateM3Yr[eIdx] : -sc.edgeRateM3Yr[eIdx];
                     if (sOut > 0.0) outRate += sOut;
                 }
                 sc.cellRateYr[i] = outRate / avail;
             }
         };
-        if (workers && n >= 2048) workers->parallelFor(int(n), evalDrain, 512);
-        else evalDrain(0, int(n));
+        if (workers && n >= 2048) workers->parallelFor(int(n), evalDrain, 512); else evalDrain(0, int(n));
 
         double maxDrainRateYr = 0.0;
         for (size_t i = 0; i < n; ++i) maxDrainRateYr = std::max(maxDrainRateYr, sc.cellRateYr[i]);
-        if (!(maxDrainRateYr > 0.0)) break;
+        if (!(maxDrainRateYr > 0.0)) { remYears = 0.0; break; }
 
-        const bool finalSub = (sub + 1 == MaxImplicitSubsteps);
-        const double dtAcc = AccuracyTargetFrac / maxDrainRateYr;
-        const double dtSub = finalSub ? remYears : std::min(remYears, dtAcc);
-        remYears = finalSub ? 0.0 : std::max(0.0, remYears - dtSub);
+        const double dtSub = std::min(remYears, AccuracyTargetFrac / maxDrainRateYr);
+        remYears = std::max(0.0, remYears - dtSub);
 
-        // Picard predictor (implicit Backward Euler at h^n) -> midpoint conductance -> implicit corrector.
         const auto pred = solveShallowIceImplicitStep(grid, bedElevationM, oceanWet, seaLevelM, dtSub, sc, workers, maxCgIters);
         result.totalCgIterations += pred.iterations; result.maxRelativeResidual = std::max(result.maxRelativeResidual, pred.relativeResidual);
         if (!pred.converged) { result.converged = false; break; }
@@ -237,9 +226,17 @@ ShallowIceStepResult stepShallowIceFlow(const grid::IcoGrid& grid, std::span<con
         const auto corr = solveShallowIceImplicitStep(grid, bedElevationM, oceanWet, seaLevelM, dtSub, sc, workers, maxCgIters);
         result.totalCgIterations += corr.iterations; result.maxRelativeResidual = std::max(result.maxRelativeResidual, corr.relativeResidual);
         if (!corr.converged) { result.converged = false; break; }
-        result.calvedIceVolM3 += applyImplicitFluxes(grid, bedElevationM, oceanWet, seaLevelM, dtSub, sc, hIceM,
-                                                     fluxIntegralM2, flowFluxVecM2, true, workers);
+        result.calvedIceVolM3 += applyImplicitFluxes(grid, bedElevationM, oceanWet, seaLevelM, dtSub, sc, sc.hWork,
+                                                     fluxSpan, flowSpan, true, workers);
         ++result.substepsUsed;
+    }
+    if (result.converged && remYears > 1.0e-12 * dtYears) result.converged = false;
+    if (result.converged) {
+        std::copy_n(sc.hWork.data(), n, hIceM.data());
+        if (trackFlux) std::copy_n(sc.fluxWork.data(), n, fluxIntegralM2.data());
+        if (trackFlow) std::copy_n(sc.flowWork.data(), n, flowFluxVecM2.data());
+    } else {
+        result.calvedIceVolM3 = 0.0;
     }
     return result;
 }

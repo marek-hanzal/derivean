@@ -24,15 +24,16 @@ double carbonBudgetError(const CarbonView& view);
 double calciumBudgetError(const CarbonView& view);
 
 void emitMantleCarbon(CarbonContext& ctx, double emittedMol);
-// Debits subducted reactive seafloor basalt Ca strictly from locally subducting cells when
-// `localSubductionWeight` is supplied (weight == 0 cells are untouched), returning the exact new sum.
+// Debits subducted reactive seafloor basalt Ca strictly by each cell's own local subducted
+// basalt fraction in [0, 1] when `localSubductedFraction` is supplied (independent of remote
+// cells' stocks and global carbonate sinking fraction), returning the exact new sum.
 double debitSubductedReactiveCa(std::vector<double>& cellStocks, double sinkFrac,
-                                std::span<const double> localSubductionWeight = {});
+                                std::span<const double> localSubductedFraction = {});
 void stepSlabCarbon(CarbonContext& ctx, double sinkingFraction, double drainedFraction,
                     double arcDissolvedMol = 0.0, bool useFallbackReturn = true);
 void applySubductionCarbon(const tectonics::SlabCarbonLedger& ledger, const tectonics::SubductionCarbonStep& step);
 void applySubductionCarbon(const tectonics::SlabCarbonLedger& ledger, const tectonics::SubductionCarbonStep& step,
-                           std::span<const double> localSubductionWeight);
+                           std::span<const double> localSubductedFraction);
 void stepCarbon(CarbonContext& ctx, double dtYears, core::Workers* workers,
                 std::span<const tectonics::SurfaceExchange> stepExchange = {},
                 double outgassedMol = 0.0);

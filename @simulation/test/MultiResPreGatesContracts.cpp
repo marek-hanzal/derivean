@@ -390,6 +390,85 @@ void probe1GateAOcean() {
         }
         require(prodA0.ocean.seaSurfaceTemp == prodB0.ocean.seaSurfaceTemp,
                 "Production finalizeClimate with dtSec==0 remains steady-state idempotent for publishSurface");
+
+        // 1f-iv: Basin A evaporative drawdown (100 m -> 50 m) conserves 100% of A's salt mass
+        // (doubling A's concentration) while isolated Basin B gains 0% in both dtSec=1 s and dtSec=0 s.
+        {
+            std::vector<float> ddElev(n, -100.0f);
+            ocean::OceanState ddBase{};
+            ddBase.seaLevel = 0.0; ddBase.surfaceWater = 1.0e18;
+            ddBase.oceanWet.assign(n, 1); ddBase.marinePoolLevel.assign(n, ocean::DryWaterLevel);
+            ddBase.oceanSalinity.assign(n, 0.0f); ddBase.seaSurfaceTemp.assign(n, 288.0f);
+            double initVolA = 0.0, initVolB = 0.0, initSaltA = 0.0, initSaltB = 0.0;
+            for (size_t i = 0; i < n; ++i) {
+                if (std::abs(g.centre[i].y) < 0.20) { ddBase.oceanWet[i] = 0; ddElev[i] = 100.0f; continue; }
+                ddElev[i] = -100.0f;
+                const float s0 = g.centre[i].y > 0.0 ? 50.0f : 20.0f;
+                ddBase.oceanSalinity[i] = s0;
+                const double v = 100.0 * g.area[i];
+                if (g.centre[i].y > 0.0) { initVolA += v; initSaltA += v * double(s0); }
+                else { initVolB += v; initSaltB += v * double(s0); }
+            }
+            ddBase.salinity = (initSaltA + initSaltB) / (initVolA + initVolB);
+            // Initial solve at 100 m / 100 m populates authoritative per-cell saltMassKg.
+            auto initIn = makeOceanInput(g, ddElev, ddBase, uniformPrecip);
+            initIn.dtSec = 1.0;
+            ocean::solveOcean(initIn, noWind);
+            double preSaltA = 0.0, preSaltB = 0.0, newWetVol = 0.0;
+            for (size_t i = 0; i < n; ++i) {
+                if (!ddBase.oceanWet[i]) continue;
+                if (g.centre[i].y > 0.0) { preSaltA += ddBase.saltMassKg[i]; ddElev[i] = -50.0f; }
+                else { preSaltB += ddBase.saltMassKg[i]; ddElev[i] = -100.0f; }
+                newWetVol += double(-ddElev[i]) * g.area[i];
+            }
+            for (const double dtTest : {1.0, 0.0}) {
+                ocean::OceanState ddAfter = ddBase;
+                ddAfter.salinity = (preSaltA + preSaltB) / newWetVol;
+                auto ddIn = makeOceanInput(g, ddElev, ddAfter, uniformPrecip);
+                ddIn.dtSec = dtTest;
+                ocean::solveOcean(ddIn, noWind);
+                double postA = 0.0, postB = 0.0, volA = 0.0, volB = 0.0;
+                for (size_t i = 0; i < n; ++i) {
+                    if (!ddAfter.oceanWet[i]) continue;
+                    const double v = double(-ddElev[i]) * g.area[i];
+                    if (g.centre[i].y > 0.0) { postA += v * double(ddAfter.oceanSalinity[i]); volA += v; }
+                    else { postB += v * double(ddAfter.oceanSalinity[i]); volB += v; }
+                }
+                const double fracA = postA / preSaltA, fracB = postB / preSaltB;
+                const double concA = postA / volA, concB = postB / volB;
+                require(std::abs(fracA - 1.0) < 1.0e-5 && std::abs(fracB - 1.0) < 1.0e-5
+                            && std::abs(concA - 100.0) < 0.05 && std::abs(concB - 20.0) < 0.05,
+                        "Basin A 100m->50m drawdown retains 100% salt (doubles conc to 100) while isolated B gains 0%",
+                        fracA, fracB);
+            }
+        }
+
+        // 1f-v: Shallow-water mixed-layer thermal capacity scales with min(60 m, depth):
+        // 10 m water heats ~6x faster than 60 m water under identical 928 W/m^2 forcing over 3600 s.
+        {
+            const size_t k = size_t(std::max_element(g.centre.begin(), g.centre.end(),
+                [](auto a, auto b) { return a.x < b.x; }) - g.centre.begin());
+            auto forcingAtDepth = [&](float depthM, float magma) {
+                ocean::OceanState hot{};
+                hot.seaLevel = 0.0; hot.surfaceWater = 1.0e18; hot.salinity = 35.0;
+                hot.oceanWet.assign(n, 0); hot.marinePoolLevel.assign(n, ocean::DryWaterLevel);
+                hot.seaSurfaceTemp.assign(n, 0.0f); hot.oceanSalinity.assign(n, 0.0f);
+                std::vector<float> z(n, 100.0f), m(n, 0.0f);
+                hot.oceanWet[k] = 1; hot.oceanSalinity[k] = 35.0f; hot.seaSurfaceTemp[k] = 300.0f;
+                z[k] = -depthM; m[k] = magma;
+                auto in = makeOceanInput(g, z, hot, uniformPrecip);
+                in.magmaShare = m; in.dtSec = 3600.0;
+                ocean::solveOcean(in, noWind);
+                return double(hot.seaSurfaceTemp[k]);
+            };
+            const double dT10 = forcingAtDepth(10.0f, 0.1f) - forcingAtDepth(10.0f, 0.0f);
+            const double dT60 = forcingAtDepth(60.0f, 0.1f) - forcingAtDepth(60.0f, 0.0f);
+            const double heatRatio = (dT10 * 10.0) / (dT60 * 60.0);
+            require(dT60 > 0.01 && (dT10 / dT60) > 5.9 && (dT10 / dT60) < 6.05
+                        && heatRatio > 0.99 && heatRatio < 1.01,
+                    "10 m shallow water heats ~6x faster than 60 m water under identical 928 W/m^2 forcing",
+                    dT10 / dT60, heatRatio);
+        }
     }
 
     // 1d: 1-vs-4 worker bit-exactness on ocean solve.
@@ -669,8 +748,9 @@ void probe3SpatialBasaltWeathering() {
             "applySubductionCarbon scales reactiveSeafloorCaCellMol in lockstep with reactiveSeafloorCaMol",
             postSubCellSum, pWarm.carbon.reactiveSeafloorCaMol);
 
-    // Local subduction debit: applySubductionCarbon(ledger, step, localWeights) & stepSlabCarbon debit ONLY
-    // locally subducting cells and leave passive remote seafloor cells bit-exact untouched.
+    // Local subduction debit: applySubductionCarbon(ledger, step, localSubductedFraction) & stepSlabCarbon
+    // debit each subducting cell strictly by its own local subducted fraction in [0, 1], independent of
+    // remote cells' stock or global carbonate sinking fraction.
     {
         planet::Planet pSub = makeOceanBasaltWorld(true);
         const size_t n = size_t(pSub.grid->cells);
@@ -678,8 +758,8 @@ void probe3SpatialBasaltWeathering() {
         pSub.carbon.reactiveSeafloorCaCellMol[0] = 4.0e15;
         pSub.carbon.reactiveSeafloorCaCellMol[1] = 6.0e15;
         pSub.carbon.reactiveSeafloorCaMol = 1.0e16;
-        std::vector<double> localWeights(n, 0.0);
-        localWeights[0] = 1.0e12; // only cell 0 is subducting
+        std::vector<double> localFracs(n, 0.0);
+        localFracs[0] = 0.05; // 5% of cell 0 basalt subducted; cell 1 passive
         tectonics::SlabCarbonLedger localLedger{
             &pSub.carbon.carbonateMol, &pSub.carbon.slabMol, &pSub.carbon.mantleMol,
             &pSub.carbon.reactiveSeafloorCaMol, &pSub.carbon.silicateCalciumMol,
@@ -687,14 +767,35 @@ void probe3SpatialBasaltWeathering() {
             &pSub.state.surfacePressurePa, &pSub.state.boilingKelvin,
             nullptr, &pSub.carbon.reactiveSeafloorCaCellMol,
         };
-        carbon::applySubductionCarbon(localLedger, {.sinkingFraction = 0.05, .drainedFraction = 0.0}, localWeights);
-        require(std::abs(pSub.carbon.reactiveSeafloorCaCellMol[0] - 3.5e15) <= 1.0e-9 * 3.5e15
+        carbon::applySubductionCarbon(localLedger, {.sinkingFraction = 0.05, .drainedFraction = 0.0}, localFracs);
+        require(std::abs(pSub.carbon.reactiveSeafloorCaCellMol[0] - 3.8e15) <= 1.0e-12 * 3.8e15
                     && pSub.carbon.reactiveSeafloorCaCellMol[1] == 6.0e15
-                    && std::abs(pSub.carbon.reactiveSeafloorCaMol - 9.5e15) <= 1.0e-9 * 9.5e15,
-                "Local applySubductionCarbon debits strictly on subducting cell 0 while leaving passive cell 1 untouched",
+                    && std::abs(pSub.carbon.reactiveSeafloorCaMol - 9.8e15) <= 1.0e-12 * 9.8e15,
+                "Local applySubductionCarbon debits strictly by cell 0 local fraction while leaving passive cell 1 untouched",
                 pSub.carbon.reactiveSeafloorCaCellMol[0], pSub.carbon.reactiveSeafloorCaCellMol[1]);
 
-        // Also verify stepSlabCarbon derives local weights from tectonics.underthrust donor cells.
+        // Independence regression (Review #3): 100 mol donor subducting 25% of its basalt must leave
+        // IDENTICAL 75.0 mol regardless of remote stock (0 vs 9900 mol) or carbonate fraction (0.01 vs 0.0).
+        auto runLocalIndep = [](double remoteStock, double carbFrac) {
+            double carbonate = 1.0e20, slab = 0.0, mantle = 0.0, reactive = 100.0 + remoteStock, silicate = 1.0e21;
+            std::vector<double> stocks{100.0, remoteStock};
+            const tectonics::SlabCarbonLedger l{
+                .carbonateMol = &carbonate, .slabMol = &slab, .mantleMol = &mantle,
+                .reactiveSeafloorCaMol = &reactive, .silicateCalciumMol = &silicate,
+                .reactiveSeafloorCaCellMol = &stocks,
+            };
+            const double fracs[] = {0.25, 0.0};
+            carbon::applySubductionCarbon(l, {.sinkingFraction = carbFrac}, fracs);
+            return std::pair{stocks[0], stocks[1]};
+        };
+        const auto [d0, r0] = runLocalIndep(0.0, 0.01);
+        const auto [d1, r1] = runLocalIndep(9900.0, 0.01);
+        const auto [d2, r2] = runLocalIndep(9900.0, 0.0);
+        require(d0 == 75.0 && d1 == 75.0 && d2 == 75.0 && r0 == 0.0 && r1 == 9900.0 && r2 == 9900.0,
+                "Local Ca subduction debit is strictly independent of remote cell stock and carbonate fraction",
+                d1, d2);
+
+        // Also verify stepSlabCarbon derives local fractions from tectonics.underthrust donor cells.
         tectonics::SlabPathContact contact{};
         contact.donor = 0;
         tectonics::SlabPathParcel parcel{};
@@ -703,7 +804,7 @@ void probe3SpatialBasaltWeathering() {
         pSub.tectonics.underthrust.push_back(contact);
         auto scCtx = planet::planetCarbonContext(pSub);
         carbon::stepSlabCarbon(scCtx, 0.10, 0.0);
-        require(pSub.carbon.reactiveSeafloorCaCellMol[0] < 3.5e15
+        require(pSub.carbon.reactiveSeafloorCaCellMol[0] < 3.8e15
                     && pSub.carbon.reactiveSeafloorCaCellMol[1] == 6.0e15,
                 "stepSlabCarbon debits locally on underthrust donor cell 0 without touching remote passive cell 1",
                 pSub.carbon.reactiveSeafloorCaCellMol[0], pSub.carbon.reactiveSeafloorCaCellMol[1]);
@@ -950,6 +1051,54 @@ void probe5GlaciologyImplicitSia() {
                     && ocIce.surfaceWater == savedOcean && iceWater == savedIceWater,
                 "stepGlaciology propagates lastSolveConverged=false and aborts without mutating ice/ocean on PCG failure",
                 dWaterFail);
+
+        // Atomic multi-substep rollback (Review #3 ice_rollback.log): failing on a later substep
+        // (e.g. iters=6 at dt=2e6) must leave thicknessM, fluxIntegralM2, flowFluxVecM2, occupancyYears untouched.
+        int observedMidFail = 0;
+        for (const double dtTest : {2.0e6, 5.0e5, 1.0e5, 4.0e4}) {
+            for (int iters = 1; iters <= 12; ++iters) {
+                auto ocRun = ocIce;
+                glaciology::IceState iceRun{};
+                glaciology::clearIceState(iceRun, n);
+                iceRun.thicknessM = savedThick;
+                const auto initFlux = iceRun.fluxIntegralM2;
+                const auto initAge = iceRun.occupancyYears;
+                const auto initFlow = iceRun.flowFluxVecM2;
+                double wRun = savedIceWater;
+                glaciology::GlaciologyContext rCtx{
+                    .grid = g, .elevation = bed, .precipitation = zeroPrecip, .temperature = coldT,
+                    .ocean = ocRun, .ice = iceRun, .iceSheetWaterM3 = wRun,
+                    .co2Bar = 0.0003, .oxygenBar = 0.21, .surfacePressurePa = 101325.0,
+                    .surfaceKelvin = 260.0, .tropopauseKelvin = 200.0, .mantlePotentialKelvin = 1600.0,
+                    .maxSiaCgIters = iters,
+                };
+                const double dw = glaciology::stepGlaciology(rCtx, dtTest);
+                if (!iceRun.lastSolveConverged) {
+                    ++observedMidFail;
+                    require(dw == 0.0 && iceRun.thicknessM == savedThick
+                                && iceRun.fluxIntegralM2 == initFlux && iceRun.occupancyYears == initAge
+                                && iceRun.flowFluxVecM2 == initFlow && ocRun.surfaceWater == savedOcean,
+                            "Failed stepGlaciology must leave all IceState fields bit-exact untouched",
+                            dtTest, double(iters));
+                }
+            }
+        }
+        require(observedMidFail > 0, "Atomic rollback sweep exercised at least one non-convergent SIA step");
+
+        // Substep 15% accuracy guard: never silently accept a >15% final jump when substep budget is exhausted.
+        {
+            std::vector<double> hSteep(n, 0.0), warmSlide(n, 1.0);
+            for (size_t i = 0; i < n; ++i) if (g.centre[i].z > 0.85) hSteep[i] = 5000.0;
+            const auto savedH = hSteep;
+            std::vector<float> fSteep(n, 0.0f);
+            glaciology::ShallowIceScratch scSteep{};
+            const auto overRes = glaciology::stepShallowIceFlow(
+                g, bed, dryMask, -1000.0, surfT, geoQ, hSteep, fSteep, 1.0e12, scSteep, nullptr, warmSlide);
+            require(!overRes.converged && hSteep == savedH && *std::max_element(fSteep.begin(), fSteep.end()) == 0.0f,
+                    "Exhausted SIA substep budget reports converged=false and rolls back instead of accepting >15% jump",
+                    double(overRes.substepsUsed));
+        }
+
         gCtx.maxSiaCgIters = 192;
         glaciology::stepGlaciology(gCtx, 1.0e4);
         require(ice.lastSolveConverged, "stepGlaciology resets lastSolveConverged=true on converged solve");

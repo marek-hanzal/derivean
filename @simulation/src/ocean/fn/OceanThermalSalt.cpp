@@ -64,7 +64,7 @@ void solveOceanThermalSalt(const OceanSolveInput& input, OceanWorkspace& ws, dou
             const double salScale = std::min(1.5, bSal / 35.0);
             ws.targetSal[i] = bSal > 0.0
                 ? std::clamp(bSal + salScale * (2.2 * subtropEvap - 1.1 * (precipNorm - 0.8)), ws.basinSalLo[b], ws.basinSalHi[b]) : 0.0;
-            ws.sal[i] = finiteSalt ? std::clamp(ws.priorSal[i], 0.0, 350.0) : ws.targetSal[i];
+            ws.sal[i] = finiteSalt ? std::clamp(ws.priorSalEff[i], 0.0, 350.0) : ws.targetSal[i];
         }
     };
     if (workers && grid.cells >= 1024) workers->parallelFor(grid.cells, evalInit, 256);
@@ -96,7 +96,7 @@ void solveOceanThermalSalt(const OceanSolveInput& input, OceanWorkspace& ws, dou
     const double meanToaSw = sky.luminosity / (16.0 * std::numbers::pi * orbit * orbit);
     const double tRef = std::clamp(input.surfaceKelvin, 220.0, 320.0);
     const double radSens = std::max(1.5, 4.0 * EffectiveEmissivity * radiation::StefanBoltzmann * tRef * tRef * tRef);
-    const double mixedLayerHeatCapJm2K = rhoWater * LiquidWaterHeatCapacityJkgK * MixedDepth;
+    const double waterHeatCapJm3K = rhoWater * LiquidWaterHeatCapacityJkgK;
 
     // Solve each connected basin independently (zero cross-land salt/heat/convergence coupling).
     for (size_t b = 0; b < nBasins; ++b) {
@@ -142,9 +142,11 @@ void solveOceanThermalSalt(const OceanSolveInput& input, OceanWorkspace& ws, dou
                 const auto& cell = ws.cells[i];
                 const double effEqSst = ws.eqSst[i] - (ws.iceCool[i] - bIceCoolMean);
                 const double invA = 1.0 / grid.area[i], invV = invA / cell.depth;
-                double cSum = 0.0, sOutSum = 0.0, tBaseRhs = effEqSst * InvTauT;
+                const double effMixedDepth = std::min(MixedDepth, std::max(MinMixedDepthM, cell.depth));
+                const double localInvTauT = InvTauT * (MixedDepth / effMixedDepth);
+                double cSum = 0.0, sOutSum = 0.0, tBaseRhs = effEqSst * localInvTauT;
                 if (ws.lavaPlumeHeat[i] > 0.0 && bSafeMaxSst > effEqSst)
-                    tBaseRhs += (ws.lavaPlumeHeat[i] * HydrothermalLavaFluxWm2) / mixedLayerHeatCapJm2K;
+                    tBaseRhs += (ws.lavaPlumeHeat[i] * HydrothermalLavaFluxWm2) / (waterHeatCapJm3K * effMixedDepth);
                 auto& row = ws.sweepRows[i];
                 for (uint8_t f = 0; f < cell.openCount; ++f) {
                     const uint8_t k = cell.openFaces[f];
@@ -163,9 +165,9 @@ void solveOceanThermalSalt(const OceanSolveInput& input, OceanWorkspace& ws, dou
                 }
                 const double tInertia = ws.priorSst[i] > 0.0 ? invDt : 0.0;
                 row.tBaseRhs = tBaseRhs + tInertia * ws.priorSst[i];
-                row.tBaseDiag = cSum + InvTauT + tInertia;
+                row.tBaseDiag = cSum + localInvTauT + tInertia;
                 const double sInertia = finiteSalt ? invDt : 0.0;
-                row.sBaseRhs = ws.targetSal[i] * InvTauS + sInertia * ws.priorSal[i];
+                row.sBaseRhs = ws.targetSal[i] * InvTauS + sInertia * std::clamp(ws.priorSalEff[i], 0.0, 350.0);
                 row.sInvDiag = 1.0 / (sOutSum + InvTauS + sInertia);
             }
 
@@ -182,7 +184,8 @@ void solveOceanThermalSalt(const OceanSolveInput& input, OceanWorkspace& ws, dou
                         tRhs += row.cij[f] * ws.tUnclamped[j];
                         sRhs += row.sij[f] * ws.sal[j];
                     }
-                    const double upwell = ws.sst[i] > bDeepTemp ? std::max(0.0, double(ocean.oceanUpwelling[i])) / MixedDepth : 0.0;
+                    const double effMixedDepth = std::min(MixedDepth, std::max(MinMixedDepthM, cell.depth));
+                    const double upwell = ws.sst[i] > bDeepTemp ? std::max(0.0, double(ocean.oceanUpwelling[i])) / effMixedDepth : 0.0;
                     const double rawT = (tRhs + upwell * bDeepTemp) / (row.tBaseDiag + upwell);
                     const double nextT = std::min(rawT, bSafeMaxSst);
                     maxDelta = std::max(maxDelta, std::abs(nextT - ws.tUnclamped[i]));
@@ -209,6 +212,10 @@ void solveOceanThermalSalt(const OceanSolveInput& input, OceanWorkspace& ws, dou
         ocean.seaSurfaceTemp[i] = float(ws.sst[i]);
         ocean.oceanSalinity[i] = float(ws.sal[i]);
         ocean.seaIce[i] = float(seaIceAtCell(ws, i));
+        if (ws.cells[i].depth > 0.0) {
+            ocean.saltMassKg[i] = grid.area[i] * ws.cells[i].depth * ws.sal[i];
+            ocean.prevMarineDepthM[i] = ws.cells[i].depth;
+        }
     }
 }
 

@@ -60,6 +60,8 @@ struct OceanCirculationState {
     std::vector<float> oceanUpwelling;        // m/s Ekman vertical upwelling (>0 cold deep water rising)
     std::vector<float> seaIce;                // 0..1 polar sea-ice concentration on wet ocean cells (Millero 1978)
     std::vector<double> barotropicEdgeFluxM3S; // m³/s exact streamfunction volume flux across IcoGrid::edges (left -> right)
+    std::vector<double> saltMassKg;            // kg authoritative per-cell dissolved salt mass conserved across depth changes
+    std::vector<double> prevMarineDepthM;      // m marine water column depth from the prior ocean solve (0 on dry cells)
     OceanSolveDiagnostics diagnostics{};
 
     [[nodiscard]] grid::GridSpan<grid::TectonicTag, const float> sstSpan() const noexcept {

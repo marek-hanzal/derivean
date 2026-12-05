@@ -23,6 +23,9 @@ struct ShallowIceScratch {
     std::vector<double> hPrev;
     std::vector<double> hMid;
     std::vector<double> hTrial;
+    std::vector<double> hWork;
+    std::vector<float> fluxWork;
+    std::vector<geometry::Vec3> flowWork;
     std::vector<double> rhs;
     std::vector<double> sol;
     std::vector<double> res;

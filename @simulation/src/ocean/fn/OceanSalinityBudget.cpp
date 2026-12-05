@@ -8,6 +8,46 @@
 
 namespace derivean::ocean {
 
+void initializePriorSaltMass(const OceanSolveInput& input, OceanWorkspace& ws,
+                             bool hadPriorSalArray, bool hadSaltMassArray, bool hadPrevDepthArray) {
+    const grid::IcoGrid& grid = input.grid;
+    const size_t n = size_t(grid.cells);
+    ws.priorSaltMassKg.assign(n, 0.0);
+    ws.priorSalEff.assign(n, 0.0);
+    ws.hasPriorSal = false;
+    // If a caller explicitly cleared oceanSalinity on a previously solved state, treat as uninitialized.
+    if (!hadPriorSalArray && hadPrevDepthArray) return;
+    if (!hadPriorSalArray && !hadSaltMassArray) return;
+
+    for (int32_t c : ws.wet) {
+        const size_t i = size_t(c);
+        const double vol = grid.area[i] * ws.cells[i].depth;
+        double massKg = 0.0;
+        if (hadSaltMassArray) {
+            const double rawMass = std::max(0.0, ws.rawSaltMassKg[i]);
+            if (hadPrevDepthArray && ws.rawPrevDepthM[i] > 0.0 && hadPriorSalArray) {
+                const double lastSal = double(float(rawMass / (grid.area[i] * ws.rawPrevDepthM[i])));
+                // Preserve authoritative prior salt mass across depth changes; honour manual oceanSalinity edits.
+                if (std::abs(ws.priorSal[i] - lastSal) <= 1.0e-4 * std::max(1.0, lastSal))
+                    massKg = rawMass;
+                else
+                    massKg = vol * ws.priorSal[i];
+            } else if (hadPrevDepthArray) {
+                massKg = (hadPriorSalArray && ws.priorSal[i] > 0.0) ? (vol * ws.priorSal[i]) : rawMass;
+            } else {
+                massKg = rawMass;
+            }
+        } else if (hadPrevDepthArray && ws.rawPrevDepthM[i] > 0.0 && hadPriorSalArray) {
+            massKg = grid.area[i] * ws.rawPrevDepthM[i] * ws.priorSal[i];
+        } else {
+            massKg = vol * ws.priorSal[i];
+        }
+        ws.priorSaltMassKg[i] = massKg;
+        ws.priorSalEff[i] = vol > 0.0 ? (massKg / vol) : 0.0;
+        if (massKg > 0.0 || ws.priorSal[i] > 0.0) ws.hasPriorSal = true;
+    }
+}
+
 void prepareBasinSalinityBudgets(const grid::IcoGrid& grid, OceanWorkspace& ws, double meanSal,
                                  double surfaceKelvin, double maxSst) {
     const size_t nBasins = size_t(ws.basinCount);
@@ -26,7 +66,7 @@ void prepareBasinSalinityBudgets(const grid::IcoGrid& grid, OceanWorkspace& ws, 
             const size_t ci = size_t(c);
             const double vol = grid.area[ci] * ws.cells[ci].depth;
             bVol += vol;
-            bSalt += vol * ws.priorSal[ci]; // 0.0 is an explicit valid salinity when ws.hasPriorSal is true
+            bSalt += ws.priorSaltMassKg[ci]; // authoritative conserved salt mass (kg), invariant under depth change
         }
         ws.basinPriorSalt[b] = ws.hasPriorSal ? bSalt : (bVol * meanSal);
         priorMean[b] = (ws.hasPriorSal && bVol > 0.0) ? (bSalt / bVol) : meanSal;

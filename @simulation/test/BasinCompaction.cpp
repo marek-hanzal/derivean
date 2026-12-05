@@ -469,6 +469,38 @@ void checkDeepBurialDiagenesisStability() {
     require(share30km > 0.50,
             "30 km buried sediment column must lithify rapidly (>50%/Myr) rather than stalling at 1/H^2");
 
+    // Walderhaug (1996) Arrhenius thermal sensitivity & exact 1-vs-64 substep invariance (Review #3).
+    const double shareCold = petrology::sedimentDiagenesisShare(
+        15'000.0, sandParams.compactionScaleM, mantle::SilicateThermalDiffusivity, oneMyrSec, 315.0, sandParams.surfacePorosity);
+    const double shareRef = petrology::sedimentDiagenesisShare(
+        15'000.0, sandParams.compactionScaleM, mantle::SilicateThermalDiffusivity, oneMyrSec, 390.0, sandParams.surfacePorosity);
+    const double shareHot = petrology::sedimentDiagenesisShare(
+        15'000.0, sandParams.compactionScaleM, mantle::SilicateThermalDiffusivity, oneMyrSec, 525.0, sandParams.surfacePorosity);
+    require(shareCold > 0.0 && shareCold < 0.1 * shareRef && shareHot > shareRef,
+            "Walderhaug (1996) Arrhenius diagenesis produces physically distinct cold vs reference vs hot rates");
+    auto evolveSolidDiagenesis = [&](double burialK, int steps) {
+        double hSolid = 15'000.0;
+        const double dtSec = oneMyrSec / double(steps);
+        for (int s = 0; s < steps; ++s) {
+            const auto comp = petrology::compactSedimentColumn(hSolid, sandParams, 0.0);
+            const double sh = petrology::sedimentDiagenesisShare(
+                comp.compactedThicknessM, sandParams.compactionScaleM,
+                mantle::SilicateThermalDiffusivity, dtSec, burialK, sandParams.surfacePorosity);
+            hSolid *= (1.0 - sh);
+        }
+        return hSolid;
+    };
+    for (const double burialK : {315.0, 390.0, 525.0}) {
+        const double h1 = evolveSolidDiagenesis(burialK, 1);
+        const double h64 = evolveSolidDiagenesis(burialK, 64);
+        require(std::abs(h1 - h64) <= 1.0e-11 * h64,
+                "diagenesis integration must be analytically invariant between 1 and 64 substeps");
+    }
+    const double coldFinal = evolveSolidDiagenesis(315.0, 1);
+    const double hotFinal = evolveSolidDiagenesis(525.0, 1);
+    require(coldFinal > hotFinal + 5'000.0,
+            "cold (315 K) vs hot (525 K) burial regimes leave physically distinct unlithified thicknesses after 1 Myr");
+
     // End-to-end dynamical stability under sustained strong convergent-suture thickening
     // (c = 3.0e-7 /yr = 30%/Myr, representative of collisional belts): a 15 km initial sediment
     // column must converge monotonically to a bounded equilibrium (< 7 km) while conserving

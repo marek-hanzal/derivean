@@ -15,6 +15,10 @@ inline constexpr double SandstoneSurfacePorosity = 0.49;
 inline constexpr double SandstoneCompactionScaleM = 1000.0 / 0.27; // 3703.70 m (c = 0.27 km^-1)
 // Smooth burial diagenesis / low-grade metamorphic lithification onset depth (m).
 inline constexpr double SedimentDiagenesisDepthM = 4000.0;
+// Reference 4 km burial temperature (~117 C) and quartz cementation activation energy
+// (Walderhaug 1996, AAPG Bull. 80(5), 731-745; credits/numerics.md).
+inline constexpr double SedimentDiagenesisRefKelvin = 390.0;
+inline constexpr double QuartzCementActivationJ = 61'000.0;
 
 struct SedimentCompactionParams {
     double surfacePorosity{};
@@ -54,8 +58,12 @@ CompactedSediment compactSedimentColumn(double felsicSolidM, double basaltSolidM
                                         double poreFluidDensityKgM3 = physics::LiquidEquivalentDensity);
 
 // Smooth C1 diagenetic lithification fraction over `seconds` for sediment buried deeper
-// than SedimentDiagenesisDepthM (4000 m), scaling smoothly with compacted depth and conduction.
+// than SedimentDiagenesisDepthM (4000 m), with Walderhaug (1996) Arrhenius temperature
+// kinetics at `burialKelvin` and exact analytical substep invariance. When `surfacePorosity > 0`,
+// integrates exact Athy solid-grain excess thickness below 4000 m so solid-column substeps match exactly.
 double sedimentDiagenesisShare(double compactedThicknessM, double compactionScaleM,
-                               double thermalDiffusivityM2S, double seconds);
+                               double thermalDiffusivityM2S, double seconds,
+                               double burialKelvin = SedimentDiagenesisRefKelvin,
+                               double surfacePorosity = 0.0);
 
 } // namespace derivean::petrology

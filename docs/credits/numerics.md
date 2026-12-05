@@ -64,3 +64,16 @@ Briggs, W. L., Henson, V. E., and McCormick, S. F. (2000). *A Multigrid Tutorial
 - **Model:** symmetric damped-Jacobi V-cycle over nested icosahedral dual grids ($L \to L-1 \to \dots \to L_2$) with exact linear prolongation $P$, exact area-weighted adjoint restriction $R = A_c^{-1} P^T A_f$, and exact coarse-level CG solve provides a strictly SPD preconditioner for fourth-order biharmonic flexural plate PCG with resolution-bounded iterations.
 - **Used in:** `@simulation/src/isostasy/fn/FlexuralMultigrid.cpp`, `@simulation/src/isostasy/fn/FlexuralMultigridSetup.cpp`, `@simulation/src/isostasy/fn/FlexuralSolver.cpp`.
 - **Checked by:** `@simulation/test/RheologyIsostasyBenchmarks.cpp`, `@simulation/test/MultiResPreGatesContracts.cpp`.
+
+### Sinkhorn and Knopp 1967: biproportional matrix scaling
+Sinkhorn, R., and Knopp, P. (1967). Concerning nonnegative matrices and doubly stochastic matrices. *Pacific Journal of Mathematics* 21(2), 343–348. doi:10.2140/pjm.1967.21.343 · https://msp.org/pjm/1967/21-2/pjm-v21-n2-p14-s.pdf
+- **Model:** alternating row and column diagonal scaling of a nonnegative matrix with positive support converges to exact prescribed row and column marginals while preserving zero pattern and transpose symmetry.
+- **Used in:** `@simulation/src/grid/fn/GridRemapPlan.cpp:139` (`normalizeOverlapPair`), tightening Sutherland–Hodgman spherical overlap areas to $< 10^{-14}$ on both intensive density and extensive stock conservation marginals.
+- **Checked by:** `@simulation/test/PlanetaryGridsContracts.cpp`.
+
+### Walderhaug 1996: kinetic modeling of quartz cementation
+Walderhaug, O. (1996). Kinetic modeling of quartz cementation and porosity loss in deeply buried sandstone reservoirs. *AAPG Bulletin* 80(5), 731–745. doi:10.1306/64ED88A4-1724-11D7-8645000102C1865D
+- **Model:** temperature-dependent Arrhenius quartz cementation kinetics ($E_a \approx 61\text{ kJ/mol}$, anchored at $4\text{ km}$ reference burial temperature $T_{\text{ref}} = 390\text{ K}$) drive burial diagenetic lithification of deeply buried sediments as a function of thermal history.
+- **Used in:** `@simulation/src/petrology/fn/SedimentCompaction.cpp:96` (`sedimentDiagenesisShare`).
+- **Checked by:** `@simulation/test/BasinCompaction.cpp`.
+- **Approximations:** combines Walderhaug's Arrhenius temperature sensitivity at the $4\text{ km}$ diagenesis onset horizon with the fixed conductive relaxation scale $z_d^2 / \kappa$ inside a $C^1$-smooth separable ODE $dE/dt = -k(T)\,E^2 / z_c$ so arbitrary substep splits are analytically invariant while deep convergent sutures stay bounded.
