@@ -101,8 +101,8 @@ GlacialBasalState evaluateGlacialBasalState(const HydrologyContext& ctx, size_t 
     return {uSlideMYr, hIceM, postSlide.basalMeltMPerYr};
 }
 
-tectonics::SurfaceCut entrainGlacialBed(HydrologyContext& ctx, size_t cell, double drop,
-                                  double slideSpeedMYr, double dtYears, tectonics::SurfaceExchange* exchange) {
+EntrainedLoad entrainGlacialBed(HydrologyContext& ctx, size_t cell, double drop,
+                                double slideSpeedMYr, double dtYears, tectonics::SurfaceExchange* exchange) {
     if (!(drop > 0.0) || !(slideSpeedMYr > 0.0) || !(dtYears > 0.0)) return {};
     // Hallet (1979) / Herman et al. (2015) / Koppes et al. (2015) sliding-velocity abrasion law
     // E_g = K_g * u_s^2 with K_g = 2.7e-7 yr/m (Herman et al. 2015 Science, l ≈ 2.02).
@@ -129,8 +129,12 @@ tectonics::SurfaceCut entrainGlacialBed(HydrologyContext& ctx, size_t cell, doub
         const auto after = stocks();
         for (size_t part = 0; part < prior.size(); ++part) exchange->removedM3[part] += prior[part] - after[part];
     }
-    return {coverCut.felsic + rockCut.felsic, coverCut.basalt + rockCut.basalt, rockCut.water,
-            coverCut.volume + rockCut.volume};
+    EntrainedLoad out{};
+    addPartitionedGrain(out.load.felsic, coverCut.felsic + rockCut.felsic, GlacialTillGrainShare);
+    addPartitionedGrain(out.load.basalt, coverCut.basalt + rockCut.basalt, GlacialTillGrainShare);
+    out.water = rockCut.water;
+    out.volume = coverCut.volume + rockCut.volume;
+    return out;
 }
 
 } // namespace
@@ -149,7 +153,7 @@ double snowSublimationMYr(double kelvin) {
 
 void routeGlacialCell(HydrologyContext& ctx, RiverWorkspace& ws, size_t i, int32_t below,
                       double dtYears, const SedimentLoad& incoming, tectonics::SurfaceExchange* transfers,
-                      tectonics::SurfaceCut& entrained, SedimentLoad& outgoing, double& releasedWater) {
+                      EntrainedLoad& entrained, SedimentLoad& outgoing, double& releasedWater) {
     const grid::IcoGrid& grid = ctx.grid;
     const size_t j = size_t(below);
     const int32_t edgeIdx = ws.flow.downstreamEdge[i];
@@ -180,17 +184,19 @@ void routeGlacialCell(HydrologyContext& ctx, RiverWorkspace& ws, size_t i, int32
     const double glacPass = (drop > 0.0 && slidingFluxM2Yr > 0.0)
         ? core::approx::exp(-std::min(50.0, std::max(reach, 1.0) * glac.basalMeltMYr / slidingFluxM2Yr))
         : 0.0;
-    outgoing.felsic = glacPass * (incoming.felsic + entrained.felsic);
-    outgoing.basalt = glacPass * (incoming.basalt + entrained.basalt);
-    if (ocean::marineLevelAt(ctx.ocean, ctx.topography.elevation, i) <= ctx.topography.elevation[i] && ocean::marineLevelAt(ctx.ocean, ctx.topography.elevation, j) > ctx.topography.elevation[j]
-        && (outgoing.felsic + outgoing.basalt) > 0.0) {
-        if (ws.marineMouthLoad[j].felsic == 0.0 && ws.marineMouthLoad[j].basalt == 0.0)
-            ws.activeMouths.push_back(uint32_t(j));
-        ws.marineMouthLoad[j].felsic += outgoing.felsic;
-        ws.marineMouthLoad[j].basalt += outgoing.basalt;
+    outgoing = scaleLoad(addLoad(incoming, entrained.load), glacPass);
+    const bool enteringMarine =
+        ocean::marineLevelAt(ctx.ocean, ctx.topography.elevation, i) <= ctx.topography.elevation[i]
+        && ocean::marineLevelAt(ctx.ocean, ctx.topography.elevation, j) > ctx.topography.elevation[j];
+    if (enteringMarine) {
+        if (ws.flow.discharge[i] > 0.0) ws.marineMouthQ[j] += ws.flow.discharge[i];
+        if (outgoing.total() > 0.0) {
+            if (ws.marineMouthLoad[j].total() == 0.0)
+                ws.activeMouths.push_back(uint32_t(j));
+            ws.marineMouthLoad[j] += outgoing;
+        }
     } else {
-        ws.load[j].felsic += outgoing.felsic;
-        ws.load[j].basalt += outgoing.basalt;
+        ws.load[j] += outgoing;
     }
 }
 

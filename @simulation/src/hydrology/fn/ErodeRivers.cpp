@@ -139,6 +139,7 @@ void erodeSurface(HydrologyContext& ctx, double dtYears, std::span<tectonics::Su
     auto& preCover = ws.filled; // reuse scratch vector (no longer needed after routeWater)
     preCover.resize(n);
     for (size_t i = 0; i < n; ++i) preCover[i] = tectonics::sedimentVolume(ctx.crust, i);
+    ws.depositedLoad.assign(n, detail::SedimentLoad{});
     if (!flow.order.empty()) {
         ws.load.assign(n, detail::SedimentLoad{});
         ws.marineMouthQ.assign(n, 0.0);
@@ -167,8 +168,8 @@ void erodeSurface(HydrologyContext& ctx, double dtYears, std::span<tectonics::Su
             const int32_t below = flow.downstream[i];
             auto* transfers = exchange.empty() ? nullptr : &exchange[i];
             const detail::SedimentLoad incoming = ws.load[i];
-            tectonics::SurfaceCut entrained;
-            detail::SedimentLoad outgoing;
+            detail::EntrainedLoad entrained{};
+            detail::SedimentLoad outgoing{};
             const bool hasSpatialIce = hasSpatialIceField && ctx.iceThicknessM[i] > 0.0f;
             const bool isGlacial = hasSpatialIceField ? hasSpatialIce : (ws.iceFlux[i] > 0.0);
             if (below >= 0 && flow.discharge[i] > 0.0 && !isGlacial) {
@@ -179,40 +180,25 @@ void erodeSurface(HydrologyContext& ctx, double dtYears, std::span<tectonics::Su
             // Record remaining pre-existing cover before in-step deposition so the subsequent
             // hillslope pass never cannibalizes freshly deposited same-step fluvial sediment.
             preCover[i] = tectonics::sedimentVolume(ctx.crust, i);
-            const double laidFelsic = (incoming.felsic + entrained.felsic) - outgoing.felsic;
-            const double laidBasalt = (incoming.basalt + entrained.basalt) - outgoing.basalt;
-            detail::depositRiverLoad(ctx, ws, i, below, laidFelsic, laidBasalt, transfers);
+            const detail::SedimentLoad laid = detail::subtractLoad(detail::addLoad(incoming, entrained.load), outgoing);
+            detail::depositRiverLoad(ctx, ws, i, below, laid, transfers);
         }
         detail::flushSinkRingSpill(ctx, ws, exchange);
-        // Publish authoritative TectonicGrid mouth discharge & composition x grain-size sediment
-        // budget before routeMarineMouths consumes/deposits the marine mouth loads.
         ctx.hydrology.mouthDischargeM3Yr.assign(ws.marineMouthQ.begin(), ws.marineMouthQ.end());
-        ctx.hydrology.sedimentBudgetM3.assign(n, SedimentClassBudget{});
-        for (size_t i = 0; i < n; ++i) {
-            const double qYr = std::max(flow.discharge[i], ws.marineMouthQ[i]);
-            const double totF = ws.marineMouthLoad[i].felsic + (exchange.empty() ? 0.0 : exchange[i].depositedM3[0]);
-            const double totB = ws.marineMouthLoad[i].basalt + (exchange.empty() ? 0.0 : exchange[i].depositedM3[1]);
-            if (totF <= 0.0 && totB <= 0.0) continue;
-            // Rouse (1937) / Davy & Lague (2009) suspension partition between fine silt-clay
-            // and coarse sand-gravel bedload (credits/landscape.md).
-            const int32_t below = flow.downstream[i];
-            const double reach = (below >= 0 && flow.downstreamEdge[i] >= 0)
-                ? grid.edges[size_t(flow.downstreamEdge[i])].distance : grid.meanSpacing;
-            const double drop = below >= 0 ? std::max(0.0, double(ctx.topography.elevation[i]) - double(ctx.topography.elevation[size_t(below)])) : 0.0;
-            const double slope = std::max(1.0e-5, drop / std::max(reach, 1.0));
-            const double widthM = std::max(1.0, detail::riverChannelWidthM(qYr, grid.meanSpacing));
-            const double wEffMYr = detail::channelEffectiveSettlingMYr(qYr, widthM, slope);
-            const double wRefMYr = detail::channelEffectiveSettlingMYr(0.0, widthM, slope);
-            const double fineShare = wEffMYr > 0.0 ? std::clamp(wRefMYr / wEffMYr, 0.05, 0.95) : 0.5;
-            const double coarseShare = 1.0 - fineShare;
-            ctx.hydrology.sedimentBudgetM3[i].volumeM3 = {
-                totF * coarseShare, totF * fineShare,
-                totB * coarseShare, totB * fineShare,
-            };
-        }
         detail::routeMarineMouths(ctx, ws, dtYears, exchange, releasedWater);
     }
     detail::erodeHillslopes(ctx, ws, preCover, dtYears, exchange, releasedWater);
+    // Publish authoritative TectonicGrid composition x grain-size budgets directly from the
+    // transported 4-class (clay, silt, sand, gravel) sediment deposition budgets.
+    ctx.hydrology.sedimentBudgetM3.assign(n, SedimentClassBudget{});
+    for (size_t i = 0; i < n; ++i) {
+        const auto& dep = ws.depositedLoad[i];
+        if (dep.total() <= 0.0) continue;
+        ctx.hydrology.sedimentBudgetM3[i].volumeM3 = {
+            dep.felsicCoarse(), dep.felsicFine(),
+            dep.basaltCoarse(), dep.basaltFine(),
+        };
+    }
     tectonics::releaseBoundWaterToSurface(ctx.crust.alteredCrust, ctx.boundWater, ctx.ocean.surfaceWater, releasedWater);
 }
 

@@ -155,16 +155,17 @@ void shipMeltColumn(std::size_t idx, const OutgoingFaces& out,
                     const CrustTransportGeometry::Face* faces, const int32_t* nbrs,
                     uint8_t deg, CrustTransportWorkspace& ws);
 
-ColumnFabric packFabricCell(const CellFabric& cell, geometry::Vec3 cellNormal, double support);
+ColumnFabric packFabricCell(const CellFabric& cell, geometry::Vec3 cellNormal,
+                            double support, double cellArea);
 void shipFabricColumn(std::size_t idx, const OutgoingFaces& out,
                       const ColumnCore* outBuf, double donorSupport, double remSupport,
                       bool hasLid, CrustTransportWorkspace& ws);
 void gatherFabricColumn(const grid::IcoGrid& mesh, int cell, bool stationary,
                         double support, bool finalStep,
                         CrustTransportWorkspace& ws, CellFabric* outFinal);
-void splitFabricMemoryShare(ColumnFabric& rem, ColumnFabric& out, double frac);
+void splitFabricMemoryShare(ColumnFabric& rem, ColumnFabric& out, double familyFrac, double strataFrac);
 void mergeFabricMemoryInto(ColumnFabric& dst, const ColumnFabric& src, geometry::Vec3 dstNormal);
-void unpackFabricMemory(const ColumnFabric& acc, double invSupport, CellFabric& out);
+void unpackFabricMemory(const ColumnFabric& acc, double invSupport, double invArea, CellFabric& out);
 
 void shipColumn(const grid::IcoGrid& mesh, const CrustTransportGeometry& geometry, int cell,
                 CrustTransportWorkspace& ws, const std::size_t* activeCoreHosts, std::size_t activeCoreCount,

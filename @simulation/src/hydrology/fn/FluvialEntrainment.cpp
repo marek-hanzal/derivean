@@ -4,6 +4,7 @@
 #include "core/fn/Exact.hpp"
 #include "hydrology/constant/Fluvial.hpp"
 #include "petrology/constant/Crust.hpp"
+#include "physics/constant/Water.hpp"
 #include "ocean/fn/Marine.hpp"
 #include "tectonics/fn/CrustCut.hpp"
 
@@ -12,9 +13,9 @@
 
 namespace derivean::hydrology::detail {
 
-tectonics::SurfaceCut entrainRiverBed(HydrologyContext& ctx, size_t cell, double drop, double reach,
-                                double discharge, double incomingDepositDepthM, double dtYears,
-                                tectonics::SurfaceExchange* exchange) {
+EntrainedLoad entrainRiverBed(HydrologyContext& ctx, size_t cell, double drop, double reach,
+                              double discharge, double incomingDepositDepthM, double dtYears,
+                              tectonics::SurfaceExchange* exchange) {
     const double area = ctx.grid.area[cell];
     const double cover = tectonics::sedimentVolume(ctx.crust, cell);
     const double coverSolid = ctx.crust.sediment[cell] + ctx.crust.basaltSediment[cell];
@@ -79,13 +80,19 @@ tectonics::SurfaceCut entrainRiverBed(HydrologyContext& ctx, size_t cell, double
         const auto after = stocks();
         for (size_t part = 0; part < prior.size(); ++part) exchange->removedM3[part] += prior[part] - after[part];
     }
-    return {coverCut.felsic + rockCut.felsic, coverCut.basalt + rockCut.basalt, rockCut.water,
-            coverCut.volume + rockCut.volume};
+    EntrainedLoad out{};
+    addPartitionedGrain(out.load.felsic, coverCut.felsic, FelsicCoverGrainShare);
+    addPartitionedGrain(out.load.basalt, coverCut.basalt, BasaltCoverGrainShare);
+    addPartitionedGrain(out.load.felsic, rockCut.felsic, FelsicBedrockGrainShare);
+    addPartitionedGrain(out.load.basalt, rockCut.basalt, BasaltBedrockGrainShare);
+    out.water = rockCut.water;
+    out.volume = coverCut.volume + rockCut.volume;
+    return out;
 }
 
 void routeFluvialCell(HydrologyContext& ctx, RiverWorkspace& ws, size_t i, int32_t below,
                       double dtYears, const SedimentLoad& incoming, tectonics::SurfaceExchange* transfers,
-                      tectonics::SurfaceCut& entrained, SedimentLoad& outgoing, double& releasedWater) {
+                      EntrainedLoad& entrained, SedimentLoad& outgoing, double& releasedWater) {
     const grid::IcoGrid& grid = ctx.grid;
     const auto& flow = ws.flow;
     const size_t j = size_t(below);
@@ -97,21 +104,22 @@ void routeFluvialCell(HydrologyContext& ctx, RiverWorkspace& ws, size_t i, int32
     const double drop = submerged ? 0.0 : std::max(0.0, double(ctx.topography.elevation[i]) - base);
     const double widthM = riverChannelWidthM(flow.discharge[i], grid.area[i] / std::max(reach, 1.0));
     const double slope = drop / std::max(reach, 1.0);
-    // Rouse (1937) + Ferguson & Church (2004) suspended medium-silt settling speed across Manning
+    // Rouse (1937) + Ferguson & Church (2004) Eq. 4 per-class settling speed across Manning
     // shear velocity u_* = sqrt(g h S), weighted by bankfull flood intermittency I_f (Paola et al.
-    // 1992; Parker 2004; Davy & Lague 2009 §4.1) so mountain silt exports (L_s ~ 600-1600 km)
-    // while flat coastal plains and deltas trap sediment efficiently.
-    const double vSettleMYr = BankfullFloodIntermittency * channelEffectiveSettlingMYr(flow.discharge[i], widthM, slope);
-    const double effArea = widthM * std::max(reach, 1.0) * (vSettleMYr / FluvialSettlingMPerYear);
-    const auto passage = sedimentPassage(flow.discharge[i], effArea);
+    // 1992; Parker 2004; Davy & Lague 2009 §4.1) so gravel/sand settle upstream while silt/clay
+    // travel downstream to coastal plains and oceans.
+    std::array<SedimentPassage, GrainClassCount> passF{}, passB{};
+    channelGrainPassages(flow.discharge[i], widthM, reach, slope, passF, passB);
     if (drop > 0.0) {
         // Steady-state SPACE active alluvial cover (Shobe et al. 2017, Eqs. 2, 7 & 8):
-        // balance incoming deposition flux D = (1 - P_in) (Q_sed / dt) / A against alluvial
-        // entrainment capacity E_s,max = K_s A^m S, solving 1 - exp(-H_eq / H*) = D / E_s,max
-        // so bedrock exposure stays strictly dt-invariant without an invented residence clock.
-        const double incomingVol = tectonics::sedimentVolume(incoming.felsic, incoming.basalt);
+        // sum per-class incoming deposition flux D = sum_c (1 - P_in,c) (Q_sed,c / dt) / A.
+        double incDepF = 0.0, incDepB = 0.0;
+        for (size_t c = 0; c < GrainClassCount; ++c) {
+            incDepF += (1.0 - passF[c].incoming) * incoming.felsic[c];
+            incDepB += (1.0 - passB[c].incoming) * incoming.basalt[c];
+        }
         const double depRateMYr = dtYears > 0.0
-            ? (1.0 - passage.incoming) * (incomingVol / dtYears) / grid.area[i] : 0.0;
+            ? (tectonics::sedimentVolume(incDepF, incDepB) / dtYears) / grid.area[i] : 0.0;
         const double maxCoverEntrainMYr = CoverRelativeErodibility
             * streamPowerRateMYr(flow.discharge[i], grid.area[i] / std::max(reach, 1.0)) * slope;
         double activeIncomingCoverM = 0.0;
@@ -127,50 +135,63 @@ void routeFluvialCell(HydrologyContext& ctx, RiverWorkspace& ws, size_t i, int32
     }
 
     if (isLake) {
-        // Brune (1953) / Gill (1979) median reservoir/lake trap efficiency TE = tau / (0.012 + 1.02*tau)
-        // -> passFrac = 1 - TE = (0.012 + 0.02*tau) / (0.012 + 1.02*tau), saturating at ~1.96% fine washload.
+        // Brune (1953) / Gill (1979) reservoir/lake trap efficiency by grain class: clay passes
+        // at Brune fine washload rate while coarser silt/sand/gravel settle exponentially faster
+        // by Ferguson & Church (2004) Eq. 4 settling velocity ratio w_s(D_c) / w_s(D_clay).
+        static const std::array<double, GrainClassCount> LakeSettleRatio = [] {
+            const double wsClay = fergusonChurchSettlingMs(GrainClassDiameterM[GrainClay], petrology::FelsicDensity, physics::LiquidEquivalentDensity);
+            std::array<double, GrainClassCount> r{};
+            for (size_t c = 0; c < GrainClassCount; ++c)
+                r[c] = fergusonChurchSettlingMs(GrainClassDiameterM[c], petrology::FelsicDensity, physics::LiquidEquivalentDensity) / wsClay;
+            return r;
+        }();
         const double lakeVol = flow.lakeVolumeM3[i] > 0.0
             ? flow.lakeVolumeM3[i]
             : std::max(0.0, ctx.hydrology.freshwaterLevel[i] - double(ctx.topography.elevation[i])) * grid.area[i];
         const double tauYr = lakeVol / flow.discharge[i];
-        const double passFrac = (0.012 + 0.02 * tauYr) / (0.012 + 1.02 * tauYr);
-        outgoing.felsic = passFrac * incoming.felsic;
-        outgoing.basalt = passFrac * incoming.basalt;
-        const double trapVol = tectonics::sedimentVolume(incoming.felsic - outgoing.felsic, incoming.basalt - outgoing.basalt);
-        const double lakeCapVol = lakeVol;
-        if (trapVol > lakeCapVol && trapVol > 0.0) {
-            const double keep = lakeCapVol / trapVol;
-            outgoing.felsic = incoming.felsic - (incoming.felsic - outgoing.felsic) * keep;
-            outgoing.basalt = incoming.basalt - (incoming.basalt - outgoing.basalt) * keep;
+        const double brunePass = (0.012 + 0.02 * tauYr) / (0.012 + 1.02 * tauYr);
+        for (size_t c = 0; c < GrainClassCount; ++c) {
+            const double classPass = (c == GrainClay)
+                ? brunePass
+                : brunePass * core::approx::exp(-std::min(50.0, 0.01 * tauYr * LakeSettleRatio[c]));
+            outgoing.felsic[c] = classPass * incoming.felsic[c];
+            outgoing.basalt[c] = classPass * incoming.basalt[c];
         }
+        const SedimentLoad trapped = subtractLoad(incoming, outgoing);
+        const SedimentLoad capped = capDepositCoarseFirst(trapped, lakeVol, [](double f, double b) {
+            return tectonics::sedimentVolume(f, b);
+        });
+        outgoing = subtractLoad(incoming, capped);
     } else {
-        // Mesh-independent hydraulic channel passage: bed area W_c(Q) * reach scales
-        // linearly with river length so settling e-folding length is invariant across L4-L7.
-        outgoing.felsic = passage.incoming * incoming.felsic + passage.local * entrained.felsic;
-        outgoing.basalt = passage.incoming * incoming.basalt + passage.local * entrained.basalt;
-        // Bound single-step alluvial aggradation on sloping reaches so overfilled valleys
-        // bypass excess sediment downstream toward coastal plains and shelves instead of
-        // building inverted sediment spires above their own feeder slopes.
-        const double laidF = (incoming.felsic + entrained.felsic) - outgoing.felsic;
-        const double laidB = (incoming.basalt + entrained.basalt) - outgoing.basalt;
-        const double laidVol = tectonics::sedimentVolume(laidF, laidB);
+        // Mesh-independent hydraulic channel passage per grain class (clay, silt, sand, gravel).
+        const SedimentLoad available = addLoad(incoming, entrained.load);
+        for (size_t c = 0; c < GrainClassCount; ++c) {
+            outgoing.felsic[c] = passF[c].incoming * incoming.felsic[c] + passF[c].local * entrained.load.felsic[c];
+            outgoing.basalt[c] = passB[c].incoming * incoming.basalt[c] + passB[c].local * entrained.load.basalt[c];
+        }
+        // Bound single-step alluvial aggradation on sloping reaches (retaining coarsest grains
+        // first so excess fine sediment bypasses downstream toward coastal plains and shelves).
+        const SedimentLoad laid = subtractLoad(available, outgoing);
         const double maxLayVol = grid.area[i] * std::max(1.0, 1.5 * drop);
-        if (laidVol > maxLayVol && laidVol > 0.0) {
-            const double keep = maxLayVol / laidVol;
-            outgoing.felsic = (incoming.felsic + entrained.felsic) - laidF * keep;
-            outgoing.basalt = (incoming.basalt + entrained.basalt) - laidB * keep;
-        }
+        const SedimentLoad kept = capDepositCoarseFirst(laid, maxLayVol, [](double f, double b) {
+            return tectonics::sedimentVolume(f, b);
+        });
+        outgoing = subtractLoad(available, kept);
     }
-    if (ocean::marineLevelAt(ctx.ocean, ctx.topography.elevation, i) <= ctx.topography.elevation[i] && ocean::marineLevelAt(ctx.ocean, ctx.topography.elevation, j) > ctx.topography.elevation[j]
-        && (outgoing.felsic + outgoing.basalt) > 0.0) {
-        if (ws.marineMouthLoad[j].felsic == 0.0 && ws.marineMouthLoad[j].basalt == 0.0)
-            ws.activeMouths.push_back(uint32_t(j));
+    const bool enteringMarine =
+        ocean::marineLevelAt(ctx.ocean, ctx.topography.elevation, i) <= ctx.topography.elevation[i]
+        && ocean::marineLevelAt(ctx.ocean, ctx.topography.elevation, j) > ctx.topography.elevation[j];
+    if (enteringMarine) {
+        // Always record marine mouth discharge (including clear-water rivers with zero sediment)
+        // so RiverCrossingContract never misses clear-water marine outlets.
         ws.marineMouthQ[j] += flow.discharge[i];
-        ws.marineMouthLoad[j].felsic += outgoing.felsic;
-        ws.marineMouthLoad[j].basalt += outgoing.basalt;
+        if (outgoing.total() > 0.0) {
+            if (ws.marineMouthLoad[j].total() == 0.0)
+                ws.activeMouths.push_back(uint32_t(j));
+            ws.marineMouthLoad[j] += outgoing;
+        }
     } else {
-        ws.load[j].felsic += outgoing.felsic;
-        ws.load[j].basalt += outgoing.basalt;
+        ws.load[j] += outgoing;
     }
 }
 

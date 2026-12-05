@@ -150,21 +150,67 @@ double rouseConcentrationRatio(double rouseNumber) {
 }
 
 // Effective net in-channel suspended settling velocity (m/yr) combining Ferguson & Church (2004)
-// Stokes settling for Wentworth (1922) medium silt (D = 1/32 mm = 31.25 um) with Rouse (1937) /
+// Eq. 4 universal settling velocity w_s(D) with Rouse (1937) / van Rijn (1984) §3 /
 // Davy & Lague (2009) §4.1 depth-averaged concentration ratio d*(P) for P = w_s / (kappa * u_*),
 // where u_* = sqrt(g h S) from Manning's equation (Manning 1890; Chow 1959; credits/landscape.md).
-double channelEffectiveSettlingMYr(double dischargeM3Yr, double widthM, double slope) {
+double channelClassSettlingMYr(double grainDiameterM, double grainDensityKgM3,
+                               double dischargeM3Yr, double widthM, double slope) {
     constexpr double VonKarman = 0.41;
-    constexpr double MediumSiltDiameterM = 1.0 / 32'000.0; // Wentworth (1922) 1/32 mm medium silt
-    constexpr double MaxRouseDStar = 20.0;                 // exact 1 / beta limit at beta = 0.05
-    static const double WsSiltMs = fergusonChurchSettlingMs(MediumSiltDiameterM, petrology::FelsicDensity, physics::LiquidEquivalentDensity);
-    if (!(dischargeM3Yr > 0.0) || !(widthM > 0.0)) return WsSiltMs * astronomy::JulianYear;
-    if (!(slope > 0.0)) return MaxRouseDStar * WsSiltMs * astronomy::JulianYear;
+    constexpr double MaxRouseDStar = 20.0; // exact 1 / beta limit at beta = 0.05
+    const double wsMs = fergusonChurchSettlingMs(grainDiameterM, grainDensityKgM3, physics::LiquidEquivalentDensity);
+    if (!(wsMs > 0.0)) return 0.0;
+    if (!(dischargeM3Yr > 0.0) || !(widthM > 0.0)) return wsMs * astronomy::JulianYear;
+    if (!(slope > 0.0)) return MaxRouseDStar * wsMs * astronomy::JulianYear;
     const double qS = dischargeM3Yr / astronomy::JulianYear;
     const double depthM = core::approx::pow(BedRoughness * qS / (widthM * std::sqrt(slope)), 0.6);
     const double uStarMs = std::sqrt(physics::Gravity * depthM * slope);
-    const double dStar = uStarMs > 0.0 ? rouseConcentrationRatio(WsSiltMs / (VonKarman * uStarMs)) : MaxRouseDStar;
-    return WsSiltMs * dStar * astronomy::JulianYear;
+    const double dStar = uStarMs > 0.0 ? rouseConcentrationRatio(wsMs / (VonKarman * uStarMs)) : MaxRouseDStar;
+    return wsMs * dStar * astronomy::JulianYear;
+}
+
+double channelEffectiveSettlingMYr(double dischargeM3Yr, double widthM, double slope) {
+    return channelClassSettlingMYr(GrainClassDiameterM[GrainSilt], petrology::FelsicDensity,
+                                   dischargeM3Yr, widthM, slope);
+}
+
+// Compute per-class SPACE passage fractions for all 4 Wentworth grain classes (clay, silt,
+// sand, gravel) using Ferguson & Church (2004) Eq. 4 settling velocity w_s(D) and Rouse (1937)
+// depth-averaged concentration ratio d*(P) weighted by BankfullFloodIntermittency.
+void channelGrainPassages(double dischargeM3Yr, double widthM, double reach, double slope,
+                          std::array<SedimentPassage, GrainClassCount>& felsicOut,
+                          std::array<SedimentPassage, GrainClassCount>& basaltOut) {
+    constexpr double VonKarman = 0.41;
+    constexpr double MaxRouseDStar = 20.0;
+    static const std::array<double, GrainClassCount> WsFelsicMs = [] {
+        std::array<double, GrainClassCount> out{};
+        for (size_t c = 0; c < GrainClassCount; ++c)
+            out[c] = fergusonChurchSettlingMs(GrainClassDiameterM[c], petrology::FelsicDensity, physics::LiquidEquivalentDensity);
+        return out;
+    }();
+    static const std::array<double, GrainClassCount> WsBasaltMs = [] {
+        std::array<double, GrainClassCount> out{};
+        for (size_t c = 0; c < GrainClassCount; ++c)
+            out[c] = fergusonChurchSettlingMs(GrainClassDiameterM[c], petrology::BasaltDensity, physics::LiquidEquivalentDensity);
+        return out;
+    }();
+    double uStarMs = 0.0;
+    if (dischargeM3Yr > 0.0 && widthM > 0.0 && slope > 0.0) {
+        const double qS = dischargeM3Yr / astronomy::JulianYear;
+        const double depthM = core::approx::pow(BedRoughness * qS / (widthM * std::sqrt(slope)), 0.6);
+        uStarMs = std::sqrt(physics::Gravity * depthM * slope);
+    }
+    const double bedArea = widthM * std::max(reach, 1.0);
+    const double invRefSettling = 1.0 / FluvialSettlingMPerYear;
+    const auto computePassage = [&](double wsMs) -> SedimentPassage {
+        const double dStar = !(dischargeM3Yr > 0.0) || !(widthM > 0.0) ? 1.0
+            : (!(slope > 0.0) || !(uStarMs > 0.0) ? MaxRouseDStar : rouseConcentrationRatio(wsMs / (VonKarman * uStarMs)));
+        const double vSettleMYr = BankfullFloodIntermittency * wsMs * dStar * astronomy::JulianYear;
+        return sedimentPassage(dischargeM3Yr, bedArea * (vSettleMYr * invRefSettling));
+    };
+    for (size_t c = 0; c < GrainClassCount; ++c) {
+        felsicOut[c] = computePassage(WsFelsicMs[c]);
+        basaltOut[c] = computePassage(WsBasaltMs[c]);
+    }
 }
 
 } // namespace detail

@@ -66,24 +66,61 @@ void mergeStrataSlot(ColumnFabric& dst, const StratigraphicUnit& srcUnit, double
     if (length(clean.beddingStrike) > 0.5 && length(srcNormal) > 0.5)
         clean.beddingStrike = parallelTransportTangentS2(clean.beddingStrike, srcNormal, dstNormal);
 
-    // 2. If full, merge the two most compatible adjacent beds first to preserve total thickness moment.
+    // 2. If full, prefer merging same-lithology beds (adjacent first, then closest/oldest
+    // non-adjacent) to preserve rock-type volume totals; merge dissimilar beds only as a last resort.
     if (dst.strataCount == MaxStratigraphicUnits) {
-        std::size_t bestIdx = 0;
+        std::size_t bestI = 0, bestJ = 1;
         double bestCost = std::numeric_limits<double>::infinity();
-        for (std::size_t k = 0; k + 1 < MaxStratigraphicUnits; ++k) {
-            const double lithPen = (dst.strata[k].lithology == dst.strata[k + 1].lithology) ? 0.0 : 100.0;
-            const double compPen = 20.0 * std::abs(double(dst.strata[k].competence) - double(dst.strata[k + 1].competence));
-            const double agePen = std::abs(double(dst.strata[k].depositionAgeYears) - double(dst.strata[k + 1].depositionAgeYears)) * 1.0e-8;
-            const double cost = lithPen + compPen + agePen;
-            if (cost < bestCost) { bestCost = cost; bestIdx = k; }
+        bool foundSameLith = false;
+        for (std::size_t i = 0; i < MaxStratigraphicUnits; ++i) {
+            for (std::size_t j = i + 1; j < MaxStratigraphicUnits; ++j) {
+                if (dst.strata[i].lithology != dst.strata[j].lithology) continue;
+                const double gapPen = 10.0 * double(j - i - 1);
+                const double compPen = 20.0 * std::abs(double(dst.strata[i].competence) - double(dst.strata[j].competence));
+                const double agePen = std::abs(double(dst.strata[i].depositionAgeYears) - double(dst.strata[j].depositionAgeYears)) * 1.0e-8;
+                const double cost = gapPen + compPen + agePen + 0.5 * double(i);
+                if (!foundSameLith || cost < bestCost) {
+                    foundSameLith = true;
+                    bestCost = cost;
+                    bestI = i;
+                    bestJ = j;
+                }
+            }
         }
-        mergeStrataUnitInto(dst.strata[bestIdx], dst.strataWeight[bestIdx],
-                            dst.strata[bestIdx + 1], dst.strataWeight[bestIdx + 1], dstNormal, dstNormal);
-        for (std::size_t k = bestIdx + 1; k + 1 < MaxStratigraphicUnits; ++k) {
-            dst.strata[k] = dst.strata[k + 1];
-            dst.strataWeight[k] = dst.strataWeight[k + 1];
+        if (!foundSameLith) {
+            for (std::size_t k = 0; k + 1 < MaxStratigraphicUnits; ++k) {
+                const double compPen = 20.0 * std::abs(double(dst.strata[k].competence) - double(dst.strata[k + 1].competence));
+                const double agePen = std::abs(double(dst.strata[k].depositionAgeYears) - double(dst.strata[k + 1].depositionAgeYears)) * 1.0e-8;
+                const double cost = compPen + agePen + 0.5 * double(k);
+                if (cost < bestCost) { bestCost = cost; bestI = k; bestJ = k + 1; }
+            }
         }
-        --dst.strataCount;
+        StratigraphicUnit merged = dst.strata[bestI];
+        double mergedW = dst.strataWeight[bestI];
+        mergeStrataUnitInto(merged, mergedW, dst.strata[bestJ], dst.strataWeight[bestJ], dstNormal, dstNormal);
+        std::array<StratigraphicUnit, MaxStratigraphicUnits> kept{};
+        std::array<double, MaxStratigraphicUnits> keptW{};
+        std::size_t keptCount = 0;
+        for (std::size_t k = 0; k < MaxStratigraphicUnits; ++k) {
+            if (k == bestI || k == bestJ) continue;
+            kept[keptCount] = dst.strata[k];
+            keptW[keptCount] = dst.strataWeight[k];
+            ++keptCount;
+        }
+        std::size_t mpos = keptCount;
+        while (mpos > 0 && kept[mpos - 1].depositionAgeYears >= merged.depositionAgeYears) {
+            kept[mpos] = kept[mpos - 1];
+            keptW[mpos] = keptW[mpos - 1];
+            --mpos;
+        }
+        kept[mpos] = merged;
+        keptW[mpos] = mergedW;
+        ++keptCount;
+        for (std::size_t k = 0; k < keptCount; ++k) {
+            dst.strata[k] = kept[k];
+            dst.strataWeight[k] = keptW[k];
+        }
+        dst.strataCount = uint8_t(keptCount);
     }
 
     // 3. Insert in chronological bottom-to-top order (ascending depositionAgeYears).
@@ -100,18 +137,18 @@ void mergeStrataSlot(ColumnFabric& dst, const StratigraphicUnit& srcUnit, double
 
 } // namespace
 
-void splitFabricMemoryShare(ColumnFabric& rem, ColumnFabric& out, double frac) {
+void splitFabricMemoryShare(ColumnFabric& rem, ColumnFabric& out, double familyFrac, double strataFrac) {
     out.familyCount = rem.familyCount;
     for (uint8_t k = 0; k < rem.familyCount; ++k) {
         out.families[k] = rem.families[k];
-        const double v = rem.familyWeight[k] * frac;
+        const double v = rem.familyWeight[k] * familyFrac;
         rem.familyWeight[k] -= v;
         out.familyWeight[k] = v;
     }
     out.strataCount = rem.strataCount;
     for (uint8_t k = 0; k < rem.strataCount; ++k) {
         out.strata[k] = rem.strata[k];
-        const double v = rem.strataWeight[k] * frac;
+        const double v = rem.strataWeight[k] * strataFrac;
         rem.strataWeight[k] -= v;
         out.strataWeight[k] = v;
     }
@@ -135,7 +172,7 @@ void mergeFabricMemoryInto(ColumnFabric& dst, const ColumnFabric& src, geometry:
     }
 }
 
-void unpackFabricMemory(const ColumnFabric& acc, double invSupport, CellFabric& out) {
+void unpackFabricMemory(const ColumnFabric& acc, double invSupport, double invArea, CellFabric& out) {
     out.familyCount = 0;
     for (uint8_t k = 0; k < acc.familyCount && k < MaxStructuralFamilies; ++k) {
         const float inten = float(std::clamp(acc.familyWeight[k] * invSupport, 0.0, 1.0));
@@ -148,8 +185,8 @@ void unpackFabricMemory(const ColumnFabric& acc, double invSupport, CellFabric& 
 
     out.strataCount = 0;
     for (uint8_t k = 0; k < acc.strataCount && k < MaxStratigraphicUnits; ++k) {
-        const float thick = float(std::max(0.0, acc.strataWeight[k] * invSupport));
-        if (!(thick > 1.0e-4f)) continue;
+        const double thick = std::max(0.0, acc.strataWeight[k] * invArea);
+        if (!(thick > 1.0e-4)) continue;
         StratigraphicUnit u = acc.strata[k];
         u.thicknessM = thick;
         out.strata[out.strataCount++] = u;

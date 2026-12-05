@@ -114,37 +114,44 @@ void erodeHillslopes(HydrologyContext& ctx, RiverWorkspace& ws, std::span<const 
             const auto after = stocks();
             for (size_t part = 0; part < 4; ++part) exchange[i].removedM3[part] += prior[part] - after[part];
         }
-        const double cutF = coverCut.felsic + rockCut.felsic;
-        const double cutB = coverCut.basalt + rockCut.basalt;
         const double cutVol = coverCut.volume + rockCut.volume;
         if (!(cutVol > 0.0)) continue;
         releasedWater += rockCut.water;
         ocean::placeSurfaceWater(ctx.ocean, ctx.hydrology.freshwaterCellM3, ctx.hydrology.freshwaterVolume, i, rockCut.water);
         ctx.eroded += cutVol;
-        double remF = cutF, remB = cutB;
+        SedimentLoad cutLoad{};
+        addPartitionedGrain(cutLoad.felsic, coverCut.felsic, FelsicCoverGrainShare);
+        addPartitionedGrain(cutLoad.basalt, coverCut.basalt, BasaltCoverGrainShare);
+        addPartitionedGrain(cutLoad.felsic, rockCut.felsic, HillslopeRockGrainShare);
+        addPartitionedGrain(cutLoad.basalt, rockCut.basalt, HillslopeRockGrainShare);
+        SedimentLoad rem = cutLoad;
         for (uint8_t k = 0; k < deg; ++k) {
             if (!(edgeRate[k] > 0.0)) continue;
             const size_t nb = size_t(grid.neighbors[i][k]);
             const bool isLast = int(k) == lastIdx;
             const double share = edgeRate[k] / sumRate;
-            const double addF = std::max(0.0, isLast ? remF : std::min(remF, cutF * share));
-            const double addB = std::max(0.0, isLast ? remB : std::min(remB, cutB * share));
-            remF -= addF;
-            remB -= addB;
-            hillDep[nb].felsic += addF;
-            hillDep[nb].basalt += addB;
+            for (size_t c = 0; c < GrainClassCount; ++c) {
+                const double addF = std::max(0.0, isLast ? rem.felsic[c] : std::min(rem.felsic[c], cutLoad.felsic[c] * share));
+                const double addB = std::max(0.0, isLast ? rem.basalt[c] : std::min(rem.basalt[c], cutLoad.basalt[c] * share));
+                rem.felsic[c] -= addF;
+                rem.basalt[c] -= addB;
+                hillDep[nb].felsic[c] += addF;
+                hillDep[nb].basalt[c] += addB;
+            }
         }
     }
     for (size_t i = 0; i < n; ++i) {
-        if (hillDep[i].felsic <= 0.0 && hillDep[i].basalt <= 0.0) continue;
+        if (hillDep[i].total() <= 0.0) continue;
+        const double hF = hillDep[i].totalFelsic(), hB = hillDep[i].totalBasalt();
         const double pF = ctx.crust.sediment[i], pB = ctx.crust.basaltSediment[i];
-        ctx.crust.sediment[i] = pF + hillDep[i].felsic;
-        ctx.crust.basaltSediment[i] = pB + hillDep[i].basalt;
+        ctx.crust.sediment[i] = pF + hF;
+        ctx.crust.basaltSediment[i] = pB + hB;
         if (!exchange.empty()) {
             exchange[i].depositedM3[0] += ctx.crust.sediment[i] - pF;
             exchange[i].depositedM3[1] += ctx.crust.basaltSediment[i] - pB;
         }
-        ctx.deposited += tectonics::sedimentVolume(hillDep[i].felsic, hillDep[i].basalt);
+        ws.depositedLoad[i] += hillDep[i];
+        ctx.deposited += tectonics::sedimentVolume(hF, hB);
     }
 }
 

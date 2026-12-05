@@ -650,6 +650,122 @@ void probe6CheckpointAndWorkerDeterminism() {
               << " checkpointBytes=" << bytes.size() << " bitExact=true corruptRejected=true\n";
 }
 
+void probe7StratigraphicVolumeConservationAndSeventhLayerMerge() {
+    // Part A: Area-weighted stratigraphic volume conservation (repro of transport_stock.cpp).
+    {
+        auto p = planet::evolvePlanet(42, 0.0, grid::PlanetaryGridSpec{2, 2, 2});
+        const auto& g = *p.grid;
+        const std::size_t n = std::size_t(g.cells);
+        p.crust.felsic.assign(n, 0.0);
+        p.crust.basalt.assign(n, 0.0);
+        p.crust.basaltSediment.assign(n, 0.0);
+        p.crust.sediment.assign(n, 0.0);
+        p.lid.solidLid.assign(n, 1000.0f);
+        p.tectonics.fabric.cells.assign(n, {});
+        const std::size_t a = std::size_t(g.edges[0].left);
+        const std::size_t b = std::size_t(g.edges[0].right);
+        p.crust.sediment[a] = g.area[a] * 100.0;
+        tectonics::StratigraphicUnit u{};
+        u.unitId = 12;
+        u.thicknessM = 100.0;
+        u.lithology = tectonics::StratigraphicLithology::Sandstone;
+        tectonics::depositStratigraphicUnit(p.tectonics.fabric.cells[a], u);
+
+        const double before = p.crust.sediment[a];
+        std::vector<double> flux(g.edges.size(), 0.0);
+        flux[0] = g.area[a] * 0.25;
+        auto ctx = planet::planetCrustTransportContext(p);
+        tectonics::moveCrust(ctx, flux, 1.0, nullptr);
+
+        const auto& src = p.tectonics.fabric.cells[a];
+        const auto& dst = p.tectonics.fabric.cells[b];
+        require(src.strataCount == 1 && dst.strataCount == 1,
+                "advected sandstone unit must be present on both donor and receiver");
+        const double bedAfter = g.area[a] * src.strata[0].thicknessM + g.area[b] * dst.strata[0].thicknessM;
+        const double relErr = std::abs(bedAfter - before) / before;
+        require(relErr < 1.0e-12, "stratigraphic bed volume sum(A_i * h_u) must conserve to < 1e-12");
+        require(std::abs(src.strata[0].thicknessM - p.crust.sediment[a] / g.area[a]) < 1.0e-12
+                && std::abs(dst.strata[0].thicknessM - p.crust.sediment[b] / g.area[b]) < 1.0e-12,
+                "donor and receiver stratigraphic thicknesses must match physical sediment stock thickness");
+
+        // Multi-substep non-uniform lid thickness must still conserve sum(A_i * h_u) to < 1e-12.
+        p.lid.solidLid[b] = 5000.0f;
+        flux[0] = g.area[a] * 1.4; // exceeds MaxTransportOutflow -> forces >= 2 substeps
+        tectonics::moveCrust(ctx, flux, 1.0, nullptr);
+        double multiAfter = 0.0;
+        for (std::size_t i = 0; i < n; ++i)
+            for (uint8_t k = 0; k < p.tectonics.fabric.cells[i].strataCount; ++k)
+                multiAfter += g.area[i] * p.tectonics.fabric.cells[i].strata[k].thicknessM;
+        require(std::abs(multiAfter - before) / before < 1.0e-12,
+                "multi-substep advection with non-uniform lid thickness must conserve stratigraphic volume to < 1e-12");
+    }
+
+    // Part B: 7th-layer merge preserves rock-type totals without merging distinct lithologies.
+    {
+        tectonics::CellFabric col{};
+        for (int e = 0; e < 7; ++e) {
+            tectonics::StratigraphicUnit u{};
+            u.unitId = uint32_t(8000 + e);
+            u.lithology = (e % 2 == 0) ? tectonics::StratigraphicLithology::Sandstone
+                                       : tectonics::StratigraphicLithology::Mudstone;
+            u.grainClass = (e % 2 == 0) ? tectonics::StratigraphicGrainClass::FelsicCoarse
+                                        : tectonics::StratigraphicGrainClass::FelsicFine;
+            u.depositionAgeYears = float((e + 1) * 1.0e6);
+            u.thicknessM = 25.0;
+            tectonics::depositStratigraphicUnit(col, u);
+        }
+        require(col.strataCount == tectonics::MaxStratigraphicUnits,
+                "7 alternating episodes fill the 6-slot stratigraphic stack");
+        double totalM = 0.0, sandM = 0.0, mudM = 0.0;
+        for (uint8_t k = 0; k < col.strataCount; ++k) {
+            totalM += col.strata[k].thicknessM;
+            if (col.strata[k].lithology == tectonics::StratigraphicLithology::Sandstone)
+                sandM += col.strata[k].thicknessM;
+            else if (col.strata[k].lithology == tectonics::StratigraphicLithology::Mudstone)
+                mudM += col.strata[k].thicknessM;
+            if (k + 1 < col.strataCount) {
+                require(col.strata[k].depositionAgeYears <= col.strata[k + 1].depositionAgeYears,
+                        "7th-layer merge preserves ascending depositional chronology");
+            }
+        }
+        require(std::abs(totalM - 175.0) < 1.0e-12 && std::abs(sandM - 100.0) < 1.0e-12
+                && std::abs(mudM - 75.0) < 1.0e-12,
+                "7 alternating episodes conserve exact per-lithology thickness without cross-lithology merging");
+        require(col.strata[col.strataCount - 1].lithology == tectonics::StratigraphicLithology::Sandstone
+                && col.strata[col.strataCount - 1].depositionAgeYears == 7.0e6f
+                && col.strata[col.strataCount - 2].lithology == tectonics::StratigraphicLithology::Mudstone
+                && col.strata[col.strataCount - 2].depositionAgeYears == 6.0e6f,
+                "youngest alternating surface units remain unmerged on top");
+
+        // Adjacent same-lithology beds must merge before any non-adjacent or dissimilar beds.
+        tectonics::CellFabric adj{};
+        const tectonics::StratigraphicLithology seq[7] = {
+            tectonics::StratigraphicLithology::Sandstone,
+            tectonics::StratigraphicLithology::Sandstone,
+            tectonics::StratigraphicLithology::Mudstone,
+            tectonics::StratigraphicLithology::Limestone,
+            tectonics::StratigraphicLithology::Conglomerate,
+            tectonics::StratigraphicLithology::VolcanicBasalt,
+            tectonics::StratigraphicLithology::Evaporite,
+        };
+        for (int e = 0; e < 7; ++e) {
+            tectonics::StratigraphicUnit u{};
+            u.unitId = uint32_t(9000 + e);
+            u.lithology = seq[e];
+            u.depositionAgeYears = float((e + 1) * 40.0e6);
+            u.thicknessM = 30.0;
+            tectonics::depositStratigraphicUnit(adj, u);
+        }
+        require(adj.strataCount == 6
+                && adj.strata[0].lithology == tectonics::StratigraphicLithology::Sandstone
+                && std::abs(adj.strata[0].thicknessM - 60.0) < 1.0e-12
+                && adj.strata[1].lithology == tectonics::StratigraphicLithology::Mudstone
+                && adj.strata[5].lithology == tectonics::StratigraphicLithology::Evaporite,
+                "adjacent same-lithology beds merge first, keeping all 5 other distinct lithologies intact");
+    }
+    std::cout << "  Probe7: strataVolConservation(<1e-12)=ok seventhLayerSameLithMerge=ok\n";
+}
+
 } // namespace
 
 void testGeologicalMemoryContracts() {
@@ -659,4 +775,5 @@ void testGeologicalMemoryContracts() {
     probe4TruePeakBurialVsCumulativeThrust();
     probe5HydrothermalAndIntrusivePulses();
     probe6CheckpointAndWorkerDeterminism();
+    probe7StratigraphicVolumeConservationAndSeventhLayerMerge();
 }

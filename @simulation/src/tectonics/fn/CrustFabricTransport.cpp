@@ -33,10 +33,10 @@ inline void addFabricMoments(ColumnFabric& dst, const ColumnFabric& src, geometr
     mergeFabricMemoryInto(dst, src, dstNormal);
 }
 
-inline ColumnFabric takeFabricShareFromRem(ColumnFabric& rem, double frac) {
+inline ColumnFabric takeFabricShareFromRem(ColumnFabric& rem, double familyFrac, double strataFrac) {
     ColumnFabric out{};
     const auto split = [&](double& r) {
-        const double v = r * frac;
+        const double v = r * familyFrac;
         r -= v;
         return v;
     };
@@ -58,13 +58,14 @@ inline ColumnFabric takeFabricShareFromRem(ColumnFabric& rem, double frac) {
     out.coastalRetreatMoment = split(rem.coastalRetreatMoment);
     out.erodedStrataTopMoment = split(rem.erodedStrataTopMoment);
     for (std::size_t k = 0; k < 5; ++k) out.faciesMoment[k] = split(rem.faciesMoment[k]);
-    splitFabricMemoryShare(rem, out, frac);
+    splitFabricMemoryShare(rem, out, familyFrac, strataFrac);
     return out;
 }
 
 } // namespace
 
-ColumnFabric packFabricCell(const CellFabric& cell, geometry::Vec3 cellNormal, double support) {
+ColumnFabric packFabricCell(const CellFabric& cell, geometry::Vec3 cellNormal,
+                            double support, double cellArea) {
     ColumnFabric cf{};
     cf.sourceNormal = cellNormal;
     if (!(support > 0.0)) return cf;
@@ -92,10 +93,11 @@ ColumnFabric packFabricCell(const CellFabric& cell, geometry::Vec3 cellNormal, d
         cf.families[k] = cell.families[k];
         cf.familyWeight[k] = support * std::clamp(double(cell.families[k].intensity), 0.0, 1.0);
     }
+    // Stratigraphic thickness is extensive over cell area: conserve exact bed volume A_i * h_u.
     cf.strataCount = std::min<uint8_t>(cell.strataCount, uint8_t(MaxStratigraphicUnits));
     for (uint8_t k = 0; k < cf.strataCount; ++k) {
         cf.strata[k] = cell.strata[k];
-        cf.strataWeight[k] = support * std::max(0.0, double(cell.strata[k].thicknessM));
+        cf.strataWeight[k] = cellArea * std::max(0.0, cell.strata[k].thicknessM);
     }
     cf.truncatedUnitId = cell.truncatedUnitId;
     cf.truncatedAgeYears = cell.truncatedAgeYears;
@@ -112,12 +114,21 @@ void shipFabricColumn(std::size_t idx, const OutgoingFaces& out,
     ColumnFabric rem = col;
     if (donorSupport > 0.0) {
         double supLeft = donorSupport;
+        double areaFracLeft = 1.0;
         for (int o = 0; o < out.count; ++o) {
             const double pSup = hasLid ? outBuf[o].stock[Lid] : (outBuf[o].stock[Felsic] + outBuf[o].stock[Basalt]);
             const bool drainAll = (o + 1 == out.count && remSupport <= 0.0);
-            const double frac = drainAll ? 1.0 : (supLeft > 0.0 ? std::clamp(pSup / supLeft, 0.0, 1.0) : 0.0);
+            const double famFrac = drainAll ? 1.0 : (supLeft > 0.0 ? std::clamp(pSup / supLeft, 0.0, 1.0) : 0.0);
             supLeft = std::max(0.0, supLeft - pSup);
-            ColumnFabric sf = frac > 0.0 ? takeFabricShareFromRem(rem, frac) : ColumnFabric{};
+            double strataFrac = 0.0;
+            if (remSupport <= 0.0) {
+                strataFrac = famFrac;
+            } else {
+                strataFrac = areaFracLeft > 0.0 ? std::clamp(out.frac[o] / areaFracLeft, 0.0, 1.0) : 0.0;
+                areaFracLeft = std::max(0.0, areaFracLeft - out.frac[o]);
+            }
+            ColumnFabric sf = (famFrac > 0.0 || strataFrac > 0.0)
+                ? takeFabricShareFromRem(rem, famFrac, strataFrac) : ColumnFabric{};
             sf.tagSupport = pSup;
             sf.boundary = col.boundary;
             sf.regime = col.regime;
@@ -194,7 +205,8 @@ void gatherFabricColumn(const grid::IcoGrid& mesh, int cell, bool stationary,
     out.volcanicEdificeM = float(std::max(0.0, acc.volcanicEdificeMoment * invSup));
     out.coastalRetreatM = float(std::max(0.0, acc.coastalRetreatMoment * invSup));
     out.erodedStrataTopM = float(std::max(0.0, acc.erodedStrataTopMoment * invSup));
-    unpackFabricMemory(acc, invSup, out);
+    const double invArea = mesh.area[idx] > 0.0 ? (1.0 / mesh.area[idx]) : 0.0;
+    unpackFabricMemory(acc, invSup, invArea, out);
     if (out.strataCount > 0) {
         syncFaciesFromStrata(out);
     } else {

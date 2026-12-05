@@ -109,7 +109,7 @@ struct StratigraphicUnit {
     StratigraphicLithology lithology{StratigraphicLithology::Mudstone};
     StratigraphicGrainClass grainClass{StratigraphicGrainClass::FelsicFine};
     float depositionAgeYears{};            // yr planet age when unit was deposited
-    float thicknessM{};                    // m conserved solid-rock equivalent thickness
+    double thicknessM{};                   // m conserved solid-rock equivalent thickness (area*thicknessM exact)
     float provenanceFelsicShare{0.5f};     // 0..1 felsic vs mafic provenance share
     float porosity{0.35f};                 // 0..1 current compacted porosity (Athy 1930; Sclater & Christie 1980)
     float cementation{0.2f};               // 0..1 diagenetic cementation state

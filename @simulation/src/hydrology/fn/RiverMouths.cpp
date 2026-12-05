@@ -32,13 +32,27 @@ void routeMarineMouths(HydrologyContext& ctx, RiverWorkspace& ws, double dtYears
     constexpr double TurbiditeSiltDiameterM = 25.0e-6;    // Wentworth (1922) fine-medium silt (Pirmez & Imran 2003)
     const double kOmegaRock = unifiedStreamPowerEfficiency();
     const double seawaterDeficitKgM3 = std::max(1.0, 0.76 * std::max(0.0, ctx.ocean.salinity));
+    const auto depositMarine = [&](size_t cell, const SedimentLoad& dep) {
+        const double f = dep.totalFelsic(), b = dep.totalBasalt();
+        if (f <= 0.0 && b <= 0.0) return;
+        const double priorF = ctx.crust.sediment[cell], priorB = ctx.crust.basaltSediment[cell];
+        ctx.crust.sediment[cell] = priorF + f;
+        ctx.crust.basaltSediment[cell] = priorB + b;
+        if (!exchange.empty()) {
+            exchange[cell].depositedM3[0] += ctx.crust.sediment[cell] - priorF;
+            exchange[cell].depositedM3[1] += ctx.crust.basaltSediment[cell] - priorB;
+        }
+        ws.depositedLoad[cell] += dep;
+        ctx.deposited += tectonics::sedimentVolume(f, b);
+    };
     std::sort(ws.activeMouths.begin(), ws.activeMouths.end());
     for (uint32_t mouthIdx : ws.activeMouths) {
         const size_t mouth = size_t(mouthIdx);
         const SedimentLoad totalLoad = ws.marineMouthLoad[mouth];
-        const double carriedVol = totalLoad.felsic + totalLoad.basalt;
+        const double totalF = totalLoad.totalFelsic(), totalB = totalLoad.totalBasalt();
+        const double carriedVol = totalF + totalB;
         if (carriedVol <= 0.0) continue;
-        const double sedMassKg = totalLoad.felsic * petrology::FelsicDensity + totalLoad.basalt * petrology::BasaltDensity;
+        const double sedMassKg = totalF * petrology::FelsicDensity + totalB * petrology::BasaltDensity;
         const double sedDensity = sedMassKg / carriedVol;
         // Cap turbulent turbidity suspension concentration at Bagnold's ~9% volume auto-suspension
         // limit (~250 kg/m³; Bagnold 1962; Mulder & Alexander 2001; Parker et al. 1986, credits/coasts.md).
@@ -66,18 +80,21 @@ void routeMarineMouths(HydrologyContext& ctx, RiverWorkspace& ws, double dtYears
                 excessDensity = std::max(0.0, floodConcKgM3 * buoyancyFactor - seawaterDeficitKgM3);
             }
         }
-        SedimentLoad carried{totalLoad.felsic * hyperShare, totalLoad.basalt * hyperShare};
-        SedimentLoad hypo{totalLoad.felsic - carried.felsic, totalLoad.basalt - carried.basalt};
+        SedimentLoad carried = scaleLoad(totalLoad, hyperShare);
+        SedimentLoad hypo = subtractLoad(totalLoad, carried);
         // Run hyperpycnal turbidity currents BEFORE hypopycnal delta placement and scale canyon
         // incision duration by the flood-exceedance time duty (dtYears * hyperTimeDuty).
-        if (carried.felsic + carried.basalt > 0.0 && excessDensity > 0.0) {
+        if (carried.total() > 0.0 && excessDensity > 0.0) {
             const double qS = std::max(1.0, ws.marineMouthQ[mouth] / astronomy::JulianYear);
             const double reducedG = physics::Gravity * (excessDensity / physics::SeawaterDensity);
             // Critical densimetric Froude plunge depth Fr_d = U / sqrt(g' H) = 1 (Akiyama & Stefan 1984; Parker et al. 1986).
             const double mouthWidthM = std::max(1.0, FluvialChannelWidthCoeff * std::sqrt(qS));
             const double plungeArg = qS / (mouthWidthM * std::sqrt(reducedG));
             const double currentDepthM = core::approx::cbrt(plungeArg * plungeArg);
-            const double wSettleMs = fergusonChurchSettlingMs(TurbiditeSiltDiameterM, sedDensity, physics::SeawaterDensity);
+            const double wAutoMs = fergusonChurchSettlingMs(TurbiditeSiltDiameterM, sedDensity, physics::SeawaterDensity);
+            std::array<double, GrainClassCount> wsClassMs{};
+            for (size_t c = 0; c < GrainClassCount; ++c)
+                wsClassMs[c] = fergusonChurchSettlingMs(GrainClassDiameterM[c], sedDensity, physics::SeawaterDensity);
             const double tauCritPa = ShieldsCritical * std::max(0.0, sedDensity - physics::SeawaterDensity) * physics::Gravity * TurbiditeSiltDiameterM;
             const double hyperDtYears = dtYears * hyperTimeDuty;
             double runoutM = 0.0;
@@ -105,20 +122,13 @@ void routeMarineMouths(HydrologyContext& ctx, RiverWorkspace& ws, double dtYears
                     }
                 }
                 if (steepest < 0 || runoutM >= MaxTurbidityRunoutM || guard == 63) {
-                    const double priorF = ctx.crust.sediment[cur], priorB = ctx.crust.basaltSediment[cur];
-                    ctx.crust.sediment[cur] = priorF + carried.felsic;
-                    ctx.crust.basaltSediment[cur] = priorB + carried.basalt;
-                    if (!exchange.empty()) {
-                        exchange[cur].depositedM3[0] += ctx.crust.sediment[cur] - priorF;
-                        exchange[cur].depositedM3[1] += ctx.crust.basaltSediment[cur] - priorB;
-                    }
-                    ctx.deposited += tectonics::sedimentVolume(carried.felsic, carried.basalt);
+                    depositMarine(cur, carried);
                     break;
                 }
                 // Parker et al. (1986) equilibrium turbidity current velocity and Bagnold (1962) auto-suspension.
                 const double speedMs = std::sqrt(reducedG * currentDepthM * bestSlope / BottomDragCoeff);
                 const double tauBedPa = physics::SeawaterDensity * reducedG * currentDepthM * bestSlope;
-                const bool autoSuspended = (wSettleMs > 0.0) && (speedMs * bestSlope > wSettleMs);
+                const bool autoSuspended = (wAutoMs > 0.0) && (speedMs * bestSlope > wAutoMs);
                 if (autoSuspended && tauBedPa > tauCritPa && hyperDtYears > 0.0
                     && (ctx.crust.magmaShare.empty() || ctx.crust.magmaShare[cur] < float(mantle::CriticalMeltFraction))) {
                     const double area = grid.area[cur];
@@ -147,41 +157,40 @@ void routeMarineMouths(HydrologyContext& ctx, RiverWorkspace& ws, double dtYears
                             for (size_t part = 0; part < 4; ++part)
                                 exchange[cur].removedM3[part] += priorStocks[part] - afterStocks[part];
                         }
-                        carried.felsic += coverCut.felsic + rockCut.felsic;
-                        carried.basalt += coverCut.basalt + rockCut.basalt;
+                        addPartitionedGrain(carried.felsic, coverCut.felsic, FelsicCoverGrainShare);
+                        addPartitionedGrain(carried.basalt, coverCut.basalt, BasaltCoverGrainShare);
+                        addPartitionedGrain(carried.felsic, rockCut.felsic, FelsicBedrockGrainShare);
+                        addPartitionedGrain(carried.basalt, rockCut.basalt, BasaltBedrockGrainShare);
                         releasedWater += rockCut.water;
                         ocean::placeSurfaceWater(ctx.ocean, ctx.hydrology.freshwaterCellM3, ctx.hydrology.freshwaterVolume, cur, rockCut.water);
                         ctx.eroded += coverCut.volume + rockCut.volume;
                     }
                 }
-                // Advective Rouse settling length L_s = U * H / w_s (Meiburg & Kneller 2010; credits/coasts.md).
-                const double settleLengthM = wSettleMs > 0.0 ? std::max(1.0, speedMs * currentDepthM / wSettleMs) : MaxTurbidityRunoutM;
-                const double settleShare = -core::approx::expm1(-std::max(bestReach, 1.0) / settleLengthM);
-                const double depF = carried.felsic * settleShare;
-                const double depB = carried.basalt * settleShare;
-                carried.felsic -= depF;
-                carried.basalt -= depB;
-                const double priorF = ctx.crust.sediment[cur], priorB = ctx.crust.basaltSediment[cur];
-                ctx.crust.sediment[cur] = priorF + depF;
-                ctx.crust.basaltSediment[cur] = priorB + depB;
-                if (!exchange.empty()) {
-                    exchange[cur].depositedM3[0] += ctx.crust.sediment[cur] - priorF;
-                    exchange[cur].depositedM3[1] += ctx.crust.basaltSediment[cur] - priorB;
+                // Advective Rouse settling length L_{s,c} = U * H / w_s(D_c) per grain class
+                // (Ferguson & Church 2004 Eq. 4; Meiburg & Kneller 2010; credits/coasts.md).
+                SedimentLoad dep{};
+                for (size_t c = 0; c < GrainClassCount; ++c) {
+                    const double settleLenM = wsClassMs[c] > 0.0
+                        ? std::max(1.0, speedMs * currentDepthM / wsClassMs[c]) : MaxTurbidityRunoutM;
+                    const double share = -core::approx::expm1(-std::max(bestReach, 1.0) / settleLenM);
+                    dep.felsic[c] = carried.felsic[c] * share;
+                    dep.basalt[c] = carried.basalt[c] * share;
+                    carried.felsic[c] -= dep.felsic[c];
+                    carried.basalt[c] -= dep.basalt[c];
                 }
-                ctx.deposited += tectonics::sedimentVolume(depF, depB);
+                depositMarine(cur, dep);
                 runoutM += bestReach;
                 cur = size_t(steepest);
             }
         }
-        if (hypo.felsic + hypo.basalt > 0.0) {
-            // Hypopycnal plume: buoyant river water settles at the mouth up to true submarine
-            // accommodation space and progrades seaward up to MaxDeltaProgradeM.
+        if (hypo.total() > 0.0) {
+            // Hypopycnal plume: buoyant river water settles coarsest grains first at the mouth
+            // up to true submarine accommodation space and progrades finer grains seaward.
             constexpr double MaxDeltaProgradeM = 1'200'000.0;
             size_t cur = mouth;
             double progradeM = 0.0;
-            for (int guard = 0; guard < 32 && (hypo.felsic + hypo.basalt) > 0.0; ++guard) {
+            for (int guard = 0; guard < 32 && hypo.total() > 0.0; ++guard) {
                 const double depthM = std::max(0.0, ocean::marineLevelAt(ctx.ocean, ctx.topography.elevation, cur) - double(ctx.topography.elevation[cur]));
-                const double bulkVol = tectonics::sedimentVolume(hypo.felsic, hypo.basalt);
                 int32_t nextSea = -1;
                 double nextDist = grid.meanSpacing;
                 double deepestElev = double(ctx.topography.elevation[cur]);
@@ -197,20 +206,13 @@ void routeMarineMouths(HydrologyContext& ctx, RiverWorkspace& ws, double dtYears
                     }
                 }
                 const bool canPrograde = nextSea >= 0 && (progradeM + nextDist) <= MaxDeltaProgradeM && guard < 31;
-                const double roomVol = canPrograde ? (grid.area[cur] * depthM) : bulkVol;
-                const double share = bulkVol > 0.0 ? std::min(1.0, roomVol / bulkVol) : 1.0;
-                const double depF = hypo.felsic * share;
-                const double depB = hypo.basalt * share;
-                const double priorF = ctx.crust.sediment[cur], priorB = ctx.crust.basaltSediment[cur];
-                ctx.crust.sediment[cur] = priorF + depF;
-                ctx.crust.basaltSediment[cur] = priorB + depB;
-                if (!exchange.empty()) {
-                    exchange[cur].depositedM3[0] += ctx.crust.sediment[cur] - priorF;
-                    exchange[cur].depositedM3[1] += ctx.crust.basaltSediment[cur] - priorB;
-                }
-                ctx.deposited += tectonics::sedimentVolume(depF, depB);
-                hypo.felsic -= depF;
-                hypo.basalt -= depB;
+                const SedimentLoad dep = canPrograde
+                    ? capDepositCoarseFirst(hypo, grid.area[cur] * depthM, [](double f, double b) {
+                          return tectonics::sedimentVolume(f, b);
+                      })
+                    : hypo;
+                depositMarine(cur, dep);
+                hypo = subtractLoad(hypo, dep);
                 if (!canPrograde) break;
                 progradeM += nextDist;
                 cur = size_t(nextSea);

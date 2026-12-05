@@ -23,6 +23,7 @@
 #include "grid/fn/IcoGrid.hpp"
 #include "grid/type/PlanetaryGrids.hpp"
 #include "hydrology/fn/Rivers.hpp"
+#include "hydrology/fn/RiversInternal.hpp"
 #include "hydrology/type/HydrologyState.hpp"
 #include "landform/fn/LandformCoastline.hpp"
 #include "landform/fn/LandformFlow.hpp"
@@ -506,6 +507,143 @@ void gate6RiverAndCanyonAcrossLayers() {
                 && totalSedClass > 1.0e8 && coarseSum > 0.0 && fineSum > 0.0 && sc.strataCount == 1,
             "Gate 6: live river/canyon discharge, zero double-erosion, grain-size budget, & bedrock contact verified",
             totalSedClass, totalCut);
+
+    // 6b. Clear-water marine outlet must record mouthDischargeM3Yr > 0 even when sediment == 0.
+    {
+        auto g2 = std::make_shared<grid::IcoGrid>();
+        g2->cells = 2;
+        g2->area = {1.0e10, 1.0e10};
+        g2->degree = {1, 1};
+        g2->neighbors = {{{1}}, {{0}}};
+        g2->cellEdges = {{{0}}, {{0}}};
+        g2->edges = {{.left = 0, .right = 1, .length = 100'000.0, .distance = 100'000.0}};
+        g2->centre = {{1.0, 0.0, 0.0}, {0.99, 0.14106735979665885, 0.0}};
+        g2->meanSpacing = 100'000.0;
+        planet::Planet cw{};
+        cw.grid = g2;
+        cw.ocean.seaLevel = 0.0;
+        cw.ocean.surfaceWater = 1.0e15;
+        cw.ocean.salinity = 35.0;
+        cw.ocean.oceanWet = {0, 1};
+        cw.topography.elevation = {50.0f, -200.0f};
+        cw.climate.temperature = {290.0f, 290.0f};
+        cw.climate.precipitation = {2.0f, 0.0f};
+        cw.crust.felsic = {0.0, 0.0};
+        cw.crust.basalt = {0.0, 0.0};
+        cw.crust.sediment = {0.0, 0.0};
+        cw.crust.basaltSediment = {0.0, 0.0};
+        cw.hydrology.freshwaterLevel = {ocean::DryWaterLevel, ocean::DryWaterLevel};
+        cw.hydrology.freshwaterCellM3 = {0.0, 0.0};
+        cw.hydrology.riverDischarge.assign(2, 0.0f);
+        cw.hydrology.riverLevel.assign(2, 0.0f);
+        std::vector<tectonics::SurfaceExchange> cwEx(2);
+        {
+            auto hctx = planet::planetHydrologyContext(cw);
+            hydrology::erodeSurface(hctx, 1.0e5, cwEx);
+        }
+        require(cw.crust.sediment[1] == 0.0 && cw.crust.basaltSediment[1] == 0.0
+                    && cw.hydrology.mouthDischargeM3Yr.size() == 2 && cw.hydrology.mouthDischargeM3Yr[1] > 1.0e9,
+                "Gate 6b: clear-water marine outlet records mouthDischargeM3Yr > 0 with zero sediment",
+                cw.hydrology.mouthDischargeM3Yr.size() == 2 ? cw.hydrology.mouthDischargeM3Yr[1] : 0.0);
+        const auto crossings = planet::buildPlanetRiverCrossings(cw, 1);
+        bool foundClearOutlet = false;
+        for (const auto& c : *crossings)
+            if (c.reachId == 2 && c.isMarineOutlet && c.dischargeM3Yr == cw.hydrology.mouthDischargeM3Yr[1])
+                foundClearOutlet = true;
+        require(foundClearOutlet, "Gate 6b: RiverCrossingContract exposes clear-water marine outlet");
+    }
+
+    // 6c. 4-class Ferguson & Church (2004) Eq. 4 differential grain-size sorting along a 6-cell
+    //     mountain-to-sea transect: gravel settles upstream before sand, silt, and clay, with
+    //     exact mass conservation (< 1e-13) and 1-vs-4 worker bit-exactness.
+    {
+        auto gt = std::make_shared<grid::IcoGrid>();
+        gt->cells = 6;
+        gt->area = {2.0e10, 2.0e10, 2.0e10, 2.0e10, 2.0e10, 2.0e10};
+        gt->degree = {1, 2, 2, 2, 2, 1};
+        gt->neighbors = {{{1}}, {{0, 2}}, {{1, 3}}, {{2, 4}}, {{3, 5}}, {{4}}};
+        gt->cellEdges = {{{0}}, {{0, 1}}, {{1, 2}}, {{2, 3}}, {{3, 4}}, {{4}}};
+        gt->edges = {
+            {.left = 0, .right = 1, .length = 120'000.0, .distance = 120'000.0},
+            {.left = 1, .right = 2, .length = 120'000.0, .distance = 120'000.0},
+            {.left = 2, .right = 3, .length = 120'000.0, .distance = 120'000.0},
+            {.left = 3, .right = 4, .length = 120'000.0, .distance = 120'000.0},
+            {.left = 4, .right = 5, .length = 120'000.0, .distance = 120'000.0},
+        };
+        gt->meanSpacing = 120'000.0;
+        planet::Planet tr{};
+        tr.grid = gt;
+        tr.ocean.seaLevel = 0.0;
+        tr.ocean.surfaceWater = 1.0e16;
+        tr.ocean.salinity = 35.0;
+        tr.ocean.oceanWet = {0, 0, 0, 0, 0, 1};
+        tr.topography.elevation = {2600.0f, 1500.0f, 650.0f, 180.0f, 25.0f, -300.0f};
+        tr.climate.temperature = {285.0f, 288.0f, 290.0f, 292.0f, 293.0f, 293.0f};
+        tr.climate.precipitation = {2.5f, 0.8f, 0.5f, 0.4f, 0.3f, 0.0f};
+        tr.crust.felsic = {20'000.0 * gt->area[0], 0.0, 0.0, 0.0, 0.0, 0.0};
+        tr.crust.basalt.assign(6, 0.0);
+        tr.crust.sediment.assign(6, 0.0);
+        tr.crust.basaltSediment.assign(6, 0.0);
+        tr.hydrology.freshwaterLevel.assign(6, ocean::DryWaterLevel);
+        tr.hydrology.freshwaterCellM3.assign(6, 0.0);
+        tr.hydrology.riverDischarge.assign(6, 0.0f);
+        tr.hydrology.riverLevel.assign(6, 0.0f);
+        const double initialFelsic = tr.crust.felsic[0];
+        std::vector<tectonics::SurfaceExchange> trEx(6);
+        {
+            auto hctx = planet::planetHydrologyContext(tr);
+            hydrology::erodeSurface(hctx, 1.0e5, trEx);
+        }
+        const auto& wsDep = hydrology::detail::riverWorkspace().depositedLoad;
+        require(wsDep.size() == 6, "Gate 6c: workspace records per-cell 4-class deposition");
+        double totalDepF = 0.0, totalBudgetF = 0.0, totalExDepF = 0.0;
+        std::array<double, 4> classSum{}, classPos{};
+        for (size_t i = 0; i < 6; ++i) {
+            totalDepF += tr.crust.sediment[i];
+            totalBudgetF += tr.hydrology.sedimentBudgetM3[i].totalFelsicM3();
+            totalExDepF += trEx[i].depositedM3[0];
+            require(std::abs(tr.hydrology.sedimentBudgetM3[i].totalFelsicM3() - trEx[i].depositedM3[0])
+                        <= 1.0e-13 * std::max(1.0, trEx[i].depositedM3[0]),
+                    "Gate 6c: per-cell sedimentBudgetM3 matches exact deposited exchange");
+            for (size_t c = 0; c < 4; ++c) {
+                classSum[c] += wsDep[i].felsic[c];
+                classPos[c] += double(i) * wsDep[i].felsic[c];
+            }
+        }
+        const double removedF = initialFelsic - tr.crust.felsic[0];
+        require(removedF > 1.0e10
+                    && std::abs(totalDepF - removedF) / removedF < 1.0e-13
+                    && std::abs(totalBudgetF - removedF) / removedF < 1.0e-13
+                    && std::abs(totalExDepF - removedF) / removedF < 1.0e-13,
+                "Gate 6c: 4-class fluvial transport conserves total sediment mass to < 1e-13",
+                std::abs(totalBudgetF - removedF) / std::max(1.0, removedF));
+        std::array<double, 4> meanReach{};
+        for (size_t c = 0; c < 4; ++c) {
+            require(classSum[c] > 0.0, "Gate 6c: every grain class has positive transported mass");
+            meanReach[c] = classPos[c] / classSum[c];
+        }
+        // Strict downstream fining: gravel settles farthest upstream, then sand, then silt, then clay.
+        require(meanReach[hydrology::detail::GrainGravel] < meanReach[hydrology::detail::GrainSand]
+                    && meanReach[hydrology::detail::GrainSand] < meanReach[hydrology::detail::GrainSilt]
+                    && meanReach[hydrology::detail::GrainSilt] < meanReach[hydrology::detail::GrainClay],
+                "Gate 6c: Ferguson & Church (2004) Eq. 4 sorts gravel < sand < silt < clay downstream",
+                meanReach[hydrology::detail::GrainGravel], meanReach[hydrology::detail::GrainClay]);
+        const double upCoarseShare = tr.hydrology.sedimentBudgetM3[0].volumeM3[0]
+            / std::max(1.0, tr.hydrology.sedimentBudgetM3[0].totalFelsicM3());
+        const double seaCoarseShare = tr.hydrology.sedimentBudgetM3[5].volumeM3[0]
+            / std::max(1.0, tr.hydrology.sedimentBudgetM3[5].totalFelsicM3());
+        require(upCoarseShare > seaCoarseShare + 0.15,
+                "Gate 6c: published sedimentBudgetM3 is coarse-enriched upstream and fine-enriched at sea",
+                upCoarseShare, seaCoarseShare);
+
+        // 1-vs-4 worker bit-exactness of full planet step with 4-class fluvial transport & marine outlets.
+        core::Workers w1(1), w4(4);
+        const auto p1 = planet::seekPlanet(p, p.time + 2.0e5, &w1);
+        const auto p4 = planet::seekPlanet(p, p.time + 2.0e5, &w4);
+        require(p1.hydrology.mouthDischargeM3Yr == p4.hydrology.mouthDischargeM3Yr
+                    && p1.hydrology.sedimentBudgetM3 == p4.hydrology.sedimentBudgetM3,
+                "Gate 6c: 4-class sedimentBudgetM3 and mouthDischargeM3Yr are bit-exact across 1 vs 4 workers");
+    }
 }
 
 // 7. Fjord at fixed sea level: sub-cell coastline preserves allocated V_water(H) and marine connectivity.
