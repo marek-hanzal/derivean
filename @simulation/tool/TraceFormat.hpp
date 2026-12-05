@@ -4,6 +4,9 @@
 #include "ForensicSample.hpp"
 #include "TraceObserver.hpp"
 
+#include <nlohmann/json.hpp>
+
+#include <cmath>
 #include <cstdio>
 #include <string>
 #include <vector>
@@ -50,71 +53,82 @@ struct TraceReport {
     ConservationErrors endCons{};
 };
 
-inline void printStringArrayJson(const std::vector<std::string>& items) {
-    std::printf("[");
-    for (size_t i = 0; i < items.size(); ++i)
-        std::printf("%s\"%s\"", i > 0 ? ", " : "", jsonEscape(items[i]).c_str());
-    std::printf("]");
-}
-
 inline void printTraceJson(const TraceReport& r, const TraceObserver& obs,
                            const std::vector<StepTimelineEntry>& timeline) {
-    std::printf("{\n");
-    std::printf("  \"status\": \"%s\", \"completed\": %s, \"haltReason\": \"%s\",\n",
-                r.completed ? "ok" : "halted", r.completed ? "true" : "false", jsonEscape(r.haltReason).c_str());
-    std::printf("  \"source\": \"%s\", \"stalePhysics\": %s, \"seed\": %llu,\n",
-                jsonEscape(r.sourcePath).c_str(), r.stalePhysicsLoaded ? "true" : "false",
-                static_cast<unsigned long long>(r.seed));
-    std::printf("  \"disabledNodes\": "); printStringArrayJson(r.disabledNodes); std::printf(",\n");
-    std::printf("  \"requestedFromYears\": %.17g, \"requestedToYears\": %.17g, \"requestedSteps\": %d,\n",
-                safeJsonNum(r.requestedFromAge), safeJsonNum(r.requestedToAge), r.requestedSteps);
-    std::printf("  \"startAgeYears\": %.17g, \"endAgeYears\": %.17g, \"residualYears\": %.6g, \"steps\": %d, \"retries\": %d, \"rolledBackAttempts\": %d,\n",
-                safeJsonNum(r.startAge), safeJsonNum(r.endAge), safeJsonNum(r.residualYears),
-                r.committedSteps, r.retries, r.rolledBackAttempts);
-    std::printf("  \"solver\": {\"maxRheoErr\": %.4g, \"maxFlexRes\": %.3e, \"totalCrustSubsteps\": %d, \"maxCrustSubsteps\": %d},\n",
-                safeJsonNum(r.maxRheoErr), safeJsonNum(r.maxFlexRes), r.totalCrustSubsteps, r.maxCrustSubsteps);
-    std::printf("  \"euler\": {\"latDeg\": %.8f, \"lonDeg\": %.8f, \"cell\": %d, \"startElevM\": %.2f, \"endElevM\": %.2f, \"dElevM\": %.2f, \"dFelsicKm\": %.4f, \"dDamage\": %.4f},\n",
-                safeJsonNum(r.latDeg), safeJsonNum(r.lonDeg), r.eulerCell, safeJsonNum(r.eulStart.elevationM),
-                safeJsonNum(r.eulEnd.elevationM), safeJsonNum(r.eulEnd.elevationM - r.eulStart.elevationM),
-                safeJsonNum(r.eulEnd.felsicKm - r.eulStart.felsicKm), safeJsonNum(r.eulEnd.damage - r.eulStart.damage));
-    std::printf("  \"lagrangian\": {\"velocityApprox\": \"per-step-lid-velocity\", \"startLat\": %.6f, \"startLon\": %.6f, \"endLat\": %.6f, \"endLon\": %.6f, \"driftKm\": %.1f, "
-                "\"startElevM\": %.2f, \"endElevM\": %.2f, \"dElevM\": %.2f, \"localTendencyDElevM\": %.2f, \"cellShiftTransportDElevM\": %.2f, "
-                "\"dFelsicKm\": %.4f, \"localTendencyDFelsicKm\": %.4f, \"cellShiftTransportDFelsicKm\": %.4f, "
-                "\"dDamage\": %.4f, \"localTendencyDDamage\": %.4f, \"cellShiftTransportDDamage\": %.4f, "
-                "\"dLandformM\": %.2f, \"localTendencyDLandformM\": %.2f, \"cellShiftTransportDLandformM\": %.2f},\n",
-                safeJsonNum(r.lagStartLat), safeJsonNum(r.lagStartLon), safeJsonNum(r.lagEndLat), safeJsonNum(r.lagEndLon), safeJsonNum(r.driftKm),
-                safeJsonNum(r.lagStart.elevationM), safeJsonNum(r.lagEnd.elevationM), safeJsonNum(r.lagEnd.elevationM - r.lagStart.elevationM),
-                safeJsonNum(r.lagLocalDElev), safeJsonNum(r.lagTransport.dElevM),
-                safeJsonNum(r.lagEnd.felsicKm - r.lagStart.felsicKm), safeJsonNum(r.lagLocalDFelsic), safeJsonNum(r.lagTransport.dFelsicKm),
-                safeJsonNum(r.lagEnd.damage - r.lagStart.damage), safeJsonNum(r.lagLocalDDamage), safeJsonNum(r.lagTransport.dDamage),
-                safeJsonNum(r.lagEnd.landformReliefM - r.lagStart.landformReliefM), safeJsonNum(r.lagLocalDLF), safeJsonNum(r.lagTransport.dLandformM));
-    std::printf("  \"maxConservationErr\": %.3e, \"worstStep\": \"%s\", \"endConservation\": {\"rock\": %.3e, \"water\": %.3e, \"carbon\": %.3e, \"calcium\": %.3e},\n",
-                safeJsonNum(obs.maxConsErr), jsonEscape(obs.worstStep).c_str(),
-                safeJsonNum(r.endCons.rock), safeJsonNum(r.endCons.water), safeJsonNum(r.endCons.carbon), safeJsonNum(r.endCons.calcium));
-    std::printf("  \"stages\": [\n");
-    for (size_t i = 0; i < obs.order.size(); ++i) {
-        const auto& a = obs.accum.at(obs.order[i]);
-        std::printf("    {\"id\": \"%s\", \"parent\": \"%s\", \"sub\": %s, \"calls\": %d, \"ms\": %.3f, "
-                    "\"eulDElevM\": %.2f, \"eulDFelsicKm\": %.4f, \"eulDBasaltKm\": %.4f, \"eulDSedKm\": %.4f, \"eulDDamage\": %.4f, \"eulDLandformM\": %.2f, "
-                    "\"lagDElevM\": %.2f, \"lagDFelsicKm\": %.4f, \"lagDBasaltKm\": %.4f, \"lagDSedKm\": %.4f, \"lagDDamage\": %.4f, \"lagDLandformM\": %.2f, "
-                    "\"maxConsErr\": %.3e}%s\n",
-                    jsonEscape(a.id).c_str(), jsonEscape(a.parent).c_str(), a.isSubStage ? "true" : "false", a.calls, double(a.totalUs) * 1e-3,
-                    safeJsonNum(a.eulDElevM), safeJsonNum(a.eulDFelsicKm), safeJsonNum(a.eulDBasaltKm), safeJsonNum(a.eulDSedKm), safeJsonNum(a.eulDDamage), safeJsonNum(a.eulDLandformM),
-                    safeJsonNum(a.lagDElevM), safeJsonNum(a.lagDFelsicKm), safeJsonNum(a.lagDBasaltKm), safeJsonNum(a.lagDSedKm), safeJsonNum(a.lagDDamage), safeJsonNum(a.lagDLandformM),
-                    safeJsonNum(a.maxConsErr), (i + 1 < obs.order.size()) ? "," : "");
+    using json = nlohmann::ordered_json;
+    const auto num = [](double v) noexcept { return std::isfinite(v) ? v : 0.0; };
+    json stages = json::array();
+    for (const std::string& id : obs.order) {
+        const auto& a = obs.accum.at(id);
+        stages.push_back({
+            {"id", a.id}, {"parent", a.parent}, {"sub", a.isSubStage}, {"calls", a.calls}, {"ms", double(a.totalUs) * 1e-3},
+            {"eulDElevM", num(a.eulDElevM)}, {"eulDFelsicKm", num(a.eulDFelsicKm)}, {"eulDBasaltKm", num(a.eulDBasaltKm)},
+            {"eulDSedKm", num(a.eulDSedKm)}, {"eulDDamage", num(a.eulDDamage)}, {"eulDLandformM", num(a.eulDLandformM)},
+            {"lagDElevM", num(a.lagDElevM)}, {"lagDFelsicKm", num(a.lagDFelsicKm)}, {"lagDBasaltKm", num(a.lagDBasaltKm)},
+            {"lagDSedKm", num(a.lagDSedKm)}, {"lagDDamage", num(a.lagDDamage)}, {"lagDLandformM", num(a.lagDLandformM)},
+            {"maxConsErr", num(a.maxConsErr)},
+        });
     }
-    std::printf("  ],\n  \"timeline\": [\n");
-    for (size_t i = 0; i < timeline.size(); ++i) {
-        const auto& t = timeline[i];
-        std::printf("    {\"step\": %d, \"ageYears\": %.17g, \"dtYears\": %.6g, \"eulDElevM\": %.2f, \"lagCell\": %d, "
-                    "\"lagLat\": %.4f, \"lagLon\": %.4f, \"lagLocalDElevM\": %.2f, \"lagTransportDElevM\": %.2f, "
-                    "\"topStage\": \"%s\", \"topStageDElevM\": %.2f, \"crustSubsteps\": %d, \"consErr\": %.3e}%s\n",
-                    t.step, safeJsonNum(t.ageYears), safeJsonNum(t.dtYears), safeJsonNum(t.eulDElevM), t.lagCell,
-                    safeJsonNum(t.lagLatDeg), safeJsonNum(t.lagLonDeg), safeJsonNum(t.lagLocalDElevM), safeJsonNum(t.lagTransportDElevM),
-                    jsonEscape(t.topStage).c_str(), safeJsonNum(t.topStageDElevM), t.crustSubsteps, safeJsonNum(t.consErr),
-                    (i + 1 < timeline.size()) ? "," : "");
+    json tl = json::array();
+    for (const auto& t : timeline) {
+        tl.push_back({
+            {"step", t.step}, {"ageYears", num(t.ageYears)}, {"dtYears", num(t.dtYears)},
+            {"eulDElevM", num(t.eulDElevM)}, {"lagCell", t.lagCell},
+            {"lagLat", num(t.lagLatDeg)}, {"lagLon", num(t.lagLonDeg)},
+            {"lagLocalDElevM", num(t.lagLocalDElevM)}, {"lagTransportDElevM", num(t.lagTransportDElevM)},
+            {"topStage", t.topStage}, {"topStageDElevM", num(t.topStageDElevM)},
+            {"crustSubsteps", t.crustSubsteps}, {"consErr", num(t.consErr)},
+        });
     }
-    std::printf("  ]\n}\n");
+    const json j = {
+        {"status", r.completed ? "ok" : "halted"},
+        {"completed", r.completed},
+        {"haltReason", r.haltReason},
+        {"source", r.sourcePath},
+        {"stalePhysics", r.stalePhysicsLoaded},
+        {"seed", r.seed},
+        {"disabledNodes", r.disabledNodes},
+        {"requestedFromYears", num(r.requestedFromAge)},
+        {"requestedToYears", num(r.requestedToAge)},
+        {"requestedSteps", r.requestedSteps},
+        {"startAgeYears", num(r.startAge)},
+        {"endAgeYears", num(r.endAge)},
+        {"residualYears", num(r.residualYears)},
+        {"steps", r.committedSteps},
+        {"retries", r.retries},
+        {"rolledBackAttempts", r.rolledBackAttempts},
+        {"solver", {
+            {"maxRheoErr", num(r.maxRheoErr)}, {"maxFlexRes", num(r.maxFlexRes)},
+            {"totalCrustSubsteps", r.totalCrustSubsteps}, {"maxCrustSubsteps", r.maxCrustSubsteps},
+        }},
+        {"euler", {
+            {"latDeg", num(r.latDeg)}, {"lonDeg", num(r.lonDeg)}, {"cell", r.eulerCell},
+            {"startElevM", num(r.eulStart.elevationM)}, {"endElevM", num(r.eulEnd.elevationM)},
+            {"dElevM", num(r.eulEnd.elevationM - r.eulStart.elevationM)},
+            {"dFelsicKm", num(r.eulEnd.felsicKm - r.eulStart.felsicKm)},
+            {"dDamage", num(r.eulEnd.damage - r.eulStart.damage)},
+        }},
+        {"lagrangian", {
+            {"velocityApprox", "per-step-lid-velocity"},
+            {"startLat", num(r.lagStartLat)}, {"startLon", num(r.lagStartLon)},
+            {"endLat", num(r.lagEndLat)}, {"endLon", num(r.lagEndLon)}, {"driftKm", num(r.driftKm)},
+            {"startElevM", num(r.lagStart.elevationM)}, {"endElevM", num(r.lagEnd.elevationM)},
+            {"dElevM", num(r.lagEnd.elevationM - r.lagStart.elevationM)},
+            {"localTendencyDElevM", num(r.lagLocalDElev)}, {"cellShiftTransportDElevM", num(r.lagTransport.dElevM)},
+            {"dFelsicKm", num(r.lagEnd.felsicKm - r.lagStart.felsicKm)},
+            {"localTendencyDFelsicKm", num(r.lagLocalDFelsic)}, {"cellShiftTransportDFelsicKm", num(r.lagTransport.dFelsicKm)},
+            {"dDamage", num(r.lagEnd.damage - r.lagStart.damage)},
+            {"localTendencyDDamage", num(r.lagLocalDDamage)}, {"cellShiftTransportDDamage", num(r.lagTransport.dDamage)},
+            {"dLandformM", num(r.lagEnd.landformReliefM - r.lagStart.landformReliefM)},
+            {"localTendencyDLandformM", num(r.lagLocalDLF)}, {"cellShiftTransportDLandformM", num(r.lagTransport.dLandformM)},
+        }},
+        {"maxConservationErr", num(obs.maxConsErr)},
+        {"worstStep", obs.worstStep},
+        {"endConservation", {{"rock", num(r.endCons.rock)}, {"water", num(r.endCons.water)}, {"carbon", num(r.endCons.carbon)}, {"calcium", num(r.endCons.calcium)}}},
+        {"stages", std::move(stages)},
+        {"timeline", std::move(tl)},
+    };
+    std::puts(j.dump(2).c_str());
 }
 
 inline void printTraceText(const TraceReport& r, const TraceObserver& obs) {

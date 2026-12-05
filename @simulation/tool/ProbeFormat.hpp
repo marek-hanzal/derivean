@@ -6,6 +6,9 @@
 #include "terrain/type/TerrainBreakdown.hpp"
 #include "terrain/type/TerrainColumn.hpp"
 
+#include <nlohmann/json.hpp>
+
+#include <cmath>
 #include <cstdio>
 #include <string>
 #include <vector>
@@ -74,66 +77,83 @@ struct ProbeReport {
 };
 
 inline void printProbeJson(const ProbeReport& r) {
+    using json = nlohmann::ordered_json;
+    const auto num = [](double v) noexcept { return std::isfinite(v) ? v : 0.0; };
     const double cellResidual = r.bd.hasColumnLoad ? (r.bd.dominantCellElevM - r.bd.columnLoadAiryM) : 0.0;
     const double triResidual = r.bd.hasColumnLoad ? (r.bd.macroElevationM - r.bd.triAiryM) : 0.0;
     const int cell = r.bd.dominantCell;
     const bool hasFabric = cell >= 0 && size_t(cell) < r.planet.tectonics.fabric.cells.size();
-    std::printf("{\n");
-    std::printf("  \"status\": \"%s\", \"completed\": %s, \"haltReason\": \"%s\",\n",
-                r.completed ? "ok" : "halted", r.completed ? "true" : "false", jsonEscape(r.haltReason).c_str());
-    std::printf("  \"source\": \"%s\", \"stalePhysics\": %s, \"seed\": %llu,\n",
-                jsonEscape(r.loaded.sourcePath).c_str(), r.loaded.stalePhysicsLoaded ? "true" : "false",
-                static_cast<unsigned long long>(r.planet.seed));
-    std::printf("  \"requestedAgeYears\": %.17g, \"committedAgeYears\": %.17g, \"residualYears\": %.6g,\n",
-                safeJsonNum(r.requestedAgeYears), safeJsonNum(r.planet.time), safeJsonNum(r.residualYears));
-    std::printf("  \"target\": {\"latDeg\": %.8f, \"lonDeg\": %.8f, \"cell\": %d},\n", safeJsonNum(r.latDeg), safeJsonNum(r.lonDeg), cell);
-    std::printf("  \"conservation\": {\"rock\": %.3e, \"water\": %.3e, \"carbon\": %.3e, \"calcium\": %.3e},\n",
-                safeJsonNum(r.cons.rock), safeJsonNum(r.cons.water), safeJsonNum(r.cons.carbon), safeJsonNum(r.cons.calcium));
-    std::printf("  \"cell\": {\"elevM\": %.2f, \"seaLevelM\": %.2f, \"elevAslM\": %.2f, \"oceanWet\": %s, "
-                "\"felsicKm\": %.3f, \"basaltKm\": %.3f, \"sedimentKm\": %.3f, \"basaltSedKm\": %.3f, "
-                "\"magmaticKm\": %.3f, \"alteredKm\": %.3f, \"iceM\": %.2f, \"lidKm\": %.2f, "
-                "\"speedCmYr\": %.3f, \"divPerYr\": %.3e, \"strainPerS\": %.3e, \"damage\": %.4f, "
-                "\"arcSupplyKm\": %.3f, \"mantleTempK\": %.1f, \"dynamicTopoM\": %.2f, \"landformReliefM\": %.2f},\n",
-                safeJsonNum(r.cellSample.elevationM), safeJsonNum(r.cellSample.seaLevelM), safeJsonNum(r.cellSample.elevAslM), r.cellSample.oceanWet ? "true" : "false",
-                safeJsonNum(r.cellSample.felsicKm), safeJsonNum(r.cellSample.basaltKm), safeJsonNum(r.cellSample.sedimentKm), safeJsonNum(r.cellSample.basaltSedimentKm),
-                safeJsonNum(r.cellSample.magmaticKm), safeJsonNum(r.cellSample.alteredKm), safeJsonNum(r.cellSample.iceM), safeJsonNum(r.cellSample.lidM * 1e-3),
-                safeJsonNum(r.cellSample.speedCmYr), safeJsonNum(r.cellSample.divergencePerYr), safeJsonNum(r.cellSample.strainRatePerS), safeJsonNum(r.cellSample.damage),
-                safeJsonNum(r.cellSample.arcSupply), safeJsonNum(r.cellSample.mantleTempK), safeJsonNum(r.cellSample.dynamicTopoM), safeJsonNum(r.cellSample.landformReliefM));
-    std::printf("  \"terrainBreakdown\": {\"macroElevM\": %.2f, \"dominantCellElevM\": %.2f, \"compactedSedM\": %.2f, "
-                "\"lfDFelsicM\": %.2f, \"lfDBasaltM\": %.2f, \"lfDCoverM\": %.2f, \"impactOffsetM\": %.2f, \"glacierIceM\": %.2f, "
-                "\"volcanicOffsetM\": %.2f, \"riverDepthM\": %.2f, \"finalGroundM\": %.2f, \"sumErrM\": %.3e, "
-                "\"cellAiryM\": %.2f, \"triAiryM\": %.2f, \"cellNonAiryResidualM\": %.2f, \"triNonAiryResidualM\": %.2f, "
-                "\"basaltDensityKgM3\": %.1f, \"continental\": %s},\n",
-                safeJsonNum(r.bd.macroElevationM), safeJsonNum(r.bd.dominantCellElevM), safeJsonNum(r.bd.compactedSedimentM),
-                safeJsonNum(r.bd.landformDFelsicM), safeJsonNum(r.bd.landformDBasaltM), safeJsonNum(r.bd.landformDCoverM),
-                safeJsonNum(r.bd.impactOffsetM), safeJsonNum(r.bd.glacierIceM), safeJsonNum(r.bd.volcanicDepositOffsetM),
-                safeJsonNum(r.bd.riverDepthM), safeJsonNum(r.bd.finalGroundM), safeJsonNum(r.sumErrM),
-                safeJsonNum(r.bd.columnLoadAiryM), safeJsonNum(r.bd.triAiryM), safeJsonNum(cellResidual), safeJsonNum(triResidual),
-                safeJsonNum(r.bd.columnLoadBasaltDensityKgM3), r.bd.columnLoadContinental ? "true" : "false");
-    std::printf("  \"ring1\": {\"count\": %d, \"minElevM\": %.2f, \"meanElevM\": %.2f, \"maxElevM\": %.2f, \"spikeDevM\": %.2f, \"nyquistFlips\": %d, \"maxFelsicKm\": %.2f, \"maxStrainPerS\": %.3e},\n",
-                r.ring1.count, safeJsonNum(r.ring1.minElevM), safeJsonNum(r.ring1.meanElevM), safeJsonNum(r.ring1.maxElevM),
-                safeJsonNum(r.ring1.spikeDevM), r.ring1.nyquistFlips, safeJsonNum(r.ring1.maxFelsicKm), safeJsonNum(r.ring1.maxStrainPerS));
-    std::printf("  \"ring2\": {\"count\": %d, \"minElevM\": %.2f, \"meanElevM\": %.2f, \"maxElevM\": %.2f, \"spikeDevM\": %.2f, \"maxFelsicKm\": %.2f},\n",
-                r.ring2.count, safeJsonNum(r.ring2.minElevM), safeJsonNum(r.ring2.meanElevM), safeJsonNum(r.ring2.maxElevM),
-                safeJsonNum(r.ring2.spikeDevM), safeJsonNum(r.ring2.maxFelsicKm));
-    std::printf("  \"radiusPatch\": {\"radiusKm\": %.1f, \"count\": %d, \"minElevM\": %.2f, \"meanElevM\": %.2f, \"maxElevM\": %.2f, \"maxFelsicKm\": %.2f},\n",
-                safeJsonNum(r.radiusKm), r.radiusPatch.count, safeJsonNum(r.radiusPatch.minElevM), safeJsonNum(r.radiusPatch.meanElevM),
-                safeJsonNum(r.radiusPatch.maxElevM), safeJsonNum(r.radiusPatch.maxFelsicKm));
-    std::printf("  \"nearbyFaults\": %d,\n", r.nearbyFaults);
+
+    json j = {
+        {"status", r.completed ? "ok" : "halted"},
+        {"completed", r.completed},
+        {"haltReason", r.haltReason},
+        {"source", r.loaded.sourcePath},
+        {"stalePhysics", r.loaded.stalePhysicsLoaded},
+        {"seed", r.planet.seed},
+        {"requestedAgeYears", num(r.requestedAgeYears)},
+        {"committedAgeYears", num(r.planet.time)},
+        {"residualYears", num(r.residualYears)},
+        {"target", {{"latDeg", num(r.latDeg)}, {"lonDeg", num(r.lonDeg)}, {"cell", cell}}},
+        {"conservation", {{"rock", num(r.cons.rock)}, {"water", num(r.cons.water)}, {"carbon", num(r.cons.carbon)}, {"calcium", num(r.cons.calcium)}}},
+        {"cell", {
+            {"elevM", num(r.cellSample.elevationM)}, {"seaLevelM", num(r.cellSample.seaLevelM)},
+            {"elevAslM", num(r.cellSample.elevAslM)}, {"oceanWet", r.cellSample.oceanWet},
+            {"felsicKm", num(r.cellSample.felsicKm)}, {"basaltKm", num(r.cellSample.basaltKm)},
+            {"sedimentKm", num(r.cellSample.sedimentKm)}, {"basaltSedKm", num(r.cellSample.basaltSedimentKm)},
+            {"magmaticKm", num(r.cellSample.magmaticKm)}, {"alteredKm", num(r.cellSample.alteredKm)},
+            {"iceM", num(r.cellSample.iceM)}, {"lidKm", num(r.cellSample.lidM * 1e-3)},
+            {"speedCmYr", num(r.cellSample.speedCmYr)}, {"divPerYr", num(r.cellSample.divergencePerYr)},
+            {"strainPerS", num(r.cellSample.strainRatePerS)}, {"damage", num(r.cellSample.damage)},
+            {"arcSupplyKm", num(r.cellSample.arcSupply)}, {"mantleTempK", num(r.cellSample.mantleTempK)},
+            {"dynamicTopoM", num(r.cellSample.dynamicTopoM)}, {"landformReliefM", num(r.cellSample.landformReliefM)},
+        }},
+        {"terrainBreakdown", {
+            {"macroElevM", num(r.bd.macroElevationM)}, {"dominantCellElevM", num(r.bd.dominantCellElevM)},
+            {"compactedSedM", num(r.bd.compactedSedimentM)}, {"lfDFelsicM", num(r.bd.landformDFelsicM)},
+            {"lfDBasaltM", num(r.bd.landformDBasaltM)}, {"lfDCoverM", num(r.bd.landformDCoverM)},
+            {"impactOffsetM", num(r.bd.impactOffsetM)}, {"glacierIceM", num(r.bd.glacierIceM)},
+            {"volcanicOffsetM", num(r.bd.volcanicDepositOffsetM)}, {"riverDepthM", num(r.bd.riverDepthM)},
+            {"finalGroundM", num(r.bd.finalGroundM)}, {"sumErrM", num(r.sumErrM)},
+            {"cellAiryM", num(r.bd.columnLoadAiryM)}, {"triAiryM", num(r.bd.triAiryM)},
+            {"cellNonAiryResidualM", num(cellResidual)}, {"triNonAiryResidualM", num(triResidual)},
+            {"basaltDensityKgM3", num(r.bd.columnLoadBasaltDensityKgM3)}, {"continental", r.bd.columnLoadContinental},
+        }},
+        {"ring1", {
+            {"count", r.ring1.count}, {"minElevM", num(r.ring1.minElevM)}, {"meanElevM", num(r.ring1.meanElevM)},
+            {"maxElevM", num(r.ring1.maxElevM)}, {"spikeDevM", num(r.ring1.spikeDevM)},
+            {"nyquistFlips", r.ring1.nyquistFlips}, {"maxFelsicKm", num(r.ring1.maxFelsicKm)},
+            {"maxStrainPerS", num(r.ring1.maxStrainPerS)},
+        }},
+        {"ring2", {
+            {"count", r.ring2.count}, {"minElevM", num(r.ring2.minElevM)}, {"meanElevM", num(r.ring2.meanElevM)},
+            {"maxElevM", num(r.ring2.maxElevM)}, {"spikeDevM", num(r.ring2.spikeDevM)}, {"maxFelsicKm", num(r.ring2.maxFelsicKm)},
+        }},
+        {"radiusPatch", {
+            {"radiusKm", num(r.radiusKm)}, {"count", r.radiusPatch.count}, {"minElevM", num(r.radiusPatch.minElevM)},
+            {"meanElevM", num(r.radiusPatch.meanElevM)}, {"maxElevM", num(r.radiusPatch.maxElevM)}, {"maxFelsicKm", num(r.radiusPatch.maxFelsicKm)},
+        }},
+        {"nearbyFaults", r.nearbyFaults},
+    };
     if (hasFabric) {
         const auto& cf = r.planet.tectonics.fabric.cells[size_t(cell)];
-        std::printf("  \"fabric\": {\"regime\": \"%s\", \"anisotropy\": %.4f, \"burialM\": %.1f, \"peakBurialM\": %.1f, \"peakTempK\": %.1f, \"exhumM\": %.1f},\n",
-                    regimeName(cf.regime), safeJsonNum(cf.anisotropy), safeJsonNum(cf.currentBurialM),
-                    safeJsonNum(cf.peakBurialM), safeJsonNum(cf.peakTempK), safeJsonNum(cf.cumulativeExhumationM));
+        j["fabric"] = {
+            {"regime", regimeName(cf.regime)}, {"anisotropy", num(cf.anisotropy)},
+            {"burialM", num(cf.currentBurialM)}, {"peakBurialM", num(cf.peakBurialM)},
+            {"peakTempK", num(cf.peakTempK)}, {"exhumM", num(cf.cumulativeExhumationM)},
+        };
     }
-    std::printf("  \"strata\": [");
+    json strata = json::array();
     for (uint8_t s = 0; s < r.col.strataCount; ++s) {
         const auto& u0 = r.col.strata[s];
-        std::printf("%s{\"lithology\": \"%s\", \"thicknessM\": %.2f, \"ageGyr\": %.4f, \"dipDeg\": %.1f, \"competence\": %.3f}",
-                    s > 0 ? ", " : "", lithologyName(u0.lithology), safeJsonNum(u0.thicknessM),
-                    safeJsonNum(u0.depositionAgeYears * 1e-9), safeJsonNum(u0.beddingDipRad * kRadToDeg), safeJsonNum(u0.competence));
+        strata.push_back({
+            {"lithology", lithologyName(u0.lithology)}, {"thicknessM", num(u0.thicknessM)},
+            {"ageGyr", num(u0.depositionAgeYears * 1e-9)}, {"dipDeg", num(u0.beddingDipRad * kRadToDeg)},
+            {"competence", num(u0.competence)},
+        });
     }
-    std::printf("]\n}\n");
+    j["strata"] = std::move(strata);
+    std::puts(j.dump(2).c_str());
 }
 
 inline void printProbeText(const ProbeReport& r) {

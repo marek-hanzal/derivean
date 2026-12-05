@@ -40,23 +40,6 @@ inline void unitToLatLon(geometry::Vec3 u, double& latDeg, double& lonDeg) noexc
     lonDeg = std::atan2(n.y, n.x) * kRadToDeg;
 }
 
-inline std::string jsonEscape(std::string_view s) {
-    std::string out;
-    out.reserve(s.size() + 8);
-    for (unsigned char c : s) {
-        if (c == '\\') out += "\\\\";
-        else if (c == '"') out += "\\\"";
-        else if (c == '\n') out += "\\n";
-        else if (c == '\r') out += "\\r";
-        else if (c == '\t') out += "\\t";
-        else if (c < 0x20) { char buf[8]; std::snprintf(buf, sizeof(buf), "\\u%04x", unsigned(c)); out += buf; }
-        else out.push_back(char(c));
-    }
-    return out;
-}
-
-inline double safeJsonNum(double v) noexcept { return std::isfinite(v) ? v : 0.0; }
-
 inline bool parseStrictDouble(const std::string& s, double& out) noexcept {
     if (s.empty()) return false;
     char* end = nullptr;

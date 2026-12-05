@@ -7,6 +7,7 @@ if os.scriptdir() == os.projectdir() then
     set_languages("cxx20")
     set_exceptions("cxx")
     add_rules("mode.release", "mode.debug")
+    add_requires("nlohmann_json 3.12.0")
     if is_plat("windows") then
         if is_host("windows") then
             set_toolchains("clang-cl")
@@ -127,3 +128,4 @@ target("terra")
     end
     add_files("tool/**.cpp")
     add_deps("derivean-simulation")
+    if os.scriptdir() == os.projectdir() then add_packages("nlohmann_json") end
