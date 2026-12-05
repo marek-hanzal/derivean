@@ -34,6 +34,9 @@ struct GlaciologyContext {
     double mantlePotentialKelvin{};
     bool localSurface{false};
     int maxSiaCgIters{192};                  // Jacobi-PCG iteration budget for implicit SIA step
+    double obliquityRad{0.4070205024184038}; // rad, orbital obliquity (Berger 1978 mean default)
+    double eccentricity{0.0};                // orbital eccentricity e
+    double precessionPhaseRad{0.0};          // rad, climatic precession longitude varpi
 };
 
 // Advances continental ice-sheet mass balance, conservative SIA flow, marine calving,

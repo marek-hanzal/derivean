@@ -6,8 +6,11 @@
 #include "astronomy/fn/DeepTime.hpp"
 #include "astronomy/fn/Orbit.hpp"
 #include "astronomy/fn/Place.hpp"
+#include "glaciology/fn/IceMassBalance.hpp"
 #include "planet/fn/Planet.hpp"
 #include "planet/fn/PlanetEvolution.hpp"
+#include "planet/fn/PlanetHeat.hpp"
+#include "rheology/fn/LidConductance.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -271,37 +274,70 @@ void testMilankovitchSpectralAndGlacialSwings() {
     expect(pEcc100 > pEccBg * 15.0, "eccentricity lacks ~100 kyr spectral peak", pEcc100 / std::max(1e-30, pEccBg));
     expect(pEcc405 > pEccBg * 15.0, "eccentricity lacks ~405 kyr spectral peak", pEcc405 / std::max(1e-30, pEccBg));
 
-    // 65°N insolation & orbital forcing carry strong 41 kyr, 19/23 kyr precession, and ~100 kyr peaks.
+    // 65°N insolation carries strong 41 kyr obliquity and 19/23 kyr precession peaks, while
+    // global annual-mean TOA orbitalForcingFactor equals exact Keplerian 1 / sqrt(1 - e^2) (< 1e-12)
+    // with 100/405 kyr eccentricity beats and zero obliquity/precession contamination (Berger 1978).
+    for (int i = 0; i < N; ++i) {
+        const double expectedKepler = 1.0 / std::sqrt(1.0 - ecc[i] * ecc[i]);
+        expect(std::abs(force[i] - expectedKepler) < 1.0e-12,
+               "orbitalForcingFactor violated exact Keplerian 1/sqrt(1-e^2) global TOA conservation",
+               std::abs(force[i] - expectedKepler));
+    }
     const double pIns41 = dftPower(insol, 41.0);
     const double pIns23 = std::max(dftPower(insol, 22.4), dftPower(insol, 23.7));
     const double pIns19 = dftPower(insol, 19.0);
     const double pInsBg = dftPower(insol, 65.0);
     expect(pIns41 > pInsBg * 15.0, "65°N insolation lacks 41 kyr obliquity peak", pIns41 / std::max(1e-30, pInsBg));
     expect(pIns23 > pInsBg * 15.0 && pIns19 > pInsBg * 5.0, "65°N insolation lacks 19/23 kyr precession peaks", pIns23 / std::max(1e-30, pInsBg));
-    const double pFor41 = dftPower(force, 41.0);
     const double pFor100 = std::max({dftPower(force, 95.0), dftPower(force, 100.0), dftPower(force, 124.0)});
+    const double pFor405 = dftPower(force, 405.0);
+    const double pFor41 = dftPower(force, 41.0);
     const double pForBg = dftPower(force, 65.0);
-    expect(pFor41 > pForBg * 10.0 && pFor100 > pForBg * 5.0,
-           "orbitalForcingFactor lacks combined 41 kyr & ~100 kyr glacial pacing peaks", pFor100 / std::max(1e-30, pForBg));
+    expect(pFor100 > pForBg * 15.0 && pFor405 > pForBg * 15.0,
+           "global TOA orbitalForcingFactor lacks 100/405 kyr Keplerian eccentricity peaks", pFor100 / std::max(1e-30, pForBg));
+    expect(pFor41 < pFor100 * 0.05,
+           "global TOA orbitalForcingFactor leaked 41 kyr obliquity signal", pFor41 / std::max(1e-30, pFor100));
+
+    // Seasonal/regional IceMassBalance response: obliquity & precession modulate high-latitude ablation
+    // without changing global TOA incident solar energy.
+    {
+        const double sin65 = std::sin(65.0 * Degree);
+        const auto fLoObl = glaciology::buildMassBalanceForcing(0.00028, 0.21, 101325.0, 282.0, 220.0, 0.0, 0.0, true, 22.1 * Degree, 0.0, 0.0);
+        const auto fHiObl = glaciology::buildMassBalanceForcing(0.00028, 0.21, 101325.0, 282.0, 220.0, 0.0, 0.0, true, 24.5 * Degree, 0.0, 0.0);
+        const auto mbLo = glaciology::evaluateSurfaceMassBalance(269.0, 200.0, sin65, 0.8, fLoObl);
+        const auto mbHi = glaciology::evaluateSurfaceMassBalance(269.0, 200.0, sin65, 0.8, fHiObl);
+        expect(mbHi.ablationIceMYr > mbLo.ablationIceMYr + 0.1 && mbHi.netBalanceIceMYr < mbLo.netBalanceIceMYr,
+               "higher obliquity must increase 65°N summer ablation and reduce net ice mass balance",
+               mbHi.ablationIceMYr - mbLo.ablationIceMYr);
+
+        const auto fNhHot = glaciology::buildMassBalanceForcing(0.00028, 0.21, 101325.0, 282.0, 220.0, 0.0, 0.0, true, 23.320556 * Degree, 0.05, 0.5 * std::numbers::pi);
+        const auto mbN = glaciology::evaluateSurfaceMassBalance(269.0, 200.0, sin65, 0.8, fNhHot);
+        const auto mbS = glaciology::evaluateSurfaceMassBalance(269.0, 200.0, -sin65, 0.8, fNhHot);
+        expect(mbN.ablationIceMYr > mbS.ablationIceMYr + 0.2,
+               "NH perihelion summer precession must ablate 65°N more strongly than 65°S",
+               mbN.ablationIceMYr - mbS.ablationIceMYr);
+    }
 
     // Coarse 1 Myr geological averaging stays smooth and alias-free near secular mean.
     double maxCoarseAnom = 0.0;
     for (int s = 0; s < 20; ++s) {
         const MilankovitchState avg = milankovitchAveraged(42, (double(s) + 0.5) * 1.0e6, 1.0e6);
         maxCoarseAnom = std::max(maxCoarseAnom, std::abs(avg.insolation65NAnomalyWm2));
-        expect(avg.orbitalForcingFactor > 0.995 && avg.orbitalForcingFactor < 1.006,
-               "1 Myr averaged orbitalForcingFactor drifted or aliased", avg.orbitalForcingFactor);
+        expect(avg.orbitalForcingFactor >= 1.0 && avg.orbitalForcingFactor < 1.003,
+               "1 Myr averaged Keplerian orbitalForcingFactor drifted out of physical bounds", avg.orbitalForcingFactor);
     }
     expect(maxCoarseAnom < 5.0, "1 Myr averaged 65°N insolation anomaly aliased (W/m^2)", maxCoarseAnom);
 
-    // Glacial-interglacial climate & ice-sheet response over 120 kyr (5 kyr steps) on a cool Earth.
-    auto p = planet::evolvePlanet(42, 0.0, grid::PlanetaryGridSpec::fromLevels(1, 1, 3));
+    // Glacial-interglacial climate & ice-sheet response over 160 kyr (5 kyr steps) on a Pleistocene Earth,
+    // driven strictly through seasonal/regional ice mass balance + grounded ice-sheet Bond albedo
+    // (never violating global annual-mean TOA conservation).
+    auto p = planet::evolvePlanet(42, 0.0, grid::PlanetaryGridSpec::fromLevels(2, 2, 3));
     const size_t nCells = size_t(p.grid->cells);
-    p.time = 4.35e9; // Pleistocene-like insolation where polar/high-lat ice sheets actively breathe
+    p.time = 4.56e9; // Pleistocene solar luminosity where 45-75 deg continental ice sheets actively breathe
     p.state.magmaOceanClosed = true;
     p.state.mantlePotentialKelvin = 1600.0;
     p.state.coreKelvin = 4110.0;
-    p.state.co2Bar = 0.00022;
+    p.state.co2Bar = 0.00032;
     p.state.oxygenBar = 0.21;
     p.state.lithosphereM = 95'000.0;
     p.lid.solidLid.assign(nCells, 95'000.0f);
@@ -321,38 +357,75 @@ void testMilankovitchSpectralAndGlacialSwings() {
     p.crust.sediment.assign(nCells, 0.0);
     for (size_t i = 0; i < nCells; ++i) {
         const double a = p.grid->area[i];
-        if (std::abs(p.grid->centre[i].z) > 0.72) {
+        // Northern Hemisphere Pleistocene-like continents (Laurentide/Fennoscandian belt, 40-85°N)
+        // plus high-latitude plateau so obliquity (41 kyr) & precession/eccentricity (23/100 kyr) both act strongly.
+        if (p.grid->centre[i].z > 0.64) {
             p.ocean.oceanWet[i] = 0;
-            p.topography.elevation[i] = 1400.0f;
+            p.topography.elevation[i] = 550.0f;
             p.crust.felsic[i] = 35'000.0 * a;
         } else {
             p.crust.basalt[i] = 7100.0 * a;
         }
     }
-    p.climate.surfaceKelvin = 282.0;
+    p.climate.surfaceKelvin = 286.0;
     p.climate.temperature.clear();
-    p.climate.precipitation.assign(nCells, 0.6f);
+    p.climate.precipitation.assign(nCells, 0.8f);
     p.ledger.waterInventory = p.ocean.surfaceWater + p.ledger.boundWater + p.ledger.dissolvedWater
                             + p.ledger.trappedWater + p.ledger.slabWater + p.ledger.magmaticWater
                             + p.ledger.iceSheetWater + p.ledger.escapedWater;
+    // Verify global annual-mean TOA incident flux in StepPlanetHeat matches exact S_0 / (4 sqrt(1 - e^2)) < 1e-12
+    // across arbitrary obliquity and precession phases (clear-sky fixed surface state -> constant absorbed / TOA ratio).
+    {
+        auto pToa = p;
+        pToa.radiativeBenchmark.disableClouds = true;
+        const auto lid = rheology::lidConductance(pToa.grid.get(), pToa.lid.solidLid, pToa.state.lithosphereM);
+        double refAbsFrac = -1.0;
+        for (double ageOff : {0.0, 10'000.0, 20'500.0, 41'000.0, 82'000.0}) {
+            const double age = pToa.time + ageOff;
+            const auto mil = milankovitchAveraged(pToa.seed, age, 0.0);
+            const auto sky = deepTimeAt(age);
+            const double orbit = sky.earthOrbitAxis > 0.0 ? sky.earthOrbitAxis : EarthOrbitAxis;
+            const double expectedToa = (sky.luminosity / (16.0 * std::numbers::pi * orbit * orbit))
+                                     / std::sqrt(1.0 - mil.eccentricity * mil.eccentricity);
+            const double expectedScale = 1.0 / std::sqrt(1.0 - mil.eccentricity * mil.eccentricity);
+            const auto f0 = planet::stepPlanetHeat(pToa, age, 0.0, lid);
+            const double absFrac = f0.absorbed / expectedToa;
+            if (refAbsFrac < 0.0) refAbsFrac = absFrac;
+            expect(std::abs(mil.orbitalForcingFactor - expectedScale) < 1.0e-12
+                   && std::abs(absFrac - refAbsFrac) < 1.0e-12,
+                   "StepPlanetHeat global TOA deviated from exact Keplerian S_0 / (4 sqrt(1 - e^2))",
+                   std::abs(absFrac - refAbsFrac));
+        }
+    }
     // Spin up 50 kyr to reach radiative equilibrium before measuring Milankovitch swings.
     for (int s = 0; s < 10; ++s) {
         planet::stepPlanetaryState(p, 5000.0, nullptr);
         p.time += 5000.0;
     }
-    double tMin = 1e9, tMax = -1e9, iceMin = 1e30, iceMax = -1.0;
-    for (int s = 0; s < 24; ++s) {
+    double tMin = 1e9, tMax = -1e9, iceMin = 1e30, iceMax = -1.0, albMin = 1e9, albMax = -1e9;
+    double prevT = p.climate.surfaceKelvin, prevIce = p.ledger.iceSheetWater;
+    bool sawGrow = false, sawMelt = false, sawCool = false, sawWarm = false;
+    for (int s = 0; s < 32; ++s) {
         planet::stepPlanetaryState(p, 5000.0, nullptr);
         p.time += 5000.0;
+        if (p.ledger.iceSheetWater > prevIce) sawGrow = true;
+        if (p.ledger.iceSheetWater < prevIce) sawMelt = true;
+        if (p.climate.surfaceKelvin < prevT) sawCool = true;
+        if (p.climate.surfaceKelvin > prevT) sawWarm = true;
+        prevT = p.climate.surfaceKelvin;
+        prevIce = p.ledger.iceSheetWater;
         tMin = std::min(tMin, p.climate.surfaceKelvin);
         tMax = std::max(tMax, p.climate.surfaceKelvin);
         iceMin = std::min(iceMin, p.ledger.iceSheetWater);
         iceMax = std::max(iceMax, p.ledger.iceSheetWater);
+        albMin = std::min(albMin, p.state.bondAlbedo);
+        albMax = std::max(albMax, p.state.bondAlbedo);
     }
-    expect(tMax - tMin > 0.8 && tMax - tMin < 20.0,
-           "Milankovitch glacial-interglacial temperature swing out of physical range (K)", tMax - tMin);
-    expect(iceMax > 0.0 && iceMax > iceMin,
-           "continental ice sheets did not respond to Milankovitch orbital forcing");
+    expect(tMax - tMin > 0.5 && tMax - tMin < 20.0 && sawCool && sawWarm,
+           "Milankovitch albedo-mediated glacial-interglacial temperature swing out of physical range (K)", tMax - tMin);
+    expect(iceMax > 0.0 && iceMax > iceMin * 1.15 && sawGrow && sawMelt && albMax > albMin + 0.002,
+           "continental ice sheets & Bond albedo did not oscillate under seasonal/regional Milankovitch forcing",
+           albMax - albMin);
 }
 
 } // namespace

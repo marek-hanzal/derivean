@@ -13,6 +13,9 @@ struct MassBalanceForcing {
     double refElevationM{};
     double surfaceThermalResponse{};
     bool hasOcean{false};
+    double obliquityRad{0.4070205024184038}; // rad, secular mean obliquity 23.320556 deg (Berger 1978)
+    double eccentricity{0.0};                // orbital eccentricity e for seasonal precession forcing
+    double precessionPhaseRad{0.0};          // rad, climatic precession longitude varpi
 };
 
 struct SurfaceMassBalance {
@@ -26,7 +29,10 @@ struct SurfaceMassBalance {
 MassBalanceForcing buildMassBalanceForcing(double co2Bar, double oxygenBar, double surfacePressurePa,
                                            double surfaceKelvin, double tropopauseKelvin,
                                            double refElevationM, double surfaceThermalResponse,
-                                           bool hasOcean);
+                                           bool hasOcean,
+                                           double obliquityRad = 0.4070205024184038,
+                                           double eccentricity = 0.0,
+                                           double precessionPhaseRad = 0.0);
 
 // Unified bare-bed air temperature (K), matching weather/fn/ClimateTemperature.cpp (North 1975 + moist/dry lapse).
 double bedSurfaceTemperatureK(double sinLat, double bedElevationM, double mantleTempK,
@@ -39,8 +45,9 @@ double iceSurfaceTemperatureK(double bedTempK, double iceThicknessM, const MassB
 // zeroed during a global Snowball state (Trenberth et al. 2007; Held & Soden 2006).
 double fallbackPrecipitationMYr(double bedTempK);
 
-// Annual ice-sheet surface mass balance in m ice/yr (Hock 2003; Paterson 1994; Cuffey & Paterson 2010 Ch. 5).
-SurfaceMassBalance evaluateSurfaceMassBalance(double bedTempK, double iceThicknessM, double absSinLat,
+// Annual ice-sheet surface mass balance in m ice/yr (Hock 2003; Paterson 1994; Cuffey & Paterson 2010 Ch. 5;
+// seasonal/regional obliquity & climatic precession forcing per Berger 1978; Huybers 2006).
+SurfaceMassBalance evaluateSurfaceMassBalance(double bedTempK, double iceThicknessM, double sinLat,
                                               double bedPrecipMYr, const MassBalanceForcing& forcing);
 
 } // namespace derivean::glaciology

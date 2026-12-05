@@ -20,7 +20,7 @@ struct MilankovitchState {
     double obliquityRad{0.4090928};   // axial tilt epsilon (rad, ~22.1°..24.5° around 23.32°)
     double precessionPhaseRad{};      // climatic precession longitude varpi from moving vernal equinox (rad)
     double insolation65NAnomalyWm2{}; // W/m², 65°N summer-solstice daily insolation anomaly vs modern baseline
-    double orbitalForcingFactor{1.0}; // dimensionless effective orbital insolation multiplier for glacial pacing
+    double orbitalForcingFactor{1.0}; // exact Keplerian global annual-mean TOA factor (1 - e^2)^(-1/2) (Berger 1978)
     bool operator==(const MilankovitchState&) const = default;
 };
 

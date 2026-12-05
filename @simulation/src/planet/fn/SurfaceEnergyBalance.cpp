@@ -1,5 +1,6 @@
 #include "planet/fn/SurfaceContext.hpp"
 #include "planet/fn/PlanetHeatInternal.hpp"
+#include "planet/fn/StepPlanetHeat.hpp"
 
 #include "astronomy/constant/DeepTime.hpp"
 #include "astronomy/constant/Sky.hpp"
@@ -190,8 +191,12 @@ double applyAtmosphericEscapeAndScrubbing(Planet& planet, double midAge, double 
     const double xuvScale = core::exact::pow(xuvAgeRatio, -1.23) * (orbitRatio * orbitRatio);
     const double euvScale = std::max(xuvScale, 3.0 * lumRatio * orbitRatio * orbitRatio);
     const double pSwRatio = std::clamp(xuvScale, 0.25, 25.0);
-    const double rMp = magnetopauseStandoffRp(planet.state.magneticFieldMicroT, pSwRatio);
-    const double openFrac = std::clamp(1.0 / std::max(1.0, rMp), 0.0, 1.0), nonThermalExposure = openFrac * openFrac;
+    const double dtYears = seconds / astronomy::JulianYear;
+    const double baseDipole = planet.state.magneticFieldMicroT / std::max(0.18, 1.0 - 0.82 * planet.state.reversalFactor);
+    const double qAd = 10.0e12 * (std::max(0.0, planet.state.coreKelvin) / 4000.0);
+    const double supCrit = qAd > 0.0 ? (std::max(0.0, planet.state.cmbHeatFlux) * HeatPlanetArea / qAd) : 0.0;
+    const double nonThermalExposure = meanNonThermalEscapeExposure(
+        planet.seed, midAge - 0.5 * dtYears, midAge + 0.5 * dtYears, baseDipole, supCrit, pSwRatio);
     const auto adjustO2 = [&](double nextO2Bar) {
         const double e0 = surfaceEnthalpyJm2(planet);
         planet.state.oxygenBar = std::max(0.0, nextO2Bar);

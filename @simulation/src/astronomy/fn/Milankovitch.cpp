@@ -145,19 +145,12 @@ MilankovitchState milankovitchAveraged(uint64_t seed, double midTimeYears, doubl
     static const double base65N = baselineInsolation65NWm2();
     const double anom65N = insol65N - base65N;
 
-    // Effective orbital climate forcing multiplier: exact Keplerian annual-mean (1 - e^2)^(-1/2)
-    // modulated by high-latitude summer insolation and eccentricity pacing (~+/-2.5% cryospheric swing).
-    static const double eRms = [] {
-        double s = 0.0;
-        for (const auto& m : EccModes) s += m.amp * m.amp;
-        return std::sqrt(s);
-    }();
+    // Exact Keplerian global annual-mean TOA flux factor (1 - e^2)^(-1/2) (Berger 1978).
+    // Obliquity and climatic precession redistribute insolation across latitudes and seasons
+    // with identically zero change to annual-mean global incident solar power.
     const double eccMeanGain = 1.0 / std::sqrt(oneMinusE2);
-    const double insolShare = anom65N / 50.0;
-    const double eccShare = (ecc - eRms) / 0.030;
-    const double forcing = std::clamp(eccMeanGain * (1.0 + 0.012 * insolShare + 0.008 * eccShare), 0.96, 1.04);
 
-    return {ecc, obl, varpi, anom65N, forcing};
+    return {ecc, obl, varpi, anom65N, eccMeanGain};
 }
 
 MilankovitchState milankovitchAt(uint64_t seed, double timeYears) {

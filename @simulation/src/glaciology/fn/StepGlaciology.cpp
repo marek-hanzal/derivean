@@ -95,8 +95,8 @@ double stepGlaciology(GlaciologyContext& ctx, double dtYears, core::Workers* wor
     const bool hasOcean = ctx.ocean.surfaceWater > 0.0 && ctx.ocean.seaLevel != ocean::DryWaterLevel && ctx.ocean.oceanWet.size() == n;
     const double refElev = hasOcean ? ctx.ocean.seaLevel : 0.0;
     const MassBalanceForcing forcing = buildMassBalanceForcing(
-        ctx.co2Bar, ctx.oxygenBar, ctx.surfacePressurePa, ctx.surfaceKelvin,
-        ctx.tropopauseKelvin, refElev, ctx.surfaceThermalResponse, hasOcean);
+        ctx.co2Bar, ctx.oxygenBar, ctx.surfacePressurePa, ctx.surfaceKelvin, ctx.tropopauseKelvin,
+        refElev, ctx.surfaceThermalResponse, hasOcean, ctx.obliquityRad, ctx.eccentricity, ctx.precessionPhaseRad);
     // Authoritative spatial precipitation (including valid all-zero arid states) is respected;
     // the analytic fallback applies only when no spatial precipitation field was supplied.
     const bool useSpatialPrecip = (ctx.precipitation.size() == n);
@@ -152,7 +152,7 @@ double stepGlaciology(GlaciologyContext& ctx, double dtYears, core::Workers* wor
             for (int c = begin; c < end; ++c) {
                 const size_t i = size_t(c);
                 if (ws.submergedMask[i] != 0u) { ws.iceSurfTempK[i] = ws.bedTempK[i]; ws.dhMbM[i] = 0.0; continue; }
-                const auto mb = evaluateSurfaceMassBalance(ws.bedTempK[i], ws.hIceM[i], std::abs(grid.centre[i].z), ws.bedPrecipMYr[i], forcing);
+                const auto mb = evaluateSurfaceMassBalance(ws.bedTempK[i], ws.hIceM[i], grid.centre[i].z, ws.bedPrecipMYr[i], forcing);
                 ws.iceSurfTempK[i] = mb.iceSurfaceKelvin;
                 ws.dhMbM[i] = mb.netBalanceIceMYr * dtSub;
             }

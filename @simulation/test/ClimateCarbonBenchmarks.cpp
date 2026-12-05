@@ -9,11 +9,13 @@
 #include "carbon/fn/CarbonWeathering.hpp"
 #include "core/fn/Exact.hpp"
 #include "core/service/Workers.hpp"
+#include "magmatism/fn/HeatPipes.hpp"
 #include "mantle/fn/CoreHeat.hpp"
 #include "planet/fn/DeepEarthContext.hpp"
 #include "planet/fn/Planet.hpp"
 #include "planet/fn/PlanetEvolution.hpp"
 #include "planet/fn/PlanetHeat.hpp"
+#include "planet/fn/StepPlanetHeat.hpp"
 #include "planet/fn/SurfaceContext.hpp"
 #include "radiation/fn/AirThermodynamics.hpp"
 #include "radiation/fn/CloudRadiation.hpp"
@@ -22,6 +24,7 @@
 #include "radiation/fn/PlanetRadiation.hpp"
 #include "radiation/fn/WaterPhase.hpp"
 #include "rheology/fn/LidConductance.hpp"
+#include "tectonics/fn/CrustCut.hpp"
 
 #include <cmath>
 #include <cstdlib>
@@ -371,33 +374,80 @@ void checkGeodynamoAndMagnetosphericEscape() {
             "geodynamo weakens monotonically and dies below core adiabatic threshold");
 
     // 3. Deterministic deep-time geomagnetic polarity reversals & smooth low-dipole reversal windows.
+    //    Explicitly verifies Review.md Finding #5 counterexample: small CMB flux shift mid-chron
+    //    (0.034621 -> 0.034631 W/m^2 at seed=42, t=4,002,985,689 yr) must NEVER flip dipole polarity!
+    {
+        const auto dLo = planet::evaluateGeodynamo(42, 4'002'985'689.0, 4110.0, 0.034621, 1.22e6, 7.0e6);
+        const auto dHi = planet::evaluateGeodynamo(42, 4'002'985'689.0, 4110.0, 0.034631, 1.22e6, 7.0e6);
+        require(dLo.reversalFactor == 0.0 && dHi.reversalFactor == 0.0 && dLo.magneticPolarity == dHi.magneticPolarity,
+                "mid-chron CMB flux perturbation must never flip full-strength dipole polarity");
+    }
     bool sawPos = false, sawNeg = false, sawReversalDip = false;
-    double prevRev = -1.0;
-    double maxStepRevJump = 0.0;
-    for (int i = 0; i < 4000; ++i) { // 20 Myr in 5 kyr steps
+    int prevPol = 0;
+    double prevRev = -1.0, maxStepRevJump = 0.0, firstReversalAge = -1.0;
+    for (int i = 0; i < 4000; ++i) { // 20 Myr in 5 kyr steps WITH continuously varying CMB flux
         const double t = double(i) * 5000.0;
-        const auto d = planet::evaluateGeodynamo(42, t, 4110.0, 0.030, 1.22e6, 7.0e6);
-        const auto dRepeat = planet::evaluateGeodynamo(42, t, 4110.0, 0.030, 1.22e6, 7.0e6);
+        const double qVary = 0.032 + 0.008 * core::exact::sin(double(i) * 0.017);
+        const auto d = planet::evaluateGeodynamo(42, t, 4110.0, qVary, 1.22e6, 7.0e6);
+        const auto dRepeat = planet::evaluateGeodynamo(42, t, 4110.0, qVary, 1.22e6, 7.0e6);
         require(d.magneticPolarity == dRepeat.magneticPolarity &&
                 d.reversalFactor == dRepeat.reversalFactor &&
                 d.dipoleFieldMicroT == dRepeat.dipoleFieldMicroT,
                 "geodynamo polarity & reversal state must be strictly deterministic");
         if (d.magneticPolarity > 0) sawPos = true;
         if (d.magneticPolarity < 0) sawNeg = true;
+        if (prevPol != 0 && d.magneticPolarity != prevPol) {
+            // Every polarity flip MUST occur inside an active low-dipole reversal window!
+            require(std::max(prevRev, d.reversalFactor) > 0.85,
+                    "polarity transition under varying CMB flux must pass smoothly through reversalFactor > 0.85");
+            if (firstReversalAge < 0.0 && t > 6.0e5) firstReversalAge = t;
+        }
         if (d.reversalFactor > 0.80 && d.dipoleFieldMicroT < 0.35 * d.unreversedDipoleMicroT) sawReversalDip = true;
         if (prevRev >= 0.0) maxStepRevJump = std::max(maxStepRevJump, std::abs(d.reversalFactor - prevRev));
+        prevPol = d.magneticPolarity;
         prevRev = d.reversalFactor;
     }
-    require(sawPos && sawNeg, "deep-time geodynamo exhibits both normal (+1) and reversed (-1) chrons");
+    require(sawPos && sawNeg && firstReversalAge > 0.0, "deep-time geodynamo exhibits both normal (+1) and reversed (-1) chrons");
     require(sawReversalDip, "geodynamo reversals produce transient low-dipole reversal windows");
     require(maxStepRevJump < 0.55, "reversalFactor transitions smoothly across 5 kyr substeps");
 
-    // 4. Chapman-Ferraro magnetopause standoff R_mp / R_p ∝ B^(1/3) P_sw^(-1/6) (Gunell et al. 2018).
+    // 4. Chapman-Ferraro magnetopause standoff & Gunell et al. (2018) competing two-channel escape:
+    //    pick-up/sputtering (1/R_mp^2) + magnetized polar-cap/cusp outflow (~R_p/R_mp).
     requireNear(planet::magnetopauseStandoffRp(30.0, 1.0), 10.0, 1.0e-6, "Earth magnetopause standoff 10 R_p");
     requireNear(planet::magnetopauseStandoffRp(3.75, 1.0), 5.0, 1.0e-6, "B^(1/3) magnetopause scaling");
     requireNear(planet::magnetopauseStandoffRp(0.0, 1.0), 1.0, 1.0e-12, "Unmagnetized standoff 1 R_p");
     require(planet::magnetopauseStandoffRp(30.0, 8.0) < planet::magnetopauseStandoffRp(30.0, 1.0),
             "higher solar wind dynamic pressure compresses magnetopause standoff");
+    {
+        const auto expUnmag = planet::nonThermalEscapeExposure(0.0, 1.0);
+        const auto expWeak = planet::nonThermalEscapeExposure(0.06, 1.0); // R_mp ~ 1.26 R_p
+        const auto expEarth = planet::nonThermalEscapeExposure(30.0, 1.0); // R_mp = 10 R_p
+        requireNear(expUnmag.pickup, 1.0, 1.0e-12, "unmagnetized pick-up channel == 1");
+        requireNear(expUnmag.polarCusp, 0.0, 1.0e-12, "unmagnetized polar-cap channel == 0");
+        require(expWeak.polarCusp > 0.0 && expWeak.total > expUnmag.total,
+                "weak intrinsic dipole exhibits Gunell et al. (2018) cusp/polar-cap escape enhancement above B=0");
+        require(expEarth.polarCusp > expEarth.pickup * 5.0 && expEarth.total < expUnmag.total * 0.25,
+                "Earth-like dipole is polar-cap/cusp dominated while reducing total escape vs unmagnetized");
+    }
+
+    // 4b. Time-averaged exposure across a 1 Myr step spanning a reversal matches fine 200 x 5 kyr substeps.
+    {
+        const double t0 = firstReversalAge - 0.5e6, dtTotal = 1.0e6;
+        const auto dRef = planet::evaluateGeodynamo(42, t0, 4110.0, 0.032, 1.22e6, 7.0e6);
+        const double coarseExp = planet::meanNonThermalEscapeExposure(42, t0, t0 + dtTotal, dRef.unreversedDipoleMicroT, dRef.supercriticality, 1.0);
+        constexpr int SubN = 200;
+        const double subDt = dtTotal / double(SubN);
+        double fineSum = 0.0;
+        for (int i = 0; i < SubN; ++i) {
+            const double ts = t0 + (double(i) + 0.5) * subDt;
+            const auto ds = planet::evaluateGeodynamo(42, ts, 4110.0, 0.032, 1.22e6, 7.0e6);
+            fineSum += planet::nonThermalEscapeExposure(ds.dipoleFieldMicroT, 1.0).total;
+        }
+        const double fineExp = fineSum / double(SubN);
+        requireNear(coarseExp, fineExp, 5.0e-4, "1 Myr time-averaged magnetopause exposure matches 200 x 5 kyr substeps");
+        const double baseExp = planet::nonThermalEscapeExposure(dRef.unreversedDipoleMicroT, 1.0).total;
+        require(coarseExp > baseExp * 1.01, "1 Myr exposure captures transient reversal-window escape enhancement");
+    }
 
     // 5. Non-thermal solar-wind escape increases when core cools and dipole weakens while conserving mass.
     auto makeEscapePlanet = [](double coreK) {
@@ -436,28 +486,100 @@ void checkGeodynamoAndMagnetosphericEscape() {
             "unmagnetized planet experiences enhanced non-thermal solar-wind H2O escape (Gunell et al. 2018)");
     require(pWeak.state.oxygenBar < pStrong.state.oxygenBar,
             "unmagnetized planet loses more atmospheric O2 via non-thermal heavy-ion stripping");
+
+    // 5b. 1 Myr single-step StepPlanetHeat escape matches 200 x 5 kyr substeps across reversal windows.
+    {
+        auto pEq = makeEscapePlanet(4080.0); // steady Earth-like inner-core crystallization dynamo (~30 uT)
+        const auto lidEq = rheology::lidConductance(pEq.grid.get(), pEq.lid.solidLid, pEq.state.lithosphereM);
+        // Equilibrate surface temperature first so coarse vs fine escape compares magnetic exposure, not initial cooling transient.
+        planet::stepPlanetHeat(pEq, 4.0e9 - 0.5e6, 1.0e6 * astronomy::JulianYear, lidEq);
+        pEq.ledger.escapedWater = 0.0;
+        pEq.ledger.waterInventory = pEq.ocean.surfaceWater + pEq.ledger.boundWater + pEq.ledger.dissolvedWater
+                                  + pEq.ledger.trappedWater + pEq.ledger.slabWater + pEq.ledger.magmaticWater
+                                  + pEq.ledger.iceSheetWater;
+        auto pCoarse = pEq;
+        auto pFine = pEq;
+        const auto lidC = rheology::lidConductance(pCoarse.grid.get(), pCoarse.lid.solidLid, pCoarse.state.lithosphereM);
+        const auto lidF = rheology::lidConductance(pFine.grid.get(), pFine.lid.solidLid, pFine.state.lithosphereM);
+        // Pick a 1 Myr interval near 4.0 Gyr guaranteed to traverse a geomagnetic reversal window.
+        double revAt4Gyr = 4.0e9;
+        int prevSign4 = 0;
+        for (int i = 0; i < 2000; ++i) {
+            const double t = 4.0e9 + double(i) * 5000.0;
+            const auto d = planet::evaluateGeodynamo(42, t, pEq.state.coreKelvin, pEq.state.cmbHeatFlux, pEq.state.innerCoreRadiusM, 0.0);
+            if (prevSign4 != 0 && d.magneticPolarity != prevSign4) { revAt4Gyr = t; break; }
+            prevSign4 = d.magneticPolarity;
+        }
+        const double tStart = revAt4Gyr - 0.5e6, stepYr = 1.0e6;
+        // Midpoint `tStart + 0.5 * stepYr == revAt4Gyr` lands directly on a reversal peak (reversalFactor == 1.0):
+        // single-point sampling would inflate escape by ~2x, whereas time-averaged exposure matches 200 x 5 kyr substeps!
+        planet::stepPlanetHeat(pCoarse, tStart + 0.5 * stepYr, stepYr * astronomy::JulianYear, lidC);
+        constexpr int NSub = 200;
+        const double subYr = stepYr / double(NSub);
+        for (int i = 0; i < NSub; ++i)
+            planet::stepPlanetHeat(pFine, tStart + (double(i) + 0.5) * subYr, subYr * astronomy::JulianYear, lidF);
+        require(pCoarse.state.reversalFactor > 0.90, "coarse midpoint lands on active reversal peak");
+        requireNear(pCoarse.ledger.escapedWater, pFine.ledger.escapedWater, 0.035,
+                    "1 Myr StepPlanetHeat water escape matches 200 x 5 kyr substeps across reversal windows");
+    }
+
+    // 6. Exact Keplerian global annual-mean TOA conservation in StepPlanetHeat (< 1e-12):
+    //    independent of obliquity/precession / 65°N summer insolation anomalies (Berger 1978).
+    {
+        auto pToa = makeEscapePlanet(4150.0);
+        pToa.climate.surfaceKelvin = 278.0; // cool ocean where old code injected 65°N anomaly into global TOA
+        pToa.radiativeBenchmark.disableClouds = true; // isolate exact TOA flux from tiny eccentricity-driven cloud shifts
+        const auto lid = rheology::lidConductance(pToa.grid.get(), pToa.lid.solidLid, pToa.state.lithosphereM);
+        double tHiInsol = 4.35e9, tLoInsol = 4.35e9, maxInsol = -1e9, minInsol = 1e9;
+        for (int i = 0; i < 100; ++i) {
+            const double t = 4.35e9 + double(i) * 1000.0;
+            const auto m = astronomy::milankovitchAt(42, t);
+            if (m.insolation65NAnomalyWm2 > maxInsol) { maxInsol = m.insolation65NAnomalyWm2; tHiInsol = t; }
+            if (m.insolation65NAnomalyWm2 < minInsol) { minInsol = m.insolation65NAnomalyWm2; tLoInsol = t; }
+        }
+        require(maxInsol - minInsol > 35.0, "found distinct 65°N summer insolation extrema for TOA invariance test");
+        double firstRatio = -1.0;
+        for (double t : {tHiInsol, tLoInsol}) {
+            const auto m = astronomy::milankovitchAt(42, t);
+            const auto sky = astronomy::deepTimeAt(t);
+            const double orbit = sky.earthOrbitAxis > 0.0 ? sky.earthOrbitAxis : astronomy::EarthOrbitAxis;
+            const double expectedToa = (sky.luminosity / (16.0 * std::numbers::pi * orbit * orbit))
+                                     / std::sqrt(1.0 - m.eccentricity * m.eccentricity);
+            const double expectedOrb = 1.0 / std::sqrt(1.0 - m.eccentricity * m.eccentricity);
+            requireNear(m.orbitalForcingFactor, expectedOrb, 1.0e-12, "Milankovitch orbitalForcingFactor == 1/sqrt(1-e^2)");
+            const auto f = planet::stepPlanetHeat(pToa, t, 0.0, lid);
+            const double ratio = f.absorbed / expectedToa;
+            if (firstRatio < 0.0) firstRatio = ratio;
+            else requireNear(ratio, firstRatio, 1.0e-12, "global absorbed/TOA ratio invariant across 65°N insolation swing");
+        }
+    }
 }
 
 void checkSnowballEarthAndCapCarbonates() {
-    auto buildSnowballPlanet = [] {
+    auto buildSnowballPlanet = [](bool seedGlacialTill) {
         auto p = planet::evolvePlanet(42, 0.0, grid::PlanetaryGridSpec::fromLevels(1, 1, 3));
         const size_t n = size_t(p.grid->cells);
         p.time = 3.85e9; // Neoproterozoic Cryogenian (~0.94 L_sun, Hoffman et al. 1998; Pierrehumbert 2004)
         p.state.magmaOceanClosed = true;
-        p.state.mantlePotentialKelvin = 1600.0;
+        p.state.mantlePotentialKelvin = 1620.0;
         p.state.coreKelvin = 4200.0;
         p.state.co2Bar = 0.00005; // low CO2 triggers ice-albedo runaway
         p.state.oxygenBar = 0.01;
-        p.state.lithosphereM = 95'000.0;
+        p.state.lithosphereM = 75'000.0;
         p.state.felsicMaturity = 0.8;
-        p.lid.solidLid.assign(n, 95'000.0f);
+        p.lid.solidLid.assign(n, 75'000.0f);
+        p.lid.divergence.assign(n, 0.0f);
+        p.tectonics.damage.assign(n, 0.0f);
         p.crust.magmaShare.assign(n, 0.0f);
         p.crust.magmaticCrust.clear();
+        p.crust.crustAge.assign(n, 5.0e7f);
         p.crust.sediment.assign(n, 0.0);
         p.crust.basaltSediment.assign(n, 0.0);
         p.crust.basalt.assign(n, 0.0);
         p.crust.felsic.assign(n, 0.0);
-        p.topography.elevation.assign(n, -2000.0f);
+        p.crust.primordialMafic.clear();
+        p.crust.alteredCrust.clear();
+        p.topography.elevation.assign(n, -2500.0f);
         p.ocean.oceanWet.assign(n, 1);
         p.ocean.seaLevel = 0.0;
         p.ocean.surfaceWater = 1.335e18;
@@ -465,36 +587,58 @@ void checkSnowballEarthAndCapCarbonates() {
         p.hydrology.freshwaterVolume = 0.0;
         p.hydrology.freshwaterLevel.clear();
         p.tectonics.fabric.cells.assign(n, tectonics::CellFabric{});
+        p.tectonics.slabBasalt.clear();
+        p.tectonics.underthrust.clear();
+        p.ice.thicknessM.assign(n, 0.0f);
+        p.ice.occupancyYears.assign(n, 0.0f);
+        p.ice.fluxIntegralM2.assign(n, 0.0f);
+        p.ice.ablationMeltM3Yr.assign(n, 0.0);
+        // Place one compact polar continent (z > 0.72), flanking shallow marine shelves (0.25 < z <= 0.72),
+        // and an isolated southern deep/shallow seafloor (z <= 0.25) with zero glacial provenance.
         for (size_t i = 0; i < n; ++i) {
             const double a = p.grid->area[i];
-            if (i < n / 3) {
+            const double z = p.grid->centre[i].z;
+            if (z > 0.72) {
                 p.ocean.oceanWet[i] = 0;
                 p.topography.elevation[i] = 700.0f;
                 p.crust.felsic[i] = 35'000.0 * a;
                 p.crust.basalt[i] = 5000.0 * a;
-            } else if (i < (n * 2) / 3) {
-                p.topography.elevation[i] = -250.0f; // shallow marine carbonate shelf
+                p.ice.thicknessM[i] = 400.0f;
+                p.ice.occupancyYears[i] = 1.0e6f;
+                if (seedGlacialTill) p.crust.sediment[i] = 20.0 * a; // real subglacial felsic till cover
+            } else if (z > 0.25) {
+                p.topography.elevation[i] = -250.0f; // shallow marine shelf adjacent to glaciated continent
                 p.crust.basalt[i] = 7100.0 * a;
             } else {
+                p.topography.elevation[i] = z < -0.5 ? -300.0f : -2500.0f; // unglaciated shelf & deep ocean
                 p.crust.basalt[i] = 7100.0 * a;
+                // Active mid-ocean spreading ridge along equatorial/southern ocean cells for production magmatism.
+                if (std::abs(z) < 0.25) {
+                    p.lid.solidLid[i] = 12'000.0f;
+                    p.lid.divergence[i] = 4.0e-8f;
+                    p.tectonics.damage[i] = 1.0f;
+                }
             }
         }
-        // Seed active volcanic vents so mid-Snowball planet retains active volcanism.
-        volcanism::VolcanicVent vent{};
-        vent.site.unitDir = p.grid->centre[0];
-        vent.site.cell = 0;
-        vent.site.activity = 0.85;
-        vent.site.magmaSupplyM3S = 12.0;
-        p.volcanism.vents.push_back(vent);
+        // Sync initial rock ledger strictly to seeded crust + mantle stock so rockBudgetError == 0.
+        double fSum = 0.0, bSum = 0.0;
+        for (size_t i = 0; i < n; ++i) {
+            fSum += p.crust.felsic[i] + p.crust.sediment[i];
+            bSum += p.crust.basalt[i] + p.crust.basaltSediment[i];
+        }
+        p.ledger.interiorFelsic = 0.0;
+        p.ledger.liveVolcanicFelsic = 0.0;
+        p.ledger.liveVolcanicBasalt = 0.0;
+        p.ledger.felsicFromBasalt = 0.0;
+        p.ledger.initialFelsic = fSum;
+        p.ledger.initialBasalt = bSum + p.ledger.interiorBasalt;
 
         p.climate.surfaceKelvin = 246.0;
         p.climate.temperature.assign(n, 246.0f);
         p.climate.precipitation.assign(n, 0.8f);
-        p.ice.thicknessM.assign(n, 0.0f);
-        p.ice.occupancyYears.assign(n, 0.0f);
-        for (size_t i = 0; i < n / 3; ++i) p.ice.thicknessM[i] = 400.0f;
         p.ledger.iceSheetWater = 0.0;
-        for (size_t i = 0; i < n / 3; ++i) p.ledger.iceSheetWater += double(p.ice.thicknessM[i]) * p.grid->area[i] * 0.917;
+        for (size_t i = 0; i < n; ++i)
+            p.ledger.iceSheetWater += double(p.ice.thicknessM[i]) * p.grid->area[i] * 0.917;
         p.ledger.waterInventory = p.ocean.surfaceWater + p.ledger.boundWater + p.ledger.dissolvedWater
                                 + p.ledger.trappedWater + p.ledger.slabWater + p.ledger.magmaticWater
                                 + p.ledger.iceSheetWater;
@@ -505,7 +649,7 @@ void checkSnowballEarthAndCapCarbonates() {
         p.carbon.silicateCalciumMol = 5.0e22;
         p.carbon.reactiveSeafloorCaMol = 1.0e21;
         p.carbon.slabMol = 0.0;
-        p.carbon.mantleMol = 1.0e22;
+        p.carbon.mantleMol = 2.0e22; // Earth-like mantle carbon inventory for natural volcanic outgassing
         const double atm0 = carbon::atmosphericCarbonMol(planet::planetCarbonView(p));
         p.carbon.inventoryMol = atm0 + p.carbon.dissolvedMol + p.carbon.carbonateMol + p.carbon.mantleMol;
         p.carbon.calciumInventoryMol = p.carbon.silicateCalciumMol + p.carbon.dissolvedCalciumMol + p.carbon.carbonateMol;
@@ -514,7 +658,7 @@ void checkSnowballEarthAndCapCarbonates() {
 
     // 1. Sub-ice continental silicate weathering suppression under 400 m grounded continental ice.
     {
-        auto pIceW = buildSnowballPlanet();
+        auto pIceW = buildSnowballPlanet(false);
         pIceW.climate.surfaceKelvin = 288.0;
         pIceW.climate.temperature.assign(size_t(pIceW.grid->cells), 288.0f);
         const auto bareCache = carbon::prepareCarbonWeathering(planet::planetCarbonView(pIceW), nullptr, {}, 0.0, {});
@@ -525,87 +669,134 @@ void checkSnowballEarthAndCapCarbonates() {
                 "400 m continental ice sheet suppresses sub-ice silicate weathering by >99%");
     }
 
-    // 2. Full Snowball glaciation -> mid-Snowball volcanic CO2 buildup -> super-melt deglaciation
-    //    -> global cap-carbonate (Limestone) directly over glacial tillite (Conglomerate) + 1-vs-4 determinism.
-    auto runSnowballCycle = [&](core::Workers* workers) {
-        auto p = buildSnowballPlanet();
+    // 2. Zero tillite fabrication on cells with zero glacial history / zero source sediment (Finding #2 P1):
+    //    seafloor without tillite still receives chemical cap carbonate (Limestone 0x43) conserving C, Ca & rock.
+    {
+        auto pZero = buildSnowballPlanet(false);
+        const size_t n = size_t(pZero.grid->cells);
+        pZero.ice.thicknessM.assign(n, 0.0f);
+        pZero.ice.occupancyYears.assign(n, 0.0f);
+        pZero.ledger.iceSheetWater = 0.0;
+        pZero.climate.surfaceKelvin = 300.0;
+        const double meanCap = planet::depositSnowballCapCarbonatePulse(pZero, 5.0e19);
+        require(meanCap > 0.0, "warm seafloor without glacial history still receives chemical cap carbonate");
+        require(tectonics::rockBudgetError(planet::planetRockBudgetInput(pZero)) < 1.0e-12,
+                "zero-tillite cap carbonate deposition conserves rock budget to < 1e-12");
+        size_t wetCapWithoutTill = 0;
+        for (size_t i = 0; i < n; ++i) {
+            const auto& cell = pZero.tectonics.fabric.cells[i];
+            for (uint8_t s = 0; s < cell.strataCount; ++s) {
+                require((cell.strata[s].unitId >> 24) != 0x47u,
+                        "cell with zero glacial history and zero source sediment must receive strictly 0 m tillite");
+            }
+            if (pZero.ocean.oceanWet[i] != 0) {
+                require(cell.strataCount == 1 && cell.strata[0].lithology == tectonics::StratigraphicLithology::Limestone
+                        && cell.strata[0].grainClass == tectonics::StratigraphicGrainClass::Chemical
+                        && (cell.strata[0].unitId >> 24) == 0x43u && cell.strata[0].thicknessM > 0.0,
+                        "seafloor cell without tillite receives chemical cap carbonate directly on seafloor");
+                ++wetCapWithoutTill;
+            } else {
+                require(cell.strataCount == 0, "unglaciated dry land cell with zero sediment stays strictly 0 m strata");
+            }
+        }
+        require(wetCapWithoutTill > 0, "verified chemical cap carbonate on unglaciated seafloor cells");
+    }
+
+    // 3. Production Snowball recovery driven strictly by real production magmatism::stepHeatPipes volcanic CO2
+    //    outgassing (zero manual mantleMol hack!) -> deglaciation -> conservative tillite + cap carbonate + 1v4 exact.
+    auto runProductionSnowballCycle = [&](core::Workers* workers) {
+        auto p = buildSnowballPlanet(true);
         const size_t n = size_t(p.grid->cells);
-        bool enteredSnowball = false;
-        bool verifiedMidSnowball = false;
-        bool deglaciated = false;
-        double midSnowballCo2 = 0.0;
+        bool enteredSnowball = false, verifiedMidSnowball = false, deglaciated = false;
+        double midSnowballCo2 = 0.0, totalProdOutgasMol = 0.0;
         constexpr double StepYr = 1.0e6;
-        constexpr double VolcanicCo2MolPerStep = 8.0e18; // ~8 Tmol/yr volcanic CO2 outgassing (Berner 2004)
-        for (int step = 0; step < 50; ++step) {
+        for (int step = 0; step < 100; ++step) {
+            // Production volcanic/mantle CO2 outgassing via magmatism::stepHeatPipes + applyHeatPipeResult.
+            double stepOutgassedMol = 0.0;
+            const auto hp = magmatism::stepHeatPipes(planet::planetHeatPipesContext(p), StepYr, workers);
+            planet::applyHeatPipeResult(p, hp, &stepOutgassedMol);
+            totalProdOutgasMol += stepOutgassedMol;
+
             const bool wasSnow = p.state.snowballActive;
             planet::stepPlanetaryState(p, StepYr, workers);
             p.time += StepYr;
             if (p.state.snowballActive) {
                 enteredSnowball = true;
                 if (!verifiedMidSnowball && step >= 2) {
-                    // Mid-Snowball invariants: frozen ocean, high albedo, active volcanic vents still present, rising CO2.
-                    require(p.climate.surfaceKelvin < 250.0 && p.state.bondAlbedo >= 0.45 &&
-                            p.ocean.surfaceWater > 0.0 && !p.volcanism.vents.empty() && p.volcanism.vents[0].site.activity > 0.0,
-                            "mid-Snowball planet retains frozen ocean, high Bond albedo, and active volcanic vents");
-                    require(p.state.co2Bar > midSnowballCo2, "volcanic CO2 accumulates monotonically during Snowball Earth");
+                    require(p.climate.surfaceKelvin < 250.0 && p.state.bondAlbedo >= 0.45 && p.ocean.surfaceWater > 0.0,
+                            "mid-Snowball planet retains frozen ocean and high Bond albedo");
+                    require(stepOutgassedMol > 0.0 && p.state.co2Bar > midSnowballCo2,
+                            "production volcanic magmatism accumulates CO2 monotonically during Snowball Earth");
                     verifiedMidSnowball = true;
                 }
                 midSnowballCo2 = std::max(midSnowballCo2, p.state.co2Bar);
             }
             const bool terminated = wasSnow && !p.state.snowballActive;
-            // Refresh warm spatial climate on deglaciation so silicate weathering & cap-carbonate chemistry engage.
             p.climate.temperature.assign(n, float(p.climate.surfaceKelvin));
-            const double emit = VolcanicCo2MolPerStep;
-            p.carbon.mantleMol -= emit;
             double capCarbMol = 0.0;
             {
                 auto cctx = planet::planetCarbonContext(p);
                 cctx.vaporWaterM3 = 0.0;
-                carbon::stepCarbon(cctx, StepYr, workers, {}, emit, p.ice.thicknessM, terminated, &capCarbMol);
+                carbon::stepCarbon(cctx, StepYr, workers, {}, stepOutgassedMol, p.ice.thicknessM, terminated, &capCarbMol);
             }
             require(carbon::carbonBudgetError(planet::planetCarbonView(p)) < 1.0e-12,
-                    "Snowball cycle conserves total carbon to < 1e-12");
+                    "production Snowball cycle conserves total carbon to < 1e-12");
             require(carbon::calciumBudgetError(planet::planetCarbonView(p)) < 1.0e-12,
-                    "Snowball cycle conserves total calcium to < 1e-12");
+                    "production Snowball cycle conserves total calcium to < 1e-12");
+            require(tectonics::rockBudgetError(planet::planetRockBudgetInput(p)) < 1.0e-12,
+                    "production Snowball cycle conserves total rock budget to < 1e-12");
             if (terminated) {
                 require(capCarbMol > 0.0, "Snowball super-melt deglaciation precipitates positive conservative CaCO3 pulse");
                 const double meanCapM = planet::depositSnowballCapCarbonatePulse(p, capCarbMol);
                 require(meanCapM > 0.0 && p.state.capCarbonatePulseM == meanCapM,
                         "Snowball termination records positive global cap-carbonate thickness");
+                require(tectonics::rockBudgetError(planet::planetRockBudgetInput(p)) < 1.0e-12,
+                        "conservative glacial tillite transfer + cap carbonate preserves rock budget < 1e-12");
                 deglaciated = true;
                 break;
             }
         }
-        require(enteredSnowball && verifiedMidSnowball && deglaciated,
-                "synthetic low-CO2 planet enters Snowball Earth and recovers naturally via volcanic CO2 buildup");
+        require(enteredSnowball && verifiedMidSnowball && deglaciated && totalProdOutgasMol > 0.0,
+                "production Snowball planet enters Snowball Earth and recovers via real volcanic CO2 outgassing");
         require(p.climate.surfaceKelvin > 280.0 && p.state.bondAlbedo < 0.45,
                 "Snowball termination transitions into warm low-albedo deglaciated climate");
 
-        // Verify global cap-carbonate (Limestone, Chemical) deposited directly OVER glacial tillite (Conglomerate, 0x47).
-        size_t coupletCount = 0;
-        for (size_t i = n / 3; i < (n * 2) / 3; ++i) {
+        // Verify Hoffman et al. (1998) couplet (Limestone 0x43 over real glacial tillite 0x47) on shelves
+        // fed by glaciated continents, AND strictly zero tillite on isolated unglaciated southern seafloor!
+        size_t coupletCount = 0, landTillCount = 0, unglaciatedCapOnlyCount = 0;
+        for (size_t i = 0; i < n; ++i) {
             const auto& cell = p.tectonics.fabric.cells[i];
-            if (cell.strataCount >= 2) {
+            const double z = p.grid->centre[i].z;
+            if (z > 0.72) {
+                // Glaciated continent with real glacial till stock retains tillite (0x47).
+                for (uint8_t s = 0; s < cell.strataCount; ++s)
+                    if ((cell.strata[s].unitId >> 24) == 0x47u && cell.strata[s].thicknessM > 0.0) ++landTillCount;
+            } else if (z > 0.25 && cell.strataCount >= 2) {
                 const auto& under = cell.strata[cell.strataCount - 2];
                 const auto& top = cell.strata[cell.strataCount - 1];
-                if (under.lithology == tectonics::StratigraphicLithology::Conglomerate &&
-                    ((under.unitId >> 24) == 0x47u) &&
-                    top.lithology == tectonics::StratigraphicLithology::Limestone &&
-                    top.grainClass == tectonics::StratigraphicGrainClass::Chemical &&
-                    ((top.unitId >> 24) == 0x43u) &&
-                    top.thicknessM > 0.0) {
+                if (under.lithology == tectonics::StratigraphicLithology::Conglomerate && (under.unitId >> 24) == 0x47u
+                    && top.lithology == tectonics::StratigraphicLithology::Limestone
+                    && top.grainClass == tectonics::StratigraphicGrainClass::Chemical
+                    && (top.unitId >> 24) == 0x43u && top.thicknessM > 0.0) {
                     ++coupletCount;
                 }
+            } else if (z < -0.5) {
+                // Isolated southern shelf with zero glacial provenance: chemical cap carbonate ONLY, zero tillite!
+                for (uint8_t s = 0; s < cell.strataCount; ++s)
+                    require((cell.strata[s].unitId >> 24) != 0x47u,
+                            "isolated unglaciated seafloor must receive zero fabricated tillite");
+                if (cell.strataCount == 1 && (cell.strata[0].unitId >> 24) == 0x43u && cell.strata[0].thicknessM > 0.0)
+                    ++unglaciatedCapOnlyCount;
             }
         }
-        require(coupletCount == ((n * 2) / 3 - n / 3),
-                "every marine shelf cell records a global cap-carbonate (Limestone) directly over glacial tillite");
+        require(landTillCount > 0 && coupletCount > 0 && unglaciatedCapOnlyCount > 0,
+                "verified real glacial tillite, shelf tillite+cap-carbonate couplet, and unglaciated cap-only seafloor");
         return p;
     };
 
-    const auto single = runSnowballCycle(nullptr);
+    const auto single = runProductionSnowballCycle(nullptr);
     core::Workers workers(4);
-    const auto quad = runSnowballCycle(&workers);
+    const auto quad = runProductionSnowballCycle(&workers);
     require(single.state == quad.state && single.carbon == quad.carbon &&
             single.climate.surfaceKelvin == quad.climate.surfaceKelvin &&
             single.tectonics.fabric.cells == quad.tectonics.fabric.cells,

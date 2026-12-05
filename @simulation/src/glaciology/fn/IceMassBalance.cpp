@@ -14,6 +14,24 @@
 namespace derivean::glaciology {
 namespace {
 
+constexpr double MeanObliquityRad = 23.320556 * (std::numbers::pi / 180.0);
+constexpr double SolarConstantRefWm2 = 1361.0;
+
+// Daily summer-solstice TOA insolation at |lat| in hemisphere `hemiSign` (Berger 1978, Eqs. 1-6).
+double localSummerSolsticeWm2(double absSinLat, double oblRad, double ecc, double hemiESinVarpi) {
+    const double sinPhi = std::clamp(absSinLat, 0.0, 1.0);
+    const double cosPhi = std::sqrt(std::max(0.0, 1.0 - sinPhi * sinPhi));
+    const double sinEps = core::exact::sin(oblRad);
+    const double cosEps = core::exact::cos(oblRad);
+    const double cosH0 = std::clamp(-(sinPhi * sinEps) / std::max(1.0e-12, cosPhi * cosEps), -1.0, 1.0);
+    const double h0 = core::exact::acos(cosH0);
+    const double sinH0 = std::sqrt(std::max(0.0, 1.0 - cosH0 * cosH0));
+    const double oneMinusE2 = std::max(0.5, 1.0 - ecc * ecc);
+    const double invR = (1.0 + hemiESinVarpi) / oneMinusE2;
+    return (SolarConstantRefWm2 / std::numbers::pi) * (invR * invR)
+         * (h0 * sinPhi * sinEps + cosPhi * cosEps * sinH0);
+}
+
 // Clausius-Clapeyron snow sublimation (m w.e./yr) over snow albedo 0.80 (Murphy & Koop 2005).
 double snowSublimationWeMYr(double kelvin) {
     constexpr double RefEvapAt0C = 0.56; // m/yr open-water Priestley-Taylor demand at 0 C
@@ -30,7 +48,8 @@ double snowSublimationWeMYr(double kelvin) {
 MassBalanceForcing buildMassBalanceForcing(double co2Bar, double oxygenBar, double surfacePressurePa,
                                            double surfaceKelvin, double tropopauseKelvin,
                                            double refElevationM, double surfaceThermalResponse,
-                                           bool hasOcean) {
+                                           bool hasOcean, double obliquityRad, double eccentricity,
+                                           double precessionPhaseRad) {
     const double surfK = std::max(150.0, surfaceKelvin);
     const auto env = radiation::environmentalAirState(
         {co2Bar * 1.0e5, oxygenBar * 1.0e5}, surfacePressurePa, surfK, hasOcean);
@@ -41,6 +60,9 @@ MassBalanceForcing buildMassBalanceForcing(double co2Bar, double oxygenBar, doub
         .refElevationM = refElevationM,
         .surfaceThermalResponse = surfaceThermalResponse,
         .hasOcean = hasOcean,
+        .obliquityRad = std::clamp(obliquityRad, 0.1, 1.2),
+        .eccentricity = std::clamp(eccentricity, 0.0, 0.2),
+        .precessionPhaseRad = precessionPhaseRad,
     };
 }
 
@@ -65,10 +87,42 @@ double fallbackPrecipitationMYr(double bedTempK) {
     return ModernGlobalPrecipMPerYr * std::clamp(satPa / refSatPa, 1.0e-5, 1.0);
 }
 
-SurfaceMassBalance evaluateSurfaceMassBalance(double bedTempK, double iceThicknessM, double absSinLat,
+SurfaceMassBalance evaluateSurfaceMassBalance(double bedTempK, double iceThicknessM, double sinLat,
                                               double bedPrecipMYr, const MassBalanceForcing& forcing) {
     const double h = std::max(0.0, iceThicknessM);
-    const double tIceK = iceSurfaceTemperatureK(bedTempK, h, forcing);
+    const double sLat = std::clamp(sinLat, -1.0, 1.0);
+    const double absSinLat = std::abs(sLat);
+    const double hemiSign = sLat >= 0.0 ? 1.0 : -1.0;
+
+    // Seasonal/regional Milankovitch orbital forcing (Berger 1978; North 1975; Huybers 2006; Hock 2003):
+    // 1) Obliquity redistributes annual-mean insolation along P_2(sin phi) = 0.5*(3 sin^2 phi - 1)
+    //    with identically zero global spherical mean, and scales seasonal amplitude as sin(eps)/sin(eps_0).
+    // 2) Climatic precession (hemi * e * sin varpi) modulates local summer peak amplitude and
+    //    summer-solstice radiative melt in opposite phase across hemispheres without altering global TOA.
+    const double obl = forcing.obliquityRad;
+    const double ecc = forcing.eccentricity;
+    const bool hasOrbitalPert = (obl != MeanObliquityRad) || (ecc > 0.0);
+    double dTOblMeanK = 0.0;
+    double oblAmpScale = 1.0;
+    double hemiESinVarpi = 0.0;
+    double dInsolSummerWm2 = 0.0;
+    if (hasOrbitalPert) {
+        static const double sinEps0 = core::exact::sin(MeanObliquityRad);
+        static const double cosEps0 = core::exact::cos(MeanObliquityRad);
+        static const double s2Ref = -0.3125 * (3.0 * cosEps0 * cosEps0 - 1.0);
+        const double sinEps = core::exact::sin(obl);
+        const double cosEps = core::exact::cos(obl);
+        const double s2 = -0.3125 * (3.0 * cosEps * cosEps - 1.0);
+        const double p2 = 0.5 * (3.0 * sLat * sLat - 1.0);
+        // Zero-global-mean P_2 latitudinal redistribution (North 1975: Q_abs = 238.2, B = 1.90 W/(m^2 K)).
+        dTOblMeanK = (238.2 * (s2 - s2Ref) / 1.90) * p2;
+        oblAmpScale = std::clamp(sinEps / std::max(1.0e-6, sinEps0), 0.5, 1.6);
+        hemiESinVarpi = hemiSign * ecc * core::exact::sin(forcing.precessionPhaseRad);
+        dInsolSummerWm2 = localSummerSolsticeWm2(absSinLat, obl, ecc, hemiESinVarpi)
+                        - localSummerSolsticeWm2(absSinLat, MeanObliquityRad, 0.0, 0.0);
+    }
+
+    const double tIceK = iceSurfaceTemperatureK(bedTempK + dTOblMeanK, h, forcing);
 
     // Elevation-desert moisture depletion along the ice dome (Cuffey & Paterson 2010 §5.2; Roe 2005).
     double localPrecipWeMYr = std::max(0.0, bedPrecipMYr);
@@ -81,7 +135,8 @@ SurfaceMassBalance evaluateSurfaceMassBalance(double bedTempK, double iceThickne
     // Closed-form annual sinusoidal temperature cycle T(theta) = T_ice + A_s cos(theta)
     // (Peixoto & Oort 1992 Ch. 10 seasonal amplitude; Reeh 1991; Hock 2003).
     constexpr double DaysPerYear = 365.25;
-    const double seasonalAmpK = 2.0 + 7.0 * std::clamp(absSinLat, 0.0, 1.0);
+    const double baseAmpK = 2.0 + 7.0 * absSinLat;
+    const double seasonalAmpK = std::max(0.5, baseAmpK * oblAmpScale * std::clamp(1.0 + 3.5 * hemiESinVarpi, 0.5, 1.6));
     const double dT = tIceK - IceMeltingPointK;
     const double x = dT / seasonalAmpK;
 
@@ -110,6 +165,20 @@ SurfaceMassBalance evaluateSurfaceMassBalance(double bedTempK, double iceThickne
         ablationWeMYr = pddKDays * DegreeDaySnowMeltMPerDayK;
     } else {
         ablationWeMYr = snowAccumWeMYr + (pddKDays - pddForSnow) * DegreeDayIceMeltMPerDayK;
+    }
+
+    // Radiation-enhanced summer melt from local orbital summer-solstice shortwave anomaly
+    // (Hock 2003 Eq. 5; Cuffey & Paterson 2010 Ch. 5: melting glacier surface albedo ~0.45).
+    if (hasOrbitalPert && dInsolSummerWm2 != 0.0) {
+        const double meltSeasonFrac = std::clamp(1.0 - snowFrac, 0.0, 1.0);
+        const double nearMeltGate = std::clamp((tIceK + seasonalAmpK - (IceMeltingPointK - 4.0)) / 6.0, 0.0, 1.0);
+        const double effFrac = std::max(meltSeasonFrac, 0.25 * nearMeltGate);
+        if (effFrac > 0.0) {
+            constexpr double MeltingSurfaceAbsorptivity = 0.55; // 1 - 0.45 (Cuffey & Paterson 2010 Table 5.2)
+            const double radAnomWeMYr = (MeltingSurfaceAbsorptivity * dInsolSummerWm2 * effFrac * astronomy::JulianYear)
+                / (physics::LiquidEquivalentDensity * IceLatentHeatJkg);
+            ablationWeMYr = std::max(0.0, ablationWeMYr + radAnomWeMYr);
+        }
     }
 
     // Linearized radiative/sensible melt floor above 0 C so warm greenhouse states ablate stranded ice rapidly.
