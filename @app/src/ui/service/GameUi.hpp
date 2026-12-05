@@ -28,6 +28,8 @@ namespace derivean::app {
 struct UiCallbacks {
     std::function<void()> onResume;
     std::function<void(uint64_t, double)> onBuildWorld;
+    std::function<void(uint64_t, double)> onResumeSavedWorld;
+    std::function<std::vector<SavedWorldInfo>()> onQuerySavedWorlds;
     std::function<void(double)> onJumpToSeasonDay;
     std::function<void(double)> onTimeJump;
     std::function<void(double)> onGeologicalStep;
@@ -89,6 +91,9 @@ private:
     void bindEnter(const char* id, std::function<void()> fn);
     void setInputValue(const char* id, const std::string& val);
     std::string getInputValue(const char* id) const;
+    void applyAgePreset(double ageYears);
+    void updateAgePresetButtons(double ageYears);
+    void refreshSavedWorlds();
     void submitWorldInputs();
     void setText(const char* id, const std::string& text);
     void setVisible(const char* id, bool visible);
@@ -144,7 +149,10 @@ private:
     uint64_t stagedSeed_{42};
     double stagedAge_{4.6e9};
     bool wasMenuOpen_{false};
+    bool lastStartupMode_{false};
     bool wasInspectOpen_{false};
+    std::array<SavedWorldInfo, 6> savedWorlds_{};
+    size_t savedWorldCount_{0};
     UiCallbacks callbacks_{};
 
     uint32_t lastW_{};

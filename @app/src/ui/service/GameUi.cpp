@@ -1,4 +1,4 @@
-// RmlUi HUD and globe binding (1153 lines). Shared UI state keeps event routing and frame updates consistent.
+// RmlUi HUD, pre-generation startup menu, and globe binding (1265 lines). Shared UI state keeps event routing and frame updates consistent.
 #include "ui/service/GameUi.hpp"
 #include "calendar/type/Clock.hpp"
 #include "map/service/GlobeRenderer.hpp"
@@ -153,7 +153,20 @@ bool GameUi::init(SDL_GPUDevice* device, SDL_GPUTextureFormat swapchainFormat, u
         if (stagedSeed_ == 0) stagedSeed_ = 1;
         setInputValue("input-seed", std::to_string(stagedSeed_));
     });
+    bindClick("btn-age-100m", [this] { applyAgePreset(100.0e6); });
+    bindClick("btn-age-500m", [this] { applyAgePreset(500.0e6); });
+    bindClick("btn-age-1g", [this] { applyAgePreset(1.0e9); });
+    bindClick("btn-age-46g", [this] { applyAgePreset(4.6e9); });
     bindClick("btn-generate-world", [this] { submitWorldInputs(); });
+    for (size_t i = 0; i < savedWorlds_.size(); ++i) {
+        char id[28];
+        std::snprintf(id, sizeof(id), "btn-saved-world-%zu", i);
+        bindClick(id, [this, i] {
+            if (i < savedWorldCount_ && callbacks_.onResumeSavedWorld) {
+                callbacks_.onResumeSavedWorld(savedWorlds_[i].seed, savedWorlds_[i].latestAgeYears);
+            }
+        });
+    }
     bindEnter("input-seed", [this] { submitWorldInputs(); });
     bindEnter("input-age", [this] { submitWorldInputs(); });
     bindClick("btn-season-spring", [this] { if (callbacks_.onJumpToSeasonDay) callbacks_.onJumpToSeasonDay(80.0); });
@@ -164,6 +177,7 @@ bool GameUi::init(SDL_GPUDevice* device, SDL_GPUTextureFormat swapchainFormat, u
     bindClick("btn-jump-6h", [this] { if (callbacks_.onTimeJump) callbacks_.onTimeJump(21600.0); });
     bindClick("btn-jump-day", [this] { if (callbacks_.onTimeJump) callbacks_.onTimeJump(86400.0); });
     bindClick("btn-jump-month", [this] { if (callbacks_.onTimeJump) callbacks_.onTimeJump(30.0 * 86400.0); });
+    bindClick("btn-jump-year", [this] { if (callbacks_.onTimeJump) callbacks_.onTimeJump(365.2422 * 86400.0); });
     bindClick("btn-geology-back-year", [this] { if (callbacks_.onGeologicalStep) callbacks_.onGeologicalStep(-1.0); });
     bindClick("btn-geology-ahead-year", [this] { if (callbacks_.onGeologicalStep) callbacks_.onGeologicalStep(1.0); });
     bindClick("btn-geology-back-decade", [this] { if (callbacks_.onGeologicalStep) callbacks_.onGeologicalStep(-10.0); });
@@ -181,9 +195,6 @@ bool GameUi::init(SDL_GPUDevice* device, SDL_GPUTextureFormat swapchainFormat, u
     }
     bindClick("btn-rate-0", [this] { if (callbacks_.onSetTimeRate) callbacks_.onSetTimeRate(0.0); });
     bindClick("btn-rate-1", [this] { if (callbacks_.onSetTimeRate) callbacks_.onSetTimeRate(1.0); });
-    bindClick("btn-rate-60", [this] { if (callbacks_.onSetTimeRate) callbacks_.onSetTimeRate(60.0); });
-    bindClick("btn-rate-600", [this] { if (callbacks_.onSetTimeRate) callbacks_.onSetTimeRate(600.0); });
-    bindClick("btn-rate-3600", [this] { if (callbacks_.onSetTimeRate) callbacks_.onSetTimeRate(3600.0); });
     bindClick("btn-toggle-audio", [this] { if (callbacks_.onToggleMute) callbacks_.onToggleMute(); });
     bindClick("btn-quit", [this] { if (callbacks_.onQuit) callbacks_.onQuit(); });
 
@@ -264,6 +275,9 @@ void GameUi::destroy() {
     lastEventCount_ = 0;
     lastEventSeed_ = 0;
     lastEventTailAge_ = -1.0;
+    wasMenuOpen_ = false;
+    lastStartupMode_ = false;
+    savedWorldCount_ = 0;
     hasHoverTerrain_ = false;
     globeHoverHint_ = {};
     pinPosCache_.fill({});
@@ -304,6 +318,52 @@ std::string GameUi::getInputValue(const char* id) const {
         return inp->GetValue();
     }
     return {};
+}
+
+void GameUi::applyAgePreset(double ageYears) {
+    stagedAge_ = std::clamp(ageYears, kMinWorldAgeYears, kMaxWorldAgeYears);
+    setInputValue("input-age", formatEpochLabel(stagedAge_));
+    updateAgePresetButtons(stagedAge_);
+}
+
+void GameUi::updateAgePresetButtons(double ageYears) {
+    setActiveClass("btn-age-100m", std::abs(ageYears - 100.0e6) < 1.0e5);
+    setActiveClass("btn-age-500m", std::abs(ageYears - 500.0e6) < 1.0e5);
+    setActiveClass("btn-age-1g", std::abs(ageYears - 1.0e9) < 1.0e6);
+    setActiveClass("btn-age-46g", std::abs(ageYears - 4.6e9) < 1.0e6);
+}
+
+void GameUi::refreshSavedWorlds() {
+    savedWorldCount_ = 0;
+    std::vector<SavedWorldInfo> worlds;
+    if (callbacks_.onQuerySavedWorlds) {
+        worlds = callbacks_.onQuerySavedWorlds();
+    }
+    const size_t count = std::min(worlds.size(), savedWorlds_.size());
+    savedWorldCount_ = count;
+    setVisible("menu-saved-empty", count == 0);
+    for (size_t i = 0; i < savedWorlds_.size(); ++i) {
+        char rid[28], tid[28], mid[28];
+        std::snprintf(rid, sizeof(rid), "menu-saved-row-%zu", i);
+        std::snprintf(tid, sizeof(tid), "saved-world-title-%zu", i);
+        std::snprintf(mid, sizeof(mid), "saved-world-meta-%zu", i);
+        if (i < count) {
+            savedWorlds_[i] = worlds[i];
+            char titleBuf[64], metaBuf[64];
+            std::snprintf(titleBuf, sizeof(titleBuf), "Seed %llu",
+                          static_cast<unsigned long long>(savedWorlds_[i].seed));
+            const size_t ckptCount = savedWorlds_[i].checkpointAges.size();
+            std::snprintf(metaBuf, sizeof(metaBuf), "%s · %zu %s",
+                          formatEpochLabel(savedWorlds_[i].latestAgeYears).c_str(),
+                          ckptCount, ckptCount == 1 ? "ckpt" : "ckpts");
+            setVisible(rid, true);
+            setText(tid, titleBuf);
+            setText(mid, metaBuf);
+        } else {
+            savedWorlds_[i] = {};
+            setVisible(rid, false);
+        }
+    }
 }
 
 void GameUi::submitWorldInputs() {
@@ -578,15 +638,25 @@ void GameUi::update(const derivean::Frame* frame, const derivean::planet::Planet
 
     const bool ready = frame != nullptr;
     const bool liveGlobeActive = !ready && input.globeOpen && hasPlanetMesh;
+    const bool loaderRunning = loadProgress && (loadProgress->active || loadProgress->phase != LoaderPhase::Idle);
+    const bool startupMenu = !ready && !liveGlobeActive && !loaderRunning && input.menuOpen;
     if (input.menuOpen && !wasMenuOpen_) {
         stagedSeed_ = worldSeed;
         stagedAge_ = worldAge;
         setInputValue("input-seed", std::to_string(stagedSeed_));
         setInputValue("input-age", formatEpochLabel(stagedAge_));
+        updateAgePresetButtons(stagedAge_);
+        refreshSavedWorlds();
     } else if (wasMenuOpen_ && !input.menuOpen) {
         if (auto* focused = ctx_->GetFocusElement()) focused->Blur();
     }
     wasMenuOpen_ = input.menuOpen;
+    if (startupMenu != lastStartupMode_) {
+        if (auto* el = doc_->GetElementById("menu-overlay")) {
+            el->SetClass("startup-mode", startupMenu);
+        }
+        lastStartupMode_ = startupMenu;
+    }
 
     if (ready && frame->globalWeather) {
         cachedWeather_ = *frame->globalWeather;
@@ -601,11 +671,13 @@ void GameUi::update(const derivean::Frame* frame, const derivean::planet::Planet
     const bool inspectorMode = (input.globeMode == GlobeMode::Inspector);
     const bool showEvoBar = globeVisible && !ready && loadProgress != nullptr;
 
-    setVisible("loading-overlay", !ready && !liveGlobeActive);
+    setVisible("loading-overlay", !ready && !liveGlobeActive && loaderRunning);
     setVisible("topbar", ready && !input.globeOpen);
     setVisible("crosshair", ready && !input.menuOpen && !input.globeOpen);
     setVisible("hint-bar", ready && !input.menuOpen && !input.globeOpen);
     setVisible("menu-overlay", input.menuOpen);
+    setVisible("btn-resume", !startupMenu);
+    setVisible("menu-divider-resume", !startupMenu);
     setText("btn-resume", ready ? "Resume (Esc)" : "Back to Globe (Esc)");
     setVisible("perf-panel", ready && input.showPerf);
     setVisible("inspect-panel", ready && input.showInspect && !input.globeOpen && !input.menuOpen);
@@ -640,7 +712,7 @@ void GameUi::update(const derivean::Frame* frame, const derivean::planet::Planet
         lastEvoStopReq_ = curEvoStopReq;
         lastEvoHasMesh_ = hasPlanetMesh;
     }
-    if (!ready && !liveGlobeActive && evoRefreshDue) {
+    if (!ready && !liveGlobeActive && loaderRunning && evoRefreshDue) {
         char lbuf[160];
         std::snprintf(lbuf, sizeof(lbuf), "Evolving Seed %llu (%s) &amp; atmosphere...",
                       static_cast<unsigned long long>(worldSeed), formatEpochLabel(worldAge).c_str());
@@ -686,11 +758,15 @@ void GameUi::update(const derivean::Frame* frame, const derivean::planet::Planet
     }
     if (!ready) {
         if (evoRefreshDue) {
-            char mbuf[96];
-            std::snprintf(mbuf, sizeof(mbuf), "Seed %llu · %s",
-                          static_cast<unsigned long long>(worldSeed),
-                          formatEpochLabel(loadProgress ? loadProgress->currentYears : worldAge).c_str());
-            setText("menu-world-info", mbuf);
+            if (startupMenu) {
+                setText("menu-world-info", "Planetary Physics Sandbox · Select seed &amp; target age");
+            } else {
+                char mbuf[96];
+                std::snprintf(mbuf, sizeof(mbuf), "Seed %llu · %s",
+                              static_cast<unsigned long long>(worldSeed),
+                              formatEpochLabel(loadProgress ? loadProgress->currentYears : worldAge).c_str());
+                setText("menu-world-info", mbuf);
+            }
             setText("btn-toggle-audio", audio.muted ? "Audio: Muted" : "Audio: On");
         }
 
@@ -837,10 +913,7 @@ void GameUi::update(const derivean::Frame* frame, const derivean::planet::Planet
             setVisible("globe-geological-fine", worldAge < 5.0e6);
             setVisible("globe-geological-error", input.geologicalLoadFailed);
             setActiveClass("btn-rate-0", input.timeRate <= 0.001);
-            setActiveClass("btn-rate-1", std::abs(input.timeRate - 1.0) < 0.5);
-            setActiveClass("btn-rate-60", std::abs(input.timeRate - 60.0) < 1.0);
-            setActiveClass("btn-rate-600", std::abs(input.timeRate - 600.0) < 1.0);
-            setActiveClass("btn-rate-3600", std::abs(input.timeRate - 3600.0) < 1.0);
+            setActiveClass("btn-rate-1", input.timeRate > 0.001);
             const int lens = std::clamp(input.globeView.lens, 0, 7);
             const std::optional<derivean::planet::PlanetSummary> pSum = spherePlanet
                 ? std::optional{derivean::planet::planetMeta(*spherePlanet)}

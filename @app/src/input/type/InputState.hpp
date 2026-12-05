@@ -46,7 +46,7 @@ struct InputState {
     double lastCutTimeSec{-1e9};
     double lastSpaceDownSec{-1e9};
 
-    double timeRate{1.0};
+    double timeRate{1.0}; // strictly 0.0 (paused) or 1.0 (real-time; no live speed-up)
     double queuedTimeJump{0.0};
     std::optional<double> queuedCalendarTarget;
     std::optional<derivean::geometry::Vec3> queuedTeleportSphere;
@@ -65,7 +65,8 @@ struct InputState {
 
 // Processes one SDL3 event (mouse look, double-tap Space flight, wheel brush size, globe orbit/teleport/land, hotkeys).
 void handleInputEvent(InputState& in, const SDL_Event& ev, SDL_Window* window,
-                      bool overUi = false, bool worldActive = true, bool canLandOnGlobe = false);
+                      bool overUi = false, bool worldActive = true, bool canLandOnGlobe = false,
+                      bool canCloseMenu = true);
 
 // Polls continuous keyboard state and emits one authoritative `@engine::Command` matching original WorldControls 1:1.
 derivean::Command buildEngineCommand(InputState& in, double dt, bool flying);

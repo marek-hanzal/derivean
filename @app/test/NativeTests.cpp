@@ -12,6 +12,7 @@
 #include "resource/fn/AppResources.hpp"
 #include "resource/fn/AudioResources.hpp"
 #include "resource/fn/Resources.hpp"
+#include "runtime/fn/CheckpointCadence.hpp"
 #include "runtime/service/CheckpointStore.hpp"
 #include "scene/fn/FrameToAcoustics.hpp"
 #include "service/AudioEngine.hpp"
@@ -1046,9 +1047,10 @@ void testAsyncGameRetryCausality() {
     derivean::Command tick{};
     tick.active = true;
     tick.elapsed = 0.1;
-    tick.timeRate = interval / 0.1;
+    tick.timeRate = 1.0;
     int asyncCount = 0;
     for (int i = 1; i <= 4; ++i) {
+        game.calendar.seconds = start + double(i) * interval - tick.elapsed;
         derivean::advance(game, tick);
         asyncCount += int(game.airJobs.inFlight);
         for (int attempt = 0; attempt < 2000 && game.airJobs.inFlight; ++attempt) {
@@ -1084,6 +1086,183 @@ void testAsyncGameRetryCausality() {
            "Game::advance accepts matching-revision in-horizon AirJobResult");
 }
 
+void testStartupMenuAndNoLiveSpeedUp() {
+    using namespace derivean::app;
+
+    // 1. Embedded hud.rml includes pre-generation startup controls & saved worlds, and zero live speed-up (>1x) buttons.
+    const auto rmlView = getAppResource("ui/hud.rml");
+    const std::string_view rml(reinterpret_cast<const char*>(rmlView.data), rmlView.size);
+    expect(rml.find("btn-generate-world") != std::string_view::npos
+               && rml.find("btn-age-100m") != std::string_view::npos
+               && rml.find("btn-age-500m") != std::string_view::npos
+               && rml.find("btn-age-1g") != std::string_view::npos
+               && rml.find("btn-age-46g") != std::string_view::npos
+               && rml.find("menu-saved-section") != std::string_view::npos
+               && rml.find("btn-saved-world-0") != std::string_view::npos
+               && rml.find("btn-jump-year") != std::string_view::npos,
+           "hud.rml exposes startup seed/age presets, Generate World, Saved Worlds list, and discrete +1y jump");
+    expect(rml.find("btn-rate-60") == std::string_view::npos
+               && rml.find("btn-rate-600") == std::string_view::npos
+               && rml.find("btn-rate-3600") == std::string_view::npos,
+           "hud.rml has zero live Day-Time speed-up (>1x) controls");
+
+    // 2. Startup menu cannot be dismissed via Esc before a world session starts, while in-session menu toggles normally.
+    InputState in{};
+    in.menuOpen = true;
+    SDL_Event esc{};
+    esc.type = SDL_EVENT_KEY_DOWN;
+    esc.key.key = SDLK_ESCAPE;
+    handleInputEvent(in, esc, nullptr, false, /*worldActive=*/false, /*canLandOnGlobe=*/false, /*canCloseMenu=*/false);
+    expect(in.menuOpen, "Esc keeps pre-generation startup menu open when no world session exists");
+    handleInputEvent(in, esc, nullptr, false, /*worldActive=*/false, /*canLandOnGlobe=*/false, /*canCloseMenu=*/true);
+    expect(!in.menuOpen, "Esc closes menu cleanly once a world session exists");
+
+    // 3. '[' and ']' hotkeys no longer speed up timeRate; '0' toggles Pause (0) / 1x; buildEngineCommand clamps >1x to 1x.
+    in.menuOpen = false;
+    in.globeOpen = false;
+    in.timeRate = 1.0;
+    SDL_Event keyEv{};
+    keyEv.type = SDL_EVENT_KEY_DOWN;
+    keyEv.key.key = SDLK_RIGHTBRACKET;
+    handleInputEvent(in, keyEv, nullptr, false, true);
+    expect(in.timeRate == 1.0, "']' hotkey does not raise timeRate above 1x");
+    keyEv.key.key = SDLK_LEFTBRACKET;
+    handleInputEvent(in, keyEv, nullptr, false, true);
+    expect(in.timeRate == 1.0, "'[' hotkey does not alter timeRate");
+    keyEv.key.key = SDLK_0;
+    handleInputEvent(in, keyEv, nullptr, false, true);
+    expect(in.timeRate == 0.0, "'0' hotkey pauses real-time clock");
+    handleInputEvent(in, keyEv, nullptr, false, true);
+    expect(in.timeRate == 1.0, "'0' hotkey resumes strictly 1x real-time clock");
+
+    in.timeRate = 3600.0;
+    const auto clampedCmd = buildEngineCommand(in, 0.05, false);
+    expect(clampedCmd.timeRate == 1.0, "buildEngineCommand clamps any positive timeRate strictly to 1.0x");
+
+    // 4. Engine Game::advance clamps Command::timeRate > 1.0 to strictly 1.0x while preserving discrete timeJump.
+    derivean::PlanetOptions opts{};
+    opts.age = 0.0;
+    opts.threads = 1;
+    opts.cubeReach = 64;
+    derivean::Game game(opts);
+    const double t0 = game.calendar.seconds;
+    derivean::advance(game, derivean::Command{.elapsed = 0.1, .active = true, .timeRate = 3600.0});
+    expect(std::abs((game.calendar.seconds - t0) - 0.1) < 1e-9,
+           "Game::advance clamps timeRate=3600x to strictly 1.0x real-time (0.1 s per 0.1 s elapsed)");
+    const double t1 = game.calendar.seconds;
+    derivean::advance(game, derivean::Command{.elapsed = 0.0, .active = false, .timeRate = 0.0, .timeJump = 3600.0});
+    expect(std::abs((game.calendar.seconds - t1) - 3600.0) < 1e-9,
+           "Game::advance preserves exact discrete timeJump (+3600 s)");
+}
+
+void testCheckpointCadenceAndSavedWorlds() {
+    using namespace derivean::app;
+    namespace fs = std::filesystem;
+
+    // 1. Deterministic static ~20s compute-loss checkpoint cadence across early, mid, and late eras.
+    const double expected[] = {
+        10e6, 25e6, 50e6, 100e6, 150e6, 200e6, 300e6, 400e6, 500e6,
+        550e6, 600e6, 650e6, 700e6, 750e6, 800e6, 850e6, 900e6, 950e6, 1000e6,
+        1100e6, 1200e6, 1300e6,
+    };
+    double last = 0.0;
+    for (double want : expected) {
+        const double next = nextCheckpointAgeYears(last);
+        expect(std::abs(next - want) < 1.0, "nextCheckpointAgeYears matches deterministic early/mid/late anchor");
+        expect(!shouldSaveCheckpointAt(want - 0.5e6, last, 4.6e9),
+               "shouldSaveCheckpointAt stays false before next anchor");
+        expect(shouldSaveCheckpointAt(want, last, 4.6e9),
+               "shouldSaveCheckpointAt fires at scheduled anchor");
+        last = want;
+    }
+    expect(!shouldSaveCheckpointAt(499.5e6, 400e6, 500e6),
+           "shouldSaveCheckpointAt avoids duplicate save immediately before final target age");
+
+    // 2. CheckpointStore::listSavedWorlds() enumerates valid seeds/ages, skips corrupt/stale/truncated files,
+    //    and LRU byte cap evicts least-recently-used entries cleanly.
+    const fs::path testDir = fs::path(".out") / "test-saved-worlds-native";
+    std::error_code ec;
+    fs::remove_all(testDir, ec);
+
+    const auto testSpec = derivean::grid::PlanetaryGridSpec::fromLevels(2, 2, 4);
+    const auto s101_10 = derivean::planet::evolvePlanet(101, 10.0e6, testSpec);
+    const auto s101_25 = derivean::planet::seekPlanet(s101_10, 25.0e6);
+    const auto s202_10 = derivean::planet::evolvePlanet(202, 10.0e6, testSpec);
+
+    {
+        CheckpointStore store(testDir, 64);
+        expect(store.save(s101_10), "save seed 101 @ 10 Myr");
+        std::this_thread::sleep_for(std::chrono::milliseconds(15));
+        expect(store.save(s101_25), "save seed 101 @ 25 Myr");
+        std::this_thread::sleep_for(std::chrono::milliseconds(15));
+        expect(store.save(s202_10), "save seed 202 @ 10 Myr");
+
+        // Drop a truncated file and a stale-physics file into testDir; listSavedWorlds must skip both safely.
+        {
+            std::ofstream bad(testDir / "s999_g2-2-4_y10000000.drvc", std::ios::binary | std::ios::trunc);
+            const char junk[32] = "DRVCtruncated";
+            bad.write(junk, sizeof(junk));
+        }
+        {
+            const auto stale = derivean::planet::serializePlanet(s202_10, derivean::planet::PhysicsModelVersion + 1);
+            std::ofstream st(testDir / "s303_g2-2-4_y10000000.drvc", std::ios::binary | std::ios::trunc);
+            st.write(reinterpret_cast<const char*>(stale.data()), static_cast<std::streamsize>(stale.size()));
+        }
+
+        const auto worlds = store.listSavedWorlds(testSpec);
+        expect(worlds.size() == 2, "listSavedWorlds returns exactly the 2 valid saved seeds");
+        if (worlds.size() == 2) {
+            expect(worlds[0].seed == 202 && worlds[0].checkpointAges.size() == 1
+                       && worlds[0].latestAgeYears == s202_10.time && worlds[0].totalBytes > 0,
+                   "Most recently saved seed 202 appears first with exact age and byte count");
+            expect(worlds[1].seed == 101 && worlds[1].checkpointAges.size() == 2
+                       && worlds[1].earliestAgeYears == s101_10.time
+                       && worlds[1].latestAgeYears == s101_25.time,
+                   "Seed 101 aggregates both valid checkpoint ages sorted ascending");
+        }
+        expect(store.listSavedWorlds(derivean::planet::productionGridSpec()).empty(),
+               "listSavedWorlds filters out mismatched PlanetaryGridSpec profiles");
+    }
+
+    // 3. LRU byte cap eviction: cap so any 2 checkpoints fit cleanly while 3 exceed the byte cap,
+    //    and touching #1 via loadNearest makes #2 the LRU victim when #3 is saved.
+    const fs::path lruDir = fs::path(".out") / "test-saved-worlds-lru";
+    fs::remove_all(lruDir, ec);
+    const uint64_t sz1 = derivean::planet::serializePlanet(s101_10).size();
+    const uint64_t sz2 = derivean::planet::serializePlanet(s101_25).size();
+    const uint64_t sz3 = derivean::planet::serializePlanet(s202_10).size();
+    const uint64_t lruCap = std::max(sz1 + sz2, sz1 + sz3) + 16;
+    expect(sz1 + sz2 + sz3 > lruCap, "3 checkpoints exceed LRU byte cap");
+    {
+        CheckpointStore lruStore(lruDir, 64, lruCap);
+        expect(lruStore.save(s101_10), "LRU save #1 (seed 101 @ 10 Myr)");
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        expect(lruStore.save(s101_25), "LRU save #2 (seed 101 @ 25 Myr)");
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        // Touch #1 via loadNearest so #2 becomes the LRU victim when #3 arrives!
+        const auto touched = lruStore.loadNearest(101, 15.0e6, nullptr, -1.0, testSpec);
+        expect(touched != nullptr && touched->time == s101_10.time, "LRU loadNearest touches seed 101 @ 10 Myr");
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        expect(lruStore.save(s202_10), "LRU save #3 (seed 202 @ 10 Myr) triggers byte-cap eviction");
+
+        const auto remaining = lruStore.listSavedWorlds(testSpec);
+        size_t totalCkpts = 0;
+        uint64_t totalBytes = 0;
+        bool kept101_10 = false;
+        bool kept202_10 = false;
+        for (const auto& w : remaining) {
+            totalCkpts += w.checkpointAges.size();
+            totalBytes += w.totalBytes;
+            if (w.seed == 101 && w.checkpointAges.size() == 1 && w.checkpointAges[0] == s101_10.time) kept101_10 = true;
+            if (w.seed == 202 && w.checkpointAges.size() == 1 && w.checkpointAges[0] == s202_10.time) kept202_10 = true;
+        }
+        expect(totalCkpts == 2 && totalBytes <= lruCap && kept101_10 && kept202_10,
+               "LRU byte cap retains recently-loaded checkpoint and newest save while evicting least-recently-used");
+    }
+    fs::remove_all(testDir, ec);
+    fs::remove_all(lruDir, ec);
+}
+
 } // namespace
 
 int main() {
@@ -1104,8 +1283,10 @@ int main() {
     testTsunamiWaterline();
     testLavaLight();
     testAsyncGameRetryCausality();
+    testStartupMenuAndNoLiveSpeedUp();
+    testCheckpointCadenceAndSavedWorlds();
     if (gFailures == 0) {
-        std::printf("All DeRivean native C++20 tests PASSED (17 suites, 0 failures).\n");
+        std::printf("All DeRivean native C++20 tests PASSED (19 suites, 0 failures).\n");
         return 0;
     }
     std::fprintf(stderr, "%d test assertions FAILED.\n", gFailures);

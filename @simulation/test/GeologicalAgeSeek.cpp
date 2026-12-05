@@ -53,7 +53,10 @@
 #include "radiation/fn/TemperateRadiation.hpp"
 #include "planet/fn/Checkpoint.hpp"
 #include "planet/fn/CheckpointCodec.hpp"
+#include "planet/fn/CheckpointFabric.hpp"
+#include "planet/fn/CheckpointVolcanic.hpp"
 #include "geomorphology/fn/Hypsometry.hpp"
+#include "channels/type/Channels.hpp"
 #include "channels/type/RiverWater.hpp"
 #include "magmatism/fn/HeatPipes.hpp"
 #include "magmatism/fn/MeltSupply.hpp"
@@ -77,13 +80,16 @@
 #include "ocean/fn/SeaLevel.hpp"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <limits>
 #include <numbers>
 #include <numeric>
 #include <stdexcept>
+#include <thread>
 #include <utility>
 
 using namespace derivean;
@@ -3009,4 +3015,389 @@ void testGeologicalAgeSeek() {
                 std::abs((mantle::coreEnthalpyJm2(3000.0) - mantle::coreEnthalpyJm2(heatEx.boundaryKelvin)) - heatEx.toMantleJm2) < 1.0e-12 * mantle::coreEnthalpyJm2(3000.0),
                 "CoreHeat simultaneous implicit core-mantle exchange conserves enthalpy in both cooling and heating");
     }
+}
+
+namespace {
+
+struct PlanetStateHash128 {
+    uint64_t lo{0xcbf29ce484222325ULL};
+    uint64_t hi{0x84222325cbf29ce4ULL};
+
+    void feedBytes(const uint8_t* ptr, size_t n) noexcept {
+        for (size_t i = 0; i < n; ++i) {
+            lo ^= uint64_t(ptr[i]);
+            lo *= 0x100000001b3ULL;
+            hi ^= uint64_t(ptr[i]) + 0x9e3779b97f4a7c15ULL + (lo << 6) + (lo >> 2);
+            hi *= 0xbf58476d1ce4e5b9ULL;
+            hi ^= hi >> 31;
+        }
+    }
+
+    template <class T>
+    void pod(const T& v) noexcept {
+        static_assert(std::is_trivially_copyable_v<T>);
+        feedBytes(reinterpret_cast<const uint8_t*>(&v), sizeof(T));
+    }
+
+    void flag(bool b) noexcept { pod(uint8_t(b ? 1 : 0)); }
+
+    template <class T>
+    void vecPod(const std::vector<T>& v) noexcept {
+        static_assert(std::is_trivially_copyable_v<T>);
+        pod(uint64_t(v.size()));
+        if (!v.empty()) {
+            feedBytes(reinterpret_cast<const uint8_t*>(v.data()), v.size() * sizeof(T));
+        }
+    }
+
+    bool operator==(const PlanetStateHash128&) const = default;
+};
+
+// Computes an independent bit-exact 128-bit full-state hash directly over every authoritative
+// field of `Planet` in memory (including every domain struct, ice ablation, structural fabric,
+// landform, river channels, volcanic deposits, and event ledger).
+PlanetStateHash128 computeFullPlanetHash(const planet::Planet& p) {
+    PlanetStateHash128 h;
+    h.pod(p.seed);
+    h.pod(p.time);
+    h.pod(p.pendingYears);
+    h.pod(p.nextStepYears);
+    h.pod(p.primitiveSilicaMassFraction);
+    h.pod(p.grids.spec.synopticLevel);
+    h.pod(p.grids.spec.tectonicLevel);
+    h.pod(p.grids.spec.catchmentLevel);
+    h.vecPod(p.mantleTemp);
+
+    // Mantle
+    h.vecPod(p.mantle.temp);
+    h.vecPod(p.mantle.velEast);
+    h.vecPod(p.mantle.velNorth);
+    h.vecPod(p.mantle.divergence);
+    h.pod(p.mantle.rmsSpeed);
+    h.pod(p.mantle.peakSpeed);
+    h.pod(p.mantle.lastStokesScale);
+    h.pod(p.mantle.omega);
+    h.pod(p.mantle.dayHours);
+    h.pod(p.mantle.radiogenicHeat);
+    h.vecPod(p.mantle.dynamicTopographyM);
+    h.vecPod(p.mantle.plumes);
+    h.pod(p.mantle.nextPlumeId);
+
+    // Crust
+    h.vecPod(p.crust.felsic);
+    h.vecPod(p.crust.primordialMafic);
+    h.vecPod(p.crust.basalt);
+    h.vecPod(p.crust.sediment);
+    h.vecPod(p.crust.basaltSediment);
+    h.vecPod(p.crust.magmaticCrust);
+    h.vecPod(p.crust.alteredCrust);
+    h.vecPod(p.crust.cratonKeel);
+    h.vecPod(p.crust.crustAge);
+    h.vecPod(p.crust.meltTime);
+    h.vecPod(p.crust.magmaShare);
+    h.vecPod(p.crust.basement);
+    h.vecPod(p.crust.crust);
+    h.vecPod(p.crust.geotherm);
+    h.vecPod(p.crust.digFloor);
+    h.vecPod(p.crust.surfaceGrainShares);
+    h.vecPod(p.crust.basaltSurfaceGrainShares);
+
+    // Lid
+    h.vecPod(p.lid.solidLid);
+    h.vecPod(p.lid.viscosity);
+    h.vecPod(p.lid.velocity);
+    h.vecPod(p.lid.divergence);
+    h.vecPod(p.lid.shearRate);
+    h.vecPod(p.lid.strainRate);
+    h.pod(p.lid.peakLidSpeedMPerYear);
+    h.pod(p.lid.rmsLidSpeedMPerYear);
+
+    // Tectonics + underthrust + structural fabric
+    h.flag(p.tectonics.nucleated);
+    h.pod(p.tectonics.lastForceError);
+    h.flag(p.tectonics.lastSolveConverged);
+    h.vecPod(p.tectonics.damage);
+    h.vecPod(p.tectonics.faultPlasticSlipM);
+    h.vecPod(p.tectonics.slabBasalt);
+    h.vecPod(p.tectonics.slabPullMass);
+    h.vecPod(p.tectonics.slabThermalDeficitJ);
+    h.vecPod(p.tectonics.slabWater);
+    h.vecPod(p.tectonics.arcSupply);
+    h.pod(uint64_t(p.tectonics.underthrust.size()));
+    for (const auto& u : p.tectonics.underthrust) {
+        h.pod(u.donor);
+        h.pod(u.edge);
+        h.pod(u.path.signedAttachedKg);
+        h.pod(u.path.dipRad);
+        h.pod(u.path.rollbackPropensity);
+        h.pod(u.path.rollbackSpeedMPerYr);
+        h.pod(uint64_t(u.path.pending.size()));
+        for (const auto& parcel : u.path.pending) h.pod(parcel);
+    }
+    {
+        BinWriter fw;
+        writeStructuralFabric(fw, p.tectonics.fabric);
+        h.vecPod(fw.buf);
+    }
+
+    // Topography
+    h.vecPod(p.topography.elevation);
+    h.vecPod(p.topography.curvature);
+    h.vecPod(p.topography.macroGrad);
+
+    // Ocean
+    h.pod(p.ocean.seaLevel);
+    h.pod(p.ocean.marineSourceCell);
+    h.pod(p.ocean.surfaceWater);
+    h.pod(p.ocean.salinity);
+    h.pod(p.ocean.tideMoments);
+    h.vecPod(p.ocean.marineCellM3);
+    h.vecPod(p.ocean.oceanWet);
+    h.vecPod(p.ocean.oceanMask);
+    h.vecPod(p.ocean.marinePoolLevel);
+    h.vecPod(p.ocean.oceanCurrent);
+    h.vecPod(p.ocean.seaSurfaceTemp);
+    h.vecPod(p.ocean.oceanSalinity);
+    h.vecPod(p.ocean.oceanUpwelling);
+    h.vecPod(p.ocean.seaIce);
+    h.vecPod(p.ocean.saltMassKg);
+    h.vecPod(p.ocean.prevMarineDepthM);
+
+    // Hydrology
+    h.pod(p.hydrology.freshwaterVolume);
+    h.vecPod(p.hydrology.freshwaterCellM3);
+    h.vecPod(p.hydrology.landformExchange);
+    h.vecPod(p.hydrology.riverDischarge);
+    h.vecPod(p.hydrology.freshwaterLevel);
+    h.vecPod(p.hydrology.riverLevel);
+    h.pod(p.hydrology.riverWaterBudgetM3);
+    h.vecPod(p.hydrology.riverWaterAllowanceM3);
+    h.vecPod(p.hydrology.mouthDischargeM3Yr);
+    h.vecPod(p.hydrology.sedimentBudgetM3);
+    h.vecPod(p.hydrology.downstreamCell);
+    h.vecPod(p.hydrology.transportedSedimentM3);
+
+    // Glaciology (all IceState fields including ablationMeltM3Yr & lastSolveConverged)
+    h.vecPod(p.ice.thicknessM);
+    h.vecPod(p.ice.giaEffectiveLoadM);
+    h.vecPod(p.ice.occupancyYears);
+    h.vecPod(p.ice.fluxIntegralM2);
+    h.vecPod(p.ice.flowFluxVecM2);
+    h.vecPod(p.ice.ablationMeltM3Yr);
+    h.flag(p.ice.lastSolveConverged);
+
+    // Climate, Carbon, Impacts, Volcanism, Events, Ledger, State
+    h.pod(p.climate.weatherDatumM);
+    h.pod(p.climate.surfaceKelvin);
+    h.vecPod(p.climate.temperature);
+    h.vecPod(p.climate.precipitation);
+
+    {
+        BinWriter cw;
+        writeCarbon(cw, p.carbon);
+        writeState(cw, p.state);
+        h.vecPod(cw.buf);
+    }
+    h.pod(p.ledger);
+
+    h.pod(uint64_t(p.impacts.craters.size()));
+    for (const auto& c : p.impacts.craters) {
+        BinWriter crw;
+        writeCrater(crw, c);
+        h.vecPod(crw.buf);
+    }
+    h.pod(uint64_t(p.volcanism.vents.size()));
+    for (const auto& v : p.volcanism.vents) {
+        BinWriter vw;
+        writeVent(vw, v);
+        h.vecPod(vw.buf);
+    }
+    h.vecPod(p.volcanism.feed);
+
+    h.pod(p.events.nextId);
+    h.pod(p.events.lastMegathrustAgeYears);
+    h.pod(uint64_t(p.events.events.size()));
+    for (const auto& e : p.events.events) {
+        BinWriter ew;
+        writeEvent(ew, e);
+        h.vecPod(ew.buf);
+    }
+
+    // Volcanic deposits, Landform, RiverWater
+    {
+        BinWriter dw;
+        writeVolcanicDeposits(dw, p.volcanicDeposits);
+        h.vecPod(dw.buf);
+    }
+    h.flag(p.landform != nullptr);
+    if (p.landform) {
+        h.pod(p.landform->years);
+        h.vecPod(p.landform->relief);
+        h.vecPod(p.landform->active);
+        const bool hasCuts = p.landform->channels && !p.landform->channels->cuts.empty();
+        h.flag(hasCuts);
+        if (hasCuts) {
+            h.pod(uint64_t(p.landform->channels->cuts.size()));
+            for (const auto& cut : p.landform->channels->cuts) {
+                h.pod(cut.rim);
+                h.pod(cut.fraction);
+                h.pod(cut.depthM);
+            }
+        }
+    }
+    h.flag(p.riverWater != nullptr);
+    if (p.riverWater) {
+        h.pod(p.riverWater->volumeM3);
+        h.pod(p.riverWater->allocatedM3);
+        h.pod(p.riverWater->priorSurfaceWater);
+        h.pod(p.riverWater->priorSeaLevel);
+        h.pod(p.riverWater->priorFreshwaterVolume);
+        h.pod(p.riverWater->priorMarineSourceCell);
+        h.pod(uint64_t(p.riverWater->banks.size()));
+        for (const auto& b : p.riverWater->banks) {
+            h.pod(b.face); h.pod(b.bankCorner); h.pod(b.riseM);
+            h.pod(b.depthM); h.pod(b.runM); h.pod(b.flowAxis);
+        }
+        h.pod(uint64_t(p.riverWater->channels.size()));
+        for (const auto& ch : p.riverWater->channels) {
+            h.pod(ch.uncutRiseM); h.pod(ch.wettedRunM); h.pod(ch.depthM); h.pod(ch.flowAxis);
+        }
+        h.pod(uint64_t(p.riverWater->receipts.size()));
+        for (const auto& rc : p.riverWater->receipts) {
+            h.pod(rc.cell); h.pod(rc.priorMarineM3);
+        }
+        h.pod(uint64_t(p.riverWater->marineRestores.size()));
+        for (const auto& mr : p.riverWater->marineRestores) {
+            h.pod(mr.cell); h.pod(mr.priorPoolLevel); h.pod(mr.priorOceanWet);
+        }
+        h.pod(uint64_t(p.riverWater->freshwaterRestores.size()));
+        for (const auto& fr : p.riverWater->freshwaterRestores) {
+            h.pod(fr.cell); h.pod(fr.priorFreshM3); h.pod(fr.priorFreshLevel);
+        }
+    }
+
+    return h;
+}
+
+} // namespace
+
+// Explicit Issue #9 Golden Test: proves bit-exact 0 -> 500 Myr -> save -> load -> 1 Gyr
+// full-state hash equality against direct 0 -> 1 Gyr evolution, plus clean rejection of
+// corrupted CRC32, truncated payloads, wrong magic, and mismatched schema/physics versions.
+void testCheckpointGolden() {
+    const auto t0 = std::chrono::steady_clock::now();
+    const unsigned threads = std::max(1u, std::min(8u, std::thread::hardware_concurrency()));
+    core::Workers workers(threads > 1 ? threads - 1 : 0);
+
+    constexpr uint64_t seed = 42;
+    constexpr double midAge = 500.0e6;
+    constexpr double endAge = 1.0e9;
+    const auto spec = grid::PlanetaryGridSpec::fromLevels(2, 2, 4);
+
+    // 1. Evolve 0 -> 1 Gyr directly, capturing the exact mid-run 500 Myr checkpoint via the
+    //    evolution callback (matching WorldLoader's cadence checkpoint path) to prove bit-exactness.
+    std::vector<uint8_t> ckpt500;
+    double captured500Age = 0.0;
+    const planet::Planet direct1G = evolvePlanet(
+        seed, endAge, spec, &workers,
+        [&](const EvolutionProgress& p) {
+            if (ckpt500.empty() && p.planet && p.currentYears >= midAge) {
+                ckpt500 = serializePlanet(*p.planet);
+                captured500Age = p.planet->time;
+            }
+        });
+    require(!ckpt500.empty(), "captured 500 Myr checkpoint during 0 -> 1 Gyr evolution");
+    const auto hdr = peekCheckpoint(ckpt500);
+    require(hdr.has_value()
+                && hdr->schemaVersion == CheckpointSchemaVersion
+                && hdr->physicsModelVersion == PhysicsModelVersion
+                && hdr->seed == seed
+                && hdr->gridSpec == spec
+                && hdr->ageYears == captured500Age
+                && hdr->compressedBytes < hdr->rawPayloadBytes,
+            "Golden 500 Myr checkpoint header & compression metadata are valid");
+
+    // 2. Verify all corruption, truncation, magic, schema, physics, and gridSpec rejections cleanly return nullopt.
+    {
+        const std::vector<uint8_t> emptyBytes;
+        require(!peekCheckpoint(emptyBytes).has_value() && !deserializePlanet(emptyBytes, &workers).has_value(),
+                "empty checkpoint buffer cleanly returns std::nullopt");
+
+        const std::vector<uint8_t> shortHdr(ckpt500.begin(), ckpt500.begin() + std::ptrdiff_t(CheckpointHeaderBytes - 1));
+        require(!peekCheckpoint(shortHdr).has_value() && !deserializePlanet(shortHdr, &workers).has_value(),
+                "truncated header cleanly returns std::nullopt");
+
+        for (size_t cutLen : {CheckpointHeaderBytes, CheckpointHeaderBytes + (ckpt500.size() - CheckpointHeaderBytes) / 2, ckpt500.size() - 1}) {
+            const std::vector<uint8_t> trunc(ckpt500.begin(), ckpt500.begin() + std::ptrdiff_t(cutLen));
+            const auto res = loadCheckpoint(trunc, &workers);
+            require(res.status == CheckpointStatus::TruncatedPayload && !res.planet.has_value()
+                        && !deserializePlanet(trunc, &workers).has_value(),
+                    "truncated checkpoint payload cleanly returns TruncatedPayload / std::nullopt");
+        }
+
+        auto badMagic = ckpt500;
+        badMagic[0] ^= 0xFFu;
+        require(!peekCheckpoint(badMagic).has_value()
+                    && loadCheckpoint(badMagic, &workers).status == CheckpointStatus::InvalidHeader
+                    && !deserializePlanet(badMagic, &workers).has_value(),
+                "wrong checkpoint magic cleanly returns InvalidHeader / std::nullopt");
+
+        auto badSchema = ckpt500;
+        badSchema[4] ^= 0x01u;
+        require(!peekCheckpoint(badSchema).has_value()
+                    && loadCheckpoint(badSchema, &workers).status == CheckpointStatus::SchemaVersionMismatch
+                    && !deserializePlanet(badSchema, &workers).has_value(),
+                "mismatched schemaVersion cleanly returns SchemaVersionMismatch / std::nullopt");
+
+        for (uint32_t badPhys : {PhysicsModelVersion - 1u, PhysicsModelVersion + 1u}) {
+            const auto res = loadCheckpoint(ckpt500, &workers, badPhys, spec);
+            require(res.status == CheckpointStatus::PhysicsModelMismatch && !res.planet.has_value()
+                        && !deserializePlanet(ckpt500, &workers, badPhys, spec).has_value(),
+                    "mismatched physicsModelVersion cleanly returns PhysicsModelMismatch / std::nullopt");
+        }
+
+        const auto wrongSpec = grid::PlanetaryGridSpec::fromLevels(3, 3, 5);
+        require(loadCheckpoint(ckpt500, &workers, PhysicsModelVersion, wrongSpec).status == CheckpointStatus::GridSpecMismatch
+                    && !deserializePlanet(ckpt500, &workers, PhysicsModelVersion, wrongSpec).has_value(),
+                "mismatched gridSpec cleanly returns GridSpecMismatch / std::nullopt");
+
+        auto badPayload = ckpt500;
+        badPayload[CheckpointHeaderBytes + (badPayload.size() - CheckpointHeaderBytes) / 2] ^= 0x3Cu;
+        require(loadCheckpoint(badPayload, &workers).status == CheckpointStatus::CorruptPayload
+                    && !deserializePlanet(badPayload, &workers).has_value(),
+                "corrupted payload byte cleanly fails CRC32 and returns std::nullopt");
+
+        auto badHeaderCrc = ckpt500;
+        badHeaderCrc[CheckpointHeaderBytes - 1] ^= 0x01u;
+        require(loadCheckpoint(badHeaderCrc, &workers).status == CheckpointStatus::CorruptPayload
+                    && !deserializePlanet(badHeaderCrc, &workers).has_value(),
+                "corrupted header CRC32 field cleanly fails integrity check and returns std::nullopt");
+    }
+
+    // 3. Deserialize 500 Myr checkpoint and continue 500 Myr -> 1 Gyr.
+    const auto loaded500 = deserializePlanet(ckpt500, &workers, PhysicsModelVersion, spec);
+    require(loaded500.has_value(), "valid 500 Myr checkpoint deserializes cleanly");
+    const planet::Planet resumed1G = seekPlanet(*loaded500, endAge, &workers);
+
+    // 4. Verify bit-identical 128-bit full-state hash, identical serialized bytes, and equalGeology.
+    const PlanetStateHash128 hashResumed = computeFullPlanetHash(resumed1G);
+    const PlanetStateHash128 hashDirect = computeFullPlanetHash(direct1G);
+    const std::vector<uint8_t> wireResumed = serializePlanet(resumed1G);
+    const std::vector<uint8_t> wireDirect = serializePlanet(direct1G);
+    const double elapsedSec = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+
+    std::printf("  [CheckpointGolden] 0 -> %.1f Myr (%.1f KB raw -> %.1f KB gz) -> save/load -> 1 Gyr == direct 0 -> 1 Gyr\n"
+                "    hash(resumed) = %016llx%016llx | hash(direct) = %016llx%016llx | wireEq=%s | time = %.2f s\n",
+                captured500Age * 1e-6,
+                double(hdr->rawPayloadBytes) / 1024.0, double(hdr->compressedBytes) / 1024.0,
+                static_cast<unsigned long long>(hashResumed.hi), static_cast<unsigned long long>(hashResumed.lo),
+                static_cast<unsigned long long>(hashDirect.hi), static_cast<unsigned long long>(hashDirect.lo),
+                (wireResumed == wireDirect) ? "YES" : "NO",
+                elapsedSec);
+
+    require(hashResumed == hashDirect,
+            "0 -> 500 Myr -> save -> load -> 1 Gyr full-state 128-bit Planet hash MUST be bit-identical to direct 0 -> 1 Gyr");
+    require(wireResumed == wireDirect,
+            "0 -> 500 Myr -> save -> load -> 1 Gyr serialized bytes MUST be bit-identical to direct 0 -> 1 Gyr");
+    equalGeology(resumed1G, direct1G);
 }

@@ -1,3 +1,4 @@
+// Cohesive disk checkpoint store: atomic save, LRU file/byte pruning, verified loadNearest, and saved-world listing (278 lines).
 #include "runtime/service/CheckpointStore.hpp"
 
 #include "planet/fn/Checkpoint.hpp"
@@ -12,6 +13,7 @@
 #include <cstring>
 #include <fstream>
 #include <string>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -61,9 +63,10 @@ bool readFileBytes(const std::filesystem::path& path, std::vector<uint8_t>& out,
 
 } // namespace
 
-CheckpointStore::CheckpointStore(std::filesystem::path directory, size_t maxFiles)
+CheckpointStore::CheckpointStore(std::filesystem::path directory, size_t maxFiles, uint64_t maxTotalBytes)
     : dir_(directory.empty() ? resolveDefaultCheckpointDir() : std::move(directory)),
-      maxFiles_(std::max<size_t>(1, maxFiles)) {}
+      maxFiles_(std::max<size_t>(1, maxFiles)),
+      maxTotalBytes_(std::max<uint64_t>(1, maxTotalBytes)) {}
 
 bool CheckpointStore::save(const planet::Planet& planet) {
     const planet::PlanetSummary summary = planet::planetMeta(planet);
@@ -90,13 +93,17 @@ bool CheckpointStore::save(const planet::Planet& planet) {
         }
     }
 
-    // Remove destination first so atomic-style replace works uniformly on both macOS and Windows.
-    std::filesystem::remove(finalPath, ec);
-    ec.clear();
+    // Attempt atomic POSIX rename first; fall back to remove+rename on Windows when overwriting an existing file.
     std::filesystem::rename(tmpPath, finalPath, ec);
     if (ec) {
-        std::filesystem::remove(tmpPath, ec);
-        return false;
+        ec.clear();
+        std::filesystem::remove(finalPath, ec);
+        ec.clear();
+        std::filesystem::rename(tmpPath, finalPath, ec);
+        if (ec) {
+            std::filesystem::remove(tmpPath, ec);
+            return false;
+        }
     }
 
     pruneLocked();
@@ -150,6 +157,8 @@ std::shared_ptr<const planet::Planet> CheckpointStore::loadNearest(
         if (!readFileBytes(cand.path, payload)) continue;
         auto loaded = planet::loadCheckpoint(payload, workers, planet::PhysicsModelVersion, gridSpec);
         if (loaded.status == planet::CheckpointStatus::Ok && loaded.planet) {
+            std::error_code touchEc;
+            std::filesystem::last_write_time(cand.path, std::filesystem::file_time_type::clock::now(), touchEc);
             return std::make_shared<const planet::Planet>(std::move(*loaded.planet));
         }
         if (loaded.status == planet::CheckpointStatus::PhysicsModelMismatch && loaded.header) {
@@ -166,11 +175,73 @@ std::shared_ptr<const planet::Planet> CheckpointStore::loadNearest(
     return nullptr;
 }
 
+std::vector<SavedWorldInfo> CheckpointStore::listSavedWorlds(grid::PlanetaryGridSpec gridSpec) const {
+    std::lock_guard lock(mutex_);
+    std::error_code ec;
+    if (!std::filesystem::exists(dir_, ec) || ec) return {};
+
+    std::unordered_map<uint64_t, SavedWorldInfo> bySeed;
+    std::vector<uint8_t> headerBuf;
+
+    for (const auto& entry : std::filesystem::directory_iterator(dir_, ec)) {
+        if (ec) break;
+        if (!entry.is_regular_file(ec) || ec) { ec.clear(); continue; }
+        const std::filesystem::path& p = entry.path();
+        if (p.extension() != ".drvc") continue;
+
+        const uintmax_t fileSize = entry.file_size(ec);
+        if (ec || fileSize < planet::CheckpointHeaderBytes) { ec.clear(); continue; }
+        if (!readFileBytes(p, headerBuf, planet::CheckpointHeaderBytes)) continue;
+
+        const auto hdr = planet::peekCheckpoint(headerBuf);
+        if (!hdr) continue;
+        if (hdr->physicsModelVersion != planet::PhysicsModelVersion) continue;
+        if (hdr->gridSpec != gridSpec) continue;
+        if (fileSize < planet::CheckpointHeaderBytes + hdr->compressedBytes) continue;
+
+        const auto mt = entry.last_write_time(ec);
+        if (ec) { ec.clear(); continue; }
+
+        auto& info = bySeed[hdr->seed];
+        if (info.checkpointAges.empty()) {
+            info.seed = hdr->seed;
+            info.earliestAgeYears = hdr->ageYears;
+            info.latestAgeYears = hdr->ageYears;
+            info.lastUpdated = mt;
+        } else {
+            info.earliestAgeYears = std::min(info.earliestAgeYears, hdr->ageYears);
+            info.latestAgeYears = std::max(info.latestAgeYears, hdr->ageYears);
+            if (mt > info.lastUpdated) info.lastUpdated = mt;
+        }
+        info.checkpointAges.push_back(hdr->ageYears);
+        info.totalBytes += static_cast<uint64_t>(fileSize);
+    }
+
+    std::vector<SavedWorldInfo> out;
+    out.reserve(bySeed.size());
+    for (auto& [seed, info] : bySeed) {
+        (void)seed;
+        std::sort(info.checkpointAges.begin(), info.checkpointAges.end());
+        info.checkpointAges.erase(std::unique(info.checkpointAges.begin(), info.checkpointAges.end()),
+                                  info.checkpointAges.end());
+        info.earliestAgeYears = info.checkpointAges.front();
+        info.latestAgeYears = info.checkpointAges.back();
+        out.push_back(std::move(info));
+    }
+
+    std::sort(out.begin(), out.end(), [](const SavedWorldInfo& a, const SavedWorldInfo& b) {
+        if (a.lastUpdated != b.lastUpdated) return a.lastUpdated > b.lastUpdated;
+        return a.seed < b.seed;
+    });
+    return out;
+}
+
 void CheckpointStore::pruneLocked() {
     std::error_code ec;
     struct EntryInfo {
         std::filesystem::path path;
         std::filesystem::file_time_type mtime{};
+        uint64_t bytes{};
     };
     std::vector<EntryInfo> files;
     for (const auto& entry : std::filesystem::directory_iterator(dir_, ec)) {
@@ -179,15 +250,28 @@ void CheckpointStore::pruneLocked() {
         if (entry.path().extension() != ".drvc") continue;
         const auto mt = entry.last_write_time(ec);
         if (ec) { ec.clear(); continue; }
-        files.push_back({entry.path(), mt});
+        const uintmax_t sz = entry.file_size(ec);
+        if (ec) { ec.clear(); continue; }
+        files.push_back({entry.path(), mt, static_cast<uint64_t>(sz)});
     }
-    if (files.size() <= maxFiles_) return;
+    if (files.size() <= 1) return;
     std::sort(files.begin(), files.end(), [](const EntryInfo& a, const EntryInfo& b) {
-        return a.mtime > b.mtime;
+        if (a.mtime != b.mtime) return a.mtime > b.mtime;
+        return a.path > b.path;
     });
-    for (size_t i = maxFiles_; i < files.size(); ++i) {
-        std::filesystem::remove(files[i].path, ec);
-        ec.clear();
+
+    size_t keptCount = 0;
+    uint64_t keptBytes = 0;
+    for (const auto& f : files) {
+        const bool withinCount = keptCount < maxFiles_;
+        const bool withinBytes = (keptBytes + f.bytes) <= maxTotalBytes_;
+        if (keptCount == 0 || (withinCount && withinBytes)) {
+            ++keptCount;
+            keptBytes += f.bytes;
+        } else {
+            std::filesystem::remove(f.path, ec);
+            ec.clear();
+        }
     }
 }
 

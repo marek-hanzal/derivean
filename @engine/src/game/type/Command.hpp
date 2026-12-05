@@ -24,12 +24,10 @@ struct Command {
     std::optional<Position> teleport;        // where to put the player's feet in local ENU, m
     std::optional<geometry::Vec3> teleportSphere; // unit ECEF direction on S² for global globe teleport
     bool teleportAim{};                      // Shift+Click raycast teleport to aimed surface point
-    double timeRate{1};                  // calendar seconds per second of play; 0 holds the calendar still
+    double timeRate{1};                  // 0 holds the calendar still, 1 runs real-time (clamped to [0, 1]; no live speed-up)
     double timeJump{};                   // calendar seconds to skip at once
     std::optional<double> calendarTarget; // exact forward calendar destination
 };
-
-inline constexpr double MaxTimeRate = 365.0 * 86400.0;   // a year of calendar time per second of play
 
 // The planet a game is played on.
 struct PlanetOptions {

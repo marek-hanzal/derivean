@@ -68,7 +68,11 @@ public:
     // Starts geological evolution for `(seed, ageYears)`. When `autoLand` is false, stops on the
     // interactive 3D globe (`PausedOnGlobe`) so the player chooses where to land; when `autoLand`
     // is true (CLI smoke/bench or quick in-game age step), lands automatically once `ageYears` is reached.
-    void start(uint64_t seed, double ageYears, bool autoLand = false);
+    // Set `forceReadDiskCache` when explicitly resuming a saved checkpoint from the startup menu.
+    void start(uint64_t seed, double ageYears, bool autoLand = false, bool forceReadDiskCache = false);
+
+    // Enumerates valid saved worlds on disk matching the production grid & physics version.
+    [[nodiscard]] std::vector<SavedWorldInfo> listSavedWorlds() const { return store_.listSavedWorlds(); }
 
     // Finishes the current committed geological step, publishes surface & full-detail globe mesh,
     // persists a disk checkpoint, and pauses in `PausedOnGlobe` without landing.
@@ -97,6 +101,7 @@ private:
         uint64_t seed{};
         double ageYears{};
         bool autoLand{};
+        bool forceReadDiskCache{};
     };
 
     void launchEvolutionLocked(Request request, std::shared_ptr<const planet::Planet> resumeFrom);

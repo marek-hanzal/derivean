@@ -1,4 +1,4 @@
-// World and globe input. Both share SDL pointer ownership and the same control state (378 lines).
+// World and globe input. Both share SDL pointer ownership and the same control state (359 lines).
 #include "input/type/InputState.hpp"
 
 #include <algorithm>
@@ -16,23 +16,10 @@ double nowSec() {
     return double(SDL_GetTicksNS()) * 1e-9;
 }
 
-void stepTimeRate(double& rate, bool faster) {
-    static constexpr double kRates[] = {0.0, 1.0, 10.0, 60.0, 600.0, 3600.0, 21600.0, 86400.0, 604800.0};
-    constexpr int n = int(sizeof(kRates) / sizeof(kRates[0]));
-    int best = 1;
-    double bestDiff = 1e30;
-    for (int i = 0; i < n; ++i) {
-        const double d = std::abs(rate - kRates[i]);
-        if (d < bestDiff) { bestDiff = d; best = i; }
-    }
-    best = std::clamp(best + (faster ? 1 : -1), 0, n - 1);
-    rate = kRates[best];
-}
-
 } // namespace
 
 void handleInputEvent(InputState& in, const SDL_Event& ev, SDL_Window* window,
-                      bool overUi, bool worldActive, bool canLandOnGlobe) {
+                      bool overUi, bool worldActive, bool canLandOnGlobe, bool canCloseMenu) {
     if (ev.type == SDL_EVENT_QUIT) {
         in.quitRequested = true;
         return;
@@ -47,7 +34,7 @@ void handleInputEvent(InputState& in, const SDL_Event& ev, SDL_Window* window,
             if (worldActive && in.globeOpen) {
                 in.globeOpen = false;
                 SDL_SetWindowRelativeMouseMode(window, true);
-            } else {
+            } else if (!in.menuOpen || canCloseMenu) {
                 in.menuOpen = !in.menuOpen;
                 SDL_SetWindowRelativeMouseMode(window, worldActive && !in.menuOpen && !in.globeOpen);
             }
@@ -154,12 +141,6 @@ void handleInputEvent(InputState& in, const SDL_Event& ev, SDL_Window* window,
                 break;
             case SDLK_0:
                 in.timeRate = (in.timeRate <= 0.001) ? 1.0 : 0.0;
-                break;
-            case SDLK_LEFTBRACKET:
-                stepTimeRate(in.timeRate, false);
-                break;
-            case SDLK_RIGHTBRACKET:
-                stepTimeRate(in.timeRate, true);
                 break;
             case SDLK_T:
                 in.queuedTimeJump += shift ? 21600.0 : 3600.0;
@@ -287,7 +268,7 @@ derivean::Command buildEngineCommand(InputState& in, double dt, bool flying) {
     cmd.active = !in.menuOpen && !in.globeOpen;
     cmd.radius = in.brushRadius;
     cmd.shape = in.brushShape;
-    cmd.timeRate = in.timeRate;
+    cmd.timeRate = (in.timeRate <= 0.001) ? 0.0 : 1.0;
     cmd.timeJump = in.queuedTimeJump;
     in.queuedTimeJump = 0.0;
     cmd.calendarTarget = in.queuedCalendarTarget;

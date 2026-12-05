@@ -30,6 +30,7 @@ void testSphereRiverWater();
 void testSphereWind();
 void testSphereWeather();
 void testGeologicalAgeSeek();
+void testCheckpointGolden();
 void testSphereHydrology();
 void testSphereVolcanic();
 void testVolcanicFlow();
@@ -99,6 +100,7 @@ constexpr Test Tests[] = {
     {"testSphereRiverWater", testSphereRiverWater, "contracts", true},
     {"testSphereWind", testSphereWind, "contracts", true},
     {"testTsunami", testTsunami, "contracts", true},
+    {"testCheckpointGolden", testCheckpointGolden, "checkpoint", true},
 
     // Explicit deep-time / emergent multi-Myr & 4.6 Ga suites (`mise -C @simulation run test-deep`):
     {"testSphereFirst", testSphereFirst, "deep-sphere", false},

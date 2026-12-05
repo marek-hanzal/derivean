@@ -6,6 +6,7 @@
 #include "planet/fn/Planet.hpp"
 #include "planet/fn/WorldQuery.hpp"
 #include "planet/fn/WorldSnapshot.hpp"
+#include "runtime/fn/CheckpointCadence.hpp"
 #include "threads/type/Threads.hpp"
 
 #include <algorithm>
@@ -22,7 +23,6 @@ namespace derivean::app {
 namespace {
 
 constexpr double kLiveGlobeIntervalSec = 0.28;
-constexpr double kCheckpointIntervalYears = 500.0e6;
 
 bool isCheckpointCacheDisabledByEnv() {
     const char* val = std::getenv("DERIVEAN_DISABLE_CHECKPOINT_CACHE");
@@ -204,7 +204,7 @@ void WorldLoader::launchEvolutionLocked(Request request, std::shared_ptr<const p
             // `ramCheckpoint` (header-only filter skips ~400 ms disk decompression when RAM is already ahead).
             const bool cacheDisabledByEnv = isCheckpointCacheDisabledByEnv();
             std::shared_ptr<const planet::Planet> diskCheckpoint;
-            if (readDiskCache_ && !cacheDisabledByEnv) {
+            if ((readDiskCache_ || request.forceReadDiskCache) && !cacheDisabledByEnv) {
                 const double minDiskAge = ramCheckpoint ? planet::planetMeta(*ramCheckpoint).ageYears : -1.0;
                 diskCheckpoint = store_.loadNearest(request.seed, request.ageYears, &pool, minDiskAge);
             } else if (cacheDisabledByEnv) {
@@ -271,8 +271,7 @@ void WorldLoader::launchEvolutionLocked(Request request, std::shared_ptr<const p
                             }
                             const double stepAge = p.currentYears;
                             if (!cacheDisabledByEnv
-                                && stepAge - lastSavedAge >= kCheckpointIntervalYears
-                                && stepAge + 50.0e6 < request.ageYears) {
+                                && shouldSaveCheckpointAt(stepAge, lastSavedAge, request.ageYears)) {
                                 store_.save(*p.planet);
                                 lastSavedAge = stepAge;
                             }
@@ -501,10 +500,10 @@ void WorldLoader::launchLandingLocked(std::shared_ptr<const planet::Planet> plan
     });
 }
 
-void WorldLoader::start(uint64_t seed, double ageYears, bool autoLand) {
+void WorldLoader::start(uint64_t seed, double ageYears, bool autoLand, bool forceReadDiskCache) {
     std::lock_guard lock(mutex_);
     if (loading_) {
-        pending_ = Request{seed, ageYears, autoLand};
+        pending_ = Request{seed, ageYears, autoLand, forceReadDiskCache};
         resumeTargetAge_ = ageYears;
         liveGlobe_.reset();
         built_.reset();
@@ -522,7 +521,7 @@ void WorldLoader::start(uint64_t seed, double ageYears, bool autoLand) {
     }
     pending_.reset();
     resumeTargetAge_ = ageYears;
-    launchEvolutionLocked({seed, ageYears, autoLand}, nullptr);
+    launchEvolutionLocked({seed, ageYears, autoLand, forceReadDiskCache}, nullptr);
 }
 
 void WorldLoader::requestStop() {

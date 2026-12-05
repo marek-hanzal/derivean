@@ -127,15 +127,13 @@
             <div class="globe-toggle-row">
                 <button id="btn-rate-0" class="chip">Pause</button>
                 <button id="btn-rate-1" class="chip active">1x</button>
-                <button id="btn-rate-60" class="chip">60x</button>
-                <button id="btn-rate-600" class="chip">600x</button>
-                <button id="btn-rate-3600" class="chip">3600x</button>
             </div>
             <div class="globe-toggle-row">
                 <button id="btn-jump-1h" class="chip">+1h</button>
                 <button id="btn-jump-6h" class="chip">+6h</button>
                 <button id="btn-jump-day" class="chip">+1d</button>
                 <button id="btn-jump-month" class="chip">+30d</button>
+                <button id="btn-jump-year" class="chip">+1y</button>
             </div>
             <div class="globe-toggle-row">
                 <button id="btn-season-spring" class="chip">Spring</button>
@@ -330,28 +328,49 @@
         <div class="card menu-card">
             <div class="menu-header">
                 <div class="brand">DeRivean</div>
-                <div id="menu-world-info" class="subtitle mono">Seed 42 · 4.6 Gyr</div>
+                <div id="menu-world-info" class="subtitle mono">Planetary Physics Sandbox · Seed 42 · 4.60 Gyr</div>
             </div>
 
             <button id="btn-resume" class="primary full-btn">Resume (Esc)</button>
 
-            <div class="menu-divider"></div>
+            <div id="menu-divider-resume" class="menu-divider"></div>
 
             <div class="field-group">
                 <div class="field-row">
                     <span class="field-label">Seed</span>
                     <div class="field-control">
                         <input id="input-seed" type="text" class="text-input mono" value="42"/>
-                        <button id="btn-seed-rand" class="chip">Rnd</button>
+                        <button id="btn-seed-rand" class="chip">Randomize</button>
                     </div>
                 </div>
                 <div class="field-row">
                     <span class="field-label">Age</span>
                     <div class="field-control">
-                        <input id="input-age" type="text" class="text-input mono" value="4.6 Gyr"/>
+                        <input id="input-age" type="text" class="text-input mono" value="4.60 Gyr"/>
                     </div>
                 </div>
-                <button id="btn-generate-world" class="primary full-btn">Generate</button>
+                <div class="menu-presets">
+                    <button id="btn-age-100m" class="chip mono">100 Myr</button>
+                    <button id="btn-age-500m" class="chip mono">500 Myr</button>
+                    <button id="btn-age-1g" class="chip mono">1 Gyr</button>
+                    <button id="btn-age-46g" class="chip mono active">4.6 Gyr</button>
+                </div>
+                <button id="btn-generate-world" class="primary full-btn">Generate World</button>
+            </div>
+
+            <div class="menu-divider"></div>
+
+            <div id="menu-saved-section" class="saved-section">
+                <div class="section-label" style="margin-top: 0;">SAVED WORLDS</div>
+                <div id="menu-saved-empty" class="label">No saved worlds on disk yet.</div>
+                <div id="menu-saved-list" class="saved-list">
+                    <div id="menu-saved-row-0" class="hidden"><button id="btn-saved-world-0" class="saved-world-btn"><span id="saved-world-title-0" class="saved-world-title mono"></span><span id="saved-world-meta-0" class="saved-world-meta mono"></span></button></div>
+                    <div id="menu-saved-row-1" class="hidden"><button id="btn-saved-world-1" class="saved-world-btn"><span id="saved-world-title-1" class="saved-world-title mono"></span><span id="saved-world-meta-1" class="saved-world-meta mono"></span></button></div>
+                    <div id="menu-saved-row-2" class="hidden"><button id="btn-saved-world-2" class="saved-world-btn"><span id="saved-world-title-2" class="saved-world-title mono"></span><span id="saved-world-meta-2" class="saved-world-meta mono"></span></button></div>
+                    <div id="menu-saved-row-3" class="hidden"><button id="btn-saved-world-3" class="saved-world-btn"><span id="saved-world-title-3" class="saved-world-title mono"></span><span id="saved-world-meta-3" class="saved-world-meta mono"></span></button></div>
+                    <div id="menu-saved-row-4" class="hidden"><button id="btn-saved-world-4" class="saved-world-btn"><span id="saved-world-title-4" class="saved-world-title mono"></span><span id="saved-world-meta-4" class="saved-world-meta mono"></span></button></div>
+                    <div id="menu-saved-row-5" class="hidden"><button id="btn-saved-world-5" class="saved-world-btn"><span id="saved-world-title-5" class="saved-world-title mono"></span><span id="saved-world-meta-5" class="saved-world-meta mono"></span></button></div>
+                </div>
             </div>
 
             <div class="menu-divider"></div>

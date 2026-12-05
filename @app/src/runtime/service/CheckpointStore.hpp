@@ -8,18 +8,33 @@
 #include <filesystem>
 #include <memory>
 #include <mutex>
+#include <vector>
 
 namespace derivean::app {
+
+struct SavedWorldInfo {
+    uint64_t seed{};
+    double latestAgeYears{};
+    double earliestAgeYears{};
+    std::vector<double> checkpointAges;
+    uint64_t totalBytes{};
+    std::filesystem::file_time_type lastUpdated{};
+};
 
 // Versioned, CRC32-verified, LZ-compressed on-disk cache of committed planetary geological checkpoints.
 // Files live under `SDL_GetPrefPath("DeRivean", "DeRivean")/checkpoints/v<schema>_p<physics>/` (or an explicit root in tests).
 class CheckpointStore {
 public:
-    explicit CheckpointStore(std::filesystem::path directory = {}, size_t maxFiles = 32);
+    static constexpr size_t kDefaultMaxFiles = 128;
+    static constexpr uint64_t kDefaultMaxTotalBytes = 2ULL * 1024ULL * 1024ULL * 1024ULL; // 2 GiB LRU cap
+
+    explicit CheckpointStore(std::filesystem::path directory = {},
+                             size_t maxFiles = kDefaultMaxFiles,
+                             uint64_t maxTotalBytes = kDefaultMaxTotalBytes);
 
     [[nodiscard]] const std::filesystem::path& directory() const noexcept { return dir_; }
 
-    // Atomically serializes and persists `planet`, then prunes oldest entries above `maxFiles_`.
+    // Atomically serializes and persists `planet`, then enforces LRU file-count & byte caps.
     bool save(const planet::Planet& planet);
 
     // Returns the newest valid checkpoint for `(seed, gridSpec)` with `minAgeYears < committedAgeYears <= maxAgeYears`,
@@ -29,12 +44,18 @@ public:
         double minAgeYears = -1.0,
         grid::PlanetaryGridSpec gridSpec = planet::productionGridSpec());
 
+    // Enumerates all valid saved worlds matching the current schema/physics version and `gridSpec`,
+    // sorted most-recently-updated first. Corrupt, truncated, or mismatched files are skipped safely.
+    [[nodiscard]] std::vector<SavedWorldInfo> listSavedWorlds(
+        grid::PlanetaryGridSpec gridSpec = planet::productionGridSpec()) const;
+
 private:
     void pruneLocked();
 
     std::filesystem::path dir_;
-    size_t maxFiles_{32};
-    std::mutex mutex_;
+    size_t maxFiles_{kDefaultMaxFiles};
+    uint64_t maxTotalBytes_{kDefaultMaxTotalBytes};
+    mutable std::mutex mutex_;
     uint64_t tempSeq_{0};
 };
 

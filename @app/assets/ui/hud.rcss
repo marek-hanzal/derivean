@@ -1,4 +1,4 @@
-/* Cohesive RmlUi HUD, loading overlay, compact Esc world menu, F3 diagnostics, Field Inspector (Shift+I) & 3D globe / flat map stylesheet (793 lines). */
+/* Cohesive RmlUi HUD, loading overlay, startup/Esc world menu, F3 diagnostics, Field Inspector (Shift+I) & 3D globe / flat map stylesheet (850 lines). */
 body {
     font-family: Inter;
     font-size: 13dp;
@@ -220,9 +220,61 @@ body {
 }
 
 .menu-card {
-    width: 340dp;
+    width: 396dp;
     padding: 24dp 26dp;
-    gap: 14dp;
+    gap: 12dp;
+}
+
+.menu-presets {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6dp;
+    padding-left: 54dp;
+}
+
+.saved-section {
+    display: flex;
+    flex-direction: column;
+    gap: 7dp;
+}
+
+.saved-list {
+    display: flex;
+    flex-direction: column;
+    gap: 5dp;
+    max-height: 170dp;
+    overflow-y: auto;
+}
+
+button.saved-world-btn {
+    box-sizing: border-box;
+    width: 100%;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8dp;
+    padding: 7dp 10dp;
+    font-size: 11.5dp;
+    border-radius: 7dp;
+    background-color: rgba(20, 30, 46, 215);
+    border: 1dp rgba(140, 185, 235, 58);
+    text-align: left;
+}
+
+button.saved-world-btn:hover {
+    background-color: rgba(40, 62, 96, 240);
+    border-color: rgba(165, 212, 255, 165);
+}
+
+.saved-world-title {
+    color: #eef6ff;
+    font-weight: 600;
+    font-size: 11.5dp;
+}
+
+.saved-world-meta {
+    color: #93b4d6;
+    font-size: 10.5dp;
 }
 
 .menu-header {
@@ -311,7 +363,7 @@ input.text-input:focus {
     color: #8fa6c2;
 }
 
-/* Pause / World / Clock Menu */
+/* Startup & Pause / World / Clock Menu */
 #menu-overlay {
     position: absolute;
     top: 0;
@@ -323,6 +375,10 @@ input.text-input:focus {
     justify-content: center;
     align-items: center;
     pointer-events: auto;
+}
+
+#menu-overlay.startup-mode {
+    background-color: rgba(8, 12, 19, 246);
 }
 
 .section-label {

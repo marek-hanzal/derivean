@@ -596,7 +596,7 @@ bool turnCalendar(Game& game, const Command& command) {
     else
         game.calendar.seconds += std::max(0.0, command.timeJump);
     const bool jumped = game.calendar.seconds - before > 60.0;
-    if (command.active) game.calendar.seconds += std::clamp(command.timeRate, 0.0, MaxTimeRate) * std::clamp(command.elapsed, 0.0, 0.1);
+    if (command.active) game.calendar.seconds += std::clamp(command.timeRate, 0.0, 1.0) * std::clamp(command.elapsed, 0.0, 0.1);
     return jumped;
 }
 
@@ -872,7 +872,7 @@ Frame advance(Game& game, const Command& command) {
         const double scale = std::max(1.0, std::hypot(double(command.x), double(command.z)));
         Position cachedPoint = footingAtPos;
         terrain::TerrainColumn cachedColumn = column;
-        const double calendarRate = std::clamp(command.timeRate, 0.0, MaxTimeRate);
+        const double calendarRate = std::clamp(command.timeRate, 0.0, 1.0);
         while (game.accumulator + 1e-9 >= FixedStep) {
             const Position feet = game.physics.feet();
             const double movedH = std::hypot(feet[0] - cachedPoint[0], feet[2] - cachedPoint[2]);
