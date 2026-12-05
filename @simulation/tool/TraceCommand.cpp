@@ -132,10 +132,12 @@ int traceCommand(const Arguments& args) {
     }
 
     TraceObserver obs;
+    obs.eulerU = targetU;
+    obs.lagU = lagU;
     obs.eulerCell = grid::locateCellUnit(*planet.grid, targetU);
     obs.lagCell = grid::locateCellUnit(*planet.grid, lagU);
-    const auto eulStart = sampleCellForensic(planet, obs.eulerCell);
-    const auto lagStart = sampleCellForensic(planet, obs.lagCell);
+    const auto eulStart = sampleCellForensic(planet, obs.eulerCell, obs.eulerU);
+    const auto lagStart = sampleCellForensic(planet, obs.lagCell, obs.lagU);
     double lagStartLat = 0.0, lagStartLon = 0.0;
     unitToLatLon(lagU, lagStartLat, lagStartLon);
 
@@ -153,6 +155,7 @@ int traceCommand(const Arguments& args) {
         if (dt <= 0.0 || (explicitSteps == 0 && planet.time + dt > endAge)) break;
 
         const int prevLagCell = obs.lagCell;
+        const geometry::Vec3 prevLagU = obs.lagU;
         const auto st = planet::stepSingleGeologyWithPipeline(planet, dt, pipeline, &obs, &workers);
         if (!st.committed) {
             completed = false;
@@ -172,48 +175,51 @@ int traceCommand(const Arguments& args) {
         }
         ++committedSteps;
 
-        // Advance Lagrangian parcel (per-step committed lid.velocity approximation) and record cell-shift transport term.
+        // Advance Lagrangian parcel (per-step committed lid.velocity approximation) and record exact position/cell shift transport term.
         lagU = (size_t(committedSteps) < lagTrajectory.size())
             ? lagTrajectory[size_t(committedSteps)]
             : advectOnSphere(*planet.grid, planet.lid.velocity, lagU, st.committedDtYears, 1.0);
         const int nextLagCell = grid::locateCellUnit(*planet.grid, lagU);
         double stepTransportDElev = 0.0;
-        if (nextLagCell != prevLagCell) {
-            const auto atOld = sampleCellForensic(planet, prevLagCell);
-            const auto atNew = sampleCellForensic(planet, nextLagCell);
+        if (nextLagCell != prevLagCell || geometry::length(lagU - prevLagU) > 1e-12) {
+            const auto atOld = sampleCellForensic(planet, prevLagCell, prevLagU);
+            const auto atNew = sampleCellForensic(planet, nextLagCell, lagU);
             lagTransport.add(atOld, atNew);
             stepTransportDElev = atNew.elevationM - atOld.elevationM;
         }
         obs.lagCell = nextLagCell;
+        obs.lagU = lagU;
         double sLat = 0.0, sLon = 0.0;
         unitToLatLon(lagU, sLat, sLon);
         timeline.push_back({
-            committedSteps, planet.time, st.committedDtYears, obs.eulerCell, obs.lastStepEulDElevM,
+            committedSteps, planet.time, st.committedDtYears, obs.eulerCell,
+            obs.lastStepEulDElevM, obs.lastStepEulDLandformM, obs.lastStepEulDChannelM,
             nextLagCell, sLat, sLon, obs.lastStepLagLocalDElevM, stepTransportDElev,
             obs.lastStepTopStage, obs.lastStepTopStageDElevM, st.lastCrustSubsteps,
             st.lastRheologyForceError, st.lastFlexureResidual, stepCons.maxErr(),
+            obs.lastStepStages,
         });
     }
 
     double lagEndLat = 0.0, lagEndLon = 0.0;
     unitToLatLon(lagU, lagEndLat, lagEndLon);
-    double lagLocalDElev = 0.0, lagLocalDFelsic = 0.0, lagLocalDDamage = 0.0, lagLocalDLF = 0.0;
+    double lagLocalDElev = 0.0, lagLocalDFelsic = 0.0, lagLocalDDamage = 0.0, lagLocalDLF = 0.0, lagLocalDChan = 0.0;
     for (const std::string& id : obs.order) {
         const auto& a = obs.accum.at(id);
         if (!a.isSubStage) {
             lagLocalDElev += a.lagDElevM; lagLocalDFelsic += a.lagDFelsicKm;
-            lagLocalDDamage += a.lagDDamage; lagLocalDLF += a.lagDLandformM;
+            lagLocalDDamage += a.lagDDamage; lagLocalDLF += a.lagDLandformM; lagLocalDChan += a.lagDChannelM;
         }
     }
     const TraceReport report{
         completed, haltReason, loaded->sourcePath, loaded->stalePhysicsLoaded, planet.seed, disabledNodes,
         requestedFromAge, startAge, endAge, planet.time, explicitSteps > 0 ? 0.0 : std::max(0.0, endAge - planet.time),
         explicitSteps, committedSteps, retries, obs.rolledBackAttempts, totalCrustSubsteps, maxCrustSubsteps,
-        maxRheoErr, maxFlexRes, latDeg, lonDeg, obs.eulerCell, eulStart, sampleCellForensic(planet, obs.eulerCell),
+        maxRheoErr, maxFlexRes, latDeg, lonDeg, obs.eulerCell, eulStart, sampleCellForensic(planet, obs.eulerCell, obs.eulerU),
         lagStartLat, lagStartLon, lagEndLat, lagEndLon,
         std::acos(std::clamp(geometry::dot(latLonToUnit(lagStartLat, lagStartLon), lagU), -1.0, 1.0)) * geometry::PlanetRadius * 1e-3,
-        lagStart, sampleCellForensic(planet, obs.lagCell),
-        lagLocalDElev, lagLocalDFelsic, lagLocalDDamage, lagLocalDLF, lagTransport, measureConservation(planet),
+        lagStart, sampleCellForensic(planet, obs.lagCell, obs.lagU),
+        lagLocalDElev, lagLocalDFelsic, lagLocalDDamage, lagLocalDLF, lagLocalDChan, lagTransport, measureConservation(planet),
     };
     if (args.has("json")) printTraceJson(report, obs, timeline);
     else printTraceText(report, obs);

@@ -314,15 +314,38 @@ void testCliArgumentsAndStagedLandformSampling() {
     require(aEmptyCk.has("checkpoint") && aEmptyCk.text("checkpoint", "").empty(),
             "Arguments preserves empty --checkpoint= for fail-closed rejection");
 
-    // Verify sampleCellForensic reads live relief on an unfinalized staged Landform whose `active` mask is still all-zero.
+    // Verify sampleCellForensic reads live relief on an unfinalized staged Landform whose `active` mask is still all-zero,
+    // AND distinguishes two distinct positions inside the SAME tectonic cell when only one intersects a fine-grid feature.
     planet::Planet p = planet::evolvePlanet(42, 0.0, grid::PlanetaryGridSpec{2, 2, 4});
     landform::Landform staged{};
     staged.grid = grid::makeDetailGrid(p.grid, 4);
     staged.active.assign(size_t(p.grid->cells), 0); // all zero (pre-placeRegionalExchange state)
     staged.relief.assign(staged.grid->centre.size(), {10.0f, 5.0f, 2.5f, 0.0f});
-    const auto liveSample = forensic::sampleCellForensic(p, 0, &staged);
+    const auto liveSample = forensic::sampleCellForensic(p, 0, p.grid->centre[0], &staged);
     require(std::abs(liveSample.landformReliefM - 17.5) <= 1e-4,
             "sampleCellForensic must interpolate stagedLandform relief even before active mask is set");
+
+    // Pick two fine vertices owned by the same coarse cell 0 (vertex A gets a +120 m feature, vertex B stays 0 m).
+    const int32_t begin0 = staged.grid->ownerOffsets[0];
+    const int32_t end0 = staged.grid->ownerOffsets[1];
+    require(end0 - begin0 >= 2, "detail grid cell 0 must own multiple fine vertices");
+    const int32_t vA = staged.grid->ownedVertices[size_t(begin0)];
+    int32_t vB = staged.grid->ownedVertices[size_t(begin0 + 1)];
+    for (int32_t k = begin0; k < end0; ++k) {
+        const int32_t v = staged.grid->ownedVertices[size_t(k)];
+        if (geometry::dot(staged.grid->centre[size_t(v)], staged.grid->centre[size_t(vA)])
+            < geometry::dot(staged.grid->centre[size_t(vB)], staged.grid->centre[size_t(vA)])) vB = v;
+    }
+    staged.relief.assign(staged.grid->centre.size(), {0.0f, 0.0f, 0.0f, 0.0f});
+    staged.relief[size_t(vA)] = {120.0f, 0.0f, 0.0f, 0.0f};
+    const geometry::Vec3 uA = staged.grid->centre[size_t(vA)];
+    const geometry::Vec3 uB = staged.grid->centre[size_t(vB)];
+    require(grid::locateCellUnit(*p.grid, uA) == 0 && grid::locateCellUnit(*p.grid, uB) == 0,
+            "both test points must lie inside coarse tectonic cell 0");
+    const auto sA = forensic::sampleCellForensic(p, 0, uA, &staged);
+    const auto sB = forensic::sampleCellForensic(p, 0, uB, &staged);
+    require(sA.landformReliefM > 80.0 && sB.landformReliefM < 10.0,
+            "two positions in the same tectonic cell must sample distinct fine-grid relief at their actual coordinates");
 }
 
 } // namespace

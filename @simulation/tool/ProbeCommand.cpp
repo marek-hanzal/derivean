@@ -128,20 +128,33 @@ int probeCommand(const Arguments& args) {
     const double requestedAge = (!explicitCkpt || hasExplicitAge) ? targetAge : planet.time;
     const bool shouldAdvance = !args.has("no-advance") && (!explicitCkpt || hasExplicitAge);
     bool completed = true;
+    bool changed = false;
+    double elapsedYears = 0.0;
     std::string haltReason;
     if (shouldAdvance && planet.time + 1.0 < targetAge) {
-        planet::advanceGeology(planet, targetAge, &workers);
+        changed = planet::advanceGeology(planet, targetAge, &workers, {}, nullptr, &elapsedYears);
         if (!planet.lastGeologyStatus.committed && planet.lastGeologyStatus.reason != planet::GeologyFailureReason::None) {
             completed = false;
             haltReason = planet::geologyFailureReasonLabel(planet.lastGeologyStatus.reason);
         }
     }
+    if (!args.has("no-publish")) {
+        if (changed) {
+            // Share seekPlanet/WorldLoader surface publish policy: preserve SST/salinity memory on short seeks.
+            constexpr double OceanEquilibriumYears = 1.0e5;
+            const double dtSec = elapsedYears < OceanEquilibriumYears ? elapsedYears * astronomy::JulianYear : 0.0;
+            planet::publishPlanetSurface(planet, &workers, dtSec);
+        } else {
+            // Exact checkpoint hit (or --no-advance): preserve the checkpoint's published surface identically to WorldLoader.
+            planet::resetPlanetPendingYears(planet);
+            planet::syncPlanetRotationClock(planet);
+            if (!planet::hasPublishedSurface(planet))
+                planet::publishPlanetSurface(planet, &workers, 0.0);
+        }
+    }
     if (completed) {
         if (const std::string savePath = args.text("save-checkpoint", ""); !savePath.empty())
             writeBytes(savePath, planet::serializePlanet(planet));
-    }
-    if (!args.has("no-publish")) {
-        planet::publishPlanetSurface(planet, &workers);
     }
 
     const geometry::Vec3 u = latLonToUnit(latDeg, lonDeg);
@@ -150,7 +163,7 @@ int probeCommand(const Arguments& args) {
     const terrain::TerrainColumn col = terrain::sampleTerrain(
         planet::planetTerrainContext(planet), u, &hint, filterMeters, &bd);
     const int cell = bd.dominantCell;
-    const auto cellSample = sampleCellForensic(planet, cell);
+    const auto cellSample = sampleCellForensic(planet, cell, u);
     const auto ring1 = summarizeRings(planet, cell, 1);
     const auto ring2 = summarizeRings(planet, cell, 2);
     const auto radiusPatch = summarizeRadius(planet, u, cell, radiusKm);

@@ -49,6 +49,7 @@ struct TraceReport {
     double lagLocalDFelsic{};
     double lagLocalDDamage{};
     double lagLocalDLF{};
+    double lagLocalDChan{};
     TransportDelta lagTransport{};
     ConservationErrors endCons{};
 };
@@ -64,20 +65,33 @@ inline void printTraceJson(const TraceReport& r, const TraceObserver& obs,
             {"id", a.id}, {"parent", a.parent}, {"sub", a.isSubStage}, {"calls", a.calls}, {"ms", double(a.totalUs) * 1e-3},
             {"eulDElevM", num(a.eulDElevM)}, {"eulDFelsicKm", num(a.eulDFelsicKm)}, {"eulDBasaltKm", num(a.eulDBasaltKm)},
             {"eulDSedKm", num(a.eulDSedKm)}, {"eulDDamage", num(a.eulDDamage)}, {"eulDLandformM", num(a.eulDLandformM)},
+            {"eulDChannelM", num(a.eulDChannelM)},
             {"lagDElevM", num(a.lagDElevM)}, {"lagDFelsicKm", num(a.lagDFelsicKm)}, {"lagDBasaltKm", num(a.lagDBasaltKm)},
             {"lagDSedKm", num(a.lagDSedKm)}, {"lagDDamage", num(a.lagDDamage)}, {"lagDLandformM", num(a.lagDLandformM)},
+            {"lagDChannelM", num(a.lagDChannelM)},
             {"maxConsErr", num(a.maxConsErr)},
         });
     }
     json tl = json::array();
     for (const auto& t : timeline) {
+        json stepStages = json::array();
+        for (const auto& sd : t.stages) {
+            stepStages.push_back({
+                {"id", sd.id}, {"parent", sd.parent}, {"sub", sd.sub},
+                {"eulDElevM", num(sd.eulDElevM)}, {"eulDFelsicKm", num(sd.eulDFelsicKm)}, {"eulDDamage", num(sd.eulDDamage)},
+                {"eulDLandformM", num(sd.eulDLandformM)}, {"eulDChannelM", num(sd.eulDChannelM)},
+                {"lagDElevM", num(sd.lagDElevM)}, {"lagDFelsicKm", num(sd.lagDFelsicKm)}, {"lagDDamage", num(sd.lagDDamage)},
+                {"lagDLandformM", num(sd.lagDLandformM)}, {"lagDChannelM", num(sd.lagDChannelM)},
+            });
+        }
         tl.push_back({
             {"step", t.step}, {"ageYears", num(t.ageYears)}, {"dtYears", num(t.dtYears)},
-            {"eulDElevM", num(t.eulDElevM)}, {"lagCell", t.lagCell},
-            {"lagLat", num(t.lagLatDeg)}, {"lagLon", num(t.lagLonDeg)},
+            {"eulDElevM", num(t.eulDElevM)}, {"eulDLandformM", num(t.eulDLandformM)}, {"eulDChannelM", num(t.eulDChannelM)},
+            {"lagCell", t.lagCell}, {"lagLat", num(t.lagLatDeg)}, {"lagLon", num(t.lagLonDeg)},
             {"lagLocalDElevM", num(t.lagLocalDElevM)}, {"lagTransportDElevM", num(t.lagTransportDElevM)},
             {"topStage", t.topStage}, {"topStageDElevM", num(t.topStageDElevM)},
             {"crustSubsteps", t.crustSubsteps}, {"consErr", num(t.consErr)},
+            {"stages", std::move(stepStages)},
         });
     }
     const json j = {
@@ -121,6 +135,8 @@ inline void printTraceJson(const TraceReport& r, const TraceObserver& obs,
             {"localTendencyDDamage", num(r.lagLocalDDamage)}, {"cellShiftTransportDDamage", num(r.lagTransport.dDamage)},
             {"dLandformM", num(r.lagEnd.landformReliefM - r.lagStart.landformReliefM)},
             {"localTendencyDLandformM", num(r.lagLocalDLF)}, {"cellShiftTransportDLandformM", num(r.lagTransport.dLandformM)},
+            {"dChannelM", num(r.lagEnd.channelReliefM - r.lagStart.channelReliefM)},
+            {"localTendencyDChannelM", num(r.lagLocalDChan)}, {"cellShiftTransportDChannelM", num(r.lagTransport.dChannelM)},
         }},
         {"maxConservationErr", num(obs.maxConsErr)},
         {"worstStep", obs.worstStep},

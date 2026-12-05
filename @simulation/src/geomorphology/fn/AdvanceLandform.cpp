@@ -60,21 +60,24 @@ void advanceLandform(AdvanceLandformContext& ctx, core::Workers* workers, double
             const auto& prevCuts = ctx.landform->channels->cuts;
             std::shared_ptr<channels::Channels> channels;
             bool changed = false;
+            auto commitChannels = [&](std::shared_ptr<channels::Channels> ch) {
+                auto nextLf = std::make_shared<landform::Landform>(*ctx.landform);
+                nextLf->channels = ch && !ch->cuts.empty() ? std::move(ch) : nullptr;
+                ctx.landform = std::move(nextLf);
+            };
             if (stepYears > 0.0) {
-                { profile::ScopedStageTrace st("landform.evolveChannels", "landform.advance"); channels = channels::evolveChannels(chCtx, *ctx.landform, ctx.landform->channels.get(), {}, nullptr, stepYears, workers); }
+                profile::ScopedStageTrace st("landform.evolveChannels", "landform.advance");
+                channels = channels::evolveChannels(chCtx, *ctx.landform, ctx.landform->channels.get(), {}, nullptr, stepYears, workers);
                 changed = !channels || channels->cuts != prevCuts;
                 if (changed && channels && !channels->cuts.empty()) channels::indexChannels(*ctx.grid, *channels);
+                if (changed) commitChannels(std::move(channels));
             } else {
                 channels = std::make_shared<channels::Channels>(*ctx.landform->channels);
                 channels::limitChannels(chCtx, *ctx.landform, *channels);
                 changed = channels->cuts != prevCuts;
+                if (changed) commitChannels(std::move(channels));
             }
-            if (changed) {
-                auto next = std::make_shared<landform::Landform>(*ctx.landform);
-                next->channels = channels && !channels->cuts.empty() ? std::move(channels) : nullptr;
-                ctx.landform = std::move(next);
-                { profile::ScopedStageTrace st("landform.reconcile", "landform.advance"); detail::reconcileLandform(ctx, workers); }
-            }
+            if (changed) { profile::ScopedStageTrace st("landform.reconcile", "landform.advance"); detail::reconcileLandform(ctx, workers); }
         }
         return;
     }
@@ -150,6 +153,7 @@ void advanceLandform(AdvanceLandformContext& ctx, core::Workers* workers, double
     };
     std::shared_ptr<channels::Channels> channels;
     const auto previousCuts = previous ? previous->channels.get() : nullptr;
+    if (previous && previous->channels) next->channels = previous->channels;
     if (routing) {
         ws.columns.resize(size_t(n));
         ws.pureOceanSkipped.assign(size_t(coarseCount), 0);
@@ -182,7 +186,7 @@ void advanceLandform(AdvanceLandformContext& ctx, core::Workers* workers, double
             profile::ScopedStageTrace st("landform.routeRunoff", "landform.advance", -1, profile::StagePayloadKind::Landform, next.get());
             flow = landform::routeLandformRunoff(detail, columns, next->relief, workers, &drainage);
         }
-        { profile::ScopedStageTrace st("landform.evolveChannels", "landform.advance", -1, profile::StagePayloadKind::Landform, next.get()); channels = channels::evolveChannels(chCtx, *next, previousCuts, ctx.hydrology.landformExchange, &drainage, stepYears, workers); }
+        { profile::ScopedStageTrace st("landform.evolveChannels", "landform.advance", -1, profile::StagePayloadKind::Landform, next.get()); channels = channels::evolveChannels(chCtx, *next, previousCuts, ctx.hydrology.landformExchange, &drainage, stepYears, workers); next->channels = (channels && !channels->cuts.empty()) ? channels : nullptr; }
         auto cutBulk = channels ? channels::channelCutBulkByOwner(*ctx.grid, *channels) : std::vector<std::array<double, 4>>{};
         {
             profile::ScopedStageTrace st("landform.placeExchange", "landform.advance", -1, profile::StagePayloadKind::Landform, next.get());
@@ -217,7 +221,7 @@ void advanceLandform(AdvanceLandformContext& ctx, core::Workers* workers, double
                 }
             });
         }
-        { profile::ScopedStageTrace st("landform.evolveChannels", "landform.advance", -1, profile::StagePayloadKind::Landform, next.get()); channels = channels::evolveChannels(chCtx, *next, previousCuts, {}, nullptr, stepYears, workers); }
+        { profile::ScopedStageTrace st("landform.evolveChannels", "landform.advance", -1, profile::StagePayloadKind::Landform, next.get()); channels = channels::evolveChannels(chCtx, *next, previousCuts, {}, nullptr, stepYears, workers); next->channels = (channels && !channels->cuts.empty()) ? channels : nullptr; }
         auto cutBulk = channels ? channels::channelCutBulkByOwner(*ctx.grid, *channels) : std::vector<std::array<double, 4>>{};
         {
             profile::ScopedStageTrace st("landform.placeExchange", "landform.advance", -1, profile::StagePayloadKind::Landform, next.get());
@@ -239,6 +243,7 @@ void advanceLandform(AdvanceLandformContext& ctx, core::Workers* workers, double
         if (channels) { profile::ScopedStageTrace st("landform.reconcile", "landform.advance", -1, profile::StagePayloadKind::Landform, next.get()); detail::limitAndReconcileChannels(ctx, chCtx, detail, columns, affectedOwners, *next, *channels, cutBulk); }
     }
     if (channels && !channels->cuts.empty()) next->channels = std::move(channels);
+    else next->channels.reset();
     ctx.landform = std::move(next);
 }
 

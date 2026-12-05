@@ -106,7 +106,9 @@ inline void printProbeJson(const ProbeReport& r) {
             {"speedCmYr", num(r.cellSample.speedCmYr)}, {"divPerYr", num(r.cellSample.divergencePerYr)},
             {"strainPerS", num(r.cellSample.strainRatePerS)}, {"damage", num(r.cellSample.damage)},
             {"arcSupplyKm", num(r.cellSample.arcSupply)}, {"mantleTempK", num(r.cellSample.mantleTempK)},
-            {"dynamicTopoM", num(r.cellSample.dynamicTopoM)}, {"landformReliefM", num(r.cellSample.landformReliefM)},
+            {"dynamicTopoM", num(r.cellSample.dynamicTopoM)}, {"oceanSstK", num(r.cellSample.oceanSstK)},
+            {"oceanSalinityKgM3", num(r.cellSample.oceanSalinityKgM3)},
+            {"landformReliefM", num(r.cellSample.landformReliefM)}, {"channelReliefM", num(r.cellSample.channelReliefM)},
         }},
         {"terrainBreakdown", {
             {"macroElevM", num(r.bd.macroElevationM)}, {"dominantCellElevM", num(r.bd.dominantCellElevM)},

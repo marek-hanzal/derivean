@@ -4,6 +4,7 @@
 
 #include "astronomy/constant/Sky.hpp"
 #include "carbon/fn/Carbon.hpp"
+#include "channels/fn/ChannelMesh.hpp"
 #include "geometry/constant/Sphere.hpp"
 #include "grid/fn/DetailGrid.hpp"
 #include "grid/fn/IcoGrid.hpp"
@@ -62,13 +63,18 @@ struct CellForensicSample {
     double arcSupply{};
     double mantleTempK{};
     double dynamicTopoM{};
+    double oceanSstK{};
+    double oceanSalinityKgM3{};
     double landformReliefM{};
+    double channelReliefM{};
     bool oceanWet{false};
 };
 
-// Samples authoritative per-cell physical fields. When `stagedLandform != nullptr` (inside
-// `AdvanceLandform` substages), samples the live staged landform relief instead of stale `p.landform`.
+// Samples authoritative per-cell physical fields plus fine-grid landform & channel relief at the
+// exact requested unit vector `sampleU` (falls back to `p.grid->centre[cell]` only if `sampleU` is zero).
+// When `stagedLandform != nullptr`, samples the live staged landform relief without gating on `active`.
 inline CellForensicSample sampleCellForensic(const planet::Planet& p, int cell,
+                                             geometry::Vec3 sampleU = {},
                                              const landform::Landform* stagedLandform = nullptr) {
     CellForensicSample s{};
     if (!p.grid || cell < 0 || cell >= p.grid->cells) return s;
@@ -105,23 +111,33 @@ inline CellForensicSample sampleCellForensic(const planet::Planet& p, int cell,
     if (i < p.tectonics.arcSupply.size()) s.arcSupply = p.tectonics.arcSupply[i].basalt * invAreaKm;
     if (i < p.mantleTemp.size()) s.mantleTempK = double(p.mantleTemp[i]);
     if (i < p.mantle.dynamicTopographyM.size()) s.dynamicTopoM = double(p.mantle.dynamicTopographyM[i]);
+    if (i < p.ocean.seaSurfaceTemp.size()) s.oceanSstK = double(p.ocean.seaSurfaceTemp[i]);
+    if (i < p.ocean.oceanSalinity.size()) s.oceanSalinityKgM3 = double(p.ocean.oceanSalinity[i]);
     const landform::Landform* lfPtr = stagedLandform ? stagedLandform : p.landform.get();
     if (lfPtr && lfPtr->grid && !lfPtr->relief.empty()) {
-        const auto tri = grid::locateTriangleUnit(*p.grid, p.grid->centre[i], cell);
+        const geometry::Vec3 u = geometry::dot(sampleU, sampleU) > 0.25 ? geometry::normalized(sampleU) : p.grid->centre[i];
+        int32_t coarseFace = -1;
+        const auto tri = grid::locateTriangleUnit(*p.grid, u, cell, &coarseFace);
+        double broadM = 0.0;
         if (stagedLandform) {
             // Unfinalized staged Landform buffers do not populate `active` until `placeRegionalExchange`;
-            // interpolate `relief` directly so advect/route/evolve substages read live staged relief.
-            const auto fine = grid::locateDetailTriangle(*lfPtr->grid, tri);
-            double sum = 0.0;
+            // interpolate `relief` directly at `u` so advect/route/evolve substages read live staged relief.
+            const auto fine = grid::locateDetailTriangle(*lfPtr->grid, tri, nullptr, coarseFace);
             for (size_t k = 0; k < fine.v.size(); ++k) {
                 const auto& r = lfPtr->relief[size_t(fine.v[k])];
-                sum += fine.w[k] * (double(r[0]) + double(r[1]) + double(r[2]) + double(r[3]));
+                broadM += fine.w[k] * (double(r[0]) + double(r[1]) + double(r[2]) + double(r[3]));
             }
-            s.landformReliefM = sum;
         } else {
-            const auto lf = landform::sampleLandformLayers(*lfPtr, tri);
-            s.landformReliefM = double(lf[0]) + double(lf[1]) + double(lf[2]) + double(lf[3]);
+            const auto lf = landform::sampleLandformLayers(*lfPtr, tri, coarseFace);
+            broadM = double(lf[0]) + double(lf[1]) + double(lf[2]) + double(lf[3]);
         }
+        double channelM = 0.0;
+        if (lfPtr->channels && !lfPtr->channels->cuts.empty() && lfPtr->grid->coarse) {
+            const auto ch = channels::sampleChannelTerrain(*lfPtr->channels, *lfPtr->grid->coarse, tri, u, 0.0, coarseFace, 1.0);
+            channelM = double(ch.layers[0]) + double(ch.layers[1]) + double(ch.layers[2]) + double(ch.layers[3]);
+        }
+        s.channelReliefM = channelM;
+        s.landformReliefM = broadM + channelM;
     }
     return s;
 }
