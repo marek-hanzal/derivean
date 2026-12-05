@@ -183,17 +183,17 @@ inline std::optional<LoadedPlanetSource> resolvePlanetForForensics(const Argumen
         for (const auto& c : cands) { std::optional<LoadedPlanetSource> out; if (loadOne(c.path, out)) return out; }
         for (const auto& d : legacyDirs) scanDir(d, false);
         if (legacyCount > 0) {
-            errorOut = "no compatible v" + std::to_string(planet::CheckpointSchemaVersion) + " checkpoint for seed "
+            errorOut = "no compatible v" + std::to_string(planet::CheckpointSchemaVersion) + "_p"
+                     + std::to_string(planet::PhysicsModelVersion) + " checkpoint for seed "
                      + std::to_string(seed) + " (found " + std::to_string(legacyCount) + " legacy v"
                      + std::to_string(*legacySchemas.rbegin()) + " file(s) in cache); refresh checkpoints or pass --fresh / --no-checkpoint to evolve from t=0";
             return std::nullopt;
         }
-        if (maxAgeYears > 0.0) {
-            errorOut = "no cached v" + std::to_string(planet::CheckpointSchemaVersion) + " checkpoint for seed "
-                     + std::to_string(seed) + " at <= " + std::to_string(maxAgeYears)
-                     + " yr; pass --fresh (or --no-checkpoint) to explicitly evolve from t=0";
-            return std::nullopt;
-        }
+        errorOut = "no cached v" + std::to_string(planet::CheckpointSchemaVersion) + "_p"
+                 + std::to_string(planet::PhysicsModelVersion) + " checkpoint for seed "
+                 + std::to_string(seed) + " at <= " + std::to_string(maxAgeYears)
+                 + " yr; pass --fresh (or --no-checkpoint) to explicitly evolve from t=0";
+        return std::nullopt;
     }
 
     LoadedPlanetSource fresh;

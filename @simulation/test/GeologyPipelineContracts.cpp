@@ -300,6 +300,58 @@ void testBitExactAndSubStagesAndAblation() {
         for (size_t i = 0; i < elevBefore.size(); ++i)
             maxElevDrift = std::max(maxElevDrift, std::abs(double(pCheck.topography.elevation[i]) - double(elevBefore[i])));
         require(fl.converged && maxElevDrift <= 1.0, "post-snowball-cap elevation must already be equilibrated with transferred shelf sediment");
+
+        // Verify detached-basin water-load closure AND budget-exhaustion reporting:
+        // Two dry/land cells forming a closed freshwater basin with zero change to main ocean seaLevel/oceanWet.
+        planet::Planet pBasin = pSnow;
+        int cellA = -1, cellB = -1;
+        for (int i = 0; i < pBasin.grid->cells && cellA < 0; ++i) {
+            if (pBasin.ocean.oceanWet[size_t(i)] != 0) continue;
+            for (uint8_t k = 0; k < pBasin.grid->degree[size_t(i)]; ++k) {
+                const int nb = pBasin.grid->neighbors[size_t(i)][k];
+                if (nb >= 0 && pBasin.ocean.oceanWet[size_t(nb)] == 0) { cellA = i; cellB = nb; break; }
+            }
+        }
+        require(cellA >= 0 && cellB >= 0, "wet planet must have two adjacent non-ocean cells for detached basin test");
+        pBasin.hydrology.freshwaterCellM3.assign(size_t(pBasin.grid->cells), 0.0);
+        pBasin.hydrology.freshwaterLevel.assign(size_t(pBasin.grid->cells), ocean::DryWaterLevel);
+        const double aA = pBasin.grid->area[size_t(cellA)], aB = pBasin.grid->area[size_t(cellB)];
+        const double basinVol = 40.0 * (aA + aB); // 40 m initial depth in both detached basin cells
+        pBasin.hydrology.freshwaterCellM3[size_t(cellA)] = 40.0 * aA;
+        pBasin.hydrology.freshwaterCellM3[size_t(cellB)] = 40.0 * aB;
+        pBasin.hydrology.freshwaterLevel[size_t(cellA)] = double(pBasin.topography.elevation[size_t(cellA)]) + 40.0;
+        pBasin.hydrology.freshwaterLevel[size_t(cellB)] = double(pBasin.topography.elevation[size_t(cellB)]) + 40.0;
+        int settleCalls = 0;
+        const auto settleDetachedBasin = [&](planet::Planet& target) {
+            return [&](bool) {
+                ++settleCalls;
+                const double zA = double(target.topography.elevation[size_t(cellA)]);
+                const double zB = double(target.topography.elevation[size_t(cellB)]);
+                // Equal-head redistribution across the two closed-basin cells (main ocean untouched!).
+                const double head = (basinVol + zA * aA + zB * aB) / (aA + aB);
+                const double dA = std::max(0.0, head - zA), dB = std::max(0.0, head - zB);
+                target.hydrology.freshwaterCellM3[size_t(cellA)] = dA * aA;
+                target.hydrology.freshwaterCellM3[size_t(cellB)] = dB * aB;
+                target.hydrology.freshwaterLevel[size_t(cellA)] = dA > 0.0 ? head : ocean::DryWaterLevel;
+                target.hydrology.freshwaterLevel[size_t(cellB)] = dB > 0.0 ? head : ocean::DryWaterLevel;
+            };
+        };
+        // Perturb cellA crust load so flexure lifts cellA relative to cellB -> detached basin shifts water load >= 10 m.
+        pBasin.crust.felsic[size_t(cellA)] += 5000.0 * aA;
+        // (a) Exhausted budget (maxHydroIters = 1): inner solve converges, coupledConverged MUST be false!
+        planet::Planet pExhaust = pBasin;
+        settleCalls = 0;
+        const auto stExhaust = planet::equilibrateElevationAndWater(
+            pExhaust, nullptr, &w4, true, false, settleDetachedBasin(pExhaust), false, 1);
+        require(stExhaust.converged && !stExhaust.coupledConverged && stExhaust.coupledWaterDeltaM > 1.0,
+                "detached basin shift with exhausted budget must report coupledConverged=false even when inner solve converges");
+        // (b) Adequate budget (maxHydroIters = 8): must take >1 pass (not stop on main-ocean check) and converge!
+        planet::Planet pConv = pBasin;
+        settleCalls = 0;
+        const auto stConv = planet::equilibrateElevationAndWater(
+            pConv, nullptr, &w4, true, false, settleDetachedBasin(pConv), false, 8);
+        require(stConv.converged && stConv.coupledConverged && stConv.coupledWaterDeltaM < 0.5 && settleCalls >= 2,
+                "detached basin closure must iterate until local water loads converge (< 0.5 m)");
     }
 
     // 5. Process-node ablation conservation gate (<= 1e-12 across every Process group).
@@ -539,6 +591,30 @@ void testCliArgumentsAndStagedLandformSampling() {
         const auto res = forensic::resolvePlanetForForensics(aLegacy, 1.0e8, nullptr, errMsg);
         require(!res.has_value() && errMsg.find("v35") != std::string::npos && errMsg.find("--fresh") != std::string::npos,
                 "v35-only upgrade cache must fail closed with actionable v35 + --fresh message instead of silent replay");
+
+        // Verify empty cache with lookup age == 0 (e.g. trace --to 4e7 with 50 Myr default window) also fails closed without --fresh!
+        const fs::path emptyDir = legacyDir / "empty";
+        fs::create_directories(emptyDir, ec);
+        const std::string emptyStr = emptyDir.string();
+        const Arguments aZeroStart = parseArgs({"terra", "trace", "--seed", "42", "--to", "4e7", "--checkpoint-dir", emptyStr.c_str()});
+        errMsg.clear();
+        const auto resZero = forensic::resolvePlanetForForensics(aZeroStart, 0.0, nullptr, errMsg);
+        require(!resZero.has_value() && errMsg.find("--fresh") != std::string::npos,
+                "empty cache with implicit zero start age must fail closed until --fresh/--no-checkpoint is passed");
+
+        // Verify previous same-schema physicsModelVersion (v36_p19 vs current v36_p20) fails normal load,
+        // and stale replay retains its stale physicsModelVersion so normal loader still rejects saved output.
+        const uint32_t prevPhys = planet::PhysicsModelVersion - 1u;
+        const auto staleBytes = planet::serializePlanet(pExact, prevPhys);
+        const auto normLoad = planet::loadCheckpoint(staleBytes);
+        require(normLoad.status == planet::CheckpointStatus::PhysicsModelMismatch && !planet::deserializePlanet(staleBytes).has_value(),
+                "previous same-schema physicsModelVersion must fail normal loadCheckpoint/deserializePlanet");
+        const auto staleLoad = planet::loadCheckpoint(staleBytes, nullptr, prevPhys);
+        require(staleLoad.status == planet::CheckpointStatus::Ok && staleLoad.planet.has_value(),
+                "explicit stale physics load succeeds for CLI dev replay");
+        const auto resavedStale = planet::serializePlanet(*staleLoad.planet, prevPhys);
+        require(planet::loadCheckpoint(resavedStale).status == planet::CheckpointStatus::PhysicsModelMismatch,
+                "resaved stale-physics replay checkpoint must remain rejected by normal loader");
     }
     fs::remove_all(legacyDir, ec);
 }

@@ -62,7 +62,7 @@ struct StepExec {
     bool checkFlex(const isostasy::FlexureSolveStatus& st) const {
         if (!std::isfinite(st.relativeResidual) || st.relativeResidual > attempt.flexureResidual)
             attempt.flexureResidual = st.relativeResidual;
-        if (!st.converged) {
+        if (!st.converged || !st.coupledConverged) {
             attempt.ok = false;
             attempt.reason = GeologyFailureReason::FlexureDidNotConverge;
             return false;

@@ -147,8 +147,17 @@ int probeCommand(const Arguments& args) {
         planet::publishSurfaceForSeek(planet, changed, elapsedYears, exactHit, &workers);
     }
     if (completed) {
-        if (const std::string savePath = args.text("save-checkpoint", ""); !savePath.empty())
-            writeBytes(savePath, planet::serializePlanet(planet));
+        if (const std::string savePath = args.text("save-checkpoint", ""); !savePath.empty()) {
+            // Retain the stale source physics identity so normal game/CLI loaders reject hybrid
+            // stale-physics exports while --allow-stale-physics dev replays can reopen them.
+            const uint32_t savePhysVer = loaded->stalePhysicsLoaded
+                ? loaded->checkpointPhysicsVersion : planet::PhysicsModelVersion;
+            if (loaded->stalePhysicsLoaded) {
+                std::fprintf(stderr, "probe note: preserving stale physicsModelVersion=%u on saved checkpoint (rejected by normal loader)\n",
+                             savePhysVer);
+            }
+            writeBytes(savePath, planet::serializePlanet(planet, savePhysVer));
+        }
     }
 
     const geometry::Vec3 u = latLonToUnit(latDeg, lonDeg);
