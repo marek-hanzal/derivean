@@ -344,6 +344,19 @@ void activeGlobalEventFrameProjection() {
     eq.tsunamiSource = true;
     w.activeEvents.push_back(eq);
 
+    // Without a connected wet ocean grid, tsunami radar must never fabricate a synthetic tsunami ETA.
+    const auto dryEvents = planet::queryActiveGlobalEvents(w, {1.0, 0.0, 0.0});
+    expect(dryEvents.size() == 1 && dryEvents[0].kind == planet::ActiveGlobalEventKind::MajorEarthquake,
+           "Dry/gridless world must not fabricate synthetic tsunami radar alerts");
+
+    // Populate a connected wet ocean grid so shared wet-graph tsunami routing resolves a physical ETA.
+    w.planet.grid = grid::makePlanetaryGrids(grid::PlanetaryGridSpec::fromLevels(2, 2, 4)).tectonic;
+    const size_t n = size_t(w.planet.grid->cells);
+    w.planet.ocean.surfaceWater = 1.0;
+    w.planet.ocean.seaLevel = 0.0;
+    w.planet.ocean.oceanWet.assign(n, 1);
+    w.planet.topography.elevation.assign(n, -4000.0f);
+
     Frame frame{};
     frame.activeGlobalEvents = planet::queryActiveGlobalEvents(w, {1.0, 0.0, 0.0});
     expect(frame.activeGlobalEvents.size() == 2
