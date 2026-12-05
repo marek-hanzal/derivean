@@ -31,7 +31,7 @@ struct GeologicalStepAttempt {
     double flexureResidual{};
 };
 
-void publishSurfaceInternal(Planet& planet, core::Workers* workers);
+void publishSurfaceInternal(Planet& planet, core::Workers* workers, double dtSec = 0.0);
 
 void applySurfaceStratigraphyStep(Planet& planet, std::span<const tectonics::SurfaceExchange> stepExchange,
                                   double dtYears);
@@ -66,15 +66,22 @@ bool advanceGeology(Planet& planet, double targetYears, core::Workers* workers,
                     const std::atomic<bool>* cancel = nullptr);
 
 struct World;
+struct StagedVolcanicBaseline;
+struct StagedGeologyCommit;
 
 void syncGeologyClock(World& world, double refSeconds) noexcept;
 double earliestPossibleCommitYears(const Planet& planet, double nominalDtYears) noexcept;
+StagedVolcanicBaseline captureStagedVolcanicBaseline(const Planet& planet);
+bool preserveLiveVolcanicMutations(const Planet& livePlanet, StagedGeologyCommit& staged);
 
 StagedSnapshotBlocks prepareWorldSnapshotBlocks(const Planet& p, uint64_t rev,
                                                 const Planet* prevPlanet = nullptr);
 void applyWorldSnapshotBlocks(World& world, StagedSnapshotBlocks&& blocks) noexcept;
 
 std::shared_ptr<const std::vector<RiverCrossingContract>> buildPlanetRiverCrossings(const Planet& p, uint64_t rev);
+std::shared_ptr<const std::vector<RiverCrossingContract>> buildIntervalMeanRiverCrossings(
+    const Planet& prev, const Planet& curr, uint64_t rev,
+    std::span<const RiverCrossingContract> currCrossings);
 
 void collectPatchBoundaryRiverCrossings(const grid::IcoGrid& grid,
                                         std::span<const RiverCrossingContract> allCrossings,

@@ -275,8 +275,9 @@ void testTransactionalRollbackAndPolicies() {
         require(airAfterCall2 > airAfterCall1 && w.air.timeSeconds > airAfterCall2,
                 "(e2) live SpectralAir continues advancing smoothly across halted subsequent advanceWorld calls");
         planet::resetGeologyHalt(w);
-        require(!w.geologyHalted && w.geologyHaltReason == planet::GeologyFailureReason::None,
-                "(e2) resetGeologyHalt clears halt latch cleanly");
+        require(!w.geologyHalted && w.geologyHaltReason == planet::GeologyFailureReason::None
+                && w.geologyOriginSeconds >= w.air.timeSeconds && w.planet.pendingYears == 0.0,
+                "(e2) resetGeologyHalt clears halt latch and rebases geologyOriginSeconds >= air.timeSeconds");
     }
 
     std::cout << "  [1] Transactional staging, rollback (operator==), flexure status, cancel & caller policies PASS\n";

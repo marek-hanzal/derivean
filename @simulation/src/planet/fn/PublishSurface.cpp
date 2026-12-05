@@ -10,7 +10,7 @@
 
 namespace derivean::planet {
 
-void publishSurfaceInternal(Planet& planet, core::Workers* workers) {
+void publishSurfaceInternal(Planet& planet, core::Workers* workers, double dtSec) {
     { auto rctx = planetRiverWaterContext(planet); channels::drainRivers(rctx); }
     if (planet.ocean.marineCellM3.empty()) {
         ocean::solveSeaLevel({
@@ -37,7 +37,7 @@ void publishSurfaceInternal(Planet& planet, core::Workers* workers) {
     // Circulation and mapped climate use the same upstream heads that the player and makeWorld read.
     // Authoritative crustal geotherm/digFloor are owned exclusively by runGeologicalStep
     // so publishSurface never mutates geological state read by future evolution steps.
-    { auto cctx = planetClimateContext(planet); weather::finalizeClimate(cctx, nullptr, workers); }
+    { auto cctx = planetClimateContext(planet); weather::finalizeClimate(cctx, nullptr, workers, dtSec); }
     { auto vctx = planetVolcanicVentContext(planet); volcanism::locateVolcanicVents(vctx); }
     // Downstream CatchmentGrid allocates fine river reaches strictly within the pre-owned
     // TectonicGrid budget without touching ocean or lake heads.
@@ -47,10 +47,10 @@ void publishSurfaceInternal(Planet& planet, core::Workers* workers) {
     }
 }
 
-void publishPlanetSurface(Planet& planet, core::Workers* workers) {
+void publishPlanetSurface(Planet& planet, core::Workers* workers, double dtSec) {
     profile::StepProfile* prof = profile::activeProfile();
     profile::ScopedTimer timer(prof ? &prof->publishSurfaceUs : nullptr);
-    publishSurfaceInternal(planet, workers);
+    publishSurfaceInternal(planet, workers, dtSec);
 }
 
 } // namespace derivean::planet

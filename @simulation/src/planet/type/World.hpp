@@ -17,6 +17,15 @@
 
 namespace derivean::planet {
 
+// Baseline live-volcanic inventory captured when staging a geological step so eruptions
+// arriving while pre-commit weather catches up survive the staged commit with exact conservation.
+struct StagedVolcanicBaseline {
+    double liveVolcanicFelsic{};
+    double liveVolcanicBasalt{};
+    std::vector<tectonics::MagmaticCrust> magmaticCrust;
+    std::shared_ptr<const volcanism::VolcanicDepositSnapshot> volcanicDeposits;
+};
+
 // Persisted staged geological commit held across maxAirSteps-limited frames so pre-commit weather
 // catches up to the exact discovered commit boundary without discarding or re-running geology.
 struct StagedGeologyCommit {
@@ -25,6 +34,7 @@ struct StagedGeologyCommit {
     double committedDtYears{};
     double actualCommitSeconds{};
     bool surfacePublished{};
+    StagedVolcanicBaseline volcanicBase;
     Planet stagedPlanet;
     StagedSnapshotBlocks stagedBlocks;
 };
@@ -58,6 +68,7 @@ struct World {
     std::shared_ptr<const ProcessMemoryBlock> cachedProcessMemory;
     std::shared_ptr<const ProcessMemoryBlock> cachedIntervalMeanProcessMemory;
     std::shared_ptr<const std::vector<RiverCrossingContract>> cachedRiverCrossings;
+    std::shared_ptr<const std::vector<RiverCrossingContract>> cachedIntervalMeanRiverCrossings;
     std::optional<StagedGeologyCommit> stagedGeology;
 };
 

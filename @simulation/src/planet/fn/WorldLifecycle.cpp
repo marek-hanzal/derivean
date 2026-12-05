@@ -140,6 +140,13 @@ void resetGeologyHalt(World& world) noexcept {
     world.geologyHalted = false;
     world.geologyHaltReason = GeologyFailureReason::None;
     world.stagedGeology.reset();
+    // Rebase geological origin to current atmosphere/calendar time so resumed geology
+    // commits strictly at or after already-stepped weather (never retroactively).
+    const double rebaseSec = std::max(world.air.timeSeconds, world.instant.seconds);
+    world.geologyOriginSeconds = rebaseSec;
+    world.planet.pendingYears = 0.0;
+    world.geologySyncedPendingYears = 0.0;
+    world.geologyOriginInitialized = true;
 }
 
 double nextGeologyCommitSeconds(World& world, double horizonSeconds) {
@@ -183,12 +190,7 @@ bool geologyCommitDueBefore(World& world, double calendarSeconds) {
     if (world.stagedGeology.has_value()) {
         return world.stagedGeology->actualCommitSeconds <= target;
     }
-    const double safeHorizon = safeAsyncWeatherHorizonSeconds(world, target);
-    if (safeHorizon > target) return false;
-    const double nominalSec = world.planet.nextStepYears > 0.0
-        ? world.geologyOriginSeconds + world.planet.nextStepYears * astronomy::JulianYear
-        : std::numeric_limits<double>::infinity();
-    return nominalSec <= target || (target - world.air.timeSeconds) >= weather::WeatherStepSeconds;
+    return safeAsyncWeatherHorizonSeconds(world, target) <= target;
 }
 
 } // namespace derivean::planet

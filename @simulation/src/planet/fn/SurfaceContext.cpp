@@ -194,12 +194,9 @@ volcanism::VolcanicAshContext planetVolcanicAshContext(const Planet& planet) {
 }
 
 volcanism::VolcanicFlowContext planetVolcanicFlowContext(Planet& planet) {
-    return {
-        planet.grid.get(), planet.crust, planet.ledger.magmaticWater,
-        planet.ledger.interiorFelsic, planet.ledger.interiorBasalt,
-        planet.ledger.liveVolcanicFelsic, planet.ledger.liveVolcanicBasalt,
-        planet.climate.weatherDatumM, planet.volcanicDeposits, planetVolcanicSurfaceSampler(planet),
-    };
+    return {planet.grid.get(), planet.crust, planet.ledger.magmaticWater, planet.ledger.interiorFelsic,
+            planet.ledger.interiorBasalt, planet.ledger.liveVolcanicFelsic, planet.ledger.liveVolcanicBasalt,
+            planet.climate.weatherDatumM, planet.volcanicDeposits, planetVolcanicSurfaceSampler(planet)};
 }
 
 terrain::TerrainContext planetTerrainContext(const Planet& planet) {
@@ -231,8 +228,12 @@ std::vector<seismology::GeoEvent> activeWorldGeoEvents(const Planet& planet,
 }
 
 volcanism::VolcanicFlowUpdate advanceWorldVolcanicFlows(World& world, double targetSeconds, int maxQuanta) {
+    const double prevMagmaWater = world.planet.ledger.magmaticWater;
     auto ctx = planetVolcanicFlowContext(world.planet);
-    return volcanism::advanceVolcanicFlows(world.volcanicFlows, ctx, world.geoSites, targetSeconds, maxQuanta, &world.air);
+    auto update = volcanism::advanceVolcanicFlows(world.volcanicFlows, ctx, world.geoSites, targetSeconds, maxQuanta, &world.air);
+    if (world.planet.ledger.magmaticWater != prevMagmaWater && !world.planet.crust.magmaticCrust.empty())
+        world.planet.ledger.magmaticWater = magmaticWaterVolume(world.planet);
+    return update;
 }
 
 aeolian::AeolianWindStep transportPlanetSand(Planet& planet, double years, bool annualClimate,

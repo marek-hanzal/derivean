@@ -126,7 +126,9 @@ double stageSingleGeologyStep(const Planet& committed, Planet& stagedOut, Geolog
     const astronomy::PlanetaryRotation rot = astronomy::planetaryRotationAt(stagedOut.time);
     stagedOut.mantle.dayHours = rot.dayHours;
     stagedOut.mantle.omega = rot.omegaRadPerSec;
-    if (publishSurface) publishSurfaceInternal(stagedOut, workers);
+    if (publishSurface) {
+        publishSurfaceInternal(stagedOut, workers, statusOut.committedDtYears * astronomy::JulianYear);
+    }
     return statusOut.committedDtYears;
 }
 

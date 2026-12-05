@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <limits>
 #include <vector>
 
 namespace derivean::planet {
@@ -27,6 +28,14 @@ std::vector<int32_t> resolvePriorityFloodDownstream(const Planet& p) {
     std::vector<double> marineHead(n, ocean::DryWaterLevel);
     std::vector<hydrology::detail::HeapEntry> heap;
     heap.reserve(n / 2 + 1);
+
+    double priorFresh = 0.0;
+    if (!p.hydrology.freshwaterCellM3.empty()) {
+        for (double v : p.hydrology.freshwaterCellM3) priorFresh += v;
+    } else if (p.hydrology.freshwaterLevel.size() == n) {
+        for (size_t i = 0; i < n; ++i)
+            priorFresh += std::max(0.0, p.hydrology.freshwaterLevel[i] - double(p.topography.elevation[i])) * g.area[i];
+    }
 
     const auto hasCarriedFresh = [&](size_t i) noexcept {
         if (!p.hydrology.freshwaterCellM3.empty()) {
@@ -62,15 +71,20 @@ std::vector<int32_t> resolvePriorityFloodDownstream(const Planet& p) {
         }
         hydrology::detail::heap4Build(heap);
     } else {
+        // Match RiverNetwork.cpp exactly: closed freshwater storage anchors at marineSourceCell
+        // when valid (regardless of whether another dry cell is deeper), seeded with priorFresh ceiling.
         const auto deepest = std::min_element(p.topography.elevation.begin(), p.topography.elevation.end());
         const int32_t deepestCell = int32_t(deepest - p.topography.elevation.begin());
         const int32_t src = p.ocean.marineSourceCell;
-        dryOutlet = (p.ocean.surfaceWater > 0.0 && src >= 0 && src < g.cells
-                     && p.topography.elevation[size_t(src)] <= p.topography.elevation[size_t(deepestCell)])
-            ? src
-            : deepestCell;
+        dryOutlet = (src >= 0 && src < g.cells) ? src : deepestCell;
         visited[size_t(dryOutlet)] = 1;
-        heap.push_back({double(p.topography.elevation[size_t(dryOutlet)]), dryOutlet});
+        double ceiling = double(p.topography.elevation[size_t(dryOutlet)]);
+        if (priorFresh > 0.0) {
+            constexpr double outside = std::numeric_limits<double>::infinity();
+            const double depth = std::nextafter(priorFresh / g.area[size_t(dryOutlet)], outside);
+            ceiling = std::nextafter(ceiling + depth, outside);
+        }
+        heap.push_back({ceiling, dryOutlet});
     }
 
     std::vector<int32_t> order;
@@ -119,28 +133,6 @@ std::vector<int32_t> resolvePriorityFloodDownstream(const Planet& p) {
     return downstream;
 }
 
-// Exact spherical minor great-circle segment [p, q] vs spherical cap (center, cosRad) intersection.
-bool geodesicSegmentIntersectsCap(geometry::Vec3 p, geometry::Vec3 q, geometry::Vec3 center,
-                                  double cosRad, geometry::Vec3& hitDir) noexcept {
-    if (geometry::dot(p, center) >= cosRad) { hitDir = p; return true; }
-    if (geometry::dot(q, center) >= cosRad) { hitDir = q; return true; }
-    const geometry::Vec3 nRaw = geometry::cross(p, q);
-    const double nLen = geometry::length(nRaw);
-    if (!(nLen > 1.0e-15)) return false;
-    const geometry::Vec3 n = nRaw * (1.0 / nLen);
-    const geometry::Vec3 proj = center - n * geometry::dot(center, n);
-    const double projLen = geometry::length(proj);
-    if (!(projLen > 1.0e-15)) return false;
-    const geometry::Vec3 closest = proj * (1.0 / projLen);
-    if (geometry::dot(closest, center) < cosRad) return false;
-    if (geometry::dot(geometry::cross(p, closest), n) >= -1.0e-12
-        && geometry::dot(geometry::cross(closest, q), n) >= -1.0e-12) {
-        hitDir = closest;
-        return true;
-    }
-    return false;
-}
-
 } // namespace
 
 std::shared_ptr<const std::vector<RiverCrossingContract>> buildPlanetRiverCrossings(const Planet& p, uint64_t rev) {
@@ -154,6 +146,8 @@ std::shared_ptr<const std::vector<RiverCrossingContract>> buildPlanetRiverCrossi
     const bool hasRiverLvl = p.hydrology.riverLevel.size() == n;
     if (!hasQ && !hasMouth) return list;
 
+    // Fallback Priority-Flood reconstruction; once HydrologyBudgetState carries authoritative
+    // downstreamCell & transportedSedimentM3 post-merge, prefer those directly when sized == n.
     const std::vector<int32_t> downstream = resolvePriorityFloodDownstream(p);
     for (size_t i = 0; i < n; ++i) {
         const double mouthQ = hasMouth ? p.hydrology.mouthDischargeM3Yr[i] : 0.0;
@@ -181,67 +175,50 @@ std::shared_ptr<const std::vector<RiverCrossingContract>> buildPlanetRiverCrossi
     return list;
 }
 
-void collectPatchBoundaryRiverCrossings(const grid::IcoGrid& g,
-                                        std::span<const RiverCrossingContract> allCrossings,
-                                        geometry::Vec3 center, double cosRad,
-                                        std::vector<RiverCrossingContract>& out,
-                                        double* netOutflowM3Yr) {
-    const size_t n = size_t(g.cells);
-    std::vector<uint8_t> activeCell(n, 0);
-    for (const auto& rc : allCrossings) {
-        if (rc.reachId >= 1 && rc.reachId <= uint64_t(n) && rc.dischargeM3Yr > 0.0)
-            activeCell[size_t(rc.reachId - 1)] = 1;
+std::shared_ptr<const std::vector<RiverCrossingContract>> buildIntervalMeanRiverCrossings(
+    const Planet& prev, const Planet& curr, uint64_t rev,
+    std::span<const RiverCrossingContract> currCrossings) {
+    auto merged = std::make_shared<std::vector<RiverCrossingContract>>();
+    if (!curr.grid) return merged;
+    const size_t n = size_t(curr.grid->cells);
+    auto prevCrossings = buildPlanetRiverCrossings(prev, rev);
+
+    std::vector<int32_t> prevIdx(n, -1), currIdx(n, -1);
+    for (size_t k = 0; k < prevCrossings->size(); ++k) {
+        const uint64_t id = (*prevCrossings)[k].reachId;
+        if (id >= 1 && id <= uint64_t(n)) prevIdx[size_t(id - 1)] = int32_t(k);
     }
-    const auto isInside = [&](int32_t cell) noexcept {
-        return cell >= 0 && size_t(cell) < n && geometry::dot(g.centre[size_t(cell)], center) >= cosRad;
-    };
-
-    double outflowSum = 0.0;
-    for (const auto& rc : allCrossings) {
-        const bool cellIn = geometry::dot(rc.crossingDir, center) >= cosRad;
-        // Custom/republished crossings outside grid reachId range 1..n.
-        if (rc.reachId == 0 || rc.reachId > uint64_t(n)) {
-            if (cellIn) {
-                out.push_back(rc);
-                outflowSum += rc.dischargeM3Yr;
-            }
-            continue;
-        }
-        const int32_t down = rc.downstreamCell;
-        const bool downValid = down >= 0 && size_t(down) < n;
-        const bool downActive = downValid && activeCell[size_t(down)] != 0;
-        const bool downIn = downValid && isInside(down);
-
-        // Marine outlets, impounded reaches, Priority-Flood terminals, or inside -> outside outflows.
-        if (cellIn && (rc.isMarineOutlet || rc.impounded || !downValid || !downActive || !downIn)) {
-            out.push_back(rc);
-            outflowSum += rc.dischargeM3Yr;
-            continue;
-        }
-        // Inflow crossing: active reach outside the patch discharging directly into the patch.
-        if (!cellIn && downValid && downIn) {
-            out.push_back(rc);
-            continue;
-        }
-        // Through-crossing: both endpoints outside the patch, but geodesic edge [cell, down] cuts the cap.
-        if (!cellIn && downValid && !downIn) {
-            geometry::Vec3 hitDir{};
-            if (geodesicSegmentIntersectsCap(rc.crossingDir, rc.downstreamDir, center, cosRad, hitDir)) {
-                RiverCrossingContract through = rc;
-                through.crossingDir = hitDir;
-                out.push_back(through);
-                outflowSum += rc.dischargeM3Yr;
-            }
-        }
+    for (size_t k = 0; k < currCrossings.size(); ++k) {
+        const uint64_t id = currCrossings[k].reachId;
+        if (id >= 1 && id <= uint64_t(n)) currIdx[size_t(id - 1)] = int32_t(k);
     }
-    if (netOutflowM3Yr) *netOutflowM3Yr = outflowSum;
-}
 
-void collectPatchBoundaryRiverCrossings(const Planet& p, std::span<const RiverCrossingContract> allCrossings,
-                                        geometry::Vec3 center, double cosRad,
-                                        std::vector<RiverCrossingContract>& out) {
-    if (!p.grid) return;
-    collectPatchBoundaryRiverCrossings(*p.grid, allCrossings, center, cosRad, out, nullptr);
+    const bool hasPrevElev = prev.topography.elevation.size() == n;
+    const bool hasCurrElev = curr.topography.elevation.size() == n;
+    const bool hasCurrSed = curr.hydrology.sedimentBudgetM3.size() == n;
+    merged->reserve(std::max(prevCrossings->size(), currCrossings.size()));
+    for (size_t i = 0; i < n; ++i) {
+        const int32_t pi = prevIdx[i], ci = currIdx[i];
+        if (pi < 0 && ci < 0) continue;
+        RiverCrossingContract c = (ci >= 0) ? currCrossings[size_t(ci)] : (*prevCrossings)[size_t(pi)];
+        c.revision = rev;
+        const double pQ = pi >= 0 ? (*prevCrossings)[size_t(pi)].dischargeM3Yr : 0.0;
+        const double cQ = ci >= 0 ? currCrossings[size_t(ci)].dischargeM3Yr : 0.0;
+        c.dischargeM3Yr = 0.5 * (pQ + cQ);
+        if (pi >= 0 && ci >= 0) {
+            c.waterSurfaceElevationM = 0.5 * ((*prevCrossings)[size_t(pi)].waterSurfaceElevationM
+                + currCrossings[size_t(ci)].waterSurfaceElevationM);
+            c.bedElevationM = 0.5 * ((*prevCrossings)[size_t(pi)].bedElevationM
+                + currCrossings[size_t(ci)].bedElevationM);
+        } else if (pi >= 0) {
+            if (hasCurrElev) c.bedElevationM = 0.5 * ((*prevCrossings)[size_t(pi)].bedElevationM + double(curr.topography.elevation[i]));
+            if (hasCurrSed) c.sedimentBudgetM3 = curr.hydrology.sedimentBudgetM3[i];
+        } else if (hasPrevElev) {
+            c.bedElevationM = 0.5 * (double(prev.topography.elevation[i]) + currCrossings[size_t(ci)].bedElevationM);
+        }
+        if (c.dischargeM3Yr > 0.0) merged->push_back(c);
+    }
+    return merged;
 }
 
 } // namespace derivean::planet

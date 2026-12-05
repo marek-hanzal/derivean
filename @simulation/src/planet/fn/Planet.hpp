@@ -23,7 +23,8 @@ struct EvolutionProgress {
 using EvolutionProgressCallback = std::function<void(const EvolutionProgress&)>;
 
 // Finalizes derived ocean geometry, climate, rivers, and volcanic vents for a committed planet snapshot.
-void publishPlanetSurface(Planet& planet, core::Workers* workers = nullptr);
+// dtSec == 0.0 evaluates equilibrium climate (idempotent bootstrap/resume); dtSec > 0 preserves SST thermal inertia.
+void publishPlanetSurface(Planet& planet, core::Workers* workers = nullptr, double dtSec = 0.0);
 
 // Evolves the planet using the single authoritative production grid profile.
 Planet evolveStandardPlanet(uint64_t seed, double time, core::Workers* workers = nullptr,

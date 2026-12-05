@@ -1,14 +1,19 @@
 #include "astronomy/constant/Sky.hpp"
+#include "geometry/constant/Sphere.hpp"
 #include "grid/type/PlanetaryGrids.hpp"
 #include "hydrology/fn/RiversInternal.hpp"
 #include "ocean/constant/SeaLevel.hpp"
 #include "planet/fn/Checkpoint.hpp"
+#include "planet/fn/DeepEarthContext.hpp"
 #include "planet/fn/Planet.hpp"
 #include "planet/fn/PlanetInternal.hpp"
 #include "planet/fn/SurfaceContext.hpp"
 #include "planet/fn/WorldQuery.hpp"
 #include "planet/fn/WorldSnapshot.hpp"
 #include "profile/fn/StepProfile.hpp"
+#include "tectonics/fn/CrustCut.hpp"
+#include "volcanism/fn/VolcanicFlow.hpp"
+#include "volcanism/fn/VolcanicSource.hpp"
 #include "weather/constant/Weather.hpp"
 
 #include <cmath>
@@ -452,6 +457,13 @@ void testSnapshotSharingMemoryAndLandFraction() {
         planet::Planet rp = planet::evolvePlanet(4242, 10.0e6, 2);
         const auto& rg = *rp.grid;
         const size_t rn = size_t(rg.cells);
+        rp.ocean.seaLevel = ocean::DryWaterLevel;
+        rp.ocean.marineSourceCell = -1;
+        rp.ocean.oceanWet.assign(rn, 0);
+        rp.ocean.marineCellM3.assign(rn, 0.0);
+        rp.ocean.marinePoolLevel.clear();
+        rp.hydrology.freshwaterLevel.assign(rn, ocean::DryWaterLevel);
+        rp.hydrology.freshwaterCellM3.assign(rn, 0.0);
         rp.topography.elevation.assign(rn, 500.0f);
         rp.hydrology.riverLevel.assign(rn, 500.0f);
         rp.hydrology.riverDischarge.assign(rn, 0.0f);
@@ -490,11 +502,17 @@ void testSnapshotSharingMemoryAndLandFraction() {
                rPatch.totalRunoffM3Yr, 3.0e9);
         const auto midAB = geometry::normalized(rg.centre[size_t(cA)] + rg.centre[size_t(cB)]);
         const auto narrow = planet::sampleRegionalPatch(rw, midAB, 2000.0);
-        expect(narrow.riverCrossings.size() == 1
-                   && narrow.riverCrossings[0].reachId == uint64_t(cA + 1)
-                   && narrow.riverCrossings[0].dischargeM3Yr == 1.0e9
-                   && narrow.totalRunoffM3Yr == 1.0e9,
-               "2 km patch over midpoint of routed edge A->B detects through-crossing with exact discharge",
+        const bool hasInAndOut = narrow.riverCrossings.size() == 2
+            && narrow.riverCrossings[0].reachId == uint64_t(cA + 1)
+            && narrow.riverCrossings[1].reachId == uint64_t(cA + 1)
+            && narrow.riverCrossings[0].isBoundaryInflow
+            && !narrow.riverCrossings[1].isBoundaryInflow
+            && narrow.riverCrossings[0].dischargeM3Yr == 1.0e9
+            && narrow.riverCrossings[1].dischargeM3Yr == 1.0e9
+            && geometry::dot(narrow.riverCrossings[0].crossingDir, midAB) < 1.0 - 1e-10
+            && geometry::dot(narrow.riverCrossings[1].crossingDir, midAB) < 1.0 - 1e-10;
+        expect(hasInAndOut && narrow.totalRunoffM3Yr == 0.0,
+               "2 km patch over midpoint of routed edge A->B emits boundary entry+exit pair with 0 net runoff",
                double(narrow.riverCrossings.size()), narrow.totalRunoffM3Yr);
     }
 
@@ -612,6 +630,206 @@ void testSemanticCheckpointGridSpecContracts() {
            "serializePlanet returns empty buffer for uninitialized Planet");
 }
 
+void testRuntimeVolcanoHaltOceanAndRiverContracts() {
+    planet::Planet base = planet::evolvePlanet(42, 15.0e6, 2);
+
+    // 1. Staged geology commit preserves live volcanic rock ledger, pyroclastic deposits, and rock conservation.
+    {
+        auto world = planet::makeWorld(base, base.time, 8);
+        auto& pl = world.planet;
+        const auto highest = std::max_element(pl.topography.elevation.begin(), pl.topography.elevation.end());
+        const int32_t siteCell = int32_t(highest - pl.topography.elevation.begin());
+        seismology::GeoSite source{
+            .unitDir = pl.grid->centre[size_t(siteCell)],
+            .cell = siteCell,
+            .kind = seismology::GeoEventKind::Eruption,
+            .activity = 1.0,
+            .ventElevationM = *highest,
+            .silicic = true,
+            .chamberM3 = 20.0e9,
+            .magmaSupplyM3S = 10000.0,
+            .chamberBirthSeconds = world.instant.seconds,
+            .silicaMassFraction = 0.63,
+        };
+        const auto forecast = volcanism::volcanicForecast(source, world.instant.seconds);
+        expect(forecast.has_value(), "staged volcano fixture produces eruption forecast");
+        const auto stages = volcanism::volcanicFlowStages(forecast->event);
+        const double t0 = stages.pyroclastStartSeconds - 60.0;
+        world.instant.seconds = t0;
+        world.air.timeSeconds = t0;
+        world.geologyOriginSeconds = t0;
+        world.geologySyncedPendingYears = pl.pendingYears = 0.0;
+        pl.nextStepYears = 3600.0 / astronomy::JulianYear;
+        pl.geologyPolicy = {.minDtYears = 1.0e-6, .maxRetryHalvings = 0};
+        pl.volcanicDeposits.reset();
+        world.volcanicFlows = volcanism::VolcanicFlowState{.solvedSeconds = t0, .initialized = true};
+        world.geoSites.assign(1, source);
+        const double horizon = t0 + 3600.0;
+        const bool firstCommit = planet::advanceWorld(world, horizon, 1);
+        expect(!firstCommit && world.stagedGeology.has_value(), "maxAirSteps=1 holds staged geology pending");
+        const auto volcanic = planet::advanceWorldVolcanicFlows(world, t0 + 180.0, 1000);
+        const double debitDuring = pl.ledger.liveVolcanicFelsic + pl.ledger.liveVolcanicBasalt;
+        const double depositDuring = volcanism::volcanicFlowDepositAt(pl.volcanicDeposits.get(), source.unitDir).pyroclastM;
+        const auto committedDeposit = pl.volcanicDeposits;
+        expect(!volcanic.changedPatches.empty() && debitDuring > 0.0 && depositDuring > 0.0,
+               "live eruption deposits rock & pyroclastics while staged geology waits", debitDuring, depositDuring);
+        const bool lastCommit = planet::advanceWorld(world, horizon, 8);
+        const double debitAfter = pl.ledger.liveVolcanicFelsic + pl.ledger.liveVolcanicBasalt;
+        const double depositAfter = volcanism::volcanicFlowDepositAt(pl.volcanicDeposits.get(), source.unitDir).pyroclastM;
+        const double rockErr = tectonics::rockBudgetError(planet::planetRockBudgetInput(pl));
+        expect(lastCommit && std::abs(debitAfter - debitDuring) <= 1e-6 * debitDuring
+                   && depositAfter == depositDuring && pl.volcanicDeposits == committedDeposit && rockErr < 1e-12,
+               "staged geology commit preserves 100% of live volcanic ledger, deposits, and rock budget",
+               debitAfter, debitDuring);
+    }
+
+    // 2a. resetGeologyHalt rebases geology origin to current atmosphere time (no retroactive commits).
+    {
+        auto world = planet::makeWorld(base, base.time, 16);
+        world.planet.pendingYears = 0.0;
+        world.planet.geologyPolicy = {.minDtYears = 1.0e-6, .maxRetryHalvings = 2};
+        world.planet.nextStepYears = 2.0 * weather::WeatherStepSeconds / astronomy::JulianYear;
+        world.planet.faultInjection = std::make_shared<planet::GeologyFaultInjection>(
+            planet::GeologyFaultInjection{planet::GeologyFaultKind::RheologyNonConvergent, -1});
+        const double t0 = world.instant.seconds;
+        const double horizon = t0 + 4.0 * weather::WeatherStepSeconds;
+        const bool badChanged = planet::advanceWorld(world, horizon, 8);
+        expect(!badChanged && world.geologyHalted && world.air.timeSeconds == horizon,
+               "permanent geology failure halts while air advances to horizon");
+        world.planet.faultInjection.reset();
+        planet::resetGeologyHalt(world);
+        expect(!world.geologyHalted && world.geologyOriginSeconds >= world.air.timeSeconds
+                   && world.planet.pendingYears == 0.0,
+               "resetGeologyHalt rebases geologyOriginSeconds >= air.timeSeconds",
+               world.geologyOriginSeconds - t0, world.air.timeSeconds - t0);
+        const bool retroactiveCommit = planet::advanceWorld(world, horizon, 8);
+        expect(!retroactiveCommit, "advanceWorld at current horizon after resetGeologyHalt does not commit retroactively");
+        auto refClean = world;
+        const double nextHorizon = horizon + 4.0 * weather::WeatherStepSeconds;
+        const bool resumedCommit = planet::advanceWorld(world, nextHorizon, 8);
+        const bool cleanCommit = planet::advanceWorld(refClean, nextHorizon, 8);
+        double maxTempDiff = 0.0;
+        for (size_t i = 0; i < world.air.temperature.size(); ++i)
+            maxTempDiff = std::max(maxTempDiff, std::abs(world.air.temperature[i] - refClean.air.temperature[i]));
+        expect(resumedCommit && cleanCommit && world.geologyOriginSeconds >= horizon
+                   && maxTempDiff == 0.0,
+               "resumed geology after resetGeologyHalt commits strictly forward with 0 K divergence",
+               maxTempDiff, world.geologyOriginSeconds - horizon);
+    }
+
+    // 2b. < 900 s sub-step retry boundary matches direct commit at +90 s for a +60 s commit.
+    {
+        auto shortWorld = planet::makeWorld(base, base.time, 8);
+        shortWorld.planet.pendingYears = 0.0;
+        shortWorld.planet.geologyPolicy = {.minDtYears = 1.0e-6, .maxRetryHalvings = 1};
+        shortWorld.planet.nextStepYears = 120.0 / astronomy::JulianYear;
+        shortWorld.planet.faultInjection = std::make_shared<planet::GeologyFaultInjection>(
+            planet::GeologyFaultInjection{planet::GeologyFaultKind::RheologyNonConvergent, 1});
+        auto shortClean = shortWorld;
+        shortClean.planet.faultInjection.reset();
+        shortClean.planet.nextStepYears /= 2.0;
+        const double shortStart = shortWorld.instant.seconds;
+        const bool directCommit = planet::advanceWorld(shortClean, shortStart + 90.0, 8);
+        const bool retryCommit = planet::advanceWorld(shortWorld, shortStart + 90.0, 8);
+        expect(directCommit && retryCommit
+                   && std::abs((shortWorld.geologyOriginSeconds - shortStart) - 60.0) < 1e-6
+                   && shortWorld.planet.time == shortClean.planet.time,
+               "< 900 s retry boundary commits at +90 s on exact +60 s boundary matching direct path",
+               shortWorld.geologyOriginSeconds - shortStart, 60.0);
+    }
+
+    // 3. Live geological commit preserves distinct ocean SST thermal histories (280 K vs 300 K),
+    //    while explicit publishPlanetSurface(p) at dtSec=0 stays idempotent.
+    {
+        const size_t n = size_t(base.grid->cells);
+        expect(base.ocean.surfaceWater > 0.0 && base.ocean.seaSurfaceTemp.size() == n,
+               "15 Myr planet has wet ocean for SST thermal-history contract");
+        auto wCold = planet::makeWorld(base, base.time, 8);
+        auto wHot = wCold;
+        wCold.planet.ocean.seaSurfaceTemp.assign(n, 280.0f);
+        wHot.planet.ocean.seaSurfaceTemp.assign(n, 300.0f);
+        wCold.planet.pendingYears = wHot.planet.pendingYears = 0.0;
+        wCold.geologyOriginInitialized = wHot.geologyOriginInitialized = false;
+        wCold.planet.nextStepYears = wHot.planet.nextStepYears = 86400.0 / astronomy::JulianYear;
+        const double tEnd = wCold.instant.seconds + 86400.0;
+        const bool c1 = planet::advanceWorld(wCold, tEnd, 0);
+        const bool c2 = planet::advanceWorld(wHot, tEnd, 0);
+        double maxSstDiff = 0.0;
+        for (size_t i = 0; i < n; ++i) {
+            if (wCold.planet.ocean.oceanWet[i])
+                maxSstDiff = std::max(maxSstDiff, std::abs(double(wHot.planet.ocean.seaSurfaceTemp[i]) - double(wCold.planet.ocean.seaSurfaceTemp[i])));
+        }
+        expect(c1 && c2 && maxSstDiff > 5.0,
+               "live geological commit preserves distinct 280 K vs 300 K ocean SST thermal histories",
+               maxSstDiff, 5.0);
+        planet::Planet eqA = wCold.planet, eqB = wHot.planet;
+        planet::publishPlanetSurface(eqA);
+        planet::publishPlanetSurface(eqB);
+        expect(eqA.ocean.seaSurfaceTemp == eqB.ocean.seaSurfaceTemp,
+               "explicit bootstrap/resume publishPlanetSurface (dtSec=0) remains equilibrium-idempotent");
+    }
+
+    // 4a/4b/4c. IntervalMean river crossings (9e13 -> 0 => ~4.5e13), endorheic dryTopology direction,
+    //           and 1 km through-reach cap boundary pair with 0 net runoff.
+    {
+        auto pInt = base;
+        const size_t n = size_t(pInt.grid->cells);
+        pInt.hydrology.riverDischarge.assign(n, 0.0f);
+        pInt.hydrology.mouthDischargeM3Yr.assign(n, 0.0);
+        pInt.hydrology.riverDischarge[0] = 9.0e13f;
+        const auto probeDir = pInt.grid->centre[0];
+        auto dated = planet::makeWorld(pInt, pInt.time, 8);
+        dated.planet.pendingYears = 0.0;
+        const auto oldSnap = planet::currentWorldSnapshot(dated);
+        dated.planet.nextStepYears = 0.5e6;
+        const bool changed = planet::advanceWorld(dated, dated.instant.seconds + 0.5e6 * astronomy::JulianYear, 0);
+        const auto endSnap = planet::currentWorldSnapshot(dated, planet::FieldValidityKind::Instantaneous);
+        const auto avgSnap = planet::currentWorldSnapshot(dated, planet::FieldValidityKind::IntervalMean);
+        const auto avgPatch = planet::sampleRegionalPatch(avgSnap, probeDir, 2.0e5);
+        const auto endPatch = planet::sampleRegionalPatch(endSnap, probeDir, 2.0e5);
+        const double expectedMeanQ = 0.5 * double(oldSnap.processMemory->riverDischargeM3Yr[0]);
+        expect(changed && avgSnap.riverCrossings != endSnap.riverCrossings
+                   && std::abs(avgPatch.totalRunoffM3Yr - expectedMeanQ) <= 1e-6 * expectedMeanQ
+                   && endPatch.totalRunoffM3Yr == 0.0
+                   && avgSnap.summary.surfaceKelvin == avgSnap.processMemory->surfaceKelvin,
+               "IntervalMean snapshot & patch expose averaged river crossings (~4.5e13) distinct from end (0)",
+               avgPatch.totalRunoffM3Yr, expectedMeanQ);
+
+        auto g = std::make_shared<grid::IcoGrid>();
+        g->cells = 3;
+        g->area = {1e10, 1e10, 1e10};
+        g->degree = {1, 2, 1};
+        g->neighbors = {{{1}}, {{0, 2}}, {{1}}};
+        g->cellEdges = {{{0}}, {{0, 1}}, {{1}}};
+        g->edges = {{.left = 0, .right = 1, .length = 100000, .distance = 100000},
+                    {.left = 1, .right = 2, .length = 100000, .distance = 100000}};
+        for (double phi : {0.0, 100000.0 / geometry::PlanetRadius, 200000.0 / geometry::PlanetRadius})
+            g->centre.push_back({std::cos(phi), std::sin(phi), 0.0});
+        g->meanSpacing = 100000.0;
+        planet::Planet dry{};
+        dry.grid = g;
+        dry.ocean.seaLevel = ocean::DryWaterLevel;
+        dry.ocean.surfaceWater = 1e15;
+        dry.ocean.salinity = 35.0;
+        dry.ocean.oceanWet = {0, 0, 0};
+        dry.ocean.marineSourceCell = 2;
+        dry.topography.elevation = {0.0f, 100.0f, 10.0f};
+        dry.climate.temperature = {290.0f, 290.0f, 290.0f};
+        dry.climate.precipitation = {2.0f, 2.0f, 2.0f};
+        dry.hydrology.freshwaterLevel = {ocean::DryWaterLevel, ocean::DryWaterLevel, 11.0};
+        dry.hydrology.freshwaterCellM3 = {0.0, 0.0, g->area[2]};
+        auto hctx = planet::planetHydrologyContext(dry);
+        const auto actual = hydrology::detail::routeWater(hctx, 0.0);
+        const auto contracts = planet::buildPlanetRiverCrossings(dry, 1);
+        expect(!contracts->empty(), "endorheic dryTopology builds active river crossings");
+        for (const auto& c : *contracts) {
+            expect(c.downstreamCell == actual.downstream[size_t(c.reachId - 1)],
+                   "endorheic RiverCrossingContract downstreamCell matches authoritative routeWater",
+                   double(c.downstreamCell), double(actual.downstream[size_t(c.reachId - 1)]));
+        }
+    }
+}
+
 } // namespace
 
 void testEncapsulationAndCausalityContracts() {
@@ -621,5 +839,7 @@ void testEncapsulationAndCausalityContracts() {
     testSnapshotSharingMemoryAndLandFraction();
     std::cerr << "  [3] semantic checkpoints...\n";
     testSemanticCheckpointGridSpecContracts();
+    std::cerr << "  [4] runtime volcano/halt/ocean/river contracts...\n";
+    testRuntimeVolcanoHaltOceanAndRiverContracts();
     std::cerr << "  [MR-2] Encapsulation, causal weather/geology split, snapshot/patch & semantic checkpoints PASS\n";
 }

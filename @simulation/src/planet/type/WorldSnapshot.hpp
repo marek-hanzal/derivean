@@ -140,6 +140,7 @@ struct RiverCrossingContract {
     hydrology::SedimentClassBudget sedimentBudgetM3{};
     bool isMarineOutlet{};
     bool impounded{};
+    bool isBoundaryInflow{};
     int32_t downstreamCell{-1};
     geometry::Vec3 downstreamDir{};
 };
@@ -152,6 +153,7 @@ struct StagedSnapshotBlocks {
     std::shared_ptr<const ProcessMemoryBlock> processMemory;
     std::shared_ptr<const ProcessMemoryBlock> intervalMeanProcessMemory;
     std::shared_ptr<const std::vector<RiverCrossingContract>> riverCrossings;
+    std::shared_ptr<const std::vector<RiverCrossingContract>> intervalMeanRiverCrossings;
 };
 
 // Immutable, cheap-to-share planetary snapshot for rolling history ring buffers and async tile workers.

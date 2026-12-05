@@ -1077,6 +1077,74 @@ void checkReviewerRegressions() {
                 restored->riverWater->allocatedM3 == p.riverWater->allocatedM3,
                 "checkpoint round-trip preserves RiverWater volumeM3 and allocatedM3 bit-exact");
     }
+
+    // R7. Rotated-mesh oriented boundary flux mapping drops 0 inter-owner edges and conserves
+    //     discrete divergence across non-adjacent coarse owners (90-degree rotated L5 vs L5).
+    {
+        const auto coarse = std::make_shared<const grid::IcoGrid>(grid::makeIcoGrid(5));
+        auto rotated = std::make_shared<grid::IcoGrid>(*coarse);
+        const auto rot90 = [](geometry::Vec3 v) { return geometry::Vec3{-v.y, v.x, v.z}; };
+        for (auto& c : rotated->centre) c = rot90(c);
+        for (auto& t : rotated->triangles) t.circumcentre = rot90(t.circumcentre);
+        const auto plan = grid::cachedRemapPlan(coarse, rotated);
+        const auto& em = plan->fineToCoarseEdges;
+        std::vector<uint8_t> included(rotated->edges.size(), 0);
+        for (int32_t fe : em.fineEdgeIdx) included[size_t(fe)] = 1;
+        size_t interOwner = 0, dropped = 0;
+        int32_t nonAdjEdge = -1;
+        for (size_t fe = 0; fe < rotated->edges.size(); ++fe) {
+            const auto& e = rotated->edges[fe];
+            const int32_t oL = em.fineOwner[size_t(e.left)], oR = em.fineOwner[size_t(e.right)];
+            if (oL == oR) continue;
+            ++interOwner;
+            if (!included[fe]) ++dropped;
+            bool direct = false;
+            for (uint8_t k = 0; k < coarse->degree[size_t(oL)]; ++k)
+                if (coarse->neighbors[size_t(oL)][k] == oR) direct = true;
+            if (!direct && nonAdjEdge < 0) nonAdjEdge = int32_t(fe);
+        }
+        require(interOwner > 0 && dropped == 0 && nonAdjEdge >= 0,
+                "R7: rotated L5->L5 boundary edge map preserves 100% of inter-owner edges (0 dropped)");
+
+        // Unit flux on a non-adjacent rotated edge must conserve +1 on oL, -1 on oR, 0 elsewhere.
+        std::vector<double> unitFine(rotated->edges.size(), 0.0), unitCoarse(coarse->edges.size(), 0.0);
+        unitFine[size_t(nonAdjEdge)] = 1.0;
+        grid::restrictBoundaryFluxRaw(em, unitFine, unitCoarse);
+        std::vector<double> unitDiv(size_t(coarse->cells), 0.0);
+        for (size_t ce = 0; ce < coarse->edges.size(); ++ce) {
+            unitDiv[size_t(coarse->edges[ce].left)] += unitCoarse[ce];
+            unitDiv[size_t(coarse->edges[ce].right)] -= unitCoarse[ce];
+        }
+        const auto& ne = rotated->edges[size_t(nonAdjEdge)];
+        const int32_t oL = em.fineOwner[size_t(ne.left)], oR = em.fineOwner[size_t(ne.right)];
+        double maxUnitErr = 0.0;
+        for (int32_t c = 0; c < coarse->cells; ++c) {
+            const double expected = (c == oL) ? 1.0 : ((c == oR) ? -1.0 : 0.0);
+            maxUnitErr = std::max(maxUnitErr, std::abs(unitDiv[size_t(c)] - expected));
+        }
+        require(maxUnitErr < 1e-13, "R7: unit flux on non-adjacent rotated edge conserves exact +1/-1 divergence");
+
+        // Arbitrary fine flux field across the entire rotated mesh satisfies discrete Gauss divergence.
+        std::vector<double> fineFlux(rotated->edges.size(), 0.0), coarseFlux(coarse->edges.size(), 0.0);
+        for (size_t fe = 0; fe < rotated->edges.size(); ++fe) fineFlux[fe] = double((fe * 41) % 23) - 11.0;
+        grid::restrictBoundaryFluxRaw(em, fineFlux, coarseFlux);
+        std::vector<double> fineDiv(size_t(rotated->cells), 0.0), coarseDiv(size_t(coarse->cells), 0.0);
+        for (size_t fe = 0; fe < rotated->edges.size(); ++fe) {
+            fineDiv[size_t(rotated->edges[fe].left)] += fineFlux[fe];
+            fineDiv[size_t(rotated->edges[fe].right)] -= fineFlux[fe];
+        }
+        for (size_t ce = 0; ce < coarse->edges.size(); ++ce) {
+            coarseDiv[size_t(coarse->edges[ce].left)] += coarseFlux[ce];
+            coarseDiv[size_t(coarse->edges[ce].right)] -= coarseFlux[ce];
+        }
+        std::vector<double> macroFineDiv(size_t(coarse->cells), 0.0);
+        for (int32_t j = 0; j < rotated->cells; ++j)
+            macroFineDiv[size_t(em.fineOwner[size_t(j)])] += fineDiv[size_t(j)];
+        double maxDivErr = 0.0;
+        for (int32_t c = 0; c < coarse->cells; ++c)
+            maxDivErr = std::max(maxDivErr, std::abs(macroFineDiv[size_t(c)] - coarseDiv[size_t(c)]));
+        require(maxDivErr < 1e-12, "R7: full rotated L5->L5 boundary flux restriction conserves discrete divergence");
+    }
 }
 
 } // namespace
