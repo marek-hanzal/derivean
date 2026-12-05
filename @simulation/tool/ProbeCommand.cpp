@@ -152,11 +152,14 @@ int probeCommand(const Arguments& args) {
             // stale-physics exports while --allow-stale-physics dev replays can reopen them.
             const uint32_t savePhysVer = loaded->stalePhysicsLoaded
                 ? loaded->checkpointPhysicsVersion : planet::PhysicsModelVersion;
-            if (loaded->stalePhysicsLoaded) {
-                std::fprintf(stderr, "probe note: preserving stale physicsModelVersion=%u on saved checkpoint (rejected by normal loader)\n",
-                             savePhysVer);
+            if (!writeBytes(savePath, planet::serializePlanet(planet, savePhysVer))) {
+                std::fprintf(stderr, "probe error: failed to write checkpoint '%s'\n", savePath.c_str());
+                return 1;
             }
-            writeBytes(savePath, planet::serializePlanet(planet, savePhysVer));
+            if (loaded->stalePhysicsLoaded) {
+                std::fprintf(stderr, "probe note: preserved stale physicsModelVersion=%u on saved checkpoint '%s' (rejected by normal loader)\n",
+                             savePhysVer, savePath.c_str());
+            }
         }
     }
 

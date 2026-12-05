@@ -144,7 +144,7 @@ int traceCommand(const Arguments& args) {
     TransportDelta lagTransport{};
     std::vector<StepTimelineEntry> timeline;
     int committedSteps = 0, retries = 0, totalCrustSubsteps = 0, maxCrustSubsteps = 0;
-    double maxRheoErr = 0.0, maxFlexRes = 0.0;
+    double maxRheoErr = 0.0, maxFlexRes = 0.0, maxHydroDeltaM = 0.0;
     bool completed = true;
     std::string haltReason;
 
@@ -157,17 +157,19 @@ int traceCommand(const Arguments& args) {
         const int prevLagCell = obs.lagCell;
         const geometry::Vec3 prevLagU = obs.lagU;
         const auto st = planet::stepSingleGeologyWithPipeline(planet, dt, pipeline, &obs, &workers);
-        if (!st.committed) {
-            completed = false;
-            haltReason = planet::geologyFailureReasonLabel(st.reason);
-            std::fprintf(stderr, "trace halted at t=%.4f Gyr (%s)\n", planet.time * 1e-9, haltReason.c_str());
-            break;
-        }
         retries += st.retriesUsed;
         totalCrustSubsteps += st.lastCrustSubsteps;
         maxCrustSubsteps = std::max(maxCrustSubsteps, st.lastCrustSubsteps);
         maxRheoErr = std::max(maxRheoErr, st.lastRheologyForceError);
         maxFlexRes = std::max(maxFlexRes, st.lastFlexureResidual);
+        maxHydroDeltaM = std::max(maxHydroDeltaM, st.lastHydroCoupledDeltaM);
+        if (!st.committed) {
+            completed = false;
+            haltReason = planet::geologyFailureReasonLabel(st.reason);
+            std::fprintf(stderr, "trace halted at t=%.4f Gyr (%s; flexRes=%.3g hydroDelta=%.3g m)\n",
+                         planet.time * 1e-9, haltReason.c_str(), st.lastFlexureResidual, st.lastHydroCoupledDeltaM);
+            break;
+        }
         const auto stepCons = measureConservation(planet);
         if (stepCons.maxErr() >= obs.maxConsErr) {
             obs.maxConsErr = stepCons.maxErr();
@@ -217,7 +219,7 @@ int traceCommand(const Arguments& args) {
         completed, haltReason, loaded->sourcePath, loaded->stalePhysicsLoaded, planet.seed, disabledNodes,
         requestedFromAge, startAge, endAge, planet.time, explicitSteps > 0 ? 0.0 : std::max(0.0, endAge - planet.time),
         explicitSteps, committedSteps, retries, obs.rolledBackAttempts, totalCrustSubsteps, maxCrustSubsteps,
-        maxRheoErr, maxFlexRes, latDeg, lonDeg, obs.eulerCell, eulStart, sampleCellForensic(planet, obs.eulerCell, obs.eulerU),
+        maxRheoErr, maxFlexRes, maxHydroDeltaM, latDeg, lonDeg, obs.eulerCell, eulStart, sampleCellForensic(planet, obs.eulerCell, obs.eulerU),
         lagStartLat, lagStartLon, lagEndLat, lagEndLon,
         std::acos(std::clamp(geometry::dot(latLonToUnit(lagStartLat, lagStartLon), lagU), -1.0, 1.0)) * geometry::PlanetRadius * 1e-3,
         lagStart, sampleCellForensic(planet, obs.lagCell, obs.lagU),

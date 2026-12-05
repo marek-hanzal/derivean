@@ -33,6 +33,7 @@ struct TraceReport {
     int maxCrustSubsteps{};
     double maxRheoErr{};
     double maxFlexRes{};
+    double maxHydroDeltaM{};
     double latDeg{};
     double lonDeg{};
     int eulerCell{};
@@ -120,6 +121,7 @@ inline void printTraceJson(const TraceReport& r, const TraceObserver& obs,
         {"rolledBackAttempts", r.rolledBackAttempts},
         {"solver", {
             {"maxRheoErr", num(r.maxRheoErr)}, {"maxFlexRes", num(r.maxFlexRes)},
+            {"maxHydroCoupledDeltaM", num(r.maxHydroDeltaM)},
             {"totalCrustSubsteps", r.totalCrustSubsteps}, {"maxCrustSubsteps", r.maxCrustSubsteps},
         }},
         {"euler", {
@@ -165,11 +167,12 @@ inline void printTraceJson(const TraceReport& r, const TraceObserver& obs,
 
 inline void printTraceText(const TraceReport& r, const TraceObserver& obs) {
     std::printf("=== TERRA TRACE ===\n");
-    std::printf("status=%s%s source=%s%s seed=%llu window=%.6f -> %.6f Gyr (residual=%.0f yr) steps=%d retries=%d rolledBack=%d crustSubsteps=%d(max=%d) maxRheoErr=%.3g maxFlexRes=%.3g\n",
+    std::printf("status=%s%s source=%s%s seed=%llu window=%.6f -> %.6f Gyr (residual=%.0f yr) steps=%d retries=%d rolledBack=%d crustSubsteps=%d(max=%d) maxRheoErr=%.3g maxFlexRes=%.3g maxHydroDelta=%.3g m\n",
                 r.completed ? "ok" : "halted", r.haltReason.empty() ? "" : ("(" + r.haltReason + ")").c_str(),
                 r.sourcePath.c_str(), r.stalePhysicsLoaded ? " [STALE-PHYSICS]" : "",
                 static_cast<unsigned long long>(r.seed), r.startAge * 1e-9, r.endAge * 1e-9, r.residualYears,
-                r.committedSteps, r.retries, r.rolledBackAttempts, r.totalCrustSubsteps, r.maxCrustSubsteps, r.maxRheoErr, r.maxFlexRes);
+                r.committedSteps, r.retries, r.rolledBackAttempts, r.totalCrustSubsteps, r.maxCrustSubsteps,
+                r.maxRheoErr, r.maxFlexRes, r.maxHydroDeltaM);
     if (!r.disabledNodes.empty()) {
         std::printf("disabledNodes=");
         for (size_t i = 0; i < r.disabledNodes.size(); ++i) std::printf("%s%s", i > 0 ? "," : "", r.disabledNodes[i].c_str());

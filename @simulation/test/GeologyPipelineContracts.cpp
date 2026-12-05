@@ -352,6 +352,96 @@ void testBitExactAndSubStagesAndAblation() {
             pConv, nullptr, &w4, true, false, settleDetachedBasin(pConv), false, 8);
         require(stConv.converged && stConv.coupledConverged && stConv.coupledWaterDeltaM < 0.5 && settleCalls >= 2,
                 "detached basin closure must iterate until local water loads converge (< 0.5 m)");
+
+        // Verify connected-ocean stored-depth redistribution (unchanged seaLevel & oceanWet, +-20 m depth shift
+        // altering surfaceOverburden into columnLoadAt, Green & Ringwood 1967):
+        int oA = -1, oB = -1;
+        for (int i = 0; i < pSnow.grid->cells; ++i) {
+            if (pSnow.ocean.oceanWet[size_t(i)] != 0 && pSnow.ocean.marineCellM3[size_t(i)] > 100.0 * pSnow.grid->area[size_t(i)]) {
+                if (oA < 0) oA = i; else if (oB < 0) { oB = i; break; }
+            }
+        }
+        require(oA >= 0 && oB >= 0, "wet planet must have two submerged connected-ocean cells");
+        planet::Planet pConn = pSnow;
+        const double oaA = pConn.grid->area[size_t(oA)], oaB = pConn.grid->area[size_t(oB)];
+        int connCalls = 0;
+        const auto settleConnectedDepthShift = [&](planet::Planet& target) {
+            return [&](bool) {
+                ++connCalls;
+                if (connCalls == 1) {
+                    // Fixed seaLevel & oceanWet, opposite +-20 m stored depth shift on two connected-ocean cells.
+                    target.ocean.marineCellM3[size_t(oA)] = std::max(0.0, target.ocean.marineCellM3[size_t(oA)] - 20.0 * oaA);
+                    target.ocean.marineCellM3[size_t(oB)] += 20.0 * oaB;
+                }
+            };
+        };
+        planet::Planet pConnExhaust = pConn;
+        connCalls = 0;
+        const auto stConnEx = planet::equilibrateElevationAndWater(
+            pConnExhaust, nullptr, &w4, true, false, settleConnectedDepthShift(pConnExhaust), false, 1);
+        require(stConnEx.converged && !stConnEx.coupledConverged && stConnEx.coupledWaterDeltaM >= 15.0,
+                "connected-ocean stored-depth shift with fixed seaLevel/oceanWet must be caught by coupled residual");
+        planet::Planet pConnConv = pConn;
+        connCalls = 0;
+        const auto stConnConv = planet::equilibrateElevationAndWater(
+            pConnConv, nullptr, &w4, true, false, settleConnectedDepthShift(pConnConv), false, 4);
+        require(stConnConv.converged && stConnConv.coupledConverged && stConnConv.coupledWaterDeltaM < 0.5 && connCalls >= 2,
+                "connected-ocean depth shift must iterate until overburden water depths converge");
+
+        // Verify wet-to-dry last-liquid-water crust-hydration transition through commit (no impact):
+        // draining the final shallow sea into empty sediment pores must solve dry flexure against updated crust/water!
+        planet::Planet pDryOut = base;
+        double tinyOcean = 0.0;
+        const bool hasAlt = pDryOut.crust.alteredCrust.size() == size_t(pDryOut.grid->cells);
+        for (size_t i = 0; i < size_t(pDryOut.grid->cells); ++i) {
+            const double area = pDryOut.grid->area[i];
+            if (hasAlt) {
+                const double oldPore = pDryOut.crust.alteredCrust[i].sedimentPoreWater;
+                pDryOut.crust.alteredCrust[i].sedimentPoreWater = 0.0;
+                pDryOut.ledger.boundWater = std::max(0.0, pDryOut.ledger.boundWater - oldPore);
+                pDryOut.ledger.waterInventory = std::max(0.0, pDryOut.ledger.waterInventory - oldPore);
+            }
+            if (pDryOut.ocean.marineCellM3[i] > 0.0) {
+                const double keep = std::min(pDryOut.ocean.marineCellM3[i], 0.05 * area); // shallow sea (< sediment pore capacity)
+                pDryOut.ledger.waterInventory -= (pDryOut.ocean.marineCellM3[i] - keep);
+                pDryOut.ocean.marineCellM3[i] = keep;
+                tinyOcean += keep;
+            }
+            if (pDryOut.hydrology.freshwaterCellM3[i] > 0.0) {
+                pDryOut.ledger.waterInventory -= pDryOut.hydrology.freshwaterCellM3[i];
+                pDryOut.hydrology.freshwaterCellM3[i] = 0.0;
+            }
+            // Conservatively convert 500 m of local basalt into basaltSediment so every basin cell has ample pore capacity.
+            const double convBas = std::min(pDryOut.crust.basalt[i] * 0.25, 500.0 * area);
+            if (convBas > 0.0) { pDryOut.crust.basalt[i] -= convBas; pDryOut.crust.basaltSediment[i] += convBas; }
+        }
+        pDryOut.ocean.surfaceWater = tinyOcean;
+        pDryOut.hydrology.freshwaterVolume = 0.0;
+        const auto dryOutPlan = planet::compileGeologyPipeline({{"impacts", "tectonics", "mantle", "magmatism", "fluvial", "coast", "aeolian"}});
+        require(dryOutPlan.valid, "hydration dry-out ablation plan must compile");
+        const auto stDry = planet::stepSingleGeologyWithPipeline(pDryOut, 3.5e6, dryOutPlan, nullptr, &w4);
+        if (!(stDry.committed && pDryOut.ocean.surfaceWater <= 1.0)) {
+            std::cerr << "  [debug dryOut] committed=" << stDry.committed
+                      << " reason=" << planet::geologyFailureReasonLabel(stDry.reason)
+                      << " hydroDelta=" << stDry.lastHydroCoupledDeltaM
+                      << " tinyOcean=" << tinyOcean
+                      << " surfAfter=" << pDryOut.ocean.surfaceWater << "\n";
+        }
+        require(stDry.committed && pDryOut.ocean.surfaceWater <= 1.0,
+                "wet-to-dry crust-hydration transition must commit cleanly with zero remaining surface water");
+        const auto dryElevBefore = pDryOut.topography.elevation;
+        planet::Planet pDryCheck = pDryOut;
+        const auto flDry = isostasy::updateElevation(planet::planetElevationContext(pDryCheck), &w4);
+        double maxDryDrift = 0.0;
+        for (size_t i = 0; i < dryElevBefore.size(); ++i)
+            maxDryDrift = std::max(maxDryDrift, std::abs(double(pDryCheck.topography.elevation[i]) - double(dryElevBefore[i])));
+        require(flDry.converged && maxDryDrift <= 1.0,
+                "wet-to-dry hydration commit must already be equilibrated with dry restoring buoyancy & altered sediment density");
+
+        // Verify distinct HydroIsostaticDidNotConverge failure reason vs inner FlexureDidNotConverge.
+        require(std::string(planet::geologyFailureReasonLabel(planet::GeologyFailureReason::HydroIsostaticDidNotConverge))
+                != std::string(planet::geologyFailureReasonLabel(planet::GeologyFailureReason::FlexureDidNotConverge)),
+                "HydroIsostaticDidNotConverge must have a distinct diagnostic label from FlexureDidNotConverge");
     }
 
     // 5. Process-node ablation conservation gate (<= 1e-12 across every Process group).

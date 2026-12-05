@@ -38,6 +38,7 @@ struct GeologicalStepAttempt {
     double rheologyForceError{};
     double flexureResidual{};
     int crustSubsteps{};
+    double hydroCoupledDeltaM{};
 };
 
 void publishSurfaceInternal(Planet& planet, core::Workers* workers, double dtSec = 0.0);
@@ -125,10 +126,10 @@ void collectPatchBoundaryRiverCrossings(const Planet& p, std::span<const RiverCr
                                         geometry::Vec3 center, double cosRad,
                                         std::vector<RiverCrossingContract>& out);
 
-// Coupled hydro-isostatic flexure <-> standing-water fixed-point closure (Watts 2001, credits/planet.md):
-// Tracks actual water loads entering flexure across the reference ocean (seaHead), detached marine pools,
-// and freshwater basins (surfaceWaterDepth). Reports `coupledConverged` and `coupledWaterDeltaM`
-// separately from inner flexure convergence so exhausted budgets never silently commit.
+// Coupled hydro-isostatic flexure <-> standing-water fixed-point closure (Watts 2001; Green & Ringwood 1967,
+// credits/planet.md): tracks both reference-ocean head and per-cell stored water depth (surfaceOverburden
+// into columnLoadAt across connected ocean, detached pools & freshwater). Reports `coupledConverged`
+// separately from inner flexure convergence; handles wet-to-dry transitions by settling water before dry flexure.
 template <typename SettleFn>
 isostasy::FlexureSolveStatus equilibrateElevationAndWater(Planet& planet, profile::StepProfile* prof,
                                                           core::Workers* workers, bool settleNeeded,
@@ -146,49 +147,57 @@ isostasy::FlexureSolveStatus equilibrateElevationAndWater(Planet& planet, profil
         return true;
     };
     if (!settleNeeded || planet.ocean.surfaceWater <= 0.0) {
-        if (!skipFirstElevation && !runElevation()) return worstStatus;
-        if (settleNeeded) settleWater(fastDrawdownFirst);
+        const bool hadWet = planet.ocean.seaLevel != ocean::DryWaterLevel
+            || std::any_of(planet.ocean.oceanWet.begin(), planet.ocean.oceanWet.end(), [](uint8_t w) { return w != 0; });
+        if (settleNeeded && planet.ocean.surfaceWater <= 0.0) {
+            settleWater(fastDrawdownFirst);
+            if (!skipFirstElevation || hadWet) runElevation();
+        } else {
+            if (!skipFirstElevation && !runElevation()) return worstStatus;
+            if (settleNeeded) settleWater(fastDrawdownFirst);
+        }
         return worstStatus;
     }
     const int budget = std::max(1, maxHydroIters);
     constexpr double HydroTolM = 0.5;
     constexpr double RelaxationOmega = (petrology::AsthenosphereDensity - physics::SeawaterDensity) / petrology::AsthenosphereDensity;
-    const auto cellWaterLoad = [&](size_t i, bool& subOut, double& depthOut) -> double {
+    const auto sampleCellWater = [&](size_t i, bool& subOut, double& headOut, double& depthOut) {
         subOut = i < planet.ocean.oceanWet.size() && planet.ocean.oceanWet[i] != 0;
-        const double elev = double(planet.topography.elevation[i]);
         if (subOut) {
-            double head = ocean::marineLevelAt(planet.ocean, planet.topography.elevation, i);
-            if (head == ocean::DryWaterLevel) head = planet.ocean.seaLevel;
-            depthOut = head != ocean::DryWaterLevel ? std::max(0.0, head - elev) : 0.0;
-            return head;
+            headOut = ocean::marineLevelAt(planet.ocean, planet.topography.elevation, i);
+            if (headOut == ocean::DryWaterLevel) headOut = planet.ocean.seaLevel;
+        } else {
+            headOut = ocean::DryWaterLevel;
         }
         depthOut = (planet.grid && planet.grid->area.size() == planet.topography.elevation.size())
             ? ocean::surfaceWaterDepth(planet.ocean, planet.grid->area, planet.topography.elevation,
                                        planet.hydrology.freshwaterCellM3, planet.hydrology.freshwaterLevel, i) : 0.0;
-        return depthOut;
     };
     static thread_local std::vector<uint8_t> prevSub;
-    static thread_local std::vector<double> prevVal, prevDepth;
+    static thread_local std::vector<double> prevHead, prevDepth;
     bool coupledOk = false;
     double lastDeltaM = 0.0;
     for (int iter = 0; iter < budget; ++iter) {
         const size_t n = planet.topography.elevation.size();
         const double seaIn = planet.ocean.seaLevel;
         const bool hadOcean = seaIn != ocean::DryWaterLevel && planet.ocean.oceanWet.size() == n;
-        prevSub.resize(n); prevVal.resize(n); prevDepth.resize(n);
+        prevSub.resize(n); prevHead.resize(n); prevDepth.resize(n);
         for (size_t i = 0; i < n; ++i) {
-            bool s = false; double d = 0.0;
-            prevVal[i] = cellWaterLoad(i, s, d);
-            prevSub[i] = s ? 1u : 0u; prevDepth[i] = d;
+            bool s = false; double h = 0.0, d = 0.0;
+            sampleCellWater(i, s, h, d);
+            prevSub[i] = s ? 1u : 0u; prevHead[i] = h; prevDepth[i] = d;
         }
         if ((iter > 0 || !skipFirstElevation) && !runElevation()) return worstStatus;
         settleWater(iter == 0 && fastDrawdownFirst);
         const double seaOut = planet.ocean.seaLevel;
         double maxLoadDelta = 0.0;
         for (size_t i = 0; i < n; ++i) {
-            bool s = false; double d = 0.0;
-            const double curVal = cellWaterLoad(i, s, d);
-            const double delta = (prevSub[i] == (s ? 1u : 0u)) ? std::abs(curVal - prevVal[i]) : std::max(prevDepth[i], d);
+            bool s = false; double h = 0.0, d = 0.0;
+            sampleCellWater(i, s, h, d);
+            const double depthDelta = std::abs(d - prevDepth[i]);
+            const double headDelta = (prevSub[i] != 0u && s && prevHead[i] != ocean::DryWaterLevel && h != ocean::DryWaterLevel)
+                ? std::abs(h - prevHead[i]) : 0.0;
+            const double delta = std::max(depthDelta, headDelta);
             if (delta > maxLoadDelta) maxLoadDelta = delta;
         }
         const double seaDelta = (hadOcean && seaOut != ocean::DryWaterLevel) ? std::abs(seaOut - seaIn)

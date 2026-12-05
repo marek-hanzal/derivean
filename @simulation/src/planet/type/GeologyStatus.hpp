@@ -13,6 +13,7 @@ enum class GeologyFailureReason : uint8_t {
     CrustCflExhausted = 4,
     NonFiniteState = 5,
     GlaciologyDidNotConverge = 6,
+    HydroIsostaticDidNotConverge = 7,
 };
 
 inline const char* geologyFailureReasonLabel(GeologyFailureReason reason) noexcept {
@@ -24,6 +25,7 @@ inline const char* geologyFailureReasonLabel(GeologyFailureReason reason) noexce
         case GeologyFailureReason::CrustCflExhausted: return "Crust transport CFL budget exhausted";
         case GeologyFailureReason::NonFiniteState: return "Non-finite geological state detected";
         case GeologyFailureReason::GlaciologyDidNotConverge: return "Glaciology solver did not converge";
+        case GeologyFailureReason::HydroIsostaticDidNotConverge: return "Hydro-isostatic water-load closure did not converge";
     }
     return "Unknown geological failure";
 }
@@ -45,6 +47,7 @@ struct GeologyStepStatus {
     double lastRheologyForceError{};
     double lastFlexureResidual{};
     int lastCrustSubsteps{};
+    double lastHydroCoupledDeltaM{};
     bool operator==(const GeologyStepStatus&) const = default;
 };
 

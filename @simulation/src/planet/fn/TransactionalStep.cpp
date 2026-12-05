@@ -214,10 +214,10 @@ GeologyStepStatus commitTransactionalStep(Planet& committed, double requestedDtY
     }
     const double minDtYears = std::max(1.0e-6, committed.geologyPolicy.minDtYears);
     const int maxRetryHalvings = std::max(0, committed.geologyPolicy.maxRetryHalvings);
-    double attemptDt = requestedDtYears, lastRheoErr = 0.0, lastFlexRes = 0.0;
+    double attemptDt = requestedDtYears, lastRheoErr = 0.0, lastFlexRes = 0.0, lastHydroM = 0.0;
     for (int attempt = 0;; ++attempt) {
         if (cancel && cancel->load(std::memory_order_relaxed)) {
-            committed.lastGeologyStatus = {false, GeologyFailureReason::Cancelled, 0.0, attemptDt, attempt, lastRheoErr, lastFlexRes};
+            committed.lastGeologyStatus = {false, GeologyFailureReason::Cancelled, 0.0, attemptDt, attempt, lastRheoErr, lastFlexRes, 0, lastHydroM};
             return committed.lastGeologyStatus;
         }
         const GeologyFaultKind fault = consumeFaultInjection(committed.faultInjection);
@@ -229,15 +229,15 @@ GeologyStepStatus commitTransactionalStep(Planet& committed, double requestedDtY
             out.ok = false; out.reason = GeologyFailureReason::NonFiniteState;
         }
         if (observer) observer->onAttemptEnd(buffers.trial, out.ok);
-        lastRheoErr = out.rheologyForceError; lastFlexRes = out.flexureResidual;
+        lastRheoErr = out.rheologyForceError; lastFlexRes = out.flexureResidual; lastHydroM = out.hydroCoupledDeltaM;
         if (out.ok) {
-            buffers.trial.lastGeologyStatus = {true, GeologyFailureReason::None, attemptDt, attemptDt, attempt, lastRheoErr, lastFlexRes, out.crustSubsteps};
+            buffers.trial.lastGeologyStatus = {true, GeologyFailureReason::None, attemptDt, attemptDt, attempt, lastRheoErr, lastFlexRes, out.crustSubsteps, lastHydroM};
             std::swap(committed, buffers.trial);
             return committed.lastGeologyStatus;
         }
         const double nextDt = 0.5 * attemptDt;
         if (attempt >= maxRetryHalvings || nextDt < minDtYears) {
-            committed.lastGeologyStatus = {false, out.reason, 0.0, attemptDt, attempt, lastRheoErr, lastFlexRes, out.crustSubsteps};
+            committed.lastGeologyStatus = {false, out.reason, 0.0, attemptDt, attempt, lastRheoErr, lastFlexRes, out.crustSubsteps, lastHydroM};
             return committed.lastGeologyStatus;
         }
         attemptDt = nextDt;

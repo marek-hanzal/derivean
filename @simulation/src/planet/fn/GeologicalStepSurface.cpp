@@ -78,10 +78,14 @@ void execCrustWaterWet(StepExec& e) {
 void execEquilibratePostErosion(StepExec& e) {
     const auto settleWater = [&](bool fast) { e.settleWater(fast); };
     const bool eroded = wetEroded(e);
-    e.checkFlex(equilibrateElevationAndWater(
-        e.planet, e.prof, e.workers, true,
-        !eroded && e.ctx.priorFresh == 0.0 && e.planet.hydrology.freshwaterVolume == 0.0,
-        settleWater, true));
+    const bool hydrationChanged = e.planet.ocean.surfaceWater != e.ctx.beforeHydration;
+    // Only skip the initial flexure pass when `isostasy.postErosion` just solved for this exact crust & water state.
+    const bool skipFirstElev = eroded && !hydrationChanged;
+    if (e.checkFlex(equilibrateElevationAndWater(
+            e.planet, e.prof, e.workers, true,
+            !eroded && e.ctx.priorFresh == 0.0 && e.planet.hydrology.freshwaterVolume == 0.0,
+            settleWater, skipFirstElev)) && hydrationChanged)
+        e.ctx.postGeomChanged = true;
 }
 
 void execClearDryRivers(StepExec& e) {
@@ -98,7 +102,9 @@ void execCrustWaterOcean(StepExec& e) {
 
 void execEquilibratePostOceanHydration(StepExec& e) {
     const auto settleWater = [&](bool fast) { e.settleWater(fast); };
-    e.checkFlex(equilibrateElevationAndWater(e.planet, e.prof, e.workers, true, true, settleWater, true));
+    // Crust hydration altered pore/altered crust density and ocean mass: solve flexure against updated loads.
+    if (e.checkFlex(equilibrateElevationAndWater(e.planet, e.prof, e.workers, true, true, settleWater, false)))
+        e.ctx.postGeomChanged = true;
 }
 
 void execDryDatum(StepExec& e) {
