@@ -50,8 +50,7 @@ inline geometry::Vec3 parallelTransport(geometry::Vec3 v, geometry::Vec3 from, g
 }
 
 inline double extensionShareFor(const LidStrain& r) {
-    if (!(r.strain > 1.0e-18)) return 0.5;
-    return std::clamp(0.5 + 0.5 * (r.divergence / r.strain), 0.0, 1.0);
+    return andersonExtensionShare(r.divergence, r.strain);
 }
 
 template <class Work>

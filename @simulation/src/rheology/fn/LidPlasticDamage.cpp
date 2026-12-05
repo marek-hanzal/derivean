@@ -21,10 +21,7 @@ LidPlasticResponse lidPlasticResponse(const LidStrengthMeta& meta, const LidStre
     const double anderson = effectiveExtensionRatio(meta, extensionShare);
     const double gougeStrike = andersonStrikeSlipRatioFor(petrology::MinFaultFriction);
     const double gougeExt = andersonExtensionRatioFor(petrology::MinFaultFriction);
-    const double extClamped = std::clamp(extensionShare, 0.0, 1.0);
-    const double gougeAnderson = extClamped <= 0.5
-        ? flerp(1.0, gougeStrike, 2.0 * extClamped)
-        : flerp(gougeStrike, gougeExt, 2.0 * (extClamped - 0.5));
+    const double gougeAnderson = smoothAndersonBlend(1.0, gougeStrike, gougeExt, extensionShare);
     const double intactBlend = double(meta.intactBlend);
     const double fabricScale = std::clamp(fabricYieldScale, 0.0, 1.0);
     const bool damaged = decodeMetaDamaged(meta.valid);

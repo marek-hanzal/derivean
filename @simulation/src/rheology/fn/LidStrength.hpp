@@ -23,6 +23,17 @@ inline constexpr double inheritedFaultStrengthShare(double slipM) {
     return 1.0 - (1.0 - petrology::MinFaultFriction) * std::clamp(slipM / FaultWeakeningSlipM, 0.0, 1.0);
 }
 
+// Exact 3D incompressible thin-sheet Anderson (1951) faulting-regime share in [0, 1]:
+// maps div/eps_II = -1/sqrt(3) (uniaxial compression, sigma_3 = sigma_v, pure thrust) -> 0.0,
+// 0 (pure strike-slip, sigma_2 = sigma_v) -> 0.5, and +1/sqrt(3) (uniaxial tension,
+// sigma_1 = sigma_v, pure normal faulting) -> 1.0, eliminating spurious strain-softening
+// slopes inside pure normal- and thrust-faulting regimes (|div/eps_II| >= 1/sqrt(3)).
+inline constexpr double andersonExtensionShare(double divergence, double strain) {
+    if (!(strain > 1.0e-18)) return 0.5;
+    constexpr double HalfSqrt3 = 0.86602540378443864676;
+    return std::clamp(0.5 + HalfSqrt3 * (divergence / strain), 0.0, 1.0);
+}
+
 struct LidStrength {
     double viscosityPaS{};
     double plasticStrainPerSecond{};

@@ -215,9 +215,7 @@ void computeLidLengthSquaredBatch(int begin, int end, const double* cachedLid,
             continue;
         }
         const LidStrain& r = rates[size_t(i)];
-        const double extShare = (r.strain > 1.0e-18)
-            ? std::clamp(0.5 + 0.5 * (r.divergence / r.strain), 0.0, 1.0)
-            : 0.5;
+        const double extShare = andersonExtensionShare(r.divergence, r.strain);
         const double fScale = fabricYieldScale ? fabricYieldScale[size_t(i)] : 1.0;
         const double visc = lidViscosityForStrain(metas[size_t(i)], layers[size_t(i)],
                                                   r.strain * InvJulianYear, extShare, fScale);

@@ -543,6 +543,85 @@ void testMetricStencilsShadowAnd40kmImpact() {
               << refExcavatedM3 / 1.0e9 << " km^3) PASS\n";
 }
 
+void testL6HadeanAndersonRegimeConvergence() {
+    // (a) Exact 3D incompressible thin-sheet Anderson (1951) regime boundary at div/eps_II = +-1/sqrt(3):
+    //     uniaxial tension (+1/sqrt(3)) and plane-strain extension (+1.0) both have sigma_1 = sigma_v
+    //     (pure normal faulting, extShare = 1.0, zero spurious softening slope between +1/sqrt(3) and +1.0).
+    const double invSqrt3 = 1.0 / std::sqrt(3.0);
+    require(rheology::andersonExtensionShare(0.0, 0.0) == 0.5,
+            "andersonExtensionShare defaults to strike-slip (0.5) at zero strain");
+    require(std::abs(rheology::andersonExtensionShare(0.0, 1.0) - 0.5) < 1.0e-12,
+            "andersonExtensionShare maps pure strike-slip (div=0) to 0.5");
+    require(rheology::andersonExtensionShare(invSqrt3, 1.0) == 1.0
+            && rheology::andersonExtensionShare(1.0, 1.0) == 1.0,
+            "andersonExtensionShare saturates at 1.0 from uniaxial tension (+1/sqrt(3)) through plane-strain extension");
+    require(rheology::andersonExtensionShare(-invSqrt3, 1.0) == 0.0
+            && rheology::andersonExtensionShare(-1.0, 1.0) == 0.0,
+            "andersonExtensionShare saturates at 0.0 from uniaxial compression (-1/sqrt(3)) through plane-strain thrust");
+    const auto hProf = rheology::prepareLidStrengthProfile(385.0, 35'000.0, 0.41, 0.0, 0.0, 1788.0, 0.0, 0.0, 1.0, 0.0);
+    const double viscUniax = rheology::lidViscosityForStrain(hProf, 1.0e-16, rheology::andersonExtensionShare(invSqrt3, 1.0), 1.0);
+    const double viscPlane = rheology::lidViscosityForStrain(hProf, 1.0e-16, rheology::andersonExtensionShare(1.0, 1.0), 1.0);
+    require(viscUniax == viscPlane && viscUniax > 0.0,
+            "pure normal-faulting regime has zero spurious strain-softening cliff between div/sr=1/sqrt(3) and 1.0");
+
+    // (b) L6 (~111 km, 40,962 cells) intact Hadean oceanic lithosphere (~35 km, Tp=1788 K, Ts=385 K,
+    //     dmg=0, inherited fabric aniso=0.35) under a ~500 km wide divergent mantle upwelling belt (~30 cm/yr):
+    //     must converge cleanly across consecutive steps (both 500 kyr and 8 kyr) and remain 1-vs-4 bit-exact.
+    planet::Planet p1 = planet::evolvePlanet(42, 0.0, 6);
+    const auto& g = *p1.grid;
+    const size_t n = size_t(g.cells);
+    p1.state.magmaOceanClosed = true;
+    p1.state.mantlePotentialKelvin = 1788.0;
+    p1.climate.surfaceKelvin = 385.0;
+    p1.state.surfaceThermalResponse = 0.0;
+    p1.state.lithosphereM = 35'000.0;
+    p1.ocean.surfaceWater = 1.2e18;
+    p1.ocean.seaLevel = 0.0;
+    p1.ocean.oceanWet.assign(n, 1);
+    p1.ocean.marineCellM3.assign(n, 2500.0 * g.area[0]);
+    p1.topography.elevation.assign(n, -2500.0f);
+    p1.crust.magmaShare.assign(n, 0.0f);
+    p1.crust.felsic.assign(n, 0.0);
+    p1.tectonics.damage.assign(n, 0.0f);
+    for (size_t i = 0; i < n; ++i) {
+        const double z = g.centre[i].z;
+        p1.lid.solidLid[i] = float(34'000.0 + 3'000.0 * std::abs(z));
+        p1.crust.basalt[i] = 15'000.0 * g.area[i];
+        p1.tectonics.fabric.cells[i].principalAxis = normalized(geometry::Vec3{-g.centre[i].y, g.centre[i].x, 0.0});
+        p1.tectonics.fabric.cells[i].anisotropy = 0.35f;
+    }
+    const auto& mb = p1.mantle.spectralBasis();
+    for (int j = 0; j < mb.nLat; ++j) {
+        const double mu = mb.mu[size_t(j)];
+        const double divDrive = std::tanh(mu / 0.08); // ~500 km wide equatorial extensional belt (~5 L6 cells)
+        for (int i = 0; i < mb.nLon; ++i) {
+            const size_t idx = size_t(j * mb.nLon + i);
+            p1.mantle.temp[idx] = 0.0;
+            p1.mantle.velEast[idx] = 0.05 * mb.cosLat[size_t(j)];
+            p1.mantle.velNorth[idx] = 0.30 * divDrive;
+        }
+    }
+    planet::Planet p4 = p1;
+    core::Workers pool(3);
+    tectonics::TectonicsScratch sc1, sc4;
+    double maxErr = 0.0;
+    for (double dt : {500'000.0, 500'000.0, 8'000.0}) {
+        tectonics::solvePlateRheology(planet::planetTectonicsContext(p1), dt, {}, nullptr, sc1);
+        tectonics::solvePlateRheology(planet::planetTectonicsContext(p4), dt, {}, &pool, sc4);
+        require(p1.tectonics.lastSolveConverged && p1.tectonics.lastForceError <= 1.0,
+                "L6 Hadean intact extensional belt converges strictly without limit-cycle halt");
+        require(p1.tectonics.lastForceError == p4.tectonics.lastForceError
+                && p1.lid.velocity == p4.lid.velocity
+                && p1.lid.strainRate == p4.lid.strainRate
+                && p1.tectonics.damage == p4.tectonics.damage,
+                "L6 Hadean intact extensional belt is bit-exact between 1 and 4 worker threads");
+        maxErr = std::max(maxErr, p1.tectonics.lastForceError);
+    }
+
+    std::cout << "  [5] Exact Anderson (1951) +-1/sqrt(3) thin-sheet boundary & L6 Hadean extensional convergence (maxForceErr="
+              << maxErr << ", 1v4 bit-exact) PASS\n";
+}
+
 } // namespace
 
 void testTransactionalAndMetricContracts() {
@@ -550,5 +629,6 @@ void testTransactionalAndMetricContracts() {
     testCrustCflNoSilentCap();
     testBinghamSmoothKneeAndL6ThinSheetValidity();
     testMetricStencilsShadowAnd40kmImpact();
+    testL6HadeanAndersonRegimeConvergence();
     std::cout << "  [MR-4] Transactional staging, CFL fix, Bingham stabilization, L6 thin-sheet & metric stencils PASS\n";
 }

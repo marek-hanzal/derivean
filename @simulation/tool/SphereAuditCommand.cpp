@@ -1,4 +1,4 @@
-// Planetary geology audit CLI (592 lines): runs deep-time evolution, prints
+// Planetary geology audit CLI (595 lines): runs deep-time evolution, prints
 // physical Earth-reference diagnostics, honeycomb/Nyquist terrain sensors,
 // optional --fail-fast guardrails, and renders equirectangular PNG maps.
 #include "planet/fn/SurfaceContext.hpp"
@@ -339,6 +339,7 @@ int sphereAuditCommand(const Arguments& arguments) {
         };
     }
 
+    bool geologyHalted = false;
     for (size_t k = 1; k < ages.size(); ++k) {
         if (ages[k] > maxAge + 1.0) break;
         const auto s0 = std::chrono::steady_clock::now();
@@ -352,6 +353,7 @@ int sphereAuditCommand(const Arguments& arguments) {
                          planet.time / 1.0e6, geologyFailureReasonLabel(gs.reason),
                          gs.retriesUsed, gs.lastAttemptDtYears, gs.lastRheologyForceError, gs.lastFlexureResidual);
             std::fflush(stderr);
+            geologyHalted = true;
             break;
         }
         if (failFast) {
@@ -588,5 +590,6 @@ int sphereAuditCommand(const Arguments& arguments) {
                 gridSpec.synopticLevel, gridSpec.tectonicLevel, gridSpec.catchmentLevel,
                 totalAgeMyr, totalWallSec, totalAgeMyr > 0.0 ? (1000.0 * totalWallSec / totalAgeMyr) : 0.0,
                 currentPeakRssMb());
+    if (geologyHalted) return 3;
     return (checkHypso && !hypsoGate.passed) ? 1 : 0;
 }
