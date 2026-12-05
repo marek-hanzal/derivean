@@ -231,13 +231,13 @@ GeologyStepStatus commitTransactionalStep(Planet& committed, double requestedDtY
         if (observer) observer->onAttemptEnd(buffers.trial, out.ok);
         lastRheoErr = out.rheologyForceError; lastFlexRes = out.flexureResidual;
         if (out.ok) {
-            buffers.trial.lastGeologyStatus = {true, GeologyFailureReason::None, attemptDt, attemptDt, attempt, lastRheoErr, lastFlexRes};
+            buffers.trial.lastGeologyStatus = {true, GeologyFailureReason::None, attemptDt, attemptDt, attempt, lastRheoErr, lastFlexRes, out.crustSubsteps};
             std::swap(committed, buffers.trial);
             return committed.lastGeologyStatus;
         }
         const double nextDt = 0.5 * attemptDt;
         if (attempt >= maxRetryHalvings || nextDt < minDtYears) {
-            committed.lastGeologyStatus = {false, out.reason, 0.0, attemptDt, attempt, lastRheoErr, lastFlexRes};
+            committed.lastGeologyStatus = {false, out.reason, 0.0, attemptDt, attempt, lastRheoErr, lastFlexRes, out.crustSubsteps};
             return committed.lastGeologyStatus;
         }
         attemptDt = nextDt;

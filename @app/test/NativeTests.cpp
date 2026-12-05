@@ -1494,6 +1494,47 @@ void testCheckpointNearestPathAndLocator() {
         const fs::path afterTrunc = store.findNearestPath(77, 1.0e9, spec);
         expect(!afterTrunc.empty() && afterTrunc.filename().string().find("y0.drvc") != std::string::npos,
                "findNearestPath skips truncated checkpoint and falls back to valid earlier file");
+
+        // End-to-end UI locator round-trip: older checkpoint (t=0) + target age (1e7 yr) + high-precision lat/lon.
+        const double targetAge = 1.0e7;
+        const double targetLat = 12.3456789;
+        const double targetLon = -45.6789123;
+        const std::string cmd = derivean::app::formatDiagnosticLocator(77, targetAge, targetLat, targetLon, afterTrunc.string());
+        expect(cmd.find("--checkpoint \"") != std::string::npos && cmd.find("--age ") != std::string::npos
+                   && cmd.find("--at 12.34567890,-45.67891230") != std::string::npos,
+               "formatDiagnosticLocator emits --checkpoint, --age, and 1e-8 deg --at precision");
+        const auto q1 = cmd.find('"');
+        const auto q2 = (q1 != std::string::npos) ? cmd.find('"', q1 + 1) : std::string::npos;
+        const auto agePos = cmd.find("--age ");
+        const auto atPos = cmd.find("--at ");
+        expect(q1 != std::string::npos && q2 != std::string::npos && agePos != std::string::npos && atPos != std::string::npos,
+               "locator command contains parseable checkpoint, age, and at arguments");
+        const std::string parsedPath = cmd.substr(q1 + 1, q2 - q1 - 1);
+        const double parsedAge = std::stod(cmd.substr(agePos + 6));
+        const std::string atStr = cmd.substr(atPos + 5, cmd.find(' ', atPos + 5) - (atPos + 5));
+        const auto comma = atStr.find(',');
+        const double parsedLat = std::stod(atStr.substr(0, comma));
+        const double parsedLon = std::stod(atStr.substr(comma + 1));
+        expect(std::abs(parsedLat - targetLat) <= 1e-7 && std::abs(parsedLon - targetLon) <= 1e-7,
+               "parsed --at preserves sub-meter coordinate accuracy");
+        expect(std::abs(parsedAge - targetAge) <= 1.0, "parsed --age preserves exact target age");
+
+        // Load older checkpoint from parsed path and advance to parsed --age via public seekPlanet.
+        std::ifstream ckIn(parsedPath, std::ios::binary | std::ios::ate);
+        expect(ckIn.good(), "parsed checkpoint path opens cleanly");
+        const std::streamoff ckSize = ckIn.tellg();
+        ckIn.seekg(0, std::ios::beg);
+        std::vector<uint8_t> ckBytes(size_t(ckSize > 0 ? ckSize : 0));
+        ckIn.read(reinterpret_cast<char*>(ckBytes.data()), ckSize);
+        auto loaded = derivean::planet::deserializePlanet(ckBytes);
+        expect(loaded.has_value() && loaded->time == 0.0, "parsed checkpoint deserializes older t=0 planet");
+        const auto advanced = derivean::planet::seekPlanet(*loaded, parsedAge);
+        expect(advanced.time > 0.0 && advanced.time <= parsedAge + 1.0 && (parsedAge - advanced.time) < 5.0e6,
+               "advancing loaded checkpoint to locator --age reaches target epoch rather than staying at checkpoint age");
+
+        const std::string noCkpt = derivean::app::formatDiagnosticLocator(77, targetAge, targetLat, targetLon, {});
+        expect(noCkpt.find("--seed 77 --age ") != std::string::npos && noCkpt.find("--checkpoint") == std::string::npos,
+               "formatDiagnosticLocator falls back to --seed + --age when no checkpoint exists");
     }
     derivean::app::InputState inMenu{};
     inMenu.menuOpen = true;

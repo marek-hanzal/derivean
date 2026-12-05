@@ -44,6 +44,7 @@ struct GeologyStepStatus {
     int retriesUsed{};
     double lastRheologyForceError{};
     double lastFlexureResidual{};
+    int lastCrustSubsteps{};
     bool operator==(const GeologyStepStatus&) const = default;
 };
 

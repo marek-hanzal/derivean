@@ -36,6 +36,7 @@ struct GeologicalStepAttempt {
     GeologyFailureReason reason{GeologyFailureReason::None};
     double rheologyForceError{};
     double flexureResidual{};
+    int crustSubsteps{};
 };
 
 void publishSurfaceInternal(Planet& planet, core::Workers* workers, double dtSec = 0.0);

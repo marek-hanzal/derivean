@@ -201,4 +201,26 @@ std::string formatInspectionRml(const derivean::Inspection& record) {
     return buf;
 }
 
+std::string formatDiagnosticLocator(uint64_t seed, double ageYears, double latDeg, double lonDeg,
+                                    std::string_view checkpointPath) {
+    const double safeAge = std::isfinite(ageYears) ? std::max(0.0, ageYears) : 0.0;
+    const double safeLat = std::isfinite(latDeg) ? std::clamp(latDeg, -90.0, 90.0) : 0.0;
+    const double safeLon = std::isfinite(lonDeg) ? std::clamp(lonDeg, -360.0, 360.0) : 0.0;
+    char tail[192];
+    if (!checkpointPath.empty()) {
+        std::string escaped;
+        escaped.reserve(checkpointPath.size());
+        for (char ch : checkpointPath) {
+            if (ch == '"' || ch == '\\') escaped.push_back('\\');
+            escaped.push_back(ch);
+        }
+        std::snprintf(tail, sizeof(tail), "\" --age %.17g --at %.8f,%.8f  # seed=%llu",
+                      safeAge, safeLat, safeLon, static_cast<unsigned long long>(seed));
+        return "terra probe --checkpoint \"" + escaped + tail;
+    }
+    std::snprintf(tail, sizeof(tail), "terra probe --seed %llu --age %.17g --at %.8f,%.8f",
+                  static_cast<unsigned long long>(seed), safeAge, safeLat, safeLon);
+    return tail;
+}
+
 } // namespace derivean::app

@@ -16,4 +16,9 @@ std::string escapeRml(std::string_view text);
 // Formats a live `@engine::Inspection` vector into grouped, RmlUi-safe monospace markup.
 std::string formatInspectionRml(const derivean::Inspection& record);
 
+// Formats a copy-pasteable single-line `terra probe` diagnostic locator command.
+// Always includes full-precision `--age` and `--at` so an older nearest checkpoint advances to exact target age.
+std::string formatDiagnosticLocator(uint64_t seed, double ageYears, double latDeg, double lonDeg,
+                                    std::string_view checkpointPath = {});
+
 } // namespace derivean::app

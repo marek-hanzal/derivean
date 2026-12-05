@@ -22,8 +22,13 @@ struct TerrainBreakdown {
     double riverDepthM{};
     double finalGroundM{};
 
-    // Dominant-cell mechanical column load & Airy buoyancy summary (valid when `!primordial`).
+    // Mechanical column load & Airy buoyancy summary (valid when `!primordial`).
+    // `dominantCellElevM - columnLoadAiryM` (single-cell support) and `macroElevationM - triAiryM`
+    // (triangle-interpolated support) both compare identical spatial supports; the difference is
+    // the total non-Airy residual (flexure + dynamic topography + water/ice loading + datum).
     bool hasColumnLoad{false};
+    double dominantCellElevM{};
+    double triAiryM{};
     double columnLoadCrustM{};
     double columnLoadAiryM{};
     double columnLoadBasaltDensityKgM3{};

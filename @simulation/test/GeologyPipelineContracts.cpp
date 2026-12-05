@@ -11,6 +11,8 @@
 #include "planet/fn/SurfaceContext.hpp"
 #include "tectonics/fn/Crust.hpp"
 #include "terrain/fn/Terrain.hpp"
+#include "../tool/Arguments.hpp"
+#include "../tool/ForensicSample.hpp"
 
 #include <cmath>
 #include <cstdio>
@@ -34,13 +36,34 @@ struct RecordingObserver final : planet::GeologyObserver {
     std::vector<std::string> executedIds;
     std::set<std::string> subStages;
     int topLevelCount{0};
+    double maxLandformSubstageAbsDeltaM{0.0};
+    std::vector<double> lfBeforeRelief;
 
-    void beforeNode(const planet::Planet&, const planet::GeologyNodeEvent&) noexcept override {}
-    void afterNode(const planet::Planet&, const planet::GeologyNodeEvent& ev) noexcept override {
+    void beforeNode(const planet::Planet& p, const planet::GeologyNodeEvent& ev) noexcept override {
+        if (!ev.executed || !ev.isSubStage || ev.parentId != "landform.advance") return;
+        const landform::Landform* lf = ev.stagedLandform ? ev.stagedLandform : p.landform.get();
+        if (!lf) return;
+        lfBeforeRelief.resize(lf->relief.size());
+        for (size_t i = 0; i < lf->relief.size(); ++i)
+            lfBeforeRelief[i] = double(lf->relief[i][0]) + double(lf->relief[i][1]) + double(lf->relief[i][2]) + double(lf->relief[i][3]);
+    }
+    void afterNode(const planet::Planet& p, const planet::GeologyNodeEvent& ev) noexcept override {
         if (!ev.executed) return;
         executedIds.emplace_back(ev.nodeId);
-        if (ev.isSubStage) subStages.emplace(ev.nodeId);
-        else ++topLevelCount;
+        if (ev.isSubStage) {
+            subStages.emplace(ev.nodeId);
+            if (ev.parentId == "landform.advance") {
+                const landform::Landform* lf = ev.stagedLandform ? ev.stagedLandform : p.landform.get();
+                if (lf && lf->relief.size() == lfBeforeRelief.size()) {
+                    for (size_t i = 0; i < lf->relief.size(); ++i) {
+                        const double after = double(lf->relief[i][0]) + double(lf->relief[i][1]) + double(lf->relief[i][2]) + double(lf->relief[i][3]);
+                        maxLandformSubstageAbsDeltaM = std::max(maxLandformSubstageAbsDeltaM, std::abs(after - lfBeforeRelief[i]));
+                    }
+                }
+            }
+        } else {
+            ++topLevelCount;
+        }
     }
 };
 
@@ -64,49 +87,81 @@ void testContractVerifier() {
 
     const auto& def = planet::defaultGeologyPipeline();
     require(def.valid, "default canonical pipeline must validate");
-    require(def.nodes.size() == 31, "canonical pipeline must have 31 nodes");
+    require(def.nodes.size() == 32, "canonical pipeline must have 32 nodes");
     require(!planet::formatGeologyPipeline(def, false).empty(), "text dump must be non-empty");
     require(planet::formatGeologyPipeline(def, true).find("flowchart TD") == 0, "mermaid dump must start with flowchart TD");
 
     // 1. Cycle rejection (A -> B -> A)
     const std::vector<planet::GeologyNodeSpec> cyclic{
-        {"a", "g", K::Process, B::Always, F::Crust, F::Crust, {"b"}, false, false, false},
-        {"b", "g", K::Process, B::Always, F::Crust, F::Crust, {"a"}, false, false, false},
+        {"a", "g", K::Process, B::Always, F::CrustLoad, F::CrustLoad, {"b"}, false, false},
+        {"b", "g", K::Process, B::Always, F::CrustLoad, F::CrustLoad, {"a"}, false, false},
     };
     require(!planet::validateGeologyPipeline(cyclic).valid, "cyclic graph must be rejected");
 
     // 2. Order violation (child listed before dependency)
     const std::vector<planet::GeologyNodeSpec> badOrder{
-        {"child", "g", K::Process, B::Always, F::Crust, F::Crust, {"parent"}, false, false, false},
-        {"parent", "g", K::Process, B::Always, F::Crust, F::Crust, {}, false, false, false},
+        {"child", "g", K::Process, B::Always, F::CrustLoad, F::CrustLoad, {"parent"}, false, false},
+        {"parent", "g", K::Process, B::Always, F::CrustLoad, F::CrustLoad, {}, false, false},
     };
     require(!planet::validateGeologyPipeline(badOrder).valid, "out-of-order dependency must be rejected");
 
-    // 3. Equilibration invariant violation (crust mutation -> elevation read without equilibration)
+    // 3. Equilibration invariant violation derived purely from reads/writes (CrustLoad -> Elevation/Ocean without Equilibration)
     const std::vector<planet::GeologyNodeSpec> unequilibrated{
-        {"writer", "g", K::Process, B::Always, F::Crust, F::Crust, {}, true, false, false},
-        {"reader", "g", K::Boundary, B::Always, F::Elevation, F::Climate, {"writer"}, false, false, true},
+        {"writer", "g", K::Process, B::Always, F::CrustLoad, F::CrustLoad, {}, false, false},
+        {"reader", "g", K::Boundary, B::Always, F::Elevation, F::Climate, {"writer"}, false, false},
     };
-    require(!planet::validateGeologyPipeline(unequilibrated).valid, "missing equilibration barrier must be rejected");
+    require(!planet::validateGeologyPipeline(unequilibrated).valid, "missing equilibration barrier before Elevation read must be rejected");
 
-    // 4. Equilibration barrier satisfies invariant
+    const std::vector<planet::GeologyNodeSpec> unequilibratedOcean{
+        {"writer", "g", K::Process, B::Always, F::CrustLoad, F::CrustLoad, {}, false, false},
+        {"reader", "g", K::Boundary, B::Always, F::Ocean, F::Climate, {"writer"}, false, false},
+    };
+    require(!planet::validateGeologyPipeline(unequilibratedOcean).valid, "missing equilibration barrier before Ocean read must be rejected");
+
+    // 4. Boundary/Process node must NOT be allowed to claim clearsEquilibrationDirty=true
+    const std::vector<planet::GeologyNodeSpec> fakeBarrier{
+        {"writer", "g", K::Process, B::Always, F::CrustLoad, F::CrustLoad, {}, false, false},
+        {"fake", "g", K::Boundary, B::Always, F::CrustLoad, F::Elevation, {"writer"}, true, false},
+        {"reader", "g", K::Boundary, B::Always, F::Elevation, F::Climate, {"fake"}, false, false},
+    };
+    require(!planet::validateGeologyPipeline(fakeBarrier).valid, "non-Equilibration node claiming clearsEquilibrationDirty must be rejected");
+
+    // 5. Branch reachability: CrustLoad in Always cleared ONLY in PostImpact must fail on NoImpact path!
+    const std::vector<planet::GeologyNodeSpec> impactOnlyClear{
+        {"writer", "g", K::Process, B::Always, F::CrustLoad, F::CrustLoad, {}, false, false},
+        {"eq", "g", K::Equilibration, B::PostImpact, F::CrustLoad, F::Elevation | F::Ocean, {"writer"}, true, false},
+        {"reader", "g", K::Boundary, B::Always, F::Elevation, F::Climate, {}, false, false},
+    };
+    require(!planet::validateGeologyPipeline(impactOnlyClear).valid, "PostImpact-only equilibration must be rejected on NoImpact paths");
+
+    // 5b. Cross-phase dirtyParent isolation: CrustLoad in phaseA + CrustHydration in phaseB must NOT allow phaseB intraPhaseStaleOk to read stale Elevation!
+    const std::vector<planet::GeologyNodeSpec> crossPhaseLeak{
+        {"writerA", "phaseA", K::Process, B::Always, F::CrustLoad, F::CrustLoad, {}, false, false},
+        {"writerB", "phaseB", K::Process, B::Always, F::CrustLoad, F::CrustHydration, {"writerA"}, false, false},
+        {"readerB", "phaseB", K::Process, B::Always, F::Elevation, F::Climate, {"writerB"}, false, true},
+    };
+    require(!planet::validateGeologyPipeline(crossPhaseLeak).valid,
+            "CrustHydration in phaseB must not mask stale Elevation from phaseA");
+
+    // 6. Equilibration barrier on Always satisfies invariant across all 6 execution paths
     const std::vector<planet::GeologyNodeSpec> equilibrated{
-        {"writer", "g", K::Process, B::Always, F::Crust, F::Crust, {}, true, false, false},
-        {"eq", "g", K::Equilibration, B::Always, F::Crust, F::Elevation, {"writer"}, false, true, false},
-        {"reader", "g", K::Boundary, B::Always, F::Elevation, F::Climate, {"eq"}, false, false, true},
+        {"writer", "g", K::Process, B::Always, F::CrustLoad, F::CrustLoad, {}, false, false},
+        {"eq", "g", K::Equilibration, B::Always, F::CrustLoad, F::Elevation | F::Ocean, {"writer"}, true, false},
+        {"reader", "g", K::Boundary, B::Always, F::Elevation | F::Ocean, F::Climate, {"eq"}, false, false},
     };
     require(planet::validateGeologyPipeline(equilibrated).valid, "equilibrated pipeline must validate");
 
-    // 5. Reject disabling Equilibration or Boundary nodes or unknown names
+    // 7. Reject disabling Equilibration or Boundary nodes or unknown names
     require(!planet::compileGeologyPipeline({{"equilibrate.postTectonics"}}).valid, "disabling Equilibration must fail");
     require(!planet::compileGeologyPipeline({{"carbon.step"}}).valid, "disabling Boundary must fail");
     require(!planet::compileGeologyPipeline({{"nonexistent.node"}}).valid, "disabling unknown node must fail");
 
-    // 6. Accept valid Process disables & aliases
+    // 8. Accept valid Process disables & aliases
     const auto dis = planet::compileGeologyPipeline({{"aeolian", "coast", "impacts"}});
     require(dis.valid && dis.canonical, "valid Process disable aliases must compile and be canonical");
     require(!dis.isEnabled("aeolian.transportWet") && !dis.isEnabled("aeolian.transportDry"), "aeolian alias disables both");
     require(!dis.isEnabled("coast.erodeCoasts") && !dis.isEnabled("impacts.step"), "coast & impacts disabled");
+    require(dis.disabledNodeIds().size() == 4, "disabledNodeIds lists all 4 disabled process nodes");
     require(dis.isEnabled("equilibrate.postTectonics"), "equilibration remains enabled");
     const auto eqPlan = planet::validateGeologyPipeline(equilibrated);
     require(eqPlan.valid && !eqPlan.canonical, "custom non-canonical spec must validate but not be marked canonical");
@@ -163,6 +218,10 @@ void testBitExactAndSubStagesAndAblation() {
     require(obs4.subStages.contains("tectonics.moveCrust"), "sub-stage tectonics.moveCrust must fire");
     require(obs4.subStages.contains("tectonics.exchangeCrust"), "sub-stage tectonics.exchangeCrust must fire");
     require(obs4.subStages.contains("tectonics.structuralFabric"), "sub-stage tectonics.structuralFabric must fire");
+    require(obs4.subStages.contains("landform.advect") && obs4.subStages.contains("landform.reconcile"),
+            "landform substages must fire on active wet planet");
+    require(obs4.maxLandformSubstageAbsDeltaM > 1e-6,
+            "landform substages must observe non-zero stagedLandform relief deltas before atomic commit");
 
     // 2. 1-vs-4 worker bit-exact determinism with active pipeline & observer.
     planet::Planet pipeObs1 = base;
@@ -194,7 +253,7 @@ void testBitExactAndSubStagesAndAblation() {
         require(st.committed && st.retriesUsed == 1, "fault-injected step must succeed on dt/2 retry");
         require(robs.attemptsStarted == 2 && robs.attemptsRolledBack == 1 && robs.attemptsCommitted == 1,
                 "observer must receive 1 rolled-back attempt and 1 committed attempt");
-        require(robs.committedNodes > 0 && robs.committedNodes <= 31, "committed attempt records single-step nodes only");
+        require(robs.committedNodes > 0 && robs.committedNodes <= 32, "committed attempt records single-step nodes only");
         checkConservation(pRetry, "retry-committed");
     }
 
@@ -231,14 +290,45 @@ void testBitExactAndSubStagesAndAblation() {
         const double err = std::abs(layerSum - bd.finalGroundM);
         maxSumErr = std::max(maxSumErr, err);
         require(err <= 1e-9, "TerrainBreakdown layer sum must match finalGroundM within 1e-9 m");
+        require(std::isfinite(bd.dominantCellElevM) && std::isfinite(bd.triAiryM),
+                "TerrainBreakdown must populate matched-support dominantCellElevM and triAiryM");
     }
-    std::cout << "  [MR-8] GeologyPipelineContracts PASS (31 nodes, subStages=" << obs4.subStages.size()
-              << ", 9 process ablations <=1e-12, 1v4 bit-exact, maxBreakdownErr=" << maxSumErr << " m)\n";
+    std::cout << "  [MR-8] GeologyPipelineContracts PASS (32 nodes, subStages=" << obs4.subStages.size()
+              << ", maxLfSubDelta=" << obs4.maxLandformSubstageAbsDeltaM << " m, 9 process ablations <=1e-12, 1v4 bit-exact, maxBreakdownErr=" << maxSumErr << " m)\n";
+}
+
+void testCliArgumentsAndStagedLandformSampling() {
+    auto parseArgs = [](std::initializer_list<const char*> toks) {
+        std::vector<std::string> storage(toks.begin(), toks.end());
+        std::vector<char*> argv;
+        for (auto& s : storage) argv.push_back(s.data());
+        return Arguments(int(argv.size()), argv.data());
+    };
+    const Arguments aEq = parseArgs({"terra", "trace", "--disable=coast", "--at=-15.5,-120.25", "--json"});
+    require(aEq.text("disable", "") == "coast" && aEq.text("at", "") == "-15.5,-120.25" && aEq.has("json"),
+            "Arguments parses --disable=coast, negative --at=..., and --json");
+    const Arguments aRep = parseArgs({"terra", "trace", "--disable", "coast", "--disable=aeolian", "--at", "-15.5,-120.25"});
+    require(aRep.text("disable", "") == "coast,aeolian" && aRep.text("at", "") == "-15.5,-120.25",
+            "Arguments joins repeated --disable flags and parses negative --at space-separated values");
+    const Arguments aEmptyCk = parseArgs({"terra", "probe", "--checkpoint=", "--at", "0,0"});
+    require(aEmptyCk.has("checkpoint") && aEmptyCk.text("checkpoint", "").empty(),
+            "Arguments preserves empty --checkpoint= for fail-closed rejection");
+
+    // Verify sampleCellForensic reads live relief on an unfinalized staged Landform whose `active` mask is still all-zero.
+    planet::Planet p = planet::evolvePlanet(42, 0.0, grid::PlanetaryGridSpec{2, 2, 4});
+    landform::Landform staged{};
+    staged.grid = grid::makeDetailGrid(p.grid, 4);
+    staged.active.assign(size_t(p.grid->cells), 0); // all zero (pre-placeRegionalExchange state)
+    staged.relief.assign(staged.grid->centre.size(), {10.0f, 5.0f, 2.5f, 0.0f});
+    const auto liveSample = forensic::sampleCellForensic(p, 0, &staged);
+    require(std::abs(liveSample.landformReliefM - 17.5) <= 1e-4,
+            "sampleCellForensic must interpolate stagedLandform relief even before active mask is set");
 }
 
 } // namespace
 
 void testGeologyPipelineContracts() {
     testContractVerifier();
+    testCliArgumentsAndStagedLandformSampling();
     testBitExactAndSubStagesAndAblation();
 }

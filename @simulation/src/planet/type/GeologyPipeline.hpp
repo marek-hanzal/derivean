@@ -6,31 +6,38 @@
 #include <string_view>
 #include <vector>
 
+namespace derivean::landform { struct Landform; }
+
 namespace derivean::planet {
 
 struct Planet;
 
-// Strongly-typed planetary state ownership bitmask for compile-time & startup DAG verification.
+// Strongly-typed planetary state ownership bitmask driving compile-time & startup DAG verification.
+// `CrustLoad` writes alter rock/ice load and require hydro-isostatic equilibration before downstream
+// `Elevation`/`Ocean` reads; `CrustThermal` writes alter temperature/chemistry only; `CrustHydration`
+// exchanges water volume with the ocean and requires sea-level equilibration.
 enum class GeologyField : uint32_t {
-    None        = 0u,
-    Mantle      = 1u << 0,
-    Crust       = 1u << 1,
-    Lid         = 1u << 2,
-    Tectonics   = 1u << 3,
-    Elevation   = 1u << 4,
-    Ocean       = 1u << 5,
-    Hydrology   = 1u << 6,
-    Ice         = 1u << 7,
-    Climate     = 1u << 8,
-    Carbon      = 1u << 9,
-    Impacts     = 1u << 10,
-    Landform    = 1u << 11,
-    Fabric      = 1u << 12,
-    Events      = 1u << 13,
-    Ledger      = 1u << 14,
-    Rivers      = 1u << 15,
-    StepScratch = 1u << 16,
-    Clock       = 1u << 17,
+    None           = 0u,
+    Mantle         = 1u << 0,
+    CrustLoad      = 1u << 1,
+    CrustThermal   = 1u << 2,
+    CrustHydration = 1u << 3,
+    Lid            = 1u << 4,
+    Tectonics      = 1u << 5,
+    Elevation      = 1u << 6,
+    Ocean          = 1u << 7,
+    Hydrology      = 1u << 8,
+    Ice            = 1u << 9,
+    Climate        = 1u << 10,
+    Carbon         = 1u << 11,
+    Impacts        = 1u << 12,
+    Landform       = 1u << 13,
+    Fabric         = 1u << 14,
+    Events         = 1u << 15,
+    Ledger         = 1u << 16,
+    Rivers         = 1u << 17,
+    StepScratch    = 1u << 18,
+    Clock          = 1u << 19,
 };
 
 constexpr GeologyField operator|(GeologyField a, GeologyField b) noexcept {
@@ -51,7 +58,7 @@ enum class GeologyNodeKind : uint8_t {
     Boundary = 2,      // Coupled clock/ledger/reconciliation boundary (cannot be disabled)
 };
 
-// Mutually-exclusive branch scope used by the static equilibration invariant verifier.
+// Mutually-exclusive branch scope verified across all reachable concrete paths.
 enum class GeologyBranch : uint8_t {
     Always = 0,
     WetLand = 1,
@@ -68,9 +75,8 @@ struct GeologyNodeSpec {
     GeologyField reads{GeologyField::None};
     GeologyField writes{GeologyField::None};
     std::array<std::string_view, 3> after{};
-    bool marksElevationDirty{false};
-    bool clearsEquilibrationDirty{false};
-    bool requiresEquilibratedElevation{false};
+    bool clearsEquilibrationDirty{false}; // strictly valid only on `GeologyNodeKind::Equilibration`
+    bool intraPhaseStaleOk{false};        // allowed only within same `parent` before closing equilibration
 };
 
 struct GeologyPipelineConfig {
@@ -87,6 +93,7 @@ struct GeologyNodeEvent {
     uint64_t elapsedUs{0};
     double dtYears{0.0};
     int substepIndex{-1};
+    const landform::Landform* stagedLandform{nullptr};
 };
 
 // Optional zero-overhead forensic observer attached by offline CLI/tests (`nullptr` in production).
@@ -114,6 +121,13 @@ struct CompiledGeologyPipeline {
     [[nodiscard]] bool isEnabled(std::string_view id) const noexcept {
         const int idx = indexOf(id);
         return idx >= 0 && size_t(idx) < enabled.size() && enabled[size_t(idx)] != 0;
+    }
+
+    [[nodiscard]] std::vector<std::string> disabledNodeIds() const {
+        std::vector<std::string> out;
+        for (size_t i = 0; i < nodes.size() && i < enabled.size(); ++i)
+            if (enabled[i] == 0) out.emplace_back(nodes[i].id);
+        return out;
     }
 };
 

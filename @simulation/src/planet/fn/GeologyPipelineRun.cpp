@@ -24,8 +24,9 @@ const char* kindLabel(GeologyNodeKind kind) noexcept {
 
 std::string formatGeologyFields(GeologyField mask) {
     using F = GeologyField;
-    static constexpr std::array<std::pair<GeologyField, const char*>, 18> Names{{
-        {F::Mantle, "Mantle"}, {F::Crust, "Crust"}, {F::Lid, "Lid"}, {F::Tectonics, "Tectonics"},
+    static constexpr std::array<std::pair<GeologyField, const char*>, 20> Names{{
+        {F::Mantle, "Mantle"}, {F::CrustLoad, "CrustLoad"}, {F::CrustThermal, "CrustThermal"},
+        {F::CrustHydration, "CrustHydration"}, {F::Lid, "Lid"}, {F::Tectonics, "Tectonics"},
         {F::Elevation, "Elevation"}, {F::Ocean, "Ocean"}, {F::Hydrology, "Hydrology"}, {F::Ice, "Ice"},
         {F::Climate, "Climate"}, {F::Carbon, "Carbon"}, {F::Impacts, "Impacts"}, {F::Landform, "Landform"},
         {F::Fabric, "Fabric"}, {F::Events, "Events"}, {F::Ledger, "Ledger"}, {F::Rivers, "Rivers"},

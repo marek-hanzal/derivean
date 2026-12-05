@@ -69,8 +69,13 @@ TerrainColumn sampleTerrain(const TerrainContext& ctx, const grid::TriangleSampl
     const bool canEvalLoad = !primordial && ctx.mantleTemp.size() == size_t(grid.cells)
                           && ctx.topography.elevation.size() == size_t(grid.cells);
     if (breakdown && canEvalLoad) {
-        const tectonics::ColumnLoad cl = tectonics::columnLoadAt(ctx.columnLoadView(), size_t(cell));
+        const auto clView = ctx.columnLoadView();
+        const tectonics::ColumnLoad cl = tectonics::columnLoadAt(clView, size_t(cell));
+        double triAiry = 0.0;
+        for (int k = 0; k < 3; ++k) if (tri.w[k] > 0.0) triAiry += tri.w[k] * tectonics::columnLoadAt(clView, size_t(tri.v[k])).airyM;
         breakdown->hasColumnLoad = true;
+        breakdown->dominantCellElevM = double(ctx.topography.elevation[size_t(cell)]);
+        breakdown->triAiryM = triAiry;
         breakdown->columnLoadCrustM = cl.crustM;
         breakdown->columnLoadAiryM = cl.airyM;
         breakdown->columnLoadBasaltDensityKgM3 = cl.basaltDensityKgM3;

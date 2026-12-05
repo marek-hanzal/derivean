@@ -1412,23 +1412,9 @@ void GameUi::update(const derivean::Frame* frame, const derivean::planet::Planet
 
 std::string GameUi::copyDiagnosticLocator() {
     if (!hasDiagTarget_) return {};
-    const uint64_t seed = lastDiagSeed_;
-    const double age = lastDiagAge_;
-    const double lat = lastDiagLat_;
-    const double lon = lastDiagLon_;
     const std::string ckpt = callbacks_.onFindNearestCheckpoint
-        ? callbacks_.onFindNearestCheckpoint(seed, age) : std::string{};
-    char tail[160];
-    std::string out;
-    if (!ckpt.empty()) {
-        std::snprintf(tail, sizeof(tail), "\" --at %.4f,%.4f  # seed=%llu age=%.6g",
-                      lat, lon, static_cast<unsigned long long>(seed), age);
-        out = "terra probe --checkpoint \"" + ckpt + tail;
-    } else {
-        std::snprintf(tail, sizeof(tail), "terra probe --seed %llu --age %.6g --at %.4f,%.4f",
-                      static_cast<unsigned long long>(seed), age, lat, lon);
-        out = tail;
-    }
+        ? callbacks_.onFindNearestCheckpoint(lastDiagSeed_, lastDiagAge_) : std::string{};
+    const std::string out = formatDiagnosticLocator(lastDiagSeed_, lastDiagAge_, lastDiagLat_, lastDiagLon_, ckpt);
     SDL_SetClipboardText(out.c_str());
     copyToastUntilSec_ = double(SDL_GetTicksNS()) * 1e-9 + 1.5;
     if (doc_) setText("btn-copy-locator", "Copied!");

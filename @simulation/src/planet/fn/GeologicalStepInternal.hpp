@@ -2,6 +2,7 @@
 
 #include "planet/fn/GeologyPipeline.hpp"
 #include "planet/fn/PlanetInternal.hpp"
+#include "profile/fn/StageTrace.hpp"
 #include "profile/fn/StepProfile.hpp"
 #include "tectonics/fn/LidCooling.hpp"
 #include "tectonics/type/SurfaceExchange.hpp"
@@ -14,32 +15,6 @@
 #include <vector>
 
 namespace derivean::planet::detail {
-
-enum class NodeIdx : size_t {
-    RiversDrain = 0, MantleStep, HeatPipes, PlanetaryState, RescaleStokes, ClockAdvance,
-    TectonicsStep, MeasureLid, PromoteMarine, EquilibratePostTectonics, MeanRain, GeothermPre,
-    ErodeSurface, ErodeCoasts, AeolianWet, IsostasyPostErosion, CrustWaterWet, EquilibratePostErosion,
-    ClearDryRivers, CrustWaterOcean, EquilibratePostOceanHydration, AeolianDry, EquilibratePostDryAeolian,
-    CarbonStep, SnowballCap, ImpactsStep, EquilibratePostImpact, CarbonPostImpact,
-    GeothermPost, PublishMarine, AdvanceLandform,
-    Count,
-};
-
-inline constexpr std::array<std::string_view, size_t(NodeIdx::Count)> ExpectedNodeIds{{
-    "rivers.drain", "mantle.step", "magmatism.heatPipes", "state.planetary", "mantle.rescaleStokes", "clock.advance",
-    "tectonics.step", "tectonics.measureLid", "ocean.promoteMarine", "equilibrate.postTectonics", "climate.meanRain", "tectonics.geothermPre",
-    "hydrology.erodeSurface", "coast.erodeCoasts", "aeolian.transportWet", "isostasy.postErosion", "tectonics.crustWaterWet", "equilibrate.postErosion",
-    "hydrology.clearDryRivers", "tectonics.crustWaterOcean", "equilibrate.postOceanHydration", "aeolian.transportDry", "equilibrate.postDryAeolian",
-    "carbon.step", "carbon.snowballCap", "impacts.step", "equilibrate.postImpact", "carbon.postImpact",
-    "tectonics.geothermPost", "ocean.publishMarine", "landform.advance",
-}};
-
-inline bool verifyNodeIdxAlignment(const CompiledGeologyPipeline& plan) noexcept {
-    if (plan.nodes.size() != ExpectedNodeIds.size()) return false;
-    for (size_t i = 0; i < ExpectedNodeIds.size(); ++i)
-        if (plan.nodes[i].id != ExpectedNodeIds[i]) return false;
-    return true;
-}
 
 struct GeologyStepContext {
     double previous{};
@@ -60,49 +35,25 @@ struct GeologyStepContext {
     bool hasDryOrFresh{false};
     bool hasStepRiverExchange{false};
     bool windMoved{false};
-    bool eroded{false};
     bool impacted{false};
     bool postGeomChanged{false};
 };
 
-struct StepRunner {
+struct StepExec {
     Planet& planet;
     double dtYears{};
     core::Workers* workers{nullptr};
+    tectonics::TectonicsScratch* tectonicsScratch{nullptr};
+    spectral::SpectralWorkspace* spectralWs{nullptr};
+    MantleFeedbackScratch& feedback;
+    GeologyFaultKind fault{GeologyFaultKind::None};
     profile::StepProfile* prof{nullptr};
     const CompiledGeologyPipeline& plan;
     GeologyObserver* observer{nullptr};
     GeologicalStepAttempt& attempt;
-
-    template <typename Fn>
-    void run(NodeIdx id, bool cond, Fn&& fn) const {
-        const size_t idx = size_t(id);
-        const bool active = idx < plan.enabled.size() && plan.enabled[idx] != 0 && cond;
-        if (!observer) {
-            if (active) fn();
-            return;
-        }
-        const GeologyNodeSpec& spec = plan.nodes[idx];
-        GeologyNodeEvent ev{spec.id, spec.parent, spec.kind, false, active, 0, dtYears, -1};
-        observer->beforeNode(planet, ev);
-        const auto t0 = std::chrono::steady_clock::now();
-        struct NodeScopeGuard {
-            GeologyObserver* obs;
-            const Planet& p;
-            GeologyNodeEvent& e;
-            std::chrono::steady_clock::time_point start;
-            bool timed;
-            ~NodeScopeGuard() {
-                if (timed) {
-                    const auto us = std::chrono::duration_cast<std::chrono::microseconds>(
-                        std::chrono::steady_clock::now() - start).count();
-                    e.elapsedUs = uint64_t(us > 0 ? us : 0);
-                }
-                obs->afterNode(p, e);
-            }
-        } guard{observer, planet, ev, t0, active};
-        if (active) fn();
-    }
+    GeologyStepContext ctx{};
+    std::vector<tectonics::SurfaceExchange>& stepRiverExchange;
+    std::vector<tectonics::SurfaceExchange>& stepWindExchange;
 
     void settleWater(bool fastDrawdown) const {
         settlePlanetStandingWater(planet, prof, workers, fastDrawdown);
@@ -120,8 +71,56 @@ struct StepRunner {
     }
 };
 
-void runGeologicalSurfacePhase(const StepRunner& runner, GeologyStepContext& ctx,
-                               std::vector<tectonics::SurfaceExchange>& stepRiverExchange,
-                               std::vector<tectonics::SurfaceExchange>& stepWindExchange);
+struct NodeBinding {
+    std::string_view id{};
+    bool (*shouldRun)(const StepExec&) noexcept {nullptr};
+    void (*execute)(StepExec&) {nullptr};
+};
+
+inline bool alwaysRun(const StepExec&) noexcept { return true; }
+
+struct ObserverStageBridge final : profile::StageTraceSink {
+    ObserverStageBridge(const Planet* p, GeologyObserver* obs, double dt) noexcept
+        : planet(p), observer(obs), dtYears(dt) {}
+    const Planet* planet{nullptr};
+    GeologyObserver* observer{nullptr};
+    double dtYears{0.0};
+
+    static const landform::Landform* asLandform(profile::StagePayloadKind kind, const void* payload) noexcept {
+        return kind == profile::StagePayloadKind::Landform ? static_cast<const landform::Landform*>(payload) : nullptr;
+    }
+    void onStageBegin(std::string_view id, std::string_view parent, int sub,
+                      profile::StagePayloadKind k, const void* p) noexcept override {
+        if (observer && planet)
+            observer->beforeNode(*planet, {id, parent, GeologyNodeKind::Process, true, true, 0, dtYears, sub, asLandform(k, p)});
+    }
+    void onStageEnd(std::string_view id, std::string_view parent, uint64_t us, int sub,
+                    profile::StagePayloadKind k, const void* p) noexcept override {
+        if (observer && planet)
+            observer->afterNode(*planet, {id, parent, GeologyNodeKind::Process, true, true, us, dtYears, sub, asLandform(k, p)});
+    }
+};
+
+// Surface-phase handlers (WetLand / WetOcean / Dry branches), defined in GeologicalStepSurface.cpp.
+bool predWetLand(const StepExec& e) noexcept;
+bool predWetLandEroded(const StepExec& e) noexcept;
+bool predWetLandEquil(const StepExec& e) noexcept;
+bool predWetOcean(const StepExec& e) noexcept;
+bool predWetOceanEquil(const StepExec& e) noexcept;
+bool predDry(const StepExec& e) noexcept;
+bool predDryEquil(const StepExec& e) noexcept;
+
+void execErodeSurface(StepExec& e);
+void execErodeCoasts(StepExec& e);
+void execAeolianWet(StepExec& e);
+void execIsostasyPostErosion(StepExec& e);
+void execCrustWaterWet(StepExec& e);
+void execEquilibratePostErosion(StepExec& e);
+void execClearDryRivers(StepExec& e);
+void execCrustWaterOcean(StepExec& e);
+void execEquilibratePostOceanHydration(StepExec& e);
+void execDryDatum(StepExec& e);
+void execAeolianDry(StepExec& e);
+void execEquilibratePostDryAeolian(StepExec& e);
 
 } // namespace derivean::planet::detail
