@@ -43,6 +43,8 @@ struct AccumUnit {
     double dipSum{};
     geometry::Vec3 strikeSum{};
     double strikeWeight{};
+    uint8_t vertexMask{}; // bit k set once vertex k has contributed a bed (prevents self-merging distinct cycles)
+    uint8_t stackOrder{}; // vertical bottom-to-top index tie-breaker for equal-age beds
 };
 
 void mergeAccumPair(AccumUnit& a, const AccumUnit& b) {
@@ -64,6 +66,8 @@ void mergeAccumPair(AccumUnit& a, const AccumUnit& b) {
     a.unit.hydrothermalAlteration = std::max(a.unit.hydrothermalAlteration, b.unit.hydrothermalAlteration);
     a.unit.intrusivePulseTempK = std::max(a.unit.intrusivePulseTempK, b.unit.intrusivePulseTempK);
     a.unit.intrusivePulseAgeYears = std::max(a.unit.intrusivePulseAgeYears, b.unit.intrusivePulseAgeYears);
+    a.vertexMask = uint8_t(a.vertexMask | b.vertexMask);
+    a.stackOrder = std::min(a.stackOrder, b.stackOrder);
     if (b.strikeWeight > 0.0) {
         const geometry::Vec3 aligned = (a.strikeWeight > 0.0 && dot(a.strikeSum, b.strikeSum) < 0.0)
             ? -b.strikeSum : b.strikeSum;
@@ -115,7 +119,9 @@ void sampleStratigraphicStack(const grid::IcoGrid& grid,
             if (erodedWeight >= 0.5) continue;
 
             std::size_t slot = accumCount;
+            const uint8_t vBit = uint8_t(1u << k);
             for (std::size_t a = 0; a < accumCount; ++a) {
+                if ((accum[a].vertexMask & vBit) != 0u) continue;
                 const bool idMatch = (u.unitId != 0 && accum[a].unit.unitId == u.unitId);
                 const bool compatMatch = (u.unitId == 0 && accum[a].unit.unitId == 0
                     && accum[a].unit.lithology == u.lithology && accum[a].unit.grainClass == u.grainClass
@@ -127,10 +133,10 @@ void sampleStratigraphicStack(const grid::IcoGrid& grid,
                 if (accumCount >= accum.size()) continue;
                 accum[accumCount++] = {
                     .unit = u, .thicknessSum = contribH, .propWeight = contribH,
-                    .ageSum = contribH * double(u.depositionAgeYears),
-                    .provSum = contribH * double(u.provenanceFelsicShare),
+                    .ageSum = contribH * double(u.depositionAgeYears), .provSum = contribH * double(u.provenanceFelsicShare),
                     .poroSum = contribH * double(u.porosity), .cemSum = contribH * double(u.cementation),
                     .compSum = contribH * double(u.competence), .dipSum = contribH * double(u.beddingDipRad),
+                    .vertexMask = vBit, .stackOrder = s,
                 };
                 if (length(u.beddingStrike) > 0.5) {
                     const geometry::Vec3 st = tectonics::parallelTransportTangentS2(u.beddingStrike, vNormal, unitDir);
@@ -138,9 +144,10 @@ void sampleStratigraphicStack(const grid::IcoGrid& grid,
                 }
             } else {
                 auto& dst = accum[slot];
+                dst.vertexMask = uint8_t(dst.vertexMask | vBit);
+                dst.stackOrder = std::min(dst.stackOrder, s);
                 dst.thicknessSum += contribH; dst.propWeight += contribH;
-                dst.ageSum += contribH * double(u.depositionAgeYears);
-                dst.provSum += contribH * double(u.provenanceFelsicShare);
+                dst.ageSum += contribH * double(u.depositionAgeYears); dst.provSum += contribH * double(u.provenanceFelsicShare);
                 dst.poroSum += contribH * double(u.porosity); dst.cemSum += contribH * double(u.cementation);
                 dst.compSum += contribH * double(u.competence); dst.dipSum += contribH * double(u.beddingDipRad);
                 dst.unit.peakPressurePa = std::max(dst.unit.peakPressurePa, u.peakPressurePa);
@@ -164,7 +171,8 @@ void sampleStratigraphicStack(const grid::IcoGrid& grid,
               [](const AccumUnit& a, const AccumUnit& b) {
                   const double ageA = a.propWeight > 0.0 ? a.ageSum / a.propWeight : 0.0;
                   const double ageB = b.propWeight > 0.0 ? b.ageSum / b.propWeight : 0.0;
-                  return ageA != ageB ? ageA < ageB : a.unit.unitId < b.unit.unitId;
+                  return ageA != ageB ? ageA < ageB
+                      : (a.stackOrder != b.stackOrder ? a.stackOrder < b.stackOrder : a.unit.unitId < b.unit.unitId);
               });
 
     // When crossing two basins with > MaxStratigraphicUnits total beds, merge the most compatible

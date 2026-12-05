@@ -30,6 +30,7 @@
 #include "planet/fn/Checkpoint.hpp"
 #include "planet/fn/DeepEarthContext.hpp"
 #include "planet/fn/Planet.hpp"
+#include "planet/fn/PlanetInternal.hpp"
 #include "planet/fn/SurfaceContext.hpp"
 #include "planet/fn/WorldSnapshot.hpp"
 #include "tectonics/fn/CrustTransport.hpp"
@@ -191,6 +192,38 @@ void gate2SandstoneOverMudstone() {
                 && capUnit.competence > baseUnit.competence + 0.15f,
             "Gate 2: layer chronology, thickness, and sandstone>mudstone competence contrast preserved",
             capUnit.competence, baseUnit.competence);
+
+    // Production deposition 3-layer sandstone(1 Myr) -> mudstone(2 Myr) -> sandstone(3 Myr) cycle:
+    // distinct depositional cycles must get non-colliding unitIds and StratigraphicQuery must
+    // preserve all 3 beds in exact vertical order without merging the two sandstones.
+    {
+        auto pc = planet::evolvePlanet(42, 0.0, grid::PlanetaryGridSpec{2, 2, 2});
+        const size_t n = pc.grid->centre.size();
+        const size_t site = 0;
+        pc.tectonics.fabric.cells.resize(n);
+        pc.hydrology.landformExchange.resize(n);
+        pc.hydrology.sedimentBudgetM3.resize(n);
+        std::vector<tectonics::SurfaceExchange> exchange(n);
+        exchange[site].depositedM3[0] = 25.0 * pc.grid->area[site];
+        for (const int ageMyr : {1, 2, 3}) {
+            pc.time = double(ageMyr) * 1.0e6;
+            auto& classes = pc.hydrology.sedimentBudgetM3[site].volumeM3;
+            classes.fill(0.0);
+            classes[ageMyr == 2 ? 1 : 0] = exchange[site].depositedM3[0];
+            planet::applySurfaceStratigraphyStep(pc, exchange, 1.0e6);
+        }
+        const auto& cell = pc.tectonics.fabric.cells[site];
+        const auto q = terrain::sampleStructuralContract(planet::planetTerrainContext(pc), pc.grid->centre[site]);
+        require(cell.strataCount == 3 && q.strataCount == 3
+                    && cell.strata[0].unitId != cell.strata[2].unitId
+                    && q.strata[0].lithology == tectonics::StratigraphicLithology::Sandstone
+                    && q.strata[1].lithology == tectonics::StratigraphicLithology::Mudstone
+                    && q.strata[2].lithology == tectonics::StratigraphicLithology::Sandstone
+                    && q.strata[0].depositionAgeYears < q.strata[1].depositionAgeYears
+                    && q.strata[1].depositionAgeYears < q.strata[2].depositionAgeYears,
+                "Gate 2: production sandstone-mudstone-sandstone 3-layer cycle preserves distinct unitIds and vertical order",
+                double(cell.strataCount), double(q.strataCount));
+    }
 }
 
 // 3. Stratigraphic pinch-out & erosional truncation (docs/reference-landscapes.md:249):

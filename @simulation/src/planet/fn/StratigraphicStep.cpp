@@ -11,12 +11,32 @@ namespace derivean::planet {
 namespace {
 
 constexpr double StratigraphicEpisodeYears = 25.0e6;
+constexpr double StratigraphicIdResolutionYears = 1.0e5; // 100 kyr -> 16-bit epoch covers > 6.5 Ga without wrap
 constexpr double PhoticCarbonateDepthM = 200.0;
 
-uint32_t regionalUnitId(double ageYears, tectonics::StratigraphicLithology lith,
+uint32_t regionalUnitId(const tectonics::CellFabric& cell, double ageYears,
+                        tectonics::StratigraphicLithology lith,
                         tectonics::StratigraphicGrainClass grain) {
-    const uint32_t epoch = uint32_t(std::max(0.0, ageYears) / StratigraphicEpisodeYears) & 0xFFFFu;
-    return 0x53000000u | (epoch << 8) | (uint32_t(lith) << 4) | (uint32_t(grain) & 0xFu);
+    // Continue the current formation ID when uninterrupted deposition of the same facies occurs within one episode.
+    if (cell.strataCount > 0) {
+        const auto& top = cell.strata[cell.strataCount - 1];
+        if (top.unitId != 0 && top.lithology == lith && top.grainClass == grain
+            && std::abs(ageYears - double(top.depositionAgeYears)) <= StratigraphicEpisodeYears) {
+            return top.unitId;
+        }
+    }
+    const uint32_t epoch = uint32_t(std::max(0.0, ageYears) / StratigraphicIdResolutionYears) & 0xFFFFu;
+    const uint32_t base = (epoch << 8) | (uint32_t(lith) << 4) | (uint32_t(grain) & 0xFu);
+    for (uint32_t cycle = 0; cycle < 16u; ++cycle) {
+        const uint32_t candidate = ((0x53u + cycle) << 24) | base;
+        bool collides = false;
+        const uint8_t n = std::min<uint8_t>(cell.strataCount, uint8_t(tectonics::MaxStratigraphicUnits));
+        for (uint8_t s = 0; s < n; ++s) {
+            if (cell.strata[s].unitId == candidate) { collides = true; break; }
+        }
+        if (!collides) return candidate;
+    }
+    return 0x53000000u | base;
 }
 
 } // namespace
@@ -104,7 +124,7 @@ void applySurfaceStratigraphyStep(Planet& planet, std::span<const tectonics::Sur
         }
 
         tectonics::StratigraphicUnit unit{};
-        unit.unitId = regionalUnitId(planet.time, lith, grain);
+        unit.unitId = regionalUnitId(cell, planet.time, lith, grain);
         unit.lithology = lith;
         unit.grainClass = grain;
         unit.depositionAgeYears = float(planet.time);

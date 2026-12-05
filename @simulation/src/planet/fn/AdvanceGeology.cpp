@@ -110,19 +110,36 @@ double ensureNextGeologyStepYears(Planet& planet, double targetYears, core::Work
     return planet.nextStepYears;
 }
 
-double commitSingleGeologyStep(Planet& planet, core::Workers* workers, bool publishSurface) {
-    const double dtYears = planet.nextStepYears;
-    if (!(dtYears > 0.0)) return 0.0;
+double stageSingleGeologyStep(const Planet& committed, Planet& stagedOut, GeologyStepStatus& statusOut,
+                              core::Workers* workers, bool publishSurface) {
+    const double dtYears = committed.nextStepYears;
+    if (!(dtYears > 0.0)) {
+        statusOut = committed.lastGeologyStatus;
+        return 0.0;
+    }
+    stagedOut = committed;
     GeologicalStepBuffers buffers;
-    const GeologyStepStatus status = commitTransactionalStep(planet, dtYears, workers, buffers, nullptr);
-    if (!status.committed) return 0.0;
-    planet.nextStepYears = 0.0;
-    planet.pendingYears = 0.0;
-    const astronomy::PlanetaryRotation rot = astronomy::planetaryRotationAt(planet.time);
-    planet.mantle.dayHours = rot.dayHours;
-    planet.mantle.omega = rot.omegaRadPerSec;
-    if (publishSurface) publishSurfaceInternal(planet, workers);
-    return status.committedDtYears;
+    statusOut = commitTransactionalStep(stagedOut, dtYears, workers, buffers, nullptr);
+    if (!statusOut.committed) return 0.0;
+    stagedOut.nextStepYears = 0.0;
+    stagedOut.pendingYears = 0.0;
+    const astronomy::PlanetaryRotation rot = astronomy::planetaryRotationAt(stagedOut.time);
+    stagedOut.mantle.dayHours = rot.dayHours;
+    stagedOut.mantle.omega = rot.omegaRadPerSec;
+    if (publishSurface) publishSurfaceInternal(stagedOut, workers);
+    return statusOut.committedDtYears;
+}
+
+double commitSingleGeologyStep(Planet& planet, core::Workers* workers, bool publishSurface) {
+    Planet staged;
+    GeologyStepStatus status{};
+    const double committedYears = stageSingleGeologyStep(planet, staged, status, workers, publishSurface);
+    if (committedYears <= 0.0) {
+        planet.lastGeologyStatus = status;
+        return 0.0;
+    }
+    std::swap(planet, staged);
+    return committedYears;
 }
 
 bool advanceGeology(Planet& planet, double targetYears, core::Workers* workers,

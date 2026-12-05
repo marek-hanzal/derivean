@@ -5,6 +5,7 @@
 #include "geometry/constant/Sphere.hpp"
 #include "grid/fn/IcoGrid.hpp"
 #include "planet/fn/Checkpoint.hpp"
+#include "planet/fn/PlanetInternal.hpp"
 #include "planet/fn/SurfaceContext.hpp"
 #include "terrain/fn/StructuralQuery.hpp"
 
@@ -52,39 +53,6 @@ std::shared_ptr<const ProcessMemoryBlock> buildProcessBlock(const Planet& p, uin
     return b;
 }
 
-std::shared_ptr<const std::vector<RiverCrossingContract>> buildRiverCrossings(const Planet& p, uint64_t rev) {
-    auto list = std::make_shared<std::vector<RiverCrossingContract>>();
-    if (!p.grid) return list;
-    const size_t n = size_t(p.grid->cells);
-    const bool hasQ = p.hydrology.riverDischarge.size() == n;
-    const bool hasMouth = p.hydrology.mouthDischargeM3Yr.size() == n;
-    const bool hasSed = p.hydrology.sedimentBudgetM3.size() == n;
-    const bool hasElev = p.topography.elevation.size() == n;
-    const bool hasRiverLvl = p.hydrology.riverLevel.size() == n;
-    if (!hasQ && !hasMouth) return list;
-    for (size_t i = 0; i < n; ++i) {
-        const double mouthQ = hasMouth ? p.hydrology.mouthDischargeM3Yr[i] : 0.0;
-        const double chanQ = hasQ ? double(p.hydrology.riverDischarge[i]) : 0.0;
-        const double q = mouthQ > 0.0 ? mouthQ : chanQ;
-        if (q <= 0.0) continue;
-        const double bed = hasElev ? double(p.topography.elevation[i]) : 0.0;
-        const double waterLvl = (hasRiverLvl && p.hydrology.riverLevel[i] > float(bed))
-            ? double(p.hydrology.riverLevel[i])
-            : std::max(bed, p.ocean.seaLevel);
-        RiverCrossingContract c{};
-        c.reachId = uint64_t(i + 1);
-        c.revision = rev;
-        c.crossingDir = p.grid->centre[i];
-        c.waterSurfaceElevationM = waterLvl;
-        c.bedElevationM = bed;
-        c.dischargeM3Yr = q;
-        if (hasSed) c.sedimentBudgetM3 = p.hydrology.sedimentBudgetM3[i];
-        c.isMarineOutlet = mouthQ > 0.0;
-        list->push_back(c);
-    }
-    return list;
-}
-
 SnapshotMetadata buildMetadata(const World& world, double requestedTimeYears, FieldValidityKind kind) noexcept {
     SnapshotMetadata m{};
     const double committed = world.planet.time;
@@ -96,6 +64,9 @@ SnapshotMetadata buildMetadata(const World& world, double requestedTimeYears, Fi
     m.atmosphericStateTimeSeconds = world.air.timeSeconds;
     const double startYr = kind == FieldValidityKind::IntervalMean ? world.previousGeologyTimeYears : committed;
     m.validity = FieldValidityInterval{std::min(startYr, committed), committed, kind};
+    if (requestedTimeYears >= 0.0 && requestedTimeYears < m.validity.startYears) {
+        m.temporalStatus = SnapshotTemporalStatus::OutOfValidityInterval;
+    }
     m.snapshotRevision = world.snapshotRevision;
     m.physicsModelVersion = PhysicsModelVersion;
     m.gridSpec = planetGridSpec(world.planet);
@@ -110,7 +81,7 @@ WorldSnapshot publishWorldSnapshot(World& world, FieldValidityKind validityKind)
         world.cachedMaterialMemory = buildMaterialBlock(world.planet, rev);
         world.cachedStructuralMemory = buildStructuralBlock(world.planet, rev);
         world.cachedProcessMemory = buildProcessBlock(world.planet, rev);
-        world.cachedRiverCrossings = buildRiverCrossings(world.planet, rev);
+        world.cachedRiverCrossings = buildPlanetRiverCrossings(world.planet, rev);
         world.cachedSnapshotRevision = rev;
     }
     return publishWorldSnapshot(static_cast<const World&>(world), validityKind);
@@ -130,7 +101,7 @@ WorldSnapshot publishWorldSnapshot(const World& world, FieldValidityKind validit
         snap.materialMemory = buildMaterialBlock(world.planet, rev);
         snap.structuralMemory = buildStructuralBlock(world.planet, rev);
         snap.processMemory = buildProcessBlock(world.planet, rev);
-        snap.riverCrossings = buildRiverCrossings(world.planet, rev);
+        snap.riverCrossings = buildPlanetRiverCrossings(world.planet, rev);
     }
     return snap;
 }
@@ -163,10 +134,12 @@ RegionalFieldPatch sampleRegionalPatch(World& world, geometry::Vec3 centerDir, d
 
 RegionalFieldPatch sampleRegionalPatch(const World& world, geometry::Vec3 centerDir, double radiusM,
                                        double requestedTimeYears, FieldValidityKind validityKind) {
-    const WorldSnapshot snap = publishWorldSnapshot(world, validityKind);
     RegionalFieldPatch patch{};
     patch.metadata = buildMetadata(world, requestedTimeYears, validityKind);
     patch.radiusM = std::max(0.0, radiusM);
+    if (patch.metadata.temporalStatus != SnapshotTemporalStatus::Valid) return patch;
+
+    const WorldSnapshot snap = publishWorldSnapshot(world, validityKind);
     patch.seaLevelM = snap.summary.seaLevel;
     patch.materialMemory = snap.materialMemory;
     patch.structuralMemory = snap.structuralMemory;
@@ -220,9 +193,7 @@ RegionalFieldPatch sampleRegionalPatch(const World& world, geometry::Vec3 center
         }
     }
     if (snap.riverCrossings) {
-        for (const auto& rc : *snap.riverCrossings) {
-            if (geometry::dot(rc.crossingDir, center) >= cosRad) patch.riverCrossings.push_back(rc);
-        }
+        collectPatchBoundaryRiverCrossings(p, *snap.riverCrossings, center, cosRad, patch.riverCrossings);
     }
     return patch;
 }

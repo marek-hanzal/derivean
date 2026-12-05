@@ -159,38 +159,47 @@ bool advanceWorld(World& world, double calendarSeconds, int maxAirSteps) {
     };
 
     // Split calendar advances cleanly at every geological commit boundary so every pre-commit
-    // weather interval evaluates on the pre-commit surface across smooth, jumped, and throttled runs.
+    // weather interval evaluates on the pre-commit surface across smooth, jumped, throttled,
+    // and live dt/2 retry-halved runs. Stage the geological step first on a trial copy to
+    // discover the actual committedDt before advancing pre-commit weather.
     while (!world.geologyHalted) {
         const double savedNextStepYears = world.planet.nextStepYears;
         const double targetYears = world.planet.time
             + std::max(0.0, (target - world.geologyOriginSeconds) / SecondsPerYear);
         const double nextStepYears = ensureNextGeologyStepYears(world.planet, targetYears, nullptr);
         if (nextStepYears <= 0.0) break;
-        const double nextCommitSec = world.geologyOriginSeconds + nextStepYears * SecondsPerYear;
-        if (nextCommitSec > target) break;
+        const double nominalCommitSec = world.geologyOriginSeconds + nextStepYears * SecondsPerYear;
+        if (nominalCommitSec > target) break;
 
+        Planet staged;
+        GeologyStepStatus status{};
+        const double committedYears = stageSingleGeologyStep(world.planet, staged, status, nullptr, limit > 0);
+        if (committedYears <= 0.0) {
+            world.planet.lastGeologyStatus = status;
+            world.lastGeologyStatus = status;
+            if (!status.committed) {
+                world.planet.nextStepYears = savedNextStepYears;
+                geologyFailed = true;
+                if (status.reason != GeologyFailureReason::Cancelled) {
+                    world.geologyHalted = true;
+                    world.geologyHaltReason = status.reason;
+                }
+            }
+            break;
+        }
+
+        const double actualCommitSec = world.geologyOriginSeconds + committedYears * SecondsPerYear;
         if (limit > 0) {
-            stepAirUpTo(nextCommitSec);
-            if (nextCommitSec - world.air.timeSeconds >= weather::WeatherStepSeconds) {
+            stepAirUpTo(actualCommitSec);
+            if (actualCommitSec - world.air.timeSeconds >= weather::WeatherStepSeconds) {
                 deferredGeology = true;
                 break;
             }
         }
 
         const double prevGeoTime = world.planet.time;
-        const double committedYears = commitSingleGeologyStep(world.planet, nullptr, limit > 0);
+        std::swap(world.planet, staged);
         world.lastGeologyStatus = world.planet.lastGeologyStatus;
-        if (committedYears <= 0.0) {
-            if (!world.lastGeologyStatus.committed) {
-                world.planet.nextStepYears = savedNextStepYears;
-                geologyFailed = true;
-                if (world.lastGeologyStatus.reason != GeologyFailureReason::Cancelled) {
-                    world.geologyHalted = true;
-                    world.geologyHaltReason = world.lastGeologyStatus.reason;
-                }
-            }
-            break;
-        }
         world.previousGeologyTimeYears = prevGeoTime;
         world.geologyOriginSeconds += committedYears * SecondsPerYear;
         world.geologySyncedPendingYears = 0.0;

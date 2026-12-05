@@ -25,10 +25,18 @@ struct QueryHint {
     int32_t token{-1};
 };
 
-// Distinguishes instantaneous snapshots from geological/climatic interval means.
+// Distinguishes instantaneous snapshots ([committed, committed]) from interval-mean snapshots
+// ([previousGeologyTimeYears, committed], the interval over which ProcessMemoryBlock fluxes &
+// exchange were integrated during the latest committed geological step).
 enum class FieldValidityKind : uint8_t {
     Instantaneous = 0,
     IntervalMean = 1,
+};
+
+// Explicit temporal-validity status for historical/out-of-interval regional patch queries.
+enum class SnapshotTemporalStatus : uint8_t {
+    Valid = 0,
+    OutOfValidityInterval = 1, // requestedTimeYears < validity.startYears (historical epoch not retained)
 };
 
 struct FieldValidityInterval {
@@ -43,6 +51,7 @@ struct SnapshotMetadata {
     double committedGeologyTimeYears{};
     double atmosphericStateTimeSeconds{};
     FieldValidityInterval validity{};
+    SnapshotTemporalStatus temporalStatus{SnapshotTemporalStatus::Valid};
     uint64_t snapshotRevision{};
     uint32_t physicsModelVersion{};
     grid::PlanetaryGridSpec gridSpec{};

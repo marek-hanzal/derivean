@@ -167,6 +167,34 @@ void testCausalWeatherGeologySplitting() {
     halved.planet.nextStepYears = 0.5 * base.planet.nextStepYears;
     verifyCausalPathsMatch(halved, 20.0 * 60.0, "causal split across dt/2 halved geological commit");
 
+    // Live dt/2 retry causality: when a nominal step fails attempt 0 and commits at dt/2,
+    // advanceWorld must stage the trial first so weather between T0+dt/2 and T0+dt runs on the
+    // post-commit surface, matching a direct dt/2 commit bit-identically (zero K divergence).
+    {
+        planet::World direct = base;
+        direct.planet.pendingYears = 0.0;
+        direct.geologyOriginInitialized = false;
+        direct.planet.geologyPolicy = {.minDtYears = 1.0e-6, .maxRetryHalvings = 1};
+        const double interval = weather::WeatherStepSeconds;
+        const double nominalYears = 4.0 * interval / astronomy::JulianYear;
+        direct.planet.nextStepYears = 0.5 * nominalYears;
+        planet::World retry = direct;
+        retry.planet.nextStepYears = nominalYears;
+        retry.planet.faultInjection = std::make_shared<planet::GeologyFaultInjection>(
+            planet::GeologyFaultInjection{planet::GeologyFaultKind::NonFiniteElevation, 1});
+        const double tEnd = direct.instant.seconds + 4.01 * interval;
+        const bool directChanged = planet::advanceWorld(direct, tEnd, 8);
+        const bool retryChanged = planet::advanceWorld(retry, tEnd, 8);
+        expect(directChanged && retryChanged && retry.lastGeologyStatus.retriesUsed == 1
+                   && direct.planet.time == retry.planet.time
+                   && direct.geologyOriginSeconds == retry.geologyOriginSeconds
+                   && direct.air.timeSeconds == retry.air.timeSeconds
+                   && direct.air.temperature == retry.air.temperature
+                   && direct.air.eastWind == retry.air.eastWind
+                   && direct.air.northWind == retry.air.northWind,
+               "live dt/2 retry-halved advanceWorld matches direct dt/2 commit bit-identically in SpectralAir");
+    }
+
     // Multi-commit jump (2+ commits in a single advanceWorld call with maxAirSteps = 0) advances
     // snapshotRevision once per committed step and updates previousGeologyTimeYears cleanly.
     planet::World multi = base;
@@ -285,6 +313,62 @@ void testSnapshotSharingMemoryAndLandFraction() {
         }
     }
     expect(foundImpounded, "RegionalFieldPatch reflects re-published impounded RiverCrossingContract");
+
+    // Out-of-interval historical RegionalFieldPatch request is explicitly rejected rather than
+    // silently returning current-epoch data, while in-interval IntervalMean requests succeed.
+    {
+        planet::World tw = w;
+        tw.previousGeologyTimeYears = tw.planet.time - 2.0e6;
+        const auto stale = planet::sampleRegionalPatch(tw, probeDir, 2.0e6, tw.planet.time - 5.0e6,
+                                                       planet::FieldValidityKind::IntervalMean);
+        expect(stale.metadata.temporalStatus == planet::SnapshotTemporalStatus::OutOfValidityInterval
+                   && stale.materialMemory == nullptr && stale.structuralMemory == nullptr
+                   && stale.processMemory == nullptr && stale.stratigraphicUnits.empty()
+                   && stale.riverCrossings.empty(),
+               "out-of-interval historical RegionalFieldPatch request returns OutOfValidityInterval with empty data");
+        const auto inInterval = planet::sampleRegionalPatch(tw, probeDir, 2.0e6, tw.planet.time - 1.0e6,
+                                                            planet::FieldValidityKind::IntervalMean);
+        expect(inInterval.metadata.temporalStatus == planet::SnapshotTemporalStatus::Valid
+                   && inInterval.materialMemory != nullptr,
+               "in-interval IntervalMean RegionalFieldPatch request succeeds cleanly");
+    }
+
+    // RiverCrossingContract boundary deduplication: a 3-cell internal river chain A -> B -> C
+    // inside a patch must NOT emit internal cells A and B (only terminal/boundary crossing C).
+    {
+        planet::Planet rp = planet::evolvePlanet(4242, 10.0e6, 2);
+        const auto& rg = *rp.grid;
+        const size_t rn = size_t(rg.cells);
+        rp.topography.elevation.assign(rn, 500.0f);
+        rp.hydrology.riverLevel.assign(rn, 500.0f);
+        rp.hydrology.riverDischarge.assign(rn, 0.0f);
+        rp.hydrology.mouthDischargeM3Yr.assign(rn, 0.0);
+        const int cA = 0;
+        const int cB = rg.neighbors[size_t(cA)][0];
+        int cC = -1;
+        for (uint8_t k = 0; k < rg.degree[size_t(cB)]; ++k) {
+            const int nb = rg.neighbors[size_t(cB)][k];
+            if (nb != cA) { cC = nb; break; }
+        }
+        expect(cC >= 0, "located 3-cell river chain A->B->C");
+        rp.topography.elevation[size_t(cA)] = 300.0f;
+        rp.topography.elevation[size_t(cB)] = 200.0f;
+        rp.topography.elevation[size_t(cC)] = 100.0f;
+        rp.hydrology.riverLevel[size_t(cA)] = 305.0f;
+        rp.hydrology.riverLevel[size_t(cB)] = 205.0f;
+        rp.hydrology.riverLevel[size_t(cC)] = 105.0f;
+        rp.hydrology.riverDischarge[size_t(cA)] = 1.0e9f;
+        rp.hydrology.riverDischarge[size_t(cB)] = 2.0e9f;
+        rp.hydrology.riverDischarge[size_t(cC)] = 3.0e9f;
+        rp.hydrology.mouthDischargeM3Yr[size_t(cC)] = 3.0e9;
+        planet::World rw = planet::makeWorld(std::move(rp), 10.0e6, 16);
+        const auto rPatch = planet::sampleRegionalPatch(rw, rg.centre[size_t(cB)], 6.0e6);
+        expect(rPatch.riverCrossings.size() == 1
+                   && rPatch.riverCrossings[0].reachId == uint64_t(cC + 1)
+                   && rPatch.riverCrossings[0].isMarineOutlet,
+               "RegionalFieldPatch::riverCrossings deduplicates internal downstream cells and emits only terminal/boundary crossing",
+               double(rPatch.riverCrossings.size()), double(cC + 1));
+    }
 
     // Verify Voronoi-area-weighted landFraction differs from unweighted cell count when cell areas vary.
     planet::Planet areaProbe = planet::evolvePlanet(77, 10.0e6, 2);

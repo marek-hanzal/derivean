@@ -1,6 +1,7 @@
 #pragma once
 
 #include "planet/fn/Planet.hpp"
+#include "planet/type/WorldSnapshot.hpp"
 
 #include "isostasy/fn/SurfaceElevation.hpp"
 #include "ocean/constant/SeaLevel.hpp"
@@ -50,6 +51,12 @@ GeologicalStepAttempt runGeologicalStep(Planet& planet, double dtYears, core::Wo
 // Returns 0.0 when no step can trigger by `targetYears`.
 double ensureNextGeologyStepYears(Planet& planet, double targetYears, core::Workers* workers);
 
+// Stages a single geological step of length `committed.nextStepYears` into `stagedOut` without
+// mutating `committed`, so live callers discover actual `committedDt` (after any dt/2 retry halvings)
+// before advancing pre-commit weather. Returns committed dtYears (0.0 on failure).
+double stageSingleGeologyStep(const Planet& committed, Planet& stagedOut, GeologyStepStatus& statusOut,
+                              core::Workers* workers, bool publishSurface = true);
+
 // Commits a single geological step of length `planet.nextStepYears`, synchronizing rotation clock
 // and optionally publishing derived surface fields. Returns the committed dtYears (0.0 if none).
 double commitSingleGeologyStep(Planet& planet, core::Workers* workers, bool publishSurface = true);
@@ -57,6 +64,12 @@ double commitSingleGeologyStep(Planet& planet, core::Workers* workers, bool publ
 bool advanceGeology(Planet& planet, double targetYears, core::Workers* workers,
                     const EvolutionProgressCallback& onProgress = {},
                     const std::atomic<bool>* cancel = nullptr);
+
+std::shared_ptr<const std::vector<RiverCrossingContract>> buildPlanetRiverCrossings(const Planet& p, uint64_t rev);
+
+void collectPatchBoundaryRiverCrossings(const Planet& p, std::span<const RiverCrossingContract> allCrossings,
+                                        geometry::Vec3 center, double cosRad,
+                                        std::vector<RiverCrossingContract>& out);
 
 // Coupled hydro-isostatic flexure <-> standing-water fixed-point closure (Watts 2001):
 // Under fixed ocean volume V, raising the seabed by dz shifts sea level by dS ~ dz, so
