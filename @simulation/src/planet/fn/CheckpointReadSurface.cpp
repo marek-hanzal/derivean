@@ -177,6 +177,7 @@ bool readPlanetSurface(BinReader& r, Planet& p) {
     r.vecPod(p.crust.cratonKeel);
     r.vecPod(p.crust.crustAge);
     r.vecPod(p.crust.meltTime);
+    r.vecPod(p.crust.underplateAnomalyK);
     r.vecPod(p.crust.magmaShare);
     r.vecPod(p.lid.viscosity);
     r.vecPod(p.lid.velocity);
@@ -220,6 +221,9 @@ bool readPlanetSurface(BinReader& r, Planet& p) {
     if (p.crust.felsic.size() != n || p.crust.basalt.size() != n || p.topography.elevation.size() != n) return false;
     if (!p.crust.surfaceGrainShares.empty() && p.crust.surfaceGrainShares.size() != n) return false;
     if (!p.crust.basaltSurfaceGrainShares.empty() && p.crust.basaltSurfaceGrainShares.size() != n) return false;
+    if (!p.crust.underplateAnomalyK.empty() && p.crust.underplateAnomalyK.size() != n) return false;
+    for (float k : p.crust.underplateAnomalyK)
+        if (!std::isfinite(k) || k < 0.0f) return false;
     if (!p.ocean.marineCellM3.empty() && p.ocean.marineCellM3.size() != n) return false;
     if (!std::isfinite(p.hydrology.riverWaterBudgetM3) || p.hydrology.riverWaterBudgetM3 < 0.0) return false;
     if (!p.hydrology.riverWaterAllowanceM3.empty() && p.hydrology.riverWaterAllowanceM3.size() != n) return false;

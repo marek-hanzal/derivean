@@ -94,6 +94,8 @@ HeatPipeResult stepHeatPipes(const HeatPipesContext& ctx, double dtYears, core::
 
     const double diffusionDepth = std::sqrt(mantle::SilicateThermalDiffusivity * seconds);
     ctx.crust.magmaticCrust.resize(cells);
+    if (ctx.crust.underplateAnomalyK.size() != std::size_t(cells))
+        ctx.crust.underplateAnomalyK.resize(std::size_t(cells), 0.0f);
     if (extracted > 0.0) ctx.volcanicFeed.resize(cells);
     if (ctx.crust.alteredCrust.empty() && (waterPerSourceVolume > 0.0 || ctx.water.magmaticWater > 0.0 || !arc.empty()))
         ctx.crust.alteredCrust.resize(cells);

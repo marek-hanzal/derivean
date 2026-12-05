@@ -32,6 +32,8 @@ void gatherImpl(const CrustTransportContext& ctx, const grid::IcoGrid& mesh,
                 accFelsicGrain = stationary ? ws.stateFelsicGrainVol[idx] : ws.remFelsicGrainVol[idx];
             if (feat.hasBasaltGrainShares)
                 accBasaltGrain = stationary ? ws.stateBasaltGrainVol[idx] : ws.remBasaltGrainVol[idx];
+            double accUnderplate = feat.hasUnderplate
+                ? (stationary ? ws.stateUnderplateMoment[idx] : ws.remUnderplateMoment[idx]) : 0.0;
             ColumnMelt accMelt{};
             bool anyMelt = false;
             if (hasMelt && ws.cellHasMelt[idx]) {
@@ -83,6 +85,7 @@ void gatherImpl(const CrustTransportContext& ctx, const grid::IcoGrid& mesh,
                         const auto& sg = ws.shippedBasaltGrainVol[e];
                         for (std::size_t c = 0; c < 4; ++c) accBasaltGrain[c] += sg[c];
                     }
+                    if (feat.hasUnderplate) accUnderplate += ws.shippedUnderplateMoment[e];
                     if (hasMelt && ws.edgeHasMelt[e]) {
                         const ColumnMelt& sm = ws.shippedMelt[e];
                         for (std::size_t m = 0; m < 3; ++m) {
@@ -134,6 +137,7 @@ void gatherImpl(const CrustTransportContext& ctx, const grid::IcoGrid& mesh,
                 if (hasLid) ctx.lid.solidLid[idx] = float(acc.stock[Lid] * invA);
                 if (hasAltered) ctx.crust.alteredCrust[idx] = {acc.tracers.shallowWater, acc.tracers.buriedWater, acc.stock[Residue], acc.tracers.sedimentPoreWater, acc.tracers.granulite};
                 ctx.crust.crustAge[idx] = basalt > 0.0 ? float(acc.tracers.ageMoment / basalt) : 0.0f;
+                if (feat.hasUnderplate) ctx.crust.underplateAnomalyK[idx] = basalt > 0.0 ? float(accUnderplate / basalt) : 0.0f;
                 const double support = hasLid ? acc.stock[Lid] : (felsic + basalt);
                 ctx.tectonics.damage[idx] = support > 0.0
                     ? float(std::clamp(acc.tracers.damageMoment / support, 0.0, 1.0)) : 0.0f;
@@ -177,6 +181,7 @@ void gatherImpl(const CrustTransportContext& ctx, const grid::IcoGrid& mesh,
                 if (hasFabric) gatherFabricColumn(mesh, i, stationary, nextSup, false, ws, nullptr);
                 if (feat.hasFelsicGrainShares) ws.nextStateFelsicGrainVol[idx] = accFelsicGrain;
                 if (feat.hasBasaltGrainShares) ws.nextStateBasaltGrainVol[idx] = accBasaltGrain;
+                if (feat.hasUnderplate) ws.nextStateUnderplateMoment[idx] = accUnderplate;
                 if (hasMelt) {
                     const bool meltAlive = anyMelt && (
                         accMelt.volume[0] > 0.0 || accMelt.volume[1] > 0.0 || accMelt.volume[2] > 0.0 ||

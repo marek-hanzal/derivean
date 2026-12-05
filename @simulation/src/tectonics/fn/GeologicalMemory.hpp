@@ -76,9 +76,11 @@ void applyHydrothermalIntrusivePulse(CellFabric& cell, double pulseTempK, double
 
 // Updates overburden compaction (Athy / Sclater-Christie), diagenetic cementation, competence,
 // monotonic peak P-T, and tectonic bedding tilt across all units in `cell.strata`.
+// `poreSaturation` in [0, 1] scales pore-water mass derived from conserved grain and pore stocks.
 void updateStratigraphicBurialAndDiagenesis(CellFabric& cell, double surfaceTempK, double geothermKPerM,
                                             double surfacePressurePa, double tectonicTiltRad,
-                                            geometry::Vec3 tiltStrike, double dtYears);
+                                            geometry::Vec3 tiltStrike, double dtYears,
+                                            double poreSaturation = 1.0);
 
 // Derives normalized coarse FaciesShare directly from the persistent stratigraphic stack.
 void syncFaciesFromStrata(CellFabric& cell);

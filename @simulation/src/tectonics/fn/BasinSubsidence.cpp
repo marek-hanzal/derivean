@@ -39,18 +39,15 @@ void stepPullApartSubsidence(const CrustExchangeInput& in, double dtYears) {
     static thread_local PullApartScratch tlsPa;
     tlsPa.intensity.assign(n, 0.0);
     bool anyActive = false;
-    // Mann et al. (1983); Wakabayashi et al. (2004): releasing-bend pull-apart basins localize
-    // on continental strike-slip belts or mature fault-damaged transforms (damage > 0.25),
-    // not undamaged intact oceanic plate interiors behind oblique trenches.
-    constexpr double ContinentalPullApartFelsicM = 8'000.0;
-    constexpr double OceanicTransformDamageMin = 0.25;
+    // Mann et al. (1983); Wakabayashi et al. (2004): share one pull-apart qualification gate
+    // with StructuralFabric so basin subsidence and BoundaryClass::PullApart always agree.
     const bool hasDamage = in.tectonics.damage.size() == n;
     for (std::size_t i = 0; i < n; ++i) {
-        if (!(in.lid.solidLid[i] > 0.0f)) continue;
         const double felM = in.crust.felsic.size() == n ? (in.crust.felsic[i] / grid.area[i]) : 0.0;
         const double dmg = hasDamage ? double(in.tectonics.damage[i]) : 0.0;
-        if (felM < ContinentalPullApartFelsicM && dmg <= OceanicTransformDamageMin) continue;
-        const double val = transtensionIntensity(double(in.lid.shearRate[i]), double(in.lid.divergence[i]));
+        const double val = pullApartBasinIntensity(
+            double(in.lid.solidLid[i]), felM, dmg,
+            double(in.lid.shearRate[i]), double(in.lid.divergence[i]));
         tlsPa.intensity[i] = val;
         anyActive |= val > 0.0;
     }
@@ -130,8 +127,7 @@ void stepIntracratonicSag(const CrustExchangeInput& in, double seconds, double r
         return;
 
     const bool hasAltered = in.crust.alteredCrust.size() == n, hasMantleTemp = in.mantleTemp.size() == n;
-    const bool hasMeltTime = in.crust.meltTime.size() == n, hasSed = in.crust.sediment.size() == n;
-    const bool hasBasSed = in.crust.basaltSediment.size() == n, hasElev = in.elevation.size() == n;
+    const bool hasUnderplate = in.crust.underplateAnomalyK.size() == n, hasElev = in.elevation.size() == n;
 
     static thread_local std::vector<double> tlsDeltaResidue;
     auto& deltaResidue = tlsDeltaResidue;
@@ -140,33 +136,40 @@ void stepIntracratonicSag(const CrustExchangeInput& in, double seconds, double r
     const auto evalSag = [&](int begin, int end) {
         for (int i = begin; i < end; ++i) {
             const std::size_t idx = std::size_t(i);
+            const double lidM = lithosphereDepthAt(in.lid, in.lithosphereM, idx);
+            const double anomaly0 = hasUnderplate ? std::max(0.0, double(in.crust.underplateAnomalyK[idx])) : 0.0;
+            const auto decayUnderplate = [&](double scaleM) {
+                if (!(anomaly0 > 0.0)) return 0.0;
+                if (!(scaleM > 0.0)) { in.crust.underplateAnomalyK[idx] = 0.0f; return 0.0; }
+                // Mafic-sill underplating thermal decay on L^2 / (pi^2 * kappa) (~70-130 Myr;
+                // Baird et al. 1995; Kaminski & Jaupart 2000; Sleep 2009).
+                const double tauSec = (scaleM * scaleM)
+                    / (std::numbers::pi * std::numbers::pi * mantle::SilicateThermalDiffusivity);
+                const double x = seconds / std::max(1.0, tauSec);
+                const double nextK = anomaly0 * core::approx::exp(-x);
+                in.crust.underplateAnomalyK[idx] = nextK >= 1.0e-3 ? float(nextK) : 0.0f;
+                return anomaly0 * (x > 1.0e-6 ? (-core::approx::expm1(-x) / x) : (1.0 - 0.5 * x));
+            };
             const double craton = cratonShareAt(in.crust, idx);
-            if (!(craton > IntracratonicSagMinKeel)) continue;
             const double area = grid.area[idx];
             const double felsicM = in.crust.felsic[idx] / area;
             const double basaltVol = in.crust.basalt[idx];
-            const double lidM = lithosphereDepthAt(in.lid, in.lithosphereM, idx);
-            if (!(felsicM > IntracratonicSagMinFelsicM) || !(basaltVol > 0.0) || !(lidM > 0.0)) continue;
-
-            const double felSedM = hasSed ? in.crust.sediment[idx] / area : 0.0;
-            const double basSedM = hasBasSed ? in.crust.basaltSediment[idx] / area : 0.0;
-            double sedM = 0.0, sedMassKgM2 = 0.0;
-            if (felSedM + basSedM > 0.0) {
-                const auto comp = petrology::compactSedimentColumn(felSedM, basSedM, 0.0);
-                sedM = comp.compactedThicknessM;
-                const double poreW = (hasAltered && area > 0.0)
-                    ? std::min(in.crust.alteredCrust[idx].sedimentPoreWater, comp.poreHeightM * area) / area
-                    : 0.0;
-                sedMassKgM2 = comp.solidMassKgM2 + poreW * physics::LiquidEquivalentDensity;
+            if (!(craton > IntracratonicSagMinKeel) || !(felsicM > IntracratonicSagMinFelsicM)
+                || !(basaltVol > 0.0) || !(lidM > 0.0)) {
+                if (anomaly0 > 0.0) decayUnderplate(lidM);
+                continue;
             }
+
+            const auto sed = compactedSedimentAt(in.crust, idx, area);
             const double existingGranulite = hasAltered ? in.crust.alteredCrust[idx].granulite : 0.0;
             const double totalMaficM = (basaltVol + existingGranulite) / area;
-            const double basaltBotM = sedM + felsicM + totalMaficM;
+            const double basaltBotM = sed.compactedThicknessM + felsicM + totalMaficM;
+            const double avgAnomalyK = decayUnderplate(std::max(basaltBotM, lidM));
             const double surfPa = hasElev
                 ? ocean::surfaceOverburden(in.surfacePressurePa, in.ocean, grid.area, in.elevation,
                                            in.freshwaterCellM3, in.freshwaterLevel, idx)
                 : in.surfacePressurePa;
-            const double basaltTopPa = surfPa + physics::Gravity * (sedMassKgM2 + felsicM * petrology::FelsicDensity);
+            const double basaltTopPa = surfPa + physics::Gravity * (sed.solidMassKgM2 + sed.poreWaterMassKgM2 + felsicM * petrology::FelsicDensity);
             const double mohoPa = basaltTopPa + physics::Gravity * totalMaficM * petrology::BasaltDensity;
             if (!(mohoPa > GreenRingwoodGarnetInPa)) continue;
 
@@ -176,16 +179,7 @@ void stepIntracratonicSag(const CrustExchangeInput& in, double seconds, double r
             const double lidBaseK = std::min(petrology::PrimordialSolidusK, std::max(surfaceK, ambientK));
             double mohoK = conductiveGeothermAt(
                 basaltBotM, lidM, felsicM, surfaceK, lidBaseK, crustalRadiogenicProductionWm3(radScale, craton));
-            // Transient mafic-sill underplating / failed-rift thermal decay on the lithospheric
-            // diffusion timescale L^2 / (pi^2 * kappa) (~70-130 Myr; Kaminski & Jaupart 2000; Sleep 2009).
-            const double sagScaleM = std::max(basaltBotM, lidM);
-            const double tauLithSec = (sagScaleM * sagScaleM)
-                / (std::numbers::pi * std::numbers::pi * mantle::SilicateThermalDiffusivity);
-            if (hasMeltTime && in.crust.meltTime[idx] > 0.0f && in.ageYears >= double(in.crust.meltTime[idx])) {
-                const double elapsedSec = (in.ageYears - double(in.crust.meltTime[idx])) * astronomy::JulianYear;
-                mohoK = std::min(lidBaseK, mohoK + std::max(0.0, lidBaseK - mohoK)
-                    * core::approx::exp(-elapsedSec / std::max(1.0, tauLithSec)));
-            }
+            if (avgAnomalyK > 0.0) mohoK = std::min(lidBaseK, mohoK + avgAnomalyK);
 
             double hydFrac = 0.0;
             bool shallowHyd = false;

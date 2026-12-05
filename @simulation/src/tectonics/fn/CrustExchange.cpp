@@ -38,6 +38,7 @@ void remeltOpenCrust(const RemeltCrustContext& ctx) {
         if (ctx.tectonics.faultPlasticSlipM.size() == ctx.crust.basalt.size())
             ctx.tectonics.faultPlasticSlipM[i] = 0.0f;
         if (!ctx.crust.cratonKeel.empty()) ctx.crust.cratonKeel[i] = 0.0f;
+        if (!ctx.crust.underplateAnomalyK.empty()) ctx.crust.underplateAnomalyK[i] = 0.0f;
     }
     ctx.interiorBasalt += returnedBasalt;
     ctx.interiorFelsic += returnedFelsic;
@@ -48,7 +49,7 @@ void exchangeCrust(const CrustExchangeInput& in, double dtYears, core::Workers* 
     const grid::IcoGrid& grid = in.grid;
     const int n = grid.cells;
     const double seconds = dtYears * astronomy::JulianYear;
-    const bool liquidSurface = in.ocean.surfaceWater > 0.0 && in.surfaceKelvin < in.boilingKelvin;
+    const bool liquidSurface = in.surfaceKelvin < in.boilingKelvin;
     const CrustExchangeContext ctx{
         .dtYears = dtYears,
         .seconds = seconds,
@@ -57,7 +58,7 @@ void exchangeCrust(const CrustExchangeInput& in, double dtYears, core::Workers* 
         .hasAltered = !in.crust.alteredCrust.empty(),
         .hasMantleTemp = !in.mantleTemp.empty(),
         .hasDamage = !in.tectonics.damage.empty(),
-        .placeWater = liquidSurface && !in.ocean.marineCellM3.empty(),
+        .placeWater = liquidSurface && (!in.ocean.marineCellM3.empty() || !in.freshwaterCellM3.empty()),
     };
 
     const int blockSize = n <= 8192 ? 256 : 1024;

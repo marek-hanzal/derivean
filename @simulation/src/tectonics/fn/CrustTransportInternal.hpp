@@ -34,6 +34,7 @@ struct TransportFeatures {
     bool hasFelsicGrainShares{};
     bool hasBasaltGrainShares{};
     bool hasReactiveCa{};
+    bool hasUnderplate{};
 };
 
 struct StrataShipFracs {
@@ -146,6 +147,8 @@ struct CrustTransportWorkspace {
     std::vector<std::array<double, 4>> remFelsicGrainVol, shippedFelsicGrainVol;
     std::vector<std::array<double, 4>> stateBasaltGrainVol, nextStateBasaltGrainVol;
     std::vector<std::array<double, 4>> remBasaltGrainVol, shippedBasaltGrainVol;
+    std::vector<double> stateUnderplateMoment, nextStateUnderplateMoment;
+    std::vector<double> remUnderplateMoment, shippedUnderplateMoment;
     std::vector<uint8_t> edgeHasMelt;
     std::vector<double> outflow;
     std::vector<Sweep> sweeps;

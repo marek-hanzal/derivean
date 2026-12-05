@@ -47,6 +47,7 @@ void emplaceHeatPipesBlock(const HeatPipesContext& ctx, int begin, int end,
             transfer.waterToMantle += hot.intrusion.water + hot.lava.water + hot.felsic.water;
             transfer.carbonToMantle += hot.intrusion.carbonMol + hot.lava.carbonMol + hot.felsic.carbonMol;
             hot = {};
+            if (!ctx.crust.underplateAnomalyK.empty()) ctx.crust.underplateAnomalyK[i] = 0.0f;
             continue;
         }
         const double area = grid.area[i];
@@ -197,6 +198,8 @@ void emplaceHeatPipesBlock(const HeatPipesContext& ctx, int begin, int end,
                                   emplacementDepth, coverMass, felsicCover, sedimentCover, surfacePressure,
                                   alteration, transfer, waterAtVent);
         drainSubLidMagma(hot, area, depth, transfer);
+        recordUnderplateThermalAnomaly(ctx, i, area, depth, localSurface, std::max(anomaly, plumeHit.excessKelvin),
+                                       crystallizedIntrusion.volume + fracOut.earlyMaficCumulate, hot.intrusion.volume, alteration);
         transfer.waterInMagma += hot.intrusion.water + hot.lava.water + hot.felsic.water;
         transfer.carbonInMagma += hot.intrusion.carbonMol + hot.lava.carbonMol + hot.felsic.carbonMol;
         transfer.molten |= hot.intrusion.volume > 0.0 || hot.lava.volume > 0.0 || hot.felsic.volume > 0.0;

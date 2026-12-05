@@ -213,6 +213,24 @@ void shipColumn(const grid::IcoGrid& mesh, const CrustTransportGeometry& geometr
     if (feat.hasBasaltGrainShares)
         shipSpeciesGrainVol(idx, out, outBuf, BasaltSediment, stock[BasaltSediment], rem.stock[BasaltSediment],
                             ws.stateBasaltGrainVol, ws.remBasaltGrainVol, ws.shippedBasaltGrainVol);
+    if (feat.hasUnderplate) {
+        double remUp = ws.stateUnderplateMoment[idx];
+        const double donorBasalt = stock[Basalt];
+        if (donorBasalt > 0.0 && remUp > 0.0) {
+            const double invBasalt = 1.0 / donorBasalt;
+            for (int o = 0; o < out.count; ++o) {
+                const double partBasalt = outBuf[o].stock[Basalt];
+                const double frac = partBasalt > 0.0 ? std::min(1.0, partBasalt * invBasalt) : 0.0;
+                const double upPart = std::min(remUp, ws.stateUnderplateMoment[idx] * frac);
+                ws.shippedUnderplateMoment[std::size_t(out.edge[o])] = upPart;
+                remUp -= upPart;
+            }
+        } else {
+            remUp = 0.0;
+            for (int o = 0; o < out.count; ++o) ws.shippedUnderplateMoment[std::size_t(out.edge[o])] = 0.0;
+        }
+        ws.remUnderplateMoment[idx] = remUp;
+    }
     ws.remCore[idx] = rem;
     for (int o = 0; o < out.count; ++o) ws.shippedCore[std::size_t(out.edge[o])] = outBuf[o];
     if (hasFabric) shipFabricColumn(idx, out, col, rem, outBuf, donorSupport, remSupport, hasLid, ws);

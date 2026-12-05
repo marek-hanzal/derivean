@@ -82,8 +82,10 @@ bool moveCrust(const CrustTransportContext& ctx, std::span<const double> flux, d
     if (fastest == 0.0 || dtYears == 0.0) {
         const bool hasFault = ctx.tectonics.faultPlasticSlipM.size() == count;
         const bool hasFabric = ctx.tectonics.fabric.cells.size() == count;
+        const bool hasUnderplate = ctx.crust.underplateAnomalyK.size() == count;
         for (std::size_t i = 0; i < count; ++i) {
             ctx.crust.crustAge[i] = ctx.crust.basalt[i] > 0.0 ? float(ctx.crust.crustAge[i] + dtYears) : 0.0f;
+            if (hasUnderplate && !(ctx.crust.basalt[i] > 0.0)) ctx.crust.underplateAnomalyK[i] = 0.0f;
             const bool hasSupport = hasLid ? ctx.lid.solidLid[i] > 0.0f : ctx.crust.felsic[i] + ctx.crust.basalt[i] > 0.0;
             if (!hasSupport) {
                 ctx.tectonics.damage[i] = 0.0f;
@@ -119,6 +121,8 @@ bool moveCrust(const CrustTransportContext& ctx, std::span<const double> flux, d
         .hasFelsicGrainShares = ctx.crust.surfaceGrainShares.size() == count,
         .hasBasaltGrainShares = ctx.crust.basaltSurfaceGrainShares.size() == count,
         .hasReactiveCa = ctx.reactiveSeafloorCaCellMol != nullptr && ctx.reactiveSeafloorCaCellMol->size() == count,
+        .hasUnderplate = ctx.crust.underplateAnomalyK.size() == count
+            && std::ranges::any_of(ctx.crust.underplateAnomalyK, [](float v) { return v > 0.0f; }),
     };
     std::array<std::size_t, CoreHostCount> activeCoreHosts{};
     std::size_t activeCoreCount = 0;
@@ -165,6 +169,7 @@ bool moveCrust(const CrustTransportContext& ctx, std::span<const double> flux, d
                 }
                 if (feat.hasFelsicGrainShares) ws.stateFelsicGrainVol.swap(ws.nextStateFelsicGrainVol);
                 if (feat.hasBasaltGrainShares) ws.stateBasaltGrainVol.swap(ws.nextStateBasaltGrainVol);
+                if (feat.hasUnderplate) ws.stateUnderplateMoment.swap(ws.nextStateUnderplateMoment);
                 if (feat.hasMelt) {
                     ws.stateMelt.swap(ws.nextStateMelt);
                     ws.cellHasMelt.swap(ws.nextCellHasMelt);

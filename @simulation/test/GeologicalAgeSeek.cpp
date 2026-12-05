@@ -3109,6 +3109,7 @@ PlanetStateHash128 computeFullPlanetHash(const planet::Planet& p) {
     h.vecPod(p.crust.cratonKeel);
     h.vecPod(p.crust.crustAge);
     h.vecPod(p.crust.meltTime);
+    h.vecPod(p.crust.underplateAnomalyK);
     h.vecPod(p.crust.magmaShare);
     h.vecPod(p.crust.basement);
     h.vecPod(p.crust.crust);

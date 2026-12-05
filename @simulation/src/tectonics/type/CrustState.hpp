@@ -21,7 +21,8 @@ struct CrustState {
     std::vector<petrology::Basement> basement;
     std::vector<float> crust;               // m total crust thickness (felsic + basalt + sediment) / area
     std::vector<float> crustAge;            // yr since ridge/magma resurfacing
-    std::vector<float> meltTime;            // yr of last magmatic event
+    std::vector<float> meltTime;            // yr of last extrusive/surface magmatic event
+    std::vector<float> underplateAnomalyK;  // K transient lower-crustal thermal excess from intrusive mafic underplating (Baird et al. 1995)
     std::vector<float> magmaShare;          // 0..1 surface molten fraction (1.0 in Hadean magma ocean)
     std::vector<float> geotherm;            // K/m crustal geothermal gradient
     std::vector<float> digFloor;            // m below surface (physical brittle-ductile limit)

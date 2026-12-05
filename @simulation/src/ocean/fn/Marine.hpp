@@ -41,10 +41,10 @@ double withdrawLiquid(std::span<double> stock, std::span<const double> weights, 
 // its position in the liquid inventory before the next hydraulic equilibrium.
 inline void placeSurfaceWater(OceanState& ocean, std::vector<double>& freshwaterCellM3,
                               double& freshwaterVolume, size_t cell, double volume) {
-    if (volume <= 0.0 || ocean.marineCellM3.empty()) return;
-    if (ocean.marineCellM3[cell] > 0.0) {
+    if (volume <= 0.0) return;
+    if (!ocean.marineCellM3.empty() && ocean.marineCellM3[cell] > 0.0) {
         ocean.marineCellM3[cell] += volume;
-    } else {
+    } else if (!ocean.marineCellM3.empty() || !freshwaterCellM3.empty()) {
         if (freshwaterCellM3.empty()) freshwaterCellM3.resize(ocean.marineCellM3.size());
         freshwaterCellM3[cell] += volume;
         freshwaterVolume += volume;

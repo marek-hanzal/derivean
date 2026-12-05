@@ -1,10 +1,13 @@
 #include "magmatism/fn/HeatPipesInternal.hpp"
 
+#include "mantle/fn/Mantle.hpp"
 #include "petrology/constant/Crust.hpp"
 #include "petrology/constant/Silicate.hpp"
 #include "petrology/fn/CrustHydration.hpp"
 #include "petrology/fn/MagmaticWater.hpp"
 #include "physics/constant/Earth.hpp"
+#include "tectonics/fn/ColumnLoad.hpp"
+#include "tectonics/fn/CrustCut.hpp"
 #include "tectonics/fn/CrustWater.hpp"
 #include "tectonics/type/CrustState.hpp"
 
@@ -102,6 +105,35 @@ void exsolveAndCommitCellMagma(
             transfer.waterCrystallized += crystallizedLava.water + crystallizedIntrusion.water;
         }
     }
+}
+
+void recordUnderplateThermalAnomaly(
+    const HeatPipesContext& ctx, int cell, double area, double depth,
+    double localSurface, double mantleAnomalyK, double intrusiveAddedVol,
+    double remainingIntrusionVol, const tectonics::CrustAlteration* alteration) {
+    if (ctx.crust.underplateAnomalyK.empty() || !(area > 0.0)) return;
+    const std::size_t idx = std::size_t(cell);
+    const double intrusiveVol = std::max(0.0, intrusiveAddedVol) + std::max(0.0, remainingIntrusionVol);
+    if (!(intrusiveVol > 0.0) || !(depth > 0.0)) return;
+    // Mafic-sill underplating injects a lower-crustal thermal anomaly toward the solidus/adiabat
+    // (Baird et al. 1995; Kaminski & Jaupart 2000; Sleep 2009, credits/planet.md) independently
+    // of surface extrusion (`meltTime`), weighted by newly emplaced / molten intrusive share.
+    const double ambientK = ctx.mantlePotentialKelvin + mantleAnomalyK;
+    const double lidBaseK = std::min(petrology::PrimordialSolidusK, std::max(localSurface, ambientK));
+    const double craton = tectonics::cratonShareAt(ctx.crust, idx);
+    const double radScale = mantle::radiogenicHeatAt(ctx.ageYears);
+    const double felsicM = ctx.crust.felsic[idx] / area;
+    const double sedM = tectonics::sedimentVolume(ctx.crust, idx) / area;
+    const double granM = alteration ? (alteration->granulite / area) : 0.0;
+    const double basaltBotM = sedM + felsicM + ctx.crust.basalt[idx] / area + granM;
+    const double mohoEqK = tectonics::conductiveGeothermAt(
+        basaltBotM, depth, felsicM, localSurface, lidBaseK,
+        tectonics::crustalRadiogenicProductionWm3(radScale, craton));
+    const double maxExcessK = std::max(0.0, lidBaseK - mohoEqK);
+    const double denomVol = ctx.crust.basalt[idx] + std::max(0.0, remainingIntrusionVol);
+    const double share = denomVol > 0.0 ? std::clamp(intrusiveVol / denomVol, 0.0, 1.0) : 0.0;
+    const double priorK = std::max(0.0, double(ctx.crust.underplateAnomalyK[idx]));
+    ctx.crust.underplateAnomalyK[idx] = float(std::min(maxExcessK, priorK * (1.0 - share) + maxExcessK * share));
 }
 
 } // namespace derivean::magmatism

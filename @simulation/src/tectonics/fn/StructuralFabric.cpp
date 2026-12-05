@@ -228,18 +228,23 @@ void updateStructuralFabric(const TectonicsContext& ctx, double dtYears,
             constexpr double FoldBeltRampWidthM = 100'000.0;
             const double tiltRad = (cellThrust + cellNormal) > 0.0
                 ? std::clamp((cellThrust + 0.5 * cellNormal) / FoldBeltRampWidthM, 0.0, 0.35) : 0.0;
-            updateStratigraphicBurialAndDiagenesis(cell, ctx.surfaceKelvin, geotherm, ctx.surfacePressurePa, tiltRad, tiltStrike, dt);
-
-            if (bestActiveBnd != BoundaryClass::None) cell.boundary = bestActiveBnd;
-            else if (cell.boundary == BoundaryClass::None && bestFossilBnd != BoundaryClass::None) cell.boundary = bestFossilBnd;
+            const auto sedComp = compactedSedimentAt(ctx.crust, idx, area);
+            const double poreSat = (sedComp.poreHeightM > 0.0 && !ctx.crust.alteredCrust.empty() && area > 0.0)
+                ? std::clamp(ctx.crust.alteredCrust[idx].sedimentPoreWater / (sedComp.poreHeightM * area), 0.0, 1.0) : 0.0;
+            updateStratigraphicBurialAndDiagenesis(cell, ctx.surfaceKelvin, geotherm, ctx.surfacePressurePa, tiltRad, tiltStrike, dt, poreSat);
+            const double felM = (hasFelsic && area > 0.0) ? (ctx.crust.felsic[idx] / area) : 0.0;
+            const double dmg = ctx.tectonics.damage.size() == nCells ? double(ctx.tectonics.damage[idx]) : 0.0;
+            const double lidM = ctx.lid.solidLid.size() == nCells ? double(ctx.lid.solidLid[idx]) : 0.0;
+            const bool qualifiesPa = qualifiesForPullApartBasin(lidM, felM, dmg);
+            const auto gatePa = [&](BoundaryClass b) { return (b == BoundaryClass::PullApart && !qualifiesPa) ? BoundaryClass::Transform : b; };
+            if (bestActiveBnd != BoundaryClass::None) cell.boundary = gatePa(bestActiveBnd);
+            else if (cell.boundary == BoundaryClass::None && bestFossilBnd != BoundaryClass::None) cell.boundary = gatePa(bestFossilBnd);
             else if (cell.boundary == BoundaryClass::ActiveTrench && bestFossilBnd == BoundaryClass::Suture) cell.boundary = BoundaryClass::Suture;
             if (ctx.lid.shearRate.size() == nCells && ctx.lid.divergence.size() == nCells
-                && transtensionIntensity(double(ctx.lid.shearRate[idx]), double(ctx.lid.divergence[idx])) > 0.0) {
+                && pullApartBasinIntensity(lidM, felM, dmg, double(ctx.lid.shearRate[idx]), double(ctx.lid.divergence[idx])) > 0.0)
                 cell.boundary = BoundaryClass::PullApart;
-            }
-            classifyCellRegimeBasementAndFacies(ctx, idx, dt, jamM,
-                                                activeClosing, activeOpening, activeTransform, passiveOceanNb,
-                                                bestActiveBnd != BoundaryClass::None ? bestActiveBnd : bestFossilBnd, cell);
+            classifyCellRegimeBasementAndFacies(ctx, idx, dt, jamM, activeClosing, activeOpening, activeTransform, passiveOceanNb,
+                                                gatePa(bestActiveBnd != BoundaryClass::None ? bestActiveBnd : bestFossilBnd), cell);
         }
     };
     if (workers && grid.cells >= 2048) workers->parallelFor(grid.cells, updateCells, 512);

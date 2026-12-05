@@ -93,6 +93,7 @@ Planet evolvePlanet(uint64_t seed, double time, grid::PlanetaryGridSpec gridSpec
     planet.crust.basaltSediment.assign(n, 0.0);
     planet.crust.crustAge.assign(n, 0.0f);
     planet.crust.meltTime.assign(n, 0.0f);
+    planet.crust.underplateAnomalyK.assign(n, 0.0f);
     planet.crust.magmaShare.assign(n, 1.0f);
     planet.lid.viscosity.assign(n, 1.0f);
     planet.lid.velocity.assign(n, geometry::Vec3{});

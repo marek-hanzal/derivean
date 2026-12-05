@@ -148,6 +148,11 @@ void exsolveAndCommitCellMagma(
     double coverMass, double felsicCover, double sedimentCover, double surfacePressure,
     tectonics::CrustAlteration* alteration, MeltTransfer& transfer, std::vector<double>& waterAtVent);
 
+void recordUnderplateThermalAnomaly(
+    const HeatPipesContext& ctx, int cell, double area, double depth,
+    double localSurface, double mantleAnomalyK, double intrusiveAddedVol,
+    double remainingIntrusionVol, const tectonics::CrustAlteration* alteration);
+
 void emplaceHeatPipesBlock(const HeatPipesContext& ctx, int begin, int end,
                            std::span<const MeltSupply> arrival, std::span<const double> arcWaterAbsorbed,
                            double fraction, double waterPerSourceVolume, double carbonPerSourceVolume,

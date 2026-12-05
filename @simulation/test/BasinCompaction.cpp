@@ -4,11 +4,16 @@
 #include "core/service/Workers.hpp"
 #include "grid/type/IcoGrid.hpp"
 #include "hydrology/fn/Rivers.hpp"
+#include "isostasy/fn/SurfaceElevation.hpp"
+#include "magmatism/fn/HeatPipes.hpp"
 #include "mantle/constant/Mantle.hpp"
+#include "ocean/constant/SeaLevel.hpp"
 #include "ocean/fn/SeaLevel.hpp"
 #include "petrology/constant/Crust.hpp"
 #include "petrology/fn/SedimentCompaction.hpp"
+#include "physics/constant/Earth.hpp"
 #include "physics/constant/Water.hpp"
+#include "planet/fn/Checkpoint.hpp"
 #include "planet/fn/DeepEarthContext.hpp"
 #include "planet/fn/Planet.hpp"
 #include "planet/fn/PlanetWater.hpp"
@@ -18,6 +23,8 @@
 #include "tectonics/fn/Crust.hpp"
 #include "tectonics/fn/CrustCut.hpp"
 #include "tectonics/fn/CrustWater.hpp"
+#include "tectonics/fn/GeologicalMemory.hpp"
+#include "tectonics/fn/StructuralFabric.hpp"
 #include "tectonics/type/SurfaceExchange.hpp"
 
 #include <algorithm>
@@ -323,6 +330,7 @@ void checkIntracratonicSagBasin() {
         p.lid.solidLid.assign(n, 160'000.0f);
         p.crust.cratonKeel.assign(n, 0.8f);
         p.crust.meltTime.assign(n, 0.0f);
+        p.crust.underplateAnomalyK.assign(n, 0.0f);
         p.climate.surfaceKelvin = 288.0;
         p.state.surfaceThermalResponse = 0.0;
         p.state.mantlePotentialKelvin = 1480.0;
@@ -337,8 +345,8 @@ void checkIntracratonicSagBasin() {
         if (underplateBasaltM > 0.0) {
             p.crust.basalt[0] = underplateBasaltM * a0;
             p.ledger.interiorBasalt -= p.crust.basalt[0];
-            // Emplaced mafic sill underplate at t = 2.0 Gyr with trace catalytic water (~0.2 wt%).
-            p.crust.meltTime[0] = float(p.time);
+            // Emplaced mafic sill underplate thermal anomaly with trace catalytic water (~0.2 wt%).
+            p.crust.underplateAnomalyK[0] = 750.0f;
             const double w = p.crust.basalt[0] * (petrology::BasaltDensity / physics::LiquidEquivalentDensity) * 0.002;
             p.crust.alteredCrust[0].buriedWater = w;
             p.ledger.boundWater += w;
@@ -396,7 +404,7 @@ void checkIntracratonicSagBasin() {
         const double bVol = 10'000.0 * parSerial.grid->area[i];
         parSerial.crust.basalt[i] = bVol;
         parSerial.ledger.interiorBasalt -= bVol;
-        parSerial.crust.meltTime[i] = float(parSerial.time);
+        parSerial.crust.underplateAnomalyK[i] = 750.0f;
         const double w = bVol * (petrology::BasaltDensity / physics::LiquidEquivalentDensity) * 0.002;
         parSerial.crust.alteredCrust[i].buriedWater = w;
         parSerial.ledger.boundWater += w;
@@ -614,6 +622,379 @@ void checkDeepBurialDiagenesisStability() {
               << ", waterErr=" << planet::waterBudgetError(p) << '\n';
 }
 
+void checkPureIntrusiveUnderplatingEndToEnd() {
+    // Issue #48 Audit Finding 1 (Baird et al. 1995): pure intrusive underplating (zero eruption,
+    // meltTime untouched) must start its own lower-crustal thermal relaxation through emplacement,
+    // crust exchange, basin subsidence, and flexural topography without manually seeding meltTime.
+    auto p = planet::evolvePlanet(42, 0.0, grid::PlanetaryGridSpec::fromLevels(2, 2, 4));
+    const std::size_t n = std::size_t(p.grid->cells);
+    const double a0 = p.grid->area[0];
+    p.time = 2.0e9;
+    p.state.magmaOceanClosed = true;
+    p.state.lithosphereM = 150'000.0;
+    p.lid.solidLid.assign(n, 150'000.0f);
+    p.crust.cratonKeel.assign(n, 0.8f);
+    p.crust.meltTime.assign(n, 0.0f);
+    p.crust.underplateAnomalyK.assign(n, 0.0f);
+    p.crust.primordialMafic.clear();
+    p.climate.surfaceKelvin = 288.0;
+    p.state.surfaceThermalResponse = 0.0;
+    p.state.mantlePotentialKelvin = 1480.0;
+    p.state.mantleHeatFlux = 0.25;
+    p.state.cmbHeatFlux = 0.25;
+    std::fill(p.mantle.temp.begin(), p.mantle.temp.end(), 0.0f);
+    std::fill(p.mantle.divergence.begin(), p.mantle.divergence.end(), 0.0f);
+    p.crust.alteredCrust.assign(n, {});
+    for (std::size_t i = 0; i < n; ++i) {
+        const double a = p.grid->area[i];
+        p.crust.felsic[i] = 35'000.0 * a;
+        p.crust.basalt[i] = 0.0;
+        p.ledger.initialFelsic += p.crust.felsic[i];
+    }
+    p.ledger.interiorBasalt = p.ledger.initialBasalt;
+    // Supply realistic mantle water (~0.05 wt% bulk, ~1.2 ocean masses) so mafic melt carries
+    // catalytic H2O while stalling intrusively inside the thick cold cratonic lid.
+    p.ledger.trappedWater = 2.0e18;
+    p.ledger.dissolvedWater = 0.0;
+    p.ocean.surfaceWater = 0.0;
+    p.ledger.boundWater = 0.0;
+    p.ledger.magmaticWater = 0.0;
+    p.ledger.waterInventory = p.ledger.trappedWater;
+    // Localized sub-cratonic convective mantle upwelling beneath cell 0 (no focused LIP dike swarm):
+    // decompression melt stalls intrusively beneath the thick cold cratonic lid (0 eruption).
+    p.mantle.plumes.clear();
+    const auto& mb = p.mantle.spectralBasis();
+    const geometry::Vec3 c0Dir = p.grid->centre[0];
+    for (int j = 0; j < mb.nLat; ++j) {
+        const double cosLat = mb.cosLat[std::size_t(j)];
+        for (int i = 0; i < mb.nLon; ++i) {
+            const geometry::Vec3 u{cosLat * mb.cosLon[std::size_t(i)], cosLat * mb.sinLon[std::size_t(i)], mb.mu[std::size_t(j)]};
+            const double ang = std::acos(std::clamp(dot(u, c0Dir), -1.0, 1.0));
+            const double w = core::exact::exp(-0.5 * (ang / 0.18) * (ang / 0.18));
+            const std::size_t k = std::size_t(j) * std::size_t(mb.nLon) + std::size_t(i);
+            p.mantle.temp[k] = float(380.0 * w);
+            p.mantle.divergence[k] = float(2.5e-7 * w);
+        }
+    }
+
+    // Emplacement phase: pure intrusive underplating with zero eruption.
+    const double eruptedBefore = p.ledger.erupted;
+    for (int step = 0; step < 12; ++step) {
+        auto hpCtx = planet::planetHeatPipesContext(p);
+        const auto hpRes = magmatism::stepHeatPipes(hpCtx, 1.0e6);
+        planet::applyHeatPipeResult(p, hpRes);
+        p.time += 1.0e6;
+    }
+    std::fill(p.mantle.temp.begin(), p.mantle.temp.end(), 0.0f);
+    std::fill(p.mantle.divergence.begin(), p.mantle.divergence.end(), 0.0f);
+    // Crystallize any remaining molten intrusion while mantle upwelling is off.
+    for (int step = 0; step < 4; ++step) {
+        auto hpCtx = planet::planetHeatPipesContext(p);
+        const auto hpRes = magmatism::stepHeatPipes(hpCtx, 1.0e6);
+        planet::applyHeatPipeResult(p, hpRes);
+        p.time += 1.0e6;
+    }
+
+    const double emplacedBasaltM = p.crust.basalt[0] / a0;
+    const float initUnderplateK = p.crust.underplateAnomalyK[0];
+    require(p.ledger.erupted == eruptedBefore && p.crust.meltTime[0] == 0.0f,
+            "pure intrusive underplating under thick craton must have zero eruption and leave meltTime untouched");
+    require(emplacedBasaltM > 3'000.0 && initUnderplateK > 200.0f,
+            "pure intrusive emplacement must build lower-crustal basalt and seed underplateAnomalyK directly");
+
+    // Checkpoint round-trip must preserve underplateAnomalyK bit-for-bit.
+    const auto bytes = planet::serializePlanet(p);
+    const auto reloaded = planet::deserializePlanet(bytes);
+    require(reloaded.has_value()
+            && reloaded->crust.underplateAnomalyK.size() == n
+            && reloaded->crust.underplateAnomalyK[0] == p.crust.underplateAnomalyK[0],
+            "checkpoint round-trip must preserve crust.underplateAnomalyK bit-exact");
+
+    // Negative control: identical craton with same basalt and an unrelated surface meltTime stamp
+    // but zero underplateAnomalyK must NOT receive thermal-anomaly sag heating.
+    auto staleMeltCtrl = p;
+    staleMeltCtrl.crust.underplateAnomalyK.assign(n, 0.0f);
+    staleMeltCtrl.crust.meltTime[0] = float(staleMeltCtrl.time);
+
+    // Measure baseline flexural elevation right after emplacement, then relax over 100 Myr.
+    const auto flexBefore = isostasy::updateElevation(planet::planetElevationContext(p));
+    require(flexBefore.converged, "pre-sag flexural elevation solve must converge");
+    const double elevBeforeSag = double(p.topography.elevation[0]);
+    const double airyBeforeSag = tectonics::columnLoadAt(planet::planetColumnLoadView(p), 0).airyM;
+    const double residueBeforeSag = p.crust.alteredCrust[0].residue;
+
+    float prevAnomalyK = p.crust.underplateAnomalyK[0];
+    for (int step = 0; step < 10; ++step) {
+        p.time += 10.0e6;
+        staleMeltCtrl.time += 10.0e6;
+        tectonics::exchangeCrust(planet::planetCrustExchangeInput(p), 10.0e6);
+        tectonics::exchangeCrust(planet::planetCrustExchangeInput(staleMeltCtrl), 10.0e6);
+        require(p.crust.underplateAnomalyK[0] < prevAnomalyK,
+                "underplateAnomalyK must decay monotonically on lithospheric diffusion timescale");
+        prevAnomalyK = p.crust.underplateAnomalyK[0];
+    }
+    const auto flexAfter = isostasy::updateElevation(planet::planetElevationContext(p));
+    require(flexAfter.converged, "post-sag flexural elevation solve must converge");
+    const double elevAfterSag = double(p.topography.elevation[0]);
+    const double airyAfterSag = tectonics::columnLoadAt(planet::planetColumnLoadView(p), 0).airyM;
+    const double granM = p.crust.alteredCrust[0].granulite / a0;
+    const double ctrlGranM = staleMeltCtrl.crust.alteredCrust[0].granulite / a0;
+
+    require(granM > 1'000.0 && granM > 5.0 * ctrlGranM && p.crust.alteredCrust[0].residue <= residueBeforeSag + 1.0e-6,
+            "pure underplating thermal anomaly drives garnet-granulite sag (no new eclogite residue) while unrelated meltTime alone does not");
+    require(airyBeforeSag - airyAfterSag > 75.0 && elevBeforeSag - elevAfterSag > 50.0,
+            "pure intrusive underplating produces real Airy and flexural basin subsidence");
+    require(tectonics::rockBudgetError(planet::planetRockBudgetInput(p)) < 1.0e-12
+            && planet::waterBudgetError(p) < 1.0e-12,
+            "end-to-end pure underplating -> sag -> flexure conserves rock and water budgets to < 1e-12");
+
+    std::cout << "  Probe 6 (Pure intrusive underplating end-to-end): basalt=" << emplacedBasaltM
+              << " m, initAnomK=" << initUnderplateK << " -> " << p.crust.underplateAnomalyK[0]
+              << " K, granulite=" << granM << " m (ctrl=" << ctrlGranM
+              << " m), dElevFlex=" << (elevAfterSag - elevBeforeSag) << " m\n";
+}
+
+void checkFreshwaterBasinPoreUptakeAndClosure() {
+    // Issue #48 Audit Finding 2: isolated freshwater lake (100 m over 500 m solid sediment, zero
+    // initial pore water) must debit the lake for pore uptake without triggering marine basalt
+    // hydration, expel excess pore water back to freshwater on compaction/burial, and close total water.
+    auto p = planet::evolvePlanet(42, 0.0, grid::PlanetaryGridSpec::fromLevels(1, 1, 3));
+    const std::size_t n = std::size_t(p.grid->cells);
+    const double area = p.grid->area[0];
+    p.lid.solidLid.assign(n, 90'000.0f);
+    p.climate.surfaceKelvin = 290.0;
+    p.state.surfaceThermalResponse = 0.0;
+    p.state.surfacePressurePa = 101325.0;
+    p.state.boilingKelvin = 373.15;
+    p.topography.elevation.assign(n, 500.0f);
+    p.topography.elevation[0] = 100.0f;
+
+    // 500 m solid felsic sediment + 5 km basalt under 100 m isolated freshwater lake, zero ocean.
+    p.crust.sediment[0] = 500.0 * area;
+    p.crust.basalt[0] = 5'000.0 * area;
+    p.ledger.initialFelsic += p.crust.sediment[0];
+    p.ledger.interiorBasalt -= p.crust.basalt[0];
+    p.crust.alteredCrust.clear();
+    p.ocean.seaLevel = ocean::DryWaterLevel;
+    p.ocean.oceanWet.assign(n, 0);
+    p.ocean.marineCellM3.assign(n, 0.0);
+    p.ocean.marinePoolLevel.assign(n, ocean::DryWaterLevel);
+    const double lakeVol = 100.0 * area;
+    p.hydrology.freshwaterCellM3.assign(n, 0.0);
+    p.hydrology.freshwaterCellM3[0] = lakeVol;
+    p.hydrology.freshwaterLevel.assign(n, ocean::DryWaterLevel);
+    p.hydrology.freshwaterLevel[0] = double(p.topography.elevation[0]) + 100.0;
+    p.hydrology.freshwaterVolume = lakeVol;
+    p.ocean.surfaceWater = lakeVol;
+    p.ledger.waterInventory = lakeVol;
+    p.ledger.boundWater = 0.0;
+    p.ledger.dissolvedWater = 0.0;
+
+    // Step 1: freshwater uptake into sediment pores (capped by 100 m available lake stock; pore cap ~422 m).
+    tectonics::stepCrustWater(planet::planetCrustWaterContext(p), 1.0e5);
+    require(!p.crust.alteredCrust.empty()
+            && std::abs(p.crust.alteredCrust[0].sedimentPoreWater - lakeVol) <= 1.0e-9 * lakeVol
+            && p.crust.alteredCrust[0].shallowWater == 0.0
+            && p.crust.alteredCrust[0].buriedWater == 0.0,
+            "freshwater lake fills sedimentPoreWater up to local lake stock without triggering marine basalt hydration");
+    require(p.hydrology.freshwaterCellM3[0] == 0.0 && p.hydrology.freshwaterVolume == 0.0
+            && p.ocean.surfaceWater == 0.0 && p.ocean.marineCellM3[0] == 0.0,
+            "freshwater lake debit drains local lake cleanly with zero ocean contamination");
+    require(planet::waterBudgetError(p) < 1.0e-12,
+            "freshwater pore uptake preserves total water mass closure to < 1e-12");
+
+    // Step 2: compaction/lithification reduces pore cap below held 100 m -> excess returns to lake (not vapor or marine).
+    const double lithVol = 450.0 * area;
+    p.crust.sediment[0] -= lithVol;
+    p.crust.felsic[0] += lithVol;
+    const auto comp50 = petrology::compactSedimentColumn(50.0, 0.0, physics::LiquidEquivalentDensity);
+    tectonics::stepCrustWater(planet::planetCrustWaterContext(p), 1.0e5);
+    const double expectedReturned = lakeVol - comp50.poreHeightM * area;
+    require(expectedReturned > 40.0 * area
+            && std::abs(p.crust.alteredCrust[0].sedimentPoreWater - comp50.poreHeightM * area) <= 1.0e-9 * lakeVol
+            && std::abs(p.hydrology.freshwaterCellM3[0] - expectedReturned) <= 1.0e-9 * lakeVol
+            && std::abs(p.hydrology.freshwaterVolume - expectedReturned) <= 1.0e-9 * lakeVol
+            && std::abs(p.ocean.surfaceWater - expectedReturned) <= 1.0e-9 * lakeVol
+            && p.ocean.marineCellM3[0] == 0.0,
+            "compaction expels excess freshwater pore stock back to local freshwater lake without vapor/marine leak");
+    require(planet::waterBudgetError(p) < 1.0e-12 && tectonics::rockBudgetError(planet::planetRockBudgetInput(p)) < 1.0e-12,
+            "freshwater pore expulsion preserves exact water and rock closure to < 1e-12");
+
+    // Step 3: deeper isolated lake + deep burial diagenesis (> 4 km) through exchangeCrust expels back to lake.
+    const double extraFresh = 2'000.0 * area;
+    p.hydrology.freshwaterCellM3[0] += extraFresh;
+    p.hydrology.freshwaterVolume += extraFresh;
+    p.ocean.surfaceWater += extraFresh;
+    p.ledger.waterInventory += extraFresh;
+    const double addBurial = 6'950.0 * area; // brings sediment to 7000 m solid
+    p.crust.sediment[0] += addBurial;
+    p.ledger.initialFelsic += addBurial;
+    tectonics::stepCrustWater(planet::planetCrustWaterContext(p), 1.0e5);
+    const auto comp7km = petrology::compactSedimentColumn(7'000.0, 0.0, physics::LiquidEquivalentDensity);
+    require(std::abs(p.crust.alteredCrust[0].sedimentPoreWater - comp7km.poreHeightM * area) <= 1.0e-9 * comp7km.poreHeightM * area
+            && p.hydrology.freshwaterCellM3[0] > 100.0 * area,
+            "deeper freshwater basin saturates buried sediment column while retaining remaining lake stock");
+    const double freshBeforeDiag = p.hydrology.freshwaterCellM3[0];
+    tectonics::exchangeCrust(planet::planetCrustExchangeInput(p), 50.0e6);
+    require(p.hydrology.freshwaterCellM3[0] > freshBeforeDiag
+            && p.ocean.marineCellM3[0] == 0.0
+            && planet::waterBudgetError(p) < 1.0e-12
+            && tectonics::rockBudgetError(planet::planetRockBudgetInput(p)) < 1.0e-12,
+            "burial diagenesis under freshwater basin expels liberated pore water back to lake with < 1e-12 closure");
+
+    std::cout << "  Probe 7 (Freshwater basin pore uptake & closure): lake_drained=100 m, returned_compact="
+              << (expectedReturned / area) << " m, diag_lake_gain="
+              << ((p.hydrology.freshwaterCellM3[0] - freshBeforeDiag) / area)
+              << " m, waterErr=" << planet::waterBudgetError(p) << '\n';
+}
+
+void checkStratigraphicBurialGeometryAndStress() {
+    // Issue #48 Audit Finding 3 (Sclater & Christie 1980): solid-equivalent StratigraphicUnit::thicknessM
+    // must yield compacted geometric thickness h_geom = h_solid / (1 - phi), conserved grain + pore-water
+    // overburden stress, and matching geometric depth for temperature and cementation.
+    const double p0 = 101325.0;
+    const double ts = 288.0;
+    const double grad = 0.025;
+    auto makeColumn = []() {
+        tectonics::CellFabric cf{};
+        tectonics::depositStratigraphicUnit(cf, {
+            .unitId = 1, .lithology = tectonics::StratigraphicLithology::Hornfels,
+            .grainClass = tectonics::StratigraphicGrainClass::FelsicFine,
+            .depositionAgeYears = 1.0e8f, .thicknessM = 1.0, .porosity = 0.0f, .cementation = 0.9f,
+        });
+        tectonics::depositStratigraphicUnit(cf, {
+            .unitId = 2, .lithology = tectonics::StratigraphicLithology::Mudstone,
+            .grainClass = tectonics::StratigraphicGrainClass::FelsicFine,
+            .depositionAgeYears = 2.0e8f, .thicknessM = 100.0, .porosity = 0.5f, .cementation = 0.2f,
+        });
+        return cf;
+    };
+
+    // Saturated case: 100 m solid Mudstone (rho_g = 2720 kg/m^3) at phi = 0.5 -> h_geom = 200 m,
+    // h_pore = 100 m, layer mass = 100*2720 + 100*1000 = 372,000 kg/m^2, dP = 3.64932 MPa (~3.65 MPa).
+    auto satCf = makeColumn();
+    tectonics::updateStratigraphicBurialAndDiagenesis(satCf, ts, grad, p0, 0.0, {0, 1, 0}, 1.0e6, 1.0);
+    const auto& topSat = satCf.strata[1];
+    const auto& baseSat = satCf.strata[0];
+    const double expectedLoad1 = physics::Gravity * (100.0 * 2720.0 + 100.0 * physics::LiquidEquivalentDensity);
+    const double expectedLoad0 = physics::Gravity * (1.0 * 2750.0);
+    const double expectedPMid1 = p0 + 0.5 * expectedLoad1;
+    const double expectedPMid0 = p0 + expectedLoad1 + 0.5 * expectedLoad0;
+    const double expectedTMid1 = ts + grad * 100.0; // midpoint of 200 m geometric layer
+    const double expectedTMid0 = ts + grad * 200.5; // below 200 m geometric layer + 0.5 m
+    require(std::abs(double(topSat.porosity) - 0.5) < 1.0e-6,
+            "prior phi=0.5 below surface equilibrium (~0.536) is preserved irreversibly");
+    require(std::abs(double(topSat.peakPressurePa) - expectedPMid1) <= 1.0e-4 * expectedPMid1
+            && std::abs(double(baseSat.peakPressurePa) - expectedPMid0) <= 1.0e-4 * expectedPMid0,
+            "saturated 100 m solid / phi=0.5 layer must contribute full ~3.65 MPa overburden, not ~1.82 MPa");
+    require(std::abs(double(topSat.peakTempK) - expectedTMid1) < 1.0e-3
+            && std::abs(double(baseSat.peakTempK) - expectedTMid0) < 1.0e-3,
+            "burial temperature must use compacted geometric depth (100 m mid / 200.5 m base), not solid thickness");
+
+    // Dry-pore case: geometric depth stays 200 m while overburden reflects conserved solid grains only.
+    auto dryCf = makeColumn();
+    tectonics::updateStratigraphicBurialAndDiagenesis(dryCf, ts, grad, p0, 0.0, {0, 1, 0}, 1.0e6, 0.0);
+    const double expectedDryLoad1 = physics::Gravity * (100.0 * 2720.0);
+    const double expectedDryPMid0 = p0 + expectedDryLoad1 + 0.5 * expectedLoad0;
+    require(std::abs(double(dryCf.strata[0].peakPressurePa) - expectedDryPMid0) <= 1.0e-4 * expectedDryPMid0
+            && std::abs(double(dryCf.strata[0].peakTempK) - expectedTMid0) < 1.0e-3,
+            "dry pores preserve 200 m geometric burial depth while eliminating phantom pore-water mass");
+
+    // Fresh uncompacted 1000 m solid Mudstone matches exact Sclater & Christie (1980) column integral.
+    tectonics::CellFabric freshCf{};
+    tectonics::depositStratigraphicUnit(freshCf, {
+        .unitId = 3, .lithology = tectonics::StratigraphicLithology::Mudstone,
+        .grainClass = tectonics::StratigraphicGrainClass::FelsicFine,
+        .depositionAgeYears = 1.0e8f, .thicknessM = 1000.0, .porosity = 0.56f, .cementation = 0.15f,
+    });
+    tectonics::updateStratigraphicBurialAndDiagenesis(freshCf, ts, grad, p0, 0.0, {0, 1, 0}, 0.0, 1.0);
+    const auto eqRef = petrology::compactSedimentColumn(
+        1000.0, {petrology::ShalySandstoneSurfacePorosity, petrology::ShalySandstoneCompactionScaleM, 2720.0},
+        physics::LiquidEquivalentDensity);
+    const double freshGeomM = 1000.0 / (1.0 - double(freshCf.strata[0].porosity));
+    const double freshExpectedT = ts + grad * (0.5 * eqRef.compactedThicknessM);
+    const double freshExpectedP = p0 + 0.5 * physics::Gravity * (eqRef.solidMassKgM2 + eqRef.poreWaterMassKgM2);
+    require(std::abs(double(freshCf.strata[0].porosity) - eqRef.meanPorosity) < 1.0e-5
+            && std::abs(freshGeomM - eqRef.compactedThicknessM) < 0.05
+            && std::abs(double(freshCf.strata[0].peakTempK) - freshExpectedT) < 1.0e-3
+            && std::abs(double(freshCf.strata[0].peakPressurePa) - freshExpectedP) <= 1.0e-4 * freshExpectedP,
+            "fresh stratigraphic unit matches exact Sclater & Christie (1980) compacted thickness, porosity, T, and P");
+
+    std::cout << "  Probe 8 (Stratigraphic burial geometry & stress): satBaseP="
+              << (baseSat.peakPressurePa * 1.0e-6) << " MPa (exp " << (expectedPMid0 * 1.0e-6)
+              << " MPa), baseT=" << baseSat.peakTempK << " K (exp " << expectedTMid0
+              << " K), fresh1kmGeom=" << freshGeomM << " m\n";
+}
+
+void checkPullApartGateAgreement() {
+    // Issue #48 Audit Finding 4: BasinSubsidence and StructuralFabric must share one pull-apart
+    // qualification gate so an unqualified cell (7 km felsic, damage 0.1, high shear/div) neither
+    // subsides nor receives BoundaryClass::PullApart, while qualifying cells activate both.
+    const double shear = 1.5e-7;
+    const double div = 6.0e-8;
+    require(tectonics::transtensionIntensity(shear, div) > 0.0
+            && tectonics::pullApartBasinIntensity(80'000.0, 7'000.0, 0.1, shear, div) == 0.0
+            && tectonics::pullApartBasinIntensity(80'000.0, 8'000.0, 0.1, shear, div) > 0.0
+            && tectonics::pullApartBasinIntensity(80'000.0, 0.0, 0.30, shear, div) > 0.0,
+            "shared pullApartBasinIntensity enforces >=8 km felsic or damage>0.25 gate consistently");
+
+    const auto runCase = [&](double felsicM, double damage) {
+        auto p = planet::evolvePlanet(42, 0.0, grid::PlanetaryGridSpec::fromLevels(2, 2, 4));
+        const std::size_t n = std::size_t(p.grid->cells);
+        const double a0 = p.grid->area[0];
+        p.lid.solidLid.assign(n, 80'000.0f);
+        p.lid.shearRate.assign(n, 0.0f);
+        p.lid.divergence.assign(n, 0.0f);
+        p.lid.velocity.assign(n, {});
+        p.tectonics.damage.assign(n, 0.0f);
+        p.crust.cratonKeel.assign(n, 0.0f);
+        p.crust.magmaShare.assign(n, 0.0f);
+        p.ocean.surfaceWater = 0.0;
+        for (std::size_t i = 0; i < n; ++i) {
+            const double a = p.grid->area[i];
+            p.crust.felsic[i] = felsicM * a;
+            p.crust.basalt[i] = 7'000.0 * a;
+            p.ledger.initialFelsic += p.crust.felsic[i];
+            p.ledger.interiorBasalt -= p.crust.basalt[i];
+        }
+        p.lid.shearRate[0] = float(shear);
+        p.lid.divergence[0] = float(div);
+        p.tectonics.damage[0] = float(damage);
+
+        const double lidBefore = p.lid.solidLid[0];
+        const double felsicBefore = p.crust.felsic[0] / a0;
+        auto pTag = p;
+        tectonics::stepBasinSubsidence(planet::planetCrustExchangeInput(p), 5.0e6, 5.0e6 * astronomy::JulianYear, 1.0);
+        tectonics::updateStructuralFabric(planet::planetTectonicsContext(pTag), 5.0e6, {});
+        const bool subsided = (p.lid.solidLid[0] < lidBefore - 100.0)
+            || (felsicM > 0.0 && (p.crust.felsic[0] / a0) < felsicBefore - 10.0);
+        const bool tagged = pTag.tectonics.fabric.cells[0].boundary == tectonics::BoundaryClass::PullApart;
+        // Also check sequential exchange -> structuralFabric tagging when crust stays above 8 km or damaged.
+        if (felsicM >= 12'000.0 || damage > 0.25) {
+            tectonics::updateStructuralFabric(planet::planetTectonicsContext(p), 5.0e6, {});
+            require(p.tectonics.fabric.cells[0].boundary == tectonics::BoundaryClass::PullApart,
+                    "sequential stepBasinSubsidence -> updateStructuralFabric preserves PullApart tag");
+        }
+        return std::pair<bool, bool>{subsided, tagged};
+    };
+
+    const auto [unqualSub, unqualTag] = runCase(7'000.0, 0.1);
+    const auto [edgeSub, edgeTag] = runCase(8'000.0, 0.1);
+    const auto [contSub, contTag] = runCase(12'000.0, 0.1);
+    const auto [dmgSub, dmgTag] = runCase(0.0, 0.30);
+
+    require(!unqualSub && !unqualTag,
+            "unqualified cell (7 km felsic, damage 0.1) must neither subside nor receive BoundaryClass::PullApart");
+    require(edgeSub && edgeTag && contSub && contTag,
+            "continental strike-slip cells (>= 8 km felsic, damage 0.1) must activate both pull-apart subsidence and tag");
+    require(dmgSub && dmgTag,
+            "mature damaged transform cell (0 km felsic, damage 0.30) must activate both pull-apart subsidence and tag");
+
+    std::cout << "  Probe 9 (Pull-apart gate agreement): unqual=(" << unqualSub << "," << unqualTag
+              << "), cont=(" << contSub << "," << contTag
+              << "), damaged=(" << dmgSub << "," << dmgTag << ")\n";
+}
+
 } // namespace
 
 void testBasinCompaction() {
@@ -622,4 +1003,8 @@ void testBasinCompaction() {
     checkTranstensionalPullApartSubsidence();
     checkIntracratonicSagBasin();
     checkDeepBurialDiagenesisStability();
+    checkPureIntrusiveUnderplatingEndToEnd();
+    checkFreshwaterBasinPoreUptakeAndClosure();
+    checkStratigraphicBurialGeometryAndStress();
+    checkPullApartGateAgreement();
 }

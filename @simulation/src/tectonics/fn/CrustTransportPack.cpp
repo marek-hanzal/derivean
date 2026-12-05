@@ -56,6 +56,11 @@ void packAndBuildTransportSweeps(const CrustTransportContext& ctx, const grid::I
         ws.remBasaltGrainVol.resize(count);
         ws.shippedBasaltGrainVol.resize(edgeCount);
     }
+    if (feat.hasUnderplate) {
+        ws.stateUnderplateMoment.resize(count);
+        ws.remUnderplateMoment.resize(count);
+        ws.shippedUnderplateMoment.resize(edgeCount);
+    }
     if (feat.hasMelt) {
         ws.stateMelt.resize(count); ws.cellHasMelt.resize(count); ws.meltDens.resize(count);
         ws.remMelt.resize(count); ws.shippedMelt.resize(edgeCount); ws.edgeHasMelt.resize(edgeCount);
@@ -69,6 +74,7 @@ void packAndBuildTransportSweeps(const CrustTransportContext& ctx, const grid::I
         }
         if (feat.hasFelsicGrainShares) ws.nextStateFelsicGrainVol.resize(count);
         if (feat.hasBasaltGrainShares) ws.nextStateBasaltGrainVol.resize(count);
+        if (feat.hasUnderplate) ws.nextStateUnderplateMoment.resize(count);
         if (feat.hasMelt) {
             ws.nextStateMelt.resize(count); ws.nextCellHasMelt.resize(count); ws.nextMeltDens.resize(count);
         }
@@ -125,6 +131,8 @@ void packAndBuildTransportSweeps(const CrustTransportContext& ctx, const grid::I
                 ws.stateFelsicGrainVol[idx] = packSpeciesGrainVol(sed, ctx.crust.surfaceGrainShares[idx], DefaultFelsicCoverGrainShare);
             if (feat.hasBasaltGrainShares)
                 ws.stateBasaltGrainVol[idx] = packSpeciesGrainVol(bSed, ctx.crust.basaltSurfaceGrainShares[idx], DefaultBasaltCoverGrainShare);
+            if (feat.hasUnderplate)
+                ws.stateUnderplateMoment[idx] = basalt > 0.0 ? basalt * std::max(0.0, double(ctx.crust.underplateAnomalyK[idx])) : 0.0;
             if (feat.hasMelt) {
                 const auto& magma = ctx.crust.magmaticCrust[idx];
                 const double v0 = magma.intrusion.volume, v1 = magma.lava.volume, v2 = magma.felsic.volume;

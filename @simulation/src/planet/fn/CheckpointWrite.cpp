@@ -165,6 +165,7 @@ std::vector<uint8_t> serializePlanet(const Planet& p, uint32_t physicsModelVersi
     w.vecPod(p.crust.cratonKeel);
     w.vecPod(p.crust.crustAge);
     w.vecPod(p.crust.meltTime);
+    w.vecPod(p.crust.underplateAnomalyK);
     w.vecPod(p.crust.magmaShare);
     w.vecPod(p.lid.viscosity);
     w.vecPod(p.lid.velocity);

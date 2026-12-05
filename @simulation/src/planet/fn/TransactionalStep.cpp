@@ -102,7 +102,8 @@ bool checkCellRangeFinite(const Planet& p, size_t lo, size_t hi) noexcept {
         return true;
     };
     if (!checkF(p.topography.elevation) || !checkF(p.crust.felsic) || !checkF(p.crust.basalt)
-        || !checkF(p.crust.sediment) || !checkF(p.crust.basaltSediment) || !checkV(p.lid.velocity)
+        || !checkF(p.crust.sediment) || !checkF(p.crust.basaltSediment) || !checkF(p.crust.underplateAnomalyK)
+        || !checkV(p.lid.velocity)
         || !checkV(p.ice.flowFluxVecM2) || !checkF(p.ice.thicknessM)
         || !checkF(p.ice.basalSlideSpeedMYr) || !checkF(p.ice.basalMeltMYr) || !checkF(p.ocean.marineCellM3)
         || !checkF(p.hydrology.freshwaterCellM3) || !checkF(p.mantle.temp) || !checkF(p.tectonics.damage))
