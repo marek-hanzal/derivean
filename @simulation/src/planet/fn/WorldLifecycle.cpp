@@ -107,6 +107,7 @@ World makeWorld(uint64_t seed, double ageYears, grid::PlanetaryGridSpec gridSpec
 World makeWorld(Planet geology, double ageYears, int spectralT, core::Workers* workers) {
     World world;
     world.planet = std::move(geology);
+    volcanism::seedVolcanicFlowDeposits(world.volcanicFlows, world.planet.volcanicDeposits);
     world.geoSites = extractWorldGeoSites(world.planet);
     world.air = weather::makeSpectralAir(planetSpectralAirContext(world.planet), spectralT);
     world.instant = astronomy::Instant{.epoch = astronomy::J2000, .seconds = 86400.0 * 172.0, .age = ageYears};
@@ -185,6 +186,12 @@ double safeAsyncWeatherHorizonSeconds(World& world, double horizonSeconds) {
     }
     if (!(nextStepYears > 0.0)) return std::numeric_limits<double>::infinity();
     return world.geologyOriginSeconds + earliestPossibleCommitYears(world.planet, nextStepYears) * astronomy::JulianYear;
+}
+
+double stagedGeologyCommitSeconds(const World& world) noexcept {
+    return world.stagedGeology.has_value()
+        ? world.stagedGeology->actualCommitSeconds
+        : std::numeric_limits<double>::infinity();
 }
 
 bool geologyCommitDueBefore(World& world, double calendarSeconds) {

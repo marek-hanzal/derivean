@@ -22,8 +22,16 @@ struct alignas(16) UiFragUniforms {
     glm::vec4 flags{};
 };
 
+inline uint32_t alignUp(uint32_t v, uint32_t alignment) {
+    return (v + alignment - 1u) & ~(alignment - 1u);
+}
+
 inline uint32_t align16(uint32_t v) {
-    return (v + 15u) & ~15u;
+    return alignUp(v, 16u);
+}
+
+inline uint32_t align512(uint32_t v) {
+    return alignUp(v, 512u);
 }
 
 std::string normalizePath(const Rml::String& raw) {
@@ -238,19 +246,27 @@ void RmlGpuRenderer::flushAndDraw(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* swa
     if (!device_ || !cmd || !swapchain) return;
 
     // 1. Batch all pending CompileGeometry & GenerateTexture uploads into ONE pre-pass copy pass on `cmd`.
+    // Align texture staging offsets to 512 B (D3D12 SDL_GPUTextureTransferInfo safe) and preserve pending
+    // upload queues on staging allocation/map failure instead of silently drawing empty resources.
+    bool uploadsReady = true;
     if (!pendingBufUploads_.empty() || !pendingTexUploads_.empty()) {
-        const uint32_t bufBytes = align16(uint32_t(pendingBufBytes_.size()));
+        const uint32_t bufBytes = pendingTexUploads_.empty()
+            ? align16(uint32_t(pendingBufBytes_.size()))
+            : align512(uint32_t(pendingBufBytes_.size()));
         const uint32_t texBytes = uint32_t(pendingTexBytes_.size());
         const uint32_t totalBytes = bufBytes + texBytes;
         if (totalBytes > 0) {
+            uploadsReady = false;
             if (!uploadStaging_ || uploadStagingCap_ < totalBytes) {
-                if (uploadStaging_) SDL_ReleaseGPUTransferBuffer(device_, uploadStaging_);
                 const uint32_t allocBytes = std::max<uint32_t>({totalBytes, uploadStagingCap_ * 2u, 256u * 1024u});
                 SDL_GPUTransferBufferCreateInfo tbinfo{SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD, allocBytes, 0};
-                uploadStaging_ = SDL_CreateGPUTransferBuffer(device_, &tbinfo);
-                uploadStagingCap_ = uploadStaging_ ? allocBytes : 0u;
+                if (SDL_GPUTransferBuffer* nextStaging = SDL_CreateGPUTransferBuffer(device_, &tbinfo)) {
+                    if (uploadStaging_) SDL_ReleaseGPUTransferBuffer(device_, uploadStaging_);
+                    uploadStaging_ = nextStaging;
+                    uploadStagingCap_ = allocBytes;
+                }
             }
-            if (uploadStaging_) {
+            if (uploadStaging_ && uploadStagingCap_ >= totalBytes) {
                 if (auto* dst = static_cast<uint8_t*>(SDL_MapGPUTransferBuffer(device_, uploadStaging_, true))) {
                     if (!pendingBufBytes_.empty()) {
                         std::memcpy(dst, pendingBufBytes_.data(), pendingBufBytes_.size());
@@ -260,37 +276,41 @@ void RmlGpuRenderer::flushAndDraw(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* swa
                     }
                     SDL_UnmapGPUTransferBuffer(device_, uploadStaging_);
 
-                    SDL_GPUCopyPass* copy = SDL_BeginGPUCopyPass(cmd);
-                    for (const auto& u : pendingBufUploads_) {
-                        SDL_GPUTransferBufferLocation src{uploadStaging_, u.srcOffset};
-                        SDL_GPUBufferRegion region{u.dst, 0, u.size};
-                        SDL_UploadToGPUBuffer(copy, &src, &region, false);
+                    if (SDL_GPUCopyPass* copy = SDL_BeginGPUCopyPass(cmd)) {
+                        for (const auto& u : pendingBufUploads_) {
+                            SDL_GPUTransferBufferLocation src{uploadStaging_, u.srcOffset};
+                            SDL_GPUBufferRegion region{u.dst, 0, u.size};
+                            SDL_UploadToGPUBuffer(copy, &src, &region, false);
+                        }
+                        for (const auto& t : pendingTexUploads_) {
+                            SDL_GPUTextureTransferInfo src{};
+                            src.transfer_buffer = uploadStaging_;
+                            src.offset = bufBytes + t.srcOffset;
+                            src.pixels_per_row = t.width;
+                            src.rows_per_layer = t.height;
+                            SDL_GPUTextureRegion region{};
+                            region.texture = t.dst;
+                            region.w = t.width;
+                            region.h = t.height;
+                            region.d = 1;
+                            SDL_UploadToGPUTexture(copy, &src, &region, false);
+                        }
+                        SDL_EndGPUCopyPass(copy);
+                        uploadsReady = true;
                     }
-                    for (const auto& t : pendingTexUploads_) {
-                        SDL_GPUTextureTransferInfo src{};
-                        src.transfer_buffer = uploadStaging_;
-                        src.offset = bufBytes + t.srcOffset;
-                        src.pixels_per_row = t.width;
-                        src.rows_per_layer = t.height;
-                        SDL_GPUTextureRegion region{};
-                        region.texture = t.dst;
-                        region.w = t.width;
-                        region.h = t.height;
-                        region.d = 1;
-                        SDL_UploadToGPUTexture(copy, &src, &region, false);
-                    }
-                    SDL_EndGPUCopyPass(copy);
                 }
             }
         }
-        pendingBufUploads_.clear();
-        pendingBufBytes_.clear();
-        pendingTexUploads_.clear();
-        pendingTexBytes_.clear();
+        if (uploadsReady) {
+            pendingBufUploads_.clear();
+            pendingBufBytes_.clear();
+            pendingTexUploads_.clear();
+            pendingTexBytes_.clear();
+        }
     }
 
-    // 2. Replay all recorded UI draw calls inside a single render pass.
-    if (!frameDraws_.empty()) {
+    // 2. Replay all recorded UI draw calls inside a single render pass (skip if staging uploads failed).
+    if (uploadsReady && !frameDraws_.empty()) {
         SDL_GPUColorTargetInfo target{};
         target.texture = swapchain;
         target.load_op = SDL_GPU_LOADOP_LOAD;
@@ -332,12 +352,15 @@ void RmlGpuRenderer::flushAndDraw(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* swa
     }
 
     // 3. Release resources retired on the previous frame (safely past `cmd` submission) and stage this frame's releases.
+    // Keep deferred releases queued while pending uploads remain unsubmitted so retried upload targets stay valid.
     for (auto* b : prevReleaseBufs_) SDL_ReleaseGPUBuffer(device_, b);
     prevReleaseBufs_.clear();
     for (auto* t : prevReleaseTexs_) SDL_ReleaseGPUTexture(device_, t);
     prevReleaseTexs_.clear();
-    prevReleaseBufs_.swap(deferredReleaseBufs_);
-    prevReleaseTexs_.swap(deferredReleaseTexs_);
+    if (uploadsReady) {
+        prevReleaseBufs_.swap(deferredReleaseBufs_);
+        prevReleaseTexs_.swap(deferredReleaseTexs_);
+    }
 }
 
 Rml::CompiledGeometryHandle RmlGpuRenderer::CompileGeometry(Rml::Span<const Rml::Vertex> vertices, Rml::Span<const int> indices) {
@@ -424,7 +447,7 @@ Rml::TextureHandle RmlGpuRenderer::GenerateTexture(Rml::Span<const Rml::byte> so
     SDL_GPUTexture* tex = SDL_CreateGPUTexture(device_, &tinfo);
     if (!tex) return 0;
 
-    const uint32_t off = align16(uint32_t(pendingTexBytes_.size()));
+    const uint32_t off = align512(uint32_t(pendingTexBytes_.size()));
     pendingTexBytes_.resize(size_t(off) + byteSize);
     std::memcpy(pendingTexBytes_.data() + off, source.data(), byteSize);
     pendingTexUploads_.push_back({tex, off, w, h});

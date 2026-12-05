@@ -793,6 +793,89 @@ void testRuntimeVolcanoHaltOceanAndRiverContracts() {
                    && maxAirDelta == 0.0,
                "staging before vs after live eruption yields bit-identical felsic rock, magmatic CO2, ledger, and air",
                pl.crust.felsic[siteIdx], serial.planet.crust.felsic[siteIdx]);
+
+        // 1c. Planet -> Checkpoint -> makeWorld -> live eruption preserves loaded deposits and appends cleanly
+        //     both at a second vent and on the same vent, AND restaging after live volcanism allows dt/2 halving.
+        {
+            auto resumed = planet::makeWorld(*ckpt.planet, ckpt.planet->time, 8);
+            const double seededAtSource = volcanism::volcanicFlowDepositAt(
+                resumed.volcanicFlows.deposits.get(), source.unitDir).pyroclastM;
+            expect(resumed.volcanicFlows.deposits != nullptr && seededAtSource == depositDuring,
+                   "makeWorld seeds World::volcanicFlows from loaded Planet::volcanicDeposits",
+                   seededAtSource, depositDuring);
+
+            // Find a distinct cell far from `siteCell` for a second vent eruption.
+            int32_t secondCell = -1;
+            double bestSep = -1.0;
+            for (int32_t c = 0; c < resumed.planet.grid->cells; ++c) {
+                if (c == siteCell) continue;
+                const double sep = 1.0 - geometry::dot(resumed.planet.grid->centre[size_t(c)], source.unitDir);
+                if (sep > bestSep) { bestSep = sep; secondCell = c; }
+            }
+            expect(secondCell >= 0, "resumed planet has a second cell for multi-vent eruption test");
+            seismology::GeoSite secondVent = source;
+            secondVent.cell = secondCell;
+            secondVent.unitDir = resumed.planet.grid->centre[size_t(secondCell)];
+            secondVent.ventElevationM = resumed.planet.topography.elevation[size_t(secondCell)];
+            secondVent.chamberBirthSeconds = resumed.instant.seconds;
+            const auto secondForecast = volcanism::volcanicForecast(secondVent, resumed.instant.seconds);
+            expect(secondForecast.has_value(), "second vent produces eruption forecast");
+            const auto secondStages = volcanism::volcanicFlowStages(secondForecast->event);
+            const double tStart2 = secondStages.pyroclastStartSeconds - 60.0;
+            resumed.volcanicFlows.solvedSeconds = tStart2;
+            resumed.geoSites.assign(1, secondVent);
+            const auto secondUp = planet::advanceWorldVolcanicFlows(resumed, tStart2 + 180.0, 1000);
+            const double preservedFirst = volcanism::volcanicFlowDepositAt(
+                resumed.planet.volcanicDeposits.get(), source.unitDir).pyroclastM;
+            const double newSecond = volcanism::volcanicFlowDepositAt(
+                resumed.planet.volcanicDeposits.get(), secondVent.unitDir).pyroclastM;
+            expect(!secondUp.changedPatches.empty() && preservedFirst == depositDuring && newSecond > 0.0,
+                   "first live eruption after Checkpoint -> makeWorld preserves loaded deposits and appends new vent",
+                   preservedFirst, newSecond);
+
+            // Re-erupting at the ORIGINAL loaded vent appends on top of loaded deposit pages (strictly increases).
+            seismology::GeoSite repeatVent = source;
+            repeatVent.chamberBirthSeconds = resumed.volcanicFlows.solvedSeconds + 60.0;
+            const auto repeatForecast = volcanism::volcanicForecast(repeatVent, repeatVent.chamberBirthSeconds);
+            expect(repeatForecast.has_value(), "repeat vent produces eruption forecast");
+            const auto repeatStages = volcanism::volcanicFlowStages(repeatForecast->event);
+            resumed.volcanicFlows.solvedSeconds = repeatStages.pyroclastStartSeconds - 60.0;
+            resumed.geoSites.assign(1, repeatVent);
+            const auto repeatUp = planet::advanceWorldVolcanicFlows(resumed, repeatStages.pyroclastStartSeconds + 120.0, 1000);
+            const double stackedFirst = volcanism::volcanicFlowDepositAt(
+                resumed.planet.volcanicDeposits.get(), source.unitDir).pyroclastM;
+            expect(!repeatUp.changedPatches.empty() && stackedFirst > depositDuring,
+                   "re-eruption at loaded vent appends onto seeded deposit pages instead of replacing them",
+                   stackedFirst, depositDuring);
+
+            // Staged geology commit boundary helper & safe dt/2 retry halving during post-eruption re-stage.
+            auto wRetry = planet::makeWorld(pMag, pMag.time, 8);
+            wRetry.instant.seconds = t0;
+            wRetry.air.timeSeconds = t0;
+            wRetry.geologyOriginSeconds = t0;
+            wRetry.geologySyncedPendingYears = wRetry.planet.pendingYears = 0.0;
+            wRetry.planet.nextStepYears = 3600.0 / astronomy::JulianYear;
+            wRetry.planet.geologyPolicy = {.minDtYears = 1.0e-6, .maxRetryHalvings = 2};
+            wRetry.planet.volcanicDeposits.reset();
+            wRetry.volcanicFlows = volcanism::VolcanicFlowState{.solvedSeconds = t0, .initialized = true};
+            wRetry.geoSites.assign(1, source);
+            expect(!std::isfinite(planet::stagedGeologyCommitSeconds(wRetry)),
+                   "stagedGeologyCommitSeconds is +inf before staging");
+            const bool stagedPending = planet::advanceWorld(wRetry, t0 + 3600.0, 1);
+            const double pendingSec = planet::stagedGeologyCommitSeconds(wRetry);
+            expect(!stagedPending && std::abs(pendingSec - (t0 + 3600.0)) < 1e-3,
+                   "stagedGeologyCommitSeconds reports pending commit boundary", pendingSec - t0, 3600.0);
+            // Trigger live eruption + inject single-attempt rheology failure so restaging MUST use dt/2 halving.
+            planet::advanceWorldVolcanicFlows(wRetry, t0 + 180.0, 1000);
+            wRetry.planet.faultInjection = std::make_shared<planet::GeologyFaultInjection>(
+                planet::GeologyFaultInjection{planet::GeologyFaultKind::RheologyNonConvergent, 1});
+            const bool halvedCommit = planet::advanceWorld(wRetry, t0 + 3600.0, 8);
+            expect(halvedCommit && !wRetry.geologyHalted
+                       && wRetry.planet.lastGeologyStatus.retriesUsed >= 1
+                       && std::abs((wRetry.geologyOriginSeconds - t0) - 1800.0) < 1e-3,
+                   "restaging after live volcanism allows dt/2 retry halving instead of permanently halting",
+                   wRetry.geologyOriginSeconds - t0, double(wRetry.planet.lastGeologyStatus.retriesUsed));
+        }
     }
 
     // 2a. resetGeologyHalt rebases geology origin to current atmosphere time (no retroactive commits).

@@ -269,9 +269,14 @@ bool AtmospherePass::init(GpuContext& gpu) {
 
 bool AtmospherePass::ensureNoiseVolumes(SDL_GPUDevice* device) {
     if (noise_.shapes && noise_.details && noise_.levels) return true;
-    if (!device) return false;
+    if (!device || noiseVolumesAttempted_) return false;
+    noiseVolumesAttempted_ = true;
     noise_ = createCloudNoiseVolumes(device);
-    return noise_.shapes != nullptr && noise_.details != nullptr && noise_.levels != nullptr;
+    if (!(noise_.shapes && noise_.details && noise_.levels)) {
+        destroyCloudNoiseVolumes(device, noise_);
+        return false;
+    }
+    return true;
 }
 
 void AtmospherePass::reset() {
@@ -316,6 +321,7 @@ void AtmospherePass::destroy(SDL_GPUDevice* device) {
     rel(precipPipeline_);
     field_.destroy(device);
     destroyCloudNoiseVolumes(device, noise_);
+    noiseVolumesAttempted_ = false;
 }
 
 void AtmospherePass::syncCloudField(SDL_GPUDevice* device, SDL_GPUCopyPass* copy,

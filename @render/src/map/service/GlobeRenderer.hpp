@@ -56,6 +56,7 @@ public:
     void syncMesh(SDL_GPUDevice* device, SDL_GPUCopyPass* copy, bool flatMap);
 
     // Uploads live 2-half stacked GlobalWeatherMap atlas in-place into `copy` (reusing GPU texture & staging buffer).
+    [[nodiscard]] bool needsWeatherSync(const derivean::GlobalWeatherMap& weather) const noexcept;
     void syncWeather(SDL_GPUDevice* device, SDL_GPUCopyPass* copy, const derivean::GlobalWeatherMap& weather);
 
     // Computes NDC half-extents (scaleX, scaleY) of the 2:1 equirectangular flat map for the current aspect & zoom.
@@ -129,6 +130,8 @@ private:
     uint32_t weatherStagingCap_{};
     uint32_t weatherAtlasW_{};
     uint32_t weatherAtlasH_{};
+    const void* lastWeatherPtr_{nullptr};
+    uint64_t lastWeatherRevision_{0};
     bool hasWeather_{};
     float weatherTemperatureScale_{1.0f};
     float thermalGlow_{};

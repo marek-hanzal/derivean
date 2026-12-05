@@ -56,6 +56,7 @@ Nature::Nature(NatureOptions options, const planet::Planet* checkpoint,
 
 void Nature::publishPlanetSnapshot() {
     planetSnapshot = std::make_shared<const planet::Planet>(sphere.planet);
+    planetSnapshotRevision = sphere.snapshotRevision;
 }
 
 void Nature::publishAirSnapshot() {

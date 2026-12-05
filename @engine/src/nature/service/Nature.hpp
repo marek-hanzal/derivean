@@ -54,6 +54,7 @@ public:
     std::shared_ptr<const planet::Planet> initialGeology;
     planet::World sphere;
     std::shared_ptr<const planet::Planet> planetSnapshot;
+    uint64_t planetSnapshotRevision{0};
     std::shared_ptr<const weather::SpectralAir> airSnapshot;
     std::optional<core::Workers> crew;
     std::optional<core::Workers> background;

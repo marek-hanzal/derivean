@@ -34,7 +34,7 @@ void solveOceanThermalSalt(const OceanSolveInput& input, OceanWorkspace& ws, dou
     const double maxSst = input.boilingKelvin;
     const double safeMaxSst = std::max(radiation::seawaterFreezeKelvin(meanSal), maxSst);
     const bool finiteSalt = input.dtSec > 0.0 && ws.hasPriorSal;
-    prepareBasinSalinityBudgets(grid, ws, meanSal, input.surfaceKelvin, maxSst, finiteSalt);
+    prepareBasinSalinityBudgets(grid, ws, meanSal, input.surfaceKelvin, maxSst, finiteSalt, input.ledgerSaltKg);
 
     const bool hasMagmaShare = input.magmaShare.size() == n, hasLavaStock = input.lavaVolumeM3.size() == n;
     ws.lavaPlumeHeat.assign(n, 0.0);
@@ -105,7 +105,7 @@ void solveOceanThermalSalt(const OceanSolveInput& input, OceanWorkspace& ws, dou
         const double bTargetSal = ws.basinTargetSal[b], bSalLo = ws.basinSalLo[b], bSalHi = ws.basinSalHi[b];
         const double bDeepTemp = ws.basinDeepTemp[b];
         const double bSafeMaxSst = std::max(radiation::seawaterFreezeKelvin(bTargetSal), safeMaxSst);
-        const bool solveSalt = (bTargetSal > 0.0) || (finiteSalt && ws.basinPriorDissolved[b] > 0.0);
+        const bool solveSalt = (bTargetSal > 0.0) || (ws.basinTargetDissolved[b] > 0.0);
         const double sLo = finiteSalt ? 0.0 : bSalLo, sHi = finiteSalt ? 350.0 : bSalHi;
         double bArea = 0.0, bVol = 0.0;
         for (int32_t c : bWet) { bArea += grid.area[size_t(c)]; bVol += grid.area[size_t(c)] * ws.cells[size_t(c)].depth; }
@@ -164,9 +164,12 @@ void solveOceanThermalSalt(const OceanSolveInput& input, OceanWorkspace& ws, dou
                     const double qBaroHeat = qBaro * BaroMixedFrac;
                     const double qOverturn = dot((ws.overturnVel[i] + ws.overturnVel[size_t(j)]) * 0.5, e.normal * sign)
                         * e.length * edgeMixDepth;
+                    // Symmetric overturning exchange ±rho c_p |Q| (T_i - T_j) conserves total basin heat
+                    // identically across every edge (surface poleward branch balanced by return branch).
+                    const double overturnHeatM3S = std::abs(qOverturn);
                     const double diffHeatM3S = EddyLateralDiffusivity * edgeMixDepth * e.weight;
-                    row.cij[f] = (std::max(0.0, -qBaroHeat) + std::max(0.0, -qOverturn) + diffHeatM3S) * invVmix;
-                    tOutSum += (std::max(0.0, qBaroHeat) + std::max(0.0, -qOverturn) + diffHeatM3S) * invVmix;
+                    row.cij[f] = (std::max(0.0, -qBaroHeat) + overturnHeatM3S + diffHeatM3S) * invVmix;
+                    tOutSum += (std::max(0.0, qBaroHeat) + overturnHeatM3S + diffHeatM3S) * invVmix;
                     const double diffM3S = EddyLateralDiffusivity * (0.5 * (cell.depth + ws.cells[size_t(j)].depth)) * e.weight;
                     row.sij[f] = (std::max(0.0, -qBaro) + diffM3S) * invV;
                     sOutSum += (std::max(0.0, qBaro) + diffM3S) * invV;
@@ -210,8 +213,7 @@ void solveOceanThermalSalt(const OceanSolveInput& input, OceanWorkspace& ws, dou
             }
         }
         if (solveSalt && bVol > 0.0) {
-            const double targetSalt = finiteSalt ? ws.basinPriorDissolved[b] : (bTargetSal * bVol);
-            closeBasinSalinityMass(grid, ws, b, targetSalt, sLo, sHi);
+            closeBasinSalinityMass(grid, ws, b, ws.basinTargetDissolved[b], sLo, sHi);
         }
     }
 
@@ -221,9 +223,8 @@ void solveOceanThermalSalt(const OceanSolveInput& input, OceanWorkspace& ws, dou
         if (ws.cells[i].depth > 0.0) {
             const double vol = grid.area[i] * ws.cells[i].depth;
             double dissKg = vol * ws.sal[i];
-            double evapKg = (finiteSalt || ws.basinTargetSal[size_t(ws.cells[i].basin)] >= 350.0 - 1.0e-9)
-                ? ws.priorEvaporiteKg[i] : 0.0;
-            if (finiteSalt && evapKg > 0.0 && ws.sal[i] < 350.0) {
+            double evapKg = ws.priorEvaporiteKg[i];
+            if (evapKg > 0.0 && ws.sal[i] < 350.0) {
                 const double redissolve = std::min(evapKg, std::max(0.0, 350.0 * vol - dissKg));
                 dissKg += redissolve;
                 evapKg -= redissolve;

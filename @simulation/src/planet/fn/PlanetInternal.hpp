@@ -69,7 +69,8 @@ double commitSingleGeologyStep(Planet& planet, core::Workers* workers, bool publ
 
 bool advanceGeology(Planet& planet, double targetYears, core::Workers* workers,
                     const EvolutionProgressCallback& onProgress = {},
-                    const std::atomic<bool>* cancel = nullptr);
+                    const std::atomic<bool>* cancel = nullptr,
+                    double* committedYearsOut = nullptr);
 
 struct World;
 struct StagedVolcanicBaseline;

@@ -285,6 +285,7 @@ void WorldLoader::launchEvolutionLocked(Request request, std::shared_ptr<const p
                     // Exact cache hit on committed checkpoint time: clear any stale pendingYears from an earlier target.
                     planet::resetPlanetPendingYears(planet);
                     planet::syncPlanetRotationClock(planet);
+                    if (planet::hasPublishedSurface(planet)) surfacePublished = true;
                     curSum = planet::planetMeta(planet);
                 }
 

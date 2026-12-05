@@ -66,6 +66,7 @@ struct World {
     GeologyFailureReason geologyHaltReason{GeologyFailureReason::None};
     uint64_t snapshotRevision{1};           // monotonically incremented on geology commit or contract republication
     uint64_t cachedSnapshotRevision{0};
+    bool volcanicMaterialDirty{false};      // true while deferred volcanic flow batches await a single material block refresh
     std::shared_ptr<const MaterialMemoryBlock> cachedMaterialMemory;
     std::shared_ptr<const StructuralMemoryBlock> cachedStructuralMemory;
     std::shared_ptr<const ProcessMemoryBlock> cachedProcessMemory;

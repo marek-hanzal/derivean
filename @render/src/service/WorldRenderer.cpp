@@ -70,7 +70,7 @@ void WorldRenderer::recordScene(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* outTa
     SDL_GPUDevice* dev = gpu_.device();
     if (opts.globeMode && (frame || globe_.hasMesh())) {
         const bool needMesh = globe_.needsMeshSync(opts.globeView.flatMap);
-        const bool needWx = frame && frame->globalWeather;
+        const bool needWx = frame && frame->globalWeather && globe_.needsWeatherSync(*frame->globalWeather);
         if (needMesh || needWx) {
             SDL_GPUCopyPass* copy = SDL_BeginGPUCopyPass(cmd);
             if (needMesh) globe_.syncMesh(dev, copy, opts.globeView.flatMap);
@@ -120,7 +120,7 @@ void WorldRenderer::recordScene(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* outTa
 
     // Consolidate ALL per-frame GPU buffer & texture uploads into a single pre-pass copy pass (zero mid-frame command buffers).
     SDL_GPUCopyPass* copy = SDL_BeginGPUCopyPass(cmd);
-    if (frame->globalWeather) {
+    if (frame->globalWeather && globe_.needsWeatherSync(*frame->globalWeather)) {
         globe_.syncWeather(dev, copy, *frame->globalWeather);
     }
     terrain_.ingestFrame(*frame, cam, dev, copy, frameStaging);

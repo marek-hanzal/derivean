@@ -67,22 +67,25 @@ void integrate(Game& game) {
     GroundFlows& state = game.groundFlows;
     const auto deadline = Clock::now() + SolverBudget;
     state.solverReady = false;
+    // Never integrate live volcanism past a pending staged geological commit boundary, so
+    // post-commit eruptions cannot leak into the pre-commit planet before geology commits.
+    const double maxTarget = std::min(game.calendar.seconds, planet::stagedGeologyCommitSeconds(game.nature.sphere));
     for (int remaining = MaxQuantaPerFrame; remaining > 0;) {
         // A placement made while the flow solver is catching up needs exactly the heat
         // accumulated on that date, before advancing over subsequent contact.
-        const double target = game.thermalPlacements.empty() ? game.calendar.seconds :
-            std::min(game.calendar.seconds, game.thermalPlacements.front().calendar);
+        const double target = game.thermalPlacements.empty() ? maxTarget :
+            std::min(maxTarget, game.thermalPlacements.front().calendar);
         const int batch = std::min(state.solverBatch, remaining);
         const auto start = Clock::now();
-        auto update = planet::advanceWorldVolcanicFlows(game.nature.sphere, target, batch);
+        auto update = planet::advanceWorldVolcanicFlows(game.nature.sphere, target, batch, /*deferSnapshotRefresh=*/true);
         queuePatches(state, update.changedPatches);
         const auto end = Clock::now();
         remaining -= batch;
         if (update.ready) {
             resolvePlacements(game, target);
-            if (target == game.calendar.seconds) {
-                state.solverReady = true;
-                return;
+            if (target == maxTarget) {
+                state.solverReady = (maxTarget == game.calendar.seconds);
+                break;
             }
         } else {
             // Keep each batch short even as the number of active flow cells grows.
@@ -92,6 +95,8 @@ void integrate(Game& game) {
         }
         if (Clock::now() >= deadline) break;
     }
+    // Refresh cachedMaterialMemory at most once per frame after all volcanic sub-batches complete.
+    planet::flushWorldVolcanicMaterialSnapshot(game.nature.sphere);
 }
 
 } // namespace

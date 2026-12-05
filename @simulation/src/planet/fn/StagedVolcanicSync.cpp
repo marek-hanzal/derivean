@@ -4,6 +4,7 @@
 #include "planet/fn/WorldQuery.hpp"
 #include "planet/type/World.hpp"
 
+#include "astronomy/constant/Sky.hpp"
 #include "volcanism/fn/VolcanicFlow.hpp"
 
 #include <algorithm>
@@ -44,20 +45,23 @@ StagedVolcanicSyncResult syncStagedGeologyWithLiveVolcanism(
         return StagedVolcanicSyncResult::Unchanged;
     }
 
-    // Re-stage cleanly from the post-eruption live Planet at the exact discovered commit boundary
-    // so live volcanism arriving before or after staging yields bit-identical rock, CO2, and ledger
-    // state without retroactive debits or global crust fallbacks.
+    // Re-stage cleanly from the post-eruption live Planet so live volcanism arriving before or
+    // after staging yields consistent rock, CO2, and ledger state without retroactive debits or
+    // global crust fallbacks. Allow dt/2 retry halvings so a post-eruption state needing a smaller
+    // step never permanently halts WorldAdvance.
     const int prevRetries = staged.stagedPlanet.lastGeologyStatus.retriesUsed;
     Planet restaged;
     GeologyStepStatus status{};
     const double committedYears = stageSingleGeologyStepAtDt(
-        livePlanet, staged.committedDtYears, /*allowRetryHalvings=*/false,
+        livePlanet, staged.committedDtYears, /*allowRetryHalvings=*/true,
         restaged, status, workers, publishSurface);
     if (committedYears <= 0.0) {
         failureStatusOut = status;
         return StagedVolcanicSyncResult::Failed;
     }
     restaged.lastGeologyStatus.retriesUsed = std::max(restaged.lastGeologyStatus.retriesUsed, prevRetries);
+    staged.committedDtYears = committedYears;
+    staged.actualCommitSeconds = staged.originSeconds + committedYears * astronomy::JulianYear;
     staged.stagedPlanet = std::move(restaged);
     staged.surfacePublished = publishSurface;
     staged.volcanicBase = captureStagedVolcanicBaseline(livePlanet);
@@ -65,7 +69,8 @@ StagedVolcanicSyncResult syncStagedGeologyWithLiveVolcanism(
     return StagedVolcanicSyncResult::Restaged;
 }
 
-volcanism::VolcanicFlowUpdate advanceWorldVolcanicFlows(World& world, double targetSeconds, int maxQuanta) {
+volcanism::VolcanicFlowUpdate advanceWorldVolcanicFlows(World& world, double targetSeconds, int maxQuanta,
+                                                        bool deferSnapshotRefresh) {
     const StagedVolcanicBaseline before = captureStagedVolcanicBaseline(world.planet);
     auto ctx = planetVolcanicFlowContext(world.planet);
     auto update = volcanism::advanceVolcanicFlows(
@@ -74,7 +79,14 @@ volcanism::VolcanicFlowUpdate advanceWorldVolcanicFlows(World& world, double tar
         world.planet.ledger.magmaticWater = magmaticWaterVolume(world.planet);
     }
     if (hasLiveVolcanicMutations(world.planet, before)) {
-        refreshWorldVolcanicMaterialSnapshot(world);
+        if (deferSnapshotRefresh) {
+            if (!world.volcanicMaterialDirty) {
+                ++world.snapshotRevision;
+                world.volcanicMaterialDirty = true;
+            }
+        } else {
+            refreshWorldVolcanicMaterialSnapshot(world);
+        }
     }
     return update;
 }

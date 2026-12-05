@@ -194,6 +194,8 @@ bool GlobeRenderer::init(GpuContext& gpu) {
 
 void GlobeRenderer::reset(SDL_GPUDevice* device) {
     hasWeather_ = false;
+    lastWeatherPtr_ = nullptr;
+    lastWeatherRevision_ = 0;
     if (device) {
         if (vertexBuf_) { SDL_ReleaseGPUBuffer(device, vertexBuf_); vertexBuf_ = nullptr; }
         if (indexBuf_) { SDL_ReleaseGPUBuffer(device, indexBuf_); indexBuf_ = nullptr; }
@@ -456,8 +458,17 @@ void GlobeRenderer::syncMesh(SDL_GPUDevice* device, SDL_GPUCopyPass* copy, bool 
     if (fibBytes) { copyBuf(flatIndexBuf_, fibOff, fibBytes); flatIndexCount_ = uint32_t(flatIndicesCache_.size()); flatIndicesDirty_ = false; }
 }
 
+bool GlobeRenderer::needsWeatherSync(const derivean::GlobalWeatherMap& wx) const noexcept {
+    if (wx.width <= 0 || wx.height <= 0 || wx.data.size() < size_t(wx.width) * size_t(wx.height) * 4u) return false;
+    if (!hasWeather_ || !weatherAtlas_) return true;
+    if (wx.revision != 0 && wx.revision == lastWeatherRevision_) return false;
+    if (wx.revision == 0 && lastWeatherRevision_ == 0 && lastWeatherPtr_ == wx.data.data()
+        && weatherAtlasW_ == uint32_t(wx.width) && weatherAtlasH_ == uint32_t(wx.height)) return false;
+    return true;
+}
+
 void GlobeRenderer::syncWeather(SDL_GPUDevice* device, SDL_GPUCopyPass* copy, const derivean::GlobalWeatherMap& wx) {
-    if (!device || wx.width <= 0 || wx.height <= 0 || wx.data.size() < size_t(wx.width) * size_t(wx.height) * 4u) return;
+    if (!device || !needsWeatherSync(wx)) return;
     const uint32_t w = uint32_t(wx.width);
     const uint32_t h = uint32_t(wx.height);
     if (copy) {
@@ -479,6 +490,8 @@ void GlobeRenderer::syncWeather(SDL_GPUDevice* device, SDL_GPUCopyPass* copy, co
         if (weatherAtlas_ && uploadTextureRgba8(device, copy, weatherStaging_, weatherStagingCap_,
                                                 weatherAtlas_, wx.data.data(), w, h)) {
             hasWeather_ = true;
+            lastWeatherPtr_ = wx.data.data();
+            lastWeatherRevision_ = wx.revision;
             weatherTemperatureScale_ = wx.temperatureScale;
         }
         return;
@@ -490,6 +503,8 @@ void GlobeRenderer::syncWeather(SDL_GPUDevice* device, SDL_GPUCopyPass* copy, co
         weatherAtlasW_ = w;
         weatherAtlasH_ = h;
         hasWeather_ = true;
+        lastWeatherPtr_ = wx.data.data();
+        lastWeatherRevision_ = wx.revision;
         weatherTemperatureScale_ = wx.temperatureScale;
     }
 }

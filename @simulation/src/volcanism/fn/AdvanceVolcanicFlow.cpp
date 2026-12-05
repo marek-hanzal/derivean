@@ -10,9 +10,24 @@
 
 namespace derivean::volcanism {
 
+void seedVolcanicFlowDeposits(VolcanicFlowState& state,
+                              const std::shared_ptr<const VolcanicDepositSnapshot>& deposits) {
+    if (!deposits || deposits->regions.empty()) return;
+    auto copy = std::make_shared<VolcanicDepositSnapshot>();
+    copy->revision = deposits->revision;
+    copy->regions.reserve(deposits->regions.size());
+    for (const auto& region : deposits->regions) {
+        if (region) copy->regions.push_back(std::make_shared<VolcanicDepositRegion>(*region));
+    }
+    if (!copy->regions.empty()) state.deposits = std::move(copy);
+}
+
 VolcanicFlowUpdate advanceVolcanicFlows(VolcanicFlowState& state, VolcanicFlowContext& ctx,
                                         std::span<const seismology::GeoSite> sites,
                                         double target, int maxQuanta, const weather::SpectralAir* air) {
+    if (!state.deposits && ctx.volcanicDeposits && !ctx.volcanicDeposits->regions.empty()) {
+        seedVolcanicFlowDeposits(state, ctx.volcanicDeposits);
+    }
     if (!state.initialized && std::isfinite(target)) {
         state.initialized = true;
         state.solvedSeconds = std::floor(target / LavaTick) * LavaTick;

@@ -101,6 +101,8 @@ weather::WeatherSurfaceContext planetWeatherSurfaceContext(const Planet& planet)
 }
 
 weather::ClimateContext planetClimateContext(Planet& planet) {
+    const double ledgerSaltKg = (planet.ledger.oceanSaltKg > 0.0 || planet.ocean.salinity <= 0.0)
+        ? planet.ledger.oceanSaltKg : -1.0;
     return {
         planet.grid.get(), planet.crust, planet.topography, planet.ocean, planet.hydrology,
         planet.climate, planet.mantleTemp, planet.time, planet.mantle.omega,
@@ -108,6 +110,7 @@ weather::ClimateContext planetClimateContext(Planet& planet) {
         planet.state.boilingKelvin, planet.state.surfaceThermalResponse, planetTropopauseKelvin(planet),
         &planet.tectonics.fabric, {},
         planet.grids.synoptic.get(), planet.grids.tectonicToSynoptic.get(),
+        0.0, ledgerSaltKg,
     };
 }
 

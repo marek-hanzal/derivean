@@ -132,15 +132,21 @@ void applyWorldSnapshotBlocks(World& world, StagedSnapshotBlocks&& blocks) noexc
     world.cachedRiverCrossings = std::move(blocks.riverCrossings);
     world.cachedIntervalMeanRiverCrossings = std::move(blocks.intervalMeanRiverCrossings);
     world.cachedSnapshotRevision = blocks.revision;
+    world.volcanicMaterialDirty = false;
 }
 
 void refreshWorldVolcanicMaterialSnapshot(World& world) {
-    const uint64_t nextRev = world.snapshotRevision + 1;
-    world.snapshotRevision = nextRev;
-    if (world.cachedMaterialMemory && world.cachedSnapshotRevision == nextRev - 1) {
-        world.cachedMaterialMemory = buildMaterialBlock(world.planet, nextRev);
-        world.cachedSnapshotRevision = nextRev;
+    if (!world.volcanicMaterialDirty) ++world.snapshotRevision;
+    world.volcanicMaterialDirty = false;
+    if (world.cachedMaterialMemory && world.cachedSnapshotRevision + 1 == world.snapshotRevision) {
+        world.cachedMaterialMemory = buildMaterialBlock(world.planet, world.snapshotRevision);
+        world.cachedSnapshotRevision = world.snapshotRevision;
     }
+}
+
+void flushWorldVolcanicMaterialSnapshot(World& world) {
+    if (!world.volcanicMaterialDirty) return;
+    refreshWorldVolcanicMaterialSnapshot(world);
 }
 
 WorldSnapshot currentWorldSnapshot(const World& world, FieldValidityKind validityKind) {

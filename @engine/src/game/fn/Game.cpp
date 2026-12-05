@@ -700,6 +700,7 @@ Frame advance(Game& game, const Command& command) {
             if (res.ticket == game.airJobs.tickets) {
                 game.airJobs.inFlight = false;
                 if (res.baseGeologyRevision == game.nature.sphere.snapshotRevision
+                    && res.baseGeologyRevision == game.nature.planetSnapshotRevision
                     && res.air.timeSeconds <= preCollectSafeHorizon) {
                     latest = std::move(res);
                 }
@@ -716,7 +717,9 @@ Frame advance(Game& game, const Command& command) {
     const bool commitDue = !game.nature.sphere.geologyHalted
                         && planet::geologyCommitDueBefore(game.nature.sphere, game.calendar.seconds);
     const bool syncAirDue = commitDue || frame.timeJumped || game.weatherMapAirTime < -1e17 || !game.nature.bgCrew()
-                         || !game.nature.planetSnapshot || !game.airJobs.finished;
+                         || !game.nature.planetSnapshot
+                         || game.nature.planetSnapshotRevision != game.nature.sphere.snapshotRevision
+                         || !game.airJobs.finished;
     core::Workers* syncWorkers = game.nature.crew ? &*game.nature.crew : nullptr;
     bool geologyChanged = false;
     if (syncAirDue) {
@@ -740,7 +743,7 @@ Frame advance(Game& game, const Command& command) {
                 planet::safeAsyncWeatherHorizonSeconds(game.nature.sphere, game.calendar.seconds));
             if ((safeTargetSec - game.nature.sphere.air.timeSeconds) >= weather::WeatherStepSeconds) {
                 const uint64_t ticket = ++game.airJobs.tickets;
-                const uint64_t baseGeoRev = game.nature.sphere.snapshotRevision;
+                const uint64_t baseGeoRev = game.nature.planetSnapshotRevision;
                 const double targetSec = safeTargetSec;
                 const astronomy::Instant baseInstant = game.nature.sphere.instant;
                 auto planetSnap = game.nature.planetSnapshot;

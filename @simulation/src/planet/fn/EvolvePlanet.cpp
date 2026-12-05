@@ -158,11 +158,10 @@ Planet seekPlanet(const Planet& checkpoint, double time, core::Workers* workers,
         return evolvePlanet(checkpoint.seed, time, planetGridSpec(checkpoint), workers, onProgress, cancel);
 
     Planet planet = checkpoint;
-    const double startTime = planet.time;
-    const bool changed = advanceGeology(planet, time, workers, onProgress, cancel);
+    double elapsedYears = 0.0;
+    const bool changed = advanceGeology(planet, time, workers, onProgress, cancel, &elapsedYears);
     if (!cancel || !cancel->load(std::memory_order_relaxed)) {
         if (changed) {
-            const double elapsedYears = std::max(0.0, planet.time - startTime);
             // Beyond ~1e5 yr (>2e5 ocean mixed-layer relaxation timescales), prior SST/salinity
             // memory decays below the 1e-5 solver tolerance; use exact equilibrium (dtSec=0) so
             // deep-time seekPlanet matches evolvePlanet bit-for-bit while short resumes preserve SST.

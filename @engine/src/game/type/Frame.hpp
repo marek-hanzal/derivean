@@ -222,6 +222,7 @@ struct GlobalWeatherMap {
     std::vector<GlobalStormMarker> storms;
     float pressureScale{1.0f};    // atlas reference pressure divided by standard pressure
     float temperatureScale{1.0f}; // atlas temperature range divided by the standard ±45 °C range
+    uint64_t revision{};          // monotonic revision stamped per packed atlas so GPU skips redundant uploads
 };
 
 struct CubeLevelView {

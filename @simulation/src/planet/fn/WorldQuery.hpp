@@ -49,6 +49,10 @@ double nextGeologyCommitSeconds(World& world, double horizonSeconds);
 // retry halving) could occur at or before `horizonSeconds`, or +infinity if none is reachable.
 double safeAsyncWeatherHorizonSeconds(World& world, double horizonSeconds);
 
+// Returns the calendar second of a currently pending staged geological commit,
+// or +infinity when no staged commit is pending.
+double stagedGeologyCommitSeconds(const World& world) noexcept;
+
 // Clears a latched permanent live-geology halt (e.g. after external reset, seek, or recovery).
 void resetGeologyHalt(World& world) noexcept;
 
@@ -89,7 +93,10 @@ std::vector<tsunami::TsunamiSignal> worldTsunamiSignals(const World& world, geom
 weather::AirSample sampleWorldVolcanicAir(const World& world, geometry::Vec3 unitDir,
                                           double altitudeAboveRadiusM, double calendarSeconds);
 const volcanism::VolcanicDepositSnapshot* activeVolcanicDeposits(const World& world) noexcept;
-volcanism::VolcanicFlowUpdate advanceWorldVolcanicFlows(World& world, double targetSeconds, int maxQuanta = 128);
+volcanism::VolcanicFlowUpdate advanceWorldVolcanicFlows(World& world, double targetSeconds,
+                                                        int maxQuanta = 128,
+                                                        bool deferSnapshotRefresh = false);
+void flushWorldVolcanicMaterialSnapshot(World& world);
 water::WaveForcing computePlanetWaveForcing(
     const Planet& planet, const geometry::TangentAnchor& anchor,
     double eyeX, double eyeZ, double windX, double windZ,

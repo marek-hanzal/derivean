@@ -132,6 +132,7 @@ private:
     uint32_t cloudFrames_{0};
     uint32_t frameIdx_{0};
     bool cloudsActive_{false};
+    bool noiseVolumesAttempted_{false};
 };
 
 } // namespace derivean::render

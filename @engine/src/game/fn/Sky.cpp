@@ -19,6 +19,7 @@
 #include "weather/fn/StormSystems.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 
 namespace derivean {
@@ -139,6 +140,7 @@ void prepareClouds(Game& game, Frame& frame, bool recentered) {
 }
 
 GlobalWeatherMap packGlobalWeatherSnapshot(const weather::SpectralAir& air) {
+    static std::atomic<uint64_t> nextWeatherRevision{1};
     const auto [cold, hot] = std::minmax_element(air.temperature.begin(), air.temperature.end());
     const float temperatureScale = cold == air.temperature.end() ? 1.0f
         : float(std::max(1.0, std::max(std::abs(*cold - 273.15), std::abs(*hot - 273.15)) / 45.0));
@@ -149,6 +151,7 @@ GlobalWeatherMap packGlobalWeatherSnapshot(const weather::SpectralAir& air) {
         {},
         float(air.referencePressurePa / weather::StandardPressurePa),
         temperatureScale,
+        nextWeatherRevision.fetch_add(1, std::memory_order_relaxed),
     };
     gw.storms.reserve(air.storms.size());
     for (const auto& sc : air.storms) {

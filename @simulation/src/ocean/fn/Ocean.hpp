@@ -28,7 +28,8 @@ struct OceanSolveInput {
     double boilingKelvin{};
     double surfacePressurePa{};
     radiation::DryGasColumn dryGases{};
-    double dtSec{}; // s, optional finite thermal evolution step (0 => default mixed-layer relaxation step)
+    double dtSec{};            // s, optional finite thermal evolution step (0 => default mixed-layer relaxation step)
+    double ledgerSaltKg{-1.0}; // kg, optional authoritative global marine salt ledger (>= 0 overrides scalar salinity * wetVol)
 };
 
 // Abyssal deep-ocean temperature (K) coupled to surface temperature and salinity-dependent freezing/density.

@@ -239,6 +239,7 @@ void finalizeClimate(ClimateContext& ctx, const SpectralAir* air, core::Workers*
         .surfacePressurePa = ctx.surfacePressurePa,
         .dryGases = {ctx.co2Bar * 1.0e5, ctx.oxygenBar * 1.0e5},
         .dtSec = oceanDtSec,
+        .ledgerSaltKg = ctx.oceanSaltKg,
     }, surfaceWind, workers);
     if (ctx.synopticGrid && ctx.synopticGrid != ctx.grid && ctx.tectonicToSynoptic)
         evaluateClimateOnSynoptic(ctx, air, &ctx.ocean.seaSurfaceTemp, workers);

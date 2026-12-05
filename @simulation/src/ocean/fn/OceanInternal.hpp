@@ -77,7 +77,7 @@ struct OceanWorkspace {
     std::vector<double> sst, sal, priorSst, priorSal, priorSaltMassKg, priorDissolvedKg, priorEvaporiteKg, priorSalEff;
     std::vector<double> eqSst, targetSal, tUnclamped, lavaPlumeHeat;
     std::vector<double> rawSaltMassKg, rawPrevDepthM;
-    std::vector<double> bSalArea, bSalSum, basinTargetSal, basinPriorSalt, basinPriorDissolved, basinSalLo, basinSalHi, basinDeepTemp;
+    std::vector<double> bSalArea, bSalSum, basinTargetSal, basinPriorSalt, basinPriorDissolved, basinTargetDissolved, basinSalLo, basinSalHi, basinDeepTemp;
     std::vector<geometry::Vec3> overturnVel;
     std::vector<double> ice, basinMeanSst, basinArea, iceCool, basinIceCoolMean;
     std::vector<std::array<PolarSinking, 2>> overturning;
@@ -108,7 +108,7 @@ void solveOceanGyres(const OceanSolveInput& input, OceanWorkspace& ws, std::span
 void initializePriorSaltMass(const OceanSolveInput& input, OceanWorkspace& ws,
                              bool hadPriorSalArray, bool hadSaltMassArray, bool hadPrevDepthArray);
 void prepareBasinSalinityBudgets(const grid::IcoGrid& grid, OceanWorkspace& ws, double meanSal,
-                                 double surfaceKelvin, double maxSst, bool finiteSalt);
+                                 double surfaceKelvin, double maxSst, bool finiteSalt, double ledgerSaltKg = -1.0);
 void closeBasinSalinityMass(const grid::IcoGrid& grid, OceanWorkspace& ws, size_t basin,
                             double targetSalt, double sLo, double sHi);
 void solveOceanThermalSalt(const OceanSolveInput& input, OceanWorkspace& ws, double meanSal, double rhoWater,

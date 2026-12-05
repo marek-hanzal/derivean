@@ -467,6 +467,58 @@ void probe1GateAOcean() {
                         "Basin A complete desiccation preserves 100% of total saltMassKg as dormant evaporite",
                         dryRatio, sumSaltKg(toDry));
 
+                // 1f-iv-c: Same desiccation at dt == 0 NEVER double-counts dry salt (wet=20, dry=50, total=70, NEVER 120),
+                // AND geological salt increment via ledgerSaltKg enters wet basins cleanly on both dt > 0 and dt == 0.
+                for (const double dtMode : {0.0, 1.0}) {
+                    ocean::OceanState dryZero = ddBase;
+                    for (size_t i = 0; i < n; ++i)
+                        if (dryZero.oceanWet[i] && g.centre[i].y > 0.0) dryZero.oceanWet[i] = 0;
+                    dryZero.salinity = (preSaltA + preSaltB) / (preSaltB / 20.0);
+                    auto dryZeroIn = makeOceanInput(g, dryElev, dryZero, uniformPrecip);
+                    dryZeroIn.dtSec = dtMode;
+                    dryZeroIn.ledgerSaltKg = preSaltA + preSaltB;
+                    ocean::solveOcean(dryZeroIn, noWind);
+                    double wetB = 0.0, dryA = 0.0;
+                    for (size_t i = 0; i < n; ++i) {
+                        if (g.centre[i].y > 0.0) dryA += dryZero.saltMassKg[i];
+                        else if (dryZero.oceanWet[i]) wetB += dryZero.saltMassKg[i];
+                    }
+                    require(std::abs(wetB / preSaltB - 1.0) < 1.0e-10
+                                && std::abs(dryA / preSaltA - 1.0) < 1.0e-12
+                                && std::abs(sumSaltKg(dryZero) / (preSaltA + preSaltB) - 1.0) < 1.0e-10,
+                            "Desiccation at dt=0 and dt=1 never double-counts dry evaporite into wet basin",
+                            wetB / preSaltB, sumSaltKg(dryZero) / (preSaltA + preSaltB));
+
+                    // Also check scalar-only dt == 0 path (ledgerSaltKg < 0) never double-counts dry salt.
+                    if (dtMode == 0.0) {
+                        ocean::OceanState dryScalar = ddBase;
+                        for (size_t i = 0; i < n; ++i)
+                            if (dryScalar.oceanWet[i] && g.centre[i].y > 0.0) dryScalar.oceanWet[i] = 0;
+                        dryScalar.salinity = (preSaltA + preSaltB) / (preSaltB / 20.0);
+                        auto dryScalarIn = makeOceanInput(g, dryElev, dryScalar, uniformPrecip);
+                        dryScalarIn.dtSec = 0.0;
+                        ocean::solveOcean(dryScalarIn, noWind);
+                        require(std::abs(sumSaltKg(dryScalar) / (preSaltA + preSaltB) - 1.0) < 1.0e-10,
+                                "Scalar-only dt=0 desiccation never double-counts dry evaporite (total=70, never 120)",
+                                sumSaltKg(dryScalar) / (preSaltA + preSaltB));
+                    }
+
+                    // Geological salt source (+15% of total salt in ledgerSaltKg) enters wet basins cleanly on dt > 0 & dt == 0.
+                    ocean::OceanState geoAdd = ddBase;
+                    const double addedSalt = 0.15 * (preSaltA + preSaltB);
+                    const double targetLedger = preSaltA + preSaltB + addedSalt;
+                    geoAdd.salinity = targetLedger / (preSaltA / 50.0 + preSaltB / 20.0);
+                    std::vector<float> wetElev(n, 100.0f);
+                    for (size_t i = 0; i < n; ++i) if (geoAdd.oceanWet[i]) wetElev[i] = -100.0f;
+                    auto geoIn = makeOceanInput(g, wetElev, geoAdd, uniformPrecip);
+                    geoIn.dtSec = dtMode;
+                    geoIn.ledgerSaltKg = targetLedger;
+                    ocean::solveOcean(geoIn, noWind);
+                    require(std::abs(sumSaltKg(geoAdd) / targetLedger - 1.0) < 1.0e-10,
+                            "Geological salt source in ledgerSaltKg enters wet basins on both dt>0 and dt==0",
+                            sumSaltKg(geoAdd) / targetLedger, dtMode);
+                }
+
                 // Re-flood Basin A to 100 m -> 100% of its original salt re-dissolves!
                 for (size_t i = 0; i < n; ++i) {
                     if (ddBase.oceanWet[i] && g.centre[i].y > 0.0) { toDry.oceanWet[i] = 1; dryElev[i] = -100.0f; }
@@ -586,6 +638,50 @@ void probe1GateAOcean() {
             require(errDouble < 1.0e-12 && errFloat < 1.0e-5,
                     "Isolated 10 m + 60 m pair conserves total lateral heat exchange to <1e-12 (double) / <1e-5 (float)",
                     errDouble, errFloat);
+
+            // 1f-vii: High-latitude active polar overturning strictly conserves total basin heat
+            // across unequal mixed-layer depths (10 m + 60 m) with zero net heat creation/loss.
+            {
+                ocean::OceanState polar{};
+                polar.seaLevel = 0.0; polar.surfaceWater = 1.0e18; polar.salinity = 35.0;
+                polar.oceanWet.assign(n, 0); polar.marinePoolLevel.assign(n, ocean::DryWaterLevel);
+                polar.seaSurfaceTemp.assign(n, 0.0f); polar.oceanSalinity.assign(n, 0.0f);
+                std::vector<float> pz(n, 100.0f);
+                std::vector<size_t> polarCells;
+                for (size_t i = 0; i < n; ++i) {
+                    if (g.centre[i].z <= 0.96) continue;
+                    polar.oceanWet[i] = 1;
+                    polarCells.push_back(i);
+                }
+                for (size_t idx = 0; idx < polarCells.size(); ++idx) {
+                    const size_t ci = polarCells[idx];
+                    const bool coldSide = g.centre[ci].z > 0.98;
+                    pz[ci] = (idx % 2 == 0) ? -10.0f : -60.0f;
+                    polar.oceanSalinity[ci] = coldSide ? 37.0f : 33.0f;
+                    polar.seaSurfaceTemp[ci] = coldSide ? 282.0f : 302.0f;
+                }
+                std::vector<double> priorT(n, 0.0);
+                for (size_t ci : polarCells) priorT[ci] = double(polar.seaSurfaceTemp[ci]);
+                auto polarIn = makeOceanInput(g, pz, polar, uniformPrecip);
+                polarIn.dtSec = dtPair;
+                ocean::solveOcean(polarIn, noWind);
+                const auto& ws = ocean::oceanWorkspace();
+                double maxOverturn = 0.0, netRate = 0.0, rateScale = 0.0;
+                for (size_t ci : polarCells) {
+                    maxOverturn = std::max(maxOverturn, geometry::length(ws.overturnVel[ci]));
+                    const double hMix = std::min(60.0, double(-pz[ci]));
+                    const double vMix = g.area[ci] * hMix;
+                    const double invTau = (60.0 / hMix) / (110.0 * 86400.0);
+                    const double dTdt = (ws.sst[ci] - priorT[ci]) / dtPair;
+                    const double relax = (ws.sst[ci] - ws.eqSst[ci]) * invTau;
+                    netRate += vMix * (dTdt + relax);
+                    rateScale += vMix * std::abs(dTdt);
+                }
+                const double polarHeatErr = rateScale > 0.0 ? (std::abs(netRate) / rateScale) : 1.0;
+                require(maxOverturn > 1.0e-3 && polarHeatErr < 1.0e-11,
+                        "High-latitude active polar overturning conserves total basin heat to <1e-11",
+                        maxOverturn, polarHeatErr);
+            }
         }
     }
 

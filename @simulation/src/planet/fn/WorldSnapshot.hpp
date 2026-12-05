@@ -39,6 +39,9 @@ void syncPlanetRotationClock(Planet& planet);
 // Clears sub-step pending years on a committed planet (used after stopping/finalizing evolution).
 void resetPlanetPendingYears(Planet& planet) noexcept;
 
+// Reports whether derived ocean/climate surface fields are already populated on a committed planet.
+[[nodiscard]] bool hasPublishedSurface(const Planet& planet) noexcept;
+
 // Lightweight immutable preview snapshot owned by @simulation for live globe streaming & UI hover.
 [[nodiscard]] std::shared_ptr<const Planet> makeGlobePreviewSnapshot(const Planet& planet);
 

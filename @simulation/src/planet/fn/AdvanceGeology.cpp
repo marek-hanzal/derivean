@@ -155,8 +155,10 @@ double commitSingleGeologyStep(Planet& planet, core::Workers* workers, bool publ
 
 bool advanceGeology(Planet& planet, double targetYears, core::Workers* workers,
                     const EvolutionProgressCallback& onProgress,
-                    const std::atomic<bool>* cancel) {
+                    const std::atomic<bool>* cancel,
+                    double* committedYearsOut) {
     bool changed = false;
+    if (committedYearsOut) *committedYearsOut = 0.0;
     GeologicalStepBuffers buffers;
     const double startYears = planet.time;
     const auto report = [&] {
@@ -194,6 +196,7 @@ bool advanceGeology(Planet& planet, double targetYears, core::Workers* workers,
         }
         planet.nextStepYears = 0.0;
         planet.pendingYears = 0.0;
+        if (committedYearsOut) *committedYearsOut += status.committedDtYears;
         changed = true;
         report();
     }

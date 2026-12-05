@@ -26,10 +26,27 @@ VolcanicFlowRegion& regionFor(VolcanicFlowState& state, const PlannedFlow& flow)
             state.overlappingSites.insert(otherSite);
         }
         auto& snapshot = editVolcanicSnapshot(state);
-        region.depositIndex = snapshot.regions.size();
-        auto deposits = std::make_shared<VolcanicDepositRegion>();
-        deposits->anchor = region.anchor;
-        snapshot.regions.push_back(std::move(deposits));
+        size_t existingIdx = snapshot.regions.size();
+        for (size_t idx = 0; idx < snapshot.regions.size(); ++idx) {
+            const auto& dep = snapshot.regions[idx];
+            if (!dep) continue;
+            const geometry::Vec3 sep = region.anchor.up - dep->anchor.up;
+            const double sep2 = dot(sep, sep);
+            if (sep2 <= 1.0e-20 && existingIdx == snapshot.regions.size()) {
+                existingIdx = idx;
+                region.anchor = dep->anchor;
+            } else if (sep2 < overlapChord * overlapChord) {
+                state.overlappingSites.insert(region.site);
+            }
+        }
+        if (existingIdx < snapshot.regions.size()) {
+            region.depositIndex = existingIdx;
+        } else {
+            region.depositIndex = snapshot.regions.size();
+            auto deposits = std::make_shared<VolcanicDepositRegion>();
+            deposits->anchor = region.anchor;
+            snapshot.regions.push_back(std::move(deposits));
+        }
     }
     region.source = flow.event.id;
     return region;
