@@ -601,8 +601,14 @@ void checkGeodynamoAndMagnetosphericEscape() {
                         && sum.magneticFieldMicroT == p.state.magneticFieldMicroT,
                     "PlanetSummary publishes committed endpoint magnetic fields");
             const auto bytes = planet::serializePlanet(p);
+            const auto loadedRes = planet::loadCheckpoint(bytes, nullptr, planet::PhysicsModelVersion, spec);
+            require(loadedRes.status == planet::CheckpointStatus::Ok && loadedRes.planet.has_value()
+                        && loadedRes.header.has_value()
+                        && loadedRes.header->physicsModelVersion == planet::PhysicsModelVersion,
+                    "current PhysicsModelVersion checkpoint across polarity transition loads cleanly");
             const auto loaded = planet::deserializePlanet(bytes, nullptr, planet::PhysicsModelVersion, spec);
-            require(loaded.has_value(), "checkpoint across polarity transition deserializes cleanly");
+            require(loaded.has_value() && planet::serializePlanet(*loaded) == bytes,
+                    "checkpoint across polarity transition round-trips bit-exact");
             const auto loadedSum = planet::summarizePlanet(*loaded);
             require(loaded->time == tCommitted
                         && loaded->state.magneticPolarity == dCommitted.magneticPolarity
@@ -612,6 +618,36 @@ void checkGeodynamoAndMagnetosphericEscape() {
                         && loadedSum.reversalFactor == p.state.reversalFactor
                         && loadedSum.magneticFieldMicroT == p.state.magneticFieldMicroT,
                     "checkpoint save/load snapshot preserves committed endpoint magnetic fields");
+            if (expectFlipFromMid) {
+                // Cross-revision invalidation (#11): pre-fix v36_p19 and v36_p20 checkpoints carrying
+                // midpoint-epoch magnetic state (+1 polarity at 4,002,123,400 yr) must be rejected so
+                // exact-age resume never republishes stale pre-fix polarity/dipole fields.
+                require(planet::PhysicsModelVersion >= 21u,
+                        "PhysicsModelVersion bumped to >= 21 to invalidate pre-fix v36_p19/v36_p20 magnetic caches");
+                auto pStale = p;
+                pStale.state.magneticPolarity = dMidCheck.magneticPolarity;
+                pStale.state.magneticFieldMicroT = dMidCheck.dipoleFieldMicroT;
+                pStale.state.reversalFactor = dMidCheck.reversalFactor;
+                require(pStale.state.magneticPolarity == 1 && p.state.magneticPolarity == -1,
+                        "pre-fix stale checkpoint fixture carries +1 midpoint polarity vs -1 committed endpoint");
+                for (uint32_t oldPhysVer : {19u, 20u}) {
+                    const auto staleBytes = planet::serializePlanet(pStale, oldPhysVer);
+                    const auto staleHdr = planet::peekCheckpoint(staleBytes);
+                    require(staleHdr.has_value()
+                                && staleHdr->schemaVersion == planet::CheckpointSchemaVersion
+                                && staleHdr->physicsModelVersion == oldPhysVer
+                                && staleHdr->ageYears == tCommitted,
+                            "pre-fix stale checkpoint header encodes legacy physicsModelVersion and exact age");
+                    const auto badLoad = planet::loadCheckpoint(staleBytes, nullptr, planet::PhysicsModelVersion, spec);
+                    require(badLoad.status == planet::CheckpointStatus::PhysicsModelMismatch
+                                && !badLoad.planet.has_value()
+                                && badLoad.header.has_value()
+                                && badLoad.header->physicsModelVersion == oldPhysVer,
+                            "pre-fix v36_p19/v36_p20 magnetic checkpoint is rejected with PhysicsModelMismatch");
+                    require(!planet::deserializePlanet(staleBytes, nullptr, planet::PhysicsModelVersion, spec).has_value(),
+                            "deserializePlanet rejects pre-fix v36_p19/v36_p20 magnetic checkpoint");
+                }
+            }
         };
         runCommittedStepAndRoundTrip(4'001'123'400.0, 1.0e6, true, false);
         runCommittedStepAndRoundTrip(4'002'123'400.0 - 2.5e6, 2.5e6, false, false);

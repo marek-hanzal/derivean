@@ -692,7 +692,7 @@ void testCliArgumentsAndStagedLandformSampling() {
         require(!resZero.has_value() && errMsg.find("--fresh") != std::string::npos,
                 "empty cache with implicit zero start age must fail closed until --fresh/--no-checkpoint is passed");
 
-        // Verify previous same-schema physicsModelVersion (v36_p19 vs current v36_p20) fails normal load,
+        // Verify previous same-schema physicsModelVersion (PhysicsModelVersion - 1 vs current) fails normal load,
         // and stale replay retains its stale physicsModelVersion so normal loader still rejects saved output.
         const uint32_t prevPhys = planet::PhysicsModelVersion - 1u;
         const auto staleBytes = planet::serializePlanet(pExact, prevPhys);
