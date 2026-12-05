@@ -31,30 +31,32 @@ FilteredHypsometryStorage regridToEarthReferenceFilter(const HypsometryInput& sr
     out.grid = grid::cachedIcoGrid(EarthReferenceGridLevel);
     out.lithosphereM = src.lithosphereM;
     const auto srcGrid = grid::cachedIcoGrid(src.grid->level);
-    const auto plan = grid::cachedRemapPlan(srcGrid, out.grid);
-    const auto& map = plan->srcToDst;
+    const auto plan = grid::cachedTypedRemapPlan<grid::TectonicTag, grid::ReferenceTag>(srcGrid, out.grid);
     const std::size_t nSrc = std::size_t(src.grid->cells);
     const std::size_t nDst = std::size_t(out.grid->cells);
 
-    std::vector<double> srcElev(nSrc), dstElev(nDst);
-    for (std::size_t i = 0; i < nSrc; ++i) srcElev[i] = double(src.topography.elevation[i]);
-    grid::remapAreaDensityRaw(map, srcElev, dstElev);
+    grid::GridField<grid::TectonicTag, double> srcElev(nSrc);
+    grid::GridField<grid::ReferenceTag, double> dstElev(nDst);
+    for (std::size_t i = 0; i < nSrc; ++i) srcElev.raw()[i] = double(src.topography.elevation[i]);
+    grid::remapAreaDensity(*plan, srcElev.cspan(), dstElev.span());
     out.topography.elevation.resize(nDst);
-    for (std::size_t j = 0; j < nDst; ++j) out.topography.elevation[j] = float(dstElev[j]);
+    for (std::size_t j = 0; j < nDst; ++j) out.topography.elevation[j] = float(dstElev.raw()[j]);
 
     out.ocean.seaLevel = src.ocean.seaLevel;
     out.ocean.surfaceWater = src.ocean.surfaceWater;
     out.ocean.salinity = src.ocean.salinity;
     if (src.ocean.oceanWet.size() == nSrc) {
-        std::vector<grid::BoolCoverage> wetCov(nDst);
-        grid::remapBoolCoverageRaw(map, src.ocean.oceanWet, wetCov);
+        grid::GridField<grid::ReferenceTag, grid::BoolCoverage> wetCov(nDst);
+        grid::remapBoolCoverage(*plan, grid::GridSpan<grid::TectonicTag, const uint8_t>{src.ocean.oceanWet},
+                                wetCov.span());
         out.ocean.oceanWet.resize(nDst);
         for (std::size_t j = 0; j < nDst; ++j)
-            out.ocean.oceanWet[j] = uint8_t(wetCov[j].share >= 0.5 ? 1 : 0);
+            out.ocean.oceanWet[j] = uint8_t(wetCov.raw()[j].share >= 0.5 ? 1 : 0);
     }
     if (src.ocean.marineCellM3.size() == nSrc && !out.ocean.oceanWet.empty()) {
         out.ocean.marineCellM3.resize(nDst);
-        grid::remapExtensiveRaw(map, src.ocean.marineCellM3, out.ocean.marineCellM3);
+        grid::remapExtensive(*plan, grid::GridSpan<grid::TectonicTag, const double>{src.ocean.marineCellM3},
+                             grid::GridSpan<grid::ReferenceTag, double>{out.ocean.marineCellM3});
         // Keep coastal land cells (wetCov < 0.5) unflooded in MeasureHypsometry::isMarineFlooded.
         for (std::size_t j = 0; j < nDst; ++j)
             if (!out.ocean.oceanWet[j]) out.ocean.marineCellM3[j] = 0.0;
@@ -65,7 +67,8 @@ FilteredHypsometryStorage regridToEarthReferenceFilter(const HypsometryInput& sr
     const auto remapExt = [&](const std::vector<double>& in, std::vector<double>& dst) {
         if (in.size() != nSrc) return;
         dst.resize(nDst);
-        grid::remapExtensiveRaw(map, in, dst);
+        grid::remapExtensive(*plan, grid::GridSpan<grid::TectonicTag, const double>{in},
+                             grid::GridSpan<grid::ReferenceTag, double>{dst});
     };
     remapExt(src.crust.felsic, out.crust.felsic);
     remapExt(src.crust.basalt, out.crust.basalt);
@@ -74,11 +77,12 @@ FilteredHypsometryStorage regridToEarthReferenceFilter(const HypsometryInput& sr
 
     const auto remapFloatDensity = [&](const std::vector<float>& in, std::vector<float>& dst) {
         if (in.size() != nSrc) return;
-        std::vector<double> s(nSrc), d(nDst);
-        for (std::size_t i = 0; i < nSrc; ++i) s[i] = double(in[i]);
-        grid::remapAreaDensityRaw(map, s, d);
+        grid::GridField<grid::TectonicTag, double> s(nSrc);
+        grid::GridField<grid::ReferenceTag, double> d(nDst);
+        for (std::size_t i = 0; i < nSrc; ++i) s.raw()[i] = double(in[i]);
+        grid::remapAreaDensity(*plan, s.cspan(), d.span());
         dst.resize(nDst);
-        for (std::size_t j = 0; j < nDst; ++j) dst[j] = float(d[j]);
+        for (std::size_t j = 0; j < nDst; ++j) dst[j] = float(d.raw()[j]);
     };
     remapFloatDensity(src.lid.solidLid, out.lid.solidLid);
     remapFloatDensity(src.crust.cratonKeel, out.crust.cratonKeel);

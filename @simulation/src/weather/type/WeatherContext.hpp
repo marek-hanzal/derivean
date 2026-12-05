@@ -56,7 +56,7 @@ struct ClimateContext {
     const tectonics::StructuralFabric* structuralFabric{};
     std::span<const DirectionalOrographyCell> orography{};
     const grid::IcoGrid* synopticGrid{};
-    const grid::RemapPlan* tectonicToSynoptic{};
+    const grid::TypedRemapPlan<grid::TectonicTag, grid::SynopticTag>* tectonicToSynoptic{};
 };
 
 struct SpectralAirContext {

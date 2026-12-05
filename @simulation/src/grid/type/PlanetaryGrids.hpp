@@ -1,6 +1,7 @@
 #pragma once
 
 #include "grid/type/DetailGrid.hpp"
+#include "grid/type/GridTags.hpp"
 #include "grid/type/IcoGrid.hpp"
 
 #include <cstdint>
@@ -8,7 +9,8 @@
 
 namespace derivean::grid {
 
-struct RemapPlan;
+template <SpatialGridTag SrcTag, SpatialGridTag DstTag>
+struct TypedRemapPlan;
 
 // Single internal specification mapping semantic planetary layers to icosahedral subdivision levels.
 // Domain physics never inspects subdivision levels directly; only grid construction and checkpoints do.
@@ -46,7 +48,7 @@ struct PlanetaryGrids {
     std::shared_ptr<const IcoGrid> tectonic;
     std::shared_ptr<const IcoGrid> catchment;
     std::shared_ptr<const DetailGrid> catchmentDetail;
-    std::shared_ptr<const RemapPlan> tectonicToSynoptic;
+    std::shared_ptr<const TypedRemapPlan<TectonicTag, SynopticTag>> tectonicToSynoptic;
     bool operator==(const PlanetaryGrids&) const = default;
 };
 

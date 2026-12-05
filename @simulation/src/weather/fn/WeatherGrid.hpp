@@ -61,6 +61,62 @@ inline double sampleWeatherGrid(const spectral::SpectralBasis& b, const std::vec
     return sampleWeatherGrid(b, values, rows, columns, pole);
 }
 
+inline WeatherRows weatherRowsHint(const spectral::SpectralBasis& b, double lat, double depZ,
+                                   const double* __restrict invDLatBand, int hintJ) {
+    if (lat > b.lat.front()) {
+        const double cosDepLat = std::sqrt(std::max(0.0, 1.0 - depZ * depZ));
+        return {0, 0, 0.0, std::clamp(1.0 - cosDepLat / b.cosLat.front(), 0.0, 1.0)};
+    }
+    const size_t last = size_t(b.nLat - 1);
+    if (lat < b.lat.back()) {
+        const double cosDepLat = std::sqrt(std::max(0.0, 1.0 - depZ * depZ));
+        return {last, last, 0.0, std::clamp(1.0 - cosDepLat / b.cosLat.back(), 0.0, 1.0)};
+    }
+    int j = std::clamp(hintJ, 1, b.nLat - 1);
+    while (j < b.nLat - 1 && b.lat[size_t(j)] > lat) ++j;
+    while (j > 1 && b.lat[size_t(j - 1)] < lat) --j;
+    const size_t sj = size_t(j);
+    return {sj - 1, sj, (b.lat[sj - 1] - lat) * invDLatBand[sj], 0.0};
+}
+
+inline WeatherColumns weatherColumnsFromIndex(size_t nLon, double x) {
+    const double nLonD = double(nLon);
+    if (x < 0.0) x += nLonD;
+    else if (x >= nLonD) x -= nLonD;
+    size_t west = size_t(x);
+    if (west >= nLon) west = 0;
+    const size_t east = west + 1 < nLon ? west + 1 : 0;
+    return {west, east, x - double(west)};
+}
+
+struct WeatherStencil {
+    size_t nw, ne, sw, se;
+    double wNW, wNE, wSW, wSE;
+    double poleWeight;
+    bool northPole;
+};
+
+inline WeatherStencil makeWeatherStencil(size_t nLon, WeatherRows rows, WeatherColumns cols) {
+    const size_t n = rows.north * nLon, s = rows.south * nLon;
+    const double ew = cols.eastWeight, ww = 1.0 - ew;
+    if (rows.poleWeight > 0.0) {
+        const double keep = 1.0 - rows.poleWeight;
+        return {n + cols.west, n + cols.east, n + cols.west, n + cols.east,
+                keep * ww, keep * ew, 0.0, 0.0, rows.poleWeight, rows.north == 0};
+    }
+    const double sw = rows.southWeight, nw = 1.0 - sw;
+    return {n + cols.west, n + cols.east, s + cols.west, s + cols.east,
+            nw * ww, nw * ew, sw * ww, sw * ew, 0.0, false};
+}
+
+inline double sampleWeatherStencil(const double* __restrict values, const WeatherStencil& st,
+                                   double northPoleMean, double southPoleMean) {
+    const double v = std::fma(st.wNW, values[st.nw],
+                     std::fma(st.wNE, values[st.ne],
+                     std::fma(st.wSW, values[st.sw], st.wSE * values[st.se])));
+    return st.poleWeight > 0.0 ? std::fma(st.poleWeight, st.northPole ? northPoleMean : southPoleMean, v) : v;
+}
+
 // Gauss–Legendre quadrature areas form contiguous latitude bands in sin(latitude).
 inline std::vector<double> weatherBandEdges(const spectral::SpectralBasis& b) {
     std::vector<double> edges(size_t(b.nLat) + 1);

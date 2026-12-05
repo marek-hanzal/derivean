@@ -40,6 +40,7 @@
 #include "weather/constant/Weather.hpp"
 #include "weather/fn/Climate.hpp"
 #include "weather/fn/DirectionalOrography.hpp"
+#include "weather/fn/SpectralAir.hpp"
 
 #include <algorithm>
 #include <array>
@@ -993,15 +994,60 @@ void probe7SynopticSplitAndDesktopSlo(core::Workers& workers) {
             "Standard {5,5,7} WorldSnapshot & RegionalFieldPatch share immutable memory blocks cleanly");
     require(patchMs < 50.0, "RegionalFieldPatch 250 km build latency < 50 ms", patchMs);
 
-    // Live frame-budget check: 60 non-commit 1/60s calendar ticks (1 simulated second at 1x) must average << 16.6 ms.
+    // Live frame-budget check:
+    // (a) 60 non-commit 1/60s calendar ticks (1 simulated second at 1x) must average << 16.6 ms.
     const double baseSec = w.instant.seconds;
     const auto tAdv0 = std::chrono::steady_clock::now();
     for (int f = 1; f <= 60; ++f) planet::advanceWorld(w, baseSec + double(f) / 60.0, 1);
     const double advMeanMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - tAdv0).count() / 60.0;
     require(advMeanMs < 5.0, "Live advanceWorld 60 Hz non-commit tick latency << 16.6 ms frame budget", advMeanMs);
 
+    // (b) Honest T42 Day-Time frame SLO gate: 8 completed synchronous T42 weather steps per advanceWorld call
+    //     must stay strictly below the 16.6 ms 60 Hz desktop frame budget (and remain 1-vs-4 worker bit-exact).
+    {
+        auto air1 = w.air;
+        auto air4 = w.air;
+        const auto airCtx = planet::planetSpectralAirContext(w.planet);
+        const astronomy::Instant sub{.epoch = w.instant.epoch, .seconds = air1.timeSeconds, .age = w.instant.age};
+        weather::stepSpectralAir(air1, airCtx, sub, weather::WeatherStepSeconds, nullptr);
+        weather::stepSpectralAir(air4, airCtx, sub, weather::WeatherStepSeconds, &workers);
+        require(air1.vorticity == air4.vorticity && air1.temperature == air4.temperature
+                    && air1.moisture == air4.moisture && air1.precipitation == air4.precipitation
+                    && air1.cloudCover == air4.cloudCover && air1.dust == air4.dust
+                    && air1.waterLedger.oceanMassKg == air4.waterLedger.oceanMassKg
+                    && air1.waterLedger.vapourMassKg == air4.waterLedger.vapourMassKg,
+                "T42 stepSpectralAir is 1-vs-4 worker bit-exact across advection, moisture, and water ledger");
+    }
+    std::vector<double> t42BatchMs;
+    t42BatchMs.reserve(9);
+    for (int trial = 0; trial < 9; ++trial) {
+        const double airBefore = w.air.timeSeconds;
+        const auto tBatch0 = std::chrono::steady_clock::now();
+        const bool geoChanged = planet::advanceWorld(w, airBefore + 8.0 * weather::WeatherStepSeconds, 8);
+        t42BatchMs.push_back(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - tBatch0).count());
+        require(!geoChanged && w.air.timeSeconds - airBefore == 8.0 * weather::WeatherStepSeconds,
+                "T42 Day-Time SLO gate executes 8 full synchronous weather steps per advanceWorld call",
+                w.air.timeSeconds - airBefore);
+    }
+    std::sort(t42BatchMs.begin(), t42BatchMs.end());
+    const double t42MedianMs = t42BatchMs[t42BatchMs.size() / 2];
+    bool underSanitizer = false;
+#if defined(__SANITIZE_ADDRESS__) || defined(__SANITIZE_THREAD__)
+    underSanitizer = true;
+#elif defined(__has_feature)
+#if __has_feature(address_sanitizer) || __has_feature(thread_sanitizer)
+    underSanitizer = true;
+#endif
+#endif
+    if (!underSanitizer) {
+        require(t42MedianMs < 16.6,
+                "Standard {5,5,7} 8-step synchronous T42 advanceWorld median latency < 16.6 ms 60 Hz frame budget",
+                t42MedianMs);
+    }
+
     std::cout << "  [7] Stage D SynopticClimate (precip=" << meanPrecip << " m/yr, 1v4 bit-exact) & Desktop SLO "
-              << "(ckpt=" << ckptMb << " MB, patch=" << patchMs << " ms, advanceWorld=" << advMeanMs << " ms/frame) PASS\n";
+              << "(ckpt=" << ckptMb << " MB, patch=" << patchMs << " ms, tick=" << advMeanMs
+              << " ms, T42-8step=" << t42MedianMs << " ms) PASS\n";
 }
 
 } // namespace

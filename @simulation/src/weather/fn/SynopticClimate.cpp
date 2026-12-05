@@ -29,26 +29,28 @@ struct SynopticClimateScratch {
     std::vector<float> mantleTemp;
     std::vector<float> synSst;
     std::vector<DirectionalOrographyCell> orography;
-    std::vector<uint8_t> tecMarineMask;
-    std::vector<uint8_t> tecFreshMask;
-    std::vector<double> tecMarineCap;
-    std::vector<double> synMarineCap;
-    std::vector<double> tecBuf;
-    std::vector<double> synBuf;
-    std::vector<double> synDatumTemp;
-    std::vector<grid::BoolCoverage> wetCov;
+    grid::GridField<grid::TectonicTag, uint8_t> tecMarineMask;
+    grid::GridField<grid::TectonicTag, uint8_t> tecFreshMask;
+    grid::GridField<grid::TectonicTag, double> tecMarineCap;
+    grid::GridField<grid::SynopticTag, double> synMarineCap;
+    grid::GridField<grid::TectonicTag, double> tecBuf;
+    grid::GridField<grid::SynopticTag, double> synBuf;
+    grid::GridField<grid::SynopticTag, double> synDatumTemp;
+    grid::GridField<grid::SynopticTag, grid::BoolCoverage> wetCov;
 };
 
-void remapFloatToSynoptic(const grid::RemapOverlapCsr& map, std::span<const float> src,
-                          std::vector<double>& tecBuf, std::vector<double>& synBuf,
+void remapFloatToSynoptic(const grid::TypedRemapPlan<grid::TectonicTag, grid::SynopticTag>& plan,
+                          grid::GridSpan<grid::TectonicTag, const float> src,
+                          grid::GridField<grid::TectonicTag, double>& tecBuf,
+                          grid::GridField<grid::SynopticTag, double>& synBuf,
                           std::vector<float>& dst, core::Workers* workers) {
-    const size_t nSrc = src.size(), nDst = map.dstCells;
+    const size_t nSrc = src.size(), nDst = size_t(plan.forwardCsr().dstCells);
     tecBuf.resize(nSrc);
     synBuf.resize(nDst);
-    for (size_t i = 0; i < nSrc; ++i) tecBuf[i] = double(src[i]);
-    grid::remapAreaDensityRaw(map, tecBuf, synBuf, workers);
+    for (size_t i = 0; i < nSrc; ++i) tecBuf.raw()[i] = double(src.raw()[i]);
+    grid::remapAreaDensity(plan, tecBuf.cspan(), synBuf.span(), workers);
     dst.resize(nDst);
-    for (size_t j = 0; j < nDst; ++j) dst[j] = float(synBuf[j]);
+    for (size_t j = 0; j < nDst; ++j) dst[j] = float(synBuf.raw()[j]);
 }
 
 } // namespace
@@ -57,7 +59,8 @@ void evaluateClimateOnSynoptic(ClimateContext& ctx, const SpectralAir* air,
                                const std::vector<float>* oceanTemperature, core::Workers* workers) {
     const grid::IcoGrid& tec = *ctx.grid;
     const grid::IcoGrid& syn = *ctx.synopticGrid;
-    const grid::RemapPlan& plan = *ctx.tectonicToSynoptic;
+    const grid::TypedRemapPlan<grid::TectonicTag, grid::SynopticTag>& tecToSyn = *ctx.tectonicToSynoptic;
+    const grid::TypedRemapPlan<grid::SynopticTag, grid::TectonicTag> synToTec = tecToSyn.reversed();
     const size_t nTec = size_t(tec.cells), nSyn = size_t(syn.cells);
     const double datum = weatherDatum(ctx.climate);
     const bool hasWater = ctx.ocean.surfaceWater > 0.0;
@@ -68,9 +71,10 @@ void evaluateClimateOnSynoptic(ClimateContext& ctx, const SpectralAir* air,
     auto& sc = tls;
 
     // 1. Project TectonicGrid elevation, mantleTemp, exact marine mask/head, & wet-weighted SST onto SynopticGrid.
-    remapFloatToSynoptic(plan.srcToDst, ctx.topography.elevation, sc.tecBuf, sc.synBuf,
-                         sc.topography.elevation, workers);
-    remapFloatToSynoptic(plan.srcToDst, ctx.mantleTemp, sc.tecBuf, sc.synBuf, sc.mantleTemp, workers);
+    remapFloatToSynoptic(tecToSyn, grid::GridSpan<grid::TectonicTag, const float>{ctx.topography.elevation},
+                         sc.tecBuf, sc.synBuf, sc.topography.elevation, workers);
+    remapFloatToSynoptic(tecToSyn, grid::GridSpan<grid::TectonicTag, const float>{ctx.mantleTemp},
+                         sc.tecBuf, sc.synBuf, sc.mantleTemp, workers);
 
     sc.tecMarineMask.assign(nTec, 0);
     sc.tecMarineCap.assign(nTec, 0.0);
@@ -78,9 +82,9 @@ void evaluateClimateOnSynoptic(ClimateContext& ctx, const SpectralAir* air,
     for (size_t i = 0; i < nTec; ++i) {
         const double head = hasWater ? ocean::marineLevelAt(ctx.ocean, ctx.topography.elevation, i) : ocean::DryWaterLevel;
         if (head != ocean::DryWaterLevel && (!hasFresh || head > ctx.hydrology.freshwaterLevel[i])) {
-            sc.tecMarineMask[i] = 1;
-            sc.tecMarineCap[i] = tec.area[i];
-            sc.tecBuf[i] = head;
+            sc.tecMarineMask.raw()[i] = 1;
+            sc.tecMarineCap.raw()[i] = tec.area[i];
+            sc.tecBuf.raw()[i] = head;
         }
     }
 
@@ -91,15 +95,16 @@ void evaluateClimateOnSynoptic(ClimateContext& ctx, const SpectralAir* air,
     sc.ocean.marinePoolLevel.assign(nSyn, ocean::DryWaterLevel);
     if (hasWater) {
         sc.wetCov.resize(nSyn);
-        grid::remapBoolCoverageRaw(plan.srcToDst, sc.tecMarineMask, sc.wetCov, workers);
+        grid::remapBoolCoverage(tecToSyn, sc.tecMarineMask.cspan(), sc.wetCov.span(), workers);
         sc.synMarineCap.resize(nSyn);
         sc.synBuf.resize(nSyn);
-        grid::remapCapacityWeightedRaw(plan.srcToDst, sc.tecMarineCap, sc.tecBuf, sc.synMarineCap, sc.synBuf, workers);
+        grid::remapCapacityWeighted(tecToSyn, sc.tecMarineCap.cspan(), sc.tecBuf.cspan(),
+                                    sc.synMarineCap.span(), sc.synBuf.span(), workers);
         for (size_t j = 0; j < nSyn; ++j) {
-            if (sc.wetCov[j].share >= 0.5) {
+            if (sc.wetCov.raw()[j].share >= 0.5) {
                 sc.ocean.oceanWet[j] = 1;
-                if (sc.synMarineCap[j] > 0.0 && sc.synBuf[j] > double(sc.topography.elevation[j]))
-                    sc.ocean.marinePoolLevel[j] = sc.synBuf[j];
+                if (sc.synMarineCap.raw()[j] > 0.0 && sc.synBuf.raw()[j] > double(sc.topography.elevation[j]))
+                    sc.ocean.marinePoolLevel[j] = sc.synBuf.raw()[j];
             }
         }
     }
@@ -108,13 +113,14 @@ void evaluateClimateOnSynoptic(ClimateContext& ctx, const SpectralAir* air,
     const std::vector<float>* synSstPtr = nullptr;
     if (hasWater && oceanTemperature && oceanTemperature->size() == nTec) {
         sc.tecBuf.resize(nTec);
-        for (size_t i = 0; i < nTec; ++i) sc.tecBuf[i] = double((*oceanTemperature)[i]);
+        for (size_t i = 0; i < nTec; ++i) sc.tecBuf.raw()[i] = double((*oceanTemperature)[i]);
         sc.synMarineCap.resize(nSyn);
         sc.synBuf.resize(nSyn);
-        grid::remapCapacityWeightedRaw(plan.srcToDst, sc.tecMarineCap, sc.tecBuf, sc.synMarineCap, sc.synBuf, workers);
+        grid::remapCapacityWeighted(tecToSyn, sc.tecMarineCap.cspan(), sc.tecBuf.cspan(),
+                                    sc.synMarineCap.span(), sc.synBuf.span(), workers);
         sc.synSst.resize(nSyn);
         for (size_t j = 0; j < nSyn; ++j)
-            sc.synSst[j] = float(sc.synMarineCap[j] > 0.0 ? sc.synBuf[j] : tMarineFreeze);
+            sc.synSst[j] = float(sc.synMarineCap.raw()[j] > 0.0 ? sc.synBuf.raw()[j] : tMarineFreeze);
         synSstPtr = &sc.synSst;
     }
 
@@ -126,30 +132,30 @@ void evaluateClimateOnSynoptic(ClimateContext& ctx, const SpectralAir* air,
     if (hasFresh) {
         if (ctx.hydrology.freshwaterCellM3.size() == nTec) {
             sc.hydrology.freshwaterCellM3.resize(nSyn);
-            grid::remapExtensiveRaw(plan.srcToDst, ctx.hydrology.freshwaterCellM3,
-                                    sc.hydrology.freshwaterCellM3, workers);
+            grid::remapExtensive(tecToSyn, ctx.hydrology.freshwaterSpan(),
+                                 grid::GridSpan<grid::SynopticTag, double>{sc.hydrology.freshwaterCellM3}, workers);
         }
         sc.tecFreshMask.assign(nTec, 0);
         sc.tecMarineCap.assign(nTec, 0.0);
         sc.tecBuf.assign(nTec, 0.0);
         for (size_t i = 0; i < nTec; ++i) {
             const double depth = ctx.hydrology.freshwaterLevel[i] - double(ctx.topography.elevation[i]);
-            if (!sc.tecMarineMask[i] && depth > 0.0) {
-                sc.tecFreshMask[i] = 1;
-                sc.tecMarineCap[i] = tec.area[i];
-                sc.tecBuf[i] = depth;
+            if (!sc.tecMarineMask.raw()[i] && depth > 0.0) {
+                sc.tecFreshMask.raw()[i] = 1;
+                sc.tecMarineCap.raw()[i] = tec.area[i];
+                sc.tecBuf.raw()[i] = depth;
             }
         }
         sc.wetCov.resize(nSyn);
-        grid::remapBoolCoverageRaw(plan.srcToDst, sc.tecFreshMask, sc.wetCov, workers);
+        grid::remapBoolCoverage(tecToSyn, sc.tecFreshMask.cspan(), sc.wetCov.span(), workers);
         sc.synMarineCap.resize(nSyn);
         sc.synBuf.resize(nSyn);
-        grid::remapCapacityWeightedRaw(plan.srcToDst, sc.tecMarineCap, sc.tecBuf,
-                                       sc.synMarineCap, sc.synBuf, workers);
+        grid::remapCapacityWeighted(tecToSyn, sc.tecMarineCap.cspan(), sc.tecBuf.cspan(),
+                                    sc.synMarineCap.span(), sc.synBuf.span(), workers);
         for (size_t j = 0; j < nSyn; ++j) {
-            if (!sc.ocean.oceanWet[j] && sc.wetCov[j].share >= 0.5 && sc.synMarineCap[j] > 0.0) {
+            if (!sc.ocean.oceanWet[j] && sc.wetCov.raw()[j].share >= 0.5 && sc.synMarineCap.raw()[j] > 0.0) {
                 sc.hydrology.freshwaterLevel[j] = double(sc.topography.elevation[j])
-                                                + std::max(sc.synBuf[j], 1.0e-3);
+                                                + std::max(sc.synBuf.raw()[j], 1.0e-3);
             }
         }
     }
@@ -158,7 +164,7 @@ void evaluateClimateOnSynoptic(ClimateContext& ctx, const SpectralAir* air,
     sc.climate.temperature.assign(nSyn, float(ctx.climate.surfaceKelvin));
     sc.climate.precipitation.assign(nSyn, 0.0f);
 
-    sc.orography = buildDirectionalOrography(tec, ctx.topography.elevation, syn, &plan.srcToDst,
+    sc.orography = buildDirectionalOrography(tec, ctx.topography.elevation, syn, &tecToSyn.forwardCsr(),
                                              ctx.structuralFabric, datum, workers);
 
     // 2. Run identical climate physics + Backward-Euler moisture IMEX on SynopticGrid, capturing pre-lapse datum refK.
@@ -168,25 +174,25 @@ void evaluateClimateOnSynoptic(ClimateContext& ctx, const SpectralAir* air,
         ctx.boilingKelvin, ctx.surfaceThermalResponse, ctx.tropopauseKelvin,
         nullptr, sc.orography, nullptr, nullptr,
     };
-    evaluateClimateGrid(synCtx, air, synSstPtr, workers, &sc.synDatumTemp);
+    evaluateClimateGrid(synCtx, air, synSstPtr, workers, &sc.synDatumTemp.raw());
 
     // 3. Conservatively remap SynopticGrid precipitation back onto TectonicGrid (Jones 1999).
     sc.synBuf.resize(nSyn);
     sc.tecBuf.resize(nTec);
-    for (size_t j = 0; j < nSyn; ++j) sc.synBuf[j] = double(sc.climate.precipitation[j]);
-    grid::remapAreaDensityRaw(plan.dstToSrc, sc.synBuf, sc.tecBuf, workers);
+    for (size_t j = 0; j < nSyn; ++j) sc.synBuf.raw()[j] = double(sc.climate.precipitation[j]);
+    grid::remapAreaDensity(synToTec, sc.synBuf.cspan(), sc.tecBuf.span(), workers);
     ctx.climate.precipitation.resize(nTec);
-    for (size_t i = 0; i < nTec; ++i) ctx.climate.precipitation[i] = float(std::max(0.0, sc.tecBuf[i]));
+    for (size_t i = 0; i < nTec; ++i) ctx.climate.precipitation[i] = float(std::max(0.0, sc.tecBuf.raw()[i]));
 
     // 4. Conservatively remap pre-lapse datum air temperature & apply exact local TectonicGrid lapse rate / marine SST.
     const double surfK = std::max(150.0, ctx.climate.surfaceKelvin);
     const auto envAir = radiation::environmentalAirState(
         {ctx.co2Bar * 1.0e5, ctx.oxygenBar * 1.0e5}, ctx.surfacePressurePa, surfK, hasWater);
     const double envLapse = envAir.lapseKelvinPerM;
-    grid::remapAreaDensityRaw(plan.dstToSrc, sc.synDatumTemp, sc.tecBuf, workers);
+    grid::remapAreaDensity(synToTec, sc.synDatumTemp.cspan(), sc.tecBuf.span(), workers);
     ctx.climate.temperature.resize(nTec);
     for (size_t i = 0; i < nTec; ++i) {
-        if (sc.tecMarineMask[i]) {
+        if (sc.tecMarineMask.raw()[i]) {
             if (oceanTemperature && oceanTemperature->size() == nTec) {
                 ctx.climate.temperature[i] = (*oceanTemperature)[i];
             } else {
@@ -196,7 +202,7 @@ void evaluateClimateOnSynoptic(ClimateContext& ctx, const SpectralAir* air,
             }
         } else {
             const double alt = double(ctx.topography.elevation[i]) - datum;
-            ctx.climate.temperature[i] = float(radiation::airTemperatureAtHeight(sc.tecBuf[i], envLapse, alt, ctx.tropopauseKelvin));
+            ctx.climate.temperature[i] = float(radiation::airTemperatureAtHeight(sc.tecBuf.raw()[i], envLapse, alt, ctx.tropopauseKelvin));
         }
     }
 }

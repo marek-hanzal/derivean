@@ -1,11 +1,13 @@
 #pragma once
 
 #include "geometry/type/Vec3.hpp"
+#include "grid/type/GridTags.hpp"
 #include "grid/type/IcoGrid.hpp"
 
 #include <array>
 #include <cstdint>
 #include <memory>
+#include <utility>
 #include <vector>
 
 namespace derivean::grid {
@@ -55,6 +57,33 @@ struct RemapPlan {
     BarycentricWorkMap coarseToFineWork;
     BoundaryEdgeMap fineToCoarseEdges;
     bool srcIsCoarser{true};
+};
+
+// Compile-time direction-tagged remap plan preventing SrcTag/DstTag reversal even when grid levels match.
+template <SpatialGridTag SrcTag, SpatialGridTag DstTag>
+struct TypedRemapPlan {
+    using src_tag = SrcTag;
+    using dst_tag = DstTag;
+
+    std::shared_ptr<const RemapPlan> plan;
+    bool isReversed{false};
+
+    TypedRemapPlan() noexcept = default;
+    explicit TypedRemapPlan(std::shared_ptr<const RemapPlan> p, bool rev = false) noexcept
+        : plan(std::move(p)), isReversed(rev) {}
+
+    [[nodiscard]] explicit operator bool() const noexcept { return static_cast<bool>(plan); }
+    [[nodiscard]] const RemapPlan& raw() const noexcept { return *plan; }
+    [[nodiscard]] const RemapOverlapCsr& forwardCsr() const noexcept {
+        return isReversed ? plan->dstToSrc : plan->srcToDst;
+    }
+    [[nodiscard]] const RemapOverlapCsr& backwardCsr() const noexcept {
+        return isReversed ? plan->srcToDst : plan->dstToSrc;
+    }
+    [[nodiscard]] TypedRemapPlan<DstTag, SrcTag> reversed() const noexcept {
+        return TypedRemapPlan<DstTag, SrcTag>{plan, !isReversed};
+    }
+    bool operator==(const TypedRemapPlan&) const = default;
 };
 
 // Pure geometric 2x2 symmetric tangent tensor in the canonical local geographic tangent frame.

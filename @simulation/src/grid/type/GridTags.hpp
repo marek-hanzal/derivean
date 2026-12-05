@@ -14,11 +14,13 @@ namespace derivean::grid {
 struct SynopticTag {};
 struct TectonicTag {};
 struct CatchmentTag {};
+struct ReferenceTag {};
 
 template <typename T>
 concept SpatialGridTag = std::same_as<T, SynopticTag>
     || std::same_as<T, TectonicTag>
-    || std::same_as<T, CatchmentTag>;
+    || std::same_as<T, CatchmentTag>
+    || std::same_as<T, ReferenceTag>;
 
 // Zero-cost typed cell identifier bound to one semantic grid layer.
 template <SpatialGridTag Tag>

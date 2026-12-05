@@ -32,7 +32,7 @@ PlanetaryGrids makePlanetaryGrids(PlanetaryGridSpec spec) {
     grids.catchment = cachedIcoGrid(spec.catchmentLevel);
     grids.catchmentDetail = makeDetailGrid(grids.tectonic, spec.catchmentLevel);
     if (spec.synopticLevel != spec.tectonicLevel)
-        grids.tectonicToSynoptic = cachedRemapPlan(grids.tectonic, grids.synoptic);
+        grids.tectonicToSynoptic = cachedTypedRemapPlan<TectonicTag, SynopticTag>(grids.tectonic, grids.synoptic);
     return grids;
 }
 

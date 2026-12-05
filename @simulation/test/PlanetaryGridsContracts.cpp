@@ -59,13 +59,98 @@ void require(bool cond, const char* msg) {
 static_assert(grid::SpatialGridTag<grid::SynopticTag>);
 static_assert(grid::SpatialGridTag<grid::TectonicTag>);
 static_assert(grid::SpatialGridTag<grid::CatchmentTag>);
+static_assert(grid::SpatialGridTag<grid::ReferenceTag>);
 
 static_assert(!std::is_convertible_v<grid::GridSpan<grid::SynopticTag, const double>,
                                      grid::GridSpan<grid::TectonicTag, const double>>);
 static_assert(!std::is_convertible_v<grid::GridSpan<grid::TectonicTag, double>,
                                      grid::GridSpan<grid::CatchmentTag, double>>);
+static_assert(!std::is_convertible_v<grid::GridSpan<grid::TectonicTag, double>,
+                                     grid::GridSpan<grid::ReferenceTag, double>>);
 static_assert(!std::is_convertible_v<grid::CellId<grid::SynopticTag>, grid::CellId<grid::TectonicTag>>);
 static_assert(!std::is_convertible_v<grid::CellId<grid::TectonicTag>, grid::CellId<grid::CatchmentTag>>);
+
+// TypedRemapPlan direction safety: Src->Dst NEVER converts to Dst->Src (even when grid levels match) or from untyped RemapPlan.
+static_assert(!std::is_convertible_v<grid::TypedRemapPlan<grid::TectonicTag, grid::SynopticTag>,
+                                     grid::TypedRemapPlan<grid::SynopticTag, grid::TectonicTag>>);
+static_assert(!std::is_convertible_v<grid::RemapPlan,
+                                     grid::TypedRemapPlan<grid::TectonicTag, grid::SynopticTag>>);
+static_assert(std::same_as<decltype(std::declval<const grid::TypedRemapPlan<grid::TectonicTag, grid::SynopticTag>&>().reversed()),
+                           grid::TypedRemapPlan<grid::SynopticTag, grid::TectonicTag>>);
+
+template <class Plan, class SrcTag, class DstTag>
+concept CanRemapExtensive = requires(const Plan& p, grid::GridSpan<SrcTag, const double> s, grid::GridSpan<DstTag, double> d) {
+    grid::remapExtensive(p, s, d);
+};
+template <class Plan, class SrcTag, class DstTag>
+concept CanRemapAreaDensity = requires(const Plan& p, grid::GridSpan<SrcTag, const double> s, grid::GridSpan<DstTag, double> d) {
+    grid::remapAreaDensity(p, s, d);
+};
+template <class Plan, class SrcTag, class DstTag>
+concept CanRemapCapacityWeighted = requires(const Plan& p, grid::GridSpan<SrcTag, const double> sc,
+                                            grid::GridSpan<SrcTag, const double> sv, grid::GridSpan<DstTag, double> dc,
+                                            grid::GridSpan<DstTag, double> dv) {
+    grid::remapCapacityWeighted(p, sc, sv, dc, dv);
+};
+template <class Plan, class SrcTag, class DstTag>
+concept CanRemapBoolCoverage = requires(const Plan& p, grid::GridSpan<SrcTag, const uint8_t> s,
+                                        grid::GridSpan<DstTag, grid::BoolCoverage> d) {
+    grid::remapBoolCoverage(p, s, d);
+};
+template <class Plan, class SrcTag, class DstTag>
+concept CanRemapTensor = requires(const Plan& p, grid::GridSpan<SrcTag, const grid::TangentTensor2D> s,
+                                  grid::GridSpan<DstTag, grid::TangentTensor2D> d) {
+    grid::remapTangentTensor(p, s, d);
+};
+template <class Plan, class SrcTag, class DstTag>
+concept CanRemapAxial = requires(const Plan& p, grid::GridSpan<SrcTag, const grid::AxialOrientation> s,
+                                 grid::GridSpan<DstTag, grid::AxialOrientation> d) {
+    grid::remapAxialOrientation(p, s, d);
+};
+template <class Plan, class CoarseTag, class FineTag>
+concept CanProlongWork = requires(const Plan& p, grid::GridSpan<CoarseTag, const geometry::Vec3> c,
+                                  grid::GridSpan<FineTag, geometry::Vec3> f) {
+    grid::prolongTangentWorkConserving(p, c, f);
+};
+template <class Plan, class FineTag, class CoarseTag>
+concept CanRestrictWork = requires(const Plan& p, grid::GridSpan<FineTag, const geometry::Vec3> f,
+                                   grid::GridSpan<CoarseTag, geometry::Vec3> c) {
+    grid::restrictTangentForceWorkConserving(p, f, c);
+};
+
+using TecToSynPlan = grid::TypedRemapPlan<grid::TectonicTag, grid::SynopticTag>;
+using SynToTecPlan = grid::TypedRemapPlan<grid::SynopticTag, grid::TectonicTag>;
+using TecToCatPlan = grid::TypedRemapPlan<grid::TectonicTag, grid::CatchmentTag>;
+using CatToTecPlan = grid::TypedRemapPlan<grid::CatchmentTag, grid::TectonicTag>;
+
+// Positive: matching direction-tagged plans compile.
+static_assert(CanRemapExtensive<TecToSynPlan, grid::TectonicTag, grid::SynopticTag>);
+static_assert(CanRemapAreaDensity<TecToSynPlan, grid::TectonicTag, grid::SynopticTag>);
+static_assert(CanRemapAreaDensity<SynToTecPlan, grid::SynopticTag, grid::TectonicTag>);
+static_assert(CanRemapCapacityWeighted<TecToSynPlan, grid::TectonicTag, grid::SynopticTag>);
+static_assert(CanRemapBoolCoverage<TecToSynPlan, grid::TectonicTag, grid::SynopticTag>);
+static_assert(CanRemapTensor<TecToSynPlan, grid::TectonicTag, grid::SynopticTag>);
+static_assert(CanRemapAxial<TecToSynPlan, grid::TectonicTag, grid::SynopticTag>);
+static_assert(CanProlongWork<TecToCatPlan, grid::TectonicTag, grid::CatchmentTag>);
+static_assert(CanRestrictWork<TecToCatPlan, grid::CatchmentTag, grid::TectonicTag>);
+
+// Negative: reversed plans & untyped RemapPlan are rejected at compile time (even when synopticLevel == tectonicLevel).
+static_assert(!CanRemapExtensive<SynToTecPlan, grid::TectonicTag, grid::SynopticTag>);
+static_assert(!CanRemapExtensive<TecToSynPlan, grid::SynopticTag, grid::TectonicTag>);
+static_assert(!CanRemapExtensive<grid::RemapPlan, grid::TectonicTag, grid::SynopticTag>);
+static_assert(!CanRemapAreaDensity<SynToTecPlan, grid::TectonicTag, grid::SynopticTag>);
+static_assert(!CanRemapAreaDensity<TecToSynPlan, grid::SynopticTag, grid::TectonicTag>);
+static_assert(!CanRemapAreaDensity<grid::RemapPlan, grid::TectonicTag, grid::SynopticTag>);
+static_assert(!CanRemapCapacityWeighted<SynToTecPlan, grid::TectonicTag, grid::SynopticTag>);
+static_assert(!CanRemapBoolCoverage<SynToTecPlan, grid::TectonicTag, grid::SynopticTag>);
+static_assert(!CanRemapTensor<SynToTecPlan, grid::TectonicTag, grid::SynopticTag>);
+static_assert(!CanRemapAxial<SynToTecPlan, grid::TectonicTag, grid::SynopticTag>);
+static_assert(!CanProlongWork<CatToTecPlan, grid::TectonicTag, grid::CatchmentTag>);
+static_assert(!CanProlongWork<TecToCatPlan, grid::CatchmentTag, grid::TectonicTag>);
+static_assert(!CanProlongWork<grid::RemapPlan, grid::TectonicTag, grid::CatchmentTag>);
+static_assert(!CanRestrictWork<CatToTecPlan, grid::CatchmentTag, grid::TectonicTag>);
+static_assert(!CanRestrictWork<TecToCatPlan, grid::TectonicTag, grid::CatchmentTag>);
+static_assert(!CanRestrictWork<grid::RemapPlan, grid::CatchmentTag, grid::TectonicTag>);
 
 template <class Field, class Id>
 concept CanIndexField = requires(Field& f, Id id) { f[id]; };
@@ -177,21 +262,22 @@ void checkJonesAndFarhatRemapping() {
     const auto g3 = grid::cachedIcoGrid(3);
     const auto g4 = grid::cachedIcoGrid(4);
 
-    // 1. Cached RemapPlan pointer identity reuse.
-    const auto p23a = grid::cachedRemapPlan(g2, g3);
-    const auto p23b = grid::cachedRemapPlan(g2, g3);
-    const auto p32 = grid::cachedRemapPlan(g3, g2);
-    require(p23a.get() == p23b.get() && p23a->srcToDst.srcCells == g2->cells && p23a->srcToDst.dstCells == g3->cells,
-            "RemapPlan is cached by grid geometry identity");
+    // 1. Cached TypedRemapPlan pointer identity reuse.
+    const auto p23a = grid::cachedTypedRemapPlan<grid::SynopticTag, grid::TectonicTag>(g2, g3);
+    const auto p23b = grid::cachedTypedRemapPlan<grid::SynopticTag, grid::TectonicTag>(g2, g3);
+    const auto p32 = grid::cachedTypedRemapPlan<grid::TectonicTag, grid::SynopticTag>(g3, g2);
+    const auto p32Rev = p23a->reversed();
+    require(p23a.get() == p23b.get() && p23a->forwardCsr().srcCells == g2->cells && p23a->forwardCsr().dstCells == g3->cells,
+            "TypedRemapPlan is cached by grid geometry identity");
 
     // Verify spherical overlap area closure on both coarse->fine and fine->coarse.
     const double sphereArea = 4.0 * std::numbers::pi * geometry::PlanetRadius * geometry::PlanetRadius;
     double overlapSum = 0.0;
-    for (double a : p23a->srcToDst.overlapAreaM2) overlapSum += a;
+    for (double a : p23a->forwardCsr().overlapAreaM2) overlapSum += a;
     require(std::abs(overlapSum / sphereArea - 1.0) < 1e-13,
             "Jones (1999) overlap polygon sum closes total sphere area to < 1e-13");
 
-    // 2. Extensive double stock conservation (< 1e-13) + 1-vs-4 worker determinism.
+    // 2. Extensive double stock conservation (< 1e-13) + 1-vs-4 worker determinism + reversed() parity.
     grid::GridField<grid::SynopticTag, double> stock2(size_t(g2->cells));
     double totalStock2 = 0.0;
     for (int i = 0; i < g2->cells; ++i) {
@@ -201,14 +287,23 @@ void checkJonesAndFarhatRemapping() {
         totalStock2 += v;
     }
     core::Workers w1(1), w4(4);
-    grid::GridField<grid::TectonicTag, double> stock3_w1(size_t(g3->cells)), stock3_w4(size_t(g3->cells));
-    grid::GridField<grid::SynopticTag, double> back2(size_t(g2->cells));
+    grid::GridField<grid::TectonicTag, double> stock3_w1(size_t(g3->cells)), stock3_w4(size_t(g3->cells)), stock3_rt(size_t(g3->cells));
+    grid::GridField<grid::SynopticTag, double> back2(size_t(g2->cells)), back2Rev(size_t(g2->cells));
     grid::remapExtensive(*p23a, stock2.cspan(), stock3_w1.span(), &w1);
     grid::remapExtensive(*p23a, stock2.cspan(), stock3_w4.span(), &w4);
+    grid::remapExtensive(p32Rev.reversed(), stock2.cspan(), stock3_rt.span(), &w4);
     grid::remapExtensive(*p32, stock3_w1.cspan(), back2.span(), &w4);
+    grid::remapExtensive(p32Rev, stock3_w1.cspan(), back2Rev.span(), &w4);
     require(stock3_w1.raw() == stock3_w4.raw(), "remapExtensive is bit-exact across 1 vs 4 workers");
+    require(stock3_w1.raw() == stock3_rt.raw(), "TypedRemapPlan::reversed().reversed() is bit-identical to original plan");
+    double maxRevDiff = 0.0;
+    for (size_t i = 0; i < back2.size(); ++i)
+        maxRevDiff = std::max(maxRevDiff, std::abs(back2.raw()[i] - back2Rev.raw()[i]) / std::max(1.0, std::abs(back2.raw()[i])));
     const double sum3 = std::accumulate(stock3_w1.raw().begin(), stock3_w1.raw().end(), 0.0);
     const double sumBack = std::accumulate(back2.raw().begin(), back2.raw().end(), 0.0);
+    const double sumBackRev = std::accumulate(back2Rev.raw().begin(), back2Rev.raw().end(), 0.0);
+    require(maxRevDiff < 1e-12 && std::abs(sumBackRev / totalStock2 - 1.0) < 1e-13,
+            "TypedRemapPlan::reversed() matches reverse plan to < 1e-12 and conserves stock to < 1e-13");
     require(std::abs(sum3 / totalStock2 - 1.0) < 1e-13 && std::abs(sumBack / totalStock2 - 1.0) < 1e-13,
             "Jones (1999) extensive remap conserves global stock to < 1e-13");
 
@@ -239,7 +334,7 @@ void checkJonesAndFarhatRemapping() {
             "capacity-weighted remap conserves enthalpy and salt mass to < 1e-13");
 
     // 4. Farhat, Lesoinne & Le Tallec (1998): couple test (resultant force, 3D torque/moment & virtual work).
-    const auto p34 = grid::cachedRemapPlan(g3, g4);
+    const auto p34 = grid::cachedTypedRemapPlan<grid::TectonicTag, grid::CatchmentTag>(g3, g4);
     grid::GridField<grid::CatchmentTag, geometry::Vec3> fineForces(size_t(g4->cells));
     const int32_t aIdx = 17;
     const int32_t bIdx = g4->neighbors[size_t(aIdx)][0];
@@ -368,7 +463,7 @@ void checkJonesAndFarhatRemapping() {
     std::vector<double> fineEdgeFlux(g4->edges.size(), 0.0);
     for (size_t e = 0; e < g4->edges.size(); ++e) fineEdgeFlux[e] = double((e * 37) % 19) - 9.0;
     std::vector<double> coarseEdgeFlux(g3->edges.size(), 0.0);
-    grid::restrictBoundaryFluxRaw(p34->fineToCoarseEdges, fineEdgeFlux, coarseEdgeFlux);
+    grid::restrictBoundaryFluxRaw(p34->raw().fineToCoarseEdges, fineEdgeFlux, coarseEdgeFlux);
     std::vector<double> fineDiv(size_t(g4->cells), 0.0), coarseDiv(size_t(g3->cells), 0.0);
     for (size_t e = 0; e < g4->edges.size(); ++e) {
         fineDiv[size_t(g4->edges[e].left)] += fineEdgeFlux[e];
@@ -380,7 +475,7 @@ void checkJonesAndFarhatRemapping() {
     }
     std::vector<double> macroFineDiv(size_t(g3->cells), 0.0);
     for (int j = 0; j < g4->cells; ++j)
-        macroFineDiv[size_t(p34->fineToCoarseEdges.fineOwner[size_t(j)])] += fineDiv[size_t(j)];
+        macroFineDiv[size_t(p34->raw().fineToCoarseEdges.fineOwner[size_t(j)])] += fineDiv[size_t(j)];
     double maxDivErr = 0.0;
     for (int k = 0; k < g3->cells; ++k)
         maxDivErr = std::max(maxDivErr, std::abs(macroFineDiv[size_t(k)] - coarseDiv[size_t(k)]));

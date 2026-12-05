@@ -78,7 +78,7 @@ void stepSpectralAir(SpectralAir& air, const SpectralAirContext& ctx, const astr
     if (air.surfaceWater.size() != total) air.surfaceWater.assign(total, 0.0);
 
     advectSpectralAirRows(air, ctx, aws, sunDir, toaFlux, dt, workers);
-    stepSpectralAirMoisture(air, ctx, aws, dt);
+    stepSpectralAirMoisture(air, ctx, aws, dt, workers);
 
     // 4. Transform vorticity back to spectral space & apply exact analytic Rossby-Haurwitz rotation exp(+i ω_R dt)
     //    together with exact analytic hyperdamping exp(-ν k⁴ dt) (unitary & unconditionally stable for all dt!).

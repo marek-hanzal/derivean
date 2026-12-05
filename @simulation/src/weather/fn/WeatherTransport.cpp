@@ -12,6 +12,10 @@ struct FaceFlux {
 };
 
 struct VapourTransportWorkspace {
+    int cachedTruncation{-1};
+    size_t cachedNLat{0};
+    size_t cachedNLon{0};
+    std::vector<WeatherRows> cornerRows;
     std::vector<double> corners;
     std::vector<FaceFlux> flux;
     std::vector<double> mass;
@@ -32,44 +36,69 @@ void transportVapourInto(const SpectralAir& air, double seconds, std::vector<dou
     auto& ws = tlsVtWs;
     const double radians = 2.0 * std::numbers::pi / double(nLon);
     const double stripArea = radians * geometry::PlanetRadius * geometry::PlanetRadius;
-    const auto edges = weatherBandEdges(b);
+    if (ws.cachedTruncation != b.truncation || ws.cachedNLat != nLat || ws.cachedNLon != nLon) {
+        ws.cachedTruncation = b.truncation;
+        ws.cachedNLat = nLat;
+        ws.cachedNLon = nLon;
+        const auto edges = weatherBandEdges(b);
+        ws.cornerRows.resize(nLat + 1);
+        for (size_t j = 0; j <= nLat; ++j)
+            ws.cornerRows[j] = weatherRows(b, core::exact::asin(std::clamp(edges[j], -1.0, 1.0)));
+        ws.bandArea.resize(nLat);
+        ws.invBandArea.resize(nLat);
+        for (size_t j = 0; j < nLat; ++j) {
+            const double area = b.weight[j] * stripArea;
+            ws.bandArea[j] = area;
+            ws.invBandArea[j] = 1.0 / area;
+        }
+    }
+
     ws.corners.resize((nLat + 1) * nLon);
     const auto index = [nLon](size_t j, size_t i) { return j * nLon + i; };
+    const double* __restrict streamPtr = air.stream.data();
     for (size_t j = 0; j <= nLat; ++j) {
-        const auto rows = weatherRows(b, core::exact::asin(std::clamp(edges[j], -1.0, 1.0)));
+        const auto& rows = ws.cornerRows[j];
         const double mean = rows.poleWeight > 0.0 ? weatherRowMean(b, air.stream, rows.north) : 0.0;
-        for (size_t i = 0; i < nLon; ++i) {
-            // Each pole has one physical position and no flux across its collapsed face.
-            ws.corners[index(j, i)] = j == 0 || j == nLat ? mean
-                : sampleWeatherGrid(b, air.stream, rows, {(i + nLon - 1) % nLon, i, 0.5}, mean);
+        double* __restrict dstRow = ws.corners.data() + j * nLon;
+        if (j == 0 || j == nLat) {
+            std::fill_n(dstRow, nLon, mean);
+        } else {
+            const double* __restrict northRow = streamPtr + rows.north * nLon;
+            const double* __restrict southRow = streamPtr + rows.south * nLon;
+            const double sw = rows.southWeight;
+            const double pw = rows.poleWeight;
+            for (size_t i = 0; i < nLon; ++i) {
+                const size_t w = i > 0 ? i - 1 : nLon - 1;
+                const double nVal = 0.5 * (northRow[w] + northRow[i]);
+                const double sVal = 0.5 * (southRow[w] + southRow[i]);
+                const double v = std::fma(sw, sVal - nVal, nVal);
+                dstRow[i] = pw > 0.0 ? std::fma(pw, mean - v, v) : v;
+            }
         }
     }
 
     ws.flux.resize(cells);
     for (size_t j = 0; j < nLat; ++j) {
+        const double* __restrict cTop = ws.corners.data() + j * nLon;
+        const double* __restrict cBot = ws.corners.data() + (j + 1) * nLon;
+        FaceFlux* __restrict fRow = ws.flux.data() + j * nLon;
         for (size_t i = 0; i < nLon; ++i) {
-            const size_t east = (i + 1) % nLon;
+            const size_t east = i + 1 < nLon ? i + 1 : 0;
             // With u = k × ∇ψ the face-integrated rates are differences of the same corner ψ.
             // The four signed fluxes of a cell telescope, so uniform concentration stays uniform.
-            ws.flux[index(j, i)] = {
-                ws.corners[index(j + 1, east)] - ws.corners[index(j, east)],
-                ws.corners[index(j + 1, i)] - ws.corners[index(j + 1, east)],
-            };
+            fRow[i] = {cBot[east] - cTop[east], cBot[i] - cBot[east]};
         }
     }
 
-    ws.bandArea.resize(nLat);
-    ws.invBandArea.resize(nLat);
     double maxRate = 0.0;
     for (size_t j = 0; j < nLat; ++j) {
-        const double area = b.weight[j] * stripArea;
-        ws.bandArea[j] = area;
-        ws.invBandArea[j] = 1.0 / area;
         const double invA = ws.invBandArea[j];
+        const FaceFlux* __restrict fRow = ws.flux.data() + j * nLon;
+        const FaceFlux* __restrict fPrev = j > 0 ? (ws.flux.data() + (j - 1) * nLon) : nullptr;
         for (size_t i = 0; i < nLon; ++i) {
-            const auto& f = ws.flux[index(j, i)];
-            const double west = ws.flux[index(j, (i + nLon - 1) % nLon)].east;
-            const double north = j > 0 ? ws.flux[index(j - 1, i)].south : 0.0;
+            const auto& f = fRow[i];
+            const double west = fRow[i > 0 ? i - 1 : nLon - 1].east;
+            const double north = fPrev ? fPrev[i].south : 0.0;
             const double outgoing = std::max(0.0, f.east) + std::max(0.0, -west)
                 + std::max(0.0, f.south) + std::max(0.0, -north);
             maxRate = std::max(maxRate, outgoing * invA);
