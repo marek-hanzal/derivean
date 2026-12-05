@@ -69,11 +69,12 @@ void prepareLidStrengthProfileInto(double surfaceKelvin, double thicknessM, doub
     constexpr double LithoGradPaPerM = petrology::MantleDensity * physics::Gravity;
     constexpr double InvDislDenom = 1.0 / (StressExponent * physics::MolarGasConstant);
     constexpr double InvGasConst = 1.0 / physics::MolarGasConstant;
-    const double sqrtKpGouge = std::sqrt(1.0 + petrology::MinFaultFriction * petrology::MinFaultFriction) + petrology::MinFaultFriction;
+    const double localCapThreshold = 4.0 * double(meta.localMaxViscosity);
     float minEtaDisl = std::numeric_limits<float>::infinity();
     float minEtaDiff = std::numeric_limits<float>::infinity();
     float minEtaQuartz = std::numeric_limits<float>::infinity();
     float minYield = std::numeric_limits<float>::infinity();
+    uint8_t ductileMask = 0;
     for (int layer = 0; layer < Layers; ++layer) {
         const double depthShare = (layer + 0.5) / Layers;
         const double z = thicknessM * depthShare;
@@ -108,7 +109,7 @@ void prepareLidStrengthProfileInto(double surfaceKelvin, double thicknessM, doub
         // crystal plasticity (Mei et al. 2010) so Anderson faulting asymmetry acts only on Byerlee.
         const double etaQuartz = inFelsicCrust ? std::min(MaxProfileEta, row.quartzEta) : MaxProfileEta;
         const double tauIntact = byerleeThrustShearStressPa(poreFactor * pressurePa);
-        const double tauGouge = std::min(tauIntact, petrology::MinFaultFriction * pressurePa * sqrtKpGouge);
+        const double tauGouge = std::min(tauIntact, petrology::MinFaultFriction * pressurePa * SqrtKpGouge);
         const double tauPeierls = inFelsicCrust ? MaxProfileEta : row.peierlsYield;
         const float fDisl = float(std::min(MaxProfileEta, etaDisl));
         const float fDiff = float(std::min(MaxProfileEta, etaDiff));
@@ -125,6 +126,10 @@ void prepareLidStrengthProfileInto(double surfaceKelvin, double thicknessM, doub
         if (fDisl < minEtaDisl) minEtaDisl = fDisl;
         if (fDiff < minEtaDiff) minEtaDiff = fDiff;
         if (fQuartz < minEtaQuartz) minEtaQuartz = fQuartz;
+        if (double(fDisl) < ActiveMechanismCeiling || double(fQuartz) < ActiveMechanismCeiling
+            || !(double(fDiff) > 0.0) || double(fDiff) < localCapThreshold) {
+            ductileMask |= uint8_t(1u << layer);
+        }
         const float fYieldBound = float(std::min(flerp(double(fGouge), double(fIntact), intactBlend), double(fPeierls)));
         if (fYieldBound < minYield) minYield = fYieldBound;
     }
@@ -143,7 +148,8 @@ void prepareLidStrengthProfileInto(double surfaceKelvin, double thicknessM, doub
     meta.minEtaQuartz = minEtaQuartz;
     meta.minYield = minYield;
     meta.intactBlend = float(intactBlend);
-    meta.valid = encodeMetaValid(magmaAssist, andersonExtensionRatioFor(petrology::ByerleeHighFriction), dmg > 0.0);
+    meta.valid = encodeMetaValid(magmaAssist, ByerleeHighExtensionRatio, dmg > 0.0);
+    meta.ductileLayerMask = ductileMask;
 }
 
 LidStrengthProfile prepareLidStrengthProfile(double surfaceKelvin, double thicknessM, double friction,
@@ -167,32 +173,40 @@ double lidViscosityForStrain(const LidStrengthMeta& meta, const LidStrengthLayer
     const double anderson = effectiveExtensionRatio(meta, extensionShare);
     // Gouge friction (MinFaultFriction = 0.04) uses its own Mohr-Coulomb Anderson ratio (~0.923
     // in extension) rather than over-weakening by the intact mu = 0.60 ratio (~0.321).
-    const double gougeStrike = andersonStrikeSlipRatioFor(petrology::MinFaultFriction);
-    const double gougeExt = andersonExtensionRatioFor(petrology::MinFaultFriction);
-    const double gougeAnderson = smoothAndersonBlend(1.0, gougeStrike, gougeExt, extensionShare);
+    const double gougeAnderson = smoothAndersonBlend(1.0, GougeStrikeSlipRatio, GougeExtensionRatio, extensionShare);
     const double intactBlend = double(meta.intactBlend);
     const double fabricScale = std::clamp(fabricYieldScale, 0.0, 1.0);
+    const uint8_t ductileMask = meta.ductileLayerMask;
     // Bit-identical cap fast-path matching smoothMinP8's r <= 0.125 exact cutoff across all 8 layers.
     const double minYieldRatio = std::min(anderson, gougeAnderson);
     if (double(meta.minYield) * minYieldRatio * fabricScale >= 8.0 * sigmaCap
-        && evalDuctileCreepRates(2.5 * sigmaCap, double(meta.minEtaDiff),
-                                 double(meta.minEtaDisl), double(meta.minEtaQuartz)).total() <= rate) {
+        && (ductileMask == 0
+            || evalDuctileCreepRates(2.5 * sigmaCap, double(meta.minEtaDiff),
+                                     double(meta.minEtaDisl), double(meta.minEtaQuartz)).total() <= rate)) {
         return cap;
     }
-    const double factor = strainFactor(rate);
-    const double quartzRoot4 = std::sqrt(std::sqrt(rate / ReferenceStrain));
+    const double factor = (ductileMask != 0 && double(meta.minEtaDisl) < ActiveMechanismCeiling)
+        ? strainFactor(rate) : 0.0;
+    const double quartzRoot4 = (ductileMask != 0 && double(meta.minEtaQuartz) < ActiveMechanismCeiling)
+        ? std::sqrt(std::sqrt(rate / ReferenceStrain)) : 0.0;
     double sum = 0.0;
     for (int layer = 0; layer < 8; ++layer) {
         const double gougeY = double(layers.yieldGouge[size_t(layer)]) * gougeAnderson;
         const double baseY = flerp(gougeY, double(layers.yieldIntact[size_t(layer)]) * anderson, intactBlend);
         const double coulombY = fabricScale < 1.0 ? std::max(gougeY, baseY * fabricScale) : baseY;
         const double yield = std::min(coulombY, double(layers.yieldPeierls[size_t(layer)]));
-        sum += solveCappedDuctileViscosity(
-            rate, inverseRate, cap, yield,
-            double(layers.etaDiff[size_t(layer)]),
-            double(layers.etaDisl[size_t(layer)]),
-            double(layers.etaQuartz[size_t(layer)]),
-            factor, quartzRoot4);
+        if ((ductileMask & uint8_t(1u << layer)) == 0) {
+            if (yield > 0.0 && sigmaCap > 0.0) {
+                sum += std::min(cap, smoothMinP8(yield * inverseRate + PerzynaBackgroundEta, cap));
+            }
+        } else {
+            sum += solveCappedDuctileViscosity(
+                rate, inverseRate, cap, yield,
+                double(layers.etaDiff[size_t(layer)]),
+                double(layers.etaDisl[size_t(layer)]),
+                double(layers.etaQuartz[size_t(layer)]),
+                factor, quartzRoot4);
+        }
     }
     return sum * (1.0 / 8.0);
 }

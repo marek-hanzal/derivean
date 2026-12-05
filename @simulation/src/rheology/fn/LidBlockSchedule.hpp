@@ -5,6 +5,7 @@
 #include "rheology/fn/LidBlockOps.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <cstdint>
 #include <span>
 #include <vector>
@@ -47,6 +48,32 @@ inline void forLidBlocksTeam(int count, int tid, int teamSize, const Work& work)
     const int b0 = (blocks * tid) / teamSize;
     const int b1 = (blocks * (tid + 1)) / teamSize;
     for (int block = b0; block < b1; ++block) {
+        const int first = block * bs;
+        work(block, first, std::min(first + bs, count));
+    }
+}
+
+// Cyclic block striding spreads spatially clustered plate boundaries/yielding zones evenly across threads
+// while keeping deterministic block indices and L2 cache affinity across Picard passes.
+template<class Work>
+inline void forLidBlocksTeamCyclic(int count, int tid, int teamSize, const Work& work) {
+    const int bs = lidBlockSize(count);
+    const int blocks = (count + bs - 1) / bs;
+    for (int block = tid; block < blocks; block += teamSize) {
+        const int first = block * bs;
+        work(block, first, std::min(first + bs, count));
+    }
+}
+
+// Dynamic work-stealing over fixed 256/512-item blocks for high-variance kernels (e.g. ductile Newton).
+// Caller resets `nextBlock` to 0 across a prior barrier; block indices remain identical for bit-exact reductions.
+template<class Work>
+inline void forLidBlocksTeamDynamic(int count, std::atomic<int>& nextBlock, const Work& work) {
+    const int bs = lidBlockSize(count);
+    const int blocks = (count + bs - 1) / bs;
+    for (;;) {
+        const int block = nextBlock.fetch_add(1, std::memory_order_relaxed);
+        if (block >= blocks) break;
         const int first = block * bs;
         work(block, first, std::min(first + bs, count));
     }

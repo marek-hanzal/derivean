@@ -19,9 +19,7 @@ LidPlasticResponse lidPlasticResponse(const LidStrengthMeta& meta, const LidStre
     const double cap = double(meta.localMaxViscosity);
     const double sigmaCap = 2.0 * cap * rate;
     const double anderson = effectiveExtensionRatio(meta, extensionShare);
-    const double gougeStrike = andersonStrikeSlipRatioFor(petrology::MinFaultFriction);
-    const double gougeExt = andersonExtensionRatioFor(petrology::MinFaultFriction);
-    const double gougeAnderson = smoothAndersonBlend(1.0, gougeStrike, gougeExt, extensionShare);
+    const double gougeAnderson = smoothAndersonBlend(1.0, GougeStrikeSlipRatio, GougeExtensionRatio, extensionShare);
     const double intactBlend = double(meta.intactBlend);
     const double fabricScale = std::clamp(fabricYieldScale, 0.0, 1.0);
     const bool damaged = decodeMetaDamaged(meta.valid);

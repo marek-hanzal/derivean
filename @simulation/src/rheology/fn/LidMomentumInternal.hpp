@@ -41,6 +41,29 @@ inline PlanarStrain computeFaceStrain(const std::array<int32_t, 3>& verts, const
     return result;
 }
 
+void prepareLidMomentumTeamWorkspace(const grid::IcoGrid& grid, const LidMomentumGeometry& geometry,
+                                     LidMomentumWorkspace& ws, bool computeShear);
+
+void assembleLidMomentumTeam(const grid::IcoGrid& grid, const double* lenSqPtr,
+                             std::span<const geometry::Vec3> velocity,
+                             const LidMomentumGeometry& geometry, const LidMomentumForcing& forcing,
+                             LidMomentumWorkspace& ws, bool reuseTangentVelocity,
+                             int tid, int teamSize, core::Workers::TeamBarrier& barrier);
+
+double lidMomentumForceErrorDeltaTeam(const grid::IcoGrid& grid, const double* lenSqPtr,
+                                      const LidMomentumGeometry& geometry, const LidMomentumForcing& forcing,
+                                      LidMomentumWorkspace& ws,
+                                      int tid, int teamSize, core::Workers::TeamBarrier& barrier,
+                                      bool evalInvPrepared = false);
+
+void recoverLidMomentumStrainTeam(const grid::IcoGrid& grid, const LidMomentumGeometry& geometry,
+                                  std::span<const TriangleStress> triangles,
+                                  std::span<const TangentVector> velocity, std::span<LidStrain> strain,
+                                  std::vector<PlanarStrain>& triStrain, std::vector<LidStrain>& squared,
+                                  std::vector<TangentVector>& squaredNoShear,
+                                  std::span<const double> invLengthSquared, bool computeShear,
+                                  int tid, int teamSize, core::Workers::TeamBarrier& barrier);
+
 void recoverLidMomentumStrain(const grid::IcoGrid& grid, const LidMomentumGeometry& geometry,
                               std::span<const TriangleStress> triangles,
                               std::span<const TangentVector> velocity, std::span<LidStrain> strain,
@@ -48,6 +71,12 @@ void recoverLidMomentumStrain(const grid::IcoGrid& grid, const LidMomentumGeomet
                               std::vector<TangentVector>& squaredNoShear,
                               core::Workers* workers, std::span<const double> invLengthSquared,
                               bool computeShear = true);
+
+int solveLidMomentumPcgTeam(const LidMomentumGeometry& geometry, LidMomentumWorkspace& ws,
+                            std::span<const TangentVector> rhs, std::span<const double> invArea,
+                            double toleranceSquared, double tolScale, bool rebuildMg,
+                            int tid, int teamSize, core::Workers::TeamBarrier& barrier,
+                            const char*& outError);
 
 int solveLidMomentumPcg(const LidMomentumGeometry& geometry, LidMomentumWorkspace& ws,
                         std::span<const TangentVector> rhs, std::span<const double> invArea,

@@ -53,7 +53,7 @@ struct LidDamageEvolution {
     double nextDamage{};
 };
 
-// Hot 28-byte header for rigid-plate cap fast-path (avoids streaming cold layer arrays on ~80% of cells).
+// Hot 32-byte header for rigid-plate cap fast-path (2 per cache line; avoids streaming cold layer arrays on ~80% of cells).
 struct LidStrengthMeta {
     float localMaxViscosity{};
     float minEtaDisl{};
@@ -62,8 +62,10 @@ struct LidStrengthMeta {
     float minYield{};
     float intactBlend{1.0f};
     uint32_t valid{0};
+    uint8_t ductileLayerMask{0xFF};
+    std::array<uint8_t, 3> pad{};
 };
-static_assert(sizeof(LidStrengthMeta) == 28);
+static_assert(sizeof(LidStrengthMeta) == 32);
 
 // Cold 192-byte depth-layer viscosity and yield arrays (3 cache lines, fetched only on yielding cells):
 // separates Newtonian Coble diffusion creep (n = 1; Hirth & Kohlstedt 2003), olivine dislocation creep

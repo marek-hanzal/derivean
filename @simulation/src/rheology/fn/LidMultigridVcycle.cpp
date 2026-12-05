@@ -6,15 +6,14 @@
 
 namespace derivean::rheology {
 
-void applyLidMultigridVcycleTeam(const LidMultigridHierarchy& mg,
-                                 std::span<const LidRow4F32> fineRows4,
-                                 std::span<const ColBlock2x2F32> fineInvDiag,
-                                 LidMultigridWorkspace& ws,
-                                 std::span<const TangentVector> rhs,
-                                 std::span<TangentVector> out,
-                                 int tid, int teamSize, core::Workers::TeamBarrier& barrier,
-                                 double& outDot,
-                                 bool finePreStep1Ready) {
+double applyLidMultigridVcycleTeam(const LidMultigridHierarchy& mg,
+                                   std::span<const LidRow4F32> fineRows4,
+                                   std::span<const ColBlock2x2F32> fineInvDiag,
+                                   LidMultigridWorkspace& ws,
+                                   std::span<const TangentVector> rhs,
+                                   std::span<TangentVector> out,
+                                   int tid, int teamSize, core::Workers::TeamBarrier& barrier,
+                                   bool finePreStep1Ready) {
     const int L = mg.topLevel();
     if (L == 0) {
         if (tid == 0) {
@@ -28,10 +27,10 @@ void applyLidMultigridVcycleTeam(const LidMultigridHierarchy& mg,
             }
             double acc = 0.0;
             for (size_t i = 0; i < out.size(); ++i) acc += dot(rhs[i], out[i]);
-            outDot = acc;
+            ws.blockDot[0] = acc;
         }
         barrier.sync(teamSize);
-        return;
+        return ws.blockDot[0];
     }
 
     // Highest coarse level that runs serially on tid=0 (all levels <= serialTop execute
@@ -129,8 +128,8 @@ void applyLidMultigridVcycleTeam(const LidMultigridHierarchy& mg,
             spmvSmoothStepF32Range(0, g.cells, rows4.data(), invDiag.data(), nbr4.data(),
                                    b.data(), u.data(), tmp.data(), ChebOmega2);
             if (l == L) {
-                outDot = spmvSmoothStepToDoubleDotRange(0, g.cells, rows4.data(), invDiag.data(), nbr4.data(),
-                                                        b.data(), rhs.data(), tmp.data(), out.data(), ChebOmega1);
+                ws.blockDot[0] = spmvSmoothStepToDoubleDotRange(0, g.cells, rows4.data(), invDiag.data(), nbr4.data(),
+                                                                b.data(), rhs.data(), tmp.data(), out.data(), ChebOmega1);
             } else {
                 spmvSmoothStepF32Range(0, g.cells, rows4.data(), invDiag.data(), nbr4.data(),
                                        b.data(), tmp.data(), u.data(), ChebOmega1);
@@ -138,7 +137,7 @@ void applyLidMultigridVcycleTeam(const LidMultigridHierarchy& mg,
         }
     }
     barrier.sync(teamSize);
-    if (serialTop == L) return;
+    if (serialTop == L) return ws.blockDot[0];
 
     // Upward parallel leg: serialTop + 1 -> L.
     for (int l = serialTop + 1; l <= L; ++l) {
@@ -167,14 +166,10 @@ void applyLidMultigridVcycleTeam(const LidMultigridHierarchy& mg,
                     b.data(), rhs.data(), tmp.data(), out.data(), ChebOmega1);
             });
             barrier.sync(teamSize);
-            if (tid == 0) {
-                double total = 0.0;
-                const int blocks = lidBlockCount(g.cells);
-                for (int block = 0; block < blocks; ++block) total += ws.blockDot[size_t(block)];
-                outDot = total;
-            }
-            barrier.sync(teamSize);
-            return;
+            double total = 0.0;
+            const int blocks = lidBlockCount(g.cells);
+            for (int block = 0; block < blocks; ++block) total += ws.blockDot[size_t(block)];
+            return total;
         }
         forLidBlocksTeam(g.cells, tid, teamSize, [&](int, int first, int last) {
             spmvSmoothStepF32Range(first, last, rows4.data(), invDiag.data(), nbr4.data(),
@@ -187,6 +182,7 @@ void applyLidMultigridVcycleTeam(const LidMultigridHierarchy& mg,
         });
         barrier.sync(teamSize);
     }
+    return 0.0;
 }
 
 double applyLidMultigridVcycle(const LidMultigridHierarchy& mg,
@@ -202,13 +198,14 @@ double applyLidMultigridVcycle(const LidMultigridHierarchy& mg,
     if (workers && n >= MgTeamParallelCells) {
         const int maxP = std::min(8, int(workers->threads()) + 1);
         workers->runTeam(maxP, [&](int tid, int teamSize, core::Workers::TeamBarrier& barrier) {
-            applyLidMultigridVcycleTeam(mg, fineRows4, fineInvDiag, ws, rhs, out,
-                                        tid, teamSize, barrier, rz, finePreStep1Ready);
+            const double localDot = applyLidMultigridVcycleTeam(mg, fineRows4, fineInvDiag, ws, rhs, out,
+                                                                tid, teamSize, barrier, finePreStep1Ready);
+            if (tid == 0) rz = localDot;
         });
     } else {
         core::Workers::TeamBarrier local;
-        applyLidMultigridVcycleTeam(mg, fineRows4, fineInvDiag, ws, rhs, out,
-                                    0, 1, local, rz, finePreStep1Ready);
+        rz = applyLidMultigridVcycleTeam(mg, fineRows4, fineInvDiag, ws, rhs, out,
+                                         0, 1, local, finePreStep1Ready);
     }
     return rz;
 }

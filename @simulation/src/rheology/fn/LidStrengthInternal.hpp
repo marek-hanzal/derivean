@@ -45,18 +45,26 @@ inline constexpr double MaxProfileEta = 1.0e30;
 // Inactive-mechanism threshold below float(MaxProfileEta) = 1.0e30f (~1.000000015e30 in double);
 // active crustal wet quartzite viscosities at T >= 250 K stay <= 8e28 Pa s.
 inline constexpr double ActiveMechanismCeiling = 0.5 * MaxProfileEta;
+// Physical asthenospheric Perzyna viscous background (Spiegelman et al. 2016 §2.2):
+// guarantees strictly positive tangent hardening d(tau)/d(eps) >= 2 * PerzynaBackgroundEta > 0
+// at extreme rift strain rates (< 0.15% of FaultZoneCapPaS at ReferenceStrain).
+inline constexpr double PerzynaBackgroundEta = 1.0e19;
 
 inline double flerp(double a, double b, double t) { return std::fma(t, b - a, a); }
 
-// Byerlee (1978) + Brace & Kohlstedt (1980) Eq. 1 / Anderson (1951): piecewise frictional shear
-// strength tau_f = min(0.85 * sv', 50 MPa + 0.60 * sv') projected to maximum thrust shear stress
-// tau_max = (sigma_1 - sigma_3) / 2 = tau_f * sqrt(K_p), where sqrt(K_p) = sqrt(1 + mu^2) + mu.
-inline double byerleeThrustShearStressPa(double effectiveVerticalPa) {
-    const double sv = std::max(0.0, effectiveVerticalPa);
-    const double sqrtKpLow = std::sqrt(1.0 + petrology::ByerleeLowFriction * petrology::ByerleeLowFriction) + petrology::ByerleeLowFriction;
-    const double sqrtKpHigh = std::sqrt(1.0 + petrology::ByerleeHighFriction * petrology::ByerleeHighFriction) + petrology::ByerleeHighFriction;
-    return std::min(petrology::ByerleeLowFriction * sv * sqrtKpLow,
-                    (petrology::ByerleeHighCohesionPa + petrology::ByerleeHighFriction * sv) * sqrtKpHigh);
+// Smooth C^infty p=8 power-mean minimum (a^-8 + b^-8)^(-1/8) using only multiplications and
+// IEEE-754 exact std::sqrt. Regularizes sharp Bingham rigid-cap/yield knees (Spiegelman et al. 2016;
+// Rudi et al. 2020) smoothly across the transition while staying exact once a/b >= 8 (r^8 <= 6e-8).
+inline double smoothMinP8(double a, double b) noexcept {
+    if (!(a > 0.0) || !(b > 0.0)) return 0.0;
+    const double lo = std::min(a, b);
+    const double hi = std::max(a, b);
+    const double r = lo / hi;
+    if (r <= 0.125) return lo;
+    const double r2 = r * r;
+    const double r4 = r2 * r2;
+    const double r8 = r4 * r4;
+    return lo / std::sqrt(std::sqrt(std::sqrt(1.0 + r8)));
 }
 
 // Anderson (1951) / Brace & Kohlstedt (1980) / Turcotte & Schubert (2014) Eq. 8.33:
@@ -72,6 +80,27 @@ inline double andersonExtensionRatioFor(double internalFriction) {
     const double mu = std::max(0.0, internalFriction);
     const double sinPhi = mu / std::sqrt(1.0 + mu * mu);
     return std::clamp((1.0 - sinPhi) / (1.0 + sinPhi), 0.15, 1.0);
+}
+
+// Hoisted exact IEEE-754 Mohr-Coulomb constants (avoids repeated std::sqrt per cell/pass).
+inline const double SqrtKpByerleeLow =
+    std::sqrt(1.0 + petrology::ByerleeLowFriction * petrology::ByerleeLowFriction) + petrology::ByerleeLowFriction;
+inline const double SqrtKpByerleeHigh =
+    std::sqrt(1.0 + petrology::ByerleeHighFriction * petrology::ByerleeHighFriction) + petrology::ByerleeHighFriction;
+inline const double SqrtKpGouge =
+    std::sqrt(1.0 + petrology::MinFaultFriction * petrology::MinFaultFriction) + petrology::MinFaultFriction;
+inline const double ByerleeHighStrikeSlipRatio = andersonStrikeSlipRatioFor(petrology::ByerleeHighFriction);
+inline const double ByerleeHighExtensionRatio = andersonExtensionRatioFor(petrology::ByerleeHighFriction);
+inline const double GougeStrikeSlipRatio = andersonStrikeSlipRatioFor(petrology::MinFaultFriction);
+inline const double GougeExtensionRatio = andersonExtensionRatioFor(petrology::MinFaultFriction);
+
+// Byerlee (1978) + Brace & Kohlstedt (1980) Eq. 1 / Anderson (1951): piecewise frictional shear
+// strength tau_f = min(0.85 * sv', 50 MPa + 0.60 * sv') projected to maximum thrust shear stress
+// tau_max = (sigma_1 - sigma_3) / 2 = tau_f * sqrt(K_p), where sqrt(K_p) = sqrt(1 + mu^2) + mu.
+inline double byerleeThrustShearStressPa(double effectiveVerticalPa) {
+    const double sv = std::max(0.0, effectiveVerticalPa);
+    return std::min(petrology::ByerleeLowFriction * sv * SqrtKpByerleeLow,
+                    (petrology::ByerleeHighCohesionPa + petrology::ByerleeHighFriction * sv) * SqrtKpByerleeHigh);
 }
 
 inline uint32_t encodeMetaValid(double magmaAssist, double andersonExt, bool damaged) {
@@ -104,12 +133,11 @@ inline double smoothAndersonBlend(double yThrust, double yStrike, double yNormal
 
 inline double effectiveExtensionRatio(const LidStrengthMeta& meta, double extensionShare) {
     const double baseExt = decodeAndersonExt(meta.valid);
-    static const double strikeSlipRatio = andersonStrikeSlipRatioFor(petrology::ByerleeHighFriction);
     const double assist = decodeMagmaAssist(meta.valid);
     const double normalTarget = assist > 0.0
         ? flerp(baseExt, std::min(baseExt, MagmaDikeTensionRatio), assist)
         : baseExt;
-    return smoothAndersonBlend(1.0, strikeSlipRatio, normalTarget, extensionShare);
+    return smoothAndersonBlend(1.0, ByerleeHighStrikeSlipRatio, normalTarget, extensionShare);
 }
 
 inline double blendOlivineEta(double wetEta, double dryEta, double craton) {

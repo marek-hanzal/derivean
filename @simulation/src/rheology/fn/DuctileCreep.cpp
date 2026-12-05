@@ -117,7 +117,7 @@ TempStrengthRow tempStrengthAt(double kelvin) {
 
 double strainFactor(double rate) {
     constexpr int Octaves = 24;
-    constexpr int Intervals = 32;
+    constexpr int Intervals = 64;
     constexpr double tableRange = double(1u << Octaves);
     const double reduced = std::max(1.0, rate / MinimumStrain);
     if (reduced >= tableRange) return core::exact::pow(rate / ReferenceStrain, StrainExponent);
@@ -139,80 +139,6 @@ double strainFactor(double rate) {
     const double position = mantissa * Intervals;
     const int interval = std::min(int(position), Intervals - 1);
     return table.exponent[exponent] * flerp(table.mantissa[interval], table.mantissa[interval + 1], position - interval);
-}
-
-// Smooth C^infty p=8 power-mean minimum (a^-8 + b^-8)^(-1/8) using only multiplications and
-// IEEE-754 exact std::sqrt. Regularizes sharp Bingham rigid-cap/yield knees (Spiegelman et al. 2016;
-// Rudi et al. 2020) smoothly across the transition while staying exact once a/b >= 8 (r^8 <= 6e-8).
-double smoothMinP8(double a, double b) noexcept {
-    if (!(a > 0.0) || !(b > 0.0)) return 0.0;
-    const double lo = std::min(a, b);
-    const double hi = std::max(a, b);
-    const double r = lo / hi;
-    if (r <= 0.125) return lo;
-    const double r2 = r * r;
-    const double r4 = r2 * r2;
-    const double r8 = r4 * r4;
-    return lo / std::sqrt(std::sqrt(std::sqrt(1.0 + r8)));
-}
-
-// Physical asthenospheric Perzyna viscous background (Spiegelman et al. 2016 §2.2):
-// guarantees strictly positive tangent hardening d(tau)/d(eps) >= 2 * PerzynaBackgroundEta > 0
-// at extreme rift strain rates (< 0.15% of FaultZoneCapPaS at ReferenceStrain).
-constexpr double PerzynaBackgroundEta = 1.0e19;
-
-// Solves the exact strictly-increasing, strictly-convex shared-stress composite creep equation
-//   f(sigma) = eps_diff(sigma) + eps_disl(sigma) + eps_quartz(sigma) - rate = 0
-// on (0, 2.5*sigmaLimit) via safeguarded Newton-Raphson (typically 2-5 iterations to < 1e-12 residual)
-// and blends ductile, rigid-cap, and plastic-yield branches smoothly across the Bingham knee.
-double solveCappedDuctileViscosity(double rate, double inverseRate, double cap, double yield,
-                                   double etaDiff, double etaDislRef, double etaQuartzRef,
-                                   double dislStrainFactor, double quartzRoot4) {
-    const double sigmaCap = 2.0 * cap * rate;
-    const double sigmaLimit = std::min(yield, sigmaCap);
-    if (!(sigmaLimit > 0.0)) return 0.0;
-
-    // Smooth-knee fast-path: when ductile creep at 2.5*sigmaLimit produces strain rate <= rate,
-    // sigma_ductile >= 2.5*sigmaLimit (r^8 <= 6.5e-4), so the layer is purely cap/yield-governed.
-    const double sigmaFastHi = 2.5 * sigmaLimit;
-    if (evalDuctileCreepRates(sigmaFastHi, etaDiff, etaDislRef, etaQuartzRef).total() <= rate) {
-        return std::min(cap, smoothMinP8(yield * inverseRate + PerzynaBackgroundEta, cap));
-    }
-
-    double hi = sigmaFastHi;
-    if (etaDiff > 0.0) hi = std::min(hi, 2.0 * etaDiff * rate);
-    if (etaQuartzRef > 0.0 && etaQuartzRef < ActiveMechanismCeiling) {
-        hi = std::min(hi, (2.0 * etaQuartzRef * ReferenceStrain * quartzRoot4) * (1.0 + 1.0e-12));
-    }
-    double sigma = hi;
-    if (etaDislRef > 0.0 && etaDislRef < ActiveMechanismCeiling) {
-        const double sigmaDisl = 2.0 * etaDislRef * dislStrainFactor * rate;
-        if (sigmaDisl < sigma) sigma = sigmaDisl;
-    }
-
-    double lo = 0.0;
-    constexpr int MaxIters = 16;
-    for (int it = 0; it < MaxIters; ++it) {
-        const DuctileCreepRates r = evalDuctileCreepRates(sigma, etaDiff, etaDislRef, etaQuartzRef);
-        const double res = r.total() - rate;
-        if (std::abs(res) <= 1.0e-12 * rate) break;
-        if (res > 0.0) {
-            if (sigma < hi) hi = sigma;
-        } else {
-            if (sigma > lo) lo = sigma;
-        }
-        const double denom = r.stressWeightedDeriv();
-        double next = (denom > 0.0 && std::isfinite(res) && std::isfinite(denom))
-            ? sigma - sigma * (res / denom)
-            : 0.5 * (lo + hi);
-        if (!(next > lo && next < hi)) next = 0.5 * (lo + hi);
-        if (std::abs(next - sigma) <= 1.0e-13 * sigma) {
-            sigma = next;
-            break;
-        }
-        sigma = next;
-    }
-    return std::min(cap, smoothMinP8(smoothMinP8(sigma * inverseRate, cap), yield * inverseRate + PerzynaBackgroundEta));
 }
 
 double basalLidViscosity() {

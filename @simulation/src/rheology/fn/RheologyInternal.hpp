@@ -59,13 +59,26 @@ inline void forRheologyCells(int n, core::Workers* workers, const Work& fn) {
     else fn(0, n);
 }
 
+struct AndersonState {
+    int count{0};
+    std::array<int, RheologyWorkspace::MaxAnderson> order{0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11};
+    uint16_t dirtyMask{0};
+
+    void reset() {
+        count = 0;
+        for (int i = 0; i < RheologyWorkspace::MaxAnderson; ++i) order[std::size_t(i)] = i;
+        dirtyMask = 0;
+    }
+};
+
 void prepareColumnsAndProfiles(const RheologyContext& ctx, double dtYears,
                                core::Workers* workers, RheologyWorkspace& ws);
 
-double applyAndersonStep(int n, int blocks, int pass, double error, double prevError,
-                         int passesSinceBest, std::span<const float> cellErrorSq,
-                         int& aaCount, std::array<int, RheologyWorkspace::MaxAnderson>& aaOrder,
-                         core::Workers* workers, core::Workers* workPool, RheologyWorkspace& ws);
+double applyAndersonStepTeam(int n, int blocks, int pass, double error, double prevError,
+                             int passesSinceBest, std::span<const float> cellErrorSq,
+                             AndersonState& aa, const double* curLen, double* nextLen,
+                             RheologyWorkspace& ws, int tid, int teamSize,
+                             core::Workers::TeamBarrier& barrier);
 
 bool runNewtonGmresFallback(const RheologyContext& ctx, const LidMomentumGeometry& geometry,
                             const LidMomentumForcing& forcing, core::Workers* workers,
@@ -74,6 +87,9 @@ bool runNewtonGmresFallback(const RheologyContext& ctx, const LidMomentumGeometr
 
 bool runAndersonPicard(const RheologyContext& ctx, const LidMomentumGeometry& geometry,
                        const LidMomentumForcing& forcing, core::Workers* workers, RheologyWorkspace& ws);
+
+void updateFabricYieldScaleRange(const RheologyContext& ctx, const LidMomentumGeometry& geometry,
+                                 RheologyWorkspace& ws, int begin, int end);
 
 void updateFabricYieldScale(const RheologyContext& ctx, const LidMomentumGeometry& geometry,
                             core::Workers* workers, RheologyWorkspace& ws);

@@ -64,6 +64,11 @@ void LidMultigridWorkspace::ensure(const LidMultigridHierarchy& mg) {
         if (l + 1 < numLevels) {
             if (ld.diag.size() != n) ld.diag.resize(n);
             if (ld.edges.size() != e) ld.edges.resize(e);
+            if (l >= 1) {
+                const size_t groups = paddedN >> 2;
+                if (ld.rows4.size() != groups) ld.rows4.resize(groups);
+                if (ld.invDiag.size() != n) ld.invDiag.resize(n);
+            }
         }
         if (ld.u.size() != paddedN) ld.u.assign(paddedN, TangentVectorF32{});
         if (ld.b.size() != paddedN) ld.b.assign(paddedN, TangentVectorF32{});

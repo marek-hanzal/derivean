@@ -1,3 +1,6 @@
+// Persistent-team Anderson-accelerated Picard solver with Eisenstat-Walker adaptive PCG
+// tolerance, lazy GMG reuse, and safeguarded best-state handoff to Newton-GMRES fallback.
+#include "rheology/fn/LidMomentumInternal.hpp"
 #include "rheology/fn/RheologyInternal.hpp"
 
 #include "core/fn/Approx.hpp"
@@ -6,10 +9,11 @@
 #include "rheology/fn/LidBlockSchedule.hpp"
 
 #include <algorithm>
-#include <array>
+#include <atomic>
 #include <cmath>
 #include <limits>
-#include <numeric>
+#include <stdexcept>
+#include <utility>
 
 namespace derivean::rheology {
 
@@ -22,118 +26,200 @@ bool runAndersonPicard(const RheologyContext& ctx, const LidMomentumGeometry& ge
     auto& lidWs = *ws.lidWs;
     ws.lengthSquared.resize(nSize);
     ws.updated.resize(nSize);
+    ws.bestRates.resize(nSize);
+    ws.bestLengths.resize(nSize);
     ws.aaLogX.resize(nSize);
     ws.aaPrevX.resize(nSize);
     ws.aaPrevF.resize(nSize);
     ws.aaActive.assign(nSize, 0);
     constexpr int MaxPicardPasses = 384;
-    constexpr int AndersonM = RheologyWorkspace::MaxAnderson;
     ws.aaX.resize(nSize);
     ws.aaF.resize(nSize);
     const int blocks = lidBlockCount(n);
     ws.gramBlocks.resize(std::size_t(blocks));
     ws.deltaSqBlocks.resize(std::size_t(blocks));
+    prepareLidMomentumTeamWorkspace(grid, geometry, lidWs, false);
     core::Workers* workPool = n >= 2048 ? workers : nullptr;
-
-    int aaCount = 0;
-    std::array<int, AndersonM> aaOrder{};
-    std::iota(aaOrder.begin(), aaOrder.end(), 0);
-    double bestError = std::numeric_limits<double>::infinity();
-    double prevError = std::numeric_limits<double>::infinity();
-    int baseCgIters = 0, prevCgIters = 0, passesSinceBest = 0;
-    double rmsDeltaLogSinceMg = 0.0;
-    bool stateMatchesBest = false;
-    bool hasSavedBest = false;
 
     const bool hasFabric = ctx.fabricAxis.size() == nSize && ctx.fabricAnisotropy.size() == nSize;
     if (hasFabric) ws.fabricYieldScale.assign(nSize, 1.0);
     else ws.fabricYieldScale.clear();
+    const double* fabricPtr = hasFabric ? ws.fabricYieldScale.data() : nullptr;
 
-    profile::StepProfile* prof = profile::activeProfile();
-    for (int pass = 0; pass <= MaxPicardPasses; ++pass) {
-        if (prof) prof->picardPasses.fetch_add(1, std::memory_order_relaxed);
-        // Freeze fabric orientation coupling after pass 24 once macroscopic principal stress
-        // directions have settled, flushing stale pre-freeze Anderson history on pass 25.
-        if (hasFabric && pass > 0 && pass <= 24) updateFabricYieldScale(ctx, geometry, workers, ws);
-        if ((hasFabric && pass == 25) || (passesSinceBest >= 40 && (pass % 48 == 0 || pass % 48 == 2))) aaCount = 0;
-        const double* fabricPtr = ws.fabricYieldScale.size() == nSize ? ws.fabricYieldScale.data() : nullptr;
-        forRheologyCells(n, workers, [&](int begin, int end) {
-            computeLidLengthSquaredBatch(begin, end, ws.cachedLid.data(), ws.rates.data(),
-                                         ws.strengthMeta.data(), ws.strengthLayers.data(),
-                                         ws.updated.data(), fabricPtr);
-        });
+    double bestError = std::numeric_limits<double>::infinity();
+    bool stateMatchesBest = false;
+    bool hasSavedBest = false;
+    bool hitMaxPasses = false;
+    bool finalSwapped = false;
+    const char* sharedError = nullptr;
+    alignas(64) std::atomic<int> dynBlock{0};
 
-        if (pass > 0) {
-            const double error = lidMomentumForceErrorPrepared(grid, ws.updated, ctx.lid.velocity, workers,
-                                                               geometry, forcing, lidWs, true);
-            if (error <= 1.0) {
-                ws.lengthSquared.swap(ws.updated);
-                ctx.lastForceError = error;
-                ctx.lastSolveConverged = true;
-                stateMatchesBest = true;
-                break;
-            }
-            const bool improved = (pass >= 20) && (error < bestError);
-            if (improved) {
-                bestError = error;
-                passesSinceBest = 0;
-                if (pass < MaxPicardPasses) {
-                    saveLidBestPicardState(lidWs, ws.rates, ws.bestRates, ws.updated, ws.bestLengths, workPool);
-                    hasSavedBest = true;
-                }
-            } else if (hasSavedBest) {
-                ++passesSinceBest;
-            }
-            if (pass == MaxPicardPasses) {
-                if (runNewtonGmresFallback(ctx, geometry, forcing, workers, workPool, ws, bestError, hasSavedBest)) {
-                    stateMatchesBest = true;
+    auto runPicardTeam = [&](int tid, int teamSize, core::Workers::TeamBarrier& barrier) {
+        profile::StepProfile* prof = (tid == 0) ? profile::activeProfile() : nullptr;
+        AndersonState aa{};
+        double localBestErr = std::numeric_limits<double>::infinity();
+        double prevError = std::numeric_limits<double>::infinity();
+        int baseCgIters = 0, prevCgIters = 0, passesSinceBest = 0;
+        double rmsDeltaLogSinceMg = 0.0;
+        bool localHasSaved = false;
+        double* curLen = ws.lengthSquared.data();
+        double* nextLen = ws.updated.data();
+        bool swapped = false;
+
+        auto saveBestTeam = [&](const double* srcLen) {
+            forLidBlocksTeam(n, tid, teamSize, [&](int, int first, int last) {
+                std::copy(lidWs.tangentVelocity.begin() + first, lidWs.tangentVelocity.begin() + last,
+                          lidWs.bestTangentVelocity.begin() + first);
+                std::copy(ws.rates.begin() + first, ws.rates.begin() + last, ws.bestRates.begin() + first);
+                std::copy(srcLen + first, srcLen + last, ws.bestLengths.begin() + first);
+            });
+        };
+
+        for (int pass = 0; pass <= MaxPicardPasses; ++pass) {
+            if (prof) prof->picardPasses.fetch_add(1, std::memory_order_relaxed);
+            // Freeze fabric orientation coupling after pass 24 once macroscopic principal stress
+            // directions have settled, flushing stale pre-freeze Anderson history on pass 25.
+            if ((hasFabric && pass == 25) || (passesSinceBest >= 40 && (pass % 48 == 0 || pass % 48 == 2)))
+                aa.reset();
+
+            if (pass > 0) {
+                const bool canReuseAsm = lidWs.assembledGrid == &grid && &forcing == &lidWs.forcing;
+                const double* __restrict asmLenPtr = canReuseAsm ? lidWs.assembledLenSq.data() : nullptr;
+                const double* __restrict asmInvPtr = canReuseAsm ? lidWs.invLengthSquared.data() : nullptr;
+                double* __restrict evalInvPtr = lidWs.evalInvLenSq.data();
+                uint8_t* __restrict cellChangedPtr = canReuseAsm ? lidWs.cellChanged.data() : nullptr;
+                forLidBlocksTeamDynamic(n, dynBlock, [&](int, int first, int last) {
+                    if (hasFabric && pass <= 24)
+                        updateFabricYieldScaleRange(ctx, geometry, ws, first, last);
+                    computeLidLengthSquaredBatch(first, last, ws.cachedLid.data(), ws.rates.data(),
+                                                 ws.strengthMeta.data(), ws.strengthLayers.data(),
+                                                 nextLen, fabricPtr);
+                    if (canReuseAsm) {
+                        for (int i = first; i < last; ++i) {
+                            const double lNew = nextLen[i];
+                            if (lNew == asmLenPtr[i]) {
+                                cellChangedPtr[i] = 0;
+                                evalInvPtr[i] = asmInvPtr[i];
+                            } else {
+                                cellChangedPtr[i] = 1;
+                                evalInvPtr[i] = lNew > 0.0 ? 1.0 / lNew : 0.0;
+                            }
+                        }
+                    } else {
+                        for (int i = first; i < last; ++i)
+                            evalInvPtr[i] = nextLen[i] > 0.0 ? 1.0 / nextLen[i] : 0.0;
+                    }
+                });
+                barrier.sync(teamSize);
+                if (tid == 0) dynBlock.store(0, std::memory_order_relaxed);
+                const double error = lidMomentumForceErrorDeltaTeam(
+                    grid, nextLen, geometry, forcing, lidWs, tid, teamSize, barrier, true);
+                if (error <= 1.0) {
+                    std::swap(curLen, nextLen);
+                    swapped = !swapped;
+                    if (tid == 0) {
+                        ctx.lastForceError = error;
+                        ctx.lastSolveConverged = true;
+                        stateMatchesBest = true;
+                    }
                     break;
                 }
-                if (improved || !hasSavedBest) {
-                    ws.lengthSquared.swap(ws.updated);
-                    stateMatchesBest = true;
-                    bestError = error;
-                } else if (std::isfinite(bestError)) {
-                    restoreLidBestTangentVelocity(lidWs);
-                    ws.rates.swap(ws.bestRates);
-                    ws.lengthSquared.swap(ws.bestLengths);
-                    stateMatchesBest = false;
+                const bool improved = (pass >= 20) && (error < localBestErr);
+                if (improved) {
+                    localBestErr = error;
+                    passesSinceBest = 0;
+                    saveBestTeam(nextLen);
+                    localHasSaved = true;
+                } else if (localHasSaved) {
+                    ++passesSinceBest;
                 }
-                ctx.lastForceError = bestError;
-                ctx.lastSolveConverged = std::isfinite(bestError) && bestError <= 1.0;
-                break;
+                if (pass == MaxPicardPasses) {
+                    if (!localHasSaved) {
+                        localBestErr = error;
+                        saveBestTeam(nextLen);
+                        localHasSaved = true;
+                    }
+                    if (tid == 0) {
+                        bestError = localBestErr;
+                        hasSavedBest = localHasSaved;
+                        hitMaxPasses = true;
+                    }
+                    break;
+                }
+
+                rmsDeltaLogSinceMg += applyAndersonStepTeam(
+                    n, blocks, pass, error, prevError, passesSinceBest, lidCellErrorSquared(lidWs),
+                    aa, curLen, nextLen, ws, tid, teamSize, barrier);
+                prevError = error;
+            } else {
+                forLidBlocksTeamDynamic(n, dynBlock, [&](int, int first, int last) {
+                    computeLidLengthSquaredBatch(first, last, ws.cachedLid.data(), ws.rates.data(),
+                                                 ws.strengthMeta.data(), ws.strengthLayers.data(),
+                                                 nextLen, fabricPtr);
+                    for (int i = first; i < last; ++i)
+                        ws.aaLogX[std::size_t(i)] = nextLen[i] > 0.0 ? core::approx::log(nextLen[i]) : 0.0;
+                });
+                barrier.sync(teamSize);
+                if (tid == 0) dynBlock.store(0, std::memory_order_relaxed);
             }
 
-            rmsDeltaLogSinceMg += applyAndersonStep(n, blocks, pass, error, prevError,
-                                                    passesSinceBest, lidCellErrorSquared(lidWs),
-                                                    aaCount, aaOrder, workers, workPool, ws);
-            prevError = error;
-        } else {
-            forRheologyCells(n, workers, [&](int begin, int end) {
-                for (int i = begin; i < end; ++i)
-                    ws.aaLogX[std::size_t(i)] = ws.updated[std::size_t(i)] > 0.0 ? core::approx::log(ws.updated[std::size_t(i)]) : 0.0;
-            });
-        }
+            std::swap(curLen, nextLen);
+            swapped = !swapped;
+            // Eisenstat-Walker adaptive linear tolerance (including loose pass 0) & lazy SPD GMG reuse.
+            // Pass 0 always rebuilds GMG deterministically so seekPlanet is bit-identical to evolve.
+            const double tolScale = (pass == 0) ? 12.0
+                : (pass >= 96) ? 0.10
+                : (pass >= 48) ? 0.15
+                : (pass < MaxPicardPasses - 1 && prevError > 2.0) ? std::clamp(0.30 * prevError, 1.0, 16.0)
+                : (pass >= 16 ? 0.25 : 1.0);
+            const bool rebuildMg = (pass == 0) || (rmsDeltaLogSinceMg > 0.5)
+                                || (baseCgIters > 0 && prevCgIters > std::max(10, baseCgIters * 2))
+                                || (pass == MaxPicardPasses - 1);
+            if (rebuildMg) rmsDeltaLogSinceMg = 0.0;
 
-        ws.lengthSquared.swap(ws.updated);
-        // Eisenstat-Walker adaptive linear tolerance (including loose pass 0) & lazy SPD GMG reuse.
-        // Pass 0 always rebuilds GMG deterministically so seekPlanet is bit-identical to evolve.
-        const double tolScale = (pass == 0) ? 12.0
-            : (pass >= 96) ? 0.10
-            : (pass >= 48) ? 0.15
-            : (pass < MaxPicardPasses - 1 && prevError > 2.0) ? std::clamp(0.30 * prevError, 1.0, 16.0)
-            : (pass >= 16 ? 0.25 : 1.0);
-        const bool rebuildMg = (pass == 0) || (rmsDeltaLogSinceMg > 0.5)
-                            || (baseCgIters > 0 && prevCgIters > std::max(10, baseCgIters * 2))
-                            || (pass == MaxPicardPasses - 1);
-        if (rebuildMg) rmsDeltaLogSinceMg = 0.0;
-        int cgIters = 0;
-        solveLidMomentumPrepared(grid, ws.lengthSquared, ctx.lid.velocity, workers, ws.rates,
-                                 geometry, forcing, lidWs,
-                                 {tolScale, rebuildMg, pass > 0, false, &cgIters, false});
-        if (pass == 0) baseCgIters = std::max(4, cgIters);
-        else if (tolScale <= 1.5 && baseCgIters <= 4) baseCgIters = std::max(4, cgIters);
-        prevCgIters = cgIters;
+            assembleLidMomentumTeam(grid, curLen, ctx.lid.velocity, geometry, forcing, lidWs,
+                                    pass > 0, tid, teamSize, barrier);
+            const double scale = std::max(1.0e-6, tolScale);
+            const int cgIters = solveLidMomentumPcgTeam(
+                geometry, lidWs, forcing.rhs, forcing.invArea,
+                forcing.toleranceSquared * scale * scale, scale, rebuildMg,
+                tid, teamSize, barrier, sharedError);
+            if (cgIters < 0) break;
+            {
+                profile::ScopedTimer strainTimer(prof ? &prof->lidStrainUs : nullptr);
+                recoverLidMomentumStrainTeam(grid, geometry, lidWs.triangles, lidWs.tangentVelocity,
+                                             ws.rates, lidWs.triStrain, lidWs.squared,
+                                             lidWs.squaredNoShear, lidWs.invLengthSquared, false,
+                                             tid, teamSize, barrier);
+            }
+            if (pass == 0) baseCgIters = std::max(4, cgIters);
+            else if (tolScale <= 1.5 && baseCgIters <= 4) baseCgIters = std::max(4, cgIters);
+            prevCgIters = cgIters;
+        }
+        if (tid == 0) finalSwapped = swapped;
+    };
+
+    if (workPool) {
+        const int maxP = std::min(8, int(workPool->threads()) + 1);
+        workPool->runTeam(maxP, runPicardTeam);
+    } else {
+        core::Workers::TeamBarrier local;
+        runPicardTeam(0, 1, local);
+    }
+    if (finalSwapped) ws.lengthSquared.swap(ws.updated);
+    if (sharedError) throw std::runtime_error(sharedError);
+
+    if (hitMaxPasses) {
+        if (runNewtonGmresFallback(ctx, geometry, forcing, workers, workPool, ws, bestError, hasSavedBest)) {
+            stateMatchesBest = true;
+        } else {
+            restoreLidBestTangentVelocity(lidWs);
+            ws.rates.swap(ws.bestRates);
+            ws.lengthSquared.swap(ws.bestLengths);
+            stateMatchesBest = false;
+            ctx.lastForceError = bestError;
+            ctx.lastSolveConverged = std::isfinite(bestError) && bestError <= 1.0;
+        }
     }
 
     recoverLidShearRates(grid, geometry, forcing, lidWs, ws.lengthSquared, ws.rates, stateMatchesBest, workers);

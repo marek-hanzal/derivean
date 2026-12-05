@@ -95,6 +95,11 @@ void setupLidMultigrid(const LidMultigridHierarchy& mg,
                        std::span<const LidRow> fineRows,
                        std::span<const Block2x2> fineEdges,
                        LidMultigridWorkspace& ws, core::Workers* workers);
+void setupLidMultigridTeam(const LidMultigridHierarchy& mg,
+                           std::span<const LidRow> fineRows,
+                           std::span<const Block2x2> fineEdges,
+                           LidMultigridWorkspace& ws,
+                           int tid, int teamSize, core::Workers::TeamBarrier& barrier);
 void setupLidMultigrid(const LidMultigridHierarchy& mg,
                        std::span<const Block2x2> fineDiag,
                        std::span<const Block2x2> fineEdges,
@@ -109,17 +114,16 @@ inline constexpr float LidSingleStepOmega = LidChebOmega1;
 inline constexpr bool lidUseSingleFineSmooth(int) { return false; }
 
 // Persistent-team V-cycle preconditioner called from inside `Workers::runTeam`.
-// Writes exact double dot(rhs, out) into `outDot` before the final team barrier so every
-// thread reads the identical result on return.
-void applyLidMultigridVcycleTeam(const LidMultigridHierarchy& mg,
-                                 std::span<const LidRow4F32> fineRows4,
-                                 std::span<const ColBlock2x2F32> fineInvDiag,
-                                 LidMultigridWorkspace& ws,
-                                 std::span<const TangentVector> rhs,
-                                 std::span<TangentVector> out,
-                                 int tid, int teamSize, core::Workers::TeamBarrier& barrier,
-                                 double& outDot,
-                                 bool finePreStep1Ready = false);
+// Returns exact double dot(rhs, out) identically on every thread via ascending block reduction
+// after the final compute barrier (eliminating an extra broadcast barrier).
+double applyLidMultigridVcycleTeam(const LidMultigridHierarchy& mg,
+                                   std::span<const LidRow4F32> fineRows4,
+                                   std::span<const ColBlock2x2F32> fineInvDiag,
+                                   LidMultigridWorkspace& ws,
+                                   std::span<const TangentVector> rhs,
+                                   std::span<TangentVector> out,
+                                   int tid, int teamSize, core::Workers::TeamBarrier& barrier,
+                                   bool finePreStep1Ready = false);
 
 // Standalone wrapper for callers outside an active team.
 double applyLidMultigridVcycle(const LidMultigridHierarchy& mg,

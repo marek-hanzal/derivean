@@ -37,6 +37,39 @@ LidMomentumWorkspacePtr makeLidMomentumWorkspace() {
     return LidMomentumWorkspacePtr(new LidMomentumWorkspace());
 }
 
+void prepareLidMomentumTeamWorkspace(const grid::IcoGrid& grid, const LidMomentumGeometry& geometry,
+                                     LidMomentumWorkspace& ws, bool computeShear) {
+    const int cells = grid.cells;
+    const size_t triCount = grid.triangles.size();
+    const size_t edgeCount = grid.edges.size();
+    const size_t row4Groups = size_t((cells + 3) / 4);
+    const size_t blocks = size_t(lidBlockCount(cells));
+    const size_t partialStride = (blocks + 15u) & ~size_t(15u);
+    ws.assembledLenSq.resize(size_t(cells));
+    ws.invLengthSquared.resize(size_t(cells));
+    ws.evalInvLenSq.resize(size_t(cells));
+    ws.cellChanged.resize(size_t(cells));
+    ws.triangles.resize(triCount);
+    ws.triChanged.resize(triCount);
+    ws.triDeltaStress.resize(triCount);
+    ws.edgeBlocks.resize(edgeCount);
+    ws.rows.resize(size_t(cells));
+    ws.rows4F32.resize(row4Groups);
+    ws.invDiagF32.resize(size_t(cells));
+    ws.tangentVelocity.resize(size_t(cells));
+    ws.bestTangentVelocity.resize(size_t(cells));
+    ws.partialScalar.resize(2 * partialStride);
+    ws.cellErrorSq.resize(size_t(cells));
+    ws.applied.resize(size_t(cells));
+    ws.residual.resize(size_t(cells));
+    ws.direction.resize(size_t(cells));
+    ws.preconditioned.resize(size_t(cells));
+    ws.triStrain.resize(triCount);
+    if (computeShear) ws.squared.resize(triCount);
+    else ws.squaredNoShear.resize(triCount);
+    ws.mg.ensure(geometry.multigrid);
+}
+
 void saveLidBestTangentVelocity(LidMomentumWorkspace& ws, core::Workers* workers) {
     const int n = int(ws.tangentVelocity.size());
     ws.bestTangentVelocity.resize(size_t(n));
