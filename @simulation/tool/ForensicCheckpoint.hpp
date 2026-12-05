@@ -35,11 +35,20 @@ inline bool readBytes(const std::filesystem::path& path, std::vector<uint8_t>& o
 
 inline bool writeBytes(const std::filesystem::path& path, const std::vector<uint8_t>& bytes) {
     std::error_code ec;
+    if (std::filesystem::is_directory(path, ec) && !ec) return false;
     if (path.has_parent_path()) std::filesystem::create_directories(path.parent_path(), ec);
-    std::ofstream out(path, std::ios::binary | std::ios::trunc);
-    if (!out) return false;
-    out.write(reinterpret_cast<const char*>(bytes.data()), std::streamsize(bytes.size()));
-    return out.good();
+    const std::filesystem::path tmp = path.parent_path() / (path.filename().string() + ".tmp");
+    {
+        std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
+        if (!out) return false;
+        out.write(reinterpret_cast<const char*>(bytes.data()), std::streamsize(bytes.size()));
+        out.flush();
+        out.close();
+        if (!out || out.fail()) { std::filesystem::remove(tmp, ec); return false; }
+    }
+    std::filesystem::rename(tmp, path, ec);
+    if (ec) { std::filesystem::remove(tmp, ec); return false; }
+    return true;
 }
 
 // Reads the fixed 20-byte DRVC prefix (magic + schemaVersion + physicsVersion + seed) so CLI diagnostics

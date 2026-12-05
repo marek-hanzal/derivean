@@ -12,7 +12,8 @@ namespace derivean::tectonics {
 struct CrustAlteration;
 
 // Bind water from the solved marine inventory into reachable solid basalt.
-void stepCrustWater(const CrustWaterStepContext& ctx, double dtYears, core::Workers* workers = nullptr);
+// Returns true if any per-cell pore expulsion or crust/sediment water uptake occurred (including net-zero exchanges).
+bool stepCrustWater(const CrustWaterStepContext& ctx, double dtYears, core::Workers* workers = nullptr);
 
 enum class CrustWaterDestination { Surface, Vapor, Mantle, MantleMelt, Slab, Magma };
 

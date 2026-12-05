@@ -191,19 +191,27 @@ isostasy::FlexureSolveStatus equilibrateElevationAndWater(Planet& planet, profil
         settleWater(iter == 0 && fastDrawdownFirst);
         const double seaOut = planet.ocean.seaLevel;
         double maxLoadDelta = 0.0;
+        bool branchSwitched = false;
         for (size_t i = 0; i < n; ++i) {
             bool s = false; double h = 0.0, d = 0.0;
             sampleCellWater(i, s, h, d);
+            const bool prevS = prevSub[i] != 0u;
             const double depthDelta = std::abs(d - prevDepth[i]);
-            const double headDelta = (prevSub[i] != 0u && s && prevHead[i] != ocean::DryWaterLevel && h != ocean::DryWaterLevel)
+            const double headDelta = (prevS && s && prevHead[i] != ocean::DryWaterLevel && h != ocean::DryWaterLevel)
                 ? std::abs(h - prevHead[i]) : 0.0;
-            const double delta = std::max(depthDelta, headDelta);
+            // A reference-ocean basin swap changes the flexure restoring operator on submerged cells
+            // (kNorm: 0.68 vs 1.00; Watts 2001), so any wet cell switching branch requires another flexure pass.
+            double delta = std::max(depthDelta, headDelta);
+            if (prevS != s && std::max(prevDepth[i], d) >= HydroTolM) {
+                branchSwitched = true;
+                delta = std::max(delta, std::max(prevDepth[i], d));
+            }
             if (delta > maxLoadDelta) maxLoadDelta = delta;
         }
         const double seaDelta = (hadOcean && seaOut != ocean::DryWaterLevel) ? std::abs(seaOut - seaIn)
             : ((seaOut == ocean::DryWaterLevel && !hadOcean) ? 0.0 : (HydroTolM + 1.0));
         lastDeltaM = std::max(seaDelta, maxLoadDelta);
-        if (lastDeltaM < HydroTolM) { coupledOk = true; break; }
+        if (!branchSwitched && lastDeltaM < HydroTolM) { coupledOk = true; break; }
         if (iter + 1 < budget && hadOcean && seaOut != ocean::DryWaterLevel && seaDelta >= HydroTolM)
             planet.ocean.seaLevel = std::fma(RelaxationOmega, seaOut - seaIn, seaIn);
     }

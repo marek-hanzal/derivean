@@ -22,11 +22,11 @@ bool predWetLandEquil(const StepExec& e) noexcept {
     return wetEroded(e) || e.ctx.priorFresh > 0.0
         || e.planet.hydrology.freshwaterVolume != e.ctx.priorFresh
         || e.planet.ocean.surfaceWater != e.ctx.priorSurf
-        || e.planet.ocean.surfaceWater != e.ctx.beforeHydration;
+        || e.ctx.hydrationMutated || e.planet.ocean.surfaceWater != e.ctx.beforeHydration;
 }
 bool predWetOcean(const StepExec& e) noexcept { return e.ctx.weathered && !e.ctx.hasDryOrFresh; }
 bool predWetOceanEquil(const StepExec& e) noexcept {
-    return predWetOcean(e) && e.planet.ocean.surfaceWater != e.ctx.beforeHydration;
+    return predWetOcean(e) && (e.ctx.hydrationMutated || e.planet.ocean.surfaceWater != e.ctx.beforeHydration);
 }
 bool predDry(const StepExec& e) noexcept { return !e.ctx.weathered; }
 bool predDryEquil(const StepExec& e) noexcept { return predDry(e) && e.ctx.windMoved; }
@@ -72,13 +72,13 @@ void execIsostasyPostErosion(StepExec& e) {
 void execCrustWaterWet(StepExec& e) {
     e.ctx.beforeHydration = e.planet.ocean.surfaceWater;
     profile::ScopedTimer timer(e.prof ? &e.prof->crustWaterUs : nullptr);
-    tectonics::stepCrustWater(planetCrustWaterContext(e.planet), e.dtYears, e.workers);
+    e.ctx.hydrationMutated = tectonics::stepCrustWater(planetCrustWaterContext(e.planet), e.dtYears, e.workers);
 }
 
 void execEquilibratePostErosion(StepExec& e) {
     const auto settleWater = [&](bool fast) { e.settleWater(fast); };
     const bool eroded = wetEroded(e);
-    const bool hydrationChanged = e.planet.ocean.surfaceWater != e.ctx.beforeHydration;
+    const bool hydrationChanged = e.ctx.hydrationMutated || (e.planet.ocean.surfaceWater != e.ctx.beforeHydration);
     // Only skip the initial flexure pass when `isostasy.postErosion` just solved for this exact crust & water state.
     const bool skipFirstElev = eroded && !hydrationChanged;
     if (e.checkFlex(equilibrateElevationAndWater(
@@ -97,7 +97,7 @@ void execClearDryRivers(StepExec& e) {
 void execCrustWaterOcean(StepExec& e) {
     e.ctx.beforeHydration = e.planet.ocean.surfaceWater;
     profile::ScopedTimer timer(e.prof ? &e.prof->crustWaterUs : nullptr);
-    tectonics::stepCrustWater(planetCrustWaterContext(e.planet), e.dtYears, e.workers);
+    e.ctx.hydrationMutated = tectonics::stepCrustWater(planetCrustWaterContext(e.planet), e.dtYears, e.workers);
 }
 
 void execEquilibratePostOceanHydration(StepExec& e) {

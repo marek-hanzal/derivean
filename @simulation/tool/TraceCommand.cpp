@@ -89,12 +89,24 @@ int traceCommand(const Arguments& args) {
         std::fprintf(stderr, "trace error: checkpoint age %.6g yr exceeds requested --to %.6g yr\n", planet.time, targetTo);
         return 1;
     }
+    bool completed = true;
+    std::string haltReason;
+    int retries = 0, totalCrustSubsteps = 0, maxCrustSubsteps = 0;
+    double maxRheoErr = 0.0, maxFlexRes = 0.0, maxHydroDeltaM = 0.0;
     if (targetFrom > 0.0 && planet.time + 1.0 < targetFrom) {
         planet::advanceGeology(planet, targetFrom, &workers);
-        if (!planet.lastGeologyStatus.committed && planet.lastGeologyStatus.reason != planet::GeologyFailureReason::None) {
-            std::fprintf(stderr, "trace error: advance to --from failed (%s)\n",
-                         planet::geologyFailureReasonLabel(planet.lastGeologyStatus.reason));
-            return 1;
+        const auto& st = planet.lastGeologyStatus;
+        if (!st.committed && st.reason != planet::GeologyFailureReason::None) {
+            completed = false;
+            haltReason = std::string("seek to --from failed: ") + planet::geologyFailureReasonLabel(st.reason);
+            retries += st.retriesUsed;
+            totalCrustSubsteps += st.lastCrustSubsteps;
+            maxCrustSubsteps = std::max(maxCrustSubsteps, st.lastCrustSubsteps);
+            maxRheoErr = std::max(maxRheoErr, st.lastRheologyForceError);
+            maxFlexRes = std::max(maxFlexRes, st.lastFlexureResidual);
+            maxHydroDeltaM = std::max(maxHydroDeltaM, st.lastHydroCoupledDeltaM);
+            std::fprintf(stderr, "trace halted before window at t=%.4f Gyr (%s; flexRes=%.3g hydroDelta=%.3g m)\n",
+                         planet.time * 1e-9, haltReason.c_str(), st.lastFlexureResidual, st.lastHydroCoupledDeltaM);
         }
     }
 
@@ -103,7 +115,7 @@ int traceCommand(const Arguments& args) {
     const double requestedFromAge = hasFrom ? parsedFrom : startAge;
     const double endAge = hasTo ? targetTo : (startAge + windowYears);
     const geometry::Vec3 targetU = latLonToUnit(latDeg, lonDeg);
-    const bool backtraceEnd = !args.has("at-start") && !args.has("no-backtrace");
+    const bool backtraceEnd = completed && !args.has("at-start") && !args.has("no-backtrace");
 
     geometry::Vec3 lagU = targetU;
     std::vector<geometry::Vec3> lagTrajectory;
@@ -143,12 +155,9 @@ int traceCommand(const Arguments& args) {
 
     TransportDelta lagTransport{};
     std::vector<StepTimelineEntry> timeline;
-    int committedSteps = 0, retries = 0, totalCrustSubsteps = 0, maxCrustSubsteps = 0;
-    double maxRheoErr = 0.0, maxFlexRes = 0.0, maxHydroDeltaM = 0.0;
-    bool completed = true;
-    std::string haltReason;
+    int committedSteps = 0;
 
-    while (true) {
+    while (completed) {
         const double dt = explicitSteps > 0
             ? (committedSteps < explicitSteps ? planet::ensureNextGeologyStepYears(planet, planet.time + 1.0e8, &workers) : 0.0)
             : planet::ensureNextGeologyStepYears(planet, endAge, &workers);

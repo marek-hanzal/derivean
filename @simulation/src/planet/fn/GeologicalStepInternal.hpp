@@ -35,6 +35,7 @@ struct GeologyStepContext {
     bool hasDryOrFresh{false};
     bool hasStepRiverExchange{false};
     bool windMoved{false};
+    bool hydrationMutated{false};
     bool impacted{false};
     bool postGeomChanged{false};
 };

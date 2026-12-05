@@ -25,8 +25,8 @@
 
 namespace derivean::tectonics {
 
-void stepCrustWater(const CrustWaterStepContext& ctx, double dtYears, core::Workers* workers) {
-    if (dtYears <= 0.0) return;
+bool stepCrustWater(const CrustWaterStepContext& ctx, double dtYears, core::Workers* workers) {
+    if (dtYears <= 0.0) return false;
 
     const auto& grid = ctx.grid;
     const bool hasAlteredCrust = !ctx.crust.alteredCrust.empty();
@@ -147,9 +147,9 @@ void stepCrustWater(const CrustWaterStepContext& ctx, double dtYears, core::Work
     if (workers && grid.cells >= 1024) workers->parallelFor(grid.cells, request, 256);
     else request(0, grid.cells);
 
+    double expelledTotal = 0.0;
     if (hasAlteredCrust) {
         const bool liquidSurface = ctx.ocean.surfaceWater > 0.0 && ctx.surfaceKelvin < ctx.boilingKelvin;
-        double expelledTotal = 0.0;
         for (int i = 0; i < grid.cells; ++i) {
             const std::size_t idx = std::size_t(i);
             const double expel = std::min(ctx.crust.alteredCrust[idx].sedimentPoreWater, poreExpulsions[idx]);
@@ -165,12 +165,12 @@ void stepCrustWater(const CrustWaterStepContext& ctx, double dtYears, core::Work
     }
 
     const double available = ctx.ocean.surfaceWater - ctx.freshwaterVolume;
-    if (available <= 0.0) return;
+    if (available <= 0.0) return expelledTotal > 0.0;
 
     const double requested = std::accumulate(sedDemands.begin(), sedDemands.end(), 0.0)
                            + std::accumulate(shallowDemands.begin(), shallowDemands.end(), 0.0)
                            + std::accumulate(buriedDemands.begin(), buriedDemands.end(), 0.0);
-    if (requested <= 0.0) return;
+    if (requested <= 0.0) return expelledTotal > 0.0;
     if (!hasAlteredCrust) ctx.crust.alteredCrust.resize(shallowDemands.size());
     const double share = std::min(1.0, available / requested);
     double taken = 0.0;
@@ -196,6 +196,7 @@ void stepCrustWater(const CrustWaterStepContext& ctx, double dtYears, core::Work
     }
     ctx.ocean.surfaceWater -= taken;
     ctx.water.boundWater += taken;
+    return expelledTotal > 0.0 || taken > 0.0;
 }
 
 } // namespace derivean::tectonics
