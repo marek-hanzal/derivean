@@ -52,7 +52,8 @@ UpwindFetch traceUpwindFetch(const ClimateContext& ctx, size_t cellIndex, double
                              std::span<const geometry::Vec3> cellWindDir,
                              std::span<const double> cellMarineHead,
                              std::span<const double> cellRefSst,
-                             const std::vector<float>* oceanTemperature);
+                             const std::vector<float>* oceanTemperature,
+                             std::span<const DirectionalOrographyCell> orography = {});
 void diffuseAndClosePrecipitation(ClimateContext& ctx, std::span<const double> cellMarineHead,
                                   double omega, double tMarineFreeze, core::Workers* workers);
 

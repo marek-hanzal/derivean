@@ -204,16 +204,22 @@ Stommel, H. (1948). The westward intensification of wind-driven ocean currents. 
 
 Munk, W. H. (1950). On the wind-driven ocean circulation. *Journal of Meteorology* 7(2), 80–93. doi:10.1175/1520-0469(1950)007<0080:OTWDOC>2.0.CO;2
 - **Model:** the planetary $\beta$-effect ($\beta = 2\Omega\cos\phi / R$) balances wind-stress curl in the basin interior (Sverdrup) and forces narrow, intense western boundary currents (Gulf Stream / Kuroshio / Agulhas) against the eastern shores of continents (Stommel, Munk), solved via finite-volume barotropic streamfunction $r \nabla^2\psi + \beta\,\partial\psi/\partial x = (\nabla\times\boldsymbol{\tau})_r / (\rho_0 H)$ with $\psi = 0$ on dry land.
-- **Used in:** `@simulation/src/sphere/fn/SphereOcean.cpp` (`solveSphereOcean`).
-- **Checked by:** `checkOceanGyresAndUpwelling` in `@simulation/test/SphereFirst.cpp`.
-- **Approximations / Limits:** uses Stommel (1948) Laplacian bottom friction $r\nabla^2\psi$ without Munk's (1950) fourth-order biharmonic lateral viscosity $\nabla^4\psi$; western boundary layer width $\delta_S = r / \beta$ is resolved at $\sim 0.85\,\Delta x$ of the icosahedral grid.
+- **Used in:** `@simulation/src/ocean/fn/OceanGyres.cpp` (`solveOceanGyres`), `@simulation/src/ocean/fn/OceanIslandRule.cpp` (`solveBasinGyres`).
+- **Checked by:** `checkOceanGyresAndUpwelling` in `@simulation/test/SphereFirst.cpp`, `testMultiResPreGatesContracts` in `@simulation/test/MultiResPreGatesContracts.cpp`.
+- **Approximations / Limits:** uses Stommel (1948) Laplacian bottom friction $r\nabla^2\psi$ without Munk's (1950) fourth-order biharmonic lateral viscosity $\nabla^4\psi$; western boundary layer width $\delta_S = r / \beta = 100\text{ km}$ is discretized with Patankar (1980) Peclet-limited hybrid weights.
 
 ### Stommel 1961: thermohaline overturning circulation
 Stommel, H. (1961). Thermohaline convection with two stable regimes of flow. *Tellus* 13(2), 224–230. doi:10.1111/j.2153-3490.1961.tb00079.x
 - **Model:** high-latitude cooling and subtropical evaporation minus precipitation ($E - P$) build dense polar surface water ($\Delta\rho / \rho_0 = -\alpha_T \Delta T + \beta_S \Delta S$), driving poleward surface thermohaline heat transport and deep cold return upwelling coupled to atmospheric temperature and precipitation.
-- **Used in:** `@simulation/src/sphere/fn/SphereOcean.cpp` (`solveSphereOcean`), `@simulation/src/sphere/fn/SphereClimate.cpp` (`finalizeSphereClimate`), `@simulation/src/sphere/fn/SpectralAir.cpp`.
+- **Used in:** `@simulation/src/ocean/fn/OceanThermalSalt.cpp` (`solveOceanThermalSalt`), `@simulation/src/weather/fn/ClimateTemperature.cpp` (`finalizeClimate`), `@simulation/src/weather/fn/SpectralAirDynamics.cpp`.
 
 ### Large and Pond 1981: open-ocean surface wind-stress drag coefficient
 Large, W. G., Pond, S. (1981). Open ocean momentum flux measurements in moderate to strong winds. *Journal of Physical Oceanography* 11(3), 324–336. doi:10.1175/1520-0485(1981)011<0324:OOMFMI>2.0.CO;2
 - **Model:** neutral open-ocean wind stress $\boldsymbol{\tau} = \rho_a C_d |\mathbf{u}|\mathbf{u}$ with bulk drag coefficient $C_d \approx 1.3\times 10^{-3}$.
-- **Used in:** `@simulation/src/sphere/fn/SphereOcean.cpp` (`DragCoeff`).
+- **Used in:** `@simulation/src/ocean/fn/OceanGyres.cpp` (`DragSaturationWindMs`).
+
+### Godfrey 1989: island rule for barotropic ocean transport around disconnected landmasses
+Godfrey, J. S. (1989). A Sverdrup model of the depth-integrated flow for the world ocean allowing for island circulations. *Geophysical & Astrophysical Fluid Dynamics* 45(1–2), 89–112. doi:10.1080/03091928908208894
+- **Model:** disconnected islands inside an ocean basin admit independent constant boundary streamfunctions $\psi_m$ closed by integrating the steady barotropic momentum equation around each island coastline $\partial\Omega_m$, $\sum_{e\in\partial\Omega_m} r w_e (\psi_m - \psi_{i(e)}) = \sum_{e\in\partial\Omega_m} (\boldsymbol{\tau}_{i(e)}\cdot(\hat{\mathbf{r}}\times\mathbf{n}_{i\to m})) L_e / (\rho_0 H)$, yielding a strictly diagonally dominant M-matrix coupled to the basin interior and permitting nonzero net volume/heat/salt transport around islands and through straits.
+- **Used in:** `@simulation/src/ocean/fn/OceanIslandRule.cpp` (`solveBasinGyres`), `@simulation/src/ocean/fn/OceanGyres.cpp` (`measureOceanTransect`).
+- **Checked by:** `@simulation/test/MultiResPreGatesContracts.cpp` (Gate A island-rule transect, strait vs isthmus, and per-basin closing/reopening tests).

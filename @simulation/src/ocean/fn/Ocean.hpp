@@ -43,11 +43,27 @@ double hadleyLatitudeRad(double omega);
 geometry::Vec3 prevailingWind(geometry::Vec3 direction, double angularSpeed);
 double oceanIceCover(double salinity, double surfaceKelvin);
 
+struct OceanTransectFlux {
+    double volumeTransportM3S{}; // m³/s signed barotropic volume transport from side 1 -> side 2
+    double heatFluxW{};          // W signed advective + eddy-diffusive heat transport (side 1 -> side 2)
+    double saltFluxKgS{};        // kg/s signed advective + eddy-diffusive salt transport (side 1 -> side 2)
+    int32_t wetEdges{};          // connected wet-to-wet edges crossing the transect
+};
+
 // Solves steady-state wind-driven ocean gyres with westward intensification (Sverdrup 1947; Stommel 1948; Munk 1950),
-// coastal & equatorial Ekman upwelling (Ekman 1905), and thermohaline overturning + coupled SST, salinity & sea ice
-// (Stommel 1961; Millero 1978; Budyko 1969) directly on the planet's wet IcoGrid basins.
+// Godfrey (1989) island-rule boundary streamfunctions, Patankar (1980) Peclet-limited advection-diffusion via
+// Jacobi-BiCGSTAB (van der Vorst 1992), coastal & equatorial Ekman upwelling (Ekman 1905), and per-basin
+// thermohaline overturning + coupled SST, salinity & sea ice (Stommel 1961; Millero 1978; Budyko 1969).
 // Pass per-cell surface marine winds in `surfaceWind`, or an empty span to fall back to `prevailingWind`.
 void solveOcean(const OceanSolveInput& input, std::span<const geometry::Vec3> surfaceWind = {},
                 core::Workers* workers = nullptr);
+
+// Measures net volume, heat, and salt transport across all connected wet edges separating
+// side 1 (`transectSides[c] == 1`) from side 2 (`transectSides[c] == 2`).
+OceanTransectFlux measureOceanTransect(const grid::IcoGrid& grid,
+                                       const OceanState& ocean,
+                                       std::span<const float> elevation,
+                                       std::span<const uint8_t> transectSides,
+                                       std::span<const double> freshwaterLevel = {});
 
 } // namespace derivean::ocean

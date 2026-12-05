@@ -120,3 +120,9 @@ Ashton, G. D. (Ed.) (1986). *River and Lake Ice Engineering*. Water Resources Pu
 Gold, L. W. (1971). Use of ice covers for transportation. *Canadian Geotechnical Journal* 8(2), 170–181. doi:10.1139/t71-018
 - **Model:** safe foot-bearing black-ice thickness threshold ($h_i \ge 0.10\text{ m}$) separating thin unsafe skim ice from walkable frozen lakes and rivers.
 - **Used in:** `@simulation/src/water/fn/FreshwaterIce.cpp`; `@engine/src/game/fn/Player.cpp`; `@engine/src/physics/service/JoltPlayer.cpp`.
+
+### Bueler et al. 2005: exact similarity solutions and verification of the Shallow Ice Approximation
+Bueler, E., Lingle, C. S., Kallen-Brown, J. A., Covey, D. N., and Bowman, L. N. (2005). Exact solutions and verification of numerical models for isothermal ice sheets. *Journal of Glaciology* 51(173), 291–306. doi:10.3189/172756505781829449
+- **Model:** isothermal Glen ($n = 3$) Halfar/Bueler similarity ice-dome evolution verifying nonlinear diffusivity $D \propto H^5 |\nabla S|^2$, mass conservation, and temporal convergence of the unconditionally stable Backward-Euler + midpoint Picard SIA solver.
+- **Used in:** `@simulation/src/glaciology/fn/ShallowIceFlow.cpp`, `@simulation/src/glaciology/fn/ShallowIceImplicit.cpp`.
+- **Checked by:** `@simulation/test/Glaciology.cpp` (Probe 8), `@simulation/test/MultiResPreGatesContracts.cpp` (Bueler dome, `dt` vs `2 × dt/2`, and large-`dt` unconditional stability).

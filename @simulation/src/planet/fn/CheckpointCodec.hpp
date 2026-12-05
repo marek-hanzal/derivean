@@ -79,6 +79,24 @@ struct BinReader {
     }
 };
 
+inline void writeCarbon(BinWriter& w, const carbon::CarbonState& c) {
+    w.pod(c.inventoryMol); w.pod(c.mantleMol); w.pod(c.dissolvedMol);
+    w.pod(c.carbonateMol); w.pod(c.buriedCarbonateMol); w.pod(c.slabMol);
+    w.pod(c.calciumInventoryMol); w.pod(c.silicateCalciumMol); w.pod(c.dissolvedCalciumMol);
+    w.pod(c.reactiveSeafloorCaMol); w.pod(c.oceanPH); w.pod(c.calciteSaturation);
+    w.pod(c.equilibratingMol);
+    w.vecPod(c.reactiveSeafloorCaCellMol);
+}
+
+inline void readCarbon(BinReader& r, carbon::CarbonState& c) {
+    r.pod(c.inventoryMol); r.pod(c.mantleMol); r.pod(c.dissolvedMol);
+    r.pod(c.carbonateMol); r.pod(c.buriedCarbonateMol); r.pod(c.slabMol);
+    r.pod(c.calciumInventoryMol); r.pod(c.silicateCalciumMol); r.pod(c.dissolvedCalciumMol);
+    r.pod(c.reactiveSeafloorCaMol); r.pod(c.oceanPH); r.pod(c.calciteSaturation);
+    r.pod(c.equilibratingMol);
+    r.vecPod(c.reactiveSeafloorCaCellMol);
+}
+
 inline void writeState(BinWriter& w, const PlanetaryState& s) {
     w.pod(s.co2Bar); w.pod(s.oxygenBar); w.pod(s.mantlePotentialKelvin);
     w.pod(s.coreKelvin); w.pod(s.innerCoreRadiusM); w.pod(s.magneticFieldMicroT);

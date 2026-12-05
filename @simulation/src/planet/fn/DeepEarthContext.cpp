@@ -22,6 +22,7 @@ tectonics::SlabCarbonLedger planetSlabCarbonLedger(Planet& planet) {
         &planet.carbon.reactiveSeafloorCaMol, &planet.carbon.silicateCalciumMol,
         &planet.state.co2Bar, planet.state.oxygenBar, vaporWaterVolume(planet),
         &planet.state.surfacePressurePa, &planet.state.boilingKelvin,
+        nullptr, &planet.carbon.reactiveSeafloorCaCellMol,
     };
 }
 

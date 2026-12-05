@@ -60,6 +60,7 @@ struct SlabCarbonLedger {
     double* surfacePressurePa{nullptr};
     double* boilingKelvin{nullptr};
     double* deferredOutgasMol{nullptr};
+    std::vector<double>* reactiveSeafloorCaCellMol{nullptr};
 };
 
 using SlabCarbonStepFn = void (*)(const SlabCarbonLedger& ledger, const SubductionCarbonStep& step);

@@ -38,14 +38,26 @@ struct MarineBasinState {
     }
 };
 
-// Coupled ocean circulation fields (Stommel gyres, Ekman upwelling, thermohaline SST/salinity, sea ice).
-// Grid tag is SynopticTag or TectonicTag depending on Gate A (#62).
+// Diagnostics from the last barotropic gyre & island-rule solve.
+struct OceanSolveDiagnostics {
+    bool gyreConverged{true};
+    int gyreIterations{};
+    double gyreRelativeResidual{};
+    int32_t basinCount{};
+    int32_t islandCount{};
+    double maxPeclet{};
+};
+
+// Coupled ocean circulation fields (Stommel gyres with Godfrey island rule, Ekman upwelling,
+// per-basin thermohaline SST/salinity, sea ice). Designed to stay cleanly extensible for
+// Phase 1 (#13) 2-layer overturning and deep redox fields without breaking existing accessors.
 struct OceanCirculationState {
     std::vector<geometry::Vec3> oceanCurrent; // m/s surface ocean velocity in ECEF ℝ³ (zero on dry land)
     std::vector<float> seaSurfaceTemp;        // K coupled sea surface temperature
     std::vector<float> oceanSalinity;         // kg/m³ surface salinity
     std::vector<float> oceanUpwelling;        // m/s Ekman vertical upwelling (>0 cold deep water rising)
     std::vector<float> seaIce;                // 0..1 polar sea-ice concentration on wet ocean cells (Millero 1978)
+    OceanSolveDiagnostics diagnostics{};
 
     template <grid::SpatialGridTag Tag>
     [[nodiscard]] grid::GridSpan<Tag, const float> sstSpan() const noexcept {

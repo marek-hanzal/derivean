@@ -16,14 +16,50 @@
 namespace derivean::ocean {
 namespace {
 
-void accumulateBasinSalinity(const grid::IcoGrid& grid, OceanWorkspace& ws, const std::vector<double>& field) {
-    ws.bSalArea.assign(size_t(ws.basinCount), 0.0);
-    ws.bSalSum.assign(size_t(ws.basinCount), 0.0);
-    for (int32_t c : ws.wet) {
-        const size_t ci = size_t(c), b = size_t(ws.cells[ci].basin);
-        ws.bSalArea[b] += grid.area[ci];
-        ws.bSalSum[b] += grid.area[ci] * field[ci];
+void prepareBasinSalinityBudgets(const grid::IcoGrid& grid, OceanWorkspace& ws, double meanSal,
+                                 double surfaceKelvin, double maxSst) {
+    const size_t nBasins = size_t(ws.basinCount);
+    ws.basinTargetSal.assign(nBasins, meanSal);
+    ws.basinSalLo.assign(nBasins, 0.0);
+    ws.basinSalHi.assign(nBasins, 0.0);
+    ws.basinDeepTemp.assign(nBasins, abyssalOceanKelvin(surfaceKelvin, maxSst, meanSal));
+    if (meanSal <= 0.0 || nBasins == 0) return;
+
+    std::vector<double> priorMean(nBasins, meanSal);
+    double totalArea = 0.0, totalPriorSalt = 0.0;
+    for (size_t b = 0; b < nBasins; ++b) {
+        double pArea = 0.0, pSum = 0.0, bArea = 0.0;
+        for (int32_t c : ws.basinWet[b]) {
+            const size_t ci = size_t(c);
+            bArea += grid.area[ci];
+            if (ws.priorSal[ci] > 0.0) {
+                pArea += grid.area[ci];
+                pSum += grid.area[ci] * ws.priorSal[ci];
+            }
+        }
+        if (pArea > 0.0) priorMean[b] = pSum / pArea;
+        totalArea += bArea;
+        totalPriorSalt += bArea * priorMean[b];
     }
+    const double globalPrior = totalArea > 0.0 ? (totalPriorSalt / totalArea) : meanSal;
+    const double scale = globalPrior > 1.0e-12 ? (meanSal / globalPrior) : 1.0;
+    bool uniformPrior = true;
+    for (size_t b = 0; b < nBasins; ++b)
+        if (std::abs(priorMean[b] - globalPrior) > 1.0e-4 * std::max(1.0, globalPrior)) uniformPrior = false;
+
+    for (size_t b = 0; b < nBasins; ++b) {
+        const double bm = (nBasins == 1 || uniformPrior) ? meanSal : std::clamp(priorMean[b] * scale, 0.0, 350.0);
+        ws.basinTargetSal[b] = bm;
+        ws.basinSalLo[b] = std::max(0.0, bm * 0.70);
+        ws.basinSalHi[b] = std::min(350.0, bm * 1.26);
+        ws.basinDeepTemp[b] = abyssalOceanKelvin(surfaceKelvin, maxSst, bm);
+    }
+}
+
+double seaIceAtCell(const OceanWorkspace& ws, size_t i) {
+    if (ws.cells[i].depth <= 0.0 || ws.lavaPlumeHeat[i] >= 0.05) return 0.0;
+    const double tFreeze = radiation::seawaterFreezeKelvin(ws.sal[i]);
+    return ws.tUnclamped[i] >= tFreeze ? 0.0 : std::clamp((tFreeze - ws.tUnclamped[i]) / 2.0, 0.0, 1.0);
 }
 
 } // namespace
@@ -32,31 +68,19 @@ void solveOceanThermalSalt(const OceanSolveInput& input, OceanWorkspace& ws, dou
                            core::Workers* workers) {
     const grid::IcoGrid& grid = input.grid;
     auto& ocean = input.ocean;
-    const size_t n = size_t(grid.cells);
-    ws.sst.resize(n);
-    ws.sal.resize(n);
-    ws.eqSst.resize(n);
-    ws.targetSal.resize(n);
-    ws.tUnclamped.resize(n);
-    const double salScale = std::min(1.5, meanSal / 35.0);
-    const double salLo = std::max(0.0, meanSal * 0.70);
-    const double salHi = std::min(350.0, meanSal * 1.26);
+    const size_t n = size_t(grid.cells), nBasins = size_t(ws.basinCount);
+    ws.sst.assign(n, FreezeTemp); ws.sal.assign(n, 0.0);
+    ws.eqSst.assign(n, FreezeTemp); ws.targetSal.assign(n, 0.0); ws.tUnclamped.assign(n, FreezeTemp);
     const double maxSst = input.boilingKelvin;
-    const double meanFreeze = radiation::seawaterFreezeKelvin(meanSal);
-    const double safeMaxSst = std::max(meanFreeze, maxSst);
-    const double deepTemp = abyssalOceanKelvin(input.surfaceKelvin, maxSst, meanSal);
-    const bool hasMagmaShare = input.magmaShare.size() == n;
-    const bool hasLavaStock = input.lavaVolumeM3.size() == n;
+    const double safeMaxSst = std::max(radiation::seawaterFreezeKelvin(meanSal), maxSst);
+    prepareBasinSalinityBudgets(grid, ws, meanSal, input.surfaceKelvin, maxSst);
 
-    // Local hydrothermal lava-pool ocean plume heating factor [0..1] strictly on wet
-    // lava cells (Lister 1974; Hardee 1980; zero mesh-spacing-dependent neighbor bleed).
+    const bool hasMagmaShare = input.magmaShare.size() == n, hasLavaStock = input.lavaVolumeM3.size() == n;
     ws.lavaPlumeHeat.assign(n, 0.0);
     if (hasLavaStock || hasMagmaShare) {
         for (int32_t c : ws.wet) {
             const size_t i = size_t(c);
-            double heat = 0.0;
-            if (hasMagmaShare && input.magmaShare[i] > 0.05f)
-                heat = std::max(heat, std::clamp(double(input.magmaShare[i]), 0.0, 1.0));
+            double heat = (hasMagmaShare && input.magmaShare[i] > 0.05f) ? std::clamp(double(input.magmaShare[i]), 0.0, 1.0) : 0.0;
             if (hasLavaStock)
                 heat = std::max(heat, std::clamp((input.lavaVolumeM3[i] / std::max(grid.area[i], 1.0)) / LavaQuenchSkinM, 0.0, 1.0));
             ws.lavaPlumeHeat[i] = heat;
@@ -66,176 +90,155 @@ void solveOceanThermalSalt(const OceanSolveInput& input, OceanWorkspace& ws, dou
     const auto evalInit = [&](int begin, int end) {
         for (int c = begin; c < end; ++c) {
             const size_t i = size_t(c);
-            ws.eqSst[i] = std::min(oceanTemperatureForInsolation(ws.cosLatV[i], input.surfaceKelvin), safeMaxSst);
+            if (ws.cells[i].depth <= 0.0) continue;
+            const size_t b = size_t(ws.cells[i].basin);
+            const double bSal = ws.basinTargetSal[b];
+            const double bFreeze = radiation::seawaterFreezeKelvin(bSal), bMaxSst = std::max(bFreeze, maxSst);
+            ws.eqSst[i] = std::min(oceanTemperatureForInsolation(ws.cosLatV[i], input.surfaceKelvin), bMaxSst);
             ws.tUnclamped[i] = ws.eqSst[i];
-            ws.sst[i] = std::clamp(ws.eqSst[i], meanFreeze, safeMaxSst);
+            ws.sst[i] = std::clamp(ws.eqSst[i], bFreeze, bMaxSst);
             const double evapArg = (std::abs(ws.sinLatV[i]) - 0.42) / 0.20;
             const double subtropEvap = core::approx::exp(-evapArg * evapArg);
             const double precipNorm = input.precipitation.size() == n ? double(input.precipitation[i]) : 1.0;
-            ws.targetSal[i] = meanSal > 0.0
-                ? std::clamp(meanSal + salScale * (2.2 * subtropEvap - 1.1 * (precipNorm - 0.8)), salLo, salHi) : 0.0;
+            const double salScale = std::min(1.5, bSal / 35.0);
+            ws.targetSal[i] = bSal > 0.0
+                ? std::clamp(bSal + salScale * (2.2 * subtropEvap - 1.1 * (precipNorm - 0.8)), ws.basinSalLo[b], ws.basinSalHi[b]) : 0.0;
             ws.sal[i] = ws.targetSal[i];
         }
     };
     if (workers && grid.cells >= 1024) workers->parallelFor(grid.cells, evalInit, 256);
     else evalInit(0, grid.cells);
 
-    // Zero-mean E-P salinity forcing per connected marine basin so steady ocean salinity
-    // strictly conserves dissolved salt mass while keeping disconnected basins independent.
-    if (meanSal > 0.0 && ws.basinCount > 0) {
-        accumulateBasinSalinity(grid, ws, ws.targetSal);
-        for (int32_t c : ws.wet) {
-            const size_t ci = size_t(c), b = size_t(ws.cells[ci].basin);
-            if (ws.bSalArea[b] > 0.0) {
-                ws.targetSal[ci] = std::clamp(ws.targetSal[ci] + (meanSal - ws.bSalSum[b] / ws.bSalArea[b]), salLo, salHi);
-                ws.sal[ci] = ws.targetSal[ci];
-            }
+    for (size_t b = 0; b < nBasins; ++b) {
+        if (ws.basinTargetSal[b] <= 0.0) continue;
+        double bArea = 0.0, bSum = 0.0;
+        for (int32_t c : ws.basinWet[b]) { bArea += grid.area[size_t(c)]; bSum += grid.area[size_t(c)] * ws.targetSal[size_t(c)]; }
+        if (bArea <= 0.0) continue;
+        const double shift = ws.basinTargetSal[b] - (bSum / bArea);
+        for (int32_t c : ws.basinWet[b]) {
+            const size_t ci = size_t(c);
+            ws.targetSal[ci] = std::clamp(ws.targetSal[ci] + shift, ws.basinSalLo[b], ws.basinSalHi[b]);
+            ws.sal[ci] = ws.targetSal[ci];
         }
     }
 
-    // Coupled steady-state SST, salinity, sea ice (Millero 1978; Budyko 1969) & thermohaline overturning (Stommel 1961):
-    // Strictly diagonally dominant upwind M-matrix Gauss-Seidel (resolution-independent, unconditional max principle).
-    constexpr double Kappa = 2500.0; // m²/s mesoscale eddy lateral diffusivity
-    constexpr double InvTauT = 1.0 / ThermalRelaxSec;
-    constexpr double InvTauS = 1.0 / SalinityRelaxSec;
-    ws.totalVel.resize(n);
+    constexpr double InvTauT = 1.0 / ThermalRelaxSec, InvTauS = 1.0 / SalinityRelaxSec;
+    constexpr double AlbedoDiff = 0.64 - 0.07, EffectiveEmissivity = 0.614;
+    ws.totalVel.assign(n, geometry::Vec3{});
     ws.ice.assign(n, 0.0);
-
-    auto seaIceAt = [&](size_t i) -> double {
-        if (ws.cells[i].depth <= 0.0 || ws.lavaPlumeHeat[i] >= 0.05) return 0.0;
-        const double tFreeze = radiation::seawaterFreezeKelvin(ws.sal[i]);
-        if (ws.tUnclamped[i] >= tFreeze) return 0.0;
-        return std::clamp((tFreeze - ws.tUnclamped[i]) / 2.0, 0.0, 1.0);
-    };
-
-    const size_t nBasins = size_t(ws.basinCount);
-    ws.basinMeanSst.resize(nBasins);
-    ws.basinArea.resize(nBasins);
-    ws.overturning.resize(nBasins);
     ws.iceCool.assign(n, 0.0);
-    ws.basinIceCoolMean.resize(nBasins);
-    ws.sweepRows.resize(ws.wet.size());
+    ws.sweepRows.resize(n);
     const astronomy::DeepTime sky = astronomy::deepTimeAt(input.timeYears);
     const double orbit = sky.earthOrbitAxis > 0.0 ? sky.earthOrbitAxis : astronomy::EarthOrbitAxis;
     const double meanToaSw = sky.luminosity / (16.0 * std::numbers::pi * orbit * orbit);
-    constexpr double AlbedoDiff = 0.64 - 0.07; // sea-ice vs open-ocean albedo contrast (Budyko 1969; Stephens et al. 2015)
-    constexpr double EffectiveEmissivity = 0.614; // (255 K / 288 K)^4 effective OLR emissivity (Stephens et al. 2012)
     const double tRef = std::clamp(input.surfaceKelvin, 220.0, 320.0);
     const double radSens = std::max(1.5, 4.0 * EffectiveEmissivity * radiation::StefanBoltzmann * tRef * tRef * tRef);
     const double mixedLayerHeatCapJm2K = rhoWater * LiquidWaterHeatCapacityJkgK * MixedDepth;
-    const size_t wetCount = ws.wet.size();
-    for (int outer = 0; outer < 3; ++outer) {
-        std::fill(ws.basinMeanSst.begin(), ws.basinMeanSst.end(), 0.0);
-        std::fill(ws.basinArea.begin(), ws.basinArea.end(), 0.0);
-        for (int32_t i : ws.wet) {
-            const size_t ci = size_t(i), b = size_t(ws.cells[ci].basin);
-            ws.basinMeanSst[b] += ws.sst[ci] * grid.area[ci];
-            ws.basinArea[b] += grid.area[ci];
-        }
-        for (size_t b = 0; b < nBasins; ++b)
-            ws.basinMeanSst[b] = ws.basinArea[b] > 0.0 ? ws.basinMeanSst[b] / ws.basinArea[b] : input.surfaceKelvin;
 
-        std::fill(ws.overturning.begin(), ws.overturning.end(), std::array<PolarSinking, 2>{});
-        for (int32_t i : ws.wet) {
-            const size_t ci = size_t(i);
-            ws.ice[ci] = seaIceAt(ci);
-            if (std::abs(ws.sinLatV[ci]) <= 0.70) continue;
-            const double basinRefT = ws.basinMeanSst[size_t(ws.cells[ci].basin)];
-            const double rhoAnom = std::max(0.0, -AlphaT * (ws.sst[ci] - basinRefT) + BetaS * (ws.sal[ci] - meanSal));
-            auto& sink = ws.overturning[size_t(ws.cells[ci].basin)][ws.sinLatV[ci] < 0.0];
-            sink.excessDensity += rhoAnom * grid.area[ci];
-            sink.area += grid.area[ci];
-        }
-        for (auto& basin : ws.overturning)
-            for (auto& sink : basin)
-                if (sink.area > 0.0) sink.speed = std::clamp((sink.excessDensity / sink.area) * 28.0, 0.0, 0.14);
-        for (int32_t i : ws.wet) {
-            const size_t ci = size_t(i);
-            const bool south = ws.sinLatV[ci] < 0.0;
-            const double speed = ws.overturning[size_t(ws.cells[ci].basin)][south].speed;
-            const double poleMod = core::approx::sin(std::abs(ws.sinLatV[ci]) * std::numbers::pi);
-            ws.totalVel[ci] = ocean.oceanCurrent[ci] + ws.northDir[ci] * ((south ? -speed : speed) * poleMod);
-        }
+    // Solve each connected basin independently (zero cross-land salt/heat/convergence coupling).
+    for (size_t b = 0; b < nBasins; ++b) {
+        const auto& bWet = ws.basinWet[b];
+        if (bWet.empty()) continue;
+        const double bTargetSal = ws.basinTargetSal[b], bSalLo = ws.basinSalLo[b], bSalHi = ws.basinSalHi[b];
+        const double bDeepTemp = ws.basinDeepTemp[b];
+        const double bSafeMaxSst = std::max(radiation::seawaterFreezeKelvin(bTargetSal), safeMaxSst);
+        double bArea = 0.0;
+        for (int32_t c : bWet) bArea += grid.area[size_t(c)];
 
-        std::fill(ws.basinIceCoolMean.begin(), ws.basinIceCoolMean.end(), 0.0);
-        for (int32_t c : ws.wet) {
-            const size_t i = size_t(c);
-            const double localSw = meanToaSw * (1.0 - 0.482 * (1.5 * ws.sinLatV[i] * ws.sinLatV[i] - 0.5));
-            const double cool = std::min(22.0, (AlbedoDiff * ws.ice[i] * localSw) / radSens);
-            ws.iceCool[i] = cool;
-            ws.basinIceCoolMean[size_t(ws.cells[i].basin)] += cool * grid.area[i];
-        }
-        for (size_t b = 0; b < nBasins; ++b)
-            ws.basinIceCoolMean[b] = ws.basinArea[b] > 0.0 ? (ws.basinIceCoolMean[b] / ws.basinArea[b]) : 0.0;
-
-        for (size_t wi = 0; wi < wetCount; ++wi) {
-            const int32_t c = ws.wet[wi];
-            const size_t i = size_t(c);
-            const auto& cell = ws.cells[i];
-            const double effEqSst = ws.eqSst[i] - (ws.iceCool[i] - ws.basinIceCoolMean[size_t(cell.basin)]);
-            const double invA = 1.0 / grid.area[i];
-            double cSum = 0.0;
-            double tBaseRhs = effEqSst * InvTauT;
-            if (ws.lavaPlumeHeat[i] > 0.0 && safeMaxSst > effEqSst)
-                tBaseRhs += (ws.lavaPlumeHeat[i] * HydrothermalLavaFluxWm2) / mixedLayerHeatCapJm2K;
-            auto& row = ws.sweepRows[wi];
-            for (uint8_t f = 0; f < cell.openCount; ++f) {
-                const uint8_t k = cell.openFaces[f];
-                const int32_t j = cell.across[k];
-                const grid::IcoEdge& e = grid.edges[size_t(grid.cellEdges[i][k])];
-                const double sign = (e.left == c) ? 1.0 : -1.0;
-                const double flux = dot((ws.totalVel[i] + ws.totalVel[size_t(j)]) * 0.5, e.normal * sign) * e.length;
-                const double cij = (std::max(0.0, -flux) + Kappa * e.weight) * invA;
-                row.cij[f] = cij;
-                cSum += cij;
+        for (int outer = 0; outer < 3; ++outer) {
+            double sstSum = 0.0;
+            for (int32_t c : bWet) sstSum += ws.sst[size_t(c)] * grid.area[size_t(c)];
+            const double bMeanSst = bArea > 0.0 ? (sstSum / bArea) : input.surfaceKelvin;
+            std::array<PolarSinking, 2> sink{};
+            for (int32_t c : bWet) {
+                const size_t ci = size_t(c);
+                ws.ice[ci] = seaIceAtCell(ws, ci);
+                if (std::abs(ws.sinLatV[ci]) <= 0.70) continue;
+                const double rhoAnom = std::max(0.0, -AlphaT * (ws.sst[ci] - bMeanSst) + BetaS * (ws.sal[ci] - bTargetSal));
+                auto& s = sink[ws.sinLatV[ci] < 0.0];
+                s.excessDensity += rhoAnom * grid.area[ci];
+                s.area += grid.area[ci];
             }
-            row.tBaseRhs = tBaseRhs;
-            row.tBaseDiag = cSum + InvTauT;
-            row.sBaseRhs = ws.targetSal[i] * InvTauS;
-            row.sInvDiag = 1.0 / (cSum + InvTauS);
-        }
+            for (auto& s : sink) if (s.area > 0.0) s.speed = std::clamp((s.excessDensity / s.area) * 28.0, 0.0, 0.14);
 
-        for (int sweep = 0; sweep < 40; ++sweep) {
-            double maxDelta = 0.0;
-            for (size_t wi = 0; wi < wetCount; ++wi) {
-                const size_t i = size_t(ws.wet[wi]);
+            double iceCoolSum = 0.0;
+            for (int32_t c : bWet) {
+                const size_t i = size_t(c);
+                const bool south = ws.sinLatV[i] < 0.0;
+                const double poleMod = core::approx::sin(std::abs(ws.sinLatV[i]) * std::numbers::pi);
+                ws.totalVel[i] = ocean.oceanCurrent[i] + ws.northDir[i] * ((south ? -sink[south].speed : sink[south].speed) * poleMod);
+                const double localSw = meanToaSw * (1.0 - 0.482 * (1.5 * ws.sinLatV[i] * ws.sinLatV[i] - 0.5));
+                ws.iceCool[i] = std::min(22.0, (AlbedoDiff * ws.ice[i] * localSw) / radSens);
+                iceCoolSum += ws.iceCool[i] * grid.area[i];
+            }
+            const double bIceCoolMean = bArea > 0.0 ? (iceCoolSum / bArea) : 0.0;
+
+            for (int32_t c : bWet) {
+                const size_t i = size_t(c);
                 const auto& cell = ws.cells[i];
-                const auto& row = ws.sweepRows[wi];
-                const double tFreeze = radiation::seawaterFreezeKelvin(ws.sal[i]);
-                double tRhs = row.tBaseRhs, sRhs = row.sBaseRhs;
+                const double effEqSst = ws.eqSst[i] - (ws.iceCool[i] - bIceCoolMean);
+                const double invA = 1.0 / grid.area[i];
+                double cSum = 0.0, tBaseRhs = effEqSst * InvTauT;
+                if (ws.lavaPlumeHeat[i] > 0.0 && bSafeMaxSst > effEqSst)
+                    tBaseRhs += (ws.lavaPlumeHeat[i] * HydrothermalLavaFluxWm2) / mixedLayerHeatCapJm2K;
+                auto& row = ws.sweepRows[i];
                 for (uint8_t f = 0; f < cell.openCount; ++f) {
-                    const size_t j = size_t(cell.across[cell.openFaces[f]]);
-                    tRhs += row.cij[f] * ws.tUnclamped[j];
-                    sRhs += row.cij[f] * ws.sal[j];
+                    const uint8_t k = cell.openFaces[f];
+                    const int32_t j = cell.across[k];
+                    const grid::IcoEdge& e = grid.edges[size_t(grid.cellEdges[i][k])];
+                    const double flux = dot((ws.totalVel[i] + ws.totalVel[size_t(j)]) * 0.5, e.normal * (e.left == c ? 1.0 : -1.0)) * e.length;
+                    const double cij = (std::max(0.0, -flux) + EddyLateralDiffusivity * e.weight) * invA;
+                    row.cij[f] = cij;
+                    cSum += cij;
                 }
-                const double upwell = ws.sst[i] > deepTemp ? std::max(0.0, double(ocean.oceanUpwelling[i])) / MixedDepth : 0.0;
-                const double rawT = (tRhs + upwell * deepTemp) / (row.tBaseDiag + upwell);
-                const double nextT = std::min(rawT, safeMaxSst);
-                maxDelta = std::max(maxDelta, std::abs(nextT - ws.tUnclamped[i]));
-                ws.tUnclamped[i] = nextT;
-                ws.sst[i] = std::clamp(rawT, tFreeze, safeMaxSst);
-                if (meanSal > 0.0) {
-                    const double nextS = std::clamp(sRhs * row.sInvDiag, salLo, salHi);
-                    maxDelta = std::max(maxDelta, std::abs(nextS - ws.sal[i]));
-                    ws.sal[i] = nextS;
-                }
+                row.tBaseRhs = tBaseRhs;
+                row.tBaseDiag = cSum + InvTauT;
+                row.sBaseRhs = ws.targetSal[i] * InvTauS;
+                row.sInvDiag = 1.0 / (cSum + InvTauS);
             }
-            if (maxDelta < 1.0e-3) break;
+
+            for (int sweep = 0; sweep < 40; ++sweep) {
+                double maxDelta = 0.0;
+                for (int32_t c : bWet) {
+                    const size_t i = size_t(c);
+                    const auto& cell = ws.cells[i];
+                    const auto& row = ws.sweepRows[i];
+                    const double tFreeze = radiation::seawaterFreezeKelvin(ws.sal[i]);
+                    double tRhs = row.tBaseRhs, sRhs = row.sBaseRhs;
+                    for (uint8_t f = 0; f < cell.openCount; ++f) {
+                        const size_t j = size_t(cell.across[cell.openFaces[f]]);
+                        tRhs += row.cij[f] * ws.tUnclamped[j];
+                        sRhs += row.cij[f] * ws.sal[j];
+                    }
+                    const double upwell = ws.sst[i] > bDeepTemp ? std::max(0.0, double(ocean.oceanUpwelling[i])) / MixedDepth : 0.0;
+                    const double rawT = (tRhs + upwell * bDeepTemp) / (row.tBaseDiag + upwell);
+                    const double nextT = std::min(rawT, bSafeMaxSst);
+                    maxDelta = std::max(maxDelta, std::abs(nextT - ws.tUnclamped[i]));
+                    ws.tUnclamped[i] = nextT;
+                    ws.sst[i] = std::clamp(rawT, tFreeze, bSafeMaxSst);
+                    if (bTargetSal > 0.0) {
+                        const double nextS = std::clamp(sRhs * row.sInvDiag, bSalLo, bSalHi);
+                        maxDelta = std::max(maxDelta, std::abs(nextS - ws.sal[i]));
+                        ws.sal[i] = nextS;
+                    }
+                }
+                if (maxDelta < 1.0e-3) break;
+            }
+        }
+        if (bTargetSal > 0.0 && bArea > 0.0) {
+            double salSum = 0.0;
+            for (int32_t c : bWet) salSum += grid.area[size_t(c)] * ws.sal[size_t(c)];
+            if (salSum > 0.0) {
+                const double corr = (bTargetSal * bArea) / salSum;
+                for (int32_t c : bWet) ws.sal[size_t(c)] = std::clamp(ws.sal[size_t(c)] * corr, bSalLo, bSalHi);
+            }
         }
     }
 
-    if (meanSal > 0.0 && ws.basinCount > 0) {
-        accumulateBasinSalinity(grid, ws, ws.sal);
-        for (int32_t c : ws.wet) {
-            const size_t ci = size_t(c), b = size_t(ws.cells[ci].basin);
-            if (ws.bSalArea[b] > 0.0 && ws.bSalSum[b] > 0.0)
-                ws.sal[ci] = std::clamp(ws.sal[ci] * ((meanSal * ws.bSalArea[b]) / ws.bSalSum[b]), salLo, salHi);
-        }
-    }
     for (size_t i = 0; i < n; ++i) {
         ocean.seaSurfaceTemp[i] = float(ws.sst[i]);
         ocean.oceanSalinity[i] = float(ws.sal[i]);
-        ocean.seaIce[i] = float(seaIceAt(i));
+        ocean.seaIce[i] = float(seaIceAtCell(ws, i));
     }
 }
 

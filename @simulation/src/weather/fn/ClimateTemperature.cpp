@@ -11,6 +11,7 @@
 #include "ocean/fn/Marine.hpp"
 #include "ocean/fn/Ocean.hpp"
 #include "weather/constant/Weather.hpp"
+#include "weather/fn/DirectionalOrography.hpp"
 #include "weather/fn/SpectralAir.hpp"
 
 #include <algorithm>
@@ -79,12 +80,19 @@ void evaluateClimate(ClimateContext& ctx, const SpectralAir* air,
         std::vector<geometry::Vec3> cellWindDir;
         std::vector<double> cellRefSst;
         std::vector<double> cellMarineHead;
+        std::vector<DirectionalOrographyCell> orography;
     };
     static thread_local ClimateWorkspace tlsWs;
     ClimateWorkspace& ws = tlsWs;
 
     ws.cellMarineHead.assign(nCells, ocean::DryWaterLevel);
+    std::span<const DirectionalOrographyCell> orography = ctx.orography;
     if (hasWater) {
+        if (orography.size() != nCells) {
+            ws.orography = buildDirectionalOrography(
+                grid, ctx.topography.elevation, grid, nullptr, ctx.structuralFabric, datum, workers);
+            orography = ws.orography;
+        }
         if (!useStaticUpwind) ws.cellWindDir.resize(nCells);
         if (oceanTemperature) ws.cellRefSst.resize(nCells);
         const auto buildWind = [&](int begin, int end) {
@@ -130,7 +138,7 @@ void evaluateClimate(ClimateContext& ctx, const SpectralAir* air,
 
             const UpwindFetch fetch = hasWater
                 ? traceUpwindFetch(ctx, i, datum, hasFreshwater, useStaticUpwind, staticTable,
-                                   ws.cellWindDir, ws.cellMarineHead, ws.cellRefSst, oceanTemperature)
+                                   ws.cellWindDir, ws.cellMarineHead, ws.cellRefSst, oceanTemperature, orography)
                 : UpwindFetch{.maxUpwindGround = -std::numeric_limits<double>::infinity(), .sourceHead = datum};
             const double oceanFetch = fetch.oceanFetch;
             const double upwindSstAnom = fetch.upwindSstAnom;
@@ -161,7 +169,10 @@ void evaluateClimate(ClimateContext& ctx, const SpectralAir* air,
                     : core::approx::exp(0.5 * ccSlopePerK * std::clamp(upwindSstAnom, -10.0, 10.0));
                 const double continentality = continentalityTable[size_t(landSteps)];
                 const double upwindRelief = std::max(0.0, maxUpwindGround - sourceHead);
-                const double localRelief = isWetMarine ? 0.0 : std::max(0.0, bed - sourceHead);
+                const geometry::Vec3 wLocal = useStaticUpwind ? staticTable->tradeWind[i] : ws.cellWindDir[i];
+                const double dirBlock = orography.size() == nCells ? directionalRidgeBlocking(orography[i], wLocal) : 1.0;
+                const double subLiftM = orography.size() == nCells ? directionalSubgridBarrierM(orography[i], u, wLocal) : 0.0;
+                const double localRelief = isWetMarine ? 0.0 : (std::max(0.0, bed - sourceHead) * dirBlock + subLiftM);
                 const double rainShadow = upwindRelief > 0.0 ? core::approx::exp(-upwindRelief / vaporScaleHeightM) : 1.0;
                 const double moistureSupply = isWetMarine
                     ? sstEvapScale

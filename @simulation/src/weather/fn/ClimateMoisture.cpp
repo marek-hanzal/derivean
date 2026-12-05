@@ -6,6 +6,8 @@
 #include "grid/fn/IcoGrid.hpp"
 #include "hydrology/fn/Evaporation.hpp"
 #include "ocean/constant/SeaLevel.hpp"
+#include "weather/fn/Climate.hpp"
+#include "weather/fn/DirectionalOrography.hpp"
 
 #include <algorithm>
 #include <array>
@@ -24,7 +26,6 @@ struct DryWarmCell {
 };
 
 struct MoistureWorkspace {
-    std::vector<float> smoothTmp;
     std::vector<DryWarmCell> dryWarm;
 };
 
@@ -36,7 +37,8 @@ UpwindFetch traceUpwindFetch(const ClimateContext& ctx, size_t cellIndex, double
                              std::span<const geometry::Vec3> cellWindDir,
                              std::span<const double> cellMarineHead,
                              std::span<const double> cellRefSst,
-                             const std::vector<float>* oceanTemperature) {
+                             const std::vector<float>* oceanTemperature,
+                             std::span<const DirectionalOrographyCell> orography) {
     // Exponential moisture-survival kernel exp(-s / L_q) along the upwind trajectory of total
     // length L_q = U_q * τ_q (Trenberth 1998, 1999).
     static const auto stepWeights = [] {
@@ -98,7 +100,20 @@ UpwindFetch traceUpwindFetch(const ClimateContext& ctx, size_t cellIndex, double
         }
         if (!hitOcean) {
             ++out.landSteps;
-            out.maxUpwindGround = std::max(out.maxUpwindGround, upwindGround);
+            double effGround = upwindGround;
+            if (orography.size() == size_t(grid.cells) && upwindGround > datum) {
+                const geometry::Vec3 wStep = useStaticUpwind ? staticTable->tradeWind[size_t(sample.v[0])]
+                                                             : cellWindDir[size_t(hint)];
+                double block = 0.0, subBarrier = 0.0;
+                for (size_t k = 0; k < 3; ++k) {
+                    const size_t cell = size_t(sample.v[k]);
+                    const double wk = double(sample.w[k]);
+                    block += wk * directionalRidgeBlocking(orography[cell], wStep);
+                    subBarrier += wk * directionalSubgridBarrierM(orography[cell], grid.centre[cell], wStep);
+                }
+                effGround = datum + (upwindGround - datum) * block + subBarrier;
+            }
+            out.maxUpwindGround = std::max(out.maxUpwindGround, effGround);
         }
     }
     out.oceanFetch /= wTotalConst;
@@ -114,43 +129,14 @@ void diffuseAndClosePrecipitation(ClimateContext& ctx, std::span<const double> c
     static thread_local MoistureWorkspace tlsWs;
     auto& ws = tlsWs;
 
-    // Mesh-independent area-conservative finite-volume synoptic diffusion over frontal scale
+    // Unconditionally stable Backward-Euler synoptic diffusion over frontal scale
     // sigma = L_R / (2 pi) from the first baroclinic Rossby deformation radius L_R = N H / f_45
-    // (Eady 1949; Holton & Hakim 2012 §2.7.2 & §6.4). Substepped by exact CFL (dtau * diag <= 0.40)
-    // so L4/L5/L6 integrate identical diffusion time tau = 0.5 sigma^2 without hitting any stencil clamp.
+    // (Eady 1949; Holton & Hakim 2012 §2.7.2 & §6.4). Zero CFL cap at arbitrary resolution.
     const double fMid = std::numbers::sqrt2 * omega; // 2 * omega * sin(45°)
     const double rossbyRadiusM = (BruntVaisalaFreqS * TroposphereDepthM) / std::max(1.0e-7, fMid);
     const double frontalSigmaM = std::min(rossbyRadiusM / (2.0 * std::numbers::pi), 0.04 * geometry::PlanetRadius);
     const double tauTotal = 0.5 * frontalSigmaM * frontalSigmaM;
-    double maxDiag = 0.0;
-    for (int c = 0; c < grid.cells; ++c) {
-        const size_t i = size_t(c);
-        double wSum = 0.0;
-        for (uint8_t k = 0; k < grid.degree[i]; ++k)
-            wSum += grid.edges[size_t(grid.cellEdges[i][k])].weight;
-        maxDiag = std::max(maxDiag, wSum / std::max(grid.area[i], 1.0));
-    }
-    const int nPasses = maxDiag > 0.0 ? std::clamp(int(std::ceil(2.5 * tauTotal * maxDiag)), 1, 16) : 1;
-    const double dtau = maxDiag > 0.0 ? std::min(tauTotal / double(nPasses), 0.45 / maxDiag) : 0.0;
-    ws.smoothTmp.resize(nCells);
-    for (int pass = 0; pass < nPasses; ++pass) {
-        const auto smoothPass = [&](int begin, int end) {
-            for (int c = begin; c < end; ++c) {
-                const size_t i = size_t(c);
-                const double pSelf = double(ctx.climate.precipitation[i]);
-                double fluxSum = 0.0;
-                for (uint8_t k = 0; k < grid.degree[i]; ++k) {
-                    const size_t nb = size_t(grid.neighbors[i][k]);
-                    const double w = grid.edges[size_t(grid.cellEdges[i][k])].weight;
-                    fluxSum += w * (double(ctx.climate.precipitation[nb]) - pSelf);
-                }
-                ws.smoothTmp[i] = float(std::max(0.0, pSelf + (dtau / std::max(grid.area[i], 1.0)) * fluxSum));
-            }
-        };
-        if (workers && grid.cells >= 1024) workers->parallelFor(grid.cells, smoothPass, 512);
-        else smoothPass(0, grid.cells);
-        ctx.climate.precipitation.swap(ws.smoothTmp);
-    }
+    diffuseMoistureImplicit(grid, ctx.climate.precipitation, tauTotal, workers);
     // Global hydrological closure (Budyko 1974; Peixoto & Oort 1992): steady annual
     // land runoff cannot exceed available open-water potential evaporation across
     // unfrozen marine and freshwater surfaces. On ocean-rich planets this is slack

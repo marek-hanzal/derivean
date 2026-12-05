@@ -4,6 +4,7 @@
 #include "tectonics/type/SurfaceExchange.hpp"
 #include "petrology/constant/Crust.hpp"
 
+#include <cstdint>
 #include <span>
 #include <vector>
 
@@ -28,16 +29,27 @@ struct LandCellWeathering {
     double kineticBase{};
 };
 
+struct MarineCellWeathering {
+    int32_t cell{};          // TectonicGrid cell index
+    double capacityMol{};    // exposed upper ~600 m reactive basalt Ca capacity (mol)
+    double initialStockMol{};// cell reactive Ca stock at step start (mol, clamped to capacityMol)
+    double kineticBase{};    // area * solidShare * reachShare * Arrhenius(poreKelvin)
+    double supplyMolYr{};    // spatial ridge/magmatic reactive Ca supply allocated to this cell (mol/yr)
+    double poreKelvin{};     // local bottom-water + hydrothermal pore temperature (K)
+};
+
 // Precomputed step-invariant surface weathering geometry/kinetics hoisted outside
 // carbon substep loops so multi-substep solves avoid redundant full-grid scans.
 struct CarbonWeatheringCache {
     bool valid{false};
+    int32_t gridCells{};
     double landShare{};
     double marineBaseTotal{};
     double marineReactiveCapacityMol{};    // exposed upper ~600 m submarine basalt reactive Ca capacity (mol)
     double marineRidgeSupplyMolYr{};       // fresh submarine basalt reactive Ca emplacement rate from ridges (mol/yr)
     double initialReactiveSeafloorCaMol{}; // accessible reactive seafloor Ca stock snapshot at prepare time (mol)
     std::vector<LandCellWeathering> landCells;
+    std::vector<MarineCellWeathering> marineCells;
 };
 
 struct CarbonWeatheringStep {
@@ -50,6 +62,17 @@ struct CarbonWeatheringStep {
 CarbonWeatheringCache prepareCarbonWeathering(const CarbonView& view, core::Workers* workers = nullptr,
                                               std::span<const tectonics::SurfaceExchange> stepExchange = {},
                                               double exchangeDtYears = 0.0);
+// Pure read-only spatial weathering evaluation when `nextMarineStocks == nullptr`; writes updated
+// per-cell stocks into `*nextMarineStocks` only when committing an accepted substep.
+CarbonWeatheringStep stepCarbonWeatheringSpatial(const CarbonWeatheringCache& cache,
+                                                 std::span<const double> marineStocks,
+                                                 double carbonPa, double oceanPH,
+                                                 double dtYears, double tempDriftK = 0.0,
+                                                 std::vector<double>* nextMarineStocks = nullptr);
+// Commits accepted substep marine weathering onto `marineStocks`, clamping to silicate reserve.
+double commitMarineWeatheringStep(const CarbonWeatheringCache& cache, std::vector<double>& marineStocks,
+                                  double carbonPa, double oceanPH, double dtYears, double tempDriftK,
+                                  double weatheredMol, double cationsMol, double silicateCalciumMol);
 CarbonWeatheringStep stepCarbonWeathering(const CarbonWeatheringCache& cache, double reactiveSeafloorCaMol,
                                           double carbonPa, double oceanPH,
                                           double dtYears, double tempDriftK = 0.0);

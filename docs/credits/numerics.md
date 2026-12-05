@@ -45,4 +45,22 @@ Ziv, J., Lempel, A. (1977). A universal algorithm for sequential data compressio
 ### NIST DLMF 3.5 / Temme 2010: Gauss–Legendre quadrature
 Olver, F. W. J., Olde Daalhuis, A. B., Lozier, D. W., Schneider, B. I., Boisvert, R. F., Clark, C. W., Miller, B. R., Saunders, B. V., Cohl, H. S., and McClain, M. A. (eds.). *NIST Digital Library of Mathematical Functions*, Section 3.5(v) (Gauss–Legendre quadrature; 2-point nodes $\pm 1/\sqrt{3} \approx \pm 0.5773502691896258$ and 8-point nodes/weights). https://dlmf.nist.gov/3.5#v
 - **Model:** 2-point Gauss–Legendre rule integrating piecewise bilinear P–T mineral water capacity and mafic eclogite contraction across bracketed pressure/temperature intervals, plus 8-point Gauss–Legendre quadrature for variable-viscosity felsic channel flow profiles.
-- **Used in:** `@simulation/src/sphere/fn/SlabDehydration.cpp` (`GaussOffset`), `@simulation/src/sphere/fn/MaficReaction.cpp` (`GaussOffset`), `@simulation/src/sphere/fn/SphereCrust.cpp` (`GaussLo`, `GaussHi`), and `@simulation/src/sphere/fn/FelsicChannelProfile.cpp` (`GaussX`, `GaussW`).
+- **Used in:** `@simulation/src/petrology/fn/SlabDehydration.cpp` (`GaussOffset`), `@simulation/src/petrology/fn/MaficReaction.cpp` (`GaussOffset`), `@simulation/src/tectonics/fn/CrustProfile.cpp`, and `@simulation/src/tectonics/fn/FelsicChannelProfile.cpp`.
+
+### Patankar 1980: Peclet-limited hybrid advection-diffusion discretization
+Patankar, S. V. (1980). *Numerical Heat Transfer and Fluid Flow*. Hemisphere Publishing / Taylor & Francis, Washington, D.C., Chapter 5 (§5.2.3, Eq. 5.39). ISBN 0-89116-522-3.
+- **Model:** finite-volume hybrid edge weights $w_{ij} = \max(a_e + \tfrac{1}{2} b_e,\; \max(0, b_e))$ eliminate upwind numerical diffusion for mesh Peclet number $\mathrm{Pe}_e \le 2$ while preserving a strictly non-negative M-matrix and discrete maximum principle for all $\mathrm{Pe}_e > 0$.
+- **Used in:** `@simulation/src/ocean/fn/OceanIslandRule.cpp` (`solveBasinGyres`).
+- **Checked by:** `@simulation/test/MultiResPreGatesContracts.cpp`.
+
+### van der Vorst 1992: BiCGSTAB for non-symmetric sparse linear systems
+van der Vorst, H. A. (1992). Bi-CGSTAB: A fast and smoothly converging variant of Bi-CG for the solution of nonsymmetric linear systems. *SIAM Journal on Scientific and Statistical Computing* 13(2), 631–644. doi:10.1137/0913035
+- **Model:** right-preconditioned Jacobi-BiCGSTAB with fixed-block deterministic reductions solves the non-symmetric Stommel $\beta$-plane vorticity + Godfrey island-rule system to relative residual $< 10^{-8}$ bit-identically across worker counts.
+- **Used in:** `@simulation/src/ocean/fn/OceanBiCGSTAB.cpp` (`solveOceanBiCGSTAB`).
+- **Checked by:** `@simulation/test/MultiResPreGatesContracts.cpp`.
+
+### Briggs, Henson, and McCormick 2000: Geometric Multigrid V-cycle preconditioning
+Briggs, W. L., Henson, V. E., and McCormick, S. F. (2000). *A Multigrid Tutorial* (2nd ed.). SIAM, Philadelphia, PA. doi:10.1137/1.9780898719505
+- **Model:** symmetric damped-Jacobi V-cycle over nested icosahedral dual grids ($L \to L-1 \to \dots \to L_2$) with exact linear prolongation $P$, exact area-weighted adjoint restriction $R = A_c^{-1} P^T A_f$, and exact coarse-level CG solve provides a strictly SPD preconditioner for fourth-order biharmonic flexural plate PCG with resolution-bounded iterations.
+- **Used in:** `@simulation/src/isostasy/fn/FlexuralMultigrid.cpp`, `@simulation/src/isostasy/fn/FlexuralMultigridSetup.cpp`, `@simulation/src/isostasy/fn/FlexuralSolver.cpp`.
+- **Checked by:** `@simulation/test/RheologyIsostasyBenchmarks.cpp`, `@simulation/test/MultiResPreGatesContracts.cpp`.

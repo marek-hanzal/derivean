@@ -208,6 +208,7 @@ void stepSlabCarbon(CarbonContext& ctx, double sinkingFraction, double drainedFr
     // Subducting oceanic crust recycles its uncarbonated upper-basalt reactive Ca back into
     // the bulk interior silicate pool (subset of silicateCalciumMol; zero bulk Ca change).
     carbon.reactiveSeafloorCaMol *= 1.0 - sinkFrac;
+    for (double& cellCa : carbon.reactiveSeafloorCaCellMol) cellCa *= 1.0 - sinkFrac;
     // When P-T slab-fluid carbonate dissolution (Lan et al. 2023) runs along SlabPath,
     // arcDissolvedMol degasses directly to the atmosphere while undissolved carbonate
     // in slabMol returns to the deep mantle (Kelemen & Manning 2015, credits/ctx.md).
@@ -229,6 +230,7 @@ void applySubductionCarbon(const tectonics::SlabCarbonLedger& ledger, const tect
     *ledger.carbonateMol -= sinking;
     *ledger.slabMol += sinking - drained;
     *ledger.reactiveSeafloorCaMol *= 1.0 - sinkFrac;
+    if (ledger.reactiveSeafloorCaCellMol) for (double& c : *ledger.reactiveSeafloorCaCellMol) c *= 1.0 - sinkFrac;
     const double fallbackReleased = step.useFallbackReturn ? drained * 0.5 : 0.0;
     const double dissolved = std::max(0.0, step.arcDissolvedMol);
     *ledger.silicateCalciumMol += drained + dissolved + step.detachedMol;

@@ -1,5 +1,7 @@
 #pragma once
 
+#include <vector>
+
 namespace derivean::carbon {
 
 struct CarbonState {
@@ -12,10 +14,11 @@ struct CarbonState {
     double calciumInventoryMol{};
     double silicateCalciumMol{};    // reactive Ca bound in silicate rock
     double dissolvedCalciumMol{};   // weathered Ca, including the nonvolatile stock during dry intervals
-    double reactiveSeafloorCaMol{}; // uncarbonated Ca in upper ~600 m submarine basalt (subset of silicateCalciumMol)
+    double reactiveSeafloorCaMol{}; // uncarbonated Ca in upper ~600 m submarine basalt (sum of reactiveSeafloorCaCellMol)
     double oceanPH{};               // zero without a liquid solvent
     double calciteSaturation{};
     double equilibratingMol{};      // part of mantleMol in melt connected to the atmosphere
+    std::vector<double> reactiveSeafloorCaCellMol; // per-TectonicGrid-cell reactive seafloor basalt Ca stock (mol)
 
     bool operator==(const CarbonState&) const = default;
 };

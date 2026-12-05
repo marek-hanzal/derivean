@@ -1,4 +1,5 @@
 #include "glaciology/fn/ShallowIceFlow.hpp"
+#include "glaciology/fn/ShallowIceImplicit.hpp"
 
 #include "astronomy/constant/Sky.hpp"
 #include "core/service/Workers.hpp"
@@ -11,217 +12,224 @@
 #include <cmath>
 
 namespace derivean::glaciology {
+namespace {
 
-ShallowIceStepResult stepShallowIceFlow(const grid::IcoGrid& grid,
-                                        std::span<const float> bedElevationM,
-                                        std::span<const uint8_t> oceanWet,
-                                        double seaLevelM,
-                                        std::span<const double> iceSurfTempK,
-                                        std::span<const double> geothermalWm2,
-                                        std::span<double> hIceM,
-                                        std::span<float> fluxIntegralM2,
-                                        double dtYears,
-                                        ShallowIceScratch& scratch,
-                                        core::Workers* workers,
+constexpr double RhoG = IceDensityKgM3 * physics::Gravity;
+constexpr double RhoG3 = RhoG * RhoG * RhoG;
+constexpr double CreepCoeff = 2.0 / (GlenExponentN + 2.0); // 2/(n+2) = 2/5 for n = 3 (Glen 1955)
+
+void evaluateConductances(const grid::IcoGrid& grid, std::span<const float> bedElevationM,
+                          std::span<const uint8_t> oceanWet, double seaLevelM,
+                          std::span<const double> iceSurfTempK, std::span<const double> geothermalWm2,
+                          std::span<const double> hState, std::span<const double> basalWarmFactor,
+                          ShallowIceScratch& sc, core::Workers* workers) {
+    const size_t n = size_t(grid.cells), nEdges = grid.edges.size();
+    const bool hasWet = oceanWet.size() == n;
+    auto evalEdges = [&](int begin, int end) {
+        for (int idx = begin; idx < end; ++idx) {
+            const size_t eIdx = size_t(idx);
+            sc.edgeRateM3Yr[eIdx] = 0.0;
+            sc.edgeConductanceM2Yr[eIdx] = 0.0;
+            sc.edgeCalvingM2Yr[eIdx] = 0.0;
+            const grid::IcoEdge& e = grid.edges[eIdx];
+            const size_t a = size_t(e.left), b = size_t(e.right);
+            const bool wetA = hasWet && oceanWet[a] != 0;
+            const bool wetB = hasWet && oceanWet[b] != 0;
+            if (wetA && wetB) continue;
+
+            const double hA = wetA ? 0.0 : std::max(0.0, hState[a]);
+            const double hB = wetB ? 0.0 : std::max(0.0, hState[b]);
+            if (!(hA > 0.0) && !(hB > 0.0)) continue;
+
+            const double sA = wetA ? std::max(double(bedElevationM[a]), seaLevelM) : (double(bedElevationM[a]) + hA);
+            const double sB = wetB ? std::max(double(bedElevationM[b]), seaLevelM) : (double(bedElevationM[b]) + hB);
+            const double dS = sA - sB;
+            if (dS == 0.0) continue;
+
+            const bool leftToRight = dS > 0.0;
+            const size_t donor = leftToRight ? a : b;
+            const bool donorWet = leftToRight ? wetA : wetB;
+            const bool recvWet = leftToRight ? wetB : wetA;
+            const double hDonor = leftToRight ? hA : hB;
+            if (donorWet || !(hDonor > 0.0)) continue;
+
+            const double hEdge = recvWet ? hDonor : 0.5 * (hA + hB);
+            const double absSlope = std::abs(dS) / std::max(1.0, e.distance);
+            const double tEdge = recvWet ? iceSurfTempK[donor] : 0.5 * (iceSurfTempK[a] + iceSurfTempK[b]);
+
+            // Glen (1955) / Bueler et al. (2005) / Cuffey & Paterson (2010 Eq. 8.35) SIA diffusivity.
+            const double aGlenYr = glenRateFactorPa3S(tEdge) * astronomy::JulianYear;
+            const double h2 = hEdge * hEdge;
+            const double dCreep = CreepCoeff * aGlenYr * RhoG3 * (h2 * h2 * hEdge) * absSlope * absSlope;
+
+            const double tauBPa = std::min(IceBasalYieldStressPa, RhoG * hEdge * absSlope);
+            const double warmFactor = basalWarmFactor.size() == n ? basalWarmFactor[donor]
+                : evaluateBasalThermalWithCreep(hEdge, iceSurfTempK[donor], geothermalWm2[donor], tauBPa).warmBedFactor;
+            double dSlide = 0.0;
+            if (warmFactor > 0.0 && absSlope > 0.0)
+                dSlide = (hEdge * WeertmanSlidingCoeff * tauBPa * tauBPa * warmFactor) / absSlope;
+
+            const double condM2Yr = (dCreep + dSlide) * e.weight;
+            const double qM3Yr = condM2Yr * std::abs(dS);
+            if (recvWet) sc.edgeCalvingM2Yr[eIdx] = condM2Yr;
+            else sc.edgeConductanceM2Yr[eIdx] = condM2Yr;
+            sc.edgeRateM3Yr[eIdx] = leftToRight ? qM3Yr : -qM3Yr;
+        }
+    };
+    if (workers && nEdges >= 2048) workers->parallelFor(int(nEdges), evalEdges, 512);
+    else evalEdges(0, int(nEdges));
+}
+
+// Converts implicit solution `sc.sol` into strictly conservative, positivity-preserving fluxes
+// and writes updated grounded thicknesses into `hOut` (optionally recording calving & fluxIntegral).
+double applyImplicitFluxes(const grid::IcoGrid& grid, std::span<const float> bedElevationM,
+                           std::span<const uint8_t> oceanWet, double seaLevelM, double dtSub,
+                           ShallowIceScratch& sc, std::span<double> hOut,
+                           std::span<float> fluxIntegralM2, bool recordMetrics, core::Workers* workers) {
+    const size_t n = size_t(grid.cells), nEdges = grid.edges.size();
+    const bool hasWet = oceanWet.size() == n;
+    auto evalEdgeVol = [&](int begin, int end) {
+        for (int idx = begin; idx < end; ++idx) {
+            const size_t eIdx = size_t(idx);
+            const double cDry = sc.edgeConductanceM2Yr[eIdx], cCalv = sc.edgeCalvingM2Yr[eIdx];
+            if (cDry <= 0.0 && cCalv <= 0.0) { sc.edgeVolM3[eIdx] = 0.0; continue; }
+            const grid::IcoEdge& e = grid.edges[eIdx];
+            const size_t a = size_t(e.left), b = size_t(e.right);
+            const bool wetA = hasWet && oceanWet[a] != 0, wetB = hasWet && oceanWet[b] != 0;
+            const double sA = wetA ? std::max(double(bedElevationM[a]), seaLevelM) : (double(bedElevationM[a]) + sc.sol[a]);
+            const double sB = wetB ? std::max(double(bedElevationM[b]), seaLevelM) : (double(bedElevationM[b]) + sc.sol[b]);
+            double vol = (cDry > 0.0 ? cDry : cCalv) * (sA - sB) * dtSub;
+            if (wetB && vol < 0.0) vol = 0.0; // calving is strictly one-way (land -> ocean)
+            if (wetA && vol > 0.0) vol = 0.0;
+            sc.edgeVolM3[eIdx] = vol;
+        }
+    };
+    if (workers && nEdges >= 2048) workers->parallelFor(int(nEdges), evalEdgeVol, 512);
+    else evalEdgeVol(0, int(nEdges));
+
+    auto evalScales = [&](int begin, int end) {
+        for (int c = begin; c < end; ++c) {
+            const size_t i = size_t(c);
+            if (hasWet && oceanWet[i] != 0) { sc.cellScale[i] = 1.0; continue; }
+            const double avail = sc.hPrev[i] * grid.area[i];
+            if (!(avail > 0.0)) { sc.cellScale[i] = 0.0; continue; }
+            double outVol = 0.0;
+            for (uint8_t k = 0; k < grid.degree[i]; ++k) {
+                const size_t eIdx = size_t(grid.cellEdges[i][k]);
+                const double v = sc.edgeVolM3[eIdx];
+                const double sOut = (grid.edges[eIdx].left == c) ? v : -v;
+                if (sOut > 0.0) outVol += sOut;
+            }
+            sc.cellScale[i] = outVol > avail ? (avail / outVol) : 1.0;
+        }
+    };
+    if (workers && n >= 2048) workers->parallelFor(int(n), evalScales, 512);
+    else evalScales(0, int(n));
+
+    auto applyCells = [&](int begin, int end) {
+        for (int c = begin; c < end; ++c) {
+            const size_t i = size_t(c);
+            const bool wetI = hasWet && oceanWet[i] != 0;
+            double netVol = 0.0, unitFluxM2 = 0.0;
+            for (uint8_t k = 0; k < grid.degree[i]; ++k) {
+                const size_t eIdx = size_t(grid.cellEdges[i][k]);
+                const grid::IcoEdge& e = grid.edges[eIdx];
+                const double raw = sc.edgeVolM3[eIdx];
+                if (raw == 0.0) continue;
+                const size_t donor = raw > 0.0 ? size_t(e.left) : size_t(e.right);
+                const double scaled = raw * sc.cellScale[donor];
+                netVol += (e.left == c) ? -scaled : scaled;
+                if (recordMetrics) unitFluxM2 += std::abs(scaled) / std::max(1.0, e.length);
+            }
+            if (wetI) {
+                sc.calvedByCell[i] = recordMetrics ? std::max(0.0, netVol) : 0.0;
+                hOut[i] = 0.0;
+            } else {
+                sc.calvedByCell[i] = 0.0;
+                hOut[i] = std::max(0.0, sc.hPrev[i] + netVol / grid.area[i]);
+                if (recordMetrics && fluxIntegralM2.size() == n && unitFluxM2 > 0.0)
+                    fluxIntegralM2[i] += float(0.5 * unitFluxM2);
+            }
+        }
+    };
+    if (workers && n >= 2048) workers->parallelFor(int(n), applyCells, 512);
+    else applyCells(0, int(n));
+
+    double calved = 0.0;
+    if (recordMetrics) for (size_t i = 0; i < n; ++i) calved += sc.calvedByCell[i];
+    return calved;
+}
+
+} // namespace
+
+ShallowIceStepResult stepShallowIceFlow(const grid::IcoGrid& grid, std::span<const float> bedElevationM,
+                                        std::span<const uint8_t> oceanWet, double seaLevelM,
+                                        std::span<const double> iceSurfTempK, std::span<const double> geothermalWm2,
+                                        std::span<double> hIceM, std::span<float> fluxIntegralM2, double dtYears,
+                                        ShallowIceScratch& sc, core::Workers* workers,
                                         std::span<const double> basalWarmFactor) {
-    const size_t n = size_t(grid.cells);
-    const size_t nEdges = grid.edges.size();
+    const size_t n = size_t(grid.cells), nEdges = grid.edges.size();
     if (!(dtYears > 0.0) || n == 0 || nEdges == 0) return {};
 
-    scratch.edgeRateM3Yr.resize(nEdges);
-    scratch.edgeConductanceM2Yr.resize(nEdges);
-    scratch.edgeVolM3.resize(nEdges);
-    scratch.cellRateYr.resize(n);
-    scratch.cellScale.resize(n);
-    scratch.calvedByCell.resize(n);
+    sc.edgeRateM3Yr.resize(nEdges); sc.edgeConductanceM2Yr.resize(nEdges); sc.edgeCalvingM2Yr.resize(nEdges);
+    sc.edgeVolM3.resize(nEdges); sc.cellRateYr.resize(n); sc.cellScale.resize(n); sc.calvedByCell.resize(n);
+    sc.hPrev.resize(n); sc.hMid.resize(n); sc.hTrial.resize(n);
 
     const bool hasWet = oceanWet.size() == n;
-    constexpr double RhoG = IceDensityKgM3 * physics::Gravity;
-    constexpr double RhoG3 = RhoG * RhoG * RhoG;
-    constexpr double CreepCoeff = 2.0 / (GlenExponentN + 2.0); // 2/(n+2) = 2/5 for n = 3 (Glen 1955)
-    // Explicit Voronoi-dual SIA diffusive CFL limit (Bueler & Brown 2009 Eq. 11):
-    // nonlinear H^5 |grad S|^2 diffusivity requires conservative safety (0.06) so each substep
-    // limits peak thinning to <= 6%, avoiding multi-edge overshoot and matching fine refinement.
-    constexpr double DiffusiveCflSafety = 0.06;
-    constexpr int MaxSiaSubsteps = 256;
+    // Unconditionally stable adaptive implicit Backward-Euler + midpoint Picard stepping:
+    // targets <= 15% fractional thickness change per substep for nonlinear H^5 accuracy while
+    // solving EVERY substep (including the final one) implicitly with zero CFL limit.
+    constexpr double AccuracyTargetFrac = 0.15;
+    constexpr int MaxImplicitSubsteps = 32;
 
-    double calvedTotal = 0.0;
+    ShallowIceStepResult result{};
     double remYears = dtYears;
-    for (int sub = 0; sub < MaxSiaSubsteps && remYears > 0.0; ++sub) {
-        // Pass 1: Evaluate instantaneous SIA + temperate-sliding edge flux rates (m^3/yr) & diffusive conductances (m^2/yr).
-        const auto evalEdges = [&](int begin, int end) {
-            for (int idx = begin; idx < end; ++idx) {
-                const size_t eIdx = size_t(idx);
-                scratch.edgeRateM3Yr[eIdx] = 0.0;
-                scratch.edgeConductanceM2Yr[eIdx] = 0.0;
-                const grid::IcoEdge& e = grid.edges[eIdx];
-                const size_t a = size_t(e.left);
-                const size_t b = size_t(e.right);
-                const bool wetA = hasWet && oceanWet[a] != 0;
-                const bool wetB = hasWet && oceanWet[b] != 0;
-                if (wetA && wetB) continue;
+    for (int sub = 0; sub < MaxImplicitSubsteps && remYears > 0.0; ++sub) {
+        std::copy_n(hIceM.data(), n, sc.hPrev.data());
+        evaluateConductances(grid, bedElevationM, oceanWet, seaLevelM, iceSurfTempK, geothermalWm2,
+                             sc.hPrev, basalWarmFactor, sc, workers);
 
-                const double hA = wetA ? 0.0 : hIceM[a];
-                const double hB = wetB ? 0.0 : hIceM[b];
-                if (!(hA > 0.0) && !(hB > 0.0)) continue;
-
-                const double sA = wetA ? std::max(double(bedElevationM[a]), seaLevelM) : (double(bedElevationM[a]) + hA);
-                const double sB = wetB ? std::max(double(bedElevationM[b]), seaLevelM) : (double(bedElevationM[b]) + hB);
-                const double dS = sA - sB;
-                if (dS == 0.0) continue;
-
-                const bool leftToRight = dS > 0.0;
-                const size_t donor = leftToRight ? a : b;
-                const bool donorWet = leftToRight ? wetA : wetB;
-                const bool recvWet = leftToRight ? wetB : wetA;
-                const double hDonor = leftToRight ? hA : hB;
-                if (donorWet || !(hDonor > 0.0)) continue;
-
-                const double hEdge = recvWet ? hDonor : 0.5 * (hA + hB);
-                const double dist = std::max(1.0, e.distance);
-                const double absSlope = std::abs(dS) / dist;
-                const double tEdge = recvWet ? iceSurfTempK[donor] : 0.5 * (iceSurfTempK[a] + iceSurfTempK[b]);
-
-                // Glen (1955) / Cuffey & Paterson (2010 Eq. 8.35) SIA creep diffusivity D = (2A/(n+2))(rho g)^3 H^5 |grad S|^2.
-                const double aGlenYr = glenRateFactorPa3S(tEdge) * astronomy::JulianYear;
-                const double h2 = hEdge * hEdge;
-                const double h5 = h2 * h2 * hEdge;
-                const double dCreep = CreepCoeff * aGlenYr * RhoG3 * h5 * absSlope * absSlope;
-
-                const double tauBPa = std::min(IceBasalYieldStressPa, RhoG * hEdge * absSlope);
-                double warmFactor = 0.0;
-                if (basalWarmFactor.size() == n) {
-                    warmFactor = basalWarmFactor[donor];
-                } else {
-                    warmFactor = evaluateBasalThermalWithCreep(
-                        hEdge, iceSurfTempK[donor], geothermalWm2[donor], tauBPa).warmBedFactor;
-                }
-                double dSlide = 0.0;
-                if (warmFactor > 0.0 && absSlope > 0.0) {
-                    const double uSlideMYr = WeertmanSlidingCoeff * tauBPa * tauBPa * warmFactor;
-                    dSlide = (hEdge * uSlideMYr) / absSlope;
-                }
-
-                const double condM2Yr = (dCreep + dSlide) * e.weight;
-                const double qM3Yr = condM2Yr * std::abs(dS);
-                scratch.edgeConductanceM2Yr[eIdx] = recvWet ? 0.0 : condM2Yr;
-                scratch.edgeRateM3Yr[eIdx] = leftToRight ? qM3Yr : -qM3Yr;
-            }
-        };
-        if (workers && nEdges >= 2048) workers->parallelFor(int(nEdges), evalEdges, 512);
-        else evalEdges(0, int(nEdges));
-
-        // Pass 2: Deterministic per-cell explicit diffusive & donor-depletion CFL rate (1/yr).
-        const auto evalRates = [&](int begin, int end) {
+        auto evalDrain = [&](int begin, int end) {
             for (int c = begin; c < end; ++c) {
                 const size_t i = size_t(c);
-                if (hasWet && oceanWet[i] != 0) { scratch.cellRateYr[i] = 0.0; continue; }
-                const double area = grid.area[i];
-                const double avail = hIceM[i] * area;
-                double condSum = 0.0, outRate = 0.0;
-                const uint8_t deg = grid.degree[i];
-                for (uint8_t k = 0; k < deg; ++k) {
+                if (hasWet && oceanWet[i] != 0) { sc.cellRateYr[i] = 0.0; continue; }
+                const double avail = sc.hPrev[i] * grid.area[i];
+                if (!(avail > 0.0)) { sc.cellRateYr[i] = 0.0; continue; }
+                double outRate = 0.0;
+                for (uint8_t k = 0; k < grid.degree[i]; ++k) {
                     const size_t eIdx = size_t(grid.cellEdges[i][k]);
-                    condSum += scratch.edgeConductanceM2Yr[eIdx];
-                    const double r = scratch.edgeRateM3Yr[eIdx];
-                    const double signedOut = (grid.edges[eIdx].left == c) ? r : -r;
-                    if (signedOut > 0.0) outRate += signedOut;
+                    const double r = sc.edgeRateM3Yr[eIdx];
+                    const double sOut = (grid.edges[eIdx].left == c) ? r : -r;
+                    if (sOut > 0.0) outRate += sOut;
                 }
-                const double diffRate = area > 0.0 ? (condSum / area) : 0.0;
-                const double drainRate = avail > 0.0 ? (outRate / avail) : 0.0;
-                scratch.cellRateYr[i] = std::max(diffRate, drainRate);
+                sc.cellRateYr[i] = outRate / avail;
             }
         };
-        if (workers && n >= 2048) workers->parallelFor(int(n), evalRates, 512);
-        else evalRates(0, int(n));
+        if (workers && n >= 2048) workers->parallelFor(int(n), evalDrain, 512);
+        else evalDrain(0, int(n));
 
-        double maxRateYr = 0.0;
-        for (size_t i = 0; i < n; ++i) maxRateYr = std::max(maxRateYr, scratch.cellRateYr[i]);
-        if (!(maxRateYr > 0.0)) break;
+        double maxDrainRateYr = 0.0;
+        for (size_t i = 0; i < n; ++i) maxDrainRateYr = std::max(maxDrainRateYr, sc.cellRateYr[i]);
+        if (!(maxDrainRateYr > 0.0)) break;
 
-        const bool finalSlot = (sub + 1 == MaxSiaSubsteps);
-        const double dtCfl = DiffusiveCflSafety / maxRateYr;
-        const double dtSub = finalSlot ? remYears : std::min(remYears, dtCfl);
-        remYears = finalSlot ? 0.0 : std::max(0.0, remYears - dtSub);
+        const bool finalSub = (sub + 1 == MaxImplicitSubsteps);
+        const double dtAcc = AccuracyTargetFrac / maxDrainRateYr;
+        const double dtSub = finalSub ? remYears : std::min(remYears, dtAcc);
+        remYears = finalSub ? 0.0 : std::max(0.0, remYears - dtSub);
 
-        // Pass 3: Convert edge rates to bounded substep volumes and compute positivity-preserving donor scales.
-        const auto evalEdgeVol = [&](int begin, int end) {
-            for (int idx = begin; idx < end; ++idx) {
-                const size_t eIdx = size_t(idx);
-                const double r = scratch.edgeRateM3Yr[eIdx];
-                if (r == 0.0) { scratch.edgeVolM3[eIdx] = 0.0; continue; }
-                const grid::IcoEdge& e = grid.edges[eIdx];
-                const size_t a = size_t(e.left), b = size_t(e.right);
-                const bool wetA = hasWet && oceanWet[a] != 0;
-                const bool wetB = hasWet && oceanWet[b] != 0;
-                const bool leftToRight = r > 0.0;
-                const size_t donor = leftToRight ? a : b;
-                const bool recvWet = leftToRight ? wetB : wetA;
-                const double sA = wetA ? std::max(double(bedElevationM[a]), seaLevelM) : (double(bedElevationM[a]) + hIceM[a]);
-                const double sB = wetB ? std::max(double(bedElevationM[b]), seaLevelM) : (double(bedElevationM[b]) + hIceM[b]);
-                const double vEq = recvWet
-                    ? (hIceM[donor] * grid.area[donor])
-                    : (std::abs(sA - sB) / (1.0 / grid.area[a] + 1.0 / grid.area[b]));
-                const double vol = std::min(std::abs(r) * dtSub, 0.45 * vEq);
-                scratch.edgeVolM3[eIdx] = leftToRight ? vol : -vol;
-            }
-        };
-        if (workers && nEdges >= 2048) workers->parallelFor(int(nEdges), evalEdgeVol, 512);
-        else evalEdgeVol(0, int(nEdges));
+        // Picard predictor (implicit Backward Euler at h^n) -> midpoint conductance -> implicit corrector.
+        result.totalCgIterations += solveShallowIceImplicitStep(grid, bedElevationM, oceanWet, seaLevelM, dtSub, sc, workers);
+        applyImplicitFluxes(grid, bedElevationM, oceanWet, seaLevelM, dtSub, sc, sc.hTrial, {}, false, workers);
+        for (size_t i = 0; i < n; ++i) sc.hMid[i] = 0.5 * (sc.hPrev[i] + sc.hTrial[i]);
 
-        const auto evalScales = [&](int begin, int end) {
-            for (int c = begin; c < end; ++c) {
-                const size_t i = size_t(c);
-                if (hasWet && oceanWet[i] != 0) { scratch.cellScale[i] = 1.0; continue; }
-                const double avail = hIceM[i] * grid.area[i];
-                if (!(avail > 0.0)) { scratch.cellScale[i] = 0.0; continue; }
-                double outVol = 0.0;
-                const uint8_t deg = grid.degree[i];
-                for (uint8_t k = 0; k < deg; ++k) {
-                    const size_t eIdx = size_t(grid.cellEdges[i][k]);
-                    const double v = scratch.edgeVolM3[eIdx];
-                    const double signedOut = (grid.edges[eIdx].left == c) ? v : -v;
-                    if (signedOut > 0.0) outVol += signedOut;
-                }
-                scratch.cellScale[i] = outVol > avail ? (avail / outVol) : 1.0;
-            }
-        };
-        if (workers && n >= 2048) workers->parallelFor(int(n), evalScales, 512);
-        else evalScales(0, int(n));
-
-        // Pass 4: Apply conservative scaled fluxes per cell and accumulate calving & unit-flux integral.
-        const auto applyCells = [&](int begin, int end) {
-            for (int c = begin; c < end; ++c) {
-                const size_t i = size_t(c);
-                const bool wetI = hasWet && oceanWet[i] != 0;
-                double netVol = 0.0, unitFluxM2 = 0.0;
-                const uint8_t deg = grid.degree[i];
-                for (uint8_t k = 0; k < deg; ++k) {
-                    const size_t eIdx = size_t(grid.cellEdges[i][k]);
-                    const grid::IcoEdge& e = grid.edges[eIdx];
-                    const double raw = scratch.edgeVolM3[eIdx];
-                    if (raw == 0.0) continue;
-                    const size_t donor = raw > 0.0 ? size_t(e.left) : size_t(e.right);
-                    const double scaled = raw * scratch.cellScale[donor];
-                    netVol += (e.left == c) ? -scaled : scaled;
-                    unitFluxM2 += std::abs(scaled) / std::max(1.0, e.length);
-                }
-                if (wetI) {
-                    scratch.calvedByCell[i] = std::max(0.0, netVol);
-                } else {
-                    scratch.calvedByCell[i] = 0.0;
-                    hIceM[i] = std::max(0.0, hIceM[i] + netVol / grid.area[i]);
-                    if (fluxIntegralM2.size() == n && unitFluxM2 > 0.0)
-                        fluxIntegralM2[i] += float(0.5 * unitFluxM2);
-                }
-            }
-        };
-        if (workers && n >= 2048) workers->parallelFor(int(n), applyCells, 512);
-        else applyCells(0, int(n));
-
-        for (size_t i = 0; i < n; ++i) calvedTotal += scratch.calvedByCell[i];
+        evaluateConductances(grid, bedElevationM, oceanWet, seaLevelM, iceSurfTempK, geothermalWm2,
+                             sc.hMid, basalWarmFactor, sc, workers);
+        result.totalCgIterations += solveShallowIceImplicitStep(grid, bedElevationM, oceanWet, seaLevelM, dtSub, sc, workers);
+        result.calvedIceVolM3 += applyImplicitFluxes(grid, bedElevationM, oceanWet, seaLevelM, dtSub, sc, hIceM,
+                                                     fluxIntegralM2, true, workers);
+        ++result.substepsUsed;
     }
-    return {calvedTotal};
+    return result;
 }
 
 } // namespace derivean::glaciology

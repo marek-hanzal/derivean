@@ -1,0 +1,129 @@
+#include "glaciology/fn/ShallowIceImplicit.hpp"
+
+#include "core/service/Workers.hpp"
+#include "grid/type/IcoGrid.hpp"
+
+#include <algorithm>
+#include <cmath>
+
+namespace derivean::glaciology {
+namespace {
+
+double detDot(const std::vector<double>& a, const std::vector<double>& b,
+              std::vector<double>& partial, core::Workers* workers) {
+    constexpr int Block = 256;
+    const int n = int(a.size());
+    const int blocks = (n + Block - 1) / Block;
+    partial.resize(size_t(blocks));
+    auto eval = [&](int b0, int b1) {
+        for (int bi = b0; bi < b1; ++bi) {
+            const int s = bi * Block, e = std::min(n, s + Block);
+            double acc = 0.0;
+            for (int i = s; i < e; ++i) acc += a[size_t(i)] * b[size_t(i)];
+            partial[size_t(bi)] = acc;
+        }
+    };
+    if (workers && n >= 2048) workers->parallelFor(blocks, eval, 4); else eval(0, blocks);
+    double sum = 0.0;
+    for (int bi = 0; bi < blocks; ++bi) sum += partial[size_t(bi)];
+    return sum;
+}
+
+} // namespace
+
+int solveShallowIceImplicitStep(const grid::IcoGrid& grid, std::span<const float> bedElevationM,
+                                std::span<const uint8_t> oceanWet, double seaLevelM,
+                                double dtSub, ShallowIceScratch& sc, core::Workers* workers) {
+    const size_t n = size_t(grid.cells);
+    const bool hasWet = oceanWet.size() == n;
+    const double invDt = 1.0 / dtSub;
+    sc.rhs.resize(n); sc.sol.resize(n); sc.res.resize(n);
+    sc.z.resize(n); sc.p.resize(n); sc.ap.resize(n); sc.invDiag.resize(n);
+
+    // Assemble diagonal and RHS of strictly SPD M-matrix (A_i / dt + L_C) h = (A_i / dt) hPrev + f_bed.
+    auto assemble = [&](int begin, int end) {
+        for (int c = begin; c < end; ++c) {
+            const size_t i = size_t(c);
+            if (hasWet && oceanWet[i] != 0) {
+                sc.rhs[i] = 0.0; sc.sol[i] = 0.0; sc.invDiag[i] = 1.0;
+                continue;
+            }
+            const double aOverDt = grid.area[i] * invDt;
+            const double bi = double(bedElevationM[i]);
+            double cSum = 0.0, bedRhs = 0.0;
+            const uint8_t deg = grid.degree[i];
+            for (uint8_t k = 0; k < deg; ++k) {
+                const size_t eIdx = size_t(grid.cellEdges[i][k]);
+                const size_t nb = size_t(grid.neighbors[i][k]);
+                const bool nbWet = hasWet && oceanWet[nb] != 0;
+                const double ce = nbWet ? sc.edgeCalvingM2Yr[eIdx] : sc.edgeConductanceM2Yr[eIdx];
+                if (ce <= 0.0) continue;
+                const double bNb = nbWet ? std::max(double(bedElevationM[nb]), seaLevelM) : double(bedElevationM[nb]);
+                cSum += ce;
+                bedRhs += ce * (bNb - bi);
+            }
+            sc.invDiag[i] = 1.0 / (aOverDt + cSum);
+            sc.rhs[i] = aOverDt * sc.hPrev[i] + bedRhs;
+            sc.sol[i] = sc.hPrev[i];
+        }
+    };
+    if (workers && grid.cells >= 2048) workers->parallelFor(grid.cells, assemble, 256);
+    else assemble(0, grid.cells);
+
+    auto applyOp = [&](const std::vector<double>& x, std::vector<double>& out) {
+        auto eval = [&](int begin, int end) {
+            for (int c = begin; c < end; ++c) {
+                const size_t i = size_t(c);
+                if (hasWet && oceanWet[i] != 0) { out[i] = x[i]; continue; }
+                const double xi = x[i];
+                double val = (grid.area[i] * invDt) * xi;
+                const uint8_t deg = grid.degree[i];
+                for (uint8_t k = 0; k < deg; ++k) {
+                    const size_t eIdx = size_t(grid.cellEdges[i][k]);
+                    const size_t nb = size_t(grid.neighbors[i][k]);
+                    const bool nbWet = hasWet && oceanWet[nb] != 0;
+                    const double ce = nbWet ? sc.edgeCalvingM2Yr[eIdx] : sc.edgeConductanceM2Yr[eIdx];
+                    if (ce <= 0.0) continue;
+                    val += ce * (xi - (nbWet ? 0.0 : x[nb]));
+                }
+                out[i] = val;
+            }
+        };
+        if (workers && grid.cells >= 2048) workers->parallelFor(grid.cells, eval, 256);
+        else eval(0, grid.cells);
+    };
+
+    const double rhsNorm2 = detDot(sc.rhs, sc.rhs, sc.partial, workers);
+    if (rhsNorm2 <= 1.0e-30) return 0;
+
+    applyOp(sc.sol, sc.ap);
+    for (size_t i = 0; i < n; ++i) {
+        sc.res[i] = sc.rhs[i] - sc.ap[i];
+        sc.z[i] = sc.invDiag[i] * sc.res[i];
+        sc.p[i] = sc.z[i];
+    }
+    double rz = detDot(sc.res, sc.z, sc.partial, workers);
+    const double tol2 = 1.0e-20 * rhsNorm2;
+    constexpr int MaxIters = 192;
+    int iter = 0;
+    for (; iter < MaxIters; ++iter) {
+        if (detDot(sc.res, sc.res, sc.partial, workers) <= tol2) break;
+        applyOp(sc.p, sc.ap);
+        const double pap = detDot(sc.p, sc.ap, sc.partial, workers);
+        if (!(pap > 0.0) || !std::isfinite(pap)) break;
+        const double alpha = rz / pap;
+        for (size_t i = 0; i < n; ++i) {
+            sc.sol[i] += alpha * sc.p[i];
+            sc.res[i] -= alpha * sc.ap[i];
+            sc.z[i] = sc.invDiag[i] * sc.res[i];
+        }
+        const double rzNew = detDot(sc.res, sc.z, sc.partial, workers);
+        if (!(rzNew > 0.0) || !std::isfinite(rzNew)) { ++iter; break; }
+        const double beta = rzNew / rz;
+        for (size_t i = 0; i < n; ++i) sc.p[i] = sc.z[i] + beta * sc.p[i];
+        rz = rzNew;
+    }
+    return iter;
+}
+
+} // namespace derivean::glaciology

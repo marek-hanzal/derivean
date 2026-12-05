@@ -136,12 +136,11 @@ void stepCarbon(CarbonContext& ctx, double dtYears, core::Workers* workers,
         const CarbonWeatheringCache weatheringCache = carbon.silicateCalciumMol > 0.0
             && (mobile > 0.0 || addedOutgas > 0.0 || ctx.ridgeMagmaKm3Yr > 0.0)
             ? prepareCarbonWeathering(ctx.view(), workers, stepExchange, dtYears) : CarbonWeatheringCache{};
-        double reactiveSeafloorCa = weatheringCache.valid
-            ? std::clamp(carbon.reactiveSeafloorCaMol, 0.0,
-                         std::min(weatheringCache.marineReactiveCapacityMol, carbon.silicateCalciumMol))
-            : std::min(carbon.reactiveSeafloorCaMol, carbon.silicateCalciumMol);
+        std::vector<double> marineStocks(weatheringCache.marineCells.size(), 0.0);
+        for (size_t i = 0; i < weatheringCache.marineCells.size(); ++i)
+            marineStocks[i] = weatheringCache.marineCells[i].initialStockMol;
         struct SubstepEval {
-            double extent{}, mobEnd{}, caEnd{}, netCalcEnd{}, tempEnd{};
+            double extent{}, mobEnd{}, caEnd{}, netCalcEnd{}, tempEnd{}, carbonPa{}, oceanPH{};
             CarbonSolution solEnd{};
             CarbonWeatheringStep wStep{};
         };
@@ -168,14 +167,18 @@ void stepCarbon(CarbonContext& ctx, double dtYears, core::Workers* workers,
                 const auto solEnd = (ext != 0.0) ? equilibrateAt(ocean, mobEnd, caEnd, netCalcEnd) : solPre;
                 const double tempEnd = (mobEnd > 0.0) ? tempForAtmMol(solEnd.atmosphereMol) : stepTempK;
                 CarbonWeatheringStep wStep{};
+                double trialCarbonPa = 0.0, trialPh = std::numeric_limits<double>::quiet_NaN();
                 if (weatheringCache.valid && carbon.silicateCalciumMol > 0.0) {
                     const auto p = mobEnd > 0.0
                         ? radiation::gasPressures({solEnd.atmosphereMol * CarbonPaPerBar / CarbonMolPerBar, oxygenWeight}, steam)
                         : radiation::GasPressures{};
-                    wStep = stepCarbonWeathering(weatheringCache, reactiveSeafloorCa, mobEnd > 0.0 ? p.carbonPa : 0.0,
-                        mobEnd > 0.0 ? solEnd.pH : std::numeric_limits<double>::quiet_NaN(), effSubDt, tempEnd - ctx.climate.surfaceKelvin);
+                    trialCarbonPa = mobEnd > 0.0 ? p.carbonPa : 0.0;
+                    trialPh = mobEnd > 0.0 ? solEnd.pH : std::numeric_limits<double>::quiet_NaN();
+                    // Pure read-only spatial evaluation during root-finder trials (commit-only debit below).
+                    wStep = stepCarbonWeatheringSpatial(weatheringCache, marineStocks, trialCarbonPa, trialPh,
+                        effSubDt, tempEnd - ctx.climate.surfaceKelvin, nullptr);
                 }
-                return {ext, mobEnd, caEnd, netCalcEnd, tempEnd, solEnd, wStep};
+                return {ext, mobEnd, caEnd, netCalcEnd, tempEnd, trialCarbonPa, trialPh, solEnd, wStep};
             };
             // Net Urey reaction CaSiO3 + CO2 -> CaCO3 + SiO2 consumes at most 1 mol C per mol Ca.
             const double wMax = weatheringCache.valid ? std::min(carbon.silicateCalciumMol, mobIn) : 0.0;
@@ -192,15 +195,12 @@ void stepCarbon(CarbonContext& ctx, double dtYears, core::Workers* workers,
                 }
             }
             const double cations = chosen.wStep.landMol + chosen.wStep.marineMol;
-            const double marineWeathered = cations > 0.0 ? chosen.wStep.marineMol * std::min(1.0, weathered / cations) : 0.0;
             carbon.silicateCalciumMol -= weathered; carbon.dissolvedCalciumMol = chosen.caEnd;
             carbon.carbonateMol += chosen.extent; mobile = chosen.mobEnd; netCalciteDelta = chosen.netCalcEnd;
             if (weatheringCache.valid) {
-                const double maxReactive = std::min(weatheringCache.marineReactiveCapacityMol, carbon.silicateCalciumMol);
-                reactiveSeafloorCa = (std::abs(weathered - cations) <= 1.0e-9 * std::max(1.0, cations))
-                    ? std::min(chosen.wStep.nextReactiveSeafloorCaMol, maxReactive)
-                    : std::clamp(reactiveSeafloorCa + chosen.wStep.marineReplenishedMol - marineWeathered, 0.0, maxReactive);
-                carbon.reactiveSeafloorCaMol = reactiveSeafloorCa;
+                carbon.reactiveSeafloorCaMol = commitMarineWeatheringStep(
+                    weatheringCache, marineStocks, chosen.carbonPa, chosen.oceanPH, effSubDt,
+                    chosen.tempEnd - ctx.climate.surfaceKelvin, weathered, cations, carbon.silicateCalciumMol);
             }
             solution = chosen.solEnd; stepTempK = chosen.tempEnd;
             const double totalCarbPool = carbon.carbonateMol + carbon.buriedCarbonateMol;
@@ -210,6 +210,11 @@ void stepCarbon(CarbonContext& ctx, double dtYears, core::Workers* workers,
                 carbon.buriedCarbonateMol = std::clamp(eqBuried + (carbon.buriedCarbonateMol - eqBuried) * core::exact::exp(-effSubDt * kSum), 0.0, totalCarbPool);
                 carbon.carbonateMol = totalCarbPool - carbon.buriedCarbonateMol;
             }
+        }
+        if (weatheringCache.valid && weatheringCache.gridCells > 0) {
+            carbon.reactiveSeafloorCaCellMol.assign(size_t(weatheringCache.gridCells), 0.0);
+            for (size_t i = 0; i < weatheringCache.marineCells.size(); ++i)
+                carbon.reactiveSeafloorCaCellMol[size_t(weatheringCache.marineCells[i].cell)] = marineStocks[i];
         }
     } else {
         if (addedOutgas > 0.0) {

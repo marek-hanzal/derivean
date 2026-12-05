@@ -39,7 +39,7 @@ bool readPlanetCore(BinReader& r, const CheckpointHeader& header, Planet& p) {
     r.pod(p.lid.rmsLidSpeedMPerYear);
 
     r.pod(p.ledger);
-    r.pod(p.carbon);
+    readCarbon(r, p.carbon);
     readState(r, p.state);
     r.pod(p.ocean.tideMoments);
 

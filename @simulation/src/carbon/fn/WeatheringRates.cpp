@@ -4,14 +4,14 @@
 #include "core/fn/Approx.hpp"
 #include "core/service/Workers.hpp"
 #include "hydrology/fn/Evaporation.hpp"
+#include "hydrology/fn/Rivers.hpp"
 #include "ocean/constant/SeaLevel.hpp"
-#include "petrology/fn/CrustHydration.hpp"
-#include "physics/constant/Codata.hpp"
-#include "tectonics/fn/LidCooling.hpp"
 #include "ocean/fn/Marine.hpp"
 #include "ocean/fn/Ocean.hpp"
+#include "petrology/fn/CrustHydration.hpp"
+#include "physics/constant/Codata.hpp"
 #include "tectonics/fn/CrustCut.hpp"
-#include "hydrology/fn/Rivers.hpp"
+#include "tectonics/fn/LidCooling.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -23,32 +23,23 @@ namespace {
 
 constexpr double LandReactionDepth = 20.0; // m, Rempe & Dietrich (2018)
 constexpr double ReferenceRunoff = 37'288.0e9 / WeatheringReferenceLandArea; // m/yr, Dai & Trenberth (2002)
-
-// Krissansen-Totton et al. (2018), Tables S1–S2, credits/view.md.
+// Krissansen-Totton et al. (2018), Tables S1-S2, credits/planet.md.
 constexpr double ReferenceSurfaceK = 288.0;
 constexpr double AbioticLandShare = 0.30;
 constexpr double BasaltActivationOverR = 80'000.0 / physics::MolarGasConstant;
 constexpr double ReferenceDeepK = 275.5;
 constexpr double PoreWarmingK = 9.0;
 constexpr double ReferencePoreK = ReferenceDeepK + PoreWarmingK;
-constexpr double MixedDepth = ocean::OceanMixedLayerDepthM; // shared mixed-layer scale from SphereOcean.hpp
-// West (2012) Fig. 2 & Foley (2015) Table 1 continental denudation rates:
-// low-relief cratonic shields (~0.03 mm/yr) vs active orogenic belts (~0.30 mm/yr).
-constexpr double BackgroundExhumationMYr = 3.0e-5; // m/yr (0.03 mm/yr, West 2012; Foley 2015 Table 1)
-constexpr double OrogenicExhumationMYr = 3.0e-4;   // m/yr (0.30 mm/yr, West 2012; Foley 2015 Table 1)
-constexpr double OrogenicMacroSlope = 0.01;        // m/m (~3 km relief over ~300 km range width, Montgomery & Brandon 2002)
+constexpr double MixedDepth = ocean::OceanMixedLayerDepthM;
+constexpr double BackgroundExhumationMYr = 3.0e-5; // West (2012); Foley (2015) Table 1
+constexpr double OrogenicExhumationMYr = 3.0e-4;   // West (2012); Foley (2015) Table 1
+constexpr double OrogenicMacroSlope = 0.01;        // Montgomery & Brandon (2002)
 
 struct LandWeatheringSupply {
     double supplyRate{};
     double caConc{};
 };
 
-// Exhumation-limited fresh silicate Ca supply rate (mol/(m² yr)) from rock composition
-// and actual mechanical erosion rate E_dot (Foley 2015 Eq. 11; West 2012, credits/view.md).
-// When stepExchange from erodeSphereSurface is provided, fresh mineral supply uses the
-// mesh-independent bedrock exhumation plus freshly deposited glacial/fluvial/talus rock flour
-// (bulk Ca mass conservation remains closed via carbon's finite calcium reserve).
-// Falls back to macro-slope scaling only in standalone callers without a preceding erosion pass.
 LandWeatheringSupply landSupplyRateMolM2Yr(double lid, double felsicM, double basaltM,
                                            double felsicSedimentM, double basaltSedimentM, double coverM,
                                            double slope, double runoff, double area,
@@ -67,16 +58,55 @@ LandWeatheringSupply landSupplyRateMolM2Yr(double lid, double felsicM, double ba
         const double netDepF = std::max(0.0, ex->depositedM3[0] - ex->removedM3[2]);
         const double netDepB = std::max(0.0, ex->depositedM3[1] - ex->removedM3[3]);
         const double depCa = FelsicCaMolM3 * netDepF + MaficCaMolM3 * netDepB;
-        const double erodedCaRate = (bedCa + depCa) / (area * exchangeDtYears);
-        return {meanCaMolM3 * BackgroundExhumationMYr + erodedCaRate, meanCaMolM3};
+        return {meanCaMolM3 * BackgroundExhumationMYr + (bedCa + depCa) / (area * exchangeDtYears), meanCaMolM3};
     }
-    // Standalone fallback when no preceding erosion stepExchange is supplied:
-    // stream-power exhumation E ∝ q^(1/2) S (Whipple & Tucker 1999, m = 0.5, n = 1)
-    // anchored to West (2012) / Foley (2015) Table 1 denudation rates (0.03–0.30 mm/yr).
     const double slopeFactor = std::min(1.0, slope / OrogenicMacroSlope);
     const double runoffFactor = std::sqrt(std::max(0.0, runoff) / ReferenceRunoff);
-    const double exhumationMYr = BackgroundExhumationMYr + OrogenicExhumationMYr * slopeFactor * runoffFactor;
-    return {meanCaMolM3 * exhumationMYr, meanCaMolM3};
+    return {meanCaMolM3 * (BackgroundExhumationMYr + OrogenicExhumationMYr * slopeFactor * runoffFactor), meanCaMolM3};
+}
+
+void assignInitialMarineStocks(const CarbonView& view, CarbonWeatheringCache& cache) {
+    const double totalCap = cache.marineReactiveCapacityMol;
+    if (cache.marineCells.empty() || totalCap <= 0.0) {
+        cache.initialReactiveSeafloorCaMol = 0.0;
+        return;
+    }
+    double targetTotal = std::clamp(view.carbon.reactiveSeafloorCaMol, 0.0, totalCap);
+    if (view.carbon.calciumInventoryMol > 0.0)
+        targetTotal = std::min(targetTotal, std::max(0.0, view.carbon.silicateCalciumMol));
+
+    const bool hasCellVec = view.carbon.reactiveSeafloorCaCellMol.size() == size_t(cache.gridCells);
+    double rawSum = 0.0;
+    if (hasCellVec) {
+        for (const auto& m : cache.marineCells)
+            rawSum += std::clamp(view.carbon.reactiveSeafloorCaCellMol[size_t(m.cell)], 0.0, m.capacityMol);
+    }
+
+    if (!hasCellVec || (rawSum <= 0.0 && targetTotal > 0.0)) {
+        for (auto& m : cache.marineCells) m.initialStockMol = targetTotal * (m.capacityMol / totalCap);
+    } else if (targetTotal <= 0.0) {
+        for (auto& m : cache.marineCells) m.initialStockMol = 0.0;
+    } else if (std::abs(rawSum - targetTotal) <= 1.0e-6 * std::max(1.0, std::max(rawSum, targetTotal))) {
+        for (auto& m : cache.marineCells)
+            m.initialStockMol = std::clamp(view.carbon.reactiveSeafloorCaCellMol[size_t(m.cell)], 0.0, m.capacityMol);
+    } else {
+        const double scale = targetTotal / rawSum;
+        double assigned = 0.0, headroom = 0.0;
+        for (auto& m : cache.marineCells) {
+            const double raw = std::clamp(view.carbon.reactiveSeafloorCaCellMol[size_t(m.cell)], 0.0, m.capacityMol);
+            m.initialStockMol = std::clamp(raw * scale, 0.0, m.capacityMol);
+            assigned += m.initialStockMol;
+            headroom += m.capacityMol - m.initialStockMol;
+        }
+        const double rem = targetTotal - assigned;
+        if (rem > 1.0e-12 * targetTotal && headroom > 0.0) {
+            const double share = std::clamp(rem / headroom, 0.0, 1.0);
+            for (auto& m : cache.marineCells) m.initialStockMol += share * (m.capacityMol - m.initialStockMol);
+        }
+    }
+    double sum = 0.0;
+    for (const auto& m : cache.marineCells) sum += m.initialStockMol;
+    cache.initialReactiveSeafloorCaMol = sum;
 }
 
 } // namespace
@@ -88,6 +118,7 @@ CarbonWeatheringCache prepareCarbonWeathering(const CarbonView& view, core::Work
     if (view.ocean.surfaceWater <= 0.0 || !view.grid) return cache;
     const auto& grid = *view.grid;
     const size_t n = size_t(grid.cells);
+    cache.gridCells = grid.cells;
     const bool hasStepExchange = stepExchange.size() == n && exchangeDtYears > 0.0;
     const bool hasRain = view.climate.precipitation.size() == n;
     const bool hasTemperature = view.climate.temperature.size() == n;
@@ -97,39 +128,34 @@ CarbonWeatheringCache prepareCarbonWeathering(const CarbonView& view, core::Work
     const bool hasMagmaShare = view.crust.magmaShare.size() == n;
     const bool hasBasaltSediment = view.crust.basaltSediment.size() == n;
 
-    // Biological weathering enhancement scales continental silicate dissolution
-    // from abiotic bare rock (~0.30) to vegetated modern continents (~1.0; Berner 1997).
     cache.landShare = std::fma(std::clamp(view.landFlora, 0.0, 1.0), 1.0 - AbioticLandShare, AbioticLandShare);
-    // Fresh reactive seafloor basalt Ca emplacement rate (mol/yr) from spreading-ridge magma
-    // production: (ridgeMagmaKm3Yr * 1e9 m³/yr) * (600 m / 7100 m) * MaficCaMolM3 * 0.80
-    // (~8.6 Tmol/yr at modern 21 km³/yr; Crisp 1984; White et al. 1992; Alt & Teagle 1999;
-    // Coogan & Gillis 2013; Foley 2015, Eq. 11; Krissansen-Totton et al. 2018, Table S1).
     cache.marineRidgeSupplyMolYr = std::max(0.0, view.ridgeMagmaKm3Yr) * 1.0e9
-        * (SeafloorReactionDepthM / ReferenceOceanicCrustM)
-        * MaficCaMolM3 * SeafloorAlterationEfficiency;
+        * (SeafloorReactionDepthM / ReferenceOceanicCrustM) * MaficCaMolM3 * SeafloorAlterationEfficiency;
     const double deepK = ocean::abyssalOceanKelvin(view.climate.surfaceKelvin, view.boilingKelvin, view.ocean.salinity);
     constexpr double FelsicReferenceMolM3 = FelsicCaMolM3;
     const int cellsPerBlock = grid.cells <= 8192 ? 256 : 1024;
     const int blocks = (grid.cells + cellsPerBlock - 1) / cellsPerBlock;
     std::vector<double> partialMarineBase(size_t(blocks), 0.0);
     std::vector<double> partialMarineCap(size_t(blocks), 0.0);
+    std::vector<double> partialSupplyW(size_t(blocks), 0.0);
     std::vector<std::vector<LandCellWeathering>> blockLand(static_cast<size_t>(blocks));
+    std::vector<std::vector<MarineCellWeathering>> blockMarine(static_cast<size_t>(blocks));
+
     const auto sumColumns = [&](int begin, int end) {
         for (int block = begin; block < end; ++block) {
-            double localMarineBase = 0.0;
-            double localMarineCap = 0.0;
+            double localMarineBase = 0.0, localMarineCap = 0.0, localSupplyW = 0.0;
             auto& localLand = blockLand[size_t(block)];
+            auto& localMarine = blockMarine[size_t(block)];
             const int first = block * cellsPerBlock;
             const int last = std::min(first + cellsPerBlock, grid.cells);
             for (int i = first; i < last; ++i) {
                 const double lid = tectonics::lithosphereDepthAt(view.lid, view.lithosphereM, size_t(i));
                 if (lid <= 0.0) continue;
                 const double area = grid.area[size_t(i)];
-                double solidShare = hasMagmaShare ? 1.0 - double(view.crust.magmaShare[size_t(i)]) : 1.0;
+                const double magma = hasMagmaShare ? double(view.crust.magmaShare[size_t(i)]) : 0.0;
+                double solidShare = 1.0 - magma;
                 if (hasLava && view.crust.magmaticCrust[size_t(i)].lava.volume > 0.0) {
                     const double lava = view.crust.magmaticCrust[size_t(i)].lava.volume / area;
-                    // Active molten lava seals the underlying critical weathering zone over its
-                    // characteristic thickness LandReactionDepth (20 m, Rempe & Dietrich 2018).
                     solidShare *= LandReactionDepth / (lava + LandReactionDepth);
                 }
                 if (solidShare <= 0.0) continue;
@@ -151,14 +177,20 @@ CarbonWeatheringCache prepareCarbonWeathering(const CarbonView& view, core::Work
                     if (basaltReach <= 0.0) continue;
                     const double reactiveBasaltM = std::min({basalt, std::max(0.0, lid - marineCover),
                                                              SeafloorReactionDepthM * coverSeal});
-                    localMarineCap += area * solidShare * reactiveBasaltM
-                        * MaficCaMolM3 * SeafloorAlterationEfficiency;
+                    const double cellCap = area * solidShare * reactiveBasaltM * MaficCaMolM3 * SeafloorAlterationEfficiency;
+                    if (cellCap <= 0.0) continue;
                     const double targetBottom = std::min(kelvin, deepK);
                     const double bottom = std::fma(saltDepth / (MixedDepth + saltDepth), targetBottom - kelvin, kelvin);
                     const double poreK = bottom + PoreWarmingK;
                     if (poreK <= 0.0) continue;
-                    localMarineBase += area * solidShare * (basaltReach / petrology::CrustHydrationDepthM)
+                    const double cellKin = area * solidShare * (basaltReach / petrology::CrustHydrationDepthM)
                         * core::approx::exp(BasaltActivationOverR * (1.0 / ReferencePoreK - 1.0 / poreK));
+                    const double supplyW = area * solidShare * (0.05 + magma)
+                        * (SeafloorReactionDepthM / std::max(lid, SeafloorReactionDepthM));
+                    localMarineCap += cellCap;
+                    localMarineBase += cellKin;
+                    localSupplyW += supplyW;
+                    localMarine.push_back({int32_t(i), cellCap, 0.0, cellKin, supplyW, poreK});
                 } else if (fresh <= ground && hasRain && kelvin > 273.15 && kelvin <= view.boilingKelvin) {
                     const double runoff = hydrology::runoffOf(view.climate.precipitation[size_t(i)], float(kelvin - 273.15));
                     if (runoff <= 0.0) continue;
@@ -169,26 +201,32 @@ CarbonWeatheringCache prepareCarbonWeathering(const CarbonView& view, core::Work
                     if (supplyRate <= 0.0 || caConc <= 0.0) continue;
                     const double kineticBase = (caConc / FelsicReferenceMolM3) * (runoff / ReferenceRunoff)
                         * core::approx::exp((kelvin - ReferenceSurfaceK) / ContinentalTemperatureScale);
-                    if (kineticBase > 0.0)
-                        localLand.push_back({area * solidShare, supplyRate, kineticBase});
+                    if (kineticBase > 0.0) localLand.push_back({area * solidShare, supplyRate, kineticBase});
                 }
             }
             partialMarineBase[size_t(block)] = localMarineBase;
             partialMarineCap[size_t(block)] = localMarineCap;
+            partialSupplyW[size_t(block)] = localSupplyW;
         }
     };
     if (workers && grid.cells >= 1024 && blocks > 1) workers->parallelFor(blocks, sumColumns);
     else sumColumns(0, blocks);
+
     cache.marineBaseTotal = std::accumulate(partialMarineBase.begin(), partialMarineBase.end(), 0.0);
     cache.marineReactiveCapacityMol = std::accumulate(partialMarineCap.begin(), partialMarineCap.end(), 0.0);
-    double accessibleStock = std::clamp(view.carbon.reactiveSeafloorCaMol, 0.0, cache.marineReactiveCapacityMol);
-    if (view.carbon.calciumInventoryMol > 0.0)
-        accessibleStock = std::min(accessibleStock, std::max(0.0, view.carbon.silicateCalciumMol));
-    cache.initialReactiveSeafloorCaMol = accessibleStock;
-    size_t totalLand = 0;
+    const double totalSupplyW = std::accumulate(partialSupplyW.begin(), partialSupplyW.end(), 0.0);
+
+    size_t totalLand = 0, totalMarine = 0;
     for (const auto& bl : blockLand) totalLand += bl.size();
+    for (const auto& bm : blockMarine) totalMarine += bm.size();
     cache.landCells.reserve(totalLand);
+    cache.marineCells.reserve(totalMarine);
     for (const auto& bl : blockLand) cache.landCells.insert(cache.landCells.end(), bl.begin(), bl.end());
+    for (const auto& bm : blockMarine) cache.marineCells.insert(cache.marineCells.end(), bm.begin(), bm.end());
+    for (auto& m : cache.marineCells) {
+        m.supplyMolYr = totalSupplyW > 0.0 ? (cache.marineRidgeSupplyMolYr * (m.supplyMolYr / totalSupplyW)) : 0.0;
+    }
+    assignInitialMarineStocks(view, cache);
     cache.valid = true;
     return cache;
 }

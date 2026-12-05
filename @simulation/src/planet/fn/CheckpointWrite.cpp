@@ -36,7 +36,7 @@ std::vector<uint8_t> serializePlanet(const Planet& p, uint32_t physicsModelVersi
     w.pod(p.lid.rmsLidSpeedMPerYear);
 
     w.pod(p.ledger);
-    w.pod(p.carbon);
+    writeCarbon(w, p.carbon);
     writeState(w, p.state);
     w.pod(p.ocean.tideMoments);
 

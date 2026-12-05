@@ -6,7 +6,9 @@
 #include "isostasy/type/TopographyState.hpp"
 #include "ocean/type/OceanState.hpp"
 #include "tectonics/type/CrustState.hpp"
+#include "tectonics/type/StructuralFabric.hpp"
 #include "weather/type/ClimateState.hpp"
+#include "weather/type/OrographyDescriptor.hpp"
 
 #include <cstdint>
 #include <span>
@@ -50,6 +52,8 @@ struct ClimateContext {
     double boilingKelvin{};
     double surfaceThermalResponse{};
     double tropopauseKelvin{};
+    const tectonics::StructuralFabric* structuralFabric{};
+    std::span<const DirectionalOrographyCell> orography{};
 };
 
 struct SpectralAirContext {

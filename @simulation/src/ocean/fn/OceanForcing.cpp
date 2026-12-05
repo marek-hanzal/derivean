@@ -82,6 +82,8 @@ void prepareOcean(const OceanSolveInput& input, OceanWorkspace& ws) {
             }
         }
     }
+    ws.basinWet.assign(size_t(ws.basinCount), {});
+    for (int32_t c : ws.wet) ws.basinWet[size_t(ws.cells[size_t(c)].basin)].push_back(c);
 }
 
 // Analytic three-cell wind (m/s, ECEF tangent): Held & Hou (1980) Eqs. 16-17 Hadley boundary φ_H,
@@ -167,17 +169,22 @@ void solveOcean(const OceanSolveInput& input, std::span<const geometry::Vec3> su
     const grid::IcoGrid& grid = input.grid;
     auto& ocean = input.ocean;
     const size_t n = size_t(grid.cells);
+    auto& ws = oceanWorkspace();
+    ws.priorSal.assign(n, 0.0);
+    if (ocean.oceanSalinity.size() == n)
+        for (size_t i = 0; i < n; ++i) ws.priorSal[i] = std::max(0.0, double(ocean.oceanSalinity[i]));
+
     ocean.oceanCurrent.assign(n, geometry::Vec3{});
     ocean.seaSurfaceTemp.assign(n, float(FreezeTemp));
-    ocean.oceanSalinity.assign(n, float(ocean.salinity));
+    ocean.oceanSalinity.assign(n, 0.0f);
     ocean.oceanUpwelling.assign(n, 0.0f);
     ocean.seaIce.assign(n, 0.0f);
+    ocean.diagnostics = {};
 
     if (ocean.surfaceWater <= 0.0 || input.elevation.size() != n ||
         (!ocean.oceanWet.empty() && ocean.oceanWet.size() != n) ||
         (!ocean.marinePoolLevel.empty() && ocean.marinePoolLevel.size() != n)) return;
 
-    auto& ws = oceanWorkspace();
     prepareOcean(input, ws);
 
     const double omega = std::max(1.0e-6, input.omega);

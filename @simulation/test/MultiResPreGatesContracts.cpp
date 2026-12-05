@@ -1,0 +1,610 @@
+// Issue #62 ([MR-3]) pre-gates & solver contract suite:
+//   Probe 1 (Gate A): Strait vs isthmus, Godfrey (1989) island-rule barotropic transport,
+//                     per-basin salinity/heat conservation across strait closing & reopening, 1v4 bit-exactness.
+//   Probe 2 (Gate B): Leung & Ghan (1998) directional subgrid orography (ridge vs flat plain with
+//                     identical coarse mean + orthogonally rotated N-S vs E-W ridges), implicit moisture diffusion.
+//   Probe 3 (Carbon): Spatial per-cell reactive basalt Ca memory (warm vs cold kinetics), pure trial
+//                     read-only invariant, commit-only debit (<1e-12 C/Ca conservation), checkpoint v28 round-trip.
+//   Probe 4 (Flexure): Geometric Multigrid V-cycle PCG bounded iterations across L3/L4/L5 + 1v4 bit-exactness.
+//   Probe 5 (Glacier): Unconditionally stable IMEX/implicit SIA (Bueler et al. 2005 dome, large-dt stability,
+//                     dt vs 2*dt/2 convergence, calving conservation <1e-12, 1v4 bit-exactness).
+#include "carbon/fn/Carbon.hpp"
+#include "carbon/fn/CarbonWeathering.hpp"
+#include "core/service/Workers.hpp"
+#include "geometry/constant/Sphere.hpp"
+#include "geometry/fn/Frame.hpp"
+#include "glaciology/fn/ShallowIceFlow.hpp"
+#include "grid/fn/GridRemap.hpp"
+#include "grid/fn/IcoGrid.hpp"
+#include "isostasy/fn/FlexuralSolver.hpp"
+#include "ocean/constant/SeaLevel.hpp"
+#include "ocean/fn/Ocean.hpp"
+#include "physics/constant/Earth.hpp"
+#include "planet/fn/Checkpoint.hpp"
+#include "planet/fn/Planet.hpp"
+#include "planet/fn/SurfaceContext.hpp"
+#include "weather/fn/Climate.hpp"
+#include "weather/fn/DirectionalOrography.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <iostream>
+#include <numbers>
+#include <vector>
+
+using namespace derivean;
+
+namespace {
+
+void require(bool cond, const char* msg, double a = 0.0, double b = 0.0) {
+    if (cond) return;
+    std::fprintf(stderr, "MultiResPreGatesContracts FAILED: %s (a=%.12g, b=%.12g)\n", msg, a, b);
+    std::exit(1);
+}
+
+ocean::OceanSolveInput makeOceanInput(const grid::IcoGrid& g, const std::vector<float>& elev,
+                                      ocean::OceanState& oc, const std::vector<float>& precip) {
+    return {
+        .grid = g,
+        .elevation = elev,
+        .ocean = oc,
+        .precipitation = precip,
+        .timeYears = 4.5e9,
+        .omega = 7.292115e-5,
+        .surfaceKelvin = 288.0,
+        .boilingKelvin = 373.15,
+        .surfacePressurePa = 101325.0,
+        .dryGases = {40.0, 21'000.0},
+    };
+}
+
+// Probe 1 — Gate A: Strait vs isthmus, Godfrey (1989) island rule, per-basin salt/heat conservation, 1v4 bit-exact.
+void probe1GateAOcean() {
+    const grid::IcoGrid g = grid::makeIcoGrid(4);
+    const size_t n = size_t(g.cells);
+    const std::vector<float> uniformPrecip(n, 1.0f);
+
+    // 1a + 1c: Two hemispheres separated by a meridional land wall along |y| < 0.16 (or x == 0 plane),
+    // with a narrow equatorial strait near (x > 0.7, |y| < 0.16, |z| < 0.14).
+    auto buildTwoBasinWorld = [&](bool openStrait) {
+        ocean::OceanState oc{};
+        oc.seaLevel = 0.0;
+        oc.surfaceWater = 1.0e18;
+        oc.salinity = 35.0;
+        oc.oceanWet.assign(n, 1);
+        oc.marinePoolLevel.assign(n, ocean::DryWaterLevel);
+        std::vector<float> elev(n, -3000.0f);
+        for (size_t i = 0; i < n; ++i) {
+            const auto u = g.centre[i];
+            const bool onWall = std::abs(u.y) < 0.18;
+            const bool inStrait = openStrait && u.x > 0.65 && std::abs(u.z) < 0.20;
+            if (onWall && !inStrait) {
+                oc.oceanWet[i] = 0;
+                elev[i] = 500.0f;
+            }
+        }
+        return std::pair{std::move(oc), std::move(elev)};
+    };
+
+    auto [ocClosed, elevClosed] = buildTwoBasinWorld(false);
+    auto [ocOpen, elevOpen] = buildTwoBasinWorld(true);
+    // Match wet area closely by drying a comparable number of far-interior cells in ocOpen.
+    int extraWet = 0;
+    for (size_t i = 0; i < n; ++i) extraWet += int(ocOpen.oceanWet[i]) - int(ocClosed.oceanWet[i]);
+    for (size_t i = 0; i < n && extraWet > 0; ++i) {
+        if (ocOpen.oceanWet[i] && g.centre[i].y > 0.75) { ocOpen.oceanWet[i] = 0; elevOpen[i] = 500.0f; --extraWet; }
+    }
+
+    // Set 50 kg/m^3 in Northern/East (+y) basin and 20 kg/m^3 in Southern/West (-y) basin.
+    ocClosed.oceanSalinity.assign(n, 0.0f);
+    double areaA = 0.0, areaB = 0.0;
+    for (size_t i = 0; i < n; ++i) {
+        if (!ocClosed.oceanWet[i]) continue;
+        if (g.centre[i].y > 0.0) { ocClosed.oceanSalinity[i] = 50.0f; areaA += g.area[i]; }
+        else { ocClosed.oceanSalinity[i] = 20.0f; areaB += g.area[i]; }
+    }
+    const double meanSalClosed = (50.0 * areaA + 20.0 * areaB) / (areaA + areaB);
+    ocClosed.salinity = meanSalClosed;
+
+    ocean::solveOcean(makeOceanInput(g, elevClosed, ocClosed, uniformPrecip));
+    require(ocClosed.diagnostics.gyreConverged && ocClosed.diagnostics.basinCount == 2,
+            "Gate A closed isthmus resolves 2 independent converged basins",
+            double(ocClosed.diagnostics.gyreIterations), ocClosed.diagnostics.gyreRelativeResidual);
+    double sumA = 0.0, sumB = 0.0;
+    for (size_t i = 0; i < n; ++i) {
+        if (!ocClosed.oceanWet[i]) continue;
+        if (g.centre[i].y > 0.0) sumA += g.area[i] * double(ocClosed.oceanSalinity[i]);
+        else sumB += g.area[i] * double(ocClosed.oceanSalinity[i]);
+    }
+    const double meanA = sumA / areaA, meanB = sumB / areaB;
+    require(std::abs(meanA - 50.0) < 0.25 && std::abs(meanB - 20.0) < 0.25,
+            "Gate A disconnected basins strictly preserve 50 & 20 kg/m^3 without cross-land collapse", meanA, meanB);
+
+    // Transect across the strait plane (y > 0 side 1, y <= 0 side 2) strictly on x > 0.5.
+    std::vector<uint8_t> straitSides(n, 0);
+    for (size_t i = 0; i < n; ++i)
+        if (g.centre[i].x > 0.5) straitSides[i] = g.centre[i].y > 0.0 ? 1 : 2;
+    const auto fluxClosed = ocean::measureOceanTransect(g, ocClosed, elevClosed, straitSides);
+    require(fluxClosed.wetEdges == 0 && fluxClosed.volumeTransportM3S == 0.0 && fluxClosed.saltFluxKgS == 0.0,
+            "Gate A closed isthmus blocks all volume/heat/salt transect flux", fluxClosed.wetEdges);
+
+    // Reopen the strait starting from the 50 vs 20 basin state -> conserves total salt & transfers salt/heat!
+    ocOpen.oceanSalinity.assign(n, 0.0f);
+    double openSaltBefore = 0.0, openAreaTotal = 0.0;
+    for (size_t i = 0; i < n; ++i) {
+        if (!ocOpen.oceanWet[i]) continue;
+        const float s0 = g.centre[i].y > 0.0 ? 50.0f : 20.0f;
+        ocOpen.oceanSalinity[i] = s0;
+        openSaltBefore += g.area[i] * double(s0);
+        openAreaTotal += g.area[i];
+    }
+    ocOpen.salinity = openSaltBefore / openAreaTotal;
+    ocean::solveOcean(makeOceanInput(g, elevOpen, ocOpen, uniformPrecip));
+    require(ocOpen.diagnostics.gyreConverged && ocOpen.diagnostics.basinCount == 1,
+            "Gate A reopened strait merges into 1 converged basin", ocOpen.diagnostics.basinCount);
+    double openSaltAfter = 0.0, openMeanA = 0.0, openAreaA = 0.0, openMeanB = 0.0, openAreaB = 0.0;
+    for (size_t i = 0; i < n; ++i) {
+        if (!ocOpen.oceanWet[i]) continue;
+        const double s = double(ocOpen.oceanSalinity[i]);
+        openSaltAfter += g.area[i] * s;
+        if (g.centre[i].y > 0.0) { openMeanA += g.area[i] * s; openAreaA += g.area[i]; }
+        else { openMeanB += g.area[i] * s; openAreaB += g.area[i]; }
+    }
+    openMeanA /= openAreaA; openMeanB /= openAreaB;
+    const double saltRelErr = std::abs(openSaltAfter - openSaltBefore) / openSaltBefore;
+    const auto fluxOpen = ocean::measureOceanTransect(g, ocOpen, elevOpen, straitSides);
+    require(saltRelErr < 1.0e-3 && openMeanA < 45.0 && openMeanB > 25.0,
+            "Gate A reopened strait conserves total salt mass while mixing 50 & 20 basins", openMeanA, openMeanB);
+    require(fluxOpen.wetEdges > 0 && (std::abs(fluxOpen.volumeTransportM3S) > 1.0e4 || std::abs(fluxOpen.saltFluxKgS) > 1.0e4),
+            "Gate A reopened strait carries nonzero ocean transect volume/salt/heat transport",
+            fluxOpen.volumeTransportM3S, fluxOpen.saltFluxKgS);
+
+    // 1b: Godfrey (1989) Island Rule: continent + detached mid-latitude island with strong zonal wind shear.
+    auto runIslandCase = [&](bool attachBridge) {
+        ocean::OceanState oc{};
+        oc.seaLevel = 0.0; oc.surfaceWater = 1.0e18; oc.salinity = 35.0;
+        oc.oceanWet.assign(n, 1); oc.marinePoolLevel.assign(n, ocean::DryWaterLevel);
+        std::vector<float> elev(n, -3000.0f);
+        std::vector<geometry::Vec3> wind(n);
+        for (size_t i = 0; i < n; ++i) {
+            const auto u = g.centre[i];
+            const auto f = geometry::geographicFrame(u);
+            // Zonal wind: strong westerlies north of z = 0.25, strong easterlies south of z = -0.15.
+            wind[i] = f.first * (12.0 * std::sin(2.5 * u.z));
+            const bool onContinent = u.z > 0.65;
+            const bool onIsland = u.x > 0.65 && std::abs(u.y) < 0.35 && u.z > -0.10 && u.z < 0.30;
+            const bool onBridge = attachBridge && u.x > 0.55 && std::abs(u.y) < 0.20 && u.z >= 0.25 && u.z <= 0.70;
+            if (onContinent || onIsland || onBridge) { oc.oceanWet[i] = 0; elev[i] = 500.0f; }
+        }
+        ocean::solveOcean(makeOceanInput(g, elev, oc, uniformPrecip), wind);
+        // Channel transect between northern continent (z > 0.65) and island (z < 0.30) along y = 0, x > 0.5.
+        std::vector<uint8_t> chanSides(n, 0);
+        for (size_t i = 0; i < n; ++i)
+            if (g.centre[i].x > 0.45 && g.centre[i].z > 0.15 && g.centre[i].z < 0.72)
+                chanSides[i] = g.centre[i].y >= 0.0 ? 1 : 2;
+        return std::pair{oc, ocean::measureOceanTransect(g, oc, elev, chanSides)};
+    };
+    const auto [ocIsland, fluxIsland] = runIslandCase(false);
+    const auto [ocBridged, fluxBridged] = runIslandCase(true);
+    require(ocIsland.diagnostics.gyreConverged && ocIsland.diagnostics.islandCount == 1
+                && ocIsland.diagnostics.gyreRelativeResidual < 1.0e-7,
+            "Gate A Godfrey island-rule BiCGSTAB converges cleanly with 1 detached island",
+            ocIsland.diagnostics.islandCount, ocIsland.diagnostics.gyreRelativeResidual);
+    require(std::abs(fluxIsland.volumeTransportM3S) > 1.0e5 && fluxBridged.wetEdges == 0,
+            "Gate A Godfrey island allows nonzero net barotropic throughflow that vanishes when bridged",
+            fluxIsland.volumeTransportM3S, double(fluxBridged.wetEdges));
+
+    // 1d: 1-vs-4 worker bit-exactness on ocean solve.
+    ocean::OceanState oc1 = ocOpen, oc4 = ocOpen;
+    oc1.oceanSalinity.clear(); oc4.oceanSalinity.clear();
+    core::Workers w4(4);
+    ocean::solveOcean(makeOceanInput(g, elevOpen, oc1, uniformPrecip), {}, nullptr);
+    ocean::solveOcean(makeOceanInput(g, elevOpen, oc4, uniformPrecip), {}, &w4);
+    bool sameCurr = oc1.oceanCurrent.size() == oc4.oceanCurrent.size();
+    for (size_t i = 0; sameCurr && i < oc1.oceanCurrent.size(); ++i)
+        sameCurr = oc1.oceanCurrent[i].x == oc4.oceanCurrent[i].x && oc1.oceanCurrent[i].y == oc4.oceanCurrent[i].y
+                   && oc1.oceanCurrent[i].z == oc4.oceanCurrent[i].z;
+    require(sameCurr && oc1.seaSurfaceTemp == oc4.seaSurfaceTemp
+                && oc1.oceanSalinity == oc4.oceanSalinity && oc1.oceanUpwelling == oc4.oceanUpwelling
+                && oc1.seaIce == oc4.seaIce,
+            "Gate A ocean BiCGSTAB + thermal/salt solve is 1-vs-4 worker bit-exact");
+    std::cout << "  [Gate A] Ocean PASS (closed=" << meanA << "/" << meanB << " kg/m^3, islandQ="
+              << (fluxIsland.volumeTransportM3S * 1e-6) << " Sv, iters=" << ocIsland.diagnostics.gyreIterations << ")\n";
+}
+
+// Probe 2 — Gate B: Directional orography (ridge vs flat plain + N-S vs E-W rotated ridges) & implicit diffusion.
+void probe2GateBOrographyAndDiffusion() {
+    // 2a: Subgrid ridge vs flat plain with IDENTICAL coarse mean elevation on SynopticGrid (L3) from TectonicGrid (L5).
+    const auto finePtr = std::make_shared<const grid::IcoGrid>(grid::makeIcoGrid(5));
+    const auto coarsePtr = std::make_shared<const grid::IcoGrid>(grid::makeIcoGrid(3));
+    const auto planPtr = grid::cachedRemapPlan(finePtr, coarsePtr);
+    const auto& plan = *planPtr;
+    const auto& fg = *finePtr;
+    const auto& cg = *coarsePtr;
+    const size_t nf = size_t(fg.cells), nc = size_t(cg.cells);
+
+    auto buildFineContinent = [&](bool withSubgridRidges) {
+        std::vector<float> hFine(nf, -2000.0f);
+        for (size_t i = 0; i < nf; ++i) {
+            const auto u = fg.centre[i];
+            const bool onLand = u.x > 0.25 && std::abs(u.y) < 0.65 && u.z > 0.40 && u.z < 0.85;
+            if (!onLand) continue;
+            hFine[i] = 1000.0f;
+            if (withSubgridRidges) {
+                const double lon = std::atan2(u.y, u.x);
+                // High-frequency N-S ridges oscillating strictly inside each coarse cell footprint.
+                hFine[i] = float(1000.0 + 1800.0 * std::sin(lon * 28.0));
+            }
+        }
+        // Project fine ridge heights so every coarse cell's area-weighted mean equals flatCoarse identically.
+        if (withSubgridRidges) {
+            std::vector<double> flatD(nf), flatCoarse(nc), meanFine(nf), meanCoarse(nc);
+            for (size_t i = 0; i < nf; ++i) {
+                const auto u = fg.centre[i];
+                const bool onLand = u.x > 0.25 && std::abs(u.y) < 0.65 && u.z > 0.40 && u.z < 0.85;
+                flatD[i] = onLand ? 1000.0 : -2000.0;
+                meanFine[i] = double(hFine[i]);
+            }
+            grid::remapAreaDensityRaw(plan.srcToDst, flatD, flatCoarse);
+            for (int iter = 0; iter < 8; ++iter) {
+                grid::remapAreaDensityRaw(plan.srcToDst, meanFine, meanCoarse);
+                std::vector<double> corr(nf, 0.0);
+                for (size_t c = 0; c < nc; ++c) {
+                    const double delta = flatCoarse[c] - meanCoarse[c];
+                    for (int32_t k = plan.srcToDst.rowOffsets[c]; k < plan.srcToDst.rowOffsets[c + 1]; ++k) {
+                        const size_t f = size_t(plan.srcToDst.srcCols[size_t(k)]);
+                        corr[f] += (plan.srcToDst.overlapAreaM2[size_t(k)] / plan.srcToDst.srcAreaM2[f]) * delta;
+                    }
+                }
+                for (size_t f = 0; f < nf; ++f) meanFine[f] += corr[f];
+            }
+            for (size_t f = 0; f < nf; ++f) hFine[f] = float(meanFine[f]);
+        }
+        return hFine;
+    };
+
+    const auto hFineFlat = buildFineContinent(false);
+    const auto hFineRidge = buildFineContinent(true);
+    std::vector<double> dFlat(nf), dRidge(nf), cFlat(nc), cRidge(nc);
+    for (size_t i = 0; i < nf; ++i) { dFlat[i] = hFineFlat[i]; dRidge[i] = hFineRidge[i]; }
+    grid::remapAreaDensityRaw(plan.srcToDst, dFlat, cFlat);
+    grid::remapAreaDensityRaw(plan.srcToDst, dRidge, cRidge);
+    double maxCoarseDiff = 0.0;
+    for (size_t i = 0; i < nc; ++i) maxCoarseDiff = std::max(maxCoarseDiff, std::abs(cFlat[i] - cRidge[i]));
+    require(maxCoarseDiff < 25.0, "Gate B subgrid ridge and flat plain share nearly identical coarse mean elevation", maxCoarseDiff);
+
+    const auto oroFlat = weather::buildDirectionalOrography(fg, hFineFlat, cg, &plan.srcToDst);
+    const auto oroRidge = weather::buildDirectionalOrography(fg, hFineRidge, cg, &plan.srcToDst);
+
+    auto runClimateOnCoarse = [&](const std::vector<double>& cElev, const std::vector<weather::DirectionalOrographyCell>& oro) {
+        planet::Planet p = planet::evolvePlanet(7, 0.0, 3);
+        p.mantle.omega = 7.292115e-5;
+        p.state.co2Bar = 4.0e-4; p.state.oxygenBar = 0.21;
+        p.ocean.surfaceWater = 1.0e18; p.ocean.seaLevel = 0.0; p.ocean.salinity = 35.0;
+        p.climate.surfaceKelvin = 288.0; p.state.boilingKelvin = 373.15; p.state.surfacePressurePa = 101325.0;
+        p.topography.elevation.resize(nc);
+        p.ocean.oceanWet.assign(nc, 0);
+        p.ocean.marinePoolLevel.assign(nc, ocean::DryWaterLevel);
+        p.hydrology.freshwaterLevel.assign(nc, float(ocean::DryWaterLevel));
+        for (size_t i = 0; i < nc; ++i) {
+            p.topography.elevation[i] = float(cElev[i]);
+            p.ocean.oceanWet[i] = cElev[i] < 0.0 ? 1 : 0;
+        }
+        auto ctx = planet::planetClimateContext(p);
+        ctx.orography = oro;
+        weather::updateMeanRain(ctx);
+        return p.climate.precipitation;
+    };
+    const auto rainFlat = runClimateOnCoarse(cFlat, oroFlat);
+    const auto rainRidge = runClimateOnCoarse(cFlat, oroRidge);
+    double maxRainDiff = 0.0, maxSubRelief = 0.0;
+    for (size_t i = 0; i < nc; ++i) {
+        if (cFlat[i] > 500.0) {
+            maxRainDiff = std::max(maxRainDiff, std::abs(double(rainRidge[i]) - double(rainFlat[i])));
+            maxSubRelief = std::max(maxSubRelief, double(oroRidge[i].subgridReliefM));
+        }
+    }
+    require(maxSubRelief > 400.0 && maxRainDiff > 0.08,
+            "Gate B subgrid ridge alters precipitation vs identical-mean flat plain", maxSubRelief, maxRainDiff);
+
+    // 2b: Two orthogonally rotated ridges (N-S vs E-W) with identical elevation histogram under mid-lat westerlies.
+    const grid::IcoGrid g4 = grid::makeIcoGrid(4);
+    const size_t n4 = size_t(g4.cells);
+    auto runRotatedRidge = [&](bool northSouth) {
+        planet::Planet p = planet::evolvePlanet(9, 0.0, 4);
+        p.mantle.omega = 7.292115e-5; // modern 24h rotation -> westerly belt at 43°N
+        p.state.co2Bar = 4.0e-4; p.state.oxygenBar = 0.21;
+        p.ocean.surfaceWater = 1.0e18; p.ocean.seaLevel = 0.0; p.ocean.salinity = 35.0;
+        p.climate.surfaceKelvin = 288.0; p.state.boilingKelvin = 373.15; p.state.surfacePressurePa = 101325.0;
+        p.topography.elevation.assign(n4, -2000.0f);
+        p.ocean.oceanWet.assign(n4, 1);
+        p.ocean.marinePoolLevel.assign(n4, ocean::DryWaterLevel);
+        p.hydrology.freshwaterLevel.assign(n4, float(ocean::DryWaterLevel));
+        const geometry::Vec3 center = normalized(geometry::Vec3{std::cos(0.75), 0.0, std::sin(0.75)}); // 43°N westerlies
+        const auto fr = geometry::geographicFrame(center);
+        const geometry::Vec3 east = fr.first, north = fr.second;
+        for (size_t i = 0; i < n4; ++i) {
+            if (dot(g4.centre[i], center) < 0.5) continue;
+            const geometry::Vec3 d = g4.centre[i] - center;
+            const double xE = dot(d, east), yN = dot(d, north);
+            if (xE > -0.22 && xE < 0.32 && std::abs(yN) < 0.30) {
+                p.ocean.oceanWet[i] = 0;
+                const double across = northSouth ? xE : yN;
+                const double along = northSouth ? yN : xE;
+                const double ridge = (std::abs(along) < 0.24) ? 3500.0 * std::exp(-(across * across) / (0.05 * 0.05)) : 0.0;
+                p.topography.elevation[i] = float(200.0 + ridge);
+            }
+        }
+        const auto oro = weather::buildDirectionalOrography(g4, p.topography.elevation, g4);
+        auto ctx = planet::planetClimateContext(p);
+        ctx.orography = oro;
+        weather::updateMeanRain(ctx);
+        double leeSum = 0.0, leeArea = 0.0, windwardSum = 0.0, windwardArea = 0.0, crestBlockSum = 0.0, crestN = 0.0;
+        for (size_t i = 0; i < n4; ++i) {
+            if (dot(g4.centre[i], center) < 0.5) continue;
+            const geometry::Vec3 d = g4.centre[i] - center;
+            const double xE = dot(d, east), yN = dot(d, north);
+            if (xE > 0.08 && xE < 0.24 && std::abs(yN) < 0.20 && !p.ocean.oceanWet[i] && p.topography.elevation[i] < 600.0f) {
+                leeSum += g4.area[i] * double(p.climate.precipitation[i]);
+                leeArea += g4.area[i];
+            }
+            if (xE > -0.16 && xE <= 0.0 && std::abs(yN) < 0.20 && !p.ocean.oceanWet[i]) {
+                windwardSum += g4.area[i] * double(p.climate.precipitation[i]);
+                windwardArea += g4.area[i];
+            }
+            if (p.topography.elevation[i] > 2000.0f) {
+                crestBlockSum += weather::directionalRidgeBlocking(oro[i], east);
+                crestN += 1.0;
+            }
+        }
+        return std::array<double, 3>{
+            leeArea > 0.0 ? leeSum / leeArea : 0.0,
+            windwardArea > 0.0 ? windwardSum / windwardArea : 0.0,
+            crestN > 0.0 ? crestBlockSum / crestN : 1.0,
+        };
+    };
+    const auto ns = runRotatedRidge(true);
+    const auto ew = runRotatedRidge(false);
+    const double asymNS = ns[1] / std::max(1e-9, ns[0]);
+    const double asymEW = ew[1] / std::max(1e-9, ew[0]);
+    require(ns[2] > ew[2] + 0.35 && asymNS > asymEW * 1.15 && ns[0] < ew[0] * 0.90,
+            "Gate B N-S ridge blocks zonal wind & produces stronger windward/leeward rain-shadow contrast than rotated E-W ridge",
+            asymNS, asymEW);
+
+    // 2c: Implicit moisture diffusion mass conservation, positivity, no CFL cap & 1v4 bit-exactness.
+    std::vector<float> m1(nf, 0.0f);
+    m1[0] = 100.0f;
+    const double massBefore = 100.0 * fg.area[0];
+    std::vector<float> m4 = m1;
+    const double hugeTau = 2.0e11; // m^2 (~630 km sigma, >> explicit CFL on L5)
+    core::Workers w4(4);
+    weather::diffuseMoistureImplicit(fg, m1, hugeTau, nullptr);
+    weather::diffuseMoistureImplicit(fg, m4, hugeTau, &w4);
+    double massAfter = 0.0, minV = 1e9, maxV = 0.0;
+    for (size_t i = 0; i < nf; ++i) {
+        massAfter += double(m1[i]) * fg.area[i];
+        minV = std::min(minV, double(m1[i]));
+        maxV = std::max(maxV, double(m1[i]));
+    }
+    require(m1 == m4 && minV >= 0.0 && maxV < 50.0 && std::abs(massAfter - massBefore) / massBefore < 1.0e-5,
+            "Gate B implicit moisture diffusion conserves mass, obeys max principle & is 1v4 bit-exact",
+            std::abs(massAfter - massBefore) / massBefore, maxV);
+    std::cout << "  [Gate B] Orography+ImplicitDiffusion PASS (subRelief=" << maxSubRelief << " m, NS/EW block="
+              << ns[2] << "/" << ew[2] << ", windward/lee asym=" << asymNS << " vs " << asymEW << ")\n";
+}
+
+// Probe 3 — Spatial reactive basalt/Ca memory, warm vs cold kinetics, commit-only debit, checkpoint v28.
+void probe3SpatialBasaltWeathering() {
+    auto makeOceanBasaltWorld = [&](bool warmStockOnly) {
+        planet::Planet p = planet::evolvePlanet(11, 0.0, 3);
+        const size_t n = size_t(p.grid->cells);
+        p.ocean.surfaceWater = 1.4e18; p.ocean.seaLevel = 0.0; p.ocean.salinity = 35.0;
+        p.climate.surfaceKelvin = 292.0; p.state.boilingKelvin = 373.15; p.state.surfacePressurePa = 101325.0;
+        p.state.co2Bar = 0.1; p.state.ridgeMagmaKm3Yr = 0.0; p.state.lithosphereM = 40'000.0;
+        p.lid.solidLid.assign(n, 40'000.0f);
+        p.topography.elevation.assign(n, -25.0f); // shallow shelves so bottom T tracks surface T strongly
+        p.ocean.oceanWet.assign(n, 1);
+        p.ocean.marinePoolLevel.assign(n, ocean::DryWaterLevel);
+        p.hydrology.freshwaterLevel.assign(n, float(ocean::DryWaterLevel));
+        p.crust.magmaShare.assign(n, 0.0f);
+        p.crust.felsic.assign(n, 0.0);
+        p.crust.sediment.assign(n, 0.0);
+        p.crust.basaltSediment.assign(n, 0.0);
+        p.climate.temperature.resize(n);
+        p.climate.precipitation.assign(n, 1.0f);
+        p.carbon.reactiveSeafloorCaCellMol.assign(n, 0.0);
+        std::vector<size_t> targetCells;
+        for (size_t i = 0; i < n; ++i) {
+            p.crust.basalt[i] = 7000.0 * p.grid->area[i];
+            const bool eqWarm = std::abs(p.grid->centre[i].z) < 0.35;
+            p.climate.temperature[i] = eqWarm ? 315.0f : 275.0f;
+            if (warmStockOnly == eqWarm) targetCells.push_back(i);
+        }
+        const double totalStock = 5.0e18;
+        for (size_t idx : targetCells) p.carbon.reactiveSeafloorCaCellMol[idx] = totalStock / double(targetCells.size());
+        p.carbon.reactiveSeafloorCaMol = totalStock;
+        p.carbon.silicateCalciumMol = 1.0e23;
+        p.carbon.calciumInventoryMol = 1.0e23;
+        p.carbon.dissolvedCalciumMol = 0.0;
+        p.carbon.carbonateMol = 0.0;
+        p.carbon.mantleMol = 1.0e22;
+        p.carbon.inventoryMol = carbon::atmosphericCarbonMol(planet::planetCarbonView(p)) + p.carbon.mantleMol;
+        return p;
+    };
+
+    planet::Planet pWarm = makeOceanBasaltWorld(true);
+    planet::Planet pCold = makeOceanBasaltWorld(false);
+    const auto cacheWarm = carbon::prepareCarbonWeathering(planet::planetCarbonView(pWarm));
+    const auto cacheCold = carbon::prepareCarbonWeathering(planet::planetCarbonView(pCold));
+    const auto stepWarm = carbon::stepCarbonWeathering(cacheWarm, pWarm.carbon.reactiveSeafloorCaMol, 10'000.0, 7.2, 5.0e5);
+    const auto stepCold = carbon::stepCarbonWeathering(cacheCold, pCold.carbon.reactiveSeafloorCaMol, 10'000.0, 7.2, 5.0e5);
+    require(stepWarm.marineMol > 3.0 * stepCold.marineMol,
+            "Spatial basalt weathering separates warm-only vs cold-only reactive stocks (>3x Arrhenius contrast)",
+            stepWarm.marineMol, stepCold.marineMol);
+
+    // Commit-only debit + exact conservation + spatial depletion tracking.
+    auto ctxWarm = planet::planetCarbonContext(pWarm);
+    carbon::stepCarbon(ctxWarm, 2.0e6, nullptr);
+    double cellSum = 0.0;
+    for (double v : pWarm.carbon.reactiveSeafloorCaCellMol) cellSum += v;
+    require(carbon::carbonBudgetError(planet::planetCarbonView(pWarm)) < 1.0e-12
+                && carbon::calciumBudgetError(planet::planetCarbonView(pWarm)) < 1.0e-12,
+            "Spatial stepCarbon conserves C and Ca to <1e-12");
+    require(std::abs(cellSum - pWarm.carbon.reactiveSeafloorCaMol) <= 1.0e-12 * std::max(1.0, cellSum),
+            "Sum of per-cell reactive basalt stock matches scalar reactiveSeafloorCaMol identically",
+            cellSum, pWarm.carbon.reactiveSeafloorCaMol);
+
+    // Live SlabCarbonLedger subduction recycling scales per-cell reactive seafloor Ca even for tiny sinkFrac <= 1e-6.
+    const double preSubScalar = pWarm.carbon.reactiveSeafloorCaMol;
+    tectonics::SlabCarbonLedger subLedger{
+        &pWarm.carbon.carbonateMol, &pWarm.carbon.slabMol, &pWarm.carbon.mantleMol,
+        &pWarm.carbon.reactiveSeafloorCaMol, &pWarm.carbon.silicateCalciumMol,
+        &pWarm.state.co2Bar, pWarm.state.oxygenBar, 0.0,
+        &pWarm.state.surfacePressurePa, &pWarm.state.boilingKelvin,
+        nullptr, &pWarm.carbon.reactiveSeafloorCaCellMol,
+    };
+    carbon::applySubductionCarbon(subLedger, {.sinkingFraction = 1.0e-7, .drainedFraction = 0.0});
+    double postSubCellSum = 0.0;
+    for (double v : pWarm.carbon.reactiveSeafloorCaCellMol) postSubCellSum += v;
+    require(std::abs(postSubCellSum - pWarm.carbon.reactiveSeafloorCaMol) <= 1.0e-12 * preSubScalar
+                && std::abs(postSubCellSum - preSubScalar * (1.0 - 1.0e-7)) <= 1.0e-12 * preSubScalar,
+            "applySubductionCarbon scales reactiveSeafloorCaCellMol in lockstep with reactiveSeafloorCaMol",
+            postSubCellSum, pWarm.carbon.reactiveSeafloorCaMol);
+
+    // Checkpoint v28 bit-exact round-trip of spatial reactiveSeafloorCaCellMol.
+    const auto bytes = planet::serializePlanet(pWarm);
+    const auto hdr = planet::peekCheckpoint(bytes);
+    const auto loaded = planet::deserializePlanet(bytes);
+    require(hdr.has_value() && hdr->schemaVersion == 28 && loaded.has_value()
+                && loaded->carbon.reactiveSeafloorCaCellMol == pWarm.carbon.reactiveSeafloorCaCellMol,
+            "Checkpoint v28 round-trips reactiveSeafloorCaCellMol bit-identically",
+            hdr ? double(hdr->schemaVersion) : -1.0);
+    std::cout << "  [Carbon] SpatialBasalt PASS (warm/cold ratio=" << (stepWarm.marineMol / stepCold.marineMol)
+              << "x, schema=v" << hdr->schemaVersion << ")\n";
+}
+
+// Probe 4 — FlexuralSolver GMG-PCG resolution-bounded iterations across L3/L4/L5 + 1v4 bit-exactness.
+void probe4FlexuralMultigrid() {
+    constexpr double E = 70.0e9, Nu = 0.25, Te = 30'000.0, RhoM = 3300.0;
+    const double dFlex = E * Te * Te * Te / (12.0 * (1.0 - Nu * Nu));
+    const double rNorm = dFlex / (RhoM * physics::Gravity);
+    auto legendreP = [](int l, double z) {
+        double p0 = 1.0, p1 = z;
+        for (int k = 2; k <= l; ++k) {
+            const double pk = ((2 * k - 1) * z * p1 - (k - 1) * p0) / k;
+            p0 = p1; p1 = pk;
+        }
+        return p1;
+    };
+
+    int iters[3] = {};
+    for (int idx = 0; idx < 3; ++idx) {
+        const int level = 3 + idx;
+        const grid::IcoGrid g = grid::makeIcoGrid(level);
+        const size_t n = size_t(g.cells);
+        std::vector<double> rhs(n), kNorm(n, 1.0), rig(n, rNorm * 64.0), sol(n, 0.0);
+        for (size_t i = 0; i < n; ++i)
+            rhs[i] = 1000.0 * (legendreP(6, g.centre[i].z) + 0.5 * legendreP(10, g.centre[i].x));
+        isostasy::FlexWorkspace ws{};
+        const auto st = isostasy::solveFlexuralPlate(g, ws, sol, rhs, kNorm, rig, {}, false, nullptr);
+        require(st.converged && st.relativeResidual < 1.0e-7 && st.iterations <= 24,
+                "GMG-PCG flexure converges in bounded iterations across L3/L4/L5",
+                double(st.iterations), st.relativeResidual);
+        iters[idx] = st.iterations;
+
+        if (level == 5) {
+            std::vector<double> sol4(n, 0.0);
+            isostasy::FlexWorkspace ws4{};
+            core::Workers w4(4);
+            const auto st4 = isostasy::solveFlexuralPlate(g, ws4, sol4, rhs, kNorm, rig, {}, false, &w4);
+            require(st4.converged && sol == sol4 && st4.iterations == st.iterations,
+                    "GMG-PCG flexure is 1-vs-4 worker bit-exact on L5");
+        }
+    }
+    std::cout << "  [Flexure] GMG-PCG PASS (iters L3=" << iters[0] << " L4=" << iters[1] << " L5=" << iters[2]
+              << ", 1v4 bit-exact)\n";
+}
+
+// Probe 5 — Glaciology unconditionally stable IMEX/implicit SIA: Bueler dome, large-dt, dt vs 2*dt/2, calving, 1v4.
+void probe5GlaciologyImplicitSia() {
+    const grid::IcoGrid g = grid::makeIcoGrid(4);
+    const size_t n = size_t(g.cells);
+    std::vector<float> bed(n, 500.0f);
+    std::vector<uint8_t> dryMask(n, 0u);
+    std::vector<double> surfT(n, 260.0), geoQ(n, 0.06), warmF(n, 0.0);
+    size_t apex = 0;
+    for (size_t i = 0; i < n; ++i) if (g.centre[i].z > g.centre[apex].z) apex = i;
+
+    auto runDome = [&](double totalDt, int chunks, core::Workers* workers) {
+        std::vector<double> h(n, 0.0);
+        h[apex] = 3500.0;
+        std::vector<float> flux(n, 0.0f);
+        glaciology::ShallowIceScratch sc{};
+        for (int c = 0; c < chunks; ++c)
+            glaciology::stepShallowIceFlow(g, bed, dryMask, -1000.0, surfT, geoQ, h, flux,
+                                           totalDt / double(chunks), sc, workers, warmF);
+        return h;
+    };
+
+    // 5a: Huge dt = 2,000,000 yr (orders of magnitude beyond explicit CFL) stays unconditionally stable & conservative.
+    const auto hHuge = runDome(2.0e6, 1, nullptr);
+    const double initVol = 3500.0 * g.area[apex];
+    double volHuge = 0.0, minH = 1e9, maxNb = 0.0;
+    for (size_t i = 0; i < n; ++i) {
+        require(std::isfinite(hHuge[i]) && hHuge[i] >= 0.0, "Implicit SIA stays finite and non-negative at dt=2 Myr");
+        volHuge += hHuge[i] * g.area[i];
+        minH = std::min(minH, hHuge[i]);
+    }
+    for (uint8_t k = 0; k < g.degree[apex]; ++k) maxNb = std::max(maxNb, hHuge[size_t(g.neighbors[apex][k])]);
+    require(std::abs(volHuge - initVol) < 1.0e-12 * initVol && hHuge[apex] >= maxNb,
+            "Implicit SIA conserves volume (<1e-12) and remains monotonic at extreme dt=2 Myr",
+            std::abs(volHuge - initVol) / initVol, hHuge[apex] - maxNb);
+
+    // 5b: Temporal convergence: dt vs 2*(dt/2) vs 16*(dt/16) against 64-step reference on 40 kyr Bueler dome.
+    const auto h1 = runDome(40'000.0, 1, nullptr);
+    const auto h2 = runDome(40'000.0, 2, nullptr);
+    const auto h16 = runDome(40'000.0, 16, nullptr);
+    const auto h64 = runDome(40'000.0, 64, nullptr);
+    const double err1 = std::abs(h1[apex] - h64[apex]) / h64[apex];
+    const double err2 = std::abs(h2[apex] - h64[apex]) / h64[apex];
+    const double err16 = std::abs(h16[apex] - h64[apex]) / h64[apex];
+    require(err1 < 0.03 && err2 < 0.03 && err16 < 0.005 && err16 < err1,
+            "Implicit SIA converges cleanly under timestep refinement (dt -> 2*dt/2 -> 16*dt/16 -> 64*dt/64)", err1, err16);
+
+    // 5c: Calving mass conservation (<1e-12) + 1v4 bit-exactness.
+    std::vector<uint8_t> coastMask(n, 0u);
+    std::vector<float> coastBed(n, 200.0f);
+    for (size_t i = 0; i < n; ++i) {
+        if (g.centre[i].z < 0.88) { coastMask[i] = 1u; coastBed[i] = -1000.0f; }
+    }
+    std::vector<double> hc1(n, 0.0), hc4(n, 0.0);
+    for (size_t i = 0; i < n; ++i) if (!coastMask[i]) hc1[i] = hc4[i] = 2500.0;
+    double calvInitVol = 0.0;
+    for (size_t i = 0; i < n; ++i) calvInitVol += hc1[i] * g.area[i];
+    std::vector<float> f1(n, 0.0f), f4(n, 0.0f);
+    glaciology::ShallowIceScratch sc1{}, sc4{};
+    core::Workers w4(4);
+    const auto res1 = glaciology::stepShallowIceFlow(g, coastBed, coastMask, 0.0, surfT, geoQ, hc1, f1, 50'000.0, sc1, nullptr, warmF);
+    const auto res4 = glaciology::stepShallowIceFlow(g, coastBed, coastMask, 0.0, surfT, geoQ, hc4, f4, 50'000.0, sc4, &w4, warmF);
+    double remVol = 0.0;
+    for (size_t i = 0; i < n; ++i) remVol += hc1[i] * g.area[i];
+    require(res1.calvedIceVolM3 > 0.0 && std::abs((remVol + res1.calvedIceVolM3) - calvInitVol) < 1.0e-12 * calvInitVol,
+            "Implicit SIA conserves grounded ice + calved volume to <1e-12",
+            std::abs((remVol + res1.calvedIceVolM3) - calvInitVol) / calvInitVol, res1.calvedIceVolM3);
+    require(hc1 == hc4 && res1.calvedIceVolM3 == res4.calvedIceVolM3,
+            "Implicit SIA calving solve is 1-vs-4 worker bit-exact");
+    std::cout << "  [Glaciology] ImplicitSIA PASS (2Myr apex=" << hHuge[apex] << " m, dt/2dt err="
+              << (100.0 * err1) << "%/" << (100.0 * err2) << "%, calved=" << (res1.calvedIceVolM3 * 1e-12) << "e12 m^3)\n";
+}
+
+} // namespace
+
+void testMultiResPreGatesContracts() {
+    probe1GateAOcean();
+    probe2GateBOrographyAndDiffusion();
+    probe3SpatialBasaltWeathering();
+    probe4FlexuralMultigrid();
+    probe5GlaciologyImplicitSia();
+}
