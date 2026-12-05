@@ -30,8 +30,21 @@ ArcMelt arcMelt(tectonics::ArcSupply arc, double potentialKelvin, double surface
         const double roofM = std::max(std::min(lidM, petrology::ArcDecouplingDepthM), crustM);
         const double apertureM = petrology::ArcDepthM - roofM;
         if (apertureM <= 0.0) return {};
-        const double dipRad = arc.dipLengthMYears > 0.0 ? (arc.dipLengthMYears / arc.activeLengthMYears) : 0.0;
-        const petrology::ArcCornerFlow flow = petrology::arcCornerFlow(apertureM, arc.sweptAreaM2, arc.activeLengthMYears, dipRad);
+        // Distinguish the trench-to-arc chord dip (arc.dipLengthMYears / activeLengthMYears,
+        // ~23.7 deg baseline; Syracuse & Abers 2006) from the steeper sub-arc mantle-wedge dip
+        // angle of a curved slab tangent to the trench (min(72 deg, 2 * chordDip) ≈ 47.5 deg;
+        // Lallemand et al. 2005) while retaining the full trench-to-arc advection-diffusion path
+        // length H_arc / sin(chordDip) for England & Wilkins (2004) Eq. A47.
+        const double chordDipRad = arc.dipLengthMYears > 0.0
+            ? std::clamp(arc.dipLengthMYears / arc.activeLengthMYears,
+                         petrology::SlabMinDipRad, petrology::SlabMaxDipRad)
+            : petrology::SlabDefaultDipRad;
+        const double wedgeDipRad = petrology::subArcWedgeDipRad(chordDipRad);
+        const double arcPathM = (chordDipRad == petrology::SlabDefaultDipRad)
+            ? petrology::SlabArcPathM
+            : (petrology::SlabArcDepthM / core::exact::sin(chordDipRad));
+        const petrology::ArcCornerFlow flow = petrology::arcCornerFlow(
+            apertureM, arc.sweptAreaM2, arc.activeLengthMYears, wedgeDipRad, arcPathM);
         if (flow.solidM3 <= 0.0) return {};
         const double sourceKg = petrology::MantleDensity * flow.solidM3;
         const double coreDepthM = roofM + flow.coreDepthM;

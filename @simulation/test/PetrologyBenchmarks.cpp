@@ -102,14 +102,32 @@ void checkKatzPeridotiteAndArcPetrology() {
     requireNear(wFast.thermalShare, 1.0, 1.0e-6, "England04 45deg supercritical thermalShare");
     const auto wSlow = petrology::arcCornerFlow(30'000.0, 0.05 * 1.0e10, 1.0e10, dip45);
     requireNear(wSlow.thermalShare, 0.818179, 5.0e-4, "England04 45deg 5cm/yr thermalShare");
-    // Wave 7 lock: default dipRad == 0 must match SlabDefaultDipRad bit-exact (no 2x atan2 bug).
+    // Circular-arc sub-arc mantle-wedge tangent dip (Syracuse & Abers 2006; Lallemand et al. 2005):
+    // trench-to-arc chord dip 23.73 deg maps to 47.46 deg sub-arc tangent over 248.5 km slab path
+    // (v_c = 7.04 cm/yr), matching default arcCornerFlow(..., 0.0) bit-exact.
+    requireNear(petrology::subArcWedgeDipRad(petrology::SlabDefaultDipRad),
+                2.0 * petrology::SlabDefaultDipRad, 1.0e-12, "Syracuse06 circular-arc terminal tangent dip");
+    requireNear(petrology::subArcWedgeDipRad(petrology::SlabMaxDipRad),
+                petrology::SlabMaxDipRad, 1.0e-12, "Lallemand05 72deg sub-arc dip cap");
     const auto wDefZero = petrology::arcCornerFlow(30'000.0, 0.05 * 1.0e10, 1.0e10, 0.0);
-    const auto wDefExp = petrology::arcCornerFlow(30'000.0, 0.05 * 1.0e10, 1.0e10, petrology::SlabDefaultDipRad);
+    const auto wDefExp = petrology::arcCornerFlow(
+        30'000.0, 0.05 * 1.0e10, 1.0e10,
+        petrology::subArcWedgeDipRad(petrology::SlabDefaultDipRad), petrology::SlabArcPathM);
     require(wDefZero.solidM3 == wDefExp.solidM3 && wDefZero.coreDepthM == wDefExp.coreDepthM
             && wDefZero.thermalShare == wDefExp.thermalShare,
-            "England & Wilkins (2004): default arcCornerFlow dip matches SlabDefaultDipRad bit-exact");
-    require(wDefZero.thermalShare < wSlow.thermalShare,
-            "shallow default dip (23.7 deg) has higher critical speed and lower thermalShare than 45 deg slab");
+            "England & Wilkins (2004): default arcCornerFlow matches circular-arc terminal tangent bit-exact");
+    const auto wDefFast = petrology::arcCornerFlow(50'000.0, 0.08 * 1.0e10, 1.0e10);
+    requireNear(wDefFast.thermalShare, 1.0, 1.0e-12, "England04 baseline 8cm/yr supercritical thermalShare");
+    const double shallowChord = petrology::SlabMinDipRad; // 20 deg chord -> 40 deg tangent, 292.4 km path
+    const double steepChord = 35.0 * (std::numbers::pi / 180.0); // 35 deg chord -> 70 deg tangent, 174.3 km path
+    const auto wCurvedShallow = petrology::arcCornerFlow(
+        30'000.0, 0.05 * 1.0e10, 1.0e10,
+        petrology::subArcWedgeDipRad(shallowChord), petrology::SlabArcDepthM / core::exact::sin(shallowChord));
+    const auto wCurvedSteep = petrology::arcCornerFlow(
+        30'000.0, 0.05 * 1.0e10, 1.0e10,
+        petrology::subArcWedgeDipRad(steepChord), petrology::SlabArcDepthM / core::exact::sin(steepChord));
+    require(wCurvedShallow.thermalShare < wCurvedSteep.thermalShare,
+            "steeper curved slab has lower critical speed and hotter sub-arc wedge than shallow 20 deg slab");
 }
 
 void checkVolatilesHydrationAndDehydration() {

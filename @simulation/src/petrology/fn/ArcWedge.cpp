@@ -50,22 +50,32 @@ CornerShape computeCornerShape(double dip, double arcPathM) {
 }
 
 const CornerShape& defaultCornerShape() {
-    static const CornerShape shape = computeCornerShape(SlabDefaultDipRad, SlabArcPathM);
+    static const CornerShape shape = computeCornerShape(subArcWedgeDipRad(SlabDefaultDipRad), SlabArcPathM);
     return shape;
 }
 
 } // namespace
 
-ArcCornerFlow arcCornerFlow(double apertureM, double sweptAreaM2, double activeLengthMYears, double dipRad) {
+double subArcWedgeDipRad(double chordDipRad) {
+    const double chord = (chordDipRad > 0.0 && std::isfinite(chordDipRad))
+        ? std::clamp(chordDipRad, SlabMinDipRad, SlabMaxDipRad)
+        : SlabDefaultDipRad;
+    return std::min(SlabMaxDipRad, 2.0 * chord);
+}
+
+ArcCornerFlow arcCornerFlow(double apertureM, double sweptAreaM2, double activeLengthMYears,
+                            double dipRad, double arcPathM) {
     if (!(apertureM > 0.0 && sweptAreaM2 > 0.0 && activeLengthMYears > 0.0) ||
         !std::isfinite(apertureM) || !std::isfinite(sweptAreaM2) || !std::isfinite(activeLengthMYears)) return {};
     const CornerShape shape = (dipRad > 0.0 && std::isfinite(dipRad))
         ? [&] {
             const double clampedDip = std::clamp(dipRad, SlabMinDipRad, SlabMaxDipRad);
-            const double arcPathM = (clampedDip == SlabDefaultDipRad)
-                ? SlabArcPathM
-                : (SlabArcDepthM / core::exact::sin(clampedDip));
-            return computeCornerShape(clampedDip, arcPathM);
+            const double pathM = (arcPathM > 0.0 && std::isfinite(arcPathM))
+                ? arcPathM
+                : ((clampedDip == SlabDefaultDipRad)
+                       ? SlabArcPathM
+                       : (SlabArcDepthM / core::exact::sin(clampedDip)));
+            return computeCornerShape(clampedDip, pathM);
         }()
         : defaultCornerShape();
     const double speedMPerYear = sweptAreaM2 / activeLengthMYears;
