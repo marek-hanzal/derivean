@@ -266,9 +266,15 @@ void handleInputEvent(InputState& in, const SDL_Event& ev, SDL_Window* window,
     }
 }
 
-derivean::Command buildEngineCommand(InputState& in, double dt, bool flying) {
+derivean::Command buildEngineCommand(InputState& in, double dt, bool flying,
+                                     std::optional<double> calendarDt) {
     derivean::Command cmd{};
-    cmd.elapsed = std::clamp(dt, 0.001, 0.1);
+    cmd.elapsed = std::clamp(dt, 0.001, derivean::MaxPhysicsStepSeconds);
+    if (calendarDt) {
+        cmd.calendarElapsed = (std::isfinite(*calendarDt) && *calendarDt > 0.0)
+            ? std::min(*calendarDt, derivean::MaxCalendarStepSeconds)
+            : 0.0;
+    }
     cmd.active = !in.menuOpen && !in.globeOpen;
     cmd.radius = in.brushRadius;
     cmd.shape = in.brushShape;

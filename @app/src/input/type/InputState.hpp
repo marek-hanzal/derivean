@@ -70,7 +70,9 @@ void handleInputEvent(InputState& in, const SDL_Event& ev, SDL_Window* window,
                       bool canCloseMenu = true);
 
 // Polls continuous keyboard state and emits one authoritative `@engine::Command` matching original WorldControls 1:1.
-derivean::Command buildEngineCommand(InputState& in, double dt, bool flying);
+// `dt` is the bounded physics step; optional `calendarDt` supplies the exact 1x wall-clock Day-Time delta.
+derivean::Command buildEngineCommand(InputState& in, double dt, bool flying,
+                                     std::optional<double> calendarDt = std::nullopt);
 
 // Projects observer yaw smoothly across ENU tangent basis changes (polar parallel transport & globe teleport; DREV-034).
 float reprojectYaw(float yaw, const derivean::Position& prevEast, const derivean::Position& prevSouth,

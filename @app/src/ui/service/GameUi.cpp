@@ -147,12 +147,14 @@ bool GameUi::init(SDL_GPUDevice* device, SDL_GPUTextureFormat swapchainFormat, u
 
     bindClick("btn-resume", [this] { if (callbacks_.onResume) callbacks_.onResume(); });
     bindClick("btn-seed-rand", [this] {
-        uint64_t x = stagedSeed_ ^ uint64_t(sys_.GetElapsedTime() * 1e6) ^ 0x9e3779b97f4a7c15ULL;
+        uint64_t x = worldForm_.stagedSeed ^ uint64_t(sys_.GetElapsedTime() * 1e6) ^ 0x9e3779b97f4a7c15ULL;
         x = (x ^ (x >> 30)) * 0xbf58476d1ce4e5b9ULL;
         x = (x ^ (x >> 27)) * 0x94d049bb133111ebULL;
-        stagedSeed_ = ((x ^ (x >> 31)) & 0xFFFFFFULL);
-        if (stagedSeed_ == 0) stagedSeed_ = 1;
-        setInputValue("input-seed", std::to_string(stagedSeed_));
+        uint64_t nextSeed = ((x ^ (x >> 31)) & 0xFFFFFFULL);
+        if (nextSeed == 0) nextSeed = 1;
+        applyWorldFormSeed(worldForm_, nextSeed);
+        setInputValue("input-seed", std::to_string(worldForm_.stagedSeed));
+        syncWorldFormErrors();
     });
     bindClick("btn-age-100m", [this] { applyAgePreset(100.0e6); });
     bindClick("btn-age-500m", [this] { applyAgePreset(500.0e6); });
@@ -164,12 +166,27 @@ bool GameUi::init(SDL_GPUDevice* device, SDL_GPUTextureFormat swapchainFormat, u
         std::snprintf(id, sizeof(id), "btn-saved-world-%zu", i);
         bindClick(id, [this, i] {
             if (i < savedWorldCount_ && callbacks_.onResumeSavedWorld) {
+                worldForm_.seedError.clear();
+                worldForm_.ageError.clear();
+                syncWorldFormErrors();
                 callbacks_.onResumeSavedWorld(savedWorlds_[i].seed, savedWorlds_[i].latestAgeYears);
             }
         });
     }
     bindEnter("input-seed", [this] { submitWorldInputs(); });
     bindEnter("input-age", [this] { submitWorldInputs(); });
+    bindChange("input-seed", [this] {
+        onWorldFormSeedChanged(worldForm_, getInputValue("input-seed"));
+        syncWorldFormErrors();
+    });
+    bindChange("input-age", [this] {
+        if (const auto parsed = onWorldFormAgeChanged(worldForm_, getInputValue("input-age"))) {
+            updateAgePresetButtons(*parsed);
+        } else {
+            updateAgePresetButtons(-1.0);
+        }
+        syncWorldFormErrors();
+    });
     bindClick("btn-season-spring", [this] { if (callbacks_.onJumpToSeasonDay) callbacks_.onJumpToSeasonDay(80.0); });
     bindClick("btn-season-summer", [this] { if (callbacks_.onJumpToSeasonDay) callbacks_.onJumpToSeasonDay(172.0); });
     bindClick("btn-season-autumn", [this] { if (callbacks_.onJumpToSeasonDay) callbacks_.onJumpToSeasonDay(266.0); });
@@ -266,6 +283,8 @@ void GameUi::destroy() {
     classCache_.clear();
     visCache_.clear();
     activeCache_.clear();
+    invalidCache_.clear();
+    worldForm_ = {};
     lastScaleBarDp_ = -1.0;
     lastLegendLens_ = -1;
     lastEvoRefresh_ = -1.0;
@@ -311,6 +330,15 @@ void GameUi::bindEnter(const char* id, std::function<void()> fn) {
     }
 }
 
+void GameUi::bindChange(const char* id, std::function<void()> fn) {
+    if (!doc_) return;
+    if (auto* el = doc_->GetElementById(id)) {
+        auto listener = std::make_unique<EventFnListener>([f = std::move(fn)](Rml::Event&) { if (f) f(); });
+        el->AddEventListener(Rml::EventId::Change, listener.get());
+        listeners_.push_back(std::move(listener));
+    }
+}
+
 void GameUi::setInputValue(const char* id, const std::string& val) {
     if (!doc_) return;
     if (auto* inp = dynamic_cast<Rml::ElementFormControlInput*>(doc_->GetElementById(id))) {
@@ -327,9 +355,10 @@ std::string GameUi::getInputValue(const char* id) const {
 }
 
 void GameUi::applyAgePreset(double ageYears) {
-    stagedAge_ = std::clamp(ageYears, kMinWorldAgeYears, kMaxWorldAgeYears);
-    setInputValue("input-age", formatEpochLabel(stagedAge_));
-    updateAgePresetButtons(stagedAge_);
+    applyWorldFormAgePreset(worldForm_, ageYears);
+    setInputValue("input-age", formatEpochLabel(worldForm_.stagedAgeYears));
+    updateAgePresetButtons(worldForm_.stagedAgeYears);
+    syncWorldFormErrors();
 }
 
 void GameUi::updateAgePresetButtons(double ageYears) {
@@ -337,6 +366,18 @@ void GameUi::updateAgePresetButtons(double ageYears) {
     setActiveClass("btn-age-500m", std::abs(ageYears - 500.0e6) < 1.0e5);
     setActiveClass("btn-age-1g", std::abs(ageYears - 1.0e9) < 1.0e6);
     setActiveClass("btn-age-46g", std::abs(ageYears - 4.6e9) < 1.0e6);
+}
+
+void GameUi::syncWorldFormErrors() {
+    const bool hasSeedErr = !worldForm_.seedError.empty();
+    setVisible("input-seed-error", hasSeedErr);
+    setText("input-seed-error", hasSeedErr ? escapeRml(worldForm_.seedError) : std::string{});
+    setInvalidClass("input-seed", hasSeedErr);
+
+    const bool hasAgeErr = !worldForm_.ageError.empty();
+    setVisible("input-age-error", hasAgeErr);
+    setText("input-age-error", hasAgeErr ? escapeRml(worldForm_.ageError) : std::string{});
+    setInvalidClass("input-age", hasAgeErr);
 }
 
 void GameUi::refreshSavedWorlds() {
@@ -374,9 +415,9 @@ void GameUi::refreshSavedWorlds() {
 
 void GameUi::submitWorldInputs() {
     if (!wasMenuOpen_) return;
-    stagedSeed_ = parseSeedInput(getInputValue("input-seed"), stagedSeed_);
-    stagedAge_ = parseAgeYearsInput(getInputValue("input-age"), stagedAge_);
-    if (callbacks_.onBuildWorld) callbacks_.onBuildWorld(stagedSeed_, stagedAge_);
+    worldForm_.open = wasMenuOpen_;
+    submitWorldForm(worldForm_, getInputValue("input-seed"), getInputValue("input-age"), callbacks_.onBuildWorld);
+    syncWorldFormErrors();
 }
 
 void GameUi::setText(const char* id, const std::string& text) {
@@ -418,6 +459,16 @@ void GameUi::setActiveClass(const char* id, bool active) {
     if (auto* el = doc_->GetElementById(id)) {
         el->SetClass("active", active);
         activeCache_[id] = active;
+    }
+}
+
+void GameUi::setInvalidClass(const char* id, bool invalid) {
+    if (!doc_) return;
+    auto it = invalidCache_.find(id);
+    if (it != invalidCache_.end() && it->second == invalid) return;
+    if (auto* el = doc_->GetElementById(id)) {
+        el->SetClass("invalid", invalid);
+        invalidCache_[id] = invalid;
     }
 }
 
@@ -767,13 +818,17 @@ void GameUi::update(const derivean::Frame* frame, const derivean::planet::Planet
     const bool loaderRunning = loadProgress && (loadProgress->active || loadProgress->phase != LoaderPhase::Idle);
     const bool startupMenu = !ready && !liveGlobeActive && !loaderRunning && input.menuOpen;
     if (input.menuOpen && !wasMenuOpen_) {
-        stagedSeed_ = worldSeed;
-        stagedAge_ = worldAge;
-        setInputValue("input-seed", std::to_string(stagedSeed_));
-        setInputValue("input-age", formatEpochLabel(stagedAge_));
-        updateAgePresetButtons(stagedAge_);
+        resetWorldForm(worldForm_, worldSeed, worldAge, true);
+        setInputValue("input-seed", std::to_string(worldForm_.stagedSeed));
+        setInputValue("input-age", formatEpochLabel(worldForm_.stagedAgeYears));
+        updateAgePresetButtons(worldForm_.stagedAgeYears);
+        syncWorldFormErrors();
         refreshSavedWorlds();
     } else if (wasMenuOpen_ && !input.menuOpen) {
+        worldForm_.open = false;
+        worldForm_.seedError.clear();
+        worldForm_.ageError.clear();
+        syncWorldFormErrors();
         if (auto* focused = ctx_->GetFocusElement()) focused->Blur();
     }
     wasMenuOpen_ = input.menuOpen;

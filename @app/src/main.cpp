@@ -1,4 +1,5 @@
 // Native SDL startup, input dispatch and pipelined simulation/render loop (592 lines).
+#include "calendar/fn/DayTimeClock.hpp"
 #include "game/type/Game.hpp"
 #include "input/type/InputState.hpp"
 #include "runtime/fn/FrameBench.hpp"
@@ -178,6 +179,7 @@ int main(int argc, char** argv) {
     input.timeRate = startTimeRate;
     input.queuedTimeJump = jumpHours * 3600.0;
     derivean::app::SimThread simThread;
+    derivean::app::DayTimeClock dayTimeClock{};
     std::shared_ptr<const derivean::planet::Planet> livePlanet;
     bool simFlying = false;
     derivean::geometry::Vec3 lastAnchorUp{0.0, 0.0, 1.0};
@@ -189,6 +191,7 @@ int main(int argc, char** argv) {
     bool preserveGlobeView = false;
     auto releaseCurrentWorld = [&] {
         simThread.stop();
+        derivean::app::resetDayTimeClock(dayTimeClock);
         simFlying = false;
         renderer.resetWorld();
         audio.resetWorld();
@@ -402,8 +405,9 @@ int main(int argc, char** argv) {
                 input.queuedFlyToggle = true;
             }
             simThread.start(std::move(loaded->game));
-            // Prime the 1-frame Sim/Render pipeline immediately.
-            derivean::Command primeCmd = derivean::app::buildEngineCommand(input, 1.0 / 60.0, simFlying);
+            derivean::app::resetDayTimeClock(dayTimeClock);
+            // Prime the 1-frame Sim/Render pipeline immediately (0 s wall-clock calendar advance).
+            derivean::Command primeCmd = derivean::app::buildEngineCommand(input, 1.0 / 60.0, simFlying, 0.0);
             const bool primeInspect = input.showInspect && !input.globeOpen && !input.menuOpen;
             simThread.submit(primeCmd, primeInspect);
         }
@@ -426,8 +430,10 @@ int main(int argc, char** argv) {
         }
 
         const auto now = std::chrono::steady_clock::now();
-        const float dt = std::clamp(std::chrono::duration<float>(now - lastTime).count(), 0.001f, 0.05f);
-        const float elapsedSec = std::chrono::duration<float>(now - startTime).count();
+        const double rawDt = std::chrono::duration<double>(now - lastTime).count();
+        const double nowWallSec = std::chrono::duration<double>(now - startTime).count();
+        const float dt = float(std::clamp(rawDt, derivean::app::kMinPhysicsFrameSec, derivean::app::kMaxPhysicsFrameSec));
+        const float elapsedSec = float(nowWallSec);
         lastTime = now;
 
         smoothMs = smoothMs * 0.92f + (dt * 1000.0f) * 0.08f;
@@ -451,7 +457,12 @@ int main(int argc, char** argv) {
                 derivean::app::syncInputBasis(input, step->frame->sphere);
 
                 // Dispatch frame N+1 onto the dedicated SimThread immediately so simulation overlaps GPU rendering of frame N.
-                derivean::Command nextCmd = derivean::app::buildEngineCommand(input, double(dt), simFlying);
+                // Physics substeps stay bounded (<= 50 ms) while Day-Time tracks exact monotonic 1x wall-clock time.
+                const bool simActive = !input.menuOpen && !input.globeOpen;
+                const auto timeSlice = derivean::app::sampleDayTimeClock(
+                    dayTimeClock, nowWallSec, rawDt, simActive, input.timeRate);
+                derivean::Command nextCmd = derivean::app::buildEngineCommand(
+                    input, timeSlice.physicsDt, simFlying, timeSlice.calendarDt);
                 if (bench.enabled() && bench.fly && !input.globeOpen) {
                     input.yaw += 0.004f;
                     const float cy = std::cos(input.yaw), sy = std::sin(input.yaw);

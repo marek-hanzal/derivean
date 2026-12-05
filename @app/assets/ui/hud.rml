@@ -352,12 +352,14 @@
                         <button id="btn-seed-rand" class="chip">Randomize</button>
                     </div>
                 </div>
+                <div id="input-seed-error" class="field-error hidden"></div>
                 <div class="field-row">
                     <span class="field-label">Age</span>
                     <div class="field-control">
                         <input id="input-age" type="text" class="text-input mono" value="4.60 Gyr"/>
                     </div>
                 </div>
+                <div id="input-age-error" class="field-error hidden"></div>
                 <div class="menu-presets">
                     <button id="btn-age-100m" class="chip mono">100 Myr</button>
                     <button id="btn-age-500m" class="chip mono">500 Myr</button>

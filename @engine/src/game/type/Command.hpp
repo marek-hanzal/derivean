@@ -9,9 +9,15 @@ namespace derivean {
 
 inline constexpr int MaxBrushRadius = 13;
 inline constexpr int DefaultBrushRadius = 7;
+// Bounds per-frame physics/simulation substeps (120 Hz Jolt / 30 Hz water -> <= 12 substeps/frame).
+inline constexpr double MaxPhysicsStepSeconds = 0.1;
+// Bounds per-frame continuous 1x Day-Time wall-clock advancement; larger gaps (OS sleep / suspend)
+// must be rebased by the host clock rather than fast-forwarding the planet.
+inline constexpr double MaxCalendarStepSeconds = 10.0;
 
 struct Command {
-    double elapsed{};
+    double elapsed{};                       // simulation/physics frame delta (s), clamped to MaxPhysicsStepSeconds
+    std::optional<double> calendarElapsed;  // wall-clock delta (s) for 1x Day-Time; defaults to `elapsed` when unset
     float x{}, z{};
     bool jump{}, sprint{}, active{};
     Position direction{};

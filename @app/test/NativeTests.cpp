@@ -1,4 +1,5 @@
 #include "astronomy/constant/Sky.hpp"
+#include "calendar/fn/DayTimeClock.hpp"
 #include "calendar/type/Clock.hpp"
 #include "codec/fn/OpusDecode.hpp"
 #include "core/service/Workers.hpp"
@@ -497,22 +498,58 @@ void testInspectorAndEpochs() {
     expect(formatEpochLabel(25000.0) == "25 kyr", "kyr age formats cleanly");
     expect(formatEpochLabel(0.0) == "0 yr" && formatEpochLabel(-100.0) == "0 yr", "zero/negative age clamps cleanly");
     expect(formatEpochLabel(std::nan("")) == "4.60 Gyr", "NaN age falls back to 4.60 Gyr");
-    expect(parseSeedInput("42") == 42ULL && parseSeedInput("  007  ") == 7ULL && parseSeedInput("0") == 1ULL,
+    const auto seed42 = parseSeedInput("42");
+    const auto seed007 = parseSeedInput("  007  ");
+    const auto seed0 = parseSeedInput("0");
+    const auto seedEmpty = parseSeedInput("   ");
+    const auto seedEarth1 = parseSeedInput("earth");
+    const auto seedEarth2 = parseSeedInput("earth");
+    const auto seedMars = parseSeedInput("mars");
+    expect(seed42.ok && seed42.seed == 42ULL
+           && seed007.ok && seed007.seed == 7ULL
+           && seed0.ok && seed0.seed == 1ULL,
            "parseSeedInput parses numeric seeds and maps 0 to 1");
-    expect(parseSeedInput("") == 42ULL && parseSeedInput("earth") == parseSeedInput("earth")
-           && parseSeedInput("earth") != parseSeedInput("mars"),
-           "parseSeedInput falls back on empty and hashes text seeds deterministically");
-    expect(std::abs(parseAgeYearsInput("4.6") - 4.6e9) < 1.0
-           && std::abs(parseAgeYearsInput("4,6 Gyr") - 4.6e9) < 1.0
-           && std::abs(parseAgeYearsInput("5 Myr") - 5.0e6) < 1.0
-           && std::abs(parseAgeYearsInput("80m") - 80.0e6) < 1.0
-           && std::abs(parseAgeYearsInput("500 kyr") - 5.0e5) < 1.0
-           && std::abs(parseAgeYearsInput("8 Gyr") - 8.0e9) < 1.0
-           && std::abs(parseAgeYearsInput("20 Gyr") - kMaxWorldAgeYears) < 1.0
-           && std::abs(parseAgeYearsInput("500 foo", 4.6e9) - 4.6e9) < 1.0
-           && std::abs(parseAgeYearsInput("1,000,000 yr", 4.6e9) - 4.6e9) < 1.0
-           && std::abs(parseAgeYearsInput("bad", 4.6e9) - 4.6e9) < 1.0,
-           "parseAgeYearsInput defaults to Gyr, supports Myr/kyr/comma, aligns bounds, and rejects invalid units/commas");
+    expect(!seedEmpty.ok && seedEmpty.error == SeedParseError::Empty && !seedEmpty.message.empty()
+           && seedEarth1.ok && seedEarth2.ok && seedEarth1.seed == seedEarth2.seed
+           && seedMars.ok && seedEarth1.seed != seedMars.seed,
+           "parseSeedInput rejects empty input with an error and hashes text seeds deterministically");
+
+    auto ageOk = [](std::string_view s, double wantYears) {
+        const auto r = parseAgeYearsInput(s);
+        return r.ok && r.error == AgeParseError::None && std::abs(r.ageYears - wantYears) < 1.0;
+    };
+    auto ageErr = [](std::string_view s, AgeParseError wantErr) {
+        const auto r = parseAgeYearsInput(s);
+        return !r.ok && r.error == wantErr && !r.message.empty();
+    };
+    expect(ageOk("4.6", 4.6e9)
+           && ageOk("4,6 Gyr", 4.6e9)
+           && ageOk("5 Myr", 5.0e6)
+           && ageOk("80m", 80.0e6)
+           && ageOk("500 kyr", 5.0e5)
+           && ageOk("0", 0.0)
+           && ageOk("0 yr", 0.0)
+           && ageOk("8 Gyr", 8.0e9)
+           && ageOk("12.2 Gyr", kMaxWorldAgeYears)
+           && ageOk("4.6e9 yr", 4.6e9),
+           "parseAgeYearsInput accepts valid Gyr/Myr/kyr/yr, single decimal comma, and 0..12.2 Gyr bounds");
+    expect(ageErr("", AgeParseError::Empty)
+           && ageErr("   ", AgeParseError::Empty)
+           && ageErr("500 Myr foo", AgeParseError::TrailingTokens)
+           && ageErr("4.6 Gyr extra", AgeParseError::TrailingTokens)
+           && ageErr("500 foo", AgeParseError::InvalidUnit)
+           && ageErr("1,000,000 yr", AgeParseError::InvalidNumber)
+           && ageErr("1,000.5", AgeParseError::InvalidNumber)
+           && ageErr("1.2.3 Gyr", AgeParseError::InvalidNumber)
+           && ageErr("bad", AgeParseError::InvalidNumber)
+           && ageErr("NaN", AgeParseError::InvalidNumber)
+           && ageErr("inf", AgeParseError::InvalidNumber)
+           && ageErr("0x10", AgeParseError::InvalidNumber)
+           && ageErr("-5 Myr", AgeParseError::Negative)
+           && ageErr("-0", AgeParseError::Negative)
+           && ageErr("20 Gyr", AgeParseError::OutOfRange)
+           && ageErr("12.21 Gyr", AgeParseError::OutOfRange),
+           "parseAgeYearsInput rejects empty, trailing garbage, unknown units, malformed/negative/out-of-range inputs");
     expect(escapeRml("A & B <C>") == "A &amp; B &lt;C&gt;", "escapeRml sanitizes RML special characters");
     expect(formatInspectionRml({}) == "No site data.", "empty inspection returns clean fallback message");
 
@@ -1109,6 +1146,13 @@ void testStartupMenuAndNoLiveSpeedUp() {
                && rml.find("btn-rate-600") == std::string_view::npos
                && rml.find("btn-rate-3600") == std::string_view::npos,
            "hud.rml has zero live Day-Time speed-up (>1x) controls");
+    const auto rcssView = getAppResource("ui/hud.rcss");
+    const std::string_view rcss(reinterpret_cast<const char*>(rcssView.data), rcssView.size);
+    expect(rml.find("input-seed-error") != std::string_view::npos
+               && rml.find("input-age-error") != std::string_view::npos
+               && rcss.find(".field-error") != std::string_view::npos
+               && rcss.find("input.text-input.invalid") != std::string_view::npos,
+           "hud.rml and hud.rcss include visible Seed/Age validation error elements and invalid styles");
 
     // 2. Startup menu cannot be dismissed via Esc before a world session starts, while in-session menu toggles normally.
     InputState in{};
@@ -1157,6 +1201,160 @@ void testStartupMenuAndNoLiveSpeedUp() {
     derivean::advance(game, derivean::Command{.elapsed = 0.0, .active = false, .timeRate = 0.0, .timeJump = 3600.0});
     expect(std::abs((game.calendar.seconds - t1) - 3600.0) < 1e-9,
            "Game::advance preserves exact discrete timeJump (+3600 s)");
+
+    // 5. DayTimeClock + buildEngineCommand + Game::advance:
+    //    - Ten 100 ms frames advance 1x Day-Time by exact 1.0 s while keeping physics substeps bounded (<= 50 ms/frame).
+    //    - Nonuniform intervals (sub-ms, 16 ms, 125 ms, 310 ms) track exact 1x wall time with zero loss.
+    //    - Pause (timeRate = 0 or menu/globe inactive) halts accumulation and rebases on resume (zero pause leakage).
+    //    - Suspend gap (> kDayTimeSuspendRebaseSec) triggers explicit rebase (0 s calendar advance for suspended gap).
+    {
+        DayTimeClock wallClock{};
+        InputState simIn{};
+        simIn.menuOpen = false;
+        simIn.globeOpen = false;
+        simIn.timeRate = 1.0;
+
+        double nowSec = 10.0;
+        const auto startSlice = sampleDayTimeClock(wallClock, nowSec, 1.0 / 60.0, true, simIn.timeRate);
+        expect(startSlice.rebased && startSlice.calendarDt == 0.0 && wallClock.rebaseCount == 1,
+               "DayTimeClock rebases cleanly on initial start");
+
+        const double calStart = game.calendar.seconds;
+        const double physStart = game.clock;
+        for (int i = 0; i < 10; ++i) {
+            nowSec += 0.100;
+            const auto slice = sampleDayTimeClock(wallClock, nowSec, 0.100, true, simIn.timeRate);
+            expect(!slice.rebased && std::abs(slice.physicsDt - kMaxPhysicsFrameSec) < 1e-12
+                       && std::abs(slice.calendarDt - 0.100) < 1e-12,
+                   "100 ms stalled frame clamps physicsDt to 50 ms while keeping exact 100 ms calendarDt");
+            const auto cmd = buildEngineCommand(simIn, slice.physicsDt, false, slice.calendarDt);
+            const double clkBefore = game.clock;
+            derivean::advance(game, cmd);
+            expect((game.clock - clkBefore) <= kMaxPhysicsFrameSec + 1e-6,
+                   "Physics substeps stay bounded to <= 50 ms per 100 ms stalled frame");
+        }
+        expect(std::abs((game.calendar.seconds - calStart) - 1.0) < 1e-6,
+               "Ten 100 ms frames advance Day-Time by exact 1.0 s at 1x");
+        expect(std::abs((game.clock - physStart) - 0.5) < 1.0 / 120.0 + 1e-6,
+               "Ten 100 ms frames advance bounded physics clock by ~0.5 s");
+
+        // Pause via timeRate = 0 for 4.5 s, then resume: zero pause duration may leak into Day-Time.
+        const double calBeforePause = game.calendar.seconds;
+        simIn.timeRate = 0.0;
+        for (double step : {0.10, 1.40, 3.00}) {
+            nowSec += step;
+            const auto pSlice = sampleDayTimeClock(wallClock, nowSec, step, true, simIn.timeRate);
+            expect(pSlice.calendarDt == 0.0, "Paused DayTimeClock emits 0 s calendar advance");
+            derivean::advance(game, buildEngineCommand(simIn, pSlice.physicsDt, false, pSlice.calendarDt));
+        }
+        expect(std::abs(game.calendar.seconds - calBeforePause) < 1e-12,
+               "4.5 s pause keeps Day-Time completely still");
+
+        // Resume: first frame rebases (0 s advance), subsequent nonuniform frames track exact wall sum.
+        simIn.timeRate = 1.0;
+        nowSec += 0.016;
+        const auto resumeSlice = sampleDayTimeClock(wallClock, nowSec, 0.016, true, simIn.timeRate);
+        expect(resumeSlice.rebased && resumeSlice.calendarDt == 0.0,
+               "Resuming from pause rebases DayTimeClock so paused time never leaks");
+        derivean::advance(game, buildEngineCommand(simIn, resumeSlice.physicsDt, false, resumeSlice.calendarDt));
+
+        const double nonuniform[] = {0.0004, 0.0166, 0.125, 0.310, 0.042, 0.180};
+        double expectedNonuniform = 0.0;
+        for (double raw : nonuniform) {
+            nowSec += raw;
+            const auto slice = sampleDayTimeClock(wallClock, nowSec, raw, true, simIn.timeRate);
+            const auto cmd = buildEngineCommand(simIn, slice.physicsDt, false, slice.calendarDt);
+            const double clkBefore = game.clock;
+            derivean::advance(game, cmd);
+            expect((game.clock - clkBefore) <= kMaxPhysicsFrameSec + 1.0 / 120.0 + 1e-6,
+                   "Nonuniform intervals (0.4 ms..310 ms) keep physics substeps bounded");
+            expectedNonuniform += raw;
+        }
+        expect(std::abs((game.calendar.seconds - calBeforePause) - expectedNonuniform) < 1e-6,
+               "Nonuniform frames after resume advance Day-Time by exact wall-clock sum (including sub-ms and >50 ms stalls)");
+
+        // Menu/globe inactive pause rebases cleanly too.
+        simIn.menuOpen = true;
+        nowSec += 2.0;
+        const auto menuSlice = sampleDayTimeClock(wallClock, nowSec, 2.0, false, simIn.timeRate);
+        expect(menuSlice.calendarDt == 0.0, "Menu/globe inactive state halts DayTimeClock");
+        simIn.menuOpen = false;
+        nowSec += 0.016;
+        const auto menuResume = sampleDayTimeClock(wallClock, nowSec, 0.016, true, simIn.timeRate);
+        expect(menuResume.rebased && menuResume.calendarDt == 0.0,
+               "Closing menu/globe rebases DayTimeClock cleanly");
+
+        // Suspend / debugger pause gap (> kDayTimeSuspendRebaseSec) rebases instead of fast-forwarding.
+        const double calBeforeSuspend = game.calendar.seconds;
+        nowSec += kDayTimeSuspendRebaseSec + 35.0;
+        const auto suspendSlice = sampleDayTimeClock(wallClock, nowSec, kDayTimeSuspendRebaseSec + 35.0, true, simIn.timeRate);
+        expect(suspendSlice.rebased && suspendSlice.calendarDt == 0.0,
+               "Gap > kDayTimeSuspendRebaseSec triggers explicit suspend rebase (0 s advance)");
+        derivean::advance(game, buildEngineCommand(simIn, suspendSlice.physicsDt, false, suspendSlice.calendarDt));
+        expect(std::abs(game.calendar.seconds - calBeforeSuspend) < 1e-12,
+               "Suspend gap does not jump Day-Time");
+        nowSec += 0.150;
+        const auto postSuspend = sampleDayTimeClock(wallClock, nowSec, 0.150, true, simIn.timeRate);
+        derivean::advance(game, buildEngineCommand(simIn, postSuspend.physicsDt, false, postSuspend.calendarDt));
+        expect(std::abs((game.calendar.seconds - calBeforeSuspend) - 0.150) < 1e-6,
+               "1x Day-Time resumes exact wall-clock tracking immediately after suspend rebase");
+    }
+
+    // 6. Startup/Pause WorldFormState validation & submission:
+    //    Invalid age (e.g. "500 Myr foo") MUST keep the form open, surface a field error, preserve stagedAgeYears,
+    //    and NEVER silently invoke onBuildWorld with the previous 4.60 Gyr age.
+    {
+        WorldFormState form{};
+        resetWorldForm(form, 42, 4.6e9, /*open=*/true);
+        int buildCalls = 0;
+        uint64_t builtSeed = 0;
+        double builtAge = -1.0;
+        auto onBuild = [&](uint64_t s, double a) {
+            ++buildCalls;
+            builtSeed = s;
+            builtAge = a;
+            form.open = false;
+        };
+
+        // Typing "500 Myr foo" with default 4.60 Gyr staged must fail validation and NOT start generation.
+        const bool badSubmit = submitWorldForm(form, "42", "500 Myr foo", onBuild);
+        expect(!badSubmit && buildCalls == 0 && form.open
+                   && form.seedError.empty() && !form.ageError.empty()
+                   && std::abs(form.stagedAgeYears - 4.6e9) < 1.0,
+               "Submitting '500 Myr foo' rejects generation, keeps form open, surfaces ageError, and never fires callback");
+
+        // Editing to still-invalid text keeps the field error visible; fixing it to "500 Myr" clears ageError cleanly.
+        const auto stillBad = onWorldFormAgeChanged(form, "500 Myr fo");
+        expect(!stillBad.has_value() && !form.ageError.empty(),
+               "Age field error remains visible while input is still invalid");
+        const auto nowValid = onWorldFormAgeChanged(form, "500 Myr");
+        expect(nowValid.has_value() && std::abs(*nowValid - 500.0e6) < 1.0 && form.ageError.empty(),
+               "Entering valid age clears ageError cleanly");
+
+        // Resubmitting valid age fires onBuildWorld with exact (42, 500 Myr).
+        const bool okSubmit = submitWorldForm(form, "42", "500 Myr", onBuild);
+        expect(okSubmit && buildCalls == 1 && !form.open && builtSeed == 42ULL
+                   && std::abs(builtAge - 500.0e6) < 1.0 && form.ageError.empty() && form.seedError.empty(),
+               "Submitting corrected age '500 Myr' invokes onBuildWorld once with exact parsed age");
+
+        // Empty seed is rejected cleanly (no silent fallback to previous seed) and clears on Randomize/edit.
+        resetWorldForm(form, 42, 4.6e9, /*open=*/true);
+        const bool emptySeedSubmit = submitWorldForm(form, "   ", "1 Gyr", onBuild);
+        expect(!emptySeedSubmit && buildCalls == 1 && form.open
+                   && !form.seedError.empty() && form.ageError.empty(),
+               "Submitting blank seed rejects generation with visible seedError and no silent fallback");
+        applyWorldFormSeed(form, 777);
+        expect(form.seedError.empty() && form.stagedSeed == 777ULL,
+               "Applying randomized seed clears seedError cleanly");
+
+        // Clicking an age preset clears an active ageError cleanly.
+        const bool outRangeSubmit = submitWorldForm(form, "777", "25 Gyr", onBuild);
+        expect(!outRangeSubmit && buildCalls == 1 && !form.ageError.empty(),
+               "Submitting out-of-range age '25 Gyr' rejects generation with visible ageError");
+        applyWorldFormAgePreset(form, 100.0e6);
+        expect(form.ageError.empty() && std::abs(form.stagedAgeYears - 100.0e6) < 1.0,
+               "Selecting an age preset clears ageError cleanly");
+    }
 }
 
 void testCheckpointCadenceAndSavedWorlds() {

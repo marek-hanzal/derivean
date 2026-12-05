@@ -680,15 +680,28 @@ void projectNature(Game& game, Frame& frame, bool recentered, bool teleported,
     projectSky(game, frame, solidGround, recentered, &footing.column, teleported);
 }
 
-bool turnCalendar(Game& game, const Command& command) {
+struct CalendarAdvance {
+    bool jumped{};
+    double afterJumpSeconds{};
+};
+
+CalendarAdvance turnCalendar(Game& game, const Command& command) {
     const double before = game.calendar.seconds;
     if (command.calendarTarget && std::isfinite(*command.calendarTarget))
         game.calendar.seconds = std::max(game.calendar.seconds, *command.calendarTarget);
     else
         game.calendar.seconds += std::max(0.0, command.timeJump);
-    const bool jumped = game.calendar.seconds - before > 60.0;
-    if (command.active) game.calendar.seconds += std::clamp(command.timeRate, 0.0, 1.0) * std::clamp(command.elapsed, 0.0, 0.1);
-    return jumped;
+    const double afterJump = game.calendar.seconds;
+    const bool jumped = afterJump - before > 60.0;
+    if (command.active) {
+        const double rate = std::clamp(command.timeRate, 0.0, 1.0);
+        const double rawCalendarDt = command.calendarElapsed.value_or(command.elapsed);
+        const double calendarDt = (std::isfinite(rawCalendarDt) && rawCalendarDt > 0.0)
+            ? std::min(rawCalendarDt, MaxCalendarStepSeconds)
+            : 0.0;
+        game.calendar.seconds += rate * calendarDt;
+    }
+    return {jumped, afterJump};
 }
 
 bool awaitsSeaIce(const Game& game) {
@@ -914,7 +927,8 @@ Frame advance(Game& game, const Command& command) {
             }
         }
     }
-    frame.timeJumped = turnCalendar(game, command);
+    const CalendarAdvance calAdv = turnCalendar(game, command);
+    frame.timeJumped = calAdv.jumped;
 
     // Collect any completed background T42 atmospheric & global-weather atlas step before advancing.
     // Enforce (ticket, baseGeologyRevision, safeHorizon) fence so stale or boundary-crossing
@@ -1117,7 +1131,7 @@ Frame advance(Game& game, const Command& command) {
     prepareWater(game, frame, column);
     if (command.active) {
         game.jumpQueued |= command.jump;
-        game.accumulator += std::clamp(command.elapsed, 0.0, 0.1);
+        game.accumulator += std::clamp(command.elapsed, 0.0, MaxPhysicsStepSeconds);
         const double scale = std::max(1.0, std::hypot(double(command.x), double(command.z)));
         Position cachedPoint = footingAtPos;
         terrain::TerrainColumn cachedColumn = column;
@@ -1130,9 +1144,11 @@ Frame advance(Game& game, const Command& command) {
                 cachedPoint = feet;
             }
             // Sample the incident wave at each fixed step's calendar, even
-            // when several water ticks were accrued inside this one frame.
-            const double calendarAtStep = game.calendar.seconds
-                - std::max(0.0, game.accumulator - FixedStep) * calendarRate;
+            // when several water ticks were accrued inside this one frame,
+            // without regressing before this frame's starting calendar epoch.
+            const double calendarAtStep = std::max(
+                calAdv.afterJumpSeconds,
+                game.calendar.seconds - std::max(0.0, game.accumulator - FixedStep) * calendarRate);
             move(game, frame, command, scale, footingAt(game, feet, &cachedColumn), calendarAtStep);
         }
         recoverPlayer(game);
@@ -1150,7 +1166,7 @@ Frame advance(Game& game, const Command& command) {
 
     frame.eye = game.physics.eye();
     const bool reuseColumn = std::hypot(frame.eye[0] - footingAtPos[0], frame.eye[2] - footingAtPos[2]) < 1e-4;
-    const double activeDt = command.active ? std::clamp(command.elapsed, 0.0, 0.1) : 0.0;
+    const double activeDt = command.active ? std::clamp(command.elapsed, 0.0, MaxPhysicsStepSeconds) : 0.0;
     projectNature(game, frame, recentered, teleported, reuseColumn ? &column : nullptr, activeDt);
     advanceHorizonMesh(game, frame, recentered || teleported || geologyChanged);
     {

@@ -958,6 +958,70 @@ void testPolarTransportAndEditPersistence() {
 
 } // namespace
 
+void testDayTimeRealTimeAccounting() {
+    PlanetOptions opts{};
+    opts.seed = 42;
+    opts.age = 0.0;
+    opts.threads = 1;
+    opts.cubeReach = 64;
+    Game game(opts);
+
+    // 1. Ten 100 ms stalled frames (physics bounded at 50 ms, wall-clock calendarElapsed = 100 ms)
+    //    must advance Day-Time by exact 1.0 s while keeping physics substeps bounded at 0.5 s.
+    const double cal0 = game.calendar.seconds;
+    const double clk0 = game.clock;
+    for (int i = 0; i < 10; ++i) {
+        Command cmd{};
+        cmd.elapsed = 0.05;
+        cmd.calendarElapsed = 0.10;
+        cmd.active = true;
+        cmd.timeRate = 1.0;
+        cmd.direction = {0, 0, -1};
+        const double clkBefore = game.clock;
+        const Frame f = advance(game, cmd);
+        expect(!f.timeJumped, "100 ms real-time frame does not trigger discrete timeJumped");
+        expect((game.clock - clkBefore) <= 0.05 + 1e-6,
+               "100 ms stalled frame keeps physics substeps bounded to <= 50 ms");
+    }
+    expect(std::abs((game.calendar.seconds - cal0) - 1.0) < 1e-6,
+           "Ten 100 ms stalled frames advance 1x Day-Time by exact 1.0 s");
+    expect(std::abs((game.clock - clk0) - 0.5) < 1.0 / 120.0 + 1e-6,
+           "Ten 100 ms stalled frames advance bounded physics clock by ~0.5 s");
+
+    // 2. Nonuniform intervals (including frames > 50 ms and > 100 ms) plus pause intervals (timeRate=0 and active=false).
+    const double cal1 = game.calendar.seconds;
+    const double nonuniformWall[] = {0.016, 0.120, 0.250, 0.008, 0.180, 0.033};
+    double expectedWall = 0.0;
+    for (double wallDt : nonuniformWall) {
+        Command cmd{};
+        cmd.elapsed = std::min(wallDt, 0.05);
+        cmd.calendarElapsed = wallDt;
+        cmd.active = true;
+        cmd.timeRate = 1.0;
+        cmd.direction = {0, 0, -1};
+        const double clkBefore = game.clock;
+        advance(game, cmd);
+        expect((game.clock - clkBefore) <= 0.05 + 1.0 / 120.0 + 1e-6,
+               "Nonuniform stalled frame keeps physics substeps bounded");
+        expectedWall += wallDt;
+    }
+    // Pause via timeRate = 0 and via active = false (menu/globe): Day-Time must not move.
+    advance(game, Command{.elapsed = 0.05, .calendarElapsed = 2.5, .active = true, .direction = {0, 0, -1}, .timeRate = 0.0});
+    advance(game, Command{.elapsed = 0.05, .calendarElapsed = 3.5, .active = false, .direction = {0, 0, -1}, .timeRate = 1.0});
+    expect(std::abs((game.calendar.seconds - cal1) - expectedWall) < 1e-6,
+           "Nonuniform 1x frames advance Day-Time by exact wall sum while pauses add 0 s");
+
+    // 3. Direct engine safety cap: elapsed > MaxPhysicsStepSeconds still bounds physics to <= 0.1 s.
+    const double clk2 = game.clock;
+    const double cal2 = game.calendar.seconds;
+    advance(game, Command{.elapsed = 0.40, .active = true, .direction = {0, 0, -1}, .timeRate = 1.0});
+    expect((game.clock - clk2) <= MaxPhysicsStepSeconds + 1.0 / 120.0 + 1e-6,
+           "Oversized elapsed still caps physics substeps to MaxPhysicsStepSeconds (0.1 s)");
+    expect(std::abs((game.calendar.seconds - cal2) - 0.40) < 1e-6,
+           "Oversized ordinary elapsed preserves 1x Day-Time up to MaxCalendarStepSeconds");
+    std::printf("  [SphereEngine] 1x Day-Time wall-clock & bounded physics substeps verified\n");
+}
+
 void testL5CheckpointReuse() {
     // Item 4a: Verify Game(opts, &l5Checkpoint) adopts the exact passed L5 checkpoint directly
     // (proven by shared IcoGrid pointer identity and zero evolution progress callbacks) instead
@@ -993,4 +1057,5 @@ void testSphereEngine() {
     testSphereBootAndStreaming();
     testColumnDeterminism();
     testPolarTransportAndEditPersistence();
+    testDayTimeRealTimeAccounting();
 }

@@ -9,6 +9,7 @@
 #include "volcanism/fn/VolcanicSource.hpp"
 #include "ui/fn/GlobeWeatherSummary.hpp"
 #include "ui/fn/InspectFormat.hpp"
+#include "ui/fn/WorldInputParse.hpp"
 #include "ui/service/RmlGpuBackend.hpp"
 
 #include <RmlUi/Core.h>
@@ -93,16 +94,19 @@ private:
 
     void bindClick(const char* id, std::function<void()> fn);
     void bindEnter(const char* id, std::function<void()> fn);
+    void bindChange(const char* id, std::function<void()> fn);
     void setInputValue(const char* id, const std::string& val);
     std::string getInputValue(const char* id) const;
     void applyAgePreset(double ageYears);
     void updateAgePresetButtons(double ageYears);
+    void syncWorldFormErrors();
     void refreshSavedWorlds();
     void submitWorldInputs();
     void setText(const char* id, const std::string& text);
     void setVisible(const char* id, bool visible);
     void setClassAttr(const char* id, const std::string& cls);
     void setActiveClass(const char* id, bool active);
+    void setInvalidClass(const char* id, bool invalid);
     void bindVolcanoInspector();
     void updateVolcanoInspector(const derivean::Frame& frame, const derivean::planet::Planet* planet,
                                 const InputState& input, float aspect, double widthDp, double heightDp);
@@ -123,6 +127,7 @@ private:
     std::unordered_map<std::string, std::string> textCache_;
     std::unordered_map<std::string, std::string> classCache_;
     std::unordered_map<std::string, bool> activeCache_;
+    std::unordered_map<std::string, bool> invalidCache_;
     std::unordered_map<std::string, bool> visCache_;
     std::array<PinPos, 16> pinPosCache_{};
     double lastScaleBarDp_{-1.0};
@@ -151,8 +156,7 @@ private:
     uint64_t volcanoSeed_{};
     double volcanoEpoch_{-1.0};
     bool wasVolcanoInspectorOpen_{};
-    uint64_t stagedSeed_{42};
-    double stagedAge_{4.6e9};
+    WorldFormState worldForm_{};
     bool wasMenuOpen_{false};
     bool lastStartupMode_{false};
     bool wasInspectOpen_{false};
