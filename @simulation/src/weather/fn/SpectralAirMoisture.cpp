@@ -3,6 +3,9 @@
 #include "core/fn/Approx.hpp"
 #include "core/service/Workers.hpp"
 #include "geometry/constant/Sphere.hpp"
+#include "physics/constant/Earth.hpp"
+#include "radiation/fn/AirThermodynamics.hpp"
+#include "radiation/fn/WaterPhase.hpp"
 #include "weather/constant/Weather.hpp"
 
 #include <algorithm>
@@ -42,30 +45,29 @@ void stepSpectralAirMoisture(SpectralAir& air, const SpectralAirContext& ctx, Ai
     const double inv1000Dt = dt > 0.0 ? 1.0 / (1000.0 * dt) : 0.0;
     const double dtOver3600 = dt / 3600.0, meltScale = (3.5 / 86400.0) * dt;
     const double dustWashScale = -dt * 600.0, dustSrcScale = 1.5e-12 * dt;
+    // Column heat capacity for ECMWF IFS CY46R1 Part IV Eq. 12.24 latent heating (docs/credits/atmosphere.md).
+    const auto refThermo = radiation::airPointThermodynamics(
+        air.gas, std::max(1.0, air.referencePressurePa),
+        std::max(180.0, ctx.climate.surfaceKelvin), std::max(0.0, air.waterLedger.vapourMassKg / sphereArea));
+    const double invCpOverG = physics::Gravity / std::clamp(refThermo.heatCapacityJkgK, 600.0, 3000.0);
+    const double refPressFloor = std::max(100.0, air.referencePressurePa);
 
     const bool useBasisLon = b.cosLon.size() == size_t(nLon) && b.sinLon.size() == size_t(nLon);
     const double* __restrict cosLonPtr = useBasisLon ? b.cosLon.data() : aws.fallbackCosLon.data();
     const double* __restrict sinLonPtr = useBasisLon ? b.sinLon.data() : aws.fallbackSinLon.data();
-    const double* __restrict tempPtr = aws.nextTemp.data();
+    double* __restrict tempPtr = aws.nextTemp.data();
+    const double* __restrict pressPtr = air.pressure.size() == total ? air.pressure.data() : nullptr;
     const double* __restrict advMoistPtr = aws.advMoist.data();
     const double* __restrict vertMotionPtr = aws.vertMotionGrid.data();
-    const double* __restrict eastPtr = air.eastWind.data();
-    const double* __restrict northPtr = air.northWind.data();
-    const double* __restrict landPtr = air.landMask.data();
-    const double* __restrict lakeCoverPtr = air.lakeCover.data();
+    const double* __restrict eastPtr = air.eastWind.data(), * __restrict northPtr = air.northWind.data();
+    const double* __restrict landPtr = air.landMask.data(), * __restrict lakeCoverPtr = air.lakeCover.data();
     const double* __restrict magmaPtr = activeGridPtr(air.magma, total, 0.01);
     const double* __restrict seaIcePtr = activeGridPtr(air.seaIce, total, 0.0);
-    double* __restrict nextMoistPtr = aws.nextMoist.data();
-    double* __restrict nextCloudPtr = aws.nextCloud.data();
-    double* __restrict nextDustPtr = aws.nextDust.data();
-    double* __restrict precipPtr = air.precipitation.data();
-    double* __restrict lakeKgPtr = air.lakeWaterKg.data();
-    double* __restrict snowPtr = air.snowpack.data();
-    double* __restrict soilPtr = air.soilMoisture.data();
-    double* __restrict surfPtr = air.surfaceWater.data();
+    double* __restrict nextMoistPtr = aws.nextMoist.data(), * __restrict nextCloudPtr = aws.nextCloud.data();
+    double* __restrict nextDustPtr = aws.nextDust.data(), * __restrict precipPtr = air.precipitation.data();
+    double* __restrict lakeKgPtr = air.lakeWaterKg.data(), * __restrict snowPtr = air.snowpack.data();
+    double* __restrict soilPtr = air.soilMoisture.data(), * __restrict surfPtr = air.surfaceWater.data();
 
-    // Global ocean-unconstrained check: when oceanMassKg exceeds the sub-critical planetary evaporation bound
-    // (< 10 kg/m²/s * dt * 4πR² for T < 650 K), rows have zero cross-row coupling and run bit-exact in parallel.
     double globalMaxT = 0.0;
     if (hasOceanWater) {
         for (size_t idx = 0; idx < total; ++idx) globalMaxT = std::max(globalMaxT, tempPtr[idx]);
@@ -79,11 +81,12 @@ void stepSpectralAirMoisture(SpectralAir& air, const SpectralAirContext& ctx, Ai
     const auto evalMoistureRows = [&](int beginJ, int endJ) {
         std::vector<const PreparedStormPrecip*> rowStorms;
         if (hasActiveStorms) rowStorms.reserve(aws.preparedStorms.size());
-        std::array<double, 256 * 4> rowBufStack;
+        std::array<double, 256 * 5> rowBufStack;
         std::vector<double> rowBufHeap;
-        double* rowBuf = nLon <= 256 ? rowBufStack.data() : (rowBufHeap.resize(size_t(nLon) * 4), rowBufHeap.data());
+        double* rowBuf = nLon <= 256 ? rowBufStack.data() : (rowBufHeap.resize(size_t(nLon) * 5), rowBufHeap.data());
         double* __restrict rowCap = rowBuf, * __restrict rowStorm = rowBuf + nLon;
         double* __restrict rowRawCov = rowBuf + nLon * 2, * __restrict rowSteam = rowBuf + nLon * 3;
+        double* __restrict rowLv = rowBuf + nLon * 4;
 
         for (int j = beginJ; j < endJ; ++j) {
             const double cellArea = b.weight[size_t(j)] * areaScale;
@@ -91,8 +94,11 @@ void stepSpectralAirMoisture(SpectralAir& air, const SpectralAirContext& ctx, Ai
             const double sinL = b.mu[size_t(j)], cosL = b.cosLat[size_t(j)];
             const size_t rowBase = size_t(j) * size_t(nLon);
 
-            // Pass 1 & 2 isolated so Pass 3 has zero external calls and zero transcendental register spills.
-            for (int i = 0; i < nLon; ++i) rowCap[i] = vapourCapacity(tempPtr[rowBase + size_t(i)]);
+            for (int i = 0; i < nLon; ++i) {
+                const double tCell = tempPtr[rowBase + size_t(i)];
+                rowCap[i] = vapourCapacity(tCell);
+                rowLv[i] = radiation::waterVaporisationHeat(tCell);
+            }
 
             rowStorms.clear();
             if (hasActiveStorms) {
@@ -115,7 +121,6 @@ void stepSpectralAirMoisture(SpectralAir& air, const SpectralAirContext& ctx, Ai
                 for (int i = 0; i < nLon; ++i) rowStorm[i] *= dtOver3600;
             }
 
-            // Pass 3: branch-minimal column water balance (zero pow/exp/calls -> full register retention).
             MoistureRowTotals rt{};
             const auto runColumnBalance = [&](auto oceanUnconstrainedTag) {
                 constexpr bool Unconstrained = decltype(oceanUnconstrainedTag)::value;
@@ -123,42 +128,38 @@ void stepSpectralAirMoisture(SpectralAir& air, const SpectralAirContext& ctx, Ai
                     const size_t idx = rowBase + size_t(i);
                     const double tNow = tempPtr[idx], cap = rowCap[i];
                     const double ew = eastPtr[idx], nw = northPtr[idx];
-                    const double speed = std::sqrt(ew * ew + nw * nw);
-                    const double evapSpd = std::min(speed, 16.0);
+                    const double speed = std::sqrt(ew * ew + nw * nw), evapSpd = std::min(speed, 16.0);
                     const double vertMotion = vertMotionPtr[idx];
-                    const double landMask = landPtr[idx];
-                    const double oceanShare = std::clamp(1.0 - landMask, 0.0, 1.0);
-                    const double lakeShare = lakeCoverPtr[idx];
-                    const double landShare = landMask - lakeShare;
-
+                    const double landMask = landPtr[idx], oceanShare = std::clamp(1.0 - landMask, 0.0, 1.0);
+                    const double lakeShare = lakeCoverPtr[idx], landShare = landMask - lakeShare;
                     double m = advMoistPtr[idx], snow = snowPtr[idx], soil = soilPtr[idx], surf = surfPtr[idx];
-                    double lake = lakeKgPtr[idx];
+                    double lake = lakeKgPtr[idx], oceanEvapM2 = 0.0, lakeEvapM2 = 0.0;
 
                     const double magmaHere = magmaPtr ? std::clamp(magmaPtr[idx], 0.0, 1.0) : 0.0;
                     const double waterDemand = 0.90e-6 * (4.8 + 0.35 * evapSpd) * std::max(0.0, 0.87 * cap - m) * dt;
                     const double lavaSteamDemand = magmaHere > 0.01 ? magmaHere * 1.2e-4 * dt : 0.0;
                     if constexpr (Unconstrained) {
                         const double iceLid = seaIcePtr ? (1.0 - 0.90 * std::clamp(seaIcePtr[idx], 0.0, 1.0)) : 1.0;
-                        const double oceanEvapM2 = (waterDemand * iceLid + lavaSteamDemand) * oceanShare;
-                        m += oceanEvapM2;
-                        rt.oceanM2 -= oceanEvapM2;
+                        oceanEvapM2 = (waterDemand * iceLid + lavaSteamDemand) * oceanShare;
+                        m += oceanEvapM2; rt.oceanM2 -= oceanEvapM2;
                     } else if (hasOceanWater && oceanShare > 0.0) {
                         const double iceLid = seaIcePtr ? (1.0 - 0.90 * std::clamp(seaIcePtr[idx], 0.0, 1.0)) : 1.0;
                         const double oceanEvap = std::min((waterDemand * iceLid + lavaSteamDemand) * oceanShare * cellArea,
                                                           std::max(0.0, air.waterLedger.oceanMassKg + runningDeltaOceanKg + rt.oceanM2 * cellArea));
-                        m += oceanEvap * invCellArea;
-                        rt.oceanM2 -= oceanEvap * invCellArea;
+                        oceanEvapM2 = oceanEvap * invCellArea;
+                        m += oceanEvapM2; rt.oceanM2 -= oceanEvapM2;
                     }
                     if (lakeShare > 0.0 && lake > 0.0) {
                         const double lakeEvap = std::min(lake, (waterDemand + lavaSteamDemand) * lakeShare * cellArea);
-                        m += lakeEvap * invCellArea;
-                        lake -= lakeEvap;
+                        lakeEvapM2 = lakeEvap * invCellArea;
+                        m += lakeEvapM2; lake -= lakeEvap;
                     }
                     const double potLand = landShare * 1.4e-7 * (3.0 + 0.35 * evapSpd) * std::max(0.0, cap - m) * dt;
                     const double fromSurf = std::min(surf, potLand);
                     surf -= fromSurf; m += fromSurf;
                     const double fromSoil = std::min(soil, potLand - fromSurf);
                     soil -= fromSoil; m += fromSoil;
+                    const double evapM2 = oceanEvapM2 + lakeEvapM2 + fromSurf + fromSoil;
 
                     const double onsetFrac = std::clamp(0.84 - 0.16 * std::max(0.0, vertMotion), 0.66, 0.88);
                     double condensed = std::max(0.0, m - onsetFrac * cap) * condenseFrac;
@@ -167,6 +168,11 @@ void stepSpectralAirMoisture(SpectralAir& air, const SpectralAirContext& ctx, Ai
                     condensed = std::clamp(condensed, 0.0, m);
                     m -= condensed;
                     precipPtr[idx] = condensed * inv1000Dt;
+
+                    // ECMWF IFS CY46R1 Part IV Eq. 12.24 moist-static-energy latent temperature tendency.
+                    const double colP = pressPtr ? std::max(100.0, pressPtr[idx]) : refPressFloor;
+                    const double dTLatent = std::clamp((rowLv[i] * (condensed - evapM2) * invCpOverG) / colP, -30.0, 30.0);
+                    tempPtr[idx] = std::max(50.0, tNow + dTLatent);
 
                     rt.oceanM2 += condensed * oceanShare;
                     lake += condensed * lakeShare * cellArea;
@@ -184,23 +190,18 @@ void stepSpectralAirMoisture(SpectralAir& air, const SpectralAirContext& ctx, Ai
 
                     if (hasOceanReturn) {
                         const double runoff = surf * runoffFrac;
-                        surf -= runoff;
-                        rt.oceanM2 += runoff;
+                        surf -= runoff; rt.oceanM2 += runoff;
                         const double baseflow = std::max(0.0, soil - 40.0 * landShare) * baseflowFrac;
-                        soil -= baseflow;
-                        rt.oceanM2 += baseflow;
+                        soil -= baseflow; rt.oceanM2 += baseflow;
                     }
-
                     nextMoistPtr[idx] = m; lakeKgPtr[idx] = lake;
                     snowPtr[idx] = snow; soilPtr[idx] = soil; surfPtr[idx] = surf;
                     rt.lakeKg += lake; rt.vap += m; rt.snow += snow; rt.surf += surf; rt.soil += soil;
-
                     const double rh = std::clamp(m / std::max(0.1, cap), 0.0, 1.0);
                     const double rhCrit = std::clamp(0.55 - 0.28 * vertMotion, 0.32, 0.86);
                     const double rhFull = std::max(rhCrit + 0.12, onsetFrac + 0.02);
                     rowRawCov[i] = std::clamp((rh - rhCrit) / (rhFull - rhCrit), 0.0, 1.0);
                     rowSteam[i] = (magmaHere > 0.01 && (oceanShare > 0.0 || lakeShare > 0.0)) ? magmaHere : 0.0;
-
                     const double arid = landShare * std::max(0.0, 1.0 - rh * 1.4);
                     const double spEx = std::max(0.0, speed - 6.0);
                     nextDustPtr[idx] += arid > 0.1 ? dustSrcScale * arid * spEx * spEx : 0.0;
@@ -208,8 +209,6 @@ void stepSpectralAirMoisture(SpectralAir& air, const SpectralAirContext& ctx, Ai
             };
             if (globalOceanUnconstrained) runColumnBalance(std::true_type{});
             else runColumnBalance(std::false_type{});
-
-            // Pass 4: isolated cloud pow(rawCov, 1.08) and rain dust washout exp().
             for (int i = 0; i < nLon; ++i) {
                 const size_t idx = rowBase + size_t(i);
                 const double rawCov = rowRawCov[i], rain = precipPtr[idx], magmaSteam = rowSteam[i];
@@ -222,10 +221,8 @@ void stepSpectralAirMoisture(SpectralAir& air, const SpectralAirContext& ctx, Ai
                     ? (steamBoost > 0.0 ? -core::approx::expm1(-dt / std::fma(magmaSteam, 1800.0 - 9.0 * 3600.0, 9.0 * 3600.0)) : cloudGrowFrac)
                     : cloudDecayFrac;
                 nextCloudPtr[idx] = std::clamp(cAdv + (cEq - cAdv) * cFrac, 0.0, 1.0);
-                const double d = nextDustPtr[idx] * (rain > 0.0 ? dustDryDecay * core::approx::exp(dustWashScale * rain) : dustDryDecay);
-                nextDustPtr[idx] = std::max(1e-9, d);
+                nextDustPtr[idx] = std::max(1e-9, nextDustPtr[idx] * (rain > 0.0 ? dustDryDecay * core::approx::exp(dustWashScale * rain) : dustDryDecay));
             }
-
             rowTotals[size_t(j)] = rt;
             if (!globalOceanUnconstrained) runningDeltaOceanKg += rt.oceanM2 * cellArea;
         }

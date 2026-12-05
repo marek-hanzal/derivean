@@ -97,11 +97,6 @@ void collectPatchBoundaryRiverCrossings(const grid::IcoGrid& g,
                                         std::vector<RiverCrossingContract>& out,
                                         double* netOutflowM3Yr) {
     const size_t n = size_t(g.cells);
-    std::vector<uint8_t> activeCell(n, 0);
-    for (const auto& rc : allCrossings) {
-        if (rc.reachId >= 1 && rc.reachId <= uint64_t(n) && rc.dischargeM3Yr > 0.0)
-            activeCell[size_t(rc.reachId - 1)] = 1;
-    }
     const auto isInside = [&](int32_t cell) noexcept {
         return cell >= 0 && size_t(cell) < n && geometry::dot(g.centre[size_t(cell)], center) >= cosRad;
     };
@@ -119,11 +114,12 @@ void collectPatchBoundaryRiverCrossings(const grid::IcoGrid& g,
         }
         const int32_t down = rc.downstreamCell;
         const bool downValid = down >= 0 && size_t(down) < n;
-        const bool downActive = downValid && activeCell[size_t(down)] != 0;
         const bool downIn = downValid && isInside(down);
 
-        // Marine outlets, impounded reaches, or Priority-Flood terminals inside the patch.
-        if (cellIn && (rc.isMarineOutlet || rc.impounded || !downValid || !downActive)) {
+        // Only marine outlets or explicitly impounded contracts inside the patch discharge out of
+        // the terrestrial network; interior closed-lake/endorheic sinks (downstream == -1) retain
+        // water internally and must never be counted as external boundary outflow.
+        if (cellIn && (rc.isMarineOutlet || rc.impounded)) {
             out.push_back(rc);
             outflowSum += rc.dischargeM3Yr;
             continue;

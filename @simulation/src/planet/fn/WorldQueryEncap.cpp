@@ -6,6 +6,7 @@
 #include "ocean/constant/SeaLevel.hpp"
 #include "ocean/fn/Marine.hpp"
 #include "petrology/fn/MagmaComposition.hpp"
+#include "planet/fn/PlanetInternal.hpp"
 #include "planet/fn/SurfaceContext.hpp"
 #include "terrain/fn/Terrain.hpp"
 #include "tsunami/fn/Tsunami.hpp"
@@ -37,7 +38,9 @@ terrain::TerrainColumn samplePlanetTerrain(const Planet& planet, geometry::Vec3 
 
 terrain::TerrainColumn samplePlanetTerrain(const World& world, geometry::Vec3 unitDir,
                                            QueryHint* hint, double filterMeters) {
-    return samplePlanetTerrain(world.planet, unitDir, hint, filterMeters);
+    terrain::TerrainColumn col = samplePlanetTerrain(world.planet, unitDir, hint, filterMeters);
+    adjustTerrainColumnForLiveLakes(world, geometry::normalized(unitDir), col);
+    return col;
 }
 
 double sampleWorldMeanTemperatureK(const World& world, geometry::Vec3 unitDir, QueryHint* hint) {

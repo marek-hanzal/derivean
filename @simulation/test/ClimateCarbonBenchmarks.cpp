@@ -214,7 +214,7 @@ void checkOceanCarbonChemistryAndMantleRemelting() {
             eqBefore, atmBefore + pIce.carbon.dissolvedMol, 2.0 * pIce.carbon.dissolvedCalciumMol, pIce.carbon.dissolvedCalciumMol);
         auto cCtx = planet::planetCarbonContext(pIce);
         cCtx.vaporWaterM3 = 0.0;
-        carbon::stepCarbon(cCtx, 0.0, nullptr);
+        carbon::stepCarbon(cCtx, 1000.0, nullptr);
         const double atmAfter = carbon::atmosphericCarbonMol(planet::planetCarbonView(pIce));
         // Confirm partial sea-ice blending (strictly between sealed 3.0e18 and open-ocean equilibrium).
         require(std::abs(pIce.carbon.dissolvedMol - 3.0e18) > 1.0e15

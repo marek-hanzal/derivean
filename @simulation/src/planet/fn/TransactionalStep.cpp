@@ -22,9 +22,8 @@ void memcpySlice(std::vector<T>& dst, const std::vector<T>& src, size_t begin, s
 }
 
 template <class T>
-void copyTrivialVec(std::vector<T>& dst, const std::vector<T>& src) {
+void memcpyFull(std::vector<T>& dst, const std::vector<T>& src) noexcept {
     static_assert(std::is_trivially_copyable_v<T>);
-    dst.resize(src.size());
     if (!src.empty()) std::memcpy(dst.data(), src.data(), src.size() * sizeof(T));
 }
 
@@ -41,8 +40,10 @@ struct DetachedVecPair {
 
 void copyPlanetParallel(Planet& dst, Planet& src, core::Workers* workers) {
     if (!workers || src.tectonics.fabric.cells.size() < 2048) { dst = src; return; }
-    // RAII-detach the largest flat buffers (preserving dst capacities) so `dst = src`
-    // automatically covers every remaining Planet field while large buffers copy in parallel.
+    // RAII-detach the largest trivially-copyable flat buffers (preserving dst capacities).
+    // Perform ALL heap allocations (vector resizes + remaining Planet::operator= including
+    // non-trivial SlabPath underthrust vectors) on the calling thread BEFORE entering noexcept
+    // worker slots so OOM throws std::bad_alloc cleanly to WorldLoader instead of std::terminate.
     DetachedVecPair fabCells(src.tectonics.fabric.cells, dst.tectonics.fabric.cells);
     DetachedVecPair slabBas(src.tectonics.slabBasalt, dst.tectonics.slabBasalt);
     DetachedVecPair slabPull(src.tectonics.slabPullMass, dst.tectonics.slabPullMass);
@@ -54,37 +55,41 @@ void copyPlanetParallel(Planet& dst, Planet& src, core::Workers* workers) {
     DetachedVecPair edges(src.tectonics.fabric.edges, dst.tectonics.fabric.edges);
     DetachedVecPair faultOff(src.tectonics.fabric.faultCellOffsets, dst.tectonics.fabric.faultCellOffsets);
     DetachedVecPair faultIdx(src.tectonics.fabric.faultCellIndices, dst.tectonics.fabric.faultCellIndices);
-    DetachedVecPair under(src.tectonics.underthrust, dst.tectonics.underthrust);
 
     fabCells.dst.resize(fabCells.src.size());
-    under.dst.resize(under.src.size());
-    constexpr int FabSlices = 8, UnderSlices = 4;
-    const size_t nFab = fabCells.src.size(), nUnder = under.src.size();
+    slabBas.dst.resize(slabBas.src.size());
+    slabPull.dst.resize(slabPull.src.size());
+    slabTherm.dst.resize(slabTherm.src.size());
+    slabWat.dst.resize(slabWat.src.size());
+    magma.dst.resize(magma.src.size());
+    altered.dst.resize(altered.src.size());
+    faults.dst.resize(faults.src.size());
+    edges.dst.resize(edges.src.size());
+    faultOff.dst.resize(faultOff.src.size());
+    faultIdx.dst.resize(faultIdx.src.size());
+    dst = src;
 
-    workers->parallelFor(16, [&](int bBegin, int bEnd) {
+    constexpr int FabSlices = 8;
+    const size_t nFab = fabCells.src.size();
+
+    workers->parallelFor(FabSlices + 3, [&](int bBegin, int bEnd) noexcept {
         for (int task = bBegin; task < bEnd; ++task) {
-            if (task == 0) {
-                dst = src;
-            } else if (task >= 1 && task <= FabSlices) {
-                const size_t s = size_t(task - 1);
+            if (task < FabSlices) {
+                const size_t s = size_t(task);
                 memcpySlice(fabCells.dst, fabCells.src, (nFab * s) / FabSlices, (nFab * (s + 1)) / FabSlices);
-            } else if (task == 9) {
-                copyTrivialVec(slabBas.dst, slabBas.src);
-                copyTrivialVec(slabPull.dst, slabPull.src);
-                copyTrivialVec(slabTherm.dst, slabTherm.src);
-                copyTrivialVec(slabWat.dst, slabWat.src);
-            } else if (task == 10) {
-                copyTrivialVec(magma.dst, magma.src);
-                copyTrivialVec(altered.dst, altered.src);
-            } else if (task == 11) {
-                copyTrivialVec(faults.dst, faults.src);
-                copyTrivialVec(edges.dst, edges.src);
-                copyTrivialVec(faultOff.dst, faultOff.src);
-                copyTrivialVec(faultIdx.dst, faultIdx.src);
+            } else if (task == FabSlices) {
+                memcpyFull(slabBas.dst, slabBas.src);
+                memcpyFull(slabPull.dst, slabPull.src);
+                memcpyFull(slabTherm.dst, slabTherm.src);
+                memcpyFull(slabWat.dst, slabWat.src);
+            } else if (task == FabSlices + 1) {
+                memcpyFull(magma.dst, magma.src);
+                memcpyFull(altered.dst, altered.src);
             } else {
-                const size_t s = size_t(task - 12);
-                for (size_t i = (nUnder * s) / UnderSlices, hi = (nUnder * (s + 1)) / UnderSlices; i < hi; ++i)
-                    under.dst[i] = under.src[i];
+                memcpyFull(faults.dst, faults.src);
+                memcpyFull(edges.dst, edges.src);
+                memcpyFull(faultOff.dst, faultOff.src);
+                memcpyFull(faultIdx.dst, faultIdx.src);
             }
         }
     }, 1);

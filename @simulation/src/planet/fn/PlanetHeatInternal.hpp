@@ -34,7 +34,10 @@ struct SurfaceColumn {
     radiation::DryGasColumn dry;
     double waterKgM2;
     double dissolvedCarbonKgM2;
-    double interiorCondensedKgM2; // bound + slab + magmatic + ice-sheet water sharing condensed enthalpy baseline
+    double interiorCondensedKgM2; // bound + slab + magmatic water sharing freshwater condensed enthalpy baseline
+    double iceSheetKgM2;          // solid continental ice sheets carrying -L_f fusion enthalpy (Feistel & Wagner 2006)
+    double freshwaterKgM2;        // inland freshwater stock freezing at 273.15 K
+    double oceanSalinityKgM3;     // seawater salinity (kg/m^3) for Millero (1978) freezing-point depression
     bool magmaOceanOpen;
 };
 

@@ -210,4 +210,23 @@ void syncWeatherLakes(SpectralAir& air, WeatherLakes lakes, std::optional<Geolog
     air.lakeCover = std::move(lakes.cover);
 }
 
+double liveLakeFillRatio(const SpectralAir& air, geometry::Vec3 unitDir) noexcept {
+    const auto& b = air.basis;
+    const size_t total = size_t(b.nLat) * size_t(b.nLon);
+    if (b.nLat <= 0 || b.nLon <= 0 || air.lakeWaterKg.size() != total || air.lakeTargetKg.size() != total)
+        return 1.0;
+    double edge = 1.0;
+    size_t row = size_t(b.nLat - 1);
+    for (int j = 0; j + 1 < b.nLat; ++j) {
+        edge -= b.weight[size_t(j)];
+        if (unitDir.z > edge) { row = size_t(j); break; }
+    }
+    const auto columns = weatherColumns(b, core::exact::atan2(unitDir.y, unitDir.x));
+    const size_t col = columns.eastWeight < 0.5 ? columns.west : columns.east;
+    const size_t idx = row * size_t(b.nLon) + col;
+    const double target = air.lakeTargetKg[idx];
+    if (!(target > 0.0)) return 1.0;
+    return std::clamp(air.lakeWaterKg[idx] / target, 0.0, 2.0);
+}
+
 } // namespace derivean::weather

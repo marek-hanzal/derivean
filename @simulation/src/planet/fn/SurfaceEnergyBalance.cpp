@@ -23,21 +23,29 @@ namespace {
 
 // Thermodynamically exact specific enthalpy of water phases referenced to liquid at TripleKelvin (273.16 K):
 //   - Vapor / supercritical steam: h_vap(T) = L_v(273.16) + c_p_vap * (T - 273.16)
-//   - Liquid (T >= 273.16 K):      h_liq(T) = h_vap(T) - L_v(T)  -> exact L_v(T) jump & C^0 at T_crit (L_v = 0)!
-//   - Ice (T < 273.16 K):          h_ice(T) = -L_f + c_p_ice * (T - 273.16) with smooth 2 K melt ramp [271.16, 273.16].
+//   - Liquid (T >= TripleKelvin):  h_liq(T) = h_vap(T) - L_v(T)  -> exact L_v(T) jump & C^0 at T_crit (L_v = 0)!
+//   - Sub-triple liquid (freezeK <= T < TripleKelvin): h_liq(T) = c_p_liq * (T - TripleKelvin) (Millero 1978).
+//   - Freezing water (T < freezeK): smooth 2 K melt ramp [freezeK - 2, freezeK] between solid ice and liquid.
+//   - Solid continental ice sheets (Feistel & Wagner 2006): h_ice(T) = -L_f + c_p_ice * (min(T, TripleKelvin) - TripleKelvin).
 double vaporSpecificEnthalpyJkg(double kelvin) {
     static const double lvTriple = radiation::waterVaporisationHeat(TripleKelvin);
     return lvTriple + VaporHeatCapacity * (kelvin - TripleKelvin);
 }
 
-double condensedWaterSpecificEnthalpyJkg(double kelvin) {
+double condensedWaterSpecificEnthalpyJkg(double kelvin, double freezeK) {
     if (kelvin >= TripleKelvin) {
         return vaporSpecificEnthalpyJkg(kelvin) - radiation::waterVaporisationHeat(kelvin);
     }
-    const double meltW = heatSmooth01((kelvin - (TripleKelvin - 2.0)) / 2.0);
-    const double hIce = -radiation::IceFusionJkg + IceHeatCapacity * (kelvin - TripleKelvin);
     const double hLiq = 4184.0 * (kelvin - TripleKelvin);
+    if (kelvin >= freezeK) return hLiq;
+    const double meltW = heatSmooth01((kelvin - (freezeK - 2.0)) / 2.0);
+    const double hIce = -radiation::IceFusionJkg + IceHeatCapacity * (kelvin - TripleKelvin);
     return std::lerp(hIce, hLiq, meltW);
+}
+
+double solidIceSpecificEnthalpyJkg(double kelvin) {
+    const double tIce = std::min(kelvin, TripleKelvin);
+    return -radiation::IceFusionJkg + IceHeatCapacity * (tIce - TripleKelvin);
 }
 
 } // namespace
@@ -46,25 +54,34 @@ SurfaceColumn surfaceColumn(const Planet& planet) {
     const radiation::DryGasColumn dry = dryGases(planet);
     const double dissolvedCarbonMass = planet.carbon.dissolvedMol * chemistry::CarbonDioxideMolarKg / HeatPlanetArea;
     const double bound = planet.ledger.boundWater * WaterToColumnMass;
-    const double crustAndSlab = (planet.ledger.slabWater + planet.ledger.magmaticWater + planet.ledger.iceSheetWater) * WaterToColumnMass;
+    const double crustAndSlab = (planet.ledger.slabWater + planet.ledger.magmaticWater) * WaterToColumnMass;
+    const double iceSheet = std::max(0.0, planet.ledger.iceSheetWater) * WaterToColumnMass;
+    const double freshwater = std::max(0.0, planet.hydrology.freshwaterVolume) * WaterToColumnMass;
     const double escaped = planet.ledger.escapedWater * WaterToColumnMass;
-    return {dry, planet.ledger.waterInventory * WaterToColumnMass - bound - crustAndSlab - escaped,
-            dissolvedCarbonMass, bound + crustAndSlab, !planet.state.magmaOceanClosed};
+    return {dry, planet.ledger.waterInventory * WaterToColumnMass - bound - crustAndSlab - iceSheet - escaped,
+            dissolvedCarbonMass, bound + crustAndSlab, iceSheet, freshwater,
+            std::max(0.0, planet.ocean.salinity), !planet.state.magmaOceanClosed};
 }
 
 // Total active surface + equilibrating-volatile enthalpy per m^2.
 // Uses the actual atmospheric dry gas column (N2 + CO2 + O2 + dissolved ocean carbon) without
-// carrying the unexchanged solid-mantle carbon stock at surface temperature (which would inflate
-// dry-atmosphere heat capacity by ~154x). Every non-escaped condensed/interior water stock uses
-// condensedWaterSpecificEnthalpyJkg(T) which equals vaporSpecificEnthalpyJkg(T) above T_crit.
+// carrying the unexchanged solid-mantle carbon stock at surface temperature. Separates saline
+// ocean water (freezing at seawaterFreezeKelvin(salinity)), freshwater/interior condensed stocks
+// (freezing at 273.15 K), and solid continental ice sheets (carrying -L_f latent enthalpy).
 double atmosphereEnthalpy(const SurfaceColumn& column, radiation::DryGasColumn dry,
                           double vaporKgM2, double liquidKgM2,
                           double dissolvedAndTrappedKgM2, double surfaceKelvin) {
     const double dryTotalMass = std::max(0.0, radiation::gasPressures(dry, 0.0).totalPa / physics::Gravity + column.dissolvedCarbonKgM2);
     const double dryEnthalpy = DryHeatCapacity * dryTotalMass * surfaceKelvin;
-    const double condensedKgM2 = liquidKgM2 + column.interiorCondensedKgM2 + std::max(0.0, dissolvedAndTrappedKgM2);
+    const double freshLiquidKgM2 = std::clamp(column.freshwaterKgM2, 0.0, std::max(0.0, liquidKgM2));
+    const double marineLiquidKgM2 = std::max(0.0, liquidKgM2 - freshLiquidKgM2);
+    const double interiorKgM2 = column.interiorCondensedKgM2 + std::max(0.0, dissolvedAndTrappedKgM2);
+    const double seaFreezeK = radiation::seawaterFreezeKelvin(column.oceanSalinityKgM3);
+    const double freshFreezeK = radiation::seawaterFreezeKelvin(0.0);
     const double waterEnthalpy = vaporKgM2 * vaporSpecificEnthalpyJkg(surfaceKelvin)
-                               + condensedKgM2 * condensedWaterSpecificEnthalpyJkg(surfaceKelvin);
+                               + marineLiquidKgM2 * condensedWaterSpecificEnthalpyJkg(surfaceKelvin, seaFreezeK)
+                               + (freshLiquidKgM2 + interiorKgM2) * condensedWaterSpecificEnthalpyJkg(surfaceKelvin, freshFreezeK)
+                               + column.iceSheetKgM2 * solidIceSpecificEnthalpyJkg(surfaceKelvin);
     return dryEnthalpy + waterEnthalpy;
 }
 

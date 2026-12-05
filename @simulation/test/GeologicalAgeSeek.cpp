@@ -240,7 +240,7 @@ void checkCarbonRecycling(const planet::Planet& firstBasins) {
     trace.ledger.waterInventory = trace.ocean.surfaceWater = 1.0e-3;
     trace.carbon.calciumInventoryMol = trace.carbon.carbonateMol = 1.0e21;
     trace.carbon.inventoryMol = trace.carbon.carbonateMol + carbon::atmosphericCarbonMol(planet::planetCarbonView(trace));
-    [&]() { auto _c = planet::planetCarbonContext(trace); return carbon::stepCarbon(_c, 0.0, nullptr); }();
+    [&]() { auto _c = planet::planetCarbonContext(trace); return carbon::stepCarbon(_c, 1.0e7, nullptr); }();
     require(trace.carbon.dissolvedMol > 0.0 && std::abs(trace.carbon.calciteSaturation - 1.0) < 1.0e-7 &&
             carbon::carbonBudgetError(planet::planetCarbonView(trace)) < 1.0e-12 && carbon::calciumBudgetError(planet::planetCarbonView(trace)) < 1.0e-12,
             "a trace of liquid equilibrates with calcite without moving the mineral reservoir in bulk");

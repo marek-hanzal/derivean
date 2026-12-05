@@ -17,8 +17,15 @@
 
 namespace derivean::spectral { struct SpectralWorkspace; }
 namespace derivean::tectonics { struct TectonicsScratch; }
+namespace derivean::terrain { struct TerrainColumn; }
 
 namespace derivean::planet {
+
+enum class StratigraphicProducer : uint8_t {
+    Fluvial = 0,
+    Aeolian = 1,
+    Coastal = 2,
+};
 
 struct MantleFeedbackScratch {
     std::vector<double> conductance, slabCooling, plateVelEast, plateVelNorth, crustalHeatFlux;
@@ -34,7 +41,8 @@ struct GeologicalStepAttempt {
 void publishSurfaceInternal(Planet& planet, core::Workers* workers, double dtSec = 0.0);
 
 void applySurfaceStratigraphyStep(Planet& planet, std::span<const tectonics::SurfaceExchange> stepExchange,
-                                  double dtYears);
+                                  double dtYears,
+                                  StratigraphicProducer producer = StratigraphicProducer::Fluvial);
 
 void measureLidSpeedSummary(Planet& planet) noexcept;
 
@@ -89,6 +97,8 @@ StagedVolcanicSyncResult syncStagedGeologyWithLiveVolcanism(
     const Planet& livePlanet, StagedGeologyCommit& staged,
     GeologyStepStatus& failureStatusOut, core::Workers* workers, bool publishSurface);
 void refreshWorldVolcanicMaterialSnapshot(World& world);
+void adjustTerrainColumnForLiveLakes(const World& world, geometry::Vec3 unitDir,
+                                     terrain::TerrainColumn& col) noexcept;
 
 StagedSnapshotBlocks prepareWorldSnapshotBlocks(const Planet& p, uint64_t rev,
                                                 const Planet* prevPlanet = nullptr);

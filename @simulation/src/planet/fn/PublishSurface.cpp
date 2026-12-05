@@ -32,7 +32,13 @@ void publishSurfaceInternal(Planet& planet, core::Workers* workers, double dtSec
     // climate/circulation finalize and BEFORE CatchmentGrid runs (strict one-way MR-1 contract).
     if (hasMarineWater && riverFunding.reservedBudgetM3 > 0.0) {
         { auto rctx = planetRiverWaterContext(planet); channels::reserveRiverBudget(rctx, riverFunding); }
-        if (planet.riverWater) ocean::publishMarineGeometry(*planet.grid, planet.ocean, true);
+        if (planet.riverWater) {
+            ocean::publishMarineGeometry(*planet.grid, planet.ocean, true);
+            // Reconcile river routing & marine-outlet flags against the post-reservation sea level
+            // so newly exposed dry coastal cells never retain a stale marine-outlet flag.
+            auto hctx = planetHydrologyContext(planet);
+            hydrology::erodeSurface(hctx, 0.0, {}, nullptr);
+        }
     }
     // Circulation and mapped climate use the same upstream heads that the player and makeWorld read.
     // Authoritative crustal geotherm/digFloor are owned exclusively by runGeologicalStep

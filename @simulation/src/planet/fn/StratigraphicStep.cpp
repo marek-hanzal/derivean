@@ -12,7 +12,6 @@ namespace {
 
 constexpr double StratigraphicEpisodeYears = 25.0e6;
 constexpr double StratigraphicIdResolutionYears = 1.0e5; // 100 kyr -> 16-bit epoch covers > 6.5 Ga without wrap
-constexpr double PhoticCarbonateDepthM = 200.0;
 
 uint32_t regionalUnitId(const tectonics::CellFabric& cell, double ageYears,
                         tectonics::StratigraphicLithology lith,
@@ -42,12 +41,13 @@ uint32_t regionalUnitId(const tectonics::CellFabric& cell, double ageYears,
 } // namespace
 
 void applySurfaceStratigraphyStep(Planet& planet, std::span<const tectonics::SurfaceExchange> stepExchange,
-                                  double /*dtYears*/) {
+                                  double /*dtYears*/, StratigraphicProducer producer) {
     if (!planet.grid) return;
     const auto& grid = *planet.grid;
     const std::size_t n = stepExchange.size();
     const bool hasFabric = planet.tectonics.fabric.cells.size() == n;
-    const bool hasBudget = planet.hydrology.sedimentBudgetM3.size() == n;
+    const bool useFluvialBudget = (producer == StratigraphicProducer::Fluvial)
+        && planet.hydrology.sedimentBudgetM3.size() == n;
     const bool hasElev = planet.topography.elevation.size() == n;
     const bool hasOcean = planet.ocean.surfaceWater > 0.0 && hasElev;
 
@@ -82,45 +82,36 @@ void applySurfaceStratigraphyStep(Planet& planet, std::span<const tectonics::Sur
                                      : ocean::DryWaterLevel;
         const double elev = hasElev ? double(planet.topography.elevation[i]) : 0.0;
         const bool submerged = head != ocean::DryWaterLevel && head > elev;
-        const double waterDepthM = submerged ? (head - elev) : 0.0;
-        const double latAbs = std::abs(grid.centre[i].z);
 
-        // Couple directly to #60's (composition x grain-size) SedimentClassBudget when available;
-        // when absent (e.g. offshore marine mouths or aeolian/hillslope deposits), infer grain class
-        // from depositional environment rather than equating felsic provenance with coarse sand.
+        // Classify grain size strictly from the active producer: Aeolian wind deposits saltating
+        // sand (never inheriting stale fluvial clay from hydrology.sedimentBudgetM3); Fluvial reads
+        // #60's 4-class SedimentClassBudget when populated; Coastal infers from marine/subaerial setting.
         const bool felsicDom = depFelsicM3 >= depBasaltM3;
-        tectonics::StratigraphicGrainClass grain = submerged
-            ? (felsicDom ? tectonics::StratigraphicGrainClass::FelsicFine
-                         : tectonics::StratigraphicGrainClass::BasaltFine)
-            : (felsicDom ? tectonics::StratigraphicGrainClass::FelsicCoarse
-                         : tectonics::StratigraphicGrainClass::BasaltCoarse);
-        double coarseShare = submerged ? 0.15 : 0.65;
-        if (hasBudget) {
+        tectonics::StratigraphicGrainClass grain = (producer == StratigraphicProducer::Aeolian || !submerged)
+            ? (felsicDom ? tectonics::StratigraphicGrainClass::FelsicCoarse
+                         : tectonics::StratigraphicGrainClass::BasaltCoarse)
+            : (felsicDom ? tectonics::StratigraphicGrainClass::FelsicFine
+                         : tectonics::StratigraphicGrainClass::BasaltFine);
+        if (useFluvialBudget) {
             const auto& b = planet.hydrology.sedimentBudgetM3[i].volumeM3;
             const double bTot = b[0] + b[1] + b[2] + b[3];
             if (bTot > 0.0) {
                 std::size_t bestClass = 0;
                 for (std::size_t c = 1; c < 4; ++c) if (b[c] > b[bestClass]) bestClass = c;
                 grain = tectonics::StratigraphicGrainClass(bestClass);
-                coarseShare = (b[0] + b[2]) / bTot;
             }
         }
 
+        // SurfaceExchange carries 100% clastic silicate volumes (felsic/basalt) with zero carbonate
+        // or halite chemical mass supply — never relabel clastic mud as Limestone or Evaporite.
         tectonics::StratigraphicLithology lith = tectonics::StratigraphicLithology::Mudstone;
-        if (submerged && waterDepthM <= PhoticCarbonateDepthM && latAbs < 0.55 && coarseShare < 0.35) {
-            lith = tectonics::StratigraphicLithology::Limestone;
-            grain = tectonics::StratigraphicGrainClass::Chemical;
-        } else if (cell.regime == tectonics::TectonicRegime::ActiveRift && !submerged && coarseShare < 0.25) {
-            lith = tectonics::StratigraphicLithology::Evaporite;
-            grain = tectonics::StratigraphicGrainClass::Chemical;
-        } else if (grain == tectonics::StratigraphicGrainClass::FelsicCoarse) {
-            lith = (cell.regime == tectonics::TectonicRegime::CollisionalOrogen && depM > 5.0)
+        if (grain == tectonics::StratigraphicGrainClass::FelsicCoarse) {
+            lith = (producer != StratigraphicProducer::Aeolian
+                    && cell.regime == tectonics::TectonicRegime::CollisionalOrogen && depM > 5.0)
                 ? tectonics::StratigraphicLithology::Conglomerate
                 : tectonics::StratigraphicLithology::Sandstone;
         } else if (grain == tectonics::StratigraphicGrainClass::BasaltCoarse) {
             lith = tectonics::StratigraphicLithology::Sandstone;
-        } else {
-            lith = tectonics::StratigraphicLithology::Mudstone;
         }
 
         tectonics::StratigraphicUnit unit{};
@@ -131,8 +122,7 @@ void applySurfaceStratigraphyStep(Planet& planet, std::span<const tectonics::Sur
         unit.thicknessM = float(depM);
         unit.provenanceFelsicShare = float(std::clamp(depFelsicM3 / depM3, 0.0, 1.0));
         unit.porosity = (lith == tectonics::StratigraphicLithology::Sandstone
-                         || lith == tectonics::StratigraphicLithology::Conglomerate) ? 0.45f
-                      : (lith == tectonics::StratigraphicLithology::Limestone) ? 0.42f : 0.54f;
+                         || lith == tectonics::StratigraphicLithology::Conglomerate) ? 0.45f : 0.54f;
         unit.cementation = 0.20f;
         unit.competence = tectonics::lithologyCompetence(lith, unit.cementation, float(planet.climate.surfaceKelvin), 0.0f);
         unit.peakTempK = float(std::max(150.0, planet.climate.surfaceKelvin));

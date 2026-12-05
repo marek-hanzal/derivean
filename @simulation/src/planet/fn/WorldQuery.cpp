@@ -1,3 +1,4 @@
+#include "planet/fn/PlanetInternal.hpp"
 #include "planet/fn/SurfaceContext.hpp"
 #include "planet/fn/WorldQuery.hpp"
 
@@ -17,6 +18,7 @@
 #include "water/fn/FreshwaterIce.hpp"
 #include "weather/constant/Weather.hpp"
 #include "weather/fn/SpectralAir.hpp"
+#include "weather/fn/WeatherWater.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -28,9 +30,21 @@ constexpr double GravityAccel = physics::Gravity;
 
 } // namespace
 
+void adjustTerrainColumnForLiveLakes(const World& world, geometry::Vec3 unitDir,
+                                     terrain::TerrainColumn& col) noexcept {
+    if (col.marinePool || !(col.freshwaterLevel > col.ground) || world.air.lakeTargetKg.empty()) return;
+    const double fill = weather::liveLakeFillRatio(world.air, unitDir);
+    if (fill <= 1.0e-12) {
+        col.freshwaterLevel = ocean::DryWaterLevel;
+    } else if (fill != 1.0) {
+        col.freshwaterLevel = col.ground + (col.freshwaterLevel - col.ground) * fill;
+    }
+}
+
 WorldSample sampleSurface(const World& world, geometry::Vec3 unitDir, int32_t* cellHint) {
     const geometry::Vec3 u = normalized(unitDir);
-    const terrain::TerrainColumn col = terrain::sampleTerrain(planetTerrainContext(world.planet), u, cellHint);
+    terrain::TerrainColumn col = terrain::sampleTerrain(planetTerrainContext(world.planet), u, cellHint);
+    adjustTerrainColumnForLiveLakes(world, u, col);
     return sampleWorld(world, u * (geometry::PlanetRadius + col.ground), cellHint, &col);
 }
 
@@ -39,9 +53,10 @@ WorldSample sampleWorld(const World& world, geometry::Vec3 ecefPos, int32_t* cel
     const double r = length(ecefPos);
     const geometry::Vec3 u = r > 1e-12 ? ecefPos * (1.0 / r) : geometry::Vec3{0, 0, 1};
     const double altitude = r - geometry::PlanetRadius;
-    const terrain::TerrainColumn col = precomputedCol
+    terrain::TerrainColumn col = precomputedCol
         ? *precomputedCol
         : terrain::sampleTerrain(planetTerrainContext(world.planet), u, cellHint);
+    if (!precomputedCol) adjustTerrainColumnForLiveLakes(world, u, col);
     const double airHeight = std::max(altitude, terrain::waterSurface(col));
     const weather::AirSample air = volcanism::sampleVolcanicSpectralAir(world.air, u, airHeight - weather::weatherDatum(world.planet.climate),
                                              world.activeEvents, world.instant.seconds);

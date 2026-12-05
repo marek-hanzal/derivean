@@ -1,14 +1,17 @@
 #include "astronomy/constant/Sky.hpp"
+#include "core/service/Workers.hpp"
 #include "geometry/constant/Sphere.hpp"
 #include "grid/type/PlanetaryGrids.hpp"
 #include "hydrology/fn/RiversInternal.hpp"
 #include "ocean/constant/SeaLevel.hpp"
+#include "ocean/fn/Marine.hpp"
 #include "planet/fn/Checkpoint.hpp"
 #include "planet/fn/DeepEarthContext.hpp"
 #include "planet/fn/Planet.hpp"
 #include "planet/fn/PlanetInternal.hpp"
 #include "planet/fn/PlanetWater.hpp"
 #include "planet/fn/SurfaceContext.hpp"
+#include "planet/fn/TransactionalStep.hpp"
 #include "planet/fn/WorldQuery.hpp"
 #include "planet/fn/WorldSnapshot.hpp"
 #include "profile/fn/StepProfile.hpp"
@@ -1131,6 +1134,170 @@ void testRuntimeVolcanoHaltOceanAndRiverContracts() {
     }
 }
 
+void testAuditStratigraphyCrossingPublishAndCheckpointContracts() {
+    // Task 4: Stratigraphy deposition provenance (Aeolian never inherits stale fluvial clay;
+    //         100% clastic felsic mud is never relabeled chemical Limestone or Evaporite).
+    {
+        auto p = planet::evolvePlanet(42, 0.0, grid::PlanetaryGridSpec::fromLevels(2, 2, 4));
+        const auto& g = *p.grid;
+        const size_t n = size_t(g.cells);
+        p.tectonics.fabric.cells.assign(n, tectonics::CellFabric{});
+        p.hydrology.landformExchange.assign(n, tectonics::SurfaceExchange{});
+        p.hydrology.sedimentBudgetM3.assign(n, hydrology::SedimentClassBudget{});
+        p.ocean.surfaceWater = 1.0e18;
+        p.ocean.seaLevel = 0.0;
+        p.ocean.oceanWet.assign(n, 0);
+        p.ocean.marinePoolLevel.clear();
+        p.topography.elevation.assign(n, 100.0f);
+
+        size_t shelfCell = 0;
+        for (size_t i = 0; i < n; ++i) {
+            if (std::abs(g.centre[i].z) < 0.3) { shelfCell = i; break; }
+        }
+        const size_t riftCell = (shelfCell + 1) % n;
+        p.ocean.oceanWet[shelfCell] = 1;
+        p.topography.elevation[shelfCell] = -50.0f; // tropical shallow shelf (<= 200 m)
+        p.tectonics.fabric.cells[riftCell].regime = tectonics::TectonicRegime::ActiveRift;
+        p.topography.elevation[riftCell] = 200.0f;
+
+        // Fluvial 100% clastic felsic clay deposited on both tropical shallow shelf and dry ActiveRift.
+        std::vector<tectonics::SurfaceExchange> fluvialEx(n);
+        fluvialEx[shelfCell].depositedM3[0] = 20.0 * g.area[shelfCell];
+        fluvialEx[riftCell].depositedM3[0] = 20.0 * g.area[riftCell];
+        p.hydrology.sedimentBudgetM3[shelfCell].volumeM3 = {0.0, fluvialEx[shelfCell].depositedM3[0], 0.0, 0.0};
+        p.hydrology.sedimentBudgetM3[riftCell].volumeM3 = {0.0, fluvialEx[riftCell].depositedM3[0], 0.0, 0.0};
+        p.time = 1.0e6;
+        planet::applySurfaceStratigraphyStep(p, fluvialEx, 1.0e6, planet::StratigraphicProducer::Fluvial);
+        const auto& shelfUnit = p.tectonics.fabric.cells[shelfCell].strata[0];
+        const auto& riftFluvial = p.tectonics.fabric.cells[riftCell].strata[0];
+        expect(shelfUnit.lithology == tectonics::StratigraphicLithology::Mudstone
+                   && shelfUnit.grainClass == tectonics::StratigraphicGrainClass::FelsicFine,
+               "100% clastic felsic mud on tropical shallow shelf stays Mudstone (never fake Limestone)");
+        expect(riftFluvial.lithology == tectonics::StratigraphicLithology::Mudstone
+                   && riftFluvial.grainClass == tectonics::StratigraphicGrainClass::FelsicFine,
+               "100% clastic felsic mud in dry ActiveRift stays Mudstone (never fake Evaporite)");
+
+        // Aeolian felsic sand onto riftCell while stale fluvial clay still sits in hydrology.sedimentBudgetM3.
+        std::vector<tectonics::SurfaceExchange> windEx(n);
+        windEx[riftCell].depositedM3[0] = 15.0 * g.area[riftCell];
+        p.time = 2.0e6;
+        planet::applySurfaceStratigraphyStep(p, windEx, 1.0e6, planet::StratigraphicProducer::Aeolian);
+        const auto& riftCellFab = p.tectonics.fabric.cells[riftCell];
+        expect(riftCellFab.strataCount == 2
+                   && riftCellFab.strata[1].grainClass == tectonics::StratigraphicGrainClass::FelsicCoarse
+                   && riftCellFab.strata[1].lithology == tectonics::StratigraphicLithology::Sandstone,
+               "Aeolian sand deposit gets FelsicCoarse/Sandstone without inheriting stale fluvial clay");
+    }
+
+    // Task 5a: Closed-lake interior sink (downstream == -1, non-marine) is NEVER counted as boundary outflow.
+    {
+        auto p = planet::evolvePlanet(42, 0.0, grid::PlanetaryGridSpec::fromLevels(2, 2, 4));
+        const auto& g = *p.grid;
+        const size_t n = size_t(g.cells);
+        const int32_t uCell = 0;
+        const int32_t lakeCell = g.neighbors[0][0];
+        p.ocean.surfaceWater = 1.0e15;
+        p.ocean.seaLevel = ocean::DryWaterLevel;
+        p.ocean.oceanWet.assign(n, 0);
+        p.ocean.marineCellM3.assign(n, 0.0);
+        p.ocean.marinePoolLevel.clear();
+        p.topography.elevation.assign(n, 200.0f);
+        p.topography.elevation[size_t(lakeCell)] = 50.0f;
+        p.hydrology.freshwaterLevel.assign(n, ocean::DryWaterLevel);
+        p.hydrology.freshwaterCellM3.assign(n, 0.0);
+        p.hydrology.freshwaterLevel[size_t(lakeCell)] = 60.0;
+        p.hydrology.freshwaterCellM3[size_t(lakeCell)] = 10.0 * g.area[size_t(lakeCell)];
+        p.hydrology.riverDischarge.assign(n, 0.0f);
+        p.hydrology.mouthDischargeM3Yr.assign(n, 0.0);
+        p.hydrology.downstreamCell.assign(n, -1);
+        p.hydrology.riverDischarge[size_t(uCell)] = 100.0f;
+        p.hydrology.downstreamCell[size_t(uCell)] = lakeCell;
+        p.hydrology.riverDischarge[size_t(lakeCell)] = 100.0f; // interior lake inflow, downstream == -1
+
+        const auto allCross = planet::buildPlanetRiverCrossings(p, 1);
+        // Patch over closed lake cell ONLY (radius smaller than inter-cell spacing): net outflow == -100 (inflow!).
+        std::vector<planet::RiverCrossingContract> lakeOnlyOut;
+        double lakeOnlyNet = 0.0;
+        const double cosSmall = std::cos(0.4 * g.meanSpacing / geometry::PlanetRadius);
+        planet::collectPatchBoundaryRiverCrossings(g, *allCross, g.centre[size_t(lakeCell)], cosSmall, lakeOnlyOut, &lakeOnlyNet);
+        expect(lakeOnlyOut.size() == 1 && lakeOnlyOut[0].isBoundaryInflow && lakeOnlyNet == -100.0,
+               "Patch over closed lake reports net outflow -100 (exact accumulation) instead of cancelling to 0",
+               lakeOnlyNet, -100.0);
+
+        // Patch enclosing BOTH uCell and lakeCell: net outflow == 0 (never phantom +100 across closed boundary).
+        std::vector<planet::RiverCrossingContract> basinOut;
+        double basinNet = 0.0;
+        const double cosBig = std::cos(2.5 * g.meanSpacing / geometry::PlanetRadius);
+        planet::collectPatchBoundaryRiverCrossings(g, *allCross, g.centre[size_t(lakeCell)], cosBig, basinOut, &basinNet);
+        expect(basinOut.empty() && basinNet == 0.0,
+               "Patch enclosing entire closed catchment reports 0 boundary outflow (zero phantom sink exit)",
+               double(basinOut.size()), basinNet);
+    }
+
+    // Task 5b: PublishSurface refreshes river marine-outlet flags AFTER channel water reservation & sea-level drop.
+    {
+        auto p = planet::evolvePlanet(42, 0.0, grid::PlanetaryGridSpec::fromLevels(2, 2, 4));
+        const auto& g = *p.grid;
+        const size_t n = size_t(g.cells);
+        p.state.magmaOceanClosed = true;
+        p.climate.surfaceKelvin = 292.0;
+        p.climate.temperature.assign(n, 292.0f);
+        p.climate.precipitation.assign(n, 2.0f);
+        p.topography.elevation.assign(n, 500.0f);
+        // One very shallow coastal cell (-0.01 m) next to one deep ocean basin (-500 m): channel water
+        // reservation drops sea level below -0.01 m, exposing the shallow cell dry.
+        const size_t deepCell = 0;
+        const size_t shallowCell = size_t(g.neighbors[0][0]);
+        p.topography.elevation[deepCell] = -500.0f;
+        p.topography.elevation[shallowCell] = -0.01f;
+        p.ocean.marineCellM3.assign(n, 0.0);
+        p.ocean.marineCellM3[deepCell] = 500.0 * g.area[deepCell];
+        p.ocean.marineCellM3[shallowCell] = 0.01 * g.area[shallowCell];
+        p.ocean.surfaceWater = p.ocean.marineCellM3[deepCell] + p.ocean.marineCellM3[shallowCell];
+        p.ocean.seaLevel = 0.0;
+        p.ocean.oceanWet.assign(n, 0);
+        p.ocean.oceanWet[deepCell] = 1;
+        p.ocean.oceanWet[shallowCell] = 1;
+        p.ocean.oceanMask.assign(n, 0.0f);
+        p.ocean.oceanMask[deepCell] = 1.0f;
+        p.ocean.oceanMask[shallowCell] = 1.0f;
+        p.hydrology.freshwaterLevel.assign(n, ocean::DryWaterLevel);
+        p.hydrology.freshwaterCellM3.assign(n, 0.0);
+        p.hydrology.freshwaterVolume = 0.0;
+        p.ledger.waterInventory = p.ocean.surfaceWater;
+
+        planet::publishPlanetSurface(p);
+        expect(!ocean::marineWetAt(p.ocean, p.topography.elevation, shallowCell),
+               "Channel reservation drawdown exposes shallow (-0.01 m) coastal cell dry");
+        const auto crossings = planet::buildPlanetRiverCrossings(p, 1);
+        size_t dryMarineOutlets = 0;
+        for (const auto& c : *crossings) {
+            const size_t ci = size_t(c.reachId - 1);
+            if (c.isMarineOutlet && !ocean::marineWetAt(p.ocean, p.topography.elevation, ci)) ++dryMarineOutlets;
+        }
+        expect(dryMarineOutlets == 0 && p.hydrology.mouthDischargeM3Yr[shallowCell] == 0.0,
+               "PublishSurface leaves zero stale marine-outlet flags on dry coastal cells",
+               double(dryMarineOutlets), p.hydrology.mouthDischargeM3Yr[shallowCell]);
+    }
+
+    // Task 5c & 5d: Checkpoint v34 / PhysicsModelVersion 18 + exception-safe parallel copyPlanetParallel (L4 >= 2048).
+    {
+        expect(planet::CheckpointSchemaVersion == 34u && planet::PhysicsModelVersion == 18u,
+               "CheckpointSchemaVersion bumped to 34 and PhysicsModelVersion bumped to 18",
+               double(planet::CheckpointSchemaVersion), double(planet::PhysicsModelVersion));
+        auto pSerial = planet::evolvePlanet(42, 0.0, grid::PlanetaryGridSpec::fromLevels(4, 3, 4));
+        auto pPar = pSerial;
+        core::Workers w4(4);
+        planet::GeologicalStepBuffers bSer{}, bPar{};
+        const auto s1 = planet::commitTransactionalStep(pSerial, 1.0e6, nullptr, bSer);
+        const auto s4 = planet::commitTransactionalStep(pPar, 1.0e6, &w4, bPar);
+        expect(s1.committed && s4.committed && pSerial.time == pPar.time
+                   && pSerial.topography.elevation == pPar.topography.elevation
+                   && pSerial.tectonics.fabric.cells.size() == pPar.tectonics.fabric.cells.size(),
+               "Pre-allocated parallel copyPlanetParallel (L4 >= 2048 cells) matches serial commit bit-exact");
+    }
+}
+
 } // namespace
 
 void testEncapsulationAndCausalityContracts() {
@@ -1142,5 +1309,7 @@ void testEncapsulationAndCausalityContracts() {
     testSemanticCheckpointGridSpecContracts();
     std::cerr << "  [4] runtime volcano/halt/ocean/river contracts...\n";
     testRuntimeVolcanoHaltOceanAndRiverContracts();
+    std::cerr << "  [5] audit stratigraphy, closed-lake crossings, publishSurface & checkpoint v34/p18...\n";
+    testAuditStratigraphyCrossingPublishAndCheckpointContracts();
     std::cerr << "  [MR-2] Encapsulation, causal weather/geology split, snapshot/patch & semantic checkpoints PASS\n";
 }

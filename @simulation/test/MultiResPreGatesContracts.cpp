@@ -1141,7 +1141,7 @@ void probe3SpatialBasaltWeathering() {
                 wetReload.initialReactiveSeafloorCaMol);
     }
 
-    // Checkpoint v28 bit-exact round-trip of spatial reactiveSeafloorCaCellMol.
+    // Checkpoint v34 bit-exact round-trip of spatial reactiveSeafloorCaCellMol.
     const auto bytes = planet::serializePlanet(pWarm);
     const auto hdr = planet::peekCheckpoint(bytes);
     const auto loaded = planet::deserializePlanet(bytes);
@@ -1149,6 +1149,111 @@ void probe3SpatialBasaltWeathering() {
                 && loaded->carbon.reactiveSeafloorCaCellMol == pWarm.carbon.reactiveSeafloorCaCellMol,
             "Checkpoint round-trips reactiveSeafloorCaCellMol bit-identically",
             hdr ? double(hdr->schemaVersion) : -1.0);
+
+    // Audit P1/P2/P3 (Task 3):
+    // 3a. Zero-dt stepCarbon(0) runs timeless gas-aqueous speciation ONLY (zero mineral calcite jump).
+    {
+        planet::Planet pZero = makeOceanBasaltWorld(false);
+        pZero.climate.surfaceKelvin = 295.0;
+        pZero.state.co2Bar = 0.001;
+        pZero.carbon.dissolvedMol = 3.0e18;
+        pZero.carbon.dissolvedCalciumMol = 2.5e18;
+        pZero.carbon.carbonateMol = 0.0;
+        pZero.carbon.buriedCarbonateMol = 0.0;
+        pZero.carbon.silicateCalciumMol = 0.0;
+        const double atm0 = carbon::atmosphericCarbonMol(planet::planetCarbonView(pZero));
+        pZero.carbon.inventoryMol = atm0 + pZero.carbon.dissolvedMol + pZero.carbon.mantleMol;
+        pZero.carbon.calciumInventoryMol = pZero.carbon.dissolvedCalciumMol;
+
+        auto c0 = planet::planetCarbonContext(pZero);
+        carbon::stepCarbon(c0, 0.0, nullptr);
+        require(pZero.carbon.calciteSaturation > 2.0 && pZero.carbon.carbonateMol == 0.0
+                    && pZero.carbon.dissolvedCalciumMol == 2.5e18
+                    && carbon::carbonBudgetError(planet::planetCarbonView(pZero)) < 1.0e-12
+                    && carbon::calciumBudgetError(planet::planetCarbonView(pZero)) < 1.0e-12,
+                "stepCarbon(dt=0) performs zero mineral calcite precipitation on oversaturated ocean",
+                pZero.carbon.carbonateMol, pZero.carbon.calciteSaturation);
+
+        planet::Planet pOneYr = pZero;
+        auto c1 = planet::planetCarbonContext(pOneYr);
+        carbon::stepCarbon(c1, 1.0, nullptr);
+        require(pOneYr.carbon.carbonateMol > 0.0 && pOneYr.carbon.carbonateMol < 1.0e-3 * pZero.carbon.dissolvedCalciumMol,
+                "stepCarbon(dt=1 yr) precipitates only tiny kinetic fraction approaching 0 as dt -> 0+",
+                pOneYr.carbon.carbonateMol);
+    }
+
+    // 3b. Partial-ice-cover CO2 gas exchange is step-size invariant: 1 step of dt == 2 steps of dt/2.
+    {
+        auto makePartialIce = [&] {
+            planet::Planet p = makeOceanBasaltWorld(false);
+            p.climate.surfaceKelvin = 248.5; // inside Abbot (2011) waterbelt (0 < lidOpen < 1)
+            p.state.co2Bar = 0.05;
+            p.carbon.dissolvedMol = 0.0;
+            p.carbon.dissolvedCalciumMol = 0.0;
+            p.carbon.carbonateMol = 0.0;
+            p.carbon.buriedCarbonateMol = 0.0;
+            p.carbon.silicateCalciumMol = 0.0;
+            p.carbon.inventoryMol = carbon::atmosphericCarbonMol(planet::planetCarbonView(p)) + p.carbon.mantleMol;
+            p.carbon.calciumInventoryMol = 0.0;
+            return p;
+        };
+        planet::Planet pZero = makePartialIce();
+        { auto cc = planet::planetCarbonContext(pZero); cc.vaporWaterM3 = 0.0; carbon::stepCarbon(cc, 0.0, nullptr); }
+        require(pZero.carbon.dissolvedMol == 0.0, "Partial sea-ice dt=0 transfers zero DIC instantaneously");
+
+        planet::Planet pSingle = makePartialIce();
+        { auto cc = planet::planetCarbonContext(pSingle); cc.vaporWaterM3 = 0.0; carbon::stepCarbon(cc, 1000.0, nullptr); }
+        planet::Planet pSplit = makePartialIce();
+        for (int k = 0; k < 2; ++k) {
+            auto cc = planet::planetCarbonContext(pSplit); cc.vaporWaterM3 = 0.0; carbon::stepCarbon(cc, 500.0, nullptr);
+        }
+        const double relErr = std::abs(pSingle.carbon.dissolvedMol - pSplit.carbon.dissolvedMol)
+            / std::max(1.0, pSingle.carbon.dissolvedMol);
+        require(pSingle.carbon.dissolvedMol > 1.0e15 && relErr < 1.0e-12,
+                "Partial sea-ice CO2 gas exchange is step-size invariant (1x1000 yr == 2x500 yr)",
+                pSingle.carbon.dissolvedMol, relErr);
+    }
+
+    // 3c. WeatheringStep mobile-C limit scales ONLY the weathering sink (preserving replenishment)
+    //     and x = 38 residual tail uses direct exp(-x) instead of prematurely rounding to 0.
+    {
+        carbon::CarbonWeatheringCache wc{};
+        wc.valid = true;
+        wc.marineReactiveCapacityMol = 500.0;
+        wc.initialReactiveSeafloorCaMol = 100.0;
+        wc.marineCells.push_back(carbon::MarineCellWeathering{
+            .cell = 0,
+            .capacityMol = 500.0,
+            .initialStockMol = 100.0,
+            .kineticBase = 100.0 / (0.45e12 / 3.61e14),
+            .supplyMolYr = 30.0,
+            .poreKelvin = 284.5,
+        });
+        std::vector<double> stocks{100.0};
+        const auto prop = carbon::stepCarbonWeatheringSpatial(wc, stocks, 28.0, 8.2, 1.0, 0.0, nullptr, nullptr);
+        require(prop.marineMol > 0.0 && prop.marineReplenishedMol > prop.marineMol,
+                "Test fixture has positive net replenishment (replenished > proposed weathering)",
+                prop.marineReplenishedMol, prop.marineMol);
+        const double accepted = 0.5 * prop.marineMol;
+        const double committed = carbon::commitMarineWeatheringStep(
+            wc, stocks, 28.0, 8.2, 1.0, 0.0, accepted, prop.marineMol, 1.0e6, nullptr);
+        const double expectedStock = 100.0 + prop.marineReplenishedMol - accepted;
+        require(std::abs(committed - expectedStock) < 1.0e-12 * expectedStock && stocks[0] == committed,
+                "Mobile-C limited commit scales ONLY weathering sink while preserving full replenishment",
+                committed, expectedStock);
+
+        // Tail check at x = alpha * dt = 38.0 (zero supply): exp(-38) ~ 3.139e-17 > 0.
+        carbon::CarbonWeatheringCache tailWc{};
+        tailWc.valid = true;
+        tailWc.marineReactiveCapacityMol = 1.0;
+        tailWc.marineBaseTotal = 38.0 / (0.45e12 / 3.61e14);
+        tailWc.marineRidgeSupplyMolYr = 0.0;
+        const auto tailStep = carbon::stepCarbonWeathering(tailWc, 1.0, 28.0, 8.2, 1.0, 0.0);
+        require(tailStep.nextReactiveSeafloorCaMol > 1.0e-17 && tailStep.nextReactiveSeafloorCaMol < 1.0e-16,
+                "WeatheringStep analytical tail at x=38 preserves direct exp(-38) (~3.14e-17) instead of 0",
+                tailStep.nextReactiveSeafloorCaMol);
+    }
+
     std::cout << "  [Carbon] SpatialBasalt PASS (warm/cold ratio=" << (stepWarm.marineMol / stepCold.marineMol)
               << "x, schema=v" << hdr->schemaVersion << ")\n";
 }

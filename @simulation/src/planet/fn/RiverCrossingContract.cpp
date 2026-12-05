@@ -150,26 +150,26 @@ std::shared_ptr<const std::vector<RiverCrossingContract>> buildPlanetRiverCrossi
 
     const std::vector<int32_t> fallbackDown = hasAuthDown ? std::vector<int32_t>{} : resolvePriorityFloodDownstream(p);
     const std::vector<int32_t>& downstream = hasAuthDown ? p.hydrology.downstreamCell : fallbackDown;
+    const bool hasMarine = p.ocean.surfaceWater > 0.0 && hasElev;
     for (size_t i = 0; i < n; ++i) {
         const double mouthQ = hasMouth ? p.hydrology.mouthDischargeM3Yr[i] : 0.0;
         const double chanQ = hasQ ? double(p.hydrology.riverDischarge[i]) : 0.0;
         const double q = mouthQ > 0.0 ? mouthQ : chanQ;
         if (q <= 0.0) continue;
+        const int32_t down = i < downstream.size() ? downstream[i] : -1;
+        const bool marineWet = hasMarine && ocean::marineWetAt(p.ocean, p.topography.elevation, i);
+        const bool isMarineOutlet = mouthQ > 0.0 || (down < 0 && marineWet);
+        // Interior wet lake members and closed endorheic sinks store water internally (not boundary outflow).
+        if (down < 0 && !isMarineOutlet) continue;
         const double bed = hasElev ? double(p.topography.elevation[i]) : 0.0;
         const double waterLvl = (hasRiverLvl && p.hydrology.riverLevel[i] > float(bed))
-            ? double(p.hydrology.riverLevel[i])
-            : std::max(bed, p.ocean.seaLevel);
-        const int32_t down = i < downstream.size() ? downstream[i] : -1;
+            ? double(p.hydrology.riverLevel[i]) : std::max(bed, p.ocean.seaLevel);
         RiverCrossingContract c{};
-        c.reachId = uint64_t(i + 1);
-        c.revision = rev;
-        c.crossingDir = p.grid->centre[i];
-        c.waterSurfaceElevationM = waterLvl;
-        c.bedElevationM = bed;
-        c.dischargeM3Yr = q;
+        c.reachId = uint64_t(i + 1); c.revision = rev; c.crossingDir = p.grid->centre[i];
+        c.waterSurfaceElevationM = waterLvl; c.bedElevationM = bed; c.dischargeM3Yr = q;
         if (hasTransportedSed) c.sedimentBudgetM3 = p.hydrology.transportedSedimentM3[i];
         else if (hasSed) c.sedimentBudgetM3 = p.hydrology.sedimentBudgetM3[i];
-        c.isMarineOutlet = mouthQ > 0.0;
+        c.isMarineOutlet = isMarineOutlet;
         c.downstreamCell = down;
         if (down >= 0 && size_t(down) < n) c.downstreamDir = p.grid->centre[size_t(down)];
         list->push_back(c);

@@ -4,12 +4,22 @@
 // Millero (1978), Gaspar & Ponte (1997) inverse barometer, and Pierson-Moskowitz (1964) / JONSWAP (1973).
 #include "astronomy/fn/Sky.hpp"
 #include "core/fn/Exact.hpp"
+#include "geometry/constant/Sphere.hpp"
 #include "geometry/fn/Frame.hpp"
+#include "ocean/constant/SeaLevel.hpp"
 #include "ocean/fn/Ocean.hpp"
+#include "physics/constant/Earth.hpp"
+#include "physics/constant/Water.hpp"
+#include "planet/fn/Planet.hpp"
+#include "planet/fn/PlanetHeat.hpp"
+#include "planet/fn/SurfaceContext.hpp"
+#include "planet/fn/WorldQuery.hpp"
 #include "radiation/fn/WaterPhase.hpp"
 #include "water/fn/Waves.hpp"
 #include "weather/constant/Weather.hpp"
+#include "weather/fn/SpectralAir.hpp"
 #include "weather/fn/WeatherGrid.hpp"
+#include "weather/fn/WeatherWater.hpp"
 
 #include <cmath>
 #include <cstdlib>
@@ -150,6 +160,195 @@ void checkWeatherColumnsWraparound() {
     }
 }
 
+void checkPlanetaryEnthalpyPhaseAndIceSheetLatentHeat() {
+    // Audit P1 (Task 1):
+    // 1. At 272 K and S = 35 kg/m³ (seawaterFreezeKelvin = 271.26 K), saline seawater MUST be
+    //    100% liquid in planetary enthalpy (zero bogus 61.9% pure-water ice bias!).
+    // 2. Solid continental iceSheetWater carries -L_f fusion enthalpy separate from liquid water,
+    //    so melting 1 m³ (1,000 kg) of ice sheet costs the true ~333.55 MJ latent heat at 273.16 K
+    //    (and > 333.55 MJ at 288 K including meltwater sensible heating).
+    const double area = 4.0 * std::numbers::pi * geometry::PlanetRadius * geometry::PlanetRadius;
+    const double toKgM2 = physics::LiquidEquivalentDensity / area;
+
+    planet::Planet saline{};
+    saline.state.magmaOceanClosed = true;
+    saline.state.co2Bar = 0.0;
+    saline.state.oxygenBar = 0.0;
+    saline.climate.surfaceKelvin = 272.0;
+    saline.ocean.salinity = 35.0;
+    saline.ocean.surfaceWater = 1.35e18;
+    saline.hydrology.freshwaterVolume = 0.0;
+    saline.ledger.iceSheetWater = 0.0;
+    saline.ledger.waterInventory = saline.ocean.surfaceWater;
+
+    const double dryMass = radiation::gasPressures({0.0, 0.0}, 0.0).totalPa / physics::Gravity;
+    const double expectedDryE = 1000.0 * dryMass * 272.0;
+    const double liqMass = saline.ocean.surfaceWater * toKgM2;
+    const double expectedSalineLiquidE = expectedDryE + liqMass * 4184.0 * (272.0 - radiation::WaterTripleKelvin);
+    const double gotSalineE = planet::surfaceEnthalpyJm2(saline);
+    requireNear(gotSalineE, expectedSalineLiquidE, 1.0e-10,
+                "272 K saline seawater (S=35) is 100% liquid in surfaceEnthalpyJm2");
+
+    // Freshwater at 272 K is below 273.15 K and therefore partially frozen (strictly lower enthalpy).
+    planet::Planet fresh = saline;
+    fresh.ocean.salinity = 0.0;
+    const double gotFreshE = planet::surfaceEnthalpyJm2(fresh);
+    const double specificDiffJkg = (gotSalineE - gotFreshE) / liqMass;
+    require(specificDiffJkg > 150'000.0,
+            "272 K saline seawater has > 150 kJ/kg higher specific enthalpy than 272 K freshwater");
+
+    // Melting 1 m³ equivalent (scaled to 1e12 m³ for clean double precision) at 273.16 K costs exact 333.55 MJ/m³.
+    planet::Planet glacial = saline;
+    glacial.climate.surfaceKelvin = radiation::WaterTripleKelvin;
+    glacial.ocean.surfaceWater = 1.0e18;
+    glacial.ledger.iceSheetWater = 1.0e15;
+    glacial.ledger.waterInventory = glacial.ocean.surfaceWater + glacial.ledger.iceSheetWater;
+    const double eBeforeTriple = planet::surfaceEnthalpyJm2(glacial);
+    const double meltM3 = 1.0e12;
+    glacial.ledger.iceSheetWater -= meltM3;
+    glacial.ocean.surfaceWater += meltM3;
+    const double eAfterTriple = planet::surfaceEnthalpyJm2(glacial);
+    const double latentPerM3J = (eAfterTriple - eBeforeTriple) * area / meltM3;
+    requireNear(latentPerM3J, radiation::IceFusionJkg * 1000.0, 1.0e-9,
+                "Melting 1 m³ (1,000 kg) continental ice sheet at 273.16 K costs exact 333.55 MJ");
+
+    // Above freezing (288 K modern Earth): melting 1 m³ ice sheet costs exact L_f + IAPWS h_liq(288 K).
+    glacial.climate.surfaceKelvin = 288.0;
+    glacial.ledger.iceSheetWater = 1.0e15;
+    glacial.ocean.surfaceWater = 1.0e18;
+    const double eBeforeWarm = planet::surfaceEnthalpyJm2(glacial);
+    glacial.ledger.iceSheetWater -= meltM3;
+    glacial.ocean.surfaceWater += meltM3;
+    const double eAfterWarm = planet::surfaceEnthalpyJm2(glacial);
+    const double warmMeltPerM3J = (eAfterWarm - eBeforeWarm) * area / meltM3;
+    const double hLiq288 = radiation::waterVaporisationHeat(radiation::WaterTripleKelvin)
+        + 2000.0 * (288.0 - radiation::WaterTripleKelvin) - radiation::waterVaporisationHeat(288.0);
+    const double expectedWarmPerM3J = (radiation::IceFusionJkg + hLiq288) * 1000.0;
+    requireNear(warmMeltPerM3J, expectedWarmPerM3J, 1.0e-9,
+                "Melting 1 m³ continental ice sheet into 288 K ocean costs exact L_f + meltwater sensible heat");
+}
+
+void checkWeatherLatentHeatingLakeCoherenceAndMagmaticSync() {
+    // Audit P1 (Task 2):
+    // 1. ECMWF IFS Eq. 12.24 condensation/evaporation latent heating warms condensing columns relative to dry ones.
+    // 2. Shallow lake evaporating dry in SpectralAir is also dry in WorldQuery & samplePlanetTerrain (and stays dry after resync).
+    // 3. Live magmatic water emission into Planet immediately syncs from interiorMassKg -> uncondensedMassKg in SpectralAir.
+    planet::Planet p = planet::evolvePlanet(42, 0.0, grid::PlanetaryGridSpec::fromLevels(2, 2, 4));
+    const auto& g = *p.grid;
+    const size_t n = size_t(g.cells);
+    p.state.magmaOceanClosed = true;
+    p.state.co2Bar = 0.0004;
+    p.state.oxygenBar = 0.21;
+    p.state.surfacePressurePa = 101325.0;
+    p.state.boilingKelvin = 373.15;
+    p.climate.surfaceKelvin = 293.15;
+    p.climate.temperature.assign(n, 293.15f);
+    p.climate.precipitation.assign(n, 0.0f);
+    p.topography.elevation.assign(n, 100.0f);
+    p.ocean.seaLevel = 0.0;
+    p.ocean.oceanWet.assign(n, 0);
+    p.ocean.oceanMask.assign(n, 0.0f);
+    p.ocean.marineCellM3.assign(n, 0.0);
+    p.ocean.seaSurfaceTemp.assign(n, 293.15f);
+    p.ocean.seaIce.assign(n, 0.0f);
+    p.ocean.oceanWet[0] = 1;
+    p.ocean.oceanMask[0] = 1.0f;
+    p.topography.elevation[0] = -1000.0f;
+    p.ocean.marineCellM3[0] = g.area[0] * 1000.0;
+
+    // Place a shallow isolated lake (0.02 m deep) on land cell 1.
+    const size_t lakeCell = 1;
+    const double lakeVolM3 = 0.02 * g.area[lakeCell];
+    p.hydrology.freshwaterLevel.assign(n, ocean::DryWaterLevel);
+    p.hydrology.freshwaterCellM3.assign(n, 0.0);
+    p.hydrology.freshwaterLevel[lakeCell] = p.topography.elevation[lakeCell] + 0.02;
+    p.hydrology.freshwaterCellM3[lakeCell] = lakeVolM3;
+    p.hydrology.freshwaterVolume = lakeVolM3;
+    p.hydrology.riverLevel.assign(n, ocean::DryWaterLevel);
+    p.hydrology.riverDischarge.assign(n, 0.0f);
+    p.ocean.surfaceWater = p.ocean.marineCellM3[0] + lakeVolM3;
+    p.ledger.dissolvedWater = p.ledger.trappedWater = p.ledger.boundWater = p.ledger.slabWater = p.ledger.iceSheetWater = p.ledger.escapedWater = 0.0;
+    p.ledger.magmaticWater = 1.0e12;
+    p.ledger.waterInventory = p.ocean.surfaceWater + p.ledger.magmaticWater + 1.0e13;
+
+    // 2a. Latent heating: compare condensing supersaturated column vs non-condensing subsaturated column.
+    const auto ctx = planet::planetSpectralAirContext(p);
+    weather::SpectralAir wetAir = weather::makeSpectralAir(ctx, 16);
+    std::fill(wetAir.vorticity.begin(), wetAir.vorticity.end(), 0.0);
+    std::fill(wetAir.zetaRe.begin(), wetAir.zetaRe.end(), 0.0);
+    std::fill(wetAir.zetaIm.begin(), wetAir.zetaIm.end(), 0.0);
+    std::fill(wetAir.eastWind.begin(), wetAir.eastWind.end(), 0.0);
+    std::fill(wetAir.northWind.begin(), wetAir.northWind.end(), 0.0);
+    std::fill(wetAir.temperature.begin(), wetAir.temperature.end(), 293.15);
+    std::fill(wetAir.cloudCover.begin(), wetAir.cloudCover.end(), 0.0);
+    std::fill(wetAir.soilMoisture.begin(), wetAir.soilMoisture.end(), 0.0);
+    std::fill(wetAir.surfaceWater.begin(), wetAir.surfaceWater.end(), 0.0);
+    std::fill(wetAir.snowpack.begin(), wetAir.snowpack.end(), 0.0);
+    weather::SpectralAir dryAir = wetAir;
+    const double cap293 = weather::vapourCapacity(293.15);
+    std::fill(wetAir.moisture.begin(), wetAir.moisture.end(), 1.35 * cap293);
+    std::fill(dryAir.moisture.begin(), dryAir.moisture.end(), 0.50 * cap293);
+    const astronomy::Instant inst{.epoch = astronomy::J2000, .seconds = 86400.0 * 172.0, .age = 0.0};
+    weather::stepSpectralAir(wetAir, ctx, inst, 900.0, nullptr);
+    weather::stepSpectralAir(dryAir, ctx, inst, 900.0, nullptr);
+    double sumWetT = 0.0, sumDryT = 0.0, sumPrecipKgM2 = 0.0;
+    for (size_t i = 0; i < wetAir.temperature.size(); ++i) {
+        sumWetT += wetAir.temperature[i];
+        sumDryT += dryAir.temperature[i];
+        sumPrecipKgM2 += wetAir.precipitation[i] * 1000.0 * 900.0;
+    }
+    const double meanDT = (sumWetT - sumDryT) / double(wetAir.temperature.size());
+    const double meanCondKgM2 = sumPrecipKgM2 / double(wetAir.temperature.size());
+    require(meanCondKgM2 > 0.5 && meanDT > 0.10,
+            "ECMWF IFS Eq. 12.24 condensation latent heating measurably warms condensing air columns");
+
+    // 2b. Shallow lake drying coherence between SpectralAir and WorldQuery / samplePlanetTerrain.
+    planet::World w{};
+    w.planet = p;
+    w.air = weather::makeSpectralAir(planet::planetSpectralAirContext(w.planet), 16);
+    w.instant = inst;
+    w.air.timeSeconds = inst.seconds;
+    w.sky = astronomy::skyAt(w.instant);
+    const geometry::Vec3 lakeDir = g.centre[lakeCell];
+    const auto beforeSurf = planet::sampleSurface(w, lakeDir);
+    const auto beforeCol = planet::samplePlanetTerrain(w, lakeDir);
+    require(beforeSurf.waterDepth > 0.01 && beforeCol.freshwaterLevel > beforeCol.ground,
+            "Shallow lake is initially wet in both sampleSurface and samplePlanetTerrain");
+    // Evaporate the shallow lake completely dry in SpectralAir (warm dry wind over lake).
+    std::fill(w.air.temperature.begin(), w.air.temperature.end(), 315.0);
+    std::fill(w.air.moisture.begin(), w.air.moisture.end(), 0.0);
+    std::fill(w.air.eastWind.begin(), w.air.eastWind.end(), 12.0);
+    for (int step = 0; step < 64 && w.air.waterLedger.lakeMassKg > 0.0; ++step) {
+        std::fill(w.air.moisture.begin(), w.air.moisture.end(), 0.0);
+        weather::stepSpectralAir(w.air, planet::planetSpectralAirContext(w.planet), w.instant, 3600.0, nullptr);
+    }
+    require(w.air.waterLedger.lakeMassKg == 0.0, "Shallow lake evaporates completely dry in SpectralAir");
+    const auto afterSurf = planet::sampleSurface(w, lakeDir);
+    const auto afterCol = planet::samplePlanetTerrain(w, lakeDir);
+    require(afterSurf.waterDepth == 0.0 && afterSurf.freshwaterLevel == ocean::DryWaterLevel
+                && afterCol.freshwaterLevel == ocean::DryWaterLevel,
+            "Evaporated dry lake is also dry in WorldQuery (sampleSurface) and Player/Wave view (samplePlanetTerrain)");
+    // Re-syncing SpectralAir with unchanged geological target keeps BOTH Air and WorldQuery dry.
+    weather::syncSpectralAirSurface(w.air, planet::planetSpectralAirContext(w.planet));
+    const auto resyncSurf = planet::sampleSurface(w, lakeDir);
+    require(w.air.waterLedger.lakeMassKg == 0.0 && resyncSurf.waterDepth == 0.0,
+            "Post-resync unchanged geological lake target preserves dry coherence across Air and WorldQuery");
+
+    // 2c. Live magmatic water emission immediately transitions interiorMassKg -> uncondensedMassKg in SpectralAir.
+    const double interiorBefore = w.air.waterLedger.interiorMassKg;
+    const double uncondBefore = w.air.waterLedger.uncondensedMassKg;
+    const double totalBefore = w.air.waterLedger.totalMassKg();
+    const double emitM3 = 2.5e11;
+    w.planet.ledger.magmaticWater -= emitM3;
+    weather::stepSpectralAir(w.air, planet::planetSpectralAirContext(w.planet), w.instant, 900.0, nullptr);
+    requireNear(interiorBefore - w.air.waterLedger.interiorMassKg, emitM3 * 1000.0, 1.0e-12,
+                "Live magmatic water emission immediately debits SpectralAir interiorMassKg");
+    requireNear(w.air.waterLedger.uncondensedMassKg - uncondBefore, emitM3 * 1000.0, 1.0e-12,
+                "Live magmatic water emission immediately credits SpectralAir uncondensedMassKg");
+    requireNear(w.air.waterLedger.totalMassKg(), totalBefore, 1.0e-12,
+                "Live magmatic water sync conserves closed WaterCycleLedger totalMassKg");
+}
+
 } // namespace
 
 void testWeatherOceanBenchmarks() {
@@ -157,5 +356,7 @@ void testWeatherOceanBenchmarks() {
     checkAtmosphericScalesAndEBM();
     checkInverseBarometerAndJonswap();
     checkWeatherColumnsWraparound();
-    std::cout << "  [Papers] WeatherOceanBenchmarks PASS (Peixoto92 3-cell winds, North75/Flannery84 EBM, Millero78, Gaspar97 IB, PM64/JONSWAP, WeatherGrid wrap)\n";
+    checkPlanetaryEnthalpyPhaseAndIceSheetLatentHeat();
+    checkWeatherLatentHeatingLakeCoherenceAndMagmaticSync();
+    std::cout << "  [Papers] WeatherOceanBenchmarks PASS (Peixoto92 3-cell winds, North75/Flannery84 EBM, Millero78, Gaspar97 IB, PM64/JONSWAP, WeatherGrid wrap, PhaseEnthalpy, LatentHeat+LakeCoherence)\n";
 }

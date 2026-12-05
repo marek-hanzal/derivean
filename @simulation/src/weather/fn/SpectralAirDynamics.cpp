@@ -4,6 +4,7 @@
 #include "astronomy/fn/Place.hpp"
 #include "astronomy/fn/Sky.hpp"
 #include "core/fn/Exact.hpp"
+#include "physics/constant/Water.hpp"
 #include "spectral/fn/SpectralBasis.hpp"
 #include "weather/constant/Weather.hpp"
 #include "weather/fn/StormSystems.hpp"
@@ -27,6 +28,16 @@ void stepSpectralAir(SpectralAir& air, const SpectralAirContext& ctx, const astr
 
     static thread_local AirStepWorkspace tlsAirWs;
     auto& aws = tlsAirWs;
+
+    // 0. Sync live magmatic water emissions (decreased rock/interior stock) directly into
+    //    uncondensed atmospheric vapour so SpectralAir never lags Planet until the next geo commit.
+    const double targetInteriorKg = (ctx.rockWaterM3 + ctx.iceSheetWaterM3) * physics::LiquidEquivalentDensity;
+    if (air.waterLedger.initialMassKg > 0.0 && targetInteriorKg >= 0.0
+        && targetInteriorKg < air.waterLedger.interiorMassKg) {
+        const double emittedKg = air.waterLedger.interiorMassKg - targetInteriorKg;
+        air.waterLedger.interiorMassKg = targetInteriorKg;
+        air.waterLedger.uncondensedMassKg += emittedKg;
+    }
 
     // 1. Reuse streamfunction & winds already synced by makeSpectralAir / end of prior step (DREV-026).
     aws.psiRe.resize(size_t(b.modes));

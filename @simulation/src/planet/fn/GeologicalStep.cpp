@@ -147,7 +147,7 @@ GeologicalStepAttempt runGeologicalStep(Planet& planet, double dtYears, core::Wo
                 profile::ScopedTimer timer(prof ? &prof->riversUs : nullptr);
                 { auto hctx = planetHydrologyContext(planet); hydrology::erodeSurface(hctx, dtYears, stepRiverExchange); }
             }
-            applySurfaceStratigraphyStep(planet, stepRiverExchange, dtYears);
+            applySurfaceStratigraphyStep(planet, stepRiverExchange, dtYears, StratigraphicProducer::Fluvial);
             hasStepRiverExchange = true;
             {
                 profile::ScopedTimer timer(prof ? &prof->coastsUs : nullptr);
@@ -164,7 +164,7 @@ GeologicalStepAttempt runGeologicalStep(Planet& planet, double dtYears, core::Wo
                 profile::ScopedTimer timer(prof ? &prof->windUs : nullptr);
                 stepWindExchange.assign(size_t(planet.grid->cells), tectonics::SurfaceExchange{});
                 wind = transportPlanetSand(planet, dtYears, true, workers, stepWindExchange);
-                if (wind.moved) applySurfaceStratigraphyStep(planet, stepWindExchange, dtYears);
+                if (wind.moved) applySurfaceStratigraphyStep(planet, stepWindExchange, dtYears, StratigraphicProducer::Aeolian);
             }
             const bool eroded = (planet.ledger.eroded != priorEroded) || wind.moved;
             if (eroded) {
@@ -202,7 +202,7 @@ GeologicalStepAttempt runGeologicalStep(Planet& planet, double dtYears, core::Wo
             profile::ScopedTimer timer(prof ? &prof->windUs : nullptr);
             stepWindExchange.assign(size_t(planet.grid->cells), tectonics::SurfaceExchange{});
             wind = transportPlanetSand(planet, dtYears, false, workers, stepWindExchange);
-            if (wind.moved) applySurfaceStratigraphyStep(planet, stepWindExchange, dtYears);
+            if (wind.moved) applySurfaceStratigraphyStep(planet, stepWindExchange, dtYears, StratigraphicProducer::Aeolian);
         }
         if (wind.moved) {
             if (!checkFlex(equilibrateElevationAndWater(planet, prof, workers, planet.ocean.surfaceWater > 0.0 || wasWet, false, settleWater))) return attempt;
