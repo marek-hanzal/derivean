@@ -4,6 +4,7 @@
 #include "impacts/type/ImpactShock.hpp"
 #include "impacts/type/Impacts.hpp"
 
+#include <span>
 #include <vector>
 
 namespace derivean::core { class Workers; }
@@ -36,8 +37,10 @@ CraterScaling computeImpactScaling(
     ImpactEnvironment environment = {});
 
 std::vector<PrimordialImpactor> seedPrimordialImpactors(uint64_t seed);
-// Advances retained scars and resolves the impacts arriving in (fromYears, toYears].
-// Appends major impact shocks to `outShocks` when provided. Returns whether any arrival excavated the committed surface.
+// Advances retained scars along substepped crustal trajectories (<= 0.05 Myr internal cadence with
+// Voronoi boundary-crossing bisection for batch-invariant freshness on moving heterogeneous terrain)
+// and resolves impacts arriving in (fromYears, toYears]. Appends major impact shocks to `outShocks`
+// when provided. Returns whether any arrival excavated the committed surface.
 bool stepPlanetaryImpacts(ImpactContext& ctx, double fromYears, double toYears, core::Workers* workers = nullptr,
                           std::vector<ImpactShock>* outShocks = nullptr);
 
@@ -45,11 +48,17 @@ bool stepPlanetaryImpacts(ImpactContext& ctx, double fromYears, double toYears, 
 // to sediment/ejecta collar with exact zero net mass change).
 bool applyCratersToPlanet(ImpactContext& ctx);
 
+// Conservative active relief footprint and positive/negative vertical amplitude bounds for one crater.
+CraterReliefBounds craterReliefBounds(const ImpactCrater& crater);
+
 // Evaluates continuous analytic crater relief (simple bowl, complex terraced wall, central peak, peak ring,
 // oblique elliptical cavity/uprange gouge, butterfly ejecta blanket, melt sheet, arrested meteorite core,
 // and Carslaw & Jaeger 1959 cooling surface heat anomaly) with Nyquist anti-aliasing.
+// Optional `craterScales` (same size as `craters`) applies a spatially constant per-crater amplitude scale
+// to both offset and gradient so zero-net-volume and exact slope invariants hold under water-ledger guards.
 ImpactRelief evaluateImpactRelief(const std::vector<ImpactCrater>& craters, geometry::Vec3 unitDir,
-                                  double filterMeters, double planetAgeYears = -1.0);
+                                  double filterMeters, double planetAgeYears = -1.0,
+                                  std::span<const double> craterScales = {});
 
 // Summarizes crater preservation and live bolide telemetry at `unitDir` for Field Inspector.
 ImpactSummary summarizeImpacts(const ImpactView& view, const std::vector<ImpactEvent>& events, geometry::Vec3 unitDir);

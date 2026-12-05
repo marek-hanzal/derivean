@@ -17,26 +17,22 @@ namespace derivean::impacts {
 namespace {
 
 constexpr size_t MaxPreservedCraters = 96;
+// Internal crater advection/decay cadence: <= 0.05 Myr and <= 10 km SI displacement per substep,
+// with 10-level Voronoi boundary-crossing bisection (~49 yr crossing resolution), ensuring
+// batched vs split evolution on moving heterogeneous terrain agrees within < 1e-3 relative error.
+constexpr double kMaxCraterSubstepYears = 0.05 * chronology::Myr;
+constexpr double kMaxCraterStepMeters = 10'000.0;
+constexpr int kBoundaryBisectDepth = 10;
 
-geometry::Vec3 velocityAt(const ImpactContext& ctx, geometry::Vec3 at) {
-    const grid::TriangleSample tri = grid::locateTriangle(*ctx.grid, at);
+geometry::Vec3 velocityAt(const ImpactContext& ctx, geometry::Vec3 unitDir, int32_t& triHint, int32_t& lastFace) {
+    const grid::TriangleSample tri = grid::locateTriangleUnit(*ctx.grid, unitDir, triHint, &lastFace, lastFace);
+    triHint = tri.v[0];
     return ctx.lid.velocity[tri.v[0]] * tri.w[0] + ctx.lid.velocity[tri.v[1]] * tri.w[1]
          + ctx.lid.velocity[tri.v[2]] * tri.w[2];
 }
 
-void advanceCrater(const ImpactContext& ctx, ImpactCrater& crater, double dt) {
-    if (!(dt > 0.0)) return;
+double craterDecayRate(const ImpactContext& ctx, const ImpactCrater& crater, size_t ci) {
     const grid::IcoGrid& grid = *ctx.grid;
-    const geometry::Vec3 before = crater.unitDir;
-    const double distance = dt / geometry::PlanetRadius;
-    const geometry::Vec3 midpoint = normalized(before + velocityAt(ctx, before) * (0.5 * distance));
-    const geometry::Vec3 after = normalized(before + velocityAt(ctx, midpoint) * distance);
-    crater.unitDir = after;
-    crater.impactDirTangent = crater.impactDirTangent - (before + after)
-        * (dot(crater.impactDirTangent, after) / (1.0 + dot(before, after)));
-
-    const int cell = grid::locateCell(grid, after);
-    const size_t ci = size_t(cell);
     const double melt = ctx.crust.magmaShare[ci];
     const double radiusKm = std::max(0.2, crater.radiusM / 1000.0);
     const double depthM = std::max(50.0, crater.depthM);
@@ -57,7 +53,65 @@ void advanceCrater(const ImpactContext& ctx, ImpactCrater& crater, double dt) {
     const double gardening = 1.0 / (2.5e9 * radiusKm);
     const double viscous = melt * melt / (8.0 * chronology::Myr) + thermalRelax;
     const double erased = tectonics::slabVolumeAt(ctx.tectonics, ci) / (grid.area[ci] * 7100.0) / (28.0 * chronology::Myr);
-    crater.freshness *= core::exact::exp(-dt * (gardening + erosion + tectonicShear + viscous + erased));
+    return gardening + erosion + tectonicShear + viscous + erased;
+}
+
+// Spherical Voronoi cells are geodesically convex: when both endpoints lie in the same cell,
+// the entire great-circle segment stays inside that cell; otherwise bisect to resolve crossing time.
+double integrateDecaySegment(const ImpactContext& ctx, const ImpactCrater& crater,
+                             geometry::Vec3 a, int32_t cellA, geometry::Vec3 b, int32_t cellB,
+                             double segDt, int depth) {
+    if (cellA == cellB) return segDt * craterDecayRate(ctx, crater, size_t(cellA));
+    if (depth <= 0) {
+        return 0.5 * segDt * (craterDecayRate(ctx, crater, size_t(cellA))
+                            + craterDecayRate(ctx, crater, size_t(cellB)));
+    }
+    const geometry::Vec3 mid = normalized(a + b);
+    const int32_t cellMid = grid::locateCellUnit(*ctx.grid, mid, cellA);
+    return integrateDecaySegment(ctx, crater, a, cellA, mid, cellMid, 0.5 * segDt, depth - 1)
+         + integrateDecaySegment(ctx, crater, mid, cellMid, b, cellB, 0.5 * segDt, depth - 1);
+}
+
+void advanceCrater(const ImpactContext& ctx, ImpactCrater& crater, double dt) {
+    if (!(dt > 0.0)) return;
+    const grid::IcoGrid& grid = *ctx.grid;
+    crater.unitDir = normalized(crater.unitDir);
+    int32_t cell = grid::locateCellUnit(grid, crater.unitDir);
+    int32_t triHint = cell;
+    int32_t lastFace = -1;
+
+    double remaining = dt;
+    double totalDecay = 0.0;
+    while (remaining > 0.0) {
+        const geometry::Vec3 before = crater.unitDir;
+        const geometry::Vec3 vBefore = velocityAt(ctx, before, triHint, lastFace);
+        const double speedSq = dot(vBefore, vBefore);
+        if (speedSq == 0.0) {
+            totalDecay += remaining * craterDecayRate(ctx, crater, size_t(cell));
+            break;
+        }
+        double stepDt = std::min(remaining, kMaxCraterSubstepYears);
+        const double spatialDt = std::max(1.0, kMaxCraterStepMeters / std::sqrt(speedSq));
+        stepDt = std::min(stepDt, spatialDt);
+        if (remaining - stepDt <= 1e-9 * kMaxCraterSubstepYears) stepDt = remaining;
+
+        const double distance = stepDt / geometry::PlanetRadius;
+        const geometry::Vec3 midpoint = normalized(before + vBefore * (0.5 * distance));
+        const geometry::Vec3 vMid = velocityAt(ctx, midpoint, triHint, lastFace);
+        const geometry::Vec3 after = normalized(before + vMid * distance);
+        crater.unitDir = after;
+        const double denom = 1.0 + dot(before, after);
+        if (denom > 1e-12) {
+            crater.impactDirTangent = crater.impactDirTangent - (before + after)
+                * (dot(crater.impactDirTangent, after) / denom);
+        }
+
+        const int32_t cellAfter = grid::locateCellUnit(grid, after, cell);
+        totalDecay += integrateDecaySegment(ctx, crater, before, cell, after, cellAfter, stepDt, kBoundaryBisectDepth);
+        cell = cellAfter;
+        remaining -= stepDt;
+    }
+    crater.freshness *= core::exact::exp(-totalDecay);
 }
 
 } // namespace

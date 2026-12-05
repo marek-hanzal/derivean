@@ -16,4 +16,8 @@ void applyCascadeSample(TerrainColumn& column, const TerrainContext& ctx,
                         geometry::Vec3 u, double filterMeters, bool primordial,
                         TerrainBreakdown* breakdown);
 
+void applyImpactRelief(const TerrainContext& ctx, geometry::Vec3 u, int32_t cellHint,
+                       double filterMeters, TerrainColumn& column, geometry::Vec3& gradient,
+                       TerrainBreakdown* breakdown);
+
 } // namespace derivean::terrain

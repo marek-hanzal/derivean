@@ -88,6 +88,13 @@ struct ImpactRelief {
     const ImpactCrater* dominant{nullptr};
 };
 
+// Conservative active footprint radius and vertical relief extrema for a single crater (at mip = 1).
+struct CraterReliefBounds {
+    double activeRadiusM{}; // Max great-circle distance where fine relief != 0 (m)
+    double maxPositiveM{};  // Rigorous upper bound on max(0, h(u)) across active footprint (m)
+    double maxNegativeM{};  // Rigorous upper bound on max(0, -h(u)) across active footprint (m)
+};
+
 // Deterministic live calendar-time atmospheric bolide, airburst, or ground/ocean impactor.
 struct ImpactEvent {
     uint64_t id{};

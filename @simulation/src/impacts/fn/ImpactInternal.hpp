@@ -26,11 +26,16 @@ inline geometry::Vec3 projectTangent(geometry::Vec3 v, geometry::Vec3 u) {
     return l > 1e-12 ? (t * (1.0 / l)) : geometry::Vec3{};
 }
 
+inline constexpr double TerrMeanBias = -0.14609186220737017;
+
 struct CraterProfileSample {
     double h{};
     double dhdrho{};
     double dhdphi{};
 };
+
+double computeOuterBalancingHeight(const ImpactCrater& c, double R, double f,
+                                   double depth, double peakH, double ringH, double obliq);
 
 CraterProfileSample evaluateInnerCraterProfile(
     const ImpactCrater& c, double R, double rhoEff, double f,

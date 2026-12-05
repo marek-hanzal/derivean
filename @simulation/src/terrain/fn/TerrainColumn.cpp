@@ -144,33 +144,7 @@ TerrainColumn sampleTerrain(const TerrainContext& ctx, const grid::TriangleSampl
     column.marinePool = water.marinePool;
 
     if (!primordial && !ctx.impacts.craters.empty()) {
-        impacts::ImpactRelief impact = impacts::evaluateImpactRelief(ctx.impacts.craters, u, filterMeters, ctx.time);
-        if (impact.offset != 0.0 || impact.residualHeatK > 0.0) {
-            // Keep sub-L5 zero-net-volume craters strictly on their side of the local water
-            // surface so shallow submarine rims or coastal cavities never cross sea level and
-            // create off-ledger water volume; scale uniformly per crater so grad stays exact.
-            double craterScale = 1.0;
-            const double waterHead = wetShare > 0.5 ? level
-                : (column.oceanConnected ? column.seaLevel : ocean::DryWaterLevel);
-            if (ctx.ocean.surfaceWater > 0.0 && waterHead != ocean::DryWaterLevel
-                && impact.dominant != nullptr && !impact.dominant->excavatedOnGrid) {
-                const impacts::ImpactCrater& dom = *impact.dominant;
-                const double bedCenter = grid::sampleField(ctx.topography.elevation, grid::locateTriangleUnit(grid, dom.unitDir, cell));
-                const double maxRim = std::max(1.0, dom.rimHeightM * dom.freshness * 1.4);
-                const double maxDepth = std::max(1.0, dom.depthM * dom.freshness);
-                if (bedCenter < waterHead) {
-                    if (bedCenter + maxRim > waterHead)
-                        craterScale = std::clamp((waterHead - bedCenter) / maxRim, 0.0, 1.0);
-                } else {
-                    if (bedCenter - maxDepth < waterHead)
-                        craterScale = std::clamp((bedCenter - waterHead) / maxDepth, 0.0, 1.0);
-                }
-            }
-            column.ground += impact.offset * craterScale;
-            gradient = gradient + impact.grad * craterScale;
-            column.impactHeatK = impact.residualHeatK;
-            if (breakdown) breakdown->impactOffsetM = impact.offset * craterScale;
-        }
+        applyImpactRelief(ctx, u, cell, filterMeters, column, gradient, breakdown);
     }
     column.slope = length(gradient - u * dot(gradient, u));
     if (!ctx.topography.curvature.empty()) {

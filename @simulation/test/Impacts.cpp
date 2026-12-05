@@ -20,6 +20,7 @@
 #include "chronology/constant/Timeline.hpp"
 #include "physics/constant/Earth.hpp"
 
+#include "grid/fn/IcoGrid.hpp"
 #include "ocean/constant/SeaLevel.hpp"
 #include "isostasy/fn/SurfaceElevation.hpp"
 #include "tectonics/fn/CrustCut.hpp"
@@ -714,6 +715,191 @@ void testImpacts() {
                     "submarine 1.2 km crater creates zero off-ledger water volume at fixed sea level");
         }
 
+        // 11b-resolved. Shallow resolved basin counterexample (flat marine bed -10 m, head 0,
+        //               excavatedOnGrid = true, r = 5 km, depth = 250 m, freshness = 1, peak = 350 m):
+        //               center must stay submerged and spherical-ring wet-column volume must match ledger.
+        {
+            impacts::ImpactCrater shallowRes{};
+            shallowRes.id = 0x5900A001ULL;
+            shallowRes.unitDir = {0.0, 0.0, 1.0};
+            shallowRes.radiusM = 5000.0;
+            shallowRes.depthM = 250.0;
+            shallowRes.rimHeightM = 120.0;
+            shallowRes.centralPeakM = 350.0;
+            shallowRes.peakRingM = 0.0;
+            shallowRes.ejectaRadiusM = shallowRes.radiusM * 3.1;
+            shallowRes.cosReach = std::cos(shallowRes.ejectaRadiusM / geometry::PlanetRadius);
+            shallowRes.freshness = 1.0;
+            shallowRes.excavatedOnGrid = true;
+            seaWorld.impacts.craters = {shallowRes};
+
+            for (double bedDepth : {-10.0, -500.0}) {
+                std::fill(seaWorld.topography.elevation.begin(), seaWorld.topography.elevation.end(), float(bedDepth));
+                const auto tCtx = planet::planetTerrainContext(seaWorld);
+                constexpr int N = 800;
+                const double dr = shallowRes.radiusM / double(N);
+                double waterBefore = 0.0, waterAfter = 0.0;
+                double maxGround = -1e9;
+                for (int k = 0; k < N; ++k) {
+                    const double r = (double(k) + 0.5) * dr;
+                    const double sinArc = std::sin(r / geometry::PlanetRadius);
+                    const double ringArea = 2.0 * std::numbers::pi * geometry::PlanetRadius * sinArc * dr;
+                    const auto col = terrain::sampleTerrain(tCtx, dirAtDist(r));
+                    maxGround = std::max(maxGround, col.ground);
+                    waterBefore += std::max(0.0, seaWorld.ocean.seaLevel - bedDepth) * ringArea;
+                    waterAfter += std::max(0.0, seaWorld.ocean.seaLevel - col.ground) * ringArea;
+                }
+                const auto centerCol = terrain::sampleTerrain(tCtx, {0.0, 0.0, 1.0});
+                const double refVol = std::numbers::pi * shallowRes.radiusM * shallowRes.radiusM * std::abs(bedDepth);
+                require(maxGround <= seaWorld.ocean.seaLevel + 1e-6
+                            && std::abs(waterAfter - waterBefore) < 2e-3 * refVol,
+                        "already-excavated shallow marine basin preserves water ledger without breaching sea level");
+                if (bedDepth < -400.0) {
+                    require(centerCol.ground > bedDepth + 340.0,
+                            "deep marine resolved basin retains full 350 m central rebound peak");
+                } else {
+                    require(centerCol.ground > bedDepth + 5.0 && centerCol.ground <= seaWorld.ocean.seaLevel + 1e-6,
+                            "shallow marine resolved basin scales peak to stay submerged without off-ledger water");
+                }
+            }
+        }
+
+        // 11b-shoreline. Shoreline-crossing craters (both unresolved and resolved excavatedOnGrid)
+        //                preserve exact wet-column volume and never invert dry/wet ledger state.
+        {
+            planet::Planet shoreWorld = seaWorld;
+            for (size_t i = 0; i < shoreWorld.grid->cells; ++i) {
+                shoreWorld.topography.elevation[i] = float(2500.0 * shoreWorld.grid->centre[i].x);
+            }
+            planet::Planet shoreBaseline = shoreWorld;
+            shoreBaseline.impacts.craters.clear();
+
+            for (bool isExc : {false, true}) {
+                for (double shiftX : {0.0, -800.0, +800.0}) {
+                    impacts::ImpactCrater shoreCrater{};
+                    shoreCrater.id = isExc ? 0x5900B002ULL : 0x5900B001ULL;
+                    shoreCrater.unitDir = dirXY(shiftX, 0.0);
+                    shoreCrater.radiusM = isExc ? 5000.0 : 1200.0;
+                    shoreCrater.depthM = 250.0;
+                    shoreCrater.rimHeightM = isExc ? 120.0 : 48.0;
+                    shoreCrater.centralPeakM = isExc ? 350.0 : 0.0;
+                    shoreCrater.ejectaRadiusM = shoreCrater.radiusM * 3.1;
+                    shoreCrater.cosReach = std::cos(shoreCrater.ejectaRadiusM / geometry::PlanetRadius);
+                    shoreCrater.freshness = 1.0;
+                    shoreCrater.excavatedOnGrid = isExc;
+                    shoreWorld.impacts.craters = {shoreCrater};
+
+                    const auto baseCtx = planet::planetTerrainContext(shoreBaseline);
+                    const auto testCtx = planet::planetTerrainContext(shoreWorld);
+                    constexpr int Nr = 40;
+                    constexpr int Nth = 32;
+                    const double rMax = isExc ? shoreCrater.radiusM : shoreCrater.ejectaRadiusM;
+                    const double dr = rMax / double(Nr);
+                    const double dTh = (2.0 * std::numbers::pi) / double(Nth);
+                    double waterBefore = 0.0, waterAfter = 0.0;
+                    bool wetDryInverted = false;
+                    for (int ir = 0; ir < Nr; ++ir) {
+                        const double r = (double(ir) + 0.5) * dr;
+                        const double sectorArea = r * dr * dTh;
+                        for (int it = 0; it < Nth; ++it) {
+                            const double th = (double(it) + 0.5) * dTh;
+                            const geometry::Vec3 p = dirXY(shiftX + r * std::cos(th), r * std::sin(th));
+                            const auto c0 = terrain::sampleTerrain(baseCtx, p);
+                            const auto c1 = terrain::sampleTerrain(testCtx, p);
+                            const double d0 = std::max(0.0, shoreWorld.ocean.seaLevel - c0.ground);
+                            const double d1 = std::max(0.0, shoreWorld.ocean.seaLevel - c1.ground);
+                            if ((d0 > 0.0) != (d1 > 0.0)) wetDryInverted = true;
+                            waterBefore += d0 * sectorArea;
+                            waterAfter += d1 * sectorArea;
+                        }
+                    }
+                    const double refVol = std::numbers::pi * shoreCrater.radiusM * shoreCrater.radiusM * 100.0;
+                    require(!wetDryInverted && std::abs(waterAfter - waterBefore) < 1e-6 * refVol,
+                            "shoreline-crossing crater preserves exact wet-column ledger without dry/wet inversion");
+                }
+            }
+        }
+
+        // 11b-overlap. Overlapping craters on shallow marine bed (-10 m) and shallow coastal land (+10 m)
+        //              share the water-surface margin without creating off-ledger water.
+        {
+            impacts::ImpactCrater ovRes{};
+            ovRes.id = 0x5900C001ULL;
+            ovRes.unitDir = {0.0, 0.0, 1.0};
+            ovRes.radiusM = 5000.0;
+            ovRes.depthM = 250.0;
+            ovRes.rimHeightM = 120.0;
+            ovRes.centralPeakM = 350.0;
+            ovRes.ejectaRadiusM = ovRes.radiusM * 3.1;
+            ovRes.cosReach = std::cos(ovRes.ejectaRadiusM / geometry::PlanetRadius);
+            ovRes.freshness = 1.0;
+            ovRes.excavatedOnGrid = true;
+
+            impacts::ImpactCrater ovSub = simple;
+            ovSub.id = 0x5900C002ULL;
+            ovSub.unitDir = dirXY(400.0, 0.0);
+            ovSub.radiusM = 1200.0;
+            ovSub.depthM = 250.0;
+            ovSub.rimHeightM = 48.0;
+            ovSub.ejectaRadiusM = ovSub.radiusM * 3.1;
+            ovSub.cosReach = std::cos(ovSub.ejectaRadiusM / geometry::PlanetRadius);
+            ovSub.freshness = 1.0;
+            ovSub.excavatedOnGrid = false;
+
+            impacts::ImpactCrater ovRes2 = ovRes;
+            ovRes2.id = 0x5900C003ULL;
+            ovRes2.unitDir = dirXY(250.0, 0.0);
+
+            // Shallow marine overlap (-10 m bed, head 0): both mixed resolved+unresolved and resolved+resolved.
+            std::fill(seaWorld.topography.elevation.begin(), seaWorld.topography.elevation.end(), -10.0f);
+            for (const auto& pair : {std::vector{ovRes, ovSub}, std::vector{ovRes, ovRes2}}) {
+                seaWorld.impacts.craters = pair;
+                const auto tCtx = planet::planetTerrainContext(seaWorld);
+                constexpr int Nr = 80;
+                constexpr int Nth = 36;
+                const double rMax = 5500.0;
+                const double dr = rMax / double(Nr);
+                const double dTh = (2.0 * std::numbers::pi) / double(Nth);
+                double waterBefore = 0.0, waterAfter = 0.0;
+                double maxGround = -1e9, maxReliefAbs = 0.0;
+                for (int ir = 0; ir < Nr; ++ir) {
+                    const double r = (double(ir) + 0.5) * dr;
+                    const double sectorArea = r * dr * dTh;
+                    for (int it = 0; it < Nth; ++it) {
+                        const double th = (double(it) + 0.5) * dTh;
+                        const auto col = terrain::sampleTerrain(tCtx, dirXY(r * std::cos(th), r * std::sin(th)));
+                        maxGround = std::max(maxGround, col.ground);
+                        maxReliefAbs = std::max(maxReliefAbs, std::abs(col.ground - (-10.0)));
+                        waterBefore += 10.0 * sectorArea;
+                        waterAfter += std::max(0.0, seaWorld.ocean.seaLevel - col.ground) * sectorArea;
+                    }
+                }
+                const double refVol = std::numbers::pi * 5000.0 * 5000.0 * 10.0;
+                require(maxGround <= seaWorld.ocean.seaLevel + 1e-6
+                            && maxReliefAbs > 1.0
+                            && std::abs(waterAfter - waterBefore) < 2e-3 * refVol,
+                        "overlapping shallow marine craters stay submerged and conserve water ledger");
+            }
+
+            // Shallow emergent coastal plain (+10 m, oceanConnected = true): overlapping cavities stay dry.
+            std::fill(seaWorld.topography.elevation.begin(), seaWorld.topography.elevation.end(), +10.0f);
+            seaWorld.impacts.craters = {ovRes, ovSub};
+            const auto dryCtx = planet::planetTerrainContext(seaWorld);
+            double minDryGround = +1e9;
+            double offLedgerWater = 0.0;
+            for (int ir = 0; ir < 60; ++ir) {
+                const double r = (double(ir) + 0.5) * (5500.0 / 60.0);
+                for (int it = 0; it < 24; ++it) {
+                    const double th = (double(it) + 0.5) * (2.0 * std::numbers::pi / 24.0);
+                    const auto col = terrain::sampleTerrain(dryCtx, dirXY(r * std::cos(th), r * std::sin(th)));
+                    minDryGround = std::min(minDryGround, col.ground);
+                    offLedgerWater += std::max(0.0, seaWorld.ocean.seaLevel - col.ground);
+                }
+            }
+            require(minDryGround >= seaWorld.ocean.seaLevel - 1e-6 && offLedgerWater == 0.0,
+                    "overlapping coastal dry-land craters never dip below sea level or create off-ledger water");
+        }
+
         // 11c. Exact analytical vs finite-difference terrace slope derivative across rho in [0.65, 1.0].
         for (bool isExc : {false, true}) {
             impacts::ImpactCrater terr = complex;
@@ -797,6 +983,86 @@ void testImpacts() {
                     && std::abs(batched.impacts.craters[0].freshness - splitAtImpact.impacts.craters[0].freshness) < 1e-12
                     && std::abs(batched.impacts.craters[0].freshness - splitMid.impacts.craters[0].freshness) < 1e-12,
                 "crater freshness is strictly invariant to step batching");
+
+        // 12b-moving. Moving crater crossing a sharp rate boundary (cold dry thick lid -> melt = 0.8)
+        //             over 2 Myr agrees across 1x2 Myr batch, 2x1 Myr split, 40x0.05 Myr fine steps,
+        //             and an irregular 0.73 + 1.27 Myr split within < 1e-3 freshness and < 1e-4 rad position.
+        {
+            planet::Planet moving = unexcavatedPlanet;
+            moving.impacts.impactors.reset();
+            moving.tectonics.slabBasalt.clear();
+            moving.ocean.surfaceWater = 0.0;
+            std::fill(moving.crust.magmaShare.begin(), moving.crust.magmaShare.end(), 0.0f);
+            std::fill(moving.lid.solidLid.begin(), moving.lid.solidLid.end(), 60'000.0f);
+            std::fill(moving.lid.strainRate.begin(), moving.lid.strainRate.end(), 0.0f);
+            std::fill(moving.hydrology.riverDischarge.begin(), moving.hydrology.riverDischarge.end(), 0.0f);
+
+            const size_t cellA = 0;
+            const size_t cellB = size_t(moving.grid->neighbors[cellA][0]);
+            moving.crust.magmaShare[cellB] = 0.8f;
+
+            const geometry::Vec3 pA = moving.grid->centre[cellA];
+            const geometry::Vec3 pB = moving.grid->centre[cellB];
+            const double arcAB = std::acos(std::clamp(dot(pA, pB), -1.0, 1.0));
+            const geometry::Vec3 rotAxis = normalized(cross(pA, pB));
+            const double intervalYr = 2.0 * chronology::Myr;
+            const double omegaRadPerYr = arcAB / intervalYr;
+            for (size_t i = 0; i < moving.grid->cells; ++i) {
+                moving.lid.velocity[i] = cross(rotAxis, moving.grid->centre[i]) * (omegaRadPerYr * geometry::PlanetRadius);
+            }
+
+            impacts::ImpactCrater drifter{};
+            drifter.id = 0x5900D001ULL;
+            drifter.unitDir = pA;
+            drifter.impactDirTangent = normalized(cross(rotAxis, pA));
+            drifter.formedAtYears = t0 - 1.0e5;
+            drifter.radiusM = 5000.0;
+            drifter.depthM = 600.0;
+            drifter.rimHeightM = 150.0;
+            drifter.ejectaRadiusM = 15500.0;
+            drifter.cosReach = std::cos(drifter.ejectaRadiusM / geometry::PlanetRadius);
+            drifter.freshness = 1.0;
+            moving.impacts.craters = {drifter};
+
+            planet::Planet batch2M = moving;
+            planet::Planet split2x1M = moving;
+            planet::Planet fine40 = moving;
+            planet::Planet irregular = moving;
+
+            [&]() { auto _c = planet::planetImpactContext(batch2M); return impacts::stepPlanetaryImpacts(_c, t0, t0 + intervalYr); }();
+            [&]() { auto _c = planet::planetImpactContext(split2x1M); return impacts::stepPlanetaryImpacts(_c, t0, t0 + 0.5 * intervalYr); }();
+            [&]() { auto _c = planet::planetImpactContext(split2x1M); return impacts::stepPlanetaryImpacts(_c, t0 + 0.5 * intervalYr, t0 + intervalYr); }();
+            for (int k = 0; k < 40; ++k) {
+                const double a = t0 + double(k) * (intervalYr / 40.0);
+                const double b = t0 + double(k + 1) * (intervalYr / 40.0);
+                auto _c = planet::planetImpactContext(fine40);
+                impacts::stepPlanetaryImpacts(_c, a, b);
+            }
+            const double tIrreg = t0 + 0.73 * chronology::Myr;
+            [&]() { auto _c = planet::planetImpactContext(irregular); return impacts::stepPlanetaryImpacts(_c, t0, tIrreg); }();
+            [&]() { auto _c = planet::planetImpactContext(irregular); return impacts::stepPlanetaryImpacts(_c, tIrreg, t0 + intervalYr); }();
+
+            require(batch2M.impacts.craters.size() == 1 && split2x1M.impacts.craters.size() == 1
+                        && fine40.impacts.craters.size() == 1 && irregular.impacts.craters.size() == 1,
+                    "moving crater survives 2 Myr crossing into melt=0.8 cell");
+            const auto& cBatch = batch2M.impacts.craters[0];
+            const auto& cSplit = split2x1M.impacts.craters[0];
+            const auto& cFine = fine40.impacts.craters[0];
+            const auto& cIrreg = irregular.impacts.craters[0];
+
+            const int endCell = grid::locateCell(*batch2M.grid, cBatch.unitDir);
+            const double expectedHalf = std::exp(-(intervalYr / (2.5e9 * 5.0) + (0.5 * intervalYr) * (0.8 * 0.8 / (8.0 * chronology::Myr))));
+            const double angSplit = std::acos(std::clamp(dot(cBatch.unitDir, cSplit.unitDir), -1.0, 1.0));
+            const double angFine = std::acos(std::clamp(dot(cBatch.unitDir, cFine.unitDir), -1.0, 1.0));
+            const double angIrreg = std::acos(std::clamp(dot(cBatch.unitDir, cIrreg.unitDir), -1.0, 1.0));
+            require(size_t(endCell) == cellB
+                        && std::abs(cBatch.freshness - expectedHalf) < 2e-3
+                        && std::abs(cBatch.freshness - cSplit.freshness) < 1e-3 * cFine.freshness
+                        && std::abs(cBatch.freshness - cFine.freshness) < 1e-3 * cFine.freshness
+                        && std::abs(cBatch.freshness - cIrreg.freshness) < 1e-3 * cFine.freshness
+                        && angSplit < 1e-4 && angFine < 1e-4 && angIrreg < 1e-4,
+                    "moving crater crossing sharp melt boundary preserves batch-invariant freshness and position");
+        }
 
         // 12c. Window-integrated dust injection drops ZERO events across 2-hour init cadence and
         //      conserves total injected dust identically between 2-hour and 15-minute steps.

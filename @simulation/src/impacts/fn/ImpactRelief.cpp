@@ -9,14 +9,86 @@
 
 namespace derivean::impacts {
 
+CraterReliefBounds craterReliefBounds(const ImpactCrater& c) {
+    CraterReliefBounds b{};
+    if (c.freshness <= 0.04 || c.radiusM <= 10.0 || c.ejectaRadiusM <= 10.0) return b;
+    const double R = c.radiusM;
+    const double ell = std::clamp(c.ellipticity, 1.0, 2.4);
+    const double aSemi = R * std::sqrt(ell);
+    const bool complex = (2.0 * R) >= 3200.0;
+    const double f = c.freshness;
+
+    if (c.excavatedOnGrid) {
+        if (!complex) return b;
+        const double terrDepth = c.depthM * f;
+        const double peakH = c.centralPeakM * f;
+        const double ringH = c.peakRingM * f;
+        // Positive lobes of peak (rho < 0.184), ring (0.40..0.56), and terraces (0.65..1.0) are disjoint;
+        // negative DoG moats can overlap peak/ring or ring/terraces.
+        const double terrPos = 0.06 * terrDepth * (1.0 - TerrMeanBias);
+        const double terrNeg = 0.06 * terrDepth * (1.0 + TerrMeanBias);
+        const double peakPos = peakH > 1.0 ? peakH : 0.0;
+        const double peakNeg = peakH > 1.0 ? 0.116 * peakH : 0.0;
+        const double ringPos = ringH > 1.0 ? ringH : 0.0;
+        const double ringNeg = ringH > 1.0 ? 0.415 * ringH : 0.0;
+        const double maxPos = std::max({peakPos, ringPos, terrPos});
+        const double maxNeg = std::max(peakNeg + ringNeg, ringNeg + terrNeg);
+        if (maxPos <= 0.0 && maxNeg <= 0.0) return b;
+        b.activeRadiusM = std::min(aSemi, 0.99 * c.ejectaRadiusM);
+        b.maxPositiveM = maxPos * 1.001;
+        b.maxNegativeM = maxNeg * 1.001;
+        return b;
+    }
+
+    const geometry::Vec3 fwd = length(c.impactDirTangent) > 0.5 ? projectTangent(c.impactDirTangent, c.unitDir) : geometry::Vec3{};
+    const bool hasFlightAxis = length(fwd) > 0.5;
+    const double obliq = hasFlightAxis ? smooth01(35.0, 10.0, c.impactAngleDeg) : 0.0;
+    const double maxB = 1.0 + 0.30 * obliq;
+    const double maxRim = c.rimHeightM * f * (0.75 + 0.25 * maxB);
+    const double maxOutRim = c.rimHeightM * f * maxB;
+    const double depth = c.depthM * f;
+    const double peakH = c.centralPeakM * f;
+    const double ringH = c.peakRingM * f;
+
+    double inPos = maxRim;
+    double inNeg = depth;
+    if (complex) {
+        const double terrPos = 0.06 * depth * (1.0 - TerrMeanBias);
+        const double terrNeg = 0.06 * depth * (1.0 + TerrMeanBias);
+        const double peakPos = peakH > 1.0 ? peakH : 0.0;
+        const double ringPos = ringH > 1.0 ? ringH : 0.0;
+        inPos = std::max({
+            maxRim + terrPos + 0.07 * ringPos,
+            std::max(peakPos, ringPos) + 0.05 * std::min(peakPos, ringPos) - depth,
+        });
+        inNeg = depth + terrNeg;
+    }
+    const double gougeNeg = (hasFlightAxis && c.impactAngleDeg < 25.0)
+        ? (0.22 * depth * smooth01(25.0, 8.0, c.impactAngleDeg))
+        : 0.0;
+    inNeg += gougeNeg;
+
+    const double hBal = computeOuterBalancingHeight(c, R, f, depth, peakH, ringH, obliq);
+    const double outPos = maxOutRim + (hBal > 0.0 ? 0.56 * hBal : 0.0);
+    const double outNeg = (hBal < 0.0 ? 0.56 * (-hBal) : 0.0) + gougeNeg;
+
+    b.activeRadiusM = std::min(3.1 * aSemi, 0.99 * c.ejectaRadiusM);
+    b.maxPositiveM = std::max(inPos, outPos) * 1.001;
+    b.maxNegativeM = std::max(inNeg, outNeg) * 1.001;
+    return b;
+}
+
 ImpactRelief evaluateImpactRelief(const std::vector<ImpactCrater>& craters, geometry::Vec3 unitDir,
-                                  double filterMeters, double planetAgeYears) {
+                                  double filterMeters, double planetAgeYears,
+                                  std::span<const double> craterScales) {
     ImpactRelief out{};
     if (craters.empty()) return out;
     const geometry::Vec3 u = normalized(unitDir);
     double bestScore = 0.0;
 
-    for (const ImpactCrater& c : craters) {
+    for (size_t idx = 0; idx < craters.size(); ++idx) {
+        const ImpactCrater& c = craters[idx];
+        const double reliefScale = idx < craterScales.size() ? craterScales[idx] : 1.0;
         if (c.freshness <= 0.04 || c.radiusM <= 10.0 || c.ejectaRadiusM <= 10.0) continue;
         const double cd = dot(u, c.unitDir);
         if (cd < c.cosReach) continue;
@@ -136,8 +208,8 @@ ImpactRelief evaluateImpactRelief(const std::vector<ImpactCrater>& craters, geom
             totalGrad = totalGrad + radDir * (h * dReachDr);
         }
 
-        out.offset += hEnv;
-        out.grad = out.grad + totalGrad;
+        out.offset += hEnv * reliefScale;
+        out.grad = out.grad + totalGrad * reliefScale;
 
         const double score = (rho < 1.0 ? 2.0 : 1.0) * (1.0 - std::min(1.0, rho / 3.1)) * c.freshness;
         if (score > bestScore) {
