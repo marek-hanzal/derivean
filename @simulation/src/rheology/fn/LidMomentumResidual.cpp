@@ -97,10 +97,13 @@ double lidMomentumForceErrorPrepared(const grid::IcoGrid& grid, std::span<const 
 
         const auto evalDeltaResidual = [&] {
             ws.partialScalar.assign(size_t(lidBlockCount(grid.cells)), 0.0);
+            ws.cellErrorSq.resize(size_t(grid.cells));
             const auto* __restrict cellFaceIdxPtr = geometry.cellFaceIdx.data();
             const auto* __restrict cellBasisPtr = geometry.cellTriBasis.data();
             const PlanarStrain* __restrict deltaStressPtr = ws.triDeltaStress.data();
             const uint8_t* __restrict triChgPtr = ws.triChanged.data();
+            float* __restrict cellErrPtr = ws.cellErrorSq.data();
+            const double invTolSq = 1.0 / forcing.toleranceSquared;
             forLidBlocks(grid.cells, workPool, [&](int block, int first, int last) {
                 double maxResSq = 0.0;
                 for (int i = first; i < last; ++i) {
@@ -118,6 +121,7 @@ double lidMomentumForceErrorPrepared(const grid::IcoGrid& grid, std::span<const 
                     }
                     const double invA = forcing.invArea[size_t(i)];
                     const double resSq = dot(residual, residual) * invA * invA;
+                    cellErrPtr[i] = std::isfinite(resSq) ? float(resSq * invTolSq) : std::numeric_limits<float>::infinity();
                     if (!std::isfinite(resSq)) maxResSq = std::numeric_limits<double>::infinity();
                     else maxResSq = std::max(maxResSq, resSq);
                 }

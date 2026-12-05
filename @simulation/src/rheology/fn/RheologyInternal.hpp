@@ -15,7 +15,7 @@
 namespace derivean::rheology {
 
 struct RheologyWorkspace {
-    static constexpr int MaxAnderson = 8;
+    static constexpr int MaxAnderson = 12;
     static constexpr int GramEntries = MaxAnderson + (MaxAnderson * (MaxAnderson + 1)) / 2;
     LidMomentumWorkspacePtr lidWs;
     std::vector<double> surfaceKelvin;
@@ -34,8 +34,8 @@ struct RheologyWorkspace {
     std::vector<double> fabricYieldScale;
     std::vector<float> damageScratch;
     std::vector<uint8_t> damageActive;
-    std::vector<std::array<float, MaxAnderson>> aaX;
-    std::vector<std::array<float, MaxAnderson>> aaF;
+    std::vector<std::array<double, MaxAnderson>> aaX;
+    std::vector<std::array<double, MaxAnderson>> aaF;
     std::vector<double> aaLogX, aaPrevX, aaPrevF;
     std::vector<uint8_t> aaActive;
     std::vector<std::array<double, GramEntries>> gramBlocks;
@@ -63,8 +63,14 @@ void prepareColumnsAndProfiles(const RheologyContext& ctx, double dtYears,
                                core::Workers* workers, RheologyWorkspace& ws);
 
 double applyAndersonStep(int n, int blocks, int pass, double error, double prevError,
+                         int passesSinceBest, std::span<const float> cellErrorSq,
                          int& aaCount, std::array<int, RheologyWorkspace::MaxAnderson>& aaOrder,
                          core::Workers* workers, core::Workers* workPool, RheologyWorkspace& ws);
+
+bool runNewtonGmresFallback(const RheologyContext& ctx, const LidMomentumGeometry& geometry,
+                            const LidMomentumForcing& forcing, core::Workers* workers,
+                            core::Workers* workPool, RheologyWorkspace& ws,
+                            double& bestError, bool& hasSavedBest);
 
 bool runAndersonPicard(const RheologyContext& ctx, const LidMomentumGeometry& geometry,
                        const LidMomentumForcing& forcing, core::Workers* workers, RheologyWorkspace& ws);

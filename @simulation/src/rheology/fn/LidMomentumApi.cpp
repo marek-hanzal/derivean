@@ -68,6 +68,10 @@ void restoreLidBestTangentVelocity(LidMomentumWorkspace& ws) {
     ws.triStrain.clear();
 }
 
+std::span<const float> lidCellErrorSquared(const LidMomentumWorkspace& ws) {
+    return ws.cellErrorSq;
+}
+
 void projectLidVelocity(const grid::IcoGrid& grid, const LidMomentumGeometry& geometry,
                         const LidMomentumWorkspace& ws, std::span<geometry::Vec3> velocity, core::Workers* workers) {
     core::Workers* workPool = grid.cells >= LidParallelCells ? workers : nullptr;

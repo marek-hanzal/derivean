@@ -2,10 +2,13 @@
 // Every assertion locks published equation values from docs/credits/planet.md so
 // unverified tuning or formula regressions fail immediately in the < 10 s fast loop.
 #include "core/fn/Exact.hpp"
+#include "magmatism/fn/MeltSupplyInternal.hpp"
 #include "petrology/constant/Crust.hpp"
+#include "petrology/constant/Silicate.hpp"
 #include "petrology/fn/ArcFractionation.hpp"
 #include "petrology/fn/ArcPetrology.hpp"
 #include "petrology/fn/ArcWedge.hpp"
+#include "physics/constant/Earth.hpp"
 #include "petrology/fn/BasaltCarbonSolubility.hpp"
 #include "petrology/fn/CrustFluidDarcy.hpp"
 #include "petrology/fn/CrustHydration.hpp"
@@ -94,40 +97,72 @@ void checkKatzPeridotiteAndArcPetrology() {
     requireNear(f10.liquidShare, 0.264426, 1.0e-4, "Ulmer18 1.0 GPa liquid");
     requireNear(f10.deepCumulateShare, 0.5687885, 1.0e-4, "Ulmer18 1.0 GPa deep cumulate");
 
-    // McKenzie (1969) / England & Wilkins (2004) corner flow.
+    // McKenzie (1969) / England & Wilkins (2004) §3.2 & Eq. A47 planar mantle-wedge corner flow
+    // with radial distance r = aperture / sin(dip) measured from the mantle-wedge corner.
     const double dip45 = std::numbers::pi * 0.25;
     const auto wFast = petrology::arcCornerFlow(30'000.0, 0.20 * 1.0e10, 1.0e10, dip45);
     requireNear(wFast.solidM3, 8.279826e12, 1.0e-4, "McKenzie69 45deg fast solidM3");
     requireNear(wFast.coreDepthM, 30'000.0 / std::sqrt(3.0), 1.0e-5, "England04 45deg coreDepth");
-    requireNear(wFast.thermalShare, 1.0, 1.0e-6, "England04 45deg supercritical thermalShare");
-    const auto wSlow = petrology::arcCornerFlow(30'000.0, 0.05 * 1.0e10, 1.0e10, dip45);
-    requireNear(wSlow.thermalShare, 0.818179, 5.0e-4, "England04 45deg 5cm/yr thermalShare");
-    // Circular-arc sub-arc mantle-wedge tangent dip (Syracuse & Abers 2006; Lallemand et al. 2005):
-    // trench-to-arc chord dip 23.73 deg maps to 47.46 deg sub-arc tangent over 248.5 km slab path
-    // (v_c = 7.04 cm/yr), matching default arcCornerFlow(..., 0.0) bit-exact.
-    requireNear(petrology::subArcWedgeDipRad(petrology::SlabDefaultDipRad),
-                2.0 * petrology::SlabDefaultDipRad, 1.0e-12, "Syracuse06 circular-arc terminal tangent dip");
+    const auto wZeroLidFast = petrology::arcCornerFlow(100'000.0, 0.20 * 1.0e10, 1.0e10, dip45);
+    requireNear(wZeroLidFast.thermalShare, 1.0, 1.0e-6, "England04 45deg zero-lid supercritical thermalShare");
+    const auto wZeroLidSlow = petrology::arcCornerFlow(100'000.0, 0.05 * 1.0e10, 1.0e10, dip45);
+    requireNear(wZeroLidSlow.thermalShare, 0.818179, 5.0e-4, "England04 45deg zero-lid 5cm/yr thermalShare");
+    const auto wCornerSlow = petrology::arcCornerFlow(30'000.0, 0.05 * 1.0e10, 1.0e10, dip45);
+    requireNear(wCornerSlow.thermalShare, 0.578694, 5.0e-4, "England04 45deg 30km-aperture 5cm/yr thermalShare");
+    // DeRivean circular-arc tangent dip (game geometry choice: min(72 deg, 2 * chordDip)):
+    // default arcCornerFlow(..., 0.0) matches explicit wedge-corner distance r = aperture / sin(dip) bit-exact.
+    const double defWedgeDip = petrology::subArcWedgeDipRad(petrology::SlabDefaultDipRad);
+    requireNear(defWedgeDip, 2.0 * petrology::SlabDefaultDipRad, 1.0e-12, "circular-arc terminal tangent dip");
     requireNear(petrology::subArcWedgeDipRad(petrology::SlabMaxDipRad),
                 petrology::SlabMaxDipRad, 1.0e-12, "Lallemand05 72deg sub-arc dip cap");
+    const double defCornerR = 30'000.0 / core::exact::sin(defWedgeDip);
     const auto wDefZero = petrology::arcCornerFlow(30'000.0, 0.05 * 1.0e10, 1.0e10, 0.0);
-    const auto wDefExp = petrology::arcCornerFlow(
-        30'000.0, 0.05 * 1.0e10, 1.0e10,
-        petrology::subArcWedgeDipRad(petrology::SlabDefaultDipRad), petrology::SlabArcPathM);
+    const auto wDefExp = petrology::arcCornerFlow(30'000.0, 0.05 * 1.0e10, 1.0e10, defWedgeDip, defCornerR);
     require(wDefZero.solidM3 == wDefExp.solidM3 && wDefZero.coreDepthM == wDefExp.coreDepthM
             && wDefZero.thermalShare == wDefExp.thermalShare,
-            "England & Wilkins (2004): default arcCornerFlow matches circular-arc terminal tangent bit-exact");
-    const auto wDefFast = petrology::arcCornerFlow(50'000.0, 0.08 * 1.0e10, 1.0e10);
-    requireNear(wDefFast.thermalShare, 1.0, 1.0e-12, "England04 baseline 8cm/yr supercritical thermalShare");
-    const double shallowChord = petrology::SlabMinDipRad; // 20 deg chord -> 40 deg tangent, 292.4 km path
-    const double steepChord = 35.0 * (std::numbers::pi / 180.0); // 35 deg chord -> 70 deg tangent, 174.3 km path
+            "England & Wilkins (2004): default arcCornerFlow matches wedge-corner r = aperture/sin(dip) bit-exact");
+    requireNear(wDefZero.thermalShare, 0.592053665, 1.0e-6, "England04 baseline 30km-aperture 5cm/yr thermalShare");
+    const auto wDefSuper = petrology::arcCornerFlow(50'000.0, 0.30 * 1.0e10, 1.0e10);
+    requireNear(wDefSuper.thermalShare, 1.0, 1.0e-12, "England04 baseline 50km-aperture 30cm/yr supercritical thermalShare");
+    const double shallowChord = petrology::SlabMinDipRad; // 20 deg chord -> 40 deg tangent
+    const double steepChord = 35.0 * (std::numbers::pi / 180.0); // 35 deg chord -> 70 deg tangent
     const auto wCurvedShallow = petrology::arcCornerFlow(
-        30'000.0, 0.05 * 1.0e10, 1.0e10,
-        petrology::subArcWedgeDipRad(shallowChord), petrology::SlabArcDepthM / core::exact::sin(shallowChord));
+        30'000.0, 0.05 * 1.0e10, 1.0e10, petrology::subArcWedgeDipRad(shallowChord));
     const auto wCurvedSteep = petrology::arcCornerFlow(
-        30'000.0, 0.05 * 1.0e10, 1.0e10,
-        petrology::subArcWedgeDipRad(steepChord), petrology::SlabArcDepthM / core::exact::sin(steepChord));
+        30'000.0, 0.05 * 1.0e10, 1.0e10, petrology::subArcWedgeDipRad(steepChord));
     require(wCurvedShallow.thermalShare < wCurvedSteep.thermalShare,
-            "steeper curved slab has lower critical speed and hotter sub-arc wedge than shallow 20 deg slab");
+            "steeper planar wedge has lower critical speed and hotter sub-arc core than shallow 20 deg chord");
+
+    // Direct caller lock on production magmatism::arcMelt with non-zero overriding-plate thickness
+    // (z_lid = 70 km, H_arc = 100 km, aperture = 30 km, v = 5 cm/yr, chord = 23.73 deg -> wedge dip = 47.46 deg):
+    // must use wedge-corner r = 40.718 km (core T = 1141.84 K, zero melt), NOT trench-origin 248.5 km (1638.5 K).
+    {
+        constexpr double potentialK = 1700.0, surfaceK = 300.0, lidM = petrology::ArcDecouplingDepthM;
+        constexpr double lengthTime = 1.0e10;
+        tectonics::ArcSupply slowArc{};
+        slowArc.water = 1.0e10;
+        slowArc.sweptAreaM2 = 0.05 * lengthTime;
+        slowArc.activeLengthMYears = lengthTime;
+        slowArc.dipLengthMYears = petrology::SlabDefaultDipRad * lengthTime;
+        double wedgeVolSlow = 0.0;
+        const auto mSlow = magmatism::arcMelt(slowArc, potentialK, surfaceK, lidM, 8'000.0, 2.4e7, 101325.0, 0.20, wedgeVolSlow);
+        const double coreDepthM = lidM + wDefExp.coreDepthM;
+        const double adiabFactor = core::exact::exp(petrology::SilicateExpansion * physics::Gravity * coreDepthM / petrology::SilicateHeatCapacity);
+        const double expectedCoreK = surfaceK + wDefExp.thermalShare * (potentialK * adiabFactor - surfaceK);
+        requireNear(mSlow.potentialK * adiabFactor, expectedCoreK, 1.0e-9, "arcMelt z_lid=70km 5cm/yr uses wedge-corner r=40.7km");
+        requireNear(expectedCoreK, 1141.838, 1.0e-4, "arcMelt z_lid=70km 5cm/yr core T matches England & Wilkins A47");
+        require(mSlow.volume == 0.0 && wedgeVolSlow > 0.0,
+                "arcMelt z_lid=70km 5cm/yr stays sub-solidus under wedge-corner r (no 248.5km trench-origin melt)");
+
+        // Same non-zero overriding-plate geometry at fast subduction (v = 45 cm/yr, supercritical) produces positive hydrous melt.
+        tectonics::ArcSupply fastArc = slowArc;
+        fastArc.sweptAreaM2 = 0.45 * lengthTime;
+        double wedgeVolFast = 0.0;
+        const auto mFast = magmatism::arcMelt(fastArc, potentialK, surfaceK, lidM, 8'000.0, 2.4e7, 101325.0, 0.20, wedgeVolFast);
+        requireNear(mFast.potentialK, potentialK, 1.0e-9, "arcMelt z_lid=70km supercritical reaches incoming adiabat");
+        require(mFast.volume > 0.0 && wedgeVolFast > wedgeVolSlow,
+                "arcMelt z_lid=70km fast subduction generates positive hydrous arc melt");
+    }
 }
 
 void checkVolatilesHydrationAndDehydration() {

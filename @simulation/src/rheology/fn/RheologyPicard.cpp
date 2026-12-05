@@ -40,7 +40,7 @@ bool runAndersonPicard(const RheologyContext& ctx, const LidMomentumGeometry& ge
     std::iota(aaOrder.begin(), aaOrder.end(), 0);
     double bestError = std::numeric_limits<double>::infinity();
     double prevError = std::numeric_limits<double>::infinity();
-    int baseCgIters = 0, prevCgIters = 0;
+    int baseCgIters = 0, prevCgIters = 0, passesSinceBest = 0;
     double rmsDeltaLogSinceMg = 0.0;
     bool stateMatchesBest = false;
     bool hasSavedBest = false;
@@ -55,7 +55,7 @@ bool runAndersonPicard(const RheologyContext& ctx, const LidMomentumGeometry& ge
         // Freeze fabric orientation coupling after pass 24 once macroscopic principal stress
         // directions have settled, flushing stale pre-freeze Anderson history on pass 25.
         if (hasFabric && pass > 0 && pass <= 24) updateFabricYieldScale(ctx, geometry, workers, ws);
-        if ((hasFabric && pass == 25) || (pass >= 64 && prevError >= bestError * 0.98 && (pass % 24 == 0 || pass % 24 == 4))) aaCount = 0;
+        if ((hasFabric && pass == 25) || (passesSinceBest >= 40 && (pass % 48 == 0 || pass % 48 == 2))) aaCount = 0;
         const double* fabricPtr = ws.fabricYieldScale.size() == nSize ? ws.fabricYieldScale.data() : nullptr;
         forRheologyCells(n, workers, [&](int begin, int end) {
             computeLidLengthSquaredBatch(begin, end, ws.cachedLid.data(), ws.rates.data(),
@@ -76,12 +76,19 @@ bool runAndersonPicard(const RheologyContext& ctx, const LidMomentumGeometry& ge
             const bool improved = (pass >= 20) && (error < bestError);
             if (improved) {
                 bestError = error;
+                passesSinceBest = 0;
                 if (pass < MaxPicardPasses) {
                     saveLidBestPicardState(lidWs, ws.rates, ws.bestRates, ws.updated, ws.bestLengths, workPool);
                     hasSavedBest = true;
                 }
+            } else if (hasSavedBest) {
+                ++passesSinceBest;
             }
             if (pass == MaxPicardPasses) {
+                if (runNewtonGmresFallback(ctx, geometry, forcing, workers, workPool, ws, bestError, hasSavedBest)) {
+                    stateMatchesBest = true;
+                    break;
+                }
                 if (improved || !hasSavedBest) {
                     ws.lengthSquared.swap(ws.updated);
                     stateMatchesBest = true;
@@ -98,6 +105,7 @@ bool runAndersonPicard(const RheologyContext& ctx, const LidMomentumGeometry& ge
             }
 
             rmsDeltaLogSinceMg += applyAndersonStep(n, blocks, pass, error, prevError,
+                                                    passesSinceBest, lidCellErrorSquared(lidWs),
                                                     aaCount, aaOrder, workers, workPool, ws);
             prevError = error;
         } else {

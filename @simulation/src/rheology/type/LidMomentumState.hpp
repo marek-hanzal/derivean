@@ -112,6 +112,7 @@ struct LidMomentumWorkspace {
     std::vector<double> peakSquared;
     std::vector<TangentVector> applied, residual, direction, preconditioned;
     std::vector<double> partialScalar;
+    std::vector<float> cellErrorSq;
     std::vector<LidStrain> squared;
     std::vector<TangentVector> squaredNoShear;
     std::vector<PlanarStrain> triStrain;

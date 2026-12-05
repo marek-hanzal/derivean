@@ -85,8 +85,8 @@ inline double decodeMagmaAssist(uint32_t valid) { return double((valid >> 1) & 0
 inline double decodeAndersonExt(uint32_t valid) { return double((valid >> 16) & 0x7FFFu) * (1.0 / 32767.0); }
 
 // Strictly monotone C^1 Fritsch-Carlson cubic Hermite blend through the exact Anderson (1951)
-// thrust (ext=0), strike-slip (ext=0.5), and normal-fault (ext=1) yield ratios, removing the C^0
-// corner at ext=0.5 without overshoot or flat clamping.
+// thrust (ext=0), strike-slip (ext=0.5), and normal-fault (ext=1) yield ratios, with zero endpoint
+// slopes at ext=0 and ext=1 so the clamp at |div/eps_II| = 1/sqrt(3) is C^1-smooth without overshoot.
 inline double smoothAndersonBlend(double yThrust, double yStrike, double yNormal, double ext) noexcept {
     const double t = std::clamp(ext, 0.0, 1.0);
     const double d0 = yStrike - yThrust;
@@ -98,8 +98,8 @@ inline double smoothAndersonBlend(double yThrust, double yStrike, double yNormal
              + (-2.0 * u3 + 3.0 * u2) * b + (u3 - u2) * mb;
     };
     return t <= 0.5
-        ? hermite(yThrust, yStrike, d0, mMid, 2.0 * t)
-        : hermite(yStrike, yNormal, mMid, d1, 2.0 * (t - 0.5));
+        ? hermite(yThrust, yStrike, 0.0, mMid, 2.0 * t)
+        : hermite(yStrike, yNormal, mMid, 0.0, 2.0 * (t - 0.5));
 }
 
 inline double effectiveExtensionRatio(const LidStrengthMeta& meta, double extensionShare) {

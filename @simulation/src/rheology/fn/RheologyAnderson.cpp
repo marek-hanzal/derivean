@@ -44,6 +44,7 @@ bool solveSmallLeastSquares(int m, std::array<std::array<double, N>, N> A,
 } // namespace
 
 double applyAndersonStep(int n, int blocks, int pass, double error, double prevError,
+                         int passesSinceBest, std::span<const float> cellErrorSq,
                          int& aaCount, std::array<int, RheologyWorkspace::MaxAnderson>& aaOrder,
                          core::Workers* workers, core::Workers* workPool, RheologyWorkspace& ws) {
     constexpr int AndersonM = RheologyWorkspace::MaxAnderson;
@@ -51,11 +52,10 @@ double applyAndersonStep(int n, int blocks, int pass, double error, double prevE
     bool usedAnderson = false;
     std::array<double, AndersonM> gamma{};
     const bool spike = error > 2.5 * prevError;
-    // For pass >= 64, interleave 4 pure safeguarded-secant Picard smoothing steps every 24 passes
-    // to break localized Bingham yield-knee 2-cycles while keeping Anderson active on the remaining
-    // 20 passes so monotone rift-localization fronts and slow viscous modes converge rapidly
-    // (Walker & Ni 2011; Spiegelman et al. 2016; Rudi et al. 2020).
-    const bool allowAnderson = (pass < 64) || ((pass % 24) >= 4);
+    // Keep Anderson continuously active while bestError improves; only interleave 2 safeguarded-secant
+    // smoothing steps after a 40-pass stall (Walker & Ni 2011; Spiegelman et al. 2016; Pollock et al. 2019).
+    const bool allowAnderson = (passesSinceBest < 40) || ((pass % 48) >= 2);
+    const bool useResidualWeights = (pass >= 24) && (int(cellErrorSq.size()) == n);
     int lastSlot = -1;
     if (pass >= 2) {
         int slot = 0;
@@ -87,21 +87,27 @@ double applyAndersonStep(int n, int blocks, int pass, double error, double prevE
                 if (valid) {
                     const double xk = ws.aaLogX[std::size_t(i)];
                     fp = !moved ? 0.0 : (core::approx::log(ws.updated[std::size_t(i)]) - xk);
-                    xRow[std::size_t(slot)] = float(xk - ws.aaPrevX[std::size_t(i)]);
-                    fVec[std::size_t(slot)] = float(fp - ws.aaPrevF[std::size_t(i)]);
+                    xRow[std::size_t(slot)] = xk - ws.aaPrevX[std::size_t(i)];
+                    fVec[std::size_t(slot)] = fp - ws.aaPrevF[std::size_t(i)];
                     ws.aaPrevX[std::size_t(i)] = xk;
                     ws.aaPrevF[std::size_t(i)] = fp;
                 } else {
-                    xRow[std::size_t(slot)] = fVec[std::size_t(slot)] = 0.0f;
+                    xRow[std::size_t(slot)] = fVec[std::size_t(slot)] = 0.0;
                     ws.aaPrevX[std::size_t(i)] = ws.aaPrevF[std::size_t(i)] = 0.0;
                 }
                 if (!spike && allowAnderson) {
+                    const double cellW = useResidualWeights
+                        ? (1.0 + std::min(1.0e4, double(cellErrorSq[std::size_t(i)])))
+                        : 1.0;
                     double fRow[AndersonM];
-                    for (int r = 0; r < aaCount; ++r) fRow[r] = double(fVec[std::size_t(aaOrder[std::size_t(r)])]);
+                    for (int r = 0; r < aaCount; ++r) fRow[r] = fVec[std::size_t(aaOrder[std::size_t(r)])];
                     int idx = 0;
-                    for (int r = 0; r < aaCount; ++r) acc[std::size_t(idx++)] += fRow[r] * fp;
-                    for (int r = 0; r < aaCount; ++r)
-                        for (int c = r; c < aaCount; ++c) acc[std::size_t(idx++)] += fRow[r] * fRow[c];
+                    const double wFp = cellW * fp;
+                    for (int r = 0; r < aaCount; ++r) acc[std::size_t(idx++)] += fRow[r] * wFp;
+                    for (int r = 0; r < aaCount; ++r) {
+                        const double wFr = cellW * fRow[r];
+                        for (int c = r; c < aaCount; ++c) acc[std::size_t(idx++)] += wFr * fRow[c];
+                    }
                 }
             }
             ws.gramBlocks[std::size_t(block)] = acc;
@@ -123,12 +129,17 @@ double applyAndersonStep(int n, int blocks, int pass, double error, double prevE
             }
             double trace = 0.0;
             for (int r = 0; r < aaCount; ++r) trace += gram[std::size_t(r)][std::size_t(r)];
-            const double reg = 1.0e-10 * std::max(1.0, trace / double(aaCount));
-            for (int r = 0; r < aaCount; ++r) gram[std::size_t(r)][std::size_t(r)] += reg;
-            if (solveSmallLeastSquares(aaCount, gram, rhs, gamma)) {
-                double gammaNorm = 0.0;
-                for (int r = 0; r < aaCount; ++r) gammaNorm += std::abs(gamma[std::size_t(r)]);
-                if (std::isfinite(gammaNorm) && gammaNorm < 12.0) usedAnderson = true;
+            const double traceScale = std::max(1.0e-30, trace / double(aaCount));
+            // Adaptive Tikhonov safeguard (Walker & Ni 2011; Pollock et al. 2019).
+            for (double regScale : {1.0e-10, 1.0e-7, 1.0e-5, 1.0e-3, 1.0e-1, 1.0, 10.0}) {
+                auto regGram = gram;
+                const double reg = regScale * traceScale;
+                for (int r = 0; r < aaCount; ++r) regGram[std::size_t(r)][std::size_t(r)] += reg;
+                if (solveSmallLeastSquares(aaCount, regGram, rhs, gamma)) {
+                    double gammaNorm = 0.0;
+                    for (int r = 0; r < aaCount; ++r) gammaNorm += std::abs(gamma[std::size_t(r)]);
+                    if (std::isfinite(gammaNorm) && gammaNorm < 12.0) { usedAnderson = true; break; }
+                }
             }
         }
     } else {
@@ -149,11 +160,11 @@ double applyAndersonStep(int n, int blocks, int pass, double error, double prevE
 
     const double beta = spike ? 0.50
         : (!allowAnderson ? 0.65
-        : (pass >= 64 ? (error > prevError ? 0.75 : 0.90)
+        : (pass >= 64 ? (error > prevError ? 0.65 : 0.85)
         : (error > prevError ? 0.60 : (usedAnderson && error < 10.0 && pass < 24 ? 1.0 : 0.80))));
+    const double stepBound = 2.5;
     ws.deltaSqBlocks.assign(std::size_t(blocks), 0.0);
     if (usedAnderson) {
-        const double stepBound = 2.5;
         forLidBlocks(n, workPool, [&](int block, int first, int last) {
             double sumSq = 0.0;
             for (int i = first; i < last; ++i) {
@@ -166,23 +177,20 @@ double applyAndersonStep(int n, int blocks, int pass, double error, double prevE
                     const auto& fVec = ws.aaF[std::size_t(i)];
                     for (int r = 0; r < aaCount; ++r) {
                         const int s = aaOrder[std::size_t(r)];
-                        nextLog -= gamma[std::size_t(r)] * (double(xRow[std::size_t(s)]) + beta * double(fVec[std::size_t(s)]));
+                        nextLog -= gamma[std::size_t(r)] * (xRow[std::size_t(s)] + beta * fVec[std::size_t(s)]);
                     }
                     double lo = std::min(prevLog, prevLog + fVal) - stepBound;
                     double hi = std::max(prevLog, prevLog + fVal) + stepBound;
                     if (lastSlot >= 0) {
-                        const double dx = double(xRow[std::size_t(lastSlot)]);
-                        const double df = double(fVec[std::size_t(lastSlot)]);
+                        const double dx = xRow[std::size_t(lastSlot)];
+                        const double df = fVec[std::size_t(lastSlot)];
                         const double prevF = fVal - df;
                         if (fVal * prevF < 0.0 && dx * prevF > 0.0) {
-                            // Strictly contract sign-flipping yield-knee oscillations inside (x_{k-1}, x_k).
                             const double margin = 0.20 * std::abs(dx);
                             lo = std::min(prevLog, prevLog - dx) + margin;
                             hi = std::max(prevLog, prevLog - dx) - margin;
                         } else if (fVal * prevF > 0.0 && (nextLog - prevLog) * fVal <= 0.25 * fVal * fVal) {
-                            // Never let Anderson freeze or reverse a monotonically localizing rift cell;
-                            // over-relax accelerating monotone fronts (|f_k| >= |f_{k-1}|) to clear the saddle rapidly.
-                            const double accel = std::abs(fVal) >= std::abs(prevF) ? 1.5 : beta;
+                            const double accel = std::abs(fVal) >= 0.95 * std::abs(prevF) ? 1.5 : beta;
                             nextLog = prevLog + std::clamp(accel * fVal, -stepBound, stepBound);
                         }
                     }
@@ -197,7 +205,6 @@ double applyAndersonStep(int n, int blocks, int pass, double error, double prevE
         });
     } else {
         if (spike) aaCount = 0;
-        else if (aaCount > 0) --aaCount;
         forLidBlocks(n, workPool, [&](int block, int first, int last) {
             double sumSq = 0.0;
             for (int i = first; i < last; ++i) {
@@ -210,17 +217,17 @@ double applyAndersonStep(int n, int blocks, int pass, double error, double prevE
                     } else {
                         double step = beta * fVal;
                         if (lastSlot >= 0) {
-                            const double dx = double(ws.aaX[std::size_t(i)][std::size_t(lastSlot)]);
-                            const double df = double(ws.aaF[std::size_t(i)][std::size_t(lastSlot)]);
+                            const double dx = ws.aaX[std::size_t(i)][std::size_t(lastSlot)];
+                            const double df = ws.aaF[std::size_t(i)][std::size_t(lastSlot)];
                             const double prevF = fVal - df;
                             if (fVal * prevF < 0.0 && dx * prevF > 0.0 && std::abs(df) > 1.0e-18) {
                                 const double frac = std::clamp(std::abs(fVal) / (std::abs(fVal) + std::abs(prevF)), 0.15, 0.85);
                                 step = -dx * frac;
-                            } else if (fVal * prevF > 0.0 && std::abs(fVal) >= std::abs(prevF)) {
-                                step = std::clamp(1.5 * fVal, -2.5, 2.5);
+                            } else if (fVal * prevF > 0.0 && std::abs(fVal) >= 0.95 * std::abs(prevF)) {
+                                step = std::clamp(1.5 * fVal, -stepBound, stepBound);
                             }
                         }
-                        const double nextLog = prevLog + step;
+                        const double nextLog = prevLog + std::clamp(step, -stepBound, stepBound);
                         ws.aaLogX[std::size_t(i)] = nextLog;
                         ws.updated[std::size_t(i)] = core::approx::exp(nextLog);
                         const double d = nextLog - prevLog;

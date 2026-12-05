@@ -79,6 +79,7 @@ void saveLidBestPicardState(LidMomentumWorkspace& ws, std::span<const LidStrain>
                             std::vector<LidStrain>& bestRates, std::span<const double> lengths,
                             std::vector<double>& bestLengths, core::Workers* workers = nullptr);
 void restoreLidBestTangentVelocity(LidMomentumWorkspace& ws);
+std::span<const float> lidCellErrorSquared(const LidMomentumWorkspace& ws);
 void projectLidVelocity(const grid::IcoGrid& grid, const LidMomentumGeometry& geometry,
                         const LidMomentumWorkspace& ws, std::span<geometry::Vec3> velocity, core::Workers* workers);
 void recoverLidShearRates(const grid::IcoGrid& grid, const LidMomentumGeometry& geometry,
