@@ -1,6 +1,7 @@
 // Cohesive real-time game loop & floating-origin ENU world session coordinator (1007 lines).
 #include "game/fn/DebrisSplash.hpp"
 #include "planet/fn/WorldSnapshot.hpp"
+#include "terrain/fn/BuildHorizonMesh.hpp"
 #include "terrain/fn/Terrain.hpp"
 #include "weather/constant/Weather.hpp"
 #include "game/fn/GameWater.hpp"
@@ -417,6 +418,12 @@ void reanchorLoadedFrame(Game& game, const geometry::TangentAnchor& prevAnchor, 
     });
     game.latestClouds.reset();
     game.mesoValid = false;
+    ++game.horizonJobs.tickets;
+    game.horizonJobs.inFlight = false;
+    game.horizonJobs.dirty = true;
+    game.horizonJobs.latest.reset();
+    game.horizonJobs.lastCenterX = 1e30;
+    game.horizonJobs.lastCenterZ = 1e30;
     resetCubes(game.cubes, game.anchorEpoch, frame.cubes);
 }
 
@@ -637,6 +644,73 @@ void recoverPlayer(Game& game) {
     if (lost) game.physics.returnPlayer(game.spawn);
 }
 
+// Publishes the latest immutable concentric distant terrain LOD mesh and schedules non-blocking background rebuilds
+// on landing, teleport, geology commit, anchor shift, or horizontal travel > 96 m (zero frame-thread stall).
+void advanceHorizonMesh(Game& game, Frame& frame, bool forceRebuild) {
+    constexpr double RebuildMoveMeters = 96.0;
+    constexpr double CenterSnapMeters = 16.0;
+
+    auto& hq = game.horizonJobs;
+    const uint64_t geoRev = game.nature.sphere.geologyRevision;
+    if (hq.finished) {
+        for (auto& res : hq.finished->collect()) {
+            if (res.ticket != hq.tickets) continue;
+            hq.inFlight = false;
+            if (res.anchorEpoch == game.anchorEpoch && res.geologyRevision == geoRev
+                && res.mesh && !res.mesh->empty()) {
+                hq.latest = std::move(res.mesh);
+                ++hq.publishedRevision;
+            }
+        }
+    }
+
+    const double eyeX = frame.eye[0];
+    const double eyeZ = frame.eye[2];
+    const double moved = std::hypot(eyeX - hq.lastCenterX, eyeZ - hq.lastCenterZ);
+    const bool staleState = forceRebuild || hq.dirty || (hq.lastEpoch != game.anchorEpoch)
+                         || (hq.lastGeologyRevision != geoRev);
+    const bool needBuild = staleState || moved > RebuildMoveMeters;
+
+    if (needBuild && (!hq.inFlight || staleState)) {
+        if (game.nature.planetSnapshotRevision != game.nature.sphere.snapshotRevision || !game.nature.planetSnapshot) {
+            game.nature.publishPlanetSnapshot();
+        }
+        if (auto planetSnap = game.nature.planetSnapshot) {
+            const double cx = std::floor(eyeX / CenterSnapMeters + 0.5) * CenterSnapMeters;
+            const double cz = std::floor(eyeZ / CenterSnapMeters + 0.5) * CenterSnapMeters;
+            const uint64_t ticket = ++hq.tickets;
+            const uint64_t epoch = game.anchorEpoch;
+            const geometry::TangentAnchor anchor = game.anchor;
+            hq.dirty = false;
+            hq.lastCenterX = cx;
+            hq.lastCenterZ = cz;
+            hq.lastEpoch = epoch;
+            hq.lastGeologyRevision = geoRev;
+
+            if (core::Workers* pool = game.nature.bgCrew(); pool && hq.finished) {
+                hq.inFlight = true;
+                auto mailbox = hq.finished;
+                pool->submit([planetSnap = std::move(planetSnap), anchor, cx, cz, ticket, epoch, geoRev,
+                              mailbox = std::move(mailbox)]() mutable {
+                    auto mesh = std::make_shared<HorizonMeshData>(buildHorizonMesh(*planetSnap, anchor, cx, cz));
+                    mesh->anchorEpoch = epoch;
+                    mesh->revision = ticket;
+                    mailbox->post(HorizonMeshJobResult{ticket, epoch, geoRev, std::move(mesh)});
+                }, -4);
+            } else {
+                auto mesh = std::make_shared<HorizonMeshData>(buildHorizonMesh(*planetSnap, anchor, cx, cz));
+                mesh->anchorEpoch = epoch;
+                mesh->revision = ticket;
+                hq.latest = std::move(mesh);
+                ++hq.publishedRevision;
+            }
+        }
+    }
+
+    frame.horizonMesh = hq.latest;
+    frame.horizonMeshRevision = hq.publishedRevision;
+}
+
 } // namespace
 
 Game::Game(const PlanetOptions& options, const planet::Planet* checkpoint,
@@ -656,6 +730,7 @@ Game::Game(const PlanetOptions& options, const planet::Planet* checkpoint,
     cloudJobs.finished = std::make_shared<Mailbox<CloudJobResult>>();
     waterFlowJobs.finished = std::make_shared<Mailbox<WaterFlowJobResult>>();
     airJobs.finished = std::make_shared<Mailbox<AirJobResult>>();
+    horizonJobs.finished = std::make_shared<Mailbox<HorizonMeshJobResult>>();
     // Share one playable floor across spawn, column voxel streaming, void recovery, and WorldInfo:
     // keep WorldFloor (-8192 m) on mature worlds and extend smoothly when young Hadean surfaces sit deeper (DREV-036).
     core::Workers* fastPool = nature.crew ? &*nature.crew : nullptr;
@@ -930,6 +1005,7 @@ Frame advance(Game& game, const Command& command) {
     const bool reuseColumn = std::hypot(frame.eye[0] - footingAtPos[0], frame.eye[2] - footingAtPos[2]) < 1e-4;
     const double activeDt = command.active ? std::clamp(command.elapsed, 0.0, 0.1) : 0.0;
     projectNature(game, frame, recentered, teleported, reuseColumn ? &column : nullptr, activeDt);
+    advanceHorizonMesh(game, frame, recentered || teleported || geologyChanged);
     {
         const geometry::Vec3 obsEcef = geometry::localToEcef(game.anchor, frame.eye[0], frame.eye[1], frame.eye[2]);
         const geometry::Vec3 obsDir = geometry::length(obsEcef) > 1e-6

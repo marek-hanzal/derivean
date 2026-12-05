@@ -168,3 +168,8 @@ Lekner, J., Dorf, M. C. (1988). Why some things are darker when wet. *Applied Op
 Mobley, C. D. (1994). *Light and Water: Radiative Transfer in Natural Waters*. Academic Press, San Diego, 592 pp. ISBN 0-12-502750-8.
 - **Model:** slope-dependent downwelling radiance transmission, wave-trough sky-view darkening, and forward subsurface scattering through elevated ocean wave crests so basin swells remain optically readable at steep viewing angles where surface Fresnel reflectance is small.
 - **Used in:** `@render/shader/water/Water.frag.slang`.
+
+### Losasso and Hoppe 2004: geometry clipmaps for concentric distant terrain LOD
+Losasso, F., Hoppe, H. (2004). Geometry clipmaps: terrain rendering using nested regular grids. *ACM Transactions on Graphics (SIGGRAPH 2004)* 23(3), 769–776. doi:10.1145/1015706.1015799
+- **Model:** nested power-of-2 concentric regular grid rings centered on the viewer, stepping outward from the local voxel cutout to the planetary horizon with T-junction-free 2:1 ring stitching and downward seam skirts; every vertex elevation and material is sampled strictly from authoritative simulation state (`planet::samplePlanetTerrain`) with exact ECEF spherical curvature projection and paired with Koschmieder/Rayleigh–Mie aerial perspective haze (`Atmosphere.airFade`) and Schlick (1994) water Fresnel reflection.
+- **Used in:** `@engine/src/terrain/type/HorizonMesh.hpp`, `@engine/src/terrain/fn/BuildHorizonMesh.cpp`, `@render/src/horizon/service/HorizonTerrainRenderer.cpp`, `@render/shader/terrain/HorizonTerrain.vert.slang`, `@render/shader/terrain/HorizonTerrain.frag.slang`.

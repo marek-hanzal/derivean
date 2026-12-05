@@ -13,6 +13,7 @@
 #include "horizon/type/FarCubes.hpp"
 #include "nature/service/Nature.hpp"
 #include "structure/type/Collapse.hpp"
+#include "terrain/type/HorizonMesh.hpp"
 #include "terrain/type/TerrainStream.hpp"
 #include "water/fn/WaterFlow.hpp"
 #include "water/type/VoxelWaveField.hpp"
@@ -146,6 +147,26 @@ struct AirQueue {
     bool inFlight{};
 };
 
+struct HorizonMeshJobResult {
+    uint64_t ticket{};
+    uint64_t anchorEpoch{};
+    uint64_t geologyRevision{};
+    std::shared_ptr<const HorizonMeshData> mesh;
+};
+
+struct HorizonMeshQueue {
+    std::shared_ptr<Mailbox<HorizonMeshJobResult>> finished;
+    uint64_t tickets{};
+    uint64_t publishedRevision{};
+    bool inFlight{};
+    bool dirty{true};
+    double lastCenterX{1e30};
+    double lastCenterZ{1e30};
+    uint64_t lastEpoch{};
+    uint64_t lastGeologyRevision{};
+    std::shared_ptr<const HorizonMeshData> latest;
+};
+
 struct ColliderQueue {
     std::unordered_map<Cell, uint64_t, CellHash> pending;
     std::shared_ptr<Mailbox<ShapeResult>> finished;
@@ -230,6 +251,7 @@ struct Game {
     CloudQueue cloudJobs;
     WaterFlowQueue waterFlowJobs;
     AirQueue airJobs;
+    HorizonMeshQueue horizonJobs;
     AshFallState ashFall;
     std::optional<GlobalWeatherMap> pendingGlobalWeather;
     double pendingGlobalWeatherAirTime{-1e18};

@@ -9,6 +9,7 @@
 #include "particles/type/Particles.hpp"
 #include "physics/service/JoltRuntime.hpp"
 #include "planet/fn/EventLedger.hpp"
+#include "terrain/type/HorizonMesh.hpp"
 #include "voxel/type/Mesh.hpp"
 #include "water/type/VoxelWaveField.hpp"
 #include "water/type/Water.hpp"
@@ -329,6 +330,8 @@ struct Frame {
     std::array<size_t, FarDataLevels> farData{};
     CubeDelta cubes;
     std::vector<CubeLevelView> cubeLevels;
+    std::shared_ptr<const HorizonMeshData> horizonMesh;
+    uint64_t horizonMeshRevision{};
     std::optional<VoxelBox> voxelBox;
     std::optional<double> ground;
     std::optional<double> waterLevel;

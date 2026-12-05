@@ -14,8 +14,8 @@ namespace derivean::render {
 
 bool WorldRenderer::init(SDL_Window* window) {
     if (!gpu_.init(window) || !sky_.init(gpu_) || !celestial_.init(gpu_) || !terrain_.init(gpu_) ||
-        !overlay_.init(gpu_) || !atmosphere_.init(gpu_) || !stormFx_.init(gpu_) || !volcanicFlows_.init(gpu_) || !globe_.init(gpu_) ||
-        !compose_.init(gpu_) || !waterFlow_.init(gpu_)) {
+        !horizon_.init(gpu_) || !overlay_.init(gpu_) || !atmosphere_.init(gpu_) || !stormFx_.init(gpu_) ||
+        !volcanicFlows_.init(gpu_) || !globe_.init(gpu_) || !compose_.init(gpu_) || !waterFlow_.init(gpu_)) {
         destroy();
         return false;
     }
@@ -33,6 +33,7 @@ void WorldRenderer::setPlanetMesh(const derivean::planet::GlobeMeshData& mesh) {
 
 void WorldRenderer::resetWorld() {
     terrain_.resetWorld(gpu_.device());
+    horizon_.reset(gpu_.device());
     overlay_.resetWorld();
     atmosphere_.reset();
     stormFx_.reset();
@@ -56,6 +57,7 @@ void WorldRenderer::destroy() {
         volcanicFlows_.destroy(dev);
         atmosphere_.destroy(dev);
         overlay_.destroy(dev);
+        horizon_.destroy(dev);
         terrain_.destroy(dev);
         celestial_.destroy(dev);
         sky_.destroy(dev);
@@ -124,6 +126,7 @@ void WorldRenderer::recordScene(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* outTa
         globe_.syncWeather(dev, copy, *frame->globalWeather);
     }
     terrain_.ingestFrame(*frame, cam, dev, copy, frameStaging);
+    horizon_.syncMesh(dev, copy, *frame);
     overlay_.prepareFrame(*frame, cam, dev, copy, frameStaging);
     atmosphere_.syncCloudField(dev, copy, *frame, cam, opts.elapsedSec);
     volcanicFlows_.sync(dev, copy, frame->volcanicFlows);
@@ -211,6 +214,7 @@ void WorldRenderer::recordScene(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* outTa
     SDL_GPURenderPass* mainPass = SDL_BeginGPURenderPass(cmd, &colorTarget, 1, &depthTarget);
     terrain_.drawTerrain(cmd, mainPass, gpu_, atmosphere_.snowTexture(), waterFlow_.texture(), volcanicFlows_.meltTexture(),
                          *frame, cam, skyRes.uniforms, shadowUniforms, opts.elapsedSec);
+    const bool drewHorizon = horizon_.draw(cmd, mainPass, gpu_, *frame, cam, skyRes.uniforms, shadowUniforms, opts.elapsedSec);
     volcanicFlows_.drawLava(cmd, mainPass, cam, skyRes.uniforms, opts.elapsedSec);
     overlay_.draw(cmd, mainPass, cam, skyRes.uniforms);
     sky_.draw(cmd, mainPass, gpu_, *frame, cam, skyRes.uniforms, opts.pixelScale, opts.elapsedSec);
@@ -278,7 +282,7 @@ void WorldRenderer::recordScene(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* outTa
     const auto st = terrain_.stats();
     diag_.terrainFaces = st.terrainFaces;
     diag_.waterFaces = st.waterFaces;
-    diag_.drawCalls = st.drawCalls;
+    diag_.drawCalls = st.drawCalls + (drewHorizon ? 1u : 0u);
     diag_.batchFillRatio = st.batchFillRatio;
     diag_.exposure = skyRes.exposure;
     diag_.skyLuminance = skyRes.skyLuminance;

@@ -7,6 +7,7 @@
 #include "fx/service/OverlayRenderer.hpp"
 #include "game/type/Frame.hpp"
 #include "gpu/type/GpuContext.hpp"
+#include "horizon/service/HorizonTerrainRenderer.hpp"
 #include "map/service/GlobeRenderer.hpp"
 #include "post/service/ComposePass.hpp"
 #include "post/type/OcularState.hpp"
@@ -76,6 +77,7 @@ private:
     SkyRenderer sky_;
     CelestialPass celestial_;
     TerrainRenderer terrain_;
+    HorizonTerrainRenderer horizon_;
     OverlayRenderer overlay_;
     AtmospherePass atmosphere_;
     StormFxPass stormFx_;
