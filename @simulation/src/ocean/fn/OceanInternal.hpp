@@ -71,7 +71,7 @@ struct OceanWorkspace {
     std::vector<double> cosLatV, sinLatV, curlRhs;
     std::vector<double> psi, gyreDiagonal;
     std::vector<std::array<double, 6>> gyreNeighbor;
-    std::vector<double> sst, sal, priorSal, eqSst, targetSal, tUnclamped, lavaPlumeHeat;
+    std::vector<double> sst, sal, priorSst, priorSal, eqSst, targetSal, tUnclamped, lavaPlumeHeat;
     std::vector<double> bSalArea, bSalSum, basinTargetSal, basinSalLo, basinSalHi, basinDeepTemp;
     std::vector<geometry::Vec3> totalVel;
     std::vector<double> ice, basinMeanSst, basinArea, iceCool, basinIceCoolMean;

@@ -173,12 +173,21 @@ void solveOcean(const OceanSolveInput& input, std::span<const geometry::Vec3> su
     ws.priorSal.assign(n, 0.0);
     if (ocean.oceanSalinity.size() == n)
         for (size_t i = 0; i < n; ++i) ws.priorSal[i] = std::max(0.0, double(ocean.oceanSalinity[i]));
+    ws.priorSst.assign(n, 0.0);
+    if (ocean.seaSurfaceTemp.size() == n) {
+        for (size_t i = 0; i < n; ++i) {
+            const double t = double(ocean.seaSurfaceTemp[i]);
+            if (std::isfinite(t) && t > 100.0 && (t != double(float(FreezeTemp)) || ws.priorSal[i] > 0.0))
+                ws.priorSst[i] = t;
+        }
+    }
 
     ocean.oceanCurrent.assign(n, geometry::Vec3{});
     ocean.seaSurfaceTemp.assign(n, float(FreezeTemp));
     ocean.oceanSalinity.assign(n, 0.0f);
     ocean.oceanUpwelling.assign(n, 0.0f);
     ocean.seaIce.assign(n, 0.0f);
+    ocean.barotropicEdgeFluxM3S.assign(grid.edges.size(), 0.0);
     ocean.diagnostics = {};
 
     if (ocean.surfaceWater <= 0.0 || input.elevation.size() != n ||

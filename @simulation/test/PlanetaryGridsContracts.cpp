@@ -79,6 +79,24 @@ static_assert(std::is_base_of_v<ocean::MarineBasinState, ocean::OceanState>);
 static_assert(std::is_base_of_v<ocean::OceanCirculationState, ocean::OceanState>);
 static_assert(std::is_base_of_v<hydrology::HydrologyBudgetState, hydrology::HydrologyState>);
 
+// EXT-P2-B: OceanCirculationState span getters are locked to TectonicTag (arbitrary re-tagging is ill-formed).
+template <class S, class Tag>
+concept CanRetagSst = requires(const S& s) { s.template sstSpan<Tag>(); };
+template <class S, class Tag>
+concept CanRetagSalinity = requires(const S& s) { s.template salinitySpan<Tag>(); };
+template <class S, class Tag>
+concept CanRetagSeaIce = requires(const S& s) { s.template seaIceSpan<Tag>(); };
+static_assert(!CanRetagSst<ocean::OceanCirculationState, grid::SynopticTag>);
+static_assert(!CanRetagSst<ocean::OceanCirculationState, grid::CatchmentTag>);
+static_assert(!CanRetagSalinity<ocean::OceanCirculationState, grid::SynopticTag>);
+static_assert(!CanRetagSeaIce<ocean::OceanCirculationState, grid::CatchmentTag>);
+static_assert(std::same_as<decltype(std::declval<const ocean::OceanCirculationState&>().sstSpan()),
+                           grid::GridSpan<grid::TectonicTag, const float>>);
+static_assert(std::same_as<decltype(std::declval<const ocean::OceanCirculationState&>().salinitySpan()),
+                           grid::GridSpan<grid::TectonicTag, const float>>);
+static_assert(std::same_as<decltype(std::declval<const ocean::OceanCirculationState&>().seaIceSpan()),
+                           grid::GridSpan<grid::TectonicTag, const float>>);
+
 void checkTypeSafetyAndStateSplits() {
     grid::GridField<grid::TectonicTag, double> tecField(4, 1.5);
     const grid::CellId<grid::TectonicTag> id{2};
@@ -88,7 +106,7 @@ void checkTypeSafetyAndStateSplits() {
     ocean.marineCellM3 = {10.0, 20.0};
     ocean.seaSurfaceTemp = {285.0f, 290.0f};
     const auto marineSpan = ocean.marineCellSpan();
-    const auto sstSpan = ocean.sstSpan<grid::SynopticTag>();
+    const auto sstSpan = ocean.sstSpan();
     require(marineSpan.size() == 2 && sstSpan.size() == 2, "OceanState exposes typed MarineBasin & Circulation spans");
 
     hydrology::HydrologyState hydro;
@@ -247,8 +265,37 @@ void checkJonesAndFarhatRemapping() {
     }
     const double torqueMag = length(torqueFine);
     const double torqueErr = length(torqueCoarse - torqueFine) / std::max(1.0, torqueMag);
-    require(torqueMag > 1.0e5 && torqueErr < 1e-12,
-            "Farhat (1998) couple test conserves 3D axial torque/moment across grids to < 1e-12");
+    const double coupleForceErr = length(sumForceCoarse - sumForceFine);
+    require(torqueMag > 1.0e5 && torqueErr < 1e-12 && coupleForceErr < 1e-12,
+            "Farhat (1998) couple test conserves 3D axial torque/moment and 3D resultant force across grids to < 1e-12");
+
+    // EXT-P2-A: Non-zero-resultant fine tangent force field conserves 3D resultant force, 3D torque & virtual work (< 1e-12).
+    grid::GridField<grid::CatchmentTag, geometry::Vec3> genFineForces(size_t(g4->cells));
+    geometry::Vec3 genSumF{}, genSumT{};
+    for (int j = 0; j < g4->cells; ++j) {
+        const auto u = g4->centre[size_t(j)];
+        const geometry::Vec3 fRaw{1.0e15 * (0.4 + u.z), -0.8e15 * (0.3 - u.x), 0.6e15 * u.y};
+        const geometry::Vec3 fTan = fRaw - u * dot(fRaw, u);
+        genFineForces[grid::CellId<grid::CatchmentTag>{j}] = fTan;
+        genSumF = genSumF + fTan;
+        genSumT = genSumT + cross(u * geometry::PlanetRadius, fTan);
+    }
+    grid::GridField<grid::TectonicTag, geometry::Vec3> genCoarseF1(size_t(g3->cells)), genCoarseF4(size_t(g3->cells));
+    grid::restrictTangentForceWorkConserving(*p34, genFineForces.cspan(), genCoarseF1.span(), &w1);
+    grid::restrictTangentForceWorkConserving(*p34, genFineForces.cspan(), genCoarseF4.span(), &w4);
+    geometry::Vec3 genCoarseSumF{}, genCoarseSumT{};
+    bool genBitExact = true;
+    for (int k = 0; k < g3->cells; ++k) {
+        const auto f1 = genCoarseF1[grid::CellId<grid::TectonicTag>{k}];
+        const auto f4 = genCoarseF4[grid::CellId<grid::TectonicTag>{k}];
+        genBitExact &= (f1.x == f4.x && f1.y == f4.y && f1.z == f4.z);
+        genCoarseSumF = genCoarseSumF + f1;
+        genCoarseSumT = genCoarseSumT + cross(g3->centre[size_t(k)] * geometry::PlanetRadius, f1);
+    }
+    const double genForceErr = length(genCoarseSumF - genSumF) / std::max(1.0, length(genSumF));
+    const double genTorqueErr = length(genCoarseSumT - genSumT) / std::max(1.0, length(genSumT));
+    require(genBitExact && genForceErr < 1e-12 && genTorqueErr < 1e-12,
+            "EXT-P2-A force restriction conserves 3D resultant force and 3D torque to < 1e-12 (1v4 bit-exact)");
 
     // Virtual work equivalence <f_c, u_c> == <f_f, u_f> for arbitrary coarse velocity field u_c!
     grid::GridField<grid::TectonicTag, geometry::Vec3> coarseVel(size_t(g3->cells));

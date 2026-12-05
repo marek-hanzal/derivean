@@ -19,39 +19,31 @@ namespace {
 void prepareBasinSalinityBudgets(const grid::IcoGrid& grid, OceanWorkspace& ws, double meanSal,
                                  double surfaceKelvin, double maxSst) {
     const size_t nBasins = size_t(ws.basinCount);
-    ws.basinTargetSal.assign(nBasins, meanSal);
-    ws.basinSalLo.assign(nBasins, 0.0);
-    ws.basinSalHi.assign(nBasins, 0.0);
+    ws.basinTargetSal.assign(nBasins, meanSal); ws.basinSalLo.assign(nBasins, 0.0); ws.basinSalHi.assign(nBasins, 0.0);
     ws.basinDeepTemp.assign(nBasins, abyssalOceanKelvin(surfaceKelvin, maxSst, meanSal));
     if (meanSal <= 0.0 || nBasins == 0) return;
 
     std::vector<double> priorMean(nBasins, meanSal);
-    double totalArea = 0.0, totalPriorSalt = 0.0;
+    double totalVol = 0.0, totalPriorSalt = 0.0;
     for (size_t b = 0; b < nBasins; ++b) {
-        double pArea = 0.0, pSum = 0.0, bArea = 0.0;
+        double pVol = 0.0, pSum = 0.0, bVol = 0.0;
         for (int32_t c : ws.basinWet[b]) {
             const size_t ci = size_t(c);
-            bArea += grid.area[ci];
-            if (ws.priorSal[ci] > 0.0) {
-                pArea += grid.area[ci];
-                pSum += grid.area[ci] * ws.priorSal[ci];
-            }
+            const double vol = grid.area[ci] * ws.cells[ci].depth;
+            bVol += vol;
+            if (ws.priorSal[ci] > 0.0) { pVol += vol; pSum += vol * ws.priorSal[ci]; }
         }
-        if (pArea > 0.0) priorMean[b] = pSum / pArea;
-        totalArea += bArea;
-        totalPriorSalt += bArea * priorMean[b];
+        if (pVol > 0.0) priorMean[b] = pSum / pVol;
+        totalVol += bVol; totalPriorSalt += bVol * priorMean[b];
     }
-    const double globalPrior = totalArea > 0.0 ? (totalPriorSalt / totalArea) : meanSal;
+    const double globalPrior = totalVol > 0.0 ? (totalPriorSalt / totalVol) : meanSal;
     const double scale = globalPrior > 1.0e-12 ? (meanSal / globalPrior) : 1.0;
     bool uniformPrior = true;
     for (size_t b = 0; b < nBasins; ++b)
         if (std::abs(priorMean[b] - globalPrior) > 1.0e-4 * std::max(1.0, globalPrior)) uniformPrior = false;
-
     for (size_t b = 0; b < nBasins; ++b) {
         const double bm = (nBasins == 1 || uniformPrior) ? meanSal : std::clamp(priorMean[b] * scale, 0.0, 350.0);
-        ws.basinTargetSal[b] = bm;
-        ws.basinSalLo[b] = std::max(0.0, bm * 0.70);
-        ws.basinSalHi[b] = std::min(350.0, bm * 1.26);
+        ws.basinTargetSal[b] = bm; ws.basinSalLo[b] = std::max(0.0, bm * 0.70); ws.basinSalHi[b] = std::min(350.0, bm * 1.26);
         ws.basinDeepTemp[b] = abyssalOceanKelvin(surfaceKelvin, maxSst, bm);
     }
 }
@@ -95,8 +87,8 @@ void solveOceanThermalSalt(const OceanSolveInput& input, OceanWorkspace& ws, dou
             const double bSal = ws.basinTargetSal[b];
             const double bFreeze = radiation::seawaterFreezeKelvin(bSal), bMaxSst = std::max(bFreeze, maxSst);
             ws.eqSst[i] = std::min(oceanTemperatureForInsolation(ws.cosLatV[i], input.surfaceKelvin), bMaxSst);
-            ws.tUnclamped[i] = ws.eqSst[i];
-            ws.sst[i] = std::clamp(ws.eqSst[i], bFreeze, bMaxSst);
+            ws.tUnclamped[i] = (input.dtSec > 0.0 && ws.priorSst[i] > 0.0) ? std::min(ws.priorSst[i], bMaxSst) : ws.eqSst[i];
+            ws.sst[i] = std::clamp(ws.tUnclamped[i], bFreeze, bMaxSst);
             const double evapArg = (std::abs(ws.sinLatV[i]) - 0.42) / 0.20;
             const double subtropEvap = core::approx::exp(-evapArg * evapArg);
             const double precipNorm = input.precipitation.size() == n ? double(input.precipitation[i]) : 1.0;
@@ -111,10 +103,14 @@ void solveOceanThermalSalt(const OceanSolveInput& input, OceanWorkspace& ws, dou
 
     for (size_t b = 0; b < nBasins; ++b) {
         if (ws.basinTargetSal[b] <= 0.0) continue;
-        double bArea = 0.0, bSum = 0.0;
-        for (int32_t c : ws.basinWet[b]) { bArea += grid.area[size_t(c)]; bSum += grid.area[size_t(c)] * ws.targetSal[size_t(c)]; }
-        if (bArea <= 0.0) continue;
-        const double shift = ws.basinTargetSal[b] - (bSum / bArea);
+        double bVol = 0.0, bSum = 0.0;
+        for (int32_t c : ws.basinWet[b]) {
+            const size_t ci = size_t(c);
+            const double vol = grid.area[ci] * ws.cells[ci].depth;
+            bVol += vol; bSum += vol * ws.targetSal[ci];
+        }
+        if (bVol <= 0.0) continue;
+        const double shift = ws.basinTargetSal[b] - (bSum / bVol);
         for (int32_t c : ws.basinWet[b]) {
             const size_t ci = size_t(c);
             ws.targetSal[ci] = std::clamp(ws.targetSal[ci] + shift, ws.basinSalLo[b], ws.basinSalHi[b]);
@@ -123,11 +119,9 @@ void solveOceanThermalSalt(const OceanSolveInput& input, OceanWorkspace& ws, dou
     }
 
     constexpr double InvTauT = 1.0 / ThermalRelaxSec, InvTauS = 1.0 / SalinityRelaxSec;
+    const double invDt = input.dtSec > 0.0 ? (1.0 / input.dtSec) : 0.0;
     constexpr double AlbedoDiff = 0.64 - 0.07, EffectiveEmissivity = 0.614;
-    ws.totalVel.assign(n, geometry::Vec3{});
-    ws.ice.assign(n, 0.0);
-    ws.iceCool.assign(n, 0.0);
-    ws.sweepRows.resize(n);
+    ws.totalVel.assign(n, geometry::Vec3{}); ws.ice.assign(n, 0.0); ws.iceCool.assign(n, 0.0); ws.sweepRows.resize(n);
     const astronomy::DeepTime sky = astronomy::deepTimeAt(input.timeYears);
     const double orbit = sky.earthOrbitAxis > 0.0 ? sky.earthOrbitAxis : astronomy::EarthOrbitAxis;
     const double meanToaSw = sky.luminosity / (16.0 * std::numbers::pi * orbit * orbit);
@@ -142,8 +136,8 @@ void solveOceanThermalSalt(const OceanSolveInput& input, OceanWorkspace& ws, dou
         const double bTargetSal = ws.basinTargetSal[b], bSalLo = ws.basinSalLo[b], bSalHi = ws.basinSalHi[b];
         const double bDeepTemp = ws.basinDeepTemp[b];
         const double bSafeMaxSst = std::max(radiation::seawaterFreezeKelvin(bTargetSal), safeMaxSst);
-        double bArea = 0.0;
-        for (int32_t c : bWet) bArea += grid.area[size_t(c)];
+        double bArea = 0.0, bVol = 0.0;
+        for (int32_t c : bWet) { bArea += grid.area[size_t(c)]; bVol += grid.area[size_t(c)] * ws.cells[size_t(c)].depth; }
 
         for (int outer = 0; outer < 3; ++outer) {
             double sstSum = 0.0;
@@ -191,8 +185,9 @@ void solveOceanThermalSalt(const OceanSolveInput& input, OceanWorkspace& ws, dou
                     row.cij[f] = cij;
                     cSum += cij;
                 }
-                row.tBaseRhs = tBaseRhs;
-                row.tBaseDiag = cSum + InvTauT;
+                const double tInertia = ws.priorSst[i] > 0.0 ? invDt : 0.0;
+                row.tBaseRhs = tBaseRhs + tInertia * ws.priorSst[i];
+                row.tBaseDiag = cSum + InvTauT + tInertia;
                 row.sBaseRhs = ws.targetSal[i] * InvTauS;
                 row.sInvDiag = 1.0 / (cSum + InvTauS);
             }
@@ -225,12 +220,21 @@ void solveOceanThermalSalt(const OceanSolveInput& input, OceanWorkspace& ws, dou
                 if (maxDelta < 1.0e-3) break;
             }
         }
-        if (bTargetSal > 0.0 && bArea > 0.0) {
-            double salSum = 0.0;
-            for (int32_t c : bWet) salSum += grid.area[size_t(c)] * ws.sal[size_t(c)];
-            if (salSum > 0.0) {
-                const double corr = (bTargetSal * bArea) / salSum;
-                for (int32_t c : bWet) ws.sal[size_t(c)] = std::clamp(ws.sal[size_t(c)] * corr, bSalLo, bSalHi);
+        if (bTargetSal > 0.0 && bVol > 0.0) {
+            const double targetSalt = bTargetSal * bVol;
+            for (int iter = 0; iter < 8; ++iter) {
+                double salSum = 0.0, freeVol = 0.0;
+                for (int32_t c : bWet) salSum += grid.area[size_t(c)] * ws.cells[size_t(c)].depth * ws.sal[size_t(c)];
+                const double deficit = targetSalt - salSum;
+                if (std::abs(deficit) <= 1.0e-14 * targetSalt) break;
+                for (int32_t c : bWet)
+                    if (deficit > 0.0 ? (ws.sal[size_t(c)] < bSalHi) : (ws.sal[size_t(c)] > bSalLo))
+                        freeVol += grid.area[size_t(c)] * ws.cells[size_t(c)].depth;
+                if (!(freeVol > 0.0)) break;
+                const double dS = deficit / freeVol;
+                for (int32_t c : bWet)
+                    if (deficit > 0.0 ? (ws.sal[size_t(c)] < bSalHi) : (ws.sal[size_t(c)] > bSalLo))
+                        ws.sal[size_t(c)] = std::clamp(ws.sal[size_t(c)] + dS, bSalLo, bSalHi);
             }
         }
     }

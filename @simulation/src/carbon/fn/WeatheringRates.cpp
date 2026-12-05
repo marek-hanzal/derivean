@@ -76,33 +76,19 @@ void assignInitialMarineStocks(const CarbonView& view, CarbonWeatheringCache& ca
         targetTotal = std::min(targetTotal, std::max(0.0, view.carbon.silicateCalciumMol));
 
     const bool hasCellVec = view.carbon.reactiveSeafloorCaCellMol.size() == size_t(cache.gridCells);
-    double rawSum = 0.0;
-    if (hasCellVec) {
-        for (const auto& m : cache.marineCells)
-            rawSum += std::clamp(view.carbon.reactiveSeafloorCaCellMol[size_t(m.cell)], 0.0, m.capacityMol);
-    }
-
-    if (!hasCellVec || (rawSum <= 0.0 && targetTotal > 0.0)) {
+    if (!hasCellVec) {
         for (auto& m : cache.marineCells) m.initialStockMol = targetTotal * (m.capacityMol / totalCap);
     } else if (targetTotal <= 0.0) {
         for (auto& m : cache.marineCells) m.initialStockMol = 0.0;
-    } else if (std::abs(rawSum - targetTotal) <= 1.0e-6 * std::max(1.0, std::max(rawSum, targetTotal))) {
-        for (auto& m : cache.marineCells)
-            m.initialStockMol = std::clamp(view.carbon.reactiveSeafloorCaCellMol[size_t(m.cell)], 0.0, m.capacityMol);
     } else {
-        const double scale = targetTotal / rawSum;
-        double assigned = 0.0, headroom = 0.0;
-        for (auto& m : cache.marineCells) {
-            const double raw = std::clamp(view.carbon.reactiveSeafloorCaCellMol[size_t(m.cell)], 0.0, m.capacityMol);
-            m.initialStockMol = std::clamp(raw * scale, 0.0, m.capacityMol);
-            assigned += m.initialStockMol;
-            headroom += m.capacityMol - m.initialStockMol;
-        }
-        const double rem = targetTotal - assigned;
-        if (rem > 1.0e-12 * targetTotal && headroom > 0.0) {
-            const double share = std::clamp(rem / headroom, 0.0, 1.0);
-            for (auto& m : cache.marineCells) m.initialStockMol += share * (m.capacityMol - m.initialStockMol);
-        }
+        double rawSum = 0.0;
+        for (const auto& m : cache.marineCells)
+            rawSum += std::clamp(view.carbon.reactiveSeafloorCaCellMol[size_t(m.cell)], 0.0, m.capacityMol);
+        // Keep spatial stock strictly local to submerged cells: never teleport dry-cell stock into
+        // empty marine cells. Only scale down proportionally if global caps tighten below rawSum.
+        const double scale = (rawSum > targetTotal && rawSum > 0.0) ? (targetTotal / rawSum) : 1.0;
+        for (auto& m : cache.marineCells)
+            m.initialStockMol = std::clamp(view.carbon.reactiveSeafloorCaCellMol[size_t(m.cell)], 0.0, m.capacityMol) * scale;
     }
     double sum = 0.0;
     for (const auto& m : cache.marineCells) sum += m.initialStockMol;

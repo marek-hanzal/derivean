@@ -21,6 +21,21 @@ inline geometry::Vec3 projectTangent(geometry::Vec3 v, geometry::Vec3 normal) {
     return v - normal * dot(v, normal);
 }
 
+// Solves G * x = rhs where G = sum_i (I - n_i n_i^T) is the 3x3 SPD tangent-projection Gram matrix.
+geometry::Vec3 solveTangentGram(const IcoGrid& grid, geometry::Vec3 rhs) {
+    double g00 = 0.0, g01 = 0.0, g02 = 0.0, g11 = 0.0, g12 = 0.0, g22 = 0.0;
+    for (int32_t i = 0; i < grid.cells; ++i) {
+        const auto c = grid.centre[std::size_t(i)];
+        g00 += 1.0 - c.x * c.x; g01 -= c.x * c.y; g02 -= c.x * c.z; g11 += 1.0 - c.y * c.y; g12 -= c.y * c.z; g22 += 1.0 - c.z * c.z;
+    }
+    const double c00 = g11 * g22 - g12 * g12, c01 = g02 * g12 - g01 * g22, c02 = g01 * g12 - g02 * g11;
+    const double c11 = g00 * g22 - g02 * g02, c12 = g01 * g02 - g00 * g12, c22 = g00 * g11 - g01 * g01;
+    const double det = g00 * c00 + g01 * c01 + g02 * c02;
+    if (!(std::abs(det) > 1.0e-18)) return {};
+    const double inv = 1.0 / det;
+    return {(c00 * rhs.x + c01 * rhs.y + c02 * rhs.z) * inv, (c01 * rhs.x + c11 * rhs.y + c12 * rhs.z) * inv, (c02 * rhs.x + c12 * rhs.y + c22 * rhs.z) * inv};
+}
+
 } // namespace
 
 void remapExtensiveRaw(const RemapOverlapCsr& map, std::span<const double> src,
@@ -78,15 +93,21 @@ void remapCapacityWeightedRaw(const RemapOverlapCsr& map, std::span<const double
 void prolongTangentWorkConservingRaw(const RemapPlan& plan, std::span<const geometry::Vec3> coarseVec,
                                      std::span<geometry::Vec3> fineVec, core::Workers* workers) {
     const auto& wm = plan.coarseToFineWork;
+    const IcoGrid& coarse = plan.srcIsCoarser ? *plan.src : *plan.dst;
     const IcoGrid& fine = plan.srcIsCoarser ? *plan.dst : *plan.src;
     assert(int32_t(coarseVec.size()) == wm.coarseCells && int32_t(fineVec.size()) == wm.fineCells);
+    geometry::Vec3 bSum{};
+    for (int32_t i = 0; i < wm.coarseCells; ++i)
+        bSum = bSum + projectTangent(coarseVec[std::size_t(i)], coarse.centre[std::size_t(i)]);
+    const geometry::Vec3 alpha = solveTangentGram(coarse, bSum);
     runRows(wm.fineCells, workers, [&](int begin, int end) {
         for (int j = begin; j < end; ++j) {
             const auto v = wm.coarseVerts[std::size_t(j)];
             const auto w = wm.weights[std::size_t(j)];
-            const geometry::Vec3 u3 = coarseVec[std::size_t(v[0])] * w[0]
-                                    + coarseVec[std::size_t(v[1])] * w[1]
-                                    + coarseVec[std::size_t(v[2])] * w[2];
+            const geometry::Vec3 u3 =
+                (coarseVec[std::size_t(v[0])] - projectTangent(alpha, coarse.centre[std::size_t(v[0])])) * w[0] +
+                (coarseVec[std::size_t(v[1])] - projectTangent(alpha, coarse.centre[std::size_t(v[1])])) * w[1] +
+                (coarseVec[std::size_t(v[2])] - projectTangent(alpha, coarse.centre[std::size_t(v[2])])) * w[2] + alpha;
             fineVec[std::size_t(j)] = projectTangent(u3, fine.centre[std::size_t(j)]);
         }
     });
@@ -96,14 +117,26 @@ void restrictTangentForceWorkConservingRaw(const RemapPlan& plan, std::span<cons
                                            std::span<geometry::Vec3> coarseForce, core::Workers* workers) {
     const auto& wm = plan.coarseToFineWork;
     const IcoGrid& coarse = plan.srcIsCoarser ? *plan.src : *plan.dst;
+    const IcoGrid& fine = plan.srcIsCoarser ? *plan.dst : *plan.src;
     assert(int32_t(fineForce.size()) == wm.fineCells && int32_t(coarseForce.size()) == wm.coarseCells);
     runRows(wm.coarseCells, workers, [&](int begin, int end) {
         for (int i = begin; i < end; ++i) {
             geometry::Vec3 fSum{};
-            for (int32_t k = wm.coarseOffsets[std::size_t(i)]; k < wm.coarseOffsets[std::size_t(i + 1)]; ++k)
-                fSum = fSum + fineForce[std::size_t(wm.fineIndices[std::size_t(k)])] * wm.fineWeights[std::size_t(k)];
+            for (int32_t k = wm.coarseOffsets[std::size_t(i)]; k < wm.coarseOffsets[std::size_t(i + 1)]; ++k) {
+                const auto fj = std::size_t(wm.fineIndices[std::size_t(k)]);
+                fSum = fSum + projectTangent(fineForce[fj], fine.centre[fj]) * wm.fineWeights[std::size_t(k)];
+            }
             coarseForce[std::size_t(i)] = projectTangent(fSum, coarse.centre[std::size_t(i)]);
         }
+    });
+    geometry::Vec3 sumFine{}, sumCoarse{};
+    for (int32_t j = 0; j < wm.fineCells; ++j)
+        sumFine = sumFine + projectTangent(fineForce[std::size_t(j)], fine.centre[std::size_t(j)]);
+    for (int32_t i = 0; i < wm.coarseCells; ++i) sumCoarse = sumCoarse + coarseForce[std::size_t(i)];
+    const geometry::Vec3 beta = solveTangentGram(coarse, sumFine - sumCoarse);
+    runRows(wm.coarseCells, workers, [&](int begin, int end) {
+        for (int i = begin; i < end; ++i)
+            coarseForce[std::size_t(i)] = coarseForce[std::size_t(i)] + projectTangent(beta, coarse.centre[std::size_t(i)]);
     });
 }
 

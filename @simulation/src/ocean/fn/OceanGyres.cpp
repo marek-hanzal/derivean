@@ -119,7 +119,8 @@ void solveOceanGyres(const OceanSolveInput& input, OceanWorkspace& ws, std::span
     // 3. Per-basin Patankar (1980) hybrid Stommel + Godfrey (1989) island-rule BiCGSTAB solve.
     solveBasinGyres(input, ws, omega, rStommel, rhoWater, workers);
 
-    // 4. Reconstruct wind-driven surface currents u_o = SurfaceModeGain * (r_hat x grad(psi)) (capped to 2.0 m/s peak).
+    // 4. Reconstruct wind-driven surface currents u_o = SurfaceModeGain * (r_hat x grad(psi)) (capped to 2.0 m/s peak)
+    // and exact divergence-free dual-edge barotropic volume fluxes Q_e = H * (psi_end - psi_start) (Stokes' theorem).
     const auto evalVelocity = [&](int begin, int end) {
         for (int c = begin; c < end; ++c) {
             const size_t i = size_t(c);
@@ -132,6 +133,37 @@ void solveOceanGyres(const OceanSolveInput& input, OceanWorkspace& ws, std::span
     };
     if (workers && grid.cells >= 1024) workers->parallelFor(grid.cells, evalVelocity, 256);
     else evalVelocity(0, grid.cells);
+
+    auto psiAtDualVertex = [&](int32_t triIdx, int32_t cL, int32_t cR, int32_t basin) -> double {
+        const auto& tv = grid.triangles[size_t(triIdx)].v;
+        const int32_t c3 = (tv[0] != cL && tv[0] != cR) ? tv[0] : ((tv[1] != cL && tv[1] != cR) ? tv[1] : tv[2]);
+        if (ws.cells[size_t(c3)].depth > 0.0 && ws.cells[size_t(c3)].basin == basin)
+            return (ws.psi[size_t(cL)] + ws.psi[size_t(cR)] + ws.psi[size_t(c3)]) / 3.0;
+        const uint8_t deg = grid.degree[size_t(cL)];
+        for (uint8_t k = 0; k < deg; ++k)
+            if (grid.neighbors[size_t(cL)][k] == c3) return ws.psi[size_t(ws.cells[size_t(cL)].psiIdx[k])];
+        return 0.0;
+    };
+    const int nEdges = int(grid.edges.size());
+    const auto evalEdgeFlux = [&](int begin, int end) {
+        for (int ei = begin; ei < end; ++ei) {
+            const auto& e = grid.edges[size_t(ei)];
+            const auto& cellL = ws.cells[size_t(e.left)];
+            const auto& cellR = ws.cells[size_t(e.right)];
+            if (cellL.depth <= 0.0 || cellR.depth <= 0.0 || ws.heads[size_t(e.left)] != ws.heads[size_t(e.right)]) {
+                ocean.barotropicEdgeFluxM3S[size_t(ei)] = 0.0;
+                continue;
+            }
+            const geometry::Vec3 pA = grid.triangles[size_t(e.triA)].circumcentre;
+            const geometry::Vec3 pB = grid.triangles[size_t(e.triB)].circumcentre;
+            const double psiA = psiAtDualVertex(e.triA, e.left, e.right, cellL.basin);
+            const double psiB = psiAtDualVertex(e.triB, e.left, e.right, cellL.basin);
+            const double orient = dot(cross(e.normal, normalized(pA + pB)), pB - pA) >= 0.0 ? 1.0 : -1.0;
+            ocean.barotropicEdgeFluxM3S[size_t(ei)] = ThermoclineDepth * orient * (psiB - psiA);
+        }
+    };
+    if (workers && nEdges >= 2048) workers->parallelFor(nEdges, evalEdgeFlux, 512);
+    else evalEdgeFlux(0, nEdges);
 }
 
 OceanTransectFlux measureOceanTransect(const grid::IcoGrid& grid, const OceanState& ocean,
@@ -142,6 +174,7 @@ OceanTransectFlux measureOceanTransect(const grid::IcoGrid& grid, const OceanSta
     if (elevation.size() != n || transectSides.size() != n || ocean.oceanCurrent.size() != n ||
         ocean.seaSurfaceTemp.size() != n || ocean.oceanSalinity.size() != n) return out;
     const bool hasFresh = freshwaterLevel.size() == n;
+    const bool hasEdgeFlux = ocean.barotropicEdgeFluxM3S.size() == grid.edges.size();
     auto wetDepth = [&](int32_t c, double& headOut) -> double {
         headOut = marineLevelAt(ocean, elevation, size_t(c));
         if (headOut == DryWaterLevel) return 0.0;
@@ -149,7 +182,8 @@ OceanTransectFlux measureOceanTransect(const grid::IcoGrid& grid, const OceanSta
                                    : double(elevation[size_t(c)]);
         return std::max(0.0, headOut - fl);
     };
-    for (const auto& e : grid.edges) {
+    for (size_t ei = 0; ei < grid.edges.size(); ++ei) {
+        const auto& e = grid.edges[ei];
         const uint8_t sL = transectSides[size_t(e.left)], sR = transectSides[size_t(e.right)];
         if (!((sL == 1 && sR == 2) || (sL == 2 && sR == 1))) continue;
         const int32_t a = (sL == 1) ? e.left : e.right;
@@ -157,10 +191,12 @@ OceanTransectFlux measureOceanTransect(const grid::IcoGrid& grid, const OceanSta
         double hA = DryWaterLevel, hB = DryWaterLevel;
         const double dA = wetDepth(a, hA), dB = wetDepth(b, hB);
         if (dA <= 0.0 || dB <= 0.0 || hA != hB) continue;
-        const geometry::Vec3 nAB = e.normal * (sL == 1 ? 1.0 : -1.0);
-        const geometry::Vec3 uBaro = (ocean.oceanCurrent[size_t(a)] + ocean.oceanCurrent[size_t(b)]) * (0.5 / SurfaceModeGain);
+        const double sign12 = (sL == 1) ? 1.0 : -1.0;
         const double hEff = std::min(ThermoclineDepth, 0.5 * (dA + dB));
-        const double qEdge = dot(uBaro, nAB) * hEff * e.length;
+        const double qEdge = hasEdgeFlux
+            ? ocean.barotropicEdgeFluxM3S[ei] * sign12
+            : dot((ocean.oceanCurrent[size_t(a)] + ocean.oceanCurrent[size_t(b)]) * (0.5 / SurfaceModeGain),
+                  e.normal * sign12) * hEff * e.length;
         const double tA = double(ocean.seaSurfaceTemp[size_t(a)]), tB = double(ocean.seaSurfaceTemp[size_t(b)]);
         const double sA = double(ocean.oceanSalinity[size_t(a)]), sB = double(ocean.oceanSalinity[size_t(b)]);
         const double tEdge = 0.5 * (tA + tB), sEdge = 0.5 * (sA + sB);

@@ -196,6 +196,91 @@ void probe1GateAOcean() {
             "Gate A Godfrey island allows nonzero net barotropic throughflow that vanishes when bridged",
             fluxIsland.volumeTransportM3S, double(fluxBridged.wetEdges));
 
+    // 1e: EXT-P1-B1 (volume-weighted per-basin salt conservation with strongly varying depths),
+    //     EXT-P1-B2 (SST thermal history across finite dtSec + long-time convergence),
+    //     EXT-P1-B3 (zero net volume flux across closed interior contour in a wet basin).
+    {
+        std::vector<float> varElev(n, -60.0f);
+        ocean::OceanState uneven{};
+        uneven.seaLevel = 0.0; uneven.surfaceWater = 1.0e18;
+        uneven.oceanWet.assign(n, 1); uneven.marinePoolLevel.assign(n, ocean::DryWaterLevel);
+        uneven.oceanSalinity.assign(n, 0.0f); uneven.seaSurfaceTemp.assign(n, 271.35f);
+        double saltBeforeA = 0.0, saltBeforeB = 0.0, volBeforeA = 0.0, volBeforeB = 0.0;
+        for (size_t i = 0; i < n; ++i) {
+            const auto u = g.centre[i];
+            if (std::abs(u.y) < 0.20) { uneven.oceanWet[i] = 0; varElev[i] = 100.0f; continue; }
+            const bool shallow = u.z > 0.0;
+            varElev[i] = shallow ? -10.0f : -600.0f;
+            const float s0 = (u.y > 0.0) ? (shallow ? 50.0f : 20.0f) : (shallow ? 42.0f : 18.0f);
+            uneven.oceanSalinity[i] = s0;
+            uneven.seaSurfaceTemp[i] = (u.y > 0.0) ? 300.0f : 280.0f;
+            const double v = double(-varElev[i]) * g.area[i];
+            if (u.y > 0.0) { volBeforeA += v; saltBeforeA += v * double(s0); }
+            else { volBeforeB += v; saltBeforeB += v * double(s0); }
+        }
+        uneven.salinity = (saltBeforeA + saltBeforeB) / (volBeforeA + volBeforeB);
+        ocean::OceanState unevenAfter = uneven;
+        const std::vector<geometry::Vec3> noWind(n);
+        ocean::solveOcean(makeOceanInput(g, varElev, unevenAfter, uniformPrecip), noWind);
+        double saltAfterA = 0.0, saltAfterB = 0.0;
+        for (size_t i = 0; i < n; ++i) {
+            if (!unevenAfter.oceanWet[i]) continue;
+            const double v = double(-varElev[i]) * g.area[i];
+            if (g.centre[i].y > 0.0) saltAfterA += v * double(unevenAfter.oceanSalinity[i]);
+            else saltAfterB += v * double(unevenAfter.oceanSalinity[i]);
+        }
+        const double errA = std::abs(saltAfterA - saltBeforeA) / saltBeforeA;
+        const double errB = std::abs(saltAfterB - saltBeforeB) / saltBeforeB;
+        require(errA < 1.0e-6 && errB < 1.0e-6,
+                "EXT-P1-B1 per-basin volume-weighted salt mass conserved under 60x depth variation", errA, errB);
+
+        // EXT-P1-B2: Swapped 300K/280K prior SST histories remain distinct on finite short dtSec and converge at long dtSec.
+        ocean::OceanState histA = uneven, histB = uneven;
+        for (size_t i = 0; i < n; ++i)
+            if (histB.oceanWet[i]) histB.seaSurfaceTemp[i] = 580.0f - histB.seaSurfaceTemp[i];
+        auto inShortA = makeOceanInput(g, varElev, histA, uniformPrecip);
+        auto inShortB = makeOceanInput(g, varElev, histB, uniformPrecip);
+        inShortA.dtSec = inShortB.dtSec = 0.5 * 110.0 * 86400.0;
+        ocean::solveOcean(inShortA, noWind);
+        ocean::solveOcean(inShortB, noWind);
+        double sumSstA = 0.0, sumSstB = 0.0, areaNorth = 0.0;
+        for (size_t i = 0; i < n; ++i) {
+            if (histA.oceanWet[i] && g.centre[i].y > 0.0) {
+                sumSstA += g.area[i] * double(histA.seaSurfaceTemp[i]);
+                sumSstB += g.area[i] * double(histB.seaSurfaceTemp[i]);
+                areaNorth += g.area[i];
+            }
+        }
+        const double shortDiffK = (sumSstA - sumSstB) / areaNorth;
+        require(histA.seaSurfaceTemp != histB.seaSurfaceTemp && shortDiffK > 3.0,
+                "EXT-P1-B2 finite short dtSec preserves distinct 300K vs 280K SST thermal history", shortDiffK);
+
+        ocean::OceanState longA = uneven, longB = uneven;
+        for (size_t i = 0; i < n; ++i)
+            if (longB.oceanWet[i]) longB.seaSurfaceTemp[i] = 580.0f - longB.seaSurfaceTemp[i];
+        auto inLongA = makeOceanInput(g, varElev, longA, uniformPrecip);
+        auto inLongB = makeOceanInput(g, varElev, longB, uniformPrecip);
+        inLongA.dtSec = inLongB.dtSec = 1.0e6 * 110.0 * 86400.0;
+        ocean::solveOcean(inLongA, noWind);
+        ocean::solveOcean(inLongB, noWind);
+        double maxLongDiff = 0.0;
+        for (size_t i = 0; i < n; ++i)
+            if (longA.oceanWet[i]) maxLongDiff = std::max(maxLongDiff, std::abs(double(longA.seaSurfaceTemp[i]) - double(longB.seaSurfaceTemp[i])));
+        require(maxLongDiff < 0.02, "EXT-P1-B2 long dtSec converges swapped prior SSTs to equilibrium", maxLongDiff);
+
+        // EXT-P1-B3: Closed interior contour in a windy wet basin has identically zero net barotropic volume flux.
+        ocean::OceanState windy = ocClosed;
+        std::vector<geometry::Vec3> winds(n);
+        for (size_t i = 0; i < n; ++i) winds[i] = ocean::prevailingWind(g.centre[i], 7.292115e-5);
+        ocean::solveOcean(makeOceanInput(g, elevClosed, windy, uniformPrecip), winds);
+        std::vector<uint8_t> closedLasso(n, 2);
+        for (size_t i = 0; i < n; ++i) if (g.centre[i].y > 0.85) closedLasso[i] = 1;
+        const auto lassoFlux = ocean::measureOceanTransect(g, windy, elevClosed, closedLasso);
+        require(lassoFlux.wetEdges > 0 && std::abs(lassoFlux.volumeTransportM3S) < 1.0e-6,
+                "EXT-P1-B3 closed interior contour inside a wet basin has zero net barotropic volume flux",
+                double(lassoFlux.wetEdges), lassoFlux.volumeTransportM3S);
+    }
+
     // 1d: 1-vs-4 worker bit-exactness on ocean solve.
     ocean::OceanState oc1 = ocOpen, oc4 = ocOpen;
     oc1.oceanSalinity.clear(); oc4.oceanSalinity.clear();
@@ -472,6 +557,29 @@ void probe3SpatialBasaltWeathering() {
                 && std::abs(postSubCellSum - preSubScalar * (1.0 - 1.0e-7)) <= 1.0e-12 * preSubScalar,
             "applySubductionCarbon scales reactiveSeafloorCaCellMol in lockstep with reactiveSeafloorCaMol",
             postSubCellSum, pWarm.carbon.reactiveSeafloorCaMol);
+
+    // EXT-P1-C: Emergent dry cell must NOT teleport reactive seafloor Ca into distant empty marine cells.
+    {
+        planet::Planet pDry = makeOceanBasaltWorld(true);
+        const size_t n = size_t(pDry.grid->cells);
+        pDry.carbon.reactiveSeafloorCaCellMol.assign(n, 0.0);
+        pDry.carbon.reactiveSeafloorCaCellMol[0] = 1.0e15;
+        pDry.carbon.reactiveSeafloorCaMol = 1.0e15;
+        pDry.ocean.oceanWet[0] = 0;
+        pDry.topography.elevation[0] = 100.0f;
+        const auto wc = carbon::prepareCarbonWeathering(planet::planetCarbonView(pDry));
+        require(wc.initialReactiveSeafloorCaMol == 0.0,
+                "EXT-P1-C emergent dry cell stock is not redistributed into empty marine cells at prepare",
+                wc.initialReactiveSeafloorCaMol);
+        auto cc = planet::planetCarbonContext(pDry);
+        carbon::stepCarbon(cc, 1.0e3, nullptr);
+        const auto nonzeroCells = std::count_if(pDry.carbon.reactiveSeafloorCaCellMol.begin(),
+                                                pDry.carbon.reactiveSeafloorCaCellMol.end(),
+                                                [](double x) { return x > 0.0; });
+        require(nonzeroCells == 0 && pDry.carbon.reactiveSeafloorCaMol == 0.0,
+                "EXT-P1-C stepCarbon with zero ridge supply teleports zero reactive Ca into remote marine cells",
+                double(nonzeroCells), pDry.carbon.reactiveSeafloorCaMol);
+    }
 
     // Checkpoint v28 bit-exact round-trip of spatial reactiveSeafloorCaCellMol.
     const auto bytes = planet::serializePlanet(pWarm);

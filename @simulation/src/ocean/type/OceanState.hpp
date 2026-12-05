@@ -59,19 +59,17 @@ struct OceanCirculationState {
     std::vector<float> oceanSalinity;         // kg/m³ surface salinity
     std::vector<float> oceanUpwelling;        // m/s Ekman vertical upwelling (>0 cold deep water rising)
     std::vector<float> seaIce;                // 0..1 polar sea-ice concentration on wet ocean cells (Millero 1978)
+    std::vector<double> barotropicEdgeFluxM3S; // m³/s exact streamfunction volume flux across IcoGrid::edges (left -> right)
     OceanSolveDiagnostics diagnostics{};
 
-    template <grid::SpatialGridTag Tag>
-    [[nodiscard]] grid::GridSpan<Tag, const float> sstSpan() const noexcept {
-        return grid::GridSpan<Tag, const float>{seaSurfaceTemp};
+    [[nodiscard]] grid::GridSpan<grid::TectonicTag, const float> sstSpan() const noexcept {
+        return grid::GridSpan<grid::TectonicTag, const float>{seaSurfaceTemp};
     }
-    template <grid::SpatialGridTag Tag>
-    [[nodiscard]] grid::GridSpan<Tag, const float> salinitySpan() const noexcept {
-        return grid::GridSpan<Tag, const float>{oceanSalinity};
+    [[nodiscard]] grid::GridSpan<grid::TectonicTag, const float> salinitySpan() const noexcept {
+        return grid::GridSpan<grid::TectonicTag, const float>{oceanSalinity};
     }
-    template <grid::SpatialGridTag Tag>
-    [[nodiscard]] grid::GridSpan<Tag, const float> seaIceSpan() const noexcept {
-        return grid::GridSpan<Tag, const float>{seaIce};
+    [[nodiscard]] grid::GridSpan<grid::TectonicTag, const float> seaIceSpan() const noexcept {
+        return grid::GridSpan<grid::TectonicTag, const float>{seaIce};
     }
     bool operator==(const OceanCirculationState&) const = default;
 };
