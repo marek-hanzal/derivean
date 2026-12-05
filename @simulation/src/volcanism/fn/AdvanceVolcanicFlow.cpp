@@ -117,6 +117,19 @@ void recordVolcanicFlowWeather(VolcanicFlowState& state, const VolcanicFlowConte
     }
 }
 
+void mergeVolcanicFlowWeather(VolcanicFlowState& state,
+                              const std::map<int32_t, std::vector<VolcanicFlowWeather>>& history) {
+    for (const auto& [siteId, samples] : history) {
+        auto& dst = state.weatherHistory[siteId];
+        for (const VolcanicFlowWeather& sample : samples) {
+            insertWeatherSample(dst, sample);
+        }
+        size_t keep = 0;
+        while (keep + 1 < dst.size() && dst[keep + 1].timeSeconds <= state.solvedSeconds) ++keep;
+        if (keep > 0) dst.erase(dst.begin(), dst.begin() + ptrdiff_t(keep));
+    }
+}
+
 VolcanicFlowUpdate advanceVolcanicFlows(VolcanicFlowState& state, VolcanicFlowContext& ctx,
                                         std::span<const seismology::GeoSite> sites,
                                         double target, int maxQuanta, const weather::SpectralAir* air) {

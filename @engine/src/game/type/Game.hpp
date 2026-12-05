@@ -1,4 +1,4 @@
-// Cohesive runtime Game state aggregate owning Nature pools, voxel World, physics, and async job mailboxes (299 lines).
+// Cohesive runtime Game state aggregate owning Nature pools, voxel World, physics, and async job mailboxes (304 lines).
 #pragma once
 
 #include "game/type/AshFall.hpp"
@@ -18,6 +18,7 @@
 #include "water/type/VoxelWaveField.hpp"
 
 #include <deque>
+#include <map>
 #include <string>
 #include <variant>
 
@@ -133,9 +134,10 @@ struct WaterFlowQueue {
 
 struct AirJobResult {
     uint64_t ticket{};
-    uint64_t baseGeologyRevision{}; // snapshotRevision fence: adopt only if world geology revision still matches
+    uint64_t baseGeologyRevision{}; // geologyRevision fence: adopt only if world geology revision still matches
     weather::SpectralAir air;
     GlobalWeatherMap globalWeather;
+    std::map<int32_t, std::vector<volcanism::VolcanicFlowWeather>> volcanicWeatherHistory;
 };
 
 struct AirQueue {

@@ -10,6 +10,7 @@
 #include "mantle/fn/CoreHeat.hpp"
 #include "ocean/constant/Salinity.hpp"
 #include "planet/fn/PlanetHeat.hpp"
+#include "planet/fn/StepPlanetHeat.hpp"
 #include "planet/fn/SurfacePhase.hpp"
 #include "planet/type/Planet.hpp"
 #include "radiation/fn/WaterPhase.hpp"
@@ -28,6 +29,32 @@ constexpr double HaliteSaturationKgM3 = 350.0;   // NaCl brine saturation ceilin
 constexpr double ReferenceFelsicM3 = 7.0e18;     // ~35 km x 40% continental crust
 constexpr double ReferenceLandFraction = 0.292;  // Eakins & Sharman (2010) / ETOPO1 modern Earth subaerial land fraction
 constexpr double MarineSaltResidenceMyr = 150.0; // Myr, marine NaCl weathering-evaporite residence time (Holland 1978; Hay et al. 2006)
+
+void clearStrandedContinentalIce(Planet& planet, bool localSurface) {
+    if (!(planet.ledger.iceSheetWater > 0.0) && planet.ice.thicknessM.empty()) return;
+    if (planet.ledger.iceSheetWater > 0.0) {
+        if (planet.climate.surfaceKelvin >= radiation::WaterCriticalKelvin) {
+            // Above T_crit (L_v = 0), release stranded ice directly into supercritical steam
+            // without creating transient liquid water on a >1800 K magma ocean.
+            planet.ledger.iceSheetWater = 0.0;
+        } else {
+            const double melt = planet.ledger.iceSheetWater;
+            if (localSurface && !planet.ocean.marineCellM3.empty()) {
+                const double marineSum = std::accumulate(planet.ocean.marineCellM3.begin(), planet.ocean.marineCellM3.end(), 0.0);
+                if (marineSum > 0.0) {
+                    const double scale = 1.0 + melt / marineSum;
+                    for (double& cell : planet.ocean.marineCellM3) cell *= scale;
+                } else {
+                    const double share = melt / double(planet.ocean.marineCellM3.size());
+                    for (double& cell : planet.ocean.marineCellM3) cell += share;
+                }
+            }
+            planet.ledger.iceSheetWater = 0.0;
+            planet.ocean.surfaceWater += melt;
+        }
+    }
+    if (planet.grid) glaciology::clearIceState(planet.ice, size_t(planet.grid->cells));
+}
 
 } // namespace
 
@@ -98,6 +125,16 @@ tectonics::LidHeat stepPlanetaryState(Planet& planet, double dtYears, core::Work
         const double dtMyr = dtYr / chronology::Myr;
         const double dtSec = dtYr * astronomy::JulianYear;
         const double midTime = curTime + 0.5 * dtYr;
+        // Snapshot pre-melt surface enthalpy before exchanging glacial ice-sheet water with the
+        // ocean so stepPlanetHeat draws/releases the exact fusion + meltwater enthalpy of
+        // deltaIceWaterM3 without double-counting on the next substep.
+        const double preIceSurfaceE = surfaceEnthalpyJm2(planet);
+        if (planet.state.magmaOceanClosed) {
+            updateContinentalIceSheets(planet, dtMyr, localSurface, workers);
+            if (!planet.ice.lastSolveConverged) return heat;
+        } else {
+            clearStrandedContinentalIce(planet, localSurface);
+        }
         if (planet.state.magmaOceanClosed != prevClosed || (planet.ocean.surfaceWater > 0.0) != prevWet) {
             heatCtx = planetHeatContext(planet);
             prevClosed = planet.state.magmaOceanClosed;
@@ -105,38 +142,13 @@ tectonics::LidHeat stepPlanetaryState(Planet& planet, double dtYears, core::Work
         }
         heatCtx.freezeK = std::clamp(273.15 - 0.054 * std::max(0.0, planet.ocean.salinity), 252.0, 273.15);
         const auto before = localSurface ? surfacePhaseBoundary(planet) : SurfacePhaseBoundary{};
-        const auto flux = stepPlanetHeat(planet, midTime, dtSec, conductance, &heatCtx);
+        const auto flux = stepPlanetHeatWithPriorEnthalpy(
+            planet, midTime, dtSec, conductance, &heatCtx, nullptr, nullptr, &preIceSurfaceE);
         if (localSurface && before.liquidM3 != planet.ocean.surfaceWater)
             exchangeSurfacePhase(planet, before, workers);
-        // Exchange glacial ice-sheet water conservatively with the liquid ocean; if Red Giant
-        // remelting reopens the magma ocean, vaporize/melt any remaining continental ice immediately.
-        if (planet.state.magmaOceanClosed) {
-            updateContinentalIceSheets(planet, dtMyr, localSurface, workers);
-            if (!planet.ice.lastSolveConverged) return heat;
-        } else if (planet.ledger.iceSheetWater > 0.0 || !planet.ice.thicknessM.empty()) {
-            if (planet.ledger.iceSheetWater > 0.0) {
-                if (planet.climate.surfaceKelvin >= radiation::WaterCriticalKelvin) {
-                    // Above T_crit (L_v = 0), release stranded ice directly into supercritical steam
-                    // without creating transient liquid water on a >1800 K magma ocean.
-                    planet.ledger.iceSheetWater = 0.0;
-                } else {
-                    const double melt = planet.ledger.iceSheetWater;
-                    if (localSurface && !planet.ocean.marineCellM3.empty()) {
-                        const double marineSum = std::accumulate(planet.ocean.marineCellM3.begin(), planet.ocean.marineCellM3.end(), 0.0);
-                        if (marineSum > 0.0) {
-                            const double scale = 1.0 + melt / marineSum;
-                            for (double& cell : planet.ocean.marineCellM3) cell *= scale;
-                        } else {
-                            const double share = melt / double(planet.ocean.marineCellM3.size());
-                            for (double& cell : planet.ocean.marineCellM3) cell += share;
-                        }
-                    }
-                    planet.ledger.iceSheetWater = 0.0;
-                    planet.ocean.surfaceWater += melt;
-                }
-            }
-            if (planet.grid) glaciology::clearIceState(planet.ice, size_t(planet.grid->cells));
-        }
+        // If Red Giant remelting reopened the magma ocean during this substep, clear any remaining
+        // continental ice conservatively so no ice persists on an open magma ocean.
+        if (!planet.state.magmaOceanClosed) clearStrandedContinentalIce(planet, localSurface);
         heat.meanEnergy += flux.conductive * dtSec;
         heat.boundaryM = flux.mantleBoundaryM;
 

@@ -1,3 +1,4 @@
+#include "planet/fn/StepPlanetHeat.hpp"
 #include "planet/fn/SurfaceContext.hpp"
 #include "planet/fn/PlanetHeatInternal.hpp"
 
@@ -28,6 +29,14 @@ PlanetHeatFlux stepPlanetHeat(Planet& planet, double midAge, double seconds,
                               const rheology::LidConductance& lid, const radiation::HeatContext* context,
                               const radiation::PlanetClouds* initialClouds,
                               radiation::PlanetClouds* initialCloudsOut) {
+    return stepPlanetHeatWithPriorEnthalpy(planet, midAge, seconds, lid, context, initialClouds, initialCloudsOut, nullptr);
+}
+
+PlanetHeatFlux stepPlanetHeatWithPriorEnthalpy(Planet& planet, double midAge, double seconds,
+                                               const rheology::LidConductance& lid, const radiation::HeatContext* context,
+                                               const radiation::PlanetClouds* initialClouds,
+                                               radiation::PlanetClouds* initialCloudsOut,
+                                               const double* priorSurfaceEnthalpyJm2) {
     const SurfaceColumn column = surfaceColumn(planet);
     const radiation::HeatContext localCtx = context ? *context : planetHeatContext(planet);
     const bool hasIceSheet = planet.ledger.iceSheetWater > 0.0;
@@ -35,7 +44,7 @@ PlanetHeatFlux stepPlanetHeat(Planet& planet, double midAge, double seconds,
         return w.vaporKgM2 > 0.0 || w.liquidKgM2 > 0.0 || hasIceSheet;
     };
     const double oldPotential = planet.state.mantlePotentialKelvin;
-    const double oldSurfaceE = surfaceEnthalpyJm2(planet);
+    const double oldSurfaceE = priorSurfaceEnthalpyJm2 ? *priorSurfaceEnthalpyJm2 : surfaceEnthalpyJm2(planet);
     const double oldMantleE = mantle::mantleEnthalpyJm2(oldPotential);
     const double mobileShare = localCtx.mobileLidShare;
     const double incidentWm2 = incidentShortwaveWm2(midAge);

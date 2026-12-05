@@ -75,6 +75,14 @@ bool advanceWorld(World& world, double calendarSeconds, int maxAirSteps, core::W
         while (airDone < limit && horizonSec - world.air.timeSeconds >= weather::WeatherStepSeconds) {
             auto flowCtx = planetVolcanicFlowContext(world.planet, world.geologyRevision);
             volcanism::recordVolcanicFlowWeather(world.volcanicFlows, flowCtx, world.geoSites, world.air);
+            if (!world.volcanicFlows.initialized) {
+                world.volcanicFlows.initialized = true;
+                world.volcanicFlows.solvedSeconds = world.air.timeSeconds;
+            }
+            const double flowTarget = std::min(
+                world.air.timeSeconds + weather::WeatherStepSeconds,
+                stagedGeologyCommitSeconds(world));
+            for (int guard = 0; guard < 16 && !advanceWorldVolcanicFlows(world, flowTarget, 4096).ready; ++guard) {}
             const astronomy::Instant sub{
                 .epoch = world.instant.epoch,
                 .seconds = world.air.timeSeconds,

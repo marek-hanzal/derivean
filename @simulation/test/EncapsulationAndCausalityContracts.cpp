@@ -115,6 +115,10 @@ void verifyCausalPathsMatch(const planet::World& base, double commitOffsetSec, c
     expect(planet::geologyCommitDueBefore(worker, t45),
            "geologyCommitDueBefore detects upcoming commit inside horizon");
     while (worker.air.timeSeconds + step <= commitSec) {
+        auto flowCtx = planet::planetVolcanicFlowContext(worker.planet, worker.geologyRevision);
+        volcanism::recordVolcanicFlowWeather(worker.volcanicFlows, flowCtx, worker.geoSites, worker.air);
+        const double flowTarget = std::min(worker.air.timeSeconds + step, commitSec);
+        planet::advanceWorldVolcanicFlows(worker, flowTarget, 4096);
         const astronomy::Instant sub{
             .epoch = worker.instant.epoch,
             .seconds = worker.air.timeSeconds,
@@ -688,7 +692,7 @@ void testRuntimeVolcanoHaltOceanAndRiverContracts() {
         const auto forecast = volcanism::volcanicForecast(source, world.instant.seconds);
         expect(forecast.has_value(), "staged volcano fixture produces eruption forecast");
         const auto stages = volcanism::volcanicFlowStages(forecast->event);
-        const double t0 = stages.pyroclastStartSeconds - 60.0;
+        const double t0 = stages.pyroclastStartSeconds - 960.0;
         world.instant.seconds = t0;
         world.air.timeSeconds = t0;
         world.geologyOriginSeconds = t0;
@@ -701,7 +705,7 @@ void testRuntimeVolcanoHaltOceanAndRiverContracts() {
         const double horizon = t0 + 3600.0;
         const bool firstCommit = planet::advanceWorld(world, horizon, 1);
         expect(!firstCommit && world.stagedGeology.has_value(), "maxAirSteps=1 holds staged geology pending");
-        const auto volcanic = planet::advanceWorldVolcanicFlows(world, t0 + 180.0, 1000);
+        const auto volcanic = planet::advanceWorldVolcanicFlows(world, horizon, 4000);
         const double debitDuring = pl.ledger.liveVolcanicFelsic + pl.ledger.liveVolcanicBasalt;
         const double depositDuring = volcanism::volcanicFlowDepositAt(pl.volcanicDeposits.get(), source.unitDir).pyroclastM;
         const auto committedDeposit = pl.volcanicDeposits;
@@ -746,7 +750,7 @@ void testRuntimeVolcanoHaltOceanAndRiverContracts() {
         const auto forecast = volcanism::volcanicForecast(source, world.instant.seconds);
         expect(forecast.has_value(), "ordering invariance fixture produces eruption forecast");
         const auto stages = volcanism::volcanicFlowStages(forecast->event);
-        const double t0 = stages.pyroclastStartSeconds - 60.0;
+        const double t0 = stages.pyroclastStartSeconds - 960.0;
         constexpr double GeoDtYr = 500000.0;
         world.instant.seconds = t0;
         world.air.timeSeconds = t0;
@@ -763,7 +767,7 @@ void testRuntimeVolcanoHaltOceanAndRiverContracts() {
         const auto snapBefore = planet::currentWorldSnapshot(world);
         const bool firstCommit = planet::advanceWorld(world, horizon, 1);
         expect(!firstCommit && world.stagedGeology.has_value(), "ordering fixture stages geology before eruption");
-        const auto volcanic = planet::advanceWorldVolcanicFlows(world, t0 + 180.0, 1000);
+        const auto volcanic = planet::advanceWorldVolcanicFlows(world, t0 + 1080.0, 1000);
         const auto snapAfter = planet::currentWorldSnapshot(world);
         const double liveMagmaDuring = pl.crust.magmaticCrust[siteIdx].felsic.volume;
         const double depositDuring = volcanism::volcanicFlowDepositAt(pl.volcanicDeposits.get(), source.unitDir).pyroclastM;
@@ -785,8 +789,9 @@ void testRuntimeVolcanoHaltOceanAndRiverContracts() {
         const astronomy::Instant sub{serial.instant.epoch, serial.air.timeSeconds, serial.instant.age};
         auto serialFlowCtx = planet::planetVolcanicFlowContext(serial.planet, serial.geologyRevision);
         volcanism::recordVolcanicFlowWeather(serial.volcanicFlows, serialFlowCtx, serial.geoSites, serial.air);
+        planet::advanceWorldVolcanicFlows(serial, t0 + weather::WeatherStepSeconds, 4096);
         planet::stepWorldWeather(serial.air, serial.planet, serial.geoSites, sub, weather::WeatherStepSeconds, nullptr, &serial.volcanicFlows);
-        planet::advanceWorldVolcanicFlows(serial, t0 + 180.0, 1000);
+        planet::advanceWorldVolcanicFlows(serial, t0 + 1080.0, 1000);
         const bool serialCommit = planet::advanceWorld(serial, horizon, 8);
         const bool queuedCommit = planet::advanceWorld(world, horizon, 8);
         double maxAirDelta = 0.0;
@@ -1416,9 +1421,11 @@ void testProductionAuditWiringContracts() {
     };
     const auto forecast = volcanism::volcanicForecast(source, world.instant.seconds);
     expect(forecast.has_value(), "production volcanic wiring fixture produces eruption forecast");
-    const double t0 = forecast->event.startSeconds;
+    // Align to the 12 s LavaTick grid (matching production makeWorld's 900 s / 12 s lattice).
+    const double t0 = std::floor(forecast->event.startSeconds / 12.0) * 12.0;
 
-    // (a1) Empty chamber (s == 0): production World ash emission & plume queries yield strictly 0 ash/warming.
+    // (a1) Empty chamber (s == 0): direct advanceWorld (NO manual advanceWorldVolcanicFlows) yields
+    // strictly 0 ash/warming in SpectralAir and sampleWorldVolcanicAir.
     {
         auto wEmpty = world;
         wEmpty.planet.crust.magmaticCrust.assign(n, tectonics::MagmaticCrust{});
@@ -1435,26 +1442,28 @@ void testProductionAuditWiringContracts() {
         wEmpty.volcanicFlows = volcanism::VolcanicFlowState{
             .solvedSeconds = t0, .initialized = true, .geologyRevision = wEmpty.geologyRevision};
 
-        planet::advanceWorldVolcanicFlows(wEmpty, t0 + weather::WeatherStepSeconds, 4000);
         planet::advanceWorld(wEmpty, t0 + weather::WeatherStepSeconds, 1);
         wEmpty.activeEvents.assign(1, forecast->event);
-        const double queryTime = t0 + 120.0;
+        const double queryTime = forecast->event.startSeconds + 120.0;
         const double altAboveDatum = double(*highest) + 40.0 - weather::weatherDatum(wEmpty.planet.climate);
         const auto ambient = weather::sampleAmbientSpectralAir(wEmpty.air, siteDir, altAboveDatum);
         const auto prodAir = planet::sampleWorldVolcanicAir(wEmpty, siteDir, double(*highest) + 40.0, queryTime);
         const auto undebitedAir = volcanism::sampleVolcanicSpectralAir(
             wEmpty.air, siteDir, altAboveDatum, wEmpty.activeEvents, queryTime, nullptr);
-        expect(wEmpty.air.volcanic.emittedKg == 0.0 && wEmpty.air.volcanic.puffs.empty()
+        expect(wEmpty.volcanicFlows.emittedAshKg == 0.0
+                   && wEmpty.air.volcanic.emittedKg == 0.0 && wEmpty.air.volcanic.puffs.empty()
                    && prodAir.temperature == ambient.temperature
                    && prodAir.volcanicAshOpticalDepth == 0.0
                    && undebitedAir.temperature > ambient.temperature,
-               "production World ash forcing & sampleWorldVolcanicAir obey flowState debit (s == 0 -> 0 ash/warming)",
+               "direct advanceWorld obeys flowState debit (s == 0 -> 0 ash/warming)",
                prodAir.temperature - ambient.temperature, undebitedAir.temperature - ambient.temperature);
     }
 
-    // (a2) Stocked chamber (s > 0): CO2 debit flows into planet.state.co2Bar, debited ash enters SpectralAir,
-    // (b) geology commit bumps geologyRevision & invalidates volcanic ground cache, and
-    // (e) multi-step advanceWorld weather batch records causal per-site weatherHistory.
+    // (a2) Stocked chamber (s > 0): direct advanceWorld (WITHOUT manually calling advanceWorldVolcanicFlows
+    // first!) debits volcanic flows BEFORE stepWorldWeather so ash enters SpectralAir with exact
+    // single-source mass conservation (air.volcanic.emittedKg == volcanicFlows.emittedAshKg == debited s*A),
+    // CO2 debit flows into planet.state.co2Bar, geology commit bumps geologyRevision & invalidates
+    // volcanic ground cache, and mergeVolcanicFlowWeather preserves sorted multi-step causal weatherHistory.
     {
         auto wLive = world;
         wLive.planet.crust.magmaticCrust.resize(n);
@@ -1462,6 +1471,7 @@ void testProductionAuditWiringContracts() {
         const double prevFelsic = stock.volume;
         const double prevWater = stock.water;
         const double prevCarbon = stock.carbonMol;
+        // Partially stocked pocket so s in (0, 1) tests exact scaled single-source ash conservation.
         stock = {.volume = 2.0e8, .enthalpy = 2.0e14, .water = 2.0e6, .carbonMol = 5.0e15};
         wLive.planet.ledger.initialFelsic += stock.volume - prevFelsic;
         wLive.planet.ledger.magmaticWater = planet::magmaticWaterVolume(wLive.planet);
@@ -1480,36 +1490,58 @@ void testProductionAuditWiringContracts() {
                "production planetVolcanicFlowContext wires &planet.state.co2Bar and world.geologyRevision");
 
         const double co2Before = wLive.planet.state.co2Bar;
-        const double stagesEnd = std::max(t0 + weather::WeatherStepSeconds,
-                                          volcanism::volcanicFlowStages(forecast->event).pyroclastStartSeconds + 120.0);
-        planet::advanceWorldVolcanicFlows(wLive, stagesEnd, 4000);
-        expect(wLive.volcanicFlows.debitedCarbonMol > 0.0 && wLive.planet.state.co2Bar > co2Before
-                   && wLive.volcanicFlows.regions.contains(siteCell)
-                   && !wLive.volcanicFlows.regions.at(siteCell).ground.empty(),
-               "stocked live eruption outgasses debited CO2 to planet.state.co2Bar and populates ground cache",
-               wLive.planet.state.co2Bar - co2Before, double(wLive.volcanicFlows.regions.at(siteCell).ground.size()));
-
         const uint64_t revBefore = wLive.geologyRevision;
-        // Multi-step weather batch (3 steps) + geology commit inside advanceWorld.
+        // Schedule geology commit exactly at the end of 3 pre-commit weather steps so commit
+        // invalidates the volcanic ground cache cleanly after multi-step ash emission.
         wLive.planet.nextStepYears = 500000.0;
-        const double commitDelaySec = 2.5 * weather::WeatherStepSeconds;
+        const double commitDelaySec = 3.0 * weather::WeatherStepSeconds;
         wLive.geologyOriginSeconds = t0 + commitDelaySec - wLive.planet.nextStepYears * astronomy::JulianYear;
         wLive.geologySyncedPendingYears = wLive.planet.pendingYears =
             wLive.planet.nextStepYears - commitDelaySec / astronomy::JulianYear;
         wLive.geologyOriginInitialized = true;
         wLive.stagedGeology.reset();
 
-        const bool committed = planet::advanceWorld(wLive, t0 + 3.0 * weather::WeatherStepSeconds, 8);
-        const auto histIt = wLive.volcanicFlows.weatherHistory.find(siteCell);
-        expect(committed && wLive.air.volcanic.emittedKg > 0.0
+        // Step 1 directly via advanceWorld (zero manual advanceWorldVolcanicFlows pre-call).
+        const bool preCommit = planet::advanceWorld(wLive, t0 + weather::WeatherStepSeconds, 1);
+        const double ashDebited1 = wLive.volcanicFlows.emittedAshKg;
+        const double ashAir1 = wLive.air.volcanic.emittedKg;
+        expect(!preCommit && ashDebited1 > 0.0
+                   && std::abs(ashAir1 - ashDebited1) <= 1.0e-9 * ashDebited1
+                   && wLive.volcanicFlows.debitedCarbonMol > 0.0 && wLive.planet.state.co2Bar > co2Before
+                   && wLive.volcanicFlows.regions.contains(siteCell)
+                   && !wLive.volcanicFlows.regions.at(siteCell).ground.empty(),
+               "direct advanceWorld emits debited ash with exact single-source mass conservation & outgasses CO2",
+               ashAir1, ashDebited1);
+
+        // Finish remaining 2 pre-commit steps + geological commit in a single advanceWorld call.
+        const bool committed = planet::advanceWorld(wLive, t0 + commitDelaySec, 8);
+        const double ashDebited3 = wLive.volcanicFlows.emittedAshKg;
+        const double ashAir3 = wLive.air.volcanic.emittedKg;
+        expect(committed && ashDebited3 >= ashDebited1
+                   && std::abs(ashAir3 - ashDebited3) <= 1.0e-9 * ashDebited3
                    && wLive.geologyRevision == revBefore + 1
                    && wLive.volcanicFlows.geologyRevision == wLive.geologyRevision
-                   && wLive.volcanicFlows.regions.at(siteCell).ground.empty()
-                   && histIt != wLive.volcanicFlows.weatherHistory.end() && histIt->second.size() >= 3
+                   && wLive.volcanicFlows.regions.at(siteCell).ground.empty(),
+               "multi-step advanceWorld preserves exact ash conservation and invalidates volcanic ground cache on geology commit",
+               ashAir3 - ashDebited3, double(wLive.geologyRevision));
+
+        // Verify batched async weatherHistory merge retains sorted future causal samples cleanly.
+        const double baseT = wLive.volcanicFlows.solvedSeconds;
+        std::map<int32_t, std::vector<volcanism::VolcanicFlowWeather>> asyncBatch;
+        asyncBatch[siteCell] = {
+            {286.0, 4.0, 0.0, baseT},
+            {287.5, 5.5, 1.0e-5, baseT + weather::WeatherStepSeconds},
+            {289.0, 7.0, 2.0e-5, baseT + 2.0 * weather::WeatherStepSeconds},
+        };
+        volcanism::mergeVolcanicFlowWeather(wLive.volcanicFlows, asyncBatch);
+        const auto histIt = wLive.volcanicFlows.weatherHistory.find(siteCell);
+        expect(histIt != wLive.volcanicFlows.weatherHistory.end() && histIt->second.size() >= 3
+                   && histIt->second[0].timeSeconds == baseT
                    && histIt->second[0].timeSeconds < histIt->second[1].timeSeconds
                    && histIt->second[1].timeSeconds < histIt->second[2].timeSeconds,
-               "advanceWorld emits debited ash, bumps geologyRevision & invalidates volcanic ground cache, and records multi-step weatherHistory",
-               double(wLive.geologyRevision), histIt != wLive.volcanicFlows.weatherHistory.end() ? double(histIt->second.size()) : 0.0);
+               "mergeVolcanicFlowWeather preserves sorted multi-step causal weather history for volcanic flows",
+               histIt != wLive.volcanicFlows.weatherHistory.end() ? double(histIt->second.size()) : 0.0,
+               histIt != wLive.volcanicFlows.weatherHistory.end() ? histIt->second[0].timeSeconds : -1.0);
     }
 }
 

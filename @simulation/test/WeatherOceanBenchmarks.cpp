@@ -2,15 +2,18 @@
 // and @simulation/src/water/ (Wave 2).
 // Locks Peixoto & Oort (1992) 3-cell wind belts, hydrostatic scale height, North (1975) / Flannery (1984),
 // Millero (1978), Gaspar & Ponte (1997) inverse barometer, and Pierson-Moskowitz (1964) / JONSWAP (1973).
+#include "astronomy/constant/DeepTime.hpp"
 #include "astronomy/fn/Sky.hpp"
 #include "core/fn/Exact.hpp"
 #include "geometry/constant/Sphere.hpp"
 #include "geometry/fn/Frame.hpp"
+#include "glaciology/constant/Ice.hpp"
 #include "ocean/constant/SeaLevel.hpp"
 #include "ocean/fn/Ocean.hpp"
 #include "physics/constant/Earth.hpp"
 #include "physics/constant/Water.hpp"
 #include "planet/fn/Planet.hpp"
+#include "planet/fn/PlanetEvolution.hpp"
 #include "planet/fn/PlanetHeat.hpp"
 #include "planet/fn/SurfaceContext.hpp"
 #include "planet/fn/WorldQuery.hpp"
@@ -226,6 +229,106 @@ void checkPlanetaryEnthalpyPhaseAndIceSheetLatentHeat() {
     const double expectedWarmPerM3J = (radiation::IceFusionJkg + hLiq288) * 1000.0;
     requireNear(warmMeltPerM3J, expectedWarmPerM3J, 1.0e-9,
                 "Melting 1 m³ continental ice sheet into 288 K ocean costs exact L_f + meltwater sensible heat");
+
+    // 3. Production stepPlanetaryState regression: real continental ice-sheet melt inside
+    //    stepPlanetaryState must draw exact fusion + meltwater enthalpy from the planetary heat
+    //    budget (cooling surfaceKelvin relative to an identical ice-free control by exact
+    //    dH_melt / C_eff) and must NEVER double-count on the subsequent substep.
+    {
+        planet::Planet base = planet::evolvePlanet(42, 0.0, grid::PlanetaryGridSpec::fromLevels(2, 2, 4));
+        const auto& g = *base.grid;
+        const size_t n = size_t(g.cells);
+        base.time = astronomy::PresentAge;
+        base.state.magmaOceanClosed = true;
+        base.state.co2Bar = 4.0e-4;
+        base.state.oxygenBar = 0.21;
+        base.state.surfacePressurePa = 101325.0;
+        base.state.boilingKelvin = 373.15;
+        base.state.mantlePotentialKelvin = 1600.0;
+        base.state.coreKelvin = 4000.0;
+        base.state.lithosphereM = 1.0e5;
+        base.state.heatPipeFlux = 0.0;
+        base.state.magmaExtractionFlux = 0.0;
+        base.state.volcanicExtrusionKgM2s = 0.0;
+        base.climate.surfaceKelvin = 285.0;
+        base.climate.temperature.assign(n, 285.0f);
+        base.climate.precipitation.assign(n, 0.0f);
+        base.topography.elevation.assign(n, 100.0f);
+        base.topography.elevation[0] = -4000.0f;
+        base.ocean.seaLevel = 0.0;
+        base.ocean.oceanWet.assign(n, 0);
+        base.ocean.oceanWet[0] = 1;
+        base.ocean.oceanMask.assign(n, 0.0f);
+        base.ocean.oceanMask[0] = 1.0f;
+        base.ocean.seaSurfaceTemp.assign(n, 285.0f);
+        base.ocean.seaIce.assign(n, 0.0f);
+        base.ocean.salinity = 35.0;
+        base.hydrology.freshwaterLevel.assign(n, ocean::DryWaterLevel);
+        base.hydrology.freshwaterCellM3.assign(n, 0.0);
+        base.hydrology.freshwaterVolume = 0.0;
+        base.ledger.dissolvedWater = base.ledger.trappedWater = base.ledger.boundWater =
+            base.ledger.slabWater = base.ledger.magmaticWater = base.ledger.escapedWater = 0.0;
+
+        constexpr double TotalWaterM3 = 1.35e18;
+        base.ledger.waterInventory = TotalWaterM3;
+
+        planet::Planet control = base;
+        control.ledger.iceSheetWater = 0.0;
+        control.ice.thicknessM.assign(n, 0.0f);
+        control.ocean.surfaceWater = TotalWaterM3;
+        control.ocean.marineCellM3.assign(n, 0.0);
+        control.ocean.marineCellM3[0] = TotalWaterM3;
+        control.ledger.oceanSaltKg = 35.0 * TotalWaterM3;
+
+        planet::Planet melting = base;
+        melting.ice.thicknessM.assign(n, 0.0f);
+        double initIceWaterM3 = 0.0;
+        for (size_t i = 1; i < n; ++i) {
+            melting.ice.thicknessM[i] = 5.0f;
+            initIceWaterM3 += double(melting.ice.thicknessM[i]) * g.area[i] * glaciology::IceToWaterRatio;
+        }
+        melting.ledger.iceSheetWater = initIceWaterM3;
+        melting.ocean.surfaceWater = TotalWaterM3 - initIceWaterM3;
+        melting.ocean.marineCellM3.assign(n, 0.0);
+        melting.ocean.marineCellM3[0] = melting.ocean.surfaceWater;
+        melting.ledger.oceanSaltKg = 35.0 * melting.ocean.surfaceWater;
+
+        const double eBeforeCtrl = planet::surfaceEnthalpyJm2(control);
+        const double eBeforeMelt = planet::surfaceEnthalpyJm2(melting);
+        // Short 1-year step so radiative damping (lambda * dt / C_eff ~ 0.5%) is negligible and
+        // surfaceKelvin drops directly by dH_melt / C_eff.
+        planet::stepPlanetaryState(control, 1.0);
+        planet::stepPlanetaryState(melting, 1.0);
+
+        const double meltedM3 = initIceWaterM3 - melting.ledger.iceSheetWater;
+        require(meltedM3 > 0.99 * initIceWaterM3 && melting.ledger.iceSheetWater == 0.0,
+                "Production stepPlanetaryState melts the warm continental ice sheet completely");
+        const double deltaMKgM2 = meltedM3 * toKgM2;
+        const double hLiq285 = radiation::waterVaporisationHeat(radiation::WaterTripleKelvin)
+            + 2000.0 * (285.0 - radiation::WaterTripleKelvin) - radiation::waterVaporisationHeat(285.0);
+        const double expectedLatentJm2 = deltaMKgM2 * (radiation::IceFusionJkg + hLiq285);
+        requireNear(eBeforeCtrl - eBeforeMelt, expectedLatentJm2, 1.0e-9,
+                    "Initial enthalpy deficit equals exact L_f + meltwater sensible heat of melted ice");
+
+        // Effective planetary heat capacity C_eff = dE/dT evaluated at the post-melt state.
+        planet::Planet probeHi = control, probeLo = control;
+        probeHi.climate.surfaceKelvin += 0.1;
+        probeLo.climate.surfaceKelvin -= 0.1;
+        const double cEffJm2K = (planet::surfaceEnthalpyJm2(probeHi) - planet::surfaceEnthalpyJm2(probeLo)) / 0.2;
+        const double gotDropK = control.climate.surfaceKelvin - melting.climate.surfaceKelvin;
+        const double expectedDropK = expectedLatentJm2 / cEffJm2K;
+        require(gotDropK > 0.0, "Ice-sheet melt cools surfaceKelvin relative to identical ice-free control");
+        requireNear(gotDropK, expectedDropK, 2.0e-2,
+                    "Production stepPlanetaryState ice-sheet melt cools surfaceKelvin by exact dH_melt / C_eff");
+
+        // Subsequent substep with zero further melt must NEVER double-count latent heat:
+        // radiative feedback strictly narrows the temperature gap toward equilibrium.
+        planet::stepPlanetaryState(control, 1.0);
+        planet::stepPlanetaryState(melting, 1.0);
+        const double nextDropK = control.climate.surfaceKelvin - melting.climate.surfaceKelvin;
+        require(nextDropK > 0.0 && nextDropK < gotDropK,
+                "Subsequent substep relaxes radiatively without double-counting glacial melt enthalpy");
+    }
 }
 
 void checkWeatherLatentHeatingLakeCoherenceAndMagmaticSync() {

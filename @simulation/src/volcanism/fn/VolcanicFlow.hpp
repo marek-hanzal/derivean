@@ -24,6 +24,11 @@ void recordVolcanicFlowWeather(VolcanicFlowState& state, const VolcanicFlowConte
                                std::span<const seismology::GeoSite> sites,
                                const weather::SpectralAir& air);
 
+// Merges timestamped causal weather samples captured during a batched async weather run into
+// `state.weatherHistory`, preserving sorted order and pruning samples superseded by `solvedSeconds`.
+void mergeVolcanicFlowWeather(VolcanicFlowState& state,
+                              const std::map<int32_t, std::vector<VolcanicFlowWeather>>& history);
+
 VolcanicFlowUpdate advanceVolcanicFlows(VolcanicFlowState& state, VolcanicFlowContext& ctx,
                                         std::span<const seismology::GeoSite> sites,
                                         double targetSeconds, int maxQuanta = 128,

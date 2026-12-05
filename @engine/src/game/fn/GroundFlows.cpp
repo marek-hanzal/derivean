@@ -67,9 +67,13 @@ void integrate(Game& game) {
     GroundFlows& state = game.groundFlows;
     const auto deadline = Clock::now() + SolverBudget;
     state.solverReady = false;
-    // Never integrate live volcanism past a pending staged geological commit boundary, so
+    // Never integrate live volcanism past a pending or imminent geological commit boundary, so
     // post-commit eruptions cannot leak into the pre-commit planet before geology commits.
-    const double maxTarget = std::min(game.calendar.seconds, planet::stagedGeologyCommitSeconds(game.nature.sphere));
+    const double maxTarget = std::min({
+        game.calendar.seconds,
+        planet::stagedGeologyCommitSeconds(game.nature.sphere),
+        planet::safeAsyncWeatherHorizonSeconds(game.nature.sphere, game.calendar.seconds),
+    });
     for (int remaining = MaxQuantaPerFrame; remaining > 0;) {
         // A placement made while the flow solver is catching up needs exactly the heat
         // accumulated on that date, before advancing over subsequent contact.

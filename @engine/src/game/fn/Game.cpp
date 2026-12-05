@@ -1,4 +1,4 @@
-// Cohesive real-time game loop & floating-origin ENU world session coordinator (918 lines).
+// Cohesive real-time game loop & floating-origin ENU world session coordinator (1007 lines).
 #include "game/fn/DebrisSplash.hpp"
 #include "planet/fn/WorldSnapshot.hpp"
 #include "terrain/fn/Terrain.hpp"
@@ -17,6 +17,7 @@
 #include "weather/fn/SpectralAir.hpp"
 #include "planet/fn/WorldQuery.hpp"
 #include "volcanism/fn/VolcanicAsh.hpp"
+#include "volcanism/fn/VolcanicFlow.hpp"
 #include "water/fn/CoastalWaves.hpp"
 #include "water/type/WaterTransfer.hpp"
 
@@ -699,8 +700,7 @@ Frame advance(Game& game, const Command& command) {
         for (auto& res : done) {
             if (res.ticket == game.airJobs.tickets) {
                 game.airJobs.inFlight = false;
-                if (res.baseGeologyRevision == game.nature.sphere.snapshotRevision
-                    && res.baseGeologyRevision == game.nature.planetSnapshotRevision
+                if (res.baseGeologyRevision == game.nature.sphere.geologyRevision
                     && res.air.timeSeconds <= preCollectSafeHorizon) {
                     latest = std::move(res);
                 }
@@ -708,6 +708,8 @@ Frame advance(Game& game, const Command& command) {
         }
         if (latest) {
             game.nature.sphere.air = std::move(latest->air);
+            volcanism::mergeVolcanicFlowWeather(
+                game.nature.sphere.volcanicFlows, latest->volcanicWeatherHistory);
             game.nature.publishAirSnapshot();
             game.pendingGlobalWeatherAirTime = game.nature.sphere.air.timeSeconds;
             game.pendingGlobalWeather = std::move(latest->globalWeather);
@@ -718,10 +720,12 @@ Frame advance(Game& game, const Command& command) {
                         && planet::geologyCommitDueBefore(game.nature.sphere, game.calendar.seconds);
     const bool syncAirDue = commitDue || frame.timeJumped || game.weatherMapAirTime < -1e17 || !game.nature.bgCrew()
                          || !game.nature.planetSnapshot
-                         || game.nature.planetSnapshotRevision != game.nature.sphere.snapshotRevision
                          || !game.airJobs.finished;
     core::Workers* syncWorkers = game.nature.crew ? &*game.nature.crew : nullptr;
     bool geologyChanged = false;
+    bool groundFlowsAdvanced = false;
+    const auto* preAdvanceDeposits = planet::activeVolcanicDeposits(game.nature.sphere);
+    const uint64_t preAdvanceDepositRev = preAdvanceDeposits ? preAdvanceDeposits->revision : 0;
     if (syncAirDue) {
         ++game.airJobs.tickets;
         game.airJobs.inFlight = false;
@@ -737,31 +741,82 @@ Frame advance(Game& game, const Command& command) {
             game.pendingGlobalWeather.reset();
             planet::advanceWorld(game.nature.sphere, game.calendar.seconds, 8, syncWorkers);
             game.nature.publishAirSnapshot();
-        } else if (!game.airJobs.inFlight) {
-            const double safeTargetSec = std::min(
-                game.calendar.seconds,
-                planet::safeAsyncWeatherHorizonSeconds(game.nature.sphere, game.calendar.seconds));
-            if ((safeTargetSec - game.nature.sphere.air.timeSeconds) >= weather::WeatherStepSeconds) {
-                const uint64_t ticket = ++game.airJobs.tickets;
-                const uint64_t baseGeoRev = game.nature.planetSnapshotRevision;
-                const double targetSec = safeTargetSec;
-                const astronomy::Instant baseInstant = game.nature.sphere.instant;
-                auto planetSnap = game.nature.planetSnapshot;
-                auto airCopy = std::make_shared<weather::SpectralAir>(game.nature.sphere.air);
-                auto geoSites = game.nature.sphere.geoSites;
-                volcanism::VolcanicFlowState ashSnap{.ashDebits = game.nature.sphere.volcanicFlows.ashDebits};
-                auto mailbox = game.airJobs.finished;
-                game.airJobs.inFlight = true;
-                game.nature.bgCrew()->submit([ticket, baseGeoRev, targetSec, baseInstant, planetSnap = std::move(planetSnap),
-                                              airCopy = std::move(airCopy), geoSites = std::move(geoSites),
-                                              ashSnap = std::move(ashSnap), mailbox = std::move(mailbox)]() mutable {
-                    for (int done = 0; done < 8 && (targetSec - airCopy->timeSeconds) >= weather::WeatherStepSeconds; ++done) {
-                        const astronomy::Instant sub{.epoch = baseInstant.epoch, .seconds = airCopy->timeSeconds, .age = baseInstant.age};
-                        planet::stepWorldWeather(*airCopy, *planetSnap, geoSites, sub, weather::WeatherStepSeconds, nullptr, &ashSnap);
+        } else {
+            // Advance live volcanic flows BEFORE dispatching async weather so ashDebits cover
+            // every weather step window [t0, t0 + WeatherStepSeconds] before stepWorldWeather runs.
+            advanceGroundFlows(game);
+            groundFlowsAdvanced = true;
+            if (!game.airJobs.inFlight) {
+                const double safeTargetSec = std::min(
+                    game.calendar.seconds,
+                    planet::safeAsyncWeatherHorizonSeconds(game.nature.sphere, game.calendar.seconds));
+                const double debitedTargetSec = game.nature.sphere.volcanicFlows.initialized
+                    ? std::min(safeTargetSec, game.nature.sphere.volcanicFlows.solvedSeconds)
+                    : safeTargetSec;
+                if ((debitedTargetSec - game.nature.sphere.air.timeSeconds) >= weather::WeatherStepSeconds) {
+                    if (game.nature.planetSnapshotRevision != game.nature.sphere.snapshotRevision) {
+                        game.nature.publishPlanetSnapshot();
                     }
-                    GlobalWeatherMap gw = packGlobalWeatherSnapshot(*airCopy);
-                    mailbox->post(AirJobResult{ticket, baseGeoRev, std::move(*airCopy), std::move(gw)});
-                }, -6);
+                    const uint64_t ticket = ++game.airJobs.tickets;
+                    const uint64_t baseGeoRev = game.nature.sphere.geologyRevision;
+                    const double targetSec = debitedTargetSec;
+                    const astronomy::Instant baseInstant = game.nature.sphere.instant;
+                    auto planetSnap = game.nature.planetSnapshot;
+                    auto airCopy = std::make_shared<weather::SpectralAir>(game.nature.sphere.air);
+                    auto geoSites = game.nature.sphere.geoSites;
+                    volcanism::VolcanicFlowState ashSnap{.ashDebits = game.nature.sphere.volcanicFlows.ashDebits};
+                    std::vector<std::pair<int32_t, geometry::Vec3>> weatherTargets;
+                    weatherTargets.reserve(geoSites.size() + game.nature.sphere.volcanicFlows.regions.size());
+                    auto addTarget = [&](int32_t cell, geometry::Vec3 dir) {
+                        for (const auto& t : weatherTargets) if (t.first == cell) return;
+                        weatherTargets.emplace_back(cell, dir);
+                    };
+                    for (const auto& site : geoSites) {
+                        if (site.kind == seismology::GeoEventKind::Eruption && !site.submarine) {
+                            addTarget(site.cell, site.unitDir);
+                        }
+                    }
+                    for (const auto& [siteId, region] : game.nature.sphere.volcanicFlows.regions) {
+                        addTarget(siteId, region.anchor.up);
+                    }
+                    auto mailbox = game.airJobs.finished;
+                    game.airJobs.inFlight = true;
+                    game.nature.bgCrew()->submit([ticket, baseGeoRev, targetSec, baseInstant, planetSnap = std::move(planetSnap),
+                                                  airCopy = std::move(airCopy), geoSites = std::move(geoSites),
+                                                  ashSnap = std::move(ashSnap), weatherTargets = std::move(weatherTargets),
+                                                  mailbox = std::move(mailbox)]() mutable {
+                        const double datumM = planet::planetMeta(*planetSnap).weatherDatumM;
+                        std::vector<double> altAboveDatum;
+                        altAboveDatum.reserve(weatherTargets.size());
+                        for (const auto& [siteId, dir] : weatherTargets) {
+                            (void)siteId;
+                            const double groundM = planet::samplePlanetTerrain(
+                                *planetSnap, dir, nullptr, volcanism::VolcanicFlowCellM).ground;
+                            altAboveDatum.push_back(groundM - datumM);
+                        }
+                        std::map<int32_t, std::vector<volcanism::VolcanicFlowWeather>> weatherHistory;
+                        auto captureWeather = [&]() {
+                            if (airCopy->basis.nLat <= 0) return;
+                            for (size_t i = 0; i < weatherTargets.size(); ++i) {
+                                const auto ambient = weather::sampleAmbientSpectralAir(
+                                    *airCopy, weatherTargets[i].second, altAboveDatum[i]);
+                                weatherHistory[weatherTargets[i].first].push_back({
+                                    ambient.temperature,
+                                    length(ambient.wind),
+                                    ambient.precipitation * (1.0 - ambient.snowShare),
+                                    airCopy->timeSeconds});
+                            }
+                        };
+                        for (int done = 0; done < 8 && (targetSec - airCopy->timeSeconds) >= weather::WeatherStepSeconds; ++done) {
+                            captureWeather();
+                            const astronomy::Instant sub{.epoch = baseInstant.epoch, .seconds = airCopy->timeSeconds, .age = baseInstant.age};
+                            planet::stepWorldWeather(*airCopy, *planetSnap, geoSites, sub, weather::WeatherStepSeconds, nullptr, &ashSnap);
+                        }
+                        captureWeather();
+                        GlobalWeatherMap gw = packGlobalWeatherSnapshot(*airCopy);
+                        mailbox->post(AirJobResult{ticket, baseGeoRev, std::move(*airCopy), std::move(gw), std::move(weatherHistory)});
+                    }, -6);
+                }
             }
         }
     }
@@ -771,8 +826,23 @@ Frame advance(Game& game, const Command& command) {
         game.nature.publishPlanetSnapshot();
         ++game.anchorEpoch;
         reanchorLoadedFrame(game, prevAnchor, frame);
+    } else if (!groundFlowsAdvanced) {
+        const auto* postAdvanceDeposits = planet::activeVolcanicDeposits(game.nature.sphere);
+        const uint64_t postAdvanceDepositRev = postAdvanceDeposits ? postAdvanceDeposits->revision : 0;
+        if (postAdvanceDepositRev != preAdvanceDepositRev) {
+            constexpr double FullRegionRadiusM = volcanism::VolcanicFlowCellM * double(volcanism::VolcanicFlowHalfCells);
+            for (const auto& [siteId, region] : game.nature.sphere.volcanicFlows.regions) {
+                (void)siteId;
+                game.groundFlows.pending.push_back({region.anchor.up, FullRegionRadiusM});
+            }
+        }
+        if (game.nature.planetSnapshotRevision != game.nature.sphere.snapshotRevision) {
+            game.nature.publishPlanetSnapshot();
+        }
     }
-    advanceGroundFlows(game);
+    if (!groundFlowsAdvanced) {
+        advanceGroundFlows(game);
+    }
     if (command.active && command.fly) {
         game.flying = !game.flying;
         if (!game.flying) game.physics.returnPlayer(game.physics.feet());
