@@ -28,29 +28,24 @@
 namespace derivean::planet {
 namespace {
 
-void syncGeologyClock(World& world, double refSeconds) noexcept {
-    if (!world.geologyOriginInitialized || world.planet.pendingYears != world.geologySyncedPendingYears) {
-        world.geologyOriginSeconds = refSeconds - world.planet.pendingYears * astronomy::JulianYear;
-        world.geologySyncedPendingYears = world.planet.pendingYears;
-        world.geologyOriginInitialized = true;
-    }
-}
-
-void refreshGeoEvents(World& world) {
+void refreshInitialGeoEvents(World& world) {
     const double now = world.instant.seconds;
     world.activeEvents = activeWorldGeoEvents(world.planet, world.geoSites, now);
     world.visibleEruptions.clear();
-    volcanism::appendEruptions(world.geoSites, now - volcanism::VolcanicColumnTailSeconds, std::nextafter(now, now + 1.0), world.visibleEruptions);
+    volcanism::appendEruptions(world.geoSites, now - volcanism::VolcanicColumnTailSeconds,
+                               std::nextafter(now, now + 1.0), world.visibleEruptions);
     if (world.planet.volcanicDeposits) {
         for (auto& event : world.activeEvents)
-            if (event.kind == seismology::GeoEventKind::Eruption) event.ventElevationM = volcanism::volcanicMouthElevation(world.planet.volcanicDeposits.get(), event);
-        for (auto& event : world.visibleEruptions) event.ventElevationM = volcanism::volcanicMouthElevation(world.planet.volcanicDeposits.get(), event);
+            if (event.kind == seismology::GeoEventKind::Eruption)
+                event.ventElevationM = volcanism::volcanicMouthElevation(world.planet.volcanicDeposits.get(), event);
+        for (auto& event : world.visibleEruptions)
+            event.ventElevationM = volcanism::volcanicMouthElevation(world.planet.volcanicDeposits.get(), event);
     }
 }
 
-void refreshTsunamis(World& world, bool bathymetryChanged = false) {
+void refreshInitialTsunamis(World& world) {
     const double now = world.instant.seconds;
-    if (!tsunami::tsunamiCatalogueDue(world.tsunamis, now, bathymetryChanged)) return;
+    if (!tsunami::tsunamiCatalogueDue(world.tsunamis, now, false)) return;
     const auto catalog = seismology::recentTsunamiSources(
         world.planet.seed, world.geoSites,
         now + tsunami::TsunamiCatalogueStepSeconds,
@@ -59,10 +54,38 @@ void refreshTsunamis(World& world, bool bathymetryChanged = false) {
     events.reserve(catalog.size());
     for (const auto& ev : catalog) events.push_back({ev.id, ev.startSeconds, ev.magnitude, ev.cell});
     tsunami::updateTsunamis(world.tsunamis, world.planet.grid.get(), world.planet.ocean,
-                            world.planet.topography.elevation, now, events, bathymetryChanged);
+                            world.planet.topography.elevation, now, events, false);
 }
 
 } // namespace
+
+void syncGeologyClock(World& world, double refSeconds) noexcept {
+    if (!world.geologyOriginInitialized || world.planet.pendingYears != world.geologySyncedPendingYears) {
+        world.geologyOriginSeconds = refSeconds - world.planet.pendingYears * astronomy::JulianYear;
+        world.geologySyncedPendingYears = world.planet.pendingYears;
+        world.geologyOriginInitialized = true;
+        world.stagedGeology.reset();
+    }
+    if (world.stagedGeology.has_value()
+        && (world.stagedGeology->originSeconds != world.geologyOriginSeconds
+            || world.stagedGeology->nominalStepYears != world.planet.nextStepYears
+            || world.geologyHalted)) {
+        world.stagedGeology.reset();
+    }
+}
+
+double earliestPossibleCommitYears(const Planet& planet, double nominalDtYears) noexcept {
+    if (!(nominalDtYears > 0.0)) return 0.0;
+    const double minDt = std::max(1.0e-6, planet.geologyPolicy.minDtYears);
+    const int maxHalvings = std::max(0, planet.geologyPolicy.maxRetryHalvings);
+    double dt = nominalDtYears;
+    for (int i = 0; i < maxHalvings; ++i) {
+        const double half = 0.5 * dt;
+        if (half < minDt) break;
+        dt = half;
+    }
+    return dt;
+}
 
 void stepWorldWeather(weather::SpectralAir& air, const Planet& planet,
                       const std::vector<seismology::GeoSite>& geoSites,
@@ -106,9 +129,9 @@ World makeWorld(Planet geology, double ageYears, int spectralT, core::Workers* w
     world.previousGeologyTimeYears = world.planet.time;
     world.snapshotRevision = 1;
     world.sky = astronomy::skyAt(world.instant);
-    refreshGeoEvents(world);
+    refreshInitialGeoEvents(world);
     world.activeImpacts = impacts::activeImpactEvents(planetImpactView(world.planet), world.instant.seconds);
-    refreshTsunamis(world);
+    refreshInitialTsunamis(world);
     applyWorldSnapshotBlocks(world, prepareWorldSnapshotBlocks(world.planet, world.snapshotRevision));
     return world;
 }
@@ -116,12 +139,17 @@ World makeWorld(Planet geology, double ageYears, int spectralT, core::Workers* w
 void resetGeologyHalt(World& world) noexcept {
     world.geologyHalted = false;
     world.geologyHaltReason = GeologyFailureReason::None;
+    world.stagedGeology.reset();
 }
 
 double nextGeologyCommitSeconds(World& world, double horizonSeconds) {
     if (world.geologyHalted || !std::isfinite(horizonSeconds)) return std::numeric_limits<double>::infinity();
     const double target = std::max(world.instant.seconds, horizonSeconds);
     syncGeologyClock(world, world.instant.seconds);
+    if (world.stagedGeology.has_value()) {
+        const double commitSec = world.stagedGeology->actualCommitSeconds;
+        return commitSec <= target ? commitSec : std::numeric_limits<double>::infinity();
+    }
     const double targetYears = world.planet.time
         + std::max(0.0, (target - world.geologyOriginSeconds) / astronomy::JulianYear);
     const double nextStepYears = ensureNextGeologyStepYears(world.planet, targetYears, nullptr);
@@ -130,117 +158,37 @@ double nextGeologyCommitSeconds(World& world, double horizonSeconds) {
     return commitSec <= target ? commitSec : std::numeric_limits<double>::infinity();
 }
 
-bool geologyCommitDueBefore(World& world, double calendarSeconds) {
-    return std::isfinite(nextGeologyCommitSeconds(world, calendarSeconds));
+double safeAsyncWeatherHorizonSeconds(World& world, double horizonSeconds) {
+    if (world.geologyHalted || !std::isfinite(horizonSeconds)) return std::numeric_limits<double>::infinity();
+    const double target = std::max(world.instant.seconds, horizonSeconds);
+    syncGeologyClock(world, world.instant.seconds);
+    if (world.stagedGeology.has_value()) {
+        return world.stagedGeology->actualCommitSeconds;
+    }
+    double nextStepYears = world.planet.nextStepYears;
+    if (!(nextStepYears > 0.0)) {
+        const double elapsedYears = std::max(0.0, (target - world.geologyOriginSeconds) / astronomy::JulianYear);
+        const int halvings = std::clamp(world.planet.geologyPolicy.maxRetryHalvings, 0, 10);
+        const double probeYears = world.planet.time + elapsedYears * double(1ULL << halvings);
+        nextStepYears = ensureNextGeologyStepYears(world.planet, probeYears, nullptr);
+    }
+    if (!(nextStepYears > 0.0)) return std::numeric_limits<double>::infinity();
+    return world.geologyOriginSeconds + earliestPossibleCommitYears(world.planet, nextStepYears) * astronomy::JulianYear;
 }
 
-bool advanceWorld(World& world, double calendarSeconds, int maxAirSteps, core::Workers* workers) {
-    if (!std::isfinite(calendarSeconds)) return false;
-    constexpr double SecondsPerYear = astronomy::JulianYear;
-    const double prev = world.instant.seconds;
-    const double target = std::max(prev, calendarSeconds);
-    syncGeologyClock(world, prev);
-    world.instant.seconds = target;
-
-    const int limit = std::max(0, maxAirSteps);
-    int airDone = 0;
-    bool geologyChanged = false;
-    bool deferredGeology = false;
-    bool geologyFailed = false;
-
-    auto stepAirUpTo = [&](double horizonSec) {
-        while (airDone < limit && horizonSec - world.air.timeSeconds >= weather::WeatherStepSeconds) {
-            const astronomy::Instant sub{
-                .epoch = world.instant.epoch,
-                .seconds = world.air.timeSeconds,
-                .age = world.instant.age};
-            stepWorldWeather(world.air, world.planet, world.geoSites, sub, weather::WeatherStepSeconds, workers);
-            ++airDone;
-        }
-    };
-
-    // Split calendar advances cleanly at every geological commit boundary so every pre-commit
-    // weather interval evaluates on the pre-commit surface across smooth, jumped, throttled,
-    // and live dt/2 retry-halved runs. Stage the geological step first on a trial copy to
-    // discover the actual committedDt before advancing pre-commit weather.
-    while (!world.geologyHalted) {
-        const double savedNextStepYears = world.planet.nextStepYears;
-        const double targetYears = world.planet.time
-            + std::max(0.0, (target - world.geologyOriginSeconds) / SecondsPerYear);
-        const double nextStepYears = ensureNextGeologyStepYears(world.planet, targetYears, workers);
-        if (nextStepYears <= 0.0) break;
-        const double nominalCommitSec = world.geologyOriginSeconds + nextStepYears * SecondsPerYear;
-        if (nominalCommitSec > target) break;
-
-        Planet staged;
-        GeologyStepStatus status{};
-        const double committedYears = stageSingleGeologyStep(world.planet, staged, status, workers, limit > 0);
-        if (committedYears <= 0.0) {
-            world.planet.lastGeologyStatus = status;
-            world.lastGeologyStatus = status;
-            if (!status.committed) {
-                world.planet.nextStepYears = savedNextStepYears;
-                geologyFailed = true;
-                if (status.reason != GeologyFailureReason::Cancelled) {
-                    world.geologyHalted = true;
-                    world.geologyHaltReason = status.reason;
-                }
-            }
-            break;
-        }
-
-        const double actualCommitSec = world.geologyOriginSeconds + committedYears * SecondsPerYear;
-        if (limit > 0) {
-            stepAirUpTo(actualCommitSec);
-            if (actualCommitSec - world.air.timeSeconds >= weather::WeatherStepSeconds) {
-                deferredGeology = true;
-                break;
-            }
-        }
-
-        const uint64_t nextRev = world.snapshotRevision + 1;
-        StagedSnapshotBlocks stagedBlocks = limit > 0
-            ? prepareWorldSnapshotBlocks(staged, nextRev) : StagedSnapshotBlocks{};
-        const double prevGeoTime = world.planet.time;
-        std::swap(world.planet, staged);
-        world.lastGeologyStatus = world.planet.lastGeologyStatus;
-        world.previousGeologyTimeYears = prevGeoTime;
-        world.geologyOriginSeconds += committedYears * SecondsPerYear;
-        world.geologySyncedPendingYears = 0.0;
-        world.instant.age = world.planet.time;
-        world.snapshotRevision = nextRev;
-        if (limit > 0) {
-            applyWorldSnapshotBlocks(world, std::move(stagedBlocks));
-            weather::syncSpectralAirSurface(world.air, planetSpectralAirContext(world.planet));
-            world.geoSites = extractWorldGeoSites(world.planet);
-        }
-        geologyChanged = true;
+bool geologyCommitDueBefore(World& world, double calendarSeconds) {
+    if (world.geologyHalted || !std::isfinite(calendarSeconds)) return false;
+    const double target = std::max(world.instant.seconds, calendarSeconds);
+    syncGeologyClock(world, world.instant.seconds);
+    if (world.stagedGeology.has_value()) {
+        return world.stagedGeology->actualCommitSeconds <= target;
     }
-
-    if (geologyChanged && limit == 0) {
-        publishSurfaceInternal(world.planet, workers);
-        applyWorldSnapshotBlocks(world, prepareWorldSnapshotBlocks(world.planet, world.snapshotRevision));
-        weather::syncSpectralAirSurface(world.air, planetSpectralAirContext(world.planet));
-        world.geoSites = extractWorldGeoSites(world.planet);
-    }
-
-    if (geologyFailed || world.geologyHalted) {
-        // Retain last valid committed geology untouched while allowing live weather to continue
-        // safely against the committed surface without partial geological mutation.
-        if (limit > 0) stepAirUpTo(target);
-    } else if (!deferredGeology) {
-        world.planet.pendingYears = std::max(0.0, (target - world.geologyOriginSeconds) / SecondsPerYear);
-        world.geologySyncedPendingYears = world.planet.pendingYears;
-        if (limit > 0) stepAirUpTo(target);
-    } else {
-        world.planet.pendingYears = world.geologySyncedPendingYears;
-    }
-
-    world.sky = astronomy::skyAt(world.instant);
-    refreshGeoEvents(world);
-    world.activeImpacts = impacts::activeImpactEvents(planetImpactView(world.planet), world.instant.seconds);
-    refreshTsunamis(world, geologyChanged);
-    return geologyChanged;
+    const double safeHorizon = safeAsyncWeatherHorizonSeconds(world, target);
+    if (safeHorizon > target) return false;
+    const double nominalSec = world.planet.nextStepYears > 0.0
+        ? world.geologyOriginSeconds + world.planet.nextStepYears * astronomy::JulianYear
+        : std::numeric_limits<double>::infinity();
+    return nominalSec <= target || (target - world.air.timeSeconds) >= weather::WeatherStepSeconds;
 }
 
 } // namespace derivean::planet

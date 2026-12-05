@@ -12,9 +12,22 @@
 
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <vector>
 
 namespace derivean::planet {
+
+// Persisted staged geological commit held across maxAirSteps-limited frames so pre-commit weather
+// catches up to the exact discovered commit boundary without discarding or re-running geology.
+struct StagedGeologyCommit {
+    double originSeconds{};
+    double nominalStepYears{};
+    double committedDtYears{};
+    double actualCommitSeconds{};
+    bool surfacePublished{};
+    Planet stagedPlanet;
+    StagedSnapshotBlocks stagedBlocks;
+};
 
 // Unified planetary world state: icosahedral dual Voronoi planet + pure spectral Y_lm atmosphere
 // + S^2 astronomical Earth-Sun-Moon geometry + live seismic/volcanic geodynamics.
@@ -43,7 +56,9 @@ struct World {
     std::shared_ptr<const MaterialMemoryBlock> cachedMaterialMemory;
     std::shared_ptr<const StructuralMemoryBlock> cachedStructuralMemory;
     std::shared_ptr<const ProcessMemoryBlock> cachedProcessMemory;
+    std::shared_ptr<const ProcessMemoryBlock> cachedIntervalMeanProcessMemory;
     std::shared_ptr<const std::vector<RiverCrossingContract>> cachedRiverCrossings;
+    std::optional<StagedGeologyCommit> stagedGeology;
 };
 
 } // namespace derivean::planet

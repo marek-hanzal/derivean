@@ -689,14 +689,18 @@ Frame advance(Game& game, const Command& command) {
     frame.timeJumped = turnCalendar(game, command);
 
     // Collect any completed background T42 atmospheric & global-weather atlas step before advancing.
-    // Enforce (ticket, baseGeologyRevision) fence so stale pre-commit weather jobs are cleanly discarded.
+    // Enforce (ticket, baseGeologyRevision, safeHorizon) fence so stale or boundary-crossing
+    // pre-commit weather jobs are cleanly discarded.
+    const double preCollectSafeHorizon = planet::safeAsyncWeatherHorizonSeconds(
+        game.nature.sphere, game.calendar.seconds);
     if (game.airJobs.finished) {
         auto done = game.airJobs.finished->collect();
         std::optional<AirJobResult> latest;
         for (auto& res : done) {
             if (res.ticket == game.airJobs.tickets) {
                 game.airJobs.inFlight = false;
-                if (res.baseGeologyRevision == game.nature.sphere.snapshotRevision) {
+                if (res.baseGeologyRevision == game.nature.sphere.snapshotRevision
+                    && res.air.timeSeconds <= preCollectSafeHorizon) {
                     latest = std::move(res);
                 }
             }
@@ -730,27 +734,31 @@ Frame advance(Game& game, const Command& command) {
             game.pendingGlobalWeather.reset();
             planet::advanceWorld(game.nature.sphere, game.calendar.seconds, 8, syncWorkers);
             game.nature.publishAirSnapshot();
-        } else if (!game.airJobs.inFlight
-                   && (game.calendar.seconds - game.nature.sphere.air.timeSeconds) >= weather::WeatherStepSeconds) {
-            const uint64_t ticket = ++game.airJobs.tickets;
-            const uint64_t baseGeoRev = game.nature.sphere.snapshotRevision;
-            const double targetSec = game.calendar.seconds;
-            const astronomy::Instant baseInstant = game.nature.sphere.instant;
-            auto planetSnap = game.nature.planetSnapshot;
-            auto airCopy = std::make_shared<weather::SpectralAir>(game.nature.sphere.air);
-            auto geoSites = game.nature.sphere.geoSites;
-            auto mailbox = game.airJobs.finished;
-            game.airJobs.inFlight = true;
-            game.nature.bgCrew()->submit([ticket, baseGeoRev, targetSec, baseInstant, planetSnap = std::move(planetSnap),
-                                          airCopy = std::move(airCopy), geoSites = std::move(geoSites),
-                                          mailbox = std::move(mailbox)]() mutable {
-                for (int done = 0; done < 8 && (targetSec - airCopy->timeSeconds) >= weather::WeatherStepSeconds; ++done) {
-                    const astronomy::Instant sub{.epoch = baseInstant.epoch, .seconds = airCopy->timeSeconds, .age = baseInstant.age};
-                    planet::stepWorldWeather(*airCopy, *planetSnap, geoSites, sub, weather::WeatherStepSeconds);
-                }
-                GlobalWeatherMap gw = packGlobalWeatherSnapshot(*airCopy);
-                mailbox->post(AirJobResult{ticket, baseGeoRev, std::move(*airCopy), std::move(gw)});
-            }, -6);
+        } else if (!game.airJobs.inFlight) {
+            const double safeTargetSec = std::min(
+                game.calendar.seconds,
+                planet::safeAsyncWeatherHorizonSeconds(game.nature.sphere, game.calendar.seconds));
+            if ((safeTargetSec - game.nature.sphere.air.timeSeconds) >= weather::WeatherStepSeconds) {
+                const uint64_t ticket = ++game.airJobs.tickets;
+                const uint64_t baseGeoRev = game.nature.sphere.snapshotRevision;
+                const double targetSec = safeTargetSec;
+                const astronomy::Instant baseInstant = game.nature.sphere.instant;
+                auto planetSnap = game.nature.planetSnapshot;
+                auto airCopy = std::make_shared<weather::SpectralAir>(game.nature.sphere.air);
+                auto geoSites = game.nature.sphere.geoSites;
+                auto mailbox = game.airJobs.finished;
+                game.airJobs.inFlight = true;
+                game.nature.bgCrew()->submit([ticket, baseGeoRev, targetSec, baseInstant, planetSnap = std::move(planetSnap),
+                                              airCopy = std::move(airCopy), geoSites = std::move(geoSites),
+                                              mailbox = std::move(mailbox)]() mutable {
+                    for (int done = 0; done < 8 && (targetSec - airCopy->timeSeconds) >= weather::WeatherStepSeconds; ++done) {
+                        const astronomy::Instant sub{.epoch = baseInstant.epoch, .seconds = airCopy->timeSeconds, .age = baseInstant.age};
+                        planet::stepWorldWeather(*airCopy, *planetSnap, geoSites, sub, weather::WeatherStepSeconds);
+                    }
+                    GlobalWeatherMap gw = packGlobalWeatherSnapshot(*airCopy);
+                    mailbox->post(AirJobResult{ticket, baseGeoRev, std::move(*airCopy), std::move(gw)});
+                }, -6);
+            }
         }
     }
     if (geologyChanged) {

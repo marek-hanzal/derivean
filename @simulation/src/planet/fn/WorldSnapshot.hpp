@@ -63,7 +63,10 @@ void resetPlanetPendingYears(Planet& planet) noexcept;
 void republishRiverCrossing(World& world, const RiverCrossingContract& updated);
 
 // Projects planetary material, structural, process, and fluvial contracts into a regional cascade patch.
-// Mutable overload warms the world's immutable block cache so repeated patch queries incur zero copies.
+// Supports both live World queries and direct sampling from any retained historical WorldSnapshot.
+[[nodiscard]] RegionalFieldPatch sampleRegionalPatch(
+    const WorldSnapshot& snapshot, geometry::Vec3 centerDir, double radiusM,
+    double requestedTimeYears = -1.0);
 [[nodiscard]] RegionalFieldPatch sampleRegionalPatch(
     World& world, geometry::Vec3 centerDir, double radiusM,
     double requestedTimeYears = -1.0,

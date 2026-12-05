@@ -39,6 +39,10 @@ bool geologyCommitDueBefore(World& world, double calendarSeconds);
 // or +infinity if no commit occurs by `horizonSeconds` (or if live geology is halted).
 double nextGeologyCommitSeconds(World& world, double horizonSeconds);
 
+// Returns the earliest calendar second at which the next geological commit (including dt/2
+// retry halving) could occur at or before `horizonSeconds`, or +infinity if none is reachable.
+double safeAsyncWeatherHorizonSeconds(World& world, double horizonSeconds);
+
 // Clears a latched permanent live-geology halt (e.g. after external reset, seek, or recovery).
 void resetGeologyHalt(World& world) noexcept;
 

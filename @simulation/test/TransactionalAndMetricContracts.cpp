@@ -194,6 +194,11 @@ void testTransactionalRollbackAndPolicies() {
         require(!bytes.empty() && loaded.status == planet::CheckpointStatus::Ok
                 && loaded.planet && loaded.planet->time == base.time,
                 "(e1) halted seekPlanet state remains checkpoint-valid");
+        require(planet::PhysicsModelVersion >= 15u,
+                "(e1) PhysicsModelVersion bumped to >= 15 after rheology/runtime contract updates");
+        const auto staleV14 = planet::loadCheckpoint(planet::serializePlanet(out, 14u));
+        require(staleV14.status == planet::CheckpointStatus::PhysicsModelMismatch && !staleV14.planet.has_value(),
+                "(e1) prior v14 checkpoints are rejected cleanly with PhysicsModelMismatch");
     }
 
     // (e2) Caller policy: advanceWorld retains committed geology while live weather continues safely.

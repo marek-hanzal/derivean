@@ -480,6 +480,40 @@ void checkJonesAndFarhatRemapping() {
     for (int k = 0; k < g3->cells; ++k)
         maxDivErr = std::max(maxDivErr, std::abs(macroFineDiv[size_t(k)] - coarseDiv[size_t(k)]));
     require(maxDivErr < 1e-12, "oriented boundary flux restriction conserves exact macro-domain divergence (< 1e-12)");
+
+    // 6. Jones (1999) L5 <-> L6 local constant-field accuracy (< 1e-14 on ALL cells) and
+    //    geometry-hashed cache key + identity check on rotated same-level grids.
+    {
+        const auto g5 = grid::cachedIcoGrid(5);
+        const auto g6 = grid::cachedIcoGrid(6);
+        const auto p56 = grid::cachedRemapPlan(g5, g6);
+        auto checkUniform = [](const grid::RemapOverlapCsr& csr, const char* msg) {
+            std::vector<double> ones(size_t(csr.srcCells), 1.0), out(size_t(csr.dstCells), 0.0);
+            grid::remapAreaDensityRaw(csr, ones, out);
+            double maxErr = 0.0;
+            for (double v : out) maxErr = std::max(maxErr, std::abs(v - 1.0));
+            require(maxErr < 1e-14, msg);
+        };
+        checkUniform(p56->srcToDst, "Jones L5->L6 constant-field remap local error < 1e-14 on all 40,962 cells");
+        checkUniform(p56->dstToSrc, "Jones L6->L5 constant-field remap local error < 1e-14 on all 10,242 cells");
+
+        auto rotated = std::make_shared<grid::IcoGrid>(*g3);
+        const auto rot90 = [](geometry::Vec3 v) { return geometry::Vec3{-v.y, v.x, v.z}; };
+        for (auto& c : rotated->centre) c = rot90(c);
+        for (auto& t : rotated->triangles) t.circumcentre = rot90(t.circumcentre);
+        const auto canonId = grid::cachedRemapPlan(g3, g3);
+        const auto rotPlan = grid::cachedRemapPlan(g3, rotated);
+        require(rotPlan != canonId, "rotated same-level mesh never collides with canonical identity cache entry");
+        const int32_t movedCell = int32_t(std::max_element(
+            g3->centre.begin(), g3->centre.end(),
+            [&](geometry::Vec3 a, geometry::Vec3 b) { return length(a - rot90(a)) < length(b - rot90(b)); }) - g3->centre.begin());
+        std::vector<double> spike(size_t(g3->cells), 0.0), rotOut(size_t(rotated->cells), 0.0);
+        spike[size_t(movedCell)] = 1.0;
+        grid::remapExtensiveRaw(rotPlan->srcToDst, spike, rotOut);
+        const double totalRot = std::accumulate(rotOut.begin(), rotOut.end(), 0.0);
+        require(rotOut[size_t(movedCell)] == 0.0 && std::abs(totalRot - 1.0) < 1e-13,
+                "rotated same-level mesh remaps moved cell stock onto rotated target instead of identity shortcut");
+    }
 }
 
 void checkZeroDoubleCountedRiverErosion() {

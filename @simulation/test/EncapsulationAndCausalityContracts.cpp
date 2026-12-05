@@ -1,9 +1,14 @@
 #include "astronomy/constant/Sky.hpp"
 #include "grid/type/PlanetaryGrids.hpp"
+#include "hydrology/fn/RiversInternal.hpp"
+#include "ocean/constant/SeaLevel.hpp"
 #include "planet/fn/Checkpoint.hpp"
 #include "planet/fn/Planet.hpp"
+#include "planet/fn/PlanetInternal.hpp"
+#include "planet/fn/SurfaceContext.hpp"
 #include "planet/fn/WorldQuery.hpp"
 #include "planet/fn/WorldSnapshot.hpp"
+#include "profile/fn/StepProfile.hpp"
 #include "weather/constant/Weather.hpp"
 
 #include <cmath>
@@ -167,9 +172,8 @@ void testCausalWeatherGeologySplitting() {
     halved.planet.nextStepYears = 0.5 * base.planet.nextStepYears;
     verifyCausalPathsMatch(halved, 20.0 * 60.0, "causal split across dt/2 halved geological commit");
 
-    // Live dt/2 retry causality: when a nominal step fails attempt 0 and commits at dt/2,
-    // advanceWorld must stage the trial first so weather between T0+dt/2 and T0+dt runs on the
-    // post-commit surface, matching a direct dt/2 commit bit-identically (zero K divergence).
+    // Live dt/2 retry causality across direct, single jump, smooth incremental frames,
+    // and throttled maxAirSteps=1 catch-up (staged geology persisted without discard/re-run).
     {
         planet::World direct = base;
         direct.planet.pendingYears = 0.0;
@@ -177,22 +181,59 @@ void testCausalWeatherGeologySplitting() {
         direct.planet.geologyPolicy = {.minDtYears = 1.0e-6, .maxRetryHalvings = 1};
         const double interval = weather::WeatherStepSeconds;
         const double nominalYears = 4.0 * interval / astronomy::JulianYear;
+        const double t0 = direct.instant.seconds;
+        const double tEnd = t0 + 4.01 * interval;
+        auto makeFaulted = [&]() {
+            planet::World w = direct;
+            w.planet.nextStepYears = nominalYears;
+            w.planet.faultInjection = std::make_shared<planet::GeologyFaultInjection>(
+                planet::GeologyFaultInjection{planet::GeologyFaultKind::NonFiniteElevation, 1});
+            return w;
+        };
         direct.planet.nextStepYears = 0.5 * nominalYears;
-        planet::World retry = direct;
-        retry.planet.nextStepYears = nominalYears;
-        retry.planet.faultInjection = std::make_shared<planet::GeologyFaultInjection>(
-            planet::GeologyFaultInjection{planet::GeologyFaultKind::NonFiniteElevation, 1});
-        const double tEnd = direct.instant.seconds + 4.01 * interval;
+        planet::World retry = makeFaulted();
+        planet::World smooth = makeFaulted();
+        planet::World throttled = makeFaulted();
+
         const bool directChanged = planet::advanceWorld(direct, tEnd, 8);
         const bool retryChanged = planet::advanceWorld(retry, tEnd, 8);
-        expect(directChanged && retryChanged && retry.lastGeologyStatus.retriesUsed == 1
+        bool smoothChanged = false;
+        for (int s = 1; s <= 3; ++s)
+            smoothChanged = planet::advanceWorld(smooth, t0 + double(s) * interval, 1) || smoothChanged;
+        smoothChanged = planet::advanceWorld(smooth, tEnd, 8) || smoothChanged;
+
+        bool throttledChanged = false;
+        uint64_t throttledAttempts = 0;
+        {
+            profile::StepProfile stats{};
+            profile::ScopedStepProfile scoped(&stats);
+            for (int f = 0; f < 4; ++f)
+                throttledChanged = planet::advanceWorld(throttled, tEnd, 1) || throttledChanged;
+            throttledAttempts = stats.steps.load();
+        }
+        expect(directChanged && retryChanged && smoothChanged && throttledChanged
+                   && retry.lastGeologyStatus.retriesUsed == 1
+                   && smooth.lastGeologyStatus.retriesUsed == 1
+                   && throttled.lastGeologyStatus.retriesUsed == 1
+                   && throttledAttempts == 2
                    && direct.planet.time == retry.planet.time
+                   && direct.planet.time == smooth.planet.time
+                   && direct.planet.time == throttled.planet.time
                    && direct.geologyOriginSeconds == retry.geologyOriginSeconds
+                   && direct.geologyOriginSeconds == smooth.geologyOriginSeconds
+                   && direct.geologyOriginSeconds == throttled.geologyOriginSeconds
                    && direct.air.timeSeconds == retry.air.timeSeconds
+                   && direct.air.timeSeconds == smooth.air.timeSeconds
+                   && direct.air.timeSeconds == throttled.air.timeSeconds
                    && direct.air.temperature == retry.air.temperature
-                   && direct.air.eastWind == retry.air.eastWind
-                   && direct.air.northWind == retry.air.northWind,
-               "live dt/2 retry-halved advanceWorld matches direct dt/2 commit bit-identically in SpectralAir");
+                   && direct.air.temperature == smooth.air.temperature
+                   && direct.air.temperature == throttled.air.temperature
+                   && direct.air.eastWind == smooth.air.eastWind
+                   && direct.air.eastWind == throttled.air.eastWind
+                   && direct.air.northWind == smooth.air.northWind
+                   && direct.air.northWind == throttled.air.northWind,
+               "live dt/2 retry-halved advanceWorld matches direct dt/2 bit-identically across jump, smooth, and maxAirSteps=1 throttled paths",
+               double(throttledAttempts), throttled.geologyOriginSeconds - t0);
     }
 
     // Multi-commit jump (2+ commits in a single advanceWorld call with maxAirSteps = 0) advances
@@ -334,9 +375,80 @@ void testSnapshotSharingMemoryAndLandFraction() {
                "in-interval IntervalMean RegionalFieldPatch request succeeds cleanly");
     }
 
-    // RiverCrossingContract boundary deduplication: a 3-cell internal river chain A -> B -> C
-    // inside a patch must NOT emit internal cells A and B (only terminal/boundary crossing C).
+    // True IntervalMean block & historical WorldSnapshot direct patch sampling across a real step.
     {
+        planet::World dated = planet::makeWorld(planet::evolvePlanet(42, 15.0e6, 2), 15.0e6, 16);
+        dated.planet.pendingYears = 0.0;
+        const auto oldSnap = planet::publishWorldSnapshot(dated);
+        const auto oldPatchLive = planet::sampleRegionalPatch(dated, {1.0, 0.0, 0.0}, 200'000.0);
+        const double oldEpoch = oldSnap.metadata.committedGeologyTimeYears;
+        dated.planet.nextStepYears = 0.5e6;
+        const bool stepped = planet::advanceWorld(dated, dated.instant.seconds + 0.5e6 * astronomy::JulianYear, 0);
+        const auto curSnap = planet::currentWorldSnapshot(dated, planet::FieldValidityKind::Instantaneous);
+        const auto meanSnap = planet::currentWorldSnapshot(dated, planet::FieldValidityKind::IntervalMean);
+        const auto curPatch = planet::sampleRegionalPatch(dated, {1.0, 0.0, 0.0}, 200'000.0);
+        const auto midPatch = planet::sampleRegionalPatch(dated, {1.0, 0.0, 0.0}, 200'000.0,
+                                                          oldEpoch + 0.25e6, planet::FieldValidityKind::IntervalMean);
+        const auto oldPatchFromSnap = planet::sampleRegionalPatch(oldSnap, {1.0, 0.0, 0.0}, 200'000.0);
+        const auto staleFromSnap = planet::sampleRegionalPatch(oldSnap, {1.0, 0.0, 0.0}, 200'000.0, oldEpoch - 1.0e6);
+        const double expectedScalarK = 0.5 * (oldSnap.processMemory->surfaceKelvin + curSnap.processMemory->surfaceKelvin);
+        const double expectedPatchK = 0.5 * (oldPatchLive.meanTemperatureK + curPatch.meanTemperatureK);
+        expect(stepped && curSnap.processMemory != meanSnap.processMemory
+                   && std::abs(meanSnap.processMemory->surfaceKelvin - expectedScalarK) < 1e-10
+                   && midPatch.metadata.temporalStatus == planet::SnapshotTemporalStatus::Valid
+                   && midPatch.processMemory == meanSnap.processMemory
+                   && std::abs(midPatch.meanTemperatureK - expectedPatchK) < 1e-3
+                   && std::abs(midPatch.meanTemperatureK - curPatch.meanTemperatureK) > 1e-3,
+               "IntervalMean publishes true midpoint-averaged ProcessMemoryBlock distinct from end-of-step block",
+               midPatch.meanTemperatureK, expectedPatchK);
+        expect(oldPatchFromSnap.metadata.temporalStatus == planet::SnapshotTemporalStatus::Valid
+                   && oldPatchFromSnap.metadata.committedGeologyTimeYears == oldEpoch
+                   && oldPatchFromSnap.processMemory == oldSnap.processMemory
+                   && oldPatchFromSnap.meanTemperatureK == oldPatchLive.meanTemperatureK
+                   && staleFromSnap.metadata.temporalStatus == planet::SnapshotTemporalStatus::OutOfValidityInterval
+                   && staleFromSnap.processMemory == nullptr,
+               "sampleRegionalPatch(const WorldSnapshot&) samples retained historical snapshots directly without live World&",
+               oldPatchFromSnap.meanTemperatureK, oldPatchLive.meanTemperatureK);
+    }
+
+    // Authoritative Priority-Flood river network: flat plateau (1 real outlet -> 0 phantom terminals),
+    // 3-cell chain net outflow (3 B, not 6 B), and 2 km edge-cap midpoint crossing detection.
+    {
+        // (a) Flat plateau: Priority-Flood routes all 161 dry plateau cells into single ocean cell 0.
+        planet::Planet flat = planet::evolvePlanet(42, 0.0, 2);
+        const size_t fn = size_t(flat.grid->cells);
+        flat.topography.elevation.assign(fn, 100.0f);
+        flat.topography.elevation[0] = -100.0f;
+        flat.climate.temperature.assign(fn, 295.0f);
+        flat.climate.precipitation.assign(fn, 2.0f);
+        flat.ocean.surfaceWater = flat.grid->area[0] * 100.0;
+        flat.ocean.seaLevel = 0.0;
+        flat.ocean.oceanWet.assign(fn, 0);
+        flat.ocean.oceanWet[0] = 1;
+        flat.ocean.oceanMask.assign(fn, 0.0f);
+        flat.ocean.oceanMask[0] = 1.0f;
+        flat.ocean.marinePoolLevel.clear();
+        flat.ocean.marineCellM3.assign(fn, 0.0);
+        flat.ocean.marineCellM3[0] = flat.ocean.surfaceWater;
+        flat.hydrology.freshwaterLevel.assign(fn, ocean::DryWaterLevel);
+        flat.hydrology.freshwaterCellM3.assign(fn, 0.0);
+        auto hctx = planet::planetHydrologyContext(flat);
+        const auto resolved = hydrology::detail::routeWater(hctx, 0.0);
+        auto allCross = planet::buildPlanetRiverCrossings(flat, 1);
+        std::vector<planet::RiverCrossingContract> fullPatch;
+        planet::collectPatchBoundaryRiverCrossings(flat, *allCross, flat.grid->centre[0], -1.0, fullPatch);
+        size_t phantomTerminals = 0;
+        for (const auto& rc : fullPatch) {
+            const size_t ci = size_t(rc.reachId - 1);
+            if (resolved.downstream[ci] >= 0 && flat.hydrology.riverDischarge[size_t(resolved.downstream[ci])] > 0.0f)
+                ++phantomTerminals;
+        }
+        expect(fullPatch.size() == 1 && phantomTerminals == 0,
+               "flat priority-flood plateau exposes exact 1 authoritative terminal with 0 phantom terminals",
+               double(fullPatch.size()), double(phantomTerminals));
+
+        // (b) 3-cell chain A -> B -> C (with C non-adjacent to A so A->B is an authoritative routed edge):
+        //     broad patch reports net outflow 3 B (not 6 B) and 2 km patch over midpoint(A, B) detects crossing.
         planet::Planet rp = planet::evolvePlanet(4242, 10.0e6, 2);
         const auto& rg = *rp.grid;
         const size_t rn = size_t(rg.cells);
@@ -346,12 +458,17 @@ void testSnapshotSharingMemoryAndLandFraction() {
         rp.hydrology.mouthDischargeM3Yr.assign(rn, 0.0);
         const int cA = 0;
         const int cB = rg.neighbors[size_t(cA)][0];
+        auto isNeighborOf = [&](int u, int v) {
+            for (uint8_t k = 0; k < rg.degree[size_t(u)]; ++k)
+                if (rg.neighbors[size_t(u)][k] == v) return true;
+            return false;
+        };
         int cC = -1;
         for (uint8_t k = 0; k < rg.degree[size_t(cB)]; ++k) {
             const int nb = rg.neighbors[size_t(cB)][k];
-            if (nb != cA) { cC = nb; break; }
+            if (nb != cA && !isNeighborOf(cA, nb)) { cC = nb; break; }
         }
-        expect(cC >= 0, "located 3-cell river chain A->B->C");
+        expect(cC >= 0, "located non-triangular 3-cell river chain A->B->C");
         rp.topography.elevation[size_t(cA)] = 300.0f;
         rp.topography.elevation[size_t(cB)] = 200.0f;
         rp.topography.elevation[size_t(cC)] = 100.0f;
@@ -366,9 +483,19 @@ void testSnapshotSharingMemoryAndLandFraction() {
         const auto rPatch = planet::sampleRegionalPatch(rw, rg.centre[size_t(cB)], 6.0e6);
         expect(rPatch.riverCrossings.size() == 1
                    && rPatch.riverCrossings[0].reachId == uint64_t(cC + 1)
-                   && rPatch.riverCrossings[0].isMarineOutlet,
-               "RegionalFieldPatch::riverCrossings deduplicates internal downstream cells and emits only terminal/boundary crossing",
-               double(rPatch.riverCrossings.size()), double(cC + 1));
+                   && rPatch.riverCrossings[0].isMarineOutlet
+                   && rPatch.riverCrossings[0].dischargeM3Yr == 3.0e9
+                   && rPatch.totalRunoffM3Yr == 3.0e9,
+               "RegionalFieldPatch deduplicates internal chain and reports net outflow 3 B (not 6 B)",
+               rPatch.totalRunoffM3Yr, 3.0e9);
+        const auto midAB = geometry::normalized(rg.centre[size_t(cA)] + rg.centre[size_t(cB)]);
+        const auto narrow = planet::sampleRegionalPatch(rw, midAB, 2000.0);
+        expect(narrow.riverCrossings.size() == 1
+                   && narrow.riverCrossings[0].reachId == uint64_t(cA + 1)
+                   && narrow.riverCrossings[0].dischargeM3Yr == 1.0e9
+                   && narrow.totalRunoffM3Yr == 1.0e9,
+               "2 km patch over midpoint of routed edge A->B detects through-crossing with exact discharge",
+               double(narrow.riverCrossings.size()), narrow.totalRunoffM3Yr);
     }
 
     // Verify Voronoi-area-weighted landFraction differs from unweighted cell count when cell areas vary.

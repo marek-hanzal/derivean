@@ -82,6 +82,23 @@ double sphericalOverlapAreaM2(const SphericalPoly& subject, const SphericalPoly&
     return sphericalPolyAreaM2(cur);
 }
 
+bool sameGridGeometry(const IcoGrid& a, const IcoGrid& b) noexcept {
+    if (&a == &b) return true;
+    if (a.level != b.level || a.cells != b.cells
+        || a.centre.size() != b.centre.size()
+        || a.triangles.size() != b.triangles.size()) return false;
+    for (std::size_t i = 0; i < a.centre.size(); ++i) {
+        if (a.centre[i].x != b.centre[i].x || a.centre[i].y != b.centre[i].y || a.centre[i].z != b.centre[i].z)
+            return false;
+    }
+    for (std::size_t i = 0; i < a.triangles.size(); ++i) {
+        const auto& ta = a.triangles[i].circumcentre;
+        const auto& tb = b.triangles[i].circumcentre;
+        if (ta.x != tb.x || ta.y != tb.y || ta.z != tb.z) return false;
+    }
+    return true;
+}
+
 } // namespace
 
 void buildOverlapPair(const IcoGrid& src, const IcoGrid& dst,
@@ -96,7 +113,7 @@ void buildOverlapPair(const IcoGrid& src, const IcoGrid& dst,
     dstToSrc.srcAreaM2 = dst.area;
     dstToSrc.dstAreaM2 = src.area;
 
-    if (&src == &dst || (src.level == dst.level && src.cells == dst.cells)) {
+    if (sameGridGeometry(src, dst)) {
         const auto buildIdentity = [&](RemapOverlapCsr& csr) {
             csr.rowOffsets.resize(std::size_t(src.cells) + 1);
             csr.srcCols.resize(std::size_t(src.cells));

@@ -2,6 +2,7 @@
 
 #include "astronomy/fn/Tide.hpp"
 #include "geometry/type/Vec3.hpp"
+#include "glaciology/type/IceState.hpp"
 #include "grid/type/PlanetaryGrids.hpp"
 #include "hydrology/type/HydrologyState.hpp"
 #include "planet/type/GeologyStatus.hpp"
@@ -124,6 +125,7 @@ struct ProcessMemoryBlock {
     std::vector<double> mouthDischargeM3Yr;
     std::vector<hydrology::SedimentClassBudget> sedimentBudgetM3;
     std::vector<tectonics::SurfaceExchange> landformExchange;
+    glaciology::IceState ice;
 };
 
 // Explicit CatchmentGrid / parent-basin river-crossing, outlet, discharge, and sediment contract.
@@ -138,6 +140,18 @@ struct RiverCrossingContract {
     hydrology::SedimentClassBudget sedimentBudgetM3{};
     bool isMarineOutlet{};
     bool impounded{};
+    int32_t downstreamCell{-1};
+    geometry::Vec3 downstreamDir{};
+};
+
+// Prebuilt immutable snapshot blocks staged before swapping committed Planet state.
+struct StagedSnapshotBlocks {
+    uint64_t revision{};
+    std::shared_ptr<const MaterialMemoryBlock> materialMemory;
+    std::shared_ptr<const StructuralMemoryBlock> structuralMemory;
+    std::shared_ptr<const ProcessMemoryBlock> processMemory;
+    std::shared_ptr<const ProcessMemoryBlock> intervalMeanProcessMemory;
+    std::shared_ptr<const std::vector<RiverCrossingContract>> riverCrossings;
 };
 
 // Immutable, cheap-to-share planetary snapshot for rolling history ring buffers and async tile workers.

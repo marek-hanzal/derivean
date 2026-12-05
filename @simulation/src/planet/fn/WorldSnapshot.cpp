@@ -1,17 +1,12 @@
 #include "planet/fn/WorldSnapshot.hpp"
 
 #include "astronomy/constant/Sky.hpp"
-#include "core/fn/Exact.hpp"
-#include "geometry/constant/Sphere.hpp"
-#include "grid/fn/IcoGrid.hpp"
 #include "planet/fn/Checkpoint.hpp"
 #include "planet/fn/PlanetInternal.hpp"
-#include "planet/fn/SurfaceContext.hpp"
-#include "terrain/fn/StructuralQuery.hpp"
 
 #include <algorithm>
-#include <cmath>
 #include <utility>
+#include <vector>
 
 namespace derivean::planet {
 namespace {
@@ -50,6 +45,41 @@ std::shared_ptr<const ProcessMemoryBlock> buildProcessBlock(const Planet& p, uin
     b->mouthDischargeM3Yr = p.hydrology.mouthDischargeM3Yr;
     b->sedimentBudgetM3 = p.hydrology.sedimentBudgetM3;
     b->landformExchange = p.hydrology.landformExchange;
+    b->ice = p.ice;
+    return b;
+}
+
+std::vector<float> midpointFloats(const std::vector<float>& a, const std::vector<float>& b) {
+    if (a.size() != b.size()) return b;
+    std::vector<float> out(b.size());
+    for (size_t i = 0; i < b.size(); ++i) out[i] = float(0.5 * (double(a[i]) + double(b[i])));
+    return out;
+}
+
+std::vector<double> midpointDoubles(const std::vector<double>& a, const std::vector<double>& b) {
+    if (a.size() != b.size()) return b;
+    std::vector<double> out(b.size());
+    for (size_t i = 0; i < b.size(); ++i) out[i] = 0.5 * (a[i] + b[i]);
+    return out;
+}
+
+std::shared_ptr<const ProcessMemoryBlock> buildIntervalMeanProcessBlock(
+    const Planet& prev, const Planet& curr, uint64_t rev) {
+    auto b = std::make_shared<ProcessMemoryBlock>();
+    b->revision = rev;
+    b->seaLevelM = 0.5 * (prev.ocean.seaLevel + curr.ocean.seaLevel);
+    b->surfaceKelvin = 0.5 * (prev.climate.surfaceKelvin + curr.climate.surfaceKelvin);
+    b->co2Bar = 0.5 * (prev.state.co2Bar + curr.state.co2Bar);
+    b->elevationM = midpointFloats(prev.topography.elevation, curr.topography.elevation);
+    b->temperatureK = midpointFloats(prev.climate.temperature, curr.climate.temperature);
+    b->precipitation = midpointFloats(prev.climate.precipitation, curr.climate.precipitation);
+    b->riverDischargeM3Yr = midpointFloats(prev.hydrology.riverDischarge, curr.hydrology.riverDischarge);
+    b->mouthDischargeM3Yr = midpointDoubles(prev.hydrology.mouthDischargeM3Yr, curr.hydrology.mouthDischargeM3Yr);
+    // Step-integrated fluvial budgets and landform exchanges already represent the [prev, curr] interval.
+    b->sedimentBudgetM3 = curr.hydrology.sedimentBudgetM3;
+    b->landformExchange = curr.hydrology.landformExchange;
+    b->ice = curr.ice;
+    b->ice.thicknessM = midpointFloats(prev.ice.thicknessM, curr.ice.thicknessM);
     return b;
 }
 
@@ -75,12 +105,17 @@ SnapshotMetadata buildMetadata(const World& world, double requestedTimeYears, Fi
 
 } // namespace
 
-StagedSnapshotBlocks prepareWorldSnapshotBlocks(const Planet& p, uint64_t rev) {
+StagedSnapshotBlocks prepareWorldSnapshotBlocks(const Planet& p, uint64_t rev, const Planet* prevPlanet) {
+    auto process = buildProcessBlock(p, rev);
+    auto intervalMean = (prevPlanet && prevPlanet->time < p.time)
+        ? buildIntervalMeanProcessBlock(*prevPlanet, p, rev)
+        : process;
     return StagedSnapshotBlocks{
         .revision = rev,
         .materialMemory = buildMaterialBlock(p, rev),
         .structuralMemory = buildStructuralBlock(p, rev),
-        .processMemory = buildProcessBlock(p, rev),
+        .processMemory = std::move(process),
+        .intervalMeanProcessMemory = std::move(intervalMean),
         .riverCrossings = buildPlanetRiverCrossings(p, rev),
     };
 }
@@ -89,6 +124,7 @@ void applyWorldSnapshotBlocks(World& world, StagedSnapshotBlocks&& blocks) noexc
     world.cachedMaterialMemory = std::move(blocks.materialMemory);
     world.cachedStructuralMemory = std::move(blocks.structuralMemory);
     world.cachedProcessMemory = std::move(blocks.processMemory);
+    world.cachedIntervalMeanProcessMemory = std::move(blocks.intervalMeanProcessMemory);
     world.cachedRiverCrossings = std::move(blocks.riverCrossings);
     world.cachedSnapshotRevision = blocks.revision;
 }
@@ -100,13 +136,17 @@ WorldSnapshot currentWorldSnapshot(const World& world, FieldValidityKind validit
     if (world.cachedSnapshotRevision == world.snapshotRevision && world.cachedMaterialMemory) {
         snap.materialMemory = world.cachedMaterialMemory;
         snap.structuralMemory = world.cachedStructuralMemory;
-        snap.processMemory = world.cachedProcessMemory;
+        snap.processMemory = (validityKind == FieldValidityKind::IntervalMean && world.cachedIntervalMeanProcessMemory)
+            ? world.cachedIntervalMeanProcessMemory
+            : world.cachedProcessMemory;
         snap.riverCrossings = world.cachedRiverCrossings;
     } else {
         auto blocks = prepareWorldSnapshotBlocks(world.planet, world.snapshotRevision);
         snap.materialMemory = std::move(blocks.materialMemory);
         snap.structuralMemory = std::move(blocks.structuralMemory);
-        snap.processMemory = std::move(blocks.processMemory);
+        snap.processMemory = validityKind == FieldValidityKind::IntervalMean
+            ? std::move(blocks.intervalMeanProcessMemory)
+            : std::move(blocks.processMemory);
         snap.riverCrossings = std::move(blocks.riverCrossings);
     }
     return snap;
@@ -153,68 +193,16 @@ RegionalFieldPatch sampleRegionalPatch(World& world, geometry::Vec3 centerDir, d
 
 RegionalFieldPatch sampleRegionalPatch(const World& world, geometry::Vec3 centerDir, double radiusM,
                                        double requestedTimeYears, FieldValidityKind validityKind) {
-    RegionalFieldPatch patch{};
-    patch.metadata = buildMetadata(world, requestedTimeYears, validityKind);
-    patch.radiusM = std::max(0.0, radiusM);
-    if (patch.metadata.temporalStatus != SnapshotTemporalStatus::Valid) return patch;
-
-    const WorldSnapshot snap = currentWorldSnapshot(world, validityKind);
-    patch.seaLevelM = snap.summary.seaLevel;
-    patch.materialMemory = snap.materialMemory;
-    patch.structuralMemory = snap.structuralMemory;
-    patch.processMemory = snap.processMemory;
-
-    const Planet& p = world.planet;
-    if (!p.grid || geometry::dot(centerDir, centerDir) <= 1e-30) return patch;
-    const geometry::Vec3 center = geometry::normalized(centerDir);
-    patch.centerDir = center;
-    patch.structural = terrain::sampleStructuralContract(planetTerrainContext(p), center);
-    // Derive patch.stratigraphicUnits from the truncation-guarded StructuralContract stack
-    // (never copy raw nearest-cell strata that bypass the non-regenerating erodedWeight >= 0.5 guard).
-    const uint8_t strataN = std::min<uint8_t>(patch.structural.strataCount, uint8_t(tectonics::MaxStratigraphicUnits));
-    patch.stratigraphicUnits.reserve(strataN);
-    for (uint8_t u = 0; u < strataN; ++u)
-        patch.stratigraphicUnits.push_back(patch.structural.strata[u]);
-    const grid::TriangleSample tri = grid::locateTriangle(*p.grid, center);
-    const double arcRad = std::min(3.14159265358979323846, patch.radiusM / geometry::PlanetRadius);
-    const double cosRad = core::exact::cos(arcRad);
-    double wSum = 0.0, elevSum = 0.0, tempSum = 0.0, precSum = 0.0, runoffSum = 0.0;
-    const size_t n = size_t(p.grid->cells);
-    for (size_t i = 0; i < n; ++i) {
-        if (geometry::dot(p.grid->centre[i], center) < cosRad) continue;
-        const double w = p.grid->area[i];
-        wSum += w;
-        if (i < p.topography.elevation.size()) elevSum += w * double(p.topography.elevation[i]);
-        if (i < p.climate.temperature.size()) tempSum += w * double(p.climate.temperature[i]);
-        if (i < p.climate.precipitation.size()) precSum += w * double(p.climate.precipitation[i]);
-        if (i < p.hydrology.riverDischarge.size()) runoffSum += double(p.hydrology.riverDischarge[i]);
+    const SnapshotMetadata meta = buildMetadata(world, requestedTimeYears, validityKind);
+    if (meta.temporalStatus != SnapshotTemporalStatus::Valid) {
+        RegionalFieldPatch patch{};
+        patch.metadata = meta;
+        patch.radiusM = std::max(0.0, radiusM);
+        return patch;
     }
-    if (wSum > 0.0) {
-        patch.meanElevationM = elevSum / wSum;
-        patch.meanTemperatureK = tempSum / wSum;
-        patch.meanPrecipitation = precSum / wSum;
-        patch.totalRunoffM3Yr = runoffSum;
-    } else {
-        // Sub-grid-spacing footprints (Region/Local/Site) fall back cleanly to barycentric interpolation.
-        if (p.topography.elevation.size() == n) patch.meanElevationM = grid::sampleField(p.topography.elevation, tri);
-        patch.meanTemperatureK = p.climate.temperature.size() == n
-            ? grid::sampleField(p.climate.temperature, tri)
-            : p.climate.surfaceKelvin;
-        if (p.climate.precipitation.size() == n) patch.meanPrecipitation = grid::sampleField(p.climate.precipitation, tri);
-        if (p.hydrology.riverDischarge.size() == n) patch.totalRunoffM3Yr = grid::sampleField(p.hydrology.riverDischarge, tri);
-    }
-    for (const auto& fault : p.tectonics.fabric.faults) {
-        const geometry::Vec3 sum = fault.pA + fault.pB;
-        const bool midInside = geometry::dot(sum, sum) > 1e-12
-            && geometry::dot(geometry::normalized(sum), center) >= cosRad;
-        if (midInside || geometry::dot(fault.pA, center) >= cosRad || geometry::dot(fault.pB, center) >= cosRad) {
-            patch.nearbyFaults.push_back(fault);
-        }
-    }
-    if (snap.riverCrossings) {
-        collectPatchBoundaryRiverCrossings(p, *snap.riverCrossings, center, cosRad, patch.riverCrossings);
-    }
-    return patch;
+    WorldSnapshot snap = currentWorldSnapshot(world, validityKind);
+    snap.metadata = meta;
+    return sampleRegionalPatch(snap, centerDir, radiusM, requestedTimeYears);
 }
 
 } // namespace derivean::planet

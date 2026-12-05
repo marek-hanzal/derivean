@@ -1,7 +1,10 @@
+#include "astronomy/constant/Sky.hpp"
 #include "calendar/type/Clock.hpp"
 #include "codec/fn/OpusDecode.hpp"
 #include "cubes/type/CubeBatch.hpp"
+#include "game/type/Game.hpp"
 #include "input/type/InputState.hpp"
+#include "weather/constant/Weather.hpp"
 #include "weather/fn/FlowField.hpp"
 #include "weather/fn/LavaLight.hpp"
 #include "map/service/GlobeRenderer.hpp"
@@ -24,12 +27,14 @@
 #include "water/fn/WaveHeight.hpp"
 #include "weather/type/LightningState.hpp"
 
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <string_view>
+#include <thread>
 
 namespace {
 
@@ -1013,6 +1018,72 @@ void testCheckpointStoreAndGlobeLanding() {
     }
 }
 
+void testAsyncGameRetryCausality() {
+    derivean::PlanetOptions options{};
+    options.age = 0.0;
+    options.threads = 2;
+    options.cubeReach = 64;
+    derivean::Game game(options);
+    derivean::Command hold{};
+    derivean::advance(game, hold);
+
+    const double interval = derivean::weather::WeatherStepSeconds;
+    auto& w = game.nature.sphere;
+    const double start = game.calendar.seconds;
+    const double target = start + 4.0 * interval;
+    w.planet.pendingYears = 0.0;
+    w.planet.geologyPolicy = {.minDtYears = 1.0e-6, .maxRetryHalvings = 1};
+    w.planet.nextStepYears = 4.0 * interval / derivean::astronomy::JulianYear;
+    auto makeFault = [] {
+        return std::make_shared<derivean::planet::GeologyFaultInjection>(
+            derivean::planet::GeologyFaultInjection{derivean::planet::GeologyFaultKind::NonFiniteElevation, 1});
+    };
+    w.planet.faultInjection = makeFault();
+    auto jump = w;
+    jump.planet.faultInjection = makeFault();
+    const bool jumpCommitted = derivean::planet::advanceWorld(jump, target, 8, &*game.nature.crew);
+
+    derivean::Command tick{};
+    tick.active = true;
+    tick.elapsed = 0.1;
+    tick.timeRate = interval / 0.1;
+    int asyncCount = 0;
+    for (int i = 1; i <= 4; ++i) {
+        derivean::advance(game, tick);
+        asyncCount += int(game.airJobs.inFlight);
+        for (int attempt = 0; attempt < 2000 && game.airJobs.inFlight; ++attempt) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            derivean::advance(game, hold);
+        }
+        expect(!game.airJobs.inFlight, "Background AirJob finishes cleanly inside frame test");
+    }
+    expect(jumpCommitted && asyncCount == 3
+               && w.planet.time == jump.planet.time
+               && w.planet.topography.elevation == jump.planet.topography.elevation
+               && w.lastGeologyStatus.retriesUsed == 1
+               && w.air.timeSeconds == jump.air.timeSeconds
+               && w.air.temperature == jump.air.temperature
+               && w.air.eastWind == jump.air.eastWind
+               && w.air.northWind == jump.air.northWind,
+           "Game::advance 4 incremental frames across dt/2 retry commit match single calendar jump bit-for-bit (0 K diff)");
+
+    auto staleAir = w.air;
+    staleAir.temperature[0] = -999.0;
+    game.airJobs.inFlight = true;
+    game.airJobs.finished->post(derivean::AirJobResult{game.airJobs.tickets, w.snapshotRevision - 1, std::move(staleAir), {}});
+    derivean::advance(game, hold);
+    expect(w.air.temperature[0] != -999.0 && !game.airJobs.inFlight,
+           "Game::advance rejects stale-revision AirJobResult");
+
+    auto matchingAir = w.air;
+    matchingAir.temperature[0] = 1234.0;
+    game.airJobs.inFlight = true;
+    game.airJobs.finished->post(derivean::AirJobResult{game.airJobs.tickets, w.snapshotRevision, std::move(matchingAir), {}});
+    derivean::advance(game, hold);
+    expect(w.air.temperature[0] == 1234.0 && !game.airJobs.inFlight,
+           "Game::advance accepts matching-revision in-horizon AirJobResult");
+}
+
 } // namespace
 
 int main() {
@@ -1032,8 +1103,9 @@ int main() {
     testCheckpointStoreAndGlobeLanding();
     testTsunamiWaterline();
     testLavaLight();
+    testAsyncGameRetryCausality();
     if (gFailures == 0) {
-        std::printf("All DeRivean native C++20 tests PASSED (16 suites, 0 failures).\n");
+        std::printf("All DeRivean native C++20 tests PASSED (17 suites, 0 failures).\n");
         return 0;
     }
     std::fprintf(stderr, "%d test assertions FAILED.\n", gFailures);
