@@ -2,6 +2,7 @@
 // (Jones 1999 + Farhat et al. 1998), One-Way CatchmentGrid Budgets, Zero Double-Counted
 // River Erosion, Volumetric Coastline Refinement V_water(H), and Generalized Hypsometry/GlobeMesh.
 #include "channels/fn/ChannelEvolution.hpp"
+#include "channels/fn/ChannelMesh.hpp"
 #include "channels/fn/RiverWater.hpp"
 #include "channels/type/Channels.hpp"
 #include "core/service/Workers.hpp"
@@ -16,10 +17,12 @@
 #include "grid/fn/IcoGrid.hpp"
 #include "grid/type/PlanetaryGrids.hpp"
 #include "grid/type/GridTags.hpp"
+#include "hydrology/fn/ChannelProfile.hpp"
 #include "hydrology/fn/Rivers.hpp"
 #include "hydrology/type/HydrologyState.hpp"
 #include "landform/fn/LandformCoastline.hpp"
 #include "landform/fn/LandformFlow.hpp"
+#include "landform/fn/LandformSample.hpp"
 #include "landform/type/Landform.hpp"
 #include "ocean/constant/SeaLevel.hpp"
 #include "ocean/fn/Marine.hpp"
@@ -32,8 +35,10 @@
 #include "planet/type/AuthorizedDelta.hpp"
 #include "planet/type/GlobeMesh.hpp"
 #include "seismology/type/GeoEvents.hpp"
+#include "tectonics/fn/ColumnLoad.hpp"
 #include "terrain/fn/Terrain.hpp"
 #include "tsunami/type/Tsunami.hpp"
+#include "volcanism/type/VolcanicContext.hpp"
 #include "weather/type/WeatherContext.hpp"
 
 #include <algorithm>
@@ -650,6 +655,150 @@ void checkZeroDoubleCountedRiverErosion() {
     require(std::abs(channelIntegral + totalCutBulk) / totalCutBulk < 0.02 &&
             doubleCountRatio < 0.03 && relLedgerErr < 1e-6,
             "materialized terrain geometry matches authoritative rock ledger with zero double-counting");
+
+    // 3. Multi-footprint (0 m, 200 m, 400 m, 1000 m) quadrature mass-conservation audit:
+    //    Verify that as footprint exceeds channel width, BOTH -C incision and +C broad compensation
+    //    attenuate identically with zero phantom +C rock excess.
+    auto checkMultiFootprint = [&](const planet::Planet& pl, const char* label) {
+        const auto& gr = *pl.grid;
+        const auto& dt = *pl.landform->grid;
+        const auto& ch = *pl.landform->channels;
+        const auto ctxFull = planet::planetTerrainContext(pl);
+        const int nFaces = int(gr.triangles.size()) * dt.descendantsPerCoarseFace();
+        for (double fp : {0.0, 200.0, 400.0, 1000.0}) {
+            double broadExcess = 0.0;
+            for (int f = 0; f < nFaces; ++f) {
+                const auto fv = grid::detailFaceAt(dt, f);
+                const geometry::Vec3 a = dt.centre[size_t(fv[0])];
+                const geometry::Vec3 b = dt.centre[size_t(fv[1])];
+                const geometry::Vec3 c = dt.centre[size_t(fv[2])];
+                const double faceA = geometry::PlanetRadius * geometry::PlanetRadius * geometry::sphericalExcess(a, b, c);
+                const std::array<geometry::Vec3, 3> mids{normalized(a + b), normalized(b + c), normalized(c + a)};
+                double sumDiff = 0.0;
+                for (const auto& mid : mids) {
+                    const auto tri = grid::locateTriangleUnit(gr, mid);
+                    landform::LandformSample broadOnly;
+                    const landform::OwnerExcessQuery eq{
+                        [](const void* pCh, int32_t ow, double fpm) {
+                            return channels::attenuatedChannelBulkForOwner(*static_cast<const channels::Channels*>(pCh), ow, fpm);
+                        },
+                        &ch
+                    };
+                    landform::addBroadLandformRelief(*pl.landform, tri, mid, fp, -1, broadOnly, eq);
+                    sumDiff += double(broadOnly.layers[1]);
+                }
+                broadExcess += (sumDiff / 3.0) * faceA;
+            }
+            double chanInt = 0.0;
+            for (const auto& cut : ch.cuts) {
+                for (int side = 0; side < 2; ++side) {
+                    const geometry::Vec3 r0 = cut.rim[0], r1 = cut.rim[1], r2 = cut.rim[size_t(2 + side)];
+                    const double frac = cut.fraction[size_t(side)];
+                    const double fullA = geometry::PlanetRadius * geometry::PlanetRadius * geometry::sphericalExcess(r0, r1, r2);
+                    const double dw = frac / double(Nv), ds = 1.0 / double(Nu);
+                    for (int iv = 0; iv < Nv; ++iv) {
+                        const double w2 = (double(iv) + 0.5) * dw;
+                        const double jac = 2.0 * (1.0 - w2) * fullA * dw * ds;
+                        for (int iu = 0; iu < Nu; ++iu) {
+                            const double s = (double(iu) + 0.5) * ds;
+                            const geometry::Vec3 pt = normalized(r0 * ((1.0 - w2) * s) + r1 * ((1.0 - w2) * (1.0 - s)) + r2 * w2);
+                            const auto tri = grid::locateTriangleUnit(gr, pt);
+                            const auto fullSample = geomorphology::sampleLandform(*pl.landform, tri, pt, fp);
+                            landform::LandformSample broadOnly;
+                            const landform::OwnerExcessQuery eq{
+                                [](const void* pCh, int32_t ow, double fpm) {
+                                    return channels::attenuatedChannelBulkForOwner(*static_cast<const channels::Channels*>(pCh), ow, fpm);
+                                },
+                                &ch
+                            };
+                            landform::addBroadLandformRelief(*pl.landform, tri, pt, fp, -1, broadOnly, eq);
+                            chanInt += (double(fullSample.layers[1]) - double(broadOnly.layers[1])) * jac;
+                        }
+                    }
+                }
+            }
+            const double netErr = std::abs(broadExcess + chanInt);
+            require(netErr <= 0.03 * totalCutBulk + 1.0e-6 * expectedLedger, label);
+            (void)ctxFull;
+        }
+    };
+    checkMultiFootprint(p, "multi-footprint (0/200/400/1000 m) river quadrature conserves mass with zero phantom +C");
+
+    // Dedicated 200 m-wide analytical channel fixture: at 400 m & 1000 m, BOTH cut and +C compensation are 0!
+    {
+        planet::Planet p200 = p;
+        auto lf = std::make_shared<landform::Landform>();
+        lf->grid = p.landform->grid;
+        const auto& dt = *lf->grid;
+        lf->relief.assign(dt.centre.size(), landform::LandformLayers{});
+        lf->active.assign(size_t(g.cells), 0);
+        // Build a single 200 m wide channel inside owner 0.
+        const int32_t a = 0;
+        const int32_t b = dt.neighbors[size_t(a)][0];
+        int32_t bankL = -1, bankR = -1;
+        const geometry::Vec3 axis = cross(dt.centre[size_t(a)], dt.centre[size_t(b)]);
+        for (int32_t nb : dt.neighbors[size_t(a)]) {
+            if (nb < 0 || std::find(dt.neighbors[size_t(b)].begin(), dt.neighbors[size_t(b)].end(), nb) == dt.neighbors[size_t(b)].end()) continue;
+            if (dot(axis, dt.centre[size_t(nb)]) > 0.0) bankL = nb; else bankR = nb;
+        }
+        require(bankL >= 0 && bankR >= 0, "200 m synthetic channel finds both banks");
+        channels::Channel cut{};
+        cut.rim = {dt.centre[size_t(a)], dt.centre[size_t(b)], dt.centre[size_t(bankL)], dt.centre[size_t(bankR)]};
+        const geometry::Vec3 chord = cut.rim[1] - cut.rim[0];
+        const double chordSq = dot(chord, chord);
+        for (size_t side = 0; side < 2; ++side) {
+            const geometry::Vec3 opp = cut.rim[2 + side];
+            const double t = dot(opp - cut.rim[0], chord) / chordSq;
+            const double run = length(opp - (cut.rim[0] + chord * t)) * geometry::PlanetRadius;
+            cut.fraction[side] = 100.0 / run; // 100 m half-width -> 200 m total rim width!
+        }
+        cut.depthM = {0.0, 200.0, 0.0, 0.0};
+        auto ch = std::make_shared<channels::Channels>();
+        ch->cuts.push_back(cut);
+        channels::indexChannels(g, *ch);
+        // Scale fraction slightly so spherical rim width is strictly <= 200.0 m (exact 400 m cutoff).
+        const double wScale = 199.9 / ch->widthM[0];
+        ch->cuts[0].fraction[0] *= wScale;
+        ch->cuts[0].fraction[1] *= wScale;
+        channels::indexChannels(g, *ch);
+        require(ch->widthM[0] > 199.0 && ch->widthM[0] <= 200.0, "synthetic channel has exact ~200 m rim width");
+        const auto byOwner = channels::channelCutBulkByOwner(g, *ch);
+        int32_t chOwner = -1;
+        double cVol = 0.0;
+        for (int32_t ow = 0; ow < g.cells; ++ow) if (byOwner[size_t(ow)][1] > 0.0) { chOwner = ow; cVol = byOwner[size_t(ow)][1]; }
+        require(chOwner >= 0 && cVol > 1.0e8, "200 m synthetic channel has non-zero bulk volume C");
+        const auto owVerts = landform::ownedVertices(dt, chOwner);
+        double owArea = 0.0;
+        for (int32_t v : owVerts) owArea += dt.area[size_t(v)];
+        for (int32_t v : owVerts) lf->relief[size_t(v)][1] = float(cVol / owArea);
+        lf->active[size_t(chOwner)] = 1;
+        lf->channels = ch;
+        p200.landform = lf;
+
+        for (double fp : {0.0, 200.0, 300.0, 400.0, 1000.0}) {
+            const double expectedKeep = std::clamp(2.0 - fp / ch->widthM[0], 0.0, 1.0);
+            double broadSum = 0.0;
+            for (int32_t v : owVerts) {
+                const auto tri = grid::locateTriangleUnit(g, dt.centre[size_t(v)]);
+                landform::LandformSample broadOnly;
+                const landform::OwnerExcessQuery eq{
+                    [](const void* pCh, int32_t ow, double fpm) {
+                        return channels::attenuatedChannelBulkForOwner(*static_cast<const channels::Channels*>(pCh), ow, fpm);
+                    },
+                    ch.get()
+                };
+                landform::addBroadLandformRelief(*lf, tri, dt.centre[size_t(v)], fp, -1, broadOnly, eq);
+                broadSum += double(broadOnly.layers[1]) * dt.area[size_t(v)];
+            }
+            const double expectedBroad = expectedKeep * cVol;
+            require(std::abs(broadSum - expectedBroad) <= 1.0e-5 * cVol + 1.0,
+                    "200 m channel +C broad compensation matches clamp(2 - fp/W, 0, 1) * C exactly across 0/200/300/400/1000 m");
+            if (fp >= 400.0) {
+                require(std::abs(broadSum) <= 1.0e-5 * cVol,
+                        "200 m channel produces zero phantom +C broad excess at 400 m and 1000 m footprints");
+            }
+        }
+    }
 }
 
 void checkOneWayCatchmentBudgetAndFjordCoastline() {
@@ -1144,6 +1293,150 @@ void checkReviewerRegressions() {
         for (int32_t c = 0; c < coarse->cells; ++c)
             maxDivErr = std::max(maxDivErr, std::abs(macroFineDiv[size_t(c)] - coarseDiv[size_t(c)]));
         require(maxDivErr < 1e-12, "R7: full rotated L5->L5 boundary flux restriction conserves discrete divergence");
+    }
+
+    // R8. Coastline volumetric water projection vs TerrainColumn query predicate parity + marineCellM3 authority.
+    {
+        planet::Planet p = planet::evolvePlanet(314, 0.0, grid::PlanetaryGridSpec::fromLevels(2, 2, 4));
+        const auto& g = *p.grid;
+        const size_t n = size_t(g.cells);
+        p.crust.magmaShare.assign(n, 0.0f);
+        p.crust.felsic.assign(n, 0.0);
+        p.crust.basalt.resize(n);
+        p.crust.sediment.assign(n, 0.0);
+        p.crust.basaltSediment.assign(n, 0.0);
+        p.climate.temperature.assign(n, 290.0f);
+        p.climate.precipitation.assign(n, 1.0f);
+        p.ocean.seaLevel = 0.0;
+        p.ocean.oceanWet.assign(n, 0);
+        p.ocean.oceanMask.assign(n, 0.0f);
+        p.ocean.marinePoolLevel.assign(n, ocean::DryWaterLevel);
+        p.ocean.marineCellM3.assign(n, 0.0);
+        p.hydrology.freshwaterCellM3.assign(n, 0.0);
+        p.hydrology.freshwaterLevel.assign(n, ocean::DryWaterLevel);
+
+        const int seaCell = 0;
+        const int dryCell = g.neighbors[size_t(seaCell)][0];
+        for (size_t i = 0; i < n; ++i) {
+            p.crust.basalt[i] = 8000.0 * g.area[i];
+            p.topography.elevation[i] = 1.3333334f; // +4/3 m -> at 0.25 sea weight: 0.25*(-10) + 0.75*(4/3) = -1.5 m!
+        }
+        p.topography.elevation[size_t(seaCell)] = -10.0f;
+        p.ocean.oceanWet[size_t(seaCell)] = 1;
+        p.ocean.oceanMask[size_t(seaCell)] = 1.0f;
+        p.ocean.marineCellM3[size_t(seaCell)] = 10.0 * g.area[size_t(seaCell)];
+        p.ocean.surfaceWater = p.ocean.marineCellM3[size_t(seaCell)];
+
+        auto lf = std::make_shared<landform::Landform>();
+        lf->grid = grid::makeDetailGrid(p.grid, 4);
+        const auto& detail = *lf->grid;
+        lf->relief.assign(detail.centre.size(), landform::LandformLayers{});
+        lf->active.assign(n, 0);
+        p.landform = lf;
+
+        const auto cols = landform::readRiverTerrain(planet::planetLandformColumnContext(p), nullptr);
+        const auto tCtx = planet::planetTerrainContext(p);
+        int testedQuarterPts = 0;
+        for (int32_t v : landform::ownedVertices(detail, dryCell)) {
+            const auto anchor = grid::detailAnchorAt(detail, v);
+            const double maskW = grid::sampleField(p.ocean.oceanMask, anchor);
+            if (maskW > 0.20 && maskW < 0.29 && cols[size_t(v)].ground < 0.0f) {
+                ++testedQuarterPts;
+                const auto tc = terrain::sampleTerrain(tCtx, detail.centre[size_t(v)]);
+                require(!cols[size_t(v)].oceanConnected && !tc.oceanConnected &&
+                        terrain::waterSurface(tc) == ocean::DryWaterLevel &&
+                        terrain::marineSurface(tc) == ocean::DryWaterLevel,
+                        "R8a: coastal vertex with oceanWeight=0.25 at -1.5 m is dry in BOTH LandformColumns and TerrainColumn");
+                const std::array<int32_t, 1> single{v};
+                require(landform::volumetricMarineWaterM3(detail, single, cols, lf->relief, p.ocean.seaLevel) == 0.0,
+                        "R8a: volumetricMarineWaterM3 counts 0 water at dry oceanWeight=0.25 vertex");
+            }
+        }
+        require(testedQuarterPts > 0, "R8a: fixture tested >= 1 coastal vertex with oceanWeight=0.25 below sea level");
+
+        // R8b: Authoritative ocean.marineCellM3 drives coastal projection and projected volume == queried wet volume.
+        planet::Planet pCoast = p;
+        for (size_t i = 0; i < n; ++i) pCoast.topography.elevation[i] = 180.0f;
+        pCoast.topography.elevation[size_t(seaCell)] = -120.0f;
+        pCoast.ocean.marineCellM3[size_t(seaCell)] = 120.0 * g.area[size_t(seaCell)];
+        pCoast.ocean.surfaceWater = pCoast.ocean.marineCellM3[size_t(seaCell)];
+        auto lfCoast = std::make_shared<landform::Landform>();
+        lfCoast->grid = lf->grid;
+        lfCoast->relief.assign(detail.centre.size(), landform::LandformLayers{});
+        lfCoast->active.assign(n, 0);
+        pCoast.landform = lfCoast;
+
+        const auto colsCoast = landform::readRiverTerrain(planet::planetLandformColumnContext(pCoast), nullptr);
+        const auto seaVerts = landform::ownedVertices(detail, seaCell);
+        const double vPre = landform::volumetricMarineWaterM3(detail, seaVerts, colsCoast, lfCoast->relief, 0.0);
+        const double vAuth = pCoast.ocean.marineCellM3[size_t(seaCell)];
+        require(std::abs(vPre - vAuth) > 0.05 * vAuth,
+                "R8b: pre-correction linear terrain volume differs significantly from authoritative marineCellM3");
+
+        landform::projectCoastalVolumetricEquilibrium(detail, seaCell, 0.0, colsCoast, lfCoast->relief, {}, pCoast.ocean.oceanWet);
+        lfCoast->active[size_t(seaCell)] = 1;
+        const double vProj = landform::volumetricMarineWaterM3(detail, seaVerts, colsCoast, lfCoast->relief, 0.0);
+        const auto tCtxCoast = planet::planetTerrainContext(pCoast);
+        double vQueried = 0.0;
+        for (int32_t v : seaVerts) {
+            const auto tc = terrain::sampleTerrain(tCtxCoast, detail.centre[size_t(v)]);
+            const double ms = terrain::marineSurface(tc);
+            if (ms != ocean::DryWaterLevel && ms > tc.ground)
+                vQueried += detail.area[size_t(v)] * (ms - tc.ground);
+        }
+        require(std::abs(vProj - vAuth) <= 1.0e-5 * vAuth,
+                "R8b: LandformCoastline projects coastal water volume onto authoritative ocean.marineCellM3");
+        require(std::abs(vQueried - vProj) <= 1.0e-5 * vProj,
+                "R8b: projected coastal water volume equals queried TerrainColumn/TerrainMaterial wet volume");
+    }
+
+    // R9. Spatial IceState wired into TerrainColumn, TerrainMaterial, and VolcanicSurfaceSampler.
+    {
+        planet::Planet p = planet::evolvePlanet(77, 0.0, grid::PlanetaryGridSpec::fromLevels(2, 2, 4));
+        const auto& g = *p.grid;
+        const size_t n = size_t(g.cells);
+        p.crust.magmaShare.assign(n, 0.0f);
+        p.crust.basement.assign(n, petrology::Basement::Craton);
+        p.topography.elevation.assign(n, 300.0f);
+        p.crust.felsic.resize(n);
+        p.crust.basalt.resize(n);
+        p.crust.sediment.resize(n);
+        p.crust.basaltSediment.assign(n, 0.0);
+        p.climate.temperature.assign(n, 255.0f);
+        p.climate.precipitation.assign(n, 0.5f);
+        p.ocean.seaLevel = -5000.0;
+        p.ocean.surfaceWater = 0.0;
+        p.ocean.oceanWet.assign(n, 0);
+        p.ocean.oceanMask.assign(n, 0.0f);
+        p.ocean.marinePoolLevel.assign(n, ocean::DryWaterLevel);
+        p.hydrology.freshwaterLevel.assign(n, ocean::DryWaterLevel);
+        for (size_t i = 0; i < n; ++i) {
+            p.crust.felsic[i] = 30'000.0 * g.area[i];
+            p.crust.basalt[i] = 10'000.0 * g.area[i];
+            p.crust.sediment[i] = 20.0 * (petrology::SedimentDensity / petrology::FelsicDensity) * g.area[i];
+        }
+        p.ice.thicknessM.assign(n, 450.0f);
+
+        const geometry::Vec3 u0 = g.centre[0];
+        const auto col = terrain::sampleTerrain(planet::planetTerrainContext(p), u0);
+        require(std::abs(col.iceThicknessM - 450.0) < 1.0e-4 &&
+                std::abs(col.ground - 750.0) < 1.0e-4 &&
+                col.surface == material::Material::Ice &&
+                col.preVolcanicSurface == material::Material::Ice &&
+                std::abs(col.cover - 450.0) < 1.0e-4 &&
+                std::abs(col.preVolcanicCoverM - 450.0) < 1.0e-4,
+                "R9: TerrainColumn samples spatial IceState::thicknessM and exposes Material::Ice surface + thickness");
+        require(terrain::solidAt(col, u0, col.ground - 10.0) == material::Material::Ice &&
+                terrain::solidAt(col, u0, col.ground - 440.0) == material::Material::Ice &&
+                terrain::solidAt(col, u0, col.ground - 452.0) == material::Material::Gravel &&
+                terrain::solidAt(col, u0, col.ground - 500.0) == material::Material::Granite,
+                "R9: solidAt returns Ice through full glacier depth, then sub-glacial sediment and bedrock");
+        const auto vSamp = planet::planetVolcanicSurfaceSampler(p)(u0, 0.0);
+        require(vSamp.surface == material::Material::Ice &&
+                vSamp.preVolcanicSurface == material::Material::Ice &&
+                std::abs(vSamp.coverM - 450.0) < 1.0e-4 &&
+                std::abs(vSamp.preVolcanicCoverM - 450.0) < 1.0e-4,
+                "R9: planetVolcanicSurfaceSampler exposes real spatial glacier thickness to VolcanicCooling");
     }
 }
 

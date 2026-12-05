@@ -42,6 +42,9 @@ struct TerrainColumn {
     volcanism::VolcanicDepositSample volcanicDeposit;
     material::Material preVolcanicSurface{material::Material::Air};
     double preVolcanicCoverM{};
+    double iceThicknessM{};       // m of spatial glacier ice (IceState::thicknessM) remaining after volcanic melt
+    double sedimentCoverM{};      // m of compacted sub-glacial/pre-volcanic sediment cover
+    material::Material sedimentSurface{material::Material::Bedrock};
     double primordialSilicaMassFraction{};
     double primordialMeltFraction{};
     double primordialExposure{1.0}; // continuous [0..1] melt exposure (0.5 = crust/magma shoreline)

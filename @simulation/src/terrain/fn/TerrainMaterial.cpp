@@ -26,7 +26,9 @@ material::Material rockAtDepth(const TerrainColumn& column, double depth) {
         const material::Material rock = petrology::volcanicRock(column.primordialSilicaMassFraction);
         return depth >= column.primordialCrustM && column.primordialMeltFraction > 0.35 ? material::moltenMaterial(rock) : rock;
     }
-    double bedDepth = std::max(0.0, depth - column.preVolcanicCoverM);
+    const double coverSpan = column.iceThicknessM > 0.0
+        ? (column.iceThicknessM + column.sedimentCoverM) : column.preVolcanicCoverM;
+    double bedDepth = std::max(0.0, depth - coverSpan);
     if (bedDepth < column.felsicM)
         return column.basement == petrology::Basement::Orogen ? material::Material::Gneiss : material::Material::Granite;
     bedDepth -= column.felsicM;
@@ -51,8 +53,15 @@ void applyVolcanicDeposit(TerrainColumn& column, const volcanism::VolcanicDeposi
         deposit.iceMeltM = std::min(deposit.iceMeltM, column.cover);
         column.ground -= deposit.iceMeltM;
         column.cover -= deposit.iceMeltM;
+        column.iceThicknessM = std::max(0.0, column.iceThicknessM - deposit.iceMeltM);
         column.preVolcanicCoverM = column.cover;
-        if (column.cover <= 0.001) column.preVolcanicSurface = column.surface = rockAtDepth(column, column.cover);
+        if (column.cover <= 0.001) {
+            column.iceThicknessM = 0.0;
+            column.cover = column.sedimentCoverM;
+            column.preVolcanicCoverM = column.sedimentCoverM;
+            column.preVolcanicSurface = column.surface = column.sedimentCoverM > 0.0
+                ? column.sedimentSurface : rockAtDepth(column, column.cover);
+        }
     }
     const double deposited = deposit.lavaM + deposit.pyroclastM;
     if (deposited > 0.0) {
@@ -128,25 +137,30 @@ material::Material solidAt(const TerrainColumn& column, geometry::Vec3, double a
     // (when present) or provenance & burial depth (Sclater & Christie 1980, credits/planet.md).
     constexpr double UnconsolidatedCoverM = 4.0;
     const auto resolveRockMaterial = [&]() -> material::Material {
+        if (column.iceThicknessM > 0.0 && rockDepth < column.iceThicknessM)
+            return material::Material::Ice;
+        const double subIceDepth = column.iceThicknessM > 0.0 ? (rockDepth - column.iceThicknessM) : rockDepth;
+        const double coverM = column.iceThicknessM > 0.0 ? column.sedimentCoverM : column.preVolcanicCoverM;
+        const material::Material coverSurf = column.iceThicknessM > 0.0 ? column.sedimentSurface : column.preVolcanicSurface;
         if (column.strataCount > 0) {
             double totalStrataM = 0.0;
             for (uint8_t i = 0; i < column.strataCount; ++i)
                 totalStrataM += std::max(0.0, double(column.strata[i].thicknessM));
-            const double strataSpanM = column.preVolcanicCoverM > 0.0 ? column.preVolcanicCoverM : totalStrataM;
-            if (totalStrataM > 0.0 && rockDepth < strataSpanM) {
+            const double strataSpanM = coverM > 0.0 ? coverM : totalStrataM;
+            if (totalStrataM > 0.0 && subIceDepth < strataSpanM) {
                 // Map compacted cover depth proportionally across solid stratigraphic units so
                 // basement and Moho remain 0 m-aligned with ColumnLoad.
-                double depthInStack = column.preVolcanicCoverM > 0.0
-                    ? rockDepth * (totalStrataM / column.preVolcanicCoverM) : rockDepth;
+                double depthInStack = coverM > 0.0
+                    ? subIceDepth * (totalStrataM / coverM) : subIceDepth;
                 for (int i = int(column.strataCount) - 1; i >= 0; --i) {
                     const auto& u = column.strata[size_t(i)];
                     const double h = std::max(0.0, double(u.thicknessM));
                     if (depthInStack < h || i == 0) {
-                        if (rockDepth < UnconsolidatedCoverM && column.preVolcanicCoverM > 0.0
+                        if (subIceDepth < UnconsolidatedCoverM && coverM > 0.0
                             && u.lithology != tectonics::StratigraphicLithology::VolcanicBasalt
                             && u.lithology != tectonics::StratigraphicLithology::VolcanicFelsic
                             && u.cementation < 0.35f) {
-                            return column.preVolcanicSurface;
+                            return coverSurf;
                         }
                         return stratigraphicMaterialOf(u);
                     }
@@ -155,9 +169,9 @@ material::Material solidAt(const TerrainColumn& column, geometry::Vec3, double a
             }
             return rockAtDepth(column, rockDepth);
         }
-        if (rockDepth < column.preVolcanicCoverM) {
-            if (rockDepth < UnconsolidatedCoverM) return column.preVolcanicSurface;
-            return column.preVolcanicSurface == material::Material::Silt ? material::Material::Mudstone : material::Material::Sandstone;
+        if (subIceDepth < coverM) {
+            if (subIceDepth < UnconsolidatedCoverM) return coverSurf;
+            return coverSurf == material::Material::Silt ? material::Material::Mudstone : material::Material::Sandstone;
         }
         return rockAtDepth(column, rockDepth);
     };
@@ -169,7 +183,8 @@ material::Material solidAt(const TerrainColumn& column, geometry::Vec3, double a
 
 material::Material bedrockAt(const TerrainColumn& column, geometry::Vec3) {
     if (column.volcanicDeposit.lavaM + column.volcanicDeposit.pyroclastM > 0.0) return column.surface;
-    const double depth = column.preVolcanicCoverM;
+    const double depth = column.iceThicknessM > 0.0
+        ? (column.iceThicknessM + column.sedimentCoverM) : column.preVolcanicCoverM;
     const double altitude = column.ground - column.geologicalLavaM - depth;
     return material::voxelLithology(volcanicContactMaterial(rockAtDepth(column, depth), altitude, column));
 }

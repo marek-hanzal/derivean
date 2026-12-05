@@ -10,16 +10,18 @@ namespace derivean::rheology {
 
 // Solves the exact strictly-increasing, strictly-convex shared-stress composite creep equation
 //   f(sigma) = eps_diff(sigma) + eps_disl(sigma) + eps_quartz(sigma) - rate = 0
-// on (0, 2.5*sigmaLimit) via safeguarded Halley-Newton (1-3 iterations to < 1e-12 residual)
+// on (0, 8*sigmaLimit) via safeguarded Halley-Newton (1-3 iterations to < 1e-12 residual)
 // with loop-invariant reciprocals and analytical single-mechanism shortcuts.
 double solveCappedDuctileViscosity(double rate, double inverseRate, double cap, double yield,
                                    double etaDiff, double etaDislRef, double etaQuartzRef,
                                    double dislStrainFactor, double quartzRoot4) {
     const double sigmaCap = 2.0 * cap * rate;
-    const double sigmaLimit = std::min(yield, sigmaCap);
-    if (!(sigmaLimit > 0.0)) return 0.0;
-
-    const double sigmaFastHi = 2.5 * sigmaLimit;
+    if (!(yield > 0.0) || !(sigmaCap > 0.0)) return 0.0;
+    // Include the Perzyna background stress 2*eta_bg*rate consistently in sigmaLimit and match
+    // smoothMinP8's exact r <= 0.125 cutoff (8*sigmaLimit) for zero branch-boundary discontinuity.
+    const double sigmaYield = yield + 2.0 * PerzynaBackgroundEta * rate;
+    const double sigmaLimit = std::min(sigmaYield, sigmaCap);
+    const double sigmaFastHi = 8.0 * sigmaLimit;
     const bool allPositive = (etaDiff > 0.0) && (etaDislRef > 0.0) && (etaQuartzRef > 0.0);
     const bool hasDisl = allPositive && (etaDislRef < ActiveMechanismCeiling);
     const bool hasQuartz = allPositive && (etaQuartzRef < ActiveMechanismCeiling);
@@ -45,8 +47,8 @@ double solveCappedDuctileViscosity(double rate, double inverseRate, double cap, 
         return r;
     };
 
-    // Smooth-knee fast-path: when ductile creep at 2.5*sigmaLimit produces strain rate <= rate,
-    // sigma_ductile >= 2.5*sigmaLimit (r^8 <= 6.5e-4), so the layer is purely cap/yield-governed.
+    // Smooth-knee fast-path: when ductile creep at 8*sigmaLimit produces strain rate <= rate,
+    // sigma_ductile >= 8*sigmaLimit (smoothMinP8 exact cutoff r <= 0.125), purely cap/yield-governed.
     if (evalFast(sigmaFastHi).total() <= rate) {
         return std::min(cap, smoothMinP8(yield * inverseRate + PerzynaBackgroundEta, cap));
     }

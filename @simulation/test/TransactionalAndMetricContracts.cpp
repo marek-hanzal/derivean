@@ -11,6 +11,7 @@
 #include "geometry/constant/Sphere.hpp"
 #include "grid/fn/IcoGrid.hpp"
 #include "impacts/fn/Impacts.hpp"
+#include "isostasy/fn/FlexuralMultigrid.hpp"
 #include "isostasy/fn/FlexuralSolver.hpp"
 #include "planet/fn/Checkpoint.hpp"
 #include "planet/fn/DeepEarthContext.hpp"
@@ -19,7 +20,10 @@
 #include "planet/fn/TransactionalStep.hpp"
 #include "planet/fn/WorldQuery.hpp"
 #include "planet/fn/WorldSnapshot.hpp"
+#include "rheology/fn/LidMomentum.hpp"
 #include "rheology/fn/LidStrength.hpp"
+#include "rheology/fn/RheologyInternal.hpp"
+#include "rheology/type/LidMomentumState.hpp"
 #include "tectonics/fn/Subduction.hpp"
 #include "tectonics/fn/Tectonics.hpp"
 #include "weather/constant/Weather.hpp"
@@ -33,6 +37,12 @@
 #include <memory>
 #include <numbers>
 #include <vector>
+
+namespace derivean::rheology {
+double solveCappedDuctileViscosity(double rate, double inverseRate, double cap, double yield,
+                                   double etaDiff, double etaDislRef, double etaQuartzRef,
+                                   double dislStrainFactor, double quartzRoot4);
+} // namespace derivean::rheology
 
 namespace {
 
@@ -654,6 +664,118 @@ void testL6HadeanAndersonRegimeConvergence() {
               << maxErr << ", 1v4 bit-exact) PASS\n";
 }
 
+void testAuditSurgicalP2Contracts() {
+    // (a) FlexuralSolver: zero RHS with non-zero zero-mean warm start -> u == 0; mismatched sizes -> converged=false;
+    //     Cholesky buffers pre-allocated before runTeam (zero reallocation inside worker team).
+    {
+        const auto g = grid::cachedIcoGrid(4);
+        const size_t n = size_t(g->cells);
+        isostasy::FlexWorkspace ws;
+        std::vector<double> sol(n, 0.0), rhs(n, 0.0), kNorm(n, 1.0), rig(n, 1.0e14);
+
+        // Mismatched sizes -> converged == false.
+        std::vector<double> shortRhs(n - 1, 0.0);
+        const auto badRhs = isostasy::solveFlexuralPlate(*g, ws, sol, shortRhs, kNorm, rig, {}, false, nullptr);
+        require(!badRhs.converged && !std::isfinite(badRhs.relativeResidual),
+                "FlexuralSolver returns converged=false on mismatched RHS size");
+        std::vector<double> shortSol(n - 1, 0.0);
+        const auto badSol = isostasy::solveFlexuralPlate(*g, ws, shortSol, rhs, kNorm, rig, {}, false, nullptr);
+        require(!badSol.converged && !std::isfinite(badSol.relativeResidual),
+                "FlexuralSolver returns converged=false on mismatched solution size");
+
+        // Zero RHS with non-zero K-weighted-zero-mean warm start (1 vs 4 workers).
+        double wPos = 0.0, wNeg = 0.0;
+        for (size_t i = 0; i < n; ++i) (g->centre[i].z >= 0.0 ? wPos : wNeg) += g->area[i];
+        for (size_t i = 0; i < n; ++i) sol[i] = g->centre[i].z >= 0.0 ? (100.0 / wPos) * wNeg : -100.0;
+        std::vector<double> sol4 = sol;
+        core::Workers pool(3);
+        const auto st1 = isostasy::solveFlexuralPlate(*g, ws, sol, rhs, kNorm, rig, {}, false, nullptr);
+        const auto st4 = isostasy::solveFlexuralPlate(*g, ws, sol4, rhs, kNorm, rig, {}, false, &pool);
+        double maxAbs1 = 0.0, maxAbs4 = 0.0;
+        for (size_t i = 0; i < n; ++i) {
+            maxAbs1 = std::max(maxAbs1, std::abs(sol[i]));
+            maxAbs4 = std::max(maxAbs4, std::abs(sol4[i]));
+        }
+        require(st1.converged && st4.converged && maxAbs1 == 0.0 && maxAbs4 == 0.0,
+                "FlexuralSolver zeroes non-zero zero-mean warm start cleanly on zero RHS (1v4 bit-exact)");
+
+        // Cholesky buffer pre-allocation before runTeam.
+        isostasy::FlexWorkspace wsChol;
+        auto mg = isostasy::ensureFlexMultigrid(*g, wsChol.mg);
+        require(mg != nullptr, "ensureFlexMultigrid builds hierarchy for L4");
+        const auto& coarsest = mg->levels.back();
+        const size_t nc = size_t(coarsest.grid->cells);
+        require(coarsest.cholL.size() == nc * nc && coarsest.cholInvDiag.size() == nc,
+                "ensureFlexMultigrid pre-allocates Cholesky buffers before runTeam");
+        const double* preL = coarsest.cholL.data();
+        const double* preD = coarsest.cholInvDiag.data();
+        for (size_t i = 0; i < n; ++i) rhs[i] = 500.0 * g->centre[i].z;
+        sol.assign(n, 0.0);
+        const auto stSolve = isostasy::solveFlexuralPlate(*g, wsChol, sol, rhs, kNorm, rig, {}, false, &pool);
+        require(stSolve.converged && coarsest.cholL.data() == preL && coarsest.cholInvDiag.data() == preD && coarsest.choleskyReady,
+                "FlexuralSolver factorizes coarsest Cholesky in-place inside runTeam with zero reallocation");
+    }
+
+    // (b) DuctileCreepSolver: Perzyna background term consistent in simplified-branch check (zero jump at 1.25e-12 s^-1).
+    {
+        constexpr double EtaDiff = 1.0e18;
+        constexpr double Yield = 1.0e6;
+        constexpr double Cap = 1.0e25;
+        constexpr double Inactive = 1.0e30;
+        const auto evalStress = [&](double rate, double etaDiff) {
+            const double eta = rheology::solveCappedDuctileViscosity(
+                rate, 0.5 / rate, Cap, Yield, etaDiff, Inactive, Inactive, 0.0, 0.0);
+            return 2.0 * eta * rate;
+        };
+        const double r0 = 1.25e-12;
+        const double sLo = evalStress(r0 * (1.0 - 1.0e-9), EtaDiff);
+        const double sMid = evalStress(r0, EtaDiff);
+        const double sHi = evalStress(r0 * (1.0 + 1.0e-9), EtaDiff);
+        require(std::abs(sMid - 2.5e6) / 2.5e6 < 1.0e-3 &&
+                std::abs(sHi - sLo) / sMid < 1.0e-7,
+                "DuctileCreepSolver has zero 2.5->26 MPa discontinuity at 1.25e-12 s^-1 (Perzyna included)");
+
+        // Also check continuity right across the exact 8*sigmaLimit fast-path boundary
+        // (matching smoothMinP8's r <= 0.125 exact cutoff: r^8 / 8 = 7.45e-9 < 1e-8).
+        constexpr double PerzynaBgEta = 1.0e19;
+        const double sigmaYield = Yield + 2.0 * PerzynaBgEta * r0;
+        const double etaBoundary = (8.0 * sigmaYield) / (2.0 * r0);
+        const double bLo = evalStress(r0, etaBoundary * (1.0 - 1.0e-9));
+        const double bHi = evalStress(r0, etaBoundary * (1.0 + 1.0e-9));
+        require(std::abs(bHi - bLo) / std::max(1.0, bHi) < 1.0e-8,
+                "DuctileCreepSolver is continuous to < 1e-8 across the 8*sigmaLimit fast-path boundary");
+    }
+
+    // (c) RheologyPicard: converged nextLen refreshes triangle weights & Reuss ratios (zero stale shear discrepancy).
+    {
+        planet::Planet p = planet::evolvePlanet(42, 15.0e6, grid::PlanetaryGridSpec::fromLevels(4, 4, 6));
+        tectonics::TectonicsScratch sc;
+        tectonics::solvePlateRheology(planet::planetTectonicsContext(p), 1.0e6, {}, nullptr, sc);
+        require(p.tectonics.lastSolveConverged, "L4 Picard rheology converges cleanly for Reuss shear audit");
+
+        // Recompute exact Reuss shear directly from committed (lengthSquared, velocity) with reuseCachedState=false.
+        const auto& g = *p.grid;
+        const size_t n = size_t(g.cells);
+        require(sc.rheology != nullptr, "TectonicsScratch retains RheologyWorkspace");
+        const auto& rws = *sc.rheology;
+        require(rws.lidWs && rws.lengthSquared.size() == n, "rheology workspace holds final committed lengthSquared");
+        rheology::LidMomentumWorkspace freshWs = *rws.lidWs;
+        std::vector<rheology::LidStrain> freshRates = rws.rates;
+        for (auto& r : freshRates) r.shear = 0.0;
+        rheology::recoverLidShearRates(g, *p.tectonics.lidGeometry, freshWs.forcing, freshWs,
+                                       rws.lengthSquared, freshRates, false, nullptr);
+        double maxRelDiff = 0.0;
+        for (size_t i = 0; i < n; ++i) {
+            const double scale = std::max({1.0e-20, std::abs(rws.rates[i].shear), std::abs(freshRates[i].shear)});
+            maxRelDiff = std::max(maxRelDiff, std::abs(rws.rates[i].shear - freshRates[i].shear) / scale);
+        }
+        require(maxRelDiff < 1.0e-12,
+                "RheologyPicard refreshes triangle weights & Reuss ratios on accepted nextLen (zero stale shear discrepancy)");
+    }
+
+    std::cout << "  [6] Audit surgical P2s (FlexuralSolver zero-RHS/sizes/Cholesky, DuctileCreep Perzyna, Picard Reuss shear) PASS\n";
+}
+
 } // namespace
 
 void testTransactionalAndMetricContracts() {
@@ -662,5 +784,6 @@ void testTransactionalAndMetricContracts() {
     testBinghamSmoothKneeAndL6ThinSheetValidity();
     testMetricStencilsShadowAnd40kmImpact();
     testL6HadeanAndersonRegimeConvergence();
+    testAuditSurgicalP2Contracts();
     std::cout << "  [MR-4] Transactional staging, CFL fix, Bingham stabilization, L6 thin-sheet & metric stencils PASS\n";
 }

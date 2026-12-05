@@ -28,7 +28,12 @@ void indexChannels(const grid::IcoGrid& grid, Channels& channels);
 bool channelsOverlap(const Channel& a, const Channel& b);
 
 landform::LandformSample sampleChannelTerrain(const Channels& channels, const grid::IcoGrid& grid,
-                                                   const grid::TriangleSample& coarse, geometry::Vec3 direction,
-                                                   double footprintM, int32_t coarseFace = -1);
+                                              const grid::TriangleSample& coarse, geometry::Vec3 direction,
+                                              double footprintM, int32_t coarseFace = -1,
+                                              double broadResolved = 1.0);
+
+// Total and footprint-attenuated bulk rock volume (m^3 per layer) of analytical cuts owned by
+// `owner`, so broad landform compensation attenuates identically with the cuts.
+landform::OwnerChannelAttenuation attenuatedChannelBulkForOwner(const Channels& channels, int32_t owner, double footprintM);
 
 } // namespace derivean::channels

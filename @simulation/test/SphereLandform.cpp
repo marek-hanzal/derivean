@@ -171,14 +171,30 @@ void checkTerrainSampling(const planet::Planet& regional, const planet::Planet& 
     const auto midLod = terrain::sampleTerrain(planet::planetTerrainContext(detailed), u, nullptr, 0.75 * fine.meanSpacing);
     const auto globeLod = terrain::sampleTerrain(planet::planetTerrainContext(detailed), u, nullptr, 2.0 * fine.meanSpacing);
     const auto coarseLod = terrain::sampleTerrain(planet::planetTerrainContext(detailed), u, nullptr, regional.grid->meanSpacing);
-    const double fullDelta = refined.ground - original.ground;
+    const double horizonDelta = horizon.ground - original.ground;
     const double midDelta = midLod.ground - original.ground;
-    require(horizon.ground == refined.ground && horizon.cover == refined.cover &&
-            std::abs(midDelta - 0.5 * fullDelta) < 1e-4 * std::max(1.0, std::abs(fullDelta)) &&
+    require(std::abs(midDelta - 0.5 * horizonDelta) < 1e-4 * std::max(1.0, std::abs(horizonDelta)) &&
             globeLod.ground == original.ground && globeLod.cover == original.cover &&
             coarseLod.ground == original.ground && coarseLod.cover == original.cover &&
             coarseLod.felsicM == original.felsicM && coarseLod.basaltM == original.basaltM,
-            "fine footprints share the same material surface, Nyquist window fades cleanly over [0.5, 1.0] spacing, and coarse globe footprints avoid sub-Nyquist aliasing");
+            "Nyquist window fades broad relief cleanly over [0.5, 1.0] spacing and coarse globe footprints avoid sub-Nyquist aliasing");
+    // On an unchanneled dry vertex, 0 m and 0.5 * spacing share the exact same material surface.
+    const auto cutOwners = detailed.landform->channels
+        ? channels::channelCutBulkByOwner(*regional.grid, *detailed.landform->channels)
+        : std::vector<std::array<double, 4>>{};
+    for (int i = 0; i < int(fine.centre.size()); ++i) {
+        const auto& l = detailed.landform->relief[size_t(i)];
+        if (std::abs(double(l[0]) + l[1] + l[2] + l[3]) <= 0.01) continue;
+        const int ow = fine.anchors[size_t(i)].owner;
+        if (!cutOwners.empty() && cutOwners[size_t(ow)] != std::array<double, 4>{}) continue;
+        const auto regCol = terrain::sampleTerrain(planet::planetTerrainContext(regional), fine.centre[size_t(i)]);
+        if (terrain::waterSurface(regCol) > regCol.ground) continue;
+        const auto fine0 = terrain::sampleTerrain(planet::planetTerrainContext(detailed), fine.centre[size_t(i)], nullptr, 0.0);
+        const auto fineH = terrain::sampleTerrain(planet::planetTerrainContext(detailed), fine.centre[size_t(i)], nullptr, 0.5 * fine.meanSpacing);
+        require(fineH.ground == fine0.ground && fineH.cover == fine0.cover,
+                "unchanneled dry vertices keep identical material surface at 0 m and 0.5 * spacing");
+        break;
+    }
 
     // 2x-subdivided GlobeMesh aligns 1:1 with SphereDetailGrid and surfaces landform relief without aliasing,
     // while unsubdivided preview GlobeMesh stays at the regional balance.
@@ -198,9 +214,9 @@ void checkTerrainSampling(const planet::Planet& regional, const planet::Planet& 
     }
     const double globeDelta = double(detailedMesh.elevations[matchIdx]) - double(regionalMesh.elevations[matchIdx]);
     require(bestDot > 1.0 - 1.0e-6 &&
-            std::abs(globeDelta - fullDelta) <= 1.0e-3 * std::max(1.0, std::abs(fullDelta)) &&
+            std::abs(globeDelta - horizonDelta) <= 1.0e-3 * std::max(1.0, std::abs(horizonDelta)) &&
             previewDet.elevations == previewReg.elevations,
-            "2x-subdivided globe mesh surfaces SphereLandform relief while unsubdivided preview avoids aliasing");
+            "2x-subdivided globe mesh surfaces scale-consistent SphereLandform relief while unsubdivided preview avoids aliasing");
 }
 
 void checkShoreline(core::Workers& workers) {

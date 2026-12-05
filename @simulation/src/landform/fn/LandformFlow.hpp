@@ -37,6 +37,8 @@ struct LandformColumn {
     bool coastalMarine{}; // Solid coastal vertex eligible for volumetric V_water(H) coastline refinement.
     bool submerged{};
     bool solid{};
+    bool oceanConnected{true}; // Unified marine-wetness gate matching TerrainColumn::oceanConnected.
+    double allocatedMarineM3{-1.0}; // Authoritative owner ocean.marineCellM3 (< 0 when absent -> fallback).
 };
 
 struct RegionalColumn {

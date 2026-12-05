@@ -2,6 +2,7 @@
 
 #include "core/fn/Exact.hpp"
 #include "geometry/constant/Sphere.hpp"
+#include "geometry/fn/Metric.hpp"
 #include "grid/fn/DetailGrid.hpp"
 #include "grid/fn/IcoGrid.hpp"
 #include "hydrology/fn/ChannelProfile.hpp"
@@ -84,12 +85,28 @@ void indexChannels(const grid::IcoGrid& grid, Channels& channels) {
     channels.faceOffsets.assign(channels.cuts.empty() ? 0 : grid.triangles.size() + 1, 0);
     channels.supported.assign(channels.cuts.empty() ? 0 : size_t(grid.cells), 0);
     channels.widthM.resize(channels.cuts.size());
+    channels.cutBulkM3.resize(channels.cuts.size());
+    channels.ownerOffsets.assign(channels.cuts.empty() ? 0 : size_t(grid.cells) + 1, 0);
     std::vector<std::pair<int32_t, uint32_t>> incidence;
+    std::vector<std::pair<int32_t, uint32_t>> owned;
+    owned.reserve(channels.cuts.size());
     std::vector<int32_t> faces;
-    int32_t hint = -1;
+    int32_t hint = -1, ownerHint = -1;
     for (uint32_t i = 0; i < channels.cuts.size(); ++i) {
         const auto& cut = channels.cuts[i];
         channels.widthM[i] = channelRimWidth(cut);
+        double cutArea = 0.0;
+        for (size_t side = 0; side < 2; ++side) {
+            const double faceArea = geometry::PlanetRadius * geometry::PlanetRadius *
+                geometry::sphericalExcess(cut.rim[0], cut.rim[1], cut.rim[2 + side]);
+            cutArea += faceArea * hydrology::channelCutShare(cut.fraction[side]);
+        }
+        for (size_t layer = 0; layer < 4; ++layer)
+            channels.cutBulkM3[i][layer] = cut.depthM[layer] * cutArea;
+        const int32_t owner = grid::locateCellUnit(grid, normalized(cut.rim[0] + cut.rim[1]), ownerHint);
+        ownerHint = owner;
+        owned.emplace_back(owner, i);
+        ++channels.ownerOffsets[size_t(owner) + 1];
         channelCoarseFaces(grid, cut, faces, hint);
         if (!faces.empty()) hint = grid.triangles[size_t(faces.front())].v[0];
         for (int32_t face : faces) {
@@ -102,13 +119,36 @@ void indexChannels(const grid::IcoGrid& grid, Channels& channels) {
     auto write = channels.faceOffsets;
     channels.faceIndices.resize(incidence.size());
     for (const auto& [face, cut] : incidence) channels.faceIndices[write[size_t(face)]++] = cut;
+    std::partial_sum(channels.ownerOffsets.begin(), channels.ownerOffsets.end(), channels.ownerOffsets.begin());
+    auto writeOwner = channels.ownerOffsets;
+    channels.ownerIndices.resize(owned.size());
+    for (const auto& [owner, cut] : owned) channels.ownerIndices[writeOwner[size_t(owner)]++] = cut;
+}
+
+landform::OwnerChannelAttenuation attenuatedChannelBulkForOwner(const Channels& channels, int32_t owner, double footprintM) {
+    landform::OwnerChannelAttenuation out{};
+    if (!(footprintM > 0.0) || owner < 0 || size_t(owner) + 1 >= channels.ownerOffsets.size()) return out;
+    const uint32_t begin = channels.ownerOffsets[size_t(owner)];
+    const uint32_t end = channels.ownerOffsets[size_t(owner) + 1];
+    for (uint32_t p = begin; p < end; ++p) {
+        const uint32_t idx = channels.ownerIndices[p];
+        const double width = channels.widthM[idx];
+        const double keep = width > 0.0 ? std::clamp(2.0 - footprintM / width, 0.0, 1.0) : 0.0;
+        const double drop = 1.0 - keep;
+        const auto& bulk = channels.cutBulkM3[idx];
+        for (size_t layer = 0; layer < 4; ++layer) {
+            out.totalCutM3[layer] += bulk[layer];
+            if (drop > 0.0) out.attenuatedM3[layer] += drop * bulk[layer];
+        }
+    }
+    return out;
 }
 
 landform::LandformSample sampleChannelTerrain(const Channels& channels, const grid::IcoGrid& grid,
-                                                   const grid::TriangleSample& coarse, geometry::Vec3 direction,
-                                                   double footprintM, int32_t coarseFace) {
+                                              const grid::TriangleSample& coarse, geometry::Vec3 direction,
+                                              double footprintM, int32_t coarseFace, double broadResolved) {
     landform::LandformSample result;
-    if (channels.supported.empty() || !channels.supported[size_t(coarse.v[0])] ||
+    if (!(broadResolved > 0.0) || channels.supported.empty() || !channels.supported[size_t(coarse.v[0])] ||
         !channels.supported[size_t(coarse.v[1])] || !channels.supported[size_t(coarse.v[2])]) return result;
     const int32_t face = coarseFace >= 0 ? coarseFace : grid::coarseFaceOf(grid, coarse.v);
     for (uint32_t i = channels.faceOffsets[size_t(face)]; i < channels.faceOffsets[size_t(face) + 1]; ++i) {
@@ -117,8 +157,8 @@ landform::LandformSample sampleChannelTerrain(const Channels& channels, const gr
         const double width = channels.widthM[index];
         if (!(width > 0.0) || footprintM >= 2.0 * width) continue;
         // The narrow cut and its broad compensation represent zero net rock.
-        // Fade both toward the regional average when the cross section is unresolved.
-        const double resolved = std::clamp(2.0 - footprintM / width, 0.0, 1.0);
+        // Fade both toward the regional average using the matched broad * channel factor.
+        const double resolved = broadResolved * std::clamp(2.0 - footprintM / width, 0.0, 1.0);
         for (int side = 0; side < 2; ++side) {
             const auto local = channelWeights(cut, side, direction);
             if (!local.inside) continue;

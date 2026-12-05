@@ -15,7 +15,7 @@ namespace {
 struct CoastalScratch {
     std::vector<std::array<double, 4>> h, base, cap, trial, proposal, best, cand;
     std::vector<double> z0, area;
-    std::vector<uint8_t> movable, seed, wet, reached, isWet, connWet;
+    std::vector<uint8_t> movable, oceanConn, seed, wet, reached, isWet, connWet;
     std::vector<size_t> q;
 };
 CoastalScratch& coastalScratch() { static thread_local CoastalScratch tls; return tls; }
@@ -67,10 +67,12 @@ void findOceanSeeds(const grid::DetailGrid& detail, std::span<const int32_t> ver
     seed.assign(m, 0);
     for (size_t k = 0; k < m; ++k) {
         const int32_t v = verts[k];
-        if (double(columnFor(cols, k, v, nVerts).ground) < seaLevel) { seed[k] = 1; continue; }
+        const auto& col = columnFor(cols, k, v, nVerts);
+        if (isMarineWetVertex(col, double(col.ground), seaLevel)) { seed[k] = 1; continue; }
         for (int32_t nb : detail.neighbors[size_t(v)]) {
             if (nb < 0) continue;
-            const bool nbGlobal = globalCols && cols[size_t(nb)].submerged && std::abs(double(cols[size_t(nb)].head) - seaLevel) <= 1.0;
+            const bool nbGlobal = globalCols && cols[size_t(nb)].oceanConnected && cols[size_t(nb)].submerged
+                && std::abs(double(cols[size_t(nb)].head) - seaLevel) <= 1.0;
             const int32_t nbOwner = detail.anchors[size_t(nb)].owner;
             const bool nbCoarse = !coarseOceanWet.empty() && nbOwner >= 0 && size_t(nbOwner) < coarseOceanWet.size() && coarseOceanWet[size_t(nbOwner)] != 0;
             if (nbGlobal || nbCoarse) { seed[k] = 1; break; }
@@ -101,14 +103,12 @@ bool solveWetDryTransfer(const grid::DetailGrid& detail, std::span<const int32_t
     const size_t m = st.size();
     const auto waterVol = [&](const std::vector<std::array<double, 4>>& s) {
         double vol = 0.0;
-        for (size_t k = 0; k < m; ++k)
-            if (movable[k] && z0[k] + sum4(s[k]) < seaLevel) vol += area[k] * (seaLevel - (z0[k] + sum4(s[k])));
+        for (size_t k = 0; k < m; ++k) if (movable[k] && sc.oceanConn[k] && z0[k] + sum4(s[k]) < seaLevel) vol += area[k] * (seaLevel - (z0[k] + sum4(s[k])));
         return vol;
     };
     const auto checkConn = [&](const std::vector<std::array<double, 4>>& s) {
         sc.connWet.resize(m);
-        for (size_t k = 0; k < m; ++k)
-            sc.connWet[k] = (movable[k] && z0[k] + double(float(s[k][0])) + double(float(s[k][1])) + double(float(s[k][2])) + double(float(s[k][3])) < seaLevel) ? 1 : 0;
+        for (size_t k = 0; k < m; ++k) sc.connWet[k] = (movable[k] && sc.oceanConn[k] && z0[k] + double(float(s[k][0])) + double(float(s[k][1])) + double(float(s[k][2])) + double(float(s[k][3])) < seaLevel) ? 1 : 0;
         return bfsAllConnected(detail, verts, seed, sc.connWet, sc.reached, sc.q);
     };
     const double vCur = waterVol(st);
@@ -117,7 +117,7 @@ bool solveWetDryTransfer(const grid::DetailGrid& detail, std::span<const int32_t
     double areaW = 0.0, areaD = 0.0;
     sc.isWet.assign(m, 0);
     for (size_t k = 0; k < m; ++k) if (movable[k]) {
-        if (z0[k] + sum4(st[k]) < seaLevel) { sc.isWet[k] = 1; areaW += area[k]; } else areaD += area[k];
+        if (sc.oceanConn[k] && z0[k] + sum4(st[k]) < seaLevel) { sc.isWet[k] = 1; areaW += area[k]; } else areaD += area[k];
     }
     if (!(areaW > 0.0 && areaD > 0.0)) return false;
     const bool tooWet = vCur > vAlloc;
@@ -135,8 +135,7 @@ bool solveWetDryTransfer(const grid::DetailGrid& detail, std::span<const int32_t
     }
     if (!(totalCap > 0.0)) return false;
     const auto eval = [&](double frac, std::vector<std::array<double, 4>>& out) {
-        out = st;
-        std::array<double, 4> taken{};
+        out = st; std::array<double, 4> taken{};
         for (size_t k = 0; k < m; ++k) if (movable[k] && !(tooWet ? sc.isWet[k] : !sc.isWet[k]))
             for (size_t l = 0; l < 4; ++l) { const double d = frac * sc.cap[k][l]; out[k][l] -= d; taken[l] += d * area[k]; }
         const double recvA = tooWet ? areaW : areaD;
@@ -150,7 +149,7 @@ bool solveWetDryTransfer(const grid::DetailGrid& detail, std::span<const int32_t
         const double mid = 0.5 * (lo + hi);
         if (tooWet ? (eval(mid, sc.trial) > vAlloc) : (eval(mid, sc.trial) < vAlloc)) lo = mid; else hi = mid;
     }
-    eval(0.5 * (lo + hi), sc.trial);
+    eval(tooWet && vAlloc == 0.0 ? hi : 0.5 * (lo + hi), sc.trial);
     if (std::abs(waterVol(sc.trial) - vAlloc) > tol * 16.0 || !checkConn(sc.trial)) return false;
     st = sc.trial;
     return true;
@@ -159,14 +158,14 @@ bool solveWetDryTransfer(const grid::DetailGrid& detail, std::span<const int32_t
 } // namespace
 
 double volumetricMarineWaterM3(const grid::DetailGrid& detail, std::span<const int32_t> vertices,
-                               std::span<const LandformColumn> columns, std::span<const LandformLayers> relief,
-                               double seaLevel) {
+                               std::span<const LandformColumn> columns, std::span<const LandformLayers> relief, double seaLevel) {
     if (seaLevel == ocean::DryWaterLevel) return 0.0;
     const size_t nVerts = detail.centre.size();
     double vol = 0.0;
     for (size_t k = 0; k < vertices.size(); ++k) {
-        const double z = double(columnFor(columns, k, vertices[k], nVerts).ground) + sum4(relief[size_t(vertices[k])]);
-        if (z < seaLevel) vol += detail.area[size_t(vertices[k])] * (seaLevel - z);
+        const auto& col = columnFor(columns, k, vertices[k], nVerts);
+        const double z = double(col.ground) + sum4(relief[size_t(vertices[k])]);
+        if (isMarineWetVertex(col, z, seaLevel)) vol += detail.area[size_t(vertices[k])] * (seaLevel - z);
     }
     return vol;
 }
@@ -179,15 +178,17 @@ bool marineSubmergedConnected(const grid::DetailGrid& detail, std::span<const in
     auto& sc = coastalScratch();
     findOceanSeeds(detail, vertices, columns, seaLevel, coarseOceanWet, sc.seed);
     sc.wet.resize(m);
-    for (size_t k = 0; k < m; ++k)
-        sc.wet[k] = (double(columnFor(columns, k, vertices[k], nVerts).ground) + sum4(relief[size_t(vertices[k])]) < seaLevel) ? 1 : 0;
+    for (size_t k = 0; k < m; ++k) {
+        const auto& col = columnFor(columns, k, vertices[k], nVerts);
+        sc.wet[k] = isMarineWetVertex(col, double(col.ground) + sum4(relief[size_t(vertices[k])]), seaLevel) ? 1 : 0;
+    }
     return bfsAllConnected(detail, vertices, sc.seed, sc.wet, sc.reached, sc.q);
 }
 
 void projectCoastalVolumetricEquilibrium(const grid::DetailGrid& detail, int owner, double seaLevel,
                                          std::span<const LandformColumn> columns, std::span<LandformLayers> relief,
                                          const std::array<double, 4>& targetNetBulkM3,
-                                         std::span<const uint8_t> coarseOceanWet) {
+                                         std::span<const uint8_t> coarseOceanWet, double allocatedMarineM3) {
     const auto verts = ownedVertices(detail, owner);
     const size_t m = verts.size();
     if (m == 0 || seaLevel == ocean::DryWaterLevel) return;
@@ -195,26 +196,26 @@ void projectCoastalVolumetricEquilibrium(const grid::DetailGrid& detail, int own
     const double guard = detail.layerGuard * LayerFloatGuard;
     auto& sc = coastalScratch();
     sc.h.resize(m); sc.base.resize(m); sc.z0.resize(m); sc.area.resize(m);
-    sc.movable.assign(m, 0); sc.wet.assign(m, 0);
-    double vAlloc = 0.0, moveArea = 0.0;
+    sc.movable.assign(m, 0); sc.oceanConn.assign(m, 0); sc.wet.assign(m, 0);
+    double vPre = 0.0, nonMovableWet = 0.0, vOwnerAlloc = -1.0, moveArea = 0.0;
     for (size_t k = 0; k < m; ++k) {
-        const int32_t v = verts[k];
-        const auto& col = columnFor(columns, k, v, nVerts);
-        sc.z0[k] = double(col.ground);
-        sc.area[k] = detail.area[size_t(v)];
+        const int32_t v = verts[k]; const auto& col = columnFor(columns, k, v, nVerts);
+        sc.z0[k] = double(col.ground); sc.area[k] = detail.area[size_t(v)]; sc.oceanConn[k] = col.oceanConnected ? 1 : 0;
+        if (vOwnerAlloc < 0.0 && col.allocatedMarineM3 >= 0.0) vOwnerAlloc = col.allocatedMarineM3;
         for (size_t l = 0; l < 4; ++l) { sc.base[k][l] = double(col.base[l]); sc.h[k][l] = double(relief[size_t(v)][l]); }
         sc.movable[k] = (col.solid && (col.stableBasin || col.coastalMarine)) ? 1 : 0;
-        if (sc.movable[k]) { moveArea += sc.area[k]; if (sc.z0[k] < seaLevel) vAlloc += sc.area[k] * (seaLevel - sc.z0[k]); }
-        else sc.h[k] = {};
+        const double w0 = (sc.oceanConn[k] && sc.z0[k] < seaLevel) ? sc.area[k] * (seaLevel - sc.z0[k]) : 0.0;
+        if (sc.movable[k]) { moveArea += sc.area[k]; vPre += w0; } else { nonMovableWet += w0; sc.h[k] = {}; }
     }
     if (!(moveArea > 0.0)) return;
+    const double rawAlloc = allocatedMarineM3 >= 0.0 ? allocatedMarineM3 : vOwnerAlloc;
+    const double vAlloc = rawAlloc >= 0.0 ? std::max(0.0, rawAlloc - nonMovableWet) : vPre;
     findOceanSeeds(detail, verts, columns, seaLevel, coarseOceanWet, sc.seed);
-
     const auto fixConnectivity = [&](std::vector<std::array<double, 4>>& st) {
         balanceLayers(st, sc.base, sc.area, sc.movable, guard, targetNetBulkM3);
         const size_t maxIter = std::max<size_t>(4, m);
         for (size_t iter = 0; iter < maxIter; ++iter) {
-            for (size_t k = 0; k < m; ++k) sc.wet[k] = (sc.movable[k] && sc.z0[k] + sum4(st[k]) < seaLevel) ? 1 : 0;
+            for (size_t k = 0; k < m; ++k) sc.wet[k] = (sc.movable[k] && sc.oceanConn[k] && sc.z0[k] + sum4(st[k]) < seaLevel) ? 1 : 0;
             if (bfsAllConnected(detail, verts, sc.seed, sc.wet, sc.reached, sc.q)) break;
             for (size_t k = 0; k < m; ++k) {
                 if (!sc.wet[k] || sc.reached[k]) continue;
@@ -229,18 +230,16 @@ void projectCoastalVolumetricEquilibrium(const grid::DetailGrid& detail, int own
     const double tol = 1e-11 * std::max({1.0, vAlloc, moveArea});
     fixConnectivity(sc.h);
     if (!solveWetDryTransfer(detail, verts, sc.seed, sc.h, sc.base, sc.z0, sc.area, sc.movable, seaLevel, vAlloc, guard, tol, sc)) {
-        sc.proposal = sc.h;
-        double lo = 0.0, hi = 1.0;
+        sc.proposal = sc.h; double lo = 0.0, hi = 1.0;
         sc.best.assign(m, std::array<double, 4>{});
         balanceLayers(sc.best, sc.base, sc.area, sc.movable, guard, targetNetBulkM3);
+        solveWetDryTransfer(detail, verts, sc.seed, sc.best, sc.base, sc.z0, sc.area, sc.movable, seaLevel, vAlloc, guard, tol, sc);
         for (int it = 0; it < 24; ++it) {
-            const double mid = 0.5 * (lo + hi);
-            sc.cand = sc.proposal;
+            const double mid = 0.5 * (lo + hi); sc.cand = sc.proposal;
             for (size_t k = 0; k < m; ++k) for (size_t l = 0; l < 4; ++l) sc.cand[k][l] *= mid;
             fixConnectivity(sc.cand);
-            if (solveWetDryTransfer(detail, verts, sc.seed, sc.cand, sc.base, sc.z0, sc.area, sc.movable, seaLevel, vAlloc, guard, tol, sc)) {
-                sc.best = sc.cand; lo = mid;
-            } else hi = mid;
+            if (solveWetDryTransfer(detail, verts, sc.seed, sc.cand, sc.base, sc.z0, sc.area, sc.movable, seaLevel, vAlloc, guard, tol, sc)) { sc.best = sc.cand; lo = mid; }
+            else hi = mid;
         }
         sc.h = sc.best;
     }

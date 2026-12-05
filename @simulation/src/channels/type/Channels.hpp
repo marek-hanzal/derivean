@@ -24,10 +24,13 @@ struct Channel {
 
 struct Channels {
     std::vector<Channel> cuts;
-    std::vector<uint32_t> faceOffsets; // sparse channel lists for the coarse primal triangles
+    std::vector<uint32_t> faceOffsets;  // sparse channel lists for the coarse primal triangles
     std::vector<uint32_t> faceIndices;
-    std::vector<uint8_t> supported;    // every corner of an indexed coarse triangle
-    std::vector<double> widthM;        // derived transverse resolution for the signed geometry
+    std::vector<uint8_t> supported;     // every corner of an indexed coarse triangle
+    std::vector<double> widthM;         // derived transverse resolution for the signed geometry
+    std::vector<std::array<double, 4>> cutBulkM3; // per-cut bulk rock volume removed per layer (m^3)
+    std::vector<uint32_t> ownerOffsets; // CSR of cuts owned by each coarse cell (matching channelCutBulkByOwner)
+    std::vector<uint32_t> ownerIndices;
 };
 
 } // namespace derivean::channels

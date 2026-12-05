@@ -4,6 +4,7 @@
 #include "grid/fn/DetailGrid.hpp"
 #include "grid/fn/IcoGrid.hpp"
 #include "hydrology/fn/Evaporation.hpp"
+#include "landform/fn/LandformCoastline.hpp"
 #include "ocean/constant/SeaLevel.hpp"
 #include "ocean/fn/Marine.hpp"
 
@@ -93,9 +94,16 @@ void buildRegionalColumns(const LandformColumnContext& ctx, const grid::DetailGr
 
 LandformColumn readColumn(const LandformColumnContext& ctx, const grid::DetailGrid& detail,
                           std::span<const RegionalColumn> regional, int vertex, const grid::TriangleSample& anchor) {
-    const auto& owner = regional[detail.anchors[vertex].owner];
+    const int ownerIdx = detail.anchors[vertex].owner;
+    const auto& owner = regional[ownerIdx];
     LandformColumn column;
     column.ground = float(grid::sampleField(ctx.topography.elevation, anchor));
+    if (ctx.ocean.marineCellM3.size() == size_t(ctx.grid.cells)) {
+        const bool detachedPool = !ctx.ocean.marinePoolLevel.empty()
+            && ctx.ocean.marinePoolLevel[size_t(ownerIdx)] != ocean::DryWaterLevel
+            && (ctx.ocean.oceanWet.empty() || !ctx.ocean.oceanWet[size_t(ownerIdx)]);
+        column.allocatedMarineM3 = detachedPool ? 0.0 : std::max(0.0, ctx.ocean.marineCellM3[size_t(ownerIdx)]);
+    }
     if (owner.deepOceanOwner) {
         for (size_t k = 0; k < anchor.v.size(); ++k) {
             const double weight = anchor.w[k];
@@ -110,6 +118,7 @@ LandformColumn readColumn(const LandformColumnContext& ctx, const grid::DetailGr
         column.solid = true;
         column.stableBasin = true;
         column.coastalMarine = false;
+        column.oceanConnected = true;
         return column;
     }
     column.stableBasin = true;
@@ -125,18 +134,12 @@ LandformColumn readColumn(const LandformColumnContext& ctx, const grid::DetailGr
         marineCoastEligible &= source.solid > 0.0f &&
             ((source.head == ocean::DryWaterLevel && source.stable) || (hasSea && source.head == ctx.ocean.seaLevel));
     };
-    size_t dominant = 0;
-    if (anchor.w[1] > anchor.w[dominant]) dominant = 1;
-    if (anchor.w[2] > anchor.w[dominant]) dominant = 2;
-    double head = regional[anchor.v[dominant]].head;
     double solid = 0.0;
-    double wetWeight = 0.0;
     for (size_t k = 0; k < anchor.v.size(); ++k) {
         const auto& source = regional[anchor.v[k]];
         checkSupport(anchor.v[k]);
         const double weight = anchor.w[k];
         if (weight <= 0.0) continue;
-        if (head != ocean::DryWaterLevel && source.head == head) wetWeight += weight;
         solid += weight * source.solid;
         for (size_t layer = 0; layer < column.base.size(); ++layer)
             column.base[layer] += float(weight * source.base[layer]);
@@ -149,11 +152,11 @@ LandformColumn readColumn(const LandformColumnContext& ctx, const grid::DetailGr
     } else if (detail.acrossSeam[vertex] >= 0) {
         checkSupport(detail.acrossSeam[vertex]);
     }
-    if (wetWeight <= 0.5) {
-        head = ocean::DryWaterLevel;
-        if (!ctx.ocean.oceanMask.empty() && grid::sampleField(ctx.ocean.oceanMask, anchor) > ocean::OceanMaskCutoff)
-            head = ctx.ocean.seaLevel;
-    }
+    const auto water = evaluateMarineStillWater(ctx.ocean, ctx.hydrology, anchor);
+    double head = ocean::DryWaterLevel;
+    if (water.wetShare > 0.5) head = water.stillLevel;
+    else if (water.oceanConnected) head = ctx.ocean.seaLevel;
+    column.oceanConnected = water.oceanConnected;
     column.solid = solid >= 0.99;
     column.head = head == ocean::DryWaterLevel ? -std::numeric_limits<float>::infinity() : float(head);
     column.dryOrWetMargin = head == ocean::DryWaterLevel

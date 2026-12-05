@@ -29,16 +29,9 @@ void initLevelTopology(FlexMgLevel& lv, const std::shared_ptr<const grid::IcoGri
             lv.baseWeights[size_t(i)][size_t(k)] = g->edges[size_t(g->cellEdges[size_t(i)][size_t(k)])].weight;
         }
     }
-    lv.kNorm.resize(size_t(n));
-    lv.rigidity.resize(size_t(n));
-    lv.invDiag.resize(size_t(n));
-    lv.u.resize(size_t(n));
-    lv.rhs.resize(size_t(n));
-    lv.res.resize(size_t(n));
-    lv.tmp.resize(size_t(n));
-    lv.ap.resize(size_t(n));
-    lv.z.resize(size_t(n));
-    lv.p.resize(size_t(n));
+    lv.kNorm.resize(size_t(n)); lv.rigidity.resize(size_t(n)); lv.invDiag.resize(size_t(n));
+    lv.u.resize(size_t(n)); lv.rhs.resize(size_t(n)); lv.res.resize(size_t(n));
+    lv.tmp.resize(size_t(n)); lv.ap.resize(size_t(n)); lv.z.resize(size_t(n)); lv.p.resize(size_t(n));
     lv.broken.resize(g->edges.size(), 0);
 }
 
@@ -78,8 +71,12 @@ void buildTransferMaps(FlexMgLevel& fine, const FlexMgLevel& coarse) {
 void factorizeCoarseCholesky(FlexMgLevel& lv) {
     const int n = lv.grid->cells;
     const size_t ns = size_t(n);
-    lv.cholL.assign(ns * ns, 0.0);
-    lv.cholInvDiag.resize(ns);
+    if (lv.cholL.size() != ns * ns || lv.cholInvDiag.size() != ns) {
+        lv.cholL.assign(ns * ns, 0.0);
+        lv.cholInvDiag.assign(ns, 0.0);
+    } else {
+        std::fill(lv.cholL.begin(), lv.cholL.end(), 0.0);
+    }
     lv.choleskyReady = false;
     const auto& wArr = lv.useBroken ? lv.weights : lv.baseWeights;
     const double* area = lv.grid->area.data();
@@ -157,6 +154,11 @@ std::shared_ptr<FlexMultigridHierarchy> ensureFlexMultigrid(const grid::IcoGrid&
         mg->levels.push_back(std::move(lv));
     }
     for (size_t i = 0; i + 1 < mg->levels.size(); ++i) buildTransferMaps(mg->levels[i], mg->levels[i + 1]);
+    // Pre-allocate coarsest Cholesky buffers before entering noexcept worker runTeam.
+    auto& coarsest = mg->levels.back();
+    const size_t nc = size_t(coarsest.grid->cells);
+    coarsest.cholL.assign(nc * nc, 0.0);
+    coarsest.cholInvDiag.assign(nc, 0.0);
     cache = mg;
     return cache;
 }

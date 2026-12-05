@@ -24,17 +24,12 @@ bool runAndersonPicard(const RheologyContext& ctx, const LidMomentumGeometry& ge
     const int n = grid.cells;
     const std::size_t nSize = std::size_t(n);
     auto& lidWs = *ws.lidWs;
-    ws.lengthSquared.resize(nSize);
-    ws.updated.resize(nSize);
-    ws.bestRates.resize(nSize);
-    ws.bestLengths.resize(nSize);
-    ws.aaLogX.resize(nSize);
-    ws.aaPrevX.resize(nSize);
-    ws.aaPrevF.resize(nSize);
+    ws.lengthSquared.resize(nSize); ws.updated.resize(nSize);
+    ws.bestRates.resize(nSize); ws.bestLengths.resize(nSize);
+    ws.aaLogX.resize(nSize); ws.aaPrevX.resize(nSize); ws.aaPrevF.resize(nSize);
     ws.aaActive.assign(nSize, 0);
     constexpr int MaxPicardPasses = 384;
-    ws.aaX.resize(nSize);
-    ws.aaF.resize(nSize);
+    ws.aaX.resize(nSize); ws.aaF.resize(nSize);
     const int blocks = lidBlockCount(n);
     ws.gramBlocks.resize(std::size_t(blocks));
     ws.deltaSqBlocks.resize(std::size_t(blocks));
@@ -117,11 +112,32 @@ bool runAndersonPicard(const RheologyContext& ctx, const LidMomentumGeometry& ge
                 if (error <= 1.0) {
                     std::swap(curLen, nextLen);
                     swapped = !swapped;
+                    // Refresh invLengthSquared, triangle Reuss weights, and nodal strain/div
+                    // to match the accepted `nextLen` candidate (zero stale Reuss ratios).
+                    const size_t triCount = grid.triangles.size();
+                    const double* __restrict invPtr = lidWs.evalInvLenSq.data();
+                    forLidBlocksTeam(n, tid, teamSize, [&](int, int first, int last) {
+                        std::copy(invPtr + first, invPtr + last, lidWs.invLengthSquared.begin() + first);
+                    });
+                    forLidBlocksTeam(int(triCount), tid, teamSize, [&](int, int first, int last) {
+                        for (int i = first; i < last; ++i) {
+                            if (!forcing.triActive[size_t(i)]) { lidWs.triangles[size_t(i)] = {}; continue; }
+                            const auto [a, b, c] = geometry.triVerts[size_t(i)];
+                            const double sLen = harmonicTriLengthFromInv(invPtr[a], invPtr[b], invPtr[c]) * forcing.triCompliance[size_t(i)];
+                            lidWs.triangles[size_t(i)] = {geometry.triTwiceArea[size_t(i)] * sLen, sLen};
+                        }
+                    });
                     if (tid == 0) {
+                        lidWs.assembledGrid = nullptr;
                         ctx.lastForceError = error;
                         ctx.lastSolveConverged = true;
                         stateMatchesBest = true;
                     }
+                    barrier.sync(teamSize);
+                    recoverLidMomentumStrainTeam(grid, geometry, lidWs.triangles, lidWs.tangentVelocity,
+                                                 ws.rates, lidWs.triStrain, lidWs.squared,
+                                                 lidWs.squaredNoShear, lidWs.invLengthSquared, false,
+                                                 tid, teamSize, barrier);
                     break;
                 }
                 const bool improved = (pass >= 20) && (error < localBestErr);

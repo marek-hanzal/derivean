@@ -5,6 +5,7 @@
 #include "grid/fn/IcoGrid.hpp"
 #include "channels/fn/RiverWater.hpp"
 #include "impacts/fn/Impacts.hpp"
+#include "landform/fn/LandformCoastline.hpp"
 #include "tectonics/fn/CrustCut.hpp"
 #include "ocean/constant/SeaLevel.hpp"
 #include "ocean/fn/Marine.hpp"
@@ -111,20 +112,11 @@ TerrainColumn sampleTerrain(const TerrainContext& ctx, const grid::TriangleSampl
             gradient = gradient + detail.gradient;
         }
     }
-    const bool hasPools = !ctx.ocean.marinePoolLevel.empty();
-    const double pool = hasPools ? ctx.ocean.marinePoolLevel[cell] : ocean::DryWaterLevel;
-    const bool marine = pool != ocean::DryWaterLevel;
-    const auto stillWaterAt = [&](int index) {
-        if (marine) return ctx.ocean.marinePoolLevel[index];
-        return ctx.hydrology.freshwaterLevel.empty() ? ocean::DryWaterLevel : double(ctx.hydrology.freshwaterLevel[index]);
-    };
-    const double level = stillWaterAt(cell);
-    double wetShare = 0.0;
-    if (level != ocean::DryWaterLevel)
-        for (int k = 0; k < 3; ++k) if (stillWaterAt(tri.v[k]) == level) wetShare += tri.w[k];
-    column.oceanConnected = ctx.ocean.surfaceWater > 0.0 && wetShare <= 0.5
-        && (ctx.ocean.oceanMask.empty() || grid::sampleField(ctx.ocean.oceanMask, tri) > ocean::OceanMaskCutoff);
-    column.marinePool = marine && wetShare > 0.5;
+    const auto water = landform::evaluateMarineStillWater(ctx.ocean, ctx.hydrology, tri);
+    const double level = water.stillLevel;
+    const double wetShare = water.wetShare;
+    column.oceanConnected = water.oceanConnected;
+    column.marinePool = water.marinePool;
 
     if (!primordial && !ctx.impacts.craters.empty()) {
         impacts::ImpactRelief impact = impacts::evaluateImpactRelief(ctx.impacts.craters, u, filterMeters, ctx.time);
@@ -190,6 +182,21 @@ TerrainColumn sampleTerrain(const TerrainContext& ctx, const grid::TriangleSampl
     // flooding, so submerging an existing column never rewrites its subsurface rock/density.
     if (column.cover > 0.0)
         column.surface = (column.basement == petrology::Basement::Oceanic && column.slope < 0.04) ? material::Material::Silt : material::Material::Gravel;
+    column.sedimentCoverM = column.cover;
+    column.sedimentSurface = column.surface;
+    // Wire spatial glacier thickness from IceState into TerrainColumn so glaciated surfaces
+    // expose real ice thickness to VolcanicCooling and terrain/voxel queries while keeping
+    // sub-glacial rock and Moho depths aligned with ColumnLoad.
+    if (!primordial && column.geologicalLavaM <= 0.0 && ctx.ice && ctx.ice->thicknessM.size() == size_t(grid.cells)) {
+        const double iceM = std::max(0.0, grid::sampleField(ctx.ice->thicknessM, tri));
+        if (iceM > 0.0) {
+            column.iceThicknessM = iceM;
+            column.ground += iceM;
+            column.cover = iceM;
+            column.surface = material::Material::Ice;
+            if (column.freshwaterLevel <= column.ground) column.freshwaterLevel = ocean::DryWaterLevel;
+        }
+    }
     column.preVolcanicSurface = column.surface;
     column.preVolcanicCoverM = column.cover;
     if (column.geologicalLavaM > 0.0) {

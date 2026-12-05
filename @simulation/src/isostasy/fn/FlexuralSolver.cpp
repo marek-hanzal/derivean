@@ -28,7 +28,9 @@ FlexureSolveStatus solveFlexuralPlate(const grid::IcoGrid& grid, FlexWorkspace& 
                                       core::Workers* workers) {
     FlexureSolveStatus status{true, 0, 0.0};
     const int n = grid.cells;
-    if (rigidityNorm.size() != size_t(n) || kNorm.size() != size_t(n) || rhsIn.size() != size_t(n)) {
+    if (rigidityNorm.size() != size_t(n) || kNorm.size() != size_t(n)
+        || rhsIn.size() != size_t(n) || solution.size() != size_t(n)) {
+        status = {false, 0, std::numeric_limits<double>::infinity()};
         ws.lastStatus = status; return status;
     }
     detail::ensureFlexGridCache(grid, ws);
@@ -103,6 +105,18 @@ FlexureSolveStatus solveFlexuralPlate(const grid::IcoGrid& grid, FlexWorkspace& 
             rhsInt += ws.partial4[size_t(b)][0]; solInt += ws.partial4[size_t(b)][1];
             kInt += ws.partial4[size_t(b)][2]; rhsL2 += ws.partial4[size_t(b)][3];
         }
+        if (!std::isfinite(rhsL2) || !std::isfinite(kInt) || !std::isfinite(solInt)) {
+            if (tid == 0) status = {false, 0, std::numeric_limits<double>::infinity()};
+            return;
+        }
+        if (!(rhsL2 > 1.0e-30)) {
+            rheology::forLidBlocksTeam(n, tid, teamSize, [&](int, int b, int e) {
+                for (int i = b; i < e; ++i) solPtr[i] = 0.0;
+            });
+            barrier.sync(teamSize);
+            if (tid == 0) status = {true, 0, 0.0};
+            return;
+        }
         if (kInt > 0.0) {
             const double meanShift = (rhsInt - solInt) / kInt;
             if (std::isfinite(meanShift) && std::abs(meanShift) > 0.0) {
@@ -111,18 +125,6 @@ FlexureSolveStatus solveFlexuralPlate(const grid::IcoGrid& grid, FlexWorkspace& 
                 });
                 barrier.sync(teamSize);
             }
-        }
-        if (!std::isfinite(rhsL2) || !std::isfinite(kInt)) {
-            if (tid == 0) status = {false, 0, std::numeric_limits<double>::infinity()};
-            return;
-        }
-        if (!(rhsL2 > 1.0e-30)) {
-            if (tid == 0) {
-                bool finiteOk = true;
-                for (int i = 0; finiteOk && i < n; ++i) finiteOk &= std::isfinite(solPtr[i]);
-                status = {finiteOk, 0, finiteOk ? 0.0 : std::numeric_limits<double>::infinity()};
-            }
-            return;
         }
 
         auto applyPrecondTeam = [&](bool preSmooth0Done) {
