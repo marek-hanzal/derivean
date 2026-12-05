@@ -27,7 +27,9 @@ std::vector<VolcanicFlowSample> volcanicFlowsNear(const VolcanicFlowState& state
                 const geometry::Vec3 dir = volcanicFlowDirection(region.anchor, cell);
                 const geometry::Vec3 offset = observer - dir;
                 if (dot(offset, offset) > range * range) continue;
-                const auto floor = region.ground.at(cell);
+                const auto floorIt = region.ground.find(cell);
+                if (floorIt == region.ground.end()) continue;
+                const auto floor = floorIt->second;
                 const auto stamp = volcanicDepositCell(deposit, cell);
                 const geometry::Vec3 velocity = region.anchor.east * body.velocityX + region.anchor.south * body.velocityZ;
                 const double speed = length(velocity);

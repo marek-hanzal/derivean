@@ -18,12 +18,6 @@ constexpr double CurrentCellTraceM3 = 12.0; // a sub-millimetre-to-millimetre mi
 constexpr std::array<std::array<int, 2>, 8> Directions{{{1, 0}, {0, 1}, {-1, 0}, {0, -1},
                                                         {1, 1}, {-1, 1}, {-1, -1}, {1, -1}}};
 
-VolcanicFlowGround groundAt(VolcanicFlowRegion& region, uint32_t cell, const VolcanicGroundSampler& sampler) {
-    const auto [it, fresh] = region.ground.try_emplace(cell);
-    if (fresh) it->second = sampler(cell);
-    return it->second;
-}
-
 double solidAltitude(VolcanicFlowGround floor, const VolcanicDepositCell& deposit) {
     return floor.altitudeM + deposit.lavaM + deposit.pyroclastM - deposit.iceMeltM;
 }
@@ -47,7 +41,6 @@ double lavaSpeed(double slope, double thickness, double kelvin, double silica) {
 struct Flux {
     uint32_t cell{};
     double weight{}, headM{}, velocityX{}, velocityZ{};
-    bool outside{};
 };
 
 void settle(VolcanicFlowRegion& region, VolcanicDepositRegion& deposits, VolcanicFlowKind kind, uint32_t cell,
@@ -74,6 +67,12 @@ void settle(VolcanicFlowRegion& region, VolcanicDepositRegion& deposits, Volcani
 
 } // namespace
 
+VolcanicFlowGround volcanicFlowGroundAt(VolcanicFlowRegion& region, uint32_t cell, const VolcanicGroundSampler& sampler) {
+    const auto [it, fresh] = region.ground.try_emplace(cell);
+    if (fresh && sampler) it->second = sampler(cell);
+    return it->second;
+}
+
 material::Material volcanicLavaMaterial(double silicaMassFraction, bool quenched) {
     if (quenched) return material::Material::Hyaloclastite;
     return petrology::volcanicRock(silicaMassFraction);
@@ -92,7 +91,7 @@ VolcanicFlowBalance stepVolcanicMedium(VolcanicFlowRegion& region, VolcanicDepos
     for (const auto& [cell, incoming] : old) {
         auto load = incoming;
         const auto [x, z] = volcanicFlowCoordinates(cell);
-        const auto floor = groundAt(region, cell, sampleGround);
+        const auto floor = volcanicFlowGroundAt(region, cell, sampleGround);
         const auto deposit = volcanicDepositCell(deposits, cell);
         const double externalM = externalGround ? externalGround(cell) : 0.0;
         const double solid = solidAltitude(floor, deposit) + externalM;
@@ -100,8 +99,8 @@ VolcanicFlowBalance stepVolcanicMedium(VolcanicFlowRegion& region, VolcanicDepos
         const double thickness = volcanicHydraulicDepth(kind, load.volumeM3);
         if (lava) {
             const double oldLava = region.cooling.contains(cell) ? 0.0 : deposit.lavaM;
-            coolVolcanicBody(load, region, deposits, edits, cell, thickness, floor.waterM - solid,
-                             oldLava + deposit.pyroclastM + externalM, dt);
+            balance.cooling += coolVolcanicBody(load, region, deposits, edits, cell, thickness, floor.waterM - solid,
+                                                oldLava + deposit.pyroclastM + externalM, dt);
         } else {
             load.headM *= wet ? drag * 0.25 : drag;
             load.kelvin = std::lerp(load.kelvin, 288.0, 1.0 - core::exact::exp(-dt / (wet ? 18.0 : 2100.0)));
@@ -120,17 +119,16 @@ VolcanicFlowBalance stepVolcanicMedium(VolcanicFlowRegion& region, VolcanicDepos
         double sum = 0.0, greatest = 0.0;
         for (size_t i = 0; i < Directions.size(); ++i) {
             const auto [dx, dz] = Directions[i];
+            // Closed reflective boundary at local patch rim: never lose debited rock across domain edges.
+            if (!volcanicFlowHasCell(x + dx, z + dz)) continue;
             const double reach = dx != 0 && dz != 0 ? 1.414213562373095 : 1.0;
             const double distance = VolcanicFlowCellM * reach;
-            const bool outside = !volcanicFlowHasCell(x + dx, z + dz);
-            const uint32_t neighbor = outside ? 0 : volcanicFlowCell(x + dx, z + dz);
-            double target = solid;
-            if (!outside) {
-                target = solidAltitude(groundAt(region, neighbor, sampleGround), volcanicDepositCell(deposits, neighbor));
-                if (externalGround) target += externalGround(neighbor);
-                if (const auto other = old.find(neighbor); other != old.end())
-                    target += volcanicHydraulicDepth(kind, other->second.volumeM3);
-            }
+            const uint32_t neighbor = volcanicFlowCell(x + dx, z + dz);
+            double target = solidAltitude(volcanicFlowGroundAt(region, neighbor, sampleGround),
+                                          volcanicDepositCell(deposits, neighbor));
+            if (externalGround) target += externalGround(neighbor);
+            if (const auto other = old.find(neighbor); other != old.end())
+                target += volcanicHydraulicDepth(kind, other->second.volumeM3);
             const double drop = surface - target;
             const double slope = drop / std::sqrt(distance * distance + drop * drop);
             // Kelfoun (2011): basal resistance and terrain head control dense current runout.
@@ -144,7 +142,7 @@ VolcanicFlowBalance stepVolcanicMedium(VolcanicFlowRegion& region, VolcanicDepos
             const double heading = lava ? 1.0 : 0.36 + 0.64 * std::max(0.0, projected);
             const double rate = speed / distance;
             const double weight = rate * heading;
-            out[i] = {neighbor, weight, head, speed * dx / reach, speed * dz / reach, outside};
+            out[i] = {neighbor, weight, head, speed * dx / reach, speed * dz / reach};
             sum += weight;
             greatest = std::max(greatest, rate);
         }
@@ -166,10 +164,6 @@ VolcanicFlowBalance stepVolcanicMedium(VolcanicFlowRegion& region, VolcanicDepos
         for (const auto& flux : out) {
             if (flux.weight <= 0.0) continue;
             const double moved = mobile * moving * flux.weight / sum;
-            if (flux.outside) {
-                balance.boundaryM3 += moved;
-                continue;
-            }
             auto carried = load;
             carried.headM = flux.headM;
             carried.velocityX = flux.velocityX;

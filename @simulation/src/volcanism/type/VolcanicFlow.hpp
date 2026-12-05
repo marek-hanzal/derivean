@@ -111,6 +111,38 @@ struct VolcanicFlowRegion {
     std::map<uint32_t, VolcanicMobile> cooling;
 };
 
+struct VolcanicDebitedAsh {
+    uint64_t eventId{};
+    double fromSeconds{};
+    double toSeconds{};
+    double massKg{};
+    double scale{};
+    double temperatureK{};
+    double heatWatts{};
+    double vapourKgS{};
+};
+
+struct VolcanicCoolingOutput {
+    double lavaHeatLostJ{};
+    double groundHeatJ{};
+    double airHeatJ{};
+    double waterHeatJ{};
+    double steamMassKg{};
+    double iceHeatJ{};
+    double meltWaterM3{};
+
+    VolcanicCoolingOutput& operator+=(const VolcanicCoolingOutput& rhs) noexcept {
+        lavaHeatLostJ += rhs.lavaHeatLostJ;
+        groundHeatJ += rhs.groundHeatJ;
+        airHeatJ += rhs.airHeatJ;
+        waterHeatJ += rhs.waterHeatJ;
+        steamMassKg += rhs.steamMassKg;
+        iceHeatJ += rhs.iceHeatJ;
+        meltWaterM3 += rhs.meltWaterM3;
+        return *this;
+    }
+};
+
 struct VolcanicFlowState {
     double solvedSeconds{};
     bool initialized{};
@@ -118,6 +150,12 @@ struct VolcanicFlowState {
     std::unordered_set<int32_t> overlappingSites;
     std::shared_ptr<VolcanicDepositSnapshot> deposits;
     std::array<double, 2> emittedM3{}, settledM3{}, boundaryM3{};
+    double emittedAshM3{}, emittedAshKg{};
+    double debitedEnthalpyJ{}, debitedWaterM3{}, debitedCarbonMol{};
+    double lavaHeatLostJ{}, groundHeatJ{}, airHeatJ{}, waterHeatJ{}, steamMassKg{}, iceHeatJ{}, meltWaterM3{};
+    uint64_t geologyRevision{};
+    std::vector<VolcanicDebitedAsh> ashDebits;
+    std::map<int32_t, std::vector<VolcanicFlowWeather>> weatherHistory;
 };
 
 } // namespace derivean::volcanism

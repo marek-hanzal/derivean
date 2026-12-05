@@ -88,74 +88,6 @@ void layProximal(VolcanicDepositRegion& deposits, double volume, double totalVol
     }
 }
 
-struct VolcanicDebit {
-    double felsicM3{};
-    double basaltM3{};
-    double total() const { return felsicM3 + basaltM3; }
-};
-
-// Conservatively debit emitted dense-rock volcanic volume (lava + pyroclast + proximal + ash)
-// from local ctx.crust.magmaticCrust (or deep mantle feeder ledger) into ctx.liveVolcanic*
-// rather than double-crediting ctx.crust.{felsic,basalt,sediment} alongside VolcanicDepositRegion.
-// Exsolved magmatic H2O enters atmospheric vapour directly without mutating dry freshwaterCellM3.
-VolcanicDebit debitVolcanicEmission(VolcanicFlowContext& ctx, int32_t siteCell, bool silicic, double totalM3) {
-    if (!(totalM3 > 0.0) || !ctx.grid || siteCell < 0) return {};
-    const size_t n = size_t(ctx.grid->cells);
-    const size_t i = size_t(siteCell);
-    if (i >= n) return {};
-
-    auto takeStock = [&](tectonics::MagmaticStock& stock, double wanted) {
-        if (!(wanted > 0.0) || !(stock.volume > 0.0)) return 0.0;
-        const double taken = std::min(stock.volume, wanted);
-        const double frac = taken / stock.volume;
-        stock.volume = std::max(0.0, stock.volume - taken);
-        stock.enthalpy = std::max(0.0, stock.enthalpy * (1.0 - frac));
-        const double releasedW = stock.water * frac;
-        stock.water = std::max(0.0, stock.water - releasedW);
-        if (releasedW > 0.0) {
-            // Exsolved volcanic steam enters the atmospheric vapour residual directly.
-            const double debited = std::min(ctx.magmaticWater, releasedW);
-            ctx.magmaticWater -= debited;
-        }
-        return taken;
-    };
-
-    double remaining = totalM3;
-    VolcanicDebit debit;
-    if (ctx.crust.magmaticCrust.size() == n) {
-        auto& mc = ctx.crust.magmaticCrust[i];
-        if (silicic) {
-            const double fromFelsic = takeStock(mc.felsic, remaining);
-            debit.felsicM3 += fromFelsic;
-            remaining -= fromFelsic;
-        } else {
-            const double fromLava = takeStock(mc.lava, remaining);
-            debit.basaltM3 += fromLava;
-            remaining -= fromLava;
-            const double fromInt = takeStock(mc.intrusion, remaining);
-            debit.basaltM3 += fromInt;
-            remaining -= fromInt;
-        }
-    }
-    if (remaining > 0.0) {
-        if (silicic && ctx.interiorFelsic > 0.0) {
-            const double takeF = std::min(ctx.interiorFelsic, remaining);
-            ctx.interiorFelsic -= takeF;
-            debit.felsicM3 += takeF;
-            remaining -= takeF;
-        }
-        if (remaining > 0.0 && ctx.interiorBasalt > 0.0) {
-            const double takeB = std::min(ctx.interiorBasalt, remaining);
-            ctx.interiorBasalt -= takeB;
-            debit.basaltM3 += takeB;
-            remaining -= takeB;
-        }
-    }
-    ctx.liveVolcanicFelsic += debit.felsicM3;
-    ctx.liveVolcanicBasalt += debit.basaltM3;
-    return debit;
-}
-
 } // namespace
 
 VolcanicDepositSnapshot& editVolcanicSnapshot(VolcanicFlowState& state) {
@@ -186,8 +118,11 @@ std::vector<PlannedFlow> planVolcanicFlows(std::span<const seismology::GeoSite> 
         appendEruptions(std::span{&site, 1}, from - lookback, to, events);
         for (const auto& event : events) {
             const auto stages = volcanicFlowStages(event);
-            const double end = std::max(stages.lavaStartSeconds + stages.lavaDurationSeconds,
-                                        stages.pyroclastStartSeconds + stages.pyroclastDurationSeconds);
+            const double end = std::max({
+                event.startSeconds + event.durationSec,
+                stages.lavaStartSeconds + stages.lavaDurationSeconds,
+                stages.pyroclastStartSeconds + stages.pyroclastDurationSeconds,
+            });
             if (end <= from) continue;
             const double height = plinianColumnOf(event).heightM;
             const double head = std::clamp(0.045 * height, 0.0, 550.0);
@@ -201,34 +136,59 @@ std::vector<PlannedFlow> planVolcanicFlows(std::span<const seismology::GeoSite> 
 }
 
 void emitVolcanicFlow(VolcanicFlowState& state, VolcanicFlowContext& ctx, const PlannedFlow& flow,
-                      double from, double to, bool lavaWindow, std::map<int32_t, VolcanicFlowEdits>& changes) {
+                      double from, double to, std::map<int32_t, VolcanicFlowEdits>& changes) {
     constexpr double DenseAshRockKgM3 = 2600.0;
+    constexpr double HeatCapacityRock = 1000.0;
     const auto& s = flow.stages;
+    const double eruptOverlap = flowOverlap(from, to, flow.event.startSeconds, flow.event.durationSec);
     double current = s.pyroclastRateM3S * flowOverlap(from, to, s.pyroclastStartSeconds, s.pyroclastDurationSeconds);
-    double lava = lavaWindow ? s.lavaRateM3S * flowOverlap(to - LavaTick, to, s.lavaStartSeconds, s.lavaDurationSeconds) : 0.0;
-    double proximal = lavaWindow ? s.proximalRateM3S * flowOverlap(to - LavaTick, to, flow.event.startSeconds, flow.event.durationSec) : 0.0;
-    const double ash = lavaWindow ? (flow.event.ashRateKgS / DenseAshRockKgM3) * flowOverlap(to - LavaTick, to, flow.event.startSeconds, flow.event.durationSec) : 0.0;
-    const double requested = current + lava + proximal + ash;
+    double lava = s.lavaRateM3S * flowOverlap(from, to, s.lavaStartSeconds, s.lavaDurationSeconds);
+    double proximal = s.proximalRateM3S * eruptOverlap;
+    const double ashM3 = (flow.event.ashRateKgS / DenseAshRockKgM3) * eruptOverlap;
+    const double requested = current + lava + proximal + ashM3;
     if (!(requested > 0.0)) return;
     const VolcanicDebit debit = debitVolcanicEmission(ctx, flow.event.cell, flow.event.silicic, requested);
     const double sourced = debit.total();
-    if (!(sourced > 0.0)) return;
-    const double scale = std::min(1.0, sourced / requested);
+    const double scale = sourced > 0.0 ? std::min(1.0, sourced / requested) : 0.0;
+    const double debitedAshM3 = ashM3 * scale;
+    const double debitedAshKg = debitedAshM3 * DenseAshRockKgM3;
+    if (!(sourced > 0.0)) {
+        if (eruptOverlap > 0.0) {
+            recordDebitedAsh(state, flow.event.id, std::max(from, flow.event.startSeconds),
+                             std::min(to, flow.event.startSeconds + flow.event.durationSec),
+                             0.0, 0.0, flow.event.ventTemperatureK, 0.0, 0.0);
+        }
+        return;
+    }
+    const double silica = flow.event.silicic
+        ? std::lerp(0.49, flow.event.silicaMassFraction, debit.felsicM3 / sourced)
+        : flow.event.silicaMassFraction;
+    double totalEnthalpyJ = 0.0;
+    const double eruptedK = eruptedMeltTemperatureK(debit, silica, flow.event.ventTemperatureK, totalEnthalpyJ);
+    state.debitedEnthalpyJ += totalEnthalpyJ;
+    state.debitedWaterM3 += debit.waterM3;
+    state.debitedCarbonMol += debit.carbonMol;
+    state.emittedAshM3 += debitedAshM3;
+    state.emittedAshKg += debitedAshKg;
+    if (eruptOverlap > 0.0) {
+        const double scaledHeatW = scale * flow.event.eruptionRateKgS * HeatCapacityRock * std::max(0.0, eruptedK - 288.0);
+        const double scaledVapourKgS = scale * flow.event.vapourKgS;
+        recordDebitedAsh(state, flow.event.id, std::max(from, flow.event.startSeconds),
+                         std::min(to, flow.event.startSeconds + flow.event.durationSec),
+                         debitedAshKg, scale, eruptedK, scaledHeatW, scaledVapourKgS);
+    }
     current *= scale;
     lava *= scale;
     proximal *= scale;
     if (!(current > 0.0 || lava > 0.0 || proximal > 0.0)) return;
-    const double silica = flow.event.silicic
-        ? std::lerp(0.49, flow.event.silicaMassFraction, debit.felsicM3 / sourced)
-        : flow.event.silicaMassFraction;
     auto& region = regionFor(state, flow);
     if (lava > 0.0) {
-        mixVolcanicMobile(region.mobile[0][SourceCell], {.volumeM3 = lava, .kelvin = flow.event.ventTemperatureK,
+        mixVolcanicMobile(region.mobile[0][SourceCell], {.volumeM3 = lava, .kelvin = eruptedK,
                           .silicaMassFraction = silica}, lava);
         state.emittedM3[0] += lava;
     }
     if (current > 0.0) {
-        const double temperature = 288.0 + (flow.event.ventTemperatureK - 288.0) * 0.78;
+        const double temperature = 288.0 + (eruptedK - 288.0) * 0.78;
         mixVolcanicMobile(region.mobile[1][SourceCell], {current, temperature, flow.collapseHeadM}, current);
         state.emittedM3[1] += current;
     }

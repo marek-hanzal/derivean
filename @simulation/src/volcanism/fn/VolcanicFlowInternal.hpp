@@ -42,10 +42,27 @@ inline bool currentFeeds(const PlannedFlow& flow, double from, double to) {
     return s.pyroclastRateM3S > 0.0 && flowOverlap(from, to, s.pyroclastStartSeconds, s.pyroclastDurationSeconds) > 0.0;
 }
 
+struct VolcanicDebit {
+    double felsicM3{};
+    double basaltM3{};
+    double chamberM3{};
+    double chamberEnthalpyJ{};
+    double feederM3{};
+    double waterM3{};
+    double carbonMol{};
+    double total() const { return felsicM3 + basaltM3; }
+};
+
+VolcanicDebit debitVolcanicEmission(VolcanicFlowContext& ctx, int32_t siteCell, bool silicic, double totalM3);
+double eruptedMeltTemperatureK(const VolcanicDebit& debit, double silicaMassFraction, double nominalKelvin,
+                               double& totalEnthalpyOut);
+void recordDebitedAsh(VolcanicFlowState& state, uint64_t eventId, double from, double to, double massKg,
+                      double scale, double temperatureK, double heatWatts, double vapourKgS);
+
 VolcanicDepositSnapshot& editVolcanicSnapshot(VolcanicFlowState& state);
 VolcanicDepositRegion& editVolcanicRegion(VolcanicFlowState& state, size_t index);
 std::vector<PlannedFlow> planVolcanicFlows(std::span<const seismology::GeoSite> sites, double from, double to, double& nextStart);
 void emitVolcanicFlow(VolcanicFlowState& state, VolcanicFlowContext& ctx, const PlannedFlow& flow,
-                      double from, double to, bool lavaWindow, std::map<int32_t, VolcanicFlowEdits>& changes);
+                      double from, double to, std::map<int32_t, VolcanicFlowEdits>& changes);
 
 } // namespace derivean::volcanism

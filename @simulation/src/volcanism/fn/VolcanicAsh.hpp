@@ -16,7 +16,8 @@ void advanceVolcanicForcing(weather::SpectralAir& air, const VolcanicAshContext&
 // Directions are unit ECEF; altitudes are relative to PlanetRadius.
 weather::VolcanicAirSample sampleVolcanicAir(const weather::SpectralAir& air, geometry::Vec3 unitDir, double altitude);
 weather::AirSample sampleVolcanicSpectralAir(const weather::SpectralAir& air, geometry::Vec3 unitDir, double altitude,
-                                             std::span<const seismology::GeoEvent> sources, double calendarSeconds);
+                                             std::span<const seismology::GeoEvent> sources, double calendarSeconds,
+                                             const VolcanicFlowState* flowState = nullptr);
 weather::VolcanicCloud volcanicAshCloudAt(const weather::SpectralAir& air, geometry::Vec3 observerUnit);
 double volcanicAshFallAt(const weather::SpectralAir& air, geometry::Vec3 unitDir);
 double volcanicSunTransmissionAt(const weather::SpectralAir& air, std::span<const seismology::GeoEvent> sources,

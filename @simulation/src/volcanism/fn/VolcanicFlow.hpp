@@ -15,6 +15,15 @@ namespace derivean::volcanism {
 void seedVolcanicFlowDeposits(VolcanicFlowState& state,
                               const std::shared_ptr<const VolcanicDepositSnapshot>& deposits);
 
+// Invalidates cached pre-volcanic ground heights across all regions when geology commits.
+void invalidateVolcanicGroundCache(VolcanicFlowState& state, uint64_t geologyRevision);
+
+// Samples and records a timestamped ambient weather entry for each non-submarine volcanic site
+// so multi-step weather batches preserve causal weather history for subsequent volcanic flow ticks.
+void recordVolcanicFlowWeather(VolcanicFlowState& state, const VolcanicFlowContext& ctx,
+                               std::span<const seismology::GeoSite> sites,
+                               const weather::SpectralAir& air);
+
 VolcanicFlowUpdate advanceVolcanicFlows(VolcanicFlowState& state, VolcanicFlowContext& ctx,
                                         std::span<const seismology::GeoSite> sites,
                                         double targetSeconds, int maxQuanta = 128,

@@ -14,6 +14,10 @@
 #include <memory>
 #include <span>
 
+namespace derivean::weather {
+struct SpectralAir;
+} // namespace derivean::weather
+
 namespace derivean::volcanism {
 
 struct VolcanicSurfaceSample {
@@ -61,6 +65,7 @@ struct VolcanicAshContext {
     double weatherDatumM{};
     const VolcanicDepositSnapshot* volcanicDeposits{};
     SurfaceSampler surface;
+    const VolcanicFlowState* flowState{};
 };
 
 struct VolcanicFlowContext {
@@ -74,6 +79,10 @@ struct VolcanicFlowContext {
     double weatherDatumM{};
     std::shared_ptr<const VolcanicDepositSnapshot>& volcanicDeposits;
     SurfaceSampler surface;
+    double* co2Bar{};
+    double* outgassedCarbonMol{};
+    uint64_t geologyRevision{};
+    std::span<const weather::SpectralAir* const> weatherBatch{};
 };
 
 } // namespace derivean::volcanism

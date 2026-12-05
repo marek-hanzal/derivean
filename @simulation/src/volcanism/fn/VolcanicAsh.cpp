@@ -76,22 +76,69 @@ void transportPuff(weather::SpectralAir& air, const VolcanicAshContext& ctx, wea
     puff.massKg = remaining;
 }
 
+struct DebitedAshSlice {
+    double massKg{};
+    double scale{};
+    double temperatureK{};
+    double heatWatts{};
+    double vapourKgS{};
+};
+
+DebitedAshSlice debitedAshSlice(const VolcanicFlowState& flowState, uint64_t eventId, double first, double end) {
+    DebitedAshSlice out;
+    const double span = end - first;
+    if (!(span > 0.0)) return out;
+    double scaleWeight = 0.0;
+    double tempNum = 0.0;
+    for (const VolcanicDebitedAsh& entry : flowState.ashDebits) {
+        if (entry.eventId != eventId) continue;
+        const double entrySpan = entry.toSeconds - entry.fromSeconds;
+        if (!(entrySpan > 0.0)) continue;
+        const double ov = std::max(0.0, std::min(end, entry.toSeconds) - std::max(first, entry.fromSeconds));
+        if (!(ov > 0.0)) continue;
+        out.massKg += entry.massKg * (ov / entrySpan);
+        out.scale += entry.scale * (ov / span);
+        out.heatWatts += entry.heatWatts * (ov / span);
+        out.vapourKgS += entry.vapourKgS * (ov / span);
+        tempNum += entry.temperatureK * entry.scale * ov;
+        scaleWeight += entry.scale * ov;
+    }
+    if (scaleWeight > 0.0) out.temperatureK = tempNum / scaleWeight;
+    return out;
+}
+
+seismology::GeoEvent scaledEvent(seismology::GeoEvent source, const DebitedAshSlice& slice) {
+    source.eruptionRateKgS *= slice.scale;
+    source.ashRateKgS *= slice.scale;
+    if (slice.temperatureK > 0.0) source.ventTemperatureK = slice.temperatureK;
+    source.heatWatts = slice.heatWatts;
+    source.vapourKgS = slice.vapourKgS;
+    return source;
+}
+
 void emit(weather::SpectralAir& air, const VolcanicAshContext& ctx, const seismology::GeoEvent& source, double from, double to) {
     if (source.ashRateKgS <= 0.0) return;
     const double first = std::max(from, source.startSeconds);
     const double end = std::min(to, source.startSeconds + source.durationSec);
     if (!(end > first)) return;
     const double mid = 0.5 * (first + end);
-    const PlinianColumn column = volcanicPlumeAt(air, source, mid);
-    const double mass = source.ashRateKgS * (end - first);
+    double mass = source.ashRateKgS * (end - first);
+    seismology::GeoEvent activeSource = source;
+    if (ctx.flowState) {
+        const DebitedAshSlice slice = debitedAshSlice(*ctx.flowState, source.id, first, end);
+        if (!(slice.massKg > 0.0)) return;
+        mass = slice.massKg;
+        activeSource = scaledEvent(source, slice);
+    }
+    const PlinianColumn column = volcanicPlumeAt(air, activeSource, mid);
     air.volcanic.emittedKg += mass;
     for (size_t i = 0; i < AshGrains.size(); ++i) {
         const AshGrainClass& grain = AshGrains[i];
         const double h = std::max(12.0, grain.injectionShare * column.heightM);
         const double radius = 180.0 + h * 0.13 + grain.injectionShare * column.umbrellaRadiusM * 0.55;
         const geometry::Vec3 drift = column.wind * (h / (60.0 * geometry::PlanetRadius));
-        weather::VolcanicAshPuff puff{normalized(source.unitDir + drift), source.ventElevationM + h,
-                            radius, mass * grain.share, source.id, uint8_t(i)};
+        weather::VolcanicAshPuff puff{normalized(activeSource.unitDir + drift), activeSource.ventElevationM + h,
+                            radius, mass * grain.share, activeSource.id, uint8_t(i)};
         transportPuff(air, ctx, puff, to - mid);
         if (puff.massKg > 0.0) air.volcanic.puffs.push_back(puff);
     }
@@ -142,13 +189,23 @@ void advanceVolcanicForcing(weather::SpectralAir& air, const VolcanicAshContext&
         for (const seismology::GeoEvent& event : volcanic.sources) emit(air, ctx, event, from, to);
         from = to;
     }
+    if (ctx.flowState) {
+        for (auto& source : volcanic.sources) {
+            const double first = std::max(start, source.startSeconds);
+            const double stop = std::min(end, source.startSeconds + source.durationSec);
+            const DebitedAshSlice slice = debitedAshSlice(*ctx.flowState, source.id, first, stop);
+            source = scaledEvent(source, slice);
+        }
+        std::erase_if(volcanic.sources, [](const seismology::GeoEvent& source) { return !(source.eruptionRateKgS > 0.0); });
+    }
     if (volcanic.fallenKg > before) ++volcanic.fallRevision;
     projectOpticalDepth(air);
 }
 
 
 weather::AirSample sampleVolcanicSpectralAir(const weather::SpectralAir& air, geometry::Vec3 unitDir, double altitude,
-                                             std::span<const seismology::GeoEvent> sources, double calendarSeconds) {
+                                             std::span<const seismology::GeoEvent> sources, double calendarSeconds,
+                                             const VolcanicFlowState* flowState) {
     weather::AirSample out = weather::sampleAmbientSpectralAir(air, unitDir, altitude);
     const double ambientKelvin = out.temperature;
     const double aboveDatum = altitude + air.volcanic.datumM;
@@ -156,7 +213,23 @@ weather::AirSample sampleVolcanicSpectralAir(const weather::SpectralAir& air, ge
     out.volcanicAshOpticalDepth = ash.opticalDepth;
     out.dust += ash.ashKgM3;
     for (const seismology::GeoEvent& source : sources) {
-        const auto effects = volcanicEffectsAt(air, source, unitDir, aboveDatum, calendarSeconds);
+        seismology::GeoEvent active = source;
+        if (flowState) {
+            const VolcanicDebitedAsh* match = nullptr;
+            for (auto it = flowState->ashDebits.rbegin(); it != flowState->ashDebits.rend(); ++it) {
+                if (it->eventId == source.id && it->fromSeconds <= calendarSeconds && calendarSeconds <= it->toSeconds) {
+                    match = &(*it);
+                    break;
+                }
+            }
+            if (!match || !(match->scale > 0.0)) continue;
+            active.eruptionRateKgS *= match->scale;
+            active.ashRateKgS *= match->scale;
+            if (match->temperatureK > 0.0) active.ventTemperatureK = match->temperatureK;
+            active.heatWatts = match->heatWatts;
+            active.vapourKgS = match->vapourKgS;
+        }
+        const auto effects = volcanicEffectsAt(air, active, unitDir, aboveDatum, calendarSeconds);
         out.temperature += effects.temperatureDeltaK;
         out.humidity = std::min(1.0, out.humidity + effects.humidityDelta);
         out.cloudCover = std::min(1.0, out.cloudCover + effects.cloudDelta);
