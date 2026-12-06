@@ -1,4 +1,4 @@
-// Cohesive GPU contract tests for #88 (top-down & side-on seam clipping), #89 (SilicateMagma identity), and #90 (Domain 3 boundary) (542 lines).
+// Cohesive GPU contract tests for #88 (top-down & side-on seam clipping), #89 (SilicateMagma identity), and #90 (Domain 3 boundary) (576 lines).
 #include "GpuContractTestHelpers.hpp"
 #include "GpuContractTests.hpp"
 
@@ -284,17 +284,51 @@ bool verifySeamRenderingZeroHoles88(const render::device::GraphicsDevice& graphi
                 }
             }
 
-            // Case 5: Reverse fine > coarse step (+6 m on D0 exceeding D0 sealDrop=2 m) overlooking lower D1 at x = 64 m.
+            // Case 5: Tall fine > coarse cliff (+6 m on D0 vs -20 m on D1 at east D0/D1 seam x = 32 m, #88 review):
+            // Verify upper wall (y = +3 m), lower wall foot (y = -10 m), and empty-sky negative control (y = +10 m).
             if (allClear) {
                 auto states = baseStates;
                 for (std::size_t idx = 0U; idx < engine::gpu::gpuSurfaceCellsPerDomain; ++idx) {
                     states[idx].bedrockElevationMeters = 6.0f;
+                    states[engine::gpu::gpuSurfaceCellsPerDomain + idx].bedrockElevationMeters = -20.0f;
                 }
-                std::uint32_t clearFineStep = 0U;
+                std::uint32_t clearHigh = 0U, clearLow = 0U, clearSkyControl = 0U;
                 if (!engine.uploadSurfaceStatesBlocking(states) ||
-                    !renderAndCountClear(sideOrtho, glm::vec3{70.0f, 3.0f, -0.5f}, glm::vec3{64.0f, 3.0f, -0.5f}, 0U, kSize, clearFineStep) ||
-                    clearFineStep > 0U) {
-                    std::fprintf(stderr, "[test-gpu] FAILED (#88 side-on D0/D1 fine>coarse +6m riser): clear=%u\n", clearFineStep);
+                    !renderAndCountClear(sideOrtho, glm::vec3{40.0f, 3.0f, -0.5f}, glm::vec3{32.0f, 3.0f, -0.5f}, 0U, kSize, clearHigh) ||
+                    !renderAndCountClear(sideOrtho, glm::vec3{40.0f, -10.0f, -0.5f}, glm::vec3{32.0f, -10.0f, -0.5f}, 0U, kSize, clearLow) ||
+                    !renderAndCountClear(sideOrtho, glm::vec3{40.0f, 10.0f, -0.5f}, glm::vec3{32.0f, 10.0f, -0.5f}, 0U, kSize, clearSkyControl) ||
+                    clearHigh > 0U || clearLow > 0U || clearSkyControl != kSize * kSize) {
+                    std::fprintf(
+                        stderr,
+                        "[test-gpu] FAILED (#88 side-on D0/D1 +6m/-20m cliff): high=%u low=%u skyControl=%u/%u\n",
+                        clearHigh, clearLow, clearSkyControl, kSize * kSize
+                    );
+                    allClear = false;
+                }
+            }
+
+            // Case 6: Tall coarse > fine clipped seam cliff (+6 m on D2 cols >= 287 vs -20 m on D1 at x = 256 m):
+            // Verify both upper (y = +3 m) and lower (y = -10 m) bands of the 26 m clipped seam wall.
+            if (allClear) {
+                auto states = baseStates;
+                for (std::size_t idx = 0U; idx < engine::gpu::gpuSurfaceCellsPerDomain; ++idx) {
+                    states[engine::gpu::gpuSurfaceCellsPerDomain + idx].bedrockElevationMeters = -20.0f;
+                }
+                for (std::uint32_t north = 0U; north < engine::gpu::gpuSurfaceDomainDimension; ++north) {
+                    for (std::uint32_t east = 287U; east < engine::gpu::gpuSurfaceDomainDimension; ++east) {
+                        states[flatSurfaceIndex(2U, east, north)].bedrockElevationMeters = 6.0f;
+                    }
+                }
+                std::uint32_t clearCoarseHigh = 0U, clearCoarseLow = 0U;
+                if (!engine.uploadSurfaceStatesBlocking(states) ||
+                    !renderAndCountClear(sideOrtho, glm::vec3{250.0f, 3.0f, -0.5f}, glm::vec3{256.0f, 3.0f, -0.5f}, 0U, kSize, clearCoarseHigh) ||
+                    !renderAndCountClear(sideOrtho, glm::vec3{250.0f, -10.0f, -0.5f}, glm::vec3{256.0f, -10.0f, -0.5f}, 0U, kSize, clearCoarseLow) ||
+                    clearCoarseHigh > 0U || clearCoarseLow > 0U) {
+                    std::fprintf(
+                        stderr,
+                        "[test-gpu] FAILED (#88 side-on D1/D2 +6m/-20m clipped cliff): high=%u low=%u\n",
+                        clearCoarseHigh, clearCoarseLow
+                    );
                     allClear = false;
                 }
             }

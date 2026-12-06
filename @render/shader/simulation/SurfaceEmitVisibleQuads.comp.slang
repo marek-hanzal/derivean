@@ -1,4 +1,4 @@
-// Cohesive GPU surface frustum-culling, translated fine-footprint seam clipping with seam risers, and indirect quad emission shader (589 lines).
+// Cohesive GPU surface frustum-culling, translated fine-footprint seam clipping with seam risers, and indirect quad emission shader (620 lines).
 struct SurfaceCellState {
     float4 depthMomentumTemperature;
     float4 enthalpyAndRates;
@@ -308,6 +308,20 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
         }
     }
 
+    // Stage 1 fast reject against purely vertical frustum planes (|plane.y| <= 1e-5) whose test is
+    // strictly independent of column elevation or riser depth — zero false culls for arbitrarily tall walls (#88).
+    [unroll]
+    for (uint planeIndex = 0u; planeIndex < 6u; ++planeIndex) {
+        const float4 plane = uniforms.frustumPlanes[planeIndex];
+        if (abs(plane.y) <= 1.0e-5) {
+            const float px = (plane.x >= 0.0) ? maximumEastMeters : minimumEastMeters;
+            const float pz = (plane.z >= 0.0) ? maximumWorldSouthMeters : minimumWorldSouthMeters;
+            if (plane.x * px + plane.z * pz + plane.w < -1.0e-4) {
+                return;
+            }
+        }
+    }
+
     float temperatureKelvin = 2250.0;
     float gpuMaterialIndex = 83.0;
     const float surfaceElevationMeters = computeQuantizedCurvedHeight(
@@ -317,19 +331,6 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
 
     const float centerEastMeters = minimumEastMeters + 0.5 * cellSpacingMeters;
     const float centerNorthMeters = minimumNorthMeters + 0.5 * cellSpacingMeters;
-    const float approximateBaselineMeters = -computeCurvatureDropMeters(centerEastMeters, centerNorthMeters, planetRadiusMeters);
-    const float columnMidHeightMeters = 0.5 * (surfaceElevationMeters + approximateBaselineMeters);
-    const float3 boundingSphereCenter = float3(centerEastMeters, columnMidHeightMeters, -centerNorthMeters);
-    const float boundingSphereRadius =
-        cellSpacingMeters * 0.9 + 0.5 * abs(surfaceElevationMeters - approximateBaselineMeters) + max(6.0, sealDropMeters);
-
-    [unroll]
-    for (uint planeIndex = 0u; planeIndex < 6u; ++planeIndex) {
-        const float4 plane = uniforms.frustumPlanes[planeIndex];
-        if (dot(plane.xyz, boundingSphereCenter) + plane.w < -boundingSphereRadius) {
-            return;
-        }
-    }
 
     float ignoredTemperature = 0.0;
     float ignoredMaterialIndex = 0.0;
@@ -378,6 +379,7 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
     const float3 cameraPosition = uniforms.cameraPositionAndPlanetRadius.xyz;
     PieceWallDecisions decisions[4];
     uint emittedQuadCount = 0u;
+    float columnMinHeightMeters = surfaceElevationMeters;
     for (uint pieceIndex = 0u; pieceIndex < pieceCount; ++pieceIndex) {
         const float4 piece = visiblePieces[pieceIndex];
         const float pieceMinEast = piece.x;
@@ -506,10 +508,39 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
 
         decisions[pieceIndex] = d;
         emittedQuadCount += 1u;
-        if (d.emitEast) emittedQuadCount += 1u;
-        if (d.emitWest) emittedQuadCount += 1u;
-        if (d.emitNorth) emittedQuadCount += 1u;
-        if (d.emitSouth) emittedQuadCount += 1u;
+        if (d.emitEast) {
+            emittedQuadCount += 1u;
+            columnMinHeightMeters = min(columnMinHeightMeters, d.eastBottom);
+        }
+        if (d.emitWest) {
+            emittedQuadCount += 1u;
+            columnMinHeightMeters = min(columnMinHeightMeters, d.westBottom);
+        }
+        if (d.emitNorth) {
+            emittedQuadCount += 1u;
+            columnMinHeightMeters = min(columnMinHeightMeters, d.northBottom);
+        }
+        if (d.emitSouth) {
+            emittedQuadCount += 1u;
+            columnMinHeightMeters = min(columnMinHeightMeters, d.southBottom);
+        }
+    }
+
+    // Stage 2 exact 3D AABB frustum test enclosing the column top and every emitted vertical riser down to
+    // the actual opposite-domain or neighbor wall foot (#88).
+    const float3 columnAabbMin = float3(minimumEastMeters, columnMinHeightMeters, minimumWorldSouthMeters);
+    const float3 columnAabbMax = float3(maximumEastMeters, surfaceElevationMeters, maximumWorldSouthMeters);
+    [unroll]
+    for (uint planeIndex = 0u; planeIndex < 6u; ++planeIndex) {
+        const float4 plane = uniforms.frustumPlanes[planeIndex];
+        const float3 positiveCorner = float3(
+            (plane.x >= 0.0) ? columnAabbMax.x : columnAabbMin.x,
+            (plane.y >= 0.0) ? columnAabbMax.y : columnAabbMin.y,
+            (plane.z >= 0.0) ? columnAabbMax.z : columnAabbMin.z
+        );
+        if (dot(plane.xyz, positiveCorner) + plane.w < -1.0e-4) {
+            return;
+        }
     }
 
     uint baseVertexOffset = 0u;
