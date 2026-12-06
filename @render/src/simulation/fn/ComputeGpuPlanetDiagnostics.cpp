@@ -1,4 +1,4 @@
-// Cohesive parallel E-core GPU planet snapshot conservation & deep interior diagnostics reduction (262 lines).
+// Cohesive parallel E-core GPU planet snapshot conservation & deep interior diagnostics reduction (280 lines).
 #include "simulation/fn/ComputeGpuPlanetDiagnostics.hpp"
 
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
@@ -27,6 +27,9 @@ struct ReductionChunk {
     double totalMantleDeltaTemperatureArea = 0.0;
     double totalRadiogenicDeltaTemperatureArea = 0.0;
     double totalCrustThicknessArea = 0.0;
+    double minimumMantleDeltaKelvin = std::numeric_limits<double>::max();
+    double maximumMantleDeltaKelvin = std::numeric_limits<double>::lowest();
+    double minimumCrustThicknessMeters = std::numeric_limits<double>::max();
     double maximumCrustThicknessMeters = 0.0;
     double totalGeothermalPowerWatts = 0.0;
     double totalKineticEnergy = 0.0;
@@ -101,14 +104,18 @@ derivean::simulation::planet::PlanetDiagnostics computeGpuPlanetDiagnostics(
                  static_cast<double>(state.cumulativeAbsorbedSolarDepthTemperatureLow)) * area;
             local.totalInstantaneousAbsorbedSolarPowerWatts +=
                 static_cast<double>(state.incomingShortwaveFluxWattsPerSquareMeter) * area;
-            local.totalMantleDeltaTemperatureArea +=
-                (static_cast<double>(state.mantleTemperatureDeltaHigh) +
-                 static_cast<double>(state.mantleTemperatureDeltaLow)) * area;
+            const double cellMantleDelta =
+                static_cast<double>(state.mantleTemperatureDeltaHigh) +
+                static_cast<double>(state.mantleTemperatureDeltaLow);
+            local.totalMantleDeltaTemperatureArea += cellMantleDelta * area;
+            local.minimumMantleDeltaKelvin = std::min(local.minimumMantleDeltaKelvin, cellMantleDelta);
+            local.maximumMantleDeltaKelvin = std::max(local.maximumMantleDeltaKelvin, cellMantleDelta);
             local.totalRadiogenicDeltaTemperatureArea +=
                 (static_cast<double>(state.cumulativeRadiogenicMantleDeltaHigh) +
                  static_cast<double>(state.cumulativeRadiogenicMantleDeltaLow)) * area;
             const double cellCrustMeters = static_cast<double>(state.crustThicknessMeters);
             local.totalCrustThicknessArea += cellCrustMeters * area;
+            local.minimumCrustThicknessMeters = std::min(local.minimumCrustThicknessMeters, cellCrustMeters);
             local.maximumCrustThicknessMeters = std::max(local.maximumCrustThicknessMeters, cellCrustMeters);
             local.totalGeothermalPowerWatts +=
                 static_cast<double>(state.basalGeothermalFluxWattsPerSquareMeter) * area;
@@ -147,6 +154,12 @@ derivean::simulation::planet::PlanetDiagnostics computeGpuPlanetDiagnostics(
         combined.totalMantleDeltaTemperatureArea += chunk.totalMantleDeltaTemperatureArea;
         combined.totalRadiogenicDeltaTemperatureArea += chunk.totalRadiogenicDeltaTemperatureArea;
         combined.totalCrustThicknessArea += chunk.totalCrustThicknessArea;
+        combined.minimumMantleDeltaKelvin =
+            std::min(combined.minimumMantleDeltaKelvin, chunk.minimumMantleDeltaKelvin);
+        combined.maximumMantleDeltaKelvin =
+            std::max(combined.maximumMantleDeltaKelvin, chunk.maximumMantleDeltaKelvin);
+        combined.minimumCrustThicknessMeters =
+            std::min(combined.minimumCrustThicknessMeters, chunk.minimumCrustThicknessMeters);
         combined.maximumCrustThicknessMeters =
             std::max(combined.maximumCrustThicknessMeters, chunk.maximumCrustThicknessMeters);
         combined.totalGeothermalPowerWatts += chunk.totalGeothermalPowerWatts;
@@ -189,11 +202,16 @@ derivean::simulation::planet::PlanetDiagnostics computeGpuPlanetDiagnostics(
            ))
         : 0.0;
     diagnostics.instantaneousGeothermalPowerWatts = combined.totalGeothermalPowerWatts;
+    diagnostics.minimumMantleTemperatureKelvin =
+        interiorConfig.initialMantlePotentialTemperatureKelvin + combined.minimumMantleDeltaKelvin;
     diagnostics.meanMantleTemperatureKelvin =
         interiorConfig.initialMantlePotentialTemperatureKelvin +
         (planetGrid.totalSurfaceAreaSquareMeters > 0.0
              ? (combined.totalMantleDeltaTemperatureArea / planetGrid.totalSurfaceAreaSquareMeters)
              : 0.0);
+    diagnostics.maximumMantleTemperatureKelvin =
+        interiorConfig.initialMantlePotentialTemperatureKelvin + combined.maximumMantleDeltaKelvin;
+    diagnostics.minimumCrustThicknessMeters = combined.minimumCrustThicknessMeters;
     diagnostics.meanCrustThicknessMeters =
         (planetGrid.totalSurfaceAreaSquareMeters > 0.0)
             ? (combined.totalCrustThicknessArea / planetGrid.totalSurfaceAreaSquareMeters)

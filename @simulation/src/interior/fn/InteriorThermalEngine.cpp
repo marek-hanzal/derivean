@@ -1,4 +1,4 @@
-// Cohesive Bulk Silicate Earth deep interior heat engine: 4-isotope radiogenic integral, Stefan crustal growth, and two-reservoir exchange (308 lines).
+// Cohesive Bulk Silicate Earth deep interior heat engine: 4-isotope radiogenic integral, mantle plumes/heat-pipe, Stefan crust growth, and two-reservoir exchange (398 lines).
 #include "interior/fn/InteriorThermalEngine.hpp"
 
 #include "material/fn/PhaseEquilibrium.hpp"
@@ -113,6 +113,72 @@ double computeIntervalRadiogenicMantleDeltaTemperatureKelvin(
            configuration.mantleSpecificHeatCapacityJoulesPerKilogramKelvin;
 }
 
+double computeEffectiveBoundaryLayerThicknessMeters(
+    const PlanetInteriorConfiguration& configuration,
+    double mantleTemperatureKelvin
+) noexcept {
+    const double baseThickness = std::max(configuration.convectiveBoundaryLayerMinimumThicknessMeters, 1.0);
+    if (!configuration.enableMantleConvectionAndPlumes || configuration.plumeBoundaryLayerThinningSensitivity <= 0.0) {
+        return baseThickness;
+    }
+    const double anomalyKelvin = mantleTemperatureKelvin - configuration.initialMantlePotentialTemperatureKelvin;
+    const double exponent = std::clamp(
+        -configuration.plumeBoundaryLayerThinningSensitivity * (anomalyKelvin / 500.0),
+        -3.5,
+        2.0
+    );
+    return std::clamp(baseThickness * std::exp(exponent), 1.0, baseThickness * 8.0);
+}
+
+double computePlumeHeatPipeConductanceWattsPerSquareMeterKelvin(
+    const PlanetInteriorConfiguration& configuration,
+    double mantleTemperatureKelvin,
+    double crustThicknessMeters
+) noexcept {
+    if (!configuration.enableMantleConvectionAndPlumes ||
+        configuration.plumeHeatPipeReferenceConductanceWattsPerSquareMeterKelvin <= 0.0) {
+        return 0.0;
+    }
+    const double excessAboveThreshold = mantleTemperatureKelvin - configuration.plumeHeatPipeThresholdTemperatureKelvin;
+    if (excessAboveThreshold <= 0.0) {
+        return 0.0;
+    }
+    // Mature thick lithosphere seals off early Hadean flood heat-piping smoothly (Moore & Webb 2013).
+    constexpr double kHeatPipeLithosphereScaleMeters = 500.0;
+    const double normalizedThickness = std::max(0.0, crustThicknessMeters) / kHeatPipeLithosphereScaleMeters;
+    const double lithosphereTransmission = 1.0 / (1.0 + normalizedThickness * normalizedThickness);
+    const double normalizedExcess = excessAboveThreshold / 200.0;
+    return configuration.plumeHeatPipeReferenceConductanceWattsPerSquareMeterKelvin *
+           normalizedExcess * normalizedExcess * lithosphereTransmission;
+}
+
+double computeLateralMantleEdgeHeatFlux(
+    const PlanetInteriorConfiguration& configuration,
+    double firstMantleTemperatureDeltaKelvin,
+    double secondMantleTemperatureDeltaKelvin,
+    double edgeLengthMeters,
+    double centerDistanceMeters,
+    double minimumIncidentCellAreaSquareMeters,
+    double deltaSeconds
+) noexcept {
+    if (!configuration.enableInteriorGeothermalHeat ||
+        !configuration.enableMantleConvectionAndPlumes ||
+        configuration.mantleLateralConvectiveDiffusivitySquareMetersPerSecond <= 0.0 ||
+        edgeLengthMeters <= 0.0 || centerDistanceMeters <= 0.0 || deltaSeconds <= 0.0) {
+        return 0.0;
+    }
+    const double geometricFactor = edgeLengthMeters / std::max(centerDistanceMeters, 1.0);
+    double effectiveDiffusivity = configuration.mantleLateralConvectiveDiffusivitySquareMetersPerSecond;
+    // Symmetric per-edge explicit stability limit (guarantees discrete maximum principle for any dt).
+    if (minimumIncidentCellAreaSquareMeters > 0.0) {
+        const double maxStableDiffusivity =
+            (0.18 * minimumIncidentCellAreaSquareMeters) / (6.0 * geometricFactor * deltaSeconds);
+        effectiveDiffusivity = std::min(effectiveDiffusivity, maxStableDiffusivity);
+    }
+    return effectiveDiffusivity * geometricFactor *
+           (firstMantleTemperatureDeltaKelvin - secondMantleTemperatureDeltaKelvin);
+}
+
 double computeConvectiveEquilibriumCrustThicknessMeters(
     const PlanetInteriorConfiguration& configuration,
     double mantleTemperatureKelvin,
@@ -121,6 +187,8 @@ double computeConvectiveEquilibriumCrustThicknessMeters(
     const double temperatureContrast = std::max(mantleTemperatureKelvin - surfaceTemperatureKelvin, 1.0);
     const double referenceContrast = std::max(configuration.convectiveReferenceTemperatureKelvin - 300.0, 1.0);
     const double normalizedContrast = temperatureContrast / referenceContrast;
+    const double boundaryLayerThickness =
+        computeEffectiveBoundaryLayerThicknessMeters(configuration, mantleTemperatureKelvin);
     const double convectiveFlux = std::max(
         configuration.convectiveReferenceHeatFluxWattsPerSquareMeter *
             std::pow(normalizedContrast, configuration.convectiveNusseltExponent),
@@ -128,7 +196,7 @@ double computeConvectiveEquilibriumCrustThicknessMeters(
     );
     const double rawThickness =
         (configuration.crustThermalConductivityWattsPerMeterKelvin * temperatureContrast) / convectiveFlux -
-        configuration.convectiveBoundaryLayerMinimumThicknessMeters;
+        boundaryLayerThickness;
     return std::clamp(rawThickness, 0.0, configuration.maximumLithosphereThicknessMeters);
 }
 
@@ -176,14 +244,31 @@ double advanceCrustThicknessMeters(
         return std::sqrt(std::max(0.0, currentSquared - twoKappaDt));
     }
 
-    // Semigroup-exact Stefan half-space cooling ODE in u = d^2 toward convective lithosphere equilibrium u_eq:
+    // Semigroup-exact Stefan half-space cooling ODE in u = d^2 toward active equilibrium lithosphere u_eq:
     //   du/dt = 2*kappa*(1 - u/u_eq)  =>  u(t + dt) = u(t) + (u_eq - u(t)) * (1 - exp(-2*kappa*dt / u_eq))
-    const double equilibriumThickness = computeConvectiveEquilibriumCrustThicknessMeters(
-        configuration, mantleTemperatureKelvin, surfaceTemperatureKelvin
+    // Active magmatic heat-piping above hot plumes lowers local d_eq and thermally erodes thin crust smoothly.
+    const double temperatureContrast = std::max(mantleTemperatureKelvin - surfaceTemperatureKelvin, 1.0);
+    const double referenceContrast = std::max(configuration.convectiveReferenceTemperatureKelvin - 300.0, 1.0);
+    const double boundaryLayerThickness =
+        computeEffectiveBoundaryLayerThicknessMeters(configuration, mantleTemperatureKelvin);
+    const double activeHeatPipeFlux =
+        computePlumeHeatPipeConductanceWattsPerSquareMeterKelvin(configuration, mantleTemperatureKelvin, clampedCrust) *
+        temperatureContrast;
+    const double activeTotalFlux = std::max(
+        configuration.convectiveReferenceHeatFluxWattsPerSquareMeter *
+                std::pow(temperatureContrast / referenceContrast, configuration.convectiveNusseltExponent) +
+            activeHeatPipeFlux,
+        1.0e-5
+    );
+    const double equilibriumThickness = std::clamp(
+        (configuration.crustThermalConductivityWattsPerMeterKelvin * temperatureContrast) / activeTotalFlux -
+            boundaryLayerThickness,
+        0.0,
+        configuration.maximumLithosphereThicknessMeters
     );
     const double equilibriumSquared = equilibriumThickness * equilibriumThickness;
     if (equilibriumSquared <= 1.0e-6) {
-        return 0.0;
+        return std::sqrt(std::max(0.0, currentSquared - twoKappaDt));
     }
     const double relaxationArgument = twoKappaDt / equilibriumSquared;
     const double relaxationFactor = computeOneMinusExpMinusX(relaxationArgument);
@@ -201,12 +286,14 @@ double computeInstantaneousGeothermalFluxWattsPerSquareMeter(
     if (!configuration.enableInteriorGeothermalHeat) {
         return 0.0;
     }
-    const double effectiveThickness = std::max(
-        std::max(0.0, crustThicknessMeters) + std::max(configuration.convectiveBoundaryLayerMinimumThicknessMeters, 1.0),
-        1.0
+    const double boundaryLayerThickness =
+        computeEffectiveBoundaryLayerThicknessMeters(configuration, mantleTemperatureKelvin);
+    const double effectiveThickness = std::max(std::max(0.0, crustThicknessMeters) + boundaryLayerThickness, 1.0);
+    const double conductiveConductance = configuration.crustThermalConductivityWattsPerMeterKelvin / effectiveThickness;
+    const double heatPipeConductance = computePlumeHeatPipeConductanceWattsPerSquareMeterKelvin(
+        configuration, mantleTemperatureKelvin, crustThicknessMeters
     );
-    const double conductance = configuration.crustThermalConductivityWattsPerMeterKelvin / effectiveThickness;
-    return conductance * (mantleTemperatureKelvin - surfaceTemperatureKelvin);
+    return (conductiveConductance + heatPipeConductance) * (mantleTemperatureKelvin - surfaceTemperatureKelvin);
 }
 
 InteriorThermalStepResult advanceCellInteriorThermalExchange(
@@ -261,11 +348,14 @@ InteriorThermalStepResult advanceCellInteriorThermalExchange(
     result.updatedCrustThicknessMeters = updatedCrustThickness;
 
     const double midpointCrustThickness = 0.5 * (std::max(0.0, crustThicknessMeters) + updatedCrustThickness);
-    const double effectiveThickness = std::max(
-        midpointCrustThickness + std::max(configuration.convectiveBoundaryLayerMinimumThicknessMeters, 1.0),
-        1.0
+    const double boundaryLayerThickness =
+        computeEffectiveBoundaryLayerThicknessMeters(configuration, mantleTemperatureAfterRadiogenic);
+    const double effectiveThickness = std::max(midpointCrustThickness + boundaryLayerThickness, 1.0);
+    const double conductiveConductance = configuration.crustThermalConductivityWattsPerMeterKelvin / effectiveThickness;
+    const double heatPipeConductance = computePlumeHeatPipeConductanceWattsPerSquareMeterKelvin(
+        configuration, mantleTemperatureAfterRadiogenic, midpointCrustThickness
     );
-    const double conductance = configuration.crustThermalConductivityWattsPerMeterKelvin / effectiveThickness;
+    const double conductance = conductiveConductance + heatPipeConductance;
 
     // 3. Exact unconditionally-stable two-reservoir exponential thermal exchange:
     //      C_red = (C_s * C_m) / (C_s + C_m)

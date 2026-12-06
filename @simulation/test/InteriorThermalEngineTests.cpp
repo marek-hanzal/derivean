@@ -1,3 +1,4 @@
+// Cohesive CPU FP64 unit tests for Slice 4.1 (#93) radiogenic/crust engine & Slice 4.2 (#94) mantle plumes, lateral diffusion, and remelting (329 lines).
 #include "interior/fn/InteriorThermalEngine.hpp"
 #include "material/fn/MaterialCatalog.hpp"
 #include "planet/fn/AdvancePlanetContinuum.hpp"
@@ -193,6 +194,132 @@ int runInteriorThermalEngineTests() {
                 std::abs(diagSingle.relativeEnergyBudgetDrift) < 1.0e-13 &&
                 residualVsSurface < 1.0e-11,
             "Slice 4.1 (#93): Insulated geothermal transfer warms cold crust & 1x(+10y) matches 10x(+1y) to < 1e-12"
+        );
+    }
+
+    // 4. Slice 4.2 (#94): Deterministic seeded mantle plumes, zero-mean initial mantle energy,
+    //    and persistent volcanic hotspots with local crustal thinning across +10y -> +100y.
+    {
+        planet::PlanetConfiguration configA{};
+        configA.targetCellSpacingKilometers = 440.0;
+        configA.lloydRelaxationIterations = 8U;
+        configA.randomSeed = 94ULL;
+        const sphere::VoronoiSphereGrid grid = sphere::buildVoronoiSphereGrid(
+            configA.targetCellSpacingKilometers, configA.planetRadiusMeters, configA.lloydRelaxationIterations
+        );
+
+        planet::PlanetState stateA1 = planet::initializePlanetState(grid, configA);
+        planet::PlanetState stateA2 = planet::initializePlanetState(grid, configA);
+        planet::PlanetConfiguration configB = configA;
+        configB.randomSeed = 194ULL;
+        planet::PlanetState stateB = planet::initializePlanetState(grid, configB);
+
+        const planet::PlanetDiagnostics diag0 = planet::computePlanetDiagnostics(grid, configA, stateA1);
+        const bool sameSeedIdentical = (stateA1.mantleTemperatureDeltaKelvin == stateA2.mantleTemperatureDeltaKelvin);
+        const bool diffSeedDistinct = (stateA1.mantleTemperatureDeltaKelvin != stateB.mantleTemperatureDeltaKelvin);
+        const double zeroMeanError =
+            std::abs(diag0.meanMantleTemperatureKelvin - configA.interiorConfiguration.initialMantlePotentialTemperatureKelvin);
+
+        planet::advancePlanetRadiativeJump(grid, configA, stateA1, 10.0 * kSecondsPerYear);
+        const planet::PlanetDiagnostics diag10y = planet::computePlanetDiagnostics(grid, configA, stateA1);
+        planet::advancePlanetRadiativeJump(grid, configA, stateA1, 90.0 * kSecondsPerYear);
+        const planet::PlanetDiagnostics diag100y = planet::computePlanetDiagnostics(grid, configA, stateA1);
+        const double residual100yVsSurface =
+            std::abs(computeCoupledEnergyResidualJoules(stateA1, diag100y)) / stateA1.initialTotalThermalEnergyJoules;
+
+        failures += checkInteriorCondition(
+            sameSeedIdentical && diffSeedDistinct &&
+                zeroMeanError < 1.0e-12 &&
+                diag0.maximumMantleTemperatureKelvin > 2500.0 &&
+                diag0.minimumMantleTemperatureKelvin < 2150.0 &&
+                diag10y.maximumTemperatureKelvin > 900.0 &&
+                diag10y.minimumTemperatureKelvin < 550.0 &&
+                diag100y.maximumTemperatureKelvin > 800.0 &&
+                diag100y.minimumTemperatureKelvin < 350.0 &&
+                diag100y.minimumCrustThicknessMeters < 5.0 &&
+                diag100y.maximumCrustThicknessMeters > 70.0 &&
+                std::abs(diag100y.relativeEnergyBudgetDrift) < 1.0e-13 &&
+                residual100yVsSurface < 1.0e-11,
+            "Slice 4.2 (#94): Seeded mantle plumes sustain hot thin-crust volcanic provinces over +100y with < 1e-13 energy closure"
+        );
+    }
+
+    // 5. Slice 4.2 (#94): Conservative SCVT lateral mantle diffusion narrows thermal contrast with zero energy drift.
+    {
+        planet::PlanetConfiguration diffConfig{};
+        diffConfig.targetCellSpacingKilometers = 440.0;
+        diffConfig.lloydRelaxationIterations = 8U;
+        diffConfig.randomSeed = 94ULL;
+        diffConfig.enableRadiativeCoolingToSpace = false;
+        diffConfig.interiorConfiguration.enableRadiogenicDecay = false;
+        diffConfig.interiorConfiguration.crustThermalConductivityWattsPerMeterKelvin = 0.0;
+        diffConfig.interiorConfiguration.plumeHeatPipeReferenceConductanceWattsPerSquareMeterKelvin = 0.0;
+        diffConfig.interiorConfiguration.mantleLateralConvectiveDiffusivitySquareMetersPerSecond = 250.0;
+
+        const sphere::VoronoiSphereGrid grid = sphere::buildVoronoiSphereGrid(
+            diffConfig.targetCellSpacingKilometers, diffConfig.planetRadiusMeters, diffConfig.lloydRelaxationIterations
+        );
+        planet::PlanetState diffState = planet::initializePlanetState(grid, diffConfig);
+        const planet::PlanetDiagnostics before = planet::computePlanetDiagnostics(grid, diffConfig, diffState);
+        const double spanBefore = before.maximumMantleTemperatureKelvin - before.minimumMantleTemperatureKelvin;
+
+        planet::advancePlanetRadiativeJump(grid, diffConfig, diffState, 100.0 * kSecondsPerYear);
+        const planet::PlanetDiagnostics after = planet::computePlanetDiagnostics(grid, diffConfig, diffState);
+        const double spanAfter = after.maximumMantleTemperatureKelvin - after.minimumMantleTemperatureKelvin;
+        const double mantleEnergyRelDrift =
+            std::abs(after.totalMantleEnergyDeltaJoules) / diffState.initialTotalMantleEnergyJoules;
+
+        failures += checkInteriorCondition(
+            spanAfter < spanBefore * 0.98 &&
+                after.minimumMantleTemperatureKelvin > before.minimumMantleTemperatureKelvin &&
+                after.maximumMantleTemperatureKelvin < before.maximumMantleTemperatureKelvin &&
+                mantleEnergyRelDrift < 1.0e-14 &&
+                std::abs(after.relativeEnergyBudgetDrift) < 1.0e-14,
+            "Slice 4.2 (#94): Conservative SCVT lateral mantle diffusion satisfies maximum principle & < 1e-14 conservation"
+        );
+    }
+
+    // 6. Slice 4.2 (#94): Super-plume actively remelts solidified Peridotite crust (> 1400 K) and thins crust locally.
+    {
+        planet::PlanetConfiguration remeltConfig{};
+        remeltConfig.targetCellSpacingKilometers = 440.0;
+        remeltConfig.lloydRelaxationIterations = 8U;
+        remeltConfig.randomSeed = 94ULL;
+        remeltConfig.initialWaveAmplitudeMeters = 0.0;
+        remeltConfig.initialTemperatureAnomalyKelvin = 0.0;
+        remeltConfig.initialMeanTemperatureKelvin = 1100.0;
+        remeltConfig.interiorConfiguration.initialCrustThicknessMeters = 20.0;
+        remeltConfig.interiorConfiguration.plumeExcessTemperatureKelvin = 680.0;
+
+        const sphere::VoronoiSphereGrid grid = sphere::buildVoronoiSphereGrid(
+            remeltConfig.targetCellSpacingKilometers, remeltConfig.planetRadiusMeters, remeltConfig.lloydRelaxationIterations
+        );
+        planet::PlanetState remeltState = planet::initializePlanetState(grid, remeltConfig);
+        planet::advancePlanetRadiativeJump(grid, remeltConfig, remeltState, 10.0 * kSecondsPerYear);
+        const planet::PlanetDiagnostics diag = planet::computePlanetDiagnostics(grid, remeltConfig, remeltState);
+
+        bool foundRemeltedPlumeCell = false;
+        bool foundFrozenColdCell = false;
+        for (std::uint32_t i = 0U; i < grid.totalCellCount; ++i) {
+            if (remeltState.temperatureKelvin[i] > 1600.0 &&
+                remeltState.solidFraction[i] < 0.60 &&
+                remeltState.crustThicknessMeters[i] < 5.0) {
+                foundRemeltedPlumeCell = true;
+            }
+            if (remeltState.temperatureKelvin[i] < 600.0 &&
+                remeltState.solidFraction[i] >= 0.999 &&
+                remeltState.crustThicknessMeters[i] > 30.0) {
+                foundFrozenColdCell = true;
+            }
+        }
+        const double residualVsSurface =
+            std::abs(computeCoupledEnergyResidualJoules(remeltState, diag)) / remeltState.initialTotalThermalEnergyJoules;
+
+        failures += checkInteriorCondition(
+            foundRemeltedPlumeCell && foundFrozenColdCell &&
+                std::abs(diag.relativeEnergyBudgetDrift) < 1.0e-13 &&
+                residualVsSurface < 1.0e-11,
+            "Slice 4.2 (#94): Super-plume remelts solidified Peridotite crust (> 1400 K, thinned < 15 m) while cold regions thicken"
         );
     }
 

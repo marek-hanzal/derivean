@@ -1,4 +1,4 @@
-// Cohesive SCVT planet continuum update: advection, solar/radiative balance, interior geothermal exchange, equilibration & rheology (325 lines).
+// Cohesive SCVT planet continuum update: advection, solar/radiative balance, interior geothermal exchange, equilibration & rheology (333 lines).
 #include "simulation/InteriorThermalCommon.slang"
 #include "simulation/SolarInsolationCommon.slang"
 
@@ -48,6 +48,7 @@ struct CellUpdateUniforms {
     float4 interiorReservoirParameters;
     float4 interiorCrustParameters;
     float4 interiorConvectionParameters;
+    float4 interiorPlumeParameters;
 };
 
 #ifdef DERIVEAN_DXIL
@@ -103,6 +104,7 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
     const uint incidentCount = min(uint(topology.areaAndCounts.z + 0.5), 6u);
     float accumulatedVolumeFlux = 0.0;
     float accumulatedEnthalpyFlux = 0.0;
+    float accumulatedMantleFlux = 0.0;
     float3 accumulatedMomentumFlux = float3(0.0, 0.0, 0.0);
 
     for (uint slotIndex = 0u; slotIndex < incidentCount; ++slotIndex) {
@@ -113,6 +115,7 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
 
         accumulatedVolumeFlux -= edgeSign * flux.scalarAndNormalFluxes.x;
         accumulatedEnthalpyFlux -= edgeSign * flux.scalarAndNormalFluxes.y;
+        accumulatedMantleFlux -= edgeSign * flux.tangentialFlux.w;
 
         if (edgeSign > 0.0) {
             accumulatedMomentumFlux -= flux.scalarAndNormalFluxes.z * edge.outwardFirst.xyz + flux.tangentialFlux.xyz;
@@ -192,10 +195,14 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
         );
     }
 
-    // Slice 4.1: Deep interior mantle reservoir, 4-isotope radiogenic heating, conductive/convective geothermal
-    // flux, and Stefan crustal growth before mandatory final phase equilibration.
+    // Slice 4.1 + 4.2: Lateral mantle diffusion, deep interior reservoir, 4-isotope radiogenic heating,
+    // plume heat-pipe / conductive geothermal flux, and Stefan crustal growth before mandatory equilibration.
     float mantleDeltaHigh = currentState.interiorThermalState.x;
     float mantleDeltaLow = currentState.interiorThermalState.y;
+    const float lateralMantleDelta = stepSeconds * accumulatedMantleFlux * inverseArea;
+    if (lateralMantleDelta != 0.0) {
+        addDoubleSingleFastMathSafe(mantleDeltaHigh, mantleDeltaLow, lateralMantleDelta);
+    }
     float crustThicknessMeters = currentState.interiorThermalState.z;
     float basalGeothermalFlux = 0.0;
     float cumulativeRadiogenicHigh = currentState.interiorEnergyLedger.x;
@@ -209,6 +216,7 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
             uniforms.interiorReservoirParameters,
             uniforms.interiorCrustParameters,
             uniforms.interiorConvectionParameters,
+            uniforms.interiorPlumeParameters,
             material,
             thermoMaterialIndex,
             updatedDepth,

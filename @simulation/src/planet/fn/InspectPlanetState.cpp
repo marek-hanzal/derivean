@@ -1,4 +1,4 @@
-// Cohesive global SCVT planet diagnostics reduction, single-cell inspector, and continuous Delaunay sampler (345 lines).
+// Cohesive global SCVT planet diagnostics reduction, single-cell inspector, and continuous Delaunay sampler (377 lines).
 #include "planet/fn/InspectPlanetState.hpp"
 
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
@@ -46,6 +46,9 @@ PlanetDiagnostics computePlanetDiagnostics(
     double totalMantleDeltaTemperatureArea = 0.0;
     double totalRadiogenicDeltaTemperatureArea = 0.0;
     double totalCrustThicknessArea = 0.0;
+    double minimumMantleDeltaKelvin = std::numeric_limits<double>::max();
+    double maximumMantleDeltaKelvin = std::numeric_limits<double>::lowest();
+    double minimumCrustThicknessMeters = std::numeric_limits<double>::max();
     double maximumCrustThicknessMeters = 0.0;
     double totalGeothermalPowerWatts = 0.0;
 
@@ -87,6 +90,9 @@ PlanetDiagnostics computePlanetDiagnostics(
         totalMantleDeltaTemperatureArea += cellArea * cellMantleDeltaKelvin;
         totalRadiogenicDeltaTemperatureArea += cellArea * cellRadiogenicDeltaKelvin;
         totalCrustThicknessArea += cellArea * cellCrustMeters;
+        minimumMantleDeltaKelvin = std::min(minimumMantleDeltaKelvin, cellMantleDeltaKelvin);
+        maximumMantleDeltaKelvin = std::max(maximumMantleDeltaKelvin, cellMantleDeltaKelvin);
+        minimumCrustThicknessMeters = std::min(minimumCrustThicknessMeters, cellCrustMeters);
         maximumCrustThicknessMeters = std::max(maximumCrustThicknessMeters, cellCrustMeters);
         totalGeothermalPowerWatts += cellArea * cellGeothermalFlux;
 
@@ -122,11 +128,18 @@ PlanetDiagnostics computePlanetDiagnostics(
            interior::computeInstantaneousRadiogenicPowerWattsPerKilogram(interiorConfig, currentPlanetaryAgeSeconds))
         : 0.0;
     diagnostics.instantaneousGeothermalPowerWatts = totalGeothermalPowerWatts;
+    diagnostics.minimumMantleTemperatureKelvin =
+        interiorConfig.initialMantlePotentialTemperatureKelvin +
+        ((grid.totalCellCount > 0U) ? minimumMantleDeltaKelvin : 0.0);
     diagnostics.meanMantleTemperatureKelvin =
         interiorConfig.initialMantlePotentialTemperatureKelvin +
         (grid.totalSurfaceAreaSquareMeters > 0.0
              ? (totalMantleDeltaTemperatureArea / grid.totalSurfaceAreaSquareMeters)
              : 0.0);
+    diagnostics.maximumMantleTemperatureKelvin =
+        interiorConfig.initialMantlePotentialTemperatureKelvin +
+        ((grid.totalCellCount > 0U) ? maximumMantleDeltaKelvin : 0.0);
+    diagnostics.minimumCrustThicknessMeters = (grid.totalCellCount > 0U) ? minimumCrustThicknessMeters : 0.0;
     diagnostics.meanCrustThicknessMeters =
         (grid.totalSurfaceAreaSquareMeters > 0.0) ? (totalCrustThicknessArea / grid.totalSurfaceAreaSquareMeters) : 0.0;
     diagnostics.maximumCrustThicknessMeters = maximumCrustThicknessMeters;
@@ -306,6 +319,23 @@ PlanetContinuousSample interpolateFromDelaunayLocation(
         weight1 * cellSpeed(index1) +
         weight2 * cellSpeed(index2);
 
+    const double mantleDelta =
+        (index0 < state.mantleTemperatureDeltaKelvin.size() &&
+         index1 < state.mantleTemperatureDeltaKelvin.size() &&
+         index2 < state.mantleTemperatureDeltaKelvin.size())
+            ? (weight0 * state.mantleTemperatureDeltaKelvin[index0] +
+               weight1 * state.mantleTemperatureDeltaKelvin[index1] +
+               weight2 * state.mantleTemperatureDeltaKelvin[index2])
+            : 0.0;
+    const double crustThickness =
+        (index0 < state.crustThicknessMeters.size() &&
+         index1 < state.crustThicknessMeters.size() &&
+         index2 < state.crustThicknessMeters.size())
+            ? (weight0 * state.crustThicknessMeters[index0] +
+               weight1 * state.crustThicknessMeters[index1] +
+               weight2 * state.crustThicknessMeters[index2])
+            : 0.0;
+
     return PlanetContinuousSample{
         depth,
         bedrock,
@@ -314,6 +344,8 @@ PlanetContinuousSample interpolateFromDelaunayLocation(
         specificEnthalpyEquivalentKelvin,
         equilibrium.solidFraction,
         flowSpeed,
+        mantleDelta,
+        crustThickness,
     };
 }
 

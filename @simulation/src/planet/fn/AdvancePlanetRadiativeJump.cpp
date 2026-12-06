@@ -1,3 +1,4 @@
+// Cohesive canonical macro-step planetary radiative, continuous solar, lateral mantle diffusion, and plume/crust jump solver (271 lines).
 #include "planet/fn/AdvancePlanetContinuum.hpp"
 
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
@@ -83,6 +84,13 @@ void advancePlanetRadiativeJump(
     if (state.cumulativeGeothermalDepthTemperature.size() < grid.totalCellCount) {
         state.cumulativeGeothermalDepthTemperature.resize(grid.totalCellCount, 0.0);
     }
+    if (state.scratchMantleFluxAccumulator.size() < grid.totalCellCount) {
+        state.scratchMantleFluxAccumulator.resize(grid.totalCellCount, 0.0);
+    }
+    const bool applyLateralMantleDiffusion =
+        applyInteriorGeothermal &&
+        interiorConfig.enableMantleConvectionAndPlumes &&
+        interiorConfig.mantleLateralConvectiveDiffusivitySquareMetersPerSecond > 0.0;
 
     // Advance via canonical deterministic macro-step quanta (<= 1/12 year seasonal steps for deep time,
     // <= 6 h diurnal steps for <= 1 d) so 1x(+10y) == 10x(+1y) and orbital time-warp are bit-identical (#80, #83).
@@ -98,6 +106,29 @@ void advancePlanetRadiativeJump(
                   interiorConfig, startPlanetaryAgeSeconds, stepSeconds
               )
             : 0.0;
+
+        if (applyLateralMantleDiffusion) {
+            std::fill(state.scratchMantleFluxAccumulator.begin(), state.scratchMantleFluxAccumulator.end(), 0.0);
+            for (const sphere::VoronoiSphereEdge& edge : grid.edges) {
+                const std::uint32_t firstIndex = edge.firstCellIndex;
+                const std::uint32_t secondIndex = edge.secondCellIndex;
+                const double minIncidentArea = std::min(
+                    grid.cellAreasSquareMeters[firstIndex],
+                    grid.cellAreasSquareMeters[secondIndex]
+                );
+                const double mantleHeatFlux = interior::computeLateralMantleEdgeHeatFlux(
+                    interiorConfig,
+                    state.mantleTemperatureDeltaKelvin[firstIndex],
+                    state.mantleTemperatureDeltaKelvin[secondIndex],
+                    edge.edgeLengthMeters,
+                    edge.centerDistanceMeters,
+                    minIncidentArea,
+                    stepSeconds
+                );
+                state.scratchMantleFluxAccumulator[firstIndex] -= mantleHeatFlux;
+                state.scratchMantleFluxAccumulator[secondIndex] += mantleHeatFlux;
+            }
+        }
 
         double stepRadiatedEnergyJoules = 0.0;
         double stepAbsorbedSolarEnergyJoules = 0.0;
@@ -153,6 +184,12 @@ void advancePlanetRadiativeJump(
 
             // Slice 4.1: Coupled mantle reservoir, 4-isotope radiogenic decay, geothermal exchange, and crust growth.
             if (applyInteriorGeothermal) {
+                const double diffusedMantleDeltaKelvin =
+                    state.mantleTemperatureDeltaKelvin[cellIndex] +
+                    (applyLateralMantleDiffusion
+                         ? (stepSeconds * state.scratchMantleFluxAccumulator[cellIndex] *
+                            grid.cellInverseAreasPerSquareMeter[cellIndex])
+                         : 0.0);
                 const material::PhaseEquilibriumState preGeothermalEquilibrium =
                     material::equilibratePhaseFromEnthalpy(updatedSpecificEnthalpy, state.primaryFluidMaterial);
                 const interior::InteriorThermalStepResult interiorStep = interior::advanceCellInteriorThermalExchange(
@@ -162,7 +199,7 @@ void advancePlanetRadiativeJump(
                     updatedSpecificEnthalpy,
                     preGeothermalEquilibrium.temperatureKelvin,
                     preGeothermalEquilibrium.solidFraction,
-                    state.mantleTemperatureDeltaKelvin[cellIndex],
+                    diffusedMantleDeltaKelvin,
                     state.crustThicknessMeters[cellIndex],
                     stepRadiogenicMantleDeltaKelvin,
                     minimumSpecificEnthalpy,

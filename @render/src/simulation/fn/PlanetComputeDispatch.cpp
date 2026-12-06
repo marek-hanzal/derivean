@@ -1,4 +1,4 @@
-// Cohesive GPU planet continuum step, continuous solar/interior jump dispatch, and epoch-stamped readback sync (434 lines).
+// Cohesive GPU planet continuum step, continuous solar/interior jump dispatch, and epoch-stamped readback sync (457 lines).
 #include "simulation/fn/PlanetComputeDispatch.hpp"
 
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
@@ -24,7 +24,8 @@ void packInteriorUniformVectors(
     double deltaSeconds,
     glm::vec4& outReservoirParameters,
     glm::vec4& outCrustParameters,
-    glm::vec4& outConvectionParameters
+    glm::vec4& outConvectionParameters,
+    glm::vec4& outPlumeParameters
 ) noexcept {
     const auto& interior = planetConfiguration.interiorConfiguration;
     const double mantleArealHeatCapacity =
@@ -38,7 +39,8 @@ void packInteriorUniformVectors(
         : 0.0;
     const std::uint32_t flags =
         (interior.enableInteriorGeothermalHeat ? 1U : 0U) |
-        (interior.enableCrustalGrowth ? 2U : 0U);
+        (interior.enableCrustalGrowth ? 2U : 0U) |
+        (interior.enableMantleConvectionAndPlumes ? 4U : 0U);
 
     outReservoirParameters = glm::vec4{
         static_cast<float>(interior.initialMantlePotentialTemperatureKelvin),
@@ -57,6 +59,12 @@ void packInteriorUniformVectors(
         static_cast<float>(interior.convectiveReferenceHeatFluxWattsPerSquareMeter),
         static_cast<float>(interior.convectiveNusseltExponent),
         static_cast<float>(flags),
+    };
+    outPlumeParameters = glm::vec4{
+        static_cast<float>(interior.plumeHeatPipeThresholdTemperatureKelvin),
+        static_cast<float>(interior.plumeHeatPipeReferenceConductanceWattsPerSquareMeterKelvin),
+        static_cast<float>(interior.plumeBoundaryLayerThinningSensitivity),
+        static_cast<float>(interior.mantleLateralConvectiveDiffusivitySquareMetersPerSecond),
     };
 }
 
@@ -121,7 +129,8 @@ RadiativeJumpUniforms buildRadiativeJumpUniforms(
         jumpDeltaSeconds,
         jumpUniforms.interiorReservoirParameters,
         jumpUniforms.interiorCrustParameters,
-        jumpUniforms.interiorConvectionParameters
+        jumpUniforms.interiorConvectionParameters,
+        jumpUniforms.interiorPlumeParameters
     );
     return jumpUniforms;
 }
@@ -162,10 +171,16 @@ void dispatchPlanetContinuumStep(
         };
         SDL_BindGPUComputeStorageBuffers(fluxPass, 0U, readOnlyBuffers, 2U);
 
+        const auto& interior = worldState.planetConfiguration.interiorConfiguration;
         PlanetEdgeFluxUniforms edgeUniforms{};
         edgeUniforms.edgeCount = resources.planetEdgeCount;
         edgeUniforms.gravityMetersPerSecondSquared =
             static_cast<float>(worldState.planetConfiguration.surfaceGravityMetersPerSecondSquared);
+        edgeUniforms.mantleLateralDiffusivitySquareMetersPerSecond =
+            (interior.enableInteriorGeothermalHeat && interior.enableMantleConvectionAndPlumes)
+                ? static_cast<float>(interior.mantleLateralConvectiveDiffusivitySquareMetersPerSecond)
+                : 0.0f;
+        edgeUniforms.stepDeltaSeconds = static_cast<float>(stepDeltaSeconds);
         SDL_PushGPUComputeUniformData(commandBuffer, 0U, &edgeUniforms, sizeof(edgeUniforms));
         SDL_DispatchGPUCompute(fluxPass, (resources.planetEdgeCount + 63U) / 64U, 1U, 1U);
         SDL_EndGPUComputePass(fluxPass);
@@ -222,7 +237,8 @@ void dispatchPlanetContinuumStep(
             stepDeltaSeconds,
             cellUniforms.interiorReservoirParameters,
             cellUniforms.interiorCrustParameters,
-            cellUniforms.interiorConvectionParameters
+            cellUniforms.interiorConvectionParameters,
+            cellUniforms.interiorPlumeParameters
         );
         SDL_PushGPUComputeUniformData(commandBuffer, 0U, &cellUniforms, sizeof(cellUniforms));
         SDL_DispatchGPUCompute(cellPass, (resources.planetCellCount + 63U) / 64U, 1U, 1U);
@@ -246,14 +262,20 @@ void dispatchPlanetRadiativeCoolingPass(
     beginPlanetWriteOnCommandBuffer(resources, commandBuffer);
     if (worldState.planetConfiguration.enableRadiativeCoolingToSpace ||
         worldState.planetConfiguration.interiorConfiguration.enableInteriorGeothermalHeat) {
+        const std::uint32_t nextPlanetIndex = 1U - resources.activePlanetBufferIndex;
         SDL_GPUStorageBufferReadWriteBinding planetBinding{
-            resources.planetCellStateBuffers[resources.activePlanetBufferIndex],
+            resources.planetCellStateBuffers[nextPlanetIndex],
             false,
         };
         SDL_GPUComputePass* jumpPass = SDL_BeginGPUComputePass(commandBuffer, nullptr, 0U, &planetBinding, 1U);
         SDL_BindGPUComputePipeline(jumpPass, resources.planetRadiativeJumpPipeline);
-        SDL_GPUBuffer* readOnlyBuffers[2] = {resources.materialTableBuffer, resources.planetTopologyBuffer};
-        SDL_BindGPUComputeStorageBuffers(jumpPass, 0U, readOnlyBuffers, 2U);
+        SDL_GPUBuffer* readOnlyBuffers[4] = {
+            resources.materialTableBuffer,
+            resources.planetTopologyBuffer,
+            resources.planetEdgeBuffer,
+            resources.planetCellStateBuffers[resources.activePlanetBufferIndex],
+        };
+        SDL_BindGPUComputeStorageBuffers(jumpPass, 0U, readOnlyBuffers, 4U);
 
         const RadiativeJumpUniforms jumpUniforms = buildRadiativeJumpUniforms(
             resources.planetCellCount, worldState, worldState.surfaceAnchor, startElapsedSeconds, jumpDeltaSeconds
@@ -261,6 +283,7 @@ void dispatchPlanetRadiativeCoolingPass(
         SDL_PushGPUComputeUniformData(commandBuffer, 0U, &jumpUniforms, sizeof(jumpUniforms));
         SDL_DispatchGPUCompute(jumpPass, (resources.planetCellCount + 63U) / 64U, 1U, 1U);
         SDL_EndGPUComputePass(jumpPass);
+        resources.activePlanetBufferIndex = nextPlanetIndex;
     }
     resources.gpuPlanetCommittedElapsedSeconds = startElapsedSeconds + jumpDeltaSeconds;
     resources.gpuPlanetCommittedStepCount += 1ULL;

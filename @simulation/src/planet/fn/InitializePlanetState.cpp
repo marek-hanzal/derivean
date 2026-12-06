@@ -1,3 +1,4 @@
+// Cohesive deterministic SCVT planet initializer: seeded waves, surface temperatures, zero-mean mantle convection/plumes, and initial crust (280 lines).
 #include "planet/fn/InitializePlanetState.hpp"
 
 #include "interior/fn/InteriorThermalEngine.hpp"
@@ -99,9 +100,59 @@ PlanetState initializePlanetState(
     state.scratchMomentumFluxX.resize(totalCellCount, 0.0);
     state.scratchMomentumFluxY.resize(totalCellCount, 0.0);
     state.scratchMomentumFluxZ.resize(totalCellCount, 0.0);
+    state.scratchMantleFluxAccumulator.resize(totalCellCount, 0.0);
 
     const auto elevationModes = buildSeededWaveModes(configuration.randomSeed, 100ULL);
     const auto temperatureModes = buildSeededWaveModes(configuration.randomSeed, 500ULL);
+    const auto mantleConvectionModes = buildSeededWaveModes(configuration.randomSeed, 900ULL);
+
+    const auto& interiorConfig = configuration.interiorConfiguration;
+    std::vector<double> rawMantleAnomalies(totalCellCount, 0.0);
+    double areaWeightedMantleAnomalySum = 0.0;
+    if (interiorConfig.enableInteriorGeothermalHeat && interiorConfig.enableMantleConvectionAndPlumes) {
+        std::vector<math::Vector3Double> plumeAxes;
+        plumeAxes.reserve(interiorConfig.initialMantlePlumeCount);
+        for (std::uint32_t plumeIndex = 0U; plumeIndex < interiorConfig.initialMantlePlumeCount; ++plumeIndex) {
+            const std::uint64_t baseHash = 1300ULL + static_cast<std::uint64_t>(plumeIndex) * 16ULL;
+            math::Vector3Double axis = math::normalizeVector(math::Vector3Double{
+                math::sampleDeterministicSignedUnit(configuration.randomSeed, baseHash + 1ULL),
+                math::sampleDeterministicSignedUnit(configuration.randomSeed, baseHash + 2ULL),
+                math::sampleDeterministicSignedUnit(configuration.randomSeed, baseHash + 3ULL),
+            });
+            if (math::computeVectorLengthSquared(axis) < 0.5) {
+                axis = math::Vector3Double{0.0, 1.0, 0.0};
+            }
+            plumeAxes.push_back(axis);
+        }
+
+        const double inverseTwoSigmaSquared =
+            1.0 / (2.0 * std::max(interiorConfig.plumeAngularRadiusRadians, 0.02) *
+                   std::max(interiorConfig.plumeAngularRadiusRadians, 0.02));
+        for (std::uint32_t cellIndex = 0U; cellIndex < totalCellCount; ++cellIndex) {
+            const math::Vector3Double& direction = grid.cellDirections[cellIndex];
+            double convectiveSignal = 0.0;
+            for (const ImpactWaveMode& mode : mantleConvectionModes) {
+                const double projected = math::computeDotProduct(direction, mode.axisDirection);
+                convectiveSignal += mode.amplitudeWeight * std::cos(mode.waveNumber * projected + mode.phaseOffsetRadians);
+            }
+            double plumeExcess = 0.0;
+            for (const math::Vector3Double& plumeAxis : plumeAxes) {
+                const double cosineAngle = std::clamp(math::computeDotProduct(direction, plumeAxis), -1.0, 1.0);
+                const double angularDistance = std::acos(cosineAngle);
+                plumeExcess = std::max(
+                    plumeExcess,
+                    interiorConfig.plumeExcessTemperatureKelvin *
+                        std::exp(-angularDistance * angularDistance * inverseTwoSigmaSquared)
+                );
+            }
+            rawMantleAnomalies[cellIndex] =
+                convectiveSignal * interiorConfig.initialMantleAnomalyAmplitudeKelvin + plumeExcess;
+            areaWeightedMantleAnomalySum += rawMantleAnomalies[cellIndex] * grid.cellAreasSquareMeters[cellIndex];
+        }
+    }
+    const double meanMantleAnomaly = (grid.totalSurfaceAreaSquareMeters > 0.0)
+        ? (areaWeightedMantleAnomalySum / grid.totalSurfaceAreaSquareMeters)
+        : 0.0;
 
     double areaWeightedElevationSum = 0.0;
     std::vector<double> rawElevationPerturbations(totalCellCount, 0.0);
@@ -125,7 +176,6 @@ PlanetState initializePlanetState(
     double totalDepthTemperatureVolume = 0.0;
     double initialRadiatedPowerWatts = 0.0;
     double initialGeothermalPowerWatts = 0.0;
-    const auto& interiorConfig = configuration.interiorConfiguration;
     const bool isMoltenSilicateRegime = material::isMoltenMaterial(configuration.primaryFluidMaterial);
     const double mantleArealHeatCapacity =
         interior::computeMantleArealHeatCapacityJoulesPerSquareMeterKelvin(interiorConfig);
@@ -170,20 +220,28 @@ PlanetState initializePlanetState(
         state.outgoingLongwaveFluxWattsPerSquareMeter[cellIndex] = cellOutgoingFlux;
         initialRadiatedPowerWatts += cellArea * cellOutgoingFlux;
 
+        const double cellMantleDeltaKelvin =
+            (interiorConfig.enableInteriorGeothermalHeat && interiorConfig.enableMantleConvectionAndPlumes)
+                ? (rawMantleAnomalies[cellIndex] - meanMantleAnomaly)
+                : 0.0;
+        const double cellMantleTemperatureKelvin = std::max(
+            interiorConfig.initialMantlePotentialTemperatureKelvin + cellMantleDeltaKelvin,
+            interiorConfig.minimumMantleTemperatureKelvin
+        );
         const double initialCrustMeters = interior::resolveInitialCrustThicknessMeters(
             interiorConfig,
-            interiorConfig.initialMantlePotentialTemperatureKelvin,
+            cellMantleTemperatureKelvin,
             equilibrium.temperatureKelvin,
             equilibrium.solidFraction,
             isMoltenSilicateRegime
         );
         const double initialGeothermalFlux = interior::computeInstantaneousGeothermalFluxWattsPerSquareMeter(
             interiorConfig,
-            interiorConfig.initialMantlePotentialTemperatureKelvin,
+            cellMantleTemperatureKelvin,
             equilibrium.temperatureKelvin,
             initialCrustMeters
         );
-        state.mantleTemperatureDeltaKelvin[cellIndex] = 0.0;
+        state.mantleTemperatureDeltaKelvin[cellIndex] = cellMantleDeltaKelvin;
         state.crustThicknessMeters[cellIndex] = initialCrustMeters;
         state.basalGeothermalFluxWattsPerSquareMeter[cellIndex] = initialGeothermalFlux;
         initialGeothermalPowerWatts += cellArea * initialGeothermalFlux;

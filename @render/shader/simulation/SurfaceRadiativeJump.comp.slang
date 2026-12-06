@@ -21,6 +21,7 @@ struct RadiativeJumpUniforms {
     float4 interiorCrustParameters;
     float4 interiorConvectionParameters;
     float4 surfaceInteriorAnchorState;
+    float4 interiorPlumeParameters;
 };
 
 #ifdef DERIVEAN_DXIL
@@ -133,6 +134,7 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
             uniforms.interiorReservoirParameters,
             uniforms.interiorCrustParameters,
             uniforms.interiorConvectionParameters,
+            uniforms.interiorPlumeParameters,
             material,
             thermoMaterialIndex,
             thermalLayerDepthMeters,

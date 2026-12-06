@@ -1,4 +1,4 @@
-// Cohesive GPU contract tests for Slice 4.1 (#93): CPU/GPU interior parity, 48-bit 5-term energy closure, crust growth, step invariance, and insulated jumps (316 lines).
+// Cohesive GPU contract tests for Slice 4.1 (#93) & Slice 4.2 (#94): interior parity, 48-bit energy closure, mantle plumes, lateral diffusion, and remelting (481 lines).
 #include "GpuContractTestHelpers.hpp"
 #include "GpuContractTests.hpp"
 
@@ -305,6 +305,171 @@ bool verifyInteriorThermalEngineAndCrustGrowth93(const render::device::GraphicsD
                 diag.totalRadiatedEnergyJoules,
                 diag.relativeEnergyBudgetDrift,
                 surfNormDrift
+            );
+            return false;
+        }
+    }
+
+    // 4. Slice 4.2 (#94): GPU spatially-resolved mantle plumes, volcanic hotspots, crustal thinning,
+    //    CPU/GPU parity, conservative lateral diffusion, and super-plume crustal remelting on 40,962 SCVT cells.
+    {
+        // 4a. Default planet +100y: hot volcanic plume provinces vs thick cold solidified crust + CPU/GPU parity.
+        engine::world::SimulationWorldState plumeWorld = engine::world::createInitialSimulationWorld(94ULL);
+        plumeWorld.isSimulationPaused = true;
+        planet::PlanetState plumeCpuState = plumeWorld.initialPlanetState;
+
+        render::simulation::GpuSimulationEngine plumeEngine;
+        if (!plumeEngine.initialize(graphicsDevice, plumeWorld)) {
+            return false;
+        }
+        {
+            SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
+            plumeEngine.dispatchRadiativeTimeJump(cmd, plumeWorld, 100.0 * kYearSeconds);
+            SDL_SubmitGPUCommandBuffer(cmd);
+            SDL_WaitForGPUIdle(graphicsDevice.deviceHandle());
+        }
+        const bool synced = plumeEngine.syncCurrentPlanetStateBlocking(plumeWorld);
+        plumeEngine.shutdown();
+        if (!synced) {
+            return false;
+        }
+        planet::advancePlanetRadiativeJump(
+            plumeWorld.planetGrid, plumeWorld.planetConfiguration, plumeCpuState, 100.0 * kYearSeconds
+        );
+        const auto cpuDiag =
+            planet::computePlanetDiagnostics(plumeWorld.planetGrid, plumeWorld.planetConfiguration, plumeCpuState);
+        const auto& gpuDiag = plumeWorld.latestPlanetDiagnostics;
+        const double surfNormDrift = std::abs(computeSurfaceNormalizedBudgetResidual(plumeWorld));
+        const double maxMantleParityErr =
+            std::abs(gpuDiag.maximumMantleTemperatureKelvin - cpuDiag.maximumMantleTemperatureKelvin);
+        const double minMantleParityErr =
+            std::abs(gpuDiag.minimumMantleTemperatureKelvin - cpuDiag.minimumMantleTemperatureKelvin);
+
+        std::printf(
+            "[test-gpu] #94 Slice 4.2 GPU (+100y plumes): T_surf=%.1f..%.1f K | T_mantle=%.1f..%.1f K (parity max=%.3e min=%.3e) | crust=%.2f..%.2f m | budgetDrift=%+.2e\n",
+            gpuDiag.minimumTemperatureKelvin, gpuDiag.maximumTemperatureKelvin,
+            gpuDiag.minimumMantleTemperatureKelvin, gpuDiag.maximumMantleTemperatureKelvin,
+            maxMantleParityErr, minMantleParityErr,
+            gpuDiag.minimumCrustThicknessMeters, gpuDiag.maximumCrustThicknessMeters,
+            gpuDiag.relativeEnergyBudgetDrift
+        );
+        if (gpuDiag.maximumTemperatureKelvin <= 800.0 ||
+            gpuDiag.minimumTemperatureKelvin >= 350.0 ||
+            gpuDiag.minimumCrustThicknessMeters >= 5.0 ||
+            gpuDiag.maximumCrustThicknessMeters <= 70.0 ||
+            maxMantleParityErr > 0.05 ||
+            minMantleParityErr > 0.05 ||
+            std::abs(gpuDiag.relativeEnergyBudgetDrift) > 1.0e-10 ||
+            surfNormDrift > 1.0e-7) {
+            std::fprintf(
+                stderr,
+                "[test-gpu] FAILED (#94 GPU +100y plumes): T=%.1f..%.1f crust=%.2f..%.2f parity=%.3e/%.3e drift=%+.3e\n",
+                gpuDiag.minimumTemperatureKelvin, gpuDiag.maximumTemperatureKelvin,
+                gpuDiag.minimumCrustThicknessMeters, gpuDiag.maximumCrustThicknessMeters,
+                maxMantleParityErr, minMantleParityErr, gpuDiag.relativeEnergyBudgetDrift
+            );
+            return false;
+        }
+    }
+
+    {
+        // 4b. GPU conservative lateral mantle heat diffusion on 40,962 SCVT cells (zero radiative/geothermal leak).
+        engine::world::SimulationWorldState diffWorld = engine::world::createInitialSimulationWorld(94ULL);
+        diffWorld.planetConfiguration.enableRadiativeCoolingToSpace = false;
+        diffWorld.planetConfiguration.interiorConfiguration.enableRadiogenicDecay = false;
+        diffWorld.planetConfiguration.interiorConfiguration.crustThermalConductivityWattsPerMeterKelvin = 0.0;
+        diffWorld.planetConfiguration.interiorConfiguration.plumeHeatPipeReferenceConductanceWattsPerSquareMeterKelvin = 0.0;
+        diffWorld.planetConfiguration.interiorConfiguration.mantleLateralConvectiveDiffusivitySquareMetersPerSecond = 250.0;
+        diffWorld.initialPlanetState =
+            planet::initializePlanetState(diffWorld.planetGrid, diffWorld.planetConfiguration);
+        diffWorld.currentPlanetState = diffWorld.initialPlanetState;
+        diffWorld.isSimulationPaused = true;
+        const auto beforeDiag =
+            planet::computePlanetDiagnostics(diffWorld.planetGrid, diffWorld.planetConfiguration, diffWorld.initialPlanetState);
+        const double spanBefore = beforeDiag.maximumMantleTemperatureKelvin - beforeDiag.minimumMantleTemperatureKelvin;
+
+        render::simulation::GpuSimulationEngine diffEngine;
+        if (!diffEngine.initialize(graphicsDevice, diffWorld)) {
+            return false;
+        }
+        {
+            SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
+            diffEngine.dispatchRadiativeTimeJump(cmd, diffWorld, 100.0 * kYearSeconds);
+            SDL_SubmitGPUCommandBuffer(cmd);
+            SDL_WaitForGPUIdle(graphicsDevice.deviceHandle());
+        }
+        const bool synced = diffEngine.syncCurrentPlanetStateBlocking(diffWorld);
+        diffEngine.shutdown();
+        if (!synced) {
+            return false;
+        }
+        const auto& afterDiag = diffWorld.latestPlanetDiagnostics;
+        const double spanAfter = afterDiag.maximumMantleTemperatureKelvin - afterDiag.minimumMantleTemperatureKelvin;
+        const double mantleRelDrift =
+            std::abs(afterDiag.totalMantleEnergyDeltaJoules) / diffWorld.initialPlanetState.initialTotalMantleEnergyJoules;
+        if (spanAfter >= spanBefore * 0.99 ||
+            afterDiag.minimumMantleTemperatureKelvin <= beforeDiag.minimumMantleTemperatureKelvin ||
+            afterDiag.maximumMantleTemperatureKelvin >= beforeDiag.maximumMantleTemperatureKelvin ||
+            mantleRelDrift > 1.0e-10) {
+            std::fprintf(
+                stderr,
+                "[test-gpu] FAILED (#94 GPU lateral diffusion): span=%.3f->%.3f K mantleDrift=%.3e\n",
+                spanBefore, spanAfter, mantleRelDrift
+            );
+            return false;
+        }
+    }
+
+    {
+        // 4c. GPU super-plume remelts solidified 1100 K, 20 m Peridotite crust into mobile magma (> 1600 K, crust < 5 m).
+        engine::world::SimulationWorldState remeltWorld = engine::world::createInitialSimulationWorld(94ULL);
+        remeltWorld.planetConfiguration.initialWaveAmplitudeMeters = 0.0;
+        remeltWorld.planetConfiguration.initialTemperatureAnomalyKelvin = 0.0;
+        remeltWorld.planetConfiguration.initialMeanTemperatureKelvin = 1100.0;
+        remeltWorld.planetConfiguration.interiorConfiguration.initialCrustThicknessMeters = 20.0;
+        remeltWorld.planetConfiguration.interiorConfiguration.plumeExcessTemperatureKelvin = 680.0;
+        remeltWorld.initialPlanetState =
+            planet::initializePlanetState(remeltWorld.planetGrid, remeltWorld.planetConfiguration);
+        remeltWorld.currentPlanetState = remeltWorld.initialPlanetState;
+        remeltWorld.isSimulationPaused = true;
+
+        render::simulation::GpuSimulationEngine remeltEngine;
+        if (!remeltEngine.initialize(graphicsDevice, remeltWorld)) {
+            return false;
+        }
+        {
+            SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
+            remeltEngine.dispatchRadiativeTimeJump(cmd, remeltWorld, 10.0 * kYearSeconds);
+            SDL_SubmitGPUCommandBuffer(cmd);
+            SDL_WaitForGPUIdle(graphicsDevice.deviceHandle());
+        }
+        const bool synced = remeltEngine.syncCurrentPlanetStateBlocking(remeltWorld);
+        remeltEngine.shutdown();
+        if (!synced) {
+            return false;
+        }
+        bool foundRemelted = false;
+        bool foundThickCold = false;
+        const auto& st = remeltWorld.currentPlanetState;
+        for (std::uint32_t i = 0U; i < remeltWorld.planetGrid.totalCellCount; ++i) {
+            if (st.temperatureKelvin[i] > 1600.0 && st.solidFraction[i] < 0.60 && st.crustThicknessMeters[i] < 5.0) {
+                foundRemelted = true;
+            }
+            if (st.temperatureKelvin[i] < 600.0 && st.solidFraction[i] >= 0.999 && st.crustThicknessMeters[i] > 30.0) {
+                foundThickCold = true;
+            }
+        }
+        const double surfNormDrift = std::abs(computeSurfaceNormalizedBudgetResidual(remeltWorld));
+        if (!foundRemelted || !foundThickCold ||
+            std::abs(remeltWorld.latestPlanetDiagnostics.relativeEnergyBudgetDrift) > 1.0e-10 ||
+            surfNormDrift > 1.0e-7) {
+            std::fprintf(
+                stderr,
+                "[test-gpu] FAILED (#94 GPU super-plume remelt): remelted=%d thickCold=%d maxT=%.1f minCrust=%.2f drift=%+.3e\n",
+                foundRemelted ? 1 : 0, foundThickCold ? 1 : 0,
+                remeltWorld.latestPlanetDiagnostics.maximumTemperatureKelvin,
+                remeltWorld.latestPlanetDiagnostics.minimumCrustThicknessMeters,
+                remeltWorld.latestPlanetDiagnostics.relativeEnergyBudgetDrift
             );
             return false;
         }

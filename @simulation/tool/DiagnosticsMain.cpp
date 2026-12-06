@@ -112,10 +112,14 @@ int main(int argumentCount, char** argumentValues) {
                 finalDiagnostics.totalRadiatedEnergyJoules,
                 finalDiagnostics.instantaneousRadiatedPowerWatts,
                 finalDiagnostics.relativeEnergyBudgetDrift);
-    std::printf("Deep Interior:        T_mantle = %.2f K | Radiogenic = %.2f TW (%.3e J) | Crust = %.2f m | q_geo = %.4f W/m^2\n",
+    std::printf("Deep Interior:        T_mantle = %.1f..%.1f K (mean %.2f K) | Radiogenic = %.2f TW (%.3e J) | Crust = %.2f..%.2f m (mean %.2f m) | q_geo = %.4f W/m^2\n",
+                finalDiagnostics.minimumMantleTemperatureKelvin,
+                finalDiagnostics.maximumMantleTemperatureKelvin,
                 finalDiagnostics.meanMantleTemperatureKelvin,
                 finalDiagnostics.instantaneousRadiogenicPowerWatts * 1.0e-12,
                 finalDiagnostics.totalRadiogenicEnergyJoules,
+                finalDiagnostics.minimumCrustThicknessMeters,
+                finalDiagnostics.maximumCrustThicknessMeters,
                 finalDiagnostics.meanCrustThicknessMeters,
                 finalDiagnostics.meanBasalGeothermalFluxWattsPerSquareMeter);
     std::printf("Mechanical Energy:    E_init = %.6e J -> E_final = %.6e J (ratio = %.6f)\n",

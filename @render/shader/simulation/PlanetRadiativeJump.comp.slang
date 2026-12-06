@@ -1,3 +1,4 @@
+// Cohesive ping-pong deep-time planetary radiative + solar + lateral mantle diffusion + plume heat-pipe shader (291 lines).
 #include "simulation/InteriorThermalCommon.slang"
 #include "simulation/SolarInsolationCommon.slang"
 
@@ -8,6 +9,15 @@ struct PlanetCellTopology {
     uint4 incidentEdgesHigh;
     float4 incidentSignsLow;
     float4 incidentSignsHigh;
+};
+
+struct PlanetEdgeGeometry {
+    uint firstCellIndex;
+    uint secondCellIndex;
+    float edgeLengthMeters;
+    float centerDistanceMeters;
+    float4 outwardFirst;
+    float4 outwardSecond;
 };
 
 struct PlanetCellState {
@@ -33,29 +43,38 @@ struct RadiativeJumpUniforms {
     float4 interiorCrustParameters;
     float4 interiorConvectionParameters;
     float4 surfaceInteriorAnchorState;
+    float4 interiorPlumeParameters;
 };
 
 #ifdef DERIVEAN_DXIL
 ConstantBuffer<RadiativeJumpUniforms> uniforms : register(b0, space2);
 StructuredBuffer<GpuMaterialParameters> materialTable : register(t0, space0);
 StructuredBuffer<PlanetCellTopology> planetTopology : register(t1, space0);
-RWStructuredBuffer<PlanetCellState> planetCellStates : register(u0, space1);
+StructuredBuffer<PlanetEdgeGeometry> planetEdges : register(t2, space0);
+StructuredBuffer<PlanetCellState> planetCellStatesInput : register(t3, space0);
+RWStructuredBuffer<PlanetCellState> planetCellStatesOutput : register(u0, space1);
 #else
 ConstantBuffer<RadiativeJumpUniforms> uniforms;
 StructuredBuffer<GpuMaterialParameters> materialTable;
 StructuredBuffer<PlanetCellTopology> planetTopology;
-RWStructuredBuffer<PlanetCellState> planetCellStates;
+StructuredBuffer<PlanetEdgeGeometry> planetEdges;
+StructuredBuffer<PlanetCellState> planetCellStatesInput;
+RWStructuredBuffer<PlanetCellState> planetCellStatesOutput;
 #endif
 
 [shader("compute")]
 [numthreads(64, 1, 1)]
 void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
     const uint cellIndex = dispatchThreadIdentifier.x;
-    if (cellIndex >= uniforms.elementCount || uniforms.jumpDeltaSeconds <= 0.0) {
+    if (cellIndex >= uniforms.elementCount) {
         return;
     }
 
-    PlanetCellState cellState = planetCellStates[cellIndex];
+    PlanetCellState cellState = planetCellStatesInput[cellIndex];
+    if (uniforms.jumpDeltaSeconds <= 0.0) {
+        planetCellStatesOutput[cellIndex] = cellState;
+        return;
+    }
     const uint currentMaterialIndex = min(uint(cellState.substrateAndMaterial.z + 0.5), 127u);
     const uint thermoMaterialIndex =
         resolveStoredThermodynamicMaterialIndex(cellState.doubleSingleLow.w, currentMaterialIndex, materialTable);
@@ -127,9 +146,60 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
         );
     }
 
-    // Slice 4.1: Deep interior mantle reservoir, 4-isotope radiogenic decay, geothermal exchange, and crust growth.
+    // Slice 4.1 + 4.2: Race-free antisymmetric lateral mantle heat diffusion on SCVT edges +
+    // mantle reservoir, 4-isotope radiogenic decay, plume heat-pipe / geothermal exchange, and crust growth.
     float mantleDeltaHigh = cellState.interiorThermalState.x;
     float mantleDeltaLow = cellState.interiorThermalState.y;
+    const uint interiorFlags = uint(uniforms.interiorConvectionParameters.w + 0.5);
+    const bool applyLateralDiffusion =
+        ((interiorFlags & 1u) != 0u) && ((interiorFlags & 4u) != 0u) && (uniforms.interiorPlumeParameters.w > 0.0);
+    if (applyLateralDiffusion) {
+        const PlanetCellTopology topology = planetTopology[cellIndex];
+        const uint edgeIndices[6] = {
+            topology.incidentEdgesLow.x,
+            topology.incidentEdgesLow.y,
+            topology.incidentEdgesLow.z,
+            topology.incidentEdgesLow.w,
+            topology.incidentEdgesHigh.x,
+            topology.incidentEdgesHigh.y,
+        };
+        const float edgeSigns[6] = {
+            topology.incidentSignsLow.x,
+            topology.incidentSignsLow.y,
+            topology.incidentSignsLow.z,
+            topology.incidentSignsLow.w,
+            topology.incidentSignsHigh.x,
+            topology.incidentSignsHigh.y,
+        };
+        const uint incidentCount = min(uint(topology.areaAndCounts.z + 0.5), 6u);
+        float accumulatedMantleFlux = 0.0;
+        for (uint slotIndex = 0u; slotIndex < incidentCount; ++slotIndex) {
+            const PlanetEdgeGeometry edge = planetEdges[edgeIndices[slotIndex]];
+            const PlanetCellState firstState = planetCellStatesInput[edge.firstCellIndex];
+            const PlanetCellState secondState = planetCellStatesInput[edge.secondCellIndex];
+            const float firstMantleDelta = firstState.interiorThermalState.x + firstState.interiorThermalState.y;
+            const float secondMantleDelta = secondState.interiorThermalState.x + secondState.interiorThermalState.y;
+            const float minIncidentArea = min(
+                planetTopology[edge.firstCellIndex].areaAndCounts.x,
+                planetTopology[edge.secondCellIndex].areaAndCounts.x
+            );
+            const float edgeFlux = computeLateralMantleEdgeHeatFluxGpu(
+                uniforms.interiorPlumeParameters.w,
+                firstMantleDelta,
+                secondMantleDelta,
+                edge.edgeLengthMeters,
+                edge.centerDistanceMeters,
+                minIncidentArea,
+                uniforms.jumpDeltaSeconds
+            );
+            accumulatedMantleFlux -= edgeSigns[slotIndex] * edgeFlux;
+        }
+        const float lateralMantleDelta =
+            uniforms.jumpDeltaSeconds * accumulatedMantleFlux * topology.directionAndInverseArea.w;
+        if (lateralMantleDelta != 0.0) {
+            addDoubleSingleFastMathSafe(mantleDeltaHigh, mantleDeltaLow, lateralMantleDelta);
+        }
+    }
     float crustThicknessMeters = cellState.interiorThermalState.z;
     float basalGeothermalFlux = 0.0;
     float cumulativeRadiogenicHigh = cellState.interiorEnergyLedger.x;
@@ -140,6 +210,7 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
         uniforms.interiorReservoirParameters,
         uniforms.interiorCrustParameters,
         uniforms.interiorConvectionParameters,
+        uniforms.interiorPlumeParameters,
         material,
         thermoMaterialIndex,
         fluidDepthMeters,
@@ -216,5 +287,5 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
         cumulativeGeothermalHigh,
         cumulativeGeothermalLow
     );
-    planetCellStates[cellIndex] = cellState;
+    planetCellStatesOutput[cellIndex] = cellState;
 }

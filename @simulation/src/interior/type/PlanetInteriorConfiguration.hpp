@@ -2,6 +2,8 @@
 
 #include "material/constant/ThermodynamicConstants.hpp"
 
+#include <cstdint>
+
 namespace derivean::simulation::interior {
 
 // Authoritative Bulk Silicate Earth (BSE) deep interior heat engine parameters
@@ -48,6 +50,18 @@ struct PlanetInteriorConfiguration {
     // Negative sentinel auto-initializes 0 m crust for molten silicate magma oceans and convective
     // equilibrium lithosphere for pre-solidified or liquid-water surface regimes.
     double initialCrustThicknessMeters = -1.0;
+
+    // Slice 4.2: Spatially resolved mantle convection, buoyant thermal plumes/hotspots, and magmatic heat piping
+    // (Morgan 1971; Sleep 1990; Schubert, Turcotte & Olson 2001; Moore & Webb 2013).
+    bool enableMantleConvectionAndPlumes = true;
+    double initialMantleAnomalyAmplitudeKelvin = 180.0;
+    double plumeExcessTemperatureKelvin = 320.0;
+    double plumeAngularRadiusRadians = 0.14;
+    std::uint32_t initialMantlePlumeCount = 6U;
+    double mantleLateralConvectiveDiffusivitySquareMetersPerSecond = 0.01;
+    double plumeHeatPipeThresholdTemperatureKelvin = 2380.0;
+    double plumeHeatPipeReferenceConductanceWattsPerSquareMeterKelvin = 55.0;
+    double plumeBoundaryLayerThinningSensitivity = 2.4;
 };
 
 } // namespace derivean::simulation::interior

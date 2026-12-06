@@ -46,7 +46,10 @@ struct PlanetDiagnostics {
     double totalRadiogenicEnergyJoules = 0.0;
     double instantaneousRadiogenicPowerWatts = 0.0;
     double instantaneousGeothermalPowerWatts = 0.0;
+    double minimumMantleTemperatureKelvin = 0.0;
     double meanMantleTemperatureKelvin = 0.0;
+    double maximumMantleTemperatureKelvin = 0.0;
+    double minimumCrustThicknessMeters = 0.0;
     double meanCrustThicknessMeters = 0.0;
     double maximumCrustThicknessMeters = 0.0;
     double meanBasalGeothermalFluxWattsPerSquareMeter = 0.0;

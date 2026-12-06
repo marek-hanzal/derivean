@@ -21,14 +21,14 @@ struct PlanetCellState {
 
 struct PlanetEdgeFlux {
     float4 scalarAndNormalFluxes; // x = volumeFlux, y = enthalpyFlux, z = netNormalFirst, w = netNormalSecond
-    float4 tangentialFlux;        // xyz = upwind tangential momentum flux
+    float4 tangentialFlux;        // xyz = upwind tangential momentum flux, w = lateral mantle heat flux [K*m^2/s]
 };
 
 struct EdgeFluxUniforms {
     uint edgeCount;
     float gravityMetersPerSecondSquared;
-    uint reservedPadding0;
-    uint reservedPadding1;
+    float mantleLateralDiffusivitySquareMetersPerSecond;
+    float stepDeltaSeconds;
 };
 
 #ifdef DERIVEAN_DXIL
@@ -60,6 +60,16 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
     const float gravity = uniforms.gravityMetersPerSecondSquared;
     const float halfGravity = 0.5 * gravity;
 
+    // Slice 4.2: Conservative lateral mantle heat flux across orthogonal Voronoi edges runs even under solid crust.
+    const float firstMantleDelta = firstState.interiorThermalState.x + firstState.interiorThermalState.y;
+    const float secondMantleDelta = secondState.interiorThermalState.x + secondState.interiorThermalState.y;
+    const float mantleHeatFlux =
+        (uniforms.mantleLateralDiffusivitySquareMetersPerSecond > 0.0 && edge.centerDistanceMeters > 0.0)
+            ? (uniforms.mantleLateralDiffusivitySquareMetersPerSecond *
+               (edge.edgeLengthMeters / max(edge.centerDistanceMeters, 1.0)) *
+               (firstMantleDelta - secondMantleDelta))
+            : 0.0;
+
     const float firstDepth = max(firstState.depthAndMomentum.x, 1.0e-3);
     const float secondDepth = max(secondState.depthAndMomentum.x, 1.0e-3);
     const float firstMobileDepth = firstDepth * computeMobileLiquidFraction(firstState.substrateAndMaterial.y);
@@ -68,7 +78,7 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
     if (firstMobileDepth <= 0.0 && secondMobileDepth <= 0.0) {
         PlanetEdgeFlux zeroFlux;
         zeroFlux.scalarAndNormalFluxes = float4(0.0, 0.0, 0.0, 0.0);
-        zeroFlux.tangentialFlux = float4(0.0, 0.0, 0.0, 0.0);
+        zeroFlux.tangentialFlux = float4(0.0, 0.0, 0.0, mantleHeatFlux);
         planetEdgeFluxes[edgeIndex] = zeroFlux;
         return;
     }
@@ -125,6 +135,6 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
 
     PlanetEdgeFlux outputFlux;
     outputFlux.scalarAndNormalFluxes = float4(volumeFlux, enthalpyFlux, netNormalFirst, netNormalSecond);
-    outputFlux.tangentialFlux = float4(upwindTangential * volumeFlux, 0.0);
+    outputFlux.tangentialFlux = float4(upwindTangential * volumeFlux, mantleHeatFlux);
     planetEdgeFluxes[edgeIndex] = outputFlux;
 }

@@ -1,4 +1,4 @@
-// Cohesive material-agnostic conservative SCVT continuum solver with phase-aware hydrostatic reconstruction & interior heat coupling (496 lines).
+// Cohesive material-agnostic conservative SCVT continuum solver with phase-aware hydrostatic reconstruction & interior heat coupling (529 lines).
 #include "planet/fn/AdvancePlanetContinuum.hpp"
 
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
@@ -65,6 +65,17 @@ void executeSingleContinuumSubstep(
     std::fill(state.scratchMomentumFluxX.begin(), state.scratchMomentumFluxX.end(), 0.0);
     std::fill(state.scratchMomentumFluxY.begin(), state.scratchMomentumFluxY.end(), 0.0);
     std::fill(state.scratchMomentumFluxZ.begin(), state.scratchMomentumFluxZ.end(), 0.0);
+    if (state.scratchMantleFluxAccumulator.size() < cellCount) {
+        state.scratchMantleFluxAccumulator.resize(cellCount, 0.0);
+    }
+    std::fill(state.scratchMantleFluxAccumulator.begin(), state.scratchMantleFluxAccumulator.end(), 0.0);
+    const bool applyLateralMantleDiffusion =
+        configuration.interiorConfiguration.enableInteriorGeothermalHeat &&
+        configuration.interiorConfiguration.enableMantleConvectionAndPlumes &&
+        configuration.interiorConfiguration.mantleLateralConvectiveDiffusivitySquareMetersPerSecond > 0.0 &&
+        state.mantleTemperatureDeltaKelvin.size() >= cellCount;
+    const double* mantleDeltas = applyLateralMantleDiffusion ? state.mantleTemperatureDeltaKelvin.data() : nullptr;
+    double* mantleFluxAccumulator = state.scratchMantleFluxAccumulator.data();
 
     const double* depths = state.fluidDepthMeters.data();
     const double* bedrockElevations = state.bedrockElevationMeters.data();
@@ -83,6 +94,25 @@ void executeSingleContinuumSubstep(
     for (const sphere::VoronoiSphereEdge& edge : grid.edges) {
         const std::uint32_t firstIndex = edge.firstCellIndex;
         const std::uint32_t secondIndex = edge.secondCellIndex;
+
+        // Slice 4.2: Conservative lateral mantle heat transport runs even beneath solidified surface crust.
+        if (applyLateralMantleDiffusion) {
+            const double minIncidentArea = std::min(
+                grid.cellAreasSquareMeters[firstIndex],
+                grid.cellAreasSquareMeters[secondIndex]
+            );
+            const double mantleHeatFlux = interior::computeLateralMantleEdgeHeatFlux(
+                configuration.interiorConfiguration,
+                mantleDeltas[firstIndex],
+                mantleDeltas[secondIndex],
+                edge.edgeLengthMeters,
+                edge.centerDistanceMeters,
+                minIncidentArea,
+                substepDeltaSeconds
+            );
+            mantleFluxAccumulator[firstIndex] -= mantleHeatFlux;
+            mantleFluxAccumulator[secondIndex] += mantleHeatFlux;
+        }
 
         const double firstDepth = std::max(depths[firstIndex], kMinimumSafeDepthMeters);
         const double secondDepth = std::max(depths[secondIndex], kMinimumSafeDepthMeters);
@@ -299,6 +329,9 @@ void executeSingleContinuumSubstep(
         // Slice 4.1: Coupled deep mantle reservoir, 4-isotope radiogenic heating, conductive/convective geothermal
         // heat flux, and Stefan crustal growth before mandatory final phase equilibration.
         if (applyInteriorGeothermal) {
+            const double diffusedMantleDeltaKelvin =
+                state.mantleTemperatureDeltaKelvin[cellIndex] +
+                (applyLateralMantleDiffusion ? (substepDeltaSeconds * mantleFluxAccumulator[cellIndex] * inverseArea) : 0.0);
             const material::PhaseEquilibriumState preGeothermalEquilibrium =
                 material::equilibratePhaseFromEnthalpy(cooledSpecificEnthalpy, state.primaryFluidMaterial);
             const interior::InteriorThermalStepResult interiorStep = interior::advanceCellInteriorThermalExchange(
@@ -308,7 +341,7 @@ void executeSingleContinuumSubstep(
                 cooledSpecificEnthalpy,
                 preGeothermalEquilibrium.temperatureKelvin,
                 preGeothermalEquilibrium.solidFraction,
-                state.mantleTemperatureDeltaKelvin[cellIndex],
+                diffusedMantleDeltaKelvin,
                 state.crustThicknessMeters[cellIndex],
                 substepRadiogenicMantleDeltaKelvin,
                 minimumSpecificEnthalpy,

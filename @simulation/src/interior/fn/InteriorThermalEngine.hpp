@@ -33,6 +33,34 @@ double computeIntervalRadiogenicMantleDeltaTemperatureKelvin(
     double deltaSeconds
 ) noexcept;
 
+// Returns temperature-modulated convective thermal boundary layer thickness [m]:
+// hot buoyant plumes thin the boundary layer while cold downwellings thicken it (Sleep 1990).
+double computeEffectiveBoundaryLayerThicknessMeters(
+    const PlanetInteriorConfiguration& configuration,
+    double mantleTemperatureKelvin
+) noexcept;
+
+// Returns magmatic heat-pipe advective conductance [W / (m^2 * K)] above hot buoyant plumes
+// exceeding `plumeHeatPipeThresholdTemperatureKelvin`, attenuated as rigid lithosphere thickens
+// past the dike-penetration scale (Moore & Webb 2013).
+double computePlumeHeatPipeConductanceWattsPerSquareMeterKelvin(
+    const PlanetInteriorConfiguration& configuration,
+    double mantleTemperatureKelvin,
+    double crustThicknessMeters
+) noexcept;
+
+// Returns antisymmetric orthogonal Voronoi-Delaunay lateral mantle heat flux [K * m^2 / s]
+// from cell 1 to cell 2 with symmetric diffusion stability clamping (Schubert et al. 2001).
+double computeLateralMantleEdgeHeatFlux(
+    const PlanetInteriorConfiguration& configuration,
+    double firstMantleTemperatureDeltaKelvin,
+    double secondMantleTemperatureDeltaKelvin,
+    double edgeLengthMeters,
+    double centerDistanceMeters,
+    double minimumIncidentCellAreaSquareMeters,
+    double deltaSeconds
+) noexcept;
+
 // Returns convective equilibrium lithosphere thickness [m] where conductive lid flux balances
 // parameterized mantle convective heat flux q_conv(T_m, T_s) (Korenaga 2008; Turcotte & Schubert 2014).
 double computeConvectiveEquilibriumCrustThicknessMeters(

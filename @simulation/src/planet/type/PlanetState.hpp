@@ -64,6 +64,7 @@ struct PlanetState {
     std::vector<double> scratchMomentumFluxX;
     std::vector<double> scratchMomentumFluxY;
     std::vector<double> scratchMomentumFluxZ;
+    std::vector<double> scratchMantleFluxAccumulator;
 };
 
 } // namespace derivean::simulation::planet

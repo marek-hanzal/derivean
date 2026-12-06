@@ -32,7 +32,7 @@ bool createSimulationPipelines(
     });
     resources.planetRadiativeJumpPipeline = graphicsDevice.createEmbeddedComputePipeline({
         .resourcePath = "shader/simulation/PlanetRadiativeJump.comp",
-        .readOnlyStorageBufferCount = 2U, .readWriteStorageBufferCount = 1U, .uniformBufferCount = 1U,
+        .readOnlyStorageBufferCount = 4U, .readWriteStorageBufferCount = 1U, .uniformBufferCount = 1U,
         .threadCountX = 64U, .threadCountY = 1U, .threadCountZ = 1U,
     });
     resources.surfaceFluidStepPipeline = graphicsDevice.createEmbeddedComputePipeline({
