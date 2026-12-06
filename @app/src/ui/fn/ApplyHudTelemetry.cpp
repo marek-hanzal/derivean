@@ -1,4 +1,4 @@
-// Cohesive RmlUi telemetry formatter for global conservation, orbital time-warp state, and surface phase inspectors (273 lines).
+// Cohesive RmlUi telemetry formatter for global conservation, orbital time-warp state, and surface phase inspectors (264 lines).
 #include "ui/fn/ApplyHudTelemetry.hpp"
 
 #include "material/fn/MaterialCatalog.hpp"
@@ -83,34 +83,25 @@ void applyTelemetryReportToDocument(
 ) {
     char formattedText[192]{};
 
+    const double elapsedSeconds = report.planetDiagnostics.elapsedTimeSeconds;
     if (report.isLandingTransitionInProgress) {
         std::snprintf(
             formattedText,
             sizeof(formattedText),
-            "Landing Catch-up (%.0f%%)",
+            "[SYNC] %.0f%%",
             report.landingTransitionProgressFraction * 100.0
         );
-        setDocumentElementText(document, "view-badge", formattedText);
-    } else if (report.activeViewMode == engine::camera::ViewMode::SurfaceVoxels) {
-        setDocumentElementText(
-            document,
-            "view-badge",
-            report.isWalkModeEnabled ? "Planet Surface · Walk" : "Planet Surface · Fly"
-        );
     } else {
-        setDocumentElementText(document, "view-badge", "Orbital Planet Globe (Click to Land)");
-    }
-
-    const double elapsedSeconds = report.planetDiagnostics.elapsedTimeSeconds;
-    const char* clockStatus = report.isSimulationPaused
-        ? "[PAUSED]"
-        : (report.isOrbitalWarpActive ? "[WARP]" : "[LIVE]");
-    if (elapsedSeconds >= kSecondsPerJulianYear) {
-        std::snprintf(formattedText, sizeof(formattedText), "%s t = %.2f y", clockStatus, elapsedSeconds / kSecondsPerJulianYear);
-    } else if (elapsedSeconds >= kSecondsPerDay) {
-        std::snprintf(formattedText, sizeof(formattedText), "%s t = %.2f d", clockStatus, elapsedSeconds / kSecondsPerDay);
-    } else {
-        std::snprintf(formattedText, sizeof(formattedText), "%s t = %.1f s", clockStatus, elapsedSeconds);
+        const char* clockStatus = report.isSimulationPaused
+            ? "[PAUSED]"
+            : (report.isOrbitalWarpActive ? "[WARP]" : "[LIVE]");
+        if (elapsedSeconds >= kSecondsPerJulianYear) {
+            std::snprintf(formattedText, sizeof(formattedText), "%s t = %.2f y", clockStatus, elapsedSeconds / kSecondsPerJulianYear);
+        } else if (elapsedSeconds >= kSecondsPerDay) {
+            std::snprintf(formattedText, sizeof(formattedText), "%s t = %.2f d", clockStatus, elapsedSeconds / kSecondsPerDay);
+        } else {
+            std::snprintf(formattedText, sizeof(formattedText), "%s t = %.1f s", clockStatus, elapsedSeconds);
+        }
     }
     setDocumentElementText(document, "time-badge", formattedText);
 

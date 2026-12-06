@@ -30,19 +30,6 @@ body {
     align-items: center;
 }
 
-.brand-tag {
-    font-weight: bold;
-    color: #ff9d47;
-    margin-right: 12dp;
-    font-size: 15dp;
-}
-
-.slice-tag {
-    color: #b4c2d8;
-    font-size: 13dp;
-    margin-right: 14dp;
-}
-
 .badge {
     font-family: "JetBrains Mono";
     font-size: 12dp;
@@ -52,12 +39,6 @@ body {
     background-color: #192233e4;
     border: 1dp #394a66a8;
     color: #d8e5fa;
-}
-
-.badge-accent {
-    background-color: #2f1f14e8;
-    border: 1dp #ff8a3dc8;
-    color: #ffd3a8;
 }
 
 #time-badge,
@@ -74,7 +55,6 @@ body {
     display: flex;
     flex-direction: row;
     align-items: center;
-    margin-right: 4dp;
     pointer-events: auto;
 }
 
@@ -82,7 +62,7 @@ body {
     font-family: "JetBrains Mono";
     font-size: 12dp;
     padding: 3dp 8dp;
-    margin-left: 5dp;
+    margin-right: 5dp;
     border-radius: 5dp;
     background-color: #1f2b40e8;
     border: 1dp #48628ac0;
@@ -182,21 +162,4 @@ body {
     font-family: "JetBrains Mono";
     font-size: 16dp;
     color: #ffffffc8;
-}
-
-.bottom-bar {
-    position: fixed;
-    bottom: 12dp;
-    left: 14dp;
-    right: 14dp;
-    display: flex;
-    flex-direction: row;
-    justify-content: space-between;
-    padding: 8dp 14dp;
-    background-color: #0b0e16d4;
-    border: 1dp #2a3448a0;
-    border-radius: 7dp;
-    font-family: "JetBrains Mono";
-    font-size: 12dp;
-    color: #a9bcd6;
 }

@@ -5,24 +5,19 @@
 </head>
 <body>
     <div class="top-bar">
-        <div class="title-group">
-            <span class="brand-tag">DeRivean</span>
-            <span class="slice-tag">Slice 3 · Sun, Continuous Tidal Spin-Down, Axial Tilt &amp; Coriolis</span>
-            <span id="view-badge" class="badge badge-accent">Orbital Planet Globe</span>
+        <div class="time-jump-group">
+            <button id="warp-1x" class="time-jump-button">1x</button>
+            <button id="warp-1d" class="time-jump-button">1d/s</button>
+            <button id="warp-1mo" class="time-jump-button">1mo/s</button>
+            <button id="warp-1y" class="time-jump-button">1y/s</button>
+            <button id="warp-10y" class="time-jump-button">10y/s</button>
+            <button id="jump-1d" class="time-jump-button">+1d</button>
+            <button id="jump-10d" class="time-jump-button">+10d</button>
+            <button id="jump-100d" class="time-jump-button">+100d</button>
+            <button id="jump-1y" class="time-jump-button">+1y</button>
+            <button id="jump-10y" class="time-jump-button">+10y</button>
         </div>
         <div class="title-group">
-            <div class="time-jump-group">
-                <button id="warp-1x" class="time-jump-button">1x</button>
-                <button id="warp-1d" class="time-jump-button">1d/s</button>
-                <button id="warp-1mo" class="time-jump-button">1mo/s</button>
-                <button id="warp-1y" class="time-jump-button">1y/s</button>
-                <button id="warp-10y" class="time-jump-button">10y/s</button>
-                <button id="jump-1d" class="time-jump-button">+1d</button>
-                <button id="jump-10d" class="time-jump-button">+10d</button>
-                <button id="jump-100d" class="time-jump-button">+100d</button>
-                <button id="jump-1y" class="time-jump-button">+1y</button>
-                <button id="jump-10y" class="time-jump-button">+10y</button>
-            </div>
             <span id="time-badge" class="badge">[LIVE] t = 0.0 s</span>
             <span id="performance-badge" class="badge">0 FPS · GPU 0.00 ms</span>
         </div>
@@ -69,10 +64,5 @@
     </div>
 
     <div id="crosshair" class="crosshair">+</div>
-
-    <div class="bottom-bar">
-        <span id="controls-left">Globe: Drag Orbit · Scroll Zoom · Click Land | Surface: Mouse Look · WASD Walk · 2xSpace Fly · M/I/Tab Globe</span>
-        <span>[/]: Orbit Warp · 1-5: +1d..+10y · 0: Pause · . : Step · R: Reset · Esc: Release/Quit</span>
-    </div>
 </body>
 </rml>
