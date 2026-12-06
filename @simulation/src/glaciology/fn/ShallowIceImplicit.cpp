@@ -35,33 +35,58 @@ double detDot(const std::vector<double>& a, const std::vector<double>& b,
 ShallowIceImplicitResult solveShallowIceImplicitStep(const grid::IcoGrid& grid, std::span<const float> bedElevationM,
                                                      std::span<const uint8_t> oceanWet, double seaLevelM,
                                                      double dtSub, ShallowIceScratch& sc, core::Workers* workers,
-                                                     int maxIters, std::span<const double> waterSurfaceM) {
+                                                     int maxIters, std::span<const double> waterSurfaceM,
+                                                     std::span<const double> lakeCapM2) {
     const size_t n = size_t(grid.cells);
     const bool hasWet = oceanWet.size() == n;
     const bool hasWaterSurf = waterSurfaceM.size() == n;
+    const bool hasLakeCap = lakeCapM2.size() == n;
+    const auto isCoupledLake = [&](size_t idx) noexcept {
+        return hasWet && oceanWet[idx] != 0 && hasLakeCap && lakeCapM2[idx] > 0.0;
+    };
     const double invDt = 1.0 / dtSub;
     sc.rhs.resize(n); sc.sol.resize(n); sc.res.resize(n);
     sc.z.resize(n); sc.p.resize(n); sc.ap.resize(n); sc.invDiag.resize(n);
 
-    // Assemble diagonal and RHS of strictly SPD M-matrix (A_i / dt + L_C) h = (A_i / dt) hPrev + f_bed.
+    // Assemble diagonal and RHS of strictly SPD M-matrix (A_i / dt + L_C) x = (A_i / dt) xPrev + f_bed.
+    // Closed freshwater lakes (lakeCapM2 > 0) enter symmetrically with storage A_eff / (r * dt).
     auto assemble = [&](int begin, int end) {
         for (int c = begin; c < end; ++c) {
             const size_t i = size_t(c);
-            if (hasWet && oceanWet[i] != 0) {
+            const bool wetI = hasWet && oceanWet[i] != 0;
+            const bool lakeI = isCoupledLake(i);
+            if (wetI && !lakeI) {
                 sc.rhs[i] = 0.0; sc.sol[i] = 0.0; sc.invDiag[i] = 1.0;
                 continue;
             }
-            const double aOverDt = grid.area[i] * invDt;
             const double bi = double(bedElevationM[i]);
             double cSum = 0.0, bedRhs = 0.0;
             const uint8_t deg = grid.degree[i];
+            if (lakeI) {
+                const double capOverDt = lakeCapM2[i] * invDt;
+                const double wPrev = std::max(0.0, (hasWaterSurf ? waterSurfaceM[i] : seaLevelM) - bi);
+                for (uint8_t k = 0; k < deg; ++k) {
+                    const size_t nb = size_t(grid.neighbors[i][k]);
+                    if (hasWet && oceanWet[nb] != 0) continue;
+                    const double ce = sc.edgeCalvingM2Yr[size_t(grid.cellEdges[i][k])];
+                    if (ce <= 0.0) continue;
+                    cSum += ce;
+                    bedRhs += ce * (double(bedElevationM[nb]) - bi);
+                }
+                sc.invDiag[i] = 1.0 / (capOverDt + cSum);
+                sc.rhs[i] = capOverDt * wPrev + bedRhs;
+                sc.sol[i] = wPrev;
+                continue;
+            }
+            const double aOverDt = grid.area[i] * invDt;
             for (uint8_t k = 0; k < deg; ++k) {
                 const size_t eIdx = size_t(grid.cellEdges[i][k]);
                 const size_t nb = size_t(grid.neighbors[i][k]);
                 const bool nbWet = hasWet && oceanWet[nb] != 0;
                 const double ce = nbWet ? sc.edgeCalvingM2Yr[eIdx] : sc.edgeConductanceM2Yr[eIdx];
                 if (ce <= 0.0) continue;
-                const double bNb = nbWet
+                const bool nbFixedWet = nbWet && !isCoupledLake(nb);
+                const double bNb = nbFixedWet
                     ? std::max(double(bedElevationM[nb]), hasWaterSurf ? waterSurfaceM[nb] : seaLevelM)
                     : double(bedElevationM[nb]);
                 cSum += ce;
@@ -79,17 +104,21 @@ ShallowIceImplicitResult solveShallowIceImplicitStep(const grid::IcoGrid& grid, 
         auto eval = [&](int begin, int end) {
             for (int c = begin; c < end; ++c) {
                 const size_t i = size_t(c);
-                if (hasWet && oceanWet[i] != 0) { out[i] = x[i]; continue; }
+                const bool wetI = hasWet && oceanWet[i] != 0;
+                const bool lakeI = isCoupledLake(i);
+                if (wetI && !lakeI) { out[i] = x[i]; continue; }
                 const double xi = x[i];
-                double val = (grid.area[i] * invDt) * xi;
+                double val = ((lakeI ? lakeCapM2[i] : grid.area[i]) * invDt) * xi;
                 const uint8_t deg = grid.degree[i];
                 for (uint8_t k = 0; k < deg; ++k) {
                     const size_t eIdx = size_t(grid.cellEdges[i][k]);
                     const size_t nb = size_t(grid.neighbors[i][k]);
                     const bool nbWet = hasWet && oceanWet[nb] != 0;
-                    const double ce = nbWet ? sc.edgeCalvingM2Yr[eIdx] : sc.edgeConductanceM2Yr[eIdx];
+                    if (lakeI && nbWet) continue;
+                    const double ce = (lakeI || nbWet) ? sc.edgeCalvingM2Yr[eIdx] : sc.edgeConductanceM2Yr[eIdx];
                     if (ce <= 0.0) continue;
-                    val += ce * (xi - (nbWet ? 0.0 : x[nb]));
+                    const bool nbFixedWet = nbWet && !isCoupledLake(nb);
+                    val += ce * (xi - (nbFixedWet ? 0.0 : x[nb]));
                 }
                 out[i] = val;
             }

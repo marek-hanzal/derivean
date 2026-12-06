@@ -24,7 +24,8 @@ void classifySubmergedCells(const GlaciologyContext& ctx, bool hasOcean,
 // marine ocean), applies remaining surface-MB / basal-melt ocean exchange, and balances
 // ocean.surfaceWater identically against deltaIceWaterM3.
 void applyGlaciologyWaterTransfers(GlaciologyContext& ctx, std::span<const uint8_t> wetKind,
-                                   std::span<const double> calvedIceM3, double deltaIceWaterM3,
-                                   bool hasNonCalvingOceanExchange);
+                                   std::span<const double> calvedIceM3,
+                                   std::span<const double> waterSurfaceM,
+                                   double deltaIceWaterM3, bool hasNonCalvingOceanExchange);
 
 } // namespace derivean::glaciology

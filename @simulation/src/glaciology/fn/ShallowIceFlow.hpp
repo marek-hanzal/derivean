@@ -1,6 +1,7 @@
 #pragma once
 
 #include "geometry/type/Vec3.hpp"
+#include "glaciology/fn/ShallowIceLake.hpp"
 
 #include <cstdint>
 #include <span>
@@ -27,6 +28,12 @@ struct ShallowIceScratch {
     std::vector<float> fluxWork;
     std::vector<geometry::Vec3> flowWork;
     std::vector<double> calvedWork;
+    std::vector<double> wsPrev;
+    std::vector<double> wsMid;
+    std::vector<double> wsTrial;
+    std::vector<double> wsWork;
+    std::vector<double> lakeCapM2;
+    FreshwaterLakeScratch lake;
     std::vector<double> rhs;
     std::vector<double> sol;
     std::vector<double> res;
@@ -63,7 +70,8 @@ ShallowIceStepResult stepShallowIceFlow(const grid::IcoGrid& grid,
                                         std::span<const double> basalWarmFactor = {},
                                         std::span<geometry::Vec3> flowFluxVecM2 = {},
                                         int maxCgIters = 192,
-                                        std::span<const double> waterSurfaceM = {},
-                                        std::span<double> calvedIceByCellM3 = {});
+                                        std::span<double> waterSurfaceM = {},
+                                        std::span<double> calvedIceByCellM3 = {},
+                                        std::span<const uint8_t> wetKind = {});
 
 } // namespace derivean::glaciology

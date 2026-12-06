@@ -1000,6 +1000,285 @@ void probe12InlandLakeCalvingHeadAndBasinTransfer() {
               << planet::waterBudgetError(lakeHigh) << "\n";
 }
 
+void probe13ClosedLakeCalvingFeedbackAndSillEquilibrium() {
+    // Issue #47 R2 P1 #1: closed freshwater lake behind a 2300 m sill with frozen bed and zero
+    // accumulation/melt. As ice calves into the lake, lake head rises by dV_w / A_lake and feeds
+    // back into SIA calving so the lake level NEVER exceeds the source glacier surface (tested at
+    // 250 kyr, 1 Myr, and multi-substep 2 Myr), with zero ocean outflow and exact mass conservation.
+    auto makeClosedLakeChain = [](double sillElevM, bool twoCellLake) {
+        auto g = std::make_shared<grid::IcoGrid>();
+        const int nCells = twoCellLake ? 5 : 4; // 0=glacier, 1..lakeEnd=lake, sill, ocean
+        g->cells = nCells;
+        g->area.assign(size_t(nCells), 2.5e9);
+        g->meanSpacing = 50'000.0;
+        g->centre.resize(size_t(nCells));
+        g->degree.assign(size_t(nCells), 0u);
+        g->neighbors.resize(size_t(nCells));
+        g->cellEdges.resize(size_t(nCells));
+        for (int i = 0; i < nCells; ++i) g->centre[size_t(i)] = {0.01 * double(i), 0.0, 1.0 - 5e-5 * double(i * i)};
+        for (int i = 0; i + 1 < nCells; ++i) {
+            const int eIdx = int(g->edges.size());
+            g->edges.push_back({.left = i, .right = i + 1, .length = 50'000.0, .distance = 50'000.0,
+                                .weight = 1.0, .normal = {1.0, 0.0, 0.0}});
+            g->neighbors[size_t(i)][g->degree[size_t(i)]] = i + 1;
+            g->cellEdges[size_t(i)][g->degree[size_t(i)]++] = eIdx;
+            g->neighbors[size_t(i + 1)][g->degree[size_t(i + 1)]] = i;
+            g->cellEdges[size_t(i + 1)][g->degree[size_t(i + 1)]++] = eIdx;
+        }
+        planet::Planet p;
+        p.grid = g;
+        p.state.co2Bar = 4.0e-4; p.state.oxygenBar = 0.21; p.state.surfacePressurePa = 101'325.0;
+        p.state.mantlePotentialKelvin = 1600.0; p.state.magmaOceanClosed = true;
+        p.climate.surfaceKelvin = 262.0;
+        p.climate.temperature.assign(size_t(nCells), 262.0f);
+        p.climate.temperature.back() = 275.0f;
+        p.climate.precipitation.assign(size_t(nCells), 0.0f);
+        p.crust.geotherm.assign(size_t(nCells), 0.001f); // Frozen bed: zero basal melt
+        p.topography.elevation.assign(size_t(nCells), 0.0f);
+        p.topography.elevation[0] = 1000.0f;                      // Glacier bed (+1000 m ice => 2000 m surface)
+        p.topography.elevation[1] = 1200.0f;                      // Lake cell 1 (head 1700 m => 500 m depth)
+        if (twoCellLake) p.topography.elevation[2] = 1200.0f;     // Lake cell 2 (head 1700 m => 500 m depth)
+        const size_t sillIdx = size_t(nCells - 2), oceanIdx = size_t(nCells - 1);
+        p.topography.elevation[sillIdx] = float(sillElevM);       // Sill separating lake from ocean
+        p.topography.elevation[oceanIdx] = -2000.0f;              // Disconnected ocean
+        p.ocean.seaLevel = 0.0;
+        p.ocean.oceanWet.assign(size_t(nCells), 0);
+        p.ocean.oceanWet[oceanIdx] = 1;
+        p.ocean.marinePoolLevel.assign(size_t(nCells), ocean::DryWaterLevel);
+        p.ocean.marineCellM3.assign(size_t(nCells), 0.0);
+        p.ocean.marineCellM3[oceanIdx] = 2000.0 * g->area[oceanIdx];
+        p.hydrology.freshwaterLevel.assign(size_t(nCells), ocean::DryWaterLevel);
+        p.hydrology.freshwaterCellM3.assign(size_t(nCells), 0.0);
+        p.hydrology.freshwaterVolume = 0.0;
+        for (size_t c = 1; c < sillIdx; ++c) {
+            p.hydrology.freshwaterLevel[c] = 1700.0;
+            p.hydrology.freshwaterCellM3[c] = (1700.0 - double(p.topography.elevation[c])) * g->area[c];
+            p.hydrology.freshwaterVolume += p.hydrology.freshwaterCellM3[c];
+        }
+        p.ocean.surfaceWater = p.ocean.marineCellM3[oceanIdx] + p.hydrology.freshwaterVolume;
+        glaciology::clearIceState(p.ice, size_t(nCells));
+        p.ice.thicknessM[0] = 1000.0f; // Glacier surface = 2000 m
+        p.ledger.iceSheetWater = 1000.0 * g->area[0] * glaciology::IceToWaterRatio;
+        p.ledger.waterInventory = p.ocean.surfaceWater + p.ledger.iceSheetWater;
+        return p;
+    };
+
+    const double eq1CellM = (1700.0 + glaciology::IceToWaterRatio * 2000.0) / (1.0 + glaciology::IceToWaterRatio);
+    for (double dtMyr : {0.25, 1.0}) {
+        planet::Planet p = makeClosedLakeChain(2300.0, false);
+        const double marineBefore = p.ocean.marineCellM3[3];
+        const double dIce = planet::updateContinentalIceSheets(p, dtMyr, true);
+        const double glacierSurfM = double(p.topography.elevation[0]) + double(p.ice.thicknessM[0]);
+        const double trueLakeHeadM = double(p.topography.elevation[1]) + p.hydrology.freshwaterCellM3[1] / p.grid->area[1];
+        const double spatialLiquid = p.ocean.marineCellM3[3] + p.hydrology.freshwaterCellM3[1];
+        const double liquidErr = std::abs(spatialLiquid - p.ocean.surfaceWater) / p.ledger.waterInventory;
+        require(dIce < 0.0 && trueLakeHeadM > 1750.0,
+                "closed-lake calving must transfer significant ice into lake over 250 kyr - 1 Myr");
+        require(trueLakeHeadM <= glacierSurfM + 1.0e-4,
+                "closed freshwater lake head must NEVER rise above the source glacier surface");
+        require(std::abs(p.hydrology.freshwaterLevel[1] - trueLakeHeadM) < 1.0e-3,
+                "published freshwaterLevel must track credited lake volume head");
+        require(trueLakeHeadM <= eq1CellM + 1.0e-3 && glacierSurfM >= eq1CellM - 1.0e-3,
+                "glacier and closed lake must stay on their physical sides of hydrostatic equilibrium");
+        require(p.ocean.marineCellM3[3] == marineBefore,
+                "disconnected ocean behind 2300 m sill must have zero outflow/gain");
+        require(liquidErr < 1.0e-12 && planet::waterBudgetError(p) < 1.0e-12,
+                "closed-lake calving must conserve ice + lake + ocean water mass to < 1e-12");
+        std::cout << "  [Probe 13] 1-cell @" << dtMyr << " Myr: glacier=" << glacierSurfM
+                  << " m >= lake=" << trueLakeHeadM << " m (eq=" << eq1CellM << " m), oceanDelta="
+                  << (p.ocean.marineCellM3[3] - marineBefore) << "\n";
+    }
+
+    // Consecutive 1 Myr + 1 Myr glaciology calls without intermediate settleStandingWater:
+    planet::Planet pMulti = makeClosedLakeChain(2300.0, false);
+    const double marineBeforeMulti = pMulti.ocean.marineCellM3[3];
+    planet::updateContinentalIceSheets(pMulti, 1.0, true);
+    planet::updateContinentalIceSheets(pMulti, 1.0, true);
+    const double glacMultiM = double(pMulti.topography.elevation[0]) + double(pMulti.ice.thicknessM[0]);
+    const double lakeMultiM = double(pMulti.topography.elevation[1]) + pMulti.hydrology.freshwaterCellM3[1] / pMulti.grid->area[1];
+    require(lakeMultiM <= glacMultiM + 1.0e-4 && lakeMultiM <= eq1CellM + 1.0e-3 && glacMultiM >= eq1CellM - 1.0e-3,
+            "consecutive 1 Myr + 1 Myr glaciology steps must keep closed lake <= source glacier surface");
+    require(pMulti.ocean.marineCellM3[3] == marineBeforeMulti && planet::waterBudgetError(pMulti) < 1.0e-12,
+            "consecutive closed-lake calving steps must conserve mass with zero ocean outflow");
+
+    // Two-cell connected closed lake behind 2300 m sill: shared basin area 2*A lowers equilibrium head
+    // to (2*1700 + r*2000)/(2 + r) ~ 1794.31 m and keeps both lake cells hydrostatically level.
+    planet::Planet p2 = makeClosedLakeChain(2300.0, true);
+    const double marineBefore2 = p2.ocean.marineCellM3[4];
+    const double eq2CellM = (2.0 * 1700.0 + glaciology::IceToWaterRatio * 2000.0) / (2.0 + glaciology::IceToWaterRatio);
+    planet::updateContinentalIceSheets(p2, 1.0, true);
+    const double glac2M = double(p2.topography.elevation[0]) + double(p2.ice.thicknessM[0]);
+    const double lake2Cell1M = double(p2.topography.elevation[1]) + p2.hydrology.freshwaterCellM3[1] / p2.grid->area[1];
+    const double lake2Cell2M = double(p2.topography.elevation[2]) + p2.hydrology.freshwaterCellM3[2] / p2.grid->area[2];
+    require(lake2Cell1M <= glac2M + 1.0e-4 && lake2Cell2M <= glac2M + 1.0e-4,
+            "two-cell closed lake must never invert above source glacier surface");
+    require(std::abs(lake2Cell1M - lake2Cell2M) < 1.0e-4 && lake2Cell1M <= eq2CellM + 1.0e-3,
+            "two-cell closed lake distributes calved water hydrostatically across both basin cells");
+    require(p2.ocean.marineCellM3[4] == marineBefore2 && planet::waterBudgetError(p2) < 1.0e-12,
+            "two-cell closed lake conserves mass to < 1e-12 with untouched ocean");
+
+    // Low 1760 m spill sill (< eq1CellM ~ 1843.5 m): lake head caps at 1760 m sill while calving continues.
+    planet::Planet pSill = makeClosedLakeChain(1760.0, false);
+    planet::updateContinentalIceSheets(pSill, 1.0, true);
+    const double glacSillM = double(pSill.topography.elevation[0]) + double(pSill.ice.thicknessM[0]);
+    require(pSill.hydrology.freshwaterLevel[1] <= 1760.0 + 1.0e-6 && pSill.hydrology.freshwaterLevel[1] >= 1759.0,
+            "lake behind 1760 m spill sill caps its calving head at the 1760 m sill");
+    require(glacSillM < eq1CellM - 10.0 && glacSillM >= 1760.0 - 1.0e-4 && planet::waterBudgetError(pSill) < 1.0e-12,
+            "spilling lake allows glacier to calve below closed-basin equilibrium down toward 1760 m sill while conserving mass");
+    std::cout << "  [Probe 13] 2-cell @1 Myr: glacier=" << glac2M << " m >= lake=(" << lake2Cell1M
+              << "," << lake2Cell2M << ") m | 1760m-sill: glacier=" << glacSillM
+              << " m, lakeHead=" << pSill.hydrology.freshwaterLevel[1] << " m\n";
+}
+
+void probe14MultiSubstepDeglaciationRunoffAndBasalPreservation() {
+    // Issue #47 R2 P1 #2: multi-substep thermal intervals (> 1 Myr) in stepPlanetaryState must
+    // time-average ablationMeltM3Yr, basalSlideSpeedMYr, and basalMeltMYr across ALL thermal
+    // substeps instead of letting a later ice-free substep overwrite them with zeros.
+    planet::Planet warm = makeGlaciologyTestPlanet(5, false);
+    const grid::IcoGrid& g = *warm.grid;
+    const size_t n = size_t(g.cells);
+    warm.lid.solidLid.assign(n, 200'000.0f);
+    warm.state.lithosphereM = 200'000.0;
+    warm.topography.elevation.assign(n, 500.0f);
+    warm.crust.geotherm.assign(n, float(0.001 / petrology::FelsicConductivity));
+    warm.climate.precipitation.assign(n, 0.0f);
+    warm.climate.surfaceKelvin = 305.0;
+    warm.climate.temperature.assign(n, 305.0f);
+    for (size_t i = 0; i < n; ++i) {
+        if (g.centre[i].z > 0.96) {
+            warm.ice.thicknessM[i] = 2000.0f;
+            warm.ice.giaEffectiveLoadM[i] = 2000.0f;
+            warm.ledger.iceSheetWater += 2000.0 * g.area[i] * glaciology::IceToWaterRatio;
+        }
+    }
+    const double initIceWaterM3 = warm.ledger.iceSheetWater;
+    warm.ocean.surfaceWater = 1.0e17;
+    warm.ledger.waterInventory = warm.ocean.surfaceWater + warm.ledger.iceSheetWater;
+
+    planet::Planet p1 = warm, p2 = warm;
+    planet::stepPlanetaryState(p1, 1.0e6);
+    planet::stepPlanetaryState(p2, 2.0e6);
+    double runoff1M3 = 0.0, runoff2M3 = 0.0;
+    for (size_t i = 0; i < n; ++i) {
+        runoff1M3 += p1.ice.ablationMeltM3Yr[i] * 1.0e6;
+        runoff2M3 += p2.ice.ablationMeltM3Yr[i] * 2.0e6;
+    }
+    require(p1.ledger.iceSheetWater == 0.0 && p2.ledger.iceSheetWater == 0.0,
+            "both 1 Myr and 2 Myr warm steps must fully deglaciate the polar ice cap");
+    require(std::abs(runoff1M3 - initIceWaterM3) <= 1.0e-5 * initIceWaterM3,
+            "1 Myr warm deglaciation integrated ablation runoff must equal melted ice water equivalent");
+    require(std::abs(runoff2M3 - initIceWaterM3) <= 1.0e-5 * initIceWaterM3,
+            "2 Myr multi-substep warm deglaciation must preserve exact integrated ablation runoff (NOT zero!)");
+
+    // Verify hydrology::erodeSurface receives and routes the full 2 Myr deglaciation meltwater runoff to ocean mouths.
+    p2.ocean.seaLevel = 0.0;
+    p2.ocean.oceanWet.assign(n, 0);
+    for (size_t i = 0; i < n; ++i) {
+        if (g.centre[i].z < 0.0) { p2.topography.elevation[i] = -1000.0f; p2.ocean.oceanWet[i] = 1; }
+        else p2.topography.elevation[i] = float(200.0 + 1500.0 * g.centre[i].z);
+    }
+    {
+        auto hctx = planet::planetHydrologyContext(p2);
+        hydrology::erodeSurface(hctx, 2.0e6);
+    }
+    const double totalMouthQ2Myr = std::accumulate(
+        p2.hydrology.mouthDischargeM3Yr.begin(), p2.hydrology.mouthDischargeM3Yr.end(), 0.0);
+    const double expectedMeanQ2Myr = initIceWaterM3 / 2.0e6;
+    require(std::abs(totalMouthQ2Myr - expectedMeanQ2Myr) <= 1.0e-4 * expectedMeanQ2Myr,
+            "2 Myr deglaciation meltwater must route exact integrated meltwater volume into ocean mouths in hydrology::erodeSurface");
+
+    // Sloped temperate glacier that finishes melting in substep 1 of a 2 Myr interval:
+    // verify time-integrated ablationMeltM3Yr, basalMeltMYr, and basalSlideSpeedMYr match 1 Myr vs 2 Myr!
+    auto g3 = std::make_shared<grid::IcoGrid>();
+    g3->cells = 3;
+    g3->area = {2.5e9, 2.5e9, 2.5e9};
+    g3->meanSpacing = 50'000.0;
+    g3->centre = {{0.0, 0.0, 1.0}, {0.01, 0.0, 0.99995}, {0.02, 0.0, 0.9998}};
+    g3->degree = {1, 2, 1};
+    g3->neighbors = {{{1}}, {{0, 2}}, {{1}}};
+    g3->cellEdges = {{{0}}, {{0, 1}}, {{1}}};
+    g3->edges = {
+        {.left = 0, .right = 1, .length = 50'000.0, .distance = 50'000.0, .weight = 1.0, .normal = {1.0, 0.0, 0.0}},
+        {.left = 1, .right = 2, .length = 50'000.0, .distance = 50'000.0, .weight = 1.0, .normal = {1.0, 0.0, 0.0}},
+    };
+    planet::Planet sBase;
+    sBase.grid = g3;
+    sBase.time = 4.5e9;
+    sBase.state.co2Bar = 4.0e-4; sBase.state.oxygenBar = 0.21; sBase.state.surfacePressurePa = 101'325.0;
+    sBase.state.boilingKelvin = 373.15; sBase.state.lithosphereM = 120'000.0; sBase.state.bondAlbedo = 0.30;
+    sBase.state.mantlePotentialKelvin = 1600.0; sBase.state.magmaOceanClosed = true;
+    sBase.lid.solidLid.assign(3, 120'000.0f);
+    sBase.climate.surfaceKelvin = 270.0;
+    sBase.climate.temperature = {260.0f, 280.0f, 280.0f};
+    sBase.climate.precipitation = {0.0f, 0.0f, 0.0f};
+    sBase.topography.elevation = {1000.0f, 500.0f, -500.0f};
+    sBase.ocean.seaLevel = 0.0;
+    sBase.ocean.oceanWet = {0, 0, 1};
+    sBase.ocean.marinePoolLevel = {ocean::DryWaterLevel, ocean::DryWaterLevel, ocean::DryWaterLevel};
+    sBase.ocean.marineCellM3 = {0.0, 0.0, 1.0e17};
+    sBase.ocean.surfaceWater = 1.0e17;
+    sBase.hydrology.freshwaterLevel = {ocean::DryWaterLevel, ocean::DryWaterLevel, ocean::DryWaterLevel};
+    sBase.hydrology.freshwaterCellM3 = {0.0, 0.0, 0.0};
+    sBase.hydrology.riverDischarge = {0.0f, 0.0f, 0.0f};
+    sBase.hydrology.riverLevel = {ocean::DryWaterLevel, ocean::DryWaterLevel, ocean::DryWaterLevel};
+    sBase.crust.basement = {petrology::Basement::Orogen, petrology::Basement::Orogen, petrology::Basement::Oceanic};
+    sBase.crust.felsic = {25'000.0 * g3->area[0], 25'000.0 * g3->area[1], 0.0};
+    sBase.crust.basalt = {5'000.0 * g3->area[0], 5'000.0 * g3->area[1], 7'000.0 * g3->area[2]};
+    sBase.crust.sediment = {0.0, 0.0, 0.0};
+    sBase.crust.basaltSediment = {0.0, 0.0, 0.0};
+    sBase.crust.geotherm = {float(0.25 / petrology::FelsicConductivity),
+                            float(0.25 / petrology::FelsicConductivity), 0.025f};
+    glaciology::clearIceState(sBase.ice, 3);
+    sBase.ice.thicknessM = {2000.0f, 0.0f, 0.0f};
+    sBase.ledger.iceSheetWater = 2000.0 * g3->area[0] * glaciology::IceToWaterRatio;
+    sBase.ledger.waterInventory = sBase.ocean.surfaceWater + sBase.ledger.iceSheetWater;
+
+    planet::Planet s1 = sBase, s2 = sBase;
+    planet::stepPlanetaryState(s1, 1.0e6);
+    planet::stepPlanetaryState(s2, 2.0e6);
+    require(s1.ledger.iceSheetWater == 0.0 && s2.ledger.iceSheetWater == 0.0,
+            "sloped temperate glacier melts out completely in substep 1");
+    const double basalMelt1 = double(s1.ice.basalMeltMYr[0]) * 1.0e6;
+    const double basalMelt2 = double(s2.ice.basalMeltMYr[0]) * 2.0e6;
+    const double basalSlide1 = double(s1.ice.basalSlideSpeedMYr[0]) * 1.0e6;
+    const double basalSlide2 = double(s2.ice.basalSlideSpeedMYr[0]) * 2.0e6;
+    const double abl1 = (s1.ice.ablationMeltM3Yr[0] + s1.ice.ablationMeltM3Yr[1]) * 1.0e6;
+    const double abl2 = (s2.ice.ablationMeltM3Yr[0] + s2.ice.ablationMeltM3Yr[1]) * 2.0e6;
+    require(basalMelt1 > 100.0 && std::abs(basalMelt2 - basalMelt1) <= 1.0e-5 * basalMelt1,
+            "2 Myr multi-substep stepPlanetaryState must preserve integrated basalMeltMYr * dt");
+    require(basalSlide1 > 1.0e5 && std::abs(basalSlide2 - basalSlide1) <= 1.0e-5 * basalSlide1,
+            "2 Myr multi-substep stepPlanetaryState must preserve integrated basalSlideSpeedMYr * dt");
+    require(abl1 > 0.0 && std::abs(abl2 - abl1) <= 1.0e-5 * abl1,
+            "2 Myr multi-substep stepPlanetaryState must preserve integrated ablationMeltM3Yr * dt");
+    require(s2.ice.occupancyYears[0] == s1.ice.occupancyYears[0] && s2.ice.fluxIntegralM2[0] == s1.ice.fluxIntegralM2[0],
+            "cumulative occupancyYears and fluxIntegralM2 must not be double-counted or cleared on ice-free substep 2");
+
+    // Surviving temperate sloped glacier across a 2 Myr interval: hydrology::erodeSurface consumes
+    // the non-zero interval-averaged basalSlideSpeedMYr and drives wet-bed glacial abrasion.
+    planet::Planet sSurv = sBase;
+    sSurv.time = 2.4e9;        // Paleoproterozoic faint Sun keeps climate cold across both 1 Myr substeps
+    sSurv.state.co2Bar = 1.0e-5;
+    sSurv.climate.surfaceKelvin = 260.0;
+    sSurv.climate.temperature = {258.0f, 258.0f, 268.0f};
+    sSurv.climate.precipitation = {0.4f, 0.0f, 0.0f};
+    planet::stepPlanetaryState(sSurv, 2.0e6);
+    require(sSurv.ice.lastSolveConverged && sSurv.ice.basalSlideSpeedMYr.size() == 3 && sSurv.ice.basalMeltMYr.size() == 3,
+            "surviving 2 Myr sloped temperate glacier must converge and publish basal fields");
+    require(sSurv.ice.thicknessM[0] > 100.0f && sSurv.ice.basalSlideSpeedMYr[0] > 1.0f && sSurv.ice.basalMeltMYr[0] > 0.0f,
+            "surviving 2 Myr sloped temperate glacier retains positive interval-averaged basal sliding and melt");
+    const double felsicBeforeSurv = sSurv.crust.felsic[0];
+    {
+        auto hctx = planet::planetHydrologyContext(sSurv);
+        hydrology::erodeSurface(hctx, 2.0e6);
+    }
+    const double cutSurvM = (felsicBeforeSurv - sSurv.crust.felsic[0]) / g3->area[0];
+    require(cutSurvM > 50.0, "surviving 2 Myr glacier's averaged basalSlideSpeedMYr drives wet-bed glacial erosion");
+    std::cout << "  [Probe 14] warm deglaciation runoff: 1Myr=" << (runoff1M3 / 1e16) << "e16 vs 2Myr="
+              << (runoff2M3 / 1e16) << "e16 m^3 (ice=" << (initIceWaterM3 / 1e16) << "e16, mouthQ=" << (totalMouthQ2Myr / 1e9)
+              << "e9 m^3/yr) | basalSlideInt: 1Myr=" << basalSlide1 << " vs 2Myr=" << basalSlide2
+              << " m | survCut=" << cutSurvM << " m\n";
+}
+
 } // namespace
 
 void testGlaciology() {
@@ -1015,4 +1294,6 @@ void testGlaciology() {
     probe10BasalSlidingHeatMassBalanceAndErosionParity();
     probe11TimeDependentGiaRampAndHistoryFlexure();
     probe12InlandLakeCalvingHeadAndBasinTransfer();
+    probe13ClosedLakeCalvingFeedbackAndSillEquilibrium();
+    probe14MultiSubstepDeglaciationRunoffAndBasalPreservation();
 }

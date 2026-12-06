@@ -123,12 +123,23 @@ tectonics::LidHeat stepPlanetaryState(Planet& planet, double dtYears, core::Work
     bool prevClosed = planet.state.magmaOceanClosed;
     bool prevWet = planet.ocean.surfaceWater > 0.0;
     constexpr double MaxSubstepYears = 1.0 * chronology::Myr;
-    double curTime = planet.time;
-    double remaining = dtYears;
+    const size_t nIce = (planet.grid && planet.topography.elevation.size() == size_t(planet.grid->cells)) ? size_t(planet.grid->cells) : 0;
+    const bool multiSubstep = dtYears > MaxSubstepYears && nIce > 0;
+    std::vector<double> ablationAccM3, basalSlideAccM, basalMeltAccM;
+    bool anyGlaciologyStep = false;
+    const auto resetIceAcc = [&] {
+        if (!anyGlaciologyStep) return;
+        std::fill(ablationAccM3.begin(), ablationAccM3.end(), 0.0);
+        std::fill(basalSlideAccM.begin(), basalSlideAccM.end(), 0.0);
+        std::fill(basalMeltAccM.begin(), basalMeltAccM.end(), 0.0);
+        anyGlaciologyStep = false;
+    };
+    double curTime = planet.time, remaining = dtYears, totalElapsedYr = 0.0;
 
     while (remaining > 0.0) {
         const double dtYr = std::min(MaxSubstepYears, remaining);
         remaining -= dtYr;
+        totalElapsedYr += dtYr;
         const double dtMyr = dtYr / chronology::Myr;
         const double dtSec = dtYr * astronomy::JulianYear;
         const double midTime = curTime + 0.5 * dtYr;
@@ -140,37 +151,34 @@ tectonics::LidHeat stepPlanetaryState(Planet& planet, double dtYears, core::Work
         // deltaIceWaterM3 without double-counting on the next substep.
         const double preIceSurfaceE = surfaceEnthalpyJm2(planet);
         if (planet.state.magmaOceanClosed) {
-            if (planet.grid && planet.topography.elevation.size() == size_t(planet.grid->cells)) {
+            if (nIce > 0) {
                 glaciology::GlaciologyContext gctx{
-                    .grid = *planet.grid,
-                    .elevation = planet.topography.elevation,
-                    .mantleTemp = planet.mantleTemp,
-                    .geotherm = planet.crust.geotherm,
-                    .precipitation = planet.climate.precipitation,
-                    .temperature = planet.climate.temperature,
-                    .ocean = planet.ocean,
-                    .freshwaterLevel = planet.hydrology.freshwaterLevel,
-                    .freshwaterCellM3 = planet.hydrology.freshwaterCellM3,
-                    .freshwaterVolumeM3 = &planet.hydrology.freshwaterVolume,
-                    .ice = planet.ice,
-                    .iceSheetWaterM3 = planet.ledger.iceSheetWater,
-                    .co2Bar = planet.state.co2Bar,
-                    .oxygenBar = planet.state.oxygenBar,
-                    .surfacePressurePa = planet.state.surfacePressurePa,
-                    .surfaceKelvin = planet.climate.surfaceKelvin,
-                    .tropopauseKelvin = planetTropopauseKelvin(planet),
-                    .surfaceThermalResponse = planet.state.surfaceThermalResponse,
-                    .mantlePotentialKelvin = planet.state.mantlePotentialKelvin,
-                    .localSurface = localSurface,
-                    .obliquityRad = mil.obliquityRad,
-                    .eccentricity = mil.eccentricity,
-                    .precessionPhaseRad = mil.precessionPhaseRad,
+                    .grid = *planet.grid, .elevation = planet.topography.elevation, .mantleTemp = planet.mantleTemp,
+                    .geotherm = planet.crust.geotherm, .precipitation = planet.climate.precipitation, .temperature = planet.climate.temperature,
+                    .ocean = planet.ocean, .freshwaterLevel = planet.hydrology.freshwaterLevel, .freshwaterCellM3 = planet.hydrology.freshwaterCellM3,
+                    .freshwaterVolumeM3 = &planet.hydrology.freshwaterVolume, .ice = planet.ice, .iceSheetWaterM3 = planet.ledger.iceSheetWater,
+                    .co2Bar = planet.state.co2Bar, .oxygenBar = planet.state.oxygenBar, .surfacePressurePa = planet.state.surfacePressurePa,
+                    .surfaceKelvin = planet.climate.surfaceKelvin, .tropopauseKelvin = planetTropopauseKelvin(planet),
+                    .surfaceThermalResponse = planet.state.surfaceThermalResponse, .mantlePotentialKelvin = planet.state.mantlePotentialKelvin,
+                    .localSurface = localSurface, .obliquityRad = mil.obliquityRad, .eccentricity = mil.eccentricity, .precessionPhaseRad = mil.precessionPhaseRad,
                 };
                 glaciology::stepGlaciology(gctx, dtYr, workers);
             }
             if (!planet.ice.lastSolveConverged) return heat;
+            if (multiSubstep) {
+                if (!anyGlaciologyStep) {
+                    ablationAccM3.assign(nIce, 0.0); basalSlideAccM.assign(nIce, 0.0); basalMeltAccM.assign(nIce, 0.0);
+                    anyGlaciologyStep = true;
+                }
+                for (size_t i = 0; i < nIce; ++i) {
+                    if (i < planet.ice.ablationMeltM3Yr.size()) ablationAccM3[i] += planet.ice.ablationMeltM3Yr[i] * dtYr;
+                    if (i < planet.ice.basalSlideSpeedMYr.size()) basalSlideAccM[i] += double(planet.ice.basalSlideSpeedMYr[i]) * dtYr;
+                    if (i < planet.ice.basalMeltMYr.size()) basalMeltAccM[i] += double(planet.ice.basalMeltMYr[i]) * dtYr;
+                }
+            }
         } else {
             clearStrandedContinentalIce(planet, localSurface);
+            resetIceAcc();
         }
         if (planet.state.magmaOceanClosed != prevClosed || (planet.ocean.surfaceWater > 0.0) != prevWet) {
             heatCtx = planetHeatContext(planet);
@@ -185,7 +193,7 @@ tectonics::LidHeat stepPlanetaryState(Planet& planet, double dtYears, core::Work
             exchangeSurfacePhase(planet, before, workers);
         // If Red Giant remelting reopened the magma ocean during this substep, clear any remaining
         // continental ice conservatively so no ice persists on an open magma ocean.
-        if (!planet.state.magmaOceanClosed) clearStrandedContinentalIce(planet, localSurface);
+        if (!planet.state.magmaOceanClosed) { clearStrandedContinentalIce(planet, localSurface); resetIceAcc(); }
         heat.meanEnergy += flux.conductive * dtSec;
         heat.boundaryM = flux.mantleBoundaryM;
 
@@ -219,6 +227,17 @@ tectonics::LidHeat stepPlanetaryState(Planet& planet, double dtYears, core::Work
             : 0.0;
 
         curTime += dtYr;
+    }
+    if (multiSubstep && anyGlaciologyStep && planet.state.magmaOceanClosed && totalElapsedYr > 0.0) {
+        const double invDt = 1.0 / totalElapsedYr;
+        planet.ice.ablationMeltM3Yr.resize(nIce);
+        planet.ice.basalSlideSpeedMYr.resize(nIce);
+        planet.ice.basalMeltMYr.resize(nIce);
+        for (size_t i = 0; i < nIce; ++i) {
+            planet.ice.ablationMeltM3Yr[i] = ablationAccM3[i] * invDt;
+            planet.ice.basalSlideSpeedMYr[i] = float(basalSlideAccM[i] * invDt);
+            planet.ice.basalMeltMYr[i] = float(basalMeltAccM[i] * invDt);
+        }
     }
     return heat;
 }

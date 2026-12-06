@@ -203,7 +203,7 @@ double stepGlaciology(GlaciologyContext& ctx, double dtYears, core::Workers* wor
         const ShallowIceStepResult sia = stepShallowIceFlow(
             grid, ctx.elevation, ws.submergedMask, refElev, ws.iceSurfTempK, ws.geothermalWm2,
             ws.hIceM, ws.fluxIntegralM2, dtSub, ws.sia, workers, ws.basalWarmFactor,
-            ws.flowFluxVecM2, ctx.maxSiaCgIters, ws.waterSurfaceM, ws.calvedIceSubM3);
+            ws.flowFluxVecM2, ctx.maxSiaCgIters, ws.waterSurfaceM, ws.calvedIceSubM3, ws.wetKind);
         if (!sia.converged) { ctx.ice.lastSolveConverged = false; return 0.0; }
         for (size_t i = 0; i < n; ++i) {
             if (!(ws.calvedIceSubM3[i] > 0.0)) continue;
@@ -237,7 +237,7 @@ double stepGlaciology(GlaciologyContext& ctx, double dtYears, core::Workers* wor
         }
     }
     const double deltaIceWaterM3 = newIceWaterM3 - ctx.iceSheetWaterM3;
-    applyGlaciologyWaterTransfers(ctx, ws.wetKind, ws.calvedIceM3, deltaIceWaterM3, hasNonCalvingOceanExchange);
+    applyGlaciologyWaterTransfers(ctx, ws.wetKind, ws.calvedIceM3, ws.waterSurfaceM, deltaIceWaterM3, hasNonCalvingOceanExchange);
     ctx.iceSheetWaterM3 = newIceWaterM3;
     return deltaIceWaterM3;
 }

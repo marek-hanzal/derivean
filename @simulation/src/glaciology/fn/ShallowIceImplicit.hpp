@@ -27,6 +27,7 @@ ShallowIceImplicitResult solveShallowIceImplicitStep(const grid::IcoGrid& grid,
                                                      ShallowIceScratch& sc,
                                                      core::Workers* workers,
                                                      int maxIters = 192,
-                                                     std::span<const double> waterSurfaceM = {});
+                                                     std::span<const double> waterSurfaceM = {},
+                                                     std::span<const double> lakeCapM2 = {});
 
 } // namespace derivean::glaciology
