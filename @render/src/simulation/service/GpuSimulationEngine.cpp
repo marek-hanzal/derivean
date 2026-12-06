@@ -1,4 +1,4 @@
-// Cohesive RAII facade coordinating GPU planet/surface steps, canonical macro-step jumps, orbital time-warp, and epoch-synced readbacks (465 lines).
+// Cohesive RAII facade coordinating GPU planet/surface steps, canonical macro-step jumps, orbital time-warp, and epoch-synced readbacks (487 lines).
 #include "simulation/service/GpuSimulationEngine.hpp"
 
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
@@ -17,6 +17,78 @@
 #include <cstring>
 
 namespace derivean::render::simulation {
+
+namespace {
+
+// Commits any pending GPU planet/surface resets onto `commandBuffer` before recording jumps, orbital warp,
+// or live steps so same-frame Reset + Jump input preserves exact causal ordering (#91).
+void applyPendingGpuResetsOnCommandBuffer(
+    SDL_GPUCommandBuffer* commandBuffer,
+    GpuSimulationResources& resources,
+    SurfaceRegionPersistenceState& persistence,
+    engine::world::SimulationWorldState& worldState
+) {
+    if (resources.gpuDevice == nullptr || commandBuffer == nullptr) {
+        return;
+    }
+
+    if (worldState.requiresGpuPlanetReset) {
+        if (resources.pendingPlanetReadbackFence != nullptr) {
+            SDL_WaitForGPUFences(resources.gpuDevice, true, &resources.pendingPlanetReadbackFence, 1U);
+            if (resources.pendingPlanetReadbackFence != resources.pendingProbeFence) {
+                SDL_ReleaseGPUFence(resources.gpuDevice, resources.pendingPlanetReadbackFence);
+            }
+            resources.pendingPlanetReadbackFence = nullptr;
+            resources.pendingPlanetReadbackGeneration = 0ULL;
+        }
+        resources.publishedPlanetReadbackGeneration = resources.nextPlanetReadbackGeneration++;
+        // Guarantee planet reset and any subsequent surface reset consume the exact same initial epoch (#75).
+        worldState.currentPlanetState = worldState.initialPlanetState;
+        worldState.lastSyncedPlanetTimeSeconds = worldState.initialPlanetState.elapsedTimeSeconds;
+
+        const auto resetPlanetStates = engine::gpu::buildGpuPlanetInitialCellStates(worldState.initialPlanetState);
+        beginPlanetWriteOnCommandBuffer(resources, commandBuffer);
+        uploadBufferWithinCommandBuffer(
+            resources.gpuDevice, commandBuffer,
+            resources.planetCellStateBuffers[resources.activePlanetBufferIndex],
+            resources.planetUploadStagingBuffer,
+            resetPlanetStates.data(),
+            static_cast<std::uint32_t>(resetPlanetStates.size() * sizeof(engine::gpu::GpuPlanetCellState))
+        );
+        resources.gpuPlanetCommittedElapsedSeconds = worldState.initialPlanetState.elapsedTimeSeconds;
+        resources.gpuPlanetCommittedStepCount = worldState.initialPlanetState.completedStepCount;
+        resetSurfaceRegionPersistence(persistence, worldState, true);
+        worldState.requiresGpuPlanetReset = false;
+    }
+
+    if (worldState.requiresGpuSurfaceReset) {
+        const auto resetSurfaceStates = engine::gpu::buildGpuInitialSurfaceDomains(
+            worldState.planetGrid, worldState.planetConfiguration, worldState.currentPlanetState,
+            worldState.surfaceAnchor, worldState.elapsedSimulationSeconds, *worldState.performanceThreadPool
+        );
+        uploadBufferWithinCommandBuffer(
+            resources.gpuDevice, commandBuffer,
+            resources.surfaceCellStateBuffers[resources.activeSurfaceBufferIndex],
+            resources.surfaceUploadStagingBuffer,
+            resetSurfaceStates.data(),
+            static_cast<std::uint32_t>(resetSurfaceStates.size() * sizeof(engine::gpu::GpuSurfaceCellState))
+        );
+        const std::array<SurfaceDomainLedgerEntry, engine::gpu::gpuSurfaceDomainCount> zeroLedger{};
+        uploadBufferWithinCommandBuffer(
+            resources.gpuDevice, commandBuffer,
+            resources.domainBoundaryLedgerBuffer, resources.ledgerUploadStagingBuffer,
+            zeroLedger.data(), static_cast<std::uint32_t>(zeroLedger.size() * sizeof(SurfaceDomainLedgerEntry))
+        );
+        resources.domainShiftRemainderEastMeters.fill(0.0);
+        resources.domainShiftRemainderNorthMeters.fill(0.0);
+        worldState.pendingGpuShiftEastMeters = 0.0;
+        worldState.pendingGpuShiftNorthMeters = 0.0;
+        resetSurfaceRegionPersistence(persistence, worldState, false);
+        worldState.requiresGpuSurfaceReset = false;
+    }
+}
+
+} // namespace
 
 GpuSimulationEngine::~GpuSimulationEngine() {
     shutdown();
@@ -68,6 +140,7 @@ void GpuSimulationEngine::dispatchRadiativeTimeJump(
     if (resources_.gpuDevice == nullptr || commandBuffer == nullptr || jumpDeltaSeconds <= 0.0) {
         return;
     }
+    applyPendingGpuResetsOnCommandBuffer(commandBuffer, resources_, persistence_, worldState);
 
     // Decompose into canonical deterministic macro-step quanta (#80, #83) so 1x(+10y), 10x(+1y),
     // and visible orbital time-warp execute the exact same sequence of canonical steps.
@@ -111,6 +184,8 @@ std::uint32_t GpuSimulationEngine::dispatchOrbitalTimeWarpBudget(
     if (worldState.pendingOrbitalWarpSeconds <= 1.0e-9) {
         return 0U;
     }
+    // Commit any pending reset before encoding post-reset orbital warp passes on this command buffer (#91).
+    applyPendingGpuResetsOnCommandBuffer(commandBuffer, resources_, persistence_, worldState);
 
     // For continuous warp rates, hold sub-quantum fractional remainder in pendingOrbitalWarpSeconds so
     // every executed step is a fixed canonical quantum (100% FPS-independent determinism).
@@ -189,60 +264,7 @@ void GpuSimulationEngine::dispatchFrameSimulation(
         return;
     }
 
-    if (worldState.requiresGpuPlanetReset) {
-        if (resources_.pendingPlanetReadbackFence != nullptr) {
-            SDL_WaitForGPUFences(resources_.gpuDevice, true, &resources_.pendingPlanetReadbackFence, 1U);
-            if (resources_.pendingPlanetReadbackFence != resources_.pendingProbeFence) {
-                SDL_ReleaseGPUFence(resources_.gpuDevice, resources_.pendingPlanetReadbackFence);
-            }
-            resources_.pendingPlanetReadbackFence = nullptr;
-            resources_.pendingPlanetReadbackGeneration = 0ULL;
-        }
-        resources_.publishedPlanetReadbackGeneration = resources_.nextPlanetReadbackGeneration++;
-        // Guarantee planet reset and any subsequent surface reset consume the exact same initial epoch (#75).
-        worldState.currentPlanetState = worldState.initialPlanetState;
-        worldState.lastSyncedPlanetTimeSeconds = worldState.initialPlanetState.elapsedTimeSeconds;
-
-        const auto resetPlanetStates = engine::gpu::buildGpuPlanetInitialCellStates(worldState.initialPlanetState);
-        beginPlanetWriteOnCommandBuffer(resources_, commandBuffer);
-        uploadBufferWithinCommandBuffer(
-            resources_.gpuDevice, commandBuffer,
-            resources_.planetCellStateBuffers[resources_.activePlanetBufferIndex],
-            resources_.planetUploadStagingBuffer,
-            resetPlanetStates.data(),
-            static_cast<std::uint32_t>(resetPlanetStates.size() * sizeof(engine::gpu::GpuPlanetCellState))
-        );
-        resources_.gpuPlanetCommittedElapsedSeconds = worldState.initialPlanetState.elapsedTimeSeconds;
-        resources_.gpuPlanetCommittedStepCount = worldState.initialPlanetState.completedStepCount;
-        resetSurfaceRegionPersistence(persistence_, worldState, true);
-        worldState.requiresGpuPlanetReset = false;
-    }
-
-    if (worldState.requiresGpuSurfaceReset) {
-        const auto resetSurfaceStates = engine::gpu::buildGpuInitialSurfaceDomains(
-            worldState.planetGrid, worldState.planetConfiguration, worldState.currentPlanetState,
-            worldState.surfaceAnchor, worldState.elapsedSimulationSeconds, *worldState.performanceThreadPool
-        );
-        uploadBufferWithinCommandBuffer(
-            resources_.gpuDevice, commandBuffer,
-            resources_.surfaceCellStateBuffers[resources_.activeSurfaceBufferIndex],
-            resources_.surfaceUploadStagingBuffer,
-            resetSurfaceStates.data(),
-            static_cast<std::uint32_t>(resetSurfaceStates.size() * sizeof(engine::gpu::GpuSurfaceCellState))
-        );
-        const std::array<SurfaceDomainLedgerEntry, engine::gpu::gpuSurfaceDomainCount> zeroLedger{};
-        uploadBufferWithinCommandBuffer(
-            resources_.gpuDevice, commandBuffer,
-            resources_.domainBoundaryLedgerBuffer, resources_.ledgerUploadStagingBuffer,
-            zeroLedger.data(), static_cast<std::uint32_t>(zeroLedger.size() * sizeof(SurfaceDomainLedgerEntry))
-        );
-        resources_.domainShiftRemainderEastMeters.fill(0.0);
-        resources_.domainShiftRemainderNorthMeters.fill(0.0);
-        worldState.pendingGpuShiftEastMeters = 0.0;
-        worldState.pendingGpuShiftNorthMeters = 0.0;
-        resetSurfaceRegionPersistence(persistence_, worldState, false);
-        worldState.requiresGpuSurfaceReset = false;
-    }
+    applyPendingGpuResetsOnCommandBuffer(commandBuffer, resources_, persistence_, worldState);
 
     const bool activeSurfaceStale = (worldState.orbitalMacroEpoch != persistence_.activeSurfaceBufferMacroEpoch);
     if (activeSurfaceStale) {

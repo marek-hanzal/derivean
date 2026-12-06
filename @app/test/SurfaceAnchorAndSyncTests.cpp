@@ -1,4 +1,4 @@
-// Cohesive GPU contract tests for #81 (replay-owned historical anchor) and #87 (epoch-synced walking reanchor & idle-orbit return) (466 lines).
+// Cohesive GPU contract tests for #81 (replay-owned historical anchor), #87 (epoch-synced reanchor), and #91 (same-frame reset+warp) (577 lines).
 #include "GpuContractTestHelpers.hpp"
 #include "GpuContractTests.hpp"
 
@@ -456,11 +456,122 @@ bool verifyWalkingReanchorSyncsPostJumpPlanet87(const render::device::GraphicsDe
     return true;
 }
 
+bool verifyResetAndOrbitalJumpSameFrame91(const render::device::GraphicsDevice& graphicsDevice) {
+    using namespace derivean::simulation;
+    auto runScenario = [&](bool evolveBeforeReset, bool combineSameFrame,
+                           double& outWorldElapsed, std::uint64_t& outWorldSteps, double& outRemainingWarp,
+                           double& outGpuPlanetElapsed, std::uint64_t& outGpuPlanetSteps,
+                           double& outPlanetTempK, double& outLandedSurfaceTempK) -> bool {
+        engine::world::SimulationWorldState world = engine::world::createInitialSimulationWorld(42ULL);
+        world.planetConfiguration.referenceFluidDepthMeters = 2000.0;
+        world.planetConfiguration.initialMeanTemperatureKelvin = 2250.0;
+        world.planetConfiguration.initialWaveAmplitudeMeters = 0.0;
+        world.planetConfiguration.initialTemperatureAnomalyKelvin = 0.0;
+        world.planetConfiguration.astronomyConfiguration.enableSolarInsolation = false;
+        world.initialPlanetState = planet::initializePlanetState(world.planetGrid, world.planetConfiguration);
+        world.currentPlanetState = world.initialPlanetState;
+        world.isSimulationPaused = true;
+
+        render::simulation::GpuSimulationEngine engine;
+        if (!engine.initialize(graphicsDevice, world)) {
+            return false;
+        }
+
+        // Optional already-evolved control: cool the world for +10y before hitting Reset.
+        if (evolveBeforeReset) {
+            engine::world::queueOrbitalTimeWarpDuration(world, 10.0 * 365.25 * 86400.0);
+            while (world.pendingOrbitalWarpSeconds > 1.0e-6) {
+                engine.preparePendingSurfaceTransition(world);
+                SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
+                engine.dispatchOrbitalTimeWarpBudget(cmd, world, 1.0 / 60.0, 8U);
+                engine.dispatchFrameSimulation(cmd, world, 0.0, glm::vec3{0.0f, 2.0f, 0.0f}, glm::vec3{0.0f, -1.0f, 0.0f}, false);
+                SDL_SubmitGPUCommandBuffer(cmd);
+            }
+            SDL_WaitForGPUIdle(graphicsDevice.deviceHandle());
+        }
+
+        engine::world::resetSimulationWorld(world);
+        if (combineSameFrame) {
+            engine::world::queueOrbitalTimeWarpDuration(world, 86400.0);
+            engine.preparePendingSurfaceTransition(world);
+            SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
+            engine.dispatchOrbitalTimeWarpBudget(cmd, world, 1.0 / 60.0, 8U);
+            engine.dispatchFrameSimulation(cmd, world, 0.0, glm::vec3{0.0f, 2.0f, 0.0f}, glm::vec3{0.0f, -1.0f, 0.0f}, false);
+            SDL_SubmitGPUCommandBuffer(cmd);
+            SDL_WaitForGPUIdle(graphicsDevice.deviceHandle());
+        } else {
+            // Split-frame control: commit reset frame first, then queue +1d on the following frame.
+            engine.preparePendingSurfaceTransition(world);
+            {
+                SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
+                engine.dispatchFrameSimulation(cmd, world, 0.0, glm::vec3{0.0f, 2.0f, 0.0f}, glm::vec3{0.0f, -1.0f, 0.0f}, false);
+                SDL_SubmitGPUCommandBuffer(cmd);
+                SDL_WaitForGPUIdle(graphicsDevice.deviceHandle());
+            }
+            engine::world::queueOrbitalTimeWarpDuration(world, 86400.0);
+            engine.preparePendingSurfaceTransition(world);
+            {
+                SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
+                engine.dispatchOrbitalTimeWarpBudget(cmd, world, 1.0 / 60.0, 8U);
+                engine.dispatchFrameSimulation(cmd, world, 0.0, glm::vec3{0.0f, 2.0f, 0.0f}, glm::vec3{0.0f, -1.0f, 0.0f}, false);
+                SDL_SubmitGPUCommandBuffer(cmd);
+                SDL_WaitForGPUIdle(graphicsDevice.deviceHandle());
+            }
+        }
+
+        const bool okSync = engine.syncCurrentPlanetStateBlocking(world);
+        engine::world::landAtPlanetDirection(world, world.surfaceAnchor.anchorDirection);
+        engine.preparePendingSurfaceTransition(world);
+        std::vector<engine::gpu::GpuSurfaceCellState> landedStates;
+        const bool okSurf = engine.downloadActiveSurfaceStates(landedStates);
+        engine.shutdown();
+        if (!okSync || !okSurf || world.activeViewMode != engine::camera::ViewMode::SurfaceVoxels) {
+            return false;
+        }
+        const auto planetSample = planet::samplePlanetContinuousAtDirection(
+            world.planetGrid, world.planetConfiguration, world.currentPlanetState, world.surfaceAnchor.anchorDirection
+        );
+        outWorldElapsed = world.elapsedSimulationSeconds;
+        outWorldSteps = world.completedSimulationSteps;
+        outRemainingWarp = world.pendingOrbitalWarpSeconds;
+        outGpuPlanetElapsed = world.currentPlanetState.elapsedTimeSeconds;
+        outGpuPlanetSteps = world.currentPlanetState.completedStepCount;
+        outPlanetTempK = planetSample.temperatureKelvin;
+        outLandedSurfaceTempK = static_cast<double>(landedStates[flatSurfaceIndex(0U, 256U, 256U)].temperatureKelvin);
+        return true;
+    };
+
+    for (bool evolved : {false, true}) {
+        double sameWTime = 0.0, sameRem = 0.0, sameGTime = 0.0, samePT = 0.0, sameST = 0.0;
+        double splitWTime = 0.0, splitRem = 0.0, splitGTime = 0.0, splitPT = 0.0, splitST = 0.0;
+        std::uint64_t sameWSteps = 0ULL, sameGSteps = 0ULL, splitWSteps = 0ULL, splitGSteps = 0ULL;
+        if (!runScenario(evolved, true, sameWTime, sameWSteps, sameRem, sameGTime, sameGSteps, samePT, sameST) ||
+            !runScenario(evolved, false, splitWTime, splitWSteps, splitRem, splitGTime, splitGSteps, splitPT, splitST)) {
+            return false;
+        }
+        if (std::abs(sameWTime - 86400.0) > 1.0e-6 || sameWSteps != 4ULL || sameRem > 1.0e-6 ||
+            std::abs(sameGTime - splitGTime) > 1.0e-6 || sameGSteps != splitGSteps ||
+            std::abs(samePT - splitPT) > 1.0e-3 || std::abs(sameST - splitST) > 1.0e-3 ||
+            samePT > 2240.0) {
+            std::fprintf(
+                stderr,
+                "[test-gpu] FAILED (#91 reset+1d evolved=%d): same(t=%.1f/%llu gpu=%.1f/%llu pT=%.4f sT=%.4f) vs split(gpu=%.1f/%llu pT=%.4f sT=%.4f)\n",
+                evolved ? 1 : 0, sameWTime, static_cast<unsigned long long>(sameWSteps),
+                sameGTime, static_cast<unsigned long long>(sameGSteps), samePT, sameST,
+                splitGTime, static_cast<unsigned long long>(splitGSteps), splitPT, splitST
+            );
+            return false;
+        }
+    }
+    return true;
+}
+
 } // namespace
 
 bool verifyReplayAnchorAndPostJumpSync81And87(const render::device::GraphicsDevice& graphicsDevice) {
     return verifyMidReplayRedirectHistoricalAnchor81(graphicsDevice) &&
-           verifyWalkingReanchorSyncsPostJumpPlanet87(graphicsDevice);
+           verifyWalkingReanchorSyncsPostJumpPlanet87(graphicsDevice) &&
+           verifyResetAndOrbitalJumpSameFrame91(graphicsDevice);
 }
 
 } // namespace derivean::application::test
