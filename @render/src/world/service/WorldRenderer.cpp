@@ -261,6 +261,8 @@ void WorldRenderer::drawWorld(
             0.25f,
         };
         cullUniforms.domainSealDropsMeters = glm::vec4{2.0f, 8.0f, 32.0f, 128.0f};
+        cullUniforms.domainRemainderEastMeters = gpuSimulationEngine.domainShiftRemainderEastMeters();
+        cullUniforms.domainRemainderNorthMeters = gpuSimulationEngine.domainShiftRemainderNorthMeters();
         cullUniforms.cameraPositionAndPlanetRadius = glm::vec4{
             cameraPositionMeters,
             static_cast<float>(worldState.planetConfiguration.planetRadiusMeters),

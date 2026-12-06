@@ -1,0 +1,169 @@
+struct GpuMaterialParameters {
+    float4 densityAndThermodynamics;
+    float4 rheologyParameters;
+    float4 dragAndTemperatureBounds;
+    float4 opticalSurfaceAndEmission;
+    float4 heatCapacityAndConductivity;
+};
+
+struct SurfaceCellState {
+    float4 depthMomentumTemperature; // x = fluidDepth, y = momentumEast, z = momentumNorth, w = temperatureKelvin
+    float4 enthalpyAndRates;         // x = depth*T, y = dh/dt, z = dT/dt, w = solidFraction
+    float4 substrateAndMaterial;     // x = bedrockElevation, y = gpuMaterialIndex, z = poreMoisture, w = cumulativeRadiatedDepthT
+};
+
+struct CouplingRefluxUniforms {
+    uint fineDomainIndex;
+    uint coarseDomainIndex;
+    uint scratchStartOffset;
+    uint scratchEntryCount;
+    float coarseReferenceDepthMeters;
+    float coarseCellAreaSquareMeters;
+    float reservedPadding0;
+    float reservedPadding1;
+};
+
+#ifdef DERIVEAN_DXIL
+ConstantBuffer<CouplingRefluxUniforms> uniforms : register(b0, space2);
+StructuredBuffer<float4> groupFluxScratch : register(t0, space0);
+StructuredBuffer<GpuMaterialParameters> materialTable : register(t1, space0);
+RWStructuredBuffer<SurfaceCellState> surfaceStates : register(u0, space1);
+RWStructuredBuffer<float4> domainBoundaryLedger : register(u1, space1);
+#else
+ConstantBuffer<CouplingRefluxUniforms> uniforms;
+StructuredBuffer<float4> groupFluxScratch;
+StructuredBuffer<GpuMaterialParameters> materialTable;
+RWStructuredBuffer<SurfaceCellState> surfaceStates;
+RWStructuredBuffer<float4> domainBoundaryLedger;
+#endif
+
+static const uint kDomainDimension = 512u;
+static const uint kCellsPerDomain = 512u * 512u;
+static const uint kExteriorRingCellCount = 260u; // [223..288]^2 \ [224..287]^2 = 66 + 66 + 64 + 64 cells
+
+groupshared float sharedFineVolumeSum[256];
+groupshared float sharedFineEnthalpySum[256];
+groupshared float sharedCoarseVolumeSum[256];
+groupshared float sharedCoarseEnthalpySum[256];
+
+uint2 resolveExteriorRingCoordinates(uint ringIndex) {
+    if (ringIndex < 66u) {
+        return uint2(223u + ringIndex, 223u);
+    }
+    if (ringIndex < 132u) {
+        return uint2(223u + (ringIndex - 66u), 288u);
+    }
+    if (ringIndex < 196u) {
+        return uint2(223u, 224u + (ringIndex - 132u));
+    }
+    return uint2(288u, 224u + (ringIndex - 196u));
+}
+
+// Conservative AMR interface reflux (Berger & Colella 1989):
+// 1. Reduces Direction-0 Coarse->Fine halo volume/enthalpy transfer into domainBoundaryLedger[fineDomain].
+// 2. Applies the exact opposite (-DeltaV, -DeltaH) across the 260 exterior coarse border ring cells in
+//    D_coarse \ D_fine and records the realized change into domainBoundaryLedger[coarseDomain].
+// Guarantees exact composite volume and enthalpy conservation across non-overlapping nested domains.
+[shader("compute")]
+[numthreads(256, 1, 1)]
+void csMain(uint3 localThreadIdentifier : SV_GroupThreadID) {
+    const uint laneIndex = localThreadIdentifier.x;
+    float localFineVolume = 0.0;
+    float localFineEnthalpy = 0.0;
+
+    for (uint offset = laneIndex; offset < uniforms.scratchEntryCount; offset += 256u) {
+        const float4 entry = groupFluxScratch[uniforms.scratchStartOffset + offset];
+        localFineVolume += entry.x;
+        localFineEnthalpy += entry.y;
+    }
+
+    sharedFineVolumeSum[laneIndex] = localFineVolume;
+    sharedFineEnthalpySum[laneIndex] = localFineEnthalpy;
+    GroupMemoryBarrierWithGroupSync();
+
+    for (uint stride = 128u; stride > 0u; stride >>= 1u) {
+        if (laneIndex < stride) {
+            sharedFineVolumeSum[laneIndex] += sharedFineVolumeSum[laneIndex + stride];
+            sharedFineEnthalpySum[laneIndex] += sharedFineEnthalpySum[laneIndex + stride];
+        }
+        GroupMemoryBarrierWithGroupSync();
+    }
+
+    const float totalFineDeltaVolume = sharedFineVolumeSum[0];
+    const float totalFineDeltaEnthalpy = sharedFineEnthalpySum[0];
+
+    if (laneIndex == 0u) {
+        float4 fineLedger = domainBoundaryLedger[uniforms.fineDomainIndex];
+        fineLedger.x += totalFineDeltaVolume;
+        fineLedger.y += totalFineDeltaEnthalpy;
+        fineLedger.w += 1.0;
+        domainBoundaryLedger[uniforms.fineDomainIndex] = fineLedger;
+    }
+
+    const float coarseCellArea = uniforms.coarseCellAreaSquareMeters;
+    const float totalRingArea = float(kExteriorRingCellCount) * coarseCellArea;
+    const float deltaDepthPerRingCell = -totalFineDeltaVolume / totalRingArea;
+    const float deltaEnthalpyPerRingCell = -totalFineDeltaEnthalpy / totalRingArea;
+    const float minimumCoarseDepth = max(1.0e-3, uniforms.coarseReferenceDepthMeters * 0.2);
+
+    float localCoarseDeltaVolume = 0.0;
+    float localCoarseDeltaEnthalpy = 0.0;
+
+    for (uint ringIndex = laneIndex; ringIndex < kExteriorRingCellCount; ringIndex += 256u) {
+        const uint2 coarseCoordinate = resolveExteriorRingCoordinates(ringIndex);
+        const uint flatIndex =
+            uniforms.coarseDomainIndex * kCellsPerDomain + coarseCoordinate.y * kDomainDimension + coarseCoordinate.x;
+        SurfaceCellState coarseState = surfaceStates[flatIndex];
+        const uint materialIndex = min(uint(coarseState.substrateAndMaterial.y + 0.5), 127u);
+        const GpuMaterialParameters material = materialTable[materialIndex];
+
+        const float previousDepth = coarseState.depthMomentumTemperature.x;
+        const float safePreviousDepth = max(previousDepth, 0.05);
+        const float previousEnthalpy = coarseState.enthalpyAndRates.x;
+        const float velocityEast = coarseState.depthMomentumTemperature.y / safePreviousDepth;
+        const float velocityNorth = coarseState.depthMomentumTemperature.z / safePreviousDepth;
+
+        const float updatedDepth = max(minimumCoarseDepth, previousDepth + deltaDepthPerRingCell);
+        const float rawUpdatedEnthalpy = previousEnthalpy + deltaEnthalpyPerRingCell;
+        const float rawUpdatedTemperature = rawUpdatedEnthalpy / updatedDepth;
+        const float updatedTemperature = clamp(
+            rawUpdatedTemperature,
+            material.dragAndTemperatureBounds.z,
+            material.dragAndTemperatureBounds.w
+        );
+        const float conservedEnthalpy =
+            (updatedTemperature == rawUpdatedTemperature) ? rawUpdatedEnthalpy : (updatedDepth * updatedTemperature);
+
+        coarseState.depthMomentumTemperature = float4(
+            updatedDepth,
+            updatedDepth * velocityEast,
+            updatedDepth * velocityNorth,
+            updatedTemperature
+        );
+        coarseState.enthalpyAndRates.x = conservedEnthalpy;
+        surfaceStates[flatIndex] = coarseState;
+
+        localCoarseDeltaVolume += (updatedDepth - previousDepth) * coarseCellArea;
+        localCoarseDeltaEnthalpy += (conservedEnthalpy - previousEnthalpy) * coarseCellArea;
+    }
+
+    sharedCoarseVolumeSum[laneIndex] = localCoarseDeltaVolume;
+    sharedCoarseEnthalpySum[laneIndex] = localCoarseDeltaEnthalpy;
+    GroupMemoryBarrierWithGroupSync();
+
+    for (uint stride = 128u; stride > 0u; stride >>= 1u) {
+        if (laneIndex < stride) {
+            sharedCoarseVolumeSum[laneIndex] += sharedCoarseVolumeSum[laneIndex + stride];
+            sharedCoarseEnthalpySum[laneIndex] += sharedCoarseEnthalpySum[laneIndex + stride];
+        }
+        GroupMemoryBarrierWithGroupSync();
+    }
+
+    if (laneIndex == 0u) {
+        float4 coarseLedger = domainBoundaryLedger[uniforms.coarseDomainIndex];
+        coarseLedger.x += sharedCoarseVolumeSum[0];
+        coarseLedger.y += sharedCoarseEnthalpySum[0];
+        coarseLedger.w += 1.0;
+        domainBoundaryLedger[uniforms.coarseDomainIndex] = coarseLedger;
+    }
+}

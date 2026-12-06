@@ -1,0 +1,53 @@
+#pragma once
+
+#include "simulation/type/GpuSimulationResources.hpp"
+#include "world/type/SimulationWorldState.hpp"
+
+#include <SDL3/SDL_gpu.h>
+#include <cstdint>
+#include <glm/vec3.hpp>
+#include <glm/vec4.hpp>
+
+namespace derivean::render::simulation {
+
+// Executes race-free V-cycle two-way AMR coupling with conservative exterior-ring reflux (Berger & Colella 1989).
+void dispatchTwoWaySurfaceCoupling(
+    SDL_GPUCommandBuffer* commandBuffer,
+    const GpuSimulationResources& resources
+) noexcept;
+
+// Executes substepped 4-domain surface shallow-continuum finite-volume steps followed by V-cycle coupling.
+void dispatchSurfacePhysicsSubsteps(
+    SDL_GPUCommandBuffer* commandBuffer,
+    GpuSimulationResources& resources,
+    const engine::world::SimulationWorldState& worldState,
+    double stepDeltaSeconds
+) noexcept;
+
+// Executes coordinate-preserving non-wrapping shift across all 4 domains + boundary ledger accounting.
+void dispatchSurfaceShift(
+    SDL_GPUCommandBuffer* commandBuffer,
+    GpuSimulationResources& resources,
+    double shiftDeltaEastMeters,
+    double shiftDeltaNorthMeters,
+    const glm::vec4& planetFallbackState
+) noexcept;
+
+// Executes closed-form Stefan-Boltzmann radiative cooling across all 1,048,576 surface columns.
+void dispatchSurfaceRadiativeCoolingPass(
+    SDL_GPUCommandBuffer* commandBuffer,
+    const GpuSimulationResources& resources,
+    const engine::world::SimulationWorldState& worldState,
+    double jumpDeltaSeconds
+) noexcept;
+
+// Executes the 1-thread GPU raymarch crosshair & player-foot elevation probe using exact sub-cell remainders.
+void dispatchSurfaceRaymarchProbe(
+    SDL_GPUCommandBuffer* commandBuffer,
+    const GpuSimulationResources& resources,
+    const engine::world::SimulationWorldState& worldState,
+    const glm::vec3& cameraRayOriginMeters,
+    const glm::vec3& cameraRayDirectionUnit
+) noexcept;
+
+} // namespace derivean::render::simulation

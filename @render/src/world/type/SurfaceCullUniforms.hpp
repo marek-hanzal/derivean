@@ -12,6 +12,8 @@ struct SurfaceCullUniforms {
     glm::vec4 domainReferenceDepthsMeters{4.0f, 16.0f, 64.0f, 256.0f};
     glm::vec4 domainQuantizationMeters{0.0078125f, 0.0625f, 0.125f, 0.25f};
     glm::vec4 domainSealDropsMeters{2.0f, 8.0f, 32.0f, 128.0f};
+    glm::vec4 domainRemainderEastMeters{0.0f, 0.0f, 0.0f, 0.0f};
+    glm::vec4 domainRemainderNorthMeters{0.0f, 0.0f, 0.0f, 0.0f};
     glm::vec4 cameraPositionAndPlanetRadius{0.0f, 2.0f, 0.0f, 6371000.0f};
     std::uint32_t maximumQuadCapacity = 2000000U;
     std::uint32_t reservedPadding0 = 0U;

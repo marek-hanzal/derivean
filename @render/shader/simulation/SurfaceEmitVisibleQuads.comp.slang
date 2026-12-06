@@ -17,6 +17,8 @@ struct SurfaceCullUniforms {
     float4 domainReferenceDepthsMeters;
     float4 domainQuantizationMeters;
     float4 domainSealDropsMeters;
+    float4 domainRemainderEastMeters;
+    float4 domainRemainderNorthMeters;
     float4 cameraPositionAndPlanetRadius;
     uint maximumQuadCapacity;
     uint reservedPadding0;
@@ -66,8 +68,10 @@ float computeQuantizedCurvedHeight(
     const float quantizedOffset = floor(rawElevationOffset / verticalQuantizationMeters) * verticalQuantizationMeters;
 
     const float halfSpanMeters = 256.0 * cellSpacingMeters;
-    const float centerEastMeters = (float(clampedEast) + 0.5) * cellSpacingMeters - halfSpanMeters;
-    const float centerNorthMeters = (float(clampedNorth) + 0.5) * cellSpacingMeters - halfSpanMeters;
+    const float centerEastMeters =
+        (float(clampedEast) + 0.5) * cellSpacingMeters - halfSpanMeters - uniforms.domainRemainderEastMeters[domainIndex];
+    const float centerNorthMeters =
+        (float(clampedNorth) + 0.5) * cellSpacingMeters - halfSpanMeters - uniforms.domainRemainderNorthMeters[domainIndex];
 
     temperatureKelvinOut = state.depthMomentumTemperature.w;
     gpuMaterialIndexOut = state.substrateAndMaterial.y;
@@ -96,9 +100,11 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
     const float planetRadiusMeters = uniforms.cameraPositionAndPlanetRadius.w;
 
     const float halfSpanMeters = 256.0 * cellSpacingMeters;
-    const float minimumEastMeters = float(eastCell) * cellSpacingMeters - halfSpanMeters;
+    const float minimumEastMeters =
+        float(eastCell) * cellSpacingMeters - halfSpanMeters - uniforms.domainRemainderEastMeters[domainIndex];
     const float maximumEastMeters = minimumEastMeters + cellSpacingMeters;
-    const float minimumNorthMeters = float(northCell) * cellSpacingMeters - halfSpanMeters;
+    const float minimumNorthMeters =
+        float(northCell) * cellSpacingMeters - halfSpanMeters - uniforms.domainRemainderNorthMeters[domainIndex];
     const float maximumNorthMeters = minimumNorthMeters + cellSpacingMeters;
     const float minimumWorldSouthMeters = -maximumNorthMeters;
     const float maximumWorldSouthMeters = -minimumNorthMeters;

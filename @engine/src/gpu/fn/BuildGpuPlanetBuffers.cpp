@@ -1,0 +1,158 @@
+#include "gpu/fn/BuildGpuInitialBuffers.hpp"
+
+#include "material/fn/MaterialCatalog.hpp"
+
+namespace derivean::engine::gpu {
+
+std::vector<GpuPlanetEdgeGeometry> buildGpuPlanetEdgeGeometry(
+    const simulation::sphere::VoronoiSphereGrid& planetGrid
+) {
+    std::vector<GpuPlanetEdgeGeometry> gpuEdges;
+    gpuEdges.resize(planetGrid.edges.size());
+    for (std::size_t edgeIndex = 0; edgeIndex < planetGrid.edges.size(); ++edgeIndex) {
+        const auto& edge = planetGrid.edges[edgeIndex];
+        gpuEdges[edgeIndex] = GpuPlanetEdgeGeometry{
+            edge.firstCellIndex,
+            edge.secondCellIndex,
+            static_cast<float>(edge.edgeLengthMeters),
+            static_cast<float>(edge.centerDistanceMeters),
+            static_cast<float>(edge.outwardTangentFromFirst.coordinateX),
+            static_cast<float>(edge.outwardTangentFromFirst.coordinateY),
+            static_cast<float>(edge.outwardTangentFromFirst.coordinateZ),
+            0.0f,
+            static_cast<float>(edge.outwardTangentFromSecond.coordinateX),
+            static_cast<float>(edge.outwardTangentFromSecond.coordinateY),
+            static_cast<float>(edge.outwardTangentFromSecond.coordinateZ),
+            0.0f,
+        };
+    }
+    return gpuEdges;
+}
+
+std::vector<GpuPlanetCellTopology> buildGpuPlanetCellTopology(
+    const simulation::sphere::VoronoiSphereGrid& planetGrid,
+    const simulation::planet::PlanetConfiguration& planetConfiguration
+) {
+    std::vector<GpuPlanetCellTopology> topologies;
+    topologies.resize(planetGrid.totalCellCount);
+    for (std::uint32_t cellIndex = 0; cellIndex < planetGrid.totalCellCount; ++cellIndex) {
+        const auto& direction = planetGrid.cellDirections[cellIndex];
+        const auto& incidentEdges = planetGrid.cellIncidentEdgeIndices[cellIndex];
+        const auto& incidentSigns = planetGrid.cellIncidentEdgeSigns[cellIndex];
+        const std::uint8_t vertexCount = planetGrid.cellPolygonVertexCounts[cellIndex];
+
+        topologies[cellIndex] = GpuPlanetCellTopology{
+            static_cast<float>(direction.coordinateX),
+            static_cast<float>(direction.coordinateY),
+            static_cast<float>(direction.coordinateZ),
+            static_cast<float>(planetGrid.cellInverseAreasPerSquareMeter[cellIndex]),
+            static_cast<float>(planetGrid.cellAreasSquareMeters[cellIndex]),
+            static_cast<float>(planetConfiguration.referenceFluidDepthMeters),
+            static_cast<float>(vertexCount),
+            0.0f,
+            incidentEdges[0],
+            incidentEdges[1],
+            incidentEdges[2],
+            incidentEdges[3],
+            incidentEdges[4],
+            incidentEdges[5],
+            static_cast<std::uint32_t>(vertexCount),
+            0U,
+            static_cast<float>(incidentSigns[0]),
+            static_cast<float>(incidentSigns[1]),
+            static_cast<float>(incidentSigns[2]),
+            static_cast<float>(incidentSigns[3]),
+            static_cast<float>(incidentSigns[4]),
+            static_cast<float>(incidentSigns[5]),
+            0.0f,
+            0.0f,
+        };
+    }
+    return topologies;
+}
+
+std::vector<GpuPlanetCellState> buildGpuPlanetInitialCellStates(
+    const simulation::planet::PlanetState& planetState
+) {
+    const std::size_t cellCount = planetState.fluidDepthMeters.size();
+    const float gpuMaterialIndex =
+        static_cast<float>(simulation::material::computeGpuMaterialTableIndex(planetState.primaryFluidMaterial));
+    std::vector<GpuPlanetCellState> states(cellCount);
+    for (std::size_t cellIndex = 0; cellIndex < cellCount; ++cellIndex) {
+        const float cumulativeRadiated =
+            (cellIndex < planetState.cumulativeRadiatedDepthTemperature.size())
+                ? static_cast<float>(planetState.cumulativeRadiatedDepthTemperature[cellIndex])
+                : 0.0f;
+        const float outgoingFlux =
+            (cellIndex < planetState.outgoingLongwaveFluxWattsPerSquareMeter.size())
+                ? static_cast<float>(planetState.outgoingLongwaveFluxWattsPerSquareMeter[cellIndex])
+                : 0.0f;
+        states[cellIndex] = GpuPlanetCellState{
+            static_cast<float>(planetState.fluidDepthMeters[cellIndex]),
+            static_cast<float>(planetState.momentumComponentX[cellIndex]),
+            static_cast<float>(planetState.momentumComponentY[cellIndex]),
+            static_cast<float>(planetState.momentumComponentZ[cellIndex]),
+            static_cast<float>(planetState.depthTemperatureProduct[cellIndex]),
+            static_cast<float>(planetState.temperatureKelvin[cellIndex]),
+            static_cast<float>(planetState.depthRateMetersPerSecond[cellIndex]),
+            static_cast<float>(planetState.temperatureRateKelvinPerSecond[cellIndex]),
+            static_cast<float>(planetState.bedrockElevationMeters[cellIndex]),
+            0.0f,
+            gpuMaterialIndex,
+            0.0f,
+            cumulativeRadiated,
+            outgoingFlux,
+            0.0f,
+            0.0f,
+        };
+    }
+    return states;
+}
+
+std::vector<GpuPlanetGlobeVertex> buildGpuPlanetGlobeVertices(
+    const simulation::sphere::VoronoiSphereGrid& planetGrid
+) {
+    std::vector<GpuPlanetGlobeVertex> vertices;
+    vertices.reserve(static_cast<std::size_t>(planetGrid.totalCellCount) * 18U);
+
+    for (std::uint32_t cellIndex = 0; cellIndex < planetGrid.totalCellCount; ++cellIndex) {
+        const std::uint8_t vertexCount = planetGrid.cellPolygonVertexCounts[cellIndex];
+        const auto& corners = planetGrid.cellPolygonCornerDirections[cellIndex];
+        const auto& center = planetGrid.cellDirections[cellIndex];
+
+        const float normalX = static_cast<float>(center.coordinateX);
+        const float normalY = static_cast<float>(center.coordinateY);
+        const float normalZ = static_cast<float>(center.coordinateZ);
+
+        for (std::uint8_t cornerSlot = 0; cornerSlot < vertexCount; ++cornerSlot) {
+            const std::uint8_t nextSlot = static_cast<std::uint8_t>((cornerSlot + 1U) % vertexCount);
+            const auto& firstCorner = corners[cornerSlot];
+            const auto& secondCorner = corners[nextSlot];
+
+            vertices.push_back(GpuPlanetGlobeVertex{normalX, normalY, normalZ, 0.5f, normalX, normalY, normalZ, cellIndex});
+            vertices.push_back(GpuPlanetGlobeVertex{
+                static_cast<float>(firstCorner.coordinateX),
+                static_cast<float>(firstCorner.coordinateY),
+                static_cast<float>(firstCorner.coordinateZ),
+                0.0f,
+                normalX,
+                normalY,
+                normalZ,
+                cellIndex,
+            });
+            vertices.push_back(GpuPlanetGlobeVertex{
+                static_cast<float>(secondCorner.coordinateX),
+                static_cast<float>(secondCorner.coordinateY),
+                static_cast<float>(secondCorner.coordinateZ),
+                0.0f,
+                normalX,
+                normalY,
+                normalZ,
+                cellIndex,
+            });
+        }
+    }
+    return vertices;
+}
+
+} // namespace derivean::engine::gpu

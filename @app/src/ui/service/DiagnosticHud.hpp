@@ -56,7 +56,6 @@ private:
 
     void attachTimeJumpButton(const char* elementIdentifier, double jumpDurationSeconds);
     bool isHoveringInteractiveElement() const noexcept;
-    void setElementText(const char* elementIdentifier, const char* textValue);
 
     InterfaceSystemBackend systemBackend_;
     InterfaceFileBackend fileBackend_;

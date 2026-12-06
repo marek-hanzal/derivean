@@ -1,0 +1,69 @@
+#pragma once
+
+#include "gpu/constant/GpuSurfaceDomainConstants.hpp"
+#include "gpu/type/GpuPlanetCellState.hpp"
+#include "gpu/type/GpuSurfaceProbeResult.hpp"
+
+#include <SDL3/SDL_gpu.h>
+#include <array>
+#include <cstdint>
+#include <vector>
+
+namespace derivean::render::simulation {
+
+// Plain POD handle container for GPU Compute pipelines, VRAM storage buffers, transfer staging buffers,
+// ping-pong indices, and async readback fences owned by GpuSimulationEngine.
+struct GpuSimulationResources {
+    SDL_GPUDevice* gpuDevice = nullptr;
+
+    SDL_GPUComputePipeline* planetEdgeFluxPipeline = nullptr;
+    SDL_GPUComputePipeline* planetCellUpdatePipeline = nullptr;
+    SDL_GPUComputePipeline* planetRadiativeJumpPipeline = nullptr;
+    SDL_GPUComputePipeline* surfaceFluidStepPipeline = nullptr;
+    SDL_GPUComputePipeline* surfaceRadiativeJumpPipeline = nullptr;
+    SDL_GPUComputePipeline* surfaceFluidCouplePipeline = nullptr;
+    SDL_GPUComputePipeline* surfaceCouplingRefluxPipeline = nullptr;
+    SDL_GPUComputePipeline* surfaceFluidShiftPipeline = nullptr;
+    SDL_GPUComputePipeline* surfaceLedgerAccumulatePipeline = nullptr;
+    SDL_GPUComputePipeline* surfaceProbePipeline = nullptr;
+
+    SDL_GPUBuffer* materialTableBuffer = nullptr;
+    SDL_GPUBuffer* planetEdgeBuffer = nullptr;
+    SDL_GPUBuffer* planetTopologyBuffer = nullptr;
+    SDL_GPUBuffer* planetGlobeVertexBuffer = nullptr;
+    SDL_GPUBuffer* planetEdgeFluxBuffer = nullptr;
+    std::array<SDL_GPUBuffer*, 2> planetCellStateBuffers{nullptr, nullptr};
+    std::array<SDL_GPUBuffer*, 2> surfaceCellStateBuffers{nullptr, nullptr};
+    SDL_GPUBuffer* groupFluxScratchBuffer = nullptr;
+    SDL_GPUBuffer* domainBoundaryLedgerBuffer = nullptr;
+    SDL_GPUBuffer* probeOutputBuffer = nullptr;
+
+    SDL_GPUTransferBuffer* planetUploadStagingBuffer = nullptr;
+    SDL_GPUTransferBuffer* surfaceUploadStagingBuffer = nullptr;
+    SDL_GPUTransferBuffer* ledgerUploadStagingBuffer = nullptr;
+    std::array<SDL_GPUTransferBuffer*, 2> probeDownloadBuffers{nullptr, nullptr};
+    SDL_GPUTransferBuffer* planetDownloadBuffer = nullptr;
+    SDL_GPUTransferBuffer* surfaceDownloadBuffer = nullptr;
+    SDL_GPUTransferBuffer* ledgerDownloadBuffer = nullptr;
+
+    SDL_GPUFence* pendingReadbackFence = nullptr;
+    bool pendingReadbackIncludesPlanetSnapshot = false;
+    bool lastDispatchedIncludedPlanetSnapshot = false;
+    std::uint32_t pendingProbeBufferIndex = 0U;
+    std::uint32_t nextProbeBufferIndex = 0U;
+
+    std::uint32_t planetCellCount = 0U;
+    std::uint32_t planetEdgeCount = 0U;
+    std::uint32_t planetGlobeVertexCount = 0U;
+    std::uint32_t activePlanetBufferIndex = 0U;
+    std::uint32_t activeSurfaceBufferIndex = 0U;
+    double lastPlanetStepDeltaSeconds = 0.016;
+
+    std::array<double, engine::gpu::gpuSurfaceDomainCount> domainShiftRemainderEastMeters{0.0, 0.0, 0.0, 0.0};
+    std::array<double, engine::gpu::gpuSurfaceDomainCount> domainShiftRemainderNorthMeters{0.0, 0.0, 0.0, 0.0};
+
+    engine::gpu::GpuSurfaceProbeResult latestProbeResult{};
+    std::vector<engine::gpu::GpuPlanetCellState> planetReadbackScratch;
+};
+
+} // namespace derivean::render::simulation

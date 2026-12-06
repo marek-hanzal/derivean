@@ -1,0 +1,33 @@
+#pragma once
+
+#include "material/type/MaterialIdentifier.hpp"
+#include "voxel/type/SurfaceAnchor.hpp"
+
+#include <cstdint>
+#include <glm/vec4.hpp>
+#include <vector>
+
+namespace derivean::render::simulation {
+
+// Single kinematic shift recorded for a surface region at a specific committed timeline index.
+struct RecordedSurfaceShift {
+    std::uint64_t eventIndex = 0ULL;
+    double deltaEastMeters = 0.0;
+    double deltaNorthMeters = 0.0;
+    glm::vec4 planetFallbackState{0.0f, 2250.0f, 83.0f, 0.0f};
+};
+
+// Compact (~160 B) deterministic origin + shift journal retained for every visited region so even after
+// hot 50 MB RAM LRU cache eviction, returning to any visited site reconstructs its exact state bit-identically.
+struct VisitedSurfaceRegionHistory {
+    engine::voxel::SurfaceAnchor currentAnchor{};
+    engine::voxel::SurfaceAnchor creationAnchor{};
+    std::uint64_t creationEventIndex = 0ULL;
+    double creationElapsedTimeSeconds = 0.0;
+    double creationAnchorTemperatureKelvin = 2250.0;
+    derivean::simulation::material::MaterialIdentifier creationPrimaryMaterial =
+        derivean::simulation::material::MaterialIdentifier::SilicateMagma;
+    std::vector<RecordedSurfaceShift> appliedShifts;
+};
+
+} // namespace derivean::render::simulation

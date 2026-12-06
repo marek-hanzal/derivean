@@ -17,6 +17,8 @@ struct ProbeUniforms {
     float4 domainSpacingsMeters;
     float4 domainReferenceDepthsMeters;
     float4 playerPositionAndPadding;
+    float4 domainRemainderEastMeters;
+    float4 domainRemainderNorthMeters;
 };
 
 #ifdef DERIVEAN_DXIL
@@ -33,10 +35,14 @@ static const uint kDomainDimension = 512u;
 static const uint kCellsPerDomain = 512u * 512u;
 
 uint selectDomainForOffset(float eastMeters, float northMeters) {
-    const float maximumOffsetMeters = max(abs(eastMeters), abs(northMeters));
-    if (maximumOffsetMeters < 32.0) return 0u;
-    if (maximumOffsetMeters < 256.0) return 1u;
-    if (maximumOffsetMeters < 2048.0) return 2u;
+    for (uint domainIndex = 0u; domainIndex < 3u; ++domainIndex) {
+        const float halfSpanMeters = 256.0 * uniforms.domainSpacingsMeters[domainIndex];
+        const float shiftedEastMeters = eastMeters + uniforms.domainRemainderEastMeters[domainIndex];
+        const float shiftedNorthMeters = northMeters + uniforms.domainRemainderNorthMeters[domainIndex];
+        if (abs(shiftedEastMeters) < halfSpanMeters && abs(shiftedNorthMeters) < halfSpanMeters) {
+            return domainIndex;
+        }
+    }
     return 3u;
 }
 
@@ -44,8 +50,10 @@ SurfaceCellState fetchSurfaceState(float eastMeters, float northMeters, out uint
     chosenDomain = selectDomainForOffset(eastMeters, northMeters);
     const float cellSpacingMeters = uniforms.domainSpacingsMeters[chosenDomain];
     const float halfSpanMeters = 256.0 * cellSpacingMeters;
-    const int eastCell = clamp(int(floor((eastMeters + halfSpanMeters) / cellSpacingMeters)), 0, 511);
-    const int northCell = clamp(int(floor((northMeters + halfSpanMeters) / cellSpacingMeters)), 0, 511);
+    const float shiftedEastMeters = eastMeters + uniforms.domainRemainderEastMeters[chosenDomain];
+    const float shiftedNorthMeters = northMeters + uniforms.domainRemainderNorthMeters[chosenDomain];
+    const int eastCell = clamp(int(floor((shiftedEastMeters + halfSpanMeters) / cellSpacingMeters)), 0, 511);
+    const int northCell = clamp(int(floor((shiftedNorthMeters + halfSpanMeters) / cellSpacingMeters)), 0, 511);
     const uint flatIndex = chosenDomain * kCellsPerDomain + uint(northCell) * kDomainDimension + uint(eastCell);
     return surfaceStates[flatIndex];
 }

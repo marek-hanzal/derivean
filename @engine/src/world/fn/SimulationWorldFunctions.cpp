@@ -90,7 +90,10 @@ void landAtPlanetDirection(
     const simulation::math::Vector3Double& unitDirection
 ) {
     const simulation::math::Vector3Double normalizedTarget = simulation::math::normalizeVector(unitDirection);
-    const voxel::SurfaceAnchor previousAnchor = worldState.surfaceAnchor;
+    const voxel::SurfaceAnchor previousAnchor =
+        worldState.pendingSurfaceTransition.pendingRegionSwitch
+            ? worldState.pendingSurfaceTransition.previousAnchor
+            : worldState.surfaceAnchor;
     const double cosineAngle = std::clamp(
         simulation::math::computeDotProduct(previousAnchor.anchorDirection, normalizedTarget),
         -1.0,
@@ -99,17 +102,21 @@ void landAtPlanetDirection(
     const double greatCircleMeters =
         std::acos(cosineAngle) * worldState.planetConfiguration.planetRadiusMeters;
 
-    worldState.activeViewMode = camera::ViewMode::SurfaceVoxels;
     worldState.cameraState.surfacePitchRadians = -0.14f;
+    worldState.cameraState.surfacePositionMeters =
+        glm::vec3{0.0f, worldState.cameraState.eyeHeightAboveSurfaceMeters, 0.0f};
 
     // Case 1: Re-landing at the same committed spot preserves live evolved GPU surface state untouched.
-    if (greatCircleMeters < 1.0) {
-        worldState.cameraState.surfacePositionMeters =
-            glm::vec3{0.0f, worldState.cameraState.eyeHeightAboveSurfaceMeters, 0.0f};
+    if (greatCircleMeters < 1.0 &&
+        !worldState.pendingSurfaceTransition.pendingRegionSwitch &&
+        !worldState.pendingSurfaceTransition.isReplayInProgress) {
+        worldState.activeViewMode = camera::ViewMode::SurfaceVoxels;
         return;
     }
 
-    // Case 2: Target lies inside the active 32.8 km live GPU surface footprint -> shift without resetting.
+    // Case 2: Any new planetary landing (nearby or distant) goes through the region transition manager so
+    // the departing site's live fine detail is ALWAYS cached before shifting or switching, and any catch-up
+    // replay is budgeted across frames before publishing SurfaceVoxels.
     const simulation::math::Vector3Double chordDifference =
         simulation::math::subtractVectors(normalizedTarget, previousAnchor.anchorDirection);
     const double deltaEastMeters =
@@ -119,29 +126,22 @@ void landAtPlanetDirection(
         simulation::math::computeDotProduct(chordDifference, previousAnchor.northAxis) *
         worldState.planetConfiguration.planetRadiusMeters;
     constexpr double liveShiftRadiusMeters = 12000.0;
-    if (greatCircleMeters < liveShiftRadiusMeters &&
+    const bool isNearbyFootprintShift =
+        greatCircleMeters < liveShiftRadiusMeters &&
         std::abs(deltaEastMeters) < liveShiftRadiusMeters &&
-        std::abs(deltaNorthMeters) < liveShiftRadiusMeters) {
-        worldState.surfaceAnchor = voxel::buildSurfaceAnchorAtDirection(worldState.planetGrid, normalizedTarget);
-        worldState.pendingGpuShiftEastMeters += deltaEastMeters;
-        worldState.pendingGpuShiftNorthMeters += deltaNorthMeters;
-        worldState.cameraState.surfacePositionMeters =
-            glm::vec3{0.0f, worldState.cameraState.eyeHeightAboveSurfaceMeters, 0.0f};
-        return;
-    }
+        std::abs(deltaNorthMeters) < liveShiftRadiusMeters;
 
-    // Case 3: Distant region on the planet -> cache departing live GPU region and restore/catch-up or
-    // initialize target from the live GPU planet state at current simulation time.
     const voxel::SurfaceAnchor targetAnchor =
         voxel::buildSurfaceAnchorAtDirection(worldState.planetGrid, normalizedTarget);
     if (!worldState.pendingSurfaceTransition.pendingRegionSwitch) {
         worldState.pendingSurfaceTransition.previousAnchor = previousAnchor;
     }
     worldState.pendingSurfaceTransition.targetAnchor = targetAnchor;
+    worldState.pendingSurfaceTransition.isNearbyFootprintShift = isNearbyFootprintShift;
+    worldState.pendingSurfaceTransition.nearbyDeltaEastMeters = isNearbyFootprintShift ? deltaEastMeters : 0.0;
+    worldState.pendingSurfaceTransition.nearbyDeltaNorthMeters = isNearbyFootprintShift ? deltaNorthMeters : 0.0;
     worldState.pendingSurfaceTransition.pendingRegionSwitch = true;
     worldState.surfaceAnchor = targetAnchor;
-    worldState.cameraState.surfacePositionMeters =
-        glm::vec3{0.0f, worldState.cameraState.eyeHeightAboveSurfaceMeters, 0.0f};
     worldState.pendingGpuShiftEastMeters = 0.0;
     worldState.pendingGpuShiftNorthMeters = 0.0;
 }
@@ -230,6 +230,10 @@ FrameDiagnosticReport buildFrameDiagnosticReport(
     report.activeViewMode = worldState.activeViewMode;
     report.isSimulationPaused = worldState.isSimulationPaused;
     report.isWalkModeEnabled = worldState.cameraState.isWalkModeEnabled;
+    report.isLandingTransitionInProgress =
+        worldState.pendingSurfaceTransition.pendingRegionSwitch ||
+        worldState.pendingSurfaceTransition.isReplayInProgress;
+    report.landingTransitionProgressFraction = worldState.pendingSurfaceTransition.replayProgressFraction;
     report.frameRateFramesPerSecond = frameRateFramesPerSecond;
     report.gpuDispatchMilliseconds = worldState.lastGpuDispatchMilliseconds;
     report.gpuPlanetCellCount = worldState.planetGrid.totalCellCount;

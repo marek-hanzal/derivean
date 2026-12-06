@@ -1,0 +1,206 @@
+#include "ui/fn/ApplyHudTelemetry.hpp"
+
+#include "material/fn/MaterialCatalog.hpp"
+
+#include <RmlUi/Core/Element.h>
+#include <cstdio>
+
+namespace derivean::application::ui {
+
+namespace {
+
+constexpr double kSecondsPerDay = 86400.0;
+constexpr double kSecondsPerJulianYear = 365.25 * 86400.0;
+
+void setDocumentElementText(Rml::ElementDocument& document, const char* elementIdentifier, const char* textValue) {
+    if (Rml::Element* element = document.GetElementById(elementIdentifier)) {
+        element->SetInnerRML(textValue);
+    }
+}
+
+} // namespace
+
+void applyTelemetryReportToDocument(
+    Rml::ElementDocument& document,
+    const engine::world::FrameDiagnosticReport& report
+) {
+    char formattedText[192]{};
+
+    if (report.isLandingTransitionInProgress) {
+        std::snprintf(
+            formattedText,
+            sizeof(formattedText),
+            "Landing Catch-up (%.0f%%)",
+            report.landingTransitionProgressFraction * 100.0
+        );
+        setDocumentElementText(document, "view-badge", formattedText);
+    } else if (report.activeViewMode == engine::camera::ViewMode::SurfaceVoxels) {
+        setDocumentElementText(
+            document,
+            "view-badge",
+            report.isWalkModeEnabled ? "Planet Surface · Walk" : "Planet Surface · Fly"
+        );
+    } else {
+        setDocumentElementText(document, "view-badge", "Orbital Planet Globe (Click to Land)");
+    }
+
+    const double elapsedSeconds = report.planetDiagnostics.elapsedTimeSeconds;
+    const char* clockStatus = report.isSimulationPaused ? "[PAUSED]" : "[LIVE]";
+    if (elapsedSeconds >= kSecondsPerJulianYear) {
+        std::snprintf(formattedText, sizeof(formattedText), "%s t = %.2f y", clockStatus, elapsedSeconds / kSecondsPerJulianYear);
+    } else if (elapsedSeconds >= kSecondsPerDay) {
+        std::snprintf(formattedText, sizeof(formattedText), "%s t = %.2f d", clockStatus, elapsedSeconds / kSecondsPerDay);
+    } else {
+        std::snprintf(formattedText, sizeof(formattedText), "%s t = %.1f s", clockStatus, elapsedSeconds);
+    }
+    setDocumentElementText(document, "time-badge", formattedText);
+
+    std::snprintf(formattedText, sizeof(formattedText), "%.0f FPS · GPU %.2f ms",
+                  report.frameRateFramesPerSecond, report.gpuDispatchMilliseconds);
+    setDocumentElementText(document, "performance-badge", formattedText);
+
+    std::snprintf(formattedText, sizeof(formattedText), "%.4e kg", report.planetDiagnostics.totalFluidMassKilograms);
+    setDocumentElementText(document, "global-mass", formattedText);
+    std::snprintf(formattedText, sizeof(formattedText), "%+.2e", report.planetDiagnostics.relativeMassDrift);
+    setDocumentElementText(document, "global-mass-drift", formattedText);
+
+    std::snprintf(formattedText, sizeof(formattedText), "%.4e J", report.planetDiagnostics.totalThermalEnergyJoules);
+    setDocumentElementText(document, "global-thermal", formattedText);
+    std::snprintf(formattedText, sizeof(formattedText), "%.4e J", report.planetDiagnostics.totalRadiatedEnergyJoules);
+    setDocumentElementText(document, "global-radiated-energy", formattedText);
+    std::snprintf(formattedText, sizeof(formattedText), "%.3e W", report.planetDiagnostics.instantaneousRadiatedPowerWatts);
+    setDocumentElementText(document, "global-radiated-power", formattedText);
+    std::snprintf(formattedText, sizeof(formattedText), "%+.2e", report.planetDiagnostics.relativeEnergyBudgetDrift);
+    setDocumentElementText(document, "global-thermal-drift", formattedText);
+
+    std::snprintf(formattedText, sizeof(formattedText), "%.4e J", report.planetDiagnostics.totalMechanicalEnergyJoules);
+    setDocumentElementText(document, "global-mechanical", formattedText);
+
+    std::snprintf(formattedText, sizeof(formattedText), "%.1f / %.1f / %.1f m",
+                  report.planetDiagnostics.minimumDepthMeters,
+                  report.planetDiagnostics.meanDepthMeters,
+                  report.planetDiagnostics.maximumDepthMeters);
+    setDocumentElementText(document, "global-depth-range", formattedText);
+
+    std::snprintf(formattedText, sizeof(formattedText), "%.0f / %.0f / %.0f K",
+                  report.planetDiagnostics.minimumTemperatureKelvin,
+                  report.planetDiagnostics.meanTemperatureKelvin,
+                  report.planetDiagnostics.maximumTemperatureKelvin);
+    setDocumentElementText(document, "global-temperature-range", formattedText);
+
+    std::snprintf(formattedText, sizeof(formattedText), "%.3f m/s · %.3f",
+                  report.planetDiagnostics.maximumFlowSpeedMetersPerSecond,
+                  report.planetDiagnostics.courantFriedrichsLewyNumber);
+    setDocumentElementText(document, "global-flow-courant", formattedText);
+
+    std::snprintf(formattedText, sizeof(formattedText), "lat %+.2f, lon %+.2f (cell %u)",
+                  report.landedAnchor.latitudeDegrees,
+                  report.landedAnchor.longitudeDegrees,
+                  report.landedAnchor.hostingPlanetCellIndex);
+    setDocumentElementText(document, "anchor-coordinates", formattedText);
+
+    std::snprintf(formattedText, sizeof(formattedText), "%u globe + %u surface",
+                  report.gpuPlanetCellCount, report.gpuSurfaceCellCount);
+    setDocumentElementText(document, "gpu-compute-grid", formattedText);
+
+    std::snprintf(formattedText, sizeof(formattedText), "%u P-core · %u E-core",
+                  report.performanceCoreWorkerCount, report.efficiencyCoreWorkerCount);
+    setDocumentElementText(document, "cpu-thread-pools", formattedText);
+
+    if (Rml::Element* crosshairElement = document.GetElementById("crosshair")) {
+        crosshairElement->SetProperty(
+            "display",
+            report.activeViewMode == engine::camera::ViewMode::SurfaceVoxels ? "block" : "none"
+        );
+    }
+
+    if (report.activeViewMode == engine::camera::ViewMode::SurfaceVoxels) {
+        setDocumentElementText(document, "inspector-heading", "SURFACE CONTINUUM INSPECTOR (CROSSHAIR)");
+        const auto& sample = report.inspectedVoxelColumn;
+        if (sample.hasValidHit) {
+            std::snprintf(formattedText, sizeof(formattedText), "E %+.1f m, N %+.1f m",
+                          sample.localEastMeters, sample.localNorthMeters);
+            setDocumentElementText(document, "inspect-location", formattedText);
+
+            const auto properties = simulation::material::getMaterialProperties(sample.materialIdentifier);
+            const char* phaseTag = simulation::material::isMoltenMaterial(sample.materialIdentifier)
+                ? "Molten"
+                : (properties.phase == simulation::material::MaterialPhase::Liquid ? "Liquid" : "Solid");
+            std::snprintf(formattedText, sizeof(formattedText), "%.*s (%s)",
+                          static_cast<int>(properties.displayName.size()), properties.displayName.data(), phaseTag);
+            setDocumentElementText(document, "inspect-material", formattedText);
+
+            std::snprintf(formattedText, sizeof(formattedText), "voxel %+d + %u/16 (%.2f mm)",
+                          sample.integerVoxelTopIndex, sample.surfaceLayerSixteenths, sample.surfaceLayerMillimeters);
+            setDocumentElementText(document, "inspect-voxel-layer", formattedText);
+            std::snprintf(formattedText, sizeof(formattedText), "%.2f m (%+.3f m)",
+                          sample.fluidDepthMeters, sample.continuousSurfaceHeightMeters);
+            setDocumentElementText(document, "inspect-depth", formattedText);
+            std::snprintf(formattedText, sizeof(formattedText), "%+.4f m/s", sample.depthRateMetersPerSecond);
+            setDocumentElementText(document, "inspect-depth-rate", formattedText);
+            std::snprintf(formattedText, sizeof(formattedText), "%.2f K", sample.temperatureKelvin);
+            setDocumentElementText(document, "inspect-temperature", formattedText);
+            std::snprintf(formattedText, sizeof(formattedText), "%+.4e K/s", sample.temperatureRateKelvinPerSecond);
+            setDocumentElementText(document, "inspect-temperature-rate", formattedText);
+            std::snprintf(formattedText, sizeof(formattedText), "%.3e W/m^2", sample.outgoingLongwaveFluxWattsPerSquareMeter);
+            setDocumentElementText(document, "inspect-radiative-flux", formattedText);
+            std::snprintf(formattedText, sizeof(formattedText), "%.1f kg/m^3", sample.densityKilogramsPerCubicMeter);
+            setDocumentElementText(document, "inspect-density", formattedText);
+            std::snprintf(formattedText, sizeof(formattedText), "%.4f Pa*s", sample.viscosityPascalSeconds);
+            setDocumentElementText(document, "inspect-viscosity", formattedText);
+            std::snprintf(formattedText, sizeof(formattedText), "%+.2f / %+.2f / %.2f m/s",
+                          sample.flowEastMetersPerSecond, sample.flowNorthMetersPerSecond, sample.flowSpeedMetersPerSecond);
+            setDocumentElementText(document, "inspect-velocity", formattedText);
+        } else {
+            setDocumentElementText(document, "inspect-location", "Aim crosshair at surface");
+            setDocumentElementText(document, "inspect-material", "-");
+            setDocumentElementText(document, "inspect-voxel-layer", "-");
+            setDocumentElementText(document, "inspect-depth", "-");
+            setDocumentElementText(document, "inspect-depth-rate", "-");
+            setDocumentElementText(document, "inspect-temperature", "-");
+            setDocumentElementText(document, "inspect-temperature-rate", "-");
+            setDocumentElementText(document, "inspect-radiative-flux", "-");
+            setDocumentElementText(document, "inspect-density", "-");
+            setDocumentElementText(document, "inspect-viscosity", "-");
+            setDocumentElementText(document, "inspect-velocity", "-");
+        }
+    } else {
+        setDocumentElementText(document, "inspector-heading", "PLANET CELL INSPECTOR (CURSOR · CLICK TO LAND)");
+        if (report.hasInspectedPlanetCell) {
+            const auto& cell = report.inspectedPlanetCell;
+            std::snprintf(formattedText, sizeof(formattedText), "SCVT #%u (%u-gon) · %+.1f, %+.1f deg",
+                          cell.cellIndex, static_cast<unsigned int>(cell.polygonVertexCount), cell.latitudeDegrees, cell.longitudeDegrees);
+            setDocumentElementText(document, "inspect-location", formattedText);
+            const auto cellProperties = simulation::material::getMaterialProperties(cell.materialIdentifier);
+            const char* cellPhaseTag = simulation::material::isMoltenMaterial(cell.materialIdentifier)
+                ? "Molten Ocean" : "Global Continuum";
+            std::snprintf(formattedText, sizeof(formattedText), "%.*s (%s)",
+                          static_cast<int>(cellProperties.displayName.size()), cellProperties.displayName.data(), cellPhaseTag);
+            setDocumentElementText(document, "inspect-material", formattedText);
+            std::snprintf(formattedText, sizeof(formattedText), "area %.0f km^2", cell.cellAreaSquareMeters * 1.0e-6);
+            setDocumentElementText(document, "inspect-voxel-layer", formattedText);
+            std::snprintf(formattedText, sizeof(formattedText), "%.2f m (%+.2f m)",
+                          cell.fluidDepthMeters, cell.surfaceElevationOffsetMeters);
+            setDocumentElementText(document, "inspect-depth", formattedText);
+            std::snprintf(formattedText, sizeof(formattedText), "%+.3e m/s", cell.depthRateMetersPerSecond);
+            setDocumentElementText(document, "inspect-depth-rate", formattedText);
+            std::snprintf(formattedText, sizeof(formattedText), "%.2f K", cell.temperatureKelvin);
+            setDocumentElementText(document, "inspect-temperature", formattedText);
+            std::snprintf(formattedText, sizeof(formattedText), "%+.3e K/s", cell.temperatureRateKelvinPerSecond);
+            setDocumentElementText(document, "inspect-temperature-rate", formattedText);
+            std::snprintf(formattedText, sizeof(formattedText), "%.3e W/m^2", cell.outgoingLongwaveFluxWattsPerSquareMeter);
+            setDocumentElementText(document, "inspect-radiative-flux", formattedText);
+            std::snprintf(formattedText, sizeof(formattedText), "%.1f kg/m^3", cell.densityKilogramsPerCubicMeter);
+            setDocumentElementText(document, "inspect-density", formattedText);
+            std::snprintf(formattedText, sizeof(formattedText), "%.4f Pa*s", cell.viscosityPascalSeconds);
+            setDocumentElementText(document, "inspect-viscosity", formattedText);
+            std::snprintf(formattedText, sizeof(formattedText), "%+.2f / %+.2f / %.2f m/s",
+                          cell.flowEastMetersPerSecond, cell.flowNorthMetersPerSecond, cell.flowSpeedMetersPerSecond);
+            setDocumentElementText(document, "inspect-velocity", formattedText);
+        } else {
+            setDocumentElementText(document, "inspect-location", "Hover planet globe to inspect");
+        }
+    }
+}
+
+} // namespace derivean::application::ui

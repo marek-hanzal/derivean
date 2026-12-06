@@ -1,0 +1,81 @@
+#include "gpu/fn/BuildGpuInitialBuffers.hpp"
+
+#include "material/constant/ThermodynamicConstants.hpp"
+#include "material/fn/MaterialCatalog.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+
+namespace derivean::engine::gpu {
+
+namespace {
+
+float srgbChannelToLinear(std::uint32_t channelByte) noexcept {
+    const float normalized = static_cast<float>(channelByte) / 255.0f;
+    return std::pow(normalized, 2.2f);
+}
+
+GpuMaterialParameters packGpuMaterialEntry(simulation::material::MaterialIdentifier identifier) noexcept {
+    const auto properties = simulation::material::getMaterialProperties(identifier);
+    const double coulombTangent = simulation::material::computeCoulombFrictionTangent(identifier);
+
+    const std::uint32_t colorHex = properties.drySurfaceColorHex;
+    const float linearRed = srgbChannelToLinear((colorHex >> 16U) & 0xFFU);
+    const float linearGreen = srgbChannelToLinear((colorHex >> 8U) & 0xFFU);
+    const float linearBlue = srgbChannelToLinear(colorHex & 0xFFU);
+
+    const float vftAOrViscosity =
+        (properties.rheologyModel == simulation::material::RheologyModel::VogelFulcherTammannMelt)
+            ? static_cast<float>(properties.vogelFulcherConstantA)
+            : static_cast<float>(properties.referenceDynamicViscosityPascalSeconds);
+
+    const float minimumTemperature =
+        static_cast<float>(simulation::material::cosmicMicrowaveBackgroundTemperatureKelvin);
+    const float maximumTemperature = 3400.0f;
+    const double safeDensity = std::max(properties.referenceDensityKilogramsPerCubicMeter, 1.0);
+    const double safeSpecificHeat = std::max(properties.specificHeatCapacityJoulesPerKilogramKelvin, 1.0);
+
+    return GpuMaterialParameters{
+        static_cast<float>(properties.referenceDensityKilogramsPerCubicMeter),
+        static_cast<float>(1.0 / safeDensity),
+        static_cast<float>(properties.solidusTemperatureKelvin),
+        static_cast<float>(properties.liquidusTemperatureKelvin),
+        static_cast<float>(static_cast<std::uint32_t>(properties.rheologyModel)),
+        vftAOrViscosity,
+        static_cast<float>(properties.vogelFulcherConstantB),
+        static_cast<float>(properties.vogelFulcherConstantC),
+        static_cast<float>(properties.basalDragCoefficient),
+        static_cast<float>(coulombTangent),
+        minimumTemperature,
+        maximumTemperature,
+        linearRed,
+        linearGreen,
+        linearBlue,
+        static_cast<float>(properties.thermalEmissivity),
+        static_cast<float>(properties.specificHeatCapacityJoulesPerKilogramKelvin),
+        static_cast<float>(1.0 / (safeDensity * safeSpecificHeat)),
+        static_cast<float>(properties.thermalConductivityWattsPerMeterKelvin),
+        static_cast<float>(properties.latentHeatFusionJoulesPerKilogram),
+    };
+}
+
+} // namespace
+
+std::vector<GpuMaterialParameters> buildGpuMaterialParametersTable() {
+    std::vector<GpuMaterialParameters> table(simulation::material::gpuMaterialTableSlotCount);
+    const std::uint32_t baseCount =
+        static_cast<std::uint32_t>(simulation::material::MaterialIdentifier::BaseMaterialCount);
+    for (std::uint32_t baseIndex = 0U; baseIndex < simulation::material::maximumBaseMaterialSlots; ++baseIndex) {
+        const auto identifier =
+            (baseIndex < baseCount)
+                ? static_cast<simulation::material::MaterialIdentifier>(baseIndex)
+                : simulation::material::MaterialIdentifier::SilicateMagma;
+        table[baseIndex] = packGpuMaterialEntry(identifier);
+        table[baseIndex + simulation::material::maximumBaseMaterialSlots] =
+            packGpuMaterialEntry(simulation::material::makeMoltenMaterial(identifier));
+    }
+    return table;
+}
+
+} // namespace derivean::engine::gpu

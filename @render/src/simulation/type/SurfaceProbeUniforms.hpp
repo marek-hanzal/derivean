@@ -10,6 +10,8 @@ struct SurfaceProbeUniforms {
     glm::vec4 domainSpacingsMeters{0.125f, 1.0f, 8.0f, 64.0f};
     glm::vec4 domainReferenceDepthsMeters{4.0f, 16.0f, 64.0f, 256.0f};
     glm::vec4 playerPositionAndPadding{0.0f, 0.0f, 0.0f, 0.0f};
+    glm::vec4 domainRemainderEastMeters{0.0f, 0.0f, 0.0f, 0.0f};
+    glm::vec4 domainRemainderNorthMeters{0.0f, 0.0f, 0.0f, 0.0f};
 };
 
 } // namespace derivean::render::simulation

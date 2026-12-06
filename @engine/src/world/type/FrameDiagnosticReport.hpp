@@ -14,6 +14,8 @@ struct FrameDiagnosticReport {
     camera::ViewMode activeViewMode = camera::ViewMode::OrbitalGlobe;
     bool isSimulationPaused = false;
     bool isWalkModeEnabled = true;
+    bool isLandingTransitionInProgress = false;
+    double landingTransitionProgressFraction = 1.0;
 
     double frameRateFramesPerSecond = 0.0;
     double gpuDispatchMilliseconds = 0.0;

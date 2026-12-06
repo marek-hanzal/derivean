@@ -1,0 +1,177 @@
+#include "simulation/fn/PlanetComputeDispatch.hpp"
+
+#include "simulation/fn/ComputeGpuPlanetDiagnostics.hpp"
+#include "simulation/fn/GpuTransferOperations.hpp"
+#include "simulation/type/PlanetCellUpdateUniforms.hpp"
+#include "simulation/type/PlanetEdgeFluxUniforms.hpp"
+#include "simulation/type/RadiativeJumpUniforms.hpp"
+
+#include <algorithm>
+
+namespace derivean::render::simulation {
+
+void dispatchPlanetContinuumStep(
+    SDL_GPUCommandBuffer* commandBuffer,
+    GpuSimulationResources& resources,
+    const engine::world::SimulationWorldState& worldState,
+    double stepDeltaSeconds
+) noexcept {
+    if (resources.gpuDevice == nullptr || commandBuffer == nullptr || stepDeltaSeconds <= 0.0) {
+        return;
+    }
+
+    resources.lastPlanetStepDeltaSeconds = stepDeltaSeconds;
+
+    // Pass A: 122,880 orthogonal Voronoi-Delaunay edge fluxes.
+    {
+        SDL_GPUStorageBufferReadWriteBinding fluxBinding{resources.planetEdgeFluxBuffer, false};
+        SDL_GPUComputePass* fluxPass = SDL_BeginGPUComputePass(commandBuffer, nullptr, 0U, &fluxBinding, 1U);
+        SDL_BindGPUComputePipeline(fluxPass, resources.planetEdgeFluxPipeline);
+        SDL_GPUBuffer* readOnlyBuffers[2] = {
+            resources.planetEdgeBuffer,
+            resources.planetCellStateBuffers[resources.activePlanetBufferIndex],
+        };
+        SDL_BindGPUComputeStorageBuffers(fluxPass, 0U, readOnlyBuffers, 2U);
+
+        PlanetEdgeFluxUniforms edgeUniforms{};
+        edgeUniforms.edgeCount = resources.planetEdgeCount;
+        edgeUniforms.gravityMetersPerSecondSquared =
+            static_cast<float>(worldState.planetConfiguration.surfaceGravityMetersPerSecondSquared);
+        SDL_PushGPUComputeUniformData(commandBuffer, 0U, &edgeUniforms, sizeof(edgeUniforms));
+        SDL_DispatchGPUCompute(fluxPass, (resources.planetEdgeCount + 63U) / 64U, 1U, 1U);
+        SDL_EndGPUComputePass(fluxPass);
+    }
+
+    // Pass B: 40,962 SCVT cell updates + constitutive rheology + Stefan-Boltzmann radiative cooling.
+    {
+        const std::uint32_t nextPlanetIndex = 1U - resources.activePlanetBufferIndex;
+        SDL_GPUStorageBufferReadWriteBinding cellBinding{resources.planetCellStateBuffers[nextPlanetIndex], false};
+        SDL_GPUComputePass* cellPass = SDL_BeginGPUComputePass(commandBuffer, nullptr, 0U, &cellBinding, 1U);
+        SDL_BindGPUComputePipeline(cellPass, resources.planetCellUpdatePipeline);
+        SDL_GPUBuffer* readOnlyBuffers[5] = {
+            resources.planetTopologyBuffer,
+            resources.planetEdgeBuffer,
+            resources.planetCellStateBuffers[resources.activePlanetBufferIndex],
+            resources.planetEdgeFluxBuffer,
+            resources.materialTableBuffer,
+        };
+        SDL_BindGPUComputeStorageBuffers(cellPass, 0U, readOnlyBuffers, 5U);
+
+        PlanetCellUpdateUniforms cellUniforms{};
+        cellUniforms.cellCount = resources.planetCellCount;
+        cellUniforms.stepDeltaSeconds = static_cast<float>(stepDeltaSeconds);
+        cellUniforms.gravityMetersPerSecondSquared =
+            static_cast<float>(worldState.planetConfiguration.surfaceGravityMetersPerSecondSquared);
+        cellUniforms.minimumTurbulentDragCoefficient =
+            static_cast<float>(worldState.planetConfiguration.turbulentBasalDragCoefficient);
+        cellUniforms.spaceBackgroundTemperatureKelvin =
+            static_cast<float>(worldState.planetConfiguration.spaceBackgroundTemperatureKelvin);
+        cellUniforms.radiativeCoolingEnabledFlag =
+            worldState.planetConfiguration.enableRadiativeCoolingToSpace ? 1.0f : 0.0f;
+        SDL_PushGPUComputeUniformData(commandBuffer, 0U, &cellUniforms, sizeof(cellUniforms));
+        SDL_DispatchGPUCompute(cellPass, (resources.planetCellCount + 63U) / 64U, 1U, 1U);
+        SDL_EndGPUComputePass(cellPass);
+        resources.activePlanetBufferIndex = nextPlanetIndex;
+    }
+}
+
+void dispatchPlanetRadiativeCoolingPass(
+    SDL_GPUCommandBuffer* commandBuffer,
+    const GpuSimulationResources& resources,
+    const engine::world::SimulationWorldState& worldState,
+    double jumpDeltaSeconds
+) noexcept {
+    if (resources.gpuDevice == nullptr || commandBuffer == nullptr || jumpDeltaSeconds <= 0.0 ||
+        !worldState.planetConfiguration.enableRadiativeCoolingToSpace) {
+        return;
+    }
+
+    SDL_GPUStorageBufferReadWriteBinding planetBinding{
+        resources.planetCellStateBuffers[resources.activePlanetBufferIndex],
+        false,
+    };
+    SDL_GPUComputePass* jumpPass = SDL_BeginGPUComputePass(commandBuffer, nullptr, 0U, &planetBinding, 1U);
+    SDL_BindGPUComputePipeline(jumpPass, resources.planetRadiativeJumpPipeline);
+    SDL_GPUBuffer* materialBuffer = resources.materialTableBuffer;
+    SDL_BindGPUComputeStorageBuffers(jumpPass, 0U, &materialBuffer, 1U);
+
+    RadiativeJumpUniforms jumpUniforms{};
+    jumpUniforms.elementCount = resources.planetCellCount;
+    jumpUniforms.jumpDeltaSeconds = static_cast<float>(jumpDeltaSeconds);
+    jumpUniforms.spaceBackgroundTemperatureKelvin =
+        static_cast<float>(worldState.planetConfiguration.spaceBackgroundTemperatureKelvin);
+    jumpUniforms.thermalMixedLayerReferenceDepthMeters =
+        static_cast<float>(worldState.planetConfiguration.referenceFluidDepthMeters);
+    SDL_PushGPUComputeUniformData(commandBuffer, 0U, &jumpUniforms, sizeof(jumpUniforms));
+    SDL_DispatchGPUCompute(jumpPass, (resources.planetCellCount + 63U) / 64U, 1U, 1U);
+    SDL_EndGPUComputePass(jumpPass);
+}
+
+void applyPlanetSnapshotToWorldState(
+    const GpuSimulationResources& resources,
+    engine::world::SimulationWorldState& worldState,
+    std::span<const engine::gpu::GpuPlanetCellState> snapshot
+) {
+    const std::size_t cellCount = std::min<std::size_t>(snapshot.size(), worldState.planetGrid.totalCellCount);
+    auto& livePlanet = worldState.currentPlanetState;
+    livePlanet.elapsedTimeSeconds = worldState.elapsedSimulationSeconds;
+    livePlanet.completedStepCount = worldState.completedSimulationSteps;
+    if (livePlanet.cumulativeRadiatedDepthTemperature.size() < cellCount) {
+        livePlanet.cumulativeRadiatedDepthTemperature.resize(cellCount, 0.0);
+    }
+    if (livePlanet.outgoingLongwaveFluxWattsPerSquareMeter.size() < cellCount) {
+        livePlanet.outgoingLongwaveFluxWattsPerSquareMeter.resize(cellCount, 0.0);
+    }
+    for (std::size_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+        const engine::gpu::GpuPlanetCellState& gpuState = snapshot[cellIndex];
+        livePlanet.fluidDepthMeters[cellIndex] = static_cast<double>(gpuState.fluidDepthMeters);
+        livePlanet.bedrockElevationMeters[cellIndex] = static_cast<double>(gpuState.bedrockElevationMeters);
+        livePlanet.momentumComponentX[cellIndex] = static_cast<double>(gpuState.momentumComponentX);
+        livePlanet.momentumComponentY[cellIndex] = static_cast<double>(gpuState.momentumComponentY);
+        livePlanet.momentumComponentZ[cellIndex] = static_cast<double>(gpuState.momentumComponentZ);
+        livePlanet.depthTemperatureProduct[cellIndex] = static_cast<double>(gpuState.depthTemperatureProduct);
+        livePlanet.temperatureKelvin[cellIndex] = static_cast<double>(gpuState.temperatureKelvin);
+        livePlanet.depthRateMetersPerSecond[cellIndex] = static_cast<double>(gpuState.depthRateMetersPerSecond);
+        livePlanet.temperatureRateKelvinPerSecond[cellIndex] = static_cast<double>(gpuState.temperatureRateKelvinPerSecond);
+        livePlanet.cumulativeRadiatedDepthTemperature[cellIndex] =
+            static_cast<double>(gpuState.cumulativeRadiatedDepthTemperature);
+        livePlanet.outgoingLongwaveFluxWattsPerSquareMeter[cellIndex] =
+            static_cast<double>(gpuState.outgoingLongwaveFluxWattsPerSquareMeter);
+    }
+
+    worldState.lastSyncedPlanetTimeSeconds = worldState.elapsedSimulationSeconds;
+    worldState.latestPlanetDiagnostics = computeGpuPlanetDiagnostics(
+        worldState.planetGrid,
+        worldState.planetConfiguration,
+        snapshot,
+        worldState.initialPlanetState.initialTotalFluidMassKilograms,
+        worldState.initialPlanetState.initialTotalThermalEnergyJoules,
+        worldState.elapsedSimulationSeconds,
+        worldState.completedSimulationSteps,
+        resources.lastPlanetStepDeltaSeconds,
+        worldState.efficiencyThreadPool.get()
+    );
+    livePlanet.cumulativeRadiatedEnergyJoules = worldState.latestPlanetDiagnostics.totalRadiatedEnergyJoules;
+    livePlanet.lastInstantaneousRadiatedPowerWatts = worldState.latestPlanetDiagnostics.instantaneousRadiatedPowerWatts;
+}
+
+bool syncCurrentPlanetStateBlocking(
+    GpuSimulationResources& resources,
+    engine::world::SimulationWorldState& worldState
+) {
+    const std::uint32_t planetBytes =
+        resources.planetCellCount * static_cast<std::uint32_t>(sizeof(engine::gpu::GpuPlanetCellState));
+    if (!downloadBufferBlocking(
+            resources.gpuDevice,
+            resources.planetCellStateBuffers[resources.activePlanetBufferIndex],
+            resources.planetDownloadBuffer,
+            resources.planetReadbackScratch.data(),
+            planetBytes
+        )) {
+        return false;
+    }
+    applyPlanetSnapshotToWorldState(resources, worldState, resources.planetReadbackScratch);
+    return true;
+}
+
+} // namespace derivean::render::simulation

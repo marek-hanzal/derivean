@@ -1,0 +1,346 @@
+#include "simulation/fn/SurfaceComputeDispatch.hpp"
+
+#include "gpu/constant/GpuSurfaceDomainConstants.hpp"
+#include "simulation/type/RadiativeJumpUniforms.hpp"
+#include "simulation/type/SurfaceCouplingRefluxUniforms.hpp"
+#include "simulation/type/SurfaceCouplingUniforms.hpp"
+#include "simulation/type/SurfaceLedgerAccumulateUniforms.hpp"
+#include "simulation/type/SurfaceProbeUniforms.hpp"
+#include "simulation/type/SurfaceShiftUniforms.hpp"
+#include "simulation/type/SurfaceStepUniforms.hpp"
+
+#include <algorithm>
+#include <cmath>
+
+namespace derivean::render::simulation {
+
+namespace {
+
+constexpr std::uint32_t kGroupsPerDomain = 64U * 64U;
+constexpr std::uint32_t kHaloPerimeterGroupCount = 496U;
+
+void dispatchLedgerAccumulation(
+    SDL_GPUCommandBuffer* commandBuffer,
+    const GpuSimulationResources& resources,
+    std::uint32_t targetDomainIndex,
+    std::uint32_t scratchStartOffset,
+    std::uint32_t scratchEntryCount
+) noexcept {
+    SDL_GPUStorageBufferReadWriteBinding ledgerBinding{resources.domainBoundaryLedgerBuffer, false};
+    SDL_GPUComputePass* accumulatePass = SDL_BeginGPUComputePass(commandBuffer, nullptr, 0U, &ledgerBinding, 1U);
+    SDL_BindGPUComputePipeline(accumulatePass, resources.surfaceLedgerAccumulatePipeline);
+    SDL_GPUBuffer* scratchInput = resources.groupFluxScratchBuffer;
+    SDL_BindGPUComputeStorageBuffers(accumulatePass, 0U, &scratchInput, 1U);
+
+    SurfaceLedgerAccumulateUniforms accumulateUniforms{};
+    accumulateUniforms.targetDomainIndex = targetDomainIndex;
+    accumulateUniforms.scratchStartOffset = scratchStartOffset;
+    accumulateUniforms.scratchEntryCount = scratchEntryCount;
+    SDL_PushGPUComputeUniformData(commandBuffer, 0U, &accumulateUniforms, sizeof(accumulateUniforms));
+    SDL_DispatchGPUCompute(accumulatePass, 1U, 1U, 1U);
+    SDL_EndGPUComputePass(accumulatePass);
+}
+
+void dispatchCouplingReflux(
+    SDL_GPUCommandBuffer* commandBuffer,
+    const GpuSimulationResources& resources,
+    std::uint32_t fineDomainIndex,
+    std::uint32_t coarseDomainIndex,
+    std::uint32_t scratchStartOffset,
+    std::uint32_t scratchEntryCount
+) noexcept {
+    SDL_GPUStorageBufferReadWriteBinding rwBindings[2] = {
+        SDL_GPUStorageBufferReadWriteBinding{resources.surfaceCellStateBuffers[resources.activeSurfaceBufferIndex], false},
+        SDL_GPUStorageBufferReadWriteBinding{resources.domainBoundaryLedgerBuffer, false},
+    };
+    SDL_GPUComputePass* refluxPass = SDL_BeginGPUComputePass(commandBuffer, nullptr, 0U, rwBindings, 2U);
+    SDL_BindGPUComputePipeline(refluxPass, resources.surfaceCouplingRefluxPipeline);
+    SDL_GPUBuffer* readOnlyBuffers[2] = {resources.groupFluxScratchBuffer, resources.materialTableBuffer};
+    SDL_BindGPUComputeStorageBuffers(refluxPass, 0U, readOnlyBuffers, 2U);
+
+    const float coarseSpacing = engine::gpu::gpuSurfaceDomainSpacingMeters[coarseDomainIndex];
+    SurfaceCouplingRefluxUniforms refluxUniforms{};
+    refluxUniforms.fineDomainIndex = fineDomainIndex;
+    refluxUniforms.coarseDomainIndex = coarseDomainIndex;
+    refluxUniforms.scratchStartOffset = scratchStartOffset;
+    refluxUniforms.scratchEntryCount = scratchEntryCount;
+    refluxUniforms.coarseReferenceDepthMeters = engine::gpu::gpuSurfaceDomainReferenceDepthMeters[coarseDomainIndex];
+    refluxUniforms.coarseCellAreaSquareMeters = coarseSpacing * coarseSpacing;
+    SDL_PushGPUComputeUniformData(commandBuffer, 0U, &refluxUniforms, sizeof(refluxUniforms));
+    SDL_DispatchGPUCompute(refluxPass, 1U, 1U, 1U);
+    SDL_EndGPUComputePass(refluxPass);
+}
+
+void dispatchSurfaceCouplingPair(
+    SDL_GPUCommandBuffer* commandBuffer,
+    const GpuSimulationResources& resources,
+    std::uint32_t fineDomainIndex,
+    std::uint32_t coarseDomainIndex,
+    std::uint32_t couplingDirection
+) noexcept {
+    const std::uint32_t targetDomainIndex = (couplingDirection == 0U) ? fineDomainIndex : coarseDomainIndex;
+    const std::uint32_t dispatchGroupsX = (couplingDirection == 0U) ? kHaloPerimeterGroupCount : 8U;
+    const std::uint32_t dispatchGroupsY = (couplingDirection == 0U) ? 1U : 8U;
+    const float targetSpacing = engine::gpu::gpuSurfaceDomainSpacingMeters[targetDomainIndex];
+
+    SDL_GPUStorageBufferReadWriteBinding rwBindings[2] = {
+        SDL_GPUStorageBufferReadWriteBinding{resources.surfaceCellStateBuffers[resources.activeSurfaceBufferIndex], false},
+        SDL_GPUStorageBufferReadWriteBinding{resources.groupFluxScratchBuffer, false},
+    };
+    SDL_GPUComputePass* pass = SDL_BeginGPUComputePass(commandBuffer, nullptr, 0U, rwBindings, 2U);
+    SDL_BindGPUComputePipeline(pass, resources.surfaceFluidCouplePipeline);
+
+    SurfaceCouplingUniforms uniforms{};
+    uniforms.fineDomainIndex = fineDomainIndex;
+    uniforms.coarseDomainIndex = coarseDomainIndex;
+    uniforms.couplingDirection = couplingDirection;
+    uniforms.dispatchGroupCountX = dispatchGroupsX;
+    uniforms.fineReferenceDepthMeters = engine::gpu::gpuSurfaceDomainReferenceDepthMeters[fineDomainIndex];
+    uniforms.coarseReferenceDepthMeters = engine::gpu::gpuSurfaceDomainReferenceDepthMeters[coarseDomainIndex];
+    uniforms.boundaryBlendWeight = 0.45f;
+    uniforms.restrictionBlendWeight = 0.35f;
+    uniforms.targetDomainCellAreaSquareMeters = targetSpacing * targetSpacing;
+    SDL_PushGPUComputeUniformData(commandBuffer, 0U, &uniforms, sizeof(uniforms));
+    SDL_DispatchGPUCompute(pass, dispatchGroupsX, dispatchGroupsY, 1U);
+    SDL_EndGPUComputePass(pass);
+
+    if (couplingDirection == 0U) {
+        dispatchCouplingReflux(commandBuffer, resources, fineDomainIndex, coarseDomainIndex, 0U, dispatchGroupsX * dispatchGroupsY);
+    } else {
+        dispatchLedgerAccumulation(commandBuffer, resources, targetDomainIndex, 0U, dispatchGroupsX * dispatchGroupsY);
+    }
+}
+
+} // namespace
+
+void dispatchTwoWaySurfaceCoupling(
+    SDL_GPUCommandBuffer* commandBuffer,
+    const GpuSimulationResources& resources
+) noexcept {
+    for (std::uint32_t offset = engine::gpu::gpuSurfaceDomainCount - 1U; offset > 0U; --offset) {
+        dispatchSurfaceCouplingPair(commandBuffer, resources, offset - 1U, offset, 0U);
+    }
+    for (std::uint32_t fineDomain = 0U; fineDomain + 1U < engine::gpu::gpuSurfaceDomainCount; ++fineDomain) {
+        dispatchSurfaceCouplingPair(commandBuffer, resources, fineDomain, fineDomain + 1U, 1U);
+    }
+}
+
+void dispatchSurfacePhysicsSubsteps(
+    SDL_GPUCommandBuffer* commandBuffer,
+    GpuSimulationResources& resources,
+    const engine::world::SimulationWorldState& worldState,
+    double stepDeltaSeconds
+) noexcept {
+    if (stepDeltaSeconds <= 0.0) {
+        return;
+    }
+
+    std::uint32_t domainZeroSubsteps =
+        std::clamp(static_cast<std::uint32_t>(std::ceil(stepDeltaSeconds / 0.0048)), 1U, 11U);
+    if ((domainZeroSubsteps & 1U) == 0U) {
+        domainZeroSubsteps += 1U;
+    }
+    const float domainZeroDeltaSeconds =
+        static_cast<float>(stepDeltaSeconds / static_cast<double>(domainZeroSubsteps));
+    const float coarseDomainDeltaSeconds = static_cast<float>(stepDeltaSeconds);
+
+    SurfaceStepUniforms stepUniforms{};
+    stepUniforms.domainSpacingsMeters = glm::vec4{
+        engine::gpu::gpuSurfaceDomainSpacingMeters[0],
+        engine::gpu::gpuSurfaceDomainSpacingMeters[1],
+        engine::gpu::gpuSurfaceDomainSpacingMeters[2],
+        engine::gpu::gpuSurfaceDomainSpacingMeters[3],
+    };
+    stepUniforms.domainReferenceDepthsMeters = glm::vec4{
+        engine::gpu::gpuSurfaceDomainReferenceDepthMeters[0],
+        engine::gpu::gpuSurfaceDomainReferenceDepthMeters[1],
+        engine::gpu::gpuSurfaceDomainReferenceDepthMeters[2],
+        engine::gpu::gpuSurfaceDomainReferenceDepthMeters[3],
+    };
+    stepUniforms.domainStepDeltaSeconds = glm::vec4{
+        domainZeroDeltaSeconds,
+        coarseDomainDeltaSeconds,
+        coarseDomainDeltaSeconds,
+        coarseDomainDeltaSeconds,
+    };
+    stepUniforms.physicsParameters = glm::vec4{
+        static_cast<float>(worldState.planetConfiguration.surfaceGravityMetersPerSecondSquared),
+        static_cast<float>(worldState.planetConfiguration.turbulentBasalDragCoefficient),
+        0.0f,
+        0.0f,
+    };
+
+    for (std::uint32_t substepIndex = 0U; substepIndex < domainZeroSubsteps; ++substepIndex) {
+        const std::uint32_t nextSurfaceIndex = 1U - resources.activeSurfaceBufferIndex;
+        const std::uint32_t dispatchDomainCount =
+            (substepIndex == 0U) ? engine::gpu::gpuSurfaceDomainCount : 1U;
+        SDL_GPUStorageBufferReadWriteBinding outputBinding{resources.surfaceCellStateBuffers[nextSurfaceIndex], false};
+        SDL_GPUComputePass* stepPass = SDL_BeginGPUComputePass(commandBuffer, nullptr, 0U, &outputBinding, 1U);
+        SDL_BindGPUComputePipeline(stepPass, resources.surfaceFluidStepPipeline);
+        SDL_GPUBuffer* readOnlyBuffers[2] = {
+            resources.surfaceCellStateBuffers[resources.activeSurfaceBufferIndex],
+            resources.materialTableBuffer,
+        };
+        SDL_BindGPUComputeStorageBuffers(stepPass, 0U, readOnlyBuffers, 2U);
+        SDL_PushGPUComputeUniformData(commandBuffer, 0U, &stepUniforms, sizeof(stepUniforms));
+        SDL_DispatchGPUCompute(stepPass, 64U, 64U, dispatchDomainCount);
+        SDL_EndGPUComputePass(stepPass);
+        resources.activeSurfaceBufferIndex = nextSurfaceIndex;
+    }
+
+    dispatchTwoWaySurfaceCoupling(commandBuffer, resources);
+}
+
+void dispatchSurfaceShift(
+    SDL_GPUCommandBuffer* commandBuffer,
+    GpuSimulationResources& resources,
+    double shiftDeltaEastMeters,
+    double shiftDeltaNorthMeters,
+    const glm::vec4& planetFallbackState
+) noexcept {
+    SurfaceShiftUniforms shiftUniforms{};
+    shiftUniforms.domainSpacingsMeters = glm::vec4{
+        engine::gpu::gpuSurfaceDomainSpacingMeters[0],
+        engine::gpu::gpuSurfaceDomainSpacingMeters[1],
+        engine::gpu::gpuSurfaceDomainSpacingMeters[2],
+        engine::gpu::gpuSurfaceDomainSpacingMeters[3],
+    };
+    shiftUniforms.domainReferenceDepthsMeters = glm::vec4{
+        engine::gpu::gpuSurfaceDomainReferenceDepthMeters[0],
+        engine::gpu::gpuSurfaceDomainReferenceDepthMeters[1],
+        engine::gpu::gpuSurfaceDomainReferenceDepthMeters[2],
+        engine::gpu::gpuSurfaceDomainReferenceDepthMeters[3],
+    };
+
+    bool anyDomainShifted = false;
+    for (std::uint32_t domainIndex = 0U; domainIndex < engine::gpu::gpuSurfaceDomainCount; ++domainIndex) {
+        shiftUniforms.preShiftRemainderEastMeters[static_cast<int>(domainIndex)] =
+            static_cast<float>(resources.domainShiftRemainderEastMeters[domainIndex]);
+        shiftUniforms.preShiftRemainderNorthMeters[static_cast<int>(domainIndex)] =
+            static_cast<float>(resources.domainShiftRemainderNorthMeters[domainIndex]);
+
+        resources.domainShiftRemainderEastMeters[domainIndex] += shiftDeltaEastMeters;
+        resources.domainShiftRemainderNorthMeters[domainIndex] += shiftDeltaNorthMeters;
+        const double spacing = static_cast<double>(engine::gpu::gpuSurfaceDomainSpacingMeters[domainIndex]);
+        const std::int32_t shiftEast =
+            static_cast<std::int32_t>(std::llround(resources.domainShiftRemainderEastMeters[domainIndex] / spacing));
+        const std::int32_t shiftNorth =
+            static_cast<std::int32_t>(std::llround(resources.domainShiftRemainderNorthMeters[domainIndex] / spacing));
+        resources.domainShiftRemainderEastMeters[domainIndex] -= static_cast<double>(shiftEast) * spacing;
+        resources.domainShiftRemainderNorthMeters[domainIndex] -= static_cast<double>(shiftNorth) * spacing;
+        shiftUniforms.shiftColumnsEastPerDomain[static_cast<int>(domainIndex)] = shiftEast;
+        shiftUniforms.shiftColumnsNorthPerDomain[static_cast<int>(domainIndex)] = shiftNorth;
+        anyDomainShifted = anyDomainShifted || (shiftEast != 0 || shiftNorth != 0);
+    }
+
+    if (!anyDomainShifted) {
+        return;
+    }
+
+    shiftUniforms.planetFallbackState = planetFallbackState;
+    const std::uint32_t nextSurfaceIndex = 1U - resources.activeSurfaceBufferIndex;
+    SDL_GPUStorageBufferReadWriteBinding outputBindings[2] = {
+        SDL_GPUStorageBufferReadWriteBinding{resources.surfaceCellStateBuffers[nextSurfaceIndex], false},
+        SDL_GPUStorageBufferReadWriteBinding{resources.groupFluxScratchBuffer, false},
+    };
+    SDL_GPUComputePass* shiftPass = SDL_BeginGPUComputePass(commandBuffer, nullptr, 0U, outputBindings, 2U);
+    SDL_BindGPUComputePipeline(shiftPass, resources.surfaceFluidShiftPipeline);
+    SDL_GPUBuffer* inputBuffer = resources.surfaceCellStateBuffers[resources.activeSurfaceBufferIndex];
+    SDL_BindGPUComputeStorageBuffers(shiftPass, 0U, &inputBuffer, 1U);
+    SDL_PushGPUComputeUniformData(commandBuffer, 0U, &shiftUniforms, sizeof(shiftUniforms));
+    SDL_DispatchGPUCompute(shiftPass, 64U, 64U, engine::gpu::gpuSurfaceDomainCount);
+    SDL_EndGPUComputePass(shiftPass);
+    resources.activeSurfaceBufferIndex = nextSurfaceIndex;
+
+    for (std::uint32_t domainIndex = 0U; domainIndex < engine::gpu::gpuSurfaceDomainCount; ++domainIndex) {
+        dispatchLedgerAccumulation(commandBuffer, resources, domainIndex, domainIndex * kGroupsPerDomain, kGroupsPerDomain);
+    }
+}
+
+void dispatchSurfaceRadiativeCoolingPass(
+    SDL_GPUCommandBuffer* commandBuffer,
+    const GpuSimulationResources& resources,
+    const engine::world::SimulationWorldState& worldState,
+    double jumpDeltaSeconds
+) noexcept {
+    if (resources.gpuDevice == nullptr || commandBuffer == nullptr || jumpDeltaSeconds <= 0.0 ||
+        !worldState.planetConfiguration.enableRadiativeCoolingToSpace) {
+        return;
+    }
+
+    SDL_GPUStorageBufferReadWriteBinding surfaceBinding{
+        resources.surfaceCellStateBuffers[resources.activeSurfaceBufferIndex],
+        false,
+    };
+    SDL_GPUComputePass* jumpPass = SDL_BeginGPUComputePass(commandBuffer, nullptr, 0U, &surfaceBinding, 1U);
+    SDL_BindGPUComputePipeline(jumpPass, resources.surfaceRadiativeJumpPipeline);
+    SDL_GPUBuffer* materialBuffer = resources.materialTableBuffer;
+    SDL_BindGPUComputeStorageBuffers(jumpPass, 0U, &materialBuffer, 1U);
+
+    RadiativeJumpUniforms jumpUniforms{};
+    jumpUniforms.elementCount = engine::gpu::gpuSurfaceTotalCellCount;
+    jumpUniforms.jumpDeltaSeconds = static_cast<float>(jumpDeltaSeconds);
+    jumpUniforms.spaceBackgroundTemperatureKelvin =
+        static_cast<float>(worldState.planetConfiguration.spaceBackgroundTemperatureKelvin);
+    jumpUniforms.thermalMixedLayerReferenceDepthMeters =
+        static_cast<float>(worldState.planetConfiguration.referenceFluidDepthMeters);
+    SDL_PushGPUComputeUniformData(commandBuffer, 0U, &jumpUniforms, sizeof(jumpUniforms));
+    SDL_DispatchGPUCompute(jumpPass, 64U, 64U, engine::gpu::gpuSurfaceDomainCount);
+    SDL_EndGPUComputePass(jumpPass);
+}
+
+void dispatchSurfaceRaymarchProbe(
+    SDL_GPUCommandBuffer* commandBuffer,
+    const GpuSimulationResources& resources,
+    const engine::world::SimulationWorldState& worldState,
+    const glm::vec3& cameraRayOriginMeters,
+    const glm::vec3& cameraRayDirectionUnit
+) noexcept {
+    SDL_GPUStorageBufferReadWriteBinding probeBinding{resources.probeOutputBuffer, true};
+    SDL_GPUComputePass* probePass = SDL_BeginGPUComputePass(commandBuffer, nullptr, 0U, &probeBinding, 1U);
+    SDL_BindGPUComputePipeline(probePass, resources.surfaceProbePipeline);
+    SDL_GPUBuffer* inputBuffer = resources.surfaceCellStateBuffers[resources.activeSurfaceBufferIndex];
+    SDL_BindGPUComputeStorageBuffers(probePass, 0U, &inputBuffer, 1U);
+
+    SurfaceProbeUniforms probeUniforms{};
+    probeUniforms.rayOriginMeters = glm::vec4{
+        cameraRayOriginMeters,
+        static_cast<float>(worldState.planetConfiguration.planetRadiusMeters),
+    };
+    probeUniforms.rayDirectionUnit = glm::vec4{cameraRayDirectionUnit, 16300.0f};
+    probeUniforms.domainSpacingsMeters = glm::vec4{
+        engine::gpu::gpuSurfaceDomainSpacingMeters[0],
+        engine::gpu::gpuSurfaceDomainSpacingMeters[1],
+        engine::gpu::gpuSurfaceDomainSpacingMeters[2],
+        engine::gpu::gpuSurfaceDomainSpacingMeters[3],
+    };
+    probeUniforms.domainReferenceDepthsMeters = glm::vec4{
+        engine::gpu::gpuSurfaceDomainReferenceDepthMeters[0],
+        engine::gpu::gpuSurfaceDomainReferenceDepthMeters[1],
+        engine::gpu::gpuSurfaceDomainReferenceDepthMeters[2],
+        engine::gpu::gpuSurfaceDomainReferenceDepthMeters[3],
+    };
+    probeUniforms.playerPositionAndPadding = glm::vec4{
+        worldState.cameraState.surfacePositionMeters.x,
+        -worldState.cameraState.surfacePositionMeters.z,
+        0.0f,
+        0.0f,
+    };
+    probeUniforms.domainRemainderEastMeters = glm::vec4{
+        static_cast<float>(resources.domainShiftRemainderEastMeters[0]),
+        static_cast<float>(resources.domainShiftRemainderEastMeters[1]),
+        static_cast<float>(resources.domainShiftRemainderEastMeters[2]),
+        static_cast<float>(resources.domainShiftRemainderEastMeters[3]),
+    };
+    probeUniforms.domainRemainderNorthMeters = glm::vec4{
+        static_cast<float>(resources.domainShiftRemainderNorthMeters[0]),
+        static_cast<float>(resources.domainShiftRemainderNorthMeters[1]),
+        static_cast<float>(resources.domainShiftRemainderNorthMeters[2]),
+        static_cast<float>(resources.domainShiftRemainderNorthMeters[3]),
+    };
+    SDL_PushGPUComputeUniformData(commandBuffer, 0U, &probeUniforms, sizeof(probeUniforms));
+    SDL_DispatchGPUCompute(probePass, 1U, 1U, 1U);
+    SDL_EndGPUComputePass(probePass);
+}
+
+} // namespace derivean::render::simulation
