@@ -34,6 +34,7 @@ void advanceReplayBudgetOnCommandBuffer(
                 recordedShift.deltaEastMeters,
                 recordedShift.deltaNorthMeters,
                 recordedShift.planetFallbackState,
+                recordedShift.planetFallbackSpecificEnthalpyEquivalentKelvin,
                 recordedShift.planetThermalColumnDepthMeters
             );
             replay.replayAnchor = recordedShift.targetAnchor;

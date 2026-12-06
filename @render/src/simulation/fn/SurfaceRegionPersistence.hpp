@@ -24,6 +24,7 @@ void recordActiveRegionShift(
     double shiftDeltaEastMeters,
     double shiftDeltaNorthMeters,
     const glm::vec4& planetFallbackState,
+    double planetFallbackSpecificEnthalpyEquivalentKelvin,
     double planetThermalColumnDepthMeters = 0.0
 );
 

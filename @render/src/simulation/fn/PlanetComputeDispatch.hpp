@@ -31,7 +31,7 @@ void dispatchPlanetContinuumStep(
 // Executes an instant closed-form Stefan-Boltzmann + solar radiative jump across all global SCVT cells.
 void dispatchPlanetRadiativeCoolingPass(
     SDL_GPUCommandBuffer* commandBuffer,
-    const GpuSimulationResources& resources,
+    GpuSimulationResources& resources,
     const engine::world::SimulationWorldState& worldState,
     double startElapsedSeconds,
     double jumpDeltaSeconds

@@ -16,6 +16,7 @@ struct RecordedSurfaceShift {
     double deltaEastMeters = 0.0;
     double deltaNorthMeters = 0.0;
     glm::vec4 planetFallbackState{0.0f, 2583.3333f, 83.0f, 0.0f};
+    double planetFallbackSpecificEnthalpyEquivalentKelvin = 2583.3333333333335; // Full FP64 fallback enthalpy (#86)
     double planetThermalColumnDepthMeters = 0.0;
     engine::voxel::SurfaceAnchor targetAnchor{};
 };

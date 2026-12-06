@@ -1,4 +1,4 @@
-// Cohesive GPU contract tests for #81 (replay-owned historical anchor) and #87 (epoch-synced walking reanchor & idle-orbit return) (337 lines).
+// Cohesive GPU contract tests for #81 (replay-owned historical anchor) and #87 (epoch-synced walking reanchor & idle-orbit return) (399 lines).
 #include "GpuContractTestHelpers.hpp"
 #include "GpuContractTests.hpp"
 
@@ -320,6 +320,68 @@ bool verifyWalkingReanchorSyncsPostJumpPlanet87(const render::device::GraphicsDe
                 stderr,
                 "[test-gpu] FAILED (#87 idle-orbit Tab return after +1y warp): D0=%.3f K vs planet=%.3f K\n",
                 d0Center11y.temperatureKelvin, planet11y.temperatureKelvin
+            );
+            return false;
+        }
+    }
+
+    // 5. Live walking reanchor followed by paused walking reanchor without extra HUD readback (#87 review):
+    //    Pre-step shift sync must stamp the pre-step GPU planet epoch, never the post-increment live clock,
+    //    so the following paused shift exposing D3 (511, 256) refreshes from the stepped GPU planet.
+    {
+        engine::world::SimulationWorldState liveWorld = engine::world::createInitialSimulationWorld(42ULL);
+        liveWorld.planetConfiguration.referenceFluidDepthMeters = 1.0;
+        liveWorld.planetConfiguration.initialMeanTemperatureKelvin = 2250.0;
+        liveWorld.planetConfiguration.initialWaveAmplitudeMeters = 0.0;
+        liveWorld.planetConfiguration.initialTemperatureAnomalyKelvin = 0.0;
+        liveWorld.planetConfiguration.astronomyConfiguration.enableSolarInsolation = false;
+        liveWorld.initialPlanetState = planet::initializePlanetState(liveWorld.planetGrid, liveWorld.planetConfiguration);
+        liveWorld.currentPlanetState = liveWorld.initialPlanetState;
+        liveWorld.isSimulationPaused = true;
+
+        render::simulation::GpuSimulationEngine liveEngine;
+        if (!liveEngine.initialize(graphicsDevice, liveWorld)) {
+            return false;
+        }
+        // 6 x 4 m paused east walks.
+        for (int step = 0; step < 6; ++step) {
+            engine::world::moveSurfaceCameraAndReanchor(liveWorld, 4.0f, 0.0f, 0.0f);
+            SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
+            liveEngine.dispatchFrameSimulation(cmd, liveWorld, 0.0, glm::vec3{0.0f, 2.0f, 0.0f}, glm::vec3{0.0f, -1.0f, 0.0f}, false);
+            SDL_SubmitGPUCommandBuffer(cmd);
+        }
+        // 7th 4 m east walk paired with one live 1/60 s microstep (desktop order: clock increments before dispatch).
+        liveWorld.isSimulationPaused = false;
+        engine::world::moveSurfaceCameraAndReanchor(liveWorld, 4.0f, 0.0f, 0.0f);
+        {
+            const double liveDt = engine::world::consumeFrameSimulationDeltaSeconds(liveWorld, 1.0 / 60.0);
+            SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
+            liveEngine.dispatchFrameSimulation(cmd, liveWorld, liveDt, glm::vec3{0.0f, 2.0f, 0.0f}, glm::vec3{0.0f, -1.0f, 0.0f}, false);
+            SDL_SubmitGPUCommandBuffer(cmd);
+        }
+        // Pause and walk 4 m east once more to expose D3 (511, 256) with zero HUD diagnostics request.
+        liveWorld.isSimulationPaused = true;
+        engine::world::moveSurfaceCameraAndReanchor(liveWorld, 4.0f, 0.0f, 0.0f);
+        {
+            SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
+            liveEngine.dispatchFrameSimulation(cmd, liveWorld, 0.0, glm::vec3{0.0f, 2.0f, 0.0f}, glm::vec3{0.0f, -1.0f, 0.0f}, false);
+            SDL_SubmitGPUCommandBuffer(cmd);
+            SDL_WaitForGPUIdle(graphicsDevice.deviceHandle());
+        }
+        std::vector<engine::gpu::GpuSurfaceCellState> liveStates;
+        const bool ok = liveEngine.downloadActiveSurfaceStates(liveStates);
+        liveEngine.shutdown();
+        if (!ok) {
+            return false;
+        }
+        const auto& exposedD3 = liveStates[flatSurfaceIndex(3U, 511U, 256U)];
+        const auto& retainedD3 = liveStates[flatSurfaceIndex(3U, 510U, 256U)];
+        if (std::abs(exposedD3.temperatureKelvin - retainedD3.temperatureKelvin) > 1.0e-3f ||
+            exposedD3.temperatureKelvin >= 2249.996f) {
+            std::fprintf(
+                stderr,
+                "[test-gpu] FAILED (#87 live walk then paused D3 expose): exposed=%.6f K retained=%.6f K\n",
+                exposedD3.temperatureKelvin, retainedD3.temperatureKelvin
             );
             return false;
         }

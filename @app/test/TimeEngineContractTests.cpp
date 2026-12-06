@@ -1,5 +1,5 @@
 // Cohesive GPU contract tests for #80 (continuous solar), #83 (ice-albedo + orbital warp determinism),
-// #84 (synchronous surface radiation), #85 (physical thermal column depth), and #86 (48-bit surface radiation) (784 lines).
+// #84 (synchronous surface radiation), #85 (physical thermal column depth), and #86 (48-bit surface radiation) (853 lines).
 #include "GpuContractTestHelpers.hpp"
 #include "GpuContractTests.hpp"
 
@@ -764,6 +764,75 @@ bool verifyDoubleSingleSurfaceRadiationPrecision86(const render::device::Graphic
                 stderr,
                 "[test-gpu] FAILED (#86 paused shift 48-bit inheritance): parent=%.12f retained=%.12f exposed=%.12f exposedLo=%.9e\n",
                 parentTheta, retainedTheta, exposedTheta, exposedD0.depthTemperatureProductLow
+            );
+            return false;
+        }
+    }
+
+    // 5. Paused walking reanchor exposing Domain 3 outer edge from planet fallback (#86 review):
+    //    After 7 x 4 m east walks + 2 s radiative jump + 1 more 4 m east walk on uniform 1200 K solid
+    //    Peridotite, newly exposed D3 (511, 256) must retain nonzero low enthalpy and match retained
+    //    D3 (510, 256) and synced planet to < 1e-6 K.
+    {
+        engine::world::SimulationWorldState d3World = engine::world::createInitialSimulationWorld(42ULL);
+        d3World.planetConfiguration.referenceFluidDepthMeters = 2000.0;
+        d3World.planetConfiguration.initialMeanTemperatureKelvin = 1200.0;
+        d3World.planetConfiguration.initialTemperatureAnomalyKelvin = 0.0;
+        d3World.planetConfiguration.initialWaveAmplitudeMeters = 0.0;
+        d3World.planetConfiguration.astronomyConfiguration.enableSolarInsolation = false;
+        d3World.initialPlanetState = planet::initializePlanetState(d3World.planetGrid, d3World.planetConfiguration);
+        d3World.currentPlanetState = d3World.initialPlanetState;
+        d3World.isSimulationPaused = true;
+
+        render::simulation::GpuSimulationEngine d3Engine;
+        if (!d3Engine.initialize(graphicsDevice, d3World)) {
+            return false;
+        }
+        for (int step = 0; step < 7; ++step) {
+            engine::world::moveSurfaceCameraAndReanchor(d3World, 4.0f, 0.0f, 0.0f);
+            SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
+            d3Engine.dispatchFrameSimulation(cmd, d3World, 0.0, glm::vec3{0.0f, 2.0f, 0.0f}, glm::vec3{0.0f, -1.0f, 0.0f}, false);
+            SDL_SubmitGPUCommandBuffer(cmd);
+        }
+        {
+            SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
+            d3Engine.dispatchRadiativeTimeJump(cmd, d3World, 2.0);
+            SDL_SubmitGPUCommandBuffer(cmd);
+            SDL_WaitForGPUIdle(graphicsDevice.deviceHandle());
+        }
+        engine::world::moveSurfaceCameraAndReanchor(d3World, 4.0f, 0.0f, 0.0f);
+        {
+            SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
+            d3Engine.dispatchFrameSimulation(cmd, d3World, 0.0, glm::vec3{0.0f, 2.0f, 0.0f}, glm::vec3{0.0f, -1.0f, 0.0f}, false);
+            SDL_SubmitGPUCommandBuffer(cmd);
+            SDL_WaitForGPUIdle(graphicsDevice.deviceHandle());
+        }
+        std::vector<engine::gpu::GpuSurfaceCellState> d3States;
+        const bool ok = d3Engine.downloadActiveSurfaceStates(d3States);
+        d3Engine.shutdown();
+        if (!ok) {
+            return false;
+        }
+        const auto planetSample = planet::samplePlanetContinuousAtDirection(
+            d3World.planetGrid, d3World.planetConfiguration, d3World.currentPlanetState, d3World.surfaceAnchor.anchorDirection
+        );
+        const auto& retainedD3 = d3States[flatSurfaceIndex(3U, 510U, 256U)];
+        const auto& exposedD3 = d3States[flatSurfaceIndex(3U, 511U, 256U)];
+        const double retainedTheta =
+            (static_cast<double>(retainedD3.depthTemperatureProduct) +
+             static_cast<double>(retainedD3.depthTemperatureProductLow)) /
+            std::max(static_cast<double>(retainedD3.fluidDepthMeters), 1.0e-3);
+        const double exposedTheta =
+            (static_cast<double>(exposedD3.depthTemperatureProduct) +
+             static_cast<double>(exposedD3.depthTemperatureProductLow)) /
+            std::max(static_cast<double>(exposedD3.fluidDepthMeters), 1.0e-3);
+        if (std::abs(exposedTheta - planetSample.specificEnthalpyEquivalentKelvin) > 1.0e-6 ||
+            std::abs(exposedTheta - retainedTheta) > 1.0e-6 ||
+            exposedD3.depthTemperatureProductLow == 0.0f) {
+            std::fprintf(
+                stderr,
+                "[test-gpu] FAILED (#86 D3 fallback 48-bit inheritance): planet=%.12f retained=%.12f exposed=%.12f exposedLo=%.9e\n",
+                planetSample.specificEnthalpyEquivalentKelvin, retainedTheta, exposedTheta, exposedD3.depthTemperatureProductLow
             );
             return false;
         }

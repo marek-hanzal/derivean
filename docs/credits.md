@@ -26,6 +26,8 @@ Every physical equation, reference constant, numerical scheme, and library used 
   - **Informs:** Deterministic `SplitMix64` hash used solely to seed initial physical/thermal heterogeneity in `@simulation/src/math/fn/DeterministicHash.hpp`.
 - **Kahn, A. B. (1962).** *Topological sorting of large networks.* Communications of the ACM, 5(11), 558–562. https://doi.org/10.1145/368996.369025
   - **Informs:** Deterministic min-heap topological sort and cycle detection for the Simulation Pass DAG validator in `@simulation/src/pipeline/fn/CompileSimulationGraph.cpp`.
+- **Dekker, T. J. (1971).** *A floating-point technique for extending the available precision.* Numerische Mathematik, 18(3), 224–242. https://doi.org/10.1007/BF01397083
+  - **Informs:** Fast-math-safe 48-bit double-single exact product multiplication via 12-bit Veltkamp mantissa splitting (`computeDoubleSingleProductPlusResidual`) for parent-to-child and planet-fallback enthalpy rescaling in `@render/shader/simulation/SurfaceContinuumShift.comp.slang`.
 
 ## Magma Ocean Physics & Material Properties
 

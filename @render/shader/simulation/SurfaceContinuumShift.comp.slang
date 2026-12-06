@@ -1,4 +1,4 @@
-// Cohesive coordinate-preserving GPU surface domain shift with 48-bit parent enthalpy inheritance and shift ledger (309 lines).
+// Cohesive coordinate-preserving GPU surface domain shift with 48-bit parent enthalpy inheritance and shift ledger (316 lines).
 #include "simulation/PhaseEquilibriumCommon.slang"
 
 struct SurfaceCellState {
@@ -16,7 +16,8 @@ struct ShiftUniforms {
     float4 preShiftRemainderEastMeters;
     float4 preShiftRemainderNorthMeters;
     float4 planetFallbackState;          // x = depthAnomalyMeters, y = temperatureKelvin, z = gpuMaterialIndex, w = bedrockMeters
-    float4 planetFallbackThermodynamics; // x = specificEnthalpyK, y = solidFraction, z = thermoMaterialIndex, w = thermalColumnDepthMeters
+    float4 planetFallbackThermodynamics; // x = specificEnthalpyHigh, y = solidFraction, z = thermoMaterialIndex, w = thermalColumnDepthMeters
+    float4 planetFallbackPrecision;      // x = specificEnthalpyLow (#86), yzw = reserved
 };
 
 #ifdef DERIVEAN_DXIL
@@ -47,7 +48,8 @@ uint computeFlatIndexClamped(uint domainIndex, int eastIndex, int northIndex) {
     return domainIndex * kCellsPerDomain + clampedNorth * kDomainDimension + clampedEast;
 }
 
-// Fast-math-safe 48-bit product (hi, lo) = a * b + residual using exact 12-bit Veltkamp mantissa splitting (#86).
+// Fast-math-safe 48-bit product (hi, lo) = a * b + residual using exact 12-bit mantissa splitting
+// (Dekker 1971, including the Veltkamp split, #86).
 void computeDoubleSingleProductPlusResidual(
     float factorA,
     float factorB,
@@ -249,14 +251,19 @@ void csMain(
         if (!sampledFromParentDomain) {
             const float fallbackDepth = max(targetReferenceDepth * 0.2, targetReferenceDepth + uniforms.planetFallbackState.x);
             const float fallbackTemperature = uniforms.planetFallbackState.y;
-            const float fallbackSpecificEnthalpy = uniforms.planetFallbackThermodynamics.x;
+            const float fallbackSpecificEnthalpyHigh = uniforms.planetFallbackThermodynamics.x;
+            const float fallbackSpecificEnthalpyLow = uniforms.planetFallbackPrecision.x;
             const float fallbackSolidFraction = uniforms.planetFallbackThermodynamics.y;
             const float fallbackThermoMaterialIndex = uniforms.planetFallbackThermodynamics.z;
             const float fallbackThermalColumnDepth = uniforms.planetFallbackThermodynamics.w;
             float fallbackEnthalpyHigh = 0.0;
             float fallbackEnthalpyLow = 0.0;
             computeDoubleSingleProductPlusResidual(
-                fallbackDepth, fallbackSpecificEnthalpy, 0.0, fallbackEnthalpyHigh, fallbackEnthalpyLow
+                fallbackDepth,
+                fallbackSpecificEnthalpyHigh,
+                fallbackDepth * fallbackSpecificEnthalpyLow,
+                fallbackEnthalpyHigh,
+                fallbackEnthalpyLow
             );
             resolvedState.depthMomentumTemperature = float4(fallbackDepth, 0.0, 0.0, fallbackTemperature);
             resolvedState.enthalpyAndRates = float4(fallbackEnthalpyHigh, 0.0, 0.0, fallbackSolidFraction);

@@ -13,6 +13,7 @@ struct SurfaceShiftUniforms {
     glm::vec4 preShiftRemainderNorthMeters{0.0f, 0.0f, 0.0f, 0.0f};
     glm::vec4 planetFallbackState{0.0f, 2250.0f, 83.0f, 0.0f};
     glm::vec4 planetFallbackThermodynamics{2583.3333f, 0.0f, 0.0f, 0.0f};
+    glm::vec4 planetFallbackPrecision{0.0f, 0.0f, 0.0f, 0.0f}; // x = specificEnthalpyLow (#86)
 };
 
 } // namespace derivean::render::simulation

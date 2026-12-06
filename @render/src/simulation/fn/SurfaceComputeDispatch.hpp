@@ -33,6 +33,7 @@ void dispatchSurfaceShift(
     double shiftDeltaEastMeters,
     double shiftDeltaNorthMeters,
     const glm::vec4& planetFallbackState,
+    double fallbackSpecificEnthalpyEquivalentKelvin,
     double fallbackThermalColumnDepthMeters = 0.0
 ) noexcept;
 

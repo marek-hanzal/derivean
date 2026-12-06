@@ -1,4 +1,4 @@
-// Cohesive GPU planet continuum step, continuous solar arc radiative jump dispatch, and epoch-stamped readback sync (306 lines).
+// Cohesive GPU planet continuum step, continuous solar arc radiative jump dispatch, and epoch-stamped readback sync (312 lines).
 #include "simulation/fn/PlanetComputeDispatch.hpp"
 
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
@@ -153,36 +153,40 @@ void dispatchPlanetContinuumStep(
         SDL_DispatchGPUCompute(cellPass, (resources.planetCellCount + 63U) / 64U, 1U, 1U);
         SDL_EndGPUComputePass(cellPass);
         resources.activePlanetBufferIndex = nextPlanetIndex;
+        resources.gpuPlanetCommittedElapsedSeconds = startElapsedSeconds + stepDeltaSeconds;
+        resources.gpuPlanetCommittedStepCount += 1ULL;
     }
 }
 
 void dispatchPlanetRadiativeCoolingPass(
     SDL_GPUCommandBuffer* commandBuffer,
-    const GpuSimulationResources& resources,
+    GpuSimulationResources& resources,
     const engine::world::SimulationWorldState& worldState,
     double startElapsedSeconds,
     double jumpDeltaSeconds
 ) noexcept {
-    if (resources.gpuDevice == nullptr || commandBuffer == nullptr || jumpDeltaSeconds <= 0.0 ||
-        !worldState.planetConfiguration.enableRadiativeCoolingToSpace) {
+    if (resources.gpuDevice == nullptr || commandBuffer == nullptr || jumpDeltaSeconds <= 0.0) {
         return;
     }
+    if (worldState.planetConfiguration.enableRadiativeCoolingToSpace) {
+        SDL_GPUStorageBufferReadWriteBinding planetBinding{
+            resources.planetCellStateBuffers[resources.activePlanetBufferIndex],
+            false,
+        };
+        SDL_GPUComputePass* jumpPass = SDL_BeginGPUComputePass(commandBuffer, nullptr, 0U, &planetBinding, 1U);
+        SDL_BindGPUComputePipeline(jumpPass, resources.planetRadiativeJumpPipeline);
+        SDL_GPUBuffer* readOnlyBuffers[2] = {resources.materialTableBuffer, resources.planetTopologyBuffer};
+        SDL_BindGPUComputeStorageBuffers(jumpPass, 0U, readOnlyBuffers, 2U);
 
-    SDL_GPUStorageBufferReadWriteBinding planetBinding{
-        resources.planetCellStateBuffers[resources.activePlanetBufferIndex],
-        false,
-    };
-    SDL_GPUComputePass* jumpPass = SDL_BeginGPUComputePass(commandBuffer, nullptr, 0U, &planetBinding, 1U);
-    SDL_BindGPUComputePipeline(jumpPass, resources.planetRadiativeJumpPipeline);
-    SDL_GPUBuffer* readOnlyBuffers[2] = {resources.materialTableBuffer, resources.planetTopologyBuffer};
-    SDL_BindGPUComputeStorageBuffers(jumpPass, 0U, readOnlyBuffers, 2U);
-
-    const RadiativeJumpUniforms jumpUniforms = buildRadiativeJumpUniforms(
-        resources.planetCellCount, worldState, worldState.surfaceAnchor, startElapsedSeconds, jumpDeltaSeconds
-    );
-    SDL_PushGPUComputeUniformData(commandBuffer, 0U, &jumpUniforms, sizeof(jumpUniforms));
-    SDL_DispatchGPUCompute(jumpPass, (resources.planetCellCount + 63U) / 64U, 1U, 1U);
-    SDL_EndGPUComputePass(jumpPass);
+        const RadiativeJumpUniforms jumpUniforms = buildRadiativeJumpUniforms(
+            resources.planetCellCount, worldState, worldState.surfaceAnchor, startElapsedSeconds, jumpDeltaSeconds
+        );
+        SDL_PushGPUComputeUniformData(commandBuffer, 0U, &jumpUniforms, sizeof(jumpUniforms));
+        SDL_DispatchGPUCompute(jumpPass, (resources.planetCellCount + 63U) / 64U, 1U, 1U);
+        SDL_EndGPUComputePass(jumpPass);
+    }
+    resources.gpuPlanetCommittedElapsedSeconds = startElapsedSeconds + jumpDeltaSeconds;
+    resources.gpuPlanetCommittedStepCount += 1ULL;
 }
 
 void applyPlanetSnapshotToWorldState(
@@ -292,12 +296,14 @@ bool syncCurrentPlanetStateBlocking(
         return false;
     }
     const std::uint64_t syncGeneration = resources.nextPlanetReadbackGeneration++;
+    // Stamp with the epoch actually resident in the GPU planet buffer rather than worldState's potentially
+    // pre-incremented live clock so pre-step shift syncs never mask a subsequent live step (#87).
     applyPlanetSnapshotToWorldState(
         resources,
         worldState,
         resources.planetReadbackScratch,
-        worldState.elapsedSimulationSeconds,
-        worldState.completedSimulationSteps
+        resources.gpuPlanetCommittedElapsedSeconds,
+        resources.gpuPlanetCommittedStepCount
     );
     resources.publishedPlanetReadbackGeneration = syncGeneration;
     return true;

@@ -1,4 +1,4 @@
-// Cohesive RAII facade coordinating GPU planet/surface steps, canonical macro-step jumps, orbital time-warp, and epoch-synced readbacks (431 lines).
+// Cohesive RAII facade coordinating GPU planet/surface steps, canonical macro-step jumps, orbital time-warp, and epoch-synced readbacks (447 lines).
 #include "simulation/service/GpuSimulationEngine.hpp"
 
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
@@ -38,6 +38,8 @@ bool GpuSimulationEngine::initialize(
     }
     worldState.requiresGpuPlanetReset = false;
     worldState.requiresGpuSurfaceReset = false;
+    resources_.gpuPlanetCommittedElapsedSeconds = worldState.elapsedSimulationSeconds;
+    resources_.gpuPlanetCommittedStepCount = worldState.completedSimulationSteps;
     resetSurfaceRegionPersistence(persistence_, worldState, true);
     return true;
 }
@@ -206,6 +208,8 @@ void GpuSimulationEngine::dispatchFrameSimulation(
             resetPlanetStates.data(),
             static_cast<std::uint32_t>(resetPlanetStates.size() * sizeof(engine::gpu::GpuPlanetCellState))
         );
+        resources_.gpuPlanetCommittedElapsedSeconds = worldState.initialPlanetState.elapsedTimeSeconds;
+        resources_.gpuPlanetCommittedStepCount = worldState.initialPlanetState.completedStepCount;
         resetSurfaceRegionPersistence(persistence_, worldState, true);
         worldState.requiresGpuPlanetReset = false;
     }
@@ -244,10 +248,10 @@ void GpuSimulationEngine::dispatchFrameSimulation(
         worldState.pendingGpuShiftEastMeters = 0.0;
         worldState.pendingGpuShiftNorthMeters = 0.0;
 
-        // Guarantee walking reanchors sample the authoritative planet at the committed shift epoch (#87),
-        // never a stale HUD async diagnostics snapshot from before a time jump.
-        if (std::abs(worldState.elapsedSimulationSeconds - worldState.lastSyncedPlanetTimeSeconds) > 1.0e-9 ||
-            worldState.currentPlanetState.completedStepCount != worldState.completedSimulationSteps) {
+        // Guarantee walking reanchors sample the authoritative GPU planet buffer actually resident
+        // at the pre-step shift epoch (#87), never a stale HUD snapshot or a pre-incremented live clock.
+        if (std::abs(resources_.gpuPlanetCommittedElapsedSeconds - worldState.lastSyncedPlanetTimeSeconds) > 1.0e-9 ||
+            worldState.currentPlanetState.completedStepCount != resources_.gpuPlanetCommittedStepCount) {
             simulation::syncCurrentPlanetStateBlocking(resources_, worldState);
         }
 
@@ -262,10 +266,22 @@ void GpuSimulationEngine::dispatchFrameSimulation(
             static_cast<float>(anchorSample.bedrockElevationMeters),
         };
         dispatchSurfaceShift(
-            commandBuffer, resources_, shiftEast, shiftNorth, fallbackState, anchorSample.fluidDepthMeters
+            commandBuffer,
+            resources_,
+            shiftEast,
+            shiftNorth,
+            fallbackState,
+            anchorSample.specificEnthalpyEquivalentKelvin,
+            anchorSample.fluidDepthMeters
         );
         recordActiveRegionShift(
-            persistence_, worldState.surfaceAnchor, shiftEast, shiftNorth, fallbackState, anchorSample.fluidDepthMeters
+            persistence_,
+            worldState.surfaceAnchor,
+            shiftEast,
+            shiftNorth,
+            fallbackState,
+            anchorSample.specificEnthalpyEquivalentKelvin,
+            anchorSample.fluidDepthMeters
         );
     }
 
@@ -318,8 +334,8 @@ void GpuSimulationEngine::dispatchFrameSimulation(
             SDL_DownloadFromGPUBuffer(readbackCopyPass, &planetSource, &planetDestination);
             resources_.lastDispatchedIncludedPlanetSnapshot = true;
             resources_.deferredPlanetReadbackRequested = false;
-            resources_.lastDispatchedPlanetReadbackElapsedSeconds = worldState.elapsedSimulationSeconds;
-            resources_.lastDispatchedPlanetReadbackStepCount = worldState.completedSimulationSteps;
+            resources_.lastDispatchedPlanetReadbackElapsedSeconds = resources_.gpuPlanetCommittedElapsedSeconds;
+            resources_.lastDispatchedPlanetReadbackStepCount = resources_.gpuPlanetCommittedStepCount;
             resources_.lastDispatchedPlanetReadbackGeneration = resources_.nextPlanetReadbackGeneration++;
         } else if (forcePlanetDiagnosticsReadback) {
             resources_.deferredPlanetReadbackRequested = true;

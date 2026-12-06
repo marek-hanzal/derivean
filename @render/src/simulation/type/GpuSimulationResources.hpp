@@ -66,6 +66,8 @@ struct GpuSimulationResources {
     std::uint32_t planetGlobeVertexCount = 0U;
     std::uint32_t activePlanetBufferIndex = 0U;
     std::uint32_t activeSurfaceBufferIndex = 0U;
+    double gpuPlanetCommittedElapsedSeconds = 0.0;      // Authoritative elapsed time resident in active GPU planet buffer (#87)
+    std::uint64_t gpuPlanetCommittedStepCount = 0ULL;   // Authoritative step count resident in active GPU planet buffer (#87)
     double lastPlanetStepDeltaSeconds = 0.016;
 
     std::array<double, engine::gpu::gpuSurfaceDomainCount> domainShiftRemainderEastMeters{0.0, 0.0, 0.0, 0.0};

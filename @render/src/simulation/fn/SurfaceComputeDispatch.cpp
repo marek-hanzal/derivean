@@ -1,4 +1,4 @@
-// Cohesive GPU surface compute pass dispatchers: substepped physics, two-way coupling, reflux, shift, cooling, and probe (454 lines).
+// Cohesive GPU surface compute pass dispatchers: substepped physics, two-way coupling, reflux, shift, cooling, and probe (460 lines).
 #include "simulation/fn/SurfaceComputeDispatch.hpp"
 
 #include "astronomy/fn/PlanetaryAstronomy.hpp"
@@ -280,6 +280,7 @@ void dispatchSurfaceShift(
     double shiftDeltaEastMeters,
     double shiftDeltaNorthMeters,
     const glm::vec4& planetFallbackState,
+    double fallbackSpecificEnthalpyEquivalentKelvin,
     double fallbackThermalColumnDepthMeters
 ) noexcept {
     SurfaceShiftUniforms shiftUniforms{};
@@ -325,9 +326,13 @@ void dispatchSurfaceShift(
         std::clamp(std::lround(static_cast<double>(planetFallbackState.z)), 0L, 127L)
     );
     const auto fallbackMaterial = derivean::simulation::material::decodeGpuMaterialTableIndex(fallbackMaterialSlot);
-    // planetFallbackState.y carries conserved specific enthalpy equivalent Kelvin directly (#78)
-    // so exposed shift cells preserve exact latent heat across phase boundaries and isothermal plateaus.
-    const double fallbackSpecificEnthalpy = static_cast<double>(planetFallbackState.y);
+    // Carry full FP64 fallback specific enthalpy split into 48-bit (hi, lo) so newly exposed Domain 3 cells
+    // retain sub-ULP radiative cooling without FP32 rounding collapse (#78, #86).
+    const double fallbackSpecificEnthalpy = fallbackSpecificEnthalpyEquivalentKelvin;
+    const float fallbackSpecificEnthalpyHigh = static_cast<float>(fallbackSpecificEnthalpy);
+    const float fallbackSpecificEnthalpyLow = static_cast<float>(
+        fallbackSpecificEnthalpy - static_cast<double>(fallbackSpecificEnthalpyHigh)
+    );
     const auto fallbackEquilibrium =
         derivean::simulation::material::equilibratePhaseFromEnthalpy(fallbackSpecificEnthalpy, fallbackMaterial);
 
@@ -340,11 +345,12 @@ void dispatchSurfaceShift(
         planetFallbackState.w,
     };
     shiftUniforms.planetFallbackThermodynamics = glm::vec4{
-        static_cast<float>(fallbackSpecificEnthalpy),
+        fallbackSpecificEnthalpyHigh,
         static_cast<float>(fallbackEquilibrium.solidFraction),
         static_cast<float>(fallbackMaterialSlot),
         static_cast<float>(std::max(fallbackThermalColumnDepthMeters, 0.0)),
     };
+    shiftUniforms.planetFallbackPrecision = glm::vec4{fallbackSpecificEnthalpyLow, 0.0f, 0.0f, 0.0f};
     const std::uint32_t nextSurfaceIndex = 1U - resources.activeSurfaceBufferIndex;
     SDL_GPUStorageBufferReadWriteBinding outputBindings[2] = {
         SDL_GPUStorageBufferReadWriteBinding{resources.surfaceCellStateBuffers[nextSurfaceIndex], false},

@@ -1,4 +1,4 @@
-// Cohesive LRU cache, orbital macro-epoch invalidation, and eviction-recovery origin history for planetary landing transitions (440 lines).
+// Cohesive LRU cache, orbital macro-epoch invalidation, and eviction-recovery origin history for planetary landing transitions (445 lines).
 #include "simulation/fn/SurfaceRegionPersistence.hpp"
 
 #include "gpu/fn/BuildGpuInitialBuffers.hpp"
@@ -186,6 +186,7 @@ void recordActiveRegionShift(
     double shiftDeltaEastMeters,
     double shiftDeltaNorthMeters,
     const glm::vec4& planetFallbackState,
+    double planetFallbackSpecificEnthalpyEquivalentKelvin,
     double planetThermalColumnDepthMeters
 ) {
     persistence.activeRegionHistory.currentAnchor = updatedAnchor;
@@ -194,6 +195,7 @@ void recordActiveRegionShift(
         shiftDeltaEastMeters,
         shiftDeltaNorthMeters,
         planetFallbackState,
+        planetFallbackSpecificEnthalpyEquivalentKelvin,
         planetThermalColumnDepthMeters,
         updatedAnchor,
     });
@@ -330,7 +332,8 @@ void preparePendingSurfaceTransition(
 
     // Path C: Nearby unvisited landing (< 12 km): coordinate-preserving live GPU shift from departing buffers.
     if (transition.isNearbyFootprintShift && !activeSurfaceStale) {
-        if (std::abs(worldState.elapsedSimulationSeconds - worldState.lastSyncedPlanetTimeSeconds) > 1.0e-9) {
+        if (std::abs(resources.gpuPlanetCommittedElapsedSeconds - worldState.lastSyncedPlanetTimeSeconds) > 1.0e-9 ||
+            worldState.currentPlanetState.completedStepCount != resources.gpuPlanetCommittedStepCount) {
             syncCurrentPlanetStateBlocking(resources, worldState);
         }
         const auto anchorSample = derivean::simulation::planet::samplePlanetContinuousAtDirection(
@@ -352,6 +355,7 @@ void preparePendingSurfaceTransition(
             transition.nearbyDeltaEastMeters,
             transition.nearbyDeltaNorthMeters,
             fallbackState,
+            anchorSample.specificEnthalpyEquivalentKelvin,
             anchorSample.fluidDepthMeters,
             transition.targetAnchor,
         };
@@ -377,6 +381,7 @@ void preparePendingSurfaceTransition(
             transition.nearbyDeltaEastMeters,
             transition.nearbyDeltaNorthMeters,
             fallbackState,
+            anchorSample.specificEnthalpyEquivalentKelvin,
             anchorSample.fluidDepthMeters
         );
         SDL_GPUFence* fence = SDL_SubmitGPUCommandBufferAndAcquireFence(shiftCommandBuffer);
@@ -395,8 +400,8 @@ void preparePendingSurfaceTransition(
     persistence.replayState = PendingSurfaceReplayState{};
     resources.domainShiftRemainderEastMeters.fill(0.0);
     resources.domainShiftRemainderNorthMeters.fill(0.0);
-    if (std::abs(worldState.elapsedSimulationSeconds - worldState.lastSyncedPlanetTimeSeconds) > 1.0e-9 ||
-        worldState.currentPlanetState.completedStepCount != worldState.completedSimulationSteps) {
+    if (std::abs(resources.gpuPlanetCommittedElapsedSeconds - worldState.lastSyncedPlanetTimeSeconds) > 1.0e-9 ||
+        worldState.currentPlanetState.completedStepCount != resources.gpuPlanetCommittedStepCount) {
         syncCurrentPlanetStateBlocking(resources, worldState);
     }
     const auto anchorSample = derivean::simulation::planet::samplePlanetContinuousAtDirection(
