@@ -11,7 +11,11 @@ Every physical equation, reference constant, numerical scheme, and library used 
 - **Girard, A. (1629) / Van Oosterom, A., & Strackee, J. (1983).** *The Solid Angle of a Plane Triangle.* IEEE Transactions on Biomedical Engineering, BME-30(2), 125–126. https://doi.org/10.1109/TBME.1983.325207
   - **Informs:** Exact spherical Voronoi polygon area computation (`sum(cellArea) == 4 * pi * planetRadius^2`) by summing spherical triangle solid angles in `@simulation/src/sphere/fn/BuildVoronoiSphereGrid.cpp`.
 - **LeVeque, R. J. (2002).** *Finite Volume Methods for Hyperbolic Problems.* Cambridge University Press. https://doi.org/10.1017/CBO9780511791253
-  - **Informs:** Conservative finite-volume Local Lax-Friedrichs (Rusanov) numerical flux for shallow-water magma ocean wave propagation, upwind conservative enthalpy advection, and CFL stability condition in `@simulation/src/planet/fn/AdvancePlanetMagmaOcean.cpp` and `@engine/src/voxel/fn/LocalVoxelMagmaSolver.cpp`.
+  - **Informs:** Conservative finite-volume Local Lax-Friedrichs (Rusanov) numerical flux for shallow-water magma ocean wave propagation, upwind conservative enthalpy advection, and CFL stability condition in `@simulation/src/planet/fn/AdvancePlanetMagmaOcean.cpp` and `@engine/src/fluid/fn/NestedFluidCascadeSolver.cpp`.
+- **Airy, G. B. (1845).** *Tides and Waves.* Encyclopaedia Metropolitana, Vol. 5, pp. 241–396.
+  - **Informs:** Deep-fluid gravity wave phase dispersion $c(\lambda) = \sqrt{g \lambda / (2\pi)}$ guiding effective wave-layer depths across the 12-ring nested fluid cascade in `@engine/src/fluid/fn/NestedFluidCascadeSolver.cpp`.
+- **Berger, M. J., & Oliger, J. (1984).** *Adaptive Mesh Refinement for Hyperbolic Partial Differential Equations.* Journal of Computational Physics, 53(3), 484–512. https://doi.org/10.1016/0021-9991(84)90073-1
+  - **Informs:** Concentric power-of-two nested finite-volume grid hierarchy (`0.125 m` voxels out to `16.384 km` swells) in `@engine/src/fluid/fn/NestedFluidCascadeSolver.cpp` and `@engine/src/voxel/fn/BuildVoxelPatchMesh.cpp`.
 - **Steele, G. L., Lea, D., & Flood, C. H. (2014).** *Fast Splittable Pseudorandom Number Generators.* OOPSLA '14, 453–472. https://doi.org/10.1145/2660193.2660195
   - **Informs:** Deterministic `SplitMix64` hash used solely to seed initial physical/thermal heterogeneity in `@simulation/src/math/fn/DeterministicHash.hpp`.
 

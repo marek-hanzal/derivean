@@ -1,6 +1,5 @@
 #pragma once
 
-#include "camera/type/DiagnosticRenderMode.hpp"
 #include "camera/type/ViewMode.hpp"
 #include "device/service/GraphicsDevice.hpp"
 #include "voxel/type/SurfaceMeshData.hpp"
@@ -35,9 +34,6 @@ public:
         SDL_GPUTexture* depthTargetTexture,
         const glm::mat4& viewProjectionMatrix,
         engine::camera::ViewMode activeViewMode,
-        engine::camera::DiagnosticRenderMode activeRenderMode,
-        float elevationHalfRangeMeters,
-        float flowSpeedScaleMetersPerSecond,
         const glm::vec3& shadingDirectionUnit
     ) const;
 

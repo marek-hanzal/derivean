@@ -1,4 +1,4 @@
-// Cohesive real-time RmlUi telemetry and physical inspector controller (295 lines).
+// Cohesive real-time RmlUi telemetry and physical inspector controller (255 lines).
 #include "ui/service/DiagnosticHud.hpp"
 
 #include "material/fn/MaterialCatalog.hpp"
@@ -8,25 +8,6 @@
 #include <cstdio>
 
 namespace derivean::application::ui {
-
-namespace {
-
-const char* formatRenderModeLabel(engine::camera::DiagnosticRenderMode renderMode) noexcept {
-    switch (renderMode) {
-        case engine::camera::DiagnosticRenderMode::PhysicalBlackbody:
-            return "1: Physical Blackbody";
-        case engine::camera::DiagnosticRenderMode::ElevationHeatmap:
-            return "2: Elevation Heatmap";
-        case engine::camera::DiagnosticRenderMode::TemperatureHeatmap:
-            return "3: Temperature Heatmap";
-        case engine::camera::DiagnosticRenderMode::FlowSpeedHeatmap:
-            return "4: Flow Speed Heatmap";
-        default:
-            return "Unknown";
-    }
-}
-
-} // namespace
 
 DiagnosticHud::~DiagnosticHud() {
     shutdown();
@@ -132,15 +113,13 @@ void DiagnosticHud::updateTelemetry(const engine::world::FrameDiagnosticReport& 
     } else {
         setElementText("view-badge", "Orbital Planet Globe (Click to Land)");
     }
-    setElementText("render-badge", formatRenderModeLabel(report.activeRenderMode));
 
     std::snprintf(
         formattedText,
         sizeof(formattedText),
-        "%s t = %.1f s · %.1fx",
+        "%s t = %.1f s",
         report.isSimulationPaused ? "[PAUSED]" : "[LIVE]",
-        report.planetDiagnostics.elapsedTimeSeconds,
-        report.timeScaleMultiplier
+        report.planetDiagnostics.elapsedTimeSeconds
     );
     setElementText("time-badge", formattedText);
 
@@ -209,8 +188,8 @@ void DiagnosticHud::updateTelemetry(const engine::world::FrameDiagnosticReport& 
         formattedText,
         sizeof(formattedText),
         "%+.2e (Courant %.3f)",
-        report.localPatchRelativeVolumeDrift,
-        report.localPatchCourantNumber
+        report.cascadeMaximumVolumeDrift,
+        report.cascadeMaximumCourantNumber
     );
     setElementText("local-volume-drift", formattedText);
 
@@ -225,11 +204,11 @@ void DiagnosticHud::updateTelemetry(const engine::world::FrameDiagnosticReport& 
     }
 
     if (report.activeViewMode == engine::camera::ViewMode::SurfaceVoxels) {
-        setElementText("inspector-heading", "VOXEL COLUMN INSPECTOR (CROSSHAIR)");
+        setElementText("inspector-heading", "MAGMA SURFACE INSPECTOR (CROSSHAIR)");
         const auto& sample = report.inspectedVoxelColumn;
         if (sample.hasValidHit) {
-            std::snprintf(formattedText, sizeof(formattedText), "[%u, %u] (E %+.2fm, N %+.2fm)",
-                          sample.columnEastIndex, sample.columnNorthIndex, sample.localEastMeters, sample.localNorthMeters);
+            std::snprintf(formattedText, sizeof(formattedText), "E %+.1f m, N %+.1f m",
+                          sample.localEastMeters, sample.localNorthMeters);
             setElementText("inspect-location", formattedText);
 
             const auto properties = simulation::material::getMaterialProperties(sample.materialIdentifier);
@@ -241,7 +220,7 @@ void DiagnosticHud::updateTelemetry(const engine::world::FrameDiagnosticReport& 
                           sample.integerVoxelTopIndex, sample.surfaceLayerSixteenths, sample.surfaceLayerMillimeters);
             setElementText("inspect-voxel-layer", formattedText);
 
-            std::snprintf(formattedText, sizeof(formattedText), "%.3f m (%+.3f m)",
+            std::snprintf(formattedText, sizeof(formattedText), "%.2f m (%+.3f m)",
                           sample.magmaDepthMeters, sample.continuousSurfaceHeightMeters);
             setElementText("inspect-depth", formattedText);
 

@@ -205,9 +205,6 @@ void WorldRenderer::drawSurfaceMesh(
     SDL_GPUTexture* depthTargetTexture,
     const glm::mat4& viewProjectionMatrix,
     engine::camera::ViewMode activeViewMode,
-    engine::camera::DiagnosticRenderMode activeRenderMode,
-    float elevationHalfRangeMeters,
-    float flowSpeedScaleMetersPerSecond,
     const glm::vec3& shadingDirectionUnit
 ) const {
     if (commandBuffer == nullptr || colorTargetTexture == nullptr || depthTargetTexture == nullptr) {
@@ -235,13 +232,13 @@ void WorldRenderer::drawSurfaceMesh(
         SDL_PushGPUVertexUniformData(commandBuffer, 0U, &vertexUniforms, sizeof(vertexUniforms));
 
         WorldFragmentUniforms fragmentUniforms{};
-        fragmentUniforms.renderParameters = glm::vec4{
-            static_cast<float>(static_cast<std::uint8_t>(activeRenderMode)),
-            elevationHalfRangeMeters,
-            flowSpeedScaleMetersPerSecond,
+        fragmentUniforms.viewFlags = glm::vec4{
             activeViewMode == engine::camera::ViewMode::OrbitalGlobe ? 1.0f : 0.0f,
+            0.0f,
+            0.0f,
+            0.0f,
         };
-        fragmentUniforms.cameraDirection = glm::vec4{shadingDirectionUnit, 0.0f};
+        fragmentUniforms.shadingDirection = glm::vec4{shadingDirectionUnit, 0.0f};
         SDL_PushGPUFragmentUniformData(commandBuffer, 0U, &fragmentUniforms, sizeof(fragmentUniforms));
 
         SDL_GPUBufferBinding vertexBinding{vertexBuffer_, 0U};

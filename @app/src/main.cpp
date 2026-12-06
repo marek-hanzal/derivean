@@ -176,22 +176,10 @@ int main(int argumentCount, char** argumentValues) {
                 } else if (keyCode == SDLK_PERIOD) {
                     worldState.isSimulationPaused = true;
                     worldState.pendingSingleStepCount += 1U;
-                } else if (keyCode == SDLK_LEFTBRACKET) {
-                    worldState.timeScaleMultiplier = std::max(0.1, worldState.timeScaleMultiplier * 0.5);
-                } else if (keyCode == SDLK_RIGHTBRACKET) {
-                    worldState.timeScaleMultiplier = std::min(10000.0, worldState.timeScaleMultiplier * 2.0);
                 } else if (keyCode == SDLK_R) {
                     engine::world::resetSimulationWorld(worldState);
                 } else if (keyCode == SDLK_F) {
                     worldState.cameraState.isWalkModeEnabled = !worldState.cameraState.isWalkModeEnabled;
-                } else if (keyCode == SDLK_1) {
-                    worldState.activeRenderMode = engine::camera::DiagnosticRenderMode::PhysicalBlackbody;
-                } else if (keyCode == SDLK_2) {
-                    worldState.activeRenderMode = engine::camera::DiagnosticRenderMode::ElevationHeatmap;
-                } else if (keyCode == SDLK_3) {
-                    worldState.activeRenderMode = engine::camera::DiagnosticRenderMode::TemperatureHeatmap;
-                } else if (keyCode == SDLK_4) {
-                    worldState.activeRenderMode = engine::camera::DiagnosticRenderMode::FlowSpeedHeatmap;
                 }
             } else if (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN) {
                 if (worldState.activeViewMode == engine::camera::ViewMode::SurfaceVoxels) {
@@ -354,9 +342,6 @@ int main(int argumentCount, char** argumentValues) {
                 graphicsDevice.depthTexture(),
                 projectionMatrix * viewMatrix,
                 worldState.activeViewMode,
-                worldState.activeRenderMode,
-                45.0f,
-                worldState.activeViewMode == engine::camera::ViewMode::SurfaceVoxels ? 1.2f : 1.5f,
                 shadingDirection
             );
             diagnosticOverlay.renderOverlay(commandBuffer, swapchainTexture);

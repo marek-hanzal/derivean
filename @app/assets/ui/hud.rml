@@ -9,10 +9,9 @@
             <span class="brand-tag">DeRivean</span>
             <span class="slice-tag">Slice 0 · Year 0 Post-Theia Magma Ocean</span>
             <span id="view-badge" class="badge badge-accent">Orbital Planet Globe</span>
-            <span id="render-badge" class="badge">1: Physical Blackbody</span>
         </div>
         <div class="title-group">
-            <span id="time-badge" class="badge">t = 0.0 s · 1.0x</span>
+            <span id="time-badge" class="badge">[LIVE] t = 0.0 s</span>
             <span id="performance-badge" class="badge">0 FPS · sim 0.00 ms</span>
         </div>
     </div>
@@ -30,7 +29,7 @@
         <div class="metric-row"><span class="metric-label">Max Flow Speed / Courant</span><span id="global-flow-courant" class="metric-value">-</span></div>
         <div class="section-divider"></div>
         <div class="metric-row"><span class="metric-label">Landed Anchor</span><span id="anchor-coordinates" class="metric-value">-</span></div>
-        <div class="metric-row"><span class="metric-label">Local Patch Volume Drift</span><span id="local-volume-drift" class="metric-good">-</span></div>
+        <div class="metric-row"><span class="metric-label">12-Ring Cascade Vol Drift</span><span id="local-volume-drift" class="metric-good">-</span></div>
         <div class="metric-row"><span class="metric-label">Quads / Mesh Build</span><span id="mesh-statistics" class="metric-value">-</span></div>
     </div>
 
@@ -53,7 +52,7 @@
 
     <div class="bottom-bar">
         <span id="controls-left">Globe: Drag Orbit · Scroll Zoom · Click Land | Surface: Mouse Look · WASD Walk · 2xSpace Fly · M/I/Tab Globe</span>
-        <span>0: Pause · . : Step · [ / ]: Speed · 1-4: Shading · R: Reset · Esc: Release/Quit</span>
+        <span>0: Pause · . : Step · R: Reset · Esc: Release/Quit</span>
     </div>
 </body>
 </rml>

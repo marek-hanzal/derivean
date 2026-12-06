@@ -100,8 +100,9 @@ int runHeadlessSmokeVerification() {
                 worldState.planetGrid,
                 worldState.planetConfiguration,
                 worldState.planetState,
-                worldState.localVoxelPatch,
+                worldState.fluidCascade,
                 worldState.surfaceAnchor,
+                *worldState.fluidWorkerPool,
                 worldState.surfaceVoxelMesh
             );
         } else {
@@ -132,9 +133,6 @@ int runHeadlessSmokeVerification() {
             graphicsDevice.depthTexture(),
             projectionMatrix * viewMatrix,
             testMode,
-            worldState.activeRenderMode,
-            testMode == engine::camera::ViewMode::SurfaceVoxels ? 0.6f : 45.0f,
-            testMode == engine::camera::ViewMode::SurfaceVoxels ? 1.0f : 1.5f,
             glm::normalize(glm::vec3{0.4f, 0.85f, 0.35f})
         );
         diagnosticHud.renderOverlay(commandBuffer, offscreenColor);
@@ -146,21 +144,23 @@ int runHeadlessSmokeVerification() {
         SDL_ReleaseGPUTexture(graphicsDevice.deviceHandle(), offscreenColor);
     }
 
+    worldState.activeViewMode = engine::camera::ViewMode::SurfaceVoxels;
     const engine::world::FrameDiagnosticReport finalReport =
         engine::world::inspectSimulationWorld(worldState, 640.0f / 360.0f, 0.5f, 0.5f, 60.0);
 
     const bool conservationHealthy =
         walkMovedOnSphere &&
+        finalReport.inspectedVoxelColumn.hasValidHit &&
         std::abs(finalReport.planetDiagnostics.relativeMassDrift) < 1.0e-12 &&
         std::abs(finalReport.planetDiagnostics.relativeThermalEnergyDrift) < 1.0e-12 &&
-        std::abs(finalReport.localPatchRelativeVolumeDrift) < 1.0e-12;
+        std::abs(finalReport.cascadeMaximumVolumeDrift) < 1.0e-12;
 
     std::printf(
-        "[smoke] OK=%s | planetMassDrift=%+.2e | thermalDrift=%+.2e | localVolumeDrift=%+.2e | averageSimulationMilliseconds=%.3f | averageMeshMilliseconds=%.3f | surfaceQuads=%u | globeQuads=%u\n",
+        "[smoke] OK=%s | planetMassDrift=%+.2e | thermalDrift=%+.2e | cascadeVolumeDrift=%+.2e | averageSimulationMilliseconds=%.3f | averageMeshMilliseconds=%.3f | surfaceQuads=%u | globeQuads=%u\n",
         (renderSucceeded && conservationHealthy) ? "true" : "false",
         finalReport.planetDiagnostics.relativeMassDrift,
         finalReport.planetDiagnostics.relativeThermalEnergyDrift,
-        finalReport.localPatchRelativeVolumeDrift,
+        finalReport.cascadeMaximumVolumeDrift,
         averageSimulationMilliseconds,
         averageMeshMilliseconds,
         worldState.surfaceVoxelMesh.emittedQuadCount,

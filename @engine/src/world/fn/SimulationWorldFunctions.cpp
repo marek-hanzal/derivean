@@ -1,6 +1,7 @@
 #include "world/fn/SimulationWorldFunctions.hpp"
 
 #include "camera/fn/CameraOperations.hpp"
+#include "fluid/fn/NestedFluidCascadeSolver.hpp"
 #include "globe/fn/BuildPlanetGlobeMesh.hpp"
 #include "globe/fn/RaycastPlanetGlobe.hpp"
 #include "planet/fn/AdvancePlanetMagmaOcean.hpp"
@@ -9,7 +10,6 @@
 #include "sphere/fn/BuildVoronoiSphereGrid.hpp"
 #include "voxel/constant/VoxelConstants.hpp"
 #include "voxel/fn/BuildVoxelPatchMesh.hpp"
-#include "voxel/fn/LocalVoxelMagmaSolver.hpp"
 #include "voxel/fn/RaycastVoxelPatch.hpp"
 #include "voxel/fn/SurfaceAnchorFunctions.hpp"
 
@@ -28,8 +28,9 @@ void rebuildActiveViewMesh(SimulationWorldState& worldState) {
             worldState.planetGrid,
             worldState.planetConfiguration,
             worldState.planetState,
-            worldState.localVoxelPatch,
+            worldState.fluidCascade,
             worldState.surfaceAnchor,
+            *worldState.fluidWorkerPool,
             worldState.surfaceVoxelMesh
         );
     } else {
@@ -48,22 +49,21 @@ void rebuildActiveViewMesh(SimulationWorldState& worldState) {
 }
 
 float sampleLocalSurfaceHeightUnderCamera(const SimulationWorldState& worldState) noexcept {
-    const auto& patch = worldState.localVoxelPatch;
-    const double cellStep = patch.columnSpacingMeters;
-    const double halfWidthEast = 0.5 * static_cast<double>(patch.columnCountEast) * cellStep;
-    const double halfWidthNorth = 0.5 * static_cast<double>(patch.columnCountNorth) * cellStep;
+    constexpr std::uint32_t ringWidth = fluid::NestedFluidCascade::ringColumnCount;
+    const double cellStep = voxel::voxelSizeMeters;
+    const double halfWidth = 0.5 * static_cast<double>(ringWidth) * cellStep;
 
     const double cameraEast = static_cast<double>(worldState.cameraState.surfacePositionMeters.x);
     const double cameraNorth = -static_cast<double>(worldState.cameraState.surfacePositionMeters.z);
 
     const std::uint32_t eastIndex = static_cast<std::uint32_t>(
-        std::clamp(std::floor((cameraEast + halfWidthEast) / cellStep), 0.0, static_cast<double>(patch.columnCountEast - 1U))
+        std::clamp(std::floor((cameraEast + halfWidth) / cellStep), 0.0, static_cast<double>(ringWidth - 1U))
     );
     const std::uint32_t northIndex = static_cast<std::uint32_t>(
-        std::clamp(std::floor((cameraNorth + halfWidthNorth) / cellStep), 0.0, static_cast<double>(patch.columnCountNorth - 1U))
+        std::clamp(std::floor((cameraNorth + halfWidth) / cellStep), 0.0, static_cast<double>(ringWidth - 1U))
     );
-    const std::size_t columnIndex = static_cast<std::size_t>(northIndex) * patch.columnCountEast + eastIndex;
-    return patch.scratchMeshedTopHeightMeters[columnIndex];
+    const std::size_t columnIndex = static_cast<std::size_t>(northIndex) * ringWidth + eastIndex;
+    return worldState.fluidCascade.scratchFineTopHeightMeters[columnIndex];
 }
 
 } // namespace
@@ -84,7 +84,8 @@ SimulationWorldState createInitialSimulationWorld(std::uint64_t randomSeed) {
     const simulation::math::Vector3Double initialLandingDirection =
         simulation::sphere::computeDirectionFromGeographicDegrees(14.0, 22.0);
     worldState.surfaceAnchor = voxel::buildSurfaceAnchorAtDirection(worldState.planetGrid, initialLandingDirection);
-    worldState.localVoxelPatch = voxel::initializeLocalVoxelPatch(
+    worldState.fluidWorkerPool = std::make_unique<fluid::FluidWorkerPool>();
+    worldState.fluidCascade = fluid::initializeNestedFluidCascade(
         worldState.planetGrid,
         worldState.planetConfiguration,
         worldState.planetState,
@@ -95,8 +96,9 @@ SimulationWorldState createInitialSimulationWorld(std::uint64_t randomSeed) {
         worldState.planetGrid,
         worldState.planetConfiguration,
         worldState.planetState,
-        worldState.localVoxelPatch,
+        worldState.fluidCascade,
         worldState.surfaceAnchor,
+        *worldState.fluidWorkerPool,
         worldState.surfaceVoxelMesh
     );
     globe::buildPlanetGlobeMesh(
@@ -116,7 +118,7 @@ void resetSimulationWorld(SimulationWorldState& worldState) {
         worldState.planetGrid,
         worldState.planetConfiguration
     );
-    worldState.localVoxelPatch = voxel::initializeLocalVoxelPatch(
+    worldState.fluidCascade = fluid::initializeNestedFluidCascade(
         worldState.planetGrid,
         worldState.planetConfiguration,
         worldState.planetState,
@@ -131,7 +133,7 @@ void landAtPlanetDirection(
     const simulation::math::Vector3Double& unitDirection
 ) {
     worldState.surfaceAnchor = voxel::buildSurfaceAnchorAtDirection(worldState.planetGrid, unitDirection);
-    worldState.localVoxelPatch = voxel::initializeLocalVoxelPatch(
+    worldState.fluidCascade = fluid::initializeNestedFluidCascade(
         worldState.planetGrid,
         worldState.planetConfiguration,
         worldState.planetState,
@@ -139,7 +141,7 @@ void landAtPlanetDirection(
     );
     worldState.activeViewMode = camera::ViewMode::SurfaceVoxels;
     worldState.cameraState.surfacePositionMeters = glm::vec3{0.0f, worldState.cameraState.eyeHeightAboveSurfaceMeters, 0.0f};
-    worldState.cameraState.surfacePitchRadians = -0.18f;
+    worldState.cameraState.surfacePitchRadians = -0.14f;
     rebuildActiveViewMesh(worldState);
     if (worldState.cameraState.isWalkModeEnabled) {
         worldState.cameraState.surfacePositionMeters.y =
@@ -161,19 +163,18 @@ void moveSurfaceCameraAndReanchor(
     worldState.cameraState.surfacePositionMeters.x += deltaEastMeters;
     worldState.cameraState.surfacePositionMeters.z -= deltaNorthMeters;
 
-    // Seamless spherical re-anchoring whenever the player walks/flies more than 1.0 m from SurfaceAnchor.
     constexpr float reanchorThresholdMeters = 1.0f;
     if (std::abs(worldState.cameraState.surfacePositionMeters.x) >= reanchorThresholdMeters ||
         std::abs(worldState.cameraState.surfacePositionMeters.z) >= reanchorThresholdMeters) {
         const double stepMeters = voxel::voxelSizeMeters;
-        const std::int32_t shiftEastColumns =
+        const std::int32_t shiftEastSteps =
             static_cast<std::int32_t>(std::trunc(static_cast<double>(worldState.cameraState.surfacePositionMeters.x) / stepMeters));
-        const std::int32_t shiftNorthColumns =
+        const std::int32_t shiftNorthSteps =
             static_cast<std::int32_t>(std::trunc(static_cast<double>(-worldState.cameraState.surfacePositionMeters.z) / stepMeters));
 
-        if (shiftEastColumns != 0 || shiftNorthColumns != 0) {
-            const double shiftEastMeters = static_cast<double>(shiftEastColumns) * stepMeters;
-            const double shiftNorthMeters = static_cast<double>(shiftNorthColumns) * stepMeters;
+        if (shiftEastSteps != 0 || shiftNorthSteps != 0) {
+            const double shiftEastMeters = static_cast<double>(shiftEastSteps) * stepMeters;
+            const double shiftNorthMeters = static_cast<double>(shiftNorthSteps) * stepMeters;
 
             worldState.surfaceAnchor = voxel::advanceSurfaceAnchorByLocalMeters(
                 worldState.planetGrid,
@@ -181,7 +182,7 @@ void moveSurfaceCameraAndReanchor(
                 shiftEastMeters,
                 shiftNorthMeters
             );
-            voxel::shiftLocalVoxelPatchColumns(worldState.localVoxelPatch, shiftEastColumns, shiftNorthColumns);
+            fluid::shiftNestedFluidCascadeByLocalMeters(worldState.fluidCascade, shiftEastMeters, shiftNorthMeters);
             worldState.cameraState.surfacePositionMeters.x -= static_cast<float>(shiftEastMeters);
             worldState.cameraState.surfacePositionMeters.z += static_cast<float>(shiftNorthMeters);
             rebuildActiveViewMesh(worldState);
@@ -204,17 +205,14 @@ void stepSimulationWorld(SimulationWorldState& worldState, double frameDeltaSeco
         return;
     }
 
-    const double clampedFrameSeconds = std::clamp(frameDeltaSeconds, 0.001, 0.05);
-    double simulationDeltaSeconds = 0.0;
+    // Single authoritative 1:1 physical simulation clock (no artificial speed multiplier).
+    const double simulationDeltaSeconds = executeSingleStep
+        ? (1.0 / 60.0)
+        : std::clamp(frameDeltaSeconds, 0.001, 0.05);
     if (executeSingleStep) {
-        simulationDeltaSeconds = 0.05 * worldState.timeScaleMultiplier;
         worldState.pendingSingleStepCount -= 1U;
-    } else {
-        simulationDeltaSeconds = clampedFrameSeconds * worldState.timeScaleMultiplier;
     }
 
-    // In orbital view at 1x, planetary magma waves (wavelength ~2000 km, c ~140 m/s) move visibly
-    // over minutes; use real physical time multiplied by timeScaleMultiplier.
     const auto simulationStart = std::chrono::steady_clock::now();
     simulation::planet::advancePlanetMagmaOcean(
         worldState.planetGrid,
@@ -222,13 +220,11 @@ void stepSimulationWorld(SimulationWorldState& worldState, double frameDeltaSeco
         worldState.planetState,
         simulationDeltaSeconds
     );
-    voxel::advanceLocalVoxelPatch(
-        worldState.planetGrid,
+    fluid::advanceNestedFluidCascade(
         worldState.planetConfiguration,
-        worldState.planetState,
-        worldState.surfaceAnchor,
-        worldState.localVoxelPatch,
-        simulationDeltaSeconds
+        worldState.fluidCascade,
+        simulationDeltaSeconds,
+        *worldState.fluidWorkerPool
     );
     const auto simulationEnd = std::chrono::steady_clock::now();
     worldState.lastSimulationStepMilliseconds =
@@ -251,10 +247,8 @@ FrameDiagnosticReport inspectSimulationWorld(
 ) noexcept {
     FrameDiagnosticReport report{};
     report.activeViewMode = worldState.activeViewMode;
-    report.activeRenderMode = worldState.activeRenderMode;
     report.isSimulationPaused = worldState.isSimulationPaused;
     report.isWalkModeEnabled = worldState.cameraState.isWalkModeEnabled;
-    report.timeScaleMultiplier = worldState.timeScaleMultiplier;
     report.frameRateFramesPerSecond = frameRateFramesPerSecond;
     report.simulationStepMilliseconds = worldState.lastSimulationStepMilliseconds;
     report.meshBuildMilliseconds = worldState.lastMeshBuildMilliseconds;
@@ -268,9 +262,8 @@ FrameDiagnosticReport inspectSimulationWorld(
         worldState.planetState
     );
     report.landedAnchor = worldState.surfaceAnchor;
-    report.localPatchTimeSeconds = worldState.localVoxelPatch.elapsedLocalTimeSeconds;
-    report.localPatchRelativeVolumeDrift = worldState.localVoxelPatch.relativeVolumeDrift;
-    report.localPatchCourantNumber = worldState.localVoxelPatch.lastLocalCourantNumber;
+    report.cascadeMaximumVolumeDrift = worldState.fluidCascade.maximumRelativeVolumeDrift;
+    report.cascadeMaximumCourantNumber = worldState.fluidCascade.maximumCourantNumber;
 
     if (worldState.activeViewMode == camera::ViewMode::SurfaceVoxels) {
         const camera::CameraRay ray = camera::computeCameraRayFromNormalizedScreen(
@@ -280,12 +273,15 @@ FrameDiagnosticReport inspectSimulationWorld(
             0.5f,
             0.5f
         );
-        report.inspectedVoxelColumn = voxel::raycastLocalVoxelPatch(
-            worldState.localVoxelPatch,
+        report.inspectedVoxelColumn = voxel::raycastPlanetSurfaceWithCascade(
+            worldState.planetGrid,
+            worldState.planetConfiguration,
+            worldState.planetState,
             worldState.surfaceAnchor,
+            worldState.fluidCascade,
             ray.origin,
             ray.directionUnit,
-            64.0f
+            260000.0f
         );
         report.hasInspectedPlanetCell = true;
         report.inspectedPlanetCell = simulation::planet::samplePlanetCellByIndex(

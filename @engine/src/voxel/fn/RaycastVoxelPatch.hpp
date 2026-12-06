@@ -1,6 +1,9 @@
 #pragma once
 
-#include "voxel/type/LocalVoxelPatch.hpp"
+#include "fluid/type/NestedFluidCascade.hpp"
+#include "planet/type/PlanetConfiguration.hpp"
+#include "planet/type/PlanetState.hpp"
+#include "sphere/type/VoronoiSphereGrid.hpp"
 #include "voxel/type/SurfaceAnchor.hpp"
 #include "voxel/type/VoxelColumnSample.hpp"
 
@@ -8,11 +11,14 @@
 
 namespace derivean::engine::voxel {
 
-// Intersects a camera ray in local ENU coordinates (X=East, Y=Up, Z=-North)
-// against the quantized 0.125 m + 1/16 surface layer columns of LocalVoxelPatch.
-VoxelColumnSample raycastLocalVoxelPatch(
-    const LocalVoxelPatch& patch,
+// Adaptive-step raymarch intersecting the continuous spherical planet surface and all 12
+// live fluid cascade rings from 0.05 m out to the 262 km horizon.
+VoxelColumnSample raycastPlanetSurfaceWithCascade(
+    const simulation::sphere::VoronoiSphereGrid& planetGrid,
+    const simulation::planet::PlanetConfiguration& planetConfiguration,
+    const simulation::planet::PlanetState& planetState,
     const SurfaceAnchor& surfaceAnchor,
+    const fluid::NestedFluidCascade& fluidCascade,
     const glm::vec3& rayOriginMeters,
     const glm::vec3& rayDirectionUnit,
     float maximumDistanceMeters
