@@ -3,19 +3,22 @@
 #include "device/service/GraphicsDevice.hpp"
 #include "gpu/constant/GpuSurfaceDomainConstants.hpp"
 #include "gpu/type/GpuPlanetCellState.hpp"
+#include "gpu/type/GpuSurfaceCellState.hpp"
 #include "gpu/type/GpuSurfaceProbeResult.hpp"
+#include "simulation/type/CachedSurfaceRegion.hpp"
 #include "world/type/SimulationWorldState.hpp"
 
 #include <SDL3/SDL_gpu.h>
 #include <array>
 #include <cstdint>
 #include <glm/vec3.hpp>
+#include <span>
 #include <vector>
 
 namespace derivean::render::simulation {
 
 // RAII owner for all GPU Compute simulation pipelines (global SCVT planet + 1,048,576-cell
-// 4-domain two-way coupled surface continuum), GPU VRAM ping-pong buffers, and async readback.
+// 4-domain two-way coupled surface continuum), GPU VRAM ping-pong buffers, LRU region cache, and async readback.
 class GpuSimulationEngine {
 public:
     GpuSimulationEngine() = default;
@@ -30,7 +33,12 @@ public:
     );
     void shutdown() noexcept;
 
-    // Records any pending planet/surface uploads, GPU shift, global SCVT planet compute passes,
+    // Handles distant planetary landing switches before acquiring the frame command buffer:
+    // caches the departing live GPU region, restores + GPU-catches-up previously visited regions,
+    // or initializes new regions from the live GPU-synced planetary state at the current simulation time.
+    void preparePendingSurfaceTransition(engine::world::SimulationWorldState& worldState);
+
+    // Records any pending resets, GPU walking shifts, global SCVT planet compute passes,
     // substepped 4-domain two-way surface compute passes, GPU crosshair probe, and async readbacks.
     void dispatchFrameSimulation(
         SDL_GPUCommandBuffer* commandBuffer,
@@ -41,15 +49,16 @@ public:
         bool requestPlanetDiagnosticsReadback
     );
 
-    // Transfers ownership of the submitted command buffer fence for non-blocking GPU readback polling.
-    void trackSubmittedFence(SDL_GPUFence* submittedFence, bool includedPlanetDiagnosticsCopy) noexcept;
+    // Production race-free V-cycle two-way AMR coupling (Direction 0 Coarse->Fine passes, then Direction 1 Fine->Coarse passes).
+    void dispatchTwoWaySurfaceCoupling(SDL_GPUCommandBuffer* commandBuffer) const;
 
-    // Polls completed GPU readbacks without blocking (or waits if waitForCompletion is true),
-    // reducing global planet conservation metrics on CPU E-cores.
-    void pollCompletedReadbacks(
-        engine::world::SimulationWorldState& worldState,
-        bool waitForCompletion
-    );
+    // Synchronous readback/upload helpers used for distant region transitions and GPU contract verification.
+    bool downloadActiveSurfaceStates(std::vector<engine::gpu::GpuSurfaceCellState>& outStates) const;
+    bool uploadSurfaceStatesBlocking(std::span<const engine::gpu::GpuSurfaceCellState> states);
+    bool syncCurrentPlanetStateBlocking(engine::world::SimulationWorldState& worldState);
+
+    void trackSubmittedFence(SDL_GPUFence* submittedFence, bool includedPlanetDiagnosticsCopy) noexcept;
+    void pollCompletedReadbacks(engine::world::SimulationWorldState& worldState, bool waitForCompletion);
 
     SDL_GPUBuffer* activePlanetCellStateBuffer() const noexcept {
         return planetCellStateBuffers_[activePlanetBufferIndex_];
@@ -75,6 +84,15 @@ private:
         std::uint32_t coarseDomainIndex,
         std::uint32_t couplingDirection
     ) const;
+    void dispatchSurfacePhysicsSubsteps(
+        SDL_GPUCommandBuffer* commandBuffer,
+        const engine::world::SimulationWorldState& worldState,
+        double stepDeltaSeconds
+    );
+    void applyPlanetSnapshotToWorldState(
+        engine::world::SimulationWorldState& worldState,
+        std::span<const engine::gpu::GpuPlanetCellState> snapshot
+    ) const;
 
     SDL_GPUDevice* gpuDevice_ = nullptr;
 
@@ -97,6 +115,7 @@ private:
     SDL_GPUTransferBuffer* surfaceUploadStagingBuffer_ = nullptr;
     std::array<SDL_GPUTransferBuffer*, 2> probeDownloadBuffers_{nullptr, nullptr};
     SDL_GPUTransferBuffer* planetDownloadBuffer_ = nullptr;
+    SDL_GPUTransferBuffer* surfaceDownloadBuffer_ = nullptr;
 
     SDL_GPUFence* pendingReadbackFence_ = nullptr;
     bool pendingReadbackIncludesPlanetSnapshot_ = false;
@@ -112,6 +131,9 @@ private:
 
     std::array<double, engine::gpu::gpuSurfaceDomainCount> domainShiftRemainderEastMeters_{0.0, 0.0, 0.0, 0.0};
     std::array<double, engine::gpu::gpuSurfaceDomainCount> domainShiftRemainderNorthMeters_{0.0, 0.0, 0.0, 0.0};
+
+    std::vector<CachedSurfaceRegion> surfaceRegionCache_;
+    std::uint64_t cacheAccessSequenceCounter_ = 0ULL;
 
     engine::gpu::GpuSurfaceProbeResult latestProbeResult_{};
     std::vector<engine::gpu::GpuPlanetCellState> planetReadbackScratch_;

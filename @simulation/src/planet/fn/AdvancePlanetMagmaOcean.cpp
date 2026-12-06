@@ -227,38 +227,38 @@ PlanetStepMetrics advancePlanetMagmaOcean(
     const sphere::VoronoiSphereGrid& grid,
     const PlanetConfiguration& configuration,
     PlanetState& state,
-    double requestedDeltaSeconds
+    double requestedDeltaSeconds,
+    std::uint32_t maximumSubstepBudget
 ) {
     PlanetStepMetrics metrics{};
-    if (requestedDeltaSeconds <= 0.0) {
+    if (requestedDeltaSeconds <= 0.0 || grid.totalCellCount == 0U || grid.minimumCellWidthMeters <= 0.0) {
         return metrics;
     }
 
-    const double initialMaximumWaveSpeed = prepareCellDerivedFieldsAndMaximumSpeed(configuration, state);
-    const double maximumStableSubstepSeconds =
-        configuration.maximumCourantNumber * grid.minimumCellWidthMeters / initialMaximumWaveSpeed;
+    constexpr double minimumRemainingEpsilonSeconds = 1.0e-12;
+    double remainingSeconds = requestedDeltaSeconds;
 
-    const std::uint32_t requiredSubsteps = static_cast<std::uint32_t>(
-        std::max(1.0, std::ceil(requestedDeltaSeconds / maximumStableSubstepSeconds))
-    );
-    const std::uint32_t clampedSubsteps = std::min<std::uint32_t>(requiredSubsteps, 64U);
-    const double substepDeltaSeconds = requestedDeltaSeconds / static_cast<double>(clampedSubsteps);
+    while (remainingSeconds > minimumRemainingEpsilonSeconds &&
+           (maximumSubstepBudget == 0U || metrics.executedSubstepCount < maximumSubstepBudget)) {
+        const double maximumWaveSpeed = prepareCellDerivedFieldsAndMaximumSpeed(configuration, state);
+        const double maximumStableSubstepSeconds =
+            (configuration.maximumCourantNumber * grid.minimumCellWidthMeters) / std::max(maximumWaveSpeed, 1.0e-9);
+        const double substepDeltaSeconds = std::min(remainingSeconds, maximumStableSubstepSeconds);
 
-    double maximumWaveSpeed = initialMaximumWaveSpeed;
-    for (std::uint32_t substepIndex = 0; substepIndex < clampedSubsteps; ++substepIndex) {
-        if (substepIndex > 0U) {
-            maximumWaveSpeed = prepareCellDerivedFieldsAndMaximumSpeed(configuration, state);
-        }
         executeSingleMagmaSubstep(grid, configuration, state, substepDeltaSeconds);
+
+        const double realizedCourant =
+            (substepDeltaSeconds * maximumWaveSpeed) / grid.minimumCellWidthMeters;
+        metrics.executedSubstepCount += 1U;
+        metrics.actualSubstepSeconds = substepDeltaSeconds;
+        metrics.executedDeltaSeconds += substepDeltaSeconds;
+        metrics.maximumCourantNumber = std::max(metrics.maximumCourantNumber, realizedCourant);
+        remainingSeconds = std::max(0.0, remainingSeconds - substepDeltaSeconds);
     }
 
-    const double realizedCourant =
-        (substepDeltaSeconds * maximumWaveSpeed) / grid.minimumCellWidthMeters;
-    state.lastCourantFriedrichsLewyNumber = realizedCourant;
-
-    metrics.executedSubstepCount = clampedSubsteps;
-    metrics.actualSubstepSeconds = substepDeltaSeconds;
-    metrics.maximumCourantNumber = realizedCourant;
+    metrics.remainingDeltaSeconds = (remainingSeconds > minimumRemainingEpsilonSeconds) ? remainingSeconds : 0.0;
+    metrics.substepBudgetExhausted = (metrics.remainingDeltaSeconds > 0.0);
+    state.lastCourantFriedrichsLewyNumber = metrics.maximumCourantNumber;
     return metrics;
 }
 

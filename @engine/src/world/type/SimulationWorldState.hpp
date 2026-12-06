@@ -9,6 +9,7 @@
 #include "sphere/type/VoronoiSphereGrid.hpp"
 #include "threading/service/NativeThreadPool.hpp"
 #include "voxel/type/SurfaceAnchor.hpp"
+#include "world/type/SurfaceLandingTransition.hpp"
 
 #include <cstdint>
 #include <memory>
@@ -19,9 +20,11 @@ struct SimulationWorldState {
     simulation::planet::PlanetConfiguration planetConfiguration;
     simulation::sphere::VoronoiSphereGrid planetGrid;
     simulation::planet::PlanetState initialPlanetState;
+    simulation::planet::PlanetState currentPlanetState;
     simulation::planet::PlanetDiagnostics latestPlanetDiagnostics;
 
     voxel::SurfaceAnchor surfaceAnchor;
+    SurfaceLandingTransition pendingSurfaceTransition;
     std::unique_ptr<threading::NativeThreadPool> performanceThreadPool;
     std::unique_ptr<threading::NativeThreadPool> efficiencyThreadPool;
 
@@ -37,6 +40,7 @@ struct SimulationWorldState {
     double pendingGpuShiftNorthMeters = 0.0;
     bool requiresGpuPlanetReset = true;
     bool requiresGpuSurfaceReset = true;
+    double lastSyncedPlanetTimeSeconds = 0.0;
 
     gpu::GpuSurfaceProbeResult latestSurfaceProbeResult;
     double lastGpuDispatchMilliseconds = 0.0;

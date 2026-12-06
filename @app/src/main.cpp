@@ -313,6 +313,7 @@ int main(int argumentCount, char** argumentValues) {
         }
 
         const double simulationStepSeconds = engine::world::consumeFrameSimulationDeltaSeconds(worldState, frameDeltaSeconds);
+        gpuSimulationEngine.preparePendingSurfaceTransition(worldState);
         const engine::world::FrameDiagnosticReport report = engine::world::buildFrameDiagnosticReport(
             worldState,
             gpuSimulationEngine.latestProbeResult(),

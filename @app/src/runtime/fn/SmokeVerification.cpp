@@ -2,6 +2,7 @@
 
 #include "camera/fn/CameraOperations.hpp"
 #include "device/service/GraphicsDevice.hpp"
+#include "simulation/fn/VerifyGpuSimulationContracts.hpp"
 #include "simulation/service/GpuSimulationEngine.hpp"
 #include "ui/service/DiagnosticHud.hpp"
 #include "world/fn/SimulationWorldFunctions.hpp"
@@ -207,8 +208,15 @@ int runHeadlessSmokeVerification() {
         60.0
     );
 
+    const bool couplingContractVerified =
+        render::simulation::verifyDeterministicSurfaceCouplingOverlap(graphicsDevice, gpuSimulationEngine);
+    const bool landingPersistenceVerified =
+        render::simulation::verifyLandingPersistenceAndWorldAccounting(graphicsDevice);
+
     const bool gpuConservationHealthy =
         walkMovedOnSphere &&
+        couplingContractVerified &&
+        landingPersistenceVerified &&
         finalReport.inspectedVoxelColumn.hasValidHit &&
         finalReport.inspectedVoxelColumn.temperatureKelvin >= 1700.0 &&
         finalReport.inspectedVoxelColumn.temperatureKelvin <= 2700.0 &&
@@ -216,8 +224,10 @@ int runHeadlessSmokeVerification() {
         std::abs(finalReport.planetDiagnostics.relativeThermalEnergyDrift) < 1.0e-5;
 
     std::printf(
-        "[smoke] OK=%s | gpuPlanetMassDrift=%+.2e | gpuThermalDrift=%+.2e | gpuComputeMs=%.3f | gpuRenderMs=%.3f | gpuTotalMs=%.3f | planetCells=%u | surfaceCells=%u | pCores=%u | eCores=%u | probeHit=%s (%.2f K)\n",
+        "[smoke] OK=%s | couplingOverlap73=%s | landingPersistence72=%s | gpuPlanetMassDrift=%+.2e | gpuThermalDrift=%+.2e | gpuComputeMs=%.3f | gpuRenderMs=%.3f | gpuTotalMs=%.3f | planetCells=%u | surfaceCells=%u | pCores=%u | eCores=%u | probeHit=%s (%.2f K)\n",
         (renderSucceeded && gpuConservationHealthy) ? "true" : "false",
+        couplingContractVerified ? "PASS" : "FAIL",
+        landingPersistenceVerified ? "PASS" : "FAIL",
         finalReport.planetDiagnostics.relativeMassDrift,
         finalReport.planetDiagnostics.relativeThermalEnergyDrift,
         averageGpuComputeMilliseconds,

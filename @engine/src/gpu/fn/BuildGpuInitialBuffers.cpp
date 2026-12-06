@@ -148,15 +148,16 @@ std::vector<GpuPlanetGlobeVertex> buildGpuPlanetGlobeVertices(
 std::vector<GpuSurfaceCellState> buildGpuInitialSurfaceDomains(
     const simulation::sphere::VoronoiSphereGrid& planetGrid,
     const simulation::planet::PlanetConfiguration& planetConfiguration,
-    const simulation::planet::PlanetState& planetState,
+    const simulation::planet::PlanetState& livePlanetState,
     const voxel::SurfaceAnchor& surfaceAnchor,
+    double elapsedSimulationSeconds,
     threading::NativeThreadPool& performanceThreadPool
 ) {
     std::vector<GpuSurfaceCellState> allDomainStates(gpuSurfaceTotalCellCount);
 
     const simulation::planet::PlanetContinuousSample anchorSample =
         simulation::planet::samplePlanetContinuousAtDirection(
-            planetGrid, planetConfiguration, planetState, surfaceAnchor.anchorDirection
+            planetGrid, planetConfiguration, livePlanetState, surfaceAnchor.anchorDirection
         );
 
     // Coherent physical multi-scale magma swell spectrum evaluated across all 4 domains simultaneously
@@ -238,7 +239,8 @@ std::vector<GpuSurfaceCellState> buildGpuInitialSurfaceDomains(
                 const CoherentWaveMode& mode = waveModes[modeIndex];
                 const double phase =
                     mode.waveVectorEastRadiansPerMeter * centerEastMeters +
-                    mode.waveVectorNorthRadiansPerMeter * centerNorthMeters +
+                    mode.waveVectorNorthRadiansPerMeter * centerNorthMeters -
+                    mode.waveSpeedMetersPerSecond * elapsedSimulationSeconds +
                     mode.phaseRadians;
                 const double waveContributionMeters = mode.amplitudeMeters * std::cos(phase);
                 surfaceElevationAnomalyMeters += waveContributionMeters;
@@ -254,7 +256,8 @@ std::vector<GpuSurfaceCellState> buildGpuInitialSurfaceDomains(
 
                 const double temperaturePhase =
                     mode.waveVectorEastRadiansPerMeter * centerEastMeters +
-                    mode.waveVectorNorthRadiansPerMeter * centerNorthMeters +
+                    mode.waveVectorNorthRadiansPerMeter * centerNorthMeters -
+                    mode.waveSpeedMetersPerSecond * elapsedSimulationSeconds * 0.25 +
                     mode.temperaturePhaseRadians;
                 temperatureAnomalyKelvin += mode.temperatureAmplitudeKelvin * std::sin(temperaturePhase);
             }
@@ -274,6 +277,46 @@ std::vector<GpuSurfaceCellState> buildGpuInitialSurfaceDomains(
             };
         }
     });
+
+    // Global-Local Accounting Contract: enforce exact discrete zero-mean sub-grid mass and enthalpy anomaly
+    // per domain so opening, moving, or closing a local surface region never creates or destroys planetary magma.
+    const double targetMeanTemperature = std::clamp(anchorSample.temperatureKelvin, 1700.0, 2700.0);
+    for (std::uint32_t domainIndex = 0U; domainIndex < gpuSurfaceDomainCount; ++domainIndex) {
+        const std::size_t domainStart = static_cast<std::size_t>(domainIndex) * gpuSurfaceCellsPerDomain;
+        const double referenceDepth = static_cast<double>(gpuSurfaceDomainReferenceDepthMeters[domainIndex]);
+
+        double depthSum = 0.0;
+        for (std::size_t offset = 0U; offset < gpuSurfaceCellsPerDomain; ++offset) {
+            depthSum += static_cast<double>(allDomainStates[domainStart + offset].fluidDepthMeters);
+        }
+        const double meanDepthError =
+            (depthSum / static_cast<double>(gpuSurfaceCellsPerDomain)) - referenceDepth;
+
+        double correctedDepthSum = 0.0;
+        double correctedEnthalpySum = 0.0;
+        for (std::size_t offset = 0U; offset < gpuSurfaceCellsPerDomain; ++offset) {
+            GpuSurfaceCellState& cell = allDomainStates[domainStart + offset];
+            const double oldDepth = std::max(static_cast<double>(cell.fluidDepthMeters), 0.05);
+            const double velocityEast = static_cast<double>(cell.momentumEastMetersSquaredPerSecond) / oldDepth;
+            const double velocityNorth = static_cast<double>(cell.momentumNorthMetersSquaredPerSecond) / oldDepth;
+            const double correctedDepth = std::max(referenceDepth * 0.25, oldDepth - meanDepthError);
+            cell.fluidDepthMeters = static_cast<float>(correctedDepth);
+            cell.momentumEastMetersSquaredPerSecond = static_cast<float>(correctedDepth * velocityEast);
+            cell.momentumNorthMetersSquaredPerSecond = static_cast<float>(correctedDepth * velocityNorth);
+            correctedDepthSum += correctedDepth;
+            correctedEnthalpySum += correctedDepth * static_cast<double>(cell.temperatureKelvin);
+        }
+
+        const double meanTemperatureError =
+            (correctedDepthSum > 0.0) ? ((correctedEnthalpySum / correctedDepthSum) - targetMeanTemperature) : 0.0;
+        for (std::size_t offset = 0U; offset < gpuSurfaceCellsPerDomain; ++offset) {
+            GpuSurfaceCellState& cell = allDomainStates[domainStart + offset];
+            const double correctedTemperature =
+                std::clamp(static_cast<double>(cell.temperatureKelvin) - meanTemperatureError, 1700.0, 2700.0);
+            cell.temperatureKelvin = static_cast<float>(correctedTemperature);
+            cell.depthTemperatureProduct = cell.fluidDepthMeters * cell.temperatureKelvin;
+        }
+    }
 
     return allDomainStates;
 }

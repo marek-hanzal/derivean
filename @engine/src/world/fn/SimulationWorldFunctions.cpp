@@ -4,6 +4,7 @@
 #include "globe/fn/RaycastPlanetGlobe.hpp"
 #include "gpu/constant/GpuSurfaceDomainConstants.hpp"
 #include "material/fn/MaterialCatalog.hpp"
+#include "math/fn/Vector3DoubleOperations.hpp"
 #include "planet/fn/InitializePlanetState.hpp"
 #include "planet/fn/InspectPlanetState.hpp"
 #include "sphere/fn/BuildVoronoiSphereGrid.hpp"
@@ -41,6 +42,8 @@ SimulationWorldState createInitialSimulationWorld(std::uint64_t randomSeed) {
         worldState.planetGrid,
         worldState.planetConfiguration
     );
+    worldState.currentPlanetState = worldState.initialPlanetState;
+    worldState.lastSyncedPlanetTimeSeconds = 0.0;
     worldState.latestPlanetDiagnostics = simulation::planet::computePlanetDiagnostics(
         worldState.planetGrid,
         worldState.planetConfiguration,
@@ -50,6 +53,7 @@ SimulationWorldState createInitialSimulationWorld(std::uint64_t randomSeed) {
     const simulation::math::Vector3Double initialLandingDirection =
         simulation::sphere::computeDirectionFromGeographicDegrees(14.0, 22.0);
     worldState.surfaceAnchor = voxel::buildSurfaceAnchorAtDirection(worldState.planetGrid, initialLandingDirection);
+    worldState.pendingSurfaceTransition = SurfaceLandingTransition{};
     worldState.cameraState.surfacePositionMeters =
         glm::vec3{0.0f, worldState.cameraState.eyeHeightAboveSurfaceMeters, 0.0f};
     worldState.requiresGpuPlanetReset = true;
@@ -62,6 +66,8 @@ void resetSimulationWorld(SimulationWorldState& worldState) {
         worldState.planetGrid,
         worldState.planetConfiguration
     );
+    worldState.currentPlanetState = worldState.initialPlanetState;
+    worldState.lastSyncedPlanetTimeSeconds = 0.0;
     worldState.latestPlanetDiagnostics = simulation::planet::computePlanetDiagnostics(
         worldState.planetGrid,
         worldState.planetConfiguration,
@@ -72,6 +78,7 @@ void resetSimulationWorld(SimulationWorldState& worldState) {
     worldState.pendingSingleStepCount = 0U;
     worldState.pendingGpuShiftEastMeters = 0.0;
     worldState.pendingGpuShiftNorthMeters = 0.0;
+    worldState.pendingSurfaceTransition = SurfaceLandingTransition{};
     worldState.requiresGpuPlanetReset = true;
     worldState.requiresGpuSurfaceReset = true;
 }
@@ -80,14 +87,61 @@ void landAtPlanetDirection(
     SimulationWorldState& worldState,
     const simulation::math::Vector3Double& unitDirection
 ) {
-    worldState.surfaceAnchor = voxel::buildSurfaceAnchorAtDirection(worldState.planetGrid, unitDirection);
+    const simulation::math::Vector3Double normalizedTarget = simulation::math::normalizeVector(unitDirection);
+    const voxel::SurfaceAnchor previousAnchor = worldState.surfaceAnchor;
+    const double cosineAngle = std::clamp(
+        simulation::math::computeDotProduct(previousAnchor.anchorDirection, normalizedTarget),
+        -1.0,
+        1.0
+    );
+    const double greatCircleMeters =
+        std::acos(cosineAngle) * worldState.planetConfiguration.planetRadiusMeters;
+
     worldState.activeViewMode = camera::ViewMode::SurfaceVoxels;
+    worldState.cameraState.surfacePitchRadians = -0.14f;
+
+    // Case 1: Re-landing at the same committed spot preserves live evolved GPU surface state untouched.
+    if (greatCircleMeters < 1.0) {
+        worldState.cameraState.surfacePositionMeters =
+            glm::vec3{0.0f, worldState.cameraState.eyeHeightAboveSurfaceMeters, 0.0f};
+        return;
+    }
+
+    // Case 2: Target lies inside the active 32.8 km live GPU surface footprint -> shift without resetting.
+    const simulation::math::Vector3Double chordDifference =
+        simulation::math::subtractVectors(normalizedTarget, previousAnchor.anchorDirection);
+    const double deltaEastMeters =
+        simulation::math::computeDotProduct(chordDifference, previousAnchor.eastAxis) *
+        worldState.planetConfiguration.planetRadiusMeters;
+    const double deltaNorthMeters =
+        simulation::math::computeDotProduct(chordDifference, previousAnchor.northAxis) *
+        worldState.planetConfiguration.planetRadiusMeters;
+    constexpr double liveShiftRadiusMeters = 12000.0;
+    if (greatCircleMeters < liveShiftRadiusMeters &&
+        std::abs(deltaEastMeters) < liveShiftRadiusMeters &&
+        std::abs(deltaNorthMeters) < liveShiftRadiusMeters) {
+        worldState.surfaceAnchor = voxel::buildSurfaceAnchorAtDirection(worldState.planetGrid, normalizedTarget);
+        worldState.pendingGpuShiftEastMeters += deltaEastMeters;
+        worldState.pendingGpuShiftNorthMeters += deltaNorthMeters;
+        worldState.cameraState.surfacePositionMeters =
+            glm::vec3{0.0f, worldState.cameraState.eyeHeightAboveSurfaceMeters, 0.0f};
+        return;
+    }
+
+    // Case 3: Distant region on the planet -> cache departing live GPU region and restore/catch-up or
+    // initialize target from the live GPU planet state at current simulation time.
+    const voxel::SurfaceAnchor targetAnchor =
+        voxel::buildSurfaceAnchorAtDirection(worldState.planetGrid, normalizedTarget);
+    if (!worldState.pendingSurfaceTransition.pendingRegionSwitch) {
+        worldState.pendingSurfaceTransition.previousAnchor = previousAnchor;
+    }
+    worldState.pendingSurfaceTransition.targetAnchor = targetAnchor;
+    worldState.pendingSurfaceTransition.pendingRegionSwitch = true;
+    worldState.surfaceAnchor = targetAnchor;
     worldState.cameraState.surfacePositionMeters =
         glm::vec3{0.0f, worldState.cameraState.eyeHeightAboveSurfaceMeters, 0.0f};
-    worldState.cameraState.surfacePitchRadians = -0.14f;
     worldState.pendingGpuShiftEastMeters = 0.0;
     worldState.pendingGpuShiftNorthMeters = 0.0;
-    worldState.requiresGpuSurfaceReset = true;
 }
 
 void switchActiveViewMode(SimulationWorldState& worldState, camera::ViewMode targetViewMode) {
@@ -240,7 +294,7 @@ FrameDiagnosticReport buildFrameDiagnosticReport(
             report.inspectedPlanetCell = simulation::planet::samplePlanetAtDirection(
                 worldState.planetGrid,
                 worldState.planetConfiguration,
-                worldState.initialPlanetState,
+                worldState.currentPlanetState,
                 globeHit.unitDirection
             );
         }

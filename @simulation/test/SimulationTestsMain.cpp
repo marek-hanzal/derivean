@@ -258,6 +258,81 @@ void testDeterminism() {
     requireCondition(identical, "Simulation is bit-identical across repeated runs with identical seed");
 }
 
+void testSubstepBudgetHonorsCflStability() {
+    using namespace derivean::simulation;
+    planet::PlanetConfiguration configuration{};
+    configuration.targetCellSpacingKilometers = 440.0;
+    configuration.randomSeed = 42ULL;
+
+    const sphere::VoronoiSphereGrid grid = sphere::buildVoronoiSphereGrid(
+        configuration.targetCellSpacingKilometers,
+        configuration.planetRadiusMeters,
+        8U
+    );
+
+    // 1) Ordinary call completes within budget and matches requested duration.
+    planet::PlanetState ordinaryState = planet::initializePlanetState(grid, configuration);
+    const planet::PlanetStepMetrics ordinaryMetrics =
+        planet::advancePlanetMagmaOcean(grid, configuration, ordinaryState, 60.0, 64U);
+    requireCondition(
+        !ordinaryMetrics.substepBudgetExhausted &&
+            std::abs(ordinaryMetrics.executedDeltaSeconds - 60.0) < 1.0e-12 &&
+            ordinaryMetrics.remainingDeltaSeconds == 0.0 &&
+            std::abs(ordinaryState.elapsedTimeSeconds - 60.0) < 1.0e-12 &&
+            ordinaryMetrics.maximumCourantNumber <= configuration.maximumCourantNumber + 1.0e-12,
+        "Ordinary planet step completes cleanly within CFL bound and matches elapsed clock"
+    );
+
+    // 2) Huge 48-hour call exhausting the 64-substep budget stays strictly below CFL, finite, conservative, and honest.
+    constexpr double fortyEightHoursSeconds = 172800.0;
+    planet::PlanetState boundedState = planet::initializePlanetState(grid, configuration);
+    const planet::PlanetStepMetrics boundedMetrics =
+        planet::advancePlanetMagmaOcean(grid, configuration, boundedState, fortyEightHoursSeconds, 64U);
+    const planet::PlanetDiagnostics boundedDiagnostics =
+        planet::computePlanetDiagnostics(grid, configuration, boundedState);
+
+    bool allFinite = true;
+    for (std::uint32_t cellIndex = 0; cellIndex < grid.totalCellCount; ++cellIndex) {
+        if (!std::isfinite(boundedState.magmaDepthMeters[cellIndex]) ||
+            !std::isfinite(boundedState.temperatureKelvin[cellIndex])) {
+            allFinite = false;
+            break;
+        }
+    }
+
+    requireCondition(
+        boundedMetrics.substepBudgetExhausted &&
+            boundedMetrics.executedSubstepCount == 64U &&
+            boundedMetrics.maximumCourantNumber <= configuration.maximumCourantNumber + 1.0e-12 &&
+            std::abs(boundedState.elapsedTimeSeconds - boundedMetrics.executedDeltaSeconds) < 1.0e-9 &&
+            std::abs((boundedMetrics.executedDeltaSeconds + boundedMetrics.remainingDeltaSeconds) - fortyEightHoursSeconds) < 1.0e-9 &&
+            boundedMetrics.executedDeltaSeconds < fortyEightHoursSeconds &&
+            allFinite &&
+            std::abs(boundedDiagnostics.relativeMassDrift) < 1.0e-13 &&
+            std::abs(boundedDiagnostics.relativeThermalEnergyDrift) < 1.0e-13,
+        "Budget-exhausted 48h planet step honors CFL <= 0.42, stays finite/conserved, and reports exact executed & remaining time"
+    );
+
+    // 3) Carrying the remainder across repeated bounded calls reaches exact 48 hours conservatively.
+    double carriedRemainingSeconds = boundedMetrics.remainingDeltaSeconds;
+    std::uint32_t continuationCalls = 0U;
+    while (carriedRemainingSeconds > 0.0 && continuationCalls < 64U) {
+        const planet::PlanetStepMetrics continuationMetrics =
+            planet::advancePlanetMagmaOcean(grid, configuration, boundedState, carriedRemainingSeconds, 64U);
+        carriedRemainingSeconds = continuationMetrics.remainingDeltaSeconds;
+        continuationCalls += 1U;
+    }
+    const planet::PlanetDiagnostics completedDiagnostics =
+        planet::computePlanetDiagnostics(grid, configuration, boundedState);
+    requireCondition(
+        carriedRemainingSeconds == 0.0 &&
+            std::abs(boundedState.elapsedTimeSeconds - fortyEightHoursSeconds) < 1.0e-6 &&
+            std::abs(completedDiagnostics.relativeMassDrift) < 1.0e-13 &&
+            std::abs(completedDiagnostics.relativeThermalEnergyDrift) < 1.0e-13,
+        "Carrying substep budget remainder covers full 48h with exact clock and < 1e-13 conservation"
+    );
+}
+
 } // namespace
 
 int main() {
@@ -266,6 +341,7 @@ int main() {
     testWellBalancedRestState();
     testMaterialViscosityAndBlackbody();
     testDeterminism();
+    testSubstepBudgetHonorsCflStability();
 
     if (failureCount > 0) {
         std::fprintf(stderr, "Simulation tests FAILED with %d failure(s).\n", failureCount);

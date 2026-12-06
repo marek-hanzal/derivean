@@ -34,12 +34,14 @@ std::vector<GpuPlanetGlobeVertex> buildGpuPlanetGlobeVertices(
 );
 
 // Initializes all 4 two-way coupled 512 x 512 GPU surface domains (1,048,576 cells from 0.125 m to 32.8 km)
-// in parallel on CPU P-cores with coherent progressive magma swells and thermal plumes.
+// in parallel on CPU P-cores from the live planetary state at elapsedSimulationSeconds with exact discrete
+// zero-mean sub-grid anomalies so opening or closing a local region preserves global mass and enthalpy budgets.
 std::vector<GpuSurfaceCellState> buildGpuInitialSurfaceDomains(
     const simulation::sphere::VoronoiSphereGrid& planetGrid,
     const simulation::planet::PlanetConfiguration& planetConfiguration,
-    const simulation::planet::PlanetState& planetState,
+    const simulation::planet::PlanetState& livePlanetState,
     const voxel::SurfaceAnchor& surfaceAnchor,
+    double elapsedSimulationSeconds,
     threading::NativeThreadPool& performanceThreadPool
 );
 

@@ -14,6 +14,7 @@ int main(int argumentCount, char** argumentValues) {
     planet::PlanetConfiguration configuration{};
     std::uint64_t stepCount = 200ULL;
     double stepDeltaSeconds = 60.0;
+    std::uint32_t maximumSubstepBudget = 64U;
     double probeLatitudeDegrees = 12.0;
     double probeLongitudeDegrees = 25.0;
 
@@ -23,6 +24,8 @@ int main(int argumentCount, char** argumentValues) {
             stepCount = std::strtoull(argumentValues[++argumentIndex], nullptr, 10);
         } else if (argument == "--step-seconds" && argumentIndex + 1 < argumentCount) {
             stepDeltaSeconds = std::strtod(argumentValues[++argumentIndex], nullptr);
+        } else if (argument == "--max-substeps" && argumentIndex + 1 < argumentCount) {
+            maximumSubstepBudget = static_cast<std::uint32_t>(std::strtoul(argumentValues[++argumentIndex], nullptr, 10));
         } else if (argument == "--spacing-km" && argumentIndex + 1 < argumentCount) {
             configuration.targetCellSpacingKilometers = std::strtod(argumentValues[++argumentIndex], nullptr);
         } else if (argument == "--lloyd" && argumentIndex + 1 < argumentCount) {
@@ -52,10 +55,16 @@ int main(int argumentCount, char** argumentValues) {
 
     const auto startTime = std::chrono::steady_clock::now();
     std::uint64_t totalSubsteps = 0ULL;
+    double totalRemainingSeconds = 0.0;
+    std::uint64_t budgetExhaustedStepCount = 0ULL;
     for (std::uint64_t stepIndex = 0; stepIndex < stepCount; ++stepIndex) {
         const planet::PlanetStepMetrics metrics =
-            planet::advancePlanetMagmaOcean(grid, configuration, state, stepDeltaSeconds);
+            planet::advancePlanetMagmaOcean(grid, configuration, state, stepDeltaSeconds, maximumSubstepBudget);
         totalSubsteps += metrics.executedSubstepCount;
+        totalRemainingSeconds += metrics.remainingDeltaSeconds;
+        if (metrics.substepBudgetExhausted) {
+            budgetExhaustedStepCount += 1ULL;
+        }
     }
     const auto endTime = std::chrono::steady_clock::now();
     const double totalMilliseconds =
@@ -80,11 +89,14 @@ int main(int argumentCount, char** argumentValues) {
                 grid.maximumToMinimumAreaRatio,
                 grid.maximumCentroidOffsetFraction * 100.0,
                 grid.minimumCellWidthMeters * 1.0e-3);
-    std::printf("Run: %llu steps x %.1f s = %.1f s (%.2f h), %llu substeps in %.2f ms (%.1f us/substep)\n",
+    std::printf("Run: requested %llu x %.1f s = %.1f s | executed %.1f s (%.2f h) | remaining %.1f s (%llu budget-capped calls), %llu substeps in %.2f ms (%.1f us/substep)\n",
                 static_cast<unsigned long long>(stepCount),
                 stepDeltaSeconds,
+                static_cast<double>(stepCount) * stepDeltaSeconds,
                 finalDiagnostics.elapsedTimeSeconds,
                 finalDiagnostics.elapsedTimeSeconds / 3600.0,
+                totalRemainingSeconds,
+                static_cast<unsigned long long>(budgetExhaustedStepCount),
                 static_cast<unsigned long long>(totalSubsteps),
                 totalMilliseconds,
                 microsecondsPerSubstep);
