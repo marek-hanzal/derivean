@@ -12,9 +12,10 @@
 namespace derivean::simulation::sphere {
 
 // Authoritative Spherical Centroidal Voronoi Tessellation (SCVT) with dual Delaunay triangulation
-// (Du, Gunzburger & Ju 2003; Ringler et al. 2010 MPAS).
+// (Du, Gunzburger & Ju 2003; Ringler et al. 2010 MPAS). Parameterized strictly in physical kilometers.
 struct VoronoiSphereGrid {
-    std::uint32_t subdivisionLevel = 0U;
+    double targetCellSpacingKilometers = 110.0;
+    double meanCellSpacingKilometers = 0.0;
     std::uint32_t lloydRelaxationIterations = 0U;
     std::uint32_t totalCellCount = 0U;
     double planetRadiusMeters = 0.0;
@@ -33,6 +34,10 @@ struct VoronoiSphereGrid {
     std::vector<std::uint8_t> cellPolygonVertexCounts;
     std::vector<std::array<math::Vector3Double, 6>> cellPolygonCornerDirections;
     std::vector<std::array<std::uint32_t, 6>> cellNeighborIndices;
+
+    // Per-cell incident edge table for lock-free exact antisymmetric GPU/CPU finite-volume updates.
+    std::vector<std::array<std::uint32_t, 6>> cellIncidentEdgeIndices;
+    std::vector<std::array<std::int8_t, 6>> cellIncidentEdgeSigns;
 
     std::vector<VoronoiSphereEdge> edges;
     std::vector<DelaunayTriangle> triangles;

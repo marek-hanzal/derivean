@@ -45,6 +45,8 @@ target("derivean-render")
                 shaderStage, entryPointName = "vertex", "vsMain"
             elseif fileName:endswith(".frag.slang") then
                 shaderStage, entryPointName = "fragment", "fsMain"
+            elseif fileName:endswith(".comp.slang") then
+                shaderStage, entryPointName = "compute", "csMain"
             end
             if shaderStage then
                 local relativePath = path.unix(path.relative(sourcePath, shaderIncludeDirectory))
@@ -69,6 +71,7 @@ target("derivean-render")
                     if targetFormat == "dxil" then
                         table.insert(arguments, "-profile")
                         table.insert(arguments, "sm_6_2")
+                        table.insert(arguments, "-DDERIVEAN_DXIL")
                     end
                     print("[slang] " .. relativePath .. " -> " .. path.unix(path.relative(outputPath, renderDirectory)))
                     os.vrunv(slangCompiler, arguments)

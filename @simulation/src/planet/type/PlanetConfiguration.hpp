@@ -6,9 +6,9 @@ namespace derivean::simulation::planet {
 
 struct PlanetConfiguration {
     std::uint64_t randomSeed = 42ULL;
-    // Geodesic icosahedron subdivision level (5 => 10,242 Voronoi cells, ~223 km spacing; 4 => 2,562 cells).
-    std::uint32_t subdivisionLevel = 5U;
-    std::uint32_t lloydRelaxationIterations = 24U;
+    // Target physical spacing of the global SCVT Voronoi cells (~110 km => 40,962 cells on GPU).
+    double targetCellSpacingKilometers = 110.0;
+    std::uint32_t lloydRelaxationIterations = 16U;
 
     // Mean Earth reference parameters (Moritz 2000, GRS80).
     double planetRadiusMeters = 6371000.0;

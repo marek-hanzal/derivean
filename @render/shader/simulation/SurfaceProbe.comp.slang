@@ -1,0 +1,157 @@
+struct SurfaceCellState {
+    float4 depthMomentumTemperature;
+    float4 enthalpyRatesPhase;
+};
+
+struct SurfaceProbeResult {
+    float4 hitCoordinatesAndHeight;
+    float4 depthTemperatureVelocity;
+    float4 ratesFootAndDomain;
+    float4 summaryRanges;
+};
+
+struct ProbeUniforms {
+    float4 rayOriginMeters;           // xyz = camera origin, w = planetRadiusMeters
+    float4 rayDirectionUnit;          // xyz = unit crosshair ray, w = maximumDistanceMeters
+    float4 domainSpacingsMeters;
+    float4 domainReferenceDepthsMeters;
+    float4 playerPositionAndPadding;  // x = playerEast, y = playerNorth
+};
+
+#ifdef DERIVEAN_DXIL
+ConstantBuffer<ProbeUniforms> uniforms : register(b0, space2);
+StructuredBuffer<SurfaceCellState> surfaceStates : register(t0, space0);
+RWStructuredBuffer<SurfaceProbeResult> probeOutput : register(u0, space1);
+#else
+ConstantBuffer<ProbeUniforms> uniforms;
+StructuredBuffer<SurfaceCellState> surfaceStates;
+RWStructuredBuffer<SurfaceProbeResult> probeOutput;
+#endif
+
+static const uint kDomainDimension = 512u;
+static const uint kCellsPerDomain = 512u * 512u;
+
+uint selectDomainForOffset(float eastMeters, float northMeters) {
+    const float maximumOffsetMeters = max(abs(eastMeters), abs(northMeters));
+    if (maximumOffsetMeters < 32.0) return 0u;
+    if (maximumOffsetMeters < 256.0) return 1u;
+    if (maximumOffsetMeters < 2048.0) return 2u;
+    return 3u;
+}
+
+SurfaceCellState fetchSurfaceState(float eastMeters, float northMeters, out uint chosenDomain) {
+    chosenDomain = selectDomainForOffset(eastMeters, northMeters);
+    const float cellSpacingMeters = uniforms.domainSpacingsMeters[chosenDomain];
+    const float halfSpanMeters = 256.0 * cellSpacingMeters;
+    const int eastCell = clamp(int(floor((eastMeters + halfSpanMeters) / cellSpacingMeters)), 0, 511);
+    const int northCell = clamp(int(floor((northMeters + halfSpanMeters) / cellSpacingMeters)), 0, 511);
+    const uint flatIndex = chosenDomain * kCellsPerDomain + uint(northCell) * kDomainDimension + uint(eastCell);
+    return surfaceStates[flatIndex];
+}
+
+float evaluateCurvedSurfaceHeight(float eastMeters, float northMeters, out SurfaceCellState sampledState, out uint sampledDomain) {
+    sampledState = fetchSurfaceState(eastMeters, northMeters, sampledDomain);
+    const float anomalyMeters = sampledState.depthMomentumTemperature.x - uniforms.domainReferenceDepthsMeters[sampledDomain];
+    const float planetRadiusMeters = uniforms.rayOriginMeters.w;
+    const float distanceSquaredMeters = eastMeters * eastMeters + northMeters * northMeters;
+    const float curvatureDropMeters =
+        (distanceSquaredMeters / (2.0 * planetRadiusMeters)) *
+        (1.0 - distanceSquaredMeters / (12.0 * planetRadiusMeters * planetRadiusMeters));
+    return anomalyMeters - curvatureDropMeters;
+}
+
+[shader("compute")]
+[numthreads(1, 1, 1)]
+void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
+    if (dispatchThreadIdentifier.x > 0u) {
+        return;
+    }
+
+    SurfaceProbeResult result;
+    result.hitCoordinatesAndHeight = float4(0.0, 0.0, 0.0, 0.0);
+    result.depthTemperatureVelocity = float4(0.0, 2250.0, 0.0, 0.0);
+    result.ratesFootAndDomain = float4(0.0, 0.0, 0.0, 0.0);
+    result.summaryRanges = float4(0.0, 0.0, 0.0, 0.0);
+
+    // Exact surface elevation under player's feet (for Walk mode).
+    SurfaceCellState footState;
+    uint footDomain = 0u;
+    const float footSurfaceHeightMeters = evaluateCurvedSurfaceHeight(
+        uniforms.playerPositionAndPadding.x,
+        uniforms.playerPositionAndPadding.y,
+        footState,
+        footDomain
+    );
+    result.ratesFootAndDomain.z = footSurfaceHeightMeters;
+
+    // Adaptive raymarch across all 4 live GPU surface domains out to 16.35 km radius (32.8 km diameter).
+    const float3 rayOrigin = uniforms.rayOriginMeters.xyz;
+    const float3 rayDirection = uniforms.rayDirectionUnit.xyz;
+    const float maximumDistanceMeters = min(uniforms.rayDirectionUnit.w, 16300.0);
+
+    float previousDistanceMeters = 0.05;
+    float currentDistanceMeters = 0.05;
+
+    for (uint stepIndex = 0u; stepIndex < 256u; ++stepIndex) {
+        if (currentDistanceMeters > maximumDistanceMeters) {
+            break;
+        }
+        const float3 samplePoint = rayOrigin + rayDirection * currentDistanceMeters;
+        const float pointEastMeters = samplePoint.x;
+        const float pointNorthMeters = -samplePoint.z;
+
+        if (max(abs(pointEastMeters), abs(pointNorthMeters)) > 16350.0) {
+            break;
+        }
+
+        SurfaceCellState sampledState;
+        uint hitDomain = 0u;
+        const float surfaceHeightMeters = evaluateCurvedSurfaceHeight(pointEastMeters, pointNorthMeters, sampledState, hitDomain);
+        if (samplePoint.y <= surfaceHeightMeters) {
+            float lowerDistanceMeters = previousDistanceMeters;
+            float upperDistanceMeters = currentDistanceMeters;
+            for (uint refinementIndex = 0u; refinementIndex < 6u; ++refinementIndex) {
+                const float midpointDistanceMeters = 0.5 * (lowerDistanceMeters + upperDistanceMeters);
+                const float3 midpointPosition = rayOrigin + rayDirection * midpointDistanceMeters;
+                SurfaceCellState midpointState;
+                uint midpointDomain = 0u;
+                if (midpointPosition.y <= evaluateCurvedSurfaceHeight(midpointPosition.x, -midpointPosition.z, midpointState, midpointDomain)) {
+                    upperDistanceMeters = midpointDistanceMeters;
+                } else {
+                    lowerDistanceMeters = midpointDistanceMeters;
+                }
+            }
+
+            const float3 hitPoint = rayOrigin + rayDirection * upperDistanceMeters;
+            const float hitEastMeters = hitPoint.x;
+            const float hitNorthMeters = -hitPoint.z;
+            SurfaceCellState finalState;
+            uint finalDomain = 0u;
+            evaluateCurvedSurfaceHeight(hitEastMeters, hitNorthMeters, finalState, finalDomain);
+            const float depthMeters = max(finalState.depthMomentumTemperature.x, 0.05);
+            const float anomalyMeters = depthMeters - uniforms.domainReferenceDepthsMeters[finalDomain];
+
+            result.hitCoordinatesAndHeight = float4(1.0, hitEastMeters, hitNorthMeters, anomalyMeters);
+            result.depthTemperatureVelocity = float4(
+                depthMeters,
+                finalState.depthMomentumTemperature.w,
+                finalState.depthMomentumTemperature.y / depthMeters,
+                finalState.depthMomentumTemperature.z / depthMeters
+            );
+            result.ratesFootAndDomain = float4(
+                finalState.enthalpyRatesPhase.y,
+                finalState.enthalpyRatesPhase.z,
+                footSurfaceHeightMeters,
+                float(finalDomain)
+            );
+            break;
+        }
+
+        previousDistanceMeters = currentDistanceMeters;
+        const float altitudeAboveSurfaceMeters = max(0.05, samplePoint.y - surfaceHeightMeters);
+        const float stepSizeMeters = clamp(altitudeAboveSurfaceMeters * 0.45, 0.08, max(2.0, currentDistanceMeters * 0.06));
+        currentDistanceMeters += stepSizeMeters;
+    }
+
+    probeOutput[0] = result;
+}

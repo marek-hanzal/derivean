@@ -1,5 +1,6 @@
 #pragma once
 
+#include "gpu/type/GpuSurfaceProbeResult.hpp"
 #include "math/type/Vector3Double.hpp"
 #include "world/type/FrameDiagnosticReport.hpp"
 #include "world/type/SimulationWorldState.hpp"
@@ -17,8 +18,7 @@ void landAtPlanetDirection(
 
 void switchActiveViewMode(SimulationWorldState& worldState, camera::ViewMode targetViewMode);
 
-// Moves the player across the continuous spherical planet surface, keeping eye height above
-// local terrain in Walk mode and seamlessly advancing SurfaceAnchor around the sphere.
+// Advances the player across the spherical planet and queues GPU-side domain shifts when re-anchoring.
 void moveSurfaceCameraAndReanchor(
     SimulationWorldState& worldState,
     float deltaEastMeters,
@@ -26,10 +26,16 @@ void moveSurfaceCameraAndReanchor(
     float deltaUpMeters
 );
 
-void stepSimulationWorld(SimulationWorldState& worldState, double frameDeltaSeconds);
+// Computes the authoritative 1:1 physical simulation step delta for this frame (0.0 when paused).
+double consumeFrameSimulationDeltaSeconds(
+    SimulationWorldState& worldState,
+    double frameDeltaSeconds
+) noexcept;
 
-FrameDiagnosticReport inspectSimulationWorld(
-    const SimulationWorldState& worldState,
+// Applies GPU-readback surface probe height (for Walk mode) and builds the live HUD telemetry report.
+FrameDiagnosticReport buildFrameDiagnosticReport(
+    SimulationWorldState& worldState,
+    const gpu::GpuSurfaceProbeResult& probeResult,
     float viewportAspectRatio,
     float pointerNormalizedX,
     float pointerNormalizedY,

@@ -130,6 +130,7 @@ SDL_GPUShader* GraphicsDevice::createEmbeddedShader(const ShaderLoadSpecificatio
     shaderInfo.code_size = resourceView.byteCount;
     shaderInfo.stage = specification.shaderStage;
     shaderInfo.num_samplers = specification.samplerCount;
+    shaderInfo.num_storage_buffers = specification.storageBufferCount;
     shaderInfo.num_uniform_buffers = specification.uniformBufferCount;
     shaderInfo.entrypoint = (specification.shaderStage == SDL_GPU_SHADERSTAGE_VERTEX) ? "vsMain" : "fsMain";
 #if defined(__APPLE__)
@@ -146,6 +147,86 @@ SDL_GPUShader* GraphicsDevice::createEmbeddedShader(const ShaderLoadSpecificatio
                      SDL_GetError());
     }
     return shaderHandle;
+}
+
+SDL_GPUComputePipeline* GraphicsDevice::createEmbeddedComputePipeline(
+    const ComputePipelineSpecification& specification
+) const {
+    const EmbeddedResourceView resourceView = findEmbeddedRenderResource(specification.resourcePath);
+    if (resourceView.isEmpty()) {
+        std::fprintf(stderr, "[render] Missing embedded compute shader: %.*s\n",
+                     static_cast<int>(specification.resourcePath.size()),
+                     specification.resourcePath.data());
+        return nullptr;
+    }
+
+    SDL_GPUComputePipelineCreateInfo pipelineInfo{};
+    pipelineInfo.code = resourceView.dataPointer;
+    pipelineInfo.code_size = resourceView.byteCount;
+    pipelineInfo.entrypoint = "csMain";
+#if defined(__APPLE__)
+    pipelineInfo.format = SDL_GPU_SHADERFORMAT_MSL;
+#else
+    pipelineInfo.format = SDL_GPU_SHADERFORMAT_DXIL;
+#endif
+    pipelineInfo.num_readonly_storage_buffers = specification.readOnlyStorageBufferCount;
+    pipelineInfo.num_readwrite_storage_buffers = specification.readWriteStorageBufferCount;
+    pipelineInfo.num_uniform_buffers = specification.uniformBufferCount;
+    pipelineInfo.threadcount_x = specification.threadCountX;
+    pipelineInfo.threadcount_y = specification.threadCountY;
+    pipelineInfo.threadcount_z = specification.threadCountZ;
+
+    SDL_GPUComputePipeline* pipelineHandle = SDL_CreateGPUComputePipeline(gpuDevice_, &pipelineInfo);
+    if (pipelineHandle == nullptr) {
+        std::fprintf(stderr, "[render] SDL_CreateGPUComputePipeline failed (%.*s): %s\n",
+                     static_cast<int>(specification.resourcePath.size()),
+                     specification.resourcePath.data(),
+                     SDL_GetError());
+    }
+    return pipelineHandle;
+}
+
+SDL_GPUBuffer* GraphicsDevice::createInitializedStorageBuffer(
+    SDL_GPUBufferUsageFlags usageFlags,
+    const void* initialDataPointer,
+    std::uint32_t byteCount
+) const {
+    if (gpuDevice_ == nullptr || byteCount == 0U) {
+        return nullptr;
+    }
+    SDL_GPUBufferCreateInfo bufferInfo{usageFlags, byteCount, 0U};
+    SDL_GPUBuffer* gpuBuffer = SDL_CreateGPUBuffer(gpuDevice_, &bufferInfo);
+    if (gpuBuffer == nullptr) {
+        return nullptr;
+    }
+    if (initialDataPointer == nullptr) {
+        return gpuBuffer;
+    }
+
+    SDL_GPUTransferBufferCreateInfo transferInfo{SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD, byteCount, 0U};
+    SDL_GPUTransferBuffer* stagingBuffer = SDL_CreateGPUTransferBuffer(gpuDevice_, &transferInfo);
+    if (stagingBuffer == nullptr) {
+        SDL_ReleaseGPUBuffer(gpuDevice_, gpuBuffer);
+        return nullptr;
+    }
+    void* mappedPointer = SDL_MapGPUTransferBuffer(gpuDevice_, stagingBuffer, false);
+    if (mappedPointer == nullptr) {
+        SDL_ReleaseGPUTransferBuffer(gpuDevice_, stagingBuffer);
+        SDL_ReleaseGPUBuffer(gpuDevice_, gpuBuffer);
+        return nullptr;
+    }
+    std::memcpy(mappedPointer, initialDataPointer, byteCount);
+    SDL_UnmapGPUTransferBuffer(gpuDevice_, stagingBuffer);
+
+    SDL_GPUCommandBuffer* commandBuffer = SDL_AcquireGPUCommandBuffer(gpuDevice_);
+    SDL_GPUCopyPass* copyPass = SDL_BeginGPUCopyPass(commandBuffer);
+    SDL_GPUTransferBufferLocation source{stagingBuffer, 0U};
+    SDL_GPUBufferRegion destination{gpuBuffer, 0U, byteCount};
+    SDL_UploadToGPUBuffer(copyPass, &source, &destination, false);
+    SDL_EndGPUCopyPass(copyPass);
+    SDL_SubmitGPUCommandBuffer(commandBuffer);
+    SDL_ReleaseGPUTransferBuffer(gpuDevice_, stagingBuffer);
+    return gpuBuffer;
 }
 
 SDL_GPUTexture* GraphicsDevice::createTextureRgba8(

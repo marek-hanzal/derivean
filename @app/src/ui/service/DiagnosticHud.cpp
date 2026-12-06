@@ -126,9 +126,9 @@ void DiagnosticHud::updateTelemetry(const engine::world::FrameDiagnosticReport& 
     std::snprintf(
         formattedText,
         sizeof(formattedText),
-        "%.0f FPS · sim %.2f ms",
+        "%.0f FPS · GPU %.2f ms",
         report.frameRateFramesPerSecond,
-        report.simulationStepMilliseconds
+        report.gpuDispatchMilliseconds
     );
     setElementText("performance-badge", formattedText);
 
@@ -187,14 +187,20 @@ void DiagnosticHud::updateTelemetry(const engine::world::FrameDiagnosticReport& 
     std::snprintf(
         formattedText,
         sizeof(formattedText),
-        "%+.2e (Courant %.3f)",
-        report.cascadeMaximumVolumeDrift,
-        report.cascadeMaximumCourantNumber
+        "%u globe + %u surface",
+        report.gpuPlanetCellCount,
+        report.gpuSurfaceCellCount
     );
-    setElementText("local-volume-drift", formattedText);
+    setElementText("gpu-compute-grid", formattedText);
 
-    std::snprintf(formattedText, sizeof(formattedText), "%u quads · %.2f ms", report.renderedQuadCount, report.meshBuildMilliseconds);
-    setElementText("mesh-statistics", formattedText);
+    std::snprintf(
+        formattedText,
+        sizeof(formattedText),
+        "%u P-core · %u E-core",
+        report.performanceCoreWorkerCount,
+        report.efficiencyCoreWorkerCount
+    );
+    setElementText("cpu-thread-pools", formattedText);
 
     if (Rml::Element* crosshairElement = document_->GetElementById("crosshair")) {
         crosshairElement->SetProperty(

@@ -1,0 +1,46 @@
+#pragma once
+
+#include "gpu/type/GpuPlanetCellState.hpp"
+#include "gpu/type/GpuPlanetCellTopology.hpp"
+#include "gpu/type/GpuPlanetEdgeGeometry.hpp"
+#include "gpu/type/GpuPlanetGlobeVertex.hpp"
+#include "gpu/type/GpuSurfaceCellState.hpp"
+#include "planet/type/PlanetConfiguration.hpp"
+#include "planet/type/PlanetState.hpp"
+#include "sphere/type/VoronoiSphereGrid.hpp"
+#include "threading/service/NativeThreadPool.hpp"
+#include "voxel/type/SurfaceAnchor.hpp"
+
+#include <vector>
+
+namespace derivean::engine::gpu {
+
+std::vector<GpuPlanetEdgeGeometry> buildGpuPlanetEdgeGeometry(
+    const simulation::sphere::VoronoiSphereGrid& planetGrid
+);
+
+std::vector<GpuPlanetCellTopology> buildGpuPlanetCellTopology(
+    const simulation::sphere::VoronoiSphereGrid& planetGrid,
+    const simulation::planet::PlanetConfiguration& planetConfiguration
+);
+
+std::vector<GpuPlanetCellState> buildGpuPlanetInitialCellStates(
+    const simulation::planet::PlanetState& planetState
+);
+
+// Builds immutable static orbital SCVT Voronoi triangle-fan vertices uploaded once to GPU VRAM.
+std::vector<GpuPlanetGlobeVertex> buildGpuPlanetGlobeVertices(
+    const simulation::sphere::VoronoiSphereGrid& planetGrid
+);
+
+// Initializes all 4 two-way coupled 512 x 512 GPU surface domains (1,048,576 cells from 0.125 m to 32.8 km)
+// in parallel on CPU P-cores with coherent progressive magma swells and thermal plumes.
+std::vector<GpuSurfaceCellState> buildGpuInitialSurfaceDomains(
+    const simulation::sphere::VoronoiSphereGrid& planetGrid,
+    const simulation::planet::PlanetConfiguration& planetConfiguration,
+    const simulation::planet::PlanetState& planetState,
+    const voxel::SurfaceAnchor& surfaceAnchor,
+    threading::NativeThreadPool& performanceThreadPool
+);
+
+} // namespace derivean::engine::gpu

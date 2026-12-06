@@ -2,13 +2,13 @@
 
 #include "camera/fn/CameraOperations.hpp"
 #include "device/service/GraphicsDevice.hpp"
-#include "globe/fn/BuildPlanetGlobeMesh.hpp"
+#include "simulation/service/GpuSimulationEngine.hpp"
 #include "ui/service/DiagnosticHud.hpp"
-#include "voxel/fn/BuildVoxelPatchMesh.hpp"
 #include "world/fn/SimulationWorldFunctions.hpp"
 #include "world/service/WorldRenderer.hpp"
 
 #include <SDL3/SDL.h>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <glm/geometric.hpp>
@@ -35,8 +35,21 @@ int runHeadlessSmokeVerification() {
         return 1;
     }
 
+    engine::world::SimulationWorldState worldState = engine::world::createInitialSimulationWorld(42ULL);
+    engine::world::switchActiveViewMode(worldState, engine::camera::ViewMode::SurfaceVoxels);
+    worldState.cameraState.surfacePitchRadians = -0.35f;
+
+    render::simulation::GpuSimulationEngine gpuSimulationEngine;
+    if (!gpuSimulationEngine.initialize(graphicsDevice, worldState)) {
+        graphicsDevice.shutdown();
+        SDL_DestroyWindow(hiddenWindow);
+        SDL_Quit();
+        return 1;
+    }
+
     render::world::WorldRenderer worldRenderer;
     if (!worldRenderer.initialize(graphicsDevice)) {
+        gpuSimulationEngine.shutdown();
         graphicsDevice.shutdown();
         SDL_DestroyWindow(hiddenWindow);
         SDL_Quit();
@@ -46,31 +59,12 @@ int runHeadlessSmokeVerification() {
     ui::DiagnosticHud diagnosticHud;
     if (!diagnosticHud.initialize(graphicsDevice, 640U, 360U, 1.0f)) {
         worldRenderer.shutdown();
+        gpuSimulationEngine.shutdown();
         graphicsDevice.shutdown();
         SDL_DestroyWindow(hiddenWindow);
         SDL_Quit();
         return 1;
     }
-
-    engine::world::SimulationWorldState worldState = engine::world::createInitialSimulationWorld(42ULL);
-    // Benchmark in landed SurfaceVoxels view so averageMeshMilliseconds measures the full 16-ring planet-to-horizon mesh.
-    engine::world::switchActiveViewMode(worldState, engine::camera::ViewMode::SurfaceVoxels);
-    double averageSimulationMilliseconds = 0.0;
-    double averageMeshMilliseconds = 0.0;
-    constexpr int benchmarkStepCount = 60;
-    for (int stepIndex = 0; stepIndex < benchmarkStepCount; ++stepIndex) {
-        engine::world::stepSimulationWorld(worldState, 0.016);
-        averageSimulationMilliseconds += worldState.lastSimulationStepMilliseconds;
-        averageMeshMilliseconds += worldState.lastMeshBuildMilliseconds;
-    }
-    // Exercise continuous walking and spherical re-anchoring across multiple meters on the planet.
-    const double initialLatitude = worldState.surfaceAnchor.latitudeDegrees;
-    for (int walkStep = 0; walkStep < 20; ++walkStep) {
-        engine::world::moveSurfaceCameraAndReanchor(worldState, 0.25f, 0.35f, 0.0f);
-    }
-    const bool walkMovedOnSphere = std::abs(worldState.surfaceAnchor.latitudeDegrees - initialLatitude) > 1.0e-6;
-    averageSimulationMilliseconds /= static_cast<double>(benchmarkStepCount);
-    averageMeshMilliseconds /= static_cast<double>(benchmarkStepCount);
 
     SDL_GPUTextureCreateInfo colorTargetInfo{};
     colorTargetInfo.type = SDL_GPU_TEXTURETYPE_2D;
@@ -85,94 +79,165 @@ int runHeadlessSmokeVerification() {
     graphicsDevice.ensureDepthTargetSize(640U, 360U);
 
     bool renderSucceeded = (offscreenColor != nullptr);
-    const engine::camera::ViewMode modesToTest[2] = {
+    const double initialLatitude = worldState.surfaceAnchor.latitudeDegrees;
+
+    // Benchmark 30 full GPU frames split into Compute-only and Render-only so Pass 1 vs Pass 2 savings are exact.
+    constexpr int benchmarkFrameCount = 30;
+    const engine::camera::CameraRay initialCrosshairRay = engine::camera::computeCameraRayFromNormalizedScreen(
+        worldState.cameraState,
         engine::camera::ViewMode::SurfaceVoxels,
-        engine::camera::ViewMode::OrbitalGlobe,
-    };
-
-    for (const engine::camera::ViewMode testMode : modesToTest) {
-        if (!renderSucceeded) {
-            break;
+        640.0f / 360.0f,
+        0.5f,
+        0.5f
+    );
+    const auto computeOnlyStart = std::chrono::steady_clock::now();
+    for (int frameIndex = 0; frameIndex < benchmarkFrameCount; ++frameIndex) {
+        if (frameIndex == 15) {
+            for (int walkStep = 0; walkStep < 20; ++walkStep) {
+                engine::world::moveSurfaceCameraAndReanchor(worldState, 0.25f, 0.35f, 0.0f);
+            }
         }
-        worldState.activeViewMode = testMode;
-        if (testMode == engine::camera::ViewMode::SurfaceVoxels) {
-            engine::voxel::buildPlanetSurfaceRingsMesh(
-                worldState.planetGrid,
-                worldState.planetConfiguration,
-                worldState.planetState,
-                worldState.fluidCascade,
-                worldState.surfaceAnchor,
-                *worldState.fluidWorkerPool,
-                worldState.surfaceVoxelMesh
-            );
-        } else {
-            engine::globe::buildPlanetGlobeMesh(
-                worldState.planetGrid,
-                worldState.planetConfiguration,
-                worldState.planetState,
-                worldState.surfaceAnchor,
-                worldState.orbitalGlobeMesh
-            );
-        }
-
-        const engine::world::FrameDiagnosticReport report =
-            engine::world::inspectSimulationWorld(worldState, 640.0f / 360.0f, 0.5f, 0.5f, 60.0);
-        diagnosticHud.updateTelemetry(report);
-
+        const double stepDeltaSeconds = engine::world::consumeFrameSimulationDeltaSeconds(worldState, 0.016);
+        const bool capturePlanetDiagnostics = (frameIndex == benchmarkFrameCount - 1);
         SDL_GPUCommandBuffer* commandBuffer = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
-        const auto& activeMesh = (testMode == engine::camera::ViewMode::SurfaceVoxels)
-            ? worldState.surfaceVoxelMesh
-            : worldState.orbitalGlobeMesh;
-        renderSucceeded = worldRenderer.uploadSurfaceMesh(commandBuffer, activeMesh);
-        const glm::mat4 projectionMatrix =
-            engine::camera::computeReversedZProjectionMatrix(worldState.cameraState.verticalFieldOfViewRadians, 640.0f / 360.0f, 0.08f, 400000.0f);
-        const glm::mat4 viewMatrix = engine::camera::computeCameraViewMatrix(worldState.cameraState, testMode);
-        worldRenderer.drawSurfaceMesh(
+        gpuSimulationEngine.dispatchFrameSimulation(
+            commandBuffer,
+            worldState,
+            stepDeltaSeconds,
+            initialCrosshairRay.origin,
+            initialCrosshairRay.directionUnit,
+            capturePlanetDiagnostics
+        );
+        if (capturePlanetDiagnostics) {
+            SDL_GPUFence* fence = SDL_SubmitGPUCommandBufferAndAcquireFence(commandBuffer);
+            gpuSimulationEngine.trackSubmittedFence(fence, true);
+        } else {
+            SDL_SubmitGPUCommandBuffer(commandBuffer);
+        }
+    }
+    gpuSimulationEngine.pollCompletedReadbacks(worldState, true);
+    SDL_WaitForGPUIdle(graphicsDevice.deviceHandle());
+    const auto computeOnlyEnd = std::chrono::steady_clock::now();
+    const double averageGpuComputeMilliseconds =
+        std::chrono::duration<double, std::milli>(computeOnlyEnd - computeOnlyStart).count() /
+        static_cast<double>(benchmarkFrameCount);
+
+    const glm::mat4 surfaceProjectionMatrix = engine::camera::computeReversedZProjectionMatrix(
+        worldState.cameraState.verticalFieldOfViewRadians,
+        640.0f / 360.0f,
+        0.08f,
+        400000.0f
+    );
+    const glm::mat4 surfaceViewMatrix =
+        engine::camera::computeCameraViewMatrix(worldState.cameraState, engine::camera::ViewMode::SurfaceVoxels);
+    const glm::vec3 surfaceCameraPosition =
+        engine::camera::computeActiveCameraPosition(worldState.cameraState, engine::camera::ViewMode::SurfaceVoxels);
+    const auto renderOnlyStart = std::chrono::steady_clock::now();
+    for (int frameIndex = 0; frameIndex < benchmarkFrameCount && renderSucceeded; ++frameIndex) {
+        SDL_GPUCommandBuffer* commandBuffer = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
+        worldRenderer.drawWorld(
             commandBuffer,
             offscreenColor,
             graphicsDevice.depthTexture(),
-            projectionMatrix * viewMatrix,
-            testMode,
+            gpuSimulationEngine,
+            worldState,
+            surfaceProjectionMatrix * surfaceViewMatrix,
+            surfaceCameraPosition,
             glm::normalize(glm::vec3{0.4f, 0.85f, 0.35f})
         );
-        diagnosticHud.renderOverlay(commandBuffer, offscreenColor);
         SDL_SubmitGPUCommandBuffer(commandBuffer);
     }
-
     SDL_WaitForGPUIdle(graphicsDevice.deviceHandle());
+    const auto renderOnlyEnd = std::chrono::steady_clock::now();
+    const double averageGpuRenderMilliseconds =
+        std::chrono::duration<double, std::milli>(renderOnlyEnd - renderOnlyStart).count() /
+        static_cast<double>(benchmarkFrameCount);
+
+    // Also render one OrbitalGlobe frame + HUD overlay to verify the SCVT globe vertex-pulling pipeline.
+    if (renderSucceeded) {
+        engine::world::switchActiveViewMode(worldState, engine::camera::ViewMode::OrbitalGlobe);
+        const engine::world::FrameDiagnosticReport globeReport = engine::world::buildFrameDiagnosticReport(
+            worldState,
+            gpuSimulationEngine.latestProbeResult(),
+            640.0f / 360.0f,
+            0.5f,
+            0.5f,
+            60.0
+        );
+        diagnosticHud.updateTelemetry(globeReport);
+
+        SDL_GPUCommandBuffer* globeCommandBuffer = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
+        const glm::mat4 projectionMatrix = engine::camera::computeReversedZProjectionMatrix(
+            worldState.cameraState.verticalFieldOfViewRadians,
+            640.0f / 360.0f,
+            0.08f,
+            400000.0f
+        );
+        const glm::mat4 viewMatrix =
+            engine::camera::computeCameraViewMatrix(worldState.cameraState, engine::camera::ViewMode::OrbitalGlobe);
+        const glm::vec3 globeCameraPosition =
+            engine::camera::computeActiveCameraPosition(worldState.cameraState, engine::camera::ViewMode::OrbitalGlobe);
+        worldRenderer.drawWorld(
+            globeCommandBuffer,
+            offscreenColor,
+            graphicsDevice.depthTexture(),
+            gpuSimulationEngine,
+            worldState,
+            projectionMatrix * viewMatrix,
+            globeCameraPosition,
+            glm::normalize(glm::vec3{0.4f, 0.85f, 0.35f})
+        );
+        diagnosticHud.renderOverlay(globeCommandBuffer, offscreenColor);
+        SDL_SubmitGPUCommandBuffer(globeCommandBuffer);
+        SDL_WaitForGPUIdle(graphicsDevice.deviceHandle());
+    }
+
     if (offscreenColor != nullptr) {
         SDL_ReleaseGPUTexture(graphicsDevice.deviceHandle(), offscreenColor);
     }
 
-    worldState.activeViewMode = engine::camera::ViewMode::SurfaceVoxels;
-    const engine::world::FrameDiagnosticReport finalReport =
-        engine::world::inspectSimulationWorld(worldState, 640.0f / 360.0f, 0.5f, 0.5f, 60.0);
+    const bool walkMovedOnSphere = std::abs(worldState.surfaceAnchor.latitudeDegrees - initialLatitude) > 1.0e-6;
+    engine::world::switchActiveViewMode(worldState, engine::camera::ViewMode::SurfaceVoxels);
+    const engine::world::FrameDiagnosticReport finalReport = engine::world::buildFrameDiagnosticReport(
+        worldState,
+        gpuSimulationEngine.latestProbeResult(),
+        640.0f / 360.0f,
+        0.5f,
+        0.5f,
+        60.0
+    );
 
-    const bool conservationHealthy =
+    const bool gpuConservationHealthy =
         walkMovedOnSphere &&
         finalReport.inspectedVoxelColumn.hasValidHit &&
-        std::abs(finalReport.planetDiagnostics.relativeMassDrift) < 1.0e-12 &&
-        std::abs(finalReport.planetDiagnostics.relativeThermalEnergyDrift) < 1.0e-12 &&
-        std::abs(finalReport.cascadeMaximumVolumeDrift) < 1.0e-12;
+        finalReport.inspectedVoxelColumn.temperatureKelvin >= 1700.0 &&
+        finalReport.inspectedVoxelColumn.temperatureKelvin <= 2700.0 &&
+        std::abs(finalReport.planetDiagnostics.relativeMassDrift) < 1.0e-5 &&
+        std::abs(finalReport.planetDiagnostics.relativeThermalEnergyDrift) < 1.0e-5;
 
     std::printf(
-        "[smoke] OK=%s | planetMassDrift=%+.2e | thermalDrift=%+.2e | cascadeVolumeDrift=%+.2e | averageSimulationMilliseconds=%.3f | averageMeshMilliseconds=%.3f | surfaceQuads=%u | globeQuads=%u\n",
-        (renderSucceeded && conservationHealthy) ? "true" : "false",
+        "[smoke] OK=%s | gpuPlanetMassDrift=%+.2e | gpuThermalDrift=%+.2e | gpuComputeMs=%.3f | gpuRenderMs=%.3f | gpuTotalMs=%.3f | planetCells=%u | surfaceCells=%u | pCores=%u | eCores=%u | probeHit=%s (%.2f K)\n",
+        (renderSucceeded && gpuConservationHealthy) ? "true" : "false",
         finalReport.planetDiagnostics.relativeMassDrift,
         finalReport.planetDiagnostics.relativeThermalEnergyDrift,
-        finalReport.cascadeMaximumVolumeDrift,
-        averageSimulationMilliseconds,
-        averageMeshMilliseconds,
-        worldState.surfaceVoxelMesh.emittedQuadCount,
-        worldState.orbitalGlobeMesh.emittedQuadCount
+        averageGpuComputeMilliseconds,
+        averageGpuRenderMilliseconds,
+        averageGpuComputeMilliseconds + averageGpuRenderMilliseconds,
+        finalReport.gpuPlanetCellCount,
+        finalReport.gpuSurfaceCellCount,
+        finalReport.performanceCoreWorkerCount,
+        finalReport.efficiencyCoreWorkerCount,
+        finalReport.inspectedVoxelColumn.hasValidHit ? "true" : "false",
+        finalReport.inspectedVoxelColumn.temperatureKelvin
     );
 
     diagnosticHud.shutdown();
     worldRenderer.shutdown();
+    gpuSimulationEngine.shutdown();
     graphicsDevice.shutdown();
     SDL_DestroyWindow(hiddenWindow);
     SDL_Quit();
-    return (renderSucceeded && conservationHealthy) ? 0 : 1;
+    return (renderSucceeded && gpuConservationHealthy) ? 0 : 1;
 }
 
 } // namespace derivean::application::runtime

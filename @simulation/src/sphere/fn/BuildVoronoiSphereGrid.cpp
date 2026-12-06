@@ -234,13 +234,29 @@ math::Vector3Double computeDirectionFromGeographicDegrees(
     };
 }
 
+namespace {
+
+std::uint32_t resolveGeodesicRefinementPasses(double targetCellSpacingKilometers, double planetRadiusMeters) noexcept {
+    // Base icosahedron edge arc length on a sphere of radius R is ~1.10715 * R (~7,054 km for Earth).
+    // Each geodesic bisection halves the cell spacing cleanly.
+    const double baseEdgeKilometers = 1.1071487177940905 * (planetRadiusMeters * 1.0e-3);
+    const double safeTargetKilometers = std::clamp(targetCellSpacingKilometers, 40.0, baseEdgeKilometers);
+    const double exactPasses = std::log2(baseEdgeKilometers / safeTargetKilometers);
+    return static_cast<std::uint32_t>(std::clamp(std::round(exactPasses), 1.0, 7.0));
+}
+
+} // namespace
+
 VoronoiSphereGrid buildVoronoiSphereGrid(
-    std::uint32_t subdivisionLevel,
+    double targetCellSpacingKilometers,
     double planetRadiusMeters,
     std::uint32_t lloydRelaxationIterations
 ) {
+    const std::uint32_t refinementPasses =
+        resolveGeodesicRefinementPasses(targetCellSpacingKilometers, planetRadiusMeters);
+
     VoronoiSphereGrid grid{};
-    grid.subdivisionLevel = subdivisionLevel;
+    grid.targetCellSpacingKilometers = targetCellSpacingKilometers;
     grid.lloydRelaxationIterations = lloydRelaxationIterations;
     grid.planetRadiusMeters = planetRadiusMeters;
     grid.minimumCellWidthMeters = std::numeric_limits<double>::max();
@@ -249,8 +265,8 @@ VoronoiSphereGrid buildVoronoiSphereGrid(
     std::vector<std::array<std::uint32_t, 3>> currentLevelTriangles;
     buildBaseIcosahedron(vertices, currentLevelTriangles);
 
-    // Build hierarchical subdivision tree simultaneously so point location runs in O(subdivisionLevel).
-    grid.hierarchyNodes.reserve(30000U);
+    // Build hierarchical subdivision tree simultaneously so point location runs in O(log(cellCount)).
+    grid.hierarchyNodes.reserve(120000U);
     std::vector<std::uint32_t> currentLevelNodeIndices;
     currentLevelNodeIndices.reserve(20U);
     for (std::uint32_t rootIndex = 0; rootIndex < 20U; ++rootIndex) {
@@ -260,7 +276,7 @@ VoronoiSphereGrid buildVoronoiSphereGrid(
         currentLevelNodeIndices.push_back(nodeIndex);
     }
 
-    for (std::uint32_t levelIndex = 0; levelIndex < subdivisionLevel; ++levelIndex) {
+    for (std::uint32_t passIndex = 0; passIndex < refinementPasses; ++passIndex) {
         std::unordered_map<std::uint64_t, std::uint32_t> edgeMidpointCache;
         edgeMidpointCache.reserve(currentLevelTriangles.size() * 2U);
 
@@ -551,6 +567,26 @@ VoronoiSphereGrid buildVoronoiSphereGrid(
         }
     );
 
+    // Populate per-cell incident edge index & sign tables for lock-free GPU compute flux accumulation.
+    grid.cellIncidentEdgeIndices.assign(grid.totalCellCount, std::array<std::uint32_t, 6>{0U, 0U, 0U, 0U, 0U, 0U});
+    grid.cellIncidentEdgeSigns.assign(grid.totalCellCount, std::array<std::int8_t, 6>{0, 0, 0, 0, 0, 0});
+    std::vector<std::uint8_t> incidentEdgeFillCounts(grid.totalCellCount, 0U);
+    for (std::uint32_t edgeIndex = 0; edgeIndex < static_cast<std::uint32_t>(grid.edges.size()); ++edgeIndex) {
+        const VoronoiSphereEdge& edge = grid.edges[edgeIndex];
+        const std::uint8_t firstSlot = incidentEdgeFillCounts[edge.firstCellIndex]++;
+        if (firstSlot < 6U) {
+            grid.cellIncidentEdgeIndices[edge.firstCellIndex][firstSlot] = edgeIndex;
+            grid.cellIncidentEdgeSigns[edge.firstCellIndex][firstSlot] = 1;
+        }
+        const std::uint8_t secondSlot = incidentEdgeFillCounts[edge.secondCellIndex]++;
+        if (secondSlot < 6U) {
+            grid.cellIncidentEdgeIndices[edge.secondCellIndex][secondSlot] = edgeIndex;
+            grid.cellIncidentEdgeSigns[edge.secondCellIndex][secondSlot] = -1;
+        }
+    }
+
+    const double meanCellAreaSquareMeters = grid.totalSurfaceAreaSquareMeters / static_cast<double>(grid.totalCellCount);
+    grid.meanCellSpacingKilometers = std::sqrt(meanCellAreaSquareMeters) * 1.0e-3;
     grid.maximumCentroidOffsetFraction =
         (grid.minimumCellWidthMeters > 0.0) ? (maximumCentroidOffsetMeters / grid.minimumCellWidthMeters) : 0.0;
     return grid;
@@ -628,7 +664,7 @@ DelaunayBarycentricLocation locateDelaunayBarycentric(
     const VoronoiSphereGrid& grid,
     const math::Vector3Double& unitDirection
 ) noexcept {
-    // Descend icosahedral hierarchy in O(subdivisionLevel) dot products.
+    // Descend icosahedral hierarchy in O(log(totalCellCount)) dot products.
     std::uint32_t activeNodeIndex = grid.rootHierarchyNodeIndices[0];
     double bestRootDot = -2.0;
     for (const std::uint32_t rootIndex : grid.rootHierarchyNodeIndices) {

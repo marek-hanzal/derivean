@@ -23,8 +23,8 @@ int main(int argumentCount, char** argumentValues) {
             stepCount = std::strtoull(argumentValues[++argumentIndex], nullptr, 10);
         } else if (argument == "--step-seconds" && argumentIndex + 1 < argumentCount) {
             stepDeltaSeconds = std::strtod(argumentValues[++argumentIndex], nullptr);
-        } else if (argument == "--level" && argumentIndex + 1 < argumentCount) {
-            configuration.subdivisionLevel = static_cast<std::uint32_t>(std::strtoul(argumentValues[++argumentIndex], nullptr, 10));
+        } else if (argument == "--spacing-km" && argumentIndex + 1 < argumentCount) {
+            configuration.targetCellSpacingKilometers = std::strtod(argumentValues[++argumentIndex], nullptr);
         } else if (argument == "--lloyd" && argumentIndex + 1 < argumentCount) {
             configuration.lloydRelaxationIterations = static_cast<std::uint32_t>(std::strtoul(argumentValues[++argumentIndex], nullptr, 10));
         } else if (argument == "--seed" && argumentIndex + 1 < argumentCount) {
@@ -38,7 +38,7 @@ int main(int argumentCount, char** argumentValues) {
 
     const auto gridBuildStart = std::chrono::steady_clock::now();
     const sphere::VoronoiSphereGrid grid = sphere::buildVoronoiSphereGrid(
-        configuration.subdivisionLevel,
+        configuration.targetCellSpacingKilometers,
         configuration.planetRadiusMeters,
         configuration.lloydRelaxationIterations
     );
@@ -71,8 +71,8 @@ int main(int argumentCount, char** argumentValues) {
         planet::samplePlanetAtDirection(grid, configuration, state, probeDirection);
 
     std::printf("=== DeRivean Slice 0: Year-0 Post-Theia Magma Ocean (SCVT Voronoi) ===\n");
-    std::printf("Grid: SCVT level %u (%u Lloyd iters, built in %.2f ms) = %u cells (%zu orthogonal edges), area max/min = %.4f, max centroid err = %.3f%%, min spacing = %.1f km\n",
-                grid.subdivisionLevel,
+    std::printf("Grid: SCVT %.1f km mean spacing (%u Lloyd iters, built in %.2f ms) = %u cells (%zu orthogonal edges), area max/min = %.4f, max centroid err = %.3f%%, min spacing = %.1f km\n",
+                grid.meanCellSpacingKilometers,
                 grid.lloydRelaxationIterations,
                 gridBuildMilliseconds,
                 grid.totalCellCount,

@@ -7,15 +7,15 @@ Every physical equation, reference constant, numerical scheme, and library used 
 - **Du, Q., Gunzburger, M. D., & Ju, L. (2003).** *Constrained Centroidal Voronoi Tessellations for Surfaces.* SIAM Journal on Scientific Computing, 24(5), 1488–1506. https://doi.org/10.1137/S1064827501391576
   - **Informs:** Spherical Centroidal Voronoi Tessellation (SCVT) generator construction via geodesic icosahedral subdivision and Lloyd centroidal relaxation on $S^2$ in `@simulation/src/sphere/fn/BuildVoronoiSphereGrid.cpp`.
 - **Ringler, T. D., Thuburn, J., Klemp, J. B., & Skamarock, W. C. (2010).** *A unified approach to energy conservation and potential vorticity dynamics for arbitrarily-structured C-grids.* Journal of Computational Physics, 229(9), 3065–3090. https://doi.org/10.1016/j.jcp.2009.12.007
-  - **Informs:** Orthogonal Voronoi-Delaunay dual finite-volume edge geometry (MPAS-style spherical unstructured C-grid foundation) in `@simulation/src/sphere/fn/BuildVoronoiSphereGrid.cpp` and `@simulation/src/planet/fn/AdvancePlanetMagmaOcean.cpp`.
+  - **Informs:** Orthogonal Voronoi-Delaunay dual finite-volume edge geometry (MPAS-style spherical unstructured C-grid foundation) in `@simulation/src/sphere/fn/BuildVoronoiSphereGrid.cpp`, `@simulation/src/planet/fn/AdvancePlanetMagmaOcean.cpp`, `@render/shader/simulation/PlanetMagmaEdgeFlux.comp.slang`, and `@render/shader/simulation/PlanetMagmaCellUpdate.comp.slang`.
 - **Girard, A. (1629) / Van Oosterom, A., & Strackee, J. (1983).** *The Solid Angle of a Plane Triangle.* IEEE Transactions on Biomedical Engineering, BME-30(2), 125–126. https://doi.org/10.1109/TBME.1983.325207
   - **Informs:** Exact spherical Voronoi polygon area computation (`sum(cellArea) == 4 * pi * planetRadius^2`) by summing spherical triangle solid angles in `@simulation/src/sphere/fn/BuildVoronoiSphereGrid.cpp`.
 - **LeVeque, R. J. (2002).** *Finite Volume Methods for Hyperbolic Problems.* Cambridge University Press. https://doi.org/10.1017/CBO9780511791253
-  - **Informs:** Conservative finite-volume Local Lax-Friedrichs (Rusanov) numerical flux for shallow-water magma ocean wave propagation, upwind conservative enthalpy advection, and CFL stability condition in `@simulation/src/planet/fn/AdvancePlanetMagmaOcean.cpp` and `@engine/src/fluid/fn/NestedFluidCascadeSolver.cpp`.
+  - **Informs:** Conservative finite-volume Local Lax-Friedrichs (Rusanov) numerical flux for shallow-water magma ocean wave propagation, upwind conservative enthalpy advection, and CFL stability condition in `@simulation/src/planet/fn/AdvancePlanetMagmaOcean.cpp`, `@render/shader/simulation/PlanetMagmaEdgeFlux.comp.slang`, and `@render/shader/simulation/SurfaceFluidStep.comp.slang`.
 - **Airy, G. B. (1845).** *Tides and Waves.* Encyclopaedia Metropolitana, Vol. 5, pp. 241–396.
-  - **Informs:** Deep-fluid gravity wave phase dispersion $c(\lambda) = \sqrt{g \lambda / (2\pi)}$ guiding effective wave-layer depths across the 12-ring nested fluid cascade in `@engine/src/fluid/fn/NestedFluidCascadeSolver.cpp`.
+  - **Informs:** Deep-fluid gravity wave dispersion $\omega(k) = \sqrt{g k}$ and orbital velocity initialization across the 4-domain GPU surface continuum in `@engine/src/gpu/fn/BuildGpuInitialBuffers.cpp` and `@engine/src/gpu/constant/GpuSurfaceDomainConstants.hpp`.
 - **Berger, M. J., & Oliger, J. (1984).** *Adaptive Mesh Refinement for Hyperbolic Partial Differential Equations.* Journal of Computational Physics, 53(3), 484–512. https://doi.org/10.1016/0021-9991(84)90073-1
-  - **Informs:** Concentric power-of-two nested finite-volume grid hierarchy (`0.125 m` voxels out to `16.384 km` swells) in `@engine/src/fluid/fn/NestedFluidCascadeSolver.cpp` and `@engine/src/voxel/fn/BuildVoxelPatchMesh.cpp`.
+  - **Informs:** Race-free two-way nested 8:1 power-of-two `512 × 512` GPU surface domains (coarse-to-fine halo relaxation and conservative `8 × 8` fine-to-coarse restriction from `0.125 m` voxels out to `32.8 km` horizon) in `@render/shader/simulation/SurfaceFluidCouple.comp.slang` and `@render/src/simulation/service/GpuSimulationEngine.cpp`.
 - **Steele, G. L., Lea, D., & Flood, C. H. (2014).** *Fast Splittable Pseudorandom Number Generators.* OOPSLA '14, 453–472. https://doi.org/10.1145/2660193.2660195
   - **Informs:** Deterministic `SplitMix64` hash used solely to seed initial physical/thermal heterogeneity in `@simulation/src/math/fn/DeterministicHash.hpp`.
 
@@ -26,11 +26,11 @@ Every physical equation, reference constant, numerical scheme, and library used 
 - **Elkins-Tanton, L. T. (2012).** *Magma Oceans in the Inner Solar System.* Annual Review of Earth and Planetary Sciences, 40, 113–139. https://doi.org/10.1146/annurev-earth-042711-105503
   - **Informs:** Terrestrial post-giant-impact global silicate magma ocean initial thermal regime (`~2000–2500 K`) in `@simulation/src/planet/fn/InitializePlanetState.cpp`.
 - **Giordano, D., Russell, J. K., & Dingwell, D. B. (2008).** *Viscosity of magmatic liquids: A model.* Earth and Planetary Science Letters, 271(1–4), 123–134. https://doi.org/10.1016/j.epsl.2008.03.038
-  - **Informs:** Vogel-Fulcher-Tammann (VFT) temperature-dependent silicate melt viscosity law $\log_{10} \eta(T) = A + B / (T - C)$ for ultramafic/basaltic magma in `@simulation/src/material/fn/MaterialCatalog.cpp`.
+  - **Informs:** Vogel-Fulcher-Tammann (VFT) temperature-dependent silicate melt viscosity law $\log_{10} \eta(T) = A + B / (T - C)$ for ultramafic/basaltic magma in `@simulation/src/material/fn/MaterialCatalog.cpp`, `@render/shader/simulation/PlanetMagmaCellUpdate.comp.slang`, and `@render/shader/simulation/SurfaceFluidStep.comp.slang`.
 - **CODATA / IUGG Earth Reference Parameters (Moritz, H., 2000).** *Geodetic Reference System 1980.* Journal of Geodesy, 74, 128–133. https://doi.org/10.1007/s001900050278
   - **Informs:** Mean planetary radius (`6,371,000 m`) and standard surface gravity (`9.80665 m/s^2`) in `@simulation/src/planet/type/PlanetConfiguration.hpp`.
 
-## Thermal Optics & Rendering
+## Thermal Optics & GPU-Driven Rendering
 
 - **Planck, M. (1901).** *Über das Gesetz der Energieverteilung im Normalspektrum.* Annalen der Physik, 309(3), 553–563. https://doi.org/10.1002/andp.19013090310
   - **Informs:** Spectral radiance of thermal blackbody emission $B_\lambda(\lambda, T)$ integrated across visible wavelengths (`380–780 nm`) in `@simulation/src/material/fn/BlackbodyRadiation.cpp` and `@render/shader/world/VoxelSurface.frag.slang`.
@@ -38,11 +38,13 @@ Every physical equation, reference constant, numerical scheme, and library used 
   - **Informs:** Piecewise Gaussian analytic approximation to the CIE 1931 2-degree standard observer color matching functions $\bar{x}(\lambda), \bar{y}(\lambda), \bar{z}(\lambda)$ used to convert Planck spectral radiance to linear sRGB in `@simulation/src/material/fn/BlackbodyRadiation.cpp`.
 - **Reinhard, E., Stark, M., Shirley, P., & Ferwerda, J. (2002).** *Photographic Tone Reproduction for Digital Images.* ACM Transactions on Graphics (SIGGRAPH 2002), 21(3), 267–276. https://doi.org/10.1145/566654.566575
   - **Informs:** High-dynamic-range display luminance compression for glowing molten silicate radiation in `@render/shader/world/VoxelSurface.frag.slang`.
+- **Gribb, G., & Hartmann, K. (2001).** *Fast Extraction of Viewing Frustum Planes from the World-View-Projection Matrix.* Game Developers Conference / DirectX Technical Paper.
+  - **Informs:** Reversed-Z clip-space frustum plane extraction for GPU Compute frustum culling (`SurfaceEmitVisibleQuads.comp.slang`) in `@render/src/world/service/WorldRenderer.cpp`.
 
 ## Third-Party Libraries & Fonts
 
-- **SDL3** (`libsdl3`, zlib License) — Native windowing, input, and `SDL_GPU` hardware graphics abstraction. https://libsdl.org/
-- **Shader Slang** (`slangc`, Apache-2.0 with LLVM Exception) — Build-time compilation of `.slang` shaders to Metal MSL and DXIL. https://shader-slang.org/
+- **SDL3** (`libsdl3`, zlib License) — Native windowing, input, and `SDL_GPU` hardware graphics & compute abstraction. https://libsdl.org/
+- **Shader Slang** (`slangc`, Apache-2.0 with LLVM Exception) — Build-time compilation of `.slang` compute and graphics shaders to Metal MSL and DXIL. https://shader-slang.org/
 - **RmlUi** (MIT License) — Embedded HTML/CSS-style C++ diagnostic HUD. https://mikke89.github.io/RmlUiDoc/
 - **GLM** (MIT License) — Graphics vector and matrix math. https://github.com/g-truc/glm
 - **Inter** (Rasmus Andersson, SIL OFL 1.1) and **JetBrains Mono** (JetBrains, SIL OFL 1.1) — Embedded HUD typefaces.

@@ -1,0 +1,144 @@
+#include "simulation/fn/ComputeGpuPlanetDiagnostics.hpp"
+
+#include "material/fn/MaterialCatalog.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <limits>
+#include <vector>
+
+namespace derivean::render::simulation {
+
+namespace {
+
+struct ReductionChunk {
+    double totalVolumeCubicMeters = 0.0;
+    double totalDepthTemperatureArea = 0.0;
+    double totalKineticEnergy = 0.0;
+    double totalPotentialEnergy = 0.0;
+    double minimumDepthMeters = std::numeric_limits<double>::max();
+    double maximumDepthMeters = 0.0;
+    double minimumTemperatureKelvin = std::numeric_limits<double>::max();
+    double maximumTemperatureKelvin = 0.0;
+    double maximumFlowSpeedMetersPerSecond = 0.0;
+    double maximumWaveSpeedMetersPerSecond = 0.0;
+};
+
+} // namespace
+
+derivean::simulation::planet::PlanetDiagnostics computeGpuPlanetDiagnostics(
+    const derivean::simulation::sphere::VoronoiSphereGrid& planetGrid,
+    const derivean::simulation::planet::PlanetConfiguration& planetConfiguration,
+    std::span<const engine::gpu::GpuPlanetCellState> gpuCellStates,
+    double initialTotalMassKilograms,
+    double initialTotalThermalEnergyJoules,
+    double elapsedTimeSeconds,
+    std::uint64_t completedStepCount,
+    double lastStepDeltaSeconds,
+    engine::threading::NativeThreadPool* efficiencyThreadPool
+) noexcept {
+    derivean::simulation::planet::PlanetDiagnostics diagnostics{};
+    diagnostics.elapsedTimeSeconds = elapsedTimeSeconds;
+    diagnostics.completedStepCount = completedStepCount;
+
+    const std::size_t cellCount = std::min<std::size_t>(gpuCellStates.size(), planetGrid.totalCellCount);
+    if (cellCount == 0U) {
+        return diagnostics;
+    }
+
+    const auto magmaProperties = derivean::simulation::material::getMaterialProperties(
+        derivean::simulation::material::MaterialIdentifier::SilicateMagma
+    );
+    const double density = magmaProperties.referenceDensityKilogramsPerCubicMeter;
+    const double specificHeat = magmaProperties.specificHeatCapacityJoulesPerKilogramKelvin;
+    const double gravity = planetConfiguration.surfaceGravityMetersPerSecondSquared;
+    const std::uint32_t workerCount =
+        (efficiencyThreadPool != nullptr) ? std::max(1U, efficiencyThreadPool->workerCount()) : 1U;
+    std::vector<ReductionChunk> chunks(workerCount);
+
+    auto reduceRange = [&](std::uint32_t chunkIndex, std::size_t beginIndex, std::size_t endIndex) {
+        ReductionChunk local{};
+        for (std::size_t cellIndex = beginIndex; cellIndex < endIndex; ++cellIndex) {
+            const engine::gpu::GpuPlanetCellState& state = gpuCellStates[cellIndex];
+            const double area = planetGrid.cellAreasSquareMeters[cellIndex];
+            const double depth = std::max(static_cast<double>(state.magmaDepthMeters), 1.0);
+            const double temperature = static_cast<double>(state.temperatureKelvin);
+            const double momentumX = static_cast<double>(state.momentumComponentX);
+            const double momentumY = static_cast<double>(state.momentumComponentY);
+            const double momentumZ = static_cast<double>(state.momentumComponentZ);
+            const double momentumSquared = momentumX * momentumX + momentumY * momentumY + momentumZ * momentumZ;
+            const double flowSpeed = std::sqrt(momentumSquared) / depth;
+            const double waveSpeed = flowSpeed + std::sqrt(gravity * depth);
+
+            local.totalVolumeCubicMeters += depth * area;
+            local.totalDepthTemperatureArea += static_cast<double>(state.depthTemperatureProduct) * area;
+            local.totalKineticEnergy += 0.5 * density * (momentumSquared / depth) * area;
+            local.totalPotentialEnergy += 0.5 * density * gravity * depth * depth * area;
+            local.minimumDepthMeters = std::min(local.minimumDepthMeters, depth);
+            local.maximumDepthMeters = std::max(local.maximumDepthMeters, depth);
+            local.minimumTemperatureKelvin = std::min(local.minimumTemperatureKelvin, temperature);
+            local.maximumTemperatureKelvin = std::max(local.maximumTemperatureKelvin, temperature);
+            local.maximumFlowSpeedMetersPerSecond = std::max(local.maximumFlowSpeedMetersPerSecond, flowSpeed);
+            local.maximumWaveSpeedMetersPerSecond = std::max(local.maximumWaveSpeedMetersPerSecond, waveSpeed);
+        }
+        chunks[chunkIndex] = local;
+    };
+
+    if (efficiencyThreadPool != nullptr && workerCount > 1U) {
+        efficiencyThreadPool->executeParallelFor(workerCount, [&](std::uint32_t chunkIndex) {
+            const std::size_t beginIndex = (cellCount * chunkIndex) / workerCount;
+            const std::size_t endIndex = (cellCount * (chunkIndex + 1U)) / workerCount;
+            reduceRange(chunkIndex, beginIndex, endIndex);
+        });
+    } else {
+        reduceRange(0U, 0U, cellCount);
+    }
+
+    ReductionChunk combined{};
+    for (const ReductionChunk& chunk : chunks) {
+        combined.totalVolumeCubicMeters += chunk.totalVolumeCubicMeters;
+        combined.totalDepthTemperatureArea += chunk.totalDepthTemperatureArea;
+        combined.totalKineticEnergy += chunk.totalKineticEnergy;
+        combined.totalPotentialEnergy += chunk.totalPotentialEnergy;
+        combined.minimumDepthMeters = std::min(combined.minimumDepthMeters, chunk.minimumDepthMeters);
+        combined.maximumDepthMeters = std::max(combined.maximumDepthMeters, chunk.maximumDepthMeters);
+        combined.minimumTemperatureKelvin = std::min(combined.minimumTemperatureKelvin, chunk.minimumTemperatureKelvin);
+        combined.maximumTemperatureKelvin = std::max(combined.maximumTemperatureKelvin, chunk.maximumTemperatureKelvin);
+        combined.maximumFlowSpeedMetersPerSecond =
+            std::max(combined.maximumFlowSpeedMetersPerSecond, chunk.maximumFlowSpeedMetersPerSecond);
+        combined.maximumWaveSpeedMetersPerSecond =
+            std::max(combined.maximumWaveSpeedMetersPerSecond, chunk.maximumWaveSpeedMetersPerSecond);
+    }
+
+    diagnostics.totalMagmaMassKilograms = density * combined.totalVolumeCubicMeters;
+    diagnostics.totalThermalEnergyJoules = density * specificHeat * combined.totalDepthTemperatureArea;
+    diagnostics.totalMechanicalEnergyJoules = combined.totalKineticEnergy + combined.totalPotentialEnergy;
+    if (initialTotalMassKilograms > 0.0) {
+        diagnostics.relativeMassDrift =
+            (diagnostics.totalMagmaMassKilograms - initialTotalMassKilograms) / initialTotalMassKilograms;
+    }
+    if (initialTotalThermalEnergyJoules > 0.0) {
+        diagnostics.relativeThermalEnergyDrift =
+            (diagnostics.totalThermalEnergyJoules - initialTotalThermalEnergyJoules) / initialTotalThermalEnergyJoules;
+    }
+    diagnostics.minimumDepthMeters = combined.minimumDepthMeters;
+    diagnostics.maximumDepthMeters = combined.maximumDepthMeters;
+    diagnostics.meanDepthMeters =
+        (planetGrid.totalSurfaceAreaSquareMeters > 0.0)
+            ? (combined.totalVolumeCubicMeters / planetGrid.totalSurfaceAreaSquareMeters)
+            : planetConfiguration.referenceMagmaDepthMeters;
+    diagnostics.minimumTemperatureKelvin = combined.minimumTemperatureKelvin;
+    diagnostics.maximumTemperatureKelvin = combined.maximumTemperatureKelvin;
+    diagnostics.meanTemperatureKelvin =
+        (combined.totalVolumeCubicMeters > 0.0)
+            ? (combined.totalDepthTemperatureArea / combined.totalVolumeCubicMeters)
+            : planetConfiguration.initialMeanTemperatureKelvin;
+    diagnostics.maximumFlowSpeedMetersPerSecond = combined.maximumFlowSpeedMetersPerSecond;
+    diagnostics.courantFriedrichsLewyNumber =
+        (planetGrid.minimumCellWidthMeters > 0.0)
+            ? (combined.maximumWaveSpeedMetersPerSecond * lastStepDeltaSeconds / planetGrid.minimumCellWidthMeters)
+            : 0.0;
+    return diagnostics;
+}
+
+} // namespace derivean::render::simulation

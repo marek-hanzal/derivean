@@ -30,7 +30,7 @@ void requireCondition(bool condition, const char* description) {
 void testVoronoiSphereGeometryOrthogonalityAndLocator() {
     using namespace derivean::simulation;
     constexpr double planetRadiusMeters = 6371000.0;
-    const sphere::VoronoiSphereGrid grid = sphere::buildVoronoiSphereGrid(4U, planetRadiusMeters, 12U);
+    const sphere::VoronoiSphereGrid grid = sphere::buildVoronoiSphereGrid(440.0, planetRadiusMeters, 12U);
 
     const double analyticalSphereArea = 4.0 * std::numbers::pi * planetRadiusMeters * planetRadiusMeters;
     const double relativeAreaError =
@@ -71,7 +71,7 @@ void testVoronoiSphereGeometryOrthogonalityAndLocator() {
 
     // Verify true SCVT centroidality (Du, Gunzburger & Ju 2003): Lloyd relaxation strictly reduces
     // generator-to-area-centroid offset well below unrelaxed geodesic icosahedral subdivision.
-    const sphere::VoronoiSphereGrid unrelaxedGrid = sphere::buildVoronoiSphereGrid(4U, planetRadiusMeters, 0U);
+    const sphere::VoronoiSphereGrid unrelaxedGrid = sphere::buildVoronoiSphereGrid(440.0, planetRadiusMeters, 0U);
     requireCondition(
         grid.maximumCentroidOffsetFraction < unrelaxedGrid.maximumCentroidOffsetFraction * 0.5 &&
         grid.maximumCentroidOffsetFraction < 0.02 &&
@@ -145,12 +145,12 @@ void testVoronoiSphereGeometryOrthogonalityAndLocator() {
 void testMagmaOceanConservationAndStability() {
     using namespace derivean::simulation;
     planet::PlanetConfiguration configuration{};
-    configuration.subdivisionLevel = 4U;
+    configuration.targetCellSpacingKilometers = 440.0;
     configuration.lloydRelaxationIterations = 10U;
     configuration.randomSeed = 1337ULL;
 
     const sphere::VoronoiSphereGrid grid = sphere::buildVoronoiSphereGrid(
-        configuration.subdivisionLevel,
+        configuration.targetCellSpacingKilometers,
         configuration.planetRadiusMeters,
         configuration.lloydRelaxationIterations
     );
@@ -192,12 +192,12 @@ void testMagmaOceanConservationAndStability() {
 void testWellBalancedRestState() {
     using namespace derivean::simulation;
     planet::PlanetConfiguration configuration{};
-    configuration.subdivisionLevel = 3U;
+    configuration.targetCellSpacingKilometers = 880.0;
     configuration.initialWaveAmplitudeMeters = 0.0;
     configuration.initialTemperatureAnomalyKelvin = 0.0;
 
     const sphere::VoronoiSphereGrid grid = sphere::buildVoronoiSphereGrid(
-        configuration.subdivisionLevel,
+        configuration.targetCellSpacingKilometers,
         configuration.planetRadiusMeters,
         8U
     );
@@ -235,11 +235,11 @@ void testMaterialViscosityAndBlackbody() {
 void testDeterminism() {
     using namespace derivean::simulation;
     planet::PlanetConfiguration configuration{};
-    configuration.subdivisionLevel = 3U;
+    configuration.targetCellSpacingKilometers = 880.0;
     configuration.randomSeed = 99ULL;
 
     const sphere::VoronoiSphereGrid grid = sphere::buildVoronoiSphereGrid(
-        configuration.subdivisionLevel,
+        configuration.targetCellSpacingKilometers,
         configuration.planetRadiusMeters,
         8U
     );

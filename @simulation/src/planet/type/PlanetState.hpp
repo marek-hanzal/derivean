@@ -5,7 +5,7 @@
 
 namespace derivean::simulation::planet {
 
-// Structure-of-Arrays authoritative global planetary state on the cubed-sphere grid.
+// Structure-of-Arrays authoritative global planetary state on the Spherical Centroidal Voronoi Tessellation grid.
 struct PlanetState {
     double elapsedTimeSeconds = 0.0;
     std::uint64_t completedStepCount = 0;

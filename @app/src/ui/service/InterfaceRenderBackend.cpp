@@ -35,16 +35,18 @@ bool InterfaceRenderBackend::initialize(const render::device::GraphicsDevice& gr
     }
 
     SDL_GPUShader* vertexShader = graphicsDevice.createEmbeddedShader(render::device::ShaderLoadSpecification{
-        "shader/ui/InterfaceOverlay.vert",
-        SDL_GPU_SHADERSTAGE_VERTEX,
-        0U,
-        1U,
+        .resourcePath = "shader/ui/InterfaceOverlay.vert",
+        .shaderStage = SDL_GPU_SHADERSTAGE_VERTEX,
+        .samplerCount = 0U,
+        .storageBufferCount = 0U,
+        .uniformBufferCount = 1U,
     });
     SDL_GPUShader* fragmentShader = graphicsDevice.createEmbeddedShader(render::device::ShaderLoadSpecification{
-        "shader/ui/InterfaceOverlay.frag",
-        SDL_GPU_SHADERSTAGE_FRAGMENT,
-        1U,
-        1U,
+        .resourcePath = "shader/ui/InterfaceOverlay.frag",
+        .shaderStage = SDL_GPU_SHADERSTAGE_FRAGMENT,
+        .samplerCount = 1U,
+        .storageBufferCount = 0U,
+        .uniformBufferCount = 1U,
     });
     if (vertexShader == nullptr || fragmentShader == nullptr) {
         if (vertexShader != nullptr) SDL_ReleaseGPUShader(gpuDevice_, vertexShader);

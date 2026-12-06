@@ -1,5 +1,6 @@
 #pragma once
 
+#include "device/type/ComputePipelineSpecification.hpp"
 #include "device/type/ShaderLoadSpecification.hpp"
 
 #include <SDL3/SDL.h>
@@ -22,6 +23,12 @@ public:
     void ensureDepthTargetSize(std::uint32_t widthPixels, std::uint32_t heightPixels);
 
     SDL_GPUShader* createEmbeddedShader(const ShaderLoadSpecification& specification) const;
+    SDL_GPUComputePipeline* createEmbeddedComputePipeline(const ComputePipelineSpecification& specification) const;
+    SDL_GPUBuffer* createInitializedStorageBuffer(
+        SDL_GPUBufferUsageFlags usageFlags,
+        const void* initialDataPointer,
+        std::uint32_t byteCount
+    ) const;
     SDL_GPUTexture* createTextureRgba8(const std::uint8_t* pixelData, std::uint32_t widthPixels, std::uint32_t heightPixels) const;
 
     SDL_GPUDevice* deviceHandle() const noexcept { return gpuDevice_; }
