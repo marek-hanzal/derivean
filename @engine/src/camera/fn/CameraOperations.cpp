@@ -1,0 +1,84 @@
+#include "camera/fn/CameraOperations.hpp"
+
+#include <cmath>
+#include <glm/geometric.hpp>
+#include <glm/gtc/matrix_transform.hpp>
+
+namespace derivean::engine::camera {
+
+glm::vec3 computeSurfaceForwardDirection(const CameraState& cameraState) noexcept {
+    const float cosinePitch = std::cos(cameraState.surfacePitchRadians);
+    return glm::normalize(glm::vec3{
+        std::sin(cameraState.surfaceYawRadians) * cosinePitch,
+        std::sin(cameraState.surfacePitchRadians),
+        -std::cos(cameraState.surfaceYawRadians) * cosinePitch,
+    });
+}
+
+glm::vec3 computeActiveCameraPosition(const CameraState& cameraState, ViewMode viewMode) noexcept {
+    if (viewMode == ViewMode::SurfaceVoxels) {
+        return cameraState.surfacePositionMeters;
+    }
+    const float cosineElevation = std::cos(cameraState.orbitalElevationRadians);
+    return glm::vec3{
+        cameraState.orbitalDistanceUnits * cosineElevation * std::cos(cameraState.orbitalAzimuthRadians),
+        cameraState.orbitalDistanceUnits * std::sin(cameraState.orbitalElevationRadians),
+        cameraState.orbitalDistanceUnits * cosineElevation * std::sin(cameraState.orbitalAzimuthRadians),
+    };
+}
+
+glm::mat4 computeCameraViewMatrix(const CameraState& cameraState, ViewMode viewMode) noexcept {
+    const glm::vec3 eyePosition = computeActiveCameraPosition(cameraState, viewMode);
+    if (viewMode == ViewMode::SurfaceVoxels) {
+        const glm::vec3 forwardDirection = computeSurfaceForwardDirection(cameraState);
+        return glm::lookAt(eyePosition, eyePosition + forwardDirection, glm::vec3{0.0f, 1.0f, 0.0f});
+    }
+    return glm::lookAt(eyePosition, glm::vec3{0.0f, 0.0f, 0.0f}, glm::vec3{0.0f, 1.0f, 0.0f});
+}
+
+glm::mat4 computeReversedZProjectionMatrix(
+    float verticalFieldOfViewRadians,
+    float aspectRatio,
+    float nearPlaneDistance,
+    float farPlaneDistance
+) noexcept {
+    const float focalLength = 1.0f / std::tan(0.5f * verticalFieldOfViewRadians);
+    const float rangeDivisor = farPlaneDistance - nearPlaneDistance;
+
+    glm::mat4 projectionMatrix(0.0f);
+    projectionMatrix[0][0] = focalLength / aspectRatio;
+    projectionMatrix[1][1] = focalLength;
+    projectionMatrix[2][2] = nearPlaneDistance / rangeDivisor;
+    projectionMatrix[2][3] = -1.0f;
+    projectionMatrix[3][2] = (farPlaneDistance * nearPlaneDistance) / rangeDivisor;
+    return projectionMatrix;
+}
+
+CameraRay computeCameraRayFromNormalizedScreen(
+    const CameraState& cameraState,
+    ViewMode viewMode,
+    float aspectRatio,
+    float normalizedScreenX,
+    float normalizedScreenY
+) noexcept {
+    const glm::vec3 eyePosition = computeActiveCameraPosition(cameraState, viewMode);
+    const glm::vec3 forwardDirection = (viewMode == ViewMode::SurfaceVoxels)
+        ? computeSurfaceForwardDirection(cameraState)
+        : glm::normalize(-eyePosition);
+
+    const glm::vec3 rightDirection = glm::normalize(glm::cross(forwardDirection, glm::vec3{0.0f, 1.0f, 0.0f}));
+    const glm::vec3 upDirection = glm::normalize(glm::cross(rightDirection, forwardDirection));
+
+    const float tangentHalfFieldOfView = std::tan(0.5f * cameraState.verticalFieldOfViewRadians);
+    const float normalizedDeviceX = normalizedScreenX * 2.0f - 1.0f;
+    const float normalizedDeviceY = 1.0f - normalizedScreenY * 2.0f;
+
+    const glm::vec3 rayDirection = glm::normalize(
+        forwardDirection +
+        rightDirection * (normalizedDeviceX * aspectRatio * tangentHalfFieldOfView) +
+        upDirection * (normalizedDeviceY * tangentHalfFieldOfView)
+    );
+    return CameraRay{eyePosition, rayDirection};
+}
+
+} // namespace derivean::engine::camera

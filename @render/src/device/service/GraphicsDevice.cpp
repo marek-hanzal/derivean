@@ -1,0 +1,212 @@
+#include "device/service/GraphicsDevice.hpp"
+
+#include "resource/fn/EmbeddedResources.hpp"
+
+#include <cstdio>
+#include <cstring>
+
+namespace derivean::render::device {
+
+GraphicsDevice::~GraphicsDevice() {
+    shutdown();
+}
+
+bool GraphicsDevice::initialize(SDL_Window* window) {
+    window_ = window;
+#if defined(__APPLE__)
+    const SDL_GPUShaderFormat shaderFormat = SDL_GPU_SHADERFORMAT_MSL;
+#else
+    const SDL_GPUShaderFormat shaderFormat = SDL_GPU_SHADERFORMAT_DXIL;
+#endif
+
+    gpuDevice_ = SDL_CreateGPUDevice(shaderFormat, false, nullptr);
+    if (gpuDevice_ == nullptr) {
+        std::fprintf(stderr, "[render] SDL_CreateGPUDevice failed: %s\n", SDL_GetError());
+        return false;
+    }
+
+    if (window_ != nullptr) {
+        if (!SDL_ClaimWindowForGPUDevice(gpuDevice_, window_)) {
+            std::fprintf(stderr, "[render] SDL_ClaimWindowForGPUDevice failed: %s\n", SDL_GetError());
+            shutdown();
+            return false;
+        }
+        SDL_SetGPUSwapchainParameters(
+            gpuDevice_,
+            window_,
+            SDL_GPU_SWAPCHAINCOMPOSITION_SDR,
+            SDL_GPU_PRESENTMODE_VSYNC
+        );
+        swapchainFormat_ = SDL_GetGPUSwapchainTextureFormat(gpuDevice_, window_);
+    }
+
+    SDL_GPUSamplerCreateInfo samplerInfo{};
+    samplerInfo.min_filter = SDL_GPU_FILTER_LINEAR;
+    samplerInfo.mag_filter = SDL_GPU_FILTER_LINEAR;
+    samplerInfo.mipmap_mode = SDL_GPU_SAMPLERMIPMAPMODE_NEAREST;
+    samplerInfo.address_mode_u = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
+    samplerInfo.address_mode_v = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
+    samplerInfo.address_mode_w = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
+    linearClampSampler_ = SDL_CreateGPUSampler(gpuDevice_, &samplerInfo);
+    if (linearClampSampler_ == nullptr) {
+        shutdown();
+        return false;
+    }
+
+    int pixelWidth = 1280;
+    int pixelHeight = 720;
+    if (window_ != nullptr) {
+        SDL_GetWindowSizeInPixels(window_, &pixelWidth, &pixelHeight);
+    }
+    ensureDepthTargetSize(
+        static_cast<std::uint32_t>(pixelWidth > 0 ? pixelWidth : 1280),
+        static_cast<std::uint32_t>(pixelHeight > 0 ? pixelHeight : 720)
+    );
+    return depthTexture_ != nullptr;
+}
+
+void GraphicsDevice::shutdown() noexcept {
+    if (gpuDevice_ == nullptr) {
+        return;
+    }
+    if (depthTexture_ != nullptr) {
+        SDL_ReleaseGPUTexture(gpuDevice_, depthTexture_);
+        depthTexture_ = nullptr;
+    }
+    if (linearClampSampler_ != nullptr) {
+        SDL_ReleaseGPUSampler(gpuDevice_, linearClampSampler_);
+        linearClampSampler_ = nullptr;
+    }
+    if (window_ != nullptr) {
+        SDL_ReleaseWindowFromGPUDevice(gpuDevice_, window_);
+        window_ = nullptr;
+    }
+    SDL_DestroyGPUDevice(gpuDevice_);
+    gpuDevice_ = nullptr;
+    depthWidthPixels_ = 0;
+    depthHeightPixels_ = 0;
+}
+
+void GraphicsDevice::ensureDepthTargetSize(std::uint32_t widthPixels, std::uint32_t heightPixels) {
+    if (gpuDevice_ == nullptr || widthPixels == 0 || heightPixels == 0) {
+        return;
+    }
+    if (depthTexture_ != nullptr && depthWidthPixels_ == widthPixels && depthHeightPixels_ == heightPixels) {
+        return;
+    }
+    if (depthTexture_ != nullptr) {
+        SDL_ReleaseGPUTexture(gpuDevice_, depthTexture_);
+        depthTexture_ = nullptr;
+    }
+
+    SDL_GPUTextureCreateInfo textureInfo{};
+    textureInfo.type = SDL_GPU_TEXTURETYPE_2D;
+    textureInfo.format = SDL_GPU_TEXTUREFORMAT_D32_FLOAT;
+    textureInfo.usage = SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET;
+    textureInfo.width = widthPixels;
+    textureInfo.height = heightPixels;
+    textureInfo.layer_count_or_depth = 1;
+    textureInfo.num_levels = 1;
+    textureInfo.sample_count = SDL_GPU_SAMPLECOUNT_1;
+
+    depthTexture_ = SDL_CreateGPUTexture(gpuDevice_, &textureInfo);
+    if (depthTexture_ != nullptr) {
+        depthWidthPixels_ = widthPixels;
+        depthHeightPixels_ = heightPixels;
+    }
+}
+
+SDL_GPUShader* GraphicsDevice::createEmbeddedShader(const ShaderLoadSpecification& specification) const {
+    const EmbeddedResourceView resourceView = findEmbeddedRenderResource(specification.resourcePath);
+    if (resourceView.isEmpty()) {
+        std::fprintf(stderr, "[render] Missing embedded shader: %.*s\n",
+                     static_cast<int>(specification.resourcePath.size()),
+                     specification.resourcePath.data());
+        return nullptr;
+    }
+
+    SDL_GPUShaderCreateInfo shaderInfo{};
+    shaderInfo.code = resourceView.dataPointer;
+    shaderInfo.code_size = resourceView.byteCount;
+    shaderInfo.stage = specification.shaderStage;
+    shaderInfo.num_samplers = specification.samplerCount;
+    shaderInfo.num_uniform_buffers = specification.uniformBufferCount;
+    shaderInfo.entrypoint = (specification.shaderStage == SDL_GPU_SHADERSTAGE_VERTEX) ? "vsMain" : "fsMain";
+#if defined(__APPLE__)
+    shaderInfo.format = SDL_GPU_SHADERFORMAT_MSL;
+#else
+    shaderInfo.format = SDL_GPU_SHADERFORMAT_DXIL;
+#endif
+
+    SDL_GPUShader* shaderHandle = SDL_CreateGPUShader(gpuDevice_, &shaderInfo);
+    if (shaderHandle == nullptr) {
+        std::fprintf(stderr, "[render] SDL_CreateGPUShader failed (%.*s): %s\n",
+                     static_cast<int>(specification.resourcePath.size()),
+                     specification.resourcePath.data(),
+                     SDL_GetError());
+    }
+    return shaderHandle;
+}
+
+SDL_GPUTexture* GraphicsDevice::createTextureRgba8(
+    const std::uint8_t* pixelData,
+    std::uint32_t widthPixels,
+    std::uint32_t heightPixels
+) const {
+    if (gpuDevice_ == nullptr || pixelData == nullptr || widthPixels == 0 || heightPixels == 0) {
+        return nullptr;
+    }
+
+    SDL_GPUTextureCreateInfo textureInfo{};
+    textureInfo.type = SDL_GPU_TEXTURETYPE_2D;
+    textureInfo.format = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
+    textureInfo.usage = SDL_GPU_TEXTUREUSAGE_SAMPLER;
+    textureInfo.width = widthPixels;
+    textureInfo.height = heightPixels;
+    textureInfo.layer_count_or_depth = 1;
+    textureInfo.num_levels = 1;
+    textureInfo.sample_count = SDL_GPU_SAMPLECOUNT_1;
+
+    SDL_GPUTexture* textureHandle = SDL_CreateGPUTexture(gpuDevice_, &textureInfo);
+    if (textureHandle == nullptr) {
+        return nullptr;
+    }
+
+    const std::uint32_t byteCount = widthPixels * heightPixels * 4U;
+    SDL_GPUTransferBufferCreateInfo transferInfo{};
+    transferInfo.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;
+    transferInfo.size = byteCount;
+    SDL_GPUTransferBuffer* stagingBuffer = SDL_CreateGPUTransferBuffer(gpuDevice_, &transferInfo);
+    if (stagingBuffer == nullptr) {
+        SDL_ReleaseGPUTexture(gpuDevice_, textureHandle);
+        return nullptr;
+    }
+
+    void* mappedPointer = SDL_MapGPUTransferBuffer(gpuDevice_, stagingBuffer, false);
+    if (mappedPointer == nullptr) {
+        SDL_ReleaseGPUTransferBuffer(gpuDevice_, stagingBuffer);
+        SDL_ReleaseGPUTexture(gpuDevice_, textureHandle);
+        return nullptr;
+    }
+    std::memcpy(mappedPointer, pixelData, byteCount);
+    SDL_UnmapGPUTransferBuffer(gpuDevice_, stagingBuffer);
+
+    SDL_GPUCommandBuffer* commandBuffer = SDL_AcquireGPUCommandBuffer(gpuDevice_);
+    SDL_GPUCopyPass* copyPass = SDL_BeginGPUCopyPass(commandBuffer);
+    SDL_GPUTextureTransferInfo transferSource{};
+    transferSource.transfer_buffer = stagingBuffer;
+    transferSource.pixels_per_row = widthPixels;
+    transferSource.rows_per_layer = heightPixels;
+    SDL_GPUTextureRegion textureRegion{};
+    textureRegion.texture = textureHandle;
+    textureRegion.w = widthPixels;
+    textureRegion.h = heightPixels;
+    textureRegion.d = 1;
+    SDL_UploadToGPUTexture(copyPass, &transferSource, &textureRegion, false);
+    SDL_EndGPUCopyPass(copyPass);
+    SDL_SubmitGPUCommandBuffer(commandBuffer);
+    SDL_ReleaseGPUTransferBuffer(gpuDevice_, stagingBuffer);
+    return textureHandle;
+}
+
+} // namespace derivean::render::device

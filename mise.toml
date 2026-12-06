@@ -1,0 +1,22 @@
+[tasks.build]
+description = "Build standalone single-binary DeRivean desktop application (release)"
+run = "mise -C @app run build"
+
+[tasks.play]
+description = "Build and launch DeRivean desktop application"
+run = "mise -C @app run run"
+
+[tasks.diagnostics]
+description = "Build and run headless simulation diagnostics CLI"
+run = "mise -C @simulation run diagnostics"
+
+[tasks.test]
+description = "Build and run all simulation and engine verification tests"
+run = [
+  "mise -C @simulation run test",
+  "mise -C @app run smoke",
+]
+
+[tasks.verify-single-binary]
+description = "Verify zero non-system dynamic library dependencies"
+run = "mise -C @app run verify-single-binary"

@@ -1,0 +1,44 @@
+# Scientific, Mathematical, and Engineering Credits
+
+Every physical equation, reference constant, numerical scheme, and library used in DeRivean is credited here alongside its primary source.
+
+## Planetary Geometry & Numerical Methods
+
+- **Du, Q., Gunzburger, M. D., & Ju, L. (2003).** *Constrained Centroidal Voronoi Tessellations for Surfaces.* SIAM Journal on Scientific Computing, 24(5), 1488–1506. https://doi.org/10.1137/S1064827501391576
+  - **Informs:** Spherical Centroidal Voronoi Tessellation (SCVT) generator construction via geodesic icosahedral subdivision and Lloyd centroidal relaxation on $S^2$ in `@simulation/src/sphere/fn/BuildVoronoiSphereGrid.cpp`.
+- **Ringler, T. D., Thuburn, J., Klemp, J. B., & Skamarock, W. C. (2010).** *A unified approach to energy conservation and potential vorticity dynamics for arbitrarily-structured C-grids.* Journal of Computational Physics, 229(9), 3065–3090. https://doi.org/10.1016/j.jcp.2009.12.007
+  - **Informs:** Orthogonal Voronoi-Delaunay dual finite-volume edge geometry (MPAS-style spherical unstructured C-grid foundation) in `@simulation/src/sphere/fn/BuildVoronoiSphereGrid.cpp` and `@simulation/src/planet/fn/AdvancePlanetMagmaOcean.cpp`.
+- **Girard, A. (1629) / Van Oosterom, A., & Strackee, J. (1983).** *The Solid Angle of a Plane Triangle.* IEEE Transactions on Biomedical Engineering, BME-30(2), 125–126. https://doi.org/10.1109/TBME.1983.325207
+  - **Informs:** Exact spherical Voronoi polygon area computation (`sum(cellArea) == 4 * pi * planetRadius^2`) by summing spherical triangle solid angles in `@simulation/src/sphere/fn/BuildVoronoiSphereGrid.cpp`.
+- **LeVeque, R. J. (2002).** *Finite Volume Methods for Hyperbolic Problems.* Cambridge University Press. https://doi.org/10.1017/CBO9780511791253
+  - **Informs:** Conservative finite-volume Local Lax-Friedrichs (Rusanov) numerical flux for shallow-water magma ocean wave propagation, upwind conservative enthalpy advection, and CFL stability condition in `@simulation/src/planet/fn/AdvancePlanetMagmaOcean.cpp` and `@engine/src/voxel/fn/LocalVoxelMagmaSolver.cpp`.
+- **Steele, G. L., Lea, D., & Flood, C. H. (2014).** *Fast Splittable Pseudorandom Number Generators.* OOPSLA '14, 453–472. https://doi.org/10.1145/2660193.2660195
+  - **Informs:** Deterministic `SplitMix64` hash used solely to seed initial physical/thermal heterogeneity in `@simulation/src/math/fn/DeterministicHash.hpp`.
+
+## Magma Ocean Physics & Material Properties
+
+- **Solomatov, V. S. (2000).** *Fluid Dynamics of a Terrestrial Magma Ocean.* In R. M. Canup & K. Righter (Eds.), *Origin of the Earth and Moon* (pp. 323–338). University of Arizona Press. https://doi.org/10.2307/j.ctv1v7zdmm.23
+  - **Informs:** Post-Theia terrestrial magma ocean baseline properties (reference silicate melt temperature ~`2200 K`, density ~`2900 kg/m^3`, specific heat capacity ~`1200 J/(kg·K)`, thermal expansion ~`3e-5 /K`, solidus/liquidus reference bounds) in `@simulation/src/material/fn/MaterialCatalog.cpp` and `@simulation/src/planet/type/PlanetConfiguration.hpp`.
+- **Elkins-Tanton, L. T. (2012).** *Magma Oceans in the Inner Solar System.* Annual Review of Earth and Planetary Sciences, 40, 113–139. https://doi.org/10.1146/annurev-earth-042711-105503
+  - **Informs:** Terrestrial post-giant-impact global silicate magma ocean initial thermal regime (`~2000–2500 K`) in `@simulation/src/planet/fn/InitializePlanetState.cpp`.
+- **Giordano, D., Russell, J. K., & Dingwell, D. B. (2008).** *Viscosity of magmatic liquids: A model.* Earth and Planetary Science Letters, 271(1–4), 123–134. https://doi.org/10.1016/j.epsl.2008.03.038
+  - **Informs:** Vogel-Fulcher-Tammann (VFT) temperature-dependent silicate melt viscosity law $\log_{10} \eta(T) = A + B / (T - C)$ for ultramafic/basaltic magma in `@simulation/src/material/fn/MaterialCatalog.cpp`.
+- **CODATA / IUGG Earth Reference Parameters (Moritz, H., 2000).** *Geodetic Reference System 1980.* Journal of Geodesy, 74, 128–133. https://doi.org/10.1007/s001900050278
+  - **Informs:** Mean planetary radius (`6,371,000 m`) and standard surface gravity (`9.80665 m/s^2`) in `@simulation/src/planet/type/PlanetConfiguration.hpp`.
+
+## Thermal Optics & Rendering
+
+- **Planck, M. (1901).** *Über das Gesetz der Energieverteilung im Normalspektrum.* Annalen der Physik, 309(3), 553–563. https://doi.org/10.1002/andp.19013090310
+  - **Informs:** Spectral radiance of thermal blackbody emission $B_\lambda(\lambda, T)$ integrated across visible wavelengths (`380–780 nm`) in `@simulation/src/material/fn/BlackbodyRadiation.cpp` and `@render/shader/world/VoxelSurface.frag.slang`.
+- **Wyman, C., Sloan, P.-P., & Shirley, P. (2013).** *Simple Analytic Approximations to the CIE XYZ Color Matching Functions.* Journal of Computer Graphics Techniques (JCGT), 2(2), 1–11. https://jcgt.org/published/0002/02/01/
+  - **Informs:** Piecewise Gaussian analytic approximation to the CIE 1931 2-degree standard observer color matching functions $\bar{x}(\lambda), \bar{y}(\lambda), \bar{z}(\lambda)$ used to convert Planck spectral radiance to linear sRGB in `@simulation/src/material/fn/BlackbodyRadiation.cpp`.
+- **Reinhard, E., Stark, M., Shirley, P., & Ferwerda, J. (2002).** *Photographic Tone Reproduction for Digital Images.* ACM Transactions on Graphics (SIGGRAPH 2002), 21(3), 267–276. https://doi.org/10.1145/566654.566575
+  - **Informs:** High-dynamic-range display luminance compression for glowing molten silicate radiation in `@render/shader/world/VoxelSurface.frag.slang`.
+
+## Third-Party Libraries & Fonts
+
+- **SDL3** (`libsdl3`, zlib License) — Native windowing, input, and `SDL_GPU` hardware graphics abstraction. https://libsdl.org/
+- **Shader Slang** (`slangc`, Apache-2.0 with LLVM Exception) — Build-time compilation of `.slang` shaders to Metal MSL and DXIL. https://shader-slang.org/
+- **RmlUi** (MIT License) — Embedded HTML/CSS-style C++ diagnostic HUD. https://mikke89.github.io/RmlUiDoc/
+- **GLM** (MIT License) — Graphics vector and matrix math. https://github.com/g-truc/glm
+- **Inter** (Rasmus Andersson, SIL OFL 1.1) and **JetBrains Mono** (JetBrains, SIL OFL 1.1) — Embedded HUD typefaces.

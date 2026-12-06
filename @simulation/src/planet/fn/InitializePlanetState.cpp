@@ -1,0 +1,139 @@
+#include "planet/fn/InitializePlanetState.hpp"
+
+#include "material/fn/MaterialCatalog.hpp"
+#include "math/fn/DeterministicHash.hpp"
+#include "math/fn/Vector3DoubleOperations.hpp"
+
+#include <array>
+#include <cmath>
+#include <numbers>
+
+namespace derivean::simulation::planet {
+
+namespace {
+
+struct ImpactWaveMode {
+    math::Vector3Double axisDirection;
+    double waveNumber = 1.0;
+    double phaseOffsetRadians = 0.0;
+    double amplitudeWeight = 0.0;
+};
+
+std::array<ImpactWaveMode, 6> buildSeededWaveModes(std::uint64_t seedValue, std::uint64_t saltValue) noexcept {
+    std::array<ImpactWaveMode, 6> modes{};
+    constexpr std::array<double, 6> waveNumbers = {2.0, 3.0, 4.0, 5.0, 7.0, 9.0};
+    constexpr std::array<double, 6> weights = {0.42, 0.28, 0.18, 0.14, 0.09, 0.06};
+
+    for (std::uint64_t modeIndex = 0; modeIndex < modes.size(); ++modeIndex) {
+        const std::uint64_t baseHashIndex = saltValue + modeIndex * 16ULL;
+        const double rawX = math::sampleDeterministicSignedUnit(seedValue, baseHashIndex + 1ULL);
+        const double rawY = math::sampleDeterministicSignedUnit(seedValue, baseHashIndex + 2ULL);
+        const double rawZ = math::sampleDeterministicSignedUnit(seedValue, baseHashIndex + 3ULL);
+        const double rawPhase = math::sampleDeterministicSignedUnit(seedValue, baseHashIndex + 4ULL);
+
+        math::Vector3Double direction = math::normalizeVector(math::Vector3Double{rawX, rawY, rawZ});
+        if (math::computeVectorLengthSquared(direction) < 0.5) {
+            direction = math::Vector3Double{1.0, 0.0, 0.0};
+        }
+        modes[modeIndex] = ImpactWaveMode{
+            direction,
+            waveNumbers[modeIndex],
+            rawPhase * std::numbers::pi,
+            weights[modeIndex],
+        };
+    }
+    return modes;
+}
+
+} // namespace
+
+PlanetState initializePlanetState(
+    const sphere::VoronoiSphereGrid& grid,
+    const PlanetConfiguration& configuration
+) {
+    PlanetState state{};
+    const std::uint32_t totalCellCount = grid.totalCellCount;
+
+    state.magmaDepthMeters.resize(totalCellCount, configuration.referenceMagmaDepthMeters);
+    state.momentumComponentX.resize(totalCellCount, 0.0);
+    state.momentumComponentY.resize(totalCellCount, 0.0);
+    state.momentumComponentZ.resize(totalCellCount, 0.0);
+    state.depthTemperatureProduct.resize(totalCellCount, 0.0);
+    state.temperatureKelvin.resize(totalCellCount, configuration.initialMeanTemperatureKelvin);
+    state.depthRateMetersPerSecond.resize(totalCellCount, 0.0);
+    state.temperatureRateKelvinPerSecond.resize(totalCellCount, 0.0);
+
+    state.scratchVelocityX.resize(totalCellCount, 0.0);
+    state.scratchVelocityY.resize(totalCellCount, 0.0);
+    state.scratchVelocityZ.resize(totalCellCount, 0.0);
+    state.scratchWaveSpeedMetersPerSecond.resize(totalCellCount, 0.0);
+    state.scratchHydrostaticPressure.resize(totalCellCount, 0.0);
+    state.scratchDepthFluxAccumulator.resize(totalCellCount, 0.0);
+    state.scratchEnthalpyFluxAccumulator.resize(totalCellCount, 0.0);
+    state.scratchMomentumFluxX.resize(totalCellCount, 0.0);
+    state.scratchMomentumFluxY.resize(totalCellCount, 0.0);
+    state.scratchMomentumFluxZ.resize(totalCellCount, 0.0);
+
+    const auto elevationModes = buildSeededWaveModes(configuration.randomSeed, 100ULL);
+    const auto temperatureModes = buildSeededWaveModes(configuration.randomSeed, 500ULL);
+
+    // Compute zero-mean area-weighted wave perturbation so initial mean depth equals referenceMagmaDepthMeters.
+    double areaWeightedElevationSum = 0.0;
+    std::vector<double> rawElevationPerturbations(totalCellCount, 0.0);
+
+    for (std::uint32_t cellIndex = 0; cellIndex < totalCellCount; ++cellIndex) {
+        const math::Vector3Double& direction = grid.cellDirections[cellIndex];
+        double elevationSignal = 0.0;
+        for (const ImpactWaveMode& mode : elevationModes) {
+            const double projectedCoordinate = math::computeDotProduct(direction, mode.axisDirection);
+            elevationSignal += mode.amplitudeWeight * std::cos(mode.waveNumber * projectedCoordinate + mode.phaseOffsetRadians);
+        }
+        rawElevationPerturbations[cellIndex] = elevationSignal * configuration.initialWaveAmplitudeMeters;
+        areaWeightedElevationSum += rawElevationPerturbations[cellIndex] * grid.cellAreasSquareMeters[cellIndex];
+    }
+
+    const double meanElevationPerturbation = areaWeightedElevationSum / grid.totalSurfaceAreaSquareMeters;
+    const material::MaterialProperties magmaProperties =
+        material::getMaterialProperties(material::MaterialIdentifier::SilicateMagma);
+
+    double totalVolumeCubicMeters = 0.0;
+    double totalDepthTemperatureVolume = 0.0;
+
+    for (std::uint32_t cellIndex = 0; cellIndex < totalCellCount; ++cellIndex) {
+        const math::Vector3Double& direction = grid.cellDirections[cellIndex];
+        const double depthMeters = std::max(
+            50.0,
+            configuration.referenceMagmaDepthMeters + rawElevationPerturbations[cellIndex] - meanElevationPerturbation
+        );
+
+        double temperatureSignal = 0.0;
+        for (const ImpactWaveMode& mode : temperatureModes) {
+            const double projectedCoordinate = math::computeDotProduct(direction, mode.axisDirection);
+            temperatureSignal += mode.amplitudeWeight * std::sin(mode.waveNumber * projectedCoordinate + mode.phaseOffsetRadians);
+        }
+        const double temperatureKelvin = std::clamp(
+            configuration.initialMeanTemperatureKelvin + temperatureSignal * configuration.initialTemperatureAnomalyKelvin,
+            1650.0,
+            2750.0
+        );
+
+        state.magmaDepthMeters[cellIndex] = depthMeters;
+        state.temperatureKelvin[cellIndex] = temperatureKelvin;
+        state.depthTemperatureProduct[cellIndex] = depthMeters * temperatureKelvin;
+
+        const double cellArea = grid.cellAreasSquareMeters[cellIndex];
+        totalVolumeCubicMeters += cellArea * depthMeters;
+        totalDepthTemperatureVolume += cellArea * depthMeters * temperatureKelvin;
+    }
+
+    state.initialTotalMagmaMassKilograms =
+        totalVolumeCubicMeters * magmaProperties.referenceDensityKilogramsPerCubicMeter;
+    state.initialTotalThermalEnergyJoules =
+        totalDepthTemperatureVolume *
+        magmaProperties.referenceDensityKilogramsPerCubicMeter *
+        magmaProperties.specificHeatCapacityJoulesPerKilogramKelvin;
+
+    return state;
+}
+
+} // namespace derivean::simulation::planet

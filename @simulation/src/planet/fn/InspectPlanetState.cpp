@@ -1,0 +1,210 @@
+#include "planet/fn/InspectPlanetState.hpp"
+
+#include "material/fn/MaterialCatalog.hpp"
+#include "math/fn/Vector3DoubleOperations.hpp"
+#include "sphere/fn/BuildVoronoiSphereGrid.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <limits>
+
+namespace derivean::simulation::planet {
+
+PlanetDiagnostics computePlanetDiagnostics(
+    const sphere::VoronoiSphereGrid& grid,
+    const PlanetConfiguration& configuration,
+    const PlanetState& state
+) noexcept {
+    PlanetDiagnostics diagnostics{};
+    diagnostics.elapsedTimeSeconds = state.elapsedTimeSeconds;
+    diagnostics.completedStepCount = state.completedStepCount;
+    diagnostics.courantFriedrichsLewyNumber = state.lastCourantFriedrichsLewyNumber;
+
+    diagnostics.minimumDepthMeters = std::numeric_limits<double>::max();
+    diagnostics.maximumDepthMeters = std::numeric_limits<double>::lowest();
+    diagnostics.minimumTemperatureKelvin = std::numeric_limits<double>::max();
+    diagnostics.maximumTemperatureKelvin = std::numeric_limits<double>::lowest();
+
+    const material::MaterialProperties magmaProperties =
+        material::getMaterialProperties(material::MaterialIdentifier::SilicateMagma);
+    const double referenceDensity = magmaProperties.referenceDensityKilogramsPerCubicMeter;
+    const double specificHeat = magmaProperties.specificHeatCapacityJoulesPerKilogramKelvin;
+    const double gravity = configuration.surfaceGravityMetersPerSecondSquared;
+    const double referenceDepth = configuration.referenceMagmaDepthMeters;
+
+    double totalVolumeCubicMeters = 0.0;
+    double totalDepthTemperatureVolume = 0.0;
+    double totalPotentialEnergyJoules = 0.0;
+    double totalKineticEnergyJoules = 0.0;
+
+    for (std::uint32_t cellIndex = 0; cellIndex < grid.totalCellCount; ++cellIndex) {
+        const double cellArea = grid.cellAreasSquareMeters[cellIndex];
+        const double depth = state.magmaDepthMeters[cellIndex];
+        const double temperature = state.temperatureKelvin[cellIndex];
+        const double inverseDepth = 1.0 / std::max(depth, 1.0e-6);
+
+        const double velocityX = state.momentumComponentX[cellIndex] * inverseDepth;
+        const double velocityY = state.momentumComponentY[cellIndex] * inverseDepth;
+        const double velocityZ = state.momentumComponentZ[cellIndex] * inverseDepth;
+        const double flowSpeedSquared = velocityX * velocityX + velocityY * velocityY + velocityZ * velocityZ;
+        const double flowSpeed = std::sqrt(flowSpeedSquared);
+
+        const double depthAnomaly = depth - referenceDepth;
+        totalVolumeCubicMeters += cellArea * depth;
+        totalDepthTemperatureVolume += cellArea * state.depthTemperatureProduct[cellIndex];
+        totalPotentialEnergyJoules += 0.5 * referenceDensity * gravity * cellArea * depthAnomaly * depthAnomaly;
+        totalKineticEnergyJoules += 0.5 * referenceDensity * cellArea * depth * flowSpeedSquared;
+
+        diagnostics.minimumDepthMeters = std::min(diagnostics.minimumDepthMeters, depth);
+        diagnostics.maximumDepthMeters = std::max(diagnostics.maximumDepthMeters, depth);
+        diagnostics.minimumTemperatureKelvin = std::min(diagnostics.minimumTemperatureKelvin, temperature);
+        diagnostics.maximumTemperatureKelvin = std::max(diagnostics.maximumTemperatureKelvin, temperature);
+        diagnostics.maximumFlowSpeedMetersPerSecond = std::max(diagnostics.maximumFlowSpeedMetersPerSecond, flowSpeed);
+    }
+
+    diagnostics.totalMagmaMassKilograms = totalVolumeCubicMeters * referenceDensity;
+    diagnostics.totalThermalEnergyJoules = totalDepthTemperatureVolume * referenceDensity * specificHeat;
+    diagnostics.totalMechanicalEnergyJoules = totalPotentialEnergyJoules + totalKineticEnergyJoules;
+
+    if (state.initialTotalMagmaMassKilograms > 0.0) {
+        diagnostics.relativeMassDrift =
+            (diagnostics.totalMagmaMassKilograms - state.initialTotalMagmaMassKilograms) /
+            state.initialTotalMagmaMassKilograms;
+    }
+    if (state.initialTotalThermalEnergyJoules > 0.0) {
+        diagnostics.relativeThermalEnergyDrift =
+            (diagnostics.totalThermalEnergyJoules - state.initialTotalThermalEnergyJoules) /
+            state.initialTotalThermalEnergyJoules;
+    }
+
+    diagnostics.meanDepthMeters = totalVolumeCubicMeters / grid.totalSurfaceAreaSquareMeters;
+    diagnostics.meanTemperatureKelvin = totalDepthTemperatureVolume / std::max(totalVolumeCubicMeters, 1.0e-9);
+    return diagnostics;
+}
+
+PlanetCellSample samplePlanetCellByIndex(
+    const sphere::VoronoiSphereGrid& grid,
+    const PlanetConfiguration& configuration,
+    const PlanetState& state,
+    std::uint32_t cellIndex
+) noexcept {
+    const std::uint32_t clampedIndex = std::min(cellIndex, grid.totalCellCount - 1U);
+    const math::Vector3Double& unitDirection = grid.cellDirections[clampedIndex];
+    const sphere::GeographicCoordinatesDegrees geographic =
+        sphere::computeGeographicCoordinatesDegrees(unitDirection);
+
+    const double depth = state.magmaDepthMeters[clampedIndex];
+    const double temperature = state.temperatureKelvin[clampedIndex];
+    const double inverseDepth = 1.0 / std::max(depth, 1.0e-6);
+
+    const math::Vector3Double velocityVector{
+        state.momentumComponentX[clampedIndex] * inverseDepth,
+        state.momentumComponentY[clampedIndex] * inverseDepth,
+        state.momentumComponentZ[clampedIndex] * inverseDepth,
+    };
+
+    PlanetCellSample sample{};
+    sample.cellIndex = clampedIndex;
+    sample.polygonVertexCount = grid.cellPolygonVertexCounts[clampedIndex];
+    sample.latitudeDegrees = geographic.latitudeDegrees;
+    sample.longitudeDegrees = geographic.longitudeDegrees;
+    sample.unitDirection = unitDirection;
+    sample.cellAreaSquareMeters = grid.cellAreasSquareMeters[clampedIndex];
+    sample.magmaDepthMeters = depth;
+    sample.surfaceElevationOffsetMeters = depth - configuration.referenceMagmaDepthMeters;
+    sample.temperatureKelvin = temperature;
+    sample.densityKilogramsPerCubicMeter = material::computeMaterialDensityKilogramsPerCubicMeter(
+        material::MaterialIdentifier::SilicateMagma,
+        temperature
+    );
+    sample.viscosityPascalSeconds = material::computeSilicateMeltViscosityPascalSeconds(temperature);
+    sample.flowSpeedMetersPerSecond = math::computeVectorLength(velocityVector);
+    sample.flowEastMetersPerSecond = math::computeDotProduct(velocityVector, grid.cellEastTangents[clampedIndex]);
+    sample.flowNorthMetersPerSecond = math::computeDotProduct(velocityVector, grid.cellNorthTangents[clampedIndex]);
+    sample.depthRateMetersPerSecond = state.depthRateMetersPerSecond[clampedIndex];
+    sample.temperatureRateKelvinPerSecond = state.temperatureRateKelvinPerSecond[clampedIndex];
+    return sample;
+}
+
+PlanetCellSample samplePlanetAtDirection(
+    const sphere::VoronoiSphereGrid& grid,
+    const PlanetConfiguration& configuration,
+    const PlanetState& state,
+    const math::Vector3Double& unitDirection
+) noexcept {
+    const std::uint32_t cellIndex = sphere::locateVoronoiCell(grid, math::normalizeVector(unitDirection));
+    return samplePlanetCellByIndex(grid, configuration, state, cellIndex);
+}
+
+namespace {
+
+PlanetContinuousSample interpolateFromDelaunayLocation(
+    const PlanetConfiguration& configuration,
+    const PlanetState& state,
+    const sphere::DelaunayBarycentricLocation& location
+) noexcept {
+    const std::uint32_t index0 = location.vertexCellIndices[0];
+    const std::uint32_t index1 = location.vertexCellIndices[1];
+    const std::uint32_t index2 = location.vertexCellIndices[2];
+
+    const double weight0 = location.barycentricWeights[0];
+    const double weight1 = location.barycentricWeights[1];
+    const double weight2 = location.barycentricWeights[2];
+
+    const double depth =
+        weight0 * state.magmaDepthMeters[index0] +
+        weight1 * state.magmaDepthMeters[index1] +
+        weight2 * state.magmaDepthMeters[index2];
+
+    const double temperature =
+        weight0 * state.temperatureKelvin[index0] +
+        weight1 * state.temperatureKelvin[index1] +
+        weight2 * state.temperatureKelvin[index2];
+
+    const auto cellSpeed = [&](std::uint32_t cellIndex) noexcept -> double {
+        const double inverseDepth = 1.0 / std::max(state.magmaDepthMeters[cellIndex], 1.0e-6);
+        const double velocityX = state.momentumComponentX[cellIndex] * inverseDepth;
+        const double velocityY = state.momentumComponentY[cellIndex] * inverseDepth;
+        const double velocityZ = state.momentumComponentZ[cellIndex] * inverseDepth;
+        return std::sqrt(velocityX * velocityX + velocityY * velocityY + velocityZ * velocityZ);
+    };
+
+    const double flowSpeed =
+        weight0 * cellSpeed(index0) +
+        weight1 * cellSpeed(index1) +
+        weight2 * cellSpeed(index2);
+
+    return PlanetContinuousSample{
+        depth,
+        depth - configuration.referenceMagmaDepthMeters,
+        temperature,
+        flowSpeed,
+    };
+}
+
+} // namespace
+
+PlanetContinuousSample samplePlanetContinuousAtDirection(
+    const sphere::VoronoiSphereGrid& grid,
+    const PlanetConfiguration& configuration,
+    const PlanetState& state,
+    const math::Vector3Double& unitDirection
+) noexcept {
+    const sphere::DelaunayBarycentricLocation location =
+        sphere::locateDelaunayBarycentric(grid, unitDirection);
+    return interpolateFromDelaunayLocation(configuration, state, location);
+}
+
+PlanetContinuousSample samplePlanetContinuousWithHint(
+    const sphere::VoronoiSphereGrid& grid,
+    const PlanetConfiguration& configuration,
+    const PlanetState& state,
+    const math::Vector3Double& unitDirection,
+    std::uint32_t& hintTriangleIndex
+) noexcept {
+    const sphere::DelaunayBarycentricLocation location =
+        sphere::locateDelaunayBarycentricWithHint(grid, unitDirection, hintTriangleIndex);
+    return interpolateFromDelaunayLocation(configuration, state, location);
+}
+
+} // namespace derivean::simulation::planet

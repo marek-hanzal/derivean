@@ -1,0 +1,160 @@
+body {
+    font-family: Inter;
+    font-size: 14dp;
+    color: #e6ecf5;
+    width: 100%;
+    height: 100%;
+    margin: 0;
+    padding: 0;
+    pointer-events: none;
+}
+
+.top-bar {
+    position: fixed;
+    top: 12dp;
+    left: 14dp;
+    right: 14dp;
+    display: flex;
+    flex-direction: row;
+    justify-content: space-between;
+    align-items: center;
+    padding: 9dp 14dp;
+    background-color: #0b0e16de;
+    border: 1dp #2a3448b8;
+    border-radius: 7dp;
+}
+
+.title-group {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+}
+
+.brand-tag {
+    font-weight: bold;
+    color: #ff9d47;
+    margin-right: 12dp;
+    font-size: 15dp;
+}
+
+.slice-tag {
+    color: #b4c2d8;
+    font-size: 13dp;
+    margin-right: 14dp;
+}
+
+.badge {
+    font-family: "JetBrains Mono";
+    font-size: 12dp;
+    padding: 3dp 8dp;
+    margin-left: 8dp;
+    border-radius: 5dp;
+    background-color: #192233e4;
+    border: 1dp #394a66a8;
+    color: #d8e5fa;
+}
+
+.badge-accent {
+    background-color: #2f1f14e8;
+    border: 1dp #ff8a3dc8;
+    color: #ffd3a8;
+}
+
+.panel-left {
+    position: fixed;
+    top: 66dp;
+    left: 14dp;
+    width: 392dp;
+    padding: 12dp 14dp;
+    background-color: #0b0e16d8;
+    border: 1dp #2a3448b0;
+    border-radius: 7dp;
+}
+
+.panel-right {
+    position: fixed;
+    top: 66dp;
+    right: 14dp;
+    width: 392dp;
+    padding: 12dp 14dp;
+    background-color: #0b0e16d8;
+    border: 1dp #2a3448b0;
+    border-radius: 7dp;
+}
+
+.panel-heading {
+    font-size: 12dp;
+    font-weight: bold;
+    color: #88a4cc;
+    margin-bottom: 8dp;
+    border-bottom: 1dp #243044a8;
+    padding-bottom: 5dp;
+}
+
+.metric-row {
+    display: flex;
+    flex-direction: row;
+    justify-content: space-between;
+    margin-bottom: 4dp;
+}
+
+.metric-label {
+    color: #9bb0cc;
+    font-size: 13dp;
+}
+
+.metric-value {
+    font-family: "JetBrains Mono";
+    font-size: 12dp;
+    color: #eef4ff;
+}
+
+.metric-good {
+    font-family: "JetBrains Mono";
+    font-size: 12dp;
+    color: #6ee7a8;
+}
+
+.metric-warm {
+    font-family: "JetBrains Mono";
+    font-size: 12dp;
+    color: #ffb86c;
+}
+
+.section-divider {
+    height: 1dp;
+    background-color: #243044a0;
+    margin-top: 7dp;
+    margin-bottom: 7dp;
+}
+
+.crosshair {
+    position: fixed;
+    top: 50%;
+    left: 50%;
+    width: 18dp;
+    height: 18dp;
+    margin-left: -9dp;
+    margin-top: -9dp;
+    text-align: center;
+    font-family: "JetBrains Mono";
+    font-size: 16dp;
+    color: #ffffffc8;
+}
+
+.bottom-bar {
+    position: fixed;
+    bottom: 12dp;
+    left: 14dp;
+    right: 14dp;
+    display: flex;
+    flex-direction: row;
+    justify-content: space-between;
+    padding: 8dp 14dp;
+    background-color: #0b0e16d4;
+    border: 1dp #2a3448a0;
+    border-radius: 7dp;
+    font-family: "JetBrains Mono";
+    font-size: 12dp;
+    color: #a9bcd6;
+}

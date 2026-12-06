@@ -1,0 +1,18 @@
+#pragma once
+
+#include "math/type/Vector3Double.hpp"
+
+#include <array>
+#include <cstdint>
+
+namespace derivean::simulation::sphere {
+
+struct DelaunayTriangle {
+    std::array<std::uint32_t, 3> vertexIndices{0U, 0U, 0U};
+    // neighborTriangleIndices[edgeSlot] shares edge (vertexIndices[edgeSlot], vertexIndices[(edgeSlot + 1) % 3]).
+    std::array<std::uint32_t, 3> neighborTriangleIndices{0U, 0U, 0U};
+    math::Vector3Double circumcenterDirection;
+    math::Vector3Double centroidDirection;
+};
+
+} // namespace derivean::simulation::sphere

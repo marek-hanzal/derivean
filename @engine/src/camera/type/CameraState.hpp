@@ -1,0 +1,24 @@
+#pragma once
+
+#include <glm/vec3.hpp>
+
+namespace derivean::engine::camera {
+
+struct CameraState {
+    // Surface camera state in local ENU coordinates (X=East, Y=Up, Z=-North).
+    glm::vec3 surfacePositionMeters{0.0f, 1.85f, 0.0f};
+    float surfaceYawRadians = 0.0f;
+    float surfacePitchRadians = -0.18f;
+    float surfaceMoveSpeedMetersPerSecond = 6.0f;
+    float eyeHeightAboveSurfaceMeters = 1.85f;
+    bool isWalkModeEnabled = true;
+
+    // Orbital globe camera state centered on origin.
+    float orbitalAzimuthRadians = 0.55f;
+    float orbitalElevationRadians = 0.30f;
+    float orbitalDistanceUnits = 26.0f;
+
+    float verticalFieldOfViewRadians = 0.95f;
+};
+
+} // namespace derivean::engine::camera
