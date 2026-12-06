@@ -4,6 +4,7 @@
 #include "globe/fn/RaycastPlanetGlobe.hpp"
 #include "gpu/constant/GpuSurfaceDomainConstants.hpp"
 #include "material/fn/MaterialCatalog.hpp"
+#include "material/fn/RadiativeTransfer.hpp"
 #include "math/fn/Vector3DoubleOperations.hpp"
 #include "planet/fn/InitializePlanetState.hpp"
 #include "planet/fn/InspectPlanetState.hpp"
@@ -76,6 +77,7 @@ void resetSimulationWorld(SimulationWorldState& worldState) {
     worldState.elapsedSimulationSeconds = 0.0;
     worldState.completedSimulationSteps = 0ULL;
     worldState.pendingSingleStepCount = 0U;
+    worldState.pendingRadiativeTimeJumpSeconds = 0.0;
     worldState.pendingGpuShiftEastMeters = 0.0;
     worldState.pendingGpuShiftNorthMeters = 0.0;
     worldState.pendingSurfaceTransition = SurfaceLandingTransition{};
@@ -280,6 +282,13 @@ FrameDiagnosticReport buildFrameDiagnosticReport(
             sample.flowSpeedMetersPerSecond = std::sqrt(velocityEast * velocityEast + velocityNorth * velocityNorth);
             sample.depthRateMetersPerSecond = static_cast<double>(probeResult.depthRateMetersPerSecond);
             sample.temperatureRateKelvinPerSecond = static_cast<double>(probeResult.temperatureRateKelvinPerSecond);
+            const auto materialProperties = simulation::material::getMaterialProperties(sample.materialIdentifier);
+            sample.outgoingLongwaveFluxWattsPerSquareMeter =
+                simulation::material::computeRadiativeHeatFluxWattsPerSquareMeter(
+                    materialProperties.thermalEmissivity,
+                    temperatureKelvin,
+                    worldState.planetConfiguration.spaceBackgroundTemperatureKelvin
+                );
             report.inspectedVoxelColumn = sample;
         }
     } else {

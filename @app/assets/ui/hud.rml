@@ -7,21 +7,30 @@
     <div class="top-bar">
         <div class="title-group">
             <span class="brand-tag">DeRivean</span>
-            <span class="slice-tag">Slice 0 · Year 0 Post-Theia Magma Ocean</span>
+            <span class="slice-tag">Slice 1 · Radiative Cooling &amp; Deep-Time Continuum</span>
             <span id="view-badge" class="badge badge-accent">Orbital Planet Globe</span>
         </div>
         <div class="title-group">
+            <div class="time-jump-group">
+                <button id="jump-1d" class="time-jump-button">+1d</button>
+                <button id="jump-10d" class="time-jump-button">+10d</button>
+                <button id="jump-100d" class="time-jump-button">+100d</button>
+                <button id="jump-1y" class="time-jump-button">+1y</button>
+                <button id="jump-10y" class="time-jump-button">+10y</button>
+            </div>
             <span id="time-badge" class="badge">[LIVE] t = 0.0 s</span>
             <span id="performance-badge" class="badge">0 FPS · GPU 0.00 ms</span>
         </div>
     </div>
 
     <div class="panel-left">
-        <div class="panel-heading">GLOBAL CONSERVATION &amp; GPU TELEMETRY</div>
+        <div class="panel-heading">GLOBAL CONSERVATION &amp; RADIATIVE TELEMETRY</div>
         <div class="metric-row"><span class="metric-label">Total Continuum Mass</span><span id="global-mass" class="metric-value">-</span></div>
         <div class="metric-row"><span class="metric-label">Mass Drift (delta / initial)</span><span id="global-mass-drift" class="metric-good">-</span></div>
         <div class="metric-row"><span class="metric-label">Total Thermal Energy</span><span id="global-thermal" class="metric-value">-</span></div>
-        <div class="metric-row"><span class="metric-label">Thermal Drift (delta / initial)</span><span id="global-thermal-drift" class="metric-good">-</span></div>
+        <div class="metric-row"><span class="metric-label">Radiated to Space</span><span id="global-radiated-energy" class="metric-warm">-</span></div>
+        <div class="metric-row"><span class="metric-label">Radiative Power</span><span id="global-radiated-power" class="metric-value">-</span></div>
+        <div class="metric-row"><span class="metric-label">Energy Budget Drift</span><span id="global-thermal-drift" class="metric-good">-</span></div>
         <div class="metric-row"><span class="metric-label">Mechanical Energy</span><span id="global-mechanical" class="metric-value">-</span></div>
         <div class="section-divider"></div>
         <div class="metric-row"><span class="metric-label">Depth min / mean / max</span><span id="global-depth-range" class="metric-value">-</span></div>
@@ -43,6 +52,7 @@
         <div class="section-divider"></div>
         <div class="metric-row"><span class="metric-label">Temperature</span><span id="inspect-temperature" class="metric-warm">-</span></div>
         <div class="metric-row"><span class="metric-label">Thermal Rate</span><span id="inspect-temperature-rate" class="metric-value">-</span></div>
+        <div class="metric-row"><span class="metric-label">Outgoing Longwave Flux</span><span id="inspect-radiative-flux" class="metric-warm">-</span></div>
         <div class="metric-row"><span class="metric-label">Density</span><span id="inspect-density" class="metric-value">-</span></div>
         <div class="metric-row"><span class="metric-label">Dynamic Viscosity</span><span id="inspect-viscosity" class="metric-value">-</span></div>
         <div class="metric-row"><span class="metric-label">Velocity (East / North / Speed)</span><span id="inspect-velocity" class="metric-value">-</span></div>
@@ -52,7 +62,7 @@
 
     <div class="bottom-bar">
         <span id="controls-left">Globe: Drag Orbit · Scroll Zoom · Click Land | Surface: Mouse Look · WASD Walk · 2xSpace Fly · M/I/Tab Globe</span>
-        <span>0: Pause · . : Step · R: Reset · Esc: Release/Quit</span>
+        <span>1-5: +1d..+10y · 0: Pause · . : Step · R: Reset · Esc: Release/Quit</span>
     </div>
 </body>
 </rml>

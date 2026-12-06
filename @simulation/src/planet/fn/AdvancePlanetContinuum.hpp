@@ -26,4 +26,13 @@ PlanetStepMetrics advancePlanetContinuum(
     std::uint32_t maximumSubstepBudget = 64U
 );
 
+// Unconditionally stable deep-time thermal advance (days/years jump) applying exact implicit
+// Stefan-Boltzmann radiative cooling to empty space while conserving E_thermal + E_radiated == E_0.
+void advancePlanetRadiativeJump(
+    const sphere::VoronoiSphereGrid& grid,
+    const PlanetConfiguration& configuration,
+    PlanetState& state,
+    double jumpDurationSeconds
+) noexcept;
+
 } // namespace derivean::simulation::planet

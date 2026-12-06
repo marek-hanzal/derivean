@@ -8,8 +8,11 @@
 
 #include <RmlUi/Core/Context.h>
 #include <RmlUi/Core/ElementDocument.h>
+#include <RmlUi/Core/EventListener.h>
 #include <SDL3/SDL_gpu.h>
 #include <cstdint>
+#include <memory>
+#include <vector>
 
 namespace derivean::application::ui {
 
@@ -31,10 +34,28 @@ public:
     void shutdown() noexcept;
 
     void resizeViewport(std::uint32_t viewportWidthPixels, std::uint32_t viewportHeightPixels, float displayDensityScale);
+    void processMouseMotion(float logicalPositionX, float logicalPositionY);
+    bool processMouseButtonDown(float logicalPositionX, float logicalPositionY, int buttonIndex);
+    bool processMouseButtonUp(float logicalPositionX, float logicalPositionY, int buttonIndex);
+    double consumePendingTimeJumpSeconds() noexcept;
+
     void updateTelemetry(const engine::world::FrameDiagnosticReport& report);
     void renderOverlay(SDL_GPUCommandBuffer* commandBuffer, SDL_GPUTexture* colorTargetTexture);
 
 private:
+    class TimeJumpButtonListener final : public Rml::EventListener {
+    public:
+        TimeJumpButtonListener(double& pendingTargetSeconds, double jumpDurationSeconds) noexcept
+            : pendingTargetSeconds_(pendingTargetSeconds), jumpDurationSeconds_(jumpDurationSeconds) {}
+        void ProcessEvent(Rml::Event& event) override;
+
+    private:
+        double& pendingTargetSeconds_;
+        double jumpDurationSeconds_ = 0.0;
+    };
+
+    void attachTimeJumpButton(const char* elementIdentifier, double jumpDurationSeconds);
+    bool isHoveringInteractiveElement() const noexcept;
     void setElementText(const char* elementIdentifier, const char* textValue);
 
     InterfaceSystemBackend systemBackend_;
@@ -42,9 +63,12 @@ private:
     InterfaceRenderBackend renderBackend_;
     Rml::Context* context_ = nullptr;
     Rml::ElementDocument* document_ = nullptr;
+    std::vector<std::unique_ptr<TimeJumpButtonListener>> timeJumpListeners_;
     bool interfaceLibraryInitialized_ = false;
     std::uint32_t viewportWidthPixels_ = 1280;
     std::uint32_t viewportHeightPixels_ = 720;
+    float displayDensityScale_ = 1.0f;
+    double pendingTimeJumpSeconds_ = 0.0;
 };
 
 } // namespace derivean::application::ui

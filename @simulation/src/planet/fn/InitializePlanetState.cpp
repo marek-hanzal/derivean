@@ -1,6 +1,7 @@
 #include "planet/fn/InitializePlanetState.hpp"
 
 #include "material/fn/MaterialCatalog.hpp"
+#include "material/fn/RadiativeTransfer.hpp"
 #include "math/fn/DeterministicHash.hpp"
 #include "math/fn/Vector3DoubleOperations.hpp"
 
@@ -65,6 +66,8 @@ PlanetState initializePlanetState(
     state.temperatureKelvin.resize(totalCellCount, configuration.initialMeanTemperatureKelvin);
     state.depthRateMetersPerSecond.resize(totalCellCount, 0.0);
     state.temperatureRateKelvinPerSecond.resize(totalCellCount, 0.0);
+    state.outgoingLongwaveFluxWattsPerSquareMeter.resize(totalCellCount, 0.0);
+    state.cumulativeRadiatedDepthTemperature.resize(totalCellCount, 0.0);
 
     state.scratchVelocityX.resize(totalCellCount, 0.0);
     state.scratchVelocityY.resize(totalCellCount, 0.0);
@@ -100,6 +103,7 @@ PlanetState initializePlanetState(
 
     double totalVolumeCubicMeters = 0.0;
     double totalDepthTemperatureVolume = 0.0;
+    double initialRadiatedPowerWatts = 0.0;
 
     for (std::uint32_t cellIndex = 0; cellIndex < totalCellCount; ++cellIndex) {
         const math::Vector3Double& direction = grid.cellDirections[cellIndex];
@@ -124,9 +128,21 @@ PlanetState initializePlanetState(
         state.depthTemperatureProduct[cellIndex] = depthMeters * temperatureKelvin;
 
         const double cellArea = grid.cellAreasSquareMeters[cellIndex];
+        const double cellOutgoingFlux = configuration.enableRadiativeCoolingToSpace
+            ? material::computeRadiativeHeatFluxWattsPerSquareMeter(
+                  materialProperties.thermalEmissivity,
+                  temperatureKelvin,
+                  configuration.spaceBackgroundTemperatureKelvin
+              )
+            : 0.0;
+        state.outgoingLongwaveFluxWattsPerSquareMeter[cellIndex] = cellOutgoingFlux;
+        initialRadiatedPowerWatts += cellArea * cellOutgoingFlux;
+
         totalVolumeCubicMeters += cellArea * depthMeters;
         totalDepthTemperatureVolume += cellArea * depthMeters * temperatureKelvin;
     }
+
+    state.lastInstantaneousRadiatedPowerWatts = initialRadiatedPowerWatts;
 
     state.initialTotalFluidMassKilograms =
         totalVolumeCubicMeters * materialProperties.referenceDensityKilogramsPerCubicMeter;

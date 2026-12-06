@@ -31,6 +31,7 @@ struct VoxelColumnSample {
     double flowNorthMetersPerSecond = 0.0;
     double depthRateMetersPerSecond = 0.0;
     double temperatureRateKelvinPerSecond = 0.0;
+    double outgoingLongwaveFluxWattsPerSquareMeter = 0.0;
 };
 
 } // namespace derivean::engine::voxel

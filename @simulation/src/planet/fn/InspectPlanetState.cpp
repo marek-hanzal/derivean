@@ -65,6 +65,8 @@ PlanetDiagnostics computePlanetDiagnostics(
 
     diagnostics.totalFluidMassKilograms = totalVolumeCubicMeters * referenceDensity;
     diagnostics.totalThermalEnergyJoules = totalDepthTemperatureVolume * referenceDensity * specificHeat;
+    diagnostics.totalRadiatedEnergyJoules = state.cumulativeRadiatedEnergyJoules;
+    diagnostics.instantaneousRadiatedPowerWatts = state.lastInstantaneousRadiatedPowerWatts;
     diagnostics.totalMechanicalEnergyJoules = totalPotentialEnergyJoules + totalKineticEnergyJoules;
 
     if (state.initialTotalFluidMassKilograms > 0.0) {
@@ -75,6 +77,10 @@ PlanetDiagnostics computePlanetDiagnostics(
     if (state.initialTotalThermalEnergyJoules > 0.0) {
         diagnostics.relativeThermalEnergyDrift =
             (diagnostics.totalThermalEnergyJoules - state.initialTotalThermalEnergyJoules) /
+            state.initialTotalThermalEnergyJoules;
+        diagnostics.relativeEnergyBudgetDrift =
+            ((diagnostics.totalThermalEnergyJoules + diagnostics.totalRadiatedEnergyJoules) -
+             state.initialTotalThermalEnergyJoules) /
             state.initialTotalThermalEnergyJoules;
     }
 
@@ -130,6 +136,10 @@ PlanetCellSample samplePlanetCellByIndex(
     sample.flowNorthMetersPerSecond = math::computeDotProduct(velocityVector, grid.cellNorthTangents[clampedIndex]);
     sample.depthRateMetersPerSecond = state.depthRateMetersPerSecond[clampedIndex];
     sample.temperatureRateKelvinPerSecond = state.temperatureRateKelvinPerSecond[clampedIndex];
+    sample.outgoingLongwaveFluxWattsPerSquareMeter =
+        (clampedIndex < state.outgoingLongwaveFluxWattsPerSquareMeter.size())
+            ? state.outgoingLongwaveFluxWattsPerSquareMeter[clampedIndex]
+            : 0.0;
     return sample;
 }
 

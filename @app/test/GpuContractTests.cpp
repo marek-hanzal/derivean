@@ -1,4 +1,4 @@
-// Cohesive GPU contract verification suite covering issues #72 and #73 (390 lines).
+// Cohesive GPU contract verification suite covering issues #72, #73, and Slice 1 radiative cooling (569 lines).
 #include "GpuContractTests.hpp"
 
 #include "gpu/constant/GpuSurfaceDomainConstants.hpp"
@@ -26,6 +26,7 @@ std::size_t flatSurfaceIndex(std::uint32_t domainIndex, std::uint32_t eastIndex,
 struct DomainIntegratedBudgets {
     std::array<double, engine::gpu::gpuSurfaceDomainCount> volumeCubicMeters{};
     std::array<double, engine::gpu::gpuSurfaceDomainCount> enthalpyKelvinCubicMeters{};
+    std::array<double, engine::gpu::gpuSurfaceDomainCount> radiatedEnthalpyKelvinCubicMeters{};
 };
 
 DomainIntegratedBudgets integrateSurfaceBudgets(
@@ -38,13 +39,16 @@ DomainIntegratedBudgets integrateSurfaceBudgets(
         const std::size_t offset = static_cast<std::size_t>(domainIndex) * engine::gpu::gpuSurfaceCellsPerDomain;
         double volumeSum = 0.0;
         double enthalpySum = 0.0;
+        double radiatedSum = 0.0;
         for (std::size_t cellIndex = 0U; cellIndex < engine::gpu::gpuSurfaceCellsPerDomain; ++cellIndex) {
             const auto& cell = surfaceStates[offset + cellIndex];
             volumeSum += static_cast<double>(cell.fluidDepthMeters) * cellArea;
             enthalpySum += static_cast<double>(cell.depthTemperatureProduct) * cellArea;
+            radiatedSum += static_cast<double>(cell.cumulativeRadiatedDepthTemperature) * cellArea;
         }
         budgets.volumeCubicMeters[domainIndex] = volumeSum;
         budgets.enthalpyKelvinCubicMeters[domainIndex] = enthalpySum;
+        budgets.radiatedEnthalpyKelvinCubicMeters[domainIndex] = radiatedSum;
     }
     return budgets;
 }
@@ -58,24 +62,29 @@ bool verifyLedgerMatchesIntegratedChange(
     for (std::uint32_t domainIndex = 0U; domainIndex < engine::gpu::gpuSurfaceDomainCount; ++domainIndex) {
         const double actualDeltaVolume = currentBudgets.volumeCubicMeters[domainIndex] - initialBudgets.volumeCubicMeters[domainIndex];
         const double actualDeltaEnthalpy = currentBudgets.enthalpyKelvinCubicMeters[domainIndex] - initialBudgets.enthalpyKelvinCubicMeters[domainIndex];
+        const double actualDeltaRadiated = currentBudgets.radiatedEnthalpyKelvinCubicMeters[domainIndex] - initialBudgets.radiatedEnthalpyKelvinCubicMeters[domainIndex];
         const double ledgerVolume = static_cast<double>(ledger[domainIndex].cumulativeBoundaryVolumeCubicMeters);
         const double ledgerEnthalpy = static_cast<double>(ledger[domainIndex].cumulativeBoundaryEnthalpyKelvinCubicMeters);
+        const double ledgerShiftedRadiated = static_cast<double>(ledger[domainIndex].cumulativeShiftedRadiatedEnthalpyKelvinCubicMeters);
 
+        // Exact radiative + boundary conservation identity:
+        //   (H(t) - H(0)) + (R(t) - R(0) - Phi_shift_R) == Phi_boundary_H
+        const double totalAccountedEnthalpyChange = actualDeltaEnthalpy + (actualDeltaRadiated - ledgerShiftedRadiated);
         const double relativeVolumeResidual =
             std::abs(actualDeltaVolume - ledgerVolume) / std::max(initialBudgets.volumeCubicMeters[domainIndex], 1.0);
         const double relativeEnthalpyResidual =
-            std::abs(actualDeltaEnthalpy - ledgerEnthalpy) / std::max(initialBudgets.enthalpyKelvinCubicMeters[domainIndex], 1.0);
+            std::abs(totalAccountedEnthalpyChange - ledgerEnthalpy) / std::max(initialBudgets.enthalpyKelvinCubicMeters[domainIndex], 1.0);
         if (relativeVolumeResidual > 1.0e-5 || relativeEnthalpyResidual > 1.0e-5) {
             std::fprintf(
                 stderr,
-                "[test-gpu] FAILED (#72 %s): domain %u volume residual=%.3e (actual=%.4f vs ledger=%.4f), enthalpy residual=%.3e (actual=%.2f vs ledger=%.2f)\n",
+                "[test-gpu] FAILED (%s): domain %u volume residual=%.3e (actual=%.4f vs ledger=%.4f), enthalpy+rad residual=%.3e (accounted=%.2f vs ledger=%.2f)\n",
                 stageLabel,
                 domainIndex,
                 relativeVolumeResidual,
                 actualDeltaVolume,
                 ledgerVolume,
                 relativeEnthalpyResidual,
-                actualDeltaEnthalpy,
+                totalAccountedEnthalpyChange,
                 ledgerEnthalpy
             );
             return false;
@@ -418,6 +427,137 @@ bool verifyLandingPersistenceAndWorldAccounting(const render::device::GraphicsDe
 
     // Check accounting ledger stayed consistent across the 80 m kinematic shift as well!
     if (!verifyLedgerMatchesIntegratedChange("after-80m-nearby-shift", initialBudgets, integrateSurfaceBudgets(postShiftStates), postShiftLedger)) {
+        return false;
+    }
+
+    referenceEngine.shutdown();
+    detourEngine.shutdown();
+    return true;
+}
+
+bool verifyRadiativeCoolingAndDeepTimeJump(const render::device::GraphicsDevice& graphicsDevice) {
+    engine::world::SimulationWorldState referenceWorld = engine::world::createInitialSimulationWorld(42ULL);
+    engine::world::SimulationWorldState detourWorld = engine::world::createInitialSimulationWorld(42ULL);
+    engine::world::switchActiveViewMode(referenceWorld, engine::camera::ViewMode::SurfaceVoxels);
+    engine::world::switchActiveViewMode(detourWorld, engine::camera::ViewMode::SurfaceVoxels);
+
+    render::simulation::GpuSimulationEngine referenceEngine;
+    render::simulation::GpuSimulationEngine detourEngine;
+    if (!referenceEngine.initialize(graphicsDevice, referenceWorld) ||
+        !detourEngine.initialize(graphicsDevice, detourWorld)) {
+        return false;
+    }
+
+    std::vector<engine::gpu::GpuSurfaceCellState> initialSurfaceStates;
+    if (!referenceEngine.downloadActiveSurfaceStates(initialSurfaceStates)) {
+        return false;
+    }
+    const DomainIntegratedBudgets initialBudgets = integrateSurfaceBudgets(initialSurfaceStates);
+    const double initialMeanTemperatureKelvin = referenceWorld.latestPlanetDiagnostics.meanTemperatureKelvin;
+    const auto siteADirection = detourWorld.surfaceAnchor.anchorDirection;
+    const auto siteBDirection = derivean::simulation::math::scaleVector(siteADirection, -1.0);
+
+    // 1. Run 5 live frames, detour to antipode, apply +100d (8.64e6 s) deep-time jump, run 5 live frames,
+    //    then return to Site A and confirm exact bit-identical replay across the 100-day jump.
+    for (int stepIndex = 0; stepIndex < 5; ++stepIndex) {
+        stepEngineDesktopOrder(graphicsDevice, referenceEngine, referenceWorld, 0.016);
+        stepEngineDesktopOrder(graphicsDevice, detourEngine, detourWorld, 0.016);
+    }
+
+    engine::world::switchActiveViewMode(detourWorld, engine::camera::ViewMode::OrbitalGlobe);
+    engine::world::landAtPlanetDirection(detourWorld, siteBDirection);
+
+    constexpr double hundredDaysSeconds = 100.0 * 86400.0;
+    referenceWorld.pendingRadiativeTimeJumpSeconds += hundredDaysSeconds;
+    detourWorld.pendingRadiativeTimeJumpSeconds += hundredDaysSeconds;
+    stepEngineDesktopOrder(graphicsDevice, referenceEngine, referenceWorld, 0.016);
+    stepEngineDesktopOrder(graphicsDevice, detourEngine, detourWorld, 0.016);
+
+    for (int stepIndex = 0; stepIndex < 4; ++stepIndex) {
+        stepEngineDesktopOrder(graphicsDevice, referenceEngine, referenceWorld, 0.016);
+        stepEngineDesktopOrder(graphicsDevice, detourEngine, detourWorld, 0.016);
+    }
+
+    engine::world::switchActiveViewMode(detourWorld, engine::camera::ViewMode::OrbitalGlobe);
+    engine::world::landAtPlanetDirection(detourWorld, siteADirection);
+    stepEngineDesktopOrder(graphicsDevice, referenceEngine, referenceWorld, 0.016);
+    stepEngineDesktopOrder(graphicsDevice, detourEngine, detourWorld, 0.016);
+
+    std::vector<engine::gpu::GpuSurfaceCellState> referenceSurfaceAfterJump;
+    std::vector<engine::gpu::GpuSurfaceCellState> detourSurfaceAfterJump;
+    std::array<render::simulation::SurfaceDomainLedgerEntry, engine::gpu::gpuSurfaceDomainCount> referenceLedger{};
+    if (!referenceEngine.downloadActiveSurfaceStates(referenceSurfaceAfterJump) ||
+        !detourEngine.downloadActiveSurfaceStates(detourSurfaceAfterJump) ||
+        !referenceEngine.downloadSurfaceBoundaryLedger(referenceLedger) ||
+        !referenceEngine.syncCurrentPlanetStateBlocking(referenceWorld)) {
+        return false;
+    }
+
+    if (std::memcmp(
+            referenceSurfaceAfterJump.data(),
+            detourSurfaceAfterJump.data(),
+            referenceSurfaceAfterJump.size() * sizeof(engine::gpu::GpuSurfaceCellState)
+        ) != 0) {
+        std::fprintf(stderr, "[test-gpu] FAILED (Slice 1): detour replay across +100d deep-time jump diverged!\n");
+        return false;
+    }
+
+    const auto& postJumpDiagnostics = referenceWorld.latestPlanetDiagnostics;
+    const double temperatureDropKelvin = initialMeanTemperatureKelvin - postJumpDiagnostics.meanTemperatureKelvin;
+    if (temperatureDropKelvin < 600.0 ||
+        postJumpDiagnostics.totalRadiatedEnergyJoules <= 1.0e27 ||
+        postJumpDiagnostics.instantaneousRadiatedPowerWatts <= 0.0 ||
+        std::abs(postJumpDiagnostics.relativeMassDrift) > 1.0e-5 ||
+        std::abs(postJumpDiagnostics.relativeEnergyBudgetDrift) > 1.0e-5) {
+        std::fprintf(
+            stderr,
+            "[test-gpu] FAILED (Slice 1 planet +100d): drop=%.2f K, E_rad=%.3e J, P=%.3e W, massDrift=%+.3e, budgetDrift=%+.3e\n",
+            temperatureDropKelvin,
+            postJumpDiagnostics.totalRadiatedEnergyJoules,
+            postJumpDiagnostics.instantaneousRadiatedPowerWatts,
+            postJumpDiagnostics.relativeMassDrift,
+            postJumpDiagnostics.relativeEnergyBudgetDrift
+        );
+        return false;
+    }
+
+    const DomainIntegratedBudgets postJumpSurfaceBudgets = integrateSurfaceBudgets(referenceSurfaceAfterJump);
+    if (!verifyLedgerMatchesIntegratedChange("slice1-after-100d-jump", initialBudgets, postJumpSurfaceBudgets, referenceLedger)) {
+        return false;
+    }
+
+    // Verify all 4 surface domains cooled coherently with the underlying planet ocean (~1509 K after +100d).
+    for (std::uint32_t domainIndex = 0U; domainIndex < engine::gpu::gpuSurfaceDomainCount; ++domainIndex) {
+        const double domainMeanTemp =
+            postJumpSurfaceBudgets.enthalpyKelvinCubicMeters[domainIndex] /
+            std::max(postJumpSurfaceBudgets.volumeCubicMeters[domainIndex], 1.0);
+        if (domainMeanTemp >= 1700.0 || domainMeanTemp <= 1200.0 ||
+            postJumpSurfaceBudgets.radiatedEnthalpyKelvinCubicMeters[domainIndex] <= 0.0) {
+            std::fprintf(
+                stderr,
+                "[test-gpu] FAILED (Slice 1 surface +100d): domain %u meanT=%.2f K, radiated=%.3e\n",
+                domainIndex,
+                domainMeanTemp,
+                postJumpSurfaceBudgets.radiatedEnthalpyKelvinCubicMeters[domainIndex]
+            );
+            return false;
+        }
+    }
+
+    // 2. Apply an additional +1y jump and confirm deeper cooling (< 1150 K) with strict conservation.
+    referenceWorld.pendingRadiativeTimeJumpSeconds += 365.25 * 86400.0;
+    stepEngineDesktopOrder(graphicsDevice, referenceEngine, referenceWorld, 0.016);
+    if (!referenceEngine.syncCurrentPlanetStateBlocking(referenceWorld)) {
+        return false;
+    }
+    if (referenceWorld.latestPlanetDiagnostics.meanTemperatureKelvin >= 1150.0 ||
+        std::abs(referenceWorld.latestPlanetDiagnostics.relativeEnergyBudgetDrift) > 1.0e-5) {
+        std::fprintf(
+            stderr,
+            "[test-gpu] FAILED (Slice 1 planet +1y): meanT=%.2f K, budgetDrift=%+.3e\n",
+            referenceWorld.latestPlanetDiagnostics.meanTemperatureKelvin,
+            referenceWorld.latestPlanetDiagnostics.relativeEnergyBudgetDrift
+        );
         return false;
     }
 

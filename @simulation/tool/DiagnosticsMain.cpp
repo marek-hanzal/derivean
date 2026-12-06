@@ -107,9 +107,11 @@ int main(int argumentCount, char** argumentValues) {
     std::printf("Mass Conservation:    M = %.6e kg | dM/M0 = %+.3e\n",
                 finalDiagnostics.totalFluidMassKilograms,
                 finalDiagnostics.relativeMassDrift);
-    std::printf("Thermal Conservation: E = %.6e J  | dE/E0 = %+.3e\n",
+    std::printf("Thermal Energy:       E = %.6e J  | Radiated = %.6e J (%.3e W) | Budget Drift = %+.3e\n",
                 finalDiagnostics.totalThermalEnergyJoules,
-                finalDiagnostics.relativeThermalEnergyDrift);
+                finalDiagnostics.totalRadiatedEnergyJoules,
+                finalDiagnostics.instantaneousRadiatedPowerWatts,
+                finalDiagnostics.relativeEnergyBudgetDrift);
     std::printf("Mechanical Energy:    E_init = %.6e J -> E_final = %.6e J (ratio = %.6f)\n",
                 initialDiagnostics.totalMechanicalEnergyJoules,
                 finalDiagnostics.totalMechanicalEnergyJoules,

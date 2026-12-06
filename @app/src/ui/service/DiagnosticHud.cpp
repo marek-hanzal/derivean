@@ -1,13 +1,26 @@
-// Cohesive real-time RmlUi telemetry and physical inspector controller (255 lines).
+// Cohesive real-time RmlUi telemetry, interactive deep-time controls, and physical inspector controller (404 lines).
 #include "ui/service/DiagnosticHud.hpp"
 
 #include "material/fn/MaterialCatalog.hpp"
 
 #include <RmlUi/Core/Core.h>
 #include <RmlUi/Core/Element.h>
+#include <RmlUi/Core/Event.h>
+#include <cmath>
 #include <cstdio>
 
 namespace derivean::application::ui {
+
+namespace {
+
+constexpr double kSecondsPerDay = 86400.0;
+constexpr double kSecondsPerJulianYear = 365.25 * 86400.0;
+
+} // namespace
+
+void DiagnosticHud::TimeJumpButtonListener::ProcessEvent(Rml::Event& /*event*/) {
+    pendingTargetSeconds_ += jumpDurationSeconds_;
+}
 
 DiagnosticHud::~DiagnosticHud() {
     shutdown();
@@ -21,6 +34,7 @@ bool DiagnosticHud::initialize(
 ) {
     viewportWidthPixels_ = viewportWidthPixels;
     viewportHeightPixels_ = viewportHeightPixels;
+    displayDensityScale_ = (displayDensityScale > 0.0f) ? displayDensityScale : 1.0f;
 
     if (!renderBackend_.initialize(graphicsDevice)) {
         return false;
@@ -47,7 +61,7 @@ bool DiagnosticHud::initialize(
         shutdown();
         return false;
     }
-    context_->SetDensityIndependentPixelRatio(displayDensityScale > 0.0f ? displayDensityScale : 1.0f);
+    context_->SetDensityIndependentPixelRatio(displayDensityScale_);
 
     document_ = context_->LoadDocument("ui/hud.rml");
     if (document_ == nullptr) {
@@ -55,8 +69,24 @@ bool DiagnosticHud::initialize(
         shutdown();
         return false;
     }
+    attachTimeJumpButton("jump-1d", kSecondsPerDay);
+    attachTimeJumpButton("jump-10d", 10.0 * kSecondsPerDay);
+    attachTimeJumpButton("jump-100d", 100.0 * kSecondsPerDay);
+    attachTimeJumpButton("jump-1y", kSecondsPerJulianYear);
+    attachTimeJumpButton("jump-10y", 10.0 * kSecondsPerJulianYear);
     document_->Show();
     return true;
+}
+
+void DiagnosticHud::attachTimeJumpButton(const char* elementIdentifier, double jumpDurationSeconds) {
+    if (document_ == nullptr) {
+        return;
+    }
+    if (Rml::Element* buttonElement = document_->GetElementById(elementIdentifier)) {
+        auto listener = std::make_unique<TimeJumpButtonListener>(pendingTimeJumpSeconds_, jumpDurationSeconds);
+        buttonElement->AddEventListener(Rml::EventId::Click, listener.get());
+        timeJumpListeners_.push_back(std::move(listener));
+    }
 }
 
 void DiagnosticHud::shutdown() noexcept {
@@ -72,6 +102,7 @@ void DiagnosticHud::shutdown() noexcept {
         Rml::Shutdown();
         interfaceLibraryInitialized_ = false;
     }
+    timeJumpListeners_.clear();
     renderBackend_.shutdown();
 }
 
@@ -82,10 +113,60 @@ void DiagnosticHud::resizeViewport(
 ) {
     viewportWidthPixels_ = viewportWidthPixels;
     viewportHeightPixels_ = viewportHeightPixels;
+    displayDensityScale_ = (displayDensityScale > 0.0f) ? displayDensityScale : 1.0f;
     if (context_ != nullptr) {
         context_->SetDimensions(Rml::Vector2i(static_cast<int>(viewportWidthPixels_), static_cast<int>(viewportHeightPixels_)));
-        context_->SetDensityIndependentPixelRatio(displayDensityScale > 0.0f ? displayDensityScale : 1.0f);
+        context_->SetDensityIndependentPixelRatio(displayDensityScale_);
     }
+}
+
+bool DiagnosticHud::isHoveringInteractiveElement() const noexcept {
+    if (context_ == nullptr) {
+        return false;
+    }
+    Rml::Element* hoveredElement = context_->GetHoverElement();
+    while (hoveredElement != nullptr) {
+        if (hoveredElement->GetTagName() == "button") {
+            return true;
+        }
+        hoveredElement = hoveredElement->GetParentNode();
+    }
+    return false;
+}
+
+void DiagnosticHud::processMouseMotion(float logicalPositionX, float logicalPositionY) {
+    if (context_ == nullptr) {
+        return;
+    }
+    const int pixelX = static_cast<int>(std::lround(logicalPositionX * displayDensityScale_));
+    const int pixelY = static_cast<int>(std::lround(logicalPositionY * displayDensityScale_));
+    context_->ProcessMouseMove(pixelX, pixelY, 0);
+}
+
+bool DiagnosticHud::processMouseButtonDown(float logicalPositionX, float logicalPositionY, int buttonIndex) {
+    if (context_ == nullptr) {
+        return false;
+    }
+    processMouseMotion(logicalPositionX, logicalPositionY);
+    const bool hoveringButton = isHoveringInteractiveElement();
+    context_->ProcessMouseButtonDown(buttonIndex, 0);
+    return hoveringButton;
+}
+
+bool DiagnosticHud::processMouseButtonUp(float logicalPositionX, float logicalPositionY, int buttonIndex) {
+    if (context_ == nullptr) {
+        return false;
+    }
+    processMouseMotion(logicalPositionX, logicalPositionY);
+    const bool hoveringButton = isHoveringInteractiveElement();
+    context_->ProcessMouseButtonUp(buttonIndex, 0);
+    return hoveringButton;
+}
+
+double DiagnosticHud::consumePendingTimeJumpSeconds() noexcept {
+    const double queuedSeconds = pendingTimeJumpSeconds_;
+    pendingTimeJumpSeconds_ = 0.0;
+    return queuedSeconds;
 }
 
 void DiagnosticHud::setElementText(const char* elementIdentifier, const char* textValue) {
@@ -114,13 +195,15 @@ void DiagnosticHud::updateTelemetry(const engine::world::FrameDiagnosticReport& 
         setElementText("view-badge", "Orbital Planet Globe (Click to Land)");
     }
 
-    std::snprintf(
-        formattedText,
-        sizeof(formattedText),
-        "%s t = %.1f s",
-        report.isSimulationPaused ? "[PAUSED]" : "[LIVE]",
-        report.planetDiagnostics.elapsedTimeSeconds
-    );
+    const double elapsedSeconds = report.planetDiagnostics.elapsedTimeSeconds;
+    const char* clockStatus = report.isSimulationPaused ? "[PAUSED]" : "[LIVE]";
+    if (elapsedSeconds >= kSecondsPerJulianYear) {
+        std::snprintf(formattedText, sizeof(formattedText), "%s t = %.2f y", clockStatus, elapsedSeconds / kSecondsPerJulianYear);
+    } else if (elapsedSeconds >= kSecondsPerDay) {
+        std::snprintf(formattedText, sizeof(formattedText), "%s t = %.2f d", clockStatus, elapsedSeconds / kSecondsPerDay);
+    } else {
+        std::snprintf(formattedText, sizeof(formattedText), "%s t = %.1f s", clockStatus, elapsedSeconds);
+    }
     setElementText("time-badge", formattedText);
 
     std::snprintf(
@@ -139,7 +222,11 @@ void DiagnosticHud::updateTelemetry(const engine::world::FrameDiagnosticReport& 
 
     std::snprintf(formattedText, sizeof(formattedText), "%.4e J", report.planetDiagnostics.totalThermalEnergyJoules);
     setElementText("global-thermal", formattedText);
-    std::snprintf(formattedText, sizeof(formattedText), "%+.2e", report.planetDiagnostics.relativeThermalEnergyDrift);
+    std::snprintf(formattedText, sizeof(formattedText), "%.4e J", report.planetDiagnostics.totalRadiatedEnergyJoules);
+    setElementText("global-radiated-energy", formattedText);
+    std::snprintf(formattedText, sizeof(formattedText), "%.3e W", report.planetDiagnostics.instantaneousRadiatedPowerWatts);
+    setElementText("global-radiated-power", formattedText);
+    std::snprintf(formattedText, sizeof(formattedText), "%+.2e", report.planetDiagnostics.relativeEnergyBudgetDrift);
     setElementText("global-thermal-drift", formattedText);
 
     std::snprintf(formattedText, sizeof(formattedText), "%.4e J", report.planetDiagnostics.totalMechanicalEnergyJoules);
@@ -238,8 +325,10 @@ void DiagnosticHud::updateTelemetry(const engine::world::FrameDiagnosticReport& 
 
             std::snprintf(formattedText, sizeof(formattedText), "%.2f K", sample.temperatureKelvin);
             setElementText("inspect-temperature", formattedText);
-            std::snprintf(formattedText, sizeof(formattedText), "%+.4f K/s", sample.temperatureRateKelvinPerSecond);
+            std::snprintf(formattedText, sizeof(formattedText), "%+.4e K/s", sample.temperatureRateKelvinPerSecond);
             setElementText("inspect-temperature-rate", formattedText);
+            std::snprintf(formattedText, sizeof(formattedText), "%.3e W/m^2", sample.outgoingLongwaveFluxWattsPerSquareMeter);
+            setElementText("inspect-radiative-flux", formattedText);
 
             std::snprintf(formattedText, sizeof(formattedText), "%.1f kg/m^3", sample.densityKilogramsPerCubicMeter);
             setElementText("inspect-density", formattedText);
@@ -257,6 +346,7 @@ void DiagnosticHud::updateTelemetry(const engine::world::FrameDiagnosticReport& 
             setElementText("inspect-depth-rate", "-");
             setElementText("inspect-temperature", "-");
             setElementText("inspect-temperature-rate", "-");
+            setElementText("inspect-radiative-flux", "-");
             setElementText("inspect-density", "-");
             setElementText("inspect-viscosity", "-");
             setElementText("inspect-velocity", "-");
@@ -286,6 +376,8 @@ void DiagnosticHud::updateTelemetry(const engine::world::FrameDiagnosticReport& 
             setElementText("inspect-temperature", formattedText);
             std::snprintf(formattedText, sizeof(formattedText), "%+.3e K/s", cell.temperatureRateKelvinPerSecond);
             setElementText("inspect-temperature-rate", formattedText);
+            std::snprintf(formattedText, sizeof(formattedText), "%.3e W/m^2", cell.outgoingLongwaveFluxWattsPerSquareMeter);
+            setElementText("inspect-radiative-flux", formattedText);
             std::snprintf(formattedText, sizeof(formattedText), "%.1f kg/m^3", cell.densityKilogramsPerCubicMeter);
             setElementText("inspect-density", formattedText);
             std::snprintf(formattedText, sizeof(formattedText), "%.4f Pa*s", cell.viscosityPascalSeconds);

@@ -60,6 +60,38 @@ body {
     color: #ffd3a8;
 }
 
+.time-jump-group {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    margin-right: 4dp;
+    pointer-events: auto;
+}
+
+.time-jump-button {
+    font-family: "JetBrains Mono";
+    font-size: 12dp;
+    padding: 3dp 8dp;
+    margin-left: 5dp;
+    border-radius: 5dp;
+    background-color: #1f2b40e8;
+    border: 1dp #48628ac0;
+    color: #e2eeff;
+    pointer-events: auto;
+}
+
+.time-jump-button:hover {
+    background-color: #2c4060f2;
+    border: 1dp #79a6e8e0;
+    color: #ffffff;
+}
+
+.time-jump-button:active {
+    background-color: #ff8a3de8;
+    border: 1dp #ffd3a8ff;
+    color: #10141dff;
+}
+
 .panel-left {
     position: fixed;
     top: 66dp;

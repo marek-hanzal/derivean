@@ -3,6 +3,7 @@ struct GpuMaterialParameters {
     float4 rheologyParameters;
     float4 dragAndTemperatureBounds;
     float4 opticalSurfaceAndEmission;
+    float4 heatCapacityAndConductivity;
 };
 
 struct SurfaceCellState {

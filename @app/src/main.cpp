@@ -1,4 +1,4 @@
-// Cohesive native SDL3 desktop application runtime and GPU frame loop (350 lines).
+// Cohesive native SDL3 desktop application runtime, deep-time controls, and GPU frame loop (421 lines).
 #include "camera/fn/CameraOperations.hpp"
 #include "device/service/GraphicsDevice.hpp"
 #include "globe/fn/RaycastPlanetGlobe.hpp"
@@ -22,6 +22,8 @@ constexpr float kMaximumPitchRadians = 1.54f;
 constexpr double kDoubleSpaceWindowSeconds = 0.280;
 constexpr float kOrbitalGlobeRenderRadius = 10.0f;
 constexpr std::uint64_t kPlanetDiagnosticsReadbackIntervalFrames = 30ULL;
+constexpr double kSecondsPerDay = 86400.0;
+constexpr double kSecondsPerJulianYear = 365.25 * 86400.0;
 
 float computeDisplayPixelScale(SDL_Window* window) noexcept {
     int pixelWidth = 1440;
@@ -47,7 +49,7 @@ int main(int /*argumentCount*/, char** /*argumentValues*/) {
     }
 
     SDL_Window* mainWindow = SDL_CreateWindow(
-        "DeRivean - Slice 0: Year 0 Post-Theia Magma Ocean",
+        "DeRivean - Slice 1: Radiative Cooling & Deep-Time Continuum",
         1440,
         900,
         SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY
@@ -179,6 +181,16 @@ int main(int /*argumentCount*/, char** /*argumentValues*/) {
                     }
                 } else if (keyCode == SDLK_0 || keyCode == SDLK_P) {
                     worldState.isSimulationPaused = !worldState.isSimulationPaused;
+                } else if (keyCode == SDLK_1) {
+                    worldState.pendingRadiativeTimeJumpSeconds += kSecondsPerDay;
+                } else if (keyCode == SDLK_2) {
+                    worldState.pendingRadiativeTimeJumpSeconds += 10.0 * kSecondsPerDay;
+                } else if (keyCode == SDLK_3) {
+                    worldState.pendingRadiativeTimeJumpSeconds += 100.0 * kSecondsPerDay;
+                } else if (keyCode == SDLK_4) {
+                    worldState.pendingRadiativeTimeJumpSeconds += kSecondsPerJulianYear;
+                } else if (keyCode == SDLK_5) {
+                    worldState.pendingRadiativeTimeJumpSeconds += 10.0 * kSecondsPerJulianYear;
                 } else if (keyCode == SDLK_PERIOD) {
                     worldState.isSimulationPaused = true;
                     worldState.pendingSingleStepCount += 1U;
@@ -188,18 +200,30 @@ int main(int /*argumentCount*/, char** /*argumentValues*/) {
                     worldState.cameraState.isWalkModeEnabled = !worldState.cameraState.isWalkModeEnabled;
                 }
             } else if (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN) {
-                if (worldState.activeViewMode == engine::camera::ViewMode::SurfaceVoxels) {
-                    if (!SDL_GetWindowRelativeMouseMode(mainWindow)) {
-                        SDL_SetWindowRelativeMouseMode(mainWindow, true);
+                const bool pointerLocked = SDL_GetWindowRelativeMouseMode(mainWindow);
+                const int rmlButtonIndex = (event.button.button == SDL_BUTTON_LEFT) ? 0 : 1;
+                const bool hudConsumedClick =
+                    !pointerLocked &&
+                    diagnosticOverlay.processMouseButtonDown(event.button.x, event.button.y, rmlButtonIndex);
+                if (!hudConsumedClick) {
+                    if (worldState.activeViewMode == engine::camera::ViewMode::SurfaceVoxels) {
+                        if (!pointerLocked) {
+                            SDL_SetWindowRelativeMouseMode(mainWindow, true);
+                        }
+                    } else if (event.button.button == SDL_BUTTON_LEFT) {
+                        globeLeftMouseDragging = true;
+                        globeDragAccumulatedPixels = 0.0f;
                     }
-                } else if (event.button.button == SDL_BUTTON_LEFT) {
-                    globeLeftMouseDragging = true;
-                    globeDragAccumulatedPixels = 0.0f;
                 }
             } else if (event.type == SDL_EVENT_MOUSE_BUTTON_UP) {
+                const bool pointerLocked = SDL_GetWindowRelativeMouseMode(mainWindow);
+                const int rmlButtonIndex = (event.button.button == SDL_BUTTON_LEFT) ? 0 : 1;
+                const bool hudConsumedRelease =
+                    !pointerLocked &&
+                    diagnosticOverlay.processMouseButtonUp(event.button.x, event.button.y, rmlButtonIndex);
                 if (worldState.activeViewMode == engine::camera::ViewMode::OrbitalGlobe &&
                     event.button.button == SDL_BUTTON_LEFT) {
-                    const bool wasCleanClick = globeLeftMouseDragging && (globeDragAccumulatedPixels <= 4.0f);
+                    const bool wasCleanClick = !hudConsumedRelease && globeLeftMouseDragging && (globeDragAccumulatedPixels <= 4.0f);
                     globeLeftMouseDragging = false;
                     if (wasCleanClick) {
                         const float normalizedX = event.button.x / static_cast<float>(std::max(logicalWidth, 1));
@@ -225,6 +249,9 @@ int main(int /*argumentCount*/, char** /*argumentValues*/) {
             } else if (event.type == SDL_EVENT_MOUSE_MOTION) {
                 pointerNormalizedX = event.motion.x / static_cast<float>(std::max(logicalWidth, 1));
                 pointerNormalizedY = event.motion.y / static_cast<float>(std::max(logicalHeight, 1));
+                if (!SDL_GetWindowRelativeMouseMode(mainWindow)) {
+                    diagnosticOverlay.processMouseMotion(event.motion.x, event.motion.y);
+                }
 
                 if (worldState.activeViewMode == engine::camera::ViewMode::SurfaceVoxels) {
                     if (SDL_GetWindowRelativeMouseMode(mainWindow)) {
@@ -304,6 +331,7 @@ int main(int /*argumentCount*/, char** /*argumentValues*/) {
             }
         }
 
+        worldState.pendingRadiativeTimeJumpSeconds += diagnosticOverlay.consumePendingTimeJumpSeconds();
         gpuSimulationEngine.preparePendingSurfaceTransition(worldState);
         const double simulationStepSeconds = engine::world::consumeFrameSimulationDeltaSeconds(worldState, frameDeltaSeconds);
         const engine::world::FrameDiagnosticReport report = engine::world::buildFrameDiagnosticReport(

@@ -18,7 +18,8 @@ struct GpuSurfaceCellState {
     float bedrockElevationMeters = 0.0f;
     float gpuMaterialIndex = 83.0f; // Dense [0..127] index into GPU MaterialParameters table
     float poreMoistureFraction = 0.0f;
-    float reservedChannel = 0.0f;
+    float cumulativeRadiatedDepthTemperature = 0.0f;
 };
+static_assert(sizeof(GpuSurfaceCellState) == 48U, "GpuSurfaceCellState must be 3 x float4 (48 bytes)");
 
 } // namespace derivean::engine::gpu

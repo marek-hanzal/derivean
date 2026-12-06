@@ -12,6 +12,7 @@ struct PlanetCellState {
     float4 depthAndMomentum;
     float4 thermalAndRates;
     float4 substrateAndMaterial;
+    float4 radiativeBudget;
 };
 
 #ifdef DERIVEAN_DXIL

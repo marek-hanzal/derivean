@@ -1,8 +1,11 @@
+#include "simulation/RadiativeTransferCommon.slang"
+
 struct GpuMaterialParameters {
-    float4 densityAndThermodynamics; // x = refDensity, y = invRefDensity, z = solidusK, w = liquidusK
-    float4 rheologyParameters;       // x = model (0=Newtonian,1=VFT,2=Coulomb,3=Solid), y = vftA/refVisc, z = vftB, w = vftC
-    float4 dragAndTemperatureBounds; // x = basalDrag, y = coulombTangent, z = minTempK, w = maxTempK
-    float4 opticalSurfaceAndEmission;// xyz = linearAlbedo, w = thermalEmissivity
+    float4 densityAndThermodynamics;   // x = refDensity, y = invRefDensity, z = solidusK, w = liquidusK
+    float4 rheologyParameters;         // x = model (0=Newtonian,1=VFT,2=Coulomb,3=Solid), y = vftA/refVisc, z = vftB, w = vftC
+    float4 dragAndTemperatureBounds;   // x = basalDrag, y = coulombTangent, z = minTempK, w = maxTempK
+    float4 opticalSurfaceAndEmission;  // xyz = linearAlbedo, w = thermalEmissivity
+    float4 heatCapacityAndConductivity;// x = specificHeat, y = invVolumetricHeatCap, z = conductivity, w = latentHeat
 };
 
 struct PlanetCellTopology {
@@ -27,6 +30,7 @@ struct PlanetCellState {
     float4 depthAndMomentum;
     float4 thermalAndRates;
     float4 substrateAndMaterial;
+    float4 radiativeBudget; // x = cumulativeRadiatedDepthT, y = outgoingLongwaveFlux, z = incomingShortwave, w = residual
 };
 
 struct PlanetEdgeFlux {
@@ -39,6 +43,10 @@ struct CellUpdateUniforms {
     float stepDeltaSeconds;
     float gravityMetersPerSecondSquared;
     float minimumTurbulentDragCoefficient;
+    float spaceBackgroundTemperatureKelvin;
+    float radiativeCoolingEnabledFlag;
+    float reservedPadding0;
+    float reservedPadding1;
 };
 
 #ifdef DERIVEAN_DXIL
@@ -137,15 +145,55 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
     const float enthalpyRate = accumulatedEnthalpyFlux * inverseArea;
 
     const float updatedDepth = max(1.0e-3, currentState.depthAndMomentum.x + stepSeconds * depthRate);
-    const float updatedDepthTemperature = currentState.thermalAndRates.x + stepSeconds * enthalpyRate;
-    const float rawUpdatedTemperature = updatedDepthTemperature / updatedDepth;
-    const float updatedTemperature = clamp(
-        rawUpdatedTemperature,
+    const float advectedDepthTemperature = currentState.thermalAndRates.x + stepSeconds * enthalpyRate;
+    const float rawAdvectedTemperature = advectedDepthTemperature / updatedDepth;
+    const float clampedAdvectedTemperature = clamp(
+        rawAdvectedTemperature,
         material.dragAndTemperatureBounds.z,
         material.dragAndTemperatureBounds.w
     );
-    const float conservedEnthalpy =
-        (updatedTemperature == rawUpdatedTemperature) ? updatedDepthTemperature : (updatedDepth * updatedTemperature);
+    const float advectedConservedEnthalpy =
+        (clampedAdvectedTemperature == rawAdvectedTemperature)
+            ? advectedDepthTemperature
+            : (updatedDepth * clampedAdvectedTemperature);
+
+    // Slice 1: Stefan-Boltzmann radiative cooling to space with compensated FP32 residual accounting
+    // so E_thermal + E_radiated == E_0 holds exactly at both 60 Hz real-time steps and multi-year jumps.
+    float conservedEnthalpy = advectedConservedEnthalpy;
+    float updatedTemperature = clampedAdvectedTemperature;
+    float cumulativeRadiatedDepthTemperature = currentState.radiativeBudget.x;
+    float radiativeResidualDepthTemperature = currentState.radiativeBudget.w;
+    float outgoingLongwaveFlux = 0.0;
+
+    if (uniforms.radiativeCoolingEnabledFlag > 0.5) {
+        const float spaceTemperature = max(uniforms.spaceBackgroundTemperatureKelvin, 0.1);
+        const float temperatureDrop = computeRadiativeTemperatureDropKelvin(
+            clampedAdvectedTemperature,
+            material.opticalSurfaceAndEmission.w,
+            material.heatCapacityAndConductivity.y,
+            updatedDepth,
+            spaceTemperature,
+            stepSeconds
+        );
+        const float pendingRadiatedEnthalpy = radiativeResidualDepthTemperature + updatedDepth * temperatureDrop;
+        const float minimumEnthalpy = updatedDepth * spaceTemperature;
+        const float cooledEnthalpy = max(minimumEnthalpy, advectedConservedEnthalpy - pendingRadiatedEnthalpy);
+        const float appliedRadiatedEnthalpy = max(0.0, advectedConservedEnthalpy - cooledEnthalpy);
+        conservedEnthalpy = cooledEnthalpy;
+        updatedTemperature = clamp(
+            conservedEnthalpy / updatedDepth,
+            spaceTemperature,
+            material.dragAndTemperatureBounds.w
+        );
+        cumulativeRadiatedDepthTemperature += appliedRadiatedEnthalpy;
+        radiativeResidualDepthTemperature = max(0.0, pendingRadiatedEnthalpy - appliedRadiatedEnthalpy);
+        outgoingLongwaveFlux = computeOutgoingRadiativeFluxWattsPerSquareMeter(
+            material.opticalSurfaceAndEmission.w,
+            updatedTemperature,
+            spaceTemperature
+        );
+    }
+
     const float temperatureRate = (updatedTemperature - currentState.thermalAndRates.y) / max(stepSeconds, 1.0e-5);
 
     float3 updatedMomentum = currentState.depthAndMomentum.yzw + stepSeconds * accumulatedMomentumFlux * inverseArea;
@@ -174,5 +222,11 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
     outputState.depthAndMomentum = float4(updatedDepth, updatedMomentum);
     outputState.thermalAndRates = float4(conservedEnthalpy, updatedTemperature, depthRate, temperatureRate);
     outputState.substrateAndMaterial = currentState.substrateAndMaterial;
+    outputState.radiativeBudget = float4(
+        cumulativeRadiatedDepthTemperature,
+        outgoingLongwaveFlux,
+        currentState.radiativeBudget.z,
+        radiativeResidualDepthTemperature
+    );
     planetCellStatesOutput[cellIndex] = outputState;
 }

@@ -11,7 +11,10 @@ struct PlanetDiagnostics {
     double totalFluidMassKilograms = 0.0;
     double relativeMassDrift = 0.0;
     double totalThermalEnergyJoules = 0.0;
+    double totalRadiatedEnergyJoules = 0.0;
+    double instantaneousRadiatedPowerWatts = 0.0;
     double relativeThermalEnergyDrift = 0.0;
+    double relativeEnergyBudgetDrift = 0.0;
     double totalMechanicalEnergyJoules = 0.0;
 
     double minimumDepthMeters = 0.0;

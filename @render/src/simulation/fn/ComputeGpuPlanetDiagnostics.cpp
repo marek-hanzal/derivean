@@ -14,6 +14,8 @@ namespace {
 struct ReductionChunk {
     double totalVolumeCubicMeters = 0.0;
     double totalDepthTemperatureArea = 0.0;
+    double totalRadiatedDepthTemperatureArea = 0.0;
+    double totalInstantaneousRadiatedPowerWatts = 0.0;
     double totalKineticEnergy = 0.0;
     double totalPotentialEnergy = 0.0;
     double minimumDepthMeters = std::numeric_limits<double>::max();
@@ -72,6 +74,10 @@ derivean::simulation::planet::PlanetDiagnostics computeGpuPlanetDiagnostics(
 
             local.totalVolumeCubicMeters += depth * area;
             local.totalDepthTemperatureArea += static_cast<double>(state.depthTemperatureProduct) * area;
+            local.totalRadiatedDepthTemperatureArea +=
+                static_cast<double>(state.cumulativeRadiatedDepthTemperature) * area;
+            local.totalInstantaneousRadiatedPowerWatts +=
+                static_cast<double>(state.outgoingLongwaveFluxWattsPerSquareMeter) * area;
             local.totalKineticEnergy += 0.5 * density * (momentumSquared / depth) * area;
             local.totalPotentialEnergy += 0.5 * density * gravity * depth * depth * area;
             local.minimumDepthMeters = std::min(local.minimumDepthMeters, depth);
@@ -98,6 +104,8 @@ derivean::simulation::planet::PlanetDiagnostics computeGpuPlanetDiagnostics(
     for (const ReductionChunk& chunk : chunks) {
         combined.totalVolumeCubicMeters += chunk.totalVolumeCubicMeters;
         combined.totalDepthTemperatureArea += chunk.totalDepthTemperatureArea;
+        combined.totalRadiatedDepthTemperatureArea += chunk.totalRadiatedDepthTemperatureArea;
+        combined.totalInstantaneousRadiatedPowerWatts += chunk.totalInstantaneousRadiatedPowerWatts;
         combined.totalKineticEnergy += chunk.totalKineticEnergy;
         combined.totalPotentialEnergy += chunk.totalPotentialEnergy;
         combined.minimumDepthMeters = std::min(combined.minimumDepthMeters, chunk.minimumDepthMeters);
@@ -112,6 +120,8 @@ derivean::simulation::planet::PlanetDiagnostics computeGpuPlanetDiagnostics(
 
     diagnostics.totalFluidMassKilograms = density * combined.totalVolumeCubicMeters;
     diagnostics.totalThermalEnergyJoules = density * specificHeat * combined.totalDepthTemperatureArea;
+    diagnostics.totalRadiatedEnergyJoules = density * specificHeat * combined.totalRadiatedDepthTemperatureArea;
+    diagnostics.instantaneousRadiatedPowerWatts = combined.totalInstantaneousRadiatedPowerWatts;
     diagnostics.totalMechanicalEnergyJoules = combined.totalKineticEnergy + combined.totalPotentialEnergy;
     if (initialTotalMassKilograms > 0.0) {
         diagnostics.relativeMassDrift =
@@ -120,6 +130,10 @@ derivean::simulation::planet::PlanetDiagnostics computeGpuPlanetDiagnostics(
     if (initialTotalThermalEnergyJoules > 0.0) {
         diagnostics.relativeThermalEnergyDrift =
             (diagnostics.totalThermalEnergyJoules - initialTotalThermalEnergyJoules) / initialTotalThermalEnergyJoules;
+        diagnostics.relativeEnergyBudgetDrift =
+            ((diagnostics.totalThermalEnergyJoules + diagnostics.totalRadiatedEnergyJoules) -
+             initialTotalThermalEnergyJoules) /
+            initialTotalThermalEnergyJoules;
     }
     diagnostics.minimumDepthMeters = combined.minimumDepthMeters;
     diagnostics.maximumDepthMeters = combined.maximumDepthMeters;

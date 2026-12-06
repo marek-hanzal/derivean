@@ -39,6 +39,24 @@ uint computeFlatCellIndex(uint domainIndex, uint eastIndex, uint northIndex) {
     return domainIndex * kCellsPerDomain + (northIndex & 511u) * kDomainDimension + (eastIndex & 511u);
 }
 
+// Maps compact 1D perimeter workgroup index [0..495] to its 2D (groupEast, groupNorth) tile covering
+// exclusively the 16-cell border halo around a 512x512 domain (496 tiles vs 4,096 full-grid tiles = 8.25x fewer).
+uint2 resolvePerimeterGroupCoordinates(uint linearGroupIndex) {
+    if (linearGroupIndex < 128u) {
+        return uint2(linearGroupIndex & 63u, linearGroupIndex >> 6u);
+    }
+    if (linearGroupIndex < 256u) {
+        const uint offset = linearGroupIndex - 128u;
+        return uint2(offset & 63u, 62u + (offset >> 6u));
+    }
+    if (linearGroupIndex < 376u) {
+        const uint offset = linearGroupIndex - 256u;
+        return uint2(offset & 1u, 2u + (offset >> 1u));
+    }
+    const uint offset = linearGroupIndex - 376u;
+    return uint2(62u + (offset & 1u), 2u + (offset >> 1u));
+}
+
 // Race-free two-way Adaptive Mesh Refinement coupling between 8:1 power-of-two 512x512 GPU domains
 // (Berger & Oliger 1984) with exact workgroup-reduced boundary volume & enthalpy accounting.
 [shader("compute")]
@@ -46,6 +64,7 @@ uint computeFlatCellIndex(uint domainIndex, uint eastIndex, uint northIndex) {
 void csMain(
     uint3 dispatchThreadIdentifier : SV_DispatchThreadID,
     uint3 groupIdentifier : SV_GroupID,
+    uint3 localThreadIdentifier : SV_GroupThreadID,
     uint groupIndex : SV_GroupIndex
 ) {
     float localDeltaVolumeCubicMeters = 0.0;
@@ -56,8 +75,9 @@ void csMain(
     const float cellArea = uniforms.targetDomainCellAreaSquareMeters;
 
     if (uniforms.couplingDirection == 0u) {
-        const uint eastIndex = dispatchThreadIdentifier.x;
-        const uint northIndex = dispatchThreadIdentifier.y;
+        const uint2 borderGroup = resolvePerimeterGroupCoordinates(groupIdentifier.x);
+        const uint eastIndex = borderGroup.x * 8u + localThreadIdentifier.x;
+        const uint northIndex = borderGroup.y * 8u + localThreadIdentifier.y;
         if (eastIndex < kDomainDimension && northIndex < kDomainDimension) {
             const uint edgeDistance = min(
                 min(eastIndex, kDomainDimension - 1u - eastIndex),

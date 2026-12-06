@@ -1,5 +1,7 @@
+#include "material/constant/ThermodynamicConstants.hpp"
 #include "material/fn/BlackbodyRadiation.hpp"
 #include "material/fn/MaterialCatalog.hpp"
+#include "material/fn/RadiativeTransfer.hpp"
 #include "math/fn/DeterministicHash.hpp"
 #include "math/fn/Vector3DoubleOperations.hpp"
 #include "planet/fn/AdvancePlanetContinuum.hpp"
@@ -148,6 +150,7 @@ void testMagmaOceanConservationAndStability() {
     configuration.targetCellSpacingKilometers = 440.0;
     configuration.lloydRelaxationIterations = 10U;
     configuration.randomSeed = 1337ULL;
+    configuration.enableRadiativeCoolingToSpace = false; // Slice 0 adiabatic limit check
 
     const sphere::VoronoiSphereGrid grid = sphere::buildVoronoiSphereGrid(
         configuration.targetCellSpacingKilometers,
@@ -255,6 +258,7 @@ void testMaterialAgnosticWaterOceanAndGranularCoulomb() {
     planet::PlanetConfiguration waterConfiguration{};
     waterConfiguration.targetCellSpacingKilometers = 880.0;
     waterConfiguration.primaryFluidMaterial = material::MaterialIdentifier::Water;
+    waterConfiguration.enableRadiativeCoolingToSpace = false;
     waterConfiguration.referenceFluidDepthMeters = 3500.0;
     waterConfiguration.initialMeanTemperatureKelvin = 290.0;
     waterConfiguration.initialTemperatureAnomalyKelvin = 12.0;
@@ -377,7 +381,7 @@ void testSubstepBudgetHonorsCflStability() {
             boundedMetrics.executedDeltaSeconds < fortyEightHoursSeconds &&
             allFinite &&
             std::abs(boundedDiagnostics.relativeMassDrift) < 1.0e-13 &&
-            std::abs(boundedDiagnostics.relativeThermalEnergyDrift) < 1.0e-13,
+            std::abs(boundedDiagnostics.relativeEnergyBudgetDrift) < 1.0e-13,
         "Budget-exhausted 48h planet step honors CFL <= 0.42, stays finite/conserved, and reports exact executed & remaining time"
     );
 
@@ -396,8 +400,79 @@ void testSubstepBudgetHonorsCflStability() {
         carriedRemainingSeconds == 0.0 &&
             std::abs(boundedState.elapsedTimeSeconds - fortyEightHoursSeconds) < 1.0e-6 &&
             std::abs(completedDiagnostics.relativeMassDrift) < 1.0e-13 &&
-            std::abs(completedDiagnostics.relativeThermalEnergyDrift) < 1.0e-13,
-        "Carrying substep budget remainder covers full 48h with exact clock and < 1e-13 conservation"
+            std::abs(completedDiagnostics.relativeEnergyBudgetDrift) < 1.0e-13,
+        "Carrying substep budget remainder covers full 48h with exact clock and < 1e-13 energy budget conservation"
+    );
+}
+
+void testSlice1StefanBoltzmannRadiativeCoolingAndEnergyAccounting() {
+    using namespace derivean::simulation;
+    // 1. Exact Stefan-Boltzmann outgoing flux check at 2250 K.
+    const double flux2250 = material::computeRadiativeHeatFluxWattsPerSquareMeter(
+        0.96, 2250.0, material::cosmicMicrowaveBackgroundTemperatureKelvin
+    );
+    const double expectedFlux2250 =
+        0.96 * material::stefanBoltzmannConstantWattsPerSquareMeterKelvinFourth *
+        (std::pow(2250.0, 4.0) - std::pow(material::cosmicMicrowaveBackgroundTemperatureKelvin, 4.0));
+    requireCondition(
+        std::abs(flux2250 - expectedFlux2250) / expectedFlux2250 < 1.0e-14,
+        "Slice 1: Stefan-Boltzmann radiative flux matches sigma * epsilon * (T^4 - T_space^4) to 1e-14"
+    );
+
+    // 2. Unconditional stability of implicit cooling step even on 1 m depth over 1e8 s (~3.17 years).
+    const double extremeCooledTemperature = material::advanceTemperatureRadiativeCooling(
+        2250.0, 0.96, 2900.0 * 1200.0, 1.0, material::cosmicMicrowaveBackgroundTemperatureKelvin, 1.0e8
+    );
+    requireCondition(
+        std::isfinite(extremeCooledTemperature) &&
+            extremeCooledTemperature >= material::cosmicMicrowaveBackgroundTemperatureKelvin &&
+            extremeCooledTemperature < 250.0,
+        "Slice 1: Implicit Stefan-Boltzmann update is unconditionally stable for 1e8 s on 1 m column"
+    );
+
+    // 3. Global SCVT radiative cooling + deep-time year jump conserves E_thermal + E_radiated == E_0 to < 1e-13
+    //    and hot peaks cool faster than cool troughs due to T^4 nonlinearity.
+    planet::PlanetConfiguration configuration{};
+    configuration.targetCellSpacingKilometers = 440.0;
+    configuration.enableRadiativeCoolingToSpace = true;
+    configuration.randomSeed = 42ULL;
+
+    const sphere::VoronoiSphereGrid grid = sphere::buildVoronoiSphereGrid(
+        configuration.targetCellSpacingKilometers,
+        configuration.planetRadiusMeters,
+        8U
+    );
+    planet::PlanetState state = planet::initializePlanetState(grid, configuration);
+    const planet::PlanetDiagnostics initialDiagnostics =
+        planet::computePlanetDiagnostics(grid, configuration, state);
+    const double initialTemperatureSpan =
+        initialDiagnostics.maximumTemperatureKelvin - initialDiagnostics.minimumTemperatureKelvin;
+
+    for (int stepIndex = 0; stepIndex < 30; ++stepIndex) {
+        planet::advancePlanetContinuum(grid, configuration, state, 600.0);
+    }
+    const planet::PlanetDiagnostics afterLiveCooling =
+        planet::computePlanetDiagnostics(grid, configuration, state);
+
+    // Now perform a 100-day deep-time radiative jump.
+    planet::advancePlanetRadiativeJump(grid, configuration, state, 100.0 * 86400.0);
+    const planet::PlanetDiagnostics after100DayJump =
+        planet::computePlanetDiagnostics(grid, configuration, state);
+    const double finalTemperatureSpan =
+        after100DayJump.maximumTemperatureKelvin - after100DayJump.minimumTemperatureKelvin;
+
+    requireCondition(
+        afterLiveCooling.totalRadiatedEnergyJoules > 0.0 &&
+            afterLiveCooling.meanTemperatureKelvin < initialDiagnostics.meanTemperatureKelvin &&
+            std::abs(afterLiveCooling.relativeMassDrift) < 1.0e-13 &&
+            std::abs(afterLiveCooling.relativeEnergyBudgetDrift) < 1.0e-13,
+        "Slice 1: Live radiative cooling decreases mean temperature while conserving E_thermal + E_radiated to < 1e-13"
+    );
+    requireCondition(
+        after100DayJump.meanTemperatureKelvin < afterLiveCooling.meanTemperatureKelvin - 300.0 &&
+            finalTemperatureSpan < initialTemperatureSpan &&
+            std::abs(after100DayJump.relativeEnergyBudgetDrift) < 1.0e-13,
+        "Slice 1: 100-day deep-time radiative jump cools planet >300 K, narrows T^4 contrast, and conserves energy to < 1e-13"
     );
 }
 
@@ -411,6 +486,7 @@ int main() {
     testMaterialAgnosticWaterOceanAndGranularCoulomb();
     testDeterminism();
     testSubstepBudgetHonorsCflStability();
+    testSlice1StefanBoltzmannRadiativeCoolingAndEnergyAccounting();
 
     if (failureCount > 0) {
         std::fprintf(stderr, "Simulation tests FAILED with %d failure(s).\n", failureCount);

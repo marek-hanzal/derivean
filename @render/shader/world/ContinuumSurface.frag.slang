@@ -7,7 +7,8 @@ struct GpuMaterialParameters {
     float4 densityAndThermodynamics;
     float4 rheologyParameters;
     float4 dragAndTemperatureBounds;
-    float4 opticalSurfaceAndEmission; // xyz = linearAlbedo, w = thermalEmissivity
+    float4 opticalSurfaceAndEmission;  // xyz = linearAlbedo, w = thermalEmissivity
+    float4 heatCapacityAndConductivity;// x = specificHeat, y = invVolumetricHeatCap, z = conductivity, w = latentHeat
 };
 
 #ifdef DERIVEAN_DXIL

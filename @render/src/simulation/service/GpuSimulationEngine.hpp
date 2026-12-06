@@ -6,6 +6,7 @@
 #include "gpu/type/GpuSurfaceCellState.hpp"
 #include "gpu/type/GpuSurfaceProbeResult.hpp"
 #include "simulation/type/CachedSurfaceRegion.hpp"
+#include "simulation/type/CommittedSimulationEvent.hpp"
 #include "simulation/type/SurfaceDomainLedgerEntry.hpp"
 #include "world/type/SimulationWorldState.hpp"
 
@@ -53,6 +54,14 @@ public:
 
     // Production race-free V-cycle two-way AMR coupling with explicit SDL_GPU compute-pass boundaries.
     void dispatchTwoWaySurfaceCoupling(SDL_GPUCommandBuffer* commandBuffer) const;
+
+    // Instant deep-time Stefan-Boltzmann radiative cooling jump across planet + all 4 live surface domains.
+    // Advances worldState.elapsedSimulationSeconds, records the jump in committed history, and conserves energy.
+    void dispatchRadiativeTimeJump(
+        SDL_GPUCommandBuffer* commandBuffer,
+        engine::world::SimulationWorldState& worldState,
+        double jumpDeltaSeconds
+    );
 
     // Synchronous readback/upload helpers used for region transitions and external GPU contract tests.
     bool downloadActiveSurfaceStates(std::vector<engine::gpu::GpuSurfaceCellState>& outStates) const;
@@ -104,6 +113,16 @@ private:
         const engine::world::SimulationWorldState& worldState,
         double stepDeltaSeconds
     );
+    void dispatchPlanetRadiativeCoolingPass(
+        SDL_GPUCommandBuffer* commandBuffer,
+        const engine::world::SimulationWorldState& worldState,
+        double jumpDeltaSeconds
+    ) const;
+    void dispatchSurfaceRadiativeCoolingPass(
+        SDL_GPUCommandBuffer* commandBuffer,
+        const engine::world::SimulationWorldState& worldState,
+        double jumpDeltaSeconds
+    ) const;
     void applyPlanetSnapshotToWorldState(
         engine::world::SimulationWorldState& worldState,
         std::span<const engine::gpu::GpuPlanetCellState> snapshot
@@ -113,7 +132,9 @@ private:
 
     SDL_GPUComputePipeline* planetEdgeFluxPipeline_ = nullptr;
     SDL_GPUComputePipeline* planetCellUpdatePipeline_ = nullptr;
+    SDL_GPUComputePipeline* planetRadiativeJumpPipeline_ = nullptr;
     SDL_GPUComputePipeline* surfaceFluidStepPipeline_ = nullptr;
+    SDL_GPUComputePipeline* surfaceRadiativeJumpPipeline_ = nullptr;
     SDL_GPUComputePipeline* surfaceFluidCouplePipeline_ = nullptr;
     SDL_GPUComputePipeline* surfaceFluidShiftPipeline_ = nullptr;
     SDL_GPUComputePipeline* surfaceLedgerAccumulatePipeline_ = nullptr;
@@ -140,6 +161,7 @@ private:
 
     SDL_GPUFence* pendingReadbackFence_ = nullptr;
     bool pendingReadbackIncludesPlanetSnapshot_ = false;
+    bool lastDispatchedIncludedPlanetSnapshot_ = false;
     std::uint32_t pendingProbeBufferIndex_ = 0U;
     std::uint32_t nextProbeBufferIndex_ = 0U;
 
@@ -153,7 +175,8 @@ private:
     std::array<double, engine::gpu::gpuSurfaceDomainCount> domainShiftRemainderEastMeters_{0.0, 0.0, 0.0, 0.0};
     std::array<double, engine::gpu::gpuSurfaceDomainCount> domainShiftRemainderNorthMeters_{0.0, 0.0, 0.0, 0.0};
 
-    std::vector<double> committedFrameStepDeltas_;
+    std::vector<CommittedSimulationEvent> committedSimulationEvents_;
+    double accumulatedSurfaceRadiationSeconds_ = 0.0;
     std::vector<CachedSurfaceRegion> surfaceRegionCache_;
     std::uint64_t cacheAccessSequenceCounter_ = 0ULL;
 

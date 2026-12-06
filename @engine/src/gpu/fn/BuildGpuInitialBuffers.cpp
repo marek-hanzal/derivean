@@ -1,6 +1,7 @@
 #include "gpu/fn/BuildGpuInitialBuffers.hpp"
 
 #include "gpu/constant/GpuSurfaceDomainConstants.hpp"
+#include "material/constant/ThermodynamicConstants.hpp"
 #include "material/fn/MaterialCatalog.hpp"
 #include "math/fn/DeterministicHash.hpp"
 #include "planet/fn/InspectPlanetState.hpp"
@@ -35,12 +36,14 @@ GpuMaterialParameters packGpuMaterialEntry(simulation::material::MaterialIdentif
             : static_cast<float>(properties.referenceDynamicViscosityPascalSeconds);
 
     const float minimumTemperature =
-        (properties.rheologyModel == simulation::material::RheologyModel::NewtonianFluid) ? 200.0f : 300.0f;
+        static_cast<float>(simulation::material::cosmicMicrowaveBackgroundTemperatureKelvin);
     const float maximumTemperature = 3400.0f;
+    const double safeDensity = std::max(properties.referenceDensityKilogramsPerCubicMeter, 1.0);
+    const double safeSpecificHeat = std::max(properties.specificHeatCapacityJoulesPerKilogramKelvin, 1.0);
 
     return GpuMaterialParameters{
         static_cast<float>(properties.referenceDensityKilogramsPerCubicMeter),
-        static_cast<float>(1.0 / std::max(properties.referenceDensityKilogramsPerCubicMeter, 1.0)),
+        static_cast<float>(1.0 / safeDensity),
         static_cast<float>(properties.solidusTemperatureKelvin),
         static_cast<float>(properties.liquidusTemperatureKelvin),
         static_cast<float>(static_cast<std::uint32_t>(properties.rheologyModel)),
@@ -55,6 +58,10 @@ GpuMaterialParameters packGpuMaterialEntry(simulation::material::MaterialIdentif
         linearGreen,
         linearBlue,
         static_cast<float>(properties.thermalEmissivity),
+        static_cast<float>(properties.specificHeatCapacityJoulesPerKilogramKelvin),
+        static_cast<float>(1.0 / (safeDensity * safeSpecificHeat)),
+        static_cast<float>(properties.thermalConductivityWattsPerMeterKelvin),
+        static_cast<float>(properties.latentHeatFusionJoulesPerKilogram),
     };
 }
 
@@ -151,6 +158,14 @@ std::vector<GpuPlanetCellState> buildGpuPlanetInitialCellStates(
         static_cast<float>(simulation::material::computeGpuMaterialTableIndex(planetState.primaryFluidMaterial));
     std::vector<GpuPlanetCellState> states(cellCount);
     for (std::size_t cellIndex = 0; cellIndex < cellCount; ++cellIndex) {
+        const float cumulativeRadiated =
+            (cellIndex < planetState.cumulativeRadiatedDepthTemperature.size())
+                ? static_cast<float>(planetState.cumulativeRadiatedDepthTemperature[cellIndex])
+                : 0.0f;
+        const float outgoingFlux =
+            (cellIndex < planetState.outgoingLongwaveFluxWattsPerSquareMeter.size())
+                ? static_cast<float>(planetState.outgoingLongwaveFluxWattsPerSquareMeter[cellIndex])
+                : 0.0f;
         states[cellIndex] = GpuPlanetCellState{
             static_cast<float>(planetState.fluidDepthMeters[cellIndex]),
             static_cast<float>(planetState.momentumComponentX[cellIndex]),
@@ -163,6 +178,10 @@ std::vector<GpuPlanetCellState> buildGpuPlanetInitialCellStates(
             static_cast<float>(planetState.bedrockElevationMeters[cellIndex]),
             0.0f,
             gpuMaterialIndex,
+            0.0f,
+            cumulativeRadiated,
+            outgoingFlux,
+            0.0f,
             0.0f,
         };
     }
@@ -359,8 +378,12 @@ std::vector<GpuSurfaceCellState> buildGpuInitialSurfaceDomains(
     });
 
     // Global-Local Accounting Contract: enforce exact discrete zero-mean sub-grid mass and enthalpy anomaly
-    // per domain so opening, moving, or closing a local surface region never creates or destroys planetary magma.
-    const double targetMeanTemperature = std::clamp(anchorSample.temperatureKelvin, 1700.0, 2700.0);
+    // per domain so opening, moving, or closing a local surface region never creates or destroys planetary matter.
+    const double targetMeanTemperature = std::clamp(
+        anchorSample.temperatureKelvin,
+        planetConfiguration.minimumTemperatureKelvin,
+        planetConfiguration.maximumTemperatureKelvin
+    );
     for (std::uint32_t domainIndex = 0U; domainIndex < gpuSurfaceDomainCount; ++domainIndex) {
         const std::size_t domainStart = static_cast<std::size_t>(domainIndex) * gpuSurfaceCellsPerDomain;
         const double referenceDepth = static_cast<double>(gpuSurfaceDomainReferenceDepthMeters[domainIndex]);
@@ -391,8 +414,11 @@ std::vector<GpuSurfaceCellState> buildGpuInitialSurfaceDomains(
             (correctedDepthSum > 0.0) ? ((correctedEnthalpySum / correctedDepthSum) - targetMeanTemperature) : 0.0;
         for (std::size_t offset = 0U; offset < gpuSurfaceCellsPerDomain; ++offset) {
             GpuSurfaceCellState& cell = allDomainStates[domainStart + offset];
-            const double correctedTemperature =
-                std::clamp(static_cast<double>(cell.temperatureKelvin) - meanTemperatureError, 1700.0, 2700.0);
+            const double correctedTemperature = std::clamp(
+                static_cast<double>(cell.temperatureKelvin) - meanTemperatureError,
+                planetConfiguration.minimumTemperatureKelvin,
+                planetConfiguration.maximumTemperatureKelvin
+            );
             cell.temperatureKelvin = static_cast<float>(correctedTemperature);
             cell.depthTemperatureProduct = cell.fluidDepthMeters * cell.temperatureKelvin;
         }

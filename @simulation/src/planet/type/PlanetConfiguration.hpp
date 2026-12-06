@@ -1,5 +1,6 @@
 #pragma once
 
+#include "material/constant/ThermodynamicConstants.hpp"
 #include "material/type/MaterialIdentifier.hpp"
 
 #include <cstdint>
@@ -25,8 +26,12 @@ struct PlanetConfiguration {
     double initialMeanTemperatureKelvin = 2250.0;
     double initialWaveAmplitudeMeters = 45.0;
     double initialTemperatureAnomalyKelvin = 280.0;
-    double minimumTemperatureKelvin = 1650.0;
-    double maximumTemperatureKelvin = 2750.0;
+    double minimumTemperatureKelvin = material::cosmicMicrowaveBackgroundTemperatureKelvin;
+    double maximumTemperatureKelvin = 3200.0;
+
+    // Slice 1: Stefan-Boltzmann radiative cooling to empty space (Stefan 1879; Boltzmann 1884; Fixsen 2009).
+    bool enableRadiativeCoolingToSpace = true;
+    double spaceBackgroundTemperatureKelvin = material::cosmicMicrowaveBackgroundTemperatureKelvin;
 
     // Dimensionless quadratic basal turbulent drag coefficient for deep continuum flow.
     double turbulentBasalDragCoefficient = 0.0025;

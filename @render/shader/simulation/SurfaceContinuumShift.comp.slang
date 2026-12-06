@@ -32,6 +32,7 @@ static const uint kGroupsPerDomain = 64u * 64u;
 
 groupshared float sharedDeltaVolume[64];
 groupshared float sharedDeltaEnthalpy[64];
+groupshared float sharedDeltaRadiatedEnthalpy[64];
 
 uint computeFlatIndexClamped(uint domainIndex, int eastIndex, int northIndex) {
     const uint clampedEast = uint(clamp(eastIndex, 0, 511));
@@ -176,18 +177,25 @@ void csMain(
     const float cellArea = cellSpacing * cellSpacing;
     sharedDeltaVolume[groupIndex] = (resolvedState.depthMomentumTemperature.x - previousDestinationState.depthMomentumTemperature.x) * cellArea;
     sharedDeltaEnthalpy[groupIndex] = (resolvedState.enthalpyAndRates.x - previousDestinationState.enthalpyAndRates.x) * cellArea;
+    sharedDeltaRadiatedEnthalpy[groupIndex] = (resolvedState.substrateAndMaterial.w - previousDestinationState.substrateAndMaterial.w) * cellArea;
     GroupMemoryBarrierWithGroupSync();
 
     for (uint stride = 32u; stride > 0u; stride >>= 1u) {
         if (groupIndex < stride) {
             sharedDeltaVolume[groupIndex] += sharedDeltaVolume[groupIndex + stride];
             sharedDeltaEnthalpy[groupIndex] += sharedDeltaEnthalpy[groupIndex + stride];
+            sharedDeltaRadiatedEnthalpy[groupIndex] += sharedDeltaRadiatedEnthalpy[groupIndex + stride];
         }
         GroupMemoryBarrierWithGroupSync();
     }
 
     if (groupIndex == 0u) {
         const uint scratchSlot = domainIndex * kGroupsPerDomain + groupIdentifier.y * 64u + groupIdentifier.x;
-        groupFluxScratch[scratchSlot] = float4(sharedDeltaVolume[0], sharedDeltaEnthalpy[0], 0.0, 0.0);
+        groupFluxScratch[scratchSlot] = float4(
+            sharedDeltaVolume[0],
+            sharedDeltaEnthalpy[0],
+            sharedDeltaRadiatedEnthalpy[0],
+            0.0
+        );
     }
 }

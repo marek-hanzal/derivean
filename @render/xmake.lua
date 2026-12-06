@@ -38,6 +38,15 @@ target("derivean-render")
         local entries = {}
         local shaderFiles = os.files(path.join(shaderIncludeDirectory, "**.slang"))
         table.sort(shaderFiles)
+        local latestHeaderMtime = 0
+        for _, candidatePath in ipairs(shaderFiles) do
+            local candidateName = path.filename(candidatePath)
+            if not candidateName:endswith(".vert.slang") and
+               not candidateName:endswith(".frag.slang") and
+               not candidateName:endswith(".comp.slang") then
+                latestHeaderMtime = math.max(latestHeaderMtime, os.mtime(candidatePath))
+            end
+        end
         for _, sourcePath in ipairs(shaderFiles) do
             local fileName = path.filename(sourcePath)
             local shaderStage, entryPointName
@@ -55,8 +64,13 @@ target("derivean-render")
                 os.mkdir(path.directory(outputPath))
 
                 local needsCompile = not os.isfile(outputPath)
-                if not needsCompile and os.mtime(sourcePath) > os.mtime(outputPath) then
-                    needsCompile = true
+                if not needsCompile then
+                    local outputMtime = os.mtime(outputPath)
+                    if os.mtime(sourcePath) > outputMtime then
+                        needsCompile = true
+                    elseif latestHeaderMtime > outputMtime and io.readfile(sourcePath):find("#include", 1, true) then
+                        needsCompile = true
+                    end
                 end
                 if needsCompile then
                     local arguments = {
@@ -75,6 +89,7 @@ target("derivean-render")
                     end
                     print("[slang] " .. relativePath .. " -> " .. path.unix(path.relative(outputPath, renderDirectory)))
                     os.vrunv(slangCompiler, arguments)
+                    os.touch(outputPath)
                 end
                 table.insert(entries, { key = "shader/" .. stemPath, file = path.unix(path.absolute(outputPath)) })
             end

@@ -210,28 +210,47 @@ int main(int /*argumentCount*/, char** /*argumentValues*/) {
         application::test::verifyDeterministicSurfaceCouplingOverlap(graphicsDevice, gpuSimulationEngine);
     const bool landingPersistenceVerified =
         application::test::verifyLandingPersistenceAndWorldAccounting(graphicsDevice);
+    const bool radiativeCoolingVerified =
+        application::test::verifyRadiativeCoolingAndDeepTimeJump(graphicsDevice);
+
+    // Measure deep-time radiative jump GPU latency across all 1,089,538 cells (planet + 4 surface domains).
+    const auto jumpBenchStart = std::chrono::steady_clock::now();
+    constexpr int jumpBenchmarkCount = 30;
+    for (int jumpIndex = 0; jumpIndex < jumpBenchmarkCount; ++jumpIndex) {
+        SDL_GPUCommandBuffer* jumpCommandBuffer = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
+        gpuSimulationEngine.dispatchRadiativeTimeJump(jumpCommandBuffer, worldState, 86400.0);
+        SDL_SubmitGPUCommandBuffer(jumpCommandBuffer);
+    }
+    SDL_WaitForGPUIdle(graphicsDevice.deviceHandle());
+    const auto jumpBenchEnd = std::chrono::steady_clock::now();
+    const double averageGpuJumpMilliseconds =
+        std::chrono::duration<double, std::milli>(jumpBenchEnd - jumpBenchStart).count() /
+        static_cast<double>(jumpBenchmarkCount);
 
     const bool gpuTestsPassed =
         renderSucceeded &&
         walkMovedOnSphere &&
         couplingContractVerified &&
         landingPersistenceVerified &&
+        radiativeCoolingVerified &&
         finalReport.inspectedVoxelColumn.hasValidHit &&
         finalReport.inspectedVoxelColumn.temperatureKelvin >= 1700.0 &&
         finalReport.inspectedVoxelColumn.temperatureKelvin <= 2700.0 &&
         std::abs(finalReport.planetDiagnostics.relativeMassDrift) < 1.0e-5 &&
-        std::abs(finalReport.planetDiagnostics.relativeThermalEnergyDrift) < 1.0e-5;
+        std::abs(finalReport.planetDiagnostics.relativeEnergyBudgetDrift) < 1.0e-5;
 
     std::printf(
-        "[gpu-tests] OK=%s | couplingOverlap73=%s | landingPersistence72=%s | gpuPlanetMassDrift=%+.2e | gpuThermalDrift=%+.2e | gpuComputeMs=%.3f | gpuRenderMs=%.3f | gpuTotalMs=%.3f | planetCells=%u | surfaceCells=%u | pCores=%u | eCores=%u | probeHit=%s (%.2f K)\n",
+        "[gpu-tests] OK=%s | couplingOverlap73=%s | landingPersistence72=%s | radiativeSlice1=%s | gpuPlanetMassDrift=%+.2e | gpuBudgetDrift=%+.2e | gpuComputeMs=%.3f | gpuRenderMs=%.3f | gpuTotalMs=%.3f | gpuJumpMs=%.3f | planetCells=%u | surfaceCells=%u | pCores=%u | eCores=%u | probeHit=%s (%.2f K)\n",
         gpuTestsPassed ? "true" : "false",
         couplingContractVerified ? "PASS" : "FAIL",
         landingPersistenceVerified ? "PASS" : "FAIL",
+        radiativeCoolingVerified ? "PASS" : "FAIL",
         finalReport.planetDiagnostics.relativeMassDrift,
-        finalReport.planetDiagnostics.relativeThermalEnergyDrift,
+        finalReport.planetDiagnostics.relativeEnergyBudgetDrift,
         averageGpuComputeMilliseconds,
         averageGpuRenderMilliseconds,
         averageGpuComputeMilliseconds + averageGpuRenderMilliseconds,
+        averageGpuJumpMilliseconds,
         finalReport.gpuPlanetCellCount,
         finalReport.gpuSurfaceCellCount,
         finalReport.performanceCoreWorkerCount,

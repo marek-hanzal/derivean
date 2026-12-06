@@ -7,7 +7,7 @@ Every physical equation, reference constant, numerical scheme, and library used 
 - **Du, Q., Gunzburger, M. D., & Ju, L. (2003).** *Constrained Centroidal Voronoi Tessellations for Surfaces.* SIAM Journal on Scientific Computing, 24(5), 1488–1506. https://doi.org/10.1137/S1064827501391576
   - **Informs:** Spherical Centroidal Voronoi Tessellation (SCVT) generator construction via geodesic icosahedral subdivision and Lloyd centroidal relaxation on $S^2$ in `@simulation/src/sphere/fn/BuildVoronoiSphereGrid.cpp`.
 - **Ringler, T. D., Thuburn, J., Klemp, J. B., & Skamarock, W. C. (2010).** *A unified approach to energy conservation and potential vorticity dynamics for arbitrarily-structured C-grids.* Journal of Computational Physics, 229(9), 3065–3090. https://doi.org/10.1016/j.jcp.2009.12.007
-  - **Informs:** Orthogonal Voronoi-Delaunay dual finite-volume edge geometry (MPAS-style spherical unstructured C-grid foundation) in `@simulation/src/sphere/fn/BuildVoronoiSphereGrid.cpp`, `@simulation/src/planet/fn/AdvancePlanetMagmaOcean.cpp`, `@render/shader/simulation/PlanetMagmaEdgeFlux.comp.slang`, and `@render/shader/simulation/PlanetMagmaCellUpdate.comp.slang`.
+  - **Informs:** Orthogonal Voronoi-Delaunay dual finite-volume edge geometry (MPAS-style spherical unstructured C-grid foundation) in `@simulation/src/sphere/fn/BuildVoronoiSphereGrid.cpp`, `@simulation/src/planet/fn/AdvancePlanetContinuum.cpp`, `@render/shader/simulation/PlanetContinuumEdgeFlux.comp.slang`, and `@render/shader/simulation/PlanetContinuumCellUpdate.comp.slang`.
 - **Girard, A. (1629) / Van Oosterom, A., & Strackee, J. (1983).** *The Solid Angle of a Plane Triangle.* IEEE Transactions on Biomedical Engineering, BME-30(2), 125–126. https://doi.org/10.1109/TBME.1983.325207
   - **Informs:** Exact spherical Voronoi polygon area computation (`sum(cellArea) == 4 * pi * planetRadius^2`) by summing spherical triangle solid angles in `@simulation/src/sphere/fn/BuildVoronoiSphereGrid.cpp`.
 - **LeVeque, R. J. (2002).** *Finite Volume Methods for Hyperbolic Problems.* Cambridge University Press. https://doi.org/10.1017/CBO9780511791253
@@ -19,7 +19,7 @@ Every physical equation, reference constant, numerical scheme, and library used 
 - **Airy, G. B. (1845).** *Tides and Waves.* Encyclopaedia Metropolitana, Vol. 5, pp. 241–396.
   - **Informs:** Deep-fluid gravity wave dispersion $\omega(k) = \sqrt{g k}$ and orbital velocity initialization across the 4-domain GPU surface continuum in `@engine/src/gpu/fn/BuildGpuInitialBuffers.cpp` and `@engine/src/gpu/constant/GpuSurfaceDomainConstants.hpp`.
 - **Berger, M. J., & Oliger, J. (1984).** *Adaptive Mesh Refinement for Hyperbolic Partial Differential Equations.* Journal of Computational Physics, 53(3), 484–512. https://doi.org/10.1016/0021-9991(84)90073-1
-  - **Informs:** Race-free two-way nested 8:1 power-of-two `512 × 512` GPU surface domains (coarse-to-fine halo relaxation and conservative `8 × 8` fine-to-coarse restriction from `0.125 m` voxels out to `32.8 km` horizon) in `@render/shader/simulation/SurfaceFluidCouple.comp.slang` and `@render/src/simulation/service/GpuSimulationEngine.cpp`.
+  - **Informs:** Race-free two-way nested 8:1 power-of-two `512 × 512` GPU surface domains (perimeter-culled coarse-to-fine halo relaxation and conservative `8 × 8` fine-to-coarse restriction from `0.125 m` voxels out to `32.8 km` horizon) in `@render/shader/simulation/SurfaceContinuumCouple.comp.slang` and `@render/src/simulation/service/GpuSimulationEngine.cpp`.
 - **Steele, G. L., Lea, D., & Flood, C. H. (2014).** *Fast Splittable Pseudorandom Number Generators.* OOPSLA '14, 453–472. https://doi.org/10.1145/2660193.2660195
   - **Informs:** Deterministic `SplitMix64` hash used solely to seed initial physical/thermal heterogeneity in `@simulation/src/math/fn/DeterministicHash.hpp`.
 
@@ -38,8 +38,16 @@ Every physical equation, reference constant, numerical scheme, and library used 
 - **CODATA / IUGG Earth Reference Parameters (Moritz, H., 2000).** *Geodetic Reference System 1980.* Journal of Geodesy, 74, 128–133. https://doi.org/10.1007/s001900050278
   - **Informs:** Mean planetary radius (`6,371,000 m`) and standard surface gravity (`9.80665 m/s^2`) in `@simulation/src/planet/type/PlanetConfiguration.hpp`.
 
-## Thermal Optics & GPU-Driven Rendering
+## Thermal Optics, Radiative Transfer & GPU-Driven Rendering
 
+- **Stefan, J. (1879).** *Über die Beziehung zwischen der Wärmestrahlung und der Temperatur.* Sitzungsberichte der Mathematisch-Naturwissenschaftlichen Classe der Kaiserlichen Akademie der Wissenschaften, 79, 391–428.
+  - **Informs:** $T^4$ thermal radiation emission scaling law for planetary and surface cooling into deep space in `@simulation/src/material/fn/RadiativeTransfer.cpp` and `@render/shader/simulation/RadiativeTransferCommon.slang`.
+- **Boltzmann, L. (1884).** *Ableitung des Stefan'schen Gesetzes, betreffend die Abhängigkeit der Wärmestrahlung von der Temperatur aus der electromagnetischen Lichttheorie.* Annalen der Physik, 258(6), 291–294. https://doi.org/10.1002/andp.18842580616
+  - **Informs:** Thermodynamic derivation of the net radiative heat flux law $q_{\text{rad}} = \varepsilon \sigma (T^4 - T_{\text{space}}^4)$ and exact closed-form cooling integrator in `@simulation/src/material/fn/RadiativeTransfer.cpp`, `@simulation/src/planet/fn/AdvancePlanetContinuum.cpp`, `@render/shader/simulation/RadiativeTransferCommon.slang`, `@render/shader/simulation/PlanetRadiativeJump.comp.slang`, and `@render/shader/simulation/SurfaceRadiativeJump.comp.slang`.
+- **Tiesinga, E., Mohr, P. J., Newell, D. B., & Taylor, B. N. (2021).** *CODATA Recommended Values of the Fundamental Physical Constants: 2018.* Reviews of Modern Physics, 93(2), 025010. https://doi.org/10.1103/RevModPhys.93.025010
+  - **Informs:** Exact SI 2019 Stefan-Boltzmann constant $\sigma = 5.670374419 \times 10^{-8}\ \text{W}\cdot\text{m}^{-2}\cdot\text{K}^{-4}$ in `@simulation/src/material/constant/ThermodynamicConstants.hpp` and `@render/shader/simulation/RadiativeTransferCommon.slang`.
+- **Fixsen, D. J. (2009).** *The Temperature of the Cosmic Microwave Background.* The Astrophysical Journal, 707(2), 916–920. https://doi.org/10.1088/0004-637X/707/2/916
+  - **Informs:** Deep-space radiative equilibrium sink temperature $T_{\text{space}} = 2.7255\ \text{K}$ in `@simulation/src/material/constant/ThermodynamicConstants.hpp`, `@simulation/src/planet/type/PlanetConfiguration.hpp`, and GPU radiative shaders.
 - **Planck, M. (1901).** *Über das Gesetz der Energieverteilung im Normalspektrum.* Annalen der Physik, 309(3), 553–563. https://doi.org/10.1002/andp.19013090310
   - **Informs:** Spectral radiance of thermal blackbody emission $B_\lambda(\lambda, T)$ integrated across visible wavelengths (`380–780 nm`) in `@simulation/src/material/fn/BlackbodyRadiation.cpp` and `@render/shader/world/ContinuumSurface.frag.slang`.
 - **Wyman, C., Sloan, P.-P., & Shirley, P. (2013).** *Simple Analytic Approximations to the CIE XYZ Color Matching Functions.* Journal of Computer Graphics Techniques (JCGT), 2(2), 1–11. https://jcgt.org/published/0002/02/01/

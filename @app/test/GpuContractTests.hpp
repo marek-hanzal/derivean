@@ -19,4 +19,11 @@ bool verifyLandingPersistenceAndWorldAccounting(
     const render::device::GraphicsDevice& graphicsDevice
 );
 
+// Verifies Slice 1: live GPU Stefan-Boltzmann radiative cooling and multi-month/multi-year deep-time
+// jumps conserve E_thermal + E_radiated == E_0 across the global SCVT planet and all 4 surface domains,
+// cool planet and surface coherently, and preserve bit-identical detour replay across deep-time jumps.
+bool verifyRadiativeCoolingAndDeepTimeJump(
+    const render::device::GraphicsDevice& graphicsDevice
+);
+
 } // namespace derivean::application::test

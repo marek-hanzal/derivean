@@ -11,6 +11,7 @@ struct PlanetCellState {
     float4 depthAndMomentum;      // x = fluidDepth, yzw = momentum (m^2/s)
     float4 thermalAndRates;       // x = depth*T, y = T, z = dh/dt, w = dT/dt
     float4 substrateAndMaterial;  // x = bedrockElevation, y = solidFraction, z = gpuMaterialIndex, w = poreMoisture
+    float4 radiativeBudget;       // x = cumulativeRadiatedDepthT, y = outgoingLongwaveFlux, z = incomingShortwave, w = residual
 };
 
 struct PlanetEdgeFlux {

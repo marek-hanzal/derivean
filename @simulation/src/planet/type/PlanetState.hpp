@@ -17,6 +17,8 @@ struct PlanetState {
 
     double initialTotalFluidMassKilograms = 0.0;
     double initialTotalThermalEnergyJoules = 0.0;
+    double cumulativeRadiatedEnergyJoules = 0.0;
+    double lastInstantaneousRadiatedPowerWatts = 0.0;
     double lastCourantFriedrichsLewyNumber = 0.0;
 
     std::vector<double> fluidDepthMeters;
@@ -27,9 +29,11 @@ struct PlanetState {
     std::vector<double> depthTemperatureProduct;
     std::vector<double> temperatureKelvin;
 
-    // Cached per-step tendencies for live diagnostics inspection.
+    // Cached per-step tendencies and radiative fluxes for live diagnostics inspection.
     std::vector<double> depthRateMetersPerSecond;
     std::vector<double> temperatureRateKelvinPerSecond;
+    std::vector<double> outgoingLongwaveFluxWattsPerSquareMeter;
+    std::vector<double> cumulativeRadiatedDepthTemperature;
 
     // Scratch buffers reused across substeps to avoid per-step heap allocations.
     std::vector<double> scratchVelocityX;

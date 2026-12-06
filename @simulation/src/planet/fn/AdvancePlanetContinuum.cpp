@@ -2,6 +2,7 @@
 #include "planet/fn/AdvancePlanetContinuum.hpp"
 
 #include "material/fn/MaterialCatalog.hpp"
+#include "material/fn/RadiativeTransfer.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -163,11 +164,19 @@ void executeSingleContinuumSubstep(
 
     const material::MaterialProperties materialProperties =
         material::getMaterialProperties(state.primaryFluidMaterial);
-    const double inverseReferenceDensity = 1.0 / materialProperties.referenceDensityKilogramsPerCubicMeter;
+    const double referenceDensity = materialProperties.referenceDensityKilogramsPerCubicMeter;
+    const double specificHeat = materialProperties.specificHeatCapacityJoulesPerKilogramKelvin;
+    const double volumetricHeatCapacity = referenceDensity * specificHeat;
+    const double inverseReferenceDensity = 1.0 / referenceDensity;
     const double dragCoefficient = std::max(configuration.turbulentBasalDragCoefficient, materialProperties.basalDragCoefficient);
     const double coulombFrictionTangent = material::computeCoulombFrictionTangent(state.primaryFluidMaterial);
+    const bool applyRadiativeCooling = configuration.enableRadiativeCoolingToSpace && (materialProperties.thermalEmissivity > 0.0);
+
+    double substepRadiatedEnergyJoules = 0.0;
+    double instantaneousPowerWatts = 0.0;
 
     for (std::uint32_t cellIndex = 0; cellIndex < cellCount; ++cellIndex) {
+        const double cellArea = grid.cellAreasSquareMeters[cellIndex];
         const double inverseArea = grid.cellInverseAreasPerSquareMeter[cellIndex];
         const double depthRate = depthFluxAccumulator[cellIndex] * inverseArea;
         const double enthalpyRate = enthalpyFluxAccumulator[cellIndex] * inverseArea;
@@ -176,9 +185,36 @@ void executeSingleContinuumSubstep(
             kMinimumSafeDepthMeters,
             state.fluidDepthMeters[cellIndex] + substepDeltaSeconds * depthRate
         );
-        const double updatedDepthTemperature =
+        const double advectedDepthTemperature =
             state.depthTemperatureProduct[cellIndex] + substepDeltaSeconds * enthalpyRate;
-        const double updatedTemperature = updatedDepthTemperature / updatedDepth;
+        const double advectedTemperature = advectedDepthTemperature / updatedDepth;
+
+        double updatedTemperature = advectedTemperature;
+        double updatedDepthTemperature = advectedDepthTemperature;
+        if (applyRadiativeCooling) {
+            updatedTemperature = material::advanceTemperatureRadiativeCooling(
+                advectedTemperature,
+                materialProperties.thermalEmissivity,
+                volumetricHeatCapacity,
+                updatedDepth,
+                configuration.spaceBackgroundTemperatureKelvin,
+                substepDeltaSeconds
+            );
+            updatedDepthTemperature = updatedDepth * updatedTemperature;
+            const double radiatedDepthTemperature = advectedDepthTemperature - updatedDepthTemperature;
+            state.cumulativeRadiatedDepthTemperature[cellIndex] += radiatedDepthTemperature;
+            substepRadiatedEnergyJoules += radiatedDepthTemperature * cellArea * volumetricHeatCapacity;
+
+            const double cellOutgoingFlux = material::computeRadiativeHeatFluxWattsPerSquareMeter(
+                materialProperties.thermalEmissivity,
+                updatedTemperature,
+                configuration.spaceBackgroundTemperatureKelvin
+            );
+            state.outgoingLongwaveFluxWattsPerSquareMeter[cellIndex] = cellOutgoingFlux;
+            instantaneousPowerWatts += cellArea * cellOutgoingFlux;
+        } else {
+            state.outgoingLongwaveFluxWattsPerSquareMeter[cellIndex] = 0.0;
+        }
 
         state.depthRateMetersPerSecond[cellIndex] = depthRate;
         state.temperatureRateKelvinPerSecond[cellIndex] =
@@ -244,6 +280,8 @@ void executeSingleContinuumSubstep(
         state.momentumComponentZ[cellIndex] = updatedMomentumZ;
     }
 
+    state.cumulativeRadiatedEnergyJoules += substepRadiatedEnergyJoules;
+    state.lastInstantaneousRadiatedPowerWatts = instantaneousPowerWatts;
     state.elapsedTimeSeconds += substepDeltaSeconds;
     state.completedStepCount += 1ULL;
 }
@@ -287,6 +325,66 @@ PlanetStepMetrics advancePlanetContinuum(
     metrics.substepBudgetExhausted = (metrics.remainingDeltaSeconds > 0.0);
     state.lastCourantFriedrichsLewyNumber = metrics.maximumCourantNumber;
     return metrics;
+}
+
+void advancePlanetRadiativeJump(
+    const sphere::VoronoiSphereGrid& grid,
+    const PlanetConfiguration& configuration,
+    PlanetState& state,
+    double jumpDurationSeconds
+) noexcept {
+    if (jumpDurationSeconds <= 0.0 || grid.totalCellCount == 0U) {
+        return;
+    }
+
+    const material::MaterialProperties materialProperties =
+        material::getMaterialProperties(state.primaryFluidMaterial);
+    const double volumetricHeatCapacity =
+        materialProperties.referenceDensityKilogramsPerCubicMeter *
+        materialProperties.specificHeatCapacityJoulesPerKilogramKelvin;
+    const bool applyRadiativeCooling =
+        configuration.enableRadiativeCoolingToSpace && (materialProperties.thermalEmissivity > 0.0);
+
+    double jumpRadiatedEnergyJoules = 0.0;
+    double instantaneousPowerWatts = 0.0;
+    for (std::uint32_t cellIndex = 0U; cellIndex < grid.totalCellCount; ++cellIndex) {
+        const double depth = std::max(state.fluidDepthMeters[cellIndex], kMinimumSafeDepthMeters);
+        const double previousDepthTemperature = state.depthTemperatureProduct[cellIndex];
+        const double previousTemperature = previousDepthTemperature / depth;
+        const double cellArea = grid.cellAreasSquareMeters[cellIndex];
+
+        if (applyRadiativeCooling) {
+            const double updatedTemperature = material::advanceTemperatureRadiativeCooling(
+                previousTemperature,
+                materialProperties.thermalEmissivity,
+                volumetricHeatCapacity,
+                depth,
+                configuration.spaceBackgroundTemperatureKelvin,
+                jumpDurationSeconds
+            );
+            const double updatedDepthTemperature = depth * updatedTemperature;
+            const double radiatedDepthTemperature = previousDepthTemperature - updatedDepthTemperature;
+
+            state.temperatureKelvin[cellIndex] = updatedTemperature;
+            state.depthTemperatureProduct[cellIndex] = updatedDepthTemperature;
+            state.temperatureRateKelvinPerSecond[cellIndex] = (updatedTemperature - previousTemperature) / jumpDurationSeconds;
+            state.cumulativeRadiatedDepthTemperature[cellIndex] += radiatedDepthTemperature;
+            jumpRadiatedEnergyJoules += radiatedDepthTemperature * cellArea * volumetricHeatCapacity;
+
+            const double cellOutgoingFlux = material::computeRadiativeHeatFluxWattsPerSquareMeter(
+                materialProperties.thermalEmissivity,
+                updatedTemperature,
+                configuration.spaceBackgroundTemperatureKelvin
+            );
+            state.outgoingLongwaveFluxWattsPerSquareMeter[cellIndex] = cellOutgoingFlux;
+            instantaneousPowerWatts += cellArea * cellOutgoingFlux;
+        }
+    }
+
+    state.cumulativeRadiatedEnergyJoules += jumpRadiatedEnergyJoules;
+    state.lastInstantaneousRadiatedPowerWatts = instantaneousPowerWatts;
+    state.elapsedTimeSeconds += jumpDurationSeconds;
+    state.completedStepCount += 1ULL;
 }
 
 } // namespace derivean::simulation::planet

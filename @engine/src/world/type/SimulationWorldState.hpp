@@ -33,6 +33,7 @@ struct SimulationWorldState {
 
     bool isSimulationPaused = false;
     std::uint32_t pendingSingleStepCount = 0U;
+    double pendingRadiativeTimeJumpSeconds = 0.0;
     double elapsedSimulationSeconds = 0.0;
     std::uint64_t completedSimulationSteps = 0ULL;
 
