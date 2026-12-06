@@ -1,0 +1,277 @@
+// Cohesive GPU contract test suite for #74 frame-budgeted simulation event, evicted shift-history, and redirect replay (277 lines).
+#include "GpuContractTestHelpers.hpp"
+#include "GpuContractTests.hpp"
+
+#include "math/fn/Vector3DoubleOperations.hpp"
+#include "voxel/fn/SurfaceAnchorFunctions.hpp"
+#include "world/fn/SimulationWorldFunctions.hpp"
+
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <cstdio>
+#include <cstring>
+#include <vector>
+
+namespace derivean::application::test {
+
+bool verifyBudgetedReplayFrameTime74(const render::device::GraphicsDevice& graphicsDevice) {
+    auto runDetourTimingScenario = [&](int detourSteps, double& outTransitionMs, double& outWorstFrameMs, int& outReplayFrames) -> bool {
+        engine::world::SimulationWorldState referenceWorld = engine::world::createInitialSimulationWorld(42ULL);
+        engine::world::SimulationWorldState detourWorld = engine::world::createInitialSimulationWorld(42ULL);
+        engine::world::switchActiveViewMode(referenceWorld, engine::camera::ViewMode::SurfaceVoxels);
+        engine::world::switchActiveViewMode(detourWorld, engine::camera::ViewMode::SurfaceVoxels);
+
+        render::simulation::GpuSimulationEngine referenceEngine;
+        render::simulation::GpuSimulationEngine detourEngine;
+        if (!referenceEngine.initialize(graphicsDevice, referenceWorld) ||
+            !detourEngine.initialize(graphicsDevice, detourWorld)) {
+            return false;
+        }
+
+        const auto siteADirection = detourWorld.surfaceAnchor.anchorDirection;
+        const auto siteBDirection = derivean::simulation::math::scaleVector(siteADirection, -1.0);
+
+        for (int stepIndex = 0; stepIndex < 10; ++stepIndex) {
+            stepEngineDesktopOrder(graphicsDevice, referenceEngine, referenceWorld, 0.016);
+            stepEngineDesktopOrder(graphicsDevice, detourEngine, detourWorld, 0.016);
+        }
+
+        engine::world::switchActiveViewMode(detourWorld, engine::camera::ViewMode::OrbitalGlobe);
+        engine::world::landAtPlanetDirection(detourWorld, siteBDirection);
+        detourEngine.preparePendingSurfaceTransition(detourWorld);
+
+        for (int batchStart = 0; batchStart < detourSteps; batchStart += 64) {
+            const int batchEnd = std::min(batchStart + 64, detourSteps);
+            SDL_GPUCommandBuffer* refCmd = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
+            SDL_GPUCommandBuffer* detCmd = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
+            for (int stepIndex = batchStart; stepIndex < batchEnd; ++stepIndex) {
+                const double refDt = engine::world::consumeFrameSimulationDeltaSeconds(referenceWorld, 0.016);
+                const double detDt = engine::world::consumeFrameSimulationDeltaSeconds(detourWorld, 0.016);
+                referenceEngine.dispatchFrameSimulation(refCmd, referenceWorld, refDt, {0.0f, 2.0f, 0.0f}, {0.0f, -0.5f, -0.866f}, false);
+                detourEngine.dispatchFrameSimulation(detCmd, detourWorld, detDt, {0.0f, 2.0f, 0.0f}, {0.0f, -0.5f, -0.866f}, false);
+            }
+            SDL_SubmitGPUCommandBuffer(refCmd);
+            SDL_SubmitGPUCommandBuffer(detCmd);
+        }
+        SDL_WaitForGPUIdle(graphicsDevice.deviceHandle());
+
+        engine::world::switchActiveViewMode(detourWorld, engine::camera::ViewMode::OrbitalGlobe);
+        engine::world::landAtPlanetDirection(detourWorld, siteADirection);
+        const auto transitionStart = std::chrono::steady_clock::now();
+        detourEngine.preparePendingSurfaceTransition(detourWorld);
+        const auto transitionEnd = std::chrono::steady_clock::now();
+        outTransitionMs = std::chrono::duration<double, std::milli>(transitionEnd - transitionStart).count();
+
+        if (!detourEngine.isSurfaceTransitionInProgress() ||
+            detourWorld.activeViewMode != engine::camera::ViewMode::OrbitalGlobe) {
+            std::fprintf(stderr, "[test-gpu] FAILED (#74 %d steps): expected budgeted multi-frame replay!\n", detourSteps);
+            referenceEngine.shutdown();
+            detourEngine.shutdown();
+            return false;
+        }
+
+        outWorstFrameMs = 0.0;
+        outReplayFrames = 0;
+        while (detourEngine.isSurfaceTransitionInProgress() && outReplayFrames < 400) {
+            const auto frameStart = std::chrono::steady_clock::now();
+            stepEngineDesktopOrder(graphicsDevice, detourEngine, detourWorld, 0.016);
+            const auto frameEnd = std::chrono::steady_clock::now();
+            const double frameMs = std::chrono::duration<double, std::milli>(frameEnd - frameStart).count();
+            outWorstFrameMs = std::max(outWorstFrameMs, frameMs);
+            stepEngineDesktopOrder(graphicsDevice, referenceEngine, referenceWorld, 0.016);
+            outReplayFrames += 1;
+        }
+
+        std::vector<engine::gpu::GpuSurfaceCellState> refStates;
+        std::vector<engine::gpu::GpuSurfaceCellState> detStates;
+        const bool downloaded =
+            referenceEngine.downloadActiveSurfaceStates(refStates) &&
+            detourEngine.downloadActiveSurfaceStates(detStates);
+        referenceEngine.shutdown();
+        detourEngine.shutdown();
+        if (!downloaded ||
+            detourWorld.activeViewMode != engine::camera::ViewMode::SurfaceVoxels ||
+            std::memcmp(refStates.data(), detStates.data(), refStates.size() * sizeof(engine::gpu::GpuSurfaceCellState)) != 0) {
+            std::fprintf(stderr, "[test-gpu] FAILED (#74 %d steps): replayed surface diverged from reference!\n", detourSteps);
+            return false;
+        }
+        return true;
+    };
+
+    double transition320Ms = 0.0, worstFrame320Ms = 0.0;
+    double transition1280Ms = 0.0, worstFrame1280Ms = 0.0;
+    int frames320 = 0, frames1280 = 0;
+    if (!runDetourTimingScenario(320, transition320Ms, worstFrame320Ms, frames320) ||
+        !runDetourTimingScenario(1280, transition1280Ms, worstFrame1280Ms, frames1280)) {
+        return false;
+    }
+
+    // Regression A (#74 review): Evicted site with 256 same-epoch 4 m shifts at t = 0 must NOT
+    // drain all 256 shifts synchronously inside preparePendingSurfaceTransition (previously ~120 ms).
+    double shift256TransitionMs = 0.0;
+    double shift256WorstFrameMs = 0.0;
+    int shift256Frames = 0;
+    {
+        engine::world::SimulationWorldState shiftWorld = engine::world::createInitialSimulationWorld(42ULL);
+        shiftWorld.isSimulationPaused = true;
+        engine::world::switchActiveViewMode(shiftWorld, engine::camera::ViewMode::SurfaceVoxels);
+
+        render::simulation::GpuSimulationEngine shiftEngine;
+        if (!shiftEngine.initialize(graphicsDevice, shiftWorld)) {
+            return false;
+        }
+
+        for (int shiftIndex = 0; shiftIndex < 256; ++shiftIndex) {
+            shiftWorld.surfaceAnchor = engine::voxel::advanceSurfaceAnchorByLocalMeters(
+                shiftWorld.planetGrid, shiftWorld.surfaceAnchor, 4.0, 0.0
+            );
+            shiftWorld.pendingGpuShiftEastMeters += 4.0;
+            stepEngineDesktopOrder(graphicsDevice, shiftEngine, shiftWorld, 0.0);
+        }
+        const auto movedSiteADirection = shiftWorld.surfaceAnchor.anchorDirection;
+        std::vector<engine::gpu::GpuSurfaceCellState> expectedShiftedStates;
+        if (!shiftEngine.downloadActiveSurfaceStates(expectedShiftedStates)) {
+            shiftEngine.shutdown();
+            return false;
+        }
+
+        // Visit 5 distant sites (> 12 km apart) to evict moved Site A from the 4-slot RAM cache.
+        const derivean::simulation::math::Vector3Double distantSites[5] = {
+            derivean::simulation::math::normalizeVector({1.0, 0.0, 0.0}),
+            derivean::simulation::math::normalizeVector({-1.0, 0.0, 0.0}),
+            derivean::simulation::math::normalizeVector({0.0, 1.0, 0.0}),
+            derivean::simulation::math::normalizeVector({0.0, -1.0, 0.0}),
+            derivean::simulation::math::normalizeVector({0.0, 0.0, 1.0}),
+        };
+        for (const auto& distantDir : distantSites) {
+            engine::world::switchActiveViewMode(shiftWorld, engine::camera::ViewMode::OrbitalGlobe);
+            engine::world::landAtPlanetDirection(shiftWorld, distantDir);
+            shiftEngine.preparePendingSurfaceTransition(shiftWorld);
+        }
+
+        // Return to evicted Site A at t = 0 (0 simulation events, 256 recorded shifts).
+        engine::world::switchActiveViewMode(shiftWorld, engine::camera::ViewMode::OrbitalGlobe);
+        engine::world::landAtPlanetDirection(shiftWorld, movedSiteADirection);
+        const auto transitionStart = std::chrono::steady_clock::now();
+        shiftEngine.preparePendingSurfaceTransition(shiftWorld);
+        const auto transitionEnd = std::chrono::steady_clock::now();
+        shift256TransitionMs = std::chrono::duration<double, std::milli>(transitionEnd - transitionStart).count();
+
+        if (!shiftEngine.isSurfaceTransitionInProgress() ||
+            shiftWorld.activeViewMode != engine::camera::ViewMode::OrbitalGlobe) {
+            std::fprintf(stderr, "[test-gpu] FAILED (#74 256-shift evicted): drained synchronously instead of budgeting!\n");
+            shiftEngine.shutdown();
+            return false;
+        }
+
+        while (shiftEngine.isSurfaceTransitionInProgress() && shift256Frames < 100) {
+            const auto frameStart = std::chrono::steady_clock::now();
+            stepEngineDesktopOrder(graphicsDevice, shiftEngine, shiftWorld, 0.0);
+            const auto frameEnd = std::chrono::steady_clock::now();
+            shift256WorstFrameMs = std::max(
+                shift256WorstFrameMs,
+                std::chrono::duration<double, std::milli>(frameEnd - frameStart).count()
+            );
+            shift256Frames += 1;
+        }
+
+        std::vector<engine::gpu::GpuSurfaceCellState> replayedShiftedStates;
+        const bool downloaded = shiftEngine.downloadActiveSurfaceStates(replayedShiftedStates);
+        shiftEngine.shutdown();
+        if (!downloaded ||
+            shiftWorld.activeViewMode != engine::camera::ViewMode::SurfaceVoxels ||
+            std::memcmp(
+                expectedShiftedStates.data(),
+                replayedShiftedStates.data(),
+                expectedShiftedStates.size() * sizeof(engine::gpu::GpuSurfaceCellState)
+            ) != 0) {
+            std::fprintf(stderr, "[test-gpu] FAILED (#74 256-shift evicted): replayed surface diverged!\n");
+            return false;
+        }
+    }
+
+    // Regression B (#74 review): 120 trailing nearby redirects queued during a paused 1280-step replay
+    // must drain within the per-frame budget instead of spiking on the final replay frame (previously ~43 ms).
+    double redirect120WorstFrameMs = 0.0;
+    int redirect120TotalFrames = 0;
+    {
+        engine::world::SimulationWorldState redirectWorld = engine::world::createInitialSimulationWorld(42ULL);
+        engine::world::switchActiveViewMode(redirectWorld, engine::camera::ViewMode::SurfaceVoxels);
+        render::simulation::GpuSimulationEngine redirectEngine;
+        if (!redirectEngine.initialize(graphicsDevice, redirectWorld)) {
+            return false;
+        }
+
+        const auto siteADirection = redirectWorld.surfaceAnchor.anchorDirection;
+        const auto siteBDirection = derivean::simulation::math::scaleVector(siteADirection, -1.0);
+        engine::world::switchActiveViewMode(redirectWorld, engine::camera::ViewMode::OrbitalGlobe);
+        engine::world::landAtPlanetDirection(redirectWorld, siteBDirection);
+        redirectEngine.preparePendingSurfaceTransition(redirectWorld);
+
+        for (int batchStart = 0; batchStart < 1280; batchStart += 64) {
+            SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
+            for (int stepIndex = 0; stepIndex < 64; ++stepIndex) {
+                const double dt = engine::world::consumeFrameSimulationDeltaSeconds(redirectWorld, 0.016);
+                redirectEngine.dispatchFrameSimulation(cmd, redirectWorld, dt, {0.0f, 2.0f, 0.0f}, {0.0f, -0.5f, -0.866f}, false);
+            }
+            SDL_SubmitGPUCommandBuffer(cmd);
+        }
+        SDL_WaitForGPUIdle(graphicsDevice.deviceHandle());
+
+        redirectWorld.isSimulationPaused = true;
+        engine::world::switchActiveViewMode(redirectWorld, engine::camera::ViewMode::OrbitalGlobe);
+        engine::world::landAtPlanetDirection(redirectWorld, siteADirection);
+        redirectEngine.preparePendingSurfaceTransition(redirectWorld);
+
+        int queuedRedirects = 0;
+        while (redirectEngine.isSurfaceTransitionInProgress() && redirect120TotalFrames < 300) {
+            if (queuedRedirects < 120) {
+                const auto nextRedirectAnchor = engine::voxel::advanceSurfaceAnchorByLocalMeters(
+                    redirectWorld.planetGrid, redirectWorld.surfaceAnchor, 8.0, 0.0
+                );
+                engine::world::landAtPlanetDirection(redirectWorld, nextRedirectAnchor.anchorDirection);
+                queuedRedirects += 1;
+            }
+            const auto frameStart = std::chrono::steady_clock::now();
+            stepEngineDesktopOrder(graphicsDevice, redirectEngine, redirectWorld, 0.0);
+            const auto frameEnd = std::chrono::steady_clock::now();
+            redirect120WorstFrameMs = std::max(
+                redirect120WorstFrameMs,
+                std::chrono::duration<double, std::milli>(frameEnd - frameStart).count()
+            );
+            redirect120TotalFrames += 1;
+        }
+        const bool completedCleanly =
+            !redirectEngine.isSurfaceTransitionInProgress() &&
+            redirectWorld.activeViewMode == engine::camera::ViewMode::SurfaceVoxels;
+        redirectEngine.shutdown();
+        if (!completedCleanly || queuedRedirects != 120) {
+            std::fprintf(
+                stderr,
+                "[test-gpu] FAILED (#74 120-redirect replay): completed=%d redirects=%d frames=%d\n",
+                completedCleanly ? 1 : 0, queuedRedirects, redirect120TotalFrames
+            );
+            return false;
+        }
+    }
+
+    std::printf(
+        "[test-gpu] #74 budgeted replay timings: 320-step (tr=%.2f ms, max=%.2f ms, f=%d) | 1280-step (tr=%.2f ms, max=%.2f ms, f=%d) | 256-shift (tr=%.2f ms, max=%.2f ms, f=%d) | 120-redirect (max=%.2f ms, f=%d)\n",
+        transition320Ms, worstFrame320Ms, frames320,
+        transition1280Ms, worstFrame1280Ms, frames1280,
+        shift256TransitionMs, shift256WorstFrameMs, shift256Frames,
+        redirect120WorstFrameMs, redirect120TotalFrames
+    );
+    if (transition320Ms > 80.0 || transition1280Ms > 80.0 ||
+        worstFrame320Ms > 80.0 || worstFrame1280Ms > 80.0 ||
+        shift256TransitionMs > 50.0 || shift256WorstFrameMs > 30.0 || shift256Frames < 30 ||
+        redirect120WorstFrameMs > 30.0 || redirect120TotalFrames < 170 ||
+        frames320 < 10 || frames1280 < 40) {
+        std::fprintf(stderr, "[test-gpu] FAILED (#74): budgeted replay exceeded frame-time bounds!\n");
+        return false;
+    }
+    return true;
+}
+
+} // namespace derivean::application::test

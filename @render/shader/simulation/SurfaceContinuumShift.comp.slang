@@ -1,3 +1,5 @@
+#include "simulation/PhaseEquilibriumCommon.slang"
+
 struct SurfaceCellState {
     float4 depthMomentumTemperature;
     float4 enthalpyAndRates;
@@ -18,11 +20,13 @@ struct ShiftUniforms {
 #ifdef DERIVEAN_DXIL
 ConstantBuffer<ShiftUniforms> uniforms : register(b0, space2);
 StructuredBuffer<SurfaceCellState> surfaceStatesInput : register(t0, space0);
+StructuredBuffer<GpuMaterialParameters> materialTable : register(t1, space0);
 RWStructuredBuffer<SurfaceCellState> surfaceStatesOutput : register(u0, space1);
 RWStructuredBuffer<float4> groupFluxScratch : register(u1, space1);
 #else
 ConstantBuffer<ShiftUniforms> uniforms;
 StructuredBuffer<SurfaceCellState> surfaceStatesInput;
+StructuredBuffer<GpuMaterialParameters> materialTable;
 RWStructuredBuffer<SurfaceCellState> surfaceStatesOutput;
 RWStructuredBuffer<float4> groupFluxScratch;
 #endif
@@ -110,22 +114,15 @@ void csMain(
                     weightSouthEast * sampleSouthEast.depthMomentumTemperature.x +
                     weightNorthWest * sampleNorthWest.depthMomentumTemperature.x +
                     weightNorthEast * sampleNorthEast.depthMomentumTemperature.x;
-                const float parentTemperature =
-                    weightSouthWest * sampleSouthWest.depthMomentumTemperature.w +
-                    weightSouthEast * sampleSouthEast.depthMomentumTemperature.w +
-                    weightNorthWest * sampleNorthWest.depthMomentumTemperature.w +
-                    weightNorthEast * sampleNorthEast.depthMomentumTemperature.w;
-                const float parentSpecificEnthalpy =
-                    weightSouthWest * (sampleSouthWest.enthalpyAndRates.x / max(sampleSouthWest.depthMomentumTemperature.x, 0.05)) +
-                    weightSouthEast * (sampleSouthEast.enthalpyAndRates.x / max(sampleSouthEast.depthMomentumTemperature.x, 0.05)) +
-                    weightNorthWest * (sampleNorthWest.enthalpyAndRates.x / max(sampleNorthWest.depthMomentumTemperature.x, 0.05)) +
-                    weightNorthEast * (sampleNorthEast.enthalpyAndRates.x / max(sampleNorthEast.depthMomentumTemperature.x, 0.05));
-                const float parentSolidFraction =
-                    weightSouthWest * sampleSouthWest.enthalpyAndRates.w +
-                    weightSouthEast * sampleSouthEast.enthalpyAndRates.w +
-                    weightNorthWest * sampleNorthWest.enthalpyAndRates.w +
-                    weightNorthEast * sampleNorthEast.enthalpyAndRates.w;
-                const float safeParentDepth = max(parentDepth, 0.05);
+                const float safeParentDepth = max(parentDepth, 1.0e-3);
+                // Interpolate conserved column enthalpy (h * theta) directly and re-equilibrate phase
+                // so newly exposed finer cells across a phase boundary stay thermodynamically consistent (#78).
+                const float parentDepthEnthalpy =
+                    weightSouthWest * sampleSouthWest.enthalpyAndRates.x +
+                    weightSouthEast * sampleSouthEast.enthalpyAndRates.x +
+                    weightNorthWest * sampleNorthWest.enthalpyAndRates.x +
+                    weightNorthEast * sampleNorthEast.enthalpyAndRates.x;
+                const float parentSpecificEnthalpy = parentDepthEnthalpy / safeParentDepth;
                 const float parentVelocityEast =
                     (weightSouthWest * sampleSouthWest.depthMomentumTemperature.y +
                      weightSouthEast * sampleSouthEast.depthMomentumTemperature.y +
@@ -142,24 +139,47 @@ void csMain(
                     weightNorthWest * sampleNorthWest.substrateAndMaterial.x +
                     weightNorthEast * sampleNorthEast.substrateAndMaterial.x;
 
+                const uint parentMaterialIndex = clamp(uint(sampleSouthWest.substrateAndMaterial.y + 0.5), 0u, 127u);
+                const uint thermoMaterialIndex = resolveThermodynamicMaterialIndex(parentMaterialIndex, materialTable);
+                const GpuMaterialParameters thermoMaterial = materialTable[thermoMaterialIndex];
+                const float minimumEnthalpy = thermoMaterial.dragAndTemperatureBounds.z;
+                const float maximumEnthalpy = computeMaximumSpecificEnthalpyEquivalentKelvin(thermoMaterial);
+                const float clampedSpecificEnthalpy = clamp(parentSpecificEnthalpy, minimumEnthalpy, maximumEnthalpy);
+
+                float equilibratedTemperature = 0.0;
+                float equilibratedSolidFraction = 0.0;
+                uint equilibratedMaterialIndex = parentMaterialIndex;
+                bool isRheologicallyLocked = false;
+                equilibratePhaseFromEnthalpy(
+                    clampedSpecificEnthalpy,
+                    thermoMaterial,
+                    parentMaterialIndex,
+                    equilibratedTemperature,
+                    equilibratedSolidFraction,
+                    equilibratedMaterialIndex,
+                    isRheologicallyLocked
+                );
+
                 const float parentReferenceDepth = uniforms.domainReferenceDepthsMeters[parentDomain];
                 const float resolvedDepth = max(targetReferenceDepth * 0.2, targetReferenceDepth + (parentDepth - parentReferenceDepth));
+                const float resolvedVelocityEast = isRheologicallyLocked ? 0.0 : parentVelocityEast;
+                const float resolvedVelocityNorth = isRheologicallyLocked ? 0.0 : parentVelocityNorth;
 
                 resolvedState.depthMomentumTemperature = float4(
                     resolvedDepth,
-                    resolvedDepth * parentVelocityEast,
-                    resolvedDepth * parentVelocityNorth,
-                    parentTemperature
+                    resolvedDepth * resolvedVelocityEast,
+                    resolvedDepth * resolvedVelocityNorth,
+                    equilibratedTemperature
                 );
                 resolvedState.enthalpyAndRates = float4(
-                    resolvedDepth * parentSpecificEnthalpy,
+                    resolvedDepth * clampedSpecificEnthalpy,
                     0.0,
                     0.0,
-                    parentSolidFraction
+                    equilibratedSolidFraction
                 );
                 resolvedState.substrateAndMaterial = float4(
                     parentBedrock,
-                    sampleSouthWest.substrateAndMaterial.y,
+                    float(equilibratedMaterialIndex),
                     sampleSouthWest.substrateAndMaterial.z,
                     0.0
                 );

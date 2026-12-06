@@ -1,7 +1,9 @@
+// Cohesive GPU contract test suite for #78 conserved enthalpy handoff, bounded normalization, and parent-shift phase equilibrium (324 lines).
 #include "GpuContractTestHelpers.hpp"
 #include "GpuContractTests.hpp"
 
 #include "gpu/fn/BuildGpuInitialBuffers.hpp"
+#include "material/fn/MaterialCatalog.hpp"
 #include "material/fn/PhaseEquilibrium.hpp"
 #include "math/fn/Vector3DoubleOperations.hpp"
 #include "planet/fn/AdvancePlanetContinuum.hpp"
@@ -13,10 +15,8 @@
 #include "world/fn/SimulationWorldFunctions.hpp"
 
 #include <algorithm>
-#include <chrono>
 #include <cmath>
 #include <cstdio>
-#include <cstring>
 #include <vector>
 
 namespace derivean::application::test {
@@ -42,7 +42,13 @@ bool verifyEnthalpyHandoffAcrossPhaseBoundaries78(const render::device::Graphics
             baryDepth += weight * state.fluidDepthMeters[cell];
             baryDepthEnthalpy += weight * state.depthTemperatureProduct[cell];
         }
-        const double expectedAnchorEnthalpy = baryDepthEnthalpy / std::max(baryDepth, 1.0e-6);
+        const double maximumEnthalpy =
+            material::computeSpecificEnthalpyEquivalentKelvin(config.maximumTemperatureKelvin, config.primaryFluidMaterial);
+        const double expectedAnchorEnthalpy = std::clamp(
+            baryDepthEnthalpy / std::max(baryDepth, 1.0e-6),
+            config.minimumTemperatureKelvin,
+            maximumEnthalpy
+        );
 
         const auto anchor = engine::voxel::buildSurfaceAnchorAtDirection(grid, unitDirection);
         const auto domains = engine::gpu::buildGpuInitialSurfaceDomains(
@@ -57,6 +63,15 @@ bool verifyEnthalpyHandoffAcrossPhaseBoundaries78(const render::device::Graphics
             for (std::size_t offset = 0U; offset < engine::gpu::gpuSurfaceCellsPerDomain; ++offset) {
                 const auto& cell = domains[domainStart + offset];
                 const double depth = static_cast<double>(cell.fluidDepthMeters);
+                const double cellTheta = static_cast<double>(cell.depthTemperatureProduct) / std::max(depth, 1.0e-9);
+                if (cellTheta < config.minimumTemperatureKelvin - 1.0e-2 || cellTheta > maximumEnthalpy + 1.0e-2) {
+                    std::fprintf(
+                        stderr,
+                        "[test-gpu] FAILED (#78 %s domain %u): cellTheta=%.4f out of bounds [%.4f, %.4f]\n",
+                        label, domainIndex, cellTheta, config.minimumTemperatureKelvin, maximumEnthalpy
+                    );
+                    return false;
+                }
                 depthSum += depth;
                 enthalpySum += static_cast<double>(cell.depthTemperatureProduct);
                 solidDepthSum += depth * static_cast<double>(cell.solidFraction);
@@ -98,7 +113,7 @@ bool verifyEnthalpyHandoffAcrossPhaseBoundaries78(const render::device::Graphics
         }
     }
 
-    // 2. Isothermal Water freezing plateau at 273.15 K across multiple distinct melt fractions (0.25, 0.50, 0.75).
+    // 2. Isothermal Water freezing plateau at 273.15 K across multiple distinct melt fractions.
     {
         planet::PlanetConfiguration waterConfig{};
         waterConfig.randomSeed = 42ULL;
@@ -125,7 +140,39 @@ bool verifyEnthalpyHandoffAcrossPhaseBoundaries78(const render::device::Graphics
         }
     }
 
-    // 3. GPU fresh landing + 100 m shift fallback on half-frozen isothermal Water preserves latent enthalpy.
+    // 3. Bounded-clamping regression (#78 review): hot cap (3800 K -> 3200 K), near-cap (3190 K),
+    //    and cold near-floor (50 K) with full non-zero thermal anomaly amplitude (250 K).
+    {
+        planet::PlanetConfiguration baseConfig{};
+        baseConfig.randomSeed = 42ULL;
+        baseConfig.targetCellSpacingKilometers = 440.0;
+        baseConfig.lloydRelaxationIterations = 16U;
+        baseConfig.referenceFluidDepthMeters = 2000.0;
+        const auto grid = sphere::buildVoronoiSphereGrid(
+            baseConfig.targetCellSpacingKilometers, baseConfig.planetRadiusMeters, baseConfig.lloydRelaxationIterations
+        );
+        const math::Vector3Double antipodeDir = math::normalizeVector(math::Vector3Double{-0.6, 0.3, -0.74});
+
+        const struct {
+            const char* label;
+            double initialMeanKelvin;
+        } boundCases[] = {
+            {"hot-cap-3800K", 3800.0},
+            {"near-cap-3190K", 3190.0},
+            {"near-floor-50K", 50.0},
+        };
+        for (const auto& boundCase : boundCases) {
+            planet::PlanetConfiguration boundedConfig = baseConfig;
+            boundedConfig.initialMeanTemperatureKelvin = boundCase.initialMeanKelvin;
+            boundedConfig.initialTemperatureAnomalyKelvin = 250.0;
+            const auto state = planet::initializePlanetState(grid, boundedConfig);
+            if (!checkDomainEnthalpyMatchesAnchor(boundCase.label, grid, boundedConfig, state, antipodeDir, -1.0)) {
+                return false;
+            }
+        }
+    }
+
+    // 4. GPU fresh landing + 128 m shift fallback on half-frozen isothermal Water preserves latent enthalpy.
     {
         engine::world::SimulationWorldState waterWorld = engine::world::createInitialSimulationWorld(42ULL);
         waterWorld.planetConfiguration.primaryFluidMaterial = material::MaterialIdentifier::Water;
@@ -159,7 +206,6 @@ bool verifyEnthalpyHandoffAcrossPhaseBoundaries78(const render::device::Graphics
         if (!downloaded) {
             return false;
         }
-        // Inspect the newly exposed east edge of Domain 3 (east == 511) populated from planetFallbackState.
         const auto& exposedEdgeCell = shiftedStates[flatSurfaceIndex(3U, 511U, 256U)];
         const double edgeTheta =
             static_cast<double>(exposedEdgeCell.depthTemperatureProduct) / std::max(static_cast<double>(exposedEdgeCell.fluidDepthMeters), 1.0e-3);
@@ -174,116 +220,104 @@ bool verifyEnthalpyHandoffAcrossPhaseBoundaries78(const render::device::Graphics
         }
     }
 
-    return true;
-}
-
-bool verifyBudgetedReplayFrameTime74(const render::device::GraphicsDevice& graphicsDevice) {
-    auto runDetourTimingScenario = [&](int detourSteps, double& outTransitionMs, double& outWorstFrameMs, int& outReplayFrames) -> bool {
-        engine::world::SimulationWorldState referenceWorld = engine::world::createInitialSimulationWorld(42ULL);
-        engine::world::SimulationWorldState detourWorld = engine::world::createInitialSimulationWorld(42ULL);
-        engine::world::switchActiveViewMode(referenceWorld, engine::camera::ViewMode::SurfaceVoxels);
-        engine::world::switchActiveViewMode(detourWorld, engine::camera::ViewMode::SurfaceVoxels);
-
-        render::simulation::GpuSimulationEngine referenceEngine;
-        render::simulation::GpuSimulationEngine detourEngine;
-        if (!referenceEngine.initialize(graphicsDevice, referenceWorld) ||
-            !detourEngine.initialize(graphicsDevice, detourWorld)) {
+    // 5. Parent-domain shift across a Peridotite solid/liquid boundary (#78 review):
+    //    Domain 1 cols 0..307 = solid 1200 K / 15 m, cols 308..511 = molten 2250 K / 17 m;
+    //    shift 80 m east -> Domain 0 cell (32, 256) straddles cols 307/308 (wE = 0.5625) and must reconstruct
+    //    conserved column-enthalpy theta = 2020.34884 K with exact equilibrated (T, solidFraction, gpuMaterialIndex = 83).
+    {
+        engine::world::SimulationWorldState shiftWorld = engine::world::createInitialSimulationWorld(42ULL);
+        shiftWorld.isSimulationPaused = true;
+        render::simulation::GpuSimulationEngine shiftEngine;
+        if (!shiftEngine.initialize(graphicsDevice, shiftWorld)) {
             return false;
         }
 
-        const auto siteADirection = detourWorld.surfaceAnchor.anchorDirection;
-        const auto siteBDirection = derivean::simulation::math::scaleVector(siteADirection, -1.0);
-
-        for (int stepIndex = 0; stepIndex < 10; ++stepIndex) {
-            stepEngineDesktopOrder(graphicsDevice, referenceEngine, referenceWorld, 0.016);
-            stepEngineDesktopOrder(graphicsDevice, detourEngine, detourWorld, 0.016);
+        std::vector<engine::gpu::GpuSurfaceCellState> states;
+        if (!shiftEngine.downloadActiveSurfaceStates(states)) {
+            shiftEngine.shutdown();
+            return false;
         }
+        const auto solidEq = material::equilibratePhaseFromEnthalpy(
+            material::computeSpecificEnthalpyEquivalentKelvin(1200.0, material::MaterialIdentifier::Peridotite),
+            material::MaterialIdentifier::Peridotite
+        );
+        const auto moltenEq = material::equilibratePhaseFromEnthalpy(
+            material::computeSpecificEnthalpyEquivalentKelvin(2250.0, material::MaterialIdentifier::Peridotite),
+            material::MaterialIdentifier::Peridotite
+        );
+        const float solidTheta = static_cast<float>(
+            material::computeSpecificEnthalpyEquivalentKelvin(1200.0, material::MaterialIdentifier::Peridotite)
+        );
+        const float moltenTheta = static_cast<float>(
+            material::computeSpecificEnthalpyEquivalentKelvin(2250.0, material::MaterialIdentifier::Peridotite)
+        );
+        const float solidMatSlot = static_cast<float>(material::computeGpuMaterialTableIndex(solidEq.effectiveMaterialIdentifier));
+        const float moltenMatSlot = static_cast<float>(material::computeGpuMaterialTableIndex(moltenEq.effectiveMaterialIdentifier));
 
-        engine::world::switchActiveViewMode(detourWorld, engine::camera::ViewMode::OrbitalGlobe);
-        engine::world::landAtPlanetDirection(detourWorld, siteBDirection);
-        detourEngine.preparePendingSurfaceTransition(detourWorld);
-
-        // Batch-advance the detour away from A for detourSteps x 16 ms without per-step CPU sync overhead.
-        for (int batchStart = 0; batchStart < detourSteps; batchStart += 64) {
-            const int batchEnd = std::min(batchStart + 64, detourSteps);
-            SDL_GPUCommandBuffer* refCmd = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
-            SDL_GPUCommandBuffer* detCmd = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
-            for (int stepIndex = batchStart; stepIndex < batchEnd; ++stepIndex) {
-                const double refDt = engine::world::consumeFrameSimulationDeltaSeconds(referenceWorld, 0.016);
-                const double detDt = engine::world::consumeFrameSimulationDeltaSeconds(detourWorld, 0.016);
-                referenceEngine.dispatchFrameSimulation(refCmd, referenceWorld, refDt, {0.0f, 2.0f, 0.0f}, {0.0f, -0.5f, -0.866f}, false);
-                detourEngine.dispatchFrameSimulation(detCmd, detourWorld, detDt, {0.0f, 2.0f, 0.0f}, {0.0f, -0.5f, -0.866f}, false);
+        for (std::uint32_t north = 0U; north < engine::gpu::gpuSurfaceDomainDimension; ++north) {
+            for (std::uint32_t east = 0U; east < engine::gpu::gpuSurfaceDomainDimension; ++east) {
+                auto& cell = states[flatSurfaceIndex(1U, east, north)];
+                const bool isSolidHalf = (east <= 307U);
+                const float depth = isSolidHalf ? 15.0f : 17.0f;
+                const float theta = isSolidHalf ? solidTheta : moltenTheta;
+                const auto& eq = isSolidHalf ? solidEq : moltenEq;
+                cell.fluidDepthMeters = depth;
+                cell.momentumEastMetersSquaredPerSecond = 0.0f;
+                cell.momentumNorthMetersSquaredPerSecond = 0.0f;
+                cell.temperatureKelvin = static_cast<float>(eq.temperatureKelvin);
+                cell.depthTemperatureProduct = depth * theta;
+                cell.solidFraction = static_cast<float>(eq.solidFraction);
+                cell.gpuMaterialIndex = isSolidHalf ? solidMatSlot : moltenMatSlot;
             }
-            SDL_SubmitGPUCommandBuffer(refCmd);
-            SDL_SubmitGPUCommandBuffer(detCmd);
         }
-        SDL_WaitForGPUIdle(graphicsDevice.deviceHandle());
-
-        // Time the synchronous return call preparePendingSurfaceTransition (the #74 hotspot).
-        engine::world::switchActiveViewMode(detourWorld, engine::camera::ViewMode::OrbitalGlobe);
-        engine::world::landAtPlanetDirection(detourWorld, siteADirection);
-        const auto transitionStart = std::chrono::steady_clock::now();
-        detourEngine.preparePendingSurfaceTransition(detourWorld);
-        const auto transitionEnd = std::chrono::steady_clock::now();
-        outTransitionMs = std::chrono::duration<double, std::milli>(transitionEnd - transitionStart).count();
-
-        if (!detourEngine.isSurfaceTransitionInProgress() ||
-            detourWorld.activeViewMode != engine::camera::ViewMode::OrbitalGlobe) {
-            std::fprintf(stderr, "[test-gpu] FAILED (#74 %d steps): expected budgeted multi-frame replay!\n", detourSteps);
-            referenceEngine.shutdown();
-            detourEngine.shutdown();
+        if (!shiftEngine.uploadSurfaceStatesBlocking(states)) {
+            shiftEngine.shutdown();
             return false;
         }
 
-        // Keep running normal frames until catch-up finishes and measure worst individual frame time.
-        outWorstFrameMs = 0.0;
-        outReplayFrames = 0;
-        while (detourEngine.isSurfaceTransitionInProgress() && outReplayFrames < 400) {
-            const auto frameStart = std::chrono::steady_clock::now();
-            stepEngineDesktopOrder(graphicsDevice, detourEngine, detourWorld, 0.016);
-            const auto frameEnd = std::chrono::steady_clock::now();
-            const double frameMs = std::chrono::duration<double, std::milli>(frameEnd - frameStart).count();
-            outWorstFrameMs = std::max(outWorstFrameMs, frameMs);
-            stepEngineDesktopOrder(graphicsDevice, referenceEngine, referenceWorld, 0.016);
-            outReplayFrames += 1;
-        }
+        const auto east80Anchor = engine::voxel::advanceSurfaceAnchorByLocalMeters(
+            shiftWorld.planetGrid, shiftWorld.surfaceAnchor, 80.0, 0.0
+        );
+        engine::world::switchActiveViewMode(shiftWorld, engine::camera::ViewMode::OrbitalGlobe);
+        engine::world::landAtPlanetDirection(shiftWorld, east80Anchor.anchorDirection);
+        shiftEngine.preparePendingSurfaceTransition(shiftWorld);
 
-        std::vector<engine::gpu::GpuSurfaceCellState> refStates;
-        std::vector<engine::gpu::GpuSurfaceCellState> detStates;
-        const bool downloaded =
-            referenceEngine.downloadActiveSurfaceStates(refStates) &&
-            detourEngine.downloadActiveSurfaceStates(detStates);
-        referenceEngine.shutdown();
-        detourEngine.shutdown();
-        if (!downloaded ||
-            detourWorld.activeViewMode != engine::camera::ViewMode::SurfaceVoxels ||
-            std::memcmp(refStates.data(), detStates.data(), refStates.size() * sizeof(engine::gpu::GpuSurfaceCellState)) != 0) {
-            std::fprintf(stderr, "[test-gpu] FAILED (#74 %d steps): replayed surface diverged from reference!\n", detourSteps);
+        std::vector<engine::gpu::GpuSurfaceCellState> shiftedStates;
+        const bool downloaded = shiftEngine.downloadActiveSurfaceStates(shiftedStates);
+        shiftEngine.shutdown();
+        if (!downloaded) {
             return false;
         }
-        return true;
-    };
 
-    double transition320Ms = 0.0, worstFrame320Ms = 0.0;
-    double transition1280Ms = 0.0, worstFrame1280Ms = 0.0;
-    int frames320 = 0, frames1280 = 0;
-    if (!runDetourTimingScenario(320, transition320Ms, worstFrame320Ms, frames320) ||
-        !runDetourTimingScenario(1280, transition1280Ms, worstFrame1280Ms, frames1280)) {
-        return false;
+        const double expectedParentDepth = 0.4375 * 15.0 + 0.5625 * 17.0;
+        const double expectedParentTheta =
+            (0.4375 * 15.0 * static_cast<double>(solidTheta) + 0.5625 * 17.0 * static_cast<double>(moltenTheta)) /
+            expectedParentDepth;
+        const auto expectedEq =
+            material::equilibratePhaseFromEnthalpy(expectedParentTheta, material::MaterialIdentifier::Peridotite);
+        const std::uint32_t expectedMatSlot =
+            material::computeGpuMaterialTableIndex(expectedEq.effectiveMaterialIdentifier);
+
+        const auto& cell32 = shiftedStates[flatSurfaceIndex(0U, 32U, 256U)];
+        const double actualTheta =
+            static_cast<double>(cell32.depthTemperatureProduct) / std::max(static_cast<double>(cell32.fluidDepthMeters), 1.0e-3);
+        const std::uint32_t actualMatSlot = static_cast<std::uint32_t>(std::lround(cell32.gpuMaterialIndex));
+        if (std::abs(actualTheta - expectedParentTheta) > 0.05 ||
+            std::abs(static_cast<double>(cell32.temperatureKelvin) - expectedEq.temperatureKelvin) > 0.05 ||
+            std::abs(static_cast<double>(cell32.solidFraction) - expectedEq.solidFraction) > 1.0e-3 ||
+            actualMatSlot != expectedMatSlot) {
+            std::fprintf(
+                stderr,
+                "[test-gpu] FAILED (#78 parent-shift phase boundary): theta=%.5f (exp %.5f) T=%.3f (exp %.3f) solid=%.5f (exp %.5f) mat=%u (exp %u)\n",
+                actualTheta, expectedParentTheta,
+                cell32.temperatureKelvin, expectedEq.temperatureKelvin,
+                cell32.solidFraction, expectedEq.solidFraction,
+                actualMatSlot, expectedMatSlot
+            );
+            return false;
+        }
     }
 
-    std::printf(
-        "[test-gpu] #74 budgeted replay timings: 320-step (transition=%.2f ms, worstFrame=%.2f ms, frames=%d) | 1280-step (transition=%.2f ms, worstFrame=%.2f ms, frames=%d)\n",
-        transition320Ms, worstFrame320Ms, frames320,
-        transition1280Ms, worstFrame1280Ms, frames1280
-    );
-    // Both 320-step and 1280-step returns stay O(1) bounded (vs 266 ms / 819 ms synchronous stalls before).
-    if (transition320Ms > 80.0 || transition1280Ms > 80.0 ||
-        worstFrame320Ms > 80.0 || worstFrame1280Ms > 80.0 ||
-        frames320 < 10 || frames1280 < 40) {
-        std::fprintf(stderr, "[test-gpu] FAILED (#74): budgeted replay exceeded frame-time bounds!\n");
-        return false;
-    }
     return true;
 }
 

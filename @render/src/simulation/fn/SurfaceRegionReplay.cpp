@@ -21,9 +21,11 @@ void advanceReplayBudgetOnCommandBuffer(
     const std::uint64_t totalEvents = static_cast<std::uint64_t>(persistence.committedSimulationEvents.size());
     std::uint32_t executedThisCall = 0U;
 
-    while (replay.replayEventCursor < totalEvents && executedThisCall < maxReplayEvents) {
-        while (replay.shiftHistoryCursor < replay.replayShifts.size() &&
-               replay.replayShifts[replay.shiftHistoryCursor].eventIndex == replay.replayEventCursor) {
+    // Budget recorded surface shifts alongside simulation events (#74) so arbitrarily long same-epoch
+    // shift histories (evicted sites or queued redirects) never drain unboundedly inside one frame.
+    while (executedThisCall < maxReplayEvents) {
+        if (replay.shiftHistoryCursor < replay.replayShifts.size() &&
+            replay.replayShifts[replay.shiftHistoryCursor].eventIndex <= replay.replayEventCursor) {
             const RecordedSurfaceShift& recordedShift = replay.replayShifts[replay.shiftHistoryCursor];
             dispatchSurfaceShift(
                 commandBuffer,
@@ -33,43 +35,50 @@ void advanceReplayBudgetOnCommandBuffer(
                 recordedShift.planetFallbackState
             );
             ++replay.shiftHistoryCursor;
+            ++executedThisCall;
+            continue;
         }
 
-        const CommittedSimulationEvent& event =
-            persistence.committedSimulationEvents[static_cast<std::size_t>(replay.replayEventCursor)];
-        if (event.isRadiativeCoolingEvent) {
-            dispatchSurfaceRadiativeCoolingPass(commandBuffer, resources, worldState, event.deltaSeconds);
-        } else {
-            dispatchSurfacePhysicsSubsteps(commandBuffer, resources, worldState, event.deltaSeconds);
+        if (replay.replayEventCursor < totalEvents) {
+            const CommittedSimulationEvent& event =
+                persistence.committedSimulationEvents[static_cast<std::size_t>(replay.replayEventCursor)];
+            if (event.isRadiativeCoolingEvent) {
+                dispatchSurfaceRadiativeCoolingPass(commandBuffer, resources, worldState, event.deltaSeconds);
+            } else {
+                dispatchSurfacePhysicsSubsteps(commandBuffer, resources, worldState, event.deltaSeconds);
+            }
+            ++replay.replayEventCursor;
+            ++executedThisCall;
+            continue;
         }
-        ++replay.replayEventCursor;
-        ++executedThisCall;
+
+        break;
     }
 
-    if (replay.replayEventCursor >= totalEvents) {
-        while (replay.shiftHistoryCursor < replay.replayShifts.size() &&
-               replay.replayShifts[replay.shiftHistoryCursor].eventIndex <= totalEvents) {
-            const RecordedSurfaceShift& recordedShift = replay.replayShifts[replay.shiftHistoryCursor];
-            dispatchSurfaceShift(
-                commandBuffer,
-                resources,
-                recordedShift.deltaEastMeters,
-                recordedShift.deltaNorthMeters,
-                recordedShift.planetFallbackState
-            );
-            ++replay.shiftHistoryCursor;
-        }
+    const bool allEventsReplayed = replay.replayEventCursor >= totalEvents;
+    const bool allDueShiftsReplayed =
+        replay.shiftHistoryCursor >= replay.replayShifts.size() ||
+        replay.replayShifts[replay.shiftHistoryCursor].eventIndex > totalEvents;
+
+    if (allEventsReplayed && allDueShiftsReplayed) {
         replay.isActive = false;
         worldState.pendingSurfaceTransition.isReplayInProgress = false;
         worldState.pendingSurfaceTransition.replayProgressFraction = 1.0;
         worldState.activeViewMode = engine::camera::ViewMode::SurfaceVoxels;
     } else {
-        const double totalSpan = static_cast<double>(
-            std::max<std::uint64_t>(1ULL, totalEvents - replay.replayStartEventIndex)
-        );
-        const double completedSpan = static_cast<double>(replay.replayEventCursor - replay.replayStartEventIndex);
+        const std::uint64_t totalEventWork =
+            (totalEvents > replay.replayStartEventIndex) ? (totalEvents - replay.replayStartEventIndex) : 0ULL;
+        const std::uint64_t completedEventWork =
+            (replay.replayEventCursor > replay.replayStartEventIndex)
+                ? (replay.replayEventCursor - replay.replayStartEventIndex)
+                : 0ULL;
+        const std::uint64_t totalWork =
+            std::max<std::uint64_t>(1ULL, totalEventWork + static_cast<std::uint64_t>(replay.replayShifts.size()));
+        const std::uint64_t completedWork =
+            completedEventWork + static_cast<std::uint64_t>(replay.shiftHistoryCursor);
         worldState.pendingSurfaceTransition.isReplayInProgress = true;
-        worldState.pendingSurfaceTransition.replayProgressFraction = std::clamp(completedSpan / totalSpan, 0.0, 0.99);
+        worldState.pendingSurfaceTransition.replayProgressFraction =
+            std::clamp(static_cast<double>(completedWork) / static_cast<double>(totalWork), 0.0, 0.99);
         worldState.activeViewMode = engine::camera::ViewMode::OrbitalGlobe;
     }
 }
@@ -84,7 +93,8 @@ void queueOrCompleteSurfaceReplay(
 ) {
     const std::uint64_t remainingEvents =
         (executedStepCount > replayStartEvent) ? (executedStepCount - replayStartEvent) : 0ULL;
-    if (remainingEvents == 0ULL && shiftsToReplay.empty()) {
+    const std::uint64_t totalWorkItems = remainingEvents + static_cast<std::uint64_t>(shiftsToReplay.size());
+    if (totalWorkItems == 0ULL) {
         worldState.pendingSurfaceTransition.isReplayInProgress = false;
         worldState.pendingSurfaceTransition.replayProgressFraction = 1.0;
         worldState.activeViewMode = engine::camera::ViewMode::SurfaceVoxels;
@@ -100,7 +110,7 @@ void queueOrCompleteSurfaceReplay(
     worldState.pendingSurfaceTransition.replayProgressFraction = 0.0;
     worldState.activeViewMode = engine::camera::ViewMode::OrbitalGlobe;
 
-    if (remainingEvents <= static_cast<std::uint64_t>(persistence.replayStepBudgetPerFrame)) {
+    if (totalWorkItems <= static_cast<std::uint64_t>(persistence.replayStepBudgetPerFrame)) {
         SDL_GPUCommandBuffer* replayCommandBuffer = SDL_AcquireGPUCommandBuffer(resources.gpuDevice);
         advanceReplayBudgetOnCommandBuffer(
             replayCommandBuffer,

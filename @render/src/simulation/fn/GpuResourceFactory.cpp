@@ -57,7 +57,7 @@ bool createSimulationPipelines(
     });
     resources.surfaceFluidShiftPipeline = graphicsDevice.createEmbeddedComputePipeline({
         .resourcePath = "shader/simulation/SurfaceContinuumShift.comp",
-        .readOnlyStorageBufferCount = 1U, .readWriteStorageBufferCount = 2U, .uniformBufferCount = 1U,
+        .readOnlyStorageBufferCount = 2U, .readWriteStorageBufferCount = 2U, .uniformBufferCount = 1U,
         .threadCountX = 8U, .threadCountY = 8U, .threadCountZ = 1U,
     });
     resources.surfaceLedgerAccumulatePipeline = graphicsDevice.createEmbeddedComputePipeline({

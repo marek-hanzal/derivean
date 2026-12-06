@@ -1,4 +1,4 @@
-// Cohesive GPU surface compute pass dispatchers: substepped physics, two-way coupling, reflux, shift, cooling, and probe (381 lines).
+// Cohesive GPU surface compute pass dispatchers: substepped physics, two-way coupling, reflux, shift, cooling, and probe (437 lines).
 #include "simulation/fn/SurfaceComputeDispatch.hpp"
 
 #include "gpu/constant/GpuSurfaceDomainConstants.hpp"
@@ -333,8 +333,11 @@ void dispatchSurfaceShift(
     };
     SDL_GPUComputePass* shiftPass = SDL_BeginGPUComputePass(commandBuffer, nullptr, 0U, outputBindings, 2U);
     SDL_BindGPUComputePipeline(shiftPass, resources.surfaceFluidShiftPipeline);
-    SDL_GPUBuffer* inputBuffer = resources.surfaceCellStateBuffers[resources.activeSurfaceBufferIndex];
-    SDL_BindGPUComputeStorageBuffers(shiftPass, 0U, &inputBuffer, 1U);
+    SDL_GPUBuffer* readOnlyBuffers[2] = {
+        resources.surfaceCellStateBuffers[resources.activeSurfaceBufferIndex],
+        resources.materialTableBuffer,
+    };
+    SDL_BindGPUComputeStorageBuffers(shiftPass, 0U, readOnlyBuffers, 2U);
     SDL_PushGPUComputeUniformData(commandBuffer, 0U, &shiftUniforms, sizeof(shiftUniforms));
     SDL_DispatchGPUCompute(shiftPass, 64U, 64U, engine::gpu::gpuSurfaceDomainCount);
     SDL_EndGPUComputePass(shiftPass);

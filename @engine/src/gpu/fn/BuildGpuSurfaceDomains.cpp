@@ -1,3 +1,4 @@
+// Cohesive multi-domain surface continuum initializer with bounded zero-mean mass/enthalpy normalization (255 lines).
 #include "gpu/fn/BuildGpuInitialBuffers.hpp"
 
 #include "gpu/constant/GpuSurfaceDomainConstants.hpp"
@@ -101,6 +102,8 @@ std::vector<GpuSurfaceCellState> buildGpuInitialSurfaceDomainsFromAnchorConditio
             ? (planetConfiguration.initialTemperatureAnomalyKelvin / 250.0)
             : 0.0;
 
+    std::vector<double> rawEnthalpyAnomalies(gpuSurfaceTotalCellCount, 0.0);
+
     const std::uint32_t totalRowWorkItems = gpuSurfaceDomainCount * gpuSurfaceDomainDimension;
     performanceThreadPool.executeParallelFor(totalRowWorkItems, [&](std::uint32_t rowWorkIndex) {
         const std::uint32_t domainIndex = rowWorkIndex / gpuSurfaceDomainDimension;
@@ -154,37 +157,34 @@ std::vector<GpuSurfaceCellState> buildGpuInitialSurfaceDomainsFromAnchorConditio
             }
 
             const double depthMeters = std::max(referenceDepthMeters * 0.25, referenceDepthMeters + surfaceElevationAnomalyMeters);
-            const double specificEnthalpy = std::clamp(
-                targetMeanEnthalpy + enthalpyAnomalyKelvin,
-                planetConfiguration.minimumTemperatureKelvin,
-                maximumEnthalpy
-            );
-            const auto equilibrium =
-                simulation::material::equilibratePhaseFromEnthalpy(specificEnthalpy, primaryFluidMaterial);
-            const double mobileFraction =
-                simulation::material::computeMobileLiquidFraction(equilibrium.solidFraction);
-            const float gpuMaterialIndex =
-                static_cast<float>(simulation::material::computeGpuMaterialTableIndex(equilibrium.effectiveMaterialIdentifier));
+            const std::size_t cellFlatIndex = baseOffset + eastIndex;
+            rawEnthalpyAnomalies[cellFlatIndex] = enthalpyAnomalyKelvin;
 
-            allDomainStates[baseOffset + eastIndex] = GpuSurfaceCellState{
+            // Store unscaled velocity components temporarily; final momentum and phase equilibrium
+            // are materialized once bounded zero-mean depth and enthalpy are enforced per domain (#78).
+            allDomainStates[cellFlatIndex] = GpuSurfaceCellState{
                 static_cast<float>(depthMeters),
-                static_cast<float>(depthMeters * velocityEastMetersPerSecond * mobileFraction),
-                static_cast<float>(depthMeters * velocityNorthMetersPerSecond * mobileFraction),
-                static_cast<float>(equilibrium.temperatureKelvin),
-                static_cast<float>(depthMeters * specificEnthalpy),
+                static_cast<float>(velocityEastMetersPerSecond),
+                static_cast<float>(velocityNorthMetersPerSecond),
                 0.0f,
                 0.0f,
-                static_cast<float>(equilibrium.solidFraction),
                 0.0f,
-                gpuMaterialIndex,
+                0.0f,
+                0.0f,
+                0.0f,
+                0.0f,
                 0.0f,
                 0.0f,
             };
         }
     });
 
-    // Enforce exact discrete zero-mean sub-grid mass and total enthalpy (sensible + latent) per domain (#78).
-    for (std::uint32_t domainIndex = 0U; domainIndex < gpuSurfaceDomainCount; ++domainIndex) {
+    // Enforce exact discrete zero-mean sub-grid mass and total enthalpy (sensible + latent) per domain
+    // without clipping drift near configured temperature/enthalpy bounds (#78).
+    const double upperHeadroom = std::max(0.0, maximumEnthalpy - targetMeanEnthalpy);
+    const double lowerHeadroom = std::max(0.0, targetMeanEnthalpy - planetConfiguration.minimumTemperatureKelvin);
+
+    performanceThreadPool.executeParallelFor(gpuSurfaceDomainCount, [&](std::uint32_t domainIndex) {
         const std::size_t domainStart = static_cast<std::size_t>(domainIndex) * gpuSurfaceCellsPerDomain;
         const double referenceDepth = static_cast<double>(gpuSurfaceDomainReferenceDepthMeters[domainIndex]);
 
@@ -196,46 +196,58 @@ std::vector<GpuSurfaceCellState> buildGpuInitialSurfaceDomainsFromAnchorConditio
             (depthSum / static_cast<double>(gpuSurfaceCellsPerDomain)) - referenceDepth;
 
         double correctedDepthSum = 0.0;
-        double correctedEnthalpySum = 0.0;
+        double weightedAnomalySum = 0.0;
         for (std::size_t offset = 0U; offset < gpuSurfaceCellsPerDomain; ++offset) {
             GpuSurfaceCellState& cell = allDomainStates[domainStart + offset];
             const double oldDepth = std::max(static_cast<double>(cell.fluidDepthMeters), 0.05);
-            const double oldSpecificEnthalpy = static_cast<double>(cell.depthTemperatureProduct) / oldDepth;
-            const double velocityEast = static_cast<double>(cell.momentumEastMetersSquaredPerSecond) / oldDepth;
-            const double velocityNorth = static_cast<double>(cell.momentumNorthMetersSquaredPerSecond) / oldDepth;
             const double correctedDepth = std::max(referenceDepth * 0.25, oldDepth - meanDepthError);
             cell.fluidDepthMeters = static_cast<float>(correctedDepth);
-            cell.momentumEastMetersSquaredPerSecond = static_cast<float>(correctedDepth * velocityEast);
-            cell.momentumNorthMetersSquaredPerSecond = static_cast<float>(correctedDepth * velocityNorth);
-            cell.depthTemperatureProduct = static_cast<float>(correctedDepth * oldSpecificEnthalpy);
-            correctedDepthSum += correctedDepth;
-            correctedEnthalpySum += correctedDepth * oldSpecificEnthalpy;
+            const double storedDepth = static_cast<double>(cell.fluidDepthMeters);
+            correctedDepthSum += storedDepth;
+            weightedAnomalySum += storedDepth * rawEnthalpyAnomalies[domainStart + offset];
         }
 
-        const double meanEnthalpyError =
-            (correctedDepthSum > 0.0) ? ((correctedEnthalpySum / correctedDepthSum) - targetMeanEnthalpy) : 0.0;
+        const double meanAnomaly = (correctedDepthSum > 0.0) ? (weightedAnomalySum / correctedDepthSum) : 0.0;
+        double maxPositiveDeviation = 0.0;
+        double maxNegativeDeviation = 0.0;
+        for (std::size_t offset = 0U; offset < gpuSurfaceCellsPerDomain; ++offset) {
+            const double centeredDelta = rawEnthalpyAnomalies[domainStart + offset] - meanAnomaly;
+            maxPositiveDeviation = std::max(maxPositiveDeviation, centeredDelta);
+            maxNegativeDeviation = std::max(maxNegativeDeviation, -centeredDelta);
+        }
+
+        double boundedAnomalyScale = 1.0;
+        if (maxPositiveDeviation > 0.0) {
+            boundedAnomalyScale = std::min(boundedAnomalyScale, upperHeadroom / maxPositiveDeviation);
+        }
+        if (maxNegativeDeviation > 0.0) {
+            boundedAnomalyScale = std::min(boundedAnomalyScale, lowerHeadroom / maxNegativeDeviation);
+        }
+
         for (std::size_t offset = 0U; offset < gpuSurfaceCellsPerDomain; ++offset) {
             GpuSurfaceCellState& cell = allDomainStates[domainStart + offset];
-            const double depth = std::max(static_cast<double>(cell.fluidDepthMeters), 0.05);
-            const double currentSpecificEnthalpy = static_cast<double>(cell.depthTemperatureProduct) / depth;
+            const double storedDepth = static_cast<double>(cell.fluidDepthMeters);
+            const double velocityEast = static_cast<double>(cell.momentumEastMetersSquaredPerSecond);
+            const double velocityNorth = static_cast<double>(cell.momentumNorthMetersSquaredPerSecond);
+            const double centeredDelta = rawEnthalpyAnomalies[domainStart + offset] - meanAnomaly;
             const double correctedEnthalpy = std::clamp(
-                currentSpecificEnthalpy - meanEnthalpyError,
+                targetMeanEnthalpy + boundedAnomalyScale * centeredDelta,
                 planetConfiguration.minimumTemperatureKelvin,
                 maximumEnthalpy
             );
             const auto equilibrium =
                 simulation::material::equilibratePhaseFromEnthalpy(correctedEnthalpy, primaryFluidMaterial);
-            cell.depthTemperatureProduct = static_cast<float>(depth * correctedEnthalpy);
+            const double mobileFraction =
+                simulation::material::computeMobileLiquidFraction(equilibrium.solidFraction);
+            cell.momentumEastMetersSquaredPerSecond = static_cast<float>(storedDepth * velocityEast * mobileFraction);
+            cell.momentumNorthMetersSquaredPerSecond = static_cast<float>(storedDepth * velocityNorth * mobileFraction);
+            cell.depthTemperatureProduct = static_cast<float>(storedDepth * correctedEnthalpy);
             cell.temperatureKelvin = static_cast<float>(equilibrium.temperatureKelvin);
             cell.solidFraction = static_cast<float>(equilibrium.solidFraction);
             cell.gpuMaterialIndex =
                 static_cast<float>(simulation::material::computeGpuMaterialTableIndex(equilibrium.effectiveMaterialIdentifier));
-            if (equilibrium.isRheologicallyLocked) {
-                cell.momentumEastMetersSquaredPerSecond = 0.0f;
-                cell.momentumNorthMetersSquaredPerSecond = 0.0f;
-            }
         }
-    }
+    });
 
     return allDomainStates;
 }
