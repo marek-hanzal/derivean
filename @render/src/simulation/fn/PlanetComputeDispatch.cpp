@@ -132,11 +132,14 @@ RadiativeJumpUniforms buildRadiativeJumpUniforms(
         jumpUniforms.interiorConvectionParameters,
         jumpUniforms.interiorPlumeParameters
     );
+    const auto& interior = worldState.planetConfiguration.interiorConfiguration;
     jumpUniforms.surfaceInteriorAnchorState = glm::vec4{
         0.0f,
         0.0f,
-        static_cast<float>(worldState.planetConfiguration.interiorConfiguration.crustSolidusTemperatureKelvin),
-        0.0f,
+        static_cast<float>(interior.crustSolidusTemperatureKelvin),
+        (interior.enableInteriorGeothermalHeat && interior.enableMantleConvectionAndPlumes)
+            ? static_cast<float>(interior.mantleConvectiveReturnDiffusivitySquareMetersPerSecond)
+            : 0.0f,
     };
     return jumpUniforms;
 }
@@ -171,11 +174,12 @@ void dispatchPlanetContinuumStep(
         SDL_GPUStorageBufferReadWriteBinding fluxBinding{resources.planetEdgeFluxBuffer, false};
         SDL_GPUComputePass* fluxPass = SDL_BeginGPUComputePass(commandBuffer, nullptr, 0U, &fluxBinding, 1U);
         SDL_BindGPUComputePipeline(fluxPass, resources.planetEdgeFluxPipeline);
-        SDL_GPUBuffer* readOnlyBuffers[2] = {
+        SDL_GPUBuffer* readOnlyBuffers[3] = {
             resources.planetEdgeBuffer,
             resources.planetCellStateBuffers[resources.activePlanetBufferIndex],
+            resources.planetTopologyBuffer,
         };
-        SDL_BindGPUComputeStorageBuffers(fluxPass, 0U, readOnlyBuffers, 2U);
+        SDL_BindGPUComputeStorageBuffers(fluxPass, 0U, readOnlyBuffers, 3U);
 
         const auto& interior = worldState.planetConfiguration.interiorConfiguration;
         PlanetEdgeFluxUniforms edgeUniforms{};
@@ -187,6 +191,14 @@ void dispatchPlanetContinuumStep(
                 ? static_cast<float>(interior.mantleLateralConvectiveDiffusivitySquareMetersPerSecond)
                 : 0.0f;
         edgeUniforms.stepDeltaSeconds = static_cast<float>(stepDeltaSeconds);
+        edgeUniforms.mantleConvectiveReturnDiffusivitySquareMetersPerSecond =
+            (interior.enableInteriorGeothermalHeat && interior.enableMantleConvectionAndPlumes)
+                ? static_cast<float>(interior.mantleConvectiveReturnDiffusivitySquareMetersPerSecond)
+                : 0.0f;
+        edgeUniforms.initialMantlePotentialTemperatureKelvin =
+            static_cast<float>(interior.initialMantlePotentialTemperatureKelvin);
+        edgeUniforms.crustSolidusTemperatureKelvin =
+            static_cast<float>(interior.crustSolidusTemperatureKelvin);
         SDL_PushGPUComputeUniformData(commandBuffer, 0U, &edgeUniforms, sizeof(edgeUniforms));
         SDL_DispatchGPUCompute(fluxPass, (resources.planetEdgeCount + 63U) / 64U, 1U, 1U);
         SDL_EndGPUComputePass(fluxPass);

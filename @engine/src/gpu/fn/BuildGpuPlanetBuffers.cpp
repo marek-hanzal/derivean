@@ -31,7 +31,8 @@ std::vector<GpuPlanetEdgeGeometry> buildGpuPlanetEdgeGeometry(
 
 std::vector<GpuPlanetCellTopology> buildGpuPlanetCellTopology(
     const simulation::sphere::VoronoiSphereGrid& planetGrid,
-    const simulation::planet::PlanetConfiguration& planetConfiguration
+    const simulation::planet::PlanetConfiguration& planetConfiguration,
+    const simulation::planet::PlanetState& initialPlanetState
 ) {
     std::vector<GpuPlanetCellTopology> topologies;
     topologies.resize(planetGrid.totalCellCount);
@@ -40,6 +41,10 @@ std::vector<GpuPlanetCellTopology> buildGpuPlanetCellTopology(
         const auto& incidentEdges = planetGrid.cellIncidentEdgeIndices[cellIndex];
         const auto& incidentSigns = planetGrid.cellIncidentEdgeSigns[cellIndex];
         const std::uint8_t vertexCount = planetGrid.cellPolygonVertexCounts[cellIndex];
+        const float convectivePotential =
+            (cellIndex < initialPlanetState.mantleConvectivePotentialKelvin.size())
+                ? static_cast<float>(initialPlanetState.mantleConvectivePotentialKelvin[cellIndex])
+                : 0.0f;
 
         topologies[cellIndex] = GpuPlanetCellTopology{
             static_cast<float>(direction.coordinateX),
@@ -49,7 +54,7 @@ std::vector<GpuPlanetCellTopology> buildGpuPlanetCellTopology(
             static_cast<float>(planetGrid.cellAreasSquareMeters[cellIndex]),
             static_cast<float>(planetConfiguration.referenceFluidDepthMeters),
             static_cast<float>(vertexCount),
-            0.0f,
+            convectivePotential,
             incidentEdges[0],
             incidentEdges[1],
             incidentEdges[2],

@@ -45,9 +45,10 @@ struct PlanetState {
     std::vector<double> incomingShortwaveFluxWattsPerSquareMeter;
     std::vector<double> cumulativeAbsorbedSolarDepthTemperature;
 
-    // Slice 4.1: Per-cell deep interior mantle reservoir (zero-origin delta T for exact 60 Hz & deep-time conservation)
-    // and conductive/convective lithosphere thickness + geothermal heat flux.
+    // Slice 4.1 + 4.2: Per-cell deep interior mantle reservoir (zero-origin delta T for exact 60 Hz & deep-time conservation),
+    // zero-mean convective upwelling potential (deep-mantle return flow), and conductive/convective lithosphere thickness + geothermal flux.
     std::vector<double> mantleTemperatureDeltaKelvin;
+    std::vector<double> mantleConvectivePotentialKelvin;
     std::vector<double> crustThicknessMeters;
     std::vector<double> basalGeothermalFluxWattsPerSquareMeter;
     std::vector<double> cumulativeRadiogenicMantleDeltaKelvin;

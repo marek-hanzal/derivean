@@ -90,7 +90,10 @@ void advancePlanetRadiativeJump(
     const bool applyLateralMantleDiffusion =
         applyInteriorGeothermal &&
         interiorConfig.enableMantleConvectionAndPlumes &&
-        interiorConfig.mantleLateralConvectiveDiffusivitySquareMetersPerSecond > 0.0;
+        (interiorConfig.mantleLateralConvectiveDiffusivitySquareMetersPerSecond > 0.0 ||
+         interiorConfig.mantleConvectiveReturnDiffusivitySquareMetersPerSecond > 0.0);
+    const bool hasConvectivePotentials =
+        state.mantleConvectivePotentialKelvin.size() >= grid.totalCellCount;
 
     // Advance via canonical deterministic macro-step quanta (<= 1/12 year seasonal steps for deep time,
     // <= 6 h diurnal steps for <= 1 d) so 1x(+10y) == 10x(+1y) and orbital time-warp are bit-identical (#80, #83).
@@ -120,6 +123,8 @@ void advancePlanetRadiativeJump(
                     interiorConfig,
                     state.mantleTemperatureDeltaKelvin[firstIndex],
                     state.mantleTemperatureDeltaKelvin[secondIndex],
+                    hasConvectivePotentials ? state.mantleConvectivePotentialKelvin[firstIndex] : 0.0,
+                    hasConvectivePotentials ? state.mantleConvectivePotentialKelvin[secondIndex] : 0.0,
                     edge.edgeLengthMeters,
                     edge.centerDistanceMeters,
                     minIncidentArea,

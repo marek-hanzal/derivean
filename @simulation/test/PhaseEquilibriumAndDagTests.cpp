@@ -134,11 +134,12 @@ void testSlice2PhaseEquilibriumLatentHeatAndSolidification() {
         "Slice 2 (#77): 3-regime latent-heat radiative cooling is semigroup-exact across Liquid->Mush->Solid (< 1e-6 K)"
     );
 
-    // 4. Full planetary solidification: +1y jump solidifies magma ocean below 1400 K, locks Peridotite crust,
+    // 4. Full planetary solidification: +1y jump solidifies a non-plume magma ocean below 1400 K, locks Peridotite crust,
     //    arrests all continuum flow to 0.0 m/s, and conserves total mass & total enthalpy (sensible + latent) to < 1e-13.
     planet::PlanetConfiguration configuration{};
     configuration.targetCellSpacingKilometers = 440.0;
     configuration.enableRadiativeCoolingToSpace = true;
+    configuration.interiorConfiguration.enableMantleConvectionAndPlumes = false;
     configuration.randomSeed = 77ULL;
     const sphere::VoronoiSphereGrid grid = sphere::buildVoronoiSphereGrid(
         configuration.targetCellSpacingKilometers, configuration.planetRadiusMeters, 8U

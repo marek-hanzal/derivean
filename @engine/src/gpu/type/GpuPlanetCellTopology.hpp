@@ -14,7 +14,7 @@ struct GpuPlanetCellTopology {
     float areaSquareMeters = 0.0f;
     float referenceDepthMeters = 2000.0f;
     float incidentEdgeCount = 6.0f;
-    float paddingTopology = 0.0f;
+    float mantleConvectivePotentialKelvin = 0.0f;
 
     std::uint32_t incidentEdgeIndex0 = 0U;
     std::uint32_t incidentEdgeIndex1 = 0U;

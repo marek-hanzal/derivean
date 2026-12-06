@@ -72,9 +72,14 @@ void executeSingleContinuumSubstep(
     const bool applyLateralMantleDiffusion =
         configuration.interiorConfiguration.enableInteriorGeothermalHeat &&
         configuration.interiorConfiguration.enableMantleConvectionAndPlumes &&
-        configuration.interiorConfiguration.mantleLateralConvectiveDiffusivitySquareMetersPerSecond > 0.0 &&
+        (configuration.interiorConfiguration.mantleLateralConvectiveDiffusivitySquareMetersPerSecond > 0.0 ||
+         configuration.interiorConfiguration.mantleConvectiveReturnDiffusivitySquareMetersPerSecond > 0.0) &&
         state.mantleTemperatureDeltaKelvin.size() >= cellCount;
     const double* mantleDeltas = applyLateralMantleDiffusion ? state.mantleTemperatureDeltaKelvin.data() : nullptr;
+    const double* mantleConvectivePotentials =
+        (applyLateralMantleDiffusion && state.mantleConvectivePotentialKelvin.size() >= cellCount)
+            ? state.mantleConvectivePotentialKelvin.data()
+            : nullptr;
     double* mantleFluxAccumulator = state.scratchMantleFluxAccumulator.data();
 
     const double* depths = state.fluidDepthMeters.data();
@@ -105,6 +110,8 @@ void executeSingleContinuumSubstep(
                 configuration.interiorConfiguration,
                 mantleDeltas[firstIndex],
                 mantleDeltas[secondIndex],
+                mantleConvectivePotentials != nullptr ? mantleConvectivePotentials[firstIndex] : 0.0,
+                mantleConvectivePotentials != nullptr ? mantleConvectivePotentials[secondIndex] : 0.0,
                 edge.edgeLengthMeters,
                 edge.centerDistanceMeters,
                 minIncidentArea,

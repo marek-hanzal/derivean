@@ -1,4 +1,5 @@
-// Cohesive Bulk Silicate Earth deep interior heat engine: 4-isotope radiogenic integral, mantle plumes/heat-pipe, Stefan crust growth, and two-reservoir exchange (407 lines).
+// Cohesive Bulk Silicate Earth deep interior heat engine: 4-isotope radiogenic integral, mantle plumes/heat-pipe,
+// buoyant convective return flow, continuous Stefan crust growth/erosion (Wright omega), and two-reservoir exchange (481 lines).
 #include "interior/fn/InteriorThermalEngine.hpp"
 
 #include "material/fn/PhaseEquilibrium.hpp"
@@ -34,6 +35,21 @@ double computeOneMinusExpMinusX(double x) noexcept {
         return x * (1.0 - x * (0.5 - x * (1.0 / 6.0)));
     }
     return -std::expm1(-x);
+}
+
+// Solves w + ln(w) = r (Wright omega function, w > 0) for semigroup-exact Stefan basal thermal erosion.
+double solveWrightOmega(double r) noexcept {
+    if (r < -30.0) {
+        return 0.0;
+    }
+    double w = (r < -1.0) ? std::exp(r) : std::max(r - std::log(std::max(r, 1.0)), 0.1);
+    for (int iteration = 0; iteration < 6; ++iteration) {
+        const double safeW = std::max(w, 1.0e-30);
+        const double f = safeW + std::log(safeW) - r;
+        const double fp = 1.0 + 1.0 / safeW;
+        w = std::max(safeW - f / fp, 1.0e-30);
+    }
+    return w;
 }
 
 } // namespace
@@ -156,27 +172,57 @@ double computeLateralMantleEdgeHeatFlux(
     const PlanetInteriorConfiguration& configuration,
     double firstMantleTemperatureDeltaKelvin,
     double secondMantleTemperatureDeltaKelvin,
+    double firstConvectivePotentialKelvin,
+    double secondConvectivePotentialKelvin,
     double edgeLengthMeters,
     double centerDistanceMeters,
     double minimumIncidentCellAreaSquareMeters,
     double deltaSeconds
 ) noexcept {
+    const double thermalDiffusivity =
+        std::max(0.0, configuration.mantleLateralConvectiveDiffusivitySquareMetersPerSecond);
+    const double returnDiffusivity =
+        std::max(0.0, configuration.mantleConvectiveReturnDiffusivitySquareMetersPerSecond);
+    const double totalDiffusivity = thermalDiffusivity + returnDiffusivity;
     if (!configuration.enableInteriorGeothermalHeat ||
         !configuration.enableMantleConvectionAndPlumes ||
-        configuration.mantleLateralConvectiveDiffusivitySquareMetersPerSecond <= 0.0 ||
+        totalDiffusivity <= 0.0 ||
         edgeLengthMeters <= 0.0 || centerDistanceMeters <= 0.0 || deltaSeconds <= 0.0) {
         return 0.0;
     }
     const double geometricFactor = edgeLengthMeters / std::max(centerDistanceMeters, 1.0);
-    double effectiveDiffusivity = configuration.mantleLateralConvectiveDiffusivitySquareMetersPerSecond;
-    // Symmetric per-edge explicit stability limit (guarantees discrete maximum principle for any dt).
+    double stabilityScale = 1.0;
+    // Symmetric per-edge explicit stability limit applied proportionally to (diffusion + return flow).
     if (minimumIncidentCellAreaSquareMeters > 0.0) {
         const double maxStableDiffusivity =
             (0.18 * minimumIncidentCellAreaSquareMeters) / (6.0 * geometricFactor * deltaSeconds);
-        effectiveDiffusivity = std::min(effectiveDiffusivity, maxStableDiffusivity);
+        if (totalDiffusivity > maxStableDiffusivity) {
+            stabilityScale = maxStableDiffusivity / totalDiffusivity;
+        }
     }
-    return effectiveDiffusivity * geometricFactor *
-           (firstMantleTemperatureDeltaKelvin - secondMantleTemperatureDeltaKelvin);
+    const double effectiveThermalDiffusivity = thermalDiffusivity * stabilityScale;
+    const double effectiveReturnDiffusivity = returnDiffusivity * stabilityScale;
+
+    // Symmetric vigor attenuation in [0, 1] tapers convective return flow smoothly as the mantle
+    // cools toward the silicate solidus while preserving exact antisymmetry J_ij = -J_ji.
+    const double meanEdgeMantleTemperature =
+        configuration.initialMantlePotentialTemperatureKelvin +
+        0.5 * (firstMantleTemperatureDeltaKelvin + secondMantleTemperatureDeltaKelvin);
+    const double superSolidusSpan = std::max(
+        configuration.initialMantlePotentialTemperatureKelvin - configuration.crustSolidusTemperatureKelvin,
+        1.0
+    );
+    const double vigorScale = std::clamp(
+        (meanEdgeMantleTemperature - configuration.crustSolidusTemperatureKelvin) / superSolidusSpan,
+        0.0,
+        1.0
+    );
+    const double thermalGradient = firstMantleTemperatureDeltaKelvin - secondMantleTemperatureDeltaKelvin;
+    const double ambientGradient =
+        (firstMantleTemperatureDeltaKelvin - vigorScale * firstConvectivePotentialKelvin) -
+        (secondMantleTemperatureDeltaKelvin - vigorScale * secondConvectivePotentialKelvin);
+    return geometricFactor *
+           (effectiveThermalDiffusivity * thermalGradient + effectiveReturnDiffusivity * ambientGradient);
 }
 
 double computeConvectiveEquilibriumCrustThicknessMeters(
@@ -269,21 +315,49 @@ double advanceCrustThicknessMeters(
             activeHeatPipeFlux,
         1.0e-5
     );
+    // Unclamped total equilibrium thermal thickness D_eq = k * dT / q_basal > 0 (never singular at d_eq = 0).
+    const double rawEquilibriumTotalThickness = std::clamp(
+        (configuration.crustThermalConductivityWattsPerMeterKelvin * temperatureContrast) / activeTotalFlux,
+        1.0e-3,
+        configuration.maximumLithosphereThicknessMeters + boundaryLayerThickness
+    );
     const double equilibriumThickness = std::clamp(
-        (configuration.crustThermalConductivityWattsPerMeterKelvin * temperatureContrast) / activeTotalFlux -
-            boundaryLayerThickness,
+        rawEquilibriumTotalThickness - boundaryLayerThickness,
         0.0,
         configuration.maximumLithosphereThicknessMeters
     );
-    const double equilibriumSquared = equilibriumThickness * equilibriumThickness;
-    if (equilibriumSquared <= 1.0e-6) {
-        return std::sqrt(std::max(0.0, currentSquared - twoKappaDt));
+    if (clampedCrust < equilibriumThickness) {
+        // Growth branch: semigroup-exact Stefan half-space cooling ODE in u = d^2 toward u_eq.
+        const double equilibriumSquared = equilibriumThickness * equilibriumThickness;
+        const double relaxationArgument = twoKappaDt / equilibriumSquared;
+        const double relaxationFactor = computeOneMinusExpMinusX(relaxationArgument);
+        const double updatedSquared =
+            std::max(0.0, currentSquared + (equilibriumSquared - currentSquared) * relaxationFactor);
+        return std::clamp(std::sqrt(updatedSquared), 0.0, configuration.maximumLithosphereThicknessMeters);
     }
-    const double relaxationArgument = twoKappaDt / equilibriumSquared;
-    const double relaxationFactor = computeOneMinusExpMinusX(relaxationArgument);
-    const double updatedSquared =
-        std::max(0.0, currentSquared + (equilibriumSquared - currentSquared) * relaxationFactor);
-    return std::clamp(std::sqrt(updatedSquared), 0.0, configuration.maximumLithosphereThicknessMeters);
+    if (clampedCrust > equilibriumThickness) {
+        // Basal thermal erosion branch: exact semigroup-invariant solution of dD/dt = -kappa * (1/D_eq - 1/D)
+        // with D = d + boundaryLayerThickness > D_eq. Smooth C^inf across d_eq = 0 (D_eq == boundaryLayerThickness)
+        // with physically bounded melting rate <= kappa / D_eq.
+        const double currentTotalThickness = clampedCrust + boundaryLayerThickness;
+        const double initialExcessRatio =
+            (currentTotalThickness - rawEquilibriumTotalThickness) / rawEquilibriumTotalThickness;
+        if (initialExcessRatio <= 1.0e-12) {
+            return equilibriumThickness;
+        }
+        const double decayArgument =
+            (configuration.crustThermalDiffusivitySquareMetersPerSecond * deltaSeconds) /
+            (rawEquilibriumTotalThickness * rawEquilibriumTotalThickness);
+        const double rhs = initialExcessRatio + std::log(initialExcessRatio) - decayArgument;
+        const double updatedExcessRatio = solveWrightOmega(rhs);
+        const double updatedTotalThickness = rawEquilibriumTotalThickness * (1.0 + updatedExcessRatio);
+        return std::clamp(
+            updatedTotalThickness - boundaryLayerThickness,
+            0.0,
+            configuration.maximumLithosphereThicknessMeters
+        );
+    }
+    return clampedCrust;
 }
 
 double computeInstantaneousGeothermalFluxWattsPerSquareMeter(

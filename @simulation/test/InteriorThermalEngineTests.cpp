@@ -1,4 +1,4 @@
-// Cohesive CPU FP64 unit tests for Slice 4.1 (#93) radiogenic/crust engine & Slice 4.2 (#94) mantle plumes, lateral diffusion, and remelting (377 lines).
+// Cohesive CPU FP64 unit tests for Slice 4.1 (#93) radiogenic/crust engine & Slice 4.2 (#94) multi-kyr plumes, return flow, diffusion, remelting, and d_eq=0 continuity (514 lines).
 #include "interior/fn/InteriorThermalEngine.hpp"
 #include "material/fn/MaterialCatalog.hpp"
 #include "planet/fn/AdvancePlanetContinuum.hpp"
@@ -255,6 +255,7 @@ int runInteriorThermalEngineTests() {
         diffConfig.interiorConfiguration.crustThermalConductivityWattsPerMeterKelvin = 0.0;
         diffConfig.interiorConfiguration.plumeHeatPipeReferenceConductanceWattsPerSquareMeterKelvin = 0.0;
         diffConfig.interiorConfiguration.mantleLateralConvectiveDiffusivitySquareMetersPerSecond = 250.0;
+        diffConfig.interiorConfiguration.mantleConvectiveReturnDiffusivitySquareMetersPerSecond = 0.0;
 
         const sphere::VoronoiSphereGrid grid = sphere::buildVoronoiSphereGrid(
             diffConfig.targetCellSpacingKilometers, diffConfig.planetRadiusMeters, diffConfig.lloydRelaxationIterations
@@ -382,6 +383,128 @@ int runInteriorThermalEngineTests() {
         failures += checkInteriorCondition(
             waterCrustOk,
             "Slice 4.1 (#93 review): Liquid 280 K Water preserves 20 m silicate crust at zero flux and thickens it (> 30 m) over 2250 K mantle"
+        );
+    }
+
+    // 8. Regression (#94 review P1 #1): Production seed 42 sustains partially molten, glowing (> 1400 K),
+    //    thin-crust (< 5 m) hotspots at the same plume cores across +10y -> +100y -> +500y -> +2,000y
+    //    while distant cold regions thicken (> 300 m) with exact energy closure (< 1e-13).
+    {
+        planet::PlanetConfiguration prodConfig{};
+        prodConfig.targetCellSpacingKilometers = 440.0;
+        prodConfig.lloydRelaxationIterations = 8U;
+        prodConfig.randomSeed = 42ULL;
+        const sphere::VoronoiSphereGrid grid = sphere::buildVoronoiSphereGrid(
+            prodConfig.targetCellSpacingKilometers, prodConfig.planetRadiusMeters, prodConfig.lloydRelaxationIterations
+        );
+        planet::PlanetState state = planet::initializePlanetState(grid, prodConfig);
+
+        // Locate the hottest initial plume core and coldest initial background cell.
+        std::uint32_t peakPlumeCell = 0U;
+        std::uint32_t coldCell = 0U;
+        for (std::uint32_t i = 1U; i < grid.totalCellCount; ++i) {
+            if (state.mantleTemperatureDeltaKelvin[i] > state.mantleTemperatureDeltaKelvin[peakPlumeCell]) {
+                peakPlumeCell = i;
+            }
+            if (state.mantleTemperatureDeltaKelvin[i] < state.mantleTemperatureDeltaKelvin[coldCell]) {
+                coldCell = i;
+            }
+        }
+
+        const double targetYears[4] = {10.0, 100.0, 500.0, 2000.0};
+        double elapsedYears = 0.0;
+        bool allHorizonsPersistent = true;
+        double finalDrift = 0.0;
+        for (double targetYear : targetYears) {
+            planet::advancePlanetRadiativeJump(grid, prodConfig, state, (targetYear - elapsedYears) * kSecondsPerYear);
+            elapsedYears = targetYear;
+            const planet::PlanetDiagnostics diag = planet::computePlanetDiagnostics(grid, prodConfig, state);
+            finalDrift = std::abs(diag.relativeEnergyBudgetDrift);
+            const bool hotspotAlive =
+                state.temperatureKelvin[peakPlumeCell] > 1400.0 &&
+                state.solidFraction[peakPlumeCell] < 0.999 &&
+                state.crustThicknessMeters[peakPlumeCell] < 5.0;
+            const bool coldRegionSolid =
+                state.temperatureKelvin[coldCell] < 600.0 &&
+                state.solidFraction[coldCell] >= 0.999 &&
+                state.crustThicknessMeters[coldCell] > 20.0;
+            if (!hotspotAlive || !coldRegionSolid || finalDrift >= 1.0e-13) {
+                std::fprintf(
+                    stderr,
+                    "  [diag #94 multi-kyr CPU y=%.0f] plume(T=%.1f sf=%.3f crust=%.2f Tm=%.1f) cold(T=%.1f sf=%.3f crust=%.1f) drift=%.2e\n",
+                    targetYear,
+                    state.temperatureKelvin[peakPlumeCell], state.solidFraction[peakPlumeCell],
+                    state.crustThicknessMeters[peakPlumeCell],
+                    prodConfig.interiorConfiguration.initialMantlePotentialTemperatureKelvin + state.mantleTemperatureDeltaKelvin[peakPlumeCell],
+                    state.temperatureKelvin[coldCell], state.solidFraction[coldCell], state.crustThicknessMeters[coldCell],
+                    finalDrift
+                );
+                allHorizonsPersistent = false;
+            }
+        }
+        const bool coldThickenedAt2ky = state.crustThicknessMeters[coldCell] > 300.0;
+        failures += checkInteriorCondition(
+            allHorizonsPersistent && coldThickenedAt2ky,
+            "Slice 4.2 (#94 review P1 #1): Production seed 42 sustains partially molten thin-crust hotspots across +10/+100/+500/+2000y with < 1e-13 closure"
+        );
+    }
+
+    // 9. Regression (#94 review P1 #2): Crustal basal thermal erosion must be continuous and rate-bounded
+    //    across the exact d_eq = 0 boundary (no discontinuous jump when equilibrium thickness crosses zero).
+    {
+        const interior::PlanetInteriorConfiguration cfg{};
+        constexpr double kMonthSeconds = (365.25 * 86400.0) / 12.0;
+        constexpr double kSurfaceTempK = 1100.0;
+        constexpr double kInitialCrustMeters = 100.0;
+
+        // Binary-search exact mantle temperature where active equilibrium thickness hits 0 m at d = 100 m.
+        auto computeActiveEqMeters = [&](double mantleTempK) {
+            const double dT = std::max(mantleTempK - kSurfaceTempK, 1.0);
+            const double bl = interior::computeEffectiveBoundaryLayerThicknessMeters(cfg, mantleTempK);
+            const double qPipe =
+                interior::computePlumeHeatPipeConductanceWattsPerSquareMeterKelvin(cfg, mantleTempK, kInitialCrustMeters) * dT;
+            const double qConv =
+                cfg.convectiveReferenceHeatFluxWattsPerSquareMeter *
+                std::pow(dT / (cfg.convectiveReferenceTemperatureKelvin - 300.0), cfg.convectiveNusseltExponent);
+            return (cfg.crustThermalConductivityWattsPerMeterKelvin * dT) / (qConv + qPipe) - bl;
+        };
+        double tLow = cfg.plumeHeatPipeThresholdTemperatureKelvin;
+        double tHigh = cfg.plumeHeatPipeThresholdTemperatureKelvin + 40.0;
+        for (int iter = 0; iter < 50; ++iter) {
+            const double tMid = 0.5 * (tLow + tHigh);
+            if (computeActiveEqMeters(tMid) > 0.0) {
+                tLow = tMid;
+            } else {
+                tHigh = tMid;
+            }
+        }
+        const double tBelowZeroEq = tLow - 1.0e-3;  // d_eq slightly > 0
+        const double tAboveZeroEq = tHigh + 1.0e-3; // d_eq clamped to 0
+
+        const double crustBelow = interior::advanceCrustThicknessMeters(
+            cfg, kInitialCrustMeters, tBelowZeroEq, kSurfaceTempK, 1.0, kMonthSeconds
+        );
+        const double crustAbove = interior::advanceCrustThicknessMeters(
+            cfg, kInitialCrustMeters, tAboveZeroEq, kSurfaceTempK, 1.0, kMonthSeconds
+        );
+        const bool continuousAcrossZeroEq =
+            computeActiveEqMeters(tBelowZeroEq) > 0.0 &&
+            computeActiveEqMeters(tAboveZeroEq) < 0.0 &&
+            crustBelow > 99.0 && crustBelow < 100.0 &&
+            crustAbove > 99.0 && crustAbove < 100.0 &&
+            crustAbove <= crustBelow &&
+            std::abs(crustBelow - crustAbove) < 1.0e-2;
+        if (!continuousAcrossZeroEq) {
+            std::fprintf(
+                stderr,
+                "  [diag #94 P1 #2 CPU] tBelow=%.6f (d_eq=%.4f -> d=%.6f m) | tAbove=%.6f (d_eq=%.4f -> d=%.6f m)\n",
+                tBelowZeroEq, computeActiveEqMeters(tBelowZeroEq), crustBelow,
+                tAboveZeroEq, computeActiveEqMeters(tAboveZeroEq), crustAbove
+            );
+        }
+        failures += checkInteriorCondition(
+            continuousAcrossZeroEq,
+            "Slice 4.2 (#94 review P1 #2): Basal crust erosion is smooth, monotonic, and rate-bounded across d_eq = 0"
         );
     }
 

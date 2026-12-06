@@ -50,11 +50,14 @@ double computePlumeHeatPipeConductanceWattsPerSquareMeterKelvin(
 ) noexcept;
 
 // Returns antisymmetric orthogonal Voronoi-Delaunay lateral mantle heat flux [K * m^2 / s]
-// from cell 1 to cell 2 with symmetric diffusion stability clamping (Schubert et al. 2001).
+// from cell 1 to cell 2 combining thermal diffusion and deep-mantle buoyant convective return flow
+// with proportional explicit stability clamping (Schubert et al. 2001; Sleep 1990).
 double computeLateralMantleEdgeHeatFlux(
     const PlanetInteriorConfiguration& configuration,
     double firstMantleTemperatureDeltaKelvin,
     double secondMantleTemperatureDeltaKelvin,
+    double firstConvectivePotentialKelvin,
+    double secondConvectivePotentialKelvin,
     double edgeLengthMeters,
     double centerDistanceMeters,
     double minimumIncidentCellAreaSquareMeters,

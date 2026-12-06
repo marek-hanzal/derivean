@@ -4,6 +4,7 @@
 #include "material/fn/PhaseEquilibrium.hpp"
 #include "material/type/MaterialIdentifier.hpp"
 #include "math/fn/Vector3DoubleOperations.hpp"
+#include "planet/fn/InitializePlanetState.hpp"
 #include "planet/fn/InspectPlanetState.hpp"
 #include "world/fn/SimulationWorldFunctions.hpp"
 
@@ -19,7 +20,11 @@ bool verifyPhaseTransitionAndSolidification77(const render::device::GraphicsDevi
     using derivean::simulation::material::computeGpuMaterialTableIndex;
     using derivean::simulation::material::makeMoltenMaterial;
 
+    // Isolate Slice 2 global radiative solidification from Slice 4.2 persistent volcanic plumes.
     engine::world::SimulationWorldState world = engine::world::createInitialSimulationWorld(77ULL);
+    world.planetConfiguration.interiorConfiguration.enableMantleConvectionAndPlumes = false;
+    world.initialPlanetState = simulation::planet::initializePlanetState(world.planetGrid, world.planetConfiguration);
+    world.currentPlanetState = world.initialPlanetState;
     engine::world::switchActiveViewMode(world, engine::camera::ViewMode::SurfaceVoxels);
 
     render::simulation::GpuSimulationEngine engine;

@@ -22,7 +22,7 @@ bool createSimulationPipelines(
 ) {
     resources.planetEdgeFluxPipeline = graphicsDevice.createEmbeddedComputePipeline({
         .resourcePath = "shader/simulation/PlanetContinuumEdgeFlux.comp",
-        .readOnlyStorageBufferCount = 2U, .readWriteStorageBufferCount = 1U, .uniformBufferCount = 1U,
+        .readOnlyStorageBufferCount = 3U, .readWriteStorageBufferCount = 1U, .uniformBufferCount = 1U,
         .threadCountX = 64U, .threadCountY = 1U, .threadCountZ = 1U,
     });
     resources.planetCellUpdatePipeline = graphicsDevice.createEmbeddedComputePipeline({
@@ -98,7 +98,9 @@ bool initializeGpuSimulationResources(
 
     const auto materialTable = engine::gpu::buildGpuMaterialParametersTable(worldState.planetConfiguration);
     const auto edgeGeometry = engine::gpu::buildGpuPlanetEdgeGeometry(worldState.planetGrid);
-    const auto cellTopology = engine::gpu::buildGpuPlanetCellTopology(worldState.planetGrid, worldState.planetConfiguration);
+    const auto cellTopology = engine::gpu::buildGpuPlanetCellTopology(
+        worldState.planetGrid, worldState.planetConfiguration, worldState.initialPlanetState
+    );
     const auto initialPlanetStates = engine::gpu::buildGpuPlanetInitialCellStates(worldState.initialPlanetState);
     const auto globeVertices = engine::gpu::buildGpuPlanetGlobeVertices(worldState.planetGrid);
     const auto initialSurfaceStates = engine::gpu::buildGpuInitialSurfaceDomains(

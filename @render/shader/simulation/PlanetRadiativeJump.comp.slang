@@ -152,7 +152,8 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
     float mantleDeltaLow = cellState.interiorThermalState.y;
     const uint interiorFlags = uint(uniforms.interiorConvectionParameters.w + 0.5);
     const bool applyLateralDiffusion =
-        ((interiorFlags & 1u) != 0u) && ((interiorFlags & 4u) != 0u) && (uniforms.interiorPlumeParameters.w > 0.0);
+        ((interiorFlags & 1u) != 0u) && ((interiorFlags & 4u) != 0u) &&
+        (uniforms.interiorPlumeParameters.w > 0.0 || uniforms.surfaceInteriorAnchorState.w > 0.0);
     if (applyLateralDiffusion) {
         const PlanetCellTopology topology = planetTopology[cellIndex];
         const uint edgeIndices[6] = {
@@ -177,16 +178,20 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
             const PlanetEdgeGeometry edge = planetEdges[edgeIndices[slotIndex]];
             const PlanetCellState firstState = planetCellStatesInput[edge.firstCellIndex];
             const PlanetCellState secondState = planetCellStatesInput[edge.secondCellIndex];
+            const PlanetCellTopology firstTopology = planetTopology[edge.firstCellIndex];
+            const PlanetCellTopology secondTopology = planetTopology[edge.secondCellIndex];
             const float firstMantleDelta = firstState.interiorThermalState.x + firstState.interiorThermalState.y;
             const float secondMantleDelta = secondState.interiorThermalState.x + secondState.interiorThermalState.y;
-            const float minIncidentArea = min(
-                planetTopology[edge.firstCellIndex].areaAndCounts.x,
-                planetTopology[edge.secondCellIndex].areaAndCounts.x
-            );
+            const float minIncidentArea = min(firstTopology.areaAndCounts.x, secondTopology.areaAndCounts.x);
             const float edgeFlux = computeLateralMantleEdgeHeatFluxGpu(
                 uniforms.interiorPlumeParameters.w,
+                uniforms.surfaceInteriorAnchorState.w,
+                uniforms.interiorReservoirParameters.x,
+                uniforms.surfaceInteriorAnchorState.z,
                 firstMantleDelta,
                 secondMantleDelta,
+                firstTopology.areaAndCounts.w,
+                secondTopology.areaAndCounts.w,
                 edge.edgeLengthMeters,
                 edge.centerDistanceMeters,
                 minIncidentArea,

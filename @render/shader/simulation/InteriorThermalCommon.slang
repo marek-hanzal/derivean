@@ -1,7 +1,7 @@
 #pragma once
 // Cohesive Slice 4.1 + 4.2 deep interior mantle reservoir, 4-isotope radiogenic heating, buoyant plumes/heat-pipe,
-// lateral SCVT diffusion, and Stefan crustal growth in 48-bit double-single precision (286 lines).
-// References: Turcotte & Schubert (2014); Korenaga (2008); Dye (2012); Morgan (1971); Sleep (1990); Schubert et al. (2001); Moore & Webb (2013).
+// lateral SCVT convective return flow & diffusion, and continuous Stefan growth/erosion in 48-bit double-single precision (352 lines).
+// References: Turcotte & Schubert (2014); Korenaga (2008); Dye (2012); Morgan (1971); Sleep (1990); Schubert et al. (2001); Moore & Webb (2013); Corless & Jeffrey (2002).
 #include "simulation/PhaseEquilibriumCommon.slang"
 
 float computeOneMinusExpMinusXGpu(float x) {
@@ -12,6 +12,22 @@ float computeOneMinusExpMinusXGpu(float x) {
         return x * (1.0 - x * (0.5 - x * (1.0 / 6.0)));
     }
     return 1.0 - exp(-x);
+}
+
+// Solves w + ln(w) = r (Wright omega function, w > 0) for semigroup-exact Stefan basal thermal erosion.
+float solveWrightOmegaGpu(float r) {
+    if (r < -20.0) {
+        return 0.0;
+    }
+    float w = (r < -1.0) ? exp(r) : max(r - log(max(r, 1.0)), 0.1);
+    [unroll]
+    for (int iteration = 0; iteration < 6; ++iteration) {
+        const float safeW = max(w, 1.0e-20);
+        const float f = safeW + log(safeW) - r;
+        const float fp = 1.0 + 1.0 / safeW;
+        w = max(safeW - f / fp, 1.0e-20);
+    }
+    return w;
 }
 
 float computeEffectiveBoundaryLayerThicknessGpu(
@@ -57,37 +73,64 @@ float computePlumeHeatPipeConductanceGpu(
 
 float computeLateralMantleEdgeHeatFluxGpu(
     float lateralDiffusivity,
+    float convectiveReturnDiffusivity,
+    float initialMantlePotentialTemperatureKelvin,
+    float crustSolidusTemperatureKelvin,
     float firstMantleDelta,
     float secondMantleDelta,
+    float firstConvectivePotential,
+    float secondConvectivePotential,
     float edgeLengthMeters,
     float centerDistanceMeters,
     float minimumIncidentAreaSquareMeters,
     float deltaSeconds
 ) {
-    if (lateralDiffusivity <= 0.0 || edgeLengthMeters <= 0.0 || centerDistanceMeters <= 0.0 || deltaSeconds <= 0.0) {
+    const float thermalDiffusivity = max(0.0, lateralDiffusivity);
+    const float returnDiffusivity = max(0.0, convectiveReturnDiffusivity);
+    const float totalDiffusivity = thermalDiffusivity + returnDiffusivity;
+    if (totalDiffusivity <= 0.0 || edgeLengthMeters <= 0.0 || centerDistanceMeters <= 0.0 || deltaSeconds <= 0.0) {
         return 0.0;
     }
     const float geometricFactor = edgeLengthMeters / max(centerDistanceMeters, 1.0);
-    float effectiveDiffusivity = lateralDiffusivity;
+    float stabilityScale = 1.0;
     if (minimumIncidentAreaSquareMeters > 0.0) {
         const float maxStableDiffusivity =
             (0.18 * minimumIncidentAreaSquareMeters) / max(6.0 * geometricFactor * deltaSeconds, 1.0e-12);
-        effectiveDiffusivity = min(effectiveDiffusivity, maxStableDiffusivity);
+        if (totalDiffusivity > maxStableDiffusivity) {
+            stabilityScale = maxStableDiffusivity / totalDiffusivity;
+        }
     }
-    return effectiveDiffusivity * geometricFactor * (firstMantleDelta - secondMantleDelta);
+    const float effectiveThermalDiffusivity = thermalDiffusivity * stabilityScale;
+    const float effectiveReturnDiffusivity = returnDiffusivity * stabilityScale;
+
+    const float meanEdgeMantleTemperature =
+        initialMantlePotentialTemperatureKelvin + 0.5 * (firstMantleDelta + secondMantleDelta);
+    const float superSolidusSpan = max(initialMantlePotentialTemperatureKelvin - crustSolidusTemperatureKelvin, 1.0);
+    const float vigorScale = clamp(
+        (meanEdgeMantleTemperature - crustSolidusTemperatureKelvin) / superSolidusSpan,
+        0.0,
+        1.0
+    );
+    const float thermalGradient = firstMantleDelta - secondMantleDelta;
+    const float ambientGradient =
+        (firstMantleDelta - vigorScale * firstConvectivePotential) -
+        (secondMantleDelta - vigorScale * secondConvectivePotential);
+    return geometricFactor *
+           (effectiveThermalDiffusivity * thermalGradient + effectiveReturnDiffusivity * ambientGradient);
 }
 
-float computeActiveEquilibriumCrustThicknessGpu(
+float computeRawActiveEquilibriumTotalThicknessGpu(
     float4 reservoirParameters,
     float4 crustParameters,
     float4 convectionParameters,
     float4 plumeParameters,
     float currentCrustThicknessMeters,
     float mantleTemperatureKelvin,
-    float surfaceTemperatureKelvin
+    float surfaceTemperatureKelvin,
+    out float boundaryLayerThicknessOut
 ) {
     const float crustConductivity = crustParameters.x;
-    const float boundaryLayerThickness = computeEffectiveBoundaryLayerThicknessGpu(
+    boundaryLayerThicknessOut = computeEffectiveBoundaryLayerThicknessGpu(
         reservoirParameters, crustParameters, convectionParameters, plumeParameters, mantleTemperatureKelvin
     );
     const float maximumLithosphereThickness = crustParameters.w;
@@ -105,8 +148,11 @@ float computeActiveEquilibriumCrustThicknessGpu(
         temperatureContrast;
     const float convectiveFlux =
         max(convectiveReferenceFlux * pow(normalizedContrast, convectiveExponent) + heatPipeFlux, 1.0e-5);
-    const float rawThickness = (crustConductivity * temperatureContrast) / convectiveFlux - boundaryLayerThickness;
-    return clamp(rawThickness, 0.0, maximumLithosphereThickness);
+    return clamp(
+        (crustConductivity * temperatureContrast) / convectiveFlux,
+        1.0e-3,
+        maximumLithosphereThickness + boundaryLayerThicknessOut
+    );
 }
 
 float advanceCrustThicknessGpu(
@@ -142,17 +188,37 @@ float advanceCrustThicknessGpu(
         return clampedCrust;
     }
 
-    const float equilibriumThickness = computeActiveEquilibriumCrustThicknessGpu(
+    float boundaryLayerThickness = 1.0;
+    const float rawEquilibriumTotalThickness = computeRawActiveEquilibriumTotalThicknessGpu(
         reservoirParameters, crustParameters, convectionParameters, plumeParameters,
-        clampedCrust, mantleTemperatureKelvin, surfaceTemperatureKelvin
+        clampedCrust, mantleTemperatureKelvin, surfaceTemperatureKelvin, boundaryLayerThickness
     );
-    const float equilibriumSquared = equilibriumThickness * equilibriumThickness;
-    if (equilibriumSquared <= 1.0e-6) {
-        return sqrt(max(0.0, currentSquared - twoKappaDt));
+    const float equilibriumThickness = clamp(
+        rawEquilibriumTotalThickness - boundaryLayerThickness,
+        0.0,
+        maximumLithosphereThickness
+    );
+    if (clampedCrust < equilibriumThickness) {
+        const float equilibriumSquared = equilibriumThickness * equilibriumThickness;
+        const float relaxationFactor = computeOneMinusExpMinusXGpu(twoKappaDt / equilibriumSquared);
+        const float updatedSquared = max(0.0, currentSquared + (equilibriumSquared - currentSquared) * relaxationFactor);
+        return clamp(sqrt(updatedSquared), 0.0, maximumLithosphereThickness);
     }
-    const float relaxationFactor = computeOneMinusExpMinusXGpu(twoKappaDt / equilibriumSquared);
-    const float updatedSquared = max(0.0, currentSquared + (equilibriumSquared - currentSquared) * relaxationFactor);
-    return clamp(sqrt(updatedSquared), 0.0, maximumLithosphereThickness);
+    if (clampedCrust > equilibriumThickness) {
+        const float currentTotalThickness = clampedCrust + boundaryLayerThickness;
+        const float initialExcessRatio =
+            (currentTotalThickness - rawEquilibriumTotalThickness) / rawEquilibriumTotalThickness;
+        if (initialExcessRatio <= 1.0e-7) {
+            return equilibriumThickness;
+        }
+        const float decayArgument =
+            (crustDiffusivity * deltaSeconds) / (rawEquilibriumTotalThickness * rawEquilibriumTotalThickness);
+        const float rhs = initialExcessRatio + log(initialExcessRatio) - decayArgument;
+        const float updatedExcessRatio = solveWrightOmegaGpu(rhs);
+        const float updatedTotalThickness = rawEquilibriumTotalThickness * (1.0 + updatedExcessRatio);
+        return clamp(updatedTotalThickness - boundaryLayerThickness, 0.0, maximumLithosphereThickness);
+    }
+    return clampedCrust;
 }
 
 // Applies exact energy-conserving 48-bit two-reservoir interior thermal exchange for one SCVT cell:

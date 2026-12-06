@@ -85,6 +85,7 @@ PlanetState initializePlanetState(
     state.incomingShortwaveFluxWattsPerSquareMeter.resize(totalCellCount, 0.0);
     state.cumulativeAbsorbedSolarDepthTemperature.resize(totalCellCount, 0.0);
     state.mantleTemperatureDeltaKelvin.resize(totalCellCount, 0.0);
+    state.mantleConvectivePotentialKelvin.resize(totalCellCount, 0.0);
     state.crustThicknessMeters.resize(totalCellCount, 0.0);
     state.basalGeothermalFluxWattsPerSquareMeter.resize(totalCellCount, 0.0);
     state.cumulativeRadiogenicMantleDeltaKelvin.resize(totalCellCount, 0.0);
@@ -242,6 +243,7 @@ PlanetState initializePlanetState(
             initialCrustMeters
         );
         state.mantleTemperatureDeltaKelvin[cellIndex] = cellMantleDeltaKelvin;
+        state.mantleConvectivePotentialKelvin[cellIndex] = cellMantleDeltaKelvin;
         state.crustThicknessMeters[cellIndex] = initialCrustMeters;
         state.basalGeothermalFluxWattsPerSquareMeter[cellIndex] = initialGeothermalFlux;
         initialGeothermalPowerWatts += cellArea * initialGeothermalFlux;

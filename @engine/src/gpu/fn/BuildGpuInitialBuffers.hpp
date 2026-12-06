@@ -29,7 +29,8 @@ std::vector<GpuPlanetEdgeGeometry> buildGpuPlanetEdgeGeometry(
 
 std::vector<GpuPlanetCellTopology> buildGpuPlanetCellTopology(
     const simulation::sphere::VoronoiSphereGrid& planetGrid,
-    const simulation::planet::PlanetConfiguration& planetConfiguration
+    const simulation::planet::PlanetConfiguration& planetConfiguration,
+    const simulation::planet::PlanetState& initialPlanetState
 );
 
 std::vector<GpuPlanetCellState> buildGpuPlanetInitialCellStates(

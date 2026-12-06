@@ -58,12 +58,15 @@ struct PlanetInteriorConfiguration {
     // (Morgan 1971; Sleep 1990; Schubert, Turcotte & Olson 2001; Moore & Webb 2013).
     bool enableMantleConvectionAndPlumes = true;
     double initialMantleAnomalyAmplitudeKelvin = 180.0;
-    double plumeExcessTemperatureKelvin = 320.0;
-    double plumeAngularRadiusRadians = 0.14;
+    double plumeExcessTemperatureKelvin = 420.0;
+    double plumeAngularRadiusRadians = 0.10;
     std::uint32_t initialMantlePlumeCount = 6U;
     double mantleLateralConvectiveDiffusivitySquareMetersPerSecond = 0.01;
+    // Deep-mantle buoyant return-flow diffusivity replenishing rising plumes from the global mantle reservoir
+    // via strictly antisymmetric edge fluxes (conserving total mantle energy identically; Schubert et al. 2001).
+    double mantleConvectiveReturnDiffusivitySquareMetersPerSecond = 200.0;
     double plumeHeatPipeThresholdTemperatureKelvin = 2380.0;
-    double plumeHeatPipeReferenceConductanceWattsPerSquareMeterKelvin = 55.0;
+    double plumeHeatPipeReferenceConductanceWattsPerSquareMeterKelvin = 160.0;
     double plumeBoundaryLayerThinningSensitivity = 2.4;
 };
 

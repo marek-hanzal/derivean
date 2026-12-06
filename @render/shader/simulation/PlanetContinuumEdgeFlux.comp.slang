@@ -1,4 +1,13 @@
-#include "simulation/PhaseEquilibriumCommon.slang"
+#include "simulation/InteriorThermalCommon.slang"
+
+struct PlanetCellTopology {
+    float4 directionAndInverseArea;
+    float4 areaAndCounts;
+    uint4 incidentEdgesLow;
+    uint4 incidentEdgesHigh;
+    float4 incidentSignsLow;
+    float4 incidentSignsHigh;
+};
 
 struct PlanetEdgeGeometry {
     uint firstCellIndex;
@@ -29,17 +38,23 @@ struct EdgeFluxUniforms {
     float gravityMetersPerSecondSquared;
     float mantleLateralDiffusivitySquareMetersPerSecond;
     float stepDeltaSeconds;
+    float mantleConvectiveReturnDiffusivitySquareMetersPerSecond;
+    float initialMantlePotentialTemperatureKelvin;
+    float crustSolidusTemperatureKelvin;
+    float paddingEdgeFlux;
 };
 
 #ifdef DERIVEAN_DXIL
 ConstantBuffer<EdgeFluxUniforms> uniforms : register(b0, space2);
 StructuredBuffer<PlanetEdgeGeometry> planetEdges : register(t0, space0);
 StructuredBuffer<PlanetCellState> planetCellStates : register(t1, space0);
+StructuredBuffer<PlanetCellTopology> planetTopology : register(t2, space0);
 RWStructuredBuffer<PlanetEdgeFlux> planetEdgeFluxes : register(u0, space1);
 #else
 ConstantBuffer<EdgeFluxUniforms> uniforms;
 StructuredBuffer<PlanetEdgeGeometry> planetEdges;
 StructuredBuffer<PlanetCellState> planetCellStates;
+StructuredBuffer<PlanetCellTopology> planetTopology;
 RWStructuredBuffer<PlanetEdgeFlux> planetEdgeFluxes;
 #endif
 
@@ -60,15 +75,26 @@ void csMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID) {
     const float gravity = uniforms.gravityMetersPerSecondSquared;
     const float halfGravity = 0.5 * gravity;
 
-    // Slice 4.2: Conservative lateral mantle heat flux across orthogonal Voronoi edges runs even under solid crust.
+    // Slice 4.2: Conservative lateral mantle diffusion + buoyant deep-mantle return flow across Voronoi edges.
+    const PlanetCellTopology firstTopology = planetTopology[edge.firstCellIndex];
+    const PlanetCellTopology secondTopology = planetTopology[edge.secondCellIndex];
     const float firstMantleDelta = firstState.interiorThermalState.x + firstState.interiorThermalState.y;
     const float secondMantleDelta = secondState.interiorThermalState.x + secondState.interiorThermalState.y;
-    const float mantleHeatFlux =
-        (uniforms.mantleLateralDiffusivitySquareMetersPerSecond > 0.0 && edge.centerDistanceMeters > 0.0)
-            ? (uniforms.mantleLateralDiffusivitySquareMetersPerSecond *
-               (edge.edgeLengthMeters / max(edge.centerDistanceMeters, 1.0)) *
-               (firstMantleDelta - secondMantleDelta))
-            : 0.0;
+    const float minIncidentArea = min(firstTopology.areaAndCounts.x, secondTopology.areaAndCounts.x);
+    const float mantleHeatFlux = computeLateralMantleEdgeHeatFluxGpu(
+        uniforms.mantleLateralDiffusivitySquareMetersPerSecond,
+        uniforms.mantleConvectiveReturnDiffusivitySquareMetersPerSecond,
+        uniforms.initialMantlePotentialTemperatureKelvin,
+        uniforms.crustSolidusTemperatureKelvin,
+        firstMantleDelta,
+        secondMantleDelta,
+        firstTopology.areaAndCounts.w,
+        secondTopology.areaAndCounts.w,
+        edge.edgeLengthMeters,
+        edge.centerDistanceMeters,
+        minIncidentArea,
+        uniforms.stepDeltaSeconds
+    );
 
     const float firstDepth = max(firstState.depthAndMomentum.x, 1.0e-3);
     const float secondDepth = max(secondState.depthAndMomentum.x, 1.0e-3);
